@@ -2,6 +2,7 @@
 
 //! RISC-V 32-bit family implementation.
 
+mod handler;
 pub mod module;
 pub mod operand;
 pub mod table;

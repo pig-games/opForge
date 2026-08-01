@@ -63,7 +63,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
   - Commit outcome: family-local data defines canonical and ABI register spellings, operand shapes, and an exhaustive RV32I instruction descriptor table.
   - Definition of done: register names/numbers, source forms, and instruction metadata exist only in the RISC-V family directory; tests reject unknown register spellings and malformed operand shapes.
 
-- [ ] Item 3: encode hardcoded RV32I arithmetic, logical, and upper-immediate instructions
+- [x] Item 3: encode hardcoded RV32I arithmetic, logical, and upper-immediate instructions
   - Source requirement or finding IDs: Item 2 instruction descriptors; user requirement for a complete hardcoded Rust authority before VM work.
   - Expected files: `crates/opforge-families/src/riscv32/handler.rs`, `crates/opforge-families/src/riscv32/table.rs`, and `crates/opforge-families/src/riscv32/tests.rs`.
   - Full quality gates: focused byte-exact tests for U-type, register-immediate, and register-register instruction forms including shift-immediate boundaries; `scripts/workflow/run_rust_quality_gate.sh`.

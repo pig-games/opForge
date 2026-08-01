@@ -4,7 +4,7 @@
 
 use opcore::parser::Expr;
 use registry::cpu::{CpuFamily, CpuType};
-use registry::family::{AssemblerContext, EncodeResult, FamilyParseError};
+use registry::family::{AssemblerContext, EncodeResult, FamilyEncodeResult, FamilyParseError};
 use registry::registry::{
     CpuHandlerDyn, CpuModule, DialectModule, FamilyHandlerDyn, FamilyModule, FamilyOperandSet,
     OperandSet,
@@ -100,7 +100,7 @@ impl DialectModule for RiscvDialect {
 
 #[derive(Clone)]
 struct Riscv32FamilyOperands {
-    _operands: Vec<FamilyOperand>,
+    operands: Vec<FamilyOperand>,
 }
 
 impl FamilyOperandSet for Riscv32FamilyOperands {
@@ -126,9 +126,25 @@ impl FamilyHandlerDyn for Riscv32FamilyHandler {
         exprs: &[Expr],
     ) -> Result<Box<dyn FamilyOperandSet>, FamilyParseError> {
         let operands = parse_operands(mnemonic, exprs)?;
-        Ok(Box::new(Riscv32FamilyOperands {
-            _operands: operands,
-        }))
+        Ok(Box::new(Riscv32FamilyOperands { operands }))
+    }
+
+    fn encode_family_operands(
+        &self,
+        canonical_mnemonic: &str,
+        _display_mnemonic: &str,
+        operands: &dyn FamilyOperandSet,
+        ctx: &dyn AssemblerContext,
+    ) -> FamilyEncodeResult<Vec<u8>> {
+        let Some(riscv_operands) = operands.as_any().downcast_ref::<Riscv32FamilyOperands>() else {
+            return FamilyEncodeResult::error(
+                Vec::new(),
+                "expected RISC-V 32-bit family operands",
+                None,
+                None,
+            );
+        };
+        super::handler::encode_instruction(canonical_mnemonic, &riscv_operands.operands, ctx)
     }
 
     fn encode_instruction(

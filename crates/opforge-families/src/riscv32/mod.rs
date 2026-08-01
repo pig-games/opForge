@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! RISC-V 32-bit family implementation.
+
+pub mod module;

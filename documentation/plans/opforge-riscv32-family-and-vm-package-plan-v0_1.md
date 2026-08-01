@@ -47,7 +47,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
 
 ## Work Items
 
-- [ ] Item 1: establish the family boundary and register the hardcoded RV32I module
+- [x] Item 1: establish the family boundary and register the hardcoded RV32I module
   - Source requirement or finding IDs: User request; existing family-stack patterns in `crates/opforge-families/src/lib.rs`; default registry assembly in `crates/opforge-engine/src/lib.rs`.
   - Expected files: `crates/opforge-families/src/lib.rs`, `crates/opforge-families/src/riscv32/mod.rs`, `crates/opforge-families/src/riscv32/module.rs`, `crates/opforge-engine/src/lib.rs`, and focused family/engine registration tests.
   - Full quality gates: focused family registration and CPU-alias tests; `scripts/workflow/run_rust_quality_gate.sh`.

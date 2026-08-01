@@ -18,6 +18,7 @@ pub mod m68080;
 pub mod m6809;
 pub mod m68k;
 pub mod mos6502;
+pub mod riscv32;
 pub mod z80;
 
 use registry::registry::AsmRegistry;
@@ -72,11 +73,17 @@ pub fn register_mos6502_family_stack(registry: &mut AsmRegistry) {
     registry.register_cpu(Box::new(m45gs02::module::M45GS02CpuModule));
 }
 
+pub fn register_riscv32_family_stack(registry: &mut AsmRegistry) {
+    registry.register_family(Box::new(riscv32::module::Riscv32FamilyModule));
+    registry.register_cpu(Box::new(riscv32::module::Rv32iCpuModule));
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         register_intel8080_family_stack, register_mos6502_family_stack,
         register_motorola68000_family_stack, register_motorola6800_family_stack,
+        register_riscv32_family_stack,
     };
     use registry::cpu::CpuType;
     use registry::registry::AsmRegistry;
@@ -196,5 +203,24 @@ mod tests {
             .family_ids()
             .into_iter()
             .any(|family| family.as_str() == "mos6502"));
+    }
+
+    #[test]
+    fn riscv32_stack_registration_exposes_expected_aliases() {
+        let mut registry = AsmRegistry::new();
+        register_riscv32_family_stack(&mut registry);
+
+        assert_eq!(
+            registry.resolve_cpu_name("riscv32"),
+            Some(CpuType::new("rv32i"))
+        );
+        assert_eq!(
+            registry.resolve_cpu_name("risc-v32"),
+            Some(CpuType::new("rv32i"))
+        );
+        assert!(registry
+            .family_ids()
+            .into_iter()
+            .any(|family| family.as_str() == "riscv32"));
     }
 }

@@ -71,7 +71,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
   - Commit outcome: the hardcoded handler emits little-endian RV32I bytes for the declared arithmetic, logical, and upper-immediate instruction forms.
   - Definition of done: field locations, signedness, and immediate validation remain family-local; failed range checks report family-owned diagnostics through existing generic diagnostic transport.
 
-- [ ] Item 4: complete hardcoded RV32I memory, control-transfer, fence, and system encoding
+- [x] Item 4: complete hardcoded RV32I memory, control-transfer, fence, and system encoding
   - Source requirement or finding IDs: Items 2 and 3; remaining RV32I scope in this plan.
   - Expected files: `crates/opforge-families/src/riscv32/handler.rs`, `crates/opforge-families/src/riscv32/table.rs`, and `crates/opforge-families/src/riscv32/tests.rs`.
   - Full quality gates: focused byte-exact load/store, branch, jump, fence, `ECALL`, and `EBREAK` tests including signed range and alignment boundaries; focused negative tests for unsupported extension mnemonics; `scripts/workflow/run_rust_quality_gate.sh`.

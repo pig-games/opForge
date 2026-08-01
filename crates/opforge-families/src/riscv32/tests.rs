@@ -23,6 +23,13 @@ fn immediate(value: i64) -> Expr {
     Expr::Number(value.to_string(), span())
 }
 
+fn memory(offset: i64, base: &str) -> Expr {
+    Expr::Indirect(
+        Box::new(Expr::Tuple(vec![immediate(offset), register(base)], span())),
+        span(),
+    )
+}
+
 struct TestContext {
     symbols: SymbolTable,
 }
@@ -209,6 +216,79 @@ fn encoder_emits_byte_exact_register_register_words() {
 }
 
 #[test]
+fn encoder_emits_byte_exact_load_and_store_words() {
+    let load_cases = [
+        ("lb", "x1", -2048, "x2", [0x83, 0x00, 0x01, 0x80]),
+        ("lh", "x3", 16, "x4", [0x83, 0x11, 0x02, 0x01]),
+        ("lw", "x5", -1, "x6", [0x83, 0x22, 0xf3, 0xff]),
+        ("lbu", "x7", 0, "x8", [0x83, 0x43, 0x04, 0x00]),
+        ("lhu", "x9", 2047, "x10", [0x83, 0x54, 0xf5, 0x7f]),
+    ];
+    for (mnemonic, rd, offset, base, expected) in load_cases {
+        assert_encoded(mnemonic, vec![register(rd), memory(offset, base)], expected);
+    }
+
+    let store_cases = [
+        ("sb", "x1", -2048, "x2", [0x23, 0x00, 0x11, 0x80]),
+        ("sh", "x3", 16, "x4", [0x23, 0x18, 0x32, 0x00]),
+        ("sw", "x5", -1, "x6", [0xa3, 0x2f, 0x53, 0xfe]),
+    ];
+    for (mnemonic, rs2, offset, base, expected) in store_cases {
+        assert_encoded(
+            mnemonic,
+            vec![register(rs2), memory(offset, base)],
+            expected,
+        );
+    }
+}
+
+#[test]
+fn encoder_emits_byte_exact_control_transfer_words() {
+    let branch_cases = [
+        ("beq", "x1", "x2", -4096, [0x63, 0x80, 0x20, 0x80]),
+        ("bne", "x3", "x4", 2, [0x63, 0x91, 0x41, 0x00]),
+        ("blt", "x5", "x6", 4094, [0xe3, 0xcf, 0x62, 0x7e]),
+        ("bge", "x7", "x8", -2, [0xe3, 0xdf, 0x83, 0xfe]),
+        ("bltu", "x9", "x10", 4, [0x63, 0xe2, 0xa4, 0x00]),
+        ("bgeu", "x11", "x12", -4, [0xe3, 0xfe, 0xc5, 0xfe]),
+    ];
+    for (mnemonic, rs1, rs2, target, expected) in branch_cases {
+        assert_encoded(
+            mnemonic,
+            vec![register(rs1), register(rs2), immediate(target)],
+            expected,
+        );
+    }
+
+    assert_encoded(
+        "jal",
+        vec![register("x1"), immediate(-1_048_576)],
+        [0xef, 0x00, 0x00, 0x80],
+    );
+    assert_encoded(
+        "jal",
+        vec![register("x2"), immediate(1_048_574)],
+        [0x6f, 0xf1, 0xff, 0x7f],
+    );
+    assert_encoded(
+        "jalr",
+        vec![register("x3"), memory(-2048, "x4")],
+        [0xe7, 0x01, 0x02, 0x80],
+    );
+}
+
+#[test]
+fn encoder_emits_byte_exact_fence_and_system_words() {
+    assert_encoded(
+        "fence",
+        vec![immediate(10), immediate(5)],
+        [0x0f, 0x00, 0x50, 0x0a],
+    );
+    assert_encoded("ecall", vec![], [0x73, 0x00, 0x00, 0x00]);
+    assert_encoded("ebreak", vec![], [0x73, 0x00, 0x10, 0x00]);
+}
+
+#[test]
 fn encoder_rejects_out_of_range_immediates() {
     let cases = [
         (
@@ -232,5 +312,71 @@ fn encoder_rejects_out_of_range_immediates() {
             }
             result => panic!("expected {mnemonic} range error, got {result:?}"),
         }
+    }
+}
+
+#[test]
+fn encoder_rejects_invalid_memory_and_control_transfer_immediates() {
+    let cases = [
+        (
+            "lb",
+            vec![register("x1"), memory(2048, "x2")],
+            "out of range",
+        ),
+        (
+            "sw",
+            vec![register("x1"), memory(-2049, "x2")],
+            "out of range",
+        ),
+        (
+            "jalr",
+            vec![register("x1"), memory(2048, "x2")],
+            "out of range",
+        ),
+        (
+            "beq",
+            vec![register("x1"), register("x2"), immediate(4096)],
+            "out of range",
+        ),
+        (
+            "bne",
+            vec![register("x1"), register("x2"), immediate(-4097)],
+            "out of range",
+        ),
+        (
+            "blt",
+            vec![register("x1"), register("x2"), immediate(1)],
+            "aligned",
+        ),
+        (
+            "jal",
+            vec![register("x1"), immediate(1_048_576)],
+            "out of range",
+        ),
+        (
+            "jal",
+            vec![register("x1"), immediate(-1_048_577)],
+            "out of range",
+        ),
+        ("jal", vec![register("x1"), immediate(-3)], "aligned"),
+        ("fence", vec![immediate(16), immediate(0)], "out of range"),
+    ];
+
+    for (mnemonic, operands, expected_message) in cases {
+        match encode(mnemonic, operands) {
+            FamilyEncodeResult::Error { message, .. } => {
+                assert!(message.contains(expected_message), "{message}");
+            }
+            result => panic!("expected {mnemonic} error, got {result:?}"),
+        }
+    }
+}
+
+#[test]
+fn parser_rejects_excluded_extension_mnemonics() {
+    for mnemonic in ["mul", "fence.i", "csrrw", "lr.w", "c.nop"] {
+        let error = parse_operands(mnemonic, &[])
+            .expect_err("excluded extensions must not be accepted as RV32I instructions");
+        assert!(error.message.contains("unsupported RV32I mnemonic"));
     }
 }

@@ -19,9 +19,14 @@ pub(crate) fn encode_instruction(
 
     let word = match descriptor.class {
         InstructionClass::UpperImmediate => encode_upper_immediate(mnemonic, operands, ctx),
+        InstructionClass::Jump => encode_jump(mnemonic, operands, ctx),
+        InstructionClass::Branch => encode_branch(mnemonic, operands, ctx),
+        InstructionClass::Load => encode_load(mnemonic, operands, ctx),
+        InstructionClass::Store => encode_store(mnemonic, operands, ctx),
         InstructionClass::OpImmediate => encode_op_immediate(mnemonic, operands, ctx),
         InstructionClass::Op => encode_op(mnemonic, operands),
-        _ => return FamilyEncodeResult::not_found(),
+        InstructionClass::Fence => encode_fence(mnemonic, operands, ctx),
+        InstructionClass::System => encode_system(mnemonic, operands),
     };
 
     match word {
@@ -120,6 +125,132 @@ fn encode_op(
         | 0b0110011)
 }
 
+fn encode_jump(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+    ctx: &dyn AssemblerContext,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    let rd = register_operand(operands, 0, mnemonic)?;
+    match mnemonic.to_ascii_lowercase().as_str() {
+        "jal" => {
+            let (immediate, span) = expression_operand(operands, 1, mnemonic, ctx)?;
+            let immediate =
+                aligned_immediate_bits(mnemonic, immediate, span, -1_048_576, 1_048_574, 21)?;
+            Ok((((immediate >> 20) & 1) << 31)
+                | (((immediate >> 1) & 0x03ff) << 21)
+                | (((immediate >> 11) & 1) << 20)
+                | (((immediate >> 12) & 0x00ff) << 12)
+                | ((rd as u32) << 7)
+                | 0b1101111)
+        }
+        "jalr" => {
+            let (immediate, rs1, span) = memory_operand(operands, 1, mnemonic, ctx)?;
+            let immediate = signed_immediate_bits(mnemonic, immediate, span)?;
+            Ok((immediate << 20) | ((rs1 as u32) << 15) | ((rd as u32) << 7) | 0b1100111)
+        }
+        _ => Err((format!("unsupported RV32I mnemonic {mnemonic}"), None)),
+    }
+}
+
+fn encode_branch(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+    ctx: &dyn AssemblerContext,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    let rs1 = register_operand(operands, 0, mnemonic)?;
+    let rs2 = register_operand(operands, 1, mnemonic)?;
+    let (immediate, span) = expression_operand(operands, 2, mnemonic, ctx)?;
+    let immediate = aligned_immediate_bits(mnemonic, immediate, span, -4096, 4094, 13)?;
+    let funct3 = match mnemonic.to_ascii_lowercase().as_str() {
+        "beq" => 0b000,
+        "bne" => 0b001,
+        "blt" => 0b100,
+        "bge" => 0b101,
+        "bltu" => 0b110,
+        "bgeu" => 0b111,
+        _ => return Err((format!("unsupported RV32I mnemonic {mnemonic}"), None)),
+    };
+
+    Ok((((immediate >> 12) & 1) << 31)
+        | (((immediate >> 5) & 0x3f) << 25)
+        | ((rs2 as u32) << 20)
+        | ((rs1 as u32) << 15)
+        | (funct3 << 12)
+        | (((immediate >> 1) & 0x0f) << 8)
+        | (((immediate >> 11) & 1) << 7)
+        | 0b1100011)
+}
+
+fn encode_load(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+    ctx: &dyn AssemblerContext,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    let rd = register_operand(operands, 0, mnemonic)?;
+    let (immediate, rs1, span) = memory_operand(operands, 1, mnemonic, ctx)?;
+    let immediate = signed_immediate_bits(mnemonic, immediate, span)?;
+    let funct3 = match mnemonic.to_ascii_lowercase().as_str() {
+        "lb" => 0b000,
+        "lh" => 0b001,
+        "lw" => 0b010,
+        "lbu" => 0b100,
+        "lhu" => 0b101,
+        _ => return Err((format!("unsupported RV32I mnemonic {mnemonic}"), None)),
+    };
+
+    Ok((immediate << 20) | ((rs1 as u32) << 15) | (funct3 << 12) | ((rd as u32) << 7) | 0b0000011)
+}
+
+fn encode_store(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+    ctx: &dyn AssemblerContext,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    let rs2 = register_operand(operands, 0, mnemonic)?;
+    let (immediate, rs1, span) = memory_operand(operands, 1, mnemonic, ctx)?;
+    let immediate = signed_immediate_bits(mnemonic, immediate, span)?;
+    let funct3 = match mnemonic.to_ascii_lowercase().as_str() {
+        "sb" => 0b000,
+        "sh" => 0b001,
+        "sw" => 0b010,
+        _ => return Err((format!("unsupported RV32I mnemonic {mnemonic}"), None)),
+    };
+
+    Ok((((immediate >> 5) & 0x7f) << 25)
+        | ((rs2 as u32) << 20)
+        | ((rs1 as u32) << 15)
+        | (funct3 << 12)
+        | ((immediate & 0x1f) << 7)
+        | 0b0100011)
+}
+
+fn encode_fence(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+    ctx: &dyn AssemblerContext,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    let (predecessor, predecessor_span) = expression_operand(operands, 0, mnemonic, ctx)?;
+    let (successor, successor_span) = expression_operand(operands, 1, mnemonic, ctx)?;
+    let predecessor = fence_set_bits(mnemonic, predecessor, predecessor_span)?;
+    let successor = fence_set_bits(mnemonic, successor, successor_span)?;
+
+    Ok((predecessor << 24) | (successor << 20) | 0b0001111)
+}
+
+fn encode_system(
+    mnemonic: &str,
+    operands: &[FamilyOperand],
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    if !operands.is_empty() {
+        return Err((format!("{mnemonic} does not accept operands"), None));
+    }
+    match mnemonic.to_ascii_lowercase().as_str() {
+        "ecall" => Ok(0b1110011),
+        "ebreak" => Ok((1 << 20) | 0b1110011),
+        _ => Err((format!("unsupported RV32I mnemonic {mnemonic}"), None)),
+    }
+}
+
 fn register_operand(
     operands: &[FamilyOperand],
     index: usize,
@@ -145,6 +276,25 @@ fn expression_operand(
         Some(FamilyOperand::Expression(expr)) => evaluate_expression(expr, ctx),
         Some(operand) => Err((
             format!("expected RV32I immediate operand for {mnemonic}"),
+            Some(operand.span()),
+        )),
+        None => Err((format!("missing RV32I operand for {mnemonic}"), None)),
+    }
+}
+
+fn memory_operand(
+    operands: &[FamilyOperand],
+    index: usize,
+    mnemonic: &str,
+    ctx: &dyn AssemblerContext,
+) -> Result<(i64, u8, opcore::tokenizer::Span), (String, Option<opcore::tokenizer::Span>)> {
+    match operands.get(index) {
+        Some(FamilyOperand::Memory { offset, base, .. }) => {
+            let (immediate, span) = evaluate_expression(offset, ctx)?;
+            Ok((immediate, *base, span))
+        }
+        Some(operand) => Err((
+            format!("expected RV32I memory operand for {mnemonic}"),
             Some(operand.span()),
         )),
         None => Err((format!("missing RV32I operand for {mnemonic}"), None)),
@@ -178,6 +328,43 @@ fn signed_immediate_bits(
         ));
     }
     Ok(immediate as u32 & 0x0fff)
+}
+
+fn aligned_immediate_bits(
+    mnemonic: &str,
+    immediate: i64,
+    span: opcore::tokenizer::Span,
+    minimum: i64,
+    maximum: i64,
+    width: u32,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    if !(minimum..=maximum).contains(&immediate) {
+        return Err((
+            format!("{mnemonic} displacement {immediate} out of range ({minimum}..{maximum})"),
+            Some(span),
+        ));
+    }
+    if immediate % 2 != 0 {
+        return Err((
+            format!("{mnemonic} displacement {immediate} must be 2-byte aligned"),
+            Some(span),
+        ));
+    }
+    Ok(immediate as u32 & ((1 << width) - 1))
+}
+
+fn fence_set_bits(
+    mnemonic: &str,
+    value: i64,
+    span: opcore::tokenizer::Span,
+) -> Result<u32, (String, Option<opcore::tokenizer::Span>)> {
+    if !(0..=15).contains(&value) {
+        return Err((
+            format!("{mnemonic} fence set {value} out of range (0..15)"),
+            Some(span),
+        ));
+    }
+    Ok(value as u32)
 }
 
 fn shift_immediate_bits(

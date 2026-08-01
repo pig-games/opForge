@@ -48,7 +48,7 @@ use families::m68030::module::CPU_ID as m68030_cpu_id;
 use families::m68040::module::CPU_ID as m68040_cpu_id;
 use families::m68080::module::CPU_ID as m68080_cpu_id;
 use families::m6809::module::CPU_ID as m6809_cpu_id;
-use families::riscv32::table::RV32I_INSTRUCTION_TABLE;
+use families::riscv32::table::RV32IM_INSTRUCTION_TABLE;
 use families::z80::module::CPU_ID as z80_cpu_id;
 use families::{
     register_intel8080_family_stack, register_mos6502_family_stack,
@@ -20201,10 +20201,11 @@ fn riscv32_examples_match_public_reference_outputs() {
         "rv32i_integer",
         "rv32i_memory_control",
         "rv32i_register_names",
+        "rv32m_integer",
     ] {
         let asm_path = example_dir.join(format!("{base}.asm"));
         for line in fs::read_to_string(&asm_path)
-            .unwrap_or_else(|err| panic!("Read RV32I example {base}: {err}"))
+            .unwrap_or_else(|err| panic!("Read RV32IM example {base}: {err}"))
             .lines()
         {
             let trimmed = line.trim();
@@ -20238,13 +20239,13 @@ fn riscv32_examples_match_public_reference_outputs() {
         );
     }
 
-    let supported_mnemonics = RV32I_INSTRUCTION_TABLE
+    let supported_mnemonics = RV32IM_INSTRUCTION_TABLE
         .iter()
         .map(|descriptor| descriptor.mnemonic.to_string())
         .collect::<BTreeSet<_>>();
     assert_eq!(
         documented_mnemonics, supported_mnemonics,
-        "RV32I public examples must cover every supported base instruction"
+        "RV32IM public examples must cover every supported instruction"
     );
 
     let negative_path = example_dir.join("rv32i_negative.asm");
@@ -20255,6 +20256,17 @@ fn riscv32_examples_match_public_reference_outputs() {
     assert_eq!(
         actual_error, expected_error,
         "Unexpected RV32I negative diagnostic"
+    );
+
+    let rv32m_negative_path = example_dir.join("rv32m_negative.asm");
+    let expected_rv32m_error =
+        read_example_error_reference(&reference_dir.join("rv32m_negative.err"))
+            .expect("read RV32M negative reference");
+    let actual_rv32m_error =
+        assemble_example_error(&rv32m_negative_path).expect("RV32M negative example should fail");
+    assert_eq!(
+        actual_rv32m_error, expected_rv32m_error,
+        "Unexpected RV32M negative diagnostic"
     );
 }
 

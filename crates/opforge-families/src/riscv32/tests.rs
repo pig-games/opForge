@@ -132,9 +132,12 @@ fn parser_rejects_malformed_operand_shapes() {
         .expect_err("loads require offset(base-register) syntax");
     let system_error = parse_operands("ecall", &[Expr::Number("1".to_string(), span())])
         .expect_err("ecall has no operands");
+    let multiply_error = parse_operands("mul", &[register("a0"), register("a1")])
+        .expect_err("RV32M register-register instructions require three operands");
 
     assert!(load_error.message.contains("offset(base-register)"));
     assert!(system_error.message.contains("does not accept operands"));
+    assert!(multiply_error.message.contains("mul requires 3 operands"));
 }
 
 #[test]
@@ -210,6 +213,28 @@ fn encoder_emits_byte_exact_register_register_words() {
         assert_encoded(
             mnemonic,
             vec![register(rd), register(rs1), register(rs2)],
+            expected,
+        );
+    }
+}
+
+#[test]
+fn encoder_emits_byte_exact_rv32m_register_register_words() {
+    let cases = [
+        ("mul", [0xb3, 0x00, 0x31, 0x02]),
+        ("mulh", [0xb3, 0x10, 0x31, 0x02]),
+        ("mulhsu", [0xb3, 0x20, 0x31, 0x02]),
+        ("mulhu", [0xb3, 0x30, 0x31, 0x02]),
+        ("div", [0xb3, 0x40, 0x31, 0x02]),
+        ("divu", [0xb3, 0x50, 0x31, 0x02]),
+        ("rem", [0xb3, 0x60, 0x31, 0x02]),
+        ("remu", [0xb3, 0x70, 0x31, 0x02]),
+    ];
+
+    for (mnemonic, expected) in cases {
+        assert_encoded(
+            mnemonic,
+            vec![register("ra"), register("sp"), register("gp")],
             expected,
         );
     }
@@ -374,7 +399,7 @@ fn encoder_rejects_invalid_memory_and_control_transfer_immediates() {
 
 #[test]
 fn parser_rejects_excluded_extension_mnemonics() {
-    for mnemonic in ["mul", "fence.i", "csrrw", "lr.w", "c.nop"] {
+    for mnemonic in ["fence.i", "csrrw", "lr.w", "c.nop"] {
         let error = parse_operands(mnemonic, &[])
             .expect_err("excluded extensions must not be accepted as RV32I instructions");
         assert!(error.message.contains("unsupported RV32I mnemonic"));

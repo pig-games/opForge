@@ -100,7 +100,7 @@ use OperandShape::{
     Rs1Rs2Target, Rs2Memory,
 };
 
-pub const RV32I_INSTRUCTION_TABLE: &[InstructionDescriptor] = &[
+pub const RV32IM_INSTRUCTION_TABLE: &[InstructionDescriptor] = &[
     InstructionDescriptor {
         mnemonic: "lui",
         class: UpperImmediate,
@@ -287,6 +287,46 @@ pub const RV32I_INSTRUCTION_TABLE: &[InstructionDescriptor] = &[
         operands: RdRs1Rs2,
     },
     InstructionDescriptor {
+        mnemonic: "mul",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "mulh",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "mulhsu",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "mulhu",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "div",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "divu",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "rem",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
+        mnemonic: "remu",
+        class: Op,
+        operands: RdRs1Rs2,
+    },
+    InstructionDescriptor {
         mnemonic: "fence",
         class: Fence,
         operands: FenceOperands,
@@ -304,7 +344,7 @@ pub const RV32I_INSTRUCTION_TABLE: &[InstructionDescriptor] = &[
 ];
 
 pub fn instruction_descriptor(mnemonic: &str) -> Option<&'static InstructionDescriptor> {
-    RV32I_INSTRUCTION_TABLE
+    RV32IM_INSTRUCTION_TABLE
         .iter()
         .find(|descriptor| descriptor.mnemonic.eq_ignore_ascii_case(mnemonic))
 }
@@ -330,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn instruction_table_covers_every_rv32i_base_instruction_class() {
+    fn instruction_table_covers_every_rv32im_instruction_class() {
         let classes = [
             InstructionClass::UpperImmediate,
             InstructionClass::Jump,
@@ -344,7 +384,7 @@ mod tests {
         ];
 
         for class in classes {
-            assert!(super::RV32I_INSTRUCTION_TABLE
+            assert!(super::RV32IM_INSTRUCTION_TABLE
                 .iter()
                 .any(|descriptor| descriptor.class == class));
         }
@@ -353,8 +393,8 @@ mod tests {
     }
 
     #[test]
-    fn instruction_table_enumerates_the_complete_rv32i_base_set() {
-        let actual: Vec<_> = super::RV32I_INSTRUCTION_TABLE
+    fn instruction_table_enumerates_the_complete_rv32im_set() {
+        let actual: Vec<_> = super::RV32IM_INSTRUCTION_TABLE
             .iter()
             .map(|descriptor| descriptor.mnemonic)
             .collect();
@@ -362,7 +402,8 @@ mod tests {
             "lui", "auipc", "jal", "jalr", "beq", "bne", "blt", "bge", "bltu", "bgeu", "lb", "lh",
             "lw", "lbu", "lhu", "sb", "sh", "sw", "addi", "slti", "sltiu", "xori", "ori", "andi",
             "slli", "srli", "srai", "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or",
-            "and", "fence", "ecall", "ebreak",
+            "and", "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "fence",
+            "ecall", "ebreak",
         ];
 
         assert_eq!(actual.as_slice(), expected);

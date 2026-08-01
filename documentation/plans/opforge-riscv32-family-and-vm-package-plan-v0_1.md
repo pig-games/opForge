@@ -87,7 +87,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
   - Commit outcome: checked-in examples and reviewed references cover the public hardcoded RV32I assembler path.
   - Definition of done: `rv32i_integer.asm` covers U-type, register-immediate, and register-register forms; `rv32i_memory_control.asm` covers loads, stores, branches, jumps, `FENCE`, `ECALL`, and `EBREAK`; `rv32i_negative.asm` produces deterministic diagnostics for malformed operands, invalid immediate/alignment, and excluded extension mnemonics; references are inspected expected artifacts, never updates made merely to accept a failing result.
 
-- [ ] Item 6: complete hardcoded RV32M multiply/divide encoding and references
+- [x] Item 6: complete hardcoded RV32M multiply/divide encoding and references
   - Source requirement or finding IDs: User amendment requiring the M profile before package-generation work; RV32I hardcoded authority from Items 1 through 5.
   - Expected files: `crates/opforge-families/src/riscv32/table.rs`, `crates/opforge-families/src/riscv32/handler.rs`, `crates/opforge-families/src/riscv32/tests.rs`, `examples/riscv32/rv32m_integer.asm`, `examples/riscv32/rv32m_negative.asm`, `examples/reference/riscv32/rv32m_integer.hex`, `examples/reference/riscv32/rv32m_integer.lst`, `examples/reference/riscv32/rv32m_negative.err`, and `crates/opforge-asm/src/tests.rs`.
   - Full quality gates: focused byte-exact `MUL`, high-half multiply, divide, and remainder tests; divide-by-zero and signed-overflow encoding coverage; focused negative tests for malformed M-extension operands; focused public example/reference tests; `scripts/workflow/run_rust_quality_gate.sh`.
@@ -137,9 +137,9 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
 
 ## Milestones
 
-- [ ] Milestone 1: RV32IM has a registered, complete family-local hardcoded Rust module.
+- [x] Milestone 1: RV32IM has a registered, complete family-local hardcoded Rust module.
 - [x] Milestone 2: Checked-in RV32I examples and reviewed reference outputs prove the public hardcoded assembler path.
-- [ ] Milestone 3: Checked-in RV32M examples and reviewed reference outputs prove the complete public hardcoded RV32IM assembler path.
+- [x] Milestone 3: Checked-in RV32M examples and reviewed reference outputs prove the complete public hardcoded RV32IM assembler path.
 - [ ] Milestone 4: Generic package generation accepts family contributions without RISC-V-specific knowledge.
 - [ ] Milestone 5: The generated package executes RV32IM with hardcoded-authority parity, checked-in corpus coverage, and no fallback.
 - [ ] Milestone 6: The deterministic architecture-boundary guard and documentation are closed.

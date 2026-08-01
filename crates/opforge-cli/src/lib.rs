@@ -3,7 +3,7 @@
 
 use std::fs::OpenOptions;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -1070,7 +1070,7 @@ pub fn run_main() {
         }
     };
 
-    let use_color = std::env::var("NO_COLOR").is_err();
+    let use_color = std::env::var("NO_COLOR").is_err() && io::stderr().is_terminal();
     match run_with_validated_cli_with_context(&cli, &cli_config) {
         Ok(reports) => {
             if let Err(message) =

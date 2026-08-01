@@ -1,0 +1,50 @@
+opForge Assembler v0.9.7 | full-runtime | bundled
+ADDR    BYTES                    LINE  SOURCE
+------  -----------------------  ----  ------
+----                                1  ; RV32I upper-immediate, register-immediate, and register-register forms.
+----                                2          .cpu rv32i
+----                                3  
+0000    B7 52 34 12                 4          lui t0, 74565
+0004    17 F3 FF FF                 5          auipc t1, 1048575
+----                                6  
+0008    13 85 F5 7F                 7          addi a0, a1, 2047
+000C    13 A6 76 00                 8          slti a2, a3, 7
+0010    13 B7 87 00                 9          sltiu a4, a5, 8
+0014    13 C8 58 05                10          xori a6, a7, 85
+0018    13 E4 14 00                11          ori s0, s1, 1
+001C    13 F9 09 01                12          andi s2, s3, 16
+0020    13 9A FA 01                13          slli s4, s5, 31
+0024    13 DB EB 01                14          srli s6, s7, 30
+0028    13 DC DC 41                15          srai s8, s9, 29
+----                               16  
+002C    B3 02 73 00                17          add t0, t1, t2
+0030    33 8E EE 41                18          sub t3, t4, t5
+0034    B3 1F B5 00                19          sll t6, a0, a1
+0038    33 A6 E6 00                20          slt a2, a3, a4
+003C    B3 37 18 01                21          sltu a5, a6, a7
+0040    33 C4 24 01                22          xor s0, s1, s2
+0044    B3 59 5A 01                23          srl s3, s4, s5
+0048    33 DB 8B 41                24          sra s6, s7, s8
+004C    B3 6C BD 01                25          or s9, s10, s11
+0050    B3 72 73 00                26          and t0, t1, t2
+----                               27  
+----                               28          .end
+
+Lines: 28  Errors: 0  Warnings: 0
+
+SYMBOL TABLE
+
+(none)
+
+Total memory is 84 bytes
+
+GENERATED OUTPUT
+
+ADDR    BYTES
+------  -----------------------
+0000    B7 52 34 12 17 F3 FF FF 13 85 F5 7F 13 A6 76 00
+0010    13 B7 87 00 13 C8 58 05 13 E4 14 00 13 F9 09 01
+0020    13 9A FA 01 13 DB EB 01 13 DC DC 41 B3 02 73 00
+0030    33 8E EE 41 B3 1F B5 00 33 A6 E6 00 B3 37 18 01
+0040    33 C4 24 01 B3 59 5A 01 33 DB 8B 41 B3 6C BD 01
+0050    B3 72 73 00

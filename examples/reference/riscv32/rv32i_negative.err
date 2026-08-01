@@ -1,0 +1,9 @@
+Assembly failed:
+4: ERROR [asm402]
+    2 |         .cpu rv32i
+    3 | 
+    4 |         lw a0, sp
+      |                ^
+    5 |         addi a0, a1, 2048
+    6 |         beq a0, a1, 3
+ERROR: expected offset(base-register) memory operand for lw

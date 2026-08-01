@@ -459,6 +459,11 @@ pub(crate) const NATIVE_REFERENCE_EXCLUSION_RULES: &[NativeReferenceExclusionRul
             "the manifest runner does not yet stage the z80 package through the native CLI reference path, so this family remains explicitly excluded in the first slice",
     },
     NativeReferenceExclusionRule {
+        matcher: NativeReferencePathMatcher::Prefix("examples/riscv32/"),
+        reason:
+            "the manifest runner cannot load the RV32I package until the package-generation slice is complete, so these examples remain explicitly excluded before that path exists",
+    },
+    NativeReferenceExclusionRule {
         matcher: NativeReferencePathMatcher::Prefix("examples/motorola68000/amigaos/"),
         reason:
             "these AmigaOS examples currently validate Rust-side hunk/reference behavior, but the manifest runner does not yet compare native CLI outputs for AmigaOS artifact surfaces",

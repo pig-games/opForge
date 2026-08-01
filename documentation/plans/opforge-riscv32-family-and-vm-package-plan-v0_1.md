@@ -79,7 +79,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
   - Commit outcome: the complete in-scope hardcoded RV32I authority is available through the registered family handler.
   - Definition of done: all RV32I base instruction classes declared in the Goal are encoded; branch/jump displacement alignment and bounds are rejected before bytes are emitted; no RISC-V behavior appears outside the family-local directory.
 
-- [ ] Item 5: add reviewed RV32I examples and reference outputs for hardcoded coverage
+- [x] Item 5: add reviewed RV32I examples and reference outputs for hardcoded coverage
   - Source requirement or finding IDs: User request to include example and reference coverage; Items 2 through 4 hardcoded authority; repository fixture/reference regeneration policy.
   - Expected files: `examples/riscv32/rv32i_integer.asm`, `examples/riscv32/rv32i_memory_control.asm`, `examples/riscv32/rv32i_negative.asm`, `examples/reference/riscv32/rv32i_integer.hex`, `examples/reference/riscv32/rv32i_memory_control.hex`, `examples/reference/riscv32/rv32i_negative.err`, and `crates/opforge-asm/src/tests.rs`.
   - Full quality gates: focused `examples_match_reference_outputs` selection for `riscv32`; focused public assembler test for each new example and its error case; `scripts/workflow/run_rust_quality_gate.sh`.
@@ -130,7 +130,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
 ## Milestones
 
 - [ ] Milestone 1: RV32I has a registered, complete family-local hardcoded Rust module.
-- [ ] Milestone 2: Checked-in RV32I examples and reviewed reference outputs prove the public hardcoded assembler path.
+- [x] Milestone 2: Checked-in RV32I examples and reviewed reference outputs prove the public hardcoded assembler path.
 - [ ] Milestone 3: Generic package generation accepts family contributions without RISC-V-specific knowledge.
 - [ ] Milestone 4: The generated package executes RV32I with hardcoded-authority parity, checked-in corpus coverage, and no fallback.
 - [ ] Milestone 5: The deterministic architecture-boundary guard and documentation are closed.

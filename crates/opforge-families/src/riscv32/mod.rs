@@ -3,3 +3,8 @@
 //! RISC-V 32-bit family implementation.
 
 pub mod module;
+pub mod operand;
+pub mod table;
+
+#[cfg(test)]
+mod tests;

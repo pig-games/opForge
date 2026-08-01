@@ -3,13 +3,15 @@
 //! RISC-V 32-bit family and CPU registration.
 
 use opcore::parser::Expr;
-use opcore::tokenizer::Span;
 use registry::cpu::{CpuFamily, CpuType};
 use registry::family::{AssemblerContext, EncodeResult, FamilyParseError};
 use registry::registry::{
     CpuHandlerDyn, CpuModule, DialectModule, FamilyHandlerDyn, FamilyModule, FamilyOperandSet,
     OperandSet,
 };
+
+use super::operand::{parse_operands, FamilyOperand};
+use super::table;
 
 pub const FAMILY_ID: CpuFamily = CpuFamily::new("riscv32");
 pub const CPU_ID: CpuType = CpuType::new("rv32i");
@@ -35,12 +37,16 @@ impl FamilyModule for Riscv32FamilyModule {
         DIALECT_RISCV
     }
 
+    fn register_ids(&self) -> &'static [&'static str] {
+        table::REGISTER_IDS
+    }
+
     fn dialects(&self) -> Vec<Box<dyn DialectModule>> {
         vec![Box::new(RiscvDialect)]
     }
 
     fn handler(&self) -> Box<dyn FamilyHandlerDyn> {
-        Box::new(Riscv32UnsupportedHandler)
+        Box::new(Riscv32FamilyHandler)
     }
 }
 
@@ -92,26 +98,37 @@ impl DialectModule for RiscvDialect {
     }
 }
 
-struct Riscv32UnsupportedHandler;
+#[derive(Clone)]
+struct Riscv32FamilyOperands {
+    _operands: Vec<FamilyOperand>,
+}
 
-impl FamilyHandlerDyn for Riscv32UnsupportedHandler {
+impl FamilyOperandSet for Riscv32FamilyOperands {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn clone_box(&self) -> Box<dyn FamilyOperandSet> {
+        Box::new(self.clone())
+    }
+}
+
+struct Riscv32FamilyHandler;
+
+impl FamilyHandlerDyn for Riscv32FamilyHandler {
     fn family_id(&self) -> CpuFamily {
         FAMILY_ID
     }
 
     fn parse_operands(
         &self,
-        _mnemonic: &str,
-        _exprs: &[Expr],
+        mnemonic: &str,
+        exprs: &[Expr],
     ) -> Result<Box<dyn FamilyOperandSet>, FamilyParseError> {
-        Err(FamilyParseError::new(
-            "RISC-V operand parsing is not implemented",
-            Span {
-                line: 1,
-                col_start: 1,
-                col_end: 1,
-            },
-        ))
+        let operands = parse_operands(mnemonic, exprs)?;
+        Ok(Box::new(Riscv32FamilyOperands {
+            _operands: operands,
+        }))
     }
 
     fn encode_instruction(
@@ -123,14 +140,16 @@ impl FamilyHandlerDyn for Riscv32UnsupportedHandler {
         EncodeResult::error("RISC-V instruction encoding is not implemented")
     }
 
-    fn is_register(&self, _name: &str) -> bool {
-        false
+    fn is_register(&self, name: &str) -> bool {
+        table::is_register(name)
     }
 
     fn is_condition(&self, _name: &str) -> bool {
         false
     }
 }
+
+struct Riscv32UnsupportedHandler;
 
 impl CpuHandlerDyn for Riscv32UnsupportedHandler {
     fn cpu_id(&self) -> CpuType {

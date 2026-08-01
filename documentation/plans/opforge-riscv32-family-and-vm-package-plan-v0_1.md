@@ -55,7 +55,7 @@ The current `opforge-vm/src/builder.rs` includes family-specific construction lo
   - Commit outcome: the default registry resolves the documented RV32I CPU name and aliases, exposes exactly one RISC-V family/canonical dialect, and records the family-local ownership structure.
   - Definition of done: all names and alias decisions are family-local constants/data; the registration test proves existing family stacks remain available; generic crates contain no RISC-V mnemonic, register, encoding, or operand-form data.
 
-- [ ] Item 2: define the RV32I register and operand grammar
+- [x] Item 2: define the RV32I register and operand grammar
   - Source requirement or finding IDs: User request that the first phase is a hardcoded Rust module; RV32I scope defined in this plan.
   - Expected files: `crates/opforge-families/src/riscv32/table.rs`, `crates/opforge-families/src/riscv32/operand.rs`, and `crates/opforge-families/src/riscv32/tests.rs`.
   - Full quality gates: focused register-alias and operand-parser tests; `scripts/workflow/run_rust_quality_gate.sh`.

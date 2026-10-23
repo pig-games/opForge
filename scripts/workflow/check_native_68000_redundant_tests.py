@@ -34,6 +34,7 @@ from typing import Sequence
 
 
 DEFAULT_SCAN_ROOT = Path("native/motorola68000")
+SOURCE_SUFFIXES = frozenset({".asm", ".i"})
 
 DATA_REG_RE = r"[dD][0-7]"
 WIDTH_RE = r"[bBwWlL]"
@@ -858,16 +859,23 @@ def apply_safe_fixes(lines: list[str], findings: Sequence[Finding]) -> list[str]
 
 
 def iter_asm_files(paths: Sequence[Path]) -> list[Path]:
+    """Scan physical sources once, including routines moved into literal facets.
+
+    Keep each file's own line numbers and instruction boundaries; do not expand
+    includes or join instruction sequences across files for automatic fixes.
+    """
     result: list[Path] = []
 
     for path in paths:
         if path.is_file():
-            if path.suffix.lower() == ".asm":
+            if path.suffix.lower() in SOURCE_SUFFIXES:
                 result.append(path)
             continue
 
         if path.is_dir():
-            result.extend(sorted(path.rglob("*.asm")))
+            result.extend(
+                sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SOURCE_SUFFIXES)
+            )
 
     seen: set[Path] = set()
     unique: list[Path] = []
@@ -941,7 +949,7 @@ def run(argv: Sequence[str]) -> int:
         "paths",
         nargs="*",
         type=Path,
-        help="Files or directories to scan. Defaults to native/motorola68000.",
+        help=".asm/.i files or directories to scan. Defaults to native/motorola68000.",
     )
     parser.add_argument(
         "--write",
@@ -984,7 +992,7 @@ def run(argv: Sequence[str]) -> int:
     asm_files = iter_asm_files(scan_paths)
 
     if not asm_files:
-        print("No .asm files found.", file=sys.stderr)
+        print("No .asm/.i files found.", file=sys.stderr)
         return 2
 
     all_findings: list[Finding] = []
@@ -1018,7 +1026,7 @@ def run(argv: Sequence[str]) -> int:
 
     if args.inventory or args.inventory_summary or args.inventory_suspicious_only:
         print(
-            f"Inventory scanned {len(asm_files)} .asm file(s); "
+            f"Inventory scanned {len(asm_files)} .asm/.i file(s); "
             f"{len(all_inventory_sites)} total tst.* site(s); "
             f"{len(filtered_inventory_sites)} reported."
         )
@@ -1031,7 +1039,7 @@ def run(argv: Sequence[str]) -> int:
     report_only_count = len(all_findings) - autofixable_count
 
     print(
-        f"Scanned {len(asm_files)} .asm file(s); "
+        f"Scanned {len(asm_files)} .asm/.i file(s); "
         f"{len(all_findings)} finding(s): "
         f"{autofixable_count} autofixable, {report_only_count} report-only."
     )

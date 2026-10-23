@@ -41,6 +41,33 @@ VM execution -> VM peers + caller-supplied requests/services
 This is a responsibility model, not an assertion that all imports form a strict
 layered DAG. The current retained reverse dependencies are below.
 
+## Lexical session source organization
+
+`assembler/symbols/scopes.asm` owns one lexical session and its public ABI. Its
+literal facets share that module's state, private routines and code section;
+they are source navigation boundaries, not independently callable modules.
+
+| Facet in `assembler/symbols/` | Responsibility |
+| --- | --- |
+| `scope_session.i` | Session/file lifetime, identity allocation and common name binding. |
+| `scope_bindings.i` | Occurrence plans, member proxies and name availability. |
+| `scope_operand_identities.i` | Package-provided register identities and temporary iterators. |
+| `scope_configuration.i` | Configuration statements and typed snapshot transfer/remapping. |
+| `scope_records.i` | Ordinary record lowering, earlier references and updates. |
+| `scope_completion.i` | Staged finalization, forward binding and nominal identities. |
+| `scope_declarations.i` | Module authorization, labels, repetition and scope declarations. |
+| `scope_lookup.i` | Name composition, lexical hash lookup and keyword lookup. |
+| `scope_templates.i` | Directive classification and declaration-context template binding. |
+
+The owner retains imports, layouts, the directive table, statement-role handling
+and conditional debug metadata. Preserve facet order: public/private visibility
+and emitted instruction/table order cross these boundaries. A nested `VIEW`
+frame owns its entry copies; publish updates before rereading, and never retain
+backing-store pointers across growth. Configuration and templates reuse the same
+name binder rather than implementing separate lookup rules. Independent module
+extraction would require an explicit state/ABI design; literal inclusion does
+not provide that isolation.
+
 ## Reviewed assembler dependencies from VM/package owners
 
 The import guard rejects `opforge.cli.*` and `opforge.assembler.*` dependencies

@@ -7,7 +7,7 @@ Usage:
   scripts/workflow/run_native_68000_format_gate.sh [--help] [--check|--write]
 
 Runs the repository-native Motorola 68000 formatter pass against the supported
-AmigaOS root sources using the shared repository formatter config:
+AmigaOS root sources and lexical-session facets using the shared formatter config:
   - default / --check: verify formatting without writing changes
   - --write: apply formatting changes in place
 
@@ -67,3 +67,12 @@ args=(
 
 printf '==> Run native Motorola 68000 formatter gate (%s)\n' "${mode#--fmt-}"
 cargo run -p cli --bin opforge -- "${args[@]}"
+
+# The project's normal formatter discovery selects .asm module sources. Keep
+# the routines extracted from scopes.asm covered as explicit .i inputs, without
+# changing the source-extension policy for module discovery.
+scope_args=(--cpu 68020 --input-asm-ext i "${mode}" --fmt-config "${config_path}")
+for facet in native/motorola68000/amigaos/assembler/symbols/scope_*.i; do
+  scope_args+=(-i "${facet}")
+done
+cargo run -p cli --bin opforge -- "${scope_args[@]}"

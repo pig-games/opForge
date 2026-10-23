@@ -21,6 +21,42 @@ SPEC.loader.exec_module(checker)
 
 
 class Native68000RedundantTestsInventoryTest(unittest.TestCase):
+    def test_source_discovery_includes_facets_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            module = root / "scopes.asm"
+            facet = root / "scope_records.i"
+            module.write_text('.include "scope_records.i"\n', encoding="utf-8")
+            facet.write_text(
+                "helper\t.block\n    move.l d0,d1\n    tst.l d1\n    bne.w done\n", encoding="utf-8"
+            )
+            (root / "notes.md").write_text("ignored", encoding="utf-8")
+
+            self.assertEqual(set(checker.iter_asm_files([root, facet])), {module, facet})
+            self.assertEqual(checker.iter_asm_files([facet]), [facet])
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc = checker.run([str(root), str(facet)])
+            self.assertEqual(rc, 0)
+            self.assertIn(f"{facet}:3:", stdout.getvalue())
+            self.assertIn("Scanned 2 .asm/.i file(s); 1 finding(s)", stdout.getvalue())
+
+    def test_facets_keep_macro_and_file_boundaries_for_fixes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            module = root / "owner.asm"
+            facet = root / "helper.i"
+            module.write_text("    move.l d0,d1\n", encoding="utf-8")
+            original = (
+                "    tst.l d1\n    bne.w done\n"
+                "check .macro\n    jsr unknownHelper\n    tst.l d0\n"
+                "    bne.w fail\n.endmacro\n"
+            )
+            facet.write_text(original, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(checker.run([str(root), "--write"]), 0)
+            self.assertEqual(facet.read_text(encoding="utf-8"), original)
+
     def test_inventory_classifies_requested_categories(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

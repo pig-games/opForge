@@ -59,7 +59,19 @@ KNOWN_DEFINED_POINTER = KNOWN_DEFINED+memory.Block.Pointer
 KNOWN_OWNER = KNOWN_DEFINED+memory.Block.Used+4
 PARAM_OWNER = KNOWN_OWNER+values.OWNER_BYTES
 EXPRESSION_SCRATCH = PARAM_OWNER+values.OWNER_BYTES
-SCRATCH_BYTES = EXPRESSION_SCRATCH+256
+	.priv
+RouteRow	.struct
+Name	.long ?
+Owner	.word ?  ; zero marks an invalid cache row
+Count	.word ?  ; import append generation
+Alias	.word ?  ; Item ordinal+1; zero means completed no-alias route
+Prefix	.word ?  ; first dot offset in original spelling
+.endstruct
+ROUTE_ROWS = 256
+ROUTE_ROW_BYTES = RouteRow.Prefix+2
+ROUTES = EXPRESSION_SCRATCH+256
+	.pub
+SCRATCH_BYTES = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
 PROXY = 8
 PARAMETER_CLAIMED = $40; import-owned complete incoming parameter-set claim
 	.priv
@@ -279,6 +291,7 @@ bad
 
 ; A0=import state. Release every owned per-identity block; registers kept.
 release	.block
+	bsr.w clearRoutes
 	move.l d0, -(sp)
 	move.l a0, -(sp)
 	lea ITEMS(a0), a0
@@ -1784,6 +1797,21 @@ resolveQualified
 	movea.l a0, a2
 	moveq #0, d6
 	move.w records.Entry.Length(a3), d6
+.ifndef OPFORGE_REFERENCE_LOOKUP
+	bsr.w getRoute
+	bne.w routeMiss
+	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
+	tst.w d7
+	beq.w exact
+	move.l d7, d0
+	subq.w #1, d0
+	mulu.w #ITEM_BYTES, d0
+	movea.l ITEMS_POINTER(a4), a1
+	adda.l d0, a1
+	bra.w aliasFound
+routeMiss
+	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_MISSES, #1
+.endif
 	moveq #0, d5
 prefix
 	cmp.w d6, d5
@@ -1823,6 +1851,10 @@ aliasLoop
 	bne.w aliasNext
 	bsr.w prefixEqual
 	bne.w aliasNext
+.ifndef OPFORGE_REFERENCE_LOOKUP
+	bsr.w putRoute
+.endif
+aliasFound
 	moveq #0, d0
 	move.w Item.Target(a1), d0
 	lea ImportsLocal.NameB+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
@@ -1859,7 +1891,7 @@ fullPaths
 	moveq #0, d3
 fullLoop
 	tst.w d7
-	beq.w exact
+	beq.w fullPathsReady
 	move.l d7, d0
 	subq.w #1, d0
 	mulu.w #ITEM_BYTES, d0
@@ -1887,6 +1919,11 @@ fullNext
 	moveq #0, d7
 	move.w Item.Next(a1), d7
 	bra.w fullLoop
+fullPathsReady
+.ifndef OPFORGE_REFERENCE_LOOKUP
+	; D7 is zero only after the complete ambiguity-checked path scan.
+	bsr.w putRoute
+.endif
 exact
 	move.w (sp), d0
 	btst #records.TEMPLATE_PROXY_BIT, d0
@@ -3551,6 +3588,7 @@ fold	.block
 done
 	rts
 	.bend  ; fold
+	.include "import_routes.i"
 	.include "../language/template_exposure.i"
 	.priv
 ; A0=owned Block,D0=row count,D1=row width. No Used/count publication.

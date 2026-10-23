@@ -53,7 +53,7 @@ fn assemble(source: &str, defines: &[String], output: &str) -> Vec<u8> {
 
 fn wrapper(sites: &str, stub: bool) -> String {
     let stub = if stub {
-        ".module opforge.debug.hotspot_profile\n.cpu 68020\n.pub\nARITHMETIC_OVERFLOW = 32\n.section code,kind=code\nclear .block\n rts\n.bend\nenter .block\n rts\n.bend\nleave .block\n rts\n.bend\nreport .block\n rts\n.bend\n.endsection\n.section code,kind=code\nErrors .long 0\nStopped .long 0\nCounters .long 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n.endsection\n.endmodule\n"
+        ".module opforge.debug.hotspot_profile\n.cpu 68020\n.pub\nARITHMETIC_OVERFLOW = 32\n.section code,kind=code\nclear .block\n rts\n.bend\nenter .block\n rts\n.bend\nleave .block\n rts\n.bend\nreport .block\n rts\n.bend\n.endsection\n.section code,kind=code\nErrors .long 0\nStopped .long 0\nCounters .long 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n.endsection\n.endmodule\n"
     } else {
         ""
     };
@@ -110,12 +110,14 @@ fn native_hotspot_telemetry_wrappers_preserve_ccr_before_argument_setup() {
 // Expected observations are explicit scenario facts, not a second profiler.
 // Fields: invocation count, completed own samples, timing windows, inclusive, exclusive.
 type Slot = [u32; 5];
+const WORK_COUNTER_COUNT: usize = 18;
+const REPORT_ROWS: usize = 3 + 3 * 32 + WORK_COUNTER_COUNT;
 struct Probe {
     code: String,
     rows: Vec<[u32; 4]>,
     checks: usize,
     period: u32,
-    counters: [u32; 16],
+    counters: [u32; WORK_COUNTER_COUNT],
     seed: u32,
 }
 impl Probe {
@@ -150,7 +152,7 @@ compare_{serial}
     }
     fn clear(&mut self) {
         self.checked(".HOTSPOT_CLEAR", 0);
-        self.counters = [0; 16];
+        self.counters = [0; WORK_COUNTER_COUNT];
     }
     fn enter(&mut self, slot: u32) {
         self.checked(&format!(".HOTSPOT_ENTER #{slot}"), 31);
@@ -178,6 +180,7 @@ compare_{serial}
         slots: [Slot; 32],
     ) {
         self.checked(".HOTSPOT_REPORT a6", 31);
+        let first_row = self.rows.len();
         self.rows.extend([
             [500, 1, errors, self.period],
             [501, frequency, depth[0], depth[1]],
@@ -194,6 +197,7 @@ compare_{serial}
         for (id, value) in self.counters.into_iter().enumerate() {
             self.rows.push([608 + id as u32, id as u32, value, 0]);
         }
+        assert_eq!(self.rows.len() - first_row, REPORT_ROWS);
     }
 }
 
@@ -202,7 +206,7 @@ fn probe_source(period: u32, seed: u32) -> String {
         code: String::new(),
         rows: Vec::new(),
         checks: 0,
-        counters: [0; 16],
+        counters: [0; WORK_COUNTER_COUNT],
         period,
         seed,
     };
@@ -220,7 +224,7 @@ fn probe_source(period: u32, seed: u32) -> String {
         // Report preservation with CCR=0 as well as the report method's 31.
         if flags == 0 {
             p.checked(".HOTSPOT_REPORT a6", 0);
-            let rows = p.rows[p.rows.len() - 115..].to_vec();
+            let rows = p.rows[p.rows.len() - REPORT_ROWS..].to_vec();
             p.rows.extend(rows);
         }
     }
@@ -308,11 +312,15 @@ fn probe_source(period: u32, seed: u32) -> String {
     // Exact counters use immediate, register and memory operands without clocks.
     // All IDs exercise positive updates and full passive ABI preservation.
     p.clear();
-    for id in 0..16 {
+    for id in 0..WORK_COUNTER_COUNT {
         p.checked(&format!(".HOTSPOT_COUNT {id},#{}", id + 1), 0);
         p.checked(&format!(".HOTSPOT_COUNT {id},#2"), 31);
         p.counters[id] = id as u32 + 3;
     }
+    p.checked(".HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS,#16", 0);
+    p.counters[16] += 16;
+    p.checked(".HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_MISSES,#18", 31);
+    p.counters[17] += 18;
     p.checked(".HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES,d0", 31);
     p.counters[7] += 0x101;
     p.checked(".HOTSPOT_COUNT HOTSPOT_LOOKUP_COMPARE_BYTES,Seeds", 0);
@@ -360,6 +368,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     // Clear recovers both sampled observer and work counters after failure.
     p.clear();
     p.report(0, 0, [0, 0], 0, [[0; 5]; 32]);
+    assert_eq!(p.rows.last(), Some(&[625, 17, 0, 0]));
     let table = p
         .rows
         .iter()

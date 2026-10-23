@@ -4480,6 +4480,9 @@ mod native_canonical_bindings;
 #[path = "tests/native_fragment_controls.rs"]
 mod native_fragment_controls;
 #[cfg(test)]
+#[path = "tests/native_import_routes.rs"]
+mod native_import_routes;
+#[cfg(test)]
 #[path = "tests/native_source_controls.rs"]
 mod native_source_controls;
 #[cfg(test)]

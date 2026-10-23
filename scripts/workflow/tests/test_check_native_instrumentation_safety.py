@@ -18,6 +18,15 @@ class InstrumentationSafetyTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(validate_text("native/motorola68000/amigaos/x.asm", text))
 
+    def test_raw_call_checks_operand_not_comment(self):
+        path = "native/motorola68000/amigaos/x.asm"
+        for line in ("jsr closeIncludes ; diagnostic profiles need long reach",
+                     "; jsr debugPrint is forbidden"):
+            self.assertEqual(validate_text(path, line), [])
+        for line in ("jsr debugPrint ; ordinary comment", "entry jsr debugPrint",
+                     "entry: bsr.w debugPrint"):
+            self.assertTrue(validate_text(path, line))
+
     def test_approved_macro_at_branch_boundary_passes(self):
         text = "cmp.l d0,d1\n.DEBUG_ASSERT_SPAN_IN_TEXT CONTRACT_X\nbeq.s done"
         self.assertEqual(validate_text("native/motorola68000/amigaos/x.asm", text), [])

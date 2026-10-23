@@ -453,7 +453,7 @@ cleanup
 	clr.l PrivateTextChecked
 	clr.l PrivateTextUnsafe
 	.CAPTURE_LIFE_PHASE #capture_life.CLEANUP
-	bsr.w closeIncludes
+	jsr closeIncludes  ; diagnostic profiles can move this helper beyond word reach
 	bsr.w closeSource
 	bsr.w closeInput
 	lea PreparedView, a0

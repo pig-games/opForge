@@ -419,7 +419,7 @@ publication can alternate these sessions. Neither macro adds release code, retai
 pointers, counters or clocks.
 Those are work counts rather than unique records or successful semantics.
 
-Generic `binary_memory.grow` counters cover every successful allocation and its
+Generic `memory.grow` counters cover every successful allocation and its
 actual `Used` copy across this execute, including unrelated owners. Retained
 arena reserves bracket a separate attribution context. On successful growth,
 the observer considers current retained capacity plus the new allocation before
@@ -566,8 +566,8 @@ CCR and stack depth. Measured-call wrappers forward the callee's result
 registers and flags.
 Slot arguments are operands, for example `#HOTSPOT_NAME_BIND`.
 
-The observer has 1,756 bytes of fixed static storage: 32 counter/timing rows,
-16 exact work counters,
+The observer has 1,764 bytes of fixed static storage: 32 counter/timing rows,
+18 exact work counters,
 a bounded 32-frame nesting stack and metadata. It allocates nothing and emits
 only one terminal report. `memory_profile.readClock` is a separately gated
 bridge to its already-open timer: A0 receives the high/low E-clock timestamp,
@@ -608,22 +608,22 @@ exact work counts remain independently useful.
 
 | Slot | Actual instrumented boundary |
 |---:|---|
-| 0 | `binary_frontend.captureLine` |
-| 1 | `binary_frontend.captureCandidates` |
-| 2 | `binary_capture.create` |
-| 3 | Retained append copy in `binary_source_schedule.i` |
-| 4 | `binary_memory.grow`, including allocation/copy/release |
-| 5 | `binary_frontend.replayLine` |
-| 6 | `binary_frontend.previewCapture` |
-| 7 | `binary_frontend.writeTokens` |
-| 8 | `binary_frontend.bind` |
-| 9 | `binary_scopes.bindName` |
-| 10 | `binary_imports.resolve` |
-| 11 | `binary_expression.compileMode` |
-| 12 | `binary_frontend.processRecord` |
-| 13 | `binary_frontend.bindCapturedPlan` |
-| 14 | `binary_frontend.tokenizeLine` |
-| 15 | `binary_scopes.lookup` |
+| 0 | `frontend.captureLine` |
+| 1 | `frontend.captureCandidates` |
+| 2 | `capture.create` |
+| 3 | Retained append copy in `source/schedule.i` |
+| 4 | `memory.grow`, including allocation/copy/release |
+| 5 | `frontend.replayLine` |
+| 6 | `frontend.previewCapture` |
+| 7 | `frontend.writeTokens` |
+| 8 | `frontend.bind` |
+| 9 | `scopes.bindName` |
+| 10 | `imports.resolve` |
+| 11 | `expression.compileMode` |
+| 12 | `frontend.processRecord` |
+| 13 | `frontend.bindCapturedPlan` |
+| 14 | `frontend.tokenizeLine` |
+| 15 | `scopes.lookup` |
 | 16 | `processRecord` source-control callback |
 | 17 | Declaration normalization |
 | 18 | Conditional processing |
@@ -646,12 +646,12 @@ Terminal progress uses decimal phases 500 (schema 1, error bits, period),
 stopped state). For slot `i`, phases `512+3*i` through `514+3*i` contain
 `id/calls/completed-own-samples`, `completed-timing-windows/inclusive-high/low`
 and `exclusive-high/low/reserved-zero`. Work counter `i` uses phase `608+i`, with `id/value/reserved-zero`.
-There are exactly 115 rows. MEMD remains
+There are exactly 117 rows. MEMD remains
 2,280 bytes; capture accounting is unchanged.
 
 Exact counters do not read the clock or call an observer routine. Updates
 preserve CCR and D0, saturate on overflow and stop observation on the same
-arithmetic-error bit. Counter identities must be compile-time indices in `0..15`, **without**
+arithmetic-error bit. Counter identities must be compile-time indices in `0..17`, **without**
 `#`; the amount is a long source operand. For example:
 
 ```asm
@@ -684,6 +684,7 @@ status branch immediately after the wrapper.
 | `LOOKUP_NAME_COMPARES` | Namespace/length-compatible name comparisons started |
 | `LOOKUP_COMPARE_BYTES` | Byte pairs compared, including a mismatch pair |
 | `LOOKUP_HITS`, `LOOKUP_MISSES` | Lookups finishing with a match or exhausted chain |
+| `IMPORT_ROUTE_HITS`, `IMPORT_ROUTE_MISSES` | Qualified import resolutions reusing a route or entering the original alias/full-path scan |
 
 An empty representation is a pruning **candidate**, not proof of no side effects.
 Conditional, scope, module and macro controls may emit nothing yet change state;

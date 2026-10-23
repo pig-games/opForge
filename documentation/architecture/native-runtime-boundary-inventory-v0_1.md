@@ -1,7 +1,7 @@
 # Native runtime boundary inventory
 
-This is a reviewed static inventory of 25 selected native ownership boundaries,
-including their literal helper includes (76 unique source files). It is not an
+This is a reviewed static inventory of 26 selected native ownership boundaries,
+including their literal helper includes (81 unique source files). It is not an
 inventory of every native module or proof of runtime parity.
 The complementary [import contract](native-runtime-boundary-contract-v0_1.md)
 documents the retained typed-value and package-validation dependencies beyond
@@ -14,6 +14,7 @@ the selected VM surfaces here; those semantic edges are not wire-only imports.
 | CLI entry | Resolve arguments, input and target; construct the driver request and present results. No grammar or encoding. |
 | Assembly driver and helpers | Acquire and order sources, coordinate private module compilation, publish stored interfaces, manage capture/prepared storage lifetimes and route finalized outputs. The shared persistent `.ofm` image is adopted for incremental reuse and final linking; its validity metadata is invalidated before replacement. Publication retires the pending image borrow. |
 | Preparation/frontend | Bind numeric source records, construct bounded VM requests and coordinate shared declarations/templates. Included request builders borrow session storage; grammar and expansion remain with shared language/VM owners. |
+| Import routing | Resolve generic alias and full-path routes with a bounded ordinal cache. Provider lookup, binding, target availability and declaration semantics remain with their existing owners and are checked on each resolution. |
 | Layout, dependencies and sections | Select reachable units, resolve availability, size/place sections and emit bytes/fixups. Shared directive dispatch precedes instruction encoding; unresolved directives do not fall through. Instruction candidates, predicates and encodings remain package-defined. |
 | Module provider | Resolve demanded exports, remap identities and hydrate templates from stored interfaces. Canonical lookup keys use internal scope binders that preserve source qualification and writer first-name metadata. No CPU parsing. |
 | Output plan and Hunk image | Validate finalized geometry and serialize caller-owned bytes/relocations. No source acquisition or instruction selection. |
@@ -109,6 +110,18 @@ Literal include closure (6 files): `native/motorola68000/amigaos/debug/telemetry
 Routines: `configure`, `deferCompile`, `configureBuiltin`, `isBuiltin`, `capsuleSpan`, `singleSymbol`, `bindFields`, `rawTokenEnd`, `compile`, `compileUnfolded`, `compileValue`, `compileValueUnfolded`, `compileMode`, `requiresTyped`, `compoundSymbols`, `bareTypeScalar`, `evaluate`, `evaluateWithSymbols`, `evaluateValue`.
 
 Imports: `opforge.vm.exprvm.runtime`, `opforge.assembler.prepare.fold`, `opforge.vm.exvm.runtime`, `opforge.assembler.prepare.expression_lowering`, `opforge.vm.exprvm.values_runtime`, `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.assembler.source.records`, `opforge.debug.runtime_profile`, `opforge.debug.memory_profile`, `opforge.debug.hotspot_profile`.
+
+## `opforge.assembler.symbols.imports`
+
+Source: `native/motorola68000/amigaos/assembler/symbols/imports.asm`
+
+Entry: `resolve`. Static routines: 67. Possible imports: 19. Section declarations: `code`, `data`.
+
+Literal include closure (10 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/binding_telemetry.i`, `native/motorola68000/amigaos/debug/binding_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/symbols/import_dependencies.i`, `native/motorola68000/amigaos/assembler/symbols/import_routes.i`, `native/motorola68000/amigaos/assembler/language/template_exposure.i`, `native/motorola68000/amigaos/assembler/language/template_keys.i`.
+
+Routines: `begin`, `reserveItems`, `reserveSelections`, `reserve`, `release`, `clearKnown`, `captureValue`, `invalidateMutable`, `configurationTarget`, `boundModuleTarget`, `line`, `reference`, `qualification`, `admit`, `referenceTemplate`, `referenceNamespace`, `demandReference`, `selectedTarget`, `finish`, `resolveTemplate`, `templateAliasTarget`, `templateAliasCandidate`, `validateSelected`, `resolve`, `targetDeclared`, `targetPublic`, `parameters`, `markParameterKey`, `claimParameterSet`, `storeParameter`, `seedParameter`, `evaluateScoped`, `entryLeafBytes`, `evaluateRange`, `evaluateKnown`, `setKnownScalar`, `evaluateValue`, `evaluateValueMode`, `nextParameterToken`, `wildcardTarget`, `prefixEqual`, `tokenName`, `entryName`, `entryLeaf`, `resolveStructMember`, `findDeclaredBind`, `findDeclared`, `globalBind`, `fold`, `reserveRows`, `seedDependency`, `clearRoutes`, `locateRoute`, `getRoute`, `putRoute`, `templateExposure`, `exposureImportHead`, `exposureLocalModule`, `exposureAdvanceItem`, `exposureRequest`, `exposureCursorCheck`, `exposureSpans`, `exposureSpanBound`, `exposureCommitCursor`, `exposurePublish`, `exposureCopy`, `statementKeywordBytes`.
+
+Imports: `opforge.assembler.symbols.name_store`, `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`, `opforge.assembler.symbols.scope_layout`, `opforge.assembler.symbols.lexical_store`, `opforge.assembler.modules.bindings`, `opforge.assembler.prepare.sections`, `opforge.assembler.prepare.expression`, `opforge.packages.format`, `opforge.assembler.source.records`, `opforge.assembler.symbols.bindings`, `opforge.assembler.values.values`, `opforge.assembler.values.structs`, `opforge.vm.exprvm.runtime`, `opforge.vm.exprvm.assignment`, `opforge.vm.prvm.packed_branch`, `opforge.debug.runtime_profile`, `opforge.debug.binding_diagnostic`, `opforge.debug.hotspot_profile`.
 
 ## `opforge.assembler.prepare.data`
 

@@ -14,7 +14,7 @@ def profile_rows(period=64, seed=0, calls=128, frequency=1000):
         rows[512 + 3 * index] = (index, calls, samples)
         rows[513 + 3 * index] = (samples, 0, 100 * samples)
         rows[514 + 3 * index] = (0, 40 * samples, 0)
-    for index in range(16):
+    for index in range(len(WORK_COUNTERS)):
         rows[608 + index] = (index, index * 11, 0)
     return rows
 
@@ -31,7 +31,7 @@ class HotspotTelemetryTests(unittest.TestCase):
     def test_no_rows_and_partial_and_duplicate(self):
         self.assertIsNone(decode_hotspot_telemetry('assembly done')['hotspot_summary'])
         rows = profile_rows()
-        del rows[623]
+        del rows[608 + len(WORK_COUNTERS) - 1]
         with self.assertRaisesRegex(HotspotTelemetryError, 'incomplete'):
             self.decode(rows)
         text = profile_text(profile_rows())
@@ -73,8 +73,8 @@ class HotspotTelemetryTests(unittest.TestCase):
         self.assertEqual(summary['work_counters'], {
             label: index * 11 for index, label in enumerate(WORK_COUNTERS)
         })
-        # A prior 16-slot profile is incomplete under the current protocol.
-        for phase in range(560, 624):
+        # Missing later slots and current counter rows is incomplete.
+        for phase in range(560, 608 + len(WORK_COUNTERS)):
             rows.pop(phase, None)
         with self.assertRaisesRegex(HotspotTelemetryError, 'incomplete'):
             self.decode(rows)

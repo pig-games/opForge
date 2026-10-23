@@ -23,25 +23,28 @@ storage/rebuild choices. Product debug includes resolve relative to their files.
 See the [native guide](../../native/README.md) for build and hardware commands.
 
 The latest full bare-CLI proof, dated **2026-10-23**, uses source manifest
-`fnv1a64:510337afb05c5cb8`: 279 inputs / 2,922,420 bytes. Under the established
+`fnv1a64:253bfe0e68779258`: 280 inputs / 2,926,069 bytes. Under the established
 8 MiB installed-Workbench/plain-background FS-UAE setup and 64 KiB stack,
-`opforge src --rebuild` completes cold in **280 s** and `opforge src` completes
-warm in **57 s**. Both exit zero and produce the complete **348,860-byte Hunk**
-exactly matching live Rust and the bootstrap. Cold rebuilds all 190 dependency
-modules; warm reuses all 190. The separate m68020 package is 478,042 bytes.
-The lexical scope owner is now organized into nine responsibility-based literal
-facets, with unchanged ABI, storage and complete executable bytes; see the
-[ownership contract](../architecture/native-runtime-boundary-contract-v0_1.md#lexical-session-source-organization).
+`opforge src --rebuild` completes cold in **226.62 s** and `opforge src` completes
+warm in **56.82 s** (CLI elapsed totals). Both exit zero and produce the complete
+**349,144-byte Hunk** exactly matching live Rust and the bootstrap. Cold rebuilds
+all 190 dependency modules; warm reuses all 190. The separate m68020 package is
+478,042 bytes.
 
-This proves completion in that 8 MiB setup, with unrestricted emulator CPU speed.
-Peak heap was not remeasured; neither physical 68020 timing nor 2 MiB fit follows.
-The engineering budget is **6.5 MiB process / 1.5 MiB OS**; the current pair does
-not independently remeasure that process split. The preceding 348,752-byte
-external-package snapshot passed A6000 cold/warm in **1,066/90 s**, with
-unrestricted hardware RAM. The current bare-CLI bundle awaits hardware testing.
-Exact identities, earlier qualified memory figures and retained performance
-comparisons live in [runtime and memory status](native-performance-diagnosis.md).
-Different source snapshots and machines are not an isolated speed comparison.
+A separate identical-input comparison of the bounded import-route cache reduces
+cold release time **278.36 → 230.02 s (17.4%)**, with effectively unchanged warm
+time. Separate accounting increases peak tracked heap **6,144 B**, to 4,498,264 B
+cold / 3,982,792 B warm, and cleanup returns ownership to zero. That comparison
+assembles the frozen 279-file reference input, not the slightly changed current
+source. Exact identities, sampling limits and the accounted process floor are in
+[runtime and memory status](native-performance-diagnosis.md).
+
+Completion proves fit in that 8 MiB setup at unrestricted emulator CPU speed.
+The engineering budget remains **6.5 MiB process / 1.5 MiB OS**; physical 68020
+timing and 2 MiB fit remain unqualified. The preceding 348,752-byte external-package
+snapshot passed A6000 cold/warm in **1,066/90 s** with unrestricted RAM. The current
+bundle awaits hardware testing. Different inputs and machines are not an isolated
+speed comparison.
 
 The last promotion-era ASM unit batch excluded the known
 `examples_match_reference_outputs` listing mismatch: implicit module wrappers

@@ -17,7 +17,10 @@ APPROVED_MACROS = {
 }
 FLAG_SETTER = re.compile(r"^\s*(?:cmp|tst|add|sub|and|or)\w*(?:\.\w+)?\b", re.I)
 BRANCH = re.compile(r"^\s*b(?:eq|ne|cc|cs|lt|le|gt|ge|hi|ls|mi|pl|vc|vs)\b", re.I)
-RAW_CALL = re.compile(r"\b(?:jsr|bsr(?:\.\w+)?)\s+.*(?:debug|diag|print)", re.I)
+RAW_CALL = re.compile(
+    r"^\s*(?:[A-Za-z_.$?][\w.$?]*:?\s+)?(?:jsr|bsr(?:\.\w+)?)\s+[^;\n]*(?:debug|diag|print)",
+    re.I,
+)
 PROHIBITED = re.compile(r"\b(?:LastErrorBuffer|RequestBuffer|ServiceBuffer)\b", re.I)
 FUNCTIONAL_BYTE_WARNING_OWNER = (
     "native/motorola68000/amigaos/assembler/driver_diagnostics.i"

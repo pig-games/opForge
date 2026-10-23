@@ -36,13 +36,14 @@ WORK_COUNTERS = (
     "CONDITION_CONSUMED", "LOOKUP_HASH_BYTES", "LOOKUP_CHAIN_PROBES",
     "LOOKUP_NAME_COMPARES", "LOOKUP_COMPARE_BYTES", "LOOKUP_HITS",
     "LOOKUP_MISSES", "LOOKUP_NAMESPACE_REJECTS", "LOOKUP_LENGTH_REJECTS",
-    "PROCESS_RECORDS",
+    "PROCESS_RECORDS", "IMPORT_ROUTE_HITS", "IMPORT_ROUTE_MISSES",
 )
 _LINE = re.compile(
     r"^progress p=([0-9a-fA-F]{8}) f=([0-9a-fA-F]{8}) "
     r"l=([0-9a-fA-F]{8}) r=([0-9a-fA-F]{8}) m=([0-9a-fA-F]{8})$"
 )
-_PHASES = {500, 501, 502} | set(range(512, 624))
+_COUNTER_PHASE = 608
+_PHASES = {500, 501, 502} | set(range(512, _COUNTER_PHASE + len(WORK_COUNTERS)))
 
 
 def expected_samples(calls: int, hotspot_id: int, period: int, seed: int) -> int:
@@ -116,9 +117,10 @@ def decode_hotspot_telemetry(text: str, *, terminal_complete: bool = True) -> di
         })
     work_counters = {}
     for counter_id, label in enumerate(WORK_COUNTERS):
-        reported_id, count, reserved = rows[608 + counter_id]
+        reported_id, count, reserved = rows[_COUNTER_PHASE + counter_id]
         if reported_id != counter_id:
-            raise HotspotTelemetryError(f"work counter ID differs at phase 0x{608 + counter_id:x}")
+            raise HotspotTelemetryError(
+                f"work counter ID differs at phase 0x{_COUNTER_PHASE + counter_id:x}")
         if reserved:
             raise HotspotTelemetryError(f"work counter {label} reserved field must be zero")
         work_counters[label] = count

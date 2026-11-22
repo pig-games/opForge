@@ -2,23 +2,40 @@
 
 Select optimized implementation modules with conditional `.use` at their import
 sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
-default build should reproduce the current 68020 executable byte for byte. A
-single `68080` profile combines the implementations that perform best for each
-operation. Start by comparing compact scalar loops with aligned AMMX copy and
-fill. Extend AMMX into text processing if physical A6000 measurements show that
-the gain covers the cost of entering and leaving the vector loop.
+standard CLI define `-D OPFORGE_NATIVE_68080` selects one build that combines
+the implementations that perform best for each operation. With the symbol
+undefined, the optimization patch should leave the 68020 executable byte for
+byte identical to the baseline with standard `-D` support. Start by comparing
+compact scalar loops with aligned AMMX copy and fill. Extend AMMX into text
+processing if physical A6000 measurements show that the gain covers the cost
+of entering and leaving the vector loop.
 
-## Build profiles and conditional imports
+## CLI defines and conditional imports
 
-Add a proposed `--native-profile` option to the
-[standard native builder](../../crates/opforge-asm/examples/build_native_packages.rs).
-The profile selects how the executable itself runs. Project `.cpu`, `--cpu`,
-and the selected BS38 package continue to control the assembled program.
+Use repeatable `-D NAME[=VAL]` (`--define`) for build selection. The standard
+Rust CLI already accepts it and defaults an omitted value to `1`. Teach the
+native package builder to forward the same option to the standard assembler
+configuration. `OPFORGE_NATIVE_68080` selects how the executable itself runs.
+Project `.cpu`, `--cpu`, and the selected BS38 package continue to control the
+assembled program. [Standard CLI options](../../crates/opforge-cli-core/src/cli.rs)
+· [Native package builder](../../crates/opforge-asm/examples/build_native_packages.rs)
 
-| Build profile | Executable | Implementation selection |
+| Build define | Executable | Implementation selection |
 | --- | --- | --- |
-| `generic` (default) | Existing 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
-| `68080` | 68080 AmigaOS Hunk | Selects the measured implementation for each optimized operation. |
+| `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
+| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Selects the measured implementation for each optimized operation. |
+
+The proposed host build and on-device self-host commands use the same define.
+
+```sh
+cargo run -p asm --example build_native_packages -- \
+  --out-dir /tmp/opforge-native-68080 -D OPFORGE_NATIVE_68080
+opforge -D OPFORGE_NATIVE_68080 src --rebuild
+```
+
+The selector uses `.ifdef`, so omitting the define selects the generic build.
+An explicit `-D OPFORGE_NATIVE_68080=0` still defines the symbol and selects
+the 68080 build.
 
 Compare scalar and AMMX candidates in temporary benchmark builds. Choose the
 implementation per operation using release workload timings on the same
@@ -26,17 +43,17 @@ hardware. A selected AMMX routine can use a scalar path below a measured
 crossover and handle partial tails exactly. Keep benchmark alternatives in test
 harnesses or Git history.
 
-Use an assembly-time profile include at the owning imports. The default source
-tree supplies the generic profile. For configured builds, stage a source view
-with the selected include and emit it with the self-host sources. Both the
-Rust builder and the on-device build then read the same profile from source.
-The native CLI currently marks `-D`/`--define` unsupported. Record the profile
-and required host CPU in the build manifest and identify the optimized bundle
-in its distribution name. Give each staged profile its own incremental store.
-Verify that changing the profile include also invalidates affected objects if a
-store is reused, while preserving tool, package and configuration identity checks.
+The native CLI currently marks `-D`/`--define` unsupported. Add general native
+support for the standard option as a separate prerequisite. Make the effective
+defines available during preprocessing and module discovery, including in
+dependency modules. Check bare and explicit values, repeated flags and
+conditional visibility against the Rust CLI. Record the effective defines and
+required host CPU in the build manifest, and identify the optimized bundle in
+its distribution name.
+Include effective defines in incremental configuration identity. Verify that
+alternating builds with and without the define in the same store invalidates
+affected objects and that an unchanged repeat build reuses its own objects.
 [Native options](../../native/motorola68000/amigaos/cli/arguments.asm)
-· [Package and catalog build](../../crates/opforge-asm/src/native_package_build.rs)
 · [Incremental identity](../../native/motorola68000/amigaos/assembler/modules/cache.i)
 
 For example, the [TKVM runtime](../../native/motorola68000/amigaos/vm/tkvm/runtime.asm)
@@ -59,9 +76,10 @@ consumers need the same selection, share a small include containing the `.use`
 arms and alias. For example, block reservation has multiple consumers and must
 use one consistent implementation. For a private loop without an existing
 import, select its owning module or leave it alone until a coherent seam exists.
-The generic executable should have identical code, data, BSS and relocations,
-including the current entry. This rules out adding calls or wrappers to reach
-new kernels in the generic build.
+The optimization patch should leave the generic executable's code, data, BSS
+and relocations identical to the `-D`-capable baseline, including its entry.
+Measure any generic footprint change from adding standard native CLI support
+in the prerequisite change.
 
 Keep Apollo instructions in the selected 68080 implementation modules and
 preserve the existing import boundaries and native source inventory. Qualify
@@ -187,26 +205,30 @@ callback boundaries. Scope any change to task state to the optimized build.
   · [AMMX lane limits][ammx] · [Quad shifts][shifts]
   · [Measured integer ISA notes][isa] · [FPU context precision][fpu]
   · [CLR.Q][clr] · [MOVZ][movz]
-- **Other 680x0 profiles.** Reuse the same conditional import and stable ABI
+- **Other 680x0 hosts.** Reuse CLI defines, conditional imports and the stable ABI
   when an independently measured 68040 or 68060 implementation is useful. An
   aligned `MOVE16` bulk copy or CPU-specific instruction ordering could use the
-  same owners and tests. Each new profile selects its implementation at build
+  same owners and tests. Each CPU define selects its implementation at build
   time. The generic host floor stays 68020. Measure on the intended processor
   and use that processor's alignment, instruction and pipeline rules.
   [Apollo comparison with 68060][core]
 
 ## Implementation order and acceptance
 
-1. **Prove the selection and build.** Start with a small real `.use` seam and a
-   focused paired graph test. Assemble the small 68080 module with opForge's
-   current package and compare encodings with the PRM and an independent
-   assembler where applicable. Follow with a mixed-CPU self-host smoke. The
+1. **Prove the selection and build.** Qualify native `-D` against the Rust CLI,
+   then freeze that generic baseline. Start with a small real `.use` seam and
+   test graph selection with the define present and absent. Assemble the small
+   68080 module with opForge's current package and compare encodings with the
+   PRM and an independent assembler where applicable. Follow with a mixed-CPU
+   self-host smoke. The
    product entry currently selects 68020 and the A6000 export/runner currently
    assumes a 68020 source entry and a single self-host package. Verify that the
    build can assemble and link the selected `.cpu 68080` module. Carry the
-   actual source CPU/package set and profile in proof manifests, retaining the
-   existing validation for generic bundles. Compare the default Hunk byte for
-   byte with a same-input baseline, including relocations and static memory.
+   actual source CPU/package set and exact release define options in proof
+   manifests. Bind the host oracle and the native command to the same selection
+   and retain existing command validation and proof safeguards. Compare the
+   default Hunk byte for byte with the frozen `-D`-capable baseline, including
+   relocations and static memory.
    [Product entry](../../native/motorola68000/amigaos/main.asm)
    · [A6000 self-host runner](../../scripts/performance/run_a6000_selfhost.py)
 2. **Measure bulk operations before widening scope.** Use existing block-grow,
@@ -234,8 +256,8 @@ callback boundaries. Scope any change to task state to the optimized build.
    live Rust, with a fresh challenge, completed guest run and explicit exit.
    Validate the default on the established non-68080 FS-UAE setup, and use
    physical 68080 runs for AMMX correctness and timing. Extend the existing
-   comparison manifests to bind the executable profile and build identity
-   independently of the workload's assembly target and package identity.
+   comparison manifests to bind the executable build identity and effective
+   defines independently of the workload's assembly target and package identity.
    Preserve exact oracle, completion and output safeguards. If the scalar loop
    wins the copy trial, retain it for copy and test AMMX fill independently
    before moving into text.

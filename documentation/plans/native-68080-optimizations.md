@@ -2,21 +2,22 @@
 
 Select optimized implementation modules with conditional `.use` at their import
 sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
-standard CLI define `-D OPFORGE_NATIVE_68080` selects one build that combines
-the implementations that perform best for each operation. With the symbol
-undefined, the optimization patch should leave the 68020 executable byte for
-byte identical to the baseline with standard `-D` support. The 68080 build
-can also use available Fast RAM to avoid scratch I/O and repeated module
-reads. Measure that independently of scalar and AMMX changes.
+standard CLI define `-D OPFORGE_NATIVE_68080` selects the measured scalar and
+AMMX implementations for the 68080. With the symbol undefined, the 68080
+instruction work should leave the generic executable byte for byte identical
+to a baseline with the same shared native features. Adaptive storage is a
+separate change for all supported AmigaOS hosts. It uses available memory to
+avoid scratch I/O and repeated module reads.
 
 ## CLI defines and conditional imports
 
 Use repeatable `-D NAME[=VAL]` (`--define`) for build selection. The standard
 Rust CLI already accepts it and defaults an omitted value to `1`. Teach the
 native package builder to forward the same option to the standard assembler
-configuration. `OPFORGE_NATIVE_68080` selects how the executable itself runs.
-Project `.cpu`, `--cpu`, and the selected BS38 package continue to control the
-assembled program. [Standard CLI options](../../crates/opforge-cli-core/src/cli.rs)
+configuration. `OPFORGE_NATIVE_68080` selects the host instruction
+implementations. Project `.cpu`, `--cpu`, and the selected BS38 package
+continue to control the assembled program.
+[Standard CLI options](../../crates/opforge-cli-core/src/cli.rs)
 · [Native package builder](../../crates/opforge-asm/examples/build_native_packages.rs)
 
 | Build define | Executable | Implementation selection |
@@ -75,10 +76,10 @@ consumers need the same selection, share a small include containing the `.use`
 arms and alias. For example, block reservation has multiple consumers and must
 use one consistent implementation. For a private loop without an existing
 import, select its owning module or leave it alone until a coherent seam exists.
-The optimization patch should leave the generic executable's code, data, BSS
-and relocations identical to the `-D`-capable baseline, including its entry.
-Measure any generic footprint change from adding standard native CLI support
-in the prerequisite change.
+The 68080 instruction patch should leave the generic executable's code, data,
+BSS and relocations identical to the baseline with the same shared features,
+including standard `-D` support and any integrated storage changes. Measure the
+generic footprint of those shared changes independently.
 
 Keep Apollo instructions in the selected 68080 implementation modules and
 preserve the existing import boundaries and native source inventory. Qualify
@@ -92,7 +93,7 @@ boundary checker should still inspect both possible imports.
 The `68080` profile can use a single 68020-safe startup check before any
 enhanced instruction. Use `ExecBase.AttnFlags` bit 10 where supported and return
 a clear diagnostic on an unsupported host. Keep that check, its diagnostic,
-and all optimized code and state out of `generic`. If the selected routines
+and all CPU-specific code and state out of `generic`. If the selected routines
 use extended registers, qualify task-context handling for the deployed OS and
 core. ApolloOS saves those registers on task switches. ROM-patched AmigaOS
 relies on the task's Apollo bit (SR bit 11). Use the documented task-context
@@ -177,35 +178,32 @@ callback boundaries. Scope any change to task state to the optimized build.
    [Cache behavior][cache] · [TOUCH limits][touch] · [MOVE2][move2]
    · [PERM][perm] · [VPERM][vperm] · [Copy measurements][align]
 
-## Automatic use of available memory
+## CPU-independent adaptive storage
 
 The 8 MiB Workbench self-build is a fit target. The current 6.5 MiB process
 budget leaves room for a 1.5 MiB OS on that setup. The pipeline meets it with
 bounded scratch and disk-backed module objects. Among the explicit limits are
 a 128 KiB prepared-record cache (four 32 KiB pages) and a 64 KiB module-interface
 window. The module object transport opens and closes a file for each disk
-range read. On a large-memory Vampire, the expected gain comes from avoiding
-those transfers and reusing already validated bytes. Installed capacity alone
-says little about free memory or the size of a build's working set.
+range read. On any host with enough free memory, retaining useful data can
+avoid those transfers and reuse already validated bytes.
 [Current memory budget](native-performance-diagnosis.md#memory-budget-and-measured-limits)
 · [Prepared storage](../../native/motorola68000/amigaos/assembler/prepare/record_store.asm)
 · [Module interface window](../../native/motorola68000/amigaos/assembler/modules/interface_store.asm)
 · [Object range I/O](../../native/motorola68000/amigaos/assembler/modules/object_store.asm)
 
-Select the adaptive storage policy through the existing `OPFORGE_NATIVE_68080`
-conditional imports. Assign a single budget for optional storage per build.
-Estimate it from `AvailMem(MEMF_FAST)` after startup and revisit it when
-starting a major phase or growing the budget. Leave headroom for the remaining
-mandatory allocations, temporary growth overlap and other tasks. Retain only
-bytes the workload uses and release them when their owners finish. Prefer
-small chunks, and query `AvailMem(MEMF_FAST | MEMF_LARGEST)` when planning a
-larger contiguous allocation. Treat reported sizes as hints because other tasks can
-allocate between the query and the request. Allocate optional storage lazily
-from Fast RAM and fall back to the bounded path when headroom is insufficient
-or allocation fails. Reclaim unpinned optional storage and retry an essential
-allocation if pressure appears later. The policy concerns capacity and avoids
-using Chip RAM for optional caches. It can serve other host builds through the
-same import boundary. [Exec AvailMem][availmem] · [Exec AllocMem][allocmem]
+Use one storage policy by default in the generic and 68080 executables. The
+shared storage owners get a per-build budget for optional retention based on
+`AvailMem(MEMF_FAST)` after startup. Revisit it at major phase boundaries or
+when growing the budget. Leave headroom for mandatory allocations, temporary
+growth overlap and other tasks. Allocate optional storage lazily from Fast RAM
+and release bytes when their owners finish. Prefer small chunks, and query
+`AvailMem(MEMF_FAST | MEMF_LARGEST)` for larger contiguous allocations. These
+queries are advisory because other tasks can allocate between the query and
+the request. Fall back to the bounded path when headroom is insufficient, Fast
+RAM is absent or an optional allocation fails. If pressure appears later,
+reclaim unpinned optional storage and retry the essential allocation.
+[Exec AvailMem][availmem] · [Exec AllocMem][allocmem]
 
 Measure scratch reads and writes and module-range refills to choose the first
 trial. The registry's payload counters cover final emission. Count interface
@@ -230,17 +228,18 @@ range reads separately in diagnostic builds. [Registry I/O paths](../../native/m
    [Stored interfaces](native-module-interfaces.md)
    · [Module object lifecycle](native-fragment-preparation.md)
 
-Keep package, object and VM bounds intact. Additional capacity is an optional
-storage budget, independent of the sizes and numeric limits accepted by the
-assembler. Compare two temporary 68080 builds that differ only in storage
-policy. Require fresh cold and warm parity against Rust, byte equality for the
-final Hunk and `.ofm` files, and correct `.ofi` generation and reuse within each
-configuration. Exercise the bounded fallback with deliberately scarce or
-fragmented Fast RAM and injected allocation failure. Recheck the generic build
-on the established 8 MiB system. On the A6000, record OS-visible free Fast RAM,
-largest block, peak retained bytes, scratch spills, range reads, cache hits,
-and release elapsed time. Retain each storage change only when the reduced
-work yields a reproducible release improvement.
+Keep package, object and VM bounds intact. Available RAM affects where data is
+kept during a build. Preserve `.ofi` reuse as available memory changes across
+runs of the same executable and source configuration. Compare temporary builds
+that differ only in storage policy on the same CPU. Run the generic candidate
+on both the established 8 MiB Workbench setup and a non-68080 setup with ample
+Fast RAM. Repeat the same comparison on the A6000. Require fresh cold and warm
+parity against Rust, byte equality for the final Hunk and `.ofm` files, and
+correct `.ofi` publication and reuse. Exercise the bounded fallback with scarce
+or fragmented Fast RAM and injected allocation failure. Record available Fast
+RAM, largest block, peak retained bytes, scratch spills, range reads, cache
+hits and release elapsed time. Retain each storage change when the reduced work
+yields a reproducible release improvement and preserves the 8 MiB fit target.
 
 ## Core features and limits
 
@@ -277,7 +276,10 @@ work yields a reproducible release improvement.
   and use that processor's alignment, instruction and pipeline rules.
   [Apollo comparison with 68060][core]
 
-## Implementation order and acceptance
+## Implementation and acceptance
+
+Adaptive storage can be developed and qualified independently of the CLI define
+and instruction changes.
 
 1. **Prove the selection and build.** Qualify native `-D` against the Rust CLI,
    then freeze that generic baseline. Start with a small real `.use` seam and
@@ -291,8 +293,8 @@ work yields a reproducible release improvement.
    actual source CPU/package set and exact release define options in proof
    manifests. Bind the host oracle and the native command to the same selection
    and retain existing command validation and proof safeguards. Compare the
-   default Hunk byte for byte with the frozen `-D`-capable baseline, including
-   relocations and static memory.
+   default Hunk byte for byte with the frozen baseline with the same shared
+   features, including relocations and static memory.
    [Product entry](../../native/motorola68000/amigaos/main.asm)
    · [A6000 self-host runner](../../scripts/performance/run_a6000_selfhost.py)
 2. **Measure bulk operations before widening scope.** Use existing block-grow,
@@ -311,15 +313,11 @@ work yields a reproducible release improvement.
    builds separately with ordinary multitasking. Include repeated alternating
    cold and warm runs.
    [Apollo counters][counters] · [Native hotspot telemetry](../../native/motorola68000/amigaos/debug/hotspot_telemetry.i)
-3. **Measure adaptive storage independently.** Use the scratch and module I/O
-   measurements to choose the first memory-retention trial. Compare it
-   on the same A6000 with ample Fast RAM and with constrained or fragmented
-   memory. Verify fallback and cache reuse before combining it with instruction
-   tuning.
-4. **Qualify the combined `68080` build.** Retain an optimization when the
+3. **Qualify the combined `68080` build.** Retain an optimization when the
    release workload shows a repeatable gain exceeding paired run noise, with no
    material warm or small-project regression. Compare the combined build with
-   `generic` on the same frozen workload to verify the gains hold together.
+   `generic` on the same frozen workload with the same storage policy to
+   verify the instruction gains hold together.
    Report executable size, static reservation, stack and memory deltas. A
    separate candidate-source self-host compares its full Hunk against
    live Rust, with a fresh challenge, completed guest run and explicit exit.

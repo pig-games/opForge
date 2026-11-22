@@ -5,10 +5,9 @@ sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
 standard CLI define `-D OPFORGE_NATIVE_68080` selects one build that combines
 the implementations that perform best for each operation. With the symbol
 undefined, the optimization patch should leave the 68020 executable byte for
-byte identical to the baseline with standard `-D` support. Start by comparing
-compact scalar loops with aligned AMMX copy and fill. Extend AMMX into text
-processing if physical A6000 measurements show that the gain covers the cost
-of entering and leaving the vector loop.
+byte identical to the baseline with standard `-D` support. The 68080 build
+can also use available Fast RAM to avoid scratch I/O and repeated module
+reads. Measure that independently of scalar and AMMX changes.
 
 ## CLI defines and conditional imports
 
@@ -178,6 +177,71 @@ callback boundaries. Scope any change to task state to the optimized build.
    [Cache behavior][cache] · [TOUCH limits][touch] · [MOVE2][move2]
    · [PERM][perm] · [VPERM][vperm] · [Copy measurements][align]
 
+## Automatic use of available memory
+
+The 8 MiB Workbench self-build is a fit target. The current 6.5 MiB process
+budget leaves room for a 1.5 MiB OS on that setup. The pipeline meets it with
+bounded scratch and disk-backed module objects. Among the explicit limits are
+a 128 KiB prepared-record cache (four 32 KiB pages) and a 64 KiB module-interface
+window. The module object transport opens and closes a file for each disk
+range read. On a large-memory Vampire, the expected gain comes from avoiding
+those transfers and reusing already validated bytes. Installed capacity alone
+says little about free memory or the size of a build's working set.
+[Current memory budget](native-performance-diagnosis.md#memory-budget-and-measured-limits)
+· [Prepared storage](../../native/motorola68000/amigaos/assembler/prepare/record_store.asm)
+· [Module interface window](../../native/motorola68000/amigaos/assembler/modules/interface_store.asm)
+· [Object range I/O](../../native/motorola68000/amigaos/assembler/modules/object_store.asm)
+
+Select the adaptive storage policy through the existing `OPFORGE_NATIVE_68080`
+conditional imports. Assign a single budget for optional storage per build.
+Estimate it from `AvailMem(MEMF_FAST)` after startup and revisit it when
+starting a major phase or growing the budget. Leave headroom for the remaining
+mandatory allocations, temporary growth overlap and other tasks. Retain only
+bytes the workload uses and release them when their owners finish. Prefer
+small chunks, and query `AvailMem(MEMF_FAST | MEMF_LARGEST)` when planning a
+larger contiguous allocation. Treat reported sizes as hints because other tasks can
+allocate between the query and the request. Allocate optional storage lazily
+from Fast RAM and fall back to the bounded path when headroom is insufficient
+or allocation fails. Reclaim unpinned optional storage and retry an essential
+allocation if pressure appears later. The policy concerns capacity and avoids
+using Chip RAM for optional caches. It can serve other host builds through the
+same import boundary. [Exec AvailMem][availmem] · [Exec AllocMem][allocmem]
+
+Measure scratch reads and writes and module-range refills to choose the first
+trial. The registry's payload counters cover final emission. Count interface
+range reads separately in diagnostic builds. [Registry I/O paths](../../native/motorola68000/amigaos/assembler/modules/registry.asm)
+
+1. **Keep scratch pages resident until they need backing.** Grow the cache of
+   prepared records and related lexical/capture data in bounded chunks. Keep
+   eligible private pages in memory and write them to the same scratch backing
+   when required by the owner or when reclaiming dirty pages. Increasing cache
+   capacity alone leaves the current seal-time writes in place. Preserve dense
+   offsets, pin and retirement checks, and publication order. If a spill fails,
+   keep the dirty owner intact and follow the existing I/O failure path.
+   [Capture storage and retirement](native-lazy-preparation.md)
+2. **Reuse immutable module bytes within the build.** Retain useful interface
+   ranges or already owned object bytes after successful publication, and
+   cache validated ranges as warm-build objects are demanded. Key retained data
+   by the live object identity and generation. Use existing read and lease
+   boundaries, and drop temporary copies when their consumers finish. Preserve
+   `.ofm` and `.ofi` publication, freshness and invalidation so subsequent
+   invocations can still reuse their objects. Prioritize repeated interface
+   reads. The final emitter already reads each selected payload at most once.
+   [Stored interfaces](native-module-interfaces.md)
+   · [Module object lifecycle](native-fragment-preparation.md)
+
+Keep package, object and VM bounds intact. Additional capacity is an optional
+storage budget, independent of the sizes and numeric limits accepted by the
+assembler. Compare two temporary 68080 builds that differ only in storage
+policy. Require fresh cold and warm parity against Rust, byte equality for the
+final Hunk and `.ofm` files, and correct `.ofi` generation and reuse within each
+configuration. Exercise the bounded fallback with deliberately scarce or
+fragmented Fast RAM and injected allocation failure. Recheck the generic build
+on the established 8 MiB system. On the A6000, record OS-visible free Fast RAM,
+largest block, peak retained bytes, scratch spills, range reads, cache hits,
+and release elapsed time. Retain each storage change only when the reduced
+work yields a reproducible release improvement.
+
 ## Core features and limits
 
 - **Extended registers.** E and B registers and `BANK` can reduce spills or
@@ -247,7 +311,12 @@ callback boundaries. Scope any change to task state to the optimized build.
    builds separately with ordinary multitasking. Include repeated alternating
    cold and warm runs.
    [Apollo counters][counters] · [Native hotspot telemetry](../../native/motorola68000/amigaos/debug/hotspot_telemetry.i)
-3. **Qualify the combined `68080` build.** Retain an optimization when the
+3. **Measure adaptive storage independently.** Use the scratch and module I/O
+   measurements to choose the first memory-retention trial. Compare it
+   on the same A6000 with ample Fast RAM and with constrained or fragmented
+   memory. Verify fallback and cache reuse before combining it with instruction
+   tuning.
+4. **Qualify the combined `68080` build.** Retain an optimization when the
    release workload shows a repeatable gain exceeding paired run noise, with no
    material warm or small-project regression. Compare the combined build with
    `generic` on the same frozen workload to verify the gains hold together.
@@ -271,8 +340,10 @@ break-even lengths and supported 68080 core/OS combinations remain to be measure
 [Apollo 68080 knowledge base index](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/index.md)
 
 [align]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/align-copy-destination.md
+[allocmem]: https://developer.amigaos3.net/autodocs/exec.library/AllocMem.html
 [ammx]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/ammx-where-it-wins.md
 [apollo-bit]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/apollo-bit.md
+[availmem]: https://developer.amigaos3.net/autodocs/exec.library/AvailMem.html
 [bank]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/bank-prefix-pitfalls.md
 [branches]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/branches-and-prediction.md
 [bugs]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/core-bugs-by-revision.md

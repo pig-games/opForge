@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use vm::builder::build_hierarchy_package_for_export;
 use vm::runtime_model_core::RuntimeModelCore;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,6 +74,9 @@ pub fn package_targets(registry: &ModuleRegistry) -> Result<Vec<NativePackageTar
     let mut targets = Vec::new();
     let mut filenames = BTreeSet::new();
     for cpu in registry.cpu_ids() {
+        if !registry.supports_package_export(cpu) {
+            continue;
+        }
         let family = registry.cpu_family_id(cpu).ok_or("CPU family missing")?;
         let default = registry
             .cpu_default_dialect(cpu)
@@ -156,11 +160,14 @@ fn catalog(
     payloads: &BTreeMap<String, (PathBuf, usize)>,
 ) -> Result<String, String> {
     let mut aliases = BTreeMap::new();
-    for cpu in registry.cpu_ids() {
-        aliases.insert(cpu.as_str().to_string(), cpu.as_str().to_string());
+    for target in targets {
+        aliases.insert(target.cpu.clone(), target.cpu.clone());
     }
     for name in registry.cpu_name_list() {
-        if let Some(cpu) = registry.resolve_cpu_name(&name) {
+        if let Some(cpu) = registry
+            .resolve_cpu_name(&name)
+            .filter(|cpu| aliases.contains_key(cpu.as_str()))
+        {
             aliases.insert(name, cpu.as_str().to_string());
         }
     }
@@ -293,7 +300,8 @@ pub fn build_native_packages(
     }
     let embedded_files = resolve_embeds(registry, selection)?;
     let targets = package_targets(registry)?;
-    let core = RuntimeModelCore::from_registry(registry).map_err(|e| e.to_string())?;
+    let bytes = build_hierarchy_package_for_export(registry).map_err(|e| e.to_string())?;
+    let core = RuntimeModelCore::from_package_bytes(&bytes).map_err(|e| e.to_string())?;
     let mut packages = Vec::new();
     for target in &targets {
         let resolved = core
@@ -399,23 +407,22 @@ mod tests {
         assert!(select_embeds(None, &["chosen".into()], false, true).is_err());
     }
     #[test]
-    fn aliases_resolve_to_canonical_default_packages() {
+    fn aliases_resolve_only_for_supported_packages() {
         let registry = engine::build_default_asm_registry();
         for alias in registry.cpu_name_list() {
             let cpu = registry.resolve_cpu_name(&alias).unwrap();
-            let expected = format!(
-                "{}--{}.bin",
-                cpu.as_str(),
-                registry.cpu_default_dialect(cpu).unwrap()
-            );
-            assert_eq!(
-                resolve_embeds(
-                    &registry,
-                    &EmbedSelection::Targets(vec![alias.to_ascii_uppercase()])
-                )
-                .unwrap(),
-                BTreeSet::from([expected])
-            );
+            let selection = EmbedSelection::Targets(vec![alias.to_ascii_uppercase()]);
+            let result = resolve_embeds(&registry, &selection);
+            if registry.supports_package_export(cpu) {
+                let expected = format!(
+                    "{}--{}.bin",
+                    cpu.as_str(),
+                    registry.cpu_default_dialect(cpu).unwrap()
+                );
+                assert_eq!(result.unwrap(), BTreeSet::from([expected]));
+            } else {
+                assert!(result.is_err(), "{alias} has no native package");
+            }
         }
     }
     #[test]

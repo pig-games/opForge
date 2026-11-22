@@ -64,8 +64,10 @@ use package::{
     PARSER_GRAMMAR_ID_LINE_V1, PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
     TOKENIZER_VM_OPCODE_VERSION_V1,
 };
+use registry::cpu::{CpuFamily, CpuType};
 use registry::family::CpuHandler;
 use registry::registry::ModuleRegistry;
+use std::collections::HashSet;
 
 const OPCODE_NEG: u8 = 0x42;
 const OPCODE_NOP: u8 = 0xEA;
@@ -112,9 +114,16 @@ impl From<OpcpuCodecError> for HierarchyBuildError {
 pub fn build_hierarchy_chunks_from_registry(
     registry: &ModuleRegistry,
 ) -> Result<HierarchyChunks, HierarchyBuildError> {
-    let family_ids = registry.family_ids();
+    build_hierarchy_chunks(registry, &registry.family_ids(), &registry.cpu_ids())
+}
+
+fn build_hierarchy_chunks(
+    registry: &ModuleRegistry,
+    family_ids: &[CpuFamily],
+    cpu_ids: &[CpuType],
+) -> Result<HierarchyChunks, HierarchyBuildError> {
     let mut diagnostics = default_runtime_diagnostic_catalog();
-    diagnostics.extend(registry.package_diagnostics());
+    diagnostics.extend(registry.package_diagnostics(family_ids, cpu_ids));
     diagnostics.sort_by(|left, right| {
         left.code
             .to_ascii_lowercase()
@@ -127,7 +136,7 @@ pub fn build_hierarchy_chunks_from_registry(
     });
 
     let mut families = Vec::with_capacity(family_ids.len());
-    for family in &family_ids {
+    for family in family_ids {
         let canonical = registry
             .canonical_dialect_for_family(*family)
             .ok_or_else(|| HierarchyBuildError::MissingFamilyMetadata {
@@ -139,11 +148,10 @@ pub fn build_hierarchy_chunks_from_registry(
         });
     }
 
-    let cpu_ids = registry.cpu_ids();
     let cpu_name_list = registry.cpu_name_list();
     let mut cpus = Vec::with_capacity(cpu_ids.len());
     let mut cpu_execution_properties = Vec::with_capacity(cpu_ids.len());
-    for cpu in cpu_ids {
+    for &cpu in cpu_ids {
         let family_id =
             registry
                 .cpu_family_id(cpu)
@@ -182,7 +190,7 @@ pub fn build_hierarchy_chunks_from_registry(
     }
 
     let mut dialects = Vec::new();
-    for family in &family_ids {
+    for family in family_ids {
         let family_id = family.as_str().to_string();
         for dialect in registry.dialect_ids_for_family(*family) {
             dialects.push(DialectDescriptor {
@@ -225,18 +233,18 @@ pub fn build_hierarchy_chunks_from_registry(
         .collect();
     let mut value_programs = Vec::new();
     let mut operand_record_programs = Vec::new();
-    for family in &family_ids {
+    for family in family_ids {
         value_programs.extend(registry.family_value_programs(*family)?);
         operand_record_programs.extend(registry.family_operand_record_programs(*family)?);
     }
-    for cpu in registry.cpu_ids() {
+    for &cpu in cpu_ids {
         value_programs.extend(registry.cpu_value_programs(cpu)?);
         operand_record_programs.extend(registry.cpu_operand_record_programs(cpu)?);
     }
 
     let mut registers = Vec::new();
     let mut register_encodings = Vec::new();
-    for family in &family_ids {
+    for family in family_ids {
         for register_id in registry.family_register_ids(*family) {
             registers.push(ScopedRegisterDescriptor {
                 owner: ScopedOwner::Family(family.as_str().to_string()),
@@ -245,7 +253,7 @@ pub fn build_hierarchy_chunks_from_registry(
         }
         register_encodings.extend(registry.family_register_encodings(*family));
     }
-    for cpu in registry.cpu_ids() {
+    for &cpu in cpu_ids {
         for register_id in registry.cpu_register_ids(cpu) {
             registers.push(ScopedRegisterDescriptor {
                 owner: ScopedOwner::Cpu(cpu.as_str().to_string()),
@@ -254,7 +262,7 @@ pub fn build_hierarchy_chunks_from_registry(
         }
         register_encodings.extend(registry.cpu_register_encodings(cpu));
     }
-    for family in &family_ids {
+    for family in family_ids {
         for dialect in registry.dialect_ids_for_family(*family) {
             register_encodings
                 .extend(registry.dialect_register_encodings(*family, dialect.as_str()));
@@ -262,7 +270,7 @@ pub fn build_hierarchy_chunks_from_registry(
     }
 
     let mut forms = Vec::new();
-    for family in &family_ids {
+    for family in family_ids {
         for mnemonic in registry.family_form_mnemonics(*family) {
             forms.push(ScopedFormDescriptor {
                 owner: ScopedOwner::Family(family.as_str().to_string()),
@@ -270,7 +278,7 @@ pub fn build_hierarchy_chunks_from_registry(
             });
         }
     }
-    for cpu in registry.cpu_ids() {
+    for &cpu in cpu_ids {
         for mnemonic in registry.cpu_form_mnemonics(cpu) {
             forms.push(ScopedFormDescriptor {
                 owner: ScopedOwner::Cpu(cpu.as_str().to_string()),
@@ -278,7 +286,7 @@ pub fn build_hierarchy_chunks_from_registry(
             });
         }
     }
-    for family in &family_ids {
+    for family in family_ids {
         for dialect_id in registry.dialect_ids_for_family(*family) {
             for mnemonic in registry.dialect_form_mnemonics(*family, &dialect_id) {
                 forms.push(ScopedFormDescriptor {
@@ -294,20 +302,20 @@ pub fn build_hierarchy_chunks_from_registry(
     let mut semantic_programs = Vec::new();
     let mut selector_programs: Vec<SelectorProgramDescriptor> = Vec::new();
     let mut state_programs: Vec<StateProgramDescriptor> = Vec::new();
-    for family in &family_ids {
+    for family in family_ids {
         tables.extend(registry.family_instruction_programs(*family)?);
         selectors.extend(registry.family_mode_selectors(*family)?);
         semantic_programs.extend(registry.family_semantic_programs(*family)?);
         selector_programs.extend(registry.family_selector_programs(*family)?);
         state_programs.extend(registry.family_state_programs(*family)?);
     }
-    for cpu in registry.cpu_ids() {
+    for &cpu in cpu_ids {
         tables.extend(registry.cpu_instruction_programs(cpu)?);
         selectors.extend(registry.cpu_mode_selectors(cpu)?);
         selector_programs.extend(registry.cpu_selector_programs(cpu)?);
         state_programs.extend(registry.cpu_state_programs(cpu)?);
     }
-    for family in &family_ids {
+    for family in family_ids {
         for dialect_id in registry.dialect_ids_for_family(*family) {
             tables.extend(registry.dialect_instruction_programs(*family, dialect_id.as_str())?);
             selectors.extend(registry.dialect_mode_selectors(*family, dialect_id.as_str())?);
@@ -315,12 +323,11 @@ pub fn build_hierarchy_chunks_from_registry(
                 .extend(registry.dialect_selector_programs(*family, dialect_id.as_str())?);
         }
     }
-    let registered_family_ids: std::collections::HashSet<String> = family_ids
+    let registered_family_ids: HashSet<String> = family_ids
         .iter()
         .map(|family| family.as_str().to_ascii_lowercase())
         .collect();
-    let registered_cpu_ids: std::collections::HashSet<String> = registry
-        .cpu_ids()
+    let registered_cpu_ids: HashSet<String> = cpu_ids
         .iter()
         .map(|cpu| cpu.as_str().to_ascii_lowercase())
         .collect();
@@ -1789,5 +1796,21 @@ pub fn build_hierarchy_package_from_registry(
     registry: &ModuleRegistry,
 ) -> Result<Vec<u8>, HierarchyBuildError> {
     let chunks = build_hierarchy_chunks_from_registry(registry)?;
+    encode_hierarchy_chunks_from_chunks(&chunks).map_err(Into::into)
+}
+
+/// Encode an exportable package using the CPUs that provide portable code.
+pub fn build_hierarchy_package_for_export(
+    registry: &ModuleRegistry,
+) -> Result<Vec<u8>, HierarchyBuildError> {
+    let mut cpu_ids = registry.cpu_ids();
+    cpu_ids.retain(|&cpu| registry.supports_package_export(cpu));
+    let active_families: HashSet<_> = cpu_ids
+        .iter()
+        .filter_map(|&cpu| registry.cpu_family_id(cpu))
+        .collect();
+    let mut family_ids = registry.family_ids();
+    family_ids.retain(|family| active_families.contains(family));
+    let chunks = build_hierarchy_chunks(registry, &family_ids, &cpu_ids)?;
     encode_hierarchy_chunks_from_chunks(&chunks).map_err(Into::into)
 }

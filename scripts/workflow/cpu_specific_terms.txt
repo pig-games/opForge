@@ -58,6 +58,8 @@ mc68000
 mc68020
 motorola68000
 motorola_68000
+riscv32
+rv32i
 
 # Generic CPU implementation smell terms
 opcode

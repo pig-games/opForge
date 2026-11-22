@@ -1,0 +1,49 @@
+opForge Assembler v0.9.7 | full-runtime | bundled
+ADDR    BYTES                    LINE  SOURCE
+------  -----------------------  ----  ------
+----                                1  .module rv32i_memory_control
+----                                2  ; RV32I loads, stores, control transfer, fence, and system forms.
+----                                3          .cpu rv32i
+----                                4  
+0000    03 05 01 00                 5          lb a0, (0, sp)
+0004    83 15 41 00                 6          lh a1, (4, sp)
+0008    03 26 81 00                 7          lw a2, (8, sp)
+000C    83 46 41 00                 8          lbu a3, (4, sp)
+0010    03 57 81 00                 9          lhu a4, (8, sp)
+0014    23 06 F1 00                10          sb a5, (12, sp)
+0018    23 18 01 01                11          sh a6, (16, sp)
+001C    23 2A 11 01                12          sw a7, (20, sp)
+----                               13  
+0020    63 04 B5 00                14          beq a0, a1, 8
+0024    63 13 D6 00                15          bne a2, a3, 6
+0028    63 45 F7 00                16          blt a4, a5, 10
+002C    63 57 18 01                17          bge a6, a7, 14
+0030    63 66 94 00                18          bltu s0, s1, 12
+0034    63 78 39 01                19          bgeu s2, s3, 16
+0038    EF 00 00 01                20          jal ra, 16
+003C    67 80 00 00                21          jalr zero, (0, ra)
+----                               22  
+0040    0F 00 F0 0F                23          fence 15, 15
+0044    73 00 00 00                24          ecall
+0048    73 00 10 00                25          ebreak
+----                               26  
+----                               27          .end
+----                               28  .endmodule
+
+Lines: 28  Errors: 0  Warnings: 0
+
+SYMBOL TABLE
+
+(none)
+
+Total memory is 76 bytes
+
+GENERATED OUTPUT
+
+ADDR    BYTES
+------  -----------------------
+0000    03 05 01 00 83 15 41 00 03 26 81 00 83 46 41 00
+0010    03 57 81 00 23 06 F1 00 23 18 01 01 23 2A 11 01
+0020    63 04 B5 00 63 13 D6 00 63 45 F7 00 63 57 18 01
+0030    63 66 94 00 63 78 39 01 EF 00 00 01 67 80 00 00
+0040    0F 00 F0 0F 73 00 00 00 73 00 10 00

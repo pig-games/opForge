@@ -1,0 +1,9 @@
+Assembly failed:
+4: ERROR [asm402]
+    2 |         .cpu rv32i
+    3 | 
+    4 |         amoadd.w a0, a1, (sp)
+      |                  ^
+    5 | 
+    6 |         .end
+ERROR: unsupported RV32I mnemonic amoadd.w

@@ -1,0 +1,33 @@
+opForge Assembler v0.9.7 | full-runtime | bundled
+ADDR    BYTES                    LINE  SOURCE
+------  -----------------------  ----  ------
+----                                1  .module rv32m_integer
+----                                2  ; RV32M integer multiply, divide, and remainder forms.
+----                                3          .cpu rv32i
+----                                4  
+0000    B3 00 31 02                 5          mul x1, x2, x3
+0004    B3 10 31 02                 6          mulh ra, sp, gp
+0008    B3 22 73 02                 7          mulhsu t0, t1, t2
+000C    33 B4 A4 02                 8          mulhu s0, s1, a0
+0010    B3 45 D6 02                 9          div a1, a2, a3
+0014    33 D7 07 03                10          divu a4, a5, a6
+0018    33 E9 49 03                11          rem s2, s3, s4
+001C    33 FE EE 03                12          remu t3, t4, t5
+----                               13  
+----                               14          .end
+----                               15  .endmodule
+
+Lines: 15  Errors: 0  Warnings: 0
+
+SYMBOL TABLE
+
+(none)
+
+Total memory is 32 bytes
+
+GENERATED OUTPUT
+
+ADDR    BYTES
+------  -----------------------
+0000    B3 00 31 02 B3 10 31 02 B3 22 73 02 33 B4 A4 02
+0010    B3 45 D6 02 33 D7 07 03 33 E9 49 03 33 FE EE 03

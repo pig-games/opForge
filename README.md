@@ -7,6 +7,7 @@ It currently ships builtin support for:
 - MOS 6502 family processors: 6502, 65C02, 65816, and 45GS02
 - Motorola 6800 family processors: 6809 and HD6309
 - Motorola 68000 family processors: `68000`, `68010`, `68020`, `68030`, `68040`, and `68080` with the corresponding `m68000`/`mc68000` through `m68080`/`mc68080` aliases
+- RISC-V RV32IM instructions in the Rust assembler, selected with `--cpu rv32i` or `.cpu rv32i`. Package-based RISC-V support is pending.
 
 CPU names are case-insensitive. The CLI `--cpu` option and source-level `.cpu`
 directive use the same registered aliases; for example, `6502` and `m6502`

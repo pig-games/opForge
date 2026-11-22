@@ -1,0 +1,5 @@
+PASS: The amended plan requires complete family-local RV32M hardcoded implementation and reviewed references before package work, scopes all later package/parity/boundary acceptance to RV32IM, and preserves the ISA-neutral generic boundary.
+
+Reviewer: Plan Quality Reviewer
+Reviewed: 2026-08-01 (amended RV32M scope)
+Scope: `documentation/plans/opforge-riscv32-family-and-vm-package-plan-v0_1.md`

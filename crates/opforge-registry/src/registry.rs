@@ -220,6 +220,10 @@ pub trait CpuModule: Send + Sync {
         &[]
     }
     fn default_dialect(&self) -> &'static str;
+    /// Whether this CPU has a portable implementation suitable for package export.
+    fn supports_package_export(&self) -> bool {
+        true
+    }
     fn register_ids(&self) -> &'static [&'static str] {
         &[]
     }
@@ -382,6 +386,12 @@ impl AsmRegistry {
         let mut families: Vec<CpuFamily> = self.families.keys().copied().collect();
         families.sort_by_key(|family| family.as_str());
         families
+    }
+
+    pub fn supports_package_export(&self, cpu: CpuType) -> bool {
+        self.cpus
+            .get(&cpu)
+            .is_some_and(|module| module.supports_package_export())
     }
 
     pub fn cpu_ids(&self) -> Vec<CpuType> {
@@ -562,20 +572,26 @@ impl AsmRegistry {
             .unwrap_or_else(|| Ok(Vec::new()))
     }
 
-    pub fn package_diagnostics(&self) -> Vec<DiagnosticDescriptor> {
+    pub fn package_diagnostics(
+        &self,
+        families: &[CpuFamily],
+        cpus: &[CpuType],
+    ) -> Vec<DiagnosticDescriptor> {
         let mut diagnostics = Vec::new();
-        for family in self.family_ids() {
-            if let Some(module) = self.families.get(&family) {
+        for family in families {
+            if let Some(module) = self.families.get(family) {
                 diagnostics.extend(module.diagnostics());
             }
         }
-        for cpu in self.cpu_ids() {
-            if let Some(module) = self.cpus.get(&cpu) {
+        for cpu in cpus {
+            if let Some(module) = self.cpus.get(cpu) {
                 diagnostics.extend(module.diagnostics());
             }
         }
-        for module in self.dialects.values() {
-            diagnostics.extend(module.diagnostics());
+        for ((family, _), module) in &self.dialects {
+            if families.contains(family) {
+                diagnostics.extend(module.diagnostics());
+            }
         }
         diagnostics
     }

@@ -32,6 +32,7 @@ use asm::phase_profile::{self, PhaseBucket};
 use families::{
     register_intel8080_family_stack, register_mos6502_family_stack,
     register_motorola68000_family_stack, register_motorola6800_family_stack,
+    register_riscv32_family_stack,
 };
 use opcore::parser::{LineAst, ParseError};
 use opcore::preprocess::{PreprocessFileLoader, Preprocessor};
@@ -43,6 +44,8 @@ use serde_json::json;
 pub use types::artifacts::{LabelOutputFormat, OutputFormat};
 use types::source_map::SourceMap;
 use types::symbol::{SymbolTable, SymbolVisibility};
+use vm::builder::build_hierarchy_package_for_export;
+#[cfg(not(feature = "vm-runtime-only"))]
 use vm::builder::build_hierarchy_package_from_registry;
 use vm::runtime_bootstrap;
 use vm::vm_opasm::{
@@ -414,6 +417,7 @@ pub fn build_default_asm_registry() -> AsmRegistry {
     register_mos6502_family_stack(&mut registry);
     register_motorola6800_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
+    register_riscv32_family_stack(&mut registry);
     registry
 }
 
@@ -423,8 +427,7 @@ pub fn build_default_registry() -> AsmRegistry {
 }
 
 pub fn build_default_runtime_package_bytes() -> Option<Vec<u8>> {
-    let registry = build_default_asm_registry();
-    build_hierarchy_package_from_registry(&registry).ok()
+    build_hierarchy_package_for_export(&build_default_asm_registry()).ok()
 }
 
 #[cfg(all(feature = "vm-runtime-only", feature = "vm-runtime-opasm-artifact"))]
@@ -531,7 +534,8 @@ fn build_default_runtime_model() -> Option<HierarchyExecutionModel> {
 
     #[cfg(not(feature = "vm-runtime-only"))]
     {
-        let package_bytes = build_default_runtime_package_bytes()?;
+        let registry = build_default_asm_registry();
+        let package_bytes = build_hierarchy_package_from_registry(&registry).ok()?;
         runtime_bootstrap::bootstrap_execution_model(None, Some(package_bytes.as_slice()), false)
     }
 }
@@ -2764,6 +2768,32 @@ mod tests {
     const TEST_CPU: CpuType = CpuType::new("test-cpu");
     #[cfg(all(feature = "vm-runtime-only", feature = "vm-runtime-opasm-artifact"))]
     static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn default_registry_includes_riscv32_family_stack() {
+        let registry = build_default_asm_registry();
+
+        assert_eq!(
+            registry.resolve_cpu_name("riscv32"),
+            Some(CpuType::new("rv32i"))
+        );
+        assert!(registry
+            .family_ids()
+            .into_iter()
+            .any(|family| family.as_str() == "riscv32"));
+    }
+
+    #[test]
+    fn default_runtime_package_omits_cpus_with_only_rust_encoders() {
+        let bytes = super::build_default_runtime_package_bytes().expect("build runtime package");
+        let model = vm::runtime_bootstrap::bootstrap_execution_model(None, Some(&bytes), false)
+            .expect("load runtime package");
+
+        assert!(model.canonical_cpu_id_for_input("6502").is_some());
+        for cpu in ["rv32i", "riscv32", "risc-v32"] {
+            assert!(model.canonical_cpu_id_for_input(cpu).is_none());
+        }
+    }
 
     #[cfg(all(feature = "vm-runtime-only", feature = "vm-runtime-opasm-artifact"))]
     fn unique_temp_dir(prefix: &str) -> PathBuf {

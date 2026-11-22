@@ -109,6 +109,7 @@ use families::m68030::module::CPU_ID as m68030_cpu_id;
 use families::m68040::module::CPU_ID as m68040_cpu_id;
 use families::m68080::module::CPU_ID as m68080_cpu_id;
 use families::m6809::module::CPU_ID as m6809_cpu_id;
+use families::riscv32::table::RV32IM_INSTRUCTION_TABLE;
 use families::z80::module::CPU_ID as z80_cpu_id;
 use families::{
     register_intel8080_family_stack, register_mos6502_family_stack,
@@ -127,7 +128,7 @@ use registry::family::AssemblerContext;
 use registry::register_checker_none;
 use registry::registry::ModuleRegistry;
 use registry::syntax::RegisterChecker;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -16551,6 +16552,87 @@ fn examples_match_reference_outputs() {
             }
         }
     }
+}
+
+#[test]
+fn riscv32_examples_match_public_reference_outputs() {
+    let repo_root = workspace_root();
+    let example_dir = repo_root.join("examples").join("riscv32");
+    let reference_dir = repo_root.join("examples").join("reference").join("riscv32");
+    let out_dir = create_temp_dir("riscv32-public-references");
+    let mut documented_mnemonics = BTreeSet::new();
+
+    for base in [
+        "rv32i_integer",
+        "rv32i_memory_control",
+        "rv32i_register_names",
+        "rv32m_integer",
+    ] {
+        let asm_path = example_dir.join(format!("{base}.asm"));
+        for line in fs::read_to_string(&asm_path)
+            .unwrap_or_else(|err| panic!("Read RV32IM example {base}: {err}"))
+            .lines()
+        {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with(';') && !trimmed.starts_with('.') {
+                if let Some(mnemonic) = trimmed.split_whitespace().next() {
+                    documented_mnemonics.insert(mnemonic.to_ascii_lowercase());
+                }
+            }
+        }
+        let map_outputs = assemble_example(&asm_path, &out_dir, false)
+            .unwrap_or_else(|err| panic!("Failed to assemble {base}: {err}"));
+        assert!(
+            map_outputs.is_empty(),
+            "{base} unexpectedly emitted map outputs"
+        );
+
+        let actual = fs::read(example_output_payload_path(&out_dir, base, "hex"))
+            .unwrap_or_else(|err| panic!("Missing output hex for {base}: {err}"));
+        let expected = fs::read(reference_dir.join(format!("{base}.hex")))
+            .unwrap_or_else(|err| panic!("Missing reference hex for {base}: {err}"));
+        assert_eq!(actual, expected, "Payload mismatch for {base}");
+
+        let actual_listing = fs::read(out_dir.join(format!("{base}.lst")))
+            .unwrap_or_else(|err| panic!("Missing output listing for {base}: {err}"));
+        let expected_listing = fs::read(reference_dir.join(format!("{base}.lst")))
+            .unwrap_or_else(|err| panic!("Missing reference listing for {base}: {err}"));
+        assert_eq!(
+            normalize_listing_for_reference_compare(&String::from_utf8_lossy(&actual_listing)),
+            normalize_listing_for_reference_compare(&String::from_utf8_lossy(&expected_listing)),
+            "Listing mismatch for {base}"
+        );
+    }
+
+    let supported_mnemonics = RV32IM_INSTRUCTION_TABLE
+        .iter()
+        .map(|descriptor| descriptor.mnemonic.to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        documented_mnemonics, supported_mnemonics,
+        "RV32IM public examples must cover every supported instruction"
+    );
+
+    let negative_path = example_dir.join("rv32i_negative.asm");
+    let expected_error = read_example_error_reference(&reference_dir.join("rv32i_negative.err"))
+        .expect("read RV32I negative reference");
+    let actual_error =
+        assemble_example_error(&negative_path).expect("RV32I negative example should fail");
+    assert_eq!(
+        actual_error, expected_error,
+        "Unexpected RV32I negative diagnostic"
+    );
+
+    let rv32m_negative_path = example_dir.join("rv32m_negative.asm");
+    let expected_rv32m_error =
+        read_example_error_reference(&reference_dir.join("rv32m_negative.err"))
+            .expect("read RV32M negative reference");
+    let actual_rv32m_error =
+        assemble_example_error(&rv32m_negative_path).expect("RV32M negative example should fail");
+    assert_eq!(
+        actual_rv32m_error, expected_rv32m_error,
+        "Unexpected RV32M negative diagnostic"
+    );
 }
 
 #[test]

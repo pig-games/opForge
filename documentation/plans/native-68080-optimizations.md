@@ -1,0 +1,264 @@
+# Native opForge 68080 optimization proposal
+
+Select optimized implementation modules with conditional `.use` at their import
+sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
+default build should reproduce the current 68020 executable byte for byte. On
+the 68080, start by comparing compact scalar loops with aligned AMMX copy and
+fill. Extend AMMX into text processing only where physical A6000 measurements
+show enough work to amortize entering and leaving the vector loop.
+
+## Build profiles and conditional imports
+
+Add a proposed `--native-profile` option to the
+[standard native builder](../../crates/opforge-asm/examples/build_native_packages.rs).
+The profile selects how the executable itself runs. Project `.cpu`, `--cpu`,
+and the selected BS38 package continue to control the assembled program.
+
+| Build profile | Executable | Implementation selection |
+| --- | --- | --- |
+| `generic` (default) | Existing 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
+| `68080-scalar` | 68080 AmigaOS Hunk | Qualified scalar implementations. Also serves as the hardware control for AMMX. |
+| `68080-ammx` | 68080 AmigaOS Hunk | Qualified AMMX implementations where available, scalar implementations elsewhere. |
+
+Use an assembly-time profile include at the owning imports. The default source
+tree supplies the generic profile. For configured builds, stage a source view
+with the selected include and emit it with the self-host sources. Both the
+Rust builder and the on-device build then read the same profile from source.
+The native CLI currently marks `-D`/`--define` unsupported. Record the profile
+and required host CPU in the build manifest and identify the optimized bundle
+in its distribution name. Give each staged profile its own incremental store.
+Verify that changing the profile include also invalidates affected objects if a
+store is reused, while preserving tool, package and configuration identity checks.
+[Native options](../../native/motorola68000/amigaos/cli/arguments.asm)
+· [Package and catalog build](../../crates/opforge-asm/src/native_package_build.rs)
+· [Incremental identity](../../native/motorola68000/amigaos/assembler/modules/cache.i)
+
+For example, the [TKVM runtime](../../native/motorola68000/amigaos/vm/tkvm/runtime.asm)
+already imports a scanner and calls `scanner.scanIdentifierToken` directly. A
+qualified profile could select the following at that import site. The runtime
+already uses `.ifdef` around a debug `.use`.
+
+```asm
+.ifdef OPFORGE_NATIVE_AMMX
+    .use opforge.vm.tkvm.scanner_68080 as scanner
+.else
+    .use opforge.vm.tkvm.scanner as scanner
+.endif
+```
+
+Choose modules at existing call boundaries first. Keep the same public exports,
+register and CCR contracts, layouts, diagnostics and ownership rules. Share
+contracts and genuinely common source within the owning subsystem. Where several
+consumers need the same selection, share a small include containing the `.use`
+arms and alias. For example, block reservation has multiple consumers and must
+use one consistent implementation. For a private loop without an existing
+import, select its owning module or leave it alone until a coherent seam exists.
+The generic executable should have identical code, data, BSS and relocations,
+including the current entry. This rules out adding calls or wrappers to reach
+new kernels in the generic build.
+
+Keep Apollo instructions in the selected 68080 implementation modules and
+preserve the existing import boundaries and native source inventory. Qualify
+same-alias conditional selection in Rust and Native before relying on it for
+the product. Build both arms, use an absent inactive provider and a present
+inactive provider with its own distinctive export and transitive dependency,
+and inspect the active graph, stored objects and linked output. The static
+boundary checker should still inspect both possible imports.
+[Static boundary contract](../architecture/native-runtime-boundary-contract-v0_1.md)
+
+The optimized profiles can use a single 68020-safe startup check before any
+enhanced instruction. Use `ExecBase.AttnFlags` bit 10 where supported and return
+a clear diagnostic on an unsupported host. Keep that check, its diagnostic,
+and all optimized code and state out of `generic`. Qualify the AMMX context
+handling for the deployed OS and core. ApolloOS saves the extended registers
+on task switches. ROM-patched AmigaOS relies on the task's Apollo bit (SR bit
+11). Use the documented task-context mechanism for the chosen OS and verify
+preservation across real task switches. Keep vectors within leaf routines,
+honor the full register contract, and keep extended values out of OS and
+callback boundaries. Scope any change to task state to the optimized build.
+[CPU detection][detect] · [Apollo bit and task context][apollo-bit]
+
+## Optimization candidates
+
+1. **Bulk copy and fill.** Start at `platform.memory.reserve*`, whose private
+   `grow` copies occupied bytes into a disjoint new allocation. Measure that
+   separately from allocation and free. Prepared-record copying and capture
+   copying are follow-up sites if their measured byte counts justify a variant
+   of the owning module. Use the symbol store's `storage.grow` tail clear for
+   the initial fill trial and preserve its transactional publication boundary.
+   Compare the current loop, a scalar `DBRA` loop with adjacent longword moves,
+   and AMMX `LOAD`/`STORE` in
+   eight-byte chunks. For clears and uniform fills, initialize a full 64-bit
+   register and reuse it with `STORE`. Peel to an eight-byte-aligned destination,
+   use exact scalar tails and retain a short-span scalar path within the 68080
+   implementation. Test source alignment separately. Use the disjoint path
+   only where ownership proves it. Keep allocation failure, publication and
+   existing telemetry behavior intact. Apollo measured 3.2–3.5 bytes/cycle for
+   aligned AMMX copy on Core 12841, with fused scalar quad moves also a contender.
+   Those are copy-kernel measurements on Apollo's workload.
+   [Block growth](../../native/motorola68000/amigaos/platform/memory.asm)
+   · [Symbol storage](../../native/motorola68000/amigaos/assembler/symbols/storage.asm)
+   · [Capture and prepared copying](../../native/motorola68000/amigaos/assembler/prepare/frontend.asm)
+   · [Apollo copy measurements][align] · [AMMX fills][ammx]
+   · [Fused copy overlap][overlap]
+
+2. **Compact scalar hot loops.** In the selected modules, keep pointers in
+   address registers with sequential postincrement and counters in data
+   registers. Keep compatible `MOVE`+ALU and `MOVEQ`+byte/word load pairs
+   adjacent, interleave independent work, and preserve short straight-line
+   loops. Try `DBRA` for bounded counts and `DBRA.L` where a 32-bit count is
+   genuinely needed. Check initial zero, the 65,536 boundary, displacement
+   encoding and CCR at exit. Where it shrinks verified hot code, compare
+   `EXTUB`/`EXTUW` for unsigned extraction and `ADDIW`/`CMPIW`/`MOVIW` for
+   sign-extended word immediates. Profile direct entry points and predictable
+   branch layout before changing a VM dispatcher. Consider `Bcc.S+` when it reduces
+   a measured hot loop's footprint, and one-instruction `Bcc.S` predication
+   only for the documented instruction and addressing shapes. Evaluate cold
+   execution and trained loops on the actual core. Apollo's reported V4 results
+   use two active pipes and a usual 16-byte issue group.
+   [Loop closure][dbra] · [Pairing and fusion][issue]
+   · [Branch prediction and predication][branches] · [Code placement][placement]
+   · [Measured integer ISA notes][isa]
+
+3. **AMMX identifier scanning and name comparison.** Compare an improved
+   scalar scanner with a bounded eight-byte identifier fast path. Use byte
+   comparisons and bitwise masks to recognize legal ASCII lanes, then set the
+   lowercase bit only for `A`–`Z`. Advance a full block only when every lane
+   qualifies and both spans have eight accessible bytes. Let the scalar tail
+   find the first delimiter and handle the trailing prime, source offsets,
+   capacity failure and cursor rollback. Use the same principle on longer
+   already-bounded symbol or import name comparisons, preserving ASCII folding,
+   early mismatches and alias precedence. AMMX compare results live in registers.
+   Reduce the mask explicitly before branching. Measure name lengths and the
+   first mismatch position distribution before choosing a threshold. Keep the
+   current symbol hash and incremental fingerprints exact. The name hash uses
+   a dependent multiply-by-33 recurrence, so a cheaper scalar fold or exact
+   shift/add scheduling is a more direct first experiment there.
+   [Identifier scanner](../../native/motorola68000/amigaos/vm/tkvm/scanner.asm)
+   · [Name hash and comparison](../../native/motorola68000/amigaos/assembler/symbols/scope_lookup.i)
+   · [Import resolution](../../native/motorola68000/amigaos/assembler/symbols/imports.asm)
+   · [AMMX lane behavior][lanes]
+
+4. **Cache behavior and exact byte transforms.** Favor sequential walks over
+   dense prepared records and small working sets for lookup data. Consider
+   `TOUCH` only for a measured random-access miss when the address is proven
+   in range and known far enough ahead to overlap independent work. Use only
+   the documented verified brief-indexed form. Automatic stream prefetch
+   already handles sequential access. Consider `MOVE2` or `PERM` for a measured
+   fixed-field packing loop, and AMMX `VPERM` for actual byte shuffles such as
+   bulk hex output if it becomes significant. Verify exact emitted bytes and
+   keep relocation, record formats and package validation in their current
+   owners. Keep `MOVE16` as a benchmark control on aligned spans. Apollo's
+   measured aligned AMMX and fused scalar copies already match or beat it.
+   [Cache behavior][cache] · [TOUCH limits][touch] · [MOVE2][move2]
+   · [PERM][perm] · [VPERM][vperm] · [Copy measurements][align]
+
+## Core features and limits
+
+- **Extended registers.** E and B registers and `BANK` can reduce spills or
+  support a three-operand operation in a proven hot leaf. Defer them until a
+  measured spill bottleneck warrants the extra encodings and context work.
+  The selected AMMX leaves should use fully initialized vector registers,
+  avoid direct PC-relative AMMX operands initially, and test cold and trained
+  passes. Apollo records upper-half corruption after some scalar writes and
+  revision-dependent `BANK` failures. Use `LEA` followed by address-register
+  indirect AMMX access for constants when needed.
+  [Upper halves][upper] · [PC-relative operands][pc-relative]
+  · [BANK pitfalls][bank] · [Core revisions][bugs]
+- **Exact arithmetic and optional hardware.** Keep ExprVM arithmetic integer
+  and preserve all 64-bit wrapping, division and error semantics. The AMMX
+  arithmetic lanes suit byte and word transforms, and the optional FPU has
+  precision, rounding and task-context constraints. Quad AMMX logic and
+  `LSLQ`/`LSRQ` could help a measured bit-packing loop. Their modulo-64 shift
+  counts and explicit register packing need an exact comparison with the
+  scalar operation. Apollo documents no native quad integer add/sub on the
+  measured cores. SAGA graphics, audio and DMA address a different workload.
+  Keep assembler loops in ordinary process memory using the existing AmigaOS
+  file and allocation services. Leave legacy Line-A shortcuts such as `CLR.Q`
+  and `MOVZ` out of the V4 implementation because the PRM limits them to older cores.
+  [ExprVM arithmetic](../../native/motorola68000/amigaos/vm/exprvm/i64_math.asm)
+  · [AMMX lane limits][ammx] · [Quad shifts][shifts]
+  · [Measured integer ISA notes][isa] · [FPU context precision][fpu]
+  · [CLR.Q][clr] · [MOVZ][movz]
+- **Other 680x0 profiles.** Reuse the same conditional import and stable ABI
+  when an independently measured 68040 or 68060 implementation is useful. An
+  aligned `MOVE16` bulk copy or CPU-specific instruction ordering could use the
+  same owners and tests. Each new profile selects its implementation at build
+  time. The generic host floor stays 68020. Measure on the intended processor
+  and use that processor's alignment, instruction and pipeline rules.
+  [Apollo comparison with 68060][core]
+
+## Implementation order and acceptance
+
+1. **Prove the selection and build.** Start with a small real `.use` seam and a
+   focused paired graph test. Assemble the small 68080 module with opForge's
+   current package and compare encodings with the PRM and an independent
+   assembler where applicable. Follow with a mixed-CPU self-host smoke. The
+   product entry currently selects 68020 and the A6000 export/runner currently
+   assumes a 68020 source entry and a single self-host package. Verify that the
+   build can assemble and link the selected `.cpu 68080` module. Carry the
+   actual source CPU/package set and profile in proof manifests, retaining the
+   existing validation for generic bundles. Compare the default Hunk byte for
+   byte with a same-input baseline, including relocations and static memory.
+   [Product entry](../../native/motorola68000/amigaos/main.asm)
+   · [A6000 self-host runner](../../scripts/performance/run_a6000_selfhost.py)
+2. **Measure bulk operations before widening scope.** Use existing block-grow,
+   capture/prepared-copy, tokenizer and lookup telemetry to attribute work on
+   a frozen self-host workload. Add diagnostic-only length bins where existing
+   totals cannot show the distribution. Add focused hardware
+   differential cases for lengths around each cutoff, source/destination
+   offsets, zero-length operations, exact buffer ends, overlap where allowed,
+   and preserved registers and CCR. For text include mixed case, high bytes,
+   trailing primes, malformed inputs and capacity failures. Compare generic,
+   68080 scalar and 68080 AMMX on the same A6000. Record board, core, ROM/OS,
+   build profile, clock and memory conditions. Use CCC and pipe counts in
+   bounded diagnostic runs, handle CCC wrap, and time release builds separately
+   with ordinary multitasking. Include repeated alternating cold and warm runs.
+   [Apollo counters][counters] · [Native hotspot telemetry](../../native/motorola68000/amigaos/debug/hotspot_telemetry.i)
+3. **Qualify each retained variant.** Keep the optimized code when the release
+   workload shows a repeatable gain exceeding the paired run noise, with no
+   material warm or small-project regression. Report executable size, static
+   reservation, stack and memory deltas. One frozen workload compares engine
+   speed. A separate candidate-source self-host compares its full Hunk against
+   live Rust, with a fresh challenge, completed guest run and explicit exit.
+   Validate the default on the established non-68080 FS-UAE setup, and use
+   physical 68080 runs for AMMX correctness and timing. Extend the existing
+   comparison manifests to bind the executable profile independently of the
+   workload's assembly target and package identity. Preserve exact oracle,
+   completion and output safeguards. If the scalar loop wins the copy trial,
+   retain it for copy and test AMMX fill independently before moving into text.
+   [Performance baseline](native-performance-diagnosis.md)
+   · [Frozen-workload runner](../../scripts/performance/run_a6000_comparison.py)
+   · [Native parity contract](../../agents/rules/native-rust-parity-porting.md)
+
+Apollo source links pin the reviewed repository snapshot. The hardware results
+above apply to the revisions named in those sources. The opForge speedups,
+break-even lengths and supported 68080 core/OS combinations remain to be measured.
+[Apollo 68080 knowledge base index](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/index.md)
+
+[align]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/align-copy-destination.md
+[ammx]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/ammx-where-it-wins.md
+[apollo-bit]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/apollo-bit.md
+[bank]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/bank-prefix-pitfalls.md
+[branches]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/branches-and-prediction.md
+[bugs]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/core-bugs-by-revision.md
+[cache]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/caches-and-memory.md
+[clr]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/integer/clr-q.md
+[core]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/core-at-a-glance.md
+[counters]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/performance-counters.md
+[dbra]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/close-loops-with-dbra.md
+[detect]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/os/best-practices/detect-68080-and-fpu-at-run-time.md
+[fpu]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/fpu-47-bit-context-save.md
+[issue]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/superscalar-issue.md
+[isa]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/isa-notes-measured.md
+[lanes]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/ammx-unit.md
+[move2]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/integer/move2.md
+[movz]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/integer/movz.md
+[overlap]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/fused-copy-overlap.md
+[pc-relative]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/ammx-pc-relative-source.md
+[perm]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/integer/perm.md
+[placement]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/code-size-and-placement.md
+[shifts]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/ammx/lsdq.md
+[touch]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/touch-misuse.md
+[upper]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/ammx-upper-32-bits.md
+[vperm]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/ammx/vperm.md

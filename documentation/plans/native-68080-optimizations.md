@@ -2,10 +2,11 @@
 
 Select optimized implementation modules with conditional `.use` at their import
 sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
-default build should reproduce the current 68020 executable byte for byte. On
-the 68080, start by comparing compact scalar loops with aligned AMMX copy and
-fill. Extend AMMX into text processing only where physical A6000 measurements
-show enough work to amortize entering and leaving the vector loop.
+default build should reproduce the current 68020 executable byte for byte. A
+single `68080` profile combines the implementations that perform best for each
+operation. Start by comparing compact scalar loops with aligned AMMX copy and
+fill. Extend AMMX into text processing if physical A6000 measurements show that
+the gain covers the cost of entering and leaving the vector loop.
 
 ## Build profiles and conditional imports
 
@@ -17,8 +18,13 @@ and the selected BS38 package continue to control the assembled program.
 | Build profile | Executable | Implementation selection |
 | --- | --- | --- |
 | `generic` (default) | Existing 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
-| `68080-scalar` | 68080 AmigaOS Hunk | Qualified scalar implementations. Also serves as the hardware control for AMMX. |
-| `68080-ammx` | 68080 AmigaOS Hunk | Qualified AMMX implementations where available, scalar implementations elsewhere. |
+| `68080` | 68080 AmigaOS Hunk | Selects the measured implementation for each optimized operation. |
+
+Compare scalar and AMMX candidates in temporary benchmark builds. Choose the
+implementation per operation using release workload timings on the same
+hardware. A selected AMMX routine can use a scalar path below a measured
+crossover and handle partial tails exactly. Keep benchmark alternatives in test
+harnesses or Git history.
 
 Use an assembly-time profile include at the owning imports. The default source
 tree supplies the generic profile. For configured builds, stage a source view
@@ -35,11 +41,11 @@ store is reused, while preserving tool, package and configuration identity check
 
 For example, the [TKVM runtime](../../native/motorola68000/amigaos/vm/tkvm/runtime.asm)
 already imports a scanner and calls `scanner.scanIdentifierToken` directly. A
-qualified profile could select the following at that import site. The runtime
+qualified 68080 scanner would be selected at that import site. The runtime
 already uses `.ifdef` around a debug `.use`.
 
 ```asm
-.ifdef OPFORGE_NATIVE_AMMX
+.ifdef OPFORGE_NATIVE_68080
     .use opforge.vm.tkvm.scanner_68080 as scanner
 .else
     .use opforge.vm.tkvm.scanner as scanner
@@ -66,14 +72,15 @@ and inspect the active graph, stored objects and linked output. The static
 boundary checker should still inspect both possible imports.
 [Static boundary contract](../architecture/native-runtime-boundary-contract-v0_1.md)
 
-The optimized profiles can use a single 68020-safe startup check before any
+The `68080` profile can use a single 68020-safe startup check before any
 enhanced instruction. Use `ExecBase.AttnFlags` bit 10 where supported and return
 a clear diagnostic on an unsupported host. Keep that check, its diagnostic,
-and all optimized code and state out of `generic`. Qualify the AMMX context
-handling for the deployed OS and core. ApolloOS saves the extended registers
-on task switches. ROM-patched AmigaOS relies on the task's Apollo bit (SR bit
-11). Use the documented task-context mechanism for the chosen OS and verify
-preservation across real task switches. Keep vectors within leaf routines,
+and all optimized code and state out of `generic`. If the selected routines
+use extended registers, qualify task-context handling for the deployed OS and
+core. ApolloOS saves those registers on task switches. ROM-patched AmigaOS
+relies on the task's Apollo bit (SR bit 11). Use the documented task-context
+mechanism for the chosen OS and verify preservation across real task switches.
+Keep vectors within leaf routines,
 honor the full register contract, and keep extended values out of OS and
 callback boundaries. Scope any change to task state to the optimized build.
 [CPU detection][detect] · [Apollo bit and task context][apollo-bit]
@@ -209,24 +216,29 @@ callback boundaries. Scope any change to task state to the optimized build.
    differential cases for lengths around each cutoff, source/destination
    offsets, zero-length operations, exact buffer ends, overlap where allowed,
    and preserved registers and CCR. For text include mixed case, high bytes,
-   trailing primes, malformed inputs and capacity failures. Compare generic,
-   68080 scalar and 68080 AMMX on the same A6000. Record board, core, ROM/OS,
-   build profile, clock and memory conditions. Use CCC and pipe counts in
-   bounded diagnostic runs, handle CCC wrap, and time release builds separately
-   with ordinary multitasking. Include repeated alternating cold and warm runs.
+   trailing primes, malformed inputs and capacity failures. Compare the generic
+   baseline with temporary scalar and AMMX implementations on the same A6000.
+   Hold the other operations fixed during each comparison. Record board, core,
+   ROM/OS, executable identity, tested implementation, clock and memory
+   conditions. Use CCC and pipe counts in bounded diagnostic runs, handle CCC
+   wrap, and time release
+   builds separately with ordinary multitasking. Include repeated alternating
+   cold and warm runs.
    [Apollo counters][counters] · [Native hotspot telemetry](../../native/motorola68000/amigaos/debug/hotspot_telemetry.i)
-3. **Qualify each retained variant.** Keep the optimized code when the release
-   workload shows a repeatable gain exceeding the paired run noise, with no
-   material warm or small-project regression. Report executable size, static
-   reservation, stack and memory deltas. One frozen workload compares engine
-   speed. A separate candidate-source self-host compares its full Hunk against
+3. **Qualify the combined `68080` build.** Retain an optimization when the
+   release workload shows a repeatable gain exceeding paired run noise, with no
+   material warm or small-project regression. Compare the combined build with
+   `generic` on the same frozen workload to verify the gains hold together.
+   Report executable size, static reservation, stack and memory deltas. A
+   separate candidate-source self-host compares its full Hunk against
    live Rust, with a fresh challenge, completed guest run and explicit exit.
    Validate the default on the established non-68080 FS-UAE setup, and use
    physical 68080 runs for AMMX correctness and timing. Extend the existing
-   comparison manifests to bind the executable profile independently of the
-   workload's assembly target and package identity. Preserve exact oracle,
-   completion and output safeguards. If the scalar loop wins the copy trial,
-   retain it for copy and test AMMX fill independently before moving into text.
+   comparison manifests to bind the executable profile and build identity
+   independently of the workload's assembly target and package identity.
+   Preserve exact oracle, completion and output safeguards. If the scalar loop
+   wins the copy trial, retain it for copy and test AMMX fill independently
+   before moving into text.
    [Performance baseline](native-performance-diagnosis.md)
    · [Frozen-workload runner](../../scripts/performance/run_a6000_comparison.py)
    · [Native parity contract](../../agents/rules/native-rust-parity-porting.md)

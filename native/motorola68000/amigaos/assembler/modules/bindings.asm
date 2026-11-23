@@ -4,7 +4,6 @@
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.include "../../debug/telemetry_macros.i"
-	.use opforge.assembler.symbols.name_store as nameStore
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
 	.pub
@@ -29,6 +28,7 @@ USED = 2
 MIXED = 4
 MODULE_ID = 8
 SELECTED = 16
+ENTRY_FILE = 64; actual publication belongs to the entry file
 KIND_MODULE = 3
 	.section code, kind=code
 
@@ -180,7 +180,7 @@ checkTemplate	.block
 	beq.w ok
 	cmp.w State.Active(a0), d0
 	beq.w ok
-	btst #1, records.Entry.TemplateFlags+1(a1)
+	btst #records.TEMPLATE_PUBLIC_BIT, records.Entry.TemplateFlags+1(a1)
 	beq.w bad
 ok
 	moveq #0, d0

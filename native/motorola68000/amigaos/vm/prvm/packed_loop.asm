@@ -9,7 +9,6 @@ MAX_RECORD_BYTES = 256
 NAME_TOKEN_BYTES = 4
 LABEL_TOKEN_BYTES = NAME_TOKEN_BYTES+1
 NON_STATEMENT_FLAGS = $18; omitted and layout-only records
-COMPILED_UNSUPPORTED_FLAGS = $80; reserved in finalized numeric records
 WRITER_UNSUPPORTED_FLAGS = $c0; raw prefixes exclude preparation metadata
 CONTEXT_UNSUPPORTED_FLAGS = NON_STATEMENT_FLAGS+WRITER_UNSUPPORTED_FLAGS
 	.pub
@@ -157,7 +156,7 @@ done
 	.pub
 
 ; A0=complete numeric record,D0=extent,A1=program,D1=program bytes.
-; Prepared records may retain the mutable-snapshot metadata bit ($40).
+; Prepared records may retain the snapshot and display address metadata bits.
 ; D0=PRVM_LOOP_* role/status,D1=variable identity (-1 counted/while),D2=operand
 ; offset in the original record, including a possible leading collection label.
 ; Preserves D3-D7/A0-A6; CCR reflects D0. No writes to inputs.
@@ -186,12 +185,11 @@ classify	.block
 	addq.l #1, d0
 	cmp.l d3, d0
 	bne.w malformed
-	move.b abi.LoopRecord.Flags(a0), d0
-	andi.b #COMPILED_UNSUPPORTED_FLAGS, d0
-	bne.w malformed
 	move.l #abi.OP_LOOP_HEADER, d7
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
 	move.b abi.LoopRecord.Flags(a0), d0
+	btst #7, d0
+	bne.w displayLabel
 	andi.b #NON_STATEMENT_FLAGS, d0
 	bne.w ordinary
 	cmpi.l #abi.LoopRecord.VariableKind, d3
@@ -307,6 +305,17 @@ matched
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
 	move.l d3, d0
 	bra.w done
+displayLabel
+	andi.b #255-abi.PRVM_PACKED_FLAG_DISPLAY_ADDRESS-abi.PRVM_PACKED_FLAG_INDENT, d0
+	bne.w malformed
+	cmpi.l #abi.PRVM_PACKED_RECORD_BYTES+LABEL_TOKEN_BYTES, d3
+	bne.w malformed
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, abi.PRVM_PACKED_RECORD_BYTES+abi.PackedName.Kind(a0)
+	bhi.w malformed
+	tst.b abi.PRVM_PACKED_RECORD_BYTES+abi.PackedName.Qualifier(a0)
+	bne.w malformed
+	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, abi.PRVM_PACKED_RECORD_BYTES+NAME_TOKEN_BYTES(a0)
+	bne.w malformed
 ordinary
 	moveq #abi.PRVM_LOOP_ORDINARY, d0
 	bra.w empty

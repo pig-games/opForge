@@ -9,9 +9,9 @@
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.scope_buckets as buckets
 	.use opforge.platform.memory as memory
-	.use opforge.assembler.symbols.name_store as names
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.imports as imports
+	.use opforge.assembler.symbols.preparation_values as prep
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.prepare.expression as expr
 	.use opforge.assembler.source.records as source
@@ -30,12 +30,9 @@
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
 LIMIT = layout.LIMIT
-ARENA_BYTES = layout.ARENA_BYTES
 ENTRY_BYTES = records.ENTRY_BYTES
 AMBIGUOUS_BINDING_OWNER = plans.AMBIGUOUS_OWNER
-ENTRIES = layout.ENTRIES
-ENTRIES_POINTER = layout.ENTRIES_POINTER
-ARENA = layout.ARENA
+INDEX = layout.INDEX
 BUFFER = layout.BUFFER
 MODULE_STATE = layout.MODULE_STATE
 IMPORT_STATE = layout.IMPORT_STATE
@@ -44,11 +41,25 @@ REFERENCED = records.REFERENCED
 OPTIONAL_REFERENCED = records.OPTIONAL_REFERENCED; skipped conditional RHS still carries graph references
 EXPLICIT = 4
 FIELD_BUFFER_BYTES = layout.NAME_BYTES
+; Caller-owned per-line reference policy; offsets are relative to operand tail.
+REFERENCE_MASK_BYTES = (source.MAX_LINE+7)/8
+ReferencePolicy	.struct
+Valid	.word ?
+TailBytes	.word ?
+Opcode	.word ?
+Qualifier	.byte ?
+Reserved	.byte ?
+Used	.res REFERENCE_MASK_BYTES
+Additive	.word ?  ; complete per-operand structural proofs
+Update	.word ?  ; exact packed register update operands
+	.endstruct
+REFERENCE_POLICY_BYTES = ReferencePolicy.Update+2
 SAVED_FIELD_STATE_BYTES = 3*2
 SAVED_BASE_BYTES = 4
 KIND_BLOCK = 1
 KIND_NAMESPACE = 2
 KIND_TEMPLATE_ORIGIN = 4; unindexed spelling metadata, never an actual scope opener
+KIND_LOOKUP_ORIGIN = 5; bare occurrence whose owner-qualified spelling cannot fit
 LEXICAL_BLOCK_BIT = 7
 LEXICAL_BLOCK = 1<<LEXICAL_BLOCK_BIT; preparation-only: macro hygiene without a reachability unit
 INDENT_FLAG_BIT = source.FLAG_INDENT-1
@@ -85,6 +96,9 @@ KEY_MATCH = 30
 KEY_CASE = 31
 KEY_DEFAULT = 32
 KEY_ENDMATCH = 33
+KEY_PACK = 34
+KEY_MAPFILE = 35
+KEY_EXPORT_SECTIONS = 36
 SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
@@ -112,6 +126,75 @@ SCRATCH_BYTES = VIEWS+4
 statementRole	.block
 	movem.l d1-d3/a0-a2/a6, -(sp)
 	movea.l a1, a6
+	bsr.w directiveHead
+	bne.w absent
+	move.l d1, d0
+	bsr.w keyword
+	bra.w done
+absent
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/a0-a2/a6
+	rts
+	.bend  ; statementRole
+
+; A0=writer record,A1=scope. Apply namespace controls while an assembler
+; branch is known inactive. A labelled opener supplies only a lexical identity.
+; D0/CCR=status; other registers preserved. No other scope effects are run.
+inactiveNamespace	.block
+	movem.l d1-d3/d7/a0-a6, -(sp)
+	movea.l a1, a6
+	movea.l a0, a5
+	bsr.w directiveHead
+	bne.w ordinary
+	tst.b 1+source.NameToken.Qualifier(a2)
+	bne.w ordinary
+	move.l d1, d0
+	bsr.w keyword
+	cmpi.l #KEY_NAMESPACE, d0
+	beq.w namespace
+	cmpi.l #KEY_ENDNAMESPACE, d0
+	bne.w ordinary
+namespace
+	move.l d0, d1
+	moveq #0, d0
+	move.b source.RecordHeader.Length(a5), d0
+	lea 1(a5, d0.w), a4
+	lea source.RECORD_HEADER_BYTES(a5), a0
+	moveq #-1, d7
+	cmpa.l a0, a2
+	beq.w headReady
+	moveq #0, d7
+	move.w source.NameToken.Id(a0), d7
+headReady
+	movea.l a2, a0
+	moveq #KIND_NAMESPACE, d2
+	.VIEW_ENTER a6
+	cmpi.l #KEY_NAMESPACE, d1
+	beq.w opening
+	bsr.w closeScope
+	bra.w scoped
+opening
+	tst.l d7
+	bmi.w unlabelled
+	bsr.w openScope.lexicalName
+	bra.w scoped
+unlabelled
+	bsr.w openScope
+scoped
+	.VIEW_LEAVE a6
+	bra.w done
+ordinary
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; inactiveNamespace
+
+; A0=numeric writer record. D0/CCR=0 found,1 absent; D1=head ID,
+; A2=dot token. Other registers preserved.
+directiveHead	.block
 	moveq #0, d1
 	move.b (a0), d1
 	addq.w #1, d1
@@ -137,16 +220,14 @@ head
 	bne.w absent
 	cmpi.b #1, 1(a2)
 	bhi.w absent
+	moveq #0, d1
+	move.w 2(a2), d1
 	moveq #0, d0
-	move.w 2(a2), d0
-	bsr.w keyword
-	bra.w done
-absent
-	moveq #0, d0
-done
-	movem.l (sp)+, d1-d3/a0-a2/a6
 	rts
-	.bend  ; statementRole
+absent
+	moveq #1, d0
+	rts
+	.bend  ; directiveHead
 	.priv
 	.priv
 Words
@@ -166,7 +247,10 @@ Words
 	.byte KEY_ENDSECTION, 10, "endsection"
 	.byte KEY_REGION, 6, "region"
 	.byte KEY_PLACE, 5, "place"
+	.byte KEY_PACK, 4, "pack"
 	.byte KEY_OUTPUT, 6, "output"
+	.byte KEY_MAPFILE, 7, "mapfile"
+	.byte KEY_EXPORT_SECTIONS, 14, "exportsections"
 	.byte KEY_SEGMENT, 7, "segment"
 	.byte KEY_ENDSEGMENT, 10, "endsegment"
 	.byte KEY_ENDSEGMENT, 4, "ends"

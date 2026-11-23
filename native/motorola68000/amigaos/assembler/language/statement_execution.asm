@@ -69,7 +69,9 @@ ARGUMENTS_BYTES = templates.PARAM_LIMIT*templates.EXTERNAL_ARGUMENT_BYTES
 PACKED_OFFSET = ARGUMENTS_OFFSET+ARGUMENTS_BYTES
 FULL_OFFSET = PACKED_OFFSET+templates.ARG_LIMIT
 FULL_BYTES = 252
-WORK_BYTES = FULL_OFFSET+FULL_BYTES
+KEY_OFFSET = FULL_OFFSET+FULL_BYTES
+HEAD_OFFSET = KEY_OFFSET+calls.KEY_BYTES
+WORK_BYTES = HEAD_OFFSET
 STEP_BUDGET = 100000
 Local	.struct
 Source	.res session.SNAPSHOT_BYTES
@@ -135,6 +137,16 @@ run	.block
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_FACETS
 	jsr session.prepare
 	bne.w failed
+	; Retain head/key scratch across tail facet reuse in this existing arena.
+	move.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
+	addi.l #WORK_BYTES, d0
+	bcs.w storageFailure
+	move.l d0, d2
+	lea State.Work(a4), a0
+	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_STORAGE
+	jsr memory.reserveExact
+	bne.w storageFailure
+	move.l d2, memory.Block.Used(a0)
 	bsr.w prepareRequest
 	lea Local.Prepare(a6), a0
 	moveq #calls.PREPARE_FRAME_BYTES, d0
@@ -149,12 +161,6 @@ run	.block
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_TAIL
 	jsr tail.prepare
 	bne.w failed
-	lea State.Work(a4), a0
-	move.l #WORK_BYTES, d0
-	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_STORAGE
-	jsr memory.reserveExact
-	bne.w storageFailure
-	move.l #WORK_BYTES, memory.Block.Used(a0)
 	bsr.w selectRequest
 	lea Local.Select(a6), a0
 	moveq #calls.SELECT_FRAME_BYTES, d0
@@ -209,6 +215,11 @@ storageFailure
 	moveq #definitions.TEMPLATE_FAILURE, d0
 	bra.w failed
 done
+	; End preparation borrows on ordinary/error paths as well as selection.
+	move.l d0, -(sp)
+	movea.l a4, a0
+	jsr calls.finish
+	move.l (sp)+, d0
 	adda.w #LOCAL_BYTES, sp
 	tst.l d0
 	movem.l (sp)+, d2-d7/a0-a6

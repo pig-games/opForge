@@ -19,7 +19,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1300      prv  lbl 
+_45gs02_imm_ora_sbc.start  1300      prv  lbl 
 
 Total memory is 5 bytes
 

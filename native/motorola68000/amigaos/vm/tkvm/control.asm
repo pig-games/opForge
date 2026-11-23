@@ -5,6 +5,7 @@
 	.pub
 	.use opforge.vm.tkvm.demo_program
 	.use opforge.vm.tkvm.state
+	.use opforge.vm.tkvm.abi as abi
 
 	.section code, kind=code
 
@@ -30,7 +31,7 @@ store
 ; Outputs: state.TkvmProgramStateTablePtr/state.TkvmProgramStateCount/state.TkvmProgramStartState
 ; updated from the selected table.
 ; Clobbers: CCR.
-; CCR: reflects the final stored state-count path.
+; CCR: reflects the low word of D1 (the stored start-state index); X unchanged.
 tkvmSetProgramStateTable68000	.block
 	tst.l d0
 	bgt.s store
@@ -43,6 +44,20 @@ store
 	move.w d1, state.TkvmProgramStartState
 	rts
 	.bend  ; tkvmSetProgramStateTable68000
+
+; Install a validated capsule case rule. Unknown values leave control unchanged.
+; Inputs: D0=abi.CASE_*. Outputs: D0=0 success or STATUS_INVALID_PROGRAM.
+; Clobbers: CCR. CCR reflects D0; other registers preserved.
+setCaseRule	.block
+	cmpi.l #abi.CASE_UPPER, d0
+	bhi.w invalid
+	move.w d0, state.TkvmCaseRule
+	moveq #0, d0
+	rts
+invalid
+	moveq #abi.STATUS_INVALID_PROGRAM, d0
+	rts
+	.bend  ; setCaseRule
 
 ; Return the last explicit VM failure kind/operand captured by tkvmRun68000.
 ; Inputs: none.

@@ -55,22 +55,17 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
             span,
         )
         .unwrap();
-        let scope = [types::statement_invocation::ScopeRow {
-            keyword_offset: 0,
-            keyword_bytes: prefix as u32,
-            plan_id: 0,
-            template_id: 0,
-        }];
-        let routed = vm::statement_invocation::route(
+        let mut routed = vm::statement_invocation::extract_head(&policy, &views, &arena, span)
+            .unwrap()
+            .unwrap();
+        assert!(vm::statement_invocation::prefix_match(
             &policy,
-            &views,
-            &arena,
-            &scope,
+            spelling.as_bytes(),
             &spelling.as_bytes()[..prefix],
-            span,
+            span
         )
-        .unwrap()
-        .unwrap();
+        .unwrap());
+        routed.prefix_bytes = prefix as u32;
         assert_eq!(routed.head_token, head as u32);
         assert_eq!(routed.prefix_bytes, prefix as u32);
         let suffix = lex(&spelling[prefix..]);

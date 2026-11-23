@@ -32,9 +32,30 @@ classifyDirective	.block
 ; unqualified source names bind from their lexical leaf in the active scope.
 ; Other registers preserved. Package and encoding IDs are returned unchanged.
 rebindLocal	.block
+	move.l d2, -(sp)
+	moveq #0, d2
+	bsr.w rebindSource
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; rebindLocal
+
+; Same ABI as rebindLocal, for value-bearing argument tokens only. Active
+; iterator overlays precede ordinary argument hygiene; declaration heads keep
+; the existing rebindLocal policy. Both paths share one leaf/binding owner.
+rebindArgument	.block
+	move.l d2, -(sp)
+	moveq #1, d2
+	bsr.w rebindSource
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; rebindArgument
+	.priv
+rebindSource	.block
 	movem.l d2-d5/a0-a3/a6, -(sp)
 	movea.l a0, a6
-	move.l a1, -(sp)
+	move.l d2, -(sp)
 	.VIEW_ENTER a6
 	move.l d0, d5
 	sub.w layout.State.Base(a6), d5
@@ -76,10 +97,17 @@ bareOrigin
 	movea.l a6, a1
 	tst.l d4
 	bne.w candidateBinding
+	tst.b VIEW_SAVED_LONG+3(sp)  ; this routine's saved argument policy
+	beq.w ordinaryBinding
+	move.l d0, d5
+	bsr.w probeIterator
+	beq.w rebindDone
+	move.l d5, d0
+ordinaryBinding
 	bsr.w bind
 	bra.w rebindDone
 candidateBinding
-	; Invocation-local iterators win before ordinary local-name rebinding.
+	; Preserve the established candidate provenance and iterator priority.
 	move.l d0, d5
 	bsr.w probeIterator
 	beq.w attachCandidate
@@ -110,11 +138,12 @@ badRebind
 	moveq #1, d0
 rebindDone
 	.VIEW_LEAVE a6
-	movea.l (sp)+, a1
+	addq.l #4, sp
 	movem.l (sp)+, d2-d5/a0-a3/a6
 	tst.l d0
 	rts
-	.bend  ; rebindLocal
+	.bend  ; rebindSource
+	.pub
 
 ; A0=scope state,D0=bound name ID. D0/CCR=status,D1=folded final-component
 ; bucket (0..255). This is a candidate key, never a visibility decision.
@@ -410,7 +439,9 @@ declareTemplate	.block
 	cmp.w layout.State.Count(a6), d0
 	bhs.w templateBad
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, templateBad
-	btst #0, records.Entry.TemplateFlags+1(a3)
+	bsr.w lookupOriginEntry
+	beq.w templateBad
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
 	bne.w templateBad
 	ori.w #records.TEMPLATE_DECLARED, records.Entry.TemplateFlags(a3)
 	movea.l a3, a1
@@ -432,7 +463,20 @@ templateDeclared
 ; without changing the caller's record. D0/CCR=status,D1=definition ID.
 ; Other registers preserved.
 resolveTemplate	.block
+	moveq #0, d0
+	bra.w routeTemplate
+	.bend  ; resolveTemplate
+
+; Probe existing definitions only, with the same origin and import policy.
+probeTemplate	.block
+	moveq #1, d0
+	bra.w routeTemplate
+	.bend  ; probeTemplate
+
+	.priv
+routeTemplate	.block
 	movem.l d2/a0-a2, -(sp)
+	move.l d0, -(sp)
 	subq.l #4, sp
 	move.l (a0), (sp)
 	moveq #0, d0
@@ -444,9 +488,123 @@ resolveTemplate	.block
 ordinaryOrigin
 	movea.l sp, a0
 	lea bindCanonical, a2
+	move.l 4(sp), d0
+	beq.w route
+	lea lookupTemplate, a2
+route
 	jsr imports.resolveTemplate
-	addq.l #4, sp
+	tst.b source.NameToken.Qualifier(sp)
+	beq.w done
+	tst.l d0
+	bne.w local
+	cmp.w source.NameToken.Id(sp), d1
+	bne.w done  ; a selected alias or hygiene origin already resolved
+	movea.l a1, a0
+	bsr.w exactCurrentTemplate
+	bne.w otherModule
+local
+	movea.l sp, a0
+	bsr.w lookupModuleTemplate
+	bra.w done
+otherModule
+	moveq #0, d0  ; keep an authorized full import spelling
+done
+	addq.l #8, sp
 	movem.l (sp)+, d2/a0-a2
 	tst.l d0
 	rts
-	.bend  ; resolveTemplate
+	.bend  ; routeTemplate
+
+; A0=scope,D1=canonical target from import routing. D0/CCR=0 iff
+; the target belongs to the active module. Preserve the returned ID.
+exactCurrentTemplate	.block
+	movem.l a0-a2/a6, -(sp)
+	movea.l a0, a6
+	.VIEW_ENTER a6
+	moveq #0, d0
+	move.w d1, d0
+	sub.w layout.State.Base(a6), d0
+	bcs.w absent
+	cmp.w layout.State.Count(a6), d0
+	bhs.w absent
+	.VIEW_READ a6, d0, a2, ViewFrame.Entry3, a6, absent
+	move.w MODULE_STATE+modules.State.Active(a6), d0
+	beq.w absent
+	cmp.w records.Entry.TemplateModule(a2), d0
+	bne.w absent
+	moveq #0, d0
+	bra.w done
+absent
+	moveq #1, d0
+done
+	.VIEW_LEAVE a6
+	movem.l (sp)+, a0-a2/a6
+	tst.l d0
+	rts
+	.bend  ; exactCurrentTemplate
+
+; A0=explicit name token,A1=scope state. Probe the same numeric name index
+; at the active module root. An explicitly dotted suffix never searches
+; lexical ancestors. No name, value, or provider facet is published.
+; D0/CCR=status,D1=canonical local template ID; other registers kept.
+lookupModuleTemplate	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	movea.l a1, a6
+	moveq #0, d0
+	move.w source.NameToken.Id(a0), d0
+	.VIEW_ENTER a6
+	sub.w layout.State.Base(a6), d0
+	bcs.w missing
+	cmp.w layout.State.Count(a6), d0
+	bhs.w missing
+	.VIEW_READ a6, d0, a4, ViewFrame.Entry4, a6, missing
+	moveq #0, d6
+	move.w records.Entry.Length(a4), d6
+	beq.w missing
+	.VIEW_NAME a6, a4, a2, ViewFrame.Name1, a6, missing
+	moveq #0, d3
+	move.w MODULE_STATE+modules.State.Active(a6), d3
+	beq.w missing
+	bsr.w composeOwner
+	bne.w missing
+	bsr.w lookup
+	bne.w missing
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
+	beq.w missing
+	move.w MODULE_STATE+modules.State.Active(a6), d0
+	cmp.w records.Entry.TemplateModule(a3), d0
+	bne.w missing
+	move.l View.Index-View.Entry(a3), d1
+	add.w layout.State.Base(a6), d1
+	moveq #0, d0
+	bra.w done
+missing
+	moveq #1, d0
+done
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d2-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; lookupModuleTemplate
+
+; Lookup-only canonical binder. Import routing checks the declaration facet.
+; Missing keys return ID zero so a wildcard scan can continue.
+lookupTemplate	.block
+	movem.l d3-d7/a2-a6, -(sp)
+	movea.l a1, a6
+	.VIEW_ENTER a6
+	movea.l a0, a2
+	move.l d0, d6
+	bsr.w lookup
+	bne.w missing
+	move.l View.Index-View.Entry(a3), d1
+	add.w layout.State.Base(a6), d1
+	bra.w done
+missing
+	moveq #0, d1
+done
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d3-d7/a2-a6
+	moveq #imports.RESOLVED_LOOKUP, d0
+	rts
+	.bend  ; lookupTemplate

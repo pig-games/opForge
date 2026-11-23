@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -15,6 +16,141 @@ SPEC.loader.exec_module(module)
 
 
 class FullComparisonTests(unittest.TestCase):
+    def incremental_case(self, root):
+        path = root / "case.json"
+        manifest = {"bootstrap_defines": ["OPFORGE_CAPTURE_TELEMETRY", "OPFORGE_MEMORY_TELEMETRY"],
+                    "bootstrap_package_storage": "external", "output_package_storage": "external"}
+        path.write_text(json.dumps({"incremental": True, "bootstrap_defines": manifest["bootstrap_defines"],
+                                    "telemetry_manifest": manifest, "record_header_bytes": 44}))
+        result_root = root / "result"
+        result_root.mkdir()
+        native = {"success": True, "incremental": True, "guest_protocol_completed": True,
+                  "exact_rust_match": True, "cache_reuse_verified": True, "assembler_exit_code": 0,
+                  "capture_mode": "disk", "linked_static_reserved_bytes": 500,
+                  "changed_source": None}
+        for phase, allocated in (("cold", 10000), ("warm", 5000)):
+            words = [0] * 570
+            words[0] = 0x4D454D44
+            words[2], words[3], words[4] = allocated // 2, allocated, allocated
+            words[19:28] = [1, 0, 1, 1, 0, 51, 1, 0, 101]
+            words[28], words[31], words[44] = 1000, 1000, 1
+            data = struct.pack(">570I", *words)
+            (result_root / f"{phase}.memory.bin").write_bytes(data)
+            decoded = module.runner.decode_memory_telemetry(data)
+            native[f"{phase}_memory"] = {key: decoded[key] for key in (
+                "live_owned_bytes", "peak_owned_bytes", "total_allocated_bytes", "total_freed_bytes",
+                "runtime_prefix_bytes", "packed_source_bytes", "source_bytes_read", "eclock_hz")}
+            native[f"{phase}_assembler_exit_code"] = 0
+            phases = list(range(400, 407)) + [base + i for base in (416, 424, 432) for i in range(5)]
+            rows = []
+            for number in phases:
+                values = [1, 0, 6] if number == 400 else [0, 0, 0]
+                rows.append("progress " + " ".join(
+                    f"{key}={value:08x}" for key, value in zip(
+                        ("p", "f", "l", "r", "m"), (number, *values, 0))))
+            (result_root / f"{phase}.stdout").write_text("\n".join(rows))
+        (result_root / "native-result.json").write_text(json.dumps(native))
+        return path, native
+
+    def test_incremental_reporting_keeps_separate_validated_phase_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, native = self.incremental_case(Path(directory))
+            with mock.patch.object(module.runner, "add_telemetry", side_effect=AssertionError("single run decoder")):
+                result = module.process_case_result(path, 0)
+            self.assertTrue(result["success"])
+            self.assertTrue(result["telemetry_completed"])
+            self.assertEqual(result["measurement_mode"], "instrumented")
+            self.assertEqual(result["capture_mode"], "disk")
+            self.assertEqual(result["bootstrap_package_storage"], "external")
+            self.assertNotIn("instrumented_memory", result)
+            self.assertNotIn("capture_ownership", result)
+            self.assertEqual(result["instrumented_memory_phases"]["cold"]["total_allocated_bytes"], 10000)
+            self.assertEqual(result["instrumented_memory_phases"]["warm"]["total_allocated_bytes"], 5000)
+            self.assertEqual(result["capture_ownership_phases"]["warm"]["boundary_mask"], 6)
+            self.assertNotIn("acquisition", result["capture_ownership_phases"]["warm"]["stages"])
+            self.assertEqual(result["linked_static_plus_peak_owned_bytes_by_phase"], {"cold": 5500, "warm": 3000})
+            self.assertEqual(json.loads((path.parent / "result/native-result.json").read_text()), native)
+            self.assertEqual(json.loads((path.parent / "result.json").read_text()), result)
+
+    def test_incremental_memory_validation_rejects_corruption_and_terminal_errors(self):
+        for change, message in (({0: 0}, "magic"), ({1: 4}, "remain live"),
+                                ({11: 4}, "remain live"), ({4: 1}, "unbalanced"),
+                                ({29: 128}, "profiling error"), ({524: 1}, "allocation failures"),
+                                ({28: 0}, "E-clock"), ({19: 0, 21: 0}, "phase clocks"),
+                                ({31: 2000}, "stage clocks"), ({2: 1}, "differs from native")):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                path, _ = self.incremental_case(Path(directory))
+                memory_path = path.parent / "result/warm.memory.bin"
+                words = list(struct.unpack(">570I", memory_path.read_bytes()))
+                for offset, value in change.items():
+                    words[offset] = value
+                memory_path.write_bytes(struct.pack(">570I", *words))
+                result = module.process_case_result(path, 0)
+                self.assertFalse(result["success"])
+                self.assertFalse(result["telemetry_completed"])
+                self.assertIn(message, " ".join(result["telemetry_diagnostics"]))
+
+    def test_incremental_reporting_rejects_missing_phase_receipts_and_malformed_capture(self):
+        for filename in ("cold.memory.bin", "warm.memory.bin", "cold.stdout", "warm.stdout"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                path, _ = self.incremental_case(Path(directory))
+                (path.parent / "result" / filename).unlink()
+                self.assertFalse(module.process_case_result(path, 0)["success"])
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = self.incremental_case(Path(directory))
+            (path.parent / "result/warm.stdout").write_text("progress p=bad\n")
+            result = module.process_case_result(path, 0)
+            self.assertFalse(result["success"])
+            self.assertIn("malformed", " ".join(result["telemetry_diagnostics"]))
+
+    def test_single_run_still_requires_all_capture_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, native = self.incremental_case(Path(directory))
+            native["incremental"] = False
+            root = path.parent / "result"
+            (root / "native-result.json").write_text(json.dumps(native))
+            (root / "memory.bin").write_bytes((root / "warm.memory.bin").read_bytes())
+            (root / "assembly.stdout").write_text((root / "warm.stdout").read_text())
+            result = module.process_case_result(path, 0)
+            self.assertFalse(result["success"])
+            self.assertIn("successful assembly lacks capture ownership boundaries",
+                          result["instrumented_memory"]["diagnostics"])
+
+    def test_incremental_optional_instrumentation_and_changed_phase_cannot_be_omitted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = self.incremental_case(Path(directory))
+            spec = json.loads(path.read_text())
+            spec["telemetry_manifest"]["bootstrap_defines"].append("OPFORGE_HOTSPOT_TELEMETRY")
+            path.write_text(json.dumps(spec))
+            result = module.process_case_result(path, 0)
+            self.assertFalse(result["success"])
+            self.assertIn("missing hotspot summary", " ".join(result["telemetry_diagnostics"]))
+        with tempfile.TemporaryDirectory() as directory:
+            path, native = self.incremental_case(Path(directory))
+            native["changed_source"] = {"guest_path": "src/main.asm"}
+            native["changed_assembler_exit_code"] = 0
+            (path.parent / "result/native-result.json").write_text(json.dumps(native))
+            result = module.process_case_result(path, 0)
+            self.assertFalse(result["success"])
+            self.assertIn("changed.memory.bin", " ".join(result["telemetry_diagnostics"]))
+
+    def test_incremental_telemetry_never_promotes_failed_or_missing_native_proof(self):
+        changes = ({"success": False}, {"guest_protocol_completed": False}, {"exact_rust_match": False},
+                   {"cache_reuse_verified": False}, {"assembler_exit_code": 20},
+                   {"cold_assembler_exit_code": None}, {"warm_assembler_exit_code": 20}, {"warm_memory": None})
+        for change in changes:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                path, native = self.incremental_case(Path(directory))
+                native.update(change)
+                (path.parent / "result/native-result.json").write_text(json.dumps(native))
+                self.assertFalse(module.process_case_result(path, 0)["success"])
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = self.incremental_case(Path(directory))
+            result = module.process_case_result(path, 101)
+            self.assertFalse(result["success"])
+            self.assertFalse(result["assembly_success"])
+            self.assertEqual(result["test_exit_code"], 101)
+
     def test_plan_metadata_records_hardware_and_excludes_unrelated_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             template = Path(directory) / "configured.fs-uae"
@@ -93,12 +229,13 @@ class FullComparisonTests(unittest.TestCase):
             args = argparse.Namespace(output=root / "cases", baseline_bundle=root / "baseline",
                                       candidate_bundle=root / "candidate", baseline_source_root=root / "source",
                                       baseline_memory_bundle=None, candidate_memory_bundle=None)
-            runtime = "packages/m68020--motorola68k.bin"
+            runtime = module.runner.SELF_HOST_ARCHIVE
+            common = module.runner.SELF_HOST_COMMON
             manifest = {"bootstrap_package_storage": "external", "output_package_storage": "external",
                         "runtime_package_file": runtime, "bootstrap_defines": [], "command": "opforge src",
                         "capture_mode": "disk", "default_capture_directory": "build/scratch"}
-            frozen = {"src/main.asm": b"frozen", "opforge": b"old", runtime: b"verified package"}
-            current = {"src/main.asm": b"current", "opforge": b"new", runtime: b"verified package"}
+            frozen = {"src/main.asm": b"frozen", "opforge": b"old", runtime: b"verified package", common: b"verified common"}
+            current = {"src/main.asm": b"current", "opforge": b"new", runtime: b"verified package", common: b"verified common"}
             releases = [(frozen, "baseline", {"comparison_role": "baseline", "workload_sha256": "workload"})]
             with (mock.patch.object(module.comparison, "load_comparison", return_value=(manifest, b"old", releases)),
                   mock.patch.object(module.comparison, "load_memory_cases", return_value=[]),
@@ -110,6 +247,9 @@ class FullComparisonTests(unittest.TestCase):
                 package = next(row for row in spec["files"] if row["guest_path"] == runtime)
                 self.assertEqual((path.parent / package["path"]).read_bytes(), b"verified package")
                 self.assertEqual(package["digest"], module.runner.fnv(b"verified package"))
+                dictionary = next(row for row in spec["files"] if row["guest_path"] == common)
+                self.assertEqual((path.parent / dictionary["path"]).read_bytes(), b"verified common")
+                self.assertEqual(dictionary["digest"], module.runner.fnv(b"verified common"))
                 self.assertEqual(spec["native_output_file"], "build/opforge")
                 self.assertEqual(spec["input_command"], "src")
                 self.assertTrue(spec["default_capture"])

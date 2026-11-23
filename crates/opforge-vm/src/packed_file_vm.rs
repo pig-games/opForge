@@ -5,7 +5,7 @@ use package::package::{
     FILE_ACTION_BINARY, FILE_ACTION_SOURCE, FILE_OP_END, FILE_OP_ENVELOPE, FILE_OP_OPERAND,
     FILE_OP_PUBLISH, FILE_OP_SELECT, FILE_PROGRAM_COUNT, FILE_PROGRAM_FIXED_BYTES,
     FILE_PROGRAM_FLAGS, FILE_PROGRAM_ROWS, FILE_PROGRAM_ROW_BYTES, FILE_PROGRAM_SELECT,
-    FILE_ROW_ACTION, PARSER_VM_MACRO_VERSION, PARSER_VM_PACKED_FILE_ENTRY,
+    FILE_ROW_ACTION, PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1, PARSER_VM_PACKED_FILE_ENTRY,
 };
 
 pub const RESULT_KIND: u16 = 17;
@@ -32,7 +32,7 @@ pub fn execute(
     capacity: usize,
     mut steps: usize,
 ) -> Result<Vec<[u8; 32]>, DescriptorError> {
-    if entry != PARSER_VM_PACKED_FILE_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_PACKED_FILE_ENTRY || version != PRVM_V1 {
         return Err(error(4, 0, "Invalid packed file entry or version"));
     }
     let count = program.get(FILE_PROGRAM_COUNT).copied().unwrap_or(0) as usize;
@@ -144,7 +144,7 @@ mod tests {
     ) -> Result<Vec<[u8; 32]>, DescriptorError> {
         execute(
             5,
-            2,
+            PRVM_V1,
             &packed_file_program(&[(0x1234, FILE_ACTION_BINARY), (0x1235, FILE_ACTION_SOURCE)]),
             source,
             capacity,
@@ -200,7 +200,9 @@ mod tests {
         let mut program =
             packed_file_program(&[(0x1234, FILE_ACTION_BINARY), (0x1235, FILE_ACTION_SOURCE)]);
         program[1] = 0;
-        assert!(execute(5, 2, &program, &source, 32, 2).unwrap().is_empty());
+        assert!(execute(5, PRVM_V1, &program, &source, 32, 2)
+            .unwrap()
+            .is_empty());
         source[7] = 1;
         assert_eq!(run(&source, 32, 5).unwrap_err().status, 5);
         // A qualified unrelated label is still a nonmatch.
@@ -218,11 +220,15 @@ mod tests {
             packed_file_program(&[(0x1234, FILE_ACTION_BINARY), (0x1235, FILE_ACTION_SOURCE)]);
         program[1] = 2;
         assert_eq!(
-            execute(5, 2, &program, &source, 32, 5).unwrap_err().status,
+            execute(5, PRVM_V1, &program, &source, 32, 5)
+                .unwrap_err()
+                .status,
             6
         );
         assert_eq!(
-            execute(3, 2, &program, &source, 32, 5).unwrap_err().status,
+            execute(3, PRVM_V1, &program, &source, 32, 5)
+                .unwrap_err()
+                .status,
             4
         );
     }
@@ -248,7 +254,7 @@ mod tests {
             vec![(0x1234, 1), (0x1234, 2)],
         ] {
             assert_eq!(
-                execute(5, 2, &packed_file_program(&rows), &source, 32, 5)
+                execute(5, PRVM_V1, &packed_file_program(&rows), &source, 32, 5)
                     .unwrap_err()
                     .status,
                 6
@@ -257,7 +263,9 @@ mod tests {
         let mut program = packed_file_program(&[(0x1234, 1)]);
         program[FILE_PROGRAM_COUNT] = 2;
         assert_eq!(
-            execute(5, 2, &program, &source, 32, 5).unwrap_err().status,
+            execute(5, PRVM_V1, &program, &source, 32, 5)
+                .unwrap_err()
+                .status,
             6
         );
     }

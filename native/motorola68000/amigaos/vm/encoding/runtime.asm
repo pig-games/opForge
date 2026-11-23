@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.vm.encoding.runtime
 	.module opforge.vm.encoding.runtime
 	.cpu 68020
+	.use opforge.packages.format as package
 	.include "../../debug/telemetry_macros.i"
 	.pub
 ; Fixed scalar input record: little-endian value followed by its byte length.
@@ -26,6 +27,20 @@ Range	.long ?
 	.endstruct
 POSITION_FIELD_BYTES = RelativeField.Range+4
 FIXUP_RANGE_SIGNED = 0
+Result	.struct
+FixupCount	.word ?
+PositionDependent	.word ?  ; PC dependence and sizing evidence
+PositionProofCount	.word ?  ; NONE, SINGLE, MULTIPLE same-target, or UNPROVEN
+PositionProofTarget	.word ?
+PositionFixupCount	.long ?  ; NONE, SINGLE or UNPROVEN across selected stages
+PositionFixupIdentity	.long ?  ; opaque selected input identity, never a pointer
+PositionField	.res POSITION_FIELD_BYTES  ; valid only while PositionFixupCount=SINGLE
+PositionProofCandidate	.word ?
+PositionProofOpcode	.word ?
+PositionProofValue	.long ?
+PositionProofRequested	.long ?  ; original package request, REQUEST_AUTO or ID
+	.endstruct
+RESULT_BYTES = Result.PositionProofRequested+4
 Context	.struct
 Output	.long ?
 Capacity	.long ?
@@ -33,41 +48,58 @@ Input	.long ?
 InputCount	.word ?
 FirstInputLen	.word ?
 WriteOffset	.word ?
-FixupCount	.word ?
 FixupCapacity	.word ?
 Pass	.word ?
 Pc	.long ?
 Unstable	.byte ?
 Defer	.byte ?
 HasSymbol	.byte ?
-Reserved	.byte ?
+TargetEpochUnstable	.byte ?
 Mnemonic	.long ?
 MnemonicLength	.word ?
-PositionDependent	.word ?  ; resolved output observes instruction PC
 FixupOffsets	.long ?
 FixupAddends	.long ?
 FixupWidths	.long ?
 FixupTargets	.long ?
-PositionProofCount	.word ?
-PositionProofTarget	.word ?
 InputTarget	.word ?  ; optional exact scalar identity; $ffff means absent
-PositionProofCandidate	.word ?
-PositionProofOpcode	.word ?
-PositionProofValue	.long ?
 InputIdentities	.long ?  ; optional caller-owned opaque long per input
 FixupIdentities	.long ?  ; optional caller-owned opaque long per fixup
-PositionProofRequested	.long ?  ; original package request, REQUEST_AUTO or ID
-PositionFixupCount	.long ?  ; NONE, SINGLE or UNPROVEN across selected stages
-PositionFixupIdentity	.long ?  ; opaque selected input identity, never a pointer
-PositionField	.res POSITION_FIELD_BYTES  ; valid only while PositionFixupCount=SINGLE
-.endstruct
-CONTEXT_BYTES = Context.PositionField+POSITION_FIELD_BYTES
+Alignment	.word ?
+Result	.res RESULT_BYTES
+	.endstruct
+REQUEST_PREFIX_BYTES = Context.Result
+CONTEXT_BYTES = Context.Result+RESULT_BYTES
+.if RESULT_BYTES != 52
+.error "encoding VM result extent changed"
+.endif
+.if REQUEST_PREFIX_BYTES != 64
+.error "encoding VM request prefix extent changed"
+.endif
+.if CONTEXT_BYTES != 116
+.error "encoding VM context extent changed"
+.endif
 REQUEST_AUTO = -1
+POSITION_SIZING_BIT = 1
+POSITION_PROOF_NONE = 0
+POSITION_PROOF_SINGLE = 1
+POSITION_PROOF_MULTIPLE = 2
+POSITION_PROOF_UNPROVEN = 3
 POSITION_FIXUP_NONE = 0
 POSITION_FIXUP_SINGLE = 1
 POSITION_FIXUP_UNPROVEN = 2
 POSITION_FIXUP_NO_ID = -1
+FIXUP_OP_PROJECT = 1
+FIXUP_OP_PROJECT_TRANSFORMED = 2
+FIXUP_OP_END = $ff
+ENCODING_OP_LITERAL = 1
+ENCODING_OP_SCALAR = 2
+ENCODING_OP_BIT_FIELDS = 3
+ENCODING_OP_INPUT_BIT_FIELDS = 4
+ENCODING_OP_TRUNCATED_SCALAR = 6
+ENCODING_OP_END = $ff
 FIXUP_TRANSFORM_IDENTITY = 0
+FIXUP_TRANSFORM_ALIGNED_BIT_OR = 1
+FIXUP_TRANSFORM_RANGE_MAP = 2
 FIXUP_BASE_TARGET_POSITION = 2
 FIXUP_INPUT_TARGET_REFERENCE_BIT = 0
 FIXUP_INPUT_UNRESOLVED_BIT = 1
@@ -96,20 +128,16 @@ RangeSuffix	.byte " branch displacement out of range"
 	.endsection
 	.section code, kind=code
 	.pub
-; A6=Context, D4.W=version, A1/D1=program; outputs D0=status,D1=length,A1=bytes
-; or diagnostic. Preserves D2-D7/A0/A2-A6; caller checks D0 explicitly.
 ; Execute one already owner-selected CSEM descriptor.
-; Inputs: D4.W=opcode version, A1/D1=program. Outputs: D0/D1 as interpreter.
+; Inputs: A6=Context, D2.W=program kind, A1/D1=program.
+; Outputs: D0=status,D1=length,A1=bytes or diagnostic.
+; Preserves D2-D7/A0/A2-A6; caller checks D0 explicitly. CCR unspecified.
 semantic	.block
-	cmpi.w #2, d4
+	cmpi.w #package.PROGRAM_ENCODING, d2
 	beq.w encoding
-	cmpi.w #6, d4
-	beq.w encoding
-	cmpi.w #5, d4
+	cmpi.w #package.PROGRAM_BRANCH, d2
 	beq.w branch
-	cmpi.w #7, d4
-	beq.w fixup
-	cmpi.w #4, d4
+	cmpi.w #package.PROGRAM_FIXUP, d2
 	bne.w malformed
 fixup
 	bsr.w runFixup
@@ -139,14 +167,16 @@ branchProgram	.block
 
 ; Direct Rust branch_vm::execute_branch_program port for the current contract. The
 ; selected envelope supplies opcode, target, requested candidate (`-1` means
-; auto), and automatic class.  Candidate widths, suffixes, endian, position
+; auto), and automatic class. Candidate opcode overrides, widths, suffixes, endian, position
 ; adjustment, unresolved placeholder, and reserved values remain package data.
 ; Inputs: A1/D1 = program; four scalar records in Context.Input.
 ; Outputs: D0 status; D1 total output length in Context.Output.
 runBranch	.block
 	movem.l d2-d7/a0/a2-a6, -(sp)
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_BRANCH
-	lea -60(sp), sp
+	lea -72(sp), sp
+	clr.w 60(sp)  ; package allows provisional projection during sizing
+	clr.l 64(sp)  ; fallback candidate, if allowed by the automatic class
 	movea.l a1, a0
 	moveq #0, d0
 	move.w d1, d0
@@ -217,11 +247,23 @@ branchUnresolvedReady
 	move.w d0, 28(sp)
 	moveq #0, d7
 	move.b (a0)+, d7
+	btst #BRANCH_PROJECT_PROVISIONAL_BIT, d7
+	beq.w branchCount
+	bclr #BRANCH_PROJECT_PROVISIONAL_BIT, d7
+	cmpi.w #1, Context.Pass(a6)
+	bne.w branchCount
+	cmpi.l #REQUEST_AUTO, 20(sp)
+	bne.w branchCount
+	move.w #1, 60(sp)
+	clr.w 34(sp)
+	tst.b Context.TargetEpochUnstable(a6)
+	beq.w branchCount
+	move.w #1, 34(sp)
+branchCount
 	tst.w d7
 	beq.w branchFail
-	cmpi.w #16, d7
+	cmpi.w #BRANCH_CANDIDATE_LIMIT, d7
 	bhi.w branchFail
-	move.w d7, 30(sp)
 
 branchCandidateLoop
 	movea.l a0, a3
@@ -234,15 +276,9 @@ branchCandidateLoop
 	moveq #0, d0
 	move.b (a0)+, d0
 	move.w d0, 38(sp)
-	moveq #0, d4
-	move.b (a0)+, d4
-	cmpi.w #8, d4
-	bhi.w branchFail
-	moveq #11, d0
-	add.w d4, d0
-	bsr.w requireBytes
+	bsr.w branchEmissionPrefix
 	bne.w branchFail
-	adda.w d4, a0
+	adda.l d4, a0
 	moveq #0, d5
 	move.b (a0)+, d5
 	cmpi.w #1, d5
@@ -291,6 +327,15 @@ branchAutomaticCandidate
 	move.w 38(sp), d0
 	and.w 32(sp), d0
 	beq.w branchCandidateValueReady
+	tst.w 60(sp)
+	beq.w branchLegacyUnresolved
+	move.w 36(sp), d0
+	cmp.w 28(sp), d0
+	bne.w branchAutomaticResolved
+	move.l a3, 64(sp)
+	move.l 48(sp), 68(sp)
+	bra.w branchAutomaticResolved
+branchLegacyUnresolved
 	tst.w 34(sp)
 	beq.w branchAutomaticResolved
 	move.w 36(sp), d0
@@ -300,6 +345,8 @@ branchAutomaticResolved
 	move.w #1, 40(sp)
 
 branchComputeCandidateValue
+	tst.w 60(sp)
+	bne.w branchProjectCandidateValue
 	tst.w 34(sp)
 	beq.w branchProjectCandidateValue
 	move.l 48(sp), d3
@@ -307,10 +354,10 @@ branchComputeCandidateValue
 branchProjectCandidateValue
 	move.l 24(sp), d0
 	add.l 44(sp), d0
-	bvs.w branchFail
+	bvs.w branchProjectionOverflow
 	move.l 16(sp), d3
 	sub.l d0, d3
-	bvs.w branchFail
+	bvs.w branchProjectionOverflow
 branchValidateCandidateValue
 	move.l d3, 52(sp)
 	move.l d3, d0
@@ -318,8 +365,13 @@ branchValidateCandidateValue
 	bsr.w fitsSignedWidth
 	tst.l d0
 	beq.w branchCandidateValueReady
-	cmpi.l #-1, 20(sp)
+	cmpi.l #REQUEST_AUTO, 20(sp)
 	bne.w branchRangeFail
+	bra.w branchCandidateMiss
+branchProjectionOverflow
+	tst.w 60(sp)
+	beq.w branchFail
+branchCandidateMiss
 	clr.w 40(sp)
 
 branchCandidateValueReady
@@ -387,21 +439,23 @@ branchCandidateNext
 	cmpa.l (sp), a0
 	bne.w branchFail
 	tst.l 4(sp)
+	bne.w branchEmit
+	tst.l 64(sp)
 	beq.w branchFail
+	move.l 64(sp), 4(sp)
+	move.l 68(sp), 8(sp)
+	move.w #1, 34(sp)
 
+branchEmit
 	movea.l 4(sp), a0
 	addq.l #2, a0
-	moveq #0, d7
-	move.b (a0)+, d7
-	cmpi.w #8, d7
-	bhi.w branchFail
-	moveq #0, d0
-	move.w d7, d0
-	addq.w #3, d0
-	move.l a0, d2
-	add.l d0, d2
-	cmp.l (sp), d2
-	bhi.w branchFail
+	bsr.w branchEmissionPrefix
+	bne.w branchFail
+	move.l d4, d7
+	tst.l d2
+	bpl.w branchOpcodeReady
+	move.l 12(sp), d2
+branchOpcodeReady
 	movea.l Context.Output(a6), a2
 	moveq #0, d0
 	move.w Context.WriteOffset(a6), d0
@@ -413,8 +467,7 @@ branchCandidateNext
 	add.l d7, d3
 	cmp.l Context.Capacity(a6), d3
 	bhi.w branchFail
-	move.l 12(sp), d0
-	move.b d0, (a2)+
+	move.b d2, (a2)+
 	tst.w d7
 	beq.w branchSuffixReady
 branchSuffixLoop
@@ -438,25 +491,29 @@ branchSuffixReady
 	; Dependency reports every resolved branch; the narrower Hunk proof
 	; still requires caller-bound exact identity.
 	tst.w 34(sp)
-	bne.w branchProofReady
-	move.w #1, Context.PositionDependent(a6)
-	move.l #POSITION_FIXUP_UNPROVEN, Context.PositionFixupCount(a6)
+	beq.w branchProven
+	tst.w 60(sp)
+	beq.w branchProofReady
+	move.w #1<<POSITION_SIZING_BIT, Context.Result+Result.PositionDependent(a6)
+	bra.w branchProofReady
+branchProven
+	move.w #1, Context.Result+Result.PositionDependent(a6)
+	move.l #POSITION_FIXUP_UNPROVEN, Context.Result+Result.PositionFixupCount(a6)
 	cmpi.w #$ffff, Context.InputTarget(a6)
 	beq.w branchProofReady
-	move.w Context.PositionProofCount(a6), d0
-	cmpi.w #2, d0
-	bhs.w branchProofReady
-	addq.w #1, d0
-	move.w d0, Context.PositionProofCount(a6)
-	move.w Context.InputTarget(a6), Context.PositionProofTarget(a6)
+	move.w Context.InputTarget(a6), d0
+	bsr.w accumulatePositionProof
+	cmpi.w #POSITION_PROOF_SINGLE, Context.Result+Result.PositionProofCount(a6)
+	bne.w branchProofReady
 	movea.l 4(sp), a0
 	moveq #0, d0
 	move.b (a0), d0
-	move.w d0, Context.PositionProofCandidate(a6)
+	move.w d0, Context.Result+Result.PositionProofCandidate(a6)
+	; Replay transports the common input; a forced candidate applies its override again.
 	move.l 12(sp), d0
-	move.w d0, Context.PositionProofOpcode(a6)
-	move.l 16(sp), Context.PositionProofValue(a6)
-	move.l 20(sp), Context.PositionProofRequested(a6)
+	move.w d0, Context.Result+Result.PositionProofOpcode(a6)
+	move.l 16(sp), Context.Result+Result.PositionProofValue(a6)
+	move.l 20(sp), Context.Result+Result.PositionProofRequested(a6)
 branchProofReady
 	moveq #0, d0
 	bra.w branchReturn
@@ -495,7 +552,7 @@ branchFail
 	moveq #MALFORMED_TEXT_LEN, d1
 	moveq #1, d0
 branchReturn
-	lea 60(sp), sp
+	lea 72(sp), sp
 	.TELEMETRY_SERVICE_LEAVE
 	movem.l (sp)+, d2-d7/a0/a2-a6
 	rts
@@ -529,23 +586,17 @@ branchDoesNotFit
 	rts
 	.bend  ; fitsSignedWidth
 
-; Direct Rust fixup_vm::execute_fixup_program v4/v7 port over the native
+; Direct Rust fixup_vm::execute_fixup_program port over the native
 ; signed-32 scalar transport. Fixup inputs use a seven-byte record: flags,
 ; little-endian u32, then an opaque big-endian target-symbol index. Bit zero
-; carries Rust's target_reference property; bit one is unresolved. V7
-; transforms remain package data and are interpreted generically; signed i64
+; carries Rust's target_reference property; bit one is unresolved.
+; Transforms remain package data and are interpreted generically; signed i64
 ; transform values outside native i32 transport fail closed.
-; Inputs: A1/D1 = program; D4.W = opcode version; D5/D6/A3 = input records.
+; Inputs: A1/D1 = program; Context.Input = bounded input records.
 ; Outputs: D0 status; D1 total output length in Context.Output.
 runFixup	.block
 	movem.l d2-d7/a0/a2-a5, -(sp)
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_FIXUP
-	move.w d4, d7
-	cmpi.w #4, d7
-	beq.w fixupVersionReady
-	cmpi.w #7, d7
-	bne.w fixupFail
-fixupVersionReady
 	movea.l a1, a0
 	moveq #0, d0
 	move.w d1, d0
@@ -558,45 +609,48 @@ fixupVersionReady
 fixupLoop
 	cmpa.l a5, a0
 	bhs.w fixupFail
-	moveq #0, d0
-	move.b (a0)+, d0
-	cmpi.b #$FF, d0
+	moveq #0, d7
+	move.b (a0)+, d7
+	cmpi.b #FIXUP_OP_END, d7
 	beq.w fixupEnd
-	cmpi.b #$01, d0
+	cmpi.b #FIXUP_OP_PROJECT, d7
+	beq.w fixupStep
+	cmpi.b #FIXUP_OP_PROJECT_TRANSFORMED, d7
 	bne.w fixupFail
+fixupStep
 	moveq #15, d0
 	bsr.w requireBytes
 	bne.w fixupFail
 	lea -FIXUP_STEP_FRAME_BYTES(sp), sp
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, (sp)
+	move.w d0, FixupStep.Input(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 2(sp)
+	move.w d0, FixupStep.Width(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 4(sp)
+	move.w d0, FixupStep.Endian(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 6(sp)
+	move.w d0, FixupStep.Base(sp)
 	bsr.w readU32
 	bne.w fixupFrameFail
-	move.l d0, 8(sp)
+	move.l d0, FixupStep.Adjustment(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 12(sp)
+	move.w d0, FixupStep.Unresolved(sp)
 	bsr.w readU32
 	bne.w fixupFrameFail
-	move.l d0, 14(sp)
+	move.l d0, FixupStep.Placeholder(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 18(sp)
+	move.w d0, FixupStep.Range(sp)
 	moveq #0, d0
 	move.b (a0)+, d0
-	move.w d0, 20(sp)
+	move.w d0, FixupStep.Relocation(sp)
 
-	move.w 2(sp), d2
+	move.w FixupStep.Width(sp), d2
 	cmpi.w #1, d2
 	beq.w fixupWidthReady
 	cmpi.w #2, d2
@@ -604,56 +658,69 @@ fixupLoop
 	cmpi.w #4, d2
 	bne.w fixupFrameFail
 fixupWidthReady
-	cmpi.w #1, 4(sp)
+	cmpi.w #1, FixupStep.Endian(sp)
 	bhi.w fixupFrameFail
-	cmpi.w #2, 6(sp)
+	cmpi.w #FIXUP_BASE_TARGET_POSITION, FixupStep.Base(sp)
 	bhi.w fixupFrameFail
-	cmpi.w #1, 12(sp)
+	cmpi.w #1, FixupStep.Unresolved(sp)
 	bhi.w fixupFrameFail
-	cmpi.w #2, 18(sp)
+	cmpi.w #2, FixupStep.Range(sp)
 	bhi.w fixupFrameFail
-	cmpi.w #1, 20(sp)
+	cmpi.w #1, FixupStep.Relocation(sp)
 	bhi.w fixupFrameFail
 
-	move.w (sp), d0
+	move.w FixupStep.Input(sp), d0
 	bsr.w loadFixupInput
 	bne.w fixupFrameFail
+	; An absolute symbolic field without relocation cannot borrow a sibling's
+	; relative cancellation proof. Retain this poison across later stages,
+	; conservatively including unresolved placeholders for an identified target.
+	tst.w FixupStep.Base(sp)
+	bne.w fixupTargetAccounted
+	tst.w FixupStep.Relocation(sp)
+	bne.w fixupTargetAccounted
+	btst #FIXUP_INPUT_TARGET_REFERENCE_BIT, d6
+	beq.w fixupTargetAccounted
+	cmpi.w #$ffff, d5
+	beq.w fixupTargetAccounted
+	move.w #POSITION_PROOF_UNPROVEN, Context.Result+Result.PositionProofCount(a6)
+fixupTargetAccounted
 	movea.l sp, a1
 	bsr.w observeFixupField
-	btst #1, d6
+	btst #FIXUP_INPUT_UNRESOLVED_BIT, d6
 	beq.w fixupResolved
-	tst.w 12(sp)
+	tst.w FixupStep.Unresolved(sp)
 	beq.w fixupFrameFail
-	move.l 14(sp), d3
+	move.l FixupStep.Placeholder(sp), d3
 	bra.w fixupProjected
 
 fixupResolved
-	move.w 6(sp), d0
+	move.w FixupStep.Base(sp), d0
 	beq.w fixupProjected
-	cmpi.w #2, d0
+	cmpi.w #FIXUP_BASE_TARGET_POSITION, d0
 	bne.w fixupApplyPosition
-	btst #0, d6
+	btst #FIXUP_INPUT_TARGET_REFERENCE_BIT, d6
 	beq.w fixupProjected
 fixupApplyPosition
-	move.w #1, Context.PositionDependent(a6)
+	move.w #1, Context.Result+Result.PositionDependent(a6)
 	move.l Context.Pc(a6), d0
-	add.l 8(sp), d0
+	add.l FixupStep.Adjustment(sp), d0
 	bvs.w fixupFrameFail
 	sub.l d0, d3
 	bvs.w fixupFrameFail
 
 fixupProjected
-	move.w 2(sp), d2
-	cmpi.w #7, d7
+	move.w FixupStep.Width(sp), d2
+	cmpi.w #FIXUP_OP_PROJECT_TRANSFORMED, d7
 	bne.w fixupTransformReady
 	bsr.w applyTransform
 	bne.w fixupFrameFail
 fixupTransformReady
-	move.w 18(sp), d0
-	move.w 2(sp), d2
+	move.w FixupStep.Range(sp), d0
+	move.w FixupStep.Width(sp), d2
 	bsr.w validateFixupRange
 	bne.w fixupFrameFail
-	cmpi.w #1, 20(sp)
+	cmpi.w #1, FixupStep.Relocation(sp)
 	bne.w fixupRecordReady
 	cmpi.w #$ffff, d5
 	beq.w fixupRecordReady
@@ -662,16 +729,16 @@ fixupTransformReady
 	sub.l a1, d0
 	move.w d2, d1
 	move.w d5, d2
-	move.w (sp), d4
+	move.w FixupStep.Input(sp), d4
 	bsr.w recordFixup
 	bne.w fixupFrameFail
 	; Rust's PortableOutputFixup retains `width` and `target_index` as
 	; independent fields. D2 carried the opaque target index only across the
 	; record call; restore the package-declared output width before emission.
-	move.w 2(sp), d2
+	move.w FixupStep.Width(sp), d2
 fixupRecordReady
 	move.l d3, d0
-	move.w 4(sp), d4
+	move.w FixupStep.Endian(sp), d4
 	move.w d5, -(sp)  ; little-endian emitUnit uses D5 as its width counter
 	bsr.w emitUnit
 	move.w (sp)+, d5
@@ -679,24 +746,20 @@ fixupRecordReady
 	bne.w fixupFrameFail
 	; Retain the existing relocation-free symbolic cancellation proof.
 	; Position dependence itself is a separate functional result above.
-	cmpi.w #4, d7
+	cmpi.w #FIXUP_OP_PROJECT, d7
 	bne.w fixupProofReady
-	cmpi.w #2, 6(sp)
+	cmpi.w #FIXUP_BASE_TARGET_POSITION, FixupStep.Base(sp)
 	bne.w fixupProofReady
-	tst.w 20(sp)
+	tst.w FixupStep.Relocation(sp)
 	bne.w fixupProofReady
-	btst #0, d6
+	btst #FIXUP_INPUT_TARGET_REFERENCE_BIT, d6
 	beq.w fixupProofReady
-	btst #1, d6
+	btst #FIXUP_INPUT_UNRESOLVED_BIT, d6
 	bne.w fixupProofReady
 	cmpi.w #$ffff, d5
 	beq.w fixupProofReady
-	move.w Context.PositionProofCount(a6), d0
-	cmpi.w #2, d0
-	bhs.w fixupProofReady
-	addq.w #1, d0
-	move.w d0, Context.PositionProofCount(a6)
-	move.w d5, Context.PositionProofTarget(a6)
+	move.w d5, d0
+	bsr.w accumulatePositionProof
 fixupProofReady
 	lea FIXUP_STEP_FRAME_BYTES(sp), sp
 	bra.w fixupLoop
@@ -723,6 +786,31 @@ fixupReturn
 	rts
 	.bend  ; runFixup
 
+; Accumulate certified position cancellation independently of sole-field evidence.
+; D0.W=exact target,A6=Context. All registers preserved; CCR unspecified.
+; Multiple fields sharing a target stay covered; unsafe or mixed targets are sticky.
+accumulatePositionProof	.block
+	move.l d1, -(sp)
+	move.w Context.Result+Result.PositionProofCount(a6), d1
+	cmpi.w #POSITION_PROOF_UNPROVEN, d1
+	bhs.w done
+	tst.w d1
+	beq.w first
+	cmp.w Context.Result+Result.PositionProofTarget(a6), d0
+	bne.w unproven
+	move.w #POSITION_PROOF_MULTIPLE, Context.Result+Result.PositionProofCount(a6)
+	bra.w done
+first
+	move.w d0, Context.Result+Result.PositionProofTarget(a6)
+	move.w #POSITION_PROOF_SINGLE, Context.Result+Result.PositionProofCount(a6)
+	bra.w done
+unproven
+	move.w #POSITION_PROOF_UNPROVEN, Context.Result+Result.PositionProofCount(a6)
+done
+	move.l (sp)+, d1
+	rts
+	.bend  ; accumulatePositionProof
+
 ; A1=FixupStep,A6=Context,D6=input flags.
 ; Account for every fixup field, including scalars that erased provenance.
 ; Only a sole resolved target-relative field without relocation can retain an
@@ -731,7 +819,7 @@ fixupReturn
 ; All registers preserved; CCR unspecified. This is transient proof only.
 observeFixupField	.block
 	movem.l d0-d2/a0, -(sp)
-	tst.l Context.PositionFixupCount(a6)
+	tst.l Context.Result+Result.PositionFixupCount(a6)
 	bne.w unproven
 	cmpi.w #FIXUP_BASE_TARGET_POSITION, FixupStep.Base(a1)
 	bne.w unproven
@@ -749,32 +837,32 @@ observeFixupField	.block
 	cmp.w Context.InputCount(a6), d0
 	bhs.w unproven
 	lsl.l #2, d0
-	move.l 0(a0, d0.l), Context.PositionFixupIdentity(a6)
+	move.l 0(a0, d0.l), Context.Result+Result.PositionFixupIdentity(a6)
 	; Capture before projection/transform. A2 still addresses the first field
 	; byte, and D3 is the exact input target including its source addend.
 	move.l a2, d0
 	sub.l Context.Output(a6), d0
 	bcs.w unproven
-	move.l d0, Context.PositionField+RelativeField.Offset(a6)
+	move.l d0, Context.Result+Result.PositionField+RelativeField.Offset(a6)
 	moveq #0, d0
 	move.w FixupStep.Width(a1), d0
-	move.l d0, Context.PositionField+RelativeField.Width(a6)
+	move.l d0, Context.Result+Result.PositionField+RelativeField.Width(a6)
 	move.w FixupStep.Endian(a1), d0
-	move.l d0, Context.PositionField+RelativeField.LittleEndian(a6)
-	move.l FixupStep.Adjustment(a1), Context.PositionField+RelativeField.Adjustment(a6)
-	move.l d3, Context.PositionField+RelativeField.Value(a6)
+	move.l d0, Context.Result+Result.PositionField+RelativeField.LittleEndian(a6)
+	move.l FixupStep.Adjustment(a1), Context.Result+Result.PositionField+RelativeField.Adjustment(a6)
+	move.l d3, Context.Result+Result.PositionField+RelativeField.Value(a6)
 	move.w FixupStep.Range(a1), d0
-	move.l d0, Context.PositionField+RelativeField.Range(a6)
-	move.l #POSITION_FIXUP_SINGLE, Context.PositionFixupCount(a6)
+	move.l d0, Context.Result+Result.PositionField+RelativeField.Range(a6)
+	move.l #POSITION_FIXUP_SINGLE, Context.Result+Result.PositionFixupCount(a6)
 	bra.w done
 unproven
-	move.l #POSITION_FIXUP_UNPROVEN, Context.PositionFixupCount(a6)
+	move.l #POSITION_FIXUP_UNPROVEN, Context.Result+Result.PositionFixupCount(a6)
 done
 	movem.l (sp)+, d0-d2/a0
 	rts
 	.bend  ; observeFixupField
 
-; Apply one Rust FixupTransform carried by SEMV v7.  The native expression
+; Apply one package FixupTransform payload.  The native expression
 ; boundary transports signed i32 scalars, so range-map i64 fields must be exact
 ; sign extensions of i32 values.  This is the only representation difference
 ; from Rust; ordering, alignment, mapping, and overflow behavior are identical.
@@ -804,13 +892,13 @@ applyTransform	.block
 	beq.w transformIdentity
 	; The parsed operation changes or constrains the scalar beyond the sole
 	; target-minus-PC proof. Do not infer affine invariance for that transform.
-	move.l #POSITION_FIXUP_UNPROVEN, Context.PositionFixupCount(a6)
+	move.l #POSITION_FIXUP_UNPROVEN, Context.Result+Result.PositionFixupCount(a6)
 transformCheckKind
-	cmpi.b #1, d0
+	cmpi.b #FIXUP_TRANSFORM_ALIGNED_BIT_OR, d0
 	bne.w transformCheckRangeMap
 	bra.w transformAlignedBitOr
 transformCheckRangeMap
-	cmpi.b #2, d0
+	cmpi.b #FIXUP_TRANSFORM_RANGE_MAP, d0
 	bne.w transformFail
 
 transformRangeMap
@@ -1068,7 +1156,7 @@ fixupInputFail
 recordFixup	.block
 	movem.l d1-d7/a0-a2, -(sp)
 	moveq #0, d7
-	move.w Context.FixupCount(a6), d7
+	move.w Context.Result+Result.FixupCount(a6), d7
 	cmp.w Context.FixupCapacity(a6), d7
 	bhs.w outputFixupFail
 	movea.l Context.FixupIdentities(a6), a1
@@ -1100,7 +1188,7 @@ identityStored
 	move.w d1, 0(a0, d6.w)
 	movea.l Context.FixupTargets(a6), a0
 	move.w d2, 0(a0, d6.w)
-	addq.w #1, Context.FixupCount(a6)
+	addq.w #1, Context.Result+Result.FixupCount(a6)
 	moveq #0, d0
 	bra.w outputFixupReturn
 outputFixupFail
@@ -1111,55 +1199,6 @@ outputFixupReturn
 	rts
 	.bend  ; recordFixup
 
-; Rust guarantees every PortableOutputFixup range is contained by
-; PortableFixupResult.bytes.  Preserve that invariant at the native service
-; boundary when a sequence leaves a step-local value in D1.
-; Inputs: D1.W=candidate output length. Outputs: D0=0/1, D1=bounded length.
-	.pub
-normalizeFixupLength	.block
-	movem.l d2-d7/a0, -(sp)
-	moveq #0, d7
-	move.w Context.FixupCount(a6), d7
-	moveq #0, d6
-outputFixupExtentLoop
-	cmp.w d7, d6
-	bhs.w outputFixupExtentDone
-	move.l d6, d0
-	lsl.l #2, d0
-	movea.l Context.FixupOffsets(a6), a0
-	move.l 0(a0, d0.l), d4
-	move.l d6, d0
-	add.w d0, d0
-	movea.l Context.FixupWidths(a6), a0
-	moveq #0, d5
-	move.w 0(a0, d0.w), d5
-	cmpi.w #1, d5
-	beq.w outputFixupWidthReady
-	cmpi.w #2, d5
-	beq.w outputFixupWidthReady
-	cmpi.w #4, d5
-	bne.w outputFixupExtentFail
-outputFixupWidthReady
-	add.l d5, d4
-	bcs.w outputFixupExtentFail
-	cmp.l Context.Capacity(a6), d4
-	bhi.w outputFixupExtentFail
-	cmp.l d1, d4
-	bls.w outputFixupExtentNext
-	move.w d4, d1
-outputFixupExtentNext
-	addq.w #1, d6
-	bra.w outputFixupExtentLoop
-outputFixupExtentDone
-	moveq #0, d0
-	bra.w outputFixupExtentReturn
-outputFixupExtentFail
-	moveq #1, d0
-outputFixupExtentReturn
-	movem.l (sp)+, d2-d7/a0
-	tst.l d0
-	rts
-	.bend  ; normalizeFixupLength
 	.priv
 
 ; Apply Rust FixupRange to native i32/u32 scalar transport.
@@ -1217,13 +1256,11 @@ fixupRangeFail
 	rts
 	.bend  ; validateFixupRange
 
-; Direct Rust encoding_vm::execute_encoding_program port for SEMV/CSEM v2/v6.
-; Inputs: A1/D1 = program; D4.W = opcode version;
-;         D5/D6/A3 = scalar record count/first length/data.
+; Direct Rust encoding_vm::execute_encoding_program port for the current contract.
+; Inputs: A1/D1 = program; Context.Input = bounded scalar records.
 ; Outputs: D0 status; D1 output length in Context.Output.
 runEncoding	.block
 	movem.l d2-d7/a0/a2-a5, -(sp)
-	move.w d4, -(sp)
 	movea.l a1, a0
 	moveq #0, d0
 	move.w d1, d0
@@ -1239,15 +1276,17 @@ encodingLoop
 	bhs.w encodingFail
 	moveq #0, d0
 	move.b (a0)+, d0
-	cmpi.b #$FF, d0
+	cmpi.b #ENCODING_OP_END, d0
 	beq.w encodingEnd
-	cmpi.b #$01, d0
+	cmpi.b #ENCODING_OP_LITERAL, d0
 	beq.w encodingLiteral
-	cmpi.b #$02, d0
+	cmpi.b #ENCODING_OP_SCALAR, d0
 	beq.w encodingScalar
-	cmpi.b #$03, d0
+	cmpi.b #ENCODING_OP_TRUNCATED_SCALAR, d0
+	beq.w encodingTruncatedScalar
+	cmpi.b #ENCODING_OP_BIT_FIELDS, d0
 	beq.w encodingFields
-	cmpi.b #$04, d0
+	cmpi.b #ENCODING_OP_INPUT_BIT_FIELDS, d0
 	beq.w encodingInputFields
 	bra.w encodingFail
 
@@ -1268,6 +1307,22 @@ encodingLiteral
 	tst.l d3
 	bne.w encodingFail
 	bra.w encodingLoop
+
+encodingTruncatedScalar
+	moveq #3, d0
+	bsr.w requireBytes
+	bne.w encodingFail
+	moveq #0, d0
+	move.b (a0)+, d0
+	; loadInput owns D2/D4 scratch; consume width/endian only after it returns.
+	bsr.w loadInput
+	bne.w encodingFail
+	move.l d3, d0
+	moveq #0, d2
+	move.b (a0)+, d2
+	moveq #0, d4
+	move.b (a0)+, d4
+	bra.w encodingScalarWidth
 
 encodingScalar
 	moveq #19, d0
@@ -1321,10 +1376,13 @@ encodingScalarRangeOk
 	move.w 20(sp), d4
 	move.l d7, d0
 	lea 22(sp), sp
+encodingScalarWidth
 	cmpi.w #1, d2
 	beq.w encodingScalarMaskByte
 	cmpi.w #2, d2
 	beq.w encodingScalarMaskWord
+	cmpi.w #3, d2
+	beq.w encodingScalarMask24
 	cmpi.w #4, d2
 	bne.w encodingFail
 	bra.w encodingScalarUnitReady
@@ -1333,6 +1391,9 @@ encodingScalarMaskByte
 	bra.w encodingScalarUnitReady
 encodingScalarMaskWord
 	andi.l #$0000FFFF, d0
+	bra.w encodingScalarUnitReady
+encodingScalarMask24
+	andi.l #$00FFFFFF, d0
 encodingScalarUnitReady
 	bsr.w validateUnit
 	tst.l d3
@@ -1366,8 +1427,6 @@ encodingFields
 	bra.w encodingFieldsReady
 
 encodingInputFields
-	cmpi.w #6, (sp)
-	bne.w encodingFail
 	moveq #4, d0
 	bsr.w requireBytes
 	bne.w encodingFail
@@ -1394,7 +1453,7 @@ encodingInputFields
 	bne.w encodingFail
 
 encodingFieldsReady
-	move.w d6, d0
+	move.l d6, d0
 	lsl.w #2, d0
 	bsr.w requireBytes
 	bne.w encodingFail
@@ -1498,7 +1557,6 @@ encodingFail
 	moveq #MALFORMED_TEXT_LEN, d1
 	moveq #1, d0
 encodingReturn
-	addq.l #2, sp
 	movem.l (sp)+, d2-d7/a0/a2-a5
 	rts
 	.bend  ; runEncoding
@@ -1549,6 +1607,8 @@ validateUnit	.block
 	beq.w semanticValidateByte
 	cmpi.w #2, d2
 	beq.w semanticValidateWord
+	cmpi.w #3, d2
+	beq.w semanticValidate24
 	cmpi.w #4, d2
 	bne.w semanticValidateFail
 	bra.w semanticValidateEndian
@@ -1558,6 +1618,10 @@ semanticValidateByte
 	bra.w semanticValidateEndian
 semanticValidateWord
 	cmpi.l #$0000FFFF, d0
+	bhi.w semanticValidateFail
+	bra.w semanticValidateEndian
+semanticValidate24
+	cmpi.l #$00FFFFFF, d0
 	bhi.w semanticValidateFail
 semanticValidateEndian
 	cmpi.w #1, d4
@@ -1581,6 +1645,8 @@ emitUnit	.block
 	bne.w semanticEmitLittle
 	cmpi.w #4, d2
 	beq.w semanticEmitBig4
+	cmpi.w #3, d2
+	beq.w semanticEmitBig3
 	cmpi.w #2, d2
 	beq.w semanticEmitBig2
 	move.b d0, (a2)+
@@ -1591,6 +1657,7 @@ semanticEmitBig4
 	lsr.l #8, d3
 	lsr.l #8, d3
 	move.b d3, (a2)+
+semanticEmitBig3
 	move.l d0, d3
 	lsr.l #8, d3
 	lsr.l #8, d3

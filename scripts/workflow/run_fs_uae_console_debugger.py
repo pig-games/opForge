@@ -135,7 +135,26 @@ def frame_values(transcript: str) -> tuple[str | None, str | None, dict[str, str
     return (f"0x{pcs[-1].upper()}" if pcs else None, sr, registers)
 
 
+def guest_marker_ready(path: Path, was_absent: bool, launch_ns: int) -> bool:
+    """A removed marker is fresh only after the guest recreates it."""
+    try:
+        stamp = path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return False
+    return was_absent or stamp >= launch_ns
+
+
 def self_test() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as directory:
+        marker = Path(directory) / "start"
+        assert not guest_marker_ready(marker, True, 100)
+        marker.write_text("started")
+        os.utime(marker, ns=(50, 50))
+        assert guest_marker_ready(marker, True, 100)  # coarse guest clock
+        assert not guest_marker_ready(marker, False, 100)  # stale existing file
+        os.utime(marker, ns=(150, 150))
+        assert guest_marker_ready(marker, False, 100)
     try:
         rendered_commands(["m {a6} 4"], "Next PC: 00F8134C")
     except ValueError:
@@ -305,14 +324,11 @@ def main() -> int:
         slave_fd = -1
         while received_signal is None and time.monotonic() < deadline:
             if args.start_file is not None and not guest_start_observed:
-                try:
-                    guest_start_observed = start_file_was_absent or (
-                        args.start_file.stat().st_mtime_ns >= launch_wall_time_ns
-                    )
-                    if guest_start_observed:
-                        guest_start_observed_at = time.monotonic()
-                except FileNotFoundError:
-                    pass
+                guest_start_observed = guest_marker_ready(
+                    args.start_file, start_file_was_absent, launch_wall_time_ns
+                )
+                if guest_start_observed:
+                    guest_start_observed_at = time.monotonic()
             automation_ready = (
                 args.start_file is None
                 or (guest_start_observed_at is not None

@@ -520,7 +520,7 @@ pub(crate) const NATIVE_REFERENCE_EXCLUSION_RULES: &[NativeReferenceExclusionRul
     NativeReferenceExclusionRule {
         matcher: NativeReferencePathMatcher::Prefix("examples/riscv32/"),
         reason:
-            "the manifest runner cannot load the RV32I package until the package-generation slice is complete, so these examples remain explicitly excluded before that path exists",
+            "the RV32IM examples have a dedicated package-backed native comparison and are outside this inventory runner",
     },
     NativeReferenceExclusionRule {
         matcher: NativeReferencePathMatcher::Prefix("examples/motorola68000/amigaos/"),

@@ -100,16 +100,6 @@ fn native_graph_publication_probe_save_image() {
 }
 
 #[test]
-#[ignore = "builds the independent ordered-record component probe outside target"]
-fn native_ordered_records_probe_save_image() {
-    save_capture_store_probe(
-        "opforge.tests.assembler.ordered_records_probe",
-        "OPFORGE_ORDERED_RECORDS_SAVE_DIR",
-        "ordered-records-probe-memory.hunk",
-    );
-}
-
-#[test]
 #[ignore = "builds the bounded prepared-record store/view component probe outside target"]
 fn native_prepared_store_probe_save_image() {
     save_capture_store_probe(
@@ -224,18 +214,13 @@ fn save_capture_store_probe(probe_module: &str, destination_variable: &str, file
         &EmbedSelection::Targets(vec!["68020".into(), "6502".into()]),
     )
     .unwrap();
-    let mut defines = vec![
+    let defines = vec![
         "OPFORGE_DEBUG_CONTRACTS",
         "OPFORGE_MEMORY_TELEMETRY",
         "OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT",
         "OPFORGE_PREPARATION_PROGRESS",
         "OPFORGE_CAPTURE_TELEMETRY",
     ];
-    if probe_module == "opforge.tests.assembler.ordered_records_probe"
-        && std::env::var_os("OPFORGE_ORDERED_RECORDS_EXPECT_REUSE").is_some()
-    {
-        defines.push("OPFORGE_ORDERED_RECORDS_EXPECT_REUSE");
-    }
     let image = super::compact_cli_input::assemble_cli_with_defines(&snapshot, &build, &defines);
     let digest = tree_digest(&snapshot.join("native"));
     fs::write(destination.join(filename), &image).unwrap();

@@ -59,24 +59,26 @@ done
 .endsection
 .priv
 .section code, kind=code
-; Constructor-generated plans provide repeated roots with nonzero offsets.
+; Ordinary constructor plans provide repeated roots with nonzero offsets.
 ; D0/CCR=status. Rejection must preserve destination Used and the public ABI.
 cases	.block
+	bsr.w rawRecipes
+	bne.w bad
 	move.l #31, ReturnCode  ; construct recipe-free source root
 	lea Source, a0
 	jsr plans.begin
 	lea Destination, a0
 	jsr plans.begin
-	lea Generated, a0
-	jsr plans.createGenerated
+	lea CreateFrame, a0
+	jsr plans.create
 	bne.w bad
 	cmpi.l #1, d1
 	bne.w bad
 	move.l #32, ReturnCode  ; construct recipe-bearing source root
-	move.l #Recipes, Generated+plans.GeneratedFrame.RecipeEvents
-	move.l #RECIPE_ROWS, Generated+plans.GeneratedFrame.RecipeCount
-	lea Generated, a0
-	jsr plans.createGenerated
+	move.l #Recipes, CreateFrame+plans.Frame.RecipeEvents
+	move.l #RECIPE_ROWS, CreateFrame+plans.Frame.RecipeCount
+	lea CreateFrame, a0
+	jsr plans.create
 	bne.w bad
 	cmpi.l #1, d1
 	bls.w bad
@@ -260,7 +262,15 @@ checkClone	.block
 	addi.l #14, d0
 	cmp.l plans.HEADER_BYTES+plans.ROW_BYTES+plans.Row.SpellingEnd(a1), d0
 	bne.w bad
-	move.l #54, ReturnCode  ; packed auxiliary sentinels
+	move.l #54, ReturnCode  ; mapped packed spans and auxiliary sentinels
+	tst.l plans.HEADER_BYTES+plans.Row.PackedStart(a1)
+	bne.w bad
+	cmpi.l #9, plans.HEADER_BYTES+plans.Row.PackedEnd(a1)
+	bne.w bad
+	cmpi.l #4, plans.HEADER_BYTES+plans.ROW_BYTES+plans.Row.PackedStart(a1)
+	bne.w bad
+	cmpi.l #9, plans.HEADER_BYTES+plans.ROW_BYTES+plans.Row.PackedEnd(a1)
+	bne.w bad
 	cmpi.l #-1, plans.HEADER_BYTES+plans.Row.Aux2(a1)
 	bne.w bad
 	cmpi.l #-1, plans.HEADER_BYTES+plans.ROW_BYTES+plans.Row.Aux0(a1)
@@ -403,6 +413,42 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; rejectCases
+; Captured recipes have source-relative coordinates and need no temporary plan.
+; Exercise that validation boundary before any arena exists. Malformed count,
+; gaps and named spans must reject without altering the borrowed rows.
+rawRecipes	.block
+	lea Recipes, a0
+	moveq #RECIPE_ROWS, d0
+	moveq #SPELLING_BYTES, d1
+	jsr plans.validateRecipeRows
+	bne.w bad
+	moveq #plans.MAX_ROWS+1, d0
+	jsr plans.validateRecipeRows
+	beq.w bad
+	addq.l #1, Recipes+plans.Row.SpellingStart
+	moveq #RECIPE_ROWS, d0
+	jsr plans.validateRecipeRows
+	move.l d0, d2
+	subq.l #1, Recipes+plans.Row.SpellingStart
+	tst.l d2
+	beq.w bad
+	addq.l #1, Recipes+3*plans.ROW_BYTES+plans.Row.Aux1
+	moveq #RECIPE_ROWS, d0
+	jsr plans.validateRecipeRows
+	move.l d0, d2
+	subq.l #1, Recipes+3*plans.ROW_BYTES+plans.Row.Aux1
+	tst.l d2
+	beq.w bad
+	moveq #0, d0
+	moveq #0, d1
+	jsr plans.validateRecipeRows
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; rawRecipes
 ; All rejected clones must preserve publication and the complete caller ABI.
 rejectClone	.block
 	move.l Destination+memory.Block.Used, SavedUsed
@@ -433,13 +479,15 @@ SPELLING_BYTES = 17
 SPELLING_OFFSET = plans.HEADER_BYTES+MAIN_ROWS*plans.ROW_BYTES+plans.RecipeSet.Rows+RECIPE_ROWS*plans.ROW_BYTES
 CLONE_BYTES = (SPELLING_OFFSET+SPELLING_BYTES+1)&$fffffffe
 PLAIN_BYTES = (plans.HEADER_BYTES+MAIN_ROWS*plans.ROW_BYTES+SPELLING_BYTES+1)&$fffffffe
-Generated
-	.long Source, Packed, MAIN_ROWS, Packed, MAIN_ROWS, Spelling, SPELLING_BYTES, 0, 0, 0
-Packed
+CreateFrame
+	.long Source, Events, MAIN_ROWS, Spelling, SPELLING_BYTES, 0, PackedMap, 2, 0, 0
+; Nonidentity offsets prove create maps selected token spans before clone copies.
+PackedMap	.word 0, 4, 9
+Events
 	.word abi.PRVM_RESULT_MACRO_LINE, 0
-	.long 0, 0, 0, SPELLING_BYTES, 0, 0, -1
+	.long 0, 2, 0, SPELLING_BYTES, 0, 0, -1
 	.word abi.PRVM_RESULT_MACRO_FORMAL, 0
-	.long 0, 0, 10, 14, -1, 0, 0
+	.long 1, 2, 10, 14, -1, 0, 0
 Recipes
 	.word abi.PRVM_RESULT_MACRO_LITERAL, 0
 	.long 0, 0, 0, 6, 0, 0, 0

@@ -4,6 +4,8 @@
 	.module main
 	.cpu 68020
 	.use opforge.assembler.prepare.expression as expression
+	.use opforge.assembler.prepare.operand_paths as paths
+	.use opforge.assembler.prepare.fold as fold
 	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.vm.exprvm.values_runtime as typed
 	.use opforge.assembler.values.values as values
@@ -20,6 +22,8 @@ CLOSE = -36
 WRITE = -48
 MODE_NEWFILE = 1006
 RETURN_FAIL = 20
+PATH_STEPS = (package.HEADER_BYTES+3)&$fffffffc
+PATH_PACKAGE_BYTES = PATH_STEPS+8
 SYMBOL_COUNT = 8
 VALUE_BINDING = 6
 ADDRESS_BINDING = 7
@@ -28,7 +32,7 @@ MEMBER_ADDRESS = 5
 MEMBER_UNKNOWN = 6
 EQUALITY_CHILD_MEMBER = 7
 PLAN_6_CANDIDATES = 1
-PLAN_7_CANDIDATES = 2
+PLAN_7_CANDIDATES = 1
 BINDING_TRUNCATED_BYTES = BindingPlansEnd-BindingPlans-1
 ScalarCase	.struct
 Program	.long ?
@@ -66,6 +70,9 @@ done
 
 ; Build immutable descriptors once, then evaluate a bounded independent case table.
 evaluateRecords	.block
+	; Folding has no session owner and must recover after arithmetic failure.
+	bsr.w checkFold
+	bne.w failed
 	lea Owner, a0
 	moveq #SYMBOL_COUNT, d0
 	jsr values.init
@@ -179,6 +186,8 @@ evaluateRecords	.block
 	move.w #2, Context+package.Context.Pass
 	move.w #1, Context+package.Context.Relocatable
 	move.l #80, Context+package.Context.Pc
+	bsr.w checkStability
+	bne.w failed
 	lea Cases, a4
 	lea ResultBuffer, a5
 	moveq #CASE_COUNT-1, d7
@@ -195,6 +204,26 @@ nextCase
 	move.l package.Context.Provenance(a2), (a5)+
 	move.l d2, (a5)+
 	dbra d7, nextCase
+	; An available longer scalar must reject member access instead of selecting
+	; the shorter record. Use a separate plan, then restore the valid plans.
+	lea Owner, a0
+	lea WrongKindPlan, a1
+	move.l #WrongKindPlanEnd-WrongKindPlan, d0
+	jsr bindings.install
+	bne.w failed
+	move.b #1, Defined+3
+	lea CompactLoadSymbol7, a0
+	lea CompactLoadSymbol7End, a1
+	lea Context, a2
+	jsr expression.evaluateValue
+	move.b #2, Defined+3
+	tst.l d0
+	beq.w failed
+	lea Owner, a0
+	lea BindingPlans, a1
+	move.l #BindingPlansEnd-BindingPlans, d0
+	jsr bindings.install
+	bne.w failed
 	; Ordinary wrapper projection and affine identity must agree.
 	lea Alias, a0
 	lea AliasEnd, a1
@@ -237,28 +266,25 @@ nextEquality
 	move.l d0, (a5)+
 	move.l d1, (a5)+
 	move.l d3, (a5)+
-	; Exercise both scalar decoder entry points independently of VALUE_TAG.
+	; Exercise both scalar representations through the shared execution loop.
 	lea ScalarCases, a4
 	moveq #SCALAR_CASE_COUNT-1, d7
 nextScalar
 	movea.l ScalarCase.Program(a4), a0
 	move.l ScalarCase.End(a4), d0
 	sub.l a0, d0
-	moveq #0, d1
-	moveq #0, d2
-	suba.l a2, a2
-	suba.l a6, a6
+	lea ScalarScratch, a1
+	lea ScalarFrame, a2
 	tst.l ScalarCase.Compact(a4)
 	bne.w compactScalar
-	jsr runtime.evalNumeric64
+	jsr typed.evaluateScalar
 	bra.w scalarResult
 compactScalar
-	jsr runtime.evalCompact64
+	jsr typed.evaluateScalarCompact
 scalarResult
 	move.l d0, (a5)+
-	move.l d3, (a5)+
-	jsr runtime.exprvmGetLastResultHighV1
 	move.l d1, (a5)+
+	move.l ScalarFrame+typed.Frame.High, (a5)+
 	adda.l #SCALAR_CASE_BYTES, a4
 	dbra d7, nextScalar
 	lea SelectCases, a4
@@ -276,6 +302,21 @@ nextSelect
 	move.l package.Context.Provenance(a2), (a5)+
 	move.l d2, (a5)+
 	dbra d7, nextSelect
+	; A typed-unavailable symbol discards its stored provisional scalar payload.
+	; The owner-free scalar cases retain that payload and report unresolved.
+	clr.b Defined+2
+	move.l #$12345678, SymbolValues+2*runtime.VALUE_BYTES
+	move.l #$fedcba98, SymbolValues+2*runtime.VALUE_BYTES+runtime.Value.High
+	lea Unavailable, a0
+	moveq #UnavailableEnd-Unavailable, d0
+	lea Context, a2
+	jsr typed.evaluate
+	move.l d0, (a5)+
+	move.l d1, (a5)+
+	move.l package.Context.High(a2), (a5)+
+	move.l d3, (a5)+
+	move.l package.Context.Provenance(a2), (a5)+
+	move.l d2, (a5)+
 	lea Owner, a0
 	jsr values.release
 	move.l #OUTPUT_BYTES, OutputLength
@@ -287,6 +328,205 @@ failed
 	moveq #1, d0
 	rts
 	.bend  ; evaluateRecords
+
+; No owner exists yet. Check exact compact bytes, error cleanup and recovery.
+; D0/CCR=status; preserves D1-D7/A0-A6 and leaves the original artifact wire intact.
+checkFold	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l #$13579bdf, -(sp)
+	lea FoldBefore, a0
+	moveq #FoldBeforeEnd-FoldBefore, d0
+	jsr fold.prepare
+	bne.w bad
+	bsr.w checkFoldBytes
+	bne.w bad
+	lea FoldError, a0
+	moveq #FoldErrorEnd-FoldError, d0
+	jsr fold.prepare
+	beq.w bad
+	cmpi.l #1, d0
+	bne.w bad
+	lea FoldAfter, a0
+	moveq #FoldAfterEnd-FoldAfter, d0
+	jsr fold.prepare
+	bne.w bad
+	bsr.w checkFoldBytes
+	bne.w bad
+	cmpi.l #$13579bdf, (sp)
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	addq.l #4, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; checkFold
+
+; A0=folded buffer,D1=length. D0/CCR=status; clobbers D1/A1-A2.
+checkFoldBytes	.block
+	cmpi.l #FoldExpectedEnd-FoldExpected, d1
+	bne.w bad
+	movea.l a0, a1
+	lea FoldExpected, a2
+	subq.l #1, d1
+next
+	cmpm.b (a1)+, (a2)+
+	bne.w bad
+	dbra d1, next
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; checkFoldBytes
+
+ ; Optional path observations use the same pending scalar read, and container
+; mismatch must never evaluate the scalar hidden behind that failed step.
+checkPathStability .block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l Context+package.Context.Package, -(sp)
+	move.w Context+package.Context.ExpressionPolicy, -(sp)
+	lea PathPackage, a6
+	move.l #PATH_PACKAGE_BYTES, package.Header.Bytes(a6)
+	move.l a6, Context+package.Context.Package
+	lea PATH_STEPS(a6), a1
+	move.b #paths.UNWRAP_PAREN, (a1)
+	move.b #paths.MEMBER_VALUE, 4(a1)
+	move.w #55, 6(a1)
+	lea PathProjection, a4
+	move.b #paths.KIND, package.Projection.Kind(a4)
+	move.w #4, package.Projection.Class(a4)
+	move.l #PATH_STEPS+4, package.Projection.Literal(a4)
+	move.w #$ffff, package.Projection.ValueProgram(a4)
+	lea PathMember, a0
+	lea PathMemberEnd, a1
+	lea Context, a2
+	move.l #$12345678, d4
+	jsr paths.evaluate
+	bne.w bad
+	cmpi.l #60, d3
+	bne.w bad
+	cmpi.l #$12345678, d4
+	bne.w bad
+	lea PathMember, a0
+	lea PathMemberEnd, a1
+	jsr paths.evaluateWithStability
+	bne.w bad
+	cmpi.l #60, d3
+	bne.w bad
+	cmpi.l #1, d4
+	bne.w bad
+	lea Owner, a0
+	moveq #2, d1
+	moveq #1, d2
+	jsr values.setFinalized
+	bne.w done
+	lea PathMember, a0
+	lea PathMemberEnd, a1
+	jsr paths.evaluateWithStability
+	bne.w bad
+	tst.l d4
+	bne.w bad
+	lea Owner, a0
+	moveq #2, d1
+	moveq #0, d2
+	jsr values.setFinalized
+	bne.w done
+	move.w #8, package.Projection.Class(a4)
+	move.l #PATH_STEPS, package.Projection.Literal(a4)
+	ori.w #package.POSITION_OBSERVATION_POLICY, Context+package.Context.ExpressionPolicy
+	lea StabilityScalar, a0
+	lea StabilityScalarEnd, a1
+	jsr paths.evaluateGeometryWithStability
+	tst.l d0
+	beq.w bad
+	tst.l d1
+	bne.w bad
+	tst.l d4
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	move.w (sp)+, Context+package.Context.ExpressionPolicy
+	move.l (sp)+, Context+package.Context.Package
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend ; checkPathStability
+
+; Observe pending execution without changing ordinary symbol presence, value,
+; cursor, high word, or the existing record default projection semantics.
+checkStability	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea Owner, a0
+	jsr values.configureStability
+	bne.w done
+	moveq #0, d1
+	jsr values.markLocal
+	bne.w done
+	moveq #2, d1
+	jsr values.markLocal
+	bne.w done
+	lea Defined, a1
+	moveq #2, d2
+	jsr values.beginStability
+	bne.w done
+	lea StabilityScalar, a0
+	lea StabilityScalarEnd, a1
+	lea Context, a2
+	jsr expression.evaluateWithSymbols
+	bne.w done
+	cmpi.l #60, d1
+	bne.w bad
+	tst.l d2
+	bne.w bad
+	cmpi.l #1, d4
+	bne.w bad
+	lea StabilityScalar, a0
+	jsr expression.evaluateWithObservations
+	bne.w done
+	cmpa.l a1, a0
+	bne.w bad
+	cmpi.l #3, d4
+	bne.w bad
+	lea Alias, a0
+	lea AliasEnd, a1
+	jsr expression.evaluateWithStability
+	bne.w done
+	cmpi.l #40, d1
+	bne.w bad
+	cmpi.l #1, d4
+	bne.w bad
+	lea Owner, a0
+	moveq #0, d1
+	moveq #1, d2
+	jsr values.setFinalized
+	bne.w done
+	lea Alias, a0
+	jsr expression.evaluateWithObservations
+	bne.w done
+	cmpi.l #40, d1
+	bne.w bad
+	cmpi.l #1, d4
+	bne.w bad
+	bsr.w checkPathStability
+	bne.w done
+	; End the optional epoch; descriptor/binding owners remain unchanged.
+	lea Owner, a0
+	jsr values.configureStability
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; checkStability
 
 ; A0=Owner,A1=leaf field,A2=root offset output,A3=leaf offset output.
 ; D0/CCR=status; builds one independent record -> list -> record tree.
@@ -359,6 +599,26 @@ fail
 DosName	.byte "dos.library", 0
 OutputPath	.byte "Work:expression-records.bin", 0
 	.align 4
+; 4294967297 + 2 narrows only to compact I64, preserving its high word.
+FoldBefore
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 1, 0, 0, 0, 1, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 2, 0, 0, 0, 0, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_ADD, 0
+FoldBeforeEnd
+FoldAfter
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 1, 0, 0, 0, 1, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 2, 0, 0, 0, 0, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_ADD, 0
+FoldAfterEnd
+FoldError
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 7, 0, 0, 0, 0, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 0, 0, 0, 0, 0, 0, 0, 0
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_DIVIDE, 0
+FoldErrorEnd
+FoldExpected
+	.byte runtime.COMPACT_I64, 3, 0, 0, 0, 1, 0, 0, 0, 0
+FoldExpectedEnd
+	.align 4
 DefaultCell	.long 40, 0, values.SCALAR, 2
 Fields	.long MEMBER_VALUE, 7, 0, values.SCALAR, 0
 	.long MEMBER_ADDRESS, 44, 0, values.SCALAR, 2
@@ -388,7 +648,7 @@ CASE_COUNT = 17
 EQUALITY_CASE_COUNT = 5
 SCALAR_CASE_COUNT = 4
 SELECT_CASE_COUNT = 8
-OUTPUT_BYTES = CASE_COUNT*24+36+EQUALITY_CASE_COUNT*4+12+SCALAR_CASE_COUNT*SCALAR_RESULT_BYTES+SELECT_CASE_COUNT*TYPED_RESULT_BYTES
+OUTPUT_BYTES = CASE_COUNT*24+36+EQUALITY_CASE_COUNT*4+12+SCALAR_CASE_COUNT*SCALAR_RESULT_BYTES+(SELECT_CASE_COUNT+1)*TYPED_RESULT_BYTES
 
 ScalarCases
 	.long SelectHigh, SelectHighEnd, 0
@@ -446,6 +706,9 @@ SelectList
 	.byte runtime.SELECT, runtime.EXPRVM_OPCODE_END
 SelectListEnd
 
+Unavailable
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 2, 0, runtime.EXPRVM_OPCODE_END
+UnavailableEnd
 NestedLength
 	.byte runtime.EXPRVM_OPCODE_PUSH_LITERAL, 7, 0, 0, 0, 0, 0, 0, 0
 	.byte runtime.EXPRVM_OPCODE_BUILD_LIST, 1, 0
@@ -483,6 +746,8 @@ Pc	.byte expression.VALUE_TAG, PcEnd-Pc-2, runtime.EXPRVM_OPCODE_PUSH_CURRENT_AD
 PcEnd
 ScalarBoundary	.byte expression.VALUE_TAG, ScalarBoundaryEnd-ScalarBoundary-2, runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 0, 0, $70, runtime.EXPRVM_OPCODE_END
 ScalarBoundaryEnd
+StabilityScalar	.byte expression.COMPILED_TAG, 4, runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 2, 0, runtime.EXPRVM_OPCODE_END
+StabilityScalarEnd
 CompactAdd	.byte expression.COMPILED_TAG, CompactAddEnd-CompactAdd-2
 	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 0, 0
 	.byte runtime.COMPACT_I8, 5, runtime.COMPACT_ADD, runtime.EXPRVM_OPCODE_END
@@ -518,10 +783,15 @@ BindingPlan6End
 BindingPlan7
 	.word ADDRESS_BINDING, PLAN_7_CANDIDATES
 	.long PLAN_7_BYTES
-	.word 3, 1, MEMBER_ADDRESS
 	.word 0, 1, MEMBER_ADDRESS
 BindingPlan7End
 BindingPlansEnd
+WrongKindPlan
+	.word ADDRESS_BINDING, 2
+	.long WrongKindPlanEnd-WrongKindPlan
+	.word 3, 1, MEMBER_ADDRESS  ; active longer scalar commits and rejects
+	.word 0, 1, MEMBER_ADDRESS
+WrongKindPlanEnd
 	.align 4
 EqualityPairs
 	.long EqualityRootA, EqualityRootB
@@ -529,6 +799,11 @@ EqualityPairs
 	.long EqualityRootA, EqualityRootProvenance
 	.long EqualityRootA, EqualityRootTruncated
 	.long EqualityRootCycle, EqualityRootCycle
+
+PathMember
+	.byte 14, expression.COMPILED_TAG, 4, runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 2, 0, runtime.EXPRVM_OPCODE_END, 15
+	.byte 7, 0, 0, 55, 0
+PathMemberEnd
 	.endsection
 	.section bss, kind=bss
 DosBase	.res long, 1
@@ -538,6 +813,10 @@ ResultBuffer	.res byte, OUTPUT_BYTES
 	.align 4
 Owner	.res byte, values.OWNER_BYTES
 Context	.res byte, package.CONTEXT_BYTES
+PathPackage .res byte, PATH_PACKAGE_BYTES
+PathProjection .res byte, 12
+ScalarFrame	.res byte, typed.FRAME_BYTES
+ScalarScratch	.res byte, typed.SCALAR_WORK_BYTES
 EqualityRootA	.res long, 1
 EqualityRootB	.res long, 1
 EqualityRootChanged	.res long, 1

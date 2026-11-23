@@ -1,11 +1,11 @@
-//! Build BS38 runtime packages for the native assembler from the shared runtime model.
+//! Build BS52 runtime packages for the native assembler from the shared runtime model.
 //! Lower resolved target metadata into numeric dictionaries, candidate records and
 //! VM programs, then serialize an offset-based, big-endian package. CPU semantics
 //! come from the shared package definitions; no project source is consumed here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-// Host-only identity-domain experiment; no BS38 acquisition/runtime wiring.
+// Host-only experiment for merging independently allocated identity domains.
 #[cfg(test)]
 mod name_domain;
 
@@ -15,24 +15,37 @@ mod acquisition_package_tests;
 #[cfg(test)]
 mod seeded_producer_tests;
 
+#[cfg(test)]
+mod path_layout_tests;
+#[cfg(test)]
+mod projection_array_tests;
+
 mod binary_metadata_package;
 
 use package::{
     decode_encoding_program, inline_head_policy_program, macro_descriptor_program,
-    macro_fragment_program, macro_spelling_program, packed_branch_program, packed_data_program,
-    packed_declaration_program, packed_file_program, packed_loop_program,
-    packed_macro_call_program, packed_text_program, validate_fixup_program, EncodingStep,
+    macro_fragment_program, packed_branch_program, packed_data_program, packed_declaration_program,
+    packed_file_program, packed_loop_program, packed_text_program, validate_fixup_program,
+    EncodingStep, SemanticProgramKind, ENCODING_VM_OPCODE_VERSION_V1, FIXUP_VM_OPCODE_VERSION_V1,
 };
 use types::hierarchy::ResolvedHierarchy;
 use vm::binary_source_package::{
-    BinarySourcePackage, CandidateRecipe, ExpressionPathOperation, NumericCandidate, Projection,
-    ScalarPlan, SemanticStage,
+    BinarySourcePackage, CandidateRecipe, ExpressionPathOperation, NumericCandidate,
+    NumericStatePlan, NumericStructuralDiagnostic, Projection, ScalarPlan, SemanticStage, ValueProgramContext,
 };
 use vm::runtime_model_core::RuntimeModelCore;
 
 const MISSING: u16 = u16::MAX;
-const TEXT_PLAN: usize = 228;
-const TEXT_PLAN_BYTES: usize = 232;
+pub(crate) const PROGRAM_TABLE: u16 = 6;
+pub(crate) const PROGRAM_VALUE: u16 = 7;
+pub(crate) const PROGRAM_BYTES: usize = 12;
+const PROGRAM_CONTEXT: usize = 2;
+pub(crate) const PROGRAM_OFFSET: usize = 4;
+pub(crate) const PROGRAM_LENGTH: usize = 8;
+#[cfg(test)]
+pub(crate) const TOKENIZER_CASE_RULE: usize = 4;
+const TEXT_PLAN: usize = 212;
+const TEXT_PLAN_BYTES: usize = 216;
 pub(crate) const DS_DIRECTIVE: usize = TEXT_PLAN_BYTES + 4;
 pub(crate) const STATEMENT_COMPILE: usize = DS_DIRECTIVE + 2;
 pub(crate) const STATEMENT_COMPILE_BYTES: usize = STATEMENT_COMPILE + 4;
@@ -40,42 +53,81 @@ pub(crate) const STATEMENT_MATCH: usize = STATEMENT_COMPILE_BYTES + 4;
 pub(crate) const STATEMENT_MATCH_BYTES: usize = STATEMENT_MATCH + 4;
 pub(crate) const STATEMENT_HEAD: usize = STATEMENT_MATCH_BYTES + 4;
 pub(crate) const STATEMENT_HEAD_BYTES: usize = STATEMENT_HEAD + 4;
-pub(crate) const HEADER: usize = STATEMENT_HEAD_BYTES + 4;
-const BRANCH_PLAN: usize = 220;
-const BRANCH_PLAN_BYTES: usize = 224;
+pub(crate) const OPERAND_SOURCE_PLAN: usize = STATEMENT_HEAD_BYTES + 4;
+pub(crate) const OPERAND_SOURCE_BYTES: usize = OPERAND_SOURCE_PLAN + 4;
+pub(crate) const NAME_DOMAIN: usize = OPERAND_SOURCE_BYTES + 4;
+pub(crate) const DICTIONARY_CAPACITY: usize = NAME_DOMAIN + 8;
+pub(crate) const HEADER: usize = DICTIONARY_CAPACITY + 4;
+const DICTIONARY_COUNT: usize = 12;
+const DIAGNOSTIC_POOL: usize = 160;
+const ROW_DIAGNOSTIC: usize = 34;
+const DICTIONARY_LIMIT: u32 = u16::MAX as u32;
+// The path reader requires four-byte offsets independently of header growth.
+const PATHS_OFFSET: usize = HEADER.next_multiple_of(4);
+const BRANCH_PLAN: usize = 204;
+const BRANCH_PLAN_BYTES: usize = 208;
 pub(crate) const ROW: usize = 44;
+const PROJECTION_DEFAULT_SCALAR: u8 = 31;
+const PROJECTION_BARE_REGISTER_UPDATE: u8 = 32;
+const SCALAR_EXACT_SIGNED: u16 = 2;
 const ROLE_COUNT: usize = 36;
 const ROLE_RESERVED: usize = 38;
 const ROLE_INPUTS: usize = 40;
 const ROLE_LIMIT: usize = 16;
 const SCALAR_ADDRESS_IDENTITY: u16 = 1;
 
+// Only finalized ordered descriptor bytes enter this package-local index.
+// Rejected candidates and sequences stage their arrays before publishing offsets.
+#[derive(Default)]
+struct ProjectionArrays(BTreeMap<Vec<u8>, u32>);
+
+impl ProjectionArrays {
+    fn intern(&mut self, out: &mut Vec<u8>, bytes: Vec<u8>) -> Result<u32, String> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if let Some(offset) = self.0.get(&bytes) {
+            return Ok(*offset);
+        }
+        let offset = long(out.len())?;
+        out.extend_from_slice(&bytes);
+        self.0.insert(bytes, offset);
+        Ok(offset)
+    }
+}
+
 struct Program<'a> {
     kind: u16,
-    version: u16,
+    context: u16,
+    payload_row: Option<u16>,
     bytes: &'a [u8],
 }
 
 #[derive(Default)]
 struct Programs<'a> {
+    default_scalar: bool,
+    list_masks: BTreeMap<Vec<(u16, u8)>, u32>,
+    list_mask_bytes: Vec<u8>,
+    absolute_class: Option<u16>,
     paths: BTreeMap<Vec<ExpressionPathOperation>, (u32, Vec<u8>)>,
     rows: Vec<Program<'a>>,
     tables: BTreeMap<(u16, Option<u8>, u16), u16>,
     semantics: BTreeMap<u16, u16>,
-    values: BTreeMap<u16, u16>,
+    values: BTreeMap<(u16, Option<&'a ValueProgramContext<String>>), u16>,
     qualifiers: BTreeMap<u16, u8>,
 }
 
 impl<'a> Programs<'a> {
-    fn add(&mut self, kind: u16, version: u16, bytes: &'a [u8]) -> Result<u16, String> {
+    fn add(&mut self, kind: u16, bytes: &'a [u8]) -> Result<u16, String> {
         let id = word(self.rows.len())?;
         if id == MISSING {
             return Err("binary-source program index exhausted".into());
         }
         self.rows.push(Program {
             kind,
-            version,
             bytes,
+            context: 0,
+            payload_row: None,
         });
         Ok(id)
     }
@@ -95,31 +147,46 @@ impl<'a> Programs<'a> {
         for row in &package.table_programs {
             let key = (row.mnemonic, row.qualifier, row.mode);
             if !result.tables.contains_key(&key) {
-                let id = result.add(1, 1, &row.bytes)?;
+                let id = result.add(PROGRAM_TABLE, &row.bytes)?;
                 result.tables.insert(key, id);
             }
         }
         for row in &package.semantic_programs {
             if !result.semantics.contains_key(&row.name) {
-                let id = result.add(2, row.version, &row.bytes)?;
+                let id = result.add(row.kind as u16, &row.bytes)?;
                 result.semantics.insert(row.name, id);
             }
         }
         for row in &package.value_programs {
-            if !result.values.contains_key(&row.name) {
-                let id = result.add(3, row.version, &row.bytes)?;
-                result.values.insert(row.name, id);
+            if !result.values.contains_key(&(row.name, None)) {
+                let id = result.add(PROGRAM_VALUE, &row.bytes)?;
+                result.values.insert((row.name, None), id);
             }
         }
-        fn collect(projection: &Projection, result: &mut Programs<'_>) -> Result<(), String> {
+        fn collect<'a>(
+            projection: &'a Projection,
+            state: &NumericStatePlan,
+            result: &mut Programs<'a>,
+        ) -> Result<(), String> {
             match projection {
+                Projection::DefaultScalarExpression => result.default_scalar = true,
+                Projection::SignedScalar(source) => collect(source, state, result)?,
+                Projection::RegisterListMask(entries) => {
+                    result.list_masks.entry(entries.clone()).or_insert(0);
+                }
+                Projection::AbsoluteValue { index_class, .. } => {
+                    if *index_class >= 255 || result.absolute_class.is_some_and(|class| class != *index_class) {
+                        return Err("inconsistent absolute operand evidence classes".into());
+                    }
+                    result.absolute_class = Some(*index_class);
+                }
                 Projection::ExpressionPath {
                     operand,
                     operations,
                 } => {
                     let bytes = encode_path(*operand, operations, &result.qualifiers)?;
                     if !result.paths.contains_key(operations) {
-                        let offset = HEADER
+                        let offset = PATHS_OFFSET
                             + result
                                 .paths
                                 .values()
@@ -130,34 +197,90 @@ impl<'a> Programs<'a> {
                             .insert(operations.clone(), (long(offset)?, bytes));
                     }
                 }
-                Projection::ValueProgram { source, .. }
-                | Projection::RequiredValueProgram { source, .. } => collect(source, result)?,
+                Projection::ValueProgram {
+                    program,
+                    source,
+                    context,
+                }
+                | Projection::RequiredValueProgram {
+                    program,
+                    source,
+                    context,
+                } => {
+                    if let Some(context) = context {
+                        result.add_value_context(*program, context, state)?;
+                    }
+                    collect(source, state, result)?;
+                }
                 _ => {}
             }
             Ok(())
         }
         for candidate in &package.candidates {
             for role in &candidate.roles {
-                collect(role, &mut result)?;
+                collect(role, &package.state, &mut result)?;
             }
             match &candidate.recipe {
                 CandidateRecipe::SemanticInputs { inputs, .. }
                 | CandidateRecipe::SemanticBranch { inputs, .. } => {
                     for input in inputs {
-                        collect(input, &mut result)?;
+                        collect(input, &package.state, &mut result)?;
                     }
                 }
                 CandidateRecipe::SemanticSequence { stages } => {
                     for stage in stages {
                         for input in &stage.inputs {
-                            collect(input, &mut result)?;
+                            collect(input, &package.state, &mut result)?;
                         }
                     }
                 }
                 _ => {}
             }
         }
+        let mask_start = PATHS_OFFSET
+            + result
+                .paths
+                .values()
+                .map(|(_, bytes)| bytes.len())
+                .sum::<usize>();
+        for (entries, offset) in &mut result.list_masks {
+            *offset = long(mask_start + result.list_mask_bytes.len())?;
+            for &(name, bits) in entries {
+                push_word(&mut result.list_mask_bytes, name);
+                push_word(&mut result.list_mask_bytes, u16::from(bits));
+            }
+        }
         Ok(result)
+    }
+
+    fn add_value_context(
+        &mut self,
+        name: u16,
+        context: &'a ValueProgramContext<String>,
+        state: &NumericStatePlan,
+    ) -> Result<(), String> {
+        let key = (name, Some(context));
+        if self.values.contains_key(&key) {
+            return Ok(());
+        }
+        let context_index = match context {
+            ValueProgramContext::Position => 1,
+            ValueProgramContext::Symbol => u16::MAX,
+            ValueProgramContext::State(key) => {
+                state.key_index(key).ok_or_else(|| {
+                    format!("binary-source value program state key '{key}' unknown")
+                })? + 2
+            }
+        };
+        let base = *self
+            .values
+            .get(&(name, None))
+            .ok_or("binary-source contextual value program unknown")?;
+        let id = self.add(PROGRAM_VALUE, self.rows[usize::from(base)].bytes)?;
+        self.rows[usize::from(id)].context = context_index;
+        self.rows[usize::from(id)].payload_row = Some(base);
+        self.values.insert(key, id);
+        Ok(())
     }
 }
 
@@ -167,7 +290,7 @@ struct DictionaryRoleFlags(u8);
 impl DictionaryRoleFlags {
     // Identity is contextual for statement heads and configured directive operands.
     const CONTEXTUAL: Self = Self(0);
-    // Package-owned registers/named operands retain identity in ordinary operands.
+    // Package-owned registers and named operand roles have numeric identities.
     const REGISTER_OR_NAMED: Self = Self(1);
     // Member markers retain identity only after a non-head dot.
     const MEMBER: Self = Self(2);
@@ -177,6 +300,9 @@ impl DictionaryRoleFlags {
     const BUILTIN: Self = Self(8);
     // Shared PRVM decides when a word is an assignment operator.
     const ASSIGNMENT_WORD: Self = Self(16);
+    const CPU_ARGUMENT: Self = Self(32);
+    // A named role without a register row binds lexically until its consumer proves it.
+    const LEXICAL_NAMED: Self = Self(64);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -186,14 +312,14 @@ struct DictionaryBinding {
     roles: DictionaryRoleFlags,
 }
 
-/// A BS38 block and its complete acquisition-owned name identities.
+/// A BS52 block and its complete acquisition-owned name identities.
 /// The name index is the existing wire identity; spellings retain interner order.
 pub(crate) struct PreparedPackage {
     pub(crate) bytes: Vec<u8>,
     pub(crate) names: Vec<String>,
 }
 
-/// Prepare a self-contained BS38 block for one resolved package hierarchy.
+/// Prepare a self-contained BS52 block for one resolved package hierarchy.
 /// Offsets and lengths are big-endian and relative to the block start.
 /// Unsupported candidate recipes remain explicit rows, never silent omissions.
 pub fn prepare_package(
@@ -207,7 +333,7 @@ pub fn prepare_package(
 
 /// Retain the package-owned names plus the directive, policy, CPU and builtin
 /// identities appended by acquisition preparation. No identities are recovered
-/// from dictionary witnesses, and exposing them does not change BS38 bytes.
+/// from dictionary witnesses, and exposing them does not change BS52 bytes.
 pub(crate) fn prepare_package_with_names(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
@@ -217,21 +343,21 @@ pub(crate) fn prepare_package_with_names(
         core,
         resolved,
         BinarySourcePackage::prepare(core, resolved)?,
-        false,
+        None,
         target,
     )
 }
 
-/// Host-only producer experiment; never selected by the production wrapper.
-#[cfg(test)]
+/// Lower a package into the catalog name domain without allocating additional identities.
 pub(crate) fn prepare_package_with_name_seed(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
     seed: &[String],
+    cpu_aliases: &BTreeMap<String, String>,
 ) -> Result<PreparedPackage, String> {
     let target = package_target(resolved)?;
     let package = BinarySourcePackage::prepare_with_name_seed(core, resolved, seed)?;
-    let prepared = prepare_numeric_package(core, resolved, package, true, target)?;
+    let prepared = prepare_numeric_package(core, resolved, package, Some(cpu_aliases), target)?;
     if prepared.names != seed {
         return Err("acquisition name seed is missing an acquisition identity".into());
     }
@@ -258,12 +384,18 @@ fn prepare_numeric_package(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
     package: BinarySourcePackage,
-    frozen_names: bool,
+    catalog_aliases: Option<&BTreeMap<String, String>>,
     target: String,
 ) -> Result<PreparedPackage, String> {
+    let operand_source_rows = types::operand_surface::validate_plan(
+        &package.operand_source_plan,
+        package.names.len(),
+        package.qualifiers.len(),
+    )
+    .map_err(|error| error.to_string())?;
     let mut names = package.names.clone();
     let acquire_name = |names: &mut Vec<String>, value: &str| {
-        if frozen_names && !names.iter().any(|name| name.eq_ignore_ascii_case(value)) {
+        if catalog_aliases.is_some() && !names.iter().any(|name| name.eq_ignore_ascii_case(value)) {
             return Err(format!(
                 "acquisition name seed is missing an acquisition identity: {value}"
             ));
@@ -291,24 +423,34 @@ fn prepare_numeric_package(
         )?;
     }
     // The alias table does not enumerate every canonical qualified spelling
-    // (for example, bsr.w). Explicit aliases retain precedence where present.
-    for candidate in &package.candidates {
-        let Some(q) = candidate.qualifier else {
+    // (for example, bsr.w). Exact source-form selectors also need their existing
+    // numeric qualifier to survive acquisition. Explicit aliases retain precedence.
+    let qualified_heads = package
+        .candidates
+        .iter()
+        .map(|row| (row.mnemonic, row.qualifier))
+        .chain(
+            operand_source_rows
+                .iter()
+                .map(|row| (row.mnemonic, row.qualifier.checked_sub(1))),
+        );
+    for (mnemonic, qualifier_id) in qualified_heads {
+        let Some(q) = qualifier_id else {
             continue;
         };
-        let mut spelling = name(&names, candidate.mnemonic)?.to_string();
+        let mut spelling = name(&names, mnemonic)?.to_string();
         spelling.push('.');
         spelling.push_str(
             package
                 .qualifiers
                 .get(usize::from(q))
-                .ok_or("invalid candidate qualifier")?,
+                .ok_or("invalid qualified-head qualifier")?,
         );
         if !dictionary.contains_key(&spelling.to_ascii_lowercase()) {
             bind(
                 &mut dictionary,
                 spelling,
-                candidate.mnemonic,
+                mnemonic,
                 qualifier(Some(q))?,
                 DictionaryRoleFlags::CONTEXTUAL,
             )?;
@@ -493,6 +635,14 @@ fn prepare_numeric_package(
         0,
         DictionaryRoleFlags::CONTEXTUAL,
     )?;
+    let fill_id = acquire_name(&mut names, "fill")?;
+    bind(
+        &mut dictionary,
+        "fill".into(),
+        fill_id,
+        0,
+        DictionaryRoleFlags::CONTEXTUAL,
+    )?;
     let file_id = acquire_name(&mut names, "incbin")?;
     bind(
         &mut dictionary,
@@ -517,6 +667,8 @@ fn prepare_numeric_package(
         0,
         DictionaryRoleFlags::CONTEXTUAL,
     )?;
+    let mut active_cpu_aliases =
+        BTreeMap::from([(resolved.cpu_id.clone(), resolved.cpu_id.clone())]);
     for (spelling, _, _) in core.supported_cpus() {
         if core
             .canonical_cpu_id_for_input(&spelling)
@@ -524,12 +676,25 @@ fn prepare_numeric_package(
         {
             bind(
                 &mut dictionary,
-                spelling.to_ascii_lowercase(),
+                spelling.clone(),
                 cpu_id,
                 0,
                 DictionaryRoleFlags::CONTEXTUAL,
             )?;
+            active_cpu_aliases.insert(spelling, resolved.cpu_id.clone());
         }
+    }
+    let mut cpu_argument_dictionary = BTreeMap::new();
+    let cpu_aliases = catalog_aliases.unwrap_or(&active_cpu_aliases);
+    for (spelling, canonical) in cpu_aliases {
+        let id = acquire_name(&mut names, canonical)?;
+        bind(
+            &mut cpu_argument_dictionary,
+            spelling.clone(),
+            id,
+            0,
+            DictionaryRoleFlags::CPU_ARGUMENT,
+        )?;
     }
     let metadata_plan =
         binary_metadata_package::metadata_program(core, &resolved.cpu_id, |spelling| {
@@ -579,18 +744,31 @@ fn prepare_numeric_package(
             0,
             DictionaryRoleFlags::CONTEXTUAL,
         )?;
-        for argument in &directive.arguments {
-            if argument.kind != 0 {
-                return Err("binary-source state argument kind unsupported".into());
+        for option in &directive.options {
+            for &id in option
+                .names
+                .iter()
+                .chain(option.rules.iter().flat_map(|rule| &rule.names))
+            {
+                bind(
+                    &mut state_argument_dictionary,
+                    name(&names, id)?.to_string(),
+                    id,
+                    0,
+                    DictionaryRoleFlags::STATE_ARGUMENT,
+                )?;
             }
-            let id = word(argument.matched as usize)?;
-            bind(
-                &mut state_argument_dictionary,
-                name(&names, id)?.to_string(),
-                id,
-                0,
-                DictionaryRoleFlags::STATE_ARGUMENT,
-            )?;
+        }
+    }
+    for row in &operand_source_rows {
+        if row.qualifier != 0
+            && !dictionary
+                .values()
+                .any(|binding| binding.qualifier == row.qualifier)
+        {
+            return Err(
+                "operand source qualifier is unreachable in the acquisition dictionary".into(),
+            );
         }
     }
     let properties = core
@@ -633,6 +811,8 @@ fn prepare_numeric_package(
             member_excluded: 0,
             known_name_excluded: Vec::new(),
             roles: Vec::new(),
+            value_diagnostics: None,
+            structural_diagnostic: None,
             recipe: CandidateRecipe::None,
         });
     }
@@ -650,15 +830,16 @@ fn prepare_numeric_package(
             row.owner_rank,
             row.mnemonic,
             row.qualifier,
-            row.shape,
+            (row.structural_diagnostic.is_some(), row.shape),
             row.priority,
             row.width_rank,
             row.mode,
         )
     });
-    let mut out = vec![0; HEADER];
-    out[..4].copy_from_slice(b"BS38");
-    set_word(&mut out, 208, builtin_len);
+    let mut out = vec![0; PATHS_OFFSET];
+    out[..4].copy_from_slice(b"BS52");
+    set_word(&mut out, 192, builtin_len);
+    set_word(&mut out, 194, fill_id);
     // Structural policies come from canonical projections, never CPU identities.
     let retain_indirect = package
         .candidates
@@ -675,14 +856,22 @@ fn prepare_numeric_package(
         });
     set_word(
         &mut out,
-        130,
-        u16::from(retain_indirect) | if programs.paths.is_empty() { 0 } else { 2 },
+        114,
+        u16::from(retain_indirect)
+            | if let Some(class) = programs.absolute_class { ((class + 1) << 8) | 16 } else { 0 }
+            | if programs.paths.is_empty() { 0 } else { 2 }
+            | if programs.list_masks.is_empty() { 0 } else { 8 }
+            | if programs.default_scalar { 32 } else { 0 }
+            | if programs.paths.keys().any(|path| path.iter().any(|step| {
+                matches!(step, ExpressionPathOperation::AdditiveChild { .. })
+            })) { 4 } else { 0 },
     );
     let mut paths = programs.paths.values().collect::<Vec<_>>();
     paths.sort_by_key(|(offset, _)| *offset);
     for (_, bytes) in paths {
         out.extend_from_slice(bytes);
     }
+    out.extend_from_slice(&programs.list_mask_bytes);
     let rows_offset = out.len();
     reserve(&mut out, candidates.len(), ROW)?;
     let registers_offset = out.len();
@@ -692,33 +881,29 @@ fn prepare_numeric_package(
         }
     }
     let programs_offset = out.len();
-    reserve(&mut out, programs.rows.len(), 12)?;
+    reserve(&mut out, programs.rows.len(), PROGRAM_BYTES)?;
     let mut exclusions = BTreeMap::new();
-    let mut role_tables: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
+    let mut projection_arrays = ProjectionArrays::default();
     for (index, candidate) in candidates.iter().enumerate() {
-        write_candidate(
-            &mut out,
-            rows_offset + index * ROW,
-            candidate,
-            &names,
-            &programs,
-        )?;
-        // Identical structural views are common across opcode/width variants.
-        // The role table is the last payload written by write_candidate.
         let row = rows_offset + index * ROW;
-        let offset = u32::from_be_bytes(
-            out[row + ROLE_INPUTS..row + ROLE_INPUTS + 4]
-                .try_into()
-                .unwrap(),
-        );
-        if offset != 0 {
-            let bytes = out[offset as usize..].to_vec();
-            if let Some(shared) = role_tables.get(&bytes) {
-                set_long(&mut out, row + ROLE_INPUTS, *shared);
-                out.truncate(offset as usize);
-            } else {
-                role_tables.insert(bytes, offset);
-            }
+        if let Some(rejection) = &candidate.structural_diagnostic {
+            write_structural_diagnostic(
+                &mut out,
+                row,
+                candidate,
+                rejection,
+                &programs,
+                &mut projection_arrays,
+            )?;
+        } else {
+            write_candidate(
+                &mut out,
+                row,
+                candidate,
+                &names,
+                &programs,
+                &mut projection_arrays,
+            )?;
         }
         // This runtime has at most three operands. Predicates on other operands
         // cannot disprove a candidate here and remain unsupported barriers.
@@ -744,15 +929,98 @@ fn prepare_numeric_package(
             set_long(&mut out, rows_offset + index * ROW + 24, offset);
         }
     }
-    for (index, program) in programs.rows.iter().enumerate() {
-        let offset = out.len();
-        out.extend_from_slice(program.bytes);
+    let diagnostic_pool = out.len();
+    let mut diagnostic_records = BTreeMap::new();
+    let unknown_mnemonic_code = format!(
+        "{}{}",
+        package::UNKNOWN_MNEMONIC_DIAGNOSTIC_PREFIX,
+        resolved.family_id,
+    );
+    if core.has_declared_diagnostic_code(&unknown_mnemonic_code)
+        || candidates.iter().any(|row| {
+            row.value_diagnostics.is_some() || row.structural_diagnostic.is_some()
+        })
+    {
+        push_word(&mut out, 0); // optional unknown mnemonic template
+    }
+    if core.has_declared_diagnostic_code(&unknown_mnemonic_code) {
+        let message = core.diag_message(&unknown_mnemonic_code, "", &[]);
+        let (head, tail) = split_diagnostic(&message, "{source_mnemonic}", &unknown_mnemonic_code)?;
+        let offset = append_diagnostic(
+            &mut out,
+            diagnostic_pool,
+            &mut diagnostic_records,
+            [head, tail, "", ""],
+        )?;
+        set_word(&mut out, diagnostic_pool, offset);
+    }
+    for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.value_diagnostics.is_none() && candidate.structural_diagnostic.is_none() {
+            continue;
+        }
+        let mnemonic = name(&names, candidate.mnemonic)?.to_ascii_lowercase();
+        let offset = if let Some((range, alignment)) = &candidate.value_diagnostics {
+            let range_message = core.diag_message(range, "", &[("mnemonic", &mnemonic)]);
+            let (range_head, range_tail) = split_diagnostic(&range_message, "{value}", range)?;
+            let alignment_message = alignment
+                .as_ref()
+                .map(|code| core.diag_message(code, "", &[("mnemonic", &mnemonic)]));
+            let (align_head, align_tail) = alignment_message
+                .as_deref()
+                .zip(alignment.as_deref())
+                .map(|(message, code)| split_diagnostic(message, "{value}", code))
+                .transpose()?
+                .unwrap_or_default();
+            append_diagnostic(
+                &mut out,
+                diagnostic_pool,
+                &mut diagnostic_records,
+                [range_head, range_tail, align_head, align_tail],
+            )?
+        } else {
+            let rejection = candidate.structural_diagnostic.as_ref().unwrap();
+            let message = core.diag_message(
+                &rejection.code,
+                "",
+                &[("source_mnemonic", &mnemonic)],
+            );
+            let (head, tail) = if rejection.syntax.is_some_and(|(_, capture)| capture) {
+                split_diagnostic(&message, "{register}", &rejection.code)?
+            } else {
+                if !diagnostic_literal(&message) || message.is_empty() {
+                    return Err(format!("invalid native structural diagnostic '{}'", rejection.code));
+                }
+                (message.as_str(), "")
+            };
+            append_diagnostic(
+                &mut out,
+                diagnostic_pool,
+                &mut diagnostic_records,
+                [head, tail, "", ""],
+            )?
+        };
+        set_word(&mut out, rows_offset + index * ROW + ROW_DIAGNOSTIC, offset);
+    }
+    if !diagnostic_records.is_empty() {
+        set_long(&mut out, DIAGNOSTIC_POOL, long(diagnostic_pool)?);
         align(&mut out);
-        let row = programs_offset + index * 12;
+    }
+    let mut program_offsets = Vec::with_capacity(programs.rows.len());
+    for (index, program) in programs.rows.iter().enumerate() {
+        let offset = if let Some(payload_row) = program.payload_row {
+            program_offsets[usize::from(payload_row)]
+        } else {
+            let offset = long(out.len())?;
+            out.extend_from_slice(program.bytes);
+            align(&mut out);
+            offset
+        };
+        program_offsets.push(offset);
+        let row = programs_offset + index * PROGRAM_BYTES;
         set_word(&mut out, row, program.kind);
-        set_word(&mut out, row + 2, program.version);
-        set_long(&mut out, row + 4, long(offset)?);
-        set_long(&mut out, row + 8, long(program.bytes.len())?);
+        set_word(&mut out, row + PROGRAM_CONTEXT, program.context);
+        set_long(&mut out, row + PROGRAM_OFFSET, offset);
+        set_long(&mut out, row + PROGRAM_LENGTH, long(program.bytes.len())?);
     }
     align(&mut out);
     let target_offset = out.len();
@@ -765,6 +1033,7 @@ fn prepare_numeric_package(
     }
     let data_plan = packed_data_program(
         emit_id,
+        fill_id,
         directive_ids[2],
         directive_ids[3],
         directive_ids[4],
@@ -827,12 +1096,32 @@ fn prepare_numeric_package(
     }
     out.extend_from_slice(expression_plan);
     align(&mut out);
+    let operand_source_offset = out.len();
+    out.extend_from_slice(&package.operand_source_plan);
+    align(&mut out);
     let runtime_bytes = long(out.len())?;
     let dictionary_offset = out.len();
-    for (spelling, binding) in dictionary.iter().chain(state_argument_dictionary.iter()) {
+    let dictionary_count =
+        long(dictionary.len() + state_argument_dictionary.len() + cpu_argument_dictionary.len())?;
+    if dictionary_count > DICTIONARY_LIMIT {
+        return Err("binary-source package dictionary exceeds the native limit".into());
+    }
+    for (spelling, binding) in dictionary
+        .iter()
+        .chain(state_argument_dictionary.iter())
+        .chain(cpu_argument_dictionary.iter())
+    {
         push_word(&mut out, word(spelling.len())?);
         push_word(&mut out, binding.id);
-        out.extend_from_slice(&[binding.qualifier, binding.roles.0]);
+        let mut roles = binding.roles.0;
+        // Absolute projections may use a lexical name with a register
+        // spelling. Preparation proves the register facet for register roles.
+        if roles & DictionaryRoleFlags::REGISTER_OR_NAMED.0 != 0
+            && (programs.absolute_class.is_some() || !registers.contains_key(&binding.id))
+        {
+            roles |= DictionaryRoleFlags::LEXICAL_NAMED.0;
+        }
+        out.extend_from_slice(&[binding.qualifier, roles]);
         out.extend_from_slice(spelling.as_bytes());
         align(&mut out);
     }
@@ -847,10 +1136,15 @@ fn prepare_numeric_package(
     {
         return Err("binary-source tokenizer state table is invalid".into());
     }
-    push_word(&mut out, tokenizer.opcode_version);
     push_word(&mut out, tokenizer.start_state);
     push_word(&mut out, state_count);
-    push_word(&mut out, 0);
+    // Capsule encoding keeps zero as the historical/default lowercase policy.
+    let case_rule = match core.token_policy_for_resolved(resolved).case_rule {
+        package::TokenCaseRule::AsciiLower => 0,
+        package::TokenCaseRule::Preserve => 1,
+        package::TokenCaseRule::AsciiUpper => 2,
+    };
+    push_word(&mut out, case_rule);
     out.extend_from_slice(&tokenizer.limits.max_steps_per_line.to_be_bytes());
     for offset in &tokenizer.state_entry_offsets {
         out.extend_from_slice(&offset.to_be_bytes());
@@ -867,16 +1161,6 @@ fn prepare_numeric_package(
     let macro_header = macro_descriptor_program(true);
     out.extend_from_slice(&macro_header);
     let macro_header_length = macro_header.len();
-    align(&mut out);
-    let macro_packed_offset = out.len();
-    let macro_packed = packed_macro_call_program();
-    out.extend_from_slice(&macro_packed);
-    let macro_packed_length = macro_packed.len();
-    align(&mut out);
-    let macro_spelling_offset = out.len();
-    let macro_spelling = macro_spelling_program();
-    out.extend_from_slice(&macro_spelling);
-    let macro_spelling_length = macro_spelling.len();
     align(&mut out);
     let macro_fragment_offset = out.len();
     let macro_fragment = macro_fragment_program();
@@ -908,21 +1192,19 @@ fn prepare_numeric_package(
     let total = long(out.len())?;
     for (offset, value) in [
         (4, total),
-        (192, long(state_offset)?),
-        (196, long(state_plan.len())?),
-        (200, long(expression_offset)?),
-        (204, long(expression_plan.len())?),
-        (160, long(member_bindings_offset)?),
-        (164, long(package.member_bindings.len())?),
-        (180, long(declaration_plan_offset)?),
-        (184, long(declaration_plan.len())?),
-        (168, long(head_policy_offset)?),
-        (172, long(head_policy.len())?),
+        (176, long(state_offset)?),
+        (180, long(state_plan.len())?),
+        (184, long(expression_offset)?),
+        (188, long(expression_plan.len())?),
+        (144, long(member_bindings_offset)?),
+        (148, long(package.member_bindings.len())?),
+        (164, long(declaration_plan_offset)?),
+        (168, long(declaration_plan.len())?),
+        (152, long(head_policy_offset)?),
+        (156, long(head_policy.len())?),
         (8, long(dictionary_offset)?),
-        (
-            12,
-            long(dictionary.len() + state_argument_dictionary.len())?,
-        ),
+        (DICTIONARY_COUNT, dictionary_count),
+        (DICTIONARY_CAPACITY, dictionary_count),
         (16, long(rows_offset)?),
         (20, long(candidates.len())?),
         (24, long(registers_offset)?),
@@ -937,21 +1219,17 @@ fn prepare_numeric_package(
         (84, long(macro_call_length)?),
         (88, long(macro_header_offset)?),
         (92, long(macro_header_length)?),
-        (100, long(macro_packed_offset)?),
-        (104, long(macro_packed_length)?),
-        (108, long(macro_spelling_offset)?),
-        (112, long(macro_spelling_length)?),
-        (116, long(macro_fragment_offset)?),
-        (120, long(macro_fragment_length)?),
-        (124, long(target_offset)?),
-        (132, long(file_offset)?),
-        (136, long(file_plan.len())?),
-        (144, long(data_offset)?),
-        (148, long(data_plan.len())?),
-        (152, long(metadata_offset)?),
-        (156, long(metadata_plan.len())?),
-        (212, long(loop_plan_offset)?),
-        (216, long(loop_plan.len())?),
+        (100, long(macro_fragment_offset)?),
+        (104, long(macro_fragment_length)?),
+        (108, long(target_offset)?),
+        (116, long(file_offset)?),
+        (120, long(file_plan.len())?),
+        (128, long(data_offset)?),
+        (132, long(data_plan.len())?),
+        (136, long(metadata_offset)?),
+        (140, long(metadata_plan.len())?),
+        (196, long(loop_plan_offset)?),
+        (200, long(loop_plan.len())?),
         (BRANCH_PLAN, long(branch_plan_offset)?),
         (BRANCH_PLAN_BYTES, long(branch_plan.len())?),
         (TEXT_PLAN, long(text_plan_offset)?),
@@ -962,6 +1240,11 @@ fn prepare_numeric_package(
         (STATEMENT_MATCH_BYTES, long(statement_match.len())?),
         (STATEMENT_HEAD, long(statement_head_offset)?),
         (STATEMENT_HEAD_BYTES, long(statement_head.len())?),
+        (OPERAND_SOURCE_PLAN, long(operand_source_offset)?),
+        (
+            OPERAND_SOURCE_BYTES,
+            long(package.operand_source_plan.len())?,
+        ),
     ] {
         set_long(&mut out, offset, value);
     }
@@ -976,20 +1259,138 @@ fn prepare_numeric_package(
         };
         set_word(&mut out, offset, *id);
     }
-    set_word(&mut out, 140, emit_id);
-    set_word(&mut out, 142, word_bytes);
+    set_word(&mut out, 124, emit_id);
+    set_word(&mut out, 126, word_bytes);
     set_word(&mut out, 60, cpu_id);
     set_word(&mut out, 62, total_names);
+    out[NAME_DOMAIN..NAME_DOMAIN + 8].copy_from_slice(&name_domain(&names).to_be_bytes());
     set_word(&mut out, 64, u16::from(properties.data_little_endian));
-    set_word(&mut out, 96, 2);
-    set_word(&mut out, 188, package::PARSER_VM_MACRO_VERSION);
-    set_word(
-        &mut out,
-        176,
-        package::PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-    );
-    set_word(&mut out, 128, word(target.len())?);
+    set_word(&mut out, 112, word(target.len())?);
     Ok(PreparedPackage { bytes: out, names })
+}
+
+/// Stamp the common dictionary bound before emitting any package in the catalog.
+pub(crate) fn set_catalog_dictionary_capacity(packages: &mut [Vec<u8>]) {
+    let capacity = packages
+        .iter()
+        .map(|bytes| {
+            u32::from_be_bytes(
+                bytes[DICTIONARY_COUNT..DICTIONARY_COUNT + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
+        .max()
+        .unwrap_or(0);
+    for bytes in packages {
+        set_long(bytes, DICTIONARY_CAPACITY, capacity);
+    }
+}
+
+fn name_domain(names: &[String]) -> u64 {
+    // FNV-1a over ordered, length-framed names. Reserve zero for invalid headers.
+    let mut hash = 0xcbf29ce484222325u64;
+    for name in names {
+        for byte in (name.len() as u64)
+            .to_be_bytes()
+            .into_iter()
+            .chain(name.bytes())
+        {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+    hash.max(1)
+}
+
+fn diagnostic_literal(part: &str) -> bool {
+    !part.contains(['{', '}', '\r', '\n', '\0'])
+}
+
+fn split_diagnostic<'a>(
+    message: &'a str,
+    placeholder: &str,
+    code: &str,
+) -> Result<(&'a str, &'a str), String> {
+    message
+        .split_once(placeholder)
+        .filter(|(head, tail)| {
+            !(head.is_empty() && tail.is_empty())
+                && diagnostic_literal(head)
+                && diagnostic_literal(tail)
+        })
+        .ok_or_else(|| format!("invalid native diagnostic template '{code}'"))
+}
+
+fn append_diagnostic(
+    out: &mut Vec<u8>,
+    pool: usize,
+    interned: &mut BTreeMap<Vec<u8>, u16>,
+    parts: [&str; 4],
+) -> Result<u16, String> {
+    let mut record = parts
+        .iter()
+        .map(|part| u8::try_from(part.len()).map_err(|_| "native diagnostic part exceeds 255 bytes"))
+        .collect::<Result<Vec<_>, _>>()?;
+    for part in parts {
+        record.extend_from_slice(part.as_bytes());
+    }
+    if let Some(&offset) = interned.get(&record) {
+        return Ok(offset);
+    }
+    let offset = word(out.len() - pool + 1)?;
+    out.extend_from_slice(&record);
+    interned.insert(record, offset);
+    Ok(offset)
+}
+
+/// A diagnostic-only row uses the existing projection wire for structural
+/// guards, with arity and the optional syntax test in otherwise idle fields.
+fn write_structural_diagnostic(
+    out: &mut Vec<u8>,
+    row: usize,
+    candidate: &NumericCandidate,
+    rejection: &NumericStructuralDiagnostic,
+    programs: &Programs<'_>,
+    arrays: &mut ProjectionArrays,
+) -> Result<(), String> {
+    use package::StructuralDiagnosticOperand::*;
+    let syntax = match rejection.syntax {
+        None => MISSING,
+        Some((path, capture)) => {
+            let (operand, path) = match path {
+                Direct(operand) => (operand, 0),
+                Indirect(operand) => (operand, 1),
+                TupleItem { operand, item } if item < 2 => (operand, 2 + item),
+                _ => return Err("unsupported structural diagnostic projection".into()),
+            };
+            u16::from_be_bytes([path | if capture { 0x80 } else { 0 }, operand])
+        }
+    };
+    let mut bytes = Vec::new();
+    for projection in &rejection.projections {
+        if !matches!(projection, Projection::Register { .. } | Projection::IndirectRegister { .. })
+            || !write_projection(&mut bytes, projection, programs)?
+        {
+            return Err("structural diagnostic requires a register predicate".into());
+        }
+    }
+    let offset = arrays.intern(out, bytes)?;
+    set_word(out, row, candidate.mnemonic);
+    out[row + 2] = qualifier(candidate.qualifier)?;
+    out[row + 3] = 254;
+    out[row + 4] = candidate.owner_rank;
+    out[row + 5] = 10;
+    set_word(out, row + 6, candidate.priority);
+    set_word(
+        out,
+        row + 8,
+        u16::from(rejection.arity) | if rejection.matching_arity { 0 } else { 0x0100 },
+    );
+    set_word(out, row + 10, word(rejection.projections.len())?);
+    set_long(out, row + 12, offset);
+    set_word(out, row + 20, candidate.mode);
+    set_word(out, row + 28, syntax);
+    Ok(())
 }
 
 fn write_candidate(
@@ -998,6 +1399,7 @@ fn write_candidate(
     candidate: &NumericCandidate,
     names: &[String],
     programs: &Programs<'_>,
+    arrays: &mut ProjectionArrays,
 ) -> Result<(), String> {
     let table = programs
         .tables
@@ -1046,6 +1448,14 @@ fn write_candidate(
     if recipe == 5 && !identity_table {
         recipe = 6;
     }
+    if matches!(recipe, 4 | 7)
+        && !programs
+            .rows
+            .get(usize::from(program))
+            .is_some_and(native_encoding_program)
+    {
+        recipe = 6;
+    }
     let sequence_needs_prefix = matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
         if !stages.iter().any(|stage| stage.program.is_some_and(|id| programs.semantics.get(&id).is_some_and(|index| semantic_emits_opcode(programs, *index)))));
     // Native emits the table prefix before the combined sequence payload.
@@ -1059,7 +1469,10 @@ fn write_candidate(
     {
         recipe = 6;
     }
-    let shape = match name(names, candidate.shape)? {
+    let shape_name = name(names, candidate.shape)?;
+    let value_triple_immediate = value_triple_immediate(shape_name, &candidate.recipe);
+    let register_quad = shape_name == "immediate_register_register_register";
+    let shape = match shape_name {
         "implied" => 0,
         "direct" => 1,
         "immediate" => 2,
@@ -1068,11 +1481,13 @@ fn write_candidate(
         "register" => 9,
         "direct_direct" => 10,
         "direct_direct_direct" => 11,
+        _ if value_triple_immediate.is_some() => 11,
         "register_register_immediate" => 12,
         "direct_direct_immediate" => 13,
         "register_immediate" => 14,
         "register_register_direct" => 15,
         "register_register_register" => 16,
+        "immediate_register_register_register" if recipe == 9 => 17,
         "register_direct" => 4,
         "register_register" => 5,
         "direct_register" => 6,
@@ -1097,7 +1512,15 @@ fn write_candidate(
         recipe = 6;
     }
     let sequence_offset = if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
-        let offset = write_sequence(out, stages, programs)?;
+        let mut bound;
+        let stages = if let Some(operand) = value_triple_immediate {
+            bound = stages.clone();
+            bind_immediate_slot(&mut bound[0].inputs, operand);
+            &bound
+        } else {
+            stages
+        };
+        let offset = write_sequence(out, stages, programs, arrays)?;
         if offset.is_none() {
             recipe = 6;
         }
@@ -1106,12 +1529,19 @@ fn write_candidate(
         None
     };
     let arities = tuple_arities(inputs.iter());
-    let projection_start = out.len();
+    let mut projections = Vec::new();
     if recipe != 6 {
         for (index, projection) in execution_inputs.iter().enumerate() {
-            let descriptor = out.len();
-            if !write_bound_projection(out, projection, programs, &arities)? {
-                out.truncate(projection_start);
+            let projection = if let Projection::RegisterListMask(_) = projection {
+                if index != 0 || execution_inputs.len() != 1 || recipe != 7 {
+                    return Err("register-list mask transport requires one TABLE input".into());
+                }
+                &Projection::Expression(0)
+            } else {
+                *projection
+            };
+            let descriptor = projections.len();
+            if !write_bound_projection(&mut projections, projection, programs, &arities)? {
                 recipe = 6;
                 break;
             }
@@ -1120,18 +1550,29 @@ fn write_candidate(
             // the branch VM owns the successful positional proof.
             if recipe == 5 && index == 1 {
                 if !matches!(projection, Projection::Expression(0)) {
-                    out.truncate(projection_start);
                     recipe = 6;
                     break;
                 }
-                set_word(out, descriptor + 10, SCALAR_ADDRESS_IDENTITY);
+                set_word(&mut projections, descriptor + 10, SCALAR_ADDRESS_IDENTITY);
             }
         }
     }
+    let inputs_offset = if recipe == 6 {
+        0
+    } else if let Some(offset) = sequence_offset {
+        offset
+    } else {
+        arrays.intern(out, projections)?
+    };
     set_word(out, row + 30, candidate.state_guard);
     set_word(out, row, candidate.mnemonic);
     out[row + 2] = qualifier(candidate.qualifier)?;
-    out[row + 3] = shape;
+    // Incomplete sequences must not become terminal coarse-shape barriers.
+    out[row + 3] = if (value_triple_immediate.is_some() || register_quad) && recipe != 9 {
+        255
+    } else {
+        shape
+    };
     out[row + 4] = candidate.owner_rank;
     out[row + 5] = recipe;
     set_word(out, row + 6, candidate.priority);
@@ -1149,19 +1590,7 @@ fn write_candidate(
             }
         },
     );
-    set_long(
-        out,
-        row + 12,
-        if recipe == 6 {
-            0
-        } else {
-            sequence_offset.unwrap_or(if execution_inputs.is_empty() {
-                0
-            } else {
-                long(projection_start)?
-            })
-        },
-    );
+    set_long(out, row + 12, inputs_offset);
     out[row + 16] = candidate.width_rank;
     out[row + 17] = u8::from(candidate.unstable_widen);
     out[row + 18] = candidate.member_excluded;
@@ -1173,6 +1602,11 @@ fn write_candidate(
         CandidateRecipe::SemanticSequence { stages } if recipe == 6 => {
             necessary_sequence_match(stages)
         }
+        CandidateRecipe::SemanticInputs { inputs, .. } => (required_wrappers(inputs.iter()), 0),
+        CandidateRecipe::SemanticSequence { stages } => (
+            required_wrappers(stages.iter().flat_map(|stage| &stage.inputs)),
+            0,
+        ),
         _ => (0, 0),
     };
     out[row + 19] = required_forms as u8;
@@ -1189,8 +1623,76 @@ fn write_candidate(
             MISSING
         },
     );
-    write_roles(out, row, &candidate.roles, programs)?;
+    let mut bound_roles;
+    let roles = if let Some(operand) = value_triple_immediate.filter(|_| recipe == 9) {
+        bound_roles = candidate.roles.clone();
+        bind_immediate_slot(&mut bound_roles, operand);
+        &bound_roles
+    } else if register_quad && recipe != 9 {
+        &[][..]
+    } else {
+        &candidate.roles
+    };
+    write_roles(out, row, roles, programs, arrays)?;
     Ok(())
+}
+
+// Native uses its value-triple envelope for these operand orders. Its
+// coarser shape is safe only when the leading match proves all three slots.
+fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
+    let operand = match shape {
+        "immediate_register_register" => 0,
+        "register_immediate_direct" => 1,
+        _ => return None,
+    };
+    let CandidateRecipe::SemanticSequence { stages } = recipe else {
+        return None;
+    };
+    let Some(SemanticStage {
+        program: None,
+        fixup: false,
+        inputs,
+    }) = stages.first()
+    else {
+        return None;
+    };
+    let has_register = |slot| {
+        inputs
+            .iter()
+            .any(|input| matches!(input, Projection::Register { operand, .. } if *operand == slot))
+    };
+    let scalar_slot = inputs.iter().any(|mut input| {
+        while let Projection::ValueProgram { source, .. }
+        | Projection::RequiredValueProgram { source, .. } = input
+        {
+            input = source;
+        }
+        matches!(input, Projection::Expression(slot) | Projection::ImmediateExpression(slot) if *slot == operand)
+    });
+    let registers = if operand == 0 {
+        has_register(1) && has_register(2)
+    } else {
+        has_register(0)
+            && inputs
+                .iter()
+                .any(|input| matches!(input, Projection::IndirectRegister { operand: 2, .. }))
+    };
+    (scalar_slot && registers).then_some(operand)
+}
+
+// The canonical shape owns the leading hash. Preserve that fact when using
+// a coarser native envelope, including through a scalar value program.
+fn bind_immediate_slot(inputs: &mut [Projection], operand: u8) {
+    for mut input in inputs {
+        while let Projection::ValueProgram { source, .. }
+        | Projection::RequiredValueProgram { source, .. } = input
+        {
+            input = source;
+        }
+        if matches!(input, Projection::Expression(slot) if *slot == operand) {
+            *input = Projection::ImmediateExpression(operand);
+        }
+    }
 }
 
 // Role projections are a complete structural conjunction, independent of
@@ -1201,6 +1703,7 @@ fn write_roles(
     row: usize,
     roles: &[Projection],
     programs: &Programs<'_>,
+    arrays: &mut ProjectionArrays,
 ) -> Result<(), String> {
     set_word(out, row + ROLE_COUNT, 0);
     set_word(out, row + ROLE_RESERVED, 0);
@@ -1208,16 +1711,23 @@ fn write_roles(
     if roles.is_empty() || roles.len() > ROLE_LIMIT {
         return Ok(());
     }
-    let start = out.len();
+    let mut bytes = Vec::new();
     let arities = tuple_arities(roles.iter());
     for role in roles {
-        if !write_bound_projection(out, role, programs, &arities)? {
-            out.truncate(start);
+        if matches!(role, Projection::DefaultScalarExpression) {
+            bytes.extend_from_slice(&[PROJECTION_DEFAULT_SCALAR, 0]);
+            bytes.extend_from_slice(&[0; 6]);
+            push_word(&mut bytes, MISSING);
+            push_word(&mut bytes, 0);
+            continue;
+        }
+        if !write_bound_projection(&mut bytes, role, programs, &arities)? {
             return Ok(());
         }
     }
+    let offset = arrays.intern(out, bytes)?;
     set_word(out, row + ROLE_COUNT, word(roles.len())?);
-    set_long(out, row + ROLE_INPUTS, long(start)?);
+    set_long(out, row + ROLE_INPUTS, offset);
     Ok(())
 }
 
@@ -1228,13 +1738,26 @@ fn sequence_prefix_table(mut bytes: &[u8]) -> bool {
     bytes == [vm::bytecode::OP_EMIT_OPERAND, 0, vm::bytecode::OP_END]
 }
 
+// Native has no IEEE-754 conversion operation. Capability belongs to the
+// operation stream, independently of the one current encoding contract.
+fn native_encoding_program(program: &Program<'_>) -> bool {
+    program.kind == SemanticProgramKind::Encoding as u16
+        && decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, program.bytes).is_ok_and(
+            |steps| {
+                !steps
+                    .iter()
+                    .any(|step| matches!(step, EncodingStep::IntegerToIeee754 { .. }))
+            },
+        )
+}
+
 fn semantic_emits_opcode(programs: &Programs<'_>, index: u16) -> bool {
     programs
         .rows
         .get(usize::from(index))
         .is_some_and(|program| {
-            program.kind == 2
-                && decode_encoding_program(program.version, program.bytes)
+            program.kind == SemanticProgramKind::Encoding as u16
+                && decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, program.bytes)
                     .ok()
                     .and_then(|steps| steps.into_iter().next())
                     .is_some_and(|step| {
@@ -1451,6 +1974,32 @@ fn necessary_sequence_match(stages: &[SemanticStage]) -> (u16, u32) {
     )
 }
 
+// Distinguish operand wrappers before any scalar encoding can fail.
+fn required_wrappers<'a>(inputs: impl Iterator<Item = &'a Projection>) -> u16 {
+    fn wrapper(projection: &Projection) -> Option<(u8, u16)> {
+        match projection {
+            Projection::AbsoluteValue { operand, .. } => Some((*operand, 12)),
+            Projection::IndirectValue { operand, bracketed } => {
+                Some((*operand, 12 + u16::from(*bracketed)))
+            }
+            Projection::ValueProgram { source, .. }
+            | Projection::RequiredValueProgram { source, .. } => wrapper(source),
+            _ => None,
+        }
+    }
+
+    let mut forms = [0u16; 3];
+    for (operand, form) in inputs.filter_map(wrapper) {
+        if let Some(existing) = forms.get_mut(usize::from(operand)) {
+            *existing |= form;
+        }
+    }
+    forms
+        .into_iter()
+        .enumerate()
+        .fold(0, |bits, (operand, form)| bits | (form << (operand * 4)))
+}
+
 fn tuple_scalar_first(projection: &Projection, operand: u8) -> bool {
     match projection {
         Projection::TupleValue {
@@ -1607,6 +2156,14 @@ fn write_bound_projection(
     programs: &Programs<'_>,
     arities: &BTreeMap<u8, u8>,
 ) -> Result<bool, String> {
+    if let Projection::SignedScalar(source) = projection {
+        let start = out.len();
+        if !write_bound_projection(out, source, programs, arities)? {
+            return Ok(false);
+        }
+        set_word(out, start + 10, SCALAR_EXACT_SIGNED);
+        return Ok(true);
+    }
     let source = match projection {
         Projection::ValueProgram { source, .. }
         | Projection::RequiredValueProgram { source, .. } => source.as_ref(),
@@ -1646,13 +2203,13 @@ fn write_sequence(
     out: &mut Vec<u8>,
     stages: &[SemanticStage],
     programs: &Programs<'_>,
+    arrays: &mut ProjectionArrays,
 ) -> Result<Option<u32>, String> {
     if stages.is_empty() || stages.len() > 8 {
         return Ok(None);
     }
-    let start = out.len();
-    let offset = long(start)?;
-    out.resize(start + stages.len() * 12, 0);
+    let mut descriptors = vec![0; stages.len() * 12];
+    let mut inputs = Vec::with_capacity(stages.len());
     let arities = tuple_arities(
         stages
             .iter()
@@ -1661,20 +2218,19 @@ fn write_sequence(
     );
     let mut encoded = false;
     for (index, stage) in stages.iter().enumerate() {
-        let descriptor = start + index * 12;
+        let descriptor = index * 12;
         let program = stage
             .program
             .and_then(|id| programs.semantics.get(&id).copied())
             .unwrap_or(MISSING);
         let supported = if stage.program.is_some() {
             let valid = programs.rows.get(usize::from(program)).is_some_and(|row| {
-                row.kind == 2
-                    && if stage.fixup {
-                        matches!(row.version, 4 | 7)
-                            && validate_fixup_program(row.version, row.bytes).is_ok()
-                    } else {
-                        matches!(row.version, 2 | 6)
-                    }
+                if stage.fixup {
+                    row.kind == SemanticProgramKind::Fixup as u16
+                        && validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, row.bytes).is_ok()
+                } else {
+                    native_encoding_program(row)
+                }
             });
             if !stage.fixup {
                 encoded = true;
@@ -1694,28 +2250,32 @@ fn write_sequence(
                     .iter()
                     .any(|input| matches!(input, Projection::TargetMember { .. })))
         {
-            out.truncate(start);
             return Ok(None);
         }
-        out[descriptor] = if stage.fixup {
+        descriptors[descriptor] = if stage.fixup {
             2
         } else {
             u8::from(stage.program.is_some())
         };
-        set_word(out, descriptor + 2, program);
-        set_word(out, descriptor + 4, word(stage.inputs.len())?);
-        let inputs_offset = long(out.len())?;
-        set_long(out, descriptor + 8, inputs_offset);
+        set_word(&mut descriptors, descriptor + 2, program);
+        set_word(&mut descriptors, descriptor + 4, word(stage.inputs.len())?);
+        let mut bytes = Vec::new();
         for input in &stage.inputs {
-            if !write_bound_projection(out, input, programs, &arities)? {
-                out.truncate(start);
+            if !write_bound_projection(&mut bytes, input, programs, &arities)? {
                 return Ok(None);
             }
         }
+        inputs.push(bytes);
     }
     if !encoded {
-        out.truncate(start);
         return Ok(None);
+    }
+    let start = out.len();
+    let offset = long(start)?;
+    out.extend_from_slice(&descriptors);
+    for (index, bytes) in inputs.into_iter().enumerate() {
+        let inputs_offset = arrays.intern(out, bytes)?;
+        set_long(out, start + index * 12 + 8, inputs_offset);
     }
     Ok(Some(offset))
 }
@@ -1746,6 +2306,18 @@ fn encode_path(
             ),
             ExpressionPathOperation::Scale => (6, 0, 0, true),
             ExpressionPathOperation::Member(field) => (7, 0, *field, true),
+            ExpressionPathOperation::BinaryLeft => (8, 0, 0, false),
+            ExpressionPathOperation::BinaryRight => (9, 0, 0, false),
+            ExpressionPathOperation::NamedRegister(name) => (10, 0, *name, true),
+            ExpressionPathOperation::AdditiveChild { subtract, right } => {
+                (if *right { 12 } else { 11 }, if *subtract { 19 } else { 18 }, 0, false)
+            }
+            ExpressionPathOperation::SignedWord { negate, bits } if (1..=if *negate { 31 } else { 32 }).contains(bits) => {
+                (13, u8::from(*negate), u16::from(*bits), true)
+            }
+            ExpressionPathOperation::TupleArity(arity) if (2..=3).contains(arity) => {
+                (14, 0, u16::from(*arity), true)
+            }
             _ => return Err("invalid expression path operation".into()),
         };
         if terminal != is_terminal {
@@ -1763,9 +2335,17 @@ fn write_projection(
     programs: &Programs<'_>,
 ) -> Result<bool, String> {
     let (projection, value_program) = match projection {
-        Projection::ValueProgram { program, source }
-        | Projection::RequiredValueProgram { program, source } => {
-            let Some(index) = programs.values.get(program) else {
+        Projection::ValueProgram {
+            program,
+            source,
+            context,
+        }
+        | Projection::RequiredValueProgram {
+            program,
+            source,
+            context,
+        } => {
+            let Some(index) = programs.values.get(&(*program, context.as_ref())) else {
                 return Ok(false);
             };
             (source.as_ref(), *index)
@@ -1800,6 +2380,18 @@ fn write_projection(
         push_word(out, u16::from(*argument));
         return Ok(true);
     }
+    if let Projection::RegisterListMask(entries) = projection {
+        if value_program != MISSING {
+            return Ok(false);
+        }
+        let offset = programs.list_masks[entries];
+        out.extend_from_slice(&[30, 0]);
+        push_word(out, word(entries.len())?);
+        out.extend_from_slice(&offset.to_be_bytes());
+        push_word(out, MISSING);
+        push_word(out, 0);
+        return Ok(true);
+    }
     if let Projection::RegisterMask {
         operand,
         first_class,
@@ -1827,7 +2419,47 @@ fn write_projection(
         push_word(out, u16::from(*reverse));
         return Ok(true);
     }
+    if let Projection::RegisterIndex {
+        operand,
+        class,
+        other,
+        shift,
+        mask,
+    } = projection
+    {
+        let (other_operand, other_class) = match other {
+            Some((index, class))
+                if usize::from(*index) < package::SOURCE_OPERAND_LIMIT && *class != MISSING =>
+            {
+                (*index, *class)
+            }
+            Some(_) => return Ok(false),
+            None => (u8::MAX, MISSING),
+        };
+        if usize::from(*operand) >= package::SOURCE_OPERAND_LIMIT
+            || *class == MISSING
+            || *shift >= 16
+        {
+            return Ok(false);
+        }
+        out.extend_from_slice(&[29, *operand]);
+        push_word(out, *class);
+        push_word(out, other_class);
+        push_word(out, *mask);
+        push_word(out, value_program);
+        out.extend_from_slice(&[*shift, other_operand]);
+        return Ok(true);
+    }
     let (kind, operand, field, literal) = match projection {
+        Projection::NameUniqueness {
+            operand,
+            expected_unique,
+        } => {
+            if value_program != MISSING {
+                return Ok(false);
+            }
+            (28, *operand, 0, i32::from(*expected_unique))
+        }
         Projection::ExpressionPath {
             operand,
             operations,
@@ -1844,9 +2476,15 @@ fn write_projection(
             }
             (25, *operand, 0, 0)
         }
-        Projection::IndirectValue { operand } => (20, *operand, 0, 0),
+        Projection::AbsoluteValue { operand, index_class } => {
+            (20, *operand, 2, i32::from(*index_class))
+        }
+        Projection::IndirectValue { operand, bracketed } => {
+            (20, *operand, u16::from(*bracketed), 0)
+        }
         Projection::TupleNamedRegister { operand, name } => (21, *operand, *name, 0),
         Projection::ScalarExpression(operand) => (22, *operand, 0, 0),
+        Projection::DefaultScalarExpression => (22, 0, 0, 0),
         Projection::TargetExpression(operand) => (15, *operand, 0, 0),
         Projection::AtomicTargetExpression(operand) => (17, *operand, 0, 0),
         Projection::TargetMember { operand, qualifier } => (16, *operand, *qualifier, 0),
@@ -1888,6 +2526,9 @@ fn write_projection(
             (13, *operand, *class, (1 << 16) | i32::from(*qualifier))
         }
         Projection::NamedRegister { operand, name } => (4, *operand, *name, 0),
+        Projection::BareRegisterUpdate { operand, name, mode } => {
+            (PROJECTION_BARE_REGISTER_UPDATE, *operand, *name, i32::from(*mode))
+        }
         Projection::Constant(value) => {
             let Ok(value) = i32::try_from(*value) else {
                 return Ok(false);
@@ -1897,11 +2538,19 @@ fn write_projection(
         Projection::ValueProgram { .. } | Projection::RequiredValueProgram { .. } => {
             return Ok(false)
         }
-        Projection::RegisterMask { .. }
+        Projection::RegisterIndex { .. }
+        | Projection::SignedScalar(_)
+        | Projection::RegisterListMask(_)
+        | Projection::RegisterMask { .. }
         | Projection::CallArgumentRegister { .. }
         | Projection::CallArgumentIndirectRegister { .. } => unreachable!(),
     };
-    if operand > 2 {
+    let limit = if matches!(projection, Projection::Register { .. } | Projection::AbsoluteValue { .. }) {
+        package::SOURCE_OPERAND_LIMIT
+    } else {
+        3
+    };
+    if usize::from(operand) >= limit {
         return Ok(false);
     }
     out.extend_from_slice(&[kind, operand]);
@@ -1915,8 +2564,10 @@ fn write_projection(
 fn preserves_indirect(projection: &Projection) -> bool {
     match projection {
         Projection::IndirectValue { .. }
+        | Projection::AbsoluteValue { .. }
         | Projection::TupleNamedRegister { .. }
         | Projection::ScalarExpression(_) => true,
+        Projection::SignedScalar(source) => preserves_indirect(source),
         Projection::ValueProgram { source, .. }
         | Projection::RequiredValueProgram { source, .. } => preserves_indirect(source),
         _ => false,
@@ -1953,23 +2604,23 @@ fn bind_member(
     match projection {
         Projection::ExpressionPath { operations, .. } => {
             for operation in operations {
-                if let ExpressionPathOperation::Member(field)
-                | ExpressionPathOperation::QualifiedRegister {
-                    qualifier: field, ..
-                } = operation
-                {
-                    bind(
-                        dictionary,
-                        name(names, *field)?.into(),
-                        *field,
-                        0,
-                        DictionaryRoleFlags::MEMBER,
-                    )?;
-                }
+                let (id, role) = match operation {
+                    ExpressionPathOperation::Member(id)
+                    | ExpressionPathOperation::QualifiedRegister { qualifier: id, .. } => {
+                        (*id, DictionaryRoleFlags::MEMBER)
+                    }
+                    ExpressionPathOperation::NamedRegister(id) => {
+                        (*id, DictionaryRoleFlags::REGISTER_OR_NAMED)
+                    }
+                    _ => continue,
+                };
+                bind(dictionary, name(names, id)?.into(), id, 0, role)?;
             }
             Ok(())
         }
-        Projection::NamedRegister { name, .. } | Projection::TupleNamedRegister { name, .. } => {
+        Projection::NamedRegister { name, .. }
+        | Projection::TupleNamedRegister { name, .. }
+        | Projection::BareRegisterUpdate { name, .. } => {
             bind(
                 dictionary,
                 self::name(names, *name)?.into(),
@@ -2031,7 +2682,9 @@ mod dictionary_role_contract_tests {
 
     #[test]
     fn catalog_metadata_programs_are_sorted_bounded_and_pipeline_selected() {
-        const METADATA_PLAN: usize = 152;
+        use package::package as meta;
+
+        const METADATA_PLAN: usize = 136;
         const METADATA_PLAN_BYTES: usize = METADATA_PLAN + 4;
         let core = RuntimeModelCore::from_registry(&engine::build_default_asm_registry()).unwrap();
         let mut target_count = None;
@@ -2052,8 +2705,33 @@ mod dictionary_role_contract_tests {
                 assert_eq!(targets, expected);
             }
             target_count = Some(targets);
-            assert!(read_word(package::package::METADATA_PROGRAM_SELECTED_TARGET) > 0);
-            assert!(count > package::package::METADATA_HEAD_COUNT as u16);
+            let selected = read_word(meta::METADATA_PROGRAM_SELECTED_TARGET);
+            assert!(selected > 0);
+            assert!(count > meta::METADATA_HEAD_COUNT as u16);
+            let list_rows = (0..usize::from(count))
+                .map(|index| meta::METADATA_PROGRAM_ROWS + index * meta::METADATA_ROW_BYTES)
+                .filter(|&at| program[at + meta::METADATA_ROW_KEY] == meta::METADATA_KEY_LIST)
+                .map(|at| {
+                    assert_eq!(
+                        program[at + meta::METADATA_ROW_ROLE],
+                        meta::METADATA_ROLE_OUTPUT
+                    );
+                    assert_eq!(
+                        program[at + meta::METADATA_ROW_OPERAND],
+                        meta::METADATA_OPERAND_OPTIONAL
+                    );
+                    let head = usize::from(read_word(at + meta::METADATA_ROW_HEAD));
+                    (
+                        prepared.names[head].as_str(),
+                        program[at + meta::METADATA_ROW_CONTEXT],
+                        read_word(at + meta::METADATA_ROW_TARGET),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert!(list_rows.contains(&("meta.output.list", 1, 0)));
+            assert!(list_rows.contains(&("output.list", 2, 0)));
+            assert!(list_rows.contains(&("list", 12, 0)));
+            assert!(list_rows.contains(&(format!("meta.output.{cpu}.list").as_str(), 1, selected)));
             eprintln!(
                 "{cpu}: metadata rows={count} bytes={bytes} targets={targets} names={}",
                 prepared.names.len()
@@ -2092,8 +2770,9 @@ mod dictionary_role_contract_tests {
         let table_bytes = [vm::bytecode::OP_EMIT_U8, 0x0a, vm::bytecode::OP_END];
         let mut programs = Programs::default();
         programs.rows.push(Program {
-            kind: 1,
-            version: 1,
+            kind: PROGRAM_TABLE,
+            context: 0,
+            payload_row: None,
             bytes: &table_bytes,
         });
         programs.tables.insert(
@@ -2107,7 +2786,15 @@ mod dictionary_role_contract_tests {
         let mut fixed = accumulator.clone();
         fixed.recipe = CandidateRecipe::None;
         let mut wire = vec![0; ROW];
-        write_candidate(&mut wire, 0, &fixed, &names, &programs).unwrap();
+        write_candidate(
+            &mut wire,
+            0,
+            &fixed,
+            &names,
+            &programs,
+            &mut ProjectionArrays::default(),
+        )
+        .unwrap();
         assert_eq!(wire[5], 0, "fixed opcode execution remains operand-free");
         assert_eq!(&wire[10..16], &[0; 6]);
         assert_eq!(
@@ -2127,12 +2814,20 @@ mod dictionary_role_contract_tests {
             plan: unsupported_plan,
         };
         let mut unsupported = vec![0; ROW];
-        write_candidate(&mut unsupported, 0, &fixed, &names, &programs).unwrap();
+        write_candidate(
+            &mut unsupported,
+            0,
+            &fixed,
+            &names,
+            &programs,
+            &mut ProjectionArrays::default(),
+        )
+        .unwrap();
         assert_eq!(unsupported[5], 6);
         assert_eq!(&unsupported[ROLE_COUNT..], &wire[ROLE_COUNT..]);
 
         let prepared = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&prepared[..4], b"BS38");
+        assert_eq!(&prepared[..4], b"BS52");
         let rows = u32::from_be_bytes(prepared[16..20].try_into().unwrap()) as usize;
         let count = u32::from_be_bytes(prepared[20..24].try_into().unwrap()) as usize;
         assert!(
@@ -2200,6 +2895,9 @@ mod dictionary_role_contract_tests {
         for operations in [
             vec![],
             vec![Indirect],
+            vec![BinaryLeft],
+            vec![BinaryRight],
+            vec![NamedRegister(1), Register(0)],
             vec![Scale, Register(0)],
             vec![TupleChild(3), Scale],
             vec![Indirect; 9],
@@ -2230,9 +2928,149 @@ mod dictionary_role_contract_tests {
     }
 
     #[test]
+    fn name_uniqueness_projection_wire_is_bounded_and_identity_free() {
+        let mut programs = Programs::default();
+        programs.values.insert((7, None), 3);
+        for expected_unique in [false, true] {
+            let mut wire = Vec::new();
+            assert!(write_projection(
+                &mut wire,
+                &Projection::NameUniqueness {
+                    operand: 2,
+                    expected_unique
+                },
+                &programs
+            )
+            .unwrap());
+            assert_eq!(
+                wire,
+                [
+                    28,
+                    2,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    u8::from(expected_unique),
+                    255,
+                    255,
+                    0,
+                    0
+                ]
+            );
+        }
+        let mut wire = vec![42];
+        assert!(!write_projection(
+            &mut wire,
+            &Projection::NameUniqueness {
+                operand: 3,
+                expected_unique: true
+            },
+            &programs
+        )
+        .unwrap());
+        assert_eq!(wire, [42]);
+        assert!(!write_projection(
+            &mut wire,
+            &Projection::ValueProgram {
+                program: 7,
+                context: None,
+                source: Box::new(Projection::NameUniqueness {
+                    operand: 0,
+                    expected_unique: true
+                })
+            },
+            &programs
+        )
+        .unwrap());
+        assert_eq!(wire, [42]);
+    }
+
+    #[test]
+    fn register_index_projection_preserves_both_register_requirements() {
+        let programs = Programs::default();
+        for (other, other_class, other_operand) in
+            [(None, [255, 255], 255), (Some((2, 5)), [0, 5], 2)]
+        {
+            let mut wire = Vec::new();
+            let projection = Projection::RegisterIndex {
+                operand: 1,
+                class: 4,
+                other,
+                shift: 3,
+                mask: 31,
+            };
+            assert!(write_projection(&mut wire, &projection, &programs).unwrap());
+            assert_eq!(
+                wire,
+                [
+                    29,
+                    1,
+                    0,
+                    4,
+                    other_class[0],
+                    other_class[1],
+                    0,
+                    31,
+                    255,
+                    255,
+                    3,
+                    other_operand
+                ]
+            );
+        }
+        let invalid = Projection::RegisterIndex {
+            operand: 1,
+            class: 4,
+            other: Some((2, 5)),
+            shift: 16,
+            mask: 7,
+        };
+        let mut wire = Vec::new();
+        assert!(!write_projection(&mut wire, &invalid, &programs).unwrap());
+        assert!(wire.is_empty());
+    }
+
+    #[test]
+    fn fourth_register_projection_is_bounded() {
+        let programs = Programs::default();
+        let mut wire = Vec::new();
+        for (operand, encoded) in [(3, true), (4, false)] {
+            assert_eq!(
+                write_projection(
+                    &mut wire,
+                    &Projection::Register { operand, class: 4 },
+                    &programs,
+                )
+                .unwrap(),
+                encoded
+            );
+            assert_eq!(
+                write_projection(
+                    &mut wire,
+                    &Projection::RegisterIndex {
+                        operand,
+                        class: 4,
+                        other: Some((3, 4)),
+                        shift: 4,
+                        mask: 15,
+                    },
+                    &programs,
+                )
+                .unwrap(),
+                encoded
+            );
+        }
+        assert_eq!(&wire[..2], &[1, 3]);
+        assert_eq!(&wire[12..14], &[29, 3]);
+        assert_eq!(wire.len(), 24);
+    }
+
+    #[test]
     fn immediate_projection_wire_preserves_wrapper_and_value_program() {
         let mut programs = Programs::default();
-        programs.values.insert(7, 3);
+        programs.values.insert((7, None), 3);
         for operand in 0..=2 {
             let mut wire = Vec::new();
             assert!(write_projection(
@@ -2245,10 +3083,12 @@ mod dictionary_role_contract_tests {
             for projection in [
                 Projection::ValueProgram {
                     program: 7,
+                    context: None,
                     source: Box::new(Projection::ImmediateExpression(operand)),
                 },
                 Projection::RequiredValueProgram {
                     program: 7,
+                    context: None,
                     source: Box::new(Projection::ImmediateExpression(operand)),
                 },
             ] {
@@ -2383,10 +3223,79 @@ mod sequence_wire_tests {
     use super::*;
 
     #[test]
+    fn ieee_conversion_remains_an_ordinary_and_sequence_barrier() {
+        use package::{compile_encoding_program, EncodingEndian};
+        let steps = [
+            EncodingStep::Literal {
+                value: 0xaa,
+                width: 1,
+                endian: EncodingEndian::Big,
+            },
+            EncodingStep::IntegerToIeee754 {
+                input: 0,
+                width: 4,
+                endian: EncodingEndian::Big,
+            },
+        ];
+        let ieee = compile_encoding_program(&steps).unwrap();
+        let supported = compile_encoding_program(&steps[..1]).unwrap();
+        for (program, expected_recipe) in [(&ieee, 6), (&supported, 4)] {
+            let mut programs = Programs::default();
+            let id = programs
+                .add(SemanticProgramKind::Encoding as u16, program)
+                .unwrap();
+            programs.semantics.insert(7, id);
+            let candidate = NumericCandidate {
+                state_guard: 0,
+                mnemonic: 0,
+                qualifier: None,
+                shape: 1,
+                mode: 2,
+                owner_rank: 0,
+                priority: 0,
+                width_rank: 0,
+                unstable_widen: false,
+                member_excluded: 0,
+                known_name_excluded: Vec::new(),
+                roles: Vec::new(),
+                value_diagnostics: None,
+            structural_diagnostic: None,
+                recipe: CandidateRecipe::SemanticInputs {
+                    program: 7,
+                    inputs: vec![Projection::Expression(0)],
+                },
+            };
+            let mut wire = vec![0; ROW];
+            let mut arrays = ProjectionArrays::default();
+            write_candidate(
+                &mut wire,
+                0,
+                &candidate,
+                &["instruction".into(), "direct".into(), "direct".into()],
+                &programs,
+                &mut arrays,
+            )
+            .unwrap();
+            assert_eq!(wire[5], expected_recipe);
+            let sequence = [SemanticStage {
+                program: Some(7),
+                fixup: false,
+                inputs: vec![Projection::Expression(0)],
+            }];
+            let original = wire.clone();
+            let result = write_sequence(&mut wire, &sequence, &programs, &mut arrays).unwrap();
+            assert_eq!(result.is_none(), expected_recipe == 6);
+            if expected_recipe == 6 {
+                assert_eq!(wire, original, "rejected sequence published bytes");
+            }
+        }
+    }
+
+    #[test]
     fn fixup_stage_writes_target_projection_and_rejects_invalid_program() {
         use package::{
             compile_fixup_program, EncodingEndian, FixupBase, FixupEncodingStep, FixupRange,
-            FixupTransform, PortableRelocationKind, UnresolvedValuePolicy,
+            PortableRelocationKind, UnresolvedValuePolicy,
         };
 
         let bytes = compile_fixup_program(&[FixupEncodingStep {
@@ -2397,12 +3306,16 @@ mod sequence_wire_tests {
             range: FixupRange::BitPattern,
             unresolved: UnresolvedValuePolicy::Placeholder(0),
             relocation: PortableRelocationKind::Absolute,
-            transform: FixupTransform::Identity,
+            transform: None,
         }])
         .unwrap();
         let mut programs = Programs::default();
-        programs.add(2, 6, &[]).unwrap();
-        programs.add(2, 4, &bytes).unwrap();
+        programs
+            .add(SemanticProgramKind::Encoding as u16, &[0xff])
+            .unwrap();
+        programs
+            .add(SemanticProgramKind::Fixup as u16, &bytes)
+            .unwrap();
         programs.semantics.insert(1, 0);
         programs.semantics.insert(2, 1);
         let stages = [
@@ -2419,7 +3332,13 @@ mod sequence_wire_tests {
         ];
         let mut wire = vec![0; 32];
         assert_eq!(
-            write_sequence(&mut wire, &stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             Some(32)
         );
         assert_eq!(wire[44], 2);
@@ -2436,23 +3355,50 @@ mod sequence_wire_tests {
             },
         ];
         assert_eq!(
-            write_sequence(&mut wire, &member_stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &member_stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             Some(80)
         );
         assert_eq!(&wire[116..128], &[16, 0, 0, 3, 0, 0, 0, 0, 255, 255, 0, 0]);
         let original = wire.clone();
-        programs.rows[1].version = 6;
-        assert_eq!(write_sequence(&mut wire, &stages, &programs).unwrap(), None);
-        assert_eq!(wire, original);
+        programs.rows[1].kind = SemanticProgramKind::Encoding as u16;
         assert_eq!(
-            write_sequence(&mut wire, &member_stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             None
         );
         assert_eq!(wire, original);
-        programs.rows[1].version = 4;
+        assert_eq!(
+            write_sequence(
+                &mut wire,
+                &member_stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(wire, original);
+        programs.rows[1].kind = SemanticProgramKind::Fixup as u16;
         programs.rows[1].bytes = &[];
         assert_eq!(
-            write_sequence(&mut wire, &member_stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &member_stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             None
         );
         assert_eq!(wire, original);
@@ -2461,7 +3407,9 @@ mod sequence_wire_tests {
     #[test]
     fn member_shape_wire_preserves_package_field_without_value_program() {
         let mut programs = Programs::default();
-        programs.add(2, 6, &[]).unwrap();
+        programs
+            .add(SemanticProgramKind::Encoding as u16, &[0xff])
+            .unwrap();
         programs.semantics.insert(7, 0);
         let stages = [
             SemanticStage {
@@ -2480,7 +3428,13 @@ mod sequence_wire_tests {
         ];
         let mut wire = Vec::new();
         assert_eq!(
-            write_sequence(&mut wire, &stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             Some(0)
         );
         assert_eq!(wire[0], 0);
@@ -2490,7 +3444,9 @@ mod sequence_wire_tests {
     #[test]
     fn member_target_match_keeps_an_unsupported_barrier_without_partial_wire() {
         let mut programs = Programs::default();
-        programs.add(2, 6, &[]).unwrap();
+        programs
+            .add(SemanticProgramKind::Encoding as u16, &[0xff])
+            .unwrap();
         programs.semantics.insert(7, 0);
         let stages = [
             SemanticStage {
@@ -2509,7 +3465,16 @@ mod sequence_wire_tests {
         ];
         let mut wire = vec![0xa5; 16];
         let original = wire.clone();
-        assert_eq!(write_sequence(&mut wire, &stages, &programs).unwrap(), None);
+        assert_eq!(
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
+            None
+        );
         assert_eq!(wire, original);
     }
 
@@ -2726,10 +3691,20 @@ mod sequence_wire_tests {
             member_excluded: 0,
             known_name_excluded: Vec::new(),
             roles: Vec::new(),
+            value_diagnostics: None,
+            structural_diagnostic: None,
             recipe: CandidateRecipe::Unsupported { plan: 3 },
         };
         let mut wire = vec![0; ROW];
-        write_candidate(&mut wire, 0, &candidate, &names, &Programs::default()).unwrap();
+        write_candidate(
+            &mut wire,
+            0,
+            &candidate,
+            &names,
+            &Programs::default(),
+            &mut ProjectionArrays::default(),
+        )
+        .unwrap();
         assert_eq!(wire[5], 6);
         assert_eq!(wire[19], 11);
         let mut downgraded = candidate;
@@ -2763,7 +3738,15 @@ mod sequence_wire_tests {
             ],
         };
         let mut wire = vec![0; ROW];
-        write_candidate(&mut wire, 0, &downgraded, &names, &Programs::default()).unwrap();
+        write_candidate(
+            &mut wire,
+            0,
+            &downgraded,
+            &names,
+            &Programs::default(),
+            &mut ProjectionArrays::default(),
+        )
+        .unwrap();
         assert_eq!(wire[5], 6);
         assert_eq!(wire[19], 11);
         assert_eq!(&wire[22..24], &[9, 0]);
@@ -2889,6 +3872,7 @@ mod sequence_wire_tests {
             Projection::TupleArity { operand: 0 },
             Projection::RequiredValueProgram {
                 program: 7,
+                context: None,
                 source: Box::new(Projection::TupleValue {
                     operand: 0,
                     item: 0
@@ -3068,7 +4052,9 @@ mod sequence_wire_tests {
     #[test]
     fn bounded_sequence_wire_preserves_predicates_and_exact_tuple_projections() {
         let mut programs = Programs::default();
-        programs.add(2, 6, &[]).unwrap();
+        programs
+            .add(SemanticProgramKind::Encoding as u16, &[0xff])
+            .unwrap();
         programs.semantics.insert(7, 0);
         programs.qualifiers.insert(9, 2);
         let stages = [
@@ -3103,7 +4089,13 @@ mod sequence_wire_tests {
         ];
         let mut wire = vec![0; 80];
         assert_eq!(
-            write_sequence(&mut wire, &stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             Some(80)
         );
         assert_eq!(&wire[80..84], &[0, 0, 255, 255]);
@@ -3119,10 +4111,19 @@ mod sequence_wire_tests {
         assert_eq!(wire[140], 12);
         assert_eq!(&wire[150..152], &[3, 0]);
         let original = wire.clone();
-        programs.rows[0].version = 4;
-        assert_eq!(write_sequence(&mut wire, &stages, &programs).unwrap(), None);
+        programs.rows[0].kind = SemanticProgramKind::Fixup as u16;
+        assert_eq!(
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
+            None
+        );
         assert_eq!(wire, original, "non-encoding stages must not serialize");
-        programs.rows[0].version = 6;
+        programs.rows[0].kind = SemanticProgramKind::Encoding as u16;
         for unsupported in [
             vec![stages[0].clone()],
             vec![stages[1].clone(), stages[0].clone()],
@@ -3133,14 +4134,29 @@ mod sequence_wire_tests {
             }],
         ] {
             assert_eq!(
-                write_sequence(&mut wire, &unsupported, &programs).unwrap(),
+                write_sequence(
+                    &mut wire,
+                    &unsupported,
+                    &programs,
+                    &mut ProjectionArrays::default()
+                )
+                .unwrap(),
                 None
             );
             assert_eq!(wire, original, "unsupported sequence must roll back");
         }
         programs.semantics.clear();
         let original = wire.clone();
-        assert_eq!(write_sequence(&mut wire, &stages, &programs).unwrap(), None);
+        assert_eq!(
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
+            None
+        );
         assert_eq!(
             wire, original,
             "unsupported stage must leave no partial wire body"
@@ -3150,7 +4166,9 @@ mod sequence_wire_tests {
     #[test]
     fn identity_scale_wire_preserves_predicate_identity_and_tuple_bounds() {
         let mut programs = Programs::default();
-        programs.add(2, 6, &[]).unwrap();
+        programs
+            .add(SemanticProgramKind::Encoding as u16, &[0xff])
+            .unwrap();
         programs.semantics.insert(7, 0);
         programs.qualifiers.insert(9, 2);
         let stages = [
@@ -3184,7 +4202,13 @@ mod sequence_wire_tests {
         ];
         let mut wire = vec![0; 80];
         assert_eq!(
-            write_sequence(&mut wire, &stages, &programs).unwrap(),
+            write_sequence(
+                &mut wire,
+                &stages,
+                &programs,
+                &mut ProjectionArrays::default()
+            )
+            .unwrap(),
             Some(80)
         );
         assert_eq!(&wire[84..86], &3u16.to_be_bytes());
@@ -3202,7 +4226,13 @@ mod sequence_wire_tests {
             let mut invalid = stages.clone();
             invalid[0].inputs[1] = Projection::TupleIdentityScale { operand: 0, item };
             assert_eq!(
-                write_sequence(&mut wire, &invalid, &programs).unwrap(),
+                write_sequence(
+                    &mut wire,
+                    &invalid,
+                    &programs,
+                    &mut ProjectionArrays::default()
+                )
+                .unwrap(),
                 None
             );
             assert_eq!(wire, original, "invalid identity item must roll back");
@@ -3232,12 +4262,17 @@ mod sequence_wire_tests {
 #[path = "tests/compact_package_inventory.rs"]
 mod compact_package_inventory;
 
+fn numeric_state_requirement(requirement: Option<(u8, u32)>) -> (u16, u32) {
+    requirement.map_or((u16::MAX, 0), |(key, value)| (u16::from(key), value))
+}
+
 fn write_state_plan(plan: &vm::binary_source_package::NumericStatePlan) -> Result<Vec<u8>, String> {
-    let mut out = vec![0; 20];
+    let mut out = vec![0; 24];
     set_word(&mut out, 0, word(plan.defaults.len())?);
     set_word(&mut out, 2, word(plan.directives.len())?);
     set_word(&mut out, 4, word(plan.guards.len())?);
-    set_long(&mut out, 8, 20);
+    set_word(&mut out, 6, word(plan.actions.len())?);
+    set_long(&mut out, 8, 24);
     for value in &plan.defaults {
         out.extend_from_slice(&value.to_be_bytes());
     }
@@ -3247,18 +4282,75 @@ fn write_state_plan(plan: &vm::binary_source_package::NumericStatePlan) -> Resul
     let guards = out.len();
     set_long(&mut out, 16, long(guards)?);
     reserve(&mut out, plan.guards.len(), 8)?;
+    let actions = long(out.len())?;
+    set_long(&mut out, 20, actions);
+    for action in &plan.actions {
+        push_word(&mut out, action.head);
+        out.extend([action.opcode, action.length, action.offset, action.mask]);
+        push_word(&mut out, action.key);
+        out.extend_from_slice(&action.value.to_be_bytes());
+        let (key, value) = numeric_state_requirement(action.require);
+        push_word(&mut out, key);
+        push_word(&mut out, 0);
+        out.extend_from_slice(&value.to_be_bytes());
+    }
     for (index, directive) in plan.directives.iter().enumerate() {
         let row = directives + index * 12;
         set_word(&mut out, row, directive.head);
-        set_word(&mut out, row + 2, directive.key);
-        set_word(&mut out, row + 4, word(directive.arguments.len())?);
-        let offset = long(out.len())?;
-        set_long(&mut out, row + 8, offset);
-        for argument in &directive.arguments {
-            push_word(&mut out, argument.kind);
-            push_word(&mut out, u16::from(argument.allowed));
-            out.extend_from_slice(&argument.matched.to_be_bytes());
-            out.extend_from_slice(&argument.value.to_be_bytes());
+        set_word(
+            &mut out,
+            row + 2,
+            match directive.shape {
+                package::StateDirectiveShape::Named => 0,
+                package::StateDirectiveShape::NoOperands => 1,
+                package::StateDirectiveShape::Positional => 2,
+                package::StateDirectiveShape::Keyed => 3,
+            },
+        );
+        set_word(&mut out, row + 4, word(directive.options.len())?);
+        let options = out.len();
+        set_long(&mut out, row + 8, long(options)?);
+        reserve(&mut out, directive.options.len(), 16)?;
+        for (index, option) in directive.options.iter().enumerate() {
+            let row = options + index * 16;
+            set_word(&mut out, row, word(option.names.len())?);
+            set_word(&mut out, row + 2, word(option.rules.len())?);
+            set_word(&mut out, row + 4, u16::from(option.scalar_atoms));
+            let names = long(out.len())?;
+            set_long(&mut out, row + 8, names);
+            for &name in &option.names {
+                push_word(&mut out, name);
+            }
+            let rules = out.len();
+            set_long(&mut out, row + 12, long(rules)?);
+            reserve(&mut out, option.rules.len(), 24)?;
+            for (index, rule) in option.rules.iter().enumerate() {
+                let row = rules + index * 24;
+                set_word(&mut out, row, word(rule.names.len())?);
+                let flags = u16::from(rule.allowed) | (u16::from(rule.scalar.is_some()) << 1);
+                set_word(&mut out, row + 2, flags);
+                let (required_key, required_value) = numeric_state_requirement(rule.require);
+                set_word(&mut out, row + 4, required_key);
+                set_word(&mut out, row + 6, word(rule.writes.len())?);
+                let (min, max) = rule.scalar.unwrap_or_default();
+                set_long(&mut out, row + 8, min);
+                set_long(&mut out, row + 12, max);
+                set_long(&mut out, row + 16, required_value);
+                let payload = long(out.len())?;
+                set_long(&mut out, row + 20, payload);
+                for &name in &rule.names {
+                    push_word(&mut out, name);
+                }
+                for &(key, value) in &rule.writes {
+                    push_word(&mut out, u16::from(key));
+                    let (source, value) = match value {
+                        package::StateWriteValue::Constant(value) => (0, value),
+                        package::StateWriteValue::Scalar => (1, 0),
+                    };
+                    push_word(&mut out, source);
+                    out.extend_from_slice(&value.to_be_bytes());
+                }
+            }
         }
     }
     for (index, guard) in plan.guards.iter().enumerate() {
@@ -3287,21 +4379,36 @@ fn write_state_plan(plan: &vm::binary_source_package::NumericStatePlan) -> Resul
 mod state_wire_tests {
     use super::*;
     use vm::binary_source_package::{
-        NumericStateArgument, NumericStateClause, NumericStateDirective, NumericStateGuard,
-        NumericStatePlan,
+        NumericStateAction, NumericStateClause, NumericStateDirective, NumericStateGuard,
+        NumericStateOption, NumericStatePlan, NumericStateRule,
     };
     #[test]
     fn numeric_state_wire_offsets_are_plan_relative() {
         let mut plan = NumericStatePlan::default();
         plan.defaults = vec![4, 0];
+        plan.actions.push(NumericStateAction {
+            head: 19,
+            opcode: 0xaa,
+            length: 2,
+            offset: 1,
+            mask: 0x10,
+            key: 0,
+            value: 7,
+            require: Some((1, 2)),
+        });
         plan.directives.push(NumericStateDirective {
             head: 17,
-            key: 1,
-            arguments: vec![NumericStateArgument {
-                kind: 0,
-                allowed: true,
-                matched: 18,
-                value: 1,
+            shape: package::StateDirectiveShape::Named,
+            options: vec![NumericStateOption {
+                names: vec![],
+                scalar_atoms: false,
+                rules: vec![NumericStateRule {
+                    names: vec![18],
+                    allowed: true,
+                    scalar: None,
+                    require: None,
+                    writes: vec![(1, package::StateWriteValue::Constant(1))],
+                }],
             }],
         });
         plan.guards.push(NumericStateGuard {
@@ -3314,20 +4421,33 @@ mod state_wire_tests {
         let wire = write_state_plan(&plan).unwrap();
         let word = |offset| u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap());
         let long = |offset| u32::from_be_bytes(wire[offset..offset + 4].try_into().unwrap());
-        assert_eq!((word(0), word(2), word(4), word(6)), (2, 1, 1, 0));
-        assert_eq!((long(8), long(12), long(16)), (20, 28, 40));
-        assert_eq!((long(20), long(24)), (4, 0));
+        assert_eq!((word(0), word(2), word(4), word(6)), (2, 1, 1, 1));
+        assert_eq!((long(8), long(12), long(16), long(20)), (24, 32, 44, 52));
+        assert_eq!((long(24), long(28)), (4, 0));
         assert_eq!(
-            (word(28), word(30), word(32), word(34), long(36)),
-            (17, 1, 1, 0, 48)
+            (word(32), word(34), word(36), word(38), long(40)),
+            (17, 0, 1, 0, 72)
         );
-        assert_eq!((word(40), word(42), long(44)), (1, 0, 60));
-        assert_eq!((word(48), word(50), long(52), long(56)), (0, 1, 18, 1));
+        assert_eq!((word(44), word(46), long(48)), (1, 0, 122));
+        assert_eq!(word(52), 19);
+        assert_eq!(&wire[54..58], &[0xaa, 2, 1, 0x10]);
+        assert_eq!((word(58), long(60)), (0, 7));
+        assert_eq!((word(64), word(66), long(68)), (1, 0, 2));
         assert_eq!(
-            (word(60), word(62), word(64), word(66), long(68)),
-            (0, 2, 1, 0, 72)
+            (word(72), word(74), word(76), long(80), long(84)),
+            (0, 1, 0, 88, 88)
         );
-        assert_eq!((long(72), long(76)), (1, 2));
-        assert_eq!(wire.len(), 80);
+        assert_eq!(
+            (word(88), word(90), word(92), word(94)),
+            (1, 1, u16::MAX, 1)
+        );
+        assert_eq!((long(96), long(100), long(104), long(108)), (0, 0, 0, 112));
+        assert_eq!((word(112), word(114), word(116), long(118)), (18, 1, 0, 1));
+        assert_eq!(
+            (word(122), word(124), word(126), word(128), long(130)),
+            (0, 2, 1, 0, 134)
+        );
+        assert_eq!((long(134), long(138)), (1, 2));
+        assert_eq!(wire.len(), 142);
     }
 }

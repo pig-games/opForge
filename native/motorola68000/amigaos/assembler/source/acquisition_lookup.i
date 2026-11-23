@@ -1,0 +1,176 @@
+; @opforge-owner: opforge.assembler.source.acquisition
+; A6=State, State.Lookup is an explicit request. D0/CCR=0 selected and owned
+; OpenHandle,1 missing/denied,-1 invalid. Others preserved. No source reader is
+; entered here. Try the definition directory, then configured search roots.
+find	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	movea.l State.Lookup+Lookup.Name(a6), a0
+	lea State.Name(a6), a1
+	bsr.w copyPath
+	bne.w invalidInput
+	movea.l a6, a0
+	move.l State.Lookup+Lookup.Author(a6), d1
+	bsr.w origin
+	bne.w invalidInput
+	movea.l a1, a0
+	lea State.Author(a6), a1
+	bsr.w copyPath
+	bne.w invalidInput
+	lea State.Author(a6), a0
+	lea State.Selected(a6), a1
+	jsr paths.parent
+	bne.w invalidInput
+	bsr.w tryPath
+	beq.w done
+	bmi.w done
+	bsr.w unsafeConfiguration
+	moveq #0, d7
+root
+	cmp.l State.Settings+Request.RootCount(a6), d7
+	bhs.w missing
+	move.l d7, d0
+	lsl.l #8, d0
+	movea.l State.Roots+memory.Block.Pointer(a6), a0
+	adda.l d0, a0
+	lea State.Selected(a6), a1
+	jsr paths.base
+	bne.w invalidInput
+	bsr.w tryPath
+	beq.w done
+	bmi.w done
+	addq.l #1, d7
+	bra.w root
+missing
+	moveq #1, d0
+	bra.w done
+invalidInput
+	moveq #-1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; find
+
+; A6=State. Resolve/authorize/cycle-check through shared paths.
+tryPath	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	lea State.ResolveRequest(a6), a1
+	lea State.Name(a6), a0
+	move.l a0, paths.Request.Name(a1)
+	lea State.Selected(a6), a0
+	move.l a0, paths.Request.Path(a1)
+	lea State.Author(a6), a0
+	move.l a0, paths.Request.Author(a1)
+	move.l State.Roots+memory.Block.Pointer(a6), paths.Request.Roots(a1)
+	move.l State.Settings+Request.RootCount(a6), paths.Request.Count(a1)
+	lea State.Resolver(a6), a0
+	jsr paths.resolve
+	tst.l d0
+	bne.w done
+	cmpi.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
+	bne.w open
+	move.l State.Lookup+Lookup.Active(a6), d1
+	bsr.w isCycle
+	beq.w invalidInput
+	bmi.w invalidInput
+	moveq #0, d5
+ancestor
+	cmp.l State.Depth(a6), d5
+	bhs.w open
+	move.l d5, d0
+	mulu.w #READER_BYTES, d0
+	lea State.Stack(a6), a0
+	adda.l d0, a0
+	move.l Reader.ActiveOrigin(a0), d1
+	bsr.w isCycle
+	beq.w invalidInput
+	bmi.w invalidInput
+	addq.l #1, d5
+	bra.w ancestor
+open
+	lea State.Selected(a6), a0
+	bsr.w openPath
+	tst.l d0
+	beq.w missing
+	move.l d0, State.OpenHandle(a6)
+	moveq #0, d0
+	bra.w done
+missing
+	moveq #1, d0
+	bra.w done
+invalidInput
+	moveq #-1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; tryPath
+
+; A6=State,D1=active origin. D0/CCR=0 cycle,1 distinct,-1 invalid origin.
+; A2 is only a call-local borrowed row, never retained across a table append.
+isCycle	.block
+	movea.l a6, a0
+	bsr.w origin
+	bne.w distinct
+	movea.l a1, a2
+	lea State.Selected(a6), a1
+	lea State.Resolver(a6), a0
+	jsr paths.sameNormalized
+	rts
+distinct
+	moveq #-1, d0
+	rts
+	.bend  ; isCycle
+
+; A0=actual Front,A1=PRVM-selected plan,A6=State. Copy validated relative bytes
+; from the bound writer, not from original source or a manually parsed spelling.
+nameFromPlan	.block
+	movem.l d1/a0-a2, -(sp)
+	move.l abi.PRVM_FILE_PATH_BYTES(a1), d0
+	beq.w bad
+	cmpi.l #PATH_BYTES-1, d0
+	bhi.w bad
+	movea.l frontend.Frame.Output(a0), a2
+	adda.l abi.PRVM_FILE_PATH_OFFSET(a1), a2
+	lea State.Name(a6), a1
+copy
+	move.b (a2)+, d1
+	cmpi.b #32, d1
+	blo.w bad
+	cmpi.b #126, d1
+	bhi.w bad
+	cmpi.b #':', d1
+	beq.w bad
+	cmpi.b #'\\', d1
+	beq.w bad
+	move.b d1, (a1)+
+	subq.l #1, d0
+	bne.w copy
+	clr.b (a1)
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; nameFromPlan
+
+; A0=selected PATH_BYTES-readable path,D1=emitting owner,A6=State.
+; Callback borrows A1=path,A0=journal context,D1=owner synchronously; no retention
+; or mutation. Its advisory result is ignored. All registers/CCR preserved.
+notifyAcquired	.block
+	move.w ccr, -(sp)
+	movem.l d0-d7/a0-a6, -(sp)
+	move.l State.Settings+Request.Acquired(a6), d0
+	beq.w done
+	movea.l d0, a3
+	movea.l a0, a1
+	movea.l State.Settings+Request.JournalContext(a6), a0
+	jsr (a3)
+done
+	movem.l (sp)+, d0-d7/a0-a6
+	move.w (sp)+, ccr
+	rts
+	.bend  ; notifyAcquired

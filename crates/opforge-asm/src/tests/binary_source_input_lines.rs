@@ -140,8 +140,10 @@ fn compact_physical_line_boundaries_fs_uae() {
 #[test]
 #[ignore = "requires configured FS-UAE; 4097-byte physical line exceeds native capacity"]
 fn compact_physical_line_overflow_fs_uae() {
+    // Mixed blank CRLF/LF lines still count toward the physical failure location.
+    let prefix = "\r\n\t \n\r\n";
     let source = format!(
-        ";{}\n.cpu m68020\n.byte $11\n.end\n",
+        "{prefix};{}\n.cpu m68020\n.byte $11\n.end\n",
         "x".repeat(LINE_BYTES)
     );
     let core = RuntimeModelCore::from_registry(&default_registry()).unwrap();
@@ -163,10 +165,10 @@ fn compact_physical_line_overflow_fs_uae() {
     assert_eq!(runs.len(), 1);
     assert!(runs[0].protocol_completed);
     assert_eq!(runs[0].exit_code, Some(20));
-    check_memory(&runs[0], LINE_BYTES + 1, true);
+    check_memory(&runs[0], prefix.len() + LINE_BYTES + 1, true);
     assert!(
-        runs[0].stdout.contains("[file 00000001, line 00000001]"),
-        "overflow must be attributed to the first physical source line: {}",
+        runs[0].stdout.contains("[file 00000001, line 00000004]"),
+        "overflow must retain the physical line after mixed blank lines: {}",
         runs[0].stdout
     );
 }

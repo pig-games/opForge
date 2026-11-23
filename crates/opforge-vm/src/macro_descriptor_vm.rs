@@ -1,58 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Package-selected initial macro descriptors. Source traversal belongs to this
-//! service; consumers copy selected spans and bind token identities.
+//! Package-selected initial macro descriptors: source-based reference and
+//! token-native contract proof. Consumers copy selected spans and bind identities.
 use opcore::text_utils::{is_ident_char, is_ident_start};
-use package::package::{PARSER_VM_MACRO_ENTRY, PARSER_VM_MACRO_VERSION};
+use package::package::{PARSER_VM_MACRO_ENTRY, PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1};
 
-pub const NONE: u32 = u32::MAX;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TokenSpan {
-    pub start: u32,
-    pub end: u32,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Descriptor {
-    pub kind: u16,
-    pub flags: u16,
-    pub token_start: u32,
-    pub token_end: u32,
-    pub source_start: u32,
-    pub source_end: u32,
-    pub aux: [u32; 3],
-}
-impl Descriptor {
-    pub fn encode(&self) -> [u8; 32] {
-        let mut out = [0; 32];
-        out[..2].copy_from_slice(&self.kind.to_be_bytes());
-        out[2..4].copy_from_slice(&self.flags.to_be_bytes());
-        for (i, v) in [
-            self.token_start,
-            self.token_end,
-            self.source_start,
-            self.source_end,
-            self.aux[0],
-            self.aux[1],
-            self.aux[2],
-        ]
-        .iter()
-        .enumerate()
-        {
-            out[4 + i * 4..8 + i * 4].copy_from_slice(&v.to_be_bytes());
-        }
-        out
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DescriptorError {
-    pub status: u32,
-    pub offset: u32,
-    pub message: &'static str,
-}
-impl DescriptorError {
-    pub fn status(&self) -> u32 {
-        self.status
-    }
-}
+// One result/error contract is shared with the token-native candidate grammar.
+use opcore::macro_lexical::{self, DescriptorPolicy, SelectedRole, SpellingExtent};
+pub use opcore::macro_lexical::{Descriptor, DescriptorError, TokenSpan, NONE};
+use opcore::tokenizer::Token;
+
 fn err(offset: usize, message: &'static str) -> DescriptorError {
     failure(4, offset, message)
 }
@@ -365,7 +321,7 @@ pub fn execute(
     record_capacity: usize,
     steps: usize,
 ) -> Result<Vec<Descriptor>, DescriptorError> {
-    if entry != PARSER_VM_MACRO_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_MACRO_ENTRY || version != PRVM_V1 {
         return Err(err(0, "Invalid macro entry or version"));
     }
     if source.len() > u32::MAX as usize || tokens.len() > u32::MAX as usize {
@@ -446,6 +402,105 @@ pub fn execute(
     Err(failure(6, pc, "Missing macro end"))
 }
 
+/// Token-native contract proof input. The grammar receives only lexical rows and
+/// numeric copy bounds; callers separately own the exact bytes for substitution.
+/// `selected_role` is trusted caller classification; this service only validates
+/// its compatibility with the package's call/header mode, not keyword identity.
+#[derive(Clone, Copy, Debug)]
+pub struct TokenDescriptorInput<'a> {
+    pub tokens: &'a [Token],
+    pub spelling: SpellingExtent,
+    pub selected_role: SelectedRole,
+}
+
+/// Experimental candidate alongside the unchanged source-based reference.
+/// Execute the current package's descriptor policy over real lexical rows. This
+/// does not route production MacroProcessor or native execution onto the candidate.
+/// Program instructions and token visits consume the bounded step budget. No
+/// partial result escapes on any failure. TKVM, not envelope flag 8, owns comments.
+pub fn execute_tokens(
+    entry: u16,
+    version: u16,
+    program: &[u8],
+    input: TokenDescriptorInput<'_>,
+    record_capacity: usize,
+    steps: usize,
+) -> Result<Vec<Descriptor>, DescriptorError> {
+    if entry != PARSER_VM_MACRO_ENTRY || version != PRVM_V1 {
+        return Err(err(0, "Invalid macro entry or version"));
+    }
+    use package::package::MacroDescriptorOpcode;
+    const ENVELOPE: u8 = MacroDescriptorOpcode::Envelope as u8;
+    const SPLIT: u8 = MacroDescriptorOpcode::Split as u8;
+    const FORMALS: u8 = MacroDescriptorOpcode::Formals as u8;
+    const PUBLISH: u8 = MacroDescriptorOpcode::Publish as u8;
+    const END: u8 = MacroDescriptorOpcode::End as u8;
+    let mut pc = 0;
+    let mut budget = steps;
+    let mut envelope = None;
+    let mut split = None;
+    let mut formal = None;
+    let mut published = false;
+    while pc < program.len() {
+        budget = budget
+            .checked_sub(1)
+            .ok_or(failure(12, 0, "Step budget exceeded"))?;
+        let at = pc;
+        let opcode = program[pc];
+        pc += 1;
+        let operands = match opcode {
+            ENVELOPE | SPLIT => 2,
+            FORMALS => 1,
+            _ => 0,
+        };
+        if pc + operands > program.len() {
+            return Err(failure(6, pc, "Truncated macro program"));
+        }
+        if published && opcode != END {
+            return Err(failure(6, pc, "Operation after publication"));
+        }
+        match opcode {
+            ENVELOPE if envelope.is_none() && split.is_none() => {
+                envelope = Some((program[pc], program[pc + 1]));
+            }
+            SPLIT if envelope.is_some() && split.is_none() => {
+                split = Some((program[pc], program[pc + 1]));
+            }
+            FORMALS if split.is_some() && formal.is_none() => {
+                formal = Some(program[pc]);
+            }
+            PUBLISH if split.is_some() && !published => {
+                let header = envelope.is_some_and(|(mode, _)| mode == 2);
+                if header && formal.is_none() || !header && formal.is_some() {
+                    return Err(failure(6, pc, "Invalid formal policy or order"));
+                }
+                published = true;
+            }
+            END if published && pc == program.len() => {
+                let (envelope_mode, envelope_flags) = envelope.unwrap();
+                let (split_policy, separator) = split.unwrap();
+                return macro_lexical::describe(
+                    input.tokens,
+                    input.spelling,
+                    input.selected_role,
+                    DescriptorPolicy {
+                        envelope_mode,
+                        envelope_flags,
+                        split_policy,
+                        separator,
+                        formal_policy: formal,
+                    },
+                    record_capacity,
+                    budget,
+                );
+            }
+            _ => return Err(failure(6, at, "Invalid macro opcode or order")),
+        }
+        pc += operands;
+    }
+    Err(failure(6, pc, "Missing macro end"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,7 +517,7 @@ mod tests {
     fn run(s: &str, header: bool) -> Result<Vec<Descriptor>, DescriptorError> {
         execute(
             2,
-            2,
+            PRVM_V1,
             &macro_descriptor_program(header),
             s,
             &spans(s),
@@ -563,13 +618,13 @@ mod tests {
         let source = ".m a,b";
         let tokens = spans(source);
         let p = macro_descriptor_program(false);
-        assert!(execute(1, 2, &p, source, &tokens, 64, 1000).is_err());
-        assert!(execute(2, 1, &p, source, &tokens, 64, 1000).is_err());
-        assert!(execute(2, 2, &p, source, &tokens, 2, 1000).is_err());
-        assert!(execute(2, 2, &p, source, &tokens, 64, 1).is_err());
+        assert!(execute(1, PRVM_V1, &p, source, &tokens, 64, 1000).is_err());
+        assert!(execute(2, 2, &p, source, &tokens, 64, 1000).is_err());
+        assert!(execute(2, PRVM_V1, &p, source, &tokens, 2, 1000).is_err());
+        assert!(execute(2, PRVM_V1, &p, source, &tokens, 64, 1).is_err());
         let mut changed = p;
         changed[2] = 0x80;
-        assert!(execute(2, 2, &changed, source, &tokens, 64, 1000).is_err());
+        assert!(execute(2, PRVM_V1, &changed, source, &tokens, 64, 1000).is_err());
         let r = run(source, false).unwrap();
         assert_eq!(r[0].encode().len(), 32);
     }
@@ -592,18 +647,18 @@ mod tests {
             vec![0x80, 1, 15, 0x81, 1, b',', 0x83, 0xff],
             vec![0x80, 1, 15, 0x81, 1, b',', 0x83, 0x83, 0],
         ] {
-            let failure = execute(2, 2, &program, source, &tokens, 64, 1000).unwrap_err();
+            let failure = execute(2, PRVM_V1, &program, source, &tokens, 64, 1000).unwrap_err();
             assert_eq!(failure.status, 6, "{program:?}: {failure:?}");
         }
-        let failure = execute(2, 2, &[0x80, 1], source, &tokens, 64, 1000).unwrap_err();
+        let failure = execute(2, PRVM_V1, &[0x80, 1], source, &tokens, 64, 1000).unwrap_err();
         assert_eq!(failure.offset, 1);
-        let failure = execute(2, 2, &[0xff], source, &tokens, 64, 1000).unwrap_err();
+        let failure = execute(2, PRVM_V1, &[0xff], source, &tokens, 64, 1000).unwrap_err();
         assert_eq!(failure.offset, 0);
         for tail in [vec![0xff], vec![0x83], vec![0x80, 1, 15]] {
             let mut program = macro_descriptor_program(false);
             program.pop();
             program.extend(tail);
-            let failure = execute(2, 2, &program, source, &tokens, 64, 1000).unwrap_err();
+            let failure = execute(2, PRVM_V1, &program, source, &tokens, 64, 1000).unwrap_err();
             assert_eq!(
                 (failure.status, failure.offset, failure.message),
                 (6, 8, "Operation after publication")
@@ -626,16 +681,16 @@ mod tests {
                 0,
             ),
         ] {
-            let failure = execute(2, 2, &program, source, &tokens, 64, 1000).unwrap_err();
+            let failure = execute(2, PRVM_V1, &program, source, &tokens, 64, 1000).unwrap_err();
             assert_eq!((failure.status, failure.offset), (5, offset));
         }
         let mut tokens = spans(source);
         tokens.pop();
-        let failure = execute(2, 2, &program, source, &tokens, 64, 1000).unwrap_err();
+        let failure = execute(2, PRVM_V1, &program, source, &tokens, 64, 1000).unwrap_err();
         assert_eq!((failure.status, failure.offset), (5, 3));
         let failure = execute(
             2,
-            2,
+            PRVM_V1,
             &program,
             ".m é",
             &[TokenSpan { start: 4, end: 5 }],

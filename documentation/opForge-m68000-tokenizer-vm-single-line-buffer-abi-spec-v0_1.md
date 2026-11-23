@@ -118,6 +118,7 @@ The v0.1 tokenizer status codes are:
 - `4`: tokenizer VM signaled failure or diagnostic emission
 - `5`: invalid argument or malformed runtime contract input
 - `6`: invalid tokenizer VM program for the active contract
+- `7`: tokenizer VM step limit exceeded
 
 On success, `D2` must equal the input byte length from the call-site value of
 `D0`.
@@ -172,8 +173,13 @@ bytes shown in the kind table below.
 
 ### Token Kind Codes and Report Names
 
-The first native slice uses these stable `kind_code` values and `KIND` report
-names:
+The scanner, runtime and callers import lexical kinds, return statuses and
+failure details from [the TKVM ABI](../native/motorola68000/amigaos/vm/tkvm/abi.asm).
+Packed-source records use a separate tag space. For example, lexical kind 6
+means `$` and packed punctuation tag 6 means `=`.
+
+The lexical record uses these `kind_code` values. The text harness reports
+names for codes 0 through 39.
 
 | Code | Report `KIND` | Lexeme text form |
 |---|---|---|
@@ -198,7 +204,7 @@ names:
 | `18` | `op_plus` | `+` |
 | `19` | `op_minus` | `-` |
 | `20` | `op_multiply` | `*` |
-| `21` | `op_caret` | `^` |
+| `21` | `op_power` | `**` |
 | `22` | `op_divide` | `/` |
 | `23` | `op_mod` | `%` |
 | `24` | `op_shl` | `<<` |
@@ -206,18 +212,18 @@ names:
 | `26` | `op_bit_not` | `~` |
 | `27` | `op_logic_not` | `!` |
 | `28` | `op_bit_and` | `&` |
-| `29` | `op_bit_or` | `|` |
-| `30` | `op_logic_and` | `&&` |
-| `31` | `op_logic_or` | `||` |
-| `32` | `op_logic_xor` | `^^` |
-| `33` | `op_eq` | `==` |
-| `34` | `op_ne` | `!=` |
-| `35` | `op_ge` | `>=` |
-| `36` | `op_gt` | `>` |
-| `37` | `op_le` | `<=` |
-| `38` | `op_lt` | `<` |
-
-Codes outside this table are invalid for v0.1.
+| `29` | `op_bit_or` | `\|` |
+| `30` | `op_bit_xor` | `^` |
+| `31` | `op_logic_and` | `&&` |
+| `32` | `op_logic_or` | `\|\|` |
+| `33` | `op_logic_xor` | `^^` |
+| `34` | `op_eq` | `==` |
+| `35` | `op_ne` | `!=` |
+| `36` | `op_ge` | `>=` |
+| `37` | `op_gt` | `>` |
+| `38` | `op_le` | `<=` |
+| `39` | `op_lt` | `<` |
+| `40` | — | `@` |
 
 ### Mapping to `OPFORGE-TOKVM 1`
 

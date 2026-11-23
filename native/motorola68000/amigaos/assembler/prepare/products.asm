@@ -4,9 +4,12 @@
 	.cpu 68020
 	.use opforge.assembler.prepare.expression as expression
 	.use opforge.vm.exprvm.runtime as runtime
+	.use opforge.vm.exvm.runtime as syntax
 	.use opforge.assembler.source.records as source
 	.pub
 BINARY_TAG = $82
+ADD = 18
+SUBTRACT = 19
 MULTIPLY = 20
 STATUS_OK = 0
 STATUS_MALFORMED = 1
@@ -19,10 +22,11 @@ RAW_STRING = 3
 RAW_CURRENT = 6
 RAW_OPEN = 14
 RAW_CLOSE = 15
-RAW_PLUS = 18
-RAW_MINUS = 19
+RAW_PLUS = ADD
+RAW_MINUS = SUBTRACT
 RAW_BIT_NOT = 26
 NODE_HEADER_BYTES = 4
+SYNTAX_TAPE_BYTES = source.MAX_LINE*syntax.SYNTAX_EVENT_BYTES
 ProductView	.struct
 LeftStart	.long ?
 LeftEnd	.long ?
@@ -47,56 +51,278 @@ prepare	.block
 	bne.w done
 	move.l a6, d0
 	beq.w plain
-	move.l a4, d0
-	sub.l a3, d0
-	bcs.w output
-	cmpi.l #NODE_HEADER_BYTES, d0
-	blo.w output
 	movea.l a3, a5
-	move.b #BINARY_TAG, (a3)+
-	clr.b (a3)+
-	move.b #MULTIPLY, (a3)+
-	clr.b (a3)+
+	bsr.w start
+	bne.w done
 	movea.l a1, a2
 	movea.l a6, a1
 	bsr.w scalar
 	bne.w done
-	move.l a3, d1
-	sub.l a5, d1
-	subi.l #NODE_HEADER_BYTES, d1
-	cmpi.l #255, d1
-	bhi.w output
-	move.b d1, 3(a5)
+	bsr.w markLeft
+	bne.w done
 	lea 1(a6), a0
 	movea.l a2, a1
 	bsr.w scalar
 	bne.w done
-	move.l a3, d1
-	sub.l a5, d1
-	subq.l #2, d1
-	cmpi.l #255, d1
-	bhi.w output
-	move.b d1, 1(a5)
-	moveq #STATUS_OK, d0
+	bsr.w finish
 	bra.w done
 plain
 	bsr.w scalar
 	bra.w done
-output
-	moveq #STATUS_OUTPUT, d0
 done
 	movem.l (sp)+, d1-d7/a1-a2/a4-a6
 	tst.l d0
 	rts
 	.bend  ; prepare
 
+; A0/A1=exact raw inner span, D1=package-admitted operator token.
+; D0/CCR=status. Success returns A6=operator cursor. Other inputs preserved.
+; Use EXVM's constructor tape to prove the root and its entire left child.
+; The first raw token must be a complete unqualified name. A right subtree
+; may contain arbitrary shared scalar syntax with any legal precedence.
+rawNamedBinary	.block
+	movem.l d1-d5/a0/a2-a4, -(sp)
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #source.NAME_TOKEN_BYTES+2, d0
+	blo.w mismatch
+	cmpi.l #source.MAX_LINE, d0
+	bhi.w mismatch
+	cmpi.b #RAW_NAME_MAX, (a0)
+	bhi.w mismatch
+	tst.b source.NameToken.Qualifier(a0)
+	bne.w mismatch
+	cmp.b source.NAME_TOKEN_BYTES(a0), d1
+	bne.w mismatch
+	moveq #1, d5
+	cmpi.b #ADD, d1
+	beq.w supported
+	addq.w #1, d5
+	cmpi.b #SUBTRACT, d1
+	bne.w mismatch
+supported
+	lea source.NAME_TOKEN_BYTES(a0), a6
+	suba.w #SYNTAX_TAPE_BYTES, sp
+	movea.l sp, a3
+	lea SYNTAX_TAPE_BYTES(sp), a4
+	jsr expression.observeSyntax
+	bne.w rejected
+	cmpa.l a1, a0
+	bne.w rejected
+	movea.l sp, a2
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #3*syntax.SYNTAX_EVENT_BYTES, d0
+	blo.w rejected
+	suba.w #syntax.SYNTAX_EVENT_BYTES, a3
+	cmpi.b #syntax.SYNTAX_BINARY, syntax.SyntaxEvent.Kind(a3)
+	bne.w rejected
+	cmp.b syntax.SyntaxEvent.Detail(a3), d5
+	bne.w rejected
+	cmpi.w #2, syntax.SyntaxEvent.Arity(a3)
+	bne.w rejected
+	; Walk exactly one right subtree backward through the postfix tape.
+	moveq #1, d2
+rightChild
+	suba.w #syntax.SYNTAX_EVENT_BYTES, a3
+	cmpa.l a2, a3
+	bls.w rejected
+	moveq #0, d0
+	move.w syntax.SyntaxEvent.Arity(a3), d0
+	add.l d0, d2
+	subq.l #1, d2
+	bne.w rightChild
+	lea syntax.SYNTAX_EVENT_BYTES(a2), a0
+	cmpa.l a0, a3
+	bne.w rejected
+	cmpi.b #syntax.SYNTAX_IDENTIFIER, syntax.SyntaxEvent.Kind(a2)
+	beq.w exactName
+	cmpi.b #syntax.SYNTAX_REGISTER, syntax.SyntaxEvent.Kind(a2)
+	bne.w rejected
+exactName
+	tst.w syntax.SyntaxEvent.Start(a2)
+	bne.w rejected
+	cmpi.w #source.NAME_TOKEN_BYTES, syntax.SyntaxEvent.End(a2)
+	bne.w rejected
+	moveq #STATUS_OK, d0
+	bra.w release
+rejected
+	moveq #STATUS_MALFORMED, d0
+release
+	adda.w #SYNTAX_TAPE_BYTES, sp
+	bra.w done
+mismatch
+	moveq #STATUS_MALFORMED, d0
+done
+	movem.l (sp)+, d1-d5/a0/a2-a4
+	tst.l d0
+	rts
+	.bend  ; rawNamedBinary
+
+; A0/A1=exact raw wrapper interior. Return 0 expression, 1 bare name or
+; invalid syntax, 2 additive root with A0/A1 bounding an exact name child.
+; EXVM's constructor tree, including its grouping rules, decides all cases.
+absoluteShape	.block
+	movem.l d1-d5/a2-a5, -(sp)
+	suba.w #SYNTAX_TAPE_BYTES, sp
+	movea.l a0, a5
+	movea.l sp, a3
+	lea SYNTAX_TAPE_BYTES(sp), a4
+	jsr expression.observeSyntax
+	bne.w rejected
+	cmpa.l a1, a0
+	bne.w rejected
+	movea.l sp, a2
+	cmpa.l a2, a3
+	beq.w rejected
+	suba.w #syntax.SYNTAX_EVENT_BYTES, a3
+	move.b syntax.SyntaxEvent.Kind(a3), d0
+	cmpi.b #syntax.SYNTAX_IDENTIFIER, d0
+	beq.w rejected
+	cmpi.b #syntax.SYNTAX_REGISTER, d0
+	beq.w rejected
+	cmpi.b #syntax.SYNTAX_LIST, d0
+	beq.w rejected
+	cmpi.b #syntax.SYNTAX_PLACEHOLDER, d0
+	beq.w rejected
+	cmpi.b #syntax.SYNTAX_BINARY, d0
+	bne.w expression
+	cmpi.b #1, syntax.SyntaxEvent.Detail(a3)
+	beq.w additive
+	cmpi.b #2, syntax.SyntaxEvent.Detail(a3)
+	bne.w expression
+additive
+	moveq #1, d2
+rightTree
+	suba.w #syntax.SYNTAX_EVENT_BYTES, a3
+	cmpa.l a2, a3
+	bls.w rejected
+	moveq #0, d0
+	move.w syntax.SyntaxEvent.Arity(a3), d0
+	add.l d0, d2
+	subq.l #1, d2
+	bne.w rightTree
+	suba.w #syntax.SYNTAX_EVENT_BYTES, a3
+	move.b syntax.SyntaxEvent.Kind(a3), d0
+	cmpi.b #syntax.SYNTAX_IDENTIFIER, d0
+	beq.w leftName
+	cmpi.b #syntax.SYNTAX_REGISTER, d0
+	bne.w expression
+leftName
+	moveq #0, d1
+	move.w syntax.SyntaxEvent.Start(a3), d1
+	lea 0(a5, d1.l), a0
+	moveq #0, d1
+	move.w syntax.SyntaxEvent.End(a3), d1
+	lea 0(a5, d1.l), a1
+	moveq #2, d0
+	bra.w done
+expression
+	moveq #0, d0
+	bra.w done
+rejected
+	moveq #1, d0
+done
+	adda.w #SYNTAX_TAPE_BYTES, sp
+	movem.l (sp)+, d1-d5/a2-a5
+	tst.l d0
+	rts
+	.bend  ; absoluteShape
+
+; A0/A1=exact proven raw inner span, A6=operator from rawNamedBinary,
+; A3/A4=bounded output. D0/CCR=status; A0/A3 advance. Other registers preserved.
+; Scalar ExprVM owns the complete right child. The register stays a numeric leaf.
+prepareNamedBinary	.block
+	movem.l d1-d2/a1-a2/a5, -(sp)
+	movea.l a3, a5
+	bsr.w start
+	bne.w done
+	move.b (a6), 2(a5)
+	movea.l a1, a2
+	movea.l a6, a1
+	bsr.w scalar
+	bne.w done
+	bsr.w markLeft
+	bne.w done
+	lea 1(a6), a0
+	movea.l a2, a1
+	jsr expression.compile
+	bne.w done
+	cmpa.l a1, a0
+	bne.w invalid
+	bsr.w finish
+	bra.w done
+invalid
+	moveq #STATUS_MALFORMED, d0
+done
+	movem.l (sp)+, d1-d2/a1-a2/a5
+	tst.l d0
+	rts
+	.bend  ; prepareNamedBinary
+
+; Start a bounded product at A3, with A4=end. A5 remains the caller's
+; saved header pointer for markLeft and finish. D0/CCR=status.
+start	.block
+	move.l a4, d0
+	sub.l a3, d0
+	bcs.w output
+	cmpi.l #NODE_HEADER_BYTES, d0
+	blo.w output
+	move.b #BINARY_TAG, (a3)+
+	clr.b (a3)+
+	move.b #MULTIPLY, (a3)+
+	clr.b (a3)+
+	moveq #STATUS_OK, d0
+	rts
+output
+	moveq #STATUS_OUTPUT, d0
+	rts
+	.bend  ; start
+
+; A5=product header,A3=prepared left end. D0/CCR=status.
+markLeft	.block
+	move.l a3, d0
+	sub.l a5, d0
+	subi.l #NODE_HEADER_BYTES, d0
+	beq.w output
+	cmpi.l #255, d0
+	bhi.w output
+	move.b d0, 3(a5)
+	moveq #STATUS_OK, d0
+	rts
+output
+	moveq #STATUS_OUTPUT, d0
+	rts
+	.bend  ; markLeft
+
+; A5=product header,A3=prepared right end. D0/CCR=status.
+finish	.block
+	move.l a3, d0
+	sub.l a5, d0
+	subq.l #2, d0
+	cmpi.l #255, d0
+	bhi.w output
+	move.b d0, 1(a5)
+	moveq #STATUS_OK, d0
+	rts
+output
+	moveq #STATUS_OUTPUT, d0
+	rts
+	.bend  ; finish
+
 ; A0/A1=exact prepared binary node. D0/CCR=status, D1=operator token.
-; Success: A0/A1=left leaf bounds, A6/A5=right leaf start/end.
-; Preserves D2-D7/A2-A4. Child validation checks framing only; ExprVM owns
-; compiled payload validity and values. Nested binary nodes are not accepted.
-split	.block
-	movem.l d2-d7/a2-a4, -(sp)
-	movea.l a0, a2
+; Success: A0/A1=left bounds, A6/A5=right start/end. Preserves D2-D7/A2-A4.
+; Structural consumers validate the shape of selected children.
+splitView	.block
+	moveq #MULTIPLY, d0
+	bra.w splitOperator
+	.bend  ; splitView
+
+; D0=expected operator, other bounds and results match splitView.
+; Consumers must explicitly select the operator declared by their package path.
+splitOperator	.block
+	movem.l d2-d3, -(sp)
+	move.l d0, d3
 	movea.l a1, a5
 	move.l a1, d2
 	sub.l a0, d2
@@ -112,7 +338,7 @@ split	.block
 	bne.w bad
 	moveq #0, d1
 	move.b 2(a0), d1
-	cmpi.b #MULTIPLY, d1
+	cmp.b d3, d1
 	bne.w bad
 	moveq #0, d0
 	move.b 3(a0), d0
@@ -123,18 +349,30 @@ split	.block
 	lea NODE_HEADER_BYTES(a0), a0
 	lea 0(a0, d0.l), a1
 	movea.l a1, a6
-	movea.l a0, a2
-	movea.l a1, a3
-	bsr.w preparedLeaf
-	bne.w bad
-	movea.l a6, a2
-	movea.l a5, a3
-	bsr.w preparedLeaf
+	moveq #STATUS_OK, d0
 	bra.w done
 bad
 	moveq #STATUS_MALFORMED, d0
 done
-	movem.l (sp)+, d2-d7/a2-a4
+	movem.l (sp)+, d2-d3
+	tst.l d0
+	rts
+	.bend  ; splitOperator
+
+; Same bounds, with both children required to be names or compiled scalars.
+split	.block
+	movem.l d2/a2-a3, -(sp)
+	bsr.w splitView
+	bne.w done
+	movea.l a0, a2
+	movea.l a1, a3
+	bsr.w preparedLeaf
+	bne.w done
+	movea.l a6, a2
+	movea.l a5, a3
+	bsr.w preparedLeaf
+done
+	movem.l (sp)+, d2/a2-a3
 	tst.l d0
 	rts
 	.bend  ; split
@@ -260,6 +498,7 @@ done
 	rts
 	.bend  ; factor
 
+	.pub
 ; Compile/copy one exact scalar child. Same cursor ABI as expression.compile;
 ; D0-D1 scratch. Prepared wrappers cannot enter through the raw interface.
 scalar	.block
@@ -297,6 +536,7 @@ bad
 	moveq #STATUS_MALFORMED, d0
 	rts
 	.bend  ; scalar
+	.priv
 
 ; A2/A3=exact prepared child span. D0/CCR=status; D2 scratch.
 ; The compiled payload remains opaque and must be nonempty.

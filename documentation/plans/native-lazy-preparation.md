@@ -8,14 +8,23 @@ compilation. Current qualification, budget and measurement status live in
 
 | Mechanism | Contract |
 |---|---|
-| CLI disk capture | Default in working-directory `build/scratch`; `--capture-dir DIR` overrides it. Capture, prepared and lexical backing share the configured scratch parent. |
+| CLI disk capture | Default in working-directory `build/scratch`; `--capture-dir DIR` overrides it. Capture, prepared and lexical name backing share the configured scratch parent. |
 | Resident capture | Reference/library route when `Frame.CaptureDirectory` is null; captures may retire after owned publication. |
 | Complete-graph replay | Disk inputs retain the same semantic engine and closed schedule. |
-| Raw capture | Records are contiguous within backing extents; the logical arena need not be one allocation. |
-| Prepared backing | Checked module-bounded views; four 32 KiB pages cap resident payload at 128 KiB through finalization/reachability. |
-| Lexical backing | Stable numeric identities and owned reader copies; private disk scratch spills combined entry/name payload at 64 KiB and uses the prepared store's 128 KiB cache. |
+| Raw capture | Complete records remain contiguous within shared pages or dedicated large extents; handles are dense logical offsets. |
+| Prepared backing | Checked module-bounded views over the shared pager, with a 128 KiB resident payload budget through finalization/reachability. |
+| Lexical backing | Independent owners: backed names have a 64 KiB payload budget; semantic entries remain in 32 KiB RAM chunks through scope release. Stable numeric identities and caller-owned copies. |
 | `.ofm` objects | Persistent `build/ofm` (or `--incremental-dir`) serves incremental reuse and final linking. Temporary captures have separate cleanup ownership. |
-| Stored interfaces | Published `.ofm` objects persist `OFMS` values and `OFTM` template/statement data for bounded, on-demand numeric resolution. |
+| Stored interfaces | Published `.ofm` objects persist one flat `OFMA` value/template/statement interface for bounded, on-demand numeric resolution. |
+
+Capture, prepared records and lexical payloads use the same
+[`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm)
+page engine. It owns dense offsets, 32 KiB pages, dedicated large records, pins,
+dirty writeback and buffer reuse. Each owner has its own directory, budget and
+lifetime; sharing the implementation does not share payload ownership.
+[`platform.scratch_file`](../../native/motorola68000/amigaos/platform/scratch_file.asm)
+owns the private DOS transport. RAM owners need no DOS context and retain their
+live pages; attaching backing preserves the existing live prefix before eviction.
 
 ## Configuration and suspended source execution
 
@@ -30,12 +39,47 @@ expansion context, and definition-relative path. Inactive branches and unexpande
 templates do not open files. Active file effects run once; template bodies and
 defaults retain explicit ownership before capture retires.
 
+## Preparation values and import policy
+
+Each stationary scope embeds one `symbols.preparation_values` state ahead of its
+import-routing state. The value owner manages known cells/availability, typed
+snapshot storage, durable parameters and normalized numeric evaluation. Imports
+retain lexical normalization, alias/visibility rules and parameter-set claims;
+assembly cells keep their later independent lifetime. Moving those fields does
+not add a second base/count authority or duplicate arena.
+
+Callers provide the scope's published base/count to checked operations. Identity
+reservation completes before scope count publication; a failed reservation may
+grow capacity without making new cells visible. Snapshot reset clears known
+availability while retaining durable parameters, binding plans and schema/replay
+seeds. Parameter-transfer failure aborts the preparation attempt; temporary arena
+bytes may remain owned until release, so that failure is not a rollback promise.
+
+Read-only identity-array views expire on growth/reset/release. Compound offsets
+survive append and scalar-cell writes, and expire on reset/rewind. Specialized
+binding/schema/remap services can borrow the existing typed owner for the call;
+consumers do not reconstruct its arena offsets. Parameter table and arena views
+are separate length-delimited cache inputs; assembly export concatenates the
+same pointer-free records and payload as before.
+
 ## Capture acquisition and retirement
 
-Chunk directories may move, but logical offsets do not. Physical file boundaries
-and dedicated large records seal writers. Disk capture spools immutable chunks to
-one owned DOS file; its 1 MiB payload budget includes writers and counted reader
-leases, not executable, stack, directories, or OS.
+Page directories may move, but logical offsets and numeric lease identities do
+not. Creating a later dense row persists the prior writer first; explicit sealing
+closes a writer boundary. A direct resident read does not flush or close the
+writer. Under pressure, eviction prefers other unpinned buffers and may persist
+an unpinned writer as a last resort. Appending while that writer is pinned fails;
+pins on older frozen rows remain valid across later directory growth.
+
+Disk capture has a 1 MiB resident payload budget, including writer and reader
+buffers. Prepared records have a separate 128 KiB budget. Backed lexical names
+have a separate 64 KiB budget. These limits count resident capacity, excluding
+directories, executable, stack and OS storage. Semantic entries remain resident:
+whole 36-byte rows pack 910 per 32 KiB chunk, with at most 2,392,064 payload bytes
+per owner at the 65,535-entry logical limit. Their directory metadata and overlapping
+scopes also contribute to peak. Name retirement is independent of entry lifetime.
+The [current qualification](native-performance-diagnosis.md) measures this policy
+under 8 MiB; it does not promise arbitrary maximum scopes or 2 MiB fit.
 
 Eviction skips pins. Checked reload may move payload; I/O failures, oversized
 records, and pin exhaustion fail explicitly. `T:` may be RAM and does not
@@ -47,9 +91,9 @@ scratch files; a crash may leave private scratch for recovery.
 
 ## Publication ownership
 
-Successful module publication writes `OFMS` semantic values and `OFTM` closed
-template and statement facets into the `.ofm` object, then retires producer-local semantic and
-facet owners. Consumers resolve stored identities on demand; they do not build a
+Successful module publication writes finalized semantic values and closed
+template/statement facets directly into one flat interface in the `.ofm` object,
+then retires producer-local canonical rows, values and template pools. Consumers resolve stored identities on demand; they do not build a
 second shared copy of every dependency. The reference/fallback path retains its
 owned capsules and shared semantic installation. Dependency edges preserve
 source order and aliases under both resident and disk storage. See the
@@ -60,18 +104,36 @@ The stored-interface reader and capture store are separate owners. Current
 stored-interface contracts are in
 [stored module interfaces](native-module-interfaces.md).
 
-Reader APIs return owned entry/name copies; mutations write back explicitly, and
-page pointers do not escape leases. Numeric serialized identities and offsets
-contain no process pointers. Dirty writeback precedes transfer of an unpinned
-page buffer; failed flush/reload preserves explicit owners and sticky I/O errors.
-Names retire at the post-binding frontier; entries survive later numeric
-consumers.
+Lexical `readEntry` and `copyName` fill caller-owned buffers through
+`paged_store.copy`. The pager owns pinning, span validation, copying and release;
+no borrowed view escapes the copied API. Its inputs are State, offset, disjoint
+caller-owned destination and positive byte count. One contiguous live extent must
+cover the full request before any destination write; zero/short requests fail
+atomically. Existing residency/writeback/retirement rules apply. Generic longword
+copying retains nine longword transfers for an entry and permits odd addresses
+on this 68020 implementation. Borrowed/mutable consumers keep leases.
+
+`writeEntry` commits its edited copy before releasing the mutable lease. Pager
+failure reasons describe the operation; lexical failure remains independently
+sticky until release. `Entry.Name` is a
+canonical lexical identity, which the bridge maps to a name-pager offset. An
+alias can therefore reference another lexical row's spelling. No tier tags or
+process pointers enter stored lexical payloads. Incremental reuse uses explicit-input
+keys and sparse source-origin guards; lexical mutation has no cache-notification subscriber.
+
+Dirty writeback precedes transfer of an unpinned page buffer. A failed flush
+retains dirty resident bytes; a failed reload releases only its new target
+buffer. Lexical storage failures remain sticky until owner release. At the
+post-binding frontier, retiring the independent name owner frees all spelling
+payloads and its scratch backing; entries remain available to later numeric
+consumers. The numeric block index has its own ordinary Block.
 
 The remaining shared schedule is materialized into an ordered `Records` stream
 before assembly; the prepared store and index can then retire. That `Records`
-allocation remains resident during its assembly session. This does not retain
-all published private modules as shared source records. The module image reader
-is a separate owner; `beginSizing` remains a no-growth boundary. Growing-source
+allocation remains resident during its assembly session. The private compiler's
+contiguous record route also remains distinct from paged preparation. This does
+not retain all published private modules as shared source records. The module image
+reader is a separate owner; `beginSizing` remains a no-growth boundary. Growing-source
 sessions require the separate [source-execution design](native-source-execution.md).
 
 ## Bounds and failure ownership

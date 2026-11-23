@@ -139,12 +139,102 @@ append
 	.endfor
 	bsr.w comparePlans
 	bne.w bad
+	bsr.w ownedPublication
+	bne.w bad
 	moveq #0, d0
 	rts
 bad
 	moveq #1, d0
 	rts
 .bend  ; cases
+; A trusted publication may reuse identical validated bytes only while the
+; destination owner retains its validation lifetime and sufficient symbol bound.
+ownedPublication	.block
+	lea Owner, a0
+	movea.l Plans+memory.Block.Pointer, a1
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	movea.l Owner+values.Owner.Bindings+memory.Block.Pointer, a1
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	beq.w bad
+	movea.l Plans+memory.Block.Pointer, a1
+	; The general external installer stays strict even for equal cached bytes.
+	movea.l Owner+values.Owner.Bindings+memory.Block.Pointer, a2
+	move.w #8, layout.Plan.FullId(a1)
+	move.w #8, layout.Plan.FullId(a2)
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.install
+	beq.w bad
+	move.w #7, layout.Plan.FullId(a1)
+	move.w #7, layout.Plan.FullId(a2)
+	moveq #9, d0
+	jsr values.growSymbols
+	bne.w bad
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	move.l #7, Owner+values.Owner.Count
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	beq.w bad
+	bsr.w comparePlans
+	bne.w bad
+	; Reinitialization starts a fresh owner lifetime even at the same address.
+	lea Owner, a0
+	moveq #8, d0
+	jsr values.init
+	bne.w bad
+	tst.l Owner+values.Owner.BindingsValidatedCount
+	bne.w bad
+	; Identical malformed bytes cannot use the old lifetime's validation.
+	movea.l Plans+memory.Block.Pointer, a1
+	movea.l Owner+values.Owner.Bindings+memory.Block.Pointer, a2
+	move.w #8, layout.Plan.FullId(a1)
+	move.w #8, layout.Plan.FullId(a2)
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	beq.w bad
+	move.w #7, layout.Plan.FullId(a1)
+	move.w #7, layout.Plan.FullId(a2)
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	; A changed valid publication must replace the destination bytes.
+	move.w #6, layout.Plan.FullId(a1)
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	bsr.w comparePlans
+	bne.w bad
+	lea Owner, a0
+	jsr bindings.clear
+	bne.w bad
+	tst.l Owner+values.Owner.BindingsValidatedCount
+	bne.w bad
+	movea.l Plans+memory.Block.Pointer, a1
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	moveq #0, d0
+	jsr bindings.install
+	bne.w bad
+	tst.l Owner+values.Owner.BindingsValidatedCount
+	bne.w bad
+	move.l #TOTAL_BYTES, d0
+	jsr bindings.installOwned
+	bne.w bad
+	jsr values.release
+	bne.w bad
+	tst.l Owner+values.Owner.BindingsValidatedCount
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+.bend  ; ownedPublication
 ; Compare independent allocations exactly after each rejected mutation.
 comparePlans	.block
 	movea.l Plans+memory.Block.Pointer, a1

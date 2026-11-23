@@ -2,9 +2,9 @@
 ; @opforge-owner: opforge.tests.assembler.capture_disk_store_probe
 	.module opforge.tests.assembler.capture_disk_store_probe
 	.cpu 68020
-	.use opforge.assembler.source.capture_store as store
+	.use opforge.platform.paged_store as store
 	.use opforge.platform.memory as memory
-	.use opforge.assembler.source.capture_io as io
+	.use opforge.platform.scratch_file as io
 OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
 DOS_LOCK = -84
@@ -59,6 +59,11 @@ appendLoop
 	bne.w finish
 	cmpi.l #BUDGET, store.State.Reserved(a0)
 	bhi.w finish
+	tst.l d6
+	bne.w dirtyChecked
+	bsr.w dirtyCopy
+	bne.w finish
+dirtyChecked
 	addq.l #1, d6
 	cmpi.l #3, d6
 	blo.w appendLoop
@@ -77,11 +82,11 @@ verifyLoop
 	blo.w verifyLoop
 	; Two pinned rows consume the budget. Failed append must commit nothing.
 	moveq #0, d1
-	jsr store.acquire
+	jsr store.acquireBlock
 	bne.w finish
 	move.l memory.Block.Pointer(a1), d7
 	move.l #RECORD_BYTES, d1
-	jsr store.acquire
+	jsr store.acquireBlock
 	bne.w finish
 	moveq #3, d0
 	bsr.w fillSource
@@ -91,8 +96,14 @@ verifyLoop
 	beq.w finish
 	cmpi.l #3*RECORD_BYTES, store.State.LogicalUsed(a0)
 	bne.w finish
+	; Row two is backed but nonresident while rows zero and one are pinned.
+	; A failed copied read must forward pressure without writing or leaking a pin.
+	bsr.w blockedCopy
+	bne.w finish
 	move.l #RECORD_BYTES, d1
-	jsr store.releaseView
+	jsr store.releaseOffset
+	bsr.w reloadedCopy
+	bne.w finish
 	lea Source, a1
 	move.l #RECORD_BYTES, d0
 	jsr store.append
@@ -108,13 +119,13 @@ verifyLoop
 	cmpi.b #255, RECORD_BYTES-1(a2)
 	bne.w finish
 	moveq #0, d1
-	jsr store.acquire
+	jsr store.acquireBlock
 	bne.w finish
 	cmp.l memory.Block.Pointer(a1), d7
 	bne.w finish
 	moveq #0, d1
-	jsr store.releaseView
-	jsr store.releaseView
+	jsr store.releaseOffset
+	jsr store.releaseOffset
 	move.l #3*RECORD_BYTES, d1
 	bsr.w verifyByte
 	bne.w finish
@@ -176,6 +187,130 @@ done
 	rts
 	.bend  ; run
 
+; Read the latest committed resident writer bytes before any seal. The next
+; append in run then exercises writer/append coexistence after this copied read.
+dirtyCopy	.block
+	movem.l d1-d7/a1-a3, -(sp)
+	moveq #7, d1
+	jsr store.acquire
+	bne.w bad
+	move.b #$6d, (a1)
+	lea Source, a2
+	move.b #$6d, 7(a2)
+	move.l d3, d1
+	jsr store.commitView
+	bne.w bad
+	jsr store.releaseView
+	bne.w bad
+	bsr.w clearReadBuffer
+	moveq #7, d1
+	moveq #33, d0
+	lea ReadBuffer+1, a1
+	jsr store.copy
+	bne.w bad
+	lea Source+7, a2
+	moveq #32, d3
+compare
+	move.b (a2)+, d0
+	cmp.b (a1)+, d0
+	bne.w bad
+	dbra d3, compare
+	moveq #33, d0
+	bsr.w readGuards
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a1-a3
+	tst.l d0
+	rts
+	.bend  ; dirtyCopy
+
+; Both resident budget slots are pinned; no destination byte may change.
+blockedCopy	.block
+	movem.l d1-d3/a1-a3, -(sp)
+	bsr.w clearReadBuffer
+	move.l #2*RECORD_BYTES+1, d1
+	moveq #36, d0
+	lea ReadBuffer+1, a1
+	jsr store.copy
+	beq.w bad
+	cmpi.l #store.FAILURE_BUDGET, store.State.Failure(a0)
+	bne.w bad
+	moveq #0, d0
+	bsr.w readGuards
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a1-a3
+	tst.l d0
+	rts
+	.bend  ; blockedCopy
+
+; Releasing pressure makes the same odd-source/odd-destination request succeed.
+reloadedCopy	.block
+	movem.l d1-d3/a1-a3, -(sp)
+	bsr.w clearReadBuffer
+	move.l #2*RECORD_BYTES+1, d1
+	moveq #36, d0
+	lea ReadBuffer+1, a1
+	jsr store.copy
+	bne.w bad
+	moveq #3, d2
+	moveq #35, d3
+compare
+	cmp.b (a1)+, d2
+	bne.w bad
+	addq.b #1, d2
+	dbra d3, compare
+	moveq #36, d0
+	bsr.w readGuards
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a1-a3
+	tst.l d0
+	rts
+	.bend  ; reloadedCopy
+
+; Preserve the complete request while initializing prefix/tail canaries.
+clearReadBuffer	.block
+	movem.l d3/a3, -(sp)
+	lea ReadBuffer, a3
+	moveq #39, d3
+fill
+	move.b #$a5, (a3)+
+	dbra d3, fill
+	movem.l (sp)+, d3/a3
+	rts
+	.bend  ; clearReadBuffer
+
+; D0=bytes written (zero on failure). D0/CCR=status; other registers kept.
+readGuards	.block
+	move.l a3, -(sp)
+	lea ReadBuffer, a3
+	cmpi.b #$a5, (a3)+
+	bne.w bad
+	adda.l d0, a3
+tail
+	cmpa.l #ReadBuffer+40, a3
+	bhs.w good
+	cmpi.b #$a5, (a3)+
+	bne.w bad
+	bra.w tail
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movea.l (sp)+, a3
+	tst.l d0
+	rts
+	.bend  ; readGuards
+
 ; D0=row index. Fill Source with byte(local offset + row index).
 ; D0 clobbered; other registers preserved; CCR unspecified.
 fillSource	.block
@@ -194,7 +329,7 @@ fill
 ; Release by original handle, not the local offset returned by acquire.
 verifyByte	.block
 	move.l d1, -(sp)
-	jsr store.acquire
+	jsr store.acquireBlock
 	bne.w failed
 	movea.l memory.Block.Pointer(a1), a2
 	move.l (sp), d3
@@ -220,7 +355,7 @@ releaseFailed
 	moveq #1, d0
 release
 	move.l (sp)+, d1
-	jsr store.releaseView
+	jsr store.releaseOffset
 	tst.l d0
 	rts
 failed
@@ -256,6 +391,8 @@ MissingScratch	.byte "Work:opforge-missing-parent/capture", 0
 DosBase	.res long, 1
 DirectoryLength	.res long, 1
 SavedPath	.res byte, 512
+	.align 4
+ReadBuffer	.res byte, 40
 State	.res byte, store.STATE_BYTES
 Source	.res byte, RECORD_BYTES
 	.endsection

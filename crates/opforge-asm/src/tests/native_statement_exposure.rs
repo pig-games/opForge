@@ -123,6 +123,23 @@ fn expected() -> Vec<u8> {
         .unwrap(),
         [9]
     );
+    // Qualifier bytes count toward the native canonical key ceiling. Rust's
+    // source owner independently confirms that the complete 255-byte key works.
+    let longest_keyword = "K".repeat(247);
+    let longest_key = format!("foo.bar.{longest_keyword}");
+    assert_eq!(longest_key.len(), 255);
+    std::fs::write(
+        directory.0.join("foo/bar.asm"),
+        format!(".module foo.bar\n.pub\n.statement {longest_keyword} byte:x\n.byte 7\n.endstatement\n.endmodule\n"),
+    ).unwrap();
+    assert_eq!(
+        oracle(
+            &directory.0,
+            &source(&format!(".use foo.bar\n    {longest_key} 1\n"))
+        )
+        .unwrap(),
+        [7]
+    );
     let mut output = Vec::new();
     // Native source-facet metadata: independent template + statement declared/public.
     output.extend(15_u32.to_be_bytes());

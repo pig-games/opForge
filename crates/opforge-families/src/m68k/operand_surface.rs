@@ -50,14 +50,7 @@ pub fn parse_runtime_operand_surface_expr(
     )? {
         return Ok(Some(expr));
     }
-    parse_register_pair_operand(
-        tokens,
-        mnemonic,
-        operand_index,
-        end_span,
-        end_token_text,
-        parse_wrapped_or_expr,
-    )
+    Ok(None)
 }
 
 fn parse_postincrement_operand(
@@ -207,57 +200,6 @@ fn parse_texture_operand(
             col_end: right_span.col_end,
         },
     }))
-}
-
-fn parse_register_pair_operand(
-    tokens: &[Token],
-    mnemonic: Option<&str>,
-    operand_index: usize,
-    end_span: Span,
-    end_token_text: Option<&str>,
-    parse_wrapped_or_expr: &mut ExprSliceParser<'_>,
-) -> Result<Option<Expr>, ParseError> {
-    let allow_pair = (mnemonic.is_some_and(is_m68k_cas2_mnemonic) && operand_index <= 2)
-        || (mnemonic.is_some_and(is_m68k_long_divide_pair_mnemonic) && operand_index == 1);
-    if !allow_pair {
-        return Ok(None);
-    }
-
-    let mut depth_paren = 0i32;
-    let mut depth_bracket = 0i32;
-    let mut depth_brace = 0i32;
-    let mut colon_index = None;
-    for (index, token) in tokens.iter().enumerate() {
-        if depth_paren == 0
-            && depth_bracket == 0
-            && depth_brace == 0
-            && matches!(token.kind, TokenKind::Colon)
-        {
-            colon_index = Some(index);
-            break;
-        }
-        update_group_depths_for_token(
-            &token.kind,
-            &mut depth_paren,
-            &mut depth_bracket,
-            &mut depth_brace,
-        );
-    }
-
-    let Some(colon_index) = colon_index else {
-        return Ok(None);
-    };
-    let left = parse_wrapped_or_expr(
-        &tokens[..colon_index],
-        tokens[colon_index].span,
-        Some(":".to_string()),
-    )?;
-    let right = parse_wrapped_or_expr(
-        &tokens[colon_index + 1..],
-        end_span,
-        end_token_text.map(str::to_string),
-    )?;
-    Ok(Some(build_call_expr(".pair", vec![left, right])))
 }
 
 fn parse_bitfield_suffix_operand(
@@ -429,17 +371,6 @@ fn build_call_expr(name: &str, args: Vec<Expr>) -> Expr {
 
 fn base_mnemonic_name(name: &str) -> &str {
     name.split('.').next().unwrap_or(name)
-}
-
-fn is_m68k_cas2_mnemonic(name: &str) -> bool {
-    base_mnemonic_name(name).eq_ignore_ascii_case("CAS2")
-}
-
-fn is_m68k_long_divide_pair_mnemonic(name: &str) -> bool {
-    matches!(
-        base_mnemonic_name(name).to_ascii_uppercase().as_str(),
-        "DIVS" | "DIVU" | "DIVSL" | "DIVUL"
-    )
 }
 
 fn is_m68k_tex_mnemonic(name: &str) -> bool {

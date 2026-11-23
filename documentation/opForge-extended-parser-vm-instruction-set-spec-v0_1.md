@@ -14,7 +14,7 @@ The target concern is the assembler-side statement parser that runs after opcore
 - opasm owns delegated assembler statement parsing,
 - expression parsing remains an explicit opcore sub-contract used by opasm when operand expressions are needed.
 
-For this specification, the current architecture and Rust implementation are the source of truth for the target boundary. The spec therefore describes the opasm-owned statement surface that exists today in Rust, and then constrains the first `PRVM v2` slice to the narrowest part of that surface that should move into VM first.
+For this specification, the current architecture and Rust implementation are the source of truth for the target boundary. The spec therefore describes the opasm-owned statement surface that exists today in Rust, and then constrains the first `PRVM v1` slice to the narrowest part of that surface that should move into VM first.
 
 ## Problem
 
@@ -34,7 +34,7 @@ The practical consequence is design drift: the specification talks about a gener
 - [ ] Preserve the opcore-to-opasm delegation seam as the required entry boundary for this VM.
 - [ ] Limit required VM-owned parsing behavior to opasm statement concerns such as mnemonic recognition, operand boundary parsing, and statement-shape construction for delegated assembler statements.
 - [ ] Keep expression parsing and expression error construction behind an explicit opcore sub-contract used by opasm.
-- [ ] Allow `PRVM v2` to break from the current `v1` parser-program format where needed to match the narrower and more correct opasm-first architectural scope.
+- [x] Consolidate the active statement parser and service entries into PRVM v1.
 - [ ] Make VM/native parity testable for delegated opasm statement behavior.
 - [ ] Keep Rust responsible for tokenization, package/model resolution, budget enforcement, and orchestration around the delegated parser execution.
 
@@ -58,8 +58,8 @@ The practical consequence is design drift: the specification talks about a gener
 3. Expression parsing remains opcore-owned.
    The opasm parser VM may request expression parsing only through the typed opcore expression contract used today by `parse_expr_with_vm_contract(...)` in [crates/opforge-vm/src/vm_opcore.rs](/Users/erik/Code/Retro/opForge/crates/opforge-vm/src/vm_opcore.rs) and [crates/opforge-vm/src/vm_opasm_parse.rs](/Users/erik/Code/Retro/opForge/crates/opforge-vm/src/vm_opasm_parse.rs).
 
-4. `PRVM v2` is allowed to define a new incompatible parser-program format.
-   Backward compatibility with the current `v1` parser-program format is not a goal of this specification. If a new opcode set, encoding layout, or contract shape is the clearest way to realize the narrower opasm-first architecture, this specification allows that break.
+4. All parser entries share the current PRVM v1 contract.
+   Package producers and consumers migrate together. The native executor assumes this contract after package acquisition.
 
 5. VM/native parity is required only for delegated opasm statement behavior.
    The parity obligation applies to statement parsing that belongs to opasm scope, not to opcore-owned routing or opcore-owned directives.
@@ -68,7 +68,7 @@ The practical consequence is design drift: the specification talks about a gener
    The VM executes within explicit bytecode, token, step, and stack budgets. No hidden reparsing of source text is allowed outside the declared opcore expression sub-calls.
 
 7. Unsupported cross-boundary behavior must fail explicitly.
-   If a `v2` parser program attempts to consume line forms outside delegated opasm scope, execution must fail with a typed parser diagnostic or be rejected by contract validation.
+   If a `v1` parser program attempts to consume line forms outside delegated opasm scope, execution must fail with a typed parser diagnostic or be rejected by contract validation.
 
 8. Spans remain contract-visible.
    AST nodes and diagnostics produced by the opasm parser VM must preserve token-derived spans with the same fidelity expected by current assembler flows.
@@ -80,7 +80,7 @@ The practical consequence is design drift: the specification talks about a gener
 
 ### 1. Entry Boundary
 
-`PRVM v2` in this specification is an opasm statement parser.
+`PRVM v1` in this specification is an opasm statement parser.
 
 It does not define the whole-line parser for opForge. Its logical entrypoint is the delegated assembler statement stage used by opasm, represented today by [crates/opforge-asm/src/opasm.rs](/Users/erik/Code/Retro/opForge/crates/opforge-asm/src/opasm.rs) and the VM-facing helpers in [crates/opforge-vm/src/vm_opasm.rs](/Users/erik/Code/Retro/opForge/crates/opforge-vm/src/vm_opasm.rs).
 
@@ -90,11 +90,11 @@ The required sequence is:
 2. let opcore classify the line and decide whether it is an opasm statement request,
 3. only then execute the opasm parser VM for the delegated statement.
 
-This specification does not authorize `PRVM v2` to replace step 2.
+This specification does not authorize `PRVM v1` to replace step 2.
 
 ### 2. Covered Result Surface
 
-For the first `PRVM v2` slice, required VM result construction is limited to the delegated opasm statement result shape:
+For the first `PRVM v1` slice, required VM result construction is limited to the delegated opasm statement result shape:
 
 - `LineAst::Statement`
 
@@ -105,7 +105,7 @@ Within that result, the VM must be able to populate:
 - ordered operand-expression list,
 - token-derived spans needed for diagnostics and downstream assembler handling.
 
-This specification does not require the first `PRVM v2` slice to construct:
+This specification does not require the first `PRVM v1` slice to construct:
 
 - `Assignment`
 - `Conditional`
@@ -133,7 +133,7 @@ This is the intended opasm responsibility boundary: statement shape and operand 
 
 ### 4. Expression Delegation
 
-When an operand requires expression parsing, `PRVM v2` must call the opcore expression parser through an explicit typed sub-contract.
+When an operand requires expression parsing, `PRVM v1` must call the opcore expression parser through an explicit typed sub-contract.
 
 Required properties:
 
@@ -144,9 +144,9 @@ Required properties:
 
 This preserves the intended architectural split: opasm owns instruction-and-operand statement structure, opcore owns expression parsing.
 
-### 5. Minimum New Opcode Surface (`PRVM v2`)
+### 5. Minimum New Opcode Surface (`PRVM v1`)
 
-`PRVM v2` for opasm statement parsing requires at least the following opcode families.
+`PRVM v1` for opasm statement parsing requires at least the following opcode families.
 
 | Opcode Family | Required operations | Meaning |
 |---|---|---|
@@ -163,7 +163,7 @@ The intent is to make opasm statement parsing explicit without broadening the co
 
 ### 6. Current opasm-Owned Statement Inventory and First-Slice Coverage
 
-The current architecture and Rust implementation show that the opasm-owned dot-statement surface is broader than the minimum first `PRVM v2` slice.
+The current architecture and Rust implementation show that the opasm-owned dot-statement surface is broader than the minimum first `PRVM v1` slice.
 
 Current opasm-owned common directive families in Rust are:
 
@@ -187,7 +187,7 @@ This inventory is grounded in the current Rust routers and runtime hooks in:
 - [crates/opforge-asm/src/line.rs](/Users/erik/Code/Retro/opForge/crates/opforge-asm/src/line.rs),
 - [crates/opforge-families/src/m65816/state.rs](/Users/erik/Code/Retro/opForge/crates/opforge-families/src/m65816/state.rs).
 
-The first `PRVM v2` slice does not need to cover that whole inventory at once.
+The first `PRVM v1` slice does not need to cover that whole inventory at once.
 
 The minimum first slice must cover only:
 
@@ -201,7 +201,7 @@ It also does not require support for line forms that opcore handles before deleg
 
 ### 7. Diagnostics Contract
 
-`PRVM v2` must support stable typed diagnostics for at least:
+`PRVM v1` must support stable typed diagnostics for at least:
 
 - unsupported parser VM opcode version,
 - parser contract/program version mismatch,
@@ -230,7 +230,7 @@ The host boundary must not expose opaque callbacks such as:
 - "parse any opcore directive for me",
 - "parse this whole line with the native parser".
 
-The purpose of `PRVM v2` here is to formalize delegated opasm statement parsing, not to erase the opcore/opasm partition.
+The purpose of `PRVM v1` here is to formalize delegated opasm statement parsing, not to erase the opcore/opasm partition.
 
 ## Boundary Cases
 
@@ -257,15 +257,15 @@ The purpose of `PRVM v2` here is to formalize delegated opasm statement parsing,
 
 ## Acceptance Criteria
 
-- [ ] The specification defines `PRVM v2` as an opasm statement parser only, not as a whole-line parser.
+- [ ] The specification defines `PRVM v1` as an opasm statement parser only, not as a whole-line parser.
 - [ ] The specification makes the opcore-to-opasm delegation boundary explicit and binding.
 - [ ] The specification treats the current Rust architecture and implementation as the source of truth for the present opasm-owned statement inventory.
 - [ ] The specification limits required VM-owned result construction to delegated `LineAst::Statement` output.
 - [ ] The specification defines opasm-owned responsibilities around mnemonic parsing, operand boundary parsing, and delegated statement construction.
-- [ ] The specification distinguishes the current opasm-owned directive inventory from the narrower first `PRVM v2` implementation slice.
-- [ ] The specification explicitly states that backward compatibility with the current `PRVM v1` format is not a goal.
+- [ ] The specification distinguishes the current opasm-owned directive inventory from the narrower first `PRVM v1` implementation slice.
+- [x] The specification defines one current PRVM contract.
 - [ ] The specification explicitly preserves opcore ownership of line routing and expression parsing.
-- [ ] The specification defines a minimum `v2` opcode surface for delegated statement parsing, operand segmentation, expression sub-calls, and diagnostics.
+- [ ] The specification defines a minimum `v1` opcode surface for delegated statement parsing, operand segmentation, expression sub-calls, and diagnostics.
 - [ ] Boundary behavior is explicit for entry-boundary violations, operand parse failures, trailing-token errors, unsupported versions, and end-without-result failures.
 - [ ] Validation expectations are concrete enough to derive implementation and parity tests without embedding an implementation plan.
 
@@ -273,7 +273,7 @@ The purpose of `PRVM v2` here is to formalize delegated opasm statement parsing,
 
 An implementation derived from this specification is expected to prove behavior through:
 
-- opcode encode/decode tests for `PRVM v2`,
+- opcode encode/decode tests for `PRVM v1`,
 - parser VM runtime tests for delegated statement cursor control, checkpoints, rollback, and statement builders,
 - parity tests comparing native delegated opasm statement parsing with VM-authoritative delegated statement parsing,
 - operand-boundary tests for top-level comma splitting and expression sub-call range selection,
@@ -283,8 +283,8 @@ An implementation derived from this specification is expected to prove behavior 
 
 ## Open Questions
 
-1. Should `PRVM v2` assign fixed opcode bytes in the initial specification, or should symbolic semantics be frozen first and byte assignment deferred until package-format review?
+1. Should `PRVM v1` assign fixed opcode bytes in the initial specification, or should symbolic semantics be frozen first and byte assignment deferred until package-format review?
 2. Should rollback restore only cursor and statement-builder state, or also restore temporary value-stack data captured since the checkpoint?
-3. Which opasm-owned directives from the current Rust inventory should be included in the first `v2` slice after instruction statements, and in what order?
+3. Which opasm-owned directives from the current Rust inventory should be included in the first `v1` slice after instruction statements, and in what order?
 4. Should the operand-list contract expose one generic `ParseOperandExprList` opcode, or separate primitives for comma scanning and per-range expression calls?
 5. For delegated statement flows that currently embed `Expr::Error`, should that remain part of the long-term contract or be normalized into terminal parser diagnostics in a later revision?

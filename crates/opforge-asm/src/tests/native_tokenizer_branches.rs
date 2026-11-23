@@ -295,3 +295,183 @@ fn tokenizer_fragments_fs_uae() {
         }
     }
 }
+
+#[test]
+fn tokenizer_case_policy_live_oracle_preserves_prime_and_source_spans() {
+    let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
+    let program = model
+        .resolve_tokenizer_vm_program("m68020", None)
+        .unwrap()
+        .unwrap();
+    let default_policy = model.resolve_token_policy("m68020", None).unwrap();
+    assert_eq!(default_policy.case_rule, package::TokenCaseRule::AsciiLower);
+    let source = "MiXeD AF'";
+    for (case_rule, expected) in [
+        (package::TokenCaseRule::Preserve, ["MiXeD", "AF'"]),
+        (package::TokenCaseRule::AsciiLower, ["mixed", "af'"]),
+        (package::TokenCaseRule::AsciiUpper, ["MIXED", "AF'"]),
+    ] {
+        let mut chunks = package::decode_hierarchy_chunks(&tkpkg_smoke_package_bytes()).unwrap();
+        for policy in &mut chunks.token_policies {
+            policy.case_rule = case_rule;
+        }
+        let model = load_opasm_model_from_chunks(chunks);
+        let policy = model.resolve_token_policy("m68020", None).unwrap();
+        assert_eq!(policy.case_rule, case_rule);
+        let request = PortableTokenizeRequest {
+            family_id: "motorola68000",
+            cpu_id: "m68020",
+            dialect_id: "motorola68k",
+            source_line: source,
+            source_stream: PortableTokenizerByteStream::from_source_line(source),
+            line_num: 7,
+            token_policy: policy.clone(),
+        };
+        let generic = model.tokenize_with_vm_core(&request, &program).unwrap();
+        let automatic = model
+            .tokenize_portable_statement("m68020", None, source, 7)
+            .unwrap();
+        assert_eq!(generic, automatic, "{case_rule:?}");
+        assert_eq!(generic.len(), 2, "{case_rule:?}");
+        for ((token, text), (start, end)) in generic.iter().zip(expected).zip([(1, 6), (7, 10)]) {
+            assert!(
+                matches!(&token.kind, PortableTokenKind::Identifier(value) if value == text),
+                "{case_rule:?}: {token:?}"
+            );
+            assert_eq!(
+                (token.span.line, token.span.col_start, token.span.col_end),
+                (7, start, end)
+            );
+        }
+    }
+}
+
+fn case_policy_batch() -> (Vec<u8>, Vec<u8>) {
+    let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
+    let template = model
+        .resolve_tokenizer_vm_program("m68020", None)
+        .unwrap()
+        .unwrap();
+    let default_policy = model.resolve_token_policy("m68020", None).unwrap();
+    let source = "MiXeD AF'";
+    let mut emit_program = vec![3]; // StartLexeme, then explicit Identifier/Register emits.
+    for _ in 0..5 {
+        emit_program.extend([1, 4, 2]);
+    }
+    emit_program.extend([5, 0, 2, 3]);
+    for _ in 0..3 {
+        emit_program.extend([1, 4, 2]);
+    }
+    emit_program.extend([5, 1, 0]);
+    let mut input = 7u32.to_be_bytes().to_vec();
+    let mut oracle = Vec::new();
+    for (mode, case_rule) in [
+        (0u16, package::TokenCaseRule::AsciiLower),
+        (1, package::TokenCaseRule::Preserve),
+        (2, package::TokenCaseRule::AsciiUpper),
+        (3, package::TokenCaseRule::AsciiLower),
+    ] {
+        for generic_emit in [false, true] {
+            if mode == 3 && generic_emit {
+                continue;
+            }
+            let mut program = template.clone();
+            if generic_emit {
+                program.program = emit_program.clone();
+            }
+            let mut policy = default_policy.clone();
+            policy.case_rule = case_rule;
+            let request = PortableTokenizeRequest {
+                family_id: "motorola68000",
+                cpu_id: "m68020",
+                dialect_id: "motorola68k",
+                source_line: source,
+                source_stream: PortableTokenizerByteStream::from_source_line(source),
+                line_num: 1,
+                token_policy: policy,
+            };
+            let tokens = if mode == 3 {
+                Vec::new()
+            } else {
+                model.tokenize_with_vm_core(&request, &program).unwrap()
+            };
+            input.extend(program.limits.max_steps_per_line.to_be_bytes());
+            input.extend((program.program.len() as u16).to_be_bytes());
+            input.extend(((source.len() as u16) | 0x0200).to_be_bytes());
+            input.extend(mode.to_be_bytes());
+            input.extend(&program.program);
+            input.extend(source.as_bytes());
+            input.push(0); // Even source storage, as required by the native transport.
+            oracle.extend((if mode == 3 { 6u32 } else { 0 }).to_be_bytes());
+            oracle.extend((tokens.len() as u32).to_be_bytes());
+            for index in 0..2 {
+                let mut capture = Vec::new();
+                if let Some(token) = tokens.get(index) {
+                    let text = match &token.kind {
+                        PortableTokenKind::Identifier(text) | PortableTokenKind::Register(text) => {
+                            text
+                        }
+                        other => panic!("unexpected policy token: {other:?}"),
+                    };
+                    capture.extend(u32::from(fragment_kind_code(&token.kind)).to_be_bytes());
+                    capture.extend((token.span.col_start as u32).to_be_bytes());
+                    capture.extend((token.span.col_end as u32).to_be_bytes());
+                    capture.extend((text.len() as u32).to_be_bytes());
+                    capture.extend(text.as_bytes());
+                }
+                capture.resize(32, 0);
+                oracle.extend(capture);
+            }
+        }
+    }
+    (input, oracle)
+}
+
+#[test]
+fn tokenizer_case_policy_batch_live_oracle() {
+    let (input, oracle) = case_policy_batch();
+    assert!(input.len() < 8192);
+    assert_eq!(oracle.len(), 7 * 72);
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; one bounded fresh native batch"]
+fn tokenizer_case_policy_fs_uae() {
+    let (input, oracle) = case_policy_batch();
+    match crate::fs_uae_smoke::run_tkvm_branch_harness_from_env(&workspace_root(), &input, &oracle)
+        .expect("native tokenizer case-policy proof")
+    {
+        crate::fs_uae_smoke::FsUaeSmokeOutcome::Skipped(reason) => {
+            panic!("native proof required: {reason}")
+        }
+        crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } => {
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].success, "{}\n{}", runs[0].stdout, runs[0].stderr);
+            println!("7 tokenizer policy cases matched live Rust spelling, kind and spans");
+        }
+    }
+}
+
+#[test]
+fn tokenizer_capsule_carries_resolved_package_case_policy() {
+    use vm::runtime_model_core::RuntimeModelCore;
+    for (case_rule, wire) in [
+        (package::TokenCaseRule::AsciiLower, 0u16),
+        (package::TokenCaseRule::Preserve, 1),
+        (package::TokenCaseRule::AsciiUpper, 2),
+    ] {
+        let mut chunks = build_hierarchy_chunks_from_registry(&default_registry()).unwrap();
+        for policy in &mut chunks.token_policies {
+            policy.case_rule = case_rule;
+        }
+        let core = RuntimeModelCore::from_chunks(chunks).unwrap();
+        let resolved = core.resolve_pipeline("m68020", None).unwrap();
+        let capsule = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
+        let tokenizer = u32::from_be_bytes(capsule[40..44].try_into().unwrap()) as usize;
+        let case_rule = tokenizer + crate::native_runtime_package::TOKENIZER_CASE_RULE;
+        assert_eq!(
+            u16::from_be_bytes(capsule[case_rule..case_rule + 2].try_into().unwrap()),
+            wire
+        );
+    }
+}

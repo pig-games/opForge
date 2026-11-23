@@ -4,6 +4,7 @@
 use crate::families::intel8080::Operand;
 use registry::family::EncodeResult;
 
+use super::super::extensions::{cb_form, CB_MEMORY_LANE, CB_PREFIX};
 use super::Z80CpuHandler;
 
 impl Z80CpuHandler {
@@ -13,74 +14,33 @@ impl Z80CpuHandler {
         mnemonic: &str,
         operands: &[Operand],
     ) -> Option<EncodeResult<Vec<u8>>> {
-        if !Self::is_cb_prefixed_instruction(mnemonic) {
-            return None;
-        }
-
-        let upper = mnemonic.to_ascii_uppercase();
-
-        if matches!(upper.as_str(), "BIT" | "SET" | "RES") {
-            if operands.len() != 2 {
+        let (name, base, has_bit) = cb_form(mnemonic)?;
+        let (bit, target) = match (has_bit, operands) {
+            (true, [bit, target]) => {
+                let bit = match Self::cb_bit_value(bit) {
+                    Ok(bit) => bit,
+                    Err(err) => return Some(EncodeResult::error(err)),
+                };
+                (bit, target)
+            }
+            (false, [target]) => (0, target),
+            (true, _) => {
                 return Some(EncodeResult::error(format!(
-                    "{upper} requires exactly two operands"
+                    "{name} requires exactly two operands"
                 )));
             }
-
-            let bit = match Self::cb_bit_value(&operands[0]) {
-                Ok(bit) => bit,
-                Err(err) => return Some(EncodeResult::error(err)),
-            };
-            let (prefix, displacement, reg_code) = match Self::cb_target(&operands[1]) {
-                Ok(target) => target,
-                Err(err) => return Some(EncodeResult::error(err)),
-            };
-
-            let base = match upper.as_str() {
-                "BIT" => 0x40,
-                "RES" => 0x80,
-                "SET" => 0xC0,
-                _ => {
-                    return Some(EncodeResult::error(format!(
-                        "Unsupported CB-prefix mnemonic '{mnemonic}'"
-                    )));
-                }
-            };
-            let opcode = base | (bit << 3) | reg_code;
-            return Some(EncodeResult::Ok(Self::emit_cb_bytes(
-                prefix,
-                displacement,
-                opcode,
-            )));
-        }
-
-        if operands.len() != 1 {
-            return Some(EncodeResult::error(format!(
-                "{upper} requires exactly one operand"
-            )));
-        }
-
-        let (prefix, displacement, reg_code) = match Self::cb_target(&operands[0]) {
+            (false, _) => {
+                return Some(EncodeResult::error(format!(
+                    "{name} requires exactly one operand"
+                )));
+            }
+        };
+        let (prefix, displacement, reg_code) = match Self::cb_target(target) {
             Ok(target) => target,
             Err(err) => return Some(EncodeResult::error(err)),
         };
 
-        let base = match upper.as_str() {
-            "RLC" => 0x00,
-            "RRC" => 0x08,
-            "RL" => 0x10,
-            "RR" => 0x18,
-            "SLA" => 0x20,
-            "SRA" => 0x28,
-            "SLL" => 0x30,
-            "SRL" => 0x38,
-            _ => {
-                return Some(EncodeResult::error(format!(
-                    "Unsupported CB-prefix mnemonic '{mnemonic}'"
-                )));
-            }
-        };
-
-        let opcode = base | reg_code;
+        let opcode = base | (bit << 3) | reg_code;
         Some(EncodeResult::Ok(Self::emit_cb_bytes(
             prefix,
             displacement,
@@ -113,7 +73,7 @@ impl Z80CpuHandler {
             }
             Operand::Indirect(name, _) => {
                 if name.eq_ignore_ascii_case("HL") {
-                    Ok((None, 0, 6))
+                    Ok((None, 0, CB_MEMORY_LANE))
                 } else {
                     Err(format!("invalid CB indirect target '({name})'"))
                 }
@@ -126,7 +86,7 @@ impl Z80CpuHandler {
                 } else {
                     return Err(format!("invalid indexed base '{base}' for CB instruction"));
                 };
-                Ok((Some(prefix), *offset, 6))
+                Ok((Some(prefix), *offset, CB_MEMORY_LANE))
             }
             _ => Err(format!("invalid CB target operand {:?}", operand)),
         }
@@ -140,7 +100,7 @@ impl Z80CpuHandler {
             "E" => Some(3),
             "H" => Some(4),
             "L" => Some(5),
-            "M" => Some(6),
+            "M" => Some(CB_MEMORY_LANE),
             "A" => Some(7),
             _ => None,
         }
@@ -148,8 +108,8 @@ impl Z80CpuHandler {
 
     fn emit_cb_bytes(prefix: Option<u8>, displacement: i8, opcode: u8) -> Vec<u8> {
         match prefix {
-            Some(prefix) => vec![prefix, 0xCB, displacement as u8, opcode],
-            None => vec![0xCB, opcode],
+            Some(prefix) => vec![prefix, CB_PREFIX, displacement as u8, opcode],
+            None => vec![CB_PREFIX, opcode],
         }
     }
 }

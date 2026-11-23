@@ -6,6 +6,10 @@
 	.pub
 LIMIT = 512
 ARENA_BYTES = 16384
+BLANK = 0
+OTHER = 1
+OPEN = 2
+CLOSE = 3
 Row	.struct
 File	.word ?
 Name	.word ?
@@ -39,94 +43,151 @@ clear
 	.bend  ; begin
 
 ; A0=index,A1=source line,D0=line bytes,D1=one-based candidate file ordinal.
-; Record a leading .module name, ignoring all other source lines. This scanner
+; Record a leading .module name, ignoring all unrecognized source lines. This scanner
 ; only selects files; the normal frontend validates any file actually loaded.
 ; D0/CCR=status; other registers preserved.
 line	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
-	movea.l a1, a5
-	move.l d0, d6
 	move.l d1, d7
-space
-	tst.l d6
-	beq.w skip
-	cmpi.b #' ', (a5)
-	beq.w advance
-	cmpi.b #9, (a5)
-	bne.w directive
-advance
-	addq.l #1, a5
-	subq.l #1, d6
-	bra.w space
-directive
-	cmpi.l #8, d6
-	blo.w skip
-	cmpi.b #'.', (a5)+
+	movea.l a1, a0
+	bsr.w scan
+	cmpi.l #OPEN, d0
 	bne.w skip
-	lea Keyword, a4
-	moveq #5, d5
-keywordLoop
-	moveq #0, d0
-	move.b (a5)+, d0
-	bsr.w fold
-	cmp.b (a4)+, d0
-	bne.w skip
-	dbra d5, keywordLoop
-	subi.l #7, d6
-	move.b (a5), d0
-	cmpi.b #' ', d0
-	beq.w nameSpace
-	cmpi.b #9, d0
-	bne.w skip
-nameSpace
-	tst.l d6
-	beq.w skip
-	cmpi.b #' ', (a5)
-	beq.w nextSpace
-	cmpi.b #9, (a5)
-	bne.w nameStart
-nextSpace
-	addq.l #1, a5
-	subq.l #1, d6
-	bra.w nameSpace
-nameStart
-	movea.l a5, a4
-	moveq #0, d5
-nameEnd
-	tst.l d6
-	beq.w append
-	move.b (a5), d0
-	cmpi.b #' ', d0
-	beq.w append
-	cmpi.b #9, d0
-	beq.w append
-	cmpi.b #13, d0
-	beq.w append
-	cmpi.b #';', d0
-	beq.w append
-	addq.l #1, a5
-	addq.l #1, d5
-	subq.l #1, d6
-	cmpi.l #255, d5
+	cmpi.l #255, d1
 	bhi.w skip
-	bra.w nameEnd
-append
-	tst.l d5
-	beq.w skip
+	movea.l a1, a4
+	move.l d1, d5
 	moveq #0, d3
 	bsr.w appendRow
 	bra.w done
 skip
 	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; line
+
+; A0=raw line,D0=readable bytes. Return D0/CCR=BLANK/OTHER/OPEN/CLOSE,
+; D1=name bytes,A1=borrowed name for OPEN; otherwise both outputs are zero.
+; Preserve all other registers, including A0. Only space/tab trivia and literal
+; module boundaries are recognized: no tokenization, validation or effects.
+; The caller owns name limits, indexing and selection; no view is retained.
+scan	.block
+	movem.l d2-d5/a0/a2-a3, -(sp)
+	movea.l a0, a2
+	move.l d0, d2
+	moveq #0, d1
+	suba.l a1, a1
+space
+	tst.l d2
+	beq.w whitespace
+	cmpi.b #' ', (a2)
+	beq.w advance
+	cmpi.b #9, (a2)
+	bne.w directive
+advance
+	addq.l #1, a2
+	subq.l #1, d2
+	bra.w space
+directive
+	cmpi.b #'.', (a2)+
+	bne.w unrecognized
+	subq.l #1, d2
+	beq.w unrecognized
+	moveq #0, d0
+	move.b (a2), d0
+	bsr.w fold
+	lea Keyword, a3
+	moveq #6, d3
+	moveq #OPEN, d4
+	cmpi.b #'m', d0
+	beq.w compareKeyword
+	cmpi.b #'e', d0
+	bne.w unrecognized
+	lea EndKeyword, a3
+	moveq #9, d3
+	moveq #CLOSE, d4
+compareKeyword
+	cmp.l d3, d2
+	blo.w unrecognized
+	move.l d3, d5
+next
+	moveq #0, d0
+	move.b (a2)+, d0
+	bsr.w fold
+	cmp.b (a3)+, d0
+	bne.w unrecognized
+	subq.l #1, d5
+	bne.w next
+	sub.l d3, d2
+	cmpi.l #CLOSE, d4
+	beq.w ending
+	tst.l d2
+	beq.w unrecognized
+	cmpi.b #' ', (a2)
+	beq.w nameSpace
+	cmpi.b #9, (a2)
+	bne.w unrecognized
+nameSpace
+	tst.l d2
+	beq.w unrecognized
+	cmpi.b #' ', (a2)
+	beq.w nameAdvance
+	cmpi.b #9, (a2)
+	bne.w nameStart
+nameAdvance
+	addq.l #1, a2
+	subq.l #1, d2
+	bra.w nameSpace
+nameStart
+	movea.l a2, a1
+name
+	tst.l d2
+	beq.w named
+	move.b (a2)+, d0
+	cmpi.b #' ', d0
+	beq.w named
+	cmpi.b #9, d0
+	beq.w named
+	cmpi.b #13, d0
+	beq.w named
+	cmpi.b #';', d0
+	beq.w named
+	addq.l #1, d1
+	subq.l #1, d2
+	bra.w name
+named
+	tst.l d1
+	bne.w selected
+unrecognized
+	moveq #OTHER, d4
+	bra.w empty
+whitespace
+	moveq #BLANK, d4
+empty
+	moveq #0, d1
+	suba.l a1, a1
+selected
+	move.l d4, d0
+	movem.l (sp)+, d2-d5/a0/a2-a3
+	tst.l d0
+	rts
+ending
+	tst.l d2
+	beq.w selected
+	move.b (a2), d0
+	cmpi.b #' ', d0
+	beq.w selected
+	cmpi.b #9, d0
+	beq.w selected
+	cmpi.b #13, d0
+	beq.w selected
+	cmpi.b #';', d0
+	beq.w selected
+	bra.w unrecognized
+	.bend  ; scan
 
 ; A0=index,A1=basename,D0=bytes,D1=one-based candidate ordinal.
 ; Add a fallback that find ignores if the file declares any explicit module.
@@ -304,5 +365,6 @@ done
 	.endsection
 	.section data, kind=data
 Keyword	.byte "module"
+EndKeyword	.byte "endmodule"
 	.endsection
 	.endmodule

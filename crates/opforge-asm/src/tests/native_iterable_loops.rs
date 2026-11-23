@@ -141,6 +141,19 @@ fn register_context_source(cpu: &str) -> (String, Vec<u8>) {
     )
 }
 
+fn literal_iterator_sources(cpu: &str) -> [(&'static str, String); 2] {
+    let register = if cpu == "68020" { "d0" } else { "a" };
+    [("register-literal", register), ("ordinary-literal", "item")].map(|(case, name)| {
+        (
+            case,
+            source(
+                cpu,
+                &format!(".for {name} in {{1,2}}\n.byte {name}\n.endfor\n"),
+            ),
+        )
+    })
+}
+
 fn growth_source(cpu: &str) -> String {
     let mut body = String::from("item=7\n");
     for value in 0..192 {
@@ -154,6 +167,9 @@ fn growth_source(cpu: &str) -> String {
 fn native_iterable_loops_imported_shadow_rust_oracles() {
     let dir = scratch();
     for cpu in ["68020", "6502"] {
+        for (name, source) in literal_iterator_sources(cpu) {
+            assert_eq!(oracle(&dir.0, &source).unwrap(), [1, 2], "{cpu}/{name}");
+        }
         let (source, expected) = register_context_source(cpu);
         assert_eq!(oracle(&dir.0, &source).unwrap(), expected);
         let mut expected_growth = (0..192).map(|value| value as u8).collect::<Vec<_>>();
@@ -336,6 +352,12 @@ fn native_iterable_loops_fs_uae() {
     );
     let mut attempted = 0;
     for cpu in cpus {
+        for (name, source) in literal_iterator_sources(cpu) {
+            if selected(name, "positive") {
+                attempted += 1;
+                check(name, cpu, &source, false);
+            }
+        }
         if selected("identity-growth", "positive") {
             attempted += 1;
             check("identity-growth", cpu, &growth_source(cpu), false);
@@ -430,6 +452,12 @@ pub(super) fn run_case(
     assert!(runs[0].protocol_completed);
     assert_eq!(runs[0].success, !failure);
     assert_eq!(runs[0].exit_code, Some(if failure { 20 } else { 0 }));
+    assert!(
+        !runs[0]
+            .stdout
+            .contains("package: missing, invalid or incompatible runtime package"),
+        "language tests require a loaded package, including expected failures"
+    );
     if std::env::var("OPFORGE_ITERABLE_MEMORY").as_deref() == Ok("1") {
         let bytes = runs[0]
             .captured_artifacts

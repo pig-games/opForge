@@ -4,6 +4,8 @@
 	.cpu 68020
 	.use opforge.vm.prvm.abi as prvm_abi
 	.use opforge.vm.prvm.runtime
+	.use opforge.tests.prvm.operand_surface_harness as operandTests
+	.use opforge.tests.prvm.prvm_frame_harness as frameTests
 
 SYS_BASE                        = 4
 RETURN_OK                       = 0
@@ -69,6 +71,20 @@ haveDos
 	move.l a1, d1
 	bsr.w putStr
 
+	jsr operandTests.run
+	beq.w operandReady
+	; Fixture stage is the explicit guest exit when a component control fails.
+	move.l d0, d7
+	lea frameTests.FailureText, a1
+	bra.w reportFailure
+operandReady
+	moveq #70, d7
+	jsr frameTests.run
+	beq.w frameReady
+	lea frameTests.FailureText, a1
+	bra.w reportFailure
+frameReady
+	moveq #71, d7
 	bsr.w buildRequestFrame
 	lea RequestFrame(PC), a0
 	move.l #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
@@ -83,11 +99,12 @@ haveDos
 	bsr.w validateExprRequest
 	bne.s reportFailure
 
+	moveq #72, d7
 	bsr.w serviceExprRequest
 	bne.s reportFailure
 
 	lea RequestFrame(PC), a0
-	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, 8(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
 	move.l #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr runtime.prvmRun68000.l
 
@@ -97,9 +114,11 @@ haveDos
 	move.l d2, 8(a0)
 	move.l d3, 12(a0)
 
+	moveq #73, d7
 	bsr.w validateResult
 	bne.s reportFailure
 
+	moveq #74, d7
 	bsr.w runBoundaryCases
 	bne.w reportFailure
 	lea SuccessText(PC), a1
@@ -128,46 +147,44 @@ putStr
 
 buildRequestFrame
 	lea RequestFrame(PC), a0
-	move.l #prvm_abi.PRVM_MAGIC_OPRP, 0(a0)
-	move.w #prvm_abi.PRVM_ABI_VERSION_V1, 4(a0)
-	move.w #prvm_abi.PRVM_REQUEST_FRAME_SIZE, 6(a0)
-	move.w #prvm_abi.PRVM_CALL_MODE_START, 8(a0)
-	move.w #prvm_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, 10(a0)
-	move.l #1, 12(a0)
+	move.l #prvm_abi.PRVM_MAGIC_OPRP, prvm_abi.PRVM_FRAME_MAGIC(a0)
+	move.w #prvm_abi.PRVM_REQUEST_FRAME_SIZE, prvm_abi.PRVM_FRAME_FRAME_SIZE(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_START, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
+	move.w #prvm_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, prvm_abi.PRVM_FRAME_ENTRY_KIND(a0)
+	move.l #1, prvm_abi.PRVM_FRAME_LINE_NUM(a0)
 	lea SourceLine(PC), a1
-	move.l a1, 16(a0)
-	move.l #14, 20(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l #14, prvm_abi.PRVM_FRAME_SOURCE_LEN(a0)
 	lea TokenRecord(PC), a1
-	move.l a1, 24(a0)
-	move.l #4, 28(a0)
-	move.w #prvm_abi.PRVM_TOKEN_RECORD_SIZE, 32(a0)
-	clr.w 34(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_TOKEN_PTR(a0)
+	move.l #4, prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
+	move.w #prvm_abi.PRVM_TOKEN_RECORD_SIZE, prvm_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
+	clr.w prvm_abi.PRVM_FRAME_TOKEN_PADDING(a0)
 	lea LexemeBytes(PC), a1
-	move.l a1, 36(a0)
-	move.l #11, 40(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_LEXEME_PTR(a0)
+	move.l #11, prvm_abi.PRVM_FRAME_LEXEME_LEN(a0)
 	lea ParserProgram(PC), a1
-	move.l a1, 44(a0)
-	move.l #PRVM_SMOKE_PROGRAM_LEN, 48(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l #PRVM_SMOKE_PROGRAM_LEN, prvm_abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	lea ResultBuffer(PC), a1
-	move.l a1, 52(a0)
-	move.l #256, 56(a0)
-	lea DiagnosticBuffer(PC), a1
-	move.l a1, 60(a0)
-	move.l #32, 64(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_RESULT_PTR(a0)
+	move.l #256, prvm_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
+	lea ResultDiagnostic(PC), a1
+	move.l a1, prvm_abi.PRVM_FRAME_DIAGNOSTIC_PTR(a0)
+	move.l #32, prvm_abi.PRVM_FRAME_DIAGNOSTIC_CAPACITY(a0)
 	lea ResumeBuffer(PC), a1
-	move.l a1, 68(a0)
-	move.l #PRVM_RESUME_STATE_SIZE, 72(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_RESUME_PTR(a0)
+	move.l #PRVM_RESUME_STATE_SIZE, prvm_abi.PRVM_FRAME_RESUME_CAPACITY(a0)
 	lea ExprRequestBuffer(PC), a1
-	move.l a1, 76(a0)
-	move.l #32, 80(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_EXPR_REQUEST_PTR(a0)
+	move.l #32, prvm_abi.PRVM_FRAME_EXPR_REQUEST_SIZE(a0)
 	lea ExprResultBuffer(PC), a1
-	move.l a1, 84(a0)
-	move.l #1, 88(a0)
-	move.l #prvm_abi.PRVM_PARSER_CONTRACT_VERSION_V2, 92(a0)
-	move.l #64, 96(a0)
-	clr.l 100(a0)
-	clr.l 104(a0)
-	clr.l 108(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_EXPR_RESULT_PTR(a0)
+	move.l #1, prvm_abi.PRVM_FRAME_EXPR_RESULT_COUNT(a0)
+	move.l #64, prvm_abi.PRVM_FRAME_STEP_BUDGET(a0)
+	clr.l prvm_abi.PRVM_FRAME_FLAGS(a0)
+	clr.l prvm_abi.PRVM_FRAME_RESERVED_FIRST(a0)
+	clr.l prvm_abi.PRVM_FRAME_RESERVED_LAST(a0)
 	rts
 
 ; Build the native expression result slot expected by the resume run.
@@ -177,8 +194,8 @@ buildRequestFrame
 ; CCR: reflects D0.L on return.
 serviceExprRequest
 	lea ExprRequestBuffer(PC), a2
-	move.l 12(a2), d0
-	move.l 16(a2), d1
+	move.l prvm_abi.ExprRequest.StartToken(a2), d0
+	move.l prvm_abi.ExprRequest.EndToken(a2), d1
 	move.l d1, d2
 	sub.l d0, d2
 	cmpi.l #1, d2
@@ -217,10 +234,10 @@ parsedImmediate
 	lea ExprResultBuffer(PC), a1
 	move.w #1, 0(a1)
 	clr.w 2(a1)
-	move.l 8(a2), 4(a1)
-	move.l 20(a2), 8(a1)
-	move.l 4(a0), 12(a1)
-	move.l 8(a0), 16(a1)
+	move.l prvm_abi.ExprRequest.SlotIndex(a2), 4(a1)
+	move.l prvm_abi.ExprRequest.Line(a2), 8(a1)
+	move.l prvm_abi.TokenRecord.SourceStart(a0), 12(a1)
+	move.l prvm_abi.TokenRecord.SourceEnd(a0), 16(a1)
 	clr.l 20(a1)
 	move.l #$FFFFFFFF, 24(a1)
 	clr.l 28(a1)
@@ -248,9 +265,9 @@ writeNativeExprSlot
 	lea NativeExprSlotTable(PC), a1
 	move.w #PRVM_NATIVE_EXPR_STATE_READY, 0(a1)
 	move.w #PRVM_NATIVE_EXPR_KIND_IMM_DEC, 2(a1)
-	move.l 8(a2), 4(a1)
+	move.l prvm_abi.ExprRequest.SlotIndex(a2), 4(a1)
 	move.l d5, 8(a1)
-	move.l 20(a2), 12(a1)
+	move.l prvm_abi.ExprRequest.Line(a2), 12(a1)
 	move.l 4(a0), 16(a1)
 	move.l 8(a0), 20(a1)
 	move.l 12(a0), 24(a1)
@@ -278,23 +295,21 @@ validateExprRequest
 	bne.w invalidExprCursor
 	cmpi.l #PRVM_RESUME_STATE_SIZE, 12(a1)
 	bne.w invalidExprResumeBytes
-	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_VERSION_V2, 0(a0)
+	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, prvm_abi.ExprRequest.Mode(a0)
 	bne.w invalidExprRequest
-	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, 2(a0)
-	bne.w invalidExprRequest
-	tst.l 4(a0)
+	tst.l prvm_abi.ExprRequest.OperandIndex(a0)
 	bne.w invalidExprOperand
-	tst.l 8(a0)
+	tst.l prvm_abi.ExprRequest.SlotIndex(a0)
 	bne.w invalidExprSlot
-	cmpi.l #3, 12(a0)
+	cmpi.l #3, prvm_abi.ExprRequest.StartToken(a0)
 	bne.w invalidExprStart
-	cmpi.l #4, 16(a0)
+	cmpi.l #4, prvm_abi.ExprRequest.EndToken(a0)
 	bne.w invalidExprEnd
-	cmpi.l #1, 20(a0)
+	cmpi.l #1, prvm_abi.ExprRequest.Line(a0)
 	bne.w invalidExprBoundary
-	cmpi.l #12, 24(a0)
+	cmpi.l #12, prvm_abi.ExprRequest.SourceStart(a0)
 	bne.w invalidExprBoundary
-	cmpi.l #15, 28(a0)
+	cmpi.l #15, prvm_abi.ExprRequest.SourceEnd(a0)
 	bne.w invalidExprBoundary
 	lea ResumeBuffer(PC), a0
 	cmpi.l #PRVM_RESUME_MAGIC, 0(a0)
@@ -600,21 +615,21 @@ nextCase
 	bsr.w buildRequestFrame
 	lea RequestFrame(PC), a0
 	lea BoundarySource(PC), a1
-	move.l a1, 16(a0)
-	move.l #64, 20(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l #64, prvm_abi.PRVM_FRAME_SOURCE_LEN(a0)
 	lea BoundaryTokens(PC), a1
-	move.l a1, 24(a0)
-	move.l 12(a4), 28(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_TOKEN_PTR(a0)
+	move.l 12(a4), prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
 	movea.l 0(a4), a1
-	move.l a1, 44(a0)
-	move.l 4(a4), 48(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l 4(a4), prvm_abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	lea BoundaryResults(PC), a1
-	move.l a1, 52(a0)
-	move.l #1024, 56(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_RESULT_PTR(a0)
+	move.l #1024, prvm_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
 	lea BoundaryExprResults(PC), a1
-	move.l a1, 84(a0)
-	move.l #16, 88(a0)
-	move.l #256, 96(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_EXPR_RESULT_PTR(a0)
+	move.l #16, prvm_abi.PRVM_FRAME_EXPR_RESULT_COUNT(a0)
+	move.l #256, prvm_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	movea.l 8(a4), a1
 	lea BoundaryTokens(PC), a0
 	move.l 12(a4), d6
@@ -658,35 +673,33 @@ expressionRequest
 	bcc fail
 	movea.l BoundaryExpected, a2
 	lea ExprRequestBuffer(PC), a0
-	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_VERSION_V2, 0(a0)
-	bne fail
-	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, 2(a0)
+	cmpi.w #prvm_abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, prvm_abi.ExprRequest.Mode(a0)
 	bne fail
 	move.l (a2)+, d0
-	cmp.l 12(a0), d0
+	cmp.l prvm_abi.ExprRequest.StartToken(a0), d0
 	bne fail
 	move.l (a2)+, d0
-	cmp.l 16(a0), d0
+	cmp.l prvm_abi.ExprRequest.EndToken(a0), d0
 	bne fail
 	move.l (a2)+, d0
-	cmp.l 4(a0), d0
+	cmp.l prvm_abi.ExprRequest.OperandIndex(a0), d0
 	bne fail
 	move.l (a2)+, d0
-	cmp.l 8(a0), d0
+	cmp.l prvm_abi.ExprRequest.SlotIndex(a0), d0
 	bne fail
 	move.l a2, BoundaryExpected
 	addq.l #1, BoundaryRequestCount
-	move.l 8(a0), d0
+	move.l prvm_abi.ExprRequest.SlotIndex(a0), d0
 	cmpi.l #16, d0
 	bcc fail
 	lsl.l #5, d0
 	lea BoundaryExprResults(PC), a1
 	adda.l d0, a1
 	move.w #1, 0(a1)
-	move.l 12(a0), d0
-	cmp.l 16(a0), d0
+	move.l prvm_abi.ExprRequest.StartToken(a0), d0
+	cmp.l prvm_abi.ExprRequest.EndToken(a0), d0
 	bne ready
-	tst.l 4(a0)
+	tst.l prvm_abi.ExprRequest.OperandIndex(a0)
 	beq emptyZero
 	move.w #2, 0(a1)
 	bra ready
@@ -701,15 +714,15 @@ ready
 	move.w #2, 0(a1)
 service
 	clr.w 2(a1)
-	move.l 8(a0), 4(a1)
-	move.l 20(a0), 8(a1)
-	move.l 24(a0), 12(a1)
-	move.l 28(a0), 16(a1)
-	move.l 8(a0), 20(a1)
+	move.l prvm_abi.ExprRequest.SlotIndex(a0), 4(a1)
+	move.l prvm_abi.ExprRequest.Line(a0), 8(a1)
+	move.l prvm_abi.ExprRequest.SourceStart(a0), 12(a1)
+	move.l prvm_abi.ExprRequest.SourceEnd(a0), 16(a1)
+	move.l prvm_abi.ExprRequest.SlotIndex(a0), 20(a1)
 	move.l #$FFFFFFFF, 24(a1)
 	clr.l 28(a1)
 	lea RequestFrame(PC), a0
-	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, 8(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
 	bra run
 success
 	cmpi.l #5, BoundaryZeroCount
@@ -737,32 +750,32 @@ validateMalformedResumes	.block
 	bsr.w serviceExprRequest
 	bne fail
 	lea RequestFrame(PC), a0
-	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, 8(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
 	lea ResumeBuffer(PC), a4
-	move.w 6(a4), d4
-	addq.w #4, 6(a4)
+	move.w runtime.Resume.Bytes(a4), d4
+	addq.w #4, runtime.Resume.Bytes(a4)
 	bsr.w reject
 	bne fail
-	move.w d4, 6(a4)
-	move.l 16(a4), d4
-	subq.l #1, 16(a4)
+	move.w d4, runtime.Resume.Bytes(a4)
+	move.l runtime.Resume.ProgramCursor(a4), d4
+	subq.l #1, runtime.Resume.ProgramCursor(a4)
 	bsr.w reject
 	bne fail
-	move.l d4, 16(a4)
-	move.l 12(a4), d4
-	addq.l #1, 12(a4)
+	move.l d4, runtime.Resume.ProgramCursor(a4)
+	move.l runtime.Resume.SlotIndex(a4), d4
+	addq.l #1, runtime.Resume.SlotIndex(a4)
 	bsr.w reject
 	bne fail
-	move.l d4, 12(a4)
+	move.l d4, runtime.Resume.SlotIndex(a4)
 	move.l #5, PRVM_RESUME_CHECKPOINT_DEPTH(a4)
 	bsr.w reject
 	bne fail
 	clr.l PRVM_RESUME_CHECKPOINT_DEPTH(a4)
-	move.l 24(a4), d4
-	move.l #$FFFFFFFF, 24(a4)
+	move.l runtime.Resume.TokenCursor(a4), d4
+	move.l #$FFFFFFFF, runtime.Resume.TokenCursor(a4)
 	bsr.w reject
 	bne fail
-	move.l d4, 24(a4)
+	move.l d4, runtime.Resume.TokenCursor(a4)
 	lea ExprResultBuffer(PC), a0
 	move.w #1, 2(a0)
 	bsr.w rejectExpression
@@ -777,17 +790,26 @@ validateMalformedResumes	.block
 	bsr.w buildRequestFrame
 	lea RequestFrame(PC), a0
 	lea BoundaryProgramNestedCheckpoint(PC), a1
-	move.l a1, 44(a0)
-	move.l #23, 48(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l #23, prvm_abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	move.l #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr runtime.prvmRun68000.l
 	cmpi.l #prvm_abi.PRVM_STATUS_EXPR_REQUEST, d0
 	bne fail
 	lea RequestFrame(PC), a0
-	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, 8(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
 	lea ResumeBuffer(PC), a4
 	move.l #$FFFFFFFF, PRVM_RESUME_CHECKPOINT_COUNT(a4)
 	bsr.w reject
+	bne fail
+	; Macro descriptors remain start-only with the version-free request frame.
+	bsr.w buildRequestFrame
+	lea RequestFrame(PC), a0
+	move.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, prvm_abi.PRVM_FRAME_ENTRY_KIND(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_RESUME, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
+	move.l #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
+	jsr runtime.prvmRun68000.l
+	cmpi.l #prvm_abi.PRVM_STATUS_INVALID_ARGUMENT, d0
 	bne fail
 	clr.l d0
 	rts
@@ -1131,10 +1153,10 @@ SmokeResultBytes
 	.long 0
 
 RequestFrame
-	.fill byte, 112, 0
+	.fill byte, prvm_abi.PRVM_REQUEST_FRAME_SIZE, 0
 ResultBuffer
 	.fill byte, 256, 0
-DiagnosticBuffer
+ResultDiagnostic
 	.fill byte, 32, 0
 ResumeBuffer
 	.fill byte, PRVM_RESUME_STATE_SIZE, 0
@@ -1148,5 +1170,5 @@ NativeExprSlotTable
 	.priv
 
 	.endsection
-	.output "build/prvm_smoke.hunk", format=hunk, sections=entry, code
+	.output "build/prvm_smoke.hunk", format=hunk, sections=entry, code, data, bss
 	.endmodule

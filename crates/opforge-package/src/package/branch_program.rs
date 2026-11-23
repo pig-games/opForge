@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral candidate-width programs carried by `SEMV` v5.
+//! CPU-neutral candidate-width programs carried by branch VM v1.
 
-use super::{EncodingEndian, OpcpuCodecError, SEMANTIC_VM_OPCODE_VERSION_V5};
+use super::{EncodingEndian, OpcpuCodecError, BRANCH_VM_OPCODE_VERSION_V1};
 
 const OP_CHOOSE: u8 = 0x01;
 const OP_END: u8 = 0xff;
 const MAX_CANDIDATES: usize = 16;
 const MAX_SUFFIX_BYTES: usize = 8;
+const OPCODE_OVERRIDE_FLAG: u8 = 0x80;
+const PROJECT_PROVISIONAL_FLAG: u8 = 0x80;
 const MAX_RESERVED_VALUES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchCandidateSpec {
     pub id: u8,
     pub automatic_classes: u8,
+    /// Replaces the first output byte when set. The opcode input is still validated.
+    pub opcode_override: Option<u8>,
     pub suffix: Vec<u8>,
     pub displacement_width: u8,
     pub endian: EncodingEndian,
@@ -28,6 +32,8 @@ pub struct BranchProgramSpec {
     pub opcode_input: u8,
     pub target_input: u8,
     pub unresolved_candidate: u8,
+    /// Let sizing project an estimated target before falling back to the placeholder.
+    pub project_provisional_target: bool,
     pub candidates: Vec<BranchCandidateSpec>,
 }
 
@@ -123,14 +129,27 @@ pub fn compile_branch_program(spec: &BranchProgramSpec) -> Result<Vec<u8>, Opcpu
         canonical.opcode_input,
         canonical.target_input,
         canonical.unresolved_candidate,
-        canonical.candidates.len() as u8,
+        canonical.candidates.len() as u8
+            | if canonical.project_provisional_target {
+                PROJECT_PROVISIONAL_FLAG
+            } else {
+                0
+            },
     ];
     for candidate in &canonical.candidates {
         out.extend_from_slice(&[
             candidate.id,
             candidate.automatic_classes,
-            candidate.suffix.len() as u8,
+            candidate.suffix.len() as u8
+                | if candidate.opcode_override.is_some() {
+                    OPCODE_OVERRIDE_FLAG
+                } else {
+                    0
+                },
         ]);
+        if let Some(opcode) = candidate.opcode_override {
+            out.push(opcode);
+        }
         out.extend_from_slice(&candidate.suffix);
         out.extend_from_slice(&[
             candidate.displacement_width,
@@ -147,7 +166,7 @@ pub fn compile_branch_program(spec: &BranchProgramSpec) -> Result<Vec<u8>, Opcpu
         }
     }
     out.push(OP_END);
-    validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &out)?;
+    validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &out)?;
     Ok(out)
 }
 
@@ -155,7 +174,7 @@ pub fn decode_branch_program(
     version: u16,
     bytes: &[u8],
 ) -> Result<BranchProgramSpec, OpcpuCodecError> {
-    if version != SEMANTIC_VM_OPCODE_VERSION_V5 {
+    if version != BRANCH_VM_OPCODE_VERSION_V1 {
         return Err(invalid(format!("unsupported branch VM version {version}")));
     }
     let mut pc = 0usize;
@@ -181,7 +200,9 @@ pub fn decode_branch_program(
     let opcode_input = take_u8(&mut pc)?;
     let target_input = take_u8(&mut pc)?;
     let unresolved_candidate = take_u8(&mut pc)?;
-    let count = take_u8(&mut pc)? as usize;
+    let flags_and_count = take_u8(&mut pc)?;
+    let project_provisional_target = flags_and_count & PROJECT_PROVISIONAL_FLAG != 0;
+    let count = usize::from(flags_and_count & !PROJECT_PROVISIONAL_FLAG);
     if count == 0 || count > MAX_CANDIDATES {
         return Err(invalid("branch program candidate count must be 1..=16"));
     }
@@ -189,10 +210,16 @@ pub fn decode_branch_program(
     for _ in 0..count {
         let id = take_u8(&mut pc)?;
         let automatic_classes = take_u8(&mut pc)?;
-        let suffix_len = take_u8(&mut pc)? as usize;
+        let flags_and_length = take_u8(&mut pc)?;
+        let suffix_len = usize::from(flags_and_length & !OPCODE_OVERRIDE_FLAG);
         if suffix_len > MAX_SUFFIX_BYTES {
             return Err(invalid("branch candidate suffix exceeds 8 bytes"));
         }
+        let opcode_override = if flags_and_length & OPCODE_OVERRIDE_FLAG != 0 {
+            Some(take_u8(&mut pc)?)
+        } else {
+            None
+        };
         let suffix_end = pc
             .checked_add(suffix_len)
             .filter(|end| *end <= bytes.len())
@@ -219,6 +246,7 @@ pub fn decode_branch_program(
         candidates.push(BranchCandidateSpec {
             id,
             automatic_classes,
+            opcode_override,
             suffix,
             displacement_width,
             endian,
@@ -237,10 +265,16 @@ pub fn decode_branch_program(
         opcode_input,
         target_input,
         unresolved_candidate,
+        project_provisional_target,
         candidates,
     };
     validate_spec(&spec)?;
     Ok(spec)
+}
+
+/// Read the sizing policy from a branch program whose framing is validated.
+pub fn branch_projects_provisional_target(program: &[u8]) -> bool {
+    program.get(4).is_some_and(|flags| flags & PROJECT_PROVISIONAL_FLAG != 0)
 }
 
 pub fn validate_branch_program(version: u16, bytes: &[u8]) -> Result<(), OpcpuCodecError> {

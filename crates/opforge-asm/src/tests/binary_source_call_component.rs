@@ -48,10 +48,15 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
         if index != 0 {
             record.push(4);
         }
-        // Match frontend allocation after a module name: an unqualified
-        // lexical call name follows the package's initial name arena.
+        // Begin binds ASCII and PETSCII source encodings; the source then
+        // binds its module and CPU names before this unqualified call name.
+        // Keep that allocation model explicit in the complete record oracle.
+        const SOURCE_ENCODING_NAMES: u16 = 2;
+        const MODULE_AND_CPU_NAMES: u16 = 2;
         record.push(7);
-        let callee = exported_names.checked_add(2).unwrap();
+        let callee = exported_names
+            .checked_add(SOURCE_ENCODING_NAMES + MODULE_AND_CPU_NAMES)
+            .unwrap();
         record.extend([0, (callee >> 8) as u8, callee as u8, 0]);
         record.push(14);
         for (argument, register) in [left, right].into_iter().enumerate() {
@@ -77,6 +82,7 @@ fn source(output_bytes: usize) -> String {
         r#".module prepare_probe
 .cpu 68020
 .use opforge.assembler.prepare.prepare as prepare
+.use opforge.packages.validation as validation
 EXEC_OPEN_LIBRARY = -552
 EXEC_CLOSE_LIBRARY = -414
 DOS_OPEN = -30
@@ -87,6 +93,14 @@ MODE_NEWFILE = 1006
 .pub
 start .block
  movem.l d2-d7/a2-a6,-(sp)
+ lea Payload,a0
+ move.l #PayloadEnd-Payload,d0
+ suba.l a1,a1
+ jsr validation.validate
+ beq.w admitted
+ moveq #20,d0
+ bra.w done
+admitted
  lea Record,a0
  lea Output+4,a1
  lea Payload,a2
@@ -140,6 +154,7 @@ DosName .byte "dos.library",0
 OutputName .byte "Work:prepared.bin",0
 .align 2
 Payload .incbin "package.bin"
+PayloadEnd
 Record .incbin "record.bin"
 .endsection
 .section bss,kind=bss
@@ -169,21 +184,29 @@ fn assemble_source(
     std::fs::write(scratch.join("record.bin"), record).unwrap();
     let input = scratch.join("entry.asm");
     std::fs::write(&input, source).unwrap();
+    // Test-only comparison selects native source ownership; fixtures and live
+    // exact-artifact oracle remain identical for reference and current builds.
+    let native_root = std::env::var_os("OPFORGE_COMPARE_NATIVE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.to_path_buf());
     let argv = vec![
         "opForge".to_owned(),
         input.to_string_lossy().into_owned(),
         "--cpu".into(),
         "68020".into(),
         "-M".into(),
-        root.join("native/motorola68000")
+        native_root
+            .join("native/motorola68000")
             .to_string_lossy()
             .into_owned(),
         "-I".into(),
-        root.join("native/motorola68000/amigaos")
+        native_root
+            .join("native/motorola68000/amigaos")
             .to_string_lossy()
             .into_owned(),
         "-I".into(),
-        root.join("native/motorola68000/amigaos/debug")
+        native_root
+            .join("native/motorola68000/amigaos/debug")
             .to_string_lossy()
             .into_owned(),
     ];
@@ -204,7 +227,12 @@ fn assemble_source(
 
 fn frontend_source(package: &[u8], output_bytes: usize) -> String {
     let dictionary = u32::from_be_bytes(package[12..16].try_into().unwrap());
-    let setup = r#" lea Frame,a0
+    let setup = r#" lea Payload,a0
+ move.l #PayloadEnd-Payload,d0
+ suba.l a1,a1
+ jsr validation.validate
+ lea Frame,a0
+ bne.w frontendDone
  move.l #Payload,frontend.Frame.Package(a0)
  move.l #FrontendScratch,frontend.Frame.Scratch(a0)
  lea Output+4,a1
@@ -450,6 +478,129 @@ fn compact_call_preparation_component_fs_uae() {
     };
     let result = run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
         .expect("fresh actual native call preparation component completion");
+    let FsUaeSmokeOutcome::Completed { runs } = result else {
+        panic!("native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed);
+    assert_eq!(runs[0].exit_code, Some(0));
+    assert!(runs[0].success);
+}
+
+// Diagnostic representation check: frontend.line includes nested preparation.
+// Compare its complete record with the current canonical operand contract; this
+// is not instruction semantic parity or an oracle derived from native output.
+fn nested_member_frontend_fixture(postfix: bool) -> (Vec<u8>, Vec<u8>, String) {
+    let (package, _) = fixture();
+    let core = RuntimeModelCore::from_registry(&default_registry()).unwrap();
+    let resolved = core.resolve_pipeline("m68030", None).unwrap();
+    let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
+    let name = |text: &str, qualifier| {
+        let id = numeric
+            .names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(text))
+            .unwrap() as u16;
+        [0, (id >> 8) as u8, id as u8, qualifier]
+    };
+    let qualifier = |text: &str| {
+        (numeric
+            .qualifiers
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(text))
+            .unwrap()
+            + 1) as u8
+    };
+    let mut record = vec![0, 1, 0, 3];
+    record.extend(name("move", qualifier("w")));
+    // Current compact scalar capsule: tag, payload size, PUSH_LITERAL 4, END.
+    // This is the literal fixture contract reused by native identity/path probes.
+    let four = [0x81, 3, 0x13, 4, 0];
+    record.extend([14, 14]);
+    record.extend(four);
+    record.extend([15, 7]);
+    // The package member field persists with no acquisition-only qualifier.
+    record.extend(name("w", 0));
+    record.push(4);
+    record.extend(name("a0", 0));
+    record.push(4);
+    // Prepared multiplication node: tag, payload bytes, operator, left size.
+    let index = name("d1", qualifier("l"));
+    record.extend([
+        0x82,
+        (2 + index.len() + four.len()) as u8,
+        20,
+        index.len() as u8,
+    ]);
+    record.extend(index);
+    record.extend(four);
+    record.extend([15, 4]);
+    record.extend(name("d0", 0));
+    record[0] = (record.len() - 1) as u8;
+    let source = frontend_source(&package, 4 + record.len()).replace(
+        " cas2.w .pair(d0,d1),.pair(d2,d3),.pair((a0),(a1))",
+        if postfix {
+            " MOVE.W 4.W(A0,D1.L*4),D0"
+        } else {
+            " MOVE.W (4.W,A0,D1.L*4),D0"
+        },
+    );
+    (package, record, source)
+}
+
+#[test]
+fn compact_nested_member_frontend_component_host_assembly() {
+    for postfix in [false, true] {
+        let (package, record, source) = nested_member_frontend_fixture(postfix);
+        let scratch = scratch();
+        assert!(
+            !assemble_source(&workspace_root(), &scratch.0, &package, &record, &source).is_empty()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; diagnostic exact prepared nested 4.W frontend record"]
+fn compact_nested_member_frontend_component_fs_uae() {
+    run_nested_member_frontend_component(false);
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; postfix member retains canonical prepared field identity"]
+fn compact_postfix_member_frontend_component_fs_uae() {
+    run_nested_member_frontend_component(true);
+}
+
+fn run_nested_member_frontend_component(postfix: bool) {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    let root = workspace_root();
+    let scratch = scratch();
+    let (package, record, source) = nested_member_frontend_fixture(postfix);
+    let image = assemble_source(&root, &scratch.0, &package, &record, &source);
+    let mut expected = vec![0; 4];
+    expected.extend_from_slice(&record);
+    let case = OpforgeNativeCliParityCase {
+        name: if postfix {
+            "actual-postfix-member-frontend-component"
+        } else {
+            "actual-nested-member-frontend-component"
+        },
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(source.as_bytes()),
+        command_template: Some(""),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &[],
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/frontend-status.bin",
+            rust_oracle: &expected,
+        },
+    };
+    let result = run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
+        .expect("fresh actual nested member frontend completion");
     let FsUaeSmokeOutcome::Completed { runs } = result else {
         panic!("native execution required")
     };

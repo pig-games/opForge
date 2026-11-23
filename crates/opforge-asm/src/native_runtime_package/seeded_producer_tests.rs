@@ -1,38 +1,30 @@
 use super::*;
 
-fn catalog() -> (RuntimeModelCore, Vec<ResolvedHierarchy>, Vec<String>) {
+use crate::native_package_build::{catalog_cpu_aliases, catalog_name_seed, package_targets};
+
+fn catalog() -> (
+    RuntimeModelCore,
+    Vec<ResolvedHierarchy>,
+    Vec<String>,
+    BTreeMap<String, String>,
+) {
     let mut registry = registry::ModuleRegistry::new();
     families::register_intel8080_family_stack(&mut registry);
     families::register_motorola6800_family_stack(&mut registry);
     families::register_motorola68000_family_stack(&mut registry);
     families::register_mos6502_family_stack(&mut registry);
     let core = RuntimeModelCore::from_registry(&registry).unwrap();
-    let mut pipelines = BTreeMap::new();
-    for cpu in registry.cpu_ids() {
-        let family = registry.cpu_family_id(cpu).unwrap();
-        for dialect in registry.dialect_ids_for_family(family) {
-            let resolved = core.resolve_pipeline(cpu.as_str(), Some(&dialect)).unwrap();
-            pipelines.insert(
-                (resolved.cpu_id.clone(), resolved.dialect_id.clone()),
-                resolved,
-            );
-        }
-    }
-    let pipelines = pipelines.into_values().collect::<Vec<_>>();
-    // Obtain the prefix from its existing owner; never sort or reconstruct its IDs.
-    let mut seed = prepare_package_with_names(&core, &pipelines[0])
+    let pipelines = package_targets(&registry)
         .unwrap()
-        .names;
-    seed.truncate(core.interned_ids.len());
-    let mut seen = seed.iter().cloned().collect::<BTreeSet<_>>();
-    for pipeline in &pipelines {
-        for name in prepare_package_with_names(&core, pipeline).unwrap().names {
-            if seen.insert(name.clone()) {
-                seed.push(name);
-            }
-        }
-    }
-    (core, pipelines, seed)
+        .iter()
+        .map(|target| {
+            core.resolve_pipeline(&target.cpu, Some(&target.dialect))
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let seed = catalog_name_seed(&core, &pipelines).unwrap();
+    let aliases = catalog_cpu_aliases(&registry).unwrap();
+    (core, pipelines, seed, aliases)
 }
 
 fn remap_projection(projection: &mut Projection, map: &impl Fn(u16) -> u16) {
@@ -50,6 +42,7 @@ fn remap_projection(projection: &mut Projection, map: &impl Fn(u16) -> u16) {
         }
         Projection::TupleNamedRegister { name, .. }
         | Projection::NamedRegister { name, .. }
+        | Projection::BareRegisterUpdate { name, .. }
         | Projection::TargetMember {
             qualifier: name, ..
         }
@@ -62,8 +55,12 @@ fn remap_projection(projection: &mut Projection, map: &impl Fn(u16) -> u16) {
         | Projection::TupleQualifiedRegister {
             qualifier: name, ..
         } => *name = map(*name),
-        Projection::ValueProgram { program, source }
-        | Projection::RequiredValueProgram { program, source } => {
+        Projection::ValueProgram {
+            program, source, ..
+        }
+        | Projection::RequiredValueProgram {
+            program, source, ..
+        } => {
             *program = map(*program);
             remap_projection(source, map);
         }
@@ -82,11 +79,26 @@ fn normalize(package: &mut BinarySourcePackage, baseline: &BinarySourcePackage) 
         .collect::<BTreeMap<_, _>>();
     let names = package.names.clone();
     let map = |id: u16| ids[names[usize::from(id)].as_str()];
+    let mut surface_rows = types::operand_surface::validate_plan(
+        &package.operand_source_plan,
+        package.names.len(),
+        package.qualifiers.len(),
+    )
+    .unwrap();
+    for row in &mut surface_rows {
+        row.mnemonic = map(row.mnemonic);
+        row.callee = map(row.callee);
+    }
+    package.operand_source_plan = types::operand_surface::encode_plan(&surface_rows).unwrap();
     for directive in &mut package.state.directives {
         directive.head = map(directive.head);
-        for argument in &mut directive.arguments {
-            if argument.kind == 0 {
-                argument.matched = u32::from(map(argument.matched.try_into().unwrap()));
+        for option in &mut directive.options {
+            for name in option
+                .names
+                .iter_mut()
+                .chain(option.rules.iter_mut().flat_map(|rule| &mut rule.names))
+            {
+                *name = map(*name);
             }
         }
     }
@@ -101,12 +113,13 @@ fn normalize(package: &mut BinarySourcePackage, baseline: &BinarySourcePackage) 
         row.mnemonic = map(row.mnemonic);
         row.mode = map(row.mode);
     }
-    for row in package
+    for name in package
         .semantic_programs
         .iter_mut()
-        .chain(&mut package.value_programs)
+        .map(|row| &mut row.name)
+        .chain(package.value_programs.iter_mut().map(|row| &mut row.name))
     {
-        row.name = map(row.name);
+        *name = map(*name);
     }
     for row in &mut package.member_bindings {
         row.mnemonic = map(row.mnemonic);
@@ -172,9 +185,27 @@ fn normalize(package: &mut BinarySourcePackage, baseline: &BinarySourcePackage) 
     });
 }
 
+fn wire_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_be_bytes(bytes[offset..offset + 2].try_into().unwrap())
+}
+
+fn wire_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
 #[test]
-fn seeded_catalog_preserves_pipeline_semantics_and_wire_size() {
-    let (core, pipelines, seed) = catalog();
+fn name_fingerprint_preserves_order_and_boundaries() {
+    let names = ["ab".into(), "c".into()];
+    let reordered = ["c".into(), "ab".into()];
+    let reframed = ["a".into(), "bc".into()];
+    assert_ne!(name_domain(&names), name_domain(&reordered));
+    assert_ne!(name_domain(&names), name_domain(&reframed));
+}
+
+#[test]
+fn seeded_catalog_preserves_pipeline_semantics_and_shared_wire_identity() {
+    let (core, pipelines, seed, aliases) = catalog();
+    let mut catalog_packages = Vec::new();
     assert!(seed.len() < u16::MAX as usize);
     eprintln!(
         "seed: {} names, {} spelling bytes, {} pipelines; core prefix {}",
@@ -216,15 +247,48 @@ fn seeded_catalog_preserves_pipeline_semantics_and_wire_size() {
             "{} {}",
             resolved.cpu_id, resolved.dialect_id
         );
-        let old_wire = prepare_package(&core, resolved).unwrap();
-        let wire = prepare_package_with_name_seed(&core, resolved, &seed).unwrap();
+        let wire = prepare_package_with_name_seed(&core, resolved, &seed, &aliases).unwrap();
         assert_eq!(wire.names, seed);
+        assert_eq!(&wire.bytes[..4], b"BS52");
+        assert_eq!(wire_u16(&wire.bytes, 62) as usize, seed.len());
+        let domain =
+            u64::from_be_bytes(wire.bytes[NAME_DOMAIN..NAME_DOMAIN + 8].try_into().unwrap());
+        assert_ne!(domain, 0);
+        assert_eq!(domain, name_domain(&seed));
+        let mut facets = BTreeMap::new();
+        let mut offset = wire_u32(&wire.bytes, 8) as usize;
+        for _ in 0..wire_u32(&wire.bytes, DICTIONARY_COUNT) {
+            let len = wire_u16(&wire.bytes, offset) as usize;
+            let id = wire_u16(&wire.bytes, offset + 2);
+            let qualifier = wire.bytes[offset + 4];
+            let roles = wire.bytes[offset + 5];
+            let spelling = std::str::from_utf8(&wire.bytes[offset + 6..offset + 6 + len]).unwrap();
+            if roles & DictionaryRoleFlags::CPU_ARGUMENT.0 != 0 {
+                assert_eq!(roles, DictionaryRoleFlags::CPU_ARGUMENT.0);
+                assert_eq!(qualifier, 0);
+                assert!(facets
+                    .insert(spelling, seed[id as usize].as_str())
+                    .is_none());
+            }
+            offset += (6 + len).next_multiple_of(2);
+        }
         assert_eq!(
-            wire.bytes.len(),
-            old_wire.len(),
-            "host-only names must add no spelling payload"
+            facets,
+            aliases
+                .iter()
+                .map(|(spelling, canonical)| (spelling.as_str(), canonical.as_str()))
+                .collect()
         );
-        assert_eq!(&wire.bytes[..4], b"BS38");
+        catalog_packages.push(wire.bytes);
+    }
+    set_catalog_dictionary_capacity(&mut catalog_packages);
+    let capacity = catalog_packages
+        .iter()
+        .map(|wire| wire_u32(wire, DICTIONARY_COUNT))
+        .max()
+        .unwrap();
+    for wire in &catalog_packages {
+        assert_eq!(wire_u32(wire, DICTIONARY_CAPACITY), capacity);
     }
     for (cpu, mnemonic, opcode) in [
         ("8085", "nop", 0x00),
@@ -250,7 +314,7 @@ fn seeded_catalog_preserves_pipeline_semantics_and_wire_size() {
 
 #[test]
 fn seeded_catalog_rejects_invalid_prefix_capacity_and_missing_identities() {
-    let (core, _, seed) = catalog();
+    let (core, _, seed, aliases) = catalog();
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let mut invalid = seed.clone();
     invalid.swap(0, 1);
@@ -311,9 +375,69 @@ fn seeded_catalog_rejects_invalid_prefix_capacity_and_missing_identities() {
         .collect::<Vec<_>>();
     assert!(missing_acquisition.starts_with(&prefix));
     assert!(
-        prepare_package_with_name_seed(&core, &resolved, &missing_acquisition)
+        prepare_package_with_name_seed(&core, &resolved, &missing_acquisition, &aliases)
             .err()
             .unwrap()
             .contains("acquisition identity")
     );
+}
+
+#[test]
+fn operand_source_exact_qualifier_has_acquisition_dictionary_witness() {
+    let mut registry = registry::ModuleRegistry::new();
+    families::register_motorola68000_family_stack(&mut registry);
+    let mut core = RuntimeModelCore::from_registry(&registry).unwrap();
+    let descriptor = core
+        .operand_source_forms
+        .iter_mut()
+        .find(|row| row.mnemonic == "cas2" && row.operand == 0)
+        .unwrap();
+    descriptor.qualifier = package::OperandSourceQualifier::Exact("surfaceonly".into());
+    let resolved = core.resolve_pipeline("m68020", None).unwrap();
+    let mut numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
+    let rows = types::operand_surface::validate_plan(
+        &numeric.operand_source_plan,
+        numeric.names.len(),
+        numeric.qualifiers.len(),
+    )
+    .unwrap();
+    let row = rows.iter().find(|row| row.qualifier != 0).unwrap();
+    let wire = prepare_package(&core, &resolved).unwrap();
+    let mut offset = u32::from_be_bytes(wire[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_be_bytes(wire[12..16].try_into().unwrap()) as usize;
+    let mut witnesses = Vec::new();
+    for _ in 0..count {
+        let bytes = u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap()) as usize;
+        let name = u16::from_be_bytes(wire[offset + 2..offset + 4].try_into().unwrap());
+        let qualifier = wire[offset + 4];
+        if qualifier == row.qualifier {
+            witnesses.push((name, wire[offset + 6..offset + 6 + bytes].to_vec()));
+        }
+        offset = (offset + 6 + bytes + 1) & !1;
+    }
+    assert!(
+        witnesses.contains(&(row.mnemonic, b"cas2.surfaceonly".to_vec())),
+        "exact OSFM qualifier must survive acquisition in the existing qualified-head dictionary"
+    );
+    // An explicit alias owns its existing qualifier mapping. The producer must
+    // reject an unreachable source-form domain instead of overwriting that alias
+    // or emitting a package the native reader will reject.
+    numeric
+        .aliases
+        .push(vm::binary_source_package::NumericAlias {
+            spelling: row.mnemonic,
+            spelling_qualifier: Some(row.qualifier - 1),
+            mnemonic: row.mnemonic,
+            qualifier: None,
+        });
+    let error = prepare_numeric_package(
+        &core,
+        &resolved,
+        numeric,
+        None,
+        package_target(&resolved).unwrap(),
+    )
+    .err()
+    .expect("explicit alias must retain precedence");
+    assert!(error.contains("qualifier is unreachable"), "{error}");
 }

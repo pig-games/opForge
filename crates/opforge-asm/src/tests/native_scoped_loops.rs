@@ -298,7 +298,7 @@ fn native_scoped_loops_fs_uae() {
                     *expected,
                     "Rust gap oracle {cpu}/{name}"
                 );
-                run_gap(&root, &image, cpu, name, &source);
+                super::native_source_cases::run_rejection(&root, &image, cpu, name, &source);
             }))
             .is_err()
             {
@@ -308,36 +308,4 @@ fn native_scoped_loops_fs_uae() {
     }
     assert!(attempted > 0, "scoped filter selected no cases: {filter}");
     assert!(failures.is_empty(), "scoped cases failed: {failures:?}");
-}
-
-fn run_gap(root: &Path, image: &[u8], cpu: &str, name: &str, source: &str) {
-    let started = std::time::Instant::now();
-    let proof_name = format!("{cpu}/{name}");
-    let files = [OpforgeNativeCliGuestFile {
-        relative_path: "entry.asm",
-        bytes: source.as_bytes(),
-    }];
-    let case = OpforgeNativeCliParityCase {
-        name: &proof_name,
-        cpu_override: "68020",
-        extra_assembly_defines: &[],
-        source_override: Some(source.as_bytes()),
-        command_template: Some("Work:entry.asm --bin Work:out.bin"),
-        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
-        extra_guest_files: &files,
-        proof: OpforgeNativeCliProof::ExpectedFailureWithDiagnostic,
-    };
-    let outcome = run_prebuilt_compact_cli_case_from_env(root, &case, image)
-        .expect("fresh scoped capability completion");
-    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
-        panic!("real native execution required")
-    };
-    assert_eq!(runs.len(), 1);
-    assert!(runs[0].protocol_completed);
-    assert!(!runs[0].success);
-    assert_eq!(runs[0].exit_code, Some(20));
-    eprintln!(
-        "SCOPED_GAP {cpu}/{name} rejected fresh {:.6}s",
-        started.elapsed().as_secs_f64()
-    );
 }

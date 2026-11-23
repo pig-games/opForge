@@ -2,16 +2,206 @@
 
 //! Runtime-model bootstrap helpers for assembler-side VM integration.
 
-use std::path::Path;
-#[cfg(feature = "vm-runtime-opasm-artifact")]
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use registry::cpu::CpuType;
+use registry::cpu::{CpuFamily, CpuType};
 use registry::registry::ModuleRegistry;
 #[cfg(not(feature = "vm-runtime-opasm-unbundled"))]
 use vm::builder::build_hierarchy_package_from_registry;
 use vm::runtime_bootstrap;
 use vm::vm_opasm::HierarchyExecutionModel;
+
+pub(crate) enum RuntimeModelRef<'a> {
+    Local(&'a HierarchyExecutionModel),
+    Family(Rc<HierarchyExecutionModel>),
+}
+
+impl std::ops::Deref for RuntimeModelRef<'_> {
+    type Target = HierarchyExecutionModel;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Local(model) => model,
+            Self::Family(model) => model,
+        }
+    }
+}
+
+/// One package cache for all traversals of an assembly request.
+pub(crate) struct FamilyRuntimeModels {
+    dir: PathBuf,
+    families: HashMap<CpuFamily, RefCell<Option<LoadedFamily>>>,
+    targets: HashMap<CpuType, FamilyPackageTarget>,
+}
+
+struct LoadedFamily {
+    common: Vec<u8>,
+    cpus: BTreeMap<&'static str, Vec<u8>>,
+    model: Rc<HierarchyExecutionModel>,
+}
+
+struct FamilyPackageTarget {
+    family: CpuFamily,
+    failure: OnceCell<String>,
+}
+
+impl FamilyRuntimeModels {
+    pub(crate) fn for_request(registry: &ModuleRegistry, explicit: Option<&Path>) -> Option<Self> {
+        let dir = match explicit {
+            Some(path) if path.is_dir() => path.to_path_buf(),
+            Some(_) => return None,
+            None => installed_family_directory()?,
+        };
+        let targets: HashMap<_, _> = registry
+            .cpu_ids()
+            .into_iter()
+            .filter_map(|cpu| {
+                let family = registry.cpu_family_id(cpu)?;
+                Some((
+                    cpu,
+                    FamilyPackageTarget {
+                        family,
+                        failure: OnceCell::new(),
+                    },
+                ))
+            })
+            .collect();
+        let families = targets
+            .values()
+            .map(|target| (target.family, RefCell::new(None)))
+            .collect();
+        Some(Self {
+            dir,
+            families,
+            targets,
+        })
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(crate) fn loaded_model(&self, cpu: CpuType) -> Option<Rc<HierarchyExecutionModel>> {
+        let target = self.targets.get(&cpu)?;
+        let family = self.families[&target.family].borrow();
+        let family = family.as_ref()?;
+        family
+            .cpus
+            .contains_key(cpu.as_str())
+            .then(|| family.model.clone())
+    }
+
+    pub(crate) fn model(&self, cpu: CpuType) -> Result<Rc<HierarchyExecutionModel>, String> {
+        if let Some(model) = self.loaded_model(cpu) {
+            return Ok(model);
+        }
+        let target = self.targets.get(&cpu).ok_or_else(|| {
+            format!(
+                "CPU '{}' has no registered runtime package family",
+                cpu.as_str()
+            )
+        })?;
+        if let Some(error) = target.failure.get() {
+            return Err(error.clone());
+        }
+        self.load_cpu(target.family, cpu).inspect_err(|error| {
+            let _ = target.failure.set(error.clone());
+        })
+    }
+
+    fn load_cpu(
+        &self,
+        family: CpuFamily,
+        cpu: CpuType,
+    ) -> Result<Rc<HierarchyExecutionModel>, String> {
+        let family_dir = self.dir.join(family.as_str());
+        let common_path = family_dir.join(runtime_bootstrap::CPU_SUPPORT_COMMON_PACKAGE);
+        let cpu_path = family_dir.join(format!("{}.opasm", cpu.as_str()));
+        let mut state = self.families[&family].borrow_mut();
+        let common = match state.as_ref() {
+            Some(loaded) => Cow::Borrowed(loaded.common.as_slice()),
+            None => Cow::Owned(read_runtime_package(&common_path)?),
+        };
+        let identity = package::cpu_support_common_identity(&common);
+        let mut chunks = package::decode_hierarchy_chunks(&common)
+            .and_then(|chunks| {
+                package::validate_cpu_support_common(&chunks, family.as_str())?;
+                Ok(chunks)
+            })
+            .map_err(|error| load_error(&common_path, error))?;
+        let cpu_bytes = read_runtime_package(&cpu_path)?;
+        let cpu_chunks =
+            package::decode_cpu_support_cpu(&cpu_bytes, family.as_str(), cpu.as_str(), identity)
+                .map_err(|error| load_error(&cpu_path, error))?;
+        // Rebuild one family model only when source actually reaches a new CPU.
+        // Previously acquired bytes fix the selection for the rest of this request.
+        if let Some(loaded) = state.as_ref() {
+            for (&member, bytes) in &loaded.cpus {
+                let additional =
+                    package::decode_cpu_support_cpu(bytes, family.as_str(), member, identity)
+                        .map_err(|error| {
+                            load_error(&family_dir.join(format!("{member}.opasm")), error)
+                        })?;
+                package::append_cpu_support_cpu(&mut chunks, additional);
+            }
+        }
+        package::append_cpu_support_cpu(&mut chunks, cpu_chunks);
+        let model = vm::vm_opasm::load_model_from_chunks(chunks)
+            .map_err(|error| load_error(&cpu_path, error))?;
+        model
+            .resolve_pipeline(cpu.as_str(), None)
+            .map_err(|error| load_error(&cpu_path, error))?;
+        let model = Rc::new(model);
+        match common {
+            Cow::Owned(common) => {
+                *state = Some(LoadedFamily {
+                    common,
+                    cpus: BTreeMap::from([(cpu.as_str(), cpu_bytes)]),
+                    model: model.clone(),
+                });
+            }
+            Cow::Borrowed(_) => {
+                let loaded = state
+                    .as_mut()
+                    .expect("borrowed data belongs to the loaded family");
+                loaded.cpus.insert(cpu.as_str(), cpu_bytes);
+                loaded.model = model.clone();
+            }
+        }
+        Ok(model)
+    }
+}
+
+fn read_runtime_package(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path)
+        .map_err(|error| format!("Cannot read runtime package '{}': {error}", path.display()))
+}
+
+fn load_error(path: &Path, error: impl std::fmt::Display) -> String {
+    format!("Cannot load runtime package '{}': {error}", path.display())
+}
+
+fn installed_family_directory() -> Option<PathBuf> {
+    #[cfg(feature = "vm-runtime-opasm-unbundled")]
+    {
+        let executable = std::env::current_exe().ok()?;
+        let directory = executable
+            .parent()?
+            .join(runtime_bootstrap::CPU_SUPPORT_DIRECTORY);
+        #[cfg(feature = "vm-runtime-opasm-artifact")]
+        if !directory.is_dir() && runtime_package_artifact_path().is_some_and(|path| path.is_file())
+        {
+            return None;
+        }
+        Some(directory)
+    }
+    #[cfg(not(feature = "vm-runtime-opasm-unbundled"))]
+    None
+}
 
 pub fn build_execution_model(
     registry: &ModuleRegistry,

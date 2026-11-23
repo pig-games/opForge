@@ -4,7 +4,7 @@
 //! skips static includes and conditional regions, then stops at ordinary code.
 use crate::macro_descriptor_vm::DescriptorError;
 use package::package::{
-    PARSER_VM_MACRO_VERSION, PARSER_VM_TARGET_BOOTSTRAP_ENTRY,
+    PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1, PARSER_VM_TARGET_BOOTSTRAP_ENTRY,
     TARGET_BOOTSTRAP_ROLE_ENTER_CONDITIONAL, TARGET_BOOTSTRAP_ROLE_INCLUDE,
     TARGET_BOOTSTRAP_ROLE_LEAVE_CONDITIONAL, TARGET_BOOTSTRAP_ROLE_MODULE,
     TARGET_BOOTSTRAP_ROLE_TEMPLATE_BARRIER,
@@ -48,7 +48,7 @@ pub fn execute(
     mut steps: usize,
 ) -> Result<Vec<[u8; 32]>, DescriptorError> {
     if entry != PARSER_VM_TARGET_BOOTSTRAP_ENTRY
-        || version != PARSER_VM_MACRO_VERSION
+        || version != PRVM_V1
         || flags > SUPPRESS_DECLARATIONS
     {
         return Err(error(4, 0, "Invalid bootstrap entry or version"));
@@ -202,7 +202,16 @@ mod tests {
     use super::*;
     use package::package::target_bootstrap_program;
     fn run(tokens: &[Token], bytes: &[u8]) -> Result<Vec<[u8; 32]>, DescriptorError> {
-        execute(8, 2, &target_bootstrap_program(), tokens, bytes, 0, 32, 32)
+        execute(
+            8,
+            PRVM_V1,
+            &target_bootstrap_program(),
+            tokens,
+            bytes,
+            0,
+            32,
+            32,
+        )
     }
     fn name(kind: u16, offset: u32, bytes: u32) -> Token {
         Token {
@@ -253,7 +262,7 @@ mod tests {
             for flags in [0, SUPPRESS_DECLARATIONS] {
                 let rows = execute(
                     8,
-                    2,
+                    PRVM_V1,
                     &target_bootstrap_program(),
                     &tokens,
                     bytes.as_bytes(),
@@ -271,7 +280,7 @@ mod tests {
             let tokens = [name(7, 0, 1), name(0, 1, bytes.len() as u32 - 1)];
             assert!(execute(
                 8,
-                2,
+                PRVM_V1,
                 &target_bootstrap_program(),
                 &tokens,
                 bytes,
@@ -284,7 +293,7 @@ mod tests {
         }
         assert!(execute(
             8,
-            2,
+            PRVM_V1,
             &target_bootstrap_program(),
             &tokens,
             b".includelib.inc",
@@ -308,7 +317,7 @@ mod tests {
                 for flags in [0, SUPPRESS_DECLARATIONS] {
                     let rows = execute(
                         8,
-                        2,
+                        PRVM_V1,
                         &target_bootstrap_program(),
                         &tokens,
                         bytes.as_bytes(),
@@ -329,11 +338,11 @@ mod tests {
         program[cpu..cpu + 3].copy_from_slice(b"isa");
         let tokens = [name(7, 0, 1), name(0, 1, 3), name(2, 4, 4)];
         assert_eq!(
-            &execute(8, 2, &program, &tokens, b".isa6502", 0, 32, 32).unwrap()[0][..4],
+            &execute(8, PRVM_V1, &program, &tokens, b".isa6502", 0, 32, 32).unwrap()[0][..4],
             &[0, 20, 0, 1]
         );
         assert_eq!(
-            &execute(8, 2, &program, &tokens, b".cpu6502", 0, 32, 32).unwrap()[0][..4],
+            &execute(8, PRVM_V1, &program, &tokens, b".cpu6502", 0, 32, 32).unwrap()[0][..4],
             &[0, 20, 0, 2]
         );
     }
@@ -349,7 +358,7 @@ mod tests {
         let tokens = [name(7, 0, 1), name(0, 1, 3), name(3, 4, 1)];
         assert_eq!(run(&tokens, b".cpu\0").unwrap_err().status, 5);
         assert_eq!(
-            execute(8, 2, &target_bootstrap_program(), &[], b"", 0, 32, 0)
+            execute(8, PRVM_V1, &target_bootstrap_program(), &[], b"", 0, 32, 0)
                 .unwrap_err()
                 .status,
             12
@@ -357,7 +366,7 @@ mod tests {
         assert_eq!(
             execute(
                 8,
-                2,
+                PRVM_V1,
                 &target_bootstrap_program(),
                 &tokens,
                 b".cpuX",
@@ -372,7 +381,7 @@ mod tests {
         let mut program = target_bootstrap_program();
         program.pop();
         assert_eq!(
-            execute(8, 2, &program, &[], b"", 0, 32, 32)
+            execute(8, PRVM_V1, &program, &[], b"", 0, 32, 32)
                 .unwrap_err()
                 .status,
             6

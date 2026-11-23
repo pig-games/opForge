@@ -50,6 +50,12 @@ contract explicitly declares outputs or clobbers, keep output meanings stable,
 and use named status constants. Do not assume undocumented behavior across an
 OS, library or module boundary.
 
+AmigaDOS `Examine` and `ExNext` require four-byte-aligned `FileInfoBlock`
+buffers. A word-aligned caller stack does not provide that guarantee. Align stack
+buffers inside the OS boundary, reserve the padding explicitly and restore the
+exact frame. Exercise both possible word-aligned stack residues when changing
+these calls. See the [Examine contract](https://developer.amigaos3.net/autodocs/dos.library/Examine.html).
+
 ## Names inside modules
 
 Use short, responsibility-specific names inside a module. The qualified module

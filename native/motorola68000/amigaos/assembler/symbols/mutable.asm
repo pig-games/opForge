@@ -15,7 +15,6 @@ DEFINED = 3
 ; Readonly statement-time scalar proof; unlike dependency ABSOLUTE, recompute.
 SNAPSHOT_ABSOLUTE = 4
 INVALID_RECORDS = 1
-UNSUPPORTED_LAYOUT = 2
 UpdateFrame	.struct
 LeftLow	.long ?
 LeftHigh	.long ?
@@ -24,74 +23,6 @@ Identity	.long ?
 	.endstruct
 UPDATE_BYTES = UpdateFrame.Identity+4
 	.section code, kind=code
-; Reject scalar mutations before layouts that execute filtered record sweeps.
-; A0=packed records, D0=record bytes, D2=layout mode. D0/CCR=status;
-; D1=offending record offset, or -1 when none. Other registers preserved.
-; Only modes 2/4 need inspection; inactive/template/control records are ignored.
-validateLayout	.block
-	movem.l d2-d4/a0-a2, -(sp)
-	moveq #-1, d1
-	cmpi.w #2, d2
-	beq.w scan
-	cmpi.w #4, d2
-	beq.w scan
-	bra.w good
-scan
-	movea.l a0, a2
-	add.l a0, d0
-	bcs.w bad
-	movea.l d0, a1
-record
-	cmpa.l a1, a0
-	beq.w good
-	bhi.w bad
-	move.l a0, d1
-	sub.l a2, d1
-	moveq #0, d3
-	move.b (a0), d3
-	addq.w #1, d3
-	cmpi.w #4, d3
-	blo.w bad
-	move.l a1, d4
-	sub.l a0, d4
-	cmp.l d4, d3
-	bhi.w bad
-	moveq #0, d4
-	move.b 1(a0), d4
-	cmpi.b #source.FLAG_ALLOWED, d4
-	bhi.w bad
-	andi.w #source.FLAG_OMIT+source.FLAG_LAYOUT+source.FLAG_PLAN, d4
-	bne.w next
-	cmpi.w #9, d3
-	blo.w next
-	cmpi.b #1, 4(a0)
-	bhi.w next
-	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, 8(a0)
-	beq.w unsupported
-	cmpi.b #source.TOKEN_CONDITIONAL_DECLARATION, 8(a0)
-	beq.w unsupported
-	cmpi.b #source.TOKEN_UPDATE_FIRST, 8(a0)
-	blo.w next
-	cmpi.b #source.TOKEN_UPDATE_LAST, 8(a0)
-	bls.w unsupported
-
-next
-	adda.l d3, a0
-	bra.w record
-unsupported
-	moveq #UNSUPPORTED_LAYOUT, d0
-	bra.w done
-bad
-	moveq #INVALID_RECORDS, d0
-	bra.w done
-good
-	moveq #-1, d1
-	moveq #0, d0
-done
-	movem.l (sp)+, d2-d4/a0-a2
-	tst.l d0
-	rts
-	.bend  ; validateLayout
 
 ; A0=name+mutable marker+compiled scalar,A1=end,A2=Context.
 ; D0/CCR=status; other registers preserved. Stores both signed64 words only

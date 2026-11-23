@@ -4,7 +4,6 @@
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.binding_records as records
-	.use opforge.assembler.symbols.name_store as nameStore
 	.pub
 LIMIT = 16
 COUNTED = $ffff

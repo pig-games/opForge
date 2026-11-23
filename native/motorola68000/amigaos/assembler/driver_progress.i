@@ -16,7 +16,7 @@ beginProgress .block
 	bne.w done
 	move.w #1, progress.Frame.Enabled(a0)
 	move.w #1, progress.Frame.Enabled(a1)
-	lea IncrementalRootPath, a1
+	movea.l EntryPath, a1
 	moveq #progress.PREPARING, d0
 	jsr progress.begin
 done
@@ -59,8 +59,12 @@ finishProgress .block
 	jsr progress.finish
 	lea BuildProgress, a0
 	tst.l ReturnCode
+	bmi.w prepared
 	bne.w report
 	moveq #progress.FINISHED, d0
+	bra.w report
+prepared
+	moveq #progress.PREPARED, d0
 report
 	jsr progress.finish
 	movem.l (sp)+, d0/a0
@@ -80,9 +84,9 @@ replayReportedSpan .block
 	move.l d1, d0
 	addi.l #PATH_BYTES, d0
 	bcs.w replay
-	cmp.l OriginPaths+memory.Block.Used, d0
+	cmp.l SourceAcquisition+acquisition.State.Origins+memory.Block.Used, d0
 	bhi.w replay
-	movea.l OriginPaths+memory.Block.Pointer, a1
+	movea.l SourceAcquisition+acquisition.State.Origins+memory.Block.Pointer, a1
 	adda.l d1, a1
 	lea ModuleProgress, a0
 	moveq #progress.PREPARING, d0

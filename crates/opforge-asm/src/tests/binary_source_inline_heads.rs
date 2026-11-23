@@ -150,12 +150,13 @@ fn compact_inline_heads_fs_uae() {
     )
     .unwrap();
     let image = assemble_cli(&root, &build);
-    let packages = ["m6502--transparent.bin", "m68020--motorola68k.bin"].map(|name| {
-        (
-            name,
-            fs::read(build.output_dir.join("packages").join(name)).unwrap(),
-        )
-    });
+    let packages = [
+        "cpu-support/mos6502/m6502.opn",
+        "cpu-support/mos6502/common.opn",
+        "cpu-support/motorola68000/common.opn",
+        "cpu-support/motorola68000/m68020.opn",
+    ]
+    .map(|name| (name, fs::read(build.output_dir.join(name)).unwrap()));
     let report = std::env::var_os("OPFORGE_INLINE_HEAD_REPORT")
         .map(PathBuf::from)
         .expect("absolute OPFORGE_INLINE_HEAD_REPORT is required");
@@ -190,7 +191,7 @@ fn compact_inline_heads_fs_uae() {
         guest.extend(
             packages
                 .iter()
-                .map(|(name, bytes)| (format!("packages/{name}"), bytes.clone())),
+                .map(|(name, bytes)| (name.to_string(), bytes.clone())),
         );
         let files = guest
             .iter()
@@ -199,7 +200,8 @@ fn compact_inline_heads_fs_uae() {
                 bytes,
             })
             .collect::<Vec<_>>();
-        let command = format!("--cpu {cpu} Work:main.asm -P Work:packages --bin Work:output.bin");
+        let command =
+            format!("--cpu {cpu} Work:main.asm -P Work:cpu-support --bin Work:output.bin");
         let case = OpforgeNativeCliParityCase {
             name,
             cpu_override: "68020",

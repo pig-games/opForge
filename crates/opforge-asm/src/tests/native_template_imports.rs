@@ -1,5 +1,6 @@
 //! Imported templates resolve exposed names to public canonical definitions.
-use super::native_iterable_loops::{build_image, oracle, run_case, scratch};
+use super::native_iterable_loops::{build_image, oracle, scratch};
+use super::native_source_cases;
 use super::*;
 
 fn source(cpu: &str, imports: &str, body: &str, public: bool) -> String {
@@ -93,8 +94,7 @@ fn native_template_imports_fs_uae() {
         .map(|path| fs::read(path).unwrap())
         .unwrap_or_else(|| build_image(&root, &dir.0));
     let filter = std::env::var("OPFORGE_TEMPLATE_CASES").unwrap_or_else(|_| "all".into());
-    let mut failures = Vec::new();
-    let mut attempted = 0;
+    let mut selected = Vec::new();
     for cpu in ["68020", "6502"] {
         let cases = std::iter::once(("lexical-template-aliases", positive(cpu), false)).chain(
             negatives(cpu)
@@ -105,16 +105,14 @@ fn native_template_imports_fs_uae() {
             if filter != "all" && !filter.split(',').any(|item| item == name) {
                 continue;
             }
-            attempted += 1;
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_case(&root, &dir.0, &image, name, cpu, &source, bad);
-            }))
-            .is_err()
-            {
-                failures.push(format!("{cpu}/{name}"));
-            }
+            selected.push(native_source_cases::Case {
+                name: name.into(),
+                cpu: cpu.into(),
+                files: vec![("entry.asm", source)],
+                expected: (!bad).then(|| vec![11, 3, 7, 4, 9, 5, 6, 42, 11]),
+            });
         }
     }
-    assert!(attempted > 0, "template selector matched no case");
-    assert!(failures.is_empty(), "template imports failed: {failures:?}");
+    assert!(!selected.is_empty(), "template selector matched no case");
+    native_source_cases::run_source_language_batch(&root, &image, &selected, 64);
 }

@@ -4,6 +4,7 @@
 	.module main
 	.cpu 68020
 	.use opforge.vm.tkvm.runtime
+	.use opforge.vm.tkvm.abi as lexical
 	.use opforge.vm.tkvm.state
 	.use opforge.vm.tkvm.control
 	.use opforge.vm.tkvm.fragments
@@ -27,7 +28,8 @@ SOURCE_RECIPE_CAPTURE = $2000
 SOURCE_LEXICAL_CAPTURE = $1000
 SOURCE_FRAGMENT_INPUT = $0800
 SOURCE_FRAGMENT_INVALID = $0400
-SOURCE_LENGTH_MASK = $03ff
+SOURCE_POLICY_CAPTURE = $0200
+SOURCE_LENGTH_MASK = $01ff
 LEXICAL_KIND_CAPACITY = 8
 RECIPE_CAPTURE_BYTES = 268
 RECIPE_PAYLOAD_BYTES = 256
@@ -54,6 +56,8 @@ start	.block
 	jsr control.tkvmSetProgramStateTable68000
 	bsr.w readInput
 	bne.w closeDos
+	bsr.w checkJoinedSource
+	bne.w closeDos
 	bsr.w evaluateCases
 	bne.w closeDos
 	bsr.w writeOutput
@@ -68,6 +72,138 @@ done
 	movem.l (sp)+, d2-d7/a2-a6
 	rts
 	.bend  ; start
+
+; Both entries share token semantics; the explicit raw view preserves spelling.
+; Bounds/alias failures must leave all writable spans untouched.
+checkJoinedSource	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea FragmentFrame, a5
+	lea FragmentViews, a0
+	move.l a0, fragments.Frame.Fragments(a5)
+	move.l #2, fragments.Frame.Count(a5)
+	move.l #5, fragments.Frame.InputBytes(a5)
+	lea RawHead, a1
+	move.l a1, (a0)+
+	move.l #2, (a0)+
+	lea RawTail, a1
+	move.l a1, (a0)+
+	move.l #3, (a0)
+	lea Tokens, a0
+	move.l a0, fragments.Frame.Tokens(a5)
+	move.l #8, fragments.Frame.TokenCapacity(a5)
+	lea Scratch, a0
+	move.l a0, fragments.Frame.Lexemes(a5)
+	move.l #SCRATCH_CAPACITY, fragments.Frame.LexemeCapacity(a5)
+	lea RawProgram, a0
+	move.l a0, fragments.Frame.Program(a5)
+	move.l #RawProgramEnd-RawProgram, fragments.Frame.ProgramBytes(a5)
+	movea.l a5, a0
+	jsr fragments.run
+	tst.l d0
+	bne.w bad
+	cmpi.l #1, d1
+	bne.w bad
+	cmpi.l #5, d3
+	bne.w bad
+	lea Tokens, a0
+	lea RawToken, a1
+	moveq #19, d4
+saveToken
+	move.b (a0)+, (a1)+
+	dbra d4, saveToken
+	lea Scratch, a0
+	lea RawLexeme, a1
+	moveq #4, d4
+saveLexeme
+	move.b (a0)+, (a1)+
+	dbra d4, saveLexeme
+	movea.l a5, a0
+	lea RawJoin, a1
+	moveq #5, d0
+	jsr fragments.runWithSource
+	tst.l d0
+	bne.w bad
+	cmpi.l #5, d4
+	bne.w bad
+	cmpi.l #1, d1
+	bne.w bad
+	cmpi.l #5, d3
+	bne.w bad
+	lea Tokens, a0
+	lea RawToken, a1
+	moveq #19, d4
+sameToken
+	cmpm.b (a0)+, (a1)+
+	bne.w bad
+	dbra d4, sameToken
+	lea Scratch, a0
+	lea RawLexeme, a1
+	moveq #4, d4
+sameLexeme
+	cmpm.b (a0)+, (a1)+
+	bne.w bad
+	dbra d4, sameLexeme
+	lea RawJoin, a0
+	lea RawExpected, a1
+	moveq #4, d4
+exactSource
+	cmpm.b (a0)+, (a1)+
+	bne.w bad
+	dbra d4, exactSource
+	moveq #0, d7
+invalidCase
+	lea Tokens, a0
+	move.l #160+SCRATCH_CAPACITY-1, d4
+fill
+	move.b #$a5, (a0)+
+	dbra d4, fill
+	lea RawJoin, a0
+	moveq #4, d4
+fillRaw
+	move.b #$a5, (a0)+
+	dbra d4, fillRaw
+	lea RawJoin, a1
+	moveq #4, d0
+	tst.l d7
+	beq.w invalidReady
+	lea Tokens, a1
+	moveq #5, d0
+	cmpi.l #1, d7
+	beq.w invalidReady
+	lea RawHead, a1
+invalidReady
+	movea.l a5, a0
+	jsr fragments.runWithSource
+	cmpi.l #lexical.STATUS_INVALID_ARGUMENT, d0
+	bne.w bad
+	or.l d2, d1
+	or.l d3, d1
+	or.l d4, d1
+	bne.w bad
+	lea Tokens, a0
+	move.l #160+SCRATCH_CAPACITY-1, d4
+unchanged
+	cmpi.b #$a5, (a0)+
+	bne.w bad
+	dbra d4, unchanged
+	lea RawJoin, a0
+	moveq #4, d4
+unchangedRaw
+	cmpi.b #$a5, (a0)+
+	bne.w bad
+	dbra d4, unchangedRaw
+	addq.l #1, d7
+	cmpi.l #3, d7
+	blo.w invalidCase
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; checkJoinedSource
 
 ; Read the complete bounded case stream from the fixed Work: input path.
 ; Outputs: D0=0 success/1 failure; InputLength updated.
@@ -133,6 +269,22 @@ caseLoop
 	cmpi.l #SOURCE_CAPACITY, d0
 	bhi.w fail
 	move.l d0, SourceLength
+	clr.l CaseStatus
+	btst #1, CaptureFlags
+	beq.w defaultCasePolicy
+	movea.l a4, a0
+	suba.l a3, a0
+	cmpa.l #2, a0
+	blo.w fail
+	moveq #0, d0
+	move.w (a3)+, d0
+	bra.w installCasePolicy
+defaultCasePolicy
+	moveq #lexical.CASE_LOWER, d0
+installCasePolicy
+	jsr control.setCaseRule
+	move.l d0, CaseStatus
+	move.l SourceLength, d0
 	; Preserve the original stream's minimum two source padding bytes.
 	addq.l #1, d0
 	andi.l #$fffffffe, d0
@@ -157,6 +309,8 @@ paddingReady
 	beq.w scratchReady
 	moveq #PROBE_SCRATCH_CAPACITY, d2
 scratchReady
+	tst.l CaseStatus
+	bne.w invalidCasePolicy
 	movem.l d7/a4-a5, -(sp)
 	btst #3, CaptureFlags
 	beq.w contiguousInput
@@ -213,6 +367,11 @@ contiguousInput
 	jsr runtime.tkvmRun68000
 tokenized
 	movem.l (sp)+, d7/a4-a5
+	bra.w captureStatus
+invalidCasePolicy
+	move.l CaseStatus, d0
+	moveq #0, d1
+captureStatus
 	move.l d1, ReturnedCount
 	move.l d0, (a5)+
 	tst.w CaptureFlags
@@ -225,7 +384,7 @@ tokenized
 	tst.l d1
 	beq.w captured
 	lea Tokens, a0
-	cmpi.w #runtime.TK_KIND_NUMBER, (a0)
+	cmpi.w #lexical.KIND_NUMBER, (a0)
 	bne.w captured
 	moveq #0, d0
 	move.w 2(a0), d0
@@ -332,6 +491,42 @@ storeKind
 	cmpi.l #LEXICAL_KIND_CAPACITY, d1
 	blo.w captureKind
 lexicalCaptured
+	btst #1, CaptureFlags
+	beq.w policyCaptured
+	move.l ReturnedCount, (a5)+
+	lea Tokens, a0
+	moveq #0, d6
+policyToken
+	movea.l a5, a1
+	moveq #7, d0
+clearPolicyToken
+	clr.l (a5)+
+	dbra d0, clearPolicyToken
+	cmp.l ReturnedCount, d6
+	bcc.w nextPolicyToken
+	moveq #0, d0
+	move.w (a0), d0
+	move.l d0, (a1)+
+	move.l 4(a0), (a1)+
+	move.l 8(a0), (a1)+
+	move.l 16(a0), d0
+	cmpi.l #16, d0
+	bhi.w fail
+	move.l d0, (a1)+
+	lea Scratch, a2
+	adda.l 12(a0), a2
+copyPolicyPayload
+	tst.l d0
+	beq.w nextPolicyToken
+	move.b (a2)+, (a1)+
+	subq.l #1, d0
+	bra.w copyPolicyPayload
+nextPolicyToken
+	adda.w #runtime.TOKEN_RECORD_SIZE, a0
+	addq.l #1, d6
+	cmpi.l #2, d6
+	blo.w policyToken
+policyCaptured
 	movea.l NextCase, a3
 	subq.l #1, d7
 	bra.w caseLoop
@@ -378,6 +573,16 @@ fail
 	.endsection
 
 	.section data, kind=data
+RawHead
+	.byte "Mi"
+RawTail
+	.byte "XeD"
+RawExpected
+	.byte "MiXeD"
+RawProgram
+	.byte 3,1,4,2,1,4,2,1,4,2,1,4,2,1,4,2,5,0,0
+RawProgramEnd
+	.align 2
 DosName
 	.byte "dos.library", 0
 InputPath
@@ -401,8 +606,16 @@ SourceLength
 	.res long, 1
 ReturnedCount
 	.res long, 1
+CaseStatus
+	.res long, 1
 CaptureFlags
 	.res word, 1
+RawJoin
+	.res byte, 6
+RawToken
+	.res byte, 20
+RawLexeme
+	.res byte, 6
 FragmentFrame
 	.res byte, fragments.FRAME_BYTES
 FragmentViews

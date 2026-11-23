@@ -10,6 +10,7 @@ pub mod hierarchy;
 pub mod image;
 pub mod line_ast;
 pub mod lockstep;
+pub mod operand_surface;
 pub mod packed_statement;
 pub mod path_display;
 pub mod processing;

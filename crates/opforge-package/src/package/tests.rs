@@ -461,7 +461,7 @@ fn parser_contract_for_test(owner: ScopedOwner) -> ParserContractDescriptor {
         owner,
         grammar_id: PARSER_GRAMMAR_ID_LINE_V1.to_string(),
         ast_schema_id: PARSER_AST_SCHEMA_ID_LINE_V1.to_string(),
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         max_ast_nodes_per_line: 256,
         diagnostics: ParserDiagnosticMap {
             unexpected_token: DIAG_PARSER_UNEXPECTED_TOKEN.to_string(),
@@ -483,67 +483,67 @@ fn sample_parser_contracts() -> Vec<ParserContractDescriptor> {
 fn parser_vm_program_for_test(owner: ScopedOwner) -> ParserVmProgramDescriptor {
     ParserVmProgramDescriptor {
         owner,
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         program: vec![
-            ParserVmOpcodeV2::BeginStatement as u8,
-            ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-            ParserVmOpcodeV2::IsEol as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::BeginStatement as u8,
+            ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+            ParserVmOpcode::IsEol as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             8,
             0,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekAssignmentOperator as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekAssignmentOperator as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             14,
             0,
-            ParserVmOpcodeV2::FinishAssignment as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekStarOrg as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishAssignment as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekStarOrg as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             36,
             0,
-            ParserVmOpcodeV2::LoadInlineText as u8,
+            ParserVmOpcode::LoadInlineText as u8,
             4,
             b'.',
             b'o',
             b'r',
             b'g',
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ConsumeOperator as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ConsumeOperator as u8,
             0x02,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekKind as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekKind as u8,
             0x03,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             48,
             0,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetDotMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::Jump as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetDotMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::Jump as u8,
             51,
             0,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
         ],
     }
 }
@@ -921,6 +921,7 @@ fn register_encoding_container_is_optional_and_rejects_broken_register_reference
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1089,7 +1090,7 @@ fn toc_snapshot_is_stable() {
 }
 
 #[test]
-fn ultimate64_abi_header_is_little_endian_v1() {
+fn ultimate64_abi_header_is_little_endian_current_version() {
     let chunks = HierarchyChunks {
         metadata: PackageMetaDescriptor::default(),
         strings: Vec::new(),
@@ -1111,6 +1112,7 @@ fn ultimate64_abi_header_is_little_endian_v1() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1118,9 +1120,9 @@ fn ultimate64_abi_header_is_little_endian_v1() {
     let bytes = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode should succeed");
 
     assert_eq!(&bytes[0..4], OPASM_MAGIC.as_slice());
-    assert_eq!(&bytes[4..6], OPASM_VERSION_V1.to_le_bytes().as_slice());
+    assert_eq!(&bytes[4..6], OPASM_VERSION.to_le_bytes().as_slice());
     assert_eq!(&bytes[6..8], OPASM_ENDIAN_MARKER.to_le_bytes().as_slice());
-    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), OPASM_VERSION_V1);
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), OPASM_VERSION);
     assert_eq!(
         u16::from_le_bytes([bytes[6], bytes[7]]),
         OPASM_ENDIAN_MARKER
@@ -1150,6 +1152,7 @@ fn ultimate64_abi_toc_payload_layout_is_contiguous() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1364,6 +1367,7 @@ fn encode_decode_round_trip_preserves_toks_policy() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1430,6 +1434,7 @@ fn encode_decode_round_trip_preserves_parser_contracts() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1452,7 +1457,7 @@ fn encode_decode_round_trip_preserves_parser_contracts() {
     );
     assert_eq!(
         decoded.parser_contracts[0].opcode_version,
-        PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT
+        PARSER_VM_OPCODE_VERSION_V1
     );
     assert_eq!(decoded.parser_contracts[0].max_ast_nodes_per_line, 256);
     assert_eq!(
@@ -1489,6 +1494,7 @@ fn encode_decode_round_trip_preserves_parser_vm_programs() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1503,70 +1509,70 @@ fn encode_decode_round_trip_preserves_parser_vm_programs() {
     ));
     assert_eq!(
         decoded.parser_vm_programs[0].opcode_version,
-        PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT
+        PARSER_VM_OPCODE_VERSION_V1
     );
     assert_eq!(
         decoded.parser_vm_programs[0].program,
         vec![
-            ParserVmOpcodeV2::BeginStatement as u8,
-            ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-            ParserVmOpcodeV2::IsEol as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::BeginStatement as u8,
+            ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+            ParserVmOpcode::IsEol as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             8,
             0,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekAssignmentOperator as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekAssignmentOperator as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             14,
             0,
-            ParserVmOpcodeV2::FinishAssignment as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekStarOrg as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishAssignment as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekStarOrg as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             36,
             0,
-            ParserVmOpcodeV2::LoadInlineText as u8,
+            ParserVmOpcode::LoadInlineText as u8,
             4,
             b'.',
             b'o',
             b'r',
             b'g',
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ConsumeOperator as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ConsumeOperator as u8,
             0x02,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekKind as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekKind as u8,
             0x03,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             48,
             0,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetDotMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::Jump as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetDotMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::Jump as u8,
             51,
             0,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8
         ]
     );
     assert!(matches!(
@@ -1598,6 +1604,7 @@ fn encode_decode_round_trip_preserves_expr_contracts() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1648,6 +1655,7 @@ fn encode_decode_round_trip_preserves_expr_parser_contracts() {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -2248,8 +2256,8 @@ proptest! {
     fn operand_record_validator_is_deterministic_for_arbitrary_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..512)
     ) {
-        let first = validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V3, &bytes);
-        let second = validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V3, &bytes);
+        let first = validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V1, &bytes);
+        let second = validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V1, &bytes);
         prop_assert_eq!(first, second);
     }
 
@@ -2275,8 +2283,8 @@ proptest! {
     fn encoding_program_validator_is_deterministic_for_arbitrary_bytes(
         bytes in proptest::collection::vec(any::<u8>(), 0..512)
     ) {
-        let first = validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &bytes);
-        let second = validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &bytes);
+        let first = validate_semantic_program(SemanticProgramKind::Encoding, &bytes);
+        let second = validate_semantic_program(SemanticProgramKind::Encoding, &bytes);
         prop_assert_eq!(first, second);
     }
 }
@@ -2295,12 +2303,28 @@ fn sample_state_program() -> StateProgramDescriptor {
             }],
             directives: vec![StateDirectiveSpec {
                 id: "mode".to_string(),
-                key: "mode".to_string(),
-                arguments: vec![StateArgumentSpec {
-                    id: "on".to_string(),
-                    value: 1,
-                    allowed_profiles: vec!["extended".to_string()],
+                shape: StateDirectiveShape::Named,
+                options: vec![StateOptionSpec {
+                    names: vec![],
+                    scalar_atoms: false,
+                    rules: vec![StateDirectiveRuleSpec {
+                        names: vec!["on".to_string()],
+                        scalar: None,
+                        allowed_profiles: vec!["extended".to_string()],
+                        require: None,
+                        writes: vec![("mode".to_string(), StateWriteValue::Constant(1))],
+                    }],
                 }],
+            }],
+            actions: vec![StateActionSpec {
+                head: "select".to_string(),
+                opcode: 0x42,
+                length: 2,
+                offset: 1,
+                mask: 1,
+                key: "mode".to_string(),
+                value: 2,
+                require: Some(("mode".to_string(), 1)),
             }],
             capabilities: vec![StateCapabilitySpec {
                 id: "extended-mode".to_string(),
@@ -2383,19 +2407,46 @@ fn state_program_round_trip_is_canonical_and_compacts_cpu_aliases() {
 fn state_program_codec_rejects_unknown_versions_and_malformed_programs() {
     let valid = sample_state_program().program;
     assert!(validate_state_program(STATE_VM_OPCODE_VERSION_V1 + 1, &valid).is_err());
+    let action = valid
+        .windows(b"select".len())
+        .position(|bytes| bytes == b"select")
+        .unwrap()
+        + b"select".len();
+    let argument = valid
+        .windows(b"\x02on".len())
+        .position(|bytes| bytes == b"\x02on")
+        .unwrap()
+        + b"\x02on".len();
 
     for malformed in [
         Vec::new(),
         valid[..valid.len() - 1].to_vec(),
         {
             let mut bytes = valid.clone();
+            bytes[action + 2] = 2; // action offset must be inside the instruction
+            bytes
+        },
+        {
+            let mut bytes = valid.clone();
+            bytes[action + 3] = 0; // action mask must have a set bit
+            bytes
+        },
+        {
+            let mut bytes = valid.clone();
             bytes.push(0);
             bytes
         },
         vec![1, 1, b'p', 1, 1, b'k', 0x80, 0, 0, 0, 0xff],
-        vec![
-            1, 1, b'p', 1, 1, b'k', 0, 0, 1, 1, b'd', 0, 1, 1, b'a', 1, 1, 2, 0, 0xff,
-        ],
+        {
+            let mut bytes = valid.clone();
+            bytes[argument + 2] = 4; // the profile mask cannot name a third profile
+            bytes
+        },
+        {
+            let mut bytes = valid.clone();
+            bytes[action + 7] = 1; // action requirement cannot name a second key
+            bytes
+        },
     ] {
         assert!(
             validate_state_program(STATE_VM_OPCODE_VERSION_V1, &malformed).is_err(),
@@ -2405,7 +2456,7 @@ fn state_program_codec_rejects_unknown_versions_and_malformed_programs() {
 }
 
 #[test]
-fn semantic_program_round_trip_is_canonical_and_legacy_bytes_stay_compatible() {
+fn semantic_program_round_trip_is_canonical_and_optional() {
     let legacy = encode_hierarchy_chunks(
         &sample_families(),
         &sample_cpus(),
@@ -2428,19 +2479,19 @@ fn semantic_program_round_trip_is_canonical_and_legacy_bytes_stay_compatible() {
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("MOS6502".to_string()),
             id: "FIXED.NOP".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: compile_fixed_semantic_program(&[0xea]),
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             id: "fixed.nop".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: program.clone(),
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("MOTOROLA68000".to_string()),
             id: "FIXED.NOP".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program,
         },
     ];
@@ -2464,24 +2515,24 @@ fn semantic_program_round_trip_is_canonical_and_legacy_bytes_stay_compatible() {
 }
 
 #[test]
-fn semantic_program_codec_rejects_unknown_versions_and_malformed_opcodes() {
+fn semantic_program_codec_rejects_malformed_opcodes() {
     for entry in [
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
-            id: "unknown-version".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V2 + 1,
+            id: "empty-structured".to_string(),
+            kind: SemanticProgramKind::StructuredEncoding,
             program: vec![SEMANTIC_VM_OP_END],
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "invalid-opcode".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: vec![0x7e, SEMANTIC_VM_OP_END],
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "trailing-byte".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: vec![SEMANTIC_VM_OP_END, 0x00],
         },
     ] {
@@ -2497,13 +2548,13 @@ fn semantic_program_codec_rejects_unknown_versions_and_malformed_opcodes() {
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "fixed.nop".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: vec![SEMANTIC_VM_OP_END],
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("MOS6502".to_string()),
             id: "FIXED.NOP".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: compile_fixed_semantic_program(&[0xea]),
         },
     ])
@@ -2546,12 +2597,12 @@ fn encoding_program_v2_round_trips_fields_endian_and_value_constraints() {
     ];
     let program = compile_encoding_program(&steps).expect("compile neutral encoding program");
     assert_eq!(
-        decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V2, &program)
+        decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &program)
             .expect("decode neutral encoding program"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &program)
-        .expect("SEMV v2 accepts canonical encoding program");
+    validate_semantic_program(SemanticProgramKind::Encoding, &program)
+        .expect("encoding VM v1 accepts canonical encoding program");
 }
 
 #[test]
@@ -2586,13 +2637,13 @@ fn encoding_program_v2_rejects_malformed_and_unencodable_fields() {
     }])
     .expect("compile canonical literal");
     malformed[2] = 7;
-    assert!(validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &malformed).is_err());
+    assert!(validate_semantic_program(SemanticProgramKind::Encoding, &malformed).is_err());
     malformed.pop();
-    assert!(validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &malformed).is_err());
+    assert!(validate_semantic_program(SemanticProgramKind::Encoding, &malformed).is_err());
 }
 
 #[test]
-fn encoding_program_v6_round_trips_parameterized_base_and_fails_closed_for_v2() {
+fn encoding_program_v1_round_trips_parameterized_base_and_rejects_unknown_revision() {
     let steps = vec![EncodingStep::InputFields {
         base_input: 0,
         width: 2,
@@ -2605,25 +2656,23 @@ fn encoding_program_v6_round_trips_parameterized_base_and_fails_closed_for_v2() 
             max: 7,
         }],
     }];
-    let program =
-        compile_parameterized_encoding_program(&steps).expect("compile parameterized encoding");
+    let program = compile_encoding_program(&steps).expect("compile parameterized encoding");
     assert_eq!(
-        decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V6, &program)
+        decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &program)
             .expect("decode parameterized encoding"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V6, &program)
-        .expect("SEMV v6 accepts parameterized encoding program");
-    assert!(validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V2, &program).is_err());
-    assert!(compile_encoding_program(&steps).is_err());
+    validate_semantic_program(SemanticProgramKind::Encoding, &program)
+        .expect("encoding VM v1 accepts parameterized encoding program");
+    assert!(decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1 + 1, &program).is_err());
 
     let mut unsupported = program.clone();
     unsupported[0] = 0x7e;
-    assert!(validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V6, &unsupported).is_err());
+    assert!(validate_semantic_program(SemanticProgramKind::Encoding, &unsupported).is_err());
 }
 
 #[test]
-fn encoding_program_v8_round_trips_cpu_neutral_ieee754_integer_conversion() {
+fn encoding_program_v1_round_trips_cpu_neutral_ieee754_integer_conversion() {
     let steps = vec![
         EncodingStep::IntegerToIeee754 {
             input: 0,
@@ -2636,29 +2685,25 @@ fn encoding_program_v8_round_trips_cpu_neutral_ieee754_integer_conversion() {
             endian: EncodingEndian::Little,
         },
     ];
-    let program =
-        compile_numeric_encoding_program(&steps).expect("compile SEMV v8 numeric program");
+    let program = compile_encoding_program(&steps).expect("compile encoding VM v1 numeric program");
     assert_eq!(
-        decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V8, &program)
-            .expect("decode SEMV v8 numeric program"),
+        decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &program)
+            .expect("decode encoding VM v1 numeric program"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V8, &program)
-        .expect("SEMV v8 accepts canonical numeric conversion");
-    assert!(decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V7, &program).is_err());
-    assert!(compile_parameterized_encoding_program(&steps).is_err());
-    assert!(
-        compile_numeric_encoding_program(&[EncodingStep::IntegerToIeee754 {
-            input: 0,
-            width: 2,
-            endian: EncodingEndian::Big,
-        }])
-        .is_err()
-    );
+    validate_semantic_program(SemanticProgramKind::Encoding, &program)
+        .expect("encoding VM v1 accepts canonical numeric conversion");
+    assert!(decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1 + 1, &program).is_err());
+    assert!(compile_encoding_program(&[EncodingStep::IntegerToIeee754 {
+        input: 0,
+        width: 2,
+        endian: EncodingEndian::Big,
+    }])
+    .is_err());
 }
 
 #[test]
-fn structured_encoding_program_v3_round_trips_every_neutral_projection() {
+fn structured_encoding_program_v1_round_trips_every_neutral_projection() {
     let steps = vec![
         StructuredEncodingStep::RegisterMask {
             record: 0,
@@ -2700,14 +2745,15 @@ fn structured_encoding_program_v3_round_trips_every_neutral_projection() {
             max_items: 4,
         },
     ];
-    let program = compile_structured_encoding_program(&steps).expect("compile SEMV v3");
+    let program =
+        compile_structured_encoding_program(&steps).expect("compile structured encoding VM v1");
     assert_eq!(
-        decode_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, &program)
-            .expect("decode SEMV v3"),
+        decode_structured_encoding_program(STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1, &program)
+            .expect("decode structured encoding VM v1"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V3, &program)
-        .expect("SEMV v3 validates through the common semantic-program boundary");
+    validate_semantic_program(SemanticProgramKind::StructuredEncoding, &program)
+        .expect("structured encoding VM v1 validates through the common semantic-program boundary");
 }
 
 #[test]
@@ -2723,7 +2769,11 @@ fn structured_encoding_program_v3_rejects_malformed_or_ambiguous_programs() {
         vec![1, 0, 2, 0, 0, 0xff, 0],
     ] {
         assert!(
-            validate_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, &invalid).is_err(),
+            validate_structured_encoding_program(
+                STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
+                &invalid
+            )
+            .is_err(),
             "invalid program unexpectedly accepted: {invalid:?}"
         );
     }
@@ -2761,15 +2811,20 @@ fn structured_encoding_program_v3_validation_is_deterministic_for_mutated_bytes(
         let mut candidate = seed.clone();
         let index = usize::from(byte) % candidate.len();
         candidate[index] ^= byte;
-        let first = validate_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, &candidate);
-        let second =
-            validate_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, &candidate);
+        let first = validate_structured_encoding_program(
+            STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
+            &candidate,
+        );
+        let second = validate_structured_encoding_program(
+            STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
+            &candidate,
+        );
         assert_eq!(first, second);
     }
 }
 
 #[test]
-fn fixup_program_v4_round_trips_runtime_bases_placeholders_ranges_and_relocations() {
+fn fixup_program_v1_round_trips_runtime_bases_placeholders_ranges_and_relocations() {
     let steps = vec![
         FixupEncodingStep {
             input: 0,
@@ -2782,7 +2837,7 @@ fn fixup_program_v4_round_trips_runtime_bases_placeholders_ranges_and_relocation
             range: FixupRange::Signed,
             unresolved: UnresolvedValuePolicy::Placeholder(0),
             relocation: PortableRelocationKind::None,
-            transform: FixupTransform::Identity,
+            transform: None,
         },
         FixupEncodingStep {
             input: 1,
@@ -2792,16 +2847,16 @@ fn fixup_program_v4_round_trips_runtime_bases_placeholders_ranges_and_relocation
             range: FixupRange::BitPattern,
             unresolved: UnresolvedValuePolicy::Reject,
             relocation: PortableRelocationKind::Absolute,
-            transform: FixupTransform::Identity,
+            transform: None,
         },
     ];
-    let program = compile_fixup_program(&steps).expect("compile SEMV v4");
+    let program = compile_fixup_program(&steps).expect("compile fixup VM v1");
     assert_eq!(
-        decode_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &program).expect("decode SEMV v4"),
+        decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &program).expect("decode fixup VM v1"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V4, &program)
-        .expect("SEMV v4 validates through the common semantic-program boundary");
+    validate_semantic_program(SemanticProgramKind::Fixup, &program)
+        .expect("fixup VM v1 validates through the common semantic-program boundary");
 
     let mut chunks = decode_hierarchy_chunks(
         &encode_hierarchy_chunks(
@@ -2818,20 +2873,20 @@ fn fixup_program_v4_round_trips_runtime_bases_placeholders_ranges_and_relocation
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("motorola68000".to_string()),
         id: "fix.pc-and-absolute".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V4,
+        kind: SemanticProgramKind::Fixup,
         program,
     });
-    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode SEMV v4 package");
-    let decoded = decode_hierarchy_chunks(&encoded).expect("decode SEMV v4 package");
+    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode fixup VM v1 package");
+    let decoded = decode_hierarchy_chunks(&encoded).expect("decode fixup VM v1 package");
     assert_eq!(decoded.semantic_programs, chunks.semantic_programs);
     assert_eq!(
-        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical SEMV v4 re-encode"),
+        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical fixup VM v1 re-encode"),
         encoded
     );
 }
 
 #[test]
-fn fixup_program_v7_round_trips_neutral_post_projection_transforms_and_fails_closed() {
+fn fixup_program_v1_transformed_round_trips_neutral_post_projection_transforms_and_fails_closed() {
     let steps = vec![
         FixupEncodingStep {
             input: 0,
@@ -2844,10 +2899,10 @@ fn fixup_program_v7_round_trips_neutral_post_projection_transforms_and_fails_clo
             range: FixupRange::Signed,
             unresolved: UnresolvedValuePolicy::Placeholder(1),
             relocation: PortableRelocationKind::None,
-            transform: FixupTransform::AlignedBitOr {
+            transform: Some(FixupTransform::AlignedBitOr {
                 alignment: 2,
                 mask: 1,
-            },
+            }),
         },
         FixupEncodingStep {
             input: 1,
@@ -2860,7 +2915,7 @@ fn fixup_program_v7_round_trips_neutral_post_projection_transforms_and_fails_clo
             range: FixupRange::Signed,
             unresolved: UnresolvedValuePolicy::Placeholder(1),
             relocation: PortableRelocationKind::None,
-            transform: FixupTransform::RangeMap {
+            transform: Some(FixupTransform::RangeMap {
                 alignment: 2,
                 mappings: vec![
                     FixupRangeMapping {
@@ -2874,17 +2929,17 @@ fn fixup_program_v7_round_trips_neutral_post_projection_transforms_and_fails_clo
                         adjustment: -127,
                     },
                 ],
-            },
+            }),
         },
     ];
-    let program = compile_projected_fixup_program(&steps).expect("compile SEMV v7");
+    let program = compile_fixup_program(&steps).expect("compile fixup VM v1");
     assert_eq!(
-        decode_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V7, &program).expect("decode SEMV v7"),
+        decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &program).expect("decode fixup VM v1"),
         steps
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V7, &program)
-        .expect("SEMV v7 validates through common boundary");
-    assert!(compile_fixup_program(&steps).is_err());
+    validate_semantic_program(SemanticProgramKind::Fixup, &program)
+        .expect("fixup VM v1 validates through common boundary");
+    assert!(decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1 + 1, &program).is_err());
 
     let mut chunks = decode_hierarchy_chunks(
         &encode_hierarchy_chunks(
@@ -2901,34 +2956,34 @@ fn fixup_program_v7_round_trips_neutral_post_projection_transforms_and_fails_clo
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("motorola68000".to_string()),
         id: "fix.projected".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V7,
+        kind: SemanticProgramKind::Fixup,
         program: program.clone(),
     });
-    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode SEMV v7 package");
-    let decoded = decode_hierarchy_chunks(&encoded).expect("decode SEMV v7 package");
+    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode fixup VM v1 package");
+    let decoded = decode_hierarchy_chunks(&encoded).expect("decode fixup VM v1 package");
     assert_eq!(decoded.semantic_programs, chunks.semantic_programs);
     assert_eq!(
-        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical SEMV v7 re-encode"),
+        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical fixup VM v1 re-encode"),
         encoded
     );
 
-    assert!(validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V7 + 1, &program).is_err());
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1 + 1, &program).is_err());
     for end in 0..program.len() {
         assert!(
-            validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V7, &program[..end]).is_err(),
-            "truncated v7 program at {end} bytes was accepted"
+            validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &program[..end]).is_err(),
+            "truncated fixup program at {end} bytes was accepted"
         );
     }
     let mut invalid_tag = program.clone();
     invalid_tag[16] = 0x7f;
-    assert!(validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V7, &invalid_tag).is_err());
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &invalid_tag).is_err());
     let mut invalid_mask = program;
     invalid_mask[21..25].copy_from_slice(&0x1_0000_u32.to_le_bytes());
-    assert!(validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V7, &invalid_mask).is_err());
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &invalid_mask).is_err());
 }
 
 #[test]
-fn fixup_program_v4_rejects_malformed_or_unrepresentable_programs() {
+fn fixup_program_v1_rejects_malformed_or_unrepresentable_programs() {
     assert!(compile_fixup_program(&[]).is_err());
     assert!(compile_fixup_program(&[FixupEncodingStep {
         input: 0,
@@ -2938,7 +2993,7 @@ fn fixup_program_v4_rejects_malformed_or_unrepresentable_programs() {
         range: FixupRange::Signed,
         unresolved: UnresolvedValuePolicy::Placeholder(128),
         relocation: PortableRelocationKind::None,
-        transform: FixupTransform::Identity,
+        transform: None,
     }])
     .is_err());
 
@@ -2953,28 +3008,26 @@ fn fixup_program_v4_rejects_malformed_or_unrepresentable_programs() {
         range: FixupRange::Signed,
         unresolved: UnresolvedValuePolicy::Placeholder(0),
         relocation: PortableRelocationKind::None,
-        transform: FixupTransform::Identity,
+        transform: None,
     }])
     .expect("compile malformed seed");
     for index in [2, 3, 4, 9, 14, 15] {
         let mut malformed = seed.clone();
         malformed[index] = 0x7f;
         assert!(
-            validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &malformed).is_err(),
+            validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &malformed).is_err(),
             "invalid field at {index} was accepted"
         );
     }
-    assert!(
-        validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &seed[..seed.len() - 1]).is_err()
-    );
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &seed[..seed.len() - 1]).is_err());
     let mut trailing = seed.clone();
     trailing.push(0);
-    assert!(validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &trailing).is_err());
-    assert!(validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4 + 1, &seed).is_err());
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &trailing).is_err());
+    assert!(validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1 + 1, &seed).is_err());
 }
 
 #[test]
-fn fixup_program_v4_validation_is_deterministic_for_mutated_bytes() {
+fn fixup_program_v1_validation_is_deterministic_for_mutated_bytes() {
     let seed = compile_fixup_program(&[FixupEncodingStep {
         input: 0,
         width: 4,
@@ -2983,15 +3036,15 @@ fn fixup_program_v4_validation_is_deterministic_for_mutated_bytes() {
         range: FixupRange::BitPattern,
         unresolved: UnresolvedValuePolicy::Reject,
         relocation: PortableRelocationKind::Absolute,
-        transform: FixupTransform::Identity,
+        transform: None,
     }])
     .expect("compile fixup mutation seed");
     for byte in 0_u8..=u8::MAX {
         let mut candidate = seed.clone();
         let index = usize::from(byte) % candidate.len();
         candidate[index] ^= byte;
-        let first = validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &candidate);
-        let second = validate_fixup_program(SEMANTIC_VM_OPCODE_VERSION_V4, &candidate);
+        let first = validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &candidate);
+        let second = validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &candidate);
         assert_eq!(first, second);
     }
 }
@@ -3001,10 +3054,12 @@ fn branch_program_v5_test_spec() -> BranchProgramSpec {
         opcode_input: 0,
         target_input: 0,
         unresolved_candidate: 1,
+        project_provisional_target: false,
         candidates: vec![
             BranchCandidateSpec {
                 id: 0,
                 automatic_classes: 0,
+                opcode_override: None,
                 suffix: vec![],
                 displacement_width: 1,
                 endian: EncodingEndian::Big,
@@ -3015,6 +3070,7 @@ fn branch_program_v5_test_spec() -> BranchProgramSpec {
             BranchCandidateSpec {
                 id: 1,
                 automatic_classes: 0b11,
+                opcode_override: Some(0),
                 suffix: vec![0],
                 displacement_width: 2,
                 endian: EncodingEndian::Big,
@@ -3025,6 +3081,7 @@ fn branch_program_v5_test_spec() -> BranchProgramSpec {
             BranchCandidateSpec {
                 id: 2,
                 automatic_classes: 0b10,
+                opcode_override: None,
                 suffix: vec![0xff],
                 displacement_width: 4,
                 endian: EncodingEndian::Big,
@@ -3039,13 +3096,13 @@ fn branch_program_v5_test_spec() -> BranchProgramSpec {
 #[test]
 fn branch_program_v5_round_trips_candidates_and_package_bytes_canonically() {
     let spec = branch_program_v5_test_spec();
-    let program = compile_branch_program(&spec).expect("compile SEMV v5");
+    let program = compile_branch_program(&spec).expect("compile branch VM v1");
     assert_eq!(
-        decode_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &program).expect("decode SEMV v5"),
+        decode_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &program).expect("decode branch VM v1"),
         spec
     );
-    validate_semantic_program(SEMANTIC_VM_OPCODE_VERSION_V5, &program)
-        .expect("SEMV v5 validates through common boundary");
+    validate_semantic_program(SemanticProgramKind::Branch, &program)
+        .expect("branch VM v1 validates through common boundary");
 
     let mut chunks = decode_hierarchy_chunks(
         &encode_hierarchy_chunks(
@@ -3062,14 +3119,15 @@ fn branch_program_v5_round_trips_candidates_and_package_bytes_canonically() {
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("motorola68000".to_string()),
         id: "branch.extended".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V5,
+        kind: SemanticProgramKind::Branch,
         program,
     });
-    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).expect("encode SEMV v5 package");
-    let decoded = decode_hierarchy_chunks(&encoded).expect("decode SEMV v5 package");
+    let encoded =
+        encode_hierarchy_chunks_from_chunks(&chunks).expect("encode branch VM v1 package");
+    let decoded = decode_hierarchy_chunks(&encoded).expect("decode branch VM v1 package");
     assert_eq!(decoded.semantic_programs, chunks.semantic_programs);
     assert_eq!(
-        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical SEMV v5 re-encode"),
+        encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical branch VM v1 re-encode"),
         encoded
     );
 }
@@ -3091,21 +3149,19 @@ fn branch_program_v5_rejects_malformed_or_unrepresentable_programs() {
     assert!(compile_branch_program(&reserved_placeholder).is_err());
 
     let seed = compile_branch_program(&branch_program_v5_test_spec()).expect("compile seed");
-    for (index, value) in [(0, 0), (3, 9), (4, 0), (7, 9), (8, 3), (9, 2)] {
+    for (index, value) in [(0, 0), (3, 9), (4, 0), (7, 9), (7, 0x89), (8, 3), (9, 2)] {
         let mut malformed = seed.clone();
         malformed[index] = value;
         assert!(
-            validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &malformed).is_err(),
+            validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &malformed).is_err(),
             "invalid field at {index} was accepted"
         );
     }
-    assert!(
-        validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &seed[..seed.len() - 1]).is_err()
-    );
+    assert!(validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &seed[..seed.len() - 1]).is_err());
     let mut trailing = seed.clone();
     trailing.push(0);
-    assert!(validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &trailing).is_err());
-    assert!(validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5 + 1, &seed).is_err());
+    assert!(validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &trailing).is_err());
+    assert!(validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1 + 1, &seed).is_err());
 }
 
 #[test]
@@ -3115,8 +3171,8 @@ fn branch_program_v5_validation_is_deterministic_for_mutated_bytes() {
         let mut candidate = seed.clone();
         let index = usize::from(byte) % candidate.len();
         candidate[index] ^= byte;
-        let first = validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &candidate);
-        let second = validate_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, &candidate);
+        let first = validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &candidate);
+        let second = validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, &candidate);
         assert_eq!(first, second);
     }
 }
@@ -3184,7 +3240,7 @@ fn value_program_codec_rejects_unknown_versions_and_malformed_values() {
         ValueProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "unknown-version".to_string(),
-            opcode_version: VALUE_VM_OPCODE_VERSION_V2 + 1,
+            opcode_version: 2,
             program: vec![VALUE_VM_OP_PUSH_INPUT, 0, VALUE_VM_OP_END],
         },
         ValueProgramDescriptor {
@@ -3254,17 +3310,175 @@ fn value_program_codec_rejects_unknown_versions_and_malformed_values() {
 }
 
 #[test]
-fn value_program_v2_projects_inclusive_upper_bound_to_zero_and_v1_rejects_it() {
-    let program = compile_value_program_v2(
+fn value_program_v1_supports_packed_projection_and_rejects_invalid_widths() {
+    let program = compile_value_program(
         ValueProgramSource::Input(0),
         &[ValueConstraint::EncodeUpperBoundAsZero(3)],
     )
     .expect("compile packed-field projection");
-    assert!(validate_value_program(VALUE_VM_OPCODE_VERSION_V2, &program).is_ok());
-    assert!(validate_value_program(VALUE_VM_OPCODE_VERSION_V1, &program).is_err());
-    assert!(compile_value_program(
+    assert!(validate_value_program(VALUE_VM_OPCODE_VERSION_V1, &program).is_ok());
+    for bits in [0, 63, 64] {
+        assert!(compile_value_program(
+            ValueProgramSource::Input(0),
+            &[ValueConstraint::EncodeUpperBoundAsZero(bits)],
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn value_program_v1_round_trips_low_bit_truncation() {
+    let mut entry = ValueProgramDescriptor {
+        owner: ScopedOwner::Family("example".to_string()),
+        id: "scalar.low-bits".to_string(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program: vec![0x02, 0, 0x09, 8, 0xff],
+    };
+    let payload = encode_valp_chunk(std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(decode_valp_chunk(&payload).unwrap(), vec![entry.clone()]);
+
+    for program in [
+        &[0x02, 0, 0x09][..],
+        &[0x02, 0, 0x09, 0, 0xff],
+        &[0x02, 0, 0x09, 32, 0xff],
+        &[0x09, 8, 0x02, 0, 0xff],
+    ] {
+        entry.program = program.to_vec();
+        let payload = encode_valp_chunk(std::slice::from_ref(&entry)).unwrap();
+        assert!(decode_valp_chunk(&payload).is_err(), "{program:?}");
+    }
+}
+
+#[test]
+fn value_program_v1_round_trips_input_field_subtraction() {
+    let field = ValueInputField {
+        input: 1,
+        source_lsb: 16,
+        field_width: 8,
+        destination_lsb: 16,
+        wrap_width: 24,
+    };
+    let program = compile_value_program(
         ValueProgramSource::Input(0),
-        &[ValueConstraint::EncodeUpperBoundAsZero(3)],
+        &[ValueConstraint::SubtractInputField(field)],
+    )
+    .unwrap();
+    assert_eq!(program, [0x02, 0, 0x08, 1, 16, 8, 16, 24, 0xff]);
+    assert_eq!(ValueInputField::decode(&program[3..8]), Ok(field));
+
+    let mut entry = ValueProgramDescriptor {
+        owner: ScopedOwner::Family("example".to_string()),
+        id: "scalar.relative-field".to_string(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program,
+    };
+    let payload = encode_valp_chunk(std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(decode_valp_chunk(&payload).unwrap(), vec![entry.clone()]);
+
+    for malformed_operands in [
+        &[1, 16, 8, 16][..],
+        &[1, 16, 0, 16, 24],
+        &[1, 25, 8, 16, 24],
+        &[1, 16, 8, 17, 24],
+        &[1, 16, 8, 16, 0],
+        &[1, 16, 8, 16, 32],
+    ] {
+        entry.program = vec![VALUE_VM_OP_PUSH_INPUT, 0, VALUE_VM_OP_SUBTRACT_INPUT_FIELD];
+        entry.program.extend_from_slice(malformed_operands);
+        entry.program.push(VALUE_VM_OP_END);
+        let payload = encode_valp_chunk(std::slice::from_ref(&entry)).unwrap();
+        assert!(
+            decode_valp_chunk(&payload).is_err(),
+            "{malformed_operands:?}"
+        );
+    }
+
+    assert!(validate_value_program(
+        VALUE_VM_OPCODE_VERSION_V1,
+        &[0x08, 1, 16, 8, 16, 24, 0x02, 0, 0xff],
+    )
+    .is_err());
+}
+
+#[test]
+fn operand_record_v1_supports_all_current_constructors_and_rejects_other_revisions() {
+    let programs: &[&[u8]] = &[
+        &[OPERAND_RECORD_OP_REGISTER, 0, OPERAND_RECORD_OP_END],
+        &[OPERAND_RECORD_OP_INDIRECT, 0, 2, OPERAND_RECORD_OP_END],
+        &[
+            OPERAND_RECORD_OP_DISPLACEMENT,
+            1,
+            0,
+            0,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[
+            OPERAND_RECORD_OP_INDEXED,
+            0,
+            0,
+            1,
+            32,
+            8,
+            0,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[OPERAND_RECORD_OP_ABSOLUTE, 0, 32, OPERAND_RECORD_OP_END],
+        &[OPERAND_RECORD_OP_IMMEDIATE, 0, OPERAND_RECORD_OP_END],
+        &[
+            OPERAND_RECORD_OP_NESTED_ADDRESS,
+            2,
+            0,
+            u8::MAX,
+            0,
+            u8::MAX,
+            0,
+            0,
+            0,
+            u8::MAX,
+            0,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[
+            OPERAND_RECORD_OP_REGISTER_PAIR,
+            0,
+            1,
+            1,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[
+            OPERAND_RECORD_OP_REGISTER_RANGE,
+            0,
+            1,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[OPERAND_RECORD_OP_REGISTER_LIST, 0, OPERAND_RECORD_OP_END],
+        &[
+            OPERAND_RECORD_OP_FIELD,
+            0,
+            0,
+            0,
+            1,
+            0,
+            OPERAND_RECORD_OP_END,
+        ],
+        &[
+            OPERAND_RECORD_OP_COMPOSITE,
+            0x34,
+            0x12,
+            0,
+            OPERAND_RECORD_OP_END,
+        ],
+    ];
+    for program in programs {
+        validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V1, program)
+            .expect("current constructor belongs to the v1 contract");
+        for unsupported_revision in [0, 2, 3, u16::MAX] {
+            assert!(validate_operand_record_program(unsupported_revision, program).is_err());
+        }
+    }
+    assert!(validate_operand_record_program(
+        OPERAND_RECORD_VM_VERSION_V1,
+        &[0xFE, OPERAND_RECORD_OP_END],
     )
     .is_err());
 }
@@ -3308,7 +3522,7 @@ fn operand_record_program_round_trip_is_canonical_and_optional_for_legacy_packag
         OperandRecordProgramDescriptor {
             owner: ScopedOwner::Cpu("m68080".to_string()),
             id: "operand.composite".to_string(),
-            schema_version: OPERAND_RECORD_VM_VERSION_V3,
+            schema_version: OPERAND_RECORD_VM_VERSION_V1,
             program: compile_operand_record_program(OperandRecordProgram::Composite {
                 format: 0x1234,
                 first_record_input: Some(0),
@@ -3391,7 +3605,7 @@ fn compact_operand_record_chunk_is_lossless_bounded_and_legacy_oprd_stays_availa
     chunks.semantic_programs = vec![SemanticProgramDescriptor {
         owner: ScopedOwner::Family("motorola68000".to_string()),
         id: "enc.mask".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V3,
+        kind: SemanticProgramKind::StructuredEncoding,
         program: compile_structured_encoding_program(&[StructuredEncodingStep::RegisterMask {
             record: 0,
             width: 2,
@@ -3675,7 +3889,7 @@ fn compact_semantic_program_chunk_is_versioned_lossless_and_size_triggered() {
         .map(|index| SemanticProgramDescriptor {
             owner: ScopedOwner::Family("large-family".to_string()),
             id: format!("encoding.program.{index:04}"),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V2,
+            kind: SemanticProgramKind::Encoding,
             program: body.clone(),
         })
         .collect::<Vec<_>>();
@@ -3710,7 +3924,7 @@ fn compact_semantic_program_chunk_is_versioned_lossless_and_size_triggered() {
     small_chunks.semantic_programs = vec![SemanticProgramDescriptor {
         owner: ScopedOwner::Family("mos6502".to_string()),
         id: "encoding.small".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V2,
+        kind: SemanticProgramKind::Encoding,
         program: body.clone(),
     }];
     let small = encode_hierarchy_chunks_from_chunks(&small_chunks)
@@ -3916,7 +4130,7 @@ fn operand_record_codec_rejects_unknown_versions_and_malformed_records() {
         OperandRecordProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "unknown-version".to_string(),
-            schema_version: OPERAND_RECORD_VM_VERSION_V3 + 1,
+            schema_version: OPERAND_RECORD_VM_VERSION_V1 + 1,
             program: vec![OPERAND_RECORD_OP_REGISTER, 0, OPERAND_RECORD_OP_END],
         },
         OperandRecordProgramDescriptor {
@@ -3973,13 +4187,13 @@ fn operand_record_codec_rejects_unknown_versions_and_malformed_records() {
         OperandRecordProgramDescriptor {
             owner: ScopedOwner::Cpu("m68080".to_string()),
             id: "truncated-composite".to_string(),
-            schema_version: OPERAND_RECORD_VM_VERSION_V3,
+            schema_version: OPERAND_RECORD_VM_VERSION_V1,
             program: vec![OPERAND_RECORD_OP_COMPOSITE, 0, OPERAND_RECORD_OP_END],
         },
         OperandRecordProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "bad-nested-index".to_string(),
-            schema_version: OPERAND_RECORD_VM_VERSION_V2,
+            schema_version: OPERAND_RECORD_VM_VERSION_V1,
             program: vec![
                 OPERAND_RECORD_OP_NESTED_ADDRESS,
                 2,
@@ -4022,4 +4236,152 @@ fn operand_record_codec_rejects_unknown_versions_and_malformed_records() {
     ])
     .expect("raw duplicate OPRD schema encode");
     assert!(decode_oprd_chunk(&duplicate_payload).is_err());
+}
+
+#[test]
+fn parser_chunks_reject_superseded_opcode_version() {
+    let mut contract = parser_contract_for_test(ScopedOwner::Cpu("m6502".to_string()));
+    let mut encoded = encode_pars_chunk(&[contract.clone()]).unwrap();
+    let version_offset =
+        4 + 1 + 4 + 5 + 4 + contract.grammar_id.len() + 4 + contract.ast_schema_id.len();
+    encoded[version_offset..version_offset + 2].copy_from_slice(&2u16.to_le_bytes());
+    assert!(decode_pars_chunk(&encoded)
+        .unwrap_err()
+        .to_string()
+        .contains("unsupported parser opcode version 2"));
+    contract.opcode_version = 2;
+    assert!(encode_pars_chunk(&[contract]).is_err());
+    let mut program = parser_vm_program_for_test(ScopedOwner::Cpu("m6502".to_string()));
+    let mut encoded = encode_prvm_chunk(&[program.clone()]).unwrap();
+    encoded[14..16].copy_from_slice(&2u16.to_le_bytes());
+    assert!(decode_prvm_chunk(&encoded)
+        .unwrap_err()
+        .to_string()
+        .contains("unsupported parser opcode version 2"));
+    program.opcode_version = 2;
+    assert!(encode_prvm_chunk(&[program]).is_err());
+}
+
+#[test]
+fn semantic_program_wire_rejects_unknown_kind_and_revision() {
+    let descriptor = SemanticProgramDescriptor {
+        owner: ScopedOwner::Family("test".to_string()),
+        id: "test.fixed".to_string(),
+        kind: SemanticProgramKind::Fixed,
+        program: compile_fixed_semantic_program(&[0xea]),
+    };
+    for compact in [false, true] {
+        let payload = if compact {
+            encode_compact_semv_chunk(std::slice::from_ref(&descriptor)).unwrap()
+        } else {
+            encode_semv_chunk(std::slice::from_ref(&descriptor)).unwrap()
+        };
+        // Both wire formats place kind/revision immediately before the length and bytes.
+        let kind_offset = payload.len() - descriptor.program.len() - 8;
+        for (offset, value) in [(kind_offset, 0xffff_u16), (kind_offset + 2, 2)] {
+            let mut invalid = payload.clone();
+            invalid[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+            let error = if compact {
+                decode_compact_semv_chunk(&invalid)
+            } else {
+                decode_semv_chunk(&invalid)
+            }
+            .unwrap_err();
+            assert!(error.to_string().contains("unsupported"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn fixup_v1_keeps_plain_and_transformed_identity_distinct() {
+    let mut step = FixupEncodingStep {
+        input: 0,
+        width: 2,
+        endian: EncodingEndian::Big,
+        base: FixupBase::Value,
+        range: FixupRange::Signed,
+        unresolved: UnresolvedValuePolicy::Reject,
+        relocation: PortableRelocationKind::None,
+        transform: None,
+    };
+    let plain = compile_fixup_program(std::slice::from_ref(&step)).unwrap();
+    step.transform = Some(FixupTransform::Identity);
+    let transformed = compile_fixup_program(std::slice::from_ref(&step)).unwrap();
+    assert_eq!(plain[0], 0x01);
+    assert_eq!(transformed[0], 0x02);
+    assert_eq!(transformed.len(), plain.len() + 1);
+    assert_eq!(
+        decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &plain).unwrap()[0].transform,
+        None
+    );
+    assert_eq!(
+        decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &transformed).unwrap()[0],
+        step
+    );
+}
+
+#[test]
+fn container_rejects_superseded_revision_one() {
+    let mut bytes = encode_hierarchy_chunks(
+        &sample_families(),
+        &sample_cpus(),
+        &sample_dialects(),
+        &sample_registers(),
+        &sample_forms(),
+        &sample_tables(),
+    )
+    .unwrap();
+    assert_eq!(u16::from_le_bytes(bytes[4..6].try_into().unwrap()), 2);
+    bytes[4..6].copy_from_slice(&1_u16.to_le_bytes());
+    assert!(matches!(
+        decode_hierarchy_chunks(&bytes),
+        Err(OpcpuCodecError::UnsupportedVersion { found: 1 })
+    ));
+}
+
+#[test]
+fn encoding_v1_truncated_scalar_headers_are_bounded() {
+    for width in [1, 2, 3, 4] {
+        for endian in [EncodingEndian::Big, EncodingEndian::Little] {
+            let steps = [EncodingStep::TruncatedScalar {
+                input: 255,
+                width,
+                endian,
+            }];
+            let program = compile_encoding_program(&steps).unwrap();
+            assert_eq!(program.len(), 5);
+            assert_eq!(
+                decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &program).unwrap(),
+                steps
+            );
+            for end in 0..program.len() {
+                assert!(
+                    validate_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &program[..end])
+                        .is_err()
+                );
+            }
+        }
+    }
+    for width in [0, 5, 8, 255] {
+        assert!(compile_encoding_program(&[EncodingStep::TruncatedScalar {
+            input: 0,
+            width,
+            endian: EncodingEndian::Little,
+        }])
+        .is_err());
+    }
+    for malformed in [
+        vec![ENCODING_VM_OP_TRUNCATED_SCALAR, 0, 2, 2, ENCODING_VM_OP_END],
+        vec![ENCODING_VM_OP_TRUNCATED_SCALAR, 0, 5, 1, ENCODING_VM_OP_END],
+        vec![
+            ENCODING_VM_OP_TRUNCATED_SCALAR,
+            0,
+            2,
+            1,
+            ENCODING_VM_OP_END,
+            0,
+        ],
+    ] {
+        assert!(validate_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &malformed).is_err());
+    }
 }

@@ -1,11 +1,14 @@
 use super::*;
 use std::collections::HashSet;
 
+#[cfg(test)]
+mod operand_source_tests;
 mod scoped_schema;
 
 use scoped_schema::{
     decode_scoped_schema_chunk, decode_simple_schema_chunk, decode_simple_schema_record,
     encode_scoped_schema_chunk, encode_simple_schema_chunk, encode_simple_schema_record,
+    ScopedSchemaEntry,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +58,7 @@ pub(super) fn encode_hierarchy_chunks_full(
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: selectors.to_vec(),
@@ -91,6 +95,9 @@ pub(super) fn encode_hierarchy_chunks_from_chunks(
     let mut tables = chunks.tables.to_vec();
     let mut semantic_programs = chunks.semantic_programs.to_vec();
     let mut value_programs = chunks.value_programs.to_vec();
+    let mut operand_source_forms = chunks.operand_source_forms.clone();
+    canonicalize_operand_source_forms(&mut operand_source_forms);
+    validate_operand_source_forms(&operand_source_forms)?;
     let mut operand_record_programs = chunks.operand_record_programs.to_vec();
     let mut selector_programs = chunks.selector_programs.to_vec();
     let mut state_programs = chunks.state_programs.to_vec();
@@ -178,10 +185,16 @@ pub(super) fn encode_hierarchy_chunks_from_chunks(
     if !value_programs.is_empty() {
         chunks.push((CHUNK_VALP, encode_valp_chunk(&value_programs)?));
     }
+    if !operand_source_forms.is_empty() {
+        chunks.push((
+            CHUNK_OSFM,
+            encode_scoped_schema_chunk(&operand_source_forms)?,
+        ));
+    }
     if !operand_record_programs.is_empty() {
         let structured_programs_present = semantic_programs
             .iter()
-            .any(|program| program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V3);
+            .any(|program| program.kind == SemanticProgramKind::StructuredEncoding);
         if !structured_programs_present {
             chunks.push((CHUNK_OPRD, encode_oprd_chunk(&operand_record_programs)?));
         } else {
@@ -438,11 +451,11 @@ pub(super) fn decode_hierarchy_chunks(bytes: &[u8]) -> Result<HierarchyChunks, O
         };
         if !semantic_programs
             .iter()
-            .any(|program| program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V3)
+            .any(|program| program.kind == SemanticProgramKind::StructuredEncoding)
         {
             return Err(OpcpuCodecError::InvalidChunkFormat {
                 chunk: "CPRD".to_string(),
-                detail: "compact operand records require a SEMV v3 program".to_string(),
+                detail: "compact operand records require a structured encoding program".to_string(),
             });
         }
     }
@@ -565,6 +578,14 @@ pub(super) fn decode_hierarchy_chunks(bytes: &[u8]) -> Result<HierarchyChunks, O
             Some(payload) => decode_valp_chunk(payload)?,
             None => Vec::new(),
         },
+        operand_source_forms: {
+            let rows = slice_for_chunk_optional(bytes, &toc, CHUNK_OSFM)?
+                .map(decode_scoped_schema_chunk)
+                .transpose()?
+                .unwrap_or_default();
+            validate_operand_source_forms(&rows)?;
+            rows
+        },
         operand_record_programs: match (oprd_bytes, cprd_bytes) {
             (Some(_), Some(_)) => {
                 return Err(OpcpuCodecError::InvalidChunkFormat {
@@ -646,7 +667,7 @@ pub(super) fn encode_container(chunks: &[([u8; 4], Vec<u8>)]) -> Result<Vec<u8>,
 
     let mut out = Vec::new();
     out.extend_from_slice(&OPASM_MAGIC);
-    out.extend_from_slice(&OPASM_VERSION_V1.to_le_bytes());
+    out.extend_from_slice(&OPASM_VERSION.to_le_bytes());
     out.extend_from_slice(&OPASM_ENDIAN_MARKER.to_le_bytes());
     out.extend_from_slice(&toc_count.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
@@ -677,7 +698,7 @@ pub(super) fn parse_toc(bytes: &[u8]) -> Result<HashMap<[u8; 4], TocEntry>, Opcp
     }
 
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != OPASM_VERSION_V1 {
+    if version != OPASM_VERSION {
         return Err(OpcpuCodecError::UnsupportedVersion { found: version });
     }
 
@@ -1636,7 +1657,8 @@ pub(super) fn encode_compact_semv_chunk(
             u16::try_from(owner_index).expect("CSEM owner index fits its u16 count"),
         );
         write_string(&mut out, "CSEM", &program.id)?;
-        write_u16(&mut out, program.opcode_version);
+        write_u16(&mut out, program.kind as u16);
+        write_u16(&mut out, program.kind.opcode_version());
         write_u32(
             &mut out,
             u32_count(program.program.len(), "CSEM program byte length")?,
@@ -1685,13 +1707,15 @@ pub(super) fn decode_compact_semv_chunk(
             }
         })?;
         let id = cur.read_string()?;
-        let opcode_version = cur.read_u16()?;
+        let kind_tag = cur.read_u16()?;
+        let revision = cur.read_u16()?;
+        let kind = SemanticProgramKind::from_wire(kind_tag, revision)?;
         let length = cur.read_u32()? as usize;
         let program = cur.read_exact(length, "semantic program bytes")?.to_vec();
         programs.push(SemanticProgramDescriptor {
             owner,
             id,
-            opcode_version,
+            kind,
             program,
         });
     }
@@ -1710,7 +1734,7 @@ fn validate_semantic_program_set(
                 detail: "semantic VM program id must not be empty".to_string(),
             });
         }
-        validate_semantic_program(entry.opcode_version, &entry.program)?;
+        validate_semantic_program(entry.kind, &entry.program)?;
         if programs[..index].iter().any(|prior| {
             prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
                 && prior.id.eq_ignore_ascii_case(&entry.id)
@@ -2430,6 +2454,64 @@ fn encode_compact_selector_plan(
 pub(super) fn encode_compact_msel_chunk(
     selectors: &[ModeSelectorDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let structured = compact_msel_with_plan(selectors, compact_selector_plan)?;
+    let mut uses = BTreeMap::<&str, usize>::new();
+    for selector in selectors {
+        *uses.entry(&selector.operand_plan).or_default() += 1;
+    }
+
+    // A whole-plan reference takes three bytes per row. Estimate its dictionary
+    // cost with the adjacent plan's UTF-8 prefix, then check the actual size.
+    let mut pooled = BTreeSet::new();
+    let mut previous = "";
+    let mut encoded = Vec::new();
+    for (plan, count) in uses {
+        encoded.clear();
+        encode_compact_selector_plan(
+            &mut encoded,
+            compact_selector_plan(plan),
+            &|_| 0,
+            COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7,
+        )?;
+        let dictionary_bytes = 4 + plan.len() - selector_string_prefix(previous, plan);
+        if encoded.len().saturating_sub(3) * count > dictionary_bytes {
+            pooled.insert(plan);
+        }
+        previous = plan;
+    }
+
+    if pooled.is_empty() {
+        return Ok(structured);
+    }
+    match compact_msel_with_plan(selectors, |plan| {
+        if pooled.contains(plan) {
+            CompactSelectorPlan::Raw(plan)
+        } else {
+            compact_selector_plan(plan)
+        }
+    }) {
+        Ok(candidate) if candidate.len() < structured.len() => Ok(candidate),
+        _ => Ok(structured),
+    }
+}
+
+fn selector_string_prefix(previous: &str, value: &str) -> usize {
+    let mut bytes = previous
+        .bytes()
+        .zip(value.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    while !value.is_char_boundary(bytes) || !previous.is_char_boundary(bytes) {
+        bytes -= 1;
+    }
+    bytes
+}
+
+fn compact_msel_with_plan(
+    selectors: &[ModeSelectorDescriptor],
+    plan: impl for<'a> Fn(&'a str) -> CompactSelectorPlan<'a>,
+) -> Result<Vec<u8>, OpcpuCodecError> {
     let mut owners = Vec::<ScopedOwner>::new();
     for selector in selectors {
         if !owners.contains(&selector.owner) {
@@ -2456,7 +2538,7 @@ pub(super) fn encode_compact_msel_chunk(
         }
         let mut plan_parts = Vec::new();
         compact_selector_plan_strings(
-            compact_selector_plan(&selector.operand_plan),
+            plan(&selector.operand_plan),
             split_inputs,
             &mut plan_parts,
         );
@@ -2481,15 +2563,7 @@ pub(super) fn encode_compact_msel_chunk(
     write_u16(&mut out, string_count);
     let mut previous = "";
     for value in &strings {
-        let mut prefix_len = previous
-            .as_bytes()
-            .iter()
-            .zip(value.as_bytes())
-            .take_while(|(left, right)| left == right)
-            .count();
-        while !value.is_char_boundary(prefix_len) || !previous.is_char_boundary(prefix_len) {
-            prefix_len -= 1;
-        }
+        let prefix_len = selector_string_prefix(previous, value);
         write_u16(
             &mut out,
             u16::try_from(prefix_len).map_err(|_| OpcpuCodecError::CountOutOfRange {
@@ -2535,7 +2609,7 @@ pub(super) fn encode_compact_msel_chunk(
         }
         encode_compact_selector_plan(
             &mut out,
-            compact_selector_plan(&selector.operand_plan),
+            plan(&selector.operand_plan),
             &string_index,
             compact_version,
         )?;
@@ -3011,6 +3085,9 @@ pub(super) fn decode_tkvm_chunk(
 pub(super) fn encode_pars_chunk(
     contracts: &[ParserContractDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
+    for contract in contracts {
+        <ParserContractDescriptor as ScopedSchemaEntry>::validate_decoded(contract)?;
+    }
     encode_scoped_schema_chunk(contracts)
 }
 
@@ -3023,6 +3100,9 @@ pub(super) fn decode_pars_chunk(
 pub(super) fn encode_prvm_chunk(
     programs: &[ParserVmProgramDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
+    for program in programs {
+        <ParserVmProgramDescriptor as ScopedSchemaEntry>::validate_decoded(program)?;
+    }
     encode_scoped_schema_chunk(programs)
 }
 

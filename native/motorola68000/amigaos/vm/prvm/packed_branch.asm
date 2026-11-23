@@ -53,14 +53,6 @@ classify	.block
 	rts
 	.bend  ; classify
 
-; Same ABI; preparation-only branch operands belong to the preprocessor kind.
-select	.block
-	movem.l d2-d3, -(sp)
-	bsr.w selectDetailed
-	movem.l (sp)+, d2-d3
-	rts
-	.bend  ; select
-
 ; Same inputs as classify. D2=operand offset from original record start,
 ; D3=label prefix bytes. Both zero for ordinary/malformed. Others preserved.
 ; D0/CCR=status and D1=role as above.
@@ -70,7 +62,7 @@ classifyDetailed	.block
 	bra.w classifyMode
 	.bend  ; classifyDetailed
 
-; Same detailed ABI; preparation-only operand policy as select.
+; Same detailed ABI; preparation-only operands belong to preprocessor kind.
 selectDetailed	.block
 	movem.l d4-d6/a0-a2, -(sp)
 	moveq #1, d5

@@ -1,6 +1,193 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pure flat-output controls with explicitly specified byte streams.
 use std::path::{Path, PathBuf};
+fn literal_fixture() -> (Vec<u8>, Vec<u8>) {
+    let cases = [
+        "0",
+        "4294967295",
+        "$ffffffff",
+        "%101",
+        "12H",
+        "12h",
+        "101B",
+        "0B8H",
+        "8B",
+        "17O",
+        "17q",
+        "12D",
+        "_1_2_",
+        "$_f_f",
+        "%_1_0",
+        "",
+        "$",
+        "%2",
+        "12G",
+        "0x10",
+        "0o17",
+        "0b11",
+        "4294967296",
+        "$100000000",
+        "18446744073709551616",
+        " 12",
+        "12 ",
+        "\t12",
+        "12\n",
+        "B",
+        "_",
+        "-1",
+    ];
+    let mut input = (cases.len() as u32).to_be_bytes().to_vec();
+    let mut expected = (cases.len() as u32).to_be_bytes().to_vec();
+    for text in cases {
+        input.extend((text.len() as u32).to_be_bytes());
+        input.extend(text.as_bytes());
+        let value = opcore::expression::parse_number_text(
+            text,
+            opcore::tokenizer::Span {
+                line: 1,
+                col_start: 0,
+                col_end: text.len(),
+            },
+        );
+        expected.extend(u32::from(value.is_err()).to_be_bytes());
+        expected.extend(value.unwrap_or(0).to_be_bytes());
+    }
+    expected.extend(5_u32.to_be_bytes());
+    for (status, high, low) in [
+        (0u32, u32::MAX, u32::MAX),
+        (6, 0, 0),
+        (5, 0, 0),
+        (5, 0, 0),
+        (3, 0, 0),
+    ] {
+        for value in [status, high, low] {
+            expected.extend(value.to_be_bytes());
+        }
+    }
+    (input, expected)
+}
+
+fn expression_text_fixture() -> (Vec<u8>, Vec<u8>) {
+    use opcore::parser::{BinaryOp, Expr};
+    use vm::portable_contract::PortableTokenKind;
+    fn text(expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Identifier(value, _) | Expr::Register(value, _) | Expr::Number(value, _) => {
+                Some(value.clone())
+            }
+            Expr::String(bytes, _) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            Expr::Binary {
+                op: BinaryOp::Subtract,
+                left,
+                right,
+                ..
+            } => Some(format!("{}-{}", text(left)?, text(right)?)),
+            _ => None,
+        }
+    }
+    let cases = [
+        "alpha",
+        "\"abc\"",
+        "\"a\"-\"b\"",
+        "a-b-c",
+        "\"\"-\"\"",
+        "((\"word\"))",
+        "key=value",
+        "(key)=(a-b)",
+        "key=1+2",
+        "key=(5-2)+0",
+        "key=((5-2)+0)",
+        "((key=((5-2)+0)))",
+        "key=5-2",
+        "key=-(1)",
+        "key=a--b",
+        "key=a.member",
+        "key=.fn(a,{b,c})",
+        "key={a,b}",
+        "key=a[1]",
+        "key=$",
+        "key=\"\\xff\"",
+        "(key=value)",
+        "1=value",
+        "?",
+        "a+",
+    ];
+    let mut input = (cases.len() as u32).to_be_bytes().to_vec();
+    let mut expected = (cases.len() as u32).to_be_bytes().to_vec();
+    let constants = crate::tests::native_expression_compiler::tk_constants();
+    for source in cases {
+        let portable = crate::tests::native_expression_compiler::tokenize(source);
+        let core = portable.iter().map(|token| token.to_core_token()).collect();
+        let ast =
+            vm::vm_opcore::parse_expression_tokens(core, opcore::tokenizer::Span::default(), None);
+        let mut rows = Vec::new();
+        let mut lexemes: Vec<u8> = Vec::new();
+        for token in &portable {
+            let kind =
+                crate::tests::native_expression_compiler::packed_kind(&token.kind, &constants);
+            let bytes: &[u8] = match &token.kind {
+                PortableTokenKind::Identifier(name) | PortableTokenKind::Register(name) => {
+                    name.as_bytes()
+                }
+                PortableTokenKind::Number { text, .. } => text.as_bytes(),
+                PortableTokenKind::String { bytes, .. } => bytes.as_slice(),
+                _ => &[],
+            };
+            rows.extend(u16::from(kind).to_be_bytes());
+            rows.extend(0u16.to_be_bytes());
+            rows.extend(0u32.to_be_bytes());
+            rows.extend(1u32.to_be_bytes());
+            rows.extend((lexemes.len() as u32).to_be_bytes());
+            rows.extend((bytes.len() as u32).to_be_bytes());
+            lexemes.extend(bytes);
+        }
+        input.extend((portable.len() as u32).to_be_bytes());
+        input.extend((lexemes.len() as u32).to_be_bytes());
+        input.extend(rows);
+        input.extend(lexemes);
+        while !input.len().is_multiple_of(4) {
+            input.push(0);
+        }
+        let (status, kind, key, value_kind, value) = match ast {
+            Err(_) => (1u32, 0u32, String::new(), 0u32, String::new()),
+            Ok(Expr::Binary {
+                op: BinaryOp::Eq,
+                left,
+                right,
+                ..
+            }) if matches!(left.as_ref(), Expr::Identifier(..) | Expr::Register(..)) => {
+                let value = text(&right);
+                (
+                    0,
+                    2,
+                    text(&left).unwrap(),
+                    u32::from(value.is_some()),
+                    value.unwrap_or_default(),
+                )
+            }
+            Ok(ast) => {
+                let value = text(&ast);
+                (
+                    0,
+                    u32::from(value.is_some()),
+                    String::new(),
+                    u32::from(value.is_some()),
+                    value.unwrap_or_default(),
+                )
+            }
+        };
+        for value in [status, kind, key.len() as u32] {
+            expected.extend(value.to_be_bytes());
+        }
+        expected.extend(key.as_bytes());
+        for value in [value_kind, value.len() as u32] {
+            expected.extend(value.to_be_bytes());
+        }
+        expected.extend(value.as_bytes());
+    }
+    (input, expected)
+}
+
 fn fixture() -> (Vec<u8>, Vec<u8>) {
     type Row = (u32, u32, u32);
     struct Case {
@@ -216,7 +403,10 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
             expected.extend(1u8..=8); // Alias rejection preserves immutable inputs.
         }
     }
-    (input, expected)
+    let (_, mut literals) = literal_fixture();
+    literals.extend(expression_text_fixture().1);
+    literals.extend(expected);
+    (input, literals)
 }
 
 fn root() -> PathBuf {
@@ -246,6 +436,21 @@ fn assemble(input: &[u8]) -> (Scratch, Vec<u8>, String) {
     std::fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);
     std::fs::write(scratch.0.join("flat-output-fixture.bin"), input).unwrap();
+    std::fs::write(
+        scratch.0.join("numeric-literals-fixture.bin"),
+        literal_fixture().0,
+    )
+    .unwrap();
+    std::fs::write(
+        scratch.0.join("expression-text-fixture.bin"),
+        expression_text_fixture().0,
+    )
+    .unwrap();
+    std::fs::write(
+        scratch.0.join("expression-text-program.bin"),
+        vm::vm_opcore::expression_parser_program(),
+    )
+    .unwrap();
     let source = std::fs::read_to_string(
         repo.join("native/motorola68000/amigaos/tests/assembler/flat_output_harness.asm"),
     )
@@ -263,6 +468,10 @@ fn assemble(input: &[u8]) -> (Scratch, Vec<u8>, String) {
             .into_owned(),
         "-I".into(),
         repo.join("native/motorola68000/amigaos")
+            .to_string_lossy()
+            .into_owned(),
+        "-I".into(),
+        repo.join("native/motorola68000/amigaos/tests/assembler")
             .to_string_lossy()
             .into_owned(),
         "-I".into(),
@@ -290,8 +499,23 @@ fn native_flat_output_oracle_and_fixture_export() {
     let directory = root().join("target/native-flat-output");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("flat-output-fixture.bin"), input).unwrap();
+    std::fs::write(
+        directory.join("numeric-literals-fixture.bin"),
+        literal_fixture().0,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("expression-text-fixture.bin"),
+        expression_text_fixture().0,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("expression-text-program.bin"),
+        vm::vm_opcore::expression_parser_program(),
+    )
+    .unwrap();
     std::fs::write(directory.join("flat-output-expected.bin"), expected).unwrap();
-    eprintln!("FLAT_OUTPUT cases=29 caller-buffer=true u32-envelope=true explicit-ranges=true");
+    eprintln!("FLAT_OUTPUT cases=29 caller-buffer=true u32-envelope=true explicit-ranges=true core-literals=32");
 }
 #[test]
 fn native_flat_output_host_assembles() {

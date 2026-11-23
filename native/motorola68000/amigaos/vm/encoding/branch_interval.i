@@ -26,6 +26,8 @@ BRANCH_SELECT = 1
 BRANCH_END = $ff
 BRANCH_CANDIDATE_LIMIT = 16
 BRANCH_SUFFIX_LIMIT = 8
+BRANCH_OPCODE_OVERRIDE_BIT = 7
+BRANCH_PROJECT_PROVISIONAL_BIT = 7
 BRANCH_RESERVED_LIMIT = 8
 BranchInterval	.struct
 Selected	.long ?
@@ -78,6 +80,8 @@ validateBranchInterval	.block
 	bne.w bad
 	moveq #0, d7
 	move.b BranchHeader.Count(a0), d7
+	bclr #BRANCH_PROJECT_PROVISIONAL_BIT, d7
+	tst.w d7
 	beq.w bad
 	cmpi.l #BRANCH_CANDIDATE_LIMIT, d7
 	bhi.w bad
@@ -90,10 +94,8 @@ nextCandidate
 	move.b (a0)+, d6
 	moveq #0, d5
 	move.b (a0)+, d5
-	moveq #0, d4
-	move.b (a0)+, d4
-	cmpi.l #BRANCH_SUFFIX_LIMIT, d4
-	bhi.w bad
+	bsr.w branchEmissionPrefix
+	bne.w bad
 	clr.w BranchInterval.Chosen(sp)
 	cmp.l BranchInterval.Selected(sp), d6
 	bne.w candidateReady
@@ -105,10 +107,6 @@ nextCandidate
 	beq.w bad
 	move.w #1, BranchInterval.Chosen(sp)
 candidateReady
-	move.l d4, d0
-	addi.l #BRANCH_CANDIDATE_BODY_BYTES, d0
-	bsr.w intervalAvailable
-	bne.w bad
 	adda.l d4, a0
 	moveq #0, d2
 	move.b (a0)+, d2
@@ -207,6 +205,44 @@ done
 	rts
 	.bend  ; validateBranchInterval
 	.priv
+
+; A0=flags/length byte,A5=end. Success A0=suffix,D4=suffix bytes,
+; D2=literal first opcode or -1 for the common input. Bounds include the
+; entire suffix and fixed body. D0/CCR=status; D1 scratch.
+branchEmissionPrefix	.block
+	moveq #1, d0
+	bsr.w intervalAvailable
+	bne.w done
+	moveq #0, d4
+	move.b (a0)+, d4
+	moveq #-1, d2
+	btst #BRANCH_OPCODE_OVERRIDE_BIT, d4
+	beq.w bounds
+	bclr #BRANCH_OPCODE_OVERRIDE_BIT, d4
+	moveq #0, d2
+bounds
+	cmpi.l #BRANCH_SUFFIX_LIMIT, d4
+	bhi.w bad
+	move.l d4, d0
+	addi.l #BRANCH_CANDIDATE_BODY_BYTES, d0
+	tst.l d2
+	bmi.w check
+	addq.l #1, d0
+check
+	bsr.w intervalAvailable
+	bne.w done
+	tst.l d2
+	bmi.w good
+	move.b (a0)+, d2
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	tst.l d0
+	rts
+	.bend  ; branchEmissionPrefix
 
 ; A0=cursor,A5=end,D0=required bytes. D0/CCR=status; D1 scratch.
 ; Compare remaining length instead of allowing pointer addition to wrap.

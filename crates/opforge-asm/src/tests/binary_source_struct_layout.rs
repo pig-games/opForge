@@ -155,7 +155,7 @@ fn compact_struct_imported_reservation_rust_oracle() {
     for owner_first in [true, false] {
         assert_eq!(
             oracle(&imported_reservation_source(owner_first), "68020").unwrap(),
-            [112]
+            [106] // Current PRVM request ends after the longword at offset 102.
         );
     }
 }

@@ -46,7 +46,10 @@ head
 	bhi.w good
 	move.w 2(a0), d0
 	cmp.w package.Header.EmitDirective(a6), d0
+	beq.w packedData
+	cmp.w package.Header.FillDirective(a6), d0
 	bne.w good
+packedData
 	suba.w #FRAME_BYTES, sp
 	movea.l sp, a3
 	movea.l sp, a0
@@ -54,8 +57,8 @@ head
 clear
 	clr.l (a0)+
 	dbra d0, clear
+	clr.w (a0)
 	move.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a3)
-	move.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a3)
 	move.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a3)
 	move.w #abi.PRVM_ENTRY_KIND_PACKED_DATA, abi.PRVM_FRAME_ENTRY_KIND(a3)
 	move.l a5, abi.PRVM_FRAME_SOURCE_PTR(a3)
@@ -68,7 +71,6 @@ clear
 	move.l a0, abi.PRVM_FRAME_RESULT_PTR(a3)
 	move.l #32, abi.PRVM_FRAME_RESULT_CAPACITY(a3)
 	move.l #1024, abi.PRVM_FRAME_STEP_BUDGET(a3)
-	move.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a3)
 	movea.l a3, a0
 	moveq #abi.PRVM_REQUEST_FRAME_SIZE, d0
 	move.l a3, -(sp)

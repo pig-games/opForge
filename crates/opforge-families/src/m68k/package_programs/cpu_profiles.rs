@@ -555,24 +555,6 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
             unstable_widen: false,
             width_rank: 0,
         });
-        for mnemonic in [
-            "BRA.S+", "BSR.S+", "BHI.S+", "BLS.S+", "BCC.S+", "BHS.S+", "BCS.S+", "BLO.S+",
-            "BNE.S+", "BEQ.S+", "BVC.S+", "BVS.S+", "BPL.S+", "BMI.S+", "BGE.S+", "BLT.S+",
-            "BGT.S+", "BLE.S+",
-        ] {
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.to_string(),
-                shape_key: "direct".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_UNSUPPORTED_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0"
-                ),
-                priority: 0,
-                unstable_widen: false,
-                width_rank: 0,
-            });
-        }
         for mnemonic in ["ADDIW.L", "CMPIW.L", "MOVIW.L"] {
             for (shape_key, inputs) in [
                 ("immediate_register", "expr0,reg1.class0"),

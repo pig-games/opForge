@@ -345,13 +345,19 @@ impl<'a> AsmLine<'a> {
         };
         match self.registry.resolve_cpu_name(&cpu_name) {
             Some(cpu) => {
+                if let Some(models) = &self.runtime_family_models {
+                    if let Err(error) = models.model(cpu) {
+                        return self.failure(
+                            LineStatus::Error,
+                            AsmErrorKind::Directive,
+                            &error,
+                            None,
+                        );
+                    }
+                }
                 self.cpu = cpu;
                 self.reset_cpu_runtime_profile();
-                self.register_checker = self
-                    .opthread_execution_model
-                    .as_ref()
-                    .and_then(|model| build_package_register_checker(model, self.cpu))
-                    .unwrap_or_else(|| build_register_checker(self.registry, self.cpu));
+                self.refresh_register_checker();
                 LineStatus::Ok
             }
             None => {

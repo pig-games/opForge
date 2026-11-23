@@ -29,11 +29,7 @@ use asm::output::{
     RegionState, RootMetadata, SectionState,
 };
 use asm::phase_profile::{self, PhaseBucket};
-use families::{
-    register_intel8080_family_stack, register_mos6502_family_stack,
-    register_motorola68000_family_stack, register_motorola6800_family_stack,
-    register_riscv32_family_stack,
-};
+use families::BUILTIN_FAMILY_STACKS;
 use opcore::parser::{LineAst, ParseError};
 use opcore::preprocess::{PreprocessFileLoader, Preprocessor};
 use opcore::tokenizer::{Span, Token};
@@ -44,9 +40,11 @@ use serde_json::json;
 pub use types::artifacts::{LabelOutputFormat, OutputFormat};
 use types::source_map::SourceMap;
 use types::symbol::{SymbolTable, SymbolVisibility};
-use vm::builder::build_hierarchy_package_for_export;
 #[cfg(not(feature = "vm-runtime-only"))]
 use vm::builder::build_hierarchy_package_from_registry;
+use vm::builder::{
+    build_hierarchy_chunks_from_registry, build_hierarchy_package_for_export, HierarchyBuildError,
+};
 use vm::runtime_bootstrap;
 use vm::vm_opasm::{
     build_bin_output_payload as build_bin_payload_with_vm,
@@ -413,11 +411,9 @@ pub(crate) fn expand_source_file_with_context(
 
 pub fn build_default_asm_registry() -> AsmRegistry {
     let mut registry = AsmRegistry::new();
-    register_intel8080_family_stack(&mut registry);
-    register_mos6502_family_stack(&mut registry);
-    register_motorola6800_family_stack(&mut registry);
-    register_motorola68000_family_stack(&mut registry);
-    register_riscv32_family_stack(&mut registry);
+    for (_, register_stack) in BUILTIN_FAMILY_STACKS {
+        register_stack(&mut registry);
+    }
     registry
 }
 
@@ -428,6 +424,27 @@ pub fn build_default_registry() -> AsmRegistry {
 
 pub fn build_default_runtime_package_bytes() -> Option<Vec<u8>> {
     build_hierarchy_package_for_export(&build_default_asm_registry()).ok()
+}
+
+/// Build common portable data and separate canonical CPU payloads for each built-in family.
+pub fn build_cpu_support_packages(
+) -> Result<Vec<(&'static str, package::CpuSupportPackages)>, HierarchyBuildError> {
+    let mut packages = Vec::new();
+    for (family, register_stack) in BUILTIN_FAMILY_STACKS {
+        let mut registry = AsmRegistry::new();
+        register_stack(&mut registry);
+        if !registry
+            .cpu_ids()
+            .into_iter()
+            .any(|cpu| registry.supports_package_export(cpu))
+        {
+            continue;
+        }
+        let chunks = build_hierarchy_chunks_from_registry(&registry)?;
+        let family = family.as_str();
+        packages.push((family, package::encode_cpu_support(&chunks, family)?));
+    }
+    Ok(packages)
 }
 
 #[cfg(all(feature = "vm-runtime-only", feature = "vm-runtime-opasm-artifact"))]
@@ -1307,23 +1324,11 @@ pub fn prepare_assembly_session(
     );
     let root_module_id = root_module_id_from_lines(request.root_path, &root_lines)?;
     let module_graph_started_at = Instant::now();
-    let graph = source_graph::load_module_graph_contextual(
-        request.root_path,
-        source_graph::PreparedRootSource {
-            lines: root_lines,
-            origins: root_origins,
-        },
-        request.defines,
-        request.include_roots,
-        request.module_paths,
-        request.pp_macro_depth,
-        source_provider,
-    )?;
-    phase_profile::record_direct(
-        PhaseBucket::PrepareSourceModuleLoading,
-        module_graph_started_at.elapsed(),
-    );
-    let session = AssemblerSessionConfig::resolve(
+    let root_source = source_graph::PreparedRootSource {
+        lines: root_lines,
+        origins: root_origins,
+    };
+    let mut session = AssemblerSessionConfig::resolve(
         request.registry,
         request.cpu_override,
         request.default_cpu,
@@ -1333,9 +1338,62 @@ pub fn prepare_assembly_session(
         AsmRunError::new(
             AsmError::new(AsmErrorKind::Cli, &err.to_string(), None),
             Vec::new(),
-            graph.lines.clone(),
+            root_source.lines.clone(),
         )
     })?;
+    let load_graph = |acquired: &asm::engine::AcquiredModuleGraph| {
+        source_graph::load_module_graph_contextual(
+            request.root_path,
+            root_source.clone(),
+            request.defines,
+            request.include_roots,
+            request.module_paths,
+            request.pp_macro_depth,
+            source_provider,
+            acquired,
+            true,
+        )
+    };
+    let mut acquired = asm::engine::AcquiredModuleGraph::default();
+    let mut graph = load_graph(&acquired)?;
+    const MAX_GRAPH_DISCOVERY_PASSES: usize = 64;
+    if !graph.module_template_seeds.is_empty() && graph.source_map.binary_reader.is_some() {
+        for attempt in 0..MAX_GRAPH_DISCOVERY_PASSES {
+            let registry = std::mem::take(&mut session.registry);
+            let mut probe = Assembler::with_cpu_and_registry(session.cpu, registry);
+            probe.max_loop_iterations = session.max_loop_iterations;
+            probe.root_metadata.root_module_id = Some(root_module_id.clone());
+            probe.module_parameters = graph.module_parameters.clone();
+            probe.module_template_seeds = graph.module_template_seeds.clone();
+            probe.set_source_resources(graph.source_map.clone());
+            let observed = probe.probe_acquired_module_graph(&graph.lines);
+            session.registry = probe.registry;
+            if observed == acquired {
+                break;
+            }
+            if attempt == MAX_GRAPH_DISCOVERY_PASSES - 1 {
+                return Err(AsmRunError::new(
+                    AsmError::new(
+                        AsmErrorKind::Directive,
+                        "acquired module graph did not stabilize",
+                        None,
+                    ),
+                    Vec::new(),
+                    graph.lines,
+                ));
+            }
+            acquired = observed;
+            graph = load_graph(&acquired)?;
+        }
+    }
+    if let Some(error) = graph.deferred_missing.take() {
+        return Err(error);
+    }
+    graph.source_map.acquired_graph_sites = Some(Arc::new(acquired.sites));
+    phase_profile::record_direct(
+        PhaseBucket::PrepareSourceModuleLoading,
+        module_graph_started_at.elapsed(),
+    );
 
     let mut dependency_files: HashSet<PathBuf> = root_dependency_files.into_iter().collect();
     for path in graph.dependency_files {
@@ -1713,6 +1771,25 @@ pub fn run_prepared_assembly(
     result
 }
 
+// Scope scaffolding participates in execution and convergence, but it has no
+// user listing row. Adjust only the presentation copy of the pass statistics.
+fn listing_counts(
+    counts: &types::assembler::PassCounts,
+    source_map: &SourceMap,
+) -> types::assembler::PassCounts {
+    let generated = source_map
+        .origins()
+        .iter()
+        .filter(|origin| origin.is_generated())
+        .count();
+    types::assembler::PassCounts {
+        lines: counts
+            .lines
+            .saturating_sub(u32::try_from(generated).unwrap_or(u32::MAX)),
+        ..*counts
+    }
+}
+
 fn run_assembly_with_prepared(
     runtime: PreparedAssemblyRuntime,
     output_sink: &dyn OutputSink,
@@ -1732,6 +1809,27 @@ fn run_assembly_with_prepared(
         module_template_seeds,
         module_parameters,
     } = runtime;
+    // Reports expose physical root text; execution retains the expanded stream.
+    let report_lines = Arc::new(
+        source_map
+            .root_file
+            .as_ref()
+            .and_then(|file| source_map.source_files.get(file))
+            .cloned()
+            .unwrap_or_else(|| {
+                expanded_lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| {
+                        !source_map
+                            .origins()
+                            .get(*index)
+                            .is_some_and(|origin| origin.is_generated())
+                    })
+                    .map(|(_, line)| line.clone())
+                    .collect()
+            }),
+    );
     let mut assembler = AssemblerExecutionGuard::new(
         Assembler::with_cpu_and_registry(cpu, registry),
         registry_slot,
@@ -1740,6 +1838,17 @@ fn run_assembly_with_prepared(
     assembler.set_collect_runtime_traces(request.collect_runtime_traces);
     assembler.max_loop_iterations = max_loop_iterations;
     assembler.opasm_package_path = opasm_package_path;
+    if request.cpu_override.is_some() {
+        assembler
+            .validate_initial_family_package()
+            .map_err(|message| {
+                AsmRunError::new(
+                    AsmError::new(AsmErrorKind::Directive, &message, None),
+                    Vec::new(),
+                    report_lines.clone(),
+                )
+            })?;
+    }
     assembler.root_metadata.root_module_id = Some(root_module_id);
     assembler.module_macro_names = module_macro_names;
     assembler.module_template_seeds = module_template_seeds;
@@ -1764,12 +1873,12 @@ fn run_assembly_with_prepared(
         AsmRunError::new(
             AsmError::new(AsmErrorKind::Instruction, &message, None),
             remap_diags(&mut assembler),
-            expanded_lines.clone(),
+            report_lines.clone(),
         )
     })?;
     let output_plan = resolve_output_plan(OutputPlanningRequest {
         input_base: request.input_base,
-        source_lines: &expanded_lines,
+        source_lines: &report_lines,
         out_dir: request.out_dir,
         metadata: &assembler.root_metadata,
         cpu_name: assembler.cpu().as_str(),
@@ -1825,7 +1934,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                 assembler.take_diagnostics(),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -1840,7 +1949,7 @@ fn run_assembly_with_prepared(
                 return Err(AsmRunError::new_with_traces(
                     AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 ));
             }
@@ -1849,21 +1958,26 @@ fn run_assembly_with_prepared(
             AsmRunError::new(
                 AsmError::new(AsmErrorKind::Instruction, &message, None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
             )
         })?;
-        generated_output = assembler.image().entries().map_err(|err| {
+        let entries = if listing_requested {
+            assembler.listing_output_entries()
+        } else {
+            assembler.image().entries()
+        };
+        generated_output = entries.map_err(|err| {
             let traces = assembler.runtime_processing_traces().to_vec();
             AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
         let listing_footer_started_at = Instant::now();
         if let Err(err) = listing.footer_with_generated_output(
-            &pass2,
+            &listing_counts(&pass2, &source_map),
             assembler.symbols(),
             assembler.image().num_entries(),
             &generated_output,
@@ -1872,7 +1986,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -1885,7 +1999,7 @@ fn run_assembly_with_prepared(
         AsmRunError::new_with_traces(
             AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
             remap_diags(&mut assembler),
-            expanded_lines.clone(),
+            report_lines.clone(),
             assembler.runtime_processing_traces().to_vec(),
         )
     })?;
@@ -1897,7 +2011,7 @@ fn run_assembly_with_prepared(
         return Err(AsmRunError::new_with_traces(
             AsmError::new(AsmErrorKind::Assembler, "Errors detected in source.", None),
             remap_diags(&mut assembler),
-            expanded_lines.clone(),
+            report_lines.clone(),
             traces,
         ));
     }
@@ -1909,7 +2023,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
@@ -1922,7 +2036,7 @@ fn run_assembly_with_prepared(
                     Some(hex_path),
                 ),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
@@ -1932,7 +2046,7 @@ fn run_assembly_with_prepared(
                 AsmRunError::new_with_traces(
                     AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 )
             })?;
@@ -1941,7 +2055,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -1955,7 +2069,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
@@ -1968,7 +2082,7 @@ fn run_assembly_with_prepared(
                     Some(srec_path),
                 ),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
@@ -1978,7 +2092,7 @@ fn run_assembly_with_prepared(
                 AsmRunError::new_with_traces(
                     AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 )
             })?;
@@ -1987,7 +2101,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -1999,7 +2113,7 @@ fn run_assembly_with_prepared(
         AsmRunError::new_with_traces(
             AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
             remap_diags(&mut assembler),
-            expanded_lines.clone(),
+            report_lines.clone(),
             traces,
         )
     })?;
@@ -2010,7 +2124,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Cli, &err, None),
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?
@@ -2022,7 +2136,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?;
@@ -2037,7 +2151,7 @@ fn run_assembly_with_prepared(
                         Some(&bin_output.path),
                     ),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 ));
             }
@@ -2054,7 +2168,7 @@ fn run_assembly_with_prepared(
                 AsmRunError::new_with_traces(
                     AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 )
             })?;
@@ -2063,7 +2177,7 @@ fn run_assembly_with_prepared(
                 return Err(AsmRunError::new_with_traces(
                     AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 ));
             }
@@ -2081,7 +2195,7 @@ fn run_assembly_with_prepared(
                 AsmRunError::new_with_traces(
                     err,
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 )
             },
@@ -2098,7 +2212,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?,
@@ -2109,7 +2223,7 @@ fn run_assembly_with_prepared(
             AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             )
         })?,
@@ -2127,7 +2241,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -2143,7 +2257,7 @@ fn run_assembly_with_prepared(
                 return Err(AsmRunError::new_with_traces(
                     err,
                     remap_diags(&mut assembler),
-                    expanded_lines.clone(),
+                    report_lines.clone(),
                     traces,
                 ));
             }
@@ -2158,7 +2272,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -2174,7 +2288,7 @@ fn run_assembly_with_prepared(
             return Err(AsmRunError::new_with_traces(
                 err,
                 remap_diags(&mut assembler),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 traces,
             ));
         }
@@ -2185,7 +2299,7 @@ fn run_assembly_with_prepared(
                 request.label_output_format,
                 request.output_format,
                 assembler.symbols(),
-                expanded_lines.clone(),
+                report_lines.clone(),
                 output_sink,
             )?;
         }
@@ -2200,7 +2314,7 @@ fn run_assembly_with_prepared(
                 request.output_format,
                 &dependency_targets,
                 dependency_files,
-                expanded_lines.clone(),
+                report_lines.clone(),
                 output_sink,
             )?;
         }
@@ -2209,7 +2323,7 @@ fn run_assembly_with_prepared(
 
     Ok(AsmRunReport::new(
         remap_diags(&mut assembler),
-        expanded_lines,
+        report_lines,
         assembler.runtime_processing_traces().to_vec(),
     )
     .with_lockstep_report(assembler.runtime_lockstep_report().clone()))
@@ -2218,6 +2332,20 @@ fn run_assembly_with_prepared(
 pub fn remap_diagnostics_with_source_map(diagnostics: &mut [Diagnostic], source_map: &SourceMap) {
     for diagnostic in diagnostics {
         remap_primary_diagnostic_span(diagnostic, source_map);
+        if let Some(source) = diagnostic
+            .file
+            .as_ref()
+            .filter(|file| Some(*file) != source_map.root_file.as_ref())
+            .and_then(|file| source_map.source_files.get(file))
+            .and_then(|lines| {
+                diagnostic
+                    .line
+                    .checked_sub(1)
+                    .and_then(|line| lines.get(line as usize))
+            })
+        {
+            diagnostic.source = Some(source.clone());
+        }
         for span in &mut diagnostic.related_spans {
             remap_span_line_file(&mut span.file, &mut span.line, source_map);
         }
@@ -2784,14 +2912,17 @@ mod tests {
     }
 
     #[test]
-    fn default_runtime_package_omits_cpus_with_only_rust_encoders() {
+    fn default_runtime_package_contains_riscv32_and_its_aliases() {
         let bytes = super::build_default_runtime_package_bytes().expect("build runtime package");
         let model = vm::runtime_bootstrap::bootstrap_execution_model(None, Some(&bytes), false)
             .expect("load runtime package");
 
         assert!(model.canonical_cpu_id_for_input("6502").is_some());
         for cpu in ["rv32i", "riscv32", "risc-v32"] {
-            assert!(model.canonical_cpu_id_for_input(cpu).is_none());
+            assert_eq!(
+                model.canonical_cpu_id_for_input(cpu).as_deref(),
+                Some("rv32i")
+            );
         }
     }
 
@@ -3723,6 +3854,14 @@ mod tests {
         .expect("session should prepare from memory");
 
         assert_eq!(prepared.root_module_id(), "main");
+        assert_eq!(
+            prepared.source_map().root_file.as_deref(),
+            Some("/virtual/main.asm")
+        );
+        assert_eq!(
+            prepared.source_map().source_files["/virtual/main.asm"],
+            vec![".include \"inc.asm\"", ".module main", ".byte VALUE"]
+        );
         assert!(prepared
             .expanded_lines()
             .iter()

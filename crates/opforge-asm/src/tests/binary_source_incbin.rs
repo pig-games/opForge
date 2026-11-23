@@ -420,7 +420,7 @@ fn binary_incbin_argument_fs_uae() {
 }
 
 const CATALOG_ENTRY: &str = ".module binary_catalog_stream\n.cpu m68020\n.section code,kind=code\n rts\n.endsection\n.section data,kind=data\n.include \"experimental/catalog.i\"\n.endsection\n.output \"build/catalog.hunk\",format=hunk,sections=code,data\n.endmodule\n";
-const CATALOG_ASSET: &str = "Catalog\n.long CatalogPayload9-Catalog,CatalogEnd-CatalogPayload9\n.align 2\nCatalogPayload9\n.incbin \"packages/m68020--motorola68k.bin\"\n.align 2\nCatalogEnd\n";
+const CATALOG_ASSET: &str = "Catalog\n.long CatalogPayload9-Catalog,CatalogEnd-CatalogPayload9\n.align 2\nCatalogPayload9\n.incbin \"embedded/m68020--motorola68k.bin\"\n.align 2\nCatalogEnd\n";
 
 fn catalog_files_with_source<'a>(
     payload: &'a [u8],
@@ -430,7 +430,7 @@ fn catalog_files_with_source<'a>(
         ("project/src/entry.asm", CATALOG_ENTRY.as_bytes()),
         ("project/src/experimental/catalog.i", catalog.as_bytes()),
         (
-            "project/src/experimental/packages/m68020--motorola68k.bin",
+            "project/src/experimental/embedded/m68020--motorola68k.bin",
             payload,
         ),
     ]

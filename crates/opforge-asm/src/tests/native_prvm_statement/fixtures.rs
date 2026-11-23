@@ -5,17 +5,57 @@ use package::statement_program as policy;
 use types::packed_statement::{self as wire, TokenView};
 use vm::packed_statement_vm::{compile_views, execute_match, prepare_tokens, select_head, Plan};
 
-use types::statement_invocation::{Route, ScopeRow};
 use vm::statement_invocation::{
-    decode_program, fallback_views, longest_prefix, route, select_overloads, MatchInput,
-    ScopedPlans,
+    decode_program, extract_head, fallback_views, prefix_match, Accumulator,
 };
+// Test transport only: the harness caller enumerates these records.
+#[derive(Clone)]
+struct ScopeRow {
+    keyword_offset: u32,
+    keyword_bytes: u32,
+    plan_id: u32,
+    template_id: u32,
+}
+impl ScopeRow {
+    fn encode(&self) -> Vec<u8> {
+        [
+            self.keyword_offset,
+            self.keyword_bytes,
+            self.plan_id,
+            self.template_id,
+        ]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect()
+    }
+}
 #[derive(Clone, Default)]
 struct InvocationData {
     scope: Vec<ScopeRow>,
     keywords: Vec<u8>,
     plans: Vec<Plan>,
     head: Vec<u8>,
+}
+
+impl InvocationData {
+    fn key(&self, row: &ScopeRow) -> &[u8] {
+        &self.keywords
+            [row.keyword_offset as usize..(row.keyword_offset + row.keyword_bytes) as usize]
+    }
+    fn longest_prefix(
+        &self,
+        policy: &vm::statement_invocation::Policy,
+        head: &[u8],
+    ) -> Result<u32, opcore::parser::ParseError> {
+        let mut longest = 0;
+        for row in &self.scope {
+            let key = self.key(row);
+            if prefix_match(policy, head, key, span())? {
+                longest = longest.max(key.len() as u32);
+            }
+        }
+        Ok(longest)
+    }
 }
 
 const BUDGET: u32 = 100_000;
@@ -204,14 +244,15 @@ impl Case {
             }
             6 => decode_program(&self.program, span())
                 .and_then(|p| {
-                    route(
-                        &p,
-                        &self.tokens,
-                        &self.arena,
-                        &self.invocation.scope,
-                        &self.invocation.keywords,
-                        span(),
-                    )
+                    let Some(mut route) = extract_head(&p, &self.tokens, &self.arena, span())?
+                    else {
+                        return Ok(None);
+                    };
+                    let view = &self.tokens[route.head_token as usize];
+                    let head = &self.arena[view.literal_offset as usize
+                        ..(view.literal_offset + view.literal_bytes) as usize];
+                    route.prefix_bytes = self.invocation.longest_prefix(&p, head)?;
+                    Ok((route.prefix_bytes != 0).then_some(route))
                 })
                 .map(|route| {
                     route.map_or((0, 0, 0, vec![]), |r| {
@@ -229,33 +270,40 @@ impl Case {
                 }),
             8 => decode_program(&self.program, span())
                 .and_then(|p| {
-                    let prefix = longest_prefix(
-                        &p,
-                        &self.invocation.head,
-                        &self.invocation.scope,
-                        &self.invocation.keywords,
-                        span(),
-                    )?;
-                    select_overloads(
-                        &p,
-                        &self.program,
-                        &ScopedPlans {
-                            rows: &self.invocation.scope,
-                            keywords: &self.invocation.keywords,
-                            plans: &self.invocation.plans,
-                        },
-                        &MatchInput {
-                            route: Route {
-                                label_token: wire::NONE,
-                                head_token: 0,
-                                prefix_bytes: prefix,
-                            },
-                            head: &self.invocation.head,
-                            views: &self.tokens,
-                            arena: &self.arena,
-                            span: span(),
-                        },
-                    )
+                    let prefix = self.invocation.longest_prefix(&p, &self.invocation.head)?;
+                    if prefix == 0 {
+                        return Ok((None, Vec::new()));
+                    }
+                    let run_pass = |views: &[_]| {
+                        let mut accumulator =
+                            Accumulator::new(&self.program, views, &self.arena, span())?;
+                        for row in &self.invocation.scope {
+                            let key = self.invocation.key(row);
+                            if key.len() == prefix as usize
+                                && prefix_match(&p, &self.invocation.head, key, span())?
+                            {
+                                let plan =
+                                    self.invocation.plans.get(row.plan_id as usize).ok_or_else(
+                                        || opcore::parser::ParseError {
+                                            message: "Invalid statement scope plan ID".into(),
+                                            span: span(),
+                                        },
+                                    )?;
+                                accumulator.offer(plan, row.plan_id, row.template_id)?;
+                            }
+                        }
+                        accumulator.finish()
+                    };
+                    let selected = run_pass(&self.tokens)?;
+                    if selected.is_some() {
+                        return Ok((selected, Vec::new()));
+                    }
+                    let fallback = fallback_views(&p, &self.tokens, &self.arena, span())?;
+                    let selected = run_pass(&fallback)?.map(|mut selected| {
+                        selected.used_fallback = true;
+                        selected
+                    });
+                    Ok((selected, fallback))
                 })
                 .map(|(selected, fallback)| {
                     let Some(selected) = selected else {
@@ -600,6 +648,39 @@ fn invocation_cases() -> Vec<Case> {
             out.push(case);
         }
     }
+    // A later higher-scoring candidate clears an earlier equal-score tie.
+    out.push(invocation_case(
+        8,
+        "7",
+        "N",
+        &[("N", "byte:x"), ("N", "byte:y"), ("N", "\"7\"")],
+    ));
+    // Descriptor extents remain valid; semantic validation belongs only to offers.
+    for selected in [false, true] {
+        let mut case = invocation_case(
+            8,
+            "7",
+            if selected { "NX" } else { "N" },
+            &[("N", "byte:x"), ("NX", "byte:y")],
+        );
+        let mut bytes = case.invocation.plans[1].0.to_vec();
+        bytes[wire::HEADER_BYTES + wire::KIND] = 255;
+        case.invocation.plans[1] = Plan(bytes.into());
+        if selected {
+            case.rejection = Some(4);
+        }
+        out.push(case);
+    }
+    // A valid normal match must not attempt a derived view with overflowing columns.
+    let mut lazy = invocation_case(8, "d0", "N", &[("N", "byte:x")]);
+    lazy.tokens[0].col_start = u32::MAX;
+    lazy.tokens[0].col_end = u32::MAX;
+    out.push(lazy);
+    // No exposed prefix returns absent without requiring selector workspace.
+    let mut absent = invocation_case(8, "d0", "Unknown", &[("N", "byte:x")]);
+    absent.workspace = 0;
+    absent.output = 0;
+    out.push(absent);
     for mode in 6..=8 {
         let mut base = invocation_case(
             mode,
@@ -619,8 +700,8 @@ fn invocation_cases() -> Vec<Case> {
         }
     }
     for (signature, capacities) in [
-        ("byte:x", &[31, 32][..]),
-        ("char:x[{byte:y}]", &[43, 63, 64][..]),
+        ("byte:x", &[27, 28][..]),
+        ("char:x[{byte:y}]", &[39, 40, 63, 64][..]),
     ] {
         for capacity in capacities {
             let mut case = invocation_case(8, "d0", "N", &[("N", signature)]);

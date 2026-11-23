@@ -4,6 +4,7 @@
 .use opforge.assembler.language.templates as templates
 .use opforge.assembler.symbols.scopes as scopes
 .use opforge.assembler.language.macro_plans as plans
+.use opforge.assembler.language.macro_fragments as fragments
 .use opforge.assembler.source.records as writer
 .use opforge.vm.prvm.abi as abi
 .priv
@@ -21,7 +22,7 @@ PHASE_PLAN = 43
 PHASE_KEY = 44
 PHASE_FORMAL = 45
 PHASE_LABEL = 46
-PHASE_GENERATED = 47
+PHASE_DESCRIPTOR = 47
 PHASE_OPEN = 50
 PHASE_CAPTURE = 60
 PHASE_CLOSE = 70
@@ -112,11 +113,13 @@ cases .block
 	bne.w bad
 	cmpi.w #102,d1
 	bne.w bad
-	move.l #PHASE_GENERATED,Phase
-	lea Generated,a0
-	jsr plans.createGenerated
+	move.l #PHASE_DESCRIPTOR,Phase
+	lea CreateFrame,a0
+	jsr plans.create
 	bne.w bad
 	move.l d1,PlanHandle
+	bsr.w namedChecks
+	bne.w bad
 	moveq #1,d6
 	; Numeric, all-blank, empty, textual and nine-formal empty overloads.
 nextDefinition
@@ -248,6 +251,14 @@ argumentReady
 oneArgument
 	move.w #1,Call+templates.ExternalCall.ArgCount
 invokeReady
+	move.w #1,Call+templates.ExternalCall.LabelPresent
+	cmpi.w #4,d6
+	beq.w unlabeledMalformed
+	cmpi.w #6,d6
+	bne.w callReady
+unlabeledMalformed
+	clr.w Call+templates.ExternalCall.LabelPresent
+callReady
 	move.l #PHASE_INVOKE,Phase
 	add.w d6,Phase+2
 	lea TemplateState,a0
@@ -258,7 +269,26 @@ invokeReady
 	lea RecordOutput,a1
 	lea ScopeState,a2
 	jsr templates.next
+	cmpi.w #4,d6
+	beq.w malformedString
+	cmpi.w #6,d6
+	beq.w malformedString
+	tst.l d0
 	bne.w bad
+	bra.w validRecord
+malformedString
+	cmpi.l #templates.STATUS_BAD,d0
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	; Raw capture stays structural; recipe-less strings fail when consumed.
+	move.l d0,RecordBytes
+	lea RecordBytes,a0
+	moveq #4,d0
+	bsr.w writeSpan
+	bne.w bad
+	bra.w exhaust
+validRecord
 	move.l #PHASE_ORIGIN,Phase
 	cmpi.l #$12345678,TemplateState+templates.State.Origin
 	bne.w bad
@@ -276,6 +306,7 @@ invokeReady
 	move.l RecordBytes,d0
 	bsr.w writeSpan
 	bne.w bad
+exhaust
 	move.l #PHASE_EXHAUST,Phase
 	add.w d6,Phase+2
 	lea TemplateState,a0
@@ -331,7 +362,171 @@ done
 	movem.l (sp)+, d1-d5/a0-a6
 	rts
 	.bend  ; writeSpan
-	.endsection
+
+; Shared formal resolution must retain first/last policy, casefolding and the
+; unresolved static-directive behavior used by substituted-head promotion.
+namedChecks .block
+	movem.l d1-d7/a0-a6,-(sp)
+	move.l #161,Phase
+	lea NamedHeaderFrame,a0
+	jsr plans.create
+	bne.w bad
+	move.l d1,NamedQuery+fragments.Frame.Header
+	move.l #162,Phase
+	lea NamedBodyFrame,a0
+	jsr plans.create
+	bne.w bad
+	move.l d1,NamedQuery+fragments.Frame.Plan
+	move.l #163,Phase
+	lea PlanState,a0
+	jsr plans.recipeView
+	bne.w bad
+	cmpi.l #3,d1
+	bne.w bad
+	move.l a1,NamedRecipeRows
+	move.l #164,Phase
+	lea NamedQuery,a0
+	moveq #0,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	move.l #165,Phase
+	movea.l NamedRecipeRows,a1
+	moveq #fragments.MODE_LAST_NAMED,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	cmpi.l #1,d1
+	bne.w bad
+	move.l #166,Phase
+	movea.l NamedRecipeRows,a1
+	adda.w #2*plans.ROW_BYTES,a1
+	moveq #0,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #167,Phase
+	moveq #fragments.MODE_LAST_NAMED,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #168,Phase
+	movea.l NamedRecipeRows,a1
+	moveq #1,d0
+	jsr fragments.resolveNamed
+	cmpi.l #1,d0
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #169,Phase
+	movea.l NamedRecipeRows,a1
+	lea BadNamedRow,a2
+	moveq #plans.ROW_BYTES/4-1,d0
+copy
+	move.l (a1)+,(a2)+
+	dbra d0,copy
+	move.l BadNamedRow+plans.Row.SpellingEnd,d0
+	addq.l #1,d0
+	move.l d0,BadNamedRow+plans.Row.Aux1
+	lea BadNamedRow,a1
+	moveq #0,d0
+	jsr fragments.resolveNamed
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #170,Phase
+	movea.l NamedRecipeRows,a1
+	move.l NamedQuery+fragments.Frame.Header,d7
+	clr.l NamedQuery+fragments.Frame.Header
+	moveq #0,d0
+	jsr fragments.resolveNamed
+	move.l d7,NamedQuery+fragments.Frame.Header
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #171,Phase
+	clr.l NamedQuery+fragments.Frame.FormalCount
+	moveq #0,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #172,Phase
+	moveq #fragments.MODE_LAST_NAMED,d0
+	jsr fragments.resolveNamed
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #2,NamedQuery+fragments.Frame.FormalCount
+	move.l #173,Phase
+	lea NamedFormals,a1
+	moveq #1,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	move.l #174,Phase
+	moveq #1,d0
+	moveq #fragments.MODE_LAST_NAMED,d1
+	jsr fragments.resolveName
+	bne.w bad
+	cmpi.l #1,d1
+	bne.w bad
+	move.l #175,Phase
+	lea NamedSource+4,a1
+	moveq #4,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	bne.w bad
+	cmpi.l #-1,d1
+	bne.w bad
+	move.l #176,Phase
+	moveq #0,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #177,Phase
+	suba.l a1,a1
+	moveq #1,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #178,Phase
+	movea.l #$fffffffe,a1
+	moveq #4,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #179,Phase
+	lea NamedFormals,a1
+	move.l NamedQuery+fragments.Frame.Header,d7
+	clr.l NamedQuery+fragments.Frame.Header
+	moveq #1,d0
+	moveq #0,d1
+	jsr fragments.resolveName
+	move.l d7,NamedQuery+fragments.Frame.Header
+	cmpi.l #1,d0
+	bne.w bad
+	move.l #180,Phase
+	moveq #1,d0
+	moveq #1,d1
+	jsr fragments.resolveName
+	cmpi.l #1,d0
+	bne.w bad
+	moveq #0,d0
+	bra.w done
+bad
+	moveq #1,d0
+done
+	movem.l (sp)+,d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend ; namedChecks
+.endsection
 .section data,kind=data
 DosName .byte "dos.library",0
 OutputName .byte "Work:statement-templates-results.bin",0
@@ -366,13 +561,41 @@ Blank .byte writer.RECORD_HEADER_BYTES-1,writer.FLAG_INDENT,0,12
 NumericRecord .byte 8,writer.FLAG_INDENT,0,13,abi.PRVM_TOKEN_KIND_DOT,abi.PRVM_TOKEN_KIND_IDENTIFIER,0,101,0
 TextRecord .byte 10,writer.FLAG_INDENT,0,14,abi.PRVM_TOKEN_KIND_STRING,5,".x:@1"
 .align 4
-Generated
-	.long PlanState,FormalRows,2,FormalRows,2,Formal,1,0,0,0
+CreateFrame
+	.long PlanState,FormalRows,2,Formal,1,0,EmptyPackedMap,0,0,0
+; Spelling-only formal rows address the empty token stream's terminal entry.
+EmptyPackedMap .word 0
 FormalRows
 	.word abi.PRVM_RESULT_MACRO_LINE,0
 	.long 0,0,0,1,0,1,-1
 	.word abi.PRVM_RESULT_MACRO_FORMAL,0
 	.long 0,0,0,1,-1,-1,0
+NamedHeaderFrame
+	.long PlanState,NamedHeaderRows,3,NamedFormals,2,0,EmptyPackedMap,0,0,0
+NamedHeaderRows
+	.word abi.PRVM_RESULT_MACRO_LINE,0
+	.long 0,0,0,2,0,2,-1
+	.word abi.PRVM_RESULT_MACRO_FORMAL,0
+	.long 0,0,0,1,-1,-1,0
+	.word abi.PRVM_RESULT_MACRO_FORMAL,0
+	.long 0,0,1,2,-1,-1,0
+NamedBodyFrame
+	.long PlanState,NamedBodyRows,1,NamedSource,8,0,EmptyPackedMap,0,NamedRecipes,3
+NamedBodyRows
+	.word abi.PRVM_RESULT_MACRO_LINE,0
+	.long 0,0,0,8,0,8,-1
+NamedRecipes
+	.word abi.PRVM_RESULT_MACRO_NAMED,0
+	.long 0,0,0,2,1,2,0
+	.word abi.PRVM_RESULT_MACRO_LITERAL,0
+	.long 0,0,2,3,0,0,0
+	.word abi.PRVM_RESULT_MACRO_NAMED,0
+	.long 0,0,3,8,4,8,0
+NamedQuery
+	.long PlanState,0,0,2,0,0,0,0,0,0,0,0
+NamedFormals .byte "Xx"
+NamedSource .byte ".x/.byte"
+.align 4
 Summary .long 6,0,0
 .endsection
 .section bss,kind=bss
@@ -383,6 +606,8 @@ ReturnCode .res long,1
 RecordBytes .res long,1
 PlanHandle .res long,1
 Phase .res long,1
+NamedRecipeRows .res long,1
+BadNamedRow .res byte,plans.ROW_BYTES
 RecordOutput .res byte,256
 TemplateState .res byte,templates.SCRATCH_BYTES
 ScopeState .res byte,scopes.SCRATCH_BYTES

@@ -131,6 +131,8 @@ fn section_placement_reserves_contributions_after_place() {
         ".endsection",
         ".output \"build/late.bin\",format=bin,sections=code,data",
         ".output \"build/late.hunk\",format=hunk,sections=code,data",
+        ".output \"build/late.prg\",format=prg,sections=code,data",
+        ".exportsections dir=\"build/sections\",format=bin",
         ".endmodule",
     ]);
     assert_eq!(assembler.sections()["code"].base_addr, Some(0));
@@ -147,11 +149,33 @@ fn section_placement_reserves_contributions_after_place() {
         && fixup.target.section_name() == Some("data")
         && fixup.encoded_addend == 0));
     let outputs = &assembler.root_metadata.linker_outputs;
+    let flat = [0xa5, 0x5a, 0, 0, 0, 0, 0, 0, 0, 10, 0x33, 0x55];
     assert_eq!(
         build_linker_output_payload(&outputs[0], assembler.sections()).unwrap(),
-        [0xa5, 0x5a, 0, 0, 0, 0, 0, 0, 0, 0, 0x33, 0x55]
+        flat
     );
-    build_linker_output_payload(&outputs[1], assembler.sections()).expect("placed Hunk");
+    let hunk = build_linker_output_payload(&outputs[1], assembler.sections()).expect("placed Hunk");
+    let segments = crate::fs_uae_smoke::hunk::segments(&hunk).unwrap();
+    assert_eq!(
+        &segments[0].payload[..10],
+        &[0xa5, 0x5a, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(segments[0].relocations, [(2, 0), (6, 1)]);
+
+    let prg = build_linker_output_payload(&outputs[2], assembler.sections()).unwrap();
+    assert_eq!(&prg[..2], &[0, 0]);
+    assert_eq!(&prg[2..], &flat);
+    let exports = build_export_sections_payloads(
+        &assembler.root_metadata.export_sections[0],
+        assembler.sections(),
+    );
+    assert_eq!(
+        exports,
+        [
+            ("code.bin".to_string(), flat[..10].to_vec()),
+            ("data.bin".to_string(), flat[10..].to_vec()),
+        ]
+    );
 }
 
 #[test]

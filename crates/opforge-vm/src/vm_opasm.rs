@@ -388,7 +388,7 @@ pub(crate) fn parse_operand_expr_range(
     }
     expr_parse_ctx
         .model
-        .ensure_parser_vm_v2_expr_subcall_contract_for_assembler(
+        .ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
             expr_parse_ctx.cpu_id,
             expr_parse_ctx.dialect_override,
         )
@@ -431,6 +431,18 @@ pub(crate) fn parse_operand_expr_range(
         .unwrap_or_else(|err| Expr::Error(err.message, err.span));
         operands.push(expr);
         return Ok(());
+    }
+    if matches!(hints.syntax, OperandExprSyntax::Instruction) {
+        if let Some(expr) = parse_package_operand_surface(
+            expression_tokens,
+            hints,
+            expr_end_span,
+            boundary.end_token_text.as_deref(),
+            expr_parse_ctx,
+        )? {
+            operands.push(expr);
+            return Ok(());
+        }
     }
     let mut parse_inner =
         |inner_tokens: &[Token], inner_end_span: Span, inner_end_token_text: Option<String>| {
@@ -510,6 +522,163 @@ pub(crate) fn parse_operand_expr_range(
         Err(err) => operands.push(Expr::Error(err.message, err.span)),
     }
     Ok(())
+}
+
+fn parse_package_operand_surface(
+    tokens: &[Token],
+    hints: OperandExprParseHints<'_>,
+    end_span: Span,
+    end_token_text: Option<&str>,
+    context: &crate::vm_opasm_parse::VmExprParseContext<'_>,
+) -> Result<Option<Expr>, ParseError> {
+    let Some(mnemonic) = hints.mnemonic else {
+        return Ok(None);
+    };
+    let Ok(operand) = u8::try_from(hints.operand_index) else {
+        return Ok(None);
+    };
+    if operand > 2 {
+        return Ok(None);
+    }
+    let route = context
+        .model
+        .resolve_parser_vm_route_for_assembler(context.cpu_id, context.dialect_override)
+        .map_err(|err| {
+            crate::runtime_parse_utils::runtime_bridge_error_to_parse_error(err, end_span)
+        })?;
+    let surface = &route.operand_source;
+    let (base, suffix) = mnemonic
+        .split_once('.')
+        .map_or((mnemonic, None), |(base, qualifier)| {
+            (base, Some(qualifier))
+        });
+    let Some(mnemonic) = surface
+        .names
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(base))
+    else {
+        return Ok(None);
+    };
+    let qualifier = match suffix {
+        None => 0,
+        Some(suffix) => {
+            // Extend this invocation's local qualifier domain for an unlisted
+            // spelling. Its fresh ID can match an any-qualifier row only.
+            let index = surface
+                .qualifiers
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(suffix))
+                .unwrap_or(surface.qualifiers.len());
+            u8::try_from(index + 1).map_err(|_| ParseError {
+                message: "Operand source qualifier domain exhausted".into(),
+                span: end_span,
+            })?
+        }
+    };
+    let start = tokens
+        .first()
+        .map_or(end_span.col_start, |token| token.span.col_start);
+    let span_error = || ParseError {
+        message: "Invalid operand source span".into(),
+        span: end_span,
+    };
+    let source_len = tokens
+        .last()
+        .map_or(0, |token| token.span.col_end.saturating_sub(start));
+    let source_len = u32::try_from(source_len).map_err(|_| span_error())?;
+    let mut facets = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let kind: u16 = match token.kind {
+            TokenKind::Comma => 4,
+            TokenKind::Colon => 5,
+            TokenKind::OpenBracket => 10,
+            TokenKind::CloseBracket => 11,
+            TokenKind::OpenBrace => 12,
+            TokenKind::CloseBrace => 13,
+            TokenKind::OpenParen => 14,
+            TokenKind::CloseParen => 15,
+            _ => 0, // Nonstructural tokens, including literal payloads, are opaque.
+        };
+        let begin = u32::try_from(
+            token
+                .span
+                .col_start
+                .checked_sub(start)
+                .ok_or_else(span_error)?,
+        )
+        .map_err(|_| span_error())?;
+        let end = u32::try_from(
+            token
+                .span
+                .col_end
+                .checked_sub(start)
+                .ok_or_else(span_error)?,
+        )
+        .map_err(|_| span_error())?;
+        let mut facet = [0; 20];
+        facet[..2].copy_from_slice(&kind.to_be_bytes());
+        facet[4..8].copy_from_slice(&begin.to_be_bytes());
+        facet[8..12].copy_from_slice(&end.to_be_bytes());
+        facets.push(facet);
+    }
+    let results = crate::operand_surface_vm::execute(
+        types::operand_surface::ENTRY,
+        &surface.program,
+        source_len,
+        &facets,
+        mnemonic as u16,
+        qualifier,
+        operand,
+        32,
+        crate::execution_model::MAX_STEPS_PER_LINE,
+    )
+    .map_err(|error| ParseError {
+        message: error.message.into(),
+        span: if error.status == 5 {
+            Span {
+                line: end_span.line,
+                col_start: start + error.offset as usize,
+                col_end: start + error.offset as usize + 1,
+            }
+        } else {
+            end_span
+        },
+    })?;
+    let Some(result) = results.first() else {
+        return Ok(None);
+    };
+    let separator = result.aux[1] as usize;
+    let left = parse_wrapped_operand_or_expr(
+        context,
+        &tokens[..separator],
+        tokens[separator].span,
+        Some(":".into()),
+    )?;
+    let right = parse_wrapped_operand_or_expr(
+        context,
+        &tokens[separator + 1..],
+        end_span,
+        end_token_text.map(str::to_string),
+    )?;
+    let first = opcore::expression::expr_span(&left);
+    let last = opcore::expression::expr_span(&right);
+    let callee = &surface.names[result.aux[0] as usize];
+    Ok(Some(Expr::Call {
+        name: format!(
+            "{}{callee}",
+            if result.flags & u16::from(types::operand_surface::DOTTED_CALLEE) != 0 {
+                "."
+            } else {
+                ""
+            }
+        ),
+        args: vec![left, right],
+        span: Span {
+            line: first.line,
+            col_start: first.col_start,
+            col_end: last.col_end,
+        },
+    }))
 }
 
 fn resolve_operand_family_id(

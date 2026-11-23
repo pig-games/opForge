@@ -43,11 +43,14 @@ fn oracle_source() -> &'static str {
      .output \"out.hunk\",format=hunk,sections=code,data,vars\n.endmodule\n"
 }
 
-fn build_harness(root: &Path, dir: &Path) -> Vec<u8> {
+fn build_harness(root: &Path, dir: &Path, oracle: &[u8]) -> Vec<u8> {
+    fs::write(dir.join("hunk-stream-oracle.bin"), oracle).unwrap();
     let source = root.join("native/motorola68000/amigaos/tests/assembler/hunk_stream_harness.asm");
     let cli = Cli::parse_from([
         "opForge".into(),
         source.to_string_lossy().into_owned(),
+        "-I".into(),
+        dir.to_string_lossy().into_owned(),
         "-M".into(),
         root.join("native/motorola68000")
             .to_string_lossy()
@@ -74,11 +77,16 @@ fn build_harness(root: &Path, dir: &Path) -> Vec<u8> {
 #[test]
 fn native_hunk_stream_host_assembles_and_has_live_rust_oracle() {
     let dir = scratch();
-    let image = build_harness(&workspace_root(), &dir.0);
-    assert!(!image.is_empty());
     let oracle = live_oracle(&dir.0);
+    let image = build_harness(&workspace_root(), &dir.0, &oracle);
+    assert!(!image.is_empty());
     let segments = crate::fs_uae_smoke::hunk::segments(&oracle).unwrap();
     assert_eq!(oracle.len(), 612);
+    let header: Vec<_> = oracle[..32]
+        .chunks_exact(4)
+        .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
+        .collect();
+    assert_eq!(header, [0x3f3, 0, 3, 0, 2, 65, 1, 5]);
     assert_eq!(segments.len(), 3);
     assert_eq!(segments[0].payload.len(), 260);
     assert_eq!(&segments[0].payload[256..], &[0xa5, 0, 0, 0]);
@@ -94,12 +102,12 @@ fn native_hunk_stream_host_assembles_and_has_live_rust_oracle() {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; fresh stream/reference/live Rust comparison"]
+#[ignore = "requires configured FS-UAE; fresh stream/live Rust comparison"]
 fn native_hunk_stream_fs_uae() {
     let dir = scratch();
     let root = workspace_root();
-    let image = build_harness(&root, &dir.0);
     let oracle = live_oracle(&dir.0);
+    let image = build_harness(&root, &dir.0, &oracle);
     let case = crate::fs_uae_smoke::OpforgeNativeCliParityCase {
         name: "bounded-hunk-stream",
         cpu_override: "68020",

@@ -1,0 +1,258 @@
+; Copied RAM lexical spellings, aliases and independent name retirement.
+; @opforge-owner: opforge.tests.assembler.lexical_names_probe
+	.module opforge.tests.assembler.lexical_names_probe
+	.cpu 68020
+	.use opforge.assembler.symbols.lexical_store as store
+	.use opforge.assembler.symbols.binding_records as records
+	.use opforge.platform.paged_store as pager
+	.use opforge.platform.memory as memory
+PROBE_FAILED = 88
+COUNT = 1400  ; more than eight 32 KiB name rows grows the pager directory
+	.pub
+	.section code, kind=code
+; No DOS inputs. D0/CCR=0 success or 88 failure; other registers preserved.
+run	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	moveq #PROBE_FAILED, d7
+	lea State, a0
+	jsr store.release
+	lea Pattern, a1
+	moveq #0, d2
+fill
+	move.b d2, (a1)+
+	addq.l #1, d2
+	cmpi.l #255, d2
+	blo.w fill
+	.ifdef OPFORGE_LEXICAL_NAMES_EXPECT_BRIDGE_FAILURE
+	; A fixture-only fail-once at the bridge allocator must publish no row/name.
+	lea Pattern, a1
+	move.l #255, d0
+	moveq #0, d1
+	jsr store.appendName
+	beq.w finish
+	.for offset in {store.State.Count, store.State.Bridge+memory.Block.Used, store.State.Names+pager.State.LogicalUsed, store.State.Entries+pager.State.LogicalUsed}
+	tst.l offset(a0)
+	bne.w finish
+	.endfor
+	jsr store.check
+	beq.w finish
+	.endif
+	; Successful retry remains possible; a prior storage failure stays observable.
+	moveq #0, d6
+	bsr.w appendPattern
+	bne.w finish
+	moveq #0, d0
+	bsr.w verify
+	bne.w finish
+	; An alias owns a new entry but references lexical row0's canonical spelling.
+	lea State, a0
+	lea Entry, a1
+	moveq #0, d0
+	jsr store.readEntry
+	bne.w finish
+	move.w #1, records.Entry.Target(a1)
+	move.w #4321, records.Entry.Next(a1)
+	moveq #1, d0
+	jsr store.appendEntry
+	bne.w finish
+	moveq #1, d0
+	bsr.w verify
+	bne.w finish
+	; Resident bucket links do not alias payload proxy links or shared names.
+	moveq #0, d0
+	moveq #2, d1
+	jsr store.setBucketNext
+	bne.w finish
+	moveq #1, d0
+	jsr store.bucket
+	bne.w finish
+	tst.l d1
+	bne.w finish
+	tst.l d2
+	bne.w finish
+	moveq #2, d6
+append
+	bsr.w appendPattern
+	bne.w finish
+	addq.l #1, d6
+	cmpi.l #COUNT, d6
+	blo.w append
+	lea State, a0
+	cmpi.l #(COUNT-1)*255, store.State.Names+pager.State.LogicalUsed(a0)
+	bne.w finish
+	cmpi.l #COUNT*records.ENTRY_BYTES, store.State.Entries+pager.State.LogicalUsed(a0)
+	bne.w finish
+	cmpi.l #256, store.State.Names+pager.State.Directory+memory.Block.Used(a0)
+	bls.w finish
+	tst.l store.State.Names+pager.State.Configured(a0)
+	bne.w finish
+	; Copies span both sides of page boundaries and directory growth.
+	.for index in {0, 1, 127, 128, 129, 255, 256, COUNT-1}
+	move.l #index, d0
+	bsr.w verify
+	bne.w finish
+	.endfor
+	; Late entry writes preserve another row's canonical spelling identity.
+	lea State, a0
+	lea Entry, a1
+	moveq #1, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #4321, records.Entry.Next(a1)
+	bne.w finish
+	move.w #4321, records.Entry.Target(a1)
+	moveq #1, d0
+	jsr store.writeEntry
+	bne.w finish
+	moveq #1, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #4321, records.Entry.Target(a1)
+	bne.w finish
+	tst.l records.Entry.Name(a1)
+	bne.w finish
+	; Bounds failures preserve the published rows and allow a later valid copy.
+	.for length in {0, 256, -1}
+	lea Pattern, a1
+	move.l #length, d0
+	move.l #COUNT, d1
+	jsr store.appendName
+	beq.w finish
+	.endfor
+	cmpi.l #COUNT, store.State.Count(a0)
+	bne.w finish
+	cmpi.l #(COUNT-1)*255, store.State.Names+pager.State.LogicalUsed(a0)
+	bne.w finish
+	jsr store.check
+	beq.w finish
+	moveq #0, d0
+	bsr.w verify
+	bne.w finish
+	; Retire all names independently, then read/write the remaining numeric rows.
+	lea State, a0
+	jsr store.retireNames
+	jsr store.retireNames
+	; Bridge growth and independent name retirement retain resident chain links.
+	moveq #0, d0
+	jsr store.bucket
+	bne.w finish
+	cmpi.l #2, d2
+	bne.w finish
+	.for offset in {pager.State.Reserved, pager.State.Directory+memory.Block.Pointer, pager.State.LogicalUsed}
+	tst.l store.State.Names+offset(a0)
+	bne.w finish
+	.endfor
+	lea Entry, a1
+	moveq #1, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #4321, records.Entry.Target(a1)
+	bne.w finish
+	move.w #5678, records.Entry.Target(a1)
+	moveq #1, d0
+	jsr store.writeEntry
+	bne.w finish
+	moveq #1, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #5678, records.Entry.Target(a1)
+	bne.w finish
+	moveq #0, d0
+	move.l #255, d1
+	lea Copy, a1
+	jsr store.copyName
+	beq.w finish
+	moveq #0, d7
+finish
+	lea State, a0
+	jsr store.release
+	jsr store.release
+	move.w #store.STATE_BYTES/4-1, d0
+zero
+	tst.l (a0)+
+	bne.w failed
+	dbra d0, zero
+	bra.w done
+failed
+	moveq #PROBE_FAILED, d7
+done
+	move.l d7, d0
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; run
+	.priv
+; D6=next lexical index. D0/CCR=status; other registers kept.
+appendPattern	.block
+	movem.l d1/a0-a1, -(sp)
+	lea State, a0
+	lea Pattern, a1
+	move.b d6, (a1)
+	move.l #255, d0
+	move.l d6, d1
+	jsr store.appendName
+	bne.w done
+	cmp.l d6, d1
+	bne.w bad
+	lea Entry, a1
+	move.l d1, records.Entry.Name(a1)
+	move.w #255, records.Entry.Length(a1)
+	move.w d6, records.Entry.Target(a1)
+	move.l d6, d0
+	jsr store.appendEntry
+	bra.w done
+bad
+	moveq #PROBE_FAILED, d0
+done
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; appendPattern
+
+; D0=lexical index. Read the copied entry then resolve its canonical name identity.
+; D0/CCR=status; other registers kept. Every copied name includes its terminator.
+verify	.block
+	movem.l d1-d4/a0-a2, -(sp)
+	move.l d0, d4
+	lea State, a0
+	lea Entry, a1
+	jsr store.readEntry
+	bne.w done
+	cmp.w records.Entry.Target(a1), d4
+	bne.w bad
+	move.l records.Entry.Name(a1), d0
+	move.l d0, d3
+	moveq #0, d1
+	move.w records.Entry.Length(a1), d1
+	lea Copy, a1
+	jsr store.copyName
+	bne.w done
+	cmp.b (a1), d3
+	bne.w bad
+	moveq #1, d2
+bytes
+	cmp.b 0(a1, d2.l), d2
+	bne.w bad
+	addq.l #1, d2
+	cmpi.l #255, d2
+	blo.w bytes
+	tst.b 255(a1)
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #PROBE_FAILED, d0
+done
+	movem.l (sp)+, d1-d4/a0-a2
+	tst.l d0
+	rts
+	.bend  ; verify
+	.endsection
+	.section bss, kind=bss
+	.align 4
+State	.res byte, store.STATE_BYTES
+Entry	.res byte, records.ENTRY_BYTES
+Pattern	.res byte, records.NAME_BYTES
+Copy	.res byte, records.NAME_BYTES
+	.endsection
+	.endmodule

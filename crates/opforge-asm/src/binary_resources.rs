@@ -31,11 +31,33 @@ impl BinaryResources {
         self.cache.keys().cloned().collect()
     }
     pub(crate) fn acquired_source_map(&self) -> Option<SourceMap> {
-        (self.source_map.origins().len() > self.original_line_count)
-            .then(|| self.source_map.clone())
+        if self.source_map.origins().len() <= self.original_line_count {
+            return None;
+        }
+        let mut map = self.source_map.clone();
+        let files = Arc::make_mut(&mut map.source_files);
+        for origin in self.source_map.origins() {
+            if let Some(file) = &origin.file {
+                if let Some(bytes) = self.cache.get(Path::new(file)) {
+                    if let Ok(text) = std::str::from_utf8(bytes) {
+                        files
+                            .entry(file.clone())
+                            .or_insert_with(|| text.lines().map(str::to_owned).collect());
+                    }
+                }
+            }
+        }
+        Some(map)
     }
     pub(crate) fn is_acquired_line(&self, line: u32) -> bool {
         line as usize > self.original_line_count
+    }
+
+    pub(crate) fn acquired_graph_sites(&self) -> Option<&[types::source_map::AcquiredGraphSite]> {
+        self.source_map
+            .acquired_graph_sites
+            .as_deref()
+            .map(Vec::as_slice)
     }
 
     pub(crate) fn origin(&self, line: u32) -> Option<types::source_map::SourceOrigin> {

@@ -86,6 +86,22 @@ pub(crate) fn execute_lines<C: RepetitionPass>(
     )
 }
 
+fn acquired_module_end(lines: &[String], start: usize, end: usize) -> Option<usize> {
+    let mut definition = false;
+    for (index, line) in lines.iter().enumerate().take(end).skip(start) {
+        match opcore::preprocess::parse_asm_directive_name(line).as_deref() {
+            Some("MACRO" | "SEGMENT" | "STATEMENT") => definition = true,
+            Some("ENDMACRO" | "ENDM" | "ENDSEGMENT" | "ENDS" | "ENDSTATEMENT") => {
+                definition = false
+            }
+            Some("MODULE") if !definition => return None,
+            Some("ENDMODULE") if !definition => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_lines_with_base<C: RepetitionPass>(
     ctx: &mut C,
@@ -110,15 +126,68 @@ fn execute_lines_with_base<C: RepetitionPass>(
             let directive = opcore::preprocess::parse_asm_directive_name(src);
             if directive
                 .as_deref()
-                .is_some_and(|name| matches!(name, "MODULE" | "USE" | "ENDMODULE"))
+                .is_some_and(|name| matches!(name, "MODULE" | "ENDMODULE"))
                 && asm_line
                     .source_resources()
                     .is_some_and(|resources| resources.borrow().is_acquired_line(line_num))
             {
-                if !asm_line.cond_stack.skipping() {
-                    emit_source_error(ctx, asm_line, line_num, src, "INCLUDE introducing .module/.use requires module discovery support; active includes currently execute within the current module", lines)?;
+                if asm_line.cond_stack.skipping() {
+                    idx += 1;
+                    continue;
                 }
-                idx += 1;
+                let resources = asm_line
+                    .source_resources()
+                    .expect("acquired source resources");
+                if asm_line.active_sources.activity_failed
+                    || !asm_line.cond_stack.source_activity_resolved()
+                {
+                    emit_source_error(ctx, asm_line, line_num, src, "Module declaration activity depends on unresolved symbols; forward-dependent source acquisition is not supported", lines)?;
+                    idx += 1;
+                    continue;
+                }
+                let end = directive
+                    .as_deref()
+                    .filter(|name| *name == "MODULE")
+                    .and_then(|_| acquired_module_end(lines, idx + 1, end_idx_exclusive));
+                let Some(end) = end else {
+                    emit_source_error(
+                        ctx,
+                        asm_line,
+                        line_num,
+                        src,
+                        "Acquired .module requires a complete sibling module block in this source",
+                        lines,
+                    )?;
+                    idx += 1;
+                    continue;
+                };
+                let block = &lines[idx..=end];
+                let error = match asm_line.observe_acquired_graph_site(line_num, block) {
+                    Ok(true) => None,
+                    Ok(false) => Some("INCLUDE introducing .module/.use requires module discovery support; active includes currently execute within the current module"),
+                    Err(message) => Some(message),
+                };
+                if let Some(message) = error {
+                    emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
+                    idx = end + 1;
+                    continue;
+                }
+                if let Some(probe) = &mut asm_line.active_sources.graph_probe {
+                    let resources = resources.borrow();
+                    let origins = (0..=(end - idx) as u32)
+                        .map(|offset| {
+                            resources
+                                .origin(line_num + offset)
+                                .expect("acquired source origin")
+                        })
+                        .collect();
+                    probe.sources.push(crate::engine::AcquiredModuleSource {
+                        owner: asm_line.symbol_scope.module_active.clone(),
+                        lines: block.to_vec(),
+                        origins,
+                    });
+                }
+                idx = end + 1;
                 continue;
             }
             if directive

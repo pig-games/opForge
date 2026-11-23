@@ -8,6 +8,30 @@
 
 use crate::families::intel8080::table::{ArgType, InstructionEntry, Prefix};
 
+pub(super) const IM_OPCODES: [u8; 3] = [0x46, 0x56, 0x5e];
+pub(super) const CB_PREFIX: u8 = Prefix::Cb.bytes()[0];
+pub(super) const CB_MEMORY_LANE: u8 = 6;
+// Mnemonic, opcode base, and whether the first operand is a bit number.
+pub(super) const CB_FORMS: [(&str, u8, bool); 11] = [
+    ("RLC", 0x00, false),
+    ("RRC", 0x08, false),
+    ("RL", 0x10, false),
+    ("RR", 0x18, false),
+    ("SLA", 0x20, false),
+    ("SRA", 0x28, false),
+    ("SLL", 0x30, false),
+    ("SRL", 0x38, false),
+    ("BIT", 0x40, true),
+    ("RES", 0x80, true),
+    ("SET", 0xc0, true),
+];
+
+pub(super) fn cb_form(mnemonic: &str) -> Option<(&'static str, u8, bool)> {
+    CB_FORMS
+        .into_iter()
+        .find(|(name, _, _)| mnemonic.eq_ignore_ascii_case(name))
+}
+
 /// Z80-only instructions (no Intel equivalent).
 ///
 /// These are instructions that were added by Zilog and have no 8080 equivalent:
@@ -464,7 +488,7 @@ pub static Z80_EXTENSION_TABLE: &[InstructionEntry] = &[
         reg2: "",
         num_regs: 0,
         prefix: Prefix::Ed,
-        opcode: 0x46,
+        opcode: IM_OPCODES[0],
         arg_type: ArgType::Im,
     }, // IM 0/1/2
     InstructionEntry {
@@ -881,3 +905,55 @@ mod tests {
         assert!(lookup_extension("CPIR", None, None).is_some());
     }
 }
+
+pub(super) struct AbsoluteLoadForm {
+    pub register: &'static str,
+    pub prefix: Option<u8>,
+    pub load: u8,
+    pub store: u8,
+}
+
+pub(super) const ABSOLUTE_LOAD_FORMS: &[AbsoluteLoadForm] = &[
+    AbsoluteLoadForm {
+        register: "A",
+        prefix: None,
+        load: 0x3A,
+        store: 0x32,
+    },
+    AbsoluteLoadForm {
+        register: "HL",
+        prefix: None,
+        load: 0x2A,
+        store: 0x22,
+    },
+    AbsoluteLoadForm {
+        register: "BC",
+        prefix: Some(0xED),
+        load: 0x4B,
+        store: 0x43,
+    },
+    AbsoluteLoadForm {
+        register: "DE",
+        prefix: Some(0xED),
+        load: 0x5B,
+        store: 0x53,
+    },
+    AbsoluteLoadForm {
+        register: "SP",
+        prefix: Some(0xED),
+        load: 0x7B,
+        store: 0x73,
+    },
+    AbsoluteLoadForm {
+        register: "IX",
+        prefix: Some(0xDD),
+        load: 0x2A,
+        store: 0x22,
+    },
+    AbsoluteLoadForm {
+        register: "IY",
+        prefix: Some(0xFD),
+        load: 0x2A,
+        store: 0x22,
+    },
+];

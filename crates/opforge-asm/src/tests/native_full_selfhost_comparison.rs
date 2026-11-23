@@ -1,5 +1,8 @@
 //! Full frozen-input comparisons using exported images and a freshly assembled Rust oracle.
 //! Case JSON optionally sets capture_mode to disk or resident (the default).
+use super::compact_self_host_export::{
+    checked_self_host_capsule, SELF_HOST_ARCHIVE, SELF_HOST_COMMON,
+};
 use super::*;
 use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
@@ -192,6 +195,136 @@ fn checked_file(case: &Path, row: &Value) -> Vec<u8> {
     bytes
 }
 
+// A changed-source case carries the exact edit, rather than selecting a stored oracle.
+fn changed_source_bytes(original: &[u8], mutation: &Value) -> Vec<u8> {
+    let before = mutation["before"]
+        .as_str()
+        .expect("mutation before bytes")
+        .as_bytes();
+    let after = mutation["after"]
+        .as_str()
+        .expect("mutation after bytes")
+        .as_bytes();
+    assert!(
+        !before.is_empty() && before != after,
+        "nonempty output-changing edit"
+    );
+    let matches = original
+        .windows(before.len())
+        .enumerate()
+        .filter_map(|(index, bytes)| (bytes == before).then_some(index))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        matches.len(),
+        1,
+        "mutation must identify exactly one source span"
+    );
+    let offset = matches[0];
+    [
+        &original[..offset],
+        after,
+        &original[offset + before.len()..],
+    ]
+    .concat()
+}
+
+fn phase_marker_name(phase: &str, marker: &str) -> String {
+    format!("{phase}.phase-{}", marker.to_ascii_lowercase())
+}
+
+fn incremental_phase_script(phase: &str, command: &str, token: &str, instrumented: bool) -> String {
+    let start_marker = phase_marker_name(phase, "START");
+    let done_marker = phase_marker_name(phase, "DONE");
+    let rebuild = if phase == "cold" { " --rebuild" } else { "" };
+    let mut script = String::new();
+    // Require fresh telemetry independently for every instrumented phase.
+    if instrumented {
+        script.push_str("Delete Work:memory.bin QUIET\n");
+    }
+    script.push_str(&format!(
+        "Delete Work:build/opforge QUIET\n\
+         Echo {token}-{phase}-START >Work:{start_marker}\n\
+         C:Date >Work:{phase}.start\n\
+         Work:incremental_bootstrap {command}{rebuild} >Work:{phase}.stdout\n\
+         Echo $RC >Work:{phase}.rc\nC:Date >Work:{phase}.end\n\
+         Echo {token}-{phase}-DONE >Work:{done_marker}\n\
+         Copy Work:build/opforge Work:{phase}.hunk\n"
+    ));
+    if instrumented {
+        script.push_str(&format!("Copy Work:memory.bin Work:{phase}.memory.bin\n"));
+    }
+    script.push_str(&format!("C:Type Work:{phase}.stdout\n"));
+    script
+}
+
+// The runner appends shell redirections directly to this final command line.
+fn complete_guest_command(script: &str) -> &str {
+    script.trim_end()
+}
+
+#[test]
+fn incremental_runner_redirect_stays_on_final_command_line() {
+    for instrumented in [false, true] {
+        let script = ["cold", "changed", "warm"]
+            .iter()
+            .map(|phase| incremental_phase_script(phase, "project", "nonce", instrumented))
+            .collect::<String>();
+        let command = complete_guest_command(&script);
+        // Match the existing runner's command prefix and appended stdout/stderr syntax.
+        let composed = format!("Work:build/opforge {command} >Work:stdout *>Work:stderr\n");
+        assert_eq!(
+            composed.lines().last(),
+            Some("C:Type Work:warm.stdout >Work:stdout *>Work:stderr")
+        );
+        assert!(!composed
+            .lines()
+            .any(|line| line.trim_start().starts_with('>')));
+    }
+}
+
+#[test]
+fn incremental_phase_outputs_are_distinct_on_amiga_filesystems() {
+    let mut outputs = std::collections::BTreeSet::new();
+    for phase in ["cold", "changed", "warm"] {
+        let script = incremental_phase_script(phase, "project", "nonce", true);
+        for line in script.lines() {
+            let destination = if let Some((_, path)) = line.split_once(">Work:") {
+                Some(path)
+            } else if line.starts_with("Copy ") {
+                line.split_whitespace()
+                    .last()
+                    .and_then(|path| path.strip_prefix("Work:"))
+            } else {
+                None
+            };
+            if let Some(path) = destination {
+                assert!(
+                    outputs.insert(path.to_ascii_lowercase()),
+                    "colliding phase output: {path}"
+                );
+            }
+        }
+        // These are the same marker names used by exact-artifact proof below.
+        for marker in ["START", "DONE"] {
+            let name = phase_marker_name(phase, marker);
+            assert!(outputs.contains(&name.to_ascii_lowercase()));
+            assert!(script.contains(&format!("nonce-{phase}-{marker} >Work:{name}\n")));
+        }
+    }
+    assert_eq!(outputs.len(), 24);
+}
+
+#[test]
+fn changed_source_edit_requires_exact_unique_bytes() {
+    let edit = json!({"before": "    rts", "after": "    nop\n    rts"});
+    assert_eq!(
+        changed_source_bytes(b"routine:\n    rts\n", &edit),
+        b"routine:\n    nop\n    rts\n"
+    );
+    assert!(std::panic::catch_unwind(|| changed_source_bytes(b"rts", &edit)).is_err());
+    assert!(std::panic::catch_unwind(|| changed_source_bytes(b"    rts\n    rts", &edit)).is_err());
+}
+
 #[test]
 #[ignore = "requires prepared full comparison case and configured FS-UAE"]
 fn native_full_selfhost_comparison_fs_uae() {
@@ -236,17 +369,35 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     let image = checked_file(directory, &input["image"]);
     let exported_oracle = checked_file(directory, &input["oracle"]);
     let rows = input["files"].as_array().unwrap();
-    let owned = rows
+    let mut owned = rows
         .iter()
         .map(|row| {
             let name = row["guest_path"].as_str().unwrap().to_owned();
             assert!(
-                name.starts_with("src/") || name.starts_with("packages/"),
+                name.starts_with("src/")
+                    || [SELF_HOST_ARCHIVE, SELF_HOST_COMMON].contains(&name.as_str()),
                 "only source workload and runtime package files expected"
             );
-            (name, checked_file(directory, row))
+            let bytes = checked_file(directory, row);
+            (name, bytes)
         })
         .collect::<Vec<_>>();
+    let external_asset = |path| {
+        owned
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, bytes)| bytes)
+    };
+    match (
+        external_asset(SELF_HOST_COMMON),
+        external_asset(SELF_HOST_ARCHIVE),
+    ) {
+        (Some(common), Some(archive)) => {
+            checked_self_host_capsule(common, archive);
+        }
+        (None, None) => {}
+        _ => panic!("CPU archive and common dictionary must be staged together"),
+    }
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -325,6 +476,65 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         opforge_self_host_package_digest(&oracle), oracle.len(),
         opforge_self_host_package_digest(&exported_oracle), exported_oracle.len()
     );
+    let mutation = input.get("changed_source").filter(|value| !value.is_null());
+    assert!(
+        mutation.is_none() || incremental,
+        "changed_source requires incremental phases"
+    );
+    let changed_oracle = mutation.map(|mutation| {
+        let guest_path = mutation["guest_path"]
+            .as_str()
+            .expect("mutation guest_path");
+        let original = owned
+            .iter()
+            .find(|(path, _)| path == guest_path)
+            .expect("mutation path must identify a manifest source file")
+            .1
+            .clone();
+        assert!(guest_path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b)));
+        assert!(
+            Path::new(guest_path)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "bounded mutation source path"
+        );
+        let relative = guest_path
+            .strip_prefix("src/")
+            .expect("mutation must be source");
+        let changed = changed_source_bytes(&original, mutation);
+        let path = source.join(relative);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            original,
+            "live source matches manifest bytes"
+        );
+        fs::write(&path, &changed).unwrap();
+        // Restore frozen inputs even if the live assembler rejects the edit.
+        let result = run_with_validated_cli_with_context(&cli, &config);
+        fs::write(&path, &original).unwrap();
+        assert!(
+            result.is_ok(),
+            "changed source live Rust oracle must assemble"
+        );
+        let oracle = fs::read(&live_path).expect("fresh changed-source Rust Hunk");
+        assert_ne!(
+            oracle, exported_oracle,
+            "changed source must alter the emitted Hunk"
+        );
+        owned.push(("changed-source.asm".into(), changed));
+        oracle
+    });
+    let final_oracle = changed_oracle.as_deref().unwrap_or(&oracle);
+    let phase_token = format!(
+        "{}-{}",
+        opforge_self_host_package_digest(&image),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let files = owned
         .iter()
         .map(|(path, bytes)| OpforgeNativeCliGuestFile {
@@ -350,29 +560,27 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         "MakeDir Work:scratch\n"
     };
     let command = if incremental {
-        let cold_memory = if instrumented {
-            "Copy Work:memory.bin Work:cold.memory.bin\n"
-        } else {
-            ""
-        };
-        let warm_memory = if instrumented {
-            "Copy Work:memory.bin Work:warm.memory.bin\n"
-        } else {
-            ""
-        };
-        format!(
-            "--version\n{scratch_setup}Copy Work:build/opforge Work:incremental_bootstrap\n\
-             C:Date >Work:cold.start\n\
-             Delete Work:build/opforge QUIET\n\
-             Work:incremental_bootstrap {command} --rebuild >Work:cold.stdout\n\
-             Echo $RC >Work:cold.rc\nC:Date >Work:cold.end\n\
-             Copy Work:build/opforge Work:cold.hunk\n{cold_memory}\
-             Delete Work:build/opforge QUIET\n\
-             C:Date >Work:warm.start\n\
-             Work:incremental_bootstrap {command} >Work:warm.stdout\n\
-             Echo $RC >Work:warm.rc\nC:Date >Work:warm.end\n{warm_memory}\
-             C:Type Work:cold.stdout\nC:Type Work:warm.stdout"
-        )
+        let mut script = format!(
+            "--version\n{scratch_setup}Copy Work:build/opforge Work:incremental_bootstrap\n"
+        );
+        for phase in ["cold", "changed", "warm"] {
+            if phase == "changed" {
+                let Some(mutation) = mutation else { continue };
+                let path = mutation["guest_path"].as_str().unwrap();
+                // Paths already match a checked manifest source; keep shell arguments bounded.
+                assert!(path
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(&b)));
+                script.push_str(&format!("Copy Work:changed-source.asm Work:{path}\n"));
+            }
+            script.push_str(&incremental_phase_script(
+                phase,
+                &command,
+                &phase_token,
+                instrumented,
+            ));
+        }
+        script
     } else {
         // The source output shares the launcher's path. Remove it only after
         // copying the bootstrap, so stale input bytes can never satisfy proof.
@@ -383,30 +591,41 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
              Work:selfhost_bootstrap {command}"
         )
     };
-    let incremental_proof = [
-        OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/cold.hunk",
-            rust_oracle: &oracle,
-        },
-        OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/build/opforge",
-            rust_oracle: &oracle,
-        },
-        OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/cold.rc",
-            rust_oracle: b"0\n",
-        },
-        OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/warm.rc",
-            rust_oracle: b"0\n",
-        },
-    ];
+    let command = complete_guest_command(&command);
+    let mut proof_bytes = vec![("Work/build/opforge".to_owned(), final_oracle.to_vec())];
+    for phase in ["cold", "changed", "warm"] {
+        if phase == "changed" && mutation.is_none() {
+            continue;
+        }
+        proof_bytes.push((format!("Work/{phase}.rc"), b"0\n".to_vec()));
+        proof_bytes.push((
+            format!("Work/{phase}.hunk"),
+            if phase == "cold" {
+                oracle.clone()
+            } else {
+                final_oracle.to_vec()
+            },
+        ));
+        for marker in ["START", "DONE"] {
+            proof_bytes.push((
+                format!("Work/{}", phase_marker_name(phase, marker)),
+                format!("{phase_token}-{phase}-{marker}\n").into_bytes(),
+            ));
+        }
+    }
+    let incremental_proof = proof_bytes
+        .iter()
+        .map(|(path, bytes)| OpforgeNativeCliExpectedArtifact {
+            relative_path: path,
+            rust_oracle: bytes,
+        })
+        .collect::<Vec<_>>();
     let case = OpforgeNativeCliParityCase {
         name: "full-exported-selfhost-comparison",
         cpu_override: "68020",
         extra_assembly_defines: &define_strings,
         source_override: Some(b""),
-        command_template: Some(&command),
+        command_template: Some(command),
         package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
         extra_guest_files: &files,
         proof: if budget_failure_diagnostic {
@@ -469,26 +688,48 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         let end = guest_seconds(phase_artifact(&format!("{phase}.end")));
         (end + 86400 - start) % 86400
     };
+    let phase_exit_code = |phase: &str| {
+        std::str::from_utf8(phase_artifact(&format!("{phase}.rc")))
+            .expect("guest phase exit code is text")
+            .trim()
+            .parse::<i32>()
+            .expect("explicit integer guest phase exit code")
+    };
+    let cold_exit_code = incremental.then(|| phase_exit_code("cold"));
+    let changed_exit_code = mutation.map(|_| phase_exit_code("changed"));
+    let warm_exit_code = incremental.then(|| phase_exit_code("warm"));
     let cold_seconds = incremental.then(|| phase_seconds("cold"));
+    let changed_seconds = mutation.map(|_| phase_seconds("changed"));
     let warm_seconds = incremental.then(|| phase_seconds("warm"));
     let cold_memory = (incremental && instrumented)
         .then(|| native_package_loading_performance::memory(phase_artifact("cold.memory.bin")));
+    let changed_memory = (mutation.is_some() && instrumented)
+        .then(|| native_package_loading_performance::memory(phase_artifact("changed.memory.bin")));
     let warm_memory = (incremental && instrumented)
         .then(|| native_package_loading_performance::memory(phase_artifact("warm.memory.bin")));
     let cache_counts = incremental.then(|| {
         let cold = super::native_incremental::counters(std::str::from_utf8(phase_artifact("cold.stdout")).unwrap());
+        let changed = mutation.map(|_| super::native_incremental::counters(std::str::from_utf8(phase_artifact("changed.stdout")).unwrap()));
         let warm = super::native_incremental::counters(std::str::from_utf8(phase_artifact("warm.stdout")).unwrap());
-        json!({"cold_reused": cold.0, "cold_rebuilt": cold.1, "warm_reused": warm.0, "warm_rebuilt": warm.1})
+        json!({"cold_reused": cold.0, "cold_rebuilt": cold.1, "warm_reused": warm.0, "warm_rebuilt": warm.1, "changed_reused": changed.map(|v| v.0), "changed_rebuilt": changed.map(|v| v.1)})
     });
     let cache_reuse_verified = cache_counts.as_ref().is_none_or(|counts| {
         counts["cold_reused"] == 0
             && counts["cold_rebuilt"].as_u64().unwrap() > 0
             && counts["warm_reused"] == counts["cold_rebuilt"]
             && counts["warm_rebuilt"] == 0
+            && (mutation.is_none()
+                || (counts["changed_rebuilt"].as_u64().unwrap() > 0
+                    && counts["changed_reused"].as_u64().unwrap()
+                        + counts["changed_rebuilt"].as_u64().unwrap()
+                        == counts["cold_rebuilt"].as_u64().unwrap()))
     });
     if incremental {
-        assert_eq!(phase_artifact("cold.rc").as_slice(), b"0\n");
-        assert_eq!(phase_artifact("warm.rc").as_slice(), b"0\n");
+        assert_eq!(cold_exit_code, Some(0));
+        assert_eq!(warm_exit_code, Some(0));
+        if mutation.is_some() {
+            assert_eq!(changed_exit_code, Some(0));
+        }
     }
     // Inventory deliverables already captured by the runner; no guest observer
     // or additional file reads are added to the measured execution interval.
@@ -578,7 +819,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             );
         }
     }
-    let result = json!({
+    let mut result = json!({
         "assembly_command": assembly_command, "default_capture": default_capture,
         "capture_mode": capture_mode, "capture_scratch_files_remaining": scratch_files,
         "module_mode": input["module_mode"],
@@ -587,16 +828,16 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         "cold_guest_seconds": cold_seconds, "warm_guest_seconds": warm_seconds,
         "guest_clock_resolution_seconds": if incremental { Some(1) } else { None },
         "cold_memory": cold_memory, "warm_memory": warm_memory,
-        "cold_assembler_exit_code": if incremental { Some(0) } else { None },
-        "warm_assembler_exit_code": if incremental { Some(0) } else { None },
+        "cold_assembler_exit_code": cold_exit_code,
+        "warm_assembler_exit_code": warm_exit_code,
         "exit_code_scope": if incremental { "whole guest wrapper; phase return codes proved separately" } else { "assembler" },
-        "host_time_scope": if incremental { "setup and both assembly phases" } else { "single assembly" },
+        "host_time_scope": if incremental { "setup and all assembly phases" } else { "single assembly" },
         "budget_failure_diagnostic": budget_failure_diagnostic,
         "success": run.success && run.protocol_completed && run.exit_code == Some(0) && scratch_files.is_empty() && cache_reuse_verified,
         "guest_protocol_completed": run.protocol_completed, "assembler_exit_code": run.exit_code,
-        "exact_rust_match": run.verified_output.as_deref() == Some(oracle.as_slice()),
+        "exact_rust_match": run.verified_output.as_deref() == Some(final_oracle),
         "self_host": !budget_failure_diagnostic && define_strings.is_empty()
-            && image == oracle && run.success && run.protocol_completed
+            && mutation.is_none() && image == oracle && run.success && run.protocol_completed
             && run.exit_code == Some(0)
             && run.verified_output.as_deref() == Some(image.as_slice()),
         "start_to_done_host_seconds": run.start_to_done_host_seconds,
@@ -607,10 +848,23 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         "module_object_files": object_sizes.len(),
         "module_object_bytes": object_sizes.iter().sum::<usize>(),
         "native_image_digest": run.native_image_digest, "image_bytes": image.len(),
-        "linked_static_reserved_bytes": static_bytes, "live_rust_oracle_digest": opforge_self_host_package_digest(&oracle),
-        "output_bytes": run.verified_output.as_ref().map(Vec::len), "oracle_bytes": oracle.len(),
+        "linked_static_reserved_bytes": static_bytes, "live_rust_oracle_digest": opforge_self_host_package_digest(final_oracle),
+        "output_bytes": run.verified_output.as_ref().map(Vec::len), "oracle_bytes": final_oracle.len(),
         "case_sha256": input["case_sha256"], "metadata": input["metadata"],
     });
+    result.as_object_mut().unwrap().extend(
+        json!({
+            "changed_guest_seconds": changed_seconds,
+            "changed_memory": changed_memory,
+            "changed_assembler_exit_code": changed_exit_code,
+            "changed_source": mutation,
+            "changed_live_rust_oracle_digest": changed_oracle.as_ref()
+                .map(|bytes| opforge_self_host_package_digest(bytes)),
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
     fs::write(
         output.join("native-result.json"),
         serde_json::to_vec_pretty(&result).unwrap(),
@@ -631,6 +885,135 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         assert!(run.verified_output.is_none());
     } else {
         assert!(run.protocol_completed && run.success && run.exit_code == Some(0));
-        assert_eq!(run.verified_output.as_deref(), Some(oracle.as_slice()));
+        assert_eq!(run.verified_output.as_deref(), Some(final_oracle));
     }
+}
+
+// This is a separate execution proof for the newly emitted image, outside the
+// self-host timing interval. The actual image bytes bind the runner challenge.
+const DOWNSTREAM_FILES: &[(&str, &[u8])] = &[
+    (
+        "project/main.asm",
+        b".module main\n.cpu 68020\n.use dep with (PARAM=7)\n.section code,kind=code\n.long dep.routine\n.endsection\n.region ram,0,$ffff\n.place code in ram\n.output \"build/downstream.bin\",format=bin,sections=code\n.output \"build/downstream.hunk\",format=hunk,sections=code\n.endmodule\n",
+    ),
+    (
+        "project/dep.asm",
+        b".module dep\n.cpu 68020\n.pub\n.section code,kind=code\nroutine .block\n.include \"parts/body.i\"\n.bend ; routine\n.endsection\n.endmodule\n",
+    ),
+    ("project/parts/body.i", b" moveq #PARAM,d0\n rts\n"),
+];
+
+fn downstream_oracle() -> (Vec<u8>, Vec<u8>) {
+    let scratch = super::native_iterable_loops::scratch();
+    for (name, bytes) in DOWNSTREAM_FILES {
+        let path = scratch.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let cli = Cli::parse_from([
+        "opForge".to_owned(),
+        scratch.0.join("project").to_string_lossy().into_owned(),
+    ]);
+    let mut config = validate_cli(&cli).expect("validate downstream directory oracle");
+    config.out_dir = Some(scratch.0.clone());
+    run_with_validated_cli_with_context(&cli, &config)
+        .expect("live Rust downstream module/include oracle");
+    (
+        fs::read(scratch.0.join("build/downstream.bin")).expect("fresh downstream Rust binary"),
+        fs::read(scratch.0.join("build/downstream.hunk")).expect("fresh downstream Rust Hunk"),
+    )
+}
+
+#[test]
+fn coordinator_downstream_live_oracle() {
+    let (binary, hunk) = downstream_oracle();
+    assert_eq!(binary, [0x70, 7, 0x4e, 0x75, 0, 0, 0, 0]);
+    assert!(!hunk.is_empty());
+}
+
+#[test]
+#[ignore = "requires captured changed image and configured FS-UAE; separate downstream execution proof"]
+fn native_coordinator_downstream_fs_uae() {
+    let image_path = PathBuf::from(
+        std::env::var_os("OPFORGE_COORDINATOR_DOWNSTREAM_IMAGE")
+            .expect("actual captured changed.hunk image path"),
+    );
+    let image = fs::read(&image_path).expect("read actual changed native image");
+    let (oracle, hunk_oracle) = downstream_oracle();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scratch =
+        EphemeralArtifactDir(create_artifact_dir(&workspace, "downstream-family-package").unwrap());
+    let build = crate::native_package_build::build_native_packages(
+        &engine::build_default_asm_registry(),
+        &scratch.0.join("catalog"),
+        &workspace.join("native/motorola68000/amigaos/main.asm"),
+        &crate::native_package_build::EmbedSelection::ExternalOnly,
+    )
+    .unwrap();
+    let archive = fs::read(build.output_dir.join(SELF_HOST_ARCHIVE)).unwrap();
+    let common = fs::read(build.output_dir.join(SELF_HOST_COMMON)).unwrap();
+    let package = checked_self_host_capsule(&common, &archive);
+    let mut files = DOWNSTREAM_FILES
+        .iter()
+        .map(|(path, bytes)| OpforgeNativeCliGuestFile {
+            relative_path: path,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: SELF_HOST_ARCHIVE,
+        bytes: &archive,
+    });
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: SELF_HOST_COMMON,
+        bytes: &common,
+    });
+    let artifacts = [
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/build/downstream.bin",
+            rust_oracle: &oracle,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/build/downstream.hunk",
+            rust_oracle: &hunk_oracle,
+        },
+    ];
+    let case = OpforgeNativeCliParityCase {
+        name: "coordinator-changed-image-downstream-module-include",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(b""),
+        // The runner places the image in build/, while this case stages its
+        // external package at Work:cpu-support. Keep that location explicit.
+        command_template: Some("project --package-path Work:cpu-support"),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&artifacts),
+    };
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let outcome = run_prebuilt_compact_cli_case_from_env(&workspace, &case, &image)
+        .expect("fresh downstream changed-image execution");
+    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
+        panic!("actual native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(run.protocol_completed && run.success);
+    assert_eq!(run.exit_code, Some(0));
+    assert_eq!(run.verified_output.as_deref(), Some(oracle.as_slice()));
+    let digest = opforge_self_host_package_digest(&image);
+    assert_eq!(run.native_image_digest.as_deref(), Some(digest.as_str()));
+    eprintln!(
+        "COORDINATOR_DOWNSTREAM_RESULT {}",
+        json!({
+            "scope": "captured changed image; directory discovery, parameterized module, reachable routine, nested include, exact live Rust binary and Hunk",
+            "image_path": image_path,
+            "image_digest": digest,
+            "package_digest": opforge_self_host_package_digest(&package),
+            "oracle_digest": opforge_self_host_package_digest(&oracle),
+            "guest_protocol_completed": run.protocol_completed,
+            "assembler_exit_code": run.exit_code,
+            "exact_rust_match": true,
+        })
+    );
 }

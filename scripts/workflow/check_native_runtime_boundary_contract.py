@@ -14,7 +14,7 @@ from check_native_runtime_boundary_inventory import source_surface
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE_ROOT = Path("native/motorola68000/amigaos")
-BOUNDARY_ROOTS = (NATIVE_ROOT / "vm", NATIVE_ROOT / "packages")
+BOUNDARY_ROOTS = (NATIVE_ROOT / "vm", NATIVE_ROOT / "packages", NATIVE_ROOT / "platform")
 
 # Exact source/edge exceptions, reviewed against calls and storage use. These
 # are not blanket permission for a VM or package helper to acquire assembler
@@ -43,8 +43,8 @@ OWNER_IMPORTS = {
     }),
     f"{NATIVE_ROOT}/packages/loader.asm": frozenset({
         "opforge.packages.catalog", "opforge.packages.format",
-        "opforge.packages.validation", "opforge.platform.memory",
-        "opforge.debug.memory_profile",
+        "opforge.packages.names", "opforge.packages.validation",
+        "opforge.platform.digest", "opforge.platform.memory", "opforge.debug.memory_profile",
     }),
 }
 

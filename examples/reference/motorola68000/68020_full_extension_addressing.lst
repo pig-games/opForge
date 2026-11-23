@@ -22,7 +22,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68020_full_extension_addressing.start  1000      prv  lbl 
 
 Total memory is 44 bytes
 

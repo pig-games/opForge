@@ -1,3 +1,76 @@
+; Bounded single literal adapter over the ordinary numeric rule executor.
+	.pub
+LITERAL_MAX_BYTES = 1024
+; A0=text,D0=bytes,A1=explicit NormalizeNumbers operands,D1=operand bytes.
+; Returns D0/CCR=0 valid,2 malformed,3 overflow,5 argument,6 program;
+; D1/D2=u64 high/low on success, zero on failure. Other registers preserved.
+; No active tokenizer state/rules or scanner is used. Input spans stay borrowed.
+normalizeLiteral	.block
+	movem.l d3-d7/a0-a6, -(sp)
+	suba.w #TOKEN_RECORD_SIZE+2*LITERAL_MAX_BYTES+8, sp
+	movea.l sp, a5
+	move.l d0, d7
+	tst.l d0
+	beq.w argument
+	cmpi.l #LITERAL_MAX_BYTES, d0
+	bhi.w argument
+	move.l a0, d2
+	beq.w argument
+	add.l d0, d2
+	bcs.w argument
+	move.l a1, d2
+	beq.w argument
+	add.l d1, d2
+	bcs.w argument
+	movea.l a1, a3
+	adda.l d1, a1
+	lea TOKEN_RECORD_SIZE(a5), a6
+	movea.l a6, a2
+copy
+	move.b (a0)+, (a2)+
+	subq.l #1, d0
+	bne.w copy
+	move.w #abi.KIND_NUMBER, (a5)
+	clr.w 2(a5)
+	clr.l 4(a5)
+	move.l d7, 8(a5)
+	clr.l 12(a5)
+	move.l d7, 16(a5)
+	movea.l a3, a0
+	moveq #1, d1
+	move.l d7, d3
+	move.l #2*LITERAL_MAX_BYTES+8, d6
+	bsr.w normalizeNumbers
+	tst.l d0
+	bne.w failed
+	cmpa.l a1, a0
+	bne.w program
+	moveq #0, d0
+	move.w 2(a5), d0
+	cmpi.w #NUMBER_VALID, d0
+	bne.w failed
+	move.l 12(a5), d0
+	add.l d7, d0
+	move.l 0(a6, d0.l), d1
+	move.l 4(a6, d0.l), d2
+	moveq #0, d0
+	bra.w done
+argument
+	moveq #abi.STATUS_INVALID_ARGUMENT, d0
+	bra.w failed
+program
+	moveq #abi.STATUS_INVALID_PROGRAM, d0
+failed
+	moveq #0, d1
+	moveq #0, d2
+done
+	adda.w #TOKEN_RECORD_SIZE+2*LITERAL_MAX_BYTES+8, sp
+	movem.l (sp)+, d3-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; normalizeLiteral
+	.priv
+
 NumberFrame	.struct
 Count	.long ?
 Capacity	.long ?
@@ -82,7 +155,7 @@ validateRule
 recordLoop
 	tst.l NumberFrame.Count(a2)
 	beq.w success
-	cmpi.w #TK_KIND_NUMBER, (a5)
+	cmpi.w #abi.KIND_NUMBER, (a5)
 	bne.w nextRecord
 	move.l 12(a5), d0
 	cmp.l d3, d0
@@ -256,16 +329,16 @@ nextRecord
 	bra.w recordLoop
 success
 	movea.l NumberFrame.NextPc(a2), a0
-	moveq #TK_STATUS_SUCCESS, d0
+	moveq #abi.STATUS_SUCCESS, d0
 	bra.w done
 badProgram
-	moveq #TK_STATUS_INVALID_PROGRAM, d0
+	moveq #abi.STATUS_INVALID_PROGRAM, d0
 	bra.w done
 scratchFull
 	move.l 4(a5), d0
 	subq.l #1, d0
 	move.l d0, SAVED_SOURCE_CURSOR(a2)
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 done
 	.TOKEN_SCOPE_END #0
 	adda.w #NUMBER_FRAME_SIZE, sp

@@ -1,9 +1,10 @@
-; Owned unbound TKVM lines and VM-selected candidate plans. Offsets only.
+; Owned unbound TKVM lines, opaque spelling and whole-line recipes. Offsets only.
 ; @opforge-owner: opforge.assembler.source.capture
 	.module opforge.assembler.source.capture
 	.cpu 68020
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as writer
+	.use opforge.assembler.language.macro_plans as macro_plans
 	.include "../../debug/capture_telemetry.i"
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
@@ -12,14 +13,27 @@ Base	.long ?
 End	.long ?
 File	.long ?
 Derived	.long ?
+Flags	.long ?  ; acquisition properties, never persisted in BCP images
+OriginStart	.long ?  ; first dynamic physical origin of this acquisition
+OriginEnd	.long ?  ; exclusive dynamic origin end; root uses explicit File ID
 Arena	.res memory.Block.Used+4
 	.endstruct
 REGION_BYTES = Region.Arena+memory.Block.Used+4
+BODY_COMPLETE = 1; span can replay without rereading its selected physical root
+CFG_SAFE = 2; static source includes used literal definition-directory winners
 MAGIC = $42435031; BCP1, latest capture contract
+ROOT_FILE = 1
+LISTING_NO_COUNT_BIT = 1
+LISTING_HIDDEN_INCLUDE_BIT = 2
+LISTING_INCLUDE_CREDIT_BIT = 3
+LISTING_NO_COUNT = 1<<LISTING_NO_COUNT_BIT
+CAPTURE_FLAGS = ROOT_FILE+LISTING_NO_COUNT+(1<<LISTING_HIDDEN_INCLUDE_BIT)+(1<<LISTING_INCLUDE_CREDIT_BIT)
 TOKEN_LIMIT = 64
 TOKEN_BYTES = writer.TOKEN_BYTES
+RECIPE_BYTES = 32
 LINE_READY = 0
-LINE_ABSENT = 1
+PLAN_ABSENT = 1
+LINE_ABSENT = PLAN_ABSENT
 LINE_INVALID = 2
 Frame	.struct
 Arena	.long ?
@@ -32,35 +46,31 @@ Origin	.long ?
 Line	.long ?
 RootFile	.word ?
 Reserved	.word ?
-Plans	.long ?  ; temporary memory.Block, copied into the owned record
-CallStatus	.long ?
-CallHandle	.long ?
-CallRecipeStatus	.long ?
-HeaderStatus	.long ?
-HeaderHandle	.long ?
+Recipes	.long ?  ; raw PRVM rows, copied synchronously
+RecipeCount	.long ?
+Spelling	.long ?
+CopyStart	.long ?
+CopyBytes	.long ?
+CodeEnd	.long ?
 LineStatus	.long ?
-LineHandle	.long ?
 .endstruct
-FRAME_BYTES = Frame.LineHandle+4
-; Owned header: thirteen raw longs, then Line.word/Count.byte/RootFile.byte.
-; Tokens begin at byte 56; Frame keeps full-width inputs.
+FRAME_BYTES = Frame.LineStatus+4
+; Owned header: ten raw longs, then Line.word/Count.byte/SourceFlags.byte.
+; Tokens begin at byte 44; Frame keeps full-width inputs.
 Record	.struct
 Magic	.long ?
 Bytes	.long ?
 LexemeBytes	.long ?
 SourceBytes	.long ?
 Origin	.long ?
-PlanBytes	.long ?
-CallStatus	.long ?
-CallHandle	.long ?
-CallRecipeStatus	.long ?
-HeaderStatus	.long ?
-HeaderHandle	.long ?
+RecipeCount	.long ?
+CopyStart	.long ?
+CopyBytes	.long ?
+CodeEnd	.long ?
 LineStatus	.long ?
-LineHandle	.long ?
 Line	.word ?
 Count	.byte ?
-RootFile	.byte ?
+SourceFlags	.byte ?
 Tokens	.byte ?
 .endstruct
 HEADER_BYTES = Record.Tokens
@@ -73,9 +83,6 @@ create	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a0, a6
 	movea.l Frame.Arena(a6), a4
-	movea.l Frame.Plans(a6), a5
-	cmpa.l a4, a5
-	beq.w bad
 	move.l Frame.Count(a6), d6
 	cmpi.l #TOKEN_LIMIT, d6
 	bhi.w bad
@@ -91,7 +98,13 @@ create	.block
 	bcs.w bad
 	andi.l #$fffffffc, d6
 	move.l d6, d5
-	add.l memory.Block.Used(a5), d6
+	move.l Frame.RecipeCount(a6), d0
+	cmpi.l #macro_plans.MAX_ROWS, d0
+	bhi.w bad
+	lsl.l #5, d0
+	add.l d0, d6
+	bcs.w bad
+	add.l Frame.CopyBytes(a6), d6
 	bcs.w bad
 	addq.l #3, d6
 	bcs.w bad
@@ -121,11 +134,11 @@ create	.block
 	move.l Frame.Line(a6), d0
 	move.w d0, Record.Line(a3)
 	move.w Frame.RootFile(a6), d0
-	move.b d0, Record.RootFile(a3)
-	move.l memory.Block.Used(a5), Record.PlanBytes(a3)
-	lea Frame.CallStatus(a6), a0
-	lea Record.CallStatus(a3), a1
-	moveq #6, d0
+	move.b d0, Record.SourceFlags(a3)
+	move.l Frame.RecipeCount(a6), Record.RecipeCount(a3)
+	lea Frame.CopyStart(a6), a0
+	lea Record.CopyStart(a3), a1
+	moveq #3, d0
 outcomes
 	move.l (a0)+, (a1)+
 	dbra d0, outcomes
@@ -137,22 +150,29 @@ outcomes
 	movea.l Frame.Lexemes(a6), a0
 	move.l Frame.LexemeBytes(a6), d0
 	bsr.w copy
-	; A1 ends the lexemes; D5 is the aligned plan offset.
+	; A1 ends the lexemes; D5 is the aligned recipe offset.
 	move.l a3, d0
 	add.l d5, d0
 	sub.l a1, d0
 	bsr.w clearPadding
 	movea.l a3, a1
 	adda.l d5, a1
-	movea.l memory.Block.Pointer(a5), a0
-	move.l memory.Block.Used(a5), d0
+	movea.l Frame.Recipes(a6), a0
+	move.l Frame.RecipeCount(a6), d0
+	lsl.l #5, d0
 	bsr.w copy
-	; A1 ends the plans; D6 is the aligned record extent.
+	movea.l Frame.Spelling(a6), a0
+	move.l Frame.CopyBytes(a6), d0
+	bsr.w copy
+	; A1 ends the spelling; D6 is the aligned record extent.
 	move.l a3, d0
 	add.l d6, d0
 	sub.l a1, d0
 	bsr.w clearPadding
-	.CAPTURE_CONSTRUCTION d4, Frame.Count(a6), Frame.LexemeBytes(a6), memory.Block.Used(a5)
+	move.l Frame.RecipeCount(a6), d5
+	lsl.l #5, d5
+	add.l Frame.CopyBytes(a6), d5
+	.CAPTURE_CONSTRUCTION d4, Frame.Count(a6), Frame.LexemeBytes(a6), d5
 	movea.l a3, a1
 	move.l d6, d0
 	bsr.w validate
@@ -205,8 +225,9 @@ done
 	rts
 	.bend  ; resolve
 
-; A1=validated record. A0=owned plan region, D0=region bytes. Other regs kept.
-planView	.block
+; A1=validated record. A0=owned raw PRVM rows, D0=count. Other regs kept.
+; CCR unspecified.
+recipeView	.block
 	moveq #0, d0
 	move.b Record.Count(a1), d0
 	mulu.w #TOKEN_BYTES, d0
@@ -216,9 +237,19 @@ planView	.block
 	andi.l #$fffffffc, d0
 	movea.l a1, a0
 	adda.l d0, a0
-	move.l Record.PlanBytes(a1), d0
+	move.l Record.RecipeCount(a1), d0
 	rts
-	.bend  ; planView
+	.bend  ; recipeView
+; A1=validated record. A0=owned spelling, D0=bytes, D1=source start.
+; Other registers preserved; CCR unspecified.
+spellingView	.block
+	bsr.w recipeView
+	lsl.l #5, d0
+	adda.l d0, a0
+	move.l Record.CopyBytes(a1), d0
+	move.l Record.CopyStart(a1), d1
+	rts
+	.bend  ; spellingView
 	.priv
 ; A1=record,D0=readable record bytes. Validate every token's owned spans.
 validate	.block
@@ -242,15 +273,64 @@ validate	.block
 	addq.l #3, d0
 	bcs.w bad
 	andi.l #$fffffffc, d0
-	add.l Record.PlanBytes(a1), d0
+	move.l d0, d2
+	move.l Record.RecipeCount(a1), d1
+	cmpi.l #macro_plans.MAX_ROWS, d1
+	bhi.w bad
+	lsl.l #5, d1
+	add.l d1, d0
+	bcs.w bad
+	add.l Record.CopyBytes(a1), d0
 	bcs.w bad
 	addq.l #3, d0
 	bcs.w bad
 	andi.l #$fffffffc, d0
 	cmp.l d5, d0
 	bne.w bad
-	cmpi.b #1, Record.RootFile(a1)
+	cmpi.b #CAPTURE_FLAGS, Record.SourceFlags(a1)
 	bhi.w bad
+	move.l Record.CodeEnd(a1), d0
+	cmp.l Record.SourceBytes(a1), d0
+	bhi.w bad
+	move.l Record.CopyStart(a1), d0
+	add.l Record.CopyBytes(a1), d0
+	bcs.w bad
+	cmp.l Record.SourceBytes(a1), d0
+	bhi.w bad
+	move.l Record.LineStatus(a1), d1
+	cmpi.l #LINE_INVALID, d1
+	bhi.w bad
+	tst.l d1
+	bne.w suffix
+	tst.l Record.CopyStart(a1)
+	bne.w bad
+	cmp.l Record.SourceBytes(a1), d0
+	bne.w bad
+	bra.w rows
+suffix
+	tst.l Record.RecipeCount(a1)
+	bne.w bad
+	; A listing may own the complete line without a usable grammar recipe.
+	tst.l Record.CopyStart(a1)
+	bne.w checkSuffix
+	cmp.l Record.SourceBytes(a1), d0
+	beq.w sourceBounds
+checkSuffix
+	tst.l Record.CopyBytes(a1)
+	beq.w emptySuffix
+	cmp.l Record.CodeEnd(a1), d0
+	bne.w bad
+	bra.w sourceBounds
+emptySuffix
+	cmp.l Record.CodeEnd(a1), d0
+	bhi.w bad
+	bra.w sourceBounds
+rows
+	bsr.w recipeView
+	move.l Record.SourceBytes(a1), d1
+	jsr macro_plans.validateRecipeRows
+	bne.w bad
+sourceBounds
 	move.l Record.SourceBytes(a1), d3
 	addq.l #1, d3
 	bcs.w bad
@@ -302,14 +382,7 @@ done
 	.bend  ; clearPadding
 
 copy	.block
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_bytes.i"
 	.bend  ; copy
 	.endsection
 	.endmodule

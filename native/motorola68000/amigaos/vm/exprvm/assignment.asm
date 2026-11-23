@@ -26,30 +26,13 @@ REPEAT = 17
 OK = 0
 ERROR = 1
 
-	.priv
-Literal	.struct
-Opcode	.byte ?
-Low	.long ?
-High	.long ?
-	.endstruct
-LITERAL_BYTES = Literal.High+4
-Program	.struct
-Left	.res LITERAL_BYTES
-Right	.res LITERAL_BYTES
-Apply	.byte ?
-Operator	.byte ?
-End	.byte ?
-	.endstruct
-PROGRAM_BYTES = Program.End+1
-FRAME_BYTES = (PROGRAM_BYTES+1)&$fffffffe
-
 	.section code, kind=code
 	.pub
 
 ; Apply one scalar assignment action. Inputs: D0=action, D2:D1=left,
 ; D4:D3=right. Outputs: D0=OK/ERROR, D2:D1=result on success.
-; Clobbers: D0-D2/CCR. CCR reflects D0. Uses a temporary stack evalProgram
-; and the shared runtime's last-result state; arithmetic is signed i64,
+; Clobbers: D0-D2/CCR. CCR reflects D0. Calls the shared scalar operators
+; directly; arithmetic is signed i64,
 ; bit/logic/shift/append operands and results are zero-extended u32.
 apply	.block
 	.priv
@@ -72,39 +55,21 @@ apply	.block
 	bhi.w failure
 domain
 	cmpi.l #BIT_OR, d7
-	blo.w evalProgram
+	blo.w scalar
 	moveq #0, d2
 	moveq #0, d4
-evalProgram
-	suba.l #FRAME_BYTES, sp
-	movea.l sp, a3
-	lea Program.Left(a3), a0
+scalar
 	move.l d1, d5
-	move.l d2, d6
-	bsr.w emitLiteral
-	lea Program.Right(a3), a0
-	move.l d3, d5
-	move.l d4, d6
-	bsr.w emitLiteral
-	move.b #runtime.EXPRVM_OPCODE_APPLY_BINARY, Program.Apply(a3)
+	move.l d3, d1
+	move.l d5, d3
+	move.l d4, d0
+	moveq #0, d6
 	lea Operators, a0
-	move.b 0(a0, d7.w), Program.Operator(a3)
-	move.b #runtime.EXPRVM_OPCODE_END, Program.End(a3)
-	movea.l a3, a0
-	moveq #PROGRAM_BYTES, d0
-	moveq #0, d1
-	moveq #0, d2
-	suba.l a2, a2
-	suba.l a6, a6
-	jsr runtime.evalNumeric64
-	adda.l #FRAME_BYTES, sp
+	move.b 0(a0, d7.w), d6
+	jsr runtime.applyBinary64
 	tst.l d0
 	bne.w failure
-	move.l d3, d6
-	jsr runtime.exprvmGetLastResultHighV1
-	bne.w failure
-	move.l d1, d2
-	move.l d6, d1
+	move.l d3, d1
 	cmpi.l #BIT_OR, d7
 	blo.w success
 	moveq #0, d2
@@ -186,24 +151,6 @@ repeatBytesDone
 	moveq #0, d2
 	rts
 	.bend  ; repeatBytes
-
-; Emit one canonical literal. Inputs: A0=Literal slot, D6:D5=value.
-; Clobbers: D0/D5-D6/A0/CCR. Payload is little-endian regardless of host.
-emitLiteral	.block
-	move.b #runtime.EXPRVM_OPCODE_PUSH_LITERAL, Literal.Opcode(a0)
-	lea Literal.Low(a0), a0
-	moveq #3, d0
-low
-	move.b d5, (a0)+
-	lsr.l #8, d5
-	dbra d0, low
-	moveq #3, d0
-high
-	move.b d6, (a0)+
-	lsr.l #8, d6
-	dbra d0, high
-	rts
-	.bend  ; emitLiteral
 
 Operators
 	.byte runtime.EXPRVM_BINARY_ADD, runtime.EXPRVM_BINARY_SUBTRACT

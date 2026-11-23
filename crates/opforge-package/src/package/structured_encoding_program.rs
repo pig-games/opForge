@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral structured-record emission programs carried by `SEMV` v3.
+//! CPU-neutral structured-record emission programs carried by encoding VM v1.
 
-use super::{EncodingEndian, OpcpuCodecError, SEMANTIC_VM_OPCODE_VERSION_V3};
+use super::{EncodingEndian, OpcpuCodecError, STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1};
 
 const OP_MASK: u8 = 1;
 const OP_PAIR: u8 = 2;
@@ -242,7 +242,7 @@ pub fn compile_structured_encoding_program(
         }
     }
     out.push(OP_END);
-    validate_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, &out)?;
+    validate_structured_encoding_program(STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1, &out)?;
     Ok(out)
 }
 
@@ -250,7 +250,7 @@ pub fn decode_structured_encoding_program(
     version: u16,
     bytes: &[u8],
 ) -> Result<Vec<StructuredEncodingStep>, OpcpuCodecError> {
-    if version != SEMANTIC_VM_OPCODE_VERSION_V3 {
+    if version != STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1 {
         return Err(invalid(format!(
             "unsupported structured encoding VM version {version}"
         )));

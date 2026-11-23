@@ -30,7 +30,7 @@ pub(crate) fn parse_line_for_repetition(
 ) -> Result<CachedRuntimeParseResult, ParseError> {
     let _parse_scope = crate::phase_profile::scope(asm_line.runtime_parse_bucket());
 
-    if let Some(model) = asm_line.opthread_execution_model.as_ref() {
+    if let Some(model) = asm_line.current_runtime_model() {
         if let Some(cache_key) = asm_line.runtime_regular_parse_cache_key(src, line_num) {
             let cache_started_at = std::time::Instant::now();
             if let Some(cached) = asm_line.cached_runtime_parse(&cache_key) {
@@ -58,7 +58,7 @@ pub(crate) fn parse_line_for_repetition(
 
         let started = std::time::Instant::now();
         let res = parse_statement_line_with_model(
-            model,
+            &model,
             asm_line.cpu.as_str(),
             None,
             src,

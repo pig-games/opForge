@@ -9,7 +9,6 @@
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.modules.bindings as modules
-	.use opforge.assembler.symbols.imports as imports
 	.use opforge.packages.format as pkg
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.modules.semantic_exports as interface
@@ -23,6 +22,7 @@ Members	.res memory.Block.Used+4
 Names	.res memory.Block.Used+4
 Bits	.res memory.Block.Used+4
 Targets	.res memory.Block.Used+4
+Compact	.res values.OWNER_BYTES
 Base	.long ?
 Count	.long ?
 ExportCount	.long ?
@@ -46,13 +46,11 @@ Owner	.long ?
 Values	.long ?
 Defined	.long ?
 Sections	.long ?
-Base	.long ?  ; array indexing base, never a pointer bias
 Count	.long ?  ; absolute exclusive value ID bound
-Scope	.long ?  ; nonzero only for retained known-snapshot publication
 	.endstruct
-SOURCE_BYTES = SourceView.Scope+4
+SOURCE_BYTES = SourceView.Count+4
 PublishLocal	.struct
-Frame	.res interface.FRAME_BYTES
+Frame	.long ?  ; caller-owned prepared semantic Frame
 Source	.res SOURCE_BYTES
 Entry	.res records.ENTRY_BYTES
 	.endstruct
@@ -398,69 +396,30 @@ done
 	.include "export_closure.i"
 	.pub
 
-; A0=prepared State,A1=assembled pkg.Context,A2=empty destination Block.
+; A0=prepared State,A1=assembled pkg.Context,A2=semantic Frame.
 ; D0/CCR=status; other registers preserved. One publish attempt per prepare:
-; names materialize only after final runtime cells are checked. interface.build
-; copies names/compound arena into Destination; no borrowed runtime pointer
-; survives success. On failure release the consumed snapshot and destination.
+; names materialize after final runtime cells are checked. Reachable compound
+; records move to State.Compact; Frame borrows only this canonical State.
+; Retain State until the final interface write, then release it.
 publish	.block
-	moveq #0, d0
-	bra.w publishSource
-	.bend  ; publish
-
-; A0=prepared State,A1=retained scope,A2=empty destination Block.
-; Same ownership/status contract as publish, using base-relative known tables.
-; Undefined declared LABEL_VALUE rows are external-symbol placeholders only:
-; scalar zero with section marker1, never finalized module image semantics.
-; Other undefined values reject. No runtime Context or copied source arena.
-publishKnown	.block
-	moveq #1, d0
-	bra.w publishSource
-	.bend  ; publishKnown
-	.priv
-publishSource	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.w #PUBLISH_BYTES, sp
 	movea.l sp, a3
 	movea.l a0, a6
 	movea.l a1, a4
 	lea PublishLocal.Source(a3), a5
-	move.l a2, interface.Frame.Destination(a3)
-	tst.l d0
-	bne.w knownSource
+	move.l a2, PublishLocal.Frame(a3)
 	move.l pkg.Context.Owner(a4), SourceView.Owner(a5)
 	move.l pkg.Context.Values(a4), SourceView.Values(a5)
 	move.l pkg.Context.Defined(a4), SourceView.Defined(a5)
 	move.l pkg.Context.SectionIds(a4), SourceView.Sections(a5)
 	move.l pkg.Context.Count(a4), SourceView.Count(a5)
-	clr.l SourceView.Base(a5)
-	clr.l SourceView.Scope(a5)
-	bra.w sourceReady
-knownSource
-	moveq #0, d0
-	move.w layout.State.Base(a4), d0
-	cmp.l State.Base(a6), d0
-	bne.w bad
-	move.l d0, SourceView.Base(a5)
-	moveq #0, d1
-	move.w layout.State.Count(a4), d1
-	cmp.l State.Count(a6), d1
-	bne.w bad
-	add.l d1, d0
-	move.l d0, SourceView.Count(a5)
-	lea layout.IMPORT_STATE+imports.KNOWN_OWNER(a4), a0
-	move.l a0, SourceView.Owner(a5)
-	move.l layout.IMPORT_STATE+imports.KNOWN_VALUES_POINTER(a4), SourceView.Values(a5)
-	move.l layout.IMPORT_STATE+imports.KNOWN_DEFINED_POINTER(a4), SourceView.Defined(a5)
-	clr.l SourceView.Sections(a5)
-	move.l a4, SourceView.Scope(a5)
-sourceReady
 	cmpi.l #1, State.Ready(a6)
 	bne.w bad
 	tst.l State.Consumed(a6)
 	bne.w bad
 	move.l #1, State.Consumed(a6)
-	move.l SourceView.Owner(a5), interface.Frame.Owner(a3)
+
 	; Reuse member bits for the exact descriptor closure, not all private fields.
 	movea.l State.Bits+memory.Block.Pointer(a6), a0
 	move.l State.Bits+memory.Block.Used(a6), d0
@@ -481,13 +440,11 @@ export
 	cmp.l SourceView.Count(a5), d1
 	bhs.w bad
 	move.l d1, d5
-	sub.l SourceView.Base(a5), d5
-	bcs.w bad
 	movea.l SourceView.Defined(a5), a0
 	move.l a0, d0
 	beq.w bad
 	tst.b 0(a0, d5.l)
-	beq.w external
+	beq.w bad
 	movea.l SourceView.Owner(a5), a0
 	move.l a0, d0
 	beq.w bad
@@ -504,34 +461,14 @@ export
 	clr.l interface.Export.Provenance(a4)
 	tst.l d2
 	bne.w compound
-	tst.l SourceView.Scope(a5)
-	bne.w dependenciesReady
 	movea.l SourceView.Sections(a5), a0
 	move.l a0, d0
 	beq.w bad
 	moveq #0, d0
 	move.b 0(a0, d1.l), d0
-	cmpi.l #8, d0
+	cmpi.l #values.MAX_SECTION_ID, d0
 	bhi.w bad
 	move.l d0, interface.Export.Provenance(a4)
-	bra.w dependenciesReady
-external
-	movea.l SourceView.Scope(a5), a0
-	move.l a0, d0
-	beq.w bad
-	adda.l #layout.LEXICAL_STATE, a0
-	lea PublishLocal.Entry(a3), a1
-	move.l d5, d0
-	jsr lexical.readEntry
-	bne.w bad
-	move.w records.Entry.Flags(a1), d0
-	andi.w #scopes.DECLARED+records.LABEL_VALUE, d0
-	cmpi.w #scopes.DECLARED+records.LABEL_VALUE, d0
-	bne.w bad
-	clr.l interface.Export.Kind(a4)
-	clr.l interface.Export.Low(a4)
-	clr.l interface.Export.High(a4)
-	move.l #1, interface.Export.Provenance(a4)
 	bra.w dependenciesReady
 compound
 	tst.l interface.Export.High(a4)
@@ -542,11 +479,14 @@ dependenciesReady
 	addi.l #interface.EXPORT_BYTES, d6
 	bra.w export
 valueNames
+	movea.l PublishLocal.Frame(a3), a2
+	lea State.Compact(a6), a0
+	move.l a0, interface.Frame.Owner(a2)
 	bsr.w sortExports
-	move.l State.Exports+memory.Block.Pointer(a6), interface.Frame.Exports(a3)
+	move.l State.Exports+memory.Block.Pointer(a6), interface.Frame.Exports(a2)
 	move.l State.ExportCount(a6), d7
-	move.l d7, interface.Frame.ExportCount(a3)
-	movea.l interface.Frame.Exports(a3), a4
+	move.l d7, interface.Frame.ExportCount(a2)
+	movea.l interface.Frame.Exports(a2), a4
 exportName
 	tst.l d7
 	beq.w memberNames
@@ -563,10 +503,10 @@ nextName
 	bra.w exportName
 memberNames
 	bsr.w pruneMembers
-	move.l State.Members+memory.Block.Pointer(a6), interface.Frame.Members(a3)
+	move.l State.Members+memory.Block.Pointer(a6), interface.Frame.Members(a2)
 	move.l State.MemberCount(a6), d7
-	move.l d7, interface.Frame.MemberCount(a3)
-	movea.l interface.Frame.Members(a3), a4
+	move.l d7, interface.Frame.MemberCount(a2)
+	movea.l interface.Frame.Members(a2), a4
 member
 	tst.l d7
 	beq.w build
@@ -579,8 +519,34 @@ member
 	subq.l #1, d7
 	bra.w member
 build
-	movea.l a3, a0
-	jsr interface.build
+	movea.l interface.Frame.Exports(a2), a4
+	move.l interface.Frame.ExportCount(a2), d7
+compact
+	tst.l d7
+	beq.w complete
+	move.l interface.Export.Kind(a4), d3
+	beq.w nextCompact
+	movea.l SourceView.Owner(a5), a0
+	movea.l values.Owner.Arena+memory.Block.Pointer(a0), a1
+	move.l values.Owner.Arena+memory.Block.Used(a0), d0
+	move.l interface.Export.Low(a4), d1
+	lea State.Compact(a6), a0
+	jsr values.copyRecord
+	bne.w bad
+	move.l d2, interface.Export.Low(a4)
+nextCompact
+	adda.w #interface.EXPORT_BYTES, a4
+	subq.l #1, d7
+	bra.w compact
+complete
+	; Capture/closure scratch is no longer part of the canonical publication.
+	lea State.Bits(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea State.Targets(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #OK, d0
 	bra.w done
 bad
 	moveq #INVALID, d0
@@ -589,7 +555,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; publishSource
+	.bend  ; publish
 	.pub
 
 ; A0=State. Release partial preparation, consumed publication or successful
@@ -607,6 +573,8 @@ release	.block
 	jsr memory.release
 	lea State.Targets(a1), a0
 	jsr memory.release
+	lea State.Compact(a1), a0
+	jsr values.release
 	movea.l a1, a0
 	moveq #STATE_BYTES/4-1, d1
 clear

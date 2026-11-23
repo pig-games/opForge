@@ -3,6 +3,7 @@
 	.module opforge.vm.prvm.macro_fragments
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.pub
 State	.struct
 Budget	.long ?
@@ -31,20 +32,9 @@ run	.block
 	beq.w invalidFrame
 	andi.l #1, d1
 	bne.w invalidFrame
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	bcs.w invalidFrame
 	movea.l a0, a4
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a4)
-	bcs.w invalidFrame
-	cmpi.w #abi.PRVM_ENTRY_KIND_MACRO_FRAGMENTS, abi.PRVM_FRAME_ENTRY_KIND(a4)
-	bne.w invalidFrame
-	tst.w abi.PRVM_FRAME_CALL_MODE(a4)
-	bne.w invalidFrame
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)
+	moveq #abi.PRVM_ENTRY_KIND_MACRO_FRAGMENTS, d1
+	jsr request.start
 	bne.w invalidFrame
 	tst.l abi.PRVM_FRAME_FLAGS(a4)
 	bne.w invalidFrame

@@ -3,6 +3,7 @@
 	.module opforge.assembler.prepare.fold
 	.cpu 68020
 	.use opforge.vm.exprvm.runtime as runtime
+	.use opforge.vm.exprvm.values_runtime as evaluator
 	.priv
 Entry	.struct
 Start	.word ?
@@ -13,7 +14,7 @@ MAP_BYTES = 256
 SCRATCH_BYTES = MAP_BYTES+runtime.EXPRVM_STACK_CAPACITY*ENTRY_BYTES
 	.pub
 	.section code, kind=code
-; A0/D0=compiler-validated v2 payload and length, including END (1..255).
+; A0/D0=compiler-validated canonical expression payload and length, including END (1..255).
 ; Returns D0/CCR=status (0=success, 1=failure), D1=compact payload length.
 ; Preserves D2-D7/A0-A6. Uses bounded temporary stack storage; no source access.
 ; Original compiler limits apply before this call. Rewrites only on success
@@ -199,18 +200,24 @@ evaluate
 	move.l d0, -(sp)
 	clr.b (a5)
 	addq.l #1, d0
-	moveq #0, d1
-	moveq #0, d2
-	jsr runtime.evalNumeric64
+	movem.l a1-a2, -(sp)
+	suba.l #evaluator.FRAME_BYTES+evaluator.SCALAR_WORK_BYTES, sp
+	movea.l sp, a2
+	movea.l a2, a1
+	moveq #evaluator.FRAME_BYTES/4-1, d1
+clearFrame
+	clr.l (a1)+
+	dbra d1, clearFrame
+	jsr evaluator.evaluateScalar
+	move.l evaluator.Frame.High(a2), d4
+	move.l d1, d3
+	adda.l #evaluator.FRAME_BYTES+evaluator.SCALAR_WORK_BYTES, sp
+	movem.l (sp)+, a1-a2
 	move.l (sp)+, d2
 	move.l (sp)+, d1
 	move.b d1, (a5)
 	tst.l d0
 	bne.w done
-	move.l d2, -(sp)
-	jsr runtime.exprvmGetLastResultHighV1
-	move.l d1, d4
-	move.l (sp)+, d2
 	adda.l d2, a3
 	add.w d2, d6
 	bsr.w writeLiteral

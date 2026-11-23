@@ -99,7 +99,7 @@ responsible for the broader prohibition in AGENTS.md.
 The native deterministic gate remains available as
 `python3 scripts/workflow/run_native_porting_quality_gate.py`. It includes the
 current native import contract and reviewed source/include inventory alongside
-ownership, instrumentation, proof-safeguard and format checks. `--staged` narrows
+ownership, instrumentation, proof-safeguard, generated OFMA layout and format checks. `--staged` narrows
 change-oriented checks; import boundaries and the inventory always check their
 complete current scope. The format check uses the Rust CLI and may compile it.
 Real-native proof is governed by the

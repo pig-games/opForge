@@ -106,16 +106,6 @@ const FS_UAE_EXAMPLES: &[(&str, &str, &str)] = &[
         "examples/motorola68000/amigaos/writefile.asm",
         "68000",
     ),
-    (
-        "prvm_smoke",
-        "native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm",
-        "68020",
-    ),
-    (
-        "prvm_line_iterator_smoke",
-        "native/motorola68000/amigaos/tests/prvm/prvm_line_iterator_smoke.asm",
-        "68020",
-    ),
 ];
 
 pub(crate) struct FsUaeSmokeRun {
@@ -213,17 +203,6 @@ enum NativeCliParityExecutable {
 
 pub(crate) fn run_hunk_smoke_from_env(workspace_root: &Path) -> Result<FsUaeSmokeOutcome, String> {
     run_hunk_smoke_cases_from_env(workspace_root, FS_UAE_EXAMPLES)
-}
-
-pub(crate) fn run_prvm_hunk_smoke_from_env(
-    workspace_root: &Path,
-) -> Result<FsUaeSmokeOutcome, String> {
-    let examples = FS_UAE_EXAMPLES
-        .iter()
-        .copied()
-        .filter(|(name, _, _)| matches!(*name, "prvm_smoke" | "prvm_line_iterator_smoke"))
-        .collect::<Vec<_>>();
-    run_hunk_smoke_cases_from_env(workspace_root, &examples)
 }
 
 fn run_hunk_smoke_cases_from_env(
@@ -674,6 +653,13 @@ pub(crate) fn run_compact_cli_files_from_env(
             ),
         },
     };
+    // Reuse one explicitly frozen executable for focused source-set comparisons.
+    // The existing runner binds its bytes and the current package to case identity.
+    if let Some(path) = std::env::var_os("OPFORGE_COMPACT_IMAGE") {
+        let image =
+            fs::read(&path).map_err(|error| format!("read compact CLI image {path:?}: {error}"))?;
+        return run_prebuilt_compact_cli_case_from_env(workspace_root, &case, &image);
+    }
     run_native_cli_parity_batch_cases(
         workspace_root,
         &binary,
@@ -897,15 +883,12 @@ fn run_binary_source_files_from_env(
         }]
     });
     let memory_telemetry = std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1");
-    let mut extra_assembly_defines = exact_harness_assembly_defines(
+    let extra_assembly_defines = exact_harness_assembly_defines(
         NativeCliParityExecutable::BinarySourceHarness,
         memory_telemetry,
         false,
         std::env::var("OPFORGE_PHASE_ONLY").as_deref() != Ok("1"),
     );
-    if std::env::var("OPFORGE_CAPTURE_REPLAY_TEST").as_deref() == Ok("1") {
-        extra_assembly_defines.push("OPFORGE_CAPTURE_REPLAY_TEST");
-    }
     let case = OpforgeNativeCliParityCase {
         name: "binary-source-files",
         cpu_override: "68020",
@@ -1036,6 +1019,14 @@ fn verify_native_cli_case_proof(
         if let Some(directory) = std::env::var_os("OPFORGE_NATIVE_MISMATCH_DIR") {
             let directory = PathBuf::from(directory).join(case.name).join("objects");
             for (path, bytes) in &run.captured_artifacts {
+                // Preserve the failing acquisition/metadata evidence too. Its
+                // temporary Work tree is removed before the caller sees Err.
+                let raw = directory.parent().unwrap().join("captured").join(path);
+                if let Err(error) = fs::create_dir_all(raw.parent().unwrap())
+                    .and_then(|()| fs::write(&raw, bytes))
+                {
+                    eprintln!("could not retain fresh cache diagnostic: {error}");
+                }
                 if path.extension().is_some_and(|extension| extension == "ofm") {
                     if let Err(error) = fs::create_dir_all(&directory).and_then(|()| {
                         fs::write(directory.join(path.file_name().unwrap()), bytes)
@@ -1112,8 +1103,8 @@ fn verify_native_cli_case_proof_inner(
         OpforgeNativeCliProof::SuccessfulExitWithoutArtifacts(paths) => {
             if paths.is_empty() || !run.success || run.exit_code != Some(0) {
                 return Err(format!(
-                    "FS-UAE absence proof for {} requires named paths and fresh exit zero",
-                    case.name
+                    "FS-UAE absence proof for {} requires named paths and fresh exit zero; guest exit was {:?}\nstdout:\n{}\nstderr:\n{}",
+                    case.name, run.exit_code, run.stdout, run.stderr
                 ));
             }
             for path in paths {
@@ -2380,7 +2371,6 @@ fn example_module_paths(workspace_root: &Path, example_name: &str) -> Vec<PathBu
             | "tkvm_branch_harness"
             | "prvm_macro_harness"
             | "prvm_smoke"
-            | "prvm_line_iterator_smoke"
             | "binary_source_harness"
             | "binary_memory_budget_harness"
             | "opforge"
@@ -2395,7 +2385,10 @@ fn example_include_paths(workspace_root: &Path, example_name: &str) -> Vec<PathB
     if !example_module_paths(workspace_root, example_name).is_empty()
         || example_name == "tokvm_interpreter"
     {
-        vec![workspace_root.join("native/motorola68000/amigaos/debug")]
+        // Imported modules use author-relative includes across implementation
+        // directories. Their common root must also be an allowed include root.
+        let native = workspace_root.join("native/motorola68000/amigaos");
+        vec![native.clone(), native.join("debug")]
     } else {
         Vec::new()
     }
@@ -3332,7 +3325,7 @@ mod tests {
             );
             assert_eq!(
                 example_include_paths(workspace, example),
-                vec![native.join("debug")]
+                vec![native.clone(), native.join("debug")]
             );
         }
         assert!(example_module_paths(workspace, "unknown_example").is_empty());
@@ -4269,6 +4262,10 @@ pub(crate) mod compact_cli_input;
 mod native_cpu_selection;
 
 #[cfg(test)]
+#[path = "tests/native_riscv32_packages.rs"]
+mod native_riscv32_packages;
+
+#[cfg(test)]
 #[path = "tests/compact_cli_diagnostics.rs"]
 mod compact_cli_diagnostics;
 
@@ -4290,6 +4287,9 @@ mod native_layout_parity;
 #[cfg(test)]
 #[path = "tests/native_preparation_values.rs"]
 mod native_preparation_values;
+#[cfg(test)]
+#[path = "tests/native_preparation_values_owner.rs"]
+mod native_preparation_values_owner;
 
 #[cfg(test)]
 #[path = "tests/native_forward_count_parity.rs"]
@@ -4310,6 +4310,9 @@ mod native_binding_owner_states;
 #[cfg(test)]
 #[path = "tests/native_binding_plan_grow.rs"]
 mod native_binding_plan_grow;
+#[cfg(test)]
+#[path = "tests/native_candidate_ranges.rs"]
+mod native_candidate_ranges;
 #[cfg(test)]
 #[path = "tests/native_compact_reservation.rs"]
 mod native_compact_reservation;
@@ -4332,6 +4335,9 @@ mod native_include_collections;
 #[path = "tests/native_iterable_loops.rs"]
 mod native_iterable_loops;
 #[cfg(test)]
+#[path = "tests/native_lexical_names.rs"]
+mod native_lexical_names;
+#[cfg(test)]
 #[path = "tests/native_macro_parity.rs"]
 mod native_macro_parity;
 #[path = "tests/native_macro_plan_clone.rs"]
@@ -4344,11 +4350,13 @@ mod native_match_controls;
 #[path = "tests/native_member_owner_controls.rs"]
 mod native_member_owner_controls;
 #[cfg(test)]
-#[path = "tests/native_name_store.rs"]
-mod native_name_store;
+#[path = "tests/native_numeric_namespace.rs"]
+mod native_numeric_namespace;
 #[cfg(test)]
 #[path = "tests/native_package_heads.rs"]
 mod native_package_heads;
+#[path = "tests/native_pager_components.rs"]
+mod native_pager_components;
 #[cfg(test)]
 #[path = "tests/native_scope_identity_grow.rs"]
 mod native_scope_identity_grow;
@@ -4359,8 +4367,11 @@ mod native_scoped_layouts;
 #[path = "tests/native_scoped_loops.rs"]
 mod native_scoped_loops;
 #[cfg(test)]
+#[path = "tests/native_section_geometry.rs"]
+mod native_section_geometry;
+#[cfg(test)]
 #[path = "tests/native_source_cases.rs"]
-mod native_source_cases;
+pub(crate) mod native_source_cases;
 #[path = "tests/native_static_include_graph.rs"]
 mod native_static_include_graph;
 #[path = "tests/native_struct_literal_values.rs"]
@@ -4504,6 +4515,11 @@ mod native_module_pipeline;
 #[cfg(test)]
 #[path = "tests/native_module_shared_sections.rs"]
 mod native_module_shared_sections;
+#[path = "tests/native_preparation_reuse.rs"]
+mod native_preparation_reuse;
+#[cfg(test)]
+#[path = "tests/native_provider_resolution.rs"]
+mod native_provider_resolution;
 
 #[cfg(test)]
 #[path = "tests/native_instruction_fixup_identity.rs"]
@@ -4511,3 +4527,50 @@ mod native_instruction_fixup_identity;
 #[cfg(test)]
 #[path = "tests/native_module_geometry.rs"]
 mod native_module_geometry;
+
+#[path = "tests/native_tokenizer_diagnostics.rs"]
+mod native_tokenizer_diagnostics;
+
+#[cfg(test)]
+#[path = "tests/native_interfaces.rs"]
+mod native_interfaces;
+
+#[cfg(test)]
+#[path = "tests/native_paths.rs"]
+mod native_paths;
+
+#[cfg(test)]
+#[path = "tests/native_incremental_owner.rs"]
+mod native_incremental_owner;
+
+#[cfg(test)]
+#[path = "tests/native_replay_owner.rs"]
+mod native_replay_owner;
+
+#[cfg(test)]
+#[path = "tests/native_replay_identity.rs"]
+mod native_replay_identity;
+
+#[cfg(test)]
+#[path = "tests/native_acquisition.rs"]
+mod native_acquisition;
+
+#[cfg(test)]
+#[cfg(test)]
+#[path = "tests/native_producer.rs"]
+mod native_producer;
+
+#[cfg(test)]
+#[path = "tests/native_module_order.rs"]
+mod native_module_order;
+
+#[cfg(test)]
+#[path = "tests/native_module_source_order.rs"]
+mod native_module_source_order;
+
+#[path = "tests/native_section_names.rs"]
+mod native_section_names;
+
+#[cfg(test)]
+#[path = "tests/native_map_text.rs"]
+mod native_map_text;

@@ -887,7 +887,7 @@ impl MacroProcessor {
                 let mut expanded_origins = Vec::new();
                 if def.wrap_scope {
                     expanded.push(format_macro_block_start(&inv));
-                    expanded_origins.push(origin.clone());
+                    expanded_origins.push(origin.clone().with_macro_scope());
                 }
                 for (index, body_line) in def.body.iter().enumerate() {
                     expanded.push(substitute_line(body_line, &args));

@@ -143,17 +143,6 @@ impl M65816CpuHandler {
         Err(format!("Address {} out of 24-bit range", val))
     }
 
-    fn is_accumulator_width_immediate_mnemonic(mnemonic: &str) -> bool {
-        matches!(
-            mnemonic,
-            "ADC" | "AND" | "BIT" | "CMP" | "EOR" | "LDA" | "ORA" | "SBC"
-        )
-    }
-
-    fn is_index_width_immediate_mnemonic(mnemonic: &str) -> bool {
-        matches!(mnemonic, "CPX" | "CPY" | "LDX" | "LDY")
-    }
-
     fn resolve_immediate(
         &self,
         mnemonic: &str,
@@ -164,7 +153,8 @@ impl M65816CpuHandler {
         let span = expr_span(expr);
         let upper = Self::upper_mnemonic(mnemonic);
 
-        if Self::is_accumulator_width_immediate_mnemonic(&upper) {
+        let width_key = state::immediate_width_key(&upper);
+        if width_key == Some(state::ACCUMULATOR_8BIT_KEY) {
             let is_8bit = state::accumulator_is_8bit(ctx);
             if is_8bit {
                 if !(0..=255).contains(&val) {
@@ -184,7 +174,7 @@ impl M65816CpuHandler {
             return Ok(Operand::ImmediateWord(val as u16, span));
         }
 
-        if Self::is_index_width_immediate_mnemonic(&upper) {
+        if width_key == Some(state::INDEX_8BIT_KEY) {
             let is_8bit = state::index_is_8bit(ctx);
             if is_8bit {
                 if !(0..=255).contains(&val) {
@@ -210,7 +200,7 @@ impl M65816CpuHandler {
         Ok(Operand::Immediate(val as u8, span))
     }
 
-    fn has_mode(mnemonic: &str, mode: AddressMode) -> bool {
+    pub(super) fn has_mode(mnemonic: &str, mode: AddressMode) -> bool {
         lookup_instruction(mnemonic, mode).is_some()
             || lookup_m65c02_instruction(mnemonic, mode).is_some()
             || lookup_family_instruction(mnemonic, mode).is_some()

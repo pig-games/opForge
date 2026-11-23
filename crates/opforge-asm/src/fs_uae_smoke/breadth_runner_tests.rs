@@ -20,9 +20,11 @@ fn package_preparation_uses_fresh_output_under_existing_scratch() {
         &EmbedSelection::Targets(vec!["68020".into()]),
     )
     .expect("generate current packages under existing scratch parent");
-    assert!(!capture_artifact_files(&build.output_dir.join("packages"))
-        .unwrap()
-        .is_empty());
+    assert!(
+        !capture_artifact_files(&build.output_dir.join("cpu-support"))
+            .unwrap()
+            .is_empty()
+    );
     assert!(build.output_dir.join("catalog.i").is_file());
 }
 
@@ -49,7 +51,7 @@ fn native_compact_breadth_correctness() {
         &EmbedSelection::Targets(vec!["68020".into()]),
     )
     .unwrap();
-    let package_files = capture_artifact_files(&build.output_dir.join("packages")).unwrap();
+    let package_files = capture_artifact_files(&build.output_dir.join("cpu-support")).unwrap();
     let sources = [
         ".module main\n.cpu 68020\n.org 0\n.byte 17\n.endmodule\n",
         ".module main\n.cpu 68020\n.org 0\n.word $1234\n.byte 34\n.endmodule\n",
@@ -67,18 +69,17 @@ fn native_compact_breadth_correctness() {
         cli_core::run_with_cli_with_context(&cli).expect("live Rust oracle");
         oracles.push(fs::read(dir.join("audit.hex")).unwrap());
     }
-    let owned_files: Vec<Vec<(String, Vec<u8>)>> = sources
-        .iter()
-        .map(|source| {
-            let mut files = vec![("entry.asm".into(), source.as_bytes().to_vec())];
-            files.extend(
-                package_files
-                    .iter()
-                    .map(|(path, bytes)| (format!("packages/{}", path.display()), bytes.clone())),
-            );
-            files
-        })
-        .collect();
+    let owned_files: Vec<Vec<(String, Vec<u8>)>> =
+        sources
+            .iter()
+            .map(|source| {
+                let mut files = vec![("entry.asm".into(), source.as_bytes().to_vec())];
+                files.extend(package_files.iter().map(|(path, bytes)| {
+                    (format!("cpu-support/{}", path.display()), bytes.clone())
+                }));
+                files
+            })
+            .collect();
     let guest_files: Vec<Vec<_>> = owned_files
         .iter()
         .map(|files| {
@@ -100,7 +101,7 @@ fn native_compact_breadth_correctness() {
             extra_assembly_defines: &[],
             source_override: Some(source.as_bytes()),
             command_template: Some(
-                "--cpu 68020 -P Work:packages Work:entry.asm --hex Work:audit.hex",
+                "--cpu 68020 -P Work:cpu-support Work:entry.asm --hex Work:audit.hex",
             ),
             package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: &guest_files[index],

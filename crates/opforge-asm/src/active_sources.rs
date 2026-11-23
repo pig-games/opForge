@@ -8,7 +8,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use types::{binary_resource::BinaryResourceReader, source_map::SourceOrigin};
+use types::{
+    binary_resource::BinaryResourceReader,
+    source_map::{AcquiredGraphSite, SourceOrigin},
+};
 
 pub(crate) struct RuntimeSource {
     pub(crate) lines: Vec<String>,
@@ -42,6 +45,10 @@ pub(crate) struct ActiveSources {
     pub(crate) expansion_depth: usize,
     pub(crate) activity_failed: bool,
     pub(crate) captured_definitions: std::collections::HashSet<u32>,
+    pub(crate) completed_modules: std::collections::HashSet<String>,
+    pub(crate) macro_scope_depths: Vec<usize>,
+    pub(crate) graph_probe: Option<crate::engine::AcquiredModuleGraph>,
+    pub(crate) graph_replay_cursor: usize,
 }
 
 impl ActiveSources {
@@ -89,6 +96,58 @@ impl PreprocessFileLoader for AcquiredFile {
 }
 
 impl AsmLine<'_> {
+    pub(crate) fn observe_acquired_graph_site(
+        &mut self,
+        line: u32,
+        lines: &[String],
+    ) -> Result<bool, &'static str> {
+        let resources = self.source_resources().expect("acquired source resources");
+        let resources = resources.borrow();
+        let planned = resources.acquired_graph_sites();
+        if planned.is_none() && self.active_sources.graph_probe.is_none() {
+            return Ok(false);
+        }
+        let site = AcquiredGraphSite {
+            owner: self.symbol_scope.module_active.clone(),
+            origin: resources.origin(line).expect("acquired source origin"),
+            lines: lines.to_vec(),
+        };
+        if let Some(probe) = &mut self.active_sources.graph_probe {
+            probe.sites.push(site);
+            return Ok(true);
+        }
+        let cursor = &mut self.active_sources.graph_replay_cursor;
+        if planned.and_then(|sites| sites.get(*cursor)) != Some(&site) {
+            return Err("acquired module graph changed after discovery");
+        }
+        *cursor += 1;
+        Ok(true)
+    }
+
+    pub(crate) fn missing_acquired_graph_site(&self) -> Option<Diagnostic> {
+        if self.active_sources.graph_probe.is_some() {
+            return None;
+        }
+        let resources = self.source_resources()?;
+        let resources = resources.borrow();
+        let site = resources
+            .acquired_graph_sites()?
+            .get(self.active_sources.graph_replay_cursor)?;
+        Some(
+            Diagnostic::new(
+                site.origin.line,
+                Severity::Error,
+                AsmError::new(
+                    AsmErrorKind::Directive,
+                    "acquired module graph changed after discovery",
+                    None,
+                ),
+            )
+            .with_file(site.origin.file.clone())
+            .with_source(site.lines.first().cloned()),
+        )
+    }
+
     pub(crate) fn acquire_include(
         &mut self,
         line: u32,

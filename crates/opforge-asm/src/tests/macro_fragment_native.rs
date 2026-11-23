@@ -1,7 +1,7 @@
 //! Exact native proof for raw macro-fragment recipes using the Rust PRVM oracle.
 use super::*;
 use package::package::{
-    macro_fragment_program, PARSER_VM_MACRO_FRAGMENT_ENTRY, PARSER_VM_MACRO_VERSION,
+    macro_fragment_program, PARSER_VM_MACRO_FRAGMENT_ENTRY, PARSER_VM_OPCODE_VERSION_V1,
 };
 use vm::macro_fragment_vm::execute;
 
@@ -118,6 +118,7 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
         input.extend((item.program.len() as u16).to_be_bytes());
         input.extend(0u16.to_be_bytes()); // entry 4 consumes raw bytes; no token spans
         input.extend(PARSER_VM_MACRO_FRAGMENT_ENTRY.to_be_bytes());
+        input.extend(0u16.to_be_bytes()); // START; packed entries are start-only
         input.extend(&item.program);
         if item.program.len() % 2 != 0 {
             input.push(0);
@@ -130,7 +131,7 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
         let mut output = vec![0xa5; RESULT_BYTES];
         let (status, offset, count) = match execute(
             PARSER_VM_MACRO_FRAGMENT_ENTRY,
-            PARSER_VM_MACRO_VERSION,
+            PARSER_VM_OPCODE_VERSION_V1,
             &item.program,
             &item.source,
             item.capacity,

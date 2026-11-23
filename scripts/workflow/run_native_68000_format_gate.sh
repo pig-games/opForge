@@ -51,12 +51,12 @@ fi
 args=(
   --cpu 68020
   -M native/motorola68000/amigaos
+  -I native/motorola68000/amigaos
   -I native/motorola68000/amigaos/debug
   -I native/motorola68000/amigaos/vm/tkvm
   -I native/motorola68000/amigaos/vm/encoding
   -i native/motorola68000/amigaos/main.asm
   -i native/motorola68000/amigaos/tests/prvm/prvm_debug_cli.asm
-  -i native/motorola68000/amigaos/tests/prvm/prvm_line_iterator_smoke.asm
   -i native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm
   -i native/motorola68000/amigaos/tests/tkvm/tokvm_interpreter.asm
   -i native/motorola68000/amigaos/tests/tkvm/tokvm_test_input.asm

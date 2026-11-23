@@ -36,9 +36,17 @@ fn acquisition_names_preserve_package_ids_and_wrapper_bytes_across_pipelines() {
     let pipelines = pipelines(&registry, &core);
     for resolved in &pipelines {
         let bytes = prepare_package(&core, resolved).unwrap();
-        assert_eq!(&bytes[..4], b"BS38");
+        assert_eq!(&bytes[..4], b"BS52");
         let prepared = prepare_package_with_names(&core, resolved).unwrap();
         assert_eq!(prepared.bytes, bytes);
+        assert_eq!(
+            &bytes[DICTIONARY_CAPACITY..DICTIONARY_CAPACITY + 4],
+            &bytes[DICTIONARY_COUNT..DICTIONARY_COUNT + 4],
+        );
+        assert_eq!(
+            &bytes[NAME_DOMAIN..NAME_DOMAIN + 8],
+            &name_domain(&prepared.names).to_be_bytes(),
+        );
         let package = BinarySourcePackage::prepare(&core, resolved).unwrap();
         assert_eq!(&prepared.names[..package.names.len()], &package.names);
         let count = usize::from(u16::from_be_bytes(
@@ -53,7 +61,7 @@ fn acquisition_names_preserve_package_ids_and_wrapper_bytes_across_pipelines() {
             (54, "word"),
             (56, "long"),
             (58, "end"),
-            (208, "len"),
+            (192, "len"),
         ] {
             let id = usize::from(u16::from_be_bytes(
                 prepared.bytes[offset..offset + 2].try_into().unwrap(),

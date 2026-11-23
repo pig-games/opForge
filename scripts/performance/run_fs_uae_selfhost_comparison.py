@@ -4,6 +4,10 @@
 Use --prepare-only to inspect the immutable cases. Execution uses an already
 built asm test binary and the existing OPFORGE_FS_UAE_* environment unchanged.
 Results and copied captures persist under --output, outside the build cache.
+Incremental instrumented results keep separate instrumented_memory_phases and
+capture_ownership_phases records. Their observed boundary masks are not a claim
+of complete single-run capture coverage. process_case_result can regenerate a
+case report from retained native evidence and its actual test process exit code.
 The live Rust oracle honors the staged source's .output sections and filename,
 as export validation does; it does not inject an additional CLI Hunk request.
 """
@@ -87,15 +91,13 @@ def prepare_cases(args):
     for index, (role, own_manifest, files, own_oracle, digest, metadata) in enumerate(cases):
         directory = args.output / f"{index + 1}-{role}"
         directory.mkdir()
-        runtime_path = own_manifest.get("runtime_package_file")
         needs_external = (own_manifest.get("bootstrap_package_storage") == "external"
                           or own_manifest.get("output_package_storage") == "external")
-        if needs_external:
-            runtime_path = "packages/m68020--motorola68k.bin"
-            if runtime_path not in files:
-                raise ValueError("Full FS-UAE comparison requires its named external runtime package")
+        runtime_assets = runner.SELF_HOST_EXTERNAL_ASSETS if needs_external else ()
+        if any(path not in files for path in runtime_assets):
+            raise ValueError("Full FS-UAE comparison requires its CPU archive and common dictionary")
         source_files = {name: data for name, data in files.items()
-                        if name.startswith("src/") or (needs_external and name == runtime_path)}
+                        if name.startswith("src/") or name in runtime_assets}
         if "src/main.asm" not in source_files:
             raise ValueError("Full workload requires the mapped compact CLI entry")
         spec = {"schema": 1, "case_sha256": digest, "metadata": metadata,
@@ -137,39 +139,140 @@ def prepare_cases(args):
 def execute_cases(args, specifications):
     records = []
     for path in specifications:
-        spec = json.loads(path.read_text())
         environment = dict(os.environ, OPFORGE_FULL_COMPARISON_CASE=str(path))
         print(f"Running {path.parent.name}", flush=True)
         with (path.parent / "test.log").open("w") as log:
             process = subprocess.run([str(args.test_binary), TEST, "--exact", "--ignored",
                                       "--nocapture", "--test-threads=1"],
                                      env=environment, stdout=log, stderr=subprocess.STDOUT)
-        result_path = path.parent / "result/native-result.json"
-        if result_path.is_file():
-            result = json.loads(result_path.read_text())
-            if spec["bootstrap_defines"]:
-                telemetry_manifest = dict(spec["telemetry_manifest"])
-                # The native case selected storage; decoding counters must not
-                # replace that evidence with an export manifest's default.
-                telemetry_manifest["capture_mode"] = result.get(
-                    "capture_mode", spec.get("capture_mode", telemetry_manifest.get("capture_mode", "resident")))
-                runner.add_telemetry(result, result_path.parent,
-                                     telemetry_manifest,
+        result = process_case_result(path, process.returncode)
+        records.append({"case": path.parent.name, "result": result})
+        (args.output / "results.json").write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
+        print(f"{path.parent.name}: {'passed' if result['success'] else 'failed'}", flush=True)
+    return all(row["result"]["success"] for row in records)
+
+
+def add_incremental_telemetry(result, root, manifest, *, record_header_bytes=None):
+    """Validate separate phase receipts; capture boundaries describe each phase.
+
+    Private-module builds may acquire capture data before the final acquisition
+    observation, including on a cold build. The decoder still validates every
+    emitted row and observed boundary, without requiring the single-run mask 7.
+    Fresh completion and exact artifact parity remain the native harness's proof.
+    """
+    defines = manifest.get("bootstrap_defines", [])
+    phases = ["cold", "warm"]
+    if result.get("changed_source") is not None:
+        phases.insert(1, "changed")
+    result.update({
+        "measurement_mode": "instrumented", "measurement_scope": "incremental phases",
+        "bootstrap_defines": defines,
+        "bootstrap_package_storage": manifest.get("bootstrap_package_storage", "external"),
+        "embedded_packages": manifest.get("embedded_packages", []),
+        "output_package_storage": manifest.get("output_package_storage", "external"),
+        "output_embedded_packages": manifest.get("output_embedded_packages", []),
+        "bundle_prior_native_validation": runner.native_validation_status(manifest),
+        "assembly_success": result["success"],
+        "instrumented_memory_phases": {}, "capture_ownership_phases": {},
+        "capture_store_phases": {}, "ordered_records_phases": {}, "record_growth_phases": {},
+    })
+    diagnostics = []
+    if (result.get("guest_protocol_completed") is not True
+            or result.get("exact_rust_match") is not True
+            or result.get("cache_reuse_verified") is not True
+            or result.get("assembler_exit_code") != 0):
+        diagnostics.append("missing successful native incremental completion/parity proof")
+    for phase in phases:
+        try:
+            if result.get(f"{phase}_assembler_exit_code") != 0:
+                raise ValueError("missing successful phase exit")
+            memory = runner.decode_memory_telemetry((root / f"{phase}.memory.bin").read_bytes())
+            result["instrumented_memory_phases"][phase] = memory
+            errors = memory["diagnostics"]
+            if memory["allocation_failure_count"]:
+                errors.append("allocation failures recorded")
+            preparation = memory["instrumented_preparation_seconds"]
+            assembly = memory["instrumented_assembly_seconds"]
+            if preparation is None or assembly is None:
+                errors.append("missing or invalid phase clocks")
+            stages = memory["preparation_stage_seconds"]
+            if preparation is not None and stages is not None and abs(stages - preparation) > 0.040001:
+                errors.append("exclusive stage clocks disagree with preparation by more than 40 ms")
+            summary = result.get(f"{phase}_memory")
+            keys = ("live_owned_bytes", "peak_owned_bytes", "total_allocated_bytes", "total_freed_bytes",
+                    "runtime_prefix_bytes", "packed_source_bytes", "source_bytes_read", "eclock_hz")
+            if not isinstance(summary, dict) or any(summary.get(key) != memory[key] for key in keys):
+                errors.append("phase MEMD differs from native memory summary")
+            if "OPFORGE_CAPTURE_TELEMETRY" in defines:
+                if record_header_bytes is None:
+                    raise ValueError("capture telemetry requires validated bundled capture source")
+                stdout = (root / f"{phase}.stdout").read_text()
+                capture = runner.decode_capture_telemetry(
+                    stdout, record_header_bytes=record_header_bytes)["capture_summary"]
+                if capture is None:
+                    raise ValueError("missing capture ownership summary")
+                result["capture_ownership_phases"][phase] = capture
+                result["capture_store_phases"][phase] = runner.decode_capture_store_telemetry(stdout)
+                result["ordered_records_phases"][phase] = runner.decode_ordered_record_telemetry(stdout)
+                result["record_growth_phases"][phase] = runner.decode_record_growth_telemetry(stdout)
+            if "OPFORGE_HOTSPOT_TELEMETRY" in defines:
+                _, config = runner.hotspot_configuration(defines)
+                hotspot = runner.decode_hotspot_telemetry(
+                    (root / f"{phase}.stdout").read_text(),
+                    terminal_complete=result["assembly_success"])["hotspot_summary"]
+                if hotspot is None:
+                    raise ValueError("missing hotspot summary")
+                if hotspot["eclock_hz"] != memory["eclock_hz"]:
+                    raise ValueError("hotspot E-clock frequency differs from MEMD")
+                if any(hotspot[key] != config[key] for key in config):
+                    raise ValueError("hotspot sampling configuration differs from bundle manifest")
+                result.setdefault("hotspot_summary_phases", {})[phase] = hotspot
+            diagnostics.extend(f"{phase}: {error}" for error in errors)
+        except (OSError, ValueError) as error:
+            diagnostics.append(f"{phase}: {error}")
+    result.update({"telemetry_completed": not diagnostics,
+                   "telemetry_diagnostics": diagnostics,
+                   "success": result["success"] and not diagnostics})
+    if "linked_static_reserved_bytes" in result:
+        result["linked_static_plus_peak_owned_bytes_by_phase"] = {
+            phase: result["linked_static_reserved_bytes"] + memory["peak_owned_bytes"]
+            for phase, memory in result["instrumented_memory_phases"].items()}
+
+
+def process_case_result(path, test_exit_code):
+    """Write reporting from retained raw native evidence without rerunning FS-UAE.
+
+    The caller must supply the actual test process exit code. This never edits
+    native-result.json and cannot turn failed native/test evidence into success.
+    """
+    path = Path(path)
+    spec = json.loads(path.read_text())
+    result_path = path.parent / "result/native-result.json"
+    if result_path.is_file():
+        result = json.loads(result_path.read_text())
+        result["success"] = result["success"] and test_exit_code == 0
+        if spec["bootstrap_defines"]:
+            manifest = dict(spec["telemetry_manifest"])
+            # Preserve the storage mode selected by the native case.
+            manifest["capture_mode"] = result.get(
+                "capture_mode", spec.get("capture_mode", manifest.get("capture_mode", "resident")))
+            if result.get("incremental") is True:
+                result["capture_mode"] = manifest["capture_mode"]
+                add_incremental_telemetry(result, result_path.parent, manifest,
+                                          record_header_bytes=spec["record_header_bytes"])
+            else:
+                runner.add_telemetry(result, result_path.parent, manifest,
                                      record_header_bytes=spec["record_header_bytes"])
                 memory = result.get("instrumented_memory")
                 if memory:
                     result["linked_static_plus_peak_owned_bytes"] = (
                         result["linked_static_reserved_bytes"] + memory["peak_owned_bytes"])
-        else:
-            result = {"success": False, "error": "Native result unavailable; inspect test.log and failure.txt"}
-        result["test_exit_code"] = process.returncode
-        result["success"] = result["success"] and process.returncode == 0
-        result["case_json_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-        (path.parent / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
-        records.append({"case": path.parent.name, "result": result})
-        (args.output / "results.json").write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
-        print(f"{path.parent.name}: {'passed' if result['success'] else 'failed'}", flush=True)
-    return all(row["result"]["success"] for row in records)
+    else:
+        result = {"success": False, "error": "Native result unavailable; inspect test.log and failure.txt"}
+    result["test_exit_code"] = test_exit_code
+    result["case_json_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (path.parent / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    return result
 
 
 def main():

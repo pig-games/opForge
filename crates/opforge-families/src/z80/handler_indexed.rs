@@ -6,6 +6,8 @@ use registry::family::EncodeResult;
 
 use super::Z80CpuHandler;
 
+use super::super::extensions::ABSOLUTE_LOAD_FORMS;
+
 impl Z80CpuHandler {
     /// Encode `LD` forms that use `(nn)` absolute memory indirection.
     ///
@@ -20,39 +22,24 @@ impl Z80CpuHandler {
             return None;
         }
 
-        match (&operands[0], &operands[1]) {
-            (Operand::Register(dst, _), Operand::IndirectAddress16(addr, _)) => {
-                let (prefix, opcode) = match dst.to_ascii_uppercase().as_str() {
-                    "A" => (None, 0x3A),
-                    "HL" => (None, 0x2A),
-                    "BC" => (Some(0xED), 0x4B),
-                    "DE" => (Some(0xED), 0x5B),
-                    "SP" => (Some(0xED), 0x7B),
-                    "IX" => (Some(0xDD), 0x2A),
-                    "IY" => (Some(0xFD), 0x2A),
-                    _ => return None,
-                };
-                Some(EncodeResult::Ok(Self::emit_prefixed_word(
-                    prefix, opcode, *addr,
-                )))
+        let (register, address, store) = match (&operands[0], &operands[1]) {
+            (Operand::Register(register, _), Operand::IndirectAddress16(address, _)) => {
+                (register, *address, false)
             }
-            (Operand::IndirectAddress16(addr, _), Operand::Register(src, _)) => {
-                let (prefix, opcode) = match src.to_ascii_uppercase().as_str() {
-                    "A" => (None, 0x32),
-                    "HL" => (None, 0x22),
-                    "BC" => (Some(0xED), 0x43),
-                    "DE" => (Some(0xED), 0x53),
-                    "SP" => (Some(0xED), 0x73),
-                    "IX" => (Some(0xDD), 0x22),
-                    "IY" => (Some(0xFD), 0x22),
-                    _ => return None,
-                };
-                Some(EncodeResult::Ok(Self::emit_prefixed_word(
-                    prefix, opcode, *addr,
-                )))
+            (Operand::IndirectAddress16(address, _), Operand::Register(register, _)) => {
+                (register, *address, true)
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let form = ABSOLUTE_LOAD_FORMS
+            .iter()
+            .find(|form| register.eq_ignore_ascii_case(form.register))?;
+        let opcode = if store { form.store } else { form.load };
+        Some(EncodeResult::Ok(Self::emit_prefixed_word(
+            form.prefix,
+            opcode,
+            address,
+        )))
     }
 
     /// Encode `JP (IX)` and `JP (IY)` forms.

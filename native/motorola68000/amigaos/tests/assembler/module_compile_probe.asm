@@ -2,11 +2,13 @@
 ; @opforge-owner: opforge.tests.assembler.module_compile_probe
 	.module opforge.tests.assembler.module_compile_probe
 	.cpu 68020
+	.use opforge.tests.support.result_io as resultIo
 	.use opforge.assembler.modules.compiler as compiler
-	.use opforge.assembler.modules.request as request
+	.use opforge.packages.validation as validation
 	.use opforge.assembler.modules.image as image
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.modules.semantic_exports as semantics
+	.use opforge.assembler.modules.assembly_interface as assemblyInterface
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.values.structs as structs
 	.include "module_compile_fixture.i"
@@ -15,10 +17,6 @@
 EXEC_BASE = 4
 EXEC_OPEN_LIBRARY = -552
 EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 FAIL_PUBLICATION = 21
 FAIL_SELECTION = 22
 FAIL_MOVE = 23
@@ -44,6 +42,11 @@ METRIC_BYTES = Metric.RetiredPointer+4
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l #20, ReturnCode
+	lea Package, a0
+	move.l #PackageEnd-Package, d0
+	suba.l a1, a1
+	jsr validation.validate
+	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
 	movea.l EXEC_BASE.w, a6
@@ -61,42 +64,21 @@ start	.block
 	.MEMORY_CLOCK DosBase, #2
 	movea.l DosBase, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
-	move.l d0, Handle
-	beq.w closeLibrary
-	move.l d0, d1
 	move.l #Result, d2
 	move.l #RESULT_BYTES, d3
-	jsr DOS_WRITE(a6)
-	cmpi.l #RESULT_BYTES, d0
-	bne.w closeFile
-	clr.l ReturnCode
-closeFile
-	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr resultIo.writeExact
+	cmpi.l #resultIo.CLOSE_FAILED, d0
+	beq.w outputFailed
 	tst.l d0
-	beq.w metricsFailed
-	tst.l ReturnCode
 	bne.w closeLibrary
+	clr.l ReturnCode
 	move.l #MetricsName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
-	move.l d0, Handle
-	beq.w metricsFailed
-	move.l d0, d1
 	move.l #Metrics, d2
 	move.l #METRIC_BYTES, d3
-	jsr DOS_WRITE(a6)
-	cmpi.l #METRIC_BYTES, d0
-	beq.w closeMetrics
-	move.l #20, ReturnCode
-closeMetrics
-	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr resultIo.writeExact
 	tst.l d0
-	bne.w closeLibrary
-metricsFailed
+	beq.w closeLibrary
+outputFailed
 	move.l #20, ReturnCode
 closeLibrary
 	jsr releaseOwners
@@ -115,24 +97,150 @@ cleanup
 	.endsection
 	.priv
 	.section code, kind=code
+	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+; Reject initialization and image serialization, then reuse the compiler twice.
+; Both successful images request public templates and retain their real interface tail.
+; No lifecycle owner survives; the main compilation keeps its own count.
+lifecycle	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l #FAIL_PUBLICATION, ReturnCode
+	clr.l LifecycleRejects
+	move.l #rejectInitialize, CompileContext+compiler.Context.Initialize
+	lea CompileContext, a0
+	lea LifecycleImage, a1
+	jsr compiler.compile
+	cmpi.l #compiler.INVALID, d0
+	bne.w bad
+	cmpi.l #1, LifecycleRejects
+	bne.w bad
+	clr.l CompileContext+compiler.Context.Initialize
+	; This valid numeric result fails only when the serializer checks an import
+	; against its empty dependency directory, after numeric owners have sealed.
+	move.l #LifecycleImports, CompileContext+compiler.Context.Imports
+	jsr compiler.compile
+	cmpi.l #compiler.IMAGE_INVALID, d0
+	bne.w bad
+	move.l LifecycleImage+memory.Block.Pointer, d0
+	or.l LifecycleImage+memory.Block.Capacity, d0
+	or.l LifecycleImage+memory.Block.Used, d0
+	bne.w bad
+	clr.l CompileContext+compiler.Context.Imports
+	move.l #LifecycleDependencies, LifecycleContext+compiler.Context.Dependencies
+	move.l #LifecycleImports, LifecycleContext+compiler.Context.Imports
+	move.l #1, LifecycleContext+compiler.Context.CaptureTemplates
+	lea LifecycleContext, a0
+	lea LifecycleImage, a1
+	jsr compiler.compile
+	tst.l d0
+	bne.w bad
+	movea.l LifecycleImage+memory.Block.Pointer, a0
+	move.l LifecycleImage+memory.Block.Used, d0
+	bsr.w lifecycleInterface
+	bne.w bad
+	lea LifecycleContext, a0
+	lea LifecycleStandalone, a1
+	jsr compiler.compile
+	tst.l d0
+	bne.w bad
+	movea.l LifecycleStandalone+memory.Block.Pointer, a0
+	move.l LifecycleStandalone+memory.Block.Used, d0
+	bsr.w lifecycleInterface
+	bne.w bad
+	; Repeated compiler reuse publishes distinct owners with identical complete images.
+	move.l LifecycleImage+memory.Block.Used, d1
+	cmp.l LifecycleStandalone+memory.Block.Used, d1
+	bne.w bad
+	movea.l LifecycleImage+memory.Block.Pointer, a0
+	movea.l LifecycleStandalone+memory.Block.Pointer, a1
+	cmpa.l a0, a1
+	beq.w bad
+compare
+	cmpm.b (a0)+, (a1)+
+	bne.w bad
+	subq.l #1, d1
+	bne.w compare
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	move.l d0, -(sp)
+	clr.l CompileContext+compiler.Context.Initialize
+	clr.l CompileContext+compiler.Context.Imports
+	clr.l LifecycleContext+compiler.Context.CaptureTemplates
+	clr.l LifecycleContext+compiler.Context.Dependencies
+	clr.l LifecycleContext+compiler.Context.Imports
+	lea LifecycleImage, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea LifecycleStandalone, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	move.l (sp)+, d0
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; lifecycle
+
+; A0=owned image,D0=exact bytes. D0/CCR=status; A0 advances to its validated
+; interface tail. The successful result itself supplies all four directory counts.
+lifecycleInterface	.block
+	jsr image.validate
+	bne.w done
+	move.l image.Header.SemanticsBytes(a0), d0
+	adda.l image.Header.Semantics(a0), a0
+	jsr assemblyInterface.validate
+	bne.w done
+	tst.l assemblyInterface.Header.TemplateCount(a0)
+	beq.w bad
+	tst.l assemblyInterface.Header.ExportCount(a0)
+	beq.w bad
+	cmpi.l #1, assemblyInterface.Header.DependencyCount(a0)
+	bne.w bad
+	cmpi.l #1, assemblyInterface.Header.ImportCount(a0)
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	tst.l d0
+	rts
+	.bend  ; lifecycleInterface
+
+; Rejected initialization still retires the started frontend before reuse.
+rejectInitialize	.block
+	addq.l #1, LifecycleRejects
+	moveq #1, d0
+	rts
+	.bend  ; rejectInitialize
+	.endif
+
 cases	.block
-	; Ordinal1 is a real leaf request; the compiler publishes all three leaves.
-	lea Request, a0
-	lea CompileContext, a1
-	lea compileOnce, a2
+	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+	bsr.w lifecycle
+	bne.w bad
+	.endif
+	; Compile once, then select immutable fragments through the current image owner.
+	lea CompileContext, a0
+	lea Compiled, a1
+	bsr.w compileOnce
+	bne.w bad
+	movea.l Compiled+memory.Block.Pointer, a0
+	move.l Compiled+memory.Block.Used, d0
+	jsr image.validate
+	bne.w bad
 	moveq #1, d1
-	jsr request.acquire
+	jsr image.findValidated
 	bne.w bad
-	cmpi.l #FIRST_BYTES, d2
-	bne.w bad
-	cmpi.l #request.READY, Request+request.State.Phase
+	cmpi.l #FIRST_BYTES, d1
 	bne.w bad
 	cmpi.l #1, CompileCount
 	bne.w bad
 	move.l #FAIL_SELECTION, ReturnCode
 	.MEMORY_PHASE #1
 	.MEMORY_CLOCK DosBase, #1
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
+	movea.l Compiled+memory.Block.Pointer, a0
 	cmpi.l #3, image.Header.BlockCount(a0)
 	bne.w bad
 	movea.l a0, a1
@@ -167,7 +275,7 @@ cases	.block
 	bne.w bad
 	.MEMORY_PHASE #2
 	move.l CompileCount, Metrics+Metric.Compiles
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
+	movea.l Compiled+memory.Block.Pointer, a0
 	move.l image.Header.Bytes(a0), d0
 	move.l d0, Metrics+Metric.Image
 	move.l image.Header.SemanticsBytes(a0), Metrics+Metric.Semantics
@@ -181,7 +289,7 @@ cases	.block
 	bne.w bad
 	bsr.w releaseOwners
 	bne.w bad
-	move.l Request+request.State.Image+memory.Block.Pointer, Metrics+Metric.RetiredPointer
+	move.l Compiled+memory.Block.Pointer, Metrics+Metric.RetiredPointer
 	tst.l Metrics+Metric.RetiredPointer
 	bne.w bad
 	tst.l Moved+memory.Block.Pointer
@@ -194,14 +302,14 @@ bad
 	.bend  ; cases
 ; Relocate every owned byte, then invalidate all original source/image borrows.
 moveImage	.block
-	move.l Request+request.State.Image+memory.Block.Used, d0
+	move.l Compiled+memory.Block.Used, d0
 	lea Moved, a0
 	jsr memory.reserveExact
 	bne.w done
-	move.l Request+request.State.Image+memory.Block.Used, d1
+	move.l Compiled+memory.Block.Used, d1
 	move.l d1, memory.Block.Used(a0)
 	movea.l memory.Block.Pointer(a0), a1
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
+	movea.l Compiled+memory.Block.Pointer, a0
 copy
 	move.b (a0), (a1)+
 	move.b #$a5, (a0)+
@@ -215,10 +323,12 @@ poison
 	bne.w poison
 	clr.l CompileContext+compiler.Context.Source
 	clr.l CompileContext+compiler.Context.Bytes
-	lea Request, a0
-	jsr request.release
-	bne.w done
-	jsr request.release
+	lea Compiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
 done
 	tst.l d0
 	rts
@@ -425,6 +535,9 @@ releaseOwners	.block
 	clr.l values.Owner.Arena+memory.Block.Capacity(a0)
 	clr.l values.Owner.Arena+memory.Block.Used(a0)
 	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+	lea NegativeCompiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea NominalOwner, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
@@ -432,8 +545,10 @@ releaseOwners	.block
 	lea Moved, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	lea Request, a0
-	jsr request.release
+	lea Compiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
 	rts
 	.bend  ; releaseOwners
 	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
@@ -527,29 +642,26 @@ bad
 	rts
 	.bend  ; nominalCase
 rejectSource	.block
-	lea NegativeRequest, a0
-	lea compiler.compile, a2
-	moveq #1, d1
-	jsr request.acquire
-	cmpi.l #request.STATUS_FAILED, d0
+	movea.l a1, a0
+	lea NegativeCompiled, a1
+	jsr compiler.compile
+	tst.l d0
+	beq.w bad
+	move.l memory.Block.Pointer(a1), d0
+	or.l memory.Block.Capacity(a1), d0
+	or.l memory.Block.Used(a1), d0
 	bne.w bad
-	cmpi.l #request.FAILED, request.State.Phase(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Pointer(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Capacity(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Used(a0)
-	bne.w bad
-	jsr request.release
+	moveq #0, d0
 	rts
 bad
-	jsr request.release
+	lea NegativeCompiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	moveq #1, d0
 	rts
 	.bend  ; rejectSource
 	.endif
-; Request callback retains no private assembly/source borrows after return.
+; Compilation retains no private assembly/source borrows after return.
 compileOnce	.block
 	addq.l #1, CompileCount
 	jsr compiler.compile
@@ -563,13 +675,13 @@ done
 	.bend  ; compileOnce
 ; D1=native block ID,D3=expected extent,A3=append destination.
 selectCopy	.block
-	lea Request, a0
-	lea CompileContext, a1
-	lea compileOnce, a2
-	jsr request.acquire
+	movea.l Compiled+memory.Block.Pointer, a0
+	jsr image.findValidated
 	bne.w bad
-	cmp.l d3, d2
+	cmp.l d3, d1
 	bne.w bad
+	move.l d1, d2
+	movea.l a1, a2
 longs
 	cmpi.l #4, d2
 	blo.w tail
@@ -593,16 +705,24 @@ bad
 	.section data, kind=data
 	.align 4
 CompileContext
-	.long Package, Source, SourceEnd-Source, 0, 0, 0, 0, 0, 0, 0
+	.long Package, Source, SourceEnd-Source
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+LifecycleContext
+	.long Package, LifecycleSource, LifecycleSourceEnd-LifecycleSource
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 BadAbsoluteContext
-	.long Package, BadAbsolute, BadAbsoluteEnd-BadAbsolute, 0, 0, 0, 0, 0, 0, 0
+	.long Package, BadAbsolute, BadAbsoluteEnd-BadAbsolute
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 BadRelativeContext
-	.long Package, BadRelative, BadRelativeEnd-BadRelative, 0, 0, 0, 0, 0, 0, 0
+	.long Package, BadRelative, BadRelativeEnd-BadRelative
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 BadNominalContext
-	.long Package, BadNominal, BadNominalEnd-BadNominal, 0, 0, 0, 0, 0, 0, 0
+	.long Package, BadNominal, BadNominalEnd-BadNominal
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 BadTemplateContext
-	.long Package, BadTemplate, BadTemplateEnd-BadTemplate, 0, 0, 0, 0, 0, 0, 0
+	.long Package, BadTemplate, BadTemplateEnd-BadTemplate
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 BadNominal
 	.incbin "module_compile_bad_nominal.asm"
 BadNominalEnd
@@ -621,11 +741,30 @@ BadRelative
 BadRelativeEnd
 	.align 4
 	.endif
+	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+LifecycleImports
+	.long LifecycleImport, assemblyInterface.IMPORT_BYTES, assemblyInterface.IMPORT_BYTES
+LifecycleImport
+	.long 0, 0
+LifecycleDependencies
+	.long LifecycleDependency, assemblyInterface.DEPENDENCY_BYTES, assemblyInterface.DEPENDENCY_BYTES
+LifecycleDependency
+	.long LifecycleObject, LifecycleObjectEnd-LifecycleObject
+LifecycleObject	.byte "facet-probe.ofm"
+LifecycleObjectEnd
+	.align 4
+	.endif
 Metrics
 	.long $4d434d31, 0, 0, 0, 0, 0, 0
 Package
 	.incbin "module_compile_package.bin"
+PackageEnd
 	.align 4
+	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+LifecycleSource
+	.incbin "module_compile_lifecycle.asm"
+LifecycleSourceEnd
+	.endif
 Source
 	.incbin "module_compile_source.asm"
 SourceEnd
@@ -643,14 +782,19 @@ MetricsName	.byte "metrics.bin", 0
 	.endsection
 	.section bss, kind=bss
 	.align 4
-Request	.res byte, request.STATE_BYTES
+	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
+LifecycleImage	.res byte, memory.Block.Used+4
+LifecycleStandalone	.res byte, memory.Block.Used+4
+LifecycleRejects	.res long, 1
+	.endif
+Compiled	.res byte, memory.Block.Used+4
 Moved	.res byte, memory.Block.Used+4
 Borrowed	.res byte, values.OWNER_BYTES
 SemanticBase	.res long, 1
 SemanticBytes	.res long, 1
 FrameOffset	.res long, 1
 	.ifdef OPFORGE_MODULE_COMPILE_REJECTIONS
-NegativeRequest	.res byte, request.STATE_BYTES
+NegativeCompiled	.res byte, memory.Block.Used+4
 NominalOwner	.res byte, memory.Block.Used+4
 	.endif
 CompileCount	.res long, 1
@@ -658,7 +802,6 @@ FirstId	.res long, 1
 SecondId	.res long, 1
 Result	.res byte, RESULT_BYTES
 DosBase	.res long, 1
-Handle	.res long, 1
 ReturnCode	.res long, 1
 	.endsection
 	.output "module-compile-probe.hunk", format=hunk, sections=entry, code, data, bss

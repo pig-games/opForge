@@ -24,26 +24,71 @@
 ; Label/statement names and register/member wrappers remain numeric tokens.
 line	.block
 	movem.l d2-d7/a0-a6, -(sp)
+	moveq #0, d3
 	moveq #0, d2
+	suba.l a4, a4
 	bra.w lineMode
 	.bend  ; line
 
 ; Same ABI; defer all constant evaluation to runtime branch selection.
 lineUnfolded	.block
 	movem.l d2-d7/a0-a6, -(sp)
+	moveq #0, d3
 	moveq #1, d2
+	suba.l a4, a4
 	bra.w lineMode
 	.bend  ; lineUnfolded
+
+; A4=caller-owned listing observations,D0=nonzero for unfolded mode.
+; Other inputs and outputs match line. Each pair is a compiled byte offset
+; and a packed token offset relative to the directive head.
+; @opforge-owner: opforge.assembler.prepare.prepare
+; @opforge-role: facade
+lineObserved	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	moveq #0, d3
+	moveq #0, d2
+	tst.w d0
+	sne d2
+	clr.w (a4)
+	bra.w lineMode
+	.bend  ; lineObserved
+; A4=optional listing observations,D0=unfolded.
+; D3=bound update roles (high word) and additive roles (low word).
+; Other inputs, outputs and register preservation match line.
+; @opforge-owner: opforge.assembler.prepare.prepare
+; @opforge-role: facade
+lineWithRoles	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	moveq #0, d2
+	tst.w d0
+	sne d2
+	cmpa.w #0, a4
+	beq.w lineMode
+	clr.w (a4)
+	bra.w lineMode
+	.bend  ; lineWithRoles
+OBSERVATION_BYTES = 4
+OBSERVATION_LIMIT = 64
 	.priv
 UNFOLDED = 256
 ; Statement heads may follow a nine-byte label prefix, not just the header.
 SOURCE_RECORD = UNFOLDED+2
-LINE_SCRATCH_BYTES = SOURCE_RECORD+4
+OBSERVATIONS = SOURCE_RECORD+4
+SOURCE_HEAD = OBSERVATIONS+4
+ADDITIVE_ROLES = SOURCE_HEAD+4
+UPDATE_ROLES = ADDITIVE_ROLES+2
+LINE_SCRATCH_BYTES = UPDATE_ROLES+2
 lineMode	.block
 	suba.w #LINE_SCRATCH_BYTES, sp
 	movea.l sp, a6
 	move.w d2, UNFOLDED(a6)
+	move.w d3, ADDITIVE_ROLES(a6)
+	swap d3
+	move.w d3, UPDATE_ROLES(a6)
+	swap d3
 	move.l a0, SOURCE_RECORD(a6)
+	move.l a4, OBSERVATIONS(a6)
 	move.l d2, d0
 	jsr expression.deferCompile
 	movea.l a1, a5
@@ -121,6 +166,7 @@ constant
 	bne.w bad
 	bra.w complete
 directive
+	move.l a0, SOURCE_HEAD(a6)
 	; Numeric PRVM policy owns expression conditional grammar.
 	movem.l d1/a0-a1, -(sp)
 	movea.l SOURCE_RECORD(a6), a0
@@ -217,6 +263,8 @@ ordinaryLoopDirective
 	beq.w reserve
 	cmp.w package.Header.EmitDirective(a2), d7
 	beq.w emitUnit
+	cmp.w package.Header.FillDirective(a2), d7
+	beq.w fillUnit
 	cmp.w package.Header.ByteDirective(a2), d7
 	beq.w dataScalar
 	cmp.w package.Header.WordDirective(a2), d7
@@ -226,10 +274,53 @@ ordinaryLoopDirective
 	movem.l a0, -(sp)
 	move.w d7, d0
 	jsr state.find
+	tst.l d0
+	bne.w stateFound
+	move.w state.Directive.Shape(a0), d6
+stateFound
 	movem.l (sp)+, a0
 	tst.l d0
 	bne.w bad
+	cmpi.w #state.KEYED, d6
+	beq.w keyedState
+	cmpi.w #state.POSITIONAL, d6
+	beq.w positionalState
 	bra.w copyRest
+keyedState
+	moveq #1, d4
+	bsr.w name
+	bne.w bad
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #34, (a0)  ; canonical option equality
+	bne.w bad
+	moveq #1, d6
+	bsr.w copy
+	bne.w bad
+	bra.w stateOperand
+positionalState
+	moveq #0, d4
+stateOperand
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #source.TOKEN_NAME_MAX, (a0)
+	bhi.w stateScalar
+	bsr.w name
+	bra.w stateTail
+stateScalar
+	bsr.w compile  ; normalization encloses numeric input in a scalar group
+stateTail
+	bne.w bad
+	cmpa.l a1, a0
+	beq.w complete
+	tst.w d4
+	beq.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_COMMA, (a0)
+	bne.w bad
+	moveq #1, d6
+	bsr.w copy
+	bne.w bad
+	bra.w keyedState
 dataScalar
 	cmpa.l a1, a0
 	bhs.w bad
@@ -254,7 +345,26 @@ dataString
 	bne.w bad
 	bra.w scalarTail
 scalar
+	; The count determines placement. Only the unit and repeated value
+	; contribute to the authored Hunk data proof.
+	cmp.w package.Header.FillDirective(a2), d4
+	bne.w compileScalar
+	cmpi.w #1, d3
+	beq.w compileScalar
+	jsr expression.isLiteral
+	beq.w compileScalar
+	move.l a0, -(sp)
+	movea.l d2, a0
+	clr.b -1(a0)
+	movea.l (sp)+, a0
+compileScalar
 	; Shared directive arguments are always expressions, never register names.
+	tst.l OBSERVATIONS(a6)
+	beq.w scalarReady
+	cmp.w package.Header.ByteDirective(a2), d4
+	bne.w scalarReady
+	bsr.w observeScalar
+scalarReady
 	bsr.w compile
 	bne.w bad
 	bra.w scalarTail
@@ -317,6 +427,12 @@ noOperands
 	cmpa.l a1, a0
 	bne.w bad
 	bra.w complete
+fillUnit
+	tst.b -1(a0)
+	bne.w bad
+	move.l a3, d2
+	moveq #0, d3
+	move.b #source.FILL_LITERAL_QUALIFIER, -1(a3)
 emitUnit
 	; Preserve package-owned named units. All other unit expressions use the
 	; shared scalar compiler; the data VM owns the complete operand grammar.
@@ -381,7 +497,10 @@ scalarTail
 	; Aggregate string preservation belongs only to .byte/.word/.long.
 	cmp.w package.Header.EmitDirective(a2), d4
 	beq.w scalar
-	bra.w dataScalar
+	cmp.w package.Header.FillDirective(a2), d4
+	bne.w dataScalar
+	addq.w #1, d3
+	bra.w scalar
 operands
 	cmpa.l a1, a0
 	beq.w complete
@@ -393,6 +512,11 @@ operands
 	; Immediate operands are scalar even when a reserved name follows.
 	bra.w expressionOperand
 operand
+	btst #0, UPDATE_ROLES+1(a6)
+	bne.w registerUpdate
+	move.w ADDITIVE_ROLES(a6), d0
+	andi.w #3, d0
+	bne.w scalarParenthesis
 	btst #1, package.Header.TargetFlags+1(a2)
 	beq.w ordinaryOperand
 	move.l a6, -(sp)
@@ -415,6 +539,8 @@ malformedNested
 ordinaryNested
 	movea.l (sp)+, a6
 ordinaryOperand
+	cmpi.b #nested.RAW_BRACKET_OPEN, (a0)
+	beq.w bracketOperand
 	cmpi.b #7, (a0)
 	beq.w dottedCall
 	cmpi.b #14, (a0)
@@ -444,23 +570,46 @@ bareName
 	bsr.w name
 	bne.w bad
 	bra.w operandDone
-dottedCall
-	move.l a1, d0
-	sub.l a0, d0
-	cmpi.l #6, d0
-	blo.w bad
-	cmpi.b #1, 1(a0)
-	bhi.w bad
-	cmpi.b #14, 5(a0)
+registerUpdate
+	movem.l d1/a0-a1/a6, -(sp)
+	jsr nested.rawSpan
+	bne.w updateChecked
+	movea.l a6, a1
+	move.l a1, d6
+	sub.l a0, d6
+	jsr nested.rawRegisterUpdate
+updateChecked
+	movem.l (sp)+, d1/a0-a1/a6
+	tst.l d0
 	bne.w bad
-	moveq #1, d6
 	bsr.w copy
 	bne.w bad
-	bsr.w name
-	bne.w bad
-	bsr.w callTail
+	bra.w operandDone
+dottedCall
+	; Keep unused arguments as numeric syntax; only projections interpret values.
+	move.l a6, -(sp)
+	jsr nested.rawSpan
+	bne.w callFailed
+	move.l a1, -(sp)
+	movea.l a6, a1
+	move.l d3, -(sp)
+	moveq #0, d3
+	move.w package.Header.NameCount(a2), d3
+	jsr expression.validateSyntax
+	move.l (sp)+, d3
+	movea.l (sp)+, a1
+	tst.l d0
+	bne.w callFailed
+	move.l a6, d6
+	sub.l a0, d6
+	bsr.w copy
+	movea.l (sp)+, a6
+	tst.l d0
 	bne.w bad
 	bra.w operandDone
+callFailed
+	movea.l (sp)+, a6
+	bra.w bad
 parenthesizedRegister
 	; Operand binding has already selected package register roles. Preserve
 	; those numeric identities before compiling any scalar wrapper; source
@@ -479,8 +628,6 @@ parenthesizedRegister
 	lea 1(a0), a0
 	bsr.w packageRegister
 	movea.l (sp)+, a0
-	cmpi.l #2, d0
-	beq.w bad
 	tst.l d0
 	bne.w scalarParenthesis
 	moveq #6, d6
@@ -505,14 +652,65 @@ namedTuple
 scalarParenthesis
 	btst #0, package.Header.TargetFlags+1(a2)
 	beq.w expressionOperand
+	; A whole operand can be indirect. A group followed by an operator
+	; belongs to the ordinary expression compiler with its surrounding terms.
+	jsr nested.rawGroupBytes
+	bne.w bad
+	move.l a1, d0
+	sub.l a0, d0
+	cmp.l d0, d1
+	beq.w scalarWrapper
+	cmpi.b #nested.RAW_COMMA, 0(a0, d1.l)
+	bne.w expressionOperand
+scalarWrapper
+	move.w ADDITIVE_ROLES(a6), d0
+	andi.w #3, d0
+	bne.w additiveWrapper
 	jsr wrappers.prepare
+	bne.w bad
+	bra.w operandDone
+
+additiveWrapper
+	; Only complete package-role proofs reach here. Scope normalization can
+	; change widths in the right scalar, so use the current exact group extent.
+	cmpi.w #3, d0
+	beq.w bad
+	moveq #products.ADD, d6
+	cmpi.w #1, d0
+	beq.w additiveReady
+	moveq #products.SUBTRACT, d6
+additiveReady
+	cmpi.l #source.NAME_TOKEN_BYTES+4, d1
+	blo.w bad
+	cmp.b 1+source.NAME_TOKEN_BYTES(a0), d6
+	bne.w bad
+	move.l a4, d0
+	sub.l a3, d0
+	cmpi.l #2, d0
+	blo.w bad
+	movem.l a1/a4/a6, -(sp)
+	lea -1(a0, d1.l), a1
+	move.b (a0)+, (a3)+
+	subq.l #1, a4
+	lea source.NAME_TOKEN_BYTES(a0), a6
+	jsr products.prepareNamedBinary
+	bne.w additiveDone
+	move.b (a0)+, (a3)+
+	moveq #0, d0
+additiveDone
+	movem.l (sp)+, a1/a4/a6
+	bne.w bad
+	bra.w operandDone
+
+bracketOperand
+	btst #0, package.Header.TargetFlags+1(a2)
+	beq.w expressionOperand
+	jsr wrappers.prepareBracket
 	bne.w bad
 	bra.w operandDone
 
 nameSequence
 	bsr.w validateNameSequence
-	cmpi.l #2, d0
-	beq.w bad
 	tst.l d0
 	bne.w expressionOperand
 	bsr.w copy
@@ -533,8 +731,6 @@ prefixedName
 	lea 2(a0), a0
 	bsr.w packageRegister
 	movea.l (sp)+, a0
-	cmpi.l #2, d0
-	beq.w bad
 	tst.l d0
 	bne.w expressionOperand
 	moveq #7, d6
@@ -561,6 +757,13 @@ operandDelimiter
 	bne.w bad
 	cmpa.l a1, a0
 	beq.w bad
+	; The low two proof bits belong to the current top-level operand.
+	move.w ADDITIVE_ROLES(a6), d0
+	lsr.w #2, d0
+	move.w d0, ADDITIVE_ROLES(a6)
+	move.w UPDATE_ROLES(a6), d0
+	lsr.w #1, d0
+	move.w d0, UPDATE_ROLES(a6)
 	bra.w operands
 copyRest
 	move.l a1, d6
@@ -591,6 +794,33 @@ done
 	.bend  ; lineMode
 	.priv
 
+; Preserve a diagnostic anchor before the scalar compiler can fold its syntax.
+; @opforge-owner: opforge.assembler.prepare.prepare
+; @opforge-role: delegation
+observeScalar	.block
+	movem.l d1-d2/a4, -(sp)
+	jsr expression.observeAnchor
+	bne.w done
+	movea.l OBSERVATIONS(a6), a4
+	moveq #0, d2
+	move.w (a4), d2
+	cmpi.w #OBSERVATION_LIMIT, d2
+	bhs.w done
+	addq.w #1, (a4)
+	lsl.w #2, d2
+	lea 2(a4, d2.w), a4
+	move.l a3, d2
+	sub.l a5, d2
+	move.w d2, (a4)
+	move.l a0, d2
+	sub.l SOURCE_HEAD(a6), d2
+	add.l d1, d2
+	move.w d2, 2(a4)
+done
+	movem.l (sp)+, d1-d2/a4
+	rts
+	.bend  ; observeScalar
+
 ; Copy D6 bounded input bytes; advances A0/A3, clobbers D0/D6. CCR=status.
 copy	.block
 	move.l a1, d0
@@ -618,19 +848,7 @@ bad
 ; Preserve tuple boundaries and prepare each bounded leaf without selecting
 ; target classes or scales. A0/A3 advance; D0/CCR=status, other registers retained.
 tupleTail	.block
-	moveq #0, d0
-	bra.w tuplePrepare
-	.bend  ; tupleTail
-
-; Call arguments retain proven register wrappers for package projections.
-callTail	.block
-	moveq #1, d0
-	bra.w tuplePrepare
-	.bend  ; callTail
-
-tuplePrepare	.block
 	movem.l d1-d7/a1-a2/a4-a6, -(sp)
-	move.l d0, d2
 	cmpa.l a1, a0
 	bhs.w bad
 	cmpi.b #14, (a0)
@@ -703,30 +921,7 @@ leafReady
 	bhi.w bad
 	move.l a1, -(sp)
 	movea.l a6, a1
-	tst.l d2
-	beq.w scalarLeaf
-	move.l a1, d0
-	sub.l a0, d0
-	cmpi.l #6, d0
-	bne.w scalarLeaf
-	cmpi.b #14, (a0)
-	bne.w scalarLeaf
-	cmpi.b #15, 5(a0)
-	bne.w scalarLeaf
-	move.l a0, -(sp)
-	addq.l #1, a0
-	bsr.w packageRegister
-	movea.l (sp)+, a0
-	cmpi.l #2, d0
-	beq.w leafFailed
-	tst.l d0
-	bne.w scalarLeaf
-	moveq #6, d6
-	bsr.w copy
-	bra.w leafFailed
-scalarLeaf
 	jsr products.prepare
-leafFailed
 	tst.l d0
 	movea.l (sp)+, a1
 	bne.w bad
@@ -746,7 +941,7 @@ done
 	movem.l (sp)+, d1-d7/a1-a2/a4-a6
 	tst.l d0
 	rts
-	.bend  ; tuplePrepare
+	.bend  ; tupleTail
 
 ; Copy one numeric name, return its ID in D7. Other clobbers as copy.
 name	.block
@@ -769,7 +964,7 @@ bad
 
 ; Recognize a package-register name/range/list without modifying the source
 ; or output. Non-register subtraction stays on the scalar expression path.
-; D0=0 and D6=byte count for a list, 1 for another expression, 2 bad package.
+; D0=0 and D6=byte count for a list, 1 for another expression.
 validateNameSequence	.block
 	movem.l d1-d5/a0/a3, -(sp)
 	move.l a0, d5
@@ -803,8 +998,8 @@ done
 	rts
 	.bend  ; validateNameSequence
 
-; A0=name token,A1=end,A2=prepared package. D0=0 known register, 1 other,
-; 2 malformed package; all other registers preserved.
+; A0=name token,A1=end,A2=admitted package. D0=0 known register, 1 other.
+; All other registers preserved.
 packageRegister	.block
 	movem.l d1-d4/a3, -(sp)
 	move.l a1, d0
@@ -819,14 +1014,6 @@ packageRegister	.block
 	move.w 1(a0), d1
 	move.l package.Header.RegisterRows(a2), d0
 	move.l package.Header.RegisterCount(a2), d3
-	cmpi.l #$ffff, d3
-	bhi.w malformed
-	move.l d3, d4
-	mulu.w #6, d4
-	add.l d0, d4
-	bcs.w malformed
-	cmp.l package.Header.Bytes(a2), d4
-	bhi.w malformed
 	movea.l a2, a3
 	adda.l d0, a3
 scan
@@ -843,8 +1030,6 @@ known
 other
 	moveq #1, d0
 	bra.w done
-malformed
-	moveq #2, d0
 done
 	movem.l (sp)+, d1-d4/a3
 	tst.l d0

@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.values.ranges as ranges
+	.use opforge.assembler.values.symbol_stability as stability
 	.pub
 Owner	.struct
 Arena	.res memory.Block.Used+4
@@ -14,8 +15,10 @@ Bindings	.res memory.Block.Used+4  ; optional immutable numeric fallback plans
 Seeds	.res memory.Block.Used+4  ; immutable struct schemas retained across replay
 SchemaReplay	.res memory.Block.Used+4  ; eligible seed offsets, retained across reset/rewind
 DeclarationActivity	.long ?  ; borrowed execution owner; detached before its maps release
+BindingsValidatedCount	.long ?  ; zero invalid; count at the last validated plan install
+Stability	.res stability.STATE_BYTES  ; optional source-execution facts
 .endstruct
-OWNER_BYTES = Owner.DeclarationActivity+4
+OWNER_BYTES = Owner.Stability+stability.STATE_BYTES
 SCALAR = 0
 LIST = 1
 RANGE = 2
@@ -60,19 +63,23 @@ RECORD_BASE_BYTES = 24
 HEADER_BYTES = 8
 ELEMENT_BYTES = 8
 MAX_ELEMENTS = (memory.LIMIT-HEADER_BYTES)/ELEMENT_BYTES
-MAX_SECTION_ID = 8; scalar provenance uses zero=absolute, -1=unsafe
+MAX_SECTION_ID = 32; scalar provenance uses zero=absolute, -1=unsafe
 EQUALITY_DEPTH_LIMIT = 32
 EQUALITY_WORK_LIMIT = memory.LIMIT
 	.section code, kind=code
 
 ; A0=Owner,D0=symbol count. D0/CCR=status; others preserved.
-; Sets Count and clears the transient execution hook. Caller owns existing
-; storage lifecycle and retained references; initialize outside active assembly.
+; Sets Count and clears the execution hook and retained-plan validation proof.
+; The caller manages existing storage and initializes outside active assembly.
 init	.block
 	cmpi.l #memory.LIMIT, d0
 	bhi.w bad
 	move.l d0, Owner.Count(a0)
 	clr.l Owner.DeclarationActivity(a0)
+	clr.l Owner.BindingsValidatedCount(a0)
+	clr.l Owner.Stability+stability.State.Epoch(a0)
+	clr.l Owner.Stability+stability.State.Count(a0)
+	clr.l Owner.Stability+stability.State.SourceReady+memory.Block.Used(a0)
 	moveq #OK, d0
 	rts
 bad
@@ -115,6 +122,10 @@ clear
 used
 	move.l d1, memory.Block.Used(a0)
 commit
+	lea Owner.Stability(a2), a0
+	move.l d1, d0
+	jsr stability.grow
+	bne.w noSpace
 	move.l d1, Owner.Count(a2)
 	moveq #OK, d0
 	bra.w done
@@ -128,6 +139,136 @@ done
 	tst.l d0
 	rts
 	.bend  ; growSymbols
+
+; Optional assembly epoch API. A0=Owner; D0/CCR=status, others preserved.
+; configureStability clears local membership using Owner.Count. markLocal uses
+; D1=ID; beginStability uses A1=Defined,D2=already-finalized availability role.
+; setFinalized uses D1=ID,D2=boolean.
+configureStability	.block
+	move.l a0, -(sp)
+	move.l Owner.Count(a0), d0
+	lea Owner.Stability(a0), a0
+	jsr stability.configure
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; configureStability
+
+markLocal	.block
+	move.l a0, -(sp)
+	lea Owner.Stability(a0), a0
+	jsr stability.markLocal
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; markLocal
+
+beginStability	.block
+	move.l a0, -(sp)
+	lea Owner.Stability(a0), a0
+	jsr stability.begin
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; beginStability
+
+setFinalized	.block
+	move.l a0, -(sp)
+	lea Owner.Stability(a0), a0
+	jsr stability.set
+	bne.w done
+	tst.l stability.State.SourceReady+memory.Block.Used(a0)
+	beq.w done
+	jsr stability.setSource
+done
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; setFinalized
+
+; Same owner ABI as the corresponding ordinary stability entries.
+beginSourceFacts	.block
+	move.l a0, -(sp)
+	lea Owner.Stability(a0), a0
+	jsr stability.beginSource
+	movea.l (sp)+, a0
+	rts
+	.bend  ; beginSourceFacts
+
+setSourceReady	.block
+	move.l a0, -(sp)
+	lea Owner.Stability(a0), a0
+	jsr stability.setSource
+	movea.l (sp)+, a0
+	rts
+	.bend  ; setSourceReady
+
+getSourceReady	.block
+	move.l a0, -(sp)
+	move.l a0, d0
+	beq.w standalone
+	lea Owner.Stability(a0), a0
+	jsr stability.getSource
+	bra.w done
+standalone
+	moveq #1, d2
+	moveq #OK, d0
+done
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; getSourceReady
+
+; Retained scope cells carry both independently observed execution facts.
+; Low bit is ordinary finalization, next bit is source-order availability.
+getExecutionFacts	.block
+	bsr.w getFinalized
+	bne.w done
+	cmpa.w #0, a0
+	beq.w done
+	tst.l Owner.Stability+stability.State.SourceReady+memory.Block.Used(a0)
+	beq.w done
+	move.l d2, -(sp)
+	bsr.w getSourceReady
+	add.l d2, d2
+	or.l (sp)+, d2
+done
+	tst.l d0
+	rts
+	.bend  ; getExecutionFacts
+
+setExecutionFacts	.block
+	move.l d2, -(sp)
+	andi.l #1, d2
+	bsr.w setFinalized
+	bne.w done
+	move.l (sp), d2
+	lsr.l #1, d2
+	andi.l #1, d2
+	bsr.w setSourceReady
+done
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; setExecutionFacts
+
+; A0=optional Owner,D1=ID. D2=finalized boolean,D0/CCR=status.
+; No owner or no active assembly epoch means stable; other registers preserved.
+getFinalized	.block
+	move.l a0, -(sp)
+	move.l a0, d0
+	beq.w standalone
+	lea Owner.Stability(a0), a0
+	jsr stability.get
+	bra.w done
+standalone
+	moveq #1, d2
+	moveq #OK, d0
+done
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; getFinalized
 
 ; A0=Owner,D0=retained arena bytes. D0/CCR=status; others preserved.
 ; Retains imported descriptors and kinds, truncates arena and clears work usage.
@@ -207,11 +348,15 @@ release	.block
 	movea.l (sp), a0
 	lea Owner.SchemaReplay(a0), a0
 	jsr memory.release
+	movea.l (sp), a0
+	lea Owner.Stability(a0), a0
+	jsr stability.release
 	movea.l (sp)+, a0
 	clr.l Owner.Arena+memory.Block.Used(a0)
 	clr.l Owner.Kinds+memory.Block.Used(a0)
 	clr.l Owner.Work+memory.Block.Used(a0)
 	clr.l Owner.Bindings+memory.Block.Used(a0)
+	clr.l Owner.BindingsValidatedCount(a0)
 	clr.l Owner.Seeds+memory.Block.Used(a0)
 	clr.l Owner.SchemaReplay+memory.Block.Used(a0)
 	clr.l Owner.Count(a0)

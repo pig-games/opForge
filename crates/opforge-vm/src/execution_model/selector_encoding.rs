@@ -1,5 +1,9 @@
+use crate::binary_source_package::{
+    indirect_value_source, value_projection_source, ValueProgramContext,
+};
 use crate::selector_encoding_utils::{
-    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size,
+    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size, parse_register_index,
+    parse_register_index_projection, parse_register_index_xor, project_register_index,
 };
 use families::m65816::encode_runtime_operand_plan as encode_m65816_runtime_operand_plan;
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
@@ -18,28 +22,38 @@ use package::{
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_NONIDENTITY_SCALE_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX, MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX,
-    MODE_SELECTOR_PLAN_INPUT_SEPARATOR, MODE_SELECTOR_PLAN_LITERAL_PREFIX,
-    MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR, MODE_SELECTOR_PLAN_MEMBER_INDIRECT_PREFIX,
-    MODE_SELECTOR_PLAN_MEMBER_PREFIX, MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX,
-    MODE_SELECTOR_PLAN_NAMED_REGISTER_PREFIX, MODE_SELECTOR_PLAN_NAMED_REGISTER_RANGE_COUNT_PREFIX,
+    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX, MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
+    MODE_SELECTOR_PLAN_LITERAL_PREFIX, MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
+    MODE_SELECTOR_PLAN_MEMBER_INDIRECT_PREFIX, MODE_SELECTOR_PLAN_MEMBER_PREFIX,
+    MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX, MODE_SELECTOR_PLAN_NAMED_REGISTER_PREFIX,
+    MODE_SELECTOR_PLAN_NAMED_REGISTER_RANGE_COUNT_PREFIX,
     MODE_SELECTOR_PLAN_NAMED_REGISTER_RANGE_PREFIX, MODE_SELECTOR_PLAN_OUT_OF_RANGE_PREFIX,
-    MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
     MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX, MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_OR_NAMED_RANGE_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR, MODE_SELECTOR_PLAN_REGISTER_SEQUENCE_PREFIX,
-    MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_SCALAR_EXPR_PREFIX,
+    MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX, MODE_SELECTOR_PLAN_SCALAR_EXPR_PREFIX,
     MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX,
     MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX,
     MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX, MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX,
     MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR,
     MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR,
 };
 use registry::registry::VmEncodeCandidate;
 
 use super::selector_bridge::{SelectorExprContext, SelectorInput};
+
+fn selector_state_value(expr_ctx: &SelectorExprContext<'_>, key: &str) -> Option<u32> {
+    expr_ctx.assembler_ctx.cpu_state_flag(key).or_else(|| {
+        expr_ctx
+            .model
+            .initial_unique_package_state(expr_ctx.resolved, &expr_ctx.resolved.cpu_id)
+            .ok()
+            .flatten()?
+            .get(key)
+            .copied()
+    })
+}
 
 pub(super) fn selector_to_candidate(
     selector: &ModeSelectorDescriptor,
@@ -73,7 +87,7 @@ pub(super) fn selector_to_candidate(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let actual = expr_ctx.assembler_ctx.cpu_state_flag(key);
+        let actual = selector_state_value(expr_ctx, key);
         if actual.is_none_or(|actual| !allowed.contains(&actual)) {
             if let Some(diagnostic) = mismatch_diagnostic {
                 if diagnostic.is_empty() {
@@ -169,44 +183,59 @@ pub(super) fn selector_to_candidate(
             || (requested_candidate.is_some()
                 && expr_ctx.assembler_ctx.should_defer_unstable_branch_target()
                 && registry::expr_has_symbol_references(target_expr));
+        let branch_error = |err: crate::runtime_error::RuntimeBridgeError| {
+            diagnostic_code.map_or_else(
+                || match &err {
+                    crate::runtime_error::RuntimeBridgeError::BranchVm(
+                        crate::branch_vm::BranchVmError::ValueOutOfRange { .. },
+                    ) => format!("{upper_mnemonic} branch displacement out of range"),
+                    _ => err.to_string(),
+                },
+                |code| {
+                    expr_ctx.model.diag_message(
+                        code,
+                        err.to_string().as_str(),
+                        &[("mnemonic", upper_mnemonic)],
+                    )
+                },
+            )
+        };
+        let program = expr_ctx
+            .model
+            .core
+            .branch_program(expr_ctx.resolved, program_id)
+            .map_err(&branch_error)?;
+        let provisional = requested_candidate.is_none()
+            && expr_ctx.assembler_ctx.pass() == 1
+            && package::branch_projects_provisional_target(program);
+        let numeric_target = if !defer_unstable || provisional {
+            expr_ctx.eval_expr(target_expr)?
+        } else {
+            0
+        };
         let target = if defer_unstable {
             crate::fixup_vm::PortableDeferredValue::Unresolved
         } else {
-            crate::fixup_vm::PortableDeferredValue::Resolved(expr_ctx.eval_expr(target_expr)?)
+            crate::fixup_vm::PortableDeferredValue::Resolved(numeric_target)
         };
-        let result = expr_ctx
-            .model
-            .execute_branch_program(
-                expr_ctx.resolved,
-                program_id,
-                &[i64::from(opcode)],
-                &[target],
-                crate::branch_vm::PortableBranchRequest {
-                    requested_candidate,
-                    previous_output_size: None,
-                    automatic_class,
-                },
-                crate::branch_vm::PortableBranchContext {
-                    position: i64::from(expr_ctx.assembler_ctx.current_address()),
-                },
-            )
-            .map_err(|err| {
-                diagnostic_code.map_or_else(
-                    || match &err {
-                        crate::runtime_error::RuntimeBridgeError::BranchVm(
-                            crate::branch_vm::BranchVmError::ValueOutOfRange { .. },
-                        ) => format!("{upper_mnemonic} branch displacement out of range"),
-                        _ => err.to_string(),
-                    },
-                    |code| {
-                        expr_ctx.model.diag_message(
-                            code,
-                            err.to_string().as_str(),
-                            &[("mnemonic", upper_mnemonic)],
-                        )
-                    },
-                )
-            })?;
+        let result = crate::branch_vm::execute_branch_program_for_layout(
+            program,
+            &[i64::from(opcode)],
+            &[target],
+            crate::branch_vm::PortableBranchRequest {
+                requested_candidate,
+                previous_output_size: None,
+                automatic_class,
+            },
+            crate::branch_vm::PortableBranchContext {
+                position: i64::from(expr_ctx.assembler_ctx.current_address()),
+            },
+            provisional.then_some(numeric_target),
+        )
+        .map_err(|err| branch_error(err.into()))?;
+        if provisional && result.deferred {
+            expr_ctx.assembler_ctx.request_layout_stabilization();
+        }
         relocation_free = !unrepresented_relocation;
         vec![result.bytes]
     } else if let Some(program_spec) = selector
@@ -340,7 +369,21 @@ pub(super) fn selector_to_candidate(
         if program_id.is_empty() {
             return Err("semantic inputs operand plan is missing a program id".to_string());
         }
-        let Some(values) = semantic_plan_inputs(input_plan, input, expr_ctx).map_err(|err| {
+        let value_diagnostic = diagnostic_code
+            .and_then(package::value_diagnostic_codes)
+            .map(|(range, alignment)| ValueDiagnostic {
+                range,
+                alignment,
+                mnemonic: upper_mnemonic.to_ascii_lowercase(),
+            });
+        let diagnostic_code = diagnostic_code.filter(|_| value_diagnostic.is_none());
+        let Some(values) = semantic_plan_inputs_with_value_diagnostic(
+            input_plan,
+            input,
+            expr_ctx,
+            value_diagnostic.as_ref(),
+        )
+        .map_err(|err| {
             diagnostic_code.map_or(err.clone(), |code| {
                 expr_ctx
                     .model
@@ -423,7 +466,7 @@ pub(super) fn selector_to_candidate(
                 };
                 vec![encode_expr_rel8(expr0, expr_ctx, 2)?]
             }
-            "rel16" => {
+            plan if plan == "rel16" || plan.starts_with(MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX) => {
                 let Some(expr0) = input.expr0 else {
                     return Ok(None);
                 };
@@ -650,6 +693,105 @@ fn semantic_duplicate_register(expr: &Expr) -> Option<String> {
     visit(expr, &mut Vec::new())
 }
 
+pub(super) fn structural_rejection(
+    plan: &str,
+    input: &SelectorInput<'_>,
+    mnemonic: &str,
+    expr_ctx: &SelectorExprContext<'_>,
+) -> Result<Option<crate::runtime_diagnostics::RuntimeBridgeDiagnostic>, String> {
+    use opcore::expression::expr_span;
+
+    let Some(spec) = plan.strip_prefix(MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX) else {
+        return Err("diagnostic selector requires a semantic reject plan".into());
+    };
+    let Some((code, inputs)) = spec.split_once(MODE_SELECTOR_PLAN_INPUT_SEPARATOR) else {
+        return Err("diagnostic selector is missing its input list".into());
+    };
+    let mut span = input.expr(0).map(expr_span);
+    let mut captures = vec![("source_mnemonic", mnemonic)];
+    let mut ordinary_sources = Vec::new();
+    use package::StructuralDiagnosticSource::*;
+    for source in inputs.split(',') {
+        let source = package::structural_diagnostic_source(source)
+            .ok_or_else(|| format!("invalid diagnostic selector source '{source}'"))?;
+        match source {
+            Arity { count, matches } => {
+                if (input.expr_count() == usize::from(count)) != matches {
+                    return Ok(None);
+                }
+            }
+            InvalidRegister(path) => {
+                let Some(expr @ (Expr::Identifier(name, _) | Expr::Register(name, _))) =
+                    structural_operand(path, input)
+                else {
+                    return Ok(None);
+                };
+                if expr_ctx
+                    .model
+                    .register_encoding_for_resolved(expr_ctx.resolved, name)
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                captures.push(("register", name));
+                span = Some(expr_span(expr));
+            }
+            NonIdentifier(path) => {
+                let Some(expr) = structural_operand(path, input) else {
+                    return Ok(None);
+                };
+                if matches!(expr, Expr::Identifier(..) | Expr::Register(..)) {
+                    return Ok(None);
+                }
+                span = Some(expr_span(expr));
+            }
+            Span(index) => {
+                let Some(expr) = input.expr(usize::from(index)) else {
+                    return Ok(None);
+                };
+                span = Some(expr_span(expr));
+            }
+            Projection(source) => ordinary_sources.push(source),
+        }
+    }
+    if !ordinary_sources.is_empty()
+        && semantic_plan_inputs(&ordinary_sources.join(","), input, expr_ctx)?.is_none()
+    {
+        return Ok(None);
+    }
+    let message =
+        expr_ctx
+            .model
+            .diag_message(code, "instruction rejected by package selector", &captures);
+    Ok(Some(
+        crate::runtime_diagnostics::RuntimeBridgeDiagnostic::new(code, message, span),
+    ))
+}
+
+fn structural_operand<'a>(
+    path: package::StructuralDiagnosticOperand,
+    input: &SelectorInput<'a>,
+) -> Option<&'a Expr> {
+    use package::StructuralDiagnosticOperand::*;
+
+    match path {
+        Direct(index) => input.expr(usize::from(index)),
+        Indirect(index) => match input.expr(usize::from(index))? {
+            Expr::Indirect(inner, _) => Some(inner.as_ref()),
+            _ => None,
+        },
+        TupleItem { operand, item } => {
+            let Expr::Indirect(inner, _) = input.expr(usize::from(operand))? else {
+                return None;
+            };
+            match inner.as_ref() {
+                Expr::Tuple(items, _) if items.len() == 2 => items.get(usize::from(item)),
+                _ => None,
+            }
+        }
+    }
+}
+
 fn semantic_reject_plan_inputs(
     plan: &str,
     input: &SelectorInput<'_>,
@@ -740,8 +882,15 @@ fn flatten_semantic_register_list(
     }
 }
 
+enum ExprPathScalar<'a> {
+    Wrapping,
+    Exact,
+    ValueConstraint { in_range: &'a mut bool },
+}
+
 fn project_expr_path(
     spec: &str,
+    scalar: ExprPathScalar<'_>,
     exprs: &[Option<&Expr>],
     expr_ctx: &SelectorExprContext<'_>,
 ) -> Result<Option<i64>, String> {
@@ -764,6 +913,10 @@ fn project_expr_path(
             ("b", Expr::IndirectLong(inner, _)) => inner,
             ("l", Expr::Binary { left, .. }) => left,
             ("r", Expr::Binary { right, .. }) => right,
+            ("al", Expr::Binary { op: BinaryOp::Add, left, .. }) => left,
+            ("ar", Expr::Binary { op: BinaryOp::Add, right, .. }) => right,
+            ("sl", Expr::Binary { op: BinaryOp::Subtract, left, .. }) => left,
+            ("sr", Expr::Binary { op: BinaryOp::Subtract, right, .. }) => right,
             (step, Expr::Tuple(items, _) | Expr::List(items, _)) if step.starts_with('t') => {
                 let index = step[1..].parse::<usize>().map_err(|_| {
                     format!("expression path '{spec}' has an invalid tuple step '{step}'")
@@ -775,6 +928,34 @@ fn project_expr_path(
             }
             _ => return Ok(None),
         };
+    }
+
+    if let Some((negate, width)) = terminal.strip_prefix('w')
+        .map(|width| (false, width))
+        .or_else(|| terminal.strip_prefix('v').map(|width| (true, width)))
+    {
+        let bits = width.parse::<u32>().ok().filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))
+            .ok_or_else(|| format!("expression path '{spec}' has an invalid signed width"))?;
+        if !matches!(scalar, ExprPathScalar::Wrapping) {
+            if !plain_scalar_projection(current) {
+                return Ok(None);
+            }
+            let value = scalar_encoding_input(current, expr_ctx)?;
+            let limit = 1_i64 << (bits - 1);
+            let fits = (-limit..limit).contains(&value);
+            if let ExprPathScalar::ValueConstraint { in_range } = scalar {
+                *in_range = fits;
+                return Ok(Some(value));
+            }
+            return Ok(fits.then_some(value));
+        }
+        let mut value = expr_ctx.eval_expr(current)? as i32;
+        if negate {
+            value = value.wrapping_neg();
+        }
+        let limit = 1_i64 << (bits - 1);
+        let value = i64::from(value);
+        return Ok((-limit..limit).contains(&value).then_some(value));
     }
 
     if let Some(class) = terminal.strip_prefix('r') {
@@ -907,6 +1088,14 @@ fn project_expr_path(
     ))
 }
 
+fn indirect_scalar_projection(expr: &Expr, bracketed: bool) -> Option<&Expr> {
+    match (bracketed, expr) {
+        (false, Expr::Indirect(inner, _)) | (true, Expr::IndirectLong(inner, _))
+            if plain_scalar_projection(inner) => Some(inner),
+        _ => None,
+    }
+}
+
 fn plain_scalar_projection(expr: &Expr) -> bool {
     !matches!(
         expr,
@@ -970,11 +1159,75 @@ fn named_register_range_value(
     (minimum..=maximum).contains(&value).then_some(value)
 }
 
+// Provisional values are safe only for numeric syntax, never register or
+// structured operand transport. Other value forms retain normal evaluation.
+fn numeric_scalar_syntax(expr: &Expr, expr_ctx: &SelectorExprContext<'_>) -> bool {
+    match expr {
+        Expr::Number(..) | Expr::Dollar(..) => true,
+        Expr::Identifier(name, _) => expr_ctx
+            .model
+            .register_encoding_for_resolved(expr_ctx.resolved, name)
+            .is_none(),
+        Expr::Unary { expr, .. } => numeric_scalar_syntax(expr, expr_ctx),
+        Expr::Binary { left, right, .. } => {
+            numeric_scalar_syntax(left, expr_ctx) && numeric_scalar_syntax(right, expr_ctx)
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            numeric_scalar_syntax(cond, expr_ctx)
+                && numeric_scalar_syntax(then_expr, expr_ctx)
+                && numeric_scalar_syntax(else_expr, expr_ctx)
+        }
+        _ => false,
+    }
+}
+
+// Scalar encoding inputs may be provisional during sizing. Defer the whole
+// expression before arithmetic, so an unavailable leaf is never used as a real
+// divisor or shift count. Required selection inputs retain their separate None
+// contract below. Structured operands retain normal validation even in sizing;
+// strict passes still evaluate every operand normally.
+fn scalar_encoding_input(expr: &Expr, expr_ctx: &SelectorExprContext<'_>) -> Result<i64, String> {
+    let scalar = match expr {
+        Expr::Immediate(inner, _) => inner.as_ref(),
+        expr => expr,
+    };
+    if numeric_scalar_syntax(scalar, expr_ctx)
+        && expr_ctx.assembler_ctx.should_defer_unstable_symbols()
+        && expr_ctx.has_unstable_symbols(expr)?
+    {
+        return Ok(0);
+    }
+    expr_ctx.eval_expr(expr)
+}
+
+struct ValueDiagnostic<'a> {
+    range: &'a str,
+    alignment: Option<&'a str>,
+    mnemonic: String,
+}
+
 fn semantic_plan_inputs(
     plan: &str,
     input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
 ) -> Result<Option<Vec<i64>>, String> {
+    semantic_plan_inputs_with_value_diagnostic(plan, input, expr_ctx, None)
+}
+
+fn semantic_plan_inputs_with_value_diagnostic(
+    plan: &str,
+    input: &SelectorInput<'_>,
+    expr_ctx: &SelectorExprContext<'_>,
+    diagnostic: Option<&ValueDiagnostic<'_>>,
+) -> Result<Option<Vec<i64>>, String> {
+    use crate::runtime_error::RuntimeBridgeError;
+    use crate::value_vm::{ValueConstraintKind, ValueVmError};
+
     if plan.is_empty() {
         return Err("semantic inputs operand plan has no inputs".to_string());
     }
@@ -983,6 +1236,15 @@ fn semantic_plan_inputs(
         .collect::<Vec<_>>();
     let mut values = Vec::new();
     for source in plan.split(',') {
+        let signed_source = source.strip_prefix(package::MODE_SELECTOR_PLAN_SIGNED_SCALAR_PREFIX);
+        let source = signed_source.unwrap_or(source);
+        if signed_source.is_some()
+            && source != package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0
+            && crate::binary_source_package::indirect_value_source(source).is_none()
+            && crate::binary_source_package::signed_path_source(source).is_none()
+        {
+            return Err("signed scalar projection requires a supported scalar source".into());
+        }
         if let Some(spec) = source.strip_prefix("target:call_arg_value") {
             let Some((index, arg)) = spec.split_once(".arg") else {
                 return Err(format!(
@@ -1062,7 +1324,12 @@ fn semantic_plan_inputs(
             continue;
         }
         if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX) {
-            let Some(value) = project_expr_path(spec, exprs.as_slice(), expr_ctx)? else {
+            let scalar = if signed_source.is_some() {
+                ExprPathScalar::Exact
+            } else {
+                ExprPathScalar::Wrapping
+            };
+            let Some(value) = project_expr_path(spec, scalar, exprs.as_slice(), expr_ctx)? else {
                 return Ok(None);
             };
             values.push(value);
@@ -1651,6 +1918,21 @@ fn semantic_plan_inputs(
             values.push(0);
             continue;
         }
+        if source == package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0 {
+            let Some(first) = exprs.first() else {
+                return Ok(None);
+            };
+            let value = match first {
+                Some(expr) if plain_scalar_projection(expr) => scalar_encoding_input(expr, expr_ctx)?,
+                Some(_) => return Ok(None),
+                None => 0,
+            };
+            if signed_source.is_some() && i32::try_from(value).is_err() {
+                return Ok(None);
+            }
+            values.push(value);
+            continue;
+        }
         if let Some(index) = source.strip_prefix(MODE_SELECTOR_PLAN_SCALAR_EXPR_PREFIX) {
             let index = index
                 .parse::<usize>()
@@ -1661,20 +1943,56 @@ fn semantic_plan_inputs(
             if !plain_scalar_projection(expr) {
                 return Ok(None);
             }
-            values.push(expr_ctx.eval_expr(expr)?);
+            values.push(scalar_encoding_input(expr, expr_ctx)?);
             continue;
         }
-        if let Some(index) = source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX) {
+        if let Some((operand, index_class)) =
+            crate::binary_source_package::absolute_value_source(source)
+        {
+            let Some(Expr::Indirect(inner, _)) = exprs.get(usize::from(operand)).copied().flatten()
+            else {
+                return Ok(None);
+            };
+            if matches!(
+                inner.as_ref(),
+                Expr::Identifier(_, _) | Expr::Register(_, _)
+            ) || !plain_scalar_projection(inner)
+            {
+                return Ok(None);
+            }
+            if let Expr::Binary {
+                op: BinaryOp::Add | BinaryOp::Subtract,
+                left,
+                ..
+            } = &**inner
+            {
+                if let Expr::Identifier(id, _) | Expr::Register(id, _) = &**left {
+                    if expr_ctx
+                        .model
+                        .register_encoding_for_resolved(expr_ctx.resolved, id)
+                        .is_some_and(|reg| reg.class == index_class)
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+            values.push(scalar_encoding_input(inner, expr_ctx)?);
+            continue;
+        }
+        if let Some((index, bracketed)) = indirect_value_source(source) {
             let index = index
                 .parse::<usize>()
                 .map_err(|_| format!("invalid indirect scalar source '{source}'"))?;
-            let Some(Expr::Indirect(inner, _)) = exprs.get(index).copied().flatten() else {
+            let Some(inner) = exprs.get(index).copied().flatten()
+                .and_then(|expr| indirect_scalar_projection(expr, bracketed))
+            else {
                 return Ok(None);
             };
-            if !plain_scalar_projection(inner) {
+            let value = scalar_encoding_input(inner, expr_ctx)?;
+            if signed_source.is_some() && i32::try_from(value).is_err() {
                 return Ok(None);
             }
-            values.push(expr_ctx.eval_expr(inner)?);
+            values.push(value);
             continue;
         }
         if let Some(named_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_NAMED_REGISTER_PREFIX) {
@@ -1704,7 +2022,29 @@ fn semantic_plan_inputs(
             let Some(Expr::Immediate(inner, _)) = exprs.get(index).copied().flatten() else {
                 return Ok(None);
             };
-            values.push(expr_ctx.eval_expr(inner)?);
+            values.push(scalar_encoding_input(inner, expr_ctx)?);
+            continue;
+        }
+        if source.starts_with("register_list_mask.") {
+            let mappings = crate::binary_source_package::parse_register_list_mask(source)
+                .ok_or("invalid register-list mask mapping")?;
+            if exprs.is_empty() {
+                return Ok(None);
+            }
+            let mut result = 0;
+            for expr in &exprs {
+                let Some(Expr::Register(name, _) | Expr::Identifier(name, _)) = expr else {
+                    return Ok(None);
+                };
+                let Some((_, mask)) = mappings
+                    .iter()
+                    .find(|(spelling, _)| spelling.eq_ignore_ascii_case(name))
+                else {
+                    return Ok(None);
+                };
+                result |= mask;
+            }
+            values.push(i64::from(result));
             continue;
         }
         if let Some(mask_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX) {
@@ -1752,28 +2092,36 @@ fn semantic_plan_inputs(
             values.push(i64::from(mask));
             continue;
         }
-        let value_program = source
-            .strip_prefix(MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX)
-            .map(|spec| (spec, true))
-            .or_else(|| {
-                source
-                    .strip_prefix(MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX)
-                    .map(|spec| (spec, false))
-            });
-        if let Some((value_spec, required)) = value_program {
-            let Some((program_id, projected_source)) =
-                value_spec.split_once(MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR)
-            else {
-                return Err(format!(
-                    "semantic value-program source '{source}' requires a projected source"
-                ));
+        let value_program = value_projection_source(source)
+            .map_err(|err| format!("semantic value-program source '{source}' {err}"))?;
+        if let Some(value_program) = value_program {
+            let program_id = value_program.program;
+            let projected_source = value_program.source;
+            let required = value_program.required;
+            let mut context = match value_program.context {
+                None | Some(ValueProgramContext::Symbol) => None,
+                Some(ValueProgramContext::Position) => {
+                    if expr_ctx.assembler_ctx.pass() == 1 {
+                        expr_ctx.assembler_ctx.request_layout_stabilization();
+                    }
+                    Some(i64::from(expr_ctx.assembler_ctx.current_address()))
+                }
+                Some(ValueProgramContext::State(key)) => Some(i64::from(
+                    selector_state_value(expr_ctx, key).ok_or_else(|| {
+                        format!("semantic value-program source '{source}' has no state value for '{key}'")
+                    })?,
+                )),
             };
-            if program_id.is_empty() {
-                return Err(format!(
-                    "semantic value-program source '{source}' has an empty program id"
-                ));
-            }
-            let project_value = |expr: &Expr| -> Result<Option<i64>, String> {
+            let mut project_value = |expr: &Expr| -> Result<Option<i64>, String> {
+                if value_program.context == Some(ValueProgramContext::Symbol) {
+                    context = Some(if !registry::expr_has_symbol_references(expr) {
+                        0
+                    } else if expr_ctx.has_unstable_symbols(expr)? {
+                        1
+                    } else {
+                        2
+                    });
+                }
                 if required
                     && expr_ctx.assembler_ctx.should_defer_unstable_symbols()
                     && expr_ctx.has_unstable_symbols(expr)?
@@ -1782,6 +2130,7 @@ fn semantic_plan_inputs(
                 }
                 expr_ctx.eval_expr(expr).map(Some)
             };
+            let mut projected_in_range = true;
             let projected = if let Some(index) = projected_source.strip_prefix("expr") {
                 let index = index.parse::<usize>().map_err(|_| {
                     format!("semantic value-program source '{source}' has an invalid expression")
@@ -1803,18 +2152,32 @@ fn semantic_plan_inputs(
                     return Ok(None);
                 }
                 project_value(expr)?
-            } else if let Some(index) =
-                projected_source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX)
+            } else if let Some(spec) = signed_source
+                .filter(|_| value_program.context.is_none())
+                .and_then(|_| crate::binary_source_package::signed_path_source(projected_source))
             {
+                // Required value checks with diagnostic templates need the
+                // original scalar, including values outside the field width.
+                let scalar = if required && diagnostic.is_some() {
+                    ExprPathScalar::ValueConstraint {
+                        in_range: &mut projected_in_range,
+                    }
+                } else {
+                    ExprPathScalar::Exact
+                };
+                let Some(value) = project_expr_path(spec, scalar, exprs.as_slice(), expr_ctx)? else {
+                    return Ok(None);
+                };
+                Some(value)
+            } else if let Some((index, bracketed)) = indirect_value_source(projected_source) {
                 let index = index
                     .parse::<usize>()
                     .map_err(|_| format!("invalid indirect value-program source '{source}'"))?;
-                let Some(Expr::Indirect(inner, _)) = exprs.get(index).copied().flatten() else {
+                let Some(inner) = exprs.get(index).copied().flatten()
+                    .and_then(|expr| indirect_scalar_projection(expr, bracketed))
+                else {
                     return Ok(None);
                 };
-                if !plain_scalar_projection(inner) {
-                    return Ok(None);
-                }
                 project_value(inner)?
             } else if let Some(member_spec) =
                 projected_source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_PREFIX)
@@ -1891,14 +2254,33 @@ fn semantic_plan_inputs(
                 values.push(0);
                 continue;
             };
+            let inputs = [projected, context.unwrap_or_default()];
+            let inputs = &inputs[..1 + usize::from(context.is_some())];
             match expr_ctx
                 .model
-                .execute_value_program(expr_ctx.resolved, program_id, &[projected])
+                .execute_value_program(expr_ctx.resolved, program_id, inputs)
             {
+                Ok(_) if !projected_in_range => return Ok(None),
                 Ok(value) => values.push(value),
-                Err(crate::runtime_error::RuntimeBridgeError::ValueVm(
-                    crate::value_vm::ValueVmError::ConstraintViolation { .. },
-                )) if !required => return Ok(None),
+                Err(RuntimeBridgeError::ValueVm(ValueVmError::ConstraintViolation { .. }))
+                    if !required => return Ok(None),
+                Err(err @ RuntimeBridgeError::ValueVm(ValueVmError::ConstraintViolation {
+                    value, kind, ..
+                })) => {
+                    let code = diagnostic.and_then(|diagnostic| match kind {
+                        ValueConstraintKind::Range => Some(diagnostic.range),
+                        ValueConstraintKind::Alignment => diagnostic.alignment,
+                    });
+                    let fallback = err.to_string();
+                    return Err(match (diagnostic, code) {
+                        (Some(diagnostic), Some(code)) => expr_ctx.model.diag_message(
+                            code,
+                            &fallback,
+                            &[("mnemonic", &diagnostic.mnemonic), ("value", &value.to_string())],
+                        ),
+                        _ => fallback,
+                    });
+                }
                 Err(err) => return Err(err.to_string()),
             }
             continue;
@@ -2395,7 +2777,7 @@ fn semantic_plan_inputs(
             let Expr::Indirect(inner, _) = base.as_ref() else {
                 return Ok(None);
             };
-            values.push(expr_ctx.eval_expr(inner)?);
+            values.push(scalar_encoding_input(inner, expr_ctx)?);
             continue;
         }
         if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_PREFIX) {
@@ -2450,39 +2832,13 @@ fn semantic_plan_inputs(
             if expression_is_target_reference(expr, expr_ctx.assembler_ctx) {
                 return Ok(None);
             }
-            values.push(expr_ctx.eval_expr(expr)?);
+            values.push(scalar_encoding_input(expr, expr_ctx)?);
             continue;
         }
 
         if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX) {
-            let Some((left_spec, right_spec)) = spec.split_once(".with") else {
-                return Err(format!(
-                    "semantic register-index XOR source '{source}' requires two registers"
-                ));
-            };
-            let Some((left_index, left_class)) = left_spec.split_once(".class") else {
-                return Err(format!(
-                    "semantic register-index XOR source '{source}' requires a left class"
-                ));
-            };
-            let Some((right_index, right_class_spec)) = right_spec.split_once(".class") else {
-                return Err(format!(
-                    "semantic register-index XOR source '{source}' requires a right class"
-                ));
-            };
-            let left_index = left_index.parse::<usize>().map_err(|_| {
-                format!("semantic register-index XOR source '{source}' has an invalid left operand")
-            })?;
-            let right_index = right_index.parse::<usize>().map_err(|_| {
-                format!(
-                    "semantic register-index XOR source '{source}' has an invalid right operand"
-                )
-            })?;
-            let left_class = left_class.parse::<u16>().map_err(|_| {
-                format!("semantic register-index XOR source '{source}' has an invalid left class")
-            })?;
-            let (right_class, projection) =
-                parse_register_index_projection(right_class_spec, source)?;
+            let ((left_index, left_class), (right_index, right_class), projection) =
+                parse_register_index_xor(spec, source)?;
             let Some(left_expr) = exprs.get(left_index).copied().flatten() else {
                 return Ok(None);
             };
@@ -2510,15 +2866,7 @@ fn semantic_plan_inputs(
                 "semantic inputs operand plan has unknown source '{source}'"
             ));
         };
-        let Some((index, class_spec)) = register_spec.split_once(".class") else {
-            return Err(format!(
-                "semantic register source '{source}' requires an expected class"
-            ));
-        };
-        let index = index.parse::<usize>().map_err(|_| {
-            format!("semantic inputs operand plan has invalid register source '{source}'")
-        })?;
-        let (class, projection) = parse_register_index_projection(class_spec, source)?;
+        let ((index, class), projection) = parse_register_index(register_spec, source)?;
         let Some(expr) = exprs.get(index).copied().flatten() else {
             return Ok(None);
         };
@@ -2554,66 +2902,6 @@ fn semantic_resolved_register(
     expr_ctx
         .model
         .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-}
-
-#[derive(Clone, Copy)]
-enum RegisterIndexProjection {
-    Identity,
-    ShiftRight(u8),
-    Mask(u16),
-    ShiftRightAndMask(u8, u16),
-}
-
-fn parse_register_index_projection(
-    class_spec: &str,
-    source: &str,
-) -> Result<(u16, RegisterIndexProjection), String> {
-    let (class, projection) = if let Some((class, shift_spec)) =
-        class_spec.split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX)
-    {
-        let (shift, mask) = shift_spec
-            .split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX)
-            .map_or((shift_spec, None), |(shift, mask)| (shift, Some(mask)));
-        let shift = shift.parse::<u8>().map_err(|_| {
-            format!("semantic register source '{source}' has an invalid right shift")
-        })?;
-        if shift >= 16 {
-            return Err(format!(
-                "semantic register source '{source}' right shift exceeds register index width"
-            ));
-        }
-        let projection = if let Some(mask) = mask {
-            let mask = mask.parse::<u16>().map_err(|_| {
-                format!("semantic register source '{source}' has an invalid index mask")
-            })?;
-            RegisterIndexProjection::ShiftRightAndMask(shift, mask)
-        } else {
-            RegisterIndexProjection::ShiftRight(shift)
-        };
-        (class, projection)
-    } else if let Some((class, mask)) =
-        class_spec.split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX)
-    {
-        let mask = mask.parse::<u16>().map_err(|_| {
-            format!("semantic register source '{source}' has an invalid index mask")
-        })?;
-        (class, RegisterIndexProjection::Mask(mask))
-    } else {
-        (class_spec, RegisterIndexProjection::Identity)
-    };
-    let class = class.parse::<u16>().map_err(|_| {
-        format!("semantic inputs operand plan has invalid register class '{source}'")
-    })?;
-    Ok((class, projection))
-}
-
-fn project_register_index(index: u16, projection: RegisterIndexProjection) -> u16 {
-    match projection {
-        RegisterIndexProjection::Identity => index,
-        RegisterIndexProjection::ShiftRight(shift) => index >> shift,
-        RegisterIndexProjection::Mask(mask) => index & mask,
-        RegisterIndexProjection::ShiftRightAndMask(shift, mask) => (index >> shift) & mask,
-    }
 }
 
 fn expression_can_be_relocation_target(expr: &Expr) -> bool {
@@ -2949,6 +3237,70 @@ fn encode_expr_relative(
 mod member_target_tests {
     use super::*;
     use opcore::tokenizer::Span;
+
+    #[test]
+    fn scalar_deferral_keeps_structured_operands_on_normal_validation_path() {
+        use registry::family::AssemblerContext;
+        use types::symbol::SymbolTable;
+
+        struct Context(SymbolTable);
+        impl AssemblerContext for Context {
+            fn eval_expr(&self, _: &Expr) -> Result<i64, String> {
+                Err("not a scalar operand".into())
+            }
+            fn symbols(&self) -> &SymbolTable {
+                &self.0
+            }
+            fn has_symbol(&self, _: &str) -> bool {
+                false
+            }
+            fn symbol_is_finalized(&self, _: &str) -> Option<bool> {
+                None
+            }
+            fn current_address(&self) -> u32 {
+                0
+            }
+            fn pass(&self) -> u8 {
+                1
+            }
+        }
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let model = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let resolved = model.resolve_pipeline("m6502", None).unwrap();
+        let context = Context(SymbolTable::new());
+        let expr_ctx = SelectorExprContext {
+            model: &model,
+            resolved: &resolved,
+            assembler_ctx: &context,
+            use_portable_eval: false,
+        };
+        let span = Span::default();
+        let unknown = Expr::Identifier("missing".into(), span);
+        assert_eq!(scalar_encoding_input(&unknown, &expr_ctx).unwrap(), 0);
+        for structured in [
+            Expr::Tuple(vec![unknown.clone()], span),
+            Expr::Indirect(Box::new(unknown.clone()), span),
+            Expr::List(vec![unknown.clone()], span),
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(unknown.clone()),
+                right: Box::new(Expr::Tuple(vec![unknown.clone()], span)),
+                span,
+            },
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(unknown),
+                right: Box::new(Expr::Register("a".into(), span)),
+                span,
+            },
+        ] {
+            assert_eq!(
+                scalar_encoding_input(&structured, &expr_ctx).unwrap_err(),
+                "not a scalar operand"
+            );
+        }
+    }
 
     #[test]
     fn member_target_shape_accepts_qualified_names_and_checks_base() {

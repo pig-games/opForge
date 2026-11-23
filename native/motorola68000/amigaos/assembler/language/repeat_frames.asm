@@ -266,6 +266,9 @@ enterFixed
 	moveq #1, d2
 	bsr.w transfer
 	bne.w restoreFailure
+	moveq #2, d2
+	bsr.w transfer
+	bne.w restoreFailure
 	bsr.w graphFrame
 	lea State.Graph(a6), a0
 	jsr dependencies.resolveLocal
@@ -569,8 +572,13 @@ transfer	.block
 	moveq #0, d1
 	move.w Group.Declarations(a5), d1
 	movea.l State.Context(a6), a2
+	cmpi.l #2, d2
+	beq.w clearFinalized
 	lea State.Cells(a6), a0
 	jsr cells.transfer
+	rts
+clearFinalized
+	jsr cells.clearFinalized
 	rts
 	.bend  ; transfer
 

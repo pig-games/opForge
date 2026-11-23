@@ -16,27 +16,51 @@ cargo run -p asm --example build_native_packages -- \
 
 The builder retains the assembly output at `build/opforge` and copies the
 deployable executable to `opforge` at the top of that directory, beside
-`packages/`. Disk-loaded packages are the default: ship that executable and its
-sibling package directory together. Add `--embed m68020` to opt into embedding
-the m68020 package in the executable; any non-embedded target packages remain in
-`packages/`. The checked-in `packages/catalog.i` contains catalog metadata only.
-Directly assembling `main.asm` uses that external-only catalog and therefore
-needs the matching package files in its package root. The Rust product CLI and
-its command-line behavior are unchanged by this native promotion.
+`cpu-support/`. Each `cpu-support/<family>/` directory contains `common.opn`
+and one `<cpu>.opn` file per canonical CPU. The `.opn` extension identifies
+native CPU support packages. Portable VM packages use `.opasm`, and raw
+binary files use `.bin`. Ship the root beside the executable or select another
+root with `-P DIR`.
+The loader selects the initial target using `--cpu` and the source preamble,
+then follows each executed `.cpu`. Add `--embed m68020` to give the compiled-in
+68020 target precedence over its external files. The checked-in
+`packages/catalog.i` contains catalog metadata only. Directly assembling
+`main.asm` uses that external-only catalog and requires the common and CPU
+files for each target it loads.
+
+Select RV32IM with `--cpu rv32i` or `.cpu rv32i`. The native package
+builder installs `cpu-support/riscv32/common.opn` and
+`cpu-support/riscv32/rv32i.opn` in the same tree as the other families.
+Rebuild the loader and package tree together to install the new target.
 
 Host package generation shares the Rust hierarchy/runtime model.
 [`native_runtime_package.rs`](../crates/opforge-asm/src/native_runtime_package.rs)
-lowers a selected target into the BS38 binary consumed by the native assembler;
+lowers a selected target into the BS52 capsule consumed by the native assembler.
 [`native_package_build.rs`](../crates/opforge-asm/src/native_package_build.rs)
-handles package files, catalogs and embedding configuration. Package generation
-does not consume project source and currently runs on the Rust host.
+emits a BFA2 file for each CPU with its dialect index and compact BS52
+capsules. A BCM1 `common.opn` contains the dictionary entries used by every
+CPU in the family. The loader reads only reached targets and validates each
+capsule against the common dictionary. Reached CPUs share that dictionary
+during preparation. Layout retains only each reached target's execution
+prefix. Package generation runs on the Rust host.
+When upgrading a deployment with `.bin` CPU support packages, run the builder
+above into a fresh output directory. Deploy the rebuilt `opforge` loader and
+the generated `cpu-support/` tree together. Regenerate both whenever the
+native package contract changes.
+Sequential `.cpu` directives use packages generated in the same catalog build.
+The native assembler resolves each reached target from that catalog and keeps
+the selected CPU active for following source, including after an include or macro
+returns. An inactive branch leaves the active CPU alone.
 
 Normal native builds use one module object directory, `build/ofm`, or the path
 selected by `--incremental-dir`. The linker reads the same `.ofm` files used for
 incremental reuse. Unchanged modules leave their object files untouched; stale
 modules replace their existing files after recompilation. A companion `.ofi`
 records timestamps and publication metadata, and is published after the complete
-object. Builds no longer accumulate `objects-1`, `objects-2`, etc. Capture and
+object. Disposable `.bcp` files beside it cache unbound configuration records;
+configuration and include lookup are replayed against current inputs, and full
+bodies are acquired on object misses. A preparation-cache error falls back to
+source. Builds no longer accumulate `objects-1`, `objects-2`, etc. Capture and
 preparation scratch is separate from this persistent directory, and defaults to
 `build/scratch`. Both directories are relative to the current working directory
 and are created when needed. `--capture-dir DIR` overrides temporary storage.
@@ -81,22 +105,30 @@ composition boundaries. Module semantic exports are owned by
 
 ## Validation and performance records
 
-The default external-package release completes full self-hosts using exactly
-`opforge src --rebuild` cold and `opforge src` warm. Under 8 MiB total RAM,
-installed Workbench with a plain background and a 64 KiB stack, cold takes
-**275 s**, incremental **58 s**. All 190 modules rebuild cold and all 190 are
-reused warm from one `build/ofm` set. Both exit zero and produce the full
-**348,824-byte executable exactly matching live Rust**, using the separate
-478,042-byte m68020 package. Loading that package still consumes RAM; peak heap
-was not remeasured. These are FS-UAE 68020/unrestricted-speed durations.
+The full self-host commands are `opforge src --rebuild` for a cold build and
+`opforge src` for an unchanged incremental build. Objects remain in one
+`build/ofm` set. The earlier `cohort.ofc` bypass is retired. Current builds perform
+current configuration before per-module object admission, using cached unbound
+configuration records where valid and acquiring bodies only for misses, then
+link and write outputs. An unchanged invocation is therefore still a real build.
+Deleting `build/ofm` clears the persistent module cache; `--rebuild` bypasses reuse.
+`--rebuild` also bypasses preparation reuse. The rejected completed-build
+freshness shortcut is not part of the product.
+[Changed-source measurements](../documentation/plans/native-performance-diagnosis.md#resident-semantic-entries)
+record the latest matched release results and separate heap tradeoff; they are
+not a cumulative speed series.
 
-The preceding external-package snapshot (348,752-byte executable) also passes
-on the physical A6000: **1,066 s cold (17m 46s)** and **90 s incremental**, with
-exact complete Rust output matches and all 190 modules reused warm. Hardware
-RAM was unrestricted. This new bare-CLI bundle awaits physical A6000 testing.
-See the [current qualification and remaining limits](../documentation/plans/native-runtime-reset.md#current-product-state).
-Earlier hardware and memory measurements identify their own source snapshots.
+[Current qualification](../documentation/plans/native-runtime-reset.md#current-product-state)
+identifies the exact source, executable, package and full cold/warm proof.
+[Runtime and memory measurements](../documentation/plans/native-performance-diagnosis.md)
+separate identical-input comparisons from changed-source self-host qualification.
+FS-UAE uses the established 68020/unrestricted-speed, 8 MiB Workbench profile and
+64 KiB stack. Those times are not physical A6000 times, and package loading also
+consumes process memory. Each hardware bundle states its own validation status.
 
+The A6000 release and self-host bundle includes packages for every supported
+native CPU family. Use `--cpu` or a source `.cpu` to assemble for any installed
+target. The bundled self-host command selects 68020 through `src/main.asm`.
 For manual A6000 testing, upload an exported bundle without starting assembly:
 
 ```sh

@@ -48,11 +48,8 @@ fn native_cli_comparison_rust_oracles() {
     }
 }
 
-// The unchanged native reference emits the placed address here. Rust currently
-// leaves the imported mapped label relative to the output section. Keep this
-// separate from the resource comparison until the reference is fixed.
+// Both the instruction and the data field point to the placed block.
 #[test]
-#[ignore = "known Rust gap: placed mapped imported block address remains section-relative"]
 fn mapped_imported_block_flat_address_regression() {
     let root = std::env::temp_dir().join(format!("opforge-cli-mapped-gap-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -63,6 +60,17 @@ fn mapped_imported_block_flat_address_regression() {
         fs::write(path, bytes).unwrap();
     }
     let bytes = oracle(&root, "src/main.asm", &root.join("oracle"), true);
-    let address = u32::from_be_bytes(bytes[bytes.len() - 6..bytes.len() - 2].try_into().unwrap());
-    assert_eq!(address, 0x1000 + bytes.len() as u32 - 2);
+    let address = 0x1000 + bytes.len() as u32 - 2;
+    assert_eq!(
+        &bytes[bytes.len() - 6..bytes.len() - 2],
+        &address.to_be_bytes()
+    );
+    let move_opcode = bytes
+        .windows(2)
+        .position(|word| word == [0x22, 0x3c])
+        .unwrap();
+    assert_eq!(
+        &bytes[move_opcode + 2..move_opcode + 6],
+        &address.to_be_bytes()
+    );
 }

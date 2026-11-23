@@ -128,18 +128,6 @@ INVOCATION_COLUMN_ONE_LABEL = 2
 INVOCATION_DECIMAL_FALLBACK = 4
 INVOCATION_FLAGS = INVOCATION_FOLD_ASCII+INVOCATION_COLUMN_ONE_LABEL+INVOCATION_DECIMAL_FALLBACK
 MATCH_PROGRAM_BYTES = MATCH_HEADER_BYTES+POLICY_TYPE_COUNT*TYPE_POLICY_BYTES+INVOCATION_POLICY_BYTES+2
-ScopeRow	.struct
-KeywordOffset	.long ?
-KeywordBytes	.long ?
-PlanId	.long ?
-TemplateId	.long ?
-	.endstruct
-SCOPE_ROW_BYTES = ScopeRow.TemplateId+4
-PlanRef	.struct
-Ptr	.long ?
-Bytes	.long ?
-	.endstruct
-PLAN_REF_BYTES = PlanRef.Bytes+4
 Route	.struct
 LabelToken	.long ?
 HeadToken	.long ?
@@ -147,7 +135,6 @@ PrefixBytes	.long ?
 	.endstruct
 ROUTE_BYTES = Route.PrefixBytes+4
 Selection	.struct
-ScopeIndex	.long ?
 PlanId	.long ?
 TemplateId	.long ?
 FallbackUsed	.long ?
@@ -210,22 +197,16 @@ WorkspaceCapacity	.long ?
 StepBudget	.long ?
 	.endstruct
 MATCH_FRAME_BYTES = MatchFrame.StepBudget+4
-RouteFrame	.struct
+InvocationInput	.struct
 ProgramPtr	.long ?
 ProgramBytes	.long ?
 TokenPtr	.long ?
 TokenCount	.long ?
 ArenaPtr	.long ?
 ArenaBytes	.long ?
-ScopePtr	.long ?
-ScopeCount	.long ?
-KeywordsPtr	.long ?
-KeywordsBytes	.long ?
-OutputPtr	.long ?
-OutputCapacity	.long ?
 StepBudget	.long ?
 	.endstruct
-ROUTE_FRAME_BYTES = RouteFrame.StepBudget+4
+INVOCATION_INPUT_BYTES = InvocationInput.StepBudget+4
 FallbackFrame	.struct
 ProgramPtr	.long ?
 ProgramBytes	.long ?
@@ -243,15 +224,6 @@ FALLBACK_FRAME_BYTES = FallbackFrame.StepBudget+4
 SelectFrame	.struct
 ProgramPtr	.long ?
 ProgramBytes	.long ?
-ScopePtr	.long ?
-ScopeCount	.long ?
-KeywordsPtr	.long ?
-KeywordsBytes	.long ?
-PlanRefsPtr	.long ?
-PlanRefsCount	.long ?
-HeadPtr	.long ?
-HeadBytes	.long ?
-PrefixBytes	.long ?
 TokenPtr	.long ?
 TokenCount	.long ?
 ArenaPtr	.long ?
@@ -262,6 +234,8 @@ FallbackPtr	.long ?
 FallbackCapacity	.long ?
 WorkspacePtr	.long ?
 WorkspaceCapacity	.long ?
+StatePtr	.long ?
+StateBytes	.long ?
 StepBudget	.long ?
 	.endstruct
 SELECT_FRAME_BYTES = SelectFrame.StepBudget+4

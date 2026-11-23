@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use opforge.assembler.prepare.expression as expression
 	.pub
+BRACKET_OPEN = 10
 OPEN = 14
 CLOSE = 15
 COMMA = 4
@@ -13,20 +14,33 @@ NAME_MAX = 1
 ; A0/A3 advance; D0/CCR=status. Preserve the outer scalar/tuple syntax while
 ; compiling its first scalar once; output is uncommitted caller scratch.
 prepare	.block
+	moveq #OPEN, d0
+	bra.w compile
+	.bend
+prepareBracket	.block
+	moveq #BRACKET_OPEN, d0
+	bra.w compile
+	.bend
+	.priv
+compile	.block
 	movem.l d1-d7/a1-a2/a4-a6, -(sp)
 	cmpa.l a1, a0
 	bhs.w bad
-	cmpi.b #OPEN, (a0)+
+	cmp.b (a0)+, d0
 	bne.w bad
 	cmpa.l a4, a3
 	bhs.w bad
-	move.b #OPEN, (a3)+
+	move.b d0, (a3)+
+	move.l d0, d2
+	addq.b #1, d2
 	jsr expression.compile
 	bne.w bad
 	cmpa.l a1, a0
 	bhs.w bad
-	cmpi.b #CLOSE, (a0)
+	cmp.b (a0), d2
 	beq.w single
+	cmpi.b #CLOSE, d2
+	bne.w bad
 	move.l a1, d0
 	sub.l a0, d0
 	cmpi.l #6, d0
@@ -62,11 +76,16 @@ done
 	rts
 	.bend
 
+	.pub
 ; A0/A1=prepared complete wrapper. Return exact scalar bounds in A0/A1,
 ; A6=tuple numeric-name cursor (tuple only). Other registers preserved.
 ; Structural validation only: ordinary ExprVM owns scalar validity and values.
 scalar	.block
 	moveq #1, d0
+	bra.w bounds
+	.bend
+bracket	.block
+	moveq #-1, d0
 	bra.w bounds
 	.bend
 tuple	.block
@@ -75,13 +94,19 @@ tuple	.block
 	.bend
 	.priv
 bounds	.block
-	movem.l d1-d3, -(sp)
+	movem.l d1-d4, -(sp)
 	move.l d0, d3
+	moveq #OPEN, d4
+	tst.l d3
+	bpl.w framed
+	neg.l d3
+	moveq #BRACKET_OPEN, d4
+framed
 	move.l a1, d1
 	sub.l a0, d1
 	cmpi.l #5, d1
 	blo.w bad
-	cmpi.b #OPEN, (a0)+
+	cmp.b (a0)+, d4
 	bne.w bad
 	move.l d1, -(sp)
 	jsr expression.capsuleSpan
@@ -108,7 +133,8 @@ bounds	.block
 	lea -1(a6), a1
 	bra.w ok
 single
-	cmpi.b #CLOSE, (a6)
+	addq.b #1, d4
+	cmp.b (a6), d4
 	bne.w bad
 	movea.l a6, a1
 ok
@@ -117,7 +143,7 @@ ok
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d3
+	movem.l (sp)+, d1-d4
 	tst.l d0
 	rts
 	.bend

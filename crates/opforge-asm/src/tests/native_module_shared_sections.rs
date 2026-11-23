@@ -31,12 +31,15 @@ third .block
 .endsection
 .endmodule
 "#;
-const BASES: [usize; 3] = [0x1000, 0x1400, 0x1800];
+const FIRST_BASE: usize = 0x1000;
+const BASE_STRIDE: usize = 0x400;
 struct Fixture {
     source: String,
     oracle: Vec<u8>,
     sizes: Vec<usize>,
     package: Vec<u8>,
+    bases: Vec<usize>,
+    selection: Vec<usize>,
 }
 
 fn assemble(dir: &Path, source: &str, name: &str, extra: &[String]) {
@@ -78,19 +81,34 @@ fn prepare(dir: &Path, body: &str) -> Fixture {
         ".endmodule",
         ".output \"shared.hunk\",format=hunk,sections=code\n.endmodule",
     );
+    let count = body
+        .lines()
+        .filter(|line| line.split_whitespace().nth(1) == Some(".block"))
+        .count();
+    assert!(
+        count >= 2,
+        "shared-section relocation proof needs multiple blocks"
+    );
+    let bases = (0..count)
+        .map(|i| FIRST_BASE + i * BASE_STRIDE)
+        .collect::<Vec<_>>();
+    let extents_base = FIRST_BASE + (count + 1) * BASE_STRIDE;
+    let selection = std::iter::once(count - 1)
+        .chain(0..count - 1)
+        .collect::<Vec<_>>();
     let mut oracle_source = String::new();
     let mut names = Vec::new();
     for line in body.lines() {
         let words = line.split_whitespace().collect::<Vec<_>>();
         if words.get(1) == Some(&".block") {
-            oracle_source.push_str(&format!(" .org ${:x}\n", BASES[names.len()]));
+            oracle_source.push_str(&format!(" .org ${:x}\n", bases[names.len()]));
             names.push(words[0].to_owned());
         }
         if words.first() == Some(&".bend") {
             oracle_source.push_str("__proofEnd\n");
         }
         if words.first() == Some(&".endsection") {
-            oracle_source.push_str(" .org $2000\n");
+            oracle_source.push_str(&format!(" .org ${extents_base:x}\n"));
             for name in &names {
                 oracle_source.push_str(&format!(" .long {name}.__proofEnd-{name}\n"));
             }
@@ -102,7 +120,7 @@ fn prepare(dir: &Path, body: &str) -> Fixture {
         oracle_source.push_str(line);
         oracle_source.push('\n');
     }
-    assert_eq!(names.len(), 3);
+    assert_eq!(names.len(), count);
     let raw = dir.join("oracle-placed.bin");
     assemble(
         dir,
@@ -112,16 +130,23 @@ fn prepare(dir: &Path, body: &str) -> Fixture {
     );
     fs::rename(dir.join("oracle-placed.asm"), dir.join("oracle-placed.txt")).unwrap();
     let bytes = fs::read(raw).unwrap();
-    let tail = &bytes[0x1000..];
-    assert_eq!(tail.len(), 12, "live end-label extent table");
+    let tail = &bytes[extents_base - FIRST_BASE..];
+    assert_eq!(tail.len(), count * 4, "live end-label extent table");
     let sizes = tail
         .chunks_exact(4)
         .map(|b| u32::from_be_bytes(b.try_into().unwrap()) as usize)
         .collect::<Vec<_>>();
-    let oracle = [2, 0, 1]
-        .into_iter()
+    for (i, size) in sizes.iter().enumerate() {
+        assert!(
+            *size > 0 && *size <= BASE_STRIDE,
+            "block {i} exceeds oracle placement stride"
+        );
+    }
+    let oracle = selection
+        .iter()
+        .copied()
         .flat_map(|i| {
-            bytes[BASES[i] - BASES[0]..BASES[i] - BASES[0] + sizes[i]]
+            bytes[bases[i] - FIRST_BASE..bases[i] - FIRST_BASE + sizes[i]]
                 .iter()
                 .copied()
         })
@@ -131,22 +156,33 @@ fn prepare(dir: &Path, body: &str) -> Fixture {
     let package = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
     fs::write(dir.join("module_shared_source.txt"), &source).unwrap();
     fs::write(dir.join("module_shared_package.bin"), &package).unwrap();
-    fs::write(
-        dir.join("module_shared_fixture.i"),
-        format!(
-            "FIRST_BYTES={}\nSECOND_BYTES={}\nTHIRD_BYTES={}\nRESULT_BYTES={}\n",
-            sizes[0],
-            sizes[1],
-            sizes[2],
-            oracle.len()
-        ),
-    )
-    .unwrap();
+    // One generated include owns the constants and native table layouts.
+    let mut include = format!(
+        "BLOCK_COUNT={count}\nFIRST_BYTES={}\nFIRST_BASE={FIRST_BASE}\nRESULT_BYTES={}\n",
+        sizes[0],
+        oracle.len()
+    );
+    include.push_str("FIXTURE_BASE_TABLE .macro\n");
+    for base in &bases {
+        include.push_str(&format!(" .long {base}\n"));
+    }
+    include.push_str(".endmacro\nFIXTURE_SELECTION_TABLE .macro\n");
+    for &i in &selection {
+        include.push_str(&format!(" .long {}, {}, {}\n", i + 1, bases[i], sizes[i]));
+    }
+    include.push_str(".endmacro\nFIXTURE_SIZE_TABLE .macro\n");
+    for size in &sizes {
+        include.push_str(&format!(" .long {size}\n"));
+    }
+    include.push_str(".endmacro\n");
+    fs::write(dir.join("module_shared_fixture.i"), include).unwrap();
     Fixture {
         source,
         oracle,
         sizes,
         package,
+        bases,
+        selection,
     }
 }
 
@@ -200,7 +236,7 @@ fn export(root: &Path, dir: &Path, f: &Fixture, image: &[u8]) {
     ] {
         fs::copy(dir.join(name), output.join(name)).unwrap();
     }
-    let manifest = serde_json::json!({"schema":1,"kind":"native-module-shared-export","image":{"path":"opforge","digest":opforge_self_host_package_digest(image)},"oracle":{"path":"oracle.bin","digest":opforge_self_host_package_digest(&f.oracle)},"source_digest":opforge_self_host_package_digest(f.source.as_bytes()),"package_digest":opforge_self_host_package_digest(&f.package),"fragment_sizes":f.sizes,"bases":BASES,"selection":[3,1,2],"expected_output_bytes":f.oracle.len(),"instrumented":std::env::var("OPFORGE_MODULE_SHARED_MEMORY").as_deref()==Ok("1"),"outputs":["output.bin","metrics.bin"],"native_validation":"not_run","scope":"shared-section native compiler component; no CLI savings claim"});
+    let manifest = serde_json::json!({"schema":1,"kind":"native-module-shared-export","image":{"path":"opforge","digest":opforge_self_host_package_digest(image)},"oracle":{"path":"oracle.bin","digest":opforge_self_host_package_digest(&f.oracle)},"source_digest":opforge_self_host_package_digest(f.source.as_bytes()),"package_digest":opforge_self_host_package_digest(&f.package),"fragment_sizes":f.sizes,"bases":f.bases,"selection":f.selection.iter().map(|i| i + 1).collect::<Vec<_>>(),"expected_output_bytes":f.oracle.len(),"instrumented":std::env::var("OPFORGE_MODULE_SHARED_MEMORY").as_deref()==Ok("1"),"outputs":["output.bin","metrics.bin"],"native_validation":"not_run","scope":"shared-section native compiler component; no CLI savings claim"});
     fs::write(
         output.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -225,8 +261,19 @@ fn native_module_shared_sections_host_assembles() {
 #[test]
 #[ignore = "requires FS-UAE; actual shared-section producer and moved recipe replay"]
 fn native_module_shared_sections_fs_uae() {
+    native_sources(&[REAL, SYNTHETIC]);
+}
+
+#[test]
+#[ignore = "requires FS-UAE; retained cross-fragment data difference relocates exactly"]
+fn native_module_shared_data_delta_fs_uae() {
+    let source = SYNTHETIC.replace(" .long second,ending", " .long second-first");
+    native_sources(&[&source]);
+}
+
+fn native_sources(sources: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for source in [REAL, SYNTHETIC] {
+    for source in sources {
         let dir = scratch();
         let f = prepare(&dir.0, source);
         let image = probe(&root, &dir.0, false);
@@ -265,7 +312,7 @@ fn native_module_shared_sections_fs_uae() {
         assert_eq!(words[0], 0x4d534d31);
         assert_eq!(words[1], 1);
         assert!(words[2] > 0);
-        assert_eq!(words[3], 3);
+        assert_eq!(words[3] as usize, f.sizes.len());
         assert_eq!(words[4], 0);
         if std::env::var("OPFORGE_MODULE_SHARED_MEMORY").as_deref() == Ok("1") {
             let bytes = run

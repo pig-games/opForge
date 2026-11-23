@@ -133,7 +133,6 @@ REVIEWED_CCR_D0_CALL_TST_WIDTHS = {
     "findRequestedDialectEntryV1": frozenset({"b", "l"}),
     "findTokenizerVmOwnerV1": frozenset({"b", "l"}),
     "lineStartsWith": frozenset({"l"}),
-    "line_router.prvmRouteLine68000": frozenset({"l"}),
     "line_processor.opforgeNativeCliTokenizeCurrentLine": frozenset({"l"}),
     "line_text.opforgeNativeCliLineStartsWith": frozenset({"l"}),
     "line_text.opforgeNativeCliSkipLineWhitespace": frozenset({"l"}),
@@ -196,14 +195,6 @@ class ReviewedRetainedCallSite:
 
 
 REVIEWED_RETAINED_CALL_TST_SITES = (
-    ReviewedRetainedCallSite(
-        path_suffix="native/motorola68000/amigaos/tests/prvm/prvm_line_iterator_smoke.asm",
-        block_name="start",
-        call_target="OPEN_LIBRARY(a6)",
-        tst_width="l",
-        branch_text="beq.w done",
-        reason="fallback OS/library handle acquisition probe",
-    ),
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm",
         block_name="start",

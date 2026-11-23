@@ -10,6 +10,7 @@ $(error Cannot determine repository root; refusing cleanup)
 endif
 MANUAL_PDF := documentation/opForge-reference-manual.pdf
 VM_RUNTIME_ARTIFACT := target/vm/opforge-vm-runtime.opasm
+VM_FAMILY_DIR ?= target/vm/cpu-support
 EXTERNAL_ORACLE_VASM_ENV := $(if $(OPFORGE_VASM_BIN),OPFORGE_VASM_BIN="$(OPFORGE_VASM_BIN)")
 EXTERNAL_ORACLE_64TASS_ENV := $(if $(OPFORGE_64TASS_BIN),OPFORGE_64TASS_BIN="$(OPFORGE_64TASS_BIN)")
 
@@ -139,7 +140,7 @@ ci-vm-intel8080:
 	make test-vm-runtime-intel
 
 build-vm-package:
-	cargo run -p cli --bin build_vm_package -- target/vm/hierarchy.opasm
+	cargo run -p cli --bin build_vm_package -- --family-dir "$(VM_FAMILY_DIR)"
 
 build-vm-runtime-artifact:
 	cargo run -p cli --features vm-runtime-only,vm-runtime-opasm-artifact --bin build_vm_package -- $(VM_RUNTIME_ARTIFACT)
@@ -158,9 +159,11 @@ vm-only-release-embedded:
 
 vm-only-build-unbundled:
 	cargo build -p cli --features vm-runtime-only,vm-runtime-opasm-unbundled --bin opforge
+	$(MAKE) build-vm-package VM_FAMILY_DIR="$${CARGO_TARGET_DIR:-target}/debug/cpu-support"
 
 vm-only-release-unbundled:
 	cargo build -p cli --release --features vm-runtime-only,vm-runtime-opasm-unbundled --bin opforge
+	$(MAKE) build-vm-package VM_FAMILY_DIR="$${CARGO_TARGET_DIR:-target}/release/cpu-support"
 
 vm-only-build-unbundled-artifact: build-vm-runtime-artifact
 	cargo build -p cli --features vm-runtime-only,vm-runtime-opasm-unbundled,vm-runtime-opasm-artifact --bin opforge

@@ -3,11 +3,8 @@
 	.module opforge.assembler.symbols.scope_buckets
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
-	.use opforge.assembler.symbols.name_store as nameStore
 	.use opforge.assembler.symbols.scope_layout as layout
-	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
-	.include "../../debug/hotspot_telemetry.i"
 	.pub
 BLOCK_BYTES = memory.Block.Used+4
 	.section code, kind=code
@@ -63,7 +60,7 @@ release	.block
 ; D1=one if grown, otherwise zero; all other registers preserved.
 ; Keep load <=1 until the bounded maximum. Only old bucket membership is walked:
 ; unindexed iterator/import/binding proxies use Entry.Next for other chains.
-; Allocation is the only fallible operation and precedes every link mutation.
+; Allocation precedes link mutation; checked resident access never touches pagers.
 ; Each old chain is split stably into its two new buckets, preserving precedence.
 ensure	.block
 	movem.l d2-d7/a0-a6, -(sp)
@@ -104,50 +101,17 @@ chain
 	beq.w nextBucket
 	move.l d4, d0
 	subq.l #1, d0
-	movem.l a0-a1, -(sp)
 	lea layout.LEXICAL_STATE(a6), a0
-	lea LexicalEntry, a1
-	jsr lexical.readEntry
-	movem.l (sp)+, a0-a1
+	jsr lexical.bucket
 	bne.w storeFailed
-	lea LexicalEntry, a2
-	moveq #0, d3
-	move.w records.Entry.Next(a2), d3
-	lea layout.LEXICAL_STATE(a6), a0
-	lea LexicalName, a1
-	move.l records.Entry.Name(a2), d0
-	moveq #0, d1
-	move.w records.Entry.Length(a2), d1
-	jsr lexical.copyName
-	bne.w storeFailed
-	moveq #0, d0
-	move.w records.Entry.Length(a2), d0
-	; Total bucket hashing includes these rehash spelling-byte reads.
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES, d0
-	moveq #0, d2
-hash
-	moveq #0, d1
-	move.b (a1)+, d1
-	cmpi.b #'A', d1
-	blo.w folded
-	cmpi.b #'Z', d1
-	bhi.w folded
-	addi.b #32, d1
-folded
-	movea.l d2, a0
-	lsl.l #5, d2
-	add.l a0, d2
-	add.l d1, d2
-	subq.l #1, d0
-	bne.w hash
+	move.l d2, d3
+	move.l d1, d2
 	and.l d5, d2
 	add.l d2, d2
-	clr.w records.Entry.Next(a2)
 	move.l d4, d0
 	subq.l #1, d0
-	lea layout.LEXICAL_STATE(a6), a0
-	lea LexicalEntry, a1
-	jsr lexical.writeEntry
+	moveq #0, d1
+	jsr lexical.setBucketNext
 	bne.w storeFailed
 	cmp.l d7, d2
 	bne.w upper
@@ -161,13 +125,8 @@ linkTail
 	tst.l d0
 	beq.w bucketHead
 	subq.l #1, d0
-	move.l d0, LinkIndex
-	jsr lexical.readEntry
-	bne.w storeFailed
-	move.w d4, records.Entry.Next(a1)
-	; The accessor returns status; retain the predecessor index for writeback.
-	move.l LinkIndex, d0
-	jsr lexical.writeEntry
+	move.l d4, d1
+	jsr lexical.setBucketNext
 	bne.w storeFailed
 	bra.w linked
 bucketHead
@@ -213,11 +172,5 @@ done
 	tst.l d0
 	rts
 	.bend  ; ensure
-	.endsection
-	.section bss, kind=bss
-; Accessor scratch is consumed before any callback; no Entry view escapes.
-LexicalEntry	.res byte, records.ENTRY_BYTES
-LexicalName	.res byte, records.NAME_BYTES
-LinkIndex	.res long, 1
 	.endsection
 	.endmodule

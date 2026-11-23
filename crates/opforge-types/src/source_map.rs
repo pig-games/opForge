@@ -7,6 +7,9 @@
 pub struct SourceOrigin {
     pub file: Option<String>,
     pub line: u32,
+    /// Internal scope scaffolding executes but has no physical listing row.
+    generated: bool,
+    macro_scope: bool,
     /// Definition-site authority retained through include/macro expansion.
     pub binary_context: Option<crate::binary_resource::BinaryResourceContext>,
 }
@@ -16,18 +19,52 @@ impl SourceOrigin {
         Self {
             file,
             line,
+            generated: false,
+            macro_scope: false,
             binary_context: None,
         }
     }
+
+    pub fn generated(file: Option<String>, line: u32) -> Self {
+        Self {
+            generated: true,
+            ..Self::new(file, line)
+        }
+    }
+
+    pub fn is_generated(&self) -> bool {
+        self.generated
+    }
+
+    pub fn with_macro_scope(mut self) -> Self {
+        self.macro_scope = true;
+        self
+    }
+
+    pub fn is_macro_scope(&self) -> bool {
+        self.macro_scope
+    }
+}
+
+/// An active graph statement or complete sibling block captured by discovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquiredGraphSite {
+    pub owner: Option<String>,
+    pub origin: SourceOrigin,
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceMap {
     origins: Vec<SourceOrigin>,
+    /// Physical source snapshots used by reports and diagnostic context.
+    pub source_files: std::sync::Arc<std::collections::HashMap<String, Vec<String>>>,
+    pub root_file: Option<String>,
     /// Owned capability; diagnostic-map equality compares origins, not handles.
     pub binary_reader: Option<std::sync::Arc<dyn crate::binary_resource::BinaryResourceReader>>,
     pub preprocess_defines: Vec<String>,
     pub source_max_depth: usize,
+    pub acquired_graph_sites: Option<std::sync::Arc<Vec<AcquiredGraphSite>>>,
 }
 
 impl PartialEq for SourceMap {
@@ -47,9 +84,12 @@ impl SourceMap {
     pub fn new(origins: Vec<SourceOrigin>) -> Self {
         Self {
             origins,
+            source_files: Default::default(),
+            root_file: None,
             binary_reader: None,
             preprocess_defines: Vec::new(),
             source_max_depth: 64,
+            acquired_graph_sites: Default::default(),
         }
     }
 

@@ -165,8 +165,12 @@ dependencies = [
  "clap",
  "cli-core",
  "engine",
+ "families",
  "libopforge",
+ "package",
+ "registry",
  "serde_json",
+ "tempfile",
  "vm",
 ]
 

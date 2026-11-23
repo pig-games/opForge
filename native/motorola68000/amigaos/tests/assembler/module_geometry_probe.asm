@@ -1,22 +1,14 @@
 ; Actual compiler, retired source/image, and moved section-fragment replay.
 	.module opforge.tests.assembler.module_geometry_probe
 	.cpu 68020
+	.use opforge.tests.support.result_io as resultIo
 	.use opforge.assembler.modules.compiler as compiler
+	.use opforge.packages.validation as validation
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.geometry as geometry
 	.use opforge.assembler.modules.records as records
 	.use opforge.assembler.modules.registry as registry
-	.use opforge.assembler.modules.carrier as carrier
-	.use opforge.assembler.layout.block_index as blockIndex
-	.use opforge.assembler.symbols.scope_layout as carrierScope
-	.use opforge.assembler.symbols.scopes as carrierScopes
-	.use opforge.assembler.symbols.lexical_store as carrierLexical
-	.use opforge.assembler.modules.bindings as carrierModules
-	.use opforge.assembler.symbols.imports as carrierImports
-	.use opforge.assembler.modules.graph as carrierGraph
-	.use opforge.assembler.values.values as carrierValues
 	.use opforge.assembler.source.records as source
-	.use opforge.assembler.layout.sections as sections
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.layout.encoding as encoding
 	.use opforge.assembler.layout.dependencies as retainedDependencies
@@ -29,18 +21,23 @@
 EXEC_BASE = 4
 EXEC_OPEN_LIBRARY = -552
 EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 FAIL_ARITHMETIC = 21
 FAIL_RECORDS = 22
 FAIL_MOVE = 24
 FAIL_GEOMETRY = 25
 FAIL_LINK = 26
 FAIL_REGISTRY = 27
-FAIL_COUNTER_FRAGMENTS = 28
+FAIL_COUNTER_ALIGNMENT = 28
 FAIL_COUNTER_RELOCATIONS = 29
+FAIL_RETAINED_ADDRESSES = 30
+FAIL_COUNTER_RECIPE = 31
+FAIL_COUNTER_RANGE = 32
+CounterRangeCase	.struct
+Target	.long ?
+Accepted	.long ?
+Instruction	.long ?
+	.endstruct
+COUNTER_RANGE_BYTES = CounterRangeCase.Instruction+4
 Expectation	.struct
 Owner	.long ?
 Section	.long ?
@@ -62,6 +59,11 @@ ENDPOINTS = Result+CODE_BYTES+DATA_BYTES
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l #20, ReturnCode
+	lea Package, a0
+	move.l #PackageEnd-Package, d0
+	suba.l a1, a1
+	jsr validation.validate
+	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
 	movea.l EXEC_BASE.w, a6
@@ -72,22 +74,16 @@ start	.block
 	bne.w closeLibrary
 	movea.l DosBase, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
-	move.l d0, Handle
-	beq.w closeLibrary
-	move.l d0, d1
 	move.l #Result, d2
 	move.l #RESULT_BYTES, d3
-	jsr DOS_WRITE(a6)
-	cmpi.l #RESULT_BYTES, d0
-	bne.w closeFile
-	clr.l ReturnCode
-closeFile
-	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr resultIo.writeExact
+	cmpi.l #resultIo.CLOSE_FAILED, d0
+	beq.w outputFailed
 	tst.l d0
 	bne.w closeLibrary
+	clr.l ReturnCode
+	bra.w closeLibrary
+outputFailed
 	move.l #20, ReturnCode
 closeLibrary
 	jsr releaseOwners
@@ -111,13 +107,11 @@ cases	.block
 	move.l #FAIL_RECORDS, ReturnCode
 	bsr.w preparedRecords
 	bne.w bad
-	bsr.w carrierChecks
-	bne.w bad
 	bsr.w branchWidthChecks
 	bne.w bad
-	move.l #FAIL_COUNTER_FRAGMENTS, ReturnCode
-	bsr.w counterFragmentChecks
+	bsr.w counterAlignmentRejected
 	bne.w bad
+	move.l #FAIL_RETAINED_ADDRESSES, ReturnCode
 	bsr.w retainedAddressChecks
 	bne.w bad
 	lea CompileContext, a0
@@ -153,6 +147,10 @@ clear
 	move.l #FAIL_GEOMETRY, ReturnCode
 	bsr.w placeFragments
 	bne.w bad
+	.if COUNTER_RECIPE
+	bsr.w counterRecipeChecks
+	bne.w bad
+	.endif
 	move.l #FAIL_LINK, ReturnCode
 	bsr.w linkFragments
 	bne.w bad
@@ -371,83 +369,51 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; arithmetic
-; Builders validate numeric identities before publishing one bounded record.
-preparedRecords	.block
-	lea RecordOwner, a0
-	moveq #17, d1
-	moveq #23, d2
-	moveq #9, d3
-	jsr records.appendFragment
+; The direct occurrence carries one bounded numeric module identity.
+preparedRecords .block
+	lea ObjectRecord, a0
+	moveq #records.OBJECT_BYTES, d0
+	jsr records.objectView
 	bne.w bad
-	lea GlobalIds, a1
-	moveq #3, d1
-	moveq #10, d3
-	jsr records.appendReferences
+	cmpi.l #65535, d1
 	bne.w bad
-	cmpi.l #records.FRAGMENT_BYTES+records.REFERENCE_HEADER_BYTES+3*2, memory.Block.Used(a0)
-	bne.w bad
-	movea.l memory.Block.Pointer(a0), a0
-	moveq #records.FRAGMENT_BYTES, d0
-	jsr records.fragmentView
-	bne.w bad
-	cmpi.l #17, d1
-	bne.w bad
-	cmpi.l #23, d2
-	bne.w bad
-	adda.w #records.FRAGMENT_BYTES, a0
-	moveq #records.REFERENCE_HEADER_BYTES+3*2, d0
-	jsr records.referencesView
-	bne.w bad
-	cmpi.l #3, d1
-	bne.w bad
-	tst.w (a1)+
-	bne.w bad
-	cmpi.w #65535, (a1)+
-	bne.w bad
-	cmpi.w #42, (a1)+
-	bne.w bad
-	move.b #4, records.ReferenceList.Count(a0)
-	moveq #records.REFERENCE_HEADER_BYTES+3*2, d0
-	jsr records.referencesView
-	beq.w bad
-	move.b #3, records.ReferenceList.Count(a0)
-	lea RecordOwner, a0
-	lea BadGlobalId, a1
-	moveq #1, d1
-	moveq #10, d3
-	jsr records.appendReferences
-	beq.w bad
-	move.l #records.REFERENCE_LIMIT+1, d1
-	jsr records.appendReferences
-	beq.w bad
-	move.l #65536, d1
-	moveq #23, d2
-	jsr records.appendFragment
-	beq.w bad
-	cmpi.l #records.FRAGMENT_BYTES+records.REFERENCE_HEADER_BYTES+3*2, memory.Block.Used(a0)
-	bne.w bad
-	moveq #0, d1
-	suba.l a1, a1
-	jsr records.appendReferences
-	bne.w bad
-	movea.l memory.Block.Pointer(a0), a0
-	adda.w #records.FRAGMENT_BYTES+records.REFERENCE_HEADER_BYTES+3*2, a0
-	moveq #records.REFERENCE_HEADER_BYTES, d0
-	jsr records.referencesView
+	clr.w records.Object.Module(a0)
+	moveq #records.OBJECT_BYTES, d0
+	jsr records.objectView
 	bne.w bad
 	tst.l d1
 	bne.w bad
+	move.w #65535, records.Object.Module(a0)
+	moveq #records.OBJECT_BYTES-1, d0
+	jsr records.objectView
+	beq.w bad
+	moveq #records.OBJECT_BYTES+1, d0
+	jsr records.objectView
+	beq.w bad
+	clr.b source.RecordHeader.Length(a0)
+	moveq #records.OBJECT_BYTES, d0
+	jsr records.objectView
+	beq.w bad
+	move.b #records.OBJECT_BYTES-1, source.RecordHeader.Length(a0)
+	clr.b source.RecordHeader.Flags(a0)
+	moveq #records.OBJECT_BYTES, d0
+	jsr records.objectView
+	beq.w bad
+	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a0)
+	clr.b records.Object.Opcode(a0)
+	moveq #records.OBJECT_BYTES, d0
+	jsr records.objectView
+	beq.w bad
+	move.b #records.OP_OBJECT, records.Object.Opcode(a0)
 	moveq #0, d0
 	rts
 bad
 	moveq #1, d0
 	rts
 	.bend  ; preparedRecords
-; Publication consumes one owner only after allocation; rollback frees it.
+; Publication consumes one owner only after allocation; release retires it.
 registryLifecycle	.block
 	lea RegistryState, a0
-	lea RegistryMark, a1
-	jsr registry.checkpoint
 	lea Moved, a1
 	jsr registry.add
 	bne.w bad
@@ -483,8 +449,7 @@ registryLifecycle	.block
 	beq.w bad
 	cmpi.l #registry.ADDRESS_BYTES, RegistryState+registry.State.Addresses+memory.Block.Used
 	bne.w bad
-	lea RegistryMark, a1
-	jsr registry.rollback
+	jsr registry.release
 	bne.w bad
 	tst.l RegistryState+registry.State.Modules+memory.Block.Used
 	bne.w bad
@@ -503,25 +468,19 @@ releaseOwners	.block
 	jsr memory.release
 	lea Moved, a0
 	jsr memory.release
-	lea RecordOwner, a0
-	jsr memory.release
 	lea RegistryState, a0
 	jsr registry.release
 	rts
 	.bend  ; releaseOwners
-	.include "module_carrier_checks.i"
-; Counter branches cancel only within one exact fragment. A shared block
-; owner across alignment does not establish cancellation; another block also
-; requires a general recipe which this producer does not currently provide.
-counterFragmentChecks	.block
+; A later alignment has no bounded movement interval in the current producer.
+; Ordinary Rust accepts the complete source; private failure must be atomic.
+counterAlignmentRejected	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	lea CounterSources, a4
-	moveq #2-1, d6
-next
+	move.l #FAIL_COUNTER_ALIGNMENT, ReturnCode
 	lea WidthContext, a0
 	move.l #Package, compiler.Context.Package(a0)
-	move.l (a4)+, compiler.Context.Source(a0)
-	move.l (a4)+, compiler.Context.Bytes(a0)
+	move.l #CounterAlign, compiler.Context.Source(a0)
+	move.l #CounterAlignEnd-CounterAlign, compiler.Context.Bytes(a0)
 	lea WidthImage, a1
 	jsr compiler.compile
 	tst.l d0
@@ -530,7 +489,6 @@ next
 	or.l WidthImage+memory.Block.Capacity, d0
 	or.l WidthImage+memory.Block.Used, d0
 	bne.w bad
-	dbra d6, next
 	moveq #0, d7
 	bra.w cleanup
 bad
@@ -542,17 +500,112 @@ cleanup
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; counterFragmentChecks
+	.bend  ; counterAlignmentRejected
+
+; Signed16 relative fields retain exact numeric recipes, even in one fragment.
+; Boundary outputs come from live Rust; rejection must leave output/Used intact.
+	.if COUNTER_RECIPE
+counterRecipeChecks	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	.if COUNTER_RANGE
+	move.l Bases+4, d7
+	.endif
+	move.l #FAIL_COUNTER_RECIPE, ReturnCode
+	movea.l Moved+memory.Block.Pointer, a0
+	cmpi.l #EXPECTED_RELOCATIONS, image.Header.RelocCount(a0)
+	bne.w bad
+	adda.l image.Header.Relocs(a0), a0
+	lea CounterExpectedRelocs, a5
+	moveq #EXPECTED_RELOCATIONS-1, d6
+recipe
+	move.l image.Reloc.Block(a5), d0
+	cmp.l image.Reloc.Block(a0), d0
+	bne.w bad
+	move.l image.Reloc.Offset(a5), d0
+	cmp.l image.Reloc.Offset(a0), d0
+	bne.w bad
+	move.l image.Reloc.Target(a5), d0
+	cmp.l image.Reloc.Target(a0), d0
+	bne.w bad
+	move.l image.Reloc.Addend(a5), d0
+	cmp.l image.Reloc.Addend(a0), d0
+	bne.w bad
+	move.l image.Reloc.Span(a5), d0
+	cmp.l image.Reloc.Span(a0), d0
+	bne.w bad
+	move.l image.Reloc.Program(a5), d0
+	cmp.l image.Reloc.Program(a0), d0
+	bne.w bad
+	move.l image.Reloc.Arguments(a5), d0
+	cmp.l image.Reloc.Arguments(a0), d0
+	bne.w bad
+	adda.w #image.RELOC_BYTES, a0
+	adda.w #image.RELOC_BYTES, a5
+	dbra d6, recipe
+	.if COUNTER_RANGE
+	move.l #FAIL_COUNTER_RANGE, ReturnCode
+	move.l #1, Link+image.LinkFrame.BlockId
+	move.l #$20000, Link+image.LinkFrame.Base
+	move.l #CounterRangeOutput, Link+image.LinkFrame.Output
+	move.l Expectations+Expectation.Extent, Link+image.LinkFrame.Capacity
+	lea CounterRangeCases, a4
+	moveq #(CounterRangeCasesEnd-CounterRangeCases)/COUNTER_RANGE_BYTES-1, d6
+next
+	move.l CounterRangeCase.Target(a4), Bases+4
+	move.l #$feed, Link+image.LinkFrame.Used
+	move.l #$a5a5a5a5, CounterRangeOutput
+	move.l #$a5a5a5a5, CounterRangeOutput+4
+	lea Link, a0
+	jsr image.linkValidated
+	tst.l CounterRangeCase.Accepted(a4)
+	beq.w rejected
+	tst.l d0
+	bne.w bad
+	move.l Expectations+Expectation.Extent, d0
+	cmp.l Link+image.LinkFrame.Used, d0
+	bne.w bad
+	move.l CounterRangeCase.Instruction(a4), d0
+	cmp.l CounterRangeOutput, d0
+	bne.w bad
+	bra.w advance
+rejected
+	tst.l d0
+	beq.w bad
+	cmpi.l #$feed, Link+image.LinkFrame.Used
+	bne.w bad
+	cmpi.l #$a5a5a5a5, CounterRangeOutput
+	bne.w bad
+	cmpi.l #$a5a5a5a5, CounterRangeOutput+4
+	bne.w bad
+advance
+	adda.w #COUNTER_RANGE_BYTES, a4
+	dbra d6, next
+	move.l d7, Bases+4
+	.endif
+	moveq #0, d0
+	bra.w done
+bad
+	.if COUNTER_RANGE
+	move.l d7, Bases+4
+	.endif
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; counterRecipeChecks
+	.endif
 	.endsection
 	.section data, kind=data
 	.priv
-CounterSources
-	.long CounterAlign,CounterAlignEnd-CounterAlign
-	.long CounterBlock,CounterBlockEnd-CounterBlock
 CounterAlign	.incbin "module_counter_cross_align.asm"
 CounterAlignEnd
-CounterBlock	.incbin "module_counter_cross_block.asm"
-CounterBlockEnd
+	.align 4
+CounterExpectedRelocs
+	.include "module_counter_recipes.i"
+CounterRangeCases
+	.include "module_counter_range_cases.i"
+CounterRangeCasesEnd
 	.endsection
 	.section code, kind=code
 	.priv
@@ -562,17 +615,20 @@ CounterBlockEnd
 	.section data, kind=data
 	.align 4
 CompileContext
-	.long Package, Source, SourceEnd-Source, 0, 0, 0, 0, 0, 0, 0
+	.long Package, Source, SourceEnd-Source
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 Link
 	.long 0, 0, 1, 0, 0, 0, 0, resolve, CompileContext, patch
 ; Expectation rows use owner/section/kind/alignment/allocation, never payload
 ; offsets or CPU recipe IDs. Empty alignment anchors are real fragments.
 Expectations
 	.include "module_geometry_expectations.i"
-GlobalIds
-	.long 0, 65535, 42
-BadGlobalId
-	.long 65536
+ObjectRecord
+	.byte records.OBJECT_BYTES-1, source.FLAG_LAYOUT
+	.word 9
+	.byte records.OP_OBJECT
+	.word 65535
+	.align 4
 InitialCursors
 	.long CODE_BASE, DATA_BASE, BSS_BASE
 Cursors
@@ -581,6 +637,7 @@ OutputOffsets
 	.long 0, CODE_BYTES, 0
 Package
 	.incbin "module_geometry_package.bin"
+PackageEnd
 	.align 4
 Source
 	.incbin "module_geometry_source.txt"
@@ -592,14 +649,12 @@ OutputName	.byte "output.bin", 0
 	.align 4
 Original	.res byte, memory.Block.Used+4
 Moved	.res byte, memory.Block.Used+4
-RecordOwner	.res byte, memory.Block.Used+4
 RegistryState	.res byte, registry.STATE_BYTES
-RegistryMark	.res byte, registry.CHECKPOINT_BYTES
 Bases	.res long, FRAGMENT_COUNT
 Result	.res byte, RESULT_BYTES
 DosBase	.res long, 1
-Handle	.res long, 1
 ReturnCode	.res long, 1
+CounterRangeOutput	.res byte, 8
 	.endsection
 	.output "module-geometry-probe.hunk", format=hunk, sections=entry, code, data, bss
 	.endmodule

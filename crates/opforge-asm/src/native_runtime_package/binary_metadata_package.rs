@@ -55,6 +55,11 @@ pub(super) fn metadata_program(
         ),
         ("bin", meta::METADATA_KEY_BIN, meta::METADATA_OPERAND_BIN),
         ("fill", meta::METADATA_KEY_FILL, meta::METADATA_OPERAND_FILL),
+        (
+            "list",
+            meta::METADATA_KEY_LIST,
+            meta::METADATA_OPERAND_OPTIONAL,
+        ),
     ];
     for (key, id, operand) in outputs {
         row(
@@ -106,6 +111,8 @@ pub(super) fn metadata_program(
         )?;
     }
     for (head, contexts, role) in [
+        ("fill", root, meta::METADATA_ROLE_DELEGATE),
+        ("output", root, meta::METADATA_ROLE_DELEGATE),
         ("meta", root, meta::METADATA_ROLE_META_OPEN),
         ("endmeta", meta_context, meta::METADATA_ROLE_META_CLOSE),
         ("output", meta_context, meta::METADATA_ROLE_OUTPUT_OPEN),

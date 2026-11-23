@@ -64,6 +64,11 @@ outputDefaultReady
 	move.l a1, app.Frame.OutputBase(a0)
 	move.w args.State.OutputDefault(a2), app.Frame.OutputDefault(a0)
 	move.w args.State.WarningsAsErrors(a2), app.Frame.WarningsAsErrors(a0)
+	tst.w args.State.ListSet(a2)
+	beq.w listingReady
+	lea args.State.ListPath(a2), a1
+	move.l a1, app.Frame.ListPath(a0)
+listingReady
 	move.w #2, app.Frame.Mode(a0)
 	move.w args.State.OutputKind(a2), app.Frame.OutputKind(a0)
 	bne.w outputConfigured
@@ -77,6 +82,9 @@ outputConfigured
 	lea args.State.IncludePaths(a2), a1
 	move.l a1, app.Frame.IncludeRoots(a0)
 	move.l args.State.IncludeCount(a2), app.Frame.IncludeCount(a0)
+	lea args.State.Defines(a2), a1
+	move.l a1, app.Frame.Defines(a0)
+	move.l args.State.DefineBytes(a2), app.Frame.DefineBytes(a0)
 	move.l CatalogPointer, app.Frame.Catalog(a0)
 	movea.l CatalogPointer, a1
 	move.l (a1), app.Frame.CatalogBytes(a0)
@@ -157,11 +165,11 @@ closeDos	.block
 	.section data, kind=data
 DosName	.byte "dos.library", 0
 EmptyArgs	.byte 0
-DefaultRoot	.byte "PROGDIR:packages", 0
+DefaultRoot	.byte "PROGDIR:cpu-support", 0
 UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -i, --infile FILE     Input (directory selects main.asm; default .)", 10
 	.byte "      --cpu CPU         Optional initial target; otherwise root .cpu or default", 10
-	.byte "      --runtime-package FILE  Explicit BS38 runtime package", 10
+	.byte "      --runtime-package FILE  Explicit BS52 runtime package", 10
 	.byte "      --incremental-dir DIR  Module cache directory (default build/ofm)", 10
 	.byte "      --rebuild         Rebuild cached modules", 10
 	.byte "      --reference-modules  Preserve shared module preparation", 10
@@ -173,15 +181,17 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -g, --go ADDRESS      Record start address (4-8 hex digits)", 10
 	.byte "  -M, --module-path DIR Additional module search root (repeatable)", 10
 	.byte "  -I, --include-path DIR Additional include search root (repeatable)", 10
+	.byte "  -D, --define NAME[=VALUE] Preprocessor definition (repeatable)", 10
 	.byte "  -P, --package-path DIR Package directory", 10
 	.byte "  -d, --dialect NAME    Package dialect", 10
 	.byte "  -q, --quiet          Suppress module progress and build summaries", 10
 	.byte "      --Werror         Return failure if warnings occurred", 10
 	.byte "  -h, --help           This help", 10
+	.byte "  -l, --list [file]    Write a source listing", 10
 	.byte "  -V, --version        Build identity", 10
 	.byte "Root-file directory is the default module/include search root.", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
-VersionText	.byte "opForge native | BS38", 10, 0
+VersionText	.byte "opForge native | BS52", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
 InputError	.byte "opforge: invalid input; expected readable .asm file or directory with main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0

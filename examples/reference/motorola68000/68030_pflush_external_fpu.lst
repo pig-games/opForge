@@ -22,8 +22,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-after_fb         100C      prv  lbl 
-start            1000      prv  lbl 
+_68030_pflush_external_fpu.after_fb  100C      prv  lbl 
+_68030_pflush_external_fpu.start  1000      prv  lbl 
 
 Total memory is 18 bytes
 

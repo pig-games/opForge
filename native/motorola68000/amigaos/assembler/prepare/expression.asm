@@ -2,10 +2,10 @@
 ; @opforge-owner: opforge.assembler.prepare.expression
 	.module opforge.assembler.prepare.expression
 	.cpu 68020
+	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.assembler.prepare.fold as folder
 	.use opforge.vm.exvm.runtime as compiler
-	.use opforge.assembler.prepare.expression_lowering as lowering
 	.use opforge.vm.exprvm.values_runtime as typed
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.values.records as records
@@ -21,9 +21,7 @@ COMPILED_TAG = $81
 VALUE_TAG = $83
 COMPOUND_BIT = 7
 MAX_DEPTH = compiler.MAX_DEPTH
-ARENA_BYTES = lowering.NODE_LIMIT*compiler.NODE_BYTES
-ARENA = compiler.REQUEST_BYTES
-COMPILER_WORK = ARENA+ARENA_BYTES
+COMPILER_WORK = compiler.REQUEST_BYTES
 WORKSPACE_BYTES = COMPILER_WORK+compiler.SCRATCH_BYTES
 STEP_BUDGET = 65536
 STATUS_OK = 0
@@ -44,15 +42,6 @@ Low	.byte ?
 High	.byte ?
 End	.byte ?
 	.endstruct
-SYMBOL_LEAF_BYTES = SymbolLeaf.End+1
-ScalarSymbolLeaf	.struct
-Opcode	.byte ?
-Low	.byte ?
-High	.byte ?
-RequireScalar	.byte ?
-End	.byte ?
-	.endstruct
-SCALAR_SYMBOL_LEAF_BYTES = ScalarSymbolLeaf.End+1
 Frame	.struct
 Values	.long ?
 Defined	.long ?
@@ -149,46 +138,135 @@ done
 	rts
 	.bend  ; capsuleSpan
 
-; Inspect one exact symbol recipe without evaluating or reading symbol cells.
-; A0/A1=bounded capsule/end. D0/CCR=capsuleSpan status,D1=extent,
-; D2=single symbol ID or -1 for an opaque/general recipe. Others preserved.
-; This limited metadata predicate does not validate general program semantics.
-singleSymbol	.block
+; A0/A1=one bounded prepared operand. D0/CCR=status; other registers kept.
+; Admit a single compact numeric leaf, including one produced by folding.
+literalCapsule	.block
+	movem.l d1/a0, -(sp)
 	bsr.w capsuleSpan
-	moveq #-1, d2
-	tst.l d0
 	bne.w done
-	cmpi.l #CAPSULE_HEADER_BYTES+SYMBOL_LEAF_BYTES, d1
-	beq.w leaf
-	cmpi.l #CAPSULE_HEADER_BYTES+SCALAR_SYMBOL_LEAF_BYTES, d1
-	bne.w done
-	cmpi.b #VALUE_TAG, Capsule.Tag(a0)
-	bne.w done
-	cmpi.b #runtime.EXPRVM_OPCODE_REQUIRE_SCALAR, Capsule.Payload+ScalarSymbolLeaf.RequireScalar(a0)
-	bne.w done
-	cmpi.b #runtime.EXPRVM_OPCODE_END, Capsule.Payload+ScalarSymbolLeaf.End(a0)
-	bne.w done
-	bra.w symbol
-leaf
-	cmpi.b #runtime.EXPRVM_OPCODE_END, Capsule.Payload+SymbolLeaf.End(a0)
-	bne.w done
-symbol
-	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_SYMBOL, Capsule.Payload+SymbolLeaf.Opcode(a0)
-	bne.w done
-	moveq #0, d2
-	move.b Capsule.Payload+SymbolLeaf.High(a0), d2
-	lsl.w #8, d2
-	move.b Capsule.Payload+SymbolLeaf.Low(a0), d2
+	cmpi.b #COMPILED_TAG, Capsule.Tag(a0)
+	bne.w bad
+	moveq #0, d0
+	move.b Capsule.Payload(a0), d0
+	subi.w #runtime.COMPACT_I8, d0
+	cmpi.w #runtime.COMPACT_I64-runtime.COMPACT_I8, d0
+	bhi.w bad
+	adda.l d1, a0
+	cmpa.l a1, a0
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_END, -1(a0)
+	bne.w bad
+	subq.w #CAPSULE_HEADER_BYTES+2, d1  ; exclude the wrapper, opcode and End
+	lea LiteralWidths, a0
+	cmp.b 0(a0, d0.w), d1
+	bne.w bad
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
 done
+	movem.l (sp)+, d1/a0
 	tst.l d0
 	rts
-	.bend  ; singleSymbol
+LiteralWidths
+	.byte 1, 2, 4, 4, 8  ; COMPACT_I8 through COMPACT_I64
+	.align 2
+	.bend  ; literalCapsule
+
+; A0/A1=mutable private syntax view,D3=first source-name ID.
+; Normalize only explicit lexical source qualification, preserving package IDs
+; and reserved field/member facets. D0/CCR=status; other registers preserved.
+normalizeSyntax	.block
+	movem.l d1/a0-a2, -(sp)
+next
+	cmpa.l a1, a0
+	beq.w good
+	bhi.w bad
+	; Dot is one punctuation byte here; its following name remains a token.
+	cmpi.b #7, (a0)
+	bne.w framed
+	addq.l #1, a0
+	bra.w next
+framed
+	movea.l a0, a2
+	bsr.w rawTokenEnd
+	bne.w bad
+	cmpi.b #source.TOKEN_NAME_MAX, (a2)
+	bhi.w next
+	cmpi.b #source.QUALIFIED_NAME_QUALIFIER, source.NameToken.Qualifier(a2)
+	bne.w next
+	moveq #0, d1
+	move.w source.NameToken.Id(a2), d1
+	cmp.l d3, d1
+	blo.w next
+	clr.b source.NameToken.Qualifier(a2)
+	bra.w next
+good
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; normalizeSyntax
+
+; A0/A1=exact raw expression,D3=first source-name ID. Validate installed grammar
+; against a bounded private view; original lexical qualification remains intact.
+; Unknown calls/names stay syntax. D0/CCR=status; all other registers preserved.
+validateSyntax	.block
+	movem.l d1-d2/a0-a3, -(sp)
+	suba.w #source.MAX_LINE, sp
+	move.l a1, d2
+	sub.l a0, d2
+	bcs.w bad
+	beq.w bad
+	cmpi.l #source.MAX_LINE, d2
+	bhi.w bad
+	movea.l sp, a3
+	move.l d2, d1
+copy
+	move.b (a0)+, (a3)+
+	subq.l #1, d1
+	bne.w copy
+	movea.l a3, a1
+	movea.l sp, a0
+	bsr.w normalizeSyntax
+	bne.w bad
+	movea.l Workspace, a2
+	move.l a2, d0
+	beq.w bad
+	cmpi.l #WORKSPACE_BYTES, WorkspaceBytes
+	blo.w bad
+	move.l sp, compiler.Request.Tokens(a2)
+	move.l d2, compiler.Request.TokenBytes(a2)
+	bsr.w configureRequest
+	clr.l compiler.Request.Output(a2)
+	clr.l compiler.Request.OutputBytes(a2)
+	move.l #compiler.MODE_FIELDS, compiler.Request.Mode(a2)
+	movea.l a2, a0
+	jsr compiler.compile
+	tst.l d0
+	bne.w bad
+	cmp.l compiler.Request.Consumed(a2), d2
+	bne.w bad
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
+done
+	adda.w #source.MAX_LINE, sp
+	movem.l (sp)+, d1-d2/a0-a3
+	tst.l d0
+	rts
+	.bend  ; validateSyntax
 
 ; A0/A1=bounded raw tokens,A2=bare-member callback,A6=callback context.
 ; Callback: A0=context,D0=source ID => D0=status,D1=global member ID;
 ; preserves D2-D7/A0-A6. D0/CCR=status; other registers preserved.
 ; NAME+OPEN_BRACE only selects candidates. The shared grammar must accept
-; the candidate before its FIELD spans annotate exact source tokens. No other
+; the candidate before its field events annotate exact source tokens. No other
 ; source names acquire a field role, and failed parses never annotate keys.
 BIND_TOKEN_BYTES = source.MAX_LINE
 bindFields	.block
@@ -210,7 +288,7 @@ scan
 	sub.l a5, d0
 	cmpi.l #source.NAME_TOKEN_BYTES+1, d0
 	blo.w advance
-	cmpi.b #source.TOKEN_OPEN_BRACE, source.NAME_TOKEN_BYTES(a5)
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_BRACE, source.NAME_TOKEN_BYTES(a5)
 	bne.w advance
 	cmpi.l #BIND_TOKEN_BYTES, d0
 	bhi.w bad
@@ -250,29 +328,24 @@ parse
 	blo.w bad
 	move.l sp, compiler.Request.Tokens(a3)
 	move.l d7, compiler.Request.TokenBytes(a3)
-	move.l Program, compiler.Request.Program(a3)
-	move.l ProgramBytes, compiler.Request.ProgramBytes(a3)
-	lea ARENA(a3), a0
-	move.l a0, compiler.Request.Arena(a3)
-	move.l #ARENA_BYTES, compiler.Request.ArenaBytes(a3)
-	move.l #STEP_BUDGET, compiler.Request.StepBudget(a3)
-	lea COMPILER_WORK(a3), a0
-	move.l a0, compiler.Request.Scratch(a3)
-	move.l #compiler.SCRATCH_BYTES, compiler.Request.ScratchBytes(a3)
+	movea.l a3, a2
+	bsr.w configureRequest
+	clr.l compiler.Request.Output(a3)
+	clr.l compiler.Request.OutputBytes(a3)
+	move.l #compiler.MODE_FIELDS, compiler.Request.Mode(a3)
 	movea.l a3, a0
 	jsr compiler.compile
 	tst.l d0
 	bne.w advance
 	move.l compiler.Request.Consumed(a3), d5
-	move.l compiler.Request.Used(a3), d7
-	movea.l compiler.Request.Arena(a3), a3
+	move.l compiler.Request.FieldCount(a3), d7
+	movea.l compiler.Request.Scratch(a3), a3
+	adda.l #compiler.FIELDS, a3
 field
 	tst.l d7
 	beq.w candidateDone
-	cmpi.b #compiler.KIND_FIELD, compiler.Node.Kind(a3)
-	bne.w nextField
 	moveq #0, d4
-	move.w compiler.Node.SpanStart(a3), d4
+	move.w compiler.Field.Span(a3), d4
 	movea.l a5, a2
 	adda.l d4, a2
 	move.l a4, d0
@@ -285,7 +358,8 @@ field
 	; A literal key must retain its bare identity rather than its last component.
 	tst.b source.NameToken.Qualifier(a2)
 	bne.w bad
-	move.l compiler.Node.First(a3), d0
+	moveq #0, d0
+	move.w compiler.Field.Id(a3), d0
 	movea.l d6, a0
 	jsr (a6)
 	tst.l d0
@@ -293,8 +367,8 @@ field
 	move.w d1, source.NameToken.Id(a2)
 	move.b #source.FIELD_KEY_QUALIFIER, source.NameToken.Qualifier(a2)
 nextField
-	adda.l #compiler.NODE_BYTES, a3
-	subi.l #compiler.NODE_BYTES, d7
+	adda.l #compiler.FIELD_BYTES, a3
+	subq.l #1, d7
 	bra.w field
 candidateDone
 	tst.l d5
@@ -378,33 +452,147 @@ bad
 ; Preserves D1-D7/A1-A2/A4-A6. Failed output is uncommitted scratch.
 ; Wrapper: $81,u8 payload length, compact runtime expression (LE payloads).
 ; Installed workspace is transient and exclusive to the active session.
-; Shared EXVM owns grammar, the offset arena is transient, and only compact
-; evaluator bytes persist. Compiler/lowerer enforce independent syntax, arena,
-; program-step, output and evaluator-stack bounds. No source text is read.
+; Shared EXVM owns grammar and emits postfix bytes directly. Its fragment
+; starts and field events are transient. Syntax, construction, program-step,
+; output and evaluator-stack bounds remain independent. No source text is read.
 compile	.block
 	moveq #0, d0
 	bra.w compileMode
 	.bend  ; compile
 
-; Check the same syntax and lower operators, without constant evaluation.
+; Compile the same syntax and operators without constant evaluation.
 compileUnfolded	.block
 	moveq #1, d0
 	bra.w compileMode
 	.bend  ; compileUnfolded
 
-; Force canonical typed lowering when a bound symbol may carry a compound value.
+; Observe the authoritative grammar without binding/evaluation or emitted code.
+; Same bounded input/output ABI as compile; output is a SyntaxEvent tape.
+; Caller checks A0==input end when a whole operand is required.
+observeSyntax	.block
+	movem.l d1-d7/a1-a2/a4-a6, -(sp)
+	movea.l Workspace, a2
+	move.l a2, d0
+	beq.w bad
+	move.l a0, compiler.Request.Tokens(a2)
+	move.l a1, d0
+	sub.l a0, d0
+	bcs.w bad
+	move.l d0, compiler.Request.TokenBytes(a2)
+	bsr.w configureRequest
+	move.l #-1, compiler.Request.LenName(a2)
+	move.l a3, compiler.Request.Output(a2)
+	move.l a4, d0
+	sub.l a3, d0
+	bcs.w bad
+	move.l d0, compiler.Request.OutputBytes(a2)
+	move.l #compiler.MODE_SYNTAX, compiler.Request.Mode(a2)
+	movea.l a2, a0
+	jsr compiler.compile
+	bne.w bad
+	movea.l compiler.Request.Tokens(a2), a0
+	adda.l compiler.Request.Consumed(a2), a0
+	adda.l compiler.Request.Used(a2), a3
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a1-a2/a4-a6
+	tst.l d0
+	rts
+	.bend  ; observeSyntax
+
+; A0/A1=bounded packed syntax at an expression. D0/CCR=status, D1=packed
+; token offset of the root diagnostic span on success, -1 otherwise.
+; Input and all other registers are preserved. Grammar may stop at a delimiter.
+observeAnchor	.block
+	movem.l a0/a3-a4, -(sp)
+	suba.l a3, a3
+	suba.l a4, a4
+	bsr.w observeSyntax
+	bne.w bad
+	movea.l Workspace, a0
+	move.l compiler.Request.Anchor(a0), d1
+	bra.w done
+bad
+	moveq #-1, d1
+done
+	movem.l (sp)+, a0/a3-a4
+	tst.l d0
+	rts
+	.bend  ; observeAnchor
+
+; A0/A1=bounded tokens starting at one scalar. D0/CCR=0 when the authored
+; expression is composed only of literals. Preserves all other registers.
+; Normal compilation remains responsible for diagnostics and value semantics.
+isLiteral	.block
+	movem.l a0/a3-a4, -(sp)
+	suba.w #compiler.BUILD_LIMIT*compiler.SYNTAX_EVENT_BYTES, sp
+	movea.l sp, a3
+	lea compiler.BUILD_LIMIT*compiler.SYNTAX_EVENT_BYTES(a3), a4
+	bsr.w observeSyntax
+	bne.w other
+	movea.l sp, a0
+next
+	cmpa.l a3, a0
+	beq.w literal
+	move.b compiler.SyntaxEvent.Kind(a0), d0
+	cmpi.b #compiler.SYNTAX_NUMBER, d0
+	beq.w advance
+	cmpi.b #compiler.SYNTAX_STRING, d0
+	beq.w advance
+	cmpi.b #compiler.SYNTAX_UNARY, d0
+	blo.w other
+	cmpi.b #compiler.SYNTAX_LIST, d0
+	bls.w advance
+	cmpi.b #compiler.SYNTAX_STRUCT, d0
+	beq.w advance
+	cmpi.b #compiler.SYNTAX_FIELD, d0
+	bne.w other
+advance
+	adda.w #compiler.SYNTAX_EVENT_BYTES, a0
+	bra.w next
+literal
+	moveq #0, d0
+	bra.w done
+other
+	moveq #1, d0
+done
+	adda.w #compiler.BUILD_LIMIT*compiler.SYNTAX_EVENT_BYTES, sp
+	movem.l (sp)+, a0/a3-a4
+	tst.l d0
+	rts
+	.bend  ; isLiteral
+
+; Force canonical typed emission when a bound symbol may carry a compound value.
 ; Same ABI as compile; scalar arithmetic is then checked by the typed runtime.
 compileValue	.block
 	moveq #2, d0
 	bra.w compileMode
 	.bend  ; compileValue
 
-; Typed lowering with all scalar constant evaluation deferred.
+; Typed emission with all scalar constant evaluation deferred.
 compileValueUnfolded	.block
 	moveq #3, d0
 	bra.w compileMode
 	.bend  ; compileValueUnfolded
 	.priv
+; A2=validated session workspace. Install shared immutable compiler context.
+; Preserves all registers and leaves caller-selected tokens/output/mode intact.
+configureRequest	.block
+	move.l a0, -(sp)
+	move.l Program, compiler.Request.Program(a2)
+	move.l ProgramBytes, compiler.Request.ProgramBytes(a2)
+	move.l LenName, compiler.Request.LenName(a2)
+	move.l #STEP_BUDGET, compiler.Request.StepBudget(a2)
+	lea COMPILER_WORK(a2), a0
+	move.l a0, compiler.Request.Scratch(a2)
+	move.l #compiler.SCRATCH_BYTES, compiler.Request.ScratchBytes(a2)
+	movea.l (sp)+, a0
+	rts
+	.bend  ; configureRequest
+
 compileMode	.block
 	.HOTSPOT_ENTER #HOTSPOT_EXPRESSION_COMPILE
 	movem.l d1-d7/a1-a2/a4-a6, -(sp)
@@ -436,77 +624,52 @@ modeReady
 	bcs.w malformed
 	move.l a0, compiler.Request.Tokens(a2)
 	move.l d1, compiler.Request.TokenBytes(a2)
-	move.l Program, compiler.Request.Program(a2)
-	move.l ProgramBytes, compiler.Request.ProgramBytes(a2)
-	lea ARENA(a2), a0
-	move.l a0, compiler.Request.Arena(a2)
-	move.l #ARENA_BYTES, compiler.Request.ArenaBytes(a2)
-	move.l #STEP_BUDGET, compiler.Request.StepBudget(a2)
-	lea COMPILER_WORK(a2), a0
-	move.l a0, compiler.Request.Scratch(a2)
-	move.l #compiler.SCRATCH_BYTES, compiler.Request.ScratchBytes(a2)
+	bsr.w configureRequest
+	; The one-byte capsule length bounds the unoptimized recipe as before.
+	move.l a4, d0
+	sub.l a6, d0
+	subq.l #2, d0
+	cmpi.l #255, d0
+	bls.w bounded
+	move.l #255, d0
+bounded
+	lea 2(a6), a0
+	move.l a0, compiler.Request.Output(a2)
+	move.l d0, compiler.Request.OutputBytes(a2)
+	move.l #compiler.MODE_SCALAR, compiler.Request.Mode(a2)
+	btst #1, d4
+	beq.w modeConfigured
+	move.l #compiler.MODE_TYPED, compiler.Request.Mode(a2)
+modeConfigured
+compileRecipe
 	movea.l a2, a0
 	jsr compiler.compile
 	tst.l d0
-	beq.w lower
+	beq.w compiled
+	cmpi.l #compiler.STATUS_UNSUPPORTED, d0
+	bne.w compileFailed
+	tst.l compiler.Request.Mode(a2)
+	bne.w malformed
+	; Compound syntax retries the same package grammar with typed operand IDs.
+	move.l #compiler.MODE_TYPED, compiler.Request.Mode(a2)
+	bra.w compileRecipe
+compileFailed
+	cmpi.l #compiler.STATUS_OUTPUT, d0
+	beq.w output
 	cmpi.l #compiler.STATUS_DEPTH, d0
 	beq.w depth
 	cmpi.l #compiler.STATUS_STEPS, d0
 	beq.w depth
 	bra.w malformed
-lower
-	; The canonical payload must fit the existing one-byte wrapper before
-	; folding. Limiting scratch output preserves the previous compiler bound.
-	move.l a6, d0
-	addi.l #257, d0
-	bcs.w output
-	cmp.l a4, d0
-	bhi.w bounded
-	movea.l d0, a4
-bounded
+compiled
 	lea 2(a6), a3
-	movea.l compiler.Request.Arena(a2), a0
-	move.l compiler.Request.Used(a2), d0
-	move.l compiler.Request.Root(a2), d1
-	lea COMPILER_WORK(a2), a1
-	move.l #compiler.SCRATCH_BYTES, d2
-	btst #1, d4
-	bne.w lowerValue
-	jsr lowering.lower
-	tst.l d0
+	move.l compiler.Request.Used(a2), d1
+	adda.l d1, a3
+	tst.l compiler.Request.Mode(a2)
 	beq.w prepare
-	cmpi.l #lowering.STATUS_MALFORMED, d0
-	bne.w lowerFailed
-lowerValue
-	; Value selection and compound trees use canonical typed operations;
-	; these preserve cell kind/provenance and bypass scalar constant folding.
-	lea 2(a6), a3
-	movea.l compiler.Request.Arena(a2), a0
-	move.l compiler.Request.Used(a2), d0
-	move.l compiler.Request.Root(a2), d1
-	lea COMPILER_WORK(a2), a1
-	move.l #compiler.SCRATCH_BYTES, d2
-	move.l d4, -(sp)
-	move.l LenName, d4
-	move.l a6, -(sp)
-	movea.l a2, a6
-	jsr lowering.lowerValue
-	movea.l (sp)+, a6
-	move.l (sp)+, d4
-	tst.l d0
-	bne.w lowerFailed
-	move.l a3, d1
-	sub.l a6, d1
-	subq.l #2, d1
 	move.b #VALUE_TAG, (a6)
 	move.b d1, 1(a6)
 	bra.w compiledValue
-lowerFailed
-	cmpi.l #lowering.STATUS_OUTPUT, d0
-	beq.w output
-	cmpi.l #lowering.STATUS_DEPTH, d0
-	beq.w depth
-	bra.w malformed
 prepare
 	move.l a3, d0
 	sub.l a6, d0
@@ -780,10 +943,36 @@ notLeaf
 	rts
 	.bend  ; bareTypeScalar
 
+; A0=already validated bare compiled symbol,A2=Frame. D4=instability.
+; Preserve the leaf's scalar result and cursor; no additional evaluation occurs.
+leafStability	.block
+	movem.l d0-d2/a0, -(sp)
+	moveq #0, d1
+	move.b 2(a0), d1
+	lsl.w #8, d1
+	move.b 1(a0), d1
+	movea.l Frame.Owner(a2), a0
+	btst #typed.SOURCE_AVAILABILITY_POLICY_BIT, EXPRESSION_POLICY+1(a2)
+	beq.w finalized
+	jsr values.getSourceReady
+	bra.w observed
+finalized
+	jsr values.getFinalized
+observed
+	moveq #0, d4
+	tst.l d2
+	bne.w done
+	moveq #1, d4
+done
+	movem.l (sp)+, d0-d2/a0
+	tst.l d0
+	rts
+	.bend  ; leafStability
+
 ; Generate both entry points from one body. The ordinary evaluator retains
 ; its register ABI and instruction sequence; the target predicate additionally
 ; consumes the symbol-presence result already computed by ExprVM.
-EVALUATE	.macro saved, compound=0
+EVALUATE	.macro saved, compound=0, stability=0
 	movem.l .saved, -(sp)
 	.MEMORY_WORK #1, #1
 	move.l a1, d0
@@ -814,9 +1003,18 @@ EVALUATE	.macro saved, compound=0
 	.if .compound == 0
 	bsr.w bareTypeScalar
 	bne.w compactAlias
+	.if .stability
+	bsr.w leafStability
+	.if .stability == 2
+	add.l d4, d4
+	ori.l #1, d4
+	.endif
+	.endif
 	movea.l a4, a0
 	bra.w done
 compactAlias
+	btst #typed.SOURCE_PROVISIONAL_POLICY_BIT, EXPRESSION_POLICY+1(a5)
+	bne.w compactScalar
 	; Compact bare record aliases project their canonical default cell.
 	cmpi.l #4, d3
 	bne.w compactScalar
@@ -857,6 +1055,13 @@ compactAlias
 	moveq #1, d2
 compactAliasResolved
 	moveq #1, d4  ; evaluateWithSymbols exposes the compact alias symbol read
+	.if .stability
+	bsr.w leafStability
+	.if .stability == 2
+	add.l d4, d4
+	ori.l #1, d4
+	.endif
+	.endif
 	movea.l a4, a0
 	bra.w done
 compactAliasChecked
@@ -950,7 +1155,15 @@ compactEvaluate
 	move.l values.Owner.Arena+memory.Block.Used(a6), d5
 	.endif
 	move.l d3, d0
+	.if .stability == 2
+	jsr typed.evaluateCompactObservations
+	.else
+	.if .stability
+	jsr typed.evaluateCompactStability
+	.else
 	jsr typed.evaluateCompact
+	.endif
+	.endif
 	tst.l d0
 	bne.w done
 	bra.w typedResult
@@ -958,19 +1171,19 @@ compactNumeric
 	movea.l a4, a0
 	suba.l d3, a0
 	move.l d3, d0
-	move.l Frame.Count(a5), d1
-	move.l Frame.Pc(a5), d2
-	movea.l Frame.Values(a5), a2
-	movea.l Frame.Defined(a5), a6
-	jsr runtime.evalCompact64
-	tst.l d0
-	bne.w evaluated
-	jsr runtime.exprvmGetLastResultHighV1
-	move.l d1, Frame.High(a5)
-evaluated
+	suba.l #typed.SCALAR_WORK_BYTES, sp
+	movea.l sp, a1
+	.if .stability == 2
+	jsr typed.evaluateScalarCompactObservations
+	.else
+	.if .stability
+	jsr typed.evaluateScalarCompactStability
+	.else
+	jsr typed.evaluateScalarCompact
+	.endif
+	.endif
+	adda.l #typed.SCALAR_WORK_BYTES, sp
 	movea.l a4, a0
-	move.l d3, d1
-	move.l d5, d2
 	bra.w done
 typedValue
 	moveq #0, d3
@@ -982,6 +1195,13 @@ typedValue
 	.if .compound == 0
 	bsr.w bareTypeScalar
 	bne.w canonicalValue
+	.if .stability
+	bsr.w leafStability
+	.if .stability == 2
+	add.l d4, d4
+	ori.l #1, d4
+	.endif
+	.endif
 	adda.l d3, a0
 	bra.w done
 canonicalValue
@@ -991,7 +1211,15 @@ canonicalValue
 	move.l values.Owner.Arena+memory.Block.Used(a6), d5
 	.endif
 	move.l d3, d0
+	.if .stability == 2
+	jsr typed.evaluateAssemblerObservations
+	.else
+	.if .stability
+	jsr typed.evaluateAssemblerStability
+	.else
 	jsr typed.evaluateAssembler
+	.endif
+	.endif
 	tst.l d0
 	bne.w done
 typedResult
@@ -1054,6 +1282,100 @@ evaluateWithSymbols	.block
 	.EVALUATE d3/d5-d7/a1-a6
 	.bend  ; evaluateWithSymbols
 
+; Selection predicate variant: D4 bit0=presence, bit1=instability.
+; Both facts come from the same evaluation and preserve reference consumption.
+evaluateWithObservations	.block
+	.EVALUATE d3/d5-d7/a1-a6, 0, 2
+	.bend  ; evaluateWithObservations
+
+; Selection variant: D4=unavailable or not finalized in the active epoch.
+; The caller applies package widening policy; ordinary presence is unchanged.
+evaluateWithStability	.block
+	.EVALUATE d3/d5-d7/a1-a6, 0, 1
+	.bend  ; evaluateWithStability
+
+; Stability ABI with D5=placed origin and Frame.Pc already section-relative.
+; Only scalar results can select acquisition. ExprVM checks and projects each
+; direct section label without changing the live symbol cells.
+evaluateWithSectionOffsets	.block
+	movem.l d3/d5-d7/a6, -(sp)
+	move.l d5, d7
+	moveq #1, d5
+	bsr.w evaluateTransient
+	bne.w done
+	tst.l d3
+	beq.w done
+	moveq #STATUS_MALFORMED, d0
+done
+	movem.l (sp)+, d3/d5-d7/a6
+	tst.l d0
+	rts
+	.bend  ; evaluateWithSectionOffsets
+
+; A0/A1=compiled expression/end,A2=Frame. Test a defined, finalized value
+; of any supported kind without retaining its descriptor or changing Frame.
+; D0/CCR=0, D1=availability. Other registers preserved.
+testAvailability	.block
+	movem.l d2-d7/a0/a6, -(sp)
+	move.l Frame.High(a2), -(sp)
+	move.l Frame.Provenance(a2), -(sp)
+	moveq #0, d5
+	bsr.w evaluateTransient
+	bne.w unavailable
+	or.l d4, d2
+	bne.w unavailable
+	moveq #1, d1
+	bra.w done
+unavailable
+	moveq #0, d1
+done
+	move.l (sp)+, Frame.Provenance(a2)
+	move.l (sp)+, Frame.High(a2)
+	movem.l (sp)+, d2-d7/a0/a6
+	moveq #0, d0
+	rts
+	.bend  ; testAvailability
+
+	.priv
+; A0/A1=wrapper/end,A2=Frame,D5=section-offset mode,D7=placed origin.
+; Share capsule validation and rewind temporary values after either probe.
+evaluateTransient	.block
+	bsr.w capsuleSpan
+	bne.w done
+	movea.l Frame.Owner(a2), a6
+	cmpa.w #0, a6
+	beq.w bad
+	move.l values.Owner.Arena+memory.Block.Used(a6), d6
+	subq.l #CAPSULE_HEADER_BYTES, d1
+	move.l d1, d0
+	cmpi.b #COMPILED_TAG, Capsule.Tag(a0)
+	lea CAPSULE_HEADER_BYTES(a0), a0
+	bne.w value
+	tst.l d5
+	beq.w compactStable
+	jsr typed.evaluateCompactOffsets
+	bra.w evaluated
+compactStable
+	jsr typed.evaluateCompactStability
+	bra.w evaluated
+value
+	tst.l d5
+	beq.w valueStable
+	jsr typed.evaluateAssemblerOffsets
+	bra.w evaluated
+valueStable
+	jsr typed.evaluateAssemblerStability
+evaluated
+	move.l d6, values.Owner.Arena+memory.Block.Used(a6)
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
+done
+	tst.l d0
+	rts
+	.bend  ; evaluateTransient
+
+	.pub
 ; Declaration value variant: Kind is explicit; Low is an arena offset for
 ; compounds. Scalars retain the original signed64 cell representation.
 ; Lists must have scalar-projectable items at this assembler boundary; shared

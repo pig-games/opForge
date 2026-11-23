@@ -3,6 +3,7 @@
 	.module opforge.vm.prvm.runtime
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.use opforge.vm.prvm.macro_runtime as macro_runtime
 	.pub
 	.include "../../debug/telemetry_macros.i"
@@ -22,8 +23,20 @@ PRVM_OPERATOR_EQ                    = 2
 PRVM_OPERATOR_MULTIPLY              = 3
 
 PRVM_RESUME_MAGIC                   = $50525253
-PRVM_RESUME_VERSION                 = 2
-PRVM_RESUME_LOCAL_STATE             = 40
+
+Resume	.struct
+Magic	.long ?
+Bytes	.word ?
+Continuation	.long ?
+SlotIndex	.long ?
+ProgramCursor	.long ?
+ResultCount	.long ?
+TokenCursor	.long ?
+OperandCount	.long ?
+StartToken	.long ?
+EndToken	.long ?
+.endstruct
+PRVM_RESUME_LOCAL_STATE             = Resume.EndToken+4
 PRVM_CONTINUATION_PARSE_OPERAND     = 1
 
 PRVM_OPCODE_END                     = $00
@@ -137,8 +150,6 @@ prvmRun68000	.block
 
 	cmpi.w #abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, abi.PRVM_FRAME_ENTRY_KIND(a0)
 	beq macroEntry
-	cmpi.w #abi.PRVM_ENTRY_KIND_PACKED_MACRO, abi.PRVM_FRAME_ENTRY_KIND(a0)
-	beq macroEntry
 	cmpi.w #abi.PRVM_ENTRY_KIND_MACRO_FRAGMENTS, abi.PRVM_FRAME_ENTRY_KIND(a0)
 	beq macroEntry
 
@@ -153,14 +164,8 @@ clearLocals
 	dbra d0, clearLocals
 	clr.l d2
 
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)  ; reject frames from another native ABI surface
+	jsr request.header
 	bne invalidArgumentWithLocals
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne invalidArgumentWithLocals
-	moveq #0, d0
-	move.w abi.PRVM_FRAME_FRAME_SIZE(a4), d0
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	blt invalidArgumentWithLocals
 	cmpi.w #abi.PRVM_CALL_MODE_START, abi.PRVM_FRAME_CALL_MODE(a4)
 	beq validateEntryKind
 	cmpi.w #abi.PRVM_CALL_MODE_RESUME, abi.PRVM_FRAME_CALL_MODE(a4)
@@ -170,8 +175,6 @@ validateEntryKind
 	bne entryBoundary
 	cmpi.w #abi.PRVM_TOKEN_RECORD_SIZE, abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a4)
 	bne invalidArgumentWithLocals
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)  ; keep parser bytecode/result contract explicit
-	bne invalidProgramAtCursor
 	tst.l abi.PRVM_FRAME_FLAGS(a4)
 	bne invalidArgumentWithLocals
 
@@ -659,13 +662,11 @@ requestOperandAtCursor
 
 resumeFromExpression
 	movea.l abi.PRVM_FRAME_RESUME_PTR(a4), a2
-	cmpi.l #PRVM_RESUME_MAGIC, 0(a2)
+	cmpi.l #PRVM_RESUME_MAGIC, Resume.Magic(a2)
 	bne invalidResume
-	cmpi.w #PRVM_RESUME_VERSION, 4(a2)
+	cmpi.w #PRVM_RESUME_STATE_SIZE, Resume.Bytes(a2)
 	bne invalidResume
-	cmpi.w #PRVM_RESUME_STATE_SIZE, 6(a2)
-	bne invalidResume
-	cmpi.l #PRVM_CONTINUATION_PARSE_OPERAND, 8(a2)
+	cmpi.l #PRVM_CONTINUATION_PARSE_OPERAND, Resume.Continuation(a2)
 	bne invalidResume
 	lea PRVM_RESUME_LOCAL_STATE(a2), a0
 	movea.l a3, a1
@@ -673,31 +674,31 @@ resumeFromExpression
 restoreLocals
 	move.l (a0)+, (a1)+
 	dbra d7, restoreLocals
-	move.l 12(a2), d0
+	move.l Resume.SlotIndex(a2), d0
 	cmp.l LOCAL_EXPR_SLOT_INDEX(a3), d0
 	bne invalidResume
-	move.l 28(a2), d0
+	move.l Resume.OperandCount(a2), d0
 	cmp.l LOCAL_OPERAND_COUNT(a3), d0
 	bne invalidResume
-	move.l 32(a2), d0
+	move.l Resume.StartToken(a2), d0
 	cmp.l LOCAL_EXPR_START_TOKEN(a3), d0
 	bne invalidResume
-	move.l 36(a2), d0
+	move.l Resume.EndToken(a2), d0
 	cmp.l LOCAL_EXPR_END_TOKEN(a3), d0
 	bne invalidResume
-	move.l 12(a2), LOCAL_EXPR_SLOT_INDEX(a3)
-	move.l 20(a2), d2
-	move.l 24(a2), d1
-	move.l 28(a2), LOCAL_OPERAND_COUNT(a3)
-	move.l 32(a2), LOCAL_EXPR_START_TOKEN(a3)
-	move.l 36(a2), LOCAL_EXPR_END_TOKEN(a3)
+	move.l Resume.SlotIndex(a2), LOCAL_EXPR_SLOT_INDEX(a3)
+	move.l Resume.ResultCount(a2), d2
+	move.l Resume.TokenCursor(a2), d1
+	move.l Resume.OperandCount(a2), LOCAL_OPERAND_COUNT(a3)
+	move.l Resume.StartToken(a2), LOCAL_EXPR_START_TOKEN(a3)
+	move.l Resume.EndToken(a2), LOCAL_EXPR_END_TOKEN(a3)
 	bsr.w validateResumeLocals
 	bne invalidResume
-	move.l 16(a2), d0
+	move.l Resume.ProgramCursor(a2), d0
 	bsr.w validateContinuationPc
 	bne invalidResume
 	move.l abi.PRVM_FRAME_PROGRAM_PTR(a4), d0
-	add.l 16(a2), d0
+	add.l Resume.ProgramCursor(a2), d0
 	bcs invalidResume
 	movea.l d0, a5
 	cmpa.l a6, a5
@@ -708,7 +709,6 @@ restoreLocals
 	bne returnWithLocals
 	move.w 0(a1), -(sp)
 	bsr.w emitOperandExprSlot
-	tst.l d0
 	bne resumeEmitFailed
 	move.w (sp)+, d7
 	move.l LOCAL_OPERAND_COUNT(a3), d0
@@ -1449,12 +1449,11 @@ return
 writeExpressionRequest	.block
 	movem.l d1-d2/a1-a2, -(sp)
 	movea.l abi.PRVM_FRAME_EXPR_REQUEST_PTR(a4), a2
-	move.w #abi.PRVM_EXPR_REQUEST_VERSION_V2, 0(a2)
-	move.w #abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, 2(a2)
-	move.l LOCAL_SCAN_INDEX(a3), 4(a2)
-	move.l LOCAL_EXPR_SLOT_INDEX(a3), 8(a2)
-	move.l LOCAL_EXPR_START_TOKEN(a3), 12(a2)
-	move.l LOCAL_EXPR_END_TOKEN(a3), 16(a2)
+	move.w #abi.PRVM_EXPR_REQUEST_MODE_DYNAMIC, abi.ExprRequest.Mode(a2)
+	move.l LOCAL_SCAN_INDEX(a3), abi.ExprRequest.OperandIndex(a2)
+	move.l LOCAL_EXPR_SLOT_INDEX(a3), abi.ExprRequest.SlotIndex(a2)
+	move.l LOCAL_EXPR_START_TOKEN(a3), abi.ExprRequest.StartToken(a2)
+	move.l LOCAL_EXPR_END_TOKEN(a3), abi.ExprRequest.EndToken(a2)
 	move.l LOCAL_EXPR_START_TOKEN(a3), d0
 	cmp.l d4, d0
 	bcc endSpan
@@ -1477,18 +1476,18 @@ writeSingleTokenSpan
 	move.l 8(a1), d2
 
 writeSpan
-	move.l abi.PRVM_FRAME_LINE_NUM(a4), 20(a2)
-	move.l d1, 24(a2)
-	move.l d2, 28(a2)
+	move.l abi.PRVM_FRAME_LINE_NUM(a4), abi.ExprRequest.Line(a2)
+	move.l d1, abi.ExprRequest.SourceStart(a2)
+	move.l d2, abi.ExprRequest.SourceEnd(a2)
 	clr.l d0
 	bra.s returnOk
 
 endSpan
-	move.l abi.PRVM_FRAME_LINE_NUM(a4), 20(a2)
+	move.l abi.PRVM_FRAME_LINE_NUM(a4), abi.ExprRequest.Line(a2)
 	move.l abi.PRVM_FRAME_SOURCE_LEN(a4), d0
 	addq.l #1, d0
-	move.l d0, 24(a2)
-	move.l d0, 28(a2)
+	move.l d0, abi.ExprRequest.SourceStart(a2)
+	move.l d0, abi.ExprRequest.SourceEnd(a2)
 	clr.l d0
 	bra.s returnOk
 
@@ -1503,19 +1502,18 @@ returnOk
 
 writeResumeState	.block
 	movea.l abi.PRVM_FRAME_RESUME_PTR(a4), a2
-	move.l #PRVM_RESUME_MAGIC, 0(a2)
-	move.w #PRVM_RESUME_VERSION, 4(a2)
-	move.w #PRVM_RESUME_STATE_SIZE, 6(a2)
-	move.l #PRVM_CONTINUATION_PARSE_OPERAND, 8(a2)
-	move.l LOCAL_EXPR_SLOT_INDEX(a3), 12(a2)
+	move.l #PRVM_RESUME_MAGIC, Resume.Magic(a2)
+	move.w #PRVM_RESUME_STATE_SIZE, Resume.Bytes(a2)
+	move.l #PRVM_CONTINUATION_PARSE_OPERAND, Resume.Continuation(a2)
+	move.l LOCAL_EXPR_SLOT_INDEX(a3), Resume.SlotIndex(a2)
 	move.l a5, d0
 	sub.l abi.PRVM_FRAME_PROGRAM_PTR(a4), d0
-	move.l d0, 16(a2)
-	move.l d2, 20(a2)
-	move.l d1, 24(a2)
-	move.l LOCAL_OPERAND_COUNT(a3), 28(a2)
-	move.l LOCAL_EXPR_START_TOKEN(a3), 32(a2)
-	move.l LOCAL_EXPR_END_TOKEN(a3), 36(a2)
+	move.l d0, Resume.ProgramCursor(a2)
+	move.l d2, Resume.ResultCount(a2)
+	move.l d1, Resume.TokenCursor(a2)
+	move.l LOCAL_OPERAND_COUNT(a3), Resume.OperandCount(a2)
+	move.l LOCAL_EXPR_START_TOKEN(a3), Resume.StartToken(a2)
+	move.l LOCAL_EXPR_END_TOKEN(a3), Resume.EndToken(a2)
 	lea PRVM_RESUME_LOCAL_STATE(a2), a0
 	movea.l a3, a1
 	move.w #LOCAL_SIZE / 4 - 1, d7

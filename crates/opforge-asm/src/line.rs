@@ -5,9 +5,9 @@ use crate::error::{AsmError, AsmErrorKind, Diagnostic, Fixit, LineStatus, Severi
 use crate::opasm::{self, StatementRequest};
 use crate::output::{
     format_addr, section_kind_name, BinOutputSpec, ExportSectionsDirective, ExportSectionsFormat,
-    ExportSectionsInclude, HunkMemoryType, LinkerOutputDirective, MapFileDirective, MapSymbolsMode,
-    PlacedSectionInfo, PlacementDirective, RegionState, RootMetadata, SectionKind, SectionOptions,
-    SectionState,
+    ExportSectionsInclude, HunkListingSections, HunkMemoryType, LinkerOutputDirective,
+    MapFileDirective, MapSymbolsMode, PlacedSectionInfo, PlacementDirective, RegionState,
+    RootMetadata, SectionKind, SectionOptions, SectionState,
 };
 use crate::phase_profile::{self, PhaseBucket, PhaseScopeGuard};
 use crate::prepared_line::PreparedLine;
@@ -19,6 +19,7 @@ use crate::runtime_config::{
 use crate::runtime_model::{
     build_execution_model as build_opthread_execution_model,
     build_execution_model_for_request as build_opthread_execution_model_for_request,
+    FamilyRuntimeModels, RuntimeModelRef,
 };
 use crate::state::{
     build_package_register_checker, build_register_checker, ActiveStructDefinition,
@@ -42,13 +43,16 @@ use families::m68k::FamilyOperand as M68KFamilyOperand;
 use families::mos6502::module::FAMILY_ID as MOS6502_FAMILY_ID;
 use opcore::conditional::{ConditionalBlockKind, ConditionalSubType};
 use opcore::conditional::{ConditionalContext, ConditionalStack};
-use opcore::expression::{expr_span, parse_number_text, AstEvalError, AstEvalErrorKind};
+use opcore::expression::{
+    expr_span, expression_contains, parse_number_text, AstEvalError, AstEvalErrorKind,
+};
 use opcore::imports::module_import_from_parser;
 use opcore::parser as asm_parser;
-use opcore::parser::{AssignOp, Expr, Label, LineAst, ParseError};
+use opcore::parser::{AssignOp, Expr, Label, LineAst, ParseError, UseItem, UseParam};
 use opcore::parser::{BinaryOp, UnaryOp};
 use opcore::struct_table::StructTable;
 use opcore::tokenizer::{ConditionalKind, Span};
+use package::EncodingEndian;
 #[cfg(not(feature = "vm-runtime-only"))]
 use registry::cpu::CpuFamily;
 use registry::cpu::CpuType;
@@ -57,6 +61,7 @@ use registry::family::AssemblerContext;
 use registry::registry::{FamilyOperandSet, OperandSet, ResolvedPipeline};
 use registry::registry::{ModuleRegistry, RegistryError};
 use registry::syntax::RegisterChecker;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -70,7 +75,9 @@ use types::symbol::{
     SymbolVisibility,
 };
 use types::text_encoding::TextEncodingRegistry;
-use vm::output_model::{OutputFixupRecord, IMPLICIT_HUNK_CODE_SECTION_NAME};
+use vm::output_model::{
+    resolve_flat_bytes, OutputFixupRecord, OutputFixupSource, IMPLICIT_HUNK_CODE_SECTION_NAME,
+};
 use vm::vm_opasm::HierarchyExecutionModel;
 
 thread_local! {
@@ -267,6 +274,7 @@ pub struct AsmLine<'a> {
     line_end_token: Option<String>,
     pub bytes: Vec<u8>,
     pending_output_fixups: Vec<OutputFixupRecord>,
+    pub(crate) hunk_listing_sections: Option<HunkListingSections<'a>>,
     // Capture-time origins differ from final placement during stabilization.
     section_symbol_starts: HashMap<String, u32>,
     start_addr: u32,
@@ -276,7 +284,7 @@ pub struct AsmLine<'a> {
     mnemonic: Option<String>,
     pub(crate) current_unit_symbol: Option<String>,
     seeded_schema_names: HashSet<String>,
-    pub(crate) schema_layout_pending: bool,
+    pub(crate) layout_retry_requested: Cell<bool>,
     pub(crate) schema_replay_uses: Vec<SchemaReplayUse>,
     // Provisional bindings are unavailable values, never executed ownership or
     // immutable replay certificates. Both sets belong to this layout traversal.
@@ -302,6 +310,8 @@ pub struct AsmLine<'a> {
     pub opthread_expr_parser_opt_in_families: Vec<String>,
     pub opthread_expr_parser_force_host_families: Vec<String>,
     pub opthread_execution_model: Option<HierarchyExecutionModel>,
+    runtime_family_models: Option<Rc<FamilyRuntimeModels>>,
+    runtime_profile_ready: bool,
     text_encoding_registry: TextEncodingRegistry,
     active_text_encoding: String,
     encoding_scope_stack: Vec<EncodingScopeState>,
@@ -495,6 +505,7 @@ impl<'a> AsmLine<'a> {
             line_end_token: None,
             bytes: Vec::with_capacity(256),
             pending_output_fixups: Vec::new(),
+            hunk_listing_sections: None,
             section_symbol_starts: HashMap::new(),
             start_addr: 0,
             aux_value: 0,
@@ -503,7 +514,7 @@ impl<'a> AsmLine<'a> {
             mnemonic: None,
             current_unit_symbol: None,
             seeded_schema_names: HashSet::new(),
-            schema_layout_pending: false,
+            layout_retry_requested: Cell::new(false),
             schema_replay_uses: Vec::new(),
             deferred_value_names: HashSet::new(),
             deferred_declaration_names: HashSet::new(),
@@ -531,6 +542,8 @@ impl<'a> AsmLine<'a> {
             opthread_expr_parser_opt_in_families: expr_parser_opt_in_families_from_env(),
             opthread_expr_parser_force_host_families: expr_parser_force_host_families_from_env(),
             opthread_execution_model,
+            runtime_family_models: None,
+            runtime_profile_ready: false,
             text_encoding_registry,
             active_text_encoding,
             encoding_scope_stack: Vec::new(),
@@ -540,15 +553,41 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn set_runtime_package_path(&mut self, opasm_package_path: Option<&Path>) {
+        self.runtime_family_models = None;
         self.runtime_package_cache_key = opasm_package_path
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if let Some(models) = FamilyRuntimeModels::for_request(self.registry, opasm_package_path) {
+            self.opthread_execution_model = None;
+            self.set_runtime_family_models(Rc::new(models));
+            return;
+        }
         self.opthread_execution_model =
             build_opthread_execution_model_for_request(self.registry, self.cpu, opasm_package_path);
+        self.refresh_register_checker();
+    }
+
+    pub(crate) fn set_runtime_family_models(&mut self, models: Rc<FamilyRuntimeModels>) {
+        self.runtime_package_cache_key = models.directory().to_string_lossy().into_owned();
+        self.runtime_family_models = Some(models);
+        self.reset_cpu_runtime_profile();
+        self.refresh_register_checker();
+    }
+
+    pub(crate) fn current_runtime_model(&self) -> Option<RuntimeModelRef<'_>> {
+        match &self.runtime_family_models {
+            Some(models) => models.loaded_model(self.cpu).map(RuntimeModelRef::Family),
+            None => self
+                .opthread_execution_model
+                .as_ref()
+                .map(RuntimeModelRef::Local),
+        }
+    }
+
+    fn refresh_register_checker(&mut self) {
         self.register_checker = self
-            .opthread_execution_model
-            .as_ref()
-            .and_then(|model| build_package_register_checker(model, self.cpu))
+            .current_runtime_model()
+            .and_then(|model| build_package_register_checker(&model, self.cpu))
             .unwrap_or_else(|| build_register_checker(self.registry, self.cpu));
     }
 
@@ -676,7 +715,41 @@ impl<'a> AsmLine<'a> {
         line_num: u32,
         cache_key: Option<RuntimeParseCacheKey>,
     ) -> Result<CachedRuntimeParseResult, ParseError> {
-        let model = self.opthread_execution_model.as_ref().ok_or_else(|| {
+        let mut model = self.current_runtime_model();
+        let mut initial_register_checker = None;
+        if let Some(models) = self
+            .runtime_family_models
+            .as_ref()
+            .filter(|_| model.is_none())
+        {
+            // A CPU-neutral preamble can select a target without loading the
+            // implicit default CPU. A target-dependent statement uses its model.
+            if let Ok(parsed) = opasm::parse_statement(StatementRequest::new(line, line_num)) {
+                if self.cpu_neutral_preamble(&parsed.ast) {
+                    return Ok(CachedRuntimeParseResult {
+                        ast: parsed.ast,
+                        end_span: parsed.end_span,
+                        end_token_text: parsed.end_token_text,
+                        processing_trace: None,
+                        lockstep_report: None,
+                    });
+                }
+            }
+            let selected = models.model(self.cpu).map_err(|message| ParseError {
+                message,
+                span: Span {
+                    line: line_num,
+                    col_start: 1,
+                    col_end: 1,
+                },
+            })?;
+            initial_register_checker = build_package_register_checker(&selected, self.cpu);
+            model = Some(RuntimeModelRef::Family(selected));
+        }
+        let register_checker = initial_register_checker
+            .as_ref()
+            .unwrap_or(&self.register_checker);
+        let model = model.ok_or_else(|| {
             let family_id = Self::resolve_pipeline_for_cpu(self.registry, self.cpu)
                 .map(|pipeline| pipeline.family_id.as_str().to_string())
                 .unwrap_or_else(|_| self.cpu.as_str().to_string());
@@ -696,23 +769,23 @@ impl<'a> AsmLine<'a> {
         let parse_started_at = std::time::Instant::now();
         let parsed_line = if let Some(router) = &self.runtime_line_router {
             router.parse_line(
-                model,
+                &model,
                 self.cpu.as_str(),
                 line,
                 line_num,
-                &self.register_checker,
+                register_checker,
                 self.collect_runtime_traces,
             )
         } else {
             opasm::process_statement(
                 StatementRequest::new(line, line_num)
                     .with_execution_mode(ExecutionMode::Vm)
-                    .with_model(model, self.cpu.as_str(), None)
+                    .with_model(&model, self.cpu.as_str(), None)
                     .with_expr_parser_rollout_overrides(
                         &self.opthread_expr_parser_opt_in_families,
                         &self.opthread_expr_parser_force_host_families,
                     )
-                    .with_register_checker(&self.register_checker)
+                    .with_register_checker(register_checker)
                     .with_processing_trace(self.collect_runtime_traces),
                 None,
             )
@@ -852,6 +925,23 @@ impl<'a> AsmLine<'a> {
         &self.bytes
     }
 
+    pub(crate) fn listing_bytes(&self) -> Cow<'_, [u8]> {
+        if self.pending_output_fixups.is_empty() {
+            return Cow::Borrowed(&self.bytes);
+        }
+        let hunk_source = self
+            .hunk_listing_sections
+            .as_ref()
+            .zip(self.current_section_name())
+            .map(|(hunk, name)| (hunk, self.hunk_output_section(name)));
+        let fixups = self.pending_output_fixups.iter().filter(|fixup| {
+            !hunk_source
+                .as_ref()
+                .is_some_and(|(hunk, section)| hunk.keeps_addend(fixup, section))
+        });
+        resolve_flat_bytes(&self.bytes, fixups, &self.layout.sections)
+    }
+
     pub fn num_bytes(&self) -> usize {
         self.bytes.len()
     }
@@ -891,6 +981,9 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn clear_scopes(&mut self) {
+        self.active_sources.completed_modules.clear();
+        self.active_sources.macro_scope_depths.clear();
+        self.active_sources.graph_replay_cursor = 0;
         self.symbol_scope.scope_stack.clear();
         self.symbol_scope.visibility_stack.clear();
         self.symbol_scope
@@ -915,7 +1008,7 @@ impl<'a> AsmLine<'a> {
         self.symbol_scope.top_level_content_seen = false;
         self.current_unit_symbol = None;
         self.seeded_schema_names.clear();
-        self.schema_layout_pending = false;
+        self.layout_retry_requested.set(false);
         self.schema_replay_uses.clear();
         self.deferred_value_names.clear();
         self.deferred_declaration_names.clear();
@@ -928,11 +1021,12 @@ impl<'a> AsmLine<'a> {
     }
 
     fn reset_cpu_runtime_profile(&mut self) {
-        self.cpu_mode = AsmCpuModeState::new_with_model(
-            self.registry,
-            self.cpu,
-            self.opthread_execution_model.as_ref(),
-        );
+        let model = self.current_runtime_model();
+        let ready = model.is_some();
+        let profile = AsmCpuModeState::new_with_model(self.registry, self.cpu, model.as_deref());
+        drop(model);
+        self.cpu_mode = profile;
+        self.runtime_profile_ready = ready;
     }
 
     fn reset_text_encoding_profile(&mut self) {
@@ -990,7 +1084,7 @@ impl<'a> AsmLine<'a> {
         if !vm::rollout::package_runtime_default_enabled_for_family(pipeline.family_id.as_str()) {
             return Ok(true);
         }
-        let Some(model) = self.opthread_execution_model.as_ref() else {
+        let Some(model) = self.current_runtime_model() else {
             return Ok(true);
         };
         model
@@ -1107,6 +1201,89 @@ impl<'a> AsmLine<'a> {
 
     pub fn set_module_parameters(&mut self, parameters: types::asm_value::ModuleParameters) {
         self.module_parameters = parameters;
+    }
+
+    fn validate_acquired_use(
+        &mut self,
+        import: &types::line_ast::UseAst<UseItem, UseParam, Span>,
+    ) -> Result<(), String> {
+        let module = import.module_id.to_ascii_lowercase();
+        let mut parameters = HashMap::new();
+        for param in &import.params {
+            let key = param.name.to_ascii_uppercase();
+            if parameters.contains_key(&key) {
+                return Err(format!("duplicate .use parameter: {}", param.name));
+            }
+            if expression_contains(&param.value, |expr| matches!(expr, Expr::String(..))) {
+                return Err(format!(
+                    ".use parameter {}: string values are not supported",
+                    param.name
+                ));
+            }
+            if expression_contains(&param.value, |expr| matches!(expr, Expr::Dollar(..))) {
+                return Err(format!(
+                    ".use parameter {}: Current address ($) not available",
+                    param.name
+                ));
+            }
+            let value = self
+                .eval_value_ast_requiring_defined_symbols(&param.value)
+                .map_err(|err| format!(".use parameter {}: {}", param.name, err.error.message()))?;
+            parameters.insert(key, value);
+        }
+
+        let text = self
+            .current_source_line
+            .clone()
+            .expect("acquired source text");
+        let planned = self.observe_acquired_graph_site(self.current_line_num, &[text])?;
+        if let Some(observed) = &mut self.active_sources.graph_probe {
+            let origin = observed
+                .sites
+                .last()
+                .expect("acquired graph site")
+                .origin
+                .clone();
+            observed.uses.push(crate::engine::AcquiredModuleUse {
+                owner: self
+                    .symbol_scope
+                    .module_active
+                    .clone()
+                    .expect("module active"),
+                spec: opcore::modules::UseDirectiveSpec {
+                    module_id: import.module_id.clone(),
+                    alias: import.alias.clone(),
+                    items: import.items.iter().map(|item| item.name.clone()).collect(),
+                    item_aliases: import.items.iter().map(|item| item.alias.clone()).collect(),
+                    section_maps: import
+                        .section_maps
+                        .iter()
+                        .map(|map| (map.logical.clone(), map.concrete.clone()))
+                        .collect(),
+                },
+                params: parameters,
+                span: Span {
+                    line: origin.line,
+                    ..import.span
+                },
+                origin,
+            });
+            return Ok(());
+        }
+
+        if !planned || !self.active_sources.completed_modules.contains(&module) {
+            return Err("INCLUDE introducing .module/.use requires module discovery support; active includes currently execute within the current module".into());
+        }
+        if self.module_parameters.get(&module).map_or_else(
+            || !parameters.is_empty(),
+            |scheduled| *scheduled != parameters,
+        ) {
+            return Err(format!(
+                "conflicting .use parameters for module: {}",
+                import.module_id
+            ));
+        }
+        Ok(())
     }
 
     fn lookup_value_symbol(&self, name: &str) -> Option<&AsmValue> {
@@ -1265,6 +1442,8 @@ impl<'a> AsmLine<'a> {
         offset: u32,
         encoded_addend: u32,
         target_section: String,
+        endian: EncodingEndian,
+        source: OutputFixupSource,
     ) -> Option<OutputFixupRecord> {
         let source_section = self.layout.current_section.clone()?;
         Some(OutputFixupRecord::hunk_abs32(
@@ -1272,6 +1451,8 @@ impl<'a> AsmLine<'a> {
             offset,
             encoded_addend,
             target_section,
+            endian,
+            source,
         ))
     }
 
@@ -2406,7 +2587,25 @@ impl<'a> AsmLine<'a> {
         &self,
         parsed_line: &CachedRuntimeParseResult,
     ) -> bool {
-        !self.collect_runtime_traces || parsed_line.processing_trace.is_some()
+        let valid_for_cpu = self.runtime_family_models.is_none()
+            || self.current_runtime_model().is_some()
+            || self.cpu_neutral_preamble(&parsed_line.ast);
+        valid_for_cpu && (!self.collect_runtime_traces || parsed_line.processing_trace.is_some())
+    }
+
+    fn cpu_neutral_preamble(&self, ast: &LineAst) -> bool {
+        if self.cond_stack.skipping() {
+            return true;
+        }
+        match ast {
+            LineAst::Empty | LineAst::Conditional(_) => true,
+            LineAst::Statement(statement) => statement.mnemonic.as_deref().is_some_and(|name| {
+                [".CPU", ".MODULE", ".ENDMODULE"]
+                    .iter()
+                    .any(|directive| name.eq_ignore_ascii_case(directive))
+            }),
+            _ => false,
+        }
     }
 
     fn process_ast(&mut self, ast: LineAst) -> LineStatus {
@@ -2441,6 +2640,14 @@ impl<'a> AsmLine<'a> {
                 ),
                 _ => LineStatus::Skip,
             };
+        }
+
+        if !self.runtime_profile_ready
+            && self.runtime_family_models.is_some()
+            && self.current_runtime_model().is_some()
+        {
+            self.reset_cpu_runtime_profile();
+            self.refresh_register_checker();
         }
 
         if !self.in_module() {
@@ -2547,6 +2754,21 @@ impl<'a> AsmLine<'a> {
             }
             LineAst::Use(use_ast) => {
                 let _module_use_scope = self.pass_module_use_scope();
+                let acquired = self.source_resources().is_some_and(|resources| {
+                    resources.borrow().is_acquired_line(self.current_line_num)
+                });
+                if acquired
+                    && (self.active_sources.activity_failed
+                        || !self.cond_stack.source_activity_resolved())
+                {
+                    return self.failure_at_span(
+                        LineStatus::Error,
+                        AsmErrorKind::Directive,
+                        ".use activity depends on unresolved symbols; forward-dependent source acquisition is not supported",
+                        None,
+                        use_ast.span,
+                    );
+                }
                 if self.cond_stack.skipping() {
                     return LineStatus::Skip;
                 }
@@ -2559,7 +2781,17 @@ impl<'a> AsmLine<'a> {
                         use_ast.span,
                     );
                 }
-                if self.symbol_scope.scope_stack.depth() != self.symbol_scope.module_scope_depth {
+                let scope_depth = self.symbol_scope.scope_stack.depth();
+                let module_depth = self.symbol_scope.module_scope_depth;
+                let macro_scopes = self
+                    .active_sources
+                    .macro_scope_depths
+                    .iter()
+                    .filter(|&&depth| depth > module_depth)
+                    .count();
+                if scope_depth != module_depth
+                    && !(acquired && scope_depth == module_depth + macro_scopes)
+                {
                     return self.failure_at_span(
                         LineStatus::Error,
                         AsmErrorKind::Directive,
@@ -2567,6 +2799,17 @@ impl<'a> AsmLine<'a> {
                         None,
                         use_ast.span,
                     );
+                }
+                if acquired {
+                    if let Err(message) = self.validate_acquired_use(&use_ast) {
+                        return self.failure_at_span(
+                            LineStatus::Error,
+                            AsmErrorKind::Directive,
+                            &message,
+                            Some(&use_ast.module_id),
+                            use_ast.span,
+                        );
+                    }
                 }
                 if self.pass == 1 {
                     let import = module_import_from_parser(
@@ -3338,6 +3581,14 @@ impl<'a> AsmLine<'a> {
         self.cpu_mode.little_endian
     }
 
+    fn data_encoding_endian(&self) -> EncodingEndian {
+        if self.current_cpu_little_endian() {
+            EncodingEndian::Little
+        } else {
+            EncodingEndian::Big
+        }
+    }
+
     fn cpu_word_size_bytes(&self) -> u32 {
         self.cpu_mode.word_size_bytes
     }
@@ -3718,9 +3969,13 @@ impl<'a> AsmLine<'a> {
                 );
             }
             if let Some(target_section) = target_section {
-                if let Some(fixup) =
-                    self.hunk_abs32_output_fixup(relocation_offset, value, target_section)
-                {
+                if let Some(fixup) = self.hunk_abs32_output_fixup(
+                    relocation_offset,
+                    value,
+                    target_section,
+                    self.data_encoding_endian(),
+                    OutputFixupSource::Data,
+                ) {
                     self.pending_output_fixups.push(fixup);
                 }
             }
@@ -4136,9 +4391,13 @@ impl<'a> AsmLine<'a> {
                 );
             }
             if let Some(target_section) = target_section {
-                if let Some(fixup) =
-                    self.hunk_abs32_output_fixup(relocation_offset, val, target_section)
-                {
+                if let Some(fixup) = self.hunk_abs32_output_fixup(
+                    relocation_offset,
+                    val,
+                    target_section,
+                    self.data_encoding_endian(),
+                    OutputFixupSource::Data,
+                ) {
                     self.pending_output_fixups.push(fixup);
                 }
             }

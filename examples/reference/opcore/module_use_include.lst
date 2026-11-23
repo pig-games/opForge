@@ -3,21 +3,21 @@ ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
 ----                                1  ; Module import across files
 ----                                2  
-----                                3  ; Module library for include example
+----                                1  ; Module library for include example
+----                                2  
+----                                3  .module lib.math
+----                                4      .pub
+----    EQU 0005                    5  VALUE   .const 5
+----                                6  .endmodule
 ----                                4  
-----                                5  .module lib.math
-----                                6      .pub
-----    EQU 0005                    7  VALUE   .const 5
-----                                8  .endmodule
-----                                9  
-----                               10  .module app.main
-----                               11      .use lib.math as M
-----                               12      .use lib.math (VALUE as V)
-0000    05                         13      .byte V
-0001    05                         14      .byte M.VALUE
-----                               15  .endmodule
-----                               16  
-----                               17  .end
+----                                5  .module app.main
+----                                6      .use lib.math as M
+----                                7      .use lib.math (VALUE as V)
+0000    05                          8      .byte V
+0001    05                          9      .byte M.VALUE
+----                               10  .endmodule
+----                               11  
+----                               12  .end
 
 Lines: 17  Errors: 0  Warnings: 0
 

@@ -173,12 +173,31 @@ laterRecord
 	bsr.w head
 	bne.w invalidRecord
 	cmpi.l #-1, d1
-	beq.w advance
+	beq.w instructionRecord
 	cmp.w package.Header.CpuDirective(a5), d1
 	bne.w packageControl
 	bsr.w cpuReset
 	bne.w notSupported
 	bra.w advance
+instructionRecord
+	move.l package.Header.StatePlan(a5), d0
+	beq.w advance
+	tst.w state.Header.Actions(a5, d0.l)
+	beq.w advance
+	move.l a3, d0
+	add.l d7, d0
+	sub.l a0, d0
+	cmpi.l #abi.PRVM_PACKED_NAME_BYTES, d0
+	blo.w advance
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, abi.PackedName.Kind(a0)
+	bhi.w advance
+	move.w abi.PackedName.Id(a0), d0
+	movea.l a5, a2
+	jsr state.mayChange
+	beq.w advance
+	cmpi.l #1, d0
+	beq.w notSupported
+	bra.w invalidRecord
 packageControl
 	move.l d1, d4
 	move.l a0, d5

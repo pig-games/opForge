@@ -1,5 +1,4 @@
-//! Raw Hunk/placed parity and explicit mapped-layout capability boundaries for while.
-//! A filtered-layout rejection is not Rust/native language or diagnostic parity.
+//! Exact raw Hunk and placed-output parity for while through the default CLI.
 use super::native_iterable_loops::{build_image, oracle, scratch};
 use super::*;
 use clap::Parser;
@@ -68,6 +67,45 @@ fn layout(cpu: &str, mode: u8, has_while: bool) -> String {
     format!(".module dep_a\n.cpu {cpu}\n.pub\n.section code_a,logical\nentry .block\n.byte 9\n.bend\n.endsection\n.endmodule\n{second_dep}.module entry\n.cpu {cpu}\n{regions}.use dep_a (entry) as left map {{ code_a -> app_a }}\n{second_map}.section app_a\n{code}.word left.entry\n.endsection\n.place app_a in rom_a\n{second_section}.endmodule\n")
 }
 
+// Retain runtime control and statement-time values in mapped concrete sections.
+// Literal controls preserve the same section geometry and imported pointers.
+fn mapped_state_layout(cpu: &str, mode: u8, runtime: bool) -> String {
+    assert!(matches!(mode, 2 | 4));
+    let mut source = layout(cpu, mode, false);
+    let body = if runtime {
+        "loop_start .byte 0\n.while $-loop_start<1\n.byte 1\n.endwhile\ncounter .var 2\nsnapshot .const counter\n.byte snapshot\ncounter += 1\n.byte counter,snapshot\n"
+    } else {
+        ".byte 0,1,2,3,2\n"
+    };
+    source = source.replace(
+        ".section app_a\n.byte 7\n",
+        &format!(".section app_a\n{body}"),
+    );
+    if mode == 4 {
+        source = source.replace(
+            ".region rom_a,$1000,$1003\n.region rom_b,$1004,$10ff",
+            ".region rom_a,$1000,$1009\n.region rom_b,$100a,$10ff",
+        );
+        source = source.replace(
+            ".section app_b\n.byte 8\n",
+            if runtime {
+                ".section app_b\n.byte counter\ncounter += 1\n.byte counter,snapshot\n"
+            } else {
+                ".section app_b\n.byte 3,4,2\n"
+            },
+        );
+    }
+    let tail = match (runtime, mode) {
+        (true, 2) => "counter += 1\n.section app_a\n.byte counter,snapshot\n.endsection\n",
+        (true, 4) => ".section app_a\n.byte counter,snapshot\n.endsection\n",
+        (false, _) => ".section app_a\n.byte 4,2\n.endsection\n",
+        _ => unreachable!(),
+    };
+    let end = source.rfind(".endmodule\n").unwrap();
+    source.insert_str(end, tail);
+    source
+}
+
 #[test]
 fn native_while_layouts_rust_oracles() {
     let dir = scratch();
@@ -85,6 +123,14 @@ fn native_while_layouts_rust_oracles() {
             assert_eq!(
                 with_while, accepted,
                 "{cpu}/mode{mode}: loop and control output"
+            );
+        }
+        for mode in [2, 4] {
+            let literal = oracle(&dir.0, &mapped_state_layout(cpu, mode, false)).unwrap();
+            let runtime = oracle(&dir.0, &mapped_state_layout(cpu, mode, true)).unwrap();
+            assert_eq!(
+                runtime, literal,
+                "{cpu}/mode{mode}: mapped runtime state and literal control"
             );
         }
     }
@@ -140,7 +186,7 @@ pub(super) fn native_case(
 }
 
 #[test]
-#[ignore = "requires FS-UAE; exact whole-Hunk while and filtered-layout capability controls"]
+#[ignore = "requires FS-UAE; exact whole-Hunk and mapped-output while controls"]
 fn native_while_layouts_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -152,69 +198,103 @@ fn native_while_layouts_fs_uae() {
         .unwrap_or_else(|| build_image(&root, &dir.0));
     let cpus = std::env::var("OPFORGE_WHILE_LAYOUT_CPUS").unwrap_or_else(|_| "68020,6502".into());
     let selection = std::env::var("OPFORGE_WHILE_LAYOUT_CASES")
-        .unwrap_or_else(|_| "raw-hunk,mode2,mode3,mode4".into());
+        .unwrap_or_else(|_| "raw-hunk,mode2,mode3,mode4,mapped-state2,mapped-state4".into());
     let selected = selection.split(',').map(str::trim).collect::<Vec<_>>();
     for case in &selected {
         assert!(
-            matches!(*case, "raw-hunk" | "mode2" | "mode3" | "mode4"),
+            matches!(
+                *case,
+                "raw-hunk" | "mode2" | "mode3" | "mode4" | "mapped-state2" | "mapped-state4"
+            ),
             "unknown while layout selector {case}"
         );
     }
     let mut attempted = 0;
     let mut failures = Vec::new();
-    let mut check = |cpu: &str, name: &str, source: String, hunk: bool, rejected: bool| {
-        attempted += 1;
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // Oracle failures are included: they cannot silently drop a case.
-            let expected = if hunk {
-                hunk_oracle(&dir.0, &source)
-            } else {
-                oracle(&dir.0, &source).unwrap()
-            };
-            native_case(
-                &root,
-                &image,
-                name,
-                &source,
-                if hunk {
-                    "Work:entry.asm --hunk Work:out.hunk"
-                } else {
-                    "Work:entry.asm --bin Work:out.bin"
-                },
-                &expected,
-                rejected,
-            );
-        }))
-        .is_err()
-        {
-            failures.push(format!("{cpu}/{name}"));
-        }
-    };
+    let mut flat_cases = Vec::new();
     for cpu in cpus.split(',').map(str::trim) {
         assert!(matches!(cpu, "68020" | "6502"), "unknown fixture CPU {cpu}");
         if selected.contains(&"raw-hunk") {
-            check(cpu, "while-raw-hunk", raw_hunk(cpu), true, false);
+            attempted += 1;
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let source = raw_hunk(cpu);
+                let expected = hunk_oracle(&dir.0, &source);
+                native_case(
+                    &root,
+                    &image,
+                    "while-raw-hunk",
+                    &source,
+                    "Work:entry.asm --hunk Work:out.hunk",
+                    &expected,
+                    false,
+                );
+            }))
+            .is_err()
+            {
+                failures.push(format!("{cpu}/while-raw-hunk"));
+            }
         }
         for mode in [2, 3, 4] {
             if !selected.contains(&format!("mode{mode}").as_str()) {
                 continue;
             }
             for has_while in [false, true] {
-                let rejected = has_while && mode != 3;
-                // Rust accepts both; mapped native rejection is an explicit gap.
                 let name = format!(
                     "while-mode{mode}-{}",
-                    if rejected {
-                        "reject"
-                    } else if has_while {
-                        "positive"
-                    } else {
-                        "control"
-                    }
+                    if has_while { "positive" } else { "control" }
                 );
-                check(cpu, &name, layout(cpu, mode, has_while), false, rejected);
+                attempted += 1;
+                // Retain each preparation failure and continue constructing the
+                // other cases. The shared breadth runner attempts every prepared
+                // case with its own fresh protocol and live Rust artifact oracle.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let source = layout(cpu, mode, has_while);
+                    let expected = oracle(&dir.0, &source).unwrap();
+                    super::native_source_cases::Case {
+                        name: format!("{name}-{cpu}"),
+                        cpu: cpu.into(),
+                        files: vec![("entry.asm", source)],
+                        expected: Some(expected),
+                    }
+                })) {
+                    Ok(case) => flat_cases.push(case),
+                    Err(_) => failures.push(format!("{cpu}/{name}/oracle")),
+                }
             }
         }
+        for mode in [2, 4] {
+            if !selected.contains(&format!("mapped-state{mode}").as_str()) {
+                continue;
+            }
+            for runtime in [false, true] {
+                let name = format!(
+                    "mapped-state{mode}-{}-{cpu}",
+                    if runtime { "runtime" } else { "literal" }
+                );
+                attempted += 1;
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let source = mapped_state_layout(cpu, mode, runtime);
+                    let expected = oracle(&dir.0, &source).unwrap();
+                    super::native_source_cases::Case {
+                        name: name.clone(),
+                        cpu: cpu.into(),
+                        files: vec![("entry.asm", source)],
+                        expected: Some(expected),
+                    }
+                })) {
+                    Ok(case) => flat_cases.push(case),
+                    Err(_) => failures.push(format!("{name}/oracle")),
+                }
+            }
+        }
+    }
+    if !flat_cases.is_empty()
+        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::native_source_cases::run(&root, &image, &flat_cases);
+        }))
+        .is_err()
+    {
+        failures.push("mapped-output batch (see case results)".into());
     }
     assert!(attempted > 0, "while layout selection must attempt a case");
     assert!(

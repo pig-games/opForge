@@ -10,13 +10,28 @@ const LEAF: &str = ".module leaf\n.cpu 68020\n.pub\nFLAG .const 6\n.section data
 // A different extent guarantees a different file stamp even on a coarse clock.
 const CHANGED: &str = ".module leaf\n.cpu 68020\n.pub\nFLAG .const 9\n.section data,kind=data\npayload .block\n.long $12345678,$90abcdef\n.bend\n.endsection\n.endmodule\n";
 
+fn dotted_section_sources() -> [String; 4] {
+    [ROOT, MIDDLE, LEAF, CHANGED].map(|source| {
+        source
+            .replace(".section code,", ".section text.code,")
+            .replace(".section data,", ".section storage.data,")
+            .replace(".place code in", ".place text.code in")
+            .replace(".place data in", ".place storage.data in")
+            .replace("sections=code,data", "sections=text.code,storage.data")
+    })
+}
+
 fn oracle(leaf: &str) -> Vec<u8> {
+    source_oracle(ROOT, MIDDLE, leaf)
+}
+
+fn source_oracle(root: &str, middle: &str, leaf: &str) -> Vec<u8> {
     let dir = scratch();
     fs::create_dir_all(dir.0.join("library")).unwrap();
-    fs::write(dir.0.join("library/middle.asm"), MIDDLE).unwrap();
+    fs::write(dir.0.join("library/middle.asm"), middle).unwrap();
     fs::write(dir.0.join("library/leaf.asm"), leaf).unwrap();
     fs::write(dir.0.join("library/independent.asm"), INDEPENDENT).unwrap();
-    oracle_with_module_roots(&dir.0, ROOT, &["library"]).expect("live incremental Rust oracle")
+    oracle_with_module_roots(&dir.0, root, &["library"]).expect("live incremental Rust oracle")
 }
 
 pub(super) fn counters(text: &str) -> (u32, u32) {
@@ -45,6 +60,24 @@ fn incremental_fixture_live_rust_oracles() {
 }
 
 #[test]
+fn incremental_dotted_sections_live_rust_oracles() {
+    let [root, middle, leaf, changed] = dotted_section_sources();
+    assert_eq!(source_oracle(&root, &middle, &leaf), oracle(LEAF));
+    assert_eq!(source_oracle(&root, &middle, &changed), oracle(CHANGED));
+}
+
+#[test]
+#[ignore = "requires fresh FS-UAE dotted-section cold/warm/dependency-change completion"]
+fn native_incremental_dotted_sections_changed_dependency() {
+    let sources = dotted_section_sources();
+    run_with_sources(
+        Action::Change,
+        sources.each_ref().map(String::as_str),
+        Some("incremental-dotted-sections-changed-dependency"),
+    );
+}
+
+#[test]
 #[ignore = "requires fresh FS-UAE compact CLI cold/warm/rebuild completion"]
 fn native_incremental_cold_warm_rebuild() {
     run(Action::Rebuild);
@@ -57,31 +90,90 @@ fn native_incremental_changed_dependency() {
 }
 
 #[test]
+#[ignore = "requires fresh FS-UAE root replay and imported object reuse"]
+fn native_incremental_live_root_with_constant_imports() {
+    let root = ROOT
+        .replace(".use middle", ".use leaf\n.use middle")
+        .replace("middle.entry", "leaf.FLAG");
+    let middle = ".module middle\n.cpu 68020\n.pub\nVALUE .const 5\n.endmodule\n";
+    let leaf = ".module leaf\n.cpu 68020\n.pub\nFLAG .const 6\n.endmodule\n";
+    run_with_sources(
+        Action::Rebuild,
+        [&root, middle, leaf, leaf],
+        Some("incremental-live-root-with-constant-imports"),
+    );
+}
+
+#[test]
 #[ignore = "requires fresh FS-UAE compact CLI timestamp-only invalidation"]
 fn native_incremental_timestamp_only_dependency() {
     run(Action::Touch);
 }
 
+#[test]
+#[ignore = "requires fresh FS-UAE shared object replacement failure and recovery"]
+fn native_incremental_failed_object_replacement() {
+    run(Action::FailedReplacement);
+}
+
+// The disk registry shares the incremental directory with the final linker. It
+// must fail if it cannot persist the new object. Discover the actual filename
+// while it is still a file; keep its validity marker until the build itself
+// invalidates it. The guest directory obstructs both DOS replacement attempts.
+const BLOCK_REPLACEMENT: &str = r#"C:List Work:cache/leaf-#?.ofm FILES LFORMAT "C:MakeDir Work:cache/%N" >Work:block-leaf
+C:Delete Work:cache/leaf-#?.ofm QUIET
+C:Execute Work:block-leaf
+Echo $RC >Work:block-leaf.rc
+C:List Work:cache/#?.ofm DIRS LFORMAT "%N" >Work:blocked-names.txt
+C:List Work:cache/#?.ofi FILES LFORMAT "%N" >Work:before-markers.txt
+C:Copy Work:changed.txt Work:library/leaf.asm
+C:Delete Work:build/module.bin Work:build/module.hunk QUIET
+Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch >Work:failed.txt *>Work:failed.progress
+Echo $RC >Work:failed.rc
+C:List Work:cache/#?.ofi FILES LFORMAT "%N" >Work:after-markers.txt
+If EXISTS Work:build/module.bin
+Echo present >Work:failed-output.txt
+Else
+Echo absent >Work:failed-output.txt
+EndIf
+C:Delete Work:cache/leaf-#?.ofm QUIET
+Echo $RC >Work:unblock.rc
+"#;
+
+const WARM_AFTER_REPAIR: &str = r#"C:Copy Work:build/module.bin Work:repaired.bin
+C:Delete Work:build/module.bin Work:build/module.hunk QUIET
+Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch >Work:rewarm.txt
+Echo $RC >Work:rewarm.rc
+"#;
+
 #[derive(Clone, Copy)]
 enum Action {
+    FailedReplacement,
     Rebuild,
     Change,
     Touch,
 }
 
 fn run(action: Action) {
+    run_with_sources(action, [ROOT, MIDDLE, LEAF, CHANGED], None);
+}
+
+fn run_with_sources(action: Action, sources: [&str; 4], name: Option<&str>) {
+    let [source, middle, leaf, changed] = sources;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = scratch();
     let image = std::env::var_os("OPFORGE_INCREMENTAL_IMAGE")
         .map(|path| fs::read(path).expect("current incremental compact CLI image"))
         .unwrap_or_else(|| build_image(&root, &dir.0));
-    let original = oracle(LEAF);
-    let final_bytes = if matches!(action, Action::Change) {
-        oracle(CHANGED)
+    let original = source_oracle(source, middle, leaf);
+    let content_changed = matches!(action, Action::Change | Action::FailedReplacement);
+    let final_bytes = if content_changed {
+        source_oracle(source, middle, changed)
     } else {
         original.clone()
     };
     let final_action = match action {
+        Action::FailedReplacement => "Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch",
         Action::Change => "C:Copy Work:changed.txt Work:library/leaf.asm\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch",
         Action::Rebuild => "Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch --rebuild",
         // Change only the timestamp; the bytes and extent remain identical.
@@ -89,8 +181,9 @@ fn run(action: Action) {
     };
     // The runner wraps this entire sequence with its fresh start/done challenge.
     // Capture earlier exit codes explicitly so a later success cannot hide them.
+    let clear_outputs = "C:Delete Work:build/module.bin Work:build/module.hunk QUIET\n";
     let quiet = if matches!(action, Action::Rebuild) {
-        "Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch --quiet >Work:quiet.txt *>Work:quiet.err\nEcho $RC >Work:quiet.rc\nC:Copy Work:build/module.bin Work:quiet.bin\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch -q >Work:short-quiet.txt *>Work:short-quiet.err\nEcho $RC >Work:short-quiet.rc\nWork:build/opforge --quiet=1 >Work:quiet-invalid.txt\nEcho $RC >Work:quiet-invalid.rc\nWork:build/opforge Work:entry.asm -M Work:library --reference-modules --capture-dir Work:scratch >Work:reference.txt *>Work:reference.progress\nEcho $RC >Work:reference.rc\nC:Copy Work:build/module.bin Work:reference.bin\n"
+        "C:Delete Work:build/module.bin Work:build/module.hunk QUIET\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch --quiet >Work:quiet.txt *>Work:quiet.err\nEcho $RC >Work:quiet.rc\nC:Copy Work:build/module.bin Work:quiet.bin\nC:Delete Work:build/module.bin Work:build/module.hunk QUIET\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch -q >Work:short-quiet.txt *>Work:short-quiet.err\nEcho $RC >Work:short-quiet.rc\nWork:build/opforge --quiet=1 >Work:quiet-invalid.txt\nEcho $RC >Work:quiet-invalid.rc\nC:Delete Work:build/module.bin Work:build/module.hunk QUIET\nWork:build/opforge Work:entry.asm -M Work:library --reference-modules --capture-dir Work:scratch >Work:reference.txt *>Work:reference.progress\nEcho $RC >Work:reference.rc\nC:Copy Work:build/module.bin Work:reference.bin\n"
     } else {
         ""
     };
@@ -101,11 +194,23 @@ fn run(action: Action) {
             "C:MakeDir Work:{phase}-cache\nC:Copy Work:cache Work:{phase}-cache ALL QUIET\nEcho $RC >Work:{phase}-copy.rc\nC:List Work:cache/#?.ofm LFORMAT \"%N|%D|%T\" >Work:{phase}-stamps.txt\nEcho $RC >Work:{phase}-stamps.rc\n"
         )
     };
+    // A truncated project plan must fall back before publication. The module
+    // images remain valid and the ordinary planner can write a replacement.
+    let torn_plan = if matches!(action, Action::Change) {
+        "Echo torn >Work:cache/schedule.ofs\nC:Delete Work:build/module.bin Work:build/module.hunk QUIET\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch >Work:plan-recovery.txt\nEcho $RC >Work:plan-recovery.rc\nC:Copy Work:build/module.bin Work:plan-recovery.bin\n"
+    } else {
+        ""
+    };
     let cold_snapshot = snapshot("cold");
     let warm_snapshot = snapshot("warm");
     let final_snapshot = snapshot("final");
+    let (block, rewarm) = if matches!(action, Action::FailedReplacement) {
+        (BLOCK_REPLACEMENT, WARM_AFTER_REPAIR)
+    } else {
+        ("", "")
+    };
     let command = format!(
-        "Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch --rebuild >Work:cold.txt *>Work:cold.progress\nEcho $RC >Work:cold.rc\nC:Copy Work:build/module.bin Work:cold.bin\n{cold_snapshot}C:Wait 2 SECS\nEcho $RC >Work:cold-wait.rc\nWork:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch >Work:warm.txt *>Work:warm.progress\nEcho $RC >Work:warm.rc\nC:Copy Work:build/module.bin Work:warm.bin\n{warm_snapshot}{quiet}C:Wait 2 SECS\nEcho $RC >Work:warm-wait.rc\n{final_action} >Work:final.txt\nEcho $RC >Work:final.rc\n{final_snapshot}C:Type Work:final.txt"
+        "Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch --rebuild >Work:cold.txt *>Work:cold.progress\nEcho $RC >Work:cold.rc\nC:Copy Work:build/module.bin Work:cold.bin\n{cold_snapshot}C:Wait 2 SECS\nEcho $RC >Work:cold-wait.rc\n{clear_outputs}Work:build/opforge Work:entry.asm -M Work:library --incremental-dir Work:cache --capture-dir Work:scratch >Work:warm.txt *>Work:warm.progress\nEcho $RC >Work:warm.rc\nC:Copy Work:build/module.bin Work:warm.bin\n{warm_snapshot}{torn_plan}{quiet}C:Wait 2 SECS\nEcho $RC >Work:warm-wait.rc\n{block}{clear_outputs}{final_action} >Work:final.txt\nEcho $RC >Work:final.rc\n{final_snapshot}{rewarm}C:Type Work:final.txt"
     );
     let files = [
         OpforgeNativeCliGuestFile {
@@ -114,15 +219,15 @@ fn run(action: Action) {
         },
         OpforgeNativeCliGuestFile {
             relative_path: "entry.asm",
-            bytes: ROOT.as_bytes(),
+            bytes: source.as_bytes(),
         },
         OpforgeNativeCliGuestFile {
             relative_path: "library/middle.asm",
-            bytes: MIDDLE.as_bytes(),
+            bytes: middle.as_bytes(),
         },
         OpforgeNativeCliGuestFile {
             relative_path: "library/leaf.asm",
-            bytes: LEAF.as_bytes(),
+            bytes: leaf.as_bytes(),
         },
         OpforgeNativeCliGuestFile {
             relative_path: "library/independent.asm",
@@ -130,7 +235,7 @@ fn run(action: Action) {
         },
         OpforgeNativeCliGuestFile {
             relative_path: "changed.txt",
-            bytes: CHANGED.as_bytes(),
+            bytes: changed.as_bytes(),
         },
     ];
     let mut artifacts = vec![
@@ -173,6 +278,32 @@ fn run(action: Action) {
             relative_path,
             rust_oracle: b"0\n",
         });
+    }
+    if matches!(action, Action::Change) {
+        for (relative_path, rust_oracle) in [
+            ("Work/plan-recovery.bin", original.as_slice()),
+            ("Work/plan-recovery.rc", &b"0\n"[..]),
+        ] {
+            artifacts.push(OpforgeNativeCliExpectedArtifact {
+                relative_path,
+                rust_oracle,
+            });
+        }
+    }
+    if matches!(action, Action::FailedReplacement) {
+        for (relative_path, rust_oracle) in [
+            ("Work/block-leaf.rc", &b"0\n"[..]),
+            ("Work/failed.rc", b"20\n"),
+            ("Work/failed-output.txt", b"absent\n"),
+            ("Work/unblock.rc", b"0\n"),
+            ("Work/repaired.bin", final_bytes.as_slice()),
+            ("Work/rewarm.rc", b"0\n"),
+        ] {
+            artifacts.push(OpforgeNativeCliExpectedArtifact {
+                relative_path,
+                rust_oracle,
+            });
+        }
     }
     if matches!(action, Action::Touch) {
         artifacts.push(OpforgeNativeCliExpectedArtifact {
@@ -225,14 +356,15 @@ fn run(action: Action) {
         ]);
     }
     let case = OpforgeNativeCliParityCase {
-        name: match action {
+        name: name.unwrap_or(match action {
+            Action::FailedReplacement => "incremental-failed-object-replacement",
             Action::Change => "incremental-changed-dependency",
             Action::Rebuild => "incremental-cold-warm-rebuild",
             Action::Touch => "incremental-timestamp-only-dependency",
-        },
+        }),
         cpu_override: "68020",
         extra_assembly_defines: &[],
-        source_override: Some(ROOT.as_bytes()),
+        source_override: Some(source.as_bytes()),
         command_template: Some(&command),
         package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
         extra_guest_files: &files,
@@ -257,6 +389,15 @@ fn run(action: Action) {
         )
         .unwrap()
     };
+    if matches!(action, Action::Change) {
+        let saved = |phase| {
+            &run.captured_artifacts[&PathBuf::from(format!("Work/{phase}-cache/schedule.ofs"))]
+        };
+        assert!(saved("cold").starts_with(b"OFS1"));
+        assert_eq!(saved("cold"), saved("warm"));
+        assert_ne!(saved("cold"), saved("final"));
+        assert_eq!(counters(&log("Work/plan-recovery.txt")), (3, 0));
+    }
     let cache_files = |directory: &str| {
         let prefix = PathBuf::from(format!("Work/{directory}"));
         run.captured_artifacts
@@ -272,6 +413,29 @@ fn run(action: Action) {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let cold_files = cache_files("cold-cache");
+    if matches!(action, Action::FailedReplacement) {
+        let leaf = cold_files
+            .keys()
+            .find(|name| {
+                name.extension().is_some_and(|ext| ext == "ofm")
+                    && name.to_string_lossy().starts_with("leaf-")
+            })
+            .expect("cold leaf object");
+        assert_eq!(log("Work/blocked-names.txt").trim(), leaf.to_str().unwrap());
+        let marker = leaf.with_extension("ofi");
+        let before = log("Work/before-markers.txt");
+        let after = log("Work/after-markers.txt");
+        assert!(before
+            .lines()
+            .any(|name| name.trim() == marker.to_str().unwrap()));
+        assert!(!after
+            .lines()
+            .any(|name| name.trim() == marker.to_str().unwrap()));
+        assert!(after
+            .lines()
+            .any(|name| name.trim().starts_with("independent-")));
+        assert_eq!(counters(&log("Work/rewarm.txt")), (3, 0));
+    }
     let warm_files = cache_files("warm-cache");
     let final_files = cache_files("final-cache");
     for files in [&cold_files, &warm_files, &final_files] {
@@ -355,7 +519,7 @@ fn run(action: Action) {
                 "independent module must remain untouched"
             );
         }
-        if matches!(action, Action::Change)
+        if content_changed
             && name.extension().is_some_and(|extension| extension == "ofm")
             && !name.to_string_lossy().starts_with("independent-")
         {
@@ -402,6 +566,10 @@ fn run(action: Action) {
     let warm_progress = log("Work/warm.progress");
     for (text, action) in [(&cold_progress, "Assembled"), (&warm_progress, "Reused")] {
         let rows: Vec<_> = text.lines().map(str::trim).collect();
+        assert!(
+            !rows.contains(&"Processing main"),
+            "the selected root must bypass private compilation: {text}"
+        );
         let leaf = rows
             .iter()
             .position(|row| row.starts_with(&format!("{action} leaf [")))
@@ -458,3 +626,9 @@ fn run(action: Action) {
 
 #[path = "native_incremental_origins.rs"]
 mod origins;
+
+#[path = "native_incremental_inputs.rs"]
+mod inputs;
+
+#[path = "native_incremental_context.rs"]
+mod context;

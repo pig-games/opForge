@@ -34,6 +34,11 @@ pub struct ListingWriter<W: Write> {
 }
 
 impl<W: Write> ListingWriter<W> {
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn new(out: W, show_cond: bool) -> Self {
         Self {
             out,

@@ -2,6 +2,16 @@
 ; Ordinary record lowering, earlier references and update visibility.
 ; Record IDs share the session identity space; VIEW copies never survive their frame.
 
+	.priv
+ReferenceFrame	.struct
+Policy	.long ?
+Tail	.long ?
+	.endstruct
+REFERENCE_FRAME_BYTES = ReferenceFrame.Tail+4
+NAMESPACE_DISPLAY_PENDING_BIT = 16
+; Frame lives immediately below VIEWS; VIEW_LEAVE discards it on every exit.
+REFERENCE_POLICY_SLOT = ReferenceFrame.Policy-REFERENCE_FRAME_BYTES
+REFERENCE_TAIL_SLOT = ReferenceFrame.Tail-REFERENCE_FRAME_BYTES
 	.pub
 
 ; A0=writer record, A1=state, D0=record buffer capacity. Normalize labels,
@@ -9,9 +19,23 @@
 ; directives before expression preparation. Named blocks lower to entry labels;
 ; close directives lower to empty records. D0/CCR=status, other registers kept.
 line	.block
+	move.l a2, -(sp)
+	suba.l a2, a2
+	bsr.w lineWithReferences
+	movea.l (sp)+, a2
+	tst.l d0
+	rts
+	.bend  ; line
+
+; Same inputs as line; A2=borrowed ReferencePolicy or zero for all references.
+; Two private pointers live immediately below this call's lexical view frame.
+lineWithReferences	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	.VIEW_ENTER a6
+	suba.w #REFERENCE_FRAME_BYTES, sp
+	move.l a2, ReferenceFrame.Policy(sp)
+	clr.l ReferenceFrame.Tail(sp)
 	clr.w layout.State.PendingRepeat(a6)
 	movea.l a0, a5
 	move.l d0, d4
@@ -72,6 +96,27 @@ prefixLabel
 	beq.w declaration
 	bra.w statement
 declaration
+	tst.w layout.State.Deferred(a6)
+	beq.w ordinaryDeclaration
+	tst.w layout.State.LoopDepth(a6)
+	bne.w ordinaryDeclaration
+	cmpi.b #source.TOKEN_LABEL_DECLARATION, 4(a0)
+	bne.w ordinaryDeclaration
+	movem.l a0-a1, -(sp)
+	movea.l a5, a0
+	movea.l a6, a1
+	bsr.w statementRole
+	movem.l (sp)+, a0-a1
+	cmpi.l #KEY_NAMESPACE, d0
+	bne.w ordinaryDeclaration
+	bsr.w declareDeferredNamespaceLabel
+	bne.w bad
+	bset #NAMESPACE_DISPLAY_PENDING_BIT, d5
+	moveq #0, d7
+	move.w 1(a0), d7
+	addq.l #5, a0
+	bra.w statement
+ordinaryDeclaration
 	bsr.w declare
 	bne.w bad
 	cmpi.b #source.TOKEN_STRUCT_DECLARATION, 4(a0)
@@ -108,6 +153,9 @@ statement
 	beq.w ok
 	cmpi.b #7, (a0)
 	beq.w directive
+	; Reanchor a borrowed operand-tail policy after normalization/struct handling.
+	bsr.w activateReferences
+	bne.w bad
 	; The instruction name is package-owned, not a source-symbol reference.
 	cmpi.b #1, (a0)
 	bhi.w bad
@@ -205,6 +253,12 @@ ordinaryDirective
 	beq.w sectionControl
 	cmpi.l #KEY_PLACE, d0
 	beq.w sectionControl
+	cmpi.l #KEY_PACK, d0
+	beq.w packControl
+	cmpi.l #KEY_MAPFILE, d0
+	beq.w metadataOutputControl
+	cmpi.l #KEY_EXPORT_SECTIONS, d0
+	beq.w metadataOutputControl
 	cmpi.l #KEY_OUTPUT, d0
 	beq.w outputControl
 	; Other directives retain their existing generic preparation/assembly route.
@@ -281,19 +335,51 @@ failedLoopHeader
 	addq.l #4, sp
 	bra.w bad
 sectionControl
+	subi.l #KEY_SECTION-1, d0
+	bra.w sectionDispatch
+packControl
+	moveq #sections.CONTROL_PACK, d0
+sectionDispatch
 	movea.l a5, a0
 	movea.l a6, a1
 	movea.l a6, a2
 	adda.l #SECTION_STATE, a2
-	subi.l #KEY_SECTION-1, d0
+	moveq #0, d1
+	move.w MODULE_STATE+modules.State.Active(a6), d1
 	jsr sections.line
 	bne.w bad
 	bra.w ok
+
+metadataOutputControl
+	move.l d0, d1
+	; The frontend applies metadata.checkScope using its root-file authority.
+	; The ordinary scope owner still rejects nested/direct numeric dispatch.
+	move.w layout.State.Current(a6), d0
+	cmp.w MODULE_STATE+modules.State.Active(a6), d0
+	bne.w bad
+	movea.l a5, a0
+	movea.l a6, a1
+	movea.l a6, a2
+	adda.l #SECTION_STATE, a2
+	lea memberIdentity, a3
+	move.l d4, d0
+	cmpi.l #KEY_EXPORT_SECTIONS, d1
+	beq.w exportSectionsControl
+	jsr sections.mapfile
+	bra.w metadataOutputReady
+exportSectionsControl
+	jsr sections.exportsections
+metadataOutputReady
+	bne.w bad
+	bra.w ok
+
 outputControl
 	movea.l a5, a0
 	movea.l a6, a1
 	movea.l a6, a2
 	adda.l #SECTION_STATE, a2
+	lea memberIdentity, a3
+	move.l d4, d0
 	jsr sections.output
 	bne.w bad
 	bra.w ok
@@ -305,6 +391,13 @@ importing
 	movea.l a6, a3
 	adda.l #SECTION_STATE, a3
 	jsr imports.line
+	bne.w bad
+	move.l layout.State.AcquiredUse(a6), d0
+	beq.w empty
+	clr.l layout.State.AcquiredUse(a6)
+	movea.l d0, a2
+	movea.l a6, a0
+	jsr (a2)
 	bne.w bad
 	bra.w empty
 module
@@ -345,8 +438,11 @@ block
 	bsr.w openScope
 	bne.w done
 	tst.w d5
-	beq.w addressBlock
-	; Macro hygiene changes lexical binding only; its generated scope name
+	bne.w lookupBlock
+	tst.l d7
+	bpl.w addressBlock
+lookupBlock
+	; Anonymous blocks and macro hygiene change lexical binding only. Their name
 	; is not an address label to define or publish. Keep its scope/parent and
 	; saved visibility, while removing the provisional label's value facets.
 	moveq #0, d0
@@ -358,20 +454,42 @@ block
 	.VIEW_WRITE a6, a3, bad
 	bra.w empty
 addressBlock
+	; Only an outer block is a selectable unit. Anonymous macro scopes also
+	; own their nested blocks, while the real nested labels keep their values.
+	moveq #0, d0
+	move.w records.Entry.Owner(a3), d0
+	bsr.w findBlock
+	bne.w bad
+	tst.w d1
+	bne.w done
 	ori.b #source.FLAG_BLOCK_OPEN, 1(a5)
 	bra.w done
 namespace
 	moveq #KIND_NAMESPACE, d2
 opening
 	bsr.w openScope
+	bne.w done
+	btst #NAMESPACE_DISPLAY_PENDING_BIT, d5
+	beq.w done
+	ori.b #source.FLAG_DISPLAY_ADDRESS, source.RecordHeader.Flags(a5)
 	bra.w done
 endBlock
-	tst.w d5
-	bne.w lexicalClose
-	ori.b #source.FLAG_BLOCK_CLOSE, 1(a5)
-lexicalClose
 	moveq #KIND_BLOCK, d2
-	bra.w closing
+	bsr.w closeScope
+	bne.w bad
+	tst.w d5
+	bne.w empty
+	; The just-closed lookup-only entry emitted no selectable-unit opener.
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
+	beq.w empty
+	moveq #0, d0
+	move.w layout.State.Current(a6), d0
+	bsr.w findBlock
+	bne.w bad
+	tst.w d1
+	bne.w empty
+	ori.b #source.FLAG_BLOCK_CLOSE, 1(a5)
+	bra.w empty
 endNamespace
 	moveq #KIND_NAMESPACE, d2
 closing
@@ -464,6 +582,9 @@ punctuation
 	addq.l #1, a0
 	bra.w references
 reference
+	bsr.w referenceRequired
+	tst.l d0
+	beq.w packageName
 	cmpi.b #source.FIELD_KEY_QUALIFIER, 3(a0)
 	beq.w packageName
 	; A numeric fallback proxy already owns its occurrence and full-name
@@ -539,7 +660,84 @@ lineReturn
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; line
+	.bend  ; lineWithReferences
+
+	.priv
+; A0=actual opcode,A4=record end,A6=scope. Tail offset survives label insertion.
+; D0=status; other registers preserved. Mismatched explicit proof fails closed.
+activateReferences	.block
+	movem.l d1/a0-a2, -(sp)
+	movea.l VIEWS(a6), a2
+	movea.l REFERENCE_POLICY_SLOT(a2), a1
+	move.l a1, d0
+	beq.w good
+	tst.w ReferencePolicy.Valid(a1)
+	beq.w good
+	cmpi.w #1, ReferencePolicy.Valid(a1)
+	bne.w bad
+	tst.b ReferencePolicy.Reserved(a1)
+	bne.w bad
+	move.l a4, d1
+	sub.l a0, d1
+	cmpi.l #4, d1
+	blo.w bad
+	move.w 1(a0), d1
+	cmp.w ReferencePolicy.Opcode(a1), d1
+	bne.w bad
+	move.b 3(a0), d1
+	cmp.b ReferencePolicy.Qualifier(a1), d1
+	bne.w bad
+	addq.l #4, a0
+	move.l a4, d1
+	sub.l a0, d1
+	bcs.w bad
+	cmpi.l #source.MAX_LINE, d1
+	bhs.w bad
+	cmp.w ReferencePolicy.TailBytes(a1), d1
+	bne.w bad
+	move.l a0, REFERENCE_TAIL_SLOT(a2)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; activateReferences
+
+; A0=current name. D0=nonzero if ordinary dependency publication is required.
+; Out-of-tail occurrences keep the conservative ordinary policy.
+referenceRequired	.block
+	movem.l d1/a1-a2, -(sp)
+	movea.l VIEWS(a6), a2
+	move.l REFERENCE_TAIL_SLOT(a2), d0
+	beq.w required
+	move.l a0, d1
+	sub.l d0, d1
+	bcs.w required
+	movea.l REFERENCE_POLICY_SLOT(a2), a1
+	moveq #0, d0
+	move.w ReferencePolicy.TailBytes(a1), d0
+	cmp.l d0, d1
+	bhs.w required
+	move.l d1, d0
+	lsr.l #3, d0
+	lea ReferencePolicy.Used(a1), a1
+	adda.l d0, a1
+	btst d1, (a1)
+	bne.w required
+	moveq #0, d0
+	bra.w done
+required
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a1-a2
+	tst.l d0
+	rts
+	.bend  ; referenceRequired
+	.pub
 
 ; A0=owned name-token copy,A1=scope. Resolve an earlier lexical binding
 ; for a preparation snapshot, including shared dotted-member occurrence plans.
@@ -590,7 +788,12 @@ publishBinding
 	; Publish its numeric plan before configuration/replay evaluation consumes it.
 	movea.l a6, a0
 	movea.l a6, a1
-	adda.l #IMPORT_STATE+imports.KNOWN_OWNER, a1
+	move.l a0, -(sp)
+	movea.l a1, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.knownOwner
+	movea.l a0, a1
+	movea.l (sp)+, a0
 	bsr.w exportBindings
 	bra.w done
 good
@@ -620,23 +823,14 @@ bindUpdate	.block
 	cmp.w layout.State.Count(a6), d0
 	bhs.w bad
 	.VIEW_READ a6, d0, a2, ViewFrame.Entry2, a6, bad
-	btst #2, records.Entry.Flags+1(a2)
+	btst #records.EXPLICIT_BIT, records.Entry.Flags+1(a2)
 	bne.w resolve
-	moveq #0, d3
-	move.w records.Entry.Owner(a2), d3
-owner
-	tst.w d3
+	moveq #0, d0
+	move.w records.Entry.Owner(a2), d0
+	bsr.w findBlock
+	bne.w bad
+	tst.w d1
 	beq.w resolve
-	move.l d3, d0
-	subq.w #1, d0
-	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
-	move.w records.Entry.ScopeKind(a3), d0
-	andi.w #$ff, d0
-	cmpi.w #KIND_BLOCK, d0
-	beq.w local
-	move.w records.Entry.Owner(a3), d3
-	bra.w owner
-local
 	; Rust's first-pass update lookup excludes module/global values whenever
 	; a block is active. Enclosing namespaces and scoped loops remain visible.
 	ori.w #records.UPDATE_LOCAL, records.Entry.Flags(a2)
@@ -653,6 +847,32 @@ done
 	rts
 	.bend  ; bindUpdate
 
+; A6=scope,D0=scope index+1. Walk lexical parents, including namespaces.
+; D0/CCR=status,D1=nearest block index+1 (zero absent); A3/Entry3 scratch.
+; Caller owns the existing view frame. No spelling lookup or new scope state.
+findBlock	.block
+	move.l d0, d1
+owner
+	tst.w d1
+	beq.w good
+	move.l d1, d0
+	subq.w #1, d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	move.w records.Entry.ScopeKind(a3), d0
+	andi.w #records.SCOPE_KIND_MASK, d0
+	cmpi.w #KIND_BLOCK, d0
+	beq.w good
+	moveq #0, d1
+	move.w records.Entry.Owner(a3), d1
+	bra.w owner
+good
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; findBlock
+
 ; Earlier value lookup shares the ancestor search, but only update targets
 ; carry the first-pass block restriction. Ordinary RHS names keep late binding.
 bindEarlier	.block
@@ -666,9 +886,9 @@ bindEarlier	.block
 	cmp.w layout.State.Count(a6), d0
 	bhs.w bad
 	.VIEW_READ a6, d0, a4, ViewFrame.Entry4, a6, bad
-	btst #0, records.Entry.Flags+1(a4)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a4)
 	bne.w good
-	btst #2, records.Entry.Flags+1(a4)
+	btst #records.EXPLICIT_BIT, records.Entry.Flags+1(a4)
 	bne.w good
 	moveq #0, d3
 	move.w records.Entry.Owner(a4), d3
@@ -693,10 +913,13 @@ parentVisible
 	move.w records.Entry.Length(a4), d0
 	sub.w records.Entry.Leaf(a4), d0
 	bsr.w compose
+	cmpi.l #COMPOSE_OVERFLOW, d0
+	beq.w parent
+	tst.l d0
 	bne.w bad
 	bsr.w lookup
 	bne.w parent
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w parent
 	move.w records.Entry.Target(a3), source.NameToken.Id(a5)
 	clr.b source.NameToken.Qualifier(a5)

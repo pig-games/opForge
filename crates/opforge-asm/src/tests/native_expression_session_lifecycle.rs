@@ -9,21 +9,26 @@ fn packages() -> (Vec<u8>, Vec<u8>) {
     let resolved = core.resolve_pipeline("m6502", None).unwrap();
     let a = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
     let mut b = a.clone();
-    let plan = u32::from_be_bytes(a[200..204].try_into().unwrap()) as usize;
+    let plan = u32::from_be_bytes(a[184..188].try_into().unwrap()) as usize;
     // B accepts one number only; A accepts the complete arithmetic expression.
     b[plan..plan + 3].copy_from_slice(&[
         package::ExvmOpcode::BuildNumber as u8,
         package::ExvmOpcode::Advance as u8,
         package::ExvmOpcode::End as u8,
     ]);
+    // Distinct controls make activation restoration observable beyond EXVM grammar.
+    let tokenizer = u32::from_be_bytes(a[40..44].try_into().unwrap()) as usize;
+    b[tokenizer + 4..tokenizer + 6].copy_from_slice(&2u16.to_be_bytes());
+    let budget = u32::from_be_bytes(a[tokenizer + 6..tokenizer + 10].try_into().unwrap());
+    b[tokenizer + 6..tokenizer + 10].copy_from_slice(&(budget + 1).to_be_bytes());
     assert_ne!(a, b);
     (a, b)
 }
 
 fn oracle() -> Vec<u8> {
     // begin A, compile A, prepare A statement, begin B, compile B, finish B, invalid compile,
-    // activate A, compile A, finish A, invalid compile.
-    [0u32, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1]
+    // activate A, compile A, nested preview policy, finish A, invalid compile.
+    [0u32, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1]
         .into_iter()
         .flat_map(u32::to_be_bytes)
         .collect()
@@ -93,7 +98,7 @@ fn assemble(root: &Path) -> (Scratch, Vec<u8>, String) {
 
 #[test]
 fn native_expression_session_lifecycle_host_assembles() {
-    assert_eq!(oracle().len(), 44);
+    assert_eq!(oracle().len(), 48);
     assert!(!assemble(&workspace_root()).1.is_empty());
 }
 

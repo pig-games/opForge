@@ -30,6 +30,7 @@ Width	.word ?
 Payload	.res 32
 	.endstruct
 FRAME_BYTES = Frame.Payload+32
+DATA_ONLY = 0
 HEX = 4
 SREC = 5
 ITEM = 0
@@ -48,18 +49,34 @@ MAGIC = $52454331
 ; remain unchanged through END; buffer must not alias the frame or input views.
 ; Empty images are allowed. Span addresses are sorted and nonoverlapping.
 begin	.block
+	cmpi.w #HEX, Frame.Format(a0)
+	beq.w valid
+	cmpi.w #SREC, Frame.Format(a0)
+	bne.w bad
+valid
+	bra.w beginFrame
+bad
+	moveq #STATUS_BAD, d0
+	rts
+	.bend  ; begin
+
+; Validate the same borrowed span view for bounded data-row iteration.
+beginData	.block
+	tst.w Frame.Format(a0)
+	bne.w bad
+	bra.w beginFrame
+bad
+	moveq #STATUS_BAD, d0
+	rts
+	.bend  ; beginData
+
+	.priv
+beginFrame	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
 	clr.l Frame.Valid(a4)
 	.MEMORY_COUNTER_CLEAR RecordCount
 	.MEMORY_COUNTER_CLEAR OutputBytes
-	cmpi.w #HEX, Frame.Format(a4)
-	beq.w formatOk
-	cmpi.w #SREC, Frame.Format(a4)
-	bne.w bad
-formatOk
-	cmpi.l #MIN_CAPACITY, Frame.Capacity(a4)
-	blo.w bad
 	move.l Frame.Buffer(a4), d0
 	beq.w bad
 	add.l Frame.Capacity(a4), d0
@@ -133,8 +150,9 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; begin
+	.bend  ; beginFrame
 
+	.pub
 ; A0=Frame. D0/CCR=ITEM(0), END(1), INVALID(2).
 ; ITEM: A0=caller buffer, D1=positive byte count of complete LF records.
 ; Other registers preserved; A0/D1 unchanged on END/INVALID. Fills as many
@@ -145,6 +163,8 @@ next	.block
 	movea.l a0, a4
 	cmpi.l #MAGIC, Frame.Valid(a4)
 	bne.w bad
+	tst.w Frame.Format(a4)
+	beq.w bad
 	move.l Frame.Buffer(a4), d3
 	move.l Frame.Capacity(a4), d5
 	moveq #0, d2
@@ -235,42 +255,10 @@ bank
 	moveq #4, d4
 	moveq #0, d6
 	bra.w render
-; Gather neighboring address-contiguous spans, even with disjoint data offsets.
 gather
-	move.l d6, d3
-byte
-	movea.l Frame.Data(a4), a3
-	adda.l Span.Offset(a5), a3
-	move.l Frame.Within(a4), d0
-	move.b 0(a3, d0.l), d2
-	move.b d2, (a2)+
-	addq.w #1, d5
-	addq.l #1, d0
-	move.l d0, Frame.Within(a4)
-	cmp.l Span.Bytes(a5), d0
-	bne.w remaining
-	clr.l Frame.Within(a4)
-	addi.l #SPAN_BYTES, Frame.Cursor(a4)
-	adda.w #SPAN_BYTES, a5
-	move.l Frame.Cursor(a4), d0
-	cmp.l Frame.SpanBytes(a4), d0
-	beq.w render
-	cmpi.l #$ffffffff, d3
-	beq.w render
-	addq.l #1, d3
-	cmp.l Span.Address(a5), d3
-	bne.w render
-	bra.w limit
-remaining
-	addq.l #1, d3
-limit
-	cmpi.w #LINE_LIMIT, d5
-	beq.w render
-	cmpi.w #HEX, Frame.Format(a4)
-	bne.w byte
-	tst.w d3
-	beq.w render
-	bra.w byte
+	moveq #LINE_LIMIT, d1
+	bsr.w gatherPayload
+	bra.w render
 finish
 	cmpi.w #HEX, Frame.Format(a4)
 	bne.w termination
@@ -375,6 +363,88 @@ done
 	.bend  ; record
 ; D0 low byte -> uppercase pair at A1; adds byte to D7 checksum.
 ; Clobbers D0 only, advances A1; CCR unspecified.
+	.pub
+; Counted data-only iteration for a completed addressed image.
+; A0=validated Frame,D1=max bytes (1..LINE_LIMIT). D0=ITEM/END/INVALID.
+; ITEM returns A1=borrowed payload,D1=bytes,D2=first address.
+dataRow	.block
+	movem.l d3-d7/a2-a5, -(sp)
+	movea.l a0, a4
+	cmpi.l #MAGIC, Frame.Valid(a4)
+	bne.w bad
+	tst.w Frame.Format(a4)
+	bne.w bad
+	tst.l d1
+	beq.w bad
+	cmpi.l #LINE_LIMIT, d1
+	bhi.w bad
+	move.l Frame.Cursor(a4), d0
+	cmp.l Frame.SpanBytes(a4), d0
+	beq.w ended
+	movea.l Frame.Spans(a4), a5
+	adda.l d0, a5
+	move.l Span.Address(a5), d6
+	add.l Frame.Within(a4), d6
+	lea Frame.Payload(a4), a2
+	moveq #0, d5
+	bsr.w gatherPayload
+	lea Frame.Payload(a4), a1
+	move.l d5, d1
+	move.l d6, d2
+	moveq #ITEM, d0
+	bra.w done
+ended
+	moveq #END, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d3-d7/a2-a5
+	tst.l d0
+	rts
+	.bend  ; dataRow
+
+	.priv
+; A4=Frame,A5=first span,A2=payload cursor,D6=first address,D1=limit.
+; D5=initial count (zero). Advance until a gap, bank boundary or limit.
+gatherPayload	.block
+	move.l d6, d3
+byte
+	movea.l Frame.Data(a4), a3
+	adda.l Span.Offset(a5), a3
+	move.l Frame.Within(a4), d0
+	move.b 0(a3, d0.l), d2
+	move.b d2, (a2)+
+	addq.w #1, d5
+	addq.l #1, d0
+	move.l d0, Frame.Within(a4)
+	cmp.l Span.Bytes(a5), d0
+	bne.w remaining
+	clr.l Frame.Within(a4)
+	addi.l #SPAN_BYTES, Frame.Cursor(a4)
+	adda.w #SPAN_BYTES, a5
+	move.l Frame.Cursor(a4), d0
+	cmp.l Frame.SpanBytes(a4), d0
+	beq.w done
+	cmpi.l #$ffffffff, d3
+	beq.w done
+	addq.l #1, d3
+	cmp.l Span.Address(a5), d3
+	bne.w done
+	bra.w limit
+remaining
+	addq.l #1, d3
+limit
+	cmp.w d1, d5
+	beq.w done
+	cmpi.w #HEX, Frame.Format(a4)
+	bne.w byte
+	tst.w d3
+	bne.w byte
+done
+	rts
+	.bend  ; gatherPayload
+
 octet	.block
 	add.b d0, d7
 	move.l d0, -(sp)

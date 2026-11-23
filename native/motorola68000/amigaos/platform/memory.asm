@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.platform.memory
 	.module opforge.platform.memory
 	.cpu 68020
+	.use opforge.platform.library_vectors as vectors
 	.include "../debug/memory_telemetry.i"
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/capture_lifetime.i"
@@ -126,7 +127,7 @@ release	.block
 	.MEMORY_FREE d0
 	.CAPTURE_LIFE_FREE d0
 	movea.l 4.w, a6
-	jsr -210(a6)
+	jsr vectors.EXEC_FREE_MEM(a6)
 	clr.l Block.Pointer(a2)
 	clr.l Block.Capacity(a2)
 done
@@ -143,7 +144,7 @@ grow	.block
 	move.l d4, d0
 	move.l #$10001, d1
 	movea.l 4.w, a6
-	jsr -198(a6)
+	jsr vectors.EXEC_ALLOC_MEM(a6)
 	tst.l d0
 	beq.w bad
 	movea.l d0, a5

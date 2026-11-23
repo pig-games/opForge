@@ -5,6 +5,7 @@
 	.module opforge.assembler.language.statement_heads
 	.cpu 68020
 	.use opforge.packages.format as package
+	.use opforge.packages.names as names
 	.use opforge.assembler.source.records as source
 	.use opforge.vm.tkvm.runtime as tokenizer
 	.use opforge.vm.prvm.statement_abi as abi
@@ -42,22 +43,25 @@ LOCAL_BYTES = REQUEST+abi.HEAD_FRAME_BYTES
 ; preserved. Resolve both package-owned head spellings once, not for every line.
 ; A failed configure leaves an unusable partial cache; begin must abort on error.
 configure	.block
-	movem.l d1-d7/a0-a4, -(sp)
+	movem.l d1-d7/a0-a5, -(sp)
 	movea.l a0, a4
-	clr.l Cache.Definition(a1)
-	clr.l Cache.DefinitionBytes(a1)
-	clr.l Cache.EndMarker(a1)
-	clr.l Cache.EndMarkerBytes(a1)
+	movea.l a1, a5
+	clr.l Cache.Definition(a5)
+	clr.l Cache.DefinitionBytes(a5)
+	clr.l Cache.EndMarker(a5)
+	clr.l Cache.EndMarkerBytes(a5)
 	movea.l a4, a0
 	adda.l package.Header.StatementHead(a4), a0
 	move.w abi.HeadProgram.Definition(a0), d6
 	move.w abi.HeadProgram.EndMarker(a0), d7
-	movea.l a4, a3
-	adda.l package.Header.Dictionary(a4), a3
+	movea.l a4, a0
+	jsr names.begin
 	move.l package.Header.DictionaryCount(a4), d5
 next
 	tst.l d5
 	beq.w checked
+	jsr names.next
+	movea.l a2, a3
 	moveq #0, d3
 	move.w package.DictionaryEntry.Length(a3), d3
 	move.w package.DictionaryEntry.Name(a3), d0
@@ -65,25 +69,23 @@ next
 	beq.w definition
 	cmp.w d7, d0
 	bne.w advance
-	lea Cache.EndMarker(a1), a2
+	lea Cache.EndMarker(a5), a2
 	bra.w store
 definition
-	movea.l a1, a2
+	movea.l a5, a2
 store
 	lea package.DICTIONARY_ENTRY_BYTES(a3), a0
 	suba.l a4, a0
 	move.l a0, (a2)
 	move.l d3, Cache.DefinitionBytes(a2)  ; same pair for definition/end spelling
 advance
-	add.l #package.DICTIONARY_ENTRY_BYTES+1, d3
-	andi.l #$fffffffe, d3
-	adda.l d3, a3
 	subq.l #1, d5
+	movea.l a4, a0
 	bra.w next
 checked
-	tst.l Cache.DefinitionBytes(a1)
+	tst.l Cache.DefinitionBytes(a5)
 	beq.w invalid
-	tst.l Cache.EndMarkerBytes(a1)
+	tst.l Cache.EndMarkerBytes(a5)
 	beq.w invalid
 	moveq #abi.OK, d0
 	bra.w done
@@ -91,7 +93,7 @@ invalid
 	moveq #abi.INVALID_PROGRAM, d0
 done
 	tst.l d0
-	movem.l (sp)+, d1-d7/a0-a4
+	movem.l (sp)+, d1-d7/a0-a5
 	rts
 	.bend  ; configure
 

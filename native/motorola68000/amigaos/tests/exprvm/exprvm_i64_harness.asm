@@ -4,6 +4,7 @@
 	.module main
 	.cpu 68020
 	.use opforge.vm.exprvm.runtime
+	.use opforge.vm.exprvm.values_runtime as typed
 
 SYS_BASE = 4
 OPEN_LIBRARY = -552
@@ -99,20 +100,47 @@ caseLoop
 	suba.l a3, a0
 	cmpa.l #12, a0
 	blo.w fail
+	move.b #1, SymbolStable
 	moveq #0, d6
 	move.w (a3)+, d6
 	cmpi.w #1, d6
 	beq.s canonicalSelector
-	; 0x8000 is a harness-only selector for the experimental compact
-	; signed-i64 evaluator. It is not an ExprVM bytecode version.
+	cmpi.w #$4001, d6
+	beq.s provisionalCanonical
+	cmpi.w #$c000, d6
+	beq.s provisionalCompact
+	cmpi.w #$c001, d6
+	beq.s unavailableCompact
+	; 0x8000 is a harness-only selector for compact scalar evaluation.
+	; 0x4001/0xc000 select provisional canonical/compact symbols;
+	; 0xc001 selects a typed-unavailable compact symbol. It is not an ExprVM bytecode version.
 	cmpi.w #$8000, d6
 	beq.s compactSelector
+	cmpi.w #$8001, d6
+	beq.s unarySelector
+	cmpi.w #$8002, d6
+	beq.s binarySelector
 	bra.w fail
+provisionalCanonical
+	clr.b SymbolStable
+	bra.s canonicalSelector
+provisionalCompact
+	clr.b SymbolStable
+	bra.s compactSelector
+unavailableCompact
+	move.b #$ff, SymbolStable
+	bra.s compactSelector
 canonicalSelector
 	moveq #0, d5
 	bra.s selectorReady
 compactSelector
 	moveq #1, d5
+	bra.s selectorReady
+unarySelector
+	moveq #2, d5
+	bra.s selectorReady
+binarySelector
+	moveq #3, d5
 selectorReady
 	; Canonical records retain their 12-byte header and zero-extend the symbol
 	; low word. Compact records add the symbol's high word before program bytes.
@@ -126,8 +154,8 @@ selectorReady
 	move.l d2, CurrentPc
 	move.l (a3)+, d2
 	move.l d2, SymbolValue
-	tst.l d5
-	beq.s symbolHeaderReady
+	cmpi.w #1, d5
+	bne.s symbolHeaderReady
 	movea.l a4, a0
 	suba.l a3, a0
 	cmpa.l #4, a0
@@ -142,32 +170,51 @@ symbolHeaderReady
 	suba.l a3, a0
 	cmp.l a0, d1
 	bhi.w fail
+	cmpi.w #2, d5
+	bhs.w directOperator
+	move.l #SymbolValue, ScalarFrame+typed.Frame.Values
+	move.l #SymbolStable, ScalarFrame+typed.Frame.Defined
+	move.l #1, ScalarFrame+typed.Frame.Count
+	move.l CurrentPc, ScalarFrame+typed.Frame.Pc
+	; An owner-free scalar call must fit entirely inside its borrowed scratch.
+	move.l #$12345678, ScratchBefore
+	move.l #$87654321, ScratchAfter
 	movea.l a3, a0
 	move.l ProgramLength, d0
-	lea SymbolName, a1
-	lea SymbolValue, a2
-	moveq #1, d1
-	move.l CurrentPc, d2
-	lea SymbolStable, a6
+	lea ScalarScratch, a1
+	lea ScalarFrame, a2
 	tst.l d5
 	bne.s compactEval
-	jsr runtime.exprvmEvalProgramV1
+	jsr typed.evaluateScalar
 	bra.s evalComplete
 compactEval
-	jsr runtime.evalCompact64
+	jsr typed.evaluateScalarCompact
 evalComplete
+	; Check the public CCR contract before any instruction changes the flags.
+	beq.s scalarZeroCcr
+	tst.l d0
+	beq.w fail
+	bra.s scalarCcrReady
+scalarZeroCcr
+	tst.l d0
+	bne.w fail
+scalarCcrReady
 	move.l d0, (a5)
-	move.l d3, 12(a5)
+	move.l d1, 12(a5)
 	move.l d4, 16(a5)
-	move.l d5, 20(a5)
-	jsr runtime.exprvmGetLastResultHighV1
-	move.l d0, 4(a5)
-	move.l d1, 8(a5)
-	tst.l (a5)
-	beq.s resultReady
-	; Keep the getter's actual high payload so stale-result leakage remains
-	; observable; only the evaluator's unspecified failed low value is cleared.
+	move.l d2, 20(a5)
+	move.l ScalarFrame+typed.Frame.High, 8(a5)
+	clr.l 4(a5)
+	tst.l d0
+	beq.s scalarGuards
+	move.l #1, 4(a5)
+	; The failed low value is unspecified; the actual high remains observable.
 	clr.l 12(a5)
+scalarGuards
+	cmpi.l #$12345678, ScratchBefore
+	bne.w fail
+	cmpi.l #$87654321, ScratchAfter
+	bne.w fail
 resultReady
 	adda.l #24, a5
 	move.l ProgramLength, d0
@@ -176,6 +223,55 @@ resultReady
 	adda.l d0, a3
 	subq.l #1, d7
 	bra.w caseLoop
+; Direct entry records contain the operator followed by one/two LE i64 values.
+; Compare the public arithmetic ABI with the same live Rust cases as the VM.
+directOperator
+	moveq #9, d0
+	cmpi.w #2, d5
+	beq.s directLength
+	moveq #17, d0
+directLength
+	cmp.l ProgramLength, d0
+	bne.w fail
+	movea.l a3, a0
+	moveq #0, d6
+	move.b (a0)+, d6
+	bsr.w readDirect64
+	cmpi.w #2, d5
+	beq.s directUnary
+	movem.l d2-d3, -(sp)
+	bsr.w readDirect64
+	move.l d2, d0
+	move.l d3, d1
+	movem.l (sp)+, d2-d3
+	jsr runtime.applyBinary64
+	bra.s directResult
+directUnary
+	jsr runtime.applyUnary64
+directResult
+	beq.s directZeroCcr
+	tst.l d0
+	beq.w fail
+	bra.s directCcrReady
+directZeroCcr
+	tst.l d0
+	bne.w fail
+directCcrReady
+	move.l d0, (a5)
+	clr.l 4(a5)
+	clr.l 8(a5)
+	clr.l 12(a5)
+	clr.l 16(a5)
+	clr.l 20(a5)
+	tst.l d0
+	beq.s directSuccess
+	move.l #1, 4(a5)
+	bra.w resultReady
+directSuccess
+	move.l d2, 8(a5)
+	move.l d3, 12(a5)
+	bra.w resultReady
+
 casesDone
 	cmpa.l a4, a3
 	bne.s fail
@@ -189,9 +285,21 @@ fail
 	rts
 	.bend  ; evaluateCases
 
+; Read a harness LE i64 operand; A0 advances eight bytes, D2:D3 is the value.
+readDirect64 .block
+	move.l (a0)+, d3
+	ror.w #8, d3
+	swap d3
+	ror.w #8, d3
+	move.l (a0)+, d2
+	ror.w #8, d2
+	swap d2
+	ror.w #8, d2
+	rts
+	.bend ; readDirect64
+
 ; Write the exact result stream to the fixed Work: output path.
-; Outputs: D0=0 success/1 failure.
-; Clobbers: D0-D4/A6/CCR.
+; Outputs: D0=0 success/1 failure. Clobbers: D0-D4/A6/CCR.
 writeOutput	.block
 	move.l #OutputPath, d1
 	move.l #MODE_NEWFILE, d2
@@ -225,8 +333,6 @@ InputPath
 	.byte "Work:exprvm-i64-cases.bin", 0
 OutputPath
 	.byte "Work:build/exprvm-i64-values.bin", 0
-SymbolName
-	.byte 0
 SymbolStable
 	.byte 1
 	.endsection
@@ -247,6 +353,14 @@ CurrentPc
 SymbolValue
 	.res long, 1
 SymbolHigh
+	.res long, 1
+ScalarFrame
+	.res byte, typed.FRAME_BYTES
+ScratchBefore
+	.res long, 1
+ScalarScratch
+	.res byte, typed.SCALAR_WORK_BYTES
+ScratchAfter
 	.res long, 1
 InputBuffer
 	.res byte, INPUT_BUFFER_BYTES

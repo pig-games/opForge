@@ -220,8 +220,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-branch_test      0318      prv  lbl 
-forward          0328      prv  lbl 
+_6502_allmodes.branch_test  0318      prv  lbl 
+_6502_allmodes.forward  0328      prv  lbl 
 
 Total memory is 321 bytes
 

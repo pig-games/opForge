@@ -97,9 +97,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-bbr_target       0322      prv  lbl 
-bbs_target       0326      prv  lbl 
-skip1            031E      prv  lbl 
+_65c02_allmodes.bbr_target  0322      prv  lbl 
+_65c02_allmodes.bbs_target  0326      prv  lbl 
+_65c02_allmodes.skip1  031E      prv  lbl 
 
 Total memory is 84 bytes
 

@@ -20,6 +20,20 @@ pub(super) fn controls() -> Vec<Control> {
         });
     }
     let base = super::native_fragment_controls::source(1, 0x1000);
+    // Keep the anonymous expansion outside the referenced real block, with a
+    // forward helper fixup so both binary layout and Hunk relocation are proved.
+    for cpu in ["68020", "6502"] {
+        result.push(Control {
+            name: format!("anonymous-macro-block-{cpu}"),
+            source: base
+                .replace(".cpu 68020", &format!(".cpu {cpu}"))
+                .replace(
+                    "entry .block",
+                    "EMIT .macro\ninside .block\n.byte 7\n.long helper\n.bend\n.byte 8\n.endmacro\n.EMIT\nentry .block",
+                ),
+            includes: vec![],
+        });
+    }
     for (name, definitions, invocation) in [
         (
             "zero-output-macro",
@@ -208,12 +222,11 @@ enum Execution {
 fn run_controls(controls: Vec<Control>, execution: Execution) {
     let root = super::native_fragment_controls::root();
     let oracles: Vec<_> = controls.iter().map(oracle).collect();
-    let core = vm::runtime_model_core::RuntimeModelCore::from_registry(
-        &engine::build_default_asm_registry(),
-    )
-    .unwrap();
-    let resolved = core.resolve_pipeline("m68020", None).unwrap();
-    let package = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
+    let (package_path, package) =
+        crate::native_package_build::test_cpu_package("motorola68000", "m68020");
+    let (common_path, common) = crate::native_package_build::test_common_package("motorola68000");
+    let (mos_path, mos_package) = crate::native_package_build::test_cpu_package("mos6502", "m6502");
+    let (mos_common_path, mos_common) = crate::native_package_build::test_common_package("mos6502");
     let artifacts: Vec<_> = oracles
         .iter()
         .map(|oracle| {
@@ -242,8 +255,20 @@ fn run_controls(controls: Vec<Control>, execution: Execution) {
                     bytes: b"",
                 },
                 OpforgeNativeCliGuestFile {
-                    relative_path: "packages/m68020--motorola68k.bin",
+                    relative_path: &package_path,
                     bytes: &package,
+                },
+                OpforgeNativeCliGuestFile {
+                    relative_path: &common_path,
+                    bytes: &common,
+                },
+                OpforgeNativeCliGuestFile {
+                    relative_path: &mos_path,
+                    bytes: &mos_package,
+                },
+                OpforgeNativeCliGuestFile {
+                    relative_path: &mos_common_path,
+                    bytes: &mos_common,
                 },
             ];
             files.extend(control.includes.iter().map(|(path, contents)| {
@@ -265,9 +290,9 @@ fn run_controls(controls: Vec<Control>, execution: Execution) {
             extra_assembly_defines: &[],
             source_override: Some(control.source.as_bytes()),
             command_template: Some(if matches!(execution, Execution::Reference) {
-                "Work:entry.asm -P Work:packages --reference-modules"
+                "Work:entry.asm -P Work:cpu-support --reference-modules"
             } else {
-                "Work:entry.asm -P Work:packages"
+                "Work:entry.asm -P Work:cpu-support"
             }),
             package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: files,
@@ -281,7 +306,7 @@ fn run_controls(controls: Vec<Control>, execution: Execution) {
     .expect("current native CLI image");
     for case in &cases {
         eprintln!(
-            "SOURCE_CONTROL name={} identity={} image={} package={}",
+            "SOURCE_CONTROL name={} identity={} image={} m68020_package={} m6502_package={}",
             case.name,
             opforge_native_cli_case_identity(
                 case,
@@ -290,7 +315,8 @@ fn run_controls(controls: Vec<Control>, execution: Execution) {
                 Some(&image)
             ),
             opforge_self_host_package_digest(&image),
-            opforge_self_host_package_digest(&package)
+            opforge_self_host_package_digest(&package),
+            opforge_self_host_package_digest(&mos_package)
         );
     }
     let results = if matches!(execution, Execution::Breadth) {

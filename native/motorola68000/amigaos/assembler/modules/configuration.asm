@@ -2,11 +2,14 @@
 ; @opforge-owner: opforge.assembler.modules.configuration
 
 	.module opforge.assembler.modules.configuration
+	.use opforge.assembler.symbols.preparation_values as prep
 	.cpu 68020
 	.use opforge.assembler.source.capture as capture
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.scopes as scopes
+	.use opforge.assembler.prepare.sections as sections
+	.use opforge.assembler.prepare.frontend as frontend
 	.use opforge.assembler.language.conditionals as conditionals
 	.use opforge.assembler.modules.graph as graph
 	.use opforge.assembler.symbols.imports as imports
@@ -31,12 +34,13 @@ Session	.long ?
 Arena	.long ?
 Scope	.long ?
 Graph	.long ?
-BindCapture	.long ?  ; frontend.bindCapture ABI; the selected writer copy only
+BindCapture	.long ?  ; selected writer and optional syntax borrow until dispatch ends
 FileRole	.long ?  ; shared read-only file action head selection
 LoopRole	.long ?  ; read-only package loop-head selection callback
 DeclarationRole	.long ?  ; read-only package declaration-head selection callback
 UpdateRole	.long ?  ; shared numeric compound-update selection callback
 StatementRole	.long ?  ; shared A8 role over an owned capture.Record
+Head	.long ?  ; shared PRVM physical head index over an owned capture.Record
 Output	.long ?  ; session's caller-owned writer output
 Capacity	.long ?  ; writer output capacity, including shared label normalization
 Cursor	.long ?  ; local capture offset, independent of the graph's logical offset
@@ -50,7 +54,21 @@ TemplateDepth	.word ?  ; shared template ownership, independent of guard activit
 	.endstruct
 CONDITIONS = Frame.TemplateDepth+2
 FRAME_BYTES = CONDITIONS+conditionals.SCRATCH_BYTES
+ROLE_BYTES = Frame.TemplateDepth+2
 	.section code, kind=code
+; A0=Frame (at least ROLE_BYTES),A1=active frontend. Install shared lexical
+; classifiers. No semantic storage is required. All registers preserved.
+beginRoles	.block
+	move.l a1, Frame.Session(a0)
+	move.l #frontend.declarationRole, Frame.DeclarationRole(a0)
+	move.l #frontend.updateRole, Frame.UpdateRole(a0)
+	move.l #frontend.loopRole, Frame.LoopRole(a0)
+	move.l #frontend.fileRole, Frame.FileRole(a0)
+	move.l #frontend.captureStatementRole, Frame.StatementRole(a0)
+	move.l #frontend.captureHead, Frame.Head(a0)
+	clr.w Frame.TemplateDepth(a0)
+	rts
+	.bend  ; beginRoles
 ; A0=Frame with configured pointers. Clear physical index/depth state without
 ; resetting the persistent scope or graph. D0/CCR=status; other registers kept.
 begin	.block
@@ -103,6 +121,7 @@ index	.block
 	movea.l a0, a6
 	movea.l Frame.Scope(a6), a0
 	move.w layout.MODULE_STATE+modules.State.Active(a0), -(sp)
+	bsr.w clearSyntaxBorrow
 next
 	bsr.w resolveNext
 	bne.w bad
@@ -155,7 +174,8 @@ moduleControls
 	movea.l Frame.Output(a6), a0
 	movea.l Frame.Scope(a6), a1
 	lea CONDITIONS(a6), a2
-	jsr conditionals.line
+	movea.l Frame.Session(a6), a3
+	jsr frontend.selectConditional
 	bne.w bad
 	moveq #1, d4
 	bra.w publish
@@ -290,6 +310,7 @@ clearPriority
 	bsr.w clearStaticValues
 	bne.w bad
 publish
+	bsr.w clearSyntaxBorrow
 	movea.l Frame.Graph(a6), a0
 	move.l d7, d0
 	move.l d5, d1
@@ -329,6 +350,7 @@ good
 bad
 	moveq #1, d0
 done
+	bsr.w clearSyntaxBorrow
 	movea.l Frame.Scope(a6), a0
 	move.w (sp)+, layout.MODULE_STATE+modules.State.Active(a0)
 	movem.l (sp)+, d1-d7/a0-a6
@@ -383,24 +405,6 @@ bad
 	rts
 	.bend  ; endIndex
 
-; A0=Frame with [Cursor,End) set to one indexed module's capture region.
-; Evaluate active imports and preceding module-level constants only. Incoming
-; parameters already reside in Scope. Explicit .module/.endmodule records are
-; in the span; callers open/close implicit scope with ordinary file-derived APIs.
-; D0/CCR=status; other registers preserved. Marks Binding configured on success.
-configure	.block
-	move.l a0, -(sp)
-	bsr.w beginConfiguration
-	bne.w done
-	bsr.w configurePart
-	bne.w done
-	bsr.w endConfiguration
-done
-	movea.l (sp)+, a0
-	tst.l d0
-	rts
-	.bend  ; configure
-
 ; A0=Frame. Start one module's configuration before its first capture region.
 ; D0/CCR=status; other registers preserved. Scope is already opened if implicit.
 beginConfiguration	.block
@@ -422,6 +426,7 @@ beginConfiguration	.block
 configurePart	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
+	bsr.w clearSyntaxBorrow
 next
 	bsr.w resolveNext
 	bne.w bad
@@ -461,7 +466,8 @@ moduleControls
 	movea.l Frame.Output(a6), a0
 	movea.l Frame.Scope(a6), a1
 	lea CONDITIONS(a6), a2
-	jsr conditionals.line
+	movea.l Frame.Session(a6), a3
+	jsr frontend.selectConditional
 	bne.w bad
 	bra.w advance
 active
@@ -518,6 +524,7 @@ selected
 	bne.w bad
 	bra.w advance
 advance
+	bsr.w clearSyntaxBorrow
 	add.l d7, Frame.Cursor(a6)
 	bra.w next
 finish
@@ -526,10 +533,62 @@ finish
 bad
 	moveq #1, d0
 done
+	bsr.w clearSyntaxBorrow
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; configurePart
+
+; A0=Frame,A1=journal block,D1=record offset,A2=parameter scope,D2=its provider
+; binding (zero for no parameters). Rebind the record in configuration and
+; seed only this import's evaluated values. D0/CCR=status, others preserved.
+acquiredUse	.block
+	movem.l d1-d3/a0-a2/a6, -(sp)
+	movea.l a0, a6
+	movea.l a2, a0
+	movea.l Frame.Scope(a6), a2
+	move.w layout.State.Current(a2), -(sp)
+	move.w layout.MODULE_STATE+modules.State.Active(a2), -(sp)
+	move.l Frame.Arena(a6), -(sp)
+	move.l Frame.Cursor(a6), -(sp)
+	move.l a1, Frame.Arena(a6)
+	move.l d1, Frame.Cursor(a6)
+	tst.l d2
+	beq.w bindUse
+	clr.w layout.State.Current(a2)
+	movea.l a2, a1
+	jsr scopes.seedModuleParameters
+	bne.w release
+	tst.l d1
+	beq.w badUse
+	move.w #1, layout.State.SeededUse(a2)
+bindUse
+	move.w Frame.Binding+2(a6), d1
+	move.w d1, layout.State.Current(a2)
+	move.w d1, layout.MODULE_STATE+modules.State.Active(a2)
+	bsr.w bindRecord
+	bne.w release
+	movea.l Frame.Output(a6), a0
+	movea.l Frame.Scope(a6), a1
+	bsr.w installConfigurationBindings
+	bne.w release
+	move.l Frame.Capacity(a6), d0
+	jsr scopes.configurationLine
+	bra.w release
+badUse
+	moveq #1, d0
+release
+	bsr.w clearSyntaxBorrow
+	move.l (sp)+, Frame.Cursor(a6)
+	move.l (sp)+, Frame.Arena(a6)
+	movea.l Frame.Scope(a6), a2
+	clr.w layout.State.SeededUse(a2)
+	move.w (sp)+, layout.MODULE_STATE+modules.State.Active(a2)
+	move.w (sp)+, layout.State.Current(a2)
+	movem.l (sp)+, d1-d3/a0-a2/a6
+	tst.l d0
+	rts
+	.bend  ; acquiredUse
 
 ; A0=Frame. Publish completion only after all regions of its module were scanned.
 ; D0/CCR=status; other registers preserved.
@@ -570,7 +629,12 @@ installConfigurationBindings	.block
 	movem.l a0-a1, -(sp)
 	movea.l Frame.Scope(a6), a0
 	movea.l a0, a1
-	adda.l #layout.IMPORT_STATE+imports.KNOWN_OWNER, a1
+	move.l a0, -(sp)
+	movea.l a1, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.knownOwner
+	movea.l a0, a1
+	movea.l (sp)+, a0
 	jsr scopes.exportBindings
 	movem.l (sp)+, a0-a1
 	tst.l d0
@@ -633,6 +697,22 @@ captureRole	.block
 	rts
 	.bend  ; captureRole
 
+; A0=role frame,A1=validated capture. D0/CCR=status, D1=outside-template
+; role or zero. The same template ownership applies to index and replay.
+outsideTemplateRole	.block
+	bsr.w captureRole
+	bne.w done
+	bsr.w trackTemplateDepth
+	beq.w ready
+	moveq #0, d1
+ready
+	moveq #0, d0
+done
+	rts
+	.bend  ; outsideTemplateRole
+
+	.priv
+
 ; A0=validated capture.Record. D0=0,D1=shared directive key/ASSIGNMENT/zero;
 ; all other registers preserved. Read TKVM structural rows only; identifier
 ; spelling classification uses shared scope roles and package declaration identity.
@@ -659,7 +739,7 @@ ordinaryHead
 	blo.w done
 	lea capture.HEADER_BYTES(a4), a2
 	cmpi.w #1, source.Token.Kind(a2)
-	bhi.w directive
+	bhi.w selectHead
 	movea.l Frame.UpdateRole(a6), a3
 	move.l a3, d2
 	beq.w ordinaryAssignment
@@ -671,13 +751,21 @@ ordinaryHead
 ordinaryAssignment
 	cmpi.w #34, 20+source.Token.Kind(a2)
 	beq.w assignmentRecord
-	adda.w #20, a2
-	subq.w #1, d5
-	cmpi.w #5, source.Token.Kind(a2)
-	bne.w directive
-	adda.w #20, a2
-	subq.w #1, d5
-directive
+selectHead
+	movea.l Frame.Head(a6), a3
+	move.l a3, d2
+	beq.w invalidRole
+	movea.l Frame.Session(a6), a0
+	movea.l a4, a1
+	jsr (a3)
+	tst.l d0
+	bne.w invalidRole
+	cmp.l d5, d1
+	bhi.w invalidRole
+	sub.l d1, d5
+	mulu.w #source.TOKEN_BYTES, d1
+	adda.l d1, a2
+	moveq #0, d1
 	cmpi.l #2, d5
 	blo.w done
 	cmpi.w #7, source.Token.Kind(a2)
@@ -844,7 +932,10 @@ bad
 ; A0=config scope. Priority-pass snapshots reset per entry module and EOF.
 ; D0/CCR=status; other registers preserved. Parameters have independent ownership.
 clearStaticValues	.block
-	jsr imports.clearKnown
+	move.l a0, -(sp)
+	lea layout.VALUE_STATE(a0), a0
+	jsr prep.clearSnapshots
+	movea.l (sp)+, a0
 	rts
 	.bend  ; clearStaticValues
 
@@ -891,6 +982,20 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; resolveNext
+
+; A6=Frame. End the selected writer's borrowed syntax before publication,
+; cursor movement or return. Preserve every register and incoming CCR so this
+; cleanup cannot replace a binding/parse failure or affect loop control.
+clearSyntaxBorrow	.block
+	move.w ccr, -(sp)
+	move.l a0, -(sp)
+	movea.l Frame.Scope(a6), a0
+	adda.l #scopes.SECTION_STATE, a0
+	clr.l sections.State.OutputLexical(a0)
+	movea.l (sp)+, a0
+	move.w (sp)+, ccr
+	rts
+	.bend  ; clearSyntaxBorrow
 
 ; A6=Frame. Materialize only this selected record through the ordinary writer.
 ; D0/CCR=status; other registers preserved by the frontend callback.

@@ -110,24 +110,13 @@ NameToken	.res writer.NAME_TOKEN_BYTES
 Head	.res abi.HEAD_FRAME_BYTES
 Compile	.res abi.COMPILE_FRAME_BYTES
 Definition	.res templates.ExternalDefinition.HeaderPlan+4
-Generated	.res macroPlans.GENERATED_FRAME_BYTES
+MacroPlan	.res macroPlans.FRAME_BYTES
+EmptyPackedMap	.word ?
 Formals	.res (templates.PARAM_LIMIT+1)*macroPlans.ROW_BYTES
 	.endstruct
 LOCAL_BYTES = Local.Formals+(templates.PARAM_LIMIT+1)*macroPlans.ROW_BYTES
 	.section code, kind=code
 	.pub
-
-; A0=zero-initialized State or prior session. Release only statement-owned pools.
-; D0/CCR=zero; other registers preserved. Template/macro arenas have separate owners.
-begin	.block
-	bsr.w finish
-	clr.w State.Count(a0)
-	clr.w State.Open(a0)
-	clr.w State.Skipping(a0)
-	clr.w State.Reserved(a0)
-	moveq #abi.OK, d0
-	rts
-	.bend  ; begin
 
 ; A0=State. Release rows/plans/keyword spelling, clearing all live handles.
 ; D0/CCR=zero; other registers preserved. Safe on zero-initialized state.
@@ -164,33 +153,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; endFile
-
-; A0=State,A1=validated package,D0=already VM-selected numeric head identity.
-; D0/CCR=boolean; other registers preserved. An empty idle store only needs
-; facets for the package's definition/end identities. No packed head parsing.
-needsFacets	.block
-	movem.l d1/a1, -(sp)
-	tst.w State.Count(a0)
-	bne.w needed
-	tst.w State.Open(a0)
-	bne.w needed
-	tst.w State.Skipping(a0)
-	bne.w needed
-	move.l package.Header.StatementHead(a1), d1
-	adda.l d1, a1
-	cmp.w abi.HeadProgram.Definition(a1), d0
-	beq.w needed
-	cmp.w abi.HeadProgram.EndMarker(a1), d0
-	beq.w needed
-	moveq #0, d0
-	bra.w done
-needed
-	moveq #1, d0
-done
-	movem.l (sp)+, d1/a1
-	tst.l d0
-	rts
-	.bend  ; needsFacets
 
 ; A0=Frame. D0/CCR=PRVM status,D1=A8 role,D2=keyword/D3=signature indices.
 ; Other registers preserved. Classification changes no statement/template storage.
@@ -499,19 +461,6 @@ done
 	rts
 	.bend  ; view
 
-; A0=State. D0/CCR=status,D1=first closed handle or zero; others preserved.
-; Declaration order is module-flat; scope/import exposure and replacement order
-; belong to the source owner. Open rows are never returned.
-first	.block
-	moveq #0, d1
-	tst.w State.Count(a0)
-	beq.w done
-	moveq #1, d1
-done
-	moveq #abi.OK, d0
-	rts
-	.bend  ; first
-
 ; A0=State,D1=current closed handle (zero remains exhausted).
 ; D0/CCR=status,D1=next handle or zero; other registers preserved.
 next	.block
@@ -624,22 +573,26 @@ definition	.block
 	bne.w templateFailure
 	movea.l Frame.MacroPlans(a5), a0
 	move.l memory.Block.Used(a0), Local.MacroBefore(a4)
-	lea Local.Generated(a4), a0
-	move.l Frame.MacroPlans(a5), macroPlans.GeneratedFrame.Arena(a0)
+	lea Local.MacroPlan(a4), a0
+	move.l Frame.MacroPlans(a5), macroPlans.Frame.Arena(a0)
 	lea Local.Formals(a4), a1
-	move.l a1, macroPlans.GeneratedFrame.PackedEvents(a0)
-	move.l a1, macroPlans.GeneratedFrame.SpellingEvents(a0)
+	move.l a1, macroPlans.Frame.Events(a0)
 	move.l Local.Captures(a4), d0
 	addq.l #1, d0
-	move.l d0, Local.Generated+macroPlans.GeneratedFrame.PackedCount(a4)
-	move.l d0, Local.Generated+macroPlans.GeneratedFrame.SpellingCount(a4)
-	move.l Frame.CompileOutput(a5), Local.Generated+macroPlans.GeneratedFrame.Source(a4)
-	move.l Local.PlanBytes(a4), Local.Generated+macroPlans.GeneratedFrame.SourceBytes(a4)
-	clr.l Local.Generated+macroPlans.GeneratedFrame.PackedBytes(a4)
-	clr.l Local.Generated+macroPlans.GeneratedFrame.RecipeEvents(a4)
-	clr.l Local.Generated+macroPlans.GeneratedFrame.RecipeCount(a4)
-	lea Local.Generated(a4), a0
-	jsr macroPlans.createGenerated
+	move.l d0, Local.MacroPlan+macroPlans.Frame.Count(a4)
+	move.l Frame.CompileOutput(a5), Local.MacroPlan+macroPlans.Frame.Source(a4)
+	move.l Local.PlanBytes(a4), Local.MacroPlan+macroPlans.Frame.SourceBytes(a4)
+	clr.l Local.MacroPlan+macroPlans.Frame.SpellingStart(a4)
+	; Manufactured formals carry spelling only; their zero token spans share
+	; the empty stream's single terminal map entry, and auxiliary tokens are NONE.
+	clr.w Local.EmptyPackedMap(a4)
+	lea Local.EmptyPackedMap(a4), a1
+	move.l a1, Local.MacroPlan+macroPlans.Frame.PackedMap(a4)
+	clr.l Local.MacroPlan+macroPlans.Frame.TokenCount(a4)
+	clr.l Local.MacroPlan+macroPlans.Frame.RecipeEvents(a4)
+	clr.l Local.MacroPlan+macroPlans.Frame.RecipeCount(a4)
+	lea Local.MacroPlan(a4), a0
+	jsr macroPlans.create
 	bne.w storageFailure
 	move.l d1, Local.MacroHandle(a4)
 	move.l d1, Local.Definition+templates.ExternalDefinition.HeaderPlan(a4)
@@ -910,14 +863,7 @@ failed
 
 ; A0/A1=source/destination,D0=checked bytes. Clobbers A0/A1/D0/CCR.
 copy	.block
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_bytes.i"
 	.bend  ; copy
 	.endsection
 	.endmodule

@@ -18,7 +18,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            0000      prv  lbl 
+_68000_rotate_memory_shift.start  0000      prv  lbl 
 
 Total memory is 18 bytes
 

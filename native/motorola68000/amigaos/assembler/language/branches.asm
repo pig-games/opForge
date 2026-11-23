@@ -14,13 +14,16 @@ RESULT_ACTIVE = 0
 RESULT_CONSUMED = 1
 RESULT_INVALID = 2
 RESULT_SELECTED = 3
+POLICY_OWNED = 0
+POLICY_STRICT = 1
+POLICY_MATCH_REPLAY = 2
 Slot	.struct
 Parent	.byte ?
 Taken	.byte ?
 ElseSeen	.byte ?
 Kind	.byte ?
 ValueLow	.long ?
-Reserved	.long ?
+Provisional	.long ?  ; a tested guard or case operand was unavailable
 Unavailable	.long ?
 	.endstruct
 SLOT_BYTES = Slot.Unavailable+4
@@ -28,7 +31,7 @@ SLOT_SHIFT = 4
 State	.struct
 Depth	.word ?
 Active	.word ?
-Strict	.word ?
+Policy	.word ?
 Deferred	.word ?
 Loops	.long ?
 Records	.long ?
@@ -39,12 +42,12 @@ Slots	.res LIMIT*SLOT_BYTES
 	.endstruct
 STATE_BYTES = State.Slots+LIMIT*SLOT_BYTES
 	.section code, kind=code
-; A0=state,A1=loop state,A2=records,D0=strict guard evaluation (0/1).
+; A0=state,A1=loop state,A2=records,D0=guard policy.
 ; Begin a complete sizing/emission pass; per-sweep branch stacks reset separately.
 ; Registers preserved; CCR unspecified. Trace storage is enabled only after
-; a sizing guard encounters an unavailable value with retained control ownership.
+; a sizing guard encounters an unavailable value that can request replay.
 beginPass	.block
-	move.w d0, State.Strict(a0)
+	move.w d0, State.Policy(a0)
 	clr.w State.Deferred(a0)
 	clr.l State.Proof(a0)
 	move.l a1, State.Loops(a0)
@@ -107,6 +110,30 @@ done
 	tst.l d0
 	rts
 	.bend  ; end
+
+; A0=state. D0/CCR nonzero when an enclosing choice is provisional.
+; Runtime may size an unresolved arm, but it cannot authorize CPU admission.
+provisional	.block
+	move.l a1, -(sp)
+	moveq #0, d0
+	move.w State.Depth(a0), d0
+	beq.w done
+	lea State.Slots(a0), a1
+next
+	tst.l Slot.Unavailable(a1)
+	bne.w found
+	tst.l Slot.Provisional(a1)
+	bne.w found
+	adda.w #SLOT_BYTES, a1
+	subq.w #1, d0
+	bne.w next
+found
+	tst.w d0
+done
+	movea.l (sp)+, a1
+	rts
+	.bend  ; provisional
+
 ; A0=record,A1=stream end,A2=context,A3=branch state.
 ; D0/CCR=status,D1=parent-active numeric label prefix bytes; others preserved.
 ; Publish before step evaluates the guard so a control can reference its own PC.
@@ -158,6 +185,37 @@ done
 	tst.l d0
 	rts
 	.bend  ; prefix
+
+; A0/A1=compiled guard,A2=context. D0/CCR=status,D1=scalar truth.
+; Keep the full-width truth test. Match comparison uses only the low 32 bits.
+testGuard	.block
+	bsr.w testScalar
+	bne.w done
+	or.l package.Context.High(a2), d1
+done
+	tst.l d0
+	rts
+	.bend  ; testGuard
+
+; A0/A1=compiled expression,A2=context. Strictly evaluate at the current PC.
+; D0/CCR=status,D1=low 32 bits, Context.High=high 32 bits. Other registers kept.
+testScalar	.block
+	movem.l d2/d4/a0, -(sp)
+	jsr expression.evaluateWithStability
+	bne.w done
+	cmpa.l a1, a0
+	bne.w unavailable
+	or.l d4, d2
+	bne.w unavailable
+	moveq #0, d0
+	bra.w done
+unavailable
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/d4/a0
+	tst.l d0
+	rts
+	.bend  ; testScalar
 
 ; A0=record,A1=stream end,A2=context,A3=branch state.
 ; D0=0 active ordinary,1 consumed/inactive,2 invalid,3 selected branch.
@@ -244,6 +302,7 @@ opening
 	clr.b Slot.ElseSeen(a3)
 	move.b d7, Slot.Kind(a3)
 	clr.l Slot.Unavailable(a3)
+	clr.l Slot.Provisional(a3)
 	addq.w #1, State.Depth(a6)
 	clr.w State.Active(a6)
 	tst.w d0
@@ -277,9 +336,12 @@ matchBranch
 caseValue
 	bsr.w evaluateScalar
 	bne.w bad
-	tst.l Slot.Unavailable(a3)
-	bne.w nextCase
 	tst.l d2
+	beq.w caseAvailable
+	move.l #1, Slot.Provisional(a3)
+	bra.w nextCase
+caseAvailable
+	tst.l Slot.Unavailable(a3)
 	bne.w nextCase
 	cmp.l Slot.ValueLow(a3), d1
 	bne.w nextCase
@@ -387,14 +449,17 @@ evaluateScalar	.block
 certified
 	tst.l d2
 	beq.w available
-	tst.w State.Strict(a6)
-	bne.w failed
+	cmpi.w #POLICY_STRICT, State.Policy(a6)
+	beq.w failed
+	cmpi.w #POLICY_MATCH_REPLAY, State.Policy(a6)
+	beq.w deferred
 	movem.l a0/d2, -(sp)
 	movea.l State.Loops(a6), a0
 	jsr loops.provisionalControls
 	movem.l (sp)+, a0/d2
 	tst.l d0
 	bne.w failed
+deferred
 	move.w #1, State.Deferred(a6)
 	move.l #1, State.Trace+trace.State.Enabled(a6)
 	.MEMORY_COUNTER_INC DeferredEvaluations
@@ -440,11 +505,12 @@ evaluateOperand
 	bne.w failed
 	tst.l d2
 	beq.w available
-	tst.w State.Strict(a6)
-	bne.w failed
+	cmpi.w #POLICY_STRICT, State.Policy(a6)
+	beq.w failed
 	movea.l State.Loops(a6), a0
 	jsr loops.provisionalControls
 	bne.w failed
+	move.l #1, Slot.Provisional(a3)
 	move.w #1, State.Deferred(a6)
 	move.l #1, State.Trace+trace.State.Enabled(a6)
 	.MEMORY_COUNTER_INC DeferredEvaluations

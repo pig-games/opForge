@@ -1,22 +1,20 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module preproc_syntax
-----                                2  ; 65C02 preprocessor branch-selection coverage (no source .define).
-----                                3  ; Preprocessor symbols are provided via -D/--define.
-----                                4  
-----                                5  .cpu 65c02
-----                                6  
-0000    A9 42                       7          lda #$42
-----                                8  
-0002    8D 00 02                    9          sta $0200
-----                               10  
-----                               11  ; 65C02 support included by preproc_syntax.asm
-----    EQU 0005                   12  INCVAL .const 5
-0005    A9 05                      13          lda #INCVAL
-----                               14  .endmodule
+----                                1  ; 65C02 preprocessor branch-selection coverage (no source .define).
+----                                2  ; Preprocessor symbols are provided via -D/--define.
+----                                3  
+----                                4  .cpu 65c02
+----                                5  
+0000    A9 42                       9          lda #$42
+----                               11  
+0002    8D 00 02                   13          sta $0200
+----                               17  
+----                                1  ; 65C02 support included by preproc_syntax.asm
+----    EQU 0005                    2  INCVAL .const 5
+0005    A9 05                       3          lda #INCVAL
 
-Lines: 14  Errors: 0  Warnings: 0
+Lines: 12  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

@@ -100,18 +100,21 @@ fn expected() -> Vec<u8> {
     for value in [6_u32, 5, 1] {
         output.extend(value.to_be_bytes());
     }
-    let mut text_token = vec![3, textual.len() as u8];
-    text_token.extend(textual);
     for row in [
-        record(&[2, 0, 0, 0, numeric[0]]),
-        record(&[]),
-        record(&[]),
-        record(&text_token),
-        record(&[]),
-        record(&[3, 1, empty[0]]),
+        Some(record(&[2, 0, 0, 0, numeric[0]])),
+        Some(record(&[])),
+        Some(record(&[])),
+        None, // Raw decoded strings require a line recipe at expansion.
+        Some(record(&[])),
+        None, // Empty arguments do not bypass the representation contract.
     ] {
-        output.extend((row.len() as u32).to_be_bytes());
-        output.extend(row);
+        match row {
+            Some(row) => {
+                output.extend((row.len() as u32).to_be_bytes());
+                output.extend(row);
+            }
+            None => output.extend(1_u32.to_be_bytes()), // templates.STATUS_BAD
+        }
     }
     output
 }
@@ -121,7 +124,7 @@ fn native_statement_templates_live_oracles_and_fixture_export() {
     let directory = root().join("target/native-statement-templates");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("statement-templates-expected.bin"), bytes).unwrap();
-    eprintln!("STATEMENT_TEMPLATES cases=6 overloads=true nine-bound=true blank-label=true empty-capture=true");
+    eprintln!("STATEMENT_TEMPLATES cases=6 overloads=true nine-bound=true blank-label=true raw-string-rejection=true");
 }
 #[test]
 fn native_statement_templates_host_assembles() {

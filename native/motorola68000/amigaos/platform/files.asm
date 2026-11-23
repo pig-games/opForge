@@ -28,7 +28,9 @@ OLD_FILE = 1005
 NEW_FILE = 1006
 OBJECT_NOT_FOUND = 205
 PATH_BYTES = 512
-; dos/dos.h classic FileInfoBlock, including its reserved tail.
+	.pub
+; Shared dos/dos.h FileInfoBlock layout for bounded directory enumeration.
+; This is the platform ABI, independent of stored assembler formats.
 Fib	.struct
 DiskKey	.long ?
 EntryType	.long ?
@@ -46,13 +48,22 @@ OwnerGid	.word ?
 Reserved	.res 32
 	.endstruct
 FIB_BYTES = Fib.Reserved+32
+	.priv
+FIB_ALIGNMENT = 4
+FIB_FRAME_BYTES = FIB_BYTES+FIB_ALIGNMENT
+DIRECTORY_FRAME_BYTES = PATH_BYTES+FIB_FRAME_BYTES
 	.section code, kind=code
 	.pub
 ; A0=NUL path,A1=FileInfo,A2=DOS. D0/CCR=0 success,1 missing/error.
 ; Other registers preserved. Rejects directories; output changes only on success.
 stamp	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	lea -FIB_BYTES(sp), sp
+	lea -FIB_FRAME_BYTES(sp), sp
+	; DOS Examine requires a longword-aligned FIB, independent of caller SP.
+	move.l sp, d2
+	addq.l #FIB_ALIGNMENT-1, d2
+	andi.l #-FIB_ALIGNMENT, d2
+	movea.l d2, a3
 	movea.l a1, a5
 	movea.l a2, a6
 	move.l a0, d1
@@ -61,25 +72,25 @@ stamp	.block
 	move.l d0, d4
 	beq.w bad
 	move.l d4, d1
-	move.l sp, d2
+	move.l a3, d2
 	jsr DOS_EXAMINE(a6)
 	move.l d0, d5
 	move.l d4, d1
 	jsr DOS_UNLOCK(a6)
 	tst.l d5
 	beq.w bad
-	tst.l Fib.EntryType(sp)
+	tst.l Fib.EntryType(a3)
 	bpl.w bad
-	move.l Fib.Bytes(sp), FileInfo.Bytes(a5)
-	move.l Fib.Days(sp), FileInfo.Days(a5)
-	move.l Fib.Minutes(sp), FileInfo.Minutes(a5)
-	move.l Fib.Ticks(sp), FileInfo.Ticks(a5)
+	move.l Fib.Bytes(a3), FileInfo.Bytes(a5)
+	move.l Fib.Days(a3), FileInfo.Days(a5)
+	move.l Fib.Minutes(a3), FileInfo.Minutes(a5)
+	move.l Fib.Ticks(a3), FileInfo.Ticks(a5)
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	lea FIB_BYTES(sp), sp
+	lea FIB_FRAME_BYTES(sp), sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
@@ -89,8 +100,18 @@ done
 ; Reserve <=memory.LIMIT, require exact full read and EOF, always close.
 ; Used changes only on success; failed reads may modify allocated byte storage.
 load	.block
+	move.l #memory.LIMIT, d0
+	bra.w loadBounded
+	.bend  ; load
+
+; Same transport/ownership as load, with D0=caller maximum. Check the stamp
+; inside this operation before allocation, including when an earlier stamp raced.
+loadBounded	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	lea -20(sp), sp
+	move.l d0, d3
+	cmpi.l #memory.LIMIT, d3
+	bhi.w bad
 	movea.l a0, a4
 	movea.l a1, a5
 	movea.l a2, a6
@@ -98,7 +119,7 @@ load	.block
 	bsr.w stamp
 	bne.w bad
 	move.l FileInfo.Bytes(sp), d6
-	cmpi.l #memory.LIMIT, d6
+	cmp.l d3, d6
 	bhi.w bad
 	movea.l a5, a0
 	move.l d6, d0
@@ -138,7 +159,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; load
+	.bend  ; loadBounded
 
 ; A0=NUL path,A1=memory.Block,A2=DOS. D0/CCR=status; others preserved.
 ; Single writer required. Path has a three-byte extension, replaced by .tmp.
@@ -272,7 +293,13 @@ done
 ; Amiga ':' roots and '/' parent components are passed through to DOS.
 ensureDirectory	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	lea -PATH_BYTES-FIB_BYTES(sp), sp
+	lea -DIRECTORY_FRAME_BYTES(sp), sp
+	; Keep the path byte-addressable and align only DOS Examine's FIB view.
+	lea PATH_BYTES(sp), a5
+	move.l a5, d2
+	addq.l #FIB_ALIGNMENT-1, d2
+	andi.l #-FIB_ALIGNMENT, d2
+	movea.l d2, a5
 	movea.l a2, a6
 	movea.l sp, a3
 	movea.l sp, a1
@@ -320,15 +347,14 @@ component
 examine
 	move.l d0, d7
 	move.l d7, d1
-	lea PATH_BYTES(sp), a0
-	move.l a0, d2
+	move.l a5, d2
 	jsr DOS_EXAMINE(a6)
 	move.l d0, d6
 	move.l d7, d1
 	jsr DOS_UNLOCK(a6)
 	tst.l d6
 	beq.w bad
-	tst.l PATH_BYTES+Fib.EntryType(sp)
+	tst.l Fib.EntryType(a5)
 	ble.w bad
 	tst.b d5
 	beq.w good
@@ -340,7 +366,7 @@ good
 bad
 	moveq #1, d0
 done
-	lea PATH_BYTES+FIB_BYTES(sp), sp
+	lea DIRECTORY_FRAME_BYTES(sp), sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts

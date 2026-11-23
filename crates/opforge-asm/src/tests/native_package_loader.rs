@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Fresh native package selection proof; the host builds every input for this run.
 use super::*;
+use crate::native_package_build::checked_archive_capsule;
 use crate::native_package_build::{build_native_packages, EmbedSelection, NativePackageBuild};
 use clap::Parser;
 use cli_core::{run_with_cli_with_context, run_with_validated_cli_with_context, validate_cli, Cli};
@@ -53,7 +54,7 @@ type PackageLoaderCase<'a> = (
     &'a [u8],
     &'a [u8],
     &'a str,
-    Option<(&'a str, &'a [u8])>,
+    &'a [(&'a str, &'a [u8])],
     Option<&'a [u8]>,
 );
 
@@ -93,53 +94,129 @@ fn native_package_loader_selection_and_rejections() {
     let external_cli = assemble_cli(&root, &external);
     let embedded_cli = assemble_cli(&root, &embedded);
     let source = b".org $1000\nstart\n lda #$2a\n sta $2000\n rts\n";
+    let source_cpu = [
+        b"; source selects a family\n.cpu 6502\n.if 0\n.cpu 68020\n.endif\n".as_slice(),
+        source,
+    ]
+    .concat();
     let other_source = b".org $1000\nstart\n moveq #42,d0\n add.l d0,d0\n bra.w done\ndone\n rts\n";
+    let mixed_source =
+        b".org $1000\n lda #$2a\n.cpu 65c02\n nop\n.cpu 68020\n nop\n.cpu 6502\n rts\n";
     let expected = oracle(&scratch, "m6502", source);
     let other_expected = oracle(&scratch, "m68020", other_source);
-    let target_name = crate::native_package_build::resolve_embeds(
-        &registry,
-        &EmbedSelection::Targets(vec!["m6502".into()]),
+    let mixed_expected = oracle(&scratch, "m6502", mixed_source);
+    let z80_source = b".org $1000\n nop\n";
+    let z80_expected = oracle(&scratch, "z80", z80_source);
+    let z80_path = crate::native_package_build::cpu_archive_path("intel8080", "z80");
+    let z80_archive = fs::read(external.output_dir.join(&z80_path)).unwrap();
+    let target_archive =
+        fs::read(external.output_dir.join("cpu-support/mos6502/m6502.opn")).unwrap();
+    let cmos_archive = fs::read(external.output_dir.join("cpu-support/mos6502/65c02.opn")).unwrap();
+    let other_archive = fs::read(
+        external
+            .output_dir
+            .join("cpu-support/motorola68000/m68020.opn"),
     )
-    .unwrap()
-    .into_iter()
-    .next()
     .unwrap();
-    let other_name = crate::native_package_build::resolve_embeds(
-        &registry,
-        &EmbedSelection::Targets(vec!["m68020".into()]),
+    let common_path = "build/cpu-support/mos6502/common.opn";
+    let mos_common = fs::read(external.output_dir.join("cpu-support/mos6502/common.opn")).unwrap();
+    let other_common = fs::read(
+        external
+            .output_dir
+            .join("cpu-support/motorola68000/common.opn"),
     )
-    .unwrap()
-    .into_iter()
-    .next()
     .unwrap();
-    let target = fs::read(external.output_dir.join("packages").join(&target_name)).unwrap();
-    let other = fs::read(external.output_dir.join("packages").join(&other_name)).unwrap();
-    let target_path = format!("build/packages/{target_name}");
-    let other_path = format!("build/packages/{other_name}");
-    let mut bad_magic = target.clone();
-    bad_magic[..4].copy_from_slice(b"BS11");
-    let mut malformed_offset = target.clone();
-    malformed_offset[124..128].copy_from_slice(&((target.len() as u32) + 2).to_be_bytes());
-    let truncated = &target[..target.len() - 1];
+    let intel_common =
+        fs::read(external.output_dir.join("cpu-support/intel8080/common.opn")).unwrap();
+    let target = checked_archive_capsule(&mos_common, &target_archive, "m6502--transparent");
+    let other = checked_archive_capsule(&other_common, &other_archive, "m68020--motorola68k");
+    let same_family_source = b".org $1000\n lda #$2a\n.cpu 65c02\n stz $20\n.cpu 6502\n rts\n";
+    let same_family_expected = oracle(&scratch, "m6502", same_family_source);
+    let target_path = "build/cpu-support/mos6502/m6502.opn";
+    let override_path = "runtime/motorola68000/m68020.opn";
+    let start = crate::native_package_build::checked_archive_capsule_range(
+        &target_archive,
+        "m6502--transparent",
+    )
+    .start;
+    let mut bad_common = mos_common.clone();
+    *bad_common.last_mut().unwrap() ^= 1;
+    let mut bad_refs = target_archive.clone();
+    let descriptor = (u32::from_be_bytes(bad_refs[start + 8..start + 12].try_into().unwrap())
+        & 0x7fff_ffff) as usize
+        + start;
+    let count = u32::from_be_bytes(bad_refs[start + 12..start + 16].try_into().unwrap()) as usize;
+    let mut shared = (descriptor + 16..descriptor + 16 + count * 2)
+        .step_by(2)
+        .filter(|&offset| bad_refs[offset] & 0x80 != 0);
+    let first = shared.next().unwrap();
+    let second = shared.next().unwrap();
+    for index in 0..2 {
+        bad_refs.swap(first + index, second + index);
+    }
+    let mut bad_magic = target_archive.clone();
+    bad_magic[start..start + 4].copy_from_slice(b"BS11");
+    let mut malformed_offset = target_archive.clone();
+    malformed_offset[start + 108..start + 112]
+        .copy_from_slice(&((target.len() as u32) + 2).to_be_bytes());
+    let mut malformed_index = target_archive.clone();
+    malformed_index[8..12].fill(0);
+    let truncated = &target_archive[..target_archive.len() - 1];
     // Corrupt only the embedded payload, then offer a valid external replacement.
     // A matching embedded package must fail closed rather than fall back.
     let mut invalid_embedded_cli = embedded_cli.clone();
     let payload = invalid_embedded_cli
         .windows(target.len())
-        .position(|bytes| bytes == target)
+        .position(|bytes| bytes == target.as_slice())
         .unwrap();
     invalid_embedded_cli[payload..payload + 4].copy_from_slice(b"BS11");
     let args = std::env::var(FS_UAE_ARGS_ENV).expect("OPFORGE_FS_UAE_ARGS required");
     let binary = std::env::var(FS_UAE_BIN_ENV).unwrap_or_else(|_| "fs-uae".into());
-    // The runner mounts the executable in Work:build: its default PROGDIR:packages
+    // The runner mounts the executable in Work:build: its default PROGDIR:cpu-support
     // therefore exercises the same sibling layout as the distributed executable.
-    let cases: [PackageLoaderCase<'_>; 10] = [
+    let cases: &[PackageLoaderCase<'_>] = &[
+        (
+            "shared-dictionary-same-family-switch",
+            &external_cli,
+            same_family_source,
+            "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
+            &[
+                (target_path, &target_archive),
+                ("build/cpu-support/mos6502/65c02.opn", &cmos_archive),
+                (common_path, &mos_common),
+            ],
+            Some(&same_family_expected),
+        ),
+        (
+            "shared-dictionary-corrupt-matched-common",
+            &external_cli,
+            source,
+            "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
+            &[(target_path, &target_archive), (common_path, &bad_common)],
+            None,
+        ),
+        (
+            "shared-dictionary-out-of-order-refs",
+            &external_cli,
+            source,
+            "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
+            &[(target_path, &bad_refs), (common_path, &mos_common)],
+            None,
+        ),
         (
             "named-alias-default",
             &external_cli,
             source,
             "--cpu 6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &target)),
+            &[(target_path, &target_archive), (common_path, &mos_common)],
+            Some(&expected),
+        ),
+        (
+            "source-cpu-default-directory",
+            &external_cli,
+            &source_cpu,
+            "-i Work:source.asm --bin Work:output.bin",
+            &[(target_path, &target_archive), (common_path, &mos_common)],
             Some(&expected),
         ),
         (
@@ -147,23 +224,62 @@ fn native_package_loader_selection_and_rejections() {
             &embedded_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            None,
+            &[],
             Some(&expected),
         ),
         (
             "embedded-external-fallback",
             &embedded_cli,
             other_source,
-            "--cpu 68020 -i Work:source.asm --bin Work:output.bin -d motorola68k -P Work:build/packages",
-            Some((&other_path, &other)),
+            "--cpu 68020 -i Work:source.asm --bin Work:output.bin -d motorola68k -P Work:runtime",
+            &[
+                (override_path, &other_archive),
+                ("runtime/motorola68000/common.opn", &other_common),
+            ],
             Some(&other_expected),
+        ),
+        (
+            "cpu-and-source-family-selection",
+            &external_cli,
+            mixed_source,
+            "--cpu m6502 -i Work:source.asm --bin Work:output.bin -P Work:runtime",
+            &[
+                ("runtime/mos6502/m6502.opn", &target_archive),
+                ("runtime/mos6502/65c02.opn", &cmos_archive),
+                (override_path, &other_archive),
+                ("runtime/mos6502/common.opn", &mos_common),
+                ("runtime/motorola68000/common.opn", &other_common),
+            ],
+            Some(&mixed_expected),
+        ),
+        (
+            "cpu-archive-default-dialect",
+            &external_cli,
+            z80_source,
+            "--cpu z80 -i Work:source.asm --bin Work:output.bin -P Work:cpu-support",
+            &[
+                (&z80_path, &z80_archive),
+                ("cpu-support/intel8080/common.opn", &intel_common),
+            ],
+            Some(&z80_expected),
+        ),
+        (
+            "cpu-archive-explicit-dialect",
+            &external_cli,
+            z80_source,
+            "--cpu z80 -d intel8080 -i Work:source.asm --bin Work:output.bin -P Work:cpu-support",
+            &[
+                (&z80_path, &z80_archive),
+                ("cpu-support/intel8080/common.opn", &intel_common),
+            ],
+            Some(&z80_expected),
         ),
         (
             "embedded-precedes-invalid-file",
             &embedded_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &bad_magic)),
+            &[(target_path, &bad_magic), (common_path, &mos_common)],
             Some(&expected),
         ),
         (
@@ -171,7 +287,7 @@ fn native_package_loader_selection_and_rejections() {
             &invalid_embedded_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &target)),
+            &[(target_path, &target_archive), (common_path, &mos_common)],
             None,
         ),
         (
@@ -179,7 +295,7 @@ fn native_package_loader_selection_and_rejections() {
             &external_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &other)),
+            &[(target_path, &other_archive), (common_path, &other_common)],
             None,
         ),
         (
@@ -187,7 +303,7 @@ fn native_package_loader_selection_and_rejections() {
             &external_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &bad_magic)),
+            &[(target_path, &bad_magic), (common_path, &mos_common)],
             None,
         ),
         (
@@ -195,7 +311,15 @@ fn native_package_loader_selection_and_rejections() {
             &external_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, &malformed_offset)),
+            &[(target_path, &malformed_offset), (common_path, &mos_common)],
+            None,
+        ),
+        (
+            "malformed-family-index",
+            &external_cli,
+            source,
+            "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
+            &[(target_path, &malformed_index), (common_path, &mos_common)],
             None,
         ),
         (
@@ -203,7 +327,7 @@ fn native_package_loader_selection_and_rejections() {
             &external_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            Some((&target_path, truncated)),
+            &[(target_path, truncated), (common_path, &mos_common)],
             None,
         ),
         (
@@ -211,14 +335,14 @@ fn native_package_loader_selection_and_rejections() {
             &external_cli,
             source,
             "--cpu m6502 -i Work:source.asm --bin Work:output.bin",
-            None,
+            &[],
             None,
         ),
     ];
     let selected = std::env::var("OPFORGE_PACKAGE_LOADER_CASE").ok();
     let mut attempted = 0;
     let mut failures = Vec::new();
-    for (name, executable, source, command, package, expected) in cases {
+    for &(name, executable, source, command, packages, expected) in cases {
         if selected.as_deref().is_some_and(|selected| selected != name) {
             continue;
         }
@@ -227,12 +351,14 @@ fn native_package_loader_selection_and_rejections() {
             relative_path: "source.asm",
             bytes: source,
         }];
-        if let Some((relative_path, bytes)) = package {
-            files.push(OpforgeNativeCliGuestFile {
-                relative_path,
-                bytes,
-            });
-        }
+        files.extend(
+            packages
+                .iter()
+                .map(|&(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                    relative_path,
+                    bytes,
+                }),
+        );
         let case = OpforgeNativeCliParityCase {
             name,
             cpu_override: "68020",
@@ -281,7 +407,7 @@ fn native_package_loader_selection_and_rejections() {
                             "hunk_allocated_bytes": hunk::allocation(executable).expect("valid configured Hunk").total(),
                             "source_bytes": source.len(),
                             "output_bytes": expected.map(|bytes| bytes.len()),
-                            "external_package_bytes": package.map(|(_,bytes)|bytes.len()).unwrap_or(0),
+                            "external_package_bytes": packages.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
                             "selected_package_bytes": if source == other_source {other.len()} else {target.len()},
                             "protocol_completed": run.protocol_completed,
                             "exit_code": run.exit_code,

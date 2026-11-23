@@ -3,7 +3,7 @@
 	.module opforge.tests.assembler.module_shared_probe
 	.cpu 68020
 	.use opforge.assembler.modules.compiler as compiler
-	.use opforge.assembler.modules.request as request
+	.use opforge.packages.validation as validation
 	.use opforge.assembler.modules.image as image
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.layout.encoding as encoding
@@ -26,6 +26,7 @@ RetiredPointer	.long ?
 	.endstruct
 METRIC_BYTES=Metric.RetiredPointer+4
 GUARD_VALUE=$a5a5a5a5
+INVALID_PACKAGE_PROGRAM=$10000  ; outside u16 package IDs and reserved shared recipes
 REJECTION_COUNT=9
 .ifdef OPFORGE_MODULE_SHARED_REJECTIONS
 OUTPUT_BYTES=REJECTION_COUNT
@@ -43,6 +44,11 @@ REJECTED_INPUT_BYTES=RejectedInput.Bytes+4
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l #20, ReturnCode
+	lea Package, a0
+	move.l #PackageEnd-Package, d0
+	suba.l a1, a1
+	jsr validation.validate
+	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
 	movea.l EXEC_BASE.w, a6
@@ -118,23 +124,26 @@ cleanup
 	.section code, kind=code
 cases	.block
 	move.l #21, ReturnCode
-	lea Request, a0
-	lea CompileContext, a1
-	lea compileOnce, a2
+	lea CompileContext, a0
+	lea Compiled, a1
+	bsr.w compileOnce
+	bne.w bad
+	movea.l Compiled+memory.Block.Pointer, a0
+	move.l Compiled+memory.Block.Used, d0
+	jsr image.validate
+	bne.w bad
 	moveq #1, d1
-	jsr request.acquire
+	jsr image.findValidated
 	bne.w bad
 	moveq #2, d1
-	lea CompileContext, a1
-	lea compileOnce, a2
-	jsr request.acquire
+	jsr image.findValidated
 	bne.w bad
 	cmpi.l #1, CompileCount
 	bne.w bad
 	.MEMORY_PHASE #1
 	.MEMORY_CLOCK DosBase, #1
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
-	cmpi.l #3, image.Header.BlockCount(a0)
+	movea.l Compiled+memory.Block.Pointer, a0
+	cmpi.l #BLOCK_COUNT, image.Header.BlockCount(a0)
 	bne.w bad
 	move.l image.Header.RelocCount(a0), Metrics+Metric.Relocations
 	beq.w bad
@@ -149,7 +158,7 @@ cases	.block
 	move.l #24, ReturnCode
 	lea Result, a3
 	lea Selections, a4
-	moveq #2, d7
+	move.l #BLOCK_COUNT-1, d7
 next
 	lea Link, a0
 	move.l (a4)+, image.LinkFrame.BlockId(a0)
@@ -164,9 +173,9 @@ next
 	adda.l d0, a3
 	dbra d7, next
 	move.l CompileCount, Metrics+Metric.Compiles
-	move.l #3, Metrics+Metric.Fragments
+	move.l #BLOCK_COUNT, Metrics+Metric.Fragments
 	bsr.w releaseOwners
-	move.l Request+request.State.Image+memory.Block.Pointer, Metrics+Metric.RetiredPointer
+	move.l Compiled+memory.Block.Pointer, Metrics+Metric.RetiredPointer
 	bne.w bad
 	tst.l Moved+memory.Block.Pointer
 	bne.w bad
@@ -206,16 +215,16 @@ bad
 	rts
 	.bend  ; rejectedSources
 .endif
-; Retire original storage, source and private request before any linked replay.
+; Retire original image storage and source before any linked replay.
 moveImage	.block
 	lea Moved, a0
-	move.l Request+request.State.Image+memory.Block.Used, d0
+	move.l Compiled+memory.Block.Used, d0
 	jsr memory.reserveExact
 	bne.w done
-	move.l Request+request.State.Image+memory.Block.Used, d1
+	move.l Compiled+memory.Block.Used, d1
 	move.l d1, memory.Block.Used(a0)
 	movea.l memory.Block.Pointer(a0), a1
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
+	movea.l Compiled+memory.Block.Pointer, a0
 copy
 	move.b (a0), (a1)+
 	move.b #$a5, (a0)+
@@ -229,8 +238,10 @@ poison
 	bne.w poison
 	clr.l CompileContext+compiler.Context.Source
 	clr.l CompileContext+compiler.Context.Bytes
-	lea Request, a0
-	jsr request.release
+	lea Compiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
 done
 	tst.l d0
 	rts
@@ -241,7 +252,7 @@ rejectedRecipes	.block
 	move.l #Guard, image.LinkFrame.Output(a0)
 	move.l #FIRST_BYTES, image.LinkFrame.Capacity(a0)
 	move.l #1, image.LinkFrame.BlockId(a0)
-	move.l #$1000, image.LinkFrame.Base(a0)
+	move.l #FIRST_BASE, image.LinkFrame.Base(a0)
 	clr.l image.LinkFrame.Patch(a0)
 	bsr.w reject
 	bne.w bad
@@ -263,8 +274,19 @@ scan
 	bra.w bad
 found
 	move.l image.Reloc.Block(a2), image.LinkFrame.BlockId(a0)
+	; Use the recipe owner's full extent so malformed-program checks cannot
+	; succeed merely because a wrapper-sized destination is too small.
+	move.l image.Reloc.Block(a2), d1
+	subq.l #1, d1
+	lsl.l #2, d1
+	lea Sizes, a1
+	adda.l d1, a1
+	move.l (a1), image.LinkFrame.Capacity(a0)
+	lea Bases, a1
+	adda.l d1, a1
+	move.l (a1), image.LinkFrame.Base(a0)
 	move.l image.Reloc.Program(a2), d5
-	move.l #$fffffffe, image.Reloc.Program(a2)
+	move.l #INVALID_PACKAGE_PROGRAM, image.Reloc.Program(a2)
 	bsr.w reject
 	move.l d5, image.Reloc.Program(a2)
 	tst.l d0
@@ -311,7 +333,7 @@ bad
 resolve	.block
 	cmpi.l #1, d1
 	blo.w bad
-	cmpi.l #3, d1
+	cmpi.l #BLOCK_COUNT, d1
 	bhi.w bad
 	subq.l #1, d1
 	lsl.l #2, d1
@@ -349,8 +371,10 @@ releaseOwners	.block
 	lea RejectedOwner, a0
 	jsr memory.release
 .endif
-	lea Request, a0
-	jsr request.release
+	lea Compiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
 	lea Moved, a0
 	jsr memory.release
 	rts
@@ -359,15 +383,16 @@ releaseOwners	.block
 	.section data, kind=data
 	.align 4
 CompileContext
-	.long Package, Source, SourceEnd-Source, 0, 0, 0, 0, 0, 0, 0
+	.long Package, Source, SourceEnd-Source
+	.fill byte, compiler.CONTEXT_BYTES-(compiler.Context.Bytes+4), 0
 Link
-	.long 0, 0, 1, $1000, Guard, FIRST_BYTES, 0, resolve, CompileContext, patch
+	.long 0, 0, 1, FIRST_BASE, Guard, FIRST_BYTES, 0, resolve, CompileContext, patch
 Bases
-	.long $1000, $1400, $1800
+	.FIXTURE_BASE_TABLE
 Selections
-	.long 3, $1800, THIRD_BYTES
-	.long 1, $1000, FIRST_BYTES
-	.long 2, $1400, SECOND_BYTES
+	.FIXTURE_SELECTION_TABLE
+Sizes
+	.FIXTURE_SIZE_TABLE
 Metrics
 	.long $4d534d31, 0, 0, 0, 0
 .ifdef OPFORGE_MODULE_SHARED_REJECTIONS
@@ -413,6 +438,7 @@ NumericBranchEnd
 FarTarget	.long 0
 Package
 	.incbin "module_shared_package.bin"
+PackageEnd
 	.align 4
 Source
 	.incbin "module_shared_source.txt"
@@ -423,7 +449,7 @@ MetricsName	.byte "metrics.bin", 0
 	.endsection
 	.section bss, kind=bss
 	.align 4
-Request	.res byte, request.STATE_BYTES
+Compiled	.res byte, memory.Block.Used+4
 Moved	.res byte, memory.Block.Used+4
 .ifdef OPFORGE_MODULE_SHARED_REJECTIONS
 RejectedOwner	.res byte, memory.Block.Used+4

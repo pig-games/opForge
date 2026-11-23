@@ -11,6 +11,7 @@ pub mod selector;
 pub mod state;
 
 mod handler;
+mod package_programs;
 
 pub use handler::M65816CpuHandler;
 pub use selector::{

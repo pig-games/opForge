@@ -1006,12 +1006,9 @@ pub fn run_main() {
     } else {
         None
     };
-    if let Some(path) = &cli.opasm_package {
-        if !path.is_file() {
-            eprintln!(
-                "--opasm-package path does not exist or is not a file: {}",
-                path.display()
-            );
+    if registry.is_some() {
+        if let Err(err) = cli.validated_explicit_package_path() {
+            eprintln!("{err}");
             std::process::exit(1);
         }
     }

@@ -18,4 +18,10 @@ serde_json = "1"
 cli-core = { path = "../opforge-cli-core" }
 api = { package = "libopforge", path = "../opforge-lib" }
 engine = { path = "../opforge-engine" }
+tempfile = "3"
 vm = { path = "../opforge-vm" }
+
+[dev-dependencies]
+families = { path = "../opforge-families" }
+package = { path = "../opforge-package" }
+registry = { path = "../opforge-registry" }

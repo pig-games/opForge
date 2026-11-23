@@ -127,7 +127,7 @@ headLoop
 	beq.w success
 	moveq #0, d0
 	move.w (a5), d0
-	cmpi.w #TK_KIND_IDENTIFIER+1, d0
+	cmpi.w #abi.KIND_REGISTER, d0
 	bls.w candidate
 	movea.l a5, a0
 	bsr.w markerRecord
@@ -146,7 +146,7 @@ collectRun
 	bne.w runReady
 	moveq #0, d0
 	move.w TOKEN_RECORD_SIZE(a3), d0
-	cmpi.w #TK_KIND_NUMBER, d0
+	cmpi.w #abi.KIND_NUMBER, d0
 	bls.w includeRecord
 	lea TOKEN_RECORD_SIZE(a3), a0
 	bsr.w markerRecord
@@ -314,16 +314,16 @@ nextHead
 	bra.w headLoop
 success
 	movea.l ComposeFrame.NextPc(a2), a0
-	moveq #TK_STATUS_SUCCESS, d0
+	moveq #abi.STATUS_SUCCESS, d0
 	bra.w done
 badProgram
-	moveq #TK_STATUS_INVALID_PROGRAM, d0
+	moveq #abi.STATUS_INVALID_PROGRAM, d0
 	bra.w done
 scratchFull
 	move.l 4(a5), d0
 	subq.l #1, d0
 	move.l d0, COMPOSE_SAVED_CURSOR(a2)
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 done
 	.TOKEN_SCOPE_END #0
 	adda.w #COMPOSE_FRAME_BYTES, sp
@@ -370,7 +370,7 @@ eof
 ; A0=record, clobbers D0/D1/A1; CCR unspecified.
 markerRecord	.block
 	moveq #0, d0
-	cmpi.w #TK_KIND_AT, (a0)
+	cmpi.w #abi.KIND_AT, (a0)
 	bne.w done
 	cmpi.l #1, 16(a0)
 	bne.w done

@@ -3,7 +3,7 @@
 use crate::macro_descriptor_vm::DescriptorError;
 use package::package::{
     packed_declaration_program, PACKED_DECLARATION_RECIPES, PACKED_DECLARATION_RECIPE_BYTES,
-    PARSER_VM_MACRO_VERSION, PARSER_VM_PACKED_DECLARATION_ENTRY,
+    PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1, PARSER_VM_PACKED_DECLARATION_ENTRY,
 };
 pub const RESULT_KIND: u16 = 20;
 pub const ROLE_OFFSET: usize = 2;
@@ -28,7 +28,7 @@ pub fn execute(
     capacity: usize,
     steps: usize,
 ) -> Result<Vec<[u8; 32]>, DescriptorError> {
-    if entry != PARSER_VM_PACKED_DECLARATION_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_PACKED_DECLARATION_ENTRY || version != PRVM_V1 {
         return Err(error(4, 0, "Invalid packed declaration entry or version"));
     }
     let heads = if program.len() >= 13 {
@@ -133,7 +133,7 @@ mod tests {
     ) -> Result<Vec<[u8; 32]>, DescriptorError> {
         execute(
             9,
-            2,
+            PRVM_V1,
             &packed_declaration_program([42, 43, 44], 93),
             source,
             capacity,
@@ -250,10 +250,10 @@ mod tests {
                 )
             })
             .unwrap();
-        let native = include_str!("../../../native/motorola68000/amigaos/vm/tkvm/runtime.asm");
+        let native = include_str!("../../../native/motorola68000/amigaos/vm/tkvm/abi.asm");
         let declared = native
             .lines()
-            .find(|line| line.starts_with("TK_KIND_QUESTION "))
+            .find(|line| line.starts_with("KIND_QUESTION "))
             .unwrap()
             .split('=')
             .nth(1)
@@ -345,7 +345,9 @@ mod tests {
             },
         ] {
             assert_eq!(
-                execute(9, 2, &program, &source, 32, 3).unwrap_err().status,
+                execute(9, PRVM_V1, &program, &source, 32, 3)
+                    .unwrap_err()
+                    .status,
                 6
             );
         }

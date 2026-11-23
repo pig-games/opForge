@@ -10,16 +10,16 @@ ADDR    BYTES                    LINE  SOURCE
 1000    02 03                       7      .byte 2, 3  ; [section data]
 ----                                8      .endsection
 ----                                9  .endmodule
-----                               10  .module example.section.app
-----                               11      .use example.section.lib (LIBVAL)
-----                               12      .region ram, $1000, $10ff
-----                               13      .section data  ; [section data]
-1002    01 04                      14      .byte 1, LIBVAL  ; [section data]
-----                               15      .endsection
-----                               16      .place data in ram
-----                               17  .endmodule
-----                               18  
-----                               19  .end
+----                                3  .module example.section.app
+----                                4      .use example.section.lib (LIBVAL)
+----                                5      .region ram, $1000, $10ff
+----                                6      .section data  ; [section data]
+1002    01 04                       7      .byte 1, LIBVAL  ; [section data]
+----                                8      .endsection
+----                                9      .place data in ram
+----                               10  .endmodule
+----                               11  
+----                               12  .end
 
 Lines: 19  Errors: 0  Warnings: 0
 

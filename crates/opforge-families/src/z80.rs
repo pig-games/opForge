@@ -10,6 +10,8 @@ mod handler;
 
 pub mod module;
 
+pub(crate) mod package_programs;
+
 pub use dialect::{is_z80_only_mnemonic, map_register};
 pub use extensions::{lookup_extension, Z80_EXTENSION_TABLE};
 pub use handler::Z80CpuHandler;

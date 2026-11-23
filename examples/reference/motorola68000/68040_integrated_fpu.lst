@@ -48,9 +48,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-after_fb         1048      prv  lbl 
-after_fdb        104E      prv  lbl 
-start            1000      prv  lbl 
+_68040_integrated_fpu.after_fb  1048      prv  lbl 
+_68040_integrated_fpu.after_fdb  104E      prv  lbl 
+_68040_integrated_fpu.start  1000      prv  lbl 
 
 Total memory is 94 bytes
 

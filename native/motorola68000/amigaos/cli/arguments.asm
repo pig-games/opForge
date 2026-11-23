@@ -5,6 +5,7 @@
 	.pub
 PATH_BYTES = 256
 TOKEN_BYTES = 512
+DEFINE_CAPACITY = 4096
 MODULE_LIMIT = 8
 INCLUDE_LIMIT = 15; one physical slot is reserved for the caller's default
 OK = 0
@@ -48,6 +49,10 @@ ModulePaths	.res MODULE_LIMIT*PATH_BYTES
 IncludePaths	.res (INCLUDE_LIMIT+1)*PATH_BYTES
 StartSet	.word ?
 Start	.long ?
+ListSet	.word ?
+ListPath	.res PATH_BYTES
+DefineBytes	.long ?
+Defines	.res DEFINE_CAPACITY
 Token	.res TOKEN_BYTES
 	.endstruct
 STATE_BYTES = State.Token+TOKEN_BYTES
@@ -68,6 +73,8 @@ K_WERROR = 13
 K_REFERENCE_MODULES = 14
 K_REBUILD = 15
 K_QUIET = 16
+K_LIST = 17
+K_DEFINE = 18
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -181,6 +188,10 @@ selected
 	beq.w output
 	cmpi.w #K_SREC, d2
 	beq.w output
+	cmpi.w #K_LIST, d2
+	beq.w listing
+	cmpi.w #K_DEFINE, d2
+	beq.w define
 	cmpi.w #K_GO, d2
 	beq.w go
 	cmpi.w #K_WERROR, d2
@@ -259,6 +270,25 @@ root
 includeAdded
 	addq.l #1, State.IncludeCount(a4)
 	bra.w next
+define
+	bsr.w requiredValue
+	bne.w done
+	cmpi.b #'=', (a2)
+	beq.w rejectMalformed
+	move.l State.DefineBytes(a4), d5
+	lea State.Defines(a4), a6
+	adda.l d5, a6
+copyDefine
+	cmpi.l #DEFINE_CAPACITY, d5
+	bhs.w rejectCapacity
+	move.b (a2)+, (a6)+
+	beq.w defineCopied
+	addq.l #1, d5
+	bra.w copyDefine
+defineCopied
+	addq.l #1, d5
+	move.l d5, State.DefineBytes(a4)
+	bra.w next
 go
 	tst.w State.StartSet(a4)
 	bne.w rejectDuplicate
@@ -312,6 +342,13 @@ firstOutput
 	move.w #1, State.BinRequested(a4)
 outputValue
 	lea State.Output(a4), a6
+	bra.w optionalPath
+listing
+	tst.w State.ListSet(a4)
+	bne.w rejectDuplicate
+	move.w #1, State.ListSet(a4)
+	lea State.ListPath(a4), a6
+optionalPath
 	move.l a2, d0
 	bne.w copyOutput
 	bsr.w space
@@ -423,6 +460,16 @@ done
 ; A2=attached value or null, A3=tail, A6=path destination, A4=state.
 ; D0/CCR=status. Advances A2/A3/A6; clobbers D1/D3/D4/A1.
 required	.block
+	bsr.w requiredValue
+	bne.w done
+	bsr.w copy
+done
+	rts
+	.bend  ; required
+
+; A2=attached argument or null, A3=tail, A4=state. On success A2 is the
+; nonempty decoded value. D0/CCR=status; advances A3, clobbers D1/D3/D4/A1.
+requiredValue	.block
 	move.l a2, d0
 	bne.w have
 	bsr.w space
@@ -437,13 +484,13 @@ required	.block
 have
 	tst.b (a2)
 	beq.w rejectMissing
-	bsr.w copy
+	moveq #OK, d0
 	rts
 rejectMissing
 	moveq #MISSING_VALUE, d0
 done
 	rts
-	.bend  ; required
+	.bend  ; requiredValue
 
 ; Reject the Rust binary-range suffix, not ordinary Amiga volume colons.
 ; A2=NUL output value. D0/CCR=OK or UNSUPPORTED; clobbers D1/D4/A0/A1/A5.
@@ -688,7 +735,7 @@ Options
 	.long Name29
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name30
-	.word 'l', K_UNSUPPORTED, 0, 0
+	.word 'l', K_LIST, 0, 0
 	.long Name31
 	.word 'x', K_HEX, 0, 0
 	.long Name32
@@ -720,7 +767,7 @@ Options
 	.long Name45
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name46
-	.word 'D', K_UNSUPPORTED, 0, 0
+	.word 'D', K_DEFINE, 0, 0
 	.long Name47
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name48

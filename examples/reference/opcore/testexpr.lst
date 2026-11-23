@@ -1,19 +1,17 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module testexpr
-----                                2          .cpu 65c02
-0000    07 00                       3          .word TAB2-1
-0002    EA                          4          nop	
-0003    4C 06 00                    5          JMP  EXEC
-----                                6  
-0006    EA                          7  EXEC   nop
-0007    60                          8  CHKIO  rts
-----                                9  
-0008    61 62 63 64                10  TAB2   .byte      'abcd'
-----                               11  .endmodule
+----                                1          .cpu 65c02
+0000    07 00                       2          .word TAB2-1
+0002    EA                          3          nop	
+0003    4C 06 00                    4          JMP  EXEC
+----                                5  
+0006    EA                          6  EXEC   nop
+0007    60                          7  CHKIO  rts
+----                                8  
+0008    61 62 63 64                 9  TAB2   .byte      'abcd'
 
-Lines: 11  Errors: 0  Warnings: 0
+Lines: 9  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

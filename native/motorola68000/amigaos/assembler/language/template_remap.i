@@ -81,8 +81,32 @@ record
 	beq.w tokens
 	suba.w #source.PLAN_TOKEN_BYTES, a1
 tokens
+	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a4)
+	beq.w tokenView
+	cmpi.b #source.LAYOUT_LABELED_OUTPUT, source.LayoutRecord.Opcode(a4)
+	bne.w outputExpression
+	movea.l a4, a0
+	jsr payloads.outputLabel
+	bne.w bad
+	addq.l #source.NameToken.Id, a0
+	moveq #CLOSED_VALUE, d2
+	bsr.w closedMapBe
+	bne.w bad
+	movea.l a2, a0
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, source.LayoutRecord.Opcode(a0)
+	bne.w advance
+	bra.w expressionView
+outputExpression
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, source.LayoutRecord.Opcode(a4)
+	bne.w tokenView
+	movea.l a4, a0
+expressionView
+	jsr payloads.outputExpressions
+	bne.w bad
+tokenView
 	bsr.w closedTokens
 	bne.w bad
+advance
 	adda.l d7, a4
 	bra.w record
 good
@@ -115,7 +139,7 @@ next
 	beq.w wideNumber
 	cmpi.b #3, d4
 	beq.w string
-	cmpi.b #TOKEN_COMPOSITE, d4
+	cmpi.b #source.COMPOSITE, d4
 	beq.w composite
 	cmpi.b #source.TOKEN_BINARY_BYTES, d4
 	beq.w binary

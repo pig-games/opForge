@@ -11,6 +11,7 @@ use vm::{
 struct GuardContext {
     symbols: SymbolTable,
     state: std::collections::HashMap<String, u32>,
+    position: u32,
 }
 impl AssemblerContext for GuardContext {
     fn eval_expr(&self, expr: &Expr) -> Result<i64, String> {
@@ -32,7 +33,7 @@ impl AssemblerContext for GuardContext {
         None
     }
     fn current_address(&self) -> u32 {
-        0
+        self.position
     }
     fn pass(&self) -> u8 {
         2
@@ -90,6 +91,7 @@ fn reference(
     let context = GuardContext {
         symbols: SymbolTable::new(),
         state,
+        position: 0,
     };
     let span = Span::default();
     model
@@ -127,7 +129,7 @@ fn compact_state_false_guard_policy_host_contract() {
             .values
             .contains(&numeric.state.defaults[clause.key as usize]));
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS38");
+        assert_eq!(&wire[..4], b"BS52");
         let long =
             |offset| u32::from_be_bytes(wire[offset..offset + 4].try_into().unwrap()) as usize;
         let word = |offset| u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap());
@@ -164,6 +166,92 @@ fn compact_state_false_guard_policy_host_contract() {
                 "diagnostic guard must reject before nested register mismatch"
             );
         }
+    }
+}
+
+#[test]
+fn compact_contextual_value_projection_host_contract() {
+    use crate::native_runtime_package::{
+        PROGRAM_BYTES, PROGRAM_LENGTH, PROGRAM_OFFSET, PROGRAM_VALUE,
+    };
+
+    for (state_context, expected) in [(false, 9), (true, 7)] {
+        let mut chunks =
+            vm::builder::build_hierarchy_chunks_from_registry(&default_registry()).unwrap();
+        let state = package::decode_state_program(
+            chunks.state_programs[0].opcode_version,
+            &chunks.state_programs[0].program,
+        )
+        .unwrap();
+        let key = &state.keys[0].id;
+        let suffix = if state_context {
+            format!("state={key}")
+        } else {
+            "pc".to_string()
+        };
+        let candidate = chunks
+            .selectors
+            .iter_mut()
+            .find(|row| {
+                row.mnemonic.eq_ignore_ascii_case("MOVEQ")
+                    && row.shape_key == "immediate_register"
+                    && row.operand_plan.starts_with("semv.inputs.v1:")
+            })
+            .unwrap();
+        candidate.operand_plan =
+            format!("semv.inputs.v1:enc.moveq@required_value_program:synthetic.context:expr0~{suffix},reg1.class0");
+        chunks.value_programs.push(package::ValueProgramDescriptor {
+            owner: candidate.owner.clone(),
+            id: "synthetic.context".into(),
+            opcode_version: package::VALUE_VM_OPCODE_VERSION_V1,
+            program: package::compile_value_program(package::ValueProgramSource::Input(1), &[])
+                .unwrap(),
+        });
+
+        let core = RuntimeModelCore::from_chunks(chunks.clone()).unwrap();
+        let model = HierarchyExecutionModel::from_chunks(chunks).unwrap();
+        let resolved = core.resolve_pipeline("m68020", None).unwrap();
+        let context = GuardContext {
+            symbols: SymbolTable::new(),
+            state: [(key.clone(), 7)].into(),
+            position: 9,
+        };
+        let span = Span::default();
+        let encoded = model
+            .encode_instruction_from_exprs(
+                "m68020",
+                None,
+                "MOVEQ",
+                &[
+                    Expr::Immediate(Box::new(Expr::Number("1".into(), span)), span),
+                    Expr::Register("D0".into(), span),
+                ],
+                &context,
+            )
+            .unwrap();
+        assert_eq!(encoded, Some(vec![0x70, expected]));
+
+        let wire = prepare_package(&core, &resolved).unwrap();
+        let long =
+            |offset| u32::from_be_bytes(wire[offset..offset + 4].try_into().unwrap()) as usize;
+        let word = |offset| u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap());
+        let rows = (0..long(36)).map(|index| long(32) + index * PROGRAM_BYTES);
+        let program = rows
+            .clone()
+            .find(|&row| {
+                word(row) == PROGRAM_VALUE && word(row + 2) == if state_context { 2 } else { 1 }
+            })
+            .unwrap();
+        let payload = long(program + PROGRAM_OFFSET);
+        let length = long(program + PROGRAM_LENGTH);
+        assert_eq!(
+            &wire[payload..payload + length],
+            &[package::VALUE_VM_OP_PUSH_INPUT, 1, package::VALUE_VM_OP_END]
+        );
+        assert!(rows.into_iter().any(|row| word(row) == PROGRAM_VALUE
+            && word(row + 2) == 0
+            && long(row + PROGRAM_OFFSET) == payload
+            && long(row + PROGRAM_LENGTH) == length));
     }
 }
 
@@ -254,7 +342,7 @@ fn actual_state_binding_source(root: &std::path::Path) -> String {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; actual BS38 state/package modules imported by a small Hunk consumer"]
+#[ignore = "requires configured FS-UAE; actual BS52 state/package modules imported by a small Hunk consumer"]
 fn compact_actual_state_package_binding_probe_fs_uae() {
     use crate::fs_uae_smoke::{
         run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliGuestFile,

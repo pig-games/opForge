@@ -701,6 +701,23 @@ pub(crate) fn compile_expression_tokens_to_portable_program_with_opcode_versions
     )
 }
 
+/// Observe canonical parser constructors without evaluation or reference binding.
+/// Token span columns must be offsets into the caller's packed syntax token view.
+pub fn parse_expression_syntax_tokens(
+    tokens: Vec<Token>,
+    end_span: Span,
+    capacity: usize,
+) -> Result<Vec<u8>, ParseError> {
+    let budgets = ExvmExecutionBudgets::for_tokens(tokens.len());
+    crate::exvm_runtime::syntax::parse(
+        tokens,
+        end_span,
+        expression_parser_program(),
+        budgets,
+        capacity,
+    )
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn run_exvm_expression_parser_program(
     tokens: Vec<Token>,
@@ -1316,7 +1333,7 @@ pub(crate) fn parse_expr_with_authoritative_exvm_contract(
     enforce_expr_token_budget(expr_parse_ctx, tokens, end_span)?;
     expr_parse_ctx
         .model
-        .ensure_parser_vm_v2_expr_subcall_contract_for_assembler(
+        .ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
             expr_parse_ctx.cpu_id,
             expr_parse_ctx.dialect_override,
         )

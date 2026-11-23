@@ -8,21 +8,34 @@ Record	.res 256
 End	.long ?
 Cursor	.long ?
 Pc	.long ?  ; one statement-start PC for every value on this line
+Fill	.long ?  ; zero for .emit, one for .fill, two with literal proof
+Repeat	.long ?
+Total	.long ?
 	.endstruct
-DATA_CALL_BYTES = DataCall.Pc+4
+DATA_CALL_BYTES = DataCall.Total+4
 DATA_STAGE_GRAMMAR = 40
 DATA_STAGE_SPANS = 41
 DATA_STAGE_VALUE = 42
 DATA_STAGE_RANGE = 43
 DATA_STAGE_OUTPUT = 44
 
-; A0=.emit operands,A1=bounded end,A2=Context,A3=package.
+; A0=data operands,A1=bounded end,A2=Context,A3=package,D0=head ID,D1=proof.
 ; D0/CCR=status; all other registers preserved. Uses bounded stack scratch.
 emitData	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #DATA_STAGE_GRAMMAR
 	suba.w #DATA_CALL_BYTES, sp
 	movea.l sp, a6
+	clr.l DataCall.Fill(a6)
+	cmp.w pkg.Header.FillDirective(a3), d0
+	bne.w statementPc
+	moveq #1, d0
+	tst.l d1
+	beq.w fillReady
+	addq.l #1, d0
+fillReady
+	move.l d0, DataCall.Fill(a6)
+statementPc
 	move.l pkg.Context.Pc(a2), DataCall.Pc(a6)
 	lea -5(a0), a4
 	move.l a1, d6
@@ -43,14 +56,16 @@ copyRecord
 	move.b (a4)+, (a5)+
 	subq.l #1, d0
 	bne.w copyRecord
+	; The proof is private prepared metadata, not a source qualifier.
+	clr.b DataCall.Record+source.RECORD_HEADER_BYTES+dataabi.PackedDot.Name+dataabi.PackedName.Qualifier(a6)
 	lea DataCall.Request(a6), a0
 	moveq #dataabi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
 clearRequest
 	clr.l (a0)+
 	dbra d0, clearRequest
+	clr.w (a0)
 	lea DataCall.Request(a6), a0
 	move.l #dataabi.PRVM_MAGIC_OPRP, dataabi.PRVM_FRAME_MAGIC(a0)
-	move.w #dataabi.PRVM_ABI_VERSION_V1, dataabi.PRVM_FRAME_ABI_VERSION(a0)
 	move.w #dataabi.PRVM_REQUEST_FRAME_SIZE, dataabi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #dataabi.PRVM_ENTRY_KIND_PACKED_DATA, dataabi.PRVM_FRAME_ENTRY_KIND(a0)
 	lea DataCall.Record(a6), a4
@@ -63,7 +78,6 @@ clearRequest
 	lea DataCall.Result(a6), a5
 	move.l a5, dataabi.PRVM_FRAME_RESULT_PTR(a0)
 	move.l #32, dataabi.PRVM_FRAME_RESULT_CAPACITY(a0)
-	move.l #dataabi.PRVM_PARSER_CONTRACT_VERSION_V2, dataabi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l #1024, dataabi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #dataabi.PRVM_REQUEST_FRAME_SIZE, d0
 	movem.l a2-a3, -(sp)
@@ -124,6 +138,40 @@ clearRequest
 unitReady
 	move.l d1, d6
 widthReady
+	tst.l DataCall.Fill(a6)
+	beq.w value
+	lea SectionState, a0
+	jsr sections.checkInitialized
+	bne.w bad
+	movea.l DataCall.Cursor(a6), a0
+	movea.l DataCall.End(a6), a1
+	jsr expr.evaluate
+	bne.w bad
+	tst.l d2
+	bne.w bad  ; count sizes the current traversal
+	tst.l pkg.Context.High(a2)
+	bne.w bad  ; nonnegative u32
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #4, (a0)+
+	bne.w bad
+	move.l a0, DataCall.Cursor(a6)
+	move.l d1, DataCall.Repeat(a6)
+	move.l d1, d0
+	mulu.l d6, d0
+	bvs.w bad
+	move.l d0, DataCall.Total(a6)
+	beq.w value
+	move.l d0, d1
+	subq.l #1, d1
+	add.l DataCall.Pc(a6), d1
+	bcs.w bad
+	cmp.l pkg.Header.MaxAddress(a3), d1
+	bhi.w bad
+	lea SectionState, a0
+	movea.l a2, a1
+	jsr sections.checkEmit
+	bne.w bad
 value
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #DATA_STAGE_VALUE
 	movea.l DataCall.Cursor(a6), a0
@@ -135,14 +183,24 @@ value
 	move.l (sp)+, pkg.Context.Pc(a2)
 	tst.l d0
 	bne.w bad
+	tst.l DataCall.Fill(a6)
+	beq.w checkScalarRange
+	cmpa.l a1, a0
+	bne.w bad  ; exactly one repeated scalar
+checkScalarRange
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #DATA_STAGE_RANGE
 	tst.l d2
 	beq.w resolved
 	cmpi.w #1, pkg.Context.Pass(a2)
 	bne.w bad
 	moveq #0, d1
-	bra.w rangeReady
+	bra.w checkFill
 resolved
+	tst.l DataCall.Fill(a6)
+	beq.w scalarRange
+	tst.l DataCall.Repeat(a6)
+	beq.w checkFill
+scalarRange
 	; Rust scalar data semantics keep the low u32, including signed values.
 	cmpi.l #4, d6
 	bhs.w reloc
@@ -153,6 +211,8 @@ resolved
 	tst.l d3
 	bne.w bad
 reloc
+	tst.l DataCall.Fill(a6)
+	bne.w checkFill
 	; Relocation classification uses long width comparison, avoiding truncation
 	; of an arbitrary positive u32 unit into a legacy word-sized unit.
 	cmpi.l #4, d6
@@ -169,6 +229,28 @@ reloc
 mark
 	bsr.w markDataReloc
 	bne.w bad
+	bra.w rangeReady
+checkFill
+	tst.l DataCall.Fill(a6)
+	beq.w rangeReady
+	tst.w pkg.Context.Relocatable(a2)
+	beq.w fillPass
+	tst.w SectionState+sections.State.HunkSelected
+	beq.w fillPass
+	; Rust requires authored literal unit and value expressions for selected
+	; Hunk sections, even if the repeated value resolves to an absolute scalar.
+	cmpi.l #2, DataCall.Fill(a6)
+	bne.w bad
+fillPass
+	tst.l DataCall.Repeat(a6)
+	beq.w good
+	cmpi.w #1, pkg.Context.Pass(a2)
+	bne.w rangeReady
+	move.l DataCall.Total(a6), d0
+	suba.l a0, a0
+	bsr.w emitBytes
+	bne.w bad
+	bra.w good
 rangeReady
 	move.l a0, DataCall.Cursor(a6)
 	move.l d6, d5
@@ -197,6 +279,7 @@ bigLoop
 	subq.l #1, d5
 	bne.w bigLoop
 scalarReady
+repeatScalar
 	move.l d6, d7
 	cmpi.l #4, d7
 	bls.w writeScalar
@@ -226,6 +309,12 @@ scalarCount
 	bsr.w emitBytes
 	bne.w bad
 next
+	tst.l DataCall.Fill(a6)
+	beq.w nextValue
+	subq.l #1, DataCall.Repeat(a6)
+	bne.w repeatScalar
+	bra.w good
+nextValue
 	movea.l DataCall.Cursor(a6), a0
 	movea.l DataCall.End(a6), a1
 	cmpa.l a1, a0

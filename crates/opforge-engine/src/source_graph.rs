@@ -49,6 +49,7 @@ struct ModuleSource {
     params: HashMap<String, AsmValue>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedRootSource {
     pub(crate) lines: Vec<String>,
     pub(crate) origins: Vec<SourceOrigin>,
@@ -66,6 +67,9 @@ struct ModuleLoadContext<'a> {
     dependency_files: &'a mut HashSet<PathBuf>,
     pp_macro_depth: usize,
     source_provider: &'a dyn SourceProvider,
+    acquired: &'a asm::engine::AcquiredModuleGraph,
+    siblings: &'a HashMap<String, Vec<ModuleUseRef>>,
+    deferred_missing: Option<&'a mut Option<AsmRunError>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1102,20 +1106,25 @@ fn load_module_recursive(
     let source = if let Some(source) = ctx.entry_modules.get(&canonical) {
         source.clone()
     } else {
-        let infos = ctx.index.modules.get(&canonical).ok_or_else(|| {
+        let Some(infos) = ctx.index.modules.get(&canonical) else {
             let mut message = format!("unknown module: {module_id}");
             if !ctx.stack.is_empty() {
                 let chain = ctx.stack.join(" -> ");
                 message.push_str(&format!(" (import stack: {chain})"));
             }
-            module_import_error(
+            let error = module_import_error(
                 &message,
                 Some(module_id),
                 import,
                 importing_path,
                 importing_lines,
-            )
-        })?;
+            );
+            if let Some(deferred) = ctx.deferred_missing.as_deref_mut() {
+                deferred.get_or_insert(error);
+                return Ok(());
+            }
+            return Err(error);
+        };
         if infos.len() > 1 {
             let mut message = format!("Ambiguous module: {module_id}");
             if !ctx.stack.is_empty() {
@@ -1205,6 +1214,35 @@ fn load_module_recursive(
     for dep in collect_configured_uses(&source)? {
         load_module_recursive(&dep, ctx, &source.path, &source.lines)?;
     }
+    for dep in ctx
+        .acquired
+        .uses
+        .iter()
+        .filter(|dep| dep.owner.eq_ignore_ascii_case(module_id))
+    {
+        let import = ModuleUseRef {
+            module_id: dep.spec.module_id.clone(),
+            span: dep.span,
+            params: dep.params.clone(),
+        };
+        let path = dep
+            .origin
+            .file
+            .as_deref()
+            .map(Path::new)
+            .unwrap_or(&source.path);
+        load_module_recursive(&import, ctx, path, &source.lines)?;
+    }
+    if let Some(siblings) = ctx.siblings.get(&canonical) {
+        for sibling in siblings {
+            if !ctx
+                .configurations
+                .contains_key(&canonical_module_id(&sibling.module_id))
+            {
+                load_module_recursive(sibling, ctx, &source.path, &source.lines)?;
+            }
+        }
+    }
 
     ctx.loaded.insert(canonical);
     ctx.order.push((module_id.to_string(), source));
@@ -1235,6 +1273,7 @@ pub struct ModuleGraphResult {
     pub module_macro_names: HashMap<String, HashMap<String, SymbolVisibility>>,
     pub module_template_seeds: HashMap<String, opcore::macro_processor::MacroProcessor>,
     pub module_parameters: types::asm_value::ModuleParameters,
+    pub(crate) deferred_missing: Option<AsmRunError>,
 }
 
 pub fn module_search_root_for_path(root_path: &Path) -> PathBuf {
@@ -1281,6 +1320,8 @@ pub fn load_module_graph_with_provider(
         module_roots,
         pp_macro_depth,
         source_provider,
+        &asm::engine::AcquiredModuleGraph::default(),
+        false,
     )
 }
 
@@ -1292,6 +1333,8 @@ pub(crate) fn load_module_graph_contextual(
     module_roots: &[PathBuf],
     pp_macro_depth: usize,
     source_provider: &dyn SourceProvider,
+    acquired: &asm::engine::AcquiredModuleGraph,
+    defer_missing: bool,
 ) -> Result<ModuleGraphResult, AsmRunError> {
     let PreparedRootSource {
         lines: root_lines,
@@ -1388,11 +1431,78 @@ pub(crate) fn load_module_graph_contextual(
         suffix_line = cursor as u32 + 1;
     }
 
+    let mut siblings: HashMap<String, Vec<ModuleUseRef>> = HashMap::new();
+    for declaration in &acquired.sources {
+        let origin = &declaration.origins[0];
+        let file = origin.file.as_deref().map(Path::new).unwrap_or(root_path);
+        let span = Span {
+            line: origin.line,
+            col_start: 1,
+            col_end: 1,
+        };
+        let mut import = ModuleUseRef {
+            module_id: String::new(),
+            span,
+            params: HashMap::new(),
+        };
+        let Some((id, 0)) = scan_module_starts_from_processing(&declaration.lines)
+            .into_iter()
+            .next()
+        else {
+            return Err(module_import_error(
+                "Invalid acquired .module declaration",
+                None,
+                &import,
+                file,
+                &declaration.lines,
+            ));
+        };
+        import.module_id = id.clone();
+        let canonical = canonical_module_id(&id);
+        if entry_modules.contains_key(&canonical)
+            || index.modules.get(&canonical).is_some_and(|infos| {
+                infos.iter().any(|info| {
+                    info.path != file
+                        && !source_provider
+                            .canonicalize(&info.path)
+                            .is_ok_and(|path| path == file)
+                })
+            })
+        {
+            return Err(module_import_error(
+                "Duplicate module id",
+                Some(&id),
+                &import,
+                file,
+                &declaration.lines,
+            ));
+        }
+        entry_order.push(id.clone());
+        entry_modules.insert(
+            canonical,
+            ModuleSource {
+                module_id: id,
+                path: file.to_path_buf(),
+                lines: declaration.lines.clone(),
+                origins: declaration.origins.clone(),
+                first_line: origin.line,
+                params: HashMap::new(),
+            },
+        );
+        if let Some(owner) = declaration.owner.as_deref() {
+            siblings
+                .entry(canonical_module_id(owner))
+                .or_default()
+                .push(import);
+        }
+    }
+
     let mut loaded = HashSet::new();
     let mut configurations = HashMap::new();
     let mut order = Vec::new();
     let mut stack = Vec::new();
     let mut dependency_files = HashSet::new();
+    let mut deferred_missing = None;
     let mut ctx = ModuleLoadContext {
         index: &index,
         loaded: &mut loaded,
@@ -1405,6 +1515,9 @@ pub(crate) fn load_module_graph_contextual(
         dependency_files: &mut dependency_files,
         pp_macro_depth,
         source_provider,
+        acquired,
+        siblings: &siblings,
+        deferred_missing: defer_missing.then_some(&mut deferred_missing),
     };
     // Prioritize source roots before potential module-scope import targets,
     // including branches whose conditions need configuration parameters. These
@@ -1419,6 +1532,18 @@ pub(crate) fn load_module_graph_contextual(
             LineAst::Use(use_ast) => Some(canonical_module_id(&use_ast.module_id)),
             _ => None,
         })
+        .chain(
+            acquired
+                .uses
+                .iter()
+                .map(|dep| canonical_module_id(&dep.spec.module_id)),
+        )
+        .chain(
+            siblings
+                .values()
+                .flatten()
+                .map(|dep| canonical_module_id(&dep.module_id)),
+        )
         .collect();
     entry_order.sort_by_key(|id| entry_targets.contains(&canonical_module_id(id)));
     for id in entry_order {
@@ -1444,8 +1569,15 @@ pub(crate) fn load_module_graph_contextual(
     for (module_id, source) in &order {
         let module_lines = &source.lines;
         let canonical = canonical_module_id(module_id);
-        let use_directives: Vec<UseDirectiveSpec> =
+        let mut use_directives: Vec<UseDirectiveSpec> =
             collect_use_directives_with_items_from_processing(source);
+        use_directives.extend(
+            acquired
+                .uses
+                .iter()
+                .filter(|import| import.owner.eq_ignore_ascii_case(module_id))
+                .map(|import| import.spec.clone()),
+        );
 
         let mut mp = AsmMacroProcessor::new(pp_macro_depth);
         for import in &use_directives {
@@ -1513,7 +1645,7 @@ pub(crate) fn load_module_graph_contextual(
         let implicit = scan_module_ids_from_processing(&source.lines).is_empty();
         if implicit {
             combined.push(format!(".module {module_id}"));
-            origins.push(SourceOrigin::new(
+            origins.push(SourceOrigin::generated(
                 Some(file_name.clone()),
                 source.first_line,
             ));
@@ -1527,7 +1659,7 @@ pub(crate) fn load_module_graph_contextual(
         }
         if implicit {
             combined.push(".endmodule".to_owned());
-            origins.push(SourceOrigin::new(
+            origins.push(SourceOrigin::generated(
                 Some(file_name),
                 source.first_line + line_count.saturating_sub(1),
             ));
@@ -1562,6 +1694,21 @@ pub(crate) fn load_module_graph_contextual(
         .collect();
 
     let mut source_map = SourceMap::new(origins);
+    source_map.root_file = Some(stable_path_string(root_path));
+    let mut source_files = HashMap::new();
+    for file in source_map
+        .origins()
+        .iter()
+        .filter_map(|origin| origin.file.as_ref())
+        .chain(source_map.root_file.iter())
+    {
+        if !source_files.contains_key(file) {
+            if let Ok(source) = source_provider.read_string(Path::new(file)) {
+                source_files.insert(file.clone(), source.lines().map(str::to_owned).collect());
+            }
+        }
+    }
+    source_map.source_files = std::sync::Arc::new(source_files);
     source_map.binary_reader = source_provider.owned_binary_reader();
     source_map.preprocess_defines = defines.to_vec();
     source_map.source_max_depth = pp_macro_depth;
@@ -1576,5 +1723,6 @@ pub(crate) fn load_module_graph_contextual(
         module_macro_names,
         module_template_seeds,
         module_parameters: configurations,
+        deferred_missing,
     })
 }

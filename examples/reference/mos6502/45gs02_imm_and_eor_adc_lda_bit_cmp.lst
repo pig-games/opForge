@@ -23,7 +23,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            2000      prv  lbl 
+_45gs02_imm_and_eor_adc_lda_bit_cmp.start  2000      prv  lbl 
 
 Total memory is 13 bytes
 

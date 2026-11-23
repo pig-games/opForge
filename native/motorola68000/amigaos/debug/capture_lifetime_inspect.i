@@ -100,8 +100,16 @@ inspect	.block
 	move.w Layout.LexemesOffset(a5), d0
 	move.l 0(a4, d0.l), Scan.Lexemes(sp)
 	moveq #0, d0
-	move.w Layout.PlansOffset(a5), d0
-	move.l 0(a4, d0.l), Scan.Plans(sp)
+	move.w Layout.RecipesOffset(a5), d0
+	move.l 0(a4, d0.l), d1
+	cmpi.l #$07ffffff, d1
+	bhi.w invalid
+	lsl.l #5, d1
+	moveq #0, d0
+	move.w Layout.CopyOffset(a5), d0
+	add.l 0(a4, d0.l), d1
+	bcs.w extentOverflow
+	move.l d1, Scan.Plans(sp)
 	moveq #0, d0
 	move.w Layout.SourceOffset(a5), d0
 	move.l 0(a4, d0.l), Scan.Source(sp)

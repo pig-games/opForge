@@ -4,7 +4,17 @@
 	.cpu 68020
 	.use opforge.assembler.modules.assembly_interface as semantics
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.source.paths as paths
+	.use opforge.assembler.source.records as source
 	.pub
+Section	.struct
+Name	.res paths.CAPACITY
+Bytes	.long ?
+Align	.long ?
+Kind	.long ?
+	.endstruct
+SECTION_BYTES = Section.Kind+4
+SECTION_LIMIT = source.SECTION_CAPACITY
 Header	.struct
 Magic	.long ?
 Bytes	.long ?
@@ -15,8 +25,11 @@ Relocs	.long ?
 Payload	.long ?
 Semantics	.long ?
 SemanticsBytes	.long ?
+Sections	.long ?
+SectionCount	.long ?
+Reset	.long ?  ; exact package CPU reset admitted by the private compiler
 	.endstruct
-HEADER_BYTES = Header.SemanticsBytes+4
+HEADER_BYTES = Header.Reset+4
 MAGIC = $4f464d49; OFMI: integrity tag, not executor version dispatch
 Block	.struct
 Id	.long ?
@@ -71,10 +84,13 @@ RelocCount	.long ?
 Output	.long ?
 Capacity	.long ?
 Used	.long ?
-Semantics	.long ?  ; optional borrowed owned-interface image
+Semantics	.long ?  ; optional borrowed prepared assembly-interface Frame
 SemanticsBytes	.long ?
+Sections	.long ?
+SectionCount	.long ?
+Reset	.long ?
 	.endstruct
-FRAME_BYTES = Frame.SemanticsBytes+4
+FRAME_BYTES = Frame.Reset+4
 LinkFrame	.struct
 Image	.long ?
 ImageBytes	.long ?
@@ -92,16 +108,25 @@ LINK_FRAME_BYTES = LinkFrame.Patch+4
 	.pub
 ; A0=Frame. Output=0 measures; otherwise Capacity must cover the result.
 ; D0/CCR=0 success,1 invalid/capacity. Other registers preserved. Used changes
-; only on success. Input rows, source bytes, Frame and output must not overlap;
-; all caller buffers must be readable/writable and immutable during this call.
+; only on success; measurement certifies geometry, not complete interface semantics.
+; Input rows, source bytes, Frame and output must not overlap. Inputs remain
+; readable and immutable, except the writable prepared interface Frame.
 ; Blocks require strictly increasing unsigned IDs. Relocations require increasing
 ; (Block,Offset) order with disjoint bounded spans. Tables and payload are
 ; serialized in input order. Optional semantic data follows zero padding to an
 ; eight-byte boundary; no process pointers are serialized.
-; Every input and relocation is checked before the first output write.
+; Geometry and relocation checks precede writing. Interface rejection may leave
+; output partially written. Publish only after a successful writing call;
+; discard failed output even if a preceding measurement populated Used.
 build	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
+	movea.l Frame.Sections(a6), a0
+	move.l Frame.SectionCount(a6), d0
+	bsr.w validateSections
+	bne.w bad
+	cmpi.l #1, Frame.Reset(a6)
+	bhi.w bad
 	move.l Frame.Count(a6), d6
 	move.l Frame.RelocCount(a6), d7
 	; Multiplication is bounded before shifts/adds, never a truncated MULU.
@@ -112,6 +137,9 @@ build	.block
 	move.l d6, d4
 	mulu.l #BLOCK_BYTES, d4
 	addi.l #HEADER_BYTES, d4
+	move.l Frame.SectionCount(a6), d0
+	mulu.l #SECTION_BYTES, d0
+	add.l d0, d4
 	bcs.w bad
 	move.l d7, d0
 	mulu.l #RELOC_BYTES, d0
@@ -144,6 +172,18 @@ checkBlock
 	bhs.w checkRelocs
 	bsr.w checkInputGeometry
 	bne.w bad
+	tst.l Frame.SectionCount(a6)
+	beq.w declarationReady
+	move.l Input.Section(a2), d0
+	cmp.l Frame.SectionCount(a6), d0
+	bhs.w bad
+	mulu.l #SECTION_BYTES, d0
+	movea.l Frame.Sections(a6), a0
+	move.l Input.Kind(a2), d1
+	adda.l d0, a0
+	cmp.l Section.Kind(a0), d1
+	bne.w bad
+declarationReady
 	move.l Input.Bytes(a2), d0
 	add.l d0, d4
 	bcs.w bad
@@ -202,8 +242,13 @@ field
 	addq.l #1, d5
 	bra.w nextReloc
 checked
-	tst.l Frame.SemanticsBytes(a6)
+	movea.l Frame.Semantics(a6), a0
+	cmpa.w #0, a0
 	beq.w noSemantics
+	clr.l semantics.Frame.Output(a0)
+	jsr semantics.build
+	bne.w bad
+	move.l semantics.Frame.Used(a0), Frame.SemanticsBytes(a6)
 	move.l d4, d0
 	addq.l #7, d0
 	bcs.w bad
@@ -211,14 +256,9 @@ checked
 	move.l d0, d4
 	add.l Frame.SemanticsBytes(a6), d4
 	bcs.w bad
-	movea.l Frame.Semantics(a6), a0
-	move.l Frame.SemanticsBytes(a6), d0
-	jsr semantics.validate
-	bne.w bad
 	bra.w outputReady
 noSemantics
-	tst.l Frame.Semantics(a6)
-	bne.w bad
+	clr.l Frame.SemanticsBytes(a6)
 outputReady
 	movea.l Frame.Relocs(a6), a4
 	move.l d7, d5
@@ -231,7 +271,7 @@ importTarget
 	beq.w bad
 	andi.l #$7fffffff, d0
 	movea.l Frame.Semantics(a6), a0
-	cmp.l semantics.Header.ImportCount(a0), d0
+	cmp.l semantics.Frame.ImportCount(a0), d0
 	bhs.w bad
 nextImport
 	adda.w #RELOC_BYTES, a4
@@ -256,11 +296,24 @@ importsChecked
 	sub.l Frame.SemanticsBytes(a6), d0
 	move.l d0, Header.Semantics(a5)
 semanticHeaderReady
-	move.l #HEADER_BYTES, Header.Blocks(a5)
+	move.l #HEADER_BYTES, Header.Sections(a5)
+	move.l Frame.SectionCount(a6), Header.SectionCount(a5)
+	move.l Frame.Reset(a6), Header.Reset(a5)
+	move.l Frame.SectionCount(a6), d0
+	mulu.l #SECTION_BYTES, d0
+	move.l d0, d1
+	movea.l Frame.Sections(a6), a0
+	lea HEADER_BYTES(a5), a1
+	move.l d1, d0
+	bsr.w copyBytes
+	move.l Frame.SectionCount(a6), d0
+	mulu.l #SECTION_BYTES, d0
+	addi.l #HEADER_BYTES, d0
+	move.l d0, Header.Blocks(a5)
 	move.l d7, Header.RelocCount(a5)
 	move.l d6, d0
 	mulu.l #BLOCK_BYTES, d0
-	addi.l #HEADER_BYTES, d0
+	add.l Header.Blocks(a5), d0
 	move.l d0, Header.Relocs(a5)
 	movea.l a5, a1
 	adda.l d0, a1
@@ -273,7 +326,7 @@ semanticHeaderReady
 	add.l Header.Relocs(a5), d1
 	move.l d1, Header.Payload(a5)
 	movea.l a5, a3
-	adda.w #HEADER_BYTES, a3
+	adda.l Header.Blocks(a5), a3
 	movea.l Frame.Blocks(a6), a2
 	moveq #0, d5
 writeBlock
@@ -310,8 +363,10 @@ padding
 	bra.w padding
 semanticPayload
 	movea.l Frame.Semantics(a6), a0
-	move.l Frame.SemanticsBytes(a6), d0
-	bsr.w copyBytes
+	move.l a1, semantics.Frame.Output(a0)
+	move.l Frame.SemanticsBytes(a6), semantics.Frame.Capacity(a0)
+	jsr semantics.build
+	bne.w bad
 good
 	move.l d4, Frame.Used(a6)
 	moveq #0, d0
@@ -343,18 +398,33 @@ validate	.block
 	bne.w bad
 	cmp.l Header.Bytes(a6), d7
 	bne.w bad
-	cmpi.l #HEADER_BYTES, Header.Blocks(a6)
+	cmpi.l #HEADER_BYTES, Header.Sections(a6)
+	bne.w bad
+	cmpi.l #1, Header.Reset(a6)
+	bhi.w bad
+	move.l Header.SectionCount(a6), d0
+	cmpi.l #SECTION_LIMIT, d0
+	bhi.w bad
+	mulu.l #SECTION_BYTES, d0
+	addi.l #HEADER_BYTES, d0
+	cmp.l d7, d0
+	bhi.w bad
+	cmp.l Header.Blocks(a6), d0
+	bne.w bad
+	lea HEADER_BYTES(a6), a0
+	move.l Header.SectionCount(a6), d0
+	bsr.w validateSections
 	bne.w bad
 	move.l Header.BlockCount(a6), d6
 	move.l d7, d0
-	subi.l #HEADER_BYTES, d0
+	sub.l Header.Blocks(a6), d0
 	moveq #BLOCK_BYTES, d1
 	divu.l d1, d0
 	cmp.l d0, d6
 	bhi.w bad
 	move.l d6, d4
 	mulu.l #BLOCK_BYTES, d4
-	addi.l #HEADER_BYTES, d4
+	add.l Header.Blocks(a6), d4
 	cmp.l Header.Relocs(a6), d4
 	bne.w bad
 	move.l d7, d0
@@ -369,13 +439,25 @@ validate	.block
 	cmp.l Header.Payload(a6), d4
 	bne.w bad
 	movea.l a6, a2
-	adda.w #HEADER_BYTES, a2
+	adda.l Header.Blocks(a6), a2
 	moveq #0, d5
 nextBlock
 	cmp.l d6, d5
 	bhs.w relocs
 	bsr.w checkBlockGeometry
 	bne.w bad
+	tst.l Header.SectionCount(a6)
+	beq.w declarationReady
+	move.l Block.Section(a2), d0
+	cmp.l Header.SectionCount(a6), d0
+	bhs.w bad
+	mulu.l #SECTION_BYTES, d0
+	lea HEADER_BYTES(a6), a0
+	move.l Block.Kind(a2), d1
+	adda.l d0, a0
+	cmp.l Section.Kind(a0), d1
+	bne.w bad
+declarationReady
 	cmp.l Block.Offset(a2), d4
 	bne.w bad
 	add.l Block.Bytes(a2), d4
@@ -419,7 +501,21 @@ semanticPayload
 	move.l Header.SemanticsBytes(a6), d0
 	jsr semantics.validate
 	bne.w bad
-	bra.w relocationTable
+	movea.l a0, a3
+	move.l semantics.Header.SymbolCount(a3), d5
+	adda.l semantics.Header.Symbols(a3), a3
+symbolFragment
+	tst.l d5
+	beq.w relocationTable
+	move.l semantics.Symbol.Fragment(a3), d1
+	beq.w nextSymbol
+	movea.l a6, a0
+	bsr.w descriptorValidated
+	bne.w bad
+nextSymbol
+	adda.w #semantics.SYMBOL_BYTES, a3
+	subq.l #1, d5
+	bra.w symbolFragment
 noSemantics
 	tst.l Header.Semantics(a6)
 	bne.w bad
@@ -429,7 +525,7 @@ relocationTable
 	movea.l a6, a4
 	adda.l Header.Relocs(a6), a4
 	movea.l a6, a2
-	adda.w #HEADER_BYTES, a2
+	adda.l Header.Blocks(a6), a2
 	moveq #0, d3
 	moveq #0, d2
 	moveq #0, d5
@@ -506,7 +602,7 @@ done
 	rts
 	.bend  ; semanticView
 
-; A0=object,D0=exact bytes. D0/CCR=status,A1=borrowed OFMS,D1=bytes.
+; A0=object,D0=exact bytes. D0/CCR=status,A1=borrowed flat interface,D1=bytes.
 ; Other registers preserved. View expires when the object owner is released.
 valueView	.block
 	movem.l a0, -(sp)
@@ -520,101 +616,9 @@ done
 	tst.l d0
 	rts
 	.bend  ; valueView
-; Same contract as valueView, returning the closed template region.
-templateView	.block
-	movem.l a0, -(sp)
-	bsr.w semanticView
-	bne.w done
-	movea.l a1, a0
-	move.l d1, d0
-	jsr semantics.templatesView
-done
-	movem.l (sp)+, a0
-	tst.l d0
-	rts
-	.bend  ; templateView
 
-; A0=owned image memory.Block. After canonical interface installation, remove
-; that duplicate semantic payload. Success replaces the owner with a compact
-; image; failure preserves it completely. No borrowed views may cross this call.
-; D0/CCR=status; other registers preserved. At most one image overlaps copying.
-retireSemantics	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	suba.w #memory.Block.Used+4, sp
-	movea.l sp, a5
-	clr.l memory.Block.Pointer(a5)
-	clr.l memory.Block.Capacity(a5)
-	clr.l memory.Block.Used(a5)
-	movea.l a0, a6
-	move.l memory.Block.Used(a6), d0
-	movea.l memory.Block.Pointer(a6), a0
-	bsr.w validate
-	bne.w bad
-	tst.l Header.SemanticsBytes(a0)
-	beq.w good
-	move.l Header.Payload(a0), d7
-	move.l Header.BlockCount(a0), d1
-	beq.w extentReady
-	subq.l #1, d1
-	mulu.l #BLOCK_BYTES, d1
-	movea.l a0, a1
-	adda.l Header.Blocks(a0), a1
-	adda.l d1, a1
-	move.l Block.Offset(a1), d7
-	add.l Block.Bytes(a1), d7
-extentReady
-	move.l d7, d0
-	movea.l a5, a0
-	jsr memory.reserveExact
-	bne.w bad
-	move.l d7, memory.Block.Used(a5)
-	movea.l memory.Block.Pointer(a6), a0
-	movea.l memory.Block.Pointer(a5), a1
-	move.l d7, d0
-	bsr.w copyBytes
-	movea.l memory.Block.Pointer(a5), a0
-	move.l d7, Header.Bytes(a0)
-	clr.l Header.Semantics(a0)
-	clr.l Header.SemanticsBytes(a0)
-	move.l d7, d0
-	bsr.w validate
-	bne.w bad
-	movea.l a6, a0
-	jsr memory.release
-	move.l memory.Block.Pointer(a5), memory.Block.Pointer(a6)
-	move.l memory.Block.Capacity(a5), memory.Block.Capacity(a6)
-	move.l d7, memory.Block.Used(a6)
-	clr.l memory.Block.Pointer(a5)
-	clr.l memory.Block.Capacity(a5)
-	clr.l memory.Block.Used(a5)
-good
-	moveq #0, d7
-	bra.w cleanup
-bad
-	moveq #1, d7
-cleanup
-	movea.l a5, a0
-	jsr memory.release
-	adda.w #memory.Block.Used+4, sp
-	move.l d7, d0
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; retireSemantics
-
-; A0=image,D0=bytes,D1=block ID. Success: A1=payload,D1=length.
-; D0/CCR=status (missing is invalid); remaining registers preserved.
-; On failure A1 and D1 are unchanged. No borrowed pointer survives image movement.
-find	.block
-	bsr.w validate
-	bne.w done
-	bsr.w findValidated
-done
-	tst.l d0
-	rts
-	.bend  ; find
-
-; Same result contract as find. Image MUST have passed validate for these exact
+; A0=image,D1=block ID. D0/CCR=status,A1=payload,D1=length; others preserved.
+; Missing blocks are invalid; failure preserves A1/D1. Image MUST have passed validate for these exact
 ; bytes and remained immutable since then. No validation or table scan repeats.
 findValidated	.block
 	movem.l d1/a2, -(sp)
@@ -980,6 +984,54 @@ bad
 	rts
 	.bend  ; checkRelocRecipe
 
+; A0=declared section rows,D0=count. Empty declarations retain their names.
+; D0/CCR=status; other registers preserved. Zero rows needs no pointer.
+validateSections	.block
+	movem.l d1-d4/a0-a1, -(sp)
+	cmpi.l #SECTION_LIMIT, d0
+	bhi.w bad
+	move.l d0, d4
+	beq.w good
+	move.l a0, d1
+	beq.w bad
+next
+	move.l Section.Bytes(a0), d1
+	beq.w bad
+	cmpi.l #paths.CAPACITY, d1
+	bhs.w bad
+	tst.b 0(a0, d1.l)
+	bne.w bad
+	move.l Section.Kind(a0), d2
+	cmpi.l #KIND_CODE, d2
+	blo.w bad
+	cmpi.l #KIND_BSS, d2
+	bhi.w bad
+	move.l Section.Align(a0), d2
+	beq.w bad
+	move.l d2, d3
+	subq.l #1, d3
+	and.l d2, d3
+	bne.w bad
+	movea.l a0, a1
+name
+	tst.b (a1)+
+	beq.w bad
+	subq.l #1, d1
+	bne.w name
+	adda.l #SECTION_BYTES, a0
+	subq.l #1, d4
+	bne.w next
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/a0-a1
+	tst.l d0
+	rts
+	.bend  ; validateSections
+
 ; A2=input/serialized row. Their numeric geometry shares explicit offsets.
 ; D0/CCR=status; D1-D2 clobbered. No pointers or payload bytes are read.
 checkInputGeometry	.block
@@ -1024,21 +1076,7 @@ bad
 ; A0/A1=nonoverlapping readable/writable ranges,D0=bytes. Other data registers
 ; preserved. The caller validated extents; empty ranges need no valid pointer.
 copyBytes	.block
-longs
-	cmpi.l #4, d0
-	blo.w tail
-	move.l (a0)+, (a1)+
-	subq.l #4, d0
-	bra.w longs
-tail
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_longs.i"
 	.bend  ; copyBytes
 	.endsection
 	.endmodule

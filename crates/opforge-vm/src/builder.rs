@@ -16,8 +16,6 @@ use crate::intel8080_vm::{
     mode_key_for_z80_cb_register, mode_key_for_z80_half_index, mode_key_for_z80_indexed_cb,
     mode_key_for_z80_indexed_memory, mode_key_for_z80_interrupt_mode, mode_key_for_z80_ld_indirect,
 };
-use families::hd6309::instructions::CPU_INSTRUCTION_TABLE as HD6309_CPU_INSTRUCTION_TABLE;
-use families::hd6309::module::CPU_ID as HD6309_CPU_ID;
 use families::i8085::module::CPU_ID as I8085_CPU_ID;
 use families::i8085::I8085_EXTENSION_TABLE;
 use families::intel8080::module::FAMILY_ID as INTEL8080_FAMILY_ID;
@@ -31,12 +29,6 @@ use families::m65816::module::CPU_ID as M65816_CPU_ID;
 use families::m65816::M65816CpuHandler;
 use families::m65c02::instructions::CPU_INSTRUCTION_TABLE as M65C02_CPU_INSTRUCTION_TABLE;
 use families::m65c02::module::CPU_ID as M65C02_CPU_ID;
-use families::m6800::module::FAMILY_ID as M6800_FAMILY_ID;
-use families::m6800::AddressMode as M6800AddressMode;
-use families::m6800::{
-    FAMILY_INSTRUCTION_TABLE as M6800_FAMILY_INSTRUCTION_TABLE,
-    PREFIXED_FAMILY_INSTRUCTION_TABLE as M6800_PREFIXED_FAMILY_INSTRUCTION_TABLE,
-};
 use families::mos6502::module::FAMILY_ID as MOS6502_FAMILY_ID;
 use families::mos6502::{AddressMode, FAMILY_INSTRUCTION_TABLE};
 use families::z80::module::CPU_ID as Z80_CPU_ID;
@@ -50,7 +42,7 @@ use package::{
     encode_hierarchy_chunks_from_chunks, token_identifier_class, ExprContractDescriptor,
     ExprDiagnosticMap, ExprParserContractDescriptor, ExprParserDiagnosticMap, HierarchyChunks,
     ModeSelectorDescriptor, OpcpuCodecError, ParserContractDescriptor, ParserDiagnosticMap,
-    ParserVmOpcodeV2, ParserVmProgramDescriptor, SelectorProgramDescriptor, StateProgramDescriptor,
+    ParserVmOpcode, ParserVmProgramDescriptor, SelectorProgramDescriptor, StateProgramDescriptor,
     TokenCaseRule, TokenPolicyDescriptor, TokenizerVmDiagnosticMap, TokenizerVmLimits,
     TokenizerVmOpcode, TokenizerVmProgramDescriptor, TokenizerVmStreamDescriptor,
     VmProgramDescriptor, DIAG_EXPR_BUDGET_EXCEEDED, DIAG_EXPR_EVAL_FAILURE,
@@ -61,8 +53,7 @@ use package::{
     DIAG_TOKENIZER_LEXEME_LIMIT_EXCEEDED, DIAG_TOKENIZER_STEP_LIMIT_EXCEEDED,
     DIAG_TOKENIZER_TOKEN_LIMIT_EXCEEDED, DIAG_TOKENIZER_UNTERMINATED_STRING,
     EXPR_VM_OPCODE_VERSION_V1, EXVM_OPCODE_VERSION, PARSER_AST_SCHEMA_ID_LINE_V1,
-    PARSER_GRAMMAR_ID_LINE_V1, PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-    TOKENIZER_VM_OPCODE_VERSION_V1,
+    PARSER_GRAMMAR_ID_LINE_V1, PARSER_VM_OPCODE_VERSION_V1, TOKENIZER_VM_OPCODE_VERSION_V1,
 };
 use registry::cpu::{CpuFamily, CpuType};
 use registry::family::CpuHandler;
@@ -232,14 +223,20 @@ fn build_hierarchy_chunks(
         .map(|family| default_family_expr_parser_contract(family.as_str()))
         .collect();
     let mut value_programs = Vec::new();
+    let mut operand_source_forms = Vec::new();
     let mut operand_record_programs = Vec::new();
     for family in family_ids {
         value_programs.extend(registry.family_value_programs(*family)?);
         operand_record_programs.extend(registry.family_operand_record_programs(*family)?);
+        operand_source_forms.extend(registry.family_operand_source_forms(*family)?);
+        for dialect in registry.dialect_ids_for_family(*family) {
+            operand_source_forms.extend(registry.dialect_operand_source_forms(*family, &dialect)?);
+        }
     }
     for &cpu in cpu_ids {
         value_programs.extend(registry.cpu_value_programs(cpu)?);
         operand_record_programs.extend(registry.cpu_operand_record_programs(cpu)?);
+        operand_source_forms.extend(registry.cpu_operand_source_forms(cpu)?);
     }
 
     let mut registers = Vec::new();
@@ -673,35 +670,6 @@ fn build_hierarchy_chunks(
         }
     }
 
-    if registered_family_ids.contains(M6800_FAMILY_ID.as_str()) {
-        emit_m6800_table_programs(
-            M6800_FAMILY_INSTRUCTION_TABLE,
-            ScopedOwner::Family(M6800_FAMILY_ID.as_str().to_string()),
-            &mut tables,
-            |entry| entry.mnemonic,
-            |entry| entry.mode,
-            |entry| entry.opcode,
-        );
-        emit_m6800_prefixed_table_programs(
-            M6800_PREFIXED_FAMILY_INSTRUCTION_TABLE,
-            ScopedOwner::Family(M6800_FAMILY_ID.as_str().to_string()),
-            &mut tables,
-            |entry| entry.mnemonic,
-            |entry| entry.mode,
-            |entry| entry.opcode_bytes,
-        );
-    }
-    if registered_cpu_ids.contains(HD6309_CPU_ID.as_str()) {
-        emit_m6800_prefixed_table_programs(
-            HD6309_CPU_INSTRUCTION_TABLE,
-            ScopedOwner::Cpu(HD6309_CPU_ID.as_str().to_string()),
-            &mut tables,
-            |entry| entry.mnemonic,
-            |entry| entry.mode,
-            |entry| entry.opcode_bytes,
-        );
-    }
-
     if registered_family_ids.contains(MOS6502_FAMILY_ID.as_str()) {
         emit_mos_style_table_programs(
             FAMILY_INSTRUCTION_TABLE,
@@ -733,8 +701,7 @@ fn build_hierarchy_chunks(
             |entry| entry.mode,
             |entry| entry.opcode,
         );
-        tables.extend(compile_m65c02_bit_branch_programs());
-        selectors.extend(compile_m65c02_bit_branch_selectors());
+        append_m65c02_bit_branches(&mut tables, &mut selectors);
     }
     if registered_cpu_ids.contains(M45GS02_CPU_ID.as_str()) {
         emit_mos_style_table_programs(
@@ -752,6 +719,11 @@ fn build_hierarchy_chunks(
             |entry| entry.opcode,
         );
         emit_m45gs02_prefixed_programs(&mut tables, &mut selectors);
+        families::m45gs02::package_programs::append_adaptive_branches(
+            &mut tables,
+            &mut selectors,
+            &mut semantic_programs,
+        )?;
     }
     if registered_cpu_ids.contains(M65816_CPU_ID.as_str()) {
         let m65816_handler = M65816CpuHandler::new();
@@ -806,6 +778,8 @@ fn build_hierarchy_chunks(
     canonicalize_expr_parser_contracts(&mut expr_parser_contracts);
     canonicalize_semantic_programs(&mut semantic_programs);
     canonicalize_value_programs(&mut value_programs);
+    package::canonicalize_operand_source_forms(&mut operand_source_forms);
+    package::validate_operand_source_forms(&operand_source_forms)?;
     canonicalize_operand_record_programs(&mut operand_record_programs);
     package::canonicalize_selector_programs(&mut selector_programs);
     package::canonicalize_state_programs(&mut state_programs);
@@ -834,6 +808,7 @@ fn build_hierarchy_chunks(
         semantic_programs,
         value_programs,
         operand_record_programs,
+        operand_source_forms,
         selector_programs,
         state_programs,
         selectors,
@@ -940,7 +915,7 @@ fn default_family_parser_contract(family_id: &str) -> ParserContractDescriptor {
         owner: ScopedOwner::Family(family_id.to_string()),
         grammar_id: PARSER_GRAMMAR_ID_LINE_V1.to_string(),
         ast_schema_id: PARSER_AST_SCHEMA_ID_LINE_V1.to_string(),
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         max_ast_nodes_per_line: 1024,
         diagnostics: ParserDiagnosticMap {
             unexpected_token: DIAG_PARSER_UNEXPECTED_TOKEN.to_string(),
@@ -954,72 +929,72 @@ fn default_family_parser_contract(family_id: &str) -> ParserContractDescriptor {
 fn default_family_parser_vm_program(family_id: &str) -> ParserVmProgramDescriptor {
     ParserVmProgramDescriptor {
         owner: ScopedOwner::Family(family_id.to_string()),
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         program: default_family_parser_vm_program_bytes(),
     }
 }
 
 fn default_family_parser_vm_program_bytes() -> Vec<u8> {
     vec![
-        ParserVmOpcodeV2::BeginStatement as u8,
-        ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-        ParserVmOpcodeV2::IsEol as u8,
-        ParserVmOpcodeV2::JumpIfFalse as u8,
+        ParserVmOpcode::BeginStatement as u8,
+        ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+        ParserVmOpcode::IsEol as u8,
+        ParserVmOpcode::JumpIfFalse as u8,
         8,
         0,
-        ParserVmOpcodeV2::FinishLine as u8,
-        ParserVmOpcodeV2::End as u8,
-        ParserVmOpcodeV2::PeekAssignmentOperator as u8,
-        ParserVmOpcodeV2::JumpIfFalse as u8,
+        ParserVmOpcode::FinishLine as u8,
+        ParserVmOpcode::End as u8,
+        ParserVmOpcode::PeekAssignmentOperator as u8,
+        ParserVmOpcode::JumpIfFalse as u8,
         14,
         0,
-        ParserVmOpcodeV2::FinishAssignment as u8,
-        ParserVmOpcodeV2::End as u8,
-        ParserVmOpcodeV2::PeekStarOrg as u8,
-        ParserVmOpcodeV2::JumpIfFalse as u8,
+        ParserVmOpcode::FinishAssignment as u8,
+        ParserVmOpcode::End as u8,
+        ParserVmOpcode::PeekStarOrg as u8,
+        ParserVmOpcode::JumpIfFalse as u8,
         36,
         0,
-        ParserVmOpcodeV2::LoadInlineText as u8,
+        ParserVmOpcode::LoadInlineText as u8,
         4,
         b'.',
         b'o',
         b'r',
         b'g',
-        ParserVmOpcodeV2::SetMnemonic as u8,
-        ParserVmOpcodeV2::Advance as u8,
-        ParserVmOpcodeV2::ConsumeOperator as u8,
+        ParserVmOpcode::SetMnemonic as u8,
+        ParserVmOpcode::Advance as u8,
+        ParserVmOpcode::ConsumeOperator as u8,
         0x02,
-        ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-        ParserVmOpcodeV2::ParseOperandExprRange as u8,
+        ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+        ParserVmOpcode::ParseOperandExprRange as u8,
         0xFF,
         0xFF,
         0xFF,
         0xFF,
-        ParserVmOpcodeV2::FinishLine as u8,
-        ParserVmOpcodeV2::End as u8,
-        ParserVmOpcodeV2::PeekKind as u8,
+        ParserVmOpcode::FinishLine as u8,
+        ParserVmOpcode::End as u8,
+        ParserVmOpcode::PeekKind as u8,
         0x03,
-        ParserVmOpcodeV2::JumpIfFalse as u8,
+        ParserVmOpcode::JumpIfFalse as u8,
         48,
         0,
-        ParserVmOpcodeV2::Advance as u8,
-        ParserVmOpcodeV2::LoadIdentifier as u8,
-        ParserVmOpcodeV2::SetDotMnemonic as u8,
-        ParserVmOpcodeV2::Advance as u8,
-        ParserVmOpcodeV2::Jump as u8,
+        ParserVmOpcode::Advance as u8,
+        ParserVmOpcode::LoadIdentifier as u8,
+        ParserVmOpcode::SetDotMnemonic as u8,
+        ParserVmOpcode::Advance as u8,
+        ParserVmOpcode::Jump as u8,
         51,
         0,
-        ParserVmOpcodeV2::LoadIdentifier as u8,
-        ParserVmOpcodeV2::SetMnemonic as u8,
-        ParserVmOpcodeV2::Advance as u8,
-        ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-        ParserVmOpcodeV2::ParseOperandExprRange as u8,
+        ParserVmOpcode::LoadIdentifier as u8,
+        ParserVmOpcode::SetMnemonic as u8,
+        ParserVmOpcode::Advance as u8,
+        ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+        ParserVmOpcode::ParseOperandExprRange as u8,
         0xFF,
         0xFF,
         0xFF,
         0xFF,
-        ParserVmOpcodeV2::FinishLine as u8,
-        ParserVmOpcodeV2::End as u8,
+        ParserVmOpcode::FinishLine as u8,
+        ParserVmOpcode::End as u8,
     ]
 }
 
@@ -1149,86 +1124,6 @@ fn compile_opcode_program(opcode: u8, operand_count: usize) -> Vec<u8> {
     program
 }
 
-fn compile_prefixed_opcode_program(opcode_bytes: &[u8], operand_count: usize) -> Vec<u8> {
-    let mut program = Vec::with_capacity((opcode_bytes.len() * 2) + (operand_count * 2) + 1);
-    for opcode in opcode_bytes {
-        program.push(OP_EMIT_U8);
-        program.push(*opcode);
-    }
-    for operand_index in 0..operand_count {
-        program.push(OP_EMIT_OPERAND);
-        program.push(operand_index as u8);
-    }
-    program.push(OP_END);
-    program
-}
-
-fn m6800_mode_operand_count(mode: M6800AddressMode) -> usize {
-    match mode {
-        M6800AddressMode::Inherent => 0,
-        M6800AddressMode::Immediate8
-        | M6800AddressMode::Immediate16
-        | M6800AddressMode::Direct
-        | M6800AddressMode::Extended
-        | M6800AddressMode::Indexed
-        | M6800AddressMode::Relative8
-        | M6800AddressMode::Relative16
-        | M6800AddressMode::RegisterPair
-        | M6800AddressMode::RegisterList => 1,
-    }
-}
-
-fn emit_m6800_table_programs<T, I, FMnemonic, FMode, FOpcode>(
-    entries: I,
-    owner: ScopedOwner,
-    tables: &mut Vec<VmProgramDescriptor>,
-    mnemonic_of: FMnemonic,
-    mode_of: FMode,
-    opcode_of: FOpcode,
-) where
-    I: IntoIterator<Item = T>,
-    FMnemonic: Fn(&T) -> &str,
-    FMode: Fn(&T) -> M6800AddressMode,
-    FOpcode: Fn(&T) -> u8,
-{
-    for entry in entries {
-        let mode = mode_of(&entry);
-        tables.push(VmProgramDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic_of(&entry).to_string(),
-            mode_key: format!("{mode:?}"),
-            program: compile_opcode_program(opcode_of(&entry), m6800_mode_operand_count(mode)),
-        });
-    }
-}
-
-fn emit_m6800_prefixed_table_programs<T, I, FMnemonic, FMode, FOpcode>(
-    entries: I,
-    owner: ScopedOwner,
-    tables: &mut Vec<VmProgramDescriptor>,
-    mnemonic_of: FMnemonic,
-    mode_of: FMode,
-    opcode_bytes_of: FOpcode,
-) where
-    I: IntoIterator<Item = T>,
-    FMnemonic: Fn(&T) -> &str,
-    FMode: Fn(&T) -> M6800AddressMode,
-    FOpcode: Fn(&T) -> &[u8],
-{
-    for entry in entries {
-        let mode = mode_of(&entry);
-        tables.push(VmProgramDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic_of(&entry).to_string(),
-            mode_key: format!("{mode:?}"),
-            program: compile_prefixed_opcode_program(
-                opcode_bytes_of(&entry),
-                m6800_mode_operand_count(mode),
-            ),
-        });
-    }
-}
-
 fn prepend_u8_prefixes_to_program(program: &[u8], prefixes: &[u8]) -> Vec<u8> {
     let mut prefixed = Vec::with_capacity(program.len() + prefixes.len() * 2);
     for prefix in prefixes {
@@ -1259,88 +1154,77 @@ fn emit_m45gs02_prefixed_programs(
 ) {
     let owner = ScopedOwner::Cpu(M45GS02_CPU_ID.as_str().to_string());
     let existing_tables = tables.clone();
-
-    let mut seen_program_keys: std::collections::HashSet<(String, String)> =
-        std::collections::HashSet::new();
-    let mut seen_selector_keys: std::collections::HashSet<(String, String, String)> =
-        std::collections::HashSet::new();
-
-    for entry in &existing_tables {
-        let base_upper = entry.mnemonic.to_ascii_uppercase();
-        for q_mnemonic in m45gs02_q_mnemonics_for_base(base_upper.as_str()) {
-            let q_mnemonic_lower = q_mnemonic.to_ascii_lowercase();
-            let program_key = (
-                q_mnemonic_lower.clone(),
-                entry.mode_key.to_ascii_lowercase(),
+    let mut seen_program_keys = std::collections::HashSet::new();
+    let mut seen_selector_keys = std::collections::HashSet::new();
+    let mut add_variant = |entry: &VmProgramDescriptor,
+                           mnemonic: &str,
+                           mode_key: &str,
+                           mode: Option<AddressMode>,
+                           prefixes: &[u8]| {
+        let program_key = (mnemonic.to_ascii_lowercase(), mode_key.to_ascii_lowercase());
+        if seen_program_keys.insert(program_key) {
+            tables.push(VmProgramDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.to_owned(),
+                mode_key: mode_key.to_owned(),
+                program: prepend_u8_prefixes_to_program(&entry.program, prefixes),
+            });
+        }
+        let Some(mode) = mode else { return };
+        let Some(selector) = compile_mode_selector(owner.clone(), mnemonic, mode) else {
+            return;
+        };
+        let structural = matches!(
+            mode,
+            AddressMode::IndirectIndexedZ
+                | AddressMode::DirectPageIndirectLongZ
+                | AddressMode::StackRelativeIndirectIndexedY
+        )
+        .then(|| families::mos6502::package_programs::structural_selector(selector.clone(), mode))
+        .flatten();
+        for selector in std::iter::once(selector).chain(structural) {
+            let key = (
+                selector.mnemonic.to_ascii_lowercase(),
+                selector.shape_key.to_ascii_lowercase(),
+                selector.mode_key.to_ascii_lowercase(),
             );
-            if seen_program_keys.insert(program_key) {
-                tables.push(VmProgramDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: q_mnemonic_lower.clone(),
-                    mode_key: entry.mode_key.clone(),
-                    program: prepend_u8_prefixes_to_program(
-                        &entry.program,
-                        &[OPCODE_NEG, OPCODE_NEG],
-                    ),
-                });
-            }
-
-            if let Some(mode) = parse_mode_key_lower(entry.mode_key.to_ascii_lowercase().as_str()) {
-                if let Some(selector) =
-                    compile_mode_selector(owner.clone(), q_mnemonic_lower.as_str(), mode, false)
-                {
-                    let selector_key = (
-                        selector.mnemonic.to_ascii_lowercase(),
-                        selector.shape_key.to_ascii_lowercase(),
-                        selector.mode_key.to_ascii_lowercase(),
-                    );
-                    if seen_selector_keys.insert(selector_key) {
-                        selectors.push(selector);
-                    }
-                }
+            if seen_selector_keys.insert(key) {
+                selectors.push(selector);
             }
         }
-    }
+    };
 
-    let indirect_indexed_y_mode_key = format!("{:?}", AddressMode::IndirectIndexedY);
-    let flat_mode_targets = [
-        AddressMode::IndirectIndexedZ,
-        AddressMode::DirectPageIndirectLongZ,
-    ];
     for entry in &existing_tables {
-        if !entry
-            .mode_key
-            .eq_ignore_ascii_case(indirect_indexed_y_mode_key.as_str())
-        {
+        let mode = parse_mode_key_lower(&entry.mode_key.to_ascii_lowercase());
+        let aliases = m45gs02_q_mnemonics_for_base(&entry.mnemonic);
+        for alias in aliases {
+            add_variant(
+                entry,
+                &alias.to_ascii_lowercase(),
+                &entry.mode_key,
+                mode,
+                &[OPCODE_NEG, OPCODE_NEG],
+            );
+        }
+        if mode != Some(AddressMode::IndirectIndexedY) {
             continue;
         }
-
-        for target_mode in flat_mode_targets {
-            let target_mode_key = format!("{:?}", target_mode);
-            let program_key = (
-                entry.mnemonic.to_ascii_lowercase(),
-                target_mode_key.to_ascii_lowercase(),
-            );
-            if seen_program_keys.insert(program_key) {
-                tables.push(VmProgramDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: entry.mnemonic.clone(),
-                    mode_key: target_mode_key.clone(),
-                    program: prepend_u8_prefixes_to_program(&entry.program, &[OPCODE_NOP]),
-                });
-            }
-
-            if let Some(selector) =
-                compile_mode_selector(owner.clone(), entry.mnemonic.as_str(), target_mode, false)
-            {
-                let selector_key = (
-                    selector.mnemonic.to_ascii_lowercase(),
-                    selector.shape_key.to_ascii_lowercase(),
-                    selector.mode_key.to_ascii_lowercase(),
+        // Z-indexed aliases compose their Q prefix with the same flat opcode
+        // used by the byte form. Both bracket and parenthesis use that opcode.
+        for mode in [
+            AddressMode::IndirectIndexedZ,
+            AddressMode::DirectPageIndirectLongZ,
+        ] {
+            let mode_key = format!("{mode:?}");
+            add_variant(entry, &entry.mnemonic, &mode_key, Some(mode), &[OPCODE_NOP]);
+            for alias in aliases {
+                add_variant(
+                    entry,
+                    &alias.to_ascii_lowercase(),
+                    &mode_key,
+                    Some(mode),
+                    &[OPCODE_NEG, OPCODE_NEG, OPCODE_NOP],
                 );
-                if seen_selector_keys.insert(selector_key) {
-                    selectors.push(selector);
-                }
             }
         }
     }
@@ -1415,8 +1299,26 @@ fn emit_mos_style_table_programs<T, I, FFilter, FMnemonic, FMode, FOpcode>(
             program: compile_opcode_program(opcode, if mode.operand_size() > 0 { 1 } else { 0 }),
         });
 
-        if let Some(selector) = compile_mode_selector(owner.clone(), mnemonic, mode, is_m65816) {
-            if !is_m65816 {
+        let width_key = ((is_m65816 || include_m65816_immediate_width_selectors)
+            && mode == AddressMode::Immediate)
+            .then(|| families::m65816::state::immediate_width_key(mnemonic))
+            .flatten();
+        if let Some(selector) = compile_mode_selector(owner.clone(), mnemonic, mode)
+            .filter(|_| !is_m65816 || width_key.is_none())
+        {
+            if !is_m65816
+                || matches!(
+                    mode,
+                    AddressMode::IndirectLong
+                        | AddressMode::DirectPageIndirectLong
+                        | AddressMode::DirectPageIndirectLongY
+                        | AddressMode::StackRelative
+                        | AddressMode::StackRelativeIndirectIndexedY
+                        | AddressMode::RelativeLong
+                        | AddressMode::ZeroPageIndirect
+                        | AddressMode::BlockMove
+                )
+            {
                 if let Some(structural) =
                     families::mos6502::package_programs::structural_selector(selector.clone(), mode)
                 {
@@ -1434,9 +1336,18 @@ fn emit_mos_style_table_programs<T, I, FFilter, FMnemonic, FMode, FOpcode>(
             }
         }
 
-        if include_m65816_immediate_width_selectors {
-            if let Some(selector) = compile_m65816_immediate_width_selector(mnemonic, mode) {
-                selectors.push(selector);
+        if let Some(key) = width_key {
+            for operand_plan in families::m65816::state::immediate_width_plans(key) {
+                selectors.push(ModeSelectorDescriptor {
+                    owner: ScopedOwner::Cpu(M65816_CPU_ID.as_str().to_string()),
+                    mnemonic: mnemonic.to_string(),
+                    shape_key: "immediate".to_string(),
+                    mode_key: format!("{mode:?}"),
+                    operand_plan,
+                    priority: selector_priority(mode),
+                    unstable_widen: false,
+                    width_rank: selector_width_rank(mode),
+                });
             }
         }
         if include_m65816_force_selectors_flag {
@@ -1452,10 +1363,9 @@ fn compile_mode_selector(
     owner: ScopedOwner,
     mnemonic: &str,
     mode: AddressMode,
-    is_m65816: bool,
 ) -> Option<ModeSelectorDescriptor> {
     let shape_key = selector_shape_key(mode)?;
-    let operand_plan = selector_operand_plan(mode, mnemonic, is_m65816)?;
+    let operand_plan = selector_operand_plan(mode)?;
     Some(ModeSelectorDescriptor {
         owner,
         mnemonic: mnemonic.to_string(),
@@ -1469,33 +1379,6 @@ fn compile_mode_selector(
         ),
         width_rank: selector_width_rank(mode),
     })
-}
-
-fn compile_m65c02_bit_branch_selectors() -> Vec<ModeSelectorDescriptor> {
-    let mut selectors = Vec::with_capacity(16);
-    for bit in 0u8..=7 {
-        selectors.push(ModeSelectorDescriptor {
-            owner: ScopedOwner::Cpu(M65C02_CPU_ID.as_str().to_string()),
-            mnemonic: format!("BBR{bit}"),
-            shape_key: "pair_direct".to_string(),
-            mode_key: format!("{:?}", AddressMode::ZeroPage),
-            operand_plan: "pair_u8_rel8".to_string(),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 1,
-        });
-        selectors.push(ModeSelectorDescriptor {
-            owner: ScopedOwner::Cpu(M65C02_CPU_ID.as_str().to_string()),
-            mnemonic: format!("BBS{bit}"),
-            shape_key: "pair_direct".to_string(),
-            mode_key: format!("{:?}", AddressMode::ZeroPage),
-            operand_plan: "pair_u8_rel8".to_string(),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 1,
-        });
-    }
-    selectors
 }
 
 fn compile_m65816_force_selectors(
@@ -1556,25 +1439,6 @@ fn compile_m65816_force_selectors(
     selectors
 }
 
-fn compile_m65816_immediate_width_selector(
-    mnemonic: &str,
-    mode: AddressMode,
-) -> Option<ModeSelectorDescriptor> {
-    if mode != AddressMode::Immediate || !m65816_immediate_width_mnemonic(mnemonic) {
-        return None;
-    }
-    Some(ModeSelectorDescriptor {
-        owner: ScopedOwner::Cpu(M65816_CPU_ID.as_str().to_string()),
-        mnemonic: mnemonic.to_string(),
-        shape_key: "immediate".to_string(),
-        mode_key: format!("{:?}", AddressMode::Immediate),
-        operand_plan: "imm_mx".to_string(),
-        priority: selector_priority(AddressMode::Immediate),
-        unstable_widen: false,
-        width_rank: selector_width_rank(AddressMode::Immediate),
-    })
-}
-
 fn compile_m65816_long_mode_selectors(
     mnemonic: &str,
     mode: AddressMode,
@@ -1596,16 +1460,16 @@ fn compile_m65816_long_mode_selectors(
         .iter()
         .any(|entry| entry.mode == base_mode && entry.mnemonic.eq_ignore_ascii_case(mnemonic));
     let long_plan = if has_short_alternative {
-        "m65816_long_pref_u24"
+        "m65816_long_pref_u24".to_owned()
     } else {
-        "u24"
+        families::mos6502::package_programs::absolute_long_plan()
     };
     let mut selectors = vec![ModeSelectorDescriptor {
         owner: ScopedOwner::Cpu(M65816_CPU_ID.as_str().to_string()),
         mnemonic: mnemonic.to_string(),
         shape_key: shape_key.to_string(),
         mode_key: format!("{:?}", mode),
-        operand_plan: long_plan.to_string(),
+        operand_plan: long_plan,
         priority: selector_priority(mode),
         unstable_widen: false,
         width_rank: selector_width_rank(mode),
@@ -1655,20 +1519,10 @@ fn selector_shape_key(mode: AddressMode) -> Option<&'static str> {
     }
 }
 
-fn selector_operand_plan(
-    mode: AddressMode,
-    mnemonic: &str,
-    is_m65816: bool,
-) -> Option<&'static str> {
+fn selector_operand_plan(mode: AddressMode) -> Option<&'static str> {
     match mode {
         AddressMode::Implied | AddressMode::Accumulator => Some("none"),
-        AddressMode::Immediate => {
-            if is_m65816 && m65816_immediate_width_mnemonic(mnemonic) {
-                Some("imm_mx")
-            } else {
-                Some("u8")
-            }
-        }
+        AddressMode::Immediate => Some("u8"),
         AddressMode::Relative => Some("rel8"),
         AddressMode::RelativeLong => Some("rel16"),
         AddressMode::BlockMove => Some("u8u8_packed"),
@@ -1742,41 +1596,43 @@ fn selector_width_rank(mode: AddressMode) -> u8 {
     }
 }
 
-fn m65816_immediate_width_mnemonic(mnemonic: &str) -> bool {
-    matches!(
-        mnemonic.to_ascii_uppercase().as_str(),
-        "ADC"
-            | "AND"
-            | "BIT"
-            | "CMP"
-            | "EOR"
-            | "LDA"
-            | "ORA"
-            | "SBC"
-            | "CPX"
-            | "CPY"
-            | "LDX"
-            | "LDY"
-    )
-}
-
-fn compile_m65c02_bit_branch_programs() -> Vec<VmProgramDescriptor> {
-    let mut programs = Vec::with_capacity(16);
+fn append_m65c02_bit_branches(
+    tables: &mut Vec<VmProgramDescriptor>,
+    selectors: &mut Vec<ModeSelectorDescriptor>,
+) {
+    let owner = ScopedOwner::Cpu(M65C02_CPU_ID.as_str().to_string());
+    let resolved_mode = format!("{:?}", AddressMode::ZeroPage);
+    let source_plan = families::mos6502::package_programs::bit_branch_plan();
+    // The resolved-operand API passes two bytes separately. Raw source selects
+    // a semantic sequence that packs the checked byte and fixup into one slot.
+    let forms = [
+        ("pair_direct", resolved_mode.as_str(), "pair_u8_rel8", 2),
+        ("direct_direct", "semantic", source_plan.as_str(), 1),
+    ];
     for bit in 0u8..=7 {
-        programs.push(VmProgramDescriptor {
-            owner: ScopedOwner::Cpu(M65C02_CPU_ID.as_str().to_string()),
-            mnemonic: format!("BBR{bit}"),
-            mode_key: format!("{:?}", AddressMode::ZeroPage),
-            program: compile_opcode_program(m65c02_bit_branch_opcode(bit, false), 2),
-        });
-        programs.push(VmProgramDescriptor {
-            owner: ScopedOwner::Cpu(M65C02_CPU_ID.as_str().to_string()),
-            mnemonic: format!("BBS{bit}"),
-            mode_key: format!("{:?}", AddressMode::ZeroPage),
-            program: compile_opcode_program(m65c02_bit_branch_opcode(bit, true), 2),
-        });
+        for (prefix, is_set) in [("BBR", false), ("BBS", true)] {
+            let mnemonic = format!("{prefix}{bit}");
+            let opcode = m65c02_bit_branch_opcode(bit, is_set);
+            for (shape, mode, plan, slots) in forms {
+                tables.push(VmProgramDescriptor {
+                    owner: owner.clone(),
+                    mnemonic: mnemonic.clone(),
+                    mode_key: mode.into(),
+                    program: compile_opcode_program(opcode, slots),
+                });
+                selectors.push(ModeSelectorDescriptor {
+                    owner: owner.clone(),
+                    mnemonic: mnemonic.clone(),
+                    shape_key: shape.into(),
+                    mode_key: mode.into(),
+                    operand_plan: plan.into(),
+                    priority: 0,
+                    unstable_widen: false,
+                    width_rank: 1,
+                });
+            }
+        }
     }
-    programs
 }
 
 fn m65c02_bit_branch_opcode(bit: u8, is_set: bool) -> u8 {
@@ -1786,6 +1642,9 @@ fn m65c02_bit_branch_opcode(bit: u8, is_set: bool) -> u8 {
         0x0F + (bit << 4)
     }
 }
+
+/// Storage budget for an individually exported family hierarchy package.
+pub const FAMILY_RUNTIME_PACKAGE_MAX_BYTES: usize = 384 * 1024;
 
 /// Build and encode an `.opasm` container with hierarchy chunks from registry metadata.
 ///

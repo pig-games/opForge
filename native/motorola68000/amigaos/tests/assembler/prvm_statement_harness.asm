@@ -116,7 +116,7 @@ next
 	move.l invocation.Header.ScopeCount(a4), d0
 	cmpi.l #$07ffffff, d0
 	bhi.w fail
-	lsl.l #4, d0  ; abi.SCOPE_ROW_BYTES
+	lsl.l #4, d0  ; invocation.SCOPE_ROW_BYTES
 	bsr.w take
 	bne.w fail
 	move.l a0, InvocationContext+invocation.Context.Scope
@@ -475,7 +475,7 @@ CompileRequest	.res byte, abi.COMPILE_FRAME_BYTES
 MatchRequest	.res byte, abi.MATCH_FRAME_BYTES
 HeadRequest	.res byte, abi.HEAD_FRAME_BYTES
 InvocationContext	.res byte, invocation.CONTEXT_BYTES
-PlanRefs	.res byte, PLAN_CAPACITY*abi.PLAN_REF_BYTES
+PlanRefs	.res byte, PLAN_CAPACITY*invocation.PLAN_REF_BYTES
 ResultData	.res byte, RESULT_BYTES
 OutputBuffer	.res byte, OUTPUT_BYTES
 FallbackBuffer	.res byte, OUTPUT_BYTES

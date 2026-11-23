@@ -10,7 +10,7 @@ const GATES: [&str; 3] = [
     "OPFORGE_MEMORY_TELEMETRY",
     "OPFORGE_HOTSPOT_TELEMETRY",
 ];
-const PREDICATES: &str = " .HOTSPOT_COUNT_IF_ZERO d0,0,#1\n .HOTSPOT_COUNT_IF_EQ d0,#7,1,#1\n .HOTSPOT_COUNT_IF_EQ_BYTE d0,#7,2,#1\n .HOTSPOT_COUNT_IF_NE_WORD d0,d6,3,#1\n";
+const PREDICATES: &str = " .HOTSPOT_COUNT_IF_ZERO d0,0,#1\n .HOTSPOT_COUNT_IF_EQ d0,#7,1,#1\n .HOTSPOT_COUNT_IF_EQ_BYTE d0,#7,2,#1\n .HOTSPOT_COUNT_IF_NE_WORD d0,d6,3,#1\n .HOTSPOT_BINDING_ROW d0,#7,d1,0,1,2\n .HOTSPOT_MAX 3,d0\n";
 const CALL_SITES: &str = " .HOTSPOT_CALL #0,passive\n .HOTSPOT_BSR #1,passive\n";
 const ORIGINAL_CALLS: &str = " jsr passive\n bsr.w passive\n";
 const SITES: &str =
@@ -73,14 +73,14 @@ fn native_hotspot_telemetry_missing_gates_emit_zero_bytes() {
             assemble(
                 &format!(
                     "{}{}\n.end\n",
-                    wrapper(&format!("{SITES}{PREDICATES}{CALL_SITES}"), false)
+                    wrapper(&format!("{SITES}{PREDICATES}{CALL_SITES} .HOTSPOT_PROVIDER_RESET\n .HOTSPOT_PROVIDER_KEY a2,a0,d0,d1\n .HOTSPOT_BNE_LEAVE #0,passive\n .HOTSPOT_BEQ_LEAVE #0,passive\n"), false)
                         .trim_end_matches(".end\n"),
                     fs::read_to_string(workspace_root().join(OBSERVER)).unwrap()
                 ),
                 &defines,
                 "build/wrapper"
             ),
-            assemble(&wrapper(ORIGINAL_CALLS, false), &defines, "build/wrapper"),
+            assemble(&wrapper(&format!("{ORIGINAL_CALLS} bne.w passive\n beq.w passive\n"), false), &defines, "build/wrapper"),
             "gate mask {mask} must emit no import or instructions"
         );
     }
@@ -110,8 +110,8 @@ fn native_hotspot_telemetry_wrappers_preserve_ccr_before_argument_setup() {
 // Expected observations are explicit scenario facts, not a second profiler.
 // Fields: invocation count, completed own samples, timing windows, inclusive, exclusive.
 type Slot = [u32; 5];
-const WORK_COUNTER_COUNT: usize = 18;
-const REPORT_ROWS: usize = 3 + 3 * 32 + WORK_COUNTER_COUNT;
+const WORK_COUNTER_COUNT: usize = 39;
+const REPORT_ROWS: usize = 3 + 3 * 42 + WORK_COUNTER_COUNT;
 struct Probe {
     code: String,
     rows: Vec<[u32; 4]>,
@@ -133,18 +133,18 @@ impl Probe {
  move.w ccr,AfterCCR
  movem.l d0-d7/a0-a6,After
  cmpa.l BeforeStack,sp
- bne.w bad
+ bne.l bad
  move.w AfterCCR,d0
  andi.w #31,d0
  cmpi.w #{flags},d0
- bne.w bad
+ bne.l bad
  lea Before,a0
  lea After,a1
  moveq #14,d0
 compare_{serial}
  move.l (a0)+,d1
  cmp.l (a1)+,d1
- bne.w bad
+ bne.l bad
  dbra d0,compare_{serial}
  movem.l Before,d0-d7/a0-a6
 "#
@@ -177,7 +177,7 @@ compare_{serial}
         frequency: u32,
         depth: [u32; 2],
         stopped: u32,
-        slots: [Slot; 32],
+        slots: [Slot; 42],
     ) {
         self.checked(".HOTSPOT_REPORT a6", 31);
         let first_row = self.rows.len();
@@ -195,7 +195,7 @@ compare_{serial}
             ]);
         }
         for (id, value) in self.counters.into_iter().enumerate() {
-            self.rows.push([608 + id as u32, id as u32, value, 0]);
+            self.rows.push([650 + id as u32, id as u32, value, 0]);
         }
         assert_eq!(self.rows.len() - first_row, REPORT_ROWS);
     }
@@ -218,7 +218,7 @@ fn probe_source(period: u32, seed: u32) -> String {
         p.warm(0, warm0);
         p.checked(".HOTSPOT_ENTER #0", flags);
         p.checked(".HOTSPOT_LEAVE #0", flags);
-        let mut slots = [[0; 5]; 32];
+        let mut slots = [[0; 5]; 42];
         slots[0] = [warm0 + 1, 1, 1, 1000, 1000];
         p.report(0, 1000, [1, 0], 0, slots);
         // Report preservation with CCR=0 as well as the report method's 31.
@@ -238,7 +238,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.leave(2);
     p.leave(1);
     p.leave(0);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [warm0 + 1, 1, 1, 3000, 2000];
     slots[1] = [1, 0, 1, 0, 0];
     slots[2] = [1, 0, 0, 0, 0];
@@ -249,7 +249,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.enter(0);
     p.leave(0);
     p.leave(0);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [warm0 + 2, 1, 2, 3000, 2000];
     p.report(0, 1000, [2, 0], 0, slots);
     // A child selected by its own phase remains sampled under an unsampled parent.
@@ -260,7 +260,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.enter(2);
     p.leave(2);
     p.leave(3);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[2] = [warm2 + 1, 1, 1, 1000, 1000];
     slots[3] = [1, 0, 0, 0, 0];
     p.report(0, 1000, [2, 0], 0, slots);
@@ -268,8 +268,8 @@ fn probe_source(period: u32, seed: u32) -> String {
     // oracle checks phase offsets independently of observer implementation.
     p.clear();
     let calls = 2 * period + 19;
-    let mut slots = [[0; 5]; 32];
-    for id in 0..32u32 {
+    let mut slots = [[0; 5]; 42];
+    for id in 0..36u32 {
         p.warm(id, calls);
         let samples = (0..calls)
             .filter(|index| (index + 17 * id + seed) & (period - 1) == 0)
@@ -284,7 +284,7 @@ fn probe_source(period: u32, seed: u32) -> String {
         .push_str(" clr.l bridge.Clock\n move.l #$fffff830,bridge.Clock+4\n");
     p.enter(0);
     p.leave(0);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [warm0 + 1, 1, 1, 1000, 1000];
     p.report(0, 1000, [1, 0], 0, slots);
     // Failure freezes this observer; later production macro calls still return
@@ -295,7 +295,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.leave(1);
     p.enter(2);
     p.leave(0);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [warm0 + 1, 0, 0, 0, 0];
     p.report(4 + 128, 1000, [1, 1], 1, slots);
     p.clear();
@@ -306,7 +306,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     for _ in 0..33 {
         p.leave(0);
     }
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [warm0 + 33, 0, 0, 0, 0];
     p.report(2 + 128, 1000, [32, 32], 1, slots);
     // Exact counters use immediate, register and memory operands without clocks.
@@ -325,7 +325,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.counters[7] += 0x101;
     p.checked(".HOTSPOT_COUNT HOTSPOT_LOOKUP_COMPARE_BYTES,Seeds", 0);
     p.counters[10] += 0x101;
-    p.report(0, 0, [0, 0], 0, [[0; 5]; 32]);
+    p.report(0, 0, [0, 0], 0, [[0; 5]; 42]);
     p.clear();
     p.checked(".HOTSPOT_COUNT_IF_ZERO d0,0,#1", 31);
     p.checked(".HOTSPOT_COUNT_IF_ZERO bridge.Failed,0,#2", 0);
@@ -345,7 +345,7 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.checked(".HOTSPOT_BSR #1,passive", 0);
     let sample0 = u32::from(seed & (period - 1) == 0);
     let sample1 = u32::from((17 + seed) & (period - 1) == 0);
-    let mut slots = [[0; 5]; 32];
+    let mut slots = [[0; 5]; 42];
     slots[0] = [1, sample0, sample0, 1000 * sample0, 1000 * sample0];
     slots[1] = [1, sample1, sample1, 1000 * sample1, 1000 * sample1];
     p.report(
@@ -355,6 +355,56 @@ fn probe_source(period: u32, seed: u32) -> String {
         0,
         slots,
     );
+    // Error-branch helper preserves flags and balances the active slot only
+    // for a taken BNE. Its untaken form preserves the existing active frame.
+    p.clear();
+    p.enter(0);
+    p.checked(
+        ".HOTSPOT_BNE_LEAVE #0,probeUntakenResult\nprobeUntakenResult",
+        31,
+    );
+    p.checked(
+        ".HOTSPOT_BNE_LEAVE #0,probeLeaveResult\nprobeLeaveResult",
+        0,
+    );
+    let mut slots = [[0; 5]; 42];
+    slots[0] = [1, sample0, sample0, 1000 * sample0, 1000 * sample0];
+    p.report(0, if sample0 > 0 { 1000 } else { 0 }, [1, 0], 0, slots);
+    p.clear();
+    p.enter(0);
+    p.checked(".HOTSPOT_BEQ_LEAVE #0,eqUntaken\neqUntaken", 0);
+    p.checked(".HOTSPOT_BEQ_LEAVE #0,eqTaken\neqTaken", 31);
+    p.report(0, if sample0 > 0 { 1000 } else { 0 }, [1, 0], 0, slots);
+    // Partition all three row states and preserve register/CCR/SP canaries.
+    p.clear();
+    p.code.push_str(" moveq #2,d2\n moveq #0,d3\n");
+    p.checked(".HOTSPOT_BINDING_ROW d2,#2,d3,28,29,30", 31);
+    p.code.push_str(" moveq #1,d3\n");
+    p.checked(".HOTSPOT_BINDING_ROW d2,#2,d3,28,29,30", 0);
+    p.checked(".HOTSPOT_BINDING_ROW d2,#0,d3,28,29,30", 31);
+    p.checked(".HOTSPOT_MAX 38,#48", 31);
+    p.checked(".HOTSPOT_MAX 38,#24", 0);
+    p.checked(".HOTSPOT_MAX 38,#72", 31);
+    p.counters[28] = 1;
+    p.counters[29] = 1;
+    p.counters[30] = 1;
+    p.counters[38] = 72;
+    p.report(0, 0, [0, 0], 0, [[0; 5]; 42]);
+    // Exact copied spellings: hit, generation miss, spelling miss and reset.
+    p.clear();
+    p.code
+        .push_str(" lea Seeds,a0\n lea Seeds,a1\n lea Seeds+4,a2\n");
+    p.checked(".HOTSPOT_PROVIDER_RESET", 31);
+    p.checked(".HOTSPOT_PROVIDER_KEY a0,a1,#4,#0", 0);
+    p.checked(".HOTSPOT_PROVIDER_KEY a0,a1,#4,#0", 31);
+    p.checked(".HOTSPOT_PROVIDER_KEY a0,a1,#4,#1", 0);
+    p.checked(".HOTSPOT_PROVIDER_KEY a0,a2,#4,#1", 31);
+    p.checked(".HOTSPOT_PROVIDER_RESET", 0);
+    p.checked(".HOTSPOT_PROVIDER_KEY a0,a1,#4,#1", 31);
+    p.checked(".HOTSPOT_PROVIDER_KEY a2,a1,#4,#1", 0);
+    p.counters[22] = 1;
+    p.counters[23] = 5;
+    p.report(0, 0, [0, 0], 0, [[0; 5]; 42]);
     // Natural u32 overflow saturates the failing counter and freezes every
     // observer update. No direct writes seed implementation-owned storage.
     p.clear();
@@ -364,11 +414,19 @@ fn probe_source(period: u32, seed: u32) -> String {
     p.enter(0);
     p.leave(0);
     p.counters[15] = u32::MAX;
-    p.report(32, 0, [0, 0], 1, [[0; 5]; 32]);
+    p.report(32, 0, [0, 0], 1, [[0; 5]; 42]);
     // Clear recovers both sampled observer and work counters after failure.
     p.clear();
-    p.report(0, 0, [0, 0], 0, [[0; 5]; 32]);
-    assert_eq!(p.rows.last(), Some(&[625, 17, 0, 0]));
+    p.report(0, 0, [0, 0], 0, [[0; 5]; 42]);
+    assert_eq!(
+        p.rows.last(),
+        Some(&[
+            650 + WORK_COUNTER_COUNT as u32 - 1,
+            WORK_COUNTER_COUNT as u32 - 1,
+            0,
+            0,
+        ])
+    );
     let table = p
         .rows
         .iter()
@@ -393,9 +451,9 @@ start .block
 exercise .block
 {code}
  tst.l bridge.Failed
- bne.w bad
+ bne.l bad
  cmpi.l #{row_count},bridge.Rows
- bne.w bad
+ bne.l bad
  moveq #0,d0
  rts
 bad
@@ -452,13 +510,13 @@ progress .block
  cmpi.l #{row_count},Rows
  bhs.w bad
  cmp.l (a1)+,d0
- bne.w bad
+ bne.l bad
  cmp.l (a1)+,d1
- bne.w bad
+ bne.l bad
  cmp.l (a1)+,d2
- bne.w bad
+ bne.l bad
  cmp.l (a1)+,d3
- bne.w bad
+ bne.l bad
  move.l a1,Cursor
  addq.l #1,Rows
  bra.w done

@@ -6,6 +6,7 @@
 .use opforge.assembler.symbols.lexical_store as lexical
 .use opforge.assembler.symbols.scope_layout as layout
 .use opforge.platform.memory as memory
+.use opforge.platform.paged_store as pager
 .priv
 EXEC_BASE = 4
 EXEC_OPEN_LIBRARY = -552
@@ -24,7 +25,6 @@ start	.block
 	lea Scope, a0
 	jsr scopes.release
 	move.l (sp)+, d0
-	tst.l d0
 	bne.w done
 	lea DosName, a1
 	moveq #36, d0
@@ -88,9 +88,9 @@ next
 	jsr scopes.count
 	cmpi.l #65536, d0
 	bne.w bad
-	; Preserve both allocation descriptors, published extent and final entry.
+	; Preserve the live bridge, dense extents and final entry across ID exhaustion.
 	lea Snapshot, a0
-	.for offset in {scopes.ENTRIES+memory.Block.Pointer, scopes.ENTRIES+memory.Block.Capacity, scopes.ENTRIES+memory.Block.Used, scopes.ARENA+memory.Block.Pointer, scopes.ARENA+memory.Block.Capacity, scopes.ARENA+memory.Block.Used, layout.State.ArenaUsed}
+	.for offset in {layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Pointer, layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Capacity, layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Used, layout.LEXICAL_STATE+lexical.State.Names+pager.State.LogicalUsed, layout.LEXICAL_STATE+lexical.State.Entries+pager.State.LogicalUsed, layout.LEXICAL_STATE+lexical.State.Count, layout.State.ArenaUsed}
 	move.l Scope+offset, (a0)+
 	.endfor
 	lea Scope+layout.LEXICAL_STATE, a0
@@ -109,7 +109,7 @@ next
 	cmpi.l #65536, d0
 	bne.w bad
 	lea Snapshot, a0
-	.for offset in {scopes.ENTRIES+memory.Block.Pointer, scopes.ENTRIES+memory.Block.Capacity, scopes.ENTRIES+memory.Block.Used, scopes.ARENA+memory.Block.Pointer, scopes.ARENA+memory.Block.Capacity, scopes.ARENA+memory.Block.Used, layout.State.ArenaUsed}
+	.for offset in {layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Pointer, layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Capacity, layout.LEXICAL_STATE+lexical.State.Bridge+memory.Block.Used, layout.LEXICAL_STATE+lexical.State.Names+pager.State.LogicalUsed, layout.LEXICAL_STATE+lexical.State.Entries+pager.State.LogicalUsed, layout.LEXICAL_STATE+lexical.State.Count, layout.State.ArenaUsed}
 	move.l Scope+offset, d0
 	cmp.l (a0)+, d0
 	bne.w bad

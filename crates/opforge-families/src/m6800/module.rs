@@ -13,10 +13,12 @@ use registry::registry::{
     DialectModule, FamilyHandlerDyn, FamilyModule, FamilyOperandSet, OperandSet, VmEncodeCandidate,
 };
 
+use types::hierarchy::ScopedOwner;
+
 pub const DIALECT_MOTOROLA680X: &str = "motorola680x";
 pub const FAMILY_ID: CpuFamily = CpuFamily::new("motorola6800");
 const FAMILY_CPU_NAME: &str = "6809";
-const FAMILY_REGISTER_IDS: &[&str] = &[
+pub(super) const FAMILY_REGISTER_IDS: &[&str] = &[
     "A", "B", "CC", "DP", "D", "X", "Y", "U", "S", "PC", "E", "F", "W", "V", "MD",
 ];
 
@@ -58,6 +60,22 @@ impl FamilyModule for Motorola6800FamilyModule {
         FAMILY_REGISTER_IDS
     }
 
+    fn register_encodings(&self) -> Vec<package::RegisterEncodingDescriptor> {
+        let owner = ScopedOwner::Family(FAMILY_ID.as_str().into());
+        FAMILY_REGISTER_IDS
+            .iter()
+            .map(|&id| {
+                let (index, width) = register_pair(id).expect("family register encoding");
+                package::RegisterEncodingDescriptor {
+                    owner: owner.clone(),
+                    id: id.into(),
+                    class: u16::from(width),
+                    index: u16::from(index),
+                }
+            })
+            .collect()
+    }
+
     fn form_mnemonics(&self) -> Vec<String> {
         family_form_mnemonics()
     }
@@ -82,6 +100,24 @@ impl FamilyModule for Motorola6800FamilyModule {
 
     fn dialects(&self) -> Vec<Box<dyn DialectModule>> {
         vec![Box::new(CanonicalDialect)]
+    }
+
+    fn instruction_programs(
+        &self,
+    ) -> Result<Vec<package::VmProgramDescriptor>, package::OpcpuCodecError> {
+        Ok(super::package_programs::instruction_programs(
+            ScopedOwner::Family(FAMILY_ID.as_str().into()),
+            super::package_programs::family_table_rows(),
+        ))
+    }
+
+    fn mode_selectors(
+        &self,
+    ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
+        Ok(super::package_programs::mode_selectors(
+            ScopedOwner::Family(FAMILY_ID.as_str().into()),
+            super::package_programs::family_table_rows(),
+        ))
     }
 
     fn handler(&self) -> Box<dyn FamilyHandlerDyn> {
@@ -120,29 +156,54 @@ impl OperandSet for M6800Operands {
 }
 
 pub(super) fn register_code(name: &str) -> Option<u8> {
+    register_pair(name).map(|(index, _)| index)
+}
+
+// E/W and F/V share encodings. The spelling determines the transfer width.
+pub(super) fn register_pair(name: &str) -> Option<(u8, u8)> {
     match name.to_ascii_uppercase().as_str() {
-        "D" => Some(0x0),
-        "X" => Some(0x1),
-        "Y" => Some(0x2),
-        "U" => Some(0x3),
-        "S" => Some(0x4),
-        "PC" => Some(0x5),
-        // HD6309 extended registers
-        "E" | "W" => Some(0x6),
-        "F" | "V" => Some(0x7),
-        "A" => Some(0x8),
-        "B" => Some(0x9),
-        "CC" => Some(0xA),
-        "DP" | "MD" => Some(0xB),
+        "D" => Some((0x0, 16)),
+        "X" => Some((0x1, 16)),
+        "Y" => Some((0x2, 16)),
+        "U" => Some((0x3, 16)),
+        "S" => Some((0x4, 16)),
+        "PC" => Some((0x5, 16)),
+        "E" => Some((0x6, 8)),
+        "F" => Some((0x7, 8)),
+        "W" => Some((0x6, 16)),
+        "V" => Some((0x7, 16)),
+        "A" => Some((0x8, 8)),
+        "B" => Some((0x9, 8)),
+        "CC" => Some((0xA, 8)),
+        "DP" | "MD" => Some((0xB, 8)),
         _ => None,
     }
 }
 
-fn register_pair_size_by_name(name: &str) -> u8 {
-    match name.to_ascii_uppercase().as_str() {
-        "D" | "X" | "Y" | "U" | "S" | "PC" | "W" | "V" => 16,
-        "A" | "B" | "CC" | "DP" | "E" | "F" | "MD" => 8,
-        _ => 0,
+pub(super) const INDEX_REGISTERS: [&str; 4] = ["X", "Y", "U", "S"];
+
+pub(crate) fn index_register_code(name: &str) -> Option<u8> {
+    INDEX_REGISTERS
+        .iter()
+        .position(|register| name.eq_ignore_ascii_case(register))
+        .map(|index| index as u8)
+}
+
+pub(crate) fn register_list_bit(mnemonic: &str, register: &str) -> Option<u8> {
+    let upper_mnemonic = mnemonic.to_ascii_uppercase();
+    let upper_register = register.to_ascii_uppercase();
+    match upper_register.as_str() {
+        "CC" => Some(0x01),
+        "A" => Some(0x02),
+        "B" => Some(0x04),
+        "DP" => Some(0x08),
+        "X" => Some(0x10),
+        "Y" => Some(0x20),
+        "D" => Some(0x06),
+        "PC" => Some(0x80),
+        "U" if matches!(upper_mnemonic.as_str(), "PSHS" | "PULS") => Some(0x40),
+        "S" if matches!(upper_mnemonic.as_str(), "PSHU" | "PULU") => Some(0x40),
+        _ => None,
     }
 }
 
@@ -206,9 +267,9 @@ fn vm_encode_candidate_for_operands(operands: &[Operand]) -> Option<VmEncodeCand
             operand_bytes: vec![vec![*mask]],
         }),
         [Operand::Register(src, _), Operand::Register(dst, _)] => {
-            let src_code = register_code(src)?;
-            let dst_code = register_code(dst)?;
-            if register_pair_size_by_name(src) != register_pair_size_by_name(dst) {
+            let (src_code, src_width) = register_pair(src)?;
+            let (dst_code, dst_width) = register_pair(dst)?;
+            if src_width != dst_width {
                 return None;
             }
             Some(VmEncodeCandidate {

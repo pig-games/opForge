@@ -6,23 +6,51 @@ use types::hierarchy::ResolvedHierarchy;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NumericStatePlan {
     pub defaults: Vec<u32>,
+    pub actions: Vec<NumericStateAction>,
     pub directives: Vec<NumericStateDirective>,
     pub guards: Vec<NumericStateGuard>,
     keys: Vec<String>,
 }
+impl NumericStatePlan {
+    pub fn key_index(&self, key: &str) -> Option<u16> {
+        self.keys
+            .iter()
+            .position(|candidate| candidate == key)
+            .and_then(|index| u16::try_from(index).ok())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumericStateAction {
+    pub head: u16,
+    pub opcode: u8,
+    pub length: u8,
+    pub offset: u8,
+    pub mask: u8,
+    pub key: u16,
+    pub value: u32,
+    pub require: Option<(u8, u32)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericStateDirective {
     pub head: u16,
-    pub key: u16,
-    pub arguments: Vec<NumericStateArgument>,
+    pub shape: package::StateDirectiveShape,
+    pub options: Vec<NumericStateOption>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NumericStateArgument {
-    /// Contextual package name identity, including decimal spellings.
-    pub kind: u16,
+pub struct NumericStateOption {
+    pub names: Vec<u16>,
+    pub scalar_atoms: bool,
+    pub rules: Vec<NumericStateRule>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumericStateRule {
+    pub names: Vec<u16>,
     pub allowed: bool,
-    pub matched: u32,
-    pub value: u32,
+    pub scalar: Option<(u32, u32)>,
+    pub require: Option<(u8, u32)>,
+    pub writes: Vec<(u8, package::StateWriteValue)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericStateGuard {
@@ -81,36 +109,67 @@ fn lower(
                 .unwrap_or(key.default),
         );
     }
-    for rule in &program.directives {
-        let key = u16::from(rule.key_index);
-        if usize::from(key) >= plan.keys.len() {
-            return Err("binary-source state directive key invalid".into());
-        }
-        let mut arguments = Vec::new();
-        for arg in &rule.arguments {
-            if arg.id.is_empty()
-                || !arg
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                return Err("binary-source state argument spelling unsupported".into());
+    let mut lower_names = |spellings: &[String]| -> Result<Vec<u16>, String> {
+        spellings
+            .iter()
+            .map(|spelling| {
+                if spelling.is_empty()
+                    || !spelling
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                {
+                    return Err("binary-source state spelling unsupported".into());
+                }
+                Ok(names.id(spelling))
+            })
+            .collect()
+    };
+    for directive in &program.directives {
+        let head = lower_names(std::slice::from_ref(&directive.id))?[0];
+        let mut options = Vec::with_capacity(directive.options.len());
+        for option in &directive.options {
+            let mut rules = Vec::with_capacity(option.rules.len());
+            for rule in &option.rules {
+                rules.push(NumericStateRule {
+                    names: lower_names(&rule.names)?,
+                    allowed: rule
+                        .profile_mask
+                        .get(profile / 8)
+                        .is_some_and(|byte| byte & (1 << (profile % 8)) != 0),
+                    scalar: rule.scalar,
+                    require: rule.require,
+                    writes: rule.writes.clone(),
+                });
             }
-            let (kind, matched) = (0, u32::from(names.id(&arg.id)));
-            arguments.push(NumericStateArgument {
-                kind,
-                matched,
-                value: arg.value,
-                allowed: arg
-                    .profile_mask
-                    .get(profile / 8)
-                    .is_some_and(|b| b & (1 << (profile % 8)) != 0),
+            options.push(NumericStateOption {
+                names: lower_names(&option.names)?,
+                scalar_atoms: option.scalar_atoms,
+                rules,
             });
         }
         plan.directives.push(NumericStateDirective {
-            head: names.id(&rule.id),
-            key,
-            arguments,
+            head,
+            shape: directive.shape,
+            options,
+        });
+    }
+    for action in &program.actions {
+        if !action
+            .head
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err("binary-source state instruction spelling unsupported".into());
+        }
+        plan.actions.push(NumericStateAction {
+            head: names.id(&action.head),
+            opcode: action.opcode,
+            length: action.length,
+            offset: action.offset,
+            mask: action.mask,
+            key: u16::from(action.key_index),
+            value: action.value,
+            require: action.require,
         });
     }
     Ok(plan)
@@ -141,9 +200,7 @@ pub(super) fn unwrap_guard<'a>(
             .split_once('=')
             .ok_or("binary-source state guard malformed")?;
         let key = state
-            .keys
-            .iter()
-            .position(|k| k == key)
+            .key_index(key)
             .ok_or("binary-source state guard key unknown")?;
         let values = values
             .split('+')
@@ -154,7 +211,7 @@ pub(super) fn unwrap_guard<'a>(
             .collect::<Result<Vec<_>, _>>()?;
         clauses.push(NumericStateClause {
             reject,
-            key: u16::try_from(key).map_err(|_| "binary-source state keys exhausted")?,
+            key,
             values,
         });
         plan = nested;
@@ -179,8 +236,8 @@ pub(super) fn unwrap_guard<'a>(
 mod tests {
     use super::*;
     use package::{
-        compile_state_program, decode_state_program, StateArgumentSpec, StateDirectiveSpec,
-        StateKeySpec, StateProgramSpec,
+        compile_state_program, decode_state_program, StateDirectiveRuleSpec, StateDirectiveShape,
+        StateDirectiveSpec, StateKeySpec, StateOptionSpec, StateProgramSpec, StateWriteValue,
     };
     fn program() -> package::DecodedStateProgram {
         decode_state_program(
@@ -194,20 +251,26 @@ mod tests {
                 }],
                 directives: vec![StateDirectiveSpec {
                     id: "feature".into(),
-                    key: "feature".into(),
-                    arguments: vec![
-                        StateArgumentSpec {
-                            id: "off".into(),
-                            value: 0,
-                            allowed_profiles: (0..6).map(|i| format!("profile{i}")).collect(),
-                        },
-                        StateArgumentSpec {
-                            id: "123".into(),
-                            value: 1,
-                            allowed_profiles: vec!["profile2".into(), "profile3".into()],
-                        },
-                    ],
+                    shape: StateDirectiveShape::Named,
+                    options: vec![StateOptionSpec {
+                        names: vec![],
+                        scalar_atoms: false,
+                        rules: [
+                            ("off", 0, (0..6).map(|i| format!("profile{i}")).collect()),
+                            ("123", 1, vec!["profile2".into(), "profile3".into()]),
+                        ]
+                        .into_iter()
+                        .map(|(id, value, allowed_profiles)| StateDirectiveRuleSpec {
+                            names: vec![id.into()],
+                            scalar: None,
+                            allowed_profiles,
+                            require: None,
+                            writes: vec![("feature".into(), StateWriteValue::Constant(value))],
+                        })
+                        .collect(),
+                    }],
                 }],
+                actions: vec![],
                 capabilities: vec![],
             })
             .unwrap(),
@@ -228,23 +291,25 @@ mod tests {
             let plan = lower(&program, profile, &mut names).unwrap();
             let mut reference = crate::state_vm::initial_state(&program, profile).unwrap();
             assert_eq!(plan.defaults, vec![reference["feature"]]);
-            for (argument, rule) in program.directives[0]
-                .arguments
+            for (argument, rule) in program.directives[0].options[0]
+                .rules
                 .iter()
-                .zip(&plan.directives[0].arguments)
+                .zip(&plan.directives[0].options[0].rules)
             {
-                assert_eq!(rule.kind, 0);
-                assert_eq!(names.names[rule.matched as usize], argument.id);
+                assert_eq!(names.names[usize::from(rule.names[0])], argument.names[0]);
                 let result = crate::state_vm::apply_directive(
                     &program,
                     profile,
                     "feature",
-                    std::slice::from_ref(&argument.id),
+                    std::slice::from_ref(&argument.names[0]),
                     &mut reference,
                 );
                 assert_eq!(result.is_ok(), rule.allowed);
                 if rule.allowed {
-                    assert_eq!(reference["feature"], rule.value);
+                    assert_eq!(
+                        StateWriteValue::Constant(reference["feature"]),
+                        rule.writes[0].1
+                    );
                 }
             }
         }
@@ -269,21 +334,27 @@ mod tests {
                 );
                 for (directive, numeric) in program.directives.iter().zip(&package.state.directives)
                 {
-                    for (arg, lowered) in directive.arguments.iter().zip(&numeric.arguments) {
+                    for (arg, lowered) in directive.options[0]
+                        .rules
+                        .iter()
+                        .zip(&numeric.options[0].rules)
+                    {
                         let mut reference = defaults.clone();
                         let outcome = crate::state_vm::apply_directive(
                             program,
                             profile,
                             &directive.id,
-                            std::slice::from_ref(&arg.id),
+                            std::slice::from_ref(&arg.names[0]),
                             &mut reference,
                         );
                         assert_eq!(outcome.is_ok(), lowered.allowed);
-                        assert_eq!(package.names[lowered.matched as usize], arg.id);
+                        assert_eq!(package.names[usize::from(lowered.names[0])], arg.names[0]);
                         if lowered.allowed {
                             assert_eq!(
-                                reference[&program.keys[directive.key_index as usize].id],
-                                lowered.value
+                                StateWriteValue::Constant(
+                                    reference[&program.keys[usize::from(lowered.writes[0].0)].id]
+                                ),
+                                lowered.writes[0].1
                             );
                         }
                     }
@@ -293,6 +364,99 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn m65816_directive_plan_applies_ordered_transactions_and_preserves_aliases() {
+        use crate::state_vm::{
+            StateDirectiveInput,
+            StateDirectiveValue::{Named, Scalar},
+            StateVmError,
+        };
+        let mut registry = registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let core = RuntimeModelCore::from_registry(&registry).unwrap();
+        let resolved = core.resolve_pipeline("65816", None).unwrap();
+        let program = core
+            .state_programs
+            .values()
+            .find(|program| program.profiles.contains(&resolved.cpu_id))
+            .unwrap();
+        let profile = &program.profiles[0];
+        let mut state = crate::state_vm::initial_state(program, profile).unwrap();
+        for key in ["data_bank_known", "program_bank_known", "direct_page_known"] {
+            state.insert(format!("m65816.{key}"), 0);
+        }
+        let mut apply = |head, inputs: &[StateDirectiveInput<'_>]| {
+            crate::state_vm::apply_directive_values(program, profile, head, inputs, &mut state)
+        };
+        let input = |option, value| StateDirectiveInput {
+            option: Some(option),
+            value,
+        };
+        apply("assume", &[input("e", Named("emul"))]).unwrap();
+        assert!(matches!(
+            apply("assume", &[input("x", Scalar(16)), input("m", Named("WORD")), input("e", Named("yes"))]),
+            Err(StateVmError::RequirementFailed { option, .. }) if option == "m"
+        ));
+        assert!(matches!(
+            apply("al", &[]),
+            Err(StateVmError::RequirementFailed { .. })
+        ));
+        apply(
+            "assume",
+            &[
+                input("x", Scalar(16)),
+                input("m", Named("WORD")),
+                input("DB", Scalar(255)),
+                input("PB", Named("auto")),
+                input("dp", Scalar(65535)),
+                input("e", Named("native")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(state["m65816.data_bank_known"], 1);
+        assert_eq!(state["m65816.program_bank_known"], 1);
+        assert_eq!(state["m65816.direct_page_known"], 1);
+        let before_failures = state.clone();
+        let mut apply = |head, inputs: &[StateDirectiveInput<'_>]| {
+            crate::state_vm::apply_directive_values(program, profile, head, inputs, &mut state)
+        };
+        assert!(matches!(
+            apply("assume", &[input("e", Named("yes")), input("db", Named("auto")), input("dbr", Scalar(0))]),
+            Err(StateVmError::DuplicateOption { option, .. }) if option == "dbr"
+        ));
+        assert!(apply(
+            "assume",
+            &[input("e", Named("yes")), input("dp", Scalar(-1))]
+        )
+        .is_err());
+        assert!(matches!(
+            apply(
+                "assume",
+                &[input("e", Named("yes")), input("m", Named("word"))]
+            ),
+            Err(StateVmError::RequirementFailed { .. })
+        ));
+        assert_eq!(state, before_failures);
+        assert_eq!(state["m65816.accumulator_8bit"], 0);
+        assert_eq!(state["m65816.index_8bit"], 0);
+        assert_eq!(state["m65816.data_bank"], 255);
+        assert_eq!(state["m65816.data_bank_explicit"], 1);
+        assert_eq!(state["m65816.program_bank_explicit"], 0);
+        assert_eq!(state["m65816.direct_page"], 65535);
+        let package = super::super::BinarySourcePackage::prepare(&core, &resolved).unwrap();
+        let names = |ids: &[u16]| {
+            ids.iter()
+                .map(|id| package.names[usize::from(*id)].as_str())
+                .collect::<Vec<_>>()
+        };
+        let assume = &package.state.directives[0];
+        assert_eq!(assume.shape, StateDirectiveShape::Keyed);
+        assert_eq!(names(&assume.options[3].names), ["dbr", "db"]);
+        assert_eq!(names(&assume.options[4].names), ["pbr", "pb"]);
+        assert_eq!(assume.options[3].rules[1].scalar, Some((0, 255)));
+        assert_eq!(assume.options[5].rules[0].scalar, Some((0, 65535)));
     }
 
     #[test]

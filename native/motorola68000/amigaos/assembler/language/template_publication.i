@@ -16,7 +16,7 @@ Roots	.long ?
 RootCount	.long ?
 	.endstruct
 CLOSED_HEADER_BYTES = ClosedHeader.RootCount+4
-CLOSED_MAGIC = $4f464d54; OFMT, current closed template contract
+CLOSED_MAGIC = $4f464d43; OFMC, current closed template contract
 ExportFrame	.struct
 State	.long ?
 Handle	.long ?  ; one based in the selected native pool

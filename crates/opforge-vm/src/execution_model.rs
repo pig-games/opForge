@@ -49,9 +49,10 @@ pub(crate) mod directives;
 mod encoding_bridge;
 mod model_core_helpers;
 pub(crate) mod parser_vm;
-pub(crate) mod parser_vm_v2;
 mod selector_bridge;
 mod selector_encoding;
+pub(crate) mod statement_parser_vm;
+pub(crate) use statement_parser_vm::MAX_STEPS_PER_LINE;
 #[cfg(test)]
 mod tests;
 mod tokenizer_bridge;
@@ -90,6 +91,9 @@ pub(crate) type OperandSurfaceExprParserFn = fn(
     &mut OperandSurfaceExprSubparser<'_>,
 ) -> Result<Option<Expr>, ParseError>;
 
+/// Candidates resolved from source spelling may select a different table mnemonic.
+pub type SourceInstructionCandidates = (String, Vec<VmEncodeCandidate>);
+
 /// Generic family adapter contract for expr-based parse/resolve candidate generation.
 pub trait FamilyExprResolver: std::fmt::Debug + Send + Sync {
     fn family_id(&self) -> &str;
@@ -101,6 +105,18 @@ pub trait FamilyExprResolver: std::fmt::Debug + Send + Sync {
         operands: &[Expr],
         ctx: &dyn AssemblerContext,
     ) -> Result<Option<Vec<VmEncodeCandidate>>, RuntimeBridgeError>;
+
+    fn resolve_source_candidates(
+        &self,
+        model: &HierarchyExecutionModel,
+        resolved: &ResolvedHierarchy,
+        mnemonic: &str,
+        operands: &[Expr],
+        ctx: &dyn AssemblerContext,
+    ) -> Result<Option<SourceInstructionCandidates>, RuntimeBridgeError> {
+        self.resolve_candidates(model, resolved, mnemonic, operands, ctx)
+            .map(|result| result.map(|candidates| (mnemonic.to_owned(), candidates)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -172,9 +188,17 @@ impl TokenizerVmRouteCacheKey {
 }
 
 #[derive(Debug)]
+pub(crate) struct OperandSourceRoute {
+    pub(crate) program: Vec<u8>,
+    pub(crate) names: Vec<String>,
+    pub(crate) qualifiers: Vec<String>,
+}
+
+#[derive(Debug)]
 pub(crate) struct ResolvedParserVmRoute {
     pub(crate) parser_contract: RuntimeParserContract,
     pub(crate) parser_vm_program: RuntimeParserVmProgram,
+    pub(crate) operand_source: OperandSourceRoute,
     max_parser_tokens_per_line: usize,
     max_parser_ast_nodes_per_line: usize,
     parser_error_code: String,
@@ -184,6 +208,7 @@ impl ResolvedParserVmRoute {
     fn new(
         parser_contract: RuntimeParserContract,
         parser_vm_program: RuntimeParserVmProgram,
+        operand_source: OperandSourceRoute,
         max_parser_tokens_per_line: usize,
         max_parser_ast_nodes_per_line: usize,
     ) -> Self {
@@ -193,6 +218,7 @@ impl ResolvedParserVmRoute {
         Self {
             parser_contract,
             parser_vm_program,
+            operand_source,
             max_parser_tokens_per_line,
             max_parser_ast_nodes_per_line,
             parser_error_code,
@@ -298,12 +324,14 @@ fn default_expr_resolvers() -> HashMap<String, ExprResolverEntry> {
         true,
         false,
     );
-    register_fn_resolver(
-        &mut expr_resolvers,
-        "intel8080",
-        HierarchyExecutionModel::select_candidates_from_exprs_intel8080,
-        true,
-        true,
+    let intel8080 = selector_bridge::Intel8080ExprResolver;
+    expr_resolvers.insert(
+        intel8080.family_id().to_owned(),
+        ExprResolverEntry {
+            resolver: Box::new(intel8080),
+            strict: true,
+            defer_native_diagnostics_on_none: true,
+        },
     );
     register_fn_resolver(
         &mut expr_resolvers,
@@ -763,6 +791,60 @@ impl HierarchyExecutionModel {
             .enforce_parser_vm_program_budget_for_assembler(parser_contract, parser_vm_program)
     }
 
+    fn compile_operand_source_route(
+        &self,
+        cpu_id: &str,
+        dialect: Option<&str>,
+    ) -> Result<OperandSourceRoute, RuntimeBridgeError> {
+        let resolved = self.resolve_pipeline(cpu_id, dialect)?;
+        let rows = self.core.operand_source_forms.iter().filter(|row| {
+            let (tag, owner) = row.owner.key_parts_lowercase();
+            let active = match tag {
+                0 => &resolved.family_id,
+                1 => &resolved.cpu_id,
+                _ => &resolved.dialect_id,
+            };
+            owner.eq_ignore_ascii_case(active)
+        });
+        let mut names: Vec<String> = Vec::new();
+        let mut qualifiers: Vec<String> = Vec::new();
+        let program = package::lower_operand_source_forms(
+            rows,
+            |name| {
+                if let Some(index) = names
+                    .iter()
+                    .position(|prior| prior.eq_ignore_ascii_case(name))
+                {
+                    return u16::try_from(index)
+                        .map_err(|_| "Operand source name domain exceeds u16".into());
+                }
+                let index = u16::try_from(names.len())
+                    .map_err(|_| "Operand source name domain exceeds u16")?;
+                names.push(name.to_ascii_lowercase());
+                Ok(index)
+            },
+            |qualifier| {
+                if let Some(index) = qualifiers
+                    .iter()
+                    .position(|prior| prior.eq_ignore_ascii_case(qualifier))
+                {
+                    return u8::try_from(index)
+                        .map_err(|_| "Operand source qualifier domain exceeds u8".into());
+                }
+                let index = u8::try_from(qualifiers.len())
+                    .map_err(|_| "Operand source qualifier domain exceeds u8")?;
+                qualifiers.push(qualifier.to_ascii_lowercase());
+                Ok(index)
+            },
+        )
+        .map_err(RuntimeBridgeError::Resolve)?;
+        Ok(OperandSourceRoute {
+            program,
+            names,
+            qualifiers,
+        })
+    }
+
     pub(crate) fn resolve_parser_vm_route_for_assembler(
         &self,
         cpu_id: &str,
@@ -794,6 +876,7 @@ impl HierarchyExecutionModel {
         let route = Arc::new(ResolvedParserVmRoute::new(
             parser_contract,
             parser_vm_program,
+            self.compile_operand_source_route(cpu_id, dialect_override)?,
             self.core.budget_limits.max_parser_tokens_per_line,
             self.core.budget_limits.max_parser_ast_nodes_per_line,
         ));
@@ -804,13 +887,16 @@ impl HierarchyExecutionModel {
         Ok(route)
     }
 
-    pub(crate) fn ensure_parser_vm_v2_expr_subcall_contract_for_assembler(
+    pub(crate) fn ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
         &self,
         cpu_id: &str,
         dialect_override: Option<&str>,
     ) -> Result<(), RuntimeBridgeError> {
         self.core
-            .ensure_parser_vm_v2_expr_subcall_contract_for_assembler(cpu_id, dialect_override)
+            .ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
+                cpu_id,
+                dialect_override,
+            )
     }
 
     pub fn parse_portable_line_for_assembler(

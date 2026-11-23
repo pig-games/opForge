@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Shared PRVM invocation routing, fallback views, and scoped overload selection.
+//! Streaming PRVM invocation head, prefix and overload operations.
 //! A9 follows A7's type rows before publication/end; no additional VM or BSP slot.
-//! Scope rows are 16-byte BE {keyword offset, keyword bytes, plan ID, template ID}.
 //! IDs resolve immutable owner storage; this service never owns source acquisition.
 use crate::packed_statement_vm::{execute_match, Plan};
 use opcore::parser::ParseError;
@@ -14,7 +13,7 @@ const FOLD_ASCII: u8 = 1;
 const COLUMN_ONE_LABEL: u8 = 2;
 const DECIMAL_FALLBACK: u8 = 4;
 
-pub use types::statement_invocation::{Route, ScopeRow, Selection};
+pub use types::statement_invocation::{Route, Selection};
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     flags: u8,
@@ -68,21 +67,15 @@ pub(crate) fn text(arena: &[u8], offset: u32, bytes: u32, span: Span) -> Result<
         .ok_or_else(|| error("Invalid statement invocation extent", span))
 }
 
-/// Select the longest registered keyword prefix. The caller tokenizes only the
-/// residual owned keyword bytes using existing TKVM, then appends retained tail
-/// views. No original source text, CPU parser, or shorter-keyword retry is used.
-pub fn route(
+pub fn extract_head(
     policy: &Policy,
     views: &[TokenView],
     arena: &[u8],
-    scope: &[ScopeRow],
-    keywords: &[u8],
     span: Span,
 ) -> Result<Option<Route>, ParseError> {
     for view in views {
         crate::packed_statement_vm::validate_view(view, arena, span)?;
     }
-    validate_scope(scope, keywords, span)?;
     let Some(first) = views.first() else {
         return Ok(None);
     };
@@ -101,16 +94,29 @@ pub fn route(
             head += 1;
         }
     }
-    let Some(view) = views.get(head).filter(|v| v.kind <= 1) else {
+    let Some(_) = views.get(head).filter(|v| v.kind <= 1) else {
         return Ok(None);
     };
-    let spelling = text(arena, view.literal_offset, view.literal_bytes, span)?;
-    let prefix = longest_prefix(policy, spelling, scope, keywords, span)?;
-    Ok((prefix != 0).then_some(Route {
+    Ok(Some(Route {
         label_token: label,
         head_token: head as u32,
-        prefix_bytes: prefix,
+        prefix_bytes: 0,
     }))
+}
+
+/// Compare one caller-owned key against the owned head spelling.
+pub fn prefix_match(
+    policy: &Policy,
+    head: &[u8],
+    key: &[u8],
+    span: Span,
+) -> Result<bool, ParseError> {
+    if key.is_empty() || std::str::from_utf8(key).is_err() {
+        return Err(error("Invalid statement scope keyword", span));
+    }
+    Ok(head
+        .get(..key.len())
+        .is_some_and(|prefix| policy.equal(prefix, key)))
 }
 
 /// Derived views borrow the same normalized arena. Decimal values are prepared
@@ -174,140 +180,68 @@ pub fn fallback_views(
     Ok(output)
 }
 
-/// Immutable owner storage. Plan IDs index the Arc-backed plan array.
-pub struct ScopedPlans<'a> {
-    pub rows: &'a [ScopeRow],
-    pub keywords: &'a [u8],
-    pub plans: &'a [Plan],
-}
-#[derive(Clone, Copy)]
-pub struct MatchInput<'a> {
-    pub route: Route,
-    pub head: &'a [u8],
-    pub views: &'a [TokenView],
-    pub arena: &'a [u8],
-    pub span: Span,
-}
-fn validate_scope(rows: &[ScopeRow], keywords: &[u8], span: Span) -> Result<(), ParseError> {
-    for row in rows {
-        let word = text(keywords, row.keyword_offset, row.keyword_bytes, span)?;
-        if word.is_empty() || std::str::from_utf8(word).is_err() {
-            return Err(error("Invalid statement scope keyword", span));
-        }
-    }
-    Ok(())
-}
-pub fn longest_prefix(
-    policy: &Policy,
-    head: &[u8],
-    rows: &[ScopeRow],
-    keywords: &[u8],
+/// One matching pass over caller-owned plans. Finish before deriving fallback
+/// views: a successful or ambiguous normal pass is terminal.
+pub struct Accumulator<'a> {
+    program: &'a [u8],
+    views: &'a [TokenView],
+    arena: &'a [u8],
     span: Span,
-) -> Result<u32, ParseError> {
-    validate_scope(rows, keywords, span)?;
-    let mut longest = 0;
-    for row in rows {
-        let word = text(keywords, row.keyword_offset, row.keyword_bytes, span)?;
-        if word.len() > longest
-            && head
-                .get(..word.len())
-                .is_some_and(|prefix| policy.equal(prefix, word))
-        {
-            longest = word.len();
-        }
-    }
-    Ok(longest as u32)
+    best: Option<Selection>,
+    score: (u32, u32),
+    tied: bool,
 }
-fn select_pass(
-    policy: &Policy,
-    program: &[u8],
-    scope: &ScopedPlans<'_>,
-    input: &MatchInput<'_>,
-) -> Result<Option<Selection>, ParseError> {
-    let prefix = &input.head[..input.route.prefix_bytes as usize];
-    let mut best = None;
-    let mut score = (0, 0);
-    let mut tied = false;
-    for (index, row) in scope.rows.iter().enumerate() {
-        let word = text(
-            scope.keywords,
-            row.keyword_offset,
-            row.keyword_bytes,
-            input.span,
-        )?;
-        if !policy.equal(word, prefix) {
-            continue;
+impl<'a> Accumulator<'a> {
+    pub fn new(
+        program: &'a [u8],
+        views: &'a [TokenView],
+        arena: &'a [u8],
+        span: Span,
+    ) -> Result<Self, ParseError> {
+        crate::packed_statement_vm::validate_match_program(program, span)?;
+        for view in views {
+            crate::packed_statement_vm::validate_view(view, arena, span)?;
         }
-        let plan = &scope.plans[row.plan_id as usize];
-        let Some(captures) = execute_match(program, plan, input.views, input.arena, input.span)?
+        Ok(Self {
+            program,
+            views,
+            arena,
+            span,
+            best: None,
+            score: (0, 0),
+            tied: false,
+        })
+    }
+    pub fn offer(&mut self, plan: &Plan, plan_id: u32, template_id: u32) -> Result<(), ParseError> {
+        let Some(captures) = execute_match(self.program, plan, self.views, self.arena, self.span)?
         else {
-            continue;
+            return Ok(());
         };
         use types::packed_statement::{ATOM_SCORE, LITERAL_SCORE};
         let candidate = (
             u32::from_be_bytes(plan.0[LITERAL_SCORE..LITERAL_SCORE + 4].try_into().unwrap()),
             u32::from_be_bytes(plan.0[ATOM_SCORE..ATOM_SCORE + 4].try_into().unwrap()),
         );
-        if best.is_none() || candidate > score {
-            best = Some(Selection {
-                scope_index: index as u32,
-                plan_id: row.plan_id,
-                template_id: row.template_id,
+        if self.best.is_none() || candidate > self.score {
+            self.best = Some(Selection {
+                plan_id,
+                template_id,
                 captures,
                 used_fallback: false,
             });
-            score = candidate;
-            tied = false;
-        } else if candidate == score {
-            tied = true;
+            self.score = candidate;
+            self.tied = false;
+        } else if candidate == self.score {
+            self.tied = true;
         }
+        Ok(())
     }
-    if tied {
-        return Err(error("Ambiguous statement signature", input.span));
+    pub fn finish(self) -> Result<Option<Selection>, ParseError> {
+        if self.tied {
+            return Err(error("Ambiguous statement signature", self.span));
+        }
+        Ok(self.best)
     }
-    Ok(best)
-}
-/// Normal matching wins even when fallback could find a more specific signature.
-/// Ambiguity never triggers fallback. Invalid scope IDs reject before matching.
-pub fn select_overloads(
-    policy: &Policy,
-    program: &[u8],
-    scope: &ScopedPlans<'_>,
-    input: &MatchInput<'_>,
-) -> Result<(Option<Selection>, Vec<TokenView>), ParseError> {
-    crate::packed_statement_vm::validate_match_program(program, input.span)?;
-    for view in input.views {
-        crate::packed_statement_vm::validate_view(view, input.arena, input.span)?;
-    }
-    if scope
-        .rows
-        .iter()
-        .any(|row| row.plan_id as usize >= scope.plans.len())
-    {
-        return Err(error("Invalid statement scope plan ID", input.span));
-    }
-    let prefix = longest_prefix(policy, input.head, scope.rows, scope.keywords, input.span)?;
-    if prefix == 0 || prefix != input.route.prefix_bytes {
-        return Err(error("Invalid statement keyword prefix", input.span));
-    }
-    if let Some(selected) = select_pass(policy, program, scope, input)? {
-        return Ok((Some(selected), Vec::new()));
-    }
-    let fallback = fallback_views(policy, input.views, input.arena, input.span)?;
-    let selected = select_pass(
-        policy,
-        program,
-        scope,
-        &MatchInput {
-            views: &fallback,
-            ..*input
-        },
-    )?
-    .map(|mut selected| {
-        selected.used_fallback = true;
-        selected
-    });
-    Ok((selected, fallback))
 }
 pub fn decode_program(program: &[u8], span: Span) -> Result<Policy, ParseError> {
     crate::packed_statement_vm::validate_match_program(program, span)?;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral execution of candidate-width `SEMV` v5 programs.
+//! CPU-neutral execution of candidate-width branch VM v1 programs.
 
 use package::{
     decode_branch_program, BranchCandidateSpec, EncodingEndian, OpcpuCodecError,
-    SEMANTIC_VM_OPCODE_VERSION_V5,
+    BRANCH_VM_OPCODE_VERSION_V1,
 };
 
 use crate::fixup_vm::PortableDeferredValue;
@@ -194,9 +194,19 @@ pub fn execute_branch_program(
     request: PortableBranchRequest,
     context: PortableBranchContext,
 ) -> Result<PortableBranchResult, BranchVmError> {
-    let run =
-        types::vm_work::ProgramRun::new("branch.steps", SEMANTIC_VM_OPCODE_VERSION_V5, program);
-    let spec = decode_branch_program(SEMANTIC_VM_OPCODE_VERSION_V5, program)
+    execute_branch_program_for_layout(program, scalar_inputs, target_inputs, request, context, None)
+}
+
+pub(crate) fn execute_branch_program_for_layout(
+    program: &[u8],
+    scalar_inputs: &[i64],
+    target_inputs: &[PortableDeferredValue],
+    request: PortableBranchRequest,
+    context: PortableBranchContext,
+    sizing_target: Option<i64>,
+) -> Result<PortableBranchResult, BranchVmError> {
+    let run = types::vm_work::ProgramRun::new("branch.steps", BRANCH_VM_OPCODE_VERSION_V1, program);
+    let spec = decode_branch_program(BRANCH_VM_OPCODE_VERSION_V1, program)
         .map_err(BranchVmError::Program)?;
     // Branch programs decode to one CHOOSE instruction (opcode 0x01) at byte 0.
     run.step(0, 0x01);
@@ -216,7 +226,7 @@ pub fn execute_branch_program(
             len: target_inputs.len(),
         },
     )?;
-    let deferred = matches!(target, PortableDeferredValue::Unresolved);
+    let mut deferred = matches!(target, PortableDeferredValue::Unresolved);
     let (candidate, value) = if let Some(requested) = request.requested_candidate {
         let candidate = spec
             .candidates
@@ -253,39 +263,45 @@ pub fn execute_branch_program(
                 class: request.automatic_class,
             },
         )?;
-        match target {
-            PortableDeferredValue::Unresolved => {
-                let candidate = spec
-                    .candidates
-                    .iter()
-                    .find(|candidate| {
-                        candidate.id == spec.unresolved_candidate
-                            && candidate.automatic_classes & automatic_mask != 0
-                    })
-                    .ok_or(BranchVmError::NoAutomaticCandidate { target: 0 })?;
-                (candidate, i64::from(candidate.unresolved_placeholder))
-            }
-            PortableDeferredValue::Resolved(target) => {
-                let mut selected = None;
-                for candidate in spec
-                    .candidates
-                    .iter()
-                    .filter(|candidate| candidate.automatic_classes & automatic_mask != 0)
-                {
-                    let value = project(target, candidate, context)?;
-                    if candidate_fits(candidate, value) {
-                        selected = Some((candidate, value));
-                        break;
-                    }
+        let sizing_target = sizing_target.filter(|_| spec.project_provisional_target);
+        let projected_target = match target {
+            PortableDeferredValue::Unresolved => sizing_target,
+            PortableDeferredValue::Resolved(target) => Some(target),
+        };
+        let mut candidates = spec
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.automatic_classes & automatic_mask != 0);
+        let mut selected = None;
+        if let Some(target) = projected_target {
+            for candidate in candidates.clone() {
+                let value = match project(target, candidate, context) {
+                    Ok(value) => value,
+                    Err(_) if sizing_target.is_some() => continue,
+                    Err(error) => return Err(error),
+                };
+                if candidate_fits(candidate, value) {
+                    selected = Some((candidate, value));
+                    break;
                 }
-                selected.ok_or(BranchVmError::NoAutomaticCandidate { target })?
             }
         }
+        if selected.is_none() && (deferred || sizing_target.is_some()) {
+            let candidate = candidates
+                .find(|candidate| candidate.id == spec.unresolved_candidate);
+            if let Some(candidate) = candidate {
+                deferred = true;
+                selected = Some((candidate, i64::from(candidate.unresolved_placeholder)));
+            }
+        }
+        selected.ok_or(BranchVmError::NoAutomaticCandidate {
+            target: projected_target.unwrap_or_default(),
+        })?
     };
 
     let mut bytes =
         Vec::with_capacity(1 + candidate.suffix.len() + candidate.displacement_width as usize);
-    bytes.push(opcode);
+    bytes.push(candidate.opcode_override.unwrap_or(opcode));
     bytes.extend_from_slice(&candidate.suffix);
     emit(
         &mut bytes,

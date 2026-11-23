@@ -1,11 +1,11 @@
-; Bounded metadata with borrowed payloads; binary_hunk_output remains the oracle.
+; Bounded Hunk metadata with borrowed payloads.
 ; @opforge-owner: opforge.assembler.output.hunk_stream
 	.module opforge.assembler.output.hunk_stream
 	.cpu 68020
 	.use opforge.assembler.output.hunk_image as hunk
 	.pub
 Frame	.struct
-Source	.long ?  ; hunk.Frame, Output=0; source records stay stable until END
+Source	.long ?  ; hunk.Frame; source records stay stable until END
 Buffer	.long ?  ; caller-owned, even address; overwritten by the next call
 Capacity	.long ?  ; at least MIN_CAPACITY; no allocation by this module
 State	.long ?
@@ -36,7 +36,7 @@ STATE_FAILED = 10
 	.section code, kind=code
 	.pub
 ; A0=Frame. D0/CCR=0 success, ERROR failure; other registers preserved.
-; Validate and measure through the unchanged serializer, then reset iteration.
+; Validate and measure the complete source before resetting iteration.
 ; Caller owns the frame/buffer and all source records and payloads until END.
 ; Buffer must not alias either frame, the parts, fixups or payloads. All input
 ; fields and borrowed bytes remain stable until END; frame state is private.
@@ -62,9 +62,7 @@ begin	.block
 	btst #0, d0
 	bne.w bad
 	movea.l d0, a0
-	tst.l hunk.Frame.Output(a0)
-	bne.w bad
-	jsr hunk.build
+	jsr hunk.validate
 	tst.l d0
 	bne.w bad
 	movea.l Frame.Source(a4), a0

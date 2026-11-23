@@ -23,8 +23,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-helper           1010      prv  lbl 
-start            1000      prv  lbl 
+_68000_control_addressing.helper  1010      prv  lbl 
+_68000_control_addressing.start  1000      prv  lbl 
 
 Total memory is 22 bytes
 

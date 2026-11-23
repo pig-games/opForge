@@ -80,7 +80,9 @@ fn dictionary_offsets(wire: &[u8]) -> BTreeMap<String, usize> {
     for _ in 0..long(12) {
         let length = u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap()) as usize;
         let spelling = std::str::from_utf8(&wire[offset + 6..offset + 6 + length]).unwrap();
-        entries.insert(spelling.to_string(), offset);
+        if wire[offset + 5] != 32 {
+            entries.insert(spelling.to_string(), offset);
+        }
         offset = (offset + 6 + length + 1) & !1;
     }
     entries
@@ -89,7 +91,7 @@ fn dictionary_offsets(wire: &[u8]) -> BTreeMap<String, usize> {
 #[test]
 fn compact_mnemonic_dictionary_roles() {
     let wire = wire();
-    assert_eq!(&wire[..4], b"BS38");
+    assert_eq!(&wire[..4], b"BS52");
     let offsets = dictionary_offsets(&wire);
     for spelling in ["reset", "word", "m68020", "68020"] {
         assert_eq!(wire[offsets[spelling] + 5], 0, "{spelling} is contextual");
@@ -114,7 +116,17 @@ fn compact_mnemonic_dictionary_roles() {
         16,
         "x owns assignment-word identity in parser context"
     );
-    assert!(offsets.values().all(|offset| wire[offset + 5] & !31 == 0));
+    for spelling in ["dtt0", "tc"] {
+        assert_eq!(
+            wire[offsets[spelling] + 5],
+            65,
+            "{spelling} has a lexical named-operand role without a register row"
+        );
+    }
+    assert!(offsets.values().all(|offset| {
+        let roles = wire[offset + 5];
+        roles & !0x5f == 0 && (roles & 0x40 == 0 || roles & 1 != 0)
+    }));
     assert_eq!(wire[offsets["len"] + 5], 8, "shared builtin role only");
 }
 
@@ -150,13 +162,15 @@ fn reject_wire(wire: &[u8]) {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; unused dictionary entries must reject unknown roles"]
+#[ignore = "requires configured FS-UAE; unused dictionary entries must reject invalid roles"]
 fn compact_mnemonic_unknown_dictionary_role_fs_uae() {
     let mut wire = wire();
     let reset = dictionary_offsets(&wire)["reset"];
-    wire[reset + 5] = 32;
     // RESET never occurs in reject_wire's valid source; validate the whole dictionary.
-    reject_wire(&wire);
+    for invalid_role in [0x40, 0x80] {
+        wire[reset + 5] = invalid_role;
+        reject_wire(&wire);
+    }
 }
 
 #[test]
@@ -173,7 +187,7 @@ fn compact_mnemonic_invalid_head_policy_fs_uae() {
     let mut wire = wire();
     let runtime_bytes = wire[72..76].to_vec();
     // A four-byte policy beginning at RuntimeBytes lies outside the retained prefix.
-    wire[168..172].copy_from_slice(&runtime_bytes);
+    wire[152..156].copy_from_slice(&runtime_bytes);
     reject_wire(&wire);
 }
 

@@ -178,12 +178,55 @@ fn scalar_cases() -> Vec<ScalarCase> {
         ("unknown opcode", vec![0xff], 52),
         ("truncated literal", vec![0x10, 0], 53),
         ("empty end", vec![0], 56),
+        ("missing end after pc", vec![0x11], 51),
+        ("truncated unary", vec![0x20], 1),
+        ("truncated binary", vec![0x21], 1),
+        ("unary stack underflow", vec![0x20, 1, 0], 1),
+        ("binary stack underflow", vec![0x21, 6, 0], 1),
+        ("ternary stack underflow", vec![0x22, 0], 1),
+        ("require scalar empty", vec![0x70, 0], 55),
+        ("require scalar excess", vec![0x11, 0x11, 0x70, 0], 55),
+        // The current scalar API requires exact End framing, as the former
+        // production evalNumeric64 did. Its removed raw test API did not.
+        ("trailing bytes after end", vec![0x11, 0, 0xff], 56),
     ] {
         cases.push(ScalarCase {
             name: name.to_string(),
             code,
             expected: Err(status),
             symbol_refs: 0,
+        });
+    }
+    let mut code = Vec::new();
+    for value in 0..8 {
+        literal(&mut code, value);
+    }
+    for _ in 1..8 {
+        code.extend([0x21, 6]);
+    }
+    code.push(0);
+    cases.push(ScalarCase {
+        name: "eight live scalar cells".into(),
+        code,
+        expected: Ok((0..8i64).sum()),
+        symbol_refs: 0,
+    });
+    // Preserve read-before-depth diagnostics and partial symbol observations.
+    for (name, tail, status, symbol_refs) in [
+        ("full stack truncated literal", vec![0x10, 0], 53, 0),
+        ("full stack pc", vec![0x11, 0], 1, 0),
+        ("full stack symbol", vec![0x12, 0, 0, 0], 1, 1),
+    ] {
+        let mut code = Vec::new();
+        for value in 0..8 {
+            literal(&mut code, value);
+        }
+        code.extend(tail);
+        cases.push(ScalarCase {
+            name: name.into(),
+            code,
+            expected: Err(status),
+            symbol_refs,
         });
     }
     let mut code = Vec::new();
@@ -263,6 +306,57 @@ fn native_expression_i64_rust_division_overflow_domain() {
 #[test]
 fn native_expression_i64_rust_unary_minimum_domain() {
     assert!(apply_unary(UnaryOp::Minus, i64::MIN, Span::default()).is_err());
+}
+
+// Exercise the public arithmetic entries independently of the interpreter stack
+// and last-result singleton, retaining the exact same live Rust scalar oracle.
+fn direct_scalar_cases() -> Vec<(u16, ScalarCase)> {
+    scalar_cases()
+        .into_iter()
+        .filter_map(|mut case| {
+            let (selector, code) = match case.code.as_slice() {
+                [0x10, left @ .., 0x20, op, 0] if left.len() == 8 => {
+                    (0x8001u16, [vec![*op], left.to_vec()].concat())
+                }
+                [0x10, operands @ .., 0x21, op, 0]
+                    if operands.len() == 17 && operands[8] == 0x10 =>
+                {
+                    (
+                        0x8002u16,
+                        [vec![*op], operands[..8].to_vec(), operands[9..].to_vec()].concat(),
+                    )
+                }
+                _ => return None,
+            };
+            case.code = code;
+            Some((selector, case))
+        })
+        .collect()
+}
+
+#[test]
+fn native_expression_direct_operators_fs_uae() {
+    let (selectors, cases): (Vec<_>, Vec<_>) = direct_scalar_cases().into_iter().unzip();
+    assert!(cases.len() > 175);
+    let (mut input, expected) = scalar_batch(&cases);
+    let mut offset = 4;
+    for (case, selector) in cases.iter().zip(selectors) {
+        input[offset..offset + 2].copy_from_slice(&selector.to_be_bytes());
+        offset += 12 + case.code.len().next_multiple_of(2);
+    }
+    match crate::fs_uae_smoke::run_exprvm_i64_harness_from_env(&workspace_root(), &input, &expected)
+        .expect("direct scalar native proof")
+    {
+        crate::fs_uae_smoke::FsUaeSmokeOutcome::Skipped(reason) => eprintln!("SKIP: {reason}"),
+        crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } => {
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].success && runs[0].protocol_completed && runs[0].exit_code == Some(0));
+            eprintln!(
+                "PASS: {} direct scalar operator cases against live Rust",
+                cases.len()
+            );
+        }
+    }
 }
 
 #[test]

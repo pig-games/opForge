@@ -2,7 +2,15 @@
 .module main
 .cpu 68020
 .use opforge.assembler.output.flat as flat
+.use opforge.assembler.prepare.sections as geometry
+.use opforge.platform.memory as memory
+.use opforge.assembler.language.text_names as textNames
 .use opforge.assembler.output.records as records
+.use opforge.assembler.language.numeric_literals as literals
+.use opforge.vm.tkvm.state as tokenizerState
+.use opforge.vm.tkvm.runtime as tokenizer
+.use opforge.assembler.prepare.expression as expression
+.use opforge.assembler.language.expression_text as expressionText
 .priv
 Header	.struct
 Fault	.long ?
@@ -81,7 +89,14 @@ done
 
 	.priv
 	.section code, kind=code
+.include "geometry_names_checks.i"
 cases	.block
+	bsr.w checkGeometryNames
+	bne.w bad
+	bsr.w literalChecks
+	bne.w bad
+	bsr.w expressionTextChecks
+	bne.w bad
 	move.l #Fixture, Cursor
 	moveq #FIXTURE_HEADER_BYTES, d0
 	bsr.w take
@@ -314,10 +329,179 @@ done
 	movem.l (sp)+, d1-d5/a0-a6
 	rts
 	.bend  ; writeSpan
+
+; Numeric normalization is independent of the active tokenizer scanner state.
+literalChecks	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea LiteralFixture, a4
+	move.l (a4)+, d7
+	move.l d7, ResultData
+	lea ResultData, a0
+	moveq #4, d0
+	bsr.w writeSpan
+	bne.w bad
+next
+	move.l #$ffffffff, tokenizerState.TkvmProgramStateCount
+	move.w #$ffff, tokenizerState.TkvmProgramStartState
+	move.w #$ffff, tokenizerState.TkvmCaseRule
+	move.l (a4)+, d0
+	movea.l a4, a0
+	adda.l d0, a4
+	jsr literals.parse
+	move.l d0, ResultData
+	move.l d1, ResultData+4
+	lea ResultData, a0
+	moveq #8, d0
+	bsr.w writeSpan
+	bne.w bad
+	subq.l #1, d7
+	bne.w next
+	moveq #5, d7
+	move.l d7, ResultData
+	lea ResultData, a0
+	moveq #4, d0
+	bsr.w writeSpan
+	bne.w bad
+	lea RawLiterals, a4
+rawNext
+	movea.l (a4)+, a0
+	move.l (a4)+, d0
+	movea.l (a4)+, a1
+	move.l (a4)+, d1
+	jsr tokenizer.normalizeLiteral
+	move.l d0, ResultData
+	move.l d1, ResultData+4
+	move.l d2, ResultData+8
+	lea ResultData, a0
+	moveq #12, d0
+	bsr.w writeSpan
+	bne.w bad
+	subq.l #1, d7
+	bne.w rawNext
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; literalChecks
+
+expressionTextChecks	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea ExpressionProgram, a0
+	move.l #EXPRESSION_PROGRAM_BYTES, d0
+	lea ExpressionWorkspace, a1
+	move.l #expression.WORKSPACE_BYTES, d1
+	jsr expression.configure
+	bne.w bad
+	lea ExpressionTextFixture, a4
+	move.l (a4)+, d7
+	move.l d7, ResultData
+	lea ResultData, a0
+	moveq #4, d0
+	bsr.w writeSpan
+	bne.w bad
+next
+	lea ExpressionTextFrame, a5
+	move.l (a4)+, d0
+	move.l d0, expressionText.Frame.Count(a5)
+	clr.l expressionText.Frame.First(a5)
+	clr.l expressionText.Frame.Source(a5)
+	clr.l expressionText.Frame.SourceBytes(a5)
+	clr.l expressionText.Frame.SpellingStart(a5)
+	move.l d0, expressionText.Frame.Last(a5)
+	move.l (a4)+, d1
+	move.l d1, expressionText.Frame.LexemeBytes(a5)
+	move.l a4, expressionText.Frame.Tokens(a5)
+	mulu.w #20, d0
+	adda.l d0, a4
+	move.l a4, expressionText.Frame.Lexemes(a5)
+	adda.l d1, a4
+	move.l a4, d0
+	addq.l #3, d0
+	andi.l #$fffffffc, d0
+	movea.l d0, a4
+	lea ExpressionTextBuffer, a0
+	move.l a0, expressionText.Frame.Output(a5)
+	move.l #expressionText.TEXT_LIMIT, expressionText.Frame.Capacity(a5)
+	movea.l a5, a0
+	jsr expressionText.project
+	move.l d0, ProjectionResult
+	clr.l ProjectionResult+4
+	clr.l ProjectionResult+8
+	clr.l ProjectionResult+12
+	clr.l ProjectionResult+16
+	tst.l d0
+	bne.w result
+	move.l expressionText.Frame.Kind(a5), d0
+	move.l d0, ProjectionResult+4
+	cmpi.l #expressionText.OPTION, d0
+	bne.w ordinary
+	move.l expressionText.Frame.KeyBytes(a5), ProjectionResult+8
+	move.l expressionText.Frame.ValueKind(a5), ProjectionResult+12
+	bra.w value
+ordinary
+	move.l d0, ProjectionResult+12
+value
+	move.l expressionText.Frame.ValueBytes(a5), ProjectionResult+16
+result
+	lea ProjectionResult, a0
+	moveq #12, d0
+	bsr.w writeSpan
+	bne.w bad
+	move.l ProjectionResult+8, d0
+	beq.w valueHeader
+	movea.l expressionText.Frame.Output(a5), a0
+	adda.l expressionText.Frame.KeyOffset(a5), a0
+	bsr.w writeSpan
+	bne.w bad
+valueHeader
+	lea ProjectionResult+12, a0
+	moveq #8, d0
+	bsr.w writeSpan
+	bne.w bad
+	move.l ProjectionResult+16, d0
+	beq.w advanced
+	movea.l expressionText.Frame.Output(a5), a0
+	adda.l expressionText.Frame.ValueOffset(a5), a0
+	bsr.w writeSpan
+	bne.w bad
+advanced
+	subq.l #1, d7
+	bne.w next
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; expressionTextChecks
 	.endsection
 .section data, kind=data
 DosName	.byte "dos.library", 0
 OutputName	.byte "Work:flat-output-results.bin", 0
+.align 4
+RawLiterals
+	.long Max64,20,DecimalRules,6
+	.long Max64,20,InvalidRules,6
+	.long Max64,0,DecimalRules,6
+	.long Max64,1025,DecimalRules,6
+	.long Overflow64,20,DecimalRules,6
+Max64	.byte "18446744073709551615"
+Overflow64	.byte "18446744073709551616"
+DecimalRules	.byte 3,1,0,0,10,1
+InvalidRules	.byte 4,1,0,0,10,1
+.align 4
+LiteralFixture	.incbin "numeric-literals-fixture.bin"
+.align 4
+ExpressionProgram	.incbin "expression-text-program.bin"
+EXPRESSION_PROGRAM_BYTES = $-ExpressionProgram
+.align 4
+ExpressionTextFixture	.incbin "expression-text-fixture.bin"
 .align 4
 Fixture	.incbin "flat-output-fixture.bin"
 FixtureEnd
@@ -333,8 +517,19 @@ Current	.res long, 1
 Data	.res long, 1
 Spans	.res long, 1
 ResultData	.res byte, RESULT_BYTES
+ProjectionResult	.res long,5
+ExpressionTextFrame	.res byte,expressionText.FRAME_BYTES
+ExpressionTextBuffer	.res byte,expressionText.TEXT_LIMIT
+ExpressionWorkspace	.res byte,expression.WORKSPACE_BYTES
 Frame	.res byte, flat.FRAME_BYTES
 Buffer	.res byte, BUFFER_BYTES
 .endsection
-.output "flat-output.hunk", format=hunk, sections=entry, code, data, bss
+.section geometry_state, kind=bss
+.align 4
+GeometryState .res byte, geometry.SCRATCH_BYTES
+GeometryStaged .res byte, geometry.SNAPSHOT_BYTES
+GeometryName .res byte, 255
+GeometryCopy .res byte, 255
+.endsection
+.output "flat-output.hunk", format=hunk, sections=entry, code, data, bss, geometry_state
 .endmodule

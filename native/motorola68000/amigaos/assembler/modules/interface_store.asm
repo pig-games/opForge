@@ -2,12 +2,14 @@
 ; @opforge-owner: opforge.assembler.modules.interface_store
 	.module opforge.assembler.modules.interface_store
 	.cpu 68020
+	.include "../../debug/hotspot_telemetry.i"
+	.include "../../debug/memory_telemetry.i"
 	.use opforge.assembler.modules.registry as registry
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.assembly_interface as interface
 	.use opforge.assembler.modules.semantic_exports as values
-	.use opforge.assembler.modules.templates as templates
-	.use opforge.assembler.modules.template_names as names
+	.use opforge.assembler.values.values as descriptors
+	.use opforge.assembler.modules.template_format as templates
 	.use opforge.platform.memory as memory
 	.pub
 WINDOW_BYTES = 65536
@@ -17,13 +19,7 @@ Module	.long ?
 ObjectBytes	.long ?
 Offset	.long ?  ; object-relative OFMA start
 Bytes	.long ?
-ValueOffset	.long ?  ; OFMA-relative OFMS start
-ValueBytes	.long ?
-TemplateOffset	.long ?
-TemplateBytes	.long ?
 Directory	.res interface.HEADER_BYTES
-Values	.res values.HEADER_BYTES
-Templates	.res templates.HEADER_BYTES
 Window	.res memory.Block.Used+4
 Start	.long ?  ; OFMA-relative cached range
 	.endstruct
@@ -34,7 +30,7 @@ NOT_FOUND = 2
 	.section code, kind=code
 	.pub
 ; A0=zero/live State,A1=Registry,D1=module. D0/CCR=status; others preserved.
-; Checks directory headers through a bounded window; keeps no object image or
+; Checks the flat directory through a bounded window; keeps no object image or
 ; frontend owner.
 ; A failed selection invalidates the prior selection and all outstanding leases.
 ; Re-selecting the same immutable registry object retains its cached page. The
@@ -81,164 +77,22 @@ selecting
 	bcs.w bad
 	cmp.l d7, d0
 	bne.w bad
-	; The checked OFMI extent permits a bounded fill before OFMA validation.
-	; Its lease also serves the later OFMS/OFTM headers on the same page.
+	; Check the one directory through the bounded cache before retaining it.
 	move.l d6, State.Bytes(a6)
 	movea.l a6, a0
 	moveq #0, d2
 	moveq #interface.HEADER_BYTES, d3
 	bsr.w read
 	bne.w bad
-	movea.l a1, a5
-	cmpi.l #interface.MAGIC, interface.Header.Magic(a5)
+	movea.l a1, a0
+	move.l d6, d0
+	jsr interface.validateHeader
 	bne.w bad
-	cmp.l interface.Header.Bytes(a5), d6
-	bne.w bad
-	cmpi.l #interface.HEADER_BYTES, interface.Header.Dependencies(a5)
-	bne.w bad
-	move.l interface.Header.DependencyCount(a5), d0
-	cmpi.l #65535, d0
-	bhi.w bad
-	mulu.l #interface.DEPENDENCY_BYTES, d0
-	addi.l #interface.HEADER_BYTES, d0
-	cmp.l interface.Header.Imports(a5), d0
-	bne.w bad
-	move.l interface.Header.ImportCount(a5), d1
-	cmpi.l #65535, d1
-	bhi.w bad
-	mulu.l #interface.IMPORT_BYTES, d1
-	add.l d1, d0
-	cmp.l interface.Header.Names(a5), d0
-	bne.w bad
-	add.l interface.Header.NameBytes(a5), d0
-	bcs.w bad
-	addq.l #7, d0
-	bcs.w bad
-	andi.l #$fffffff8, d0
-	cmp.l interface.Header.Values(a5), d0
-	bne.w bad
-	move.l d0, State.ValueOffset(a6)
-	move.l interface.Header.ValueBytes(a5), d5
-	cmpi.l #values.HEADER_BYTES, d5
-	blo.w bad
-	move.l d5, State.ValueBytes(a6)
-	add.l d0, d5
-	bcs.w bad
-	addq.l #7, d5
-	bcs.w bad
-	andi.l #$fffffff8, d5
-	move.l interface.Header.TemplateBytes(a5), d4
-	move.l d4, State.TemplateBytes(a6)
-	move.l interface.Header.Templates(a5), State.TemplateOffset(a6)
-	tst.l d4
-	beq.w noTemplates
-	cmpi.l #templates.HEADER_BYTES, d4
-	blo.w bad
-	cmp.l interface.Header.Templates(a5), d5
-	bne.w bad
-	bra.w extent
-noTemplates
-	tst.l interface.Header.Templates(a5)
-	bne.w bad
-extent
-	add.l d4, d5
-	bcs.w bad
-	cmp.l d6, d5
-	bne.w bad
-	movea.l a5, a1
 	lea State.Directory(a6), a2
 	moveq #interface.HEADER_BYTES/4-1, d0
 copyDirectory
 	move.l (a1)+, (a2)+
 	dbra d0, copyDirectory
-	movea.l a6, a0
-	move.l State.ValueOffset(a6), d2
-	moveq #values.HEADER_BYTES, d3
-	bsr.w read
-	bne.w bad
-	cmpi.l #values.MAGIC, values.Header.Magic(a1)
-	bne.w bad
-	move.l State.ValueBytes(a6), d0
-	cmp.l values.Header.Bytes(a1), d0
-	bne.w bad
-	; Canonical OFMS directory sizes are checked without loading value records.
-	cmpi.l #values.HEADER_BYTES, values.Header.Exports(a1)
-	bne.w bad
-	move.l values.Header.ExportCount(a1), d0
-	cmpi.l #memory.LIMIT/values.EXPORT_BYTES, d0
-	bhi.w bad
-	mulu.l #values.EXPORT_BYTES, d0
-	addi.l #values.HEADER_BYTES, d0
-	cmp.l values.Header.Members(a1), d0
-	bne.w bad
-	move.l values.Header.MemberCount(a1), d1
-	cmpi.l #memory.LIMIT/values.MEMBER_BYTES, d1
-	bhi.w bad
-	mulu.l #values.MEMBER_BYTES, d1
-	add.l d1, d0
-	bcs.w bad
-	cmp.l values.Header.Names(a1), d0
-	bne.w bad
-	add.l values.Header.NameBytes(a1), d0
-	bcs.w bad
-	addq.l #7, d0
-	bcs.w bad
-	andi.l #$fffffff8, d0
-	cmp.l values.Header.Arena(a1), d0
-	bne.w bad
-	add.l values.Header.ArenaBytes(a1), d0
-	bcs.w bad
-	cmp.l State.ValueBytes(a6), d0
-	bne.w bad
-	lea State.Values(a6), a2
-	moveq #values.HEADER_BYTES/4-1, d0
-copyValues
-	move.l (a1)+, (a2)+
-	dbra d0, copyValues
-	tst.l State.TemplateBytes(a6)
-	beq.w good
-	move.l State.TemplateOffset(a6), d2
-	moveq #templates.HEADER_BYTES, d3
-	bsr.w read
-	bne.w bad
-	cmpi.l #templates.MAGIC, templates.Header.Magic(a1)
-	bne.w bad
-	move.l State.TemplateBytes(a6), d0
-	cmp.l templates.Header.Bytes(a1), d0
-	bne.w bad
-	cmpi.l #templates.HEADER_BYTES, templates.Header.Bindings(a1)
-	bne.w bad
-	move.l templates.Header.BindingCount(a1), d0
-	cmpi.l #65535, d0
-	bhi.w bad
-	mulu.l #names.ROW_BYTES, d0
-	addi.l #templates.HEADER_BYTES, d0
-	cmp.l templates.Header.Names(a1), d0
-	bne.w bad
-	add.l templates.Header.NameBytes(a1), d0
-	bcs.w bad
-	addq.l #3, d0
-	bcs.w bad
-	andi.l #$fffffffc, d0
-	cmp.l templates.Header.Rows(a1), d0
-	bne.w bad
-	move.l templates.Header.Count(a1), d1
-	cmpi.l #memory.LIMIT/templates.ROW_BYTES, d1
-	bhi.w bad
-	mulu.l #templates.ROW_BYTES, d1
-	add.l d1, d0
-	bcs.w bad
-	cmp.l templates.Header.Data(a1), d0
-	bne.w bad
-	add.l templates.Header.DataBytes(a1), d0
-	bcs.w bad
-	cmp.l State.TemplateBytes(a6), d0
-	bne.w bad
-	lea State.Templates(a6), a2
-	moveq #templates.HEADER_BYTES/4-1, d0
-copyTemplates
-	move.l (a1)+, (a2)+
-	dbra d0, copyTemplates
 good
 	moveq #OK, d0
 	bra.w done
@@ -325,14 +179,13 @@ done
 	rts
 	.bend  ; read
 
-; A0=State,D1=module-local entity ID. D0/CCR=status,A1=leased OFMS row.
+; A0=State,D1=module-local entity ID. D0/CCR=status,A1=leased export row.
 ; Other registers preserved. Entity rows are scanned in bounded cached batches.
 valueRow	.block
 	movem.l d1-d7/a0/a2, -(sp)
 	movea.l a0, a2
-	move.l State.Values+values.Header.ExportCount(a2), d7
-	move.l State.Values+values.Header.Exports(a2), d2
-	add.l State.ValueOffset(a2), d2
+	move.l State.Directory+interface.Header.ExportCount(a2), d7
+	move.l State.Directory+interface.Header.Exports(a2), d2
 next
 	tst.l d7
 	beq.w missing
@@ -352,6 +205,145 @@ done
 	tst.l d0
 	rts
 	.bend  ; valueRow
+
+; A0=selected State,D1=provider-local entity,A2=caller-owned Export storage.
+; D0/CCR=OK/INVALID/NOT_FOUND,A1=complete descriptor lease,D2=bytes; other
+; registers preserved. Scalar/fragment rows return null/0. Forwarded routes are
+; not values. Failure clears the row and both descriptor outputs, including I/O.
+; The row snapshot survives every reader operation; the descriptor lease expires
+; on any reader operation. Caller storage must be aligned and outside this reader.
+; Checks row/descriptor agreement and bounded extent; values.copyRecord retains
+; responsibility for validating descriptor cells before destination publication.
+acquireValue	.block
+	movem.l d1/d3-d7/a0/a2-a6, -(sp)
+	lea -values.EXPORT_BYTES(sp), sp
+	movea.l a0, a6
+	movea.l a2, a4
+	movea.l sp, a5
+	move.l a4, d0
+	beq.w invalidOutput
+	btst #0, d0
+	bne.w invalidOutput
+	addi.l #values.EXPORT_BYTES, d0
+	bcs.w invalidOutput
+	tst.l State.Bytes(a6)
+	beq.w bad
+	cmpi.l #65535, d1
+	bhi.w bad
+	bsr.w valueRow
+	cmpi.l #NOT_FOUND, d0
+	beq.w missing
+	tst.l d0
+	bne.w bad
+	movea.l a5, a2
+	moveq #values.EXPORT_BYTES/4-1, d0
+snapshot
+	move.l (a1)+, (a2)+
+	dbra d0, snapshot
+	move.l values.Export.NameBytes(a5), d3
+	beq.w privateName
+	cmpi.l #values.NAME_LIMIT, d3
+	bhi.w bad
+	move.l values.Export.Name(a5), d2
+	cmp.l State.Directory+interface.Header.Names(a6), d2
+	blo.w bad
+	add.l d3, d2
+	bcs.w bad
+	move.l State.Directory+interface.Header.Names(a6), d0
+	add.l State.Directory+interface.Header.NameBytes(a6), d0
+	bcs.w bad
+	cmp.l d0, d2
+	bhi.w bad
+	bra.w kind
+privateName
+	tst.l values.Export.Name(a5)
+	bne.w bad
+kind
+	move.l values.Export.Kind(a5), d4
+	beq.w scalar
+	cmpi.l #values.FRAGMENT_ADDRESS, d4
+	beq.w fragment
+	cmpi.l #descriptors.STRUCT_LITERAL, d4
+	bhi.w bad
+	tst.l values.Export.High(a5)
+	bne.w bad
+	tst.l values.Export.Provenance(a5)
+	bne.w bad
+	move.l values.Export.Low(a5), d7
+	move.l d7, d0
+	andi.l #7, d0
+	bne.w bad
+	move.l d7, d2
+	moveq #descriptors.HEADER_BYTES, d3
+	movea.l a6, a0
+	bsr.w valueRecord
+	bne.w bad
+	cmp.l descriptors.Record.Kind(a1), d4
+	bne.w bad
+	jsr descriptors.descriptorBytes
+	bne.w bad
+	move.l d2, d6
+	cmpi.l #WINDOW_BYTES, d6
+	bhi.w bad
+	move.l d7, d2
+	move.l d6, d3
+	bsr.w valueRecord
+	bne.w bad
+	move.l d6, d2
+	bra.w publish
+scalar
+	cmpi.l #descriptors.MAX_SECTION_ID, values.Export.Provenance(a5)
+	bhi.w bad
+	tst.l values.Export.Provenance(a5)
+	beq.w noRecord
+	tst.l values.Export.High(a5)
+	bne.w bad
+	bra.w noRecord
+fragment
+	tst.l values.Export.Provenance(a5)
+	bne.w bad
+	tst.l values.Export.High(a5)
+	beq.w bad
+	cmpi.l #65535, values.Export.High(a5)
+	bhi.w bad
+	cmpi.l #memory.LIMIT, values.Export.Low(a5)
+	bhi.w bad
+noRecord
+	suba.l a1, a1
+	moveq #0, d2
+publish
+	movea.l a5, a0
+	movea.l a4, a2
+	moveq #values.EXPORT_BYTES/4-1, d0
+copy
+	move.l (a0)+, (a2)+
+	dbra d0, copy
+	moveq #OK, d0
+	bra.w done
+missing
+	moveq #NOT_FOUND, d4
+	bra.w clear
+bad
+	moveq #INVALID, d4
+clear
+	movea.l a4, a2
+	moveq #values.EXPORT_BYTES/4-1, d0
+clearRow
+	clr.l (a2)+
+	dbra d0, clearRow
+	move.l d4, d0
+	bra.w clearOutputs
+invalidOutput
+	moveq #INVALID, d0
+clearOutputs
+	suba.l a1, a1
+	moveq #0, d2
+done
+	lea values.EXPORT_BYTES(sp), sp
+	movem.l (sp)+, d1/d3-d7/a0/a2-a6
+	tst.l d0
+	rts
+	.bend  ; acquireValue
 
 ; A0=State,D1=zero-based imported target ordinal. D0/CCR=status,
 ; A1=leased Import row. Other registers preserved. IDs are provider-local.
@@ -427,14 +419,13 @@ done
 	rts
 	.bend  ; dependencyName
 
-; A0=State,D1=module-local member ID. D0/CCR=status,A1=leased OFMS row.
+; A0=State,D1=module-local member ID. D0/CCR=status,A1=leased member row.
 ; Other registers preserved; shares the same bounded page cache as valueRow.
 memberRow	.block
 	movem.l d1-d7/a0/a2, -(sp)
 	movea.l a0, a2
-	move.l State.Values+values.Header.MemberCount(a2), d7
-	move.l State.Values+values.Header.Members(a2), d2
-	add.l State.ValueOffset(a2), d2
+	move.l State.Directory+interface.Header.MemberCount(a2), d7
+	move.l State.Directory+interface.Header.Members(a2), d2
 next
 	tst.l d7
 	beq.w missing
@@ -484,13 +475,13 @@ input
 inputNext
 	subq.l #1, d0
 	bne.w input
-	move.l State.Values+values.Header.ExportCount(a6), d7
-	move.l State.Values+values.Header.Exports(a6), d4
+	move.l State.Directory+interface.Header.ExportCount(a6), d7
+	move.l State.Directory+interface.Header.Exports(a6), d4
 row
 	tst.l d7
 	beq.w finished
+	.HOTSPOT_COUNT HOTSPOT_EXPORT_NAME_ROWS, #1
 	move.l d4, d2
-	add.l State.ValueOffset(a6), d2
 	moveq #values.EXPORT_BYTES, d3
 	bsr.w read
 	bne.w bad
@@ -500,18 +491,17 @@ row
 	bhi.w bad
 	move.l values.Export.Id(a1), d1
 	move.l values.Export.Name(a1), d2
-	cmp.l State.Values+values.Header.Names(a6), d2
+	cmp.l State.Directory+interface.Header.Names(a6), d2
 	blo.w bad
 	move.l d2, d0
 	add.l d3, d0
 	bcs.w bad
-	move.l State.Values+values.Header.Names(a6), d2
-	add.l State.Values+values.Header.NameBytes(a6), d2
+	move.l State.Directory+interface.Header.Names(a6), d2
+	add.l State.Directory+interface.Header.NameBytes(a6), d2
 	bcs.w bad
 	cmp.l d2, d0
 	bhi.w bad
 	move.l values.Export.Name(a1), d2
-	add.l State.ValueOffset(a6), d2
 	bsr.w read
 	bne.w bad
 	movea.l a1, a2
@@ -584,56 +574,16 @@ unchanged
 	rts
 	.bend  ; lookupName
 
-; A0=State,D2=OFMS-relative offset,D3=bytes. Same lease/status as read.
-valueRead	.block
-	movem.l d2/d4, -(sp)
-	move.l d2, d4
-	add.l d3, d4
-	bcs.w bad
-	cmp.l State.ValueBytes(a0), d4
-	bhi.w bad
-	add.l State.ValueOffset(a0), d2
-	bcs.w bad
-	bsr.w read
-	bra.w done
-bad
-	suba.l a1, a1
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d2/d4
-	tst.l d0
-	rts
-	.bend  ; valueRead
-; A0=State,D2=OFTM-relative offset,D3=bytes. Same lease/status as read.
-templateRead	.block
-	movem.l d2/d4, -(sp)
-	move.l d2, d4
-	add.l d3, d4
-	bcs.w bad
-	cmp.l State.TemplateBytes(a0), d4
-	bhi.w bad
-	add.l State.TemplateOffset(a0), d2
-	bcs.w bad
-	bsr.w read
-	bra.w done
-bad
-	suba.l a1, a1
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d2/d4
-	tst.l d0
-	rts
-	.bend  ; templateRead
 ; A0=State,D1=zero-based template row ordinal. Same lease/status as read.
 templateRow	.block
 	movem.l d2-d3, -(sp)
-	cmp.l State.Templates+templates.Header.Count(a0), d1
+	cmp.l State.Directory+interface.Header.TemplateCount(a0), d1
 	bhs.w missing
 	move.l d1, d2
 	mulu.l #templates.ROW_BYTES, d2
-	add.l State.Templates+templates.Header.Rows(a0), d2
+	add.l State.Directory+interface.Header.Templates(a0), d2
 	moveq #templates.ROW_BYTES, d3
-	bsr.w templateRead
+	bsr.w read
 	bra.w done
 missing
 	suba.l a1, a1
@@ -644,6 +594,87 @@ done
 	rts
 	.bend  ; templateRow
 
+; A0=State,D1=zero-based output symbol ordinal. Same lease/status as read.
+; This directory never widens value lookup or import eligibility.
+symbolRow	.block
+	movem.l d2-d3, -(sp)
+	cmp.l State.Directory+interface.Header.SymbolCount(a0), d1
+	bhs.w missing
+	move.l d1, d2
+	mulu.l #interface.SYMBOL_BYTES, d2
+	add.l State.Directory+interface.Header.Symbols(a0), d2
+	bcs.w bad
+	moveq #interface.SYMBOL_BYTES, d3
+	bsr.w read
+	bra.w done
+missing
+	suba.l a1, a1
+	moveq #NOT_FOUND, d0
+	bra.w done
+bad
+	suba.l a1, a1
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d2-d3
+	tst.l d0
+	rts
+	.bend  ; symbolRow
+
+; A0=State,D1=symbol ordinal. D0/CCR=status,A1=spelling lease,D1=bytes.
+; Other registers preserved. Reading the name invalidates any prior row lease.
+symbolName	.block
+	movem.l d2-d4, -(sp)
+	bsr.w symbolRow
+	bne.w done
+	move.l interface.Symbol.Name(a1), d2
+	move.l interface.Symbol.NameBytes(a1), d3
+	beq.w bad
+	cmpi.l #255, d3
+	bhi.w bad
+	cmp.l State.Directory+interface.Header.Names(a0), d2
+	blo.w bad
+	move.l d2, d4
+	add.l d3, d4
+	bcs.w bad
+	move.l State.Directory+interface.Header.Names(a0), d1
+	add.l State.Directory+interface.Header.NameBytes(a0), d1
+	cmp.l d1, d4
+	bhi.w bad
+	bsr.w read
+	bne.w done
+	move.l d3, d1
+	bra.w done
+bad
+	suba.l a1, a1
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d2-d4
+	tst.l d0
+	rts
+	.bend  ; symbolName
+
+; A0=State,D2=data-relative offset,D3=capsule bytes<=WINDOW_BYTES.
+; D0/CCR=status,A1=lease; others preserved. Closed-body validation belongs to templates.
+templateData	.block
+	movem.l d2/d4, -(sp)
+	move.l d2, d4
+	add.l d3, d4
+	bcs.w bad
+	cmp.l State.Directory+interface.Header.DataBytes(a0), d4
+	bhi.w bad
+	add.l State.Directory+interface.Header.Data(a0), d2
+	bcs.w bad
+	bsr.w read
+	bra.w done
+bad
+	suba.l a1, a1
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d2/d4
+	tst.l d0
+	rts
+	.bend  ; templateData
+
 ; A0=State,D2=arena-relative offset,D3=record bytes<=WINDOW_BYTES.
 ; D0/CCR=status,A1=lease; others preserved. Record decoding belongs to values.
 valueRecord	.block
@@ -651,11 +682,9 @@ valueRecord	.block
 	move.l d2, d4
 	add.l d3, d4
 	bcs.w bad
-	cmp.l State.Values+values.Header.ArenaBytes(a0), d4
+	cmp.l State.Directory+interface.Header.ArenaBytes(a0), d4
 	bhi.w bad
-	add.l State.Values+values.Header.Arena(a0), d2
-	bcs.w bad
-	add.l State.ValueOffset(a0), d2
+	add.l State.Directory+interface.Header.Arena(a0), d2
 	bcs.w bad
 	bsr.w read
 	bra.w done
@@ -683,5 +712,159 @@ clear
 	movem.l (sp)+, d1/a0-a1
 	rts
 	.bend  ; release
+	.priv
+; Registry-local immutable identities. Zero Consumer means an unused slot.
+ImportTarget	.struct
+Consumer	.long ?  ; module ordinal plus one
+Ordinal	.long ?
+Provider	.long ?
+Fragment	.long ?
+Offset	.long ?
+	.endstruct
+TARGET_BYTES = ImportTarget.Offset+4
+TARGET_SLOTS = 512
+
+	.pub
+; A0=registry,A3=caller-owned zero/live reader,D1=consumer,D2=import.
+; D1=provider,D2=fragment,D3=offset,D0/CCR=status; others preserved.
+; The registry owns successful resolutions until release. Callers obtain current
+; placement separately and retire their readers. Failed lookups are retried.
+resolveImport	.block
+	movem.l d4-d6/a0-a2, -(sp)
+	move.l d1, d4
+	move.l d2, d5
+	movea.l a0, a2
+	lea registry.State.ImportTargets(a2), a0
+	tst.l memory.Block.Pointer(a0)
+	bne.w ready
+	move.l #TARGET_SLOTS*TARGET_BYTES, d0
+	jsr memory.reserveExact
+	bne.w uncached
+ready
+	move.l d4, d6
+	mulu.l #31, d6
+	add.l d5, d6
+	andi.l #TARGET_SLOTS-1, d6
+	mulu.l #TARGET_BYTES, d6
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d6, a1
+	addq.l #1, d4
+	beq.w uncached  ; an invalid ordinal cannot match an empty slot
+	cmp.l ImportTarget.Consumer(a1), d4
+	bne.w fill
+	cmp.l ImportTarget.Ordinal(a1), d5
+	bne.w fill
+	.MEMORY_COUNTER_INC registry.ImportTargetHits
+	movem.l ImportTarget.Provider(a1), d1-d3
+	moveq #0, d0
+	bra.w done
+fill
+	movea.l a2, a0
+	bsr.w resolveUncached
+	bne.w done
+	move.l d4, ImportTarget.Consumer(a1)
+	move.l d5, ImportTarget.Ordinal(a1)
+	movem.l d1-d3, ImportTarget.Provider(a1)
+	bra.w done
+uncached
+	movea.l a2, a0
+	bsr.w resolveUncached
+done
+	movem.l (sp)+, d4-d6/a0-a2
+	tst.l d0
+	rts
+	.bend  ; resolveImport
+
+	.priv
+resolveUncached	.block
+	.MEMORY_COUNTER_INC registry.ImportTargetMisses
+	movem.l d4-d6/a0-a5, -(sp)
+	movea.l a0, a4
+	movea.l a3, a5
+	move.l d2, d4
+	movea.l a5, a0
+	movea.l a4, a1
+	bsr.w select
+	bne.w bad
+	move.l d4, d1
+	bsr.w importRow
+	bne.w bad
+	move.l interface.Import.Entity(a1), d5
+	move.l interface.Import.Dependency(a1), d1
+	bsr.w dependencyName
+	bne.w bad
+	move.l d1, d2
+	movea.l a4, a0
+	jsr registry.findObject
+	bne.w bad
+	move.l d5, d2
+	movea.l a5, a0
+	movea.l a4, a1
+	bsr.w resolveEntity
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d4-d6/a0-a5
+	tst.l d0
+	rts
+	.bend  ; resolveUncached
+
+	.pub
+; A0=caller-owned reader,A1=registry,D1=provider,D2=export entity.
+; Resolve forwarding and certify its address fragment/extent. Result as above.
+; D0/CCR=status; other registers preserved. A module-count bound rejects cycles.
+resolveEntity	.block
+	movem.l d4-d7/a0-a6, -(sp)
+	movea.l a1, a4
+	movea.l a0, a5
+	move.l d2, d5
+	move.l registry.State.Modules+memory.Block.Used(a4), d7
+	move.l #registry.MODULE_BYTES, d0
+	divu.l d0, d7
+next
+	tst.l d7
+	beq.w bad
+	subq.l #1, d7
+	move.l d1, d6
+	movea.l a5, a0
+	movea.l a4, a1
+	bsr.w select
+	bne.w bad
+	move.l d5, d1
+	bsr.w valueRow
+	bne.w bad
+	cmpi.l #values.FORWARDED_ENTITY, values.Export.Kind(a1)
+	bne.w address
+	move.l values.Export.High(a1), d5
+	move.l values.Export.Low(a1), d1
+	bsr.w dependencyName
+	bne.w bad
+	move.l d1, d2
+	movea.l a4, a0
+	jsr registry.findObject
+	bne.w bad
+	bra.w next
+address
+	cmpi.l #values.FRAGMENT_ADDRESS, values.Export.Kind(a1)
+	bne.w bad
+	move.l values.Export.High(a1), d2
+	move.l values.Export.Low(a1), d4
+	move.l d6, d1
+	movea.l a4, a0
+	jsr registry.locate
+	bne.w bad
+	cmp.l image.Block.Extent(a2), d4
+	bhi.w bad
+	move.l d4, d3
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d4-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; resolveEntity
 	.endsection
 	.endmodule

@@ -10,7 +10,15 @@ use std::collections::HashMap;
 
 use crate::families::mos6502::Operand;
 use opcore::parser::{BinaryOp, Expr};
+use package::{
+    compile_state_program, DiagnosticDescriptor, OpcpuCodecError, StateActionSpec,
+    StateDirectiveRuleSpec, StateDirectiveShape, StateDirectiveSpec, StateKeySpec, StateOptionSpec,
+    StateProgramDescriptor, StateProgramSpec, StateWriteValue,
+    MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX, MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX,
+    STATE_VM_OPCODE_VERSION_V1,
+};
 use registry::family::AssemblerContext;
+use types::hierarchy::ScopedOwner;
 
 pub const ACCUMULATOR_8BIT_KEY: &str = "m65816.accumulator_8bit";
 pub const INDEX_8BIT_KEY: &str = "m65816.index_8bit";
@@ -23,6 +31,293 @@ pub const PROGRAM_BANK_EXPLICIT_KEY: &str = "m65816.program_bank_explicit";
 pub const PROGRAM_BANK_KNOWN_KEY: &str = "m65816.program_bank_known";
 pub const DIRECT_PAGE_KEY: &str = "m65816.direct_page";
 pub const DIRECT_PAGE_KNOWN_KEY: &str = "m65816.direct_page_known";
+
+const ADDRESS_INVALIDATIONS: [(&str, &str); 3] = [
+    ("PLB", DATA_BANK_KNOWN_KEY),
+    ("PLD", DIRECT_PAGE_KNOWN_KEY),
+    ("TCD", DIRECT_PAGE_KNOWN_KEY),
+];
+
+const WIDTH_MASKS: [(&str, u8); 2] = [(ACCUMULATOR_8BIT_KEY, 0x20), (INDEX_8BIT_KEY, 0x10)];
+const WIDTH_INSTRUCTIONS: [(&str, u32); 2] = [("REP", 0), ("SEP", 1)];
+const WIDTH_ENCODINGS: [(u32, &str, u8, u32); 2] = [
+    (
+        1,
+        crate::mos6502::package_programs::ENCODING_UNSIGNED_BYTE,
+        8,
+        255,
+    ),
+    (
+        0,
+        crate::mos6502::package_programs::ENCODING_UNSIGNED_WORD,
+        16,
+        65535,
+    ),
+];
+
+pub fn immediate_width_key(mnemonic: &str) -> Option<&'static str> {
+    match mnemonic.to_ascii_uppercase().as_str() {
+        "ADC" | "AND" | "BIT" | "CMP" | "EOR" | "LDA" | "ORA" | "SBC" => Some(ACCUMULATOR_8BIT_KEY),
+        "CPX" | "CPY" | "LDX" | "LDY" => Some(INDEX_8BIT_KEY),
+        _ => None,
+    }
+}
+
+fn width_name(key: &str) -> &'static str {
+    if key == ACCUMULATOR_8BIT_KEY {
+        "Accumulator"
+    } else {
+        "Index"
+    }
+}
+
+fn width_diagnostic(key: &str, bits: u8) -> String {
+    format!(
+        "encoding.65816.{}-immediate-{bits}",
+        width_name(key).to_ascii_lowercase()
+    )
+}
+
+pub fn immediate_width_plans(key: &str) -> [String; 3] {
+    let plan = |guard: String, (_, encoding, bits, _): (_, &str, _, _)| {
+        let diagnostic = width_diagnostic(key, bits);
+        format!("{guard}{MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX}{encoding}|{diagnostic}")
+    };
+    let [narrow, wide] = WIDTH_ENCODINGS;
+    let native = format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{EMULATION_MODE_KEY}=0;");
+    [
+        plan(
+            format!("{native}{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{key}=1;"),
+            narrow,
+        ),
+        plan(
+            format!("{native}{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{key}=0;"),
+            wide,
+        ),
+        plan(
+            format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{EMULATION_MODE_KEY}=1;"),
+            narrow,
+        ),
+    ]
+}
+
+pub(super) fn diagnostics() -> Vec<DiagnosticDescriptor> {
+    WIDTH_MASKS
+        .iter()
+        .flat_map(|(key, _)| {
+            WIDTH_ENCODINGS.map(|(_, _, bits, max)| DiagnosticDescriptor {
+                code: width_diagnostic(key, bits),
+                message_template: format!(
+                    "{} immediate value {{value}} out of range (0-{max}) in {bits}-bit mode",
+                    width_name(key)
+                ),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn state_programs() -> Result<Vec<StateProgramDescriptor>, OpcpuCodecError> {
+    let profile = super::module::CPU_ID.as_str();
+    let mut keys = initial_state()
+        .into_iter()
+        .map(|(id, default)| StateKeySpec {
+            id,
+            default,
+            overrides: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    keys.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut actions = Vec::new();
+    for (mnemonic, value) in WIDTH_INSTRUCTIONS {
+        let entry = super::instructions::CPU_INSTRUCTION_TABLE
+            .iter()
+            .find(|entry| {
+                entry.mnemonic == mnemonic && entry.mode == crate::mos6502::AddressMode::Immediate
+            })
+            .expect("width instruction must have a byte immediate opcode");
+        for (key, mask) in WIDTH_MASKS {
+            actions.push(StateActionSpec {
+                head: mnemonic.to_string(),
+                opcode: entry.opcode,
+                length: 2,
+                offset: 1,
+                mask,
+                key: key.to_string(),
+                value,
+                require: Some((EMULATION_MODE_KEY.into(), 0)),
+            });
+        }
+    }
+    for (mnemonic, key) in ADDRESS_INVALIDATIONS {
+        let entry =
+            super::instructions::lookup_instruction(mnemonic, crate::mos6502::AddressMode::Implied)
+                .expect("address invalidation must have an implied encoding");
+        actions.push(StateActionSpec {
+            head: mnemonic.to_string(),
+            opcode: entry.opcode,
+            length: 1,
+            offset: 0,
+            mask: 0,
+            key: key.to_string(),
+            value: 0,
+            require: None,
+        });
+    }
+    Ok(vec![StateProgramDescriptor {
+        owner: ScopedOwner::Cpu(profile.to_string()),
+        id: "width-state".to_string(),
+        opcode_version: STATE_VM_OPCODE_VERSION_V1,
+        program: compile_state_program(&StateProgramSpec {
+            profiles: vec![profile.to_string()],
+            keys,
+            directives: directive_specs(profile),
+            capabilities: Vec::new(),
+            actions,
+        })?,
+    }])
+}
+
+fn directive_specs(profile: &str) -> Vec<StateDirectiveSpec> {
+    use StateWriteValue::{Constant, Scalar};
+
+    let rule = |names: &[&str], scalar, require_native, writes: &[(&str, StateWriteValue)]| {
+        StateDirectiveRuleSpec {
+            names: names.iter().map(|name| (*name).into()).collect(),
+            scalar,
+            allowed_profiles: vec![profile.into()],
+            require: if require_native {
+                Some((EMULATION_MODE_KEY.into(), 0))
+            } else {
+                None
+            },
+            writes: writes
+                .iter()
+                .map(|(key, value)| ((*key).into(), *value))
+                .collect(),
+        }
+    };
+    let option = |names: &[&str], scalar_atoms, rules| StateOptionSpec {
+        names: names.iter().map(|name| (*name).into()).collect(),
+        scalar_atoms,
+        rules,
+    };
+    let width = |name, key| {
+        option(
+            &[name],
+            false,
+            vec![
+                rule(&["8", "byte"], Some((8, 8)), false, &[(key, Constant(1))]),
+                rule(&["16", "word"], Some((16, 16)), true, &[(key, Constant(0))]),
+            ],
+        )
+    };
+    let bank = |names: &[&str], key, explicit, known| {
+        option(
+            names,
+            true,
+            vec![
+                rule(
+                    &["auto"],
+                    None,
+                    false,
+                    &[(explicit, Constant(0)), (known, Constant(1))],
+                ),
+                rule(
+                    &[],
+                    Some((0, 255)),
+                    false,
+                    &[(key, Scalar), (explicit, Constant(1)), (known, Constant(1))],
+                ),
+            ],
+        )
+    };
+    let dbr = bank(
+        &["dbr", "db"],
+        DATA_BANK_KEY,
+        DATA_BANK_EXPLICIT_KEY,
+        DATA_BANK_KNOWN_KEY,
+    );
+    let dp = option(
+        &["dp"],
+        true,
+        vec![rule(
+            &[],
+            Some((0, 65535)),
+            false,
+            &[
+                (DIRECT_PAGE_KEY, Scalar),
+                (DIRECT_PAGE_KNOWN_KEY, Constant(1)),
+            ],
+        )],
+    );
+    let mut directives = vec![StateDirectiveSpec {
+        id: "assume".into(),
+        shape: StateDirectiveShape::Keyed,
+        options: vec![
+            option(
+                &["e"],
+                false,
+                vec![
+                    rule(
+                        &["0", "false", "no", "off", "native"],
+                        Some((0, 0)),
+                        false,
+                        &[(EMULATION_MODE_KEY, Constant(0))],
+                    ),
+                    rule(
+                        &["1", "true", "yes", "on", "emulation", "emul"],
+                        Some((1, 1)),
+                        false,
+                        &[
+                            (EMULATION_MODE_KEY, Constant(1)),
+                            (ACCUMULATOR_8BIT_KEY, Constant(1)),
+                            (INDEX_8BIT_KEY, Constant(1)),
+                        ],
+                    ),
+                ],
+            ),
+            width("m", ACCUMULATOR_8BIT_KEY),
+            width("x", INDEX_8BIT_KEY),
+            dbr.clone(),
+            bank(
+                &["pbr", "pb"],
+                PROGRAM_BANK_KEY,
+                PROGRAM_BANK_EXPLICIT_KEY,
+                PROGRAM_BANK_KNOWN_KEY,
+            ),
+            dp.clone(),
+        ],
+    }];
+
+    for (id, key, wide) in [
+        ("al", ACCUMULATOR_8BIT_KEY, true),
+        ("as", ACCUMULATOR_8BIT_KEY, false),
+        ("xl", INDEX_8BIT_KEY, true),
+        ("xs", INDEX_8BIT_KEY, false),
+    ] {
+        directives.push(StateDirectiveSpec {
+            id: id.into(),
+            shape: StateDirectiveShape::NoOperands,
+            options: vec![option(
+                &[],
+                false,
+                vec![rule(&[], None, wide, &[(key, Constant(u32::from(!wide)))])],
+            )],
+        });
+    }
+
+    for (id, descriptor) in [("databank", dbr.clone()), ("dbank", dbr), ("dpage", dp)] {
+        directives.push(StateDirectiveSpec {
+            id: id.into(),
+            shape: StateDirectiveShape::Positional,
+            options: vec![StateOptionSpec {
+                names: vec![],
+                ..descriptor
+            }],
+        });
+    }
+    directives
+}
 
 pub fn initial_state() -> HashMap<String, u32> {
     let mut state = HashMap::new();
@@ -162,9 +457,12 @@ fn apply_mx_width_state(
     operands: &[Operand],
     state: &mut HashMap<String, u32>,
 ) {
-    if !matches!(upper_mnemonic, "REP" | "SEP") {
+    let Some((_, value)) = WIDTH_INSTRUCTIONS
+        .iter()
+        .find(|(head, _)| *head == upper_mnemonic)
+    else {
         return;
-    }
+    };
 
     // Emulation mode forces M/X to 8-bit regardless of REP/SEP effects.
     if emulation_mode_from_state(state) {
@@ -178,29 +476,19 @@ fn apply_mx_width_state(
         _ => return,
     };
 
-    if upper_mnemonic == "REP" {
-        if mask & 0x20 != 0 {
-            state.insert(ACCUMULATOR_8BIT_KEY.to_string(), 0);
-        }
-        if mask & 0x10 != 0 {
-            state.insert(INDEX_8BIT_KEY.to_string(), 0);
-        }
-    } else {
-        if mask & 0x20 != 0 {
-            state.insert(ACCUMULATOR_8BIT_KEY.to_string(), 1);
-        }
-        if mask & 0x10 != 0 {
-            state.insert(INDEX_8BIT_KEY.to_string(), 1);
+    for (key, bit) in WIDTH_MASKS {
+        if mask & bit != 0 {
+            state.insert(key.to_string(), *value);
         }
     }
 }
 
 fn apply_state_invalidations(upper_mnemonic: &str, state: &mut HashMap<String, u32>) {
-    if upper_mnemonic == "PLB" {
-        state.insert(DATA_BANK_KNOWN_KEY.to_string(), 0);
-    }
-    if matches!(upper_mnemonic, "PLD" | "TCD") {
-        state.insert(DIRECT_PAGE_KNOWN_KEY.to_string(), 0);
+    if let Some((_, key)) = ADDRESS_INVALIDATIONS
+        .iter()
+        .find(|(name, _)| *name == upper_mnemonic)
+    {
+        state.insert(key.to_string(), 0);
     }
 }
 

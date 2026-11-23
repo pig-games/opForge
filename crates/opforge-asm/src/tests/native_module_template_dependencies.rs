@@ -102,7 +102,7 @@ entry .block
     }
 }
 
-// An unrelated core-shadowing failure remains visible in both native policies.
+// The consumer resolves the provider macro; the root emits its data directive.
 pub(super) fn core_root_case() -> PrivateCase {
     let mut case = cases()
         .into_iter()
@@ -115,10 +115,8 @@ pub(super) fn core_root_case() -> PrivateCase {
     case
 }
 
-// Shared native binding gap: an unqualified enclosing constant is captured as
-// an import proxy when the module has a wildcard import. Keep this exact source
-// separate from the object-lifetime qualification, which uses a qualified name.
-pub(super) fn wildcard_parent_case() -> PrivateCase {
+// Wildcard fallback must retain lexical lookup, including declarations after use.
+fn wildcard_parent_case() -> PrivateCase {
     let mut case = cases().remove(0);
     case.name = "private-template-dependency-wildcard-parent-gap";
     case.files[1].1 = case.files[1].1.replace(
@@ -126,6 +124,20 @@ pub(super) fn wildcard_parent_case() -> PrivateCase {
         ".word RESULT,provider.EMIT",
     );
     case
+}
+
+fn wildcard_late_local_case() -> PrivateCase {
+    let mut case = wildcard_parent_case();
+    case.name = "private-template-dependency-wildcard-late-local";
+    case.files[1].1 = case.files[1].1.replace(
+        ".word RESULT,provider.EMIT",
+        ".word RESULT,provider.EMIT\nRESULT .const 7",
+    );
+    case
+}
+
+pub(super) fn wildcard_cases() -> Vec<PrivateCase> {
+    vec![wildcard_parent_case(), wildcard_late_local_case()]
 }
 
 pub(super) fn check(name: &str, binary: &[u8]) {
@@ -136,6 +148,10 @@ pub(super) fn check(name: &str, binary: &[u8]) {
     let marker = match name {
         "private-template-dependency-values"
         | "private-template-dependency-wildcard-parent-gap" => None,
+        "private-template-dependency-wildcard-late-local" => {
+            assert!(binary.windows(4).any(|bytes| bytes == [0, 7, 0, 0x11]));
+            None
+        }
         "private-template-dependency-macro" => Some(0x6a),
         "private-template-dependency-statement" => Some(0x6b),
         "private-template-dependency-directive-shadow"
@@ -166,13 +182,13 @@ fn native_module_private_template_facets_progress() {
 }
 
 #[test]
-#[ignore = "known reference binding gap: wildcard import captures enclosing RESULT as consumer.entry.result; requires FS-UAE"]
+#[ignore = "requires instrumented compact CLI; wildcard lexical ancestor and late local binding"]
 fn native_module_private_wildcard_parent_binding_gap() {
-    private_pipeline_native_cases(true, true, vec![wildcard_parent_case()]);
+    private_pipeline_native_cases(true, true, wildcard_cases());
 }
 
 #[test]
-#[ignore = "known reference gap: public byte macro breaks root data emission; requires FS-UAE"]
+#[ignore = "requires instrumented compact CLI; template visibility for the root data directive"]
 fn native_module_private_core_template_root_gap() {
     private_pipeline_native_cases(true, true, vec![core_root_case()]);
 }

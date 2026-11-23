@@ -41,7 +41,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            123400    prv  lbl 
+_65816_assume_state.start  123400    prv  lbl 
 
 Total memory is 37 bytes
 

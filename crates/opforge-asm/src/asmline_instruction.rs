@@ -298,14 +298,14 @@ impl<'a> AsmLine<'a> {
         mnemonic: &str,
         operands: &[Expr],
     ) -> Option<LineStatus> {
-        let model = self.opthread_execution_model.as_ref()?;
+        let model = self.current_runtime_model()?;
         let resolved = model.resolve_pipeline(self.cpu.as_str(), None).ok()?;
         if !vm::rollout::package_runtime_pre_callback_enabled_for_family(&resolved.family_id) {
             return None;
         }
 
         match vm::vm_opasm::encode_instruction_from_exprs_with_effects(
-            model,
+            &model,
             self.cpu.as_str(),
             None,
             mnemonic,
@@ -366,9 +366,13 @@ impl<'a> AsmLine<'a> {
                             None,
                         ));
                     };
-                    let Some(output_fixup) =
-                        self.hunk_abs32_output_fixup(offset, fixup.encoded_addend, fixup.target)
-                    else {
+                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
+                        offset,
+                        fixup.encoded_addend,
+                        fixup.target,
+                        fixup.endian,
+                        OutputFixupSource::Instruction,
+                    ) else {
                         return Some(self.failure(
                             LineStatus::Error,
                             AsmErrorKind::Instruction,
@@ -702,7 +706,7 @@ impl<'a> AsmLine<'a> {
             ));
         }
 
-        let Some(model) = self.opthread_execution_model.as_ref() else {
+        let Some(model) = self.current_runtime_model() else {
             return Some(self.failure(
                 LineStatus::Error,
                 AsmErrorKind::Instruction,
@@ -716,7 +720,7 @@ impl<'a> AsmLine<'a> {
 
         let vm_start = std::time::Instant::now();
         let vm_res = vm::vm_opasm::encode_instruction_from_exprs(
-            model,
+            &model,
             self.cpu.as_str(),
             None,
             mnemonic,
@@ -1571,9 +1575,13 @@ impl<'a> AsmLine<'a> {
                     None,
                 ));
             };
-            let Some(output_fixup) =
-                self.hunk_abs32_output_fixup(offset, fixup.encoded_value, fixup.target_section)
-            else {
+            let Some(output_fixup) = self.hunk_abs32_output_fixup(
+                offset,
+                fixup.encoded_value,
+                fixup.target_section,
+                EncodingEndian::Big,
+                OutputFixupSource::Instruction,
+            ) else {
                 return Err(self.failure(
                     LineStatus::Error,
                     AsmErrorKind::Instruction,
@@ -2080,11 +2088,10 @@ impl<'a> AsmLine<'a> {
         mnemonic: &str,
         operands: &[Expr],
     ) -> Option<LineStatus> {
-        let model = self.opthread_execution_model.as_ref()?;
+        let model = self.current_runtime_model()?;
         let vm_start =
             crate::phase_profile::path_profile_is_enabled().then(std::time::Instant::now);
-        let vm_result = vm::vm_opasm::encode_instruction_from_exprs_with_effects(
-            model,
+        let vm_result = model.encode_source_instruction_from_exprs_with_effects(
             self.cpu.as_str(),
             None,
             mnemonic,
@@ -2154,9 +2161,13 @@ impl<'a> AsmLine<'a> {
                             None,
                         ));
                     };
-                    let Some(output_fixup) =
-                        self.hunk_abs32_output_fixup(offset, fixup.encoded_addend, fixup.target)
-                    else {
+                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
+                        offset,
+                        fixup.encoded_addend,
+                        fixup.target,
+                        fixup.endian,
+                        OutputFixupSource::Instruction,
+                    ) else {
                         return Some(self.failure(
                             LineStatus::Error,
                             AsmErrorKind::Instruction,
@@ -2176,6 +2187,18 @@ impl<'a> AsmLine<'a> {
                 &format!("No instruction found for {}", mnemonic.to_ascii_uppercase()),
                 None,
             )),
+            Err(vm::runtime_error::RuntimeBridgeError::InstructionDiagnostic(diagnostic)) => Some(
+                self.failure_at(
+                    LineStatus::Error,
+                    AsmErrorKind::Instruction,
+                    &diagnostic.message,
+                    None,
+                    diagnostic
+                        .span
+                        .map(|span| span.col_start)
+                        .or_else(|| self.line_end_span.map(|span| span.col_start)),
+                ),
+            ),
             Err(err) => Some(self.failure(
                 LineStatus::Error,
                 AsmErrorKind::Instruction,
@@ -2279,7 +2302,7 @@ impl<'a> AsmLine<'a> {
             ));
         }
 
-        if self.opthread_execution_model.is_none() && family_runtime_authoritative {
+        if self.current_runtime_model().is_none() && family_runtime_authoritative {
             return Some(self.failure(
                 LineStatus::Error,
                 AsmErrorKind::Instruction,
@@ -2291,19 +2314,19 @@ impl<'a> AsmLine<'a> {
             ));
         }
 
-        let model = self.opthread_execution_model.as_ref()?;
+        let model = self.current_runtime_model()?;
 
         let runtime_expr_force_host =
             self.portable_expr_runtime_force_host_for_family(pipeline.family_id.as_str());
         let strict_runtime_parse_resolve =
-            vm::vm_opasm::expr_resolution_is_strict_for_family(model, pipeline.family_id.as_str())
+            vm::vm_opasm::expr_resolution_is_strict_for_family(&model, pipeline.family_id.as_str())
                 && vm_instruction_runtime_supported_for_cpu;
         let runtime_expr_bytes_authoritative = (strict_runtime_parse_resolve
             || family_runtime_authoritative)
             && !runtime_expr_force_host;
         let runtime_expr_vm_path_enabled = runtime_expr_bytes_authoritative;
         let runtime_expr_selector_gate_only = runtime_expr_vm_path_enabled
-            && vm::vm_opasm::selector_gate_only_expr_runtime_for_cpu(model, self.cpu.as_str());
+            && vm::vm_opasm::selector_gate_only_expr_runtime_for_cpu(&model, self.cpu.as_str());
         if !runtime_expr_vm_path_enabled {
             return None;
         }
@@ -2313,7 +2336,7 @@ impl<'a> AsmLine<'a> {
         let runtime_expr_operands = runtime_expr_operands_storage.as_deref().unwrap_or(operands);
         let vm_start = std::time::Instant::now();
         let vm_res = vm::vm_opasm::encode_instruction_from_exprs_with_effects(
-            model,
+            &model,
             self.cpu.as_str(),
             None,
             mapped_mnemonic,
@@ -2389,9 +2412,13 @@ impl<'a> AsmLine<'a> {
                             None,
                         ));
                     };
-                    let Some(output_fixup) =
-                        self.hunk_abs32_output_fixup(offset, fixup.encoded_addend, fixup.target)
-                    else {
+                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
+                        offset,
+                        fixup.encoded_addend,
+                        fixup.target,
+                        fixup.endian,
+                        OutputFixupSource::Instruction,
+                    ) else {
                         return Some(self.failure(
                             LineStatus::Error,
                             AsmErrorKind::Instruction,
@@ -2419,7 +2446,7 @@ impl<'a> AsmLine<'a> {
             Ok(None) => {
                 let defer_to_native_diagnostics =
                     vm::vm_opasm::defer_native_diagnostics_on_expr_none(
-                        model,
+                        &model,
                         pipeline.family_id.as_str(),
                     );
                 if family_runtime_authoritative
@@ -2458,7 +2485,7 @@ impl<'a> AsmLine<'a> {
         operands: &[Expr],
         resolved_operands: &dyn OperandSet,
     ) -> Option<LineStatus> {
-        let model = self.opthread_execution_model.as_ref()?;
+        let model = self.current_runtime_model()?;
 
         let vm_instruction_runtime_supported_for_cpu =
             !self.cpu.as_str().eq_ignore_ascii_case("45gs02");
@@ -2468,12 +2495,12 @@ impl<'a> AsmLine<'a> {
 
         let strict_runtime_vm_programs = family_runtime_authoritative
             || (vm::vm_opasm::expr_resolution_is_strict_for_family(
-                model,
+                &model,
                 pipeline.family_id.as_str(),
             ) && vm_instruction_runtime_supported_for_cpu);
         let vm_start = std::time::Instant::now();
         let vm_res = vm::vm_opasm::encode_instruction(
-            model,
+            &model,
             self.cpu.as_str(),
             None,
             mapped_mnemonic,

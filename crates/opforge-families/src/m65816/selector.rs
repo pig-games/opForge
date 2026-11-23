@@ -98,13 +98,9 @@ impl VmSelectorAdapter {
     }
 
     pub fn encode_immediate(self, value: i64, upper_mnemonic: &str) -> Result<Vec<u8>, String> {
-        let acc_imm = matches!(
-            upper_mnemonic,
-            "ADC" | "AND" | "BIT" | "CMP" | "EOR" | "LDA" | "ORA" | "SBC"
-        );
-        let idx_imm = matches!(upper_mnemonic, "CPX" | "CPY" | "LDX" | "LDY");
+        let width_key = state::immediate_width_key(upper_mnemonic);
 
-        if acc_imm {
+        if width_key == Some(state::ACCUMULATOR_8BIT_KEY) {
             if self.accumulator_is_8bit {
                 if !(0..=0xFF).contains(&value) {
                     return Err(format!(
@@ -123,7 +119,7 @@ impl VmSelectorAdapter {
             return Ok(encode_le_bytes(value as u32, 2));
         }
 
-        if idx_imm {
+        if width_key == Some(state::INDEX_8BIT_KEY) {
             if self.index_is_8bit {
                 if !(0..=0xFF).contains(&value) {
                     return Err(format!(
@@ -342,10 +338,6 @@ where
                 upper_mnemonic,
                 true,
             )?]
-        }
-        "imm_mx" => {
-            let expr0 = expr0.ok_or_else(|| "missing immediate operand".to_string())?;
-            vec![adapter.encode_immediate(eval_expr(expr0)?, upper_mnemonic)?]
         }
         _ => return Ok(None),
     };

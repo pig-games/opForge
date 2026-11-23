@@ -1,16 +1,19 @@
-; Owned lexical copies, physical module retirement and cross-module late edits.
+; Copied lexical identities, bounded names, resident entries and late edits.
 ; @opforge-owner: opforge.tests.assembler.lexical_store_probe
 	.module opforge.tests.assembler.lexical_store_probe
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as store
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
-	.use opforge.assembler.prepare.record_store as backing
+	.use opforge.platform.paged_store as pager
 OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
 ; Private entry/name payload exceeds the prepared-source store's old 3 MiB cap.
 COUNT = 12000
 NAME_LENGTH = 255
+ENTRIES_PER_PAGE = pager.PAGE_BYTES/records.ENTRY_BYTES
+ENTRY_PAGES = (COUNT+ENTRIES_PER_PAGE-1)/ENTRIES_PER_PAGE
+ENTRY_CAPACITY = ENTRY_PAGES*pager.PAGE_BYTES
 	.pub
 	.section code, kind=code
 ; D0/CCR=status; others preserved. Always releases storage and DOS ownership.
@@ -46,12 +49,11 @@ fillName
 	moveq #0, d0
 	jsr store.appendEntry
 	bne.w finish
-	move.w #1, Owners
 	movea.l DosBase, a1
 	lea Scratch, a2
 	jsr store.configure
 	bne.w finish
-	cmpi.l #store.MAX_LOGICAL_BYTES, store.State.Backing+backing.State.Limit(a0)
+	cmpi.l #store.NAME_LIMIT, store.State.Names+pager.State.Limit(a0)
 	bne.w finish
 	moveq #1, d6
 append
@@ -69,28 +71,52 @@ append
 	move.l d6, d0
 	jsr store.appendEntry
 	bne.w finish
-	move.l d6, d0
-	add.l d0, d0
-	lea Owners, a1
-	move.w #1, 0(a1, d0.l)
 	addq.l #1, d6
 	cmpi.l #COUNT, d6
 	blo.w append
-	; The first interface remains resident; all other names/entries spill.
-	move.w #1, Flags
-	lea Owners, a1
-	lea Flags, a2
-	moveq #9, d0  ; public/module interface facets in this metadata fixture
-	jsr store.seal
+	; Names retain bounded backing; every dense semantic row remains resident.
+	; Prior RAM row0 keeps its identity when only spelling backing attaches.
+	cmpi.l #COUNT*NAME_LENGTH, store.State.Names+pager.State.LogicalUsed(a0)
 	bne.w finish
-	cmpi.l #3*memory.LIMIT, store.State.Backing+backing.State.LogicalUsed(a0)
-	bls.w finish
-	tst.l store.State.ActiveEntries+memory.Block.Pointer(a0)
+	cmpi.l #COUNT*records.ENTRY_BYTES, store.State.Entries+pager.State.LogicalUsed(a0)
 	bne.w finish
-	tst.l store.State.ActiveNames+memory.Block.Pointer(a0)
-	bne.w finish
-	cmpi.l #backing.PAYLOAD_BUDGET, store.State.Backing+backing.State.Reserved(a0)
+	cmpi.l #store.NAME_BUDGET, store.State.Names+pager.State.Reserved(a0)
 	bhi.w finish
+	tst.l store.State.Entries+pager.State.Configured(a0)
+	bne.w finish
+	cmpi.l #ENTRY_CAPACITY, store.State.Entries+pager.State.Reserved(a0)
+	bne.w finish
+	cmpi.l #ENTRY_PAGES*pager.ROW_BYTES, store.State.Entries+pager.State.Directory+memory.Block.Used(a0)
+	bne.w finish
+	movea.l store.State.Entries+pager.State.Directory+memory.Block.Pointer(a0), a1
+	moveq #0, d4
+	move.l #COUNT, d5
+	moveq #ENTRY_PAGES-1, d6
+entryRow
+	tst.l pager.Row.Storage+memory.Block.Pointer(a1)
+	beq.w finish
+	cmpi.l #pager.PAGE_BYTES, pager.Row.Storage+memory.Block.Capacity(a1)
+	bne.w finish
+	tst.l pager.Row.Backed(a1)
+	bne.w finish
+	cmp.l pager.Row.Base(a1), d4
+	bne.w finish
+	move.l d5, d0
+	cmpi.l #ENTRIES_PER_PAGE, d0
+	bls.w lastRow
+	move.l #ENTRIES_PER_PAGE, d0
+lastRow
+	sub.l d0, d5
+	mulu.w #records.ENTRY_BYTES, d0
+	cmp.l pager.Row.Storage+memory.Block.Used(a1), d0
+	bne.w finish
+	cmp.l pager.Row.Live(a1), d0
+	bne.w finish
+	add.l d0, d4
+	adda.w #pager.ROW_BYTES, a1
+	dbra d6, entryRow
+	tst.l d5
+	bne.w finish
 	moveq #0, d6
 read
 	lea Entry, a1
@@ -123,12 +149,7 @@ read
 	move.l #COUNT, d0
 	jsr store.appendEntry
 	bne.w finish
-	move.w #1, Owners+COUNT*2
-	move.w #1, Flags+COUNT*2
-	lea Owners, a1
-	lea Flags, a2
-	moveq #9, d0
-	jsr store.seal
+	cmpi.l #ENTRY_CAPACITY, store.State.Entries+pager.State.Reserved(a0)
 	bne.w finish
 	lea Entry, a1
 	move.l #COUNT-1, d0
@@ -146,9 +167,33 @@ read
 	bne.w finish
 	cmpi.b #65, NAME_LENGTH-1(a1)
 	bne.w finish
+	; A late low-index overwrite preserves both earlier and appended entries.
+	moveq #0, d0
+	lea Entry, a1
+	jsr store.readEntry
+	bne.w finish
+	move.w #5678, records.Entry.Target(a1)
+	moveq #0, d0
+	jsr store.writeEntry
+	bne.w finish
+	moveq #0, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #5678, records.Entry.Target(a1)
+	bne.w finish
+	move.l #COUNT-1, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #1234, records.Entry.Target(a1)
+	bne.w finish
+	move.l #COUNT, d0
+	jsr store.readEntry
+	bne.w finish
+	cmpi.w #1234, records.Entry.Target(a1)
+	bne.w finish
 	; The numeric post-binding frontier retires names while entries remain valid.
 	jsr store.retireNames
-	tst.l store.State.RetainedNames+memory.Block.Pointer(a0)
+	tst.l store.State.Names+pager.State.Reserved(a0)
 	bne.w finish
 	move.l #COUNT-1, d0
 	lea Entry, a1
@@ -162,11 +207,6 @@ read
 	jsr store.copyName
 	beq.w finish
 	jsr store.check
-	beq.w finish
-	lea Owners, a1
-	lea Flags, a2
-	moveq #9, d0
-	jsr store.seal
 	beq.w finish
 	; Count is exclusive; invalid numeric access cannot expose storage.
 	move.l #COUNT+1, d0
@@ -207,7 +247,5 @@ State	.res byte, store.STATE_BYTES
 Entry	.res byte, records.ENTRY_BYTES
 Name	.res byte, records.NAME_BYTES
 Copy	.res byte, records.NAME_BYTES
-Owners	.res word, COUNT+1
-Flags	.res word, COUNT+1
 	.endsection
 	.endmodule

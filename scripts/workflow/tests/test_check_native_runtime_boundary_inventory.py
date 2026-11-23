@@ -14,14 +14,31 @@ class NativeRuntimeBoundaryInventoryTests(unittest.TestCase):
         self.assertEqual(validate(), [])
 
     def test_audit_set_covers_promoted_orchestration_packages_and_vms(self):
-        self.assertEqual(len(TARGETS), 26)
+        self.assertEqual(len(TARGETS), 43)
         for module in (
             "opforge.assembler.driver", "opforge.assembler.prepare.frontend",
+            "opforge.assembler.prepare.operand_surface",
+            "opforge.vm.prvm.operand_surface",
+            "opforge.assembler.modules.template_format",
+            "opforge.assembler.output.artifacts",
+            "opforge.assembler.modules.interfaces",
+            "opforge.assembler.modules.incremental",
+            "opforge.assembler.source.paths",
+            "opforge.assembler.source.captures",
+            "opforge.assembler.source.record_sink",
+            "opforge.assembler.source.replay",
+            "opforge.assembler.modules.producer",
+            "opforge.assembler.source.acquisition",
+            "opforge.assembler.modules.configuration",
+            "opforge.assembler.source.program",
             "opforge.assembler.layout.assembly", "opforge.packages.loader",
             "opforge.packages.validation", "opforge.vm.exvm.runtime",
             "opforge.vm.encoding.runtime", "opforge.vm.value.runtime",
-            "opforge.vm.exprvm.i64_math", "opforge.cli.entry",
+            "opforge.vm.exprvm.i64_math", "opforge.vm.exprvm.values_runtime",
+            "opforge.cli.entry",
             "opforge.assembler.symbols.imports",
+            "opforge.assembler.symbols.preparation_values",
+            "opforge.assembler.symbols.lexical_store",
         ):
             self.assertIn(module, TARGETS)
 

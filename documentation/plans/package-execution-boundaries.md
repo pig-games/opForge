@@ -24,6 +24,22 @@ and the shared driver in
 target-specific selection and encoding behind package-owned data and their
 specialized VM or assembler services.
 
+State directives such as 65816 `.assume` use package-declared operand shapes,
+aliases, ranges, state requirements and ordered writes. Shared preparation
+recognizes the declared shape, binds scalar expressions and retains their
+prepared operands. The live layout session evaluates them using its current
+symbols and applies a directive's writes atomically. Instruction state
+effects use the same active state and can require a packaged state value.
+The current native package carries this state table.
+
+In BS45, a selector can supply a second scalar to a value program from the
+logical PC, a numeric state slot or the existing expression observations.
+ValueVM receives only the scalar inputs and performs packaged arithmetic and
+range checks. The selector records position dependence for layout. The 65816
+package uses this path for bank and direct-page selection and declares its
+instruction effects through the same state plan. Regenerate external packages
+when updating a native deployment to BS45.
+
 ## Focused evidence and limits
 
 [`native_shared_directive_boundary.rs`](../../crates/opforge-asm/src/tests/native_shared_directive_boundary.rs)

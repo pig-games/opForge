@@ -1,5 +1,13 @@
 # Stored module assembly interfaces
 
+This implementation retains the 84-byte directory and bounded-reader contract
+below. Lexical-journal removal and complete cold/warm self-hosting are qualified
+on the maintained 8 MiB Workbench configuration.
+The earlier owner-aware binding prototype remains separately checkpointed and
+unqualified: see its [disposition](native-module-binding.md). Its different
+100-byte directory is not used by this branch or the generated
+[layout table](../architecture/native-ofma-layout.md).
+
 ## Current architecture
 
 Ordinary native CLI assembly uses the bounded module pipeline. `opforge src`
@@ -10,19 +18,36 @@ include paths neither replace the default root nor select another cache. Include
 resolve relative to their containing files. Library callers leaving
 `Frame.CaptureDirectory` null retain the resident reference route.
 
-Each admitted private module publishes a current-build `.ofm` containing linker
-data and a pointer-free assembly interface. The producer closes values and
-templates before publication; consumers resolve numeric bindings through the
-shared provider and registry on demand. The final linker owns fragments,
-placement, relocations and Hunk output. The root remains in the shared final
-driver. The private compiler/image fallback and `--reference-modules` replay
-policy remain distinct mechanisms; reference policy disables incremental reuse.
+The current native implementation publishes one `.ofm` per admitted private
+module. It carries linker data and a pointer-free assembly interface. Values and
+templates close before publication; consumers resolve numeric bindings through
+the shared provider and registry on demand. One object occurrence is stored at
+the same publication position as its source occurrence. The existing selection
+queue carries source and object whole-owner nodes; owner zero is unconditional
+for each active object occurrence. Relocation edges are followed directly from
+OFMI/OFMA data, without a carrier, synthetic wrapper, import-root map or OFIP
+sidecar. The final linker owns fragments, placement, relocations and Hunk
+output. The root remains in the shared final driver. The private compiler/image
+fallback and `--reference-modules` replay policy remain distinct mechanisms;
+reference policy disables incremental reuse. The full current-source cold/warm self-host passes on the maintained 8 MiB
+Workbench setup; exact scope and remaining gaps are in the
+[structural simplification status](native-structural-evolution.md).
 
-Current full-source proof and input identities are maintained in
-[the native assembler state](native-runtime-reset.md#current-product-state) and
-[runtime and memory status](native-performance-diagnosis.md). The latest stored
-snapshot has **190 objects / 1,655,184 bytes**, with all 190 reused warm. This is
-an object inventory, not a peak-memory measurement.
+`source.program` is the sole authority for configured module order before root
+macro execution. Records arrive in publication
+order. `SELECTED`/`ENTRY_FILE` retains root eligibility and `ModuleStarts` retains
+execution boundaries; no second ordering or mapped-view stage reorders records. The record sink retains compact
+origin-run provenance and does not carry configured file spans.
+
+Current-source qualification identities and the separate identical-input
+runtime/heap comparison are maintained in the
+[structural status](native-structural-evolution.md) and
+[runtime and memory status](native-performance-diagnosis.md).
+
+The [journal removal](native-structural-evolution.md#lexical-journal-removal) retains
+consumer hydration, foreign definition installation and the reference object
+layouts. It does not adopt the larger binding prototype's owner-aware VM or dense
+directory. The following contract describes the qualified implementation.
 
 ### Serialized layouts and identities
 
@@ -32,21 +57,39 @@ validate containers; they do not select VM versions or legacy executors.
 
 | Region | Header | Contents |
 | --- | ---: | --- |
-| `OFMA` | 48 bytes | Total size; value/template offsets and sizes; dependency/import counts and offsets; filename arena offset and size |
-| `OFMS` | 40 bytes | Total size; export/member counts and offsets; name and compound-value arenas |
-| `OFTM` | 44 bytes | Total size; base; binding directory and names; template rows and closed preparation data |
+| `OFMI` | 48 bytes | Total size; block/relocation and payload offsets; OFMA offset/size; declared-section offset/count; exact package CPU reset |
+| `OFMA` | 92 bytes | One finalized directory for dependencies, imports, exports, members, template bindings, templates and output Symbols; shared spellings, compact values and closed template data |
 
 `OFMA` dependency rows are 8 bytes: filename offset and length. Import rows are
 8 bytes: zero-based external dependency ordinal and provider-local entity ID.
 Template closure origins reserve zero for self and use external ordinal plus one.
-`OFMS` export rows are 28 bytes (ID, name/length, kind, low/high payload and
-provenance); member rows are 12 bytes (ID and name/length). `OFTM` rows are
+Export rows are 28 bytes (ID, name/length, kind, low/high payload and
+provenance); member rows are 12 bytes (ID and name/length). Symbols rows are
+28 bytes (full name/length, visibility, declaration selection owner, projection
+kind, u32 value/addend and target fragment), enumerated by ordinal. Runtime
+declaration IDs do not identify dynamic output occurrences. Symbols do not widen
+Exports/Bindings eligibility. Module compilation publishes rows from successful
+declarations, and map output resolves included rows against final placement.
+The closed template envelope uses the OFMC discriminator and carries bounded
+name spans in the existing plans. Template rows are
 28 bytes: closed capsule offset/size, capsule-local name ID, optional statement
 metadata offset/size, provider-local template entity and public/private visibility.
-The authoritative layouts are
-[assembly_interface.asm](../../native/motorola68000/amigaos/assembler/modules/assembly_interface.asm),
-[semantic_exports.asm](../../native/motorola68000/amigaos/assembler/modules/semantic_exports.asm)
-and [templates.asm](../../native/motorola68000/amigaos/assembler/modules/templates.asm).
+The authoritative OFMA field table is
+[generate_ofma_layout.py](../../scripts/generate_ofma_layout.py), which generates
+[native declarations](../../native/motorola68000/amigaos/assembler/modules/assembly_interface_layout.i),
+bounded Rust accessors and a [field reference](../architecture/native-ofma-layout.md).
+The builder ABI stays in `assembly_interface.asm`; value and template validation
+remain with their specialized owners. There are no nested value/template headers
+or legacy readers. Directory and spelling offsets use the interface base;
+compound descriptors use the value arena base and capsules use the template data
+base. The writer finalizes rows before writing the one interface tail directly
+into OFMI.
+
+The active OFMI section directory starts at header offset 36, with its count at
+40 and reset field at 44. Each declared-section row is 268 bytes: a 256-byte
+name followed by byte-size, alignment and kind. There are no reserved rows;
+the declared count controls the directory, and empty declared sections remain
+present.
 
 Provider-local numeric IDs preserve nominal schema/member identity through
 compound cells and template closure. Alias spellings are consumer-local bindings;
@@ -55,10 +98,28 @@ resolves hash collisions. Public value and template facets remain independent.
 Provider declaration binding is separate from caller arguments and template
 hygiene; signatures, defaults and declaration context survive publication.
 
+A template may shadow a directive where the definition is lexically visible
+or available through the caller's imports. The role probe queries resident
+declarations through the same import routing used by call expansion. Actual
+calls can still acquire stored definitions through existing dependency
+admission. In both module modes, the consumer can invoke its provider's
+`.byte` macro and the root can emit data with its own `.byte` directive.
+
+After declarations are available, wildcard value proxies check their
+original lexical binding and enclosing scopes before looking up imported
+exports. A later local declaration takes precedence. The proxy retains
+its origin and carries the chosen target into the existing remap and
+module export steps. The same consumer publishes its private object and
+produces the same binary and Hunk in reference mode.
+
+The [Rust inspection and fragment-linking boundary](../architecture/native-stored-module-rust.md)
+reads these stored contracts directly while keeping source assembly independent.
+It validates structural transport, not complete value/template VM semantics.
+
 ## Bounded consumer access
 
-The reader owns one 64 KiB window. Value and template carriers are independently
-capped at 64 KiB each. An active consumer's module table has 8-byte rows and its
+The reader owns one 64 KiB window. Owned value descriptors and template capsules
+are independently capped at 64 KiB each. An active consumer's module table has 8-byte rows and its
 binding table has 24-byte rows, each capped at 64 KiB. These exclude the registry's
 resident link metadata.
 
@@ -68,18 +129,96 @@ resident link metadata.
 | Binding | Provider, entity, consumer ID, kind, wrapper, ready state | 24 |
 
 Bindings materialize only on value/member/template demand; provider interfaces
-remain immutable. Private lexical scratch spills combined active entry/name
-payload at 64 KiB. Its prepared-store payload cache is capped at 128 KiB (four
-32 KiB pages). The header reader serves covered object-header ranges from retained
-link metadata and validates the assembly directory through the existing window,
-without additional heap capacity.
+remain immutable. Lexical scratch has independent name and entry owners over
+[`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm),
+with independent lifetimes. Names use a 64 KiB resident payload budget when
+scratch backing is attached; semantic entries remain in the existing 32 KiB RAM
+chunks until scope release. Whole 36-byte entries give 910 entries per chunk;
+the logical 65,535-entry limit permits at most 2,392,064 B of entry payload per
+owner, plus directory metadata. Simultaneous scopes contribute separately to peak
+memory. Capture and prepared records use the same page engine with their own
+budgets; lexical storage has no active/retained tiers or prepared-store dependency.
+RAM lexical owners need no DOS context. Attaching spelling backing preserves prior
+identities and payloads; it does not attach the entry owner to disk.
 
-These are consumer bounds. The producer still temporarily overlaps full semantic
-and facet owners, the combined interface and final image. It is not a streaming
-writer and does not guarantee a 512 KiB combined replacement ceiling. Interface
-construction is transactional: validation failure leaves the destination empty;
-borrowed input owners remain valid through construction and transfer occurs only
-on success.
+Lexical readers copy rows and spellings into caller-owned buffers; edits commit
+through `writeEntry`. `Entry.Name` remains a canonical lexical identity, including
+aliases to another row's spelling. Configuration-to-semantic transfer preserves
+`Entry.Leaf` when creating a canonical identity: it distinguishes an implicit
+module prefix from an explicitly dotted source spelling. Existing destination
+identities retain their own boundary. Rebinding the full canonical name alone
+would turn bare `Data` into apparent source spelling `main.Data`, breaking
+literal section-keyword matching after a typed `.use`.
+
+Each eight-byte resident bridge row holds a folded spelling hash, bucket link
+and name-pager offset. Fixed-size semantic rows
+use the checked identity times entry size as their logical pager offset. Bucket
+links are independent of payload proxy chains. There is no incremental mutation
+subscription. Storage failures remain sticky. Name retirement releases only the
+name owner; entry copies remain available for later numeric consumers, and the
+numeric block index owns a separate Block.
+
+The header reader serves covered object-header ranges from retained link metadata
+and validates the assembly directory through the existing window, without
+additional heap capacity. Its stored-interface lease is separate from lexical
+pager ownership.
+
+`interface_store.acquireValue` resolves a provider-local entity in the selected
+immutable stored module. It returns a caller-owned export snapshot and a bounded
+borrow of the complete descriptor; scalars and fragment addresses return no
+descriptor. `OK`, `NOT_FOUND` and `INVALID` distinguish successful acquisition,
+an absent entity and malformed data/storage failure. Failed acquisition clears
+its valid caller-provided output storage. Forwarded entities must be routed to
+their owning provider before acquisition.
+
+Every reader operation, selection or release may invalidate a borrowed descriptor.
+Active binding hydration copies only that descriptor before prebinding can visit
+another provider; it no longer manufactures an OFMS header or copies the source
+spelling. Assembly seeding consumes the same acquisition boundary and copies into
+its value owner before remapping. `scope.demand` accepts the checked row and owned
+descriptor directly; `remap.copyValue` copies only the demanded descriptor. The retired whole-image
+copy/remap API is removed; complete-container validation remains at the reader
+boundary. Template capsules still require their owned
+copy across closure visits; declaration identities are not consumer binding IDs.
+
+These are consumer bounds, not a streaming-writer guarantee. The private producer
+now has an explicit numeric seal after layout and row finalization:
+
+- Retire records, indexes, parameters, symbols, working typed values, metadata and
+  temporary layout geometry/proof tables. Clear their borrowed views.
+- Retain output payloads, immutable layout inputs/relocations and fragment count,
+  canonical export/member rows, compact reachable values and closed templates
+  for serialization.
+- Measure the interface, allocate OFMI, then write directly into its tail. No
+  separately serialized value, template or whole-interface image overlaps OFMI.
+- Transfer the completed image only on success;
+  repeated cleanup remains safe after a rejected callback or serializer failure.
+
+`compiler.Context.CaptureTemplates` requests public-template capture into the
+stored interface. The compiler returns one finalized image; its header identifies
+the validated interface tail. A consumer borrows that region while the image is
+live, or reads the same stored directory through existing bounded readers.
+There is no optional standalone result, extra interface allocation or implicit
+capture request. Component probes inspect the actual tail and retain serialization
+failure, cleanup and repeated-reuse checks. The compiler context is 52 bytes;
+its callbacks and raw-text/replay input contracts are unchanged.
+A failing lexical-detach callback does not prevent frontend cleanup, and its
+original failure remains the reported status.
+
+This makes retirement explicit without claiming a global peak reduction: the
+measured self-host peak occurs before this seal. See the
+[capacity result](native-performance-diagnosis.md#numeric-sealing-capacity-s2).
+Interface construction remains transactional; validation failure leaves the
+destination empty and required input owners remain valid until their copy succeeds.
+
+Actual root-expression address bindings remain in the registry, and template
+aliases retain their lexical owner. Private address relocations resolve directly
+through provider/entity identity and require fragment certification by the
+immutable export; they do not manufacture an intermediate address binding.
+Fragment placement and emission helpers live in `layout/object_link.i`, alongside
+selection support in `layout/object_selection.i`. Shared immutable-template
+format validation is isolated in `modules/template_format`; frontend capture
+remains a separate operation.
 
 ## Supported semantic boundary
 
@@ -101,9 +240,12 @@ are in [preparation ownership](native-lazy-preparation.md).
 
 `--incremental-dir DIR` selects another persistent cache; `--rebuild` forces fresh
 module assembly. An `.ofi` companion records acquisition dates/sizes, dependency
-build generations, configuration identity and the pointer-free publication
-inventory needed to restore section/linker bindings. The object/interface layouts
-remain unchanged.
+build generations, explicit configuration inputs, origin guards and image
+information. Validity depends on package, source, configuration, dependency
+generation and image information. No publication inventory is persisted; current
+`Request.Rows` reconstructs the dependency graph, preserving aliases, order and
+duplicates. Image replacement remains atomic, and `--rebuild`, cold and warm
+semantics are unchanged.
 
 Freshness requires exact source timestamps and sizes, not hashes or content
 comparison; backdated edits invalidate too. The acquired input set must still
@@ -112,17 +254,17 @@ selection. A rebuilt dependency invalidates consumers even within one timestamp
 tick. Tool/package compatibility uses binary identities: an identical rebuilt
 assembler does not miss merely because its file date changed.
 
-The conservative key includes the complete ambient configuration/lexical identity
-table and ordered source-origin/path inventory. Unrelated configuration changes
-may therefore miss. Closed templates retain numeric declaration origins, so an
-include ordinal cannot silently bind to another path. Discovery canonicalizes
-candidate paths before assigning opaque origins, preserves the entry file in slot
-zero and leaves explicit search-root order and dependency execution order intact.
+The key records the actual private seed inputs: typed parameter rows/arena,
+section state, canonical parameter/owner/nominal/member/map names and leaf
+boundaries, and configured provider names in request order. Raw IDs alone do not
+prove their name meanings. The ambient lexical table is neither persisted nor
+observed. Discovery canonicalization, explicit search-root order and publication
+order remain unchanged.
 
-A hit skips private module compilation, restores owner/section inventory, rebinds
-provider-local imports to fresh linker IDs and enters the ordinary registry.
-Discovery, configuration and final linking still execute; modules outside private
-admission, including the shared root driver, execute normally.
+A hit skips private module compilation, rebinds provider-local imports to fresh
+linker IDs and enters the ordinary registry. Discovery and configuration execute
+before per-module reuse. Final linking always executes; modules outside private admission,
+including the shared root driver, execute normally.
 
 Disk-backed builds use a single persistent `build/ofm` object set for reuse and
 final linking. Cache hits and persisted rebuilds transfer the existing image to
@@ -136,7 +278,7 @@ structurally invalid data rebuilds; optional metadata failure leaves a module
 uncached. Startup cache unavailability permits ordinary resident or scratch-backed
 assembly. Once the disk-backed registry adopts the shared directory, invalidation
 or object-write failure fails the build, rather than pairing stale metadata with
-changed bytes. Registry rollback does not delete adopted persistent objects.
+changed bytes. Registry release preserves completed module objects.
 Reuse becoming unavailable after disk configuration still invalidates the matching
 marker before replacement. **One writer per directory is required.** Deleting
 `build/ofm` resets the cache.
@@ -148,33 +290,69 @@ case folding and truncation; full module/configuration identities in the key
 validate reuse. Discovery-order changes can cause safe misses. `.ofi` replaces
 the final suffix byte. The implementation is
 [object_store.asm](../../native/motorola68000/amigaos/assembler/modules/object_store.asm)
-and [cache.i](../../native/motorola68000/amigaos/assembler/modules/cache.i).
+and [incremental.asm](../../native/motorola68000/amigaos/assembler/modules/incremental.asm).
+
+### Explicit inputs and sparse source-origin guards
+
+The current `.ofi` is OIC2 with a 48-byte header. It stores key bytes, timestamp
+source rows, dependency rows and a bounded guard tail; `GuardBytes` is the final
+header field. There is no context journal or dirty-bit inventory. Old metadata
+safely misses and is replaced; the `.ofm` format remains unchanged.
+
+Closed templates and optional statement metadata retain physical source slots.
+At save, the cache enumerates every positive `Def.Origin` and OFMK `Row.Origin`,
+recording its slot and exact declaration path. Zero sentinels are unchanged.
+On hit, the same object traversal requires a complete matching guard sequence,
+then compares each slot/path with the live map before semantic hydration. Extra,
+missing, truncated or mismatched guards safely miss. This preserves
+source-relative includes and diagnostics without copying all source origins into
+every key. Repeated guards need no dictionary or resident index.
+
+Cache-only failures retain ordinary compilation and disable unavailable reuse.
+Missing/torn markers invalidate only their candidate; no global context-reset
+protocol remains. Timestamp freshness, dependency generation and image validation
+remain mandatory. Source/asset contents are not hashed for freshness.
+
+### One incremental execution path
+
+The optional closed-cohort warm-start pipeline is removed. Source discovery and
+configuration use the ordinary SourceProgram path; unchanged modules still reuse
+validated `.ofm` objects. There is no separate completion stream, persisted root
+capture, request-attempt journal or schedule hydration protocol. The
+[simplification plan](native-structural-evolution.md#warm-start-optimization-retained-as-a-design-reference)
+records the former optimization and measured benefit for possible future work.
 
 ### Incremental qualification
 
 Focused native checks cover forced rebuild, dependency edits, timestamp-only
 edits, template declaration origins after include insertion, and discovery
-candidate permutations/duplicates with entry priority retained. Full-source cold
+candidate permutations/duplicates with entry priority retained. Input-invalidation
+tests cover observable include/asset changes, ordered search roots, newly shadowing
+files, added candidates, removed assets/dependencies and missing per-module markers. Explicit-input tests additionally cover mutable typed
+configuration, equal-ID nominal name changes and missing, torn, old or replaced
+metadata. Direct native guard tests cover omitted/truncated/extra records and
+both physical-origin carriers, with subsequent unchanged reuse. Typed import configuration keeps ordinary
+preparation.
+Full-source cold
 and warm output parity and current measurements live in
 [runtime and memory status](native-performance-diagnosis.md); this reference does
 not duplicate older bundle-specific timing or heap tables.
 
 ### 8 MiB Workbench qualification
 
-The current external-package bare-CLI pair completes cold and warm under the
-8 MiB Workbench profile with a 64 KiB stack, exact complete Rust output and full
-warm object reuse. Peak heap was not remeasured for that bundle. See
-[current product state](native-runtime-reset.md#current-product-state) for the
-qualified bundle and [runtime and memory status](native-performance-diagnosis.md)
-for authoritative measurements. The engineering budget remains 6.5 MiB process
-plus 1.5 MiB OS; this is not a 2 MiB machine claim or a guarantee for arbitrary
-desktop workloads.
+The current external-package CLI completes full cold and warm self-hosting under
+8 MiB with installed Workbench, the plain backdrop and a 64 KiB stack. Both
+complete outputs match live Rust and the bootstrap; warm reuses all module objects.
+Separate matched-input heap accounting returns tracked ownership to zero. See
+[current qualification and limits](native-performance-diagnosis.md). The budget
+remains 6.5 MiB process plus 1.5 MiB OS; this is not a 2 MiB claim or a guarantee
+for arbitrary desktop workloads.
 
 ## Storage scheduling decision
 
 Object publication remains synchronous. Background payload writing and a public
 name-index trial showed no demonstrated full-build benefit and their machinery
-was removed. `OFMS` retains its 40-byte header and linear export scan. Revisit
+was removed. The flat interface retains the ordinary bounded export scan. Revisit
 these choices only with reproducible benefit sufficient to justify added ownership
 and format complexity. Current remaining limits are producer overlap, acquisition
 work before reuse, conservative configuration invalidation and the semantic forms

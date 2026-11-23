@@ -25,8 +25,12 @@ DialectBytes	.word ?
 Dialect	.long ?
 Payload	.long ?
 PayloadBytes	.long ?
+Family	.long ?
+FamilyBytes	.word ?
+ArchiveIndex	.word ?
+ArchiveCount	.word ?
 .endstruct
-ENTRY_BYTES = Entry.PayloadBytes+4
+ENTRY_BYTES = Entry.ArchiveCount+2
 Alias	.struct
 Name	.long ?
 NameBytes	.word ?
@@ -144,6 +148,19 @@ selected
 	bne.w embedded
 	tst.l d0
 	bne.w bad
+	move.l Entry.Family(a1), d0
+	moveq #0, d1
+	move.w Entry.FamilyBytes(a1), d1
+	bsr.w component
+	bne.w bad
+	move.l Entry.Cpu(a1), d0
+	moveq #0, d1
+	move.w Entry.CpuBytes(a1), d1
+	bsr.w component
+	bne.w bad
+	move.w Entry.ArchiveIndex(a1), d0
+	cmp.w Entry.ArchiveCount(a1), d0
+	bhs.w bad
 	bra.w success
 embedded
 	cmpi.l #HEADER_BYTES, d0
@@ -199,6 +216,40 @@ bad
 	moveq #UNAVAILABLE, d0
 	rts
 	.bend  ; string
+; Archive path components must match the host's ASCII filename contract.
+component	.block
+	cmpi.l #26, d1
+	bhi.w bad
+	bsr.w string
+	bne.w done
+	moveq #0, d2
+next
+	move.b 0(a3, d2.l), d0
+	cmpi.b #'-', d0
+	beq.w advance
+	cmpi.b #'_', d0
+	beq.w advance
+	cmpi.b #'0', d0
+	blo.w bad
+	cmpi.b #'9', d0
+	bls.w advance
+	ori.b #CASE_DELTA, d0
+	cmpi.b #'a', d0
+	blo.w bad
+	cmpi.b #'z', d0
+	bhi.w bad
+advance
+	addq.l #1, d2
+	cmp.l d1, d2
+	blo.w next
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #UNAVAILABLE, d0
+done
+	tst.l d0
+	rts
+	.bend  ; component
 span	.block
 	cmp.l d7, d0
 	bhi.w bad

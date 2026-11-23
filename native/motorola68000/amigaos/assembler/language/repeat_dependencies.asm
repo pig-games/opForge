@@ -141,7 +141,6 @@ external
 	movea.l pkg.Context.Defined(a2), a0
 	moveq #0, d3
 	move.b 0(a0, d0.l), d3
-	tst.b d3
 	beq.w unavailable
 	btst #7, d3
 	bne.w layout

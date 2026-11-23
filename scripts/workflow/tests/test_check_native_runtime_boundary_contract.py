@@ -65,6 +65,12 @@ class NativeRuntimeBoundaryContractTests(unittest.TestCase):
         self.write(f"{NATIVE_ROOT}/debug/nested.i", '.use opforge.assembler.driver\n')
         self.assertIn("debug/nested.i -> opforge.assembler.driver", self.errors())
 
+    def test_platform_services_cannot_import_assembler_or_cli(self):
+        for edge in ("opforge.assembler.symbols.bindings", "opforge.cli.entry"):
+            with self.subTest(edge=edge):
+                self.write(f"{NATIVE_ROOT}/platform/new.asm", f".use {edge}\n")
+                self.assertIn(f"platform/new.asm -> {edge}", self.errors())
+
     def test_unreferenced_package_helper_is_also_checked(self):
         self.write(f"{NATIVE_ROOT}/packages/new.i", '.use opforge.cli.input\n')
         self.assertIn("packages/new.i -> opforge.cli.input", self.errors())

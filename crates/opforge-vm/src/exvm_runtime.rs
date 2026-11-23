@@ -1,3 +1,5 @@
+#[path = "exvm_syntax.rs"]
+pub(crate) mod syntax;
 use opcore::expr_vm::{
     PortableExprDirectLeaf, PortableExprError, PortableExprProgram, PortableExprProgramBuilder,
 };

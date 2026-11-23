@@ -149,21 +149,16 @@ fn native_package_loading_performance() {
     .unwrap();
     let external_cli = assemble(&root, &external, false);
     let embedded_cli = assemble(&root, &embedded, false);
-    let target_name = crate::native_package_build::resolve_embeds(
-        &registry,
-        &EmbedSelection::Targets(vec!["m68020".into()]),
-    )
-    .unwrap()
-    .into_iter()
-    .next()
-    .unwrap();
-    // A frozen native tree carries its own capsule contract for before/after
-    // measurements. This changes the test input, never production dispatch.
+    let archive_path = super::compact_self_host_export::SELF_HOST_ARCHIVE;
     let package_path = std::env::var_os("OPFORGE_COMPARE_PACKAGE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| external.output_dir.join("packages").join(&target_name));
-    let package = fs::read(package_path).unwrap();
-    let named_path = format!("build/packages/{target_name}");
+        .unwrap_or_else(|| external.output_dir.join(archive_path));
+    let common_path = super::compact_self_host_export::SELF_HOST_COMMON;
+    let common = fs::read(package_path.with_file_name("common.opn")).unwrap();
+    let archive = fs::read(package_path).unwrap();
+    let package = super::compact_self_host_export::checked_self_host_capsule(&common, &archive);
+    let named_common = format!("build/{common_path}");
+    let named_path = format!("build/{archive_path}");
     let source = workload();
     let input = scratch.join("source.asm");
     let output = scratch.join("oracle.bin");
@@ -211,6 +206,7 @@ fn native_package_loading_performance() {
                 b"BS26".as_slice(),
                 b"BS37".as_slice(),
                 b"BS38".as_slice(),
+                b"BS52".as_slice(),
             ]
             .contains(&package.get(..4).unwrap_or(&[])),
             "baseline must carry its own known frozen native contract"
@@ -244,6 +240,12 @@ fn native_package_loading_performance() {
             files.push(OpforgeNativeCliGuestFile {
                 relative_path: path,
                 bytes: package,
+            });
+        }
+        if package_path == Some(named_path.as_str()) {
+            files.push(OpforgeNativeCliGuestFile {
+                relative_path: &named_common,
+                bytes: &common,
             });
         }
         let defines: &[&str] = if instrumented {
@@ -294,7 +296,7 @@ fn native_package_loading_performance() {
                 eprintln!(
                     "{}",
                     json!({"comparison": name, "round": round, "start_to_done_host_seconds": run.start_to_done_host_seconds,
-                    "native_image_digest": run.native_image_digest, "image_bytes": image.len(), "linked_static_reserved_bytes": static_bytes, "linked_static_plus_peak_owned_bytes": accounted_peak, "package_bytes": package.len(), "output_bytes": expected.len(), "source_bytes": source.len(),
+                    "native_image_digest": run.native_image_digest, "image_bytes": image.len(), "linked_static_reserved_bytes": static_bytes, "linked_static_plus_peak_owned_bytes": accounted_peak, "package_bytes": if package.starts_with(b"BFA2") { super::compact_self_host_export::checked_self_host_capsule(&common, package).len() } else { package.len() }, "package_archive_bytes": (package_path == Some(named_path.as_str())).then_some(archive.len()), "package_common_bytes": (package_path == Some(named_path.as_str())).then_some(common.len()), "output_bytes": expected.len(), "source_bytes": source.len(),
                     "instrumented": instrumented, "allocation": allocation, "fresh_completion_exact": true})
                 );
             }
@@ -335,7 +337,7 @@ fn native_package_loading_performance() {
             "new_named_external",
             round,
             &external_cli,
-            &package,
+            &archive,
             "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
             Some(&named_path),
             false,
@@ -344,7 +346,7 @@ fn native_package_loading_performance() {
             "new_named_embedded",
             round,
             &embedded_cli,
-            &package,
+            &archive,
             "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
             None,
             false,
@@ -356,7 +358,7 @@ fn native_package_loading_performance() {
             "new_named_external_memory",
             1,
             &image,
-            &package,
+            &archive,
             "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
             Some(&named_path),
             true,
@@ -366,7 +368,7 @@ fn native_package_loading_performance() {
             "new_named_embedded_memory",
             1,
             &image,
-            &package,
+            &archive,
             "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
             None,
             true,

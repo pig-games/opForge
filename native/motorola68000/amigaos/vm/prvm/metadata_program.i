@@ -46,7 +46,7 @@ validateRow	.block
 	bhi.w bad
 	cmpi.b #abi.PRVM_METADATA_OUTPUT, abi.MetadataRow.Role(a2)
 	blo.w bad
-	cmpi.b #abi.PRVM_METADATA_TARGET_CLOSE, abi.MetadataRow.Role(a2)
+	cmpi.b #abi.PRVM_METADATA_DELEGATE, abi.MetadataRow.Role(a2)
 	bhi.w bad
 	cmpi.b #abi.PRVM_METADATA_DESCRIPTIVE, abi.MetadataRow.Role(a2)
 	bls.w value
@@ -54,15 +54,23 @@ validateRow	.block
 	bne.w bad
 	cmpi.b #abi.PRVM_METADATA_OPERAND_NONE, abi.MetadataRow.Operand(a2)
 	bne.w bad
+	cmpi.b #abi.PRVM_METADATA_DELEGATE, abi.MetadataRow.Role(a2)
+	beq.w delegate
 	cmpi.b #abi.PRVM_METADATA_TARGET_OPEN, abi.MetadataRow.Role(a2)
 	blo.w good
 	tst.w abi.MetadataRow.Target(a2)
 	beq.w bad
 	bra.w good
+delegate
+	cmpi.b #1<<abi.PRVM_METADATA_CONTEXT_NONE, abi.MetadataRow.Contexts(a2)
+	bne.w bad
+	tst.w abi.MetadataRow.Target(a2)
+	bne.w bad
+	bra.w good
 value
 	cmpi.b #abi.PRVM_METADATA_NAME, abi.MetadataRow.Key(a2)
 	blo.w bad
-	cmpi.b #abi.PRVM_METADATA_VERSION, abi.MetadataRow.Key(a2)
+	cmpi.b #abi.PRVM_METADATA_LIST, abi.MetadataRow.Key(a2)
 	bhi.w bad
 	cmpi.b #abi.PRVM_METADATA_OPERAND_FILL, abi.MetadataRow.Operand(a2)
 	bhi.w bad

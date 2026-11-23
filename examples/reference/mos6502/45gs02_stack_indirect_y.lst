@@ -19,7 +19,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1100      prv  lbl 
+_45gs02_stack_indirect_y.start  1100      prv  lbl 
 
 Total memory is 5 bytes
 

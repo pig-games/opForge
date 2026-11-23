@@ -29,6 +29,23 @@ pub enum IndexedAutoMode {
     PreDec2,
 }
 
+impl IndexedAutoMode {
+    pub(crate) const ALL: [Self; 4] = [Self::PostInc1, Self::PostInc2, Self::PreDec1, Self::PreDec2];
+
+    pub(crate) fn update_code(&self) -> u8 {
+        match self {
+            Self::PostInc1 => 0,
+            Self::PostInc2 => 1,
+            Self::PreDec1 => 2,
+            Self::PreDec2 => 3,
+        }
+    }
+
+    pub(crate) fn postbyte(&self, base: u8) -> u8 {
+        0x80 | (base << 5) | self.update_code()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum FamilyOperand {
     Register(String, Span),

@@ -1,4 +1,6 @@
-//! Original source identities survive actual package-owned instruction fixups.
+//! Borrowed instruction results retain actual package fixup source identities.
+//! The native probe also checks source-not-requested transport and synchronized,
+//! bounded normalization without replacing the live instruction byte oracle.
 use super::native_iterable_loops::{oracle, scratch};
 use super::*;
 use clap::Parser;
@@ -98,6 +100,13 @@ fn prepare(dir: &Path) -> Vec<u8> {
         "BYTE_QUALIFIER={byte_qualifier}\nPOSTINCREMENT_WORD={}\n",
         u16::from_be_bytes([postincrement[0], postincrement[1]])
     ));
+    let fallback = oracle(dir, " .cpu 68020\n move.w #$1000,d0\n")
+        .expect("live Rust ordinary MOVE after rejected CCR/SR candidates");
+    let fallback: [u8; 4] = fallback.try_into().expect("word immediate MOVE encoding");
+    fixture.push_str(&format!(
+        "FALLBACK_MOVE_WORD={}\n",
+        u32::from_be_bytes(fallback)
+    ));
     let mut postincrement_operand = vec![14];
     postincrement_operand.extend(register(name("a0")));
     postincrement_operand.extend([15, 18, 4, 14]);
@@ -169,11 +178,44 @@ fn prepare(dir: &Path) -> Vec<u8> {
                 .join(",")
         ));
     }
+    let nested_move = oracle(dir, " .cpu 68020\n MOVE.W (4.W,A0,D1.L*4),D0\n")
+        .expect("live Rust full-extension MOVE oracle");
+    assert_eq!(nested_move, [0x30, 0x30, 0x1d, 0x20, 0, 4]);
+    fixture.push_str(&format!(
+        "NESTED_MOVE_PREFIX={}\nNESTED_MOVE_DISPLACEMENT={}\n",
+        u32::from_be_bytes(nested_move[..4].try_into().unwrap()),
+        u16::from_be_bytes(nested_move[4..].try_into().unwrap())
+    ));
+    // Canonical prepared operand contract, also checked through actual frontend
+    // preparation by the nested-member component test.
+    let four = [0x81, 3, 0x13, 4, 0];
+    let mut operands = vec![14, 14];
+    operands.extend(four);
+    operands.extend([15, 7]);
+    operands.extend(register(name("w")));
+    operands.push(4);
+    operands.extend(register(name("a0")));
+    operands.extend([4, 0x82, 11, 20, 4]);
+    let mut index = register(name("d1"));
+    index[3] = qualifier as u8;
+    operands.extend(index);
+    operands.extend(four);
+    operands.extend([15, 4]);
+    operands.extend(register(name("d0")));
+    fixture.push_str(&format!(
+        "NestedMoveOperands .byte {}\nNestedMoveOperandsEnd\n",
+        operands
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    ));
     let candidate =
         |id, automatic_classes, displacement_width, position_adjustment, reserved_values| {
             BranchCandidateSpec {
                 id,
                 automatic_classes,
+                opcode_override: None,
                 suffix: Vec::new(),
                 displacement_width,
                 endian: EncodingEndian::Big,
@@ -206,6 +248,7 @@ fn prepare(dir: &Path) -> Vec<u8> {
             opcode_input: 0,
             target_input: 0,
             unresolved_candidate,
+            project_provisional_target: false,
             candidates,
         })
         .expect("current generic branch interval program");
@@ -347,72 +390,7 @@ fn native_instruction_fixup_identity_host_assembles() {
 }
 
 #[test]
-fn native_module_carrier_host_assembles() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = scratch();
-    let input = dir.0.join("carrier_host.asm");
-    fs::write(
-        &input,
-        r#" .module tests.amigaos.carrier_host
- .cpu 68020
- .use opforge.assembler.modules.carrier as carrier
- .use opforge.assembler.modules.image as image
- .use opforge.assembler.modules.records as records
- .use opforge.platform.memory as memory
- .use opforge.assembler.source.records as source
- .use opforge.assembler.layout.sections as sections
- .use opforge.assembler.layout.block_index as blockIndex
- .use opforge.assembler.symbols.scope_layout as carrierScope
- .use opforge.assembler.symbols.scopes as carrierScopes
- .use opforge.assembler.symbols.lexical_store as carrierLexical
- .use opforge.assembler.modules.bindings as carrierModules
- .use opforge.assembler.symbols.imports as carrierImports
- .use opforge.assembler.modules.graph as carrierGraph
- .use opforge.assembler.values.values as carrierValues
- .section entry, kind=code
- .pub
-start .block
- jsr carrierChecks
- rts
- .bend
- .endsection
- .section code, kind=code
- .priv
- .include "module_carrier_checks.i"
- .endsection
- .output "carrier-host.hunk",format=hunk,sections=entry,code,data,bss
- .endmodule
-"#,
-    )
-    .unwrap();
-    let native = root.join("native/motorola68000/amigaos");
-    let cli = Cli::parse_from([
-        "opforge".to_owned(),
-        input.to_string_lossy().into_owned(),
-        "-M".to_owned(),
-        native.to_string_lossy().into_owned(),
-        "-I".to_owned(),
-        native.to_string_lossy().into_owned(),
-        "-I".into(),
-        native.join("debug").to_string_lossy().into_owned(),
-    ]);
-    let mut config = validate_cli(&cli).unwrap();
-    config.out_dir = Some(dir.0.clone());
-    if let Err(error) = run_with_validated_cli_with_context(&cli, &config) {
-        match error {
-            cli_core::CliRunError::Assembler { error, .. } => {
-                panic!("carrier host harness: {}", error.summary());
-            }
-            error => panic!("carrier host harness: {error:?}"),
-        }
-    }
-    assert!(!fs::read(dir.0.join("carrier-host.hunk"))
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-#[ignore = "requires FS-UAE; actual package encoding and original per-field identities"]
+#[ignore = "requires FS-UAE; borrowed instruction results, fixup identities and checked normalization"]
 fn native_instruction_fixup_identity_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = scratch();
@@ -443,4 +421,275 @@ fn native_instruction_fixup_identity_fs_uae() {
         runs[0].verified_output.as_deref(),
         Some(expected.as_slice())
     );
+}
+
+const MIXED_FIXUP_HUNK_SOURCE: &str = r#".module main
+.cpu 68020
+.section code,kind=code
+start DBF D0,target
+target RTS
+.endsection
+.output "out.hunk",format=hunk,sections=code
+.endmodule
+"#;
+
+// Every field needs an independent relocation-free proof, including constants.
+#[derive(Clone, Copy)]
+enum MixedFixupProjection {
+    Relative,
+    TransformedRelative,
+    SymbolicAbsolute,
+    Constant(i16, bool),
+}
+
+impl MixedFixupProjection {
+    fn relocation_free(self) -> bool {
+        !matches!(self, Self::SymbolicAbsolute)
+    }
+}
+fn mixed_fixup_hunk_case(
+    dir: &Path,
+    original: &package::HierarchyChunks,
+    transformed_first: bool,
+    projection: MixedFixupProjection,
+) -> (Vec<u8>, Result<Vec<u8>, String>) {
+    use package::{
+        compile_fixup_program, FixupBase, FixupEncodingStep, FixupRange, FixupTransform,
+        PortableRelocationKind, UnresolvedValuePolicy,
+    };
+    let relative = FixupEncodingStep {
+        input: 0,
+        width: 2,
+        endian: EncodingEndian::Big,
+        base: FixupBase::Position {
+            adjustment: 2,
+            target_references_only: true,
+        },
+        range: FixupRange::Signed,
+        unresolved: UnresolvedValuePolicy::Placeholder(0),
+        relocation: PortableRelocationKind::None,
+        transform: None,
+    };
+    let position_projected = matches!(
+        projection,
+        MixedFixupProjection::Relative | MixedFixupProjection::TransformedRelative
+    );
+    let transformed = FixupEncodingStep {
+        input: u8::from(matches!(projection, MixedFixupProjection::Constant(..))),
+        base: if position_projected {
+            relative.base
+        } else {
+            FixupBase::Value
+        },
+        transform: if matches!(
+            projection,
+            MixedFixupProjection::Relative | MixedFixupProjection::Constant(_, false)
+        ) {
+            None
+        } else {
+            Some(FixupTransform::Identity)
+        },
+        ..relative.clone()
+    };
+    let steps = if transformed_first {
+        [transformed, relative]
+    } else {
+        [relative, transformed]
+    };
+    let mut chunks = original.clone();
+    chunks
+        .semantic_programs
+        .iter_mut()
+        .find(|p| p.id == "fix.pc16")
+        .unwrap()
+        .program = compile_fixup_program(&steps).unwrap();
+    let constant_input = match projection {
+        MixedFixupProjection::Constant(value, _) => Some(format!("literal:{value}")),
+        _ => None,
+    };
+    if let Some(constant_input) = constant_input {
+        let mut replaced = 0;
+        for selector in &mut chunks.selectors {
+            if selector
+                .operand_plan
+                .contains("fixup:fix.pc16@target:expr1")
+            {
+                selector.operand_plan = selector.operand_plan.replace(
+                    "fixup:fix.pc16@target:expr1",
+                    &format!("fixup:fix.pc16@target:expr1,{constant_input}"),
+                );
+                replaced += 1;
+            }
+        }
+        assert!(
+            replaced > 0,
+            "constant must be a package-declared fixup input"
+        );
+    }
+    let opc = package::encode_hierarchy_chunks_from_chunks(&chunks).unwrap();
+    let core = RuntimeModelCore::from_package_bytes(&opc).unwrap();
+    let resolved = core.resolve_pipeline("m68020", None).unwrap();
+    let native = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
+    let package_path = dir.join("mixed.opcpu");
+    fs::write(&package_path, opc).unwrap();
+    let mut assembler = crate::engine::Assembler::new();
+    assembler.opasm_package_path = Some(package_path);
+    let lines: Vec<_> = MIXED_FIXUP_HUNK_SOURCE
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        assembler.pass1(&lines).errors,
+        0,
+        "{:?}",
+        assembler.diagnostics
+    );
+    let mut listing_bytes = Vec::new();
+    let mut listing = crate::listing::ListingWriter::new(&mut listing_bytes, false);
+    assert_eq!(
+        assembler.pass2(&lines, &mut listing).unwrap().errors,
+        0,
+        "{:?}",
+        assembler.diagnostics
+    );
+    let section = &assembler.sections()["code"];
+    let transformed_value = match projection {
+        MixedFixupProjection::Constant(value, _) => value.to_be_bytes(),
+        _ if position_projected => [0, 4],
+        _ => [0, 6],
+    };
+    let (first, second) = if transformed_first {
+        (transformed_value, [0, 4])
+    } else {
+        ([0, 4], transformed_value)
+    };
+    assert_eq!(
+        section.bytes,
+        [0x51, 0xc8, first[0], first[1], second[0], second[1], 0x4e, 0x75]
+    );
+    assert!(section.output_fixups.is_empty());
+    assert_eq!(
+        section.relocation_free_certified,
+        projection.relocation_free()
+    );
+    let output = assembler.root_metadata.linker_outputs.first().unwrap();
+    let hunk = crate::output::build_linker_output_payload(output, assembler.sections())
+        .map_err(|error| error.to_string());
+    assert_eq!(hunk.is_ok(), projection.relocation_free());
+    if !projection.relocation_free() {
+        assert!(section
+            .hunk_fixup_error
+            .as_ref()
+            .unwrap()
+            .contains("lacks a valid package relocation proof"));
+    }
+    (native, hunk)
+}
+
+fn mixed_fixup_projections() -> Vec<(&'static str, MixedFixupProjection)> {
+    use MixedFixupProjection::*;
+    vec![
+        ("relative", Relative),
+        ("transformed-relative", TransformedRelative),
+        ("symbolic-absolute", SymbolicAbsolute),
+        ("constant-zero", Constant(0, false)),
+        ("transformed-constant-negative", Constant(-1, true)),
+        ("constant-negative", Constant(-1, false)),
+        ("constant-min", Constant(i16::MIN, false)),
+        ("constant-max", Constant(i16::MAX, false)),
+        ("transformed-constant-min", Constant(i16::MIN, true)),
+        ("transformed-constant-max", Constant(i16::MAX, true)),
+    ]
+}
+
+#[test]
+fn native_mixed_fixup_v1_hunk_rust_controls() {
+    let dir = scratch();
+    let original =
+        vm::builder::build_hierarchy_chunks_from_registry(&engine::build_default_asm_registry())
+            .unwrap();
+    for transformed_first in [false, true] {
+        for (_, projection) in mixed_fixup_projections() {
+            let _ = mixed_fixup_hunk_case(&dir.0, &original, transformed_first, projection);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires fresh FS-UAE CLI Hunk proof and current OPFORGE_CORPUS_IMAGE"]
+fn native_mixed_fixup_v1_hunk_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = scratch();
+    let image =
+        fs::read(std::env::var_os("OPFORGE_CORPUS_IMAGE").expect("current compact CLI image"))
+            .expect("read current compact CLI image");
+    let original =
+        vm::builder::build_hierarchy_chunks_from_registry(&engine::build_default_asm_registry())
+            .unwrap();
+    let mut controls = Vec::new();
+    for transformed_first in [false, true] {
+        for (projection_name, projection) in mixed_fixup_projections() {
+            let name = format!("{projection_name}-first-{transformed_first}");
+            let (native, rust) =
+                mixed_fixup_hunk_case(&dir.0, &original, transformed_first, projection);
+            controls.push((name, native, rust));
+        }
+    }
+    assert_eq!(controls.len(), 20);
+    let files = [OpforgeNativeCliGuestFile {
+        relative_path: "entry.asm",
+        bytes: MIXED_FIXUP_HUNK_SOURCE.as_bytes(),
+    }];
+    let cases: Vec<_> = controls
+        .iter()
+        .map(|(name, native, rust)| OpforgeNativeCliParityCase {
+            name,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(native),
+            command_template: Some(
+                "--runtime-package Work:input.bin Work:entry.asm --hunk Work:out.hunk",
+            ),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: match rust {
+                Ok(bytes) => OpforgeNativeCliProof::ExactArtifact {
+                    relative_path: "Work/out.hunk",
+                    rust_oracle: bytes,
+                },
+                Err(_) => OpforgeNativeCliProof::ExpectedFailureContaining(
+                    "binary source: unsupported or invalid input [file 00000001, line 00000004]",
+                ),
+            },
+        })
+        .collect();
+    let results = run_prebuilt_compact_cli_breadth_from_env(&root, &cases, &image, 32)
+        .expect("fresh mixed-fixup native breadth execution");
+    assert_eq!(results.len(), 20, "all mixed-fixup cases must be attempted");
+    let mut failures = Vec::new();
+    for (result, (name, _, rust)) in results.iter().zip(&controls) {
+        let Some(run) = result.run.as_ref() else {
+            failures.push(format!(
+                "{name}: missing fresh guest run: {:?}",
+                result.error
+            ));
+            continue;
+        };
+        if !run.protocol_completed
+            || run.exit_code != Some(if rust.is_ok() { 0 } else { 20 })
+            || run.success != rust.is_ok()
+            || result.error.is_some()
+        {
+            failures.push(format!(
+                "{name}: completed={} exit={:?} success={} proof={:?}\n{}\n{}",
+                run.protocol_completed,
+                run.exit_code,
+                run.success,
+                result.error,
+                run.stdout,
+                run.stderr
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

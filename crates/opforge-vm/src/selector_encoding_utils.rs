@@ -3,6 +3,119 @@
 //! Shared selector-encoding utility helpers used by runtime bridge adapters.
 
 use opcore::parser::Expr;
+use package::{
+    MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
+};
+
+/// Numeric projection of a package register index after register-class checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RegisterIndexTransform {
+    pub(crate) shift: u8,
+    pub(crate) mask: u16,
+}
+
+impl RegisterIndexTransform {
+    pub(crate) const IDENTITY: Self = Self {
+        shift: 0,
+        mask: u16::MAX,
+    };
+}
+
+type RegisterOperand = (usize, u16);
+
+pub(crate) fn parse_register_index(
+    spec: &str,
+    source: &str,
+) -> Result<(RegisterOperand, RegisterIndexTransform), String> {
+    let Some((index, class_spec)) = spec.split_once(".class") else {
+        return Err(format!(
+            "semantic register source '{source}' requires an expected class"
+        ));
+    };
+    let index = index.parse::<usize>().map_err(|_| {
+        format!("semantic inputs operand plan has invalid register source '{source}'")
+    })?;
+    let (class, projection) = parse_register_index_projection(class_spec, source)?;
+    Ok(((index, class), projection))
+}
+
+pub(crate) fn parse_register_index_xor(
+    spec: &str,
+    source: &str,
+) -> Result<(RegisterOperand, RegisterOperand, RegisterIndexTransform), String> {
+    let Some((left_spec, right_spec)) = spec.split_once(".with") else {
+        return Err(format!(
+            "semantic register-index XOR source '{source}' requires two registers"
+        ));
+    };
+    let Some((left_index, left_class)) = left_spec.split_once(".class") else {
+        return Err(format!(
+            "semantic register-index XOR source '{source}' requires a left class"
+        ));
+    };
+    let Some((right_index, right_class_spec)) = right_spec.split_once(".class") else {
+        return Err(format!(
+            "semantic register-index XOR source '{source}' requires a right class"
+        ));
+    };
+    let left_index = left_index.parse::<usize>().map_err(|_| {
+        format!("semantic register-index XOR source '{source}' has an invalid left operand")
+    })?;
+    let right_index = right_index.parse::<usize>().map_err(|_| {
+        format!("semantic register-index XOR source '{source}' has an invalid right operand")
+    })?;
+    let left_class = left_class.parse::<u16>().map_err(|_| {
+        format!("semantic register-index XOR source '{source}' has an invalid left class")
+    })?;
+    let (right_class, projection) = parse_register_index_projection(right_class_spec, source)?;
+    Ok((
+        (left_index, left_class),
+        (right_index, right_class),
+        projection,
+    ))
+}
+
+pub(crate) fn parse_register_index_projection(
+    class_spec: &str,
+    source: &str,
+) -> Result<(u16, RegisterIndexTransform), String> {
+    let (class, shift, mask) = if let Some((class, shift_spec)) =
+        class_spec.split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX)
+    {
+        let (shift, mask) = shift_spec
+            .split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX)
+            .map_or((shift_spec, None), |(shift, mask)| (shift, Some(mask)));
+        let shift = shift.parse::<u8>().map_err(|_| {
+            format!("semantic register source '{source}' has an invalid right shift")
+        })?;
+        if shift >= 16 {
+            return Err(format!(
+                "semantic register source '{source}' right shift exceeds register index width"
+            ));
+        }
+        (class, shift, mask)
+    } else if let Some((class, mask)) =
+        class_spec.split_once(MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX)
+    {
+        (class, 0, Some(mask))
+    } else {
+        (class_spec, 0, None)
+    };
+    let mask = match mask {
+        Some(mask) => mask.parse::<u16>().map_err(|_| {
+            format!("semantic register source '{source}' has an invalid index mask")
+        })?,
+        None => u16::MAX,
+    };
+    let class = class.parse::<u16>().map_err(|_| {
+        format!("semantic inputs operand plan has invalid register class '{source}'")
+    })?;
+    Ok((class, RegisterIndexTransform { shift, mask }))
+}
+
+pub(crate) fn project_register_index(index: u16, projection: RegisterIndexTransform) -> u16 {
+    (index >> projection.shift) & projection.mask
+}
 
 pub fn encode_le_bytes(value: u32, byte_count: usize) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(byte_count);
@@ -166,5 +279,39 @@ mod tests {
         assert_eq!(mode_key_operand_size("absolute"), Some(2));
         assert_eq!(mode_key_operand_size("absolutelong"), Some(3));
         assert_eq!(mode_key_operand_size("unknown"), None);
+    }
+}
+
+#[cfg(test)]
+mod register_index_tests {
+    use super::{
+        parse_register_index, parse_register_index_projection, parse_register_index_xor,
+        project_register_index,
+    };
+
+    #[test]
+    fn unary_and_pair_register_indices_use_unsigned_projection() {
+        let (operand, transform) = parse_register_index("0.class4.shr4.and15", "unary").unwrap();
+        assert_eq!(operand, (0, 4));
+        assert_eq!(project_register_index(0xfff0, transform), 15);
+
+        let (left, right, transform) =
+            parse_register_index_xor("1.class2.with2.class4.shr3.and7", "pair").unwrap();
+        assert_eq!((left, right), ((1, 2), (2, 4)));
+        assert_eq!(project_register_index(0x0033 ^ 0x0003, transform), 6);
+    }
+
+    #[test]
+    fn register_index_transform_rejects_out_of_range_values() {
+        assert!(
+            parse_register_index_projection("4.shr16", "reg0.class4.shr16")
+                .unwrap_err()
+                .contains("right shift exceeds register index width")
+        );
+        assert!(
+            parse_register_index_projection("4.and65536", "reg0.class4.and65536")
+                .unwrap_err()
+                .contains("invalid index mask")
+        );
     }
 }

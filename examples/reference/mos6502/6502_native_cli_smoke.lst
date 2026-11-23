@@ -20,8 +20,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-done             080F      prv  lbl 
-start            0800      prv  lbl 
+_6502_native_cli_smoke.done  080F      prv  lbl 
+_6502_native_cli_smoke.start  0800      prv  lbl 
 
 Total memory is 18 bytes
 

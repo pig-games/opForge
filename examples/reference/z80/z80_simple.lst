@@ -67,7 +67,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-skip             0034      prv  lbl 
+z80_simple.skip  0034      prv  lbl 
 
 Total memory is 81 bytes
 

@@ -337,14 +337,12 @@ fn compare(candidate_only: bool, module_policy_comparison: bool, measurement: Me
         opforge_self_host_package_digest(&identity),
         frozen["source_manifest_digest"]
     );
-    let package_asset = format!(
-        "src/packages/{}",
-        frozen["runtime_package_file"].as_str().unwrap()
-    );
+    let package_asset = frozen["runtime_package_file"].as_str().unwrap();
+    assert!(package_asset.starts_with("src/embedded/"));
     assert_eq!(
         files
             .iter()
-            .find(|(name, _)| name == &package_asset)
+            .find(|(name, _)| name == package_asset)
             .expect("frozen embedded package input")
             .1,
         package

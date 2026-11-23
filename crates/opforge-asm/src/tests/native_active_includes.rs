@@ -4,6 +4,7 @@ use super::*;
 
 const POSITIVE_CASE_NAMES: &[&str] = &[
     "active-expanded-includes",
+    "nested-selected-loop-slot-growth",
     "nested-repeated-empty-expansion-includes",
     "inactive-malformed-loop-include",
     "source-and-binary-actions",
@@ -135,12 +136,744 @@ fn pc_bounded_while_include_tree(cpu: &str) -> Vec<(&'static str, String)> {
 type SourceTree = Vec<(&'static str, String)>;
 type PositiveCase = (&'static str, SourceTree, Vec<u8>);
 
+fn placed_alignment_tree(cpu: &str, origin: u32) -> SourceTree {
+    vec![
+        (
+            "entry.asm",
+            format!(
+                ".module app\n.cpu {cpu}\n.region rom,${origin:x},$7f\n.section code\n\
+                 start .byte 9\n.align 4\n.byte 8\n\
+                 .while $-start<5\n.include \"one.inc\"\n.endwhile\n\
+                 .endsection\n.place code in rom\n.endmodule\n"
+            ),
+        ),
+        ("one.inc", ".byte $\n".into()),
+    ]
+}
+
+fn actual_state_cases(cpu: &str) -> Vec<PositiveCase> {
+    let tree = |body: &str, leaf: Option<&str>| {
+        let mut files = vec![(
+            "entry.asm",
+            format!(".module app\n.cpu {cpu}\n{body}.endmodule\n"),
+        )];
+        if let Some(leaf) = leaf {
+            files.push(("one.inc", leaf.into()));
+        }
+        files
+    };
+    let byte = Some(".byte 7\n");
+    let match_call = |body: &str, selector: &str, arm: u32| {
+        tree(
+            &format!(
+                "LOAD .macro\n{body}\n.endmacro\n.org $1000\nstart: .byte $11\n.match {selector}\n.case {arm}\n.LOAD\n.endmatch\n.byte $33\nlater .const 1\n"
+            ),
+            Some(".byte $22\n"),
+        )
+    };
+    let loop_after = |instruction: &str| {
+        format!("start: {instruction}\n.while $-start<2\n.include \"one.inc\"\n.endwhile\n")
+    };
+    let placed_instruction = |body: &str| {
+        tree(
+            &format!(".region rom,$20,$2f\n.section code\n{body}.endsection\n.place code in rom\n"),
+            Some(".byte $\n"),
+        )
+    };
+    let target_placement = |bank: u32, body: &str, limit: u32| {
+        let switch = if cpu == "6502" { ".cpu 68020\n" } else { "" };
+        let region_start = bank + 0x21;
+        let region_end = bank + 0x7f;
+        tree(
+            &format!(
+                "{switch}.region rom,${region_start:x},${region_end:x}\n.section code,align=2\n{body}\n.while ($&$3f)<{limit}\n.include \"one.inc\"\n.endwhile\n.endsection\n.place code in rom,align=32\n"
+            ),
+            Some(".byte $>>16\n"),
+        )
+    };
+    let instruction_guard = loop_after("nop");
+    let (instruction_bytes, immediate, immediate_bytes) = if cpu == "68020" {
+        (vec![0x4e, 0x71, 0x22], "moveq #7,d0", vec![0x70, 7, 0x22])
+    } else {
+        (vec![0xea, 0x21, 0x22], "lda #7", vec![0xa9, 7, 0x22])
+    };
+    let (wide_immediate, wide_immediate_bytes) = if cpu == "68020" {
+        (
+            "movea.l #$12345678,a0",
+            vec![0x20, 0x7c, 0x12, 0x34, 0x56, 0x78, 0x26],
+        )
+    } else {
+        ("lda #$fb", vec![0xa9, 0xfb, 0x22])
+    };
+    let immediate_guard = loop_after(immediate);
+    let placed = concat!(
+        ".region rom,$20,$2f\n.section code\nstart .byte 9\n",
+        ".while $-start<2\n.include \"one.inc\"\n.endwhile\n",
+        ".endsection\n.place code in rom\n",
+    );
+    let mut cases = vec![
+        (
+            "actual-state-pc-match-case",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.match $-start\n",
+                    ".case 2\n.include \"missing.inc\"\n",
+                    ".case 1,3\n.include \"one.inc\"\n",
+                    ".default\n.include \"also-missing.inc\"\n",
+                    ".endmatch\n.byte $33\n",
+                ),
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-match-macro-include",
+            match_call(".include \"one.inc\"", "$-start", 1),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-match-inactive-macro-include",
+            match_call(".include \"one.inc\"", "$-start", 2),
+            vec![0x11, 0x33],
+        ),
+        (
+            "actual-state-pc-match-byte-macro",
+            match_call(".byte $22", "$-start", 1),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-forward-match-byte-macro",
+            match_call(".byte $22", "later", 1),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-match-default",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.match $-start\n",
+                    ".case 2,3\n.include \"missing.inc\"\n",
+                    ".default\n.include \"one.inc\"\n.endmatch\n.byte $33\n",
+                ),
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-match-no-arm",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.match $-start\n",
+                    ".case 2,3\n.include \"missing.inc\"\n.endmatch\n.byte $33\n",
+                ),
+                None,
+            ),
+            vec![0x11, 0x33],
+        ),
+        (
+            "actual-state-pc-match-wide",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.match $-start+((2<<16)<<16)\n",
+                    ".case ((4<<16)<<16)+$-start\n.include \"one.inc\"\n",
+                    ".default\n.include \"missing.inc\"\n.endmatch\n.byte $33\n",
+                ),
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-if-taken",
+            tree(
+                ".org $1000\nstart: .byte $11\n.if $-start == 1\n.include \"one.inc\"\n.endif\n.byte $33\n",
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-if-untaken",
+            tree(
+                ".org $1000\nstart: .byte $11\n.if $-start == 2\n.include \"missing.inc\"\n.endif\n.byte $33\n",
+                None,
+            ),
+            vec![0x11, 0x33],
+        ),
+        (
+            "actual-state-pc-elseif",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.if 0\n.include \"absent.inc\"\n",
+                    ".elseif $-start == 1\n.include \"one.inc\"\n.endif\n.byte $33\n",
+                ),
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-if-else",
+            tree(
+                concat!(
+                    ".org $1000\nstart: .byte $11\n.if $-start == 2\n.include \"absent.inc\"\n",
+                    ".else\n.include \"one.inc\"\n.endif\n.byte $33\n",
+                ),
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-if-incbin",
+            tree(
+                ".org $1000\nstart: .byte $11\n.if $-start == 1\n.incbin \"one.inc\"\n.endif\n.byte $33\n",
+                Some("\x22"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-literal-if",
+            tree(
+                ".org $1000\nstart: .byte $11\n.if 1\n.include \"one.inc\"\n.endif\n.byte $33\n",
+                Some(".byte $22\n"),
+            ),
+            vec![0x11, 0x22, 0x33],
+        ),
+        (
+            "actual-state-pc-while",
+            tree(
+                ".org 0\n.while $<2\n.include \"one.inc\"\n.endwhile\n",
+                byte,
+            ),
+            vec![7, 7, 7],
+        ),
+        (
+            "actual-state-false-missing-file",
+            tree(
+                ".org 2\n.while $<2\n.include \"missing.inc\"\n.endwhile\n.byte 9\n",
+                None,
+            ),
+            vec![9],
+        ),
+        (
+            "actual-state-alignment",
+            tree(
+                ".org 1\n.align 4\n.while $<4\n.include \"one.inc\"\n.endwhile\n.byte 9\n",
+                byte,
+            ),
+            vec![7, 9],
+        ),
+        (
+            "actual-state-package-width",
+            tree(
+                ".org 0\n.while $<4\n.include \"one.inc\"\n.endwhile\n",
+                Some("    nop\n"),
+            ),
+            if cpu == "68020" {
+                [0x4e, 0x71].repeat(3)
+            } else {
+                vec![0xea; 5]
+            },
+        ),
+        (
+            "actual-state-flat-instruction-prefix",
+            tree(&format!(".org $20\n{instruction_guard}"), Some(".byte $\n")),
+            instruction_bytes.clone(),
+        ),
+        (
+            "actual-state-flat-immediate-prefix",
+            tree(&format!(".org $20\n{immediate_guard}"), Some(".byte $\n")),
+            immediate_bytes.clone(),
+        ),
+        (
+            "actual-state-flat-label",
+            tree(
+                ".org 0\nstart: .byte 9\n.while $-start<2\n.include \"one.inc\"\n.endwhile\n",
+                byte,
+            ),
+            vec![9, 7, 7],
+        ),
+        (
+            "actual-state-placement-absolute-origin",
+            tree(
+                concat!(
+                    ".region decoy,$10,$1f\n.region rom,$21,$7f\n.section code,align=2\n.byte 9\n",
+                    ".while ($&$3f)<2\n.include \"one.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                Some(".byte $\n"),
+            ),
+            vec![9, 0x41, 0x42],
+        ),
+        (
+            "actual-state-placement-target-low",
+            target_placement(0, ".byte 9", 2),
+            vec![9, 0, 0],
+        ),
+        (
+            "actual-state-placement-target-wide",
+            target_placement(0x120000, ".byte 9", 2),
+            vec![9, 0x12, 0x12],
+        ),
+        (
+            "actual-state-placement-target-wide-instruction",
+            target_placement(0x120000, " moveq #7,d0", 3),
+            vec![0x70, 7, 0x12, 0x12],
+        ),
+        (
+            "actual-state-placement-absolute-symbol",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\nstart .byte 9\n",
+                    ".while $<start+2+(start&$3f)\n.include \"one.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                Some(".byte $\n"),
+            ),
+            vec![9, 0x41, 0x42],
+        ),
+        (
+            "actual-state-placement-address-alias",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\nstart .byte 9\n",
+                    "origin .const start\n",
+                    ".while $<origin+2+(origin&$3f)\n.include \"one.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                Some(".byte $\n"),
+            ),
+            vec![9, 0x41, 0x42],
+        ),
+        (
+            "actual-state-placement-address-difference",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\nstart .byte 9\nmark .byte 8\n",
+                    "limit .const mark-start+2\n",
+                    ".while $-start<limit\n.include \"one.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                Some(".byte $\n"),
+            ),
+            vec![9, 8, 0x42, 0x43],
+        ),
+        (
+            "actual-state-placement-absolute-symbol-typed",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\nstart .byte 9\n",
+                    ".while $<start+.len({1,2})+(start&$3f)\n",
+                    ".include \"one.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                Some(".byte $\n"),
+            ),
+            vec![9, 0x41, 0x42],
+        ),
+        (
+            "actual-state-placement-absolute-symbol-false",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\n.byte 9\nanchor .byte 8\n",
+                    ".while (anchor&$3f)<1\n.include \"missing.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                None,
+            ),
+            vec![9, 8],
+        ),
+        (
+            "actual-state-placement-absolute-false",
+            tree(
+                concat!(
+                    ".region rom,$21,$7f\n.section code\n.byte 9\n",
+                    ".while ($&$3f)>$10\n.include \"missing.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom,align=32\n",
+                ),
+                None,
+            ),
+            vec![9],
+        ),
+        ("actual-state-placement", tree(placed, byte), vec![9, 7, 7]),
+        (
+            "actual-state-placement-instruction-prefix",
+            placed_instruction(&instruction_guard),
+            instruction_bytes,
+        ),
+        (
+            "actual-state-placement-immediate-prefix",
+            placed_instruction(&immediate_guard),
+            immediate_bytes,
+        ),
+        (
+            "actual-state-placement-wide-immediate-prefix",
+            placed_instruction(&loop_after(wide_immediate)),
+            wide_immediate_bytes,
+        ),
+        (
+            "actual-state-placement-aligned-prefix",
+            placed_alignment_tree(cpu, 0x40),
+            vec![9, 0, 0, 0, 8, 0x45],
+        ),
+        (
+            "actual-state-placement-emission",
+            tree(placed, Some(".byte $\n")),
+            vec![9, 0x21, 0x22],
+        ),
+        (
+            "actual-state-placement-false-missing-file",
+            tree(
+                concat!(
+                    ".region rom,$20,$2f\n.section code\nstart .byte 9\n.byte 8\n",
+                    ".while $-start<1\n.include \"missing.inc\"\n.endwhile\n",
+                    ".endsection\n.place code in rom\n",
+                ),
+                None,
+            ),
+            vec![9, 8],
+        ),
+    ];
+    let (direct, named, declaration, expected) = if cpu == "68020" {
+        (
+            "move.l $12345678,d0",
+            "move.l address,d0",
+            "address .const $12345678",
+            vec![0x20, 0x39, 0x12, 0x34, 0x56, 0x78, 0x26],
+        )
+    } else {
+        (
+            "jmp $1234",
+            "jmp address",
+            "address .const $1234",
+            vec![0x4c, 0x34, 0x12, 0x23],
+        )
+    };
+    let body = loop_after(direct);
+    let named_body = format!("{declaration}\n{}", loop_after(named));
+    cases.extend([
+        (
+            "actual-state-flat-direct-literal",
+            tree(&format!(".org $20\n{body}"), Some(".byte $\n")),
+            expected.clone(),
+        ),
+        (
+            "actual-state-placement-direct-literal",
+            placed_instruction(&body),
+            expected.clone(),
+        ),
+        (
+            "actual-state-flat-direct-constant",
+            tree(&format!(".org $20\n{named_body}"), Some(".byte $\n")),
+            expected.clone(),
+        ),
+        (
+            "actual-state-placement-direct-constant",
+            placed_instruction(&named_body),
+            expected,
+        ),
+    ]);
+    if cpu == "68020" {
+        let body = concat!(
+            "start: move.l #$12345678,d0\n",
+            ".while $-start<7\n.include \"one.inc\"\n.endwhile\n",
+        );
+        let bytes = vec![0x20, 0x3c, 0x12, 0x34, 0x56, 0x78, 0x26, 0x27];
+        cases.extend([
+            (
+                "actual-state-flat-literal-with-target-candidates",
+                tree(&format!(".org $20\n{body}"), Some(".byte $\n")),
+                bytes.clone(),
+            ),
+            (
+                "actual-state-placement-literal-with-target-candidates",
+                placed_instruction(body),
+                bytes,
+            ),
+        ]);
+    }
+    cases
+}
+
+fn match_include_availability_cases(cpu: &str) -> Vec<super::native_source_cases::Case> {
+    [
+        (
+            "match-unresolved-selected-include",
+            ".case 1,missing\n.include \"one.inc\"\n",
+            None,
+        ),
+        (
+            "match-unresolved-inactive-include",
+            ".case 1,missing\n.byte $22\n.case 2\n.include \"absent.inc\"\n",
+            None,
+        ),
+        (
+            "match-unresolved-inactive-bare-include",
+            ".case 1,missing\n.byte $22\n.case 2\n.include absent.inc\n",
+            None,
+        ),
+        (
+            "match-invalid-trailing-operand",
+            ".case 1,1/0\n.include \"one.inc\"\n",
+            None,
+        ),
+        (
+            "match-resolved-selected-include",
+            ".case 1,3\n.include \"one.inc\"\n",
+            Some(vec![0x11, 0x22, 0x33]),
+        ),
+        (
+            "match-compound-trailing-operand",
+            ".case 1,{1,2}\n.include \"one.inc\"\n",
+            Some(vec![0x11, 0x22, 0x33]),
+        ),
+        (
+            "match-unresolved-after-last-include",
+            ".case 2\n.include \"absent.inc\"\n.case 1,missing\n.byte $22\n",
+            Some(vec![0x11, 0x22, 0x33]),
+        ),
+        (
+            "match-unreached-unresolved-case",
+            ".case 1\n.include \"one.inc\"\n.case missing\n.include \"absent.inc\"\n",
+            Some(vec![0x11, 0x22, 0x33]),
+        ),
+        (
+            "match-unresolved-before-binary-include",
+            ".case 1,missing\n.incbin \"one.inc\"\n",
+            Some([b"\x11".as_slice(), b".byte $22\n", b"\x33"].concat()),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, expected)| super::native_source_cases::Case {
+        name: name.into(),
+        cpu: cpu.into(),
+        files: vec![
+            (
+                "entry.asm",
+                format!(".module app\n.cpu {cpu}\n.org $1000\nstart: .byte $11\n.match $-start\n{body}.endmatch\n.byte $33\n.endmodule\n"),
+            ),
+            ("one.inc", ".byte $22\n".into()),
+        ],
+        expected,
+    })
+    .collect()
+}
+
+fn narrow_placement_case() -> super::native_source_cases::Case {
+    super::native_source_cases::Case {
+        name: "actual-state-placement-target-narrow-rejection".into(),
+        cpu: "68020".into(),
+        files: vec![
+            (
+                "entry.asm",
+                concat!(
+                    ".module app\n.cpu 68020\n.region rom,$120021,$12007f\n.cpu 6502\n",
+                    ".section code,align=2\n.byte 9\n.while ($&$3f)<2\n",
+                    ".include \"one.inc\"\n.endwhile\n.endsection\n",
+                    ".place code in rom,align=32\n.endmodule\n",
+                )
+                .into(),
+            ),
+            ("one.inc", ".byte $>>16\n".into()),
+        ],
+        expected: None,
+    }
+}
+
+#[test]
+fn native_actual_state_acquisition_rust_oracles() {
+    for cpu in POSITIVE_CPUS {
+        for (name, files, expected) in actual_state_cases(cpu) {
+            let dir = scratch();
+            assert_eq!(live_oracle(&dir.0, &files), expected, "{name} cpu={cpu}");
+        }
+        for case in match_include_availability_cases(cpu) {
+            let dir = scratch();
+            let result = oracle_result(&dir.0, &case.files);
+            match case.expected {
+                Some(expected) => assert_eq!(result, Ok(expected), "{} cpu={cpu}", case.name),
+                None => assert!(
+                    result
+                        .unwrap_err()
+                        .contains("INCLUDE activity depends on unresolved symbols"),
+                    "{} cpu={cpu}",
+                    case.name
+                ),
+            }
+        }
+    }
+    let dir = scratch();
+    let error = oracle_result(&dir.0, &narrow_placement_case().files).unwrap_err();
+    assert!(error.contains(".place/.pack address $120040 exceeds max $FFFF"));
+}
+
+#[test]
+#[ignore = "fresh actual-state acquisition proof; requires OPFORGE_TEMPLATE_IMAGE"]
+fn native_actual_state_acquisition_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image =
+        fs::read(std::env::var_os("OPFORGE_TEMPLATE_IMAGE").expect("frozen native CLI image"))
+            .unwrap();
+    let flat_only = std::env::var("OPFORGE_ACTUAL_INCLUDE_LAYOUT").as_deref() == Ok("flat");
+    let selected = std::env::var("OPFORGE_ACTUAL_INCLUDE_CASES").ok();
+    let cases = POSITIVE_CPUS
+        .iter()
+        .flat_map(|&cpu| {
+            actual_state_cases(cpu)
+                .into_iter()
+                .filter(|(name, _, _)| !flat_only || !name.starts_with("actual-state-placement"))
+                .map(
+                    move |(name, files, expected)| super::native_source_cases::Case {
+                        name: name.into(),
+                        cpu: cpu.into(),
+                        files,
+                        expected: Some(expected),
+                    },
+                )
+                .chain(match_include_availability_cases(cpu))
+        })
+        .chain((!flat_only).then(narrow_placement_case))
+        .filter(|case| {
+            selected
+                .as_ref()
+                .is_none_or(|names| names.split(',').any(|item| item.trim() == case.name))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !cases.is_empty(),
+        "no actual-state acquisition cases selected"
+    );
+    let packages = crate::native_package_build::test_family_packages(&["mos6502", "motorola68000"]);
+    let files = packages
+        .iter()
+        .map(|(name, bytes)| OpforgeNativeCliGuestFile {
+            relative_path: name,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    super::native_source_cases::run_source_language_batch_with_packages(
+        &root, &image, &cases, 8, &files,
+    );
+}
+
+#[test]
+#[ignore = "fresh placement disagreement proof; requires OPFORGE_TEMPLATE_IMAGE"]
+fn native_absolute_origin_disagreement_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image =
+        fs::read(std::env::var_os("OPFORGE_TEMPLATE_IMAGE").expect("frozen native CLI image"))
+            .unwrap();
+    let guards = [
+        ("absolute-origin-guard-disagreement", ".byte 9", "$<$22"),
+        (
+            "absolute-symbol-guard-disagreement",
+            "start .byte 9",
+            "$<start+2+((start&$20)>>5)",
+        ),
+    ];
+    let mut cases = Vec::new();
+    for &cpu in POSITIVE_CPUS {
+        for (name, prefix, guard) in guards {
+            let entry = format!(
+                ".module app\n.cpu {cpu}\n.region rom,$20,$7f\n.section code\n{prefix}\n\
+                 .while {guard}\n.include \"one.inc\"\n.endwhile\n\
+                 .endsection\n.place code in rom\n.endmodule\n"
+            );
+            let files = vec![("entry.asm", entry), ("one.inc", ".byte $\n".into())];
+            let dir = scratch();
+            let error =
+                oracle_result(&dir.0, &files).expect_err("Rust guard changed after placement");
+            assert!(
+                error.contains("loop iteration count changed"),
+                "{name} cpu={cpu}: {error}"
+            );
+            cases.push(super::native_source_cases::Case {
+                name: name.into(),
+                cpu: cpu.into(),
+                files,
+                expected: None,
+            });
+        }
+        let files = placed_alignment_tree(cpu, 0x41);
+        let dir = scratch();
+        let error =
+            oracle_result(&dir.0, &files).expect_err("Rust padding changed after placement");
+        assert!(
+            error.contains("loop iteration count changed between passes (pass1: 1, pass2: 2)"),
+            "placed alignment cpu={cpu}: {error}"
+        );
+        cases.push(super::native_source_cases::Case {
+            name: "placed-alignment-guard-disagreement".into(),
+            cpu: cpu.into(),
+            files,
+            expected: None,
+        });
+    }
+    let files = vec![
+        (
+            "entry.asm",
+            concat!(
+                ".module app\n.cpu 6502\n.region rom,$100,$1ff\n.section code\n",
+                "start .byte 9\n    lda start\n.byte 8\n",
+                ".while $-start<4\n.include \"one.inc\"\n.endwhile\n",
+                ".endsection\n.place code in rom\n.endmodule\n",
+            )
+            .into(),
+        ),
+        ("one.inc", ".byte $&$ff\n".into()),
+    ];
+    let dir = scratch();
+    let error = oracle_result(&dir.0, &files).expect_err("Rust instruction width changed");
+    assert!(
+        error.contains("loop iteration count changed between passes (pass1: 1, pass2: 0)"),
+        "{error}"
+    );
+    cases.push(super::native_source_cases::Case {
+        name: "placed-instruction-width-guard-disagreement".into(),
+        cpu: "6502".into(),
+        files,
+        expected: None,
+    });
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, 8);
+}
+
+#[test]
+#[ignore = "fresh paged acquisition proof; requires OPFORGE_TEMPLATE_IMAGE"]
+fn native_actual_state_paged_acquisition_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image =
+        fs::read(std::env::var_os("OPFORGE_TEMPLATE_IMAGE").expect("frozen native CLI image"))
+            .unwrap();
+    let cases = POSITIVE_CPUS.iter().map(|&cpu| {
+        // The complete prepared prefix crosses a 32 KiB prepared-store page.
+        let body = ".byte $aa\n".repeat(3000);
+        let entry = format!(
+            ".module app\n.cpu {cpu}\n.org 0\n{body}.while $<3002\n.include \"one.inc\"\n.endwhile\n.endmodule\n"
+        );
+        let mut expected = vec![0xaa; 3000];
+        expected.extend([7; 3]);
+        super::native_source_cases::Case {
+            name: "actual-state-paged-prefix".into(),
+            cpu: cpu.into(),
+            files: vec![("entry.asm", entry), ("one.inc", ".byte 7\n".into())],
+            expected: Some(expected),
+        }
+    }).collect::<Vec<_>>();
+    super::native_source_cases::run_with_capture(&root, &image, &cases);
+}
+
 fn positive_cases(cpu: &str) -> Vec<PositiveCase> {
     vec![
         (
             "active-expanded-includes",
             tree(cpu),
             vec![10, 11, 12, 13, 14, 0, 15, 16, 16],
+        ),
+        (
+            "nested-selected-loop-slot-growth",
+            vec![
+                ("entry.asm", format!(".module app\n.cpu {cpu}\n.for outer in {{1,2}}\n.include \"child.inc\"\n.endfor\n.endmodule\n")),
+                ("child.inc", ".for inner in {3,4}\n.include \"grand.inc\"\n.endfor\n".into()),
+                ("grand.inc", ".for last in {5,6}\n.include \"leaf.inc\"\n.endfor\n".into()),
+                ("leaf.inc", ".byte outer*100+inner*10+last\n".into()),
+            ],
+            vec![135, 136, 145, 146, 235, 236, 245, 246],
         ),
         (
             "nested-repeated-empty-expansion-includes",

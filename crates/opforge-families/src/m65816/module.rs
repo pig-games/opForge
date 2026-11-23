@@ -13,7 +13,7 @@ use registry::cpu::{CpuFamily, CpuType};
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 use registry::registry::{CpuHandlerDyn, CpuModule, FamilyOperandSet, OperandSet};
 
-use super::{state, M65816CpuHandler};
+use super::{package_programs, state, M65816CpuHandler};
 
 pub struct M65816CpuModule;
 
@@ -71,6 +71,28 @@ impl CpuModule for M65816CpuModule {
 
     fn runtime_directive_ids(&self) -> &'static [&'static str] {
         RUNTIME_DIRECTIVE_IDS
+    }
+
+    fn value_programs(
+        &self,
+    ) -> Result<Vec<package::ValueProgramDescriptor>, package::OpcpuCodecError> {
+        package_programs::address_value_programs()
+    }
+
+    fn mode_selectors(
+        &self,
+    ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
+        Ok(package_programs::address_selectors())
+    }
+
+    fn state_programs(
+        &self,
+    ) -> Result<Vec<package::StateProgramDescriptor>, package::OpcpuCodecError> {
+        state::state_programs()
+    }
+
+    fn diagnostics(&self) -> Vec<package::DiagnosticDescriptor> {
+        state::diagnostics()
     }
 
     fn handler(&self) -> Box<dyn CpuHandlerDyn> {

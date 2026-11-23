@@ -7,7 +7,7 @@ It currently ships builtin support for:
 - MOS 6502 family processors: 6502, 65C02, 65816, and 45GS02
 - Motorola 6800 family processors: 6809 and HD6309
 - Motorola 68000 family processors: `68000`, `68010`, `68020`, `68030`, `68040`, and `68080` with the corresponding `m68000`/`mc68000` through `m68080`/`mc68080` aliases
-- RISC-V RV32IM instructions in the Rust assembler, selected with `--cpu rv32i` or `.cpu rv32i`. Package-based RISC-V support is pending.
+- RISC-V 32-bit integer instructions (RV32I and RV32M), selected with `--cpu rv32i` or `.cpu rv32i` in the Rust and native assemblers.
 
 CPU names are case-insensitive. The CLI `--cpu` option and source-level `.cpu`
 directive use the same registered aliases; for example, `6502` and `m6502`
@@ -64,6 +64,7 @@ It is originally inspired by [64tass](https://tass64.sourceforge.net) in terms o
 
 Detailed documentation:
 
+- [Code guide and course](documentation/code-guide/README.md): understand the current Rust and native implementation through source maps and short guided lessons
 - [opForge Reference Manual](documentation/opForge-reference-manual.md): assembler syntax, directives, expressions, formatter behavior, and CLI semantics
 - [libopforge Developer Guide](documentation/libopforge-developer-guide.md): public Rust embedding surface, workspace layering, preview API boundary, and host integration guidance
 - [Embedding Cookbook](documentation/libopforge-embedding-cookbook.md): embedding recipes for borrowed, owned, in-memory, and prepared-session hosts
@@ -151,14 +152,15 @@ Embedding documentation:
   package-backed VM, CLI, output, platform and debug code live under
   `native/motorola68000/amigaos/`. The root entry defaults to `.cpu 68020`, uses
   an external-only package catalog, and writes the Hunk executable to
-  `build/opforge`. Disk-loaded target packages are the default deployment mode;
-  the package builder places `opforge` beside its sibling `packages/` directory.
-  Build a deployment bundle with the
-  [`build_native_packages` example](crates/opforge-asm/examples/build_native_packages.rs);
-  pass `--embed m68020` only when an embedded m68020 package is desired. The Rust
-  CLI remains unchanged. Native language and CPU-family parity work is ongoing;
-  see the [completion status](documentation/plans/native-runtime-reset.md) and
-  [native build and run guide](native/README.md).
+  `build/opforge`. The package builder places `opforge` beside `cpu-support/`,
+  with `common.opn` and one `<cpu>.opn` per CPU in each family directory. Build
+  a matched executable and package tree with the
+  [`build_native_packages` example](crates/opforge-asm/examples/build_native_packages.rs).
+  Pass `--embed m68020` to embed the m68020 package. Follow native language and
+  CPU-family parity in the [completion status](documentation/plans/native-runtime-reset.md) and
+  [native build and run guide](native/README.md). Current structural changes and
+  their separate runtime/memory qualification are recorded in the
+  [native simplification status](documentation/plans/native-structural-evolution.md).
 
 ## Development Shortcuts
 

@@ -3,12 +3,12 @@ use super::native_active_includes::live_oracle;
 use super::native_iterable_loops::{oracle, oracle_with_module_roots, scratch};
 use super::*;
 
-pub(super) struct Case {
-    pub(super) name: String,
-    pub(super) cpu: String,
-    pub(super) files: Vec<(&'static str, String)>,
+pub(crate) struct Case {
+    pub(crate) name: String,
+    pub(crate) cpu: String,
+    pub(crate) files: Vec<(&'static str, String)>,
     /// `None` means Rust and native must both reject the staged source tree.
-    pub(super) expected: Option<Vec<u8>>,
+    pub(crate) expected: Option<Vec<u8>>,
 }
 
 fn write_tree(dir: &Path, files: &[(&str, String)]) {
@@ -25,6 +25,7 @@ struct SourceInputs<'a> {
     command: &'a str,
     module_roots: &'a [&'a str],
     source_rejections: bool,
+    diagnostics: &'a [Option<(u32, &'a str)>],
 }
 
 impl<'a> SourceInputs<'a> {
@@ -35,15 +36,28 @@ impl<'a> SourceInputs<'a> {
             command: "Work:entry.asm --bin Work:out.bin",
             module_roots: &[],
             source_rejections: false,
+            diagnostics: &[],
         }
     }
 }
 
-pub(super) fn run(root: &Path, image: &[u8], cases: &[Case]) {
+pub(crate) fn run(root: &Path, image: &[u8], cases: &[Case]) {
     run_with_inputs(root, image, cases, SourceInputs::plain(8));
 }
 
-/// Stage current producer packages under `packages/` for targets absent from
+pub(super) fn run_with_capture(root: &Path, image: &[u8], cases: &[Case]) {
+    run_with_inputs(
+        root,
+        image,
+        cases,
+        SourceInputs {
+            command: "Work:entry.asm --bin Work:out.bin --capture-dir Work:scratch",
+            ..SourceInputs::plain(8)
+        },
+    );
+}
+
+/// Stage current producer packages under `cpu-support/` for targets absent from
 /// the frozen executable's embedded catalog. Each source still selects its CPU.
 pub(super) fn run_with_packages(
     root: &Path,
@@ -53,14 +67,14 @@ pub(super) fn run_with_packages(
 ) {
     assert!(packages
         .iter()
-        .all(|file| file.relative_path.starts_with("packages/") && !file.bytes.is_empty()));
+        .all(|file| file.relative_path.starts_with("cpu-support/") && !file.bytes.is_empty()));
     run_with_inputs(
         root,
         image,
         cases,
         SourceInputs {
             packages,
-            command: "Work:entry.asm --bin Work:out.bin -P Work:packages",
+            command: "Work:entry.asm --bin Work:out.bin -P Work:cpu-support",
             ..SourceInputs::plain(8)
         },
     );
@@ -71,25 +85,56 @@ pub(super) fn run_batch(root: &Path, image: &[u8], cases: &[Case], batch_size: u
     run_with_inputs(root, image, cases, SourceInputs::plain(batch_size));
 }
 
-/// Source-language rejection must reach preparation, rather than fail package startup.
+/// Source-language rejection must reach preparation and exit 20 with a diagnostic,
+/// rather than fail package startup.
 pub(super) fn run_source_language_batch(
     root: &Path,
     image: &[u8],
     cases: &[Case],
     batch_size: usize,
 ) {
+    run_source_language_batch_with_packages(root, image, cases, batch_size, &[]);
+}
+
+/// Keep source-rejection checks when a prebuilt executable loads packages from disk.
+pub(super) fn run_source_language_batch_with_packages(
+    root: &Path,
+    image: &[u8],
+    cases: &[Case],
+    batch_size: usize,
+    packages: &[OpforgeNativeCliGuestFile<'_>],
+) {
+    run_diagnostic_batch_with_packages(root, image, cases, batch_size, packages, &[]);
+}
+
+pub(super) fn run_diagnostic_batch_with_packages(
+    root: &Path,
+    image: &[u8],
+    cases: &[Case],
+    batch_size: usize,
+    packages: &[OpforgeNativeCliGuestFile<'_>],
+    diagnostics: &[Option<(u32, &str)>],
+) {
+    assert!(diagnostics.is_empty() || diagnostics.len() == cases.len());
     run_with_inputs(
         root,
         image,
         cases,
         SourceInputs {
+            packages,
+            command: if packages.is_empty() {
+                "Work:entry.asm --bin Work:out.bin"
+            } else {
+                "Work:entry.asm --bin Work:out.bin -P Work:cpu-support"
+            },
             source_rejections: true,
+            diagnostics,
             ..SourceInputs::plain(batch_size)
         },
     );
 }
 
-pub(super) fn run_discovery_batch(root: &Path, image: &[u8], cases: &[Case], batch_size: usize) {
+pub(crate) fn run_discovery_batch(root: &Path, image: &[u8], cases: &[Case], batch_size: usize) {
     run_discovery_batch_command(
         root,
         image,
@@ -106,11 +151,23 @@ pub(super) fn run_discovery_batch_command(
     batch_size: usize,
     command: &str,
 ) {
+    run_discovery_batch_command_with_packages(root, image, cases, batch_size, command, &[]);
+}
+
+pub(crate) fn run_discovery_batch_command_with_packages(
+    root: &Path,
+    image: &[u8],
+    cases: &[Case],
+    batch_size: usize,
+    command: &str,
+    packages: &[OpforgeNativeCliGuestFile<'_>],
+) {
     run_with_inputs(
         root,
         image,
         cases,
         SourceInputs {
+            packages,
             command,
             module_roots: &["library"],
             source_rejections: true,
@@ -126,6 +183,7 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         command,
         module_roots,
         source_rejections,
+        diagnostics,
     } = inputs;
     let mut package_paths = std::collections::HashSet::new();
     for package in packages {
@@ -272,6 +330,20 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         if !run.protocol_completed {
             failures.push(format!("{label}: fresh guest protocol did not complete"));
         }
+        if let Some((line, message)) = diagnostics.get(index).copied().flatten() {
+            let origin = format!("[file 00000001, line {line:08X}]");
+            if !run.stdout.lines().any(|line| line == message) || !run.stdout.contains(&origin) {
+                failures.push(format!(
+                    "{label}: expected {origin} and {message:?}; stdout={:?}, stderr={:?}",
+                    run.stdout, run.stderr
+                ));
+            }
+        }
+        let rejection_exit_matches = if source_rejections {
+            run.exit_code == Some(20)
+        } else {
+            run.exit_code.is_some_and(|code| code != 0)
+        };
         match &case.expected {
             Some(_) => {
                 if run.exit_code != Some(0) || !run.success || result.error.is_some() {
@@ -291,13 +363,14 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
                         "{label}: package startup failure did not exercise source rejection"
                     ));
                 }
-                if matches!(run.exit_code, None | Some(0))
+                if !rejection_exit_matches
                     || run.success
                     || (run.stdout.trim().is_empty() && run.stderr.trim().is_empty())
                     || result.error.is_some()
                 {
                     failures.push(format!(
-                        "{label}: expected fresh rejection with diagnostic; exit={:?}, success={}, error={:?}, stdout={:?}, stderr={:?}",
+                        "{label}: expected fresh rejection with diagnostic{}; exit={:?}, success={}, error={:?}, stdout={:?}, stderr={:?}",
+                        if source_rejections { " and exit 20" } else { "" },
                         run.exit_code, run.success, proof_error, run.stdout, run.stderr
                     ));
                 }
@@ -311,9 +384,7 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         let artifact = match &case.expected {
             Some(_) if result.error.is_none() && run.exit_code == Some(0) => "exact-match",
             Some(_) => "failed",
-            None if result.error.is_none() && run.exit_code.is_some_and(|code| code != 0) => {
-                "expected-rejection"
-            }
+            None if result.error.is_none() && rejection_exit_matches => "expected-rejection",
             None => "failed",
         };
         eprintln!(
@@ -324,5 +395,39 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
     assert!(
         failures.is_empty(),
         "source-tree batch failures: {failures:?}"
+    );
+}
+
+// Native capacity checks may deliberately reject valid Rust input. Callers must
+// check their live Rust expectation separately; this is not a parity assertion.
+pub(super) fn run_rejection(root: &Path, image: &[u8], cpu: &str, name: &str, source: &str) {
+    let started = std::time::Instant::now();
+    let proof_name = format!("{cpu}/{name}");
+    let files = [OpforgeNativeCliGuestFile {
+        relative_path: "entry.asm",
+        bytes: source.as_bytes(),
+    }];
+    let case = OpforgeNativeCliParityCase {
+        name: &proof_name,
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(source.as_bytes()),
+        command_template: Some("Work:entry.asm --bin Work:out.bin"),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExpectedFailureWithDiagnostic,
+    };
+    let outcome = run_prebuilt_compact_cli_case_from_env(root, &case, image)
+        .expect("fresh native capability completion");
+    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
+        panic!("real native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed);
+    assert!(!runs[0].success);
+    assert_eq!(runs[0].exit_code, Some(20));
+    eprintln!(
+        "SOURCE_TREE_CAPABILITY {cpu}/{name} rejected fresh {:.6}s",
+        started.elapsed().as_secs_f64()
     );
 }

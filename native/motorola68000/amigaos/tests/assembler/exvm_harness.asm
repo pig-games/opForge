@@ -1,10 +1,9 @@
-; Direct canonical EXVM numeric compiler batch: scalar/compound trees and failures.
+; Direct package-controlled EXVM postfix and field-classification batch.
 ; @opforge-evidence: level=D; role=permanent-contract; authority=focused-contract; lifecycle=permanent
 
 	.module main
 	.cpu 68020
 	.use opforge.vm.exvm.runtime as compiler
-	.use opforge.assembler.prepare.expression_lowering as lowering
 
 SYS_BASE = 4
 OPEN_LIBRARY = -552
@@ -17,17 +16,13 @@ MODE_OLDFILE = 1005
 MODE_NEWFILE = 1006
 RETURN_FAIL = 20
 CASE_CAPACITY = 128
-TYPED_LOWER = 9
-STRING_BAD_OFFSET = 10
-STRING_BAD_LENGTH = 11
-STRING_NULL_REGION = 12
-STRING_WRAPPING_REGION = 13
-MAX_LOWER_MODE = STRING_WRAPPING_REGION
+TYPED_MODE = 9
+FIELDS_MODE = 14
+SYNTAX_MODE = 15
 LEN_NAME_ID = 8
 INPUT_CAPACITY = 98304
-INPUT_BUFFER_BYTES = INPUT_CAPACITY+1
-OUTPUT_CAPACITY = 16384
-ARENA_CAPACITY = 3072
+OUTPUT_CAPACITY = 32768
+PAYLOAD_CAPACITY = 2048
 
 	.section entry, kind=code
 	.pub
@@ -55,10 +50,10 @@ done
 	rts
 	.bend  ; start
 
-; Input BE: count.u32, repeated tokens.u16/program.u16/arena.u16/reserved.u16/
-; steps.u32, numeric tokens, canonical program, zero pad to even record end.
-; Output BE: status/consumed/root/used.u32, then Used raw 24-byte BE nodes.
-; Compile failures are records; malformed batch envelopes fail the harness.
+; Input BE: count.u32, repeated token/program/output-capacity/mode.u16,
+; steps.u32, numeric tokens, package grammar, zero pad to even record end.
+; Output BE: status/consumed/used/field-count.u32, payload bytes, field events
+; (span/id/owner.u16 BE), and zero pad. Failed records publish no payload/events.
 evaluateCases	.block
 	lea InputBuffer, a3
 	movea.l a3, a4
@@ -86,15 +81,29 @@ caseLoop
 	move.l d2, compiler.Request.ProgramBytes(a0)
 	moveq #0, d3
 	move.w (a3)+, d3
-	cmpi.l #ARENA_CAPACITY, d3
+	cmpi.l #PAYLOAD_CAPACITY, d3
 	bhi.w fail
-	move.l d3, compiler.Request.ArenaBytes(a0)
-	move.w (a3)+, d0
-	move.w d0, (LowerMode).l
-	cmpi.w #MAX_LOWER_MODE, (LowerMode).l
+	move.l d3, compiler.Request.OutputBytes(a0)
+	moveq #0, d6
+	move.w (a3)+, d6
+	cmpi.w #SYNTAX_MODE, d6
 	bhi.w fail
+	clr.l compiler.Request.Mode(a0)
+	cmpi.w #TYPED_MODE, d6
+	bne.w fieldsMode
+	move.l #compiler.MODE_TYPED, compiler.Request.Mode(a0)
+fieldsMode
+	cmpi.w #FIELDS_MODE, d6
+	bne.w syntaxMode
+	move.l #compiler.MODE_FIELDS, compiler.Request.Mode(a0)
+syntaxMode
+	cmpi.w #SYNTAX_MODE, d6
+	bne.w inputs
+	move.l #compiler.MODE_SYNTAX, compiler.Request.Mode(a0)
+inputs
 	move.l (a3)+, compiler.Request.StepBudget(a0)
-	move.l #NodeArena, compiler.Request.Arena(a0)
+	move.l #LEN_NAME_ID, compiler.Request.LenName(a0)
+	move.l #Payload, compiler.Request.Output(a0)
 	move.l #CompilerScratch, compiler.Request.Scratch(a0)
 	move.l #compiler.SCRATCH_BYTES, compiler.Request.ScratchBytes(a0)
 	move.l a4, d0
@@ -114,138 +123,77 @@ caseLoop
 	tst.b (a3)+
 	bne.w fail
 aligned
-	; Malformed caller workspace must fail before any dereference.
-	cmpi.w #5, (LowerMode).l
+	; Exercise public region/workspace checks before any dereference.
+	cmpi.w #1, d6
+	bne.w invalidMode
+	move.l #$fffffffc, compiler.Request.Output(a0)
+invalidMode
+	cmpi.w #2, d6
+	bne.w wrappingProgram
+	move.l #4, compiler.Request.Mode(a0)
+wrappingProgram
+	cmpi.w #3, d6
+	bne.w wrappingTokens
+	move.l #$fffffffc, compiler.Request.Program(a0)
+wrappingTokens
+	cmpi.w #4, d6
+	bne.w nullScratch
+	move.l #$fffffffc, compiler.Request.Tokens(a0)
+nullScratch
+	cmpi.w #5, d6
 	bne.w oddScratch
 	clr.l compiler.Request.Scratch(a0)
 oddScratch
-	cmpi.w #6, (LowerMode).l
+	cmpi.w #6, d6
 	bne.w smallScratch
 	addq.l #1, compiler.Request.Scratch(a0)
 smallScratch
-	cmpi.w #7, (LowerMode).l
+	cmpi.w #7, d6
 	bne.w wrappingScratch
 	subq.l #1, compiler.Request.ScratchBytes(a0)
 wrappingScratch
-	cmpi.w #8, (LowerMode).l
+	cmpi.w #8, d6
 	bne.w compile
 	move.l #$fffffffc, compiler.Request.Scratch(a0)
 compile
 	jsr compiler.compile
 	lea CompileRequest, a0
 	move.l compiler.Request.Used(a0), d6
+	move.l compiler.Request.FieldCount(a0), d5
+	mulu.w #compiler.FIELD_BYTES, d5
 	move.l a5, d0
 	lea ResultBuffer, a1
 	sub.l a1, d0
 	add.l d6, d0
-	addi.l #16, d0
+	add.l d5, d0
+	addi.l #17, d0
 	cmpi.l #OUTPUT_CAPACITY, d0
 	bhi.w fail
 	move.l compiler.Request.Status(a0), (a5)+
 	move.l compiler.Request.Consumed(a0), (a5)+
-	move.l compiler.Request.Root(a0), (a5)+
 	move.l d6, (a5)+
-	lea NodeArena, a0
-copyNodes
+	move.l compiler.Request.FieldCount(a0), (a5)+
+	lea Payload, a0
+copyPayload
 	tst.l d6
-	beq.w copied
+	beq.w fields
 	move.b (a0)+, (a5)+
 	subq.l #1, d6
-	bra.w copyNodes
-copied
-	movem.l d7/a3-a5, -(sp)
-	lea CompileRequest, a1
-	moveq #lowering.STATUS_MALFORMED, d0
-	moveq #0, d2
-	tst.l compiler.Request.Status(a1)
-	bne.w lowerDone
-	lea NodeArena, a0
-	move.l compiler.Request.Used(a1), d0
-	move.l compiler.Request.Root(a1), d1
-	lea LowerBuffer, a3
-	lea LowerBuffer+512, a4
-	moveq #0, d2
-	move.w (LowerMode).l, d2
-	cmpi.w #1, d2
-	bne.w cycleMode
-	addq.l #1, d1
-cycleMode
-	cmpi.w #2, d2
-	bne.w arityMode
-	lea 0(a0, d1.l), a2
-	move.l d1, compiler.Node.First(a2)
-arityMode
-	cmpi.w #3, d2
-	bne.w capacityMode
-	lea 0(a0, d1.l), a2
-	clr.w compiler.Node.Count(a2)
-capacityMode
-	cmpi.w #4, d2
-	bne.w callLower
-	lea LowerBuffer+1, a4
-callLower
-	cmpi.w #STRING_BAD_OFFSET, d2
-	bne.w badLength
-	lea 0(a0, d1.l), a2
-	move.l #$ffffffff, compiler.Node.First(a2)
-badLength
-	cmpi.w #STRING_BAD_LENGTH, d2
-	bne.w wrappingRegion
-	lea 0(a0, d1.l), a2
-	move.l #$ffffffff, compiler.Node.Second(a2)
-wrappingRegion
-	cmpi.w #STRING_WRAPPING_REGION, d2
-	bne.w modesReady
-	move.l #$fffffffe, CompileRequest+compiler.Request.Tokens
-modesReady
-	lea CompilerScratch, a1
-	move.l #compiler.SCRATCH_BYTES, d2
-	cmpi.w #TYPED_LOWER, (LowerMode).l
-	blo.w scalarLower
-	moveq #LEN_NAME_ID, d4
-	move.l a6, -(sp)
-	lea CompileRequest, a6
-	cmpi.w #STRING_NULL_REGION, (LowerMode).l
-	bne.w haveRegion
-	suba.l a6, a6
-haveRegion
-	jsr lowering.lowerValue
-	movea.l (sp)+, a6
-	bra.w lowered
-scalarLower
-	jsr lowering.lower
-lowered
-	moveq #0, d2
-	tst.l d0
-	bne.w lowerDone
-	move.l a3, d2
-	lea LowerBuffer, a1
-	sub.l a1, d2
-lowerDone
-	movem.l (sp)+, d7/a3-a5
-	move.l a5, d1
-	lea ResultBuffer, a1
-	sub.l a1, d1
-	add.l d2, d1
-	addi.l #8, d1
-	cmpi.l #OUTPUT_CAPACITY, d1
-	bhi.w fail
-	move.l d0, (a5)+
-	move.l d2, (a5)+
-	lea LowerBuffer, a0
-copyLower
-	tst.l d2
-	beq.w lowerCopied
+	bra.w copyPayload
+fields
+	lea CompilerScratch+compiler.FIELDS, a0
+copyFields
+	tst.l d5
+	beq.w copied
 	move.b (a0)+, (a5)+
-	subq.l #1, d2
-	bra.w copyLower
-lowerCopied
-	; Result records remain aligned for the next BE status longs.
+	subq.l #1, d5
+	bra.w copyFields
+copied
 	move.l a5, d0
 	btst #0, d0
-	beq.w lowerAligned
+	beq.w resultAligned
 	clr.b (a5)+
-lowerAligned
+resultAligned
 	subq.l #1, d7
 	bra.w caseLoop
 casesDone
@@ -314,15 +262,10 @@ OutputLength
 ResultBuffer
 	.res byte, OUTPUT_CAPACITY
 	.align 4
-LowerMode
-	.res word, 1
-LowerBuffer
-	.res byte, 512
-	.align 4
 CompileRequest
 	.res byte, compiler.REQUEST_BYTES
-NodeArena
-	.res byte, ARENA_CAPACITY
+Payload
+	.res byte, PAYLOAD_CAPACITY
 	.align 4
 CompilerScratch
 	.res byte, compiler.SCRATCH_BYTES

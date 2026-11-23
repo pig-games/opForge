@@ -124,7 +124,7 @@ fn collect_linker_sections(
         resolved.push(ResolvedLinkerSection {
             name: section_name.clone(),
             base,
-            bytes: section.bytes.clone(),
+            bytes: section.flat_bytes(sections).into_owned(),
         });
     }
     resolved.sort_by_key(|section| section.base);

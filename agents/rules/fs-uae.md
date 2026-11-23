@@ -30,6 +30,10 @@ one host process: also serialize separate test-binary or runner invocations.
 Concurrent processes can interrupt each other's emulator; interrupted batches
 provide no qualification or timing evidence and must be rerun serially.
 
+Generated test configurations set `initial_input_grab = 0` and
+`automatic_input_grab = 0`, so launching FS-UAE or clicking its window does not
+capture the host mouse. These overrides leave the saved template unchanged.
+
 ## Guest stack for native CLI checks
 
 `OPFORGE_FS_UAE_GUEST_STACK_BYTES` optionally sets the guest shell stack for

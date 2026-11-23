@@ -55,13 +55,23 @@ def load_comparison(baseline, candidate, frozen_source_root):
                          ("embedded_packages", []), ("output_embedded_packages", [])):
         if baseline_manifest.get(key, default) != candidate_manifest.get(key, default):
             raise ValueError(f"Comparison exports differ in {key}")
-    packages = [
-        (bundle / manifest.get("runtime_package_file", "p.bin")).read_bytes()
-        for bundle, manifest in zip((baseline, candidate), manifests)
-    ]
-    if any(runner.fnv(package) != manifest["runtime_package_digest"]
-           for package, manifest in zip(packages, manifests)):
-        raise ValueError("Runtime package changed after bundle validation")
+    packages = []
+    for bundle, manifest, files in zip((baseline, candidate), manifests, (baseline_files, candidate_files)):
+        path = manifest.get("runtime_package_file", "p.bin")
+        package = (bundle / path).read_bytes()
+        if path == runner.SELF_HOST_ARCHIVE:
+            if package != files[runner.SELF_HOST_ARCHIVE]:
+                raise ValueError("Runtime family archive changed after bundle validation")
+            common = (bundle / runner.SELF_HOST_COMMON).read_bytes()
+            if common != files[runner.SELF_HOST_COMMON]:
+                raise ValueError("Runtime common dictionary changed after bundle validation")
+            package = runner.checked_archive_capsule(common, package)
+        if runner.fnv(package) != manifest["runtime_package_digest"]:
+            raise ValueError("Runtime package changed after bundle validation")
+        packages.append(package)
+    for name in runner.SELF_HOST_EXTERNAL_ASSETS:
+        if baseline_files.get(name) != candidate_files.get(name):
+            raise ValueError(f"Comparison requires the exact same runtime input bytes for {name}")
     if packages[0] != packages[1]:
         raise ValueError("Comparison requires the exact same runtime package bytes")
 

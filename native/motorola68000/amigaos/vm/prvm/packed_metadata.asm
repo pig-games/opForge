@@ -4,6 +4,7 @@
 	.module opforge.vm.prvm.packed_metadata
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.include "../../debug/telemetry_macros.i"
 	.pub
 State	.struct
@@ -13,9 +14,8 @@ Stage	.res abi.PRVM_RESULT_RECORD_SIZE
 Context	.word ?
 Target	.word ?
 HeadSeen	.word ?
-Fallback	.word ?
 	.endstruct
-STATE_BYTES = State.Fallback+2
+STATE_BYTES = State.HeadSeen+2
 ROLE = State.Stage+abi.PRVM_METADATA_ROLE
 KEY = State.Stage+abi.PRVM_METADATA_KEY
 TARGET = State.Stage+abi.PRVM_METADATA_TARGET
@@ -44,48 +44,15 @@ run	.block
 	beq.w invalidFrame
 	btst #0, d1
 	bne.w invalidFrame
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	blo.w invalidFrame
 	movea.l a0, a4
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)
+	moveq #abi.PRVM_ENTRY_KIND_PACKED_METADATA, d1
+	jsr request.start
 	bne.w invalidFrame
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a4)
-	blo.w invalidFrame
-	cmpi.w #abi.PRVM_ENTRY_KIND_PACKED_METADATA, abi.PRVM_FRAME_ENTRY_KIND(a4)
-	bne.w invalidFrame
-	tst.w abi.PRVM_FRAME_CALL_MODE(a4)
-	bne.w invalidFrame
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)
-	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_PTR(a4)
-	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_COUNT(a4)
-	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_RESULT_CAPACITY(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_SOURCE_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a6
-	move.l abi.PRVM_FRAME_SOURCE_LEN(a4), d6
-	cmpi.l #abi.PRVM_PACKED_RECORD_BYTES, d6
-	blo.w invalidFrame
-	cmpi.l #abi.PRVM_PACKED_MAX_RECORD_BYTES, d6
-	bhi.w invalidFrame
-	moveq #0, d0
-	move.b (a6), d0
-	addq.l #1, d0
-	cmp.l d6, d0
+	jsr request.packed
 	bne.w invalidFrame
 	move.b abi.PackedRecord.Flags(a6), d0
 	andi.b #$ff-IMMUTABLE_FLAGS, d0
 	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_PROGRAM_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a5
 	bsr.w validateEnvelope
 	bne.w invalidProgram
 	move.l abi.PRVM_FRAME_FLAGS(a4), d0
@@ -113,6 +80,7 @@ contextReady
 clear
 	clr.l (a0)+
 	dbra d0, clear
+	clr.w (a0)
 	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), State.Budget(a3)
 	move.w abi.PRVM_FRAME_FLAGS+2(a4), State.Context(a3)
 	move.w abi.PRVM_FRAME_FLAGS(a4), State.Target(a3)
@@ -184,18 +152,12 @@ scanHead
 	move.w State.Context(a3), d1
 	btst d1, abi.MetadataRow.Contexts(a2)
 	bne.w matched
-	cmpi.b #abi.PRVM_METADATA_OUTPUT_OPEN, abi.MetadataRow.Role(a2)
-	bne.w nextContext
-	move.w #1, State.Fallback(a3)
-nextContext
 	addq.l #abi.METADATA_ROW_BYTES, a2
 	addq.l #1, d4
 	dbra d5, scanHead
 headEnd
 	tst.w State.Context(a3)
 	bne.w tokenFailure
-	tst.w State.Fallback(a3)
-	bne.w noMatch
 	tst.w State.HeadSeen(a3)
 	bne.w tokenFailure
 	bra.w noMatch
@@ -208,6 +170,8 @@ matched
 	move.w abi.MetadataProgram.TargetCount(a5), d7
 	bsr.w validateRow
 	bne.w rowFailure
+	cmpi.b #abi.PRVM_METADATA_DELEGATE, abi.MetadataRow.Role(a2)
+	beq.w noMatch
 	moveq #RECORD_HEAD_QUALIFIER, d2
 	tst.b RECORD_HEAD_QUALIFIER(a6)
 	bne.w tokenFailure
@@ -451,15 +415,6 @@ binaryBad
 ; One unit per selector envelope/head lookup/operand/publication/end operation.
 ; Successful match needs five units; inactive records need one, unrelated two.
 ; Literal scans stay within the validated <=256-byte record; no per-byte ticks.
-tick	.block
-	tst.l State.Budget(a3)
-	beq.w exhausted
-	subq.l #1, State.Budget(a3)
-	moveq #0, d0
-	rts
-exhausted
-	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
-	rts
-	.bend  ; tick
+	.include "packed_tick.i"
 	.endsection
 	.endmodule

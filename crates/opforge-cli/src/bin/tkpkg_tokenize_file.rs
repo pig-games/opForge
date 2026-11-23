@@ -24,8 +24,7 @@ struct Args {
     #[arg(
         long = "package",
         value_name = "FILE",
-        default_value_os_t = default_package_path(),
-        help = "Path to the .opasm package used by the native tokenizer harness"
+        help = "Path to a .opasm package that fits the native tokenizer harness storage limit"
     )]
     package: PathBuf,
     #[arg(long = "cpu", default_value = "m68020")]
@@ -181,28 +180,49 @@ fn collect_source_lines(source: &str) -> Vec<(u32, String)> {
     lines
 }
 
-fn default_package_path() -> PathBuf {
-    workspace_root()
-        .join("native")
-        .join("motorola68000")
-        .join("amigaos")
-        .join("tkpkg")
-        .join("tkpkg_debug_cli_package.opasm")
-}
-
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn package_argument_requires_an_explicit_path() {
+        let missing = Args::try_parse_from(["tkpkg-tokenize-file", "input.asm"])
+            .expect_err("package argument is required");
+        assert_eq!(
+            missing.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+        let args = Args::try_parse_from([
+            "tkpkg-tokenize-file",
+            "input.asm",
+            "--package",
+            "focused.opasm",
+        ])
+        .expect("explicit package path");
+        assert_eq!(args.package, PathBuf::from("focused.opasm"));
+    }
+
     fn smoke_package_bytes() -> Vec<u8> {
-        let path = default_package_path();
-        fs::read(&path).unwrap_or_else(|err| panic!("read package {}: {err}", path.display()))
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_motorola68000_family_stack(&mut registry);
+        let mut chunks = vm::builder::build_hierarchy_chunks_from_registry(&registry)
+            .expect("build live smoke runtime chunks");
+        // Keep the tokenizer, parser, and expression contracts within the native
+        // harness's package storage limit by excluding instruction encoding data.
+        chunks
+            .registers
+            .retain(|entry| !matches!(entry.owner, vm::hierarchy::ScopedOwner::Cpu(_)));
+        chunks.forms.clear();
+        chunks.register_encodings.clear();
+        chunks.value_programs.clear();
+        chunks.tables.clear();
+        chunks.semantic_programs.clear();
+        chunks.selectors.clear();
+        chunks.diagnostics.retain(|diagnostic| {
+            diagnostic.code != "selector.q" && !diagnostic.code.starts_with("encoding.")
+        });
+        package::encode_hierarchy_chunks_from_chunks(&chunks)
+            .expect("encode live smoke runtime package")
     }
 
     #[test]

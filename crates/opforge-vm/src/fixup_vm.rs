@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral execution of runtime-position and deferred-value `SEMV` v4 programs.
+//! CPU-neutral execution of runtime-position and deferred-value fixup VM v1 programs.
 
 use package::{
     decode_fixup_program, EncodingEndian, FixupBase, FixupRange, FixupTransform, OpcpuCodecError,
-    PortableRelocationKind, UnresolvedValuePolicy, SEMANTIC_VM_OPCODE_VERSION_V4,
+    PortableRelocationKind, UnresolvedValuePolicy, FIXUP_VM_OPCODE_VERSION_V1,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,7 @@ pub struct PortableOutputFixup {
     pub offset: u32,
     pub width: u8,
     pub kind: PortableOutputFixupKind,
+    pub endian: EncodingEndian,
     pub target: String,
     pub encoded_addend: u32,
 }
@@ -50,7 +51,8 @@ pub struct PortableFixupResult {
     pub deferred_inputs: Vec<u8>,
     /// Inputs consumed by decoded position projections, including deferred ones.
     pub position_inputs: Vec<u8>,
-    /// Absolute fixup inputs without a target; callers distinguish constants.
+    /// Value fields emitted without a relocation or position projection.
+    /// Callers distinguish absolute constants from symbolic addresses.
     pub unrepresented_absolute_inputs: Vec<u8>,
 }
 
@@ -177,17 +179,9 @@ pub fn execute_fixup_program(
     inputs: &[PortableFixupInput],
     context: PortableFixupContext,
 ) -> Result<PortableFixupResult, FixupVmError> {
-    execute_fixup_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V4, program, inputs, context)
-}
-
-pub fn execute_fixup_program_for_version(
-    version: u16,
-    program: &[u8],
-    inputs: &[PortableFixupInput],
-    context: PortableFixupContext,
-) -> Result<PortableFixupResult, FixupVmError> {
-    let run = types::vm_work::ProgramRun::new("fixup.steps", version, program);
-    let steps = decode_fixup_program(version, program).map_err(FixupVmError::Program)?;
+    let run = types::vm_work::ProgramRun::new("fixup.steps", FIXUP_VM_OPCODE_VERSION_V1, program);
+    let steps =
+        decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, program).map_err(FixupVmError::Program)?;
     let mut bytes = Vec::new();
     let mut fixups = Vec::new();
     let mut deferred_inputs = Vec::new();
@@ -196,7 +190,7 @@ pub fn execute_fixup_program_for_version(
 
     for (ordinal, step) in steps.into_iter().enumerate() {
         // Decoded-step positions are ordinals; each fixup encoding step is PROJECT (0x01).
-        run.step(ordinal, 0x01);
+        run.step(ordinal, if step.transform.is_some() { 0x02 } else { 0x01 });
         let input = inputs
             .get(step.input as usize)
             .ok_or(FixupVmError::MissingInput {
@@ -253,7 +247,9 @@ pub fn execute_fixup_program_for_version(
                 .ok_or(FixupVmError::ProjectionOverflow { value, base })?;
         }
         if !unresolved {
-            value = apply_transform(step.input as usize, value, &step.transform)?;
+            if let Some(transform) = &step.transform {
+                value = apply_transform(step.input as usize, value, transform)?;
+            }
         }
         let (min, max) = range_bounds(step.width, step.range);
         if value < min || value > max {
@@ -272,12 +268,18 @@ pub fn execute_fixup_program_for_version(
                     offset,
                     width: step.width,
                     kind: PortableOutputFixupKind::Absolute,
+                    endian: step.endian,
                     target: target.clone(),
                     encoded_addend: value as u32,
                 });
-            } else if !unrepresented_absolute_inputs.contains(&step.input) {
-                unrepresented_absolute_inputs.push(step.input);
             }
+        }
+        if !should_project
+            && (step.relocation == PortableRelocationKind::None
+                || input.relocation_target.is_none())
+            && !unrepresented_absolute_inputs.contains(&step.input)
+        {
+            unrepresented_absolute_inputs.push(step.input);
         }
     }
 
@@ -344,7 +346,7 @@ mod tests {
             range: FixupRange::Signed,
             unresolved: UnresolvedValuePolicy::Placeholder(0),
             relocation: PortableRelocationKind::None,
-            transform: FixupTransform::Identity,
+            transform: None,
         };
         let program = compile_fixup_program(&[step.clone(), step]).unwrap();
         for (target_reference, value, expected) in [
@@ -377,7 +379,7 @@ mod tests {
             range: FixupRange::Unsigned,
             unresolved: UnresolvedValuePolicy::Reject,
             relocation: PortableRelocationKind::Absolute,
-            transform: FixupTransform::Identity,
+            transform: None,
         };
         let relative = FixupEncodingStep {
             width: 2,
@@ -410,9 +412,65 @@ mod tests {
                 offset: 0,
                 width: 4,
                 kind: PortableOutputFixupKind::Absolute,
+                endian: EncodingEndian::Big,
                 target: "data".into(),
                 encoded_addend: 10,
             }]
         );
+    }
+}
+
+#[cfg(test)]
+mod mixed_projection_tests {
+    use super::*;
+    use package::{compile_fixup_program, FixupEncodingStep, FIXUP_VM_OPCODE_VERSION_V1};
+
+    #[test]
+    fn mixed_fixup_v1_steps_preserve_cursor_output_and_field_provenance_in_both_orders() {
+        let relative = FixupEncodingStep {
+            input: 0,
+            width: 2,
+            endian: EncodingEndian::Big,
+            base: FixupBase::Position {
+                adjustment: 2,
+                target_references_only: true,
+            },
+            range: FixupRange::Signed,
+            unresolved: UnresolvedValuePolicy::Reject,
+            relocation: PortableRelocationKind::None,
+            transform: None,
+        };
+        let absolute = FixupEncodingStep {
+            base: FixupBase::Value,
+            transform: Some(FixupTransform::Identity),
+            ..relative.clone()
+        };
+        for (steps, expected) in [
+            ([relative.clone(), absolute.clone()], [0, 6, 0x10, 8]),
+            ([absolute, relative], [0x10, 8, 0, 6]),
+        ] {
+            let bytes = compile_fixup_program(&steps).unwrap();
+            assert_eq!(
+                decode_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &bytes).unwrap(),
+                steps
+            );
+            for target in [None, Some("code".to_string())] {
+                let result = execute_fixup_program(
+                    &bytes,
+                    &[PortableFixupInput {
+                        value: PortableDeferredValue::Resolved(0x1008),
+                        target_reference: true,
+                        relocation_target: target,
+                        relocation_addend: None,
+                    }],
+                    PortableFixupContext { position: 0x1000 },
+                )
+                .unwrap();
+                assert_eq!(result.bytes, expected);
+                assert_eq!(result.position_inputs, [0]);
+                assert_eq!(result.unrepresented_absolute_inputs, [0]);
+                assert!(result.fixups.is_empty());
+            }
+        }
     }
 }

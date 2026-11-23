@@ -50,9 +50,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-far_label        0429      prv  lbl 
-near_label       0411      prv  lbl 
-start            0400      prv  lbl 
+_65816_simple.far_label  0429      prv  lbl 
+_65816_simple.near_label  0411      prv  lbl 
+_65816_simple.start  0400      prv  lbl 
 
 Total memory is 43 bytes
 

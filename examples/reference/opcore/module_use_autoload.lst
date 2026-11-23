@@ -7,12 +7,12 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                4      .pub
 ----    EQU 0007                    5  LIBVAL  .const 7
 ----                                6  .endmodule
-----                                7  .module example.autoload.app
-----                                8      .use example.autoload.lib (LIBVAL)
-0000    07                          9      .byte LIBVAL
-----                               10  .endmodule
-----                               11  
-----                               12  .end
+----                                3  .module example.autoload.app
+----                                4      .use example.autoload.lib (LIBVAL)
+0000    07                          5      .byte LIBVAL
+----                                6  .endmodule
+----                                7  
+----                                8  .end
 
 Lines: 12  Errors: 0  Warnings: 0
 

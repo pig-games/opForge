@@ -6,11 +6,14 @@
 use crate::families::m6800::module::{
     M6800FamilyOperands, M6800Operands, DIALECT_MOTOROLA680X, FAMILY_ID as M6800_FAMILY_ID,
 };
+use crate::families::m6800::{package_programs, AddressMode};
 use registry::cpu::{CpuFamily, CpuType};
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 use registry::registry::{CpuHandlerDyn, CpuModule, FamilyOperandSet, OperandSet};
 
 use super::HD6309CpuHandler;
+
+use types::hierarchy::ScopedOwner;
 
 pub struct HD6309CpuModule;
 
@@ -25,6 +28,12 @@ fn cpu_form_mnemonics() -> Vec<String> {
     mnemonics.sort();
     mnemonics.dedup();
     mnemonics
+}
+
+fn cpu_table_rows() -> impl Iterator<Item = (&'static str, AddressMode, &'static [u8])> {
+    super::instructions::CPU_INSTRUCTION_TABLE
+        .iter()
+        .map(|entry| (entry.mnemonic, entry.mode, entry.opcode_bytes))
 }
 
 impl CpuModule for HD6309CpuModule {
@@ -50,6 +59,24 @@ impl CpuModule for HD6309CpuModule {
 
     fn form_mnemonics(&self) -> Vec<String> {
         cpu_form_mnemonics()
+    }
+
+    fn instruction_programs(
+        &self,
+    ) -> Result<Vec<package::VmProgramDescriptor>, package::OpcpuCodecError> {
+        Ok(package_programs::instruction_programs(
+            ScopedOwner::Cpu(CPU_ID.as_str().into()),
+            cpu_table_rows(),
+        ))
+    }
+
+    fn mode_selectors(
+        &self,
+    ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
+        Ok(package_programs::mode_selectors(
+            ScopedOwner::Cpu(CPU_ID.as_str().into()),
+            cpu_table_rows(),
+        ))
     }
 
     fn handler(&self) -> Box<dyn CpuHandlerDyn> {

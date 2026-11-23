@@ -12,7 +12,7 @@ COUNTERS_PHASE = 401
 ACQUISITION_PHASE = 416
 REPLAY_PHASE = 424
 RELEASE_PHASE = 432
-OUTCOME_COPY_BYTES = 7*4
+OUTCOME_COPY_BYTES = 4*4  ; spelling extent, code end and whole-line disposition
 BlockView	.struct
 Pointer	.long ?
 Capacity	.long ?
@@ -46,7 +46,7 @@ Lexemes	.long ?
 Plans	.long ?
 Padding	.long ?
 Source	.long ?
-Constructed	.long ?
+Constructed	.long ?  ; new owned records: tokenization and cache restore copies
 Cleared	.long ?
 ConstructionCopies	.long ?
 AppendCopies	.long ?
@@ -157,6 +157,21 @@ construction	.block
 	move.w (sp)+, ccr
 	rts
 	.bend  ; construction
+
+; D0=actual complete capture record bytes copied into new mutable scratch.
+; Restores construct an owned record without source parsing or explicit clears.
+; All registers, CCR and stack depth preserved; no owner pointer is retained.
+restore	.block
+	move.w ccr, -(sp)
+	movem.l d0-d7/a0-a6, -(sp)
+	lea State, a6
+	move.l d0, d4
+	.ADD_FIELD Fields.Constructed, #1
+	.ADD_FIELD Fields.ConstructionCopies, d4
+	movem.l (sp)+, d0-d7/a0-a6
+	move.w (sp)+, ccr
+	rts
+	.bend  ; restore
 
 ; D1=tokens,D2=lexemes,D3=plans,D4=source,D5=appended bytes,D6=header
 ; extent. Called only after the retained region publishes the copied record.

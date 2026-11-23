@@ -5,6 +5,34 @@ not yet incorporated, and ideas worth trying. Add a few sentences when useful.
 We revisit these at natural checkpoints using the [workflow](README.md#learn-as-we-work),
 then remove notes once incorporated or obsolete. These are observations, not rules.
 
+- **Measure physical I/O as well as logical work.** A 455 KB binding table reread
+  2.10 GB per warm build under a 64 KiB entry cap. Existing RAM chunks removed
+  that traffic with four fewer production lines and a measured memory tradeoff.
+  Check working-set size and transfers before investing in more binding/cache logic.
+
+- **Guest copies can preserve identical source timestamps.** Staged input
+  variants produced different bytes with the same Amiga date/tick fields. Size
+  changes masked this in some invalidation tests; equal-length edits need explicit
+  distinct `SetDate` values, with their return codes checked. Delete previous
+  phase outputs before each invocation so artifact snapshots cannot reuse them.
+
+- **Reuse changes work accounting.** Preparation-cache restoration creates an
+  owned mutable record without tokenization. Output and heap cleanup passed while
+  the capture ledger initially missed those copies. Restores now use the existing
+  construction/copy counters; tokenization counts still describe fresh parsing.
+  A small cache-hit accounting control would expose this earlier than a full
+  self-host campaign. The conservation check was preserved.
+
+- **A smaller ownership model can need more implementation.** The direct-binding
+  proposal budgeted foreign access and publication too cheaply: the candidate
+  adds 2,227 production lines instead of removing 1,405–2,305. Scalar lookup did
+  not expose the compound identity, deferred macro/default context and wire
+  closure work. Future simplification estimates should trace those concrete
+  cases and count the complete replacement early, before parallel cuts expand.
+  The reference already avoided repeated positive installation; distinguishing
+  that from its separate preparation/assembly lifetimes changed the redesign.
+  Do not present a gross helper deletion as a net implementation saving.
+
 - **Repeated workspace approvals.** During the workflow cleanup, editing the sibling
   worktree repeatedly required escalation because it was outside the session's
   writable roots. Worth exploring: start future work in a session whose writable
@@ -57,6 +85,14 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   in under a second. Consider batching independent cases through the existing
   runner while retaining each case's fresh challenge, exit, diagnostic/output and
   cleanup proof. This is an automation opportunity, not a reason to raise deadlines.
+  Statement invocation now uses that runner for all thirty source controls in
+  groups of eight, preserving live oracles and negative-case startup checks.
+
+- **The installed doc-sync skill has stale paths.** Its audit still expects
+  `src/assembler/cli.rs`, `CHANGELOG.md` and v3.1 notes. This workspace uses crates
+  and tagged v0.9.x notes. Use current source/tests and the tagged-release policy
+  when applying it; consider updating the skill instead of creating obsolete
+  paths or rewriting released notes.
 
 - **Case-insensitive local shadowing.** M6 timer cleanup used local `request` and
   `port` labels that shadowed module storage `Request` and `Port`. Host assembly
@@ -87,3 +123,67 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   where clear. Verify generated code stays unchanged, or explain and measure any
   encoding, size or runtime change. The PRVM loop cleanup is a starting example;
   this broader review is deferred, not part of the current binding repair.
+
+- **Finish multi-command native probes with a real command.** The CLI runner
+  appends stdout/stderr redirects to its command template. A trailing newline
+  created a bare redirected Shell line: all test phases ran, but no final DONE
+  followed. End with a command such as `C:Type Work:final.txt`, without a newline,
+  and keep explicit per-phase return/output checks. A locked-desktop report did
+  not explain this particular stall; inspect the generated script before blaming
+  emulator progress or calling partial outputs a pass. This recurred in the
+  coordinator comparison; its composed-command regression now covers the final
+  redirect, and another checks guest output names under case folding (`.START`
+  and `.start` collide). Consider normalizing centrally in the runner and using
+  a tiny complete guest control before long wrapper comparisons.
+  Preparation-reuse probes also hid failed cold phases behind the final warm
+  log. They now aggregate every phase's diagnostics before that final `Type`,
+  and can export captured artifacts before reuse assertions unwind and clean up.
+
+
+- **Shared validation batches.** The November native review launched overlapping
+  broad assembler suites while agents were still changing embedded native
+  fixtures. That duplicated several minutes of host assembly and mixed transient
+  source errors with real failures. Assign one coordinator to broad qualification,
+  freeze the affected source first, and let delegated work use focused tests.
+  Generated test trees also need complete literal-include and module closures
+  when production code gains a shared helper.
+
+- **Close the finding, not just a mitigation.** The native review's driver
+  decomposition was incorrectly reported complete after an import-map extraction.
+  That change had passed its checks, but the accepted structural work remained.
+  Keep partial findings visibly open and distinguish qualification of a change
+  from completion of the requested outcome.
+
+- **Proof expires after ABI edits.** A later cleanup added a saved register after
+  the producer probe had passed, leaving its restore list behind. The integrated
+  CLI caught the resulting stack corruption. Rerun the affected preservation
+  probe after changing a prologue, epilogue or passive wrapper; an earlier green
+  component run does not qualify the edited source. Wrapper removal also exposed
+  a DOS FIB alignment dependency: the observer-only acquisition probe passed,
+  but enabled cache recording stalled because `Examine` received a merely
+  word-aligned stack buffer. The OS boundary now aligns its own buffer and the
+  actual recorder/cache control passes. Register/CCR preservation alone does not
+  prove OS buffer alignment. A locked-desktop report alone did not diagnose this
+  regression; the preserved image and a tiny CLI control completed while the
+  candidate failure remained reproducible.
+  A later tokenizer-prefix removal also left a literal revision comparison in
+  frontend configuration. Keyword searches and validator probes missed it; a
+  positive full-CLI control caught it before self-host qualification. Pair
+  negative controls with working positives and check the intended source location:
+  an unrelated setup rejection cannot qualify an instruction rejection.
+
+- **Wake completed delegates explicitly.** Sending a message to a completed agent
+  delivers context but does not restart work. Use a follow-up task for a new
+  assignment after its final response; otherwise the coordinator can wait for
+  work that nobody is running.
+
+- **CLI defaults can invalidate test labels.** After disk scratch became the native
+  default, helpers that omitted `--capture-dir` still called that path resident.
+  The new ordering controls distinguish default scratch from an explicit disk
+  directory. Keep storage claims tied to actual configuration; ordinary capture
+  replay ownership probes are separate from full resident-CLI qualification.
+
+- **Exact test filters can succeed without executing a test.** The descriptor
+  probe lives under `tests::`, not `fs_uae_smoke::`; the wrong qualified name
+  returned exit zero with zero tests. Listing the exact test before launch and
+  checking the executed count caught it before native evidence was reported.

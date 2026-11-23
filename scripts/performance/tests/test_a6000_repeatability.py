@@ -37,7 +37,7 @@ class RepeatabilityTests(unittest.TestCase):
         for key, data in [('image', b'old image'), ('oracle', oracle)]:
             (frozen / key).write_bytes(data)
             spec[key] = dict(path=key, digest=repeat.runner.fnv(data))
-        sources = {k: v for k, v in files.items() if k.startswith('src/') or k.startswith('packages/')}
+        sources = {k: v for k, v in files.items() if k.startswith('src/') or k in repeat.runner.SELF_HOST_EXTERNAL_ASSETS}
         for i in range(214 - len(sources)):
             sources[f'src/frozen{i}.asm'] = f'; frozen {i}'.encode()
         for name, data in sorted(sources.items()):
@@ -86,7 +86,7 @@ class RepeatabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             args = self.inputs(Path(directory), external=True)
             cases = repeat.prepare_cases(args)
-            package = "packages/m68020--motorola68k.bin"
+            package = repeat.runner.SELF_HOST_ARCHIVE
             expected = (args.release_bundle / package).read_bytes()
             for case in cases:
                 self.assertEqual(case["files"][package], expected)
@@ -101,7 +101,7 @@ class RepeatabilityTests(unittest.TestCase):
                 self.assertEqual(case["manifest"]["command"], "opforge src" + (
                     " --capture-dir scratch" if case["storage"] == "disk" else ""))
                 self.assertIn("src/main.asm", case["files"])
-                self.assertIn("packages/m68020--motorola68k.bin", case["files"])
+                self.assertIn(repeat.runner.SELF_HOST_ARCHIVE, case["files"])
             spec = json.loads(args.frozen_case.read_text())
             spec["files"] = [row for row in spec["files"] if row["guest_path"] != "src/main.asm"]
             args.frozen_case.write_text(json.dumps(spec))
@@ -129,7 +129,7 @@ class RepeatabilityTests(unittest.TestCase):
                 elif mutation == 'traversal':
                     spec['image']['path'] = '../outside'
                 else:
-                    row = next(row for row in spec['files'] if '/packages/' in row['guest_path'])
+                    row = next(row for row in spec['files'] if row['guest_path'] == 'src/' + repeat.runner.SELF_HOST_EMBEDDED_ASSET)
                     data = b'wrong package'
                     (args.frozen_case.parent / row['path']).write_bytes(data)
                     row['digest'] = repeat.runner.fnv(data)

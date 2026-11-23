@@ -3,7 +3,7 @@ use crate::runtime_parse_utils::parse_error_at_end;
 use crate::vm_opasm_parse::ParserVmExecContext;
 use opcore::parser::{LineAst, ParseError};
 use opcore::tokenizer::{Span, Token};
-use package::PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT;
+use package::PARSER_VM_OPCODE_VERSION_V1;
 use types::processing::ProcessingRequestKind;
 
 pub(crate) fn parse_line_with_parser_vm(
@@ -26,7 +26,7 @@ pub(crate) fn parse_line_with_parser_vm(
             ),
         ));
     }
-    if parser_contract.opcode_version != PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT {
+    if parser_contract.opcode_version != PARSER_VM_OPCODE_VERSION_V1 {
         return Err(parse_error_at_end(
             exec_ctx.source_line,
             exec_ctx.line_num,
@@ -37,7 +37,7 @@ pub(crate) fn parse_line_with_parser_vm(
         ));
     }
 
-    super::parser_vm_v2::parse_line_with_parser_vm_v2(
+    super::statement_parser_vm::parse_line_with_statement_parser_vm(
         tokens,
         end_span,
         end_token_text,

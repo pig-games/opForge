@@ -276,12 +276,13 @@ fn native_project_cases(cases: Vec<NativeCase>, report_env: &str) {
     } else {
         assemble_cli(&native_root, &build)
     };
-    let packages = ["m6502--transparent.bin", "m68020--motorola68k.bin"].map(|name| {
-        (
-            name,
-            fs::read(build.output_dir.join("packages").join(name)).unwrap(),
-        )
-    });
+    let packages = [
+        "cpu-support/mos6502/m6502.opn",
+        "cpu-support/mos6502/common.opn",
+        "cpu-support/motorola68000/common.opn",
+        "cpu-support/motorola68000/m68020.opn",
+    ]
+    .map(|name| (name, fs::read(build.output_dir.join(name)).unwrap()));
     let report = std::env::var_os(report_env)
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("absolute {report_env} required"));
@@ -327,7 +328,7 @@ fn native_project_cases(cases: Vec<NativeCase>, report_env: &str) {
         guest.extend(
             packages
                 .iter()
-                .map(|(name, bytes)| (format!("packages/{name}"), bytes.clone())),
+                .map(|(name, bytes)| (name.to_string(), bytes.clone())),
         );
         let files = guest
             .iter()
@@ -337,9 +338,9 @@ fn native_project_cases(cases: Vec<NativeCase>, report_env: &str) {
             })
             .collect::<Vec<_>>();
         let mut command = if is_hunk {
-            format!("--cpu {cpu} Work:main.asm -P Work:packages")
+            format!("--cpu {cpu} Work:main.asm -P Work:cpu-support")
         } else {
-            format!("--cpu {cpu} Work:main.asm -P Work:packages --bin Work:output.bin")
+            format!("--cpu {cpu} Work:main.asm -P Work:cpu-support --bin Work:output.bin")
         };
         for root in module_roots(project_files) {
             command.push_str(&format!(" -M Work:{}", root.display()));
@@ -949,11 +950,11 @@ fn compact_conditional_policy_matches_live_tkvm_punctuation() {
             vm::portable_contract::PortableOperatorKind::Eq
         )
     ));
-    let native = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/runtime.asm");
+    let native = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/abi.asm");
     punctuation.push(
         native
             .lines()
-            .find(|line| line.starts_with("TK_KIND_OP_EQ "))
+            .find(|line| line.starts_with("KIND_OP_EQ "))
             .unwrap()
             .split('=')
             .nth(1)
@@ -968,7 +969,15 @@ fn compact_conditional_policy_matches_live_tkvm_punctuation() {
     packed.extend([2, 0, 0, 0, 3]);
     packed[0] = (packed.len() - 1) as u8;
     let plan = package::package::packed_declaration_program([42, 43, 44], 93);
-    let rows = vm::packed_declaration_vm::execute(9, 2, &plan, &packed, 32, 3).unwrap();
+    let rows = vm::packed_declaration_vm::execute(
+        package::PARSER_VM_PACKED_DECLARATION_ENTRY,
+        package::PARSER_VM_OPCODE_VERSION_V1,
+        &plan,
+        &packed,
+        32,
+        3,
+    )
+    .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(u16::from_be_bytes(rows[0][2..4].try_into().unwrap()), 3);
     assert_eq!(u32::from_be_bytes(rows[0][4..8].try_into().unwrap()), 11);

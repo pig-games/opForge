@@ -60,6 +60,21 @@ fn corpus(root: &Path) -> Vec<Case> {
     cases
 }
 
+// 8085 and Z80 share the registered Intel family. Most 8085 coverage is in
+// opcore fixtures that intentionally use the default CPU.
+fn intel8080_family_corpus(root: &Path) -> Vec<Case> {
+    let registry = engine::build_default_asm_registry();
+    let model = vm::runtime_model_core::RuntimeModelCore::from_registry(&registry).unwrap();
+    let mut cases = family_corpus(root, "z80");
+    cases.extend(opcore_corpus(root).into_iter().filter(|case| {
+        let source = fs::read(&case.source).unwrap();
+        let cpu = initial_cpu(&source);
+        model.resolve_pipeline(&cpu, None).unwrap().family_id == "intel8080"
+    }));
+    cases.sort_by(|a, b| a.name.cmp(&b.name));
+    cases
+}
+
 fn opcore_corpus(root: &Path) -> Vec<Case> {
     let mut cases = Vec::new();
     for assignment in NATIVE_OPCORE_ASSIGNMENTS {
@@ -228,8 +243,8 @@ fn save_report(
             "audit": kind, "selection": selection, "corpus_count": total,
             "attempted": rows.len(), "cases": rows,
             "cli_limitations": [
-                {"limitation": "listing output unsupported", "evidence": "compact CLI argument decoder K_UNSUPPORTED for --list; source inspection, not a per-case execution claim"},
-                {"limitation": "mixed CLI output kinds unsupported", "evidence": "compact CLI accepts one output kind; source inspection, not a per-case execution claim"}
+                {"limitation": "CLI-selected listings are outside this audit", "evidence": "native case commands request HEX and compare any source-directed artifacts against Rust"},
+                {"limitation": "exact native diagnostic text is outside this audit", "evidence": "negative cases require fresh native rejection with a diagnostic"}
             ],
         }))
         .unwrap(),
@@ -262,6 +277,20 @@ fn compact_opcore_corpus_rust_references() {
 fn compact_motorola68000_corpus_rust_references() {
     let root = workspace_root();
     run_rust_reference_audit(&M68K_AUDIT, motorola68000_instruction_corpus(&root));
+}
+
+#[test]
+#[ignore = "Motorola 680x family Rust reference audit"]
+fn compact_motorola6800_corpus_rust_references() {
+    let root = workspace_root();
+    run_rust_reference_audit(&M680X_AUDIT, family_corpus(&root, "motorola6800"));
+}
+
+#[test]
+#[ignore = "Intel 8080 family Rust reference audit"]
+fn compact_intel8080_corpus_rust_references() {
+    let root = workspace_root();
+    run_rust_reference_audit(&INTEL8080_AUDIT, intel8080_family_corpus(&root));
 }
 
 fn run_rust_reference_audit(audit: &CorpusAudit, cases: Vec<Case>) {
@@ -320,9 +349,12 @@ fn initial_cpu(source: &[u8]) -> String {
 
 fn stage(case: &Case, dir: &Path) -> Result<(String, BTreeMap<PathBuf, Vec<u8>>), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    if case.name.starts_with("examples/mos6502/")
-        || case.name.starts_with("examples/motorola68000/")
-    {
+    let base = workspace_root().join("examples/opcore");
+    if !case.source.starts_with(&base) {
+        assert!(
+            case.support.is_empty(),
+            "non-opcore staging expects a standalone source"
+        );
         let entry = case
             .source
             .file_name()
@@ -332,7 +364,6 @@ fn stage(case: &Case, dir: &Path) -> Result<(String, BTreeMap<PathBuf, Vec<u8>>)
         fs::copy(&case.source, dir.join(&entry)).map_err(|e| e.to_string())?;
         return Ok((entry, tree_files(dir)));
     }
-    let base = workspace_root().join("examples/opcore");
     for source in std::iter::once(&case.source).chain(case.support.iter()) {
         let path = dir.join(source.strip_prefix(&base).map_err(|e| e.to_string())?);
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -367,11 +398,25 @@ const OPCORE_AUDIT: CorpusAudit = CorpusAudit {
     cases_env: "OPFORGE_OPCORE_CORPUS_CASES",
     report_env: "OPFORGE_OPCORE_CORPUS_REPORT",
 };
+const M680X_AUDIT: CorpusAudit = CorpusAudit {
+    slug: "m680x",
+    label: "motorola6800",
+    cases_env: "OPFORGE_M680X_CORPUS_CASES",
+    report_env: "OPFORGE_M680X_CORPUS_REPORT",
+};
+
 const M68K_AUDIT: CorpusAudit = CorpusAudit {
     slug: "m68k",
     label: "motorola68000",
     cases_env: "OPFORGE_M68K_CORPUS_CASES",
     report_env: "OPFORGE_M68K_CORPUS_REPORT",
+};
+
+const INTEL8080_AUDIT: CorpusAudit = CorpusAudit {
+    slug: "intel8080",
+    label: "Intel 8080 family",
+    cases_env: "OPFORGE_INTEL8080_CORPUS_CASES",
+    report_env: "OPFORGE_INTEL8080_CORPUS_REPORT",
 };
 
 #[test]
@@ -395,6 +440,20 @@ fn compact_opcore_corpus_fs_uae() {
 fn compact_motorola68000_corpus_fs_uae() {
     let root = workspace_root();
     run_compact_corpus(&M68K_AUDIT, motorola68000_instruction_corpus(&root));
+}
+
+#[test]
+#[ignore = "Motorola 680x family fresh compact-native audit; requires configured FS-UAE"]
+fn compact_motorola6800_corpus_fs_uae() {
+    let root = workspace_root();
+    run_compact_corpus(&M680X_AUDIT, family_corpus(&root, "motorola6800"));
+}
+
+#[test]
+#[ignore = "Intel 8080 family fresh compact-native audit; requires configured FS-UAE"]
+fn compact_intel8080_corpus_fs_uae() {
+    let root = workspace_root();
+    run_compact_corpus(&INTEL8080_AUDIT, intel8080_family_corpus(&root));
 }
 
 // Unset keeps the existing one-case timing/diagnostic runner. Any explicit
@@ -566,10 +625,10 @@ fn run_compact_corpus(audit: &CorpusAudit, cases: Vec<Case>) {
             .unwrap_or_else(|err| panic!("read corpus executable {}: {err}", path.display())),
         None => assemble_cli(&root, &build),
     };
-    let packages = tree_files(&build.output_dir.join("packages"));
+    let packages = tree_files(&build.output_dir.join("cpu-support"));
     let package_guest: Vec<_> = packages
         .iter()
-        .map(|(path, bytes)| (format!("packages/{}", path.display()), bytes.as_slice()))
+        .map(|(path, bytes)| (format!("cpu-support/{}", path.display()), bytes.as_slice()))
         .collect();
     let selection = std::env::var(audit.cases_env).ok();
     let mut rows = Vec::new();
@@ -652,7 +711,7 @@ fn run_compact_corpus(audit: &CorpusAudit, cases: Vec<Case>) {
                 .map(|(p, b)| (p.to_string_lossy().into_owned(), b.clone()))
                 .collect::<Vec<_>>();
             let command = format!(
-                "--cpu {cpu} -P Work:packages -I Work: -M Work: Work:{entry} --hex Work:audit.hex"
+                "--cpu {cpu} -P Work:cpu-support -I Work: -M Work: Work:{entry} --hex Work:audit.hex"
             );
             row["native_command"] = json!(command);
             row["package_digests"] = json!(packages
@@ -763,7 +822,7 @@ fn compact_family_corpus_staging_preserves_source_bytes() {
     let root = workspace_root();
     let scratch = scratch();
     let _cleanup = ScratchCleanup(scratch.clone());
-    for family in ["mos6502", "motorola68000"] {
+    for family in ["mos6502", "motorola6800", "motorola68000"] {
         let all_cases = family_corpus(&root, family);
         for case in &all_cases {
             assert!(
@@ -925,7 +984,10 @@ fn compact_corpus_batch_adapter_never_qualifies_failed_proof_or_oracle() {
 #[test]
 fn compact_corpus_cases_borrow_current_packages_and_live_oracle_directly() {
     let prepared = report_test_prepared(0);
-    let packages = vec![("packages/current.opk".into(), b"current package".as_slice())];
+    let packages = vec![(
+        "cpu-support/mos6502/m6502.opn".into(),
+        b"current package".as_slice(),
+    )];
     let files = corpus_guest_files(&prepared, &packages);
     assert_eq!(files.len(), 2);
     assert_eq!(files[0].bytes, prepared.bytes);

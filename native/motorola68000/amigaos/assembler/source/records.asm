@@ -4,7 +4,9 @@
 	.module opforge.assembler.source.records
 	.cpu 68020
 	.use opforge.vm.tkvm.runtime as runtime
+	.use opforge.vm.tkvm.abi as tokenizerAbi
 	.use opforge.assembler.layout.state as state
+	.use opforge.assembler.values.values as values
 	.use opforge.platform.memory as memory
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.packed_text as text
@@ -16,6 +18,11 @@ STATUS_OVERFLOW = 2
 STATUS_UNSUPPORTED = 3
 STATUS_BIND_FAILED = 4
 MAX_LINE = 256
+SECTION_CAPACITY = values.MAX_SECTION_ID
+REGION_CAPACITY = 16
+PLACEMENT_CAPACITY = 16
+MAP_CAPACITY = 16
+HUNK_OUTPUT_CAPACITY = 16
 ; Complete prepared streams can exceed an ordinary scratch allocation. Current
 ; embedded self-builds exceed 2 MiB; bounded growth clamps at this stream ceiling.
 RECORD_LIMIT = 3*memory.LIMIT
@@ -31,7 +38,12 @@ FLAG_LAYOUT = 1<<FLAG_LAYOUT_BIT
 FLAG_PLAN = 32
 ; Dependency preparation owns this role on canonical immutable declarations.
 FLAG_MUTABLE_SNAPSHOT = 64
-FLAG_ALLOWED = FLAG_INDENT+FLAG_BLOCK_OPEN+FLAG_BLOCK_CLOSE+FLAG_OMIT+FLAG_LAYOUT+FLAG_PLAN+FLAG_MUTABLE_SNAPSHOT
+; After lexical lowering, a retained address may describe an existing value.
+FLAG_DISPLAY_ADDRESS_BIT = 7
+FLAG_DISPLAY_ADDRESS = abi.PRVM_PACKED_FLAG_DISPLAY_ADDRESS
+FLAG_ALLOWED = FLAG_INDENT+FLAG_BLOCK_OPEN+FLAG_BLOCK_CLOSE+FLAG_OMIT+FLAG_LAYOUT+FLAG_PLAN+FLAG_MUTABLE_SNAPSHOT+FLAG_DISPLAY_ADDRESS
+; Preparation-only placeholder and composed-name tags in packed acquisition.
+TOKEN_AT = 40
 COMPOSITE = 41
 FRAGMENT_LITERAL = 0
 FRAGMENT_FULL_LIST = 10
@@ -70,6 +82,7 @@ ConcreteSection	.struct
 Prefix	.res LayoutRecord.Opcode+1
 Kind	.byte ?
 Slot	.byte ?
+Owner	.word ?  ; preparation-only installed module binding index plus one
 Alignment	.long ?
 .endstruct
 LogicalSection	.struct
@@ -84,25 +97,110 @@ Section	.byte ?
 Region	.byte ?
 Alignment	.long ?
 .endstruct
+PackRecord	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Region	.byte ?
+Count	.byte ?
+Sections	.res PLACEMENT_CAPACITY
+.endstruct
+PACK_PREFIX_BYTES = PackRecord.Sections
+PACK_MAX_RECORD_BYTES = PackRecord.Sections+PLACEMENT_CAPACITY
 CONCRETE_SECTION_BYTES = ConcreteSection.Alignment+4
 LOGICAL_SECTION_BYTES = LogicalSection.Alignment+4
+PLACE_RECORD_BYTES = PlaceRecord.Alignment+4
 LAYOUT_PENDING_CONCRETE = 24
 LAYOUT_PENDING_LOGICAL = 25
 LAYOUT_UNMAPPED_DESTINATION = $ff
-LAYOUT_FIRST_CONCRETE = 2
+LAYOUT_LOGICAL_SECTION = 1
+LAYOUT_CONCRETE_SECTION = 2
 LAYOUT_SECTION_END = 3
-LAYOUT_FIRST_PLACE = 5
-LAYOUT_SECOND_CONCRETE = 7
-LAYOUT_SECOND_PLACE = 9
-LAYOUT_EXTRA_CONCRETE = 12
+LAYOUT_REGION = 4
+LAYOUT_PLACE = 5
+LAYOUT_PACK = 6
 LAYOUT_HUNK_OUTPUT = 20
-LAYOUT_EXTRA_PLACE = 23
+LAYOUT_FLAT_OUTPUT = 21
+LAYOUT_OUTPUT_EXPRESSION = 27
+LAYOUT_LABELED_OUTPUT = 28
+LAYOUT_MAP_OUTPUT = 29
+LAYOUT_EXPORT_SECTIONS = 30
+OUTPUT_FORMAT_MAP = 6
+OUTPUT_FORMAT_EXPORT_SECTIONS = 7
+MAP_SYMBOLS_NONE = 0
+MAP_SYMBOLS_ALL = 1
+MAP_SYMBOLS_PUBLIC = 2
+MapOutput	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Symbols	.byte ?
+PathBytes	.byte ?
+Path	.byte ?
+	.endstruct
+MAP_OUTPUT_PREFIX_BYTES = MapOutput.Path
+EXPORT_SECTIONS_NO_BSS = 0
+EXPORT_SECTIONS_BSS = 1
+; Export and map descriptors share a mode byte and the same bounded path tail.
+ExportSectionsOutput	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Include	.byte ?
+PathBytes	.byte ?
+Path	.byte ?
+	.endstruct
+EXPORT_SECTIONS_OUTPUT_PREFIX_BYTES = ExportSectionsOutput.Path
+; Output records share a variable u16 slot vector. Tails follow that vector.
+OutputPrefix	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Count	.byte ?
+Slots	.word ?
+	.endstruct
+OUTPUT_PREFIX_BYTES = OutputPrefix.Slots
+LabeledOutput	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Label	.res 4
+Declaration	.byte ?
+Inner	.byte ?
+	.endstruct
+LABELED_OUTPUT_PREFIX_BYTES = LabeledOutput.Inner
 PlanToken	.struct
 Kind	.byte ?
 Handle	.long ?
 Bytes	.byte ?
 .endstruct
 PLAN_TOKEN_BYTES = PlanToken.Bytes+1
+FlatOutputOptions	.struct
+Flags	.word ?
+Fill	.word ?
+Start	.long ?
+End	.long ?
+Load	.long ?
+	.endstruct
+FLAT_OUTPUT_OPTION_BYTES = FlatOutputOptions.Load+4
+OUTPUT_CONTIGUOUS = 1
+OUTPUT_IMAGE = 2
+OUTPUT_FILL = 4
+OUTPUT_LOAD = 8
+FlatOutputTail	.struct
+Format	.byte ?
+Options	.res FLAT_OUTPUT_OPTION_BYTES
+PathBytes	.byte ?
+Path	.byte ?
+	.endstruct
+FLAT_OUTPUT_TAIL_BYTES = FlatOutputTail.Path
+; Immutable prepared form27 carries complete existing expression capsules;
+; observation emits canonical21, dropping capsule lengths/payloads. Expression
+; results use low32 like Rust scalar-context casts; literal text remains u32.
+ExpressionOutputTail	.struct
+Format	.byte ?
+Options	.res FLAT_OUTPUT_OPTION_BYTES
+FillBytes	.byte ?
+LoadBytes	.byte ?
+PathBytes	.byte ?
+Payload	.byte ?  ; path, fill capsule, load capsule, with no trailing bytes
+	.endstruct
+EXPRESSION_OUTPUT_TAIL_BYTES = ExpressionOutputTail.Payload
 NumberToken	.struct
 Kind	.byte ?
 Value	.long ?
@@ -124,9 +222,26 @@ Length	.byte ?
 Payload	.byte ?
 	.endstruct
 BINARY_BYTES_HEADER_BYTES = BinaryBytesToken.Payload
+; Instruction-only facts are opaque to expression/value and identity owners.
+TOKEN_NAME_FACTS = $88
+NameFacts	.struct
+Valid	.byte ?
+Duplicate	.byte ?
+.endstruct
+ABSOLUTE_FACT_SHIFT = 4
+NAME_FACTS_BYTES = NameFacts.Duplicate+1
+NameFactsToken	.struct
+Kind	.byte ?
+Facts	.res NAME_FACTS_BYTES
+Bytes	.byte ?
+.endstruct
+NAME_FACTS_TOKEN_BYTES = NameFactsToken.Bytes+1
 BINARY_BYTES_RECORD_BYTES = RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES+BINARY_BYTES_HEADER_BYTES
 ; Accepted shared EXVM field metadata; consumed before canonical preparation.
 QUALIFIED_NAME_QUALIFIER = 1; preparation-only explicit lexical qualification
+; .fill uses one private qualifier after expression preparation. The raw
+; directive must be unqualified. PackedData receives its original head.
+FILL_LITERAL_QUALIFIER = $fd
 FIELD_KEY_QUALIFIER = $fe
 NameToken	.struct
 Kind	.byte ?
@@ -160,9 +275,6 @@ BIND_ROLE_INLINE_HEAD = 6
 BIND_ROLE_STATE_ARGUMENT = 7
 BIND_ROLE_CALL_NAME = 8
 BIND_ROLE_TEXT_NAME = 9
-TOKEN_OPEN_BRACE = 12
-TOKEN_OPEN_PAREN = 14
-TOKEN_COMMA = 4
 
 Frame	.struct
 Tokens	.long ?
@@ -181,7 +293,8 @@ SourceBytes	.long ?
 NameDirective	.word ?  ; package ID whose first operand uses the binder; 0 disables
 WidthDirective	.word ?  ; package ID whose first comma-separated operand is a width; 0 disables
 PackedMap	.long ?  ; optional Count+1 u16 packed offsets
-DataWidthDirective	.word ?  ; second configured width operand directive
+DataWidthDirective	.word ?  ; configured .emit identity
+FillWidthDirective	.word ?  ; configured .fill identity
 HeadToken	.word ?  ; physical head selected by PRVM; Count means values with no head
 MemberBinder	.long ?  ; optional contextual package-member binding callback
 StatePlan	.long ?  ; optional package state plan for first-operand name binding
@@ -189,8 +302,9 @@ NextKind	.long ?  ; raw lookahead for contextual binder; $ffff at the line end
 TextPlan	.long ?  ; compiled shared text grammar
 TextPlanBytes	.long ?
 CurrentToken	.long ?  ; transient lexical cursor for contextual binder callbacks
+AttachedHead	.long ?  ; present byte, qualifier byte and name word; zero disables
 	.endstruct
-FRAME_BYTES = Frame.CurrentToken+4
+FRAME_BYTES = Frame.AttachedHead+4
 
 Token	.struct
 Kind	.word ?
@@ -245,6 +359,7 @@ TOKEN_BYTES = Token.Length+4
 writeValues	.block
 	move.l Frame.Count(a0), d0
 	move.w d0, Frame.HeadToken(a0)
+	clr.l Frame.AttachedHead(a0)
 	bra.w writeLine
 	.bend  ; writeValues
 
@@ -417,6 +532,24 @@ sizeReady
 	move.l d6, d0
 	cmpi.w #2, d3
 	beq.w numeric
+	move.l Frame.AttachedHead(a5), d1
+	beq.w ordinaryBinding
+	move.l Frame.Count(a5), d2
+	sub.l d7, d2
+	cmp.w Frame.HeadToken(a5), d2
+	bne.w ordinaryBinding
+	cmpi.l #2, d7
+	blo.w invalid
+	; Both lexical rows map to the start of this one packed head.
+	adda.w #TOKEN_BYTES, a2
+	subq.l #1, d7
+	bsr.w mapCursor
+	move.b d3, (a3)+
+	move.w d1, (a3)+
+	swap d1
+	move.b d1, (a3)+
+	bra.w next
+ordinaryBinding
 	move.l Frame.Binder(a5), d1
 	beq.w bindFailed
 	movea.l d1, a6
@@ -449,7 +582,7 @@ memberName
 	moveq #BIND_ROLE_MEMBER_NAME, d2
 	cmpi.l #1, d7
 	bls.w bindName
-	cmpi.w #TOKEN_OPEN_PAREN, Token.Kind+20(a2)
+	cmpi.w #tokenizerAbi.KIND_OPEN_PAREN, Token.Kind+20(a2)
 	bne.w bindName
 	moveq #BIND_ROLE_CALL_NAME, d2
 	bra.w bindName
@@ -475,7 +608,7 @@ widthOperand
 	; A single count expression must retain the normal lexical environment.
 	cmpi.l #2, d7
 	blo.w restoreLength
-	cmpi.w #TOKEN_COMMA, Token.Kind+20(a2)
+	cmpi.w #tokenizerAbi.KIND_COMMA, Token.Kind+20(a2)
 	bne.w restoreLength
 	moveq #0, d2
 	move.w Frame.WidthDirective(a5), d2
@@ -484,6 +617,11 @@ widthOperand
 	tst.l d0
 	bne.w widthIdentity
 	move.w Frame.DataWidthDirective(a5), d2
+	bsr.w nameOperand
+	moveq #0, d2
+	tst.l d0
+	bne.w widthIdentity
+	move.w Frame.FillWidthDirective(a5), d2
 	bsr.w nameOperand
 	moveq #0, d2
 	tst.l d0
@@ -526,12 +664,12 @@ callBinder
 	sub.l a3, d0
 	cmpi.l #11, d0
 	blo.w overflow
-	move.b #14, (a3)+
+	move.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a3)+
 	clr.b (a3)+
 	move.w d1, (a3)+
 	move.b d3, (a3)+
-	move.b #15, (a3)+
-	move.b #7, (a3)+
+	move.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, (a3)+
+	move.b #abi.PRVM_TOKEN_KIND_DOT, (a3)+
 	clr.b (a3)+
 	move.w d2, (a3)+
 	clr.b (a3)+
@@ -658,6 +796,8 @@ ordinaryNameOperand
 next
 	tst.w d3
 	beq.w absent
+	cmpi.w #state.NAMED, state.Directive.Shape(a1)
+	bne.w advance
 	move.w state.Directive.Head(a1), d2
 	bsr.w nameOperand
 	tst.l d0
@@ -689,37 +829,37 @@ nameOperand	.block
 	movea.l Frame.Output(a5), a1
 	move.l a3, d0
 	sub.l a1, d0
-	cmpi.l #9, d0
+	cmpi.l #RECORD_HEADER_BYTES+abi.PackedDot.Name+NAME_TOKEN_BYTES, d0
 	beq.w directive
-	cmpi.l #13, d0
+	cmpi.l #RECORD_HEADER_BYTES+NAME_TOKEN_BYTES+abi.PackedDot.Name+NAME_TOKEN_BYTES, d0
 	beq.w columnLabel
-	cmpi.l #14, d0
+	cmpi.l #RECORD_HEADER_BYTES+NAME_TOKEN_BYTES+1+abi.PackedDot.Name+NAME_TOKEN_BYTES, d0
 	bne.w no
-	cmpi.b #1, 4(a1)
+	cmpi.b #TOKEN_NAME_MAX, RECORD_HEADER_BYTES+NameToken.Kind(a1)
 	bhi.w no
-	cmpi.b #5, 8(a1)
+	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, RECORD_HEADER_BYTES+NAME_TOKEN_BYTES(a1)
 	bne.w no
-	addq.l #5, a1
+	addq.l #NAME_TOKEN_BYTES+1, a1
 	bra.w directive
 columnLabel
 	; Column-one labels acquire their colon in shared scope normalization,
 	; after the writer has already bound this directive's numeric operand.
-	tst.b 1(a1)
+	tst.b RecordHeader.Flags(a1)
 	bne.w no
-	cmpi.b #1, 4(a1)
+	cmpi.b #TOKEN_NAME_MAX, RECORD_HEADER_BYTES+NameToken.Kind(a1)
 	bhi.w no
-	addq.l #4, a1
+	addq.l #NAME_TOKEN_BYTES, a1
 directive
-	cmpi.b #7, 4(a1)
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, RECORD_HEADER_BYTES(a1)
 	bne.w no
-	cmpi.b #1, 5(a1)
+	cmpi.b #TOKEN_NAME_MAX, RECORD_HEADER_BYTES+abi.PackedDot.Name+NameToken.Kind(a1)
 	bhi.w no
-	tst.b 8(a1)
+	tst.b RECORD_HEADER_BYTES+abi.PackedDot.Name+NameToken.Qualifier(a1)
 	bne.w no
 	moveq #0, d1
-	move.b 6(a1), d1
+	move.b RECORD_HEADER_BYTES+abi.PackedDot.Name+NameToken.Id(a1), d1
 	lsl.w #8, d1
-	move.b 7(a1), d1
+	move.b RECORD_HEADER_BYTES+abi.PackedDot.Name+NameToken.Id+1(a1), d1
 	cmp.w d2, d1
 	bne.w no
 	moveq #1, d0
@@ -807,7 +947,7 @@ literalString	.block
 	blo.w overflow
 	cmpi.l #250, d6
 	bhi.w overflow
-	move.b #3, (a3)+
+	move.b #abi.PRVM_TOKEN_KIND_STRING, (a3)+
 	move.b d6, (a3)+
 	move.l d6, d1
 copy

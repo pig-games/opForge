@@ -25,7 +25,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            2200      prv  lbl 
+_45gs02_absx_overrides.start  2200      prv  lbl 
 
 Total memory is 25 bytes
 

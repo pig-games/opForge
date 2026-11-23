@@ -421,14 +421,7 @@ done
 ; A0/A1=source/destination,D0=checked byte count. Clobbers A0/A1/D0;
 ; CCR unspecified. No parsing or failure after caller capacity validation.
 copy	.block
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_bytes.i"
 	.bend  ; copy
 Checks
 	.word Frame.Tokens, Frame.TokenBytes, 0, 1

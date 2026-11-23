@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.modules.provider
 	.module opforge.assembler.modules.provider
 	.cpu 68020
+	.include "../../debug/hotspot_telemetry.i"
 	.use opforge.assembler.prepare.frontend as frontend
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.lexical_store as lexical
@@ -45,13 +46,18 @@ TemplateFound	.long ?
 LocalValue	.long ?
 LocalTemplate	.long ?
 ResolveModule	.long ?
+Routes	.res memory.Block.Used+4
+RoutesAttempted	.long ?
+PrefixIndex	.res memory.Block.Used+4
+PrefixGeneration	.long ?
+PrefixAttempt	.long ?
 Modules	.res memory.Block.Used+4
 Bindings	.res memory.Block.Used+4
 Reader	.res reader.STATE_BYTES
 Demand	.res scope.DEMAND_BYTES
-Image	.res memory.Block.Used+4
+Record	.res memory.Block.Used+4
 	.endstruct
-STATE_BYTES = State.Image+memory.Block.Used+4
+STATE_BYTES = State.Record+memory.Block.Used+4
 Module	.struct
 Local	.long ?
 Stored	.long ?
@@ -74,11 +80,19 @@ MEMBER = 1
 TEMPLATE = 2
 ORIGIN_VALUE = 3
 ORIGIN_MEMBER = 4
+RESOLVE_ROUTE_KEY = records.ENTRY_BYTES+2*records.NAME_BYTES
+RESOLVE_ROUTE_STATUS = RESOLVE_ROUTE_KEY+4
+RESOLVE_STACK_BYTES = RESOLVE_ROUTE_STATUS+4
+	.priv
+READY_PENDING = 0; consumer identity allocated; owning drain still owes publication
+READY_LOCAL = 1; local binding completed by its value/template policy
+READY_FORWARDED = 2; value routes to another provider's consumer identity
 	.section code, kind=code
 	.pub
 ; A0=zero State,A1=consumer frontend,A2=stored module registry.
 ; D0/CCR=status; others preserved. The registry outlives this active consumer.
 begin	.block
+	.HOTSPOT_PROVIDER_RESET
 	movem.l a0-a3, -(sp)
 	movea.l a0, a3
 	move.l a1, State.Frontend(a3)
@@ -89,6 +103,7 @@ begin	.block
 	adda.l #frontend.SCOPE_STATE, a0
 	move.l a0, State.Scope(a3)
 	move.l #resolve, layout.State.DependencyResolve(a0)
+	move.l #probeTemplateExport, layout.State.DependencyTemplateProbe(a0)
 	move.l #owners, layout.State.DependencyOwners(a0)
 	move.l #scopes.bindCanonicalOrigin, layout.State.DependencyBinder(a0)
 	clr.w layout.State.DependencyFailed(a0)
@@ -154,12 +169,14 @@ done
 ; A0=State,D1=provider,D2=entity,D3=VALUE/MEMBER. Lookup numeric uses only.
 ; D0/CCR=status,D1=consumer on success; other registers preserved.
 lookup	.block
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_LOOKUP
 	movem.l d2-d4/a0-a1, -(sp)
 	move.l State.Bindings+memory.Block.Used(a0), d4
 	movea.l State.Bindings+memory.Block.Pointer(a0), a1
 next
 	tst.l d4
 	beq.w absent
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_LOOKUP_ROWS, #1
 	cmp.l Binding.Provider(a1), d1
 	bne.w advance
 	cmp.l Binding.Entity(a1), d2
@@ -178,6 +195,7 @@ absent
 done
 	movem.l (sp)+, d2-d4/a0-a1
 	tst.l d0
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_LOOKUP
 	rts
 	.bend  ; lookup
 
@@ -296,7 +314,7 @@ forwarded
 	movea.l State.Bindings+memory.Block.Pointer(a6), a0
 	adda.l d4, a0
 	move.l d6, Binding.Consumer(a0)
-	move.l #2, Binding.Ready(a0)
+	move.l #READY_FORWARDED, Binding.Ready(a0)
 	move.l d6, d1
 	moveq #OK, d0
 	bra.w done
@@ -318,8 +336,10 @@ done
 ; A0/D0=name,D1=consumer ID,A1=scope,A2=State. D0/CCR=status,D1=ID;
 ; all other registers preserved. Local declarations retain precedence.
 resolve	.block
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_RESOLVE
+	.HOTSPOT_PROVIDER_KEY a2, a0, d0, State.Modules+memory.Block.Used(a2)
 	movem.l d2-d7/a0-a6, -(sp)
-	suba.w #records.ENTRY_BYTES+2*records.NAME_BYTES, sp
+	suba.w #RESOLVE_STACK_BYTES, sp
 	movea.l a2, a6
 	movea.l a0, a5
 	move.l d0, d7
@@ -345,7 +365,7 @@ copySpelling
 	jsr lexical.readEntry
 	bne.w bad
 	moveq #0, d0
-	btst #0, records.Entry.Flags+1(sp)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(sp)
 	beq.w valueFresh
 	moveq #1, d0
 valueFresh
@@ -354,6 +374,32 @@ valueFresh
 	move.w records.Entry.TemplateFlags(sp), d0
 	andi.l #records.TEMPLATE_DECLARED+records.STATEMENT_DECLARED, d0
 	move.l d0, State.LocalTemplate(a6)
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_PREFIX
+	bsr.w prefixFind
+	cmpi.l #INVALID, d0
+	bne.w indexStatus
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_PREFIX
+	bra.w bad
+indexStatus
+	tst.l d0
+	beq.w routeReady
+	movea.l sp, a1
+	lea records.ENTRY_BYTES(sp), a2
+	bsr.w routeKey
+	move.l d0, RESOLVE_ROUTE_STATUS(sp)
+	move.l d1, RESOLVE_ROUTE_KEY(sp)
+	tst.l d0
+	bne.w routeIneligible
+	bsr.w routeFind
+	bne.w routeMiss
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_HITS, #1
+	bra.w routeReady
+routeIneligible
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_INELIGIBLE, #1
+	bra.w routeScan
+routeMiss
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_MISSES, #1
+routeScan
 	movea.l State.Modules+memory.Block.Pointer(a6), a3
 	move.l State.Modules+memory.Block.Used(a6), d5
 	moveq #0, d4
@@ -361,12 +407,13 @@ valueFresh
 module
 	tst.l d5
 	beq.w selected
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_ROWS, #1
 	move.l Module.Local(a3), d0
 	subq.l #1, d0
 	lea layout.LEXICAL_STATE(a4), a0
 	movea.l sp, a1
 	jsr lexical.readEntry
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_PREFIX, bad
 	moveq #0, d2
 	move.w records.Entry.Length(sp), d2
 	cmp.l d7, d2
@@ -377,8 +424,9 @@ module
 	move.l records.Entry.Name(sp), d0
 	move.l d2, d1
 	lea records.ENTRY_BYTES(sp), a1
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_BYTES, d2
 	jsr lexical.copyName
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_PREFIX, bad
 	movea.l a5, a0
 	lea records.ENTRY_BYTES(sp), a1
 	move.l d2, d0
@@ -396,6 +444,12 @@ next
 	subi.l #MODULE_BYTES, d5
 	bra.w module
 selected
+	tst.l RESOLVE_ROUTE_STATUS(sp)
+	bne.w routeReady
+	move.l RESOLVE_ROUTE_KEY(sp), d1
+	bsr.w routeRemember
+routeReady
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_PREFIX
 	tst.l d4
 	beq.w absent
 	lea State.Reader(a6), a0
@@ -408,7 +462,7 @@ selected
 	clr.l State.TemplateFound(a6)
 	tst.l State.LocalTemplate(a6)
 	bne.w templateReady
-	bsr.w templateName
+	.HOTSPOT_BSR #HOTSPOT_TEMPLATE_NAME, templateName
 	cmpi.l #INVALID, d0
 	beq.w bad
 templateReady
@@ -424,7 +478,7 @@ templateReady
 	movea.l a5, a1
 	move.l d7, d1
 	lea State.Reader(a6), a0
-	jsr reader.lookupName
+	.HOTSPOT_CALL #HOTSPOT_EXPORT_NAME, reader.lookupName
 	tst.l d0
 	beq.w valueFound
 	cmpi.l #NOT_FOUND, d0
@@ -436,7 +490,7 @@ templateReady
 	sub.l d4, d1
 	subq.l #1, d1
 	lea State.Reader(a6), a0
-	jsr reader.lookupName
+	.HOTSPOT_CALL #HOTSPOT_EXPORT_NAME, reader.lookupName
 	cmpi.l #NOT_FOUND, d0
 	beq.w noValue
 	tst.l d0
@@ -481,9 +535,10 @@ bad
 	move.w #1, layout.State.DependencyFailed(a0)
 	moveq #INVALID, d0
 done
-	adda.w #records.ENTRY_BYTES+2*records.NAME_BYTES, sp
+	adda.w #RESOLVE_STACK_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_RESOLVE
 	rts
 	.bend  ; resolve
 	.priv
@@ -568,6 +623,7 @@ done
 ; D0/CCR=status; all other registers preserved. One materialization window is
 ; reused; pending entities cannot retain source leases or complete frontends.
 drain	.block
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_DRAIN
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
 	moveq #0, d7
@@ -577,15 +633,17 @@ next
 	movea.l State.Bindings+memory.Block.Pointer(a6), a1
 	adda.l d7, a1
 	addi.l #BINDING_BYTES, d7
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_DRAIN_ROWS, #1
+	.HOTSPOT_BINDING_ROW Binding.Kind(a1), #VALUE, Binding.Ready(a1), HOTSPOT_PROVIDER_DRAIN_PENDING, HOTSPOT_PROVIDER_DRAIN_READY, HOTSPOT_PROVIDER_DRAIN_WRONG_KIND
 	tst.l Binding.Kind(a1)
 	bne.w next
-	tst.l Binding.Ready(a1)
+	tst.l Binding.Ready(a1)  ; nonzero means ready under this row kind's policy
 	bne.w next
 	move.l Binding.Provider(a1), d1
 	move.l Binding.Entity(a1), d2
 	move.l Binding.Consumer(a1), d3
 	movea.l a6, a0
-	bsr.w materialize
+	.HOTSPOT_BSR #HOTSPOT_PROVIDER_MATERIALIZE, materialize
 	tst.l d0
 	bne.w done
 	bra.w next
@@ -594,6 +652,7 @@ good
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_DRAIN
 	rts
 	.bend  ; drain
 
@@ -603,105 +662,29 @@ hydrate	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	lea State.Reader(a6), a0
 	move.l d5, d1
-	jsr reader.valueRow
-	bne.w bad
-	lea State.Export(a6), a0
-	moveq #interface.EXPORT_BYTES/4-1, d0
-export
-	move.l (a1)+, (a0)+
-	dbra d0, export
-	lea State.Export(a6), a1
-	clr.l State.RecordBytes(a6)
-	cmpi.l #interface.FRAGMENT_ADDRESS, interface.Export.Kind(a1)
-	beq.w supported
-	tst.l interface.Export.Kind(a1)
-	beq.w supported
-	lea State.Reader(a6), a0
-	move.l interface.Export.Low(a1), d2
-	moveq #values.HEADER_BYTES, d3
-	jsr reader.valueRecord
-	bne.w bad
-	jsr values.descriptorBytes
+	lea State.Export(a6), a2
+	jsr reader.acquireValue
 	bne.w bad
 	move.l d2, State.RecordBytes(a6)
-supported
-	move.l d7, d4
-	addi.l #interface.HEADER_BYTES+interface.EXPORT_BYTES+7, d4
-	andi.l #$fffffff8, d4
-	move.l d4, d0
-	add.l State.RecordBytes(a6), d0
-	bcs.w bad
-	cmpi.l #reader.WINDOW_BYTES, d0
-	bhi.w bad
-	lea State.Image(a6), a0
-	move.l d4, d0
-	add.l State.RecordBytes(a6), d0
+	clr.l State.Demand+scope.DemandFrame.Record(a6)
+	move.l d2, State.Demand+scope.DemandFrame.RecordBytes(a6)
+	tst.l d2
+	beq.w copied
+	; This borrow ends before prepareRecord can select a transitive provider.
+	; Keep only the complete descriptor across the bounded reader lease.
+	lea State.Record(a6), a0
+	move.l d2, d0
 	jsr memory.reserveExact
 	bne.w bad
-	movea.l State.Image+memory.Block.Pointer(a6), a2
-	move.l d4, d0
-	add.l State.RecordBytes(a6), d0
-	lsr.l #2, d0
-	subq.l #1, d0
-clear
-	clr.l (a2)+
-	dbra d0, clear
-	movea.l State.Image+memory.Block.Pointer(a6), a2
-	move.l #interface.MAGIC, interface.Header.Magic(a2)
-	move.l d4, d0
-	add.l State.RecordBytes(a6), d0
-	move.l d0, interface.Header.Bytes(a2)
-	move.l #1, interface.Header.ExportCount(a2)
-	move.l #interface.HEADER_BYTES, interface.Header.Exports(a2)
-	move.l #interface.HEADER_BYTES+interface.EXPORT_BYTES, interface.Header.Members(a2)
-	move.l #interface.HEADER_BYTES+interface.EXPORT_BYTES, interface.Header.Names(a2)
-	move.l d7, interface.Header.NameBytes(a2)
-	move.l d4, interface.Header.Arena(a2)
-	move.l State.RecordBytes(a6), interface.Header.ArenaBytes(a2)
-	lea interface.HEADER_BYTES(a2), a0
-	lea State.Export(a6), a1
-	moveq #interface.EXPORT_BYTES/4-1, d0
-copyRow
-	move.l (a1)+, (a0)+
-	dbra d0, copyRow
-	tst.l State.Export+interface.Export.NameBytes(a6)
-	beq.w privateName
-	move.l #interface.HEADER_BYTES+interface.EXPORT_BYTES, interface.HEADER_BYTES+interface.Export.Name(a2)
-	move.l d7, interface.HEADER_BYTES+interface.Export.NameBytes(a2)
-	bra.w named
-privateName
-	clr.l interface.HEADER_BYTES+interface.Export.Name(a2)
-	clr.l interface.HEADER_BYTES+interface.Export.NameBytes(a2)
-named
-	lea interface.HEADER_BYTES+interface.EXPORT_BYTES(a2), a0
-	movea.l a5, a1
-	move.l d7, d0
-copyName
-	move.b (a1)+, (a0)+
-	subq.l #1, d0
-	bne.w copyName
-	tst.l State.RecordBytes(a6)
-	beq.w copied
-	lea State.Reader(a6), a0
-	move.l State.Export+interface.Export.Low(a6), d2
-	move.l State.RecordBytes(a6), d3
-	jsr reader.valueRecord
-	bne.w bad
-	movea.l State.Image+memory.Block.Pointer(a6), a2
-	movea.l a2, a0
-	adda.l d4, a0
-	move.l State.RecordBytes(a6), d0
+	movea.l State.Record+memory.Block.Pointer(a6), a2
+	move.l a2, State.Demand+scope.DemandFrame.Record(a6)
+	move.l d2, d0
 copyRecord
-	move.b (a1)+, (a0)+
+	move.b (a1)+, (a2)+
 	subq.l #1, d0
 	bne.w copyRecord
-	clr.l interface.HEADER_BYTES+interface.Export.Low(a2)
 copied
-	move.l a2, State.Demand+scope.DemandFrame.Image(a6)
-	move.l d4, d0
-	add.l State.RecordBytes(a6), d0
-	move.l d0, State.Demand+scope.DemandFrame.Bytes(a6)
-	adda.w #interface.HEADER_BYTES, a2
+	lea State.Export(a6), a2
 	move.l a2, State.Demand+scope.DemandFrame.Export(a6)
 	move.l State.Scope(a6), State.Demand+scope.DemandFrame.Scope(a6)
 	move.l d6, State.Demand+scope.DemandFrame.Global(a6)
@@ -718,7 +701,7 @@ copied
 	bne.w bad
 	movea.l State.Bindings+memory.Block.Pointer(a6), a0
 	adda.l d4, a0
-	move.l #1, Binding.Ready(a0)
+	move.l #READY_LOCAL, Binding.Ready(a0)
 	move.l State.ActiveWrapper(a6), Binding.Wrapper(a0)
 	move.l d6, d1
 	moveq #OK, d0
@@ -734,6 +717,7 @@ done
 
 ; A6=State,D3=provider,D5=entity,D6=consumer. D4=row offset output.
 valueSlot	.block
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_VALUE_SCAN
 	movem.l d1-d2/a0, -(sp)
 	movea.l State.Bindings+memory.Block.Pointer(a6), a0
 	move.l State.Bindings+memory.Block.Used(a6), d2
@@ -741,17 +725,19 @@ valueSlot	.block
 find
 	cmp.l d2, d4
 	bhs.w append
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_VALUE_ROWS, #1
 	tst.l Binding.Kind(a0)
 	bne.w next
 	cmp.l Binding.Provider(a0), d3
 	bne.w next
 	cmp.l Binding.Entity(a0), d5
-	beq.w good
+	.HOTSPOT_BEQ_LEAVE #HOTSPOT_PROVIDER_VALUE_SCAN, good
 next
 	adda.w #BINDING_BYTES, a0
 	addi.l #BINDING_BYTES, d4
 	bra.w find
 append
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_VALUE_SCAN
 	move.l State.Bindings+memory.Block.Used(a6), d4
 	move.l d4, d0
 	addi.l #BINDING_BYTES, d0
@@ -766,8 +752,9 @@ append
 	move.l d6, Binding.Consumer(a0)
 	clr.l Binding.Kind(a0)
 	clr.l Binding.Wrapper(a0)
-	clr.l Binding.Ready(a0)
+	clr.l Binding.Ready(a0)  ; READY_PENDING
 	addi.l #BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
+	.HOTSPOT_MAX HOTSPOT_PROVIDER_PEAK_BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
 good
 	moveq #OK, d0
 	bra.w done
@@ -817,8 +804,7 @@ prepareRecord	.block
 	movem.l d1-d7/a0-a5, -(sp)
 	tst.l State.RecordBytes(a6)
 	beq.w good
-	movea.l State.Image+memory.Block.Pointer(a6), a4
-	adda.l interface.Header.Arena(a4), a4
+	movea.l State.Record+memory.Block.Pointer(a6), a4
 	move.l values.Record.Kind(a4), d6
 	move.l values.Record.Count(a4), d7
 	cmpi.l #values.STRUCT_TYPE, d6
@@ -886,7 +872,7 @@ ensure	.block
 	jsr scope.allocateEntity
 	bne.w bad
 	move.l d1, d6
-	moveq #0, d3
+	moveq #READY_PENDING, d3
 	bra.w append
 forwarded
 	cmpi.l #64, State.Depth(a6)
@@ -919,7 +905,7 @@ forwarded
 	movea.l State.Registry(a6), a1
 	jsr reader.select
 	bne.w bad
-	moveq #2, d3
+	moveq #READY_FORWARDED, d3
 	bra.w append
 forwardReadBad
 	addq.l #4, sp
@@ -931,14 +917,14 @@ member
 	bne.w bad
 	move.l interface.Member.Name(a1), d2
 	move.l interface.Member.NameBytes(a1), d3
-	jsr reader.valueRead
+	jsr reader.read
 	bne.w bad
 	move.l d3, d0
 	bsr.w bindMember
 	tst.l d0
 	bne.w bad
 	move.l d1, d6
-	moveq #1, d3
+	moveq #READY_LOCAL, d3
 append
 	move.l State.Bindings+memory.Block.Used(a6), d7
 	move.l d7, d0
@@ -956,6 +942,7 @@ append
 	clr.l Binding.Wrapper(a0)
 	move.l d3, Binding.Ready(a0)
 	addi.l #BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
+	.HOTSPOT_MAX HOTSPOT_PROVIDER_PEAK_BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
 	move.l d6, d1
 	moveq #OK, d0
 	bra.w done
@@ -1065,6 +1052,8 @@ fold	.block
 done
 	rts
 	.bend  ; fold
+	.include "provider_routes.i"
+	.include "provider_prefix.i"
 	.include "provider_tmpl.i"
 	.pub
 ; A0=State,A1=u16 owner array,D0=scope count. Copy whole-block ownership
@@ -1117,6 +1106,7 @@ done
 ; D0/CCR=status; others preserved. Scalar/address bridge only at this boundary.
 seed	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	lea -interface.EXPORT_BYTES(sp), sp
 	movea.l a0, a6
 	movea.l assembly.Frame.Context(a1), a5
 	movea.l State.Bindings+memory.Block.Pointer(a6), a4
@@ -1126,7 +1116,7 @@ binding
 	beq.w good
 	tst.l Binding.Kind(a4)
 	bne.w next
-	cmpi.l #2, Binding.Ready(a4)
+	cmpi.l #READY_FORWARDED, Binding.Ready(a4)
 	beq.w next
 	lea State.Reader(a6), a0
 	movea.l State.Registry(a6), a1
@@ -1135,8 +1125,12 @@ binding
 	jsr reader.select
 	bne.w bad
 	move.l Binding.Entity(a4), d1
-	jsr reader.valueRow
+	movea.l sp, a2
+	jsr reader.acquireValue
 	bne.w bad
+	movea.l a1, a3
+	move.l d2, d1
+	movea.l sp, a1
 	moveq #0, d4
 	moveq #0, d6
 	moveq #dependencies.ABSOLUTE, d5
@@ -1152,18 +1146,9 @@ binding
 	bra.w store
 compound
 	move.l d0, d4
-	move.l interface.Export.Low(a1), d2
-	move.l d2, -(sp)
-	moveq #values.HEADER_BYTES, d3
-	jsr reader.valueRecord
-	bne.w recordBad
-	jsr values.descriptorBytes
-	bne.w recordBad
-	move.l d2, d3
-	move.l (sp)+, d2
-	jsr reader.valueRecord
-	bne.w bad
-	move.l d3, d0
+	; Copy before remap callbacks: the shared reader lease may then expire.
+	move.l d1, d0
+	movea.l a3, a1
 	moveq #0, d1
 	move.l d4, d3
 	movea.l package.Context.Owner(a5), a0
@@ -1176,9 +1161,6 @@ compound
 	bne.w bad
 	moveq #0, d3
 	bra.w store
-recordBad
-	addq.l #4, sp
-	bra.w bad
 symbolic
 	moveq #0, d2
 	moveq #0, d3
@@ -1212,6 +1194,7 @@ good
 bad
 	moveq #INVALID, d0
 done
+	lea interface.EXPORT_BYTES(sp), sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
@@ -1234,15 +1217,25 @@ seal	.block
 	cmpa.l layout.State.DependencyContext(a1), a2
 	bne.w detached
 	clr.l layout.State.DependencyResolve(a1)
+	clr.l layout.State.DependencyTemplateProbe(a1)
 	clr.l layout.State.DependencyContext(a1)
 	clr.l layout.State.DependencyOwners(a1)
 	clr.l layout.State.DependencyBinder(a1)
 detached
 	clr.l State.Scope(a2)
 	clr.l State.Frontend(a2)
+	lea State.Routes(a2), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	clr.l State.RoutesAttempted(a2)
+	lea State.PrefixIndex(a2), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	clr.l State.PrefixGeneration(a2)
+	clr.l State.PrefixAttempt(a2)
 	lea State.Reader(a2), a0
 	jsr reader.release
-	lea State.Image(a2), a0
+	lea State.Record(a2), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	lea State.TemplateImage(a2), a0
@@ -1272,10 +1265,20 @@ release	.block
 	cmpa.l layout.State.DependencyContext(a1), a2
 	bne.w owners
 	clr.l layout.State.DependencyResolve(a1)
+	clr.l layout.State.DependencyTemplateProbe(a1)
 	clr.l layout.State.DependencyContext(a1)
 	clr.l layout.State.DependencyOwners(a1)
 	clr.l layout.State.DependencyBinder(a1)
 owners
+	lea State.Routes(a2), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	clr.l State.RoutesAttempted(a2)
+	lea State.PrefixIndex(a2), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	clr.l State.PrefixGeneration(a2)
+	clr.l State.PrefixAttempt(a2)
 	lea State.Reader(a2), a0
 	jsr reader.release
 	lea State.Modules(a2), a0
@@ -1284,7 +1287,7 @@ owners
 	lea State.Bindings(a2), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	lea State.Image(a2), a0
+	lea State.Record(a2), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	lea State.TemplateImage(a2), a0

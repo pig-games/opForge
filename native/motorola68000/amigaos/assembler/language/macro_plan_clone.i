@@ -161,7 +161,7 @@ good
 
 ; A4=resolved source plan,A6=source owner,D3=start,D6=end. D0/CCR=status;
 ; other registers preserved. Current constructors place rows, optional recipes,
-; then a single spelling pool and at most one alignment byte in this order.
+; then the root spelling, optional detached spelling, and alignment byte.
 cloneGeometry	.block
 	movem.l d1-d2/d5/d7/a0-a3, -(sp)
 	move.l Plan.Count(a4), d1
@@ -176,10 +176,6 @@ cloneGeometry	.block
 	cmp.l d5, d7
 	blo.w bad
 	cmp.l d6, d7
-	bhi.w bad
-	move.l d6, d0
-	sub.l d7, d0
-	cmpi.l #1, d0
 	bhi.w bad
 	move.l Plan.Recipes(a4), d0
 	beq.w noRecipes
@@ -204,7 +200,10 @@ row
 	cmpi.w #abi.PRVM_RESULT_MACRO_LINE, Row.Kind(a3)
 	blo.w bad
 	cmpi.w #abi.PRVM_RESULT_MACRO_LABEL, Row.Kind(a3)
-	bhi.w bad
+	bls.w boundedKind
+	cmpi.w #DISPLAY_NAME, Row.Kind(a3)
+	bne.w bad
+boundedKind
 	move.l Row.PackedStart(a3), d0
 	cmpi.l #256, d0
 	bhi.w bad
@@ -219,6 +218,8 @@ row
 	move.l Row.SpellingEnd(a3), d2
 	cmp.l d0, d2
 	blo.w bad
+	cmpi.w #DISPLAY_NAME, Row.Kind(a3)
+	beq.w display
 	cmp.l d7, d2
 	bhi.w bad
 	cmpi.w #abi.PRVM_RESULT_MACRO_FORMAL, Row.Kind(a3)
@@ -227,6 +228,34 @@ row
 	bne.w nextRow
 	move.l Row.Aux2(a3), d0
 	bra.w packedAuxiliary
+display
+	cmpi.l #1, d1
+	bne.w bad
+	tst.w Row.Flags(a3)
+	bne.w detached
+	cmp.l d7, d2
+	bhi.w bad
+	bra.w displayGeometry
+detached
+	cmpi.w #DISPLAY_DETACHED, Row.Flags(a3)
+	bne.w bad
+	cmp.l d7, d0
+	bne.w bad
+	cmp.l d6, d2
+	bhi.w bad
+displayGeometry
+	cmpi.l #source.RECORD_HEADER_BYTES, Row.PackedStart(a3)
+	blo.w bad
+	move.l Row.PackedEnd(a3), d2
+	sub.l Row.PackedStart(a3), d2
+	cmpi.l #source.NAME_TOKEN_BYTES, d2
+	bne.w bad
+	move.l Row.SpellingEnd(a3), d2
+	sub.l d0, d2
+	beq.w bad
+	cmpi.l #DISPLAY_NAME_LIMIT, d2
+	bhi.w bad
+	bra.w nextRow
 formal
 	move.l Row.Aux0(a3), d0
 packedAuxiliary
@@ -238,6 +267,18 @@ nextRow
 	adda.w #ROW_BYTES, a3
 	subq.l #1, d1
 	bne.w row
+	move.l d7, d0
+	lea -ROW_BYTES(a3), a3
+	cmpi.w #DISPLAY_NAME, Row.Kind(a3)
+	bne.w tail
+	tst.w Row.Flags(a3)
+	beq.w tail
+	move.l Row.SpellingEnd(a3), d0
+tail
+	move.l d6, d2
+	sub.l d0, d2
+	cmpi.l #1, d2
+	bhi.w bad
 	move.l Plan.Recipes(a4), d0
 	beq.w good
 	movea.l memory.Block.Pointer(a6), a3

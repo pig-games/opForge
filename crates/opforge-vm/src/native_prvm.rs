@@ -15,12 +15,10 @@ use crate::vm_opcore::{
     evaluate_expression_for_assembler, expression_has_unstable_symbols_for_assembler,
 };
 
-pub const NATIVE_PRVM_EXPR_REQUEST_RECORD_SIZE: usize = 32;
+pub const NATIVE_PRVM_EXPR_REQUEST_RECORD_SIZE: usize = 30;
 pub const NATIVE_PRVM_EXPR_RESULT_SLOT_SIZE: usize = 32;
 
-pub const NATIVE_PRVM_EXPR_REQUEST_VERSION_V2: u16 = 2;
-
-/// The request's range semantics, encoded in the header word at byte offset 2.
+/// The request's range semantics, encoded in the mode word at byte offset 0.
 /// This is independent of the native runtime's opaque resume record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativePrvmExprRequestMode {
@@ -200,7 +198,7 @@ impl<'a> NativePrvmHostExpressionBridge<'a> {
         }
 
         self.model
-            .ensure_parser_vm_v2_expr_subcall_contract_for_assembler(
+            .ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
                 self.cpu_id,
                 self.dialect_override,
             )
@@ -386,24 +384,21 @@ pub fn decode_expr_request_record(
             actual: bytes.len(),
         });
     }
-    if read_u16(bytes, 0) != NATIVE_PRVM_EXPR_REQUEST_VERSION_V2 {
-        return Err(NativePrvmBridgeError::InvalidExpressionRequestHeader);
-    }
-    let mode = match read_u16(bytes, 2) {
+    let mode = match read_u16(bytes, 0) {
         0 => NativePrvmExprRequestMode::StaticRange,
         1 => NativePrvmExprRequestMode::DynamicBoundary,
         _ => return Err(NativePrvmBridgeError::InvalidExpressionRequestHeader),
     };
     Ok(NativePrvmExprRequest {
         mode,
-        operand_index: read_u32(bytes, 4),
-        expr_slot_index: read_u32(bytes, 8),
-        start_token: read_u32(bytes, 12),
-        end_token: read_u32(bytes, 16),
+        operand_index: read_u32(bytes, 2),
+        expr_slot_index: read_u32(bytes, 6),
+        start_token: read_u32(bytes, 10),
+        end_token: read_u32(bytes, 14),
         boundary_span: Span {
-            line: read_u32(bytes, 20),
-            col_start: read_u32(bytes, 24) as usize,
-            col_end: read_u32(bytes, 28) as usize,
+            line: read_u32(bytes, 18),
+            col_start: read_u32(bytes, 22) as usize,
+            col_end: read_u32(bytes, 26) as usize,
         },
     })
 }

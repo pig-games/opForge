@@ -256,6 +256,14 @@ pub struct Cli {
     )]
     pub opasm_package: Option<PathBuf>,
     #[arg(
+        short = 'P',
+        long = "package-path",
+        value_name = "DIR",
+        conflicts_with = "opasm_package",
+        long_help = "Load external VM runtime packages by CPU family from DIR."
+    )]
+    pub package_path: Option<PathBuf>,
+    #[arg(
         short = 'l',
         long = "list",
         value_name = "FILE",
@@ -871,6 +879,35 @@ fn parse_env_string(var_name: &str) -> Result<Option<String>, AsmRunError> {
     Ok(Some(value))
 }
 
+fn validate_package_file(path: &Path) -> Result<(), AsmRunError> {
+    if !path.is_file() {
+        return Err(cli_error(format!(
+            "--opasm-package path does not exist or is not a file: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+impl Cli {
+    /// Validate an explicitly selected package file or package directory.
+    pub fn validated_explicit_package_path(&self) -> Result<Option<&Path>, AsmRunError> {
+        if let Some(path) = self.package_path.as_deref() {
+            if !path.is_dir() {
+                return Err(cli_error(format!(
+                    "--package-path does not exist or is not a directory: {}",
+                    path.display()
+                )));
+            }
+            return Ok(Some(path));
+        }
+        if let Some(path) = self.opasm_package.as_deref() {
+            validate_package_file(path)?;
+        }
+        Ok(self.opasm_package.as_deref())
+    }
+}
+
 /// Validate CLI arguments and return parsed configuration.
 pub fn validate_cli(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     #[cfg(test)]
@@ -886,7 +923,6 @@ pub fn validate_cli(cli: &Cli) -> Result<CliConfig, AsmRunError> {
 
 fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     let env_cpu = parse_env_string("OPFORGE_CPU")?;
-    let env_opasm_package = parse_env_path("OPFORGE_OPASM_PACKAGE")?;
     let env_include_paths = parse_env_path_list("OPFORGE_INCLUDE_PATHS")?;
     let env_module_paths = parse_env_path_list("OPFORGE_MODULE_PATHS")?;
     let env_input_asm_exts = parse_env_csv_list("OPFORGE_INPUT_ASM_EXTS")?;
@@ -932,34 +968,16 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     effective_defines.extend(cli.defines.clone());
 
     let effective_cpu = cli.cpu.clone().or(env_cpu);
-    let effective_opasm_package = if cli.opasm_package.is_some() {
-        cli.opasm_package.clone()
-    } else {
-        env_opasm_package
+    let effective_opasm_package = match cli.validated_explicit_package_path()? {
+        Some(path) => Some(path.to_path_buf()),
+        None => {
+            let package = parse_env_path("OPFORGE_OPASM_PACKAGE")?;
+            if let Some(path) = &package {
+                validate_package_file(path)?;
+            }
+            package
+        }
     };
-
-    if let Some(path) = &effective_opasm_package {
-        if !path.is_file() {
-            return Err(cli_error(format!(
-                "--opasm-package path does not exist or is not a file: {}",
-                path.display()
-            )));
-        }
-    }
-
-    #[cfg(all(feature = "vm-runtime-only", feature = "vm-runtime-opasm-unbundled"))]
-    {
-        #[cfg(feature = "vm-runtime-opasm-artifact")]
-        let has_default_artifact = Path::new("target/vm/opforge-vm-runtime.opasm").is_file();
-        #[cfg(not(feature = "vm-runtime-opasm-artifact"))]
-        let has_default_artifact = false;
-
-        if effective_opasm_package.is_none() && !has_default_artifact {
-            return Err(cli_error(
-                "vm-runtime-only unbundled build requires --opasm-package FILE or default artifact target/vm/opforge-vm-runtime.opasm",
-            ));
-        }
-    }
 
     let effective_quiet = if cli.quiet {
         true
@@ -1948,6 +1966,50 @@ mod tests {
                 assert!(config.quiet);
             },
         );
+    }
+
+    #[test]
+    fn package_directory_overrides_environment_with_listing_output() {
+        let directory = create_temp_dir("package-path");
+        let package_file = directory.join("combined.opasm");
+        fs::write(&package_file, []).expect("create package file");
+        with_env_vars(&[("OPFORGE_OPASM_PACKAGE", package_file.to_str())], || {
+            let mut cli = Cli::parse_from(["opForge", "-i", "prog.asm", "--list"]);
+            assert_eq!(
+                validate_cli(&cli)
+                    .expect("validate file from environment")
+                    .opasm_package,
+                Some(package_file.clone())
+            );
+            cli.package_path = Some(directory.clone());
+            assert_eq!(
+                validate_cli(&cli)
+                    .expect("validate directory override")
+                    .opasm_package,
+                Some(directory.clone())
+            );
+            cli.package_path = Some(package_file.clone());
+            assert!(validate_cli(&cli)
+                .unwrap_err()
+                .to_string()
+                .contains("--package-path does not exist or is not a directory"));
+        });
+        fs::remove_dir_all(directory).expect("remove package path fixture");
+    }
+
+    #[test]
+    fn package_directory_and_file_options_conflict() {
+        let cli = Cli::parse_from(["opForge", "-P", "packages", "--list", "-i", "prog.asm"]);
+        assert_eq!(cli.package_path.as_deref(), Some(Path::new("packages")));
+        let err = Cli::try_parse_from([
+            "opForge",
+            "--package-path",
+            "packages",
+            "--opasm-package",
+            "combined.opasm",
+        ])
+        .unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]

@@ -111,8 +111,31 @@ fn exvm_case() -> PrivateCase {
     const SOURCE: &str =
         include_str!("../../../../native/motorola68000/amigaos/assembler/source/records.asm");
     const ABI: &str = include_str!("../../../../native/motorola68000/amigaos/vm/prvm/abi.asm");
-    const TOKENS: &str =
-        include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/runtime.asm");
+    const TOKENS: &str = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/abi.asm");
+    const EXVM: &str = include_str!("../../../../native/motorola68000/amigaos/vm/exvm/runtime.asm");
+    const EXPRVM: &str =
+        include_str!("../../../../native/motorola68000/amigaos/vm/exprvm/runtime.asm");
+    let mut expr_abi = String::from(".module opforge.vm.exprvm.runtime\n.pub\n");
+    let expr_names: std::collections::BTreeSet<_> = EXVM
+        .split("expr.")
+        .skip(1)
+        .map(|reference| {
+            reference
+                .chars()
+                .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
+                .collect::<String>()
+        })
+        .collect();
+    for name in expr_names {
+        let constant = declaration(EXPRVM, &name);
+        assert!(
+            constant.contains('='),
+            "EXVM dependency {name} needs its runtime implementation"
+        );
+        expr_abi.push_str(&constant);
+        expr_abi.push('\n');
+    }
+    expr_abi.push_str(".endmodule\n");
     let mut source_abi = String::from(".module opforge.assembler.source.records\n.pub\n");
     for name in [
         "PRVM_TOKEN_KIND_WIDE_NUMBER",
@@ -141,20 +164,16 @@ fn exvm_case() -> PrivateCase {
     source_abi.push_str(&declaration(SOURCE, "NAME_TOKEN_BYTES"));
     source_abi.push('\n');
     source_abi.push_str(".endmodule\n");
-    let mut tokens_abi = String::from(".module opforge.vm.tkvm.runtime\n.pub\n");
-    for line in TOKENS.lines().filter(|line| line.starts_with("TK_KIND_")) {
-        tokens_abi.push_str(line);
-        tokens_abi.push('\n');
-    }
-    tokens_abi.push_str(".endmodule\n");
     PrivateCase {
         name: "private-binding-exvm-producer",
-        accepted_modules: 3,
+        accepted_modules: 4,
         files: vec![
             ("entry.asm", format!(".module main\n.cpu 68020\n.use opforge.vm.exvm.runtime as worker\n.section code,kind=code\n.long worker.compile\n.endsection\n.section data,kind=data\n.word $1122\n.endsection\n{PRIVATE_OUTPUTS}")),
-            ("library/vm/exvm/runtime.asm", include_str!("../../../../native/motorola68000/amigaos/vm/exvm/runtime.asm").into()),
+            ("library/vm/exvm/runtime.asm", EXVM.into()),
+            ("library/vm/exvm/syntax_events.i", include_str!("../../../../native/motorola68000/amigaos/vm/exvm/syntax_events.i").into()),
+            ("library/exprvm.asm", expr_abi),
             ("library/source.asm", source_abi),
-            ("library/tokens.asm", tokens_abi),
+            ("library/tokens.asm", TOKENS.into()),
             ("library/debug/telemetry_macros.i", include_str!("../../../../native/motorola68000/amigaos/debug/telemetry_macros.i").into()),
             ("library/debug/telemetry_macros_noop.i", include_str!("../../../../native/motorola68000/amigaos/debug/telemetry_macros_noop.i").into()),
         ],
@@ -177,9 +196,10 @@ fn native_module_binding_exvm_disk_progress() {
 fn macro_descriptors_case() -> PrivateCase {
     PrivateCase {
         name: "private-binding-macro-descriptors",
-        accepted_modules: 2,
+        accepted_modules: 3,
         files: vec![
             ("entry.asm", format!(".module main\n.cpu 68020\n.use opforge.vm.prvm.macro_descriptors as worker\n.section code,kind=code\n.long worker.run\n.endsection\n.section data,kind=data\n.word $1122\n.endsection\n{PRIVATE_OUTPUTS}")),
+            ("library/vm/prvm/request.asm", include_str!("../../../../native/motorola68000/amigaos/vm/prvm/request.asm").into()),
             ("library/vm/prvm/macro_descriptors.asm", include_str!("../../../../native/motorola68000/amigaos/vm/prvm/macro_descriptors.asm").into()),
             ("library/abi.asm", include_str!("../../../../native/motorola68000/amigaos/vm/prvm/abi.asm").into()),
             ("library/debug/telemetry_macros.i", include_str!("../../../../native/motorola68000/amigaos/debug/telemetry_macros.i").into()),

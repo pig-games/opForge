@@ -4,13 +4,13 @@
 
 Eligible dependency modules compile to inspectable `.ofm` link objects that
 serve both current linking and validated incremental reuse. Successful publication
-persists semantic values in `OFMS` and closed templates and
-statements in `OFTM`; consumers remap numeric identities and demand only the
+persists semantic values, closed templates and statements in one flat `OFMA`
+interface; consumers remap numeric identities and demand only the
 needed entities. Interface-only producers create zero-payload-block objects,
 without synthetic PCs or sections. Producer-local semantic and facet owners are
 retired after publication. In the reference/fallback path, owned capsules and
-shared semantic installation retain their existing behavior. The stored `OFMA`
-directory connects `OFMS` and `OFTM` to object-local dependency identities.
+shared semantic installation retain their existing behavior. The stored directory
+connects value and template facets to object-local dependency identities.
 `--reference-modules` remains available; see the
 [stored interface architecture](native-module-interfaces.md).
 
@@ -47,6 +47,14 @@ owns invalidation, naming and failure details.
 Scalar-pair proofs accept only the two reached scalar leaves in the same exact
 fragment. The anchor owner must be zero or the source owner. Duplicate inputs are
 deduplicated. No wire row is added.
+
+An immutable declaration in mandatory module content can publish the difference
+of two labels in the same mandatory fragment. For `$-label`, final emission
+also checks that the preceding local label belongs to the current fragment and
+that its end PC matches the declaration PC. An intervening alignment can change
+the distance when the linker places the module, even if that alignment originally
+emitted zero bytes. Such a declaration uses source replay. Symbol-map collection
+uses the same proof to publish the count as an absolute value.
 
 Word/long data deltas require canonical local target/base IDs. Base and delta
 fields must share the same exact fragment, and target must remain in the same

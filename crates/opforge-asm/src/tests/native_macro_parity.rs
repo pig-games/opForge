@@ -1,6 +1,7 @@
 //! Bounded macro parity matrix. Every native positive consumes a live Rust oracle.
 //! Focused scoped-loop composition lives in native_scoped_while; broader gaps remain.
-use super::native_iterable_loops::{build_image, oracle, run_case, scratch};
+use super::native_iterable_loops::{build_image, oracle, scratch};
+use super::native_source_cases;
 use super::*;
 
 struct Case {
@@ -10,6 +11,111 @@ struct Case {
 }
 
 const POSITIVE: &[Case] = &[
+    Case {
+        name: "substituted-argument-scoped-iterator-priority",
+        body: "SHADOW .macro value\nitem .const 7\n.byte @1\n.endmacro\n.bfor item in {2,4}\n.SHADOW item\n.byte item\n.endfor\n",
+        // The active iterator wins here in the live Rust expansion, even though
+        // the macro also declares a local with the same spelling.
+        expected: &[2, 2, 4, 4],
+    },
+    Case {
+        name: "substituted-declaration-all-arguments",
+        body: "MAKE .macro name\n@1 .const 7\n.byte .@\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-argument-scope-control",
+        body: "item .const 3\n.namespace held\nvalue .const 5\n.endnamespace\nREAD .macro value\n.byte @1\n.endmacro\nSHADOW .macro value\nitem .const 7\n.byte @1,.@\n.endmacro\n.READ item\n.READ held.value\n.SHADOW item\n.byte item\n",
+        expected: &[3, 5, 7, 7, 3],
+    },
+    Case {
+        name: "substituted-declaration-positional-literal-emission",
+        body: "MAKE .macro name\n@1 .const 7\n.byte 7\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-positional-literal-reference",
+        body: "MAKE .macro name\n@1 .const 7\n.byte ArGuMeNt\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-plain-named-literal-emission",
+        body: "MAKE .macro nAmE\n.name .const 7\n.byte 7\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-braced-literal-emission",
+        body: "MAKE .macro name\n.{name} .const 7\n.byte 7\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-plain-named",
+        body: "MAKE .macro nAmE\n.name .const 7\n.byte .NAME\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-static-head-formal",
+        body: "MAKE .macro byte\n.byte $0101\n.endmacro\n.MAKE .word\n",
+        expected: &[1, 1],
+    },
+    Case {
+        name: "substituted-declaration-literal-control",
+        body: "MAKE .macro\nlocal .const 7\n.byte local\n.endmacro\n.MAKE\n.MAKE\n",
+        expected: &[7, 7],
+    },
+    Case {
+        name: "substituted-declaration-positional",
+        body: "MAKE .macro name\n@1 .const 7\n.byte @1\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-named",
+        body: "MAKE .macro name\n.{name} .const 7\n.byte .{name}\n.endmacro\n.MAKE ArGuMeNt\n",
+        expected: &[7],
+    },
+    Case {
+        name: "substituted-declaration-default",
+        body: "MAKE .macro name=DeFaUlT\n@1 .const 7\n.byte @1\n.endmacro\n.MAKE\n",
+        expected: &[7],
+    },
+    Case {
+        name: "string-escaped-marker-order",
+        body: r#"ESCAPED_MARKER .macro value
+.byte "\x40\x31", "@1"
+.endmacro
+.byte "\x40\x31"
+.ESCAPED_MARKER 7
+"#,
+        expected: b"@1@17",
+    },
+    Case {
+        name: "string-argument-escape-order",
+        body: r#"ARGUMENT_ESCAPE .macro value
+.byte "@1"
+.endmacro
+.byte "\x41"
+.ARGUMENT_ESCAPE '\x41'
+"#,
+        expected: b"A'A'",
+    },
+    Case {
+        name: "opaque-substitution-spelling",
+        body: concat!(r#"TEXT .macro a,b
+.byte "[@1][@2][.@]"
+.endmacro
+FALLBACK .macro value=MiXeD
+.byte "<@1>"
+.endmacro
+COPY .macro value
+.byte @1
+.endmacro
+"#, ".TEXT AbC, deF  \n", r#"
+.TEXT( AbC , deF )
+.FALLBACK
+.COPY "Q\";\\";tail
+"#),
+        expected: b"[AbC][deF][AbC, deF  ][AbC][deF][ AbC , deF ]<MiXeD>Q\";\\",
+    },
     Case {
         name: "argument-forms-defaults",
         body: "PAIR .macro a,b=2\n.byte .a,.b\n.endmacro\n.macro SINGLE(value=5)\n.byte .value\n.endmacro\n.PAIR 1\n.PAIR(3,4)\n.PAIR 6\n.SINGLE\n.SINGLE(7)\n",
@@ -81,6 +187,65 @@ const POSITIVE: &[Case] = &[
     },
 ];
 
+// Exercise both source-selected and runtime repetition without changing macro hygiene.
+const LOOP_POSITIVE: &[Case] = &[
+    Case {
+        name: "macro-local-declaration-mixed-runtime-scoped",
+        body: "EMIT .macro\n.byte 1\n.endmacro\n.for 1\n.EMIT\n.bfor 1\nlocal .const 9\n.byte local\n.endfor\n.endfor\n",
+        expected: &[1, 9],
+    },
+    Case {
+        name: "macro-local-declaration-mixed-runtime-zero",
+        body: "EMIT .macro\n.byte 1\n.endmacro\n.for 1\n.EMIT\n.for 0\nlocal .const 9\n.byte local\n.endfor\n.endfor\n",
+        expected: &[1],
+    },
+    Case {
+        name: "macro-local-declaration-outside-loop",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.EMIT\n.EMIT\n",
+        expected: &[9, 9],
+    },
+    Case {
+        name: "macro-local-declaration-scoped-for",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.bfor index in {2,4}\n.EMIT\n.byte index\n.endfor\n",
+        expected: &[9, 2, 9, 4],
+    },
+    Case {
+        name: "macro-local-declaration-scoped-while",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\nrunning .var 1\n.bwhile running\n.EMIT\nentry.running .set 0\n.endwhile\n",
+        expected: &[9],
+    },
+    Case {
+        name: "macro-local-declaration-nested-scoped",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.for 1\n.bfor 1\n.EMIT\n.endfor\n.endfor\n",
+        expected: &[9],
+    },
+    Case {
+        name: "macro-local-declaration-zero-for",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.for 0\n.EMIT\n.endfor\n.byte 7\n",
+        expected: &[7],
+    },
+    Case {
+        name: "macro-local-declaration-zero-while",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.while 0\n.EMIT\n.endwhile\n.byte 7\n",
+        expected: &[7],
+    },
+    Case {
+        name: "macro-local-declaration-inactive-while",
+        body: "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.if 0\n.while 1\n.EMIT\n.endwhile\n.endif\n.byte 7\n",
+        expected: &[7],
+    },
+    Case {
+        name: "macro-local-declaration-inactive-body",
+        body: "EMIT .macro\n.if 0\nitem .const 9\n.endif\n.byte 7\n.endmacro\n.for 2\n.EMIT\n.endfor\n",
+        expected: &[7, 7],
+    },
+    Case {
+        name: "macro-local-declaration-ordinary-body",
+        body: "EMIT .macro\n.byte 9\n.endmacro\n.for 2\n.EMIT\n.endfor\n",
+        expected: &[9, 9],
+    },
+];
+
 // Existing register/value role and name-collision matrices remain in
 // binary_source_macro_calls.rs and binary_source_macro_name_collisions.rs.
 // This matrix adds consumed substitution/visibility/loop combinations.
@@ -88,6 +253,42 @@ const BAD: &[(&str, &str)] = &[
     (
         "macro-local-declaration-in-unscoped-loop",
         "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.for item in {2,4}\n.EMIT\n.byte item\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-in-unscoped-while",
+        "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\nrunning .var 1\n.while running\n.EMIT\nentry.running .set 0\n.endwhile\n",
+    ),
+    (
+        "macro-local-declaration-indented",
+        "EMIT .macro\n    item .const 9\n.byte item\n.endmacro\n.for 1\n.EMIT\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-assignment",
+        "EMIT .macro\nitem=9\n.byte item\n.endmacro\n.for 1\n.EMIT\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-label",
+        "EMIT .macro\nitem: .byte 9\n.endmacro\n.for 1\n.EMIT\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-nested-unscoped",
+        "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.bfor 1\n.for 1\n.EMIT\n.endfor\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-direct-with-call",
+        "EMPTY .macro\n.byte 1\n.endmacro\n.for 1\n.EMPTY\n    item .const 9\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-runtime-while",
+        ".org 0\nEMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.while $<2\n.EMIT\n.byte 0\n.endwhile\n",
+    ),
+    (
+        "macro-local-declaration-runtime-for",
+        ".for 1\nitem .const 9\n.byte item\n.endfor\n",
+    ),
+    (
+        "macro-local-declaration-mixed-runtime-unscoped",
+        "EMIT .macro\n.byte 1\n.endmacro\n.bfor 1\n.EMIT\n.for 1\nlocal .const 9\n.byte local\n.endfor\n.endfor\n",
     ),
     (
         "missing-required-argument",
@@ -138,6 +339,398 @@ fn visibility_source(cpu: &str, private: bool) -> String {
     )
 }
 
+fn call_head_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>>)> {
+    let composed = "EMIT1 .macro value\n.byte .value\n.endmacro\nOUTER .macro suffix,value\n.EMIT@1 .value\n.endmacro\n.OUTER 1,42\n";
+    let mut cases = vec![
+        (
+            "literal-generated-call-head",
+            composed.replace(".EMIT@1", ".EMIT1"),
+            Some(vec![42]),
+        ),
+        (
+            "composed-generated-call-head",
+            composed.into(),
+            Some(vec![42]),
+        ),
+        (
+            "composed-call-zero-arguments",
+            "EMIT1 .macro\n.byte 11\n.endmacro\nOUTER .macro suffix\n.EMIT@1\n.endmacro\n.OUTER 1\n".into(),
+            Some(vec![11]),
+        ),
+        (
+            "composed-call-default-target",
+            "EMIT1 .macro value=12\n.byte .value\n.endmacro\nOUTER .macro suffix\n.EMIT@1\n.endmacro\n.OUTER 1\n".into(),
+            Some(vec![12]),
+        ),
+        (
+            "composed-call-case-fold",
+            composed.replace(".EMIT@1", ".eMiT@1"),
+            Some(vec![42]),
+        ),
+        (
+            "composed-call-nested-wrapper",
+            format!("{composed}WRAP .macro suffix,value\n.OUTER .suffix,.value\n.endmacro\n.WRAP 1,43\n"),
+            Some(vec![42, 43]),
+        ),
+        (
+            "composed-call-multiple-fragments",
+            "EMIT1 .macro value\n.byte .value\n.endmacro\nOUTER .macro middle,suffix,value\n.E@1IT@2 .value\n.endmacro\n.OUTER M,1,44\n".into(),
+            Some(vec![44]),
+        ),
+        (
+            "composed-call-namespace-ancestor",
+            "EMIT1 .macro\n.byte 1\n.endmacro\n.namespace outer\nEMIT1 .macro\n.byte 2\n.endmacro\n.namespace inner\nOUTER .macro suffix\n.EMIT@1\n.endmacro\n.OUTER 1\n.endnamespace\n.endnamespace\n".into(),
+            Some(vec![2]),
+        ),
+        (
+            "composed-call-namespace-shadow",
+            "EMIT1 .macro\n.byte 1\n.endmacro\n.namespace inner\nEMIT1 .macro\n.byte 3\n.endmacro\nOUTER .macro suffix\n.EMIT@1\n.endmacro\n.OUTER 1\n.endnamespace\n".into(),
+            Some(vec![3]),
+        ),
+        (
+            "composed-call-inactive-missing-head",
+            "OUTER .macro suffix\n.if 0\n.MISSING@1\n.endif\n.byte 7\n.endmacro\n.OUTER 1\n".into(),
+            Some(vec![7]),
+        ),
+        (
+            "composed-call-active-missing-head",
+            "OUTER .macro suffix\n.MISSING@1\n.endmacro\n.OUTER 1\n".into(),
+            None,
+        ),
+        (
+            "composed-call-missing-required-argument",
+            composed.replace(".EMIT@1 .value", ".EMIT@1"),
+            None,
+        ),
+        (
+            "composed-call-captured-label",
+            composed.replace(".EMIT@1 .value", "marked .EMIT@1 .value\n.byte marked"),
+            Some(vec![42, 0]),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, expected)| (name, source(cpu, &body), expected))
+    .collect::<Vec<_>>();
+    cases.push((
+        "composed-call-qualified-preloaded",
+        visibility_source(cpu, false)
+            .replace("EMIT", "EMIT1")
+            .replace(
+                ".use library as lib\n",
+                ".use library as lib\n.use library (EMIT1 as unused)\n",
+            )
+            .replace(
+                ".lib.EMIT1 13",
+                "WRAP .macro suffix\n.lib.EMIT@1 13\n.endmacro\n.WRAP 1",
+            ),
+        Some(vec![13]),
+    ));
+    cases
+}
+
+fn operand_head_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>>)> {
+    let instruction = if cpu == "68020" {
+        "lea .block,a0"
+    } else {
+        "lda .block"
+    };
+    let body = format!("PROBE .macro block\n.ifdef NEVER_CAPTURE_BODY\n {instruction}\n.endif\n.endmacro\n.PROBE 0\n");
+    [
+        ("macro-operand-block-inactive", "block", false),
+        ("macro-operand-renamed-inactive", "arena", false),
+        ("macro-operand-macro-inactive", "macro", false),
+        ("macro-operand-endmacro-inactive", "endmacro", false),
+        ("macro-operand-segment-inactive", "segment", false),
+        ("macro-operand-endsegment-inactive", "endsegment", false),
+        ("macro-operand-block-active", "block", true),
+        ("macro-operand-renamed-active", "arena", true),
+    ]
+    .into_iter()
+    .map(|(name, parameter, active)| {
+        let mut body = body.replace("block", parameter);
+        let mut expected = vec![];
+        if active {
+            body = body
+                .replace(".ifdef NEVER_CAPTURE_BODY\n", "")
+                .replace(".endif\n", "")
+                .replace(".PROBE 0", ".PROBE $1234");
+            expected = if cpu == "68020" {
+                vec![0x41, 0xf9, 0, 0, 0x12, 0x34]
+            } else {
+                vec![0xad, 0x34, 0x12]
+            };
+        }
+        (name, source(cpu, &body), Some(expected))
+    })
+    .collect()
+}
+
+fn qualified_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>>)> {
+    let public = visibility_source(cpu, false);
+    // memory.reserve grows from 256 bytes by doubling. Eight cold targets,
+    // each with sixteen body statements, cross several body/plan capacities
+    // while the small local wrapper and its continuation remain active.
+    let mut growth_library = String::new();
+    let mut growth_calls = String::new();
+    let mut growth_expected = vec![5];
+    for index in 0..8 {
+        growth_library.push_str(&format!("EMIT{index} .macro\n"));
+        for _ in 0..16 {
+            growth_library.push_str(&format!(".byte {index}\n"));
+            growth_expected.push(index as u8);
+        }
+        growth_library.push_str(".endmacro\n");
+        growth_calls.push_str(&format!(".lib.EMIT{index}\n"));
+    }
+    growth_expected.push(6);
+    vec![
+        (
+            "qualified-macro-private-full-path",
+            visibility_source(cpu, true)
+                .replace(".use library as lib", ".use library")
+                .replace(".lib.EMIT", ".library.EMIT"),
+            None,
+        ),
+        (
+            "qualified-macro-nested-scope",
+            public.replace(".lib.EMIT 13", "inner .block\n.lib.EMIT 13\n.bend"),
+            Some(vec![13]),
+        ),
+        // Cold qualified calls seed imported templates while preserving active
+        // local expansion plans, frames, labels, and parent continuations.
+        (
+            "qualified-macro-captured-call",
+            public.replace(
+                ".lib.EMIT 13",
+                "WRAP .macro\n.lib.EMIT 13\n.endmacro\n.WRAP",
+            ),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-cold-nested-continuation",
+            public.replace(".lib.EMIT 13", "INNER .macro\n.byte 1\n.lib.EMIT 13\n.byte 2\n.endmacro\nOUTER .macro\n.byte 3\n.INNER\n.byte 4\n.endmacro\n.OUTER\n.byte 5"),
+            Some(vec![3, 1, 13, 2, 4, 5]),
+        ),
+        (
+            "qualified-macro-cold-multiple-targets",
+            public.replace(".endmodule\n.module entry", "SECOND .macro value\n.byte .value\n.endmacro\n.endmodule\n.module entry")
+                .replace(".lib.EMIT 13", "WRAP .macro\n.lib.EMIT 13\n.lib.SECOND 14\n.lib.EMIT 15\n.byte 16\n.endmacro\n.WRAP"),
+            Some(vec![13, 14, 15, 16]),
+        ),
+        (
+            "qualified-macro-cold-preserved-label",
+            public.replace(".lib.EMIT 13", "WRAP .macro\n.byte 1\nmarked .lib.EMIT 13\n.byte marked\n.endmacro\n.WRAP"),
+            Some(vec![1, 13, 1]),
+        ),
+        (
+            "qualified-macro-cold-defaults-opaque-arguments",
+            public.replace("EMIT .macro value\n.byte .value", "EMIT .macro text=\"D\",value=7\n.byte .text,.value")
+                .replace(".lib.EMIT 13", "WRAP .macro\n.lib.EMIT\n.lib.EMIT \"A,B\",(2+3)\n.byte 9\n.endmacro\n.WRAP"),
+            Some(vec![b'D', 7, b'A', b',', b'B', 5, 9]),
+        ),
+        (
+            "qualified-macro-cold-composed-head",
+            public.replace("EMIT", "EMIT1")
+                .replace(".lib.EMIT1 13", "WRAP .macro suffix\n.lib.EMIT@1 13\n.byte 14\n.endmacro\n.WRAP 1"),
+            Some(vec![13, 14]),
+        ),
+        (
+            "qualified-macro-cold-alias-full-path-namespace",
+            public.replace(".lib.EMIT 13", ".namespace inner\nWRAP .macro\n.lib.EMIT 13\n.library.EMIT 14\n.byte 15\n.endmacro\n.WRAP\n.endnamespace"),
+            Some(vec![13, 14, 15]),
+        ),
+        (
+            "qualified-macro-cold-local-statement",
+            public.replace(".lib.EMIT 13", ".statement PUT byte:value\n.byte .value\n.endstatement\nWRAP .macro\n.byte 1\n.lib.EMIT 13\n.byte 2\n.endmacro\n.WRAP\n PUT 3"),
+            Some(vec![1, 13, 2, 3]),
+        ),
+        (
+            "qualified-macro-cold-arena-growth",
+            public.replace("EMIT .macro value\n.byte .value\n.endmacro\n", &growth_library)
+                .replace(".lib.EMIT 13", &format!("WRAP .macro\n.byte 5\n{growth_calls}.byte 6\n.endmacro\n.WRAP")),
+            Some(growth_expected),
+        ),
+        (
+            "qualified-macro-captured-preloaded-call",
+            public
+                .replace(
+                    ".use library as lib\n",
+                    ".use library as lib\n.use library (EMIT as unused)\n",
+                )
+                .replace(
+                    ".lib.EMIT 13",
+                    "WRAP .macro\n.lib.EMIT 13\n.endmacro\n.WRAP",
+                ),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-captured-private-call",
+            visibility_source(cpu, true).replace(
+                ".lib.EMIT 13",
+                "WRAP .macro\n.lib.EMIT 13\n.endmacro\n.WRAP",
+            ),
+            None,
+        ),
+        (
+            "qualified-macro-unused-captured-missing",
+            public.replace(
+                ".lib.EMIT 13",
+                "WRAP .macro\n.lib.MISSING 13\n.endmacro\n.byte 9",
+            ),
+            Some(vec![9]),
+        ),
+        (
+            "qualified-macro-local-shadow",
+            public.replace(
+                ".lib.EMIT 13",
+                "EMIT .macro value\n.byte 99\n.endmacro\n.lib.EMIT 13",
+            ),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-inactive-missing",
+            public.replace(".lib.EMIT 13", ".if 0\n.lib.MISSING 13\n.endif\n.byte 9"),
+            Some(vec![9]),
+        ),
+        (
+            "qualified-macro-unreserved-name",
+            public.replace("EMIT", "foreign"),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-selected-preload",
+            public.replace(
+                ".use library as lib\n",
+                ".use library as lib\n.use library (EMIT as unused)\n",
+            ),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-full-path",
+            public
+                .replace(".use library as lib", ".use library")
+                .replace(".lib.EMIT", ".library.EMIT"),
+            Some(vec![13]),
+        ),
+        (
+            "qualified-macro-unqualified-selection",
+            public
+                .replace(".use library as lib", ".use library (EMIT)")
+                .replace(".lib.EMIT", ".EMIT"),
+            Some(vec![13]),
+        ),
+    ]
+}
+
+// Anonymous macro scopes own their nested blocks without becoming independently
+// selectable imported units. Labeled calls and real outer blocks remain units.
+fn block_selection_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>>)> {
+    let emit = "EMIT .macro\ninside .block\n.byte 7\n.bend\n.byte 8\n.endmacro\n";
+    let imported = |provider: &str, reference: &str| {
+        format!(
+            ".module main\n.cpu {cpu}\n.use provider\n.byte 9\n{reference}.endmodule\n.module provider\n.cpu {cpu}\n.pub\n{provider}.endmodule\n"
+        )
+    };
+    let anonymous = format!("{emit}.EMIT\n");
+    vec![
+        (
+            "block-selection-imported-anonymous",
+            imported(&anonymous, ""),
+            Some(vec![7, 8, 9]),
+        ),
+        (
+            "block-selection-imported-labeled-unused",
+            imported(&format!("{emit}call .EMIT\n"), ""),
+            Some(vec![9]),
+        ),
+        (
+            "block-selection-imported-labeled-referenced",
+            imported(&format!("{emit}call .EMIT\n"), ".byte provider.call\n"),
+            Some(vec![7, 8, 9, 0]),
+        ),
+        (
+            "block-selection-real-outer-unused",
+            imported(&format!("{emit}outer .block\n.EMIT\n.bend\n"), ""),
+            Some(vec![9]),
+        ),
+        (
+            "block-selection-real-outer-referenced",
+            imported(
+                &format!("{emit}outer .block\n.EMIT\n.bend\n"),
+                ".byte provider.outer\n",
+            ),
+            Some(vec![7, 8, 9, 0]),
+        ),
+        (
+            "block-selection-namespace-nesting",
+            imported(
+                &format!("{emit}.namespace outer\n.namespace inner\n.EMIT\n.endnamespace\n.endnamespace\n"),
+                "",
+            ),
+            Some(vec![7, 8, 9]),
+        ),
+        (
+            "block-selection-macro-namespace-nesting",
+            imported(
+                "EMIT .macro\n.namespace outer\n.namespace inner\ninside .block\n.byte 7\n.bend\n.byte 8\n.endnamespace\n.endnamespace\n.endmacro\n.EMIT\n",
+                "",
+            ),
+            Some(vec![7, 8, 9]),
+        ),
+        (
+            "block-selection-unused-sibling-after-anonymous",
+            imported(
+                &format!("{anonymous}sibling .block\n.byte 5\n.bend\n.byte 6\n"),
+                "",
+            ),
+            Some(vec![7, 8, 6, 9]),
+        ),
+        (
+            "block-selection-nested-anonymous-macros",
+            imported(
+                &format!("{emit}WRAP .macro\n.EMIT\n.byte 6\n.endmacro\n.WRAP\n"),
+                "",
+            ),
+            Some(vec![7, 8, 6, 9]),
+        ),
+        (
+            "block-selection-repeated-anonymous-calls",
+            imported(&format!("{emit}.EMIT\n.EMIT\n"), ""),
+            Some(vec![7, 8, 7, 8, 9]),
+        ),
+        (
+            "block-selection-nested-named-blocks",
+            imported(
+                "EMIT .macro\ninside .block\n.byte 7\ninner .block\n.byte 6\n.bend\n.bend\n.byte 8\n.endmacro\n.EMIT\n",
+                "",
+            ),
+            Some(vec![7, 6, 8, 9]),
+        ),
+        (
+            "block-selection-imported-member-retains-outer",
+            imported(
+                "outer .block\n.byte 7\ninner .block\nvalue .const 6\n.byte 8\n.bend\n.bend\n",
+                ".byte provider.outer.inner.value\n",
+            ),
+            Some(vec![7, 8, 9, 6]),
+        ),
+        (
+            "block-selection-entry-anonymous",
+            format!(".module main\n.cpu {cpu}\n{anonymous}.byte 9\n.endmodule\n"),
+            Some(vec![7, 8, 9]),
+        ),
+        (
+            "block-selection-imported-segment",
+            imported(
+                "EMIT .segment\ninside .block\n.byte 7\n.bend\n.byte 8\n.endsegment\n.EMIT\n",
+                "",
+            ),
+            // Segment expansion has no anonymous macro ownership boundary.
+            Some(vec![8, 9]),
+        ),
+    ]
+}
+
 fn expected(case: &Case, cpu: &str) -> Vec<u8> {
     let mut bytes = case.expected.to_vec();
     if case.name == "invocation-hygiene-and-segment" {
@@ -161,7 +754,7 @@ fn combined_positive_expected(cpu: &str) -> Vec<u8> {
 fn native_macro_parity_rust_oracles() {
     let dir = scratch();
     for cpu in ["68020", "6502"] {
-        for case in POSITIVE {
+        for case in POSITIVE.iter().chain(LOOP_POSITIVE) {
             assert_eq!(
                 oracle(&dir.0, &source(cpu, case.body)).unwrap(),
                 expected(case, cpu),
@@ -182,6 +775,22 @@ fn native_macro_parity_rust_oracles() {
             oracle(&dir.0, &visibility_source(cpu, true)).is_err(),
             "private macro accepted: {cpu}"
         );
+        for (name, source, expected) in qualified_controls(cpu)
+            .into_iter()
+            .chain(call_head_controls(cpu))
+            .chain(operand_head_controls(cpu))
+            .chain(block_selection_controls(cpu))
+        {
+            let actual = oracle(&dir.0, &source);
+            match expected {
+                Some(bytes) => assert_eq!(
+                    actual.unwrap_or_else(|error| panic!("{cpu}/{name}: {error}")),
+                    bytes,
+                    "{cpu}/{name}"
+                ),
+                None => assert!(actual.is_err(), "Rust accepted {cpu}/{name}"),
+            }
+        }
         for (name, body) in BAD {
             assert!(
                 oracle(&dir.0, &source(cpu, body)).is_err(),
@@ -204,52 +813,74 @@ fn native_macro_parity_fs_uae() {
         .unwrap_or_else(|| build_image(&root, &dir.0));
     let filter = std::env::var("OPFORGE_MACRO_FILTER").unwrap_or_default();
     let cpus = std::env::var("OPFORGE_MACRO_CPUS").unwrap_or_else(|_| "68020,6502".into());
-    let mut failures = Vec::new();
-    let mut attempted = 0;
-    let mut check = |name: &str, cpu: &str, source: String, bad: bool| {
+    let mut cases = Vec::new();
+    let mut check = |name: &str, cpu: &str, source: String, expected: Option<Vec<u8>>| {
         if !filter.is_empty() && !filter.split(',').any(|item| name.contains(item)) {
             return;
         }
-        attempted += 1;
-        // Attempt every selected case; preserve each runner's strict assertions.
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_case(&root, &dir.0, &image, name, cpu, &source, bad);
-        }))
-        .is_err()
-        {
-            failures.push(format!("{cpu}/{name}"));
-        }
+        cases.push(native_source_cases::Case {
+            name: name.into(),
+            cpu: cpu.into(),
+            files: vec![("entry.asm", source)],
+            expected,
+        });
     };
     for cpu in cpus.split(',').map(str::trim) {
         assert!(
             matches!(cpu, "68020" | "6502"),
             "unknown macro fixture CPU {cpu}"
         );
-        for case in POSITIVE {
-            check(case.name, cpu, source(cpu, case.body), false);
+        for case in POSITIVE.iter().chain(LOOP_POSITIVE) {
+            check(
+                case.name,
+                cpu,
+                source(cpu, case.body),
+                Some(expected(case, cpu)),
+            );
         }
         check(
             "combined-positive",
             cpu,
             combined_positive_source(cpu),
-            false,
+            Some(combined_positive_expected(cpu)),
         );
         check(
             "public-qualified-macro",
             cpu,
             visibility_source(cpu, false),
-            false,
+            Some(vec![13]),
         );
         check(
             "private-qualified-macro",
             cpu,
             visibility_source(cpu, true),
-            true,
+            None,
         );
+        for (name, source, expected) in qualified_controls(cpu)
+            .into_iter()
+            .chain(call_head_controls(cpu))
+            .chain(operand_head_controls(cpu))
+            .chain(block_selection_controls(cpu))
+        {
+            check(name, cpu, source, expected);
+        }
         for (name, body) in BAD {
-            check(name, cpu, source(cpu, body), true);
+            check(name, cpu, source(cpu, body), None);
         }
     }
-    assert!(attempted > 0, "macro filter selected no cases: {filter}");
-    assert!(failures.is_empty(), "macro cases failed: {failures:?}");
+    assert!(
+        !cases.is_empty(),
+        "macro filter selected no cases: {filter}"
+    );
+    // Recompute each live Rust oracle, then preserve independent fresh
+    // artifact/exit proofs while sharing emulator startup across the matrix.
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000", "mos6502"]);
+    let files = packages
+        .iter()
+        .map(|(name, bytes)| OpforgeNativeCliGuestFile {
+            relative_path: name,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    native_source_cases::run_source_language_batch_with_packages(&root, &image, &cases, 64, &files);
 }

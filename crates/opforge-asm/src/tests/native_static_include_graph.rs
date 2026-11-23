@@ -1,4 +1,4 @@
-//! Static source acquisition precedes graph ordering; runtime graph changes fail.
+//! Static and active source acquisition participate in module graph ordering.
 use super::native_iterable_loops::{build_image, oracle_with_module_roots, scratch};
 use super::native_source_cases::{
     run_discovery_batch, run_source_language_batch, run_with_packages, Case,
@@ -41,14 +41,31 @@ fn cases(cpu: &str) -> Vec<Case> {
             ("entry.asm", format!(".ifdef ABSENT\n.include \"missing.inc\"\n.endif\n.include \"lib.inc\"\n{}", module(".use lib (VALUE)\n.byte VALUE\n"))),
             ("lib.inc", format!(".module lib\n.cpu {cpu}\n.pub\nVALUE=7\n.endmodule\n")),
         ], Some(vec![7])),
+        // A skipped definition or call must leave the next active expansion intact.
+        make("capture-guard-disabled", vec![("entry.asm", module(
+            "EMIT .macro value\n.byte .value\n.endmacro\n.ifdef ABSENT\nUNUSED .macro\n.include \"missing.inc\"\n.endmacro\n.EMIT 99\nUNUSED_SEG .segment\n.byte 99\n.endsegment\n.endif\n.EMIT 7\n",
+        ))], Some(vec![7])),
+        make("capture-guard-enabled", vec![("entry.asm", module(
+            ".ifndef ABSENT\nEMIT .macro value\n.byte .value\n.endmacro\nINLINE .segment\n.byte 8\n.endsegment\n.else\n.byte 99\n.endif\n.EMIT 7\n.INLINE\n",
+        ))], Some(vec![7,8])),
+        make("capture-guard-nested-expression", vec![("entry.asm", module(
+            ".ifndef ABSENT\n.if 1+1 == 2\nEMIT .macro\n.if 0\n.byte 99\n.else\n.byte 7\n.endif\n.endmacro\n.else\nUNUSED .macro\n.byte 99\n.endmacro\n.endif\n.endif\n.EMIT\n",
+        ))], Some(vec![7])),
+        make("capture-guard-malformed", vec![("entry.asm", module(
+            ".ifndef ABSENT\nEMIT .macro\n.byte 7\n.endsegment\n.endif\n.EMIT\n",
+        ))], None),
+        make("capture-guard-dynamic-loop", vec![
+            ("entry.asm", module(".if 1\n.include \"templates.inc\"\n.endif\n.for item in {0,1}\n.if item\n.EMIT 7\n.else\n.EMIT 8\n.endif\n.endfor\n")),
+            ("templates.inc", "EMIT .macro value\n.byte .value\n.endmacro\n".into()),
+        ], Some(vec![8,7])),
         make("runtime-data", vec![
             ("entry.asm", module(".if 1\n.include \"data.inc\"\n.endif\n.byte 8\n")),
             ("data.inc", ".byte 7\n".into()),
         ], Some(vec![7,8])),
         make("runtime-frontier-preserved", vec![
-            ("entry.asm", module(".if 0\n.include \"missing.inc\"\n.endif\n.include \"change.inc\"\n")),
+            ("entry.asm", module(".if 0\n.include \"missing.inc\"\n.endif\n.include \"change.inc\"\n.byte 8\n")),
             ("change.inc", ".module introduced\n.endmodule\n".into()),
-        ], None),
+        ], Some(vec![8])),
         make("missing-selected-sibling", vec![
             ("entry.asm", format!(".include \"mixed.inc\"\n{}", module(".use chosen\n.byte 7\n"))),
             ("mixed.inc", ".module unused\n.include \"missing.inc\"\n.endmodule\n.module chosen\n.endmodule\n".into()),
@@ -63,9 +80,9 @@ fn cases(cpu: &str) -> Vec<Case> {
             ("change.inc", ".use helper\n".into()),
         ], None),
         make("expanded-module-change", vec![
-            ("entry.asm", module("LOAD .macro\n.include \"change.inc\"\n.endmacro\n.LOAD\n")),
+            ("entry.asm", module("LOAD .macro\n.include \"change.inc\"\n.endmacro\n.LOAD\n.byte 8\n")),
             ("change.inc", ".module introduced\n.endmodule\n".into()),
-        ], None),
+        ], Some(vec![8])),
     ]
 }
 
@@ -189,20 +206,179 @@ fn native_static_include_graph_fs_uae() {
         // The engine default remains authoritative. The ordinary current
         // producer package supplies this target absent from the frozen embed set.
         let registry = engine::build_default_asm_registry();
-        let core = vm::runtime_model_core::RuntimeModelCore::from_registry(&registry).unwrap();
-        let resolved = core
-            .resolve_pipeline(engine::default_cpu().as_str(), None)
-            .unwrap();
-        let bytes = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
-        let path = format!("packages/{}--{}.bin", resolved.cpu_id, resolved.dialect_id);
+        let family = registry.cpu_family_id(engine::default_cpu()).unwrap();
+        let (path, bytes) = crate::native_package_build::test_cpu_package(
+            family.as_str(),
+            engine::default_cpu().as_str(),
+        );
+        let (common_path, common) =
+            crate::native_package_build::test_common_package(family.as_str());
         run_with_packages(
             &root,
             &image,
             &defaults,
-            &[OpforgeNativeCliGuestFile {
-                relative_path: &path,
-                bytes: &bytes,
-            }],
+            &[
+                OpforgeNativeCliGuestFile {
+                    relative_path: &path,
+                    bytes: &bytes,
+                },
+                OpforgeNativeCliGuestFile {
+                    relative_path: &common_path,
+                    bytes: &common,
+                },
+            ],
         );
     }
+}
+
+fn acquired_use_cases(cpu: &str) -> Vec<Case> {
+    let provider = format!(".module helper\n.cpu {cpu}\n.pub\nVALUE .const 7\n.endmodule\n");
+    let make = |name: &str, body: &str, tail: &str, expected| Case {
+        name: format!("acquired-use-{cpu}-{name}"),
+        cpu: cpu.into(),
+        files: vec![
+            (
+                "entry.asm",
+                format!("{provider}.module app\n.cpu {cpu}\n{body}{tail}.endmodule\n"),
+            ),
+            ("change.inc", ".use helper (VALUE as imported)\n".into()),
+        ],
+        expected,
+    };
+    vec![
+        make(
+            "conditional",
+            ".if 1\n.include \"change.inc\"\n.endif\n",
+            ".byte imported\n",
+            Some(vec![7]),
+        ),
+        make(
+            "runtime-loop",
+            ".for 1\n.include \"change.inc\"\n.endfor\n",
+            ".byte imported\n",
+            Some(vec![7]),
+        ),
+        make(
+            "macro",
+            "LOAD .macro file\n.include .file\n.endmacro\n.LOAD \"change.inc\"\n",
+            ".byte imported\n",
+            Some(vec![7]),
+        ),
+        make(
+            "inactive",
+            ".if 0\n.include \"change.inc\"\n.endif\n",
+            ".byte 9\n",
+            Some(vec![9]),
+        ),
+        make(
+            "inactive-does-not-import",
+            ".if 0\n.include \"change.inc\"\n.endif\n",
+            ".byte imported\n",
+            None,
+        ),
+    ]
+}
+
+#[test]
+fn native_acquired_use_rust_oracles() {
+    for cpu in ["6502", "68020"] {
+        assert_oracles(acquired_use_cases(cpu), &[]);
+    }
+}
+
+fn acquired_replan_cases(cpu: &str) -> Vec<Case> {
+    let sibling = format!(
+        ".module sibling\n.cpu {cpu}\n.pub\nVALUE .const 7\n.byte 4\n.endmodule\n"
+    );
+    let sibling_and_import = format!("{sibling}.use sibling (VALUE as imported)\n");
+    let make = |name, body, child: (&'static str, String), provider, expected| {
+        let mut files = vec![("entry.asm", format!(".module app\n.cpu {cpu}\n{body}.endmodule\n")), child];
+        files.extend(provider);
+        Case { name: format!("acquired-replan-{cpu}-{name}"), cpu: cpu.into(), files, expected }
+    };
+    vec![
+        make("provider-template", ".if 1\n.include \"change.inc\"\n.endif\n.imported 7\n",
+            ("change.inc", ".use helper (EMIT as imported)\n".into()),
+            Some(("helper.asm", format!(".module helper\n.cpu {cpu}\n.pub\nEMIT .segment value\n.byte .value\n.endsegment\n.endmodule\n"))), Some(vec![7])),
+        make("while-sibling-use", "start:\n.while $-start<1\n.byte 9\n.include \"change.part\"\n.endwhile\n.byte imported\n",
+            ("change.part", sibling_and_import.clone()), None, Some(vec![4, 9, 7])),
+        make("for-sibling-use", ".for 1\n.include \"change.part\"\n.byte 9\n.endfor\n.byte imported\n",
+            ("change.part", sibling_and_import), None, Some(vec![4, 9, 7])),
+        make("macro-sibling", "LOAD .macro file\n.include .file\n.endmacro\n.LOAD \"child.part\"\n.byte 9\n",
+            ("child.part", format!(".byte 6\n{sibling}.byte 7\n")), None, Some(vec![4, 6, 7, 9])),
+        make("active-sibling-static-use", ".use sibling (VALUE)\n.if 1\n.include \"child.part\"\n.endif\n.byte VALUE\n",
+            ("child.part", sibling.clone()), None, Some(vec![4, 7])),
+        make("inactive-sibling-does-not-resolve-static-use", ".use sibling (VALUE)\n.if 0\n.include \"child.part\"\n.endif\n.byte VALUE\n",
+            ("child.part", sibling), None, None),
+    ]
+}
+
+fn acquired_parameter_cases(cpu: &str) -> Vec<Case> {
+    let make = |name, before, inside: &str, after, emit, expected| {
+        Case {
+        name: format!("acquired-parameter-{cpu}-{name}"),
+        cpu: cpu.into(),
+        files: vec![
+            (
+                "entry.asm",
+                format!(
+                    ".module app\n.cpu {cpu}\n{before}.if 1\n.include \"change.inc\"\n.endif\n{after}.endmodule\n"
+                ),
+            ),
+            ("change.inc", inside.into()),
+            (
+                "helper.asm",
+                format!(".module helper\n.cpu {cpu}\n.byte {emit}\n.endmodule\n"),
+            ),
+        ],
+        expected,
+    }
+    };
+    let import = ".use helper with (STEP=amount)\n";
+    vec![
+        make("pre-include", "amount .const 7\n", import, ".byte 9\n", "STEP", Some(vec![7, 9])),
+        make("in-include", "", &format!("amount .const 7\n{import}"), ".byte 9\n", "STEP", Some(vec![7, 9])),
+        make("value-at-use", "amount .var 7\n", import, "amount .set 8\n.byte amount\n", "STEP", Some(vec![7, 8])),
+        make("typed-parameter", "", "Info .struct\nvalue .byte ?\n.endstruct\namount .const 7\n.use helper with (STEP=Info{value:amount})\n", ".byte 9\n", "STEP.value", Some(vec![7, 9])),
+        make("conflicting-values", "", "amount .var 7\n.use helper as first with (STEP=amount)\namount .set 8\n.use helper as second with (STEP=amount)\n", ".byte 9\n", "STEP", None),
+    ]
+}
+
+#[test]
+fn native_acquired_replan_rust_oracles() {
+    for cpu in ["6502", "68020"] {
+        assert_oracles(acquired_replan_cases(cpu), &[]);
+        assert_oracles(acquired_parameter_cases(cpu), &[]);
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE and the release native executable"]
+fn native_acquired_use_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image = fs::read(std::env::var_os("OPFORGE_STATIC_INCLUDE_IMAGE").unwrap()).unwrap();
+    let packages = crate::native_package_build::test_family_packages(&["mos6502", "motorola68000"]);
+    let files = packages
+        .iter()
+        .map(|(name, bytes)| OpforgeNativeCliGuestFile {
+            relative_path: name,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    let cases = ["6502", "68020"]
+        .into_iter()
+        .flat_map(|cpu| {
+            acquired_use_cases(cpu)
+                .into_iter()
+                .chain(acquired_replan_cases(cpu))
+                .chain(acquired_parameter_cases(cpu))
+        })
+        .collect::<Vec<_>>();
+    super::native_source_cases::run_source_language_batch_with_packages(
+        &root,
+        &image,
+        &cases,
+        cases.len(),
+        &files,
+    );
 }

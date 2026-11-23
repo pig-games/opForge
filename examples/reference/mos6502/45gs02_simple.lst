@@ -29,7 +29,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            0800      prv  lbl 
+_45gs02_simple.start  0800      prv  lbl 
 
 Total memory is 23 bytes
 

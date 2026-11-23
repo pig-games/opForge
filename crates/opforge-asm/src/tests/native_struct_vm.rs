@@ -158,6 +158,26 @@ fn cases() -> Vec<Case> {
         code.extend([O::ApplyBinary as u8, operator]);
         add(name, code, succeeds);
     }
+    // Typed execution keeps its 128-cell capacity independently of the scalar
+    // boundary's eight cells; reduction makes the complete depth observable.
+    for (depth, succeeds) in [(9, true), (128, true), (129, false)] {
+        let mut code = Vec::new();
+        for value in 0..depth {
+            literal(&mut code, value);
+        }
+        for _ in 1..depth {
+            code.extend([O::ApplyBinary as u8, B::Add as u8]);
+        }
+        add(
+            match depth {
+                9 => "typed stack exceeds scalar capacity",
+                128 => "typed stack reaches capacity",
+                _ => "typed stack capacity is bounded",
+            },
+            code,
+            succeeds,
+        );
+    }
     let mut out_of_bounds = alias;
     let last = out_of_bounds.len() - 2;
     out_of_bounds[last] = SYMBOLS.len() as u8;
@@ -208,7 +228,11 @@ fn oracle(cases: &[Case]) -> Vec<u8> {
             declared_stack_depth: 2,
             result_mode: PortableExprResultMode::ShapePreserving,
         };
-        let result = eval_portable_expr_typed_program(&program, &Context, Default::default());
+        let budgets = opcore::expr_vm::PortableExprTypedBudgets {
+            max_stack_depth: 128,
+            ..Default::default()
+        };
+        let result = eval_portable_expr_typed_program(&program, &Context, budgets);
         assert_eq!(result.is_ok(), case.succeeds, "{}: {result:?}", case.name);
         let mut row = [0u32; ROW_BYTES / 4];
         match result.map(|result| result.value) {

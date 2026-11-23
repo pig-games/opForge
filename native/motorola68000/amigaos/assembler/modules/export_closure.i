@@ -1,7 +1,7 @@
 ; Retain immutable value roots referenced by stored binary template closures.
 ; The public spelling index is unchanged: new rows have no public name.
 	.pub
-; A0=prepared exports.State,A1=completed frontend,A2=OFTM,D0=exact bytes.
+; A0=prepared exports.State,A1=completed frontend,A2=transient template CaptureState.
 ; D0/CCR=status; other registers kept. Called before producer lexical retirement.
 ; Appends only missing referenced value roots. Assembly supplies their final
 ; typed contents and ordinary publication closes nominal/member dependencies.
@@ -16,13 +16,12 @@ prepareTemplateClosure	.block
 	bne.w bad
 	tst.l State.Consumed(a5)
 	bne.w bad
-	movea.l a2, a0
-	jsr moduleTemplates.validate
-	bne.w bad
 	movea.l frontend.Frame.Scratch(a6), a6
 	adda.l #frontend.SCOPE_STATE, a6
-	move.l moduleTemplates.Header.BindingCount(a4), d7
-	adda.l moduleTemplates.Header.Bindings(a4), a4
+	move.l moduleTemplates.CaptureState.Bindings+memory.Block.Used(a4), d7
+	moveq #templateNames.ROW_BYTES, d1
+	divu.l d1, d7
+	movea.l moduleTemplates.CaptureState.Bindings+memory.Block.Pointer(a4), a4
 nextRoot
 	tst.l d7
 	beq.w good

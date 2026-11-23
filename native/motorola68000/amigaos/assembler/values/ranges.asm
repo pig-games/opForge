@@ -195,7 +195,6 @@ get	.block
 	movem.l d3-d7/a2, -(sp)
 	move.l d2, d4
 	move.l d3, d5
-	tst.l d5
 	bmi.w outOfBounds
 	move.l d4, d0
 	or.l d5, d0

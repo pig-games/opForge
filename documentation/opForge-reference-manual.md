@@ -16,6 +16,7 @@ for:
 - Motorola 68000 family processors: `68000`, `68010`, `68020`, `68030`,
   `68040`, and `68080`, with the corresponding `m68000`/`mc68000` through
   `m68080`/`mc68080` aliases
+- RISC-V 32-bit integer instructions (RV32I and RV32M) under `rv32i`
 
 Optional FPU/coprocessor support is available for the Motorola 68000 family
 via the `.fpu` directive (`68881`, `68882`, `68040`, `68080`), and Apollo
@@ -40,6 +41,16 @@ The `.cpu` directive currently accepts:
 - Motorola 68000 family: `68000`, `m68000`, `mc68000`, `68010`, `m68010`,
   `mc68010`, `68020`, `m68020`, `mc68020`, `68030`, `m68030`, `mc68030`,
   `68040`, `m68040`, `mc68040`, `68080`, `m68080`, `mc68080`
+- RISC-V 32-bit family: `rv32i`, `riscv32`, `risc-v32`
+
+RV32IM accepts `x0` through `x31` and the standard ABI register names.
+Loads, stores, and `jalr` accept `(offset, base)` or `(base)` for a zero
+offset. Conditional branches and `jal` take signed, even byte displacements.
+`fence` takes two numeric masks in the range 0 through 15. See the
+[RISC-V examples](../examples/riscv32/) for instruction forms. The Rust and
+native packages share messages for malformed instruction operands, unsupported
+mnemonics, and out-of-range or misaligned values. Native reports include the
+source path and line in the AmigaOS diagnostic format.
 
 ### 1.1 Usage tips
 
@@ -207,37 +218,81 @@ tuples, code blocks, and type values.
 ```
 
 Notes:
-- `.include` is literal text inclusion only; it does not participate in module loading.
-- Rust currently executes includes inside assembly conditionals, repetitions,
+- An active `.include` supplies source to the current module. It can also
+  introduce a complete sibling module or a module-scope `.use` directive.
+- Includes inside assembly conditionals, repetitions,
   macros, segments and statements only when reached on an active path. Unused
   definitions and zero-iteration loops do not require their included files to
   exist. Included constants and templates become available to subsequent lines;
   template filename parameters are substituted before acquisition, and relative
   paths use the template definition's directory.
-- Deferred active-include execution is limited to the current module. A file
-  acquired during assembly or expansion that introduces `.module`, `.endmodule`
-  or `.use` is rejected; deferred acquisition that affects module discovery
-  remains separate work. Conditions
-  controlling deferred acquisition must already have known values: forward
-  dependent guards are diagnosed before opening the file. Repetition opening and
-  closing directives must remain in the same source stream; splitting them
-  across a deferred include boundary is not yet supported.
+- A complete `.module` and `.endmodule` block discovered in an executed
+  include is scheduled as a sibling. After the block, the remaining included
+  lines execute in the caller's module. A selected `.use` in those lines
+  belongs to the caller and uses the ordinary module search and import rules.
+  Discovery repeats when an active include adds to the graph. Later preparation
+  must confirm the selected graph before assembly can emit output.
+  An acquired `.use` evaluates its `with (...)` parameters when it executes.
+  Earlier definitions in the included file are visible, and later assignments
+  leave the provider's captured parameter values intact.
+- Conditions controlling deferred acquisition need known values. An unresolved
+  guard is diagnosed before the assembler opens the file. Keep both boundaries
+  of a repetition or an included module together in one source stream.
 - The native checkpoint now acquires active current-module includes,
   including macro/segment filename arguments, definitions introduced by includes,
   nested acquisition and definition-relative imported templates. Counted
   and scalar list/range loops can acquire files from physical source or expanded
   templates, including file actions reached through nested macro calls. Anonymous
-  scoped loops retain separate iteration-local names; scalar mutable `.bwhile`
-  controls have focused native proof. Ordinary forward-count loops without file
-  acquisition retain their runtime execution path. Named scoped-loop collections
-  combined with acquisition, and assembly-dependent acquisition controls such as
-  `.while $ < 2`, remain unsupported.
+  scoped loops retain separate iteration-local names, and named collections can
+  acquire files when their guards are known during preparation. Ordinary
+  forward-count loops without file acquisition retain their runtime execution
+  path.
+- A flat native `.if` or `.elseif` can select a direct `.include` or `.incbin`
+  using the current PC and finalized values from the executed prefix. For
+  example, after `start: .byte $11`, `.if $-start == 1` selects an include
+  in its body. Inactive arms leave their files unopened. Sizing and emission
+  verify the recorded decision.
+- A flat native `.match` can select an `.include` in its first matching
+  `.case` or in `.default`, including one reached through an already-defined
+  macro. The selector and reached case expressions can read the current PC
+  and finalized values from the executed prefix. An
+  unselected arm leaves its file unopened. Later passes verify the values
+  that selected the arm. A later `.include` inside the same `.match` requires
+  every operand of the winning `.case` to be available, even when the
+  include is in an inactive arm.
+- Flat native `.while` loops can acquire files
+  using the actual sizing state. A guard such as `.while $ < 2` reads the
+  previous ordinary statement's start address. The guard can also read an
+  already-executed label in that module. Later sizing and emission verify each
+  decision from the prepared records.
+- In a standalone placed concrete section, a guard such as `.while $-start < 2`
+  can acquire files when `start` is a finalized label in the same section and
+  the executed prefix has fixed-width data. The section base cancels from the
+  guard, and final sizing and emission verify the decision at placed addresses.
+- A native guard can use the current PC, literal constants and finalized direct
+  labels from the same section when the root's matching `.endsection` and
+  `.place` follow the loop unconditionally. Before acquiring a file, the guard
+  must give the same result with section offsets and with placed addresses.
+  For example, `.while $ < start+2+(start&$3f)` can acquire files when the section
+  starts on a 64-byte boundary. An executed `.const` can retain the address
+  of a finalized label or the scalar difference between two finalized labels
+  in that section. The guard can read those values under the same placement
+  check. If a sequential `.cpu` switch precedes the section, live sizing uses
+  the selected CPU when it executes the section body.
+- A literal `.align` before that guard can advance live sizing when the proven
+  section origin is a multiple of the alignment boundary. This gives both
+  sizing passes the same padding before they evaluate the guard.
+- An operand-free instruction or an instruction with a literal immediate and
+  an optional following register can advance live sizing inside the section
+  when the package encoder proves its width independent of placement. The
+  immediate may also be a constant expression that folds to one numeric
+  value. For example, on 68020 `start: moveq #7,d0` can precede a guard that
+  reads `$-start`.
 - Native capture now acquires static includes before module discovery and
   dependency ordering. Included module declarations, sections and `.use` edges
   participate in the captured graph. Nested paths use the including file; assets
   retain their physical origin. Preprocessor guards select acquisition, while
   scalar conditionals, loops and template bodies retain deferred file actions.
-  Runtime or expanded includes that change the module graph remain rejected.
   Selected physical files are captured completely, so an active missing include
   in a sibling module is diagnosed; unselected module files remain unopened.
   This focused coverage does not establish complete native include parity.
@@ -283,13 +338,28 @@ A typical flow looks like this:
 
 The main rules are:
 - `.section` selects a named emission target; `.endsection` restores the previous target.
+  Section names and `kind=` keywords are separate from expression values: a
+  struct named `Data`, including one passed through typed `.use` configuration,
+  does not prevent `.section data,kind=data`.
+  Names are literal: `left.data` and `right.data` select distinct sections, and
+  `data` differs from `main.data` even inside module `main`. Use the complete
+  spelling in `.place`, import `map` clauses and output `sections=` lists;
+  enclosing namespaces do not prefix section names. Rust and the native assembler
+  support these dotted names. Grammar keywords remain bare (`kind=data`, not
+  `kind=left.data`).
 - `.section` supports `kind=code|data|bss`, `align=<n>`, `region=<name>`, and
   `memory=any|chip|fast|slow`.
+- A `.region` declaration uses the address range of the CPU active at that
+  line. A preceding `.cpu` switch can change which bounds are valid.
 - `.place`/`.pack` assign final section base addresses via regions.
   Placement reserves the completed section size, including later additions
-  when the section is reopened or receives mapped module contents. Sizing passes
-  remeasure those contributions until placement stabilizes; a region that cannot
-  hold the final extent is an error.
+  when the section is reopened or receives mapped module contents. Final
+  placement uses the CPU active at the end of the pass. Sizing passes remeasure
+  those contributions until placement stabilizes. A region that cannot hold the
+  final extent is an error.
+  Native `--bin` output from ordinary explicitly placed code/data sections follows
+  address order even when declarations and `.place` directives use different
+  orders. Gaps between regions use the configured fill byte.
 - `.dsection` is not supported and emits an error.
 - Sections referenced by non-Hunk `.output` directives must be explicitly placed.
 - `memory=` is used by AmigaOS Hunk output. `chip` and `fast` set the Hunk
@@ -386,6 +456,10 @@ The important constraints are:
 - `.emit` and `.fill` retain their strict unit-fit checks: values outside the
   selected unit's range after low-32-bit scalar conversion are errors rather
   than truncated emissions.
+- `.fill` takes a nonnegative count. A count of zero still evaluates the
+  repeated value and emits no bytes. For sections selected in Hunk output,
+  use a named width such as `word` or a literal unit expression and a
+  literal value expression. A computed count is permitted.
 - `--Werror` treats warnings as a failure after writing the requested outputs.
 - `.null` is strict: it errors if the encoded source text already contains byte `0`.
 
@@ -565,7 +639,11 @@ value .byte i
 ```
 
 Notes:
-- Labels inside unscoped `.for`/`.while` bodies are rejected (use `.bfor`/`.bwhile`).
+- Labels and declarations inside active unscoped `.for`/`.while` bodies are
+  rejected, including macro-local declarations produced by expansion. Use
+  `.bfor`/`.bwhile` when the body needs local declarations. Inactive bodies and
+  zero-iteration loops do not trigger this restriction; nested scoped loops
+  retain their own declaration rules.
 - Labels on `.endfor`/`.endwhile` are rejected.
 - Loop iteration counts must be stable between the accepted sizing traversal and emission.
 - An unavailable counted-loop value is provisional, not a known zero. Forward
@@ -578,6 +656,10 @@ Notes:
   64-bit values; the iteration-count limit is independent of element magnitude.
 - In iterable `.for` syntax, `in` is a contextual marker and is not globally
   reserved as a name.
+- An iterator may use a register spelling, such as `d0` on 68020 or `a` on 6502.
+  It supplies the loop value in expressions; instruction register operands keep
+  their register meaning. The input collection is evaluated before activating
+  the iterator, and any shadowed value is restored after the loop.
 - The experimental BS33 packed native iterable `.for` and iterator-dependent
   `.if`/`.elseif`/`.else` have focused qualification: nineteen combined positive
   scenarios per 68020 and 6502 package match live Rust, including nine conditional
@@ -589,11 +671,12 @@ Notes:
   numeric branch plans without source parsing. Deferred preparation-only
   declarations, scopes, configuration, metadata, file operations and macro
   definitions reject; complete lazy file/reachability parity is not established.
-  BS34 conditional repetition has focused native proof for flat, whole-Hunk and
-  two-concrete-section output on both packages. Mapped modes 2 and 4 reject any
-  `.while`, including constant-false loops, because their filtered traversal
-  does not preserve the PC across skipped sections. Complete `.while` parity
-  and full scoped `.bfor`/`.bwhile` parity remain open. Current evidence is in
+  Conditional repetition has focused native proof for flat, whole-Hunk and
+  mapped output on both packages. The shared source-order traversal retains
+  active PC-dependent `.while` execution, later mutable updates, readonly
+  snapshots and reopened sections. Twenty-two loop/layout controls qualify
+  these combinations; complete `.while` and scoped `.bfor`/`.bwhile` parity
+  remain open. Current evidence is in
   the [native frontend boundary](plans/compact-frontend-vm-boundary.md).
 
   BS35 adds focused native support for anonymous counted and list/range iterable
@@ -676,6 +759,11 @@ target. Readonly definitions, including labels, that disappear from the final
 sizing traversal are unavailable; earlier provisional addresses cannot keep them
 visible. Incoming configuration symbols and retained schema metadata keep their
 independent lifetimes.
+
+A `.match` selector can use the difference between two labels, including a
+forward label whose address settles during sizing. For example, `.match later-start`
+can select `.case 1` when both arms emit one byte between `start` and `later`.
+A label-dependent match still requires the same loop traversal during replay.
 
 An immutable list or range selected by a certified forward scalar guard can also
 change the count of a following iterable `.for` or `.bfor`, including after
@@ -846,6 +934,11 @@ if a local scope has the same name. Missing, private or ambiguous imported targe
 do not fall back to a local binding. Blocks and namespaces must be closed before
 `.end` or the end of the source; an unfinished scope is an error.
 
+The native assembler retains its 255-byte qualified declaration-name limit. A
+longer speculative lookup candidate does not prevent a reference from finding a
+shorter enclosing declaration. Bare references, compound-member bases and shared
+closing directives remain usable inside a namespace near that limit.
+
 ```
 VAL    .const 1         ; global
 
@@ -914,8 +1007,13 @@ Root-module metadata controls output naming:
 
 Inside a `.meta` block, `.name` sets the metadata name. Inside an `.output`
 block (or `.meta.output.*` inline), `.name` sets the output base name.
-`.list`/`.hex`/`.bin`/`.fill` are valid only inside `.output` blocks or via
-`.meta.output.*` inline directives.
+Use the metadata forms of `.list`, `.hex`, `.bin` and `.fill` inside
+`.output` blocks or as `.meta.output.*` inline directives.
+Metadata BIN and Intel HEX include bytes emitted outside sections and
+initialized bytes from placed sections. BIN ranges use placed addresses and
+fill gaps with the configured byte. Intel HEX writes records at the addresses
+of initialized bytes. A source can also request a Hunk file with its own
+section selection in the same assembly.
 Metadata, output and target blocks must be closed before the source pass ends.
 Metadata directives in inactive conditional branches do not change configuration.
 
@@ -940,6 +1038,20 @@ Notes:
   reference `engine.sessionPass`.
 - `as <qualifier>` binds an explicit namespace qualifier. Qualified references
   can then be used in operands, for example `jsr engine.sessionPass`.
+- Qualifiers also apply to compound member bases: `.use catalog.deep as d`
+  permits `d.SAVED.value` when `SAVED` is a public struct instance. A matching
+  first-component qualifier takes precedence over full module-path matching.
+  A local declaration with the alias spelling does not replace that imported
+  target, even for a forward member reference or constant snapshot. A missing
+  or private imported target cannot fall back to a similarly named local value.
+  Without one, multiple matching imported module paths are ambiguous; importing
+  both an ancestor and descendant does not imply a longest-prefix rule.
+- Public macros can be called through an ordinary module import: `.use library
+  as lib` permits `.lib.EMIT 13`; `.use library` permits `.library.EMIT 13`.
+  Direct native calls need no selected import to load the macro first; private
+  exports remain inaccessible. A native call expanded from another macro still
+  requires that imported definition to have been loaded before expansion, for
+  example by a selected import.
 - Direct selective imports without a module qualifier import names into the
   current module scope, and may use per-item aliases: `.use util.math (add16 as
   add)`.
@@ -1029,20 +1141,37 @@ entry or an internal label, and their recursively referenced dependencies.
 For `format=hunk` with an explicit `sections=` list, when the first listed
 section is code, it supplies the AmigaOS process entry. A named block at its
 first address is an output root even when no source statement names its label.
-Ordinary labels inside a block do not divide that block. Code and data outside
-named blocks remain in the mapped section; a logical section without named
-blocks is retained as a whole once reached. Public exports that are not selected
+Ordinary labels and nested named blocks do not divide an enclosing block.
+An unlabeled macro call creates a lexical scope rather than a selectable address
+block: named blocks inside it remain part of the enclosing content, including in
+imported modules. A labeled call remains a selectable block. Segment expansion
+does not add a macro scope. Code and data outside named blocks remain in the
+mapped section; a logical section without named blocks is retained as a whole
+once reached. Public exports that are not selected
 or referenced remain available for resolution, but their named blocks are omitted
-from mapped output. Mapped material is encoded at its final address, including
-address-bearing data and branches. At the root/composition module boundary, reachable
-logical sections default-map to same-name concrete sections when the concrete
-section exists and has a compatible kind. Use an explicit map entry when section
-names differ, when routing dependencies from one reusable module to another, or
-when you want to route the imported material elsewhere.
+from mapped output. Placement resolves addresses before encoding mapped material,
+including address-bearing data and branches. Flat machine-code outputs store
+resolved absolute addresses. Relocatable Hunk output stores section-relative
+addends with relocation records for the loader. A source can request flat and
+Hunk artifacts together in either order. Each artifact uses its own address
+representation. At the root/composition module boundary, reachable logical
+sections default-map to same-name concrete sections
+when the concrete section exists and has a compatible kind. Use an explicit map
+entry when section names differ, when routing dependencies from one reusable
+module to another, or when you want to route the imported material elsewhere.
 
 Placement reserves reachable mapped bytes after the concrete section's own
 content before placing later sections. Pruned blocks consume no region space;
 region capacity and alignment checks apply to the combined extent.
+
+The native assembler uses the same indexed geometry for placed sections, BSS,
+mapped fragments and Hunk output. Placed flat sections support alignment, and
+sizing replays discard provisional larger mapped extents before placing later
+sections. Native flat output still requires the selected initialized payloads to
+be contiguous in their stored order; Hunk output supports independent
+serialization order. These focused layout checks do not establish complete
+native language parity; see the
+[native qualification status](plans/native-structural-evolution.md).
 
 Each logical section currently has one concrete target per assembly. Distinct
 logical sections cannot yet share a mapped target; these cases report an error
@@ -1086,9 +1215,15 @@ v0.1; requests such as `format=hunklib`, `format=hunk-object`, and
 - Missing or ambiguous module ids are **errors**; errors include an import stack.
 - The entry file determines the first search directory. Every module declared in
   that file participates in the dependency graph; it is not exempt from ordering.
-  Imports are traversed in source order, each dependency is placed before its
-  importer, and each module is included once. Cycles are errors, including cycles
-  through an entry-file module. Modules in other files are loaded only when used.
+  Configuration traverses imports in source order, places each configured
+  dependency before its importer, and includes each module once. It evaluates
+  direct compile-time assignments and conditions before executing macro calls.
+  A macro write that activates a later conditional `.use` does not change this
+  publication order; the actual import still controls symbol visibility and
+  suppression of unreferenced imported blocks. Runtime expansion cannot discover
+  new modules, and `.use` must remain at module scope. Cycles among configured
+  imports are errors, including cycles through an entry-file module. Modules in
+  other files are loaded only when selected during configuration.
 
 #### 3.10.4 Visibility rules
 
@@ -1116,6 +1251,21 @@ family-specific assembler behavior. The accepted identifiers are easiest to
 read when grouped by CPU family. CPU identifiers are case-insensitive, and the
 same canonical names and registered aliases are accepted by both `.cpu` and the
 CLI `--cpu <ID>` option.
+
+On native AmigaOS, a selected `.cpu` can load another target from the same BS43
+catalog build. The switch applies to following statements and persists when an
+include or macro returns. A flat `.if`, `.match` or `.while` can select a different
+CPU when preparation can evaluate its guard, including guards that read the live
+PC. A `.for` with a known count can switch targets during its iterations. Skipped
+arms and zero-iteration loops leave the active CPU unchanged.
+
+Native can also change targets in a flat `.match` with a forward selector
+that sizing can resolve. Preparation retains the branch when its arms have
+no file actions. Source syntax still binds under the preparation CPU. The
+selected `.cpu` takes effect during sizing and emission, including for the
+byte order of later data.
+Rebuild the executable and regenerate external packages together when
+upgrading an older native installation.
 
 #### 3.11.1 Intel 8080 family
 
@@ -1289,6 +1439,14 @@ transcendental and extended-math mnemonics. Assembler acceptance follows the
 documented programmer-visible instruction surface, but opForge does not model
 runtime assist behavior or CPU/FPU execution semantics for those operations.
 
+For package-selected call operands, Rust and the native assembler require every
+argument to have valid syntax, but only consumed arguments need resolved values.
+For example, with `.cpu 68020` and `.fpu 68881`,
+`FSINCOS FP0,.pair(FP6,FP7,missing)` uses the first two pair arguments and does not
+require a definition of `missing`. Selected arguments still require the correct
+register class; empty arguments, a trailing comma or incomplete expressions reject.
+An ordinary use of `missing` elsewhere still requires its definition.
+
 Reference fixtures under `examples/motorola68000/` include broad FPU surface
 examples such as `68020_fpu_allmodes`, `68020_fpu_instruction_catalog`,
 `68020_fpu_registers`, `68030_pflush_external_fpu`, and
@@ -1322,22 +1480,58 @@ Notes:
 - Assembly `.if`/`.match` and repetition activity is owned by assembly traversal,
   not the preprocessor. Rust retains deferred includes for that traversal rather
   than opening them while preprocessing a dormant definition or branch.
-- Preprocessor symbols are provided via the `-D/--define` command-line option.
-- The native 68020 AmigaOS CLI's current 6502/65C02 parity subset consumes
-  `.ifdef`, `.ifndef`, `.elseif`, `.else`, and `.endif` before macro, include,
-  or statement routing. It accepts repeatable `-D/--define NAME[=VALUE]`; its
-  fixed frontend stores at most 16 distinct command-line names and 16 nested
-  conditional frames, with deterministic failure on overflow or malformed
-  nesting.
-- The native subset renders effective root `.output`, `.mapfile`, and
-  `.exportsections` requests after final section placement. Forward references
-  in placed sections resolve to their final addresses, and artifact paths are
-  composed with AmigaDOS volume/directory semantics (for example,
-  `Work:build/sections/code.bin`).
+- Repeat `-D/--define NAME[=VALUE]` to define preprocessor names. Names are
+  case-insensitive, an omitted value is `1`, and the last definition wins.
+  A zero or empty value still counts as defined in `.ifdef` and `.elseif`.
+  Ordinary source expands whole names as text. Quoted text and comments keep
+  their spelling. Includes and imported modules inherit the definitions.
+- The native AmigaOS CLI supports up to 4 KiB of definition arguments,
+  including one terminator per argument, and 16 nested conditional frames.
+  Native replacements expand within a single source line.
+- The native AmigaOS CLI renders root `.output` and `.mapfile` requests from
+  completed layout. Omit the map's `symbols` option or use `symbols=none` for
+  region and section rows, including unplaced sections. Use `symbols=all`
+  for every collected declaration or `symbols=public` for public declarations.
+  Map rows preserve declaration spelling and reflect final values. Artifact
+  paths follow AmigaDOS volume and directory syntax, such as
+  `Work:build/layout.map`.
+- Root `.exportsections dir="build/sections", format=bin` writes an individual
+  `<section>.bin` file for each initialized section, including unplaced sections
+  and sections omitted from a Hunk output. Add `include=bss` to write empty files
+  for BSS sections. File names use the declared section spelling and follow the
+  destination filesystem's naming rules.
 - Root `.meta` block and inline forms are consumed before native instruction
-  selection. Metadata `.list`, `.hex`, and `.bin` selections reuse the final
-  native source/symbol/image state, including qualified root symbols in listing
-  output.
+  selection. Supported `.hex` and `.bin` output settings use the final native
+  image. Use `-l` or `--list [file]` to write a listing for a successful flat
+  assembly, placed BIN output, or Hunk output. Rows inside a section include
+  its declared name. A Hunk listing includes the rows for sections omitted from
+  the Hunk file. Its generated-output summary includes placed initialized
+  bytes. Source can request the same output with `.meta.output.list` or
+  `.list` within a metadata output block. An omitted name uses the output
+  base and `.lst`. A CLI listing name takes precedence over source metadata.
+  Macro definitions are omitted. A macro call lists the generated `.block`
+  and `.endblock` at the call's line number. Its substituted body, including
+  comments and blanks, keeps the definition's line numbers.
+  A `.segment` or `.statement` call lists the substituted body in the caller's
+  scope. A call label appears on the first body row, or on its own row at the
+  call site when the body is empty.
+  When a macro, segment, or statement acquires a source file with `.include`,
+  the child rows display their file's line numbers. The footer counts the
+  expanded template's include directive once.
+  For an include deferred by an assembler conditional, the footer counts
+  the authored directive. Inactive include directives are omitted from
+  display.
+  Loop bodies list the rows for each executed visit with their original
+  source line numbers. This includes `.bfor` and `.bwhile` iteration-local
+  declarations. The listing omits loops in inactive branches and retains
+  ordinary inactive lines. Physical counted and iterable `.for` and
+  `.bfor` bodies, and physical `.while` and `.bwhile` bodies, can list
+  rows acquired through direct `.include` directives. Direct source
+  includes inside a loop in an initially expanded template also display
+  their acquired rows. After a deferred include ends static template
+  expansion, the footer counts later authored calls once, including calls
+  inside a loop. Their expanded rows still display. Calls in materialized
+  loops before that cutoff and listing diagnostics remain pending.
 
 ## 4. Pseudo instructions
 
@@ -1367,12 +1561,38 @@ Parenthesized call form:
 .NAME(1)
 ```
 
+Qualified calls can also appear inside another macro's body. After
+`.use library as lib`, a body can call `.lib.EMIT 13` without a separate selected
+import to preload `EMIT`. Ordinary import visibility still applies; inactive
+branches and unused macro bodies do not force template loading.
+
 ### 4.2 Macro parameters
 
 - Positional: `.1` .. `.9`
 - Named: `.name` or `.{name}`
 - Full argument list: `.@`
 - Text form: `@1` .. `@9`
+
+A parameter named `block` is valid in an instruction operand such as
+` lea .block,a0`. In an inactive macro branch, operands named `macro`,
+`endmacro`, `segment` or `endsegment` do not open or close native acquisition
+scopes. This does not establish support for active template-marker operands;
+the Rust preprocessor currently rejects active ` lea .macro,a0` as a nested
+definition.
+
+Text parameters can compose a nested call's name. For example, this emits `42`:
+
+```
+EMIT1 .macro value
+.byte .value
+.endmacro
+OUTER .macro suffix,value
+.EMIT@1 .value
+.endmacro
+.OUTER 1,42
+```
+
+The expanded name uses ordinary macro scope lookup and import visibility.
 
 ### 4.3 Segment macros
 
@@ -1513,7 +1733,9 @@ The native CLI prints plain module progress to the process error stream
 (falling back to its output stream when no error stream is available). Each
 `Processing` line identifies a dependency module. Its timed completion says
 `Assembled`, `Reused` for an accepted cache hit, or `Deferred` when processing
-continues through shared replay. Ordinary shared replay reports `Preparing` /
+continues through shared replay. The selected project root goes directly to
+shared replay on every build. Only dependencies are candidates for private
+compilation and object reuse. Ordinary shared replay reports `Preparing` /
 `Prepared` by captured source path; final emission still happens in the link
 phase. Module time includes cache validation, compilation when needed, and
 object publication; it does not include earlier source discovery. `Linking`/`Linked` covers the shared root assembly and final
@@ -1586,7 +1808,7 @@ Other options:
 - `-f, --fill <hh>`: fill byte for binary output (hex). Requires binary output. Defaults to `FF`.
 - `-g, --go <aaaa>`: execution start address in HEX/S-record output (4-8 hex digits).
   Requires HEX or S-record output.
-- `-D, --define <NAME[=VAL]>`: predefine macro (repeatable).
+- `-D, --define <NAME[=VALUE]>`: define a preprocessor name (repeatable).
 - `-c, --cond-debug`: include conditional state in listing.
 - `--line-numbers`: listing compatibility flag for line-number column (enabled by default).
 - `--tab-size <N>`: expand tab characters in listing source column.
@@ -1602,6 +1824,7 @@ Other options:
 - `--cpu <ID>`: select the initial CPU before source parsing (`.cpu` in source
   can still override later). It uses the same case-insensitive canonical names
   and registered aliases as `.cpu`; for example, `6502` resolves to `m6502`.
+- `-P, --package-path <DIR>` loads external packages by CPU family from DIR.
 - `--opasm-package <FILE>`: load runtime `.opasm` package from FILE and prefer it over
   artifact/bundled package sources.
 - `--print-capabilities`: print deterministic capability metadata and exit.
@@ -1741,9 +1964,19 @@ scripts/workflow/run_native_68000_format_gate.sh
 Diagnostics include a line/column and a highlighted span in listings. Terminal
 output may use ANSI colors to highlight the offending region.
 
-Listing addresses reflect the current emission context: inside a `.section` the
-address column shows the section-local program counter. Absolute placed output
-is shown in the generated-output footer table.
+Listings use physical source line numbers, including source reached through
+includes and macros. Implicit module wrappers are internal scope scaffolding
+and have no listing rows or contribution to the listing's line total. Symbol
+tables retain their qualified module names.
+
+Listing rows for placed sections show placed addresses. Rows for unplaced
+sections use the section-local program counter. The generated-output footer
+groups addressed bytes by their absolute image address.
+
+The byte column and generated-output footer show resolved addresses for flat
+assembly. When Hunk output is requested, supported address data shows
+section-relative addends. Instructions show addends for relocations in
+Hunk-selected sections.
 
 In practice, the most common diagnostics in this area are placement mistakes:
 - `.dsection has been removed; use .place/.pack with .output`
@@ -1904,17 +2137,41 @@ See also:
 
 #### VM runtime package source selection
 
-- The CLI supports explicit VM runtime package loading with `--opasm-package <FILE>` (or
-  `OPFORGE_OPASM_PACKAGE`).
-- The high-level assembly/session path accepts the same kind of explicit `.opasm`
-  package override through its request/config surface.
-- Package source precedence for those paths is:
-  1. explicit package path
-  2. default artifact path `target/vm/opforge-vm-runtime.opasm` (when `vm-runtime-opasm-artifact` is enabled)
-  3. bundled/runtime-generated fallback (disabled when `vm-runtime-opasm-unbundled` is enabled)
-- In `vm-runtime-only` + `vm-runtime-opasm-unbundled` builds, runtime package sourcing is mandatory:
-  - either provide `--opasm-package <FILE>`
-  - or enable artifact mode and provide the default artifact file
+`make build-vm-package` exports the built-in CPU support files to
+`target/vm/cpu-support/`. Each family directory contains `common.opasm` and one
+`.opasm` file per canonical CPU. The common file and each individual CPU file
+must fit together within 384 KiB. To choose another root, run
+`cargo run -p cli --bin build_vm_package -- --family-dir DIR`.
+
+Use `opforge --package-path target/vm/cpu-support -i program.asm` to assemble
+with the exported packages. The initial CPU comes from `--cpu` or the default
+8085 profile. Each executed `.cpu` can load a new CPU file, and reached CPUs
+in the same family reuse one family model.
+An unbundled executable looks for `cpu-support/` beside itself, so the same
+installation works from any working directory. `make vm-only-build-unbundled`
+and `make vm-only-release-unbundled` build that directory beside the executable.
+A program that selects its CPU in the source preamble can run with just the
+common and CPU-specific files for the target it selects.
+
+For Rust builds, `--opasm-package <FILE>` or `OPFORGE_OPASM_PACKAGE` selects one
+explicit package. `make build-vm-runtime-artifact` produces a combined file
+for tools that need a single package. `--package-path` takes precedence over
+the environment variable. The high-level assembly and session APIs accept a
+package file or family directory through the existing package path option.
+Builds with `vm-runtime-opasm-artifact` also support
+`target/vm/opforge-vm-runtime.opasm` when no installed directory is present.
+Bundled builds continue to provide their built-in runtime packages.
+
+The native executable uses the same `--cpu`, source `.cpu`, and `--package-path`
+selection rules. Native packages live at `cpu-support/<family>/<cpu>.opn`
+and include the CPU's dialects. Reached CPUs share their family's
+`common.opn` dictionary during preparation. An embedded target takes precedence
+over its external files. The A6000 release and self-host bundle includes
+packages for all supported native families. The self-host source selects
+68020. To upgrade a native deployment that used `.bin` package filenames,
+rebuild the loader and regenerate its `.opn` package tree together using
+the [native package builder](../native/README.md).
+
 - Runtime packages may carry optional [CPU execution properties (`CPEX`
   v2)](cpu-execution-properties-v2.md), including canonical CPU word size, address
   bounds and data byte order. Earlier CPEX versions are rejected; regenerate packages
@@ -2196,6 +2453,9 @@ MOVE.L #target+offset,D1
 
 `MOVE.L` immediate-to-data-register operands follow the same rule. A difference
 between two addresses in the same section is absolute and needs no relocation.
+Labels on `.section` and `.endsection` bind before the section transition.
+An opening label uses the ambient address. A closing label uses the section's
+end address and retains that section's relocation base.
 The current address `$` inside a section carries that section's relocation base,
 so `.long $` emits `HUNK_RELOC32` in Rust and the native assembler.
 All operands of one data statement use its starting address: `.long $,$` emits
@@ -2205,19 +2465,23 @@ different section bases do not cancel merely because their numeric offsets match
 Rust and the native assembler also support `$` in the supported
 instruction address forms. `MOVE.L #$,D0` loads the instruction's starting address
 and records its longword relocation; `BRA.W $` branches to itself with no Hunk
-relocation. Absolute addends retain that address base, and same-section
+relocation. Package fixup fields may also combine a relative target with signed
+literal constants. Multiple relative fields referencing the same source section
+retain Hunk coverage; an unrelocated symbolic absolute field still rejects.
+Absolute addends retain that address base, and same-section
 differences are absolute. Each instruction captures its own starting PC, even
 across reopened or mapped sections. The native Hunk path also supports
 literal `.region` bounds and `.place` with power-of-two region, section and
 placement alignment. Labels, `$`, branches and internal `.align` use placed
 addresses; absolute-long relocation fields and fixup locations remain relative
-to their canonical section. Placement order is independent of output order.
+to their canonical section. Hunk relocation offsets are emitted in ascending
+order within each target group, including for mapped material.
+Placement order is independent of output order.
 Hunk reservation size retains the maximum extent seen during layout, which can
-exceed the final initialized payload. Native retains eight total source section
-slots, eight regions and eight placements, and rejects nonconvergent layout after
-its bounded replay limit. This does
-not establish `.pack`, expression-valued placement options or full flat-placement
-alignment parity; unsupported nondefault flat alignment rejects explicitly.
+exceed the final initialized payload. Native supports up to 32 source section
+slots, 16 regions, 16 placements and 16 segments in a Hunk image. `.pack` uses
+the same placement rules as `.place`. Layout rejects when it exceeds the replay
+limit. Flat placement checks its supported alignment rules separately.
 The native explicit mapped logical-section Hunk path now
 appends reachable imported blocks after concrete content, including reopened
 concrete sections and BSS reservations. Mapped labels, data `$` and aliases use
@@ -2226,10 +2490,29 @@ offsets. Mapped content follows the concrete maximum extent, with zero padding
 when that extent exceeds its initialized payload. Layout traversals measure and
 stabilize those prefixes; both assembly
 passes retain statement order, including mutable symbols and readonly snapshots.
-The native path currently supports two explicit maps and eight source section
-slots in total, including logical fragments. It requires matching section kinds
+Native map configuration permits imports after concrete declarations and uses
+up to 16 map rows. A single `map { lower -> app_lower, upper -> app_upper }`
+clause may contain multiple pairs. The comma between pairs is optional. Empty
+lists, trailing commas and duplicate logical keys reject. Logical fragments and
+concrete sections share the 32 source section slots, so 16 disjoint pairs
+use all slots. Configuration transfer and final classification share the same
+map identities. Concrete mapping targets retain exact case during configuration
+and replay (`code -> App` selects `App`); logical lookup retains its existing
+case-insensitive identity. The path requires matching section kinds
 and bounded layout stabilization; it does not promise general layout convergence.
-Current global section-name collisions and conflicting mappings remain rejected.
+The native assembler checks import coverage for each reached logical address.
+A reference to an inner label can also reach its enclosing block entry. Unowned
+bytes retain their section. Conflicting mappings for a reached address and
+collisions between distinct reached logical sections reject. An implicit
+same-name mapping can reopen a compatible concrete section in the root importer.
+An explicit mapping to a slot declared logical rejects. When an explicit target
+differs from the source only by case, each exact slot keeps its own extent.
+Logical sections can reopen with consistent kind and alignment and can remain
+unmapped when no selected artifact needs placement. Explicit CLI BIN, HEX and
+S-record output include placed section payload and ambient-PC emissions;
+unplaced section payload contributes no addressed bytes. Source `.output`
+BIN/PRG selection still requires its selected sections to be placed, without
+requiring placement of unrelated sections.
 
 Readonly assignments in Rust and the native assembler retain their
 relocation meaning: a readonly snapshot of `target+offset` remains an address,

@@ -44,11 +44,6 @@ fn build_probe(root: &Path, dir: &Path, disk: bool) -> Vec<u8> {
     )
     .unwrap();
     fs::copy(
-        root.join("native/motorola68000/amigaos/tests/assembler/module_runtime_reloc_checks.i"),
-        dir.join("module_runtime_reloc_checks.i"),
-    )
-    .unwrap();
-    fs::copy(
         root.join("native/motorola68000/amigaos/tests/assembler/module_iface_header_checks.i"),
         dir.join("module_iface_header_checks.i"),
     )
@@ -134,9 +129,8 @@ fn native_module_images_fs_uae() {
             .keys()
             .all(|path| path.extension().is_none_or(|suffix| suffix != "tmp")));
         if disk {
-            // The runtime fixture preserves provider/consumer objects; the
-            // registry rollback removes B and retains the original A object.
-            assert_eq!(objects.len(), 3);
+            // Releasing the registry preserves both completed objects.
+            assert_eq!(objects.len(), 2);
             let names = objects
                 .iter()
                 .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned())
@@ -145,21 +139,15 @@ fn native_module_images_fs_uae() {
                 names,
                 std::collections::BTreeSet::from([
                     "frontend.opforge.asse-0000.ofm".to_owned(),
-                    "consumer-0001.ofm".to_owned(),
-                    "provider-0000.ofm".to_owned(),
+                    "frontend.opforge.asse-0001.ofm".to_owned(),
                 ])
             );
-            for (path, bytes) in &objects {
+            for (_, bytes) in &objects {
                 assert_eq!(&bytes[..4], b"OFMI");
                 let declared_bytes = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
                 assert_eq!(declared_bytes as usize, bytes.len());
-                if path.file_name().unwrap() == "frontend.opforge.asse-0000.ofm" {
-                    let payload = fs::read(dir.0.join("module_image_payload.bin")).unwrap();
-                    assert!(bytes.ends_with(&payload), "complete unchanged Rust payload");
-                } else {
-                    let interface = u32::from_be_bytes(bytes[28..32].try_into().unwrap()) as usize;
-                    assert_eq!(&bytes[interface..interface + 4], b"OFMA");
-                }
+                let payload = fs::read(dir.0.join("module_image_payload.bin")).unwrap();
+                assert!(bytes.ends_with(&payload), "complete unchanged Rust payload");
             }
         } else {
             assert!(objects.is_empty());

@@ -1,4 +1,5 @@
-//! Owned lexical records replay after relocation and destruction of source text.
+//! Complete manifest byte oracles; capture relocation/source destruction lives
+//! in native_replay_owner::native_replay_owner_fs_uae.
 use super::*;
 
 const SOURCE: &str = r#".module app
@@ -65,11 +66,11 @@ fn compact_capture_replay_rust_oracle() {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; direct and owned-record replay comparison"]
+#[ignore = "requires configured FS-UAE; manifest capture/replay byte oracle"]
 fn compact_capture_replay_fs_uae() {
-    // Run separately with and without the explicit harness capture define. The
-    // capture harness moves storage, frees its old block and poisons the original
-    // source before replay; production behavior never inspects a case identity.
+    // Ordinary manifest execution retains its complete byte oracle. The direct
+    // replay-owner probe separately proves movement and source destruction; the
+    // retired OPFORGE_CAPTURE_REPLAY_TEST flag no longer selects another path.
     native(&capture_source());
 }
 
@@ -107,8 +108,7 @@ fn native(text: &str) {
     assert_eq!(run.exit_code, Some(0));
     let image = &run.captured_artifacts[&PathBuf::from("Work/build/binary_source_harness")];
     eprintln!(
-        "CAPTURE_REPLAY enabled={} seconds={:?} image_bytes={} linked_reserved_bytes={}",
-        std::env::var("OPFORGE_CAPTURE_REPLAY_TEST").as_deref() == Ok("1"),
+        "BINARY_SOURCE seconds={:?} image_bytes={} linked_reserved_bytes={}",
         run.start_to_done_host_seconds,
         image.len(),
         hunk::allocation(image).unwrap().total(),
@@ -121,6 +121,6 @@ fn native(text: &str) {
             .collect::<Vec<_>>();
         assert_eq!(words[1], 0, "no live owned storage after cleanup");
         assert_eq!(words[3], words[4], "all allocation capacities are freed");
-        eprintln!("CAPTURE_REPLAY_INSTRUMENTED peak_owned_bytes={}", words[2]);
+        eprintln!("BINARY_SOURCE_INSTRUMENTED peak_owned_bytes={}", words[2]);
     }
 }

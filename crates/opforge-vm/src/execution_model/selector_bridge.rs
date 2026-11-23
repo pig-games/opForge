@@ -1,4 +1,5 @@
 use families::hd6309::HD6309CpuHandler;
+use families::intel8080::selector::zilog_candidate_from_source;
 use families::intel8080::vm_encode_candidates_from_exprs as intel8080_vm_encode_candidates_from_exprs;
 use families::m65816::input_shape_requires_runtime_family_support as m65816_input_shape_requires_runtime_family_support;
 use families::m6800::module::vm_encode_candidates_for_operands as vm_candidates_m6800;
@@ -12,8 +13,55 @@ use opcore::parser::Expr;
 use registry::family::{expr_has_unstable_symbols, AssemblerContext, CpuHandler, FamilyHandler};
 use registry::registry::VmEncodeCandidate;
 
-use super::selector_encoding::selector_to_candidate;
-use super::{HierarchyExecutionModel, ResolvedHierarchy, RuntimeBridgeError, SelectorOperandForce};
+use super::selector_encoding::{selector_to_candidate, structural_rejection};
+use super::{
+    FamilyExprResolver, HierarchyExecutionModel, ResolvedHierarchy, RuntimeBridgeError,
+    SelectorOperandForce, SourceInstructionCandidates,
+};
+
+#[derive(Debug)]
+pub(super) struct Intel8080ExprResolver;
+
+impl FamilyExprResolver for Intel8080ExprResolver {
+    fn family_id(&self) -> &str {
+        "intel8080"
+    }
+
+    fn resolve_candidates(
+        &self,
+        model: &HierarchyExecutionModel,
+        resolved: &ResolvedHierarchy,
+        mnemonic: &str,
+        operands: &[Expr],
+        ctx: &dyn AssemblerContext,
+    ) -> Result<Option<Vec<VmEncodeCandidate>>, RuntimeBridgeError> {
+        model.select_candidates_from_exprs_intel8080(resolved, mnemonic, operands, ctx)
+    }
+
+    fn resolve_source_candidates(
+        &self,
+        model: &HierarchyExecutionModel,
+        resolved: &ResolvedHierarchy,
+        mnemonic: &str,
+        operands: &[Expr],
+        ctx: &dyn AssemblerContext,
+    ) -> Result<Option<SourceInstructionCandidates>, RuntimeBridgeError> {
+        let mapped = zilog_candidate_from_source(
+            resolved.cpu_id.as_str(),
+            resolved.dialect_id.as_str(),
+            mnemonic,
+            operands,
+            ctx,
+        )
+        .map_err(RuntimeBridgeError::Resolve)?;
+        match mapped {
+            Some((mnemonic, candidate)) => Ok(Some((mnemonic, vec![candidate]))),
+            None => self
+                .resolve_candidates(model, resolved, mnemonic, operands, ctx)
+                .map(|result| result.map(|candidates| (mnemonic.to_owned(), candidates))),
+        }
+    }
+}
 
 pub(super) struct SelectorInput<'a> {
     pub(super) shape_key: String,
@@ -489,6 +537,59 @@ impl HierarchyExecutionModel {
             }
         }
 
+        Ok(None)
+    }
+
+    pub(super) fn package_structural_rejection(
+        &self,
+        resolved: &ResolvedHierarchy,
+        mnemonic: &str,
+        input: &SelectorInput<'_>,
+        ctx: &dyn AssemblerContext,
+    ) -> Result<Option<crate::runtime_diagnostics::RuntimeBridgeDiagnostic>, RuntimeBridgeError>
+    {
+        let (Some(mnemonic_id), Some(shape_id)) = (
+            self.interned_id(&mnemonic.to_ascii_lowercase()),
+            self.interned_id(package::MODE_SELECTOR_DIAGNOSTIC_SHAPE),
+        ) else {
+            return Ok(None);
+        };
+        let expr_ctx = SelectorExprContext::new(self, resolved, ctx);
+        let canonical_mnemonic = mnemonic.to_ascii_lowercase();
+        let mut selectors_scanned = 0;
+        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
+            let Some(owner_id) = owner_id else {
+                continue;
+            };
+            let key = (owner_tag, owner_id, mnemonic_id, shape_id);
+            let Some(selectors) = self.core.mode_selectors.get(&key) else {
+                continue;
+            };
+            for selector in selectors {
+                selectors_scanned += 1;
+                let limit = self
+                    .core
+                    .budget_limits
+                    .max_selectors_scanned_per_instruction;
+                if selectors_scanned > limit {
+                    return Err(Self::budget_error(
+                        "selector_scan_count",
+                        limit,
+                        selectors_scanned,
+                    ));
+                }
+                if let Some(diagnostic) = structural_rejection(
+                    &selector.operand_plan,
+                    input,
+                    &canonical_mnemonic,
+                    &expr_ctx,
+                )
+                .map_err(RuntimeBridgeError::Resolve)?
+                {
+                    return Ok(Some(diagnostic));
+                }
+            }
+        }
         Ok(None)
     }
 

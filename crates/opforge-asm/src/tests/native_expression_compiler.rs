@@ -1,4 +1,4 @@
-//! Canonical EXVM numeric compiler trees, including decoded string leaves.
+//! Package-controlled native EXVM postfix bytes and accepted field events.
 use super::*;
 use crate::fs_uae_smoke::FsUaeSmokeOutcome;
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
@@ -8,25 +8,26 @@ use std::path::{Path, PathBuf};
 use vm::portable_contract::{PortableOperatorKind, PortableToken, PortableTokenKind};
 use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteStream};
 
-const NODE_BYTES: usize = 24;
-const TYPED_LOWER: u16 = 9;
+const TYPED_MODE: u16 = 9;
+const FIELDS_MODE: u16 = 14;
+const SYNTAX_MODE: u16 = 15;
 struct Case {
     tokens: Vec<u8>,
     program: Vec<u8>,
-    arena: u16,
+    capacity: u16,
     steps: u32,
-    lower_mode: u16,
+    mode: u16,
     expected: Vec<u8>,
 }
 
-fn tk_constants() -> BTreeMap<String, u8> {
-    let source = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/runtime.asm");
+pub(crate) fn tk_constants() -> BTreeMap<String, u8> {
+    let source = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/abi.asm");
     source
         .lines()
         .filter_map(|line| {
             let (name, value) = line.split_once('=')?;
             let name = name.trim();
-            name.starts_with("TK_KIND_").then(|| {
+            name.starts_with("KIND_").then(|| {
                 (
                     name.to_owned(),
                     value.split(';').next().unwrap().trim().parse().unwrap(),
@@ -36,7 +37,7 @@ fn tk_constants() -> BTreeMap<String, u8> {
         .collect()
 }
 
-fn packed_kind(kind: &PortableTokenKind, constants: &BTreeMap<String, u8>) -> u8 {
+pub(crate) fn packed_kind(kind: &PortableTokenKind, constants: &BTreeMap<String, u8>) -> u8 {
     use PortableTokenKind::*;
     let name = match kind {
         Identifier(_) | Register(_) => "IDENTIFIER",
@@ -82,10 +83,10 @@ fn packed_kind(kind: &PortableTokenKind, constants: &BTreeMap<String, u8>) -> u8
             PortableOperatorKind::Lt => "OP_LT",
         },
     };
-    constants[&format!("TK_KIND_{name}")]
+    constants[&format!("KIND_{name}")]
 }
 
-fn tokenize(source: &str) -> Vec<PortableToken> {
+pub(crate) fn tokenize(source: &str) -> Vec<PortableToken> {
     let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
     let program = model
         .resolve_tokenizer_vm_program("m68020", None)
@@ -108,9 +109,9 @@ fn tokenize(source: &str) -> Vec<PortableToken> {
         .unwrap()
 }
 
-// The numeric representation adapter binds names to ID7 and retains decoded strings.
-// AST spans are numeric-token byte offsets, permitting exact tree comparisons.
-fn numeric(source: &str) -> (Vec<u8>, Vec<opcore::tokenizer::Token>) {
+// Names bind to ID7, except the package-selected builtin .len (ID8).
+// Spans remain numeric-token byte offsets for field-classification comparison.
+pub(crate) fn numeric(source: &str) -> (Vec<u8>, Vec<opcore::tokenizer::Token>) {
     let constants = tk_constants();
     let mut packed = Vec::new();
     let mut core = Vec::new();
@@ -120,8 +121,10 @@ fn numeric(source: &str) -> (Vec<u8>, Vec<opcore::tokenizer::Token>) {
         packed.push(packed_kind(&portable.kind, &constants));
         match &portable.kind {
             PortableTokenKind::Identifier(_) | PortableTokenKind::Register(_) => {
-                packed.extend([0, 7, 0]);
-                token.kind = TokenKind::Identifier("bound".to_owned());
+                let builtin = matches!(&portable.kind, PortableTokenKind::Identifier(name) if name.eq_ignore_ascii_case("len"));
+                packed.extend([0, if builtin { 8 } else { 7 }, 0]);
+                token.kind =
+                    TokenKind::Identifier(if builtin { "len" } else { "bound" }.to_owned());
             }
             PortableTokenKind::Number { text, .. } => {
                 let value = opcore::expr::parse_number(text).unwrap() as u64;
@@ -149,193 +152,6 @@ fn numeric(source: &str) -> (Vec<u8>, Vec<opcore::tokenizer::Token>) {
     (packed, core)
 }
 
-fn unary(op: UnaryOp) -> u8 {
-    use package::ExvmOperatorKind as O;
-    (match op {
-        UnaryOp::Plus => O::Plus,
-        UnaryOp::Minus => O::Minus,
-        UnaryOp::BitNot => O::BitNot,
-        UnaryOp::LogicNot => O::LogicNot,
-        UnaryOp::Low => O::Lt,
-        UnaryOp::High => O::Gt,
-    }) as u8
-}
-fn binary(op: BinaryOp) -> u8 {
-    use package::ExvmOperatorKind as O;
-    (match op {
-        BinaryOp::Add => O::Plus,
-        BinaryOp::Subtract => O::Minus,
-        BinaryOp::Multiply => O::Multiply,
-        BinaryOp::Divide => O::Divide,
-        BinaryOp::Mod => O::Mod,
-        BinaryOp::Power => O::Power,
-        BinaryOp::Shl => O::Shl,
-        BinaryOp::Shr => O::Shr,
-        BinaryOp::Eq => O::Eq,
-        BinaryOp::Ne => O::Ne,
-        BinaryOp::Ge => O::Ge,
-        BinaryOp::Gt => O::Gt,
-        BinaryOp::Le => O::Le,
-        BinaryOp::Lt => O::Lt,
-        BinaryOp::BitAnd => O::BitAnd,
-        BinaryOp::BitOr => O::BitOr,
-        BinaryOp::BitXor => O::BitXor,
-        BinaryOp::LogicAnd => O::LogicAnd,
-        BinaryOp::LogicOr => O::LogicOr,
-        BinaryOp::LogicXor => O::LogicXor,
-    }) as u8
-}
-fn tree(expr: &Expr, nodes: &mut Vec<u8>, core: &[opcore::tokenizer::Token]) -> u32 {
-    let mut third = 0;
-    let (kind, op, count, first, second, span) = match expr {
-        Expr::Number(text, span) => {
-            let value = opcore::expr::parse_number(text).unwrap() as u64;
-            (1, 0, 0, value as u32, (value >> 32) as u32, *span)
-        }
-        Expr::String(bytes, span) => (
-            14,
-            0,
-            0,
-            (span.col_start + 2) as u32,
-            bytes.len() as u32,
-            *span,
-        ),
-        Expr::Identifier(_, span) => (2, 0, 0, 7, 0, *span),
-        Expr::Dollar(span) => (3, 0, 0, 0, 0, *span),
-        Expr::Unary { op, expr, span } => (4, unary(*op), 1, tree(expr, nodes, core), 0, *span),
-        Expr::Binary {
-            op,
-            left,
-            right,
-            span,
-        } => {
-            let first = tree(left, nodes, core);
-            let second = tree(right, nodes, core);
-            (5, binary(*op), 2, first, second, *span)
-        }
-        Expr::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-            span,
-        } => {
-            let first = tree(cond, nodes, core);
-            let second = tree(then_expr, nodes, core);
-            third = tree(else_expr, nodes, core);
-            (11, 0, 3, first, second, *span)
-        }
-        Expr::Range {
-            start,
-            end,
-            step,
-            inclusive,
-            span,
-        } => {
-            let first = tree(start, nodes, core);
-            let second = tree(end, nodes, core);
-            third = step
-                .as_ref()
-                .map_or(u32::MAX, |step| tree(step, nodes, core));
-            (
-                6,
-                u8::from(*inclusive) | (u8::from(step.is_some()) << 1),
-                if step.is_some() { 3 } else { 2 },
-                first,
-                second,
-                *span,
-            )
-        }
-        Expr::List(items, span) => (7, 0, items.len(), children(items, nodes, core), 0, *span),
-        Expr::Index { base, index, span } => {
-            let first = tree(base, nodes, core);
-            let second = tree(index, nodes, core);
-            (8, 0, 2, first, second, *span)
-        }
-        Expr::Call { args, span, .. } => (9, 0, args.len(), 7, children(args, nodes, core), *span),
-        Expr::Member { base, span, .. } => (10, 0, 1, tree(base, nodes, core), 7, *span),
-        Expr::StructLiteral { fields, span, .. } => {
-            // EXVM builds the type identifier before entering the envelope and
-            // reuses that allocation for the final struct root.
-            let root = append_node(nodes, 12, 0, fields.len(), 7, u32::MAX, 0, *span);
-            let mut head = u32::MAX;
-            let mut previous = None;
-            for (_, value) in fields {
-                let subtree_start = nodes.len();
-                let child = tree(value, nodes, core);
-                let value_start = nodes[subtree_start..]
-                    .chunks_exact(NODE_BYTES)
-                    .map(|node| u16::from_be_bytes(node[20..22].try_into().unwrap()) as usize)
-                    .min()
-                    .unwrap();
-                // Rust's AST omits field-name spans. Locate the key immediately
-                // before the shared AST value subtree, including grouped values.
-                let colon = core
-                    .iter()
-                    .rposition(|token| {
-                        token.span.col_start < value_start && matches!(token.kind, TokenKind::Colon)
-                    })
-                    .unwrap();
-                let field_span = Span {
-                    line: span.line,
-                    col_start: core[colon - 1].span.col_start,
-                    col_end: u16::from_be_bytes(
-                        nodes[child as usize + 22..child as usize + 24]
-                            .try_into()
-                            .unwrap(),
-                    ) as usize,
-                };
-                let field = append_node(nodes, 13, 0, 1, 7, child, 0, field_span);
-                if let Some(previous) = previous {
-                    nodes[previous + 16..previous + 20].copy_from_slice(&field.to_be_bytes());
-                } else {
-                    head = field;
-                }
-                previous = Some(field as usize);
-            }
-            nodes[root as usize + 8..root as usize + 12].copy_from_slice(&head.to_be_bytes());
-            return root;
-        }
-        _ => panic!("unsupported tree oracle {expr:?}"),
-    };
-    append_node(nodes, kind, op, count, first, second, third, span)
-}
-#[allow(clippy::too_many_arguments)]
-fn append_node(
-    nodes: &mut Vec<u8>,
-    kind: u8,
-    op: u8,
-    count: usize,
-    first: u32,
-    second: u32,
-    third: u32,
-    span: Span,
-) -> u32 {
-    let offset = nodes.len() as u32;
-    nodes.extend([kind, op]);
-    nodes.extend((count as u16).to_be_bytes());
-    for word in [first, second, third, u32::MAX] {
-        nodes.extend(word.to_be_bytes());
-    }
-    nodes.extend((span.col_start as u16).to_be_bytes());
-    nodes.extend((span.col_end as u16).to_be_bytes());
-    assert_eq!(nodes.len() % NODE_BYTES, 0);
-    offset
-}
-// Only child roots are siblings; nested children retain their own links.
-fn children(items: &[Expr], nodes: &mut Vec<u8>, core: &[opcore::tokenizer::Token]) -> u32 {
-    let mut head = u32::MAX;
-    let mut previous = None;
-    for item in items {
-        let offset = tree(item, nodes, core);
-        if let Some(previous) = previous {
-            nodes[previous + 16..previous + 20].copy_from_slice(&offset.to_be_bytes());
-        } else {
-            head = offset;
-        }
-        previous = Some(offset as usize);
-    }
-    head
-}
 fn scalar_tree(expr: &Expr) -> bool {
     match expr {
         Expr::Number(..) | Expr::Identifier(..) | Expr::Dollar(..) => true,
@@ -362,14 +178,6 @@ fn postfix(expr: &Expr, bytes: &mut Vec<u8>) {
         Expr::Number(text, _) => {
             bytes.push(O::PushLiteral as u8);
             bytes.extend(opcore::expr::parse_number(text).unwrap().to_le_bytes());
-        }
-        Expr::String(value, _) => {
-            assert!((1..=2).contains(&value.len()));
-            let scalar = value
-                .iter()
-                .fold(0i64, |scalar, byte| (scalar << 8) | i64::from(*byte));
-            bytes.push(O::PushLiteral as u8);
-            bytes.extend(scalar.to_le_bytes());
         }
         Expr::Identifier(_, _) => {
             bytes.push(O::PushSymbol as u8);
@@ -421,55 +229,11 @@ fn postfix(expr: &Expr, bytes: &mut Vec<u8>) {
         _ => panic!("unsupported postfix oracle {expr:?}"),
     }
 }
-fn lower_result(expected: &mut Vec<u8>, status: u32, payload: &[u8]) {
-    expected.extend(status.to_be_bytes());
-    expected.extend((payload.len() as u32).to_be_bytes());
-    expected.extend(payload);
-    if !expected.len().is_multiple_of(2) {
-        expected.push(0);
-    }
-}
-fn success(source: &str) -> Case {
-    let (tokens, core) = numeric(source);
-    let end = Span {
-        line: 1,
-        col_start: tokens.len(),
-        col_end: tokens.len(),
-    };
-    let ast = vm::vm_opcore::parse_expression_tokens(core.clone(), end, None).unwrap();
-    let mut nodes = Vec::new();
-    let root = tree(&ast, &mut nodes, &core);
-    let mut expected = Vec::new();
-    for word in [0, tokens.len() as u32, root, nodes.len() as u32] {
-        expected.extend(word.to_be_bytes());
-    }
-    expected.extend(nodes);
-    let mut payload = Vec::new();
-    if scalar_tree(&ast) {
-        postfix(&ast, &mut payload);
-        payload.push(opcore::expr_vm::ExprVmOpcode::End as u8);
-        lower_result(&mut expected, 0, &payload);
-    } else {
-        // Ternary and compound trees use canonical typed lowering.
-        lower_result(&mut expected, 1, &[]);
-    }
-    Case {
-        tokens,
-        program: vm::vm_opcore::expression_parser_program().to_vec(),
-        arena: 3072,
-        steps: 8192,
-        lower_mode: 0,
-        expected,
-    }
-}
-fn typed_success(source: &str) -> Case {
-    let mut case = success(source);
-    let used = u32::from_be_bytes(case.expected[12..16].try_into().unwrap()) as usize;
-    case.expected.truncate(16 + used);
-    let (_, core) = numeric(source);
-    let ast = vm::vm_opcore::parse_expression_tokens(core, Span::default(), None).unwrap();
+// Typed bytes come from the unchanged Rust shape-preserving compiler. Only
+// lexical-to-numeric identities are adapted to this component's bound namespace.
+fn typed_postfix(ast: &Expr) -> Vec<u8> {
     let program =
-        opcore::expr_vm::compile_core_expr_to_portable_program_shape_preserving(&ast).unwrap();
+        opcore::expr_vm::compile_core_expr_to_portable_program_shape_preserving(ast).unwrap();
     // Every lexical name is bound to numeric ID7 by this representation adapter.
     let code = &program.code;
     use opcore::expr_vm::ExprVmOpcode as O;
@@ -491,6 +255,7 @@ fn typed_success(source: &str) -> Case {
                 4 + usize::from(count) * 2
             }
             O::ApplyUnary | O::ApplyBinary | O::BuildRange => 1,
+            O::CallBuiltin => 3,
             O::End
             | O::PushCurrentAddress
             | O::SelectTernary
@@ -511,31 +276,194 @@ fn typed_success(source: &str) -> Case {
         }
         ip += width;
     }
-    lower_result(&mut case.expected, 0, &payload);
-    case.lower_mode = TYPED_LOWER;
-    case
+    payload
+}
+
+// Rust AST owns classification. The value subtree's earliest span locates its
+// preceding bare key (group delimiters carry no AST node). Events follow value children,
+// matching accepted grammar actions, and owner is the struct opening token.
+fn first_span(expr: &Expr) -> usize {
+    match expr {
+        Expr::Unary { expr, span, .. } => span.col_start.min(first_span(expr)),
+        Expr::Binary {
+            left, right, span, ..
+        } => span.col_start.min(first_span(left)).min(first_span(right)),
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            span,
+        } => span
+            .col_start
+            .min(first_span(cond))
+            .min(first_span(then_expr))
+            .min(first_span(else_expr)),
+        Expr::Range {
+            start,
+            end,
+            step,
+            span,
+            ..
+        } => span
+            .col_start
+            .min(first_span(start))
+            .min(first_span(end))
+            .min(step.as_ref().map_or(usize::MAX, |step| first_span(step))),
+        Expr::Index { base, index, span } => {
+            span.col_start.min(first_span(base)).min(first_span(index))
+        }
+        Expr::Member { base, span, .. } => span.col_start.min(first_span(base)),
+        Expr::Number(_, span)
+        | Expr::String(_, span)
+        | Expr::Identifier(_, span)
+        | Expr::Dollar(span)
+        | Expr::List(_, span)
+        | Expr::Call { span, .. }
+        | Expr::StructLiteral { span, .. } => span.col_start,
+        _ => panic!("unsupported span oracle {expr:?}"),
+    }
+}
+fn field_events(expr: &Expr, core: &[opcore::tokenizer::Token], events: &mut Vec<u8>) {
+    match expr {
+        Expr::StructLiteral { fields, span, .. } => {
+            let owner = core
+                .iter()
+                .find(|token| {
+                    token.span.col_start >= span.col_start
+                        && matches!(token.kind, TokenKind::OpenBrace)
+                })
+                .unwrap()
+                .span
+                .col_start as u16;
+            for (_, value) in fields {
+                let colon = core
+                    .iter()
+                    .rposition(|token| {
+                        token.span.col_start < first_span(value)
+                            && matches!(token.kind, TokenKind::Colon)
+                    })
+                    .unwrap();
+                field_events(value, core, events);
+                events.extend((core[colon - 1].span.col_start as u16).to_be_bytes());
+                events.extend(7u16.to_be_bytes());
+                events.extend(owner.to_be_bytes());
+            }
+        }
+        Expr::Unary { expr, .. } | Expr::Member { base: expr, .. } => {
+            field_events(expr, core, events)
+        }
+        Expr::Binary { left, right, .. }
+        | Expr::Index {
+            base: left,
+            index: right,
+            ..
+        } => {
+            field_events(left, core, events);
+            field_events(right, core, events);
+        }
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            field_events(cond, core, events);
+            field_events(then_expr, core, events);
+            field_events(else_expr, core, events);
+        }
+        Expr::Range {
+            start, end, step, ..
+        } => {
+            field_events(start, core, events);
+            field_events(end, core, events);
+            if let Some(step) = step {
+                field_events(step, core, events);
+            }
+        }
+        Expr::List(items, _) | Expr::Call { args: items, .. } => {
+            for item in items {
+                field_events(item, core, events);
+            }
+        }
+        _ => {}
+    }
+}
+fn result(status: u32, consumed: u32, payload: &[u8], fields: &[u8]) -> Vec<u8> {
+    let mut expected = Vec::new();
+    for word in [
+        status,
+        consumed,
+        payload.len() as u32,
+        (fields.len() / 6) as u32,
+    ] {
+        expected.extend(word.to_be_bytes());
+    }
+    expected.extend(payload);
+    expected.extend(fields);
+    if !expected.len().is_multiple_of(2) {
+        expected.push(0);
+    }
+    expected
+}
+fn success_mode(source: &str, mode: u16) -> Case {
+    let (tokens, core) = numeric(source);
+    let ast = vm::vm_opcore::parse_expression_tokens(core.clone(), Span::default(), None).unwrap();
+    let mut payload = Vec::new();
+    if mode == TYPED_MODE {
+        payload = typed_postfix(&ast);
+    } else if mode != FIELDS_MODE {
+        postfix(&ast, &mut payload);
+        payload.push(opcore::expr_vm::ExprVmOpcode::End as u8);
+    }
+    let mut fields = Vec::new();
+    field_events(&ast, &core, &mut fields);
+    let expected = result(0, tokens.len() as u32, &payload, &fields);
+    Case {
+        tokens,
+        program: vm::vm_opcore::expression_parser_program().to_vec(),
+        capacity: 2048,
+        steps: 65536,
+        mode,
+        expected,
+    }
+}
+fn success(source: &str) -> Case {
+    let (_, core) = numeric(source);
+    let ast = vm::vm_opcore::parse_expression_tokens(core, Span::default(), None).unwrap();
+    success_mode(source, if scalar_tree(&ast) { 0 } else { TYPED_MODE })
+}
+fn typed_success(source: &str) -> Case {
+    success_mode(source, TYPED_MODE)
+}
+fn classified(source: &str) -> Case {
+    success_mode(source, FIELDS_MODE)
 }
 fn failure(
     tokens: Vec<u8>,
     program: Vec<u8>,
-    arena: u16,
+    capacity: u16,
     steps: u32,
     status: u32,
     consumed: u32,
 ) -> Case {
-    let mut expected = Vec::new();
-    for word in [status, consumed, u32::MAX, 0] {
-        expected.extend(word.to_be_bytes());
-    }
-    lower_result(&mut expected, 1, &[]);
     Case {
         tokens,
         program,
-        arena,
+        capacity,
         steps,
-        lower_mode: 0,
-        expected,
+        mode: TYPED_MODE,
+        expected: result(status, consumed, &[], &[]),
     }
+}
+fn rejected(source: &str, status: u32, cursor: u32) -> Case {
+    failure(
+        numeric(source).0,
+        vm::vm_opcore::expression_parser_program().to_vec(),
+        2048,
+        65536,
+        status,
+        cursor,
+    )
 }
 fn batch() -> (Vec<u8>, Vec<u8>) {
     let mut cases: Vec<_> = [
@@ -565,42 +493,27 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
         "$123456789abcdef",
         "9223372036854775807-4294967296",
         "-9223372036854775807-1",
-        "'A'",
-        "'AB'",
-        "'\\n'",
     ]
     .into_iter()
     .map(success)
     .collect();
-    // Both native bound-name wire forms are IDs; neither reclassifies a CPU register.
-    let mut alternate_name = success("value+1");
-    alternate_name.tokens[0] = 1;
-    cases.push(alternate_name);
+    let mut alternate = success("value+1");
+    alternate.tokens[0] = 1;
+    cases.push(alternate);
     cases.push(success(&["1"; 20].join("+")));
     cases.push(success(&["value"; 8].join("**")));
-    let mut stack_overflow = success(&["value"; 10].join("**"));
-    let used = u32::from_be_bytes(stack_overflow.expected[12..16].try_into().unwrap()) as usize;
-    stack_overflow.expected.truncate(16 + used);
-    // Scratch output is uncommitted on failure; the harness publishes no bytes.
-    lower_result(&mut stack_overflow.expected, 3, &[]);
-    cases.push(stack_overflow);
+    let deep = ["value"; 10].join("**");
+    let mut case = rejected(&deep, 4, 49);
+    case.mode = 0;
+    cases.push(case);
     cases.push(success(&format!("{}1{}", "(".repeat(16), ")".repeat(16))));
-    for mode in 1..=4 {
-        let mut case = success("1+2");
-        let used = u32::from_be_bytes(case.expected[12..16].try_into().unwrap()) as usize;
-        case.expected.truncate(16 + used);
-        lower_result(&mut case.expected, if mode == 4 { 2 } else { 1 }, &[]);
-        case.lower_mode = mode;
-        cases.push(case);
-    }
     let canonical = vm::vm_opcore::expression_parser_program().to_vec();
-    // Every truncated wide payload rejects before the grammar consumes it.
     let wide = numeric("4294967296").0;
     for length in 1..wide.len() {
         cases.push(failure(
             wide[..length].to_vec(),
             canonical.clone(),
-            768,
+            2048,
             8192,
             1,
             0,
@@ -608,80 +521,15 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     }
     let mut overflowing = vec![64];
     overflowing.extend((i64::MAX as u64 + 1).to_be_bytes());
-    cases.push(failure(overflowing, canonical.clone(), 768, 8192, 1, 0));
-    // Missing, odd, short and wrapping workspace must fail before use.
-    for mode in 5..=8 {
-        let mut case = failure(numeric("1").0, canonical.clone(), 768, 8192, 3, 0);
-        case.lower_mode = mode;
+    cases.push(failure(overflowing, canonical.clone(), 2048, 8192, 1, 0));
+    for mode in 1..=8 {
+        let mut case = rejected("1", if mode >= 5 { 3 } else { 2 }, 0);
+        case.mode = mode;
         cases.push(case);
     }
-    for (source, cursor) in [("1+", 6), ("(1", 6)] {
-        cases.push(failure(
-            numeric(source).0,
-            canonical.clone(),
-            768,
-            8192,
-            1,
-            cursor,
-        ));
-    }
-    cases.extend(
-        [
-            "{}",
-            "{1}",
-            "{1,2,3}",
-            "{-1,(2+3),+4}",
-            "{{1},{2,3}}",
-            "1..2",
-            "1..=3",
-            "4..0:-2",
-            "0..=6:2",
-            "(0..=6:2)[1]",
-            "value[0]",
-            "{1,2}[1]",
-            "{{1,2}}[0][1]",
-            ".len({1,2})",
-            ".bound()",
-            ".bound(1,2,3)",
-            ".bound(.bound({}),(-1))",
-        ]
-        .into_iter()
-        .map(success),
-    );
-    cases.push(success(&format!("{}1{}", "{".repeat(16), "}".repeat(16))));
-    // Child roots leave OUTPUTS immediately: wide envelopes must not consume
-    // one output-stack slot per item, even beyond its 64-slot capacity.
-    let wide = vec!["1"; 65].join(",");
-    for source in [format!("{{{wide}}}"), format!(".bound({wide})")] {
-        let mut case = success(&source);
-        case.steps = 65536;
-        cases.push(case);
-    }
-    // Compound parents need their own node after all children have succeeded.
-    for (source, arena) in [("{1}", 24), ("1[0]", 48), ("1..2", 48), (".bound(1)", 24)] {
-        let tokens = numeric(source).0;
-        let consumed = tokens.len() as u32;
-        cases.push(failure(tokens, canonical.clone(), arena, 8192, 3, consumed));
-    }
-    let mixed = |depth| {
-        (0..depth).fold("value[0]".to_owned(), |source, level| match level % 3 {
-            0 => format!("{{{source}}}"),
-            1 => format!(".bound({source})"),
-            _ => format!("({source})"),
-        })
-    };
-    // Fifteen enclosing envelopes plus the innermost index reach depth sixteen.
-    cases.push(success(&mixed(15)));
-    let (tokens, core) = numeric(&mixed(16));
-    let consumed = core
-        .iter()
-        .find(|token| matches!(token.kind, TokenKind::OpenBracket))
-        .unwrap()
-        .span
-        .col_start as u32;
-    cases.push(failure(tokens, canonical.clone(), 3072, 8192, 4, consumed));
-    // Delimiter errors retain the exact bounded prefix consumed before failure.
     for (source, cursor) in [
+        ("1+", 6),
+        ("(1", 6),
         ("{1", 6),
         ("{1,}", 7),
         ("{1 2}", 6),
@@ -693,56 +541,50 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
         (".bound(1,)", 12),
         (".bound(1 2)", 11),
     ] {
-        cases.push(failure(
-            numeric(source).0,
-            canonical.clone(),
-            768,
-            8192,
-            1,
-            cursor,
-        ));
+        cases.push(rejected(source, 1, cursor));
     }
-    cases.push(failure(
-        numeric(&format!("{}1{}", "{".repeat(17), "}".repeat(17))).0,
-        canonical.clone(),
-        768,
-        8192,
-        4,
-        17,
-    ));
-    for expression in [
+    for source in [
+        "{}",
+        "{1}",
+        "{1,2,3}",
+        "{-1,(2+3),+4}",
+        "{{1},{2,3}}",
+        "1..2",
+        "1..=3",
+        "4..0:-2",
+        "0..=6:2",
+        "(0..=6:2)[1]",
+        "value[0]",
+        "{1,2}[1]",
+        "{{1,2}}[0][1]",
+        ".len({1,2})",
         "1?2:3",
         "0?1:0?2:3",
         "1?0?4:5:6",
         "1||0?2+3:4*5",
         "value?{1,2}:{3}",
         "(value?{1}:{2})[0]",
-    ] {
-        cases.push(success(expression));
-    }
-    for expression in [
-        "1?2:3",
-        "0?1:0?2:3",
-        "value?{1,2}:{3}",
-        "(value?{1}:{2})[0]",
         "value?(1..=3):(9..3:-2)",
     ] {
-        cases.push(typed_success(expression));
+        cases.push(typed_success(source));
     }
-    // Ternary owns a fourth node after its three leaves.
-    cases.push(failure(
-        numeric("1?2:3").0,
-        canonical.clone(),
-        72,
-        8192,
-        3,
+    for source in [".bound()", ".bound(1,2,3)", ".bound(.bound({}),(-1))"] {
+        cases.push(classified(source));
+    }
+    cases.push(rejected(".bound()", 1, 7));
+    cases.push(rejected(".len()", 1, 7));
+    cases.push(rejected("len", 1, 4));
+    cases.push(success(&format!("{}1{}", "{".repeat(16), "}".repeat(16))));
+    let wide = vec!["1"; 65].join(",");
+    cases.push(typed_success(&format!("{{{wide}}}")));
+    cases.push(classified(&format!(".bound({wide})")));
+    cases.push(rejected(
+        &format!("{}1{}", "{".repeat(17), "}".repeat(17)),
+        4,
         17,
     ));
-    cases.push(failure(
-        numeric(&format!("{}1{}", "(".repeat(17), ")".repeat(17))).0,
-        canonical.clone(),
-        768,
-        8192,
+    cases.push(rejected(
+        &format!("{}1{}", "(".repeat(17), ")".repeat(17)),
         4,
         16,
     ));
@@ -750,73 +592,67 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     prefix.tokens = numeric("1,2").0;
     cases.push(prefix);
     let literal = numeric("1").0;
-    cases.push(failure(literal.clone(), vec![4], 768, 8192, 2, 0));
-    cases.push(failure(literal.clone(), vec![0x43, 4], 768, 8192, 2, 0));
-    // A valid literal followed by ADVANCE exhausts the program without END.
-    // The next fetch must reject at the exact byte boundary, after consuming it.
-    cases.push(failure(
-        literal.clone(),
-        vec![
-            package::ExvmOpcode::BuildNumber as u8,
-            package::ExvmOpcode::Advance as u8,
-        ],
-        768,
-        8192,
-        2,
-        literal.len() as u32,
-    ));
-    // Targets are offsets within the program, never its one-past-end boundary.
-    cases.push(failure(literal.clone(), vec![1, 3, 0], 768, 8192, 2, 0));
-    cases.push(failure(literal.clone(), vec![1, 0, 0], 768, 3, 5, 0));
-    cases.push(failure(literal.clone(), vec![], 768, 8192, 2, 0));
-    // Unassigned opcodes must stay invalid on either side of each table range.
-    for opcode in [0x05, 0x44, 0x71, 0x73, 0xff] {
-        cases.push(failure(literal.clone(), vec![opcode], 768, 8192, 2, 0));
+    for program in [
+        vec![4],
+        vec![0x43, 4],
+        vec![1, 3, 0],
+        vec![],
+        vec![3, 0xff, 0xff],
+        vec![3, 0],
+        vec![0x05],
+        vec![0x44],
+        vec![0x71],
+        vec![0x73],
+        vec![0xff],
+    ] {
+        cases.push(failure(literal.clone(), program, 2048, 8192, 2, 0));
+    }
+    cases.push(failure(literal.clone(), vec![0x61, 0x20], 2048, 8192, 2, 5));
+    cases.push(failure(literal.clone(), vec![1, 0, 0], 2048, 3, 5, 0));
+    cases.push(failure(literal.clone(), canonical.clone(), 2048, 0, 5, 0));
+    for (source, capacity, cursor) in [
+        ("1", 0, 5),
+        ("1", 8, 5),
+        ("1", 9, 5),
+        ("1+2", 18, 11),
+        ("1+2", 19, 11),
+    ] {
+        cases.push(failure(
+            numeric(source).0,
+            canonical.clone(),
+            capacity,
+            8192,
+            7,
+            cursor,
+        ));
     }
     cases.push(failure(
-        literal.clone(),
-        vec![3, 0xff, 0xff],
-        768,
-        8192,
-        2,
-        0,
-    ));
-    cases.push(failure(literal.clone(), vec![3, 0], 768, 8192, 2, 0));
-    cases.push(failure(literal.clone(), canonical.clone(), 768, 0, 5, 0));
-    cases.push(failure(literal, canonical.clone(), 0, 8192, 3, 0));
-    cases.push(failure(numeric("1+2").0, canonical.clone(), 24, 8192, 3, 6));
-    cases.push(failure(
-        vec![tk_constants()["TK_KIND_NUMBER"], 0],
+        vec![tk_constants()["KIND_NUMBER"], 0],
         canonical.clone(),
-        768,
+        2048,
         8192,
         1,
         0,
     ));
     cases.push(failure(
-        vec![tk_constants()["TK_KIND_IDENTIFIER"], 0, 7, 1],
-        canonical.clone(),
-        768,
+        vec![tk_constants()["KIND_IDENTIFIER"], 0, 7, 1],
+        canonical,
+        2048,
         8192,
         1,
         0,
     ));
-    // Opaque function IDs are preserved by the compiler, independent of names.
-    let mut opaque_call = success(".bound()");
-    opaque_call.tokens[2..4].copy_from_slice(&123u16.to_be_bytes());
-    opaque_call.expected[20..24].copy_from_slice(&123u32.to_be_bytes());
-    cases.push(opaque_call);
     pack_batch(cases)
 }
 fn pack_batch(cases: Vec<Case>) -> (Vec<u8>, Vec<u8>) {
-    assert!(cases.len() <= 128);
+    assert!(cases.len() <= 128, "cases={}", cases.len());
     let mut input = (cases.len() as u32).to_be_bytes().to_vec();
     let mut expected = Vec::new();
     for case in cases {
         input.extend((case.tokens.len() as u16).to_be_bytes());
         input.extend((case.program.len() as u16).to_be_bytes());
-        input.extend(case.arena.to_be_bytes());
-        input.extend(case.lower_mode.to_be_bytes());
+        input.extend(case.capacity.to_be_bytes());
+        input.extend(case.mode.to_be_bytes());
         input.extend(case.steps.to_be_bytes());
         input.extend(case.tokens);
         input.extend(case.program);
@@ -827,32 +663,59 @@ fn pack_batch(cases: Vec<Case>) -> (Vec<u8>, Vec<u8>) {
     }
     assert!(input.len() <= 98304, "compiler input bytes={}", input.len());
     assert!(
-        expected.len() <= 16384,
+        expected.len() <= 32768,
         "compiler output bytes={}",
         expected.len()
     );
     (input, expected)
 }
-
-// String payload boundary controls have their own fresh bounded batch.
 fn string_batch() -> (Vec<u8>, Vec<u8>) {
-    let mut cases = Vec::new();
-    for source in ["'A'", "'AB'", "''", "'ABC'", "'A'+1", "{1,'AB'}[1]"] {
-        cases.push(typed_success(source));
+    let mut cases: Vec<_> = [
+        "'A'",
+        "'AB'",
+        "''",
+        "'ABC'",
+        "'\\n'",
+        "'A'+1",
+        "{1,'AB'}[1]",
+    ]
+    .into_iter()
+    .map(typed_success)
+    .collect();
+    let canonical = vm::vm_opcore::expression_parser_program().to_vec();
+    let string = numeric("'AB'").0;
+    for length in 1..string.len() {
+        cases.push(failure(
+            string[..length].to_vec(),
+            canonical.clone(),
+            2048,
+            8192,
+            1,
+            0,
+        ));
     }
-    // Offset/length corruption and absent/wrapping token regions reject before copying.
-    for mode in 10..=13 {
-        let mut case = typed_success("'AB'");
-        let used = u32::from_be_bytes(case.expected[12..16].try_into().unwrap()) as usize;
-        case.expected.truncate(16 + used);
-        lower_result(&mut case.expected, 1, &[]);
-        case.lower_mode = mode;
-        cases.push(case);
+    for capacity in 0..5 {
+        cases.push(failure(
+            string.clone(),
+            canonical.clone(),
+            capacity,
+            8192,
+            7,
+            4,
+        ));
     }
+    cases.push(failure(string.clone(), canonical.clone(), 5, 8192, 7, 4));
+    let mut exact = typed_success("'AB'");
+    exact.capacity = 6;
+    cases.push(exact);
+    let mut invalid_length = string;
+    invalid_length[1] = 255;
+    cases.push(failure(invalid_length, canonical, 2048, 8192, 1, 0));
+    let mut scalar = rejected("'AB'", 6, 4);
+    scalar.mode = 0;
+    cases.push(scalar);
     pack_batch(cases)
 }
-
-// Separate bounded batch: the existing scalar/compound oracle fills its harness.
 fn struct_batch() -> (Vec<u8>, Vec<u8>) {
     let mut cases: Vec<_> = [
         "Point{}",
@@ -866,45 +729,44 @@ fn struct_batch() -> (Vec<u8>, Vec<u8>) {
         "{Point{x:1},Point{x:2}}[1].x",
         "value?Point{x:1}:Point{x:2}",
         "Point{x:Point{y:5}.y}",
-        // Grammar permits duplicate keys; typed construction owns validation.
         "Point{x:1,x:2}",
+        "Point{x:Point{a:1},y:Point{b:2}}",
     ]
     .into_iter()
     .map(typed_success)
     .collect();
-    cases.push(success("Point{x:1}")); // scalar lowering rejects a struct tree
-                                       // The canonical action only attaches braces to identifiers/registers.
+    for source in [
+        "Point{x:Point{a:1},y:Point{b:2}}",
+        "Point{x:.bound(1)}",
+        "Point{x:.len()}",
+        "Point{x:{1,2}}",
+    ] {
+        cases.push(classified(source));
+    }
     let mut numeric_prefix = success("1");
     numeric_prefix.tokens = numeric("1{x:2}").0;
     cases.push(numeric_prefix);
-    let mut alternate_names = typed_success("Point{x:1}");
-    alternate_names.tokens[0] = 1;
-    alternate_names.tokens[5] = 1;
-    cases.push(alternate_names);
-    let mut accepted_key = typed_success("Point{x:1}");
-    accepted_key.tokens[8] = 0xfe; // accepted AST field metadata retains its role
-    cases.push(accepted_key);
-    // Preserve opaque nominal/member IDs independently, across both AST and wire.
+    let mut alternate = typed_success("Point{x:1}");
+    alternate.tokens[0] = 1;
+    alternate.tokens[5] = 1;
+    cases.push(alternate);
+    let mut qualified = typed_success("Point{x:1}");
+    qualified.tokens[8] = 0xfe;
+    cases.push(qualified);
+    // Distinct opaque nominal/member IDs survive payloads and classification.
     let mut opaque = typed_success("Point{x:1,y:2}");
-    for (start, identity) in [(1, 123u16), (6, 11), (17, 12)] {
-        opaque.tokens[start..start + 2].copy_from_slice(&identity.to_be_bytes());
+    for (start, id) in [(1, 123u16), (6, 11), (17, 12)] {
+        opaque.tokens[start..start + 2].copy_from_slice(&id.to_be_bytes());
     }
-    let used = u32::from_be_bytes(opaque.expected[12..16].try_into().unwrap()) as usize;
-    assert_eq!(used, 5 * NODE_BYTES);
-    for (node, identity) in [(0, 123u32), (48, 11), (96, 12)] {
-        opaque.expected[16 + node + 4..16 + node + 8].copy_from_slice(&identity.to_be_bytes());
+    let used = u32::from_be_bytes(opaque.expected[8..12].try_into().unwrap()) as usize;
+    for (start, id) in [(19, 123u16), (23, 11), (25, 12)] {
+        opaque.expected[16 + start..16 + start + 2].copy_from_slice(&id.to_le_bytes());
     }
-    let payload = &mut opaque.expected[16 + used + 8..];
-    // Two canonical literal instructions precede the variable struct operand.
-    assert_eq!(
-        payload[18],
-        opcore::expr_vm::ExprVmOpcode::BuildStructLiteral as u8
-    );
-    for (start, identity) in [(19, 123u16), (23, 11), (25, 12)] {
-        payload[start..start + 2].copy_from_slice(&identity.to_le_bytes());
+    for (event, id) in [(0, 11u16), (1, 12)] {
+        let start = 16 + used + event * 6 + 2;
+        opaque.expected[start..start + 2].copy_from_slice(&id.to_be_bytes());
     }
     cases.push(opaque);
-    let canonical = vm::vm_opcore::expression_parser_program().to_vec();
     for (source, cursor) in [
         ("Point{", 5),
         ("Point{x}", 9),
@@ -915,45 +777,18 @@ fn struct_batch() -> (Vec<u8>, Vec<u8>) {
         ("Point{1:2}", 5),
         ("Point{x:1,,y:2}", 16),
     ] {
-        cases.push(failure(
-            numeric(source).0,
-            canonical.clone(),
-            3072,
-            8192,
-            1,
-            cursor,
-        ));
+        cases.push(rejected(source, 1, cursor));
     }
-    // The tokenizer folds dotted names into one identifier. Construct the
-    // distinct DOT/member envelope explicitly to test the field-key boundary.
-    let mut dotted_key = numeric("Point{x:1}").0;
-    dotted_key.splice(9..9, [tk_constants()["TK_KIND_DOT"], 0, 0, 7, 0]);
-    cases.push(failure(dotted_key, canonical.clone(), 3072, 8192, 1, 9));
-    // Reusing the identifier root permits an empty struct in exactly one node.
-    let mut empty = typed_success("Point{}");
-    empty.arena = NODE_BYTES as u16;
-    cases.push(empty);
-    for (source, arena, cursor) in [
-        ("Point{x:1}", 24, 10),
-        ("Point{x:1}", 48, 15),
-        ("Point{x:Point{}}", 48, 16),
-    ] {
-        cases.push(failure(
-            numeric(source).0,
-            canonical.clone(),
-            arena,
-            8192,
-            3,
-            cursor,
-        ));
-    }
-    // Packed name payloads must be bounded both at the type and field cursor.
+    let canonical = vm::vm_opcore::expression_parser_program().to_vec();
+    let mut dotted = numeric("Point{x:1}").0;
+    dotted.splice(9..9, [tk_constants()["KIND_DOT"], 0, 0, 7, 0]);
+    cases.push(failure(dotted, canonical.clone(), 2048, 8192, 1, 9));
     let tokens = numeric("Point{x:1}").0;
     for length in 1..4 {
         cases.push(failure(
             tokens[..length].to_vec(),
             canonical.clone(),
-            3072,
+            2048,
             8192,
             1,
             0,
@@ -961,45 +796,286 @@ fn struct_batch() -> (Vec<u8>, Vec<u8>) {
         cases.push(failure(
             tokens[..5 + length].to_vec(),
             canonical.clone(),
-            3072,
+            2048,
             8192,
             1,
             5,
         ));
     }
-    let mut qualified = tokens.clone();
+    let mut qualified = tokens;
     qualified[8] = 1;
-    cases.push(failure(qualified, canonical.clone(), 3072, 8192, 1, 5));
+    cases.push(failure(qualified, canonical.clone(), 2048, 8192, 1, 5));
     let nested = (0..16).fold("1".to_owned(), |value, _| format!("Point{{x:{value}}}"));
     cases.push(typed_success(&nested));
-    let too_deep = format!("Point{{x:{nested}}}");
-    cases.push(failure(
-        numeric(&too_deep).0,
-        canonical.clone(),
-        3072,
-        65536,
-        4,
-        164,
-    ));
-    // The action cannot construct a struct without the grammar's identifier.
+    cases.push(rejected(&format!("Point{{x:{nested}}}"), 4, 164));
     cases.push(failure(
         numeric("{x:1}").0,
         vec![package::ExvmOpcode::ParseStructLiteralIfPresent as u8],
-        3072,
+        2048,
         8192,
         1,
         0,
     ));
+    // A failed parse publishes no earlier field events; a tiny recipe region
+    // similarly rejects atomically after parsing nested accepted fields.
+    cases.push(rejected("Point{x:1,y:Point{z:}}", 1, 31));
+    let mut tiny = typed_success("Point{x:1}");
+    tiny.capacity = 10;
+    tiny.expected = result(7, 16, &[], &[]);
+    cases.push(tiny);
+    let mut fields = classified(&format!("Point{{x:{{{}}}}}", vec!["1"; 65].join(",")));
+    fields.capacity = 0;
+    cases.push(fields);
+    let mixed = |depth| {
+        (0..depth).fold("value[0]".to_owned(), |source, level| match level % 3 {
+            0 => format!("{{{source}}}"),
+            1 => format!(".bound({source})"),
+            _ => format!("({source})"),
+        })
+    };
+    cases.push(classified(&mixed(15)));
+    let (tokens, core) = numeric(&mixed(16));
+    let cursor = core
+        .iter()
+        .find(|token| matches!(token.kind, TokenKind::OpenBracket))
+        .unwrap()
+        .span
+        .col_start as u32;
+    let mut too_deep = failure(tokens, canonical.clone(), 2048, 65536, 4, cursor);
+    too_deep.mode = FIELDS_MODE;
+    cases.push(too_deep);
+    let mut exact = typed_success("Point{x:1}");
+    exact.capacity = u32::from_be_bytes(exact.expected[8..12].try_into().unwrap()) as u16;
+    cases.push(exact);
+    let mut syntax_priority = rejected("Point{x:1,y:}", 1, 21);
+    syntax_priority.capacity = 0;
+    cases.push(syntax_priority);
+    // The former 128-node workspace bound now counts grammar constructions,
+    // independently of output bytes. A failed final construction exposes no
+    // earlier bytes or field events and retains the exact bounded cursor.
+    cases.push(typed_success(&vec!["1"; 64].join("+")));
+    cases.push(rejected(&vec!["1"; 65].join("+"), 3, 389));
+    let with_fields = format!("Point{{a:1,x:{}}}", vec!["1"; 63].join("+"));
+    cases.push(rejected(&with_fields, 3, 398));
+    let mut fields_overflow = rejected(&with_fields, 3, 398);
+    fields_overflow.mode = FIELDS_MODE;
+    fields_overflow.capacity = 0;
+    cases.push(fields_overflow);
+    // Semantic recipe errors are deferred until the complete grammar prefix
+    // is accepted. Nested calls and fields retain parse-before-emission cursor
+    // and syntax precedence even after a rejected builtin/arity was seen.
+    for source in [".len(len)", ".len(1,2)", ".bound(1)+2"] {
+        let consumed = numeric(source).0.len() as u32;
+        cases.push(rejected(source, 1, consumed));
+    }
+    cases.push(rejected("Point{x:len,y:}", 1, 20));
+    cases.push(rejected("Point{x:.len(1,2),y:}", 1, 34));
+    cases.push(rejected(".bound(1)+", 1, 13));
     pack_batch(cases)
 }
 
-struct Scratch(PathBuf);
+fn syntax_text_ast(expr: &Expr) -> bool {
+    match expr {
+        Expr::Identifier(..) | Expr::Register(..) | Expr::Number(..) | Expr::String(..) => true,
+        Expr::Binary {
+            op: BinaryOp::Subtract,
+            left,
+            right,
+            ..
+        } => syntax_text_ast(left) && syntax_text_ast(right),
+        _ => false,
+    }
+}
+fn syntax_text_tape(bytes: &[u8]) -> bool {
+    let mut stack = Vec::new();
+    for event in bytes.chunks_exact(12) {
+        let arity = u16::from_be_bytes([event[2], event[3]]) as usize;
+        assert!(stack.len() >= arity);
+        let children = stack.split_off(stack.len() - arity);
+        let text = matches!(event[0], 1..=4)
+            || (event[0] == 8
+                && event[1] == package::ExvmOperatorKind::Minus as u8
+                && children.iter().all(|text| *text));
+        stack.push(text);
+    }
+    assert_eq!(stack.len(), 1);
+    stack[0]
+}
+#[test]
+fn expression_syntax_observation_matches_live_ast() {
+    for source in [
+        "key=(a-b)",
+        "(key)=value",
+        "a-b-c",
+        "-(a)",
+        ".unknown(a)",
+        "{a,b}",
+        "Point{x:a}",
+        "a[1]",
+        "a.member",
+        "?",
+        "$",
+        "\"a\"",
+        "a?b:c",
+        "1..=3",
+        "(a)",
+        "a+b",
+        "a/b",
+    ] {
+        let (_, core) = numeric(source);
+        let ast =
+            vm::vm_opcore::parse_expression_tokens(core.clone(), Span::default(), None).unwrap();
+        let tape =
+            vm::vm_opcore::parse_expression_syntax_tokens(core.clone(), Span::default(), 2048)
+                .unwrap();
+        assert_eq!(syntax_text_tape(&tape), syntax_text_ast(&ast), "{source}");
+        assert!(vm::vm_opcore::parse_expression_syntax_tokens(
+            core.clone(),
+            Span::default(),
+            tape.len() - 1
+        )
+        .is_err());
+        assert_eq!(
+            format!(
+                "{:?}",
+                vm::vm_opcore::parse_expression_tokens(core, Span::default(), None).unwrap()
+            ),
+            format!("{ast:?}")
+        );
+        if source.starts_with("key=") {
+            let root = &tape[tape.len() - 12..];
+            assert_eq!(&root[..2], &[8, package::ExvmOperatorKind::Eq as u8]);
+            let right = &tape[tape.len() - 24..tape.len() - 12];
+            let start = u16::from_be_bytes([right[4], right[5]]) as usize;
+            let end = u16::from_be_bytes([right[6], right[7]]) as usize;
+            let (_, core) = numeric(source);
+            let right_tokens = core
+                .into_iter()
+                .filter(|t| t.span.col_start >= start && t.span.col_end <= end)
+                .collect();
+            let isolated =
+                vm::vm_opcore::parse_expression_syntax_tokens(right_tokens, Span::default(), 2048)
+                    .unwrap();
+            assert_eq!(&tape[12..tape.len() - 12], isolated);
+        }
+    }
+    let (_, mut core) = numeric("a");
+    core[0].span.col_end = 65536;
+    assert!(vm::vm_opcore::parse_expression_syntax_tokens(core, Span::default(), 2048).is_err());
+}
+
+fn syntax_batch() -> (Vec<u8>, Vec<u8>) {
+    let mut cases = Vec::new();
+    for source in [
+        "key=value",
+        "(key)=(value)",
+        "a-b-c",
+        "-(name)",
+        "a/b",
+        "a+b",
+        ".unknown(a,{b,c})",
+        "{a,b}",
+        "Point{x:a,y:{b,c}}",
+        "a[1]",
+        "a.member",
+        "?",
+        "$",
+        "\"name\"",
+        "a?b:c",
+        "1..=3",
+        "(a)",
+        "{}",
+        ".unknown()",
+        "a=(b-c)",
+        "Point{x:(a+b),y:Other{z:c}}",
+    ] {
+        let (tokens, core) = numeric(source);
+        let payload =
+            vm::vm_opcore::parse_expression_syntax_tokens(core.clone(), Span::default(), 2048)
+                .unwrap();
+        let ast =
+            vm::vm_opcore::parse_expression_tokens(core.clone(), Span::default(), None).unwrap();
+        let mut fields = Vec::new();
+        field_events(&ast, &core, &mut fields);
+        cases.push(Case {
+            expected: result(0, tokens.len() as u32, &payload, &fields),
+            tokens,
+            program: vm::vm_opcore::expression_parser_program().to_vec(),
+            capacity: 2048,
+            steps: 65536,
+            mode: SYNTAX_MODE,
+        });
+    }
+    // A raw Register survives syntax observation; ordinary bound compilation
+    // deliberately treats both packed name kinds as source bindings.
+    let (mut tokens, mut core) = numeric("a");
+    tokens[0] = tk_constants()["KIND_REGISTER"];
+    core[0].kind = TokenKind::Register("bound".to_owned());
+    let payload =
+        vm::vm_opcore::parse_expression_syntax_tokens(core, Span::default(), 2048).unwrap();
+    assert_eq!(payload[0], 2);
+    cases.push(Case {
+        expected: result(0, tokens.len() as u32, &payload, &[]),
+        tokens,
+        program: vm::vm_opcore::expression_parser_program().to_vec(),
+        capacity: 2048,
+        steps: 65536,
+        mode: SYNTAX_MODE,
+    });
+    let mut capacity = success_mode("a-b", FIELDS_MODE);
+    capacity.mode = SYNTAX_MODE;
+    capacity.capacity = 35;
+    capacity.expected = result(7, capacity.tokens.len() as u32, &[], &[]);
+    cases.push(capacity);
+    for source in ["a+", ".unknown(a,)", "Point{x:}", "(a,b)"] {
+        let mut case = rejected(source, 1, 0);
+        case.mode = SYNTAX_MODE;
+        // Syntax rejection shares the ordinary parser and exact packed cursor.
+        let (_, core) = numeric(source);
+        assert!(
+            vm::vm_opcore::parse_expression_syntax_tokens(core, Span::default(), 2048).is_err()
+        );
+        // Delimiter failures leave the offending close/comma untouched.
+        let consumed = match source {
+            "(a,b)" => 5,
+            ".unknown(a,)" | "Point{x:}" => case.tokens.len() - 1,
+            _ => case.tokens.len(),
+        };
+        case.expected = result(1, consumed as u32, &[], &[]);
+        cases.push(case);
+    }
+    pack_batch(cases)
+}
+
+#[test]
+fn native_expression_syntax_observation_host_assembles() {
+    let (input, _) = syntax_batch();
+    assert!(!assemble(&workspace_root(), &input).1.is_empty());
+}
+#[test]
+#[ignore = "requires configured FS-UAE; fresh canonical syntax constructor batch"]
+fn native_expression_syntax_observation_fs_uae() {
+    run_native_batch(syntax_batch(), "canonical-exvm-syntax-observation");
+}
+
+pub(crate) struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 fn assemble(root: &Path, input: &[u8]) -> (Scratch, Vec<u8>, String) {
+    assemble_harness(
+        root,
+        input,
+        "native/motorola68000/amigaos/tests/assembler/exvm_harness.asm",
+    )
+}
+pub(crate) fn assemble_harness(
+    root: &Path,
+    input: &[u8],
+    harness: &str,
+) -> (Scratch, Vec<u8>, String) {
     use clap::Parser;
     use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
     let path = std::env::temp_dir().join(format!(
@@ -1013,10 +1089,7 @@ fn assemble(root: &Path, input: &[u8]) -> (Scratch, Vec<u8>, String) {
     std::fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);
     std::fs::write(scratch.0.join("binary-exvm-cases.bin"), input).unwrap();
-    let source = std::fs::read_to_string(
-        root.join("native/motorola68000/amigaos/tests/assembler/exvm_harness.asm"),
-    )
-    .unwrap();
+    let source = std::fs::read_to_string(root.join(harness)).unwrap();
     let entry = scratch.0.join("entry.asm");
     std::fs::write(&entry, &source).unwrap();
     let cli = Cli::parse_from([
@@ -1054,7 +1127,7 @@ fn assemble(root: &Path, input: &[u8]) -> (Scratch, Vec<u8>, String) {
 }
 
 #[test]
-fn native_expression_compiler_live_canonical_tree_oracle() {
+fn native_expression_compiler_live_postfix_oracle() {
     let (input, expected) = batch();
     assert!(input.len() > 1024 && expected.len() > 1024);
     let core: Vec<_> = tokenize("'AB'")
@@ -1082,11 +1155,22 @@ fn native_expression_compiler_host_assembles() {
     assert!(!assemble(&workspace_root(), &input).1.is_empty());
 }
 #[test]
-#[ignore = "requires configured FS-UAE; one fresh canonical compiler tree batch"]
+#[ignore = "requires configured FS-UAE; one fresh canonical postfix compiler batch"]
 fn native_expression_compiler_fs_uae() {
     run_native_batch(batch(), "canonical-exvm-numeric-compiler");
 }
-fn run_native_batch((input, expected): (Vec<u8>, Vec<u8>), name: &'static str) {
+fn run_native_batch(batch: (Vec<u8>, Vec<u8>), name: &'static str) {
+    run_native_harness(
+        batch,
+        name,
+        "native/motorola68000/amigaos/tests/assembler/exvm_harness.asm",
+    )
+}
+pub(crate) fn run_native_harness(
+    (input, expected): (Vec<u8>, Vec<u8>),
+    name: &'static str,
+    harness: &str,
+) {
     use crate::fs_uae_smoke::{
         run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliPackageMode,
         OpforgeNativeCliParityCase, OpforgeNativeCliProof,
@@ -1105,7 +1189,7 @@ fn run_native_batch((input, expected): (Vec<u8>, Vec<u8>), name: &'static str) {
             Err(error) => panic!("clear previous compiler diagnostic: {error}"),
         }
     }
-    let (_scratch, image, source) = assemble(&root, &input);
+    let (_scratch, image, source) = assemble_harness(&root, &input, harness);
     let case = OpforgeNativeCliParityCase {
         name,
         cpu_override: "68020",
@@ -1135,7 +1219,7 @@ fn run_native_batch((input, expected): (Vec<u8>, Vec<u8>), name: &'static str) {
     assert_eq!(runs.len(), 1);
     assert!(runs[0].success && runs[0].protocol_completed && runs[0].exit_code == Some(0));
     eprintln!(
-        "EXVM_TREE cases={} oracle_bytes={} image_bytes={} seconds={:?} exact=true",
+        "EXVM_POSTFIX cases={} oracle_bytes={} image_bytes={} seconds={:?} exact=true",
         u32::from_be_bytes(input[..4].try_into().unwrap()),
         expected.len(),
         image.len(),
@@ -1143,21 +1227,19 @@ fn run_native_batch((input, expected): (Vec<u8>, Vec<u8>), name: &'static str) {
     );
 }
 
-// Decode each bounded result independently: one changed arena or payload length
+// Decode each bounded result independently: one changed event or payload length
 // must not shift the comparison for every following case.
 fn batch_differences(actual: &[u8], expected: &[u8], count: usize) -> String {
-    fn record(bytes: &[u8], start: usize) -> Option<(&[u8], [u32; 6])> {
-        let mut words = [0; 6];
+    fn record(bytes: &[u8], start: usize) -> Option<(&[u8], [u32; 4])> {
+        let mut words = [0; 4];
         let header = bytes.get(start..start.checked_add(16)?)?;
-        for (word, bytes) in words[..4].iter_mut().zip(header.chunks_exact(4)) {
+        for (word, bytes) in words.iter_mut().zip(header.chunks_exact(4)) {
             *word = u32::from_be_bytes(bytes.try_into().ok()?);
         }
-        let lower = start.checked_add(16)?.checked_add(words[3] as usize)?;
-        let header = bytes.get(lower..lower.checked_add(8)?)?;
-        for (word, bytes) in words[4..].iter_mut().zip(header.chunks_exact(4)) {
-            *word = u32::from_be_bytes(bytes.try_into().ok()?);
-        }
-        let end = lower.checked_add(8)?.checked_add(words[5] as usize)?;
+        let end = start
+            .checked_add(16)?
+            .checked_add(words[2] as usize)?
+            .checked_add((words[3] as usize).checked_mul(6)?)?;
         let end = end.checked_add(end % 2)?;
         Some((bytes.get(start..end)?, words))
     }
@@ -1192,12 +1274,12 @@ fn batch_differences(actual: &[u8], expected: &[u8], count: usize) -> String {
 }
 
 #[test]
-fn native_expression_compiler_struct_live_canonical_tree_oracle() {
+fn native_expression_compiler_struct_live_postfix_oracle() {
     let (input, expected) = struct_batch();
     assert!(input.len() > 1024 && expected.len() > 1024);
 }
 #[test]
-#[ignore = "requires configured FS-UAE; one fresh canonical struct compiler batch"]
+#[ignore = "requires configured FS-UAE; one fresh canonical struct postfix batch"]
 fn native_expression_compiler_struct_fs_uae() {
     run_native_batch(struct_batch(), "canonical-exvm-struct-compiler");
 }

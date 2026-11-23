@@ -1,4 +1,4 @@
-// Shared discovery sort is assembled here independently of the complete app.
+// Exercise canonical ordering through the public owner, including its collector.
 fn candidate_order_probe(root: &Path, dir: &Path) -> (Vec<u8>, Vec<u8>) {
     let permutations: &[&[&str]] = &[
         &["zz-entry.asm", "b.asm", "a.asm", "a.asm", "Z.asm"],
@@ -8,64 +8,112 @@ fn candidate_order_probe(root: &Path, dir: &Path) -> (Vec<u8>, Vec<u8>) {
     let mut source = String::from(
         r#".module tests.amigaos.candidate_order
 .cpu 68020
-PATH_BYTES=256
+.use opforge.assembler.source.program as program
+.use opforge.platform.memory as memory
+.use opforge.platform.library_vectors as vectors
+.use opforge.tests.support.result_io as resultIo
+PATH_BYTES=program.PATH_BYTES
 PATH_COUNT=5
+COLLECTED_COUNT=4
 PERMUTATION_COUNT=3
 RESULT_BYTES=PATH_BYTES*PATH_COUNT*PERMUTATION_COUNT
 EXEC_BASE=4
-EXEC_OPEN_LIBRARY=-552
-EXEC_CLOSE_LIBRARY=-414
-DOS_OPEN=-30
-DOS_WRITE=-48
-DOS_CLOSE=-36
-MODE_NEWFILE=1006
 DOS_MIN_VERSION=36
 .section entry,kind=code
 .pub
 start .block
- movem.l d2-d7/a2-a6,-(sp)
-"#,
-    );
-    for index in 0..permutations.len() {
-        source.push_str(&format!(
-            " lea Rows{index},a0\n moveq #PATH_COUNT,d0\n bsr.w orderCandidatePaths\n"
-        ));
-    }
-    source.push_str(
-        r#" lea DosName,a1
+ movem.l d1-d7/a0-a6,-(sp)
+ lea DosName,a1
  moveq #DOS_MIN_VERSION,d0
  movea.l EXEC_BASE.w,a6
- jsr EXEC_OPEN_LIBRARY(a6)
+ jsr vectors.EXEC_OPEN_LIBRARY(a6)
  move.l d0,DosBase
- beq.w failed
- movea.l d0,a6
+ beq.w cleanup
+"#,
+    );
+    for (index, permutation) in permutations.iter().enumerate() {
+        // Adoption preserves the original sort's duplicate rows and its exact oracle.
+        source.push_str(&format!(
+            " lea InputRows,a0\n move.l #PATH_COUNT*PATH_BYTES,d0\n jsr memory.reserveExact\n bne.w cleanup\n move.l #PATH_COUNT*PATH_BYTES,memory.Block.Used(a0)\n movea.l memory.Block.Pointer(a0),a1\n lea Rows{index},a0\n move.l #PATH_COUNT*PATH_BYTES,d0\n bsr.w copyRows\n lea Owner,a0\n lea InputRows,a1\n moveq #PATH_COUNT,d1\n moveq #program.DISCOVERY,d2\n jsr program.adoptPaths\n bne.w cleanup\n tst.l InputRows+memory.Block.Pointer\n bne.w cleanup\n jsr program.sealPaths\n bne.w cleanup\n jsr program.candidates\n cmpi.l #PATH_COUNT,d1\n bne.w cleanup\n movea.l memory.Block.Pointer(a1),a0\n lea ResultRows+{index}*PATH_COUNT*PATH_BYTES,a1\n move.l #PATH_COUNT*PATH_BYTES,d0\n bsr.w copyRows\n lea Owner,a0\n jsr program.finish\n bne.w cleanup\n"
+        ));
+        // The discovery collector additionally removes repeated physical paths.
+        for row in 0..permutation.len() {
+            source.push_str(&format!(
+                " lea Owner,a0\n lea Rows{index}+{row}*PATH_BYTES,a1\n jsr program.addEntry\n bne.w cleanup\n"
+            ));
+        }
+        source.push_str(
+            " jsr program.sealPaths\n bne.w cleanup\n jsr program.candidates\n cmpi.l #COLLECTED_COUNT,d1\n bne.w cleanup\n bsr.w verifyCollected\n bne.w cleanup\n lea Owner,a0\n jsr program.finish\n bne.w cleanup\n",
+        );
+    }
+    source.push_str(
+        r#" movea.l DosBase,a6
  move.l #OutputName,d1
- move.l #MODE_NEWFILE,d2
- jsr DOS_OPEN(a6)
- move.l d0,Handle
- beq.w closeLibrary
- move.l d0,d1
- move.l #Rows0,d2
+ move.l #ResultRows,d2
  move.l #RESULT_BYTES,d3
- jsr DOS_WRITE(a6)
- move.l d0,Written
- move.l Handle,d1
- jsr DOS_CLOSE(a6)
- tst.l d0
- beq.w closeLibrary
- cmpi.l #RESULT_BYTES,Written
- bne.w closeLibrary
+ jsr resultIo.writeExact
+ bne.w cleanup
  clr.l ReturnCode
-closeLibrary
- movea.l DosBase,a1
+cleanup
+ lea Owner,a0
+ jsr program.finish
+ lea InputRows,a0
+ jsr memory.release
+ move.l DosBase,d0
+ beq.w done
+ movea.l d0,a1
  movea.l EXEC_BASE.w,a6
- jsr EXEC_CLOSE_LIBRARY(a6)
-failed
+ jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+done
+ movem.l (sp)+,d1-d7/a0-a6
  move.l ReturnCode,d0
- movem.l (sp)+,d2-d7/a2-a6
  rts
  .bend ; start
- .include "candidate_order.i"
+
+; D0 bytes A0->A1. Rows are independent owned input/output allocations.
+copyRows .block
+ tst.l d0
+ beq.w done
+next
+ move.b (a0)+,(a1)+
+ subq.l #1,d0
+ bne.w next
+done
+ rts
+ .bend ; copyRows
+
+; A1=borrowed candidates Block,D1=count. Compare names, never unspecified padding.
+; D0/CCR=status; all other registers preserved.
+verifyCollected .block
+ movem.l d1-d3/a0-a4,-(sp)
+ movea.l memory.Block.Pointer(a1),a0
+ lea CollectedOracle,a2
+ move.l d1,d2
+row
+ tst.l d2
+ beq.w good
+ movea.l a0,a3
+ movea.l a2,a4
+name
+ move.b (a3)+,d0
+ cmp.b (a4)+,d0
+ bne.w bad
+ tst.b d0
+ bne.w name
+ adda.w #PATH_BYTES,a0
+ adda.w #PATH_BYTES,a2
+ subq.l #1,d2
+ bra.w row
+good
+ moveq #0,d0
+ bra.w done
+bad
+ moveq #1,d0
+done
+ movem.l (sp)+,d1-d3/a0-a4
+ tst.l d0
+ rts
+ .bend ; verifyCollected
 .endsection
 .section data,kind=data
 ReturnCode .long 20
@@ -90,26 +138,41 @@ OutputName .byte "Work:output.bin",0
             oracle.resize(oracle.len() + 256 - name.len(), 0);
         }
     }
+    source.push_str("CollectedOracle\n");
+    let mut unique = permutations[0][1..].to_vec();
+    unique.sort();
+    unique.dedup();
+    for name in std::iter::once(permutations[0][0]).chain(unique) {
+        source.push_str(&format!(
+            " .byte \"{name}\",0\n .fill byte, {}, 0\n",
+            255 - name.len()
+        ));
+    }
     source.push_str(
         r#".endsection
 .section bss,kind=bss
+.align 4
 DosBase .res long,1
-Handle .res long,1
-Written .res long,1
+Owner .res byte,program.STATE_BYTES
+InputRows .res byte,memory.Block.Used+4
+ResultRows .res byte,RESULT_BYTES
 .endsection
-.output "candidate-order.hunk",format=hunk,sections=entry,data,bss
+.output "candidate-order.hunk",format=hunk,sections=entry,code,data,bss
 .endmodule
 "#,
     );
-    let path = dir.join("candidate_order.asm");
+    let path = dir.join("candidate_program.asm");
     fs::write(&path, source).unwrap();
+    let native = root.join("native/motorola68000/amigaos");
     let cli = Cli::parse_from([
         "opforge".to_owned(),
         path.to_string_lossy().into_owned(),
+        "-M".to_owned(),
+        native.to_string_lossy().into_owned(),
         "-I".to_owned(),
-        root.join("native/motorola68000/amigaos/assembler/source")
-            .to_string_lossy()
-            .into_owned(),
+        native.to_string_lossy().into_owned(),
+        "-I".to_owned(),
+        native.join("debug").to_string_lossy().into_owned(),
     ]);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(dir.to_path_buf());
@@ -128,7 +191,7 @@ fn native_candidate_order_host_assembles() {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; actual shared discovery sort with permutations and duplicates"]
+#[ignore = "requires configured FS-UAE; public candidate ownership, ordering, deduplication and permutations"]
 fn native_candidate_order_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = scratch();

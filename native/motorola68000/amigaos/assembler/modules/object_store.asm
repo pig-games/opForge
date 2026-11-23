@@ -26,7 +26,6 @@ DOS_OPEN = -30
 DOS_CLOSE = -36
 DOS_READ = -42
 DOS_SEEK = -66
-DOS_DELETE = -72
 MODE_OLDFILE = 1005
 	.section code, kind=code
 	.pub
@@ -299,28 +298,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; readRange
-
-; A0=Context,A2=caller-owned generated filename. D0/CCR=status; others preserved.
-; Rollback deletes that completed object only; caller tracks published names.
-remove	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a5
-	bsr.w paths
-	bne.w bad
-	lea Context.Final(a5), a0
-	move.l a0, d1
-	jsr DOS_DELETE(a6)
-	tst.l d0
-	beq.w bad
-	moveq #OK, d0
-	bra.w done
-bad
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; remove
 
 ; A0=Context. D0/CCR=status; others preserved. Close a live reader and clear
 ; configuration only. Completed files remain in the shared directory. Idempotent.

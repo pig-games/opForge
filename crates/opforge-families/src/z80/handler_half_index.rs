@@ -214,7 +214,7 @@ impl Z80CpuHandler {
         }
     }
 
-    fn half_index_parts(name: &str) -> Option<(u8, u8)> {
+    pub(in crate::z80) fn half_index_parts(name: &str) -> Option<(u8, u8)> {
         match name.to_ascii_uppercase().as_str() {
             "IXH" => Some((0xDD, 4)),
             "IXL" => Some((0xDD, 5)),
@@ -224,7 +224,7 @@ impl Z80CpuHandler {
         }
     }
 
-    fn half_index_reg_code(prefix: u8, name: &str) -> Option<u8> {
+    pub(in crate::z80) fn half_index_reg_code(prefix: u8, name: &str) -> Option<u8> {
         match name.to_ascii_uppercase().as_str() {
             "B" => Some(0),
             "C" => Some(1),

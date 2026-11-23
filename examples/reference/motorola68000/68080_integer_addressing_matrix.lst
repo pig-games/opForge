@@ -56,7 +56,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68080_integer_addressing_matrix.start  1000      prv  lbl 
 
 Total memory is 146 bytes
 

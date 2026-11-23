@@ -54,6 +54,9 @@ after
 .endmodule
 "#;
 
+const COUNTER_CROSS_ALIGN: &str = ".module geometry_fixture\n.cpu 68020\n.section code,kind=code\nentry .block\n dbra d2,target\n .align 8\ntarget\n rts\n.bend\n.endsection\n.output \"geometry.hunk\",format=hunk,sections=code\n.endmodule\n";
+const COUNTER_CROSS_BLOCK: &str = ".module geometry_fixture\n.cpu 68020\n.section code,kind=code\nfirst .block\n dbf d6,second\n rts\n.bend\nsecond .block\n rts\n.bend\n.endsection\n.output \"geometry.hunk\",format=hunk,sections=code\n.endmodule\n";
+
 struct GeometryCase {
     name: &'static str,
     source: &'static str,
@@ -128,6 +131,11 @@ const CASES: &[GeometryCase] = &[
         fragments: &[[1, 0, 1, 1, 20]],
     },
     GeometryCase {
+        name: "counter-cross-block",
+        source: COUNTER_CROSS_BLOCK,
+        fragments: &[[1, 0, 1, 1, 6], [2, 0, 1, 1, 2]],
+    },
+    GeometryCase {
         name: "full",
         source: SOURCE,
         fragments: &[[0, 0, 1, 1, 2], [1, 0, 1, 1, 0], [1, 0, 1, 2, 35], [1, 0, 1, 8, 2], [3, 0, 1, 1, 2], [0, 1, 2, 1, 1], [4, 1, 2, 1, 20], [4, 1, 2, 4, 3], [0, 2, 3, 1, 1], [5, 2, 3, 1, 2], [5, 2, 3, 8, 7]],
@@ -135,7 +143,8 @@ const CASES: &[GeometryCase] = &[
 ];
 
 fn selected_cases() -> Vec<&'static GeometryCase> {
-    let selected = std::env::var("OPFORGE_MODULE_GEOMETRY_CASES").unwrap_or_else(|_| "full".into());
+    let selected = std::env::var("OPFORGE_MODULE_GEOMETRY_CASES")
+        .unwrap_or_else(|_| "full,counter-same-fragment,counter-cross-block".into());
     let names = selected.split(',').collect::<Vec<_>>();
     let cases = CASES
         .iter()
@@ -160,13 +169,13 @@ fn prepare(dir: &Path, case: &GeometryCase) -> Fixture {
         automatic_cross_alignment,
     )
     .unwrap();
-    // Counter branches have no general cross-fragment relocation recipe.
-    // Ordinary Rust accepts both; the private producer must reject atomically.
+    oracle(dir, COUNTER_CROSS_ALIGN)
+        .expect("ordinary Rust supports complete counter alignment source");
+    // Keep complete source inputs available to historical build-root controls.
     for (name, source) in [
-        ("module_counter_cross_align.asm", ".module geometry_fixture\n.cpu 68020\n.section code,kind=code\nentry .block\n dbra d2,target\n .align 8\ntarget\n rts\n.bend\n.endsection\n.output \"geometry.hunk\",format=hunk,sections=code\n.endmodule\n"),
-        ("module_counter_cross_block.asm", ".module geometry_fixture\n.cpu 68020\n.section code,kind=code\nfirst .block\n dbf d6,second\n rts\n.bend\nsecond .block\n rts\n.bend\n.endsection\n.output \"geometry.hunk\",format=hunk,sections=code\n.endmodule\n"),
+        ("module_counter_cross_align.asm", COUNTER_CROSS_ALIGN),
+        ("module_counter_cross_block.asm", COUNTER_CROSS_BLOCK),
     ] {
-        oracle(dir, source).expect("ordinary assembler supports counter branch target");
         fs::write(dir.join(name), source).unwrap();
     }
     // Rust assembles the same statements at their new addresses. Raw output
@@ -252,18 +261,66 @@ fn prepare(dir: &Path, case: &GeometryCase) -> Fixture {
         ));
     }
     fs::write(dir.join("module_geometry_expectations.i"), rows).unwrap();
-    let expected_relocations = if case.name == "counter-same-fragment" {
-        0
-    } else {
-        -1
+    let counter_register = match case.name {
+        "counter-cross-block" => Some(6),
+        _ => None,
     };
+    let expected_relocations = match case.name {
+        "counter-same-fragment" => 4,
+        "counter-cross-block" => 1,
+        _ => -1,
+    };
+    // Every reached counter field currently retains its explicit signed recipe,
+    // including invariant same-fragment fields. These rows follow source PCs,
+    // canonical label anchors and the owned Reloc layout, not emitted-image data.
+    let recipe_rows: &[[u32; 4]] = match case.name {
+        "counter-same-fragment" => &[[1, 4, 1, 14], [1, 8, 1, 0], [1, 12, 1, 0], [1, 16, 1, 14]],
+        "counter-cross-block" => &[[1, 2, 2, 0]],
+        _ => &[],
+    };
+    let recipes = recipe_rows
+        .iter()
+        .map(|r| {
+            format!(
+                "\t.long {},{},{},{},2,image.PROGRAM_SIGNED_DELTA_BE,0\n",
+                r[0], r[1], r[2], r[3]
+            )
+        })
+        .collect::<String>();
+    fs::write(dir.join("module_counter_recipes.i"), recipes).unwrap();
+    // Build boundary expectations through the live assembler, independently of
+    // the image linker's signed-field implementation. Source PC+2 is the base.
+    let mut range_rows = String::new();
+    if let Some(register) = counter_register {
+        for delta in [32767_i32, -32768, 32768, -32769] {
+            let target = (0x20002_i32 + delta) as u32;
+            let source = format!(".cpu 68020\n.org $20000\n dbra d{register},${target:x}\n");
+            let assembled = oracle(dir, &source);
+            let accepted = (-32768..=32767).contains(&delta);
+            let word = if accepted {
+                let bytes = assembled.expect("signed16 boundary is valid in live Rust");
+                assert_eq!(bytes.len(), 4);
+                assert_eq!(&bytes[2..], &(delta as i16).to_be_bytes());
+                u32::from_be_bytes(bytes.try_into().unwrap())
+            } else {
+                let error = assembled.expect_err("signed16 overflow must fail in live Rust");
+                assert!(error.contains("outside -32768..=32767"), "{error}");
+                0
+            };
+            range_rows.push_str(&format!(
+                "\t.long ${target:x},{},${word:08x}\n",
+                u8::from(accepted)
+            ));
+        }
+    }
+    fs::write(dir.join("module_counter_range_cases.i"), range_rows).unwrap();
     let last = case.fragments.last().unwrap();
     fs::write(
         dir.join("module_geometry_fixture.i"),
         format!(
             "CODE_BASE=${CODE_BASE:x}\nDATA_BASE=${DATA_BASE:x}\nBSS_BASE=${BSS_BASE:x}\nCODE_BYTES={code_bytes}\nDATA_BYTES={data_bytes}\nRESULT_BYTES={}\n",
             expected.len()
-        ) + &format!("FRAGMENT_COUNT={}\nREGISTRY_FRAGMENT={}\nREGISTRY_KIND={}\nREGISTRY_EXTENT={}\nEXPECTED_RELOCATIONS={expected_relocations}\n", case.fragments.len(), case.fragments.len(), last[2], last[4]),
+        ) + &format!("FRAGMENT_COUNT={}\nREGISTRY_FRAGMENT={}\nREGISTRY_KIND={}\nREGISTRY_EXTENT={}\nEXPECTED_RELOCATIONS={expected_relocations}\nCOUNTER_RECIPE={}\nCOUNTER_RANGE={}\n", case.fragments.len(), case.fragments.len(), last[2], last[4], u8::from(!recipe_rows.is_empty()), u8::from(counter_register.is_some())),
     )
     .unwrap();
     Fixture {
@@ -318,10 +375,13 @@ fn probe(root: &Path, dir: &Path) -> Vec<u8> {
 #[test]
 fn native_module_geometry_host_assembles() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let build_root = std::env::var_os("OPFORGE_MODULE_GEOMETRY_BUILD_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.clone());
     for case in selected_cases() {
         let dir = scratch();
         prepare(&dir.0, case);
-        assert!(!probe(&root, &dir.0).is_empty());
+        assert!(!probe(&build_root, &dir.0).is_empty());
     }
 }
 
@@ -329,11 +389,14 @@ fn native_module_geometry_host_assembles() {
 #[ignore = "requires FS-UAE; actual producer and moved code/data/BSS alignment replay"]
 fn native_module_geometry_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let build_root = std::env::var_os("OPFORGE_MODULE_GEOMETRY_BUILD_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.clone());
     let mut failures = Vec::new();
     for selected in selected_cases() {
         let dir = scratch();
         let fixture = prepare(&dir.0, selected);
-        let image = probe(&root, &dir.0);
+        let image = probe(&build_root, &dir.0);
         let case = OpforgeNativeCliParityCase {
             name: "native-module-fragment-geometry",
             cpu_override: "68020",

@@ -210,29 +210,29 @@ ProbeProxy .res byte, records.ENTRY_BYTES
     );
     fs::write(dir.join("route_probe.asm"), overlay).unwrap();
     let harness = fs::read_to_string(
-        root.join("native/motorola68000/amigaos/tests/assembler/name_store_harness.asm"),
+        root.join("native/motorola68000/amigaos/tests/assembler/lexical_names_harness.asm"),
     )
     .unwrap();
     harness
         .replace(
-            "opforge.tests.assembler.name_store_harness",
+            "opforge.tests.assembler.lexical_names_harness",
             "opforge.tests.assembler.import_route_harness",
         )
         .replace(
-            ".use opforge.tests.assembler.name_store_probe as probe",
+            ".use opforge.tests.assembler.lexical_names_probe as probe",
             ".use route_probe as probe",
         )
         .replace("jsr probe.run", "jsr probe.probeRun")
-        .replace("name-store-probe", "import-route-probe")
+        .replace("lexical-names-probe", "import-route-probe")
 }
 
-fn image(root: &Path, dir: &Path, source: &str, reference: bool) -> Vec<u8> {
+fn image(root: &Path, dir: &Path, source: &str) -> Vec<u8> {
     use clap::Parser;
     use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
     let entry = dir.join("entry.asm");
     fs::write(&entry, source).unwrap();
     let native = root.join("native/motorola68000/amigaos");
-    let mut args = vec![
+    let args = vec![
         "opForge".into(),
         entry.to_string_lossy().into_owned(),
         "--cpu".into(),
@@ -244,9 +244,6 @@ fn image(root: &Path, dir: &Path, source: &str, reference: bool) -> Vec<u8> {
         "-M".into(),
         dir.to_string_lossy().into_owned(),
     ];
-    if reference {
-        args.extend(["-D".into(), "OPFORGE_REFERENCE_LOOKUP=1".into()]);
-    }
     let cli = Cli::parse_from(args);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(dir.into());
@@ -271,41 +268,37 @@ fn root() -> PathBuf {
 fn native_import_routes_host_assembles() {
     let root = root();
     let dir = scratch();
-    for reference in [false, true] {
-        let generated = source(&root, &dir.0);
-        let image = image(&root, &dir.0, &generated, reference);
-        assert!(!image.is_empty());
-    }
+    let generated = source(&root, &dir.0);
+    let image = image(&root, &dir.0, &generated);
+    assert!(!image.is_empty());
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; import routing cache and reference parity"]
+#[ignore = "requires configured FS-UAE; import routing cache and invalidation"]
 fn native_import_routes_fs_uae() {
     let root = root();
     let dir = scratch();
     let source = source(&root, &dir.0);
-    for reference in [false, true] {
-        let image = image(&root, &dir.0, &source, reference);
-        let case = OpforgeNativeCliParityCase {
-            name: "import-route-probe",
-            cpu_override: "68020",
-            extra_assembly_defines: &[],
-            source_override: Some(source.as_bytes()),
-            command_template: Some(""),
-            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
-            extra_guest_files: &[],
-            proof: OpforgeNativeCliProof::ExactArtifact {
-                relative_path: "Work/import-route-probe.bin",
-                rust_oracle: &[0x5a],
-            },
-        };
-        let _guard = fs_uae_native_cli_smoke_lock().lock().unwrap();
-        let outcome = run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
-            .unwrap_or_else(|error| panic!("fresh import route proof: {error}"));
-        let FsUaeSmokeOutcome::Completed { runs } = outcome else {
-            panic!("native execution required")
-        };
-        assert_eq!(runs.len(), 1);
-        assert!(runs[0].success && runs[0].protocol_completed && runs[0].exit_code == Some(0));
-    }
+    let image = image(&root, &dir.0, &source);
+    let case = OpforgeNativeCliParityCase {
+        name: "import-route-probe",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(source.as_bytes()),
+        command_template: Some(""),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &[],
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/import-route-probe.bin",
+            rust_oracle: &[0x5a],
+        },
+    };
+    let _guard = fs_uae_native_cli_smoke_lock().lock().unwrap();
+    let outcome = run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
+        .unwrap_or_else(|error| panic!("fresh import route proof: {error}"));
+    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
+        panic!("native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].success && runs[0].protocol_completed && runs[0].exit_code == Some(0));
 }

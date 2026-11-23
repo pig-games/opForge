@@ -8,7 +8,7 @@ pub const REGISTER_IDS: &[&str] = &[
     "x28", "x29", "x30", "x31",
 ];
 
-const ABI_REGISTER_ALIASES: &[(&str, u8)] = &[
+pub(super) const ABI_REGISTER_ALIASES: &[(&str, u8)] = &[
     ("zero", 0),
     ("ra", 1),
     ("sp", 2),
@@ -43,6 +43,24 @@ const ABI_REGISTER_ALIASES: &[(&str, u8)] = &[
     ("t5", 30),
     ("t6", 31),
 ];
+
+const fn register_names() -> [&'static str; REGISTER_IDS.len() + ABI_REGISTER_ALIASES.len()] {
+    let mut names = [""; REGISTER_IDS.len() + ABI_REGISTER_ALIASES.len()];
+    let mut index = 0;
+    while index < REGISTER_IDS.len() {
+        names[index] = REGISTER_IDS[index];
+        index += 1;
+    }
+    let mut alias = 0;
+    while alias < ABI_REGISTER_ALIASES.len() {
+        names[index] = ABI_REGISTER_ALIASES[alias].0;
+        index += 1;
+        alias += 1;
+    }
+    names
+}
+
+pub(super) const REGISTER_NAMES: &[&str] = &register_names();
 
 pub fn register_number(name: &str) -> Option<u8> {
     let lower = name.to_ascii_lowercase();
@@ -92,6 +110,13 @@ pub struct InstructionDescriptor {
     pub mnemonic: &'static str,
     pub class: InstructionClass,
     pub operands: OperandShape,
+    pub base: u32,
+}
+
+impl InstructionDescriptor {
+    pub(super) fn uses_shift_amount(&self) -> bool {
+        matches!(self.mnemonic, "slli" | "srli" | "srai")
+    }
 }
 
 use InstructionClass::{Branch, Fence, Jump, Load, Op, OpImmediate, Store, System, UpperImmediate};
@@ -105,241 +130,289 @@ pub const RV32IM_INSTRUCTION_TABLE: &[InstructionDescriptor] = &[
         mnemonic: "lui",
         class: UpperImmediate,
         operands: RdImmediate,
+        base: 0x00000037,
     },
     InstructionDescriptor {
         mnemonic: "auipc",
         class: UpperImmediate,
         operands: RdImmediate,
+        base: 0x00000017,
     },
     InstructionDescriptor {
         mnemonic: "jal",
         class: Jump,
         operands: RdTarget,
+        base: 0x0000006f,
     },
     InstructionDescriptor {
         mnemonic: "jalr",
         class: Jump,
         operands: RdMemory,
+        base: 0x00000067,
     },
     InstructionDescriptor {
         mnemonic: "beq",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00000063,
     },
     InstructionDescriptor {
         mnemonic: "bne",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00001063,
     },
     InstructionDescriptor {
         mnemonic: "blt",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00004063,
     },
     InstructionDescriptor {
         mnemonic: "bge",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00005063,
     },
     InstructionDescriptor {
         mnemonic: "bltu",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00006063,
     },
     InstructionDescriptor {
         mnemonic: "bgeu",
         class: Branch,
         operands: Rs1Rs2Target,
+        base: 0x00007063,
     },
     InstructionDescriptor {
         mnemonic: "lb",
         class: Load,
         operands: RdMemory,
+        base: 0x00000003,
     },
     InstructionDescriptor {
         mnemonic: "lh",
         class: Load,
         operands: RdMemory,
+        base: 0x00001003,
     },
     InstructionDescriptor {
         mnemonic: "lw",
         class: Load,
         operands: RdMemory,
+        base: 0x00002003,
     },
     InstructionDescriptor {
         mnemonic: "lbu",
         class: Load,
         operands: RdMemory,
+        base: 0x00004003,
     },
     InstructionDescriptor {
         mnemonic: "lhu",
         class: Load,
         operands: RdMemory,
+        base: 0x00005003,
     },
     InstructionDescriptor {
         mnemonic: "sb",
         class: Store,
         operands: Rs2Memory,
+        base: 0x00000023,
     },
     InstructionDescriptor {
         mnemonic: "sh",
         class: Store,
         operands: Rs2Memory,
+        base: 0x00001023,
     },
     InstructionDescriptor {
         mnemonic: "sw",
         class: Store,
         operands: Rs2Memory,
+        base: 0x00002023,
     },
     InstructionDescriptor {
         mnemonic: "addi",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00000013,
     },
     InstructionDescriptor {
         mnemonic: "slti",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00002013,
     },
     InstructionDescriptor {
         mnemonic: "sltiu",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00003013,
     },
     InstructionDescriptor {
         mnemonic: "xori",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00004013,
     },
     InstructionDescriptor {
         mnemonic: "ori",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00006013,
     },
     InstructionDescriptor {
         mnemonic: "andi",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00007013,
     },
     InstructionDescriptor {
         mnemonic: "slli",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00001013,
     },
     InstructionDescriptor {
         mnemonic: "srli",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x00005013,
     },
     InstructionDescriptor {
         mnemonic: "srai",
         class: OpImmediate,
         operands: RdRs1Immediate,
+        base: 0x40005013,
     },
     InstructionDescriptor {
         mnemonic: "add",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00000033,
     },
     InstructionDescriptor {
         mnemonic: "sub",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x40000033,
     },
     InstructionDescriptor {
         mnemonic: "sll",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00001033,
     },
     InstructionDescriptor {
         mnemonic: "slt",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00002033,
     },
     InstructionDescriptor {
         mnemonic: "sltu",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00003033,
     },
     InstructionDescriptor {
         mnemonic: "xor",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00004033,
     },
     InstructionDescriptor {
         mnemonic: "srl",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00005033,
     },
     InstructionDescriptor {
         mnemonic: "sra",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x40005033,
     },
     InstructionDescriptor {
         mnemonic: "or",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00006033,
     },
     InstructionDescriptor {
         mnemonic: "and",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x00007033,
     },
     InstructionDescriptor {
         mnemonic: "mul",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02000033,
     },
     InstructionDescriptor {
         mnemonic: "mulh",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02001033,
     },
     InstructionDescriptor {
         mnemonic: "mulhsu",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02002033,
     },
     InstructionDescriptor {
         mnemonic: "mulhu",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02003033,
     },
     InstructionDescriptor {
         mnemonic: "div",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02004033,
     },
     InstructionDescriptor {
         mnemonic: "divu",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02005033,
     },
     InstructionDescriptor {
         mnemonic: "rem",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02006033,
     },
     InstructionDescriptor {
         mnemonic: "remu",
         class: Op,
         operands: RdRs1Rs2,
+        base: 0x02007033,
     },
     InstructionDescriptor {
         mnemonic: "fence",
         class: Fence,
         operands: FenceOperands,
+        base: 0x0000000f,
     },
     InstructionDescriptor {
         mnemonic: "ecall",
         class: System,
         operands: None,
+        base: 0x00000073,
     },
     InstructionDescriptor {
         mnemonic: "ebreak",
         class: System,
         operands: None,
+        base: 0x00100073,
     },
 ];
 

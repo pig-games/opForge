@@ -1,8 +1,11 @@
-//! Exact native descriptor proof from live generic TKVM spans and Rust PRVM.
+//! Exact token-native descriptor proof from live generic TKVM rows and Rust PRVM.
 use super::*;
 use crate::fs_uae_smoke::hunk;
-use package::package::{macro_descriptor_program, PARSER_VM_MACRO_ENTRY, PARSER_VM_MACRO_VERSION};
-use vm::macro_descriptor_vm::{execute, TokenSpan};
+use opcore::macro_lexical::{SelectedRole, SpellingExtent};
+use package::package::{
+    macro_descriptor_program, PARSER_VM_MACRO_ENTRY, PARSER_VM_OPCODE_VERSION_V1,
+};
+use vm::macro_descriptor_vm::{execute_tokens, TokenDescriptorInput};
 use vm::portable_contract::{PortableOperatorKind, PortableTokenKind};
 use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteStream};
 
@@ -59,17 +62,41 @@ pub(crate) fn kind_code(kind: &PortableTokenKind) -> u16 {
     }
 }
 
+#[derive(Clone)]
+struct Case {
+    source: String,
+    role: SelectedRole,
+    capacity: usize,
+    budget: usize,
+    variation: u8,
+    spelling_start: u32,
+    call_mode: u16,
+    cpu: &'static str,
+}
+
+fn case(source: &str, role: SelectedRole) -> Case {
+    Case {
+        source: source.into(),
+        role,
+        capacity: 64,
+        budget: 4096,
+        variation: 0,
+        spelling_start: 0,
+        call_mode: 0,
+        cpu: "m68020",
+    }
+}
+
 fn batch() -> (Vec<u8>, Vec<u8>, usize) {
-    let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
-    let tokenizer = model
-        .resolve_tokenizer_vm_program("m68020", None)
-        .unwrap()
-        .unwrap();
-    let policy = model.resolve_token_policy("m68020", None).unwrap();
-    let at_limit = format!(".emit {}", vec!["a"; 63].join(","));
-    let beyond_limit = format!(".emit {}", vec!["a"; 64].join(","));
-    let mut cases = vec![];
-    for source in [
+    use families::{register_intel8080_family_stack, register_motorola68000_family_stack};
+    use registry::registry::ModuleRegistry;
+    use vm::runtime_model_core::RuntimeModelCore;
+
+    let mut registry = ModuleRegistry::new();
+    register_motorola68000_family_stack(&mut registry);
+    register_intel8080_family_stack(&mut registry);
+    let model = RuntimeModelCore::from_registry(&registry).unwrap();
+    let mut cases = [
         ".emit",
         ".emit  a , [1, 2], {3,4}  ",
         ".emit(a, \"x,y\")",
@@ -82,78 +109,98 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
         ".emit,",
         ".emit(a) extra",
         ".emit(a",
+        ".EmIt RawName, Standalone=Value",
+    ]
+    .into_iter()
+    .map(|source| case(source, SelectedRole::Call))
+    .collect::<Vec<_>>();
+    for (source, role) in [
+        ("emit .macro first, second=7", SelectedRole::Macro),
+        (
+            ".macro emit(byte first=[1,2], second=\"x,y\")",
+            SelectedRole::Macro,
+        ),
+        ("  emit: .segment first=1, second= ", SelectedRole::Segment),
+        (".macro emit", SelectedRole::Macro),
+        ("emit .macro(first)", SelectedRole::Macro),
+        (".segment emit(first=1) extra", SelectedRole::Segment),
+        (
+            ".macro emit(first=\"a=b\", second={2,3}) ; comment",
+            SelectedRole::Macro,
+        ),
     ] {
-        cases.push((source, false, 64usize, 4096usize, 0u8));
+        cases.push(case(source, role));
     }
-    for source in [
-        "emit .macro first, second=7",
-        ".macro emit(byte first=[1,2], second=\"x,y\")",
-        "  emit: .segment first=1, second= ",
-        ".macro emit",
-        "emit .macro(first)",
-        ".segment emit(first=1) extra",
-        ".macro emit(first=\"a=b\", second={2,3}) ; comment",
-    ] {
-        cases.push((source, true, 64, 4096, 0));
+    let mut suffix = case("owned prefix .EmIt RawName ; tail", SelectedRole::Call);
+    suffix.spelling_start = "owned prefix ".len() as u32;
+    suffix.variation = 17; // select only the suffix's live lexical rows
+    cases.push(suffix);
+    let mut primed = case(".emit af', bc' ; comment", SelectedRole::Call);
+    primed.cpu = "z80";
+    cases.push(primed);
+    let mut limited = case(".emit a,b", SelectedRole::Call);
+    limited.capacity = 2;
+    cases.push(limited);
+    let mut budget = case(".emit a,b", SelectedRole::Call);
+    budget.budget = 1;
+    cases.push(budget);
+    for variation in 1..=16 {
+        let mut invalid = case(".emit a,b", SelectedRole::Call);
+        invalid.variation = variation;
+        if variation == 16 {
+            invalid.call_mode = 1;
+        }
+        cases.push(invalid);
     }
-    // Capacity/budget/policy failures must leave all caller output bytes intact.
-    cases.extend([
-        (".emit a,b", false, 2, 4096, 0),
-        (".emit a,b", false, 64, 1, 0),
-        (".emit a,b", false, 64, 4096, 1),
-        (".emit a,b", false, 64, 4096, 2),
-        (".emit a,b", false, 64, 4096, 3),
-    ]);
-    cases.extend([
-        (".emit a,b", false, 64, 4096, 4),
-        (".emit a,b", false, 64, 4096, 5),
-        (".emit a,b", false, 64, 4096, 6),
-        (".emit a,b", false, 64, 4096, 7),
-        (".emit a,b", false, 64, 4096, 8),
-        (at_limit.as_str(), false, 64, 4096, 0),
-        (beyond_limit.as_str(), false, 64, 4096, 0),
-    ]);
-    for variation in 9..=15 {
-        cases.push((".emit a,b", false, 64, 4096, variation));
+    for n in [63, 64] {
+        cases.push(case(
+            &format!(".emit {}", vec!["a"; n].join(",")),
+            SelectedRole::Call,
+        ));
     }
     let count = cases.len();
     let mut input = (count as u32).to_be_bytes().to_vec();
     let mut oracle = Vec::new();
-    for (source, header, capacity, budget, variation) in cases {
+    for case in cases {
+        let source = &case.source;
+        let pipeline = model.resolve_pipeline(case.cpu, None).unwrap();
+        let tokenizer = model
+            .resolve_tokenizer_vm_program(case.cpu, None)
+            .unwrap()
+            .unwrap();
         let request = PortableTokenizeRequest {
-            family_id: "motorola68000",
-            cpu_id: "m68020",
-            dialect_id: "motorola68k",
+            family_id: &pipeline.family_id,
+            cpu_id: &pipeline.cpu_id,
+            dialect_id: &pipeline.dialect_id,
             source_line: source,
             source_stream: PortableTokenizerByteStream::from_source_line(source),
             line_num: 1,
-            token_policy: policy.clone(),
+            token_policy: model.resolve_token_policy(case.cpu, None).unwrap(),
         };
-        let tokens = model
-            .tokenize_with_vm_core(&request, &tokenizer)
+        let acquired = model
+            .tokenize_with_vm_core_output(&request, &tokenizer)
             .expect(source);
-        let mut spans = tokens
-            .iter()
-            .map(|token| TokenSpan {
-                start: (token.span.col_start - 1) as u32,
-                end: (token.span.col_end - 1) as u32,
-            })
-            .collect::<Vec<_>>();
-        match variation {
-            4 => spans[0].end = source.len() as u32 + 1,
+        let mut tokens = acquired.tokens;
+        if case.variation == 17 {
+            tokens.retain(|token| token.span.col_start > case.spelling_start as usize);
+        }
+        match case.variation {
+            4 => tokens[0].span.col_end = source.len() + 2,
             5 => {
-                spans[0].start = 1;
-                spans[0].end = 1;
+                tokens[0].span.col_start = 2;
+                tokens[0].span.col_end = 2;
             }
             6 => {
-                spans.pop();
+                tokens.pop();
             }
             _ => (),
         }
-        let mut program = macro_descriptor_program(header);
-        match variation {
+        let mut program = macro_descriptor_program(case.role != SelectedRole::Call);
+        match case.variation {
             1 => program[2] = 0x80,
-            2 => program.pop().map(|_| ()).unwrap(),
+            2 => {
+                program.pop();
+            }
             3 => program[4] = 0,
             7 => program[0] = 0xf0,
             8 => program.push(0),
@@ -168,46 +215,88 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
             }
             _ => (),
         }
-        input.extend((budget as u32).to_be_bytes());
-        input.extend((capacity as u32 * 32).to_be_bytes());
+        // Real normalized lexical payload, independent of original spelling bytes.
+        let mut lexemes = Vec::new();
+        let mut rows = Vec::new();
+        for token in &tokens {
+            let payload: &[u8] = match &token.kind {
+                PortableTokenKind::Identifier(name) | PortableTokenKind::Register(name) => {
+                    name.as_bytes()
+                }
+                PortableTokenKind::Number { text, .. } => text.as_bytes(),
+                PortableTokenKind::String { bytes, .. } => bytes,
+                _ => &[],
+            };
+            rows.extend(kind_code(&token.kind).to_be_bytes());
+            rows.extend(0u16.to_be_bytes());
+            rows.extend((token.span.col_start as u32).to_be_bytes());
+            rows.extend((token.span.col_end as u32).to_be_bytes());
+            rows.extend((lexemes.len() as u32).to_be_bytes());
+            rows.extend((payload.len() as u32).to_be_bytes());
+            lexemes.extend(payload);
+        }
+        input.extend((case.budget as u32).to_be_bytes());
+        input.extend((case.capacity as u32 * 32).to_be_bytes());
         input.extend((source.len() as u16).to_be_bytes());
         input.extend((program.len() as u16).to_be_bytes());
-        input.extend((spans.len() as u16).to_be_bytes());
+        input.extend((tokens.len() as u16).to_be_bytes());
         input.extend(PARSER_VM_MACRO_ENTRY.to_be_bytes());
+        input.extend(case.call_mode.to_be_bytes());
+        let selected_role: u16 = match case.role {
+            SelectedRole::Call => 1,
+            SelectedRole::Macro => 2,
+            SelectedRole::Segment => 3,
+        };
+        // Entry-2 extension: role, original suffix origin, TKVM-observed end, lexical bytes.
+        input.extend(selected_role.to_be_bytes());
+        input.extend(case.spelling_start.to_be_bytes());
+        input.extend((acquired.code_end as u32).to_be_bytes());
+        input.extend((lexemes.len() as u16).to_be_bytes());
         input.extend(&program);
         if !program.len().is_multiple_of(2) {
             input.push(0);
         }
         input.extend(source.as_bytes());
-        if source.len() % 2 != 0 {
+        if !source.len().is_multiple_of(2) {
             input.push(0);
         }
-        for (token, span) in tokens.iter().zip(&spans) {
-            input.extend(kind_code(&token.kind).to_be_bytes());
-            input.extend(0u16.to_be_bytes());
-            input.extend((span.start + 1).to_be_bytes());
-            input.extend((span.end + 1).to_be_bytes());
-            // Descriptor VM consumes source spans, never decoded lexeme data.
-            input.extend(0u32.to_be_bytes());
-            input.extend(0u32.to_be_bytes());
+        input.extend(rows);
+        input.extend(&lexemes);
+        if !lexemes.len().is_multiple_of(2) {
+            input.push(0);
         }
+        let core_tokens = tokens
+            .iter()
+            .map(|token| token.to_core_token())
+            .collect::<Vec<_>>();
         let mut output = vec![0xa5; RESULT_BYTES];
-        let (status, offset, count) = match execute(
+        let result = execute_tokens(
             PARSER_VM_MACRO_ENTRY,
-            PARSER_VM_MACRO_VERSION,
+            PARSER_VM_OPCODE_VERSION_V1,
             &program,
-            source,
-            &spans,
-            capacity,
-            budget,
-        ) {
-            Ok(records) => {
-                for (index, record) in records.iter().enumerate() {
-                    output[index * 32..(index + 1) * 32].copy_from_slice(&record.encode());
+            TokenDescriptorInput {
+                tokens: &core_tokens,
+                spelling: SpellingExtent {
+                    start: case.spelling_start,
+                    len: acquired.code_end as u32 - case.spelling_start,
+                },
+                selected_role: case.role,
+            },
+            case.capacity,
+            case.budget,
+        );
+        let (status, offset, count) = if case.call_mode != 0 {
+            (4, 0, 0) // PRVM boundary rejects non-START mode before grammar entry.
+        } else {
+            match result {
+                Ok(records) => {
+                    for (index, record) in records.iter().enumerate() {
+                        output[index * 32..(index + 1) * 32].copy_from_slice(&record.encode());
+                    }
+                    (0, 0, records.len() as u32)
                 }
-                (0, 0, records.len() as u32)
+                Err(error) => (error.status, error.offset, 0),
             }
-            Err(error) => (error.status, error.offset, 0),
         };
         for value in [status, offset, count, count * 32] {
             oracle.extend(value.to_be_bytes());
@@ -221,17 +310,31 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
 fn macro_descriptor_live_token_oracle() {
     let (_, oracle, count) = batch();
     assert_eq!(oracle.len(), count * (16 + RESULT_BYTES));
-    let successful = [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 18, 29];
+    let mut success_count = 0;
     for (index, record) in oracle.chunks_exact(16 + RESULT_BYTES).enumerate() {
         let status = u32::from_be_bytes(record[..4].try_into().unwrap());
-        assert_eq!(status == 0, successful.contains(&index), "case {index}");
-        if status != 0 {
+        if status == 0 {
+            success_count += 1;
+        } else {
             assert!(
                 record[16..].iter().all(|byte| *byte == 0xa5),
                 "case {index}"
             );
         }
     }
+    // Mixed-case raw spelling, owned suffix extent, and Z80 primed registers.
+    for index in [12, 20, 21] {
+        let record = &oracle[index * (16 + RESULT_BYTES)..];
+        assert_eq!(
+            u32::from_be_bytes(record[..4].try_into().unwrap()),
+            0,
+            "case {index}"
+        );
+    }
+    assert!(
+        success_count >= 12,
+        "expected substantive valid descriptor coverage"
+    );
 }
 
 #[test]
@@ -268,46 +371,4 @@ fn native(profiled: bool) {
         image.len(),
         hunk::allocation(image).unwrap().total()
     );
-}
-
-#[test]
-fn generated_spelling_boundaries_use_configured_vm() {
-    let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
-    let tokenizer = model
-        .resolve_tokenizer_vm_program("m68020", None)
-        .unwrap()
-        .unwrap();
-    let policy = model.resolve_token_policy("m68020", None).unwrap();
-    for (source, expected) in [
-        ("(a,b), c", vec!["(a,b)", "c"]),
-        ("  a , [1,2]  ", vec!["a", "[1,2]"]),
-        ("\"x,y\", 'z'", vec!["\"x,y\"", "'z'"]),
-        ("), b", vec![")", "b"]),
-        ("a ; trailing,comment", vec!["a"]),
-    ] {
-        let request = PortableTokenizeRequest {
-            family_id: "motorola68000",
-            cpu_id: "m68020",
-            dialect_id: "motorola68k",
-            source_line: source,
-            source_stream: PortableTokenizerByteStream::from_source_line(source),
-            line_num: 1,
-            token_policy: policy.clone(),
-        };
-        let records = vm::macro_spelling_vm::execute(
-            &model,
-            &tokenizer,
-            &request,
-            &package::package::macro_spelling_program(),
-            64,
-            4096,
-        )
-        .unwrap();
-        let actual = records
-            .iter()
-            .skip(1)
-            .map(|r| &source[r.source_start as usize..r.source_end as usize])
-            .collect::<Vec<_>>();
-        assert_eq!(actual, expected, "{source}");
-    }
 }

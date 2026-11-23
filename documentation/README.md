@@ -1,11 +1,17 @@
 # opForge documentation
 
+## Understanding the implementation
+
+- [Code guide](code-guide/README.md): current architecture, Rust crates, native modules, packages and ownership
+- [Guided code course](code-guide/course/README.md): eighteen 15–20 minute lessons, Rust first and then native counterparts
+
 ## Using opForge
 
 - [Project overview and setup](../README.md)
 - [Language and assembler reference](opForge-reference-manual.md)
 - [Examples](../examples/)
 - [Native implementation and usage](../native/README.md)
+- [Inspect and exercise native stored modules in Rust](architecture/native-stored-module-rust.md)
 
 ## Library and contributor references
 

@@ -163,7 +163,7 @@ templateOriginTarget	.block
 	movea.l a3, a0
 	bsr.w templateOriginEntry
 	beq.w bad
-	btst #0, records.Entry.TemplateFlags+1(a3)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
 	beq.w bad
 	moveq #0, d0
 	bra.w done

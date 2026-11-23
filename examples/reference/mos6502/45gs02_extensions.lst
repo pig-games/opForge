@@ -36,7 +36,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            0A00      prv  lbl 
+_45gs02_extensions.start  0A00      prv  lbl 
 
 Total memory is 26 bytes
 

@@ -13,9 +13,10 @@ High	.long ?
 Kind	.long ?
 Defined	.byte ?
 Section	.byte ?
-Reserved	.word ?
+ExecutionFacts	.byte ?
+Reserved	.byte ?
 	.endstruct
-CELL_BYTES = Cell.Reserved+2
+CELL_BYTES = Cell.Reserved+1
 CELL_SHIFT = 4
 MAX_CELLS = memory.LIMIT/CELL_BYTES
 State	.struct
@@ -133,14 +134,20 @@ next
 	movea.l pkg.Context.Owner(a3), a0
 	tst.l d7
 	bne.w restore
+captureValue
+	movea.l pkg.Context.Owner(a3), a0
+	jsr values.getExecutionFacts
+	bne.w done
+	move.b d2, Cell.ExecutionFacts(a5)
+	movea.l pkg.Context.Owner(a3), a0
 	move.l a0, d0
-	beq.w scalarCapture
+	beq.w captureScalarKind
 	jsr values.getKind
 	bne.w done
-	bra.w captureValue
-scalarCapture
+	bra.w captureKindReady
+captureScalarKind
 	moveq #values.SCALAR, d2
-captureValue
+captureKindReady
 	move.l runtime.Value.Low(a1), Cell.Low(a5)
 	move.l runtime.Value.High(a1), Cell.High(a5)
 	move.l d2, Cell.Kind(a5)
@@ -162,6 +169,14 @@ restoreKind
 	jsr values.setKind
 	bne.w done
 restoreValue
+	movea.l pkg.Context.Owner(a3), a0
+	move.l a0, d0
+	beq.w restoreFinalized
+	moveq #0, d2
+	move.b Cell.ExecutionFacts(a5), d2
+	jsr values.setExecutionFacts
+	bne.w done
+restoreFinalized
 	move.l Cell.Low(a5), runtime.Value.Low(a1)
 	move.l Cell.High(a5), runtime.Value.High(a1)
 	move.b Cell.Defined(a5), 0(a2, d1.l)
@@ -183,5 +198,31 @@ done
 	tst.l d0
 	rts
 	.bend  ; transfer
+; A1=BE16 direct IDs,D1=count,A2=Context. Clear execution facts after
+; restoring a retained iteration. Values remain available for layout estimates.
+; D0/CCR=status; others preserved.
+clearFinalized	.block
+	movem.l d1-d3/a0-a1, -(sp)
+	move.l d1, d3
+	movea.l pkg.Context.Owner(a2), a0
+	move.l a0, d0
+	beq.w good
+next
+	tst.l d3
+	beq.w good
+	moveq #0, d1
+	move.w (a1)+, d1
+	moveq #0, d2
+	jsr values.setFinalized
+	bne.w done
+	subq.l #1, d3
+	bra.w next
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/a0-a1
+	tst.l d0
+	rts
+	.bend  ; clearFinalized
 	.endsection
 	.endmodule

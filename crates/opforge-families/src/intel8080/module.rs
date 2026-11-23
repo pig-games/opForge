@@ -57,6 +57,10 @@ impl FamilyModule for Intel8080FamilyModule {
         FAMILY_REGISTER_IDS
     }
 
+    fn register_encodings(&self) -> Vec<package::RegisterEncodingDescriptor> {
+        super::package_programs::byte_register_encodings()
+    }
+
     fn form_mnemonics(&self) -> Vec<String> {
         family_form_mnemonics()
     }
@@ -64,10 +68,16 @@ impl FamilyModule for Intel8080FamilyModule {
     fn mode_selectors(
         &self,
     ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
-        Ok(super::package_programs::no_operand_mode_selectors(
+        let mut selectors = super::package_programs::no_operand_mode_selectors(
             types::hierarchy::ScopedOwner::Family(FAMILY_ID.as_str().to_owned()),
             super::FAMILY_INSTRUCTION_TABLE,
-        ))
+        );
+        selectors.extend(super::package_programs::word_mode_selectors(
+            super::FAMILY_INSTRUCTION_TABLE,
+        ));
+        selectors.extend(super::package_programs::byte_alu_mode_selectors());
+        selectors.extend(super::package_programs::immediate_port_selectors());
+        Ok(selectors)
     }
 
     fn value_programs(
@@ -79,7 +89,9 @@ impl FamilyModule for Intel8080FamilyModule {
     fn semantic_programs(
         &self,
     ) -> Result<Vec<package::SemanticProgramDescriptor>, package::OpcpuCodecError> {
-        super::package_programs::semantic_programs()
+        let mut programs = super::package_programs::semantic_programs()?;
+        programs.extend(crate::z80::package_programs::semantic_programs()?);
+        Ok(programs)
     }
 
     fn operand_record_programs(
@@ -168,6 +180,12 @@ impl DialectModule for ZilogDialect {
 
     fn form_mnemonics(&self) -> Vec<String> {
         zilog_dialect_mnemonics()
+    }
+
+    fn mode_selectors(
+        &self,
+    ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
+        Ok(crate::z80::package_programs::zilog_mode_selectors())
     }
 
     fn map_mnemonic(

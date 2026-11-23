@@ -14,14 +14,8 @@ SIZE = values.StructRecord.SIZE
 FIELDS = HEADER_BYTES
 	.section code, kind=code
 ; A0=Owner,D0=nominal ID,D1=size,A1=external SchemaField array,D3=count,
-; D4=source bytes. D0/CCR=status,D2=offset; others preserved. No source may
-; alias the destination block. Type schemas contain no pointers or child values.
-appendType	.block
-	movem.l d1/d3-d7/a0-a4, -(sp)
-	lea values.Owner.Arena(a0), a2
-	bra.w typeAppend
-	.bend  ; appendType
-; Same ABI as appendType; offset addresses retained Owner.Seeds.
+; D4=source bytes. D0/CCR=status,D2=offset in retained Owner.Seeds; others
+; preserved. Source must not alias destination; schemas contain no child values.
 appendSeed	.block
 	movem.l d1/d3-d7/a0-a4, -(sp)
 	lea values.Owner.Seeds(a0), a2
@@ -46,7 +40,7 @@ typeAppend	.block
 	moveq #TYPE, d7
 	bra.w append
 	.bend  ; typeAppend
-; Saved public register set is common to all three construction entry points.
+; Saved public register set is common to both construction entry points.
 append	.block
 	move.l d0, d3
 	cmp.l values.Owner.Count(a0), d3

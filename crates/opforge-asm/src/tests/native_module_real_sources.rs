@@ -4,31 +4,31 @@ use super::{private_oracle, private_pipeline_native_cases, PrivateCase, PRIVATE_
 const MEMORY: &str = include_str!("../../../../native/motorola68000/amigaos/platform/memory.asm");
 const INCLUDES: [(&str, &str); 7] = [
     (
-        "library/memory_telemetry.i",
+        "debug/memory_telemetry.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/memory_telemetry.i"),
     ),
     (
-        "library/memory_telemetry_noop.i",
+        "debug/memory_telemetry_noop.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/memory_telemetry_noop.i"),
     ),
     (
-        "library/capture_telemetry.i",
+        "debug/capture_telemetry.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/capture_telemetry.i"),
     ),
     (
-        "library/capture_telemetry_noop.i",
+        "debug/capture_telemetry_noop.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/capture_telemetry_noop.i"),
     ),
     (
-        "library/capture_lifetime.i",
+        "debug/capture_lifetime.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/capture_lifetime.i"),
     ),
     (
-        "library/hotspot_telemetry.i",
+        "debug/hotspot_telemetry.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/hotspot_telemetry.i"),
     ),
     (
-        "library/hotspot_telemetry_noop.i",
+        "debug/hotspot_telemetry_noop.i",
         include_str!("../../../../native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i"),
     ),
 ];
@@ -42,6 +42,10 @@ fn memory_case() -> PrivateCase {
             ),
         ),
         ("library/binary_memory.asm", MEMORY.into()),
+        (
+            "library/library_vectors.asm",
+            include_str!("../../../../native/motorola68000/amigaos/platform/library_vectors.asm").into(),
+        ),
     ];
     files.extend(INCLUDES.map(|(path, source)| (path, source.into())));
     PrivateCase {

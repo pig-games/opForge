@@ -7,10 +7,10 @@ use super::*;
 use crate::native_runtime_package::prepare_package;
 
 const PACKAGE_HEADER_BYTES: usize = crate::native_runtime_package::HEADER;
-const BRANCH_PLAN_OFFSET: usize = 220;
-const BRANCH_PLAN_BYTES_OFFSET: usize = 224;
-const TEXT_PLAN_OFFSET: usize = 228;
-const TEXT_PLAN_BYTES_OFFSET: usize = 232;
+const BRANCH_PLAN_OFFSET: usize = 204;
+const BRANCH_PLAN_BYTES_OFFSET: usize = 208;
+const TEXT_PLAN_OFFSET: usize = 212;
+const TEXT_PLAN_BYTES_OFFSET: usize = 216;
 use crate::fs_uae_smoke::FsUaeSmokeOutcome;
 use vm::runtime_model_core::RuntimeModelCore;
 
@@ -135,12 +135,14 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         let long =
             |offset| u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
         let word = |offset| u16::from_be_bytes(bytes[offset..offset + 2].try_into().unwrap());
-        let target_offset = long(124);
-        let target_bytes = usize::from(word(128));
+        let target_offset = long(108);
+        let target_bytes = usize::from(word(112));
         let runtime_bytes = long(72);
         let expected = format!("{cpu}--{}", resolved.dialect_id);
-        assert_eq!(&bytes[..4], b"BS38");
-        use crate::native_runtime_package::{STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH};
+        assert_eq!(&bytes[..4], b"BS52");
+        use crate::native_runtime_package::{
+            OPERAND_SOURCE_PLAN, STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH,
+        };
         for (field, expected) in [
             (
                 STATEMENT_COMPILE,
@@ -163,8 +165,8 @@ fn binary_source_runtime_target_identity_is_relocatable() {
             &bytes[statement_head..statement_head + 8],
             package::statement_program::head_program(ids)
         );
-        let expression_offset = long(200);
-        let expression_bytes = long(204);
+        let expression_offset = long(184);
+        let expression_bytes = long(188);
         assert!(expression_offset >= PACKAGE_HEADER_BYTES && expression_offset % 2 == 0);
         assert_eq!(
             &bytes[expression_offset..expression_offset + expression_bytes],
@@ -172,14 +174,15 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         );
         assert!(expression_offset + expression_bytes <= runtime_bytes);
         let rows_offset = long(16);
-        assert!(rows_offset >= PACKAGE_HEADER_BYTES);
-        assert_eq!((rows_offset - PACKAGE_HEADER_BYTES) % 4, 0);
-        assert_eq!(word(130) & 2 != 0, rows_offset > PACKAGE_HEADER_BYTES);
-        assert_eq!(word(188), package::PARSER_VM_MACRO_VERSION);
-        assert_eq!(word(190), 0);
-        let loop_offset = long(212);
-        assert!(loop_offset >= PACKAGE_HEADER_BYTES && loop_offset + long(216) <= runtime_bytes);
-        assert_eq!(long(216), 17);
+        let paths_offset = PACKAGE_HEADER_BYTES.next_multiple_of(4);
+        assert!(rows_offset >= paths_offset);
+        assert_eq!(rows_offset % 4, 0);
+        assert_eq!(word(114) & 2 != 0, rows_offset > paths_offset);
+        assert_eq!(word(96), 0);
+        assert_eq!(long(172), 0);
+        let loop_offset = long(196);
+        assert!(loop_offset >= PACKAGE_HEADER_BYTES && loop_offset + long(200) <= runtime_bytes);
+        assert_eq!(long(200), 17);
         let branch_offset = long(BRANCH_PLAN_OFFSET);
         let branch_bytes = long(BRANCH_PLAN_BYTES_OFFSET);
         assert!(branch_bytes == 0 || branch_offset >= PACKAGE_HEADER_BYTES);
@@ -208,7 +211,7 @@ fn binary_source_runtime_target_identity_is_relocatable() {
                 loop_names[6]
             )
         );
-        let declaration_offset = long(180);
+        let declaration_offset = long(164);
         let heads = [2, 5, 8].map(|slot| {
             u16::from_be_bytes(
                 bytes[declaration_offset + slot..declaration_offset + slot + 2]
@@ -222,7 +225,7 @@ fn binary_source_runtime_target_identity_is_relocatable() {
                 .unwrap(),
         );
         let declaration_program = package::packed_declaration_program(heads, repeat_name);
-        assert_eq!(long(184), declaration_program.len());
+        assert_eq!(long(168), declaration_program.len());
         assert_eq!(
             &bytes[declaration_offset..declaration_offset + declaration_program.len()],
             declaration_program
@@ -231,31 +234,27 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         // Both pipelines distinguish plain scalar operands from indirect
         // wrappers. M68k's absolute-memory MOVE fallback must retain that
         // distinction before testing its scalar destination projection.
-        assert_eq!(word(130) & 1, 1);
-        assert_eq!(word(130) & !3, 0);
+        assert_eq!(word(114) & 1, 1);
+        assert_eq!(word(114) & !3, 0);
         assert!(target_offset >= PACKAGE_HEADER_BYTES);
         assert_eq!(target_bytes, expected.len());
         assert_eq!(
             &bytes[target_offset..target_offset + target_bytes],
             expected.as_bytes()
         );
-        assert_eq!(long(144), (target_offset + target_bytes + 1) & !1);
-        assert_eq!(long(148), 16);
-        assert_eq!(long(160), long(144) + long(148));
-        assert_eq!(long(168), long(160) + long(164) * 8);
-        assert_eq!(long(172), 4);
+        assert_eq!(long(128), (target_offset + target_bytes + 1) & !1);
+        assert_eq!(long(132), 18);
+        assert_eq!(long(144), long(128) + long(132));
+        assert_eq!(long(152), long(144) + long(148) * 8);
+        assert_eq!(long(156), 4);
+        assert_eq!(long(160), 0);
         assert_eq!(
-            word(176),
-            package::PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT
-        );
-        assert_eq!(word(178), 0);
-        assert_eq!(
-            &bytes[long(168)..long(168) + long(172)],
+            &bytes[long(152)..long(152) + long(156)],
             package::inline_head_policy_program()
         );
-        assert_eq!(long(212), long(168) + long(172));
-        assert_eq!(long(216), 17);
-        assert_eq!(long(BRANCH_PLAN_OFFSET), (long(212) + long(216) + 1) & !1);
+        assert_eq!(long(196), long(152) + long(156));
+        assert_eq!(long(200), 17);
+        assert_eq!(long(BRANCH_PLAN_OFFSET), (long(196) + long(200) + 1) & !1);
         assert_eq!(
             long(BRANCH_PLAN_BYTES_OFFSET),
             package::PACKED_BRANCH_PROGRAM_BYTES
@@ -265,32 +264,51 @@ fn binary_source_runtime_target_identity_is_relocatable() {
             (long(BRANCH_PLAN_OFFSET) + long(BRANCH_PLAN_BYTES_OFFSET) + 1) & !1
         );
         assert_eq!(
-            long(180),
+            long(164),
             (long(TEXT_PLAN_OFFSET) + long(TEXT_PLAN_BYTES_OFFSET) + 1) & !1
         );
-        let declaration_end = (long(180) + long(184) + 1) & !1;
-        let state_end = if long(192) == 0 {
-            assert_eq!(long(196), 0);
+        let declaration_end = (long(164) + long(168) + 1) & !1;
+        let state_end = if long(176) == 0 {
+            assert_eq!(long(180), 0);
             declaration_end
         } else {
-            assert_eq!(long(192), declaration_end);
-            long(192) + long(196)
+            assert_eq!(long(176), declaration_end);
+            long(176) + long(180)
         };
         assert_eq!(expression_offset, (state_end + 1) & !1);
+        let operand_source_offset = long(OPERAND_SOURCE_PLAN);
+        let operand_source_bytes = long(OPERAND_SOURCE_PLAN + 4);
         assert_eq!(
-            runtime_bytes,
+            operand_source_offset,
             (expression_offset + expression_bytes + 1) & !1
         );
+        let numeric =
+            vm::binary_source_package::BinarySourcePackage::prepare(&core, &resolved).unwrap();
         assert_eq!(
-            word(142),
+            &bytes[operand_source_offset..operand_source_offset + operand_source_bytes],
+            numeric.operand_source_plan
+        );
+        assert_eq!(
+            runtime_bytes,
+            (operand_source_offset + operand_source_bytes + 1) & !1
+        );
+        assert_eq!(
+            word(126),
             core.cpu_execution_properties(cpu)
                 .unwrap()
                 .unwrap()
                 .word_size_bytes as u16
         );
         assert_eq!(
-            &bytes[long(144)..long(160)],
-            package::packed_data_program(word(140), word(52), word(54), word(56), word(142))
+            &bytes[long(128)..long(144)],
+            package::packed_data_program(
+                word(124),
+                word(194),
+                word(52),
+                word(54),
+                word(56),
+                word(126)
+            )
         );
         assert_eq!(long(8), runtime_bytes);
 
@@ -298,8 +316,8 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         let mut embedded = vec![0xa5; 19];
         embedded.extend_from_slice(&bytes[..runtime_bytes]);
         let moved = &embedded[19..];
-        let moved_offset = u32::from_be_bytes(moved[124..128].try_into().unwrap()) as usize;
-        let moved_bytes = usize::from(u16::from_be_bytes(moved[128..130].try_into().unwrap()));
+        let moved_offset = u32::from_be_bytes(moved[108..112].try_into().unwrap()) as usize;
+        let moved_bytes = usize::from(u16::from_be_bytes(moved[112..114].try_into().unwrap()));
         assert_eq!(
             &moved[moved_offset..moved_offset + moved_bytes],
             expected.as_bytes()
@@ -328,12 +346,13 @@ fn binary_source_packages_prepare() {
     for cpu in ["m6502", "m68000", "m68040", "m68080"] {
         let resolved = core.resolve_pipeline(cpu, None).unwrap();
         let bytes = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&bytes[..4], b"BS38");
+        assert_eq!(&bytes[..4], b"BS52");
         assert_eq!(long(&bytes, 4), bytes.len());
-        let builtin_len = u16::from_be_bytes(bytes[208..210].try_into().unwrap());
+        let builtin_len = u16::from_be_bytes(bytes[192..194].try_into().unwrap());
         assert!(builtin_len < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
-        assert_eq!(&bytes[210..212], &[0, 0]);
-        let declaration = long(&bytes, 180);
+        let fill_id = u16::from_be_bytes(bytes[194..196].try_into().unwrap());
+        assert!(fill_id < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
+        let declaration = long(&bytes, 164);
         let repeat_id = u16::from_be_bytes(
             bytes[declaration + 11..declaration + 13]
                 .try_into()
@@ -382,8 +401,8 @@ fn binary_source_packages_prepare() {
         assert!((PACKAGE_HEADER_BYTES..=bytes.len()).contains(&runtime_bytes));
         let numeric =
             vm::binary_source_package::BinarySourcePackage::prepare(&core, &resolved).unwrap();
-        let state_offset = long(&bytes, 192);
-        let state_bytes = long(&bytes, 196);
+        let state_offset = long(&bytes, 176);
+        let state_bytes = long(&bytes, 180);
         if numeric.state.defaults.is_empty() {
             assert_eq!((state_offset, state_bytes), (0, 0));
             assert!(numeric.candidates.iter().all(|c| c.state_guard == 0));
@@ -420,10 +439,13 @@ fn binary_source_packages_prepare() {
                     .unwrap()
                     .to_string();
                 let roles = bytes[dictionary + 5];
-                if roles == 4 {
-                    assert!(state_bindings.insert(spelling, id).is_none());
-                } else {
-                    assert!(bindings.insert(spelling, (id, roles)).is_none());
+                match roles {
+                    4 => assert!(state_bindings.insert(spelling, id).is_none()),
+                    32 => {
+                        assert_eq!(id, u16::from_be_bytes(bytes[60..62].try_into().unwrap()));
+                        assert_eq!(bytes[dictionary + 4], 0);
+                    }
+                    _ => assert!(bindings.insert(spelling, (id, roles)).is_none()),
                 }
                 dictionary = (dictionary + 6 + length + 1) & !1;
             }
@@ -438,22 +460,30 @@ fn binary_source_packages_prepare() {
                     bindings[&numeric.names[directive.head as usize]].0,
                     directive.head
                 );
-                let arguments_offset = long(plan, directive_rows + directive_index * 12 + 8);
-                for (argument_index, argument) in directive.arguments.iter().enumerate() {
-                    assert_eq!(argument.kind, 0);
-                    let id = argument.matched as u16;
-                    let bound = state_bindings[&numeric.names[id as usize]];
-                    assert_eq!(bound, id);
-                    assert_eq!(
-                        long(plan, arguments_offset + argument_index * 12 + 4),
-                        usize::from(bound)
-                    );
+                let options_offset = long(plan, directive_rows + directive_index * 12 + 8);
+                let check_names = |offset: usize, ids: &[u16]| {
+                    for (index, &id) in ids.iter().enumerate() {
+                        let entry = offset + index * 2;
+                        assert_eq!(state_bindings[&numeric.names[usize::from(id)]], id);
+                        assert_eq!(
+                            u16::from_be_bytes(plan[entry..entry + 2].try_into().unwrap()),
+                            id
+                        );
+                    }
+                };
+                for (index, option) in directive.options.iter().enumerate() {
+                    let option_row = options_offset + index * 16;
+                    check_names(long(plan, option_row + 8), &option.names);
+                    let rules_offset = long(plan, option_row + 12);
+                    for (index, rule) in option.rules.iter().enumerate() {
+                        check_names(long(plan, rules_offset + index * 24 + 20), &rule.names);
+                    }
                 }
             }
         }
         assert_eq!(runtime_bytes % 2, 0);
-        let fragments = long(&bytes, 116);
-        let fragment_bytes = long(&bytes, 120);
+        let fragments = long(&bytes, 100);
+        let fragment_bytes = long(&bytes, 104);
         assert!(fragments >= runtime_bytes);
         assert_eq!(
             &bytes[fragments..fragments + fragment_bytes],
@@ -469,7 +499,11 @@ fn binary_source_packages_prepare() {
         for (offset, count, width) in [
             (rows, row_count, crate::native_runtime_package::ROW),
             (registers, register_count, 6),
-            (programs, program_count, 12),
+            (
+                programs,
+                program_count,
+                crate::native_runtime_package::PROGRAM_BYTES,
+            ),
         ] {
             assert!(offset >= PACKAGE_HEADER_BYTES);
             assert!(offset + count * width <= runtime_bytes);
@@ -478,7 +512,10 @@ fn binary_source_packages_prepare() {
         let mut runtime_references = vec![
             (rows, row_count * crate::native_runtime_package::ROW),
             (registers, register_count * 6),
-            (programs, program_count * 12),
+            (
+                programs,
+                program_count * crate::native_runtime_package::PROGRAM_BYTES,
+            ),
         ];
         for index in 0..row_count {
             let row = rows + index * crate::native_runtime_package::ROW;
@@ -487,7 +524,10 @@ fn binary_source_packages_prepare() {
             let inputs = long(&bytes, row + 12);
             let exclusions = long(&bytes, row + 24);
             if exclusions != 0 {
-                assert!(exclusions >= programs + program_count * 12);
+                assert!(
+                    exclusions
+                        >= programs + program_count * crate::native_runtime_package::PROGRAM_BYTES
+                );
                 assert!(exclusions + 2 <= runtime_bytes);
                 let count =
                     u16::from_be_bytes(bytes[exclusions..exclusions + 2].try_into().unwrap())
@@ -504,23 +544,38 @@ fn binary_source_packages_prepare() {
             let table = u16::from_be_bytes(bytes[row + 28..row + 30].try_into().unwrap());
             if bytes[row + 5] == 7 || (bytes[row + 5] == 9 && table != u16::MAX) {
                 assert!(usize::from(table) < program_count);
-                assert_eq!(&bytes[programs + usize::from(table) * 12..][..2], &[0, 1]);
+                assert_eq!(
+                    &bytes[programs
+                        + usize::from(table) * crate::native_runtime_package::PROGRAM_BYTES..][..2],
+                    &crate::native_runtime_package::PROGRAM_TABLE.to_be_bytes()
+                );
             } else {
                 assert_eq!(table, u16::MAX);
             }
             if input_count == 0 {
                 assert_eq!(inputs, 0);
             } else {
-                assert!(inputs >= programs + program_count * 12);
+                assert!(
+                    inputs
+                        >= programs + program_count * crate::native_runtime_package::PROGRAM_BYTES
+                );
                 assert!(inputs + input_count * 12 <= runtime_bytes);
                 runtime_references.push((inputs, input_count * 12));
             }
         }
         for index in 0..program_count {
-            let program = programs + index * 12;
-            let offset = long(&bytes, program + 4);
-            let length = long(&bytes, program + 8);
-            assert!(offset >= programs + program_count * 12);
+            let program = programs + index * crate::native_runtime_package::PROGRAM_BYTES;
+            let offset = long(
+                &bytes,
+                program + crate::native_runtime_package::PROGRAM_OFFSET,
+            );
+            let length = long(
+                &bytes,
+                program + crate::native_runtime_package::PROGRAM_LENGTH,
+            );
+            assert!(
+                offset >= programs + program_count * crate::native_runtime_package::PROGRAM_BYTES
+            );
             assert!(offset + length <= runtime_bytes);
             runtime_references.push((offset, length));
         }
@@ -532,11 +587,8 @@ fn binary_source_packages_prepare() {
         let macro_call_bytes = long(&bytes, 84);
         let macro_header = long(&bytes, 88);
         let macro_header_bytes = long(&bytes, 92);
-        let macro_packed = long(&bytes, 100);
-        let macro_packed_bytes = long(&bytes, 104);
-        let macro_spelling = long(&bytes, 108);
-        let macro_spelling_bytes = long(&bytes, 112);
-        assert_eq!(u16::from_be_bytes(bytes[96..98].try_into().unwrap()), 2);
+        // MacroReserved no longer carries a PRVM program version.
+        assert_eq!(u16::from_be_bytes(bytes[96..98].try_into().unwrap()), 0);
         let for_id = u16::from_be_bytes(bytes[66..68].try_into().unwrap());
         let endfor_id = u16::from_be_bytes(bytes[98..100].try_into().unwrap());
         let name_count = u16::from_be_bytes(bytes[62..64].try_into().unwrap());
@@ -544,12 +596,8 @@ fn binary_source_packages_prepare() {
         assert_ne!(for_id, endfor_id);
         let expected_call = package::macro_descriptor_program(false);
         let expected_header = package::macro_descriptor_program(true);
-        let expected_packed = package::packed_macro_call_program();
-        let expected_spelling = package::macro_spelling_program();
         assert_eq!(macro_call_bytes, expected_call.len());
         assert_eq!(macro_header_bytes, expected_header.len());
-        assert_eq!(macro_packed_bytes, expected_packed.len());
-        assert_eq!(macro_spelling_bytes, expected_spelling.len());
         assert_eq!(
             &bytes[macro_call..macro_call + macro_call_bytes],
             expected_call
@@ -558,26 +606,16 @@ fn binary_source_packages_prepare() {
             &bytes[macro_header..macro_header + macro_header_bytes],
             expected_header
         );
-        assert_eq!(
-            &bytes[macro_packed..macro_packed + macro_packed_bytes],
-            expected_packed
-        );
-        assert_eq!(
-            &bytes[macro_spelling..macro_spelling + macro_spelling_bytes],
-            expected_spelling
-        );
         assert!(macro_call >= tokenizer + tokenizer_bytes);
         assert!(macro_call + macro_call_bytes <= macro_header);
-        assert!(macro_header + macro_header_bytes <= macro_packed);
-        assert!(macro_packed + macro_packed_bytes <= macro_spelling);
-        assert!(macro_spelling + macro_spelling_bytes <= bytes.len());
-        let file_plan = long(&bytes, 132);
-        let file_plan_bytes = long(&bytes, 136);
+        assert!(macro_header + macro_header_bytes <= bytes.len());
+        let file_plan = long(&bytes, 116);
+        let file_plan_bytes = long(&bytes, 120);
         assert_eq!(
             file_plan_bytes,
             package::packed_file_program(&[(0, 1), (1, 2)]).len()
         );
-        assert!(file_plan >= macro_spelling + macro_spelling_bytes);
+        assert!(file_plan >= macro_header + macro_header_bytes);
         assert!(file_plan + file_plan_bytes <= bytes.len());
         assert!(dictionary >= runtime_bytes);
         assert!(tokenizer >= dictionary);
@@ -1040,15 +1078,15 @@ fn compact_cli_self_host_entry_readiness_fs_uae() {
 #[ignore = "requires configured FS-UAE; isolate the next full self-host source module"]
 fn compact_cli_self_host_descriptor_module_fs_uae() {
     let root = workspace_root().join("native/motorola68000/amigaos");
+    let request = fs::read(root.join("vm/prvm/request.asm")).unwrap();
     let descriptor = fs::read(root.join("vm/prvm/macro_descriptors.asm")).unwrap();
-    let packed_macro = fs::read(root.join("vm/prvm/packed_macro.asm")).unwrap();
-    let entry = b".module descriptor_probe\n.cpu m68020\n.use opforge.vm.prvm.macro_descriptors as desc\n.use opforge.vm.prvm.packed_macro as packed\n.section entry, kind=code\n.long desc.State.ListEnd,packed.State.ListEnd\n.endsection\n.output \"build/descriptors.hunk\", format=hunk, sections=entry,code\n.endmodule\n";
+    let entry = b".module descriptor_probe\n.cpu m68020\n.use opforge.vm.prvm.macro_descriptors as desc\n.section entry, kind=code\n.long desc.State.ListEnd\n.endsection\n.output \"build/descriptors.hunk\", format=hunk, sections=entry,code\n.endmodule\n";
     let abi = fs::read(root.join("vm/prvm/abi.asm")).unwrap();
     let telemetry = fs::read(root.join("debug/telemetry_macros.i")).unwrap();
     let telemetry_noop = fs::read(root.join("debug/telemetry_macros_noop.i")).unwrap();
     let oracle_dir = create_temp_dir("compact-self-host-descriptor-oracle");
     fs::create_dir_all(oracle_dir.join("experimental")).unwrap();
-    fs::create_dir_all(oracle_dir.join("prvm")).unwrap();
+    fs::create_dir_all(oracle_dir.join("vm/prvm")).unwrap();
     fs::create_dir_all(oracle_dir.join("debug")).unwrap();
     let input = oracle_dir.join("experimental/probe.asm");
     fs::write(&input, entry).unwrap();
@@ -1057,7 +1095,7 @@ fn compact_cli_self_host_descriptor_module_fs_uae() {
         &descriptor,
     )
     .unwrap();
-    fs::write(oracle_dir.join("vm/prvm/packed_macro.asm"), &packed_macro).unwrap();
+    fs::write(oracle_dir.join("vm/prvm/request.asm"), &request).unwrap();
     fs::write(oracle_dir.join("vm/prvm/abi.asm"), &abi).unwrap();
     fs::write(oracle_dir.join("debug/telemetry_macros.i"), &telemetry).unwrap();
     fs::write(
@@ -1071,7 +1109,7 @@ fn compact_cli_self_host_descriptor_module_fs_uae() {
         "--cpu".to_string(),
         "68020".to_string(),
         "-M".to_string(),
-        oracle_dir.join("prvm").to_string_lossy().into_owned(),
+        oracle_dir.join("vm/prvm").to_string_lossy().into_owned(),
         "-I".to_string(),
         oracle_dir.join("debug").to_string_lossy().into_owned(),
     ]);
@@ -1086,8 +1124,8 @@ fn compact_cli_self_host_descriptor_module_fs_uae() {
     let files = [
         ("experimental/probe.asm", entry.as_slice()),
         ("vm/prvm/macro_descriptors.asm", descriptor.as_slice()),
-        ("vm/prvm/packed_macro.asm", packed_macro.as_slice()),
         ("vm/prvm/abi.asm", abi.as_slice()),
+        ("vm/prvm/request.asm", request.as_slice()),
         ("debug/telemetry_macros.i", telemetry.as_slice()),
         ("debug/telemetry_macros_noop.i", telemetry_noop.as_slice()),
     ];
@@ -1095,7 +1133,7 @@ fn compact_cli_self_host_descriptor_module_fs_uae() {
         &workspace_root(),
         &package,
         &files,
-        &["prvm"],
+        &["vm/prvm"],
         &["debug"],
         Some(&expected),
         false,

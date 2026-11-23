@@ -14,6 +14,12 @@ ALWAYS_CALLABLE = {
     "binding_telemetry": {"BINDING_REMAP_FAILURE"},
     "hotspot_telemetry": {"HOTSPOT_CALL", "HOTSPOT_BSR"},
 }
+# Control-flow wrappers retain their original instruction when observation is
+# disabled. Check the exact body rather than exempting it from the inventory.
+DISABLED_INSTRUCTIONS = {
+    ("hotspot_telemetry", "HOTSPOT_BNE_LEAVE"): "bne.w .target",
+    ("hotspot_telemetry", "HOTSPOT_BEQ_LEAVE"): "beq.w .target",
+}
 
 
 class NativeTelemetryDefinitionGuardsTests(unittest.TestCase):
@@ -39,7 +45,10 @@ class NativeTelemetryDefinitionGuardsTests(unittest.TestCase):
                     signature = " ".join(match[1].split())
                     name = signature.split()[0]
                     self.assertNotIn(name, disabled)
-                    self.assertFalse(match[2].strip(), name)
+                    self.assertEqual(
+                        match[2].strip(),
+                        DISABLED_INSTRUCTIONS.get((stem, name), ""), name,
+                    )
                     disabled[name] = signature
                 self.assertTrue(enabled)
                 self.assertEqual(enabled, disabled)

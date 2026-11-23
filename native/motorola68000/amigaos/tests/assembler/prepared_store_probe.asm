@@ -2,13 +2,14 @@
 ; @opforge-owner: opforge.tests.assembler.prepared_store_probe
 	.module opforge.tests.assembler.prepared_store_probe
 	.cpu 68020
-	.use opforge.assembler.prepare.record_store as store
+	.use opforge.platform.paged_store as store
 	.use opforge.assembler.source.record_view as views
 	.use opforge.tests.assembler.prepared_store_reuse_probe as reuse
 OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
 PROBE_FAILED = 88
 CLEANUP_FAILED = 89
+PAYLOAD_BUDGET = 4*store.PAGE_BYTES
 RECORD_BYTES = 256
 RECORDS_PER_PAGE = store.PAGE_BYTES/RECORD_BYTES
 PAGE_COUNT = 5
@@ -30,6 +31,7 @@ run	.block
 	movea.l d0, a1
 	lea State, a0
 	lea Scratch, a2
+	move.l #PAYLOAD_BUDGET, d0
 	jsr store.configure
 	bne.w finish
 	moveq #0, d6
@@ -42,7 +44,7 @@ appendLoop
 	lsl.l #8, d5
 	cmp.l d5, d1
 	bne.w finish
-	cmpi.l #store.PAYLOAD_BUDGET, store.State.Reserved(a0)
+	cmpi.l #PAYLOAD_BUDGET, store.State.Reserved(a0)
 	bhi.w finish
 	addq.l #1, d6
 	cmpi.l #PAGE_COUNT*RECORDS_PER_PAGE, d6
@@ -109,7 +111,7 @@ pinLoop
 	bne.w finish
 	cmpi.l #store.FAILURE_BUDGET, store.State.Failure(a0)
 	bne.w finish
-	cmpi.l #store.PAYLOAD_BUDGET, store.State.Reserved(a0)
+	cmpi.l #PAYLOAD_BUDGET, store.State.Reserved(a0)
 	bne.w finish
 	lea Source, a1
 	move.l #RECORD_BYTES, d0
@@ -131,8 +133,6 @@ pinLoop
 	bne.w finish
 	moveq #0, d4
 finish
-	lea View, a0
-	jsr views.finish
 	lea State, a0
 	jsr store.cleanup
 	movea.l a0, a1
@@ -163,9 +163,7 @@ done
 	rts
 	.bend  ; run
 
-; The edited first physical page follows the last physical page in this borrowed
-; module schedule. Empty modules duplicate boundaries. A three-page module must
-; still expose only one physical page per seek; no payload copying is involved.
+; Direct store reads retain page-bounded availability and EOF/error behavior.
 ; D0/CCR=status; other registers preserved. Always releases the view lease.
 verifyViews	.block
 	movem.l d1-d3/a0-a2, -(sp)
@@ -173,26 +171,26 @@ verifyViews	.block
 	lea State, a1
 	jsr views.initStore
 	bne.w failed
-	lea MappedSpans, a1
-	lea MappedStarts, a2
-	moveq #5, d0
-	move.l #PAGE_COUNT*store.PAGE_BYTES, d1
-	jsr views.map
-	bne.w failed
-	moveq #0, d1
-	moveq #42, d3
+	moveq #42, d1
+	moveq #7, d3
 	jsr views.seek
 	bne.w failed
-	cmpi.l #42, d3
+	cmpi.l #7, d3
 	bne.w failed
-	tst.l d1
+	tst.b (a1)
+	bne.w failed
+	cmpi.l #store.PAGE_BYTES-42, d2
+	bne.w failed
+	; The next page remains unchanged; the edit belongs to logical offset zero.
+	move.l #store.PAGE_BYTES, d1
+	jsr views.seek
 	bne.w failed
 	tst.b (a1)
 	bne.w failed
 	cmpi.l #store.PAGE_BYTES, d2
 	bne.w failed
-	; The last of the duplicated starts selects the nonempty first raw page.
-	move.l #store.PAGE_BYTES, d1
+	; The edited first store page remains readable by its direct offset.
+	moveq #0, d1
 	jsr views.seek
 	bne.w failed
 	cmpi.b #99, (a1)
@@ -206,7 +204,7 @@ verifyViews	.block
 	bne.w failed
 	cmp.l views.Frame.Offset(a0), d1
 	bne.w failed
-	; This module crosses three physical pages; availability stops at each page.
+	; Availability stops at each physical store page.
 	move.l #2*store.PAGE_BYTES, d1
 	jsr views.seek
 	bne.w failed
@@ -219,13 +217,15 @@ verifyViews	.block
 	bne.w failed
 	jsr views.finish
 	bne.w failed
-	; Finish preserves mapping and logical extent for reuse.
+	; Finish preserves logical extent for reuse.
 	cmpi.l #PAGE_COUNT*store.PAGE_BYTES, views.Frame.Bytes(a0)
 	bne.w failed
-	move.l #store.PAGE_BYTES, d1
+	moveq #0, d1
 	jsr views.seek
 	bne.w failed
 	cmpi.b #99, (a1)
+	bne.w failed
+	cmpi.l #store.PAGE_BYTES, d2
 	bne.w failed
 	move.l #PAGE_COUNT*store.PAGE_BYTES, d1
 	jsr views.seek
@@ -239,12 +239,10 @@ verifyViews	.block
 	jsr views.seek
 	cmpi.l #views.STATUS_BAD, d0
 	bne.w failed
-	; Buffer initialization releases the old store lease and clears mapping.
+	; Buffer initialization releases the old store lease.
 	lea Source, a1
 	move.l #RECORD_BYTES, d0
 	jsr views.initBuffer
-	bne.w failed
-	tst.l views.Frame.Count(a0)
 	bne.w failed
 	move.l #RECORD_BYTES/2, d1
 	jsr views.seek
@@ -276,13 +274,6 @@ done
 DosName	.byte "dos.library", 0
 Scratch	.byte "Work:", 0
 	.align 4
-MappedSpans
-	.long 4*store.PAGE_BYTES, 5*store.PAGE_BYTES, 1
-	.long 0, 0, 1
-	.long 0, store.PAGE_BYTES, 1
-	.long 0, 0, 1
-	.long store.PAGE_BYTES, 4*store.PAGE_BYTES, 1
-MappedStarts	.long 0, store.PAGE_BYTES, store.PAGE_BYTES, 2*store.PAGE_BYTES, 2*store.PAGE_BYTES
 	.endsection
 	.section bss, kind=bss
 DosBase	.res long, 1

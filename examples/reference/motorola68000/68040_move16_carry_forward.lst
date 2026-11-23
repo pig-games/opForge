@@ -29,8 +29,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-far_target       1036      prv  lbl 
-start            1000      prv  lbl 
+_68040_move16_carry_forward.far_target  1036      prv  lbl 
+_68040_move16_carry_forward.start  1000      prv  lbl 
 
 Total memory is 56 bytes
 

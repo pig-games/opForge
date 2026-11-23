@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Deferred region validation and initialized-byte provenance share no CPU rules.
 use super::*;
-use crate::native_package_build::{build_native_packages, EmbedSelection};
-use crate::native_runtime_package::prepare_package;
+use crate::native_package_build::{build_native_packages, test_family_packages, EmbedSelection};
 use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli, CliRunError};
-use vm::runtime_model_core::RuntimeModelCore;
 
 struct LayoutCase {
     name: String,
     source: String,
     outputs: &'static [&'static str],
-    unknown_region: bool,
+    expected_error: Option<&'static str>,
+}
+
+impl LayoutCase {
+    fn initial_cpu(&self) -> &'static str {
+        if self.name.starts_with("align-mos") || self.name.starts_with("6502-region-") {
+            "6502"
+        } else {
+            "68020"
+        }
+    }
 }
 
 fn cases() -> Vec<LayoutCase> {
@@ -22,7 +30,7 @@ fn cases() -> Vec<LayoutCase> {
         )
         .into(),
         outputs: &["image.bin"],
-        unknown_region: true,
+        expected_error: Some("Unknown region in placement directive: nowhere"),
     }];
     for (name, source, outputs) in [
         ("align-original-hex", include_str!("../../../../examples/opcore/align_simple.asm").to_string(), &["image.hex"][..]),
@@ -35,7 +43,115 @@ fn cases() -> Vec<LayoutCase> {
         ("inactive-unknown-region", ".module main\n.cpu 68020\n.if 0\n.place code in nowhere\n.endif\n.byte 1\n.endmodule\n".into(), &["image.bin"][..]),
         ("align-hunk-bss", ".module main\n.cpu 68020\n.section code,kind=code\n.byte 1\n.align 4\n.byte 2\n.endsection\n.section data,kind=data\n.byte 3\n.align 8\n.byte 4\n.endsection\n.section storage,kind=bss\n.res byte,1\n.align 16\n.res byte,2\n.endsection\n.output \"image.hunk\",format=hunk,sections=code,data,storage\n.endmodule\n".into(), &["image.hunk"][..]),
     ] {
-        cases.push(LayoutCase { name: name.into(), source, outputs, unknown_region: false });
+        cases.push(LayoutCase { name: name.into(), source, outputs, expected_error: None });
+    }
+    let region = ".region rom,$120000,$1200ff\n";
+    let section = ".section code\n.byte $aa\n.endsection\n.place code in rom\n";
+    for (name, preamble, expected_error) in [
+        (
+            "6502-region-after-switch",
+            format!(".cpu 6502\n.cpu 68020\n{region}"),
+            None,
+        ),
+        (
+            "6502-region-before-switch",
+            format!(".cpu 6502\n{region}.cpu 68020\n"),
+            Some(".region address $120000 exceeds max $FFFF"),
+        ),
+        (
+            "68020-region-high-control",
+            format!(".cpu 68020\n{region}"),
+            None,
+        ),
+    ] {
+        cases.push(LayoutCase {
+            name: name.into(),
+            source: format!(".module main\n{preamble}{section}.endmodule\n"),
+            outputs: &["image.hex"],
+            expected_error,
+        });
+    }
+    for (name, start, end, bytes, expected_error) in [
+        (
+            "68020-region-final-6502-base",
+            "$120000",
+            "$1200ff",
+            "$aa",
+            ".place/.pack address $120000 exceeds max $FFFF",
+        ),
+        (
+            "68020-region-final-6502-span",
+            "$ffff",
+            "$10000",
+            "$aa,$bb",
+            ".place/.pack address $010000 exceeds max $FFFF",
+        ),
+    ] {
+        cases.push(LayoutCase {
+            name: name.into(),
+            source: format!(
+                ".module main\n.cpu 68020\n.region rom,{start},{end}\n.section code\n.byte {bytes}\n.endsection\n.place code in rom\n.cpu 6502\n.endmodule\n"
+            ),
+            outputs: &["image.hex"],
+            expected_error: Some(expected_error),
+        });
+    }
+    const FILL_HUNK_PROOF: Option<&str> = Some("explicit relocation-free proof");
+    for (name, operands, selected, error) in [
+        (
+            "fill-hunk-literal",
+            "word,count,($1200|$34)",
+            "code,data",
+            None,
+        ),
+        (
+            "fill-hunk-omitted-address",
+            "word,count,entry",
+            "code",
+            None,
+        ),
+        (
+            "fill-hunk-selected-address",
+            "word,count,entry",
+            "code,data",
+            FILL_HUNK_PROOF,
+        ),
+        (
+            "fill-hunk-selected-constant",
+            "byte,0,value",
+            "code,data",
+            FILL_HUNK_PROOF,
+        ),
+        (
+            "fill-hunk-selected-unit",
+            "unit,count,7",
+            "code,data",
+            FILL_HUNK_PROOF,
+        ),
+    ] {
+        cases.push(LayoutCase {
+            name: name.into(),
+            source: format!(
+                ".module main\n.cpu 68020\nunit .const 1\nvalue .const 7\n\
+                 .section code,kind=code\nentry: rts\n.endsection\n\
+                 .section data,kind=data\n.fill {operands}\n.endsection\n\
+                 count .const 1+1\n.output \"image.hunk\",format=hunk,sections={selected}\n.endmodule\n"
+            ),
+            outputs: &["image.hunk"],
+            expected_error: error,
+        });
+    }
+    for (name, count) in [
+        ("reserve-wide-words", "$10001"),
+        ("reserve-small-words", "$ff"),
+    ] {
+        let source = ".module main\n.cpu 68020\n.section scratch,kind=bss\nbegin:\n.res word,$10001\nfinish:\n.endsection\n.section code,kind=code\n.long finish-begin\n.endsection\n.output \"image.hunk\",format=hunk,sections=code,scratch\n.endmodule\n".replace("$10001", count);
+        cases.push(LayoutCase {
+            name: name.into(),
+            source,
+            outputs: &["image.hunk"],
+            expected_error: None,
+        });
     }
     // Same valid Bin output before and after both fixes. Exercise preparation,
     // placement and repeated padding with real instructions; no record writer.
@@ -44,8 +160,10 @@ fn cases() -> Vec<LayoutCase> {
         name: "aligned-control".into(),
         source: format!(".module main\n.cpu 68020\n.region ram,$1000,$ffff\n.section code,kind=code\n{body}.endsection\n.place code in ram\n.endmodule\n"),
         outputs: &["image.bin"],
-        unknown_region: false,
+        expected_error: None,
     });
+    cases.extend(pack_cases());
+    cases.extend(pack_timing_cases());
     // Native currently accepts one CLI output kind per invocation.
     cases
         .into_iter()
@@ -63,11 +181,182 @@ fn cases() -> Vec<LayoutCase> {
                 name: format!("{}-{suffix}", case.name),
                 source: case.source.clone(),
                 outputs,
-                unknown_region: false,
+                expected_error: None,
             })
             .collect()
         })
         .collect()
+}
+
+// Keep .pack controls in the existing geometry matrix: exact BIN output for
+// positive cases and live Rust diagnostics for each malformed placement.
+fn pack_cases() -> Vec<LayoutCase> {
+    let mut cases = Vec::new();
+    for (stem, region, code, data, end, selected, error) in [
+        ("order", "ram", "code", "data", "$10ff", "data, code", None),
+        (
+            "dotted",
+            "ram.zone",
+            "code.text",
+            "data.bytes",
+            "$10ff",
+            "data.bytes, code.text",
+            None,
+        ),
+        (
+            "missing",
+            "ram",
+            "code",
+            "data",
+            "$10ff",
+            "code, missing",
+            Some("Unknown section in placement directive"),
+        ),
+        (
+            "duplicate",
+            "ram",
+            "code",
+            "data",
+            "$10ff",
+            "code, code",
+            Some("Section has already been placed"),
+        ),
+        (
+            "overflow",
+            "ram",
+            "code",
+            "data",
+            "$1002",
+            "data, code",
+            Some("Section placement overflows region"),
+        ),
+    ] {
+        let prefix = format!(".module main\n.cpu 68020\n.region {region},$1000,{end}\n.section {code}\n.byte $10,$11\n.endsection\n.section {data}\n.byte $22,$33\n.endsection\n");
+        let place = selected
+            .split(',')
+            .map(|section| format!(".place {} in {region}\n", section.trim()))
+            .collect::<String>();
+        for (name, placement) in [
+            (
+                format!("pack-{stem}"),
+                format!(".pack in {region} : {selected}\n"),
+            ),
+            (format!("pack-{stem}-place-control"), place),
+        ] {
+            cases.push(LayoutCase {
+                name,
+                source: format!("{prefix}{placement}.endmodule\n"),
+                outputs: &["image.bin"],
+                expected_error: error,
+            });
+        }
+    }
+    let prefix = ".module main\n.cpu 68020\n.region ram,$1001,$10ff,align=2\n.section code,align=8\n.byte $10,$11\n.endsection\n.section data,align=2\n.byte $22,$33\n.endsection\n";
+    for (name, placement) in [
+        ("pack-alignment", ".pack in ram : data,code\n"),
+        (
+            "pack-alignment-place-control",
+            ".place data in ram\n.place code in ram\n",
+        ),
+    ] {
+        cases.push(LayoutCase {
+            name: name.into(),
+            source: format!("{prefix}{placement}.endmodule\n"),
+            outputs: &["image.bin"],
+            expected_error: None,
+        });
+    }
+    cases
+}
+
+fn pack_timing_cases() -> Vec<LayoutCase> {
+    let header = ".module main\n.cpu 68020\n";
+    let declarations = ".region ram,$1000,$10ff\n.section code\n.byte $10,$11\n.endsection\n.section data\n.byte $22,$33\n.endsection\n";
+    let mut cases = Vec::new();
+    for (stem, before, pack, place, after, expected_error) in [
+        (
+            "group-after-place",
+            format!("{declarations}.section tail\n.byte $44\n.endsection\n.place data in ram\n"),
+            ".pack in ram : code,tail\n",
+            ".place code in ram\n.place tail in ram\n",
+            "".to_string(),
+            None,
+        ),
+        (
+            "prior-place-duplicate",
+            format!("{declarations}.place code in ram\n"),
+            ".pack in ram : data,code\n",
+            ".place data in ram\n.place code in ram\n",
+            "".to_string(),
+            Some("Section has already been placed"),
+        ),
+        (
+            "inactive-missing",
+            declarations.to_string(),
+            ".if 0\n.pack in nowhere : missing\n.endif\n.pack in ram : data,code\n",
+            ".if 0\n.place missing in nowhere\n.endif\n.place data in ram\n.place code in ram\n",
+            "".to_string(),
+            None,
+        ),
+        (
+            "forward-declarations",
+            "".to_string(),
+            ".pack in ram : data,code\n",
+            ".place data in ram\n.place code in ram\n",
+            declarations.to_string(),
+            None,
+        ),
+    ] {
+        for (name, placement) in [
+            (format!("pack-{stem}"), pack),
+            (format!("pack-{stem}-place-control"), place),
+        ] {
+            cases.push(LayoutCase {
+                name,
+                source: format!("{header}{before}{placement}{after}.endmodule\n"),
+                outputs: &["image.bin"],
+                expected_error,
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn native_layout_pack_execution_timing_rust_controls() {
+    let dir = scratch();
+    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let cases = pack_timing_cases();
+    for pair in cases.chunks_exact(2) {
+        let packed = oracle(&dir, &pair[0]);
+        let placed = oracle(&dir, &pair[1]);
+        assert_eq!(packed, placed, "{}", pair[0].name);
+        if pair[0].expected_error.is_none() {
+            let expected = if pair[0].name == "pack-group-after-place" {
+                vec![0x22, 0x33, 0x10, 0x11, 0x44]
+            } else {
+                vec![0x22, 0x33, 0x10, 0x11]
+            };
+            assert_eq!(packed, [expected], "{}", pair[0].name);
+        }
+    }
+}
+
+#[test]
+fn native_layout_pack_matches_ordered_place_rust_controls() {
+    let dir = scratch();
+    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let cases = pack_cases();
+    for pair in cases.chunks_exact(2) {
+        let packed = oracle(&dir, &pair[0]);
+        let placed = oracle(&dir, &pair[1]);
+        assert_eq!(packed, placed, "{}", pair[0].name);
+        if pair[0].name == "pack-alignment" {
+            assert_eq!(packed, [vec![0x22, 0x33, 0, 0, 0, 0, 0x10, 0x11]]);
+        } else if pair[0].expected_error.is_none() {
+            assert_eq!(packed, [vec![0x22, 0x33, 0x10, 0x11]]);
+        }
+    }
 }
 
 fn scratch() -> PathBuf {
@@ -91,7 +380,7 @@ fn oracle(dir: &Path, case: &LayoutCase) -> Vec<Vec<u8>> {
     let mut args = vec!["opForge".into(), input.to_string_lossy().into_owned()];
     // The original fixtures deliberately omit .cpu; choose the same package
     // for both executors. Explicit CPU directives remain authoritative.
-    args.extend(["--cpu".into(), "68020".into()]);
+    args.extend(["--cpu".into(), case.initial_cpu().into()]);
     for output in case.outputs.iter().filter(|name| !name.ends_with("hunk")) {
         let flag = match output.rsplit('.').next().unwrap() {
             "bin" => "--bin",
@@ -105,12 +394,18 @@ fn oracle(dir: &Path, case: &LayoutCase) -> Vec<Vec<u8>> {
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(dir.clone());
     let result = run_with_validated_cli_with_context(&cli, &config);
-    if case.unknown_region {
+    if let Some(expected_error) = case.expected_error {
         let Err(CliRunError::Assembler { error, .. }) = result else {
-            panic!("unknown region must fail in the live Rust oracle");
+            panic!("{} must fail in the live Rust oracle", case.name);
         };
-        assert!(format!("{:?}", error.diagnostics())
-            .contains("Unknown region in placement directive: nowhere"));
+        assert!(
+            error.error().message().contains(expected_error)
+                || format!("{:?}", error.diagnostics()).contains(expected_error),
+            "{}: {}; {:?}",
+            case.name,
+            error.error().message(),
+            error.diagnostics()
+        );
         return vec![];
     }
     result.unwrap();
@@ -146,6 +441,12 @@ fn native_layout_rust_oracles() {
         if case.name == "align-flat-records-hex" {
             let hex = String::from_utf8(outputs[0].clone()).unwrap();
             assert!(hex.contains(":0110000001EE\n:0110100002DD\n"));
+        }
+        if matches!(
+            case.name.as_str(),
+            "6502-region-after-switch" | "68020-region-high-control"
+        ) {
+            assert_eq!(outputs[0], b":020000040012E8\n:01000000AA55\n:00000001FF\n");
         }
     }
 }
@@ -185,8 +486,7 @@ fn native_layout_fs_uae() {
             .split(',')
             .all(|name| cases.iter().any(|case| case.name == name)));
     }
-    let core = RuntimeModelCore::from_registry(&engine::build_default_asm_registry()).unwrap();
-    let mos = prepare_package(&core, &core.resolve_pipeline("6502", None).unwrap()).unwrap();
+    let packages = test_family_packages(&["mos6502", "motorola68000"]);
     let mut failures = Vec::new();
     for case in cases.iter().filter(|case| {
         selected
@@ -194,10 +494,19 @@ fn native_layout_fs_uae() {
             .is_none_or(|names| names.split(',').any(|name| name == case.name))
     }) {
         let oracle = oracle(&dir, case);
-        let mut files = vec![OpforgeNativeCliGuestFile {
+        let files = std::iter::once(OpforgeNativeCliGuestFile {
             relative_path: "entry.asm",
             bytes: case.source.as_bytes(),
-        }];
+        })
+        .chain(
+            packages
+                .iter()
+                .map(|(path, bytes)| OpforgeNativeCliGuestFile {
+                    relative_path: path,
+                    bytes,
+                }),
+        )
+        .collect::<Vec<_>>();
         let paths: Vec<_> = case
             .outputs
             .iter()
@@ -211,21 +520,10 @@ fn native_layout_fs_uae() {
                 rust_oracle: bytes,
             })
             .collect();
-        let cpu = if case.name.starts_with("align-mos") {
-            "6502"
-        } else {
-            "68020"
-        };
-        let mut command = format!("--cpu {cpu} Work:entry.asm");
-        if cpu == "6502" {
-            files.push(OpforgeNativeCliGuestFile {
-                relative_path: "runtime.bin",
-                bytes: &mos,
-            });
-            // An explicit runtime package supplies the initial target; --cpu
-            // conflicts with it. The source still selects its declared CPU.
-            command = "Work:entry.asm --runtime-package Work:runtime.bin".into();
-        }
+        let mut command = format!(
+            "--cpu {} Work:entry.asm -P Work:cpu-support",
+            case.initial_cpu()
+        );
         for output in case.outputs.iter().filter(|name| !name.ends_with("hunk")) {
             command.push_str(&format!(
                 " --{} Work:{output}",
@@ -240,7 +538,7 @@ fn native_layout_fs_uae() {
             command_template: Some(&command),
             package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: &files,
-            proof: if case.unknown_region {
+            proof: if case.expected_error.is_some() {
                 OpforgeNativeCliProof::ExpectedFailureWithDiagnostic
             } else {
                 OpforgeNativeCliProof::ExactArtifacts(&artifacts)
@@ -251,7 +549,8 @@ fn native_layout_fs_uae() {
             Ok(FsUaeSmokeOutcome::Completed { runs })
                 if runs.len() == 1
                     && runs[0].protocol_completed
-                    && runs[0].exit_code == Some(if case.unknown_region { 20 } else { 0 }) =>
+                    && runs[0].exit_code
+                        == Some(if case.expected_error.is_some() { 20 } else { 0 }) =>
             {
                 eprintln!("LAYOUT_RESULT name={} source_fnv={:016x} source_bytes={} image_fnv={:016x} image_bytes={} exit={:?} seconds={:?} proof_verified=true", case.name, fnv1a64(case.source.as_bytes()), case.source.len(), fnv1a64(&image), image.len(), runs[0].exit_code, runs[0].start_to_done_host_seconds);
             }
@@ -270,4 +569,35 @@ fn native_layout_fs_uae() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "fresh correctness-only pack breadth; requires configured FS-UAE and OPFORGE_LAYOUT_IMAGE"]
+fn native_layout_pack_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let image = fs::read(
+        std::env::var_os("OPFORGE_LAYOUT_IMAGE")
+            .expect("OPFORGE_LAYOUT_IMAGE must name the frozen native CLI image"),
+    )
+    .unwrap();
+    let dir = scratch();
+    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let cases = pack_cases()
+        .into_iter()
+        .chain(pack_timing_cases())
+        .map(|case| {
+            let expected = oracle(&dir, &case).into_iter().next();
+            super::native_source_cases::Case {
+                name: case.name,
+                cpu: "68020".into(),
+                files: vec![("entry.asm", case.source)],
+                expected,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 20);
+    super::native_source_cases::run(&root, &image, &cases);
 }

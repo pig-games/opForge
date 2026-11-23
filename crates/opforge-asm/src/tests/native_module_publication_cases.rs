@@ -328,10 +328,8 @@ fn native_module_publication_templates_progress() {
     private_pipeline_native_cases(true, true, vec![templates_case()]);
 }
 
-// The exact .org fixture fails both native policies at provider .org 0, before
-// publication. Keep this shared section/origin gap visible outside passing cases.
 #[test]
-#[ignore = "known shared native .org/section gap at provider .org 0; requires FS-UAE"]
+#[ignore = "requires instrumented compact CLI; provider origin stays on shared layout"]
 fn native_module_publication_unowned_origin_gap() {
     private_pipeline_native_cases(true, true, vec![effect_case()]);
 }

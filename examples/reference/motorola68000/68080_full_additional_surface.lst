@@ -60,11 +60,11 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-branchExtBcc     10B6      prv  lbl 
-branchExtBra     10B2      prv  lbl 
-branchExtBsr     10B4      prv  lbl 
-branchExtLoop    10B0      prv  lbl 
-start            1000      prv  lbl 
+_68080_full_additional_surface.branchExtBcc  10B6      prv  lbl 
+_68080_full_additional_surface.branchExtBra  10B2      prv  lbl 
+_68080_full_additional_surface.branchExtBsr  10B4      prv  lbl 
+_68080_full_additional_surface.branchExtLoop  10B0      prv  lbl 
+_68080_full_additional_surface.start  1000      prv  lbl 
 
 Total memory is 122 bytes
 

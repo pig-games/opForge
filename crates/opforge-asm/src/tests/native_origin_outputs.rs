@@ -238,3 +238,75 @@ fn native_origin_outputs_fs_uae() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+fn address_boundary_cases() -> Vec<super::native_source_cases::Case> {
+    [
+        ("signed-edge", ".org $7fffffff\n.byte 1\n", Some(vec![1])),
+        ("high-origin", ".org $80000000\n.byte 1\n", Some(vec![1])),
+        ("high-span", ".org $80000000\n.byte 1,2\n", Some(vec![1, 2])),
+        (
+            "high-pc-value",
+            ".org $80000000\n.long $\n.byte $ > 0\n",
+            Some(vec![0x80, 0, 0, 0, 1]),
+        ),
+        (
+            "high-origin-symbol",
+            "base .const $80000000\n.org base\n.byte 1\n",
+            Some(vec![1]),
+        ),
+        (
+            "near-address-limit",
+            ".org $fffffffe\n.byte 1\n",
+            Some(vec![1]),
+        ),
+        ("terminal-pc-overflow", ".org $ffffffff\n.byte 1\n", None),
+        ("statement-pc-overflow", ".org $fffffffe\n.byte 1,2\n", None),
+        ("negative-origin", ".org -1\n.byte 1\n", None),
+        ("wide-origin", ".org $100000000\n.byte 1\n", None),
+        (
+            "high-origin-backward",
+            ".org $80000003\n.byte 2\n.org $80000000\n.byte 1\n",
+            Some(vec![1, 0, 0, 2]),
+        ),
+        (
+            "high-origin-label",
+            ".org $80000000\nbase\n.long base\n.byte base > 0\n",
+            Some(vec![0x80, 0, 0, 0, 1]),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, expected)| super::native_source_cases::Case {
+        name: name.into(),
+        cpu: "68020".into(),
+        files: vec![(
+            "entry.asm",
+            format!(".module app\n.cpu 68020\n{body}.endmodule\n"),
+        )],
+        expected,
+    })
+    .collect()
+}
+
+#[test]
+fn native_address_boundaries_rust_oracles() {
+    for case in address_boundary_cases() {
+        let dir = scratch();
+        let actual = super::native_iterable_loops::oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(actual.unwrap(), expected, "{}", case.name),
+            None => assert!(actual.is_err(), "Rust accepted {}", case.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires OPFORGE_TEMPLATE_IMAGE; connected high origins and terminal PC bounds"]
+fn native_address_boundaries_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image = fs::read(
+        std::env::var_os("OPFORGE_TEMPLATE_IMAGE")
+            .expect("OPFORGE_TEMPLATE_IMAGE must name the frozen native executable"),
+    )
+    .unwrap();
+    super::native_source_cases::run(&root, &image, &address_boundary_cases());
+}

@@ -21,7 +21,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68000_multiply_divide_check.start  1000      prv  lbl 
 
 Total memory is 22 bytes
 

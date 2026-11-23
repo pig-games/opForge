@@ -1,10 +1,17 @@
 //! Numeric package view used by the experimental binary-source frontend.
 
+use crate::selector_encoding_utils::{
+    parse_register_index, parse_register_index_xor, RegisterIndexTransform,
+};
+use package::SemanticProgramKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use package::{
     ModeSelectorDescriptor, MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR,
-    MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
+    MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX, MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
+    MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX,
+    MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX,
+    MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR,
 };
 use types::hierarchy::ResolvedHierarchy;
 
@@ -15,19 +22,20 @@ mod path;
 pub use path::ExpressionPathOperation;
 mod state;
 pub use state::{
-    NumericStateArgument, NumericStateClause, NumericStateDirective, NumericStateGuard,
-    NumericStatePlan,
+    NumericStateAction, NumericStateClause, NumericStateDirective, NumericStateGuard,
+    NumericStateOption, NumericStatePlan, NumericStateRule,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BinarySourcePackage {
     pub names: Vec<String>,
+    pub operand_source_plan: Vec<u8>,
     pub state: NumericStatePlan,
     pub qualifiers: Vec<String>,
     pub aliases: Vec<NumericAlias>,
     pub registers: Vec<NumericRegister>,
     pub table_programs: Vec<NumericTableProgram>,
-    pub semantic_programs: Vec<NumericProgram>,
+    pub semantic_programs: Vec<NumericSemanticProgram>,
     pub value_programs: Vec<NumericProgram>,
     pub candidates: Vec<NumericCandidate>,
     pub member_bindings: Vec<NumericMemberBinding>,
@@ -60,10 +68,17 @@ pub struct NumericRegister {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumericSemanticProgram {
+    pub name: u16,
+    pub owner_rank: u8,
+    pub kind: SemanticProgramKind,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericProgram {
     pub name: u16,
     pub owner_rank: u8,
-    pub version: u16,
     pub bytes: Vec<u8>,
 }
 
@@ -96,6 +111,17 @@ pub struct NumericCandidate {
     /// of whether its encoding recipe can be transported or executed.
     pub roles: Vec<Projection>,
     pub recipe: CandidateRecipe,
+    pub value_diagnostics: Option<(String, Option<String>)>,
+    pub structural_diagnostic: Option<NumericStructuralDiagnostic>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumericStructuralDiagnostic {
+    pub code: String,
+    pub arity: u8,
+    pub matching_arity: bool,
+    pub syntax: Option<(package::StructuralDiagnosticOperand, bool)>,
+    pub projections: Vec<Projection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,15 +160,31 @@ pub enum ScalarPlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Projection {
+    NameUniqueness {
+        operand: u8,
+        expected_unique: bool,
+    },
     ExpressionPath {
         operand: u8,
         operations: Vec<ExpressionPathOperation>,
     },
     Expression(u8),
     ScalarExpression(u8),
+    DefaultScalarExpression,
+    BareRegisterUpdate {
+        operand: u8,
+        name: u16,
+        mode: u8,
+    },
+    SignedScalar(Box<Projection>),
     ImmediateExpression(u8),
+    AbsoluteValue {
+        operand: u8,
+        index_class: u16,
+    },
     IndirectValue {
         operand: u8,
+        bracketed: bool,
     },
     TupleNamedRegister {
         operand: u8,
@@ -157,6 +199,13 @@ pub enum Projection {
     Register {
         operand: u8,
         class: u16,
+    },
+    RegisterIndex {
+        operand: u8,
+        class: u16,
+        other: Option<(u8, u16)>,
+        shift: u8,
+        mask: u16,
     },
     IndirectRegister {
         operand: u8,
@@ -214,6 +263,7 @@ pub enum Projection {
         argument: u8,
         class: u16,
     },
+    RegisterListMask(Vec<(u16, u8)>),
     RegisterMask {
         operand: u8,
         first_class: u16,
@@ -225,12 +275,68 @@ pub enum Projection {
     ValueProgram {
         program: u16,
         source: Box<Projection>,
+        context: Option<ValueProgramContext<String>>,
     },
     RequiredValueProgram {
         program: u16,
         source: Box<Projection>,
+        context: Option<ValueProgramContext<String>>,
     },
     Constant(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ValueProgramContext<K> {
+    Position,
+    Symbol,
+    State(K),
+}
+
+pub(crate) struct ValueProjectionSource<'a> {
+    pub(crate) program: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) required: bool,
+    pub(crate) context: Option<ValueProgramContext<&'a str>>,
+}
+
+pub(crate) fn value_projection_source(
+    value: &str,
+) -> Result<Option<ValueProjectionSource<'_>>, &'static str> {
+    let (spec, required) =
+        if let Some(spec) = value.strip_prefix(MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX) {
+            (spec, true)
+        } else if let Some(spec) = value.strip_prefix(MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX) {
+            (spec, false)
+        } else {
+            return Ok(None);
+        };
+    let (program, projected) = spec
+        .split_once(MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR)
+        .ok_or("requires a projected source")?;
+    if program.is_empty() {
+        return Err("has an empty program id");
+    }
+    let (source, context) = match projected.split_once('~') {
+        None => (projected, None),
+        Some((source, "pc")) => (source, Some(ValueProgramContext::Position)),
+        Some((source, "symbol")) => (source, Some(ValueProgramContext::Symbol)),
+        Some((source, context)) => {
+            let key = context
+                .strip_prefix("state=")
+                .filter(|key| !key.is_empty() && !key.contains('~'))
+                .ok_or("has an invalid contextual source")?;
+            (source, Some(ValueProgramContext::State(key)))
+        }
+    };
+    if source.is_empty() {
+        return Err("requires a projected source");
+    }
+    Ok(Some(ValueProjectionSource {
+        program,
+        source,
+        required,
+        context,
+    }))
 }
 
 impl BinarySourcePackage {
@@ -238,7 +344,7 @@ impl BinarySourcePackage {
         Self::prepare_with_names(core, resolved, NameTable::from_core(core)?)
     }
 
-    /// Host-only seeded lowering experiment. The seed preserves the complete
+    /// Lower into an existing identity domain. The seed preserves the complete
     /// existing core prefix and contains every identity the pipeline may use.
     pub fn prepare_with_name_seed(
         core: &RuntimeModelCore,
@@ -322,7 +428,7 @@ impl BinarySourcePackage {
                     });
                 }
             }
-            collect_programs(
+            collect_semantic_programs(
                 &core.semantic_programs,
                 tag,
                 owner,
@@ -435,20 +541,38 @@ impl BinarySourcePackage {
                 _ => {}
             }
         }
+        let active_forms = core.operand_source_forms.iter().filter(|entry| {
+            let (tag, owner) = entry.owner.key_parts_lowercase();
+            let active_owner = match tag {
+                0 => &resolved.family_id,
+                1 => &resolved.cpu_id,
+                _ => &resolved.dialect_id,
+            };
+            owner.eq_ignore_ascii_case(active_owner)
+        });
+        let operand_source_plan = package::lower_operand_source_forms(
+            active_forms,
+            |name| {
+                let id = names.id(name);
+                names.validate_domain()?;
+                Ok(id)
+            },
+            |qualifier| Ok(qualifiers.id(qualifier)),
+        )?;
+        types::operand_surface::validate_plan(
+            &operand_source_plan,
+            names.names.len(),
+            qualifiers.values.len(),
+        )
+        .map_err(|e| e.to_string())?;
         aliases.sort_by_key(|row| (row.spelling, row.spelling_qualifier));
-        if names.overflow {
-            return Err(if names.frozen {
-                "binary-source name seed is missing a pipeline identity"
-            } else {
-                "binary-source package name dictionary exceeds u16"
-            }
-            .into());
-        }
+        names.validate_domain()?;
         if qualifiers.overflow {
             return Err("binary-source qualifier dictionary exceeds u8".into());
         }
         Ok(Self {
             state,
+            operand_source_plan,
             names: names.finish(),
             qualifiers: qualifiers.finish(),
             aliases,
@@ -462,6 +586,26 @@ impl BinarySourcePackage {
     }
 }
 
+fn collect_semantic_programs(
+    map: &std::collections::HashMap<(u8, u32, u32), (SemanticProgramKind, Vec<u8>)>,
+    tag: u8,
+    owner: u32,
+    rank: usize,
+    out: &mut Vec<NumericSemanticProgram>,
+    names: &NameTable,
+) {
+    for (&(key_tag, key_owner, name), (kind, bytes)) in map {
+        if (key_tag, key_owner) == (tag, owner) {
+            out.push(NumericSemanticProgram {
+                kind: *kind,
+                name: names.core_id(name),
+                owner_rank: rank as u8,
+                bytes: bytes.clone(),
+            });
+        }
+    }
+}
+
 fn collect_programs(
     map: &std::collections::HashMap<(u8, u32, u32), (u16, Vec<u8>)>,
     tag: u8,
@@ -470,12 +614,11 @@ fn collect_programs(
     out: &mut Vec<NumericProgram>,
     names: &NameTable,
 ) {
-    for (&(key_tag, key_owner, name), (version, bytes)) in map {
+    for (&(key_tag, key_owner, name), (_version, bytes)) in map {
         if (key_tag, key_owner) == (tag, owner) {
             out.push(NumericProgram {
                 name: names.core_id(name),
                 owner_rank: rank as u8,
-                version: *version,
                 bytes: bytes.clone(),
             });
         }
@@ -506,7 +649,49 @@ fn candidate(
         known_name_excluded: Vec::new(),
         roles: role_projections(&row.operand_plan, names),
         recipe: structural_matches(parse_recipe(&row.operand_plan, names)),
+        structural_diagnostic: structural_diagnostic(row, names),
+        value_diagnostics: row
+            .operand_plan
+            .split_once(MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR)
+            .and_then(|(_, suffix)| package::value_diagnostic_codes(suffix))
+            .map(|(range, alignment)| (range.to_owned(), alignment.map(str::to_owned))),
     }
+}
+
+fn structural_diagnostic(
+    row: &ModeSelectorDescriptor,
+    names: &mut NameTable,
+) -> Option<NumericStructuralDiagnostic> {
+    use package::StructuralDiagnosticSource::*;
+    if row.shape_key != package::MODE_SELECTOR_DIAGNOSTIC_SHAPE {
+        return None;
+    }
+    let (code, sources) = row
+        .operand_plan
+        .strip_prefix(package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX)?
+        .split_once('@')?;
+    let mut sources = sources.split(',').map(package::structural_diagnostic_source);
+    let Some(Arity { count, matches }) = sources.next().flatten() else {
+        return None;
+    };
+    let mut syntax = None;
+    let mut projections = Vec::new();
+    for source in sources {
+        match source? {
+            Span(_) => (),
+            NonIdentifier(operand) if syntax.is_none() => syntax = Some((operand, false)),
+            InvalidRegister(operand) if syntax.is_none() => syntax = Some((operand, true)),
+            Projection(source) => projections.push(parse_projection(source, names)?),
+            _ => return None,
+        }
+    }
+    Some(NumericStructuralDiagnostic {
+        code: code.into(),
+        arity: count,
+        matching_arity: matches,
+        syntax,
+        projections,
+    })
 }
 
 // Binding needs the selector's structural views even when a missing encoder or
@@ -537,12 +722,30 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
     let mut result = Vec::new();
     for mut projection in projections {
         while let Projection::ValueProgram { source, .. }
-        | Projection::RequiredValueProgram { source, .. } = projection
+        | Projection::RequiredValueProgram { source, .. }
+        | Projection::SignedScalar(source) = projection
         {
             projection = *source;
         }
-        if !matches!(projection, Projection::Constant(_)) && !result.contains(&projection) {
-            result.push(projection);
+        if let Projection::RegisterIndex {
+            operand,
+            class,
+            other,
+            ..
+        } = projection
+        {
+            for (operand, class) in std::iter::once((operand, class)).chain(other) {
+                let register = Projection::Register { operand, class };
+                if !result.contains(&register) {
+                    result.push(register);
+                }
+            }
+        } else if !matches!(projection, Projection::Constant(_)) && !result.contains(&projection) {
+            if matches!(projection, Projection::DefaultScalarExpression) {
+                result.insert(0, projection);
+            } else {
+                result.push(projection);
+            }
         }
     }
     result
@@ -657,9 +860,7 @@ fn member_excluded(plan: &str) -> u8 {
         .map(|inputs| {
             inputs
                 .split(',')
-                .filter_map(non_member_operand)
-                .filter(|operand| *operand < 3)
-                .fold(0, |mask, operand| mask | (1 << operand))
+                .fold(0, |mask, source| mask | non_member_mask(source))
         })
         .unwrap_or(0)
 }
@@ -676,23 +877,63 @@ fn match_inputs(plan: &str) -> Option<&str> {
     inputs.split_once(';').map(|(inputs, _)| inputs)
 }
 
+pub(crate) fn absolute_value_source(source: &str) -> Option<(u8, u16)> {
+    let (operand, class) = source
+        .strip_prefix("absolute_value")?
+        .split_once(".index_class")?;
+    Some((
+        operand
+            .parse()
+            .ok()
+            .filter(|slot| usize::from(*slot) < package::SOURCE_OPERAND_LIMIT)?,
+        class.parse().ok().filter(|class| *class < 255)?,
+    ))
+}
+
+pub(crate) fn signed_path_source(source: &str) -> Option<&str> {
+    let source = match value_projection_source(source).ok()? {
+        Some(value) if value.context.is_none() => value.source,
+        Some(_) => return None,
+        None => source,
+    };
+    let spec = source.strip_prefix(package::MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX)?;
+    spec.rsplit_once('/')?
+        .1
+        .strip_prefix('w')?
+        .parse::<u8>()
+        .ok()
+        .filter(|width| (1..=32).contains(width))?;
+    Some(spec)
+}
+
+pub(crate) fn indirect_value_source(source: &str) -> Option<(&str, bool)> {
+    source
+        .strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX)
+        .map(|operand| (operand, false))
+        .or_else(|| {
+            source
+                .strip_prefix("bracket_value")
+                .map(|operand| (operand, true))
+        })
+}
+
+fn non_member_mask(source: &str) -> u8 {
+    if let Ok(Some(projected)) = value_projection_source(source) {
+        return non_member_mask(projected.source);
+    }
+    match register_index_projection(source) {
+        Some(Projection::RegisterIndex { operand, other, .. }) => {
+            (1 << operand) | other.map_or(0, |(operand, _)| 1 << operand)
+        }
+        _ => non_member_operand(source)
+            .filter(|operand| *operand < 3)
+            .map_or(0, |operand| 1 << operand),
+    }
+}
+
 fn non_member_operand(value: &str) -> Option<u8> {
-    if let Some(rest) = value.strip_prefix("required_value_program:") {
-        let (program, source) = rest.split_once(':')?;
-        if program.is_empty() || source.is_empty() {
-            return None;
-        }
-        return non_member_operand(source);
-    }
-    if let Some(rest) = value.strip_prefix("value_program:") {
-        let (program, source) = rest.split_once(':')?;
-        if program.is_empty() || source.is_empty() {
-            return None;
-        }
-        return non_member_operand(source);
-    }
-    if let Some(rest) = value.strip_prefix("indirect_value") {
-        return rest.parse().ok();
+    if let Some((operand, _)) = indirect_value_source(value) {
+        return operand.parse().ok();
     }
     if let Some(rest) = value.strip_prefix("indirect_tuple_named_register") {
         let (operand, name) = rest.split_once(".item1=")?;
@@ -753,11 +994,25 @@ fn non_member_operand(value: &str) -> Option<u8> {
 }
 
 fn parse_recipe(plan: &str, names: &mut NameTable) -> CandidateRecipe {
+    if let Some(fixup) = plan.strip_prefix(MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX) {
+        return parse_sequence(
+            &format!("semv.sequence.v1:match:_@scalar_expr0;encode:enc.none@literal:0;fixup:{fixup}@expr0"),
+            names,
+        );
+    }
     match plan {
         "none" => CandidateRecipe::None,
         "u8" => CandidateRecipe::Scalar(ScalarPlan::U8),
         "u16" => CandidateRecipe::Scalar(ScalarPlan::U16),
         "rel8" => CandidateRecipe::Scalar(ScalarPlan::Rel8),
+        _ if plan.starts_with(package::MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX) => {
+            let body = &plan[package::MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX.len()..];
+            let program = body.split('|').next().unwrap_or_default();
+            CandidateRecipe::SemanticInputs {
+                program: names.id(program),
+                inputs: vec![Projection::Expression(0)],
+            }
+        }
         _ if plan.starts_with("semv.sequence.v1:") => parse_sequence(plan, names),
         _ if plan.starts_with("semv.inputs.v1:") => {
             parse_semantic(plan, "semv.inputs.v1:", false, names)
@@ -778,8 +1033,11 @@ fn parse_recipe(plan: &str, names: &mut NameTable) -> CandidateRecipe {
 fn pure_structure(input: &Projection) -> bool {
     matches!(
         input,
-        Projection::Register { .. }
+        Projection::NameUniqueness { .. }
+            | Projection::Register { .. }
+            | Projection::RegisterIndex { .. }
             | Projection::NamedRegister { .. }
+            | Projection::BareRegisterUpdate { .. }
             | Projection::IndirectRegister { .. }
             | Projection::UpdatedIndirectRegister { .. }
             | Projection::MemberShape { .. }
@@ -892,7 +1150,8 @@ fn parse_sequence(plan: &str, names: &mut NameTable) -> CandidateRecipe {
                 && !inputs.iter().all(|input| {
                     matches!(
                         input,
-                        Projection::Expression(_)
+                        Projection::Constant(_)
+                            | Projection::Expression(_)
                             | Projection::TargetExpression(_)
                             | Projection::TargetMember { .. }
                     ) || matches!(input, Projection::TupleValue { operand, item: 0 } if has_bounded_tuple_match(&stages, *operand))
@@ -929,9 +1188,19 @@ fn has_bounded_tuple_match(stages: &[SemanticStage], operand: u8) -> bool {
     stages.iter().any(|stage| {
         !stage.fixup
             && stage.program.is_none()
-            && stage.inputs.contains(&Projection::TupleArity { operand })
+            && (stage.inputs.contains(&Projection::TupleArity { operand })
+                || stage
+                    .inputs
+                    .contains(&Projection::TupleArityThree { operand }))
             && stage.inputs.iter().any(|input| {
-                matches!(input, Projection::TupleRegister { operand: other, .. } | Projection::TupleNamedRegister { operand: other, .. } if *other == operand)
+                matches!(
+                    input,
+                    Projection::TupleRegister { operand: other, item, .. }
+                        if *other == operand && *item != 0
+                ) || matches!(
+                    input,
+                    Projection::TupleNamedRegister { operand: other, .. } if *other == operand
+                )
             })
     })
 }
@@ -1004,7 +1273,58 @@ fn bounded_tuple_item(value: &str) -> Option<u8> {
     (item <= 2).then_some(item)
 }
 
+fn register_index_projection(value: &str) -> Option<Projection> {
+    let ((operand, class), other, transform) = if let Some(spec) =
+        value.strip_prefix(package::MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
+    {
+        let (left, right, transform) = parse_register_index_xor(spec, value).ok()?;
+        (left, Some(right), transform)
+    } else {
+        let (left, transform) = parse_register_index(value.strip_prefix("reg")?, value).ok()?;
+        (left, None, transform)
+    };
+    if operand >= package::SOURCE_OPERAND_LIMIT
+        || class == u16::MAX
+        || other.is_some_and(|(operand, class)| {
+            operand >= package::SOURCE_OPERAND_LIMIT || class == u16::MAX
+        })
+    {
+        return None;
+    }
+    let operand = u8::try_from(operand).ok()?;
+    if other.is_none() && transform == RegisterIndexTransform::IDENTITY {
+        return Some(Projection::Register { operand, class });
+    }
+    Some(Projection::RegisterIndex {
+        operand,
+        class,
+        other: other.map(|(operand, class)| (operand as u8, class)),
+        shift: transform.shift,
+        mask: transform.mask,
+    })
+}
+
 fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
+    if let Some(entries) = parse_register_list_mask(value) {
+        return Some(Projection::RegisterListMask(
+            entries
+                .into_iter()
+                .map(|(name, bits)| (names.id(name), bits))
+                .collect(),
+        ));
+    }
+    for (prefix, expected_unique) in [
+        (package::MODE_SELECTOR_PLAN_DISTINCT_REGISTER_PREFIX, true),
+        (package::MODE_SELECTOR_PLAN_DUPLICATE_REGISTER_PREFIX, false),
+    ] {
+        if let Some(operand) = value.strip_prefix(prefix) {
+            let operand: u8 = operand.parse().ok()?;
+            return (operand < 3).then_some(Projection::NameUniqueness {
+                operand,
+                expected_unique,
+            });
+        }
+    }
     if value.starts_with("xp1:") {
         return path::parse(value, names);
     }
@@ -1024,18 +1344,26 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             qualifier: names.id(qualifier),
         });
     }
-    if let Some(rest) = value.strip_prefix("value_program:") {
-        let (program, source) = rest.split_once(':')?;
-        return Some(Projection::ValueProgram {
-            program: names.id(program),
-            source: Box::new(parse_projection(source, names)?),
+    if let Some(projected) = value_projection_source(value).ok()? {
+        let program = names.id(projected.program);
+        let source = Box::new(parse_projection(projected.source, names)?);
+        let context = projected.context.map(|context| match context {
+            ValueProgramContext::Position => ValueProgramContext::Position,
+            ValueProgramContext::Symbol => ValueProgramContext::Symbol,
+            ValueProgramContext::State(key) => ValueProgramContext::State(key.to_string()),
         });
-    }
-    if let Some(rest) = value.strip_prefix("required_value_program:") {
-        let (program, source) = rest.split_once(':')?;
-        return Some(Projection::RequiredValueProgram {
-            program: names.id(program),
-            source: Box::new(parse_projection(source, names)?),
+        return Some(if projected.required {
+            Projection::RequiredValueProgram {
+                program,
+                source,
+                context,
+            }
+        } else {
+            Projection::ValueProgram {
+                program,
+                source,
+                context,
+            }
         });
     }
     if let Some(rest) = value.strip_prefix("literal:") {
@@ -1048,17 +1376,46 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         let operand = rest.parse::<u8>().ok()?;
         return (operand <= 2).then_some(Projection::ImmediateExpression(operand));
     }
+    if let Some(source) = value.strip_prefix(package::MODE_SELECTOR_PLAN_SIGNED_SCALAR_PREFIX) {
+        if source != package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0
+            && indirect_value_source(source).is_none()
+            && signed_path_source(source).is_none()
+        {
+            return None;
+        }
+        return parse_projection(source, names).map(|source| Projection::SignedScalar(Box::new(source)));
+    }
+    if value == package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0 {
+        return Some(Projection::DefaultScalarExpression);
+    }
+    if let Some(rest) = value.strip_prefix("bare_register_update") {
+        let (operand, name_mode) = rest.split_once('=')?;
+        let (name, mode) = name_mode.split_once('.')?;
+        let operand = operand.parse().ok()?;
+        let mode = mode.parse().ok()?;
+        return (operand <= 2 && !name.is_empty() && mode <= 3).then(|| {
+            Projection::BareRegisterUpdate {
+                operand,
+                name: names.id(name),
+                mode,
+            }
+        });
+    }
     if let Some(rest) = value.strip_prefix("scalar_expr") {
         return rest.parse().ok().map(Projection::ScalarExpression);
     }
     if let Some(rest) = value.strip_prefix("expr") {
         return rest.parse().ok().map(Projection::Expression);
     }
-    if let Some(rest) = value.strip_prefix("indirect_value") {
-        return rest
-            .parse()
-            .ok()
-            .map(|operand| Projection::IndirectValue { operand });
+    if let Some((operand, index_class)) = absolute_value_source(value) {
+        return Some(Projection::AbsoluteValue {
+            operand,
+            index_class,
+        });
+    }
+    if let Some((operand, bracketed)) = indirect_value_source(value) {
+        let operand = operand.parse::<u8>().ok()?;
+        return (operand < 3).then_some(Projection::IndirectValue { operand, bracketed });
     }
     if let Some(rest) = value.strip_prefix("indirect_tuple_named_register") {
         let (operand, name) = rest.split_once(".item1=")?;
@@ -1108,12 +1465,8 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             });
         }
     }
-    if let Some(rest) = value.strip_prefix("reg") {
-        let (operand, class) = rest.split_once(".class")?;
-        return Some(Projection::Register {
-            operand: operand.parse().ok()?,
-            class: class.parse().ok()?,
-        });
+    if value.starts_with("reg") {
+        return register_index_projection(value);
     }
     if let Some(rest) = value.strip_prefix("indirect_reg") {
         let (operand, class) = rest.split_once(".class")?;
@@ -1203,6 +1556,24 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         });
     }
     None
+}
+
+pub(crate) fn parse_register_list_mask(source: &str) -> Option<Vec<(&str, u8)>> {
+    let mut result = Vec::new();
+    for entry in source.strip_prefix("register_list_mask.")?.split('+') {
+        let (name, bits) = entry.split_once('=')?;
+        let bits = bits.parse::<u8>().ok().filter(|bits| *bits != 0)?;
+        if name.is_empty()
+            || result.len() >= 16
+            || result
+                .iter()
+                .any(|&(other, _)| name.eq_ignore_ascii_case(other))
+        {
+            return None;
+        }
+        result.push((name, bits));
+    }
+    (!result.is_empty()).then_some(result)
 }
 
 fn parse_register_mask(value: &str) -> Option<Projection> {
@@ -1304,15 +1675,8 @@ fn member_binding_field(source: &str) -> Option<(u8, &str)> {
             spec.rsplit('/').next()?.strip_prefix('m')?,
         ));
     }
-    for prefix in ["value_program:", "required_value_program:"] {
-        if let Some(rest) = source.strip_prefix(prefix) {
-            let (program, source) = rest.split_once(':')?;
-            return if program.is_empty() {
-                None
-            } else {
-                member_binding_field(source)
-            };
-        }
+    if let Some(projected) = value_projection_source(source).ok()? {
+        return member_binding_field(projected.source);
     }
     if let Some(source) = source.strip_prefix("target:") {
         return parse_member_projection(source);
@@ -1389,6 +1753,17 @@ impl NameTable {
         })
     }
 
+    fn validate_domain(&self) -> Result<(), String> {
+        if self.overflow {
+            return Err(if self.frozen {
+                "binary-source name seed is missing a pipeline identity"
+            } else {
+                "binary-source package name dictionary exceeds u16"
+            }
+            .into());
+        }
+        Ok(())
+    }
     fn id(&mut self, value: &str) -> u16 {
         let key = value.to_ascii_lowercase();
         if let Some(id) = self.ids.get(&key) {
@@ -1449,6 +1824,55 @@ mod tests {
         parse_register_mask, pure_structure, role_projections, structural_matches, BTreeMap,
         BTreeSet, CandidateRecipe, NameTable, NumericRegister, Projection, SemanticStage,
     };
+
+    #[test]
+    fn name_uniqueness_preserves_both_match_and_reject_roles() {
+        let mut names = NameTable {
+            names: Vec::new(),
+            ids: BTreeMap::new(),
+            reverse: BTreeMap::new(),
+            overflow: false,
+            frozen: false,
+        };
+        for (spelling, operand, expected_unique) in [
+            ("distinct_register1", 1, true),
+            ("duplicate_register2", 2, false),
+        ] {
+            let expected = Projection::NameUniqueness {
+                operand,
+                expected_unique,
+            };
+            assert_eq!(
+                parse_projection(spelling, &mut names),
+                Some(expected.clone())
+            );
+            assert!(pure_structure(&expected));
+        }
+        assert_eq!(
+            role_projections(
+                "semv.reject.v1:diagnostic@duplicate_register1,reg1.class0",
+                &mut names
+            ),
+            vec![
+                Projection::NameUniqueness {
+                    operand: 1,
+                    expected_unique: false
+                },
+                Projection::Register {
+                    operand: 1,
+                    class: 0
+                }
+            ]
+        );
+        for invalid in [
+            "distinct_register3",
+            "duplicate_register9",
+            "distinct_register1.extra",
+            "duplicate_register",
+        ] {
+            assert_eq!(parse_projection(invalid, &mut names), None, "{invalid}");
+        }
+    }
 
     #[test]
     fn operand_roles_keep_complete_canonical_views_without_value_programs() {
@@ -2207,6 +2631,143 @@ mod tests {
     }
 
     #[test]
+    fn ternary_tuple_fixup_requires_a_proven_scalar_first_item() {
+        let mut names = super::NameTable {
+            names: Vec::new(),
+            ids: BTreeMap::new(),
+            reverse: BTreeMap::new(),
+            overflow: false,
+            frozen: false,
+        };
+        let plan = "semv.sequence.v1:match:_@indirect_tuple_reg0.item1.class8,indirect_tuple_arity0.value3;encode:x@literal:0;fixup:y@indirect_tuple_value0.item0";
+        let super::CandidateRecipe::SemanticSequence { stages } =
+            super::parse_recipe(plan, &mut names)
+        else {
+            panic!("bounded ternary tuple fixup should be executable");
+        };
+        assert!(stages[2].fixup);
+        assert_eq!(
+            stages[2].inputs,
+            [super::Projection::TupleValue {
+                operand: 0,
+                item: 0
+            }]
+        );
+    }
+
+    #[test]
+    fn register_index_plans_lower_execution_and_plain_register_roles() {
+        let mut names = NameTable::default();
+        assert_eq!(
+            super::parse_projection("reg1.class4.shr4.and15", &mut names),
+            Some(Projection::RegisterIndex {
+                operand: 1,
+                class: 4,
+                other: None,
+                shift: 4,
+                mask: 15,
+            })
+        );
+        assert_eq!(
+            super::parse_projection("reg1.class4.shr0", &mut names),
+            Some(Projection::Register {
+                operand: 1,
+                class: 4
+            })
+        );
+        let source = "register_index_xor1.class2.with2.class4.shr3.and7";
+        assert_eq!(
+            super::parse_projection(source, &mut names),
+            Some(Projection::RegisterIndex {
+                operand: 1,
+                class: 2,
+                other: Some((2, 4)),
+                shift: 3,
+                mask: 7,
+            })
+        );
+        let plan = format!("semv.inputs.v1:encode@reg1.class2,{source}");
+        assert_eq!(
+            super::role_projections(&plan, &mut names),
+            [
+                Projection::Register {
+                    operand: 1,
+                    class: 2
+                },
+                Projection::Register {
+                    operand: 2,
+                    class: 4
+                },
+            ]
+        );
+        assert_eq!(super::member_excluded(&plan), 0b110);
+        assert!(matches!(
+            super::parse_projection("reg3.class4.shr4", &mut names),
+            Some(Projection::RegisterIndex { operand: 3, .. })
+        ));
+        assert!(matches!(
+            super::parse_projection("register_index_xor1.class2.with3.class4.and7", &mut names),
+            Some(Projection::RegisterIndex {
+                other: Some((3, 4)),
+                ..
+            })
+        ));
+        for source in [
+            "reg0.class4.shr16",
+            "reg0.class4.and65536",
+            "reg4.class4.shr4",
+            "register_index_xor1.class2.with4.class4.and7",
+            "register_index_xor1.class2.with2.class4.shr16",
+        ] {
+            assert_eq!(
+                super::parse_projection(source, &mut names),
+                None,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn m68080_load_and_fmul_export_bounded_register_index_inputs() {
+        let mut registry = registry::ModuleRegistry::new();
+        families::register_motorola68000_family_stack(&mut registry);
+        let core = super::RuntimeModelCore::from_registry(&registry).unwrap();
+        let resolved = core.resolve_pipeline("m68080", None).unwrap();
+        let package = super::BinarySourcePackage::prepare(&core, &resolved).unwrap();
+        for (mnemonic, projection) in [
+            (
+                "load",
+                Projection::RegisterIndex {
+                    operand: 1,
+                    class: 4,
+                    other: None,
+                    shift: 4,
+                    mask: u16::MAX,
+                },
+            ),
+            (
+                "fmul",
+                Projection::RegisterIndex {
+                    operand: 1,
+                    class: 2,
+                    other: Some((2, 4)),
+                    shift: 3,
+                    mask: u16::MAX,
+                },
+            ),
+        ] {
+            assert!(
+                package.candidates.iter().any(|candidate| {
+                    package.names[usize::from(candidate.mnemonic)] == mnemonic
+                        && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
+                        if stages.iter().any(|stage| stage.inputs.contains(&projection)))
+                }),
+                "{mnemonic}"
+            );
+        }
+    }
+
+    #[test]
     fn bounded_sequences_reject_unimplemented_or_unsafe_stages() {
         let over_stages = format!("semv.sequence.v1:{}", ["encode:x@expr0"; 9].join(";"));
         let over_inputs = format!("semv.sequence.v1:encode:x@{}", ["expr0"; 17].join(","));
@@ -2214,9 +2775,10 @@ mod tests {
             "semv.sequence.v1:match:named@expr0;encode:x@expr0",
             "semv.sequence.v1:encode:x@expr0;match:_@expr0",
             "semv.sequence.v1:match:_@expr0",
-            "semv.sequence.v1:encode:x@expr0;fixup:y@literal:0",
+            "semv.sequence.v1:encode:x@expr0;fixup:y@value_program:check:literal:0",
             "semv.sequence.v1:encode:x@literal:0;fixup:y@indirect_tuple_value0.item0",
-            "semv.sequence.v1:match:_@indirect_tuple_reg0.item1.class1,indirect_tuple_arity0.value3;encode:x@literal:0;fixup:y@indirect_tuple_value0.item0",
+            "semv.sequence.v1:match:_@indirect_tuple_reg0.item0.class1,indirect_tuple_arity0.value3;encode:x@literal:0;fixup:y@indirect_tuple_value0.item0",
+            "semv.sequence.v1:match:_@indirect_tuple_reg0.item1.class1,indirect_tuple_arity0.value3;encode:x@literal:0;fixup:y@indirect_tuple_value0.item1",
             "semv.sequence.v1:match:_@indirect_tuple_reg1.item1.class1,indirect_tuple_arity0.value2;encode:x@literal:0;fixup:y@indirect_tuple_value0.item0",
             "semv.sequence.v1:fixup:y@target:expr0",
             "semv.sequence.v1:encode:x@target:expr0;fixup:y@target:expr0",
@@ -2309,6 +2871,48 @@ mod tests {
             super::parse_projection("target:member1.fieldL", &mut names),
             Some(Projection::TargetMember { operand: 1, .. })
         ));
+    }
+
+    #[test]
+    fn constant_fixup_sequence_preserves_signed_literals_and_input_order() {
+        for value in [i32::MIN, -1, 0, i32::MAX] {
+            for constant_first in [false, true] {
+                let mut names = NameTable {
+                    names: Vec::new(),
+                    ids: BTreeMap::new(),
+                    reverse: BTreeMap::new(),
+                    overflow: false,
+                    frozen: false,
+                };
+                let inputs = if constant_first {
+                    format!("literal:{value},target:expr0")
+                } else {
+                    format!("target:expr0,literal:{value}")
+                };
+                let plan = format!(
+                    "semv.sequence.v1:match:_@target:expr0;encode:word@literal:20081;fixup:fix.pc16@{inputs}"
+                );
+                let CandidateRecipe::SemanticSequence { stages } =
+                    super::parse_recipe(&plan, &mut names)
+                else {
+                    panic!("constant fixup sequence must lower: {plan}");
+                };
+                assert_eq!(stages.len(), 3);
+                assert!(!stages[0].fixup);
+                assert!(!stages[1].fixup);
+                assert!(stages[2].fixup);
+                assert_eq!(stages[0].inputs, [Projection::TargetExpression(0)]);
+                let constant = Projection::Constant(i64::from(value));
+                let target = Projection::TargetExpression(0);
+                let expected = if constant_first {
+                    [constant, target]
+                } else {
+                    [target, constant]
+                };
+                assert_eq!(stages[2].inputs, expected);
+                assert!(stages[2].program.is_some());
+            }
+        }
     }
 
     #[test]
@@ -2546,5 +3150,71 @@ mod tests {
                         operand: 1, qualifier: field,
                     }])
         }));
+    }
+}
+
+#[cfg(test)]
+mod operand_source_tests {
+    #[test]
+    fn operand_source_metadata_lowering_preserves_seeded_numeric_domain() {
+        let mut registry = registry::ModuleRegistry::new();
+        families::register_motorola68000_family_stack(&mut registry);
+        let core = super::RuntimeModelCore::from_registry(&registry).unwrap();
+        let resolved = core.resolve_pipeline("m68020", None).unwrap();
+        let package = super::BinarySourcePackage::prepare(&core, &resolved).unwrap();
+        let seeded =
+            super::BinarySourcePackage::prepare_with_name_seed(&core, &resolved, &package.names)
+                .unwrap();
+        assert_eq!(package.operand_source_plan, seeded.operand_source_plan);
+        let chunks = crate::builder::build_hierarchy_chunks_from_registry(&registry).unwrap();
+        let wire = package::encode_hierarchy_chunks_from_chunks(&chunks).unwrap();
+        let decoded = package::decode_hierarchy_chunks(&wire).unwrap();
+        assert_eq!(decoded.operand_source_forms, chunks.operand_source_forms);
+        let roundtrip_core = super::RuntimeModelCore::from_chunks(decoded).unwrap();
+        let roundtrip = super::BinarySourcePackage::prepare(&roundtrip_core, &resolved).unwrap();
+        assert_eq!(package.operand_source_plan, roundtrip.operand_source_plan);
+        let mut remapped_seed = super::NameTable::from_core(&core).unwrap().names;
+        let prefix_len = remapped_seed.len();
+        remapped_seed.push("operand_surface_seed_padding".into());
+        remapped_seed.extend(package.names[prefix_len..].iter().rev().cloned());
+        let remapped =
+            super::BinarySourcePackage::prepare_with_name_seed(&core, &resolved, &remapped_seed)
+                .unwrap();
+        let semantic_rows = |p: &super::BinarySourcePackage| {
+            let mut rows = types::operand_surface::validate_plan(
+                &p.operand_source_plan,
+                p.names.len(),
+                p.qualifiers.len(),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|r| {
+                (
+                    p.names[r.mnemonic as usize].clone(),
+                    r.qualifier,
+                    r.operand,
+                    p.names[r.callee as usize].clone(),
+                    r.separator,
+                    r.flags,
+                )
+            })
+            .collect::<Vec<_>>();
+            rows.sort();
+            rows
+        };
+        assert_eq!(semantic_rows(&package), semantic_rows(&remapped));
+
+        let rows = types::operand_surface::validate_plan(
+            &package.operand_source_plan,
+            package.names.len(),
+            package.qualifiers.len(),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 7);
+        for row in rows {
+            assert_eq!(package.names[row.callee as usize], "pair");
+            assert_eq!(row.flags, 3);
+            assert_eq!(row.qualifier, 0);
+        }
     }
 }

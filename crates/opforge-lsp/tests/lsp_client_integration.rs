@@ -1021,6 +1021,7 @@ fn overlay_stages_only_active_and_dependency_files() {
     write_text(&unrelated_file, "@\n");
     let root_uri = path_to_file_uri(&root_file);
     let helper_uri = path_to_file_uri(&helper_file);
+    let include_uri = path_to_file_uri(&include_file);
     let unrelated_uri = path_to_file_uri(&unrelated_file);
 
     let mut client = LspTestClient::spawn().expect("spawn lsp");
@@ -1057,6 +1058,32 @@ fn overlay_stages_only_active_and_dependency_files() {
         !root_diagnostics.is_empty(),
         "overlay should surface diagnostics from staged include dependencies on the active root"
     );
+
+    assert!(
+        root_diagnostics.iter().any(|diagnostic| {
+            diagnostic.get("code").and_then(|value| value.as_str()) == Some("LSPVALIDATOR")
+        }),
+        "failed root needs a terminal summary: {root_diagnostics:?}"
+    );
+    assert!(
+        root_diagnostics.iter().all(|diagnostic| {
+            !diagnostic
+                .get("message")
+                .and_then(|value| value.as_str())
+                .is_some_and(|message| message.contains("Unknown directive"))
+        }),
+        "include error must retain its physical file"
+    );
+    let include_publish =
+        wait_for_nonempty_publish(&mut client, &include_uri, Duration::from_secs(6));
+    assert!(include_publish["diagnostics"]
+        .as_array()
+        .expect("include diagnostics")
+        .iter()
+        .any(|diagnostic| diagnostic["range"]["start"]["line"] == 0
+            && diagnostic["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("Unknown directive"))));
 
     let helper_publish =
         wait_for_nonempty_publish(&mut client, &helper_uri, Duration::from_secs(6));

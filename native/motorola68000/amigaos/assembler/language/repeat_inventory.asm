@@ -68,6 +68,7 @@ Ids	.res memory.Block.Used+4
 SourceBase	.long ?
 MemberKeys	.long ?  ; borrowed u16 canonical member key per actual symbol ID
 Symbols	.long ?
+Scanned	.long ?  ; byte extent of the successfully scanned complete prefix
 Count	.long ?
 Globals	.long ?  ; global IDs with conditional immutable candidates
 DynamicGlobals	.long ?  ; global IDs requiring executed ordinary-loop activity
@@ -81,6 +82,11 @@ CollectionPadding	.word ?
 Collections	.res DEPTH_LIMIT*MATERIALIZED_FRAME_BYTES
 	.endstruct
 STATE_BYTES = State.Collections+DEPTH_LIMIT*MATERIALIZED_FRAME_BYTES
+	.priv
+SCAN_FULL = 0
+SCAN_FLAT = 1
+SCAN_RELATIVE = 2
+	.pub
 	.section code, kind=code
 ; A0=state,A1=compiled records,D0=record bytes,A2=context,A3=MemberKeys.
 ; D0/CCR=status; other registers preserved. Build once after lexical binding.
@@ -94,6 +100,7 @@ prepare	.block
 	adda.l d0, a5
 	move.l a1, State.SourceBase(a6)
 	move.l a3, State.MemberKeys(a6)
+	clr.l State.Scanned(a6)
 	clr.l State.Count(a6)
 	clr.l State.Globals(a6)
 	clr.l State.DynamicGlobals(a6)
@@ -109,6 +116,94 @@ prepare	.block
 	cmpi.l #65536, d0
 	bhi.w bad
 	move.l d0, State.Symbols(a6)
+	moveq #SCAN_FULL, d7
+	bsr.w scanRecords
+	bne.w done
+	bsr.w scatter
+	bne.w done
+	move.l a5, d0
+	sub.l State.SourceBase(a6), d0
+	move.l d0, State.Scanned(a6)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; prepare
+
+; A0=state,A1=whole current records,A2=context,A3=member keys,D0=whole bytes.
+; Append complete flat records at a drained sizing frontier with unchanged
+; symbol identities and no retained runtime inventory rows. Prefix bytes are
+; immutable and may relocate. D0/CCR=status; other registers preserved.
+; Failure after scanning begins requires retirement of the enclosing session.
+appendFlat	.block
+	move.l d7, -(sp)
+	moveq #SCAN_FLAT, d7
+	bsr.w append
+	move.l (sp)+, d7
+	tst.l d0
+	rts
+	.bend  ; appendFlat
+
+; Same ABI as appendFlat. Section controls already validated by the section
+; owner carry no inventory. Relative sizing requires straight-line records.
+appendRelative	.block
+	move.l d7, -(sp)
+	moveq #SCAN_RELATIVE, d7
+	bsr.w append
+	move.l (sp)+, d7
+	tst.l d0
+	rts
+	.bend  ; appendRelative
+
+	.priv
+; Same input as appendFlat; D7 selects numeric record admission policy.
+append	.block
+	movem.l d1-d6/a0-a6, -(sp)
+	movea.l a0, a6
+	move.l pkg.Context.Count(a2), d1
+	cmp.l State.Symbols(a6), d1
+	bne.w bad
+	tst.l State.Owners+memory.Block.Used(a6)
+	bne.w bad
+	tst.l State.Globals(a6)
+	bne.w bad
+	cmp.l State.Scanned(a6), d0
+	blo.w bad
+	move.l a1, d1
+	tst.l d0
+	beq.w baseReady
+	tst.l d1
+	beq.w bad
+baseReady
+	add.l d0, d1
+	bcs.w bad
+	movea.l d1, a5
+	movea.l a1, a4
+	adda.l State.Scanned(a6), a4
+	move.l a1, State.SourceBase(a6)
+	move.l a3, State.MemberKeys(a6)
+	bsr.w scanRecords
+	bne.w done
+	move.l a5, d0
+	sub.l State.SourceBase(a6), d0
+	move.l d0, State.Scanned(a6)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d6/a0-a6
+	tst.l d0
+	rts
+	.bend  ; append
+
+; A4/A5=remaining range,A6=state,A2=context,D7=scan mode.
+; D0/CCR=status. A5/A6 and D7 preserved, other working registers scratch.
+scanRecords	.block
 scan
 	cmpa.l a5, a4
 	beq.w scanned
@@ -122,6 +217,22 @@ scan
 	sub.l a4, d0
 	cmp.l d0, d4
 	bhi.w bad
+	tst.l d7
+	beq.w active
+	cmpi.b #source.FLAG_ALLOWED, PackedRecord.Flags(a4)
+	bhi.w bad
+	move.b PackedRecord.Flags(a4), d0
+	andi.b #source.FLAG_BLOCK_OPEN+source.FLAG_BLOCK_CLOSE+source.FLAG_MUTABLE_SNAPSHOT, d0
+	bne.w bad
+	btst #source.FLAG_LAYOUT_BIT, PackedRecord.Flags(a4)
+	beq.w active
+	cmpi.l #SCAN_RELATIVE, d7
+	bne.w bad
+	; The first publication already admitted all layout controls.
+	tst.l State.Scanned(a6)
+	bne.w bad
+	bra.w next
+active
 	btst #source.FLAG_OMIT_BIT, PackedRecord.Flags(a4)
 	bne.w next
 	cmpi.w #materialized.Record.Kind+1, d4
@@ -140,12 +251,19 @@ scan
 	jsr parser.classify
 	cmpi.l #abi.PRVM_LOOP_MALFORMED, d0
 	beq.w bad
+	cmpi.l #abi.PRVM_LOOP_ORDINARY, d0
+	beq.w declaration
+	cmpi.l #SCAN_RELATIVE, d7
+	beq.w bad
 	cmpi.l #abi.PRVM_LOOP_ENDFOR, d0
 	beq.w closing
 	cmpi.l #abi.PRVM_LOOP_ENDWHILE, d0
 	beq.w closing
-	cmpi.l #abi.PRVM_LOOP_ORDINARY, d0
-	beq.w declaration
+	tst.l d7
+	beq.w frameKind
+	cmpi.l #abi.PRVM_LOOP_MATCHED, d0
+	bne.w bad
+frameKind
 	move.l d0, d5
 	cmpi.l #abi.PRVM_LOOP_BFOR, d5
 	beq.w collection
@@ -198,6 +316,8 @@ owner
 	move.w State.BranchDepth(a6), State.BranchBase(a6)
 	bra.w next
 materializedRecord
+	tst.l d7
+	bne.w bad
 	movea.l a4, a0
 	movea.l a5, a1
 	jsr materialized.validate
@@ -295,6 +415,19 @@ closed
 	move.w Frame.BranchBase(a3), State.BranchBase(a6)
 	bra.w next
 declaration
+	tst.l d7
+	beq.w ownedDeclaration
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, PackedRecord.NameKind(a4)
+	bhi.w next
+	move.b PackedRecord.Marker(a4), d0
+	cmpi.b #source.TOKEN_STRUCT_DECLARATION, d0
+	beq.w bad
+	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, d0
+	blo.w next
+	cmpi.b #source.TOKEN_UPDATE_LAST, d0
+	bls.w bad
+	bra.w next
+ownedDeclaration
 	tst.w State.Current(a6)
 	bne.w declarationOwned
 	tst.w State.BranchDepth(a6)
@@ -447,16 +580,16 @@ scanned
 	bne.w bad
 	tst.w State.BranchDepth(a6)
 	bne.w bad
-	bsr.w scatter
+	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; prepare
+	.bend  ; scanRecords
 
+	.pub
 ; A0=state. Release only preparation inventory, independent of runtime cells.
 ; Registers preserved; CCR reflects the caller's D0 status after cleanup.
 release	.block
@@ -614,7 +747,7 @@ done
 	tst.l d0
 	rts
 	.bend  ; bindCollectionId
-; A4=bounded compiled record,D4=extent,A2=context,A6=inventory.
+; A4=bounded compiled record,D4=extent,A2=context,A6=inventory,D7=scan mode.
 ; Track shared PRVM branch ancestry, without evaluating expressions.
 ; An enclosing branch is outside a newly opened scoped owner's branch base.
 ; D0/CCR=status; other registers preserved.
@@ -626,6 +759,10 @@ branchDepth	.block
 	adda.l pkg.Header.BranchPlan(a1), a1
 	jsr branch.classify
 	bne.w done
+	tst.l d1
+	beq.w good
+	cmpi.l #SCAN_RELATIVE, d7
+	beq.w bad
 	cmpi.l #branch.MATCH, d1
 	beq.w opening
 	cmpi.l #branch.IF, d1

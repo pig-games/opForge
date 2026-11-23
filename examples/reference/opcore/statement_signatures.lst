@@ -1,16 +1,14 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module statement_signatures
-----                                2  ; Demonstrate statement signature syntax.
-----                                3  
-----                                4  
-----                                5  
-----                                6  start
-0000    00                          7      nop
-----                                8  .endmodule
+----                                1  ; Demonstrate statement signature syntax.
+----                                2  
+----                                6  
+----                                9  
+----                               10  start
+0000    00                         11      nop
 
-Lines: 8  Errors: 0  Warnings: 0
+Lines: 6  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

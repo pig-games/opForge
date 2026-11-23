@@ -72,7 +72,7 @@ class HardwareCompletionTests(unittest.TestCase):
 
     def test_copy_only_transfers_verifies_and_stops_before_execution_callback(self):
         cases = [(False, corruption) for corruption in (
-            None, "src/main.asm", "packages/m68020--motorola68k.bin",
+            None, "src/main.asm", runner.SELF_HOST_ARCHIVE,
             "opforge", "run-selfhost", "build/opforge")] + [(True, None)]
         for default_capture, corruption in cases:
             with self.subTest(default_capture=default_capture, corruption=corruption), tempfile.TemporaryDirectory() as directory:
@@ -348,22 +348,20 @@ class HardwareCompletionTests(unittest.TestCase):
             package.extend(data)
             return offset
 
-        package[160:164] = runner.PACKAGE_HEADER_BYTES.to_bytes(4, "big")
-        package[164:168] = (0).to_bytes(4, "big")
+        package[144:148] = runner.PACKAGE_HEADER_BYTES.to_bytes(4, "big")
+        package[148:152] = (0).to_bytes(4, "big")
         head_offset = append_aligned(b"HEAD")
-        package[168:172] = head_offset.to_bytes(4, "big")
-        package[172:176] = (4).to_bytes(4, "big")
-        package[176:178] = (2).to_bytes(2, "big")
+        package[152:156] = head_offset.to_bytes(4, "big")
+        package[156:160] = (4).to_bytes(4, "big")
         declaration_offset = append_aligned(b"D" * 116)
-        package[180:184] = declaration_offset.to_bytes(4, "big")
-        package[184:188] = (116).to_bytes(4, "big")
-        package[188:190] = (2).to_bytes(2, "big")
+        package[164:168] = declaration_offset.to_bytes(4, "big")
+        package[168:172] = (116).to_bytes(4, "big")
         expression_offset = append_aligned(b"E")
-        package[200:204] = expression_offset.to_bytes(4, "big")
-        package[204:208] = (1).to_bytes(4, "big")
+        package[184:188] = expression_offset.to_bytes(4, "big")
+        package[188:192] = (1).to_bytes(4, "big")
         loop_offset = append_aligned(b"\x99\0\0\0\1\0\0\0\2\0\3\0\3\0\4\x83\0")
-        package[212:216] = loop_offset.to_bytes(4, "big")
-        package[216:220] = (17).to_bytes(4, "big")
+        package[196:200] = loop_offset.to_bytes(4, "big")
+        package[200:204] = (17).to_bytes(4, "big")
         branch_plan = bytearray((0x9A, 8))
         for index in range(8):
             branch_plan.extend((index).to_bytes(2, "big"))
@@ -377,11 +375,16 @@ class HardwareCompletionTests(unittest.TestCase):
         package[runner.TEXT_PLAN_BYTES_OFFSET:runner.TEXT_PLAN_BYTES_OFFSET + 4] = runner.TEXT_PLAN_BYTES.to_bytes(4, "big")
         if target:
             target_offset = append_aligned(target)
-            package[124:128] = target_offset.to_bytes(4, "big")
-            package[128:130] = len(target).to_bytes(2, "big")
+            package[108:112] = target_offset.to_bytes(4, "big")
+            package[112:114] = len(target).to_bytes(2, "big")
         if len(package) % 2:
             package.append(0)
         runtime_bytes = len(package)
+        if target:
+            self.assertEqual(append_aligned(self.common_cells + self.local_cell), runtime_bytes)
+            struct.pack_into(">II", package, 8, runtime_bytes, 3)
+            for offset in runner.DICTIONARY_PREPARATION_OFFSETS:
+                struct.pack_into(">I", package, offset, len(package))
         for header_offset, program in (
             (runner.STATEMENT_COMPILE_OFFSET, b"COMPILE"),
             (runner.STATEMENT_MATCH_OFFSET, b"MATCH"),
@@ -450,13 +453,44 @@ class HardwareCompletionTests(unittest.TestCase):
                 files["src/" + logical] = b"different frozen workload"
                 self.assertEqual(validated["_validated_capture_record_header_bytes"], expected)
 
+    common_cells = b"\0\2\0\1\0\0aa" + b"\0\2\0\2\0\0bb"
+    local_cell = b"\0\2\0\3\0\0cc"
+
+    @classmethod
+    def common_file(cls):
+        return struct.pack(">4sIII", b"BCM1", len(cls.common_cells),
+                           *runner.native_dictionary_digest(cls.common_cells)) + cls.common_cells
+
+    @classmethod
+    def family_archive(cls, *capsules):
+        compact = []
+        for raw in capsules:
+            start = struct.unpack_from(">I", raw, 8)[0]
+            end = start + len(cls.common_cells) + len(cls.local_cell)
+            descriptor = cls.common_file()[4:16] + struct.pack(">IHHH", len(cls.local_cell), 0x8000, 0x8008, 0)
+            capsule = bytearray(raw[:start] + descriptor + cls.local_cell + raw[end:])
+            struct.pack_into(">II", capsule, 4, len(capsule), start | 0x80000000)
+            for offset in runner.DICTIONARY_PREPARATION_OFFSETS:
+                address = struct.unpack_from(">I", raw, offset)[0]
+                struct.pack_into(">I", capsule, offset, address + len(descriptor) - len(cls.common_cells))
+            compact.append(capsule)
+        offset = 8 + len(compact) * 8
+        index = bytearray()
+        for capsule in compact:
+            index.extend(struct.pack(">II", offset, len(capsule)))
+            offset += len(capsule)
+        return struct.pack(">4sHH", b"BFA2", len(compact), 0) + index + b"".join(compact)
+
     def external_source_directed_bundle(self, root, shorthand=False):
         self.bundle(root, False)
         manifest = json.loads((root / "manifest.json").read_text())
-        package_path = "packages/m68020--motorola68k.bin"
+        package_path = runner.SELF_HOST_ARCHIVE
         package = self.package(b"m68020--motorola68k")
-        (root / "packages").mkdir()
-        (root / package_path).write_bytes(package)
+        (root / package_path).parent.mkdir(parents=True)
+        archive = self.family_archive(package)
+        (root / package_path).write_bytes(archive)
+        common = self.common_file()
+        (root / runner.SELF_HOST_COMMON).write_bytes(common)
         (root / "p.bin").unlink()
         sources = [("main.asm", b'.module main\n.cpu 68020\n.include "packages/catalog.i"\n.output "build/opforge", format=hunk\n'),
                    ("packages/catalog.i", b'Catalog\n.long 16\n')]
@@ -475,6 +509,10 @@ class HardwareCompletionTests(unittest.TestCase):
         manifest.update({"bootstrap_package_storage": "external", "embedded_packages": [],
                          "output_package_storage": "external", "output_embedded_packages": [],
                          "runtime_package_file": package_path, "runtime_package_digest": runner.fnv(package),
+                         "runtime_package_bytes": len(package), "runtime_archive_bytes": len(archive),
+                         "runtime_archive_digest": runner.fnv(archive),
+                         "runtime_common_file": runner.SELF_HOST_COMMON,
+                         "runtime_common_bytes": len(common), "runtime_common_digest": runner.fnv(common),
                          "source_mapping": rows, "source_manifest_digest": runner.fnv(identity),
                          "entry": "src/main.asm", "native_output_file": "build/opforge",
                          "capture_mode": "disk", "command": command})
@@ -500,7 +538,7 @@ class HardwareCompletionTests(unittest.TestCase):
                 self.assertEqual(validated["capture_mode"], mode)
                 self.assertEqual(validated["native_output_file"], "build/opforge")
                 self.assertEqual(files["opforge"], oracle)
-                self.assertIn("packages/m68020--motorola68k.bin", files)
+                self.assertIn(runner.SELF_HOST_ARCHIVE, files)
                 runner.verify_files(root, files)
                 self.assertIn("opforge >assembly.stdout src", runner.guest_script(
                     "Development:fresh", "uuid digest", command, capture_mode=mode))
@@ -545,7 +583,7 @@ class HardwareCompletionTests(unittest.TestCase):
             self.assertEqual(validated["command"], "opforge src")
             self.assertEqual(validated["capture_mode"], "disk")
             self.assertEqual(validated["default_capture_directory"], "build/scratch")
-            self.assertIn("packages/m68020--motorola68k.bin", files)
+            self.assertIn(runner.SELF_HOST_ARCHIVE, files)
             self.assertNotEqual(digest, resident_digest)
             self.assertEqual(digest, runner.load_bundle(root)[3])
             script = runner.guest_script("Development:fresh", "uuid digest", "opforge src", capture_mode="disk")
@@ -618,9 +656,36 @@ class HardwareCompletionTests(unittest.TestCase):
             self.assertIn("src/packages/catalog.i", files)
             self.assertNotIn("p.bin", files)
             runner.verify_files(root, files)
-            (root / "packages/unrequested.bin").write_bytes(b"unexpected")
+            (root / runner.CPU_SUPPORT_DIR / "unrequested.bin").write_bytes(b"unexpected")
             with self.assertRaisesRegex(ValueError, "external package"):
                 runner.verify_files(root, files)
+
+    def test_external_bundle_transfers_and_checks_every_cpu_support_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.external_source_directed_bundle(root)
+            original_digest = runner.load_bundle(root)[3]
+            extra = "cpu-support/intel8080/z80.opn"
+            extra_common = "cpu-support/intel8080/common.opn"
+            (root / extra).parent.mkdir()
+            (root / extra).write_bytes(self.family_archive(self.package(b"z80--zilog")))
+            (root / extra_common).write_bytes(self.common_file())
+            manifest_file = root / "manifest.json"
+            manifest = json.loads(manifest_file.read_text())
+            manifest["cpu_support_files"] = [
+                {"path": path, "bytes": len(data), "digest": runner.fnv(data)}
+                for path in (*runner.SELF_HOST_EXTERNAL_ASSETS, extra, extra_common)
+                for data in [(root / path).read_bytes()]
+            ]
+            manifest_file.write_text(json.dumps(manifest))
+            _, files, _, digest = runner.load_bundle(root)
+            self.assertIn(extra, files)
+            self.assertIn(extra_common, files)
+            self.assertNotEqual(digest, original_digest)
+            runner.verify_files(root, files)
+            (root / extra).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "CPU-support file mismatch"):
+                runner.load_bundle(root)
 
     def test_embedded_bootstrap_external_output_stages_verified_named_package(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -628,46 +693,91 @@ class HardwareCompletionTests(unittest.TestCase):
             self.external_source_directed_bundle(root)
             manifest = json.loads((root / "manifest.json").read_text())
             runtime = manifest["runtime_package_file"]
-            package = (root / runtime).read_bytes()
-            filename = Path(runtime).name
-            (root / filename).write_bytes(package)
+            archive = (root / runtime).read_bytes()
+            common = (root / runner.SELF_HOST_COMMON).read_bytes()
+            package = runner.checked_archive_capsule(common, archive)
+            filename = runner.SELF_HOST_TARGET + ".bin"
             bootstrap = b"embedded bootstrap:" + package
             (root / "opforge").write_bytes(bootstrap)
             manifest.update({"bootstrap_package_storage": "embedded", "embedded_packages": [filename],
-                             "runtime_package_file": filename, "bootstrap_hunk_digest": runner.fnv(bootstrap)})
+                             "bootstrap_hunk_digest": runner.fnv(bootstrap)})
             (root / "manifest.json").write_text(json.dumps(manifest))
             _, files, oracle, _ = runner.load_bundle(root)
             self.assertNotEqual(files["opforge"], oracle)
-            self.assertEqual(files[runtime], package)
+            self.assertEqual(files[runtime], archive)
+            self.assertEqual(files[runner.SELF_HOST_COMMON], common)
             self.assertNotIn(filename, files)
             (root / runtime).write_bytes(b"different named output package")
-            with self.assertRaisesRegex(ValueError, "Named output runtime package"):
+            with self.assertRaisesRegex(ValueError, "archive package mismatch"):
                 runner.load_bundle(root)
 
     def test_external_source_directed_rejects_wrong_package_target_and_path(self):
         cases = ((shorthand, filename, target) for shorthand in (False, True)
-                 for filename, target in (("packages/other.bin", b"m68020--motorola68k"),
-                                          ("packages/m68020--motorola68k.bin", b"m6502--classic")))
+                 for filename, target in ((f"{runner.CPU_SUPPORT_DIR}/motorola68000/other.opn", b"m68020--motorola68k"),
+                                          (runner.SELF_HOST_ARCHIVE, b"m6502--classic")))
         for shorthand, filename, target in cases:
             with self.subTest(shorthand=shorthand, filename=filename, target=target), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.external_source_directed_bundle(root, shorthand=shorthand)
                 manifest = json.loads((root / "manifest.json").read_text())
                 package = self.package(target)
-                (root / filename).write_bytes(package)
-                manifest.update({"runtime_package_file": filename, "runtime_package_digest": runner.fnv(package)})
+                archive = self.family_archive(package)
+                (root / filename).write_bytes(archive if filename == runner.SELF_HOST_ARCHIVE else package)
+                manifest.update({"runtime_package_file": filename, "runtime_package_digest": runner.fnv(package),
+                                 "runtime_package_bytes": len(package), "runtime_archive_bytes": len(archive),
+                                 "runtime_archive_digest": runner.fnv(archive)})
                 (root / "manifest.json").write_text(json.dumps(manifest))
                 with self.assertRaisesRegex(ValueError, "named m68020 runtime"):
                     runner.load_bundle(root)
 
+    def test_rejects_authenticated_archive_with_bad_index_or_capsule_identity(self):
+        package = self.package(b"m68020--motorola68k")
+        another = self.package(b"m68000--motorola68k")
+        archive = self.family_archive(another, package)
+        broken = bytearray(archive)
+        broken[16:20] = (24).to_bytes(4, "big")
+        reordered = bytearray(self.family_archive(package))
+        dictionary = (struct.unpack_from(">I", reordered, 16 + 8)[0] & 0x7fffffff) + 16
+        struct.pack_into(">HH", reordered, dictionary + 16, 0x8008, 0x8000)
+        for invalid, error in [
+            (bytes(broken), "family archive capsule range"),
+            (archive + b"extra", "family archive trailing bytes"),
+            (bytes(reordered), "Invalid ordered dictionary reference"),
+            (self.family_archive(package, package), "Duplicate named m68020"),
+        ]:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.external_source_directed_bundle(root)
+                (root / runner.SELF_HOST_ARCHIVE).write_bytes(invalid)
+                manifest = json.loads((root / "manifest.json").read_text())
+                manifest.update(runtime_archive_bytes=len(invalid), runtime_archive_digest=runner.fnv(invalid))
+                (root / "manifest.json").write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, error):
+                    runner.load_bundle(root)
+
+    def test_rejects_authenticated_common_dictionary_with_bad_native_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.external_source_directed_bundle(root)
+            path = root / runner.SELF_HOST_COMMON
+            common = bytearray(path.read_bytes())
+            common[-1] ^= 1
+            path.write_bytes(common)
+            manifest_path = root / "manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["runtime_common_digest"] = runner.fnv(common)
+            manifest_path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "Invalid family common dictionary digest"):
+                runner.load_bundle(root)
+
     def test_external_source_directed_rejects_modified_source_or_runtime_bytes(self):
-        for relative in ("src/main.asm", "src/packages/catalog.i", "packages/m68020--motorola68k.bin"):
+        for relative in ("src/main.asm", "src/packages/catalog.i", runner.SELF_HOST_ARCHIVE, runner.SELF_HOST_COMMON):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self.external_source_directed_bundle(root)
                 path = root / relative
                 path.write_bytes(path.read_bytes() + b"changed")
-                with self.assertRaisesRegex(ValueError, "source changed|package mismatch"):
+                with self.assertRaisesRegex(ValueError, "source changed|package mismatch|dictionary mismatch"):
                     runner.load_bundle(root)
 
     def embedded_bundle(self, root):
@@ -717,7 +827,8 @@ class HardwareCompletionTests(unittest.TestCase):
                                    (b"BS29", 210, "package mismatch"),
                                   (b"BS35", 236, "package mismatch"),
                                   (b"BS36", 366, "package mismatch"),
-                                  (b"BS37", runner.PACKAGE_HEADER_BYTES, "package mismatch"),
+                                  (b"BS38", runner.PACKAGE_HEADER_BYTES, "package mismatch"),
+                                  (b"BS39", runner.PACKAGE_HEADER_BYTES, "package mismatch"),
                                   (runner.PACKAGE_MAGIC, runner.PACKAGE_HEADER_BYTES - 1, "package header")):
             with self.subTest(magic=magic, size=size), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -754,30 +865,40 @@ class HardwareCompletionTests(unittest.TestCase):
                 self.assertGreaterEqual(program_offset, runtime_bytes)
             runner.load_bundle(root)
 
-    def test_current_header_rejects_invalid_regions_versions_and_reserved_words(self):
+    def test_bs40_bundle_ignores_retired_prvm_version_words(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.bundle(root, False)
+            package = bytearray(self.package())
+            for offset in (96, 160, 172):
+                package[offset:offset + 2] = b"\xab\xcd"
+            self.replace_package(root, package)
+            runner.load_bundle(root)
+
+    def test_current_header_rejects_invalid_regions_and_reserved_words(self):
         mutations = [
             (4, 4, 209, "package header"),
             (72, 4, 198, "package region"),
             (72, 4, 0xFFFFFFFF, "package region"),
             (72, 4, 209, "package region"),
-            (160, 4, 168, "member-binding table"),
-            (160, 4, 201, "member-binding table"),
-            (184, 4, 13, "declaration"),
-            (184, 4, 23, "declaration"),
-            (160, 4, 219, "member-binding table"),
-            (164, 4, 6, "member-binding"),
-            (164, 4, 0xFFFFFFFF, "member-binding table"),
-            (200, 4, 0, "expression program"),
-            (200, 4, 206, "expression program"),
-            (200, 4, 257, "expression program"),
-            (200, 4, 287, "expression program"),
-            (204, 4, 0, "expression program"),
-            (204, 4, 65536, "expression program"),
-            (212, 4, 212, "loop-plan program"),
-            (212, 4, 251, "loop-plan program"),
-            (212, 4, 284, "loop-plan program"),
-            (216, 4, 0, "loop-plan program"),
-            (216, 4, 12, "loop-plan program"),
+            (144, 4, 168, "member-binding table"),
+            (144, 4, 201, "member-binding table"),
+            (168, 4, 13, "declaration"),
+            (168, 4, 23, "declaration"),
+            (144, 4, 219, "member-binding table"),
+            (148, 4, 6, "member-binding"),
+            (148, 4, 0xFFFFFFFF, "member-binding table"),
+            (184, 4, 0, "expression program"),
+            (184, 4, 206, "expression program"),
+            (184, 4, 257, "expression program"),
+            (184, 4, 287, "expression program"),
+            (188, 4, 0, "expression program"),
+            (188, 4, 65536, "expression program"),
+            (196, 4, 212, "loop-plan program"),
+            (196, 4, 251, "loop-plan program"),
+            (196, 4, 284, "loop-plan program"),
+            (200, 4, 0, "loop-plan program"),
+            (200, 4, 12, "loop-plan program"),
             (runner.BRANCH_PLAN_OFFSET, 4, 4, "branch-plan program"),
             (runner.BRANCH_PLAN_OFFSET, 4, 259, "branch-plan program"),
             (runner.BRANCH_PLAN_OFFSET, 4, 0xFFFFFFFF, "branch-plan program"),
@@ -790,13 +911,12 @@ class HardwareCompletionTests(unittest.TestCase):
             (runner.TEXT_PLAN_BYTES_OFFSET, 4, 33, "text-plan program"),
             (runner.TEXT_PLAN_BYTES_OFFSET, 4, 0xFFFFFFFF, "text-plan program"),
         ]
-        for start, label in ((168, "head-policy"), (180, "declaration")):
+        for start, label in ((152, "head-policy"), (164, "declaration")):
             mutations.extend([
                 (start, 4, 168, label),
                 (start, 4, 201, label),
                 (start, 4, 227, label),
                 (start + 4, 4, 0, label),
-                (start + 8, 2, 1, label),
                 (start + 10, 2, 1, label),
             ])
         for header_offset, label in (
@@ -819,7 +939,7 @@ class HardwareCompletionTests(unittest.TestCase):
                 value,
                 "branch-plan program",
             ))
-        loop_offset = int.from_bytes(self.package()[212:216], "big")
+        loop_offset = int.from_bytes(self.package()[196:200], "big")
         for offset, value in ((0, 0xFF), (1, 0xFF), (3, 0xFF), (5, 0xFF),
                               (7, 0xFF), (9, 0xFF), (11, 0xFF), (12, 0xFF)):
             mutations.append((loop_offset + offset, 1, value, "loop-plan program"))
@@ -841,8 +961,8 @@ class HardwareCompletionTests(unittest.TestCase):
             package.extend(b"\0" * 8)
             package[4:8] = len(package).to_bytes(4, "big")
             package[72:76] = len(package).to_bytes(4, "big")
-            package[160:164] = (len(package) - 8).to_bytes(4, "big")
-            package[164:168] = (1).to_bytes(4, "big")
+            package[144:148] = (len(package) - 8).to_bytes(4, "big")
+            package[148:152] = (1).to_bytes(4, "big")
             self.replace_package(root, package)
             runner.load_bundle(root)
             package[-1] = 1
@@ -856,7 +976,7 @@ class HardwareCompletionTests(unittest.TestCase):
                 root = Path(directory)
                 self.embedded_bundle(root)
                 package = bytearray(self.package(b"m68020--motorola68k"))
-                package[124:128] = offset.to_bytes(4, "big")
+                package[108:112] = offset.to_bytes(4, "big")
                 self.replace_package(root, package)
                 with self.assertRaisesRegex(ValueError, "embedded package identity"):
                     runner.load_bundle(root)
@@ -927,8 +1047,8 @@ class HardwareCompletionTests(unittest.TestCase):
         (root / "original/main.asm").write_bytes(original)
         sources = [
             ("main.asm", "configured_entry", original.replace(b"packages/catalog.i", b"catalog.i")),
-            ("catalog.i", "generated_catalog", f'.incbin "packages/{package_file}"\n'.encode()),
-            (f"packages/{package_file}", "package_asset", package),
+            ("catalog.i", "generated_catalog", f'.incbin "{runner.SELF_HOST_EMBEDDED_ASSET}"\n'.encode()),
+            (runner.SELF_HOST_EMBEDDED_ASSET, "package_asset", package),
         ]
         identity = bytearray(b"entry.asm\0source\0")
         for logical, origin, data in sources:
@@ -977,7 +1097,7 @@ class HardwareCompletionTests(unittest.TestCase):
             self.embedded_output_bundle(root)
             manifest, files, oracle, case = runner.load_bundle(root)
             self.assertEqual(files["opforge"], oracle)
-            asset = "src/packages/" + manifest["runtime_package_file"]
+            asset = "src/" + runner.SELF_HOST_EMBEDDED_ASSET
             self.assertEqual(files[asset], (root / manifest["runtime_package_file"]).read_bytes())
             self.assertNotIn("p.bin", files)
             transfer = root / "transfer"
@@ -1174,7 +1294,7 @@ class HardwareCompletionTests(unittest.TestCase):
             files = {"opforge": b"embedded"}
             (root / "opforge").write_bytes(files["opforge"])
             runner.verify_files(root, files)
-            for name in ("p.bin", "packages"):
+            for name in ("p.bin", runner.CPU_SUPPORT_DIR):
                 (root / name).write_bytes(b"external")
                 with self.assertRaisesRegex(ValueError, "external package"):
                     runner.verify_files(root, files)

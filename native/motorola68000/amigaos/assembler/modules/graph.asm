@@ -15,6 +15,7 @@ File	.long ?
 .endstruct
 SPAN_BYTES = Span.File+4
 ENTRY_TARGET = 32; graph-private static incoming-use flag in module metadata
+DEFERRED_TARGET = $100; unresolved while probing acquired sibling declarations
 LIMIT = 512; independent module graph capacity
 MAX_SPANS = LIMIT
 READY = 4; orderNext owns one pending dependency-complete span
@@ -28,8 +29,9 @@ Color	.word ?
 Binding	.word ?
 Configured	.word ?
 Published	.word ?
+SiblingOwner	.word ?  ; binding of the module whose active include declared this
 .endstruct
-NODE_BYTES = Node.Published+2
+NODE_BYTES = Node.SiblingOwner+2
 FrameEntry	.struct
 Module	.word ?
 Edge	.word ?
@@ -44,8 +46,9 @@ Ordered	.word ?
 Reserved	.word ?
 Incremental	.word ?
 Pending	.word ?
+HasSiblings	.word ?
 .endstruct
-NODES = GraphState.Pending+2
+NODES = GraphState.HasSiblings+2
 STACK = NODES+LIMIT*NODE_BYTES
 NEXT = STACK+LIMIT*VISIT_BYTES
 NEXT_POINTER = NEXT+memory.Block.Pointer
@@ -123,6 +126,7 @@ line	.block
 	move.w d1, Node.Binding(a0)
 	move.w #1, Node.Configured(a0)  ; ordinary streaming nodes are already prepared
 	clr.w Node.Published(a0)
+	clr.w Node.SiblingOwner(a0)
 	move.l d4, Node.Start(a0)
 	move.w GraphState.SourceIndex+2(a6), d0
 	move.w d0, Node.File(a0)
@@ -154,6 +158,54 @@ done
 	tst.l d0
 	rts
 	.bend  ; line
+
+; A0=graph,D1=caller binding,D2=acquired file. Attach the last indexed node to
+; the selecting caller. No aliases, parameters or scope changes are implied.
+; D0/CCR=status; other registers preserved.
+attachSibling	.block
+	movem.l d1-d3/a0/a6, -(sp)
+	movea.l a0, a6
+	move.l d1, d3
+	moveq #0, d1
+	move.w GraphState.Count(a6), d1
+	beq.w bad
+	bsr.w getNode
+	cmp.w Node.File(a0), d2
+	bne.w bad
+	move.w d3, Node.SiblingOwner(a0)
+	move.w #1, GraphState.HasSiblings(a6)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a0/a6
+	tst.l d0
+	rts
+	.bend  ; attachSibling
+
+; A0=scope,D1=unresolved canonical module binding. Skip this target for the
+; current disposable traversal after ordinary search has exhausted candidates.
+; D0/CCR=status; other registers preserved.
+deferTarget	.block
+	movem.l d1/a1, -(sp)
+	tst.l d1
+	beq.w bad
+	cmp.w layout.State.Count(a0), d1
+	bhi.w bad
+	subq.l #1, d1
+	add.l d1, d1
+	movea.l layout.MODULE_STATE+modules.FLAGS_POINTER(a0), a1
+	ori.w #DEFERRED_TARGET, 0(a1, d1.l)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a1
+	tst.l d0
+	rts
+	.bend  ; deferTarget
 
 ; A0=graph. Advance the one-based provenance ordinal. D0/CCR=status, others kept.
 endFile	.block
@@ -442,7 +494,7 @@ walk
 	adda.l d0, a3
 	moveq #0, d2
 	move.w FrameEntry.Edge(a3), d2
-	beq.w emit
+	beq.w siblings
 	cmp.w layout.IMPORT_STATE+imports.COUNT(a5), d2
 	bhi.w bad
 	subq.w #1, d2
@@ -461,8 +513,18 @@ walk
 	bhi.w bad
 	bsr.w findBinding
 	tst.w d2
-	beq.w missing
+	bne.w bound
+	move.l d1, d0
+	subq.l #1, d0
+	add.l d0, d0
+	movea.l layout.MODULE_STATE+modules.FLAGS_POINTER(a5), a0
+	move.w 0(a0, d0.l), d0
+	andi.w #DEFERRED_TARGET, d0
+	bne.w walk
+	bra.w missing
+bound
 	move.l d2, d1
+visit
 	cmpi.w #1, Node.Color(a0)
 	beq.w bad
 	cmpi.w #2, Node.Color(a0)
@@ -473,6 +535,26 @@ walk
 	tst.l d0
 	bne.w bad
 	bra.w walk
+siblings
+	tst.w GraphState.HasSiblings(a6)
+	beq.w emit
+	moveq #0, d1
+	move.w FrameEntry.Module(a3), d1
+	bsr.w getNode
+	move.w Node.Binding(a0), d2
+	lea NODES(a6), a0
+	moveq #1, d1
+nextSibling
+	cmp.w GraphState.Count(a6), d1
+	bhi.w emit
+	cmp.w Node.SiblingOwner(a0), d2
+	bne.w advanceSibling
+	cmpi.w #2, Node.Color(a0)
+	bne.w visit
+advanceSibling
+	adda.w #NODE_BYTES, a0
+	addq.w #1, d1
+	bra.w nextSibling
 emit
 	moveq #0, d1
 	move.w FrameEntry.Module(a3), d1

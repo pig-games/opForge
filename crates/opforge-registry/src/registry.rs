@@ -11,8 +11,8 @@ use crate::family::{AssemblerContext, EncodeResult, FamilyEncodeResult, FamilyPa
 use opcore::parser::Expr;
 use package::{
     DiagnosticDescriptor, ModeSelectorDescriptor, OpcpuCodecError, OperandRecordProgramDescriptor,
-    RegisterEncodingDescriptor, SelectorProgramDescriptor, SemanticProgramDescriptor,
-    StateProgramDescriptor, ValueProgramDescriptor, VmProgramDescriptor,
+    OperandSourceFormDescriptor, RegisterEncodingDescriptor, SelectorProgramDescriptor,
+    SemanticProgramDescriptor, StateProgramDescriptor, ValueProgramDescriptor, VmProgramDescriptor,
 };
 
 pub trait FamilyOperandSet: Send + Sync {
@@ -123,6 +123,10 @@ pub trait CpuHandlerDyn: Send + Sync {
 }
 
 pub trait DialectModule: Send + Sync {
+    fn operand_source_forms(&self) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
+        Ok(Vec::new())
+    }
+
     fn dialect_id(&self) -> &'static str;
     fn family_id(&self) -> CpuFamily;
     fn form_mnemonics(&self) -> Vec<String> {
@@ -188,6 +192,9 @@ pub trait FamilyModule: Send + Sync {
     fn semantic_programs(&self) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
         Ok(Vec::new())
     }
+    fn operand_source_forms(&self) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
+        Ok(Vec::new())
+    }
     fn operand_record_programs(
         &self,
     ) -> Result<Vec<OperandRecordProgramDescriptor>, OpcpuCodecError> {
@@ -234,6 +241,9 @@ pub trait CpuModule: Send + Sync {
         Vec::new()
     }
     fn value_programs(&self) -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
+        Ok(Vec::new())
+    }
+    fn operand_source_forms(&self) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
         Ok(Vec::new())
     }
     fn operand_record_programs(
@@ -436,6 +446,24 @@ impl AsmRegistry {
             .unwrap_or_else(|| Ok(Vec::new()))
     }
 
+    pub fn family_operand_source_forms(
+        &self,
+        family: CpuFamily,
+    ) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
+        self.families
+            .get(&family)
+            .map(|module| module.operand_source_forms())
+            .unwrap_or_else(|| Ok(Vec::new()))
+    }
+    pub fn cpu_operand_source_forms(
+        &self,
+        cpu: CpuType,
+    ) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
+        self.cpus
+            .get(&cpu)
+            .map(|module| module.operand_source_forms())
+            .unwrap_or_else(|| Ok(Vec::new()))
+    }
     pub fn family_operand_record_programs(
         &self,
         family: CpuFamily,
@@ -533,6 +561,17 @@ impl AsmRegistry {
         self.cpus
             .get(&cpu)
             .map(|module| module.mode_selectors())
+            .unwrap_or_else(|| Ok(Vec::new()))
+    }
+
+    pub fn dialect_operand_source_forms(
+        &self,
+        family: CpuFamily,
+        dialect: &str,
+    ) -> Result<Vec<OperandSourceFormDescriptor>, OpcpuCodecError> {
+        self.dialects
+            .get(&(family, normalize_dialect(dialect)))
+            .map(|module| module.operand_source_forms())
             .unwrap_or_else(|| Ok(Vec::new()))
     }
 

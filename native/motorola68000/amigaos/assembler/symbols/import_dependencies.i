@@ -80,6 +80,7 @@ append
 	clr.w Item.Unqualified(a0)
 	move.w (a3), Item.Next(a0)
 	clr.w Item.Flags(a0)
+	clr.w Item.MapRows(a0)
 	addi.l #ITEM_BYTES, d0
 	move.l d0, ITEMS+memory.Block.Used(a4)
 	addq.l #1, d7

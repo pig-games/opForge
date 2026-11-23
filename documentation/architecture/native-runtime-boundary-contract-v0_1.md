@@ -19,8 +19,8 @@ instruction selection.
 | --- | --- | --- |
 | `main` | Compose the executable entry and embedded/external package catalog. | Delegate Shell behavior to `opforge.cli.entry`. |
 | `opforge.cli.*` | Parse arguments, resolve input/target defaults, present progress and construct the driver request. | Target preamble selection uses shared TKVM/PRVM programs; CLI code does not implement instruction grammar or encoding. |
-| `opforge.assembler.driver` and its literal helpers | Source acquisition/order, session coordination, private compilation/publication, storage retirement, incremental reuse and finalized output routing. | Call shared source, language, module, layout and output owners. Driver helpers are part of this owner, not independent modules. |
-| `opforge.assembler.prepare.*`, `source.*`, `language.*` | Token/record binding, source suspension, declarations, templates and execution of shared controls. | Shared EXVM/PRVM/TKVM own grammar; source/session glue supplies bounded requests and declaration context. The frontend still combines acquisition/binding/preparation responsibilities; this cleanup does not refactor it. |
+| `opforge.assembler.driver` and its literal helpers | Construct requests, coordinate publication/admission and sequence root assembly/output phases. Qualification scope is recorded in the review status. | Borrow actual source/module/output owners without substituting their states or frontend frames. Driver facets remain coordinator adapters. |
+| `opforge.assembler.prepare.*`, `source.*`, `language.*` | Token/record binding, source suspension, declarations, templates and execution of shared controls. | Shared EXVM/PRVM/TKVM own grammar; source/session glue supplies bounded requests and declaration context. `source.program` is the sole owner of configured module order before root macro execution; the frontend retains binding/preparation responsibilities. |
 | `opforge.assembler.symbols.*`, `values.*`, `modules.*` | Symbol/value ownership, scope/configuration, demanded exports, identity remapping, pointer-free module objects and stored interfaces. | Consumers borrow bounded views. Producer storage retires only after successful publication; persistent validity metadata is invalidated before object replacement. |
 | `opforge.assembler.layout.*` | Availability, reachability, sizing, sections, address provenance and emission/fixups. | Generic directives dispatch before package-defined instruction candidates/encoding. No mnemonic or register semantics in generic layout. |
 | `opforge.assembler.output.*` | Validate finalized geometry and serialize bytes, records and relocations. | No source acquisition, module discovery or instruction selection. |
@@ -40,6 +40,342 @@ VM execution -> VM peers + caller-supplied requests/services
 
 This is a responsibility model, not an assertion that all imports form a strict
 layered DAG. The current retained reverse dependencies are below.
+
+## Admitted runtime program and register tables
+
+`packages.validation.validate` owns program/register table geometry: bounded
+counts, aligned offsets, complete descriptors and program spans inside
+`Header.RuntimeBytes`. Callers pass the actual readable full-capsule length.
+Successful admission permits readers to use those immutable offsets directly;
+they do not repeat table-size, addition-overflow or package-end checks.
+
+Preparation borrows the full admitted capsule. After all preparation readers
+retire, the driver copies exactly the admitted runtime prefix into owned memory.
+It changes `Header.Bytes` and clears preparation dictionary/tokenizer fields;
+program/register counts, offsets and bytes remain unchanged. Those runtime
+geometry guarantees survive the copy without a new flag, mode or validator.
+
+Readers still check requested IDs and program kinds, token/operand shape,
+interpreter limits and output/request bounds. Projection, sequence, exclusion
+and mask semantics retain their own checks because structural admission does
+not establish them. Standalone reader probes also establish admission first;
+fixture edits end a borrow and require fresh admission before further reads.
+Malformed table/program geometry is tested at the admission boundary.
+
+## Assembly execution controller
+
+`assembler.layout.assembly` remains the single, non-reentrant owner of a frozen
+assembly session. Its public `beginSizing`, `advance`, `finishSizing`, `emit` and
+`release` entries retain their existing register, CCR and buffer contracts.
+Rejected API calls preserve the active owner; execution failure retires semantic
+borrows and clears output usage. Release follows the captured context even if a
+caller has mutated the rejected frame.
+
+Private routines separate pinned-identity validation, initial semantic setup,
+pass setup, traversal setup, record traversal, scope closure, pass convergence and
+retirement. The dispatcher alone commits lifecycle phases and suspension state.
+Traversal returns at complete records/controls with explicit completion or
+suspension results. Its cursor and pass remain register-resident while
+running; no call is added inside the record loop and no heap state is added.
+Traversal closure validates text/control scopes. Bounded layout and
+branch/value replays finish before allocation; final emission remains strict.
+
+These are routines inside the existing owner, not independently callable services
+or a reentrancy change. The no-growth baseline records this reviewed partition
+without labeling semantic routines as facades. It does not authorize new
+responsibilities in the controller.
+
+## Section traversal
+
+`assembler.layout.sections` owns one indexed geometry for concrete and logical
+sections, mapped fragments and compiled objects. Controls identify section and
+region slots directly; there are no first/second-section encodings or filtered
+mapped sweeps. Assembly traverses selected records in source order and converges
+mapping and placement before final emission. Each fresh sizing replay recomputes
+allocation extents so provisional larger branches cannot reserve stale space.
+Raw unsectioned assembly retains its absolute PC path.
+
+Ordinary placed flat sections retain scalar labels and require explicit placement.
+Whole-image Bin uses the existing initialized-emission spans and flat stream to
+order bytes by placed address and fill holes, independently of payload order.
+Explicit BIN/PRG selections retain their resolved payload ranges and use fixed-range
+transport. Mapped/BSS/object layouts and actual Hunk output retain section
+provenance. Geometry does not select Hunk serialization: the output request owns
+relocation policy. The assembly session retains suspension, source positions,
+diagnostics and cleanup.
+
+## Selected instruction result
+
+`assembler.layout.encoding.encode` returns one borrowed `Result` in A0, with
+the existing byte pointer/count in A1/D1. Its first 52 bytes are the actual
+numeric result suffix of the encoding VM Context. Private request fields precede
+that suffix; fixup arrays, source summary, recipe identity and the existing
+4,096-byte payload follow it in the same allocation. No shadow result, getter
+layer, per-instruction allocation or saved result history remains.
+
+Assembly supplies the original non-evaluating source-reference status/count in
+D2 at the same existing scan boundary. Skipped analysis is explicitly
+`SOURCE_NOT_REQUESTED`, not proof of absoluteness. Source cancellation and
+reference multiplicity remain distinct from executed VM evidence. Candidate
+proof resets stay separate from cumulative failed-candidate geometry.
+
+The borrow lasts through selected Hunk admission, normalization, synchronous
+callbacks and immediate emission. `patchOutputFixup` checks the current result
+address and full-width index before mutating both payload and retained addend.
+The optional Instruction callback receives the normalized result in A4; private
+layout copies accepted numeric facts into its own PendingRow. The next encoding
+attempt invalidates the borrow, and failure publishes a null result. The encoder
+remains non-reentrant; callbacks must not start another selected encoding.
+
+Branch replay, signed-field and whole-cancellation eligibility retain their
+different predicates. DATA/object relocation callbacks, the exact-pair
+pre-evaluation exception, non-evaluating analysis and the independent recipe
+replay context remain separate. The transient Context/result layout changes no
+package bytecode version or persistent source/object format. The
+[handoff specification](../plans/native-instruction-result.md) owns its field and
+mutation contracts.
+
+## Hunk output
+
+`output.hunk_image.validate` owns checked section/fixup geometry and exact byte
+measurement over a borrowed descriptor. That descriptor contains only section
+pointer, count and measured size; it owns no destination buffer or capacity.
+`output.hunk_stream` is the sole native Hunk serializer. Its `begin` validates
+before file transport opens or truncates output, and `next` borrows payloads
+while using bounded metadata storage. Source parts and fixups stay stable until
+END. There is no full-buffer serializer or second output mode.
+
+Artifact selection retains its source-slot to emitted-part mapping and grouped
+relocation view. Those adapt assembly geometry to the file format; they do not
+serialize another image. Failure cleanup still belongs to the artifact owner.
+Native stream tests use independently assembled live Rust expected bytes.
+
+## Direct compiled objects
+
+A private module contributes one bounded numeric occurrence to the prepared
+stream. The registry owns its immutable OFMI fragment/relocation directory,
+declared sections and placement rows. The existing whole-block queue adds
+`(module, local owner)` nodes to source-span nodes; live relocation targets supply
+edges directly. Owner zero is unconditional within an active occurrence. The
+`source.program` owns configured module ordering before root macro execution.
+Records arrive in publication order. `SELECTED`/`ENTRY_FILE` retain root
+eligibility and `ModuleStarts` retains execution boundaries; no second ordering
+or mapped-view stage reorders packed records.
+
+Private imports retain provider-local entity IDs in OFMA. The shared bounded
+interface reader certifies address kinds, forwarding and fragment/offset bounds
+without manufacturing root source symbols. Only actual root expressions demand
+root address bindings. Template/proxy alias propagation remains part of source
+ownership. Hunk relocation publication needs final section and patch offsets,
+not a second global-source-identity map.
+
+The compiler finalizes export addresses, nominal forwarding and template closure
+in owned rows before serializing the interface. The one flat OFMA directory and
+its arenas are written directly into the final OFMI tail; no nested semantic or
+template image is serialized and rewritten. Numeric workspace retires before
+the output allocation. Ordinary compilation owns no separate interface image;
+an explicit standalone Facets request copies that same complete tail before
+publishing either result. Stored consumers retain one directory and the bounded
+64 KiB reader window, with distinct value and template origins.
+
+The driver's stored and resident root completion use identical shared frontend
+phases. At each object occurrence a private adapter supplies its section history
+through bounded synchronous requests to the existing layout-completion facet.
+That preserves declaration/placement order and validation without retaining a
+second record stream or a declaration-mask shortcut.
+
+Assembly's private object facet places and links selected fragments using its
+existing Frame and section state. It acquires payload only for emission and frees
+its reusable buffer/reader through `assembly.retire`. No separate runtime session,
+fragment callback facade, synthetic owner/reference stream or OFIP sidecar remains.
+Immutable template-format validation is separate from frontend capture, avoiding
+a reverse dependency from object readers into active preparation.
+
+## Extracted driver services
+
+The driver breakup has an integrated qualified checkpoint. These are real module
+owners; driver facets now adapt explicit requests and sequence their outcomes.
+This section describes implemented ownership interfaces. The
+[review status](../plans/native-code-review.md) records the current checkpoint and
+its separate preserved `8611c5ab` reference; it does not claim complete parity.
+
+- `output.artifacts` owns format selection, writer/generator frames, adapted
+  Hunk relocations and transport scratch. Its request borrows completed assembly
+  geometry, output/spans/relocations/records and metadata. Configure before use,
+  then finish on success or failure. It does not acquire or assemble source.
+- `modules.interfaces.Session` owns root/private provider readers. Its `Attempt`
+  owns dependency/provider/import rows. Compiler callbacks receive that actual
+  attempt; private address resolution checks immutable provider exports directly.
+  Root expressions retain ordinary lazy bindings; private compilation and cache
+  adoption do not create duplicate root identities for every import.
+- [`modules.incremental.Session`](../../native/motorola68000/amigaos/assembler/modules/incremental.asm)
+  owns explicit input keys, sparse declaration-origin guards, timestamp sources,
+  generation rows, candidate images, counters and replacement transactions.
+  Candidate validation precedes semantic hydration. Once hydration begins,
+  failure is fatal. Validity markers are invalidated before replacing images;
+  metadata is published last. `retireRequest` clears copied semantic/request
+  and commit borrows after their final consumer; cache-owned storage and reports
+  remain live. `inspect` copies transaction status, without exposing mutable
+  generation-table loans or redundant invariant/source snapshots.
+- [`modules.producer.Attempt`](../../native/motorola68000/amigaos/assembler/modules/producer.asm)
+  owns private compilation, replay, declared-section capture and cache hydration.
+  Publication binds the object and appends one occurrence; configured dependency
+  rows come from the current source-program request on both cold and cached paths. Its compiler context is first for
+  lifecycle identity. It borrows root services through Session, preserves the
+  pre-admission fallback boundary, and treats failure after admission as fatal.
+  Compiler status and root-reactivation failure remain distinct. `release`
+  frees owned allocations and clears compact compiler/request/frontend borrows;
+  dependency input is always a bounded row/name view, independent of seed scope.
+  Inline name/span identity survives retirement. Driver operands retain the
+  actual attempt base plus numeric field offsets for relocation; no address-valued
+  equates or shadow identity storage are needed. Request construction uses a
+  temporary stack packet, copied by `begin`. Compilation/provider use
+  remains sequential per shared session.
+  Compiler/interface publication is one fixed typed protocol: compiler borrows
+  `interfaces.Attempt` and directly seeds/closes/seals it. Only initialization,
+  binary replay and inventory retain actual producer lifecycle callbacks. There
+  is no optional service table or opaque adapter state. Public templates hydrate
+  on demand; the unused eager whole-module template/name installer is removed.
+- [`source.acquisition.State`](../../native/motorola68000/amigaos/assembler/source/acquisition.asm)
+  owns readers, include suspension, bounded I/O, capture storage, origin paths
+  and path resolution. `readSelected` borrows an actual frontend; module selection
+  lasts one logical read across static children. `CONFIGURE_RECORDS` indexes
+  captures through the borrowed configuration frame; `BODY` captures for semantic
+  replay. Package FilePlan execution retains shared file-action validation.
+  Its immutable author-path buffer remains the input to relative path resolution;
+  no acquisition observer packet is retained. After bounded origin-path
+  publication, source notifications borrow the current reader's path; binary
+  notifications borrow the selected path after handle transfer and before
+  streaming, including streams that later fail. Both paths provide a readable
+  `PATH_BYTES` row. The callback receives journal context in A0, path in A1 and
+  emitting owner in D1; every register and CCR is preserved around it, and its
+  advisory result is ignored. `modules.incremental.recordSource` directly copies
+  the path into its own storage and acquires its stamp synchronously; it never
+  retains or mutates the borrow. Numeric origins and rebinding remain with
+  acquisition's origin map and are independent of notifications.
+  Replay/producer borrow stable origin/capture descriptors; no owner state is
+  swapped. `endConfiguration`
+  detaches frontend/configuration borrows before that role retires.
+  `retireCaptures` rejects live readers/handles or pinned views, then empties raw
+  capture storage before frontend completion. `retireReaders` releases I/O and
+  roots separately; origin filenames remain available until `finish` for final
+  diagnostics. `lineView` exposes existing raw bytes only for a matching physical
+  origin/line and live buffer; unavailable text is neither retained nor reread.
+- [`source.program.State`](../../native/motorola68000/amigaos/assembler/source/program.asm)
+  owns candidate planning/traversal, declaration indexing, the stationary
+  configuration frontend/graph, configured module order before root macro
+  execution, and one residual work schedule. Records are appended in that
+  order; `SELECTED`/`ENTRY_FILE` retains root eligibility and `ModuleStarts`
+  retains execution boundaries. No later pass reorders packed source records. `run` directly
+  coordinates acquisition, configuration, publication and retirement. Planning
+  does not expose a separate input-plan/discovery owner or file/ready events.
+  Each 32-byte `Work` row stores a capture extent, physical file/line, module-name
+  offset and dependency-row extent; spellings and dependency names use offsets
+  in owned pools. A synchronous `View` supplies the work row, pool bases and the
+  correct seed scope. Streaming uses live configuration; residual publication
+  uses the seeded root after configuration retirement. The callback copies its
+  immutable request into `producer.Attempt` and must retire all semantic/cache
+  borrows before return. Success precedes graph acknowledgement and permitted
+  capture retirement; callback failure retains unacknowledged work. Residual
+  rows/pools and root configuration are materialized before configuration is
+  detached and freed. Root/private frontends remain stationary. `finish` refuses
+  to free configuration while acquisition still holds a live lease and retains
+  precise physical diagnostics after cleanup. Publication consumes the
+  producer request's original line, independently of controller diagnostics.
+- `source.paths` owns bounded normalization/authorization scratch. Request path
+  buffers and root tables are explicit borrows; the service performs no I/O.
+- `source.captures` owns capture storage, regions, numeric extents and the
+  temporary line arena. A region view expires on append; pinned data leases are
+  released using their original offset while preserving consumer status/CCR.
+  `retireAll` checks the capture store's physical pins before clearing payload,
+  regions and temporary storage; refusal preserves the live borrow and latches
+  the lease violation. The borrower may release and clean up, but must not keep
+  processing through that failed store.
+- `source.record_sink` appends through a resident or paged destination and tracks
+  compact origin runs only. It borrows the destination and its backing store; it
+  does not own configured file spans or free either destination.
+- `source.replay` owns a semantic cursor, location, pending requests, suspension
+  and control state for one actual frontend. Root and private replay use distinct
+  states and record destinations. `frontend.Frame.SourceContext` identifies this
+  live owner; `SourceControlContext` identifies its lazy loop-slot owner. Finish
+  before releasing the borrowed frontend. Private replay rejects unsupported
+  file actions before queueing or I/O.
+
+The emitting file, active captured callsite, authorizing definition origin and
+physical reader position are distinct identities. Child acquisition and asset
+stamps use the emitting file. Path authorization uses the definition origin.
+Source provenance uses the active captured callsite. Nested child execution
+preserves the parent cursor and live loop state, and failure retains the child's
+location for diagnostics.
+
+These changes remove private replay's frontend/record/provenance swaps and its
+17-scalar snapshot, plus the former configuration/semantic frontend and graph
+swaps. The remaining driver controller owns root assembly phases and borrows
+completed views for output; it does not impersonate those service lifetimes.
+
+## Driver incremental reuse
+
+Source acquisition/configuration always runs through `source.program`. There is
+one ordinary publication path and per-module incremental lookup; no separate
+closed-cohort schedule, root-capture hydration or origin-table adoption survives.
+Module cache hits still skip private compilation and transfer the validated
+stored object into the existing registry.
+
+`modules.incremental` checks the actual source/dependency timestamps, exact
+input key, complete persisted-origin guards and image bounds before
+`modules.producer` validates imported entities and binds declared sections. The
+key describes the actual package/tool/root settings, incoming parameter rows
+and arena, section/map state, configuration spellings consumed by seeding and
+ordered configured provider names. Raw lexical IDs alone do not identify those
+spellings, nominal types, struct members or map leaf boundaries. Provider rows
+and their name pool remain borrowed with explicit byte bounds.
+
+The current configured dependency rows are not copied into a second sidecar.
+A miss can fall back before semantic mutation; failure after admitted hydration
+is fatal. Publication validity is cleared before replacing the shared OFMI object
+and published last. Old OIC1, missing, torn or invalid OFI metadata causes an
+ordinary per-module miss. The current OIC2 header retains container integrity
+and exact bounds, with a guard-byte extent for its final sparse tail.
+
+The sparse guards cover every nonzero stored template `Def.Origin` and optional
+statement `Row.Origin`, in the actual OFMI carrier order. Each guard contains
+its numeric slot and exact current path bytes; the zero no-origin sentinel has
+no guard. Reuse walks the validated object before hydration and requires the
+complete guard sequence. Missing, extra, truncated, shifted or changed guards
+reject reuse. No complete source-origin table is placed in the key.
+
+The shared lexical journal, revision references, reset/rebase protocol, lexical
+and origin dirty tracking, and source-path change notices are removed.
+`symbols.lexical_store` retains copied lexical entry/name access and its existing
+semantic storage-failure behavior. Acquisition still supplies successful
+source/asset stamps to the cache session and owns current origin paths.
+`platform.files.Fib` remains the shared public OS directory-entry layout used
+by source enumeration and file stamp checks.
+
+## Shared byte paging
+
+`platform.paged_store` owns dense byte offsets, stable numeric leases, optional
+scratch backing, dirty writeback, buffer reuse and checked retirement. It has no
+assembler or target semantics. `platform.scratch_file` owns its DOS transport.
+Capture, prepared records, lexical names and lexical entries use independent
+states, budgets and lifetimes over that same implementation. Payload pointers
+remain within leases; directory rows may move on growth.
+Logical lookup absence returns through D0/CCR; storage and lease failures also
+record a reason. Consumers must check status, not infer success from a zero
+reason field. Record views own bounds/EOF policy and lexical storage owns its
+sticky semantic failure boundary.
+
+`symbols.lexical_store` owns copied lexical APIs, the canonical identity-to-offset
+bridge and sticky failure status. Each resident eight-byte bridge row holds a
+folded hash, bucket link and spelling offset; checked identity multiplication
+locates fixed-size semantic rows. Names have a 64 KiB disk-backed payload budget.
+Entries stay in the shared pager's RAM chunks until lexical release: 910 whole
+36-byte entries per 32 KiB chunk, at most 2,392,064 payload bytes at the 65,535-entry
+logical limit, plus directory metadata. This is a per-owner scaling bound, not a
+guarantee that simultaneous maximum scopes fit the process budget. Name retirement
+does not retire entries. `scope_layout.INDEX` is an independently owned numeric block
+index, not repurposed spelling storage. RAM-only compiler/library owners retain
+their existing route, and the final ordered execution stream remains contiguous.
 
 ## Lexical session source organization
 
@@ -67,6 +403,80 @@ backing-store pointers across growth. Configuration and templates reuse the same
 name binder rather than implementing separate lookup rules. Independent module
 extraction would require an explicit state/ABI design; literal inclusion does
 not provide that isolation.
+
+Name composition distinguishes an oversized owner-qualified candidate from an
+invalid source spelling or storage failure. For source binding, the existing
+identity allocator can retain an unindexed bare occurrence with its original
+lexical owner and a zero leaf offset. It uses the existing `ScopeKind` field's
+`KIND_LOOKUP_ORIGIN` marker; no entry/state layout changes. Canonical binders remain
+strict. These origins cannot claim value, template or scope declarations, and the
+marker predicate excludes import/binding proxies whose `ScopeKind` has a different
+meaning. Earlier lookup and member-prefix lookup skip oversized candidates through
+their existing parent walks; ordinary completion still owns final targets. Shared
+directive classification reads the same bound leaf without a frontend special case.
+
+Actual import admission returns the canonical identity for an alias or a unique
+full imported path, including an undeclared complete member spelling. Scope
+occurrence capture uses that identity before checking local declarations. Its
+imported plans retain the canonical spelling and a global lexical origin, so
+ordinary prefix lookup and later whole-name finalization cannot recapture an
+alias-local declaration. Without a member plan, the original source ID still
+passes through ordinary import resolution and visibility diagnostics. Failed
+routing leaves the original reference deferred without selecting a local fallback;
+inactive occurrences are not rejected prematurely. Sticky provider failures remain
+fatal. Forward completion delegates to this same capture path rather than
+repeating a lexical shortcut. The capture frame adds eight stack bytes; persistent
+state is unchanged.
+
+Lookup-only `imports.qualifiedTarget` remains shared by ordinary qualification
+and prefix probes without a configured dependency provider. Shortened probes
+bypass the full-name route cache. Admission reuses cached aliases, but rescans a
+zero-alias hit because that cached result does not distinguish a unique imported
+full path from an unclaimed local name. The existing four-byte resolver local
+holds mode bits; cache keys and rows are unchanged. Import routing, visibility,
+provider admission and numeric plan construction retain their existing owners.
+
+Stored template admission reuses the existing scope/import resolver. Preparation
+includes leading-dot heads in its guarded source-head admission probe, so an
+ordinary qualified macro call need not depend on a selected import having loaded
+its definition. Capture, skip and inactive condition guards precede admission.
+Import visibility and provider hydration stay with their existing owners; no new
+resolver, state or CPU-specific dispatch is introduced.
+
+Cold imported macro calls enter the same resolver from the template owner's
+selected active-call boundary. If no local candidate or installed alias exists,
+a configured dependency provider may admit the selected facet. This boundary
+runs after emission has returned, with no live definition/body pointer. The
+private synchronous resolver wrapper parks invocation depth, retains numeric
+frames and cursors, and restores depth on success or failure. The existing
+closed-template installer still requires an idle session; appended pools and
+counts remain current when execution resumes. Admission can relocate the plan
+arena, so the owner reloads the active call plan from its existing stable token
+handle before argument binding. Capture, skip and inactive guards remain ahead
+of resolution. No public suspension API, new session state or alternate provider
+path is introduced.
+
+Captured composed call heads reuse the template owner's deferred-call role and
+ordinary captured argument plans. Preparation shares its bounded logical-token
+projection with head-policy selection, collapses only the call prefix, and maps
+descriptor ordinals back to the original rows. A grammar-only placeholder gives
+the shared descriptor VM an ordinary name without binding the unresolved spelling;
+argument rows and opaque spelling stay intact. Template emission copies the dot
+separately, then uses the existing composite expansion and scope binder. Generated
+argument parsing and call-plan reconstruction retain their existing owners.
+The adapter adds four session scratch bytes and a bounded 1,410-byte temporary
+call view; no VM contract, persistent format or CPU semantics change.
+
+Unscoped repetition uses one normalized-record label/declaration check in
+`language.declaration.requireUnlabeled`. Runtime repetition and selected source
+repetition retain their own loop stacks and invoke that same check only for
+active ordinary records under an unscoped owner. Preparation runs its existing
+source-control callback after declaration normalization and conditional selection,
+before metadata and scope publication; macro hygiene markers bypass it. Source
+control compares its selected depth with the lexical loop depth and defers to
+runtime when an inner retained loop owns the record. No new loop state, callback
+or source scan is introduced. Nested scoped loops, skipped branches and zero
+iterations retain their existing ownership and activity semantics.
 
 ## Reviewed assembler dependencies from VM/package owners
 
@@ -104,28 +514,84 @@ entry and acquisition boundaries while accounting for conditional instrumentatio
 ## Requests, callbacks and storage
 
 VM requests carry bounded program/token/output spans, numeric identities and
-explicit service/context pointers. EXVM uses caller-owned node/scratch arenas;
+explicit service/context pointers. EXVM compiles package-controlled grammar
+directly to caller-owned ExprVM postfix output. Its bounded scratch holds fragment
+starts/deferred identifiers and accepted field-classification events, without an
+expression tree or separate lowering stage. Scalar compilation retains compact
+operand IDs and folding; compound expressions use canonical typed output. The
+same executor's classification policy supplies postorder field events to source
+binding without imposing evaluator restrictions on grammar-only classification.
+No source pointers or scratch borrows escape compilation.
+
 PRVM emits requests/continuations rather than invoking assembly orchestration.
-ExprVM's string-provider configuration and PRVM router/iterator callbacks are
+Statement invocation queries canonical closed definitions through existing source
+exposures instead of constructing caller-wide scope/name/plan arrays. The source
+owner selects the longest keyword and latest imported exposure, deduplicates
+aliases and offers local overloads in declaration order. Shared PRVM owns head
+grammar, prefix comparison, matching, scoring, ambiguity and numeric fallback.
+Normal selection completes before fallback is derived; ambiguity is terminal.
+One execution arena retains the head and bounded complete-key scratch across
+facet reuse. Selection returns stable handles and ends plan borrows before
+argument processing can change producer storage. Public VM operations validate
+mutable/readonly separation before writing state or charging the shared budget;
+internal source packets rely on their sole execution owner's disjoint pools.
+
+ExprVM's string-provider configuration and PRVM expression handoff are
 explicit service ABIs. Their callers own provider validity, register/status
 contracts and storage lifetimes. An indirect callback does not create permission
 to hide orchestration inside a generic interpreter.
 
 Borrowed views must not outlive their backing owner, a view transition or producer
 retirement. Stored module payloads/interfaces use offsets and local identities;
-process pointers remain transient. ExprVM's current provider/last-result state is
-session state and is not reentrant. The typed evaluator's arena coupling is the
-retained semantic dependency above, not an isolated stateless evaluator.
+process pointers remain transient. ExprVM's string provider remains session state;
+removing scalar execution globals does not establish global reentrancy. The typed
+evaluator's arena coupling is the retained semantic dependency above, not an
+isolated stateless evaluator.
+
+`vm.exprvm.values_runtime` owns the single expression execution loop. Scalar
+entries borrow 172 bytes of caller scratch, accept no value owner and allocate no
+heap; typed entries retain their owner-backed workspace and descriptor arena.
+Both scalar formats use the current full-width Low/High symbol cells. Scalar
+depth eight, provisional numeric values and detailed errors remain distinct from
+typed depth 128 and unavailable values. Compact storage and caller-side type
+classification remain. Canonical scalar input must end at its supplied bound,
+as production folding already required. No superseded raw interpreter or
+last-result singleton survives; results return through the request and registers.
+
+Scalar unary/binary arithmetic has one implementation in ExprVM runtime. The
+shared expression loop and assignment evaluator call those same operators;
+assignment calls do not construct and execute synthetic scalar programs.
+Direct operators do not touch expression scratch. Source line
+acquisition/replay belongs to the assembler; obsolete standalone PRVM line-routing
+and line-iteration facades are removed without changing the core executor or its
+expression request/resume contract.
+
+The module provider owns a per-consumer directory for matching registered module
+names. Bucket heads and links contain offsets into the append-only registration
+table. The scope still owns all spellings. Lookup tries prefixes ending at a dot,
+longest first, and verifies each hash collision against the lexical entry using
+the normal ASCII case folding. Equal names retain their registration order.
+Adding a registration invalidates the directory. Sealing or releasing a
+consumer frees it. The directory requests 1,024 bytes plus four bytes per
+registration, rounded by the bounded allocator.
+
+If that allocation fails, the provider uses the scan and its optional 64-entry
+route memo for that generation. Both paths restore the same module selection
+before resolving the entity or template. The prefix directory is always attempted;
+there is no compile-time reference selector. The provider's possible `hotspot_profile`
+import comes from conditional instrumentation.
+The interface reader's conditional hotspot import instruments export-name row
+scanning and follows the same observational-only boundary.
 
 Each VM's intended endpoint remains one consolidated current v1 contract, with
 native execution assuming that contract and retaining container/bounds checks.
-Existing multi-version checks/dispatch have not been removed by this cleanup;
-see [current parity gaps](../plans/native-runtime-reset.md#structural-and-language-boundaries).
+PRVM has been consolidated. Other retained version checks/dispatch are listed in
+[current parity gaps](../plans/native-runtime-reset.md#structural-and-language-boundaries).
 
 ## What the checks prove
 
 `check_native_runtime_boundary_contract.py` discovers all `.asm` and `.i` files
-under `vm/` and `packages/`, checks their literal include closures (including
+under `vm/`, `packages/` and `platform/`, checks their literal include closures (including
 helpers outside those directories), and checks the two retained owners. It scans
 possible `.use` edges in conditional and macro bodies, matching namespace
 boundaries rather than loose name prefixes. Module owners must be imported rather

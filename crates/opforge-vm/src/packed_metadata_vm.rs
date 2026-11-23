@@ -4,16 +4,17 @@ use crate::macro_descriptor_vm::DescriptorError;
 #[cfg(test)]
 use package::package::{
     metadata_program, MetadataRow, METADATA_HEAD_COUNT, METADATA_ROLE_META_OPEN,
+    METADATA_ROLE_OUTPUT_OPEN,
 };
 use package::package::{
-    METADATA_CONTEXT_NONE, METADATA_CONTEXT_TARGET, METADATA_KEY_NAME, METADATA_KEY_VERSION,
+    METADATA_CONTEXT_NONE, METADATA_CONTEXT_TARGET, METADATA_KEY_LIST, METADATA_KEY_NAME,
     METADATA_OPERAND_BIN, METADATA_OPERAND_FILL, METADATA_OPERAND_NONE, METADATA_OPERAND_OPTIONAL,
     METADATA_OPERAND_REQUIRED, METADATA_OP_END, METADATA_OP_PUBLISH, METADATA_OP_SELECT,
     METADATA_PROGRAM_COUNT, METADATA_PROGRAM_ROWS, METADATA_PROGRAM_SELECTED_TARGET,
-    METADATA_PROGRAM_TARGET_COUNT, METADATA_ROLE_DESCRIPTIVE, METADATA_ROLE_OUTPUT,
-    METADATA_ROLE_OUTPUT_OPEN, METADATA_ROLE_TARGET_CLOSE, METADATA_ROLE_TARGET_OPEN,
+    METADATA_PROGRAM_TARGET_COUNT, METADATA_ROLE_DELEGATE, METADATA_ROLE_DESCRIPTIVE,
+    METADATA_ROLE_OUTPUT, METADATA_ROLE_TARGET_CLOSE, METADATA_ROLE_TARGET_OPEN,
     METADATA_ROW_BYTES, METADATA_ROW_CONTEXT, METADATA_ROW_KEY, METADATA_ROW_OPERAND,
-    METADATA_ROW_ROLE, METADATA_ROW_TARGET, PARSER_VM_MACRO_VERSION,
+    METADATA_ROW_ROLE, METADATA_ROW_TARGET, PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1,
     PARSER_VM_PACKED_METADATA_ENTRY,
 };
 
@@ -116,10 +117,10 @@ fn validate_row(row: &[u8], target_count: u16) -> Result<(), DescriptorError> {
     let value = matches!(role, METADATA_ROLE_OUTPUT | METADATA_ROLE_DESCRIPTIVE);
     if row[METADATA_ROW_CONTEXT] == 0
         || row[METADATA_ROW_CONTEXT] & !15 != 0
-        || !(METADATA_ROLE_OUTPUT..=METADATA_ROLE_TARGET_CLOSE).contains(&role)
+        || !(METADATA_ROLE_OUTPUT..=METADATA_ROLE_DELEGATE).contains(&role)
         || target > target_count
         || value
-            && (!(METADATA_KEY_NAME..=METADATA_KEY_VERSION).contains(&key)
+            && (!(METADATA_KEY_NAME..=METADATA_KEY_LIST).contains(&key)
                 || !matches!(
                     operand,
                     METADATA_OPERAND_REQUIRED
@@ -129,6 +130,8 @@ fn validate_row(row: &[u8], target_count: u16) -> Result<(), DescriptorError> {
                 ))
         || !value && (key != 0 || operand != METADATA_OPERAND_NONE)
         || matches!(role, METADATA_ROLE_TARGET_OPEN | METADATA_ROLE_TARGET_CLOSE) && target == 0
+        || role == METADATA_ROLE_DELEGATE
+            && (target != 0 || row[METADATA_ROW_CONTEXT] != 1 << METADATA_CONTEXT_NONE)
     {
         return Err(error(6, 0, "Invalid packed metadata row"));
     }
@@ -162,7 +165,7 @@ pub fn execute_with_context(
     mut steps: usize,
     context: u32,
 ) -> Result<Vec<[u8; RESULT_BYTES]>, DescriptorError> {
-    if entry != PARSER_VM_PACKED_METADATA_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_PACKED_METADATA_ENTRY || version != PRVM_V1 {
         return Err(error(4, 0, "Invalid packed metadata entry or version"));
     }
     let read_word = |at: usize| u16::from_be_bytes(program[at..at + 2].try_into().unwrap());
@@ -243,11 +246,9 @@ pub fn execute_with_context(
     }
     let start = low;
     let mut selected = None;
-    let mut fallback = false;
     while low < count && low < start + 4 && row_head(low) == head {
         let row = &rows[low * METADATA_ROW_BYTES..(low + 1) * METADATA_ROW_BYTES];
         validate_row(row, target_count)?;
-        fallback |= row[METADATA_ROW_ROLE] == METADATA_ROLE_OUTPUT_OPEN;
         if row[METADATA_ROW_CONTEXT] & (1 << state) != 0 {
             selected = Some(row);
             break;
@@ -255,14 +256,16 @@ pub fn execute_with_context(
         low += 1;
     }
     let Some(selected) = selected else {
-        return if state == METADATA_CONTEXT_NONE
-            && (start == count || row_head(start) != head || fallback)
-        {
+        return if state == METADATA_CONTEXT_NONE && (start == count || row_head(start) != head) {
             Ok(Vec::new())
         } else {
             Err(invalid())
         };
     };
+    let role = selected[METADATA_ROW_ROLE];
+    if role == METADATA_ROLE_DELEGATE {
+        return Ok(Vec::new());
+    }
     if source[HEAD_QUALIFIER] != 0 || source[RECORD_FLAGS] & BLOCK_FLAGS != 0 {
         return Err(error(
             5,
@@ -270,7 +273,6 @@ pub fn execute_with_context(
             "Unsupported metadata qualification or label",
         ));
     }
-    let role = selected[METADATA_ROW_ROLE];
     let mut target = u16::from_be_bytes(selected[METADATA_ROW_TARGET..].try_into().unwrap());
     if role == METADATA_ROLE_TARGET_CLOSE && target != active_target {
         return Err(error(5, HEAD, "Mismatched metadata target close"));
@@ -403,8 +405,8 @@ mod tests {
     ) -> Result<Vec<[u8; RESULT_BYTES]>, DescriptorError> {
         execute(
             7,
-            2,
-            &packed_metadata_program([10, 11, 12, 13, 14, 15]),
+            PRVM_V1,
+            &packed_metadata_program([10, 11, 12, 13, 14, 15, 16]),
             source,
             capacity,
             steps,
@@ -428,6 +430,31 @@ mod tests {
             4
         );
     }
+    #[test]
+    fn list_publishes_an_optional_name() {
+        for operand in [b"".as_slice(), &[3, 0], &[3, 3, b'o', b'u', b't']] {
+            let row = run(&record(16, operand), 32, 5).unwrap()[0];
+            assert_eq!(
+                u16::from_be_bytes(row[ROLE..ROLE + 2].try_into().unwrap()),
+                u16::from(METADATA_ROLE_OUTPUT)
+            );
+            assert_eq!(
+                u16::from_be_bytes(row[KEY..KEY + 2].try_into().unwrap()),
+                u16::from(METADATA_KEY_LIST)
+            );
+            let bytes = u32::from_be_bytes(row[VALUE_BYTES..VALUE_BYTES + 4].try_into().unwrap());
+            assert_eq!(bytes as usize, operand.len().saturating_sub(2));
+            if bytes != 0 {
+                let offset =
+                    u32::from_be_bytes(row[VALUE_OFFSET..VALUE_OFFSET + 4].try_into().unwrap())
+                        as usize;
+                let source = record(16, operand);
+                assert_eq!(&source[offset..offset + bytes as usize], &operand[2..]);
+            }
+        }
+        assert_eq!(run(&record(16, &[2]), 32, 5).unwrap_err().status, 5);
+    }
+
     #[test]
     fn numeric_bin_and_fill_match_shared_output_model() {
         use crate::output_model::parse_bin_output_arg;
@@ -525,10 +552,10 @@ mod tests {
     }
     #[test]
     fn selector_layout_preserves_wire_bytes_and_rejects_malformed_operations() {
-        let program = packed_metadata_program([10, 11, 12, 13, 14, 15]);
+        let program = packed_metadata_program([10, 11, 12, 13, 14, 15, 16]);
         assert_eq!(
             &program[..METADATA_PROGRAM_ROWS],
-            &[0x96, 0, 0, 6, 0, 0, 0, 0]
+            &[0x96, 0, 0, 7, 0, 0, 0, 0]
         );
         assert_eq!(
             program.len(),
@@ -543,7 +570,10 @@ mod tests {
             (METADATA_PROGRAM_ROWS + METADATA_ROW_ROLE, 0),
             (METADATA_PROGRAM_ROWS + METADATA_ROW_ROLE, 3),
             (METADATA_PROGRAM_ROWS + METADATA_ROW_KEY, 0),
-            (METADATA_PROGRAM_ROWS + METADATA_ROW_KEY, 6),
+            (
+                METADATA_PROGRAM_ROWS + METADATA_ROW_KEY,
+                METADATA_KEY_LIST + 1,
+            ),
             (METADATA_PROGRAM_ROWS + METADATA_ROW_OPERAND, 2),
             (METADATA_PROGRAM_ROWS + METADATA_ROW_OPERAND, 255),
             (publish, 0),
@@ -554,7 +584,7 @@ mod tests {
             assert_eq!(
                 execute(
                     PARSER_VM_PACKED_METADATA_ENTRY,
-                    PARSER_VM_MACRO_VERSION,
+                    PRVM_V1,
                     &invalid_program,
                     &source,
                     RESULT_BYTES,
@@ -569,7 +599,7 @@ mod tests {
             assert_eq!(
                 execute(
                     PARSER_VM_PACKED_METADATA_ENTRY,
-                    PARSER_VM_MACRO_VERSION,
+                    PRVM_V1,
                     &program[..extent],
                     &source,
                     RESULT_BYTES,
@@ -627,7 +657,7 @@ mod tests {
         }
         assert!(run(&record(90, &[2]), 0, 2).unwrap().is_empty());
         assert!(run(&[3, 0, 0, 1], 0, 1).unwrap().is_empty());
-        let mut program = packed_metadata_program([10, 11, 12, 13, 14, 15]);
+        let mut program = packed_metadata_program([10, 11, 12, 13, 14, 15, 16]);
         program[METADATA_PROGRAM_ROWS + METADATA_ROW_OPERAND] = 2;
         assert_eq!(validate_program(&program).unwrap_err().status, 6);
     }
@@ -644,6 +674,7 @@ mod tests {
         let program = metadata_program(
             &[
                 row(10, 1, METADATA_ROLE_META_OPEN, 0, METADATA_OPERAND_NONE, 0),
+                row(11, 1, METADATA_ROLE_DELEGATE, 0, METADATA_OPERAND_NONE, 0),
                 row(
                     11,
                     2,
@@ -716,7 +747,7 @@ mod tests {
         .unwrap();
         validate_program(&program).unwrap();
         let run = |head, operand: &[u8], context| {
-            execute_with_context(7, 2, &program, &record(head, operand), 32, 5, context)
+            execute_with_context(7, PRVM_V1, &program, &record(head, operand), 32, 5, context)
         };
         assert_eq!(run(10, &[], 0).unwrap()[0][3], METADATA_ROLE_META_OPEN);
         assert!(run(11, &[], 0).unwrap().is_empty());
@@ -745,17 +776,17 @@ mod tests {
             assert_eq!(validate_program(&program[..length]).unwrap_err().status, 6);
         }
         let mut overlap = program.clone();
-        let index = 6 * METADATA_ROW_BYTES + METADATA_PROGRAM_ROWS;
+        let index = 7 * METADATA_ROW_BYTES + METADATA_PROGRAM_ROWS;
         overlap[index + METADATA_ROW_CONTEXT] = 12;
         assert_eq!(validate_program(&overlap).unwrap_err().status, 6);
         assert_eq!(
-            execute_with_context(7, 2, &program, &record(10, &[]), 31, 5, 0)
+            execute_with_context(7, PRVM_V1, &program, &record(10, &[]), 31, 5, 0)
                 .unwrap_err()
                 .status,
             7
         );
         assert_eq!(
-            execute_with_context(7, 2, &program, &record(10, &[]), 32, 4, 0)
+            execute_with_context(7, PRVM_V1, &program, &record(10, &[]), 32, 4, 0)
                 .unwrap_err()
                 .status,
             12

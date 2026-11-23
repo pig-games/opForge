@@ -24,9 +24,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-done             1010      prv  lbl 
-middle           1008      prv  lbl 
-start            1000      prv  lbl 
+_68000_branching.done  1010      prv  lbl 
+_68000_branching.middle  1008      prv  lbl 
+_68000_branching.start  1000      prv  lbl 
 
 Total memory is 18 bytes
 

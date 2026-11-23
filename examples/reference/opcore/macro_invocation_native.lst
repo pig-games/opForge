@@ -1,35 +1,33 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module macro_invocation_native
-----                                2  ; Native macro invocation subset: no segment or statement definitions.
-----                                3  
-----                                4  	.cpu 65c02
-----    EQU 0800                    5  	.org $0800
-----                                6  
-----                                7  
-----                                8  
-----                                9  
+----                                1  ; Native macro invocation subset: no segment or statement definitions.
+----                                2  
+----                                3  	.cpu 65c02
+----    EQU 0800                    4  	.org $0800
+----                                5  
 ----                               10  
-----                               11  	.block
-0800    A5 12                      12  	lda $12
-0802    85 34                      13  	sta $34
-----                               14  	.endblock
-----                               15  	.block
-0804    01 02                      16  	.byte 1, 2
-----                               17  	.endblock
-----                               18  	.block
-0806    03                         19  	.byte 1+2
-0807    03 00                      20  	.word 1+2
-----                               21  	.endblock
-----                               22  foo .block
-----    EQU 0009                   23  local	.const 9
-----                               24  .endblock
-0809    09 00                      25  	.word foo.local
-----                               26  	.end
-----                               27  .endmodule
+----                               14  
+----                               19  
+----                               23  
+----                               24  	.block
+0800    A5 12                       7  	lda $12
+0802    85 34                       8  	sta $34
+----                               24  	.endblock
+----                               25  	.block
+0804    01 02                      12  	.byte 1, 2
+----                               25  	.endblock
+----                               26  	.block
+0806    03                         16  	.byte 1+2
+0807    03 00                      17  	.word 1+2
+----                               26  	.endblock
+----                               27  foo .block
+----    EQU 0009                   21  local	.const 9
+----                               27  .endblock
+0809    09 00                      28  	.word foo.local
+----                               29  	.end
 
-Lines: 27  Errors: 0  Warnings: 0
+Lines: 25  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

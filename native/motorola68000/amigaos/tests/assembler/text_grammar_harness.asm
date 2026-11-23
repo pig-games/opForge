@@ -11,6 +11,8 @@ EXEC_CLOSE_LIBRARY = -414
 ROWS = 4
 CASE_BYTES = ROWS*abi.PRVM_RESULT_RECORD_SIZE
 RESULT_BYTES = CASE_BYTES*3
+; Envelope + head + five tokens + three operand types + capacity + publish.
+GRAMMAR_STEPS = 12
 .section entry, kind=code
 .pub
 start	.block
@@ -81,7 +83,7 @@ compareAction
 	move.l #Program, abi.PRVM_FRAME_PROGRAM_PTR(a0)
 	move.l #ProgramEnd-Program, abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	move.l #CASE_BYTES, abi.PRVM_FRAME_RESULT_CAPACITY(a0)
-	move.l #100, abi.PRVM_FRAME_STEP_BUDGET(a0)
+	move.l #GRAMMAR_STEPS, abi.PRVM_FRAME_STEP_BUDGET(a0)
 	clr.l d7
 positive
 	lea Frame, a0
@@ -118,7 +120,33 @@ positive
 	bne.w failed
 	cmpi.l #$12345678, Guard
 	bne.w failed
-	; Budget exhaustion is also atomic.
+	; One unit short fails at the final publication tick with a nonzero offset.
+	; Every output byte must remain caller-owned, including the staged header.
+	lea Guard, a1
+	moveq #CASE_BYTES/4-1, d7
+seedGuard
+	move.l #$12345678, (a1)+
+	dbra d7, seedGuard
+	lea Frame, a0
+	move.l #CASE_BYTES, abi.PRVM_FRAME_RESULT_CAPACITY(a0)
+	move.l #GRAMMAR_STEPS-1, abi.PRVM_FRAME_STEP_BUDGET(a0)
+	move.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
+	jsr text.run
+	cmpi.l #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
+	bne.w failed
+	cmpi.l #SourceEnd-Source, d2
+	bne.w failed
+	tst.l d1
+	bne.w failed
+	tst.l d3
+	bne.w failed
+	lea Guard, a1
+	moveq #CASE_BYTES/4-1, d7
+checkGuard
+	cmpi.l #$12345678, (a1)+
+	bne.w failed
+	dbra d7, checkGuard
+	; Zero budget also exhausts before interpreting the envelope.
 	lea Frame, a0
 	clr.l abi.PRVM_FRAME_STEP_BUDGET(a0)
 	move.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
@@ -332,7 +360,7 @@ OutputName	.byte "Work:build/text-grammar.bin", 0
 .align 4
 Frame	.res byte, abi.PRVM_REQUEST_FRAME_SIZE
 Results	.res byte, RESULT_BYTES
-Guard	.res long, 1
+Guard	.res byte, CASE_BYTES
 FileFrame	.res byte, io.FRAME_BYTES
 .endsection
 .output "text-grammar.hunk", format=hunk, sections=entry, code, data, bss

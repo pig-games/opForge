@@ -7,7 +7,9 @@ use crate::families::mos6502::operand_resolution;
 use crate::families::mos6502::{AddressMode, FamilyOperand, MOS6502FamilyHandler, Operand};
 use crate::m45gs02::instructions::{has_mnemonic, lookup_instruction};
 use opcore::expression::expr_span;
-use registry::family::{AssemblerContext, CpuHandler, EncodeResult, FamilyHandler};
+use registry::family::{
+    expr_has_unstable_symbols, AssemblerContext, CpuHandler, EncodeResult, FamilyHandler,
+};
 
 const OPCODE_NEG: u8 = 0x42;
 const OPCODE_NOP: u8 = 0xEA;
@@ -78,6 +80,10 @@ impl M45GS02CpuHandler {
     ) -> Result<Operand, String> {
         let target = ctx.eval_expr(expr)?;
         let span = expr_span(expr);
+
+        if upper_mnemonic != "BSR" && ctx.pass() == 1 && expr_has_unstable_symbols(expr, ctx) {
+            ctx.request_layout_stabilization();
+        }
 
         if upper_mnemonic == "BSR" {
             // BSR is always encoded as relfar on 45GS02, so the offset base is PC+3.

@@ -53,6 +53,7 @@ fn wrapper_source(sites: &str, stub: bool) -> String {
             "replayBegin",
             "configurationBegin",
             "construction",
+            "restore",
             "append",
             "materialize",
             "grow",
@@ -110,7 +111,8 @@ const SITES: &str = r#"
  .CAPTURE_CONSTRUCTION_CLEAR_BEGIN d4
  .CAPTURE_CONSTRUCTION_CLEAR_GAP d4, d5
  .CAPTURE_CONSTRUCTION d4, 8(a4), 12(a4), 8(a5)
- .CAPTURE_APPEND Temp, 56, 54, 8, 20, 12, d0
+ .CAPTURE_APPEND Temp, 44, 42, 8, 20, 28, 12, d0
+ .CAPTURE_RESTORE Temp
  .CAPTURE_COPY d6
  .CAPTURE_GROW d5, 4(a4), d7
  .CAPTURE_RETAINED_RELEASE 4(a4)
@@ -186,13 +188,22 @@ fn native_capture_telemetry_wrappers_preserve_ccr_before_setup_and_balance_frame
  lea Temp,a0
  movea.l capture_profile.BlockView.Pointer(a0),a0
  moveq #0,d1
- move.b 54(a0),d1
+ move.b 42(a0),d1
  move.l 8(a0),d2
  move.l 20(a0),d3
+ lsl.l #5,d3
+ add.l 28(a0),d3
  move.l 12(a0),d4
- move.l #56,d6
+ move.l #44,d6
  jsr capture_profile.append
  movem.l (sp)+,d1-d6/a0
+ move.w (sp)+,ccr
+ move.w ccr,-(sp)
+ movem.l d0/a0,-(sp)
+ lea Temp,a0
+ move.l capture_profile.BlockView.Used(a0),d0
+ jsr capture_profile.restore
+ movem.l (sp)+,d0/a0
  move.w (sp)+,ccr
  move.w ccr,-(sp)
  movem.l d0,-(sp)
@@ -278,16 +289,6 @@ fn native_capture_telemetry_source_has_complete_live_rust_oracle() {
         super::native_active_includes::live_oracle(&dir.0, &capture_tree()),
         expected
     );
-
-    // Rust control for a known native acquisition gap: `.block` used as a
-    // macro formal can be misclassified as a structural directive even in
-    // an inactive body. The capture wrapper uses `arena` to avoid that gap;
-    // this empty Rust result does not claim native support for the old form.
-    let gap_dir = scratch();
-    let gap_files = [("entry.asm", String::from(
-        ".module app\n.cpu 68020\nPROBE .macro block\n.ifdef NEVER_CAPTURE_BODY\n lea .block,a0\n.endif\n.endmacro\n.PROBE 0\n.endmodule\n"
-    ))];
-    assert!(super::native_active_includes::live_oracle(&gap_dir.0, &gap_files).is_empty());
 }
 
 fn capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]> {
@@ -321,7 +322,7 @@ fn capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]> {
     rows
 }
 
-fn assert_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]> {
+fn assert_disk_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]> {
     let rows = capture_rows(stdout);
     assert_eq!(
         rows[&400],
@@ -331,7 +332,7 @@ fn assert_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]
     let [records, headers, tokens] = rows[&401];
     let [lexemes, plans, padding] = rows[&402];
     assert!(records > 0 && tokens > 0 && lexemes > 0 && plans > 0);
-    assert_eq!(headers, records.checked_mul(56).unwrap());
+    assert_eq!(headers, records.checked_mul(44).unwrap());
     assert_eq!(tokens % 20, 0);
     let composed = [headers, tokens, lexemes, plans, padding]
         .into_iter()
@@ -362,13 +363,22 @@ fn assert_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u32; 3]
         let [table_used, table_capacity, order_used] = rows[&(base + 2)];
         let [order_capacity, temporary_slack, table_slack] = rows[&(base + 3)];
         let [order_slack, reserved0, reserved1] = rows[&(base + 4)];
-        assert!(regions >= 2 && capacity >= used);
+        assert!(capacity >= used);
         if base == 416 {
-            // Expanded active includes can acquire additional physical sources
-            // during replay, after the initial acquisition snapshot.
-            assert!(used > 0 && used <= composed);
+            // Disk capture may evict payload while retaining its descriptors.
+            // Expanded includes can also append records during later replay.
+            assert!(used <= composed);
+            assert!(regions > 0 || used == 0);
         } else {
-            assert_eq!(used, composed, "final replay owns every appended record");
+            assert_eq!(
+                [regions, used, capacity],
+                [0; 3],
+                "disk replay releases resident payload before final snapshot"
+            );
+            assert!(
+                table_used > 0 && order_used > 0,
+                "descriptor and replay-order metadata remain until capture-owner release"
+            );
         }
         assert_eq!(capacity - used, slack);
         for (used, capacity, slack) in [
@@ -474,7 +484,7 @@ fn native_capture_telemetry_compact_cli_fs_uae() {
         super::compact_cli_input::assemble_cli_with_defines(&root, &build, &defines)
     };
     eprintln!(
-        "CAPTURE_CASE reference_image={reference_image:?} oracle_bytes={}",
+        "CAPTURE_CASE mode=disk capture_dir=Work:capture-scratch reference_image={reference_image:?} oracle_bytes={}",
         oracle.len()
     );
     let run = run_capture_source_case(
@@ -486,7 +496,7 @@ fn native_capture_telemetry_compact_cli_fs_uae() {
     )
     .expect("fresh capture CLI exact-artifact proof");
     if reference_image.is_none() || hotspots {
-        let capture = assert_capture_rows(&run.stdout);
+        let capture = assert_disk_capture_rows(&run.stdout);
         let memory = super::native_package_loading_performance::memory(
             &run.captured_artifacts[&PathBuf::from("Work/memory.bin")],
         );
@@ -533,7 +543,11 @@ fn run_capture_source_case(
         cpu_override: "68020",
         extra_assembly_defines: &[],
         source_override: Some(files[0].1.as_bytes()),
-        command_template: Some("Work:entry.asm --bin Work:out.bin"),
+        // The ownership assertions below describe disk eviction, so select the
+        // backing directory explicitly instead of relying on the CLI default.
+        command_template: Some(
+            "Work:entry.asm --capture-dir Work:capture-scratch --bin Work:out.bin",
+        ),
         package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
         extra_guest_files: &guest_files,
         proof: OpforgeNativeCliProof::ExactArtifact {
@@ -588,6 +602,7 @@ fn observer_probe_source() -> String {
             "moveq #1,d1\nmoveq #4,d2\nmoveq #4,d3\nmoveq #7,d4\nmove.l #84,d5\nmoveq #56,d6",
             "append",
         ),
+        ("moveq #84,d0", "restore"),
         ("moveq #84,d0", "materialize"),
         ("", "replayBegin"),
         ("moveq #84,d0", "materialize"),
@@ -616,6 +631,7 @@ fn observer_probe_source() -> String {
     // The clear macros preserve everything except their documented counter.
     // Compare against the expected D4 while retaining all other canaries.
     calls.extend([
+        ("", ".CAPTURE_RESTORE Temp".into(), None),
         ("", ".CAPTURE_CONSTRUCTION_CLEAR_BEGIN d4".into(), Some(0)),
         (
             "moveq #3,d5",
@@ -690,7 +706,7 @@ Table .long Descriptor,12,12
 Descriptor .long Payload,512,84
 Temp .long Record,128,84
 Order .long OrderBytes,16,0
-; Current 56-byte header followed by one token, four lexeme and four plan bytes.
+; Synthetic 56-byte view exercises the wrapper's explicit layout parameters.
 Record .long $42435031,84,4,7,0,4
  .long 0,0,0,0,0,0,0
  .word 1
@@ -810,4 +826,150 @@ fn native_capture_lifetime_disabled_macros_emit_zero_bytes_with_other_telemetry(
             [0x4e, 0x75]
         );
     }
+}
+
+// Exercise the production wrapper declaration itself, with a tiny observer
+// witness instead of importing the full telemetry runtime. This isolates native
+// captured-call spelling limits from publication, acquisition and observer I/O.
+fn snapshot_wrapper_source(mask: usize) -> String {
+    let driver = fs::read_to_string(
+        workspace_root().join("native/motorola68000/amigaos/assembler/driver.asm"),
+    )
+    .unwrap();
+    let start = driver.find("; Report physical capture ownership.").unwrap();
+    let end_marker = "; End capture snapshot wrapper.";
+    let end = start + driver[start..].find(end_marker).unwrap() + end_marker.len();
+    let mut wrapper = driver[start..end].to_owned();
+    // This manifest harness selects the telemetry mask in source. Keep mask0's
+    // release wrapper and use a known-undefined fixture name for the other
+    // masks. Preprocessor branches can select macro definitions.
+    if mask != 0 {
+        for (bit, name) in [
+            "OPFORGE_DEBUG_CONTRACTS",
+            "OPFORGE_MEMORY_TELEMETRY",
+            "OPFORGE_CAPTURE_TELEMETRY",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            wrapper = wrapper.replace(
+                &format!(".ifndef {name}"),
+                if mask & (1 << bit) == 0 {
+                    ".ifndef SNAPSHOT_UNDEFINED"
+                } else {
+                    ".ifdef SNAPSHOT_UNDEFINED"
+                },
+            );
+        }
+    }
+    format!(
+        ".module snapshot_proof\n.cpu 68020\nCAPTURE_ACQUISITION = 0\nacquisition.State.Captures = 0\ncaptures.State.Store = 0\ncaptures.State.Line = 0\npages.State.Directory = 0\npages.ROW_SHIFT = 5\npages.ROW_BYTES = 32\npages.Row.Storage = 4\nSourceAcquisition = 0\nCaptureOrder = 0\nCaptureOrderCount = 0\nTelemetrySchedule = 0\nTelemetryScheduleCount = 0\nSPAN_BYTES = 12\nCAPTURE_CHUNK_SNAPSHOT .macro boundary,directory,rowShift,rowBytes,storageOffset,temp,order,orderCount,orderStride\n.byte $55,.boundary\n.endmacro\n{wrapper}\n.region ram,0,$ffff\n.section code,kind=code\n.SOURCE_CAPTURE_SNAPSHOT CAPTURE_ACQUISITION\n.byte $2a\n.endsection\n.place code in ram\n.output \"out.bin\",format=bin,sections=code\n.endmodule\n"
+    )
+}
+
+#[test]
+fn native_capture_snapshot_wrapper_rust_oracles() {
+    let dir = scratch();
+    let input = dir.0.join("snapshot.asm");
+    for mask in [0, 3, 5, 6, 7] {
+        fs::write(&input, snapshot_wrapper_source(mask)).unwrap();
+        let bytes = assemble_source(&input, &dir.0, &[], "out.bin");
+        assert_eq!(
+            bytes,
+            if mask == 7 {
+                &[0x55, 0, 0x2a][..]
+            } else {
+                &[0x2a][..]
+            }
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE; native snapshot wrapper enabled and each missing gate"]
+fn native_capture_snapshot_wrapper_fs_uae() {
+    let root = workspace_root();
+    let dir = scratch();
+    let image = std::env::var_os("OPFORGE_SNAPSHOT_IMAGE")
+        .map(|path| fs::read(path).expect("explicit native snapshot test image"))
+        .unwrap_or_else(|| super::native_iterable_loops::build_image(&root, &dir.0));
+    let masks = [0, 3, 5, 6, 7];
+    let sources = masks.map(snapshot_wrapper_source);
+    let names = masks.map(|mask| format!("snapshot-{mask}.asm"));
+    let inputs = names.each_ref().map(|name| dir.0.join(name));
+    for (input, source) in inputs.iter().zip(&sources) {
+        fs::write(input, source).unwrap();
+    }
+    let (package_path, package) =
+        crate::native_package_build::test_cpu_package("motorola68000", "m68020");
+    let (common_path, common) = crate::native_package_build::test_common_package("motorola68000");
+    let oracles = inputs
+        .each_ref()
+        .map(|input| assemble_source(input, &dir.0, &[], "out.bin"));
+    let mut command = String::new();
+    let mut paths = Vec::new();
+    for (index, mask) in masks.into_iter().enumerate() {
+        let executable = if index == 0 {
+            ""
+        } else {
+            "Work:build/opforge "
+        };
+        command.push_str(&format!(
+            "{executable}Work:snapshot-{mask}.asm --package-path Work:cpu-support --reference-modules >Work:snapshot-{mask}.stdout\nEcho $RC >Work:snapshot-{mask}.rc\nC:Copy Work:out.bin Work:snapshot-{mask}.bin\nC:Delete Work:out.bin QUIET\n"
+        ));
+        paths.push(format!("Work/snapshot-{mask}.bin"));
+        paths.push(format!("Work/snapshot-{mask}.rc"));
+    }
+    command.push_str("C:Type Work:snapshot-7.stdout");
+    let artifacts = masks
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, _)| {
+            [
+                OpforgeNativeCliExpectedArtifact {
+                    relative_path: paths[index * 2].as_str(),
+                    rust_oracle: oracles[index].as_slice(),
+                },
+                OpforgeNativeCliExpectedArtifact {
+                    relative_path: paths[index * 2 + 1].as_str(),
+                    rust_oracle: b"0\n",
+                },
+            ]
+        })
+        .collect::<Vec<_>>();
+    let mut files = names
+        .iter()
+        .zip(&sources)
+        .map(|(name, source)| OpforgeNativeCliGuestFile {
+            relative_path: name.as_str(),
+            bytes: source.as_bytes(),
+        })
+        .collect::<Vec<_>>();
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: &package_path,
+        bytes: &package,
+    });
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: &common_path,
+        bytes: &common,
+    });
+    let case = OpforgeNativeCliParityCase {
+        name: "capture-snapshot-wrapper-gates",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(sources[0].as_bytes()),
+        command_template: Some(&command),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&artifacts),
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
+            .expect("fresh native snapshot wrapper gate proof")
+    else {
+        panic!("real native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed && runs[0].success);
+    assert_eq!(runs[0].exit_code, Some(0));
 }

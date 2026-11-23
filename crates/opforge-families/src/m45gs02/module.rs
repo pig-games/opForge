@@ -72,6 +72,15 @@ impl CpuModule for M45GS02CpuModule {
         REGISTER_IDS
     }
 
+    fn register_encodings(&self) -> Vec<package::RegisterEncodingDescriptor> {
+        vec![package::RegisterEncodingDescriptor {
+            owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().to_string()),
+            id: "Z".to_string(),
+            class: 0,
+            index: 3,
+        }]
+    }
+
     fn form_mnemonics(&self) -> Vec<String> {
         cpu_form_mnemonics()
     }

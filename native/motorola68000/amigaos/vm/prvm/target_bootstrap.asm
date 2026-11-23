@@ -3,6 +3,7 @@
 	.module opforge.vm.prvm.target_bootstrap
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.include "../../debug/telemetry_macros.i"
 	.pub
 	.section code, kind=code
@@ -15,20 +16,9 @@ run	.block
 	beq.w invalidFrame
 	btst #0, d1
 	bne.w invalidFrame
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	blo.w invalidFrame
 	movea.l a0, a4
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a4)
-	blo.w invalidFrame
-	cmpi.w #abi.PRVM_ENTRY_KIND_TARGET_BOOTSTRAP, abi.PRVM_FRAME_ENTRY_KIND(a4)
-	bne.w invalidFrame
-	tst.w abi.PRVM_FRAME_CALL_MODE(a4)
-	bne.w invalidFrame
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)
+	moveq #abi.PRVM_ENTRY_KIND_TARGET_BOOTSTRAP, d1
+	jsr request.start
 	bne.w invalidFrame
 	cmpi.l #abi.PRVM_BOOTSTRAP_SUPPRESS_DECLARATIONS, abi.PRVM_FRAME_FLAGS(a4)
 	bhi.w invalidFrame

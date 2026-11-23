@@ -233,14 +233,7 @@ invalid
 	.bend  ; exposurePublish
 
 exposureCopy	.block
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_bytes.i"
 	.bend  ; exposureCopy
 .pub
 ; A0/D0=opaque keyword bytes,A1=scope. D0/status,A0=owned scope scratch,

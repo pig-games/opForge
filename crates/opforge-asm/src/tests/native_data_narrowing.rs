@@ -4,6 +4,17 @@ use super::*;
 
 const BODY: &str = "start\n.byte 1,-1,256,300,2,$100000000,$100000100\nafter\n.byte after-start\n.word 65536,-1,-65537,$100000001\n.long $100000001,-1\nemit .macro value\n.byte .value,9\n.endmacro\n.emit -2\n.for item in {-1,256}\n.byte item,3\n.endfor\n.byte after-start\n";
 
+const FILL: &str = concat!(
+    ".org $0800\n",
+    "count .const 1+1\n",
+    "start: .fill byte,count,$ff\n",
+    ".fill word,count,$1234\n",
+    ".fill 5,2,$12345678\n",
+    ".fill byte,0,$100\n",
+    ".fill word,2,$-start\n",
+    ".byte $7f\n",
+);
+
 fn source(cpu: &str, body: &str) -> String {
     format!(".module main\n.cpu {cpu}\n{body}.endmodule\n")
 }
@@ -165,6 +176,21 @@ fn native_data_narrowing_fs_uae() {
     check("68020", ".byte 300\n", "werror", true, false, 1);
     check("68020", ".emit byte,256\n", "strict-byte", false, true, 0);
     check("68020", ".emit word,65536\n", "strict-word", false, true, 0);
+    for cpu in ["68020", "6502"] {
+        check(cpu, FILL, "fill", false, false, 0);
+        for (body, name) in [
+            (".fill byte,-1,0\n", "fill-negative"),
+            (".fill long,$40000000,0\n", "fill-overflow"),
+            (".fill byte,1,256\n", "fill-range"),
+            (".fill byte,0,1/0\n", "fill-zero-value"),
+            (
+                ".section pad,kind=bss\n.fill byte,0,0\n.endsection\n",
+                "fill-bss",
+            ),
+        ] {
+            check(cpu, body, name, false, true, 0);
+        }
+    }
     assert!(attempted > 0, "no data-policy cases selected: {selection}");
     assert!(
         failures.is_empty(),

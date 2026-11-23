@@ -1122,7 +1122,7 @@ Current request/result contract:
   `opforge_asm_request`.
 - `opforge_asm_execution_options` includes the current Rust request-scoped
   execution override slice: `cpu_override`, `max_loop_iterations`, and
-  `opasm_package_path`.
+  `opasm_package_path`, which accepts a package file or a directory of family packages.
 - `opforge_asm_output_options` includes the current Rust output override slice:
   `go_addr`, textual `bin_specs`, `fill_byte` with `fill_byte_set`, and
   `no_outputs`, in addition to the existing default-output and metadata

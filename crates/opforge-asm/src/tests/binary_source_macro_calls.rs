@@ -271,7 +271,7 @@ fn native_source_for_cpu(source: String, cpu: &str) {
         // Reuse one identified executable within a native test batch. Guest
         // source, Rust oracle, completion challenge and output remain fresh.
         let image = fs::read(path).unwrap();
-        let files = sources
+        let mut files = sources
             .iter()
             .map(
                 |(name, bytes)| crate::fs_uae_smoke::OpforgeNativeCliGuestFile {
@@ -280,12 +280,20 @@ fn native_source_for_cpu(source: String, cpu: &str) {
                 },
             )
             .collect::<Vec<_>>();
+        // A frozen external-package executable still needs this case's package;
+        // do not depend on a package embedded in a different bootstrap profile.
+        files.push(crate::fs_uae_smoke::OpforgeNativeCliGuestFile {
+            relative_path: "p.bin",
+            bytes: &package,
+        });
         let case = crate::fs_uae_smoke::OpforgeNativeCliParityCase {
             name: "macro-binding",
             cpu_override: "68020",
             extra_assembly_defines: &[],
             source_override: Some(source.as_bytes()),
-            command_template: Some("Work:entry.asm --bin Work:output.bin"),
+            command_template: Some(
+                "Work:entry.asm --runtime-package Work:p.bin --bin Work:output.bin",
+            ),
             package_mode: crate::fs_uae_smoke::OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: &files,
             proof: crate::fs_uae_smoke::OpforgeNativeCliProof::ExactArtifact {
@@ -717,4 +725,41 @@ fn compact_macro_empty_nested_call_rust_oracle() {
 #[ignore = "requires configured FS-UAE; zero-argument generated call"]
 fn compact_macro_empty_nested_call_fs_uae() {
     native_source_for_cpu(empty_nested_call_source(), "m6502");
+}
+
+// Expansion changes argument envelopes: @1 may supply a parenthesized list.
+// The same VM boundaries must drive both retained spelling and packed offsets.
+fn generated_envelope_source() -> String {
+    r#".module app
+.cpu m68020
+INNER .macro a,b
+.byte .a,.b
+.endmacro
+OUTER .macro x
+.INNER @1
+.endmacro
+WRAP .segment x
+.INNER @1
+.endsegment
+.OUTER ((1,2))
+marked .OUTER ((3,4))
+segmentEntry .WRAP ((5,6))
+.word marked,segmentEntry
+.endmodule
+"#
+    .into()
+}
+
+#[test]
+fn compact_macro_generated_envelope_rust_oracle() {
+    assert_eq!(
+        oracle(&generated_envelope_source()),
+        [1, 2, 3, 4, 5, 6, 0, 2, 0, 4]
+    );
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; one generated-call parse with inherited labels"]
+fn compact_macro_generated_envelope_fs_uae() {
+    native_source(generated_envelope_source());
 }

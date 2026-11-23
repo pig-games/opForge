@@ -18,7 +18,7 @@ STATUS_SECTION = 1
 STATUS_BAD = 2
 WRAPPER = $81
 NO_BASE = $ffffffff
-SECTION_ID_BASE = $10010; canonical section identities occupy +1 through +8
+SECTION_ID_BASE = $10010; canonical section identities occupy +1 through MAX_SECTION_ID
 CURRENT_PC_BASE = $10000; distinct from every encoded 16-bit symbol ID
 	.priv
 ; The common pair uses the expression owner's wrapper and symbol-token
@@ -44,6 +44,46 @@ COMPACT_PAIR_CODE_BYTES = COMPACT_PAIR_BYTES-expr.CAPSULE_HEADER_BYTES
 GENERIC_PAIR_CODE_BYTES = GENERIC_PAIR_BYTES-expr.CAPSULE_HEADER_BYTES
 	.pub
 	.section code, kind=code
+
+; A0=entire constant RHS,A1=end. D0/CCR=OK only for $-symbol, D1=raw ID.
+; The layout owner must prove the local label and fragment before using it.
+currentDifference	.block
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #expr.CAPSULE_HEADER_BYTES+1+expr.SymbolLeaf.End+2, d0
+	beq.w compact
+	cmpi.l #expr.CAPSULE_HEADER_BYTES+1+expr.SymbolLeaf.End+3, d0
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_APPLY_BINARY, -3(a1)
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_BINARY_SUBTRACT, -2(a1)
+	bne.w bad
+	bra.w leaves
+compact
+	cmpi.b #runtime.COMPACT_SUBTRACT, -2(a1)
+	bne.w bad
+leaves
+	subi.l #expr.CAPSULE_HEADER_BYTES, d0
+	cmp.b expr.Capsule.Length(a0), d0
+	bne.w bad
+	cmpi.b #WRAPPER, expr.Capsule.Tag(a0)
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_END, -1(a1)
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_CURRENT_ADDR, expr.Capsule.Payload(a0)
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_SYMBOL, expr.Capsule.Payload+1(a0)
+	bne.w bad
+	moveq #0, d1
+	move.b expr.Capsule.Payload+1+expr.SymbolLeaf.High(a0), d1
+	lsl.w #8, d1
+	move.b expr.Capsule.Payload+1+expr.SymbolLeaf.Low(a0), d1
+	moveq #0, d0
+	rts
+bad
+	moveq #STATUS_BAD, d0
+	rts
+	.bend  ; currentDifference
 
 ; Exact compact symbol-symbol subtraction only. A0=wrapper,A1=bounded end,
 ; A2=Context. STATUS_SECTION returns D1=target,D2=base canonical scalar IDs;
@@ -121,33 +161,10 @@ done
 	rts
 	.bend  ; scalarDifference
 
-; A0=bounded compiled expression wrapper, A1=end, A2=Context.
-; D0/CCR=0 if absolute, 1 if it references a section symbol or current PC,
-; 2 if malformed. D1.W is section-reference count, capped at two. A0 advances
-; past the wrapper. Other registers are preserved.
-expression	.block
-	jsr expr.requiresTyped
-	tst.l d0
-	beq.w compact
-	bsr.w typedTarget
-	moveq #0, d1
-	cmpi.l #STATUS_SECTION, d0
-	bne.w typedDone
-	moveq #1, d1
-typedDone
-	tst.l d0
-	rts
-compact
-	move.l d7, -(sp)
-	moveq #0, d7
-	bsr.w scanExpression
-	move.l (sp)+, d7
-	tst.l d0
-	rts
-	.bend  ; expression
-
-; The same bounded scan, classifying any nonabsolute symbol as a target.
+; A0=bounded compiled expression wrapper,A1=end,A2=Context. Classify any
+; nonabsolute symbol as a target; advance A0 past the wrapper.
 ; D0/CCR=0 clear, 1 target, 2 malformed; D1.W=count capped at two.
+; Other registers are preserved.
 targets	.block
 	jsr expr.requiresTyped
 	tst.l d0
@@ -171,7 +188,9 @@ compact
 
 ; Placement independence is stricter than relocation identity: two labels in
 ; one section may belong to moving fragments. Never cancel their observations.
-; Same ABI as expression. Typed evaluation requires the private policy that
+; A0=bounded expression wrapper,A1=end,A2=Context; A0 advances past it.
+; D0/CCR=clear/section/bad,D1.W=count capped at two; others preserved.
+; Typed evaluation requires the private policy that
 ; rejects erased address observations; unresolved or malformed values fail closed.
 geometryExpression	.block
 	jsr expr.requiresTyped
@@ -187,7 +206,7 @@ geometryExpression	.block
 	bne.w referenced
 	move.l pkg.Context.Provenance(a2), d0
 	beq.w absolute
-	cmpi.l #8, d0
+	cmpi.l #values.MAX_SECTION_ID, d0
 	bhi.w bad
 referenced
 	moveq #1, d1
@@ -212,6 +231,47 @@ compact
 	tst.l d0
 	rts
 	.bend  ; geometryExpression
+
+; A0/A1=whole compiled expression,A2=Context. Prove that a section
+; translation cannot change its scalar value. D0/CCR=status; other registers
+; and borrowed context fields are preserved. The caller checks value stability.
+proveIndependent	.block
+	move.l d1, -(sp)
+	bsr.w proveTranslation
+	beq.w done
+	moveq #STATUS_BAD, d0
+done
+	move.l (sp)+, d1
+	tst.l d0
+	rts
+	.bend  ; proveIndependent
+
+; Same borrowed inputs; return affineTarget's status and base identity in
+; D0/D1. The caller must have evaluated the whole value with stable operands.
+proveTranslation	.block
+	move.l a0, -(sp)
+	move.l pkg.Context.High(a2), -(sp)
+	move.l pkg.Context.Kind(a2), -(sp)
+	move.l pkg.Context.Provenance(a2), -(sp)
+	move.w pkg.Context.Relocatable(a2), -(sp)
+	move.w pkg.Context.ExpressionPolicy(a2), -(sp)
+	move.w #1, pkg.Context.Relocatable(a2)
+	; The typed fallback must reject any address erased by projection.
+	bset #pkg.POSITION_OBSERVATION_POLICY_BIT, pkg.Context.ExpressionPolicy+1(a2)
+	bsr.w affineTarget
+	cmpa.l a1, a0
+	beq.w done
+	moveq #STATUS_BAD, d0
+done
+	move.w (sp)+, pkg.Context.ExpressionPolicy(a2)
+	move.w (sp)+, pkg.Context.Relocatable(a2)
+	move.l (sp)+, pkg.Context.Provenance(a2)
+	move.l (sp)+, pkg.Context.Kind(a2)
+	move.l (sp)+, pkg.Context.High(a2)
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; proveTranslation
 ; A0=compiled wrapper,A1=end,A2=Context. Classify a bounded postfix
 ; expression's relocation identity without evaluating its scalar value.
 ; D0=STATUS_CLEAR (absolute), STATUS_SECTION (one base), STATUS_BAD;
@@ -544,7 +604,7 @@ baseSection	.block
 	move.l a3, -(sp)
 	cmpi.l #SECTION_ID_BASE+1, d1
 	blo.w encoded
-	cmpi.l #SECTION_ID_BASE+8, d1
+	cmpi.l #SECTION_ID_BASE+values.MAX_SECTION_ID, d1
 	bhi.w bad
 	subi.l #SECTION_ID_BASE, d1
 	bra.w ready
@@ -566,7 +626,7 @@ current
 ready
 	tst.l d1
 	beq.w bad
-	cmpi.l #8, d1
+	cmpi.l #values.MAX_SECTION_ID, d1
 	bhi.w bad
 	moveq #STATUS_CLEAR, d0
 	bra.w done
@@ -583,7 +643,7 @@ sectionBase	.block
 	move.l a3, -(sp)
 	tst.l d1
 	beq.w bad
-	cmpi.l #8, d1
+	cmpi.l #values.MAX_SECTION_ID, d1
 	bhi.w bad
 	movea.l pkg.Context.SectionBases(a2), a3
 	move.l a3, d0
@@ -621,7 +681,7 @@ typedTarget	.block
 resolved
 	move.l pkg.Context.Provenance(a2), d1
 	beq.w absolute
-	cmpi.l #8, d1
+	cmpi.l #values.MAX_SECTION_ID, d1
 	bhi.w bad
 	addi.l #SECTION_ID_BASE, d1
 	moveq #STATUS_SECTION, d0
@@ -781,6 +841,8 @@ next
 	beq.w number
 	cmpi.b #source.TOKEN_WIDE_NUMBER, d1
 	beq.w wideNumber
+	cmpi.b #source.TOKEN_NAME_FACTS, d1
+	beq.w nameFacts
 	cmpi.b #source.TOKEN_BINARY_BYTES, d1
 	beq.w binary
 	cmpi.b #3, d1
@@ -790,6 +852,14 @@ next
 	cmpi.b #40, d1
 	bhi.w bad
 	bra.w next
+nameFacts
+	subq.l #1, a0
+	movem.l d1-d2, -(sp)
+	jsr payloads.nameFacts
+	movem.l (sp)+, d1-d2
+	bne.w bad
+	bra.w next
+
 wrapped
 	subq.l #1, a0
 	tst.l d3

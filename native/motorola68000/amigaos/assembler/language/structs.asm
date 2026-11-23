@@ -2,6 +2,7 @@
 ; Closing declarations retain nominal schemas and never emit storage.
 ; @opforge-owner: opforge.assembler.language.structs
 	.module opforge.assembler.language.structs
+	.use opforge.assembler.symbols.preparation_values as prep
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.scope_layout as layout
@@ -222,7 +223,7 @@ replayEligibilityReady
 	bne.w bad
 	lea LexicalEntry, a0
 	move.l d1, d0
-	btst #0, records.Entry.Flags+1(a0)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a0)
 	bne.w bad
 	move.w layout.State.Current(a6), State.Parent(a4)
 	move.w layout.State.Current(a6), records.Entry.Owner(a0)
@@ -262,7 +263,8 @@ close
 	divu.w #values.STRUCT_FIELD_BYTES, d3
 	andi.l #$ffff, d3
 	movea.l a6, a0
-	adda.l #layout.IMPORT_STATE+imports.KNOWN_OWNER, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.knownOwner
 	move.l d7, d0
 	jsr structs.appendSeed
 	tst.l d0

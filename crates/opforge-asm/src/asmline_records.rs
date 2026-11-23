@@ -150,14 +150,14 @@ impl AsmLine<'_> {
     }
 
     pub(super) fn eval_shared_value(&self, expr: &Expr) -> Option<Result<AsmValue, AstEvalError>> {
-        let model = self.opthread_execution_model.as_ref()?;
+        let model = self.current_runtime_model()?;
         let mut normalized = expr.clone();
         self.normalize_member_bindings(&mut normalized);
         // Typed record operations have one shared semantic implementation, even
         // when the scalar/operand comparison route is explicitly host-forced.
         Some(
             vm::vm_opcore::evaluate_expression_value_for_assembler(
-                model,
+                &model,
                 self.cpu.as_str(),
                 None,
                 &normalized,

@@ -18,7 +18,7 @@ Flags	.word ?
 Target	.word ?
 Next	.word ?
 ScopeKind	.word ?  ; kind/visibility, IMPORT_PROXY origin index+1, or template origin
-Padding	.word ?  ; proxy origin lexical scope; zero for ordinary entries
+ProxyOriginScope	.word ?  ; proxy origin lexical scope; zero for ordinary entries
 MemberBase	.word ?  ; qualified proxy's definition-time struct identity+1
 TemplateModule	.word ?  ; declaration ownership independent of the numeric value
 TemplateFlags	.word ?  ; preparation-only declaration and visibility facet
@@ -30,10 +30,15 @@ MemberId	.word ?  ; immutable global bare field key; $ffff until declared
 OriginalId	.word ?  ; original complete name ID for BINDING_PROXY
 .endstruct
 ENTRY_BYTES = Entry.OriginalId+2
+HYGIENE_SCOPE = $80; private invocation marker in the low byte of ScopeKind
+SCOPE_KIND_MASK = $7f
 REMAP_SAVED_BASE = 7*4+REMAP_LOCAL_BYTES; D1-D7 precede saved A0 in remap's MOVEM frame
 ENCODING_NAME_HIGH_BIT = 7
 ENCODING_NAME = 1<<(ENCODING_NAME_HIGH_BIT+8); independent non-value identity namespace
-REFERENCED = 2
+DECLARED_BIT = 0
+REFERENCED_BIT = 1
+EXPLICIT_BIT = 2
+REFERENCED = 1<<REFERENCED_BIT
 OPTIONAL_REFERENCED = 512
 IMPORT_PROXY_BIT = 3
 IMPORT_PROXY = 1<<IMPORT_PROXY_BIT; preparation-only imported/qualified occurrence
@@ -49,11 +54,14 @@ BINDING_PROXY = 1<<13; per-occurrence numeric dotted-value origin
 UPDATE_LOCAL_HIGH_BIT = 6
 UPDATE_LOCAL = 1<<(UPDATE_LOCAL_HIGH_BIT+8); update targets inside blocks cannot bind at module scope
 COMPOUND_LABEL = 1<<12; collection identity, distinct from an address label
-STRUCT_TYPE = 32
+STRUCT_TYPE_BIT = 5
+STRUCT_TYPE = 1<<STRUCT_TYPE_BIT
 TEMPLATE_PROXY_BIT = 6
 TEMPLATE_PROXY = 1<<TEMPLATE_PROXY_BIT
-TEMPLATE_DECLARED = 1
-TEMPLATE_PUBLIC = 2
+TEMPLATE_DECLARED_BIT = 0
+TEMPLATE_PUBLIC_BIT = 1
+TEMPLATE_DECLARED = 1<<TEMPLATE_DECLARED_BIT
+TEMPLATE_PUBLIC = 1<<TEMPLATE_PUBLIC_BIT
 STATEMENT_DECLARED = 4
 STATEMENT_PUBLIC = 8
 STATEMENT_DECLARED_BIT = 2
@@ -97,8 +105,32 @@ line
 	bhi.w bad
 	btst #4, 1(a0)
 	beq.w tokens
+	cmpi.b #source.LAYOUT_LABELED_OUTPUT, source.LayoutRecord.Opcode(a0)
+	beq.w outputLabel
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, source.LayoutRecord.Opcode(a0)
+	beq.w outputExpressions
 	movea.l a4, a0
 	bra.w line
+outputLabel
+	movea.l a4, a1
+	jsr payloads.outputLabel
+	bne.w bad
+	moveq #0, d0
+	move.w source.NameToken.Id(a0), d0
+	bsr.w identity
+	bne.w bad
+	move.w d1, source.NameToken.Id(a0)
+	movea.l a2, a0
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, source.LayoutRecord.Opcode(a0)
+	beq.w outputExpressions
+	movea.l a4, a0
+	bra.w line
+outputExpressions
+	movea.l a4, a1
+	jsr payloads.outputExpressions
+	bne.w bad
+	moveq #0, d4
+	bra.w token
 tokens
 	movea.l a0, a2
 	moveq #0, d4
@@ -139,6 +171,8 @@ token
 	beq.w literal
 	cmpi.b #source.TOKEN_WIDE_NUMBER, d0
 	beq.w wideLiteral
+	cmpi.b #source.TOKEN_NAME_FACTS, d0
+	beq.w nameFacts
 	cmpi.b #source.TOKEN_BINARY_BYTES, d0
 	beq.w binary
 	cmpi.b #3, d0
@@ -166,6 +200,15 @@ binary
 	jsr payloads.binary
 	bne.w bad
 	adda.l d2, a0
+	bra.w token
+
+nameFacts
+	subq.l #1, a0
+	movea.l a4, a1
+	movem.l d1-d2, -(sp)
+	jsr payloads.nameFacts
+	movem.l (sp)+, d1-d2
+	bne.w bad
 	bra.w token
 
 string

@@ -1,16 +1,14 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module cli_json_outputs
-----                                2  ; CLI JSON output fixture for labels/dependencies
-----    EQU 002A                    3  INIT_VALUE .const $2A
-----                                4  
-----    EQU 2000                    5  .org $2000
-2000    00                          6  START  nop
-2001    2A                          7  VALUE  .byte INIT_VALUE
-----                                8  .endmodule
+----                                1  ; CLI JSON output fixture for labels/dependencies
+----    EQU 002A                    1  INIT_VALUE .const $2A
+----                                3  
+----    EQU 2000                    4  .org $2000
+2000    00                          5  START  nop
+2001    2A                          6  VALUE  .byte INIT_VALUE
 
-Lines: 8  Errors: 0  Warnings: 0
+Lines: 6  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

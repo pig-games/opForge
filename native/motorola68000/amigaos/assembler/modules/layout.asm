@@ -80,11 +80,6 @@ POSITION_CANCELLATION = 2; transient proof, never a serialized relocation
 DATA_DELTA = 3
 SCALAR_CANCELLATION = 4; proof-only row; never serialized
 POSITION_FIELD = 5
-InstructionFrame	.struct
-Pending	.res PENDING_BYTES
-Field	.res execution.POSITION_FIELD_BYTES
-	.endstruct
-INSTRUCTION_FRAME_BYTES = InstructionFrame.Field+execution.POSITION_FIELD_BYTES
 MovementFrame	.struct
 Forward	.word ?
 	.endstruct
@@ -277,52 +272,76 @@ done
 	rts
 	.bend  ; aligned
 
-; A0=State,A1=Frame,D1=PC,D2=section,D3=instruction length.
+; A0=State,A1=Frame,A4=borrowed normalized encoding.Result,
+; D1=PC,D2=section,D3=instruction length. Publish only owned numeric recipes;
+; no Result pointer survives this call. D0/CCR=status; other registers preserved.
 instruction	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	suba.w #INSTRUCTION_FRAME_BYTES, sp
+	suba.w #PENDING_BYTES, sp
 	movea.l a0, a6
 	movea.l a1, a5
+	lea encoding.Result.Vm(a4), a3
 	move.l d1, PendingRow.SourcePc(sp)
 	move.l d2, PendingRow.SourceSection(sp)
 	move.l assembly.Frame.RecordOffset(a5), PendingRow.SourceRecord(sp)
 	move.l d3, PendingRow.Span(sp)
 	clr.l PendingRow.BaseSymbol(sp)
 	clr.l PendingRow.BaseValue(sp)
-	jsr encoding.outputPositionDependent
-	tst.l d0
+	tst.w execution.Result.PositionDependent(a3)
 	bne.w positionRecipe
-	; Non-position output, including instructions without fixups, must not
-	; freeze a movable scalar. Whole-instruction recipes own their PC/target
-	; through the separate requested-candidate and fragment proof below.
-	jsr encoding.outputGeometryProof
+	; Non-position output must not freeze a movable scalar. Whole branch
+	; recipes have their separate requested-width and fragment proofs below.
+	tst.w encoding.Result.Geometry(a4)
 	bne.w bad
 	bra.w good
 positionRecipe
-	jsr encoding.outputPositionRecipe
+	cmpi.w #encoding.MISSING_PROGRAM, encoding.Result.RecipeProgram(a4)
+	beq.w cancellation
+	cmpi.w #1, execution.Result.PositionProofCount(a3)
 	bne.w cancellation
-	move.l d1, PendingRow.Program(sp)
-	move.l d2, PendingRow.Arguments(sp)
-	move.l d3, PendingRow.Value(sp)
-	jsr encoding.outputPositionRequestedCandidate
-	bne.w bad
-	move.l d1, PendingRow.Requested(sp)
+	tst.w execution.Result.FixupCount(a3)
+	bne.w cancellation
+	moveq #0, d0
+	move.w encoding.Result.RecipeProgram(a4), d0
+	move.l d0, PendingRow.Program(sp)
+	moveq #0, d0
+	move.w execution.Result.PositionProofOpcode(a3), d0
+	lsl.l #8, d0
+	move.b execution.Result.PositionProofCandidate+1(a3), d0
+	move.l d0, PendingRow.Arguments(sp)
+	move.l execution.Result.PositionProofValue(a3), PendingRow.Value(sp)
+	move.l execution.Result.PositionProofRequested(a3), PendingRow.Requested(sp)
+	moveq #0, d4
+	move.w execution.Result.PositionProofTarget(a3), d4
+	move.l encoding.Result.RecipeIdentity(a4), d5
 	move.l #POSITION_REPLAY, PendingRow.Position(sp)
 	bra.w positionTarget
 cancellation
-	lea InstructionFrame.Field(sp), a0
-	jsr encoding.outputRelativeField
+	; Eligibility is shared by the signed-field and whole-cancellation cases.
+	; Unlike branch replay, both require a clean candidate history.
+	tst.w encoding.Result.Geometry(a4)
+	bne.w bad
+	cmpi.l #execution.POSITION_FIXUP_SINGLE, execution.Result.PositionFixupCount(a3)
+	bne.w bad
+	cmpi.w #1, execution.Result.PositionProofCount(a3)
+	bne.w bad
+	tst.w execution.Result.FixupCount(a3)
+	bne.w bad
+	cmpi.l #65535, execution.Result.PositionFixupIdentity(a3)
+	bhi.w bad
+	moveq #0, d4
+	move.w execution.Result.PositionProofTarget(a3), d4
+	move.l execution.Result.PositionFixupIdentity(a3), d5
+	cmpi.l #execution.FIXUP_RANGE_SIGNED, execution.Result.PositionField+execution.RelativeField.Range(a3)
 	bne.w wholeCancellation
-	move.l d1, d4
-	move.l d2, d5
-	move.l InstructionFrame.Field+execution.RelativeField.Value(sp), PendingRow.Value(sp)
-	move.l InstructionFrame.Field+execution.RelativeField.Offset(sp), d0
+	move.l execution.Result.PositionField+execution.RelativeField.Value(a3), PendingRow.Value(sp)
+	move.l execution.Result.PositionField+execution.RelativeField.Offset(a3), d0
 	add.l d0, PendingRow.SourcePc(sp)
 	bcs.w bad
-	sub.l InstructionFrame.Field+execution.RelativeField.Adjustment(sp), d0
+	sub.l execution.Result.PositionField+execution.RelativeField.Adjustment(a3), d0
 	bvs.w bad
 	move.l d0, PendingRow.Arguments(sp)
-	move.l InstructionFrame.Field+execution.RelativeField.Width(sp), d0
+	move.l execution.Result.PositionField+execution.RelativeField.Width(a3), d0
 	cmpi.l #1, d0
 	beq.w fieldWidthReady
 	cmpi.l #2, d0
@@ -332,7 +351,7 @@ cancellation
 fieldWidthReady
 	move.l d0, PendingRow.Span(sp)
 	move.l #image.PROGRAM_SIGNED_DELTA_BE, PendingRow.Program(sp)
-	move.l InstructionFrame.Field+execution.RelativeField.LittleEndian(sp), d0
+	move.l execution.Result.PositionField+execution.RelativeField.LittleEndian(a3), d0
 	beq.w fieldReady
 	cmpi.l #1, d0
 	bne.w bad
@@ -342,10 +361,6 @@ fieldReady
 	clr.l PendingRow.Requested(sp)
 	bra.w positionTarget
 wholeCancellation
-	jsr encoding.outputPositionCancellation
-	bne.w bad
-	move.l d1, d4
-	move.l d2, d5
 	clr.l PendingRow.Program(sp)
 	clr.l PendingRow.Arguments(sp)
 	clr.l PendingRow.Value(sp)
@@ -353,7 +368,7 @@ wholeCancellation
 	move.l #POSITION_CANCELLATION, PendingRow.Position(sp)
 positionTarget
 	subq.l #1, d4
-	cmpi.l #sections.HUNK_SLOT_COUNT, d4
+	cmpi.l #sections.SLOT_COUNT, d4
 	bhs.w bad
 	move.l d4, PendingRow.Section(sp)
 	cmpi.l #POSITION_FIELD, PendingRow.Position(sp)
@@ -388,7 +403,7 @@ good
 bad
 	moveq #INVALID, d0
 done
-	adda.w #INSTRUCTION_FRAME_BYTES, sp
+	adda.w #PENDING_BYTES, sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
@@ -489,11 +504,11 @@ appendDifference	.block
 	moveq #0, d0
 	move.w package.Context.CurrentSection(a3), d0
 	subq.l #1, d0
-	cmpi.l #sections.HUNK_SLOT_COUNT, d0
+	cmpi.l #sections.SLOT_COUNT, d0
 	bhs.w bad
 	move.l d0, PendingRow.SourceSection(sp)
 	move.l Delta.TargetSection(a4), d0
-	cmpi.l #sections.HUNK_SLOT_COUNT, d0
+	cmpi.l #sections.SLOT_COUNT, d0
 	bhs.w bad
 	cmp.l Delta.BaseSection(a4), d0
 	bne.w bad
@@ -915,6 +930,23 @@ done
 	rts
 	.bend  ; movementBounds
 
+; A0=State,D1=original record offset. D0=whole owner, zero for unowned.
+; Invalid offsets yield -1. Other registers preserved.
+ownerAt	.block
+	cmp.l State.Bytes(a0), d1
+	bhs.w invalid
+	move.l a6, -(sp)
+	movea.l a0, a6
+	move.l d1, d0
+	bsr.w owner
+	movea.l (sp)+, a6
+	tst.l d0
+	rts
+invalid
+	moveq #-1, d0
+	rts
+	.bend  ; ownerAt
+
 ; A0=State,D1=symbol ID,D2=section (zero based),D3=original final value.
 ; D0/CCR=status; success D1=fragment ID,D2=offset. Others preserved.
 ; Label record identity distinguishes equal original PCs around an alignment.
@@ -950,6 +982,90 @@ done
 	tst.l d0
 	rts
 	.bend  ; symbol
+
+; A0=State,A1=Frame,D1=unaliased label ID. D0/CCR=OK if $-label can
+; be evaluated for this declaration. Sizing is tentative; final emission
+; requires the preceding label and current PC in the same mandatory fragment.
+currentSpan	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a6
+	movea.l a1, a5
+	bsr.w localAnchor
+	bne.w bad
+	move.l d1, d7
+	movea.l State.Labels+memory.Block.Pointer(a6), a0
+	move.l d1, d0
+	lsl.l #2, d0
+	move.l 0(a0, d0.l), d0
+	cmp.l assembly.Frame.RecordOffset(a5), d0
+	bhs.w bad
+	bsr.w owner
+	tst.l d0
+	bne.w bad
+	move.l assembly.Frame.RecordOffset(a5), d0
+	bsr.w owner
+	tst.l d0
+	bne.w bad
+	movea.l assembly.Frame.Context(a5), a2
+	jsr hunkrefs.baseSection
+	bne.w bad
+	cmp.w package.Context.CurrentSection(a2), d1
+	bne.w bad
+	cmpi.w #1, package.Context.Pass(a2)
+	beq.w good
+	subq.l #1, d1
+	move.l d1, d2
+	movea.l package.Context.Values(a2), a0
+	move.l d7, d0
+	lsl.l #3, d0
+	tst.l exprvm.Value.High(a0, d0.l)
+	bne.w bad
+	move.l exprvm.Value.Low(a0, d0.l), d3
+	movea.l a6, a0
+	move.l d7, d1
+	bsr.w symbol
+	bne.w bad
+	cmp.l State.Count(a6), d1
+	bne.w bad
+	move.l d1, d0
+	bsr.w geometry
+	move.l package.Context.Pc(a2), d0
+	cmp.l Row.NextPc(a3), d0
+	bne.w bad
+good
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; currentSpan
+
+; A0=completed State. Retain only immutable Inputs/Relocs and fragment Count
+; for serialization. Geometry and proof workspace have no later reader after
+; publication.prepareRows. Also safe for partial/repeated cleanup. D0/CCR=OK;
+; other registers preserved.
+seal	.block
+	movem.l a0-a1, -(sp)
+	movea.l a0, a1
+	.for owner in {State.Geometry, State.Owners, State.Labels, State.Pending}
+	lea owner(a1), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	.endfor
+	clr.l State.Records(a1)
+	clr.l State.Bytes(a1)
+	clr.l State.Index(a1)
+	clr.l State.BlockCount(a1)
+	clr.l State.Names(a1)
+	clr.l State.External(a1)
+	clr.l State.ExternalContext(a1)
+	moveq #OK, d0
+	movem.l (sp)+, a0-a1
+	rts
+	.bend  ; seal
 
 release	.block
 	movem.l d1-d2/a0-a2, -(sp)
@@ -1025,7 +1141,7 @@ geometry	.block
 ; D4=whole owner,D5=section,D6=kind. D0=status. D1-D3 are preserved.
 current	.block
 	movea.l assembly.Frame.Sections(a5), a0
-	cmpi.w #sections.HUNK_MODE, sections.State.Mode(a0)
+	cmpi.w #sections.SECTION_MODE, sections.State.Mode(a0)
 	bne.w bad
 	tst.w sections.State.HunkSelected(a0)
 	beq.w bad
@@ -1109,9 +1225,9 @@ priorSection
 firstSection
 	movea.l assembly.Frame.Sections(a5), a0
 	move.l d5, d0
-	mulu.l #sections.HUNK_SLOT_BYTES, d0
+	mulu.l #sections.SLOT_BYTES, d0
 	adda.l d0, a0
-	move.l sections.HUNK_SLOTS+sections.HunkSlot.Align(a0), image.Input.Alignment(a4)
+	move.l sections.SLOTS+sections.SectionSlot.Align(a0), image.Input.Alignment(a4)
 alignmentReady
 	move.l State.Count(a6), d0
 	mulu.l #ROW_BYTES, d0
@@ -1150,6 +1266,9 @@ next
 	cmp.l Row.StartPc(a3), d2
 	blo.w advance
 	cmp.l Row.NextPc(a3), d2
+	bhi.w advance
+	; A reopened section can start at the previous fragment's final PC.
+	cmp.l Row.EndRecord(a3), d3
 	bhi.w advance
 	tst.l d4
 	beq.w choose

@@ -23,7 +23,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68080_ammx_slice.start  1000      prv  lbl 
 
 Total memory is 24 bytes
 

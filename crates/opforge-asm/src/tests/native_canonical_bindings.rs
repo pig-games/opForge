@@ -123,6 +123,8 @@ probeRun .block
     andi.w #scopes.EXPLICIT, d0
     beq.w finish
     .endfor
+    bsr.w lengthOrigins
+    bne.w finish
     moveq #0, d7
 finish
     lea Scope, a0
@@ -148,6 +150,115 @@ writeItem .block
     jsr lexical.writeEntry
     rts
     .bend ; writeItem
+; Overlong speculative qualification retains an ordinary occurrence identity;
+; canonical keys and invalid source spellings retain their strict bounds.
+lengthOrigins .block
+    clr.w Scope+layout.State.Current
+    lea LongOwner, a0
+    bsr.w lengthOrigin
+    bne.w done
+    move.l d6, d4
+    lea OtherOwner, a0
+    bsr.w lengthOrigin
+    bne.w done
+    cmp.l d4, d6
+    beq.w bad
+    clr.w Scope+layout.State.Current
+    lea Item, a0
+    moveq #4, d0
+    lea Scope, a1
+    jsr scopes.bindCanonicalOrigin
+    bne.w done
+    cmp.l d4, d1
+    beq.w bad
+    cmp.l d6, d1
+    beq.w bad
+    ; Repeated canonical lookup finds its indexed key, not either origin.
+    move.l d1, d4
+    lea Item, a0
+    moveq #4, d0
+    lea Scope, a1
+    jsr scopes.bindCanonicalOrigin
+    bne.w done
+    cmp.l d4, d1
+    bne.w bad
+    lea Item, a0
+    moveq #0, d0
+    lea Scope, a1
+    jsr scopes.bindOrigin
+    beq.w bad
+    lea LongOwner, a0
+    move.l #layout.NAME_BYTES, d0
+    lea Scope, a1
+    jsr scopes.bindOrigin
+    beq.w bad
+    moveq #0, d0
+    bra.w done
+bad
+    moveq #88, d0
+done
+    tst.l d0
+    rts
+    .bend ; lengthOrigins
+
+; A0=252-byte global owner. D6=unindexed occurrence ID; preserves D4/D5.
+lengthOrigin .block
+    movem.l d4-d5, -(sp)
+    clr.w Scope+layout.State.Current
+    move.l #252, d0
+    lea Scope, a1
+    jsr scopes.bindOrigin
+    bne.w done
+    move.l d1, d5
+    subi.l #SOURCE_ID_BASE-1, d5
+    move.w d5, Scope+layout.State.Current
+    .for originMode in {0, 1}
+    lea Item, a0
+    moveq #4, d0
+    lea Scope, a1
+    .if originMode
+    jsr scopes.bindCanonicalOrigin
+    .else
+    jsr scopes.bindCanonical
+    .endif
+    beq.w bad
+    .endfor
+    lea Scope, a0
+    jsr scopes.startLine
+    lea Item, a0
+    moveq #4, d0
+    lea Scope, a1
+    jsr scopes.bindOrigin
+    bne.w done
+    move.l d1, d6
+    cmpi.w #1, Scope+layout.State.FirstBound
+    bne.w bad
+    tst.w Scope+layout.State.FirstExplicit
+    bne.w bad
+    bsr.w readItem
+    bne.w done
+    cmp.w Entry+records.Entry.Owner, d5
+    bne.w bad
+    tst.w Entry+records.Entry.Leaf
+    bne.w bad
+    cmpi.w #4, Entry+records.Entry.Length
+    bne.w bad
+    cmpi.w #scopes.KIND_LOOKUP_ORIGIN, Entry+records.Entry.ScopeKind
+    bne.w bad
+    cmp.w Entry+records.Entry.Target, d6
+    bne.w bad
+    move.w Entry+records.Entry.Flags, d0
+    andi.w #scopes.EXPLICIT, d0
+    bne.w bad
+    moveq #0, d0
+    bra.w done
+bad
+    moveq #88, d0
+done
+    movem.l (sp)+, d4-d5
+    tst.l d0
+    rts
+    .bend ; lengthOrigin
 unchanged .block
     cmpi.w #23, Scope+layout.State.FirstBound
     bne.w bad
@@ -167,15 +278,18 @@ bad
 fn source(root: &Path) -> String {
     // Reuse the maintained DOS artifact/exit protocol rather than another runner.
     let harness = fs::read_to_string(
-        root.join("native/motorola68000/amigaos/tests/assembler/name_store_harness.asm"),
+        root.join("native/motorola68000/amigaos/tests/assembler/lexical_names_harness.asm"),
     )
     .unwrap();
     for (marker, count) in [
-        ("opforge.tests.assembler.name_store_harness", 2),
-        (".use opforge.tests.assembler.name_store_probe as probe", 1),
+        ("opforge.tests.assembler.lexical_names_harness", 2),
+        (
+            ".use opforge.tests.assembler.lexical_names_probe as probe",
+            1,
+        ),
         ("jsr probe.run", 1),
         ("\t.endsection", 3),
-        ("name-store-probe", 2),
+        ("lexical-names-probe", 2),
         ("DosName\t.byte", 1),
         ("ReturnCode\t.res long, 1", 1),
     ] {
@@ -186,9 +300,9 @@ fn source(root: &Path) -> String {
         );
     }
     harness
-    .replace("opforge.tests.assembler.name_store_harness", "opforge.tests.assembler.canonical_binding_harness")
+    .replace("opforge.tests.assembler.lexical_names_harness", "opforge.tests.assembler.canonical_binding_harness")
     .replace(
-        ".use opforge.tests.assembler.name_store_probe as probe",
+        ".use opforge.tests.assembler.lexical_names_probe as probe",
         concat!(
             ".use opforge.assembler.symbols.scopes as scopes\n",
             "    .use opforge.assembler.symbols.scope_layout as layout\n",
@@ -198,8 +312,8 @@ fn source(root: &Path) -> String {
     )
     .replace("jsr probe.run", "bsr.w probeRun")
     .replacen("\t.endsection", &format!("{PROBE}\n\t.endsection"), 1)
-    .replace("name-store-probe", "canonical-binding-probe")
-    .replace("DosName\t.byte", "Outer .byte \"outer\"\nItem .byte \"item\"\nQualified .byte \"outer.item\"\nMissing .byte \"outer.missing\"\nDosName\t.byte")
+    .replace("lexical-names-probe", "canonical-binding-probe")
+    .replace("DosName\t.byte", &format!("Outer .byte \"outer\"\nItem .byte \"item\"\nQualified .byte \"outer.item\"\nMissing .byte \"outer.missing\"\nLongOwner .byte \"{}\"\nOtherOwner .byte \"{}\"\nDosName\t.byte", "n".repeat(252), "m".repeat(252)))
     .replace("ReturnCode\t.res long, 1", "ReturnCode\t.res long, 1\nScope .res byte, scopes.SCRATCH_BYTES\nEntry .res byte, records.ENTRY_BYTES")
 }
 

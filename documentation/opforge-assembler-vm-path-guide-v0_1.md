@@ -27,7 +27,16 @@ Before 1.0, only the latest supported state of each VM contract is retained.
 Version identifiers validate package/executor agreement; they do not require
 backward-compatible execution of old bytecode. Change affected package generation
 and Rust/native consumers together and remove superseded program versions.
-Existing implementation/version gaps require migration, not compatibility layers.
+The prepared BS41 tokenizer header carries the resolved package case policy in
+its word at offset 4: 0 = ASCII lowercase, 1 = preserve spelling, 2 = ASCII
+uppercase. Zero retains the production default. Native capsule validation rejects
+other values; activation installs the policy alongside the state table and step
+budget. Identifier scans and generic identifier/register emits apply this policy,
+retain a trailing prime, and preserve the original half-open source spans.
+
+Each semantic executor now has its own v1 contract and an explicit program kind.
+Canonical OPCP revision 2 validates kind and revision once; native BS41 carries
+only kind and bounded byte spans. See the [current VM contracts](plans/native-vm-consolidation.md).
 This policy does not remove the need to check assembly-source behavior.
 
 ### Operand grammar ownership
@@ -485,9 +494,13 @@ substitution and native expression compilation remain part of the
 
 Definition: [`crates/opforge-package/src/package.rs`](../crates/opforge-package/src/package.rs)
 Dispatcher: [`crates/opforge-vm/src/execution_model/parser_vm.rs`](../crates/opforge-vm/src/execution_model/parser_vm.rs)
-Executor: [`crates/opforge-vm/src/execution_model/parser_vm_v2.rs`](../crates/opforge-vm/src/execution_model/parser_vm_v2.rs)
+Executor: [`crates/opforge-vm/src/execution_model/statement_parser_vm.rs`](../crates/opforge-vm/src/execution_model/statement_parser_vm.rs)
 
-The active opasm statement parser VM is PRVM v2. The prior v1 envelope opcodes were retired; parser dispatch now accepts only `PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT` for opasm statement parsing.
+PRVM v1 is the single package contract for statement and packed parser entries.
+Regenerate external native packages with the matching host producer. BS41
+identifies the prepared layout. Native call frames carry the entry, call mode
+and buffer extents. Statement diagnostics use the version-independent
+`parser.opasm.*` namespace.
 
 | Opcode | Name | Meaning |
 |---|---|---|

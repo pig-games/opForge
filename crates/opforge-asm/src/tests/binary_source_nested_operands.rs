@@ -89,8 +89,9 @@ fn compact_nested_operand_bad_path_fs_uae() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let mut package = prepare_package(&core, &resolved).unwrap();
     let rows = u32::from_be_bytes(package[16..20].try_into().unwrap()) as usize;
-    assert!(rows > 200 && (rows - 200).is_multiple_of(4));
-    for step in package[200..rows].chunks_exact_mut(4) {
+    let paths = crate::native_runtime_package::HEADER.next_multiple_of(4);
+    assert!(rows > paths && (rows - paths).is_multiple_of(4));
+    for step in package[paths..rows].chunks_exact_mut(4) {
         step[0] = 255;
     }
     let result = crate::fs_uae_smoke::run_compact_cli_from_env(
@@ -107,4 +108,65 @@ fn compact_nested_operand_bad_path_fs_uae() {
     assert!(runs[0].protocol_completed);
     assert_eq!(runs[0].exit_code, Some(20));
     assert!(!runs[0].success);
+}
+
+fn postfix_member_cases() -> Vec<crate::fs_uae_smoke::native_source_cases::Case> {
+    use crate::fs_uae_smoke::native_source_cases::Case;
+    let mut cases = Vec::new();
+    for scale in [1, 2, 4, 8] {
+        let canonical = format!(".cpu m68020\n MOVE.W (4.W,A0,D1.L*{scale}),D1\n");
+        let expected =
+            oracle(&[("main.asm", &canonical)]).expect("live Rust full-extension control");
+        assert_eq!(expected.len(), 6);
+        for (form, instruction) in [
+            ("tuple", format!("MOVE.W (4.W,A0,D1.L*{scale}),D1")),
+            ("postfix", format!("MOVE.W 4.W(A0,D1.L*{scale}),D1")),
+        ] {
+            cases.push(Case {
+                name: format!("nested-member-{form}-scale-{scale}"),
+                cpu: "m68020".into(),
+                files: vec![("entry.asm", format!(".cpu m68020\n {instruction}\n"))],
+                expected: Some(expected.clone()),
+            });
+        }
+    }
+    for (name, instruction) in [
+        ("scale-zero", "MOVE.W 4.W(A0,D1.L*0),D1"),
+        ("scale-three", "MOVE.W 4.W(A0,D1.L*3),D1"),
+        ("scale-sixteen", "MOVE.W 4.W(A0,D1.L*16),D1"),
+        ("data-base", "MOVE.W 4.W(D0,D1.L*4),D1"),
+        ("byte-index", "MOVE.W 4.W(A0,D1.B*4),D1"),
+    ] {
+        cases.push(Case {
+            name: format!("nested-member-postfix-rejects-{name}"),
+            cpu: "m68020".into(),
+            files: vec![("entry.asm", format!(".cpu m68020\n {instruction}\n"))],
+            expected: None,
+        });
+    }
+    cases
+}
+
+#[test]
+fn compact_nested_operand_postfix_member_rust_oracles() {
+    for case in postfix_member_cases() {
+        let actual = oracle(&[("main.asm", &case.files[0].1)]);
+        match case.expected {
+            Some(expected) => assert_eq!(actual.unwrap(), expected, "{}", case.name),
+            None => assert!(actual.is_err(), "Rust accepted {}", case.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires OPFORGE_NESTED_OPERAND_IMAGE; unchanged postfix member and tuple controls"]
+fn compact_nested_operand_postfix_member_fs_uae() {
+    let image = fs::read(
+        std::env::var_os("OPFORGE_NESTED_OPERAND_IMAGE")
+            .expect("set OPFORGE_NESTED_OPERAND_IMAGE to the current frozen compact CLI"),
+    )
+    .unwrap();
+    let cases = postfix_member_cases();
+    assert_eq!(cases.len(), 13);
+    crate::fs_uae_smoke::native_source_cases::run(&workspace_root(), &image, &cases);
 }

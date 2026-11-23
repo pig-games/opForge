@@ -21,7 +21,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68040_movec_mmu_registers.start  1000      prv  lbl 
 
 Total memory is 22 bytes
 

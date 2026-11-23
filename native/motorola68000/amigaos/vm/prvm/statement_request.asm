@@ -36,18 +36,6 @@ compile	.block
 	movem.l (sp)+, d1-d3/a1
 	rts
 	.bend  ; compile
-; A0=request,D0=available bytes. Same status/register/span contract as compile.
-match	.block
-	movem.l d1-d3/a1, -(sp)
-	lea MatchChecks, a1
-	moveq #6, d1
-	moveq #abi.MATCH_FRAME_BYTES, d2
-	moveq #abi.MatchFrame.StepBudget, d3
-	bsr.w validate
-	tst.l d0
-	movem.l (sp)+, d1-d3/a1
-	rts
-	.bend  ; match
 ; Same frame ABI,A1=optional shared budget cell. No cell/input/output overlap.
 compileBudget	.block
 	movem.l d1-d3/a1-a2, -(sp)
@@ -94,7 +82,6 @@ validateBudget	.block
 	movea.l a0, a4
 	movea.l a1, a3
 	move.l d1, d7
-	tst.l d7
 	ble.w invalid
 	cmpi.l #BOUND_CAPACITY-1, d7
 	bhi.w invalid

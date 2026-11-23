@@ -106,7 +106,7 @@ fn native_text_encoding_component_host_contract() {
 const GRAMMAR_HARNESS: &str =
     "native/motorola68000/amigaos/tests/assembler/text_grammar_harness.asm";
 fn grammar_oracle() -> Vec<u8> {
-    use package::{packed_text_program, PARSER_VM_MACRO_VERSION, PARSER_VM_PACKED_TEXT_ENTRY};
+    use package::{packed_text_program, PARSER_VM_OPCODE_VERSION_V1, PARSER_VM_PACKED_TEXT_ENTRY};
     use vm::packed_source_layout as layout;
     let program = packed_text_program([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     // Same immutable .edef record as the native request-frame component:
@@ -142,13 +142,28 @@ fn grammar_oracle() -> Vec<u8> {
         record[layout::RECORD_FLAGS] = layout::FLAG_INDENT | flag;
         let rows = vm::packed_text_vm::execute(
             PARSER_VM_PACKED_TEXT_ENTRY,
-            PARSER_VM_MACRO_VERSION,
+            PARSER_VM_OPCODE_VERSION_V1,
             &program,
             &record,
             128,
-            100,
+            12,
         )
         .expect("live shared text grammar oracle");
+        // The native component uses this exact budget and checks one-short
+        // exhaustion before publishing any of its four staged rows.
+        let exhausted = vm::packed_text_vm::execute(
+            PARSER_VM_PACKED_TEXT_ENTRY,
+            PARSER_VM_OPCODE_VERSION_V1,
+            &program,
+            &record,
+            128,
+            11,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (exhausted.status, exhausted.offset),
+            (12, record.len() as u32)
+        );
         assert_eq!(rows.len(), 4);
         bytes.extend(rows.into_iter().flatten());
     }
@@ -529,7 +544,14 @@ fn scalar_capsule_cases() -> Vec<super::native_source_cases::Case> {
 #[test]
 fn native_scalar_capsule_live_rust_controls() {
     let dir = scratch();
-    assert!(!scalar_capsule_65c02_package().is_empty());
+    let (_, archive) = crate::native_package_build::test_cpu_package("mos6502", "65c02");
+    let (_, common) = crate::native_package_build::test_common_package("mos6502");
+    assert!(!crate::native_package_build::checked_archive_capsule(
+        &common,
+        &archive,
+        "65c02--transparent"
+    )
+    .is_empty());
     for case in scalar_capsule_cases() {
         assert_eq!(
             oracle(&dir.0, &case.files[0].1).unwrap(),
@@ -620,17 +642,6 @@ fn native_scalar_capsule_structural_live_rust_controls() {
 #[ignore = "requires configured FS-UAE; fresh typed displacement/tuple/product proof"]
 fn native_scalar_capsule_structural_fs_uae() {
     run_scalar_capsule_cases(structural_capsule_cases());
-}
-
-fn scalar_capsule_65c02_package() -> Vec<u8> {
-    let core = vm::runtime_model_core::RuntimeModelCore::from_registry(
-        &engine::build_default_asm_registry(),
-    )
-    .expect("current CPU package registry");
-    let pipeline = core
-        .resolve_pipeline("65c02", None)
-        .expect("actual 65C02 pipeline");
-    crate::native_runtime_package::prepare_package(&core, &pipeline).expect("current 65C02 package")
 }
 
 #[test]
@@ -724,15 +735,22 @@ fn run_scalar_capsule_cases(mut cases: Vec<super::native_source_cases::Case>) {
         }
     }
     if cases.iter().any(|case| case.cpu == "65c02") {
-        let package = scalar_capsule_65c02_package();
+        let (path, package) = crate::native_package_build::test_cpu_package("mos6502", "65c02");
+        let (common_path, common) = crate::native_package_build::test_common_package("mos6502");
         native_source_cases::run_with_packages(
             &root,
             &executable,
             &cases,
-            &[OpforgeNativeCliGuestFile {
-                relative_path: "packages/65c02--transparent.bin",
-                bytes: &package,
-            }],
+            &[
+                OpforgeNativeCliGuestFile {
+                    relative_path: &path,
+                    bytes: &package,
+                },
+                OpforgeNativeCliGuestFile {
+                    relative_path: &common_path,
+                    bytes: &common,
+                },
+            ],
         );
     } else {
         native_source_cases::run(&root, &executable, &cases);

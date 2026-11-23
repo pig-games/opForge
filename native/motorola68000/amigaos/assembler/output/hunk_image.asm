@@ -1,4 +1,4 @@
-; Bounded Hunk serialization over caller-owned section bytes and fixups.
+; Checked Hunk geometry over caller-owned section bytes and fixups.
 ; @opforge-owner: opforge.assembler.output.hunk_image
 	.module opforge.assembler.output.hunk_image
 	.cpu 68020
@@ -6,8 +6,6 @@
 Frame	.struct
 Segments	.long ?
 Count	.long ?
-Output	.long ?
-Capacity	.long ?
 Used	.long ?
 	.endstruct
 Part	.struct
@@ -25,7 +23,7 @@ Offset	.long ?  ; byte offset of an initialized absolute longword
 	.endstruct
 SEGMENT_BYTES = Part.FixupCount+4
 FIXUP_BYTES = Reloc.Offset+4
-MAX_SEGMENTS = 8
+MAX_SEGMENTS = 16
 HUNK_HEADER = $3f3
 HUNK_CODE = $3e9
 HUNK_DATA = $3ea
@@ -37,35 +35,21 @@ STATUS_BAD = 1
 	.section code, kind=code
 	.pub
 
-; A0=Frame. D0/CCR=0 on success, 1 on failure. All other registers are
-; preserved. Output=0 measures the exact byte count into Frame.Used. A
-; populated Output receives the complete Hunk only if Capacity is sufficient.
-; Source fixups must arrive in ascending byte-offset order; interleaved target
-; sections are allowed. This is the assembly pass's natural emission order.
-build	.block
+; A0=Frame. Validate input and publish the exact Hunk byte count in Used.
+; D0/CCR=0 on success, 1 on failure; other registers preserved. Failure clears Used.
+; Fixups require ascending byte offsets; interleaved target sections are allowed.
+validate	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
 	clr.l Frame.Used(a4)
 	bsr.w measure
-	bne.w failed
+	bne.w done
 	move.l d1, Frame.Used(a4)
-	move.l Frame.Output(a4), d0
-	beq.w good
-	cmp.l Frame.Capacity(a4), d1
-	bhi.w failed
-	bsr.w emit
-	bra.w done
-good
-	moveq #STATUS_OK, d0
-	bra.w done
-failed
-	clr.l Frame.Used(a4)
-	moveq #STATUS_BAD, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; build
+	.bend  ; validate
 	.priv
 
 ; Validate the complete input and measure with checked 32-bit arithmetic.
@@ -208,101 +192,5 @@ done
 	rts
 	.bend  ; countTarget
 
-; Emit only after measure has validated all input and capacity.
-; A4=Frame, D7=count. D0/CCR=status.
-emit	.block
-	movea.l Frame.Output(a4), a3
-	movea.l Frame.Segments(a4), a5
-	move.l #HUNK_HEADER, (a3)+
-	clr.l (a3)+
-	move.l d7, (a3)+
-	clr.l (a3)+
-	move.l d7, d0
-	subq.l #1, d0
-	move.l d0, (a3)+
-	moveq #0, d6
-table
-	move.l Part.Size(a5), d0
-	addq.l #3, d0
-	lsr.l #2, d0
-	move.l d0, (a3)+
-	adda.l #SEGMENT_BYTES, a5
-	addq.l #1, d6
-	cmp.l d7, d6
-	blo.w table
-	movea.l Frame.Segments(a4), a5
-	moveq #0, d6
-segment
-	movea.l a5, a6
-	moveq #0, d2
-	move.w Part.Kind(a6), d2
-	addi.l #HUNK_CODE-1, d2
-	move.l d2, (a3)+
-	cmpi.w #3, Part.Kind(a6)
-	beq.w bss
-	move.l Part.Used(a6), d5
-	bra.w size
-bss
-	move.l Part.Size(a6), d5
-size
-	move.l d5, d0
-	addq.l #3, d0
-	lsr.l #2, d0
-	move.l d0, (a3)+
-	cmpi.w #3, Part.Kind(a6)
-	beq.w relocations
-	movea.l Part.Data(a6), a0
-copy
-	tst.l d5
-	beq.w pad
-	move.b (a0)+, (a3)+
-	subq.l #1, d5
-	bra.w copy
-pad
-	move.l Part.Used(a6), d0
-	neg.l d0
-	andi.l #3, d0
-padByte
-	tst.l d0
-	beq.w relocations
-	clr.b (a3)+
-	subq.l #1, d0
-	bra.w padByte
-relocations
-	tst.l Part.FixupCount(a6)
-	beq.w endSegment
-	move.l #HUNK_RELOC32, (a3)+
-	moveq #0, d2
-group
-	move.l d2, d3
-	bsr.w countTarget
-	tst.l d0
-	beq.w nextGroup
-	move.l d0, (a3)+
-	move.l d2, (a3)+
-	movea.l Part.Fixups(a6), a0
-	move.l Part.FixupCount(a6), d5
-offset
-	cmp.l Reloc.Target(a0), d2
-	bne.w nextOffset
-	move.l Reloc.Offset(a0), (a3)+
-nextOffset
-	adda.l #FIXUP_BYTES, a0
-	subq.l #1, d5
-	bne.w offset
-nextGroup
-	addq.l #1, d2
-	cmp.l d7, d2
-	blo.w group
-	clr.l (a3)+
-endSegment
-	move.l #HUNK_END, (a3)+
-	adda.l #SEGMENT_BYTES, a5
-	addq.l #1, d6
-	cmp.l d7, d6
-	blo.w segment
-	moveq #STATUS_OK, d0
-	rts
-	.bend  ; emit
 	.endsection
 	.endmodule

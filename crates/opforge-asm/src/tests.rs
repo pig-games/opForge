@@ -1,3 +1,6 @@
+#[path = "tests/tkvm_abi_wire.rs"]
+mod tkvm_abi_wire;
+
 #[path = "tests/conditional_short_circuit.rs"]
 mod conditional_short_circuit;
 #[path = "tests/native_api_surface.rs"]
@@ -17,9 +20,6 @@ mod macro_descriptor_native;
 
 #[path = "tests/macro_fragment_native.rs"]
 mod macro_fragment_native;
-
-#[path = "tests/packed_macro_native.rs"]
-mod packed_macro_native;
 
 #[path = "tests/hunk_fill_counts.rs"]
 mod hunk_fill_counts;
@@ -120,8 +120,8 @@ use opcore::macro_processor::MacroProcessor;
 use opcore::parser::{BinaryOp, Expr};
 use opcore::tokenizer::Span;
 use package::{
-    encode_hierarchy_chunks_from_chunks, ModeSelectorDescriptor, ParserVmOpcodeV2,
-    TokenizerVmOpcode, EXVM_OPCODE_VERSION,
+    encode_hierarchy_chunks_from_chunks, ModeSelectorDescriptor, ParserVmOpcode, TokenizerVmOpcode,
+    EXVM_OPCODE_VERSION,
 };
 use registry::cpu::CpuType;
 use registry::family::AssemblerContext;
@@ -185,7 +185,7 @@ mod native_expression_compact;
 #[path = "tests/native_expression_comparison.rs"]
 mod native_expression_comparison;
 #[path = "tests/native_expression_compiler.rs"]
-mod native_expression_compiler;
+pub(crate) mod native_expression_compiler;
 #[path = "tests/native_expression_digit_separators.rs"]
 mod native_expression_digit_separators;
 #[path = "tests/native_expression_i64.rs"]
@@ -212,6 +212,8 @@ mod native_hunk_stream;
 mod native_hunk_struct_constants;
 #[path = "tests/native_memory_budget.rs"]
 mod native_memory_budget;
+#[path = "tests/native_name_observations.rs"]
+mod native_name_observations;
 #[path = "tests/native_reference_shards.rs"]
 mod native_reference_shards;
 #[path = "tests/native_statement_capacity.rs"]
@@ -1090,7 +1092,7 @@ fn range_zero_step_reports_diagnostic() {
 }
 
 #[test]
-fn vm_runtime_parses_wi3_data_directives_through_v2_parser() {
+fn vm_runtime_parses_wi3_data_directives_through_statement_parser() {
     let byte_cases = [
         ("label: .byte $01, $02", vec![0x01, 0x02]),
         (".db $03", vec![0x03]),
@@ -1160,7 +1162,7 @@ fn vm_runtime_parses_wi3_data_directives_through_v2_parser() {
 }
 
 #[test]
-fn vm_runtime_parses_wi4_control_and_block_shapes_through_v2_parser() {
+fn vm_runtime_parses_wi4_control_and_block_shapes_through_statement_parser() {
     let mut symbols = SymbolTable::new();
     let registry = default_registry();
     let mut asm = make_asm_line(&mut symbols, &registry);
@@ -2170,9 +2172,6 @@ fn should_skip_example_asm_file(path: &Path) -> bool {
                 | "tokvm_tokenizer_vm.asm"
                 | "opcore_expr_bridge.asm"
                 | "vm/prvm/runtime.asm"
-                | "vm/prvm/line_router.asm"
-                | "vm/prvm/line_iterator.asm"
-                | "prvm_line_iterator_smoke.asm"
         )
     )
 }
@@ -9350,6 +9349,28 @@ fn m68020_long_branch_family_assembles() {
 }
 
 #[test]
+fn m45gs02_forward_branch_widths_recompute_target_addresses() {
+    let assembler = run_passes(&[
+        ".cpu 45gs02",
+        ".org $2700",
+        "    bpl near1",
+        "near1 bmi near2",
+        "near2 bra short",
+        "    nop",
+        "short bsr far",
+        "    bne far",
+        ".org $2800",
+        "far rts",
+    ]);
+    let entries = assembler.image().entries().expect("image entries");
+    assert_eq!(
+        entries.iter().take(13).map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0x10, 0, 0x30, 0, 0x80, 1, 0xea, 0x63, 0xf6, 0, 0xd3, 0xf3, 0]
+    );
+    assert_eq!(entries.last(), Some(&(0x2800, 0x60)));
+}
+
+#[test]
 fn m68020_auto_sized_forward_branch_widens_after_layout_stabilization() {
     let assembler = run_passes(&[
         ".cpu 68020",
@@ -10695,7 +10716,7 @@ fn motorola68000_family_example_programs_assemble_in_reference_workflow() {
 const TOKVM_NATIVE_RECORD_SIZE: usize = 20;
 const PRVM_NATIVE_RESULT_RECORD_SIZE: usize = 32;
 const PRVM_NATIVE_DIAGNOSTIC_RECORD_SIZE: usize = 32;
-const PRVM_NATIVE_EXPR_REQUEST_RECORD_SIZE: usize = 32;
+const PRVM_NATIVE_EXPR_REQUEST_RECORD_SIZE: usize = 30;
 
 fn tokvm_native_kind_name(kind_code: u16) -> Option<&'static str> {
     match kind_code {
@@ -10905,7 +10926,6 @@ fn prvm_report_expr_request_record(
     col_end: u32,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_prvm_report_u16(&mut bytes, 2);
     push_prvm_report_u16(&mut bytes, 1); // scanned operand boundary
     push_prvm_report_u32(&mut bytes, operand_index);
     push_prvm_report_u32(&mut bytes, expr_slot_index);
@@ -10926,19 +10946,6 @@ struct PrvmNativeReportInput<'a> {
     lexemes: &'a [u8],
     diagnostic_records: &'a [u8],
     expr_request: Option<&'a [u8]>,
-}
-
-struct PrvmLineRouteReportInput<'a> {
-    processor: &'a str,
-    kind: &'a str,
-    source: &'a str,
-    prvm_report: PrvmNativeReportInput<'a>,
-}
-
-struct PrvmIteratorRouteInput<'a> {
-    processor: &'a str,
-    kind: &'a str,
-    prvm_report: PrvmNativeReportInput<'a>,
 }
 
 fn render_prvm_native_report(input: PrvmNativeReportInput<'_>) -> Vec<String> {
@@ -11035,135 +11042,18 @@ fn render_prvm_native_report(input: PrvmNativeReportInput<'_>) -> Vec<String> {
         );
         lines.push(format!(
             "EXPR_REQUEST OPERAND {} SLOT {} TOKENS {}..{} SPAN {}:{}-{}",
-            read_tokvm_native_u32(record, 4),
-            read_tokvm_native_u32(record, 8),
-            read_tokvm_native_u32(record, 12),
-            read_tokvm_native_u32(record, 16),
-            read_tokvm_native_u32(record, 20),
-            read_tokvm_native_u32(record, 24),
-            read_tokvm_native_u32(record, 28)
+            read_tokvm_native_u32(record, 2),
+            read_tokvm_native_u32(record, 6),
+            read_tokvm_native_u32(record, 10),
+            read_tokvm_native_u32(record, 14),
+            read_tokvm_native_u32(record, 18),
+            read_tokvm_native_u32(record, 22),
+            read_tokvm_native_u32(record, 26)
         ));
     }
 
     lines.push("END".to_string());
     lines
-}
-
-fn render_prvm_line_route_report(input: PrvmLineRouteReportInput<'_>) -> Vec<String> {
-    if input.processor != "asm" || input.kind != "statement" {
-        return render_prvm_native_report(PrvmNativeReportInput {
-            status: 100,
-            result_count: 0,
-            cursor: 0,
-            result_bytes: 0,
-            result_records: &[],
-            lexemes: &[],
-            diagnostic_records: &[],
-            expr_request: None,
-        });
-    }
-    if input
-        .source
-        .bytes()
-        .any(|byte| byte == b'\n' || byte == b'\r')
-    {
-        return render_prvm_native_report(PrvmNativeReportInput {
-            status: 2,
-            result_count: 0,
-            cursor: 0,
-            result_bytes: 0,
-            result_records: &[],
-            lexemes: &[],
-            diagnostic_records: &[],
-            expr_request: None,
-        });
-    }
-    render_prvm_native_report(input.prvm_report)
-}
-
-fn prvm_iterator_logical_lines(source: &str) -> Vec<(u32, &str)> {
-    let mut lines = Vec::new();
-    let mut offset = 0usize;
-    let mut line_number = 1u32;
-
-    while offset < source.len() {
-        let tail = &source[offset..];
-        let Some(relative_newline) = tail.find('\n') else {
-            let logical = tail.strip_suffix('\r').unwrap_or(tail);
-            if !logical.trim_matches([' ', '\t']).is_empty() {
-                lines.push((line_number, logical));
-            }
-            break;
-        };
-
-        let end = offset + relative_newline;
-        let raw = &source[offset..end];
-        let logical = raw.strip_suffix('\r').unwrap_or(raw);
-        if !logical.trim_matches([' ', '\t']).is_empty() {
-            lines.push((line_number, logical));
-        }
-        offset = end + 1;
-        line_number += 1;
-    }
-
-    lines
-}
-
-fn render_prvm_line_iterator_report(
-    source: &str,
-    routes: &[PrvmIteratorRouteInput<'_>],
-) -> Vec<String> {
-    let logical_lines = prvm_iterator_logical_lines(source);
-    let mut report = vec!["OPFORGE-PRVM-ITER 1".to_string()];
-    let mut routed = 0usize;
-
-    for (route_index, (line_number, line_source)) in logical_lines.iter().enumerate() {
-        let route = routes
-            .get(route_index)
-            .unwrap_or_else(|| panic!("missing route report for logical line {line_number}"));
-        let route_report = render_prvm_line_route_report(PrvmLineRouteReportInput {
-            processor: route.processor,
-            kind: route.kind,
-            source: line_source,
-            prvm_report: PrvmNativeReportInput {
-                status: route.prvm_report.status,
-                result_count: route.prvm_report.result_count,
-                cursor: route.prvm_report.cursor,
-                result_bytes: route.prvm_report.result_bytes,
-                result_records: route.prvm_report.result_records,
-                lexemes: route.prvm_report.lexemes,
-                diagnostic_records: route.prvm_report.diagnostic_records,
-                expr_request: route.prvm_report.expr_request,
-            },
-        });
-        let status = route_report
-            .get(1)
-            .and_then(|line| line.strip_prefix("STATUS "))
-            .expect("route report must include status");
-        report.push(format!("LINE {line_number} STATUS {status}"));
-        for line in route_report
-            .iter()
-            .filter(|line| line.starts_with("EXPR_REQUEST "))
-        {
-            report.push(format!("LINE {line_number} {line}"));
-        }
-
-        if status != "0" {
-            report.push(format!("FAIL_FAST {line_number}"));
-            report.push(format!("ROUTED {routed}"));
-            report.push(format!("TOTAL_LINES {line_number}"));
-            report.push("END".to_string());
-            return report;
-        }
-        routed += 1;
-    }
-
-    let total_lines = source.bytes().filter(|byte| *byte == b'\n').count()
-        + usize::from(!source.is_empty() && !source.ends_with('\n'));
-    report.push(format!("ROUTED {routed}"));
-    report.push(format!("TOTAL_LINES {total_lines}"));
-    report.push("END".to_string());
-    report
 }
 
 #[test]
@@ -11320,281 +11210,6 @@ fn motorola68020_prvm_native_abi_renders_newline_rejection_report() {
             "END",
         ]
     );
-}
-
-#[test]
-fn motorola68020_prvm_line_router_renders_delegated_statement_report() {
-    let lexemes = b"startNOP".to_vec();
-    let mut records = Vec::new();
-    push_prvm_report_result_record(&mut records, 1, 1, 1, 11, [0, 0, 0, 0]);
-    push_prvm_report_result_record(&mut records, 2, 1, 1, 6, [0, 5, 0, 0]);
-    push_prvm_report_result_record(&mut records, 3, 1, 8, 11, [5, 3, 0, 0]);
-    push_prvm_report_result_record(&mut records, 5, 1, 1, 11, [0, 0, 0, 0]);
-
-    let report = render_prvm_line_route_report(PrvmLineRouteReportInput {
-        processor: "asm",
-        kind: "statement",
-        source: "start: NOP",
-        prvm_report: PrvmNativeReportInput {
-            status: 0,
-            result_count: 4,
-            cursor: 3,
-            result_bytes: 128,
-            result_records: &records,
-            lexemes: &lexemes,
-            diagnostic_records: &[],
-            expr_request: None,
-        },
-    });
-    assert_eq!(
-        report,
-        vec![
-            "OPFORGE-PRVM 1",
-            "STATUS 0",
-            "RESULTS 4",
-            "CURSOR 3",
-            "BYTES 128",
-            "RESULT 0 KIND begin_statement",
-            "RESULT 1 KIND label_text START 1 END 6 LEN 5 LEXHEX 7374617274",
-            "RESULT 2 KIND mnemonic_text START 8 END 11 LEN 3 LEXHEX 4E4F50",
-            "RESULT 3 KIND finish_line",
-            "END",
-        ]
-    );
-}
-
-#[test]
-fn motorola68020_prvm_line_router_rejects_unsupported_route() {
-    let report = render_prvm_line_route_report(PrvmLineRouteReportInput {
-        processor: "linker",
-        kind: "statement",
-        source: "start: NOP",
-        prvm_report: PrvmNativeReportInput {
-            status: 0,
-            result_count: 0,
-            cursor: 0,
-            result_bytes: 0,
-            result_records: &[],
-            lexemes: &[],
-            diagnostic_records: &[],
-            expr_request: None,
-        },
-    });
-    assert_eq!(report[1], "STATUS 100");
-    assert_eq!(report.last().map(String::as_str), Some("END"));
-}
-
-#[test]
-fn motorola68020_prvm_line_router_rejects_newline_source() {
-    let report = render_prvm_line_route_report(PrvmLineRouteReportInput {
-        processor: "asm",
-        kind: "statement",
-        source: "start: NOP\nnext: NOP",
-        prvm_report: PrvmNativeReportInput {
-            status: 0,
-            result_count: 0,
-            cursor: 0,
-            result_bytes: 0,
-            result_records: &[],
-            lexemes: &[],
-            diagnostic_records: &[],
-            expr_request: None,
-        },
-    });
-    assert_eq!(report[1], "STATUS 2");
-    assert_eq!(report.last().map(String::as_str), Some("END"));
-}
-
-#[test]
-fn motorola68020_prvm_line_router_preserves_expression_request_report() {
-    let expr_request = prvm_report_expr_request_record(0, 1, 3, 4, 1, 12, 15);
-    let report = render_prvm_line_route_report(PrvmLineRouteReportInput {
-        processor: "asm",
-        kind: "statement",
-        source: "start: LDA #42",
-        prvm_report: PrvmNativeReportInput {
-            status: 1,
-            result_count: 0,
-            cursor: 3,
-            result_bytes: 40,
-            result_records: &[],
-            lexemes: b"#42",
-            diagnostic_records: &[],
-            expr_request: Some(&expr_request),
-        },
-    });
-    assert!(report
-        .iter()
-        .any(|line| line == "EXPR_REQUEST OPERAND 0 SLOT 1 TOKENS 3..4 SPAN 1:12-15"));
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_routes_two_lines_in_order() {
-    let routes = [
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-    ];
-    let report = render_prvm_line_iterator_report("start: NOP\nnext: RTS", &routes);
-    assert_eq!(
-        report,
-        vec![
-            "OPFORGE-PRVM-ITER 1",
-            "LINE 1 STATUS 0",
-            "LINE 2 STATUS 0",
-            "ROUTED 2",
-            "TOTAL_LINES 2",
-            "END",
-        ]
-    );
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_handles_crlf_blank_and_trailing_line() {
-    let routes = [
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-    ];
-    let report = render_prvm_line_iterator_report("start: NOP\r\n\t \nlast: RTS", &routes);
-    assert_eq!(report[1], "LINE 1 STATUS 0");
-    assert_eq!(report[2], "LINE 3 STATUS 0");
-    assert_eq!(report[3], "ROUTED 2");
-    assert_eq!(report[4], "TOTAL_LINES 3");
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_fail_fast_stops_after_first_failure() {
-    let routes = [
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 5,
-                result_count: 0,
-                cursor: 2,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-        PrvmIteratorRouteInput {
-            processor: "asm",
-            kind: "statement",
-            prvm_report: PrvmNativeReportInput {
-                status: 0,
-                result_count: 0,
-                cursor: 0,
-                result_bytes: 0,
-                result_records: &[],
-                lexemes: &[],
-                diagnostic_records: &[],
-                expr_request: None,
-            },
-        },
-    ];
-    let report = render_prvm_line_iterator_report("start: NOP\nbad: ???\nafter: RTS", &routes);
-    assert_eq!(
-        report,
-        vec![
-            "OPFORGE-PRVM-ITER 1",
-            "LINE 1 STATUS 0",
-            "LINE 2 STATUS 5",
-            "FAIL_FAST 2",
-            "ROUTED 1",
-            "TOTAL_LINES 2",
-            "END",
-        ]
-    );
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_preserves_expression_request_report() {
-    let expr_request = prvm_report_expr_request_record(0, 1, 3, 4, 1, 12, 15);
-    let routes = [PrvmIteratorRouteInput {
-        processor: "asm",
-        kind: "statement",
-        prvm_report: PrvmNativeReportInput {
-            status: 1,
-            result_count: 0,
-            cursor: 3,
-            result_bytes: 40,
-            result_records: &[],
-            lexemes: b"#42",
-            diagnostic_records: &[],
-            expr_request: Some(&expr_request),
-        },
-    }];
-    let report = render_prvm_line_iterator_report("start: LDA #42", &routes);
-    assert!(report
-        .iter()
-        .any(|line| line == "LINE 1 EXPR_REQUEST OPERAND 0 SLOT 1 TOKENS 3..4 SPAN 1:12-15"));
 }
 
 #[test]
@@ -11859,118 +11474,6 @@ fn motorola68020_prvm_runtime_example_assembles_first_native_slice() {
 }
 
 #[test]
-fn motorola68020_prvm_line_router_example_exposes_one_line_delegation_surface() {
-    let repo_root = workspace_root();
-    let asm_path = repo_root.join("native/motorola68000/amigaos/vm/prvm/line_router.asm");
-    let source = fs::read_to_string(asm_path).expect("read prvm line router source");
-
-    assert!(source.contains(".module opforge.vm.prvm.line_router"));
-    assert!(source.contains(".cpu 68020"));
-    assert!(source.contains(".use opforge.vm.prvm.runtime"));
-    assert!(source.contains("prvmRouteLine68000\t.block"));
-    assert!(source.contains("PRVM_ROUTE_MAGIC_OPLR"));
-    assert!(source.contains("PRVM_STATUS_UNSUPPORTED_ROUTE"));
-    assert!(source.contains("ProcessorAsmText"));
-    assert!(source.contains(".byte \"asm\""));
-    assert!(source.contains("KindStatementText"));
-    assert!(source.contains(".byte \"statement\""));
-    assert!(source.contains("rejectNewline\t.block"));
-    assert!(source.contains("buildRequestFrame\t.block"));
-    assert!(!source.contains("prvmRouteRejectNewline"));
-    assert!(!source.contains("prvmRouteBuildRequestFrame"));
-    assert!(source.contains(".use opforge.vm.prvm.abi as prvm_abi"));
-    let abi = fs::read_to_string(repo_root.join("native/motorola68000/amigaos/vm/prvm/abi.asm"))
-        .expect("read shared PRVM ABI owner");
-    assert!(abi.lines().any(|line| line.split_whitespace().eq([
-        "PRVM_CALL_MODE_RESUME",
-        "=",
-        "1"
-    ])));
-    assert!(source_contains_in_order(
-        &source,
-        &[
-            "buildRequestFrame",
-            "move.w #prvm_abi.PRVM_CALL_MODE_START, 8(a0)",
-            "tst.l ROUTE_FRAME_EXPR_RESULT_COUNT(a4)",
-            "move.w #prvm_abi.PRVM_CALL_MODE_RESUME, 8(a0)",
-            "move.w #prvm_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, 10(a0)",
-        ]
-    ));
-    assert!(source.contains("PrvmRouteInterpreterEntryPtr"));
-    assert!(source.contains(".long runtime.prvmRun68000"));
-    assert!(!source.contains("ParseOperandExpr"));
-    assert!(!source.contains(".output"));
-}
-
-#[test]
-fn motorola68020_prvm_line_router_module_parses_with_runtime_import() {
-    let repo_root = workspace_root();
-    let asm_path = repo_root.join("native/motorola68000/amigaos/vm/prvm/line_router.asm");
-
-    let (entries, diagnostics) = assemble_example_entries_with_runtime_mode(&asm_path, true)
-        .expect("line router module should parse with runtime import");
-    assert!(
-        entries.is_empty(),
-        "import-only line router should not emit output entries"
-    );
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics while parsing line router: {diagnostics:?}"
-    );
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_example_exposes_whole_file_iteration_surface() {
-    let repo_root = workspace_root();
-    let asm_path = repo_root.join("native/motorola68000/amigaos/vm/prvm/line_iterator.asm");
-    let source = fs::read_to_string(asm_path).expect("read prvm line iterator source");
-
-    assert!(source.contains(".module opforge.vm.prvm.line_iterator"));
-    assert!(source.contains(".cpu 68020"));
-    assert!(source.contains(".use opforge.vm.prvm.line_router"));
-    assert!(source.contains("prvmIterateLines68000\t.block"));
-    assert!(source.contains("findLineEnd\t.block"));
-    assert!(source.contains("trimCr\t.block"));
-    assert!(source.contains("lineIsBlank\t.block"));
-    assert!(source.contains("buildRouteFrame\t.block"));
-    assert!(source.contains("\t.bend"));
-    assert!(source.contains("PRVM_ITER_MAGIC_OPLI"));
-    assert!(source.contains("PRVM_ROUTE_MAGIC_OPLR"));
-    assert!(source.contains("bsr.w findLineEnd"));
-    assert!(source.contains("bsr.w trimCr"));
-    assert!(source.contains("bsr.w lineIsBlank"));
-    assert!(source.contains("bsr.w buildRouteFrame"));
-    assert!(!source.contains("prvmIteratorFindLineEnd"));
-    assert!(!source.contains("prvmIteratorTrimCr"));
-    assert!(!source.contains("prvmIteratorLineIsBlank"));
-    assert!(!source.contains("prvmIteratorBuildRouteFrame"));
-    assert!(source.contains("PrvmIteratorRouteEntryPtr"));
-    assert!(source.contains("addq.l #1, d7"));
-    assert!(source.contains("move.l d7, d3"));
-    assert!(source.contains(".long line_router.prvmRouteLine68000"));
-    assert!(!source.contains("prvm_run_68000"));
-    assert!(!source.contains("ParseOperandExpr"));
-    assert!(!source.contains(".output"));
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_module_parses_with_line_router_import() {
-    let repo_root = workspace_root();
-    let asm_path = repo_root.join("native/motorola68000/amigaos/vm/prvm/line_iterator.asm");
-
-    let (entries, diagnostics) = assemble_example_entries_with_runtime_mode(&asm_path, true)
-        .expect("line iterator module should parse with line router import");
-    assert!(
-        entries.is_empty(),
-        "import-only line iterator should not emit output entries"
-    );
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics while parsing line iterator: {diagnostics:?}"
-    );
-}
-
-#[test]
 fn motorola68020_prvm_smoke_example_assembles_with_native_call_surface() {
     let repo_root = workspace_root();
     let asm_path = repo_root.join("native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm");
@@ -12076,60 +11579,6 @@ fn motorola68020_prvm_debug_cli_example_assembles_with_report_surface() {
             .windows("start: NOP".len())
             .any(|window| window == b"start: NOP"),
         "expected single-line PRVM debug input in Hunk payload"
-    );
-}
-
-#[test]
-fn motorola68020_prvm_line_iterator_smoke_example_assembles_with_native_call_surface() {
-    let repo_root = workspace_root();
-    let asm_path =
-        repo_root.join("native/motorola68000/amigaos/tests/prvm/prvm_line_iterator_smoke.asm");
-    let out_dir = create_temp_dir("m68000-prvm-line-iterator-smoke");
-
-    if let Err(err) = assemble_example(&asm_path, &out_dir, false) {
-        let detail = assemble_example_error(&asm_path).unwrap_or_else(|| err.clone());
-        panic!("assemble prvm line iterator smoke example: {detail}");
-    }
-
-    let listing = fs::read_to_string(out_dir.join("prvm_line_iterator_smoke.lst"))
-        .expect("read prvm line iterator smoke listing");
-    assert!(listing.contains(".cpu 68020"));
-    assert!(listing.contains(".section entry, kind=code"));
-    assert!(listing.contains("sections=entry, code"));
-    assert!(listing.contains("opforge.vm.prvm.line_iterator.prvmIterateLines68000"));
-    assert!(listing.contains("PRVM_ITER_MAGIC_OPLI"));
-    assert!(listing.contains("PRVM_ITER_FRAME_SIZE"));
-    assert!(listing.contains("OPFORGE-PRVM-ITER smoke OK"));
-    assert!(listing.contains("OPFORGE-PRVM-ITER smoke FAIL routed"));
-    assert!(listing.contains("OPFORGE-PRVM-ITER smoke FAIL fail-fast total"));
-    assert!(listing.contains("UnsupportedProcessorText"));
-    assert!(listing.contains("start: NOP"));
-
-    let payload_path = example_output_payload_path(&out_dir, "prvm_line_iterator_smoke", "hunk");
-    let payload = fs::read(payload_path).expect("read prvm line iterator smoke hunk payload");
-    assert!(
-        payload
-            .windows("OPFORGE-PRVM-ITER smoke OK".len())
-            .any(|window| window == b"OPFORGE-PRVM-ITER smoke OK"),
-        "expected PRVM iterator smoke success marker in Hunk payload"
-    );
-    assert!(
-        payload
-            .windows("OPFORGE-PRVM-ITER smoke FAIL total".len())
-            .any(|window| window == b"OPFORGE-PRVM-ITER smoke FAIL total"),
-        "expected iterator total-line validation in Hunk payload"
-    );
-    assert!(
-        payload
-            .windows("OPFORGE-PRVM-ITER smoke FAIL fail-fast total".len())
-            .any(|window| window == b"OPFORGE-PRVM-ITER smoke FAIL fail-fast total"),
-        "expected iterator fail-fast logical total validation in Hunk payload"
-    );
-    assert!(
-        payload
-            .windows(b"start: NOP\nstart: NOP".len())
-            .any(|window| window == b"start: NOP\nstart: NOP"),
-        "expected two-line iterator smoke input in Hunk payload"
     );
 }
 
@@ -13721,8 +13170,8 @@ fn motorola68020_item6_7_prvm_expr_requests_preserve_multi_token_operand_spans()
             "SUBQ.L #1, D0",
             "BSR.W TOKENPTRBYINDEX",
             "MOVE.L 8(A1), D2",
-            "MOVE.L D1, 24(A2)",
-            "MOVE.L D2, 28(A2)",
+            "MOVE.L D1, ABI.EXPRREQUEST.SOURCESTART(A2)",
+            "MOVE.L D2, ABI.EXPRREQUEST.SOURCEEND(A2)",
         ]
     ));
 }
@@ -14003,89 +13452,49 @@ fn motorola68020_opforge_native_cli_6502_small_assembly_contract_matches_rust_vm
 // broader runtime-mode policy selection.
 
 #[test]
-fn motorola68020_exprvm_runtime_owns_bytecode_evaluator() {
+fn motorola68020_exprvm_runtime_keeps_single_bytecode_evaluator() {
     let repo_root = workspace_root();
     let asm_path = repo_root.join("native/motorola68000/amigaos/vm/exprvm/runtime.asm");
-    let source = fs::read_to_string(&asm_path).expect("read exprvm runtime source");
-    let formatted = format_tokvm_asm_fragment(&source);
+    let source = fs::read_to_string(&asm_path).expect("read exprvm scalar services source");
+    let shared_path = repo_root.join("native/motorola68000/amigaos/vm/exprvm/values_runtime.asm");
+    let shared = fs::read_to_string(&shared_path).expect("read shared exprvm execution source");
 
-    let (entries, diagnostics) = assemble_example_entries_with_runtime_mode(&asm_path, true)
-        .expect("exprvm runtime module should parse");
-    assert!(
-        entries.is_empty(),
-        "exprvm runtime module should not emit output entries"
-    );
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics while parsing exprvm runtime: {diagnostics:?}"
-    );
+    for path in [&asm_path, &shared_path] {
+        let (entries, diagnostics) = assemble_example_entries_with_runtime_mode(path, true)
+            .expect("exprvm module should parse");
+        assert!(
+            entries.is_empty(),
+            "exprvm module should not emit output entries"
+        );
+        assert!(
+            diagnostics.is_empty(),
+            "unexpected exprvm diagnostics: {diagnostics:?}"
+        );
+    }
 
     assert!(source.contains(".module opforge.vm.exprvm.runtime"));
-    assert!(source.contains("exprvmEvalProgramV1"));
     assert!(source.contains("EXPRVM_OPCODE_REQUIRE_SCALAR"));
-    assert!(!source.contains("ExprvmSelectedOpcodeVersion"));
-    assert!(source.contains("ExprvmCurrentPass"));
-    assert!(!source.contains("opcoreExvmEvalOperandV1"));
-    assert!(!source.contains("OPCORE_EXPRVM_PROGRAM_CAPACITY"));
-    assert!(source_contains_in_order(
-        &formatted,
-        &[
-            "opcodePushSymbol:",
-            "MOVEQ #0, D6",
-            "MOVE.W D3, D6",
-            "TST.B 0(A6, D6.L)",
-            "BNE.S pushSymbolStable",
-            "pushSymbolUnstable:",
-            "MOVEQ #1, D5",
-        ]
-    ));
-}
-
-#[test]
-fn native_expression_multiplicative_runtime_operand_order_contract() {
-    let source = fs::read_to_string(
-        workspace_root().join("native/motorola68000/amigaos/vm/exprvm/runtime.asm"),
-    )
-    .expect("read exprvm runtime source");
-    let formatted = format_tokvm_asm_fragment(&source);
-
-    assert!(source_contains_in_order(
-        &formatted,
-        &[
-            "applyBinaryDivide:",
-            "MOVEQ #0, D6",
-            "BRA.S divideOrMod",
-            "applyBinaryMod:",
-            "MOVEQ #1, D6",
-            "divideOrMod:",
-            "JSR I64_MATH.DIVIDEMODULOV1",
-            "BNE.W fail",
-            "BRA.W applyBinaryDone",
-        ]
-    ));
-}
-
-#[test]
-fn native_expression_shift_runtime_operand_order_contract() {
-    let source = fs::read_to_string(
-        workspace_root().join("native/motorola68000/amigaos/vm/exprvm/runtime.asm"),
-    )
-    .expect("read exprvm runtime source");
-    let formatted = format_tokvm_asm_fragment(&source);
-
-    assert!(source_contains_in_order(
-        &formatted,
-        &[
-            "applyBinaryShiftLeft:",
-            "ANDI.L #31, D1",
-            "LSL.L D1, D3",
-            "BRA.W applyBinaryDone",
-            "applyBinaryShiftRight:",
-            "ANDI.L #31, D1",
-            "LSR.L D1, D3",
-            "BRA.W applyBinaryDone",
-        ]
-    ));
+    assert!(source.contains("applyUnary64"));
+    assert!(source.contains("applyBinary64"));
+    for obsolete in [
+        "exprvmEvalProgramV1",
+        "exprvmGetLastResultHighV1",
+        "ExprvmCurrentPass",
+        "ExprvmSelectedOpcodeVersion",
+        "opcoreExvmEvalOperandV1",
+        "OPCORE_EXPRVM_PROGRAM_CAPACITY",
+        "PreparedMode",
+    ] {
+        assert!(
+            !source.contains(obsolete) && !shared.contains(obsolete),
+            "superseded scalar interpreter state: {obsolete}"
+        );
+    }
+    assert!(!source.contains(".TELEMETRY_VM_OPCODE"));
+    assert_eq!(shared.matches(".TELEMETRY_VM_OPCODE").count(), 1);
+    assert!(shared.contains("evaluateScalar\t.block"));
+    assert!(shared.contains("evaluateScalarCompact\t.block"));
+    assert!(shared.contains("SCALAR_WORK_BYTES"));
 }
 
 #[test]
@@ -14112,8 +13521,8 @@ fn motorola68020_opforge_native_cli_shell_assembles_current_pipeline() {
         .windows(4)
         .any(|bytes| bytes == [0x48, 0xe7, 0x3f, 0x3e]));
     assert!(payload
-        .windows(b"opForge native | BS38".len())
-        .any(|bytes| bytes == b"opForge native | BS38"));
+        .windows(b"opForge native | BS52".len())
+        .any(|bytes| bytes == b"opForge native | BS52"));
     assert!(payload
         .windows(b"Usage: opforge [OPTIONS]".len())
         .any(|bytes| bytes == b"Usage: opforge [OPTIONS]"));
@@ -14383,10 +13792,12 @@ fn tokvm_amigaos_source(file_name: &str) -> String {
     let asm_path = if matches!(
         file_name,
         "vm/tkvm/runtime.asm"
+            | "vm/tkvm/local_frame.i"
             | "vm/tkvm/demo_program.asm"
             | "vm/tkvm/char_predicates.asm"
             | "vm/tkvm/scanner.asm"
             | "vm/tkvm/state.asm"
+            | "vm/tkvm/abi.asm"
     ) {
         repo_root
             .join("native/motorola68000/amigaos")
@@ -14461,40 +13872,34 @@ fn tkpkg_mos6502_native_parity_package_bytes() -> Vec<u8> {
     registry.register_cpu(Box::new(families::m65c02::module::M65C02CpuModule));
     registry.register_cpu(Box::new(families::m65816::module::M65816CpuModule));
     registry.register_cpu(Box::new(families::m45gs02::module::M45GS02CpuModule));
+    tkpkg_tokenizer_parity_package_bytes(&registry)
+}
+
+fn tkpkg_tokenizer_parity_package_bytes(registry: &ModuleRegistry) -> Vec<u8> {
     let mut chunks =
-        build_hierarchy_chunks_from_registry(&registry).expect("build mos6502 tkpkg parity chunks");
+        build_hierarchy_chunks_from_registry(registry).expect("build tkpkg tokenizer parity chunks");
     chunks.registers.clear();
     chunks.register_encodings.clear();
     chunks.forms.clear();
     chunks.tables.clear();
+    chunks.semantic_programs.clear();
+    // Instruction values and state are exercised separately from this tokenizer fixture.
+    chunks.value_programs.clear();
+    chunks.state_programs.clear();
     chunks.selectors.clear();
-    encode_hierarchy_chunks_from_chunks(&chunks).expect("encode mos6502 tkpkg parity package")
+    encode_hierarchy_chunks_from_chunks(&chunks).expect("encode tkpkg tokenizer parity package")
 }
 
 fn tkpkg_intel8080_native_parity_package_bytes() -> Vec<u8> {
     let mut registry = ModuleRegistry::new();
     register_intel8080_family_stack(&mut registry);
-    let mut chunks = build_hierarchy_chunks_from_registry(&registry)
-        .expect("build intel8080 tkpkg parity chunks");
-    chunks.registers.clear();
-    chunks.register_encodings.clear();
-    chunks.forms.clear();
-    chunks.tables.clear();
-    chunks.selectors.clear();
-    encode_hierarchy_chunks_from_chunks(&chunks).expect("encode intel8080 tkpkg parity package")
+    tkpkg_tokenizer_parity_package_bytes(&registry)
 }
 
 fn tkpkg_motorola6800_native_parity_package_bytes() -> Vec<u8> {
     let mut registry = ModuleRegistry::new();
     register_motorola6800_family_stack(&mut registry);
-    let mut chunks = build_hierarchy_chunks_from_registry(&registry)
-        .expect("build motorola6800 tkpkg parity chunks");
-    chunks.registers.clear();
-    chunks.register_encodings.clear();
-    chunks.forms.clear();
-    chunks.tables.clear();
-    chunks.selectors.clear();
-    encode_hierarchy_chunks_from_chunks(&chunks).expect("encode motorola6800 tkpkg parity package")
+    tkpkg_tokenizer_parity_package_bytes(&registry)
 }
 
 fn tkpkg_m68020_single_pipeline_package_bytes() -> Vec<u8> {
@@ -15803,11 +15208,11 @@ fn motorola68020_tkpkg_pipeline_identifier_capacity_packages_resolve_in_model() 
 fn motorola68020_tokvm_native_operator_surface_locks_power_and_bitxor_scan() {
     let listing = tokvm_interpreter_listing("m68000-tokvm-operator-surface");
 
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_OP_POWER"));
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_OP_DIVIDE"));
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_OP_BIT_OR"));
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_OP_BIT_XOR"));
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_OP_LOGIC_AND"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_OP_POWER"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_OP_DIVIDE"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_OP_BIT_OR"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_OP_BIT_XOR"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_OP_LOGIC_AND"));
     assert!(listing.contains("opforge.vm.tkvm.scanner.scanSymbolToken"));
     assert!(listing.contains("opforge.vm.tkvm.demo_program.LexPower"));
     assert!(listing.contains("opforge.vm.tkvm.demo_program.LexBitXor"));
@@ -15831,7 +15236,7 @@ fn motorola68020_tokvm_interpreter_module_surface_locks_hash_symbol_scan() {
 
     assert!(listing.contains("opforge.vm.tkvm.scanner.scanSymbolToken"));
     assert!(listing.contains("opforge.vm.tkvm.demo_program.LexHash"));
-    assert!(listing.contains("opforge.vm.tkvm.runtime.TK_KIND_HASH"));
+    assert!(listing.contains("opforge.vm.tkvm.abi.KIND_HASH"));
 }
 
 #[test]
@@ -15986,7 +15391,7 @@ fn motorola68020_tokvm_interpreter_validates_vm_result_before_report_render() {
     assert!(
         tokvm_source_contains(
             &source,
-            "        MOVE.L D3,D2\n        BSR.W validateVmResult\n        BEQ.S reportValidated\n        MOVEQ #runtime.TK_STATUS_VM_FAILURE,D4\n        MOVEQ #0,D5\n        MOVEQ #0,D6\n        CLR.L D2"
+            "        MOVE.L D3,D2\n        BSR.W validateVmResult\n        BEQ.S reportValidated\n        MOVEQ #lexical.STATUS_VM_FAILURE,D4\n        MOVEQ #0,D5\n        MOVEQ #0,D6\n        CLR.L D2"
         ),
         "expected tokvm report writer to validate VM outputs before formatting token metadata"
     );
@@ -16081,11 +15486,16 @@ fn motorola68020_tokvm_interpreter_treats_crlf_as_arg_terminators() {
 fn motorola68020_tokvm_interpreter_restores_program_counter_after_scan_opcodes() {
     let root_source = tokvm_amigaos_source("tokvm_interpreter.asm");
     let tokenizer_source = tokvm_amigaos_source("vm/tkvm/runtime.asm");
+    let frame_source = tokvm_amigaos_source("vm/tkvm/local_frame.i");
 
+    assert!(tokvm_source_contains(
+        &tokenizer_source,
+        ".include \"local_frame.i\""
+    ));
     assert!(
         tokvm_source_contains(
-            &tokenizer_source,
-            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_STEP_COUNT                = 28\nLOCAL_STEP_LIMIT                = 32\nLOCAL_SIZE                      = 36"
+            &frame_source,
+            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_STEP_COUNT                = 28\nLOCAL_STEP_LIMIT                = 32\nLOCAL_CODE_END                  = 36\nLOCAL_SIZE                      = 40"
         ),
         "expected tokvm locals to reserve storage for the saved program counter"
     );
@@ -16113,11 +15523,12 @@ fn motorola68020_tokvm_interpreter_restores_program_counter_after_scan_opcodes()
 #[test]
 fn motorola68020_tokvm_interpreter_supports_manual_lexeme_building_opcodes() {
     let source = tokvm_amigaos_source("vm/tkvm/runtime.asm");
+    let abi = tokvm_amigaos_source("vm/tkvm/abi.asm");
 
     assert!(
         tokvm_source_contains(
-            &source,
-            "TK_OPCODE_ADVANCE               = 2\nTK_OPCODE_START_LEXEME          = 3\nTK_OPCODE_PUSH_CHAR             = 4\nTK_OPCODE_EMIT_TOKEN            = 5\nTK_OPCODE_SET_STATE             = 6"
+            &abi,
+            "OP_ADVANCE = 2\nOP_START_LEXEME = 3\nOP_PUSH_CHAR = 4\nOP_EMIT_TOKEN = 5\nOP_SET_STATE = 6"
         ),
         "expected the tokvm opcode constants to name the manual lexeme-building slots"
     );
@@ -16145,13 +15556,13 @@ fn motorola68020_tokvm_interpreter_supports_manual_lexeme_building_opcodes() {
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeEmitToken:\n        LEA 0(A3,D7.L),A1\n        CMPA.L A1,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.commitPendingToken"
+            "opcodeEmitToken:\n        LEA 0(A3,D7.L),A1\n        CMPA.L A1,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.normalizePendingCase\n        JSR scanner.commitPendingToken"
         ),
         "expected EmitToken to read the inline kind operand and commit the pending native token"
     );
     assert!(
         source.contains(
-            "move.w d0, LOCAL_PENDING_KIND(a2)\n\tmove.l a0, LOCAL_OPCODE_CURSOR(a2)\n\tjsr scanner.commitPendingToken\n\tbne return\n\tmovea.l LOCAL_OPCODE_CURSOR(a2), a0\n\tbra programLoop"
+            "move.w d0, LOCAL_PENDING_KIND(a2)\n\tmove.l a0, LOCAL_OPCODE_CURSOR(a2)\n\tjsr scanner.normalizePendingCase\n\tjsr scanner.commitPendingToken\n\tbne return\n\tmovea.l LOCAL_OPCODE_CURSOR(a2), a0\n\tbra programLoop"
         ),
         "expected EmitToken to preserve the bytecode PC across native token commit"
     );
@@ -16169,7 +15580,7 @@ fn motorola68020_tokvm_interpreter_demo_program_uses_symbolic_bytecode_labels() 
     let source = tokvm_amigaos_source("vm/tkvm/demo_program.asm");
 
     assert!(
-        tokvm_source_contains(&source, "TK_CLASS_IDENTIFIER_START       = 2"),
+        tokvm_source_contains(&source, ".use opforge.vm.tkvm.abi as abi"),
         "expected the embedded tokvm demo program to name its bytecode classes"
     );
     assert!(
@@ -16182,14 +15593,14 @@ fn motorola68020_tokvm_interpreter_demo_program_uses_symbolic_bytecode_labels() 
     assert!(
         tokvm_source_contains(
             &source,
-            "demoProgram:\ndemoReadChar:\n        .byte TK_OPCODE_READ_CHAR\n        .emitJumpTarget TK_OPCODE_JUMP_IF_EOL, DEMO_PC_FINISH"
+            "demoProgram:\ndemoReadChar:\n        .byte abi.OP_READ_CHAR\n        .emitJumpTarget abi.OP_JUMP_IF_EOL, DEMO_PC_FINISH"
         ),
         "expected the embedded tokvm demo program to use symbolic opcode labels and jump targets"
     );
     assert!(
         tokvm_source_contains(
             &source,
-            "        .emitClassJump TK_CLASS_IDENTIFIER_START, DEMO_PC_SCAN_IDENTIFIER\n        .emitClassJump TK_CLASS_DIGIT, DEMO_PC_SCAN_NUMBER\n        .emitClassJump TK_CLASS_QUOTE, DEMO_PC_SCAN_STRING"
+            "        .emitClassJump abi.CLASS_IDENTIFIER_START, DEMO_PC_SCAN_IDENTIFIER\n        .emitClassJump abi.CLASS_DIGIT, DEMO_PC_SCAN_NUMBER\n        .emitClassJump abi.CLASS_QUOTE, DEMO_PC_SCAN_STRING"
         ),
         "expected the embedded tokvm demo program to use symbolic class labels instead of raw decimal values"
     );
@@ -16218,6 +15629,7 @@ fn normalize_listing_for_reference_compare(text: &str) -> String {
         .filter(|line| {
             let trimmed = line.trim_start();
             !(trimmed.starts_with("opForge Assembler v")
+                || trimmed == "opForge Assembler | native | BS52"
                 || trimmed.starts_with("Build profile:")
                 || trimmed.contains("| vm-only |")
                 || trimmed.contains("| full-runtime |"))
@@ -23197,6 +22609,8 @@ fn linker_output_hunk_emits_reloc32_records_for_relocation_backed_segments() {
                 0,
                 0,
                 "code".to_string(),
+                package::EncodingEndian::Big,
+                vm::output_model::OutputFixupSource::Data,
             )],
         ),
     )]);
@@ -23296,6 +22710,8 @@ fn linker_output_hunk_reloc32_targets_emitted_segment_indices_after_empty_omissi
                     0,
                     0,
                     "data".to_string(),
+                    package::EncodingEndian::Big,
+                    vm::output_model::OutputFixupSource::Data,
                 )],
             ),
         ),
@@ -25816,6 +25232,8 @@ fn linker_output_hunk_unplaced_reloc32_targets_emitted_segment_indices_after_emp
                     0,
                     0,
                     "data".to_string(),
+                    package::EncodingEndian::Big,
+                    vm::output_model::OutputFixupSource::Data,
                 )],
             ),
         ),
@@ -27790,7 +27208,7 @@ fn vm_runtime_mos6502_parser_vm_failure_errors_instead_of_host_parser_fallback()
         .cloned()
         .expect("mos6502 family parser vm program");
     cpu_override.owner = ScopedOwner::Cpu("m6502".to_string());
-    cpu_override.program = vec![ParserVmOpcodeV2::Fail as u8, ParserVmOpcodeV2::End as u8];
+    cpu_override.program = vec![ParserVmOpcode::Fail as u8, ParserVmOpcode::End as u8];
     chunks.parser_vm_programs.push(cpu_override);
 
     asm.opthread_execution_model = Some(load_opasm_model_from_chunks(chunks));
@@ -27804,7 +27222,7 @@ fn vm_runtime_mos6502_parser_vm_failure_errors_instead_of_host_parser_fallback()
     assert!(
         message
             .to_ascii_lowercase()
-            .contains("parser vm v2 requested failure"),
+            .contains("parser vm requested failure"),
         "expected parser VM failure diagnostics, got: {message}"
     );
 }
@@ -27875,7 +27293,7 @@ fn vm_runtime_mos6502_expr_parser_contract_breakage_errors_instead_of_host_fallb
     assert!(
         message
             .to_ascii_lowercase()
-            .contains("opasm v2 expression sub-call opcode version mismatch"),
+            .contains("opasm expression sub-call opcode version mismatch"),
         "expected expression parser contract compatibility failure, got: {message}"
     );
 }
@@ -28571,7 +27989,7 @@ fn vm_runtime_intel8085_expr_parser_contract_breakage_errors_instead_of_host_fal
     assert!(
         message
             .to_ascii_lowercase()
-            .contains("opasm v2 expression sub-call opcode version mismatch"),
+            .contains("opasm expression sub-call opcode version mismatch"),
         "expected expression parser contract compatibility failure, got: {message}"
     );
 }
@@ -28606,7 +28024,7 @@ fn vm_runtime_motorola6800_expr_parser_contract_breakage_errors_instead_of_host_
     assert!(
         message
             .to_ascii_lowercase()
-            .contains("opasm v2 expression sub-call opcode version mismatch"),
+            .contains("opasm expression sub-call opcode version mismatch"),
         "expected expression parser contract compatibility failure, got: {message}"
     );
 }
@@ -31077,3 +30495,9 @@ mod native_statement_arguments;
 
 #[path = "tests/motorola_memory_forms.rs"]
 mod motorola_memory_forms;
+
+#[path = "tests/mixed_fixup_relocation.rs"]
+mod mixed_fixup_relocation;
+
+#[path = "tests/scoped_operand_arithmetic.rs"]
+mod scoped_operand_arithmetic;

@@ -5,7 +5,6 @@
 	.module opforge.assembler.language.conditionals
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
-	.use opforge.assembler.symbols.name_store as nameStore
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.symbols.imports as imports
@@ -15,9 +14,11 @@
 	.use opforge.vm.prvm.abi as loop_abi
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.assembler.prepare.expression as expression
+	.use opforge.assembler.source.records as source
+	.use opforge.assembler.source.defines as defines
+	.use opforge.packages.names as names
 	.pub
-; No preprocessor define ingress exists in the compact frontend: the namespace
-; is empty. Assembler declarations and templates never populate it.
+; Assembler declarations and templates never populate the CLI define namespace.
 LIMIT = 16
 EXPRESSION = 0
 DEFINED = 1
@@ -29,7 +30,9 @@ Taken	.byte ?
 ElseSeen	.byte ?
 Kind	.byte ?
 ValueLow	.long ?
-Reserved	.long ?
+PreprocessorArm	.byte ?  ; local selection, independent of assembler activity
+LiveMatch	.byte ?  ; selector was acquired at the live sizing frontier
+Reserved	.res 2
 Unavailable	.long ?
 	.endstruct
 State	.struct
@@ -44,8 +47,12 @@ LabelBytes	.word ?  ; validated numeric label prefix, including optional colon
 LabelParent	.word ?  ; enclosing branch activity before this control
 Acquisition	.word ?  ; capture policy retains every expression guard
 PublishBytes	.word ?  ; consumed control prefix for ordinary scope preparation
+AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
+GuardOwner	.long ?  ; optional replay frontend for live selection
+SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
+SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
 	.endstruct
-SLOTS = State.PublishBytes+2
+SLOTS = State.SelectMatch+4
 SLOT_BYTES = Slot.Unavailable+4
 SLOT_SHIFT = 4
 DEFERRED_SLOTS = SLOTS+LIMIT*SLOT_BYTES
@@ -63,6 +70,14 @@ SCRATCH_BYTES = DEFERRED_SLOTS+LIMIT*DEFERRED_SLOT_BYTES
 
 ; A0=state. Start a strict semantic source with no open conditionals.
 begin	.block
+	clr.l State.GuardOwner(a0)
+	clr.l State.SelectGuard(a0)
+	clr.l State.SelectMatch(a0)
+	bra.w reset
+	.bend  ; begin
+
+; A0=state. Reset per-file branch state, keeping the replay callback.
+reset	.block
 	clr.w State.Depth(a0)
 	clr.w State.Deferred(a0)
 	move.w #1, State.Active(a0)
@@ -70,9 +85,10 @@ begin	.block
 	clr.w State.Uncertain(a0)
 	clr.w State.Materializing(a0)
 	clr.w State.Acquisition(a0)
+	clr.w State.AuthoredDefine(a0)
 	moveq #0, d0
 	rts
-	.bend  ; begin
+	.bend  ; reset
 
 ; A0=state. Start configuration discovery with no open conditionals. Unavailable
 ; scalar expressions select false, matching Rust's static source-graph scan;
@@ -106,6 +122,36 @@ done
 	tst.l d0
 	rts
 	.bend  ; endFile
+
+; A0=state. D0/CCR: 1 for source visible to template preparation, 0 hidden.
+; Ordinary assembly guards do not remove source from this phase.
+preprocessorActive	.block
+	movem.l d1/a1, -(sp)
+	tst.w State.Active(a0)
+	bne.w active
+	lea SLOTS(a0), a1
+	moveq #0, d1
+	move.w State.Depth(a0), d1
+	lsl.w #SLOT_SHIFT, d1
+next
+	tst.w d1
+	beq.w active
+	subi.w #SLOT_BYTES, d1
+	cmpi.b #DEFINED, Slot.Kind(a1, d1.w)
+	beq.w preprocessor
+	cmpi.b #NOT_DEFINED, Slot.Kind(a1, d1.w)
+	bne.w next
+preprocessor
+	tst.b Slot.PreprocessorArm(a1, d1.w)
+	bne.w next
+	moveq #0, d0
+	bra.w done
+active
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a1
+	rts
+	.bend  ; preprocessorActive
 
 ; A0=writer record,A1=scope state,A2=conditional state.
 ; D0/CCR=status, D1=one when the normal scope/preparation path should run.
@@ -425,12 +471,24 @@ checkEndif
 	bne.w ordinary
 	bra.w endifLine
 matchLine
-	; Keep the complete match envelope for runtime and ownership replay.
-	; Unlike .elseif promotion, a later unavailable case needs its scalar opener.
+	moveq #0, d6
 	tst.w State.Active(a4)
 	beq.w preparedMatch
 	tst.w State.Static(a4)
-	beq.w deferIf
+	bne.w preparedMatch
+	tst.l State.SelectMatch(a4)
+	beq.w retainMatch
+	moveq #0, d3
+	bsr.w liveMatchOperand
+	beq.w liveMatch
+	cmpi.l #2, d0  ; the selector can stay with runtime
+	bne.w bad
+retainMatch
+	; Keep the complete envelope for ordinary runtime and ownership replay.
+	moveq #branches.MATCH, d1
+	bra.w deferIf
+liveMatch
+	moveq #1, d6
 preparedMatch
 	moveq #MATCH_KIND, d7
 	bra.w ifLine
@@ -469,23 +527,47 @@ matchArm
 	moveq #0, d0
 	move.b (a5), d0
 	lea 1(a5, d0.w), a1
+matchCandidate
+	tst.b Slot.LiveMatch(a2)
+	beq.w staticCase
+	moveq #1, d3
+	bsr.w selectCaseOperand
+	bne.w bad
+	bra.w compareCase
 staticCase
 	bsr.w scopedScalar
 	bne.w staticCaseUnavailable  ; unavailable static guards select false
+compareCase
 	cmp.l Slot.ValueLow(a2), d1
-	bne.w staticNextCase
+	bne.w nextMatchCandidate
 	move.b #1, Slot.Taken(a2)
 	move.w #1, State.Active(a4)
-	bra.w consumed
-staticNextCase
+	tst.b Slot.LiveMatch(a2)
+	beq.w consumed
+	tst.w State.Uncertain(a4)
+	bne.w consumed
+remainingCaseOperands
+	; A winning comparison leaves the rest of this arm for availability only.
 	cmpa.l a1, a0
 	beq.w consumed
 	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, (a0)+
 	bne.w bad
-	bra.w staticCase
+	moveq #2, d3
+	bsr.w selectCaseOperand
+	bne.w bad
+	tst.l d1
+	bne.w remainingCaseOperands
+	bra.w markUncertain
+nextMatchCandidate
+	cmpa.l a1, a0
+	beq.w consumed
+	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, (a0)+
+	bne.w bad
+	bra.w matchCandidate
 staticCaseUnavailable
 	tst.w State.Uncertain(a4)
 	bne.w consumed
+markUncertain
 	move.w State.Depth(a4), State.Uncertain(a4)
 	bra.w consumed
 endmatchLine
@@ -525,19 +607,33 @@ ifExpression
 	move.b d0, Slot.Parent(a2)
 	clr.w Slot.Taken(a2)
 	move.b d7, Slot.Kind(a2)
+	clr.b Slot.PreprocessorArm(a2)
+	clr.b Slot.LiveMatch(a2)
 	clr.l Slot.Unavailable(a2)
+	cmpi.w #MATCH_KIND, d7
+	beq.w assemblyGuard
+	tst.w d7
+	beq.w assemblyGuard
+	cmpi.w #NOT_DEFINED, d7
+	bne.w preprocessorTruth
+	eori.b #1, d1
+preprocessorTruth
+	tst.l d1
+	sne Slot.PreprocessorArm(a2)
+	bra.w ifValue
+assemblyGuard
 	tst.w State.Active(a4)
 	beq.w ifStored
 	cmpi.w #MATCH_KIND, d7
 	beq.w staticMatch
-	tst.w d7
-	beq.w evaluateIf
-	moveq #0, d1
-	cmpi.w #NOT_DEFINED, d7
-	bne.w ifValue
-	moveq #1, d1
-	bra.w ifValue
+	bra.w evaluateIf
 staticMatch
+	tst.w d6
+	beq.w scopedMatch
+	move.b #1, Slot.LiveMatch(a2)
+	move.l d1, Slot.ValueLow(a2)
+	bra.w ifStored
+scopedMatch
 	moveq #0, d0
 	move.w State.OperandOffset(a4), d0
 	lea 0(a5, d0.w), a0
@@ -619,7 +715,17 @@ branchLine
 	beq.w expressionBranch
 	bsr.w definedOperand
 	bne.w bad
-	clr.w State.Active(a4)  ; absent preprocessor name cannot select a branch
+	clr.b Slot.PreprocessorArm(a2)
+	clr.w State.Active(a4)
+	tst.b Slot.Taken(a2)
+	bne.w consumed
+	tst.l d1
+	beq.w consumed
+	move.b #1, Slot.PreprocessorArm(a2)
+	move.b #1, Slot.Taken(a2)
+	moveq #0, d0
+	move.b Slot.Parent(a2), d0
+	move.w d0, State.Active(a4)
 	bra.w consumed
 terminalBranch
 	tst.w d7
@@ -632,6 +738,7 @@ takeElse
 	moveq #0, d0
 	move.b Slot.Taken(a2), d0
 	eori.b #1, d0
+	move.b d0, Slot.PreprocessorArm(a2)
 	and.b Slot.Parent(a2), d0
 	move.w d0, State.Active(a4)
 	move.b #1, Slot.Taken(a2)
@@ -729,6 +836,40 @@ done
 	rts
 	.bend  ; line
 	.priv
+; Select the complete opener, or one reached case operand, at its current PC.
+; D0=0 selected, 1 failed, 2 retain the runtime envelope (opener only).
+liveMatchOperand	.block
+	moveq #0, d0
+	move.b (a5), d0
+	lea 1(a5, d0.w), a2
+	moveq #0, d0
+	move.w State.OperandOffset(a4), d0
+	lea 0(a5, d0.w), a1
+	bra.w selectMatchOperand
+	.bend  ; liveMatchOperand
+
+; A0/A1=raw range,A2=match slot,D3=1 compare or 2 check availability.
+; D0/CCR=status,D1=scalar or availability flag,A0=raw end on success.
+selectCaseOperand	.block
+	movem.l a1-a2, -(sp)
+	movea.l a1, a2
+	movea.l a0, a1
+	bsr.w selectMatchOperand
+	movea.l a1, a0
+	movem.l (sp)+, a1-a2
+	rts
+	.bend  ; selectCaseOperand
+
+selectMatchOperand	.block
+	movea.l State.GuardOwner(a4), a0
+	movea.l State.SelectMatch(a4), a3
+	moveq #0, d2
+	move.w source.RecordHeader.Line(a5), d2
+	jsr (a3)
+	tst.l d0
+	rts
+	.bend  ; selectMatchOperand
+
 ; A0..A1=raw scalar sequence,A6=scope. Shared EXVM determines one expression
 ; extent; scoped evaluation owns bindings and i64 scalar semantics.
 ; D0/CCR=status,D1/D2=low/high,A0=after expression; other registers preserved.
@@ -758,7 +899,7 @@ done
 ; expression evaluator in both modes; only static discovery converts failure
 ; to a false condition. D0/CCR=status,D1=truth value,D2 scratch; others kept.
 evaluateCondition	.block
-	movem.l a0-a2, -(sp)
+	movem.l a0-a3, -(sp)
 	movea.l a5, a0
 	moveq #0, d0
 	move.b (a0), d0
@@ -770,7 +911,7 @@ evaluateCondition	.block
 	jsr imports.evaluateScoped
 	beq.w known
 	tst.w State.Static(a4)
-	beq.w failed
+	beq.w tryLive
 	tst.w State.Uncertain(a4)
 	bne.w unavailable
 	move.w State.Depth(a4), d2
@@ -787,27 +928,91 @@ known
 	or.l d2, d1
 	moveq #0, d0
 	bra.w done
+tryLive
+	move.l State.SelectGuard(a4), d0
+	beq.w failed
+	movea.l d0, a3
+	moveq #0, d0
+	move.b (a5), d0
+	lea 1(a5, d0.w), a2
+	moveq #0, d0
+	move.w State.OperandOffset(a4), d0
+	lea 0(a5, d0.w), a1
+	movea.l State.GuardOwner(a4), a0
+	moveq #0, d2
+	move.w source.RecordHeader.Line(a5), d2
+	jsr (a3)
+	bra.w done
 failed
 	moveq #1, d0
 done
-	movem.l (sp)+, a0-a2
+	movem.l (sp)+, a0-a3
 	tst.l d0
 	rts
 	.bend  ; evaluateCondition
 
-; A5=control record. Validate one packed preprocessor name without consulting
-; assembler definitions. D0/CCR=status; other registers kept.
+; A5=control record,A6=scope. Validate one packed preprocessor name. Read its
+; spelling without consulting assembler values. D0/CCR=status,D1=defined.
 definedOperand	.block
+	movem.l d2/a0-a2, -(sp)
+	moveq #0, d1
 	cmpi.b #12, (a5)  ; directive plus exactly one four-byte name token
 	bne.w invalid
 	cmpi.b #1, 9(a5)
 	bhi.w invalid
 	cmpi.b #1, 12(a5)
 	bhi.w invalid
+	jsr defines.enabled
+	beq.w good
+	move.w State.AuthoredDefine(a4), d1
+	beq.w boundName
+	subq.l #1, d1
+	bra.w good
+boundName
 	moveq #0, d0
-	rts
+	move.w branches.Record.Operand+abi.PackedName.Id(a5), d0
+	cmp.w layout.State.Base(a6), d0
+	blo.w packageName
+	sub.w layout.State.Base(a6), d0
+	bcs.w invalid
+	cmp.w layout.State.Count(a6), d0
+	bhs.w invalid
+	lea layout.LEXICAL_STATE(a6), a0
+	lea LexicalEntry, a1
+	jsr lexical.readEntry
+	bne.w invalid
+	move.l LexicalEntry+records.Entry.Name, d0
+	moveq #0, d1
+	move.w LexicalEntry+records.Entry.Length, d1
+	lea LexicalName, a1
+	jsr lexical.copyName
+	bne.w invalid
+	moveq #0, d0
+	move.w LexicalEntry+records.Entry.Leaf, d0
+	cmp.l d1, d0
+	bhs.w invalid
+	lea 0(a1, d0.l), a0
+	sub.l d0, d1
+	bra.w lookup
+packageName
+	movea.l layout.State.Package(a6), a0
+	cmpa.w #0, a0
+	beq.w invalid
+	jsr names.spelling
+	bne.w invalid
+	movea.l a1, a0
+lookup
+	move.l d1, d0
+	jsr defines.lookup
+	move.l d0, d1
+good
+	moveq #0, d0
+	bra.w done
 invalid
 	moveq #1, d0
+done
+	movem.l (sp)+, d2/a0-a2
+	tst.l d0
 	rts
 	.bend  ; definedOperand
 	.endsection

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use opcore::tokenizer::Span;
+use package::EncodingEndian;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SectionKind {
@@ -66,6 +68,34 @@ impl SectionState {
     pub fn is_bss(&self) -> bool {
         self.kind == SectionKind::Bss
     }
+
+    /// Resolve placed section addresses for flat outputs; the stored bytes
+    /// retain the encoded addends consumed by relocatable outputs.
+    #[must_use]
+    pub fn flat_bytes(&self, sections: &HashMap<String, Self>) -> Cow<'_, [u8]> {
+        resolve_flat_bytes(&self.bytes, &self.output_fixups, sections)
+    }
+}
+
+pub fn resolve_flat_bytes<'a, 'fixup>(
+    bytes: &'a [u8],
+    fixups: impl IntoIterator<Item = &'fixup OutputFixupRecord>,
+    sections: &HashMap<String, SectionState>,
+) -> Cow<'a, [u8]> {
+    let mut projected = Cow::Borrowed(bytes);
+    for fixup in fixups {
+        let offset = fixup.offset as usize;
+        if let Some(value) = fixup.placed_value(sections) {
+            if let Some(destination) = projected
+                .to_mut()
+                .get_mut(offset..)
+                .and_then(|tail| tail.get_mut(..4))
+            {
+                destination.copy_from_slice(&fixup.encode_value(value));
+            }
+        }
+    }
+    projected
 }
 
 #[derive(Debug, Default, Clone)]
@@ -293,6 +323,12 @@ pub enum OutputFixupKind {
     Abs32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFixupSource {
+    Data,
+    Instruction,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputFixupTarget {
     Section(String),
@@ -322,10 +358,12 @@ impl OutputFixupCompatibility {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputFixupRecord {
     pub source_section: String,
+    pub source: OutputFixupSource,
     pub offset: u32,
     pub kind: OutputFixupKind,
     pub target: OutputFixupTarget,
     pub encoded_addend: u32,
+    pub endian: EncodingEndian,
     pub compatibility: OutputFixupCompatibility,
 }
 
@@ -336,13 +374,17 @@ impl OutputFixupRecord {
         offset: u32,
         encoded_addend: u32,
         target_section: String,
+        endian: EncodingEndian,
+        source: OutputFixupSource,
     ) -> Self {
         Self {
             source_section,
+            source,
             offset,
             kind: OutputFixupKind::Abs32,
             target: OutputFixupTarget::Section(target_section),
             encoded_addend,
+            endian,
             compatibility: OutputFixupCompatibility::hunk_reloc32(),
         }
     }
@@ -355,6 +397,23 @@ impl OutputFixupRecord {
     #[must_use]
     pub fn target_section_name(&self) -> Option<&str> {
         self.target.section_name()
+    }
+
+    #[must_use]
+    pub fn placed_value(&self, sections: &HashMap<String, SectionState>) -> Option<u32> {
+        self.target_section_name()
+            .and_then(|name| sections.get(name))
+            .and_then(|section| section.base_addr)
+            .filter(|base| *base != 0)
+            .map(|base| base.wrapping_add(self.encoded_addend))
+    }
+
+    #[must_use]
+    pub fn encode_value(&self, value: u32) -> [u8; 4] {
+        match self.endian {
+            EncodingEndian::Big => value.to_be_bytes(),
+            EncodingEndian::Little => value.to_le_bytes(),
+        }
     }
 }
 

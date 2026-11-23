@@ -6,7 +6,7 @@ use crate::packed_source_layout::*;
 use package::package::{
     packed_text_program, PACKED_TEXT_DIRECTIVE_ACTION, PACKED_TEXT_DIRECTIVE_BYTES,
     PACKED_TEXT_DIRECTIVE_ID, PACKED_TEXT_HEAD_COUNT, PACKED_TEXT_PROGRAM_BYTES,
-    PACKED_TEXT_PROGRAM_HEADER, PARSER_VM_MACRO_VERSION, PARSER_VM_PACKED_TEXT_ENTRY,
+    PACKED_TEXT_PROGRAM_HEADER, PARSER_VM_OPCODE_VERSION_V1, PARSER_VM_PACKED_TEXT_ENTRY,
 };
 
 pub const HEADER_KIND: u16 = 21;
@@ -135,7 +135,7 @@ pub fn execute(
     capacity: usize,
     mut steps: usize,
 ) -> Result<Vec<[u8; 32]>, DescriptorError> {
-    if entry != PARSER_VM_PACKED_TEXT_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_PACKED_TEXT_ENTRY || version != PARSER_VM_OPCODE_VERSION_V1 {
         return Err(error(4, 0, "Invalid packed text entry or version"));
     }
     let heads = descriptor(program)?;
@@ -327,7 +327,7 @@ mod tests {
     ) -> Result<Vec<[u8; 32]>, DescriptorError> {
         execute(
             PARSER_VM_PACKED_TEXT_ENTRY,
-            PARSER_VM_MACRO_VERSION,
+            PARSER_VM_OPCODE_VERSION_V1,
             &packed_text_program(HEADS),
             source,
             capacity,
@@ -474,7 +474,7 @@ mod tests {
         let mut program = packed_text_program(HEADS);
         program[4] = 9;
         assert_eq!(
-            execute(10, PARSER_VM_MACRO_VERSION, &program, &source, 64, 100)
+            execute(10, PARSER_VM_OPCODE_VERSION_V1, &program, &source, 64, 100)
                 .unwrap_err()
                 .status,
             6

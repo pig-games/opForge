@@ -24,7 +24,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68000_compare_operand_state.start  1000      prv  lbl 
 
 Total memory is 24 bytes
 

@@ -265,6 +265,11 @@ externalInvoke	.block
 labelReady
 	move.w ExternalCall.LabelPresent(a3), State.CallLabelPresent(a6)
 	move.l ExternalCall.Label(a3), State.CallLabel(a6)
+	clr.l State.CallNameBytes(a6)
+	tst.w State.CallLabelPresent(a6)
+	beq.w callNameReady
+	bsr.w rememberCallName
+callNameReady
 	moveq #0, d5
 	move.w ExternalCall.CallName(a3), d5
 	moveq #1, d2  ; private external carrier
@@ -351,6 +356,11 @@ queue
 	mulu.w #DEF_BYTES, d0
 	movea.l EXTERNALS+memory.Block.Pointer(a6), a0
 	adda.l d0, a0
+	tst.l State.ListingBuffer(a6)
+	beq.w invoke
+	bsr.w saveListingCall
+	bne.w bad
+invoke
 	moveq #0, d1
 	move.w ExternalCall.CallLine(a3), d1
 	bsr.w queueCall

@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral fixed-field and scalar emission programs carried by `SEMV` v2/v6.
+//! CPU-neutral fixed-field and scalar emission programs carried by encoding VM v1.
 
-use super::{
-    OpcpuCodecError, SEMANTIC_VM_OPCODE_VERSION_V2, SEMANTIC_VM_OPCODE_VERSION_V6,
-    SEMANTIC_VM_OPCODE_VERSION_V8,
-};
+use super::{OpcpuCodecError, ENCODING_VM_OPCODE_VERSION_V1};
 
 pub const ENCODING_VM_OP_LITERAL: u8 = 0x01;
 pub const ENCODING_VM_OP_SCALAR: u8 = 0x02;
 pub const ENCODING_VM_OP_FIELDS: u8 = 0x03;
 pub const ENCODING_VM_OP_INPUT_FIELDS: u8 = 0x04;
 pub const ENCODING_VM_OP_INTEGER_TO_IEEE754: u8 = 0x05;
+pub const ENCODING_VM_OP_TRUNCATED_SCALAR: u8 = 0x06;
 pub const ENCODING_VM_OP_END: u8 = 0xff;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +42,12 @@ pub enum EncodingStep {
         min: i64,
         max: i64,
     },
+    /// Emit the low output-width bits, without a scalar range constraint.
+    TruncatedScalar {
+        input: u8,
+        width: u8,
+        endian: EncodingEndian,
+    },
     Fields {
         base: u32,
         width: u8,
@@ -74,9 +78,10 @@ fn width_mask(width: u8) -> Result<u64, OpcpuCodecError> {
     match width {
         1 => Ok(0xff),
         2 => Ok(0xffff),
+        3 => Ok(0xff_ffff),
         4 => Ok(0xffff_ffff),
         _ => Err(invalid(format!(
-            "encoding VM width {width} is not 1, 2, or 4"
+            "encoding VM width {width} is not 1, 2, 3, or 4"
         ))),
     }
 }
@@ -113,26 +118,6 @@ fn field_range_tag(field: &EncodingFieldSpec) -> Result<u8, OpcpuCodecError> {
     }
 }
 
-pub fn compile_encoding_program(steps: &[EncodingStep]) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_encoding_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V2, steps)
-}
-
-pub fn compile_parameterized_encoding_program(
-    steps: &[EncodingStep],
-) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_encoding_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V6, steps)
-}
-
-/// Compile a v8 numeric encoding program. The operation is CPU-neutral: it
-/// converts an evaluated integer scalar to canonical IEEE-754 binary32 or
-/// binary64 bytes, while packages retain ownership of when that conversion is
-/// applicable.
-pub fn compile_numeric_encoding_program(
-    steps: &[EncodingStep],
-) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_encoding_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V8, steps)
-}
-
 fn validate_ieee754_width(width: u8) -> Result<(), OpcpuCodecError> {
     if matches!(width, 4 | 8) {
         Ok(())
@@ -141,10 +126,7 @@ fn validate_ieee754_width(width: u8) -> Result<(), OpcpuCodecError> {
     }
 }
 
-fn compile_encoding_program_for_version(
-    opcode_version: u16,
-    steps: &[EncodingStep],
-) -> Result<Vec<u8>, OpcpuCodecError> {
+pub fn compile_encoding_program(steps: &[EncodingStep]) -> Result<Vec<u8>, OpcpuCodecError> {
     let mut out = Vec::new();
     for step in steps {
         match step {
@@ -174,6 +156,16 @@ fn compile_encoding_program_for_version(
                 push_header(&mut out, *width, *endian);
                 out.extend_from_slice(&min.to_le_bytes());
                 out.extend_from_slice(&max.to_le_bytes());
+            }
+            EncodingStep::TruncatedScalar {
+                input,
+                width,
+                endian,
+            } => {
+                width_mask(*width)?;
+                out.push(ENCODING_VM_OP_TRUNCATED_SCALAR);
+                out.push(*input);
+                push_header(&mut out, *width, *endian);
             }
             EncodingStep::Fields {
                 base,
@@ -225,13 +217,6 @@ fn compile_encoding_program_for_version(
                 endian,
                 fields,
             } => {
-                if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V6
-                    && opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8
-                {
-                    return Err(invalid(
-                        "encoding VM input-field steps require opcode version 6",
-                    ));
-                }
                 validate_fields(*width, fields)?;
                 out.push(ENCODING_VM_OP_INPUT_FIELDS);
                 out.push(*base_input);
@@ -244,11 +229,6 @@ fn compile_encoding_program_for_version(
                 width,
                 endian,
             } => {
-                if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8 {
-                    return Err(invalid(
-                        "encoding VM IEEE-754 conversion requires opcode version 8",
-                    ));
-                }
                 validate_ieee754_width(*width)?;
                 out.extend_from_slice(&[
                     ENCODING_VM_OP_INTEGER_TO_IEEE754,
@@ -260,7 +240,7 @@ fn compile_encoding_program_for_version(
         }
     }
     out.push(ENCODING_VM_OP_END);
-    validate_encoding_program(opcode_version, &out)?;
+    validate_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &out)?;
     Ok(out)
 }
 
@@ -268,10 +248,7 @@ pub fn decode_encoding_program(
     opcode_version: u16,
     bytes: &[u8],
 ) -> Result<Vec<EncodingStep>, OpcpuCodecError> {
-    if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V2
-        && opcode_version != SEMANTIC_VM_OPCODE_VERSION_V6
-        && opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8
-    {
+    if opcode_version != ENCODING_VM_OPCODE_VERSION_V1 {
         return Err(invalid(format!(
             "unsupported encoding VM opcode version {opcode_version}"
         )));
@@ -345,6 +322,15 @@ pub fn decode_encoding_program(
                     max: take_i64(&mut pc)?,
                 });
             }
+            ENCODING_VM_OP_TRUNCATED_SCALAR => {
+                let input = take_u8(&mut pc)?;
+                let (width, endian) = read_header(&mut pc)?;
+                steps.push(EncodingStep::TruncatedScalar {
+                    input,
+                    width,
+                    endian,
+                });
+            }
             ENCODING_VM_OP_FIELDS => {
                 let (width, endian) = read_header(&mut pc)?;
                 let base = take_u32(&mut pc)?;
@@ -382,13 +368,6 @@ pub fn decode_encoding_program(
                 });
             }
             ENCODING_VM_OP_INPUT_FIELDS => {
-                if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V6
-                    && opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8
-                {
-                    return Err(invalid(
-                        "encoding VM input-field opcode requires opcode version 6",
-                    ));
-                }
                 let base_input = take_u8(&mut pc)?;
                 let (width, endian) = read_header(&mut pc)?;
                 let count = take_u8(&mut pc)?;
@@ -401,11 +380,6 @@ pub fn decode_encoding_program(
                 });
             }
             ENCODING_VM_OP_INTEGER_TO_IEEE754 => {
-                if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8 {
-                    return Err(invalid(
-                        "encoding VM IEEE-754 opcode requires opcode version 8",
-                    ));
-                }
                 let input = take_u8(&mut pc)?;
                 let width = take_u8(&mut pc)?;
                 validate_ieee754_width(width)?;
@@ -451,6 +425,9 @@ fn compile_encoding_program_unchecked_validation(
             EncodingStep::Scalar {
                 width, min, max, ..
             } => check_range(*width, *min, *max, "scalar")?,
+            EncodingStep::TruncatedScalar { width, .. } => {
+                width_mask(*width)?;
+            }
             EncodingStep::Fields {
                 base,
                 width,
@@ -570,14 +547,14 @@ mod zero_output_tests {
         let bytes = compile_encoding_program(&[]).unwrap();
         assert_eq!(bytes, [ENCODING_VM_OP_END]);
         assert!(
-            decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V2, &bytes)
+            decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &bytes)
                 .unwrap()
                 .is_empty()
         );
-        validate_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V2, &bytes).unwrap();
-        assert!(decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V2, &[]).is_err());
+        validate_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &bytes).unwrap();
+        assert!(decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &[]).is_err());
         assert!(
-            decode_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V2, &[ENCODING_VM_OP_END, 0])
+            decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, &[ENCODING_VM_OP_END, 0])
                 .is_err()
         );
     }

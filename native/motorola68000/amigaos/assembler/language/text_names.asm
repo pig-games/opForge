@@ -14,6 +14,18 @@ REPLACEMENT_LAST = $bd
 ; D0=status,D1=normalized bytes; preserves D2-D7/A0-A6.
 ; No allocation or source-identifier lookup. Empty normalized names reject.
 normalize	.block
+	move.w #1, -(sp)
+	bra.w normalizeMode
+	.bend  ; normalize
+
+; Same bounded lossy decoding/Unicode trim, retaining exact ASCII case.
+trim	.block
+	clr.w -(sp)
+	bra.w normalizeMode
+	.bend  ; trim
+	.priv
+NORMALIZE_MODE = 13*4
+normalizeMode	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a0, a2
 	movea.l a0, a3
@@ -45,6 +57,8 @@ emit
 	move.l d2, d3
 copy
 	move.b (a0)+, d4
+	tst.w NORMALIZE_MODE(sp)
+	beq.w copied
 	cmpi.b #'A', d4
 	blo.w copied
 	cmpi.b #'Z', d4
@@ -84,9 +98,10 @@ failed
 	clr.l d1
 done
 	movem.l (sp)+, d2-d7/a0-a6
+	addq.l #2, sp
 	tst.l d0
 	rts
-	.bend  ; normalize
+	.bend  ; normalizeMode
 	.priv
 ; A2/A3=input cursor/end. D1=scalar,D2=consumed raw prefix,D0=invalid.
 ; Invalid sequences consume exactly the valid prefix preceding a bad byte,

@@ -124,6 +124,7 @@ fill
 	clr.w imports.Item.Unqualified(a1)
 	move.w d2, imports.Item.Next(a1)
 	clr.w imports.Item.Flags(a1)
+	clr.w imports.Item.MapRows(a1)
 	adda.w #imports.ITEM_BYTES, a1
 	addq.l #1, d2
 	cmpi.l #32769, d2
@@ -184,6 +185,109 @@ done
 	tst.l d0
 	rts
 	.bend  ; edgeStorage
+
+; Complete caller keys use the canonical 255-byte ceiling, including qualifier.
+; Default foo.bar qualification adds eight bytes to the retained original key.
+; Rejecting 256 bytes must leave cursor, key usage and publication untouched.
+edgeKeys	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.w #1, ScopeState+layout.IMPORT_STATE+imports.COUNT
+	movea.l ScopeState+layout.IMPORT_STATE+imports.ITEMS_POINTER, a1
+	lea Scenarios+6, a0
+	moveq #imports.ITEM_BYTES/2*2-1, d0
+items
+	move.w (a0)+, (a1)+
+	dbra d0, items
+	movea.l ScopeState+layout.IMPORT_STATE+imports.HEADS_POINTER, a0
+	move.w #1, 2(a0)
+	lea LongKeyword, a0
+	move.w #247, d0
+fill
+	move.b #'K', (a0)+
+	dbra d0, fill
+	lea EdgeKeyFrame, a0
+	jsr scopes.templateExposure
+	bne.w bad
+	cmpi.l #1, d1
+	bne.w bad
+	cmpi.l #255, EdgeKeyFrame+imports.TemplateExposureFrame.KeyUsed
+	bne.w bad
+	cmpi.l #255, EdgeKeyRow+imports.ExposureRow.KeyBytes
+	bne.w bad
+	tst.l EdgeKeyRow+imports.ExposureRow.KeyOffset
+	bne.w bad
+	cmpi.l #104, EdgeKeyRow+imports.ExposureRow.DefinitionId
+	bne.w bad
+	cmpi.l #1, EdgeKeyRow+imports.ExposureRow.ImportOrder
+	bne.w bad
+	lea ModuleName, a0
+	lea EdgeKeyArena, a1
+	moveq #6, d0
+prefix
+	move.b (a0)+, d1
+	cmp.b (a1)+, d1
+	bne.w bad
+	dbra d0, prefix
+	cmpi.b #'.', (a1)+
+	bne.w bad
+	move.w #246, d0
+key
+	cmpi.b #'K', (a1)+
+	bne.w bad
+	dbra d0, key
+	; Retry from an untouched cursor with one additional original key byte.
+	lea EdgeKeyCursor, a0
+	moveq #imports.EXPOSURE_CURSOR_BYTES/4-1, d0
+reset
+	clr.l (a0)+
+	dbra d0, reset
+	clr.l EdgeKeyFrame+imports.TemplateExposureFrame.KeyUsed
+	move.l #248, EdgeKeyFrame+imports.TemplateExposureFrame.OriginalKeyBytes
+	lea EdgeKeyRow, a0
+	moveq #imports.EXPOSURE_ROW_BYTES/4-1, d0
+seedRow
+	move.l #$a5a5a5a5, (a0)+
+	dbra d0, seedRow
+	lea EdgeKeyArena, a0
+	moveq #256/4-1, d0
+seedArena
+	move.l #$a5a5a5a5, (a0)+
+	dbra d0, seedArena
+	lea EdgeKeyFrame, a0
+	jsr scopes.templateExposure
+	cmpi.l #4, d0
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	tst.l EdgeKeyFrame+imports.TemplateExposureFrame.KeyUsed
+	bne.w bad
+	lea EdgeKeyCursor, a0
+	moveq #imports.EXPOSURE_CURSOR_BYTES/4-1, d0
+cursorUnchanged
+	tst.l (a0)+
+	bne.w bad
+	dbra d0, cursorUnchanged
+	lea EdgeKeyRow, a0
+	moveq #imports.EXPOSURE_ROW_BYTES/4-1, d0
+rowUnchanged
+	cmpi.l #$a5a5a5a5, (a0)+
+	bne.w bad
+	dbra d0, rowUnchanged
+	lea EdgeKeyArena, a0
+	moveq #256/4-1, d0
+arenaUnchanged
+	cmpi.l #$a5a5a5a5, (a0)+
+	bne.w bad
+	dbra d0, arenaUnchanged
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; edgeKeys
 
 cases	.block
 	lea ScopeState, a0
@@ -259,6 +363,8 @@ bindNames
 	move.w #3, ScopeState+layout.State.Current
 	move.l #imports.ITEM_BYTES*2, ScopeState+layout.IMPORT_STATE+imports.ITEMS+memory.Block.Used
 	move.l #imports.SELECTION_BYTES, ScopeState+layout.IMPORT_STATE+imports.SELECTIONS+memory.Block.Used
+	bsr.w edgeKeys
+	bne.w bad
 	lea Scenarios, a2
 	moveq #7, d7
 scenario
@@ -384,6 +490,7 @@ Scenarios
 .word 2, 1, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 0, 0, 5, 4, 0
 .align 4
 Frame	.long ScopeState, 104, Keyword, 4, Cursor, KeyArena, 256, 0, Row, imports.EXPOSURE_ROW_BYTES, 1
+EdgeKeyFrame	.long ScopeState, 104, LongKeyword, 247, EdgeKeyCursor, EdgeKeyArena, 256, 0, EdgeKeyRow, imports.EXPOSURE_ROW_BYTES, 1
 .endsection
 .section bss, kind=bss
 .align 4
@@ -395,6 +502,10 @@ EntrySnapshot	.res byte, records.ENTRY_BYTES
 Cursor	.res byte, imports.EXPOSURE_CURSOR_BYTES
 Row	.res byte, imports.EXPOSURE_ROW_BYTES
 KeyArena	.res byte, 256
+LongKeyword	.res byte, 248
+EdgeKeyCursor	.res byte, imports.EXPOSURE_CURSOR_BYTES
+EdgeKeyRow	.res byte, imports.EXPOSURE_ROW_BYTES
+EdgeKeyArena	.res byte, 256
 ScopeState	.res byte, scopes.SCRATCH_BYTES
 EdgeGraph	.res byte, graph.SCRATCH_BYTES
 EdgeSpan	.res byte, graph.SPAN_BYTES

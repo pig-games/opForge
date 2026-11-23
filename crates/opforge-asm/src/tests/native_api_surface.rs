@@ -58,13 +58,12 @@ fn motorola68020_tokvm_interpreter_records_operand_aware_vm_failures() {
         "tkvm-failure-control-api",
     );
 
-    assert!(
-        tokvm_source_contains(
+    for detail in ["FAILURE_FAIL", "FAILURE_EMIT_DIAG"] {
+        assert!(tokvm_source_contains(
             &source,
-            "TK_VM_FAILURE_KIND_NONE         = 0\nTK_VM_FAILURE_KIND_FAIL         = 1\nTK_VM_FAILURE_KIND_EMIT_DIAG    = 2"
-        ),
-        "expected tokvm to publish symbolic failure-kind ids for tkpkg-side error formatting"
-    );
+            &format!("move.w #abi.{detail}, state.TkvmLastFailureKind")
+        ));
+    }
     assert!(control_listing.contains("opforge.vm.tkvm.control.tkvmReadLastFailure68000"));
     assert!(listing.contains("opforge.vm.tkvm.state.TkvmLastFailureKind"));
     assert!(listing.contains("opforge.vm.tkvm.state.TkvmLastFailureOperand"));
@@ -92,7 +91,7 @@ fn motorola68020_tokvm_interpreter_records_operand_aware_vm_failures() {
     assert!(
         source_contains_in_order(
             &source,
-            &["tkvmRun68000", ".block", "movem.l d4-d7/a4-a6, -(sp)"]
+            &["tkvmRun68000", ".block", "movem.l d5-d7/a4-a6, -(sp)"]
         ),
         "expected tkvmRun68000 to remain the stable entrypoint for the failure-recording path"
     );

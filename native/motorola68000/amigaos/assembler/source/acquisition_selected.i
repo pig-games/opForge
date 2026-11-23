@@ -1,0 +1,273 @@
+; @opforge-owner: opforge.assembler.source.acquisition
+	.priv
+Selection	.struct
+Replay	.long ? ; callback-local borrowed owner, never stored in acquisition.State
+Start	.long ?
+End	.long ?
+Region	.long ?
+ParentDepth	.long ?
+Status	.long ?
+Entered	.long ?
+Slice	.long ?
+Spec	.res FILE_SPEC_BYTES
+	.endstruct
+SELECTION_BYTES = Selection.Spec+FILE_SPEC_BYTES
+	.pub
+; replay.Materialize ABI: A0=actual replay.State,A1=Acquisition State.
+; D0/CCR=status; other registers kept. Physical acquisition never changes replay
+; identity. Only a failed acquisition copies its diagnostic location out. After
+; read success, replay.child owns semantic suspension; retire only after its
+; successful acknowledgement and restoration of the physical parent reader.
+materialize	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a1, a6
+	suba.l #SELECTION_BYTES, sp
+	movea.l sp, a4
+	move.l a0, Selection.Replay(a4)
+	clr.l Selection.Entered(a4)
+	move.l State.Captures+captures.State.Current(a6), Selection.Region(a4)
+	move.l State.Depth(a6), Selection.ParentDepth(a4)
+	move.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
+	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
+	move.l replay.State.PendingOrigin(a0), State.Lookup+Lookup.Author(a6)
+	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
+	lea replay.State.PendingName(a0), a1
+	move.l a1, State.Lookup+Lookup.Name(a6)
+	bsr.w find
+	tst.l d0
+	bne.w failed
+	move.l State.Lookup+Lookup.Active(a6), d3
+	bsr.w pushReader
+	bne.w failed
+	lea State.Selected(a6), a0
+	move.l a0, Selection.Spec+FileSpec.Path(a4)
+	move.l State.Lookup+Lookup.Owner(a6), Selection.Spec+FileSpec.Owner(a4)
+	clr.l Selection.Spec+FileSpec.Origin(a4)
+	clr.l Selection.Spec+FileSpec.Derived(a4)
+	movea.l Selection.Replay(a4), a0
+	movea.l replay.State.Front(a0), a5
+	move.w frontend.Frame.RootFile(a5), Selection.Spec+FileSpec.RootFile(a4)
+	move.w #BODY, Selection.Spec+FileSpec.Policy(a4)
+	move.l a4, -(sp)
+	lea Selection.Spec(a4), a4
+	bsr.w constructReader
+	movea.l (sp)+, a4
+	bne.w acquiredFailure
+	move.l #1, Selection.Entered(a4)
+	move.l State.OpenHandle(a6), State.Current+Reader.Stream+lines.State.Handle(a6)
+	clr.l State.OpenHandle(a6)
+	movea.l a5, a0
+	jsr frontend.activate
+	bne.w acquiredFailure
+	bsr.w retainOrigin
+	bne.w acquiredFailure
+	move.l State.Captures+captures.State.Bytes(a6), Selection.Start(a4)
+	lea State.Captures(a6), a0
+	move.l State.Current+Reader.Owner(a6), d1
+	moveq #0, d2
+	jsr captures.newRegion
+	.CAPTURE_LIFE_REGION State.Captures+captures.State.Current(a6), State.Current+Reader.Owner(a6)
+	bne.w acquiredFailure
+	movea.l Selection.Replay(a4), a0
+	move.l State.Current+Reader.Origin(a6), d3
+	jsr replay.openChildListing
+	bne.w acquiredFailure
+	move.l d1, Selection.Slice(a4)
+	tst.l d2
+	beq.w readChild
+	move.l replay.State.Listing(a0), State.Current+Reader.Listing(a6)
+	move.l d1, State.Current+Reader.ListingSlice(a6)
+readChild
+	move.l State.Depth(a6), d6
+	bsr.w readPhysical
+	bne.w acquiredFailure
+	move.l State.Captures+captures.State.Bytes(a6), Selection.End(a4)
+	movea.l Selection.Replay(a4), a0
+	move.l Selection.Start(a4), d1
+	move.l Selection.End(a4), d2
+	move.l Selection.Slice(a4), d3
+	jsr replay.child
+	move.l d0, Selection.Status(a4)
+	bsr.w publishResult
+	bsr.w popReader
+	tst.l Selection.Status(a4)
+	bne.w restoreRegion
+	tst.l d0
+	bne.w saveFailure
+	tst.l State.Settings+Request.RetireChildren(a6)
+	beq.w restoreRegion
+	move.l Selection.Start(a4), d1
+	move.l Selection.End(a4), d2
+	cmp.l d1, d2
+	beq.w restoreRegion
+	lea State.Captures(a6), a0
+	jsr captures.retire
+	bra.w saveFailure
+acquiredFailure
+	move.l d0, Selection.Status(a4)
+	bsr.w publishResult
+	tst.l Selection.Entered(a4)
+	beq.w acquisitionClosed
+	; This is the only location copy-out: caller owner remains the emitter.
+	movea.l Selection.Replay(a4), a0
+	move.l replay.State.File(a0), d1
+	move.l State.Current+Reader.Origin(a6), d2
+	move.l State.Current+Reader.Line(a6), d3
+	jsr replay.physical
+acquisitionClosed
+	bsr.w closePending
+	bsr.w closeCurrent
+	bsr.w popReader
+	bra.w restoreRegion
+failed
+	move.l d0, Selection.Status(a4)
+	bsr.w publishResult
+	bsr.w closePending
+	bra.w done
+saveFailure
+	move.l d0, Selection.Status(a4)
+restoreRegion
+	lea State.Captures(a6), a0
+	move.l Selection.Region(a4), d1
+	jsr captures.select
+	tst.l Selection.Status(a4)
+	bne.w done
+	move.l d0, Selection.Status(a4)
+done
+	move.l Selection.Status(a4), d0
+	adda.l #SELECTION_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; materialize
+
+; replay.Binary ABI: A0=actual Front,A1=PRVM-selected plan,A2=Acquisition State.
+; D0/CCR=status; others kept. Author is Front.Origin, emitter/callsite come from
+; that Front's actual replay context. Own/close the asset handle on every path.
+binary	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a2, a6
+	movea.l a0, a5
+	suba.l #filedata.FRAME_BYTES, sp
+	movea.l sp, a4
+	move.l State.Settings+Request.Dos(a6), filedata.Frame.Dos(a4)
+	clr.l filedata.Frame.Handle(a4)
+	move.l frontend.Frame.Output(a5), filedata.Frame.Record(a4)
+	move.l abi.PRVM_FILE_PREFIX_BYTES(a1), filedata.Frame.PrefixBytes(a4)
+	movea.l frontend.Frame.Package(a5), a0
+	move.w package.Header.ByteDirective(a0), filedata.Frame.ByteName(a4)
+	clr.w filedata.Frame.Reserved(a4)
+	move.l #appendData, filedata.Frame.Callback(a4)
+	move.l a5, filedata.Frame.Context(a4)
+	movea.l a5, a0
+	bsr.w nameFromPlan
+	bne.w done
+	movea.l frontend.Frame.SourceContext(a5), a0
+	cmpa.l #0, a0
+	beq.w bad
+	move.l #abi.FILE_ACTION_BINARY, State.Lookup+Lookup.Kind(a6)
+	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
+	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
+	move.l frontend.Frame.Origin(a5), State.Lookup+Lookup.Author(a6)
+	lea State.Name(a6), a0
+	move.l a0, State.Lookup+Lookup.Name(a6)
+	bsr.w find
+	tst.l d0
+	bne.w bad
+	move.l State.OpenHandle(a6), filedata.Frame.Handle(a4)
+	clr.l State.OpenHandle(a6)
+	move.l State.Lookup+Lookup.Owner(a6), d1
+	lea State.Selected(a6), a0
+	bsr.w notifyAcquired
+	movea.l a4, a0
+	jsr filedata.stream
+	move.l d0, d7
+	move.l filedata.Frame.Handle(a4), d1
+	clr.l filedata.Frame.Handle(a4)
+	bsr.w closeHandle
+	move.l d0, d6
+	move.l d7, d0
+	bne.w done
+	tst.l d6
+	beq.w ioFailed
+	move.l d7, d0
+	bra.w done
+ioFailed
+	moveq #IO_FAILED, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	adda.l #filedata.FRAME_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; binary
+	.priv
+; file_data callback borrows only its actual Front and that Front's sink. No
+; acquisition state retains either owner or a record pointer after this call.
+appendData	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a1, a5
+	movea.l a0, a2
+	movea.l a5, a0
+	movea.l a2, a1
+	jsr frontend.data
+	bne.w done
+	movea.l frontend.Frame.SourceContext(a5), a6
+	movea.l a5, a1
+	move.l replay.State.Origin(a6), d1
+	movea.l replay.State.Sink(a6), a0
+	jsr sink.append
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; appendData
+
+; A6=State. Static pending requests use the physical owner/current source,
+; independent of any semantic replay or template definition context.
+enterStatic	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	suba.l #FILE_SPEC_BYTES, sp
+	movea.l sp, a4
+	move.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
+	move.l State.Current+Reader.Owner(a6), State.Lookup+Lookup.Owner(a6)
+	move.l State.PendingAuthor(a6), State.Lookup+Lookup.Author(a6)
+	move.l State.Current+Reader.Origin(a6), State.Lookup+Lookup.Active(a6)
+	lea State.PendingName(a6), a0
+	move.l a0, State.Lookup+Lookup.Name(a6)
+	bsr.w find
+	tst.l d0
+	bne.w bad
+	lea State.Selected(a6), a0
+	move.l a0, FileSpec.Path(a4)
+	move.l State.Current+Reader.Owner(a6), FileSpec.Owner(a4)
+	clr.l FileSpec.Origin(a4)
+	move.l State.Current+Reader.Derived(a6), FileSpec.Derived(a4)
+	move.w State.Current+Reader.RootFile(a6), FileSpec.RootFile(a4)
+	move.w #CONFIGURE_RECORDS, FileSpec.Policy(a4)
+	movea.l State.Current+Reader.Front(a6), a5
+	move.l State.Current+Reader.ListingFlags(a6), d7
+	tst.w State.Scanner+Scanner.ListingIncludeSeen(a6)
+	beq.w listingChildReady
+	moveq #capture.LISTING_NO_COUNT, d7
+listingChildReady
+	move.l State.Lookup+Lookup.Active(a6), d3
+	bsr.w pushReader
+	bne.w bad
+	bsr.w constructReader
+	bne.w bad
+	move.l d7, State.Current+Reader.ListingFlags(a6)
+	move.l State.OpenHandle(a6), State.Current+Reader.Stream+lines.State.Handle(a6)
+	clr.l State.OpenHandle(a6)
+	bsr.w retainOrigin
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	adda.l #FILE_SPEC_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; enterStatic

@@ -194,6 +194,8 @@ digitReady
 	move.l d1, d0
 	sub.w layout.State.Base(a6), d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	bsr.w lookupOriginEntry
+	beq.w bad
 	move.w #KIND_NAMESPACE, records.Entry.ScopeKind(a3)
 	.VIEW_WRITE a6, a3, bad
 	move.l d1, d0
@@ -217,8 +219,14 @@ done
 ; D1/D3/A0/A3 scratch. Namespace identity is independent of DECLARED: an
 ; operand opener creates no value, and can reopen a path or share a symbol name.
 openScope	.block
-	addq.l #5, a0
 	move.l d7, d3
+	bra.w operand
+; A suppressed label can name the scope without being declared as a value.
+lexicalName
+	move.l d7, d3
+	moveq #-1, d7
+operand
+	addq.l #5, a0
 	cmpa.l a4, a0
 	beq.w labelScope
 	cmpi.w #KIND_NAMESPACE, d2
@@ -236,7 +244,23 @@ openScope	.block
 	bra.w label
 labelScope
 	tst.l d3
-	bmi.w bad  ; anonymous scopes are unsupported
+	bpl.w label
+	cmpi.w #KIND_BLOCK, d2
+	bne.w bad
+	; Reuse the bounded anonymous identity allocator. Re-enter through the
+	; common scope metadata path so parent/kind/visibility match named blocks.
+	moveq #0, d3
+	move.w layout.State.Current(a6), d3
+	bsr.w anonymousRepeat
+	bne.w bad
+	moveq #0, d0
+	move.w layout.State.Current(a6), d0
+	beq.w bad
+	subq.w #1, d0
+	move.w d3, layout.State.Current(a6)
+	move.l d0, d3
+	add.w layout.State.Base(a6), d3
+	bra.w enter
 label
 	tst.l d7
 	bmi.w noLabel
@@ -261,6 +285,8 @@ enter
 	bhs.w bad
 	move.l d0, d1
 	.VIEW_READ a6, d1, a3, ViewFrame.Entry3, a6, bad
+	bsr.w lookupOriginEntry
+	beq.w bad
 	; Only opening a path owns its parent metadata. A later qualified value
 	; declaration must not change an existing namespace's lexical parent.
 	move.w layout.State.Current(a6), records.Entry.Owner(a3)
@@ -268,6 +294,12 @@ enter
 	move.w modules.State.Visibility(a0), d1
 	lsl.w #8, d1
 	or.w d2, d1
+	cmpi.w #KIND_BLOCK, d2
+	bne.w kindReady
+	btst #LEXICAL_BLOCK_BIT, d5
+	beq.w kindReady
+	ori.w #records.HYGIENE_SCOPE, d1
+kindReady
 	move.w d1, records.Entry.ScopeKind(a3)
 	.VIEW_WRITE a6, a3, bad
 	addq.w #1, d0
@@ -293,7 +325,7 @@ closeScope	.block
 	subq.w #1, d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
 	move.w records.Entry.ScopeKind(a3), d0
-	andi.w #$ff, d0
+	andi.w #records.SCOPE_KIND_MASK, d0
 	cmp.w d0, d2
 	bne.w bad
 	move.w records.Entry.ScopeKind(a3), d0
@@ -310,6 +342,45 @@ bad
 	rts
 	.bend  ; closeScope
 
+; A0=normalized address label,A5=record,A6=scope. Retain a conditional
+; first address candidate or share the name with an existing readonly value.
+; D0/CCR=status. The final label-only record retains that role for layout.
+declareDeferredNamespaceLabel	.block
+	movem.l d2/a3, -(sp)
+	tst.b 3(a0)
+	bne.w bad
+	moveq #0, d2
+	move.w 1(a0), d2
+	sub.w layout.State.Base(a6), d2
+	bcs.w bad
+	cmp.w layout.State.Count(a6), d2
+	bhs.w bad
+	.VIEW_READ a6, d2, a3, ViewFrame.Entry3, a6, bad
+	bsr.w lookupOriginEntry
+	beq.w bad
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
+	bne.w existing
+	bsr.w declare
+	bne.w done
+	.VIEW_READ a6, d2, a3, ViewFrame.Entry3, a6, bad
+	ori.w #records.CONDITIONAL_VALUE, records.Entry.Flags(a3)
+	.VIEW_WRITE a6, a3, bad
+	bra.w good
+existing
+	move.w records.Entry.Flags(a3), d0
+	andi.w #records.MUTABLE+records.STRUCT_TYPE+records.LABEL_VALUE+records.CONDITIONAL_VALUE+records.COMPOUND_LABEL, d0
+	bne.w bad
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/a3
+	tst.l d0
+	rts
+	.bend  ; declareDeferredNamespaceLabel
+
 ; A0=name token, A6=state. D0/status, D1/A3 scratch; other registers kept.
 declare	.block
 	cmpi.b #1, 3(a0)
@@ -322,7 +393,9 @@ declare	.block
 	bhs.w bad
 	move.l d0, d1
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
-	btst #0, records.Entry.Flags+1(a3)
+	bsr.w lookupOriginEntry
+	beq.w bad
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w firstDeclaration
 	cmpi.b #source.TOKEN_CONDITIONAL_DECLARATION, 4(a0)
 	beq.w ignored

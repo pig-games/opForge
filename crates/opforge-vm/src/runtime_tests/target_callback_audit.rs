@@ -53,6 +53,44 @@ fn target_callback_refusal_prevents_invocation_and_package_fallback() {
 }
 
 #[test]
+fn source_instruction_resolution_applies_dialect_within_the_callback_boundary() {
+    let model = HierarchyExecutionModel::from_registry(&parity_registry()).unwrap();
+    let operands = [Expr::Number("4660".to_string(), Span::default())];
+    let ctx = TestAssemblerContext::new();
+    let encode = |dialect| {
+        model
+            .encode_source_instruction_from_exprs_with_effects(
+                "z80", dialect, "JP", &operands, &ctx,
+            )
+            .map(|result| result.map(|(bytes, _)| bytes))
+    };
+    assert_eq!(
+        model
+            .encode_instruction_from_exprs("z80", None, "JP", &operands, &ctx)
+            .unwrap(),
+        Some(vec![0xf2, 0x34, 0x12])
+    );
+    assert_eq!(
+        encode(Some("intel8080")).unwrap(),
+        Some(vec![0xf2, 0x34, 0x12])
+    );
+    {
+        let _session = audit::install(Mode::Report);
+        assert_eq!(encode(None).unwrap(), Some(vec![0xc3, 0x34, 0x12]));
+        let report = audit::snapshot().unwrap();
+        let attempts = report["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["boundary"], "family_candidate_resolver");
+        assert_eq!(attempts[0]["count"], 1);
+    }
+    let _session = audit::install(Mode::Refuse);
+    assert!(encode(None)
+        .unwrap_err()
+        .to_string()
+        .contains("family_candidate_resolver"));
+}
+
+#[test]
 fn target_callback_audit_distinguishes_surface_parsing_from_shared_emission() {
     let model =
         HierarchyExecutionModel::from_registry(&mos6502_and_motorola68000_registry()).unwrap();

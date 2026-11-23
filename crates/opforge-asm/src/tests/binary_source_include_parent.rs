@@ -177,7 +177,13 @@ fn volume_cli(files: &[(&str, &str)], roots: &[&str], expected: Option<&[u8]>) {
     )
     .unwrap();
     let image = assemble_cli(&root, &build);
-    let package = fs::read(build.output_dir.join("packages/m6502--transparent.bin")).unwrap();
+    let archive = fs::read(build.output_dir.join("cpu-support/mos6502/m6502.opn")).unwrap();
+    let common = fs::read(build.output_dir.join("cpu-support/mos6502/common.opn")).unwrap();
+    let package = crate::native_package_build::checked_archive_capsule(
+        &common,
+        &archive,
+        "m6502--transparent",
+    );
     let mut guest: Vec<_> = files
         .iter()
         .map(|(path, source)| OpforgeNativeCliGuestFile {

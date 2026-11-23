@@ -98,17 +98,17 @@ pub(super) fn negative_cases() -> Vec<NegativeMetadataCase> {
 
 #[test]
 fn compact_cli_metadata_block_oracles() {
-    let root = scratch();
-    let _cleanup = EphemeralArtifactDir(root.clone());
+    let scratch = scratch();
+    let root = &scratch.0;
     for case in cases() {
-        rust_oracle(&root, &case);
+        rust_oracle(root, &case);
     }
 }
 
 #[test]
 fn compact_cli_metadata_block_rejection_oracles() {
-    let root = scratch();
-    let _cleanup = EphemeralArtifactDir(root.clone());
+    let scratch = scratch();
+    let root = &scratch.0;
     for case in negative_cases() {
         let input = root.join("entry.asm");
         fs::write(&input, case.source).unwrap();

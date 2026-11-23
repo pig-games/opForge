@@ -8,7 +8,7 @@ boundary smoke checks prove request/state behavior, not full expression AST pari
 ## Summary
 
 This specification defines the first native buffer ABI for the AmigaOS-native
-`68020` baseline implementation of the opasm statement parser VM v2.
+`68020` baseline implementation of the opasm statement parser VM v1.
 
 The native entry symbol is `prvmRun68000`. The symbol name follows the
 existing tokenizer-native naming family while the first implementation target
@@ -18,12 +18,12 @@ The scope is deliberately narrow: one newline-free source line, caller-owned
 source/token/lexeme input buffers, caller-owned result/diagnostic/resume
 buffers, and deterministic status returns that let host-side tests compare the
 decoded native result against the Rust `parse_statement_line_with_model` path.
-Experimental entry 3 instead accepts one packed record. Its payload bytes may
-contain `0x0A` or `0x0D`; they are binary data, not source-line separators.
+Generated macro calls use entry 2 with transient TKVM records. Packed file/data
+services instead validate their own binary inputs through the service dispatcher.
 
 ## Problem
 
-The Rust PRVM v2 implementation is now the behavioral authority for delegated
+The Rust PRVM v1 implementation is now the behavioral authority for delegated
 opasm statement parsing, but the native AmigaOS path cannot begin safely until
 the memory and host-bridge contract is explicit.
 
@@ -115,7 +115,7 @@ record. It must never parse the expression locally.
 
 The first native call shape is:
 
-- `A0`: pointer to a `PRVM_REQUEST_FRAME_V1` record
+- `A0`: pointer to a `PRVM_REQUEST_FRAME` record
 - `D0`: size of the request frame in bytes
 
 Return-register contract:
@@ -139,41 +139,44 @@ ABI can grow without consuming more call registers.
 
 ### Request Frame
 
-`PRVM_REQUEST_FRAME_V1` is 112 bytes.
+The native `PRVM_REQUEST_FRAME` occupies 106 bytes. Producers and executors
+use the same compiled layout. A caller that places a four-byte-aligned owner
+after the frame must round up the next address independently. Padding between
+owners does not count toward the request size. Rust validates the parser
+contract when reading a canonical package. BS40 identifies the prepared native
+container.
 
 | Offset | Size | Field | Meaning |
 |---|---:|---|---|
 | `0` | 4 | `magic` | ASCII `OPRP` (`0x4F505250`). |
-| `4` | 2 | `abi_version` | Must be `1`. |
-| `6` | 2 | `frame_size` | Must be at least `112`. |
-| `8` | 2 | `call_mode` | `0` start, `1` resume after expression result. |
-| `10` | 2 | `entry_kind` | `1` delegated opasm statement; `2` initial macro descriptors; `3` packed macro boundaries; `4` raw call fragments. |
-| `12` | 4 | `line_num` | Source line number for spans and diagnostics. |
-| `16` | 4 | `source_ptr` | Pointer to newline-free source bytes, or a complete packed record for entry 3. |
-| `20` | 4 | `source_len` | Source byte length. |
-| `24` | 4 | `token_ptr` | Pointer to input token records. |
-| `28` | 4 | `token_count` | Number of complete input token records. |
-| `32` | 2 | `token_record_size` | Must be `20` for lexical input; unused by entry 3. |
-| `34` | 2 | `reserved0` | Must be `0`; ignored by readers. |
-| `36` | 4 | `lexeme_ptr` | Pointer to token lexeme bytes. |
-| `40` | 4 | `lexeme_len` | Valid lexeme byte length. |
-| `44` | 4 | `program_ptr` | Pointer to parser VM bytecode. |
-| `48` | 4 | `program_len` | Parser VM bytecode length in bytes. |
-| `52` | 4 | `result_ptr` | Pointer to result/event output records. |
-| `56` | 4 | `result_capacity` | Result buffer capacity in bytes. |
-| `60` | 4 | `diagnostic_ptr` | Pointer to diagnostic records. |
-| `64` | 4 | `diagnostic_capacity` | Diagnostic buffer capacity in bytes. |
-| `68` | 4 | `resume_ptr` | Pointer to resume-state bytes. |
-| `72` | 4 | `resume_capacity` | Resume-state buffer capacity in bytes. |
-| `76` | 4 | `expr_request_ptr` | Pointer to one expression-request record. |
-| `80` | 4 | `expr_request_size` | Must be at least `32`. |
-| `84` | 4 | `expr_result_ptr` | Pointer to expression-result slot records. |
-| `88` | 4 | `expr_result_count` | Number of expression-result slot records. |
-| `92` | 4 | `parser_contract_version` | Expected PRVM opcode/contract version. |
-| `96` | 4 | `step_budget` | Maximum native interpreter steps for this call. |
-| `100` | 4 | `flags` | Must be `0` for v0.1. |
-| `104` | 4 | `reserved1` | Must be `0`; ignored by readers. |
-| `108` | 4 | `reserved2` | Must be `0`; ignored by readers. |
+| `4` | 2 | `frame_size` | Must be at least `106`. |
+| `6` | 2 | `call_mode` | `0` start, `1` resume after expression result. |
+| `8` | 2 | `entry_kind` | `1` delegated opasm statement; `2` macro descriptors; `4` raw call fragments. |
+| `10` | 4 | `line_num` | Source line number for spans and diagnostics. |
+| `14` | 4 | `source_ptr` | Pointer to source bytes; selected services own their input interpretation. |
+| `18` | 4 | `source_len` | Source byte length. |
+| `22` | 4 | `token_ptr` | Pointer to input token records. |
+| `26` | 4 | `token_count` | Number of complete input token records. |
+| `30` | 2 | `token_record_size` | Must be `20` for lexical input; unused by raw fragment entry 4. |
+| `32` | 2 | `reserved0` | Must be `0`; ignored by readers. |
+| `34` | 4 | `lexeme_ptr` | Pointer to token lexeme bytes. |
+| `38` | 4 | `lexeme_len` | Valid lexeme byte length. |
+| `42` | 4 | `program_ptr` | Pointer to parser VM bytecode. |
+| `46` | 4 | `program_len` | Parser VM bytecode length in bytes. |
+| `50` | 4 | `result_ptr` | Pointer to result/event output records. |
+| `54` | 4 | `result_capacity` | Result buffer capacity in bytes. |
+| `58` | 4 | `diagnostic_ptr` | Pointer to diagnostic records. |
+| `62` | 4 | `diagnostic_capacity` | Diagnostic buffer capacity in bytes. |
+| `66` | 4 | `resume_ptr` | Pointer to resume-state bytes. |
+| `70` | 4 | `resume_capacity` | Resume-state buffer capacity in bytes. |
+| `74` | 4 | `expr_request_ptr` | Pointer to one expression-request record. |
+| `78` | 4 | `expr_request_size` | Must be at least `30`. |
+| `82` | 4 | `expr_result_ptr` | Pointer to expression-result slot records. |
+| `86` | 4 | `expr_result_count` | Number of expression-result slot records. |
+| `90` | 4 | `step_budget` | Maximum native interpreter steps for this call. |
+| `94` | 4 | `flags` | Must be `0` for v0.1. |
+| `98` | 4 | `reserved1` | Must be `0`; ignored by readers. |
+| `102` | 4 | `reserved2` | Must be `0`; ignored by readers. |
 
 For statement entry 1, pointer fields may be `0` only when their matching length or capacity is `0`
 and the field is not required for the requested operation. Required nonzero
@@ -184,14 +187,39 @@ pointers for `call_mode = 0` are `source_ptr`, `token_ptr` when `token_count >
 `entry_kind` values:
 
 - `1`: delegated opasm statement request
-- `2`: experimental initial macro descriptor request, described below
-- `3`: experimental packed macro boundary request, described below
+- `2`: macro descriptor request, described below
 - `4`: experimental raw call-fragment request, described below
 
-All other values are entry-boundary violations. Statement entry 1 continues to
-reject macro descriptor programs; entries 2, 3 and 4 do not accept expression resumes.
-Shared frame/status/result definitions are owned by `opforge.vm.prvm.abi`;
-statement resume internals remain owned by `opforge.vm.prvm.runtime`. Macro entries
+These three values are accepted by `prvmRun68000`. Its statement interpreter
+supports START and RESUME. Its other two entries delegate to
+`opforge.vm.prvm.macro_runtime.run`, the START-only service dispatcher. Direct
+callers of that dispatcher can also select file (5), data (6), metadata (7),
+target bootstrap (8), declaration (9) and text (10). Each service owns its
+program grammar, flag interpretation and result bounds. An unrecognized entry
+returns ENTRY_BOUNDARY at the statement entry and INVALID_ARGUMENT at the
+service dispatcher. At the statement interpreter, bad magic, a short declared
+frame or an invalid call mode takes precedence over an unsupported entry.
+
+The native [request validator](../native/motorola68000/amigaos/vm/prvm/request.asm)
+checks the OPRP magic and the minimum declared size. The eight START-only services
+also use it to check the supplied byte count, expected entry kind and call mode.
+Both dispatchers reject a negative supplied byte count. Direct services compare
+it as unsigned. Entries 4 through 10 reject odd frame addresses. Entry 2 has no alignment check of its own. Payload validation, including flags and
+program errors, stays with the selected entry.
+
+The file, data, metadata, declaration and text services each choose where to
+charge a step. Their [shared tick routine](../native/motorola68000/amigaos/vm/prvm/packed_tick.i)
+decrements a positive budget once. At zero it returns BUDGET_EXCEEDED (12)
+and preserves the service’s current error offset in D2.
+
+Entry 8 has an existing wire discrepancy. The native CLI writes the token
+stride as a single big-endian longword at offset 30, and the target-bootstrap
+service reads it the same way. It accepts `00 00 00 14` there. The documented
+word stride and zero padding (`00 14 00 00`) return INVALID_ARGUMENT for
+this entry. This field is outside the shared header check.
+
+`opforge.vm.prvm.abi` defines the shared frame, statuses and results.
+`opforge.vm.prvm.runtime` owns the statement resume state. Macro entries
 require source/program/result pointers and do not require statement diagnostics,
 resume or expression slots. Entry 3 additionally requires zero token pointer/count.
 
@@ -215,7 +243,7 @@ The v0.1 PRVM status codes and return-register meanings are:
 | `3` | `PRVM_STATUS_ENTRY_BOUNDARY` | `entry_kind` is not a supported entry. | `0`. | `0`. | `0`. |
 | `4` | `PRVM_STATUS_INVALID_ARGUMENT` | Request frame, pointer, capacity, or mode is invalid. | `0`. | `0`. | `0`. |
 | `5` | `PRVM_STATUS_INVALID_TOKEN` | Token record or lexeme reference is malformed. | `0`. | Offending token index, or `0` if unavailable. | `0`. |
-| `6` | `PRVM_STATUS_INVALID_PROGRAM` | Parser contract or bytecode is invalid for v0.1. | `0`. | Current token cursor, or `0` before execution. | `0`. |
+| `6` | `PRVM_STATUS_INVALID_PROGRAM` | Invalid parser bytecode. | `0`. | Current token cursor, or `0` before execution. | `0`. |
 | `7` | `PRVM_STATUS_OUTPUT_OVERFLOW` | Result, diagnostic, expression-request, or resume capacity was exceeded. | Fully committed record count for the buffer being written, or `0` for expression-request/resume overflow. | Current token cursor. | Fully committed bytes for the buffer being written, or `0` for expression-request/resume overflow. |
 | `8` | `PRVM_STATUS_DIAGNOSTIC` | Parser failed with one or more committed diagnostics. | Diagnostic record count. | Current token cursor. | Diagnostic bytes committed. |
 | `9` | `PRVM_STATUS_UNSUPPORTED_OPCODE` | Bytecode uses an opcode outside the implemented native slice. | `0`. | Current token cursor. | `0`. |
@@ -335,7 +363,7 @@ Diagnostic codes:
 | `2` | malformed operand separator |
 | `3` | unexpected trailing token |
 | `4` | parser ended without result |
-| `5` | parser VM contract or opcode version mismatch |
+| `5` | reserved diagnostic number |
 | `6` | parser checkpoint depth exceeded |
 | `7` | forbidden cross-contract opcode |
 | `8` | misrouted opcore directive |
@@ -349,20 +377,19 @@ must preserve span fields and any message text it emits.
 ### Expression Pause/Resume Protocol
 
 Native PRVM requests Rust/opcore expression parsing by writing exactly one
-32-byte `PRVM_EXPR_REQUEST_V2` record and returning
+30-byte `PRVM_EXPR_REQUEST` record and returning
 `PRVM_STATUS_EXPR_REQUEST`.
 
 | Offset | Size | Field | Meaning |
 |---|---:|---|---|
-| `0` | 2 | `request_version` | Must be `2`; older requests are rejected. |
-| `2` | 2 | `range_mode` | `0` explicit static range; `1` scanned dynamic boundary. Other values are invalid. |
-| `4` | 4 | `operand_index` | Zero-based range ordinal within the active scan. |
-| `8` | 4 | `expr_slot_index` | Expression-result slot the host must fill. |
-| `12` | 4 | `start_token` | Inclusive token index for Rust/opcore expression parsing. |
-| `16` | 4 | `end_token` | Exclusive token index for Rust/opcore expression parsing. |
-| `20` | 4 | `boundary_line` | Boundary span line used when range is empty. |
-| `24` | 4 | `boundary_col_start` | Boundary start column. |
-| `28` | 4 | `boundary_col_end` | Boundary exclusive end column. |
+| `0` | 2 | `range_mode` | `0` explicit static range; `1` scanned dynamic boundary. Other values are invalid. |
+| `2` | 4 | `operand_index` | Zero-based range ordinal within the active scan. |
+| `6` | 4 | `expr_slot_index` | Expression-result slot the host must fill. |
+| `10` | 4 | `start_token` | Inclusive token index for Rust/opcore expression parsing. |
+| `14` | 4 | `end_token` | Exclusive token index for Rust/opcore expression parsing. |
+| `18` | 4 | `boundary_line` | Boundary span line used when range is empty. |
+| `22` | 4 | `boundary_col_start` | Boundary start column. |
+| `26` | 4 | `boundary_col_end` | Boundary exclusive end column. |
 
 The host bridge must parse exactly `tokens[start_token..end_token]` through the
 existing Rust/opcore expression parser. It must not widen the range to the rest
@@ -399,21 +426,18 @@ the native ABI does not serialize expression-error message text in v0.1.
 
 `PRVM_STATUS_EXPR_REQUEST` requires native PRVM to commit enough resume state to
 continue deterministically after the host fills the expression-result slot.
-Resume state is native-owned opaque bytes. Its latest version is 2 and its
-current record size is 468 bytes; no version-1 resume executor is retained. The
-first 16 bytes remain a stable header:
+Resume state is native-owned opaque bytes. The current record occupies 466 bytes. Its first 14 bytes identify the continuation:
 
 | Offset | Size | Field | Meaning |
 |---|---:|---|---|
 | `0` | 4 | `magic` | ASCII `PRRS` (`0x50525253`). |
-| `4` | 2 | `resume_version` | Must be `2`. |
-| `6` | 2 | `record_size` | Must be `468`; the caller capacity must be at least this size. |
-| `8` | 4 | `continuation_id` | Native continuation identifier. |
-| `12` | 4 | `requested_expr_slot` | Slot index requested before pause. |
+| `4` | 2 | `record_size` | Must be `466`; the caller capacity must be at least this size. |
+| `6` | 4 | `continuation_id` | Native continuation identifier. |
+| `10` | 4 | `requested_expr_slot` | Slot index requested before pause. |
 
 The remaining prefix stores the program continuation as an offset, cursor,
 result count, operand count and pending token range. A 428-byte native state
-snapshot follows at offset 40. It retains loaded-token/label metadata, completion
+snapshot follows at offset 38. It retains loaded-token/label metadata, completion
 and predicate state, cumulative step count, scan origin/end/next/ordinal and all
 four bounded parser checkpoints. It contains offsets and values, not pointers.
 Callers allocate using the runtime
@@ -441,13 +465,13 @@ Unsupported newline input:
 
 Non-delegated entry request:
 
-- If `entry_kind` is not `1`, `2`, `3` or `4`, `prvmRun68000` must return
+- If `entry_kind` is not `1`, `2` or `4`, `prvmRun68000` must return
   `PRVM_STATUS_ENTRY_BOUNDARY` and must not execute parser bytecode.
 
 Invalid request frame:
 
-- Invalid magic, undersized frame, unsupported ABI version, impossible pointer
-  and capacity combinations, unsupported `call_mode`, or nonzero reserved fields
+- Invalid magic, undersized frame, impossible pointer
+  and capacity combinations, unsupported `call_mode`, or unsupported flags
   must return `PRVM_STATUS_INVALID_ARGUMENT`.
 
 Malformed token records:
@@ -477,13 +501,13 @@ Expression result missing on resume:
 
 Invalid resume state:
 
-- Missing `PRRS` magic, unsupported resume version, mismatched continuation, or
+- Missing `PRRS` magic, incorrect record size, mismatched continuation, or
   state that does not match the current request must return
   `PRVM_STATUS_INVALID_RESUME`.
 
 Unsupported native opcode during early implementation slices:
 
-- Until native opcode coverage reaches the full Rust PRVM v2 authority corpus,
+- Until native opcode coverage reaches the full Rust PRVM v1 authority corpus,
   unsupported but otherwise valid parser opcodes must return
   `PRVM_STATUS_UNSUPPORTED_OPCODE` rather than silently diverging.
 
@@ -530,19 +554,18 @@ The first host-side ABI tests derived from this spec should decode:
 
 No open questions block v0.1. Later work items may revise this specification if
 host-side decode tests prove that additional result record kinds or expression
-slot metadata are required for Rust PRVM v2 parity.
+slot metadata are required for Rust PRVM v1 parity.
 
 ## Experimental macro descriptor entry
 
 Compact clients can call `opforge.vm.prvm.macro_runtime.run` directly with A0/D0
-and the register contract above. It accepts only entries 2, 3 and 4, validates the
-request pointer and available frame size, then delegates all program/request
-validation to the selected executor. The general `prvmRun68000` entry delegates
-these entries to the same wrapper. One optional VM profiling invocation surrounds
-each macro service call. The thin entry has no statement interpreter or resume
+and the register contract above. It validates the request pointer and available
+frame size, then dispatches entries 2 through 10 to their executors. The general
+`prvmRun68000` entry delegates entries 2 through 4 to the same wrapper. One optional
+VM profiling invocation surrounds each macro service call. The thin entry has no statement interpreter or resume
 storage; it changes linkage, not the frame ABI or macro bytecode contract.
 
-Entry 2 uses frame ABI 1 and parser contract version 2, with `call_mode = 0`.
+Entry 2 requires `call_mode = 0`.
 The required inputs are immutable original source bytes, ordered initial lexical
 records and a package-selected descriptor program. Token columns remain one-based
 byte offsets; the service consumes their spans, not decoded string lexemes.
@@ -593,44 +616,30 @@ default has an explicit empty span; it differs from an absent default.
 
 Hosts bind identities and copy VM-selected spelling fragments; they must not
 resplit commas, scan equals, trim whitespace or decode original spelling again.
-This service is not yet connected to compact capsule/template storage. Its
-[active migration plan](plans/compact-frontend-vm-boundary.md#macro-descriptor-service-checkpoint)
-tracks the retained consumers and native proof limits.
+This service is connected to physical and generated compact macro plans. The
+[frontend contract](plans/compact-frontend-vm-boundary.md) describes retained
+consumers and proof limits.
 
 
-## Experimental packed macro boundary entry
+## Generated macro-call integration
 
-Entry 3 uses contract version 2 and the same 112-byte request frame. `source_ptr`
-selects one complete compact record of 4–256 bytes, with an exact byte-length
-header; `token_ptr` and `token_count` must be zero. String and composite payloads
-are opaque. A flag-32 plan trailer is validated and excluded from grammar input.
+Generated arguments are tokenized once with a transient `.x ` grammar prefix.
+The ordinary entry-2 call program, including outer-parenthesis and leading-comma
+policy, selects the argument and spelling spans. Those same lexical records feed
+operand packing. The adapter retains the writer's complete token-to-packed map,
+including the terminal boundary and shared starts for composite recipes, and
+translates descriptor ordinals into packed offsets through ordinary plan creation.
 
-Package operations `0x84` (envelope flags), `0x85` (delimiter policy, separator),
-`0x83` (publication) and `0x00` (end) select the grammar. Envelope flags 1/2/4
-allow an optional label, outer parentheses and leading comma. Packed policy 2
-uses a matched delimiter stack, bounded to 16, and rejects unbalanced completion;
-separator 4 is comma. This preserves the compact invocation acceptance policy.
-The initial spelling descriptor entry retains its separately selected saturated
-depth policy. Invalid policies and opcode sequences fail explicitly.
-
-Line/argument records retain kinds 8/9 and the 32-byte descriptor layout. Their
-token start/end fields are half-open **packed byte offsets**, rather than lexical
-token ordinals. Source start/end initially select the same packed regions. The
-line label auxiliary is a packed byte offset or the absent sentinel. Publication
-is atomic, bounded to 64 records, and leaves the caller buffer untouched on error.
-
-For generated calls, a separate spelling service invokes the configured TKVM and
-entry 2 on a private transient list fragment, with comments-only envelope flags 8.
-The host merges spelling spans with entry-3 packed spans only when record counts
-and kinds agree. Those temporary lexical records never replace executable packed
-tokens. The host copies selected spelling and converts initial lexical ordinals
-(including optional label/type fields) to packed offsets. Stored plans contain
-only offsets and arena handles; native request-frame pointers are transient.
-
+The synthetic head supplies grammar shape only; the actual bound numeric head
+and optional label remain in the execution record. Selected spelling is copied
+into the plan arena; fragment recipes preserve declaration context. Request
+pointers and temporary spelling do not enter serialized plans. Entry 3 and its
+packed inventory program, separate spelling lexer and ordinal merger are removed.
+Unrecognized-entry rejection applies to 3; no compatibility executor remains.
 
 ## Experimental generated-call fragment entry
 
-Entry 4 uses the same 112-byte frame, ABI 1 and parser contract 2, with start
+Entry 4 uses the same 106-byte frame with start
 mode, zero flags and no lexical tokens. Source is the selected raw call-list
 spelling, at most 253 bytes. This service recognizes fragments; it does not bind
 formal names, expand values, decode strings or scan inserted text.

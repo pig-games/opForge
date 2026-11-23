@@ -328,7 +328,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-loop             017A      prv  lbl 
+z80_allmodes.loop  017A      prv  lbl 
 
 Total memory is 472 bytes
 

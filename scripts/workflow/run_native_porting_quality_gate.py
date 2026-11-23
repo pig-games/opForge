@@ -29,6 +29,7 @@ def commands(root: Path, staged: bool) -> list[list[str]]:
         if staged:
             command.append("--staged")
         result.append(command)
+    result.append([sys.executable, str(root / "scripts/generate_ofma_layout.py"), "--check"])
     result.append(["make", "native-68000-format-check"])
     return result
 

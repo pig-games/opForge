@@ -287,6 +287,180 @@ pub(crate) fn assemble_cli(root: &Path, build: &NativePackageBuild) -> Vec<u8> {
     assemble_cli_with_defines(root, build, &[])
 }
 
+#[test]
+#[ignore = "fresh native CLI definition proof; requires configured FS-UAE"]
+fn compact_cli_defines() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = scratch();
+    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let image = fs::read(
+        std::env::var_os("OPFORGE_CLI_DEFINES_IMAGE").expect("set OPFORGE_CLI_DEFINES_IMAGE"),
+    )
+    .unwrap();
+    let packages = crate::native_package_build::test_family_packages(&["mos6502", "motorola68000"]);
+    let mut failures = Vec::new();
+    for cpu in ["6502", "68020"] {
+        let body = format!(
+            ".module main\n.cpu {cpu}\n\
+             .ifdef Flag\n.use dependency as dep\n.include \"chosen.inc\"\n\
+             .elseif Other\n.byte Amount\n.else\n.byte $ee\n.endif\n\
+             .ifdef Unavailable\n.include \"unavailable.inc\"\n.endif\n\
+             .ifndef Missing\n.byte 9\n.endif\n.endmodule\n"
+        );
+        let dependency =
+            format!(".module dependency\n.cpu {cpu}\n.pub\nvalue = Amount+3\n.endmodule\n");
+        let chosen = b".byte aMoUnT*4,Default,dep.value\n.text \"Amount\" ; Amount\n\
+            .macro emit(value)\nAmount = $11\n.byte Amount,.value\n.endmacro\n.emit Amount\n\
+            .ifdef Sp\n.byte 31\n.endif\n.ifdef A7\n.byte $fe\n.endif\n";
+        let tree = [
+            ("entry.asm", body.as_bytes()),
+            ("dependency.asm", dependency.as_bytes()),
+            ("chosen.inc", chosen),
+        ];
+        for (name, defs, flags, expected) in [
+            ("control", &[][..], "", &[0xee, 9][..]),
+            (
+                "defines",
+                &["Flag=0", "Amount=8", "amount=2+3", "Default", "SP=0"][..],
+                "-DFlag=0 --define Amount=8 -D amount=2+3 --define=Default -D SP=0",
+                &[14, 1, 8, b'A', b'm', b'o', b'u', b'n', b't', 17, 5, 31, 9][..],
+            ),
+            (
+                "elseif",
+                &["Other=", "Amount=(2 + 3)"][..],
+                "--define=Other= -D\"Amount=(2 + 3)\"",
+                &[5, 9][..],
+            ),
+        ] {
+            let compare_cache = name == "defines";
+            let name = format!("cli-defines-{cpu}-{name}");
+            let case_dir = dir.join(&name);
+            fs::create_dir(&case_dir).unwrap();
+            for (relative, bytes) in tree {
+                fs::write(case_dir.join(relative), bytes).unwrap();
+            }
+            let input = case_dir.join("entry.asm");
+            let output = case_dir.join("output.bin");
+            let rust_oracle = |defines: &[&str]| {
+                let mut argv = vec![
+                    "opforge",
+                    input.to_str().unwrap(),
+                    "--cpu",
+                    cpu,
+                    "--bin",
+                    output.to_str().unwrap(),
+                ];
+                for define in defines {
+                    argv.extend(["-D", define]);
+                }
+                let cli = Cli::parse_from(argv);
+                let config = validate_cli(&cli).unwrap();
+                run_with_validated_cli_with_context(&cli, &config).unwrap();
+                fs::read(&output).unwrap()
+            };
+            let oracle = rust_oracle(defs);
+            assert_eq!(oracle, expected, "{name}");
+            let prefix = format!("--cpu {cpu} Work:entry.asm -P Work:cpu-support");
+            let mut command = format!("{prefix} --bin Work:output.bin {flags}");
+            let mut artifacts = vec![OpforgeNativeCliExpectedArtifact {
+                relative_path: "Work/output.bin",
+                rust_oracle: &oracle,
+            }];
+            let changed_oracle;
+            if compare_cache {
+                let mut changed_defs = defs.to_vec();
+                changed_defs.push("Amount=6");
+                changed_oracle = rust_oracle(&changed_defs);
+                assert_ne!(changed_oracle, oracle);
+                command.push_str(&format!(
+                    " >Work:cold.txt\nEcho $RC >Work:cold.rc\n\
+                     Work:build/opforge {prefix} --bin Work:warm.bin {flags} >Work:warm.txt\n\
+                     Echo $RC >Work:warm.rc\n\
+                     Work:build/opforge {prefix} --bin Work:changed.bin {flags} -DAmount=6 >Work:changed.txt *>Work:changed.progress\n\
+                     Echo $RC >Work:changed.rc\nC:Type Work:changed.txt\nC:Type Work:changed.progress"
+                ));
+                artifacts.extend([
+                    OpforgeNativeCliExpectedArtifact {
+                        relative_path: "Work/cold.rc",
+                        rust_oracle: b"0\n",
+                    },
+                    OpforgeNativeCliExpectedArtifact {
+                        relative_path: "Work/warm.rc",
+                        rust_oracle: b"0\n",
+                    },
+                    OpforgeNativeCliExpectedArtifact {
+                        relative_path: "Work/changed.rc",
+                        rust_oracle: b"0\n",
+                    },
+                    OpforgeNativeCliExpectedArtifact {
+                        relative_path: "Work/warm.bin",
+                        rust_oracle: &oracle,
+                    },
+                    OpforgeNativeCliExpectedArtifact {
+                        relative_path: "Work/changed.bin",
+                        rust_oracle: &changed_oracle,
+                    },
+                ]);
+            }
+            let files: Vec<_> =
+                tree.into_iter()
+                    .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                        relative_path,
+                        bytes,
+                    })
+                    .chain(packages.iter().map(|(relative_path, bytes)| {
+                        OpforgeNativeCliGuestFile {
+                            relative_path,
+                            bytes,
+                        }
+                    }))
+                    .collect();
+            let case = OpforgeNativeCliParityCase {
+                name: &name,
+                cpu_override: "68020",
+                extra_assembly_defines: &[],
+                source_override: Some(body.as_bytes()),
+                command_template: Some(&command),
+                package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+                extra_guest_files: &files,
+                proof: OpforgeNativeCliProof::ExactArtifacts(&artifacts),
+            };
+            match run_prebuilt_compact_cli_case_from_env(&root, &case, &image) {
+                Ok(FsUaeSmokeOutcome::Completed { runs })
+                    if runs.len() == 1
+                        && runs[0].protocol_completed
+                        && runs[0].exit_code == Some(0) =>
+                {
+                    if compare_cache {
+                        let counts = |phase: &str| {
+                            let path = PathBuf::from(format!("Work/{phase}.txt"));
+                            let bytes = &runs[0].captured_artifacts[&path];
+                            super::native_incremental::counters(std::str::from_utf8(bytes).unwrap())
+                        };
+                        let (cold, warm, changed) =
+                            (counts("cold"), counts("warm"), counts("changed"));
+                        if cold.1 == 0 || warm != (cold.1, 0) || changed != cold {
+                            failures.push(format!(
+                                "{name}: cache counts {cold:?}, {warm:?}, {changed:?}"
+                            ));
+                        }
+                    }
+                    eprintln!("{name}: fresh exact bytes");
+                }
+                Ok(FsUaeSmokeOutcome::Completed { runs }) => failures.push(format!(
+                    "{name}: invalid completion or exit status ({} runs)",
+                    runs.len()
+                )),
+                Ok(FsUaeSmokeOutcome::Skipped(reason)) => {
+                    failures.push(format!("{name}: {reason}"))
+                }
+                Err(error) => failures.push(format!("{name}: {error}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 pub(crate) fn assemble_cli_with_defines(
     root: &Path,
     build: &NativePackageBuild,
@@ -361,15 +535,19 @@ fn compact_cli_input_defaults_and_argument_integration() {
     )
     .unwrap();
     let image = assemble_cli(&root, &build);
-    let package_name = crate::native_package_build::resolve_embeds(
-        &registry,
-        &EmbedSelection::Targets(vec!["68020".into()]),
+    let archive = fs::read(
+        build
+            .output_dir
+            .join(super::compact_self_host_export::SELF_HOST_ARCHIVE),
     )
-    .unwrap()
-    .into_iter()
-    .next()
     .unwrap();
-    let package = fs::read(build.output_dir.join("packages").join(package_name)).unwrap();
+    let common = fs::read(
+        build
+            .output_dir
+            .join(super::compact_self_host_export::SELF_HOST_COMMON),
+    )
+    .unwrap();
+    let package = super::compact_self_host_export::checked_self_host_capsule(&common, &archive);
     let selected = std::env::var("OPFORGE_CLI_INPUT_CASES").ok();
     let wanted = |name: &str| {
         selected
@@ -448,7 +626,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             "--help",
             "Usage: opforge [OPTIONS] FILE|DIRECTORY",
         ),
-        ("version-success", "-V", "opForge native | BS38"),
+        ("version-success", "-V", "opForge native | BS52"),
     ] {
         run(
             name,
@@ -458,7 +636,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             if name == "version-success" {
                 OpforgeNativeCliProof::ExactStdoutLines {
                     prefix: "",
-                    rust_oracle: b"opForge native | BS38",
+                    rust_oracle: b"opForge native | BS52",
                 }
             } else {
                 OpforgeNativeCliProof::SuccessfulExitContaining(text)

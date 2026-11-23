@@ -1,7 +1,7 @@
 //! Portable export for a physical Amiga self-host run, with optional FS-UAE proof.
 //! OPFORGE_COMPACT_EXPORT_DIR=/absolute/new/bundle cargo test -p asm
 //! export_compact_self_host_bundle -- --ignored --nocapture --test-threads=1
-//! The default loads the named 68020 package from disk. Embedding is opt-in. Set
+//! Ships the native package tree. Self-host defaults to the external 68020 files. Set
 //! OPFORGE_COMPACT_EXPORT_NATIVE=1 for fresh full native qualification.
 use super::*;
 use crate::fs_uae_smoke::{
@@ -11,10 +11,16 @@ use crate::fs_uae_smoke::{
 };
 use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
-use registry::registry::ModuleRegistry;
-use vm::runtime_model_core::RuntimeModelCore;
 
 const ENTRY: &str = "main.asm";
+pub(super) const SELF_HOST_ARCHIVE: &str = "cpu-support/motorola68000/m68020.opn";
+const SELF_HOST_CAPSULE: &str = "m68020--motorola68k.bin";
+
+pub(super) const SELF_HOST_COMMON: &str = "cpu-support/motorola68000/common.opn";
+
+pub(super) fn checked_self_host_capsule(common: &[u8], archive: &[u8]) -> Vec<u8> {
+    crate::native_package_build::checked_archive_capsule(common, archive, "m68020--motorola68k")
+}
 
 // Output embedding also supplies the bootstrap package. A bootstrap-only embed
 // remains an explicit reference configuration; neither option is a default.
@@ -340,7 +346,7 @@ fn export_bundle(failure_capture: bool) {
                             (PathBuf::from(ENTRY), "configured_entry")
                         } else if path == build.catalog_path {
                             (PathBuf::from("catalog.i"), "generated_catalog")
-                        } else if path.starts_with(build.output_dir.join("packages")) {
+                        } else if path.starts_with(build.output_dir.join("embedded")) {
                             (
                                 path.strip_prefix(&build.output_dir).unwrap().to_path_buf(),
                                 "package_asset",
@@ -385,35 +391,77 @@ fn export_bundle(failure_capture: bool) {
         manifest_bytes.extend_from_slice(bytes);
         manifest_bytes.push(0);
     }
-    // Match the registry used by the compact self-host parity test.
-    let mut registry = ModuleRegistry::new();
-    families::register_intel8080_family_stack(&mut registry);
-    families::register_mos6502_family_stack(&mut registry);
-    families::register_motorola6800_family_stack(&mut registry);
-    families::register_motorola68000_family_stack(&mut registry);
-    let core = RuntimeModelCore::from_registry(&registry).unwrap();
-    let resolved = core.resolve_pipeline("m68020", None).unwrap();
-    let package = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
+    let external;
+    let inventory = match &package_build {
+        Some(build) => build,
+        None => {
+            use crate::native_package_build::{build_native_packages, EmbedSelection};
+            external = build_native_packages(
+                &engine::build_default_asm_registry(),
+                &scratch.join("external"),
+                &source_root.join(ENTRY),
+                &EmbedSelection::ExternalOnly,
+            )
+            .expect("generate the external native catalog packages");
+            &external
+        }
+    };
+    let cpu_support = inventory
+        .package_paths
+        .iter()
+        .map(|path| {
+            let name = path.strip_prefix(&inventory.output_dir).unwrap();
+            (name.to_str().unwrap().to_owned(), fs::read(path).unwrap())
+        })
+        .collect::<BTreeMap<_, _>>();
+    let archive = &cpu_support[SELF_HOST_ARCHIVE];
+    let common = &cpu_support[SELF_HOST_COMMON];
+    let package = checked_self_host_capsule(common, archive);
+    let inventory_manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&inventory.manifest_path).unwrap()).unwrap();
+    assert_eq!(inventory_manifest["external_format"], "BFA2");
+    let row = inventory_manifest["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["cpu"] == "m68020" && row["dialect"] == "motorola68k")
+        .expect("68020 target manifest row");
+    assert_eq!(row["file"], SELF_HOST_ARCHIVE);
+    assert_eq!(row["common_file"], SELF_HOST_COMMON);
+    let offset = row["offset"].as_u64().unwrap() as usize;
+    let size = row["bytes"].as_u64().unwrap() as usize;
+    assert_eq!(
+        crate::native_package_build::checked_archive_capsule_range(archive, "m68020--motorola68k"),
+        offset..offset + size
+    );
     if embedded {
         assert_eq!(
-            fs::read(scratch.join("embedded/packages").join(&embedded_files[0])).unwrap(),
-            package,
-            "embedded payload must match the self-host package"
+            fs::read(
+                inventory
+                    .output_dir
+                    .join("embedded")
+                    .join(SELF_HOST_CAPSULE)
+            )
+            .unwrap(),
+            package
         );
+    }
+    if embedded {
         assert_eq!(
             bootstrap
                 .windows(package.len())
-                .filter(|w| *w == package)
+                .filter(|w| *w == package.as_slice())
                 .count(),
             1
         );
     }
     let module_roots = ["src"];
     let entry = Path::new(ENTRY);
-    let package_file = embedded_files
-        .first()
-        .map(String::as_str)
-        .unwrap_or("packages/m68020--motorola68k.bin");
+    let package_file = if output_embedded {
+        format!("src/embedded/{SELF_HOST_CAPSULE}")
+    } else {
+        SELF_HOST_ARCHIVE.into()
+    };
     let native_output_file = "build/opforge";
     let command = "opforge src";
     assert!(
@@ -473,10 +521,15 @@ fn export_bundle(failure_capture: bool) {
         "bootstrap_hunk_digest": opforge_self_host_package_digest(&bootstrap),
         "bootstrap_hunk_allocation_bytes": bootstrap_allocation.total(),
         "telemetry_file": instrumented.then_some("memory.bin"),
-        "runtime_package_magic": "BS38",
+        "runtime_package_magic": "BS52",
         "runtime_package_file": package_file,
         "runtime_package_bytes": package.len(),
         "runtime_package_digest": opforge_self_host_package_digest(&package),
+        "runtime_common_file": (!output_embedded).then_some(SELF_HOST_COMMON),
+        "runtime_common_bytes": (!output_embedded).then_some(common.len()),
+        "runtime_common_digest": (!output_embedded).then(|| opforge_self_host_package_digest(common)),
+        "runtime_archive_bytes": (!output_embedded).then_some(archive.len()),
+        "runtime_archive_digest": (!output_embedded).then(|| opforge_self_host_package_digest(archive)),
         "entry": format!("src/{}", entry.display()),
         "module_roots": module_roots,
         "include_roots": ["src"],
@@ -486,6 +539,14 @@ fn export_bundle(failure_capture: bool) {
         "native_output_file": native_output_file,
         "capture_mode": "disk",
     });
+    manifest["cpu_support_files"] = json!(cpu_support
+        .iter()
+        .map(|(path, bytes)| json!({
+            "path": path,
+            "bytes": bytes.len(),
+            "digest": opforge_self_host_package_digest(bytes),
+        }))
+        .collect::<Vec<_>>());
     fs::create_dir(&output).expect("create new export directory");
     for (_, staged, bytes, _) in &sources {
         let path = output.join("src").join(staged);
@@ -510,15 +571,10 @@ fn export_bundle(failure_capture: bool) {
     );
     fs::write(output.join("opforge"), &bootstrap).unwrap();
     fs::write(output.join("oracle.hunk"), &oracle).unwrap();
-    let package_path = output.join(package_file);
-    fs::create_dir_all(package_path.parent().unwrap()).unwrap();
-    fs::write(package_path, &package).unwrap();
-    if embedded && !output_embedded {
-        // The reference bootstrap embeds its target, while its newly built
-        // executable uses normal on-disk package discovery after deployment.
-        let external = output.join("packages/m68020--motorola68k.bin");
-        fs::create_dir_all(external.parent().unwrap()).unwrap();
-        fs::write(external, &package).unwrap();
+    for (name, bytes) in &cpu_support {
+        let path = output.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
     }
     fs::write(output.join("command.txt"), format!("{command}\n")).unwrap();
     fs::write(
@@ -528,7 +584,7 @@ fn export_bundle(failure_capture: bool) {
     .unwrap();
     fs::write(
         output.join("README.txt"),
-        "Local self-host export. Consult manifest.json for validation status.\nRun command.txt from this directory on AmigaOS. Module/include roots default to src.\nObjects persist in build/ofm; temporary capture storage defaults to build/scratch.\nSet an executable protection\nbit on opforge after transfer if needed. Time the whole command externally.\nRequire exit 0 and compare the manifest native_output_file exactly with the release oracle.hunk.\nThe manifest records bootstrap instrumentation and both package-storage choices.\nThe default bootstrap loads packages/m68020--motorola68k.bin through the\nsource .cpu 68020 selection and its catalog. Keep packages beside opforge.\nAn embedded bootstrap uses the same source selection; its named verification\npackage is retained locally and is not a runtime fallback. Embedded-\noutput cases also stage that package under src/packages as a binary\nassembly input. An instrumented bootstrap writes memory.bin in its current directory.\nNative source bytes are unchanged except the explicitly recorded configured entry\ninclude. Generated origins are recorded in manifest.json. Catalog paths are relative; filenames are preserved.\nFNV digests identify inputs; exact artifact bytes remain the parity authority.\n",
+        "Local self-host export. Consult manifest.json for validation status.\nRun command.txt from this directory on AmigaOS. Module/include roots default to src.\nObjects persist in build/ofm; temporary capture storage defaults to build/scratch.\nSet an executable protection\nbit on opforge after transfer if needed. Time the whole command externally.\nRequire exit 0 and compare the manifest native_output_file exactly with the release oracle.hunk.\nThe manifest records bootstrap instrumentation and both package-storage choices.\nThe default bootstrap loads cpu-support/motorola68000/{common,m68020}.opn through the\nsource .cpu 68020 selection and its catalog. The bundle includes every supported\nnative CPU family. Keep cpu-support beside opforge.\nAn embedded bootstrap uses the same source selection. Embedded output\nstages the selected exact capsule under src/embedded as a binary assembly input. An instrumented bootstrap writes memory.bin in its current directory.\nNative source bytes are unchanged except the explicitly recorded configured entry\ninclude. Generated origins are recorded in manifest.json. Catalog paths are relative; filenames are preserved.\nFNV digests identify inputs; exact artifact bytes remain the parity authority.\n",
     )
     .unwrap();
     if std::env::var("OPFORGE_COMPACT_EXPORT_NATIVE").as_deref() == Ok("1") {
@@ -536,9 +592,11 @@ fn export_bundle(failure_capture: bool) {
             .iter()
             .map(|(_, staged, bytes, _)| (format!("src/{}", staged.display()), bytes))
             .collect::<Vec<_>>();
-        if !output_embedded {
-            guest_files.push(("packages/m68020--motorola68k.bin".into(), &package));
-        }
+        guest_files.extend(
+            cpu_support
+                .iter()
+                .map(|(name, bytes)| (name.clone(), bytes)),
+        );
         let files = guest_files
             .iter()
             .map(|(path, bytes)| OpforgeNativeCliGuestFile {

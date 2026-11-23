@@ -11,7 +11,8 @@
 	.use opforge.assembler.prepare.expression as expr
 	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.assembler.source.records as source
-	.use opforge.assembler.modules.records as compiled
+	.use opforge.assembler.source.payload_bounds as payloads
+	.use opforge.assembler.symbols.materialized_scope as materialized
 	.use opforge.assembler.language.repeat_inventory as repeatInventory
 	.use opforge.assembler.language.repeat_dependencies as localGraph
 	.use opforge.assembler.language.repeat_activation as activation
@@ -30,6 +31,7 @@ VISITING = graph.VISITING
 LAYOUT = graph.LAYOUT
 LABEL = graph.LABEL
 MUTABLE_SNAPSHOT = graph.SNAPSHOT
+DEFERRED_NAMESPACE = 9
 MODE_LOCAL = 1
 MODE_BRANCH = 2
 MODE_GLOBAL_BRANCH = 3
@@ -92,6 +94,12 @@ start
 	bcs.w bad
 	bsr.w graphStorage
 	bne.w bad
+	movea.l pkg.Context.Owner(a6), a0
+	move.l a0, d0
+	beq.w stabilityReady
+	jsr values.configureStability
+	bne.w bad
+stabilityReady
 	; Source IDs are bounded by Context.Count; dependency scratch is owned and
 	; grows from the actual number of constants, independently of preparation.
 	bsr.w index
@@ -246,6 +254,8 @@ dependencyState
 	cmpi.b #MUTABLE_SNAPSHOT, d2
 	beq.w dependentMutable
 	cmpi.b #LABEL, d2
+	beq.w dependentLayout
+	cmpi.b #DEFERRED_NAMESPACE, d2
 	bne.w clearFailure  ; missing names and visiting nodes are errors
 	bra.w dependentLayout
 absoluteDependency
@@ -507,6 +517,43 @@ done
 	rts
 	.bend  ; observationMetadata
 
+; D1=numeric name ID,A2=context. Return zero for an eager readonly scalar
+; owner, including one whose value still needs layout. Other registers kept.
+eagerScalarOwner	.block
+	movem.l d2/a1-a4, -(sp)
+	movea.l a2, a1
+	bsr.w observationMetadata
+	bne.w absent
+	cmp.l pkg.Context.Count(a1), d1
+	bhs.w absent
+	move.l d1, d2
+	lsl.l #graph.OFFSET_SHIFT, d2
+	tst.l graph.Offset.Expression(a4, d2.l)
+	beq.w absent
+	move.l a2, d0
+	beq.w eager
+	move.l d1, d2
+	lsl.l #repeatInventory.DECL_SHIFT, d2
+	tst.w repeatInventory.Decl.Owner(a2, d2.l)
+	bne.w absent
+	move.w repeatInventory.Decl.Kind(a2, d2.l), d0
+	beq.w eager  ; ordinary global scalar declarations need no inventory row
+	cmpi.w #repeatInventory.IMMUTABLE, d0
+	beq.w eager
+	andi.w #repeatInventory.KIND_MASK+repeatInventory.UNCONDITIONAL, d0
+	cmpi.w #repeatInventory.IMMUTABLE+repeatInventory.UNCONDITIONAL, d0
+	bne.w absent
+eager
+	moveq #0, d0
+	bra.w done
+absent
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/a1-a4
+	tst.l d0
+	rts
+	.bend  ; eagerScalarOwner
+
 	.priv
 ; D0=source ID. D0/CCR=OK for a numeric member plan, BOUNDS absent,
 ; MALFORMED invalid. No values are evaluated during scalar dependency discovery.
@@ -590,15 +637,10 @@ line
 	bsr.w indexLoop
 	bne.w bad
 rolesReady
-	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a0)
-	beq.w sourceDeclaration
-	cmpi.w #source.LayoutRecord.Opcode+1, d6
-	blo.w bad
-	cmpi.b #compiled.OP_OWNERS, source.LayoutRecord.Opcode(a0)
-	bne.w next
-	bsr.w compiledLabels
+	bsr.w markOutputLabel
 	bne.w bad
-	bra.w next
+	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a0)
+	bne.w next
 sourceDeclaration
 	cmpi.w #9, d6
 	blo.w next
@@ -630,6 +672,18 @@ declaration
 	blo.w bad
 	cmp.l pkg.Context.Count(a6), d4
 	bhs.w bad
+	move.l a0, -(sp)
+	movea.l pkg.Context.Owner(a6), a0
+	move.l a0, d0
+	beq.w localMarked
+	move.l d4, d1
+	jsr values.markLocal
+localMarked
+	movea.l (sp)+, a0
+	tst.l d0
+	bne.w bad
+	btst #source.FLAG_DISPLAY_ADDRESS_BIT, source.RecordHeader.Flags(a0)
+	bne.w namespaceDeclaration
 	move.l Locals, d0
 	beq.w enclosingDeclaration
 	movea.l d0, a3
@@ -663,6 +717,11 @@ knownOwnership
 enclosingDeclaration
 	tst.b 0(a5, d4.l)
 	beq.w firstDeclaration
+	cmpi.b #PENDING, d7
+	bne.w duplicateDeclaration
+	cmpi.b #DEFERRED_NAMESPACE, 0(a5, d4.l)
+	beq.w firstDeclaration
+duplicateDeclaration
 	cmpi.b #graph.MUTABLE, d7
 	bne.w bad
 	cmpi.b #graph.MUTABLE, 0(a5, d4.l)
@@ -722,6 +781,15 @@ compoundDeclaration
 	beq.w next
 	move.b #LAYOUT, 0(a5, d4.l)
 	bra.w next
+namespaceDeclaration
+	cmpi.b #LABEL, d7
+	bne.w bad
+	cmpi.w #source.DECLARATION_HEADER_BYTES, d6
+	bne.w bad
+	tst.b 0(a5, d4.l)
+	bne.w next
+	move.b #DEFERRED_NAMESPACE, 0(a5, d4.l)
+	bra.w next
 labelTail
 	; An explicit label may precede .end on the same record.
 	cmpi.w #14, d6
@@ -755,45 +823,49 @@ done
 	rts
 	.bend  ; index
 
-; Numeric public label declarations emitted by the compiled whole owner.
-; A0=record,D6=extent,A2=package,A5=dependency states,A6=Context.
-; Root-owner lists may recur across section/owner transitions. Repeated LABEL
-; roles are idempotent; a conflicting ordinary scalar role remains invalid.
-; D0/CCR=status; other registers preserved.
-compiledLabels	.block
-	movem.l d1-d4/a0-a3, -(sp)
-	move.l d6, d0
-	jsr compiled.ownersView
-	bne.w done
-	movea.l a1, a3
-	move.l d1, d3
-next
-	tst.l d3
+	; Carried output labels use the shared wrapper envelope, never a second parser.
+; A0=record,D6=extent,A6=Context. D0/status; other registers preserved.
+markOutputLabel	.block
+	movem.l d1/a0-a2, -(sp)
+	cmpi.w #source.RECORD_HEADER_BYTES+1, d6
+	blo.w good
+	cmpi.b #materialized.TOKEN, source.RECORD_HEADER_BYTES(a0)
+	beq.w materializedLabel
+	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a0)
 	beq.w good
-	moveq #0, d4
-	move.w (a3)+, d4
-	cmp.w pkg.Header.NameCount(a2), d4
-	blo.w bad
-	cmp.l pkg.Context.Count(a6), d4
-	bhs.w bad
-	tst.b 0(a5, d4.l)
-	beq.w storeRole
-	cmpi.b #LABEL, 0(a5, d4.l)
-	bne.w bad
-storeRole
-	move.b #LABEL, 0(a5, d4.l)
-	subq.l #1, d3
-	bra.w next
+	cmpi.b #source.LAYOUT_LABELED_OUTPUT, source.RECORD_HEADER_BYTES(a0)
+	bne.w good
+	movea.l a0, a1
+	adda.l d6, a1
+	jsr payloads.outputLabel
+	bne.w done
+	moveq #0, d1
+	move.w source.NameToken.Id(a0), d1
+	bra.w mark
+materializedLabel
+	movea.l a0, a1
+	adda.l d6, a1
+	jsr materialized.validate
+	bne.w done
+	cmpi.b #materialized.COLLECTION_OPEN, materialized.Record.Action(a0)
+	bne.w good
+	moveq #0, d1
+	move.w materialized.Record.Label(a0), d1
+	cmpi.l #materialized.ANONYMOUS, d1
+	beq.w good
+mark
+	movea.l pkg.Context.Owner(a6), a0
+	move.l a0, d0
+	beq.w good
+	jsr values.markLocal
+	bra.w done
 good
 	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
 done
-	movem.l (sp)+, d1-d4/a0-a3
+	movem.l (sp)+, d1/a0-a2
 	tst.l d0
 	rts
-	.bend  ; compiledLabels
+	.bend  ; markOutputLabel
 
 ; A0=bounded record,D6=extent,A2=package. Track branch ancestry through PRVM.
 ; D0/CCR=status; other registers preserved.

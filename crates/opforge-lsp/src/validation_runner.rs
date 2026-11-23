@@ -158,7 +158,18 @@ fn map_workflow_error(
         AssemblerWorkflowError::Assemble(error) => {
             let mut diagnostics: Vec<ValidationDiagnostic> =
                 error.diagnostics().iter().map(map_diagnostic).collect();
-            if diagnostics.is_empty() {
+            // A failed root still needs a build-status diagnostic when its
+            // detailed errors belong entirely to included or imported files.
+            // Keep those errors at their physical locations.
+            let root_has_error = diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == "error"
+                    && diagnostic
+                        .file
+                        .as_deref()
+                        .map(Path::new)
+                        .is_none_or(|file| normalize_path(file) == normalize_path(root_file))
+            });
+            if !root_has_error {
                 diagnostics.push(validation_failure_diagnostic(
                     root_file,
                     error.summary().to_string(),
@@ -307,6 +318,28 @@ mod tests {
                 PathBuf::from("/workspace/external/modules"),
             ]
         );
+    }
+
+    #[test]
+    fn dependency_warning_does_not_add_root_failure_summary() {
+        let temp_dir = unique_temp_dir("lsp-validation-dependency-warning");
+        let root_file = temp_dir.join("main.asm");
+        let include_file = temp_dir.join("warning.inc");
+        write_text(&root_file, ".include \"warning.inc\"\n");
+        write_text(&include_file, ".byte 300\n");
+
+        let result = run_validation(&LspConfig::default(), &root_file, &temp_dir, &temp_dir, &[]);
+        assert!(
+            !result.diagnostics.is_empty(),
+            "expected dependency warning"
+        );
+        assert!(result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity == "warning"
+                && diagnostic.code != "LSPVALIDATOR"
+                && diagnostic.file.as_deref().map(Path::new) == Some(include_file.as_path())));
+        let _ = std::fs::remove_dir_all(temp_dir);
     }
 
     #[test]

@@ -110,8 +110,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-long_target      0804      prv  lbl 
-rel_target       0873      prv  lbl 
+_65816_allmodes.long_target  0804      prv  lbl 
+_65816_allmodes.rel_target  0873      prv  lbl 
 
 Total memory is 116 bytes
 

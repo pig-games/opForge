@@ -17,8 +17,9 @@ Configured	.long ?
 Cached	.long ?  ; module ID plus one, zero means no valid image
 Cache	.res memory.Block.Used+4
 Io	.res io.CONTEXT_BYTES
+ImportTargets	.res memory.Block.Used+4  ; optional interface resolver table
 	.endstruct
-STATE_BYTES = State.Io+io.CONTEXT_BYTES
+STATE_BYTES = State.ImportTargets+memory.Block.Used+4
 Module	.struct
 Image	.res memory.Block.Used+4  ; resident or not-yet-stored full image owner
 Metadata	.res memory.Block.Used+4  ; disk: validated [0,Header.Payload) copy
@@ -26,7 +27,8 @@ ImageBytes	.long ?  ; full serialized extent, independent of Metadata.Used
 Stored	.long ?
 PlacementStart	.long ?  ; byte offset into State.Placements
 Count	.long ?
-OwnerBase	.long ?  ; wrapper ID is OwnerBase + nonzero image.Block.Owner
+Binding	.long ?  ; actual lexical module identity for root eligibility
+Sections	.res image.SECTION_LIMIT*4  ; object-local declared section to global concrete slot
 FileName	.res io.NAME_BYTES  ; bounded component; no duplicate qualified-name pool
 	.endstruct
 MODULE_BYTES = Module.FileName+io.NAME_BYTES
@@ -34,8 +36,9 @@ Placement	.struct
 Base	.long ?
 Section	.long ?  ; global zero-based section, $ffffffff until mapped
 Known	.long ?
+Live	.long ?  ; selection belongs to this fragment, not a source identity
 	.endstruct
-PLACEMENT_BYTES = Placement.Known+4
+PLACEMENT_BYTES = Placement.Live+4
 Address	.struct
 Module	.long ?
 Fragment	.long ?
@@ -43,20 +46,14 @@ Offset	.long ?
 Symbol	.long ?
 	.endstruct
 ADDRESS_BYTES = Address.Symbol+4
-Snapshot	.struct
-Modules	.long ?
-Placements	.long ?
-Addresses	.long ?
-	.endstruct
-CHECKPOINT_BYTES = Snapshot.Addresses+4
 OK = 0
 INVALID = 1
 UNMAPPED = $ffffffff
-STORED_OWNED = 1
-STORED_SHARED = 2
+STORED = 1
 ; Existing progress schema: reads/writes/cache hits, then byte counts.
 PROGRESS_STORE_IO = 451
 PROGRESS_STORE_BYTES = 452
+PROGRESS_IMPORT_TARGETS = 459
 	.section code, kind=code
 ; A0=zero Registry,A1=DOS base,A2=exact object directory path.
 ; D0/CCR=status; all other registers preserved. Configure before any add.
@@ -77,6 +74,8 @@ configure	.block
 	.MEMORY_COUNTER_CLEAR DiskReadBytes
 	.MEMORY_COUNTER_CLEAR DiskWrites
 	.MEMORY_COUNTER_CLEAR DiskWriteBytes
+	.MEMORY_COUNTER_CLEAR ImportTargetHits
+	.MEMORY_COUNTER_CLEAR ImportTargetMisses
 	.MEMORY_COUNTER_CLEAR CacheHits
 	bra.w done
 bad
@@ -91,7 +90,7 @@ done
 ; A2=qualified module spelling,D2=positive spelling bytes<=255. D0/CCR=status;
 ; success D1=module ID (zero based), consumes A1's complete owner descriptor.
 ; Disk mode copies linker metadata and retains the full owner until store.
-; No IO occurs here; pending borrows serve carrier/public-closure construction.
+; No IO occurs here; pending borrows serve immutable publication construction.
 ; Other registers preserved. Validate and reserve every table before committing
 ; Used lengths; failure leaves caller image ownership and registry rows intact.
 ; Buffer capacity may grow on failure. New placements are unknown/unmapped.
@@ -112,7 +111,7 @@ add	.block
 	bhi.w bad
 	move.l State.Modules+memory.Block.Used(a6), d7
 	move.l d7, d0
-	moveq #MODULE_BYTES, d1
+	move.l #MODULE_BYTES, d1
 	divu.l d1, d0
 	cmpi.l #65535, d0
 	bhi.w bad
@@ -147,7 +146,12 @@ nameReady
 	clr.l memory.Block.Capacity(a0)
 	clr.l memory.Block.Used(a0)
 	clr.l Module.Stored(a3)
-	move.l #UNMAPPED, Module.OwnerBase(a3)
+	clr.l Module.Binding(a3)
+	lea Module.Sections(a3), a1
+	moveq #image.SECTION_LIMIT-1, d0
+clearSections
+	clr.l (a1)+
+	dbra d0, clearSections
 	tst.l State.Configured(a6)
 	beq.w storageReady
 	move.l memory.Block.Used(a5), d0
@@ -174,6 +178,7 @@ clear
 	clr.l Placement.Base(a0)
 	move.l #UNMAPPED, Placement.Section(a0)
 	clr.l Placement.Known(a0)
+	move.l #1, Placement.Live(a0)
 	adda.w #PLACEMENT_BYTES, a0
 	subq.l #1, d0
 	bra.w clear
@@ -260,6 +265,60 @@ done
 	rts
 	.bend  ; name
 
+; Borrow resident linker directory without acquiring payload.
+; A0=Registry,D1=module -> A1=metadata,A2=module row; D0/CCR=status.
+; Other registers preserved. Borrows expire on registry mutation/release.
+directory	.block
+	movem.l a4/a6, -(sp)
+	movea.l a0, a6
+	bsr.w moduleRow
+	bne.w done
+	movea.l a4, a2
+	movea.l Module.Image+memory.Block.Pointer(a4), a1
+	tst.l State.Configured(a6)
+	beq.w good
+	movea.l Module.Metadata+memory.Block.Pointer(a4), a1
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, a4/a6
+	tst.l d0
+	rts
+	.bend  ; directory
+
+; A0=Registry,D1=module,D2=fragment -> D1=global section,D2=kind,
+; D3=declaration alignment. D0/CCR=status; others preserved. No payload IO.
+section	.block
+	movem.l d4/a0-a4, -(sp)
+	move.l d2, d4
+	bsr.w directory
+	bne.w done
+	movea.l a2, a4
+	movea.l a1, a0
+	move.l d4, d1
+	jsr image.descriptorValidated
+	bne.w done
+	move.l image.Block.Kind(a1), d2
+	move.l image.Block.Section(a1), d4
+	cmp.l image.Header.SectionCount(a0), d4
+	bhs.w bad
+	move.l d4, d1
+	lsl.l #2, d1
+	move.l Module.Sections(a4, d1.l), d1
+	mulu.l #image.SECTION_BYTES, d4
+	adda.l image.Header.Sections(a0), a0
+	adda.l d4, a0
+	move.l image.Section.Align(a0), d3
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d4/a0-a4
+	tst.l d0
+	rts
+	.bend  ; section
+
 ; A0=Registry,D1=module ID,D2=fragment ID. Success A1=metadata header,
 ; A2=descriptor,A3=Placement. D0/CCR=status; other registers preserved.
 ; No IO. Disk A1 is only Metadata.Used readable bytes, not a full image;
@@ -309,67 +368,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; locate
-
-; A0=Registry,D1=module,D2=base of its consecutive hidden block wrapper IDs.
-; D0/CCR=status; others preserved. Link-only identity metadata, not an export
-; table. Repeated identical publication is allowed; conflicting bases reject.
-setOwnerBase	.block
-	movem.l d1-d3/a0/a4/a6, -(sp)
-	movea.l a0, a6
-	cmpi.l #65535, d2
-	bhi.w bad
-	bsr.w moduleRow
-	bne.w done
-	move.l Module.OwnerBase(a4), d3
-	cmpi.l #UNMAPPED, d3
-	beq.w store
-	cmp.l d2, d3
-	bne.w bad
-store
-	move.l d2, Module.OwnerBase(a4)
-	moveq #OK, d0
-	bra.w done
-bad
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d1-d3/a0/a4/a6
-	tst.l d0
-	rts
-	.bend  ; setOwnerBase
-
-; A0=Registry,D1=module,D2=fragment. D0/CCR=status,D1=whole-block wrapper
-; identity (zero for unconditional content); others preserved. No disk reads.
-owner	.block
-	movem.l d2-d5/a0-a4/a6, -(sp)
-	movea.l a0, a6
-	move.l d1, d5
-	bsr.w locate
-	bne.w done
-	move.l image.Block.Owner(a2), d4
-	beq.w mandatory
-	move.l d5, d1
-	bsr.w moduleRow
-	bne.w done
-	move.l Module.OwnerBase(a4), d1
-	cmpi.l #UNMAPPED, d1
-	beq.w bad
-	add.l d4, d1
-	bcs.w bad
-	cmpi.l #65535, d1
-	bhi.w bad
-	moveq #OK, d0
-	bra.w done
-mandatory
-	moveq #0, d1
-	moveq #OK, d0
-	bra.w done
-bad
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d2-d5/a0-a4/a6
-	tst.l d0
-	rts
-	.bend  ; owner
 
 ; A0=Registry,D1=module ID. D0/CCR=status,A1=borrowed full image.
 ; Other registers preserved. No IO; disk borrow expires on successful store,
@@ -522,7 +520,7 @@ store	.block
 	bne.w done
 	.MEMORY_COUNTER_INC DiskWrites
 	.MEMORY_COUNTER_ADD DiskWriteBytes, d2
-	move.l #STORED_OWNED, Module.Stored(a4)
+	move.l #STORED, Module.Stored(a4)
 	lea Module.Image(a4), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
@@ -560,7 +558,7 @@ compare
 	dbra d2, compare
 	bra.w bad
 adopted
-	move.l #STORED_SHARED, Module.Stored(a4)
+	move.l #STORED, Module.Stored(a4)
 	lea Module.Image(a4), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
@@ -578,7 +576,7 @@ done
 ; A0=Registry,D1=module ID. D0/CCR=status,A1=full validated image.
 ; Other registers preserved. Disk requires a stored object. Only this routine
 ; reads payload. Same-module acquisition preserves the borrow; switching modules
-; or rollback/release expires it. Metadata-only locate never expires this borrow.
+; or release expires it. Metadata-only locate never expires this borrow.
 ; Fresh reads validate the full image and match its exact retained metadata.
 acquireEmit	.block
 	movem.l d1-d4/a0/a2/a4/a6, -(sp)
@@ -705,112 +703,6 @@ done
 	rts
 	.bend  ; bindAddress
 
-; A0=Registry,A1=writable Snapshot. D0/CCR=OK; other registers preserved.
-; Checkpoints cover append-only publication, not edits to existing placements.
-checkpoint	.block
-	move.l State.Modules+memory.Block.Used(a0), Snapshot.Modules(a1)
-	move.l State.Placements+memory.Block.Used(a0), Snapshot.Placements(a1)
-	move.l State.Addresses+memory.Block.Used(a0), Snapshot.Addresses(a1)
-	moveq #OK, d0
-	rts
-	.bend  ; checkpoint
-
-; A0=Registry,A1=previous checkpoint from this Registry. D0/CCR=status;
-; other registers preserved. Releases images added after checkpoint, then
-; truncates all three tables. Existing placement values are not restored.
-; Disk expires emission borrows and removes owned objects after the checkpoint;
-; adopted persistent cache files survive rollback as well as release.
-; OS deletion is not transactional: failure retains all row owners and marks
-; successfully removed objects unstored. Retry rollback or release after failure.
-rollback	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a6
-	movea.l a1, a5
-	move.l Snapshot.Modules(a5), d7
-	cmp.l State.Modules+memory.Block.Used(a6), d7
-	bhi.w bad
-	move.l d7, d0
-	moveq #MODULE_BYTES, d1
-	divu.l d1, d0
-	mulu.l #MODULE_BYTES, d0
-	cmp.l d7, d0
-	bne.w bad
-	move.l Snapshot.Placements(a5), d6
-	cmp.l State.Placements+memory.Block.Used(a6), d6
-	bhi.w bad
-	move.l d6, d0
-	moveq #PLACEMENT_BYTES, d1
-	divu.l d1, d0
-	mulu.l #PLACEMENT_BYTES, d0
-	cmp.l d6, d0
-	bne.w bad
-	move.l Snapshot.Addresses(a5), d5
-	cmp.l State.Addresses+memory.Block.Used(a6), d5
-	bhi.w bad
-	move.l d5, d0
-	andi.l #ADDRESS_BYTES-1, d0
-	bne.w bad
-	; The placement prefix must be exactly the retained module prefix.
-	moveq #0, d0
-	tst.l d7
-	beq.w prefixReady
-	movea.l State.Modules+memory.Block.Pointer(a6), a4
-	adda.l d7, a4
-	suba.w #MODULE_BYTES, a4
-	move.l Module.Count(a4), d0
-	mulu.l #PLACEMENT_BYTES, d0
-	add.l Module.PlacementStart(a4), d0
-	bcs.w bad
-prefixReady
-	cmp.l d6, d0
-	bne.w bad
-	clr.l State.Cached(a6)
-	lea State.Cache(a6), a0
-	jsr memory.release
-	clr.l State.Cache+memory.Block.Used(a6)
-	move.l d7, d4
-removeObjects
-	cmp.l State.Modules+memory.Block.Used(a6), d4
-	bhs.w releaseRows
-	movea.l State.Modules+memory.Block.Pointer(a6), a4
-	adda.l d4, a4
-	cmpi.l #STORED_OWNED, Module.Stored(a4)
-	bne.w nextObject
-	lea State.Io(a6), a0
-	lea Module.FileName(a4), a2
-	jsr io.remove
-	bne.w bad
-	clr.l Module.Stored(a4)
-nextObject
-	addi.l #MODULE_BYTES, d4
-	bra.w removeObjects
-releaseRows
-	move.l d7, d4
-free
-	cmp.l State.Modules+memory.Block.Used(a6), d4
-	bhs.w truncate
-	movea.l State.Modules+memory.Block.Pointer(a6), a4
-	adda.l d4, a4
-	lea Module.Image(a4), a0
-	jsr memory.release
-	lea Module.Metadata(a4), a0
-	jsr memory.release
-	addi.l #MODULE_BYTES, d4
-	bra.w free
-truncate
-	move.l d7, State.Modules+memory.Block.Used(a6)
-	move.l d6, State.Placements+memory.Block.Used(a6)
-	move.l d5, State.Addresses+memory.Block.Used(a6)
-	moveq #OK, d0
-	bra.w done
-bad
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; rollback
-
 ; A0=Registry. D0/CCR=status; other registers preserved. Idempotently releases
 ; every image/metadata owner and mutable table, leaving a zero State.
 ; Reports object-store unfinished-file cleanup failures after freeing memory.
@@ -832,6 +724,8 @@ next
 	addi.l #MODULE_BYTES, d2
 	bra.w next
 tables
+	lea State.ImportTargets(a2), a0
+	jsr memory.release
 	lea State.Cache(a2), a0
 	jsr memory.release
 	lea State.Io(a2), a0
@@ -884,6 +778,8 @@ DiskReadBytes	.res byte, 4
 DiskWrites	.res byte, 4
 DiskWriteBytes	.res byte, 4
 CacheHits	.res byte, 4
+ImportTargetHits	.res byte, 4
+ImportTargetMisses	.res byte, 4
 	.endsection
 .endif
 .endif

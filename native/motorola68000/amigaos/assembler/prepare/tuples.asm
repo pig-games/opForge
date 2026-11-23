@@ -22,13 +22,12 @@ select	.block
 	bra.w view
 	.bend  ; select
 
-; A0/A1=complete numeric call, D1=argument ordinal. Select a bounded leaf
+; A0/A1=complete numeric call, D1=argument ordinal. Select a bounded syntax child
 ; without interpreting the callee name. D0/CCR=status, A0/A1=leaf,D3=arity.
 ; Other registers preserved. Canonical call projections require an existing
 ; argument, not a particular callee spelling or exact argument count.
 callArgument	.block
-	moveq #1, d3
-	bra.w view
+	jmp nested.rawCall
 	.bend  ; callArgument
 
 ; A0/A1=complete numeric call,D1=argument ordinal. Select an indirect
@@ -60,11 +59,6 @@ bad
 	.priv
 view	.block
 	movem.l d1-d2/d4-d5/a2-a5, -(sp)
-	tst.l d3
-	beq.w tuple
-	moveq #-1, d2
-	bra.w expectedReady
-tuple
 	move.l d0, d2
 	beq.w expectedReady
 	cmpi.l #2, d2
@@ -78,8 +72,6 @@ expectedReady
 	moveq #0, d4
 	cmpa.l a3, a2
 	bhs.w bad
-	tst.l d2
-	bmi.w callHead
 	cmpi.b #OPEN, (a2)
 	beq.w opening
 	; Displacement-style syntax retains its scalar before the opening token.
@@ -91,20 +83,6 @@ expectedReady
 	bsr.w leaf
 	bne.w bad
 	bra.w opening
-callHead
-	cmpi.b #7, (a2)
-	bne.w callName
-	addq.l #1, a2
-callName
-	move.l a3, d0
-	sub.l a2, d0
-	cmpi.l #5, d0
-	blo.w bad
-	cmpi.b #NAME_MAX, (a2)
-	bhi.w bad
-	tst.b 3(a2)
-	bne.w bad
-	addq.l #4, a2
 opening
 	cmpa.l a3, a2
 	bhs.w bad
@@ -120,16 +98,12 @@ next
 	beq.w finish
 	cmpi.b #COMMA, d0
 	bne.w bad
-	tst.l d2
-	bmi.w next
 	cmpi.l #3, d4
 	bhs.w bad
 	bra.w next
 finish
 	cmpa.l a3, a2
 	bne.w bad
-	tst.l d2
-	bmi.w arityReady
 	cmpi.l #2, d4
 	blo.w bad
 	cmpi.l #3, d4
@@ -197,23 +171,8 @@ ordinary
 	bne.w name
 	bsr.w groupedCapsule
 	tst.l d0
-	beq.w advance
-	move.l a3, d0
-	sub.l a2, d0
-	; Only calls carry preserved indirect register children. Ordinary tuple
-	; views keep their existing leaf grammar and expected arity checks.
-	tst.l d2
-	bpl.w bad
-	cmpi.l #6, d0
-	blo.w bad
-	cmpi.b #NAME_MAX, 1(a2)
-	bhi.w bad
-	tst.b 4(a2)
 	bne.w bad
-	cmpi.b #CLOSE, 5(a2)
-	bne.w bad
-	moveq #6, d5
-	bra.w length
+	bra.w advance
 sized
 	moveq #0, d5
 	move.b 1(a2), d5

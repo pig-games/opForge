@@ -6,26 +6,26 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                3  ; When PUSHB is explicitly listed in the .use import list,
 ----                                4  ; the statement defined in the library module becomes available.
 ----                                5  
-----                                6  .module statement.export.lib
-----                                7      .pub
-----    EQU 0042                    8  LIBVAL  .const $42
-----                                9  
+----                                3  .module statement.export.lib
+----                                4      .pub
+----    EQU 0042                    5  LIBVAL  .const $42
+----                                6  
 ----                               10  
 ----                               11  .endmodule
-----                               12  .module statement.cross.ok.app
-----                               13      .cpu 65c02
-----                               14  
-----                               15      .use statement.export.lib (LIBVAL, PUSHB)
-----                               16  
-----    EQU 0000                   17      .org $0000
+----                                6  .module statement.cross.ok.app
+----                                7      .cpu 65c02
+----                                8  
+----                                9      .use statement.export.lib (LIBVAL, PUSHB)
+----                               10  
+----    EQU 0000                   11      .org $0000
+----                               12  
+0000    A9 42                      13      lda #LIBVAL         ; Use the exported const ($42)
+0002    AA                          8      .byte $AA
+0003    BB                          8      .byte $BB
+0004    00                         16      brk
+----                               17  .endmodule
 ----                               18  
-0000    A9 42                      19      lda #LIBVAL         ; Use the exported const ($42)
-0002    AA                         20      .byte $AA
-0003    BB                         21      .byte $BB
-0004    00                         22      brk
-----                               23  .endmodule
-----                               24  
-----                               25  .end
+----                               19  .end
 
 Lines: 25  Errors: 0  Warnings: 0
 

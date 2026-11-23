@@ -101,7 +101,7 @@ nameCopy
 hex
 	lea Config.Effective(a3), a1
 	tst.w Config.HexSet(a2)
-	beq.w fill
+	beq.w listing
 	move.w #1, Config.HexSet(a1)
 	lea Config.Hex(a2), a0
 	lea Config.Hex(a1), a1
@@ -109,6 +109,17 @@ hex
 hexCopy
 	move.l (a0)+, (a1)+
 	dbra d0, hexCopy
+listing
+	lea Config.Effective(a3), a1
+	tst.w Config.ListSet(a2)
+	beq.w fill
+	move.w #1, Config.ListSet(a1)
+	lea Config.List(a2), a0
+	lea Config.List(a1), a1
+	move.w #PATH_BYTES/4-1, d0
+listCopy
+	move.l (a0)+, (a1)+
+	dbra d0, listCopy
 fill
 	lea Config.Effective(a3), a1
 	tst.w Config.FillSet(a2)

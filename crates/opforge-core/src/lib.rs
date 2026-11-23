@@ -8,6 +8,7 @@ pub mod expr;
 pub mod expr_vm;
 pub mod expression;
 pub mod imports;
+pub mod macro_lexical;
 pub mod macro_processor;
 pub mod modules;
 pub mod parser;
@@ -24,3 +25,6 @@ pub use error::{CoreError, CoreErrorKind, LineParseError, ModuleItemError};
 mod parser_reporter;
 #[cfg(test)]
 mod report;
+
+#[cfg(test)]
+mod macro_lexical_tests;

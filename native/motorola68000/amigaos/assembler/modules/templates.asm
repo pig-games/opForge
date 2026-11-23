@@ -13,45 +13,15 @@
 	.use opforge.assembler.modules.statement_image as statementImage
 	.use opforge.assembler.language.statement_session as statementSession
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.modules.template_format as format
 	.pub
-Header	.struct
-Magic	.long ?
-Bytes	.long ?
-Base	.long ?
-BindingCount	.long ?
-Bindings	.long ?
-Names	.long ?
-NameBytes	.long ?
-Count	.long ?
-Rows	.long ?
-Data	.long ?
-DataBytes	.long ?
-	.endstruct
-HEADER_BYTES = Header.DataBytes+4
-MAGIC = $4f46544d; OFTM: owned current-build preparation data
-Row	.struct
-Offset	.long ?  ; Data-relative closed template capsule
-Bytes	.long ?
-Name	.long ?  ; capsule-local name ID, not a runtime handle
-Statement	.long ?  ; optional Data-relative closed statement metadata
-StatementBytes	.long ?
-Entity	.long ?  ; provider-local lexical template identity
-Visibility	.long ?  ; one public root, zero private closure
-	.endstruct
-ROW_BYTES = Row.Visibility+4
+	.include "template_format_layout.i"
 CaptureFrame	.struct
 Frontend	.long ?
 Module	.long ?
 Destination	.long ?  ; empty owned block; transfers only on success
 	.endstruct
 CAPTURE_BYTES = CaptureFrame.Destination+4
-InstallFrame	.struct
-Frontend	.long ?
-Module	.long ?
-Image	.long ?  ; immutable borrowed module capsule
-Bytes	.long ?
-	.endstruct
-INSTALL_BYTES = InstallFrame.Bytes+4
 DemandFrame	.struct
 Frontend	.long ?
 Module	.long ?
@@ -63,13 +33,6 @@ Context	.long ?
 Name	.long ?  ; already bound consumer canonical call-name ID
 	.endstruct
 DEMAND_BYTES = DemandFrame.Name+4
-CopyFrame	.struct
-SourceFrontend	.long ?
-SourceModule	.long ?
-DestinationFrontend	.long ?
-DestinationModule	.long ?
-	.endstruct
-COPY_BYTES = CopyFrame.DestinationModule+4
 OK = 0
 INVALID = 1
 	.priv
@@ -81,12 +44,11 @@ SourceTemplates	.res long, 1
 SourceStatements	.res long, 1
 Entry	.res byte, records.ENTRY_BYTES
 NameState	.res byte, names.STATE_BYTES
-Imported	.res byte, names.INSTALL_BYTES
 Table	.res byte, memory.Block.Used+4
 Data	.res byte, memory.Block.Used+4
 Temporary	.res byte, memory.Block.Used+4
 Image	.res byte, memory.Block.Used+4
-Export	.res byte, templates.EXPORT_FRAME_BYTES
+ExportRequest	.res byte, templates.EXPORT_FRAME_BYTES
 Remap	.res byte, templates.REMAP_FRAME_BYTES
 Seed	.res byte, templates.SEED_FRAME_BYTES
 Statement	.res byte, memory.Block.Used+4
@@ -169,7 +131,7 @@ definition
 	cmp.w records.Entry.TemplateModule(a1), d0
 	bne.w nextDefinition
 	moveq #0, d1
-	btst #1, records.Entry.TemplateFlags+1(a1)
+	btst #records.TEMPLATE_PUBLIC_BIT, records.Entry.TemplateFlags+1(a1)
 	beq.w privateDefinition
 	moveq #1, d1
 privateDefinition
@@ -242,7 +204,7 @@ passComplete
 	cmp.l PassRows, d0
 	bne.w definitions
 serialize
-	bsr.w build
+	bsr.w retainCapture
 	bne.w bad
 	movea.l Caller, a6
 	movea.l CaptureFrame.Destination(a6), a0
@@ -279,11 +241,11 @@ captureOne	.block
 	beq.w internalKey
 	bset #31, d7
 internalKey
-	move.l SourceTemplates, Export+templates.ExportFrame.State
-	move.l d0, Export+templates.ExportFrame.Handle
-	move.l d1, Export+templates.ExportFrame.External
-	move.l #Temporary, Export+templates.ExportFrame.Destination
-	lea Export, a0
+	move.l SourceTemplates, ExportRequest+templates.ExportFrame.State
+	move.l d0, ExportRequest+templates.ExportFrame.Handle
+	move.l d1, ExportRequest+templates.ExportFrame.External
+	move.l #Temporary, ExportRequest+templates.ExportFrame.Destination
+	lea ExportRequest, a0
 	jsr templates.exportClosed
 	bne.w bad
 	move.l Temporary+memory.Block.Pointer, Remap+templates.RemapFrame.Image
@@ -436,7 +398,71 @@ done
 	movem.l (sp)+, d0/a0-a1
 	rts
 	.bend  ; copy
-	.include "template_image.i"
+; Transfer the completed row owners without constructing an intermediate image.
+retainCapture	.block
+	movem.l d1/a0-a2, -(sp)
+	lea Image, a0
+	move.l #CAPTURE_STATE_BYTES, d0
+	jsr memory.reserveExact
+	bne.w done
+	move.l #CAPTURE_STATE_BYTES, Image+memory.Block.Used
+	movea.l Image+memory.Block.Pointer, a2
+	lea NameState+names.State.Rows, a0
+	lea CaptureState.Bindings(a2), a1
+	.for cell in 0..(memory.Block.Used+4)/4
+	move.l (a0), (a1)+
+	clr.l (a0)+
+	.endfor
+	lea NameState+names.State.Names, a0
+	lea CaptureState.Names(a2), a1
+	.for cell in 0..(memory.Block.Used+4)/4
+	move.l (a0), (a1)+
+	clr.l (a0)+
+	.endfor
+	lea Table, a0
+	lea CaptureState.Rows(a2), a1
+	.for cell in 0..(memory.Block.Used+4)/4
+	move.l (a0), (a1)+
+	clr.l (a0)+
+	.endfor
+	lea Data, a0
+	lea CaptureState.Data(a2), a1
+	.for cell in 0..(memory.Block.Used+4)/4
+	move.l (a0), (a1)+
+	clr.l (a0)+
+	.endfor
+	move.l NameState+names.State.Base, CaptureState.Base(a2)
+	moveq #OK, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; retainCapture
+
+	.pub
+; A0=owned capture Block. Release its child pools and the descriptor.
+; D0/CCR=OK; other registers preserved. Safe for empty/partial compiler cleanup.
+discardCapture	.block
+	movem.l a0/a2, -(sp)
+	movea.l a0, a2
+	movea.l memory.Block.Pointer(a2), a0
+	cmpa.w #0, a0
+	beq.w descriptor
+	.for field in {CaptureState.Bindings, CaptureState.Names, CaptureState.Rows, CaptureState.Data}
+	move.l a0, -(sp)
+	lea field(a0), a0
+	jsr memory.release
+	movea.l (sp)+, a0
+	.endfor
+descriptor
+	movea.l a2, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movem.l (sp)+, a0/a2
+	moveq #OK, d0
+	rts
+	.bend  ; discardCapture
+	.priv
 	.include "template_seed.i"
 
 release	.block
@@ -445,8 +471,6 @@ release	.block
 	clr.l memory.Block.Used(a0)
 	lea NameState, a0
 	jsr names.release
-	lea Imported, a0
-	jsr names.releaseInstall
 	lea Table, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
@@ -462,7 +486,7 @@ release	.block
 	lea Statement, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	lea Export, a0
+	lea ExportRequest, a0
 	moveq #BORROW_BYTES/4-1, d0
 clearBorrows
 	clr.l (a0)+

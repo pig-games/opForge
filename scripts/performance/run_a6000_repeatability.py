@@ -76,6 +76,7 @@ def prepare_cases(args):
             != {k: v for k, v in current_files.items() if k != "opforge"}):
         raise ValueError("Memory export must match current release source, package and oracle")
     for key in ("source_manifest_digest", "command", "runtime_package_digest",
+                "runtime_archive_digest", "runtime_common_digest",
                 "bootstrap_package_storage", "output_package_storage", "embedded_packages",
                 "output_embedded_packages"):
         if manifest.get(key) != memory_manifest.get(key):
@@ -94,7 +95,7 @@ def prepare_cases(args):
         name = row["guest_path"]
         path = Path(name)
         if (path.is_absolute() or ".." in path.parts
-                or not (name.startswith("src/") or (needs_external and name == "packages/m68020--motorola68k.bin"))
+                or not (name.startswith("src/") or (needs_external and name in runner.SELF_HOST_EXTERNAL_ASSETS))
                 or path.as_posix() != name or name.lower() in folded):
             raise ValueError("Invalid or duplicate frozen guest path")
         folded.add(name.lower())
@@ -108,12 +109,12 @@ def prepare_cases(args):
                                      (row["guest_path"].encode(), frozen[row["guest_path"]])])
     if digest != spec["staged_inputs_sha256"]:
         raise ValueError("Frozen staged input digest mismatch")
-    package_file = manifest.get("runtime_package_file", "p.bin")
-    package = (args.release_bundle / package_file).read_bytes()
-    asset = (f"src/packages/{package_file}" if manifest.get("output_package_storage") == "embedded"
-             else "packages/m68020--motorola68k.bin")
-    if frozen.get(asset) != package:
-        raise ValueError("Frozen package asset must equal the current release package")
+    assets = list(runner.SELF_HOST_EXTERNAL_ASSETS) if needs_external else []
+    if manifest.get("output_package_storage") == "embedded":
+        assets.append("src/" + runner.SELF_HOST_EMBEDDED_ASSET)
+    for asset in assets:
+        if frozen.get(asset) is None or frozen[asset] != current_files.get(asset):
+            raise ValueError("Frozen package asset must equal the current release package")
     frozen["opforge"] = current_files["opforge"]
     cases = []
 

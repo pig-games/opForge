@@ -4,17 +4,15 @@
 	.cpu 68020
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.interface_store as storedInterface
-	.use opforge.assembler.modules.runtime as storedRuntime
 	.use opforge.assembler.modules.assembly_interface as interface
-	.use opforge.assembler.modules.records as moduleRecords
-	.use opforge.assembler.layout.sections as sectionState
 	.use opforge.assembler.modules.layout as layout
 	.use opforge.assembler.layout.assembly as assembly
 	.use opforge.packages.format as package
 	.use opforge.vm.exprvm.runtime as exprvm
 	.use opforge.assembler.modules.semantic_exports as semantics
+	.use opforge.assembler.values.values as values
+	.use opforge.assembler.modules.remap as remap
 	.use opforge.platform.memory as memory
-	.use opforge.assembler.modules.request as request
 	.use opforge.assembler.modules.registry as registry
 	.use opforge.assembler.modules.object_store as objects
 	.include "module_image_payload.i"
@@ -33,19 +31,6 @@ FAIL_ACQUISITION = 21
 FAIL_IMAGE = 22
 FAIL_REJECTION = 23
 FAIL_LINK = 24
-FAIL_REQUEST = 25
-FAIL_PARTIAL_OWNER = 26
-FAIL_PARTIAL_RETRY = 27
-FAIL_PARTIAL_RELEASE = 28
-FAIL_RECURSIVE_OWNER = 29
-FAIL_RECURSIVE_RETRY = 30
-FAIL_RECURSIVE_RELEASE = 31
-FAIL_READY_RELEASE = 32
-FAIL_PARTIAL_STATUS = 33
-FAIL_OWNER_PHASE = 34
-FAIL_OWNER_POINTER = 35
-FAIL_OWNER_CAPACITY = 36
-FAIL_OWNER_USED = 37
 FAIL_REGISTRY = 38
 	.section entry, kind=code
 	.pub
@@ -83,7 +68,6 @@ closeFile
 	bne.w closeLibrary
 	move.l #20, ReturnCode
 closeLibrary
-	jsr releaseRuntimeRelocation
 	lea Registry, a0
 	jsr registry.release
 	lea RegistryOwner, a0
@@ -92,12 +76,10 @@ closeLibrary
 	movea.l EXEC_BASE.w, a6
 	jsr EXEC_CLOSE_LIBRARY(a6)
 cleanup
-	lea FailedRequest, a0
-	jsr request.release
-	lea ReentrantRequest, a0
-	jsr request.release
-	lea Request, a0
-	jsr request.release
+	lea Compiled, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
 	lea SourceOwner, a0
 	jsr memory.release
 	lea OriginalOwner, a0
@@ -118,6 +100,62 @@ cleanup
 interfaceChecks	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l #FAIL_IMAGE, ReturnCode
+	move.l #1, InterfaceBuild+interface.Frame.SymbolCount
+	clr.l InterfaceBuild+interface.Frame.Symbols
+	lea InterfaceBuild, a0
+	jsr interface.build
+	tst.l d0
+	beq.w bad
+	; Output-only occurrences retain private spellings and raw u32 addends.
+	move.l #ProbeSymbols, InterfaceBuild+interface.Frame.Symbols
+	move.l #memory.LIMIT/interface.SYMBOL_BYTES+1, InterfaceBuild+interface.Frame.SymbolCount
+	lea InterfaceBuild, a0
+	jsr interface.build
+	tst.l d0
+	beq.w bad
+	move.l #2, InterfaceBuild+interface.Frame.SymbolCount
+	lea InterfaceBuild, a0
+	jsr interface.build
+	bne.w bad
+	lea InterfaceBuffer, a0
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	bne.w bad
+	cmpi.l #2, interface.Header.SymbolCount(a0)
+	bne.w bad
+	movea.l a0, a3
+	adda.l interface.Header.Symbols(a0), a3
+	adda.w #interface.SYMBOL_BYTES, a3
+	cmpi.l #interface.SYMBOL_PUBLIC, interface.Symbol.Visibility(a3)
+	bne.w bad
+	; Multiple output occurrences can share declaration ownership. The only
+	; row identity is ordinal; no source-name domain bounds this directory.
+	move.l #9, interface.Symbol.Owner(a3)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	move.l #7, interface.Symbol.Owner(a3)
+	tst.l d0
+	bne.w bad
+	move.l #memory.LIMIT/interface.SYMBOL_BYTES+1, interface.Header.SymbolCount(a0)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	move.l #2, interface.Header.SymbolCount(a0)
+	tst.l d0
+	beq.w bad
+	move.l #2, interface.Symbol.Visibility(a3)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	move.l #interface.SYMBOL_PUBLIC, interface.Symbol.Visibility(a3)
+	tst.l d0
+	beq.w bad
+	clr.l interface.Symbol.Fragment(a3)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	move.l #3, interface.Symbol.Fragment(a3)
+	tst.l d0
+	beq.w bad
+	clr.l InterfaceBuild+interface.Frame.Symbols
+	clr.l InterfaceBuild+interface.Frame.SymbolCount
 	lea InterfaceBuild, a0
 	jsr interface.build
 	bne.w bad
@@ -139,6 +177,29 @@ interfaceChecks	.block
 	move.l InterfaceBuild+interface.Frame.Used, d0
 	jsr interface.validate
 	bne.w bad
+	; A typed row count cannot wrap its directory, and alignment bytes are
+	; checked independently from names and the following value arena.
+	move.l #$ffffffff, interface.Header.ExportCount(a0)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	clr.l interface.Header.ExportCount(a0)
+	cmpi.l #interface.INVALID, d0
+	bne.w bad
+	move.l interface.Header.Names(a0), d1
+	add.l interface.Header.NameBytes(a0), d1
+	cmp.l interface.Header.Arena(a0), d1
+	bhs.w bad
+	movea.l a0, a3
+	adda.l d1, a3
+	move.b #1, (a3)
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	clr.b (a3)
+	cmpi.l #interface.INVALID, d0
+	bne.w bad
+	move.l InterfaceBuild+interface.Frame.Used, d0
+	jsr interface.validate
+	bne.w bad
 	; The writer rejects an import outside its dependency directory.
 	move.l #1, ProbeImport+interface.Import.Dependency
 	lea InterfaceBuild, a0
@@ -146,6 +207,39 @@ interfaceChecks	.block
 	tst.l d0
 	beq.w bad
 	clr.l ProbeImport+interface.Import.Dependency
+	; image.build accepts the prepared interface Frame and writes it directly
+	; into the owned tail. Its import target directory is the same flat header.
+	move.l #ProbeSymbols, InterfaceBuild+interface.Frame.Symbols
+	move.l #2, InterfaceBuild+interface.Frame.SymbolCount
+	lea InterfaceImageBuild, a0
+	jsr image.build
+	bne.w bad
+	lea InterfaceImageBuffer, a0
+	move.l InterfaceImageBuild+image.Frame.Used, d0
+	jsr image.validate
+	bne.w bad
+	; The declaration owner7 differs from fragment owner99, and MAX exceeds
+	; its extent. Neither fact invalidates a symbolic display projection.
+	movea.l a0, a3
+	adda.l image.Header.Semantics(a0), a3
+	move.l interface.Header.Symbols(a3), d1
+	adda.l d1, a3
+	adda.w #interface.SYMBOL_BYTES, a3
+	move.l #4, interface.Symbol.Fragment(a3)
+	move.l InterfaceImageBuild+image.Frame.Used, d0
+	jsr image.validate
+	move.l #3, interface.Symbol.Fragment(a3)
+	tst.l d0
+	beq.w bad
+	move.l InterfaceImageBuild+image.Frame.Used, d0
+	jsr image.semanticView
+	bne.w bad
+	movea.l a1, a0
+	move.l d1, d0
+	jsr interface.validate
+	bne.w bad
+	cmpi.l #1, interface.Header.ImportCount(a0)
+	bne.w bad
 	moveq #0, d0
 	bra.w done
 bad
@@ -156,44 +250,31 @@ done
 	rts
 	.bend  ; interfaceChecks
 
-	.include "module_runtime_reloc_checks.i"
-; The first requested block compiles and owns the image exactly once.
+; Build one owned immutable image, then select and relocate its fragments.
 cases	.block
 	bsr.w headerChecks
 	bne.w bad
+	bsr.w valueLeaseChecks
+	bne.w bad
+	bsr.w valueRemapChecks
+	bne.w bad
 	bsr.w interfaceChecks
 	bne.w bad
-	bsr.w runtimeRelocationChecks
-	bne.w bad
 	move.l #FAIL_ACQUISITION, ReturnCode
-	lea Request, a0
-	lea CompileCount, a1
-	lea compileImage, a2
-	moveq #1, d1
-	jsr request.acquire
+	lea Compiled, a1
+	bsr.w compileImage
 	bne.w bad
 	cmpi.l #1, CompileCount
 	bne.w bad
-	cmpi.l #FIRST_BYTES, d2
-	bne.w bad
-	moveq #2, d1
-	lea CompileCount, a1
-	lea compileImage, a2
-	jsr request.acquire
-	bne.w bad
-	cmpi.l #1, CompileCount
-	bne.w bad
-	cmpi.l #SECOND_BYTES, d2
-	bne.w bad
-	movea.l Request+request.State.Image+memory.Block.Pointer, a0
+	movea.l Compiled+memory.Block.Pointer, a0
 	move.l a0, Link+image.LinkFrame.Image
 	bra.w selected
 bad
 	moveq #1, d0
 	rts
 	.bend  ; cases
-; Callback publishes one independently owned complete image, with no borrowed
-; source or original-image allocation remaining. Preserve the callback ABI.
+; Publish one independently owned complete image, with no borrowed source or
+; original-image allocation remaining. Preserve the caller's registers.
 compileImage	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l #FAIL_IMAGE, ReturnCode
@@ -281,7 +362,7 @@ compileImage	.block
 	tst.l d0
 	beq.w bad
 	move.l d7, image.HEADER_BYTES+image.Block.Offset(a2)
-	; Transfer ownership to the request boundary only after successful checks.
+	; Transfer ownership to the caller only after successful checks.
 	move.l MovedOwner+memory.Block.Pointer, memory.Block.Pointer(a5)
 	move.l MovedOwner+memory.Block.Capacity, memory.Block.Capacity(a5)
 	move.l MovedOwner+memory.Block.Used, memory.Block.Used(a5)
@@ -393,8 +474,6 @@ selected	.block
 	bne.w bad
 	bsr.w registryCases
 	bne.w bad
-	bsr.w requestFailures
-	bne.w bad
 	moveq #0, d0
 	rts
 bad
@@ -481,6 +560,13 @@ registryCases	.block
 	jsr registry.configure
 	bne.w bad
 	.endif
+	; An invalid consumer and import zero must miss even a cleared target table.
+	lea Registry, a0
+	lea HeaderReader, a3
+	moveq #-1, d1
+	moveq #0, d2
+	jsr storedInterface.resolveImport
+	beq.w bad
 	moveq #0, d6
 addModule
 	lea RegistryOwner, a0
@@ -488,7 +574,7 @@ addModule
 	jsr memory.reserveExact
 	bne.w bad
 	move.l #IMAGE_BYTES, RegistryOwner+memory.Block.Used
-	movea.l Request+request.State.Image+memory.Block.Pointer, a1
+	movea.l Compiled+memory.Block.Pointer, a1
 	movea.l RegistryOwner+memory.Block.Pointer, a2
 	move.l #IMAGE_BYTES, d1
 	bsr.w copy
@@ -570,19 +656,13 @@ addReady
 	jsr registry.pending  ; resident store retains the original owner
 	bne.w bad
 	.endif
-	tst.l d6
-	bne.w added
-	; Keep A as a completed deliverable; rolling back B must remove only B.
-	lea RegistryMark, a1
-	jsr registry.checkpoint
-added
 	addq.l #1, d6
 	cmpi.l #2, d6
 	bne.w addModule
 	; Retire the original payload after both registry transfers. Reloads must
-	; read independent module storage; request directory remains valid for its
+	; read independent module storage; the compiled directory remains valid for its
 	; later missing-selection checks.
-	movea.l Request+request.State.Image+memory.Block.Pointer, a1
+	movea.l Compiled+memory.Block.Pointer, a1
 	adda.l image.Header.Payload(a1), a1
 	move.l #PAYLOAD_BYTES, d1
 poisonPayload
@@ -636,14 +716,15 @@ linkModule
 	cmpi.l #3, d6
 	bne.w linkModule
 	lea Registry, a0
-	lea RegistryMark, a1
-	jsr registry.rollback
+	jsr registry.release
 	bne.w bad
-	cmpi.l #registry.MODULE_BYTES, Registry+registry.State.Modules+memory.Block.Used
+	tst.l Registry+registry.State.Modules+memory.Block.Used
 	bne.w bad
-	cmpi.l #3*registry.PLACEMENT_BYTES, Registry+registry.State.Placements+memory.Block.Used
+	tst.l Registry+registry.State.Placements+memory.Block.Used
 	bne.w bad
 	tst.l Registry+registry.State.Addresses+memory.Block.Used
+	bne.w bad
+	tst.l Registry+registry.State.ImportTargets+memory.Block.Pointer
 	bne.w bad
 	tst.l Registry+registry.State.Cache+memory.Block.Pointer
 	bne.w bad
@@ -651,9 +732,6 @@ linkModule
 	bne.w bad
 	moveq #0, d1
 	moveq #1, d2
-	bsr.w registryMetadata
-	bne.w bad
-	moveq #1, d1
 	jsr registry.locate
 	cmpi.l #registry.INVALID, d0
 	bne.w bad
@@ -730,190 +808,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; registryResolve
-	; Missing selections preserve a published image; compiler failures and
-; ignored recursive rejection never publish a partial allocation.
-requestFailures	.block
-	move.l #FAIL_REQUEST, ReturnCode
-	lea Request, a0
-	lea CompileCount, a1
-	lea compileImage, a2
-	moveq #99, d1
-	jsr request.acquire
-	cmpi.l #request.STATUS_MISSING, d0
-	bne.w bad
-	cmpi.l #1, CompileCount
-	bne.w bad
-	cmpi.l #request.READY, Request+request.State.Phase
-	bne.w bad
-	move.l #FAIL_PARTIAL_OWNER, ReturnCode
-	lea FailedRequest, a0
-	lea FailureCount, a1
-	lea failCompile, a2
-	moveq #1, d1
-	move.l #FAIL_PARTIAL_STATUS, ReturnCode
-	jsr request.acquire
-	cmpi.l #request.STATUS_FAILED, d0
-	bne.w bad
-	bsr.w checkFailed
-	bne.w bad
-	move.l #FAIL_PARTIAL_RETRY, ReturnCode
-	lea FailureCount, a1
-	lea failCompile, a2
-	moveq #1, d1
-	jsr request.acquire
-	cmpi.l #request.STATUS_FAILED, d0
-	bne.w bad
-	cmpi.l #1, FailureCount
-	bne.w bad
-	bsr.w checkFailed
-	bne.w bad
-	move.l #FAIL_PARTIAL_RELEASE, ReturnCode
-	bsr.w releaseTwice
-	bne.w bad
-	move.l #FAIL_RECURSIVE_OWNER, ReturnCode
-	lea ReentrantRequest, a0
-	movea.l a0, a1
-	lea reenterCompile, a2
-	moveq #1, d1
-	jsr request.acquire
-	cmpi.l #request.STATUS_FAILED, d0
-	bne.w bad
-	cmpi.l #request.STATUS_BUSY, InnerStatus
-	bne.w bad
-	cmpi.l #1, ReentrantCount
-	bne.w bad
-	bsr.w checkFailed
-	bne.w bad
-	move.l #FAIL_RECURSIVE_RETRY, ReturnCode
-	movea.l a0, a1
-	lea reenterCompile, a2
-	moveq #1, d1
-	jsr request.acquire
-	cmpi.l #request.STATUS_FAILED, d0
-	bne.w bad
-	cmpi.l #1, ReentrantCount
-	bne.w bad
-	bsr.w checkFailed
-	bne.w bad
-	move.l #FAIL_RECURSIVE_RELEASE, ReturnCode
-	bsr.w releaseTwice
-	bne.w bad
-	move.l #FAIL_READY_RELEASE, ReturnCode
-	lea Request, a0
-	bsr.w releaseTwice
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; requestFailures
-; Deliberately abandon a partial owned allocation to the failure boundary.
-failCompile	.block
-	movem.l d1/a0, -(sp)
-	addq.l #1, FailureCount
-	movea.l a1, a0
-	moveq #32, d0
-	jsr memory.reserveExact
-	bne.w done
-	move.l #7, memory.Block.Used(a0)
-done
-	movem.l (sp)+, d1/a0
-	moveq #1, d0
-	rts
-	.bend  ; failCompile
-; Ignore the nested failure to prove that the outer request detects it.
-reenterCompile	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	addq.l #1, ReentrantCount
-	movea.l a0, a4
-	movea.l a1, a0
-	moveq #32, d0
-	jsr memory.reserveExact
-	bne.w done
-	move.l #7, memory.Block.Used(a0)
-	move.l memory.Block.Pointer(a0), d5
-	movea.l a4, a0
-	movea.l a4, a1
-	lea reenterCompile, a2
-	moveq #1, d1
-	jsr request.acquire
-	move.l d0, InnerStatus
-	cmpi.l #request.STATUS_BUSY, d0
-	bne.w bad
-	moveq #1, d6
-checkOwned
-	cmpi.l #request.BUILDING, request.State.Phase(a4)
-	bne.w bad
-	tst.l request.State.Failure(a4)
-	beq.w bad
-	tst.l d5
-	beq.w bad
-	cmp.l request.State.Image+memory.Block.Pointer(a4), d5
-	bne.w bad
-	cmpi.l #32, request.State.Image+memory.Block.Capacity(a4)
-	bne.w bad
-	cmpi.l #7, request.State.Image+memory.Block.Used(a4)
-	bne.w bad
-	movea.l a4, a0
-	jsr request.release
-	cmpi.l #request.STATUS_BUSY, d0
-	bne.w bad
-	dbra d6, checkOwned
-	; The second rejected release also leaves the outer callback's owner live.
-	cmpi.l #request.BUILDING, request.State.Phase(a4)
-	bne.w bad
-	cmp.l request.State.Image+memory.Block.Pointer(a4), d5
-	bne.w bad
-	cmpi.l #32, request.State.Image+memory.Block.Capacity(a4)
-	bne.w bad
-	cmpi.l #7, request.State.Image+memory.Block.Used(a4)
-	bne.w bad
-	bra.w done
-bad
-	move.l #request.STATUS_FAILED, InnerStatus
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	moveq #0, d0
-	rts
-	.bend  ; reenterCompile
-; A0=request; no partial descriptor may escape a failed acquisition.
-checkFailed	.block
-	move.l #FAIL_OWNER_PHASE, ReturnCode
-	cmpi.l #request.FAILED, request.State.Phase(a0)
-	bne.w bad
-	move.l #FAIL_OWNER_POINTER, ReturnCode
-	tst.l request.State.Image+memory.Block.Pointer(a0)
-	bne.w bad
-	move.l #FAIL_OWNER_CAPACITY, ReturnCode
-	tst.l request.State.Image+memory.Block.Capacity(a0)
-	bne.w bad
-	move.l #FAIL_OWNER_USED, ReturnCode
-	tst.l request.State.Image+memory.Block.Used(a0)
-	bne.w bad
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; checkFailed
-releaseTwice	.block
-	jsr request.release
-	bne.w bad
-	jsr request.release
-	bne.w bad
-	tst.l request.State.Phase(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Pointer(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Capacity(a0)
-	bne.w bad
-	tst.l request.State.Image+memory.Block.Used(a0)
-	bne.w bad
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; releaseTwice
 ; Failure must publish no extent and touch no output byte.
 buildFailed	.block
 	tst.l d0
@@ -998,16 +892,25 @@ next
 	.endsection
 	.section data, kind=data
 	.align 4
-EmptyValues
-	.long semantics.MAGIC, semantics.HEADER_BYTES, 0, semantics.HEADER_BYTES
-	.long 0, semantics.HEADER_BYTES, semantics.HEADER_BYTES, 0, semantics.HEADER_BYTES, 0
+EmptyOwner	.fill byte, values.OWNER_BYTES, 0
 ProbeDependency
 	.long ProbeObjectName, ProbeObjectNameEnd-ProbeObjectName
 ProbeImport
 	.long 0, 7
 InterfaceBuild
-	.long EmptyValues, semantics.HEADER_BYTES, 0, 0, InterfaceBuffer, 256, 0
-	.long ProbeDependency, 1, ProbeImport, 1
+	.long EmptyOwner, 0, 0, 0, 0, 0, InterfaceBuffer, 256, 0
+	.long ProbeDependency, 1, ProbeImport, 1, 0, 0
+	.long 0  ; Frame.SourceSymbols: use serialized symbol rows
+InterfaceImageBuild
+	.long SymbolInput, 1, 0, 0, InterfaceImageBuffer, 512, 0, InterfaceBuild, 0, 0, 0, 0
+SymbolInput
+	.long 3, SymbolPayload, 4, 99, 0, image.KIND_CODE, 1, 4
+SymbolPayload	.long 0
+ProbeSymbols
+	.long ProbeSymbolPrivate, 12, interface.SYMBOL_PRIVATE, 9, interface.SYMBOL_ABSOLUTE, $ffffffff, 0
+	.long ProbeSymbolPublic, 11, interface.SYMBOL_PUBLIC, 7, interface.SYMBOL_FRAGMENT_RELATIVE, $ffffffff, 3
+ProbeSymbolPrivate	.byte "main.private"
+ProbeSymbolPublic	.byte "main.public"
 ProbeObjectName	.byte "provider-0000.ofm"
 ProbeObjectNameEnd
 	.align 4
@@ -1019,14 +922,14 @@ Inputs
 Fixup
 	.long 1, 2, 17, 4, 4, image.PROGRAM_ABSOLUTE, 0
 Build
-	.long Inputs, 3, Fixup, 1, 0, 0, 0, 0, 0
+	.long Inputs, 3, Fixup, 1, 0, 0, 0, 0, 0, 0, 0, 0
 Link
 	.long 0, IMAGE_BYTES, 1, 0, 0, FIRST_BYTES, 0, resolve, 0, 0
 RegistryLink
 	.long 0, IMAGE_BYTES, 1, 0, 0, FIRST_BYTES, 0, registryResolve, 0, 0
 QualifiedName	.byte "opforge.assembler.prepare.frontend"
-QualifiedNameEnd
-QUALIFIED_NAME_BYTES = QualifiedNameEnd-QualifiedName
+QUALIFIED_NAME_END
+QUALIFIED_NAME_BYTES = QUALIFIED_NAME_END-QualifiedName
 QualifiedFile	.byte "frontend.opforge.asse-0000.ofm", 0
 CaseName	.byte "OPFORGE.ASSEMBLER.PREPARE.FRONTEND"
 CaseFile	.byte "FRONTEND.OPFORGE.ASSE-0001.ofm", 0
@@ -1051,6 +954,7 @@ Source
 	.section bss, kind=bss
 	.align 4
 InterfaceBuffer	.res byte, 256
+InterfaceImageBuffer	.res byte, 512
 	.align 4
 SourceOwner	.res byte, memory.Block.Used+4
 OriginalOwner	.res byte, memory.Block.Used+4
@@ -1059,18 +963,12 @@ Result	.res byte, 44
 NameBuffer	.res byte, objects.NAME_BYTES
 Registry	.res byte, registry.STATE_BYTES
 RegistryOwner	.res byte, memory.Block.Used+4
-RegistryMark	.res byte, registry.CHECKPOINT_BYTES
 ActiveModule	.res long, 1
 DosBase	.res long, 1
 OutputHandle	.res long, 1
 ReturnCode	.res long, 1
 CompileCount	.res long, 1
-Request	.res byte, request.STATE_BYTES
-FailedRequest	.res byte, request.STATE_BYTES
-ReentrantRequest	.res byte, request.STATE_BYTES
-FailureCount	.res long, 1
-ReentrantCount	.res long, 1
-InnerStatus	.res long, 1
+Compiled	.res byte, memory.Block.Used+4
 	.endsection
 	.include "module_data_delta_checks.i"
 	.include "module_iface_header_checks.i"

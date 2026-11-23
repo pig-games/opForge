@@ -19,6 +19,7 @@
 //! - `SEMV` (versioned scoped semantic VM program descriptors)
 //! - `VALP` (versioned scoped scalar-value program descriptors)
 //! - `OPRD` (versioned scoped operand-record program descriptors)
+//! - `OSFM` (scoped operand source-form descriptors)
 //! - `STVM` (versioned scoped state/capability program descriptors)
 //! - `TKVM` (scoped tokenizer VM program descriptors)
 //! - `PARS` (scoped parser/AST contract descriptors)
@@ -32,8 +33,11 @@ use types::hierarchy::{
     HierarchyPackage, ScopedFormDescriptor, ScopedOwner, ScopedRegisterDescriptor,
 };
 
+mod operand_source;
+pub use operand_source::*;
 mod branch_program;
 mod canonicalize;
+mod cpu_support;
 mod encoding_program;
 mod fixup_program;
 mod state_program;
@@ -51,6 +55,7 @@ pub use canonicalize::{
     canonicalize_semantic_programs, canonicalize_state_programs, canonicalize_token_policies,
     canonicalize_tokenizer_vm_programs, canonicalize_value_programs,
 };
+pub use cpu_support::*;
 pub use encoding_program::*;
 pub use fixup_program::*;
 pub use state_program::*;
@@ -65,7 +70,7 @@ pub fn validate_cpu_execution_properties_contract(
 pub use structured_encoding_program::*;
 
 pub const OPASM_MAGIC: [u8; 4] = *b"OPCP";
-pub const OPASM_VERSION_V1: u16 = 0x0001;
+pub const OPASM_VERSION: u16 = 0x0002;
 pub const OPASM_ENDIAN_MARKER: u16 = 0x1234;
 
 const HEADER_SIZE: usize = 12;
@@ -103,6 +108,7 @@ const CHUNK_CTBL: [u8; 4] = *b"CTBL";
 const CHUNK_SEMV: [u8; 4] = *b"SEMV";
 const CHUNK_CSEM: [u8; 4] = *b"CSEM";
 const CHUNK_VALP: [u8; 4] = *b"VALP";
+const CHUNK_OSFM: [u8; 4] = *b"OSFM";
 const CHUNK_OPRD: [u8; 4] = *b"OPRD";
 const CHUNK_CPRD: [u8; 4] = *b"CPRD";
 const CHUNK_SLCT: [u8; 4] = *b"SLCT";
@@ -130,18 +136,18 @@ pub const DIAG_PARSER_UNEXPECTED_TOKEN: &str = "otp001";
 pub const DIAG_PARSER_EXPECTED_EXPRESSION: &str = "otp002";
 pub const DIAG_PARSER_EXPECTED_OPERAND: &str = "otp003";
 pub const DIAG_PARSER_INVALID_STATEMENT: &str = "otp004";
-pub const DIAG_PARSER_OPASM_V2_ENTRY_BOUNDARY_VIOLATION: &str =
-    "parser.opasm_v2.entry_boundary_violation";
-pub const DIAG_PARSER_OPASM_V2_FORBIDDEN_CROSS_CONTRACT_OPCODE: &str =
-    "parser.opasm_v2.forbidden_cross_contract_opcode";
-pub const DIAG_PARSER_OPASM_V2_UNKNOWN_SUBCALL_CONTRACT: &str =
-    "parser.opasm_v2.unknown_subcall_contract";
-pub const DIAG_PARSER_OPASM_V2_SUBCALL_VERSION_MISMATCH: &str =
-    "parser.opasm_v2.subcall_version_mismatch";
-pub const DIAG_PARSER_OPASM_V2_MISROUTED_OPCORE_DIRECTIVE: &str =
-    "parser.opasm_v2.misrouted_opcore_directive";
-pub const DIAG_PARSER_OPASM_V2_CHECKPOINT_DEPTH_EXCEEDED: &str =
-    "parser.opasm_v2.checkpoint_depth_exceeded";
+pub const DIAG_PARSER_OPASM_ENTRY_BOUNDARY_VIOLATION: &str =
+    "parser.opasm.entry_boundary_violation";
+pub const DIAG_PARSER_OPASM_FORBIDDEN_CROSS_CONTRACT_OPCODE: &str =
+    "parser.opasm.forbidden_cross_contract_opcode";
+pub const DIAG_PARSER_OPASM_UNKNOWN_SUBCALL_CONTRACT: &str =
+    "parser.opasm.unknown_subcall_contract";
+pub const DIAG_PARSER_OPASM_SUBCALL_VERSION_MISMATCH: &str =
+    "parser.opasm.subcall_version_mismatch";
+pub const DIAG_PARSER_OPASM_MISROUTED_OPCORE_DIRECTIVE: &str =
+    "parser.opasm.misrouted_opcore_directive";
+pub const DIAG_PARSER_OPASM_CHECKPOINT_DEPTH_EXCEEDED: &str =
+    "parser.opasm.checkpoint_depth_exceeded";
 pub const DIAG_ASM_GENERIC_ERRORS_DETECTED: &str = "asm001";
 pub const DIAG_ASM_PREPROCESS_ERROR: &str = "asm102";
 pub const DIAG_ASM_CLI_ERROR: &str = "asm101";
@@ -155,14 +161,15 @@ pub const DIAG_ASM_IO_ERROR: &str = "asm501";
 /// VM opcode-version compatibility matrix for package-scoped contracts/programs.
 ///
 /// - `TOKENIZER_VM_OPCODE_VERSION_V1`: tokenizer VM (`TKVM`) payloads.
-/// - `PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT`: `.opasm` statement PRVM v2 payloads.
+/// - `PARSER_VM_OPCODE_VERSION_V1`: `.opasm` statement PRVM payloads.
 /// - `EXVM_OPCODE_VERSION`: expression parser VM (`EXVM`) payloads.
 /// - `EXPR_VM_OPCODE_VERSION_V1`: expression evaluator VM contracts (`EXPR`),
 ///   sourced from `core::expr_vm` to keep runtime/package compatibility strict.
-/// - `VALUE_VM_OPCODE_VERSION_V1` and `VALUE_VM_OPCODE_VERSION_V2`: scalar
-///   value materialization (`VALP`) payloads.
+/// - `VALUE_VM_OPCODE_VERSION_V1`: scalar value materialization (`VALP`)
+///   payloads, including neutral packed-field projections.
 /// - `OPERAND_RECORD_VM_VERSION_V1`: neutral operand-record construction
-///   (`OPRD`) payloads.
+///   (`OPRD`) payloads, including nested addresses, register pairs/ranges/lists,
+///   fields and composites.
 /// - `STATE_VM_OPCODE_VERSION_V1`: neutral profile/state/capability matrices
 ///   (`STVM`) payloads.
 ///
@@ -171,19 +178,15 @@ pub const DIAG_ASM_IO_ERROR: &str = "asm501";
 /// - unknown versions must produce deterministic errors.
 pub const TOKENIZER_VM_OPCODE_VERSION_V1: u16 = 0x0001;
 pub const SEMANTIC_VM_OPCODE_VERSION_V1: u16 = 0x0001;
-pub const SEMANTIC_VM_OPCODE_VERSION_V2: u16 = 0x0002;
-pub const SEMANTIC_VM_OPCODE_VERSION_V3: u16 = 0x0003;
-pub const SEMANTIC_VM_OPCODE_VERSION_V4: u16 = 0x0004;
-pub const SEMANTIC_VM_OPCODE_VERSION_V5: u16 = 0x0005;
-pub const SEMANTIC_VM_OPCODE_VERSION_V6: u16 = 0x0006;
-pub const SEMANTIC_VM_OPCODE_VERSION_V7: u16 = 0x0007;
-pub const SEMANTIC_VM_OPCODE_VERSION_V8: u16 = 0x0008;
+pub const ENCODING_VM_OPCODE_VERSION_V1: u16 = 0x0001;
+pub const STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1: u16 = 0x0001;
+pub const FIXUP_VM_OPCODE_VERSION_V1: u16 = 0x0001;
+pub const BRANCH_VM_OPCODE_VERSION_V1: u16 = 0x0001;
 pub const COMPACT_OPERAND_RECORD_CHUNK_VERSION_V1: u16 = 0x0001;
 pub const SEMANTIC_VM_OP_EMIT_U8: u8 = 0x01;
 pub const SEMANTIC_VM_OP_EMIT_OPERAND: u8 = 0x02;
 pub const SEMANTIC_VM_OP_END: u8 = 0xFF;
 pub const VALUE_VM_OPCODE_VERSION_V1: u16 = 0x0001;
-pub const VALUE_VM_OPCODE_VERSION_V2: u16 = 0x0002;
 pub const VALUE_VM_OP_PUSH_LITERAL_I64: u8 = 0x01;
 pub const VALUE_VM_OP_PUSH_INPUT: u8 = 0x02;
 pub const VALUE_VM_OP_NORMALIZE_TWOS_COMPLEMENT: u8 = 0x03;
@@ -191,10 +194,13 @@ pub const VALUE_VM_OP_REQUIRE_SIGNED_BITS: u8 = 0x04;
 pub const VALUE_VM_OP_REQUIRE_UNSIGNED_BITS: u8 = 0x05;
 pub const VALUE_VM_OP_REQUIRE_RANGE_I64: u8 = 0x06;
 pub const VALUE_VM_OP_ENCODE_UPPER_BOUND_AS_ZERO: u8 = 0x07;
+pub const VALUE_VM_OP_SUBTRACT_INPUT_FIELD: u8 = 0x08;
+pub const VALUE_VM_OP_TRUNCATE_LOW_BITS: u8 = 0x09;
+pub const VALUE_VM_OP_EXTRACT_BITS: u8 = 0x0A;
+pub const VALUE_VM_OP_REQUIRE_ALIGNMENT: u8 = 0x0B;
+pub const VALUE_VM_MAX_TRUNCATION_BITS: u8 = 31;
 pub const VALUE_VM_OP_END: u8 = 0xFF;
 pub const OPERAND_RECORD_VM_VERSION_V1: u16 = 0x0001;
-pub const OPERAND_RECORD_VM_VERSION_V2: u16 = 0x0002;
-pub const OPERAND_RECORD_VM_VERSION_V3: u16 = 0x0003;
 pub const OPERAND_RECORD_OP_REGISTER: u8 = 0x01;
 pub const OPERAND_RECORD_OP_INDIRECT: u8 = 0x02;
 pub const OPERAND_RECORD_OP_DISPLACEMENT: u8 = 0x03;
@@ -216,7 +222,7 @@ pub const SELECTOR_VM_OP_SELECT_DIAGNOSTIC: u8 = 0x04;
 pub const SELECTOR_VM_OP_MAP_EXACT: u8 = 0x05;
 pub const SELECTOR_VM_OP_REWRITE_SUFFIX: u8 = 0x06;
 pub const SELECTOR_VM_OP_END: u8 = 0xFF;
-pub const PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT: u16 = 0x0002;
+pub const PARSER_VM_OPCODE_VERSION_V1: u16 = 0x0001;
 pub const EXVM_OPCODE_VERSION: u16 = 0x0001;
 pub const PARSER_GRAMMAR_ID_LINE_V1: &str = "opforge.line.v1";
 pub const PARSER_AST_SCHEMA_ID_LINE_V1: &str = "opforge.ast.line.v1";
@@ -271,11 +277,56 @@ pub struct VmProgramDescriptor {
 /// This descriptor is intentionally CPU-neutral. Families define the meaning and
 /// contents of programs; the shared package/runtime only validate and execute the
 /// portable byte-emission contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u16)]
+pub enum SemanticProgramKind {
+    Fixed = 1,
+    Encoding = 2,
+    StructuredEncoding = 3,
+    Fixup = 4,
+    Branch = 5,
+}
+
+impl SemanticProgramKind {
+    pub fn from_wire(kind: u16, revision: u16) -> Result<Self, OpcpuCodecError> {
+        let kind = match kind {
+            1 => Self::Fixed,
+            2 => Self::Encoding,
+            3 => Self::StructuredEncoding,
+            4 => Self::Fixup,
+            5 => Self::Branch,
+            _ => {
+                return Err(OpcpuCodecError::InvalidChunkFormat {
+                    chunk: "SEMV".to_string(),
+                    detail: format!("unsupported semantic VM program kind {kind}"),
+                })
+            }
+        };
+        if revision != kind.opcode_version() {
+            return Err(OpcpuCodecError::InvalidChunkFormat {
+                chunk: "SEMV".to_string(),
+                detail: format!("unsupported {kind:?} VM opcode revision {revision}"),
+            });
+        }
+        Ok(kind)
+    }
+
+    pub fn opcode_version(self) -> u16 {
+        match self {
+            Self::Fixed => SEMANTIC_VM_OPCODE_VERSION_V1,
+            Self::Encoding => ENCODING_VM_OPCODE_VERSION_V1,
+            Self::StructuredEncoding => STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
+            Self::Fixup => FIXUP_VM_OPCODE_VERSION_V1,
+            Self::Branch => BRANCH_VM_OPCODE_VERSION_V1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SemanticProgramDescriptor {
     pub owner: ScopedOwner,
     pub id: String,
-    pub opcode_version: u16,
+    pub kind: SemanticProgramKind,
     pub program: Vec<u8>,
 }
 
@@ -696,7 +747,7 @@ pub fn compile_operand_record_program(
         }
     }
     program.push(OPERAND_RECORD_OP_END);
-    validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V3, &program)?;
+    validate_operand_record_program(OPERAND_RECORD_VM_VERSION_V1, &program)?;
     Ok(program)
 }
 
@@ -711,10 +762,7 @@ pub fn validate_operand_record_program(
             detail: detail.into(),
         }
     }
-    if !matches!(
-        schema_version,
-        OPERAND_RECORD_VM_VERSION_V1 | OPERAND_RECORD_VM_VERSION_V2 | OPERAND_RECORD_VM_VERSION_V3
-    ) {
+    if schema_version != OPERAND_RECORD_VM_VERSION_V1 {
         return Err(invalid(format!(
             "unsupported operand-record schema version {schema_version}"
         )));
@@ -727,12 +775,12 @@ pub fn validate_operand_record_program(
         OPERAND_RECORD_OP_INDIRECT | OPERAND_RECORD_OP_ABSOLUTE => 2,
         OPERAND_RECORD_OP_DISPLACEMENT => 3,
         OPERAND_RECORD_OP_INDEXED => 6,
-        OPERAND_RECORD_OP_NESTED_ADDRESS if schema_version >= OPERAND_RECORD_VM_VERSION_V2 => 10,
-        OPERAND_RECORD_OP_REGISTER_PAIR if schema_version >= OPERAND_RECORD_VM_VERSION_V2 => 3,
-        OPERAND_RECORD_OP_REGISTER_RANGE if schema_version >= OPERAND_RECORD_VM_VERSION_V2 => 2,
-        OPERAND_RECORD_OP_REGISTER_LIST if schema_version >= OPERAND_RECORD_VM_VERSION_V2 => 1,
-        OPERAND_RECORD_OP_FIELD if schema_version >= OPERAND_RECORD_VM_VERSION_V2 => 5,
-        OPERAND_RECORD_OP_COMPOSITE if schema_version >= OPERAND_RECORD_VM_VERSION_V3 => 3,
+        OPERAND_RECORD_OP_NESTED_ADDRESS => 10,
+        OPERAND_RECORD_OP_REGISTER_PAIR => 3,
+        OPERAND_RECORD_OP_REGISTER_RANGE => 2,
+        OPERAND_RECORD_OP_REGISTER_LIST => 1,
+        OPERAND_RECORD_OP_FIELD => 5,
+        OPERAND_RECORD_OP_COMPOSITE => 3,
         other => {
             return Err(invalid(format!(
                 "unknown operand-record opcode {other:#04x}"
@@ -973,28 +1021,71 @@ pub enum ValueConstraint {
     NormalizeTwosComplement(u8),
     SignedBits(u8),
     UnsignedBits(u8),
-    InclusiveRange { min: i64, max: i64 },
+    InclusiveRange {
+        min: i64,
+        max: i64,
+    },
     EncodeUpperBoundAsZero(u8),
+    SubtractInputField(ValueInputField),
+    /// Keep the unsigned low bits, yielding a value representable by native scalar transport.
+    TruncateLowBits(u8),
+    /// Extract bits from the low 32 bits. A full-width result is a signed 32-bit pattern.
+    ExtractBits {
+        lsb: u8,
+        bits: u8,
+    },
+    /// Require an integer multiple of a nonzero power of two.
+    Aligned(u32),
+}
+
+/// Subtract a positioned field of another input, keeping `wrap_width` low bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueInputField {
+    pub input: u8,
+    pub source_lsb: u8,
+    pub field_width: u8,
+    pub destination_lsb: u8,
+    pub wrap_width: u8,
+}
+
+impl ValueInputField {
+    pub const OPERAND_BYTES: usize = 5;
+
+    fn encode(self) -> [u8; Self::OPERAND_BYTES] {
+        [
+            self.input,
+            self.source_lsb,
+            self.field_width,
+            self.destination_lsb,
+            self.wrap_width,
+        ]
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
+        let [input, source_lsb, field_width, destination_lsb, wrap_width] = bytes else {
+            return Err("value VM input-field subtraction is truncated");
+        };
+        if !(1..=31).contains(wrap_width) {
+            return Err("value VM input-field wrap width is outside 1..=31");
+        }
+        if *field_width == 0 || u16::from(*source_lsb) + u16::from(*field_width) > 32 {
+            return Err("value VM input field is outside the 32-bit scalar input");
+        }
+        if u16::from(*destination_lsb) + u16::from(*field_width) > u16::from(*wrap_width) {
+            return Err("value VM input field does not fit the wrapping result");
+        }
+        Ok(Self {
+            input: *input,
+            source_lsb: *source_lsb,
+            field_width: *field_width,
+            destination_lsb: *destination_lsb,
+            wrap_width: *wrap_width,
+        })
+    }
 }
 
 /// Compile a CPU-neutral scalar program from one source and ordered constraints.
 pub fn compile_value_program(
-    source: ValueProgramSource,
-    constraints: &[ValueConstraint],
-) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_value_program_for_version(VALUE_VM_OPCODE_VERSION_V1, source, constraints)
-}
-
-/// Compile a v2 scalar program, including neutral packed-field projections.
-pub fn compile_value_program_v2(
-    source: ValueProgramSource,
-    constraints: &[ValueConstraint],
-) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_value_program_for_version(VALUE_VM_OPCODE_VERSION_V2, source, constraints)
-}
-
-fn compile_value_program_for_version(
-    opcode_version: u16,
     source: ValueProgramSource,
     constraints: &[ValueConstraint],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
@@ -1032,10 +1123,33 @@ fn compile_value_program_for_version(
                 program.push(VALUE_VM_OP_ENCODE_UPPER_BOUND_AS_ZERO);
                 program.push(bits);
             }
+            ValueConstraint::TruncateLowBits(bits) => {
+                program.push(VALUE_VM_OP_TRUNCATE_LOW_BITS);
+                program.push(bits);
+            }
+            ValueConstraint::ExtractBits { lsb, bits } => {
+                program.extend_from_slice(&[VALUE_VM_OP_EXTRACT_BITS, lsb, bits]);
+            }
+            ValueConstraint::Aligned(alignment) => {
+                if !alignment.is_power_of_two() {
+                    return Err(OpcpuCodecError::InvalidChunkFormat {
+                        chunk: "VALP".to_string(),
+                        detail: "value VM alignment must be a nonzero power of two".to_string(),
+                    });
+                }
+                program.extend_from_slice(&[
+                    VALUE_VM_OP_REQUIRE_ALIGNMENT,
+                    alignment.trailing_zeros() as u8,
+                ]);
+            }
+            ValueConstraint::SubtractInputField(field) => {
+                program.push(VALUE_VM_OP_SUBTRACT_INPUT_FIELD);
+                program.extend_from_slice(&field.encode());
+            }
         }
     }
     program.push(VALUE_VM_OP_END);
-    validate_value_program(opcode_version, &program)?;
+    validate_value_program(VALUE_VM_OPCODE_VERSION_V1, &program)?;
     Ok(program)
 }
 
@@ -1048,8 +1162,7 @@ pub fn validate_value_program(opcode_version: u16, program: &[u8]) -> Result<(),
         }
     }
 
-    if opcode_version != VALUE_VM_OPCODE_VERSION_V1 && opcode_version != VALUE_VM_OPCODE_VERSION_V2
-    {
+    if opcode_version != VALUE_VM_OPCODE_VERSION_V1 {
         return Err(invalid(format!(
             "unsupported value VM opcode version {opcode_version}"
         )));
@@ -1116,9 +1229,7 @@ pub fn validate_value_program(opcode_version: u16, program: &[u8]) -> Result<(),
                 }
                 pc = end;
             }
-            VALUE_VM_OP_ENCODE_UPPER_BOUND_AS_ZERO
-                if opcode_version == VALUE_VM_OPCODE_VERSION_V2 =>
-            {
+            VALUE_VM_OP_ENCODE_UPPER_BOUND_AS_ZERO => {
                 if !has_value {
                     return Err(invalid("value VM projection precedes its source"));
                 }
@@ -1131,6 +1242,59 @@ pub fn validate_value_program(opcode_version: u16, program: &[u8]) -> Result<(),
                         "value VM packed-field width {bits} is outside 1..=62"
                     )));
                 }
+            }
+            VALUE_VM_OP_TRUNCATE_LOW_BITS => {
+                if !has_value {
+                    return Err(invalid("value VM projection precedes its source"));
+                }
+                let bits = *program
+                    .get(pc)
+                    .ok_or_else(|| invalid("value VM truncation width is truncated"))?;
+                pc += 1;
+                if !(1..=VALUE_VM_MAX_TRUNCATION_BITS).contains(&bits) {
+                    return Err(invalid(format!(
+                        "value VM truncation width {bits} is outside 1..={VALUE_VM_MAX_TRUNCATION_BITS}"
+                    )));
+                }
+            }
+            VALUE_VM_OP_EXTRACT_BITS => {
+                if !has_value {
+                    return Err(invalid("value VM bit extraction precedes its source"));
+                }
+                let Some(&[lsb, bits]) = program.get(pc..pc + 2) else {
+                    return Err(invalid("value VM bit extraction is truncated"));
+                };
+                pc += 2;
+                if bits == 0 || u16::from(lsb) + u16::from(bits) > 32 {
+                    return Err(invalid(
+                        "value VM bit extraction is outside the 32-bit scalar",
+                    ));
+                }
+            }
+            VALUE_VM_OP_REQUIRE_ALIGNMENT => {
+                if !has_value {
+                    return Err(invalid("value VM alignment constraint precedes its source"));
+                }
+                let exponent = *program
+                    .get(pc)
+                    .ok_or_else(|| invalid("value VM alignment exponent is truncated"))?;
+                pc += 1;
+                if exponent > 31 {
+                    return Err(invalid("value VM alignment exponent is outside 0..=31"));
+                }
+            }
+            VALUE_VM_OP_SUBTRACT_INPUT_FIELD => {
+                if !has_value {
+                    return Err(invalid(
+                        "value VM input-field subtraction precedes its source",
+                    ));
+                }
+                let end = pc + ValueInputField::OPERAND_BYTES;
+                let bytes = program
+                    .get(pc..end)
+                    .ok_or_else(|| invalid("value VM input-field subtraction is truncated"))?;
+                ValueInputField::decode(bytes).map_err(invalid)?;
+                pc = end;
             }
             VALUE_VM_OP_END if !has_value => {
                 return Err(invalid("value VM program ends without a source"));
@@ -1162,32 +1326,26 @@ pub fn compile_fixed_semantic_program(bytes: &[u8]) -> Vec<u8> {
 
 /// Validate one portable semantic program without interpreting CPU semantics.
 pub fn validate_semantic_program(
-    opcode_version: u16,
+    kind: SemanticProgramKind,
     program: &[u8],
 ) -> Result<(), OpcpuCodecError> {
-    if opcode_version == SEMANTIC_VM_OPCODE_VERSION_V2
-        || opcode_version == SEMANTIC_VM_OPCODE_VERSION_V6
-        || opcode_version == SEMANTIC_VM_OPCODE_VERSION_V8
-    {
-        return validate_encoding_program(opcode_version, program);
-    }
-    if opcode_version == SEMANTIC_VM_OPCODE_VERSION_V3 {
-        return validate_structured_encoding_program(opcode_version, program);
-    }
-    if matches!(
-        opcode_version,
-        SEMANTIC_VM_OPCODE_VERSION_V4 | SEMANTIC_VM_OPCODE_VERSION_V7
-    ) {
-        return validate_fixup_program(opcode_version, program);
-    }
-    if opcode_version == SEMANTIC_VM_OPCODE_VERSION_V5 {
-        return validate_branch_program(opcode_version, program);
-    }
-    if opcode_version != SEMANTIC_VM_OPCODE_VERSION_V1 {
-        return Err(OpcpuCodecError::InvalidChunkFormat {
-            chunk: "SEMV".to_string(),
-            detail: format!("unsupported semantic VM opcode version {opcode_version}"),
-        });
+    match kind {
+        SemanticProgramKind::Encoding => {
+            return validate_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, program)
+        }
+        SemanticProgramKind::StructuredEncoding => {
+            return validate_structured_encoding_program(
+                STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
+                program,
+            )
+        }
+        SemanticProgramKind::Fixup => {
+            return validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, program)
+        }
+        SemanticProgramKind::Branch => {
+            return validate_branch_program(BRANCH_VM_OPCODE_VERSION_V1, program)
+        }
+        SemanticProgramKind::Fixed => {}
     }
 
     let mut pc = 0usize;
@@ -1253,6 +1411,74 @@ pub const MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX: &str = "semv.sequence.v1:
 /// Versioned CPU-neutral structural rejection. The package supplies the
 /// diagnostic code and the operand sources that must match.
 pub const MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX: &str = "semv.reject.v1:";
+/// Shape used by structural reject selectors after ordinary selection fails.
+/// Matching diagnostic rows are considered in ascending priority order.
+pub const MODE_SELECTOR_DIAGNOSTIC_SHAPE: &str = "diagnostic";
+/// An optional family-specific template used for unsupported source mnemonics.
+pub const UNKNOWN_MNEMONIC_DIAGNOSTIC_PREFIX: &str = "instruction.unknown_mnemonic.";
+
+/// Source operand matched by a structural diagnostic predicate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralDiagnosticOperand {
+    Direct(u8),
+    Indirect(u8),
+    /// Item in a parenthesized two-item tuple.
+    TupleItem { operand: u8, item: u8 },
+}
+
+/// One predicate or capture in a diagnostic selector's semantic rejection plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralDiagnosticSource<'a> {
+    Arity { count: u8, matches: bool },
+    Span(u8),
+    InvalidRegister(StructuralDiagnosticOperand),
+    NonIdentifier(StructuralDiagnosticOperand),
+    Projection(&'a str),
+}
+
+/// Parses a structural diagnostic input, leaving ordinary projections intact.
+pub fn structural_diagnostic_source(source: &str) -> Option<StructuralDiagnosticSource<'_>> {
+    use StructuralDiagnosticSource::*;
+
+    fn operand(path: &str) -> Option<StructuralDiagnosticOperand> {
+        use StructuralDiagnosticOperand::*;
+
+        if let Some((operand, item)) = path.split_once(".item") {
+            return Some(TupleItem {
+                operand: operand.parse().ok()?,
+                item: item.parse().ok()?,
+            });
+        }
+        if let Some(index) = path.strip_suffix(".indirect") {
+            return Some(Indirect(index.parse().ok()?));
+        }
+        Some(Direct(path.parse().ok()?))
+    }
+
+    if let Some(count) = source.strip_prefix("operands_not") {
+        return Some(Arity {
+            count: count.parse().ok()?,
+            matches: false,
+        });
+    }
+    if let Some(count) = source.strip_prefix("operands") {
+        return Some(Arity {
+            count: count.parse().ok()?,
+            matches: true,
+        });
+    }
+    if let Some(index) = source.strip_prefix("span") {
+        return Some(Span(index.parse().ok()?));
+    }
+    if let Some(path) = source.strip_prefix("invalid_register") {
+        return Some(InvalidRegister(operand(path)?));
+    }
+    if let Some(path) = source.strip_prefix("non_identifier") {
+        return Some(NonIdentifier(operand(path)?));
+    }
+    (!source.is_empty()).then_some(Projection(source))
+}
+
 /// CPU-neutral runtime-state guard wrapped around another operand plan.
 /// Syntax: `state.require.v1:<key>=<value>[+<value>...][?<diagnostic>];<nested-plan>`.
 pub const MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX: &str = "state.require.v1:";
@@ -1289,11 +1515,17 @@ pub const MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR: &str = ".field";
 pub const MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX: &str = "indirect_reg";
 /// Structural semantic-input source for an immediate AST wrapper.
 pub const MODE_SELECTOR_PLAN_IMMEDIATE_PREFIX: &str = "immediate";
+/// Maximum number of top-level source operands carried by register projections.
+pub const SOURCE_OPERAND_LIMIT: usize = 4;
 /// Structural semantic-input sources for a register or scalar tuple item
 /// nested inside an indirect wrapper. Tuple position and expected register
 /// class remain package data.
 pub const MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX: &str = "indirect_tuple_reg";
+pub const MODE_SELECTOR_PLAN_SIGNED_SCALAR_PREFIX: &str = "signed_i32:";
+pub const MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0: &str = "default_scalar_expr0";
 pub const MODE_SELECTOR_PLAN_SCALAR_EXPR_PREFIX: &str = "scalar_expr";
+/// Fixed PC+3 relative word with a package fixup for packed-source lowering.
+pub const MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX: &str = "rel16:";
 pub const MODE_SELECTOR_PLAN_INDIRECT_VALUE_PREFIX: &str = "indirect_value";
 pub const MODE_SELECTOR_PLAN_INDIRECT_TUPLE_NAMED_REGISTER_PREFIX: &str =
     "indirect_tuple_named_register";
@@ -1352,15 +1584,30 @@ pub const MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX: &str = ".shr";
 /// package index with an unsigned mask before passing it to a semantic program.
 pub const MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX: &str = ".and";
 /// Apply a resolved package value program to a projected scalar source. The
-/// v1 grammar is `value_program:<program-id>:<source>`.
+/// v1 grammar is `value_program:<program-id>:<source>`. Append `~pc` or
+/// `~state=<key>` to supply a second input from the logical address or active
+/// package state.
 pub const MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX: &str = "value_program:";
 /// Apply a value program whose constraint violation is a selected-candidate
 /// error rather than a structural non-match.
 pub const MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX: &str = "required_value_program:";
 pub const MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR: char = ':';
-/// Separates a semantic scalar program id from its optional package-owned
-/// diagnostic code. The VM treats both fields as opaque package vocabulary.
+/// Separates a semantic program from its optional package-owned diagnostics.
 pub const MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR: char = '|';
+
+/// Parses `value:<range-code>[:<alignment-code>]` for required value constraints
+/// in a semantic inputs selector.
+pub fn value_diagnostic_codes(spec: &str) -> Option<(&str, Option<&str>)> {
+    let spec = spec.strip_prefix("value:")?;
+    let (range, alignment) = spec
+        .split_once(':')
+        .map_or((spec, None), |(range, alignment)| (range, Some(alignment)));
+    if range.is_empty() || alignment.is_some_and(|code| code.is_empty() || code.contains(':')) {
+        return None;
+    }
+    Some((range, alignment))
+}
+
 /// Independently versioned register-to-portable-encoding metadata.
 pub const REGISTER_ENCODING_CHUNK_VERSION_V1: u16 = 1;
 
@@ -1603,10 +1850,8 @@ impl ParserVmOpcode {
     }
 }
 
-/// Initial macro descriptor service shares PRVM version 2, with explicit entry 2.
+/// Initial macro descriptor service shares PRVM version 1, with explicit entry 2.
 pub const PARSER_VM_MACRO_ENTRY: u16 = 2;
-pub const PARSER_VM_MACRO_VERSION: u16 = 2;
-pub const PARSER_VM_PACKED_MACRO_ENTRY: u16 = 3;
 pub const PARSER_VM_MACRO_FRAGMENT_ENTRY: u16 = 4;
 pub const PARSER_VM_PACKED_FILE_ENTRY: u16 = 5;
 pub const PARSER_VM_PACKED_DATA_ENTRY: u16 = 6;
@@ -1721,15 +1966,15 @@ pub fn packed_loop_program(
     program
 }
 
-/// Shared PRVM v2 prefix policy for binding an inline statement head.
+/// Shared PRVM prefix policy for binding an inline statement head.
 /// The returned cursor is after a column-one label and optional adjacent colon.
 /// FinishLine deliberately accepts trailing tokens; the writer handles their roles.
 pub fn inline_head_policy_program() -> Vec<u8> {
     vec![
-        ParserVmOpcodeV2::BeginStatement as u8,
-        ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-        ParserVmOpcodeV2::FinishLine as u8,
-        ParserVmOpcodeV2::End as u8,
+        ParserVmOpcode::BeginStatement as u8,
+        ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+        ParserVmOpcode::FinishLine as u8,
+        ParserVmOpcode::End as u8,
     ]
 }
 
@@ -1769,7 +2014,7 @@ pub fn target_bootstrap_program() -> Vec<u8> {
 pub const METADATA_OP_SELECT: u8 = 0x96;
 pub const METADATA_OP_PUBLISH: u8 = FILE_OP_PUBLISH;
 pub const METADATA_OP_END: u8 = FILE_OP_END;
-pub const METADATA_HEAD_COUNT: usize = 6;
+pub const METADATA_HEAD_COUNT: usize = 7;
 pub const METADATA_PROGRAM_COUNT: usize = 2;
 pub const METADATA_PROGRAM_SELECTED_TARGET: usize = 4;
 pub const METADATA_PROGRAM_TARGET_COUNT: usize = 6;
@@ -1789,6 +2034,7 @@ pub const METADATA_ROLE_OUTPUT_OPEN: u8 = 5;
 pub const METADATA_ROLE_OUTPUT_CLOSE: u8 = 6;
 pub const METADATA_ROLE_TARGET_OPEN: u8 = 7;
 pub const METADATA_ROLE_TARGET_CLOSE: u8 = 8;
+pub const METADATA_ROLE_DELEGATE: u8 = 9;
 pub const METADATA_CONTEXT_NONE: u16 = 0;
 pub const METADATA_CONTEXT_META: u16 = 1;
 pub const METADATA_CONTEXT_OUTPUT: u16 = 2;
@@ -1798,6 +2044,7 @@ pub const METADATA_KEY_HEX: u8 = 2;
 pub const METADATA_KEY_BIN: u8 = 3;
 pub const METADATA_KEY_FILL: u8 = 4;
 pub const METADATA_KEY_VERSION: u8 = 5;
+pub const METADATA_KEY_LIST: u8 = 6;
 pub const METADATA_OPERAND_REQUIRED: u8 = 0;
 pub const METADATA_OPERAND_OPTIONAL: u8 = 1;
 pub const METADATA_OPERAND_BIN: u8 = 3;
@@ -1880,6 +2127,11 @@ pub fn packed_metadata_program(heads: [u16; METADATA_HEAD_COUNT]) -> Vec<u8> {
             METADATA_KEY_VERSION,
             METADATA_OPERAND_REQUIRED,
         ),
+        (
+            METADATA_ROLE_OUTPUT,
+            METADATA_KEY_LIST,
+            METADATA_OPERAND_OPTIONAL,
+        ),
     ];
     let rows = heads
         .into_iter()
@@ -1926,14 +2178,16 @@ pub fn packed_file_program(directives: &[(u16, u8)]) -> Vec<u8> {
 
 /// Shared built-in data directive grammar; identities and word width are package inputs.
 pub fn packed_data_program(
-    directive: u16,
+    emit: u16,
+    fill: u16,
     byte: u16,
     word: u16,
     long: u16,
     word_bytes: u16,
 ) -> Vec<u8> {
     let mut program = vec![0x93, 1, 0x94];
-    program.extend(directive.to_be_bytes());
+    program.extend(emit.to_be_bytes());
+    program.extend(fill.to_be_bytes());
     program.push(0x95);
     for value in [byte, word, long, word_bytes] {
         program.extend(value.to_be_bytes());
@@ -1951,21 +2205,15 @@ pub enum MacroDescriptorOpcode {
     Split = 0x81,    // policy:u8 (1 saturating), separator:u8
     Formals = 0x82,  // policy:u8 (1 first raw equals)
     Publish = 0x83,
-    FragmentScan = 0x86, // policy1, positional/dot markers, digit bounds, braces
-    PackedEnvelope = 0x84, // flags:u8 (labels, outer parentheses, leading comma)
-    PackedSplit = 0x85,  // matched-stack policy:u8 (2, max depth 16), separator kind:u8
-    FileEnvelope = 0x90, // flags:u8 (optional normalized label prefix)
+    FragmentScan = 0x86,  // policy1, positional/dot markers, digit bounds, braces
+    FileEnvelope = 0x90,  // flags:u8 (optional normalized label prefix)
     FileDirective = 0x91, // selected numeric directive:u16 big-endian
-    FileOperand = 0x92,  // one nonempty decoded string
-    DataEnvelope = 0x93, // flags:u8 (optional normalized label prefix)
-    DataDirective = 0x94, // selected numeric directive:u16 big-endian
-    DataOperands = 0x95, // byte/word/long IDs:u16, word bytes:u16
-    LoopHeader = 0x99,   // for directive:u16, contextual in name:u16
+    FileOperand = 0x92,   // one nonempty decoded string
+    DataEnvelope = 0x93,  // flags:u8 (optional normalized label prefix)
+    DataDirective = 0x94, // emit/fill IDs:u16 big-endian
+    DataOperands = 0x95,  // byte/word/long IDs:u16, word bytes:u16
+    LoopHeader = 0x99,    // for directive:u16, contextual in name:u16
     TextDirectives = 0xa5, // count:u8, numeric head:u16/action:u8 rows
-}
-
-pub fn packed_macro_call_program() -> Vec<u8> {
-    vec![0x84, 7, 0x85, 2, 4, 0x83, 0]
 }
 
 /// Raw generated-call substitution grammar: ASCII alphanumeric/underscore names.
@@ -1973,15 +2221,22 @@ pub fn macro_fragment_program() -> Vec<u8> {
     vec![0x86, 1, b'@', b'.', b'1', b'9', b'{', b'}', 0x83, 0]
 }
 
-pub fn macro_spelling_program() -> Vec<u8> {
-    vec![0x80, 1, 8, 0x81, 1, b',', 0x83, 0]
+pub fn macro_descriptor_program(header: bool) -> Vec<u8> {
+    descriptor_program(header, if header { 11 } else { 15 })
 }
 
-pub fn macro_descriptor_program(header: bool) -> Vec<u8> {
+/// Selected directive operands share the lexical envelope/split executor.
+/// Parentheses belong to expressions; no call-style wrapper or leading comma
+/// is removed. Expression validity and directive semantics remain downstream.
+pub fn directive_operand_descriptor_program() -> Vec<u8> {
+    descriptor_program(false, 9)
+}
+
+fn descriptor_program(header: bool, flags: u8) -> Vec<u8> {
     let mut bytes = vec![
         MacroDescriptorOpcode::Envelope as u8,
         if header { 2 } else { 1 },
-        if header { 11 } else { 15 },
+        flags,
         MacroDescriptorOpcode::Split as u8,
         1,
         b',',
@@ -1995,8 +2250,6 @@ pub fn macro_descriptor_program(header: bool) -> Vec<u8> {
     ]);
     bytes
 }
-
-pub type ParserVmOpcodeV2 = ParserVmOpcode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -2326,6 +2579,7 @@ pub struct HierarchyChunks {
     pub semantic_programs: Vec<SemanticProgramDescriptor>,
     pub value_programs: Vec<ValueProgramDescriptor>,
     pub operand_record_programs: Vec<OperandRecordProgramDescriptor>,
+    pub operand_source_forms: Vec<OperandSourceFormDescriptor>,
     pub selector_programs: Vec<SelectorProgramDescriptor>,
     pub state_programs: Vec<StateProgramDescriptor>,
     pub selectors: Vec<ModeSelectorDescriptor>,

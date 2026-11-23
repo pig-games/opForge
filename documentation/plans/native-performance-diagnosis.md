@@ -1,248 +1,1164 @@
-# Native runtime and memory status
+# Native performance and memory status
 
-## Current measured baseline
+## Current parity-branch self-build
 
-The 2026-10-23 external-package release completes its own full cold and unchanged
-incremental self-hosts in **226.62/56.82 s** (CLI elapsed totals) on the established
-8 MiB installed-Workbench/plain-background FS-UAE setup, with a 64 KiB stack and
-unrestricted CPU speed. Commands are `opforge src --rebuild` and `opforge src`.
-Both have fresh completed proof, zero exits and exact entire-output equality with
-live Rust and the bootstrap. Cold rebuilds all 190 dependency modules; warm reuses
-all 190. The default working-directory stores are `build/scratch` and `build/ofm`.
+At `a7eea569`, the full `opforge src` cold and warm builds pass on the
+unrestricted FS-UAE 68020 with 8 MiB total RAM, installed Workbench 47.2 with
+a plain backdrop, and a 64 KiB guest stack. The release uses its external BS42
+68020 package (347,978 bytes, `fnv1a64:28702af4ca23c52d`) and default disk
+capture. The 336-file source totals 3,335,470 bytes with manifest digest
+`fnv1a64:2d709758bfce1a7b`.
 
-| Identity | Current release |
-| --- | --- |
-| Source inputs | 280 files / 2,926,069 B |
-| Source manifest | `fnv1a64:253bfe0e68779258` |
-| Hunk executable | 349,144 B; `fnv1a64:14fefeab5402740f` |
-| Linked release static reservation | 390,284 B |
-| Separate m68020 package | 478,042 B; `fnv1a64:390f6f44df85279b` |
-| Full cold/warm proof identity | `49a7aa599c04e18160a54e8f0168e959c07ff9645c7a3f60460d33154cb6ee72` |
-
-This proves completion for that 8 MiB desktop/workload. Hardware timing and
-2 MiB fit remain unqualified. The current bundle awaits physical A6000 testing;
-the preceding 348,752-byte external-package snapshot passed there in
-1,066/90 s with unrestricted/unmeasured RAM. Different machines and inputs do
-not establish an isolated speed comparison. See the [native assembler
-status](native-runtime-reset.md#current-product-state) for product boundaries.
-
-## Import-routing optimization
-
-The identical-input comparison freezes **279 files / 2,922,480 B**, manifest
-`fnv1a64:dc9063d5fc9dc0ec`, the same external package above and a complete
-**348,864-byte** live Rust oracle (`fnv1a64:cadb30b9e9771231`). The reference is
-`5bc7ecf8` plus the long-reach cleanup call needed by the diagnostic image.
-The candidate assembles that unchanged older source; the separate self-host
-above establishes the changed source's correctness.
-
-| Uninstrumented CLI elapsed | Reference | Cached routes | Difference |
+| Build | Guest seconds | Rebuilt objects | Reused objects |
 | --- | ---: | ---: | ---: |
-| Full cold build | 278.36 s | 230.02 s | **−48.34 s / −17.4%** |
-| Unchanged incremental build | 56.34 s | 57.50 s | +1.16 s; within observed ~2 s noise |
+| Forced cold rebuild | 286 | 199 | 0 |
+| Immediate warm build | 129 | 0 | 199 |
 
-Both phases complete fresh, exit zero and match the entire oracle. Cold rebuilds
-190 modules; warm reuses all 190. These are one cold/warm pair per implementation,
-under the same constrained desktop. They qualify this comparison, not a physical
-68020 clock-speed claim. Release case identities are
-`4fae7f1e1df77bf22db653bc91bb889334d9bf185624349fef1f8b337ea526dc`
-(reference) and `6a735631032fd7859b1250353b0efad5aa56721c248d333836ff12b109f8f20a`
-(candidate).
+Both phases completed the fresh guest protocol and exited zero. Each
+387,664-byte executable matches the live Rust artifact and the bootstrap,
+SHA-256 `603f68b02719d4c6bdcaf65991c9c5c9f346a62f0c9076fcf68c9cae8d3df42d`.
+The harness reported an empty capture scratch directory after completion.
 
-Separate four-gate memory runs use contracts, memory accounting, preparation
-progress and local export, without hotspot counters or release-time claims:
+The full 8 MiB build passed at `3b051784` and exited 20 at its direct
+child, `68c89e0b`. The checkpoint began validating output descriptors
+during assembly. Private module compilation supplied a synthetic Hunk
+descriptor with an empty destination, so validation failed and
+section-bearing modules deferred to shared replay. The same checkpoint
+introduced `RULE_BYTES = $-Rules` in `numeric_literals`, which independently
+required a proof that the span survives relocation. A separate instrumented
+run recorded a failed 512 KiB allocation while growing a 256 KiB block
+during preparation.
 
-| Tracked memory, bytes | Reference | Cached routes | Difference |
+`1f355e30` gives private layout the shared declaration order and leaves
+output descriptor validation with the artifact planner. `a7eea569` uses
+the private compiler's fragment and alignment evidence to prove invariant
+declaration spans. The restored cold build compiled `numeric_literals`
+and its importer `output_metadata` into objects. The warm build reused
+both through the ordinary module cache.
+
+The isolated backport `e7238e76` applies the section-order fix and the
+`$-label` proof directly to the 306-file checkpoint. On the same installed
+Workbench memory profile, cold took 216.70 s and built 185 objects. Warm
+took 89.06 s and reused all 185. Both phases exited zero with fresh guest
+completion, left capture scratch empty, and matched the live 349,564-byte
+Rust Hunk and the release bootstrap. The historical workflow inventory
+and ownership checks reported the same findings before and after the
+backport.
+
+## Configuration spelling window
+
+`a21e7dc3` lets the module-order configuration session keep up to 1 MiB of
+spelling pages through its existing pager. Publication releases this session
+before compiling private modules. The other lexical sessions use their 64 KiB
+limit.
+
+The matched workload used the frozen 324-file source
+(`fnv1a64:1cf1bd6873b29408`), the same external BS42 package
+(`fnv1a64:28702af4ca23c52d`), and unrestricted FS-UAE 68020 with 8 MiB RAM,
+a Shell boot and 64 KiB stack. The one-instruction edit adds a `nop` to
+`opforge.cli.target.select`.
+
+The final variant also includes the closing-record check described under
+[fragment lookup](#fragment-lookup-after-a-section-reopens).
+
+| Build | `9f72ca0f` guest seconds | `a21e7dc3` guest seconds | `b6516718` guest seconds | Rebuilt / reused |
+| --- | ---: | ---: | ---: | ---: |
+| Empty cache | 232.06 | 223.86 | 218.50 | 208 / 0 |
+| Unchanged before edit | 26.00 | 22.00 | 21.52 | 0 / 208 |
+| One instruction edited | 27.00 | 22.76 | 22.30 | 2 / 206 |
+| Unchanged after edit | 26.06 | 21.84 | 21.36 | 0 / 208 |
+
+All phases exited zero with fresh completion markers and matched their live
+367,932-byte Rust Hunk. The edit rebuilt only `opforge.cli.target` and
+`opforge.cli.entry`. The edited phase reached the first module progress
+message in 15.21, 11.21, and 11.00 host seconds, respectively. Each column
+reports one observation per phase.
+
+The candidate's own 336-file source (`fnv1a64:664eccbf34d0270a`) passed a separate
+full cold and warm self-build on 8 MiB installed Workbench. Cold took 284
+guest seconds and rebuilt 199 objects. Warm took 119 seconds and
+reused all 199 objects with no rebuilds. Both exited zero, matched the
+live 387,680-byte Rust executable and left capture scratch empty.
+
+## Reusing a sealed discovery schedule
+
+The frozen 324-file Shell case above now persists the eligible discovery plan
+in `build/ofm/schedule.ofs`. The project entry still runs live, and the ordinary
+per-module cache validates each object and its dependencies before publication.
+A changed candidate set, file stamp, or included source sends the build through
+ordinary discovery, including per-module configuration reuse.
+
+| Frozen build, 8 MiB FS-UAE | Prior parity, seconds | Saved schedule, seconds | Rebuilt / reused |
 | --- | ---: | ---: | ---: |
-| Cold peak heap | 4,492,120 | 4,498,264 | +6,144 / +0.14% |
-| Warm peak heap | 3,976,648 | 3,982,792 | +6,144 |
-| Cold cumulative allocation/free | 297,759,656 | 298,352,552 | +592,896 |
-| Warm cumulative allocation/free | 144,848,928 | 144,858,144 | +9,216 |
-| Instrumented static reservation | 404,940 | 405,216 | +276 |
-| Terminal tracked ownership | 0 | 0 | unchanged |
+| Empty cache | 218.50 | 225.32 | 208 / 0 |
+| Unchanged | 21.52 | 11.32 | 0 / 208 |
+| Add one instruction to `cli.target` | 22.30 | 22.74 | 2 / 206 |
+| Unchanged after edit | 21.36 | 11.28 | 0 / 208 |
 
-Both memory pairs complete with exact full output and zero profiling errors.
-Their case identities are
-`af631817c76bc1e18a9c94201d46368b0c8aec6075f43a162d8f2fedc5f7cc9b`
-and `9f869383a4e3f11ca2ae2c74c2fd4a0821eeaba1b2ef3cbdacc02c425b7238cd`.
-The cache adds 3,072 bytes per active import-state instance; the observed peak
-contains two such increments. Release Hunk size rises 280 B. The two extra
-existing-framework work counters add eight bytes only to hotspot-enabled state.
+The control uses the native source of `f91a1188`. Each table cell is one
+completed build. Fresh-boot comparisons using copies of primed caches took
+22.32 versus 22.56 seconds to add the instruction again, and 22.40 versus
+22.34 seconds to remove it. Each edit rebuilt only `opforge.cli.target` and
+`opforge.cli.entry`. Two additional multi-invocation control trials stalled
+before guest completion and are excluded from the comparison.
 
-### Why this change
+After removing only the saved schedule, the unchanged build took 21.66
+seconds. With the regenerated schedule, the same build took 11.44 seconds
+on a fresh boot. Both reused all 208 objects. The 322,415-byte schedule cut
+time to the first module progress message to 0.50–0.51 host seconds on the
+four-phase run. The remaining warm time includes 5.16 guest seconds in the
+final assembly and artifact-writing interval. The external-package bootstrap grew
+by 2,828 bytes, from 387,688 to 390,516 bytes.
 
-The cold diagnostic recorded 688,425 ordinary lookups and 752,746 chain probes:
-**1.09 probes/lookup**. There were 507,446 name comparisons and 502,639 hits;
-only 4,807 comparison starts exceeded successful lookups. Failed-candidate hash
-filtering alone therefore offers limited headroom. Ordinary chain work was about
-14 s in the sampled profile. A large resident lookup directory was not justified
-by that budget.
+The successful builds used an unrestricted 68020, 2 MiB chip plus 6 MiB fast
+RAM, a 64 KiB guest stack and the external BS42 package. Each recorded a fresh
+completion marker and exit zero. Every Hunk matched the corresponding fresh
+367,932-byte Rust output byte for byte. The original and edited SHA-256 values
+were `8233205151205f34270dec3c43d2498ad84c42e70680c5e2869b350e84dae98b`
+and `a670c5804db894130f2e1352a8be15b952c50feb2a0f7d84a320fb250f2ffa68`.
+The focused native tests cover a torn schedule, torn module metadata, edited
+and newly shadowing includes, changed module candidates, configuration fallback,
+and template origin identities.
 
-Qualified import routing was larger: 263,680 resolutions, with sampled inclusive
-estimates around 87 s. A separate placement of the existing timer around the
-provider callback estimated about 40 s there. These estimates overlap and fixed
-sampling can be biased; they are diagnostic attribution, not release durations.
+## Listing formatter object reuse
 
-The bounded route cache avoids repeated alias and full-module-path scans. It
-records original name handle, owning lexical module and append-only import count,
-plus a matched item ordinal or a completed no-alias route. An appended import
-invalidates earlier results; begin/release invalidate the cache across lifetimes.
-All binding, provider demand, declaration, member and template checks still run.
-No target values, process pointers or dependency availability are cached.
-`OPFORGE_REFERENCE_LOOKUP` retains the original scan algorithm at compile time;
-that reference build retains the same scratch reservation.
+The 338-file release self-build at `409af942` replayed four modules on
+every unchanged build. The five entry points in `output.listing_text` load
+PC-relative addresses across its listing header. Both header rows have the
+same byte width, so their combined length is even. Removing the redundant
+alignment after the header keeps the entry points and their targets in the
+same fragment. The header bytes and routine addresses stay the same.
 
-The candidate records **237,929 hits / 25,751 misses (90.2% hits)**. All 16 existing
-work counters are exactly unchanged, including record counts and ordinary symbol
-lookup work. Sampled import-resolution estimates fall from about 87 to 48 s;
-the separate release comparison above establishes the actual overall saving.
-Focused native cache/reference regressions and all 20 unchanged shared-language
-controls pass. The telemetry stress probe checks all 117 terminal rows and passive
-ABI behavior; release-disabled telemetry checks remain in place.
+| Full self-build, 8 MiB FS-UAE | Before | After | Objects rebuilt / reused after |
+| --- | ---: | ---: | ---: |
+| Empty cache | 242.38 s | 235.38 s | 219 / 0 |
+| Unchanged | 26.30 s | 12.52 s | 0 / 219 |
+| One instruction added to `cli.target` | 38.90 s | 25.32 s | 2 / 217 |
 
-## Memory budget and measured limits
+All 219 imported modules produced objects on the cold build. The warm
+build reused all of them, including `output.listing_text`, `output.artifacts`,
+`assembler.driver` and `cli.entry`. The edit rebuilt `cli.target` and its
+importer `cli.entry`. The next unchanged build reused all 219 objects in
+12.42 s.
 
-The budget remains **6.5 MiB process / 1.5 MiB AmigaOS** on an 8 MiB machine.
-Accounted heap plus static reservation plus stack is a floor, not a total process
-peak: loader and untracked allocations remain outside it. For the candidate's
-frozen-input accounting run this floor is **4,969,016 B (4.74 MiB)**:
-4,498,264 B heap + 405,216 B instrumented static + 65,536 B stack. This leaves
-1,846,728 B below the process budget before untracked costs. It is not an exact
-heap measurement of the slightly changed 280-file self-host source above.
+Both revisions used the same external BS42 package and the unrestricted
+68020 Shell profile with 2 MiB chip RAM, 6 MiB fast RAM and a 64 KiB stack.
+The clean 390,516-byte Hunk and the edited 390,520-byte Hunk each matched
+the corresponding fresh Rust output and their pre-change bytes. Timings
+are individual guest measurements. The cold comparison uses runs with the
+host build jobs finished.
 
-Constrained completion independently proves fit for the established desktop;
-it does not qualify arbitrary Workbench applications, resident capture or 2 MiB.
-The setup uses 2 MiB chip plus 6 MiB fast RAM, Workbench 47.2 and a plain background.
-Its pre-run `Avail` reports 6,716,384 B free, with a 4,595,848 B largest fast block.
-Current ownership and completion boundaries remain in the
-[interface qualification](native-module-interfaces.md#8-mib-workbench-qualification).
+## Reuse of resolved module imports
 
-## Retained architecture and performance decisions
+On the frozen 338-source self-build at `3f3490ed`, fresh 8 MiB FS-UAE
+guests took 12.54–12.56 s warm. About 0.58 s elapsed before the first
+module, 2.63 s while processing the 219 cached modules, 0.45 s replaying
+the root, 3.33 s completing preparation and 5.56 s linking and writing
+the Hunk. A registry-local table reduced the link phase to 1.54–1.56 s.
+On identical inputs, the probe ran in 7.88 s warm and reduced the
+one-instruction `cli.target` edit from 25.14 to 20.64 s. In a separate
+control, removing the optional configuration programs saved 0.32 s warm
+and raised the edit from 23.20 to 54.84 s.
 
-Stored dependency interfaces, disk-backed payloads and default incremental reuse
-are maintained. The root remains in the shared final driver; consumer windows
-must not become complete resident semantic tables. The disk-backed reference and
-`--reference-modules` serve distinct reference purposes and remain useful for
-correctness comparisons. See [module interfaces](native-module-interfaces.md) and
-[`.ofm` numeric contracts](native-fragment-preparation.md) for ownership, format
-and capacity limits.
+Section selection and linking share the existing interface resolver.
+After it validates an import, the registry can reuse its provider module,
+fragment and offset for the lifetime of that registry. Both the consumer
+and import ordinal must match. Current placement comes from each assembly
+pass. The 512-entry table is allocated on first use (10 KiB) and released
+with the registry. A collision replaces a slot only after successful
+resolution. Allocation failure uses the ordinary resolver. Memory progress
+event 459 records hit and miss counts when telemetry is enabled.
 
-Buffered Hunk output borrows section payloads and streams metadata through the
-shared 4 KiB transport buffer, avoiding a second full-size Hunk allocation that
-prevented constrained completion. The serializer remains a differential-validation
-reference. The streaming emitter's caller-owned 44-byte frame borrows stable
-parts, fixups and payloads until synchronous completion; it allocates no heap.
-No isolated runtime gain is attributed to
-this allocation change.
+| Integrated full self-build, FS-UAE 68020, 8 MiB | Seconds | Objects rebuilt / reused |
+| --- | ---: | ---: |
+| Empty cache | 234.14 | 219 / 0 |
+| Unchanged, twice after cold in the same boot | 7.52 / 7.52 | 0 / 219 |
+| Add one instruction to `cli.target` | 20.56 | 2 / 217 |
+| Unchanged after edit | 7.66 | 0 / 219 |
+| Remove the instruction | 20.48 | 2 / 217 |
+| Unchanged after reversal | 7.58 | 0 / 219 |
 
-### Retained header-read repair
+The integrated source reproduced its own bootstrap Hunk. Both source
+states matched fresh Rust executables byte for byte. The forward and
+reverse edits rebuilt `cli.target` and `cli.entry`. Every run deleted the
+previous output and required fresh guest completion with exit zero.
+One early same-boot prototype invocation stalled during linking. The
+integrated cold/warm/repeat sequence exercised that sequence to completion.
 
-Covered object-header ranges come from retained link metadata; the existing
-reader window serves the assembly directory. A cold interface selection that
-fits the window needs one disk range read instead of three. This adds no heap
-capacity or resident semantic table.
+A fresh check at `5c5a895c` used installed Workbench 47.2 with the plain
+backdrop, 8 MiB total RAM, a 64 KiB stack, and default disk capture. On
+338 source files the forced cold build took 235.40 s and rebuilt 219
+objects. The immediate warm build took 7.64 s and reused all 219,
+including `numeric_literals` and `output_metadata`. Both completed the
+fresh guest protocol, exited zero, matched the live 390,680-byte Rust
+Hunk and reproduced the release bootstrap.
 
-The identical-input release comparison assembled 265 files / 3,354,956 B,
-manifest `e245b6a27e560e09`, package `390f6f44df85279b`, and an 816,564-byte Rust
-output. It measured **299.902 s reference versus 275.574 s repaired**, saving
-24.329 s / 8.1%; another repaired observation was 274.660 s. Separate four-gate
-MEMD runs both peaked at 4,604,064 B, allocated/freed 219,973,288 B and ended
-with zero ownership. Linked reservations rose 16 B, from 870,312 to 870,328 B.
-Source work counts matched. These expanded-memory emulator observations establish
-a gain on that frozen input, not a speedup or heap value for the current build.
+## BS43 release self-build
+
+The sequential CPU slice passes the complete 339-file self-build on FS-UAE
+68020 with 8 MiB, installed Workbench 47.2, a plain backdrop and a 64 KiB stack.
+The external BS43 package and disk capture follow the ordinary release path.
+Cold took 241.88 s and built 219 objects. Warm took 7.70 s and reused all 219.
+Both phases exited zero, left capture scratch empty and matched the live
+392,208-byte Rust Hunk and the bootstrap. The tested source manifest is
+`fnv1a64:a3d68a63c6956637`. Two subsequent formatter changes produced
+byte-identical host bootstraps and external packages.
+
+The direct-literal acquisition fix was tested on source manifest
+`fnv1a64:0a70a48448952e4e` with the same 8 MiB guest configuration.
+Both phases matched the live 392,320-byte Rust Hunk and the bootstrap.
+Cold built 219 objects in 321.02 s and warm reused all 219 in 19.22 s.
+Host validation ran concurrently, so these times qualify completion and
+object reuse on 8 MiB and are unsuitable for a performance comparison.
+
+The placed-listing fix passed the same 8 MiB self-build on manifest
+`fnv1a64:cbb5b8351b45f216`. Cold built all 219 objects in 242.40 s.
+Warm reused all 219 in 7.70 s. Both matched the live 392,568-byte Rust
+Hunk and the bootstrap.
+
+The named-constant acquisition fix passed on manifest
+`fnv1a64:13759a989f6114c9`. At 8 MiB, cold built 219 objects in
+245.60 s and warm reused all 219 in 7.96 s. Both phases matched the live
+392,608-byte Rust Hunk and the bootstrap.
+
+The unused-macro listing fix passed on manifest
+`fnv1a64:53724bd63ad4dd56`. At 8 MiB, cold built 219 objects in
+240.64 s and warm reused all 219 in 7.84 s. Both phases matched the live
+392,632-byte Rust Hunk and the bootstrap.
+
+The repeated-loop listing fix passed on manifest
+`fnv1a64:12a8ac11ea43e133`. At 8 MiB, cold built 219 objects in
+239.22 s and warm reused all 219 in 7.80 s. Both phases matched the live
+393,060-byte Rust Hunk and the bootstrap.
+
+The expanded macro listing fix passed on manifest
+`fnv1a64:73059f413cc857ab` with 340 source files. At 8 MiB, cold built
+219 objects in 242.52 s and warm reused all 219 in 7.84 s. Both phases
+matched the live 394,068-byte Rust Hunk and the bootstrap. Workspace
+validation overlapped the start of the cold phase.
+
+The inactive-loop listing fix passed on manifest
+`fnv1a64:49bce17f9da8f679`. At 8 MiB, cold built 219 objects in 245.54 s
+and warm reused all 219 in 7.84 s. Both phases matched the live
+394,304-byte Rust Hunk and the bootstrap. Workspace validation overlapped
+the start of the cold phase.
+
+The expanded segment listing fix passed on manifest
+`fnv1a64:b6bdb1c30bbfa613`. At 8 MiB, cold built 219 objects in 259.42 s
+and warm reused all 219 in 8.02 s. Both phases matched the live
+394,568-byte Rust Hunk and the bootstrap. Host tests and compilation
+overlapped the cold phase.
+
+The expanded statement listing fix passed on manifest
+`fnv1a64:8d55309ce9f0fd6b`. At 8 MiB, cold built 219 objects in 385.32 s
+and warm reused all 219 in 8.34 s. Both phases matched the live
+394,528-byte Rust Hunk and the bootstrap. The next slice's workspace
+validation ran concurrently with the cold phase.
+
+The deferred conditional loop listing fix passed on manifest
+`fnv1a64:b699d38d1baa9d3c`. At 8 MiB, cold built 219 objects in 240.76 s
+and warm reused all 219 in 7.74 s. Both phases matched the live
+394,720-byte Rust Hunk and the bootstrap.
+
+The scoped loop listing fix passed on manifest
+`fnv1a64:40ed8e4283554e51`. At 8 MiB, cold built 219 objects in 247.22 s
+and warm reused all 219 in 8.08 s. Both phases matched the live
+394,644-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The Hunk listing fix passed on manifest
+`fnv1a64:c52cb60f6d821ff7`. At 8 MiB, cold built 219 objects in 249.10 s
+and warm reused all 219 in 7.88 s. Both phases matched the live
+394,724-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The template include listing fix passed on manifest
+`fnv1a64:1decb9fdff960e6e`. At 8 MiB, cold built 219 objects in 241.94 s
+and warm reused all 219 in 7.72 s. Both phases matched the live
+394,756-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The conditional include listing fix passed on manifest
+`fnv1a64:70debd5c9096cf0c`. At 8 MiB, cold built 219 objects in 241.90 s
+and warm reused all 219 in 7.64 s. Both phases matched the live
+395,100-byte Rust Hunk and the bootstrap. Host workspace tests overlapped
+the cold phase.
+
+The unscoped source-acquiring loop listing fix passed on manifest
+`fnv1a64:a97082ee0059cf77`. At 8 MiB, cold built 219 objects in 245.84 s
+and warm reused all 219 in 7.60 s. Both phases matched the live
+395,272-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The iterable and scoped source-acquiring loop listing fix passed on
+manifest `fnv1a64:224bd470819db5f4`. At 8 MiB, cold built 219 objects in
+247.64 s and warm reused all 219 in 7.94 s. Both phases matched the live
+395,336-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The direct template source-acquiring loop listing fix passed on
+manifest `fnv1a64:7190dcea8909557f`. At 8 MiB, cold built 219 objects in
+247.26 s and warm reused all 219 in 7.72 s. Both phases matched the live
+395,412-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The authored listing count fix passed on manifest
+`fnv1a64:83646e260459df2d`. At 8 MiB, cold built 219 objects in 244.26 s
+and warm reused all 219 in 7.82 s. Both phases matched the live
+395,972-byte Rust Hunk and the bootstrap. Host workspace tests and the
+next slice's candidate compilation overlapped the cold phase.
+
+The labeled section boundary listing fix passed on manifest
+`fnv1a64:e09264cfe7c66fcc`. At 8 MiB, cold built 219 objects in 242.42 s
+and warm reused all 219 in 7.72 s. Both phases matched the live
+396,168-byte Rust Hunk and the bootstrap. Host workspace tests and
+compilation for the next fix overlapped the cold phase.
+
+The shared data `.fill` fix passed on manifest
+`fnv1a64:a2e8c4885a837073`. At 8 MiB, cold built 219 objects in 372.38 s
+and warm reused all 219 in 8.04 s. Both phases matched the live
+396,792-byte Rust Hunk and the bootstrap. Host compilation and workspace
+tests overlapped the cold run.
+
+The 65C02 bit-branch package fix passed with external 68020 package
+`fnv1a64:223f9cd2d0d11c46` and the same source manifest
+`fnv1a64:a2e8c4885a837073`. At 8 MiB, cold built 219 objects in 344.44 s
+and warm reused all 219 in 7.84 s. Both phases matched the live
+396,792-byte Rust Hunk and the bootstrap. Host compilation and workspace
+tests overlapped the cold run.
+
+The wide `.res` fix passed on manifest `fnv1a64:1994e97b4b07ae74`.
+At 8 MiB, cold built 219 objects in 248.32 s and warm reused all 219 in
+7.86 s. Both phases matched the live 396,784-byte Rust Hunk and the
+bootstrap. Host compilation for the following slice overlapped the cold
+run.
+
+The MOS bracket and flat-prefix fix passed on manifest
+`fnv1a64:04aca6b4f0da124b`. At 8 MiB, cold built 219 objects in 382.48 s
+and warm reused all 219 in 8.12 s. Both phases matched the live
+396,968-byte Rust Hunk and the bootstrap. Host compilation and workspace
+tests overlapped the cold run.
+
+The 45GS02 PHW immediate fix passed with external 68020 package
+`fnv1a64:34cdd47faeadd452` and source manifest
+`fnv1a64:04aca6b4f0da124b`. At 8 MiB, cold built 219 objects in 370.82 s
+and warm reused all 219 in 8.16 s. Both phases matched the live
+396,968-byte Rust Hunk and the bootstrap. Host compilation and workspace
+tests overlapped the cold run.
+
+The MOS stack-mode and lexical named-operand fix passed on manifest
+`fnv1a64:09fd0fcf4cfc9634`. At 8 MiB, cold built 219 objects in 402.64 s,
+and warm reused all 219 in 15.92 s. Both phases matched the live
+397,000-byte Rust Hunk and the bootstrap. Host compilation and workspace
+tests overlapped both phases.
+
+The fixed relative-word fix passed with external 68020 package
+`fnv1a64:b2e2cb092e9a3097` and source manifest
+`fnv1a64:09fd0fcf4cfc9634`. At 8 MiB, cold built 219 objects in 248.18 s,
+and warm reused all 219 in 7.82 s. Both phases matched the live
+397,000-byte Rust Hunk and the bootstrap. Host workspace tests ran during
+the cold phase.
+
+The 65816 PEI fix passed with external 68020 package
+`fnv1a64:b2e2cb092e9a3097` and source manifest
+`fnv1a64:09fd0fcf4cfc9634`. At 8 MiB, cold built 219 objects in 255.72 s
+and warm reused all 219 in 8.34 s. Both phases matched the live 397,000-byte
+Rust Hunk and the bootstrap. Host workspace tests overlapped the cold phase.
+
+The fixed 65816 long-address fix passed with external 68020 package
+`fnv1a64:45b40baffe8cb87d` and source manifest
+`fnv1a64:dc49869a1fc4af88`. At 8 MiB, cold built 219 objects in 249.98 s
+and warm reused all 219 in 7.98 s. Both phases matched the live 397,024-byte
+Rust Hunk and the bootstrap. Host workspace tests overlapped both phases.
+
+The Rust 45GS02 branch layout fix passed a fresh run with the same
+external 68020 package and source manifest as the fixed long-address
+check. At 8 MiB, cold built 219 objects in 255.30 s and warm reused
+all 219 in 7.96 s. Both phases matched the live 397,024-byte Rust Hunk
+and the bootstrap. Host baseline tests overlapped the native run.
+
+The native 45GS02 adaptive branch fix passed with external 68020 package
+`fnv1a64:db7c5bb6f068a353` and source manifest
+`fnv1a64:9b91710f1e3c220c`. At 8 MiB, cold built 219 objects in 256.66 s
+and warm reused all 219 in 7.92 s. Both phases matched the live 397,296-byte
+Rust Hunk and the bootstrap. Host workspace tests overlapped the native run.
+
+The grouped scalar operand repair passed with the same external 68020 package
+and source manifest `fnv1a64:3313d4d674175b84`. At 8 MiB, cold built 219
+objects in 256.12 s and warm reused all 219 in 8.20 s. Both phases matched
+the live 397,332-byte Rust Hunk and the bootstrap. Host workspace tests
+overlapped the native run.
+
+The template visibility repair passed with the same external 68020 package
+and source manifest `fnv1a64:2a70c398e71d86e3`. At 8 MiB, cold built 219
+objects in 255.34 s and warm reused all 219 in 8.04 s. Both phases matched
+the live 397,624-byte Rust Hunk and the bootstrap.
+
+The wildcard lexical binding repair passed with the same external 68020
+package and source manifest `fnv1a64:25a553aec506547e`. At 8 MiB, cold built
+219 objects in 253.66 s and warm reused all 219 in 7.94 s. Both phases
+matched the live 397,796-byte Rust Hunk and the bootstrap.
+
+The 65816 immediate-width state repair passed with external 68020 package
+`fnv1a64:a96f95f3a2ab950c` and source manifest
+`fnv1a64:17e48730084a52bb`. At 8 MiB, cold built 219 objects in 257.08 s
+and warm reused all 219 in 8.02 s. Both phases matched the live 399,172-byte
+Rust Hunk and the bootstrap.
+
+The 65816 block-move package repair passed the same 8 MiB self-build with the
+identical 68020 package and source manifest. Cold built all 219 objects in
+256.04 s and warm reused all 219 in 11.20 s. Both 399,172-byte executables
+matched the live Rust Hunk and the bootstrap.
+
+The file-derived module repair passed with external 68020 package
+`fnv1a64:a96f95f3a2ab950c` and source manifest
+`fnv1a64:ed25694c288fff39`. At 8 MiB, cold built 219 objects in 263.30 s
+and warm reused all 219 in 8.22 s. Both 399,176-byte executables matched the
+live Rust Hunk and the bootstrap.
+
+The 65816 default-data-bank selector repair passed a separate 8 MiB self-build
+with the same 68020 package and source manifest. Cold built 219 objects in
+275.84 s and warm reused all 219 in 8.24 s. Both 399,176-byte executables
+matched the live Rust Hunk and the bootstrap.
+
+The authored warning-listing repair passed with external 68020 package
+`fnv1a64:a96f95f3a2ab950c` and source manifest
+`fnv1a64:30209db112959621`. At 8 MiB, cold built 219 objects in 255.46 s
+and warm reused all 219 in 8.26 s. Both 401,352-byte executables matched
+the live Rust Hunk and the bootstrap. The ownership annotations changed
+the manifest to `fnv1a64:b13aee3ae8356511`. Both host executables
+remained byte-identical.
+
+## Earlier performance qualification
+
+This performance/simplification phase is **closed for now**. No optimization or
+parity work starts from the deferred ideas below without a new assignment.
+Chronology, abandoned designs and older raw investigations are in Git.
+
+The maintained implementation at `46b11dcd` is 117,177 native production lines
+across 284 `.asm`/`.i` files excluding debug/tests. It uses one preparation path,
+sparse unbound configuration in `.ofi`, persistent `.ofm` objects, a resident
+lexical hash/link bridge and resident semantic entries. Names retain independent
+64 KiB backing. No temporary paging probes, experiment switches or duplicate
+reference executors remain in production. Supported library/reference behavior,
+including `--reference-modules`, is intentional and remains.
+
+This phase qualified its 297-file current-source self-host (2,885,225 B),
+`fnv1a64:6414dc7f0c707e29`; external BS41 m68020 package 344,482 B,
+`fnv1a64:409b3467dcaa74f7`. Cold/edited/warm completes in **176/29/22 seconds**.
+Cold reproduces the complete **333,796-byte** bootstrap and live Rust output.
+Edited rebuilds three modules/reuses 192; warm reuses all 195; each output matches
+its own fresh Rust oracle. These own-source times are qualification, not the
+identical-input speed comparison below. The eight-second goal is not reached.
+
+Environment: unrestricted 68020, **8 MiB total RAM**, installed Workbench/startup
+utilities with plain backdrop, **64 KiB stack**, external packages, default disk
+capture and one `build/ofm` directory. No current physical A6000 timing, resident
+capture or embedded-package self-build qualification is inferred.
+
+## Comparison rules and resource limits
+
+Release timings and instrumented heap/work counters are separate runs. Each
+comparison keeps source bytes, package, command, edit and oracle inputs identical.
+The edit adds one byte to the private progress string. Guest elapsed resolution
+is one second; one pair is an observation, not a precision estimate. Small mixed
+differences do not establish speedups. Never add gains across different inputs.
+
+All positive native claims require fresh case-bound completion, explicit zero
+exit and complete live Rust equality; timeouts, partial output or launcher success
+are not proof. See the [native parity contract](../../agents/rules/native-rust-parity-porting.md).
+The latest phase also passes six focused native tests/seven guest controls,
+including the 12,000-entry resource probe, binary/Hunk output, colliding buckets,
+imported struct members, canonical binding, import routing and name retirement.
+Boundary/inventory, instrumentation/proof ownership, formatting and workflow guards
+pass. This does not qualify every ignored test or full language/CPU/output parity;
+[product status](native-runtime-reset.md) owns those gaps.
+
+Budget: **6.5 MiB process / 1.5 MiB AmigaOS**. Heap is tracked ownership, not total
+process peak. The largest latest accounted floor is **3,859,656 B**: instrumented
+linked reservation + tracked peak + stack; package allocation is already in heap.
+The remaining 2,956,088 B must cover untracked allocator/DOS/loader costs and is
+not a measured complete-process margin. Success proves this 8 MiB desktop case,
+not arbitrary desktop workloads or 2 MiB fit. All latest accounting phases end
+at zero ownership, balance allocations/frees and report no allocation/profile error.
+
+## Resident semantic entries
+
+`46b11dcd` removes Entry disk attachment in `lexical.configure`; the shared pager's
+existing RAM chunks preserve append, copied access, proxy links, declarations,
+logical limits and retirement. Names remain backed. There is no new cache or
+executor. Production falls **117,181→117,177 lines (−4)**; release bytes
+333,820→333,796; linked reservation 379,848→379,828 B.
+
+Frozen 297-file / 2,885,191-byte input and unchanged package:
+
+| Full build | Reference | RAM entries | Difference |
+| --- | ---: | ---: | ---: |
+| Cold release seconds | 204 | 180 | −24 s / 11.8% |
+| Edited release seconds | 41 | 30 | −11 s / 26.8% |
+| Warm release seconds | 29 | 23 | −6 s / 20.7% |
+| Cold tracked peak, bytes | 3,239,128 | 3,398,336 | +159,208 B |
+| Edited/warm tracked peak, bytes | 2,964,160 | 3,357,376 | +393,216 B |
+
+The configuration table has **12,645 entries / 455,220 logical bytes**. Before
+this change, each edited/warm build read **2,104,305,840 B / 64,234 transfers** and
+wrote **79,049,952 B / 2,414 transfers** for those entries. All Entry transport,
+evictions and reloads now fall to **zero**. Name traffic is exactly unchanged:
+811,648,780 B / 24,785 reads, 491,227 B / 16 writes per edited/warm build.
+
+Warm transport boundaries measured 6.81 s Entry / 2.52 s Name; edited measured
+10.33/2.58 s. They include fixed passive clock overhead and variation, not precise
+release savings. Exclusive frozen probes reuse existing MEMD fields, clocks and
+64-bit byte totals; other detail gates are off and disabled output is byte-identical.
+Total cold gain also includes private-owner effects, not just configuration I/O.
+Existing progress reports show driver reassembly 10.78→7.38 s, linking about 4.7 s.
+
+The configuration Entry payload grows **64→448 KiB**; maximum simultaneous Entry
+payload across owners **96→480 KiB**. Name payload stays <=64 KiB. Cumulative
+allocations rise 1,277,952 B cold, 524,288 B edited and 393,216 B warm. These are
+not peak deltas. All are freed. Independent lifetime peaks explain why cold peak
+rises by less than the configuration-owner capacity increase.
+
+Whole 36-byte rows pack 910 per 32 KiB RAM chunk, without flat-array resize
+copies. The 65,535-entry logical limit allows **2,392,064 B payload per owner**,
+plus directory metadata. This deliberately replaces the old fixed Entry cap;
+not every maximum-sized pair of scopes is promised to fit. The resource probe
+checks exact 14-chunk/458,752-byte residency for 12,000 entries, dense bases/live
+extents, no backing, bounded names, alias/update behavior and cleanup.
+
+Frozen reference/candidate sources, actors, schema, raw captures and comparisons:
+`/private/tmp/opforge-entry-paging-plmLNb/` (`comparison.json`, `*-summary.json`,
+`selfhost-proof.json`, `diagnostic/schema.json`). The reference is preserved
+outside the repository; probes are absent from maintained source.
+
+## Resident name index
+
+`bff22e71` reuses the eight-byte lexical bridge: folded u16 hash and u16 bucket
+link replace a redundant semantic-entry offset; the name-pager offset remains.
+Checked `identity * 36` locates dense Entry rows. Stable splitting and both lookup
+consumers use resident links; unrelated proxy chains keep payload `Entry.Next`.
+No ordinary-lookup hash filter or additional resident table was added.
+
+Frozen 297-file / 2,884,517-byte input, same BS41 package:
+
+| Measure | Reference | Resident bridge |
+| --- | ---: | ---: |
+| Cold/edited/warm release seconds | 206/42/31 | 192/37/27 |
+| Cold/edited/warm tracked peak, bytes | 3,239,392 / 2,964,160 / 2,964,160 | Unchanged |
+| All bucket-growth diagnostic seconds | 6.284 / 3.877 / 3.557 | 0.119 / 0.0257 / 0.0211 |
+| Growth pager reads/writes | About 1.15 GB in configuration per edited/warm build | Zero |
+
+Growth counts/visited identities are unchanged: six configuration growths revisit
+16,128 entries; this is not a live-entry count. The change adds 35 production
+lines / 52 file bytes, removes 296 B scratch and reduces linked reservation 224 B.
+Full updated-source self-host passed separately at 196/38/28 s, exact 333,820 B.
+Receipts: `/private/tmp/opforge-resident-index-S64MY3/`; initial growth attribution
+at `/private/tmp/opforge-bucket-growth-BxyJKN/`. A rejected overflowing diagnostic
+was not used as proof; accepted counting covered only real growth intervals.
+
+## BS44 release self-build
+
+The source-ordered state directive change passed a fresh full cold and warm
+self-build with external BS44 packages and default disk capture. The FS-UAE
+68020 guest used 8 MiB, installed Workbench 47.2 and a 64 KiB stack. Cold built
+all 220 objects in 249.24 s. Warm reused all 220 in 8.18 s. Each phase
+completed with exit zero and left capture scratch empty. Both 403,896-byte
+Hunks matched the live Rust output and the bootstrap byte for byte. The
+343-file source manifest is `fnv1a64:a13df5972014c7b8`. Host tests overlapped
+the cold run, so these times establish completion and reuse on 8 MiB.
+
+The explicit `,l` selector change passed a fresh cold and warm build with the
+same manifest. Cold built all 220 objects in 288.94 s and warm reused them in
+8.34 s. Both 403,896-byte outputs again matched the bootstrap and live Rust.
+Host validation and prototype builds overlapped the cold run.
+
+The physical loop-listing change passed on source manifest
+`fnv1a64:955125a179d724a9`. Cold built 220 objects in 261.50 s and warm
+reused all 220 in 8.10 s. Both 404,492-byte outputs matched the bootstrap
+and live Rust, with empty capture scratch. Workspace validation overlapped
+the cold run.
+
+## BS45 release self-build
+
+The contextual addressing change passed a fresh full cold and warm self-build
+with external BS45 packages, default disk capture and the same 8 MiB guest.
+Cold built all 220 objects in 281.74 s. Warm reused all 220 in 8.38 s.
+Both phases completed with exit zero, released capture scratch and matched
+the 404,940-byte bootstrap and live Rust Hunk. The 343-file source manifest
+is `fnv1a64:f0a394182263124c`. Host checks overlapped the cold run. An export
+with the final compact selector writer produced an identical bootstrap,
+live Rust Hunk and 68020 package.
+
+The generated-loop listing change passed the same fresh 8 MiB proof. Cold
+built all 220 objects in 260.20 s. Warm reused all 220 in 8.22 s. Both
+phases matched the 405,080-byte bootstrap and live Rust Hunk, with empty
+capture scratch. The 343-file source manifest is
+`fnv1a64:90df3ce973f5e613`.
+
+Retaining warning context from skipped physical loops passed a fresh
+full cold and warm self-build in the same 8 MiB guest. Cold rebuilt
+all 220 objects in 270.14 s. Warm reused all 220 in 8.34 s. Both
+phases matched the 405,264-byte bootstrap and live Rust Hunk, with
+empty capture scratch. The source manifest is `fnv1a64:19cd7f6bd844c96a`.
+
+Physical runtime include warning context passed a fresh 8 MiB full
+self-build. Cold rebuilt 220 objects in 265.74 s. Warm reused all
+220 in 8.30 s. Both phases matched the 406,108-byte bootstrap and
+live Rust Hunk, with empty capture scratch. The source manifest is
+`fnv1a64:578763c8e6fa12fd`.
+
+Template preparation in retained match arms passed the full 8 MiB cold
+and warm self-build. Cold rebuilt all 220 objects in 288.34 s and
+warm reused all 220 in 8.36 s. Both phases matched the 406,164-byte
+bootstrap and live Rust Hunk, with empty capture scratch. The source
+manifest is `fnv1a64:cf63d3635a3ae5fa`.
+
+Preparation inside ordinary conditional template arms passed the same
+fresh 8 MiB proof. Cold rebuilt 220 objects in 275.78 s. Warm reused
+all 220 in 8.42 s. Both phases matched the 406,228-byte bootstrap
+and live Rust Hunk, with empty capture scratch. The source manifest
+is `fnv1a64:1ea1833b60657307`.
+
+Runtime macro warning context passed the fresh 8 MiB cold and warm
+self-build. Cold rebuilt 220 objects in 274.64 s and warm reused all
+220 in 11.88 s. Both phases matched the 407,728-byte bootstrap and
+live Rust Hunk, with empty capture scratch. Host tests overlapped
+the run. The 344-file source manifest is `fnv1a64:032e3caf8a666d3b`.
+
+Runtime segment and typed statement warning context passed the fresh
+8 MiB cold and warm self-build. Cold rebuilt 220 objects in 256.78 s
+and warm reused all 220 in 9.60 s. Both phases matched the
+407,856-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:2ec4f9a7d97a96e2`.
+
+Labeled runtime segment and statement context passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 397.24 s
+and warm reused all 220 in 18.66 s. Both phases matched the
+407,884-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:9db6ea610b21d391`. Host qualification overlapped this run.
+
+68000 absolute member selection passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 404.26 s
+and warm reused all 220 in 8.16 s. Both phases matched the
+407,900-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:7033622c45667878`.
+
+Warning context after includes in authored templates passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 331.88 s
+and warm reused all 220 in 8.12 s. Both phases matched the
+408,292-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:1998942b88e19663`.
+
+Inactive namespace ownership and listing context passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 400.42 s
+and warm reused all 220 in 16.56 s. Both phases matched the
+408,516-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:3ddfa3f25eed72f9`. Host qualification overlapped this run.
+
+Same-module qualified template routing passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 439.84 s
+and warm reused all 220 in 13.34 s. Both phases matched the
+408,976-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:44e08414f5a8e921`. Host qualification overlapped this run.
+
+Motorola MOVEP selector ordering passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 417.80 s
+and warm reused all 220 in 8.04 s. Both phases matched the
+408,976-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:44e08414f5a8e921`. Host qualification overlapped this run.
+
+Motorola PC-indexed fixup selection passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 417.36 s
+and warm reused all 220 in 8.48 s. Both phases matched the
+408,976-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:44e08414f5a8e921`. Host qualification overlapped this run.
+
+68080 immediate-word range selection passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 444.80 s
+and warm reused all 220 in 9.26 s. Both phases matched the
+408,976-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:44e08414f5a8e921`.
+Host qualification overlapped this run.
+
+68080 register-index projections passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 438.70 s
+and warm reused all 220 in 8.66 s. Both phases matched the
+409,132-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:7216c11b5c123b2b`.
+Host qualification overlapped this run.
+
+68080 TEX expression paths passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 475.50 s
+and warm reused all 220 in 17.56 s. Both phases matched the
+409,424-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:7c0d5cd1be068cb1`.
+Host qualification overlapped this run.
+
+Unused qualified template import collisions passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 490.40 s
+and warm reused all 220 in 13.04 s. Both phases matched the
+410,232-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:ff938b48e6fbc4a1`.
+Host qualification overlapped this run.
+
+Authored generated skipped warning context passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 261.22 s
+and warm reused all 220 in 9.92 s. Both phases matched the
+410,556-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:44c65b655391a7e5`.
+
+Labeled inactive namespace delimiters passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 246.88 s
+and warm reused all 220 in 7.98 s. Both phases matched the
+410,628-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e6170e20db249afb`.
+
+Deferred operand-named namespace delimiters passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 243.20 s
+and warm reused all 220 in 7.90 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+
+68080 immediate PERM and STOREM3 passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 451.00 s
+and warm reused all 220 in 19.18 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Intel-family byte loads and dialect-specific jumps passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 279.92 s
+and warm reused all 220 in 11.14 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Other host qualification overlapped part of this run.
+
+Zilog word and wrapped (HL) loads passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 399.10 s
+and warm reused all 220 in 17.82 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Z80 zero-displacement IX and IY loads passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 312.76 s
+and warm reused all 220 in 13.80 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Motorola 6809 and 6309 inherent and immediate modes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 309.76 s
+and warm reused all 220 in 8.40 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Motorola 6809 and 6309 signed short and long branches passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 364.40 s
+and warm reused all 220 in 8.46 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Motorola 6809 and 6309 transfer and exchange pairs passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 395.32 s
+and warm reused all 220 in 8.44 s. Both phases matched the
+410,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:a0ce43c0be6761d8`.
+Host qualification overlapped this run.
+
+Z80 signed index displacements passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 256.22 s
+and warm reused all 220 in 8.16 s. Both phases matched the
+411,680-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e7be7bfe01b2da2f`.
+
+Motorola 68080 four-operand VPERM passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 321.68 s
+and warm reused all 220 in 8.32 s. Both phases matched the
+411,820-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:45dc3721d4ece331`.
+Host qualification overlapped this run.
+
+Motorola 6809 and 6309 stack register lists passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 365.22 s
+and warm reused all 220 in 8.26 s. Both phases matched the
+412,376-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:d0bf9f3a3279e626`.
+Host qualification overlapped this run.
+
+Intel-family ADD catalog passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 374.56 s
+and warm reused all 220 in 8.32 s. Both phases matched the
+412,376-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:d0bf9f3a3279e626`.
+Host qualification overlapped this run.
+
+Z80 absolute word LD package passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 272.12 s
+and warm reused all 220 in 8.56 s. Both phases matched the
+412,968-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:8e0fd58cec11cec1`.
+Workspace qualification overlapped this run.
+
+Per-family portable runtime package exports passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 369.08 s
+and warm reused all 220 in 8.44 s. Both phases matched the
+412,968-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:8e0fd58cec11cec1`.
+Workspace qualification overlapped this run.
+
+Motorola 6809 and 6309 signed five-bit indexed offsets passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 258.32 s
+and warm reused all 220 in 8.20 s. Both phases matched the
+413,252-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:2cb7f28903afa7e9`.
+Workspace qualification overlapped this run.
+
+Automatic family package loading passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 449.30 s
+and warm reused all 220 in 20.04 s. Both phases matched the
+413,912-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:8386b467085567f8`.
+Workspace tests and host package qualification overlapped this run.
+
+CPU support directory and per-CPU loading passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 220 objects in 358.42 s
+and warm reused all 220 in 8.46 s. Both phases matched the
+414,076-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:101cf193b5c50505`.
+Workspace qualification overlapped this run.
+
+Native shared family dictionaries passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 398.90 s
+and warm reused all 221 in 9.02 s. Both phases matched the
+415,332-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:ebffed3c94a5e763`.
+The workspace suite overlapped this run. The warm build reused the package loader and its dependent modules.
+
+Motorola 6809 and 6309 wider signed indexed offsets passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 271.62 s
+and warm reused all 221 in 8.66 s. Both phases matched the
+415,332-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:ebffed3c94a5e763`.
+
+Selected and wildcard template-import collisions passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 272.22 s
+and warm reused all 221 in 8.76 s. Both phases matched the
+415,704-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:46b927796aeb7178`.
+
+Deferred label-prefixed namespaces passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 269.88 s
+and warm reused all 221 in 8.78 s. Both phases matched the
+416,496-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:d499baaaa33c85de`.
+
+Attached Motorola branch qualifiers passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 297.60 s
+and warm reused all 221 in 8.62 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+
+Motorola 68080 LEA operand-shape ordering passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 281.32 s
+and warm reused all 221 in 8.78 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+
+Z80 and 8085 immediate subtract passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 269.54 s
+and warm reused all 221 in 8.72 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+
+Z80 IX and IY stack instructions passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 271.10 s
+and warm reused all 221 in 8.72 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+
+Z80 unprefixed INC and DEC passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 311.84 s
+and warm reused all 221 in 8.86 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+The workspace suite overlapped the cold run.
+
+Z80 immediate AND and the shared Intel byte-immediate encoder passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 316.56 s
+and warm reused all 221 in 8.78 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+The workspace suite overlapped the cold run.
+
+Z80 and Intel 8085 byte-immediate ALU forms passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 313.12 s
+and warm reused all 221 in 8.92 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+The workspace suite overlapped the cold run.
+
+Z80 table-backed register, exchange and implied forms passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 306.92 s
+and warm reused all 221 in 8.88 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+The workspace suite overlapped the cold run.
+
+Z80 indexed-memory and half-index operand forms passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 303.80 s
+and warm reused all 221 in 8.66 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+The workspace suite overlapped the cold run.
+
+The Z80 jump and Intel-family port I/O catalog changes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 272.70 s
+and warm reused all 221 in 11.26 s. Both phases matched the
+416,844-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:e5e214e7b5768c9c`.
+Forty focused native cases verified exact outputs and expected rejections across Z80 and 8085. The workspace passed 3,863 tests with 881 ignored.
+
+The Z80 CB and interrupt mode changes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 438.58 s
+and warm reused all 221 in 9.08 s. Both phases matched the
+416,884-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:1da8ef01191cfe30`.
+The clean workspace rerun passed 3,865 tests with 884 ignored. All 26 focused native cases completed, and both unchanged Z80 examples matched live Rust and their stored HEX references.
+
+The mapped Z80 control instruction changes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 304.12 s
+and warm reused all 221 in 8.54 s. Both phases matched the
+416,884-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:1da8ef01191cfe30`.
+Thirty-six focused native cases passed, and all 48 unchanged Intel-family cases matched live Rust or completed with their expected rejection. The workspace passed 3,865 tests with 885 ignored.
+
+The Motorola 6809 and 6309 auto-index changes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 269.66 s
+and warm reused all 221 in 8.52 s. Both phases matched the
+417,344-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:3d4795d032faa65a`.
+All 34 focused cases and the unchanged 68000 addressing matrix passed. The workspace passed 3,865 tests with 886 ignored.
+
+The remaining Motorola 680x indexed addressing changes passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 269.20 s
+and warm reused all 221 in 8.58 s. Both phases matched the
+417,448-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:d9f05e779c240b7b`.
+All 68 focused cases passed, and all five unchanged 680x examples matched Rust and their stored HEX references. The workspace passed 3,865 tests with 888 ignored.
+
+The portable Zilog source adapter passed the fresh 8 MiB cold and
+warm self-build. Cold rebuilt 221 objects in 257.28 s
+and warm reused all 221 in 8.56 s. Both phases matched the
+417,448-byte bootstrap and live Rust Hunk with empty capture scratch.
+The source manifest is `fnv1a64:d9f05e779c240b7b`.
+The workspace passed 3,867 tests with 888 ignored. All four isolated VM-only CLI package tests and all 136 native CPU-family outcomes passed. The opcore audit completed 50 exact outputs and 36 expected rejections. Its strict reference check reported five missing comparable partial artifacts.
+
+## Lean configuration captures
+
+`cc7e9c75` keeps source geometry, tokens and lexemes while omitting unused line
+recipes and copied spelling from `.ofi` CFP records through existing `LINE_ABSENT`.
+Body-incomplete installation and ordinary late-miss acquisition remain. No extra
+format, cache, reader, scheduler or switch was added. See the
+[configuration contract](native-incremental-preparation.md).
+
+Frozen 297-file / 2,883,812-byte input, same BS41 package:
+
+| Measure | Reference | Lean CFP |
+| --- | ---: | ---: |
+| Cold/edited/warm release seconds | 204/43/33 | 202/44/32 |
+| Cold tracked peak, bytes | 3,239,392 | 3,239,392 |
+| Edited tracked peak, bytes | 3,036,752 | 2,964,160 |
+| Warm tracked peak, bytes | 2,972,352 | 2,964,160 |
+| CFP bytes, 195 programs | 5,333,744 | 3,076,628 |
+
+The deterministic saving is **2,257,116 B / 42.3%** of CFP payload, not an
+established runtime gain. All 21,379 records retain exact token/lexeme/geometry
+content; all 195 `.ofm` files remain byte-identical. Allocation traffic falls
+8,590,064 / 5,022,128 / 4,703,520 B cold/edited/warm. Net cost is +26 production
+lines / 80 file bytes. Own-source proof was separately 200/42/31 s, 333,768 B.
+Receipts: `/private/tmp/opforge-cfp-tails-u9oempzd/`.
+
+## Configuration binding and rejected replay shortcuts
+
+Historical boundary diagnostics measured 18.51 s warm in `configureBinding`:
+about 9.2 s selected-record name callbacks, 5.3 s schema handling including its
+binding, and the remainder in spans/controls/evaluation. These are nested,
+probe-bearing boundaries before the storage fixes above, not current additive
+costs. Classification was about 0.39 s. Direct binding processed 8,195 rows /
+13,814 callbacks; packing/head selection about 0.2–0.4 s and normalization 0.1 s.
+The latest pre-RAM Entry diagnostic still attributed 19.89 s warm to the broader
+binding/raw-record stage, not ordinary name lookup alone.
+
+A broad configuration bypass cannot restore source-order imports, declaration
+ownership, unavailable values, aliases and acquisition effects from final exports.
+Early CFP admission is not final object admission. An independent 195-CFP check
+qualified **zero whole declarations, schemas or binder callbacks** for omission;
+only seven terminal literal evaluations were structural candidates. No useful
+runtime saving was proved. Close both the broad replay/restart proposal and its
+tiny terminal substitute. The withdrawn 8–13 s forecast is not a current estimate.
+
+Prepared configuration rows would retain contextual binding while adding roughly
+650–1,250 production lines to remove the small packing share. That proposal and
+the estimated 0.5–1.5 s owner-side name-comparison alternative were declined.
+General evaluated-state reuse was estimated at 1,800–2,800 lines before integration
+and lacks a demonstrated net simplification. No such implementation remains.
+The [configuration reference](native-incremental-preparation.md#closed-alternatives)
+keeps the semantic constraints; Git retains the discarded specifications.
+
+## Fragment lookup after a section reopens
+
+A standalone label at the start of a reopened data section can share the final
+PC of an earlier fragment. The private module compiler selected that earlier
+fragment and refused `$-DirectiveOperandProgram` in `prepare.frontend`.
+Fragment lookup now checks the label's source record against the fragment's
+closing record. Equality remains valid for a label on the closing record itself.
+
+The 336-file release self-build ran with ordinary disk-backed capture, a
+65,536-byte stack and the 68020 8 MiB installed Workbench profile. Each release
+assembled its own sources with `opforge src`. The package bytes were identical.
+The guest clock measured one cold build and one unchanged build for each revision.
+
+| Revision | Cold | Unchanged | Objects created cold and reused warm |
+| --- | ---: | ---: | ---: |
+| Configuration window (`a21e7dc3`) | 284 s | 119 s | 199 |
+| Closing-record check (`b6516718`) | 234 s | 38 s | 215 |
+
+Both phases at `b6516718` produced the 387,688-byte Hunk byte-for-byte against
+the live Rust assembly. The unchanged build reused `frontend` and 15 additional
+modules. Shared preparation on that build fell from 64.60 s to 9.90 s.
+`output.listing_text`, `output.artifacts`, `driver` and `cli.entry` still
+deferred. The release runs establish fit in 8 MiB. Peak usage was unmeasured.
+
+## Qualified simplification comparisons
+
+These older matched workloads retain each change's separate resource result;
+**they are not a cumulative speed series or current source totals**. Small mixed
+single-pair timing changes below are not established optimizations. Exact older input identities/receipts are recoverable with
+`git show 46b11dcd:documentation/plans/native-performance-diagnosis.md`.
+Contracts and remaining review scope live in [code review disposition](native-code-review.md),
+[structural decisions](native-structural-evolution.md), and their specialized notes.
+
+| Change | Matched release observation | Retained result |
+| --- | --- | --- |
+| Sole module preparation (`5f8a484c`) | Cold/edited/warm 207/43/36→200/43/32 s | −967 production lines; removed 472 `.bcp` files / 12,968,608 B; cold peak 3,300,416→3,241,776 B, incremental peaks unchanged. |
+| Admission-owned readers | Cold/warm 182/48→186/48 s | −133 native lines, −516 file bytes, unchanged heap; immutable geometry admitted once, dynamic checks retained. |
+| Reference-selector retirement | Byte-identical 327,852 B executable | −32 native lines, three obsolete controls removed; no runtime/heap saving claimed. |
+| Sole streamed Hunk serializer (`b2656f42` reference) | Cold/warm 186/50→183/49 s | −118 production lines, −324 file/linked bytes, unchanged heap; no repeatable speed gain. |
+| Instruction-result handoff (`cf13e33f` reference) | Cold/warm 188/50→187/49 s | 115,547→115,390 production lines; −1,032 file bytes, −724 linked bytes, unchanged heap. Ten queries/mirrored proof state removed. |
+| Shared package admission/setup (`a5dbb7fc` reference) | Cold/warm 193/51→188/49 s | −249 production lines, −836 file / −816 linked bytes, unchanged heap; no validation cache added. |
+| Direct raw recipe capture (`9f6a6eba` reference) | Cold/warm 186/49→189/50 s | −159 production lines; capture storage −747,732 B; allocations −5.07/4.39 MB cold/warm; no speed gain. |
+| Preparation-value owner | Cold/warm 190/53→189/53 s | +988 file / +864 linked bytes; unchanged heap/allocations; ownership improvement only. |
+| Controller phases | Repeated cold/warm 192/53, 200/54, 190/53; repeat 193/54, 196/54, 197/59 s | Unchanged heap; +52/+144 file bytes; no speed gain established. |
+| Compiler result / copied reads / preview policy | One serial series 188/52→192/52→197/55→204/58 s | File deltas −148/+88/−68 B, unchanged heap. Final aligned preview later measured 190/53→190/52; variability prevents causal timing claims. |
+| Named owner contracts | Byte-identical output/package | No runtime or storage change. Seven-item quality pass totals +497 physical production lines; improved ownership is not a code-size/speed claim. |
+| VM contract consolidation | Cold/warm 187/51→188/53 s | −1,588 package / −1,584 heap / −52 executable bytes; current v1 per VM. |
+| Exact projection arrays | Cold/warm 189/54→192/51 s | Package 478,010→346,070 B; peak −131,944 B; executable unchanged. All 16 generated package contents equivalent. |
+| ValueVM v1 | Cold/warm 186/51→186/51 s | Same heap, −32 executable/linked bytes. |
+| Acquisition packet and aligned DOS FIB | Cold/warm 186/51→187/51 s | Same heap, −76 file / −340 linked bytes; both word-aligned stack residues checked. |
+
+The `.bcp` projection/recovery intermediates are superseded by sole preparation;
+their older cold penalties and extra buffers are not current behavior. The rejected
+completed-build freshness shortcut is also absent. The last broad Rust assembler
+batch passed 1,944 tests; it is historical coverage, not a fresh full-suite run
+for this storage phase. Existing macro/source/CPU/output gaps remain in product status.
+
+## Flat m68k root preparation
+
+On the 5,482-line flat workload (4,633 instructions), the native CLI previously
+prepared the selected project root privately, deferred it, then replayed it in
+the shared frontend. Using the scheduler's root selection reduced both replay
+and `processRecord` calls from 10,964 to 5,482. Both builds tokenized 5,482
+lines and made three layout sweeps. Three interleaved release runs per build
+on an unrestricted FS-UAE 68020 with 8 MiB and a Shell boot gave median guest
+times of 8.629 s before and 5.718 s after. Every output matched the live Rust
+result (12,362 bytes).
+
+Two diagnostic runs, sampling every 64th call with different phase seeds, put
+`processRecord` at 2.86–2.91 s inclusive. Its largest measured child path was
+`observeInstructionNames` at 1.65–1.70 s. Within it, `nameObservations.demand`
+took 1.37–1.41 s walking the package's 3,436 candidate rows for instruction heads.
+The operand-surface service took about 0.11 s across 8,460 calls. These nested
+estimates describe the flat workload. The encoder already uses package-owned
+candidate ranges. Their cursor and active-package lifetime need review before
+sharing that lookup with preparation.
+
+## Maintained implementation decisions
+
+- Stored dependency interfaces and disk module payloads use ordinary per-module
+  reuse, one SourceProgram publication order and one root completion driver.
+  Unsupported private-module forms keep their genuine shared fallback.
+- One finalized flat interface closes values/templates/statements into `.ofm`;
+  consumers demand numeric entities through bounded windows, not duplicate whole
+  semantic tables. Final Hunk output borrows sections and streams metadata through
+  the existing 4 KiB buffer; it allocates no second complete output.
+- Package-owned candidate-range search retains stable selection/order semantics.
+  Earlier matched cold time 237.70→201.74 s; inspected rows 378.1M→11.49M, same heap.
+- Fixed-width lexical copies, bounded import/provider prefix routes, same-owner
+  binding-plan reuse, settled-false candidate-plan suppression and object-header
+  reuse stay. Historical proofs are scoped, not added to the current gains.
+  Same-owner installs measured 182.54→169.02 s cold with +8 B peak; header reuse
+  299.902→275.574 s with unchanged 4,604,064 B peak on an older 265-file workload.
+- Explicit-input keys and sparse source-origin guards replace lexical journals,
+  ambient snapshots, dirty subscriptions and parent chains. Ordinary guards,
+  timestamp/size freshness, source order, placement and failure ownership remain.
+- One shared pager owns capture/prepared/name/entry storage mechanics. Only names
+  have the lexical disk cap; resident Entries replace the former two-page churn.
+  Capture/prepared budgets remain 1 MiB/128 KiB. No page-size policy, async worker
+  or new copied-read executor was introduced.
+
+## Numeric sealing capacity (S2)
+
+The older 190-module inventory found 840,776 B eligible for retirement, but its
+conservative seal peak 4,415,840 B was already below global peak 4,498,368 B.
+Local retirement therefore did not prove a global peak reduction. Numeric
+workspace now retires after canonical exports/addresses/nominals finalize;
+values and closed templates live through one flat OFMA write into final OFMI.
+Only explicit standalone Facets requests copy the tail. Failed detach/seal paths
+retain cleanup ownership. Do not restore a separately serialized interface image.
+
+The old private prepared-page control produced zero objects where five were
+expected on both actors. It remains unqualified and supplies no valid private-path
+performance comparison.
 
 ## Enduring earlier decisions
 
-The following comparisons explain retained tradeoffs and rejected approaches.
-They are historical evidence, not a timing series for the current executable.
-Unless otherwise stated, they used expanded-memory A4000/68040 FS-UAE and a
-65,536-byte stack; release timing and four-gate memory runs were separate.
+These bounded historical results remain useful; different inputs/machines are
+not a single performance series. Git is the archive for retired implementation.
 
-### Earlier structural comparison
+| Decision | Scoped evidence and disposition |
+| --- | --- |
+| Stored interfaces | Peak 6,814,688→4,604,064 B; median release 202.576→299.425 s on an older expanded-memory input. Header reuse recovered part of the cost; those runs alone did not prove 8 MiB fit. |
+| Closed-cohort warm bypass | Historical 280-file pair: 56.28→8.06 s warm, cold 227.00/228.24 s. Retired for simplicity; keep ordinary `.ofm` reuse and the [design reference](native-structural-evolution.md#warm-start-optimization-retained-as-a-design-reference), not a second scheduler. |
+| Public-name and entity/member indexes | Public-name pair 277.572→284.816 s, peak +384 B; numeric binary search neutral. Removed; synthetic counts alone did not justify them. |
+| Async object writing | 280.360→279.953 s (0.15%), +3,074 B accounted cost. Retired; no worker without a new demonstrated hardware opportunity. |
+| Capture spelling dictionary / numeric interner | Dictionary +30.54 s / ~38 kB; interner runtime-neutral / ~266 kB cold peak. Not promoted; moving IDs upstream must actually remove conversions and overlap. |
+| Completed binding/result/pending-only caches | Historical scan ceiling ~1.38 s did not justify invalidation/closure machinery. Unimplemented. |
+| Lexical journal replacement | Older metadata 353,768→280,253 B, including 1,225 B sparse origin guards. Explicit keys/current origins retained. |
+| Earlier shared-pager consolidation | Historical cold/warm 161/49→200/55 s; cold heap 3,524,400→3,415,744 B. A synthetic permuted read counted 37,000 faults / 1,212,120,000 B for 92,400 logical B. Resident Entries now address that owner; old 128 KiB-cap proposal is superseded, not queued. |
+| Import bucket mask | Always use the owner mask; stale 255-mask bug stays fixed with collision/visibility regressions. Current growth is not a fixed 1,024-bucket policy. |
+| Opaque assets | Raw bytes independent of text encoding; printable-asset pair 17.115→12.298 s, no-asset control flat. Not a full-build forecast. |
+| Record-clear removal / header compaction | A6000 clear-elision pair 117→117 s; no resolved gain. Separate header compaction 64→56 B reduced expanded-memory peak 48,127,880→46,997,384 B. See [earlier measurements](../performance/vm-efficiency.md). |
 
-Stored interfaces reduced peak tracked heap **32.4%**, from 6,814,688 to
-4,604,064 B, and cumulative allocation **30.1%**, from 314,495,120 to 219,973,288 B.
-They cost runtime: median full-build release time rose from **202.576 to
-299.425 s (+47.8%)**. Reference samples were 200.991/202.576/203.039 s;
-stored-interface samples were 299.425/298.491/304.256 s.
+## Deferred work and qualification limits
 
-Both engines assembled the same 265 files / 3,354,956 B, manifest
-`e245b6a27e560e09`, package `390f6f44df85279b`, output digest `cb9f3fc2929747e0`.
-The command used source-defined Hunk output, `-M src -I src/debug` and
-`--capture-dir Work:`, without a duplicate CLI Hunk request. Both produced the
-same full output. Instrumented linked reservations rose from 858,396 to
-870,312 B; heap plus reservations plus stack fell from 7,738,620 to 5,539,912 B.
-These unrestricted runs did not themselves prove 8 MiB fit.
+The current phase stops here. Reaching eight seconds is still an open objective,
+not an active implementation plan. Private progress-string edits still rebuild
+the driver; comparing exact old/new public interfaces may eventually avoid that
+work, but compile-time values, templates, mappings, transitive providers and
+persisted origins need proof. No new invalidation policy is selected.
 
-Work counts matched: 146,757 tokenizations, 293,561 binding/record calls,
-151,872 expression preparations and 189 discoveries. Instrumented binding/raw
-record time rose from 52.39 to 149.53 s while source I/O and other preparation
-fell from 115.22 to 100.19 s. This localizes the cost to binding without
-identifying individual lookup costs. Header reuse recovered part of it.
+Schema literal re-evaluation and duplicate typed schema arenas are unmeasured
+ideas, not established savings. More macro-only observers and broad configuration
+bypass machinery remain closed. Existing library/reference routes are supported
+behavior, not obsolete experimental selectors.
 
-### Public-name indexing decision
-
-Two sorted public-export ordinal arrays preserved matching and numeric identity
-but added format and lookup machinery. On 186 frozen objects / 10,518 public
-names, storage grew 85,632 B (5.2%). A synthetic 19,562-query sweep predicted
-93.05% fewer key comparisons but 27.1% more character comparisons; that model
-was not an observed native call distribution.
-
-The identical-input disk-backed release pair was **277.572 s reference versus
-284.816 s indexed**. Both used repaired source manifest `13b909ce22ee5f6e`,
-package `390f6f44df85279b`, explicit CLI Hunk output in addition to source output,
-`--capture-dir Work:`, all 186 stored dependencies and an 816,576-byte Rust
-oracle. Work counts and exact outputs matched. Separate tracked heap rose
-384 B (4,604,064 to 4,604,448 B); accounted process cost rose 1,356 B.
-One pair establishes no gain, not a stable regression percentage. The trial was
-removed; checkpoint `017ecf0b` preserves it. Numeric entity/member binary search
-was also runtime-neutral and removed. Further indexing needs actual call/refill
-cost evidence; the synthetic sweep is insufficient.
-
-### Background-payload trial decision
-
-The trial overlapped at most one existing image allocation of at most 64 KiB
-using asynchronous DOS payload packets; open, close and rename stayed synchronous.
-A synchronous-retention control isolated overlap from reads served by retained
-image bytes. On the same repaired frozen input, package, command and 816,576-byte
-oracle used by the name-index comparison, release observations were **280.360 s
-synchronous versus 279.953 s background**: 0.407 s / 0.15%, insufficient evidence
-of useful gain. All 186 objects (1,647,692 B) were byte-identical; work counts
-matched and terminal ownership was zero. The accounted process increase was
-3,074 B. The code/tests were retired; checkpoint `bdc65e13` preserves the trial.
-Do not expand it into a worker process without a demonstrated hardware opportunity.
-The delivered A6000 overlap trial used different S-control input manifest
-`82f136413f41ee5c`; no completed paired hardware result is recorded here.
-
-### A6000 hardware result
-
-The older 265-file, 816,564-byte stored-interface build completed on A6000 in
-**945 s release / 971 s instrumented**, with exact Rust output, fresh completed
-protocol and exit zero. Case SHA-256 identities were
-`fb9ddbce22b5b1a76be7f8e1f98cf687ca6d35cdd6019ac7581289652f43b4c7`
-(release) and `af83221f7f5427b40a88d191501b3d3c9853da07f2ff4298424f216638a0379b`
-(memory). Hardware tracked peak heap and allocation/free totals matched the
-4,604,064 B and 219,973,288 B emulator measurements. Binding/raw records consumed
-571.69 s of the instrumented run; interface reads are included in callers.
-There was no matching old-implementation hardware baseline or constrained RAM;
-these results establish neither speedup nor 8 MiB hardware fit. Remote captures
-were not independently re-read for this record. The 26 s observed instrumentation
-difference is one pair, not a stable overhead estimate.
-
-## Remaining boundaries
-
-Current priorities suggested by the evidence are measuring current peak heap,
-qualifying the bare CLI on A6000, and locating actual binding lookup/refill costs
-before another indexing or overlap experiment. These are opportunities, not
-activated implementation tasks. The 2 MiB target and full language/CPU/output
-parity remain open; current source contracts and
-[qualification status](native-runtime-reset.md#current-product-state) govern
-specific gaps rather than an older experiment's parity inventory.
-
-Do not compare different source snapshots, capture modes, output requests or
-machines as an isolated optimization. Fresh complete output, DONE protocol and
-explicit exit status remain required; timeout, crash or partial capture is not
-completion. No full workspace-suite claim follows from these measurements.
-The [native parity contract](../../agents/rules/native-rust-parity-porting.md),
-[FS-UAE guide](../../agents/rules/fs-uae.md) and
-[performance reference](../performance/vm-efficiency.md) define the proof and
-timing safeguards. Git history retains superseded experiment detail.
+This phase does not establish full language/family/output parity, arbitrary
+Workbench fit, resident/embedded-package self-builds, current physical A6000 speed
+or 2 MiB fit. Follow [product status](native-runtime-reset.md), the
+[FS-UAE guide](../../agents/rules/fs-uae.md), and the
+[deferred quality assessment](native-structural-evolution.md#deferred-adversarial-decisions)
+when selecting new work. No source code or new optimization is authorized by
+these notes.

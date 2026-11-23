@@ -56,7 +56,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_6502_simple.start  1000      prv  lbl 
 
 Total memory is 49 bytes
 

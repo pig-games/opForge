@@ -59,6 +59,23 @@ fn scalar_difference_case(
     case
 }
 
+fn declaration_difference_case(
+    name: &'static str,
+    target: &str,
+    alignment: &str,
+    accepted_modules: u32,
+) -> PrivateCase {
+    let mut case = scalar_difference_case(name, alignment, accepted_modules);
+    case.files[1].1 = case.files[1]
+        .1
+        .replace("#sizeEnd-sizeStart", "#spanBytes")
+        .replace(
+            "sizeEnd\n",
+            &format!("sizeEnd\nspanBytes = {target}-sizeStart\n"),
+        );
+    case
+}
+
 fn other_owner_difference_case() -> PrivateCase {
     let mut case = local_case(
         "private-move-scalar-difference-other-owner",
@@ -68,6 +85,18 @@ fn other_owner_difference_case() -> PrivateCase {
     case.files[1].1 = case.files[1].1.replace(
         ".long $12345678,$9abcdef0\n.bend",
         ".long $12345678,$9abcdef0\nsizeEnd\n.bend",
+    );
+    case
+}
+
+fn reopened_data_case() -> PrivateCase {
+    let mut case =
+        declaration_difference_case("private-move-scalar-difference-reopened", "$", "", 1);
+    // The old data fragment ends at sizeStart's PC. The intervening code
+    // closes it before the standalone label in the reopened data section.
+    case.files[1].1 = case.files[1].1.replace(
+        "sizeStart\n.long",
+        ".word $abcd\n.endsection\n.section code,kind=code\n nop\n.endsection\n.section data,kind=data\nsizeStart\n.long",
     );
     case
 }
@@ -96,6 +125,26 @@ pub(super) fn cases() -> Vec<PrivateCase> {
             ".align 8\n",
             0,
         ),
+        declaration_difference_case("private-move-scalar-difference-pc-count", "$", "", 1),
+        declaration_difference_case(
+            "private-move-scalar-difference-label-count",
+            "sizeEnd",
+            "",
+            1,
+        ),
+        declaration_difference_case(
+            "private-move-scalar-difference-pc-across-align",
+            "$",
+            ".align 8\n",
+            0,
+        ),
+        declaration_difference_case(
+            "private-move-scalar-difference-label-across-align",
+            "sizeEnd",
+            ".align 8\n",
+            0,
+        ),
+        reopened_data_case(),
         other_owner_difference_case(),
         bare_bss_case(),
         imported_case(),
@@ -141,6 +190,8 @@ pub(super) fn object_counts(name: &str) -> Option<(usize, usize)> {
         } else if matches!(
             name,
             "private-move-scalar-difference-across-align"
+                | "private-move-scalar-difference-pc-across-align"
+                | "private-move-scalar-difference-label-across-align"
                 | "private-move-scalar-difference-other-owner"
         ) {
             0

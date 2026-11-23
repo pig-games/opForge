@@ -4,10 +4,10 @@
 	.cpu 68020
 	.include "../../debug/telemetry_macros.i"
 	.include "../../debug/binding_telemetry.i"
-	.use opforge.assembler.symbols.name_store as nameStore
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.symbols.scope_layout as layout
+	.use opforge.assembler.symbols.preparation_values as prep
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.prepare.sections as sections
@@ -17,9 +17,7 @@
 	.use opforge.assembler.symbols.bindings as bindings
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.values.structs as structs
-	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.vm.exprvm.assignment as assignment
-	.use opforge.vm.prvm.packed_branch as branches
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
 Item	.struct
@@ -29,13 +27,14 @@ Selected	.word ?
 Unqualified	.word ?
 Next	.word ?
 Flags	.word ?  ; parser-owned spelling exposure facets, never inferred from names
+MapRows	.word ?  ; exact rows of this import; zero is an explicit empty map
 .endstruct
 Selection	.struct
 Name	.word ?
 Alias	.word ?
 Next	.word ?
 .endstruct
-ITEM_BYTES = Item.Flags+2
+ITEM_BYTES = Item.MapRows+2
 EXPLICIT_QUALIFIER = 1
 EXPLICIT_QUALIFIER_BIT = 0
 SELECTION_BYTES = Selection.Next+2
@@ -49,16 +48,7 @@ SELECTED_COUNT = ITEMS+memory.Block.Used+4
 SELECTIONS = SELECTED_COUNT+2
 SELECTIONS_POINTER = SELECTIONS+memory.Block.Pointer
 PROXIES = SELECTIONS+memory.Block.Used+4
-PARAM_COUNT = PROXIES+256*2
-PARAMS = PARAM_COUNT+2
 PARAM_BYTES = pkg.PARAMETER_BYTES
-KNOWN_VALUES = PARAMS+pkg.PARAMETER_LIMIT*PARAM_BYTES
-KNOWN_VALUES_POINTER = KNOWN_VALUES+memory.Block.Pointer
-KNOWN_DEFINED = KNOWN_VALUES+memory.Block.Used+4
-KNOWN_DEFINED_POINTER = KNOWN_DEFINED+memory.Block.Pointer
-KNOWN_OWNER = KNOWN_DEFINED+memory.Block.Used+4
-PARAM_OWNER = KNOWN_OWNER+values.OWNER_BYTES
-EXPRESSION_SCRATCH = PARAM_OWNER+values.OWNER_BYTES
 	.priv
 RouteRow	.struct
 Name	.long ?
@@ -69,7 +59,7 @@ Prefix	.word ?  ; first dot offset in original spelling
 .endstruct
 ROUTE_ROWS = 256
 ROUTE_ROW_BYTES = RouteRow.Prefix+2
-ROUTES = EXPRESSION_SCRATCH+256
+ROUTES = PROXIES+256*2
 	.pub
 SCRATCH_BYTES = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
 PROXY = 8
@@ -78,8 +68,9 @@ PARAMETER_CLAIMED = $40; import-owned complete incoming parameter-set claim
 UseLocal	.struct
 Flags	.long ?
 Sections	.long ?
+MapRows	.long ?
 	.endstruct
-USE_LOCAL_BYTES = UseLocal.Sections+4
+USE_LOCAL_BYTES = UseLocal.MapRows+4
 PARAMETER_SEEN_BYTES = (pkg.PARAMETER_LIMIT+31)/32*4
 ParameterLocal	.struct
 Count	.long ?
@@ -105,7 +96,17 @@ SELECTED_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
 FINISH_LOCAL_BYTES = ImportsLocal.IndexA+4
 TEMPLATE_LOCAL_BYTES = ImportsLocal.IndexA+4
 VALIDATE_LOCAL_BYTES = ImportsLocal.IndexA+4
-RESOLVE_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
+RESOLVE_MODE = ImportsLocal.NameB+layout.NAME_BYTES
+RESOLVE_LOCAL_BYTES = RESOLVE_MODE+4
+TEMPLATE_PROBE = records.NAMESPACE_TEMPLATE|$100
+TEMPORARY_PROXY = 2
+	.pub
+RESOLVED_LOOKUP = 2; binder performed a read-only lookup; skip dependency admission
+	.priv
+RESOLVE_CACHE_BIT = 0
+RESOLVE_ADMISSION_BIT = 1
+RESOLVE_TEMPLATE_CHECK_BIT = 2
+TEMPLATE_EXPORT_ABSENT = 2
 PARAMETERS_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
 CLAIM_LOCAL_BYTES = ImportsLocal.IndexA+4
 SEED_LOCAL_BYTES = ImportsLocal.IndexA+4
@@ -123,7 +124,7 @@ INVALIDATE_SAVED_BYTES = 7*4
 LINE_SAVED_BYTES = 14*4
 QUALIFICATION_SAVED_BYTES = 14*4
 REFERENCE_SAVED_BYTES = 14*4
-SELECTED_SAVED_BYTES = 11*4
+SELECTED_SAVED_BYTES = 10*4
 FINISH_SAVED_BYTES = 14*4
 TEMPLATE_SAVED_BYTES = 13*4
 VALIDATE_SAVED_BYTES = 5*4
@@ -244,44 +245,17 @@ reserveSelections	.block
 reserve	.block
 	cmpi.l #65535, d0
 	bhi.w bad
-	movem.l d1-d2/a0-a1, -(sp)
-	movea.l a0, a1
-	move.l d0, d2
+	movem.l d1/a0, -(sp)
+	add.l d0, d0
 	move.l d0, d1
-	add.l d1, d1
-	lea HEADS(a1), a0
-	move.l d1, d0
+	lea HEADS(a0), a0
 	jsr memory.reserve
 	bne.w done
 	cmp.l memory.Block.Used(a0), d1
-	bls.w extent1
+	bls.w done
 	move.l d1, memory.Block.Used(a0)
-extent1
-	lsl.l #2, d1
-	lea KNOWN_VALUES(a1), a0
-	move.l d1, d0
-	jsr memory.reserve
-	bne.w done
-	cmp.l memory.Block.Used(a0), d1
-	bls.w extent2
-	move.l d1, memory.Block.Used(a0)
-extent2
-	lea KNOWN_DEFINED(a1), a0
-	move.l d2, d0
-	jsr memory.reserve
-	bne.w done
-	cmp.l memory.Block.Used(a0), d2
-	bls.w extent3
-	move.l d2, memory.Block.Used(a0)
-extent3
-	moveq #0, d1
-	move.w -layout.IMPORT_STATE+layout.State.Base(a1), d1
-	add.l d2, d1
-	lea KNOWN_OWNER(a1), a0
-	move.l d1, d0
-	jsr values.growSymbols
 done
-	movem.l (sp)+, d1-d2/a0-a1
+	movem.l (sp)+, d1/a0
 	tst.l d0
 	rts
 bad
@@ -307,48 +281,12 @@ release	.block
 	lea HEADS(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	movea.l (sp), a0
-	lea KNOWN_VALUES(a0), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	movea.l (sp), a0
-	lea KNOWN_DEFINED(a0), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	movea.l (sp), a0
-	lea KNOWN_OWNER(a0), a0
-	jsr values.release
-	movea.l (sp), a0
-	lea PARAM_OWNER(a0), a0
-	jsr values.release
 	movea.l (sp)+, a0
 	move.l (sp)+, d0
 	rts
 	.bend  ; release
 
 	.pub
-; A0=scope. Reset transient known snapshots while retaining parameter ownership.
-; D0/CCR=status; other registers preserved.
-clearKnown	.block
-	movem.l d1/a0-a1, -(sp)
-	lea layout.IMPORT_STATE(a0), a1
-	lea KNOWN_OWNER(a1), a0
-	jsr values.reset
-	bne.w done
-	move.l KNOWN_DEFINED+memory.Block.Used(a1), d1
-	movea.l KNOWN_DEFINED_POINTER(a1), a0
-	tst.l d1
-	beq.w done
-clear
-	clr.b (a0)+
-	subq.l #1, d1
-	bne.w clear
-done
-	movem.l (sp)+, d1/a0-a1
-	tst.l d0
-	rts
-	.bend  ; clearKnown
-
 ; A0=normalized writer record,A1=scope state. Retain assignments known at this
 ; source position. Bound identities preserve lexical scope and shadowing.
 ; The expression VM handles typed values; labels and forward values remain unknown.
@@ -360,23 +298,23 @@ captureValue	.block
 	; Known snapshots remain keyed by their lexical source IDs. Keeping
 	; local assignments here also serves first-pass unit/conditional consumers.
 	moveq #0, d0
-	move.b (a0), d0
+	move.b (a0), d0  ; source.RecordHeader.Length
 	addq.w #1, d0
-	cmpi.w #10, d0
+	cmpi.w #source.DECLARATION_HEADER_BYTES+1, d0
 	blo.w constantOk
-	cmpi.b #1, 4(a0)
+	cmpi.b #source.TOKEN_NAME_MAX, source.DeclarationRecord.Name+source.NameToken.Kind(a0)
 	bhi.w constantOk
-	cmpi.b #source.TOKEN_STRUCT_DECLARATION, 8(a0)
+	cmpi.b #source.TOKEN_STRUCT_DECLARATION, source.DeclarationRecord.Marker(a0)
 	beq.w typeValue
-	cmpi.b #34, 8(a0)
+	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, source.DeclarationRecord.Marker(a0)
 	beq.w scalarValue
-	cmpi.b #source.TOKEN_CONDITIONAL_DECLARATION, 8(a0)
+	cmpi.b #source.TOKEN_CONDITIONAL_DECLARATION, source.DeclarationRecord.Marker(a0)
 	beq.w scalarValue
-	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, 8(a0)
+	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, source.DeclarationRecord.Marker(a0)
 	beq.w scalarValue
-	cmpi.b #source.TOKEN_UPDATE_FIRST, 8(a0)
+	cmpi.b #source.TOKEN_UPDATE_FIRST, source.DeclarationRecord.Marker(a0)
 	blo.w constantOk
-	cmpi.b #source.TOKEN_UPDATE_LAST, 8(a0)
+	cmpi.b #source.TOKEN_UPDATE_LAST, source.DeclarationRecord.Marker(a0)
 	bls.w updateValue
 	bra.w constantOk
 updateValue
@@ -384,9 +322,9 @@ updateValue
 	adda.l d0, a1
 	movea.l a0, a5
 	moveq #0, d7
-	move.w 5(a0), d7
+	move.w source.DeclarationRecord.Name+source.NameToken.Id(a0), d7
 	moveq #0, d5
-	move.b 8(a0), d5
+	move.b source.DeclarationRecord.Marker(a0), d5
 	subi.w #source.TOKEN_UPDATE_FIRST, d5
 	move.l d7, d0
 	sub.w layout.State.Base(a6), d0
@@ -405,21 +343,15 @@ updateValue
 	move.w records.Entry.Flags(a0), d2
 	andi.w #records.MUTABLE, d2
 	beq.w constantUnknown
-	lea layout.IMPORT_STATE(a6), a0
-	movea.l KNOWN_DEFINED_POINTER(a0), a2
-	tst.b 0(a2, d6.l)
+	bsr.w knownLocal
+	bne.w constantUnknown
+	tst.l d4
 	beq.w constantUnknown
-	movea.l KNOWN_VALUES_POINTER(a0), a4
-	lea KNOWN_OWNER(a0), a0
-	move.l d7, d1
-	jsr values.getKind
+	tst.l d3
 	bne.w constantUnknown
-	tst.l d2
-	bne.w constantUnknown
-	lsl.l #3, d6
-	move.l runtime.Value.High(a4, d6.l), d4
-	move.l runtime.Value.Low(a4, d6.l), d6
-	lea 9(a5), a0
+	move.l d2, d4
+	move.l d1, d6
+	lea source.DeclarationRecord.Rhs(a5), a0
 	bsr.w evaluateValue
 	bne.w constantUnknown
 	tst.l d3
@@ -436,12 +368,13 @@ updateValue
 	bra.w storeValue
 typeValue
 	moveq #0, d7
-	move.w 5(a0), d7
-	cmpi.l #13, d0
+	move.w source.DeclarationRecord.Name+source.NameToken.Id(a0), d7
+	cmpi.l #source.DECLARATION_HEADER_BYTES+4, d0
 	bne.w constantUnknown
-	move.l 9(a0), d1
+	move.l source.DeclarationRecord.Rhs(a0), d1
 	movea.l a6, a0
-	adda.l #layout.IMPORT_STATE+KNOWN_OWNER, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.knownOwner
 	jsr structs.materialize
 	tst.l d0
 	bne.w constantUnknown
@@ -451,11 +384,11 @@ typeValue
 	bra.w storeValue
 
 scalarValue
-	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, 8(a0)
+	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, source.DeclarationRecord.Marker(a0)
 	bne.w scalarMetadataReady
 	move.l a0, -(sp)
 	moveq #0, d1
-	move.w 5(a0), d1
+	move.w source.DeclarationRecord.Name+source.NameToken.Id(a0), d1
 	sub.w layout.State.Base(a6), d1
 	bcs.w scalarMetadataInvalid
 	andi.l #$ffff, d1
@@ -484,11 +417,11 @@ scalarMetadataReady
 	movea.l a0, a1
 	adda.l d0, a1
 	moveq #0, d7
-	move.w 5(a0), d7
+	move.w source.DeclarationRecord.Name+source.NameToken.Id(a0), d7
 	; A retained mutable assignment owns selection at runtime. Its replacement
 	; may change this cell, so later preparation snapshots cannot assume its RHS.
 	; Other declaration kinds retain their existing scoped preparation policy.
-	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, branches.Record.Qualifier(a0)
+	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, source.DeclarationRecord.Marker(a0)
 	bne.w scalarExpression
 	tst.w layout.State.Deferred(a6)
 	bne.w constantUnknown
@@ -497,7 +430,7 @@ scalarExpression
 	; neither probes its RHS nor replaces an earlier eager configuration cell.
 	tst.w layout.State.Deferred(a6)
 	bne.w constantOk
-	lea 9(a0), a0
+	lea source.DeclarationRecord.Rhs(a0), a0
 	bsr.w evaluateValue
 	bne.w constantUnknown
 storeValue
@@ -507,18 +440,8 @@ storeValue
 	andi.l #$ffff, d0
 	cmp.w layout.State.Count(a6), d0
 	bhs.w constantOk
-	lea layout.IMPORT_STATE(a6), a0
-	move.l d0, d4
-	lsl.l #3, d4
-	movea.l KNOWN_VALUES_POINTER(a0), a1
-	move.l d1, runtime.Value.Low(a1, d4.l)
-	move.l d2, runtime.Value.High(a1, d4.l)
-	movea.l KNOWN_DEFINED_POINTER(a0), a1
-	move.b #1, 0(a1, d0.l)
-	lea KNOWN_OWNER(a0), a0
-	move.l d7, d1
-	move.l d3, d2
-	jsr values.setKind
+	moveq #1, d4
+	bsr.w storeKnown
 	bra.w constantDone
 constantUnknown
 	move.l d7, d0
@@ -527,22 +450,11 @@ constantUnknown
 	andi.l #$ffff, d0
 	cmp.w layout.State.Count(a6), d0
 	bhs.w constantOk
-	lea layout.IMPORT_STATE(a6), a0
-	move.l d0, d2
-	lsl.l #3, d2
-	movea.l KNOWN_VALUES_POINTER(a0), a1
-	adda.l d2, a1
-	clr.l 0(a1)
-	clr.l 4(a1)
-	suba.l d2, a1
-	movea.l KNOWN_DEFINED_POINTER(a0), a1
-	adda.l d0, a1
-	clr.b 0(a1)
-	suba.l d0, a1
-	lea KNOWN_OWNER(a0), a0
-	move.l d7, d1
+	moveq #0, d1
 	moveq #0, d2
-	jsr values.setKind
+	moveq #0, d3
+	moveq #0, d4
+	bsr.w storeKnown
 	bra.w constantDone
 lexicalMetadataFailed
 	movea.l (sp)+, a0
@@ -576,13 +488,15 @@ invalidateMutable	.block
 	move.w records.Entry.Flags(a2), d2
 	andi.w #records.MUTABLE, d2
 	beq.w good
-	lea layout.IMPORT_STATE(a1), a3
-	movea.l KNOWN_DEFINED_POINTER(a3), a2
-	clr.b 0(a2, d1.l)
-	lea KNOWN_OWNER(a3), a0
-	move.l d3, d1
+	movem.l d4-d7/a6, -(sp)
+	movea.l a1, a6
+	move.l d3, d7
+	moveq #0, d1
 	moveq #0, d2
-	jsr values.setKind
+	moveq #0, d3
+	moveq #0, d4
+	bsr.w storeKnown
+	movem.l (sp)+, d4-d7/a6
 	bra.w done
 readFailed
 	moveq #1, d0
@@ -618,6 +532,50 @@ done
 	tst.l d0
 	rts
 	.bend  ; configurationTarget
+
+; A0=name token,A1=caller NAME_BYTES buffer,A2=scope. D0/CCR=status,
+; D1=spelling length. Share lexical extraction with the module import binder.
+targetSpelling	.block
+	movem.l a1-a2/a6, -(sp)
+	movea.l a2, a6
+	bsr.w tokenName
+	bne.w done
+	move.l d0, d1
+	moveq #0, d0
+done
+	movem.l (sp)+, a1-a2/a6
+	tst.l d0
+	rts
+	.bend  ; targetSpelling
+; A0=first .use target,A1=scope,A2=binder. Admit an acquired import only
+; when its provider is already prepared in this scope. Freeze that provider's
+; configuration so the normal import parser can validate the complete suffix.
+; D0/CCR=status; other registers preserved.
+admitAcquired	.block
+	movem.l d1-d2/a0, -(sp)
+	bsr.w configurationTarget
+	bne.w done
+	cmp.w layout.MODULE_STATE+modules.State.Active(a1), d1
+	beq.w bad
+	cmp.w layout.State.Count(a1), d1
+	bhi.w bad
+	subq.l #1, d1
+	add.l d1, d1
+	movea.l layout.MODULE_STATE+modules.FLAGS_POINTER(a1), a0
+	move.w 0(a0, d1.l), d2
+	andi.w #modules.MODULE_ID, d2
+	beq.w bad
+	ori.w #PARAMETER_CLAIMED, 0(a0, d1.l)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/a0
+	tst.l d0
+	rts
+	.bend  ; admitAcquired
+
 	.priv
 ; A0=target token,A5=binder,A6=scope. Shared lexical target extraction and
 ; global binding. D0/CCR=status,D1=canonical source ID; caller supplies bounds.
@@ -632,6 +590,45 @@ done
 	tst.l d0
 	rts
 	.bend  ; boundModuleTarget
+
+; A6=scope,D6=active module. Synthetic template scopes are transparent
+; for module imports. Explicit blocks and namespaces still own their scopes.
+; D0/CCR=status; all other registers preserved.
+moduleLevel	.block
+	movem.l d1/a0-a1, -(sp)
+	moveq #0, d1
+	move.w layout.State.Current(a6), d1
+	cmp.w d6, d1
+	beq.w good
+	suba.w #records.ENTRY_BYTES, sp
+parent
+	move.l d1, d0
+	subq.l #1, d0
+	bcs.w bad
+	lea layout.LEXICAL_STATE(a6), a0
+	movea.l sp, a1
+	jsr lexical.readEntry
+	bne.w bad
+	btst #7, records.Entry.ScopeKind+1(a1)
+	beq.w bad
+	move.w records.Entry.Owner(a1), d1
+	cmp.w d6, d1
+	bne.w parent
+	moveq #0, d0
+	bra.w release
+bad
+	moveq #1, d0
+release
+	adda.w #records.ENTRY_BYTES, sp
+	bra.w done
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; moduleLevel
+
 	.pub
 
 ; A0=.use token,A1=scope state,A2=binder callback,A3=section state,
@@ -649,7 +646,7 @@ line	.block
 	moveq #0, d6
 	move.w layout.MODULE_STATE+modules.State.Active(a6), d6
 	beq.w bad
-	cmp.w layout.State.Current(a6), d6
+	bsr.w moduleLevel
 	bne.w bad
 	addq.l #5, a0
 	movea.l a0, a3
@@ -667,8 +664,10 @@ line	.block
 	movea.l a6, a1
 	movea.l UseLocal.Sections(sp), a2
 	move.l d7, d0
+	move.l d6, d1  ; active importing module, independent of lexical names
 	jsr sections.importMap
 	bne.w bad
+	move.l d2, UseLocal.MapRows(sp)
 	movea.l a3, a0
 	bsr.w parameters
 	bne.w bad
@@ -934,6 +933,7 @@ append
 	move.w d3, Item.Unqualified(a0)
 	move.w (a3), Item.Next(a0)
 	move.w UseLocal.Flags+2(sp), Item.Flags(a0)
+	move.w UseLocal.MapRows+2(sp), Item.MapRows(a0)
 	addi.l #ITEM_BYTES, d1
 	move.l d1, ITEMS+memory.Block.Used(a4)
 	addq.w #1, d0
@@ -968,6 +968,42 @@ qualification	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	moveq #0, d0
+	move.w records.Entry.Length(a0), d0
+	bsr.w qualifiedTarget
+	bne.w done
+	; Conditional complete declarations join the existing numeric alternatives;
+	; their inactive branch must not discard a valid compound-member fallback.
+	move.l d1, d0
+	sub.w layout.State.Base(a6), d0
+	andi.l #$ffff, d0
+	.IMPORT_ENTRY a6, d0, a0, ImportsLocal.EntryA+QUALIFICATION_SAVED_BYTES, ImportsLocal.IndexA+QUALIFICATION_SAVED_BYTES, readFailed
+	move.w records.Entry.Flags(a0), d0
+	andi.w #records.CONDITIONAL_VALUE, d0
+	beq.w done
+readFailed
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	adda.w #QUALIFICATION_LOCAL_BYTES, sp
+	tst.l d0
+	rts
+	.bend  ; qualification
+
+; A0=source Entry,D0=prefix length,A1=scope. Lookup a declared qualified
+; prefix through ordinary import routing. D0/CCR=status,D1=canonical ID;
+; other registers preserved. No identities or values are allocated. Shortened
+; views bypass the route cache, whose immutable name key denotes the full name.
+qualifiedTarget	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	movea.l a1, a6
+	move.l d0, d2
+	tst.l d2
+	beq.w absent
+	cmpi.l #layout.NAME_BYTES-1, d2
+	bhi.w absent
+	cmp.w records.Entry.Length(a0), d2
+	bhi.w absent
+	moveq #0, d0
 	move.w layout.MODULE_STATE+modules.State.Active(a6), d0
 	beq.w absent
 	suba.w #records.ENTRY_BYTES, sp
@@ -980,52 +1016,44 @@ copy
 	move.w d0, records.Entry.Owner(a3)
 	clr.w records.Entry.Leaf(a3)
 	clr.w records.Entry.Flags(a3)
-	move.w layout.State.Current(a6), records.Entry.Padding(a3)
+	move.w layout.State.Current(a6), records.Entry.ProxyOriginScope(a3)
+	moveq #1, d0
+	cmp.w records.Entry.Length(a3), d2
+	beq.w completeName
+	moveq #0, d0
+completeName
+	move.w d2, records.Entry.Length(a3)
 	lea layout.IMPORT_STATE(a6), a4
 	lea findDeclaredBind, a5
-	bsr.w resolve
-	bne.w probed
-	; Conditional complete declarations join the existing numeric alternatives;
-	; their inactive branch must not discard a valid compound-member fallback.
-	move.l d1, d0
-	sub.w layout.State.Base(a6), d0
-	andi.l #$ffff, d0
-	.IMPORT_ENTRY a6, d0, a0, ImportsLocal.EntryA+QUALIFICATION_SAVED_BYTES+records.ENTRY_BYTES, ImportsLocal.IndexA+QUALIFICATION_SAVED_BYTES+records.ENTRY_BYTES, readFailed
-	move.w records.Entry.Flags(a0), d0
-	andi.w #records.CONDITIONAL_VALUE, d0
-	beq.w complete
-	moveq #1, d0
-	bra.w probed
-complete
-	moveq #0, d0
-	bra.w probed
-readFailed
-	moveq #1, d0
-probed
+	bsr.w resolveMode
 	adda.w #records.ENTRY_BYTES, sp
 	bra.w done
 absent
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
-	adda.w #QUALIFICATION_LOCAL_BYTES, sp
+	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; qualification
+	.bend  ; qualifiedTarget
 
-; A0=bound source Entry,A1=scope. Admit immutable dependency entities before
-; generic value-prefix capture; ordinary unresolved names remain deferred.
-; D0/CCR=status; other registers preserved. Qualification itself stays lookup-only.
+; A0=bound source Entry,D1=source ID,A1=scope. Admit immutable dependencies
+; before generic value-prefix capture. D0=0 ordinary,1 invalid, DEFERRED=leave
+; failed routing to the actual reference, or ADMITTED=canonical imported spelling
+; acquired (D1=its ID, even if undeclared).
+; Otherwise D1 and other registers are preserved. Qualification stays lookup-only.
+ADMITTED = 2
+DEFERRED = 3
 admit	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d2-d7/a0-a6, -(sp)
+	move.l d1, -(sp)
 	suba.w #records.ENTRY_BYTES, sp
 	movea.l a1, a6
 	movea.l layout.State.DependencyBinder(a6), a5
 	cmpa.w #0, a5
-	beq.w good
+	beq.w ordinary
 	moveq #0, d0
 	move.w layout.MODULE_STATE+modules.State.Active(a6), d0
-	beq.w good
+	beq.w ordinary
 	movea.l sp, a3
 	movea.l a3, a1
 	moveq #records.ENTRY_BYTES/4-1, d1
@@ -1035,19 +1063,31 @@ copy
 	move.w d0, records.Entry.Owner(a3)
 	clr.w records.Entry.Leaf(a3)
 	clr.w records.Entry.Flags(a3)
-	move.w layout.State.Current(a6), records.Entry.Padding(a3)
+	move.w layout.State.Current(a6), records.Entry.ProxyOriginScope(a3)
 	lea layout.IMPORT_STATE(a6), a4
-	bsr.w resolve
-	tst.w layout.State.DependencyFailed(a6)
-	bne.w bad
-good
+	; Reuse cached aliases. A no-alias hit is rescanned because admission
+	; distinguishes a unique imported full path from an unclaimed lexical name.
+	moveq #(1<<RESOLVE_CACHE_BIT)|(1<<RESOLVE_ADMISSION_BIT), d0
+	bsr.w resolveMode
+	cmpi.l #ADMITTED, d0
+	beq.w checked
+	move.l records.ENTRY_BYTES(sp), d1
+	tst.l d0
+	beq.w checked
+	; Admission may inspect an inactive/deferred occurrence. Preserve the
+	; original reference for normal diagnostics; do not select a local fallback.
+	moveq #DEFERRED, d0
+	bra.w checked
+ordinary
+	move.l records.ENTRY_BYTES(sp), d1
 	moveq #0, d0
-	bra.w done
-bad
+checked
+	tst.w layout.State.DependencyFailed(a6)
+	beq.w done
 	moveq #1, d0
 done
-	adda.w #records.ENTRY_BYTES, sp
-	movem.l (sp)+, d1-d7/a0-a6
+	adda.w #records.ENTRY_BYTES+4, sp
+	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; admit
@@ -1101,11 +1141,11 @@ referenceNamespace	.block
 	.IMPORT_ENTRY a6, d0, a3, ImportsLocal.EntryA+REFERENCE_SAVED_BYTES+NAMESPACE_BYTES, ImportsLocal.IndexA+REFERENCE_SAVED_BYTES+NAMESPACE_BYTES, bad
 	tst.w (sp)
 	bne.w wildcardTemplateDeclaration
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	bne.w ok
 	bra.w referenceProxy
 wildcardTemplateDeclaration
-	btst #0, records.Entry.TemplateFlags+1(a3)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
 	bne.w ok
 referenceProxy
 	moveq #0, d6
@@ -1115,6 +1155,8 @@ referenceProxy
 	andi.l #$ffff, d6
 	cmp.w layout.State.Count(a6), d6
 	bhs.w bad
+	tst.b (sp)  ; probe mode occupies the high byte of the namespace word
+	bne.w temporaryProxy
 	move.l d6, d0
 	eor.w d7, d0
 	andi.w #255, d0
@@ -1141,7 +1183,7 @@ namespaceReady
 	cmp.w records.Entry.Owner(a3), d7
 	bne.w next
 	move.w layout.State.Current(a6), d0
-	cmp.w records.Entry.Padding(a3), d0
+	cmp.w records.Entry.ProxyOriginScope(a3), d0
 	bne.w next  ; the same spelling in distinct lexical scopes may shadow
 	move.w records.Entry.ScopeKind(a3), d0
 	subq.w #1, d0
@@ -1183,7 +1225,7 @@ clearProxy
 proxyNamespaceReady
 	move.w d6, records.Entry.ScopeKind(a3)
 	addq.w #1, records.Entry.ScopeKind(a3)
-	move.w layout.State.Current(a6), records.Entry.Padding(a3)
+	move.w layout.State.Current(a6), records.Entry.ProxyOriginScope(a3)
 	clr.w records.Entry.MemberBase(a3)
 	clr.w records.Entry.TemplateModule(a3)
 	clr.w records.Entry.TemplateFlags(a3)
@@ -1240,6 +1282,22 @@ found
 	bsr.w demandReference
 	bne.w bad
 	move.w records.Entry.Target(a3), 1(a5)
+	bra.w ok
+temporaryProxy
+	; A2 points to the caller's temporary entry. Use the same origin, owner
+	; and selection as the published proxy.
+	move.l d6, d0
+	movea.l a2, a1
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.readEntry
+	bne.w bad
+	move.w d7, records.Entry.Owner(a2)
+	move.w d4, records.Entry.Leaf(a2)
+	addq.w #1, d6
+	move.w d6, records.Entry.ScopeKind(a2)
+	move.w #records.TEMPLATE_PROXY, records.Entry.Flags(a2)
+	moveq #TEMPORARY_PROXY, d0
+	bra.w done
 ok
 	moveq #0, d0
 	bra.w done
@@ -1283,8 +1341,18 @@ done
 ; D4=selected
 ; target index+1 (zero when not imported), D0/CCR=status. Other registers kept.
 selectedTarget	.block
+	move.l d1, -(sp)
+	bsr.w selectedWithProvider
+	move.l (sp)+, d1
+	tst.l d0
+	rts
+	.bend  ; selectedTarget
+
+; Same lookup, additionally D1=authorized provider index+1 for a named match.
+selectedWithProvider	.block
 	suba.w #SELECTED_LOCAL_BYTES, sp
-	movem.l d1-d3/d5-d7/a0-a4, -(sp)
+	movem.l d2-d3/d5-d7/a0-a4, -(sp)
+	clr.l ImportsLocal.IndexA+SELECTED_SAVED_BYTES(sp)
 	lea layout.IMPORT_STATE(a6), a4
 	move.l d7, d0
 	subq.w #1, d0
@@ -1356,6 +1424,10 @@ compareLeaf
 	bne.w bad  ; two direct imports claim the same name
 takeSelected
 	move.w d3, d4
+	moveq #0, d0
+	move.w Item.Target(a3), d0
+	addq.l #1, d0
+	move.l d0, ImportsLocal.IndexA+SELECTED_SAVED_BYTES(sp)
 nextSelected
 	move.l d2, d6
 	bra.w selected
@@ -1369,14 +1441,15 @@ ok
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d3/d5-d7/a0-a4
+	move.l ImportsLocal.IndexA+SELECTED_SAVED_BYTES(sp), d1
+	movem.l (sp)+, d2-d3/d5-d7/a0-a4
 	adda.w #SELECTED_LOCAL_BYTES, sp
 	tst.l d0
 	rts
-	.bend  ; selectedTarget
+	.bend  ; selectedWithProvider
 
-; A0=scope state,A1=binder callback,A2=numeric member acquisition callback.
-; Validate forward modules and resolve every proxy after all imports are known.
+; A0=scope state,A1=binder callback,A2=numeric member acquisition callback,
+; A3=lookup-only canonical template binder. Validate completed import claims.
 ; Acquisition: A6=scope,D7=proxy index; D0=status,D1=acquired; all others kept.
 ; It redirects the owned Entry.Target when acquired and may relocate entries.
 ; Existing captured member plans never enter this import-proxy scan.
@@ -1384,13 +1457,15 @@ done
 	.pub
 FinishFrame	.struct
 Acquire	.long ?
+TemplateLookup	.long ?
 .endstruct
-FINISH_FRAME_BYTES = FinishFrame.Acquire+4
+FINISH_FRAME_BYTES = FinishFrame.TemplateLookup+4
 finish	.block
 	suba.w #FINISH_LOCAL_BYTES, sp
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.w #FINISH_FRAME_BYTES, sp
 	move.l a2, FinishFrame.Acquire(sp)
+	move.l a3, FinishFrame.TemplateLookup(sp)
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_STATE
 	movea.l a0, a6
 	movea.l a1, a5
@@ -1474,7 +1549,14 @@ loop
 	bhs.w ok
 	move.l d7, d0
 	.IMPORT_ENTRY a6, d0, a3, ImportsLocal.EntryA+FINISH_SAVED_BYTES+FINISH_FRAME_BYTES, ImportsLocal.IndexA+FINISH_SAVED_BYTES+FINISH_FRAME_BYTES, bad
-	btst #3, records.Entry.Flags+1(a3)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
+	beq.w ordinaryEntry
+	movea.l FinishFrame.TemplateLookup(sp), a0
+	bsr.w checkTemplateClaim
+	cmpi.l #TEMPLATE_EXPORT_ABSENT, d0
+	bne.w bad  ; duplicate or unavailable metadata requires the ordinary fallback
+ordinaryEntry
+	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a3)
 	beq.w next
 	btst #records.TEMPLATE_PROXY_BIT, records.Entry.Flags+1(a3)
 	bne.w next  ; invocation proxies were checked when their bodies expanded
@@ -1530,6 +1612,7 @@ done
 	.bend  ; finish
 
 ; A0=mutable four-byte call-name token,A1=scope state,A2=scope binder.
+; D0=zero to publish an invocation proxy, nonzero for a resident-only probe.
 ; Resolve one template call through the same selected, wildcard and qualified
 ; import proxies as ordinary references. Only declared template targets are
 ; returned; cross-module targets require a matching .use and public visibility.
@@ -1540,6 +1623,8 @@ resolveTemplate	.block
 	movea.l a0, a3
 	movea.l a1, a6
 	movea.l a2, a5
+	tst.l d0
+	bne.w probe
 	jsr referenceTemplate
 	bne.w templateBad
 	moveq #0, d1
@@ -1551,10 +1636,25 @@ resolveTemplate	.block
 	cmp.w layout.State.Count(a6), d0
 	bhs.w templateBad
 	.IMPORT_ENTRY a6, d0, a3, ImportsLocal.EntryA+TEMPLATE_SAVED_BYTES, ImportsLocal.IndexA+TEMPLATE_SAVED_BYTES, templateBad
-	btst #3, records.Entry.Flags+1(a3)
+	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a3)
 	beq.w templateTarget
 	lea layout.IMPORT_STATE(a6), a4
 	jsr resolve
+	beq.w templateTarget
+	bra.w templateBad
+probe
+	lea ImportsLocal.EntryA+TEMPLATE_SAVED_BYTES(sp), a2
+	move.w #TEMPLATE_PROBE, d0
+	bsr.w referenceNamespace
+	moveq #0, d1
+	move.w source.NameToken.Id(a3), d1
+	tst.l d0
+	beq.w templateTarget
+	subq.l #TEMPORARY_PROXY, d0
+	bne.w templateBad
+	movea.l a2, a3
+	lea layout.IMPORT_STATE(a6), a4
+	bsr.w resolveMode
 	bne.w templateBad
 templateTarget
 	move.l d1, d0
@@ -1565,7 +1665,7 @@ templateTarget
 	bhs.w templateBad
 	move.l d0, d6
 	.IMPORT_ENTRY a6, d0, a3, ImportsLocal.EntryA+TEMPLATE_SAVED_BYTES, ImportsLocal.IndexA+TEMPLATE_SAVED_BYTES, templateBad
-	btst #0, records.Entry.TemplateFlags+1(a3)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
 	beq.w templateBad
 	moveq #0, d7
 	move.w records.Entry.TemplateModule(a3), d7
@@ -1603,7 +1703,6 @@ templateImport
 	bne.w templateImport
 	moveq #0, d5
 	move.w Item.Selected(a0), d5
-	tst.w d5
 	beq.w templateOk  ; unselected or wildcard import
 	move.l d1, d2
 	sub.w layout.State.Base(a6), d2
@@ -1739,7 +1838,7 @@ selected
 	bhs.w bad
 	move.l d0, d1
 	.IMPORT_ENTRY a6, d0, a0, ImportsLocal.EntryA+VALIDATE_SAVED_BYTES, ImportsLocal.IndexA+VALIDATE_SAVED_BYTES, bad
-	btst #0, records.Entry.Flags+1(a0)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a0)
 	beq.w selectedTemplate
 	andi.l #$ffff, d1
 	add.l d1, d1
@@ -1750,9 +1849,9 @@ selected
 	beq.w selectedTemplate
 	bra.w selected
 selectedTemplate
-	btst #0, records.Entry.TemplateFlags+1(a0)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a0)
 	beq.w selectedStatement
-	btst #1, records.Entry.TemplateFlags+1(a0)
+	btst #records.TEMPLATE_PUBLIC_BIT, records.Entry.TemplateFlags+1(a0)
 	bne.w selected
 selectedStatement
 	btst #records.STATEMENT_DECLARED_BIT, records.Entry.TemplateFlags+1(a0)
@@ -1775,7 +1874,16 @@ done
 ; A3=proxy,A4=import state,A5=binder,A6=scope state. D1=canonical numeric ID,
 ; D0/CCR=status; other registers preserved. Alias precedence precedes exact names.
 resolve	.block
+	moveq #1, d0
+	bra.w resolveMode
+	.bend  ; resolve
+
+; Same resolver, D0=mode bits: cached full-name routing or actual import
+; admission. Shortened lookup-only probes use neither mode. Admission returns
+; ADMITTED after canonical binding, before requiring a complete declaration.
+resolveMode	.block
 	suba.w #RESOLVE_LOCAL_BYTES, sp
+	move.l d0, RESOLVE_MODE(sp)
 	.HOTSPOT_ENTER #HOTSPOT_IMPORT_RESOLVE
 	movem.l d2-d7/a0-a4, -(sp)
 	move.w records.Entry.Flags(a3), -(sp)  ; retain namespace across moving bindings
@@ -1785,6 +1893,8 @@ resolve	.block
 	beq.w resolveWildcard
 	bra.w resolveSelected
 resolveQualified
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w routeMiss  ; completion already borrows a bounded relative spelling
 	moveq #0, d0
 	move.l records.Entry.Name(a3), d0
 	moveq #0, d1
@@ -1797,12 +1907,18 @@ resolveQualified
 	movea.l a0, a2
 	moveq #0, d6
 	move.w records.Entry.Length(a3), d6
-.ifndef OPFORGE_REFERENCE_LOOKUP
+	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w routeMiss
 	bsr.w getRoute
 	bne.w routeMiss
-	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
 	tst.w d7
-	beq.w exact
+	bne.w cachedAlias
+	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w routeMiss
+	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
+	bra.w exact
+cachedAlias
+	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
 	move.l d7, d0
 	subq.w #1, d0
 	mulu.w #ITEM_BYTES, d0
@@ -1811,7 +1927,6 @@ resolveQualified
 	bra.w aliasFound
 routeMiss
 	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_MISSES, #1
-.endif
 	moveq #0, d5
 prefix
 	cmp.w d6, d5
@@ -1840,6 +1955,11 @@ aliasLoop
 	mulu.w #ITEM_BYTES, d0
 	movea.l ITEMS_POINTER(a4), a1
 	adda.l d0, a1
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w aliasQualifier
+	tst.w Item.Qualifier(a1)
+	beq.w aliasNext
+aliasQualifier
 	moveq #0, d0
 	move.w Item.Qualifier(a1), d0
 	move.l a1, -(sp)
@@ -1851,12 +1971,22 @@ aliasLoop
 	bne.w aliasNext
 	bsr.w prefixEqual
 	bne.w aliasNext
-.ifndef OPFORGE_REFERENCE_LOOKUP
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w aliasCache
+	bsr.w checkTemplateAliasSelection
+	bne.w aliasNext
+aliasCache
+	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w aliasFound
 	bsr.w putRoute
-.endif
 aliasFound
 	moveq #0, d0
 	move.w Item.Target(a1), d0
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w aliasName
+	move.l d0, d4
+	addq.l #1, d4
+aliasName
 	lea ImportsLocal.NameB+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
 	bsr.w entryName
 	bne.w bad
@@ -1912,6 +2042,14 @@ fullLoop
 	bne.w fullNext
 	bsr.w prefixEqual
 	bne.w fullNext
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w matchedFullPath
+	bsr.w checkWholeQualifiedImport
+	bne.w fullNext
+	moveq #0, d4
+	move.w Item.Target(a1), d4
+	addq.l #1, d4
+matchedFullPath
 	addq.w #1, d3
 	cmpi.w #1, d3
 	bhi.w bad
@@ -1920,11 +2058,35 @@ fullNext
 	move.w Item.Next(a1), d7
 	bra.w fullLoop
 fullPathsReady
-.ifndef OPFORGE_REFERENCE_LOOKUP
+	; A unique full imported path is authoritative even before declaration.
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w ordinaryFullPath
+	tst.w d3
+	beq.w noTemplateExport
+	movea.l a2, a0
+	move.l d6, d0
+	bra.w bind
+ordinaryFullPath
+	tst.w d3
+	beq.w rememberExact
+	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w rememberExact
+	movea.l a2, a0
+	move.l d6, d0
+	bra.w bind
+rememberExact
 	; D7 is zero only after the complete ambiguity-checked path scan.
+	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w exact
 	bsr.w putRoute
-.endif
 exact
+	; An unclaimed name has no import admission to perform. Keep its ordinary
+	; lexical lookup and declaration availability with the scope owner.
+	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w exactTarget
+	moveq #0, d0
+	bra.w done
+exactTarget
 	move.w (sp), d0
 	btst #records.TEMPLATE_PROXY_BIT, d0
 	beq.w numericExact
@@ -1949,8 +2111,17 @@ numericMember
 	bsr.w resolveStructMember
 	bra.w done
 bind
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w templateExport
 	bsr.w globalBind
 	bne.w bad
+	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w declaredTarget
+	moveq #ADMITTED, d0
+	bra.w done
+declaredTarget
+	tst.w d1
+	beq.w bad
 	.BINDING_CANONICAL_TARGET #binding_diagnostic.TARGET_DECLARATION, d1, layout.State.Base(a6)
 	moveq #0, d0
 	move.w d1, d0
@@ -1961,6 +2132,12 @@ bind
 	bsr.w targetDeclared
 	bne.w bad
 	moveq #0, d0
+	bra.w done
+templateExport
+	bsr.w probeQualifiedTemplateExport
+	bra.w done
+noTemplateExport
+	moveq #TEMPLATE_EXPORT_ABSENT, d0
 	bra.w done
 resolveWildcard
 	bsr.w wildcardTarget
@@ -2007,17 +2184,17 @@ done
 	tst.l d0
 	.HOTSPOT_LEAVE #HOTSPOT_IMPORT_RESOLVE
 	rts
-	.bend  ; resolve
+	.bend  ; resolveMode
 
 ; A0=canonical entry,D0=proxy flags. Test declaration in the selected
 ; namespace without consulting or rewriting numeric Target. Other regs kept.
 targetDeclared	.block
 	btst #records.TEMPLATE_PROXY_BIT, d0
 	beq.w value
-	btst #0, records.Entry.TemplateFlags+1(a0)
+	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a0)
 	bra.w checked
 value
-	btst #0, records.Entry.Flags+1(a0)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a0)
 checked
 	beq.w bad
 	moveq #0, d0
@@ -2033,7 +2210,7 @@ targetPublic	.block
 	movem.l d1/a1, -(sp)
 	btst #records.TEMPLATE_PROXY_BIT, d0
 	beq.w value
-	btst #1, records.Entry.TemplateFlags+1(a0)
+	btst #records.TEMPLATE_PUBLIC_BIT, records.Entry.TemplateFlags+1(a0)
 	bra.w checked
 value
 	move.l d2, d1
@@ -2155,7 +2332,7 @@ copyParameterLeaf
 	bhs.w parametersBad
 	.IMPORT_ENTRY a6, d1, a0, ImportsLocal.EntryA+PARAMETERS_SAVED_BYTES+PARAMETER_LOCAL_BYTES, ImportsLocal.IndexA+PARAMETERS_SAVED_BYTES+PARAMETER_LOCAL_BYTES, parametersBad
 	moveq #0, d3
-	btst #0, records.Entry.Flags+1(a0)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a0)
 	beq.w newParameter
 	moveq #1, d3
 	bra.w parameterValue
@@ -2225,6 +2402,8 @@ expressionAdvance
 	bra.w parameterExpression
 expressionReady
 	movea.l (sp)+, a0
+	tst.w layout.State.SeededUse(a6)
+	bne.w parameterDelimiter
 	movea.l a3, a1
 	move.l d3, -(sp)
 	bsr.w evaluateValue
@@ -2241,11 +2420,18 @@ expressionBad
 	addq.l #4, sp
 	bra.w parametersBad
 expressionStored
-	bsr.w storeParameter
+	movea.l a6, a0
+	lea layout.VALUE_STATE(a0), a0
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
+	moveq #0, d1
+	move.w layout.State.Count(a6), d1
+	jsr prep.storeParameter
 	move.l (sp)+, d4
 	addq.l #4, sp
 	tst.l d0
 	bne.w parametersBad
+parameterDelimiter
 	cmpa.l a4, a3
 	bhs.w parametersBad
 	cmpi.b #4, (a3)
@@ -2291,8 +2477,13 @@ markParameterKey	.block
 	movem.l d1-d3/a1-a2, -(sp)
 	moveq #0, d1
 	moveq #0, d2
-	move.w layout.IMPORT_STATE+PARAM_COUNT(a6), d2
-	lea layout.IMPORT_STATE+PARAMS(a6), a1
+	movem.l d1/a0/a2, -(sp)
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.parameterView
+	move.l d1, d2
+	movem.l (sp)+, d1/a0/a2
+	tst.l d0
+	bne.w bad
 find
 	cmp.l d2, d1
 	bhs.w new
@@ -2302,6 +2493,8 @@ find
 	addq.l #1, d1
 	bra.w find
 new
+	tst.w layout.State.SeededUse(a6)
+	bne.w bad
 	cmpi.l #pkg.PARAMETER_LIMIT, d1
 	bhs.w bad
 	move.l d7, d3
@@ -2336,8 +2529,11 @@ claimParameterSet	.block
 	suba.w #CLAIM_LOCAL_BYTES, sp
 	movem.l d1-d5/a1-a2, -(sp)
 	moveq #0, d1
-	move.w layout.IMPORT_STATE+PARAM_COUNT(a6), d1
-	lea layout.IMPORT_STATE+PARAMS(a6), a1
+	movem.l d2/a0/a2, -(sp)
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.parameterView
+	movem.l (sp)+, d2/a0/a2
+	bne.w bad
 	moveq #0, d2
 	move.l d7, d5
 	addq.l #1, d5
@@ -2377,111 +2573,6 @@ done
 	rts
 	.bend  ; claimParameterSet
 
-; A6=scope,D5=canonical ID,D6=known low,D2=high,D3=already declared,D4=kind.
-; Snapshot parameters in their independent arena; compare immutable contents.
-; D0/CCR=status; other registers preserved.
-storeParameter	.block
-	movem.l d1-d4/d7/a0-a2, -(sp)
-	lea layout.IMPORT_STATE(a6), a2
-	move.l PARAM_OWNER+values.Owner.Arena+memory.Block.Used(a2), -(sp)
-	move.l d6, d7
-	tst.l d4
-	beq.w scalarParameter
-	move.l d2, -(sp)
-	move.l d3, -(sp)
-	lea PARAM_OWNER(a2), a0
-	movea.l KNOWN_OWNER+values.Owner.Arena+memory.Block.Pointer(a2), a1
-	move.l KNOWN_OWNER+values.Owner.Arena+memory.Block.Used(a2), d0
-	move.l d6, d1
-	move.l d4, d3
-	jsr values.copyRecord
-	move.l d2, d7
-	move.l (sp)+, d3
-	move.l (sp)+, d2
-	tst.l d0
-	bne.w done
-scalarParameter
-	moveq #0, d0
-	move.w PARAM_COUNT(a2), d0
-	tst.w d3
-	beq.w appendParameter
-	lea PARAMS(a2), a1
-	move.l d0, d1
-existingParameter
-	tst.l d1
-	beq.w bad
-	cmp.w pkg.Parameter.Id(a1), d5
-	bne.w nextParameter
-	cmp.w pkg.Parameter.Kind(a1), d4
-	bne.w bad
-	tst.l d4
-	beq.w compareScalar
-	move.l d1, -(sp)
-	move.l pkg.Parameter.Low(a1), d1
-	move.l d7, d2
-	lea PARAM_OWNER(a2), a0
-	jsr values.equalValues
-	move.l (sp)+, d1
-	tst.l d0
-	bne.w done
-	; Equality needs the temporary copy only until comparison completes.
-	move.l (sp), d0
-	jsr values.rewind
-	bne.w done
-	bra.w parameterStored
-compareScalar
-	cmp.l pkg.Parameter.Low(a1), d6
-	bne.w bad
-	cmp.l pkg.Parameter.High(a1), d2
-	bne.w bad
-	bra.w parameterStored
-nextParameter
-	adda.w #PARAM_BYTES, a1
-	subq.l #1, d1
-	bra.w existingParameter
-appendParameter
-	cmpi.w #pkg.PARAMETER_LIMIT, d0
-	bhs.w bad
-	mulu.w #PARAM_BYTES, d0
-	lea PARAMS(a2), a1
-	adda.l d0, a1
-	move.w d5, pkg.Parameter.Id(a1)
-	move.w d4, pkg.Parameter.Kind(a1)
-	move.l d7, pkg.Parameter.Low(a1)
-	move.l d2, pkg.Parameter.High(a1)
-	addq.w #1, PARAM_COUNT(a2)
-parameterStored
-	move.l d5, d0
-	sub.w layout.State.Base(a6), d0
-	bcs.w bad
-	andi.l #$ffff, d0
-	cmp.w layout.State.Count(a6), d0
-	bhs.w bad
-	move.l d0, d1
-	lsl.l #3, d1
-	movea.l KNOWN_VALUES_POINTER(a2), a1
-	move.l d6, runtime.Value.Low(a1, d1.l)
-	tst.l d4
-	beq.w scalarHigh
-	moveq #0, d2
-scalarHigh
-	move.l d2, runtime.Value.High(a1, d1.l)
-	movea.l KNOWN_DEFINED_POINTER(a2), a1
-	move.b #1, 0(a1, d0.l)
-	lea KNOWN_OWNER(a2), a0
-	move.l d5, d1
-	move.l d4, d2
-	jsr values.setKind
-	bra.w done
-bad
-	moveq #1, d0
-done
-	addq.l #4, sp
-	movem.l (sp)+, d1-d4/d7/a0-a2
-	tst.l d0
-	rts
-	.bend  ; storeParameter
-
 	.pub
 ; A0=destination scope,D0=canonical parameter ID,D1=module source index+1,
 ; D2=low,D3=high,D4=kind,A1=source parameter arena,D6=arena bytes.
@@ -2502,11 +2593,12 @@ seedParameter	.block
 	move.l d4, d3
 	move.l d6, d0
 	movea.l a6, a0
-	adda.l #layout.IMPORT_STATE+KNOWN_OWNER, a0
-	jsr values.copyRecord
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.copyKnownRecord
 	move.l (sp)+, d3
 	tst.l d0
 	bne.w bad
+	jsr prep.knownOwner
 	jsr (a2)
 	bne.w bad
 scalarSeed
@@ -2526,7 +2618,7 @@ scalarSeed
 	move.l d0, d4
 	.IMPORT_ENTRY a6, d0, a1, ImportsLocal.EntryA+SEED_SAVED_BYTES+4, ImportsLocal.IndexA+SEED_SAVED_BYTES+4, ownerBad
 	moveq #0, d3
-	btst #0, records.Entry.Flags+1(a1)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
 	beq.w new
 	moveq #1, d3
 	cmp.w records.Entry.Owner(a1), d7
@@ -2543,7 +2635,13 @@ new
 	andi.w #$fffe, 0(a1, d4.l)
 store
 	move.l (sp)+, d4
-	bsr.w storeParameter
+	movea.l a6, a0
+	lea layout.VALUE_STATE(a0), a0
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
+	moveq #0, d1
+	move.w layout.State.Count(a6), d1
+	jsr prep.storeParameter
 	bra.w done
 ownerBad
 	addq.l #4, sp
@@ -2584,15 +2682,11 @@ scanScoped
 	andi.l #$ffff, d0
 	cmp.w layout.State.Count(a6), d0
 	bhs.w scopedNext
-	lea layout.IMPORT_STATE(a6), a0
-	movea.l KNOWN_DEFINED_POINTER(a0), a0
-	adda.l d0, a0
-	tst.b 0(a0)
-	suba.l d0, a0
-	bne.w scopedNext
+	bsr.w availableLocal
+	beq.w scopedNext
 	move.l d0, d1
 	.IMPORT_ENTRY a6, d1, a3, ImportsLocal.EntryA+SCOPED_SAVED_BYTES+4, ImportsLocal.IndexA+SCOPED_SAVED_BYTES+4, scopedBad
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	bne.w scopedNext  ; a local declaration shadows the module value
 	lea ImportsLocal.NameA+SCOPED_SAVED_BYTES+SAVED_POINTER_BYTES(sp), a1
 	bsr.w entryLeafBytes
@@ -2601,18 +2695,14 @@ scanScoped
 	movea.l a0, a2
 	moveq #0, d7
 	move.w layout.MODULE_STATE+modules.State.Active(a6), d7
-	tst.w d7
 	beq.w scopedNext
 	moveq #0, d4
 candidate
 	cmp.w layout.State.Count(a6), d4
 	bhs.w scopedNext
-	lea layout.IMPORT_STATE(a6), a0
-	movea.l KNOWN_DEFINED_POINTER(a0), a0
-	adda.l d4, a0
-	tst.b 0(a0)
-	suba.l d4, a0
-	beq.w candidateNext
+	move.l d4, d0
+	bsr.w availableLocal
+	bne.w candidateNext
 	move.l d4, d0
 	.IMPORT_ENTRY a6, d0, a3, ImportsLocal.EntryA+SCOPED_SAVED_BYTES+4, ImportsLocal.IndexA+SCOPED_SAVED_BYTES+4, scopedBad
 	cmp.w records.Entry.Owner(a3), d7
@@ -2727,38 +2817,6 @@ evaluateKnown	.block
 	rts
 	.bend  ; evaluateKnown
 
-; A0=scope,D0=bound scalar identity,D1/D2=low/high,D3=defined (0/1).
-; Set a temporary preparation cell; numeric output must materialize its value.
-; D0/CCR=status. Other registers preserved. No persistent declaration is added.
-setKnownScalar	.block
-	movem.l d1-d5/a0-a3, -(sp)
-	move.l d0, d5
-	sub.w layout.State.Base(a0), d0
-	bcs.w bad
-	andi.l #$ffff, d0
-	cmp.w layout.State.Count(a0), d0
-	bhs.w bad
-	lea layout.IMPORT_STATE(a0), a3
-	movea.l KNOWN_DEFINED_POINTER(a3), a1
-	move.b d3, 0(a1, d0.l)
-	lsl.l #3, d0
-	movea.l KNOWN_VALUES_POINTER(a3), a1
-	move.l d1, runtime.Value.Low(a1, d0.l)
-	move.l d2, runtime.Value.High(a1, d0.l)
-	lea KNOWN_OWNER(a3), a0
-	move.l d5, d1
-	moveq #0, d2
-	jsr values.setKind
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d5/a0-a3
-	tst.l d0
-	rts
-	.bend  ; setKnownScalar
-	.priv
-
 ; Same validated token binding, preserving compound values and owned offsets.
 evaluateValue	.block
 	moveq #0, d0
@@ -2837,7 +2895,8 @@ earlierDone
 	moveq #0, d1
 	move.w source.NameToken.Id(a5), d1
 	movem.l d1-d2/a1, -(sp)
-	lea KNOWN_OWNER(a3), a0
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.knownOwner
 	jsr bindings.getBinding
 	movem.l (sp)+, d1-d2/a1
 	tst.l d0
@@ -2856,7 +2915,7 @@ ordinaryValueName
 	bhs.w rangeBad
 	move.l d0, d3
 	.IMPORT_DYNAMIC_ENTRY a6, d0, a0, ImportsLocal.EntryA+EXPRESSION_SAVED_BYTES+4, ImportsLocal.IndexA+EXPRESSION_SAVED_BYTES+4, rangeBad
-	btst #3, records.Entry.Flags+1(a0)
+	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a0)
 	bne.w registeredExpressionSymbol
 	; Struct extents precede scopes.line's normal reference walk. Use the same
 	; import registration on our copy, including lexical origin and selections.
@@ -2902,7 +2961,7 @@ expressionReferenceReady
 	jsr modules.reference
 	move.l d3, d0
 	.IMPORT_DYNAMIC_ENTRY a6, d0, a0, ImportsLocal.EntryA+EXPRESSION_SAVED_BYTES+4, ImportsLocal.IndexA+EXPRESSION_SAVED_BYTES+4, rangeBad
-	btst #3, records.Entry.Flags+1(a0)
+	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a0)
 	beq.w knownExpressionSymbol
 	movem.l a2-a5, -(sp)
 	movea.l a0, a3
@@ -2929,20 +2988,21 @@ expressionReferenceReady
 	add.w layout.State.Base(a6), d0
 	move.w d0, 1(a5)
 knownExpressionSymbol
+	movem.l d1-d4, -(sp)
 	move.l d3, d0
-	movea.l KNOWN_DEFINED_POINTER(a3), a0
-	adda.l d0, a0
-	tst.b 0(a0)
-	suba.l d0, a0
-	beq.w rangeBad
-	lea KNOWN_OWNER(a3), a0
-	move.l d3, d1
-	add.w layout.State.Base(a6), d1
-	jsr values.getKind
-	bne.w rangeBad
-	tst.l d2
+	bsr.w knownLocal
+	bne.w unavailable
+	tst.l d4
+	beq.w unavailable
+	move.l d3, d0
+	movem.l (sp)+, d1-d4
+	tst.l d0
 	beq.w nextExpressionToken
 	moveq #1, d7
+	bra.w nextExpressionToken
+unavailable
+	movem.l (sp)+, d1-d4
+	bra.w rangeBad
 nextExpressionToken
 	movea.l a5, a0
 	bsr.w nextParameterToken
@@ -2952,79 +3012,13 @@ nextExpressionToken
 compileExpression
 	movea.l a4, a1
 	movea.l a2, a0
-	lea EXPRESSION_SCRATCH(a3), a5
-	movea.l a5, a3
-	lea 256(a5), a4
-	tst.l d7
-	beq.w scalarCompile
-	jsr expression.compileValue
-	bra.w expressionCompiled
-scalarCompile
-	jsr expression.compile
-expressionCompiled
-	tst.l d0
-	bne.w rangeBad
-	cmpa.l a1, a0
-	bne.w rangeBad
-	suba.w #expression.FRAME_BYTES, sp
-	movea.l sp, a2
-	lea layout.IMPORT_STATE(a6), a4
-	movea.l KNOWN_VALUES_POINTER(a4), a0
+	lea layout.VALUE_STATE(a6), a2
 	moveq #0, d0
 	move.w layout.State.Base(a6), d0
-	move.l d0, d3
-	lsl.l #3, d3
-	suba.l d3, a0
-	move.l a0, expression.Frame.Values(a2)
-	movea.l KNOWN_DEFINED_POINTER(a4), a0
-	suba.l d0, a0
-	move.l a0, expression.Frame.Defined(a2)
 	moveq #0, d1
 	move.w layout.State.Count(a6), d1
-	add.l d1, d0
-	move.l d0, expression.Frame.Count(a2)
-	clr.l expression.Frame.Pc(a2)
-	; The expression VM owns all transient compound records in this scope.
-	lea KNOWN_OWNER(a4), a0
-	move.l a0, expression.Frame.Owner(a2)
-	clr.l expression.Frame.Kind(a2)
-	clr.l expression.Frame.SectionIds(a2)
-	clr.w expression.Frame.CurrentSection(a2)
-	clr.w expression.Frame.Reserved(a2)
-	clr.l expression.Frame.Provenance(a2)
-	movea.l a5, a0
-	movea.l a3, a1
-	tst.l d6
-	beq.w evaluateCompound
-	jsr expression.evaluate
-	bra.w expressionEvaluated
-evaluateCompound
-	jsr expression.evaluateValue
-expressionEvaluated
-	tst.l d0
-	bne.w evaluatedBad
-	tst.l d2
-	bne.w evaluatedBad
-	cmpa.l a1, a0
-	bne.w evaluatedBad
-	move.l expression.Frame.High(a2), d2
-	move.l expression.Frame.Kind(a2), d3
-	cmpi.l #values.STRUCT_LITERAL, d3
-	bne.w capturedValue
-	movem.l d1-d3/a0, -(sp)
-	move.l d1, d0
-	movea.l a6, a0
-	adda.l #layout.IMPORT_STATE+KNOWN_OWNER, a0
-	jsr structs.assemblerLiteral
-	movem.l (sp)+, d1-d3/a0
-	tst.l d0
-	bne.w evaluatedBad
-capturedValue
-	adda.w #expression.FRAME_BYTES, sp
-	moveq #0, d0
+	jsr prep.evaluate
 	bra.w rangeDone
-evaluatedBad
-	adda.w #expression.FRAME_BYTES, sp
 rangeBad
 	moveq #1, d0
 rangeDone
@@ -3037,6 +3031,57 @@ rangeDone
 	rts
 	.bend  ; evaluateValueMode
 	.priv
+
+; A6=scope,D0=local index -> checked snapshot outputs D1/D2/D3/D4.
+; D0/CCR=status; D7/A0 preserved. Lexical bounds remain scope-owned.
+knownLocal	.block
+	movem.l d7/a0, -(sp)
+	move.l d0, d7
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
+	add.l d0, d7
+	moveq #0, d1
+	move.w layout.State.Count(a6), d1
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.known
+	movem.l (sp)+, d7/a0
+	tst.l d0
+	rts
+	.bend  ; knownLocal
+; A6=scope,D0=local index. CCR Z when available; all registers kept.
+availableLocal	.block
+	movem.l d0-d4, -(sp)
+	bsr.w knownLocal
+	bne.w done
+	tst.l d4
+	beq.w missing
+	moveq #0, d0
+	bra.w done
+missing
+	moveq #1, d0
+done
+	tst.l d0
+	movem.l (sp)+, d0-d4
+	rts
+	.bend  ; availableLocal
+; A6=scope,D7=identity,D1=low,D2=high,D3=kind,D4=defined.
+; D0/CCR=status; others kept. Source policy chooses the value before this call.
+storeKnown	.block
+	movem.l d1-d5/a0, -(sp)
+	move.l d4, d5
+	move.l d3, d4
+	move.l d2, d3
+	move.l d1, d2
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
+	moveq #0, d1
+	move.w layout.State.Count(a6), d1
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.setKnown
+	movem.l (sp)+, d1-d5/a0
+	tst.l d0
+	rts
+	.bend  ; storeKnown
 
 ; A0=token,A4=end. Advance one packed source token without inspecting its
 ; expression meaning. D0/CCR=status; D1 scratch.
@@ -3079,10 +3124,28 @@ badToken
 ; Find one public declaration among wildcard imports of this module.
 ; The import itself never makes a named block live; remapped references do.
 wildcardTarget	.block
+	moveq #0, d0
+	bra.w wildcardMode
+	.bend  ; wildcardTarget
+
+; A2/D6=exact exposed leaf, A3=origin, A5=resident lookup.
+wildcardTemplateTarget	.block
+	moveq #1, d0
+	bra.w wildcardMode
+	.bend  ; wildcardTemplateTarget
+
+wildcardMode	.block
 	suba.w #WILDCARD_LOCAL_BYTES, sp
 	movem.l d2-d7/a0-a3, -(sp)
 	move.w records.Entry.Flags(a3), -(sp)
 	suba.l #layout.NAME_BYTES, sp  ; retain leaf across bindings that relocate names
+	move.l d0, ImportsLocal.IndexB+WILDCARD_SAVED_BYTES+PROXY_FLAGS_BYTES+layout.NAME_BYTES(sp)
+	tst.l d0
+	beq.w numericLeaf
+	movea.l a2, a0
+	move.l d6, d0
+	bra.w stableLeaf
+numericLeaf
 	moveq #0, d0
 	move.w records.Entry.ScopeKind(a3), d0
 	subq.w #1, d0
@@ -3090,6 +3153,7 @@ wildcardTarget	.block
 	bsr.w entryLeaf
 	bne.w wildcardBad
 	move.l d0, d6
+stableLeaf
 	cmpi.l #layout.NAME_BYTES-1, d6
 	bhi.w wildcardBad
 	movea.l sp, a1
@@ -3145,6 +3209,8 @@ copyWildcardLeaf
 	bne.w copyWildcardLeaf
 	lea layout.BUFFER(a6), a0
 	move.l d4, d0
+	tst.l ImportsLocal.IndexB+WILDCARD_SAVED_BYTES+PROXY_FLAGS_BYTES+layout.NAME_BYTES(sp)
+	bne.w wildcardTemplate
 	bsr.w globalBind
 	bne.w wildcardBad
 	move.l d1, d2
@@ -3169,7 +3235,20 @@ copyWildcardLeaf
 wildcardMatch
 	move.w d1, d5
 	bra.w wildcardItem
+wildcardTemplate
+	moveq #0, d4
+	move.w Item.Target(a3), d4
+	addq.l #1, d4
+	bsr.w probeQualifiedTemplateExport
+	cmpi.l #TEMPLATE_EXPORT_ABSENT, d0
+	beq.w wildcardItem
+	bra.w wildcardExit
 wildcardDone
+	tst.l ImportsLocal.IndexB+WILDCARD_SAVED_BYTES+PROXY_FLAGS_BYTES+layout.NAME_BYTES(sp)
+	beq.w wildcardNumericDone
+	moveq #TEMPLATE_EXPORT_ABSENT, d0
+	bra.w wildcardExit
+wildcardNumericDone
 	tst.w d5
 	beq.w wildcardBad
 	move.w d5, d1
@@ -3184,7 +3263,7 @@ wildcardExit
 	adda.w #WILDCARD_LOCAL_BYTES, sp
 	tst.l d0
 	rts
-	.bend  ; wildcardTarget
+	.bend  ; wildcardMode
 
 ; A0/D0=bytes to compare with A2 prefix. D0/CCR=status, others preserved.
 prefixEqual	.block
@@ -3313,7 +3392,7 @@ resolveStructMember	.block
 	move.l d0, d2
 	movea.l a2, a4
 	moveq #0, d7
-	move.w records.Entry.Padding(a3), d7
+	move.w records.Entry.ProxyOriginScope(a3), d7
 	move.l d6, d3  ; first search complete dotted names, then bare bases
 	bra.w ancestor
 memberFallback
@@ -3324,7 +3403,7 @@ memberFallback
 available
 	move.l d5, d3
 	moveq #0, d7
-	move.w records.Entry.Padding(a3), d7
+	move.w records.Entry.ProxyOriginScope(a3), d7
 	move.l d5, d0
 	addq.l #1, d0
 singleField
@@ -3400,7 +3479,7 @@ missingCandidate
 	beq.w memberFallback
 	bra.w bad  ; the global bare base was the final candidate
 member
-	btst #5, records.Entry.Flags+1(a0)
+	btst #records.STRUCT_TYPE_BIT, records.Entry.Flags+1(a0)
 	beq.w bad  ; a nearer nonstruct declaration shadows outer struct types
 	moveq #0, d0
 	move.w records.Entry.Target(a0), d0
@@ -3494,7 +3573,7 @@ candidate
 	jsr lexical.readEntry
 	bne.w bad
 	movea.l sp, a3
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w next
 	cmp.w records.Entry.Length(a3), d5
 	bne.w next
@@ -3530,8 +3609,11 @@ copyEntry
 	moveq #0, d0
 	bra.w done
 next
-	moveq #0, d4
-	move.w records.Entry.Next(a3), d4
+	move.l d4, d0
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.bucket
+	bne.w bad
+	move.l d2, d4
 	bra.w candidate
 bad
 	moveq #1, d0
@@ -3555,6 +3637,8 @@ globalBind	.block
 	movea.l a6, a1
 	jsr (a5)
 	move.w (sp)+, layout.State.Current(a6)
+	cmpi.l #RESOLVED_LOOKUP, d0
+	beq.w resident
 	tst.l d0
 	bne.w done
 	movea.l layout.State.DependencyResolve(a6), a3
@@ -3570,6 +3654,7 @@ globalBind	.block
 	jsr (a3)
 	cmpi.l #2, d0  ; no configured provider: retain ordinary binding
 	bne.w done
+resident
 	moveq #0, d0
 done
 	addq.l #4, sp
@@ -3588,6 +3673,7 @@ fold	.block
 done
 	rts
 	.bend  ; fold
+	.include "imports_template_collisions.i"
 	.include "import_routes.i"
 	.include "../language/template_exposure.i"
 	.priv

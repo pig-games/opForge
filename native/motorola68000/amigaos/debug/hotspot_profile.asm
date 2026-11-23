@@ -13,9 +13,9 @@ OPFORGE_HOTSPOT_SAMPLE_PERIOD = 128
 OPFORGE_HOTSPOT_PHASE_SEED = 0
 .endif
 	.pub
-SLOT_COUNT = 32
-COUNTER_COUNT = 18
-COUNTER_PHASE = 608
+SLOT_COUNT = 42
+COUNTER_COUNT = 39
+COUNTER_PHASE = 650
 STACK_CAPACITY = 32
 SCHEMA_PHASE = 500
 STATE_PHASE = 501
@@ -54,6 +54,16 @@ Start	.res TICKS_BYTES
 Children	.res TICKS_BYTES
 .endstruct
 FRAME_BYTES = Frame.Children+TICKS_BYTES
+ProviderKeyEntry .struct
+Owner .long ?
+Generation .long ?
+Length .long ?
+Spelling .res 256
+.endstruct
+KEY_COUNT = 4
+KEY_BYTES = ProviderKeyEntry.Spelling+256
+KEY_HIT_COUNTER = 22
+KEY_MISS_COUNTER = 23
 Fields	.struct
 Errors	.long ?
 Frequency	.long ?
@@ -63,6 +73,7 @@ Stopped	.long ?
 Stamp	.res TICKS_BYTES
 Slots	.res SLOT_COUNT*SLOT_BYTES
 Counters	.res COUNTER_COUNT*4
+ProviderKeyEntrys	.res KEY_COUNT*KEY_BYTES
 Frames	.res STACK_CAPACITY*FRAME_BYTES
 .endstruct
 STATE_BYTES = Fields.Frames+STACK_CAPACITY*FRAME_BYTES
@@ -94,7 +105,87 @@ done
 	rts
 	.bend  ; clear
 
-; D0=slot 0..31. Each actual invocation is counted, including recursion.
+; Diagnostic four-entry exact spelling opportunity sampler. A0=provider State,
+; A1=query bytes, D0=length (1..255), D1=module bytes (append generation).
+; Each entry holds state/generation/length + copied spelling (KEY_BYTES bytes).
+; Reset on every provider begin. Exact byte equality is conservative with folding:
+; differently cased queries miss. No production lookup reads this shadow table.
+providerKey .block
+ move.w ccr, -(sp)
+ movem.l d0-d4/a0-a3, -(sp)
+ lea State, a2
+ tst.l Fields.Stopped(a2)
+ bne.w done
+ tst.l d0
+ beq.w done
+ cmpi.l #255, d0
+ bhi.w done
+ moveq #0, d2
+ move.b (a1), d2
+ eor.l d0, d2
+ andi.l #KEY_COUNT-1, d2
+ mulu.w #KEY_BYTES, d2
+ lea Fields.ProviderKeyEntrys(a2), a3
+ adda.l d2, a3
+ cmpa.l ProviderKeyEntry.Owner(a3), a0
+ bne.w miss
+ cmp.l ProviderKeyEntry.Generation(a3), d1
+ bne.w miss
+ cmp.l ProviderKeyEntry.Length(a3), d0
+ bne.w miss
+ move.l d0, d3
+ movea.l a1, a0
+ lea ProviderKeyEntry.Spelling(a3), a1
+compare
+ move.b (a0)+, d4
+ cmp.b (a1)+, d4
+ bne.w restoreMiss
+ subq.l #1, d3
+ bne.w compare
+ lea Fields.Counters+KEY_HIT_COUNTER*4(a2), a0
+ bsr.w increment
+ bra.w done
+restoreMiss
+ movem.l (sp), d0-d4/a0-a3
+ lea State, a2
+ moveq #0, d2
+ move.b (a1), d2
+ eor.l d0, d2
+ andi.l #KEY_COUNT-1, d2
+ mulu.w #KEY_BYTES, d2
+ lea Fields.ProviderKeyEntrys(a2), a3
+ adda.l d2, a3
+miss
+ move.l a0, ProviderKeyEntry.Owner(a3)
+ move.l d1, ProviderKeyEntry.Generation(a3)
+ move.l d0, ProviderKeyEntry.Length(a3)
+ lea ProviderKeyEntry.Spelling(a3), a0
+copy
+ move.b (a1)+, (a0)+
+ subq.l #1, d0
+ bne.w copy
+ lea Fields.Counters+KEY_MISS_COUNTER*4(a2), a0
+ bsr.w increment
+done
+ movem.l (sp)+, d0-d4/a0-a3
+ move.w (sp)+, ccr
+ rts
+ .bend ; providerKey
+
+providerReset .block
+ move.w ccr, -(sp)
+ movem.l d0/a0, -(sp)
+ lea State+Fields.ProviderKeyEntrys, a0
+ move.w #KEY_COUNT*KEY_BYTES/4-1, d0
+next
+ clr.l (a0)+
+ dbra d0, next
+ movem.l (sp)+, d0/a0
+ move.w (sp)+, ccr
+ rts
+ .bend ; providerReset
+
+; D0=slot 0..SLOT_COUNT-1. Each actual invocation is counted, including recursion.
 ; Independently sample a per-slot fixed phase; deterministic periodic samples
 ; can alias periodic workloads. A different seed/period is a sensitivity check.
 ; Only an own sample or direct child of an own sample needs an E-clock read:
@@ -250,7 +341,7 @@ done
 	.bend  ; leave
 
 .ifdef OPFORGE_PREPARATION_PROGRESS
-; A0=DOS base. Fixed schema: three metadata, 96 slot, 16 work rows.
+; A0=DOS base. Fixed schema: three metadata, 126 slot, 39 work rows.
 ; Report once at terminal save before memory_profile closes its timer.
 report	.block
 	move.w ccr, -(sp)

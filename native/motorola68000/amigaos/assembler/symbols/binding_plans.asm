@@ -6,7 +6,7 @@
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.symbols.binding_layout as layout
 	.use opforge.assembler.values.values as values
-	.use opforge.platform.owner_guards as guards
+	.use opforge.assembler.symbols.provenance as provenance
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.pub
 PLAN_BYTES = layout.HEADER_BYTES
@@ -215,14 +215,14 @@ plan
 	lea FinalizeFrame.Entry(sp), a1
 	bsr.w entry
 	bne.w done
-	btst #0, records.Entry.Flags+1(a1)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
 	bne.w discard
 	moveq #0, d0
 	move.w records.Entry.Target(a1), d0
 	lea FinalizeFrame.Entry(sp), a1
 	bsr.w entry
 	bne.w done
-	btst #0, records.Entry.Flags+1(a1)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
 	bne.w discard
 shape
 	move.l layout.Plan.Bytes(a0), d1
@@ -248,7 +248,7 @@ shape
 	lea FinalizeFrame.Entry(sp), a1
 	bsr.w entry
 	bne.w done
-	btst #0, records.Entry.Flags+1(a1)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
 	beq.w selectionReady
 	move.w records.Entry.Flags(a1), d0
 	andi.w #records.CONDITIONAL_VALUE, d0
@@ -354,7 +354,7 @@ done
 ; A0=State,A1=lexical.State,D0=source base,D1=count. D0/CCR=status,D2=need.
 ; Only multiple alternatives or a conditional candidate require this bounded
 ; acquisition slice. Validate the numeric container before allocating proofs.
-needsGuards	.block
+needsProvenance	.block
 	movem.l d1/d3-d7/a0-a4, -(sp)
 	move.l d0, d6
 	move.l d1, d7
@@ -431,7 +431,7 @@ done
 	movem.l (sp)+, d1/d3-d7/a0-a4
 	tst.l d0
 	rts
-	.bend  ; needsGuards
+	.bend  ; needsProvenance
 
 ; A0=State,A1=temporary guard certificates. Compact certified inactive bases;
 ; the first certified active declaration commits before value availability/kind.
@@ -499,10 +499,10 @@ candidate
 	movea.l a0, a1
 	adda.l d4, a1
 	; Validate IDs through the source table, including removed alternatives.
-	cmp.l guards.State.Base(a5), d6
+	cmp.l provenance.State.Base(a5), d6
 	blo.w bad
-	move.l guards.State.Base(a5), d0
-	add.l guards.State.Count(a5), d0
+	move.l provenance.State.Base(a5), d0
+	add.l provenance.State.Count(a5), d0
 	cmp.l d0, d6
 	bhs.w bad
 	move.l d5, d3
@@ -521,13 +521,13 @@ activity
 	move.l a0, -(sp)
 	movea.l a5, a0
 	move.l d6, d0
-	jsr guards.declaration
+	jsr provenance.declaration
 	movea.l (sp)+, a0
-	cmpi.l #guards.INACTIVE, d0
+	cmpi.l #provenance.INACTIVE, d0
 	beq.w next
 	tst.w SealFrame.Selected(sp)
 	bne.w next
-	cmpi.l #guards.ACTIVE, d0
+	cmpi.l #provenance.ACTIVE, d0
 	bne.w uncertain
 	tst.w SealFrame.Blocked(sp)
 	bne.w copy
@@ -574,7 +574,7 @@ done
 OwnerIndexFrame	.struct
 Defined	.long ?
 Lexical	.long ?
-Guards	.long ?
+Provenance	.long ?
 Committed	.word ?
 Ambiguous	.word ?
 .endstruct
@@ -593,7 +593,7 @@ indexOwners	.block
 	suba.w #OWNER_INDEX_FRAME_BYTES, sp
 	move.l a3, OwnerIndexFrame.Defined(sp)
 	move.l a4, OwnerIndexFrame.Lexical(sp)
-	move.l d2, OwnerIndexFrame.Guards(sp)
+	move.l d2, OwnerIndexFrame.Provenance(sp)
 	move.l d0, d6
 	move.l d1, d7
 	movea.l a1, a5
@@ -698,14 +698,14 @@ membersReady
 	move.w #1, OwnerIndexFrame.Committed(sp)
 	bra.w possibleOwner
 dynamicOwner
-	move.l OwnerIndexFrame.Guards(sp), d2
+	move.l OwnerIndexFrame.Provenance(sp), d2
 	beq.w snapshotOwner
 	move.l a0, -(sp)
 	movea.l d2, a0
 	move.l d1, d0
-	jsr guards.declaration
+	jsr provenance.declaration
 	movea.l (sp)+, a0
-	cmpi.l #guards.ACTIVE, d0
+	cmpi.l #provenance.ACTIVE, d0
 	beq.w certifiedOwner
 snapshotOwner
 	move.l d1, d0

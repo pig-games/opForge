@@ -1,6 +1,12 @@
 use super::selector_bridge::SelectorInput;
 use super::*;
 
+#[derive(Clone, Copy)]
+enum InstructionSpelling {
+    Canonical,
+    Source,
+}
+
 fn package_expr_is_register(
     model: &HierarchyExecutionModel,
     resolved: &ResolvedHierarchy,
@@ -201,7 +207,84 @@ impl HierarchyExecutionModel {
         Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
         RuntimeBridgeError,
     > {
+        self.encode_expr_instruction(
+            cpu_id,
+            dialect_override,
+            mnemonic,
+            operands,
+            ctx,
+            InstructionSpelling::Canonical,
+        )
+    }
+
+    /// Encode original source spelling with the selected dialect.
+    pub fn encode_source_instruction_from_exprs_with_effects(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+        mnemonic: &str,
+        operands: &[Expr],
+        ctx: &dyn AssemblerContext,
+    ) -> Result<
+        Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
+        RuntimeBridgeError,
+    > {
+        let result = self.encode_expr_instruction(
+            cpu_id,
+            dialect_override,
+            mnemonic,
+            operands,
+            ctx,
+            InstructionSpelling::Source,
+        )?;
+        if result.is_some() {
+            return Ok(result);
+        }
+
         let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        if let Some(input) = package_shape_input(self, &resolved, operands) {
+            if let Some(diagnostic) =
+                self.package_structural_rejection(&resolved, mnemonic, &input, ctx)?
+            {
+                return Err(RuntimeBridgeError::InstructionDiagnostic(diagnostic));
+            }
+        }
+        let code = format!(
+            "{}{}",
+            package::UNKNOWN_MNEMONIC_DIAGNOSTIC_PREFIX,
+            resolved.family_id
+        );
+        if self.has_declared_diagnostic_code(&code)
+            && !self.supports_mnemonic(cpu_id, dialect_override, mnemonic)?
+        {
+            let message = self.diag_message(
+                &code,
+                "unsupported instruction mnemonic",
+                &[("source_mnemonic", mnemonic)],
+            );
+            let span = operands.first().map(opcore::expression::expr_span);
+            return Err(RuntimeBridgeError::InstructionDiagnostic(
+                crate::runtime_diagnostics::RuntimeBridgeDiagnostic::new(code, message, span),
+            ));
+        }
+
+        Ok(None)
+    }
+
+    fn encode_expr_instruction(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+        mnemonic: &str,
+        operands: &[Expr],
+        ctx: &dyn AssemblerContext,
+        spelling: InstructionSpelling,
+    ) -> Result<
+        Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
+        RuntimeBridgeError,
+    > {
+        let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        let mut table_mnemonic = None;
         let (candidates, require_program) =
             match self.expr_resolver_entry(resolved.family_id.as_str()) {
                 Some(resolver) => {
@@ -212,10 +295,19 @@ impl HierarchyExecutionModel {
                         mnemonic,
                     )
                     .map_err(RuntimeBridgeError::Resolve)?;
-                    match resolver
-                        .resolver
-                        .resolve_candidates(self, &resolved, mnemonic, operands, ctx)?
-                    {
+                    let candidates = match spelling {
+                        InstructionSpelling::Canonical => resolver
+                            .resolver
+                            .resolve_candidates(self, &resolved, mnemonic, operands, ctx)?,
+                        InstructionSpelling::Source => resolver
+                            .resolver
+                            .resolve_source_candidates(self, &resolved, mnemonic, operands, ctx)?
+                            .map(|(mapped, candidates)| {
+                                table_mnemonic = Some(mapped);
+                                candidates
+                            }),
+                    };
+                    match candidates {
                         Some(candidates) => (candidates, true),
                         None => {
                             let Some(input) = package_shape_input(self, &resolved, operands) else {
@@ -244,10 +336,11 @@ impl HierarchyExecutionModel {
                 }
             };
         self.enforce_candidate_budget(&candidates)?;
-        match self
-            .core
-            .encode_candidates_with_effects(&resolved, mnemonic, &candidates)?
-        {
+        match self.core.encode_candidates_with_effects(
+            &resolved,
+            table_mnemonic.as_deref().unwrap_or(mnemonic),
+            &candidates,
+        )? {
             Some(result) => Ok(Some(result)),
             None if require_program => {
                 let upper = mnemonic.to_ascii_uppercase();

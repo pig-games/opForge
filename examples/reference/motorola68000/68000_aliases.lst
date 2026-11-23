@@ -57,10 +57,10 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-branch_target    1018      prv  lbl 
-done             104C      prv  lbl 
-helper           104E      prv  lbl 
-start            1000      prv  lbl 
+_68000_aliases.branch_target  1018      prv  lbl 
+_68000_aliases.done  104C      prv  lbl 
+_68000_aliases.helper  104E      prv  lbl 
+_68000_aliases.start  1000      prv  lbl 
 
 Total memory is 80 bytes
 

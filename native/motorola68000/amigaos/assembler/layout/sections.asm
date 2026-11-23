@@ -5,17 +5,20 @@
 	.cpu 68020
 	.use opforge.packages.format as pkg
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.source.payload_bounds as payloads
+	.use opforge.assembler.modules.records as compiled
+	.use opforge.assembler.modules.registry as registry
+	.use opforge.assembler.modules.image as image
 	.pub
 KIND_BSS = 3
-CONTROL_LOGICAL_SECTION = 1
-CONTROL_FIRST_SECTION = source.LAYOUT_FIRST_CONCRETE
-CONTROL_END_SECTION = 3
-CONTROL_MAPPED_CONCRETE = 6
-CONTROL_SECOND_SECTION = source.LAYOUT_SECOND_CONCRETE
-CONTROL_SECOND_LOGICAL_SECTION = 10
-CONTROL_SECOND_MAPPED_CONCRETE = 11
-CONTROL_EXTRA_SECTION = source.LAYOUT_EXTRA_CONCRETE
-CONTROL_OUTPUT = 20
+CONTROL_LOGICAL_SECTION = source.LAYOUT_LOGICAL_SECTION
+CONTROL_SECTION = source.LAYOUT_CONCRETE_SECTION
+CONTROL_END_SECTION = source.LAYOUT_SECTION_END
+CONTROL_REGION = source.LAYOUT_REGION
+CONTROL_PLACE = source.LAYOUT_PLACE
+CONTROL_PACK = source.LAYOUT_PACK
+CONTROL_OUTPUT = source.LAYOUT_HUNK_OUTPUT
+OBJECT_CONTROL_BYTES = (source.CONCRETE_SECTION_BYTES+3)&$fffffffc
 ControlRecord	.struct
 Length	.byte ?
 Flags	.byte ?
@@ -23,26 +26,13 @@ SourceLine	.word ?
 Opcode	.byte ?
 Kind	.byte ?
 	.endstruct
-; Mapped opens extend the common prefix with source and destination byte slots,
-; then one u32 alignment. The record length includes its four-byte header.
-MAPPED_CONTROL_ALIGNMENT = ControlRecord.Kind+3
-MAPPED_CONTROL_BYTES = MAPPED_CONTROL_ALIGNMENT+4
-Slot	.struct
-Base	.long ?
-End	.long ?
-After	.long ?
-	.endstruct
-SLOT_BYTES = Slot.After+4
 State	.struct
 Mode	.word ?
 Active	.word ?
 ActiveKind	.word ?
-Started	.word ?
-Placed	.word ?
-ActiveSlot	.word ?
 OrderCount	.word ?
 OutputSeen	.word ?
-HunkInvalid	.word ?
+UnmappedLogicalMask	.long ?  ; indexed slots, checked only against final Hunk selection
 HunkCurrent	.word ?
 HunkSelected	.word ?
 OutsidePc	.long ?
@@ -51,18 +41,15 @@ MapCount	.word ?
 MapReady	.word ?
 PlaceCount	.word ?
 PlaceReady	.word ?
-HunkLayout	.word ?
+ScalarFlat	.word ?  ; ordinary flat: scalar labels, addressed initialized emissions
+PendingSourceSelection	.word ?  ; discovery defers claim-dependent Hunk eligibility
+SameSlotLogicalMask	.long ?  ; same-slot reopening requires a concrete declaration
+ConcreteDeclaredMask	.long ?
+FlatRequested	.word ?  ; a selected flat output or a section export
+RetainPayload	.word ?  ; retain omitted payload for listing or flat output
+PayloadCount	.word ?
 	.endstruct
-SLOTS = State.HunkLayout+2
-FIRST = SLOTS
-SECOND = SLOTS+SLOT_BYTES
-FIRST_BASE = FIRST+Slot.Base
-FIRST_END = FIRST+Slot.End
-FIRST_AFTER = FIRST+Slot.After
-SECOND_BASE = SECOND+Slot.Base
-SECOND_END = SECOND+Slot.End
-SECOND_AFTER = SECOND+Slot.After
-HunkSlot	.struct
+SectionSlot	.struct
 Kind	.word ?
 Seen	.word ?
 Start	.long ?
@@ -75,43 +62,145 @@ Bias	.long ?  ; frozen concrete PC before mapped logical content
 PayloadBias	.long ?  ; frozen initialized-byte prefix
 Align	.long ?
 Origin	.long ?
-Allocation	.long ?  ; maximum local PC extent across layout passes
+Allocation	.long ?  ; local extent of the current sizing traversal
 	.endstruct
-HUNK_SLOT_BYTES = HunkSlot.Allocation+4
-HUNK_SLOT_COUNT = 8
-HUNK_SLOTS = SLOTS+2*SLOT_BYTES
-ORDER = HUNK_SLOTS+8*HUNK_SLOT_BYTES
-PLACEMENT_SCRATCH = ORDER+8
-PLACEMENT_BYTES = 256
+SLOT_BYTES = SectionSlot.Allocation+4
+SLOT_COUNT = source.SECTION_CAPACITY
+SLOTS = State.PayloadCount+2
+ORDER = SLOTS+SLOT_COUNT*SLOT_BYTES
+PAYLOAD_ORDER = ORDER+SLOT_COUNT
+PLACEMENT_SCRATCH = PAYLOAD_ORDER+SLOT_COUNT
+; Region, placement and section-base rows are owned by hunk_placement.
+PLACEMENT_BYTES = source.REGION_CAPACITY*20+source.PLACEMENT_CAPACITY*8+SLOT_COUNT*4
 SCRATCH_BYTES = PLACEMENT_SCRATCH+PLACEMENT_BYTES
-HUNK_MODE = 5
-; Legacy name for independent fragment/placement geometry. Serialization is
-; chosen elsewhere; this also supports flat artifacts with nonpayload BSS.
-; Modes 3/4 use two placed slots, without/with two imported maps.
-; Started/Placed use one bit per slot; After retains its last completed PC.
+SECTION_MODE = 1
+RETAIN_LISTING = 1
+RETAIN_FLAT = 2
+; Every sectioned source uses indexed fragment geometry; mode zero is raw PC.
 	.section code, kind=code
 	.pub
 
 ; A0=packed records,D0=byte count,A1=State,D1=package maximum address.
-; Find the literal regions before either assembly pass. Numeric source
-; controls were validated during preparation. D0/CCR=status; others preserved.
+; D3.w contains RETAIN_LISTING/RETAIN_FLAT for addressed payload consumers.
+; Discover indexed declarations and output order before either assembly pass.
+; Numeric source controls were validated during preparation. D0/CCR=status; others preserved.
 scan	.block
+	move.l d2, -(sp)
+	moveq #0, d2
+	bsr.w scanWithSelection
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; scan
+
+; Same bounded numeric declarations/descriptors; source claims remain pending.
+; Only final Hunk eligibility and unmapped discovery alignment are deferred.
+scanPending	.block
+	move.l d2, -(sp)
+	moveq #1, d2
+	bsr.w scanWithSelection
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; scanPending
+
+; A0=first records,A1=State,D0=bytes. Admit at most one concrete section.
+; Region records preceding it carry no live origin. The complete scan owns
+; their geometry and placement. D0/CCR=status; other registers preserved.
+admitGrowing	.block
+	movem.l d1-d4/a0/a2/a6, -(sp)
+	movea.l a1, a6
+	move.l a0, d2
+	tst.l d0
+	beq.w good
+	tst.l d2
+	beq.w bad
+	add.l d0, d2
+	bcs.w bad
+	moveq #0, d4
+	suba.l a2, a2
+record
+	cmpa.l d2, a0
+	beq.w complete
+	moveq #0, d3
+	move.b source.RecordHeader.Length(a0), d3
+	addq.l #1, d3
+	cmpi.l #source.RECORD_HEADER_BYTES, d3
+	blo.w bad
+	move.l d2, d0
+	sub.l a0, d0
+	cmp.l d0, d3
+	bhi.w bad
+	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a0)
+	beq.w next
+	cmpi.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a0)
+	bne.w bad
+	cmpi.l #source.LayoutRecord.Opcode+1, d3
+	blo.w bad
+	cmpa.l #0, a2
+	bne.w bad
+	cmpi.b #CONTROL_SECTION, source.LayoutRecord.Opcode(a0)
+	beq.w declaration
+	cmpi.b #CONTROL_REGION, source.LayoutRecord.Opcode(a0)
+	bne.w bad
+	moveq #1, d4
+	bra.w next
+declaration
+	cmpi.l #source.CONCRETE_SECTION_BYTES, d3
+	bne.w bad
+	cmpi.b #KIND_BSS, source.ConcreteSection.Kind(a0)
+	beq.w bad
+	movea.l a0, a2
+next
+	adda.l d3, a0
+	bra.w record
+complete
+	cmpa.l #0, a2
+	bne.w publish
+	tst.l d4
+	bne.w bad
+	bra.w good
+publish
+	movea.l a2, a0
+	moveq #source.CONCRETE_SECTION_BYTES, d0
+	bsr.w scanHunkControl
+	bne.w done
+	; Live guards need the label's section identity to prove base cancellation.
+	clr.w State.ScalarFlat(a6)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/a0/a2/a6
+	tst.l d0
+	rts
+	.bend  ; admitGrowing
+	.priv
+scanWithSelection	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a1, a6
+	move.w d2, State.PendingSourceSelection(a6)
+	move.w d3, State.RetainPayload(a6)
 	move.l d0, d5
 	clr.w State.Mode(a6)
 	clr.w State.Active(a6)
 	clr.w State.ActiveKind(a6)
-	clr.w State.Started(a6)
-	clr.w State.Placed(a6)
-	clr.w State.ActiveSlot(a6)
 	clr.w State.OrderCount(a6)
 	clr.w State.OutputSeen(a6)
-	clr.w State.HunkInvalid(a6)
+	move.w d3, d0
+	andi.w #RETAIN_FLAT, d0
+	move.w d0, State.FlatRequested(a6)
+	clr.w State.PayloadCount(a6)
+	clr.l State.UnmappedLogicalMask(a6)
+	clr.l State.SameSlotLogicalMask(a6)
+	clr.l State.ConcreteDeclaredMask(a6)
 	clr.w State.HunkCurrent(a6)
 	clr.w State.HunkFragment(a6)
 	clr.w State.MapCount(a6)
 	clr.w State.MapReady(a6)
+	move.w #1, State.ScalarFlat(a6)
 	lea SLOTS(a6), a5
 	move.w #(SCRATCH_BYTES-SLOTS)/2-1, d0
 clearSlots
@@ -120,63 +209,6 @@ clearSlots
 	move.l a0, d7
 	add.l d5, d7
 	bcs.w bad
-	move.l d1, d6
-	clr.w State.HunkLayout(a6)
-	movea.l a0, a4
-findLayout
-	cmp.l a4, d7
-	beq.w record
-	blo.w bad
-	moveq #0, d0
-	move.b (a4), d0
-	addq.w #1, d0
-	cmpi.w #4, d0
-	blo.w bad
-	move.l d7, d1
-	sub.l a4, d1
-	cmp.l d1, d0
-	bhi.w bad
-	btst #4, 1(a4)
-	beq.w nextLayout
-	cmpi.w #5, d0
-	blo.w bad
-	cmpi.b #CONTROL_OUTPUT, ControlRecord.Opcode(a4)
-	beq.w fragmentLayout
-	; Mapped controls carry actual source/destination slots. Their geometry
-	; must share the ordinary section table, independent of map ordinal.
-	cmpi.w #MAPPED_CONTROL_BYTES, d0
-	bne.w concreteLayout
-	cmpi.b #CONTROL_LOGICAL_SECTION, ControlRecord.Opcode(a4)
-	beq.w logicalLayout
-	cmpi.b #CONTROL_SECOND_LOGICAL_SECTION, ControlRecord.Opcode(a4)
-	bne.w concreteLayout
-logicalLayout
-	cmpi.b #source.LAYOUT_UNMAPPED_DESTINATION, source.LogicalSection.Destination(a4)
-	bne.w fragmentLayout
-	bra.w nextLayout
-concreteLayout
-	cmpi.w #ControlRecord.Kind+1, d0
-	blo.w nextLayout
-	moveq #0, d1
-	move.b ControlRecord.Opcode(a4), d1
-	cmpi.w #CONTROL_FIRST_SECTION, d1
-	beq.w layoutKind
-	cmpi.w #CONTROL_MAPPED_CONCRETE, d1
-	beq.w layoutKind
-	cmpi.w #CONTROL_SECOND_SECTION, d1
-	beq.w layoutKind
-	cmpi.w #CONTROL_SECOND_MAPPED_CONCRETE, d1
-	beq.w layoutKind
-	cmpi.w #CONTROL_EXTRA_SECTION, d1
-	bne.w nextLayout
-layoutKind
-	cmpi.b #KIND_BSS, ControlRecord.Kind(a4)
-	bne.w nextLayout
-fragmentLayout
-	move.w #1, State.HunkLayout(a6)
-nextLayout
-	adda.l d0, a4
-	bra.w findLayout
 record
 	move.l a0, d1
 	cmp.l d7, d1
@@ -191,156 +223,118 @@ record
 	sub.l a0, d1
 	cmp.l d1, d0
 	bhi.w bad
+	btst #source.FLAG_OMIT_BIT, source.RecordHeader.Flags(a0)
+	bne.w next
 	btst #4, 1(a0)
 	beq.w next
 	cmpi.w #5, d0
 	blo.w bad
-	cmpi.b #21, 4(a0)  ; output descriptors do not change placed layout
+	cmpi.b #compiled.OP_OBJECT, ControlRecord.Opcode(a0)
+	beq.w objectControl
+	cmpi.b #source.LAYOUT_LABELED_OUTPUT, 4(a0)
+	beq.w labeledOutput
+	cmpi.b #source.LAYOUT_EXPORT_SECTIONS, 4(a0)
+	beq.w flatOutput
+	cmpi.b #source.LAYOUT_MAP_OUTPUT, 4(a0)
 	beq.w next
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, 4(a0)
+	beq.w flatOutput
+	cmpi.b #source.LAYOUT_FLAT_OUTPUT, 4(a0)
+	beq.w flatOutput
 	move.w d0, -(sp)
 	bsr.w scanHunkControl
 	bne.w hunkScanBad
 	move.w (sp)+, d0
-	tst.w State.Mode(a6)
-	bne.w modeSet
-	move.w #1, State.Mode(a6)
-modeSet
-	cmpi.b #6, 4(a0)
-	bne.w secondMode
-	cmpi.w #4, State.Mode(a6)
-	beq.w secondMode
-	move.w #2, State.Mode(a6)  ; concrete source precedes mapped logical content
-secondMode
-	cmpi.b #7, 4(a0)
-	beq.w twoSlots
-	cmpi.b #10, 4(a0)
-	beq.w twoMaps
-	cmpi.b #11, 4(a0)
-	bne.w regionCheck
-twoMaps
-	tst.w State.OutputSeen(a6)
-	bne.w regionCheck
-	move.w #4, State.Mode(a6)  ; paired concrete and logical sweeps
-	bra.w regionCheck
-twoSlots
-	tst.w State.OutputSeen(a6)
-	bne.w regionCheck
-	cmpi.w #4, State.Mode(a6)
-	beq.w regionCheck
-	move.w #3, State.Mode(a6)  ; two concrete sections and regions
-regionCheck
-	tst.w State.HunkLayout(a6)
-	bne.w next
-	; Nondefault placement alignment belongs to the Hunk geometry path.
-	; Flat two-region layouts must fail closed rather than ignore new metadata.
-	moveq #7, d2
-	cmpi.w #11, d0
-	beq.w flatAlignment
-	moveq #8, d2
-	cmpi.w #12, d0
-	beq.w flatAlignment
-	moveq #14, d2
-	cmpi.w #18, d0
-	bne.w flatAlignmentReady
-flatAlignment
-	cmpi.l #1, 0(a0, d2.w)
+	bra.w next
+labeledOutput
+	move.l a0, -(sp)
+	move.l a1, -(sp)
+	move.l a2, -(sp)
+	movea.l a0, a1
+	adda.l d0, a1
+	jsr payloads.outputLabel
+	bne.w labeledBad
+	movea.l a2, a0
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.b #source.LAYOUT_HUNK_OUTPUT, source.LayoutRecord.Opcode(a0)
+	bne.w labeledFlat
+	bsr.w scanHunkControl
+	bra.w labeledBad
+labeledFlat
+	cmpi.b #source.LAYOUT_EXPORT_SECTIONS, source.LayoutRecord.Opcode(a0)
+	beq.w labeledPayload
+	cmpi.b #source.LAYOUT_FLAT_OUTPUT, source.LayoutRecord.Opcode(a0)
+	beq.w labeledPayload
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, source.LayoutRecord.Opcode(a0)
+	bne.w labeledOrdinary
+labeledPayload
+	move.w #1, State.FlatRequested(a6)
+labeledOrdinary
+	moveq #0, d0
+labeledBad
+	move.l d0, d1
+	movea.l (sp)+, a2
+	movea.l (sp)+, a1
+	movea.l (sp)+, a0
+	tst.l d1
 	bne.w bad
-flatAlignmentReady
-	cmpi.b #22, 4(a0)
-	beq.w bad
-	cmpi.b #23, 4(a0)
-	beq.w bad
-	cmpi.b #4, 4(a0)
-	beq.w scanRegion
-	cmpi.b #8, 4(a0)
-	bne.w next
-scanRegion
-	cmpi.w #18, d0
-	bne.w bad
-	moveq #1, d3
-	cmpi.b #8, 4(a0)
-	bne.w firstRegion
-	moveq #2, d3
-firstRegion
-	move.w State.Started(a6), d2
-	and.w d3, d2
-	bne.w bad
-	moveq #0, d1
-	move.b 5(a0), d1
-	lsl.l #8, d1
-	move.b 6(a0), d1
-	lsl.l #8, d1
-	move.b 7(a0), d1
-	lsl.l #8, d1
-	move.b 8(a0), d1
-	lea FIRST(a6), a5
-	cmpi.w #1, d3
-	beq.w slotStart
-	lea SECOND(a6), a5
-slotStart
-	move.l d1, Slot.Base(a5)
-	moveq #0, d2
-	move.b 9(a0), d2
-	lsl.l #8, d2
-	move.b 10(a0), d2
-	lsl.l #8, d2
-	move.b 11(a0), d2
-	lsl.l #8, d2
-	move.b 12(a0), d2
-	cmp.l d1, d2
-	blo.w bad
-	cmp.l d6, d2
-	bhi.w bad
-	move.l d2, Slot.End(a5)
-scanned
-	or.w d3, State.Started(a6)
+	moveq #0, d0
+	move.b (a0), d0
+	addq.l #1, d0
+	bra.w next
+
+flatOutput
+	move.w #1, State.FlatRequested(a6)
 next
 	adda.l d0, a0
 	bra.w record
+objectControl
+	movem.l d0, -(sp)
+	bsr.w scanObject
+	move.l (sp)+, d1
+	tst.l d0
+	bne.w bad
+	move.l d1, d0
+	bra.w next
 hunkScanBad
 	addq.l #2, sp
 	bra.w bad
 complete
-	tst.w State.OutputSeen(a6)
-	bne.w fragmentComplete
-	tst.w State.HunkLayout(a6)
-	beq.w flatComplete
-	; Without Hunk serialization, scanHunkControl retains concrete declaration
-	; order. Map destinations may reserve slots before ordinary declarations,
-	; so numeric source-slot order is not payload order.
-fragmentComplete
-	tst.w State.HunkInvalid(a6)
+	; A shared slot must have an actual concrete declaration, even
+	; when its logical open preceded that declaration in source order.
+	move.l State.SameSlotLogicalMask(a6), d0
+	and.l State.ConcreteDeclaredMask(a6), d0
+	cmp.l State.SameSlotLogicalMask(a6), d0
 	bne.w bad
+	tst.w State.Mode(a6)
+	beq.w ok
+selectedOrder
 	move.w State.OrderCount(a6), d3
 	beq.w bad
 	lea ORDER(a6), a4
-hunkCheck
+checkSlot
 	moveq #0, d0
 	move.b (a4)+, d0
+	tst.w State.OutputSeen(a6)
+	beq.w declaredSlot
+	tst.w State.PendingSourceSelection(a6)
+	bne.w declaredSlot
+	move.l State.UnmappedLogicalMask(a6), d1
+	btst d0, d1
+	bne.w bad
+declaredSlot
 	bsr.w slotAddress
-	tst.w HunkSlot.Seen(a5)
+	tst.w SectionSlot.Seen(a5)
 	beq.w bad
 	subq.w #1, d3
-	bne.w hunkCheck
-	move.w #5, State.Mode(a6)
-	bra.w ok
-flatComplete
-	tst.w State.Mode(a6)
+	bne.w checkSlot
+	move.w State.FlatRequested(a6), d0
+	or.w d0, State.RetainPayload(a6)
 	beq.w ok
-	move.w State.Started(a6), d0
-	cmpi.w #3, State.Mode(a6)
-	beq.w twoRegions
-	cmpi.w #4, State.Mode(a6)
-	bne.w oneRegion
-twoRegions
-	cmpi.w #3, d0
-	bne.w bad
-	bra.w scanComplete
-oneRegion
-	btst #0, d0
-	beq.w bad
-scanComplete
-	clr.w State.Started(a6)
+	tst.w State.OutputSeen(a6)
+	beq.w ok
+	bsr.w retainPayloadOrder
 ok
 	moveq #0, d0
 	bra.w done
@@ -350,9 +344,95 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; scan
+	.bend  ; scanWithSelection
+; A6=section state after validation. Build a storage-only order with the
+; original Hunk order first, then other canonical slots. Clobbers scratch.
+retainPayloadOrder	.block
+	lea ORDER(a6), a4
+	lea PAYLOAD_ORDER(a6), a2
+	move.w State.OrderCount(a6), d3
+	move.w d3, State.PayloadCount(a6)
+	moveq #0, d1
+selected
+	moveq #0, d0
+	move.b (a4)+, d0
+	move.b d0, (a2)+
+	bset d0, d1
+	subq.w #1, d3
+	bne.w selected
+	lea SLOTS(a6), a5
+	moveq #0, d0
+candidate
+	btst d0, d1
+	bne.w advance
+	tst.w SectionSlot.Seen(a5)
+	beq.w advance
+	tst.w SectionSlot.Target(a5)
+	bne.w advance
+	move.b d0, (a2)+
+	addq.w #1, State.PayloadCount(a6)
+advance
+	adda.w #SLOT_BYTES, a5
+	addq.w #1, d0
+	cmpi.w #SLOT_COUNT, d0
+	blo.w candidate
+	rts
+	.bend  ; retainPayloadOrder
 
-; Inspect numeric section/output controls without changing flat scan behavior.
+	.pub
+
+; A0=occurrence,D0=bytes,A3=registry,A6=section state. D0/CCR=status;
+; other registers preserved. Scan descriptor sections in their original order.
+scanObject	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	suba.l #OBJECT_CONTROL_BYTES, sp
+	movea.l a3, a4
+	jsr compiled.objectView
+	bne.w bad
+	move.l d1, d6
+	movea.l a4, a0
+	jsr registry.directory
+	bne.w bad
+	move.l image.Header.BlockCount(a1), d5
+	beq.w good
+	clr.w State.ScalarFlat(a6)
+	movea.l a1, a5
+	adda.l image.Header.Blocks(a1), a5
+next
+	tst.l d5
+	beq.w good
+	movea.l a4, a0
+	move.l d6, d1
+	move.l image.Block.Id(a5), d2
+	jsr registry.section
+	bne.w bad
+	movea.l sp, a0
+	move.b #source.CONCRETE_SECTION_BYTES-1, source.RecordHeader.Length(a0)
+	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a0)
+	move.b #CONTROL_SECTION, source.LayoutRecord.Opcode(a0)
+	move.b d2, source.ConcreteSection.Kind(a0)
+	move.b d1, source.ConcreteSection.Slot(a0)
+	clr.w source.ConcreteSection.Owner(a0)  ; runtime scratch, never classified
+	move.l d3, source.ConcreteSection.Alignment(a0)
+	moveq #source.CONCRETE_SECTION_BYTES, d0
+	bsr.w scanHunkControl
+	bne.w bad
+	adda.w #image.BLOCK_BYTES, a5
+	subq.l #1, d5
+	bra.w next
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	adda.l #OBJECT_CONTROL_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; scanObject
+
+; Inspect canonical indexed section/output controls.
 ; A0=record,D0=record bytes,A6=State. All but D0/CCR preserved.
 scanHunkControl	.block
 	movem.l d1-d4/a0-a5, -(sp)
@@ -360,122 +440,145 @@ scanHunkControl	.block
 	move.b 4(a0), d1
 	cmpi.w #20, d1
 	beq.w output
-	cmpi.w #2, d1
-	beq.w first
-	cmpi.w #6, d1
-	beq.w extra
-	cmpi.w #11, d1
-	beq.w extra
-	cmpi.w #7, d1
-	beq.w second
-	cmpi.w #12, d1
-	beq.w extra
-	cmpi.w #1, d1
+	cmpi.w #CONTROL_SECTION, d1
+	beq.w concrete
+	cmpi.w #CONTROL_LOGICAL_SECTION, d1
 	beq.w mapped
-	cmpi.w #10, d1
-	beq.w mapped
+	cmpi.w #CONTROL_REGION, d1
+	beq.w geometry
+	cmpi.w #CONTROL_PLACE, d1
+	beq.w geometry
+	cmpi.w #CONTROL_PACK, d1
+	bne.w ok
+geometry
+	move.w #SECTION_MODE, State.Mode(a6)
 	bra.w ok
 mapped
-	cmpi.w #MAPPED_CONTROL_BYTES, d0
+	cmpi.w #source.LOGICAL_SECTION_BYTES, d0
 	bne.w bad
 	cmpi.b #source.LAYOUT_UNMAPPED_DESTINATION, source.LogicalSection.Destination(a0)
 	bne.w mappedDestination
-	cmpi.b #8, 6(a0)
+	cmpi.b #SLOT_COUNT, source.ConcreteSection.Slot(a0)
 	bhs.w bad
-	cmpi.l #1, MAPPED_CONTROL_ALIGNMENT(a0)
+	tst.w State.PendingSourceSelection(a6)
+	bne.w discoveryAlignment
+	cmpi.l #1, source.LogicalSection.Alignment(a0)
 	bne.w bad
-	bra.w incompatible
+discoveryAlignment
+	moveq #0, d2
+	move.b source.ConcreteSection.Slot(a0), d2
+	move.l State.UnmappedLogicalMask(a6), d1
+	bset d2, d1
+	move.l d1, State.UnmappedLogicalMask(a6)
+	moveq #source.LogicalSection.Alignment, d4
+	bra.w section
 mappedDestination
 	moveq #0, d2
-	move.b 6(a0), d2
-	cmpi.w #8, d2
+	move.b source.ConcreteSection.Slot(a0), d2
+	cmpi.w #SLOT_COUNT, d2
 	bhs.w bad
 	move.l d2, d0
 	bsr.w slotAddress
 	moveq #0, d4
-	move.b 7(a0), d4
-	cmpi.w #8, d4
+	move.b source.LogicalSection.Destination(a0), d4
+	cmpi.w #SLOT_COUNT, d4
 	bhs.w bad
 	cmp.w d2, d4
-	beq.w bad
+	beq.w sameSlot
+	move.l State.SameSlotLogicalMask(a6), d1
+	btst d2, d1
+	bne.w bad
+	clr.w State.ScalarFlat(a6)
 	addq.w #1, d4
-	tst.w HunkSlot.Target(a5)
+	tst.w SectionSlot.Target(a5)
 	beq.w newMap
-	cmp.w HunkSlot.Target(a5), d4
+	cmp.w SectionSlot.Target(a5), d4
 	bne.w bad
 	bra.w mappedKind
 newMap
-	move.w d4, HunkSlot.Target(a5)
+	move.w d4, SectionSlot.Target(a5)
 	addq.w #1, State.MapCount(a6)
+	bra.w mappedKind
+sameSlot
+	; Implicit same-name compatibility reopens the concrete slot directly.
+	; No self Target or mapped-prefix accounting is introduced.
+	tst.w SectionSlot.Target(a5)
+	bne.w bad
+	move.l State.SameSlotLogicalMask(a6), d1
+	bset d2, d1
+	move.l d1, State.SameSlotLogicalMask(a6)
 mappedKind
-	moveq #12, d0
+	moveq #source.LogicalSection.Alignment, d4
 	bra.w section
-first
-second
-extra
-	cmpi.w #11, d0
+concrete
+	cmpi.w #source.CONCRETE_SECTION_BYTES, d0
 	bne.w bad
 	moveq #0, d2
-	move.b 6(a0), d2
+	move.b source.ConcreteSection.Slot(a0), d2
+	cmpi.w #SLOT_COUNT, d2
+	bhs.w bad
+	move.l State.ConcreteDeclaredMask(a6), d1
+	bset d2, d1
+	move.l d1, State.ConcreteDeclaredMask(a6)
+	moveq #source.ConcreteSection.Alignment, d4
 	bra.w section
 section
-	cmpi.w #11, d0
-	blo.w bad
-	cmpi.w #8, d2
+	cmpi.w #SLOT_COUNT, d2
 	bhs.w bad
 	moveq #0, d3
-	move.b 5(a0), d3
+	move.b source.ConcreteSection.Kind(a0), d3
 	cmpi.w #1, d3
 	blo.w bad
 	cmpi.w #3, d3
 	bhi.w bad
 	move.l d2, d0
 	bsr.w slotAddress
-	moveq #7, d4
-	tst.w HunkSlot.Target(a5)
-	beq.w alignOffset
-	moveq #8, d4
 alignOffset
 	move.l 0(a0, d4.w), d4
-	tst.l d4
 	beq.w bad
 	move.l d4, d1
 	subq.l #1, d1
 	and.l d4, d1
 	bne.w bad
-	tst.w HunkSlot.Seen(a5)
+	tst.w SectionSlot.Seen(a5)
 	beq.w storeAlign
-	cmp.l HunkSlot.Align(a5), d4
+	cmp.l SectionSlot.Align(a5), d4
 	bne.w bad
 storeAlign
-	move.l d4, HunkSlot.Align(a5)
-	tst.w HunkSlot.Seen(a5)
+	move.w #SECTION_MODE, State.Mode(a6)
+	cmpi.w #KIND_BSS, d3
+	bne.w kindPolicyReady
+	clr.w State.ScalarFlat(a6)
+kindPolicyReady
+	move.l d4, SectionSlot.Align(a5)
+	tst.w SectionSlot.Seen(a5)
 	beq.w firstKind
-	cmp.w HunkSlot.Kind(a5), d3
+	cmp.w SectionSlot.Kind(a5), d3
 	bne.w bad
 	bra.w ok
 firstKind
-	move.w d3, HunkSlot.Kind(a5)
-	move.w #1, HunkSlot.Seen(a5)
+	move.w d3, SectionSlot.Kind(a5)
+	move.w #1, SectionSlot.Seen(a5)
 	tst.w State.OutputSeen(a6)
 	bne.w ok
-	tst.w HunkSlot.Target(a5)
+	tst.w SectionSlot.Target(a5)
 	bne.w ok
 	moveq #0, d0
 	move.w State.OrderCount(a6), d0
-	cmpi.w #HUNK_SLOT_COUNT, d0
+	cmpi.w #SLOT_COUNT, d0
 	bhs.w bad
 	lea ORDER(a6), a4
 	move.b d2, 0(a4, d0.w)
 	addq.w #1, State.OrderCount(a6)
 	bra.w ok
 output
+	clr.w State.ScalarFlat(a6)
 	cmpi.w #8, d0
 	blo.w bad
 	moveq #0, d2
 	move.b 5(a0), d2
 	beq.w bad
-	cmpi.w #8, d2
+	cmpi.w #source.HUNK_OUTPUT_CAPACITY, d2
 	bhi.w bad
 	move.l d2, d3
 	add.l d3, d3
@@ -504,7 +607,7 @@ firstOrder
 copyOrder
 	moveq #0, d3
 	move.w (a1)+, d3
-	cmpi.w #8, d3
+	cmpi.w #SLOT_COUNT, d3
 	bhs.w bad
 	btst d3, d4
 	bne.w bad
@@ -513,8 +616,6 @@ copyOrder
 	subq.w #1, d2
 	bne.w copyOrder
 	bra.w ok
-incompatible
-	move.w #1, State.HunkInvalid(a6)
 ok
 	moveq #0, d0
 	bra.w done
@@ -526,10 +627,10 @@ done
 	rts
 	.bend  ; scanHunkControl
 
-; D0=slot 0..7,A6=State. A5=slot; caller validates index.
+; D0=validated zero-based slot,A6=State. A5=slot.
 slotAddress	.block
-	mulu.w #HUNK_SLOT_BYTES, d0
-	lea HUNK_SLOTS(a6), a5
+	mulu.w #SLOT_BYTES, d0
+	lea SLOTS(a6), a5
 	adda.l d0, a5
 	rts
 	.bend  ; slotAddress
@@ -542,27 +643,24 @@ beginPass	.block
 	clr.w pkg.Context.CurrentSection(a1)
 	clr.w State.Active(a0)
 	clr.w State.ActiveKind(a0)
-	clr.w State.Started(a0)
-	clr.w State.Placed(a0)
-	clr.w State.ActiveSlot(a0)
 	clr.w State.HunkSelected(a0)
 	clr.l State.OutsidePc(a0)
-	clr.l FIRST_AFTER(a0)
-	clr.l SECOND_AFTER(a0)
 	moveq #0, d0
-	lea HUNK_SLOTS(a0), a1
-	moveq #7, d1
+	lea SLOTS(a0), a1
+	moveq #SLOT_COUNT-1, d1
 clearHunkPass
 	; Keep the section kind and declaration bit discovered by scan.
-	clr.l HunkSlot.Used(a1)
-	clr.l HunkSlot.Size(a1)
+	clr.l SectionSlot.Used(a1)
+	clr.l SectionSlot.Size(a1)
 	cmpi.w #1, d2
 	bne.w nextHunkPass
-	clr.l HunkSlot.Start(a1)
-	clr.l HunkSlot.Limit(a1)
-	clr.l HunkSlot.PcLimit(a1)
+	clr.l SectionSlot.Start(a1)
+	clr.l SectionSlot.Limit(a1)
+	clr.l SectionSlot.PcLimit(a1)
+	; A sizing replay owns fresh extents; provisional branches may shrink.
+	clr.l SectionSlot.Allocation(a1)
 nextHunkPass
-	adda.w #HUNK_SLOT_BYTES, a1
+	adda.w #SLOT_BYTES, a1
 	dbra d1, clearHunkPass
 	moveq #0, d0
 	movem.l (sp)+, d1-d2/a1
@@ -570,185 +668,35 @@ nextHunkPass
 	.bend  ; beginPass
 
 ; A0=State,A1=Context,A2=packed control record. D0/CCR=status.
-; Flat mapped output still schedules concrete before logical records. Hunk
-; controls switch independent fragment cursors during source-order traversal;
+; Controls switch independent fragment cursors during source-order traversal;
 ; mapped fragments expose their destination identity and frozen PC prefix.
 control	.block
 	movem.l d1-d3/a0-a2/a5-a6, -(sp)
+	cmpi.b #source.LAYOUT_LABELED_OUTPUT, 4(a2)
+	beq.w ok
+	cmpi.b #source.LAYOUT_OUTPUT_EXPRESSION, 4(a2)
+	beq.w ok
 	cmpi.b #21, 4(a2)
 	beq.w ok
-	cmpi.w #5, State.Mode(a0)
-	beq.w hunkControl
 	moveq #0, d2
 	move.b 4(a2), d2
-	cmpi.w #1, d2
-	beq.w open
-	cmpi.w #2, d2
-	beq.w open
-	cmpi.w #6, d2
-	beq.w open
-	cmpi.w #7, d2
-	beq.w secondOpen
-	cmpi.w #10, d2
-	beq.w secondOpen
-	cmpi.w #11, d2
-	beq.w secondOpen
-	cmpi.w #3, d2
-	beq.w close
-	cmpi.w #4, d2
-	beq.w region
-	cmpi.w #5, d2
-	beq.w place
-	cmpi.w #8, d2
-	beq.w region
-	cmpi.w #9, d2
-	beq.w secondPlace
-	bra.w bad
-open
-	tst.w State.Active(a0)
-	bne.w bad
-	tst.w State.Placed(a0)
-	bne.w bad
-	bsr.w sectionKind
-	bne.w bad
-	move.w State.Started(a0), d1
-	btst #0, d1
-	bne.w started
-	move.l FIRST_BASE(a0), pkg.Context.Pc(a1)
-	ori.w #1, State.Started(a0)
-started
-	clr.w State.ActiveSlot(a0)
-	move.w d2, State.Active(a0)
-	bra.w ok
-secondOpen
-	cmpi.w #3, State.Mode(a0)
-	beq.w secondMode
-	cmpi.w #4, State.Mode(a0)
-	bne.w bad
-secondMode
-	tst.w State.Active(a0)
-	bne.w bad
-	tst.w State.Placed(a0)
-	bne.w bad
-	bsr.w sectionKind
-	bne.w bad
-	move.w State.Started(a0), d1
-	btst #0, d1
-	beq.w bad
-	btst #1, d1
-	bne.w resumedSecond
-	move.l FIRST_AFTER(a0), d1
-	cmp.l SECOND_BASE(a0), d1
-	bne.w bad  ; only contiguous flat binary output in this slice
-	move.l d1, pkg.Context.Pc(a1)
-	ori.w #2, State.Started(a0)
-	bra.w secondStarted
-resumedSecond
-	move.l SECOND_AFTER(a0), d1
-	cmp.l pkg.Context.Pc(a1), d1
-	bne.w bad
-secondStarted
-	move.w #1, State.ActiveSlot(a0)
-	move.w d2, State.Active(a0)
-	bra.w ok
-close
-	tst.w State.Active(a0)
-	beq.w bad
-	tst.w State.ActiveSlot(a0)
-	beq.w closeFirst
-	move.l pkg.Context.Pc(a1), SECOND_AFTER(a0)
-	bra.w closed
-closeFirst
-	move.l pkg.Context.Pc(a1), FIRST_AFTER(a0)
-closed
-	clr.w State.Active(a0)
-	clr.w State.ActiveKind(a0)
-	bra.w ok
-region
-	cmpi.b #17, (a2)
-	bne.w bad
-	bra.w ok
-place
-	tst.w State.Active(a0)
-	bne.w bad
-	move.w State.Started(a0), d1
-	btst #0, d1
-	beq.w bad
-	move.w State.Placed(a0), d1
-	btst #0, d1
-	bne.w bad
-	move.l FIRST_AFTER(a0), d1
-	cmp.l FIRST_BASE(a0), d1
-	blo.w bad
-	move.l FIRST_END(a0), d2
-	addq.l #1, d2
-	bcs.w bad
-	cmp.l d2, d1
-	bhi.w bad
-	ori.w #1, State.Placed(a0)
-	bra.w ok
-secondPlace
-	cmpi.w #3, State.Mode(a0)
-	beq.w twoPlace
-	cmpi.w #4, State.Mode(a0)
-	bne.w bad
-twoPlace
-	tst.w State.Active(a0)
-	bne.w bad
-	move.w State.Started(a0), d1
-	btst #1, d1
-	beq.w bad
-	move.w State.Placed(a0), d1
-	btst #0, d1
-	beq.w bad
-	btst #1, d1
-	bne.w bad
-	move.l SECOND_AFTER(a0), d1
-	cmp.l SECOND_BASE(a0), d1
-	blo.w bad
-	move.l SECOND_END(a0), d2
-	addq.l #1, d2
-	bcs.w bad
-	cmp.l d2, d1
-	bhi.w bad
-	ori.w #2, State.Placed(a0)
-	bra.w ok
-hunkControl
-	moveq #0, d2
-	move.b 4(a2), d2
-	cmpi.w #20, d2
+	cmpi.w #CONTROL_OUTPUT, d2
 	beq.w ok
-	cmpi.w #4, d2
+	cmpi.w #CONTROL_REGION, d2
 	beq.w ok
-	cmpi.w #8, d2
+	cmpi.w #CONTROL_PLACE, d2
 	beq.w ok
-	cmpi.w #22, d2
+	cmpi.w #CONTROL_PACK, d2
 	beq.w ok
-	cmpi.w #5, d2
-	beq.w ok
-	cmpi.w #9, d2
-	beq.w ok
-	cmpi.w #23, d2
-	beq.w ok
-	cmpi.w #3, d2
+	cmpi.w #CONTROL_END_SECTION, d2
 	beq.w hunkClose
-	cmpi.w #2, d2
+	cmpi.w #CONTROL_SECTION, d2
 	beq.w fragmentSlot
-	cmpi.w #7, d2
-	beq.w fragmentSlot
-	cmpi.w #12, d2
-	beq.w fragmentSlot
-	cmpi.w #1, d2
-	beq.w fragmentSlot
-	cmpi.w #10, d2
-	beq.w fragmentSlot
-	cmpi.w #6, d2
-	beq.w fragmentSlot
-	cmpi.w #11, d2
+	cmpi.w #CONTROL_LOGICAL_SECTION, d2
 	bne.w bad
 fragmentSlot
 	moveq #0, d3
-	move.b 6(a2), d3
+	move.b source.ConcreteSection.Slot(a2), d3
 hunkOpen
 	tst.w State.Active(a0)
 	bne.w bad
@@ -759,19 +707,19 @@ hunkOpen
 	move.l d3, d0
 	bsr.w slotAddress
 	moveq #0, d1
-	move.b 5(a2), d1
-	cmp.w HunkSlot.Kind(a5), d1
+	move.b source.ConcreteSection.Kind(a2), d1
+	cmp.w SectionSlot.Kind(a5), d1
 	bne.w bad
 	move.w d1, State.ActiveKind(a0)
-	move.l HunkSlot.Size(a5), d1
-	add.l HunkSlot.Bias(a5), d1
+	move.l SectionSlot.Size(a5), d1
+	add.l SectionSlot.Bias(a5), d1
 	bcs.w bad
-	add.l HunkSlot.Origin(a5), d1
+	add.l SectionSlot.Origin(a5), d1
 	bcs.w bad
 	move.l d1, pkg.Context.Pc(a1)
-	tst.w HunkSlot.Target(a5)
+	tst.w SectionSlot.Target(a5)
 	beq.w canonicalReady
-	move.w HunkSlot.Target(a5), d3
+	move.w SectionSlot.Target(a5), d3
 	subq.w #1, d3
 	move.w d3, State.HunkCurrent(a0)
 canonicalReady
@@ -798,11 +746,11 @@ hunkClose
 	move.w State.HunkFragment(a0), d0
 	bsr.w slotAddress
 	move.l pkg.Context.Pc(a1), d1
-	sub.l HunkSlot.Origin(a5), d1
+	sub.l SectionSlot.Origin(a5), d1
 	bcs.w bad
-	sub.l HunkSlot.Bias(a5), d1
+	sub.l SectionSlot.Bias(a5), d1
 	bcs.w bad
-	move.l d1, HunkSlot.Size(a5)
+	move.l d1, SectionSlot.Size(a5)
 	move.l State.OutsidePc(a0), pkg.Context.Pc(a1)
 	clr.w pkg.Context.CurrentSection(a1)
 	clr.w State.Active(a0)
@@ -826,31 +774,35 @@ done
 finishHunk	.block
 	movem.l d2-d5/a2-a6, -(sp)
 	movea.l a0, a6
-	lea HUNK_SLOTS(a6), a5
-	moveq #7, d5
+	lea SLOTS(a6), a5
+	moveq #SLOT_COUNT-1, d5
 bounds
-	move.l HunkSlot.Size(a5), d2
-	cmp.l HunkSlot.Allocation(a5), d2
+	move.l SectionSlot.Size(a5), d2
+	cmp.l SectionSlot.Allocation(a5), d2
 	bls.w allocationReady
-	move.l d2, HunkSlot.Allocation(a5)
+	move.l d2, SectionSlot.Allocation(a5)
 allocationReady
 	cmpi.w #1, pkg.Context.Pass(a1)
 	bne.w compareBounds
-	move.l HunkSlot.Used(a5), HunkSlot.Limit(a5)
-	move.l HunkSlot.Size(a5), HunkSlot.PcLimit(a5)
+	move.l SectionSlot.Used(a5), SectionSlot.Limit(a5)
+	move.l SectionSlot.Size(a5), SectionSlot.PcLimit(a5)
 	bra.w nextBound
 compareBounds
-	move.l HunkSlot.Used(a5), d2
-	cmp.l HunkSlot.Limit(a5), d2
+	move.l SectionSlot.Used(a5), d2
+	cmp.l SectionSlot.Limit(a5), d2
 	bne.w bad
-	move.l HunkSlot.Size(a5), d2
-	cmp.l HunkSlot.PcLimit(a5), d2
+	move.l SectionSlot.Size(a5), d2
+	cmp.l SectionSlot.PcLimit(a5), d2
 	bne.w bad
 nextBound
-	adda.w #HUNK_SLOT_BYTES, a5
+	adda.w #SLOT_BYTES, a5
 	dbra d5, bounds
 	moveq #0, d1
 	moveq #0, d4
+	move.w State.PayloadCount(a6), d4
+	lea PAYLOAD_ORDER(a6), a4
+	tst.w d4
+	bne.w ordered
 	move.w State.OrderCount(a6), d4
 	lea ORDER(a6), a4
 ordered
@@ -859,9 +811,9 @@ ordered
 	bsr.w slotAddress
 	cmpi.w #1, pkg.Context.Pass(a1)
 	bne.w offsetReady
-	move.l d1, HunkSlot.Start(a5)
+	move.l d1, SectionSlot.Start(a5)
 offsetReady
-	add.l HunkSlot.Limit(a5), d1
+	add.l SectionSlot.Limit(a5), d1
 	bcs.w bad
 	tst.w State.MapCount(a6)
 	beq.w nextOrder
@@ -869,42 +821,42 @@ offsetReady
 	moveq #0, d2
 	move.b -1(a4), d2
 	addq.w #1, d2
-	lea HUNK_SLOTS(a6), a3
-	moveq #7, d3
+	lea SLOTS(a6), a3
+	moveq #SLOT_COUNT-1, d3
 appendLimits
-	cmp.w HunkSlot.Target(a3), d2
+	cmp.w SectionSlot.Target(a3), d2
 	bne.w nextLimit
-	move.l HunkSlot.Start(a5), d5
-	add.l HunkSlot.PayloadBias(a3), d5
+	move.l SectionSlot.Start(a5), d5
+	add.l SectionSlot.PayloadBias(a3), d5
 	bcs.w bad
 	cmp.l d1, d5
 	bls.w prefixReady
 	move.l d5, d1
 prefixReady
-	add.l HunkSlot.Limit(a3), d1
+	add.l SectionSlot.Limit(a3), d1
 	bcs.w bad
 nextLimit
-	adda.w #HUNK_SLOT_BYTES, a3
+	adda.w #SLOT_BYTES, a3
 	dbra d3, appendLimits
 nextOrder
 	subq.w #1, d4
 	bne.w ordered
 	tst.w State.MapReady(a6)
 	beq.w good
-	lea HUNK_SLOTS(a6), a3
-	moveq #7, d3
+	lea SLOTS(a6), a3
+	moveq #SLOT_COUNT-1, d3
 mapStarts
 	moveq #0, d0
-	move.w HunkSlot.Target(a3), d0
+	move.w SectionSlot.Target(a3), d0
 	beq.w nextStart
 	subq.w #1, d0
 	bsr.w slotAddress
-	move.l HunkSlot.Start(a5), d2
-	add.l HunkSlot.PayloadBias(a3), d2
+	move.l SectionSlot.Start(a5), d2
+	add.l SectionSlot.PayloadBias(a3), d2
 	bcs.w bad
-	move.l d2, HunkSlot.Start(a3)
+	move.l d2, SectionSlot.Start(a3)
 nextStart
-	adda.w #HUNK_SLOT_BYTES, a3
+	adda.w #SLOT_BYTES, a3
 	dbra d3, mapStarts
 good
 	moveq #0, d0
@@ -926,11 +878,11 @@ checkHunkPc	.block
 	moveq #0, d0
 	move.w State.HunkFragment(a6), d0
 	bsr.w slotAddress
-	sub.l HunkSlot.Origin(a5), d1
+	sub.l SectionSlot.Origin(a5), d1
 	bcs.w bad
-	sub.l HunkSlot.Bias(a5), d1
+	sub.l SectionSlot.Bias(a5), d1
 	bcs.w bad
-	cmp.l HunkSlot.PcLimit(a5), d1
+	cmp.l SectionSlot.PcLimit(a5), d1
 	bhi.w bad
 good
 	moveq #0, d0
@@ -945,7 +897,7 @@ done
 	.pub
 
 ; Route one Hunk emission. A0=State,A1=Context,D0=count.
-; D0/CCR=status,D1=payload offset,D2=selected. Others preserved.
+; D0/CCR=status,D1=payload offset,D2=retained. Others preserved.
 ; Advances only the slot's initialized cursor; PC remains emission-owned.
 routeHunk	.block
 	movem.l d3/a5-a6, -(sp)
@@ -954,19 +906,20 @@ routeHunk	.block
 	moveq #0, d0
 	move.w State.HunkFragment(a6), d0
 	bsr.w slotAddress
-	move.l HunkSlot.Used(a5), d1
+	move.l SectionSlot.Used(a5), d1
 	add.l d1, d3
 	bcs.w bad
 	cmpi.w #1, pkg.Context.Pass(a1)
 	beq.w bounded
-	cmp.l HunkSlot.Limit(a5), d3
+	cmp.l SectionSlot.Limit(a5), d3
 	bhi.w bad
 bounded
-	move.l d3, HunkSlot.Used(a5)
-	add.l HunkSlot.Start(a5), d1
+	move.l d3, SectionSlot.Used(a5)
+	add.l SectionSlot.Start(a5), d1
 	bcs.w bad
 	moveq #0, d2
 	move.w State.HunkSelected(a6), d2
+	or.w State.RetainPayload(a6), d2
 	moveq #0, d0
 	bra.w done
 bad
@@ -980,7 +933,7 @@ done
 ; A0=State,A1=Context,D0=reservation bytes. BSS has no initialized payload.
 reserve	.block
 	movem.l d1-d2/a0-a2, -(sp)
-	cmpi.w #5, State.Mode(a0)
+	cmpi.w #SECTION_MODE, State.Mode(a0)
 	bne.w bad
 	tst.w State.Active(a0)
 	beq.w bad
@@ -1031,38 +984,8 @@ bad
 ; active section or beyond its placed region. D0/CCR=status; others preserved.
 checkEmit	.block
 	movem.l d1/a0-a2, -(sp)
-	cmpi.w #5, State.Mode(a0)
-	beq.w hunkEmit
 	tst.w State.Mode(a0)
 	beq.w ok
-	tst.w State.Active(a0)
-	beq.w bad
-	cmpi.w #3, State.ActiveKind(a0)
-	bne.w permittedKind
-	tst.l d0
-	bne.w bad  ; BSS reservations need a section-aware output path
-permittedKind
-	move.l pkg.Context.Pc(a1), d1
-	tst.w State.ActiveSlot(a0)
-	bne.w secondEmit
-	cmp.l FIRST_BASE(a0), d1
-	blo.w bad
-	bra.w emitEnd
-secondEmit
-	cmp.l SECOND_BASE(a0), d1
-	blo.w bad
-emitEnd
-	add.l d0, d1
-	bcs.w bad
-	tst.l d0
-	beq.w ok
-	subq.l #1, d1
-	tst.w State.ActiveSlot(a0)
-	bne.w secondEnd
-	cmp.l FIRST_END(a0), d1
-	bhi.w bad
-	bra.w ok
-hunkEmit
 	tst.w State.Active(a0)
 	beq.w bad
 	cmpi.w #3, State.ActiveKind(a0)
@@ -1081,9 +1004,6 @@ hunkEmit
 	cmp.l pkg.Header.MaxAddress(a2), d1
 	bhi.w bad
 	bra.w ok
-secondEnd
-	cmp.l SECOND_END(a0), d1
-	bhi.w bad
 ok
 	moveq #0, d0
 	bra.w done
@@ -1096,27 +1016,13 @@ done
 	.bend  ; checkEmit
 
 ; A0=State,A1=Context. D0/CCR=status; D1=Hunk payload total when applicable.
-; The placed subset requires completed placement; Hunk seals measured bounds.
+; Indexed section geometry seals measured bounds after every traversal.
 finishPass	.block
 	tst.w State.Mode(a0)
 	beq.w ok
 	tst.w State.Active(a0)
 	bne.w bad
-	cmpi.w #5, State.Mode(a0)
-	beq.w finishHunk
-	move.w State.Placed(a0), d0
-	cmpi.w #3, State.Mode(a0)
-	beq.w twoPlaces
-	cmpi.w #4, State.Mode(a0)
-	bne.w onePlace
-twoPlaces
-	andi.w #3, d0
-	cmpi.w #3, d0
-	bne.w bad
-	bra.w ok
-onePlace
-	btst #0, d0
-	beq.w bad
+	bra.w finishHunk
 ok
 	moveq #0, d0
 	rts
@@ -1125,38 +1031,5 @@ bad
 	rts
 	.bend  ; finishPass
 
-	.priv
-; A0=state,A2=numeric section control. Retain kind across active emission.
-; D0/CCR=status; other registers preserved.
-sectionKind	.block
-	moveq #10, d0
-	cmpi.w #6, d2
-	beq.w mappedConcrete
-	cmpi.w #11, d2
-	beq.w mappedConcrete
-	cmpi.w #1, d2
-	beq.w mappedLogical
-	cmpi.w #10, d2
-	bne.w checkBytes
-mappedLogical
-	moveq #MAPPED_CONTROL_BYTES-1, d0
-	bra.w checkBytes
-mappedConcrete
-	moveq #10, d0
-checkBytes
-	cmp.b (a2), d0
-	bne.w invalidKind
-	moveq #0, d0
-	move.b 5(a2), d0
-	beq.w invalidKind
-	cmpi.w #3, d0
-	bhi.w invalidKind
-	move.w d0, State.ActiveKind(a0)
-	moveq #0, d0
-	rts
-invalidKind
-	moveq #1, d0
-	rts
-	.bend  ; sectionKind
 	.endsection
 	.endmodule

@@ -2,17 +2,52 @@
 ; @opforge-owner: opforge.vm.exvm.runtime
 	.module opforge.vm.exvm.runtime
 	.cpu 68020
-	.use opforge.vm.tkvm.runtime as tokens
+	.use opforge.vm.tkvm.abi as tokens
 	.use opforge.assembler.source.records as source
+	.use opforge.vm.exprvm.runtime as expr
 	.include "../../debug/telemetry_macros.i"
 	.pub
 STATUS_OK = 0
 STATUS_SYNTAX = 1
 STATUS_PROGRAM = 2
-STATUS_ARENA = 3
+STATUS_WORKSPACE = 3
 STATUS_DEPTH = 4
 STATUS_STEPS = 5
 STATUS_UNSUPPORTED = 6
+STATUS_OUTPUT = 7
+MODE_SCALAR = 0
+MODE_TYPED = 1
+MODE_FIELDS = 2
+MODE_SYNTAX = 3
+; BE postfix constructor events. Offsets address the input packed token view.
+SyntaxEvent	.struct
+Kind	.byte ?
+Detail	.byte ?
+Arity	.word ?
+Start	.word ?
+End	.word ?
+NameStart	.word ?
+NameEnd	.word ?
+.endstruct
+SYNTAX_EVENT_BYTES = SyntaxEvent.NameEnd+2
+SYNTAX_IDENTIFIER = 1
+SYNTAX_REGISTER = 2
+SYNTAX_NUMBER = 3
+SYNTAX_STRING = 4
+SYNTAX_PLACEHOLDER = 5
+SYNTAX_CURRENT = 6
+SYNTAX_UNARY = 7
+SYNTAX_BINARY = 8
+SYNTAX_TERNARY = 9
+SYNTAX_RANGE = 10
+SYNTAX_LIST = 11
+SYNTAX_CALL = 12
+SYNTAX_STRUCT = 13
+SYNTAX_FIELD = 14
+SYNTAX_INDEX = 15
+SYNTAX_MEMBER = 16
+BUILD_LIMIT = 128
+FIELD_LIMIT = 128
 ; Canonical package::ExvmOpcode wire values.
 OP_END = $00
 OP_JUMP = $01
@@ -53,56 +88,46 @@ Tokens	.long ?
 TokenBytes	.long ?
 Program	.long ?
 ProgramBytes	.long ?
-Arena	.long ?
-ArenaBytes	.long ?
+Output	.long ?
+OutputBytes	.long ?
 StepBudget	.long ?
 Status	.long ?
 Consumed	.long ?
-Root	.long ?
 Used	.long ?
 Scratch	.long ?
 ScratchBytes	.long ?
+Mode	.long ?
+LenName	.long ?
+FieldCount	.long ?
+Anchor	.long ?
 	.endstruct
-REQUEST_BYTES = Request.ScratchBytes+4
-Node	.struct
-Kind	.byte ?
-Operator	.byte ?
-Count	.word ?
-First	.long ?
-Second	.long ?
-Third	.long ?
-Next	.long ?
-SpanStart	.word ?
-SpanEnd	.word ?
+REQUEST_BYTES = Request.Anchor+4
+; Classification events identify accepted bare keys, never expression children.
+Field	.struct
+Span	.word ?
+Id	.word ?
+Owner	.word ?
 	.endstruct
-NODE_BYTES = Node.SpanEnd+2
-KIND_LITERAL = 1
-KIND_SYMBOL = 2
-KIND_CURRENT = 3
-KIND_UNARY = 4
-KIND_BINARY = 5
-KIND_RANGE = 6
-KIND_LIST = 7
-KIND_INDEX = 8
-KIND_CALL = 9
-KIND_MEMBER = 10
-KIND_TERNARY = 11
-KIND_STRUCT = 12
-KIND_FIELD = 13
-; String nodes retain First=decoded offset in Request.Tokens, Second=byte length only
-; until lowering copies the immutable token bytes into canonical VM payloads.
-KIND_STRING = 14
+FIELD_BYTES = Field.Owner+2
 	.priv
+Fragment	.struct
+Start	.long ?
+Name	.long ?  ; NONE unless this is an unconsumed bare identifier
+TokenStart	.long ?
+Anchor	.word ?
+TokenEnd	.word ?
+	.endstruct
+FRAGMENT_BYTES = Fragment.TokenEnd+2
 Sequence	.struct
 Start	.long ?
-Head	.long ?
-Tail	.long ?
 Count	.long ?
-Kind	.long ?
 Name	.long ?
 Close	.long ?
+Owner	.long ?
+TokenStart	.long ?
+FirstField	.long ?
 	.endstruct
-SEQUENCE_BYTES = Sequence.Close+4
+SEQUENCE_BYTES = Sequence.FirstField+4
 State	.struct
 Cursor	.long ?
 Pc	.long ?
@@ -116,37 +141,49 @@ Outputs	.word ?
 Depth	.word ?
 Predicate	.word ?
 Spans	.word ?
-Reserved	.word ?
+Values	.word ?
+Fields	.word ?
+Builds	.word ?
+EmitStatus	.long ?
+TypedRequired	.long ?
+Event	.res SYNTAX_EVENT_BYTES
+ChildStart	.long ?
+ChildEnd	.long ?
+OperatorEnd	.long ?
+OperatorStart	.long ?
+MetadataStart	.long ?
+OperatorKind	.word ?
+OperatorDetail	.word ?
+ChildAnchor	.word ?
+Anchor	.word ?
 	.endstruct
-CALLS = State.Reserved+2
+CALLS = State.Anchor+2
 OUTPUTS = CALLS+CALL_LIMIT*4
-SPANS = OUTPUTS+OUTPUT_LIMIT*4
 	.pub
-SCRATCH_BYTES = SPANS+OUTPUT_LIMIT*4
+FIELDS = OUTPUTS+OUTPUT_LIMIT*FRAGMENT_BYTES
+SPAN_OFFSETS = FIELDS+FIELD_LIMIT*FIELD_BYTES
+SCRATCH_BYTES = SPAN_OFFSETS+OUTPUT_LIMIT*4
 	.section code, kind=code
 	.pub
-; A0=Request, transient pointers to disjoint bounded input/program/
-; arena/scratch buffers. Token/program lengths <=65535; arena/scratch even.
-; D0/CCR=status; all other registers preserved. Results always initialized;
-; failure Root=NONE, Used=0; Consumed is the exact bounded numeric cursor.
-; Success returns the consumed prefix; owners validate required delimiters/end.
-; Packed DOT7 begins a call envelope selected by the shared EXVM action.
-; Success nodes contain arena offsets only. Literal First=low32, Second=high32,
-; symbol First=u16
-; ID; unary First=child; binary/index First/Second=children. Ternary
-; First/Second/Third=condition/then/else. Range Third=step
-; or NONE, Operator=canonical flags. List First=head; call First=function ID,
-; Second=argument head. Child-root Next links siblings. Count=child arity.
-; Struct reuses its identifier: First=type ID, Second=field head, Count=fields.
-; Field First=bare member ID, Second=value child, Count=1; Next links fields.
-; Request.Scratch owns SCRATCH_BYTES reusable work; only call frames use stack.
+; Compile package-controlled grammar directly into bounded ExprVM postfix.
+; A0=Request; disjoint bounded tokens/program/output/scratch. Program/token
+; lengths <=65535; scratch even. Mode selects scalar operand IDs, canonical
+; typed IDs, or grammar-only field classification without an output region.
+; D0/CCR=status; all other registers preserved. Used/FieldCount publish only
+; on success, Consumed always identifies the exact bounded token cursor.
+; Syntax mode publishes Anchor as a packed token offset on success, -1 otherwise.
+; Syntax mode with zero Output and OutputBytes observes without writing events.
+; Failed output/event bytes are uncommitted. No pointers escape this call.
+; Fragment metadata stores only postfix starts and deferred identifier heads;
+; it contains no child links or semantic tree. CALLS retains EXVM recursion.
 compile	.block
 	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_EXVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_FRONTEND
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	clr.l Request.Consumed(a5)
 	clr.l Request.Used(a5)
-	move.l #NONE, Request.Root(a5)
+	clr.l Request.FieldCount(a5)
+	move.l #NONE, Request.Anchor(a5)
 	movea.l Request.Scratch(a5), a6
 	move.l a6, d0
 	beq.w invalidScratch
@@ -158,7 +195,7 @@ compile	.block
 	add.l d1, d0
 	bcs.w invalidScratch
 	movea.l a6, a1
-	moveq #State.Reserved/4, d0
+	moveq #CALLS/4-1, d0
 clear
 	clr.l (a1)+
 	dbra d0, clear
@@ -177,21 +214,44 @@ clear
 	move.l Request.Program(a5), d0
 	add.l Request.ProgramBytes(a5), d0
 	bcs.w programBad
-	move.l Request.Arena(a5), d0
-	add.l Request.ArenaBytes(a5), d0
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bhi.w programBad
+	cmpi.l #MODE_FIELDS, Request.Mode(a5)
+	beq.w outputReady
+	move.l Request.Output(a5), d0
+	add.l Request.OutputBytes(a5), d0
 	bcs.w programBad
-	move.l Request.Arena(a5), d0
-	btst #0, d0
-	bne.w programBad
+outputReady
 	; Immutable for this compile, including nested grouping execution.
 	; Private helpers and enabled telemetry preserve A3/A4.
 	movea.l Request.Program(a5), a3
 	movea.l Request.ProgramBytes(a5), a4
 	bsr.w execute
 	bne.w finish
-	move.l OUTPUTS(a6), Request.Root(a5)
+	cmpi.w #1, State.Values(a6)
+	bne.w syntaxBad
+	moveq #expr.EXPRVM_OPCODE_END, d1
+	bsr.w emitByte
+	tst.l State.TypedRequired(a6)
+	bne.w typedRequired
+	move.l State.EmitStatus(a6), d0
+	bne.w finish
+	cmpi.l #MODE_FIELDS, Request.Mode(a5)
+	beq.w fieldsOnly
 	move.l State.Used(a6), Request.Used(a5)
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w fieldsOnly
+	moveq #0, d1
+	move.w State.ChildAnchor(a6), d1
+	move.l d1, Request.Anchor(a5)
+fieldsOnly
+	moveq #0, d1
+	move.w State.Fields(a6), d1
+	move.l d1, Request.FieldCount(a5)
 	moveq #STATUS_OK, d0
+	bra.w finish
+typedRequired
+	moveq #STATUS_UNSUPPORTED, d0
 	bra.w finish
 programBad
 	moveq #STATUS_PROGRAM, d0
@@ -203,7 +263,7 @@ finish
 	move.l State.Cursor(a6), Request.Consumed(a5)
 	bra.w restore
 invalidScratch
-	moveq #STATUS_ARENA, d0
+	moveq #STATUS_WORKSPACE, d0
 	move.l d0, Request.Status(a5)
 restore
 	movem.l (sp)+, d1-d7/a0-a6
@@ -242,7 +302,10 @@ end
 	sub.w (sp), d0
 	cmpi.w #1, d0
 	bne.w syntaxBad
-	moveq #STATUS_OK, d0
+	; Bare builtin names are invalid values, but a struct action can still
+	; consume its identifier as a nominal head before this boundary.
+	bsr.w top
+	bsr.w valueName
 	bra.w done
 jump
 	bsr.w target
@@ -320,7 +383,7 @@ consumeKind
 	bne.w done
 	tst.w State.Predicate(a6)
 	beq.w syntaxBad
-	cmpi.w #tokens.TK_KIND_QUESTION, d1
+	cmpi.w #tokens.KIND_QUESTION, d1
 	beq.w buildSpan
 	bra.w advance
 consumeOperator
@@ -331,14 +394,18 @@ consumeOperator
 	tst.w State.Predicate(a6)
 	beq.w syntaxBad
 buildSpan
+	cmpi.w #OUTPUT_LIMIT, State.Spans(a6)
+	bhs.w depthBad
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w countedSpan
 	moveq #0, d0
 	move.w State.Spans(a6), d0
-	cmpi.w #OUTPUT_LIMIT, d0
-	bhs.w depthBad
 	lsl.l #2, d0
-	lea SPANS(a6), a0
+	lea SPAN_OFFSETS(a6), a0
 	move.l State.Cursor(a6), 0(a0, d0.l)
+countedSpan
 	addq.w #1, State.Spans(a6)
+
 advance
 	bsr.w token
 	bne.w done
@@ -353,6 +420,11 @@ loadPayload
 	beq.w syntaxBad
 	bra.w next
 identifier
+	move.b #SYNTAX_IDENTIFIER, State.Event+SyntaxEvent.Kind(a6)
+	bra.w namedLeaf
+register
+	move.b #SYNTAX_REGISTER, State.Event+SyntaxEvent.Kind(a6)
+namedLeaf
 	bsr.w token
 	bne.w done
 	cmpi.w #1, d1
@@ -361,13 +433,21 @@ identifier
 	bne.w syntaxBad
 	moveq #0, d4
 	move.w 1(a0), d4
-	moveq #KIND_SYMBOL, d3
-	bra.w leaf
+	bsr.w leaf
+	bne.w done
+	moveq #expr.EXPRVM_OPCODE_PUSH_SYMBOL, d1
+	bsr.w emitByte
+	bne.w done
+	move.l d4, d1
+	bsr.w emitWord
+	bra.w leafReady
 number
+	move.b #SYNTAX_NUMBER, State.Event+SyntaxEvent.Kind(a6)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_NUMBER, d1
+	cmpi.w #tokens.KIND_NUMBER, d1
 	bne.w syntaxBad
+	moveq #0, d5
 	cmpi.w #source.WIDE_NUMBER_BYTES, d2
 	beq.w wideNumber
 	move.l source.NumberToken.Value(a0), d4
@@ -376,88 +456,128 @@ wideNumber
 	move.l source.WideNumberToken.High(a0), d5
 	bmi.w syntaxBad
 	move.l source.WideNumberToken.Low(a0), d4
-	bsr.w allocate
-	bne.w done
-	move.l d5, Node.Second(a1)
-	moveq #KIND_LITERAL, d3
-	bra.w leafReady
-string
-	bsr.w token
-	bne.w done
-	cmpi.w #tokens.TK_KIND_STRING, d1
-	bne.w syntaxBad
-	; Preserve tokenizer-decoded bytes until runtime profile selection.
-	move.l State.Cursor(a6), d4
-	addq.l #2, d4
-	bsr.w allocate
-	bne.w done
-	moveq #0, d5
-	move.b 1(a0), d5
-	move.l d5, Node.Second(a1)
-	moveq #KIND_STRING, d3
-	bra.w leafReady
-
 literalReady
-	moveq #KIND_LITERAL, d3
-	bra.w leaf
-current
+	bsr.w leaf
+	bne.w done
+	moveq #9, d0
+	bsr.w room
+	bne.w done
+	bsr.w writing
+	bne.w ordinaryLeaf
+	move.b #expr.EXPRVM_OPCODE_PUSH_LITERAL, (a1)+
+	move.l d4, d1
+	bsr.w literalLong
+	move.l d5, d1
+	bsr.w literalLong
+	bra.w ordinaryLeaf
+string
+	move.b #SYNTAX_STRING, State.Event+SyntaxEvent.Kind(a6)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_DOLLAR, d1
+	cmpi.w #tokens.KIND_STRING, d1
 	bne.w syntaxBad
+	bsr.w requireTyped
 	moveq #0, d4
-	moveq #KIND_CURRENT, d3
-leaf
-	bsr.w allocate
+	move.b 1(a0), d4
+	bsr.w leaf
 	bne.w done
+	move.l d4, d0
+	addq.l #3, d0
+	bsr.w room
+	bne.w done
+	bsr.w writing
+	bne.w ordinaryLeaf
+	move.b #expr.EXPRVM_OPCODE_PUSH_STRING_LITERAL, (a1)+
+	move.b d4, (a1)+
+	clr.b (a1)+
+	addq.l #2, a0
+copyString
+	tst.l d4
+	beq.w ordinaryLeaf
+	move.b (a0)+, (a1)+
+	subq.l #1, d4
+	bra.w copyString
+placeholder
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w unsupported
+	move.b #SYNTAX_PLACEHOLDER, State.Event+SyntaxEvent.Kind(a6)
+	bsr.w token
+	bne.w done
+	cmpi.w #tokens.KIND_QUESTION, d1
+	bne.w syntaxBad
+	bsr.w leaf
+	bne.w done
+	moveq #0, d0
+	bra.w ordinaryLeaf
+current
+	move.b #SYNTAX_CURRENT, State.Event+SyntaxEvent.Kind(a6)
+	bsr.w token
+	bne.w done
+	cmpi.w #tokens.KIND_DOLLAR, d1
+	bne.w syntaxBad
+	bsr.w leaf
+	bne.w done
+	moveq #expr.EXPRVM_OPCODE_PUSH_CURRENT_ADDR, d1
+	bsr.w emitByte
+ordinaryLeaf
+	move.l #NONE, d4
 leafReady
-	move.b d3, Node.Kind(a1)
-	move.l d4, Node.First(a1)
-	move.l State.Cursor(a6), d4
-	move.w d4, Node.SpanStart(a1)
-	add.l d2, d4
-	move.w d4, Node.SpanEnd(a1)
+	bsr.w syntaxEmit
+	tst.l d0
+	bne.w done
 	bsr.w push
 	bne.w done
 	bra.w next
 unary
+	move.w #SYNTAX_UNARY, State.OperatorKind(a6)
 	moveq #1, d5
-	moveq #KIND_UNARY, d3
 	bra.w operation
 binary
+	move.w #SYNTAX_BINARY, State.OperatorKind(a6)
 	moveq #2, d5
-	moveq #KIND_BINARY, d3
 	bra.w operation
 ternary
+	move.w #SYNTAX_TERNARY, State.OperatorKind(a6)
+	clr.w State.OperatorDetail(a6)
+	bsr.w requireTyped
 	moveq #3, d5
-	moveq #KIND_TERNARY, d3
-	moveq #0, d1
+	moveq #expr.SELECT, d3
+	moveq #0, d4
 	bra.w operatorReady
 operation
 	bsr.w programByte
 	bne.w done
+	move.w d1, State.OperatorDetail(a6)
 	cmpi.w #1, d1
 	blo.w programBad
 	cmpi.w #24, d1
 	bhi.w programBad
+	lea UnaryMap, a0
+	moveq #expr.EXPRVM_OPCODE_APPLY_UNARY, d3
 	cmpi.w #1, d5
-	bne.w binaryOperator
-	cmpi.w #2, d1
-	bls.w operatorReady
-	cmpi.w #7, d1
-	blo.w programBad
-	cmpi.w #10, d1
-	bhi.w programBad
-	bra.w operatorReady
-binaryOperator
-	cmpi.w #23, d1
-	bhs.w programBad
-	cmpi.w #7, d1
-	beq.w programBad
-	cmpi.w #8, d1
+	beq.w mapOperator
+	lea BinaryMap, a0
+	tst.l Request.Mode(a5)
+	beq.w binaryMapReady
+	lea CanonicalBinaryMap, a0
+binaryMapReady
+	moveq #expr.EXPRVM_OPCODE_APPLY_BINARY, d3
+mapOperator
+	moveq #0, d4
+	move.b 0(a0, d1.w), d4
+	cmpi.b #$ff, d4
 	beq.w programBad
 operatorReady
-	move.w d1, d4
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w spanReady
+	moveq #0, d0
+	move.w State.Spans(a6), d0
+	beq.w programBad
+	subq.l #1, d0
+	lsl.l #2, d0
+	lea SPAN_OFFSETS(a6), a0
+	move.l 0(a0, d0.l), State.OperatorStart(a6)
+spanReady
 	tst.w State.Spans(a6)
 	beq.w programBad
 	moveq #0, d2
@@ -465,77 +585,72 @@ operatorReady
 	sub.w (sp), d2
 	cmp.w d5, d2
 	blo.w syntaxBad
-	bsr.w allocate
+	bsr.w construction
 	bne.w done
-	move.b d3, Node.Kind(a1)
-	move.b d4, Node.Operator(a1)
-	move.w d5, Node.Count(a1)
-	move.l d7, d6
+	move.l d4, -(sp)
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w childrenReady
+	bsr.w top
+	move.l State.ChildEnd(a6), State.OperatorEnd(a6)
+childrenReady
+	move.w d5, -(sp)
+children
 	bsr.w pop
-	move.l d1, Node.First(a1)
-	cmpi.w #1, d5
-	beq.w childReady
-	cmpi.w #3, d5
-	bne.w binaryChild
-	move.l d1, Node.Third(a1)
-	bsr.w pop
-binaryChild
-	move.l d1, Node.Second(a1)
-	bsr.w pop
-	move.l d1, Node.First(a1)
-childReady
+	bsr.w valueName
+	bne.w childrenDone
+	move.l d1, d6
+	subq.w #1, (sp)
+	bne.w children
+childrenDone
+	addq.l #2, sp
+	move.l (sp)+, d4
+	tst.l d0
+	bne.w done
+	move.w d5, d0
+	subq.w #1, d0
+	sub.w d0, State.Values(a6)
 	subq.w #1, State.Spans(a6)
-	moveq #0, d0
-	move.w State.Spans(a6), d0
-	lsl.l #2, d0
-	lea SPANS(a6), a0
-	move.l 0(a0, d0.l), d1
-	move.w d1, Node.SpanStart(a1)
-	addq.w #1, d1
-	move.w d1, Node.SpanEnd(a1)
-	move.l d6, d7
+	move.l d3, d1
+	bsr.w emitByte
+	bne.w done
+	cmpi.w #expr.SELECT, d3
+	beq.w combined
+	move.l d4, d1
+	bsr.w emitByte
+combined
+	bsr.w syntaxOperation
+	move.l #NONE, d4
+	tst.l d0
+	bne.w done
 	bsr.w push
 	bne.w done
 	bra.w next
 range
+	move.w #SYNTAX_RANGE, State.OperatorKind(a6)
 	bsr.w programByte
 	bne.w done
+	move.w d1, State.OperatorDetail(a6)
 	cmpi.w #3, d1
 	bhi.w programBad
-	move.w d1, d4
+	bsr.w requireTyped
+	; Package flags are inclusive/step; canonical payload is step/inclusive.
+	move.l d1, d4
+	andi.w #1, d4
+	add.w d4, d4
+	lsr.w #1, d1
+	or.w d1, d4
 	moveq #2, d5
-	btst #1, d4
-	beq.w rangeCount
+	btst #0, d4
+	beq.w rangeReady
 	addq.w #1, d5
-rangeCount
-	moveq #0, d2
-	move.w State.Outputs(a6), d2
-	sub.w (sp), d2
-	cmp.w d5, d2
-	blo.w syntaxBad
-	tst.w State.Spans(a6)
-	beq.w programBad
-	bsr.w allocate
-	bne.w done
-	move.b #KIND_RANGE, Node.Kind(a1)
-	move.b d4, Node.Operator(a1)
-	move.w d5, Node.Count(a1)
-	move.l d7, d6
-	move.l #NONE, Node.Third(a1)
-	cmpi.w #3, d5
-	bne.w rangeEnd
-	bsr.w pop
-	move.l d1, Node.Third(a1)
-rangeEnd
-	bsr.w pop
-	move.l d1, Node.Second(a1)
-	bsr.w pop
-	move.l d1, Node.First(a1)
-	bra.w childReady
+rangeReady
+	moveq #expr.EXPRVM_OPCODE_BUILD_RANGE, d3
+	bra.w operatorReady
+
 grouping
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_OPEN_PAREN, d1
+	cmpi.w #tokens.KIND_OPEN_PAREN, d1
 	bne.w syntaxBad
 	cmpi.w #MAX_DEPTH, State.Depth(a6)
 	bhs.w depthBad
@@ -547,35 +662,32 @@ grouping
 	bne.w done
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_CLOSE_PAREN, d1
+	cmpi.w #tokens.KIND_CLOSE_PAREN, d1
 	bne.w syntaxBad
 	add.l d2, State.Cursor(a6)
 	bra.w next
 structCheck
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_OPEN_BRACE, d1
+	cmpi.w #tokens.KIND_OPEN_BRACE, d1
 	bne.w next
 	move.w State.Outputs(a6), d0
 	cmp.w (sp), d0
 	bls.w syntaxBad
-	subq.w #1, d0
-	lsl.w #2, d0
-	lea OUTPUTS(a6), a0
-	move.l 0(a0, d0.w), d0
-	movea.l Request.Arena(a5), a0
-	adda.l d0, a0
-	cmpi.b #KIND_SYMBOL, Node.Kind(a0)
-	bne.w next  ; the shared action only consumes identifier/register bases
+	bsr.w top
+	cmpi.l #NONE, d4
+	beq.w next
+	bsr.w requireTyped
 	bsr.w parseStruct
 	bne.w done
 	bra.w next
+
 postfixCheck
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_DOT, d1
+	cmpi.w #tokens.KIND_DOT, d1
 	beq.w memberCheck
-	cmpi.w #tokens.TK_KIND_OPEN_BRACKET, d1
+	cmpi.w #tokens.KIND_OPEN_BRACKET, d1
 	bne.w next
 	move.w State.Outputs(a6), d0
 	cmp.w (sp), d0
@@ -604,20 +716,20 @@ valueMember
 list
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_OPEN_BRACE, d1
+	cmpi.w #tokens.KIND_OPEN_BRACE, d1
 	bne.w syntaxBad
 	move.l State.Cursor(a6), d5
 	add.l d2, State.Cursor(a6)
-	moveq #KIND_LIST, d3
-	moveq #0, d4
-	moveq #tokens.TK_KIND_CLOSE_BRACE, d6
+	bsr.w requireTyped
+	move.l #NONE, d4
+	moveq #tokens.KIND_CLOSE_BRACE, d6
 	bsr.w parseSequence
 	bne.w done
 	bra.w next
 functionCall
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_DOT, d1
+	cmpi.w #tokens.KIND_DOT, d1
 	bne.w syntaxBad
 	move.l State.Cursor(a6), -(sp)
 	add.l d2, State.Cursor(a6)
@@ -632,12 +744,12 @@ functionCall
 	add.l d2, State.Cursor(a6)
 	bsr.w token
 	bne.w callEnvelopeDone
-	cmpi.w #tokens.TK_KIND_OPEN_PAREN, d1
+	cmpi.w #tokens.KIND_OPEN_PAREN, d1
 	bne.w callEnvelopeBad
 	add.l d2, State.Cursor(a6)
 	move.l (sp), d5
-	moveq #KIND_CALL, d3
-	moveq #tokens.TK_KIND_CLOSE_PAREN, d6
+	bsr.w requireTyped
+	moveq #tokens.KIND_CLOSE_PAREN, d6
 	bsr.w parseSequence
 	bra.w callEnvelopeDone
 callEnvelopeBad
@@ -692,26 +804,23 @@ Dispatch
 	.endfor
 	.word identifier-Dispatch, number-Dispatch, current-Dispatch, grouping-Dispatch
 	.word list-Dispatch, structCheck-Dispatch, postfixCheck-Dispatch
-	.word string-Dispatch, unsupported-Dispatch, identifier-Dispatch, functionCall-Dispatch
+	.word string-Dispatch, placeholder-Dispatch, register-Dispatch, functionCall-Dispatch
 	.for OP_EMIT_DIAG-OP_PARSE_CALL-1
 	.word programBad-Dispatch
 	.endfor
 	.word syntaxBad-Dispatch, programBad-Dispatch, syntaxBad-Dispatch
 	.bend  ; execute
-; Parse a comma-separated envelope selected by ParseList/ParseCall.
-; D3=kind,D4=function ID,D5=start,D6=close token. D0/CCR=status.
-; Child roots are removed from OUTPUTS immediately and linked by arena offsets.
-; Stack locals survive nested canonical execution; preserve A3-A6.
+; Parse one list or call envelope. D4=NONE for list, otherwise call ID;
+; D5=token start,D6=close kind. Children remain in postfix order; only their
+; bounded fragment metadata is popped. D0/CCR=status; preserves A3-A6.
 parseSequence	.block
 	cmpi.w #MAX_DEPTH, State.Depth(a6)
 	bhs.w depthBad
 	addq.w #1, State.Depth(a6)
 	suba.l #SEQUENCE_BYTES, sp
-	move.l d5, Sequence.Start(sp)
-	move.l #NONE, Sequence.Head(sp)
-	move.l #NONE, Sequence.Tail(sp)
+	move.l State.Used(a6), Sequence.Start(sp)
+	move.l d5, Sequence.TokenStart(sp)
 	clr.l Sequence.Count(sp)
-	move.l d3, Sequence.Kind(sp)
 	move.l d4, Sequence.Name(sp)
 	move.l d6, Sequence.Close(sp)
 	bsr.w token
@@ -722,21 +831,10 @@ item
 	bsr.w execute
 	bne.w done
 	bsr.w pop
-	move.l Sequence.Tail(sp), d0
-	cmpi.l #NONE, d0
-	beq.w first
-	movea.l Request.Arena(a5), a0
-	adda.l d0, a0
-	move.l d1, Node.Next(a0)
-	bra.w linked
-first
-	move.l d1, Sequence.Head(sp)
-linked
-	move.l d1, Sequence.Tail(sp)
 	addq.l #1, Sequence.Count(sp)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_COMMA, d1
+	cmpi.w #tokens.KIND_COMMA, d1
 	bne.w requireClose
 	add.l d2, State.Cursor(a6)
 	bra.w item
@@ -745,20 +843,38 @@ requireClose
 	bne.w syntaxBad
 closed
 	add.l d2, State.Cursor(a6)
-	bsr.w allocate
+	bsr.w construction
 	bne.w done
-	move.l Sequence.Kind(sp), d0
-	move.b d0, Node.Kind(a1)
-	move.w Sequence.Count+2(sp), Node.Count(a1)
-	move.l Sequence.Head(sp), Node.First(a1)
-	cmpi.w #KIND_CALL, d0
-	bne.w span
-	move.l Sequence.Name(sp), Node.First(a1)
-	move.l Sequence.Head(sp), Node.Second(a1)
-span
-	move.w Sequence.Start+2(sp), Node.SpanStart(a1)
-	move.l State.Cursor(a6), d0
-	move.w d0, Node.SpanEnd(a1)
+	move.l Sequence.Count(sp), d0
+	sub.w d0, State.Values(a6)
+	bsr.w valuePush
+	bne.w done
+	moveq #expr.EXPRVM_OPCODE_BUILD_LIST, d1
+	cmpi.l #NONE, Sequence.Name(sp)
+	beq.w emit
+	cmpi.l #MODE_TYPED, Request.Mode(a5)
+	bne.w callReady
+	move.l Sequence.Name(sp), d0
+	cmp.l Request.LenName(a5), d0
+	bne.w invalidCall
+	cmpi.l #1, Sequence.Count(sp)
+	beq.w callReady
+invalidCall
+	bsr.w semanticError
+callReady
+	moveq #expr.EXPRVM_OPCODE_CALL_BUILTIN, d1
+	bsr.w emitByte
+	bne.w done
+	moveq #1, d1  ; canonical ExprBuiltin::Len
+emit
+	bsr.w emitByte
+	bne.w done
+	move.l Sequence.Count(sp), d1
+	bsr.w emitWord
+	bne.w done
+	move.l Sequence.Start(sp), d6
+	bsr.w syntaxSequence
+	move.l #NONE, d4
 	bsr.w push
 	bra.w done
 syntaxBad
@@ -773,27 +889,30 @@ depthBad
 	rts
 	.bend  ; parseSequence
 
-; Parse a struct envelope after the shared grammar built its identifier.
-; D2=open token width; D0/CCR=status, A3-A6 preserved. Values recurse through
-; the canonical EXVM program. Bare field IDs never become symbol references.
+; Reuse the deferred identifier fragment as a nominal head, removing its
+; PushSymbol bytes. Field events retain bare key identities and a unique
+; opening-token owner; nested and sibling envelopes cannot mix member IDs.
+; D2=open width; D0/CCR=status; A3-A6 preserved.
 parseStruct	.block
 	cmpi.w #MAX_DEPTH, State.Depth(a6)
 	bhs.w depthBad
 	addq.w #1, State.Depth(a6)
 	suba.l #SEQUENCE_BYTES, sp
-	move.l #NONE, Sequence.Head(sp)
-	move.l #NONE, Sequence.Tail(sp)
 	clr.l Sequence.Count(sp)
+	move.l State.Cursor(a6), Sequence.Owner(sp)
+	moveq #0, d0
+	move.w State.Fields(a6), d0
+	move.l d0, Sequence.FirstField(sp)
 	bsr.w pop
-	move.l d1, Sequence.Name(sp)
-	movea.l Request.Arena(a5), a0
-	adda.l d1, a0
-	cmpi.b #KIND_SYMBOL, Node.Kind(a0)
-	bne.w syntaxBad
+	move.l d4, Sequence.Name(sp)
+	move.l State.ChildStart(a6), Sequence.TokenStart(sp)
+	move.l d1, Sequence.Start(sp)
+	move.l d1, State.Used(a6)
+	subq.w #1, State.Values(a6)
 	add.l d2, State.Cursor(a6)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_CLOSE_BRACE, d1
+	cmpi.w #tokens.KIND_CLOSE_BRACE, d1
 	beq.w closed
 field
 	cmpi.w #1, d1
@@ -803,67 +922,87 @@ field
 	cmpi.b #source.FIELD_KEY_QUALIFIER, 3(a0)
 	bne.w syntaxBad
 fieldName
-	move.l State.Cursor(a6), Sequence.Start(sp)
-	moveq #0, d0
-	move.w 1(a0), d0
-	move.l d0, Sequence.Kind(sp)
+	move.l State.Cursor(a6), d0
+	move.w d0, Sequence.Close(sp)
+	move.w 1(a0), Sequence.Close+2(sp)
 	add.l d2, State.Cursor(a6)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_COLON, d1
+	cmpi.w #tokens.KIND_COLON, d1
 	bne.w syntaxBad
 	add.l d2, State.Cursor(a6)
 	bsr.w execute
 	bne.w done
 	bsr.w pop
-	move.l d1, d4
-	bsr.w allocate
+	bsr.w syntaxField
+	bsr.w construction  ; field wrapper counts toward the construction bound
 	bne.w done
-	move.b #KIND_FIELD, Node.Kind(a1)
-	move.w #1, Node.Count(a1)
-	move.l Sequence.Kind(sp), Node.First(a1)
-	move.l d4, Node.Second(a1)
-	move.w Sequence.Start+2(sp), Node.SpanStart(a1)
-	movea.l Request.Arena(a5), a0
-	adda.l d4, a0
-	move.w Node.SpanEnd(a0), Node.SpanEnd(a1)
-	move.l Sequence.Tail(sp), d0
-	cmpi.l #NONE, d0
-	beq.w first
-	movea.l Request.Arena(a5), a0
-	adda.l d0, a0
-	move.l d7, Node.Next(a0)
-	bra.w linked
-first
-	move.l d7, Sequence.Head(sp)
-linked
-	move.l d7, Sequence.Tail(sp)
+	moveq #0, d0
+	move.w State.Fields(a6), d0
+	cmpi.w #FIELD_LIMIT, d0
+	bhs.w storageBad
+	mulu.w #FIELD_BYTES, d0
+	lea FIELDS(a6), a1
+	adda.l d0, a1
+	move.l Sequence.Close(sp), (a1)
+	move.w Sequence.Owner+2(sp), Field.Owner(a1)
+	addq.w #1, State.Fields(a6)
 	addq.l #1, Sequence.Count(sp)
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_COMMA, d1
+	cmpi.w #tokens.KIND_COMMA, d1
 	bne.w requireClose
 	add.l d2, State.Cursor(a6)
 	bsr.w token
 	bne.w done
 	bra.w field
 requireClose
-	cmpi.w #tokens.TK_KIND_CLOSE_BRACE, d1
+	cmpi.w #tokens.KIND_CLOSE_BRACE, d1
 	bne.w syntaxBad
 closed
 	add.l d2, State.Cursor(a6)
-	move.l Sequence.Name(sp), d7
-	movea.l Request.Arena(a5), a1
-	adda.l d7, a1
-	move.b #KIND_STRUCT, Node.Kind(a1)
-	move.w Sequence.Count+2(sp), Node.Count(a1)
-	move.l Sequence.Head(sp), Node.Second(a1)
-	move.l State.Cursor(a6), d0
-	move.w d0, Node.SpanEnd(a1)
+	move.l Sequence.Count(sp), d0
+	sub.w d0, State.Values(a6)
+	bsr.w valuePush
+	bne.w done
+	moveq #expr.EXPRVM_OPCODE_BUILD_STRUCT, d1
+	bsr.w emitByte
+	bne.w done
+	move.l Sequence.Name(sp), d1
+	bsr.w emitWord
+	bne.w done
+	move.l Sequence.Count(sp), d1
+	bsr.w emitWord
+	bne.w done
+	move.l Sequence.FirstField(sp), d5
+memberId
+	cmp.w State.Fields(a6), d5
+	bhs.w complete
+	move.l d5, d0
+	mulu.w #FIELD_BYTES, d0
+	lea FIELDS(a6), a0
+	adda.l d0, a0
+	move.w Sequence.Owner+2(sp), d0
+	cmp.w Field.Owner(a0), d0
+	bne.w nextMember
+	moveq #0, d1
+	move.w Field.Id(a0), d1
+	bsr.w emitWord
+	bne.w done
+nextMember
+	addq.l #1, d5
+	bra.w memberId
+complete
+	move.l Sequence.Start(sp), d6
+	bsr.w syntaxStruct
+	move.l #NONE, d4
 	bsr.w push
 	bra.w done
 syntaxBad
 	moveq #STATUS_SYNTAX, d0
+	bra.w done
+storageBad
+	moveq #STATUS_WORKSPACE, d0
 done
 	adda.l #SEQUENCE_BYTES, sp
 	subq.w #1, State.Depth(a6)
@@ -874,9 +1013,10 @@ depthBad
 	rts
 	.bend  ; parseStruct
 
-; Parse one index envelope, with the base already on OUTPUTS.
-; D0/CCR=status; preserve A3-A6. Nested EXVM execution owns index precedence.
+; Parse one index after the existing base fragment. D0/CCR=status;
+; preserves A3-A6. Grammar execution retains its own expression barrier.
 parseIndex	.block
+	bsr.w requireTyped
 	cmpi.w #MAX_DEPTH, State.Depth(a6)
 	bhs.w depthBad
 	addq.w #1, State.Depth(a6)
@@ -887,24 +1027,22 @@ parseIndex	.block
 	bne.w done
 	bsr.w token
 	bne.w done
-	cmpi.w #tokens.TK_KIND_CLOSE_BRACKET, d1
+	cmpi.w #tokens.KIND_CLOSE_BRACKET, d1
 	bne.w syntaxBad
 	add.l d2, State.Cursor(a6)
-	bsr.w allocate
+	bsr.w construction
 	bne.w done
-	move.b #KIND_INDEX, Node.Kind(a1)
-	move.w #2, Node.Count(a1)
-	move.l d7, d6
 	bsr.w pop
-	move.l d1, Node.Second(a1)
 	bsr.w pop
-	move.l d1, Node.First(a1)
-	movea.l Request.Arena(a5), a0
-	adda.l d1, a0
-	move.w Node.SpanStart(a0), Node.SpanStart(a1)
-	move.l State.Cursor(a6), d0
-	move.w d0, Node.SpanEnd(a1)
-	move.l d6, d7
+	bsr.w valueName
+	bne.w done
+	move.l d1, d6
+	subq.w #1, State.Values(a6)
+	bsr.w syntaxIndex
+	moveq #expr.EXPRVM_OPCODE_INDEX_VALUE, d1
+	bsr.w emitByte
+	bne.w done
+	move.l #NONE, d4
 	bsr.w push
 	bra.w done
 syntaxBad
@@ -917,9 +1055,10 @@ done
 	rts
 	.bend  ; parseIndex
 
-; Parse a numeric bare member after a postfix dot; base is already on OUTPUTS.
-; D0/CCR=status; preserve A3-A6. Member IDs share the bound identifier namespace.
+; Parse a numeric bare member after a postfix dot. D0/CCR=status;
+; preserves A3-A6. Member IDs share the bound identifier namespace.
 parseMember	.block
+	bsr.w requireTyped
 	add.l d2, State.Cursor(a6)
 	bsr.w token
 	bne.w done
@@ -929,23 +1068,24 @@ parseMember	.block
 	beq.w syntaxBad
 	tst.b 3(a0)
 	bne.w syntaxBad
-	moveq #0, d4
-	move.w 1(a0), d4
+	moveq #0, d5
+	move.w 1(a0), d5
+	move.l State.Cursor(a6), State.MetadataStart(a6)
 	add.l d2, State.Cursor(a6)
-	bsr.w allocate
+	bsr.w construction
 	bne.w done
-	move.b #KIND_MEMBER, Node.Kind(a1)
-	move.w #1, Node.Count(a1)
-	move.l d4, Node.Second(a1)
-	move.l d7, d6
 	bsr.w pop
-	move.l d1, Node.First(a1)
-	movea.l Request.Arena(a5), a0
-	adda.l d1, a0
-	move.w Node.SpanStart(a0), Node.SpanStart(a1)
-	move.l State.Cursor(a6), d0
-	move.w d0, Node.SpanEnd(a1)
-	move.l d6, d7
+	bsr.w valueName
+	bne.w done
+	move.l d1, d6
+	bsr.w syntaxMember
+	moveq #expr.EXPRVM_OPCODE_GET_MEMBER, d1
+	bsr.w emitByte
+	bne.w done
+	move.l d5, d1
+	bsr.w emitWord
+	bne.w done
+	move.l #NONE, d4
 	bsr.w push
 	bra.w done
 syntaxBad
@@ -1020,9 +1160,9 @@ decode
 	bhi.w bad
 	cmpi.w #1, d1
 	bls.w name
-	cmpi.w #tokens.TK_KIND_NUMBER, d1
+	cmpi.w #tokens.KIND_NUMBER, d1
 	beq.w number
-	cmpi.w #tokens.TK_KIND_STRING, d1
+	cmpi.w #tokens.KIND_STRING, d1
 	beq.w string
 	moveq #1, d0
 	bra.w bounded
@@ -1033,7 +1173,7 @@ number
 	moveq #source.NUMBER_BYTES, d0
 	bra.w bounded
 wideNumber
-	moveq #tokens.TK_KIND_NUMBER, d1
+	moveq #tokens.KIND_NUMBER, d1
 	moveq #source.WIDE_NUMBER_BYTES, d0
 	bra.w bounded
 string
@@ -1073,12 +1213,18 @@ kindMatch	.block
 	clr.w State.Predicate(a6)
 	cmpi.w #1, (sp)
 	bne.w ordinary
-	cmpi.w #tokens.TK_KIND_NUMBER, d1
+	cmpi.w #tokens.KIND_NUMBER, d1
 	beq.w matched
 	bra.w good
 ordinary
 	cmpi.w #2, (sp)
 	bne.w table
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w boundName
+	tst.w d1
+	beq.w matched
+	bra.w good
+boundName
 	cmpi.w #1, d1
 	bls.w matched
 	bra.w good
@@ -1132,40 +1278,69 @@ done
 	rts
 	.bend  ; operatorMatch
 
-; Allocate one zeroed node. A1=node,D7=arena offset,D0/CCR=status.
-; Preserve D1-D6/A0/A2-A6. Failed allocation does not advance Used.
-allocate	.block
-	move.l State.Used(a6), d7
-	move.l Request.ArenaBytes(a5), d0
-	sub.l d7, d0
-	bcs.w bad
-	cmpi.l #NODE_BYTES, d0
-	blo.w bad
-	movea.l Request.Arena(a5), a1
-	adda.l d7, a1
-	clr.l (a1)
-	clr.l 4(a1)
-	clr.l 8(a1)
-	clr.l 12(a1)
-	move.l #NONE, Node.Next(a1)
-	clr.l 20(a1)
-	addi.l #NODE_BYTES, State.Used(a6)
+; Bound total grammar construction independently of payload capacity.
+; D0/CCR=status; all other registers preserved.
+construction	.block
+	cmpi.w #BUILD_LIMIT, State.Builds(a6)
+	bhs.w bad
+	addq.w #1, State.Builds(a6)
 	moveq #STATUS_OK, d0
 	rts
 bad
-	moveq #STATUS_ARENA, d0
+	moveq #STATUS_WORKSPACE, d0
 	rts
-	.bend  ; allocate
+	.bend  ; construction
 
-; D7=offset. Push a node offset; D0/CCR=status, D1/A0 scratch.
+	.include "syntax_events.i"
+
+; Begin a leaf: D6=postfix start; D0/CCR=status, others preserved.
+leaf	.block
+	bsr.w construction
+	bne.w done
+	move.l State.Used(a6), d6
+	bsr.w syntaxLeaf
+	bsr.w valuePush
+done
+	rts
+	.bend  ; leaf
+valuePush	.block
+	cmpi.l #MODE_FIELDS, Request.Mode(a5)
+	beq.w good
+	cmpi.w #BUILD_LIMIT, State.Values(a6)
+	bhs.w bad
+	tst.l Request.Mode(a5)
+	bne.w good
+	cmpi.w #expr.EXPRVM_STACK_CAPACITY, State.Values(a6)
+	blo.w good
+bad
+	tst.l State.EmitStatus(a6)
+	bne.w good
+	move.l #STATUS_DEPTH, State.EmitStatus(a6)
+good
+	addq.w #1, State.Values(a6)
+	moveq #STATUS_OK, d0
+	rts
+	.bend  ; valuePush
+
+; D6=postfix start,D4=bare ID or NONE. D0/CCR=status; D1/A0 scratch.
 push	.block
 	moveq #0, d1
 	move.w State.Outputs(a6), d1
 	cmpi.w #OUTPUT_LIMIT, d1
 	bhs.w bad
-	lsl.l #2, d1
+	lsl.l #4, d1
 	lea OUTPUTS(a6), a0
-	move.l d7, 0(a0, d1.l)
+	adda.l d1, a0
+	move.l d6, Fragment.Start(a0)
+	move.l d4, Fragment.Name(a0)
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w fragmentReady
+	moveq #0, d1
+	move.w State.Event+SyntaxEvent.Start(a6), d1
+	move.l d1, Fragment.TokenStart(a0)
+	move.w State.Event+SyntaxEvent.End(a6), Fragment.TokenEnd(a0)
+	move.w State.Anchor(a6), Fragment.Anchor(a0)
+fragmentReady
 	addq.w #1, State.Outputs(a6)
 	moveq #STATUS_OK, d0
 	rts
@@ -1174,34 +1349,198 @@ bad
 	rts
 	.bend  ; push
 
-; Checked by operation's output barrier. D1=node offset; D0/A0 scratch.
+; Caller checks the expression barrier. D1=start,D4=name; D0/A0 scratch.
 pop	.block
 	subq.w #1, State.Outputs(a6)
+	bra.w topAtCount
+	.bend  ; pop
+; Existing top fragment, without popping. D1=start,D4=name; D0/A0 scratch.
+top	.block
 	moveq #0, d0
 	move.w State.Outputs(a6), d0
-	lsl.l #2, d0
+	subq.l #1, d0
+	bra.w readFragment
+	.bend  ; top
+topAtCount	.block
+	moveq #0, d0
+	move.w State.Outputs(a6), d0
+	bra.w readFragment
+	.bend  ; topAtCount
+readFragment	.block
+	lsl.l #4, d0
 	lea OUTPUTS(a6), a0
-	move.l 0(a0, d0.l), d1
+	adda.l d0, a0
+	move.l Fragment.Start(a0), d1
+	move.l Fragment.Name(a0), d4
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	bne.w done
+	move.l Fragment.TokenStart(a0), State.ChildStart(a6)
+	moveq #0, d0
+	move.w Fragment.TokenEnd(a0), d0
+	move.l d0, State.ChildEnd(a6)
+	move.w Fragment.Anchor(a0), State.ChildAnchor(a6)
+done
 	rts
-	.bend  ; pop
+	.bend  ; readFragment
+; D4=deferred bare name. D0/CCR=status; all other registers preserved.
+valueName	.block
+	cmpi.l #MODE_TYPED, Request.Mode(a5)
+	bne.w good
+	cmpi.l #NONE, d4
+	beq.w good
+	cmp.l Request.LenName(a5), d4
+	beq.w bad
+good
+	moveq #STATUS_OK, d0
+	rts
+bad
+	bra.w semanticError
+	.bend  ; valueName
+; Retain parse-before-emission error precedence at nested grammar boundaries.
+; D0/CCR=0; other registers preserved. Failed semantic recipes remain private.
+semanticError	.block
+	tst.l State.EmitStatus(a6)
+	bne.w done
+	move.l #STATUS_SYNTAX, State.EmitStatus(a6)
+done
+	moveq #STATUS_OK, d0
+	rts
+	.bend  ; semanticError
+
+; D0=byte count; A1=reserved cursor,D7 scratch,D0/CCR=0.
+; Defer recipe-capacity errors until grammar completes: syntax, steps and
+; depth retain their original cursor/priority. No subsequent bytes are written
+; after an emitter failure; public Used/FieldCount remain zero on failure.
+room	.block
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	beq.w syntaxOnly
+	bsr.w writing
+	bne.w counted
+	move.l Request.OutputBytes(a5), d7
+	sub.l State.Used(a6), d7
+	bcs.w bad
+	cmp.l d0, d7
+	blo.w bad
+	movea.l Request.Output(a5), a1
+	adda.l State.Used(a6), a1
+	bra.w counted
+bad
+	move.l #STATUS_OUTPUT, State.EmitStatus(a6)
+counted
+	add.l d0, State.Used(a6)
+	moveq #STATUS_OK, d0
+	rts
+syntaxOnly
+	moveq #STATUS_OK, d0
+	rts
+	.bend  ; room
+; CCR=Z only while payload writes are enabled; preserves all registers.
+writing	.block
+	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
+	beq.w no
+	cmpi.l #MODE_FIELDS, Request.Mode(a5)
+	beq.w no
+	tst.l State.EmitStatus(a6)
+	rts
+no
+	tst.l Request.Mode(a5)
+	rts
+	.bend  ; writing
+; Scalars request typed retry when package actions encounter compound syntax.
+; D0/CCR=0; other registers preserved. Grammar execution never changes mode.
+requireTyped	.block
+	tst.l Request.Mode(a5)
+	bne.w done
+	move.l #1, State.TypedRequired(a6)
+done
+	moveq #STATUS_OK, d0
+	rts
+	.bend  ; requireTyped
+; D1=byte/LE word. D0/CCR=status; A1/D7 scratch; others preserved.
+emitByte	.block
+	moveq #1, d0
+	bsr.w room
+	bne.w done
+	bsr.w writing
+	bne.w good
+	move.b d1, (a1)
+good
+	moveq #STATUS_OK, d0
+done
+	rts
+	.bend  ; emitByte
+emitWord	.block
+	moveq #2, d0
+	bsr.w room
+	bne.w done
+	bsr.w writing
+	bne.w good
+	move.b d1, (a1)+
+	ror.w #8, d1
+	move.b d1, (a1)
+	ror.w #8, d1
+good
+	moveq #STATUS_OK, d0
+done
+	rts
+	.bend  ; emitWord
+; D1=literal long,A1=reserved cursor. Clobbers D1/A1; CCR unspecified.
+literalLong	.block
+	ror.w #8, d1
+	swap d1
+	ror.w #8, d1
+	move.l d1, (a1)+
+	rts
+	.bend  ; literalLong
 	.endsection
 	.section data, kind=data
 ; Indexed by canonical package::ExvmTokenKind/ExvmOperatorKind.
 ; These are representation adapters only; EXVM bytecode owns precedence.
 KindMap
-	.byte 255, tokens.TK_KIND_NUMBER, tokens.TK_KIND_IDENTIFIER, tokens.TK_KIND_DOLLAR
-	.byte tokens.TK_KIND_OPEN_PAREN, tokens.TK_KIND_CLOSE_PAREN
-	.byte tokens.TK_KIND_QUESTION, tokens.TK_KIND_COLON, tokens.TK_KIND_OPEN_BRACE
-	.byte tokens.TK_KIND_STRING, 255, tokens.TK_KIND_DOT
+	.byte 255, tokens.KIND_NUMBER, tokens.KIND_IDENTIFIER, tokens.KIND_DOLLAR
+	.byte tokens.KIND_OPEN_PAREN, tokens.KIND_CLOSE_PAREN
+	.byte tokens.KIND_QUESTION, tokens.KIND_COLON, tokens.KIND_OPEN_BRACE
+	.byte tokens.KIND_STRING, tokens.KIND_REGISTER, tokens.KIND_DOT
 OperatorMap
 	.byte 255
-	.byte tokens.TK_KIND_OP_PLUS, tokens.TK_KIND_OP_MINUS, tokens.TK_KIND_OP_MULTIPLY
-	.byte tokens.TK_KIND_OP_DIVIDE, tokens.TK_KIND_OP_MOD, tokens.TK_KIND_OP_POWER
-	.byte tokens.TK_KIND_OP_BIT_NOT, tokens.TK_KIND_OP_LOGIC_NOT, tokens.TK_KIND_OP_LT
-	.byte tokens.TK_KIND_OP_GT, tokens.TK_KIND_OP_SHL, tokens.TK_KIND_OP_SHR
-	.byte tokens.TK_KIND_OP_EQ, tokens.TK_KIND_OP_NE, tokens.TK_KIND_OP_GE
-	.byte tokens.TK_KIND_OP_LE, tokens.TK_KIND_OP_BIT_AND, tokens.TK_KIND_OP_BIT_OR
-	.byte tokens.TK_KIND_OP_BIT_XOR, tokens.TK_KIND_OP_LOGIC_AND, tokens.TK_KIND_OP_LOGIC_OR
-	.byte tokens.TK_KIND_OP_LOGIC_XOR, tokens.TK_KIND_OP_RANGE, tokens.TK_KIND_OP_RANGE_INCLUSIVE
+	.byte tokens.KIND_OP_PLUS, tokens.KIND_OP_MINUS, tokens.KIND_OP_MULTIPLY
+	.byte tokens.KIND_OP_DIVIDE, tokens.KIND_OP_MOD, tokens.KIND_OP_POWER
+	.byte tokens.KIND_OP_BIT_NOT, tokens.KIND_OP_LOGIC_NOT, tokens.KIND_OP_LT
+	.byte tokens.KIND_OP_GT, tokens.KIND_OP_SHL, tokens.KIND_OP_SHR
+	.byte tokens.KIND_OP_EQ, tokens.KIND_OP_NE, tokens.KIND_OP_GE
+	.byte tokens.KIND_OP_LE, tokens.KIND_OP_BIT_AND, tokens.KIND_OP_BIT_OR
+	.byte tokens.KIND_OP_BIT_XOR, tokens.KIND_OP_LOGIC_AND, tokens.KIND_OP_LOGIC_OR
+	.byte tokens.KIND_OP_LOGIC_XOR, tokens.KIND_OP_RANGE, tokens.KIND_OP_RANGE_INCLUSIVE
+UnaryMap
+	.byte $ff, expr.EXPRVM_UNARY_PLUS, expr.EXPRVM_UNARY_MINUS
+	.byte $ff, $ff, $ff, $ff
+	.byte expr.EXPRVM_UNARY_BIT_NOT, expr.EXPRVM_UNARY_LOGIC_NOT
+	.byte expr.EXPRVM_UNARY_LOW, expr.EXPRVM_UNARY_HIGH
+	.byte $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff, $ff
+BinaryMap
+	.byte $ff, expr.EXPRVM_BINARY_ADD, expr.EXPRVM_BINARY_SUBTRACT
+	.byte expr.EXPRVM_BINARY_MULTIPLY, expr.EXPRVM_BINARY_DIVIDE
+	.byte expr.EXPRVM_BINARY_MOD, expr.EXPRVM_BINARY_POWER, $ff, $ff
+	.byte expr.EXPRVM_BINARY_LT, expr.EXPRVM_BINARY_GT
+	.byte expr.EXPRVM_BINARY_SHIFT_LEFT, expr.EXPRVM_BINARY_SHIFT_RIGHT
+	.byte expr.EXPRVM_BINARY_EQ, expr.EXPRVM_BINARY_NE
+	.byte expr.EXPRVM_BINARY_GE, expr.EXPRVM_BINARY_LE
+	.byte expr.EXPRVM_BINARY_BIT_AND, expr.EXPRVM_BINARY_BIT_OR
+	.byte expr.EXPRVM_BINARY_BIT_XOR, expr.EXPRVM_BINARY_LOGIC_AND
+	.byte expr.EXPRVM_BINARY_LOGIC_OR, expr.EXPRVM_BINARY_LOGIC_XOR
+	.byte $ff, $ff
+CanonicalBinaryMap
+	.byte $ff, expr.CAN_BINARY_ADD, expr.CAN_BINARY_SUBTRACT
+	.byte expr.CAN_BINARY_MULTIPLY, expr.CAN_BINARY_DIVIDE
+	.byte expr.CAN_BINARY_MOD, expr.CAN_BINARY_POWER, $ff, $ff
+	.byte expr.CAN_BINARY_LT, expr.CAN_BINARY_GT
+	.byte expr.CAN_BINARY_SHIFT_LEFT, expr.CAN_BINARY_SHIFT_RIGHT
+	.byte expr.CAN_BINARY_EQ, expr.CAN_BINARY_NE
+	.byte expr.CAN_BINARY_GE, expr.CAN_BINARY_LE
+	.byte expr.CAN_BINARY_BIT_AND, expr.CAN_BINARY_BIT_OR
+	.byte expr.CAN_BINARY_BIT_XOR, expr.CAN_BINARY_LOGIC_AND
+	.byte expr.CAN_BINARY_LOGIC_OR, expr.CAN_BINARY_LOGIC_XOR
+	.byte $ff, $ff
+	.align 2
 	.endsection
 	.endmodule

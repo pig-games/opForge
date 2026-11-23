@@ -5,7 +5,7 @@
 
 use package::{
     decode_structured_encoding_program, EncodingEndian, OpcpuCodecError, RegisterClassProjection,
-    StructuredEncodingStep, SEMANTIC_VM_OPCODE_VERSION_V3,
+    StructuredEncodingStep, STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
 };
 
 use crate::operand_record_vm::{PortableFieldSelector, PortableOperandRecord, PortableRegisterRef};
@@ -239,11 +239,12 @@ pub fn execute_structured_encoding_program(
 ) -> Result<Vec<u8>, StructuredEncodingVmError> {
     let work = types::vm_work::ProgramRun::new(
         "structured_encoding.steps",
-        SEMANTIC_VM_OPCODE_VERSION_V3,
+        STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1,
         program,
     );
-    let steps = decode_structured_encoding_program(SEMANTIC_VM_OPCODE_VERSION_V3, program)
-        .map_err(StructuredEncodingVmError::Program)?;
+    let steps =
+        decode_structured_encoding_program(STRUCTURED_ENCODING_VM_OPCODE_VERSION_V1, program)
+            .map_err(StructuredEncodingVmError::Program)?;
     let mut out = Vec::new();
     for (ordinal, step) in steps.into_iter().enumerate() {
         // Opcode mapping from the structured encoding contract; positions are step ordinals.

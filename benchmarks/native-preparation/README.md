@@ -7,27 +7,38 @@ BIN request combined with Hunk geometry is outside this comparison. Full-extensi
 indexed MOVE is also excluded: the preserved reference rejects that form. No
 production parity repair was made to qualify these workloads.
 
-Fresh expanded-memory FS-UAE runs with a 64 KiB guest stack qualify both outputs
-on the eager/chunked reference and scaled-bucket candidate. `modules` emits a
-104-byte BIN and 204-byte Hunk; `macros` emits a 14,066-byte BIN and 14,168-byte
-Hunk. The preserved contiguous reference also passes `modules`. The capture-store
-component probe passes the same project. These are correctness and instrumented
-work/heap comparisons; they establish neither release speed nor 2 MiB fit.
+## Current evidence (2026-10-23)
+
+The current `modules` workload passes fresh native artifact checks on the
+reference at `4bf7d4ee` and the S1 candidate. Both release and heap images produce
+the exact live Rust artifacts: 104-byte BIN and 204-byte Hunk. In the heap runs,
+reference and candidate both peak at 1,021,784 B; cumulative allocation/free
+changes from 2,785,056 to 2,784,880 B. Source bytes read and packed bytes are 1,494 B
+and 464 B in both runs, and terminal tracked ownership is zero. The observed
+host durations, 0.517 s and 0.253 s, are too short for a speed claim. This
+workload does not establish release speed or 2 MiB fit.
+
+The current `macros` workload has no native runtime or memory qualification. Fresh
+reference and candidate runs both exit 20 at `draw.asm:8`, on the first imported
+`.R 0` after `ops` has been published; the live Rust oracle passes. Earlier success
+under older capture policies does not qualify the current workload. The failure's
+specific cause has not been established.
 
 Run the ignored `native_preparation_benchmark_fs_uae` test with
 `OPFORGE_PREPARATION_IMAGE`, `OPFORGE_PREPARATION_WORKLOAD` set to `modules` or
 `macros`, and a
 fresh absolute `OPFORGE_PREPARATION_RESULT_DIR` outside `target`. Use the
-[FS-UAE environment](../../agents/rules/fs-uae.md). The adapter freezes inputs,
-creates live Rust oracles, and retains the two exact artifact proofs and existing
-telemetry. It adds no production selector or observer.
+[FS-UAE environment](../../agents/rules/fs-uae.md). The adapter freezes inputs
+and creates live Rust oracles. It stages the current
+`packages/m68020--motorola68k.bin` external runtime package for the guest and
+records its path, byte length and digest in `native-result.json`. When the image
+includes memory telemetry, the result also includes the captured memory summary.
+The result retains both exact artifact proofs and adds no production selector or
+observer.
 
 For the bounded disk-capture policy, set `OPFORGE_PREPARATION_CAPTURE_MODE=disk`;
-`resident` or unset keeps the reference storage policy. Disk mode supplies
+`resident` or unset selects the reference storage policy. Disk mode supplies
 `--capture-dir Work:` on the host-backed guest volume. Results identify the mode
-and reject retained scratch payload files; the dedicated store probe also checks
-private directory removal. On the current candidate both modes match Rust BIN
-and Hunk outputs: module peak stays 608,768 B; macro-heavy peak is 2,249,656 B
-resident versus 2,282,424 B disk-backed. Neither reaches the 1 MiB capture budget,
-so these controls establish behavior and small-workload cost, not a memory gain.
-See the [full-workload measurements](../../documentation/plans/native-performance-diagnosis.md).
+and reject retained scratch payload files. The old disk-capture heap figures and
+macro successes are not current qualifications. See the
+[full-workload measurements](../../documentation/plans/native-performance-diagnosis.md).

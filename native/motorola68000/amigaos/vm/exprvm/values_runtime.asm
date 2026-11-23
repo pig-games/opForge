@@ -14,13 +14,26 @@ STATUS_OK = 0
 STATUS_MALFORMED = 1
 STATUS_STORAGE = 2
 STATUS_DEPTH = 3
+; Scalar entry diagnostics preserve the compact/folding evaluator contract.
+STATUS_MISSING_END = 51
+STATUS_UNKNOWN_OPCODE = 52
+STATUS_LITERAL_READ = 53
+STATUS_LITERAL_DEPTH = 54
+STATUS_REQUIRE_SCALAR = 55
+STATUS_END_STACK = 56
 MAX_DEPTH = 128
 STEP_LIMIT = 65536
 UNAVAILABLE_KIND = -1; private stack cell; never published as a values Kind
 LEN_ID = 1
 MODE_COMPACT_BIT = 0
 MODE_ASSEMBLER_BIT = 1
+MODE_SCALAR_BIT = 2
+MODE_STABILITY_BIT = 3
+MODE_BOTH_OBSERVATIONS_BIT = 4
+MODE_SECTION_OFFSETS_BIT = 5
 POSITION_OBSERVATION_POLICY_BIT = 0
+SOURCE_AVAILABILITY_POLICY_BIT = 2
+SOURCE_PROVISIONAL_POLICY_BIT = 3
 POSITION_SEEN = 1
 POSITION_UNSAFE = 2
 Frame	.struct
@@ -36,6 +49,7 @@ CurrentSection	.word ?
 Reserved	.word ?
 Provenance	.long ?
 .endstruct
+FRAME_BYTES = Frame.Provenance+4
 Cell	.struct
 Low	.long ?
 High	.long ?
@@ -46,6 +60,7 @@ CELL_BYTES = 16
 State	.struct
 Unresolved	.long ?
 Symbols	.long ?
+Unstable	.long ?
 Steps	.long ?
 Operator	.long ?
 Count	.long ?
@@ -55,11 +70,12 @@ ArenaStart	.long ?
 TypeOffset	.long ?
 Nominal	.long ?
 PositionObserved	.long ?
+SectionOrigin	.long ?
 .endstruct
-STACK = State.PositionObserved+4
+STACK = State.SectionOrigin+4
+SCALAR_WORK_BYTES = STACK+runtime.EXPRVM_STACK_CAPACITY*CELL_BYTES
 PACKED = STACK+MAX_DEPTH*CELL_BYTES
-TEMP = PACKED+MAX_DEPTH*values.FIELD_BYTES
-WORK_BYTES = TEMP+22
+WORK_BYTES = PACKED+MAX_DEPTH*values.FIELD_BYTES
 	.section code, kind=code
 
 ; A0/D0=canonical program/bytes,A2=Frame (40 bytes). D0/CCR=status;
@@ -88,41 +104,86 @@ evaluateAssembler	.block
 	bra.w evaluateMode
 	.bend  ; evaluateAssembler
 
+; Allocation-free scalar execution. A1 points to SCALAR_WORK_BYTES caller
+; scratch, A2=Frame; Owner is unused. Other inputs/results match evaluate.
+; Scratch is even-aligned, writable and disjoint from Frame/program/tables.
+; Frame.Values contains runtime.Value (Low/High) cells for both formats;
+; callers transporting u32 values set High=0. Frame.Defined is byte per ID.
+; Numeric symbols retain provisional values and report unresolved separately.
+; Canonical scalar binary operands use runtime's native IDs, not dense typed IDs.
+; Depth is eight; End must exactly exhaust the bounded program. Scalar failure
+; returns partial D2/D4 observations and clears Frame.High; CCR reflects D0.
+; Preserves D5-D7/A1-A6; clobbers D0-D4/A0 and caller scratch.
+evaluateScalar	.block
+	moveq #1<<MODE_SCALAR_BIT, d4
+	bra.w evaluateMode
+	.bend  ; evaluateScalar
+
+; Same scalar ABI, with compact literal widths and arithmetic opcodes.
+evaluateScalarCompact	.block
+	moveq #(1<<MODE_SCALAR_BIT)|(1<<MODE_COMPACT_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateScalarCompact
+
+; Assembly selection observations reuse the same interpreter and symbol reads.
+; Same ABI as the corresponding ordinary entry, with D4=unstable rather than
+; symbol presence. Unavailable values are unstable even without an epoch.
+evaluateCompactStability	.block
+	moveq #(1<<MODE_COMPACT_BIT)|(1<<MODE_STABILITY_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateCompactStability
+
+evaluateAssemblerStability	.block
+	moveq #(1<<MODE_ASSEMBLER_BIT)|(1<<MODE_STABILITY_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateAssemblerStability
+
+evaluateScalarCompactStability	.block
+	moveq #(1<<MODE_SCALAR_BIT)|(1<<MODE_COMPACT_BIT)|(1<<MODE_STABILITY_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateScalarCompactStability
+
+; Stability ABI with D7=nonzero section origin. The caller supplies the
+; offset PC. Only direct scalar labels of Frame.CurrentSection may be read.
+evaluateCompactOffsets	.block
+	moveq #(1<<MODE_COMPACT_BIT)|(1<<MODE_STABILITY_BIT)|(1<<MODE_SECTION_OFFSETS_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateCompactOffsets
+
+evaluateAssemblerOffsets	.block
+	moveq #(1<<MODE_ASSEMBLER_BIT)|(1<<MODE_STABILITY_BIT)|(1<<MODE_SECTION_OFFSETS_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateAssemblerOffsets
+
+; D4 observation bits: bit0=symbol presence, bit1=instability.
+evaluateCompactObservations	.block
+	moveq #(1<<MODE_COMPACT_BIT)|(1<<MODE_STABILITY_BIT)|(1<<MODE_BOTH_OBSERVATIONS_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateCompactObservations
+
+evaluateAssemblerObservations	.block
+	moveq #(1<<MODE_ASSEMBLER_BIT)|(1<<MODE_STABILITY_BIT)|(1<<MODE_BOTH_OBSERVATIONS_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateAssemblerObservations
+
+evaluateScalarCompactObservations	.block
+	moveq #(1<<MODE_SCALAR_BIT)|(1<<MODE_COMPACT_BIT)|(1<<MODE_STABILITY_BIT)|(1<<MODE_BOTH_OBSERVATIONS_BIT), d4
+	bra.w evaluateMode
+	.bend  ; evaluateScalarCompactObservations
+
 	.priv
 evaluateMode	.block
 	movem.l d5-d7/a1-a6, -(sp)
 	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_EXPRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_EVALUATOR
-	movea.l a0, a4
-	suba.l a3, a3
-	movea.l a2, a6
-	move.l a4, d1
-	add.l d0, d1
-	bcs.w malformed
-	movea.l d1, a5
-	movea.l Frame.Owner(a6), a0
-	move.l a0, d1
-	beq.w malformed
-	lea values.Owner.Work(a0), a0
-	move.l #WORK_BYTES, d0
-	jsr memory.reserve
-	tst.l d0
-	bne.w storage
-	movea.l memory.Block.Pointer(a0), a3
-	move.l #WORK_BYTES, memory.Block.Used(a0)
-	move.l d4, State.Mode(a3)
-	clr.l State.Unresolved(a3)
-	clr.l State.Symbols(a3)
-	clr.l State.PositionObserved(a3)
-	clr.l State.Steps(a3)
-	movea.l Frame.Owner(a6), a0
-	move.l values.Owner.Arena+memory.Block.Used(a0), State.ArenaStart(a3)
-	clr.l Frame.Provenance(a6)
-	clr.l Frame.High(a6)
-	moveq #0, d7
+	bsr.w initialize
+	bne.w failed
 next
 	addq.l #1, State.Steps(a3)
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w stepReady
 	cmpi.l #STEP_LIMIT, State.Steps(a3)
 	bhi.w malformed
+stepReady
 	; Record section observations before an operation can cancel provenance.
 	; The private module producer opts in; ordinary evaluator behavior is zero.
 	btst #POSITION_OBSERVATION_POLICY_BIT, Frame.Reserved+1(a6)
@@ -137,27 +198,31 @@ next
 	move.l #POSITION_SEEN, State.PositionObserved(a3)
 observationReady
 	bsr.w byte
-	bne.w malformed
+	bne.w missingEnd
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXPRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_EVALUATOR
 	tst.l d1
 	beq.w finish
-	cmpi.b #$10, d1
-	beq.w literal
-	cmpi.b #$11, d1
+	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_LITERAL, d1
+	beq.w canonicalLiteral
+	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_CURRENT_ADDR, d1
 	beq.w pushPc
-	cmpi.b #$12, d1
+	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_SYMBOL, d1
 	beq.w symbol
 	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_STRING_LITERAL, d1
 	bne.w notString
 	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
 	beq.w stringLiteral
 notString
-	cmpi.b #$20, d1
+	cmpi.b #runtime.EXPRVM_OPCODE_APPLY_UNARY, d1
 	beq.w unary
-	cmpi.b #$21, d1
+	cmpi.b #runtime.EXPRVM_OPCODE_APPLY_BINARY, d1
 	beq.w binary
 	cmpi.b #runtime.SELECT, d1
 	beq.w select
+	cmpi.b #runtime.EXPRVM_OPCODE_REQUIRE_SCALAR, d1
+	beq.w scalar
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w compactOpcode
 	cmpi.b #runtime.EXPRVM_OPCODE_BUILD_LIST, d1
 	beq.w list
 	cmpi.b #runtime.EXPRVM_OPCODE_BUILD_RANGE, d1
@@ -170,10 +235,9 @@ notString
 	beq.w index
 	cmpi.b #runtime.EXPRVM_OPCODE_CALL_BUILTIN, d1
 	beq.w builtin
-	cmpi.b #$70, d1
-	beq.w scalar
+compactOpcode
 	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
-	beq.w malformed
+	beq.w unknownOpcode
 	cmpi.b #runtime.COMPACT_I8, d1
 	beq.w compactByte
 	cmpi.b #runtime.COMPACT_I16, d1
@@ -192,25 +256,36 @@ notString
 	beq.w compactSubtract
 	cmpi.b #runtime.COMPACT_MULTIPLY, d1
 	beq.w compactMultiply
-	bra.w malformed
+unknownOpcode
+	moveq #STATUS_UNKNOWN_OPCODE, d0
+	bra.w scalarError
 compactByte
+	moveq #1, d2
+	bsr.w literalAdmission
+	bne.w literalReadError
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	bsr.w byte
 	bne.w malformed
 	ext.w d1
 	ext.l d1
 	bra.w compactSigned
 compactWord
+	moveq #2, d2
+	bsr.w literalAdmission
+	bne.w literalReadError
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	bsr.w wordLe
 	bne.w malformed
 	ext.l d1
 	bra.w compactSigned
 compactLong
+	moveq #4, d2
+	bsr.w literalAdmission
+	bne.w literalReadError
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	bsr.w longLe
 	bne.w malformed
 compactSigned
@@ -223,8 +298,11 @@ compactHigh
 	move.l d0, Cell.High(a1)
 	bra.w next
 compactUnsigned
+	moveq #4, d2
+	bsr.w literalAdmission
+	bne.w literalReadError
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	bsr.w longLe
 	bne.w malformed
 	move.l d1, Cell.Low(a1)
@@ -260,14 +338,22 @@ stringLiteral
 	adda.l d6, a4
 	move.l d1, d6
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	move.l d6, Cell.Low(a1)
 	clr.l Cell.High(a1)
 	bra.w next
 
+canonicalLiteral
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w literal
+	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
+	bne.w unknownOpcode
 literal
+	moveq #8, d2
+	bsr.w literalAdmission
+	bne.w literalReadError
 	bsr.w push
-	bne.w depth
+	bne.w literalDepthError
 	bsr.w longLe
 	bne.w malformed
 	move.l d1, Cell.Low(a1)
@@ -280,6 +366,8 @@ pushPc
 	bne.w depth
 	move.l Frame.Pc(a6), Cell.Low(a1)
 	clr.l Cell.High(a1)
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w next
 	moveq #0, d0
 	move.w Frame.CurrentSection(a6), d0
 	move.l d0, Cell.Provenance(a1)
@@ -298,6 +386,25 @@ symbol
 	move.l d1, d6
 	moveq #1, d0
 	move.l d0, State.Symbols(a3)
+	bsr.w observeStability
+	bne.w malformed
+	btst #SOURCE_PROVISIONAL_POLICY_BIT, Frame.Reserved+1(a6)
+	beq.w symbolReady
+	movea.l Frame.Owner(a6), a0
+	move.l d6, d1
+	jsr values.getSourceReady
+	bne.w malformed
+	tst.l d2
+	bne.w symbolReady
+	bsr.w push
+	bne.w depth
+	move.l #1, State.Unresolved(a3)
+	clr.l Cell.Low(a1)
+	clr.l Cell.High(a1)
+	bra.w next
+symbolReady
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w scalarSymbol
 	bsr.w push
 	bne.w depth
 	movea.l Frame.Owner(a6), a0
@@ -315,6 +422,8 @@ symbol
 	cmpi.l #values.BOUNDS, d0
 	beq.w ordinarySymbol
 	tst.l d0
+	bne.w malformed
+	tst.l State.SectionOrigin(a3)
 	bne.w malformed
 	bsr.w bindingSymbol
 	tst.l d0
@@ -366,6 +475,8 @@ symbolScalar
 	lsl.l #3, d6
 	move.l 0(a2, d6.l), Cell.Low(a1)
 	move.l 4(a2, d6.l), Cell.High(a1)
+	tst.l State.SectionOrigin(a3)
+	bne.w symbolOffset
 	tst.l Cell.Kind(a1)
 	beq.w next
 	tst.l Cell.High(a1)
@@ -383,9 +494,42 @@ legacyCompound
 	tst.l d0
 	bne.w malformed
 	bra.w next
+symbolOffset
+	; Use the declaration's provenance before an operator can erase it.
+	tst.l Cell.Kind(a1)
+	bne.w malformed
+	tst.l Cell.High(a1)
+	bne.w malformed
+	moveq #0, d0
+	move.w Frame.CurrentSection(a6), d0
+	beq.w malformed
+	cmp.l Cell.Provenance(a1), d0
+	bne.w malformed
+	move.l State.SectionOrigin(a3), d0
+	sub.l d0, Cell.Low(a1)
+	bcs.w malformed
+	bra.w next
 unresolved
 	clr.l Cell.Low(a1)
 	clr.l Cell.High(a1)
+	bra.w next
+scalarSymbol
+	movea.l Frame.Defined(a6), a2
+	tst.b 0(a2, d6.l)
+	bne.w scalarDefined
+	move.l #1, State.Unresolved(a3)
+scalarDefined
+	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
+	beq.w scalarValues
+	tst.b 0(a2, d6.l)
+	bmi.w malformed
+scalarValues
+	bsr.w push
+	bne.w depth
+	movea.l Frame.Values(a6), a2
+	lsl.l #3, d6
+	move.l runtime.Value.Low(a2, d6.l), Cell.Low(a1)
+	move.l runtime.Value.High(a2, d6.l), Cell.High(a1)
 	bra.w next
 unavailableSymbol
 	move.l #1, State.Unresolved(a3)
@@ -395,6 +539,13 @@ unavailableSymbol
 	move.l #UNAVAILABLE_KIND, Cell.Kind(a1)
 	bra.w next
 scalar
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w scalarTop
+	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
+	bne.w unknownOpcode
+	cmpi.l #1, d7
+	bne.w requireScalarError
+scalarTop
 	bsr.w top
 	bne.w malformed
 	bsr.w project
@@ -448,6 +599,14 @@ binary
 arithmetic
 	bsr.w byte
 	bne.w malformed
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w canonicalIds
+	cmpi.l #2, d6
+	bne.w arithmeticKnown
+	cmpi.b #runtime.EXPRVM_TERNARY_SELECT, d1
+	beq.w select
+	bra.w arithmeticKnown
+canonicalIds
 	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
 	bne.w arithmeticKnown
 	cmpi.l #2, d6
@@ -483,49 +642,31 @@ arithmeticOperands
 provenance
 	bsr.w arithmeticProvenance
 prepare
-	lea TEMP(a3), a2
+	move.l d6, -(sp)  ; arity outlives the shared operator scratch register
 	cmpi.l #2, d6
-	bne.w first
-	suba.l #CELL_BYTES, a1
-first
-	bsr.w emitLiteral
-	cmpi.l #2, d6
-	bne.w emitUnary
-	adda.l #CELL_BYTES, a1
-	bsr.w emitLiteral
-	move.b #$21, (a2)+
-	bra.w emitOperator
-emitUnary
-	move.b #$20, (a2)+
-emitOperator
-	move.l State.Operator(a3), d1
-	move.b d1, (a2)+
-	clr.b (a2)+
-	move.l a2, d0
-	lea TEMP(a3), a0
-	sub.l a0, d0
-	; The scalar runtime has its own small stack and preserves our cursor,
-	; depth and scratch pointer. Frame and arithmetic arity remain live here.
-	movem.l d6/a6, -(sp)
-	suba.l a2, a2
-	suba.l a6, a6
-	moveq #0, d1
-	moveq #0, d2
-	jsr runtime.evalNumeric64
-	movem.l (sp)+, d6/a6
-	tst.l d0
-	bne.w malformed
-	move.l d3, d5
-	jsr runtime.exprvmGetLastResultHighV1
+	bne.w applyUnary
+	move.l Cell.High(a1), d0
+	move.l Cell.Low(a1), d1
+	move.l Cell.High-CELL_BYTES(a1), d2
+	move.l Cell.Low-CELL_BYTES(a1), d3
+	move.l State.Operator(a3), d6
+	jsr runtime.applyBinary64
+	bra.w arithmeticChecked
+applyUnary
+	move.l Cell.High(a1), d2
+	move.l Cell.Low(a1), d3
+	move.l State.Operator(a3), d6
+	jsr runtime.applyUnary64
+arithmeticChecked
+	move.l (sp)+, d6
 	tst.l d0
 	bne.w malformed
 	cmpi.l #2, d6
 	bne.w arithmeticResult
 	subq.l #1, d7
 arithmeticResult
-	move.l d1, d2
 	bsr.w top
-	move.l d5, Cell.Low(a1)
+	move.l d3, Cell.Low(a1)
 	move.l d2, Cell.High(a1)
 	move.l State.Provenance(a3), Cell.Provenance(a1)
 	bra.w next
@@ -550,7 +691,6 @@ list
 	adda.l d0, a1
 	lea PACKED(a3), a2
 	move.l d1, d5
-	tst.l d5
 	beq.w append
 	bsr.w unavailableChildren
 	bne.w unavailableAggregate
@@ -620,6 +760,8 @@ structLiteral
 	move.l d1, d6
 	moveq #1, d0
 	move.l d0, State.Symbols(a3)
+	bsr.w observeStability
+	bne.w malformed
 	movea.l Frame.Defined(a6), a0
 	move.l a0, d0
 	beq.w malformed
@@ -897,21 +1039,126 @@ builtin
 	clr.l Cell.Provenance(a1)
 	bra.w next
 finish
+	bsr.w complete
+	bne.w failed
+	bra.w done
+missingEnd
+	moveq #STATUS_MISSING_END, d0
+	bra.w scalarError
+literalReadError
+	moveq #STATUS_LITERAL_READ, d0
+	bra.w scalarError
+literalDepthError
+	moveq #STATUS_LITERAL_DEPTH, d0
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w failed
+	bra.w depth
+requireScalarError
+	moveq #STATUS_REQUIRE_SCALAR, d0
+	bra.w scalarError
+scalarError
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w failed
+malformed
+	moveq #STATUS_MALFORMED, d0
+	bra.w failed
+storage
+	moveq #STATUS_STORAGE, d0
+	bra.w failed
+depth
+	moveq #STATUS_DEPTH, d0
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w failed
+	moveq #STATUS_MALFORMED, d0
+failed
+	bsr.w abort
+done
+	.TELEMETRY_VM_LEAVE
+	movem.l (sp)+, d5-d7/a1-a6
+	tst.l d0
+	rts
+	.bend  ; evaluateMode
+
+	.priv
+; A0/D0=program/bytes,A1=caller scalar scratch,A2=Frame,D4=entry mode.
+; D7=section origin in the offsets mode.
+; D0/CCR=status; A3=initialized Work on success, zero on pre-init failure;
+; A4/A5=cursor/end,A6=Frame,D7=zero depth. Clobbers D1/A0. No result is published.
+initialize	.block
+	movea.l a0, a4
+	suba.l a3, a3
+	movea.l a2, a6
+	clr.l Frame.High(a6)
+	move.l a4, d1
+	add.l d0, d1
+	bcs.w invalid
+	movea.l d1, a5
+	btst #MODE_SCALAR_BIT, d4
+	beq.w ownedWork
+	movea.l a1, a3
+	bra.w workReady
+ownedWork
+	movea.l Frame.Owner(a6), a0
+	move.l a0, d1
+	beq.w invalid
+	lea values.Owner.Work(a0), a0
+	move.l #WORK_BYTES, d0
+	jsr memory.reserve
+	tst.l d0
+	bne.w noSpace
+	movea.l memory.Block.Pointer(a0), a3
+	move.l #WORK_BYTES, memory.Block.Used(a0)
+workReady
+	move.l d4, State.Mode(a3)
+	clr.l State.Unresolved(a3)
+	clr.l State.Unstable(a3)
+	clr.l State.Symbols(a3)
+	clr.l State.PositionObserved(a3)
+	clr.l State.SectionOrigin(a3)
+	btst #MODE_SECTION_OFFSETS_BIT, d4
+	beq.w originReady
+	move.l d7, State.SectionOrigin(a3)
+originReady
+	clr.l State.Steps(a3)
+	clr.l State.ArenaStart(a3)
+	btst #MODE_SCALAR_BIT, d4
+	bne.w initialized
+	movea.l Frame.Owner(a6), a0
+	move.l values.Owner.Arena+memory.Block.Used(a0), State.ArenaStart(a3)
+initialized
+	clr.l Frame.Provenance(a6)
+	clr.l Frame.High(a6)
+	moveq #0, d7
+	moveq #STATUS_OK, d0
+	rts
+invalid
+	moveq #STATUS_MALFORMED, d0
+	rts
+noSpace
+	moveq #STATUS_STORAGE, d0
+	rts
+	.bend  ; initialize
+
+; A3=active Work,A4/A5=cursor/end,A6=Frame,D7=depth. Validate End and publish
+; one result: D0/CCR=status,D1=low,D2=unresolved,D3=kind,D4=symbol presence,
+; A0=after End; Frame.High/Provenance updated on success. Clobbers A0-A2.
+; Scalar results rewind transient descriptors; compound results retain offsets.
+complete	.block
 	cmpa.l a5, a4
-	bne.w malformed
+	bne.w endStack
 	cmpi.l #1, d7
-	bne.w malformed
+	bne.w endStack
 	bsr.w top
 	; A producer cannot freeze an address observation that has become absolute
 	; or unsafe. Compound observations also stay closed in this bounded slice.
 	cmpi.l #POSITION_UNSAFE, State.PositionObserved(a3)
-	beq.w malformed
+	beq.w invalid
 	tst.l State.PositionObserved(a3)
 	beq.w positionReady
 	tst.l Cell.Kind(a1)
-	bne.w malformed
+	bne.w invalid
 	tst.l Cell.Provenance(a1)
-	ble.w malformed
+	ble.w invalid
 positionReady
 	btst #MODE_ASSEMBLER_BIT, State.Mode+3(a3)
 	beq.w captureReady
@@ -923,7 +1170,7 @@ positionReady
 	move.l Cell.Low(a1), d0
 	jsr structs.assemblerLiteral
 	tst.l d0
-	bne.w malformed
+	bne.w invalid
 captureReady
 	cmpi.l #UNAVAILABLE_KIND, Cell.Kind(a1)
 	bne.w availableResult
@@ -941,43 +1188,116 @@ retained
 	clr.l Frame.High(a6)
 result
 	move.l State.Unresolved(a3), d2
-	move.l State.Symbols(a3), d4
+	bsr.w observations
 	movea.l a4, a0
 	moveq #STATUS_OK, d0
-	bra.w done
-malformed
+	rts
+endStack
+	moveq #STATUS_END_STACK, d0
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w returned
+invalid
 	moveq #STATUS_MALFORMED, d0
-	bra.w failed
-storage
-	moveq #STATUS_STORAGE, d0
-	bra.w failed
-depth
-	moveq #STATUS_DEPTH, d0
-failed
+returned
+	tst.l d0
+	rts
+	.bend  ; complete
+
+; D6=source symbol ID, A3=State,A6=Frame. Observe before binding fallback;
+; the execution owner supplies facts without another lookup or reference read.
+observeStability	.block
+	movem.l d1-d2/a0, -(sp)
+	btst #MODE_STABILITY_BIT, State.Mode+3(a3)
+	beq.w good
+	move.l d6, d1
+	movea.l Frame.Owner(a6), a0
+	btst #SOURCE_AVAILABILITY_POLICY_BIT, Frame.Reserved+1(a6)
+	beq.w finalized
+	jsr values.getSourceReady
+	bra.w observed
+finalized
+	jsr values.getFinalized
+observed
+	bne.w done
+	tst.l d2
+	bne.w good
+	move.l #1, State.Unstable(a3)
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d2/a0
+	tst.l d0
+	rts
+	.bend  ; observeStability
+
+; A3=State. D4=the entry's observation; other registers preserved.
+observations	.block
+	move.l State.Symbols(a3), d4
+	btst #MODE_STABILITY_BIT, State.Mode+3(a3)
+	beq.w done
+	move.l State.Unstable(a3), d4
+	or.l State.Unresolved(a3), d4
+	btst #MODE_BOTH_OBSERVATIONS_BIT, State.Mode+3(a3)
+	beq.w done
+	add.l d4, d4
+	or.l State.Symbols(a3), d4
+done
+	rts
+	.bend  ; observations
+
+; D0=failure status,A3=active Work or zero,A6=Frame. Preserve D0; D1/D3=zero.
+; Scalar failures retain partial D2/D4 observations; typed/pre-init failures clear
+; them. Transient descriptor bytes rewind through the existing owner boundary.
+; Clobbers A0; CCR reflects D0. No telemetry or caller frame is unwound here.
+abort	.block
 	; Entry failures have not initialized scratch and cannot have appended.
 	cmpa.l #0, a3
 	beq.w clearResult
 	bsr.w discard
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w clearResult
+	move.l State.Unresolved(a3), d2
+	bsr.w observations
+	moveq #0, d1
+	moveq #0, d3
+	bra.w returned
 clearResult
 	moveq #0, d1
 	moveq #0, d2
 	moveq #0, d3
 	moveq #0, d4
-done
-	.TELEMETRY_VM_LEAVE
-	movem.l (sp)+, d5-d7/a1-a6
+returned
 	tst.l d0
 	rts
-	.bend  ; evaluateMode
+	.bend  ; abort
 
-	.priv
+; D2=literal width,A4/A5=operand/end. D0/CCR=status; others preserved.
+; Typed admission checks depth first. Scalars retain read-before-depth errors.
+literalAdmission	.block
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w good
+	move.l a5, d0
+	sub.l a4, d0
+	cmp.l d2, d0
+	blo.w bad
+good
+	moveq #STATUS_OK, d0
+	rts
+bad
+	moveq #STATUS_MALFORMED, d0
+	rts
+	.bend  ; literalAdmission
+
 ; Rewind only transient descriptor bytes. Arena allocation may have moved;
 ; its current pointer/capacity and all existing descriptors remain intact.
 ; A3=scratch,A6=Frame. Preserves all data registers and CCR; clobbers A0.
 discard	.block
 	move.w ccr, -(sp)
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w done
 	movea.l Frame.Owner(a6), a0
 	move.l State.ArenaStart(a3), values.Owner.Arena+memory.Block.Used(a0)
+done
 	move.w (sp)+, ccr
 	rts
 	.bend  ; discard
@@ -1000,6 +1320,11 @@ bad
 
 ; Reserve one scalar cell. D0/CCR=status,A1=new cell,D7=new depth.
 push	.block
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	beq.w typedDepth
+	cmpi.l #runtime.EXPRVM_STACK_CAPACITY, d7
+	bhs.w bad
+typedDepth
 	cmpi.l #MAX_DEPTH, d7
 	bhs.w bad
 	addq.l #1, d7
@@ -1020,56 +1345,19 @@ bindingSymbol	.block
 	movem.l d1-d7/a0-a5, -(sp)
 	movea.l Frame.Owner(a6), a0
 	move.l d6, d1
+	move.l Frame.Count(a6), d2
+	move.l #STEP_LIMIT, d0
+	sub.l State.Steps(a3), d0
+	bcs.w bad
 	move.l a1, -(sp)
-	jsr bindings.getBinding
+	jsr bindings.selectedCandidate
 	movea.l a1, a2
 	movea.l (sp)+, a1
-	tst.l d0
+	move.l d0, d4
+	add.l d3, State.Steps(a3)
+	move.l d4, d0
 	bne.w done
-	cmpi.l #bindings.HEADER_BYTES, d2
-	blo.w bad
-	move.l a2, d0
-	add.l d2, d0
-	bcs.w bad
-	movea.l d0, a4
-	moveq #0, d0
-	move.w (a2)+, d0
-	cmp.l d6, d0
-	bne.w bad
-	moveq #0, d6
-	move.w (a2)+, d6
-	beq.w bad
-	cmp.l (a2)+, d2
-	bne.w bad
-candidate
-	addq.l #1, State.Steps(a3)
-	cmpi.l #STEP_LIMIT, State.Steps(a3)
-	bhi.w bad
-	move.l a4, d0
-	sub.l a2, d0
-	cmpi.l #bindings.CANDIDATE_BYTES, d0
-	blo.w bad
-	moveq #0, d1
-	move.w (a2)+, d1
-	cmp.l Frame.Count(a6), d1
-	bhs.w bad
-	moveq #0, d7
-	move.w (a2)+, d7
-	move.l d7, d0
-	add.l d0, d0
-	add.l a2, d0
-	bcs.w bad
-	movea.l d0, a5
-	cmpa.l a4, a5
-	bhi.w bad
-	movea.l Frame.Owner(a6), a0
-	jsr bindings.declaration
-	tst.l d0
-	bne.w bad
-	cmpi.l #bindings.INACTIVE, d2
-	beq.w nextCandidate
-	cmpi.l #bindings.UNKNOWN, d2
-	beq.w unavailableWhole
+	move.l d2, d7
 	movea.l Frame.Defined(a6), a0
 	move.l a0, d0
 	beq.w bad
@@ -1149,14 +1437,6 @@ membersReady
 	jsr records.validateCell
 	bra.w done
 unavailableWhole
-	moveq #values.BOUNDS, d0
-	bra.w done
-nextCandidate
-	movea.l a5, a2
-	subq.l #1, d6
-	bne.w candidate
-	cmpa.l a4, a2
-	bne.w bad
 	moveq #values.BOUNDS, d0
 	bra.w done
 bad
@@ -1338,28 +1618,6 @@ done
 	rts
 	.bend  ; longLe
 
-; A1=scalar cell,A2=output. Emits canonical literal; advances A2 by nine.
-; Clobbers D0/D1; preserves A1.
-emitLiteral	.block
-	move.b #$10, (a2)+
-	move.l Cell.Low(a1), d1
-	bsr.w emitLong
-	move.l Cell.High(a1), d1
-	bsr.w emitLong
-	rts
-	.bend  ; emitLiteral
-
-; D1=long,A2=output. Clobbers D1; writes four little-endian bytes.
-emitLong	.block
-	move.b d1, (a2)+
-	lsr.l #8, d1
-	move.b d1, (a2)+
-	lsr.l #8, d1
-	move.b d1, (a2)+
-	lsr.l #8, d1
-	move.b d1, (a2)+
-	rts
-	.bend  ; emitLong
 ; A3=Work,A6=Frame,D6=first cell index. D0/CCR=status; others preserved.
 ; Validate assembler list projections without flattening cells or allocating.
 listProjection	.block

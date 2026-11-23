@@ -14,7 +14,7 @@ use families::{
 use opcore::parser::BinaryOp;
 use opcore::parser::{AssignOp, Expr, LineAst, ParseError};
 use opcore::tokenizer::{Span, Token, TokenKind};
-use package::{ParserVmOpcodeV2, PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT};
+use package::{ParserVmOpcode, PARSER_VM_OPCODE_VERSION_V1};
 use registry::registry::ModuleRegistry;
 use registry::{
     parse_pack_directive_from_tokens, parse_place_directive_from_tokens_with,
@@ -469,7 +469,7 @@ fn parse_pack_directive_from_tokens_requires_at_least_one_section() {
 }
 
 #[test]
-fn parse_line_with_model_handles_instruction_line_through_default_v2_program() {
+fn parse_line_with_model_handles_instruction_line_through_default_prvm_program() {
     let model = default_runtime_model().expect("default runtime model should be available");
     let register_checker = register_checker_none();
     let (parsed, _, _) = parse_line_with_model(
@@ -480,7 +480,7 @@ fn parse_line_with_model_handles_instruction_line_through_default_v2_program() {
         1,
         &register_checker,
     )
-    .expect("default v2 parser should parse instruction line");
+    .expect("default prvm parser should parse instruction line");
     match parsed {
         LineAst::Statement(statement) => {
             let label = statement.label.expect("expected label");
@@ -506,7 +506,7 @@ fn parse_line_with_model_keeps_deferred_directive_line_working() {
         1,
         &register_checker,
     )
-    .expect("default v2 parser should defer directive line");
+    .expect("default prvm parser should defer directive line");
     assert!(
         matches!(parsed, LineAst::Conditional(..)),
         "directive line should parse as conditional, got {parsed:?}"
@@ -514,7 +514,7 @@ fn parse_line_with_model_keeps_deferred_directive_line_working() {
 }
 
 #[test]
-fn parse_line_with_parser_vm_rejects_retired_parse_core_line_opcode() {
+fn parse_line_with_parser_vm_rejects_forbidden_instruction_envelope_opcode() {
     let model = default_runtime_model().expect("default runtime model should be available");
     let register_checker = register_checker_none();
     let source = "    LDA #$42";
@@ -531,8 +531,8 @@ fn parse_line_with_parser_vm_rejects_retired_parse_core_line_opcode() {
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
     let parser_vm_program = RuntimeParserVmProgram {
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-        program: vec![0x07, ParserVmOpcodeV2::End as u8],
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
+        program: vec![0x07, ParserVmOpcode::End as u8],
     };
 
     let err = parse_line_with_parser_vm(
@@ -575,10 +575,10 @@ fn parse_line_with_parser_vm_rejects_incompatible_contract_opcode_version() {
     let mut parser_contract = model
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
-    parser_contract.opcode_version = PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT.saturating_add(1);
+    parser_contract.opcode_version = PARSER_VM_OPCODE_VERSION_V1.saturating_add(1);
     let parser_vm_program = RuntimeParserVmProgram {
         opcode_version: parser_contract.opcode_version,
-        program: vec![ParserVmOpcodeV2::Fail as u8, ParserVmOpcodeV2::End as u8],
+        program: vec![ParserVmOpcode::Fail as u8, ParserVmOpcode::End as u8],
     };
 
     let err = parse_line_with_parser_vm(
@@ -624,8 +624,8 @@ fn parse_line_with_parser_vm_rejects_contract_program_opcode_version_mismatch() 
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
     let parser_vm_program = RuntimeParserVmProgram {
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT.saturating_add(1),
-        program: vec![ParserVmOpcodeV2::Fail as u8, ParserVmOpcodeV2::End as u8],
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1.saturating_add(1),
+        program: vec![ParserVmOpcode::Fail as u8, ParserVmOpcode::End as u8],
     };
 
     let err = parse_line_with_parser_vm(
@@ -654,7 +654,7 @@ fn parse_line_with_parser_vm_rejects_contract_program_opcode_version_mismatch() 
 }
 
 #[test]
-fn parse_line_with_model_handles_assignment_through_default_v2_program() {
+fn parse_line_with_model_handles_assignment_through_default_prvm_program() {
     let model = default_runtime_model().expect("default runtime model should be available");
     let register_checker = register_checker_none();
     let source = "var2 += 1";
@@ -666,7 +666,7 @@ fn parse_line_with_model_handles_assignment_through_default_v2_program() {
         1,
         &register_checker,
     )
-    .expect("default v2 parser should parse assignment");
+    .expect("default prvm parser should parse assignment");
     assert!(
         matches!(
             line,
@@ -680,7 +680,7 @@ fn parse_line_with_model_handles_assignment_through_default_v2_program() {
 }
 
 #[test]
-fn parse_line_with_model_handles_star_org_through_default_v2_program() {
+fn parse_line_with_model_handles_star_org_through_default_prvm_program() {
     let model = default_runtime_model().expect("default runtime model should be available");
     let register_checker = register_checker_none();
     let source = "    * = $2000";
@@ -692,7 +692,7 @@ fn parse_line_with_model_handles_star_org_through_default_v2_program() {
         1,
         &register_checker,
     )
-    .expect("default v2 parser should parse star org");
+    .expect("default prvm parser should parse star org");
     assert!(
         matches!(
             line,
@@ -706,7 +706,7 @@ fn parse_line_with_model_handles_star_org_through_default_v2_program() {
 }
 
 #[test]
-fn parse_line_with_model_handles_dot_assignment_ops_through_default_v2_program() {
+fn parse_line_with_model_handles_dot_assignment_ops_through_default_prvm_program() {
     let model = default_runtime_model().expect("default runtime model should be available");
     let register_checker = register_checker_none();
     let source = "cat ..= $3456";
@@ -718,7 +718,7 @@ fn parse_line_with_model_handles_dot_assignment_ops_through_default_v2_program()
         1,
         &register_checker,
     )
-    .expect("default v2 parser should parse dot assignment operator");
+    .expect("default prvm parser should parse dot assignment operator");
     assert!(
         matches!(
             line,
@@ -749,11 +749,11 @@ fn parse_line_with_parser_vm_emit_diag_if_no_result_reports_unexpected_token_slo
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
     let parser_vm_program = RuntimeParserVmProgram {
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         program: vec![
-            ParserVmOpcodeV2::EmitDiagIfNoResult as u8,
+            ParserVmOpcode::EmitDiagIfNoResult as u8,
             0,
-            ParserVmOpcodeV2::End as u8,
+            ParserVmOpcode::End as u8,
         ],
     };
 
@@ -780,7 +780,7 @@ fn parse_line_with_parser_vm_emit_diag_if_no_result_reports_unexpected_token_slo
     assert_eq!(
         err.message,
         format!(
-            "{}: parser VM v2 emitted diagnostic slot 0",
+            "{}: parser VM emitted diagnostic slot 0",
             parser_contract.diagnostics.unexpected_token
         )
     );
@@ -804,8 +804,8 @@ fn parse_line_with_parser_vm_emit_diag_if_no_result_requires_slot_operand() {
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
     let parser_vm_program = RuntimeParserVmProgram {
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-        program: vec![ParserVmOpcodeV2::EmitDiagIfNoResult as u8],
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
+        program: vec![ParserVmOpcode::EmitDiagIfNoResult as u8],
     };
 
     let err = parse_line_with_parser_vm(
@@ -830,7 +830,7 @@ fn parse_line_with_parser_vm_emit_diag_if_no_result_requires_slot_operand() {
     .expect_err("missing EmitDiagIfNoResult slot must fail");
     assert!(err
         .message
-        .contains("parser VM v2 missing EmitDiagIfNoResult slot"));
+        .contains("parser VM missing EmitDiagIfNoResult slot"));
 }
 
 #[test]
@@ -851,8 +851,8 @@ fn parse_line_with_parser_vm_emit_diag_requires_slot_operand() {
         .validate_parser_contract_for_assembler(DEFAULT_TOKENIZER_CPU_ID, None, tokens.len())
         .expect("parser contract should validate");
     let parser_vm_program = RuntimeParserVmProgram {
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-        program: vec![ParserVmOpcodeV2::EmitDiag as u8],
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
+        program: vec![ParserVmOpcode::EmitDiag as u8],
     };
 
     let err = parse_line_with_parser_vm(
@@ -875,7 +875,7 @@ fn parse_line_with_parser_vm_emit_diag_requires_slot_operand() {
         },
     )
     .expect_err("missing EmitDiag slot must fail");
-    assert!(err.message.contains("parser VM v2 missing EmitDiag slot"));
+    assert!(err.message.contains("parser VM missing EmitDiag slot"));
 }
 
 #[test]
@@ -884,7 +884,7 @@ fn opasm_parser_source_has_no_retired_envelope_helpers() {
     let sources = [
         vm_manifest.join("src/vm_opasm_parse.rs"),
         vm_manifest.join("src/execution_model/parser_vm.rs"),
-        vm_manifest.join("src/execution_model/parser_vm_v2.rs"),
+        vm_manifest.join("src/execution_model/statement_parser_vm.rs"),
         vm_manifest.join("../opforge-package/src/package.rs"),
     ];
     let retired_suffix = ["_envelope", "_from_tokens"].concat();
@@ -1009,7 +1009,7 @@ fn parse_line_with_model_enforces_parser_vm_program_byte_budget() {
             crate::hierarchy::ScopedOwner::Family(ref family_id)
                 if family_id.eq_ignore_ascii_case("mos6502")
         ) {
-            program.program = vec![ParserVmOpcodeV2::BeginStatement as u8; 100];
+            program.program = vec![ParserVmOpcode::BeginStatement as u8; 100];
         }
     }
     let mut model =
@@ -1043,7 +1043,7 @@ fn parse_line_with_model_parser_vm_budget_error_is_deterministic() {
             crate::hierarchy::ScopedOwner::Family(ref family_id)
                 if family_id.eq_ignore_ascii_case("mos6502")
         ) {
-            program.program = vec![ParserVmOpcodeV2::BeginStatement as u8; 100];
+            program.program = vec![ParserVmOpcode::BeginStatement as u8; 100];
         }
     }
     let mut model =

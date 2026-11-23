@@ -103,46 +103,44 @@ putStr	.block
 
 buildRequestFrame	.block
 	lea RequestFrame(PC), a0
-	move.l #prvm_abi.PRVM_MAGIC_OPRP, 0(a0)
-	move.w #prvm_abi.PRVM_ABI_VERSION_V1, 4(a0)
-	move.w #prvm_abi.PRVM_REQUEST_FRAME_SIZE, 6(a0)
-	move.w #prvm_abi.PRVM_CALL_MODE_START, 8(a0)
-	move.w #prvm_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, 10(a0)
-	move.l #1, 12(a0)
+	move.l #prvm_abi.PRVM_MAGIC_OPRP, prvm_abi.PRVM_FRAME_MAGIC(a0)
+	move.w #prvm_abi.PRVM_REQUEST_FRAME_SIZE, prvm_abi.PRVM_FRAME_FRAME_SIZE(a0)
+	move.w #prvm_abi.PRVM_CALL_MODE_START, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
+	move.w #prvm_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, prvm_abi.PRVM_FRAME_ENTRY_KIND(a0)
+	move.l #1, prvm_abi.PRVM_FRAME_LINE_NUM(a0)
 	lea SourceLine(PC), a1
-	move.l a1, 16(a0)
-	move.l #10, 20(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l #10, prvm_abi.PRVM_FRAME_SOURCE_LEN(a0)
 	lea TokenRecord(PC), a1
-	move.l a1, 24(a0)
-	move.l #3, 28(a0)
-	move.w #prvm_abi.PRVM_TOKEN_RECORD_SIZE, 32(a0)
-	clr.w 34(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_TOKEN_PTR(a0)
+	move.l #3, prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
+	move.w #prvm_abi.PRVM_TOKEN_RECORD_SIZE, prvm_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
+	clr.w prvm_abi.PRVM_FRAME_TOKEN_PADDING(a0)
 	lea LexemeBytes(PC), a1
-	move.l a1, 36(a0)
-	move.l #8, 40(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_LEXEME_PTR(a0)
+	move.l #8, prvm_abi.PRVM_FRAME_LEXEME_LEN(a0)
 	lea ParserProgram(PC), a1
-	move.l a1, 44(a0)
-	move.l #PRVM_DEBUG_PROGRAM_LEN, 48(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l #PRVM_DEBUG_PROGRAM_LEN, prvm_abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	lea ResultBuffer(PC), a1
-	move.l a1, 52(a0)
-	move.l #128, 56(a0)
-	lea DiagnosticBuffer(PC), a1
-	move.l a1, 60(a0)
-	move.l #32, 64(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_RESULT_PTR(a0)
+	move.l #128, prvm_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
+	lea ResultDiagnostic(PC), a1
+	move.l a1, prvm_abi.PRVM_FRAME_DIAGNOSTIC_PTR(a0)
+	move.l #32, prvm_abi.PRVM_FRAME_DIAGNOSTIC_CAPACITY(a0)
 	lea ResumeBuffer(PC), a1
-	move.l a1, 68(a0)
-	move.l #runtime.PRVM_RESUME_STATE_SIZE, 72(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_RESUME_PTR(a0)
+	move.l #runtime.PRVM_RESUME_STATE_SIZE, prvm_abi.PRVM_FRAME_RESUME_CAPACITY(a0)
 	lea ExprRequestBuffer(PC), a1
-	move.l a1, 76(a0)
-	move.l #32, 80(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_EXPR_REQUEST_PTR(a0)
+	move.l #32, prvm_abi.PRVM_FRAME_EXPR_REQUEST_SIZE(a0)
 	lea ExprResultBuffer(PC), a1
-	move.l a1, 84(a0)
-	move.l #0, 88(a0)
-	move.l #prvm_abi.PRVM_PARSER_CONTRACT_VERSION_V2, 92(a0)
-	move.l #64, 96(a0)
-	clr.l 100(a0)
-	clr.l 104(a0)
-	clr.l 108(a0)
+	move.l a1, prvm_abi.PRVM_FRAME_EXPR_RESULT_PTR(a0)
+	move.l #0, prvm_abi.PRVM_FRAME_EXPR_RESULT_COUNT(a0)
+	move.l #64, prvm_abi.PRVM_FRAME_STEP_BUDGET(a0)
+	clr.l prvm_abi.PRVM_FRAME_FLAGS(a0)
+	clr.l prvm_abi.PRVM_FRAME_RESERVED_FIRST(a0)
+	clr.l prvm_abi.PRVM_FRAME_RESERVED_LAST(a0)
 	rts
 	.bend  ; buildRequestFrame
 
@@ -278,10 +276,10 @@ PrvmResultBytes
 	.long 0
 
 RequestFrame
-	.fill byte, 112, 0
+	.fill byte, prvm_abi.PRVM_REQUEST_FRAME_SIZE, 0
 ResultBuffer
 	.fill byte, 128, 0
-DiagnosticBuffer
+ResultDiagnostic
 	.fill byte, 32, 0
 ResumeBuffer
 	.fill byte, runtime.PRVM_RESUME_STATE_SIZE, 0

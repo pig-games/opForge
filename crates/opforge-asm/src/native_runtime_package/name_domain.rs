@@ -1,5 +1,5 @@
 //! Host-only catalog identity experiment. This does not merge lexical grammars,
-//! remap candidate/qualifier facets, or participate in BS38 preparation.
+//! remap candidate/qualifier facets, or modify the catalog seed.
 //! Complete identities come from the acquisition owner without changing package
 //! bytes. Internal plan names are measured too; runtime lexical storage need not
 //! retain that entire spelling union. No dictionary witnesses are inferred.

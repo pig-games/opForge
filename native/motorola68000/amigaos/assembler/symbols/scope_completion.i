@@ -59,6 +59,7 @@ finishBegin	.block
 	bne.w bad
 	lea bindCanonical, a1
 	lea forwardBinding, a2
+	lea lookupTemplate, a3
 	.BINDING_ATTEMPT #binding_diagnostic.IMPORTS, #-1, #-1
 	jsr imports.finish
 	bne.w bad
@@ -227,10 +228,10 @@ selectedReference
 	bhs.w bad
 	bra.w access
 unresolvedIdentity
-	btst #0, records.Entry.Flags+1(a4)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a4)
 	bne.w access
 	.BINDING_ATTEMPT #binding_diagnostic.EXPLICIT, d7, #-1
-	btst #2, records.Entry.Flags+1(a4)
+	btst #records.EXPLICIT_BIT, records.Entry.Flags+1(a4)
 	bne.w unresolvedReference
 	moveq #0, d3
 	move.w records.Entry.Owner(a4), d3
@@ -263,7 +264,7 @@ lookupFailed
 	movem.l (sp)+, d7/a4
 	tst.l d0
 	bne.w parent
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w parent
 	move.w records.Entry.Target(a3), records.Entry.Target(a4)
 	.VIEW_WRITE a6, a4, bad
@@ -281,7 +282,7 @@ access
 unresolvedReference
 	; Optional skipped RHS names do not require a scalar definition. A later
 	; ordinary reference to the same entry retains the usual hard error.
-	btst #1, records.Entry.Flags+1(a4)
+	btst #records.REFERENCED_BIT, records.Entry.Flags+1(a4)
 	bne.w bad
 next
 	addq.w #1, d7
@@ -342,12 +343,14 @@ finishEnd	.block
 	jsr plans.finalize
 	bne.w done
 	movea.l a6, a0
-	adda.l #IMPORT_STATE+imports.KNOWN_OWNER, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.knownOwner
 	lea structNominal, a1
 	jsr struct_values.remapNominals
 	bne.w done
 	movea.l a6, a0
-	adda.l #IMPORT_STATE+imports.PARAM_OWNER, a0
+	adda.l #layout.VALUE_STATE, a0
+	jsr prep.parameterOwner
 	jsr struct_values.remapNominals
 	bne.w done
 	lea layout.LEXICAL_STATE(a6), a0
@@ -373,6 +376,38 @@ forwardBinding	.block
 	suba.w #layout.NAME_BYTES, sp
 	move.l d7, d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	moveq #1, d4
+	; After declarations are known, wildcard fallback gives the original
+	; unqualified spelling its ordinary exact and ancestor lookup first.
+	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a3)
+	beq.w capture
+	cmpi.w #$ffff, records.Entry.Leaf(a3)
+	bne.w capture
+	moveq #0, d6
+	move.w records.Entry.ScopeKind(a3), d6
+	beq.w bad
+	subq.w #1, d6
+	cmp.w layout.State.Count(a6), d6
+	bhs.w bad
+	move.l d6, d0
+	.VIEW_READ a6, d0, a4, ViewFrame.Entry4, a6, bad
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a4)
+	beq.w wildcardAncestor
+	moveq #0, d1
+	move.w records.Entry.Target(a4), d1
+	bra.w acquired
+wildcardAncestor
+	add.w layout.State.Base(a6), d6
+	clr.l (sp)
+	move.w d6, source.NameToken.Id(sp)
+	movea.l sp, a0
+	bsr.w bindEarlier
+	bne.w bad
+	moveq #0, d1
+	move.w source.NameToken.Id(sp), d1
+	cmp.w d6, d1
+	bne.w acquired
+capture
 	.VIEW_NAME a6, a3, a0, ViewFrame.Name1, a6, bad
 	moveq #0, d2
 	move.w records.Entry.Length(a3), d2
@@ -390,21 +425,9 @@ copy
 	move.w records.Entry.Owner(a3), layout.State.Current(a6)
 	btst #records.IMPORT_PROXY_BIT, records.Entry.Flags+1(a3)
 	beq.w lexicalOwner
-	move.w records.Entry.Padding(a3), layout.State.Current(a6)
+	move.w records.Entry.ProxyOriginScope(a3), layout.State.Current(a6)
 lexicalOwner
-	; A complete unconditional declaration retains priority over every prefix.
-	; Conditional complete declarations still need the ordinary alternatives.
-	lea 2(sp), a0
-	move.l d5, d0
-	bsr.w declaredName
-	tst.l d0
-	bne.w capture
-	move.w records.Entry.Flags(a3), d0
-	andi.w #records.CONDITIONAL_VALUE, d0
-	bne.w capture
-	move.w (sp)+, layout.State.Current(a6)
-	bra.w absent
-capture
+	; Shared capture owns complete-name/import precedence as well as prefixes.
 	; Completion runs after .endmodule. Prefix reachability and private access
 	; must still use the importing occurrence's module, not the closed session.
 	move.l d7, d0
@@ -424,10 +447,19 @@ capture
 	bne.w done
 	cmp.l d6, d1
 	beq.w absent
+	moveq #0, d4
+acquired
 	move.l d7, d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
 	move.w d1, records.Entry.Target(a3)
+	tst.w d4
+	beq.w acquiredPlan
+	; Keep the wildcard occurrence origin and validate it like an import.
+	ori.w #DECLARED, records.Entry.Flags(a3)
+	bra.w publish
+acquiredPlan
 	andi.w #$ffff-REFERENCED-OPTIONAL_REFERENCED-records.IMPORT_PROXY, records.Entry.Flags(a3)
+publish
 	.VIEW_WRITE a6, a3, bad
 	move.w #1, layout.State.Changed(a6)
 	moveq #1, d1

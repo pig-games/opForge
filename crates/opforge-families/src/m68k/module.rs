@@ -67,6 +67,31 @@ impl FamilyModule for Motorola68000FamilyModule {
         super::package_programs::semantic_programs()
     }
 
+    fn operand_source_forms(
+        &self,
+    ) -> Result<Vec<package::OperandSourceFormDescriptor>, package::OpcpuCodecError> {
+        Ok([
+            ("cas2", 0),
+            ("cas2", 1),
+            ("cas2", 2),
+            ("divs", 1),
+            ("divu", 1),
+            ("divsl", 1),
+            ("divul", 1),
+        ]
+        .into_iter()
+        .map(|(mnemonic, operand)| package::OperandSourceFormDescriptor {
+            owner: types::hierarchy::ScopedOwner::Family("motorola68000".into()),
+            mnemonic: mnemonic.into(),
+            qualifier: package::OperandSourceQualifier::Any,
+            operand,
+            form: package::OperandSourceForm::OuterSeparatedCall {
+                separator: 5,
+                callee: ".pair".into(),
+            },
+        })
+        .collect())
+    }
     fn operand_record_programs(
         &self,
     ) -> Result<Vec<package::OperandRecordProgramDescriptor>, package::OpcpuCodecError> {

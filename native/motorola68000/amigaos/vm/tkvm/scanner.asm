@@ -6,63 +6,10 @@
 	.pub
 	.use opforge.vm.tkvm.demo_program
 	.use opforge.vm.tkvm.char_predicates
+	.use opforge.vm.tkvm.abi as abi
 	.use opforge.vm.tkvm.state
 
-TK_STATUS_SUCCESS               = 0
-TK_STATUS_TOKEN_OVERFLOW        = 2
-TK_STATUS_LEXEME_OVERFLOW       = 3
-TK_STATUS_VM_FAILURE            = 4
-TK_STATUS_INVALID_PROGRAM       = 6
-
-TK_VM_FAILURE_KIND_FAIL         = 1
-
-TK_KIND_IDENTIFIER              = 0
-TK_KIND_NUMBER                  = 2
-TK_KIND_STRING                  = 3
-TK_KIND_COMMA                   = 4
-TK_KIND_COLON                   = 5
-TK_KIND_DOLLAR                  = 6
-TK_KIND_DOT                     = 7
-TK_KIND_HASH                    = 8
-TK_KIND_QUESTION                = 9
-TK_KIND_OPEN_BRACKET            = 10
-TK_KIND_CLOSE_BRACKET           = 11
-TK_KIND_OPEN_BRACE              = 12
-TK_KIND_CLOSE_BRACE             = 13
-TK_KIND_OPEN_PAREN              = 14
-TK_KIND_CLOSE_PAREN             = 15
-TK_KIND_OP_RANGE                = 16
-TK_KIND_OP_RANGE_INCLUSIVE      = 17
-TK_KIND_OP_PLUS                 = 18
-TK_KIND_OP_MINUS                = 19
-TK_KIND_OP_MULTIPLY             = 20
-TK_KIND_OP_POWER                = 21
-TK_KIND_OP_DIVIDE               = 22
-TK_KIND_OP_MOD                  = 23
-TK_KIND_OP_SHL                  = 24
-TK_KIND_OP_SHR                  = 25
-TK_KIND_OP_BIT_NOT              = 26
-TK_KIND_OP_LOGIC_NOT            = 27
-TK_KIND_OP_BIT_AND              = 28
-TK_KIND_OP_BIT_OR               = 29
-TK_KIND_OP_BIT_XOR              = 30
-TK_KIND_OP_LOGIC_AND            = 31
-TK_KIND_OP_LOGIC_OR             = 32
-TK_KIND_OP_LOGIC_XOR            = 33
-TK_KIND_OP_EQ                   = 34
-TK_KIND_OP_NE                   = 35
-TK_KIND_OP_GE                   = 36
-TK_KIND_OP_GT                   = 37
-TK_KIND_OP_LE                   = 38
-TK_KIND_OP_LT                   = 39
-TK_KIND_AT                      = 40
-
-LOCAL_CURRENT_BYTE              = 0
-LOCAL_PENDING_KIND              = 4
-LOCAL_PENDING_START             = 8
-LOCAL_PENDING_END               = 12
-LOCAL_PENDING_LEX_LEN           = 16
-LOCAL_TEMP_U32                  = 20
+	.include "local_frame.i"
 
 	.section code, kind=code
 	.pub
@@ -84,7 +31,7 @@ LOCAL_TEMP_U32                  = 20
 ; Commit the pending token metadata and staged lexeme bytes into the native token buffer.
 ; Inputs: A2 = LOCAL_* frame base; A5 = token buffer base; D1 = token count;
 ; D3 = scratch bytes used; D5 = token capacity; D6 = scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS or an overflow status; D1 incremented on
+; Outputs: D0 = abi.STATUS_SUCCESS or an overflow status; D1 incremented on
 ; success; D3 advanced by the pending lexeme length on success; D2 = failing
 ; start column on overflow.
 ; Clobbers: A0-A1/CCR.
@@ -123,7 +70,7 @@ commitPendingToken	.block
 	add.l LOCAL_PENDING_LEX_LEN(a2), d3
 	.TOKEN_WORK #1, #1
 	.TOKEN_WORK #2, LOCAL_PENDING_LEX_LEN(a2)
-	moveq #TK_STATUS_SUCCESS, d0
+	moveq #abi.STATUS_SUCCESS, d0
 	.TOKEN_SCOPE_END #1
 	rts
 
@@ -132,16 +79,62 @@ commitPendingToken	.block
 ; failures to the token currently being scanned rather than the following byte.
 pendingTokenOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_TOKEN_OVERFLOW, d0
+	moveq #abi.STATUS_TOKEN_OVERFLOW, d0
 	.TOKEN_SCOPE_END #1
 	rts
 
 pendingLexemeOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	.TOKEN_SCOPE_END #1
 	rts
 	.bend  ; commitPendingToken
+
+; Apply package case policy to generic EmitToken identifier/register payloads.
+; Inputs: A2=pending frame,A6=scratch,D3=used bytes,D6=scratch capacity.
+; Other kinds are unchanged.
+; Clobbers: D0/A0/CCR. Preserves pending length, source spans and live counters.
+; CCR unspecified. Invalid extents are left for commitPendingToken to reject.
+normalizePendingCase	.block
+	cmpi.w #abi.KIND_REGISTER, LOCAL_PENDING_KIND(a2)
+	bhi.w done
+	cmpi.w #abi.CASE_PRESERVE, state.TkvmCaseRule
+	beq.w done
+	move.l d3, d0
+	add.l LOCAL_PENDING_LEX_LEN(a2), d0
+	bcs.w done
+	cmp.l d6, d0
+	bhi.w done
+	move.l LOCAL_PENDING_LEX_LEN(a2), d0
+	beq.w done
+	movea.l a6, a0
+	adda.l d3, a0
+	cmpi.w #abi.CASE_UPPER, state.TkvmCaseRule
+	beq.w upper
+lower
+	cmpi.b #'A', (a0)
+	blo.w lowerNext
+	cmpi.b #'Z', (a0)
+	bhi.w lowerNext
+	ori.b #$20, (a0)
+lowerNext
+	addq.l #1, a0
+	subq.l #1, d0
+	bne.w lower
+	bra.w done
+upper
+	cmpi.b #'a', (a0)
+	blo.w upperNext
+	cmpi.b #'z', (a0)
+	bhi.w upperNext
+	andi.b #$df, (a0)
+upperNext
+	addq.l #1, a0
+	subq.l #1, d0
+	bne.w upper
+done
+	rts
+	.bend  ; normalizePendingCase
 
 ; ---------------------------------------------------------------------------
 ; Scanner helpers.
@@ -150,52 +143,77 @@ pendingLexemeOverflow
 ; tokenizer_runtime_utils.rs. Each helper advances D2 as the live source cursor,
 ; populates LOCAL_PENDING_* metadata, stages lexeme bytes into the scratch
 ; buffer, then commits a token record.
-; ---------------------------------------------------------------------------
-; Scan one identifier token from the current source cursor.
-; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
-; D2 = source cursor; D3 = scratch bytes used; D4 = source length; D6 =
-; scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS or an overflow status; D2 advanced past the
-; identifier; D1/D3 updated by commitPendingToken on success.
-; Clobbers: A0/CCR.
-; CCR: reflects D0 on return.
-scanIdentifierToken	.block
-	; Identifier scan is the native mirror of vm_scan_identifier_token():
-	; walk identifier-continue bytes, lowercase ASCII letters for the demo
-	; policy, then emit one identifier record backed by scratch bytes.
-	move.l d2, LOCAL_PENDING_START(a2)
-	clr.l LOCAL_PENDING_LEX_LEN(a2)
-	movea.l a6, a0
-	adda.l d3, a0
-
+; Expand each policy loop once: default lowercase retains its original hot loop.
+; Policy dispatch happens once per identifier, never once per copied byte.
+SCAN_IDENTIFIER	.macro mode, finished, overflow
 loop
 	; D2 stays as the source cursor, A0 walks the next free scratch byte,
 	; and LOCAL_PENDING_LEX_LEN grows in lockstep so commit can later write
 	; both the source span and scratch payload length into the token record.
 	cmp.l d4, d2
-	bcc done
+	bcc .finished
 	moveq #0, d0
 	.TOKEN_WORK #3, #1
 	move.b 0(a4, d2.l), d0
 	jsr char_predicates.tkvmIsIdentifierContinue  ; mirrors vm_matches_identifier_continue_class()
-	beq done
+	beq .finished
 	move.l d3, d0
 	add.l LOCAL_PENDING_LEX_LEN(a2), d0
 	cmp.l d6, d0
-	bcc pendingLexemeOverflow
+	bcc .overflow
 	moveq #0, d0
 	.TOKEN_WORK #3, #1
 	move.b 0(a4, d2.l), d0
+	.if .mode != abi.CASE_PRESERVE
+	.if .mode == abi.CASE_LOWER
 	cmpi.b #'A', d0
 	blo copyIdentifierByte
 	cmpi.b #'Z', d0
 	bhi copyIdentifierByte
-	ori.b #$20, d0  ; native demo bakes in ASCII-lower identifier normalization used by the Rust bridge tests
+	ori.b #$20, d0
+	.else
+	cmpi.b #'a', d0
+	blo copyIdentifierByte
+	cmpi.b #'z', d0
+	bhi copyIdentifierByte
+	andi.b #$df, d0
+	.endif
+	.endif
 copyIdentifierByte
 	move.b d0, (a0)+
 	addq.l #1, d2
 	addq.l #1, LOCAL_PENDING_LEX_LEN(a2)
 	bra loop
+
+.endmacro
+
+; ---------------------------------------------------------------------------
+; Scan one identifier token from the current source cursor.
+; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
+; D2 = source cursor; D3 = scratch bytes used; D4 = source length; D6 =
+; scratch capacity.
+; Outputs: D0 = abi.STATUS_SUCCESS or an overflow status; D2 advanced past the
+; identifier; D1/D3 updated by commitPendingToken on success.
+; Clobbers: A0/CCR.
+; CCR: reflects D0 on return.
+scanIdentifierToken	.block
+	; Identifier scan is the native mirror of vm_scan_identifier_token():
+	; walk identifier-continue bytes using the installed package case policy,
+	; then emit one identifier record backed by scratch bytes.
+	move.l d2, LOCAL_PENDING_START(a2)
+	clr.l LOCAL_PENDING_LEX_LEN(a2)
+	movea.l a6, a0
+	adda.l d3, a0
+
+	cmpi.w #abi.CASE_PRESERVE, state.TkvmCaseRule
+	beq.w preserveCase
+	cmpi.w #abi.CASE_UPPER, state.TkvmCaseRule
+	beq.w upperCase
+	.SCAN_IDENTIFIER abi.CASE_LOWER, done, pendingLexemeOverflow
+preserveCase
+	.SCAN_IDENTIFIER abi.CASE_PRESERVE, done, pendingLexemeOverflow
+upperCase
+	.SCAN_IDENTIFIER abi.CASE_UPPER, done, pendingLexemeOverflow
 
 done
 	; Match vm_scan_identifier_token(): a trailing prime belongs to the
@@ -216,14 +234,14 @@ done
 commit
 	; Identifier spans are half-open in cursor space and become 1-based only
 	; when commitPendingToken serializes them into the native record.
-	move.w #TK_KIND_IDENTIFIER, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_IDENTIFIER, LOCAL_PENDING_KIND(a2)
 	move.l d2, LOCAL_PENDING_END(a2)
 	jsr commitPendingToken
 	rts
 
 pendingLexemeOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
 	.bend  ; scanIdentifierToken
 
@@ -231,7 +249,7 @@ pendingLexemeOverflow
 ; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
 ; D2 = source cursor; D3 = scratch bytes used; D4 = source length; D6 =
 ; scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS or an overflow status; D2 advanced past the
+; Outputs: D0 = abi.STATUS_SUCCESS or an overflow status; D2 advanced past the
 ; scanned number body; D1/D3 updated by commitPendingToken on success.
 ; Clobbers: A0/CCR.
 ; CCR: reflects D0 on return.
@@ -277,14 +295,14 @@ acceptByte
 	bra loop
 
 done
-	move.w #TK_KIND_NUMBER, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_NUMBER, LOCAL_PENDING_KIND(a2)
 	move.l d2, LOCAL_PENDING_END(a2)
 	jsr commitPendingToken
 	rts
 
 pendingLexemeOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
 	.bend  ; scanNumberToken
 
@@ -292,8 +310,8 @@ pendingLexemeOverflow
 ; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
 ; D2 = source cursor at the opening quote; D3 = scratch bytes used; D4 = source
 ; length; D6 = scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS, TK_STATUS_LEXEME_OVERFLOW, or
-; TK_STATUS_VM_FAILURE; D2 advanced past the closing delimiter on success;
+; Outputs: D0 = abi.STATUS_SUCCESS, abi.STATUS_LEXEME_OVERFLOW, or
+; abi.STATUS_VM_FAILURE; D2 advanced past the closing delimiter on success;
 ; D1/D3 updated by commitPendingToken on success.
 ; Clobbers: A0/D1/CCR.
 ; CCR: reflects D0 on return.
@@ -412,7 +430,7 @@ close
 	; D2 is advanced past the closing delimiter before commit so the source
 	; span matches the Rust token span semantics for quoted strings.
 	addq.l #1, d2
-	move.w #TK_KIND_STRING, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_STRING, LOCAL_PENDING_KIND(a2)
 	move.l d2, LOCAL_PENDING_END(a2)
 	jsr commitPendingToken
 	rts
@@ -420,12 +438,12 @@ close
 ; Unterminated strings and malformed escape sequences both collapse to the same
 ; VM malformedString status in this first native slice.
 malformedString
-	moveq #TK_STATUS_VM_FAILURE, d0
+	moveq #abi.STATUS_VM_FAILURE, d0
 	rts
 
 pendingLexemeOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
 
 	.bend  ; scanStringToken
@@ -437,10 +455,10 @@ pendingLexemeOverflow
 ; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
 ; D2 = source cursor; D3 = scratch bytes used; D4 = source length; D6 =
 ; scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS, TK_STATUS_LEXEME_OVERFLOW,
-; TK_STATUS_VM_FAILURE, or TK_STATUS_INVALID_PROGRAM; D2 advanced past the
+; Outputs: D0 = abi.STATUS_SUCCESS, abi.STATUS_LEXEME_OVERFLOW,
+; abi.STATUS_VM_FAILURE, or abi.STATUS_INVALID_PROGRAM; D2 advanced past the
 ; consumed symbol or prefixed number; D1/D3 updated by downstream helpers on
-; success.
+; success. Records the earliest consumed comment start in LOCAL_CODE_END.
 ; Clobbers: A0-A1/D0/CCR.
 ; CCR: reflects D0 on return.
 scanSymbolToken	.block
@@ -505,14 +523,18 @@ scanSymbolToken	.block
 	beq lessLike
 	cmpi.b #'>', d0
 	beq greaterLike
-	move.w #TK_VM_FAILURE_KIND_FAIL, state.TkvmLastFailureKind
+	move.w #abi.FAILURE_FAIL, state.TkvmLastFailureKind
 	move.w d0, state.TkvmLastFailureOperand
-	moveq #TK_STATUS_VM_FAILURE, d0
+	moveq #abi.STATUS_VM_FAILURE, d0
 	rts
 
 commentToEol
+	cmp.l LOCAL_CODE_END(a2), d2
+	bcc commentEndRecorded
+	move.l d2, LOCAL_CODE_END(a2)
+commentEndRecorded
 	move.l d4, d2  ; comments consume the rest of the line and emit no token, matching vm_scan_symbol_token()
-	moveq #TK_STATUS_SUCCESS, d0
+	moveq #abi.STATUS_SUCCESS, d0
 	rts
 
 dotLike
@@ -531,7 +553,7 @@ dotLike
 	cmpi.b #'=', 0(a4, d2.l)
 	bne stageRange
 	addq.l #1, d2
-	move.w #TK_KIND_OP_RANGE_INCLUSIVE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_RANGE_INCLUSIVE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexRangeInclusive, a0
 	moveq #3, d0
 	bra stageAndCommitSymbol
@@ -539,13 +561,13 @@ dotLike
 stageRange
 	; '..' and '..=' share the same entry path so the inclusive form only
 	; needs one extra lookahead byte and a different fixed lexeme template.
-	move.w #TK_KIND_OP_RANGE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_RANGE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexRange, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageDot
-	move.w #TK_KIND_DOT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_DOT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexDot, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -566,7 +588,7 @@ dollarOrPrefixedNumber
 	rts
 
 stageDollar
-	move.w #TK_KIND_DOLLAR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_DOLLAR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexDollar, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -592,14 +614,14 @@ percentAsNumber
 	rts
 
 stagePercent
-	move.w #TK_KIND_OP_MOD, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_MOD, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexMod, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageHash
 	addq.l #1, d2
-	move.w #TK_KIND_HASH, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_HASH, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexHash, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -610,84 +632,84 @@ stageQuestion
 	; lexeme bytes, set the lexeme length, then funnel through the shared
 	; stage-and-commit tail.
 	addq.l #1, d2
-	move.w #TK_KIND_QUESTION, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_QUESTION, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexQuestion, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageAt
 	addq.l #1, d2
-	move.w #TK_KIND_AT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_AT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexAt, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageOpenBracket
 	addq.l #1, d2
-	move.w #TK_KIND_OPEN_BRACKET, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OPEN_BRACKET, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexOpenBracket, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageCloseBracket
 	addq.l #1, d2
-	move.w #TK_KIND_CLOSE_BRACKET, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_CLOSE_BRACKET, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexCloseBracket, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageOpenBrace
 	addq.l #1, d2
-	move.w #TK_KIND_OPEN_BRACE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OPEN_BRACE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexOpenBrace, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageCloseBrace
 	addq.l #1, d2
-	move.w #TK_KIND_CLOSE_BRACE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_CLOSE_BRACE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexCloseBrace, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageComma
 	addq.l #1, d2
-	move.w #TK_KIND_COMMA, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_COMMA, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexComma, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageColon
 	addq.l #1, d2
-	move.w #TK_KIND_COLON, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_COLON, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexColon, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageOpenParen
 	addq.l #1, d2
-	move.w #TK_KIND_OPEN_PAREN, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OPEN_PAREN, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexOpenParen, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageCloseParen
 	addq.l #1, d2
-	move.w #TK_KIND_CLOSE_PAREN, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_CLOSE_PAREN, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexCloseParen, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stagePlus
 	addq.l #1, d2
-	move.w #TK_KIND_OP_PLUS, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_PLUS, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexPlus, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageMinus
 	addq.l #1, d2
-	move.w #TK_KIND_OP_MINUS, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_MINUS, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexMinus, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -702,28 +724,28 @@ scanStarLike
 	beq stagePower
 
 stageMultiply
-	move.w #TK_KIND_OP_MULTIPLY, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_MULTIPLY, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexMultiply, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stagePower
 	addq.l #1, d2
-	move.w #TK_KIND_OP_POWER, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_POWER, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexPower, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageDivide
 	addq.l #1, d2
-	move.w #TK_KIND_OP_DIVIDE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_DIVIDE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexDivide, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
 
 stageBitNot
 	addq.l #1, d2
-	move.w #TK_KIND_OP_BIT_NOT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_BIT_NOT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexBitNot, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -742,7 +764,7 @@ equalLike
 stageEq
 	; The canonical fixed lexeme is always "==" for equality so report output
 	; normalizes '=' and '==' into one operator surface.
-	move.w #TK_KIND_OP_EQ, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_EQ, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexEq, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
@@ -756,7 +778,7 @@ bangLike
 	cmpi.b #'=', 0(a4, d2.l)
 	bne stageLogicNot
 	addq.l #1, d2
-	move.w #TK_KIND_OP_NE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_NE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexNe, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
@@ -764,7 +786,7 @@ bangLike
 stageLogicNot
 	; Unlike equality, logical-not preserves its single-byte spelling in the
 	; report/output surface because '!' and '!=' are distinct token kinds.
-	move.w #TK_KIND_OP_LOGIC_NOT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LOGIC_NOT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLogicNot, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -778,13 +800,13 @@ andLike
 	cmpi.b #'&', 0(a4, d2.l)
 	bne stageBitAnd
 	addq.l #1, d2
-	move.w #TK_KIND_OP_LOGIC_AND, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LOGIC_AND, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLogicAnd, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageBitAnd
-	move.w #TK_KIND_OP_BIT_AND, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_BIT_AND, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexBitAnd, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -798,13 +820,13 @@ orLike
 	cmpi.b #'|', 0(a4, d2.l)
 	bne bitOr
 	addq.l #1, d2
-	move.w #TK_KIND_OP_LOGIC_OR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LOGIC_OR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLogicOr, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 bitOr
-	move.w #TK_KIND_OP_BIT_OR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_BIT_OR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexBitOr, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -819,13 +841,13 @@ caretLike
 	cmpi.b #'^', 0(a4, d2.l)
 	bne stageBitXor
 	addq.l #1, d2
-	move.w #TK_KIND_OP_LOGIC_XOR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LOGIC_XOR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLogicXor, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageBitXor
-	move.w #TK_KIND_OP_BIT_XOR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_BIT_XOR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexBitXor, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -848,21 +870,21 @@ lessLike
 
 stageShl
 	addq.l #1, d2
-	move.w #TK_KIND_OP_SHL, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_SHL, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexShl, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageLe
 	addq.l #1, d2
-	move.w #TK_KIND_OP_LE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLe, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageAltNe
 	addq.l #1, d2
-	move.w #TK_KIND_OP_NE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_NE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexNe, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
@@ -870,7 +892,7 @@ stageAltNe
 stageLt
 	; The family labels above all converge here with a fully-chosen token
 	; kind and lexeme template, so the commit tail can stay generic.
-	move.w #TK_KIND_OP_LT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_LT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexLt, a0
 	moveq #1, d0
 	bra stageAndCommitSymbol
@@ -890,20 +912,20 @@ greaterLike
 
 stageShr
 	addq.l #1, d2
-	move.w #TK_KIND_OP_SHR, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_SHR, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexShr, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageGe
 	addq.l #1, d2
-	move.w #TK_KIND_OP_GE, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_GE, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexGe, a0
 	moveq #2, d0
 	bra stageAndCommitSymbol
 
 stageGt
-	move.w #TK_KIND_OP_GT, LOCAL_PENDING_KIND(a2)
+	move.w #abi.KIND_OP_GT, LOCAL_PENDING_KIND(a2)
 	lea demo_program.LexGt, a0
 	moveq #1, d0
 
@@ -922,7 +944,7 @@ stageAndCommitSymbolDone
 ; not allow, such as the unsupported '**' power operator.
 symbolInvalidProgram
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_INVALID_PROGRAM, d0
+	moveq #abi.STATUS_INVALID_PROGRAM, d0
 	rts
 	.bend  ; scanSymbolToken
 
@@ -933,7 +955,7 @@ symbolInvalidProgram
 ; known upfront and does not need to be copied from the source buffer.
 ; Inputs: A0 = fixed lexeme bytes; A2 = LOCAL_* frame base; A6 = scratch base;
 ; D0 = fixed lexeme length; D3 = scratch bytes used; D6 = scratch capacity.
-; Outputs: D0 = TK_STATUS_SUCCESS or TK_STATUS_LEXEME_OVERFLOW; LOCAL_PENDING_LEX_LEN
+; Outputs: D0 = abi.STATUS_SUCCESS or abi.STATUS_LEXEME_OVERFLOW; LOCAL_PENDING_LEX_LEN
 ; updated to the fixed lexeme length; D2 = failing start column on overflow.
 ; Clobbers: A1/CCR.
 ; CCR: reflects D0 on return.
@@ -954,12 +976,12 @@ stageFixedLexemeLoop
 	bra stageFixedLexemeLoop
 
 stageFixedLexemeDone
-	moveq #TK_STATUS_SUCCESS, d0
+	moveq #abi.STATUS_SUCCESS, d0
 	rts
 
 pendingLexemeOverflow
 	move.l LOCAL_PENDING_START(a2), d2
-	moveq #TK_STATUS_LEXEME_OVERFLOW, d0
+	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
 	.bend  ; stageFixedLexeme
 

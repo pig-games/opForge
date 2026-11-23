@@ -1,9 +1,10 @@
 //! Component proof for the actual native package validator, independent of CLI loading.
 use super::*;
-use std::path::{Path, PathBuf};
+use crate::native_runtime_package::{DICTIONARY_CAPACITY, NAME_DOMAIN};
+use std::path::PathBuf;
 
-const BRANCH_PLAN_OFFSET: usize = 220;
-const BRANCH_PLAN_BYTES_OFFSET: usize = 224;
+const BRANCH_PLAN_OFFSET: usize = 204;
+const BRANCH_PLAN_BYTES_OFFSET: usize = 208;
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -26,6 +27,19 @@ impl Drop for Scratch {
     }
 }
 
+fn cpu_argument_entry(wire: &[u8]) -> usize {
+    let mut entry = u32::from_be_bytes(wire[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_be_bytes(wire[12..16].try_into().unwrap());
+    for _ in 0..count {
+        if wire[entry + 5] == 32 {
+            return entry;
+        }
+        let length = u16::from_be_bytes(wire[entry..entry + 2].try_into().unwrap()) as usize;
+        entry += (6 + length).next_multiple_of(2);
+    }
+    panic!("package has no CPU argument facet");
+}
+
 fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     let core = RuntimeModelCore::from_registry(&default_registry()).unwrap();
     let resolved = core.resolve_pipeline("m68030", None).unwrap();
@@ -33,7 +47,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     let rows = u32::from_be_bytes(valid[16..20].try_into().unwrap()) as usize;
     let count = u32::from_be_bytes(valid[20..24].try_into().unwrap()) as usize;
     assert!(count > 0);
-    assert_eq!(&valid[..4], b"BS38");
+    assert_eq!(&valid[..4], b"BS52");
     assert!(rows + count * crate::native_runtime_package::ROW <= valid.len());
     assert_eq!(&valid[rows + 34..rows + 36], &[0, 0]);
     assert!(valid[rows + 32] <= 11);
@@ -52,6 +66,134 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         ("nonzero-row-reserved", reserved, 1),
         ("invalid-third-form", form, 1),
     ];
+    let programs = u32::from_be_bytes(valid[32..36].try_into().unwrap()) as usize;
+    let program_offset = programs + crate::native_runtime_package::PROGRAM_OFFSET;
+    let program_length = programs + crate::native_runtime_package::PROGRAM_LENGTH;
+    assert_ne!(u32::from_be_bytes(valid[28..32].try_into().unwrap()), 0);
+    assert_ne!(u32::from_be_bytes(valid[36..40].try_into().unwrap()), 0);
+    let runtime_bytes = u32::from_be_bytes(valid[72..76].try_into().unwrap());
+    for (name, offset, value) in [
+        ("dictionary-capacity-too-large", DICTIONARY_CAPACITY, 65536),
+        (
+            "dictionary-capacity-below-count",
+            DICTIONARY_CAPACITY,
+            u32::from_be_bytes(valid[12..16].try_into().unwrap()) - 1,
+        ),
+        ("register-count-too-large", 28, 65536),
+        ("register-table-header-overlap", 24, 4),
+        ("register-table-odd-offset", 24, 1),
+        ("register-table-at-runtime-end", 24, runtime_bytes),
+        ("register-table-span-overflow", 24, u32::MAX - 1),
+        ("program-count-too-large", 36, 65536),
+        ("program-table-header-overlap", 32, 4),
+        ("program-table-odd-offset", 32, 1),
+        ("program-table-at-runtime-end", 32, runtime_bytes),
+        ("program-table-span-overflow", 32, u32::MAX - 1),
+        ("program-body-header-overlap", program_offset, 4),
+        ("program-body-odd-offset", program_offset, 1),
+        ("program-body-at-runtime-end", program_offset, runtime_bytes),
+        ("program-body-span-overflow", program_offset, u32::MAX - 1),
+        ("program-body-empty", program_length, 0),
+        ("program-body-length-overflow", program_length, u32::MAX),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    for (name, kind) in [("program-kind-zero", 0u16), ("program-kind-unknown", 8)] {
+        let mut malformed = valid.clone();
+        malformed[programs..programs + 2].copy_from_slice(&kind.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    let mut old_container = valid.clone();
+    old_container[..4].copy_from_slice(b"BS42");
+    cases.push(("obsolete-container", old_container, 1));
+    let mut invalid_domain = valid.clone();
+    invalid_domain[NAME_DOMAIN..NAME_DOMAIN + 8].fill(0);
+    cases.push(("missing-name-domain", invalid_domain, 1));
+    let entry = cpu_argument_entry(&valid);
+    for (name, offset, value) in [
+        ("qualified-cpu-argument", entry + 4, 1),
+        ("mixed-cpu-argument-role", entry + 5, 33),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[offset] = value;
+        cases.push((name, malformed, 1));
+    }
+    let tokenizer = u32::from_be_bytes(valid[40..44].try_into().unwrap()) as usize;
+    for (name, offset, value) in [
+        ("tokenizer-no-states", tokenizer + 2, 0u16),
+        ("tokenizer-start-out-of-bounds", tokenizer, u16::MAX),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    for (name, mode) in [
+        ("tokenizer-case-unknown", 3u16),
+        ("tokenizer-case-max", u16::MAX),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[tokenizer + crate::native_runtime_package::TOKENIZER_CASE_RULE
+            ..tokenizer + crate::native_runtime_package::TOKENIZER_CASE_RULE + 2]
+            .copy_from_slice(&mode.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    let states =
+        u16::from_be_bytes(valid[tokenizer + 2..tokenizer + 4].try_into().unwrap()) as usize;
+    let tokenizer_bytes = u32::from_be_bytes(valid[44..48].try_into().unwrap()) as usize;
+    let body_bytes = tokenizer_bytes - 10 - states * 4;
+    for (name, offset, value) in [
+        ("tokenizer-zero-budget", tokenizer + 6, 0u32),
+        ("tokenizer-negative-budget", tokenizer + 6, u32::MAX),
+        (
+            "tokenizer-first-state-at-end",
+            tokenizer + 10,
+            body_bytes as u32,
+        ),
+        (
+            "tokenizer-last-state-past-end",
+            tokenizer + 10 + (states - 1) * 4,
+            u32::MAX,
+        ),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    let loop_program = u32::from_be_bytes(valid[196..200].try_into().unwrap()) as usize;
+    for (name, offset, program_offset, value) in [
+        ("for-name-out-of-bounds", 66, loop_program + 1, name_count),
+        (
+            "endfor-name-out-of-bounds",
+            98,
+            loop_program + 5,
+            name_count,
+        ),
+        (
+            "for-endfor-identical",
+            98,
+            loop_program + 5,
+            u16::from_be_bytes(valid[66..68].try_into().unwrap()),
+        ),
+    ] {
+        let mut malformed = valid.clone();
+        // Keep header/program agreement so rejection proves the range or
+        // distinct-name invariant rather than the existing agreement check.
+        malformed[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+        malformed[program_offset..program_offset + 2].copy_from_slice(&value.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    let metadata = u32::from_be_bytes(valid[136..140].try_into().unwrap()) as usize;
+    for (name, offset, value) in [
+        ("metadata-invalid-opcode", metadata, 255u8),
+        ("metadata-nonzero-reserved", metadata + 1, 1),
+        ("metadata-invalid-row-context", metadata + 8 + 2, 0),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[offset] = value;
+        cases.push((name, malformed, 1));
+    }
     let role_row = (0..count)
         .map(|index| rows + index * crate::native_runtime_package::ROW)
         .find(|row| u16::from_be_bytes(valid[row + 36..row + 38].try_into().unwrap()) != 0)
@@ -79,31 +221,31 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         cases.push((name, malformed, 1));
     }
     for (name, offset, value) in [
-        ("expression-absent", 200, 0),
-        ("expression-header-overlap", 200, 206),
-        ("expression-odd-offset", 200, 209),
-        ("expression-past-runtime", 200, valid.len() as u32),
-        ("expression-empty", 204, 0),
-        ("expression-too-large", 204, 65536),
-        ("expression-span-overflow", 204, u32::MAX),
+        ("expression-absent", 184, 0),
+        ("expression-header-overlap", 184, 206),
+        ("expression-odd-offset", 184, 209),
+        ("expression-past-runtime", 184, valid.len() as u32),
+        ("expression-empty", 188, 0),
+        ("expression-too-large", 188, 65536),
+        ("expression-span-overflow", 188, u32::MAX),
     ] {
         let mut malformed = valid.clone();
         malformed[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
         cases.push((name, malformed, 1));
     }
     for (name, offset, value) in [
-        ("builtin-name-out-of-bounds", 208, u16::MAX),
-        ("builtin-reserved", 210, 1),
+        ("builtin-name-out-of-bounds", 192, u16::MAX),
+        ("builtin-reserved", 194, 1),
     ] {
         let mut malformed = valid.clone();
         malformed[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
         cases.push((name, malformed, 1));
     }
-    let loop_offset = u32::from_be_bytes(valid[212..216].try_into().unwrap()) as usize;
-    assert_eq!(u32::from_be_bytes(valid[216..220].try_into().unwrap()), 17);
+    let loop_offset = u32::from_be_bytes(valid[196..200].try_into().unwrap()) as usize;
+    assert_eq!(u32::from_be_bytes(valid[200..204].try_into().unwrap()), 17);
     let mut odd = valid.clone();
     odd[loop_offset + 1..loop_offset + 18].copy_from_slice(&valid[loop_offset..loop_offset + 17]);
-    odd[212..216].copy_from_slice(&((loop_offset + 1) as u32).to_be_bytes());
+    odd[196..200].copy_from_slice(&((loop_offset + 1) as u32).to_be_bytes());
     cases.push(("loop-odd-offset", odd, 1));
     let branch_offset = u32::from_be_bytes(
         valid[BRANCH_PLAN_OFFSET..BRANCH_PLAN_OFFSET + 4]
@@ -150,9 +292,9 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         .copy_from_slice(&((branch_bytes - 1) as u32).to_be_bytes());
     cases.push(("branch-truncated-program", branch_truncated, 1));
     for (name, offset, value) in [
-        ("loop-header-overlap", 212, 216u32),
-        ("loop-out-of-bounds", 212, valid.len() as u32),
-        ("loop-truncated-program", 216, 12u32),
+        ("loop-header-overlap", 196, 216u32),
+        ("loop-out-of-bounds", 196, valid.len() as u32),
+        ("loop-truncated-program", 200, 12u32),
     ] {
         let mut malformed = valid.clone();
         malformed[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
@@ -175,7 +317,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         cases.push((name, malformed, 1));
     }
     let mut superseded = valid.clone();
-    superseded[..4].copy_from_slice(b"BS37");
+    superseded[..4].copy_from_slice(b"BS39");
     cases.push(("superseded-package", superseded, 1));
     use crate::native_runtime_package::{STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH};
     for (field, names) in [
@@ -242,6 +384,56 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         malformed[offset..offset + 2].copy_from_slice(&name_count.to_be_bytes());
         cases.push((name, malformed, 1));
     }
+    use crate::native_runtime_package::{OPERAND_SOURCE_BYTES, OPERAND_SOURCE_PLAN};
+    let surface = u32::from_be_bytes(
+        valid[OPERAND_SOURCE_PLAN..OPERAND_SOURCE_PLAN + 4]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    assert!(u16::from_be_bytes(valid[surface + 2..surface + 4].try_into().unwrap()) > 1);
+    for (name, field, value) in [
+        ("operand-source-header-overlap", OPERAND_SOURCE_PLAN, 4),
+        (
+            "operand-source-odd-offset",
+            OPERAND_SOURCE_PLAN,
+            surface as u32 | 1,
+        ),
+        (
+            "operand-source-outside-runtime",
+            OPERAND_SOURCE_PLAN,
+            runtime_bytes,
+        ),
+        ("operand-source-empty", OPERAND_SOURCE_BYTES, 0),
+        ("operand-source-overflow", OPERAND_SOURCE_BYTES, u32::MAX),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[field..field + 4].copy_from_slice(&value.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    for (name, offset, value) in [
+        ("operand-source-opcode", 0, 0),
+        ("operand-source-reserved", 1, 1),
+        ("operand-source-count", 2, 2),
+        ("operand-source-ordinal", 7, 3),
+        ("operand-source-separator", 10, 4),
+        ("operand-source-flags", 11, 4),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[surface + offset] = value;
+        cases.push((name, malformed, 1));
+    }
+    for (name, offset) in [
+        ("operand-source-mnemonic-id", 4),
+        ("operand-source-callee-id", 8),
+    ] {
+        let mut malformed = valid.clone();
+        malformed[surface + offset..surface + offset + 2]
+            .copy_from_slice(&name_count.to_be_bytes());
+        cases.push((name, malformed, 1));
+    }
+    let mut overlap = valid.clone();
+    overlap[surface + 12..surface + 20].copy_from_slice(&valid[surface + 4..surface + 12]);
+    cases.push(("operand-source-overlap", overlap, 1));
     cases.push((
         "truncated-current-header",
         valid[..crate::native_runtime_package::HEADER - 1].to_vec(),
@@ -250,9 +442,8 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     cases
 }
 
-fn source(root: &Path) -> String {
-    let mut source = String::from(
-        r#".module validation_probe
+fn source() -> &'static str {
+    r#".module validation_probe
 .cpu 68020
 .use opforge.packages.validation as validation
 EXEC_OPEN_LIBRARY = -552
@@ -351,42 +542,8 @@ Payload .res byte,PACKAGE_CAPACITY
 .endsection
 .output "validation-probe.hunk",format=hunk,sections=entry,code,data,bss
 .endmodule
-"#,
-    );
-    let directory = root.join("native/motorola68000/amigaos");
-    for name in [
-        "vm/prvm/abi.asm",
-        "vm/prvm/packed_branch.asm",
-        "vm/prvm/packed_declaration.asm",
-        "vm/prvm/packed_text.asm",
-        "vm/prvm/statement_abi.asm",
-        "vm/prvm/statement_inputs.asm",
-        "vm/prvm/statement_text.asm",
-        "vm/prvm/statement_facets.asm",
-        "vm/prvm/statement_policy.asm",
-        "vm/prvm/statement_request.asm",
-        "vm/prvm/statement_plan.asm",
-        "vm/prvm/statement_compile.asm",
-        "vm/prvm/statement_match.asm",
-        "vm/prvm/statement_head.asm",
-    ] {
-        source.push_str(
-            &std::fs::read_to_string(root.join("native/motorola68000/amigaos").join(name)).unwrap(),
-        );
-        source.push('\n');
-    }
-    for name in [
-        "packages/format.asm",
-        "assembler/layout/state.asm",
-        "platform/memory.asm",
-        "packages/validation.asm",
-    ] {
-        let module = std::fs::read_to_string(directory.join(name)).unwrap();
-        source.push_str(&module);
-        source.push('\n');
-    }
-    source.push_str(".end\n");
-    source
+.end
+"#
 }
 
 #[test]
@@ -399,7 +556,7 @@ fn compact_package_validation_component_fixture_contract() {
         .map(|index| rows + index * crate::native_runtime_package::ROW)
         .find(|row| u16::from_be_bytes(valid[row + 36..row + 38].try_into().unwrap()) != 0)
         .unwrap();
-    let loop_offset = u32::from_be_bytes(valid[212..216].try_into().unwrap()) as usize;
+    let loop_offset = u32::from_be_bytes(valid[196..200].try_into().unwrap()) as usize;
     let branch_offset = u32::from_be_bytes(
         valid[BRANCH_PLAN_OFFSET..BRANCH_PLAN_OFFSET + 4]
             .try_into()
@@ -418,11 +575,104 @@ fn compact_package_validation_component_fixture_contract() {
                 &bytes[loop_offset + 1..loop_offset + 18],
                 &valid[loop_offset..loop_offset + 17]
             );
-            assert!(changed.iter().all(|offset| (212..216).contains(offset)
+            assert!(changed.iter().all(|offset| (196..200).contains(offset)
                 || (loop_offset..loop_offset + 18).contains(offset)));
             continue;
         }
+        if matches!(
+            *name,
+            "for-name-out-of-bounds" | "endfor-name-out-of-bounds" | "for-endfor-identical"
+        ) {
+            let (header, program) = if *name == "for-name-out-of-bounds" {
+                (66..68, loop_offset + 1..loop_offset + 3)
+            } else {
+                (98..100, loop_offset + 5..loop_offset + 7)
+            };
+            assert_eq!(bytes.len(), valid.len(), "{name}");
+            assert_eq!(&bytes[header.clone()], &bytes[program.clone()], "{name}");
+            assert_ne!(&bytes[header.clone()], &valid[header.clone()], "{name}");
+            assert_ne!(&bytes[program.clone()], &valid[program.clone()], "{name}");
+            assert!(
+                changed
+                    .iter()
+                    .all(|offset| header.contains(offset) || program.contains(offset)),
+                "{name}"
+            );
+            for offset in 0..valid.len() {
+                if !header.contains(&offset) && !program.contains(&offset) {
+                    assert_eq!(bytes[offset], valid[offset], "{name}: byte {offset}");
+                }
+            }
+            continue;
+        }
+        let tokenizer = u32::from_be_bytes(valid[40..44].try_into().unwrap()) as usize;
         let field = match *name {
+            "register-count-too-large" => 28..32,
+            "register-table-header-overlap"
+            | "register-table-odd-offset"
+            | "register-table-at-runtime-end"
+            | "register-table-span-overflow" => 24..28,
+            "program-count-too-large" => 36..40,
+            "program-table-header-overlap"
+            | "program-table-odd-offset"
+            | "program-table-at-runtime-end"
+            | "program-table-span-overflow" => 32..36,
+            "program-body-header-overlap"
+            | "program-body-odd-offset"
+            | "program-body-at-runtime-end"
+            | "program-body-span-overflow" => {
+                let programs = u32::from_be_bytes(valid[32..36].try_into().unwrap()) as usize;
+                let offset = programs + crate::native_runtime_package::PROGRAM_OFFSET;
+                offset..offset + 4
+            }
+            "program-body-empty" | "program-body-length-overflow" => {
+                let programs = u32::from_be_bytes(valid[32..36].try_into().unwrap()) as usize;
+                let offset = programs + crate::native_runtime_package::PROGRAM_LENGTH;
+                offset..offset + 4
+            }
+            "program-kind-zero" | "program-kind-unknown" => {
+                let programs = u32::from_be_bytes(valid[32..36].try_into().unwrap()) as usize;
+                programs..programs + 2
+            }
+            "obsolete-container" => 0..4,
+            "missing-name-domain" => NAME_DOMAIN..NAME_DOMAIN + 8,
+            "dictionary-capacity-too-large" | "dictionary-capacity-below-count" => {
+                DICTIONARY_CAPACITY..DICTIONARY_CAPACITY + 4
+            }
+            "qualified-cpu-argument" | "mixed-cpu-argument-role" => {
+                let entry = cpu_argument_entry(valid);
+                let field = if *name == "qualified-cpu-argument" {
+                    4
+                } else {
+                    5
+                };
+                entry + field..entry + field + 1
+            }
+            "tokenizer-no-states" => tokenizer + 2..tokenizer + 4,
+            "tokenizer-start-out-of-bounds" => tokenizer..tokenizer + 2,
+            "tokenizer-case-unknown" | "tokenizer-case-max" => {
+                tokenizer + crate::native_runtime_package::TOKENIZER_CASE_RULE
+                    ..tokenizer + crate::native_runtime_package::TOKENIZER_CASE_RULE + 2
+            }
+            "tokenizer-zero-budget" | "tokenizer-negative-budget" => tokenizer + 6..tokenizer + 10,
+            "tokenizer-first-state-at-end" => tokenizer + 10..tokenizer + 14,
+            "tokenizer-last-state-past-end" => {
+                let states =
+                    u16::from_be_bytes(valid[tokenizer + 2..tokenizer + 4].try_into().unwrap())
+                        as usize;
+                tokenizer + 10 + (states - 1) * 4..tokenizer + 10 + states * 4
+            }
+            "metadata-invalid-opcode"
+            | "metadata-nonzero-reserved"
+            | "metadata-invalid-row-context" => {
+                let metadata = u32::from_be_bytes(valid[136..140].try_into().unwrap()) as usize;
+                let relative = match *name {
+                    "metadata-invalid-opcode" => 0,
+                    "metadata-nonzero-reserved" => 1,
+                    _ => 10,
+                };
+                metadata + relative..metadata + relative + 1
+            }
             "nonzero-row-reserved" => rows + 35..rows + 36,
             "invalid-third-form" => rows + 32..rows + 33,
             "nonzero-role-reserved" => role_row + 38..role_row + 40,
@@ -434,12 +684,12 @@ fn compact_package_validation_component_fixture_contract() {
             "expression-absent"
             | "expression-header-overlap"
             | "expression-odd-offset"
-            | "expression-past-runtime" => 200..204,
-            "expression-empty" | "expression-too-large" | "expression-span-overflow" => 204..208,
-            "builtin-name-out-of-bounds" => 208..210,
-            "builtin-reserved" => 210..212,
-            "loop-header-overlap" | "loop-out-of-bounds" => 212..216,
-            "loop-truncated-program" => 216..220,
+            | "expression-past-runtime" => 184..188,
+            "expression-empty" | "expression-too-large" | "expression-span-overflow" => 188..192,
+            "builtin-name-out-of-bounds" => 192..194,
+            "builtin-reserved" => 194..196,
+            "loop-header-overlap" | "loop-out-of-bounds" => 196..200,
+            "loop-truncated-program" => 200..204,
             "loop-corrupt-opcode" => loop_offset..loop_offset + 1,
             "loop-wrong-head" => loop_offset + 1..loop_offset + 3,
             "loop-name-out-of-bounds" => loop_offset + 3..loop_offset + 5,
@@ -473,6 +723,34 @@ fn compact_package_validation_component_fixture_contract() {
                     ..crate::native_runtime_package::DS_DIRECTIVE + 2
             }
             "superseded-package" => 0..4,
+            name if name.starts_with("operand-source-") => {
+                use crate::native_runtime_package::{OPERAND_SOURCE_BYTES, OPERAND_SOURCE_PLAN};
+                let surface = u32::from_be_bytes(
+                    valid[OPERAND_SOURCE_PLAN..OPERAND_SOURCE_PLAN + 4]
+                        .try_into()
+                        .unwrap(),
+                ) as usize;
+                match name {
+                    "operand-source-header-overlap"
+                    | "operand-source-odd-offset"
+                    | "operand-source-outside-runtime" => {
+                        OPERAND_SOURCE_PLAN..OPERAND_SOURCE_PLAN + 4
+                    }
+                    "operand-source-empty" | "operand-source-overflow" => {
+                        OPERAND_SOURCE_BYTES..OPERAND_SOURCE_BYTES + 4
+                    }
+                    "operand-source-opcode" => surface..surface + 1,
+                    "operand-source-reserved" => surface + 1..surface + 2,
+                    "operand-source-count" => surface + 2..surface + 3,
+                    "operand-source-ordinal" => surface + 7..surface + 8,
+                    "operand-source-separator" => surface + 10..surface + 11,
+                    "operand-source-flags" => surface + 11..surface + 12,
+                    "operand-source-mnemonic-id" => surface + 4..surface + 6,
+                    "operand-source-callee-id" => surface + 8..surface + 10,
+                    "operand-source-overlap" => surface + 12..surface + 20,
+                    _ => panic!("unclassified operand source fixture {name}"),
+                }
+            }
             name if name.starts_with("statement-") => {
                 use crate::native_runtime_package::{
                     STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH,
@@ -517,34 +795,34 @@ fn compact_package_validation_component_fixture_contract() {
     }
 }
 
-#[test]
-fn compact_package_validation_component_host_assembles() {
+fn assemble_probe(scratch: &Scratch) -> Vec<u8> {
     use clap::Parser;
     use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
-    let scratch = Scratch::new();
     let input = scratch.0.join("entry.asm");
-    std::fs::write(&input, source(&workspace_root())).unwrap();
-    // The concatenated real owners retain their debug includes and each include's
-    // own relative dependencies; do not replace them with a partial copied closure.
-    let debug = workspace_root().join("native/motorola68000/amigaos/debug");
+    std::fs::write(&input, source()).unwrap();
+    // Keep the module tree and its relative instrumentation includes intact.
+    let modules = workspace_root().join("native/motorola68000");
+    let includes = modules.join("amigaos");
     let cli = Cli::parse_from([
         "opForge",
         input.to_str().unwrap(),
         "--cpu",
         "68020",
+        "-M",
+        modules.to_str().unwrap(),
         "-I",
-        debug.to_str().unwrap(),
+        includes.to_str().unwrap(),
     ]);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(scratch.0.clone());
     run_with_validated_cli_with_context(&cli, &config)
         .expect("assemble current validator and its shared packed dependencies");
-    assert!(
-        std::fs::metadata(scratch.0.join("validation-probe.hunk"))
-            .unwrap()
-            .len()
-            > 0
-    );
+    std::fs::read(scratch.0.join("validation-probe.hunk")).unwrap()
+}
+
+#[test]
+fn compact_package_validation_component_host_assembles() {
+    assert!(!assemble_probe(&Scratch::new()).is_empty());
 }
 
 #[test]
@@ -554,14 +832,8 @@ fn compact_package_validation_component_fs_uae() {
         run_prebuilt_compact_cli_breadth_from_env, OpforgeNativeCliPackageMode,
         OpforgeNativeCliParityCase, OpforgeNativeCliProof,
     };
-    use clap::Parser;
-    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
-
     let root = workspace_root();
     let scratch = Scratch::new();
-    let source = source(&root);
-    let input = scratch.0.join("entry.asm");
-    std::fs::write(&input, &source).unwrap();
     let mut cases = fixtures();
     let selected = std::env::var("OPFORGE_PACKAGE_VALIDATION_CASES").ok();
     if let Some(names) = &selected {
@@ -576,22 +848,7 @@ fn compact_package_validation_component_fs_uae() {
     });
     assert!(!cases.is_empty());
     assert!(cases.iter().all(|case| case.1.len() < 1048576));
-    // The concatenated real owners retain their debug includes and each include's
-    // own relative dependencies; do not replace them with a partial copied closure.
-    let debug = workspace_root().join("native/motorola68000/amigaos/debug");
-    let cli = Cli::parse_from([
-        "opForge",
-        input.to_str().unwrap(),
-        "--cpu",
-        "68020",
-        "-I",
-        debug.to_str().unwrap(),
-    ]);
-    let mut config = validate_cli(&cli).unwrap();
-    config.out_dir = Some(scratch.0.clone());
-    run_with_validated_cli_with_context(&cli, &config)
-        .expect("assemble one native package validator for all isolated cases");
-    let image = std::fs::read(scratch.0.join("validation-probe.hunk")).unwrap();
+    let image = assemble_probe(&scratch);
     let expected: Vec<_> = cases.iter().map(|case| case.2.to_be_bytes()).collect();
     let requests: Vec<_> = cases
         .iter()

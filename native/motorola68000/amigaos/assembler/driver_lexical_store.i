@@ -20,20 +20,3 @@ done
 	tst.l d0
 	rts
 	.bend  ; configureLexicalStorage
-
-; Seal the active frontend's newly published module range. No binding, import,
-; nominal identity or placement phase runs here. Late readers use numeric copies.
-; D0/CCR=status; all other registers preserved.
-sealLexicalStorage	.block
-	movem.l a0-a3, -(sp)
-	movea.l Front+frontend.Frame.Scratch, a3
-	adda.l #frontend.SCOPE_STATE, a3
-	movea.l scopes.MODULE_STATE+modules.OWNERS_POINTER(a3), a1
-	movea.l scopes.MODULE_STATE+modules.FLAGS_POINTER(a3), a2
-	lea layout.LEXICAL_STATE(a3), a0
-	moveq #modules.PUBLIC+modules.MODULE_ID, d0
-	jsr lexical.seal
-	movem.l (sp)+, a0-a3
-	tst.l d0
-	rts
-	.bend  ; sealLexicalStorage

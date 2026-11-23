@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -37,18 +38,24 @@ DENSE_TELEMETRY_DEFINES = {
     "OPFORGE_TOKEN_DETAIL_TELEMETRY", "OPFORGE_BINDING_DETAIL_TELEMETRY",
     "OPFORGE_TEMPLATE_WORK_TELEMETRY", "OPFORGE_INPUT_TELEMETRY",
 }
-PACKAGE_HEADER_BYTES = 262
-PACKAGE_MAGIC = b"BS38"
+PACKAGE_HEADER_BYTES = 266
+PACKAGE_MAGIC = b"BS52"
+SELF_HOST_TARGET = "m68020--motorola68k"
+CPU_SUPPORT_DIR = "cpu-support"
+SELF_HOST_ARCHIVE = f"{CPU_SUPPORT_DIR}/motorola68000/m68020.opn"
+SELF_HOST_COMMON = f"{CPU_SUPPORT_DIR}/motorola68000/common.opn"
+SELF_HOST_EXTERNAL_ASSETS = (SELF_HOST_ARCHIVE, SELF_HOST_COMMON)
+SELF_HOST_EMBEDDED_ASSET = "embedded/" + SELF_HOST_TARGET + ".bin"
 DECLARATION_PLAN_BYTES = 116  # prvm_packed_declaration.PLAN_BYTES
-BRANCH_PLAN_OFFSET = 220
-BRANCH_PLAN_BYTES_OFFSET = 224
-TEXT_PLAN_OFFSET = 228
-TEXT_PLAN_BYTES_OFFSET = 232
+BRANCH_PLAN_OFFSET = 204
+BRANCH_PLAN_BYTES_OFFSET = 208
+TEXT_PLAN_OFFSET = 212
+TEXT_PLAN_BYTES_OFFSET = 216
 TEXT_PLAN_BYTES = 34
-NAMED_DS_DIRECTIVE_OFFSET = 236
-STATEMENT_COMPILE_OFFSET = 238
-STATEMENT_MATCH_OFFSET = 246
-STATEMENT_HEAD_OFFSET = 254
+NAMED_DS_DIRECTIVE_OFFSET = 220
+STATEMENT_COMPILE_OFFSET = 222
+STATEMENT_MATCH_OFFSET = 230
+STATEMENT_HEAD_OFFSET = 238
 
 
 def hotspot_configuration(defines):
@@ -123,6 +130,126 @@ def native_validation_status(manifest):
             raise ValueError("Inconsistent fresh FS-UAE exact-hunk native validation claim")
         return ("Qualified on FS-UAE for this exact bundle; physical A6000 validation pending.")
     raise ValueError(f"Unknown native validation claim: {validation}")
+
+
+def native_dictionary_digest(contents):
+    hi, lo = 0x811c9dc5, 0x9e3779b9
+    for byte in contents:
+        hi = ((hi ^ byte) * 16777619) & 0xffffffff
+        lo ^= byte
+        lo = (((lo >> 5) | (lo << 27)) + hi) & 0xffffffff
+    return hi, lo
+
+
+DICTIONARY_PREPARATION_OFFSETS = (40, 80, 88, 100, 116, 136, 222, 230, 238)
+
+
+def raw_archive_capsule(capsule, common):
+    start, count = struct.unpack_from(">II", capsule, 8)
+    runtime_bytes = struct.unpack_from(">I", capsule, 72)[0]
+    if start != (runtime_bytes | 0x80000000) or runtime_bytes & 1:
+        raise ValueError("Invalid compact dictionary offset")
+    start = runtime_bytes
+    refs_start = start + 16
+    local_start = refs_start + count * 2
+    if local_start > len(capsule):
+        raise ValueError("Invalid compact dictionary extent")
+    size, hi, lo, local_size = struct.unpack_from(">IIII", capsule, start)
+    local_end = local_start + local_size
+    if ((size, hi, lo) != struct.unpack_from(">III", common, 4)
+            or local_size > 32768 or local_size & 1 or local_end > len(capsule)):
+        raise ValueError("Invalid compact and common dictionary pairing")
+    arenas = [capsule[local_start:local_end], common[16:]]
+    cursors = [0, 0]
+    raw = bytearray(capsule[:start])
+    for (reference,) in struct.iter_unpack(">H", capsule[refs_start:local_start]):
+        arena = reference >> 15
+        cursor = cursors[arena]
+        contents = arenas[arena]
+        if reference & 0x7fff != cursor or len(contents) - cursor < 6:
+            raise ValueError("Invalid ordered dictionary reference")
+        length = struct.unpack_from(">H", contents, cursor)[0]
+        end = cursor + ((6 + length + 1) & ~1)
+        if not length or end > len(contents):
+            raise ValueError("Invalid compact dictionary cell")
+        raw.extend(contents[cursor:end])
+        cursors[arena] = end
+    if cursors != list(map(len, arenas)):
+        raise ValueError("Unused compact dictionary cells")
+    raw_end = len(raw)
+    raw.extend(capsule[local_end:])
+    if len(raw) > 1_048_576:
+        raise ValueError("Invalid raw capsule size")
+    struct.pack_into(">II", raw, 4, len(raw), start)
+    for offset in DICTIONARY_PREPARATION_OFFSETS:
+        address = struct.unpack_from(">I", capsule, offset)[0]
+        if not local_end <= address < len(capsule):
+            raise ValueError("Invalid compact preparation offset")
+        if offset == 40 and address != local_end:
+            raise ValueError("Invalid compact tokenizer offset")
+        struct.pack_into(">I", raw, offset, raw_end + address - local_end)
+    return bytes(raw)
+
+
+def checked_archive_capsule(common, archive, target=SELF_HOST_TARGET):
+    if (not 16 <= len(common) <= 32784 or common[:4] != b"BCM1"
+            or len(common) & 1):
+        raise ValueError("Invalid family common dictionary header")
+    size, hi, lo = struct.unpack_from(">III", common, 4)
+    if size != len(common) - 16 or native_dictionary_digest(common[16:]) != (hi, lo):
+        raise ValueError("Invalid family common dictionary digest")
+
+    if not 8 <= len(archive) <= 0x7fffffff or archive[:4] != b"BFA2" or archive[6:8] != b"\0\0":
+        raise ValueError("Invalid family archive header")
+    count = int.from_bytes(archive[4:6], "big")
+    cursor = 8 + count * 8
+    if count == 0 or cursor > len(archive):
+        raise ValueError("Invalid family archive index")
+    selected = None
+    for row in range(8, cursor, 8):
+        offset = int.from_bytes(archive[row:row + 4], "big")
+        size = int.from_bytes(archive[row + 4:row + 8], "big")
+        if (offset != cursor or not PACKAGE_HEADER_BYTES <= size <= 1_048_576 - 8
+                or size > len(archive) - offset):
+            raise ValueError("Invalid family archive capsule range")
+        cursor = offset + size
+        capsule = archive[offset:cursor]
+        if capsule[:4] != PACKAGE_MAGIC or int.from_bytes(capsule[4:8], "big") != size:
+            raise ValueError("Invalid family archive capsule header")
+        key = int.from_bytes(capsule[108:112], "big")
+        key_size = int.from_bytes(capsule[112:114], "big")
+        runtime_bytes = int.from_bytes(capsule[72:76], "big")
+        if (not PACKAGE_HEADER_BYTES <= key < key + key_size <= runtime_bytes <= size
+                or key_size > 26):
+            raise ValueError("Invalid family archive capsule key")
+        if capsule[key:key + key_size] == target.encode("ascii"):
+            if selected is not None:
+                raise ValueError("Duplicate named m68020 runtime package")
+            selected = capsule
+    if cursor != len(archive):
+        raise ValueError("Unexpected family archive trailing bytes")
+    if selected is None:
+        raise ValueError("Require the named m68020 runtime package in its family archive")
+    return raw_archive_capsule(selected, common)
+
+
+def load_cpu_support_files(bundle, rows):
+    files = {}
+    folded_names = set()
+    for row in rows:
+        name = row["path"]
+        if (not isinstance(name, str)
+                or not re.fullmatch(r"cpu-support/[A-Za-z0-9_-]{1,26}/[A-Za-z0-9_-]{1,26}\.opn", name)
+                or name.lower() in folded_names):
+            raise ValueError(f"Invalid or duplicate CPU-support path: {name}")
+        folded_names.add(name.lower())
+        data = (bundle / name).read_bytes()
+        magic = b"BCM1" if name.endswith("/common.opn") else b"BFA2"
+        if (not data.startswith(magic)
+                or len(data) != row["bytes"] or fnv(data) != row["digest"]):
+            raise ValueError(f"CPU-support file mismatch: {name}")
+        files[name] = data
+    return files
 
 
 def load_bundle(bundle):
@@ -209,10 +336,29 @@ def load_bundle(bundle):
     bootstrap = (bundle / "opforge").read_bytes()
     package_file = manifest.get("runtime_package_file", "p.bin")
     if not isinstance(package_file, str) or not (
-        re.fullmatch(r"(?:packages/)?[A-Za-z0-9_-]+\.bin", package_file)
+        package_file == "src/" + SELF_HOST_EMBEDDED_ASSET
+        or re.fullmatch(r"(?:cpu-support/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.opn|[A-Za-z0-9_-]+\.bin)", package_file)
     ):
         raise ValueError("Unsafe runtime package filename")
-    package = (bundle / package_file).read_bytes()
+    asset_data = (bundle / package_file).read_bytes()
+    archive = asset_data if package_file == SELF_HOST_ARCHIVE else None
+    if archive is not None:
+        if (len(archive) != manifest.get("runtime_archive_bytes")
+                or fnv(archive) != manifest.get("runtime_archive_digest")):
+            raise ValueError("Runtime family archive package mismatch")
+        if manifest.get("runtime_common_file") != SELF_HOST_COMMON:
+            raise ValueError("Require the named family common dictionary")
+        common = (bundle / SELF_HOST_COMMON).read_bytes()
+        if (len(common) != manifest.get("runtime_common_bytes")
+                or fnv(common) != manifest.get("runtime_common_digest")):
+            raise ValueError("Runtime family common dictionary mismatch")
+        package = checked_archive_capsule(common, archive)
+    else:
+        package = asset_data
+    if (archive is not None or "runtime_package_bytes" in manifest) and (
+        len(package) != manifest.get("runtime_package_bytes")
+    ):
+        raise ValueError("Runtime package size mismatch")
     if fnv(oracle) != manifest["release_hunk_digest"]:
         raise ValueError("Release oracle mismatch")
     if fnv(bootstrap) != manifest.get("bootstrap_hunk_digest", manifest["release_hunk_digest"]):
@@ -228,8 +374,8 @@ def load_bundle(bundle):
     runtime_bytes = int.from_bytes(package[72:76], "big")
     if not PACKAGE_HEADER_BYTES <= runtime_bytes <= len(package) or runtime_bytes % 2:
         raise ValueError("Invalid runtime package region")
-    bindings_offset = int.from_bytes(package[160:164], "big")
-    bindings_count = int.from_bytes(package[164:168], "big")
+    bindings_offset = int.from_bytes(package[144:148], "big")
+    bindings_count = int.from_bytes(package[148:152], "big")
     bindings_end = bindings_offset + bindings_count * 8
     if (bindings_offset < PACKAGE_HEADER_BYTES or bindings_offset % 2
             or bindings_count > 65535 or bindings_end > runtime_bytes):
@@ -238,23 +384,22 @@ def load_bundle(bundle):
            for offset in range(bindings_offset, bindings_end, 8)):
         raise ValueError("Invalid member-binding reserved field")
     for label, header_offset, expected_size in (
-        ("head-policy", 168, 4), ("declaration", 180, DECLARATION_PLAN_BYTES)
+        ("head-policy", 152, 4), ("declaration", 164, DECLARATION_PLAN_BYTES)
     ):
         offset = int.from_bytes(package[header_offset:header_offset + 4], "big")
         size = int.from_bytes(package[header_offset + 4:header_offset + 8], "big")
-        version = int.from_bytes(package[header_offset + 8:header_offset + 10], "big")
         reserved = package[header_offset + 10:header_offset + 12]
         if (offset < PACKAGE_HEADER_BYTES or offset % 2 or size != expected_size
-                or offset + size > runtime_bytes or version != 2 or reserved != b"\0\0"):
+                or offset + size > runtime_bytes or reserved != b"\0\0"):
             raise ValueError(f"Invalid {label} program header")
-    expression_offset = int.from_bytes(package[200:204], "big")
-    expression_size = int.from_bytes(package[204:208], "big")
+    expression_offset = int.from_bytes(package[184:188], "big")
+    expression_size = int.from_bytes(package[188:192], "big")
     if (expression_offset < PACKAGE_HEADER_BYTES or expression_offset % 2
             or not 1 <= expression_size <= 65535
             or expression_offset + expression_size > runtime_bytes):
         raise ValueError("Invalid expression program region")
-    loop_offset = int.from_bytes(package[212:216], "big")
-    loop_size = int.from_bytes(package[216:220], "big")
+    loop_offset = int.from_bytes(package[196:200], "big")
+    loop_size = int.from_bytes(package[200:204], "big")
     if (loop_offset < PACKAGE_HEADER_BYTES or loop_offset % 2
             or loop_size != 17 or loop_offset + loop_size > runtime_bytes):
         raise ValueError("Invalid loop-plan program region")
@@ -312,32 +457,34 @@ def load_bundle(bundle):
             raise ValueError(f"Invalid {label} program region")
     files["opforge"] = bootstrap
     if storage == "embedded":
-        offset = int.from_bytes(package[124:128], "big")
-        size = int.from_bytes(package[128:130], "big")
+        offset = int.from_bytes(package[108:112], "big")
+        size = int.from_bytes(package[112:114], "big")
         if offset < PACKAGE_HEADER_BYTES or not 1 <= size <= 26 or offset + size > runtime_bytes:
             raise ValueError("Invalid embedded package identity")
         target = package[offset:offset + size].decode("ascii")
         if target != "m68020--motorola68k" or embedded_packages != [target + ".bin"]:
             raise ValueError("Require exactly the self-host m68020 package embedded")
-        if package_file != target + ".bin":
+        if package_file not in (target + ".bin", "src/" + SELF_HOST_EMBEDDED_ASSET, SELF_HOST_ARCHIVE):
             raise ValueError("Embedded package filename must identify its target")
         if bootstrap.count(package) != 1:
             raise ValueError("Embedded bootstrap must contain the exact package once")
-    else:
-        files[package_file] = package
+    if storage == "external" or archive is not None:
+        files[package_file] = asset_data
+    if archive is not None:
+        files[SELF_HOST_COMMON] = common
     if output_storage == "embedded":
-        if output_packages != [package_file] or set(origins) != {
+        if output_packages != [SELF_HOST_TARGET + ".bin"] or set(origins) != {
             "configured_entry", "generated_catalog", "package_asset"
         }:
             raise ValueError("Require exactly the embedded output package and source origins")
         catalog_path, catalog = origins["generated_catalog"]
         asset_path, asset = origins["package_asset"]
-        if catalog_path != "catalog.i" or asset_path != f"packages/{package_file}":
+        if catalog_path != "catalog.i" or asset_path != SELF_HOST_EMBEDDED_ASSET:
             raise ValueError("Invalid embedded source mapping")
         if asset != package:
             raise ValueError("Embedded source package asset mismatch")
         incbins = re.findall(rb'(?im)^\s*(?:[A-Za-z_][A-Za-z0-9_]*:\s*)?\.incbin\b([^\r\n]*)', catalog)
-        if [operand.strip() for operand in incbins] != [f'"packages/{package_file}"'.encode()]:
+        if [operand.strip() for operand in incbins] != [f'"{SELF_HOST_EMBEDDED_ASSET}"'.encode()]:
             raise ValueError("Embedded catalog must include exactly its package asset")
         if oracle.count(package) != 1:
             raise ValueError("Embedded release oracle must contain the exact package once")
@@ -392,19 +539,8 @@ def load_bundle(bundle):
             catalog = files.get("src/packages/catalog.i")
             if catalog is None or re.search(rb"(?im)^\s*\.incbin\b", catalog):
                 raise ValueError("Source-directed external output requires the native external package catalog")
-            if storage == "embedded":
-                named_asset = "packages/" + package_file
-                if (bundle / named_asset).read_bytes() != package:
-                    raise ValueError("Named output runtime package differs from the verified bootstrap package")
-                files[named_asset] = package
-        if storage == "external":
-            offset = int.from_bytes(package[124:128], "big")
-            size = int.from_bytes(package[128:130], "big")
-            target = b"m68020--motorola68k"
-            if (package_file != "packages/m68020--motorola68k.bin"
-                    or offset < PACKAGE_HEADER_BYTES or size != len(target)
-                    or offset + size > runtime_bytes or package[offset:offset + size] != target):
-                raise ValueError("Source-directed external self-host requires the named m68020 runtime package")
+            if archive is None:
+                raise ValueError("Source-directed external self-host requires the named m68020 runtime package family archive")
     elif storage == "embedded":
         search_options = r"(?: -(?:M|I) src(?:/[A-Za-z0-9_./-]+)?)*"
         command_tail = r"-i (src/[A-Za-z0-9_./-]+) --hunk output\.hunk" + search_options
@@ -423,8 +559,15 @@ def load_bundle(bundle):
     elif (not validated_command.startswith("opforge --runtime-package p.bin -i ")
           or package_file != "p.bin" or native_output_file != "output.hunk"):
         raise ValueError("External-package test requires the named runtime package and Hunk output")
-    if package_file.startswith("packages/"):
-        identity.extend(b"\0runtime-package-path\0" + package_file.encode() + b"\0")
+    cpu_support = load_cpu_support_files(bundle, manifest.get("cpu_support_files", []))
+    if cpu_support and archive is not None and any(
+        cpu_support.get(name) != files[name] for name in SELF_HOST_EXTERNAL_ASSETS
+    ):
+        raise ValueError("CPU-support inventory must include the checked self-host files")
+    files.update(cpu_support)
+    self_host_assets = SELF_HOST_EXTERNAL_ASSETS if archive is not None else ()
+    for name in sorted(cpu_support) or self_host_assets:
+        identity.extend(b"\0runtime-package-input\0" + name.encode() + b"\0" + files[name] + b"\0")
     identity.extend(b"m68020\0" + command.encode() + b"\0" + package + b"\0" + oracle)
     identity.extend(b"\0output-package-storage\0" + output_storage.encode() + b"\0")
     if native_output_file != "output.hunk":
@@ -474,11 +617,13 @@ def verify_files(root, files):
     if "opforge" in files:
         if "p.bin" not in files and (root / "p.bin").exists():
             raise ValueError("Unexpected external package: p.bin")
-        package_root = root / "packages"
-        expected_packages = {name for name in files if name.startswith("packages/")}
+        if (root / "packages").exists():
+            raise ValueError("Unexpected external package: packages")
+        package_root = root / CPU_SUPPORT_DIR
+        expected_packages = {name for name in files if name.startswith(CPU_SUPPORT_DIR + "/")}
         if package_root.exists():
             if not expected_packages or not package_root.is_dir():
-                raise ValueError("Unexpected external package: packages")
+                raise ValueError(f"Unexpected external package: {CPU_SUPPORT_DIR}")
             for path in package_root.rglob("*"):
                 if path.is_file() and path.relative_to(root).as_posix() not in expected_packages:
                     raise ValueError(f"Unexpected external package: {path.relative_to(root)}")

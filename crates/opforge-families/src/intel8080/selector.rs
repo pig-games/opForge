@@ -5,7 +5,9 @@ use opcore::parser::Expr;
 use registry::family::{AssemblerContext, CpuHandler, FamilyHandler};
 use registry::registry::VmEncodeCandidate;
 
+use super::dialect::map_zilog_to_canonical;
 use super::handler::resolve_operands as resolve_intel8080_operands;
+use super::module::DIALECT_ZILOG;
 use super::table::{lookup_instruction, ArgType, InstructionEntry, Prefix};
 use super::{FamilyOperand, Intel8080FamilyHandler, Operand};
 use crate::i8085::{lookup_extension as lookup_i8085_extension, I8085CpuHandler};
@@ -33,6 +35,39 @@ pub fn vm_encode_candidates_from_exprs(
     }
 
     Ok(None)
+}
+
+/// Translate a source instruction before entering the canonical TABLE path.
+pub fn zilog_candidate_from_source(
+    cpu_id: &str,
+    dialect_id: &str,
+    mnemonic: &str,
+    exprs: &[Expr],
+    ctx: &dyn AssemblerContext,
+) -> Result<Option<(String, VmEncodeCandidate)>, String> {
+    if !dialect_id.eq_ignore_ascii_case(DIALECT_ZILOG) {
+        return Ok(None);
+    }
+    let parsed = match Intel8080FamilyHandler.parse_operands(mnemonic, exprs) {
+        Ok(parsed) => parsed,
+        Err(_) => return Ok(None),
+    };
+    let Some((canonical, mut operands)) = map_zilog_to_canonical(mnemonic, &parsed) else {
+        return Ok(None);
+    };
+    // Canonical family byte immediates, including numeric ports selected by
+    // the dialect mapper, emit their low byte.
+    for operand in &mut operands {
+        if let FamilyOperand::Port(expr) = operand {
+            *operand = FamilyOperand::Immediate(expr.clone());
+        }
+    }
+    let operands =
+        resolve_intel8080_operands(&canonical, &operands, ctx).map_err(|err| err.message)?;
+    Ok(
+        candidate_from_resolved_operands(&canonical, cpu_id, &operands, ctx)
+            .map(|candidate| (canonical, candidate)),
+    )
 }
 
 pub fn candidate_from_resolved_operands(

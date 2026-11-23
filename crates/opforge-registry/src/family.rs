@@ -189,6 +189,9 @@ pub trait AssemblerContext {
     }
     fn pass(&self) -> u8;
 
+    /// Request the ordinary bounded sizing retry after publishing source symbols.
+    fn request_layout_stabilization(&self) {}
+
     fn should_defer_unstable_symbols(&self) -> bool {
         self.pass() == 1
     }

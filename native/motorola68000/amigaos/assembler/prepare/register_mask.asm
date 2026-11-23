@@ -4,10 +4,11 @@
 	.cpu 68020
 	.include "../../debug/telemetry_macros.i"
 	.use opforge.packages.format as pkg
+	.use opforge.vm.prvm.abi as abi
 	.section code, kind=code
 	.pub
 
-; A0/A1=list bounds,A4=bounded mask projection,A5=BSP package.
+; A0/A1=list bounds,A4=bounded mask projection,A5=admitted BSP package.
 ; D0/CCR=status,D3=mask on success; all other registers preserved.
 project	.block
 	movem.l d1-d2/d4-d7/a0-a2/a4-a6, -(sp)
@@ -48,13 +49,56 @@ projectDone
 	rts
 	.bend  ; project
 
-; A0/A1=list,A5=validated mask projection,A6=package; D4=mask on
+; A0/A1=list,A4=package mask mapping,A5=admitted package. Same output
+; as project. Validate the mapping bounds before borrowing its compact table.
+projectRegisterList	.block
+	movem.l d1-d2/d4-d7/a0-a2/a4-a6, -(sp)
+	cmpi.b #pkg.PROJECTION_WHOLE_REGISTER_LIST, pkg.Projection.Kind(a4)
+	bne.w bad
+	tst.b pkg.Projection.Operand(a4)
+	bne.w bad
+	cmpi.w #$ffff, pkg.MaskProjection.ValueProgram(a4)
+	bne.w bad
+	tst.w pkg.MaskProjection.Flags(a4)
+	bne.w bad
+	moveq #0, d0
+	move.w pkg.Projection.Class(a4), d0
+	beq.w bad
+	cmpi.l #16, d0
+	bhi.w bad
+	lsl.l #2, d0
+	move.l pkg.Projection.Literal(a4), d1
+	cmpi.l #pkg.HEADER_BYTES, d1
+	blo.w bad
+	btst #0, d1
+	bne.w bad
+	add.l d1, d0
+	bcs.w bad
+	cmp.l pkg.Header.Bytes(a5), d0
+	bhi.w bad
+	movea.l a5, a6
+	movea.l a4, a5
+	bsr.w parseMask
+	bne.w done
+	move.l d4, d3
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/d4-d7/a0-a2/a4-a6
+	tst.l d0
+	rts
+	.bend  ; projectRegisterList
+
+; A0/A1=list,A5=validated mask projection,A6=admitted package; D4=mask on
 ; success,D0/CCR=status. Internal register scratch is caller-owned.
 parseMask	.block
 	cmpa.l a1, a0
 	bhs.w maskBad
 	clr.l d6
 nextItem
+	cmpi.b #pkg.PROJECTION_WHOLE_REGISTER_LIST, pkg.Projection.Kind(a5)
+	beq.w mappedItem
 	bsr.w register
 	bne.w maskBad
 	bsr.w bitIndex
@@ -82,10 +126,21 @@ rangeBit
 	bra.w rangeBit
 oneBit
 	bset d3, d6
+	bra.w itemEnd
+mappedItem
+	bsr.w namedMask
+	bne.w maskBad
+	or.l d3, d6
 itemEnd
 	cmpa.l a1, a0
 	beq.w reverse
+	cmpi.b #pkg.PROJECTION_WHOLE_REGISTER_LIST, pkg.Projection.Kind(a5)
+	beq.w comma
 	cmpi.b #22, (a0)+
+	bne.w maskBad
+	bra.w nextItem
+comma
+	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, (a0)+
 	bne.w maskBad
 	bra.w nextItem
 reverse
@@ -110,7 +165,43 @@ maskBad
 	.bend  ; parseMask
 
 	.priv
-; A0/A1=one bounded numeric name,A6=package. Return D1=class,D2=index,
+; A0/A1=one bounded raw name,A5=map projection,A6=package.
+; D3=nonzero eight-bit mask,D0=status. Advance A0 by one raw name.
+namedMask	.block
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #abi.PRVM_PACKED_NAME_BYTES, d0
+	blo.w bad
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a0)
+	bhi.w bad
+	tst.b abi.PackedName.Qualifier(a0)
+	bne.w bad
+	move.w abi.PackedName.Id(a0), d1
+	addq.l #abi.PRVM_PACKED_NAME_BYTES, a0
+	moveq #0, d0
+	move.w pkg.Projection.Class(a5), d0
+	movea.l a6, a2
+	adda.l pkg.Projection.Literal(a5), a2
+next
+	cmp.w (a2)+, d1
+	beq.w found
+	addq.l #2, a2
+	subq.l #1, d0
+	bne.w next
+bad
+	moveq #1, d0
+	rts
+found
+	moveq #0, d3
+	move.w (a2), d3
+	beq.w bad
+	cmpi.l #$ff, d3
+	bhi.w bad
+	moveq #0, d0
+	rts
+	.bend  ; namedMask
+
+; A0/A1=one bounded numeric name,A6=admitted package. Return D1=class,D2=index,
 ; A0 advanced by four; D0/CCR=status. Other registers preserved.
 register	.block
 	movem.l d3-d4/a3, -(sp)
@@ -127,14 +218,6 @@ register	.block
 	addq.l #4, a0
 	move.l pkg.Header.RegisterRows(a6), d0
 	move.l pkg.Header.RegisterCount(a6), d3
-	cmpi.l #$ffff, d3
-	bhi.w invalid
-	move.l d3, d4
-	mulu.w #6, d4
-	add.l d0, d4
-	bcs.w invalid
-	cmp.l pkg.Header.Bytes(a6), d4
-	bhi.w invalid
 	movea.l a6, a3
 	adda.l d0, a3
 find

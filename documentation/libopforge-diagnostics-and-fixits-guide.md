@@ -50,6 +50,16 @@ Common report accessors:
 
 Start with `diagnostics()` and the aggregate counts for ordinary host reporting. Pull in `runtime_processing_traces()` or `lockstep_report()` only when the host genuinely needs processor-routing or parity details.
 
+Engine-produced reports expose physical root-file text through `source_lines()`,
+without implicit module wrappers. Diagnostic locations identify their physical
+source file and line. Included and imported files retain their own source text
+for context; prepared sessions keep snapshots supplied by the source provider,
+including in-memory overlays.
+
+The LSP publishes dependency errors at those files' URIs. If a failed assembly
+has only dependency errors, the active root also receives a terminal validation
+summary. Successful assembly with dependency warnings does not add a root failure.
+
 ## 5. What a `Diagnostic` can carry
 
 The current diagnostic model is richer than line plus message. A `Diagnostic`

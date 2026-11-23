@@ -26,10 +26,13 @@ begin	.block
 	clr.w layout.State.Deferred(a0)
 	clr.l layout.State.Package(a0)
 	clr.l layout.State.DependencyResolve(a0)
+	clr.l layout.State.DependencyTemplateProbe(a0)
 	clr.l layout.State.DependencyContext(a0)
 	clr.l layout.State.DependencyOwners(a0)
 	clr.l layout.State.DependencyBinder(a0)
 	clr.w layout.State.DependencyFailed(a0)
+	clr.l layout.State.AcquiredUse(a0)
+	clr.w layout.State.SeededUse(a0)
 	move.l a0, -(sp)
 	adda.l #BINDING_PLANS, a0
 	clr.l memory.Block.Pointer(a0)
@@ -37,9 +40,6 @@ begin	.block
 	clr.l memory.Block.Used(a0)
 	clr.l plans.State.Current(a0)
 	movea.l (sp)+, a0
-	clr.l ENTRIES+memory.Block.Pointer(a0)
-	clr.l ENTRIES+memory.Block.Capacity(a0)
-	clr.l ENTRIES+memory.Block.Used(a0)
 	lea reserveIdentities, a1
 	move.l a1, layout.State.ReserveRoutine(a0)
 	lea earlierReference, a1
@@ -49,14 +49,10 @@ begin	.block
 	clr.w layout.State.Current(a0)
 	clr.w layout.State.Ended(a0)
 	clr.l layout.State.ArenaUsed(a0)
-	; Fresh/released stores contain no pages; initialize every owned descriptor.
-	move.l d0, -(sp)
-	lea ARENA(a0), a1
-	moveq #names.STATE_BYTES/4-1, d0
-clearNames
-	clr.l (a1)+
-	dbra d0, clearNames
-	move.l (sp)+, d0
+	; This independent Block remains empty until numeric block indexing.
+	clr.l INDEX+memory.Block.Pointer(a0)
+	clr.l INDEX+memory.Block.Capacity(a0)
+	clr.l INDEX+memory.Block.Used(a0)
 	movea.l a0, a1
 	clr.w layout.State.BindingNamespace(a0)
 	clr.w layout.State.PreviewBinding(a0)
@@ -69,12 +65,16 @@ clearNames
 	moveq #0, d0
 	move.w layout.State.Base(a1), d0
 	jsr modules.begin
+	lea layout.VALUE_STATE(a1), a0
+	jsr prep.begin
+	bne.w bad
 	lea IMPORT_STATE(a1), a0
 	jsr imports.begin
 	bne.w bad
 	movea.l a1, a0
 	adda.l #SECTION_STATE, a0
 	jsr sections.begin
+	move.l #bindSectionName, sections.State.NameBinder(a0)
 	movea.l a1, a0
 	adda.l #STRUCT_STATE, a0
 	jsr structs.begin
@@ -105,18 +105,24 @@ release	.block
 	jsr buckets.release
 	lea layout.LEXICAL_STATE(a1), a0
 	jsr lexical.release
-	; The retired name arena's First block may own the resident numeric index.
-	lea ARENA(a1), a0
-	jsr names.release
+	lea INDEX(a1), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea MODULE_STATE(a1), a0
 	jsr modules.release
+	lea layout.VALUE_STATE(a1), a0
+	jsr prep.release
 	lea IMPORT_STATE(a1), a0
 	jsr imports.release
+	movea.l a1, a0
+	adda.l #SECTION_STATE, a0
+	jsr sections.release
 	movea.l a1, a0
 	adda.l #STRUCT_STATE, a0
 	jsr structs.release
 	clr.l layout.State.ArenaUsed(a1)
 	clr.l layout.State.DependencyResolve(a1)
+	clr.l layout.State.DependencyTemplateProbe(a1)
 	clr.l layout.State.DependencyContext(a1)
 	clr.l layout.State.DependencyOwners(a1)
 	clr.l layout.State.DependencyBinder(a1)
@@ -152,6 +158,12 @@ reserveIdentities	.block
 	move.l d2, d0
 	lea IMPORT_STATE(a1), a0
 	jsr imports.reserve
+	bne.w bad
+	move.l d2, d0
+	moveq #0, d1
+	move.w layout.State.Base(a1), d1
+	lea layout.VALUE_STATE(a1), a0
+	jsr prep.reserve
 	bne.w bad
 	moveq #0, d0
 	bra.w done
@@ -298,6 +310,7 @@ bindOrigin	.block
 ; first-name metadata and existing EXPLICIT flags, including on provider misses.
 BIND_ORIGIN_BIT = 0
 BIND_CANONICAL_BIT = 1
+BIND_UNINDEXED_BIT = 2; internal allocation mode for an overlong lookup candidate
 BIND_CANONICAL = 1<<BIND_CANONICAL_BIT
 BIND_CANONICAL_ORIGIN = BIND_CANONICAL|(1<<BIND_ORIGIN_BIT)
 ; The saved binding mode is a big-endian long below the lexical view frame.
@@ -310,6 +323,25 @@ bindCanonicalOrigin	.block
 	moveq #BIND_CANONICAL_ORIGIN, d2
 	bra.w bindName
 	.bend  ; bindCanonicalOrigin
+; A0/D0=literal section spelling,A1=scope. D0/CCR=status,D1=origin ID,
+; D2/A0 scratch; preserve other registers and the writer's lexical environment.
+; Complete literal spellings share ordinary identity storage but never mutate
+; existing lexical metadata or select value proxies.
+bindSectionName	.block
+	movem.l a1-a2, -(sp)
+	movea.l a1, a2
+	move.w layout.State.Current(a2), -(sp)
+	move.w layout.State.FirstBound(a2), -(sp)
+	move.w layout.State.FirstExplicit(a2), -(sp)
+	clr.w layout.State.Current(a2)
+	bsr.w bindCanonicalOrigin
+	move.w (sp)+, layout.State.FirstExplicit(a2)
+	move.w (sp)+, layout.State.FirstBound(a2)
+	move.w (sp)+, layout.State.Current(a2)
+	movem.l (sp)+, a1-a2
+	tst.l d0
+	rts
+	.bend  ; bindSectionName
 ; A0/D0=normalized encoding bytes,A1=scope. Allocate a stable global identity
 ; in a separate non-value namespace; preserve lexical owner and line metadata.
 ; D0=status,D1=id,D2=zero; D3-D7/A2-A6 preserved, CCR reflects D0.
@@ -404,7 +436,18 @@ bindName	.block
 	moveq #0, d3
 	move.w layout.State.Current(a6), d3
 	bsr.w compose
+	cmpi.l #COMPOSE_OVERFLOW, d0
+	beq.w lookupOrigin
+	tst.l d0
 	bne.w bad
+	bra.w metadata
+lookupOrigin
+	; Keep the occurrence owner and bare leaf for normal ancestor resolution.
+	; Internal canonical keys and actual declarations must remain bounded.
+	btst #BIND_CANONICAL_BIT, BIND_MODE_BYTE(sp)
+	bne.w bad
+	bset #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
+metadata
 	btst #BIND_CANONICAL_BIT, BIND_MODE_BYTE(sp)
 	bne.w find
 	tst.w layout.State.FirstBound(a6)
@@ -412,6 +455,8 @@ bindName	.block
 	move.w #1, layout.State.FirstBound(a6)
 	move.w d5, layout.State.FirstExplicit(a6)
 find
+	btst #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
+	bne.w allocate
 	bsr.w lookup
 	beq.w found
 	movea.l a6, a0
@@ -421,6 +466,7 @@ find
 	beq.w bucketReady
 	bsr.w lookup  ; growth changed the mask, rederive the absent-name bucket
 bucketReady
+allocate
 	moveq #0, d0
 	move.w layout.State.Count(a6), d0
 	addq.l #1, d0
@@ -462,7 +508,11 @@ stableName
 	move.w #records.ENCODING_NAME, records.Entry.Flags(a3)
 ordinaryIdentity
 	clr.w records.Entry.ScopeKind(a3)
-	clr.w records.Entry.Padding(a3)
+	btst #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
+	beq.w kindReady
+	move.w #KIND_LOOKUP_ORIGIN, records.Entry.ScopeKind(a3)
+kindReady
+	clr.w records.Entry.ProxyOriginScope(a3)
 	clr.w records.Entry.MemberBase(a3)
 	clr.w records.Entry.TemplateModule(a3)
 	clr.w records.Entry.TemplateFlags(a3)
@@ -473,9 +523,7 @@ ordinaryIdentity
 	move.w layout.State.Base(a6), d2
 	add.w d1, d2
 	move.w d2, records.Entry.Target(a3)
-	movea.l layout.BUCKETS_POINTER(a6), a4
-	add.w d4, d4
-	move.w 0(a4, d4.w), records.Entry.Next(a3)
+	clr.w records.Entry.Next(a3)
 	movem.l d0-d1/a0-a1, -(sp)
 	lea layout.LEXICAL_STATE(a6), a0
 	movea.l a3, a1
@@ -483,10 +531,23 @@ ordinaryIdentity
 	jsr lexical.appendEntry
 	movem.l (sp)+, d0-d1/a0-a1
 	bne.w bad
+	btst #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
+	bne.w appended
+	movea.l layout.BUCKETS_POINTER(a6), a4
+	add.w d4, d4
+	movem.l d0-d1/a0, -(sp)
+	lea layout.LEXICAL_STATE(a6), a0
+	moveq #0, d1
+	move.w 0(a4, d4.w), d1
+	move.l View.Index-View.Entry(a3), d0
+	jsr lexical.setBucketNext
+	movem.l (sp)+, d0-d1/a0
+	bne.w bad
 	addq.w #1, d1
 	move.w d1, 0(a4, d4.w)
-	addq.w #1, layout.State.Count(a6)
 	addq.l #1, layout.State.IndexedCount(a6)
+appended
+	addq.w #1, layout.State.Count(a6)
 	add.l d6, layout.State.ArenaUsed(a6)
 found
 	tst.w d5
@@ -518,3 +579,16 @@ done
 	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_BIND
 	rts
 	.bend  ; bindName
+
+; A3=checked Entry. CCR Z only for an unindexed bounded lookup origin;
+; proxy ScopeKind holds an origin index instead. All registers preserved.
+lookupOriginEntry	.block
+	move.l d0, -(sp)
+	move.w records.Entry.Flags(a3), d0
+	andi.w #records.IMPORT_PROXY+records.BINDING_PROXY, d0
+	bne.w done
+	cmpi.w #KIND_LOOKUP_ORIGIN, records.Entry.ScopeKind(a3)
+done
+	movem.l (sp)+, d0
+	rts
+	.bend  ; lookupOriginEntry

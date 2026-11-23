@@ -82,8 +82,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-helper           1080      prv  lbl 
-start            1000      prv  lbl 
+_68000_allmodes.helper  1080      prv  lbl 
+_68000_allmodes.start  1000      prv  lbl 
 
 Total memory is 130 bytes
 

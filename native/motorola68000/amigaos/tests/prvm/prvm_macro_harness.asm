@@ -23,6 +23,27 @@ TOKEN_CAPACITY = 512
 RESULT_CAPACITY = 2048
 RESULT_RECORD_BYTES = 16
 
+CaseInput .struct
+StepBudget .long ?
+ResultLimit .long ?
+SourceLength .word ?
+ProgramLength .word ?
+TokenCount .word ?
+EntryKind .word ?
+CallMode .word ?
+.endstruct
+CASE_INPUT_BYTES = CaseInput.CallMode+2
+
+; Entry 2 alone extends the stream; raw fragment entry transport stays unchanged.
+MacroInput .struct
+SelectedRole .word ?
+SpellingStart .long ?
+CodeEnd .long ?
+LexemeLength .word ?
+.endstruct
+MACRO_INPUT_BYTES = MacroInput.LexemeLength+2
+
+
 	.section entry, kind=code
 	.pub
 start	.block
@@ -135,7 +156,7 @@ caseLoop
 	beq.w checkEnd
 	lea CaseHeader, a0
 	move.l a0, ReadPointer
-	move.l #16, ReadRemaining
+	move.l #CASE_INPUT_BYTES, ReadRemaining
 	bsr.w readExact
 	tst.l d0
 	bne.w fail
@@ -165,41 +186,60 @@ fail
 	rts
 	.bend  ; runCases
 
-; Validate the fixed header, then read padded program/source and lexical records.
+; Read the fixed header, entry-2 extension, padded program/source, lexical rows,
+; and entry-2 lexical bytes. Entry 4 retains its original transport.
 ; Inputs: CaseHeader; output buffers updated. D0=0 success, 1 malformed/I/O.
 ; Clobbers D0-D5/A0-A1/CCR.
 loadCase	.block
 	lea CaseHeader, a0
-	move.l (a0), d0
+	move.l CaseInput.StepBudget(a0), d0
 	move.l d0, StepBudget
-	move.l 4(a0), d0
+	move.l CaseInput.ResultLimit(a0), d0
 	move.l d0, ResultLimit
 	moveq #0, d0
-	move.w 8(a0), d0
+	move.w CaseInput.SourceLength(a0), d0
 	cmpi.l #SOURCE_CAPACITY, d0
 	bhi.w fail
 	move.l d0, SourceLength
 	moveq #0, d1
-	move.w 10(a0), d1
+	move.w CaseInput.ProgramLength(a0), d1
 	cmpi.l #PROGRAM_CAPACITY, d1
 	bhi.w fail
 	move.l d1, ProgramLength
 	moveq #0, d2
-	move.w 12(a0), d2
+	move.w CaseInput.TokenCount(a0), d2
 	cmpi.l #TOKEN_CAPACITY, d2
 	bhi.w fail
 	move.l d2, TokenCount
-	move.w 14(a0), d0
+	move.w CaseInput.EntryKind(a0), d0
 	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, d0
-	beq.w entryReady
-	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_PACKED_MACRO, d0
 	beq.w entryReady
 	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_FRAGMENTS, d0
 	bne.w fail
 entryReady
 	move.w d0, EntryKind
+	move.w CaseInput.CallMode(a0), CallMode
 	cmpi.l #RESULT_CAPACITY, ResultLimit
 	bhi.w fail
+	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, EntryKind
+	bne macroInputReady
+	lea MacroHeader, a0
+	move.l a0, ReadPointer
+	move.l #MACRO_INPUT_BYTES, ReadRemaining
+	bsr.w readExact
+	tst.l d0
+	bne.w fail
+	moveq #0, d0
+	move.w MacroHeader+MacroInput.LexemeLength, d0
+	cmpi.l #SOURCE_CAPACITY, d0
+	bhi.w fail
+	; The transport owns real copy bytes; malformed token extents remain runtime tests.
+	move.l MacroHeader+MacroInput.CodeEnd, d0
+	cmp.l SourceLength, d0
+	bhi.w fail
+	cmp.l MacroHeader+MacroInput.SpellingStart, d0
+	blo.w fail
+macroInputReady
 	move.l ProgramLength, d0
 	addq.l #1, d0
 	andi.l #$fffffffe, d0
@@ -229,6 +269,19 @@ entryReady
 	bsr.w readExact
 	tst.l d0
 	bne.w fail
+	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, EntryKind
+	bne lexicalReady
+	moveq #0, d0
+	move.w MacroHeader+MacroInput.LexemeLength, d0
+	addq.l #1, d0
+	andi.l #$fffffffe, d0
+	lea LexemeBuffer, a0
+	move.l a0, ReadPointer
+	move.l d0, ReadRemaining
+	bsr.w readExact
+	tst.l d0
+	bne.w fail
+lexicalReady
 	moveq #0, d0
 	rts
 fail
@@ -247,9 +300,8 @@ fillResult
 	dbra d4, fillResult
 	lea RequestFrame, a0
 	move.l #prvm_abi.PRVM_MAGIC_OPRP, prvm_abi.PRVM_FRAME_MAGIC(a0)
-	move.w #prvm_abi.PRVM_ABI_VERSION_V1, prvm_abi.PRVM_FRAME_ABI_VERSION(a0)
 	move.w #prvm_abi.PRVM_REQUEST_FRAME_SIZE, prvm_abi.PRVM_FRAME_FRAME_SIZE(a0)
-	move.w #prvm_abi.PRVM_CALL_MODE_START, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
+	move.w CallMode, prvm_abi.PRVM_FRAME_CALL_MODE(a0)
 	move.w EntryKind, prvm_abi.PRVM_FRAME_ENTRY_KIND(a0)
 	move.l #1, prvm_abi.PRVM_FRAME_LINE_NUM(a0)
 	lea SourceBuffer, a1
@@ -259,12 +311,7 @@ fillResult
 	move.l a1, prvm_abi.PRVM_FRAME_TOKEN_PTR(a0)
 	move.l TokenCount, prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
 	move.w #prvm_abi.PRVM_TOKEN_RECORD_SIZE, prvm_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
-	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_PACKED_MACRO, EntryKind
-	bne.w lexicalReady
-	clr.l prvm_abi.PRVM_FRAME_TOKEN_PTR(a0)
-	clr.l prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
-lexicalReady
-	clr.w 34(a0)
+	clr.w prvm_abi.PRVM_FRAME_TOKEN_PADDING(a0)
 	lea SourceBuffer, a1
 	move.l a1, prvm_abi.PRVM_FRAME_LEXEME_PTR(a0)
 	move.l SourceLength, prvm_abi.PRVM_FRAME_LEXEME_LEN(a0)
@@ -282,10 +329,28 @@ lexicalReady
 	clr.l prvm_abi.PRVM_FRAME_EXPR_REQUEST_SIZE(a0)
 	clr.l prvm_abi.PRVM_FRAME_EXPR_RESULT_PTR(a0)
 	clr.l prvm_abi.PRVM_FRAME_EXPR_RESULT_COUNT(a0)
-	move.l #prvm_abi.PRVM_PARSER_CONTRACT_VERSION_V2, prvm_abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l StepBudget, prvm_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	clr.l prvm_abi.PRVM_FRAME_FLAGS(a0)
 	move.l #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
+	cmpi.w #prvm_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, EntryKind
+	bne requestReady
+	move.w #prvm_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, prvm_abi.PRVM_FRAME_FRAME_SIZE(a0)
+	move.w MacroHeader+MacroInput.SelectedRole, prvm_abi.PRVM_MACRO_FRAME_SELECTED_ROLE(a0)
+	move.l MacroHeader+MacroInput.SpellingStart, d1
+	move.l d1, prvm_abi.PRVM_MACRO_FRAME_SPELLING_START(a0)
+	lea SourceBuffer, a1
+	adda.l d1, a1
+	move.l a1, prvm_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l MacroHeader+MacroInput.CodeEnd, d2
+	sub.l d1, d2
+	move.l d2, prvm_abi.PRVM_FRAME_SOURCE_LEN(a0)
+	lea LexemeBuffer, a1
+	move.l a1, prvm_abi.PRVM_FRAME_LEXEME_PTR(a0)
+	moveq #0, d1
+	move.w MacroHeader+MacroInput.LexemeLength, d1
+	move.l d1, prvm_abi.PRVM_FRAME_LEXEME_LEN(a0)
+	move.l #prvm_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, d0
+requestReady
 	jsr runtime.prvmRun68000.l
 	lea StatusRecord, a0
 	move.l d0, (a0)
@@ -384,7 +449,9 @@ ReadLeft
 CaseCount
 	.res long, 1
 CaseHeader
-	.res byte, 16
+	.res byte, CASE_INPUT_BYTES
+MacroHeader
+	.res byte, MACRO_INPUT_BYTES
 StepBudget
 	.res long, 1
 ResultLimit
@@ -397,6 +464,8 @@ TokenCount
 	.res long, 1
 EntryKind
 	.res word, 1
+CallMode
+	.res word, 1
 	.align 4
 ProgramPaddedLength
 	.res long, 1
@@ -405,12 +474,14 @@ SourcePaddedLength
 TokenBytes
 	.res long, 1
 RequestFrame
-	.res byte, prvm_abi.PRVM_REQUEST_FRAME_SIZE
+	.res byte, prvm_abi.PRVM_MACRO_REQUEST_FRAME_SIZE
 StatusRecord
 	.res long, 4
 ProgramBuffer
 	.res byte, PROGRAM_CAPACITY+2
 SourceBuffer
+	.res byte, SOURCE_CAPACITY+2
+LexemeBuffer
 	.res byte, SOURCE_CAPACITY+2
 TokenBuffer
 	.res byte, TOKEN_CAPACITY*prvm_abi.PRVM_TOKEN_RECORD_SIZE

@@ -53,6 +53,12 @@ clearLexicalRecord	.block
 	clr.w State.LexicalReady(a0)
 	clr.w State.InheritedLabelPresent(a0)
 	clr.l State.InheritedLabel(a0)
+	clr.l State.DisplayName(a0)
+	clr.l State.DisplayNameBytes(a0)
+	clr.l State.DisplayNameToken(a0)
+	clr.l State.ListingLine(a0)
+	clr.l State.ListingBytes(a0)
+	clr.l State.ListingSource(a0)
 	rts
 	.bend  ; clearLexicalRecord
 
@@ -61,5 +67,9 @@ clearLexicalRecord	.block
 publishInheritedLabel	.block
 	move.w #1, State.InheritedLabelPresent(a0)
 	move.l CallFrame.CallLabel(a6), State.InheritedLabel(a0)
+	move.l CALL_NAME_BYTES(a6), State.DisplayNameBytes(a0)
+	pea CALL_NAME_TEXT(a6)
+	move.l (sp)+, State.DisplayName(a0)
+	clr.l State.DisplayNameToken(a0)
 	rts
 	.bend  ; publishInheritedLabel

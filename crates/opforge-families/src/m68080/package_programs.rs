@@ -3,9 +3,9 @@
 
 //! CPU-owned portable operand records for the Motorola 68080 extension.
 
+use package::SemanticProgramKind;
 use package::{
-    compile_numeric_encoding_program, compile_operand_record_program,
-    compile_parameterized_encoding_program, compile_projected_fixup_program,
+    compile_encoding_program, compile_fixup_program, compile_operand_record_program,
     compile_structured_encoding_program, compile_value_program, DiagnosticDescriptor,
     EncodingEndian, EncodingFieldSpec, EncodingStep, FixupBase, FixupEncodingStep, FixupRange,
     FixupRangeMapping, FixupTransform, ModeSelectorDescriptor, OpcpuCodecError,
@@ -33,14 +33,12 @@ use package::{
     MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX, OPERAND_RECORD_VM_VERSION_V1,
-    OPERAND_RECORD_VM_VERSION_V3, SEMANTIC_VM_OPCODE_VERSION_V3, SEMANTIC_VM_OPCODE_VERSION_V6,
-    SEMANTIC_VM_OPCODE_VERSION_V7, SEMANTIC_VM_OPCODE_VERSION_V8, SEMANTIC_VM_OP_EMIT_OPERAND,
-    SEMANTIC_VM_OP_END, VALUE_VM_OPCODE_VERSION_V1,
+    SEMANTIC_VM_OP_EMIT_OPERAND, SEMANTIC_VM_OP_END, VALUE_VM_OPCODE_VERSION_V1,
 };
 use types::hierarchy::ScopedOwner;
 
 use crate::families::m68k::package_programs::{
-    DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD, VALUE_IMMEDIATE_WORD,
+    DIAG_MOVE_UNSUPPORTED_SIZE, DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD, VALUE_IMMEDIATE_WORD,
 };
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
@@ -348,13 +346,12 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
 
 fn record(
     id: &str,
-    schema_version: u16,
     program: OperandRecordProgram,
 ) -> Result<OperandRecordProgramDescriptor, OpcpuCodecError> {
     Ok(OperandRecordProgramDescriptor {
         owner: ScopedOwner::Cpu("m68080".to_string()),
         id: id.to_string(),
-        schema_version,
+        schema_version: OPERAND_RECORD_VM_VERSION_V1,
         program: compile_operand_record_program(program)?,
     })
 }
@@ -362,7 +359,6 @@ fn record(
 fn composite(id: &str, format: u16) -> Result<OperandRecordProgramDescriptor, OpcpuCodecError> {
     record(
         id,
-        OPERAND_RECORD_VM_VERSION_V3,
         OperandRecordProgram::Composite {
             format,
             first_record_input: Some(0),
@@ -375,7 +371,6 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
     Ok(vec![
         record(
             RECORD_AMMX_DATA_REGISTER,
-            OPERAND_RECORD_VM_VERSION_V1,
             OperandRecordProgram::Register { register_input: 0 },
         )?,
         composite(RECORD_AMMX_VEA, FORMAT_AMMX_VEA)?,
@@ -395,7 +390,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: ENCODING_AMMX_GROUP.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V3,
+            kind: SemanticProgramKind::StructuredEncoding,
             program: compile_structured_encoding_program(&[
                 StructuredEncodingStep::CompositeValues {
                     record: 0,
@@ -410,8 +405,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_BANK_PREFIX.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::InputFields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
                 base_input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -436,8 +431,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_BANK_PREFIX_FPU.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0x7140,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -476,8 +471,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_PERM_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0x4cc0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -502,8 +497,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_PERM_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -535,8 +530,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_THREE_REGISTER_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe00,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -575,8 +570,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_THREE_REGISTER_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::InputFields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
                 base_input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -601,8 +596,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_C2P_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0x00a8,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -618,8 +613,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_GROUP_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe00,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -651,8 +646,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_GROUP_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::InputFields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
                 base_input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -668,8 +663,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_INDIRECT_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe10,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -708,8 +703,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_VEA_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe00,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -748,8 +743,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_VEA_BASE_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe00,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -795,8 +790,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_FIXED_EA_FIRST.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0xfe3f,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -828,8 +823,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_AMMX_VPERM_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -861,8 +856,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_TEX_SECOND.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0x003e,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -887,8 +882,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_TEX_STANDARD.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::InputFields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
                 base_input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -904,8 +899,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_TEX_BYTE.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::Fields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
                 base: 0x8000,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -930,8 +925,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: FIXUP_LONG_COUNTER.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V7,
-            program: compile_projected_fixup_program(&[FixupEncodingStep {
+            kind: SemanticProgramKind::Fixup,
+            program: compile_fixup_program(&[FixupEncodingStep {
                 input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -942,28 +937,28 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                 range: FixupRange::Signed,
                 unresolved: UnresolvedValuePolicy::Placeholder(1),
                 relocation: PortableRelocationKind::None,
-                transform: FixupTransform::AlignedBitOr {
+                transform: Some(FixupTransform::AlignedBitOr {
                     alignment: 2,
                     mask: 1,
-                },
+                }),
             }])?,
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: FIXUP_EXTENDED_SHORT.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V7,
-            program: compile_projected_fixup_program(&[FixupEncodingStep {
+            kind: SemanticProgramKind::Fixup,
+            program: compile_fixup_program(&[FixupEncodingStep {
                 input: 0,
                 width: 1,
                 endian: EncodingEndian::Big,
                 base: FixupBase::Position {
                     adjustment: 2,
-                    target_references_only: true,
+                    target_references_only: false,
                 },
                 range: FixupRange::Signed,
                 unresolved: UnresolvedValuePolicy::Placeholder(1),
                 relocation: PortableRelocationKind::None,
-                transform: FixupTransform::RangeMap {
+                transform: Some(FixupTransform::RangeMap {
                     alignment: 2,
                     mappings: vec![
                         FixupRangeMapping {
@@ -977,14 +972,14 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                             adjustment: -127,
                         },
                     ],
-                },
+                }),
             }])?,
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: PARAM_INTEGER_IEEE_SINGLE.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V8,
-            program: compile_numeric_encoding_program(&[EncodingStep::IntegerToIeee754 {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::IntegerToIeee754 {
                 input: 0,
                 width: 4,
                 endian: EncodingEndian::Big,
@@ -993,8 +988,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         SemanticProgramDescriptor {
             owner,
             id: PARAM_INTEGER_IEEE_DOUBLE.to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V8,
-            program: compile_numeric_encoding_program(&[EncodingStep::IntegerToIeee754 {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::IntegerToIeee754 {
                 input: 0,
                 width: 8,
                 endian: EncodingEndian::Big,
@@ -1122,7 +1117,10 @@ pub fn instruction_programs() -> Vec<VmProgramDescriptor> {
 /// Completed m68080-only forms that older CPU packages must reject without
 /// reaching Rust CPU/family callbacks.
 pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
-    let mut forms = Vec::new();
+    let mut forms = EXTENDED_SHORT_BRANCHES
+        .iter()
+        .map(|(mnemonic, _)| (*mnemonic).to_string())
+        .collect::<Vec<_>>();
     forms.extend(
         AMMX_THREE_REGISTER_OPCODES
             .iter()
@@ -1226,7 +1224,21 @@ pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescript
         width_rank: 0,
     }
     };
-    let mut selectors = Vec::new();
+    let mut selectors = EXTENDED_SHORT_BRANCHES
+        .iter()
+        .map(|(mnemonic, _)| ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: (*mnemonic).to_string(),
+            shape_key: "direct".to_string(),
+            mode_key: "semantic".to_string(),
+            operand_plan: format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_UNSUPPORTED_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0",
+            ),
+            priority: 0,
+            unstable_widen: false,
+            width_rank: 0,
+        })
+        .collect::<Vec<_>>();
     let reject_legacy_b_register = |mnemonic: &str, shape_key: &str, inputs: String| {
         ModeSelectorDescriptor {
             owner: owner.clone(),
@@ -1689,7 +1701,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class5;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0;match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class5;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0",
                 0x4168_u32
             ),
             priority: 0,
@@ -1737,7 +1749,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 operand_plan: format!(
                     "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_OUT_OF_RANGE_PREFIX}0.min-32768.max65535"
                 ),
-                priority: 0,
+                priority: 100,
                 unstable_widen: false,
                 width_rank: 0,
             });
@@ -2222,7 +2234,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_SCALAR_BYTE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode};fixup:{FIXUP_EXTENDED_SHORT}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_EXTENDED_SHORT_DISPLACEMENT}"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_SCALAR_BYTE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode};fixup:{FIXUP_EXTENDED_SHORT}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_EXTENDED_SHORT_DISPLACEMENT}"
             ),
             priority: 0,
             unstable_widen: false,

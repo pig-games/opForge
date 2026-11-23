@@ -8,65 +8,70 @@
 .error "chunked capture does not support the contiguous-region lifetime observer"
 .endif
 	.cpu 68020
+	.use opforge.platform.library_vectors as vectors
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.prepare.frontend as frontend
 	.use opforge.assembler.language.statement_execution as statement_execution
+	.use opforge.assembler.source.acquisition as acquisition
+	.use opforge.assembler.source.program as program
+	.use opforge.assembler.source.captures as captures
+	.use opforge.assembler.source.replay as replay
+	.use opforge.assembler.source.record_sink as record_sink
+	.use opforge.assembler.source.listing_rows as listing
 	.use opforge.assembler.source.capture as capture
-	.use opforge.assembler.source.capture_store as capture_store
-	.use opforge.assembler.modules.configuration as configuration
-	.use opforge.assembler.language.conditionals as conditionals
-	.use opforge.assembler.symbols.name_store as nameStore
+	.use opforge.platform.paged_store as pages
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.layout.assembly as assembly
-	.use opforge.assembler.layout.dependencies as dependencies
+	.use opforge.assembler.layout.state as layoutState
+	.use opforge.assembler.layout.session as assemblySession
+	.use opforge.assembler.prepare.expression as expression
+	.use opforge.assembler.symbols.acquisition_bindings as acquisitionBindings
+	.use opforge.assembler.source.acquisition_decisions as decisions
 	.use opforge.assembler.layout.sections as sections
-	.use opforge.assembler.output.hunk_image as hunk
-	.use opforge.assembler.output.hunk_stream as hunk_stream
+	.use opforge.assembler.layout.hunk_placement as placement
+	.use opforge.assembler.layout.section_claims as sectionClaims
+	.use opforge.assembler.prepare.section_selection as sectionSelection
+	.use opforge.assembler.output.artifacts as artifacts
+	.use opforge.assembler.output.numbers as numbers
+	.use opforge.assembler.output.symbol_rows as symbolRows
+	.use opforge.assembler.modules.output_symbols as providerSymbols
 	.use opforge.assembler.output.plan as output_plan
-	.use opforge.assembler.output.io as output_io
 	.use opforge.assembler.output.records as record_output
 	.use opforge.assembler.output.spans as output_spans
-	.use opforge.assembler.output.flat as flat_output
 	.use opforge.assembler.prepare.metadata as metadata
-	.use opforge.assembler.output.metadata as metadata_output
 	.use opforge.packages.format as package
 	.use opforge.packages.loader as loader
 	.use opforge.cli.progress as progress
 	.use opforge.platform.files as incrementalStore
+	.use opforge.assembler.modules.incremental as moduleIncremental
+	.use opforge.assembler.modules.configuration_program as configProgram
+	.use opforge.assembler.modules.configuration as configuration
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.symbols.storage as storage
 	.use opforge.assembler.values.values as values
-	.use opforge.assembler.source.discovery as discovery
-	.use opforge.assembler.source.input_plan as inputs
-	.use opforge.assembler.source.line_input as line_input
-	.use opforge.assembler.source.declarations as declarations
 	.use opforge.assembler.modules.graph as graph
-	.use opforge.assembler.prepare.record_order as ordered
-	.use opforge.assembler.prepare.record_store as prepared_store
 	.use opforge.assembler.source.record_view as views
 	.use opforge.assembler.layout.block_index as blocks
 	.use opforge.assembler.symbols.scope_layout as layout
-	.use opforge.assembler.source.file_data as filedata
+	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.modules.compiler as moduleCompile
-	.use opforge.assembler.modules.scope as moduleScope
+	.use opforge.assembler.modules.producer as producer
 	.use opforge.assembler.modules.templates as moduleTemplates
+	.use opforge.assembler.language.templates as templateRecords
+	.use opforge.assembler.language.statements as statementRecords
+	.use opforge.assembler.modules.statement_image as statementImage
 	.use opforge.assembler.modules.image as moduleImage
+	.use opforge.assembler.modules.records as moduleRecords
 	.use opforge.assembler.modules.registry as moduleRegistry
 	.use opforge.assembler.modules.object_store as moduleObjectStore
-	.use opforge.assembler.modules.semantic_exports as moduleInterface
 	.use opforge.assembler.modules.assembly_interface as assemblyInterface
-	.use opforge.assembler.modules.provider as moduleProvider
-	.use opforge.assembler.modules.interface_store as moduleInterfaceStore
-	.use opforge.assembler.modules.template_names as templateNames
-	.use opforge.assembler.modules.runtime as moduleRuntime
-	.use opforge.assembler.modules.carrier as moduleCarrier
+	.use opforge.assembler.modules.interfaces as moduleInterfaces
 	.use opforge.assembler.modules.admission as moduleAdmission
 	.use opforge.assembler.prepare.sections as sectionPrepare
 	.use opforge.assembler.symbols.imports as imports
-	.use opforge.vm.exprvm.runtime as runtime
-	.use opforge.vm.prvm.abi as parser_abi
+	.use opforge.assembler.symbols.preparation_values as prep
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
 	.use opforge.assembler.language.repeat_activation as activation
@@ -79,6 +84,7 @@
 .endif
 .endif
 	.use opforge.assembler.source.control as source_control
+	.use opforge.assembler.source.defines as defines
 	.use opforge.assembler.symbols.binding_records as records
 	.include "../debug/memory_telemetry.i"
 	.include "../debug/binding_telemetry.i"
@@ -92,13 +98,13 @@ LINE_BYTES = 4096
 RECORD_BYTES = 256
 RECORD_LIMIT = source.RECORD_LIMIT
 CANDIDATE_LIMIT = graph.LIMIT; discovery shares the module-graph upper bound
-PATH_BYTES = 256
+PATH_BYTES = acquisition.PATH_BYTES
+ORIGIN_LIMIT = acquisition.ORIGIN_LIMIT
 DOS_OUTPUT = -60
 DOS_WRITE = -48
 DOS_OPEN = -30
 DOS_CLOSE = -36
 DOS_PUT_STR = -948
-STEP_ORDER = 1
 STEP_BIND = 2
 PROGRESS_SOURCE_BEGIN = 1
 PROGRESS_SOURCE_END = 2
@@ -121,7 +127,6 @@ PROGRESS_ASSEMBLY_SELECTION = 29
 PROGRESS_FRAGMENT = 450
 PROGRESS_PREPARED_STORE_FAILURE = 453
 PROGRESS_PACKAGE = 30
-PROGRESS_RECORD_OUTPUT = 31
 PROGRESS_ASSEMBLY_RECORD_HEAD = 32
 PROGRESS_ASSEMBLY_WORK = 300
 PROGRESS_PREPARATION_FAILURE = 301
@@ -141,7 +146,6 @@ PROGRESS_SCOPED_ROOTS = 310
 PROGRESS_SCOPED_SIZING = 311
 PROGRESS_SCOPED_ITERABLE = 312
 PROGRESS_SCALAR_OBSERVATIONS = 313
-STEP_MATERIALIZE = 3
 STEP_INDEX = 4
 STEP_SELECT = 5
 STEP_PARAMETERS = 6
@@ -152,21 +156,33 @@ File	.long ?
 	.endstruct
 SPAN_BYTES = graph.SPAN_BYTES
 CAPTURE_REGION_BYTES = capture.REGION_BYTES
-; Report physical capture ownership; zero telemetry emission in release builds.
+; Report physical capture ownership. Missing any gate captures no observer
+; references. Enabled operands stay below the native macro spelling budgets.
+.ifndef OPFORGE_DEBUG_CONTRACTS
 SOURCE_CAPTURE_SNAPSHOT	.macro boundary
-	.CAPTURE_CHUNK_SNAPSHOT .boundary, CaptureStore+capture_store.State.Directory, capture_store.ROW_SHIFT, capture_store.ROW_BYTES, capture_store.Row.Storage, CaptureLine, CaptureOrder, CaptureOrderCount, SPAN_BYTES
 .endmacro
-IO_SCRATCH_BYTES = IO_BYTES*(INCLUDE_DEPTH+1)+LINE_BYTES+RECORD_BYTES
-IncludeFrame	.struct
-Handle	.long ?
-Buffer	.long ?
-Cursor	.long ?
-End	.long ?
-Line	.long ?
-Origin	.long ?
-Path	.byte ?
-	.endstruct
-INCLUDE_FRAME_BYTES = IncludeFrame.Path+PATH_BYTES
+.else
+.ifndef OPFORGE_MEMORY_TELEMETRY
+SOURCE_CAPTURE_SNAPSHOT	.macro boundary
+.endmacro
+.else
+.ifndef OPFORGE_CAPTURE_TELEMETRY
+SOURCE_CAPTURE_SNAPSHOT	.macro boundary
+.endmacro
+.else
+; These are owner-local offsets/constants, never aliases to owned storage.
+CAP_DIR = acquisition.State.Captures+captures.State.Store+pages.State.Directory
+CAP_LINE = acquisition.State.Captures+captures.State.Line
+CAP_SHIFT = pages.ROW_SHIFT
+CAP_ROW = pages.ROW_BYTES
+CAP_STORAGE = pages.Row.Storage
+SOURCE_CAPTURE_SNAPSHOT	.macro boundary
+	.CAPTURE_CHUNK_SNAPSHOT .boundary, SourceAcquisition+CAP_DIR, CAP_SHIFT, CAP_ROW, CAP_STORAGE, SourceAcquisition+CAP_LINE, TelemetrySchedule, TelemetryScheduleCount, program.WORK_BYTES
+.endmacro
+.endif
+.endif
+.endif
+; End capture snapshot wrapper.
 	.include "../debug/hotspot_telemetry.i"
 	.pub
 Frame	.struct
@@ -189,49 +205,130 @@ Start	.long ?
 OutputBase	.long ?  ; Shell input basename, independent of source selection
 OutputDefault	.word ?  ; CLI output filename was omitted
 WarningsAsErrors	.word ?
-LowerLine	.long ?  ; temporary capture proof callback; zero uses frontend.line
 CaptureDirectory	.long ?  ; optional disk-backed capture scratch directory
 ReferenceModules	.word ?
 Reserved	.word ?
 IncrementalDirectory	.long ?
 Rebuild	.word ?
 Quiet	.word ?
+ListPath	.long ?  ; optional CLI name; an empty string selects the default
+Defines	.long ?  ; borrowed NUL-terminated argument vector
+DefineBytes	.long ?
 	.endstruct
-FRAME_BYTES = Frame.Quiet+2
+FRAME_BYTES = Frame.DefineBytes+4
 	.section code, kind=code
 	.pub
 ; Assemble one package and source selection. A0=Frame, D0=Shell return code.
 ; Preserves D1-D7/A0-A6. Every path frees owned allocations.
 execute	.block
+	movem.l d1-d2/a0, -(sp)
+	move.l Frame.DefineBytes(a0), d0
+	movea.l Frame.Defines(a0), a0
+	jsr defines.configure
+	movea.l 8(sp), a0
+	clr.w AcquiredGraphShared
+	moveq #0, d2
+	moveq #0, d0
+attempt
+	move.l d0, d1
+	bsr.w executeOnce
+	tst.l d0
+	bpl.w done
+	cmpi.l #RETRY_ACQUIRED_GRAPH, d0
+	beq.w graphRetry
+	neg.l d0
+	bra.w restart
+graphRetry
+	addq.l #1, d2
+	cmpi.l #graph.LIMIT, d2
+	bhs.w unstable
+	move.l d1, d0
+restart
+	movea.l 8(sp), a0
+	bra.w attempt
+unstable
+	moveq #20, d0
+done
+	move.l AcquiredParameterScope+memory.Block.Pointer, d1
+	beq.w releaseRecipes
+	movea.l d1, a0
+	jsr scopes.release
+	lea AcquiredParameterScope, a0
+	jsr memory.release
+releaseRecipes
+	lea AcquiredUses, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	move.l d0, -(sp)
+	moveq #0, d0
+	jsr defines.configure
+	move.l (sp)+, d0
+	movem.l (sp)+, d1-d2/a0
+	tst.l d0
+	rts
+	.bend  ; execute
+
+	.priv
+RETRY_LISTING = -1
+RETRY_MAP_SYMBOLS = -2
+RETRY_ACQUIRED_GRAPH = -3
+; A source-selected listing or symbol map can require another preparation.
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: facade
+executeOnce	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	clr.w AcquiredGraphPending
+	clr.l PendingAcquiredUse
+	clr.w CollectListing
+	clr.w RequireMapSymbols
+	clr.w PrivateSourceSymbols
+	cmpi.l #-RETRY_MAP_SYMBOLS, d0
+	bne.w listingMode
+	move.w #1, RequireMapSymbols
+	bra.w listingPath
+listingMode
+	move.w d0, CollectListing
+listingPath
+	move.l Frame.ListPath(a0), d0
+	move.l d0, CliListing
+	beq.w listingPolicy
+	move.w #1, CollectListing
+listingPolicy
 	move.l Frame.PackagePath(a0), InputName
-	move.l Frame.OutputPath(a0), OutputName
+	move.l Frame.SourcePath(a0), EntryPath
 	move.w Frame.Mode(a0), CliMode
 	move.w Frame.WarningsAsErrors(a0), CliWarningsAsErrors
-	move.l Frame.LowerLine(a0), LowerLineRoutine
 	move.l Frame.CaptureDirectory(a0), CaptureDirectory
 	move.w Frame.ReferenceModules(a0), ReferenceModules
-	move.l Frame.IncrementalDirectory(a0), IncrementalDirectory
-	move.w Frame.Rebuild(a0), IncrementalRebuild
+	tst.w CollectListing
+	beq.w modulePolicy
+	move.w #1, ReferenceModules  ; stored objects lack source rows
+modulePolicy
+	tst.w AcquiredGraphShared
+	bne.w sharedModulePolicy
+	tst.l AcquiredUses+memory.Block.Used
+	beq.w incrementalPolicy
+sharedModulePolicy
+	move.w #1, ReferenceModules
+incrementalPolicy
+	move.l Frame.IncrementalDirectory(a0), CacheSettings+moduleIncremental.Settings.Directory
+	move.w Frame.Rebuild(a0), CacheSettings+moduleIncremental.Settings.Rebuild
 	move.w Frame.Quiet(a0), CliQuiet
 	move.w Frame.OutputKind(a0), CliOutputKind
-	move.w Frame.StartSet(a0), OutputStartSet
-	move.l Frame.Start(a0), OutputStart
-	lea MetadataOutput, a1
-	move.l Frame.OutputBase(a0), metadata_output.Frame.Base(a1)
-	move.w Frame.OutputDefault(a0), metadata_output.Frame.Default(a1)
-	move.w Frame.OutputKind(a0), metadata_output.Frame.CliKind(a1)
-	move.l Frame.OutputPath(a0), metadata_output.Frame.CliPath(a1)
-	move.l #MetadataConfig, metadata_output.Frame.Config(a1)
-	clr.w metadata_output.Frame.HexSet(a1)
-	clr.l metadata_output.Frame.BinIndex(a1)
+	lea ArtifactState+artifacts.State.Options, a1
+	move.w Frame.StartSet(a0), artifacts.Request.StartSet(a1)
+	move.l Frame.Start(a0), artifacts.Request.Start(a1)
+	move.l Frame.OutputBase(a0), artifacts.Request.Base(a1)
+	move.w Frame.OutputDefault(a0), artifacts.Request.Default(a1)
+	move.w Frame.OutputKind(a0), artifacts.Request.Kind(a1)
+	move.w Frame.Mode(a0), artifacts.Request.Mode(a1)
+	move.l Frame.OutputPath(a0), artifacts.Request.Path(a1)
 	move.l a0, -(sp)
 	lea MetadataConfig, a0
 	jsr metadata.clear
 	movea.l (sp)+, a0
 	.CAPTURE_CLEAR
-	.CAPTURE_ORDERED_CLEAR ordered.Materializations, ordered.IdentityReuses, ordered.CopiedBytes, ordered.AvoidedBytes, ordered.AvoidedCapacity
-	.CAPTURE_STORE_CLEAR capture_store.diskReads, capture_store.diskReadBytes, capture_store.diskWrites, capture_store.diskWriteBytes, capture_store.faults, capture_store.evictions, capture_store.peakPayload
+	.CAPTURE_STORE_CLEAR pages.diskReads, pages.diskReadBytes, pages.diskWrites, pages.diskWriteBytes, pages.faults, pages.evictions, pages.peakPayload
 	.HOTSPOT_CLEAR
 	.MEMORY_COUNTER_CLEAR output_spans.Events
 	.MEMORY_COUNTER_CLEAR activation.Selections
@@ -241,6 +338,8 @@ execute	.block
 	move.l Frame.ModuleCount(a0), CliModuleCount
 	move.l Frame.IncludeRoots(a0), CliIncludeRoots
 	move.l Frame.IncludeCount(a0), CliIncludeCount
+	move.l Frame.Defines(a0), CacheSettings+moduleIncremental.Settings.Defines
+	move.l Frame.DefineBytes(a0), CacheSettings+moduleIncremental.Settings.DefineBytes
 	lea PackageSource, a1
 	move.l Frame.Catalog(a0), loader.Frame.Catalog(a1)
 	move.l Frame.CatalogBytes(a0), loader.Frame.CatalogBytes(a1)
@@ -255,7 +354,7 @@ execute	.block
 packageConfigured
 	cmpi.w #3, CliOutputKind
 	beq.w outputConfigured
-	tst.l OutputName
+	tst.l ArtifactState+artifacts.State.Options+artifacts.Request.Path
 	beq.w invalidConfig
 outputConfigured
 	tst.w CliMode
@@ -286,17 +385,13 @@ copyPath
 	bne.w copyPath
 	bra.w invalidConfig
 configured
-	lea SourcePath, a0
-	lea IncrementalRootPath, a1
-	move.l #PATH_BYTES, d0
-	bsr.w copy
 	.MEMORY_PHASE #0
 	.CAPTURE_LIFE_CLEAR
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
 	movea.l 4.w, a6
-	jsr -552(a6)
+	jsr vectors.EXEC_OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w cleanup
 	move.l d0, DosBase
@@ -309,16 +404,12 @@ configured
 	movea.l DosBase, a2
 	jsr incrementalStore.ensureDirectory
 	bne.w captureFailed
-	lea CaptureStore, a0
-	movea.l DosBase, a1
-	movea.l CaptureDirectory, a2
-	move.l #CAPTURE_RESIDENT_BYTES, d0  ; writer and all pinned readers included
-	jsr capture_store.configure
-	bne.w captureFailed
 	lea PreparedStore, a0
 	movea.l DosBase, a1
 	movea.l CaptureDirectory, a2
-	jsr prepared_store.configure
+	move.l #source.RECORD_LIMIT, pages.State.Limit(a0)
+	move.l #4*pages.PAGE_BYTES, d0
+	jsr pages.configure
 	bne.w failed
 	tst.w ReferenceModules
 	bne.w captureConfigured
@@ -328,6 +419,17 @@ configured
 	bsr.w configureModuleObjects
 	bne.w failed
 captureConfigured
+	tst.w CollectListing
+	beq.w sourceReady
+	tst.l CaptureDirectory
+	beq.w sourceReady
+	lea ListingSource+listing.State.Text, a0
+	movea.l DosBase, a1
+	movea.l CaptureDirectory, a2
+	move.l #4*pages.PAGE_BYTES, d0
+	jsr pages.configure
+	bne.w failed
+sourceReady
 	.MEMORY_CLOCK DosBase, #0
 	.MEMORY_STAGE #1
 	clr.w PrepStep
@@ -336,25 +438,38 @@ captureConfigured
 	; Final CPU package selection precedes emission-span capture in both entry APIs.
 	lea MetadataConfig, a0
 	jsr metadata.select
-	tst.w CliMode
-	beq.w outputsReady
-	lea MetadataOutput, a0
-	jsr metadata_output.resolve
-	bne.w failed
-	lea MetadataOutput, a0
-	lea metadata_output.Frame.ResolvedCli(a0), a1
-	move.l a1, OutputName
-	tst.w OutputStartSet
-	beq.w outputsReady
-	cmpi.w #record_output.HEX, CliOutputKind
-	beq.w outputsReady
-	cmpi.w #record_output.SREC, CliOutputKind
-	beq.w outputsReady
-	tst.w metadata_output.Frame.HexSet(a0)
+	tst.w CollectListing
+	bne.w selectedListing
+	tst.w metadata.Config.ListSet(a0)
+	beq.w selectedListing
+	move.l #RETRY_LISTING, ReturnCode
+	bra.w cleanup
+selectedListing
+	tst.w PrivateSourceSymbols
+	beq.w artifactsReady
+	tst.l Work+assembly.Frame.SymbolRows
+	beq.w artifactsReady
+	move.l #RETRY_MAP_SYMBOLS, ReturnCode
+	bra.w cleanup
+artifactsReady
+	lea ArtifactState+artifacts.State.Options, a1
+	move.l #Work, artifacts.Request.Assembly(a1)
+	move.l #Output, artifacts.Request.Data(a1)
+	move.l #EmissionSpans, artifacts.Request.Spans(a1)
+	move.l #RelocBlock, artifacts.Request.Relocs(a1)
+	move.l #Records, artifacts.Request.Records(a1)
+	move.l #MetadataConfig, artifacts.Request.Config(a1)
+	move.l Work+assembly.Frame.SymbolRows, artifacts.Request.SymbolRows(a1)
+	move.l CliListing, artifacts.Request.ListPath(a1)
+	move.l DosBase, artifacts.Request.DosBase(a1)
+	lea ArtifactState, a0
+	jsr artifacts.configure
+	cmpi.l #artifacts.MISSING_RECORD_OUTPUT, d0
 	beq.w missingRecordOutput
-outputsReady
+	tst.l d0
+	bne.w failed
 	lea ModuleProgress, a0
-	lea IncrementalRootPath, a1
+	movea.l EntryPath, a1
 	moveq #progress.LINKING, d0
 	jsr progress.begin
 	.MEMORY_CLOCK DosBase, #1
@@ -367,7 +482,8 @@ outputsReady
 	.MEMORY_PHASE #2
 	.CAPTURE_LIFE_PHASE #capture_life.OUTPUT
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_OUTPUT, #0, #0, Records, memory.Block.Used
-	bsr.w writeOutputs
+	lea ArtifactState, a0
+	jsr artifacts.write
 	bne.w outputFailed
 	lea ModuleProgress, a0
 	moveq #progress.LINKED, d0
@@ -382,6 +498,8 @@ outputsReady
 	jsr DOS_PUT_STR(a6)
 	bra.w cleanup
 warningsReady
+	lea CacheSession, a0
+	jsr moduleIncremental.commitSchedule
 	clr.l ReturnCode
 	bra.w cleanup
 captureFailed
@@ -400,22 +518,27 @@ missingRecordOutput
 	jsr DOS_PUT_STR(a6)
 	bra.w cleanup
 failed
-	tst.l PreparedStore+prepared_store.State.Failure
+	tst.w AcquiredGraphPending
+	beq.w reportPreparationFailure
+	move.l #RETRY_ACQUIRED_GRAPH, ReturnCode
+	bra.w cleanup
+reportPreparationFailure
+	tst.l PreparedStore+pages.State.Failure
 	beq.w captureStatus
-	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+prepared_store.State.Failure, PreparedStore+prepared_store.State.LogicalUsed, Records+memory.Block.Used
+	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+pages.State.Failure, PreparedStore+pages.State.LogicalUsed, Records+memory.Block.Used
 	movea.l DosBase, a6
 	move.l #PreparedStoreFailure, d1
 	jsr DOS_PUT_STR(a6)
 	bra.w cleanup
 captureStatus
-	move.l CaptureStore+capture_store.State.Failure, d0
+	move.l SourceAcquisition+acquisition.State.Captures+captures.State.Store+pages.State.Failure, d0
 	beq.w sourceFailed
 	move.l #CaptureIoFailure, d1
-	cmpi.l #capture_store.FAILURE_BUDGET, d0
+	cmpi.l #pages.FAILURE_BUDGET, d0
 	beq.w captureBudgetFailed
-	cmpi.l #capture_store.FAILURE_ALLOCATION, d0
+	cmpi.l #pages.FAILURE_ALLOCATION, d0
 	beq.w captureAllocationFailed
-	cmpi.l #capture_store.FAILURE_LEASE, d0
+	cmpi.l #pages.FAILURE_LEASE, d0
 	beq.w captureLeaseFailed
 	bra.w reportCaptureFailure
 captureBudgetFailed
@@ -436,51 +559,57 @@ sourceFailed
 invalidConfig
 	move.l #20, ReturnCode
 cleanup
+	bsr.w retireAcquisitionSizing
+	lea LiveRecords, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea AcquisitionDecisions, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	clr.l Work+assembly.Frame.Acquisition
+	clr.l Work+assembly.Frame.AcquisitionPlace
 	bsr.w incrementalFinish
-	bsr.w privateReleaseAttempt
-	lea StoredRoot, a0
-	jsr moduleProvider.release
-	lea StoredImportLinks, a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	lea StoredImportGlobals, a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	jsr moduleRuntime.release
+	bsr.w retireSourcePublicationBorrows
+	lea InterfaceSession, a0
+	jsr moduleInterfaces.releaseSession
 	lea PrivateRegistry, a0
 	jsr moduleRegistry.release
 	clr.l PrivatePublishedCount
 	clr.l PrivateTextChecked
 	clr.l PrivateTextUnsafe
 	.CAPTURE_LIFE_PHASE #capture_life.CLEANUP
-	jsr closeIncludes  ; diagnostic profiles can move this helper beyond word reach
-	bsr.w closeSource
 	bsr.w closeInput
 	lea PreparedView, a0
 	jsr views.finish
 	lea PreparedStore, a0
-	jsr prepared_store.cleanup
+	jsr pages.cleanup
 	lea PreparedIndex, a0
-	jsr memory.release
+	jsr blocks.release
+	lea SectionClaims, a0
+	jsr sectionClaims.release
+	clr.l SourceSelectionPending
 	tst.l FrontStarted
 	beq.w freeBlocks
+	lea SourceReplay, a0
+	jsr replay.finish
 	lea Front, a0
 	jsr frontend.finish
+	clr.l FrontStarted
 freeBlocks
 	lea MetadataConfig, a0
 	jsr metadata.release
 	bsr.w releaseScheduledFrontend
 	bsr.w releaseCapturedSources
+	bsr.w releasePackageLeases
 	lea PackageSource, a0
 	jsr loader.release
 	lea RuntimeBlock, a0
 	jsr memory.release
 	lea PrepBlock, a0
 	jsr memory.release
-	lea IoBlock, a0
-	jsr memory.release
 	lea Records, a0
 	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea SymbolStorage, a0
 	jsr storage.release
 	lea ValueOwner, a0
@@ -492,38 +621,40 @@ freeBlocks
 	lea EmissionSpans, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	lea TextBuffer, a0
-	jsr memory.release
+	lea ArtifactState, a0
+	jsr artifacts.finish
+	lea ListingSource, a0
+	jsr listing.release
+	lea MapSymbols, a0
+	jsr symbolRows.release
+	clr.l Work+assembly.Frame.SymbolRows
 	lea RelocBlock, a0
-	jsr memory.release
-	lea HunkRelocs, a0
-	jsr memory.release
-	lea FileSpans, a0
 	jsr memory.release
 	lea OriginSpans, a0
 	jsr memory.release
-	lea OriginPaths, a0
+	lea PreparedOccurrences, a0
+	jsr memory.release
+	lea PreparedSpellings, a0
+	jsr memory.release
+	lea DiagnosticSpellings, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
-	lea RootPaths, a0
-	jsr memory.release
-	bsr.w releaseDiscovery
-	bsr.w releaseGraph
-	lea GraphSpans, a0
-	jsr memory.release
-	lea OrderedRecords, a0
-	jsr memory.release
-	lea OrderedFiles, a0
+	lea SourceAcquisition, a0
+	jsr acquisition.finish
+	lea PlannedRoots, a0
 	jsr memory.release
 	lea ModuleStarts, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea ModuleOwners, a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	.MEMORY_PHASE #3
 	move.l DosBase, d0
 	beq.w done
-	.CAPTURE_ORDERED_REPORT DosBase, ordered.Materializations, ordered.IdentityReuses, ordered.CopiedBytes, ordered.AvoidedBytes, ordered.AvoidedCapacity
-	.CAPTURE_STORE_REPORT DosBase, capture_store.diskReads, capture_store.diskReadBytes, capture_store.diskWrites, capture_store.diskWriteBytes, capture_store.faults, capture_store.evictions, capture_store.peakPayload
+	.CAPTURE_STORE_REPORT DosBase, pages.diskReads, pages.diskReadBytes, pages.diskWrites, pages.diskWriteBytes, pages.faults, pages.evictions, pages.peakPayload
 	.MEMORY_PROGRESS DosBase, #moduleRegistry.PROGRESS_STORE_IO, moduleRegistry.DiskReads, moduleRegistry.DiskWrites, moduleRegistry.CacheHits
+	.MEMORY_PROGRESS DosBase, #moduleRegistry.PROGRESS_IMPORT_TARGETS, moduleRegistry.ImportTargetHits, moduleRegistry.ImportTargetMisses, #0
 	.MEMORY_PROGRESS DosBase, #moduleRegistry.PROGRESS_STORE_BYTES, moduleRegistry.DiskReadBytes, moduleRegistry.DiskWriteBytes, #0
 	.CAPTURE_REPORT DosBase
 	.CAPTURE_LIFE_REPORT DosBase
@@ -531,14 +662,14 @@ freeBlocks
 	.MEMORY_SAVE DosBase
 	bsr.w finishProgress
 	movea.l d0, a1
+	clr.l DosBase
 	movea.l 4.w, a6
-	jsr -414(a6)
+	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
-	.bend  ; execute
-	.priv
+	.bend  ; executeOnce
 	.include "driver_progress.i"
 	.include "driver_diagnostics.i"
 
@@ -552,7 +683,7 @@ loop
 	beq.w good
 	move.l d3, d4
 	move.l InputHandle, d1
-	jsr -42(a6)
+	jsr vectors.DOS_READ(a6)
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0
@@ -572,6 +703,7 @@ done
 	.bend  ; readExact
 
 prepare	.block
+	clr.l LayoutCpuRequest
 	lea PackageSource, a0
 	move.l DosBase, loader.Frame.DosBase(a0)
 	move.l InputName, loader.Frame.Path(a0)
@@ -601,61 +733,27 @@ load
 	lea Front, a0
 	move.l a4, frontend.Frame.Package(a0)
 	move.l a1, frontend.Frame.Scratch(a0)
-	; Buffered readers and packed-line output outlive configuration scratch.
-	; Own them separately from the outset so include cursors never need rebasing.
-	move.l #IO_SCRATCH_BYTES, d0
-	lea IoBlock, a0
-	jsr memory.reserveExact
-	bne.w closeBad
-	movea.l memory.Block.Pointer(a0), a1
-	lea Front, a0
-	move.l a1, IoBuffer
-	move.l a1, IoCursor
-	move.l a1, IoEnd
-	move.l #IO_BYTES, IoCapacity
-	adda.l #IO_BYTES*(INCLUDE_DEPTH+1), a1
-	move.l a1, LineBuffer
-	adda.l #LINE_BYTES, a1
-	move.l a1, frontend.Frame.Output(a0)
-	move.l #RECORD_BYTES, frontend.Frame.Capacity(a0)
-	move.l #includeSelected, frontend.Frame.FileInclude(a0)
-	move.l #sourceCursor, frontend.Frame.SourceCursor(a0)
-	move.l #sourcePeek, frontend.Frame.SourcePeek(a0)
-	move.l #source_control.line, frontend.Frame.SourceControl(a0)
-	clr.l SourceCursorState.Start+SourceCursorData
-	clr.l SourceCursorState.Offset+SourceCursorData
-	clr.l SourceCursorState.Next+SourceCursorData
-	clr.l SourceCursorState.End+SourceCursorData
-	clr.l TemplateFloor
-	clr.l AcquiringSource
-	clr.l ModulePipeline
-	clr.l SeededParameters
-	clr.l SeededMaps
-	clr.w StaticPending
-	move.l #MetadataConfig, frontend.Frame.Metadata(a0)
-	move.l #1, FrontStarted
-	jsr frontend.begin
-	.MEMORY_SETUP_RESULT DosBase, #PROGRESS_FRONTEND_BEGIN
-	bne.w closeBad
-	bsr.w configureLexicalStorage
-	bne.w closeBad
-	jsr source_control.begin
-	.MEMORY_SETUP_RESULT DosBase, #PROGRESS_SOURCE_CONTROL_BEGIN
-	bne.w closeBad
+	move.l #activatePackage, frontend.Frame.SwitchPackage(a0)
+	move.l #packageForLayout, Work+assembly.Frame.SwitchPackage
+	clr.w Work+assembly.Frame.ActionPackages
+	; Source roots/candidate count are planned before physical-owner configure.
 	.MEMORY_STAGE #0
 	cmpi.w #2, CliMode
 	beq.w cliDiscovery
 	tst.w CliMode
 	beq.w readManifest
-	moveq #1, d0
+	move.l #1, SourceCount
 	move.l #1, GraphMode
 	clr.l DiscoverMode
+	bsr.w planExplicitSources
+	bne.w closeBad
+	move.l SourceCount, d0
 	bra.w sourceCountReady
 cliDiscovery
 	.MEMORY_STAGE #6
 	bsr.w prepareCliInputs
 	.MEMORY_SETUP_RESULT DosBase, #PROGRESS_INPUT_DISCOVERY
-	.MEMORY_PROGRESS DosBase, #PROGRESS_INPUT_CANDIDATES, CandidateCount, #0, #0
+	.MEMORY_PROGRESS DosBase, #PROGRESS_INPUT_CANDIDATES, SourceCount, #0, #0
 	.MEMORY_STAGE #0
 	bne.w closeBad
 	bra.w rootsDone
@@ -674,36 +772,36 @@ readManifest
 	move.l d1, DiscoverMode
 	andi.l #$3fff, d0
 	beq.w closeBad
+	move.l d0, SourceCount
 	tst.l DiscoverMode
+	bne.w discoverManifest
+	tst.l GraphMode
 	beq.w sourceCountReady
+	bsr.w planExplicitSources
+	bne.w closeBad
+	move.l SourceCount, d0
+	bra.w sourceCountReady
+discoverManifest
 	tst.l GraphMode
 	beq.w closeBad
 	cmpi.l #2, d0
 	blo.w closeBad
 	move.l d0, SearchPathCount
-	move.l #discovery.SCRATCH_BYTES, d0
-	lea DiscoveryBlock, a0
-	jsr memory.reserveExact
-	bne.w closeBad
-	movea.l memory.Block.Pointer(a0), a1
-	move.l #discovery.SCRATCH_BYTES, memory.Block.Used(a0)
-	move.l a1, DiscoveryScratch
 	bsr.w readManifestPath
 	bne.w closeBad
-	lea SourcePath, a0
-	bsr.w appendCandidate
+	lea SourceProgram, a0
+	lea SourcePath, a1
+	jsr program.addEntry
 	bne.w closeBad
 	subq.l #1, SearchPathCount
 searchRoot
 	bsr.w readManifestPath
 	bne.w closeBad
-	movea.l DiscoveryScratch, a0
+	lea SourceProgram, a0
 	lea SourcePath, a1
-	lea appendCandidate, a2
-	suba.l a3, a3
-	movea.l DosBase, a4
+	movea.l DosBase, a2
 	.MEMORY_STAGE #6
-	jsr discovery.scan
+	jsr program.scanRoot
 	.MEMORY_STAGE #0
 	bne.w closeBad
 	subq.l #1, SearchPathCount
@@ -719,7 +817,7 @@ searchRoot
 	move.l d0, RootCount
 	move.l d0, IncludeRootsRemaining
 	lsl.l #8, d0
-	lea RootPaths, a0
+	lea PlannedRoots, a0
 	jsr memory.reserveExact
 	bne.w closeBad
 	move.l RootCount, d0
@@ -730,7 +828,7 @@ includeRoot
 	beq.w rootsDone
 	bsr.w readManifestPath
 	bne.w closeBad
-	bsr.w saveRoot
+	bsr.w savePlannedRoot
 	bne.w closeBad
 	subq.l #1, IncludeRootsRemaining
 	bra.w includeRoot
@@ -741,282 +839,56 @@ rootsDone
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr -42(a6)
+	jsr vectors.DOS_READ(a6)
 	tst.l d0
 	bne.w closeBad
 candidateCountReady
-	move.l CandidateCount, d0
+	lea SourceProgram, a0
+	jsr program.sealPaths
+	bne.w closeBad
+	move.l d1, d0
 sourceCountReady
 	move.l d0, SourceCount
-	clr.l SpanCount
-	clr.l SelectedFileDerived
-	tst.l DiscoverMode
-	beq.w spanCapacityReady
-	move.l #graph.MAX_SPANS, d0
-spanCapacityReady
-	mulu.w #SPAN_BYTES, d0
-	lea FileSpans, a0
-	jsr memory.reserveExact
+	lea SourceProgram, a0
+	jsr program.configurationContext
+	movea.l a1, a0
+	bsr.w beginSourceAcquisition
+	bne.w closeBad
+	bsr.w beginRootFrontend
 	bne.w closeBad
 	tst.l GraphMode
-	beq.w manifestReady
-	move.l #frontend.GRAPH_BYTES, d0
-	lea GraphBlock, a0
-	jsr memory.reserveExact
+	bne.w graphAcquisition
+	bsr.w prepareSequentialSources
 	bne.w closeBad
-	movea.l memory.Block.Pointer(a0), a1
-	lea Front, a0
-	jsr frontend.beginGraph
-	bne.w closeBad
-	move.l #frontend.GRAPH_SPAN_BYTES, d0
-	lea GraphSpans, a0
-	jsr memory.reserveExact
-	bne.w closeBad
-manifestReady
-	tst.l DiscoverMode
-	beq.w filesReady
-	move.l #declarations.SCRATCH_BYTES, d0
-	lea DeclarationBlock, a0
-	jsr memory.reserveExact
-	bne.w closeBad
-	movea.l memory.Block.Pointer(a0), a0
-	jsr declarations.begin
-	.MEMORY_STAGE #6
-	bsr.w indexCandidates
-	.MEMORY_STAGE #0
-	bne.w closeBad
-filesReady
-	move.l #1, SourceOrdinal
-	move.l SourceCount, NextOrigin
-nextFile
-	.CAPTURE_LIFE_PHASE #capture_life.ACQUISITION
-	tst.l DiscoverMode
-	beq.w ordinalReady
-	lea GraphBlock, a0
-	movea.l memory.Block.Pointer(a0), a0
-	move.l SourceOrdinal, graph.GraphState.SourceIndex(a0)
-ordinalReady
-	lea Front, a0
-	clr.w frontend.Frame.RootFile(a0)
-	cmpi.l #1, SourceOrdinal
-	bne.w metadataFileReady
-	move.w #1, frontend.Frame.RootFile(a0)
-metadataFileReady
-	clr.l SourceLine
-	bsr.w openSource
-	bne.w closeBad
-	tst.l DiscoverMode
-	beq.w fileDerivedReady
-	cmpi.l #1, SourceOrdinal
-	bne.w fileDerivedSelection
-	lea DeclarationBlock, a0
-	movea.l memory.Block.Pointer(a0), a0
-	moveq #1, d0
-	jsr declarations.explicitFile
-	tst.l d0
-	bne.w fileDerivedReady
-	move.l #1, SelectedFileDerived
-fileDerivedSelection
-	tst.l SelectedFileDerived
-	beq.w fileDerivedReady
-	bsr.w pathStem
-	beq.w closeBad
-	lea Front, a0
-	tst.l GraphMode
-	bne.w fileDerivedReady
-	jsr frontend.beginFileDerived
-	bne.w closeBad
-fileDerivedReady
-	tst.l DiscoverMode
-	beq.w spanAllowed
-	move.l SpanCount, d0
-	cmpi.l #graph.MAX_SPANS, d0
-	bhs.w closeBad
-spanAllowed
-	move.l SourceOrdinal, OriginId
-	bsr.w retainOriginPath
-	bne.w closeBad
-	tst.l GraphMode
-	beq.w streamedFile
-	bsr.w captureFileBegin
-	bne.w closeBad
-	bra.w fileRecordsReady
-streamedFile
-	bsr.w fileSpan
-	lea Records, a1
-	move.l memory.Block.Used(a1), Span.Start(a0)
-	move.l SourceOrdinal, Span.File(a0)
-fileRecordsReady
-	clr.l LineUsed
-	move.l #1, SourceLine
-	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_SOURCE_BEGIN, SourceOrdinal, SourceLine, Records, memory.Block.Used
-sourceLoop
-	.MEMORY_INPUT_BEGIN SourceBytes
-	lea Stream, a0
-	movea.l LineBuffer, a1
-	move.l #LINE_BYTES, d0
-	jsr line_input.next
-	add.l d2, SourceBytes
-	move.l d1, LineUsed
-	.MEMORY_INPUT_END SourceBytes
-	cmpi.l #line_input.EOF, d0
-	beq.w sourceDone
-	tst.l d0
-	bne.w closeBad
-	bsr.w lowerLine
-	bne.w closeBad
-	bra.w sourceLoop
-sourceDone
-	tst.l LineUsed
-	beq.w sourceReady
-	bsr.w lowerLine
-	bne.w closeBad
-	bra.w sourceLoop
-sourceReady
-	tst.l IncludeDepthNow
-	beq.w sourceEnd
-	bsr.w popInclude
-	bne.w closeBad
-	bra.w sourceLoop
-sourceEnd
-	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_SOURCE_END, SourceOrdinal, SourceLine, Records, memory.Block.Used
-	tst.l GraphMode
-	bne.w selectionComplete  ; capture/index owns complete physical-file boundaries
-	tst.l RequestedModule
-	beq.w selectionComplete
-	tst.l SelectedFileDerived
-	bne.w selectionComplete
-	cmpi.l #2, SelectionState
-	bne.w closeBad
-selectionComplete
-fileDone
-	bsr.w closeSource
-	bne.w closeBad
-	tst.l GraphMode
-	beq.w streamedFileEnd
-	bsr.w captureFileEnd
-	bne.w closeBad
-	bra.w sourceScheduling
-streamedFileEnd
-	lea Front, a0
-	jsr frontend.endFileDerived
-	bne.w closeBad
-	move.l SourceCount, d0
-	subq.l #1, d0
-	lea Front, a0
-	jsr frontend.endFile
-	bne.w closeBad
-	bsr.w fileSpan
-	lea Records, a1
-	move.l memory.Block.Used(a1), Span.End(a0)
-	addq.l #1, SpanCount
-	lea FileSpans, a0
-	addi.l #SPAN_BYTES, memory.Block.Used(a0)
-sourceScheduling
-	tst.l DiscoverMode
-	beq.w sequential
-	.MEMORY_STAGE #6
-	bsr.w resolveGraph
-	.MEMORY_STAGE #0
-	beq.w prepared
-	cmpi.l #2, d0
-	beq.w nextFile
-	bra.w closeBad
-sequential
-	addq.l #1, SourceOrdinal
-	move.l SourceCount, d0
-	cmp.l SourceOrdinal, d0
-	bhs.w nextFile
-	tst.w CliMode
-	bne.w prepared
-	movea.l DosBase, a6
-	move.l InputHandle, d1
-	move.l #ManifestWord, d2
-	moveq #1, d3
-	jsr -42(a6)
-	tst.l d0
-	bne.w closeBad  ; trailing manifest bytes and read errors are invalid
-prepared
-	tst.l GraphMode
-	beq.w sourcesPrepared
-	bsr.w prepareCapturedSources
+	bra.w sourcesPrepared
+graphAcquisition
+	bsr.w prepareOrderedSources
 	bne.w closeBad
 sourcesPrepared
 	move.l SourceCount, SourceOrdinal
 	.MEMORY_STAGE #5
 	bsr.w closeInput
 	bne.w bad
-	bsr.w releaseDiscovery
-	; Active source acquisition may still need roots during semantic replay.
-
-	cmpi.w #1, CliMode
-	bne.w graphReady
-	lea GraphBlock, a0
-	movea.l memory.Block.Pointer(a0), a0
-	tst.w graph.GraphState.Count(a0)
-	bne.w graphReady
-	clr.l GraphMode  ; preserve the ordinary single-source path
-graphReady
-	tst.l GraphMode
-	beq.w orderReady
-	tst.l OrderedCount
-	bne.w orderReady
-	move.w #STEP_ORDER, PrepStep
-	lea GraphSpans, a0
-	movea.l memory.Block.Pointer(a0), a1
-	move.l memory.Block.Capacity(a0), d0
-	lea Front, a0
-	jsr frontend.orderGraph
-	bne.w completionBad
-	move.l d1, OrderedCount
-orderReady
 	move.w #STEP_BIND, PrepStep
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_ORDER, SourceOrdinal, SourceLine, Records, memory.Block.Used
-	tst.l CaptureDirectory
-	bne.w completeStored
-	lea Records, a0
-	movea.l memory.Block.Pointer(a0), a1
-	move.l memory.Block.Used(a0), d0
-	lea Front, a0
-	jsr frontend.complete
-	bra.w completed
-completeStored
-	bsr.w completePreparedStore
-completed
+	bsr.w completeRootRecords
+	bne.w completionBad
+	bsr.w sealAcquisitionBindings
 	bne.w completionBad
 	lea Front, a0
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_BIND, SourceOrdinal, SourceLine, Records, memory.Block.Used
 	move.l frontend.Frame.NameCount(a0), NameCount
-	tst.l GraphMode
-	beq.w selected
-	move.w #STEP_MATERIALIZE, PrepStep
-	lea OrderFrame, a0
-	move.l OrderedCount, ordered.Frame.OrderCount(a0)
-	move.l SourceCount, ordered.Frame.SourceCount(a0)
-	move.l #FileSpans, ordered.Frame.SourceSpans(a0)
-	move.l SpanCount, ordered.Frame.SourceSpanCount(a0)
-	move.l #GraphSpans, ordered.Frame.Spans(a0)
-	move.l #Records, ordered.Frame.Records(a0)
-	move.l #OriginSpans, ordered.Frame.Origins(a0)
-	move.l OriginCount, ordered.Frame.OriginCount(a0)
-	move.l #OrderedRecords, ordered.Frame.OrderedRecords(a0)
-	move.l #OrderedFiles, ordered.Frame.OrderedOrigins(a0)
-	move.l #RECORD_LIMIT, ordered.Frame.RecordLimit(a0)
-	move.l #ModuleStarts, ordered.Frame.ModuleStarts(a0)
-	clr.l ordered.Frame.RecordView(a0)
-	tst.l CaptureDirectory
-	beq.w orderContiguous
-	lea PreparedView, a1
-	jsr ordered.orderView
-	bra.w orderFinished
-orderContiguous
-	jsr ordered.materialize
-orderFinished
-	bne.w completionBad
-	move.l ordered.Frame.OriginCount(a0), OriginCount
-selected
 	move.w #STEP_INDEX, PrepStep
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_MATERIALIZE, SourceOrdinal, SourceLine, Records, memory.Block.Used
+	tst.l GraphMode
+	beq.w ordinaryIndex
+	movea.l Front+frontend.Frame.Scratch, a0
+	tst.l frontend.SCOPE_STATE+scopes.SECTION_STATE+sectionPrepare.State.LogicalDeclared(a0)
+	beq.w ordinaryIndex
+	bsr.w captureLogicalSelection
+	bne.w completionBad
+	bra.w blocksSelected
+ordinaryIndex
 	tst.l CaptureDirectory
 	beq.w indexContiguous
 	bsr.w indexPreparedStore
@@ -1084,60 +956,77 @@ parametersSaved
 	jsr frontend.copyMemberKeys
 	bne.w completionBad
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_PARAMETERS, SourceOrdinal, SourceLine, Records, memory.Block.Used
-	lea RootPaths, a0
+	lea PlannedRoots, a0
 	jsr memory.release
-	bsr.w clearIncludeText
 	bsr.w privateRetainKnown
+	movea.l Front+frontend.Frame.Scratch, a0
+	adda.l #frontend.SCOPE_STATE+scopes.SECTION_STATE, a0
+	move.w sectionPrepare.State.GeometryRequests(a0), d0
+	tst.w CollectListing
+	beq.w outputViews
+	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
+outputViews
+	tst.w d0
+	beq.w outputNamesReady
+	btst #sectionPrepare.MAP_SYMBOLS_BIT, d0
+	beq.w geometryNamesOnly
+	move.l #MapSymbols, Work+assembly.Frame.SymbolRows
+	move.l #PreparedOccurrences, MapSymbols+symbolRows.State.Occurrences
+	move.l #PreparedSpellings, MapSymbols+symbolRows.State.Spellings
+geometryNamesOnly
+	lea ArtifactState+artifacts.State.GeometryNames, a1
+	jsr sectionPrepare.takeGeometryNames
+	bne.w completionBad
+outputNamesReady
+	tst.l Work+assembly.Frame.SymbolRows
+	bne.w occurrenceRowsReady
+	lea PreparedOccurrences, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea PreparedSpellings, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+occurrenceRowsReady
+	bsr.w retireSourcePublicationBorrows
+	lea SourceReplay, a0
+	jsr replay.finish
 	lea Front, a0
 	jsr frontend.finish
 	clr.l FrontStarted
+	clr.l ProducerSession+producer.Session.RootFront
+	clr.l ProducerSession+producer.Session.RootSink
+	clr.l ProducerSession+producer.Session.RootScope
+	clr.l ProducerSession+producer.Session.Acquisition
 	bsr.w releaseScheduledFrontend
 	; Keep bounded origin filenames for diagnostics through assembly and output.
 	; They never participate in packed execution; final cleanup releases them.
-	bsr.w releaseGraph
-	; The ordered view borrows graph spans until final record reconstruction.
-	tst.l CaptureDirectory
-	bne.w retainPreparedMap
-	lea GraphSpans, a0
-	jsr memory.release
-retainPreparedMap
 	lea PrepBlock, a0
 	jsr memory.release
-	lea IoBlock, a0
-	jsr memory.release
-	lea FileSpans, a0
-	jsr memory.release
-	clr.l IoBuffer
-	clr.l IoCursor
-	clr.l IoEnd
-	clr.l LineBuffer
+	lea SourceAcquisition, a0
+	jsr acquisition.retireReaders
+	bne.w bad
 	tst.l CaptureDirectory
 	beq.w recordsRebuilt
 	bsr.w materializePreparedStore
 	bne.w bad
 recordsRebuilt
-; Copy relocatable execution prefix while the old allocation is still live.
-; No lexical storage or source buffer remains when either assembly pass starts.
-	lea PackageSource, a0
-	movea.l loader.Frame.Data(a0), a4
-	move.l package.Header.RuntimeBytes(a4), d0
-	lea RuntimeBlock, a0
-	jsr memory.reserve
+	tst.l SourceSelectionPending
+	beq.w discoveryReady
+	bsr.w prepareSelectionDiscovery
 	bne.w bad
-	lea RuntimeBlock, a0
-	movea.l memory.Block.Pointer(a0), a1
-	movea.l a4, a0
-	move.l package.Header.RuntimeBytes(a4), d0
-	bsr.w copy
-	lea RuntimeBlock, a0
-	movea.l memory.Block.Pointer(a0), a4
-	move.l package.Header.RuntimeBytes(a4), package.Header.Bytes(a4)
-	clr.l package.Header.Dictionary(a4)
-	clr.l package.Header.DictionaryCount(a4)
-	clr.l package.Header.Tokenizer(a4)
-	clr.l package.Header.TokenizerBytes(a4)
+discoveryReady
+	; Retained CPU controls need the initial dictionary for layout admission.
+	movea.l PackageSource+loader.Frame.Data, a4
+	tst.w Front+frontend.Frame.DeferredCpu
+	bne.w retainAlternates
 	lea PackageSource, a0
-	jsr loader.release
+	lea RuntimeBlock, a1
+	jsr loader.retainRuntime
+	bne.w bad
+	movea.l RuntimeBlock+memory.Block.Pointer, a4
+retainAlternates
+	bsr.w retainPackageLeases
+	bne.w bad
 	lea Records, a0
 	.MEMORY_LAYOUT package.Header.RuntimeBytes(a4), memory.Block.Used(a0), SourceBytes
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_PREPARED, #0, #0, Records, memory.Block.Used
@@ -1168,27 +1057,19 @@ bad
 prepareCliInputs	.block
 	move.l #1, GraphMode
 	move.l #1, DiscoverMode
-	move.l #discovery.SCRATCH_BYTES, d0
-	lea DiscoveryBlock, a0
-	jsr memory.reserveExact
+	lea OrderPlan, a1
+	move.l DosBase, program.PlanInput.Dos(a1)
+	move.l #SourcePath, program.PlanInput.Entry(a1)
+	move.l CliModuleRoots, program.PlanInput.Roots(a1)
+	move.l CliModuleCount, program.PlanInput.Count(a1)
+	lea SourceProgram, a0
+	jsr program.plan
 	bne.w bad
-	movea.l memory.Block.Pointer(a0), a1
-	move.l #discovery.SCRATCH_BYTES, memory.Block.Used(a0)
-	move.l a1, DiscoveryScratch
-	lea InputPlan, a0
-	move.l #SourcePath, inputs.Frame.Entry(a0)
-	move.l CliModuleRoots, inputs.Frame.Roots(a0)
-	move.l CliModuleCount, inputs.Frame.Count(a0)
-	move.l DiscoveryScratch, inputs.Frame.Scratch(a0)
-	move.l #appendCandidate, inputs.Frame.Callback(a0)
-	move.l DosBase, inputs.Frame.Dos(a0)
-	move.l #IncludePath, inputs.Frame.Directory(a0)
-	jsr inputs.seed
-	bne.w bad
+	move.l d1, SourceCount
 	move.l CliIncludeCount, RootCount
 	move.l RootCount, d0
 	lsl.l #8, d0
-	lea RootPaths, a0
+	lea PlannedRoots, a0
 	jsr memory.reserveExact
 	bne.w bad
 	move.l RootCount, d0
@@ -1204,60 +1085,8 @@ bad
 	rts
 	.bend  ; prepareCliInputs
 
-; Release graph-owned edge links before their containing scratch allocation.
-; No inputs; preserves all registers. CCR unspecified; safe when absent.
-releaseGraph	.block
-	movem.l d0/a0, -(sp)
-	lea GraphBlock, a0
-	move.l memory.Block.Pointer(a0), d0
-	beq.w freeScratch
-	movea.l d0, a0
-	jsr graph.release
-freeScratch
-	lea GraphBlock, a0
-	jsr memory.release
-	movem.l (sp)+, d0/a0
-	rts
-	.bend  ; releaseGraph
-
 ; Consume one explicit manifest path and open that actual guest file.
 ; The manifest remains open independently. Each source has fresh buffered I/O.
-openSource	.block
-	tst.l DiscoverMode
-	beq.w manifestSource
-	move.l SourceOrdinal, d0
-	subq.l #1, d0
-	lsl.l #8, d0
-	lea CandidatePaths, a0
-	movea.l memory.Block.Pointer(a0), a0
-	adda.l d0, a0
-	lea SourcePath, a1
-	move.w #PATH_BYTES/4-1, d0
-copyDiscovered
-	move.l (a0)+, (a1)+
-	dbra d0, copyDiscovered
-	bra.w openPath
-manifestSource
-	tst.w CliMode
-	bne.w openPath
-	bsr.w readManifestPath
-	bne.w bad
-openPath
-	movea.l DosBase, a6
-	move.l #SourcePath, d1
-	move.l #1005, d2
-	jsr -30(a6)
-	tst.l d0
-	beq.w bad
-	move.l d0, SourceHandle
-	move.l IoBuffer, IoCursor
-	move.l IoBuffer, IoEnd
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; openSource
 
 ; Read and validate a manifest path without opening it. D0/CCR=status.
 readManifestPath	.block
@@ -1292,118 +1121,12 @@ bad
 	rts
 	.bend  ; readManifestPath
 
-; A0=temporary discovered path, A1=unused callback context. Record each
-; physical file once in the dynamically owned preparation-only path list.
-; Invalid names, capacity rejection, and allocation failure publish no new slot.
-; D0/CCR=status;
-; preserves D3-D7/A2-A6 as required by discovery.scan.
-appendCandidate	.block
-	movem.l d1-d3/a0-a3, -(sp)
-	movea.l a0, a3
-	; Validate the complete name before comparing or growing owned storage.
-	moveq #0, d2
-measurePath
-	cmpi.l #PATH_BYTES, d2
-	bhs.w bad
-	tst.b 0(a3, d2.l)
-	beq.w pathReady
-	addq.l #1, d2
-	bra.w measurePath
-pathReady
-	tst.l d2
-	beq.w bad
-	moveq #0, d3
-findPath
-	cmp.l CandidateCount, d3
-	bhs.w addPath
-	move.l d3, d0
-	lsl.l #8, d0
-	lea CandidatePaths, a1
-	movea.l memory.Block.Pointer(a1), a1
-	adda.l d0, a1
-	movea.l a3, a0
-comparePath
-	move.b (a0)+, d1
-	cmp.b (a1)+, d1
-	bne.w nextPath
-	tst.b d1
-	bne.w comparePath
-	moveq #0, d0
-	bra.w done
-nextPath
-	addq.l #1, d3
-	bra.w findPath
-addPath
-	cmpi.l #CANDIDATE_LIMIT, d3
-	bhs.w bad
-	; Discovery's traversal scratch cannot move while its callback runs.
-	; Only the independent path block grows, retaining its initialized prefix.
-	move.l d3, d0
-	addq.l #1, d0
-	lsl.l #8, d0
-	move.l #CANDIDATE_LIMIT*PATH_BYTES, d1
-	lea CandidatePaths, a0
-	jsr memory.reserveBounded
-	bne.w bad
-	movea.l memory.Block.Pointer(a0), a1
-	move.l d3, d0
-	lsl.l #8, d0
-	adda.l d0, a1
-	movea.l a3, a0
-	; Length and NUL are already proved; publication cannot fail after growth.
-	addq.l #1, d2
-copyPath
-	move.b (a0)+, (a1)+
-	subq.l #1, d2
-	bne.w copyPath
-	addq.l #1, CandidateCount
-	lea CandidatePaths, a0
-	addi.l #PATH_BYTES, memory.Block.Used(a0)
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d3/a0-a3
-	tst.l d0
-	rts
-	.bend  ; appendCandidate
-
-closeSource	.block
-	move.l SourceHandle, d1
-	beq.w good
-	clr.l SourceHandle
-	movea.l DosBase, a6
-	jsr -36(a6)
-	tst.l d0
-	beq.w bad
-	; Retain the preparation path for errors from file finalization. The next
-	; open replaces it; binary execution uses numeric provenance only.
-good
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; closeSource
-
-; A0=current numeric span, each {start offset,end offset,file ordinal};
-; clobbers D0/A0. SpanCount identifies this preparation load.
-fileSpan	.block
-	move.l SpanCount, d0
-	mulu.w #SPAN_BYTES, d0
-	lea FileSpans, a0
-	movea.l memory.Block.Pointer(a0), a0
-	adda.l d0, a0
-	rts
-	.bend  ; fileSpan
-
 closeInput	.block
 	movea.l DosBase, a6
 	move.l InputHandle, d1
 	beq.w good
 	clr.l InputHandle
-	jsr -36(a6)
+	jsr DOS_CLOSE(a6)
 	tst.l d0
 	beq.w bad
 good
@@ -1413,149 +1136,6 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; closeInput
-
-; D0=unsigned byte, -1 EOF, -2 read failure. Other registers preserved.
-readByte	.block
-	movem.l d1-d3/a0-a1/a6, -(sp)
-	movea.l IoCursor, a0
-	cmpa.l IoEnd, a0
-	bne.w available
-	movea.l DosBase, a6
-	move.l SourceHandle, d1
-	move.l IoBuffer, d2
-	move.l #IO_BYTES, d3
-	.MEMORY_INPUT_READ
-	jsr -42(a6)
-	tst.l d0
-	bmi.w bad
-	beq.w eof
-	cmpi.l #IO_BYTES, d0
-	bhi.w bad
-	movea.l IoBuffer, a0
-	move.l a0, IoCursor
-	add.l a0, d0
-	move.l d0, IoEnd
-available
-	moveq #0, d0
-	move.b (a0)+, d0
-	move.l a0, IoCursor
-	bra.w done
-eof
-	moveq #-1, d0
-	bra.w done
-bad
-	moveq #-2, d0
-done
-	movem.l (sp)+, d1-d3/a0-a1/a6
-	rts
-	.bend  ; readByte
-
-lowerLine	.block
-	; Graph capture preprocesses the whole selected physical file. Reachability
-	; selects modules only after include acquisition and numeric indexing.
-	tst.l GraphMode
-	bne.w captureLine
-	bsr.w selectLine
-	tst.l d0
-	bmi.w bad
-	beq.w skipped
-	bra.w streamPhysicalLine
-captureLine
-	bsr.w capturePhysicalLine
-	bne.w bad
-	bra.w lowered
-streamPhysicalLine
-	lea Front, a0
-	move.l OriginId, frontend.Frame.Origin(a0)
-	move.l LineBuffer, frontend.Frame.Source(a0)
-	move.l LineUsed, d0
-	beq.w trimmed
-	movea.l LineBuffer, a1
-	cmpi.b #13, -1(a1, d0.l)
-	bne.w trimmed
-	subq.l #1, d0
-trimmed
-	move.l d0, frontend.Frame.SourceBytes(a0)
-	move.l SourceLine, d0
-	jsr frontend.setLine
-	bne.w bad
-	lea Front, a0
-	movea.l LowerLineRoutine, a1
-	move.l a1, d0
-	beq.w streamedLine
-	jsr (a1)
-	bra.w lineReady
-streamedLine
-	jsr frontend.line
-lineReady
-	bne.w bad
-	bsr.w drainPrepared
-	bne.w bad
-lowered
-	clr.l LineUsed
-	addq.l #1, SourceLine
-	tst.w StaticPending
-	beq.w loweredReady
-	clr.w StaticPending
-	bsr.w enterPendingSource
-	bne.w bad
-loweredReady
-	moveq #0, d0
-	rts
-skipped
-	clr.l LineUsed
-	addq.l #1, SourceLine
-	moveq #0, d0
-	rts
-bad
-	move.l OriginId, SourceOrdinal
-	moveq #1, d0
-	rts
-	.bend  ; lowerLine
-
-; Append one prepared numeric record. A segment invocation can call this more
-; than once for one physical source line; every record keeps that line's origin.
-appendPrepared	.block
-	tst.l PrivateReplayActive
-	bne.w contiguous
-	tst.l CaptureDirectory
-	bne.w stored
-contiguous
-	lea Records, a0
-	move.l memory.Block.Used(a0), d0
-	move.l d0, LineOffset
-	lea Front, a1
-	add.l frontend.Frame.Used(a1), d0
-	bcs.w bad
-	move.l #RECORD_LIMIT, d1
-	jsr memory.reserveBounded
-	bne.w bad
-	lea Records, a1
-	movea.l memory.Block.Pointer(a1), a2
-	adda.l memory.Block.Used(a1), a2
-	lea Front, a0
-	move.l frontend.Frame.Used(a0), d0
-	add.l d0, memory.Block.Used(a1)
-	movea.l frontend.Frame.Output(a0), a0
-	movea.l a2, a1
-	bsr.w copy
-	bsr.w appendOrigin
-	rts
-stored
-	lea Front, a0
-	move.l frontend.Frame.Used(a0), d0
-	movea.l frontend.Frame.Output(a0), a1
-	lea PreparedStore, a0
-	jsr prepared_store.append
-	bne.w bad
-	move.l d1, LineOffset
-	move.l prepared_store.State.LogicalUsed(a0), Records+memory.Block.Used
-	bsr.w appendOrigin
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; appendPrepared
 
 run	.block
 	move.l #1, InAssembly
@@ -1577,8 +1157,12 @@ run	.block
 	move.l memory.Block.Pointer(a1), package.Context.Parameters(a0)
 	move.l ParameterCount, package.Context.ParameterCount(a0)
 	move.l ParameterBytes, package.Context.ParameterBytes(a0)
-	lea RuntimeBlock, a1
-	move.l memory.Block.Pointer(a1), package.Context.Package(a0)
+	move.l RuntimeBlock+memory.Block.Pointer, d0
+	bne.w runtimePackage
+	move.l PackageSource+loader.Frame.Data, d0
+	move.l #-1, LayoutCpuRequest
+runtimePackage
+	move.l d0, package.Context.Package(a0)
 	lea Work, a0
 	lea Records, a1
 	move.l memory.Block.Pointer(a1), assembly.Frame.Records(a0)
@@ -1589,6 +1173,7 @@ run	.block
 	lsr.l #2, d0
 	move.l d0, assembly.Frame.ModuleCount(a0)
 	move.l #Context, assembly.Frame.Context(a0)
+	move.l #ArtifactState+artifacts.State.ResolvedOutputs, assembly.Frame.OutputRecords(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
 	move.l #reportByteWarning, assembly.Frame.Warn(a0)
@@ -1599,35 +1184,67 @@ run	.block
 	move.l memory.Block.Pointer(a1), assembly.Frame.MemberKeys(a0)
 	clr.l assembly.Frame.Emitted(a0)
 	clr.l assembly.Frame.Instruction(a0)
+	clr.l assembly.Frame.Listing(a0)
+	clr.l assembly.Frame.AddressedFlat(a0)
+	tst.w CliMode
+	beq.w listingSpans
+	lea MetadataConfig+metadata.Config.Effective, a1
+	cmpi.w #output_plan.BIN, CliOutputKind
+	beq.w sourceHexSpans  ; explicit BIN suppresses source metadata BINs
+	move.l metadata.Config.BinCount(a1), assembly.Frame.AddressedFlat(a0)
+	bne.w listingSpans
+sourceHexSpans
+	cmpi.w #record_output.HEX, CliOutputKind
+	beq.w listingSpans  ; explicit HEX owns the record format
+	tst.w metadata.Config.HexSet(a1)
+	beq.w listingSpans
+	move.l #1, assembly.Frame.AddressedFlat(a0)
+listingSpans
+	tst.w CollectListing
+	beq.w ordinarySpans
+	move.l #ListingSource, assembly.Frame.Listing(a0)
+	bra.w captureSpans
+ordinarySpans
 	cmpi.w #output_plan.BIN, CliOutputKind
 	beq.w captureSpans
 	tst.w CliOutputKind
-	beq.w captureSpans  ; manifest flat output uses the same initialized image
+	beq.w captureSpans  ; harness auto may select raw-PC flat output
 	cmpi.w #record_output.HEX, CliOutputKind
 	beq.w captureSpans
 	cmpi.w #record_output.SREC, CliOutputKind
 	beq.w captureSpans
-	lea MetadataConfig+metadata.Config.Effective, a1
-	tst.l metadata.Config.BinCount(a1)
-	bne.w captureSpans
-	tst.w metadata.Config.HexSet(a1)
+	tst.l assembly.Frame.AddressedFlat(a0)
 	beq.w assemble
 captureSpans
 	move.l #appendEmission, assembly.Frame.Emitted(a0)
 assemble
-	lea PrivateRegistry, a0
-	jsr moduleRuntime.begin
-	lea storedInterfaceImportSource, a0
-	lea PrivateRegistry, a1
-	jsr moduleRuntime.setImportResolver
 	lea Work, a0
-	move.l #moduleRuntime.fragment, assembly.Frame.Fragment(a0)
+	move.l #PrivateRegistry, assembly.Frame.Registry(a0)
 	clr.l assembly.Frame.Seed(a0)
 	tst.l PrivatePublishedCount
 	beq.w incomingReady
 	move.l #privateGlobalSeed, assembly.Frame.Seed(a0)
 incomingReady
+	tst.l SourceSelectionPending
+	beq.w selectedAssembly
+	bsr.w resolveLogicalSelection
+	bne.w bad
+	lea Work, a0
+selectedAssembly
 	jsr assembly.assemble
+	beq.w appendSymbols
+	bsr.w admitLayoutCpu
+	bne.w assembled
+	bra.w selectedAssembly
+appendSymbols
+	movea.l Work+assembly.Frame.SymbolRows, a0
+	cmpa.w #0, a0
+	beq.w assembled
+	tst.l PrivatePublishedCount
+	beq.w assembled
+	lea PrivateRegistry, a1
+	jsr providerSymbols.append
+assembled
 	.MEMORY_PROGRESS DosBase, #PROGRESS_ASSEMBLY_WORK, assembly.TraversalPasses, assembly.TraversalRecords, PrivatePublishedCount
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_ROOTS, activation.Selections, activation.Roots, activation.GlobalSelections
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_SIZING, assembly.SizingPasses, branches.DeferredEvaluations, #0
@@ -1642,33 +1259,58 @@ bad
 ; A0=assembly.Frame,D1=address,D2=buffer offset,D3=initialized bytes.
 ; Capture numeric final-pass spans for requested addressed or flat output.
 ; D0/CCR=status; other registers preserved. Section-owned binary/Hunk geometry
-; stays in its existing owner; no span allocation for source Hunk output.
+; stays in its existing owner. Hunk listings also use placed image spans.
 appendEmission	.block
 	movem.l a0-a1, -(sp)
+	movea.l assembly.Frame.Listing(a0), a1
+	cmpa.w #0, a1
+	beq.w imageSpan
+	move.l assembly.Frame.RecordOffset(a0), d0
+	movea.l a1, a0
+	jsr listing.observeBytes
+	movea.l (sp), a0
+	bne.w done
+imageSpan
 	movea.l assembly.Frame.Sections(a0), a1
+	tst.l assembly.Frame.AddressedFlat(a0)
+	bne.w addressed
 	tst.w sections.State.OutputSeen(a1)
-	bne.w relocatable
-	lea MetadataConfig+metadata.Config.Effective, a0
-	tst.l metadata.Config.BinCount(a0)
-	bne.w capture
-	tst.w metadata.Config.HexSet(a0)
-	bne.w capture
-	; Bin uses spans only for ordinary source origins, not section selections.
+	beq.w outputFormat
+	tst.l assembly.Frame.Listing(a0)
+	bne.w addressed
+	bra.w sectionPayload
+outputFormat
 	cmpi.w #output_plan.BIN, CliOutputKind
-	beq.w flatMode
+	beq.w addressed
 	tst.w CliOutputKind
-	bne.w capture
-flatMode
+	bne.w addressed
+	tst.w sections.State.Mode(a1)  ; harness auto retains section-owned output
+	bne.w sectionPayload
+	bra.w capture
+addressed
 	tst.w sections.State.Mode(a1)
-	bne.w relocatable
+	beq.w capture
+	tst.w sections.State.Active(a1)
+	beq.w capture  ; ambient PC emissions are not section-owned
+	; Section payload exists independently of the global addressed image.
+	; Mapping and object routing already expose the canonical destination.
+	moveq #0, d0
+	move.w sections.State.HunkCurrent(a1), d0
+	movea.l a1, a0
+	jsr placement.hasPlace
+	cmpi.l #placement.PLACE_ABSENT, d0
+	beq.w sectionPayload  ; valid section payload with no global image bytes
+	tst.l d0
+	bne.w done  ; malformed completed geometry is a real observation failure
 capture
 	lea EmissionSpans, a0
 	jsr output_spans.append
 	bra.w done
-relocatable
+sectionPayload
 	moveq #0, d0
 done
 	movem.l (sp)+, a0-a1
+	tst.l d0
 	rts
 	.bend  ; appendEmission
 
@@ -1688,13 +1330,17 @@ done
 	rts
 	.bend  ; allocateOutput
 
-; A0=assembly.Frame,D0=source slot,D1=target slot,D2=section offset.
+; A0=assembly.Frame,D0=source slot,D1=target slot,D2=section offset,D5=flags.
 ; Append an offset-based relocation while pass two emits in section order.
 appendReloc	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	move.l d0, d5
-	move.l d1, d6
-	move.l d2, d7
+	cmpi.l #sections.SLOT_COUNT, d0
+	bhs.w bad
+	cmpi.l #sections.SLOT_COUNT, d1
+	bhs.w bad
+	move.l d0, d6
+	move.l d1, d7
+	move.l d2, d4
 	lea RelocBlock, a0
 	move.l memory.Block.Used(a0), d0
 	add.l #assembly.OUTPUT_RELOC_BYTES, d0
@@ -1704,9 +1350,10 @@ appendReloc	.block
 	lea RelocBlock, a0
 	movea.l memory.Block.Pointer(a0), a1
 	adda.l memory.Block.Used(a0), a1
-	move.l d5, assembly.OutputReloc.Source(a1)
-	move.l d6, assembly.OutputReloc.Target(a1)
-	move.l d7, assembly.OutputReloc.Offset(a1)
+	move.b d6, assembly.OutputReloc.Source(a1)
+	move.b d7, assembly.OutputReloc.Target(a1)
+	move.l d4, assembly.OutputReloc.Offset(a1)
+	move.w d5, assembly.OutputReloc.Flags(a1)
 	addi.l #assembly.OUTPUT_RELOC_BYTES, memory.Block.Used(a0)
 	moveq #0, d0
 	bra.w done
@@ -1717,186 +1364,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; appendReloc
-
-; Execute requested artifacts after one completed assembly. The harness retains
-; its explicit capture path; Shell invocations additionally honor source paths.
-writeOutputs	.block
-	tst.w CliOutputKind
-	beq.w explicit
-	cmpi.w #3, CliOutputKind
-	beq.w sources
-explicit
-	cmpi.w #record_output.HEX, CliOutputKind
-	beq.w recordArtifact
-	cmpi.w #record_output.SREC, CliOutputKind
-	beq.w recordArtifact
-	move.w CliOutputKind, d0
-	move.w d0, SelectedOutputKind
-	bsr.w selectOutput
-	bne.w bad
-	move.l OutputName, SelectedOutputPath
-	clr.l PrefixBytes
-	bsr.w writeSelected
-	bne.w bad
-	tst.w CliOutputKind
-	beq.w complete
-	bra.w sources
-recordArtifact
-	move.w CliOutputKind, d0
-	move.w d0, SelectedOutputKind
-	move.l OutputName, SelectedOutputPath
-	bsr.w writeRecords
-	bne.w bad
-sources
-	tst.w CliMode
-	beq.w sourceDescriptors
-	bsr.w writeMetadataBins
-	bne.w bad
-	lea MetadataOutput, a0
-	tst.w metadata_output.Frame.HexSet(a0)
-	beq.w sourceDescriptors
-	lea metadata_output.Frame.ResolvedHex(a0), a1
-	move.l a1, SelectedOutputPath
-	move.w #record_output.HEX, SelectedOutputKind
-	bsr.w writeRecords
-	bne.w bad
-sourceDescriptors
-	lea OutputCursor, a0
-	lea Records, a1
-	move.l memory.Block.Pointer(a1), output_plan.Cursor.Records(a0)
-	move.l memory.Block.Used(a1), output_plan.Cursor.Bytes(a0)
-	clr.l output_plan.Cursor.Offset(a0)
-next
-	lea OutputCursor, a0
-	jsr output_plan.next
-	cmpi.l #output_plan.END, d0
-	beq.w complete
-	tst.l d0
-	bne.w bad
-	move.w d1, SelectedOutputKind
-	lea OutputPath, a3
-	move.l a3, SelectedOutputPath
-	move.l d3, d4
-copyPath
-	move.b (a2)+, (a3)+
-	subq.w #1, d4
-	bne.w copyPath
-	clr.b (a3)
-	clr.l PrefixBytes
-	cmpi.w #output_plan.HUNK, d1
-	beq.w hunkArtifact
-	move.l d2, d0
-	lea Work, a5
-	move.l assembly.Frame.Used(a5), d1
-	movea.l assembly.Frame.Sections(a5), a0
-	jsr output_plan.range
-	bne.w bad
-	lea Output, a0
-	add.l memory.Block.Pointer(a0), d1
-	bcs.w bad
-	move.l d1, WritePointer
-	move.l d2, WriteBytes
-	cmpi.w #output_plan.PRG, SelectedOutputKind.l
-	bne.w write
-	cmpi.l #$ffff, d3
-	bhi.w bad
-	lea Prefix, a0
-	move.b d3, (a0)+
-	lsr.w #8, d3
-	move.b d3, (a0)
-	move.l #2, PrefixBytes
-	bra.w write
-hunkArtifact
-	bsr.w selectOutput
-	bne.w bad
-write
-	bsr.w writeSelected
-	bne.w bad
-	bra.w next
-complete
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; writeOutputs
-
-; Transport only. A Hunk selection consumes its prepared streaming frame.
-writeSelected	.block
-	tst.w HunkSelected
-	beq.w ordinary
-	clr.w HunkSelected
-	bra.w writeHunk
-ordinary
-	clr.w SelectedRangeSet
-	cmpi.w #output_plan.BIN, SelectedOutputKind
-	beq.w flatCandidate
-	tst.w SelectedOutputKind
-	bne.w fixed
-flatCandidate
-	lea Work, a0
-	movea.l assembly.Frame.Sections(a0), a1
-	tst.w sections.State.Mode(a1)
-	beq.w writeFlat
-fixed
-	lea OutputWrite, a0
-	move.l SelectedOutputPath, output_io.Frame.Path(a0)
-	move.l WritePointer, output_io.Frame.Data(a0)
-	move.l WriteBytes, output_io.Frame.Bytes(a0)
-	move.l #Prefix, output_io.Frame.Prefix(a0)
-	move.l PrefixBytes, output_io.Frame.PrefixBytes(a0)
-	clr.l output_io.Frame.Generator(a0)
-	clr.l output_io.Frame.Context(a0)
-	movea.l DosBase, a6
-	jsr output_io.write
-	rts
-	.bend  ; writeSelected
-
-	.include "driver_flat_output.i"
-	.include "driver_metadata_output.i"
-
-; Format sparse initialized spans through a fixed 4 KiB transport buffer.
-; D0/CCR=status; caller owns one assembly result and all requested artifacts.
-writeRecords	.block
-	lea Work, a0
-	movea.l assembly.Frame.Sections(a0), a1
-	tst.w sections.State.OutputSeen(a1)
-	bne.w bad
-	lea TextBuffer, a0
-	move.l #4096, d0
-	jsr memory.reserveExact
-	bne.w bad
-	lea RecordFrame, a1
-	move.l memory.Block.Pointer(a0), record_output.Frame.Buffer(a1)
-	move.l #4096, record_output.Frame.Capacity(a1)
-	lea Output, a0
-	move.l memory.Block.Pointer(a0), record_output.Frame.Data(a1)
-	lea Work, a0
-	move.l assembly.Frame.Used(a0), record_output.Frame.DataBytes(a1)
-	lea EmissionSpans, a0
-	move.l memory.Block.Pointer(a0), record_output.Frame.Spans(a1)
-	move.l memory.Block.Used(a0), record_output.Frame.SpanBytes(a1)
-	move.w SelectedOutputKind, record_output.Frame.Format(a1)
-	move.w OutputStartSet, record_output.Frame.StartSet(a1)
-	move.l OutputStart, record_output.Frame.Start(a1)
-	movea.l a1, a0
-	jsr record_output.begin
-	bne.w bad
-	lea OutputWrite, a0
-	move.l SelectedOutputPath, output_io.Frame.Path(a0)
-	clr.l output_io.Frame.PrefixBytes(a0)
-	move.l #record_output.next, output_io.Frame.Generator(a0)
-	move.l #RecordFrame, output_io.Frame.Context(a0)
-	movea.l DosBase, a6
-	jsr output_io.write
-	.MEMORY_PROGRESS DosBase, #PROGRESS_RECORD_OUTPUT, output_spans.Events, record_output.RecordCount, record_output.OutputBytes
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; writeRecords
-
-	.include "driver_hunk_output.i"
 
 ; D0 bytes A0->A1, distinct allocations. Clobbers D0/A0/A1/CCR.
 copy	.block
@@ -1910,33 +1377,371 @@ done
 	rts
 	.bend  ; copy
 	.include "driver_prepared_store.i"
+	.include "driver_selection.i"
 	.include "driver_lexical_store.i"
-	.include "source/static_include.i"
-	.include "source/schedule.i"
+	.include "driver_packages.i"
+	.include "source/live_sizing.i"
+; @opforge-owner: opforge.assembler.source.program
+; @opforge-role: delegation
+planExplicitSources	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l SourceCount, d6
+	beq.w bad
+	cmpi.l #acquisition.ORIGIN_LIMIT, d6
+	bhi.w bad
+	move.l d6, d0
+	lsl.l #8, d0
+	lea ExplicitPaths, a0
+	jsr memory.reserveExact
+	bne.w bad
+	move.l d6, d0
+	lsl.l #8, d0
+	move.l d0, memory.Block.Used(a0)
+	moveq #0, d7
+next
+	cmp.l d6, d7
+	bhs.w complete
+	tst.w CliMode
+	bne.w pathReady
+	bsr.w readManifestPath
+	bne.w bad
+pathReady
+	move.l d7, d0
+	lsl.l #8, d0
+	movea.l ExplicitPaths+memory.Block.Pointer, a1
+	adda.l d0, a1
+	lea SourcePath, a0
+	move.l #PATH_BYTES, d0
+	bsr.w copy
+	addq.l #1, d7
+	bra.w next
+complete
+	tst.w CliMode
+	bne.w adopt
+	movea.l DosBase, a6
+	move.l InputHandle, d1
+	move.l #ManifestWord, d2
+	moveq #1, d3
+	jsr vectors.DOS_READ(a6)
+	tst.l d0
+	bne.w bad
+adopt
+	moveq #program.MANIFEST, d2
+	cmpi.w #1, CliMode
+	bne.w modeReady
+	moveq #program.SINGLE, d2
+modeReady
+	lea SourceProgram, a0
+	lea ExplicitPaths, a1
+	move.l d6, d1
+	jsr program.adoptPaths
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; planExplicitSources
+
+; @opforge-owner: opforge.assembler.source.replay
+; @opforge-role: delegation
+replayCapturedSpan	.block
+	movem.l a0-a1, -(sp)
+	movea.l a0, a1
+	lea SourceReplay, a0
+	jsr replay.span
+	bsr.w retireAcquisitionSizing
+	beq.w done
+	move.l SourceReplay+replay.State.Origin, OriginId
+	move.l SourceReplay+replay.State.Origin, SourceOrdinal
+	move.l SourceReplay+replay.State.Line, SourceLine
+done
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	rts
+	.bend  ; replayCapturedSpan
+
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: delegation
+clearScheduleLoan	.block
+	clr.l TelemetrySchedule+memory.Block.Pointer
+	clr.l TelemetrySchedule+memory.Block.Capacity
+	clr.l TelemetrySchedule+memory.Block.Used
+	clr.l TelemetryScheduleCount
+	rts
+	.bend  ; clearScheduleLoan
+
+; @opforge-owner: opforge.assembler.source.program
+; @opforge-role: delegation
+releaseScheduledFrontend	.block
+	move.w ccr, -(sp)
+	movem.l d0/a0, -(sp)
+	bsr.w clearScheduleLoan
+	lea SourceProgram, a0
+	jsr program.finish
+	movem.l (sp)+, d0/a0
+	move.w (sp)+, ccr
+	rts
+	.bend  ; releaseScheduledFrontend
+
+; @opforge-owner: opforge.assembler.source.acquisition
+; @opforge-role: delegation
+releaseCapturedSources	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	.CAPTURE_LIFE_PHASE #capture_life.CAPTURE_RELEASE
+	lea SourceAcquisition, a0
+	jsr acquisition.retireCaptures
+	bne.w done
+	.SOURCE_CAPTURE_SNAPSHOT CAPTURE_RELEASE
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; releaseCapturedSources
+
+; @opforge-owner: opforge.assembler.source.program
+; @opforge-role: delegation
+orderFailureLocation	.block
+	movem.l d0-d1/a0-a1, -(sp)
+	lea SourceProgram, a0
+	jsr program.failureView
+	move.l acquisition.Result.Origin(a1), d0
+	move.l d0, OriginId
+	bne.w originReady
+	move.l acquisition.Result.Owner(a1), d0
+originReady
+	move.l d0, SourceOrdinal
+	move.l acquisition.Result.Line(a1), SourceLine
+	lea acquisition.Result.Path(a1), a0
+	lea SourcePath, a1
+	move.l #PATH_BYTES, d0
+	bsr.w copy
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
+	.bend  ; orderFailureLocation
+
+; Configure one synchronous source program; callback owns private publication.
+; @opforge-owner: opforge.assembler.source.program
+; @opforge-role: delegation
+prepareOrderedSources	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea AcquiredUses, a0
+	moveq #0, d0
+	jsr program.checkAcquiredUses
+	lea OrderOptions, a1
+	move.l Front+frontend.Frame.Package, program.Request.Package(a1)
+	move.l #SourceAcquisition, program.Request.Acquisition(a1)
+	move.l DosBase, program.Request.Dos(a1)
+	move.l CaptureDirectory, program.Request.LexicalDirectory(a1)
+	move.l #Front, program.Request.RootFront(a1)
+	move.l #publishSource, program.Request.Publish(a1)
+	move.l #CacheSession, program.Request.Cache(a1)
+	move.l #AcquiredUses, program.Request.Uses(a1)
+	move.l AcquiredParameterScope+memory.Block.Pointer, program.Request.ParameterScope(a1)
+	tst.l AcquiredUses+memory.Block.Used
+	beq.w graphModeReady
+	clr.l program.Request.Cache(a1)
+graphModeReady
+	move.l #program.MANIFEST, program.Request.Mode(a1)
+	tst.l DiscoverMode
+	beq.w singleMode
+	move.l #program.DISCOVERY, program.Request.Mode(a1)
+	bra.w policy
+singleMode
+	cmpi.w #1, CliMode
+	bne.w policy
+	move.l #program.SINGLE, program.Request.Mode(a1)
+policy
+	move.l #program.STREAM_SEALED, program.Request.Stream(a1)
+	clr.l program.Request.Retire(a1)
+	tst.l CaptureDirectory
+	beq.w resident
+	tst.w ReferenceModules
+	bne.w begin
+	move.l #1, program.Request.Retire(a1)
+	bra.w begin
+resident
+	tst.l DiscoverMode
+	beq.w begin
+	move.l #program.STREAM_ONE, program.Request.Stream(a1)
+	move.l #1, program.Request.Retire(a1)
+	tst.w ReferenceModules
+	beq.w begin
+	move.l #program.STREAM_PREFIX, program.Request.Stream(a1)
+begin
+	lea SourceProgram, a0
+	.MEMORY_STAGE #6
+	jsr program.run
+	.MEMORY_STAGE #0
+	beq.w prepared
+	cmpi.l #program.PUBLICATION_FAILED, d0
+	beq.w bad
+	bsr.w orderFailureLocation
+	bra.w bad
+prepared
+	lea AcquiredUses, a0
+	moveq #1, d0
+	jsr program.checkAcquiredUses
+	bne.w bad
+	move.l SourceProgram+program.State.ScheduleCount, TelemetryScheduleCount
+	lea SourceProgram+program.State.Schedule, a0
+	lea TelemetrySchedule, a1
+	moveq #memory.Block.Used+4, d0
+	bsr.w copy
+	.SOURCE_CAPTURE_SNAPSHOT CAPTURE_REPLAY
+	bsr.w clearScheduleLoan
+	lea SourceProgram, a0
+	jsr program.finish
+	bne.w bad
+	bsr.w releaseCapturedSources
+	bne.w bad
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; prepareOrderedSources
+
+; A1=bounded publication view, valid only for this synchronous call.
+; Root/private frontends remain stationary. D0/CCR=status; others preserved.
+; Every return retires producer/cache borrows before graph ack is permitted.
+; Compilation/replay owns module work; this callback commits root execution metadata.
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: facade
+publishSource	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l a1, PublicationView
+	clr.l BodyReady
+	movea.l program.View.Row(a1), a4
+	move.l program.Work.File(a4), SourceOrdinal
+	move.l program.Work.Line(a4), SourceLine
+	lea SourceAcquisition, a0
+	move.l SourceOrdinal, d1
+	jsr acquisition.origin
+	bne.w done
+	movea.l a1, a0
+	lea SourcePath, a1
+	move.l #PATH_BYTES, d0
+	bsr.w copy
+	move.l program.Work.NameBytes(a4), ProducerAttempt+REQUEST_NAME_BYTES
+	movea.l PublicationView, a1
+	movea.l program.View.Names(a1), a0
+	adda.l program.Work.Name(a4), a0
+	lea ProducerAttempt+REQUEST_NAME, a1
+	move.l ProducerAttempt+REQUEST_NAME_BYTES, d0
+	bsr.w copy
+	clr.b (a1)
+	lea Front, a0
+	jsr frontend.activate
+	bne.w done
+	move.l Records+memory.Block.Used, d6
+	move.l d6, PublicationStart
+	; program.publish has already identified the selected entry binding.
+	cmpi.w #frontend.METADATA_ROOT, Front+frontend.Frame.MetadataScope
+	beq.w replay
+	bsr.w tryPrivateModule
+	bne.w done
+	tst.l d1
+	bne.w published
+replay
+	bsr.w materializeSourceBody
+	bne.w done
+	bsr.w replayReportedSpan
+	bne.w done
+published
+	movea.l PublicationView, a4
+	movea.l program.View.Row(a4), a3
+	move.l program.Work.NameBytes(a3), d0
+	beq.w flat
+	movea.l program.View.Names(a4), a0
+	adda.l program.Work.Name(a3), a0
+	movea.l Front+frontend.Frame.Scratch, a1
+	adda.l #frontend.SCOPE_STATE, a1
+	movea.l a1, a2
+	jsr scopes.bindOrigin
+	bne.w publicationBad
+	sub.w layout.State.Base(a2), d1
+	bcs.w publicationBad
+	andi.l #65535, d1
+	cmp.w layout.State.Count(a2), d1
+	bhs.w publicationBad
+	add.l d1, d1
+	movea.l scopes.MODULE_STATE+modules.FLAGS_POINTER(a2), a0
+	adda.l d1, a0
+	move.w (a0), d0
+	andi.w #modules.MODULE_ID, d0
+	beq.w publicationBad
+	ori.w #modules.SELECTED, (a0)
+	cmpi.l #1, program.Work.File(a3)
+	bne.w selected
+	ori.w #modules.ENTRY_FILE, (a0)
+selected
+	move.w #1, scopes.MODULE_STATE+modules.State.Selection(a2)
+	move.l d1, d4
+	lsr.l #1, d4
+	addq.l #1, d4  ; retain the module binding owner beside its source boundary
+	lea ModuleStarts, a0
+	move.l memory.Block.Used(a0), d5
+	cmpi.l #graph.LIMIT*4, d5
+	bhs.w publicationBad
+	move.l d5, d0
+	addq.l #4, d0
+	jsr memory.reserve
+	bne.w publicationBad
+	lea ModuleOwners, a0
+	move.l d5, d0
+	lsr.l #1, d0
+	addq.l #2, d0
+	jsr memory.reserve
+	bne.w publicationBad
+	movea.l memory.Block.Pointer(a0), a1
+	move.l d5, d0
+	lsr.l #1, d0
+	move.w d4, 0(a1, d0.l)
+	addq.l #2, d0
+	move.l d0, memory.Block.Used(a0)
+	lea ModuleStarts, a0
+	movea.l memory.Block.Pointer(a0), a1
+	move.l d6, 0(a1, d5.l)
+	addq.l #4, memory.Block.Used(a0)
+	moveq #0, d0
+	bra.w done
+flat
+	clr.l GraphMode
+	moveq #0, d0
+	bra.w done
+publicationBad
+	moveq #1, d0
+done
+	move.l d0, d7
+	bsr.w retireSourcePublicationBorrows
+	bsr.w retireSourceBody
+	or.l d0, d7
+	clr.l PublicationView
+	move.l d7, d0
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; publishSource
+
 	.include "modules/private.i"
-	.include "modules/cache.i"
-	.include "modules/iface_driver.i"
-	.include "modules/iface_addr.i"
-	.include "modules/iface_links.i"
-	.include "modules/pipeline.i"
-	.include "source/discovery_idx.i"
-	.include "source/selection.i"
-	.include "source/includes.i"
-	.include "source/assets.i"
+	.include "modules/incremental.i"
+	.include "modules/interfaces.i"
 	.include "source/cursor.i"
+	.include "source/acquisition_adapter.i"
 	.endsection
 	.section data, kind=data
-PrivateNumberPointers
-	.long SourceOrdinal, OriginId, SourceLine, ScheduleCursor, ScheduleEnd
-	.long ScheduleFile, ScheduleDerived, CaptureRegionCurrent, CaptureDerived
-	.long TemplateFloor, SpanCount, OriginCount, LineOffset
-	.long SourceCursorData, SourceCursorData+4, SourceCursorData+8, SourceCursorData+12
 .ifdef OPFORGE_CAPTURE_LIFETIME_AUDIT
 ; Borrowed layout packet keeps the observer independent of production modules.
 	.align 2
 CaptureLifeLayout
 	.word capture.HEADER_BYTES, capture.Record.Count, capture.Record.Bytes
-	.word capture.Record.LexemeBytes, capture.Record.PlanBytes, capture.Record.SourceBytes
+	.word capture.Record.LexemeBytes, capture.Record.RecipeCount, capture.Record.CopyBytes, capture.Record.SourceBytes
 	.word source.TOKEN_BYTES, source.Token.Kind, source.Token.Reserved
 	.word source.Token.Start, source.Token.End, source.Token.Offset, source.Token.Length
 .endif
@@ -1964,10 +1769,9 @@ FailureFile	.byte "00000000"
 	.byte ", line "
 FailureLine	.byte "00000000", "]", 10
 FailureMessageEnd
-MutableLayoutFailure	.byte "mutable declarations are not supported in mapped outputs until source-order traversal is implemented", 10
-MutableLayoutFailureEnd
-WhileLayoutFailure	.byte ".while is not supported in filtered section layouts until source-order PC replay is implemented", 10
-WhileLayoutFailureEnd
+AcquisitionDecisionFailure	.byte "include acquisition decision changed during assembly", 10
+AcquisitionDecisionFailureEnd
+
 FailurePrepStep	.byte "preparation step: "
 FailurePrepStepValue	.byte "00000000", 10
 FailurePrepStepEnd
@@ -1977,14 +1781,6 @@ FailureNewline	.byte 10
 	.endsection
 	.section bss, kind=bss
 	.align 4
-; Match line_input.State; real labels retain Hunk relocation information.
-; The include stack saves Handle/Buffer/Cursor/End by their existing names.
-Stream
-IoCursor	.res long, 1
-IoEnd	.res long, 1
-IoBuffer	.res long, 1
-IoCapacity	.res long, 1
-SourceHandle	.res long, 1
 DosBase	.res long, 1
 CliQuiet	.res word, 1
 	.align 4
@@ -1992,165 +1788,104 @@ BuildProgress	.res byte, progress.FRAME_BYTES
 ModuleProgress	.res byte, progress.FRAME_BYTES
 PrivateReused	.res word, 1
 InputName	.res long, 1
-OutputName	.res long, 1
+EntryPath	.res long, 1  ; borrowed original root, independent of mutable SourcePath
 CliMode	.res word, 1
 CliOutputKind	.res word, 1
 CliWarningsAsErrors	.res word, 1
-LowerLineRoutine	.res long, 1
 CaptureDirectory	.res long, 1
 ReferenceModules	.res word, 1
+CollectListing	.res word, 1
+RequireMapSymbols	.res word, 1
+PrivateSourceSymbols	.res word, 1
+CliListing	.res long, 1
 	.align 4
 	.align 4
 CliModuleRoots	.res long, 1
 CliModuleCount	.res long, 1
 CliIncludeRoots	.res long, 1
 CliIncludeCount	.res long, 1
-InputPlan	.res byte, inputs.Frame.Directory+4
 ReturnCode	.res long, 1
 InputHandle	.res long, 1
 SourceCount	.res long, 1
-SpanCount	.res long, 1
 GraphMode	.res long, 1
 DiscoverMode	.res long, 1
 SearchPathCount	.res long, 1
-CandidateCount	.res long, 1
-DiscoveryBlock	.res byte, memory.Block.Used+4
-DiscoveryScratch	.res long, 1
-CandidatePaths	.res byte, memory.Block.Used+4
-DeclarationBlock	.res byte, memory.Block.Used+4
-IndexOverflow	.res long, 1
-RequestedModule	.res long, 1
-RequestedNameBytes	.res long, 1
-SelectionState	.res long, 1
-SelectedFileDerived	.res long, 1
-OrderedCount	.res long, 1
-GraphBlock	.res byte, memory.Block.Used+4
-GraphSpans	.res byte, memory.Block.Used+4
-CaptureRegions	.res byte, memory.Block.Used+4
-CaptureStore	.res byte, capture_store.STATE_BYTES
-PreparedStore	.res byte, prepared_store.STATE_BYTES
+PreparedStore	.res byte, pages.STATE_BYTES
 PreparedView	.res byte, views.FRAME_BYTES
 PreparedIndex	.res byte, memory.Block.Used+4
 PreparedCount	.res long, 1
-CaptureRegionCount	.res long, 1
-CaptureRegionCurrent	.res long, 1
-CaptureBytes	.res long, 1
-CaptureDerived	.res long, 1
-CaptureLine	.res byte, memory.Block.Used+4
-CaptureRequest	.res byte, capture.FRAME_BYTES
-ConfigScan	.res byte, configuration.FRAME_BYTES
-CaptureOrder	.res byte, memory.Block.Used+4
-CaptureOrderCount	.res long, 1
-CaptureOrderIndex	.res long, 1
-ScheduleCursor	.res long, 1
-ScheduleEnd	.res long, 1
-ScheduleFile	.res long, 1
-ScheduleDerived	.res long, 1
-SourceCursorData	.res byte, SOURCE_CURSOR_BYTES
-TemplateFloor	.res long, 1
-AcquiringSource	.res long, 1
-PendingOrigin	.res long, 1
-PendingName	.res byte, PATH_BYTES
-PeekRecord	.res byte, RECORD_BYTES
-ConfigFront	.res byte, frontend.FRAME_BYTES
-ConfigFrontStarted	.res long, 1
-SemanticScratch	.res byte, memory.Block.Used+4
-SemanticGraph	.res byte, memory.Block.Used+4
-ModulePipeline	.res long, 1
-SeededParameters	.res long, 1
-SeededMaps	.res long, 1
-PublishedCapture	.res byte, SPAN_BYTES
-PrivateCompile	.res byte, moduleCompile.CONTEXT_BYTES
-PrivateCarrier	.res byte, moduleCarrier.FRAME_BYTES
+SourceSelectionPending	.res long, 1
+SelectionOrigins	.res byte, blocks.MODULE_ORIGINS_BYTES
+SectionClaims	.res byte, sectionClaims.STATE_BYTES
+OrderPlan	.res byte, program.PLAN_BYTES
+OrderOptions	.res byte, program.REQUEST_BYTES
+ExplicitPaths	.res byte, memory.Block.Used+4
+ResidualCount	.res long, 1
+TelemetrySchedule	.res byte, memory.Block.Used+4
+TelemetryScheduleCount	.res long, 1
+SourceProgram	.res byte, program.STATE_BYTES
+SourceAcquisition	.res byte, acquisition.STATE_BYTES
+AcquisitionOptions	.res byte, acquisition.REQUEST_BYTES
+AcquisitionFile	.res byte, acquisition.FILE_SPEC_BYTES
+SourceReplay	.res byte, replay.STATE_BYTES
+AcquiredUses	.res byte, memory.Block.Used+4
+AcquiredParameterScope	.res byte, memory.Block.Used+4
+PendingAcquiredUse	.res long, 1
+PendingAcquiredProvider	.res long, 1
+AcquiredGraphPending	.res word, 1
+AcquiredGraphShared	.res word, 1
+RootRecordSink	.res byte, record_sink.STATE_BYTES
+LiveRecords	.res byte, memory.Block.Used+4
+AcquisitionDecisions	.res byte, memory.Block.Used+4
+AcquisitionSizing	.res word, 1
+AcquisitionPlace	.res byte, (source.PLACE_RECORD_BYTES+1)&$fffffffe
+BodyReady	.res long, 1
+BodySpan	.res byte, SPAN_BYTES
+ProducerSession	.res byte, producer.SESSION_BYTES
+ProducerAttempt	.res byte, producer.ATTEMPT_BYTES
+; Numeric field offsets into the current request; ProducerAttempt remains the
+; relocatable BSS anchor, including before cache hydration.
+REQUEST_NAME = producer.Attempt.Request+producer.Request.Name
+REQUEST_NAME_BYTES = producer.Attempt.Request+producer.Request.NameBytes
+REQUEST_SPAN = producer.Attempt.Request+producer.Request.Span
+PublicationView	.res long, 1
+PublicationStart	.res long, 1
 PrivateRegistry	.res byte, moduleRegistry.STATE_BYTES
-StoredRoot	.res byte, moduleProvider.STATE_BYTES
-StoredPrivate	.res byte, moduleProvider.STATE_BYTES
-PrivateObjectDependencies	.res byte, memory.Block.Used+4
-PrivateObjectProviders	.res byte, memory.Block.Used+4
-PrivateObjectImports	.res byte, memory.Block.Used+4
-PrivateImportGlobals	.res byte, memory.Block.Used+4
-StoredImportLinks	.res byte, memory.Block.Used+4
-StoredImportGlobals	.res byte, memory.Block.Used+4
-PrivateOwnerBase	.res long, 1
-PrivateRequests	.res byte, memory.Block.Used+4
-PrivateRequestRows	.res byte, memory.Block.Used+4
-PrivateRequestNames	.res byte, memory.Block.Used+4
-PrivateRequestCurrent	.res long, 1
-PrivateRequestMode	.res long, 1
-PrivateRequestEnd	.res long, 1
-PrivateGlobalScope	.res long, 1
-PrivateConfigScope	.res long, 1
-PrivateConfigModule	.res long, 1
-PrivateFrontend	.res long, 1
-PrivateReplayActive	.res long, 1
-PrivateBorrowedFront	.res long, 1
-PrivateBorrowedRecords	.res long, 1
-PrivateSavedGraphIndex	.res long, 1
-PrivateSavedNumbers	.res long, PRIVATE_NUMBER_COUNT
-PrivateModuleName	.res byte, PATH_BYTES+1
+CacheSession	.res byte, moduleIncremental.SESSION_BYTES
+CacheSettings	.res byte, moduleIncremental.SETTINGS_BYTES
+CacheRequest	.res byte, moduleIncremental.REQUEST_BYTES
+CacheCommit	.res byte, moduleIncremental.COMMIT_BYTES
+CacheStatus	.res byte, moduleIncremental.STATUS_BYTES
+CacheDependencies	.res byte, memory.Block.Used+4
+ConfigurationProgram	.res byte, memory.Block.Used+4
+ConfigurationBuild	.res byte, configProgram.FRAME_BYTES
+ConfigurationRoles	.res byte, configuration.FRAME_BYTES
+InterfaceSession	.res byte, moduleInterfaces.SESSION_BYTES
 	.align 4
-PrivateModuleBytes	.res long, 1
-PrivateDependencyName	.res byte, PATH_BYTES
-PrivateDependencyBytes	.res long, 1
-PrivateCompareName	.res byte, PATH_BYTES
-PrivateEntry	.res byte, records.ENTRY_BYTES
-PrivateSectionMeta	.res byte, 8*PRIVATE_SECTION_BYTES
-PrivateSections	.res byte, 8*moduleCarrier.SECTION_BYTES
-PrivateOwnerCount	.res long, 1
-PrivateInstalledModule	.res long, 1
-PrivateModuleId	.res long, 1
-PrivateRecordStart	.res long, 1
 PrivatePublishedCount	.res long, 1
-PrivateImage	.res byte, memory.Block.Used+4
-PrivateFacets	.res byte, memory.Block.Used+4
-PrivateIncoming	.res byte, memory.Block.Used+4
-PrivateSeen	.res byte, memory.Block.Used+4
-PrivateDependencies	.res byte, memory.Block.Used+4
-PrivateOwners	.res byte, memory.Block.Used+4
-PrivateLinksBlock	.res byte, memory.Block.Used+4
-PrivateCarrierRecords	.res byte, memory.Block.Used+4
-PrivateReset	.res byte, memory.Block.Used+4
 PrivateTextChecked	.res long, 1
 PrivateTextUnsafe	.res long, 1
-PrivateFileSpans	.res byte, memory.Block.Used+4
-PrivateOrigins	.res byte, memory.Block.Used+4
 
-OrderFrame	.res byte, ordered.FRAME_BYTES
-OrderedRecords	.res byte, memory.Block.Used+4
-OrderedFiles	.res byte, memory.Block.Used+4
 ModuleStarts	.res byte, memory.Block.Used+4
+ModuleOwners	.res byte, memory.Block.Used+4
 OriginSpans	.res byte, memory.Block.Used+4
-OriginCount	.res long, 1
-RootPaths	.res byte, memory.Block.Used+4
+ListingSource	.res byte, listing.STATE_BYTES
+PreparedOccurrences	.res byte, memory.Block.Used+4
+PreparedSpellings	.res byte, memory.Block.Used+4
+DiagnosticSpellings	.res byte, memory.Block.Used+4
+PlannedRoots	.res byte, memory.Block.Used+4
 RootCount	.res long, 1
 IncludeRootsRemaining	.res long, 1
-NextOrigin	.res long, 1
 OriginId	.res long, 1
-OriginPaths	.res byte, memory.Block.Used+4
-LineOffset	.res long, 1
-StaticIncludeSeen	.res word, 1
-StaticTemplateDepth	.res word, 1
-StaticLoopDepth	.res word, 1
-StaticPending	.res word, 1
-StaticConditions	.res byte, conditionals.SCRATCH_BYTES
-IncludeDepthNow	.res long, 1
-IncludeStack	.res byte, INCLUDE_FRAME_BYTES*INCLUDE_DEPTH
-IncludePath	.res byte, PATH_BYTES
-IncludeName	.res byte, PATH_BYTES
-AllowedPath	.res byte, PATH_BYTES
-IncludeHandle	.res long, 1
+CachePathResolver	.res byte, paths.STATE_BYTES
 SourceOrdinal	.res long, 1
 SourceLine	.res long, 1
 InAssembly	.res long, 1
 PrepStep	.res word, 1
-FileSpans	.res byte, memory.Block.Used+4
 ManifestWord	.res word, 1
 SourcePath	.res byte, 256
-StemName	.res byte, PATH_BYTES+1
 	.align 4
 FrontStarted	.res long, 1
-LineBuffer	.res long, 1
-LineUsed	.res long, 1
 SourceBytes	.res long, 1
 NameCount	.res long, 1
 Front	.res byte, frontend.FRAME_BYTES
@@ -2158,10 +1893,11 @@ Work	.res byte, assembly.FRAME_BYTES
 Context	.res byte, package.CONTEXT_BYTES
 ValueOwner	.res byte, values.OWNER_BYTES
 PackageSource	.res byte, loader.FRAME_BYTES
+PackageLeases	.res byte, memory.Block.Used+4
+LayoutCpuRequest	.res long, 1  ; zero outside frozen layout, -1 ready, positive pending
 PackageStatus	.res long, 1
 RuntimeBlock	.res byte, memory.Block.Used+4
 PrepBlock	.res byte, memory.Block.Used+4
-IoBlock	.res byte, memory.Block.Used+4
 Records	.res byte, memory.Block.Used+4
 SymbolStorage	.res byte, storage.STATE_BYTES
 Parameters	.res byte, memory.Block.Used+4
@@ -2169,39 +1905,14 @@ ParameterBytes	.res long, 1
 ParameterCount	.res long, 1
 Output	.res byte, memory.Block.Used+4
 RelocBlock	.res byte, memory.Block.Used+4
-HunkRelocs	.res byte, memory.Block.Used+4
-HunkFrame	.res byte, hunk.Frame.Used+4
-HunkStream	.res byte, hunk_stream.FRAME_BYTES
-HunkSelected	.res word, 1
 	.align 4
-HunkParts	.res byte, hunk.MAX_SEGMENTS*hunk.SEGMENT_BYTES
-SlotToPart	.res byte, 8
-PartSlots	.res byte, 8
 EmissionSpans	.res byte, memory.Block.Used+4
-TextBuffer	.res byte, memory.Block.Used+4
-RecordFrame	.res byte, record_output.FRAME_BYTES
 	.align 4
-FlatFrame	.res byte, flat_output.FRAME_BYTES
-SelectedRangeSet	.res word, 1
-SelectedRangeStart	.res long, 1
-SelectedRangeEnd	.res long, 1
-OutputStartSet	.res word, 1
-OutputStart	.res long, 1
 MetadataConfig	.res byte, metadata.CONFIG_BYTES
-MetadataOutput	.res byte, metadata_output.FRAME_BYTES
+ArtifactState	.res byte, artifacts.STATE_BYTES
+MapSymbols	.res byte, symbolRows.STATE_BYTES
 	.align 4
-OutputCursor	.res byte, output_plan.CURSOR_BYTES
-OutputWrite	.res byte, output_io.FRAME_BYTES
-OutputPath	.res byte, PATH_BYTES
-SelectedOutputPath	.res long, 1
-SelectedOutputKind	.res word, 1
-Prefix	.res byte, 2
-PrefixBytes	.res long, 1
-WritePointer	.res long, 1
-WriteBytes	.res long, 1
 	.endsection
 	.section bss, kind=bss
-LexicalEntry	.res byte, records.ENTRY_BYTES
-RequestedName	.res byte, records.NAME_BYTES
 	.endsection
 	.endmodule

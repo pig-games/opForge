@@ -11,63 +11,95 @@ fn workspace_root() -> PathBuf {
         .unwrap()
 }
 
-const SOURCE_BYTES: u32 = 0x1234_5678;
 const ORIGIN: u32 = 0x8765_4321;
-const OUTCOMES: [u32; 7] = [
-    0x1020_3040,
-    0x5060_7080,
-    0x90a0_b0c0,
-    0xd0e0_f001,
-    0x1122_3344,
-    0x5566_7788,
-    0x99aa_bbcc,
-];
+const SPELLING: &[u8] = b"macro x ; hi!";
+
+#[derive(Clone, Copy)]
+struct Case {
+    count: usize,
+    lexemes: usize,
+    status: u32,
+    copy_bytes: usize,
+    source_bytes: usize,
+    code_end: usize,
+    line: u16,
+    root: u8,
+}
+impl Case {
+    fn copy_start(self) -> usize {
+        if self.status == 0 {
+            0
+        } else {
+            self.code_end - self.copy_bytes
+        }
+    }
+    fn recipes(self) -> Vec<u8> {
+        if self.status != 0 || self.source_bytes == 0 {
+            return Vec::new();
+        }
+        // Literal PRVM row covers the complete source, including comment spelling.
+        [
+            13u16.to_be_bytes().to_vec(),
+            0u16.to_be_bytes().to_vec(),
+            [
+                0u32,
+                self.count as u32,
+                0,
+                self.source_bytes as u32,
+                0,
+                0,
+                0,
+            ]
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect(),
+        ]
+        .concat()
+    }
+}
 
 fn token_rows(count: usize, lexemes: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for row in 0..count {
         bytes.extend_from_slice(&(if row % 2 == 0 { 1u16 } else { 40 }).to_be_bytes());
         bytes.extend_from_slice(&(0xa500u16 + row as u16).to_be_bytes());
-        for value in [
-            0x0010_2030 + row as u32,
-            0x0010_2031 + row as u32,
-            0,
-            lexemes as u32,
-        ] {
+        for value in [1, 2, 0, lexemes as u32] {
             bytes.extend_from_slice(&value.to_be_bytes());
         }
     }
     bytes
 }
 
-fn oracle(count: usize, lexemes: usize, plans: usize, line: u16, root: u8) -> Vec<u8> {
-    // Independent wire-layout oracle: explicit fields, complete raw token rows,
-    // and zero-filled alignment. Frame.Reserved deliberately is not serialized.
-    let tokens = token_rows(count, lexemes);
-    let plan_offset = (56 + tokens.len() + lexemes + 3) & !3;
-    let bytes = (plan_offset + plans + 3) & !3;
+fn oracle(case: Case) -> Vec<u8> {
+    // Independent explicit wire oracle; Frame.Reserved is never serialized.
+    let tokens = token_rows(case.count, case.lexemes);
+    let recipes = case.recipes();
+    let recipe_offset = (44 + tokens.len() + case.lexemes + 3) & !3;
+    let bytes = (recipe_offset + recipes.len() + case.copy_bytes + 3) & !3;
     let mut result = Vec::new();
     for value in [
         0x4243_5031,
         bytes as u32,
-        lexemes as u32,
-        SOURCE_BYTES,
+        case.lexemes as u32,
+        case.source_bytes as u32,
         ORIGIN,
-        plans as u32,
+        (recipes.len() / 32) as u32,
+        case.copy_start() as u32,
+        case.copy_bytes as u32,
+        case.code_end as u32,
+        case.status,
     ] {
         result.extend_from_slice(&value.to_be_bytes());
     }
-    for value in OUTCOMES {
-        result.extend_from_slice(&value.to_be_bytes());
-    }
-    result.extend_from_slice(&line.to_be_bytes());
-    result.push(count as u8);
-    result.push(root);
-    assert_eq!(result.len(), 56);
+    result.extend_from_slice(&case.line.to_be_bytes());
+    result.push(case.count as u8);
+    result.push(case.root);
+    assert_eq!(result.len(), 44);
     result.extend(tokens);
-    result.extend((0..lexemes).map(|i| 0x31 + i as u8));
-    result.resize(plan_offset, 0);
-    result.extend((0..plans).map(|i| 0xe1 + i as u8));
+    result.extend((0..case.lexemes).map(|i| 0x31 + i as u8));
+    result.resize(recipe_offset, 0);
+    result.extend(recipes);
+    result.extend_from_slice(&SPELLING[case.copy_start()..case.copy_start() + case.copy_bytes]);
     result.resize(bytes, 0);
     result
 }
@@ -89,28 +121,57 @@ fn emit_bytes(label: &str, bytes: &[u8]) -> String {
     source
 }
 
-fn cases() -> Vec<(usize, usize, usize, u16, u8)> {
+fn cases() -> Vec<Case> {
+    let base = Case {
+        count: 2,
+        lexemes: 0,
+        status: 0,
+        copy_bytes: SPELLING.len(),
+        source_bytes: SPELLING.len(),
+        code_end: 7,
+        line: u16::MAX,
+        root: 1,
+    };
     let mut cases = Vec::new();
     for lexemes in 0..4 {
-        for plans in 0..4 {
-            cases.push((2, lexemes, plans, u16::MAX, 1));
+        cases.push(Case { lexemes, ..base });
+        for status in [1, 2] {
+            for copy_bytes in 0..4 {
+                cases.push(Case {
+                    lexemes,
+                    status,
+                    copy_bytes,
+                    ..base
+                });
+            }
         }
     }
     cases.extend([
-        (0, 0, 0, 0, 0),
-        (64, 7, 7, u16::MAX, 1),
-        (2, 0, 0, 0x8000, 0),
+        Case {
+            count: 0,
+            source_bytes: 0,
+            code_end: 0,
+            copy_bytes: 0,
+            line: 0,
+            root: 0,
+            ..base
+        },
+        Case {
+            count: 64,
+            lexemes: 7,
+            ..base
+        },
+        Case {
+            line: 0x8000,
+            root: 0,
+            ..base
+        },
     ]);
     cases
 }
 
 fn probe_source() -> String {
     let root = workspace_root();
-    let capture =
-        fs::read_to_string(root.join("native/motorola68000/amigaos/assembler/source/capture.asm"))
-            .unwrap();
-    let memory =
-        fs::read_to_string(root.join("native/motorola68000/amigaos/platform/memory.asm")).unwrap();
     let writer =
         fs::read_to_string(root.join("native/motorola68000/amigaos/assembler/source/records.asm"))
             .unwrap();
@@ -124,8 +185,20 @@ fn probe_source() -> String {
         .unwrap();
     let mut checks = String::new();
     let mut data = String::new();
-    for (index, (count, lexemes, plans, line, root)) in cases().into_iter().enumerate() {
-        let expected = oracle(count, lexemes, plans, line, root);
+    for (index, case) in cases().into_iter().enumerate() {
+        let Case {
+            count,
+            lexemes,
+            line,
+            root,
+            status,
+            source_bytes,
+            code_end,
+            copy_bytes,
+        } = case;
+        let expected = oracle(case);
+        let recipes = case.recipes();
+        data.push_str(&emit_bytes(&format!("Recipes{index}"), &recipes));
         data.push_str(&emit_bytes(
             &format!("Tokens{index}"),
             &token_rows(count, lexemes),
@@ -139,7 +212,14 @@ fn probe_source() -> String {
  move.w #{root},capture.Frame.RootFile+Frame
  move.l #Tokens{index},capture.Frame.Tokens+Frame
  move.l #{lexemes},capture.Frame.LexemeBytes+Frame
- move.l #{plans},memory.Block.Used+Plans
+ move.l #Recipes{index},capture.Frame.Recipes+Frame
+ move.l #{recipe_count},capture.Frame.RecipeCount+Frame
+ move.l #Spelling+{copy_start},capture.Frame.Spelling+Frame
+ move.l #{source_bytes},capture.Frame.SourceBytes+Frame
+ move.l #{copy_start},capture.Frame.CopyStart+Frame
+ move.l #{copy_bytes},capture.Frame.CopyBytes+Frame
+ move.l #{code_end},capture.Frame.CodeEnd+Frame
+ move.l #{status},capture.Frame.LineStatus+Frame
  move.l #Expected{index},Expected
  move.l #{bytes},RecordBytes
  move.l #1,ExpectedHandle
@@ -157,6 +237,8 @@ fn probe_source() -> String {
  cmpi.b #$a5,ArenaBytes+{twice}
  bne.w bad
 "#,
+            recipe_count = recipes.len() / 32,
+            copy_start = case.copy_start(),
             bytes = expected.len(),
             handle = expected.len() + 1,
             twice = expected.len() * 2
@@ -174,17 +256,30 @@ fn probe_source() -> String {
         "move.w #$100,capture.Frame.RootFile+Frame",
         "move.w #$ffff,capture.Frame.RootFile+Frame",
         "move.l #InvalidTokens,capture.Frame.Tokens+Frame",
+        "move.l #65,capture.Frame.RecipeCount+Frame",
+        "move.l #InvalidRecipe,capture.Frame.Recipes+Frame",
+        "move.l #3,capture.Frame.LineStatus+Frame",
+        "move.l #1,capture.Frame.CopyStart+Frame",
+        "move.l #1,capture.Frame.LineStatus+Frame",
+        "move.l #99,capture.Frame.CodeEnd+Frame",
         "move.l #$fffffffc,capture.Frame.LexemeBytes+Frame",
         "move.l #memory.LIMIT+1,capture.Frame.LexemeBytes+Frame",
     ] {
         checks.push_str(&format!(
             r#"
  move.l #2,capture.Frame.Count+Frame
- move.l #Tokens15,capture.Frame.Tokens+Frame
+ move.l #Tokens0,capture.Frame.Tokens+Frame
  move.l #3,capture.Frame.LexemeBytes+Frame
  move.l #65535,capture.Frame.Line+Frame
  move.w #1,capture.Frame.RootFile+Frame
- move.l #3,memory.Block.Used+Plans
+ move.l #Recipes0,capture.Frame.Recipes+Frame
+ move.l #1,capture.Frame.RecipeCount+Frame
+ move.l #Spelling,capture.Frame.Spelling+Frame
+ move.l #13,capture.Frame.SourceBytes+Frame
+ clr.l capture.Frame.CopyStart+Frame
+ move.l #13,capture.Frame.CopyBytes+Frame
+ move.l #7,capture.Frame.CodeEnd+Frame
+ clr.l capture.Frame.LineStatus+Frame
  {setup}
  move.l memory.Block.Used+Arena,ExpectedUsed
  clr.l ExpectedHandle
@@ -200,6 +295,7 @@ fn probe_source() -> String {
 .cpu 68020
 .use opforge.assembler.source.capture as capture
 .use opforge.platform.memory as memory
+.use opforge.tests.assembler.capture_lifetime_probe as lifetime_probe
 .section entry,kind=code
 start .block
  movem.l d1-d7/a0-a6,-(sp)
@@ -209,6 +305,8 @@ start .block
 .bend
 exercise .block
 {checks}
+ jsr lifetime_probe.run
+ bne.w bad
  moveq #0,d0
  rts
 bad
@@ -304,17 +402,19 @@ bad
 Seeds .long $101,$202,$303,$404,$505,$606,$707,$808
  .long $909,$a0a,$b0b,$c0c,$d0d,$e0e,$f0f
 Arena .long ArenaBytes,4096,0
-Plans .long PlanBytes,7,0
-Frame .long Arena,0,0,LexemeBytes,0,${SOURCE_BYTES:08x},${ORIGIN:08x},65535
+Frame .long Arena,0,0,LexemeBytes,0,13,${ORIGIN:08x},65535
  .word 1,$beef
- .long Plans,{outcomes}
+ .long 0,0,0,0,0,0,0
 LexemeBytes .byte $31,$32,$33,$34,$35,$36,$37
-PlanBytes .byte $e1,$e2,$e3,$e4,$e5,$e6,$e7
+Spelling .byte "macro x ; hi!"
+ .align 4
+InvalidRecipe .word 12,0
+ .long 0,2,0,13,0,0,0
  .align 4
 InvalidTokens .word 1,$cdef
- .long $102030,$102031,0,4
+ .long 1,2,0,4
  .word 40,$abcd
- .long $102032,$102033,0,0
+ .long 1,2,0,0
 {data}
 .endsection
 .section bss,kind=bss
@@ -330,8 +430,6 @@ AfterCCR .res word,1
 .endsection
 .output "build/capture-initialization-probe",format=hunk,sections=entry,code,data,bss
 .endmodule
-{capture}
-{memory}
 .module opforge.assembler.source.records
 .cpu 68020
 .pub
@@ -340,12 +438,7 @@ Token .struct
 {token_bytes}
 .endmodule
 .end
-"#,
-        outcomes = OUTCOMES
-            .iter()
-            .map(|v| format!("${v:08x}"))
-            .collect::<Vec<_>>()
-            .join(",")
+"#
     )
 }
 
@@ -353,14 +446,41 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
     let source = probe_source();
     let path = dir.join("capture-initialization-probe.asm");
     fs::write(&path, &source).unwrap();
+    // Keep production source locations so literal relative includes resolve
+    // exactly as they do in the native tree, including nested include bodies.
+    let source_root = workspace_root().join("native/motorola68000/amigaos");
+    let mut pending = vec![
+        source_root.join("assembler/source/capture.asm"),
+        source_root.join("platform/memory.asm"),
+        source_root.join("assembler/language/macro_plans.asm"),
+        source_root.join("tests/assembler/capture_lifetime_probe.asm"),
+        source_root.join("debug/capture_lifetime.asm"),
+        source_root.join("vm/prvm/abi.asm"),
+        source_root.join("platform/library_vectors.asm"),
+    ];
+    let mut staged = std::collections::BTreeSet::new();
+    while let Some(input) = pending.pop() {
+        let input = input.canonicalize().unwrap();
+        if !staged.insert(input.clone()) {
+            continue;
+        }
+        let relative = input.strip_prefix(&source_root).unwrap();
+        let destination = dir.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        let text = fs::read_to_string(&input).unwrap();
+        fs::write(destination, &text).unwrap();
+        for line in text.lines() {
+            if let Some(rest) = line.trim().strip_prefix(".include \"") {
+                let include = rest.split_once('"').unwrap().0;
+                pending.push(input.parent().unwrap().join(include));
+            }
+        }
+    }
     let cli = Cli::parse_from([
         "opForge",
         path.to_str().unwrap(),
-        "-I",
-        workspace_root()
-            .join("native/motorola68000/amigaos/debug")
-            .to_str()
-            .unwrap(),
+        "-M",
+        dir.to_str().unwrap(),
     ]);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(dir.to_path_buf());
@@ -383,23 +503,43 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
 
 #[test]
 fn native_capture_initialization_rust_oracle_and_actual_probe_host_assembles() {
-    for (count, lexemes, plans, line, root) in cases() {
-        let expected = oracle(count, lexemes, plans, line, root);
-        assert_eq!(&expected[52..54], &line.to_be_bytes());
-        assert_eq!(expected[54], count as u8);
-        assert_eq!(expected[55], root);
+    for case in cases() {
+        let expected = oracle(case);
+        assert_eq!(&expected[40..42], &case.line.to_be_bytes());
+        assert_eq!(expected[42], case.count as u8);
+        assert_eq!(expected[43], case.root);
         assert_eq!(
-            &expected[24..52],
-            &OUTCOMES
-                .into_iter()
-                .flat_map(u32::to_be_bytes)
-                .collect::<Vec<_>>()
+            &expected[24..40],
+            &[
+                case.copy_start() as u32,
+                case.copy_bytes as u32,
+                case.code_end as u32,
+                case.status
+            ]
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<_>>()
         );
-        assert_eq!(&expected[56..56 + count * 20], &token_rows(count, lexemes));
-        let end_lexemes = 56 + count * 20 + lexemes;
-        let start_plans = (end_lexemes + 3) & !3;
-        assert!(expected[end_lexemes..start_plans].iter().all(|&v| v == 0));
-        assert!(expected[start_plans + plans..].iter().all(|&v| v == 0));
+        assert_eq!(
+            &expected[44..44 + case.count * 20],
+            &token_rows(case.count, case.lexemes)
+        );
+        let end_lexemes = 44 + case.count * 20 + case.lexemes;
+        let recipe_start = (end_lexemes + 3) & !3;
+        assert!(expected[end_lexemes..recipe_start].iter().all(|&v| v == 0));
+        let recipes = case.recipes();
+        assert_eq!(
+            &expected[recipe_start..recipe_start + recipes.len()],
+            &recipes
+        );
+        let spelling_start = recipe_start + recipes.len();
+        assert_eq!(
+            &expected[spelling_start..spelling_start + case.copy_bytes],
+            &SPELLING[case.copy_start()..case.copy_start() + case.copy_bytes]
+        );
+        assert!(expected[spelling_start + case.copy_bytes..]
+            .iter()
+            .all(|&v| v == 0));
     }
     let dir = scratch();
     let (_, image) = build_probe(&dir.0);

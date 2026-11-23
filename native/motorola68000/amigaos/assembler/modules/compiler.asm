@@ -3,6 +3,8 @@
 	.module opforge.assembler.modules.compiler
 	.cpu 68020
 	.use opforge.assembler.prepare.frontend as frontend
+	.use opforge.assembler.source.record_sink as recordSink
+	.use opforge.assembler.output.symbol_rows as symbolRows
 	.use opforge.assembler.layout.assembly as assembly
 	.use opforge.assembler.layout.encoding as encoder
 	.use opforge.assembler.layout.hunk_references as references
@@ -10,6 +12,7 @@
 	.use opforge.vm.exprvm.runtime as exprvm
 	.use opforge.packages.format as package
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.modules.interfaces as interfaces
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.assembly_interface as assemblyInterface
 	.use opforge.assembler.modules.exports as exports
@@ -31,23 +34,21 @@
 	.include "../../debug/memory_telemetry.i"
 	.pub
 Context	.struct
-Package	.long ?
+Package	.long ?  ; borrowed validated immutable full BS52 capsule for this owner
 Source	.long ?
 Bytes	.long ?
 Initialize	.long ?  ; optional A0=private frontend,A1=Context -> D0 status
-Replay	.long ?  ; optional A0=frontend,A1=owned records block,A2=Context
-Seed	.long ?  ; optional A0=assembly frame,A1=Context -> D0 status
-Opaque	.long ?  ; callback-owned borrowed request state
-Resolve	.long ?  ; optional exact external address resolver, A0=Opaque
+Replay	.long ?  ; optional A0=frontend,A1=prepared record sink,A2=Context
 Inventory	.long ?  ; A0=frontend,A1=Index,A2=Context,A3=Records, copy inventory
-Facets	.long ?  ; optional empty Block; receives owned public template capsule
-CloseTemplates	.long ?  ; A0=owned OFTM Block,A1=Context -> checked identity closure
-CloseValues	.long ?  ; A0=OFMS Block,A1=Context -> normalize dependency identities
 Dependencies	.long ?  ; optional borrowed Block of assemblyInterface.Dependency rows
 Imports	.long ?  ; optional borrowed Block of assemblyInterface.Import rows
-Seal	.long ?  ; A0=frontend,A1=Context -> retire caller's lexical borrows
+CaptureTemplates	.long ?  ; nonzero captures public templates into the stored interface
+Interfaces	.long ?  ; optional borrowed interfaces.Attempt; fixed identity protocol
+Sections	.long ?  ; optional producer-owned declared image.Section rows
+SectionCount	.long ?
+Reset	.long ?
 	.endstruct
-CONTEXT_BYTES = Context.Seal+4
+CONTEXT_BYTES = Context.Reset+4
 LINE_CAPACITY = 256
 INVALID = 1
 EXPORT_INVALID = 2
@@ -83,10 +84,7 @@ Destination	.res long, 1
 Started	.res long, 1
 Cursor	.res long, 1
 After	.res long, 1
-SectionMask	.res long, 1
-SectionCount	.res long, 1
 InterfaceOnly	.res long, 1
-SectionOrder	.res byte, sections.HUNK_SLOT_COUNT
 FirstLexical	.res long, 1
 OwnModule	.res long, 1
 InitialModules	.res byte, memory.Block.Used+4
@@ -100,12 +98,15 @@ InterfaceBuild	.res byte, assemblyInterface.FRAME_BYTES
 Scratch	.res byte, memory.Block.Used+4
 Line	.res byte, memory.Block.Used+4
 Records	.res byte, memory.Block.Used+4
+PreparedSink	.res byte, recordSink.STATE_BYTES
+OccurrenceRows	.res byte, memory.Block.Used+4
+OccurrenceNames	.res byte, memory.Block.Used+4
+OutputSymbols	.res byte, symbolRows.STATE_BYTES
+SymbolDirectory	.res byte, memory.Block.Used+4
 Index	.res byte, memory.Block.Used+4
 Parameters	.res byte, memory.Block.Used+4
 Output	.res byte, memory.Block.Used+4
 ImageOwner	.res byte, memory.Block.Used+4
-SemanticOwner	.res byte, memory.Block.Used+4
-InterfaceOwner	.res byte, memory.Block.Used+4
 FacetOwner	.res byte, memory.Block.Used+4
 FacetRequest	.res byte, moduleTemplates.CAPTURE_BYTES
 PublicState	.res byte, exports.STATE_BYTES
@@ -131,10 +132,9 @@ TransientEnd
 ; Constant source preprocessing and private macros may complete before assembly.
 ; Publishes immutable scalars, lists/ranges and struct schemas with local IDs.
 ; Public addresses retain exact fragment/offset identity; compound values retain
-; their canonical schema/member closure. Facets requests closed public templates
-; and statements in the stored assembly interface, and receives an optional owned
-; capsule for component callers. Normal CLI dependencies consume the stored
-; interface through bounded readers, without installing a shared frontend copy.
+; their canonical schema/member closure. CaptureTemplates requests closed public
+; templates/statements in the stored interface. CLI dependencies consume it through
+; bounded readers without installing a shared frontend copy.
 ; Mutable/deferred exports, warnings and unsupported layout recipes reject.
 ; Optional callbacks seed imports, configure backed lexical storage and replay
 ; captured binary records without a source-text dependency.
@@ -156,11 +156,6 @@ compile	.block
 	bne.w bad
 	tst.l memory.Block.Used(a1)
 	bne.w bad
-	move.l Context.Facets(a0), d0
-	beq.w destinationsDistinct
-	cmp.l a1, d0
-	beq.w bad
-destinationsDistinct
 	movea.l Context.Package(a0), a0
 	jsr frontend.scratchSize
 	bne.w bad
@@ -194,6 +189,15 @@ inputReady
 	lea Front, a0
 	jsr frontend.begin
 	bne.w bad
+	move.w #1, Front+frontend.Frame.EnableOccurrences
+	lea PreparedSink, a0
+	move.l #Records, recordSink.State.Records(a0)
+	move.l #OccurrenceRows, recordSink.State.Occurrences(a0)
+	move.l #OccurrenceNames, recordSink.State.Spellings(a0)
+	jsr recordSink.begin
+	move.l #OccurrenceRows, OutputSymbols+symbolRows.State.Occurrences
+	move.l #OccurrenceNames, OutputSymbols+symbolRows.State.Spellings
+	move.l #1, OutputSymbols+symbolRows.State.ExactAnchors
 	movea.l Caller, a1
 	movea.l Context.Initialize(a1), a3
 	cmpa.w #0, a3
@@ -214,14 +218,13 @@ initialized
 	cmpa.w #0, a3
 	beq.w nextLine
 	lea Front, a0
-	lea Records, a1
+	lea PreparedSink, a1
 	jsr (a3)
 	tst.l d0
 	bne.w callbackBad
 	tst.w Front+frontend.Frame.SourcePending
 	bne.w notSupported
-	; A replay borrower may swap the stable CLI frontend while draining the
-	; captured span. Restore this owner's active grammar before completion.
+	; Re-establish this actual owner's grammar before global completion.
 	lea Front, a0
 	jsr frontend.activate
 	bne.w bad
@@ -272,7 +275,10 @@ cursorReady
 drain
 	tst.w Front+frontend.Frame.SourcePending
 	bne.w bad
-	bsr.w appendRecord
+	lea Front, a1
+	lea PreparedSink, a0
+	moveq #0, d1
+	jsr recordSink.append
 	bne.w bad
 	lea Front, a0
 	jsr frontend.expansionDepth
@@ -299,10 +305,8 @@ complete
 	movea.l Caller, a0
 	tst.l Context.Replay(a0)
 	beq.w completeRecords
-	; The private selection belongs to ordinary layout normalization. Append it
-	; before completion validates unplaced concrete sections against the output.
-	bsr.w selectPrivateSections
-	bne.w notSupported
+	; Shared layout already orders concrete sections by first declaration.
+	move.w #1, Work+assembly.Frame.ObjectSections
 	bra.w completeRecords
 interfaceRecords
 	move.l #1, InterfaceOnly
@@ -314,7 +318,10 @@ completeRecords
 	bne.w bad
 	movea.l Caller, a0
 	tst.l Context.Replay(a0)
+	bne.w selectModule
+	tst.l Context.CaptureTemplates(a0)
 	beq.w recordsReady
+selectModule
 	bsr.w findOwnModule
 	bne.w notSupported
 recordsReady
@@ -333,10 +340,11 @@ recordsReady
 	jsr layout.begin
 	bne.w bad
 	movea.l Caller, a2
-	tst.l Context.Resolve(a2)
+	tst.l Context.Interfaces(a2)
 	beq.w layoutReady
 	lea LayoutState, a0
-	lea resolveExternal, a1
+	lea interfaces.external, a1
+	movea.l Context.Interfaces(a2), a2
 	jsr layout.configureExternal
 	bne.w bad
 layoutReady
@@ -358,13 +366,8 @@ inventoryReady
 	lea Front, a1
 	move.l OwnModule, d0
 	movea.l Caller, a2
-	tst.l Context.Facets(a2)
+	tst.l Context.CaptureTemplates(a2)
 	beq.w strictExports
-	movea.l Context.Facets(a2), a0
-	move.l memory.Block.Pointer(a0), d0
-	or.l memory.Block.Capacity(a0), d0
-	or.l memory.Block.Used(a0), d0
-	bne.w exportBad
 	move.l #Front, FacetRequest+moduleTemplates.CaptureFrame.Frontend
 	move.l OwnModule, FacetRequest+moduleTemplates.CaptureFrame.Module
 	move.l #FacetOwner, FacetRequest+moduleTemplates.CaptureFrame.Destination
@@ -372,11 +375,11 @@ inventoryReady
 	jsr moduleTemplates.capture
 	bne.w exportBad
 	movea.l Caller, a1
-	movea.l Context.CloseTemplates(a1), a2
-	cmpa.w #0, a2
+	movea.l Context.Interfaces(a1), a1
+	cmpa.w #0, a1
 	beq.w templateClosureReady
 	lea FacetOwner, a0
-	jsr (a2)
+	jsr interfaces.closeTemplates
 	tst.l d0
 	bne.w exportBad
 templateClosureReady
@@ -388,7 +391,6 @@ templateClosureReady
 	lea PublicState, a0
 	lea Front, a1
 	movea.l FacetOwner+memory.Block.Pointer, a2
-	move.l FacetOwner+memory.Block.Used, d0
 	jsr exports.prepareTemplateClosure
 	bra.w exportsReady
 strictExports
@@ -417,14 +419,16 @@ exportsReady
 	move.l #captureAbsolute, Work+assembly.Frame.AddReloc
 	move.l #captureInstruction, Work+assembly.Frame.Instruction
 	move.l #seedSymbols, Work+assembly.Frame.Seed
-	move.l #captureReserved, Work+assembly.Frame.Reserved
+	move.l #captureReserved, Work+assembly.Frame.CaptureReserved
 	move.l #captureAlignment, Work+assembly.Frame.Aligned
 	move.l #captureDataExpression, Work+assembly.Frame.DataExpression
+	move.l #proveDeclaration, Work+assembly.Frame.DeclarationProof
 	move.l #emitted, Work+assembly.Frame.Emitted
 	move.l Symbols+storage.State.MemberKeys+memory.Block.Pointer, Work+assembly.Frame.MemberKeys
 	lea captureScalarExpression, a0
 	jsr encoder.configureScalarCapture
 	lea Work, a0
+	move.l #OutputSymbols, assembly.Frame.SymbolRows(a0)
 	jsr assembly.assemble
 	; The encoder borrows this session only. Retire the callback before any
 	; failure path frees Work, numeric values or the pending proof owner.
@@ -432,7 +436,6 @@ exportsReady
 	suba.l a0, a0
 	jsr encoder.configureScalarCapture
 	move.l (sp)+, d0
-	tst.l d0
 	bne.w executionBad
 	; Reference replay owns diagnostics and --Werror handling exactly once.
 	tst.l Work+assembly.Frame.Warnings
@@ -440,9 +443,9 @@ exportsReady
 	tst.l InterfaceOnly
 	bne.w interfaceAssembled
 	movea.l Work+assembly.Frame.Sections, a0
-	cmpi.w #sections.HUNK_MODE, sections.State.Mode(a0)
+	cmpi.w #sections.SECTION_MODE, sections.State.Mode(a0)
 	bne.w bad
-	tst.w sections.State.OutputSeen(a0)
+	tst.w Cells+package.Context.Relocatable
 	beq.w bad
 	bra.w finishLayout
 interfaceAssembled
@@ -463,24 +466,32 @@ finishLayout
 	bne.w bad
 	lea PublicState, a0
 	lea Cells, a1
-	lea SemanticOwner, a2
+	lea InterfaceBuild, a2
 	jsr exports.publish
 	bne.w publicationBad
-	lea SemanticOwner, a0
+	lea InterfaceBuild, a0
 	lea LayoutState, a1
-	jsr publication.finalize
+	jsr publication.prepareRows
 	bne.w addressBad
+	lea OutputSymbols, a2
+	lea SymbolDirectory, a3
+	jsr publication.prepareSymbols
+	bne.w notSupported
 	movea.l Caller, a1
-	movea.l Context.CloseValues(a1), a2
-	cmpa.w #0, a2
+	movea.l Context.Interfaces(a1), a1
+	cmpa.w #0, a1
 	beq.w valueClosureReady
-	lea SemanticOwner, a0
-	jsr (a2)
+	lea InterfaceBuild, a0
+	jsr interfaces.closeRows
 	tst.l d0
 	bne.w publicationBad
 valueClosureReady
+	; Numeric publication is complete. Serializers consume only the retained
+	; payload, layout inputs/relocations and immutable semantic/template results.
+	bsr.w sealNumeric
 	bsr.w saveImage
 	bne.w imageBad
+	; The finalized image owns its single serialized interface tail.
 	movea.l Destination, a1
 	move.l ImageOwner+memory.Block.Pointer, memory.Block.Pointer(a1)
 	move.l ImageOwner+memory.Block.Capacity, memory.Block.Capacity(a1)
@@ -488,17 +499,6 @@ valueClosureReady
 	clr.l ImageOwner+memory.Block.Pointer
 	clr.l ImageOwner+memory.Block.Capacity
 	clr.l ImageOwner+memory.Block.Used
-	movea.l Caller, a0
-	movea.l Context.Facets(a0), a1
-	cmpa.w #0, a1
-	beq.w transferred
-	move.l FacetOwner+memory.Block.Pointer, memory.Block.Pointer(a1)
-	move.l FacetOwner+memory.Block.Capacity, memory.Block.Capacity(a1)
-	move.l FacetOwner+memory.Block.Used, memory.Block.Used(a1)
-	clr.l FacetOwner+memory.Block.Pointer
-	clr.l FacetOwner+memory.Block.Capacity
-	clr.l FacetOwner+memory.Block.Used
-transferred
 	moveq #0, d7
 	bra.w done
 exportBad
@@ -592,7 +592,7 @@ bad
 	rts
 	.bend  ; captureModules
 
-; Exactly one module role must become active during replay, so its interface
+; Exactly one module role must become active during preparation, so its interface
 ; cannot re-export seeded dependencies. OwnModule is lexical index+1.
 ; D0/CCR=status; other registers scratch.
 findOwnModule	.block
@@ -645,142 +645,6 @@ bad
 	rts
 	.bend  ; findOwnModule
 
-; Add a private geometry selection before shared completion resolves pending
-; section recipes. Its empty artifact path never reaches an output writer.
-; Declaration order is retained; only concrete section slots are admitted.
-; D0/CCR=status. Registers scratch; Records may move while appending.
-selectPrivateSections	.block
-	clr.l SectionMask
-	clr.l SectionCount
-	movea.l Records+memory.Block.Pointer, a3
-	movea.l a3, a4
-	adda.l Records+memory.Block.Used, a4
-next
-	cmpa.l a4, a3
-	beq.w append
-	bhi.w bad
-	move.l a4, d0
-	sub.l a3, d0
-	cmpi.l #source.RECORD_HEADER_BYTES, d0
-	blo.w bad
-	moveq #0, d6
-	move.b source.RecordHeader.Length(a3), d6
-	addq.l #1, d6
-	cmpi.l #source.RECORD_HEADER_BYTES, d6
-	blo.w bad
-	cmp.l d0, d6
-	bhi.w bad
-	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a3)
-	beq.w advance
-	cmpi.l #source.LayoutRecord.Opcode+1, d6
-	blo.w bad
-	moveq #0, d0
-	move.b source.LayoutRecord.Opcode(a3), d0
-	cmpi.b #sections.CONTROL_OUTPUT, d0
-	beq.w bad
-	cmpi.b #21, d0  ; shared flat artifact descriptor
-	beq.w bad
-	cmpi.b #sections.CONTROL_LOGICAL_SECTION, d0
-	beq.w bad
-	cmpi.b #sections.CONTROL_SECOND_LOGICAL_SECTION, d0
-	beq.w bad
-	cmpi.b #sections.CONTROL_MAPPED_CONCRETE, d0
-	beq.w bad
-	cmpi.b #sections.CONTROL_SECOND_MAPPED_CONCRETE, d0
-	beq.w bad
-	cmpi.b #source.LAYOUT_PENDING_LOGICAL, d0
-	beq.w bad
-	cmpi.b #source.LAYOUT_PENDING_CONCRETE, d0
-	beq.w section
-	cmpi.b #sections.CONTROL_FIRST_SECTION, d0
-	beq.w section
-	cmpi.b #sections.CONTROL_SECOND_SECTION, d0
-	beq.w section
-	cmpi.b #sections.CONTROL_EXTRA_SECTION, d0
-	bne.w advance
-section
-	cmpi.l #source.CONCRETE_SECTION_BYTES, d6
-	bne.w bad
-	moveq #0, d1
-	move.b source.ConcreteSection.Slot(a3), d1
-	cmpi.l #sections.HUNK_SLOT_COUNT, d1
-	bhs.w bad
-	move.l SectionMask, d2
-	btst d1, d2
-	bne.w advance
-	bset d1, d2
-	move.l d2, SectionMask
-	move.l SectionCount, d0
-	lea SectionOrder, a0
-	move.b d1, 0(a0, d0.l)
-	addq.l #1, SectionCount
-advance
-	adda.l d6, a3
-	bra.w next
-append
-	move.l SectionCount, d6
-	beq.w bad
-	move.l d6, d7
-	add.l d7, d7
-	addq.l #8, d7
-	lea Records, a0
-	move.l memory.Block.Used(a0), d5
-	move.l d5, d0
-	add.l d7, d0
-	bcs.w bad
-	jsr memory.reserve
-	bne.w bad
-	movea.l Records+memory.Block.Pointer, a1
-	adda.l d5, a1
-	move.l d7, d0
-	subq.l #1, d0
-	move.b d0, source.RecordHeader.Length(a1)
-	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a1)
-	clr.w source.RecordHeader.Line(a1)
-	move.b #sections.CONTROL_OUTPUT, source.LayoutRecord.Opcode(a1)
-	move.b d6, source.LayoutRecord.Opcode+1(a1)
-	adda.w #source.LayoutRecord.Opcode+2, a1
-	lea SectionOrder, a0
-slots
-	moveq #0, d0
-	move.b (a0)+, d0
-	move.w d0, (a1)+
-	subq.l #1, d6
-	bne.w slots
-	move.b #2, (a1)+  ; shared output kind: Hunk
-	clr.b (a1)  ; private geometry has no artifact path
-	add.l d7, Records+memory.Block.Used
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; selectPrivateSections
-
-appendRecord	.block
-	move.l Front+frontend.Frame.Used, d2
-	beq.w good
-	lea Records, a0
-	move.l memory.Block.Used(a0), d3
-	move.l d3, d0
-	add.l d2, d0
-	bcs.w bad
-	jsr memory.reserve
-	bne.w bad
-	movea.l memory.Block.Pointer(a0), a1
-	adda.l d3, a1
-	movea.l Front+frontend.Frame.Output, a0
-	move.l d2, d0
-	bsr.w copy
-	add.l d2, Records+memory.Block.Used
-good
-	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; appendRecord
-
 ; Only bounded record extents are inspected here. PRVM owns control grammar.
 rejectControls	.block
 	movea.l Records+memory.Block.Pointer, a3
@@ -805,16 +669,14 @@ next
 	cmpi.l #source.LayoutRecord.Opcode+1, d6
 	blo.w bad
 	move.b source.LayoutRecord.Opcode(a3), d0
-	cmpi.b #sections.CONTROL_FIRST_SECTION, d0
-	beq.w nextRecord
-	cmpi.b #sections.CONTROL_SECOND_SECTION, d0
-	beq.w nextRecord
-	cmpi.b #sections.CONTROL_EXTRA_SECTION, d0
+	cmpi.b #sections.CONTROL_SECTION, d0
 	beq.w nextRecord
 	cmpi.b #sections.CONTROL_END_SECTION, d0
 	beq.w nextRecord
 	cmpi.b #sections.CONTROL_OUTPUT, d0
 	bne.w bad
+	tst.w Work+assembly.Frame.ObjectSections
+	bne.w bad  ; source output requests belong to shared project replay
 	bra.w nextRecord
 ordinaryControl
 	movea.l a3, a0
@@ -898,17 +760,17 @@ done
 	rts
 	.bend  ; exportState
 
+; Detach private interface borrows before retiring all frontend owners.
+; D0/CCR=frontend finish status; other registers preserved.
 retireFrontend	.block
+	movem.l a0-a1, -(sp)
 	tst.l Started
 	beq.w good
 	movea.l Caller, a1
-	movea.l Context.Seal(a1), a2
-	cmpa.w #0, a2
+	movea.l Context.Interfaces(a1), a1
+	cmpa.w #0, a1
 	beq.w finish
-	lea Front, a0
-	jsr (a2)
-	tst.l d0
-	bne.w returned
+	jsr interfaces.seal
 finish
 	lea Front, a0
 	jsr frontend.finish
@@ -919,11 +781,12 @@ finish
 	lea Line, a0
 	jsr memory.release
 	move.l (sp)+, d0
-returned
-	tst.l d0
-	rts
+	bra.w returned
 good
 	moveq #0, d0
+returned
+	movem.l (sp)+, a0-a1
+	tst.l d0
 	rts
 	.bend  ; retireFrontend
 
@@ -952,6 +815,41 @@ captureDataExpression	.block
 	tst.l d0
 	rts
 	.bend  ; captureDataExpression
+
+; A0=exact constant expression,A1=end. No state survives a refused proof.
+proveDeclaration	.block
+	movem.l d1-d2/a0-a1/a6, -(sp)
+	jsr references.currentDifference
+	bne.w symbols
+	lea LayoutState, a0
+	lea Work, a1
+	jsr layout.currentSpan
+	bra.w done
+symbols
+	; A declaration's absolute result can escape its block. Only the
+	; mandatory owner may supply a proof reused by other declarations.
+	movea.l Work+assembly.Frame.Sections, a6
+	tst.w sections.State.HunkSelected(a6)
+	beq.w refused
+	movem.l a0-a1, -(sp)
+	lea LayoutState, a0
+	move.l Work+assembly.Frame.RecordOffset, d1
+	jsr layout.ownerAt
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	bne.w refused
+	bsr.w captureScalarExpression
+	cmpi.l #assembly.DATA_HANDLED, d0
+	bne.w refused
+	moveq #0, d0
+	bra.w done
+refused
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/a0-a1/a6
+	tst.l d0
+	rts
+	.bend  ; proveDeclaration
 
 ; Encoder-owned scalar projection ABI. Only exact pairs may leave strict
 ; evaluation; finish must prove their cancellation and mandatory owner lifetime.
@@ -1095,6 +993,7 @@ captureAbsolute	.block
 	rts
 	.bend  ; captureAbsolute
 
+; A4 borrows the normalized selected Result only through layout.instruction.
 captureInstruction	.block
 	movem.l a0-a1, -(sp)
 	movea.l a0, a1
@@ -1105,39 +1004,20 @@ captureInstruction	.block
 	rts
 	.bend  ; captureInstruction
 
-; Exact import resolver: A0=compiler Context,D1=private symbol,D2=source
-; section,D3=value. D0/CCR=status,D1=bit31|global identity,D2=addend.
-; The caller-owned callback receives A0=Context.Opaque. Others preserved.
-resolveExternal	.block
-	movem.l d3-d7/a0-a6, -(sp)
-	movea.l Context.Resolve(a0), a3
-	cmpa.w #0, a3
-	beq.w bad
-	movea.l Context.Opaque(a0), a0
-	jsr (a3)
-	bra.w done
-bad
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d3-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; resolveExternal
-
 ; Seed the fresh assembly cells after the shared runtime initializes them.
 ; A0=assembly frame. D0/CCR=status; all other caller registers preserved.
 seedSymbols	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l a0-a1, -(sp)
 	movea.l Caller, a1
-	movea.l Context.Seed(a1), a3
-	cmpa.w #0, a3
+	movea.l Context.Interfaces(a1), a1
+	cmpa.w #0, a1
 	beq.w good
-	jsr (a3)
+	jsr interfaces.seedPrivate
 	bra.w done
 good
 	moveq #0, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, a0-a1
 	tst.l d0
 	rts
 	.bend  ; seedSymbols
@@ -1174,12 +1054,8 @@ emitted	.block
 	.bend  ; emitted
 
 saveImage	.block
-	; Keep the complete assembly interface in the object. Separate consumer
-	; windows will borrow its values and templates after this compiler retires.
-	move.l SemanticOwner+memory.Block.Pointer, InterfaceBuild+assemblyInterface.Frame.Values
-	move.l SemanticOwner+memory.Block.Used, InterfaceBuild+assemblyInterface.Frame.ValueBytes
-	move.l FacetOwner+memory.Block.Pointer, InterfaceBuild+assemblyInterface.Frame.Templates
-	move.l FacetOwner+memory.Block.Used, InterfaceBuild+assemblyInterface.Frame.TemplateBytes
+	; The object builder writes the prepared interface directly into its tail.
+	move.l FacetOwner+memory.Block.Pointer, InterfaceBuild+assemblyInterface.Frame.Capture
 	movea.l Caller, a2
 	movea.l Context.Dependencies(a2), a1
 	cmpa.w #0, a1
@@ -1197,22 +1073,7 @@ imports
 	lsr.l #3, d0
 	move.l d0, InterfaceBuild+assemblyInterface.Frame.ImportCount
 buildInterface
-	clr.l InterfaceBuild+assemblyInterface.Frame.Output
-	lea InterfaceBuild, a0
-	jsr assemblyInterface.build
-	bne.w bad
-	move.l InterfaceBuild+assemblyInterface.Frame.Used, d0
-	lea InterfaceOwner, a0
-	jsr memory.reserveExact
-	bne.w bad
-	move.l InterfaceBuild+assemblyInterface.Frame.Used, InterfaceOwner+memory.Block.Used
-	move.l InterfaceOwner+memory.Block.Pointer, InterfaceBuild+assemblyInterface.Frame.Output
-	move.l InterfaceOwner+memory.Block.Capacity, InterfaceBuild+assemblyInterface.Frame.Capacity
-	lea InterfaceBuild, a0
-	jsr assemblyInterface.build
-	bne.w bad
-	move.l InterfaceOwner+memory.Block.Pointer, Build+image.Frame.Semantics
-	move.l InterfaceOwner+memory.Block.Used, Build+image.Frame.SemanticsBytes
+	move.l #InterfaceBuild, Build+image.Frame.Semantics
 	move.l LayoutState+layout.State.Inputs+memory.Block.Pointer, Build+image.Frame.Blocks
 	move.l LayoutState+layout.State.Count, Build+image.Frame.Count
 	move.l LayoutState+layout.State.Relocs+memory.Block.Pointer, Build+image.Frame.Relocs
@@ -1220,6 +1081,10 @@ buildInterface
 	moveq #image.RELOC_BYTES, d1
 	divu.l d1, d0
 	move.l d0, Build+image.Frame.RelocCount
+	movea.l Caller, a0
+	move.l Context.Sections(a0), Build+image.Frame.Sections
+	move.l Context.SectionCount(a0), Build+image.Frame.SectionCount
+	move.l Context.Reset(a0), Build+image.Frame.Reset
 	clr.l Build+image.Frame.Output
 	lea Build, a0
 	jsr image.build
@@ -1240,35 +1105,90 @@ bad
 	rts
 	.bend  ; saveImage
 
-cleanup	.block
-	bsr.w retireFrontend
+; Retire the completed numeric workspace. Canonical export/template owners
+; remain live through the one final interface write.
+; Frontend retirement precedes this boundary. Repeated calls are safe during
+; failure cleanup; payload and finalized-image owners remain live until publication.
+; All registers preserved; CCR unspecified. No fallible operation or callback.
+sealNumeric	.block
+	movem.l d0/a0, -(sp)
+	lea Work, a0
+	move.l #assembly.FRAME_BYTES, d0
+	bsr.w clearFrame
+	lea Cells, a0
+	move.l #package.CONTEXT_BYTES, d0
+	bsr.w clearFrame
+	lea Front, a0
+	move.l #frontend.FRAME_BYTES, d0
+	bsr.w clearFrame
+	lea FacetRequest, a0
+	move.l #moduleTemplates.CAPTURE_BYTES, d0
+	bsr.w clearFrame
 	lea LayoutState, a0
-	jsr layout.release
-	lea PublicState, a0
-	jsr exports.release
-	lea SemanticOwner, a0
-	jsr memory.release
-	lea InterfaceOwner, a0
-	jsr memory.release
-	lea FacetOwner, a0
-	jsr memory.release
+	jsr layout.seal
 	lea Metadata, a0
 	jsr metadata.release
 	lea Symbols, a0
 	jsr storage.release
 	lea ValueOwner, a0
 	jsr values.release
+	; Keep named relocatable anchors: .for iterator bindings are absolute
+	; scalars, so iterating a list of these storage labels loses their fixups.
+	lea Records, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea Index, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea Parameters, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea InitialModules, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movem.l (sp)+, d0/a0
+	rts
+	.bend  ; sealNumeric
+
+; A0=transient frame,D0=bytes. Clear pointer-bearing views before their owners
+; release. Clobbers A0/D0; handles frames whose byte size is not long-aligned.
+clearFrame	.block
+longs
+	cmpi.l #4, d0
+	blo.w tail
+	clr.l (a0)+
+	subq.l #4, d0
+	bra.w longs
+tail
+	tst.l d0
+	beq.w done
+	clr.b (a0)+
+	subq.l #1, d0
+	bra.w tail
+done
+	rts
+	.bend  ; clearFrame
+
+cleanup	.block
+	bsr.w retireFrontend
+	bsr.w sealNumeric
+	lea LayoutState, a0
+	jsr layout.release
+	lea PublicState, a0
+	jsr exports.release
+	lea OutputSymbols, a0
+	jsr symbolRows.release
+	lea SymbolDirectory, a0
+	jsr memory.release
+	lea OccurrenceRows, a0
+	jsr memory.release
+	lea OccurrenceNames, a0
+	jsr memory.release
+	lea FacetOwner, a0
+	jsr moduleTemplates.discardCapture
 	lea Scratch, a0
 	jsr memory.release
 	lea Line, a0
-	jsr memory.release
-	lea Records, a0
-	jsr memory.release
-	lea Index, a0
-	jsr memory.release
-	lea Parameters, a0
-	jsr memory.release
-	lea InitialModules, a0
 	jsr memory.release
 	lea Output, a0
 	jsr memory.release
@@ -1278,38 +1198,12 @@ cleanup	.block
 	; image input pointers, while Active remains set until the compiler exits.
 	lea Caller, a0
 	move.l #TransientEnd-Caller, d0
-clear
-	cmpi.l #4, d0
-	blo.w tail
-	clr.l (a0)+
-	subq.l #4, d0
-	bra.w clear
-tail
-	tst.l d0
-	beq.w done
-	clr.b (a0)+
-	subq.l #1, d0
-	bra.w tail
-done
+	bsr.w clearFrame
 	rts
 	.bend  ; cleanup
 
 copy	.block
-longs
-	cmpi.l #4, d0
-	blo.w tail
-	move.l (a0)+, (a1)+
-	subq.l #4, d0
-	bra.w longs
-tail
-	tst.l d0
-	beq.w done
-next
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w next
-done
-	rts
+	.include "../../platform/copy_longs.i"
 	.bend  ; copy
 	.endsection
 	.endmodule

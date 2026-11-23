@@ -21,7 +21,7 @@ STATE_BYTES = State.Buffers+BLOCK_BYTES
 OWNERSHIP_FAILURE = 36
 Frame	.struct
 State	.long ?
-Package	.long ?
+Package	.long ?  ; borrowed validated immutable full BS52 capsule for this owner
 HeadNames	.long ?
 Templates	.long ?
 Scope	.long ?

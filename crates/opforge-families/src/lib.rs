@@ -21,7 +21,21 @@ pub mod mos6502;
 pub mod riscv32;
 pub mod z80;
 
-use registry::registry::AsmRegistry;
+use registry::{cpu::CpuFamily, registry::AsmRegistry};
+
+type BuiltinFamilyStack = (CpuFamily, fn(&mut AsmRegistry));
+
+/// Built-in family IDs and their complete CPU stack registrations.
+pub const BUILTIN_FAMILY_STACKS: [BuiltinFamilyStack; 5] = [
+    (
+        intel8080::module::FAMILY_ID,
+        register_intel8080_family_stack,
+    ),
+    (mos6502::module::FAMILY_ID, register_mos6502_family_stack),
+    (m6800::module::FAMILY_ID, register_motorola6800_family_stack),
+    (m68k::module::FAMILY_ID, register_motorola68000_family_stack),
+    (riscv32::module::FAMILY_ID, register_riscv32_family_stack),
+];
 
 // Transitional compatibility namespace so moved implementations can keep the
 // existing crate::families::... paths while extraction is in progress.

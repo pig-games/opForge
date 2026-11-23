@@ -151,7 +151,7 @@ createIterator	.block
 	move.w #records.ITERATOR, records.Entry.Flags(a3)
 	clr.w records.Entry.Next(a3)
 	clr.w records.Entry.ScopeKind(a3)
-	clr.w records.Entry.Padding(a3)
+	clr.w records.Entry.ProxyOriginScope(a3)
 	clr.w records.Entry.MemberBase(a3)
 	clr.w records.Entry.TemplateModule(a3)
 	clr.w records.Entry.TemplateFlags(a3)

@@ -123,8 +123,8 @@ Inputs
 Arena	.long Sentinel, 16, 7
 Sentinel	.long $a5a5a5a5, $a5a5a5a5, $a5a5a5a5, $a5a5a5a5
 Frame
-	; Arena, events/count, source/span, packed map/count, recipes/count.
-	.long Arena, Row, 1, Sentinel, $ffffffff, PackedMap, 0, 0, 0
+	; Arena, events/count, source/span/start, packed map/count, recipes/count.
+	.long Arena, Row, 1, Sentinel, $ffffffff, 0, PackedMap, 0, 0, 0
 Row
 	; Kind/flags; packed span, spelling span, auxiliary fields.
 	.word 0, 0

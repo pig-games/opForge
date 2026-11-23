@@ -2504,7 +2504,7 @@ impl<'a> AssemblerBuilder<'a> {
         self
     }
 
-    /// Supplies an explicit opasm runtime package artifact path.
+    /// Supplies an explicit runtime package file or a family package directory.
     ///
     /// Use this when the host manages VM runtime artifacts directly instead of
     /// relying on the default lookup path.
@@ -2827,7 +2827,7 @@ impl AssemblerSessionBuilder {
         self
     }
 
-    /// Supplies an explicit opasm runtime package artifact path.
+    /// Supplies an explicit runtime package file or a family package directory.
     ///
     /// Use this when the host manages VM runtime artifacts directly instead of
     /// relying on the default lookup path.

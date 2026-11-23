@@ -2,12 +2,13 @@
 ; @opforge-owner: opforge.tests.assembler.prepared_store_reuse_probe
 	.module opforge.tests.assembler.prepared_store_reuse_probe
 	.cpu 68020
-	.use opforge.assembler.prepare.record_store as store
-	.use opforge.assembler.source.capture_io as io
+	.use opforge.platform.paged_store as store
+	.use opforge.platform.scratch_file as io
 	.use opforge.platform.memory as memory
+PAYLOAD_BUDGET = 4*store.PAGE_BYTES
 RECORD_BYTES = 256
 RECORDS_PER_PAGE = store.PAGE_BYTES/RECORD_BYTES
-RESIDENT_PAGES = store.PAYLOAD_BUDGET/store.PAGE_BYTES
+RESIDENT_PAGES = PAYLOAD_BUDGET/store.PAGE_BYTES
 SHORT_BYTES = 7
 TOTAL_BYTES = RESIDENT_PAGES*store.PAGE_BYTES+SHORT_BYTES
 DOS_OPEN = -30
@@ -26,6 +27,7 @@ run	.block
 	jsr store.cleanup
 	movea.l DosBase, a1
 	lea Scratch, a2
+	move.l #PAYLOAD_BUDGET, d0
 	jsr store.configure
 	bne.w finish
 	bsr.w verifyEarlyReader
@@ -34,6 +36,25 @@ run	.block
 	jsr store.cleanup
 	movea.l DosBase, a1
 	lea Scratch, a2
+	move.l #2*store.PAGE_BYTES, d0
+	jsr store.configure
+	bne.w finish
+	bsr.w verifyWriterReads
+	bne.w finish
+	lea State, a0
+	jsr store.cleanup
+	movea.l DosBase, a1
+	lea Scratch, a2
+	move.l #store.PAGE_BYTES, d0
+	jsr store.configure
+	bne.w finish
+	bsr.w verifyOnePageReads
+	bne.w finish
+	lea State, a0
+	jsr store.cleanup
+	movea.l DosBase, a1
+	lea Scratch, a2
+	move.l #PAYLOAD_BUDGET, d0
 	jsr store.configure
 	bne.w finish
 	bsr.w build
@@ -67,8 +88,9 @@ done
 	.bend  ; run
 	.priv
 
-; Reading an unsealed short writer must persist the dense file prefix before
-; another writer starts. Force its eviction, then fault back every exact byte.
+; Reading the writer leaves its dirty bytes resident and its append boundary
+; open. Reject append while pinned, resume packing after release, then force
+; dense-prefix writeback/eviction and fault back every original byte.
 verifyEarlyReader	.block
 	movem.l d1-d7/a0-a2, -(sp)
 	moveq #17, d0
@@ -83,16 +105,24 @@ verifyEarlyReader	.block
 	bne.w done
 	cmpi.l #SHORT_BYTES, d2
 	bne.w bad
+	tst.l store.State.Active(a0)
+	beq.w bad
+	movea.l store.State.Directory+memory.Block.Pointer(a0), a1
+	tst.l store.Row.Backed(a1)
+	bne.w bad
+	tst.l store.Row.Dirty(a1)
+	beq.w bad
+	lea Source, a1
+	moveq #SHORT_BYTES, d0
+	jsr store.append
+	beq.w bad
+	cmpi.l #store.FAILURE_LEASE, store.State.Failure(a0)
+	bne.w bad
+	cmpi.l #SHORT_BYTES, store.State.LogicalUsed(a0)
+	bne.w bad
 	move.l d3, d1
 	jsr store.releaseView
 	bne.w done
-	tst.l store.State.Active(a0)
-	bne.w bad
-	movea.l store.State.Directory+memory.Block.Pointer(a0), a1
-	tst.l store.Row.Backed(a1)
-	beq.w bad
-	tst.l store.Row.Dirty(a1)
-	bne.w bad
 	moveq #34, d0
 	bsr.w fillSource
 	move.w #RESIDENT_PAGES*RECORDS_PER_PAGE-1, d7
@@ -110,13 +140,15 @@ append
 	moveq #0, d1
 	jsr store.acquire
 	bne.w done
-	cmpi.l #SHORT_BYTES, d2
+	cmpi.l #SHORT_BYTES+(RECORDS_PER_PAGE-1)*RECORD_BYTES, d2
 	bne.w bad
 	moveq #SHORT_BYTES-1, d6
 bytes
 	cmpi.b #17, (a1)+
 	bne.w bad
 	dbra d6, bytes
+	cmpi.b #34, (a1)
+	bne.w bad
 	move.l d3, d1
 	jsr store.releaseView
 	bra.w done
@@ -127,6 +159,120 @@ done
 	tst.l d0
 	rts
 	.bend  ; verifyEarlyReader
+
+; Cache hits preserve the open writer. Under a two-page budget, faults prefer
+; older unpinned rows to avoid closing the writer without memory pressure.
+verifyWriterReads	.block
+	movem.l d1-d7/a0-a3, -(sp)
+	moveq #0, d6
+page
+	move.l d6, d0
+	bsr.w fillSource
+	move.w #RECORDS_PER_PAGE-1, d5
+record
+	lea State, a0
+	lea Source, a1
+	move.l #RECORD_BYTES, d0
+	jsr store.append
+	bne.w done
+	dbra d5, record
+	addq.l #1, d6
+	cmpi.l #3, d6
+	blo.w page
+	move.l store.State.Writer(a0), d7
+	movea.l store.State.Directory+memory.Block.Pointer(a0), a3
+	adda.l d7, a3
+	subq.l #1, a3
+	move.l store.Row.Storage+memory.Block.Pointer(a3), d6
+	move.l #2*store.PAGE_BYTES, d5
+read
+	move.l d5, d1
+	jsr store.acquire
+	bne.w done
+	move.l d3, d1
+	jsr store.releaseView
+	bne.w done
+	cmp.l store.State.Writer(a0), d7
+	bne.w bad
+	cmp.l store.State.Active(a0), d7
+	bne.w bad
+	cmp.l store.Row.Storage+memory.Block.Pointer(a3), d6
+	bne.w bad
+	tst.l store.Row.Dirty(a3)
+	beq.w bad
+	tst.l store.Row.Backed(a3)
+	bne.w bad
+	cmpi.l #store.PAGE_BYTES, d5
+	beq.w completed
+	cmpi.l #2*store.PAGE_BYTES, d5
+	bne.w second
+	moveq #0, d5
+	bra.w read
+second
+	move.l #store.PAGE_BYTES, d5
+	bra.w read
+completed
+	jsr store.seal
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a3
+	tst.l d0
+	rts
+	.bend  ; verifyWriterReads
+
+; One-page owners must still serve older bytes when the only reusable buffer
+; belongs to an unpinned writer. This is required eviction, not a cache-hit flush.
+verifyOnePageReads	.block
+	movem.l d1-d7/a0-a2, -(sp)
+	moveq #0, d6
+page
+	move.l d6, d0
+	addq.l #1, d0
+	bsr.w fillSource
+	move.w #RECORDS_PER_PAGE-1, d5
+record
+	lea State, a0
+	lea Source, a1
+	move.l #RECORD_BYTES, d0
+	jsr store.append
+	bne.w done
+	dbra d5, record
+	addq.l #1, d6
+	cmpi.l #2, d6
+	blo.w page
+	moveq #0, d1
+	jsr store.acquire
+	bne.w done
+	cmpi.b #1, (a1)
+	bne.w bad
+	cmpi.l #store.PAGE_BYTES, d2
+	bne.w bad
+	tst.l store.State.Writer(a0)
+	bne.w bad
+	tst.l store.State.Active(a0)
+	bne.w bad
+	move.l d3, d1
+	jsr store.releaseView
+	bne.w done
+	move.l #store.PAGE_BYTES, d1
+	jsr store.acquire
+	bne.w done
+	cmpi.b #2, (a1)
+	bne.w bad
+	cmpi.l #store.PAGE_BYTES, d2
+	bne.w bad
+	move.l d3, d1
+	jsr store.releaseView
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a2
+	tst.l d0
+	rts
+	.bend  ; verifyOnePageReads
 
 ; Four full pages establish the allocation set; a short fifth forces handoff.
 build	.block
@@ -229,7 +375,7 @@ next
 counted
 	cmp.l store.State.Reserved(a0), d7
 	bne.w bad
-	cmpi.l #store.PAYLOAD_BUDGET, d7
+	cmpi.l #PAYLOAD_BUDGET, d7
 	bhi.w bad
 	moveq #0, d0
 	bra.w done
@@ -304,7 +450,7 @@ verifyDirtyFailure	.block
 	bne.w bad
 	cmpi.l #store.FAILURE_IO, store.State.Failure(a0)
 	bne.w bad
-	cmpi.l #store.PAYLOAD_BUDGET, store.State.Reserved(a0)
+	cmpi.l #PAYLOAD_BUDGET, store.State.Reserved(a0)
 	bne.w bad
 	movea.l store.State.Directory+memory.Block.Pointer(a0), a2
 	cmp.l store.Row.Storage+memory.Block.Pointer(a2), d6
@@ -414,7 +560,7 @@ verifyReadFailure	.block
 	bne.w bad
 	cmpi.l #store.FAILURE_IO, store.State.Failure(a0)
 	bne.w bad
-	cmpi.l #store.PAYLOAD_BUDGET-store.PAGE_BYTES, store.State.Reserved(a0)
+	cmpi.l #PAYLOAD_BUDGET-store.PAGE_BYTES, store.State.Reserved(a0)
 	bne.w bad
 	tst.l store.Row.Storage+memory.Block.Pointer(a2)
 	bne.w bad

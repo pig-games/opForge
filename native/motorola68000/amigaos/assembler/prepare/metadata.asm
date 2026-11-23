@@ -10,6 +10,8 @@
 	.use opforge.vm.prvm.macro_runtime as parser
 	.pub
 PATH_BYTES = 256
+SCOPE_ENTRY_FILE = 1; sequential replay discovers its first module
+SCOPE_ROOT = 2; source schedule selected this module before replay
 Bin	.struct
 RangeSet	.word ?
 Reserved	.word ?
@@ -29,8 +31,11 @@ BinCount	.long ?
 Bins	.res memory.Block.Used+4
 Name	.res PATH_BYTES
 Hex	.res PATH_BYTES
+ListSet	.word ?
+ListReserved	.word ?
+List	.res PATH_BYTES
 	.endstruct
-SETTINGS_BYTES = Settings.Hex+PATH_BYTES
+SETTINGS_BYTES = Settings.List+PATH_BYTES
 Config	.struct
 NameSet	.word ?
 HexSet	.word ?
@@ -41,6 +46,9 @@ BinCount	.long ?
 Bins	.res memory.Block.Used+4
 Name	.res PATH_BYTES
 Hex	.res PATH_BYTES
+ListSet	.word ?
+ListReserved	.word ?
+List	.res PATH_BYTES
 Mode	.word ?
 ActiveTarget	.word ?
 SelectedTarget	.word ?
@@ -77,6 +85,37 @@ zero
 	rts
 	.bend  ; clear
 
+; A2=scope,A3=Config,D1=metadata source authority (zero denies).
+; Check module top level and reject metadata after .end.
+; D0/CCR=status; other registers preserved. Does not publish metadata.
+checkScope	.block
+	movem.l d1/a0, -(sp)
+	move.l a3, d0
+	beq.w bad
+	tst.l d1
+	beq.w bad
+	move.w layout.State.Current(a2), d0
+	cmp.w layout.MODULE_STATE+modules.State.Active(a2), d0
+	bne.w bad
+	tst.w layout.State.Ended(a2)
+	bne.w bad
+	cmpi.l #SCOPE_ROOT, d1
+	beq.w authorized
+	tst.w d0
+	beq.w bad
+	cmp.w Config.Root(a3), d0
+	bne.w bad
+authorized
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0
+	tst.l d0
+	rts
+	.bend  ; checkScope
+
 ; A0=initialized Config. Free owned BIN storage and reset all fields.
 ; Registers kept. Safe for zero-initialized and already released configurations.
 release	.block
@@ -103,7 +142,7 @@ defaults
 	rts
 	.bend  ; release
 
-; A0=record,A1=package,A2=scope,A3=Config (optional),D1=root file boolean.
+; A0=record,A1=package,A2=scope,A3=Config (optional),D1=metadata source authority.
 ; D0/CCR=status,D1=handled; other registers kept. Owns output names and BIN specs;
 ; descriptions are accepted without retaining unused display bytes. Metadata
 ; in imported/nested scopes is rejected, including already-disabled .end scope.
@@ -115,8 +154,8 @@ check	.block
 	move.l d1, d7
 	move.l a3, d6
 	beq.w parse
-	tst.l d7
-	beq.w parse
+	cmpi.l #SCOPE_ENTRY_FILE, d7
+	bne.w parse
 	tst.w Config.Root(a3)
 	bne.w parse
 	move.w layout.MODULE_STATE+modules.State.Active(a4), Config.Root(a3)
@@ -128,8 +167,8 @@ parse
 clear
 	clr.l (a0)+
 	dbra d0, clear
+	clr.w (a0)
 	move.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a3)
-	move.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a3)
 	move.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a3)
 	move.w #abi.PRVM_ENTRY_KIND_PACKED_METADATA, abi.PRVM_FRAME_ENTRY_KIND(a3)
 	move.l a5, abi.PRVM_FRAME_SOURCE_PTR(a3)
@@ -152,7 +191,6 @@ contextReady
 	move.l a0, abi.PRVM_FRAME_RESULT_PTR(a3)
 	move.l #abi.PRVM_RESULT_RECORD_SIZE, abi.PRVM_FRAME_RESULT_CAPACITY(a3)
 	move.l #1024, abi.PRVM_FRAME_STEP_BUDGET(a3)
-	move.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a3)
 	movea.l a3, a0
 	moveq #abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr parser.run
@@ -161,20 +199,12 @@ contextReady
 	beq.w done
 	cmpi.l #1, d1
 	bne.w bad
-	tst.l d6
-	beq.w bad  ; a standalone frontend must opt in to output configuration
-	tst.l d7
-	beq.w bad
-	move.w layout.State.Current(a4), d0
-	cmp.w layout.MODULE_STATE+modules.State.Active(a4), d0
+	movea.l d6, a3
+	movea.l a4, a2
+	move.l d7, d1
+	bsr.w checkScope
 	bne.w bad
-	tst.w layout.State.Ended(a4)
-	bne.w bad
-	tst.w d0
-	beq.w bad
-	movea.l d6, a1
-	cmp.w Config.Root(a1), d0
-	bne.w bad
+	movea.l sp, a3
 scopeReady
 	lea Frame.Result(a3), a0
 	moveq #0, d0
@@ -198,10 +228,16 @@ scopeReady
 	beq.w binary
 	cmpi.l #abi.PRVM_METADATA_FILL, d0
 	beq.w fill
+	cmpi.l #abi.PRVM_METADATA_LIST, d0
+	beq.w listing
 	cmpi.l #abi.PRVM_METADATA_HEX, d0
 	bne.w bad
 	lea Config.HexSet(a1), a4
 	lea Config.Hex(a1), a1
+	bra.w value
+listing
+	lea Config.ListSet(a1), a4
+	lea Config.List(a1), a1
 	bra.w value
 name
 	lea Config.NameSet(a1), a4

@@ -16,6 +16,9 @@ class CaptureTelemetryError(ValueError):
     """The capture telemetry records are malformed or internally inconsistent."""
 
 
+DEFAULT_RECORD_HEADER_BYTES = 44
+
+
 _LINE = re.compile(
     r"^progress p=([0-9a-fA-F]{8}) f=([0-9a-fA-F]{8}) "
     r"l=([0-9a-fA-F]{8}) r=([0-9a-fA-F]{8}) m=([0-9a-fA-F]{8})$"
@@ -150,7 +153,7 @@ def capture_record_header_bytes(source: str, *, defines=()) -> int:
     return tokens_offset
 
 
-def decode_capture_telemetry(text: str, *, record_header_bytes: int = 56) -> dict:
+def decode_capture_telemetry(text: str, *, record_header_bytes: int = 44) -> dict:
     """Decode exact progress rows, rejecting partial or invalid summaries."""
     if type(record_header_bytes) is not int or record_header_bytes <= 0:
         _fail("record header bytes must be a positive integer")
@@ -322,7 +325,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="guest stdout text file")
     parser.add_argument("--capture-source", type=Path,
-                        help="capture source paired with executable (default: current 56-byte layout)")
+                        help="capture source paired with executable (default: current 44-byte layout)")
     parser.add_argument("--capture-define", action="append", default=[], metavar="NAME",
                         help="defined symbol for --capture-source layout; repeat for multiple symbols")
     args = parser.parse_args(argv)
@@ -330,7 +333,7 @@ def main(argv=None) -> int:
         parser.error("--capture-define requires --capture-source")
     try:
         header_bytes = (capture_record_header_bytes(args.capture_source.read_text(), defines=args.capture_define)
-                        if args.capture_source else 56)
+                        if args.capture_source else DEFAULT_RECORD_HEADER_BYTES)
         text = args.file.read_text()
         result = decode_capture_telemetry(text, record_header_bytes=header_bytes)
         result["capture_store"] = decode_capture_store_telemetry(text)

@@ -31,31 +31,31 @@ fn native_expression_ternary_rust_oracle() {
 
 #[test]
 fn native_expression_ternary_runtime_contract() {
-    // Proof level B. This proves the native runtime preserves the false arm
-    // outside D2 before popD3 clobbers D2 to retrieve the condition and branches
-    // before an arm restore changes condition codes. It does not prove real
-    // 68020 execution or final CLI bytes.
+    // Level B: the single typed-cell selector tests both scalar words before
+    // copying the selected arm's complete cell, including shape/provenance.
+    // The record component and scalar harness provide the real-native proof.
     let runtime = normalize_tkpkg_fragment(
         &fs::read_to_string(
-            workspace_root().join("native/motorola68000/amigaos/vm/exprvm/runtime.asm"),
+            workspace_root().join("native/motorola68000/amigaos/vm/exprvm/values_runtime.asm"),
         )
-        .expect("read native ExprVM runtime"),
+        .expect("read shared native ExprVM execution loop"),
     );
     assert!(source_contains_in_order(
         &runtime,
         &[
-            "applyTernarySelect",
-            "MOVEM.L D0-D3, -(SP)",
-            "BSR.W popD3",
-            "OR.L D2, D3",
-            "BEQ.S ternaryFalse",
-            "MOVEM.L 8(SP), D2-D3",
-            "BRA.S ternaryDone",
-            "ternaryFalse",
-            "MOVEM.L (SP), D2-D3",
-            "ternaryDone",
-            "ADDA.L #16, SP",
-            "BRA.W applyBinaryDone",
+            "conditionReady",
+            "LEA CELL_BYTES(A1), A2",
+            "MOVE.L Cell.Low(A1), D0",
+            "OR.L Cell.High(A1), D0",
+            "BNE.W selected",
+            "ADDA.L #CELL_BYTES, A2",
+            "selected",
+            "MOVE.L Cell.Low(A2), Cell.Low(A1)",
+            "MOVE.L Cell.High(A2), Cell.High(A1)",
+            "MOVE.L Cell.Kind(A2), Cell.Kind(A1)",
+            "MOVE.L Cell.Provenance(A2), Cell.Provenance(A1)",
+            "SUBQ.L #2, D7",
+            "BRA.W next",
         ]
     ));
 }

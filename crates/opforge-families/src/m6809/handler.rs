@@ -3,6 +3,7 @@
 
 //! Motorola 6809 CPU handler implementation.
 
+use crate::m6800::module::index_register_code;
 use crate::families::m6800::{FamilyOperand, IndexedAutoMode, M6800FamilyHandler, Operand};
 use opcore::expression::expr_span;
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
@@ -61,18 +62,8 @@ impl M6809CpuHandler {
         )
     }
 
-    fn index_register_code(name: &str) -> Option<u8> {
-        match name.to_ascii_uppercase().as_str() {
-            "X" => Some(0x0),
-            "Y" => Some(0x1),
-            "U" => Some(0x2),
-            "S" => Some(0x3),
-            _ => None,
-        }
-    }
-
-    fn indexed_register_postbyte(offset_register: &str, base: &str) -> Option<u8> {
-        let base_code = Self::index_register_code(base)?;
+    pub(crate) fn indexed_register_postbyte(offset_register: &str, base: &str) -> Option<u8> {
+        let base_code = index_register_code(base)?;
         let mode = match offset_register.to_ascii_uppercase().as_str() {
             "B" => 0x85,
             "A" => 0x86,
@@ -83,23 +74,20 @@ impl M6809CpuHandler {
     }
 
     fn indexed_auto_postbyte(base: &str, mode: &IndexedAutoMode) -> Result<u8, String> {
-        let Some(base_code) = Self::index_register_code(base) else {
+        let Some(base_code) = index_register_code(base) else {
             return Err(format!(
                 "indexed auto inc/dec requires X/Y/U/S base register (found {})",
                 base.to_ascii_uppercase()
             ));
         };
-        let low = match mode {
-            IndexedAutoMode::PostInc1 => 0x80,
-            IndexedAutoMode::PostInc2 => 0x81,
-            IndexedAutoMode::PreDec1 => 0x82,
-            IndexedAutoMode::PreDec2 => 0x83,
-        };
-        Ok((base_code << 5) | low)
+        Ok(mode.postbyte(base_code))
     }
 
-    fn indexed_register_postbyte_indirect(offset_register: &str, base: &str) -> Option<u8> {
-        let base_code = Self::index_register_code(base)?;
+    pub(crate) fn indexed_register_postbyte_indirect(
+        offset_register: &str,
+        base: &str,
+    ) -> Option<u8> {
+        let base_code = index_register_code(base)?;
         let mode = match offset_register.to_ascii_uppercase().as_str() {
             "B" => 0x95,
             "A" => 0x96,
@@ -109,14 +97,19 @@ impl M6809CpuHandler {
         Some(mode | (base_code << 5))
     }
 
+    pub(crate) const PC_INDEXED_POSTBYTES: [u8; 2] = [0x8C, 0x8D];
+
     fn indexed_numeric_encoding(value: i64, base: &str) -> Result<(u8, Vec<u8>), String> {
         if base.eq_ignore_ascii_case("PC") {
             if (-128..=127).contains(&value) {
-                return Ok((0x8C, vec![value as i8 as u8]));
+                return Ok((Self::PC_INDEXED_POSTBYTES[0], vec![value as i8 as u8]));
             }
             if (-32768..=32767).contains(&value) {
                 let word = value as i16 as u16;
-                return Ok((0x8D, vec![(word >> 8) as u8, word as u8]));
+                return Ok((
+                    Self::PC_INDEXED_POSTBYTES[1],
+                    vec![(word >> 8) as u8, word as u8],
+                ));
             }
             return Err(format!(
                 "indexed PC-relative displacement {} out of range",
@@ -124,7 +117,7 @@ impl M6809CpuHandler {
             ));
         }
 
-        let Some(base_code) = Self::index_register_code(base) else {
+        let Some(base_code) = index_register_code(base) else {
             return Err(format!(
                 "invalid indexed base register {}",
                 base.to_ascii_uppercase()
@@ -147,14 +140,21 @@ impl M6809CpuHandler {
         Err(format!("indexed displacement {} out of range", value))
     }
 
+    pub(crate) const INDIRECT_PC_POSTBYTES: [u8; 2] = [0x9C, 0x9D];
+    pub(crate) const INDIRECT_BASE_POSTBYTES: [u8; 3] = [0x94, 0x98, 0x99];
+    pub(crate) const INDIRECT_EXTENDED_POSTBYTE: u8 = 0x9F;
+
     fn indexed_numeric_encoding_indirect(value: i64, base: &str) -> Result<(u8, Vec<u8>), String> {
         if base.eq_ignore_ascii_case("PC") {
             if (-128..=127).contains(&value) {
-                return Ok((0x9C, vec![value as i8 as u8]));
+                return Ok((Self::INDIRECT_PC_POSTBYTES[0], vec![value as i8 as u8]));
             }
             if (-32768..=32767).contains(&value) {
                 let word = value as i16 as u16;
-                return Ok((0x9D, vec![(word >> 8) as u8, word as u8]));
+                return Ok((
+                    Self::INDIRECT_PC_POSTBYTES[1],
+                    vec![(word >> 8) as u8, word as u8],
+                ));
             }
             return Err(format!(
                 "indirect indexed PC-relative displacement {} out of range",
@@ -162,7 +162,7 @@ impl M6809CpuHandler {
             ));
         }
 
-        let Some(base_code) = Self::index_register_code(base) else {
+        let Some(base_code) = index_register_code(base) else {
             return Err(format!(
                 "invalid indexed indirect base register {}",
                 base.to_ascii_uppercase()
@@ -170,37 +170,28 @@ impl M6809CpuHandler {
         };
 
         if value == 0 {
-            return Ok((0x94 | (base_code << 5), Vec::new()));
+            return Ok((
+                Self::INDIRECT_BASE_POSTBYTES[0] | (base_code << 5),
+                Vec::new(),
+            ));
         }
         if (-128..=127).contains(&value) {
-            return Ok((0x98 | (base_code << 5), vec![value as i8 as u8]));
+            return Ok((
+                Self::INDIRECT_BASE_POSTBYTES[1] | (base_code << 5),
+                vec![value as i8 as u8],
+            ));
         }
         if (-32768..=32767).contains(&value) {
             let word = value as i16 as u16;
-            return Ok((0x99 | (base_code << 5), vec![(word >> 8) as u8, word as u8]));
+            return Ok((
+                Self::INDIRECT_BASE_POSTBYTES[2] | (base_code << 5),
+                vec![(word >> 8) as u8, word as u8],
+            ));
         }
         Err(format!(
             "indirect indexed displacement {} out of range",
             value
         ))
-    }
-
-    fn register_list_bit(mnemonic: &str, register: &str) -> Option<u8> {
-        let upper_mnemonic = mnemonic.to_ascii_uppercase();
-        let upper_register = register.to_ascii_uppercase();
-        match upper_register.as_str() {
-            "CC" => Some(0x01),
-            "A" => Some(0x02),
-            "B" => Some(0x04),
-            "DP" => Some(0x08),
-            "X" => Some(0x10),
-            "Y" => Some(0x20),
-            "D" => Some(0x06),
-            "PC" => Some(0x80),
-            "U" if matches!(upper_mnemonic.as_str(), "PSHS" | "PULS") => Some(0x40),
-            "S" if matches!(upper_mnemonic.as_str(), "PSHU" | "PULU") => Some(0x40),
-            _ => None,
-        }
     }
 }
 
@@ -226,7 +217,8 @@ impl CpuHandler for M6809CpuHandler {
                 FamilyOperand::RegisterList(registers, span) => {
                     let mut mask = 0u8;
                     for (name, _) in registers {
-                        let Some(bit) = Self::register_list_bit(mnemonic, name) else {
+                        let Some(bit) = crate::m6800::module::register_list_bit(mnemonic, name)
+                        else {
                             return Err(format!(
                                 "invalid register {} in {} register list",
                                 name.to_ascii_uppercase(),
@@ -288,7 +280,7 @@ impl CpuHandler for M6809CpuHandler {
                         }
                         let word = value as u16;
                         result.push(Operand::Indexed {
-                            postbyte: 0x9F,
+                            postbyte: Self::INDIRECT_EXTENDED_POSTBYTE,
                             extra: vec![(word >> 8) as u8, word as u8],
                             span: *span,
                         });

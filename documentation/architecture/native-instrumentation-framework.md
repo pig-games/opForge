@@ -395,17 +395,22 @@ nothing when any observer gate is missing.
 The include defines `CAPTURE_ACQUISITION`, `CAPTURE_REPLAY` and `CAPTURE_RELEASE`
 outside the observer gates. Disabled macro arguments still undergo numeric binding;
 their identities must remain available without a gated observer import.
-The append wrapper's owner formal is `arena`. Native acquisition currently
-misclassifies `lea .block,a0` in an unexpanded macro body as a labeled `.block`;
-using a formal named `block` would leave an extra acquisition scope open. The
-wrapper avoids that known classifier gap without changing generated instructions.
+The append wrapper's owner formal remains `arena`. Its earlier `block` workaround
+is no longer required: acquisition uses the shared PRVM statement-head policy.
+The macro parity matrix covers inactive structural-name operands and active
+`block`/`arena` instruction controls independently of the telemetry wrapper.
 
-Counters reset at one compact `execute` entry. Construction counts every record
-whose explicit clear and payload copies run, including records subsequently
-filtered from retention. Construction copies include the seven outcome longs
-and token, lexeme and candidate-plan payloads; header stores are writes rather
-than copies. Cleared bytes count actual explicit zero writes, excluding Exec's
-allocation clearing. The current 56-byte header has no reserved storage; the
+Counters reset at one compact `execute` entry. Constructed records include both
+fresh tokenization constructions and complete persistent-cache records copied
+into newly owned mutable scratch, including records subsequently filtered from
+retention. `CAPTURE_RESTORE arena` observes only a successful complete record copy;
+its preserved-register wrapper reads the scratch block's committed byte count.
+Restore copies add that complete byte count to construction copies, with no
+explicit-clear increment. Fresh construction copies include the four outcome
+longs and token, lexeme and candidate-plan payloads; header stores are writes
+rather than copies. Fresh tokenize-call counters still measure source parsing;
+cache restoration does not increment them. Cleared bytes count actual explicit zero writes, excluding Exec's
+allocation clearing. The current 44-byte header has no reserved storage; the
 constructor clears only its two alignment gaps, totaling 0–6 bytes per
 construction. Overwritten fields and payloads are not cleared first. Retained
 composition counts only actual region appends:
@@ -566,8 +571,8 @@ CCR and stack depth. Measured-call wrappers forward the callee's result
 registers and flags.
 Slot arguments are operands, for example `#HOTSPOT_NAME_BIND`.
 
-The observer has 1,764 bytes of fixed static storage: 32 counter/timing rows,
-18 exact work counters,
+The observer has 3,200 bytes of fixed static storage: 42 counter/timing rows,
+39 exact work counters, a 1,072-byte provider opportunity sampler,
 a bounded 32-frame nesting stack and metadata. It allocates nothing and emits
 only one terminal report. `memory_profile.readClock` is a separately gated
 bridge to its already-open timer: A0 receives the high/low E-clock timestamp,
@@ -640,18 +645,28 @@ exact work counts remain independently useful.
 | 29 | Scope count publication |
 | 30 | Lookup name hashing |
 | 31 | Lookup bucket-chain traversal, including name comparisons |
+| 32 | Provider callback, including diagnostic sampler overhead |
+| 33 | Registered module prefix scan |
+| 34 | Provider template name resolution |
+| 35 | Interface export name resolution |
+| 36 | Numeric provider binding lookup |
+| 37 | Value-slot scan, ending before allocation |
+| 38 | Numeric pending drain, including materialization |
+| 39 | Numeric drain materialization work |
+| 40 | Template pending drain, including seed work |
+| 41 | Template drain module selection and capsule seed work |
 
 Terminal progress uses decimal phases 500 (schema 1, error bits, period),
 501 (E-clock frequency, maximum depth, active depth) and 502 (capacity, seed,
 stopped state). For slot `i`, phases `512+3*i` through `514+3*i` contain
 `id/calls/completed-own-samples`, `completed-timing-windows/inclusive-high/low`
-and `exclusive-high/low/reserved-zero`. Work counter `i` uses phase `608+i`, with `id/value/reserved-zero`.
-There are exactly 117 rows. MEMD remains
+and `exclusive-high/low/reserved-zero`. Work counter `i` uses phase `650+i`, with `id/value/reserved-zero`.
+There are exactly 168 rows. MEMD remains
 2,280 bytes; capture accounting is unchanged.
 
 Exact counters do not read the clock or call an observer routine. Updates
 preserve CCR and D0, saturate on overflow and stop observation on the same
-arithmetic-error bit. Counter identities must be compile-time indices in `0..17`, **without**
+arithmetic-error bit. Counter identities must be compile-time indices in `0..38`, **without**
 `#`; the amount is a long source operand. For example:
 
 ```asm
@@ -758,3 +773,43 @@ are absent from ordinary builds. Listing and source metadata are later slices.
 Byte counts describe rendered chunks returned to transport, not completed
 device writes when an output operation fails.
 These behaviors do not establish complete output parity or a performance claim.
+
+Provider diagnostics count registered prefix rows visited (counter 18), prefix
+name bytes copied (19), template binding rows read (20), and export rows read
+(21). Slots 32–35 use the same sampled observer and include counter overhead.
+The callback count is slot 32's exact invocation count. Prefix timing covers the
+complete scan, with balanced error exits; export lookup can run twice per callback.
+
+`HOTSPOT_PROVIDER_KEY state,name,length,generation` observes valid 1–255-byte
+queries using four direct-mapped entries, each 268 bytes. Entries retain provider
+state address, module-list byte count (append generation), length and exact query
+bytes. First-byte XOR length selects an entry. Counters 22/23 are exact hits/misses
+of this bounded shadow table, **not** global repeated or unique name totals. Case
+variants conservatively miss. Every `provider.begin` clears the shadow table to
+prevent state-address reuse across lifetimes; this can also evict other consumers'
+observations. `HOTSPOT_CLEAR` clears it with all observer state. Copied spellings
+avoid assuming callback consumer IDs uniquely identify queried aliases. The table
+never supplies a production lookup result. The macro and reset preserve registers,
+CCR and stack, emit no code/storage/import without all telemetry gates, allocate
+nothing, and produce no per-event output.
+
+Slot 33 covers provider module-prefix selection. On the directory path,
+`PROVIDER_PREFIX_ROWS` and `PROVIDER_PREFIX_BYTES` count registration rows
+read and lexical spelling bytes copied during both index construction and lookup.
+On the reference scan, counters 24–26 report memo hits, misses and ineligible
+spellings. Counter 27 counts bytes copied to verify the callback spelling before
+using its lexical name handle as a memo key. Add counters 19 and 27 to compare
+total name-copy traffic across paths. Neither form caches entity or template results.
+
+Provider binding diagnostics count every numeric lookup and value-slot row visit.
+Numeric and template drains count visited rows partitioned into pending, already
+ready, and wrong-kind rows; these partitions sum to each drain's visited count.
+`PROVIDER_PEAK_BINDING_BYTES` is the maximum live binding-table used-byte count
+across append sites and consumers (divide by the current 24-byte binding row
+size for peak rows). It measures payload, not reserved allocation capacity.
+The drain scopes include nested materialization or template-work scopes so their
+exclusive estimates exclude that work. These timings still include enabled
+per-row counter overhead and fixed-period sampling bias; they cannot establish
+release savings. Counts establish scan opportunity, and fresh release comparison
+must establish any optimization's actual savings. All probes disappear at assembly
+time unless the existing three hotspot gates are enabled.

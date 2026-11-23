@@ -4,12 +4,24 @@
 
 use std::collections::HashMap;
 
-use package::DecodedStateProgram;
+use package::{DecodedStateProgram, StateDirectiveShape, StateWriteValue};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortableStateDirectiveOutcome {
     NotHandled,
     Applied,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateDirectiveValue<'a> {
+    Named(&'a str),
+    Scalar(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateDirectiveInput<'a> {
+    pub option: Option<&'a str>,
+    pub value: StateDirectiveValue<'a>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +34,21 @@ pub enum StateVmError {
     InvalidArgument {
         directive: String,
         argument: String,
+    },
+    InvalidShape {
+        directive: String,
+    },
+    UnknownOption {
+        directive: String,
+        option: String,
+    },
+    DuplicateOption {
+        directive: String,
+        option: String,
+    },
+    RequirementFailed {
+        directive: String,
+        option: String,
     },
     IllegalCombination {
         profile: String,
@@ -36,7 +63,10 @@ impl std::fmt::Display for StateVmError {
             Self::UnknownProgram(program) => write!(f, "unknown state program '{program}'"),
             Self::UnknownProfile(profile) => write!(f, "unknown state profile '{profile}'"),
             Self::InvalidOperandCount { directive } => {
-                write!(f, "state directive '{directive}' requires exactly one argument")
+                write!(
+                    f,
+                    "state directive '{directive}' requires exactly one argument"
+                )
             }
             Self::InvalidArgument {
                 directive,
@@ -45,6 +75,27 @@ impl std::fmt::Display for StateVmError {
                 f,
                 "invalid argument '{argument}' for state directive '{directive}'"
             ),
+            Self::InvalidShape { directive } => {
+                write!(f, "invalid operands for state directive '{directive}'")
+            }
+            Self::UnknownOption { directive, option } => {
+                write!(
+                    f,
+                    "unknown option '{option}' for state directive '{directive}'"
+                )
+            }
+            Self::DuplicateOption { directive, option } => {
+                write!(
+                    f,
+                    "duplicate option '{option}' for state directive '{directive}'"
+                )
+            }
+            Self::RequirementFailed { directive, option } => {
+                write!(
+                    f,
+                    "state requirement failed for '{option}' in state directive '{directive}'"
+                )
+            }
             Self::IllegalCombination {
                 profile,
                 directive,
@@ -81,14 +132,7 @@ pub fn initial_state(
     Ok(program
         .keys
         .iter()
-        .map(|key| {
-            let value = key
-                .overrides
-                .iter()
-                .find_map(|(candidate, value)| (*candidate == profile).then_some(*value))
-                .unwrap_or(key.default);
-            (key.id.clone(), value)
-        })
+        .map(|key| (key.id.clone(), default_value(key, profile)))
         .collect())
 }
 
@@ -99,38 +143,161 @@ pub fn apply_directive(
     arguments: &[String],
     state: &mut HashMap<String, u32>,
 ) -> Result<PortableStateDirectiveOutcome, StateVmError> {
+    let inputs = arguments
+        .iter()
+        .map(|argument| StateDirectiveInput {
+            option: None,
+            value: StateDirectiveValue::Named(argument),
+        })
+        .collect::<Vec<_>>();
+    apply_directive_values(program, profile, directive, &inputs, state)
+}
+
+/// Apply preclassified values. Callers evaluate expressions and classify lexical
+/// atoms using the option descriptors before invoking the state transaction.
+pub fn apply_directive_values(
+    program: &DecodedStateProgram,
+    profile: &str,
+    directive: &str,
+    inputs: &[StateDirectiveInput<'_>],
+    state: &mut HashMap<String, u32>,
+) -> Result<PortableStateDirectiveOutcome, StateVmError> {
     let profile_index = profile_index(program, profile)?;
-    let Some(rule) = program
+    let Some(descriptor) = program
         .directives
         .iter()
         .find(|candidate| candidate.id.eq_ignore_ascii_case(directive))
     else {
         return Ok(PortableStateDirectiveOutcome::NotHandled);
     };
-    if arguments.len() != 1 {
-        return Err(StateVmError::InvalidOperandCount {
-            directive: directive.to_string(),
-        });
+
+    let invalid_shape = || StateVmError::InvalidShape {
+        directive: directive.into(),
+    };
+    match descriptor.shape {
+        StateDirectiveShape::Named if inputs.len() != 1 => {
+            return Err(StateVmError::InvalidOperandCount {
+                directive: directive.into(),
+            });
+        }
+        StateDirectiveShape::Positional if inputs.len() != 1 => return Err(invalid_shape()),
+        StateDirectiveShape::Keyed if inputs.is_empty() => return Err(invalid_shape()),
+        StateDirectiveShape::NoOperands if !inputs.is_empty() => return Err(invalid_shape()),
+        _ => {}
     }
-    let argument = &arguments[0];
-    let selected = rule
-        .arguments
-        .iter()
-        .find(|candidate| candidate.id.eq_ignore_ascii_case(argument))
-        .ok_or_else(|| StateVmError::InvalidArgument {
-            directive: directive.to_string(),
-            argument: argument.clone(),
-        })?;
-    if !profile_allowed(&selected.profile_mask, profile_index) {
-        return Err(StateVmError::IllegalCombination {
-            profile: profile.to_string(),
-            directive: directive.to_string(),
-            argument: argument.clone(),
-        });
+
+    let mut selected = vec![None; descriptor.options.len()];
+    for input in inputs {
+        let (index, option) = match (descriptor.shape, input.option) {
+            (StateDirectiveShape::Keyed, Some(key)) => descriptor
+                .options
+                .iter()
+                .enumerate()
+                .find(|(_, option)| {
+                    option
+                        .names
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(key))
+                })
+                .ok_or_else(|| StateVmError::UnknownOption {
+                    directive: directive.into(),
+                    option: key.into(),
+                })?,
+            (StateDirectiveShape::Keyed, None) | (_, Some(_)) => return Err(invalid_shape()),
+            (_, None) => (0, &descriptor.options[0]),
+        };
+        if selected[index].is_some() {
+            return Err(StateVmError::DuplicateOption {
+                directive: directive.into(),
+                option: option.names[0].clone(),
+            });
+        }
+        let scalar = match input.value {
+            StateDirectiveValue::Named(_) => None,
+            StateDirectiveValue::Scalar(value) => u32::try_from(value).ok(),
+        };
+        let argument = || match input.value {
+            StateDirectiveValue::Named(name) => name.into(),
+            StateDirectiveValue::Scalar(value) => value.to_string(),
+        };
+        let rule = option
+            .rules
+            .iter()
+            .find(|rule| match input.value {
+                StateDirectiveValue::Named(name) => rule
+                    .names
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(name)),
+                StateDirectiveValue::Scalar(_) => scalar
+                    .zip(rule.scalar)
+                    .is_some_and(|(value, (min, max))| (min..=max).contains(&value)),
+            })
+            .ok_or_else(|| StateVmError::InvalidArgument {
+                directive: directive.into(),
+                argument: argument(),
+            })?;
+        if !profile_allowed(&rule.profile_mask, profile_index) {
+            return Err(StateVmError::IllegalCombination {
+                profile: profile.into(),
+                directive: directive.into(),
+                argument: argument(),
+            });
+        }
+        selected[index] = Some((rule, scalar));
     }
-    let key = &program.keys[rule.key_index as usize].id;
-    state.insert(key.clone(), selected.value);
+
+    if descriptor.shape == StateDirectiveShape::NoOperands {
+        let rule = &descriptor.options[0].rules[0];
+        if !profile_allowed(&rule.profile_mask, profile_index) {
+            return Err(StateVmError::IllegalCombination {
+                profile: profile.into(),
+                directive: directive.into(),
+                argument: String::new(),
+            });
+        }
+        selected[0] = Some((rule, None));
+    }
+
+    let mut staged = HashMap::new();
+    for (option, selection) in descriptor.options.iter().zip(selected) {
+        let Some((rule, scalar)) = selection else {
+            continue;
+        };
+        if let Some((key, required)) = rule.require {
+            let key = &program.keys[usize::from(key)];
+            let effective = staged
+                .get(&key.id)
+                .or_else(|| state.get(&key.id))
+                .copied()
+                .unwrap_or_else(|| default_value(key, profile_index));
+            if effective != required {
+                return Err(StateVmError::RequirementFailed {
+                    directive: directive.into(),
+                    option: option
+                        .names
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| descriptor.id.clone()),
+                });
+            }
+        }
+        for &(key, value) in &rule.writes {
+            let value = match value {
+                StateWriteValue::Constant(value) => value,
+                StateWriteValue::Scalar => scalar.expect("validated scalar write rule"),
+            };
+            staged.insert(program.keys[usize::from(key)].id.clone(), value);
+        }
+    }
+    state.extend(staged);
     Ok(PortableStateDirectiveOutcome::Applied)
+}
+
+fn default_value(key: &package::DecodedStateKey, profile: u8) -> u32 {
+    key.overrides
+        .iter()
+        .find_map(|(candidate, value)| (*candidate == profile).then_some(*value))
+        .unwrap_or(key.default)
 }
 
 pub fn capability_allowed(

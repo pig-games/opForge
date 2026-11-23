@@ -9,12 +9,12 @@
 //! instruction table and encoding.
 
 use crate::families::intel8080::handler::Intel8080FamilyHandler;
-use crate::families::intel8080::table::{ArgType, Prefix};
+use crate::families::intel8080::table::ArgType;
 use crate::families::intel8080::{FamilyOperand, Operand};
 use opcore::parser::Expr;
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 
-use super::extensions::{has_extension, lookup_extension};
+use super::extensions::{cb_form, has_extension, lookup_extension, IM_OPCODES};
 
 #[path = "handler_cb.rs"]
 mod handler_cb;
@@ -56,17 +56,6 @@ impl Z80CpuHandler {
     /// Check if a mnemonic is an RST instruction.
     fn is_rst_instruction(mnemonic: &str) -> bool {
         mnemonic.eq_ignore_ascii_case("RST")
-    }
-
-    /// Check if a mnemonic uses CB-prefixed encoding forms.
-    ///
-    /// Includes SLL which is an undocumented Z80 opcode (CB 30+r).
-    /// SLL shifts left and sets bit 0 to 1 (unlike SLA which clears it).
-    fn is_cb_prefixed_instruction(mnemonic: &str) -> bool {
-        matches!(
-            mnemonic.to_ascii_uppercase().as_str(),
-            "BIT" | "SET" | "RES" | "RL" | "RR" | "SLA" | "SRA" | "SRL" | "SLL" | "RLC" | "RRC"
-        )
     }
 }
 
@@ -191,23 +180,7 @@ impl CpuHandler for Z80CpuHandler {
         };
 
         // Build output bytes with prefix
-        let mut bytes = Vec::new();
-        match entry.prefix {
-            Prefix::None => {}
-            Prefix::Cb => bytes.push(0xCB),
-            Prefix::Dd => bytes.push(0xDD),
-            Prefix::Ed => bytes.push(0xED),
-            Prefix::Fd => bytes.push(0xFD),
-            Prefix::DdCb => {
-                bytes.push(0xDD);
-                bytes.push(0xCB);
-            }
-            Prefix::FdCb => {
-                bytes.push(0xFD);
-                bytes.push(0xCB);
-            }
-        }
-
+        let mut bytes = entry.prefix.bytes().to_vec();
         bytes.push(entry.opcode);
 
         // Add immediate value if needed
@@ -287,7 +260,7 @@ impl CpuHandler for Z80CpuHandler {
     }
 
     fn supports_mnemonic(&self, mnemonic: &str) -> bool {
-        has_extension(mnemonic) || Self::is_cb_prefixed_instruction(mnemonic)
+        has_extension(mnemonic) || cb_form(mnemonic).is_some()
     }
 }
 
@@ -439,16 +412,10 @@ impl Z80CpuHandler {
             }
         };
 
-        let opcode = match mode {
-            0 => 0x46,
-            1 => 0x56,
-            2 => 0x5E,
-            _ => {
-                return EncodeResult::error(format!(
-                    "Invalid interrupt mode {}, expected 0, 1, or 2",
-                    mode
-                ));
-            }
+        let Some(&opcode) = IM_OPCODES.get(usize::from(mode)) else {
+            return EncodeResult::error(format!(
+                "Invalid interrupt mode {mode}, expected 0, 1, or 2"
+            ));
         };
 
         EncodeResult::Ok(vec![0xED, opcode])

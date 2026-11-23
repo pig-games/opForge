@@ -11,7 +11,7 @@ use registry::registry::{
 };
 
 use super::operand::{parse_operands, FamilyOperand};
-use super::table;
+use super::{package_programs, table};
 
 pub const FAMILY_ID: CpuFamily = CpuFamily::new("riscv32");
 pub const CPU_ID: CpuType = CpuType::new("rv32i");
@@ -38,7 +38,46 @@ impl FamilyModule for Riscv32FamilyModule {
     }
 
     fn register_ids(&self) -> &'static [&'static str] {
-        table::REGISTER_IDS
+        table::REGISTER_NAMES
+    }
+
+    fn register_encodings(&self) -> Vec<package::RegisterEncodingDescriptor> {
+        package_programs::register_encodings()
+    }
+
+    fn diagnostics(&self) -> Vec<package::DiagnosticDescriptor> {
+        package_programs::diagnostics()
+    }
+
+    fn form_mnemonics(&self) -> Vec<String> {
+        table::RV32IM_INSTRUCTION_TABLE
+            .iter()
+            .map(|instruction| instruction.mnemonic.into())
+            .collect()
+    }
+
+    fn instruction_programs(
+        &self,
+    ) -> Result<Vec<package::VmProgramDescriptor>, package::OpcpuCodecError> {
+        Ok(package_programs::instruction_programs())
+    }
+
+    fn mode_selectors(
+        &self,
+    ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
+        Ok(package_programs::mode_selectors())
+    }
+
+    fn value_programs(
+        &self,
+    ) -> Result<Vec<package::ValueProgramDescriptor>, package::OpcpuCodecError> {
+        package_programs::value_programs()
+    }
+
+    fn semantic_programs(
+        &self,
+    ) -> Result<Vec<package::SemanticProgramDescriptor>, package::OpcpuCodecError> {
+        package_programs::semantic_programs()
     }
 
     fn dialects(&self) -> Vec<Box<dyn DialectModule>> {
@@ -71,10 +110,6 @@ impl CpuModule for Rv32iCpuModule {
 
     fn default_dialect(&self) -> &'static str {
         DIALECT_RISCV
-    }
-
-    fn supports_package_export(&self) -> bool {
-        false
     }
 
     fn handler(&self) -> Box<dyn CpuHandlerDyn> {

@@ -4,6 +4,7 @@
 	.module opforge.vm.prvm.packed_file
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.include "../../debug/telemetry_macros.i"
 	.pub
 State	.struct
@@ -139,50 +140,17 @@ run	.block
 	beq.w invalidFrame
 	btst #0, d1
 	bne.w invalidFrame
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	blo.w invalidFrame
 	movea.l a0, a4
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a4)
-	blo.w invalidFrame
-	cmpi.w #abi.PRVM_ENTRY_KIND_PACKED_FILE, abi.PRVM_FRAME_ENTRY_KIND(a4)
-	bne.w invalidFrame
-	tst.w abi.PRVM_FRAME_CALL_MODE(a4)
-	bne.w invalidFrame
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)
+	moveq #abi.PRVM_ENTRY_KIND_PACKED_FILE, d1
+	jsr request.start
 	bne.w invalidFrame
 	tst.l abi.PRVM_FRAME_FLAGS(a4)
 	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_PTR(a4)
-	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_COUNT(a4)
-	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_RESULT_CAPACITY(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_SOURCE_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a6
-	move.l abi.PRVM_FRAME_SOURCE_LEN(a4), d6
-	cmpi.l #4, d6
-	blo.w invalidFrame
-	cmpi.l #256, d6
-	bhi.w invalidFrame
-	moveq #0, d0
-	move.b (a6), d0
-	addq.l #1, d0
-	cmp.l d6, d0
+	jsr request.packed
 	bne.w invalidFrame
 	move.b 1(a6), d0
 	andi.b #$c0, d0
 	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_PROGRAM_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a5
 	movea.l a5, a0
 	move.l abi.PRVM_FRAME_PROGRAM_LEN(a4), d0
 	bsr.w validatePlan
@@ -346,15 +314,6 @@ done
 	.bend  ; run
 	.priv
 ; One budget unit per interpreted envelope/match/operand/publication/end opcode.
-tick	.block
-	tst.l State.Budget(a3)
-	beq.w exhausted
-	subq.l #1, State.Budget(a3)
-	moveq #0, d0
-	rts
-exhausted
-	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
-	rts
-	.bend  ; tick
+	.include "packed_tick.i"
 	.endsection
 	.endmodule

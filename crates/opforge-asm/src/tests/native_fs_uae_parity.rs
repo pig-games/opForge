@@ -32,37 +32,46 @@ mod native_bss_image_origin;
 #[test]
 #[ignore = "requires configured FS-UAE; PRVM boundary and resume proof"]
 fn external_fs_uae_prvm_boundary_smoke() {
-    let outcome = crate::fs_uae_smoke::run_prvm_hunk_smoke_from_env(&workspace_root())
-        .expect("fresh native PRVM boundary checks");
-    let crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } = outcome else {
-        panic!("real native proof required");
+    let root = workspace_root();
+    let dir = create_temp_dir("prvm-boundary");
+    assemble_example(
+        &root.join("native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm"),
+        &dir,
+        false,
+    )
+    .expect("assemble current PRVM boundary harness");
+    let image = fs::read(dir.join("build/prvm_smoke.hunk")).expect("fresh PRVM image");
+    fs::remove_dir_all(&dir).unwrap();
+    let case = crate::fs_uae_smoke::OpforgeNativeCliParityCase {
+        name: "native-prvm-boundary",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(&[]),
+        command_template: Some(""),
+        package_mode: crate::fs_uae_smoke::OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &[],
+        proof: crate::fs_uae_smoke::OpforgeNativeCliProof::SuccessfulExitContaining(
+            "OPFORGE-PRVM smoke OK",
+        ),
     };
-    assert_eq!(runs.len(), 2);
-    for run in runs {
-        assert!(
-            run.success && run.protocol_completed,
-            "{}: {} {}",
-            run.example_name,
-            run.stdout,
-            run.stderr
-        );
-        assert_eq!(run.exit_code, Some(0));
-        let marker = if run.example_name == "prvm_smoke" {
-            "OPFORGE-PRVM smoke OK"
-        } else {
-            "OPFORGE-PRVM-ITER smoke OK"
-        };
-        assert!(
-            run.stdout.contains(marker),
-            "{}: {}",
-            run.example_name,
-            run.stdout
-        );
-        eprintln!(
-            "PRVM_BOUNDARY_SMOKE example={} seconds={:?} image={:?}",
-            run.example_name, run.start_to_done_host_seconds, run.native_image_digest
-        );
-    }
+    let results =
+        crate::fs_uae_smoke::run_prebuilt_compact_cli_breadth_from_env(&root, &[case], &image, 1)
+            .expect("fresh native PRVM boundary checks");
+    assert_eq!(results.len(), 1);
+    let result = &results[0];
+    let run = result
+        .run
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing fresh PRVM boundary completion: {:?}", result.error));
+    assert!(
+        result.error.is_none() && run.success && run.protocol_completed && run.exit_code == Some(0),
+        "PRVM boundary failure: {:?}; completed={}, exit={:?}\nstdout:\n{}\nstderr:\n{}",
+        result.error,
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr,
+    );
 }
 
 #[test]
@@ -75,7 +84,6 @@ fn external_fs_uae_hunk_smoke() {
         }
         crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } => {
             for run in runs {
-                let combined_output = format!("{}\n{}", run.stdout, run.stderr);
                 assert!(
                     run.success,
                     "FS-UAE smoke failed for example {} from {} with {} under {}\nstdout:\n{}\nstderr:\n{}",
@@ -86,68 +94,6 @@ fn external_fs_uae_hunk_smoke() {
                     run.stdout,
                     run.stderr,
                 );
-                if run.example_name == "tkpkg_debug_cli" {
-                    assert!(
-                        combined_output.contains("TKPKG load_package/set_pipeline OK"),
-                        "FS-UAE smoke for {} did not report the pipeline success marker\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                    assert!(
-                        combined_output.contains("Identifier(\"move.b\")@1:1-7"),
-                        "FS-UAE smoke for {} did not report the first file-mode output row\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                    assert!(
-                        combined_output.contains("Comma@1:10-11"),
-                        "FS-UAE smoke for {} did not report the first file-mode comma row\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                    assert!(
-                        combined_output.contains("Identifier(\"move.w\")@2:1-7"),
-                        "FS-UAE smoke for {} did not report the second file-mode output row\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                    assert!(
-                        combined_output.contains("Identifier(\"d3\")@2:11-13"),
-                        "FS-UAE smoke for {} did not report the second file-mode operand row\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                    assert!(
-                        combined_output.contains("TKPKG last_error clear OK"),
-                        "FS-UAE smoke for {} did not report the last_error-clear marker\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                }
-                if run.example_name == "prvm_smoke" {
-                    assert!(
-                        combined_output.contains("OPFORGE-PRVM smoke OK"),
-                        "FS-UAE smoke for {} did not report the PRVM success marker\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                }
-                if run.example_name == "prvm_line_iterator_smoke" {
-                    assert!(
-                        combined_output.contains("OPFORGE-PRVM-ITER smoke OK"),
-                        "FS-UAE smoke for {} did not report the PRVM iterator success marker\nstdout:\n{}\nstderr:\n{}",
-                        run.example_name,
-                        run.stdout,
-                        run.stderr,
-                    );
-                }
                 eprintln!(
                     "FS-UAE smoke completed for example {} with {} under {}",
                     run.example_name,

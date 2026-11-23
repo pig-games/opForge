@@ -645,6 +645,7 @@ impl ScopedSchemaEntry for SemanticProgramDescriptor {
     const FIELD_SPECS: &'static [FieldSpec] = &[
         FieldSpec::String,
         FieldSpec::U16,
+        FieldSpec::U16,
         FieldSpec::Bytes {
             len_label: "SEMV program byte length",
             value_label: "semantic vm program",
@@ -658,7 +659,8 @@ impl ScopedSchemaEntry for SemanticProgramDescriptor {
     fn field_values(&self) -> Vec<FieldValue<'_>> {
         vec![
             FieldValue::String(&self.id),
-            FieldValue::U16(self.opcode_version),
+            FieldValue::U16(self.kind as u16),
+            FieldValue::U16(self.kind.opcode_version()),
             FieldValue::Bytes(&self.program),
         ]
     }
@@ -670,13 +672,16 @@ impl ScopedSchemaEntry for SemanticProgramDescriptor {
         Ok(Self {
             owner,
             id: fields.next_string(Self::CHUNK)?,
-            opcode_version: fields.next_u16(Self::CHUNK)?,
+            kind: SemanticProgramKind::from_wire(
+                fields.next_u16(Self::CHUNK)?,
+                fields.next_u16(Self::CHUNK)?,
+            )?,
             program: fields.next_bytes(Self::CHUNK)?,
         })
     }
 
     fn validate_decoded(entry: &Self) -> Result<(), OpcpuCodecError> {
-        validate_semantic_program(entry.opcode_version, &entry.program)
+        validate_semantic_program(entry.kind, &entry.program)
     }
 }
 
@@ -1052,6 +1057,15 @@ impl ScopedSchemaEntry for ParserContractDescriptor {
             },
         })
     }
+    fn validate_decoded(entry: &Self) -> Result<(), OpcpuCodecError> {
+        if entry.opcode_version != PARSER_VM_OPCODE_VERSION_V1 {
+            return Err(OpcpuCodecError::InvalidChunkFormat {
+                chunk: Self::CHUNK.to_string(),
+                detail: format!("unsupported parser opcode version {}", entry.opcode_version),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl ScopedSchemaEntry for ParserVmProgramDescriptor {
@@ -1086,6 +1100,15 @@ impl ScopedSchemaEntry for ParserVmProgramDescriptor {
             opcode_version: fields.next_u16(Self::CHUNK)?,
             program: fields.next_bytes(Self::CHUNK)?,
         })
+    }
+    fn validate_decoded(entry: &Self) -> Result<(), OpcpuCodecError> {
+        if entry.opcode_version != PARSER_VM_OPCODE_VERSION_V1 {
+            return Err(OpcpuCodecError::InvalidChunkFormat {
+                chunk: Self::CHUNK.to_string(),
+                detail: format!("unsupported parser opcode version {}", entry.opcode_version),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -1439,5 +1462,70 @@ fn internal_schema_error(chunk: &'static str, detail: &'static str) -> OpcpuCode
     OpcpuCodecError::InvalidChunkFormat {
         chunk: chunk.to_string(),
         detail: format!("internal scoped schema error: {}", detail),
+    }
+}
+
+impl ScopedSchemaEntry for OperandSourceFormDescriptor {
+    const CHUNK: &'static str = "OSFM";
+    const ENTRY_KIND: &'static str = "operand source form";
+    const COUNT_LABEL: &'static str = "OSFM count";
+    const FIELD_SPECS: &'static [FieldSpec] = &[
+        FieldSpec::String,
+        FieldSpec::U8,
+        FieldSpec::String,
+        FieldSpec::U8,
+        FieldSpec::U8,
+        FieldSpec::String,
+    ];
+    fn owner(&self) -> &ScopedOwner {
+        &self.owner
+    }
+    fn field_values(&self) -> Vec<FieldValue<'_>> {
+        let (kind, q) = match &self.qualifier {
+            OperandSourceQualifier::Any => (0, ""),
+            OperandSourceQualifier::Absent => (1, ""),
+            OperandSourceQualifier::Exact(q) => (2, q.as_str()),
+        };
+        let OperandSourceForm::OuterSeparatedCall { separator, callee } = &self.form;
+        vec![
+            FieldValue::String(&self.mnemonic),
+            FieldValue::U8(kind),
+            FieldValue::String(q),
+            FieldValue::U8(self.operand),
+            FieldValue::U8(*separator),
+            FieldValue::String(callee),
+        ]
+    }
+    fn from_decoded(
+        owner: ScopedOwner,
+        mut fields: DecodedFields,
+    ) -> Result<Self, OpcpuCodecError> {
+        let mnemonic = fields.next_string(Self::CHUNK)?;
+        let kind = fields.next_u8(Self::CHUNK)?;
+        let q = fields.next_string(Self::CHUNK)?;
+        let qualifier = match (kind, q.as_str()) {
+            (0, "") => OperandSourceQualifier::Any,
+            (1, "") => OperandSourceQualifier::Absent,
+            (2, _) if !q.is_empty() => OperandSourceQualifier::Exact(q),
+            _ => {
+                return Err(OpcpuCodecError::InvalidChunkFormat {
+                    chunk: Self::CHUNK.into(),
+                    detail: "invalid qualifier match".into(),
+                })
+            }
+        };
+        Ok(Self {
+            owner,
+            mnemonic,
+            qualifier,
+            operand: fields.next_u8(Self::CHUNK)?,
+            form: OperandSourceForm::OuterSeparatedCall {
+                separator: fields.next_u8(Self::CHUNK)?,
+                callee: fields.next_string(Self::CHUNK)?,
+            },
+        })
+    }
+    fn validate_decoded(entry: &Self) -> Result<(), OpcpuCodecError> {
+        validate_operand_source_forms(std::slice::from_ref(entry))
     }
 }

@@ -140,12 +140,12 @@ pub fn canonicalize_semantic_programs(semantic_programs: &mut Vec<SemanticProgra
         left.owner
             .cmp_scope_key(&right.owner)
             .then_with(|| left.id.cmp(&right.id))
-            .then_with(|| left.opcode_version.cmp(&right.opcode_version))
+            .then_with(|| left.kind.cmp(&right.kind))
             .then_with(|| left.program.cmp(&right.program))
     });
     semantic_programs.dedup_by(|left, right| {
         left.id == right.id
-            && left.opcode_version == right.opcode_version
+            && left.kind == right.kind
             && left.program == right.program
             && left.owner.same_scope(&right.owner)
     });

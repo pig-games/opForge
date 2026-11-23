@@ -27,7 +27,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            2400      prv  lbl 
+_45gs02_implied_transfer_index_overrides.start  2400      prv  lbl 
 
 Total memory is 11 bytes
 

@@ -5,20 +5,28 @@
 	.cpu 68020
 	.pub
 
-MAGIC = $42533338; BS38
+MAGIC = $42533532; BS52
 TARGET_PRESERVE_WRAPPERS = 1
 TARGET_NESTED_PATHS = 2
+TARGET_ADDITIVE_PATHS = 4
+TARGET_ABSOLUTE_FACTS = 16
+TARGET_WHOLE_REGISTER_LIST = 8
+TARGET_DEFAULT_SCALAR = 32
 DICTIONARY_REGISTER_OR_NAMED = 1
 DICTIONARY_MEMBER = 2
 DICTIONARY_STATE_ARGUMENT = 4
 DICTIONARY_BUILTIN = 8
 DICTIONARY_ASSIGNMENT_WORD = 16
-DICTIONARY_ROLE_ALLOWED = DICTIONARY_REGISTER_OR_NAMED+DICTIONARY_MEMBER+DICTIONARY_STATE_ARGUMENT+DICTIONARY_BUILTIN+DICTIONARY_ASSIGNMENT_WORD
+DICTIONARY_CPU_ARGUMENT = 32
+DICTIONARY_LEXICAL_NAMED = 64
+DICTIONARY_ROLE_ALLOWED = DICTIONARY_REGISTER_OR_NAMED+DICTIONARY_MEMBER+DICTIONARY_STATE_ARGUMENT+DICTIONARY_BUILTIN+DICTIONARY_ASSIGNMENT_WORD+DICTIONARY_CPU_ARGUMENT+DICTIONARY_LEXICAL_NAMED
 DICTIONARY_REGISTER_OR_NAMED_BIT = 0
 DICTIONARY_MEMBER_BIT = 1
 DICTIONARY_STATE_ARGUMENT_BIT = 2
 DICTIONARY_BUILTIN_BIT = 3
 DICTIONARY_ASSIGNMENT_WORD_BIT = 4
+DICTIONARY_CPU_ARGUMENT_BIT = 5
+DICTIONARY_LEXICAL_NAMED_BIT = 6
 
 ; Numeric operand shapes shared by preparation and row selection.
 SHAPE_EMPTY = 0
@@ -37,6 +45,8 @@ SHAPE_VALUE_PREFIX_TRIPLE = 13
 SHAPE_REGISTER_PREFIX_PAIR = 14
 SHAPE_REGISTER_VALUE_TRIPLE = 15
 SHAPE_REGISTER_TRIPLE = 16
+SHAPE_PREFIXED_REGISTER_QUAD = 17
+OPERAND_LIMIT = 4
 DictionaryEntry	.struct
 Length	.word ?
 Name	.word ?
@@ -44,6 +54,31 @@ Qualifier	.byte ?
 Roles	.byte ?
 .endstruct
 DICTIONARY_ENTRY_BYTES = DictionaryEntry.Roles+1
+
+; External CPU files index immutable dictionary entries in capsule or family storage.
+DICTIONARY_SHARED = $80000000
+DICTIONARY_OFFSET_MASK = $7fffffff
+DICTIONARY_COMMON_BIT = 15
+DICTIONARY_REFERENCE_MASK = $7fff
+DICTIONARY_REFERENCE_LIMIT = $8000
+CAPSULE_COMMON_POINTER = -4
+CAPSULE_SHARED_PREFIX = 8
+SharedDictionary	.struct
+CommonBytes	.long ?
+DigestFirst	.long ?
+DigestSecond	.long ?
+LocalBytes	.long ?
+	.endstruct
+SHARED_DICTIONARY_BYTES = SharedDictionary.LocalBytes+4
+
+; Prepared tokenizer control header; case values belong to tkvm.abi.
+Tokenizer	.struct
+Start	.word ?
+States	.word ?
+CaseRule	.word ?
+StepBudget	.long ?
+.endstruct
+TOKENIZER_BYTES = Tokenizer.StepBudget+4
 
 Header	.struct
 Magic	.long ?
@@ -76,12 +111,8 @@ MacroCall	.long ?
 MacroCallBytes	.long ?
 MacroHeader	.long ?
 MacroHeaderBytes	.long ?
-MacroVersion	.word ?
+MacroReserved	.word ?
 EndforDirective	.word ?
-MacroPacked	.long ?
-MacroPackedBytes	.long ?
-MacroSpelling	.long ?
-MacroSpellingBytes	.long ?
 MacroFragments	.long ?
 MacroFragmentsBytes	.long ?
 TargetOffset	.long ?
@@ -99,18 +130,17 @@ MemberBindings	.long ?
 MemberBindingCount	.long ?
 HeadPolicy	.long ?
 HeadPolicyBytes	.long ?
-HeadPolicyVersion	.word ?
-Reserved	.word ?
+DiagnosticPool	.long ?  ; optional pool, starting with a one-based unknown-head template offset
 DeclarationPlan	.long ?
 DeclarationPlanBytes	.long ?
-DeclarationPlanVersion	.word ?
+DeclarationPlanReserved	.word ?
 DeclarationReserved	.word ?
 StatePlan	.long ?
 StatePlanBytes	.long ?
 ExpressionPlan	.long ?
 ExpressionPlanBytes	.long ?
 BuiltinLenName	.word ?
-BuiltinReserved	.word ?
+FillDirective	.word ?
 LoopPlan	.long ?
 LoopPlanBytes	.long ?
 BranchPlan	.long ?
@@ -124,8 +154,13 @@ StatementMatch	.long ?
 StatementMatchBytes	.long ?
 StatementHead	.long ?
 StatementHeadBytes	.long ?
+OperandSourcePlan	.long ?
+OperandSourceBytes	.long ?
+NameDomain	.long ?
+NameDomainLow	.long ?
+DictionaryCapacity	.long ?
 	.endstruct
-HEADER_BYTES = Header.StatementHeadBytes+4
+HEADER_BYTES = Header.DictionaryCapacity+4
 
 ; Adjacent preparation-program fields share this bounded offset/extent pair.
 PreparationProgram	.struct
@@ -163,12 +198,15 @@ Parameters	.long ?
 ParameterCount	.long ?
 ParameterBytes	.long ?  ; bounded table followed by immutable compound payload
 RetainedValues	.long ?  ; assembly owner prefix retained across layout replay
-SectionBases	.long ?  ; optional eight canonical Hunk origins; zero means unplaced
+SectionBases	.long ?  ; optional canonical Hunk origins; zero means unplaced
 TextState	.long ?  ; session-owned shared text encoding state
 	.endstruct
 CONTEXT_BYTES = Context.TextState+4
 POSITION_OBSERVATION_POLICY_BIT = 0
 POSITION_OBSERVATION_POLICY = 1<<POSITION_OBSERVATION_POLICY_BIT
+STABLE_SELECTION_POLICY_BIT = 1; acquisition requires finalized instruction geometry
+SOURCE_AVAILABILITY_POLICY_BIT = 2; initial source-order facts for effects
+SOURCE_PROVISIONAL_POLICY_BIT = 3; initial source-order scalar placeholder values
 
 Parameter	.struct
 Id	.word ?
@@ -200,12 +238,32 @@ TableProgram	.word ?
 StateGuard	.word ?  ; one-based package state guard; zero means unguarded
 RequiredForm2	.byte ?  ; low nibble: third operand wrapper predicate
 TupleClass2	.byte ?  ; third operand register class + 1
-Reserved	.word ?
+Diagnostic	.word ?  ; one-based offset in DiagnosticPool
 RoleCount	.word ?  ; complete independent numeric operand-role projections
 RoleReserved	.word ?
 RoleInputs	.long ?  ; flat Projection table; zero when RoleCount is zero
 .endstruct
 ROW_BYTES = Row.RoleInputs+4
+
+; Each value diagnostic stores lengths for two literal/decimal/literal templates.
+DIAGNOSTIC_LENGTHS = 4
+DIAGNOSTIC_LITERAL_BIT = 15
+RECIPE_DIAGNOSTIC = 10
+DIAGNOSTIC_SHAPE = 254
+DIAGNOSTIC_ARITY_INVERT_BIT = 0  ; high byte of Row.Program
+DIAGNOSTIC_SPELLING_BIT = 7  ; high byte of Row.TableProgram
+DIAGNOSTIC_ROOT = 0
+DIAGNOSTIC_PAREN = 1
+DIAGNOSTIC_TUPLE_FIRST = 2
+DIAGNOSTIC_TUPLE_SECOND = 3
+DiagnosticResult	.struct
+Text	.long ?
+Prefix	.word ?
+Suffix	.word ?
+High	.long ?
+Low	.long ?
+	.endstruct
+DIAGNOSTIC_RESULT_BYTES = DiagnosticResult.Low+4
 
 ; Numeric projection roles emitted by the canonical package builder.
 PROJECTION_EXPRESSION = 0
@@ -232,7 +290,21 @@ PROJECTION_TUPLE_IDENTITY = 23
 PROJECTION_CALL_REGISTER = 24
 PROJECTION_HASH_SCALAR = 25
 PROJECTION_PATH = 26
+PATH_STEP_BYTES = 4
+PATH_UNWRAP_PAREN = 1
+PATH_REGISTER_VALUE = 4
+PATH_NAMED_REGISTER = 10
+PATH_ADDITIVE_LEFT = 11
+PATH_ADDITIVE_RIGHT = 12
+PATH_SIGNED_WORD = 13
+PATH_TUPLE_ARITY = 14
 PROJECTION_CALL_WRAPPED_REGISTER = 27
+PROJECTION_NAME_UNIQUENESS = 28
+PROJECTION_REGISTER_INDEX = 29
+PROJECTION_WHOLE_REGISTER_LIST = 30
+PROJECTION_DEFAULT_SCALAR = 31
+PROJECTION_BARE_REGISTER_UPDATE = 32
+SCALAR_EXACT_SIGNED_BIT = 1
 
 Projection	.struct
 Kind	.byte ?
@@ -242,6 +314,19 @@ Literal	.long ?
 ValueProgram	.word ?
 Reserved	.word ?
 .endstruct
+
+; Projection kind 29 carries the optional second exact register requirement
+; and an unsigned right shift and mask. FF/FFFF denotes a unary projection.
+RegisterIndexProjection	.struct
+Kind	.byte ?
+Operand	.byte ?
+Class	.word ?
+OtherClass	.word ?
+Mask	.word ?
+ValueProgram	.word ?
+Shift	.byte ?
+OtherOperand	.byte ?
+	.endstruct
 
 ; Scalar projection kind 0 optionally transports one proven numeric address base.
 ; The flag is valid only for the canonical branch target input; other bits reject.
@@ -278,11 +363,24 @@ Reserved2	.word ?
 Inputs	.long ?
 .endstruct
 
+; Program families are package kinds, never VM revision selectors.
+PROGRAM_FIXED = 1
+PROGRAM_ENCODING = 2
+PROGRAM_STRUCTURED_ENCODING = 3
+PROGRAM_FIXUP = 4
+PROGRAM_BRANCH = 5
+PROGRAM_TABLE = 6
+PROGRAM_VALUE = 7
+PROGRAM_CONTEXT_NONE = 0
+PROGRAM_CONTEXT_PC = 1
+PROGRAM_CONTEXT_STATE = 2; subsequent identities select zero-based state slots
+PROGRAM_CONTEXT_SYMBOL = $ffff; operand observation: none, unsettled, stable
 Program	.struct
 Kind	.word ?
-Version	.word ?
+Context	.word ?  ; value programs may consume one context scalar
 Offset	.long ?
 Bytes	.long ?
 .endstruct
+PROGRAM_BYTES = Program.Bytes+4
 
 	.endmodule

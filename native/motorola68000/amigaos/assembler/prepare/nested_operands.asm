@@ -6,11 +6,16 @@
 	.use opforge.assembler.prepare.products as products
 	.use opforge.assembler.prepare.expression as expression
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.source.payload_bounds as payloads
+	.use opforge.vm.prvm.abi as abi
 	.pub
 STATUS_OK = 0
 STATUS_MALFORMED = 1
 STATUS_OUTPUT = 2
 MAX_DEPTH = 8
+	.priv
+NOT_TUPLE_PRODUCT = 3
+	.pub
 RAW_NAME_MAX = 1
 RAW_NUMBER = 2
 RAW_STRING = 3
@@ -18,9 +23,12 @@ RAW_COMMA = 4
 RAW_MEMBER = 7
 RAW_BRACKET_OPEN = 10
 RAW_BRACKET_CLOSE = 11
+RAW_BRACE_OPEN = 12
+RAW_BRACE_CLOSE = 13
 RAW_PAREN_OPEN = 14
 RAW_PAREN_CLOSE = 15
 SPAN_OUTER_COMMA_BIT = 2
+SPAN_GROUP_ONLY_BIT = 3
 	.section code, kind=code
 
 ; A0/A1=remaining raw line,A2=raw package header.
@@ -197,6 +205,16 @@ select	.block
 	bra.w sequence
 	.bend  ; select
 
+; A0/A1=bounded comma sequence,D0=exact child count; preserves both bounds.
+requireArity	.block
+	movem.l d1/a0-a1, -(sp)
+	moveq #-1, d1
+	bsr.w sequence
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; requireArity
+
 ; A0/A1=raw token sequence. D0/CCR=status,A6=first child/operand end.
 ; Other registers preserved. The shared bounded scanner owns token framing.
 rawSpan	.block
@@ -207,6 +225,73 @@ rawSpan	.block
 	tst.l d0
 	rts
 	.bend  ; rawSpan
+
+; A0/A1=whole operand. On success A0/A1 select its name and D1 gives
+; one/two postfix plus signs (0/1) or one/two prefix minus signs (2/3).
+; D0/CCR=status; D1 and the span are unspecified on mismatch.
+rawRegisterUpdate	.block
+	move.l a1, d0
+	sub.l a0, d0
+	subq.l #source.NAME_TOKEN_BYTES+1, d0
+	cmpi.l #1, d0
+	bhi.w mismatch
+	move.l d0, d1
+	cmpi.b #abi.PRVM_TOKEN_KIND_OP_MINUS, (a0)
+	beq.w prefix
+	cmpi.b #abi.PRVM_TOKEN_KIND_OP_PLUS, -(a1)
+	bne.w mismatch
+	tst.l d1
+	beq.w name
+	cmpi.b #abi.PRVM_TOKEN_KIND_OP_PLUS, -(a1)
+	bne.w mismatch
+	bra.w name
+prefix
+	addq.l #1, a0
+	tst.l d1
+	beq.w prefixName
+	cmpi.b #abi.PRVM_TOKEN_KIND_OP_MINUS, (a0)+
+	bne.w mismatch
+prefixName
+	addq.l #2, d1
+name
+	cmpi.b #RAW_NAME_MAX, (a0)
+	bhi.w mismatch
+	moveq #STATUS_OK, d0
+	rts
+mismatch
+	moveq #STATUS_MALFORMED, d0
+	rts
+	.bend  ; rawRegisterUpdate
+
+; A0/A1=bounded raw opening group. D0/CCR=status,D1=whole group bytes.
+; Other registers preserved. Reuse the same balanced scanner and opaque token
+; framing as rawSpan, stopping immediately after the matching outer closer.
+rawGroupBytes	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	cmpa.l a1, a0
+	bhs.w bad
+	moveq #0, d0
+	move.b (a0), d0
+	cmpi.b #RAW_BRACKET_OPEN, d0
+	beq.w group
+	cmpi.b #RAW_BRACE_OPEN, d0
+	beq.w group
+	cmpi.b #RAW_PAREN_OPEN, d0
+	bne.w bad
+group
+	moveq #1<<SPAN_GROUP_ONLY_BIT, d7
+	bsr.w span
+	bne.w done
+	move.l a6, d1
+	sub.l a0, d1
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
+done
+	movem.l (sp)+, d2-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; rawGroupBytes
 
 ; A0/A1=bounded raw token. D0/CCR=status,D1=framed bytes.
 ; Other registers preserved; payload bytes never become punctuation.
@@ -345,7 +430,7 @@ done
 	rts
 	.bend  ; rawView
 
-; D0=minimum child count; otherwise the public select ABI.
+; D0=minimum child count, or exact count for D1=-1.
 sequence	.block
 	movem.l d1-d7/a2-a6, -(sp)
 	move.l d0, -(sp)
@@ -374,10 +459,17 @@ tail
 finish
 	cmp.l (sp), d5
 	blo.w bad
+	tst.l d6
+	bpl.w selected
+	cmp.l (sp), d5
+	beq.w valid
+	bra.w bad
+selected
 	move.l a3, d0
 	beq.w bad
 	movea.l a3, a0
 	movea.l a4, a1
+valid
 	moveq #STATUS_OK, d0
 	bra.w done
 bad
@@ -398,6 +490,12 @@ node	.block
 	bhi.w bad
 	cmpa.l a1, a0
 	bhs.w bad
+	cmpi.b #RAW_PAREN_OPEN, (a0)
+	bne.w suffixes
+	bsr.w tupleProduct
+	cmpi.l #NOT_TUPLE_PRODUCT, d0
+	bne.w done
+suffixes
 	; Find outer suffixes while skipping bounded token payloads.
 	movea.l a0, a2
 	suba.l a5, a5
@@ -523,6 +621,45 @@ done
 	rts
 	.bend  ; node
 
+; The left factor must be a complete leading parenthesized tuple. Reuse
+; the delimiter scanner to leave scalar grouping on its existing path.
+; A0/A3 advance on success. NOT_TUPLE_PRODUCT leaves input/output untouched.
+tupleProduct	.block
+	movem.l d1-d4/d6-d7/a1-a2/a5-a6, -(sp)
+	move.l d7, d6
+	moveq #1<<SPAN_GROUP_ONLY_BIT, d7
+	bsr.w span
+	bne.w done
+	btst #SPAN_OUTER_COMMA_BIT, d7
+	beq.w other
+	cmpa.l a1, a6
+	bhs.w other
+	cmpi.b #products.MULTIPLY, (a6)
+	bne.w other
+	move.l d6, d7
+	movea.l a3, a5
+	jsr products.start
+	bne.w done
+	move.l a1, -(sp)
+	movea.l a6, a1
+	bsr.w node
+	movea.l (sp)+, a1
+	bne.w done
+	jsr products.markLeft
+	bne.w done
+	addq.l #1, a0
+	jsr products.scalar
+	bne.w done
+	jsr products.finish
+	bra.w done
+other
+	moveq #NOT_TUPLE_PRODUCT, d0
+done
+	movem.l (sp)+, d1-d4/d6-d7/a1-a2/a5-a6
+	tst.l d0
+	rts
+	.bend  ; tupleProduct
+
 ; A0=first child,A1=exact wrapper end. Match the opening's close token D2.
 children	.block
 	movem.l d2-d4/d7/a1/a5-a6, -(sp)
@@ -569,9 +706,9 @@ done
 	.bend  ; children
 
 ; Bounded first child/operand scan. A6=end; D7 complex flag. Scratch D0-D4/A2.
-; Balanced nesting is checked using eight expected closing bytes on the stack.
+; Balanced nesting uses the packed-record bound for expected closing bytes.
 span	.block
-	subq.l #8, sp
+	suba.w #source.MAX_LINE, sp
 	movea.l a0, a6
 	moveq #0, d4
 next
@@ -587,9 +724,13 @@ next
 delimiters
 	cmpi.b #RAW_BRACKET_OPEN, d0
 	beq.w bracket
+	cmpi.b #RAW_BRACE_OPEN, d0
+	beq.w brace
 	cmpi.b #RAW_PAREN_OPEN, d0
 	beq.w paren
 	cmpi.b #RAW_BRACKET_CLOSE, d0
+	beq.w close
+	cmpi.b #RAW_BRACE_CLOSE, d0
 	beq.w close
 	cmpi.b #RAW_PAREN_CLOSE, d0
 	beq.w close
@@ -609,10 +750,13 @@ bracket
 	bset #1, d7
 	moveq #RAW_BRACKET_CLOSE, d2
 	bra.w push
+brace
+	moveq #RAW_BRACE_CLOSE, d2
+	bra.w push
 paren
 	moveq #RAW_PAREN_CLOSE, d2
 push
-	cmpi.l #MAX_DEPTH, d4
+	cmpi.l #source.MAX_LINE, d4
 	bhs.w bad
 	move.b d2, 0(sp, d4.l)
 	addq.l #1, d4
@@ -623,6 +767,12 @@ close
 	subq.l #1, d4
 	cmp.b 0(sp, d4.l), d0
 	bne.w bad
+	tst.l d4
+	bne.w token
+	btst #SPAN_GROUP_ONLY_BIT, d7
+	beq.w token
+	addq.l #1, a6
+	bra.w ok
 token
 	movea.l a6, a2
 	bsr.w tokenBytes
@@ -638,7 +788,7 @@ ok
 bad
 	moveq #STATUS_MALFORMED, d0
 done
-	addq.l #8, sp
+	adda.w #source.MAX_LINE, sp
 	tst.l d0
 	rts
 	.bend  ; span
@@ -656,6 +806,8 @@ tokenBytes	.block
 	moveq #1, d1
 	moveq #0, d0
 	move.b (a2), d0
+	cmpi.b #source.TOKEN_NAME_FACTS, d0
+	beq.w nameFacts
 	cmpi.b #RAW_NAME_MAX, d0
 	bhi.w literal
 	moveq #4, d1
@@ -688,6 +840,15 @@ bounded
 	sub.l a2, d0
 	cmp.l d1, d0
 	blo.w bad
+	bra.w ready
+nameFacts
+	movem.l d2/a0, -(sp)
+	movea.l a2, a0
+	jsr payloads.nameFacts
+	movem.l (sp)+, d2/a0
+	tst.l d0
+	bne.w bad
+	moveq #source.NAME_FACTS_TOKEN_BYTES, d1
 ready
 	moveq #STATUS_OK, d0
 	rts

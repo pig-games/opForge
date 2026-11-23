@@ -72,7 +72,7 @@ class CaptureTelemetryTests(unittest.TestCase):
             with self.subTest(text=bad), self.assertRaises(decoder.CaptureTelemetryError):
                 decoder.decode_capture_store_telemetry(bad)
 
-    def capture(self, mask=7, header_bytes=56):
+    def capture(self, mask=7, header_bytes=44):
         rows = [line(400, [1, 0, mask])]
         # Four records, their declared headers, and ten 20-byte tokens.
         rows.append(line(401, [4, 4 * header_bytes, 200]))
@@ -89,27 +89,37 @@ class CaptureTelemetryTests(unittest.TestCase):
             rows.extend(line(base + i, row) for i, row in enumerate(values))
         return "\n".join(rows)
 
+    def test_cli_defaults_to_current_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stdout.txt"
+            path.write_text(self.capture())
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(decoder.main([str(path)]), 0)
+            self.assertEqual(json.loads(output.getvalue())["capture_summary"]
+                             ["counters"]["retained_composition"]["header_bytes"], 176)
+
     def test_decodes_all_stages_and_counts(self):
         result = decoder.decode_capture_telemetry(self.capture())["capture_summary"]
         self.assertEqual(result["boundary_mask"], 7)
         self.assertEqual(set(result["stages"]), {"acquisition", "replay", "release"})
         self.assertEqual(result["stages"]["acquisition"]["retained_slack"], 2)
-        self.assertEqual(result["counters"]["construction_copy"]["retained_append_copy_bytes"], 430)
+        self.assertEqual(result["counters"]["construction_copy"]["retained_append_copy_bytes"], 382)
 
     def test_declared_source_layout_controls_frozen_observations(self):
         source = (Path(__file__).parents[3] /
                   "native/motorola68000/amigaos/assembler/source/capture.asm").read_text()
-        self.assertEqual(decoder.capture_record_header_bytes(source), 56)
+        self.assertEqual(decoder.capture_record_header_bytes(source), 44)
         frozen = source.replace("Line\t.word ?", "OldReserved0\t.long ?\nOldReserved1\t.long ?\nLine\t.word ?")
-        self.assertEqual(decoder.capture_record_header_bytes(frozen), 64)
-        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "56 bytes per record"):
+        self.assertEqual(decoder.capture_record_header_bytes(frozen), 52)
+        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "44 bytes per record"):
             decoder.decode_capture_telemetry(self.capture(header_bytes=64))
         summary = decoder.decode_capture_telemetry(
-            self.capture(header_bytes=64),
+            self.capture(header_bytes=52),
             record_header_bytes=decoder.capture_record_header_bytes(frozen))["capture_summary"]
-        self.assertEqual(summary["counters"]["retained_composition"]["header_bytes"], 256)
-        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "64 bytes per record"):
-            decoder.decode_capture_telemetry(self.capture(), record_header_bytes=64)
+        self.assertEqual(summary["counters"]["retained_composition"]["header_bytes"], 208)
+        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "52 bytes per record"):
+            decoder.decode_capture_telemetry(self.capture(), record_header_bytes=52)
 
     def test_nested_symbol_guards_and_alternate_declarations(self):
         source = """.ifndef EMPTY
@@ -217,13 +227,13 @@ HEADER_BYTES = Record.Tokens
         bad_owner = self.capture().replace("f=0000000c", "f=0000000d", 1)
         with self.assertRaisesRegex(decoder.CaptureTelemetryError, "capacity/slack"):
             decoder.decode_capture_telemetry(bad_owner)
-        bad_header = self.capture().replace("f=00000004 l=000000e0", "f=00000004 l=000000df")
-        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "56 bytes per record"):
+        bad_header = self.capture().replace("f=00000004 l=000000b0", "f=00000004 l=000000af")
+        with self.assertRaisesRegex(decoder.CaptureTelemetryError, "44 bytes per record"):
             decoder.decode_capture_telemetry(bad_header)
         bad_tokens = self.capture().replace("r=000000c8", "r=000000c9")
         with self.assertRaisesRegex(decoder.CaptureTelemetryError, "multiple of 20"):
             decoder.decode_capture_telemetry(bad_tokens)
-        bad_sum = self.capture().replace("l=000001ae", "l=000001af")
+        bad_sum = self.capture().replace("l=0000017e", "l=0000017f")
         with self.assertRaisesRegex(decoder.CaptureTelemetryError, "composition total"):
             decoder.decode_capture_telemetry(bad_sum)
 

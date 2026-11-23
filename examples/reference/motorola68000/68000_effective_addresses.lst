@@ -23,7 +23,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1000      prv  lbl 
+_68000_effective_addresses.start  1000      prv  lbl 
 
 Total memory is 32 bytes
 

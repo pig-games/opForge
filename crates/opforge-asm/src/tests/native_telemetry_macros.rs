@@ -54,7 +54,7 @@ fn runtime_telemetry_source(with_stub: bool, with_sites: bool) -> String {
     if with_stub {
         stub.push_str(
             ".module opforge.debug.runtime_profile\n.cpu 68020\n.pub\n\
-             compactPrepare = 1\ncompactLookup = 2\n\
+             compactPrepare = 1\ncompactLookup = 2\nOPFORGE_RUNTIME_VM_PRVM = 2\nOPFORGE_RUNTIME_PROGRAM_PARSER = 2\n\
              .section code, kind=code\n",
         );
         for name in [
@@ -284,7 +284,12 @@ fn assemble_memory_telemetry_case(label: &str, source: &str, defines: &[String])
         stage_telemetry_fixture_files(&temp.join("debug"));
         fs::write(temp.join("debug/binding_diagnostic.asm"), diagnostic).unwrap();
         fs::write(temp.join("platform/memory.asm"), memory).unwrap();
-        format!("{body}\n.include \"debug/binding_diagnostic.asm\"\n.include \"platform/memory.asm\"\n.end\n")
+        fs::copy(
+            root.join("native/motorola68000/amigaos/platform/library_vectors.asm"),
+            temp.join("platform/library_vectors.asm"),
+        )
+        .unwrap();
+        format!("{body}\n.include \"debug/binding_diagnostic.asm\"\n.include \"platform/memory.asm\"\n.include \"platform/library_vectors.asm\"\n.end\n")
     } else {
         source.to_string()
     };
@@ -869,4 +874,65 @@ fn native_binding_failure_diagnostic_is_gated_and_preserves_setup_frame() {
         ),
         "enabled wrappers must match the full passive frame and stable argument snapshots",
     );
+}
+
+#[test]
+fn native_operand_surface_telemetry_is_byte_transparent_and_balanced() {
+    let native = workspace_root().join("native/motorola68000/amigaos/vm/prvm");
+    let service = fs::read_to_string(native.join("operand_surface.asm"))
+        .unwrap()
+        .replace("../../debug/telemetry_macros.i", "telemetry_macros.i");
+    assert_eq!(service.matches(".TELEMETRY_VM_ENTER ").count(), 1);
+    assert_eq!(service.matches(".TELEMETRY_VM_LEAVE").count(), 1);
+    let omitted: String = service
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(".TELEMETRY_VM_"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let source = |with_stub, body: &str| {
+        let root = runtime_telemetry_source(with_stub, false);
+        format!(
+            "{}{}\n{}\n{}\n.end\n",
+            root.trim_end().strip_suffix(".end").unwrap(),
+            fs::read_to_string(native.join("abi.asm")).unwrap(),
+            fs::read_to_string(native.join("request.asm")).unwrap(),
+            body
+        )
+    };
+    let baseline = assemble_runtime_telemetry_case(
+        "operand-surface-telemetry-omitted",
+        &source(false, &omitted),
+        &[],
+    );
+    for defines in [
+        vec![],
+        vec!["OPFORGE_DEBUG_CONTRACTS".into()],
+        vec!["OPFORGE_PROGRESS_RUNTIME_COUNTERS".into()],
+    ] {
+        assert_eq!(
+            assemble_runtime_telemetry_case(
+                "operand-surface-telemetry-disabled",
+                &source(false, &service),
+                &defines
+            ),
+            baseline
+        );
+    }
+    let enabled = assemble_runtime_telemetry_case(
+        "operand-surface-telemetry-enabled",
+        &source(true, &service),
+        &[
+            "OPFORGE_DEBUG_CONTRACTS".into(),
+            "OPFORGE_PROGRESS_RUNTIME_COUNTERS".into(),
+        ],
+    );
+    // The shared wrappers save CCR before setting arguments, preserve D0/D1,
+    // restore both registers, then restore CCR. Leave saves/restores CCR too.
+    assert!(enabled
+        .windows(6)
+        .any(|b| b == [0x42, 0xe7, 0x48, 0xe7, 0xc0, 0x00]));
+    assert!(enabled
+        .windows(6)
+        .any(|b| b == [0x4c, 0xdf, 0x00, 0x03, 0x44, 0xdf]));
+    assert!(enabled.len() > baseline.len());
 }

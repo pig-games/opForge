@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! CPU-neutral runtime-position and deferred-value programs carried by `SEMV` v4.
+//! CPU-neutral runtime-position and deferred-value programs carried by fixup VM v1.
 
-use super::{
-    EncodingEndian, OpcpuCodecError, SEMANTIC_VM_OPCODE_VERSION_V4, SEMANTIC_VM_OPCODE_VERSION_V7,
-};
+use super::{EncodingEndian, OpcpuCodecError, FIXUP_VM_OPCODE_VERSION_V1};
 
 const OP_PROJECT: u8 = 0x01;
+const OP_PROJECT_TRANSFORMED: u8 = 0x02;
 const OP_END: u8 = 0xff;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +46,10 @@ pub struct FixupEncodingStep {
     pub range: FixupRange,
     pub unresolved: UnresolvedValuePolicy,
     pub relocation: PortableRelocationKind,
-    pub transform: FixupTransform,
+    /// `None` emits ordinary PROJECT, eligible for position-cancellation proof.
+    /// `Some`, including `Identity`, emits PROJECT_TRANSFORMED and retains the
+    /// transformed operation's conservative native proof policy.
+    pub transform: Option<FixupTransform>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,25 +113,6 @@ fn decode_range(tag: u8) -> Result<FixupRange, OpcpuCodecError> {
 }
 
 pub fn compile_fixup_program(steps: &[FixupEncodingStep]) -> Result<Vec<u8>, OpcpuCodecError> {
-    if steps
-        .iter()
-        .any(|step| step.transform != FixupTransform::Identity)
-    {
-        return Err(invalid("fixup transforms require fixup VM v7"));
-    }
-    compile_fixup_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V4, steps)
-}
-
-pub fn compile_projected_fixup_program(
-    steps: &[FixupEncodingStep],
-) -> Result<Vec<u8>, OpcpuCodecError> {
-    compile_fixup_program_for_version(SEMANTIC_VM_OPCODE_VERSION_V7, steps)
-}
-
-fn compile_fixup_program_for_version(
-    version: u16,
-    steps: &[FixupEncodingStep],
-) -> Result<Vec<u8>, OpcpuCodecError> {
     if steps.is_empty() {
         return Err(invalid("fixup encoding program must not be empty"));
     }
@@ -143,7 +126,11 @@ fn compile_fixup_program_for_version(
             }
         }
         out.extend_from_slice(&[
-            OP_PROJECT,
+            if step.transform.is_some() {
+                OP_PROJECT_TRANSFORMED
+            } else {
+                OP_PROJECT
+            },
             step.input,
             step.width,
             match step.endian {
@@ -188,12 +175,12 @@ fn compile_fixup_program_for_version(
                 PortableRelocationKind::Absolute => 1,
             },
         ]);
-        if version == SEMANTIC_VM_OPCODE_VERSION_V7 {
-            encode_transform(&mut out, step.width, &step.transform)?;
+        if let Some(transform) = &step.transform {
+            encode_transform(&mut out, step.width, transform)?;
         }
     }
     out.push(OP_END);
-    validate_fixup_program(version, &out)?;
+    validate_fixup_program(FIXUP_VM_OPCODE_VERSION_V1, &out)?;
     Ok(out)
 }
 
@@ -269,10 +256,7 @@ pub fn decode_fixup_program(
     version: u16,
     bytes: &[u8],
 ) -> Result<Vec<FixupEncodingStep>, OpcpuCodecError> {
-    if !matches!(
-        version,
-        SEMANTIC_VM_OPCODE_VERSION_V4 | SEMANTIC_VM_OPCODE_VERSION_V7
-    ) {
+    if version != FIXUP_VM_OPCODE_VERSION_V1 {
         return Err(invalid(format!(
             "unsupported fixup encoding VM version {version}"
         )));
@@ -314,7 +298,8 @@ pub fn decode_fixup_program(
         Ok(value)
     };
     loop {
-        match take_u8(&mut pc)? {
+        let opcode = take_u8(&mut pc)?;
+        match opcode {
             OP_END if steps.is_empty() => {
                 return Err(invalid("fixup encoding program has no steps"));
             }
@@ -322,7 +307,7 @@ pub fn decode_fixup_program(
                 return Err(invalid("fixup encoding program has trailing bytes"));
             }
             OP_END => return Ok(steps),
-            OP_PROJECT => {
+            OP_PROJECT | OP_PROJECT_TRANSFORMED => {
                 let input = take_u8(&mut pc)?;
                 let width = take_u8(&mut pc)?;
                 width_bits(width)?;
@@ -360,8 +345,8 @@ pub fn decode_fixup_program(
                     1 => PortableRelocationKind::Absolute,
                     _ => return Err(invalid("fixup relocation tag is invalid")),
                 };
-                let transform = if version == SEMANTIC_VM_OPCODE_VERSION_V7 {
-                    match take_u8(&mut pc)? {
+                let transform = if opcode == OP_PROJECT_TRANSFORMED {
+                    Some(match take_u8(&mut pc)? {
                         0 => FixupTransform::Identity,
                         1 => {
                             let alignment = take_u32(&mut pc)?;
@@ -401,9 +386,9 @@ pub fn decode_fixup_program(
                             }
                         }
                         _ => return Err(invalid("fixup transform tag is invalid")),
-                    }
+                    })
                 } else {
-                    FixupTransform::Identity
+                    None
                 };
                 let (min, max) = range_bounds(width, range)?;
                 if let UnresolvedValuePolicy::Placeholder(value) = unresolved {

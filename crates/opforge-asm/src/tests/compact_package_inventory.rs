@@ -1,5 +1,5 @@
-//! Host-only BS38 inventory; generation and explicit rejection rows are not native proof.
-use super::{prepare_package, DS_DIRECTIVE, HEADER, ROW};
+//! Host-only BS52 inventory; generation and explicit rejection rows are not native proof.
+use super::{prepare_package, DIAGNOSTIC_POOL, DS_DIRECTIVE, HEADER, ROW, ROW_DIAGNOSTIC};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,8 +11,8 @@ use vm::{
     runtime_model_core::RuntimeModelCore,
 };
 
-const BRANCH_PLAN_OFFSET: usize = 220;
-const BRANCH_PLAN_BYTES_OFFSET: usize = 224;
+const BRANCH_PLAN_OFFSET: usize = 204;
+const BRANCH_PLAN_BYTES_OFFSET: usize = 208;
 
 fn number(bytes: &[u8], offset: usize, width: usize) -> Result<usize, String> {
     let end = offset.checked_add(width).ok_or("offset overflow")?;
@@ -36,10 +36,10 @@ fn region(bytes: &[u8], offset: usize, count: usize, width: usize) -> Result<&[u
 
 fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, String> {
     if bytes.len() < HEADER
-        || bytes.get(..4) != Some(b"BS38")
+        || bytes.get(..4) != Some(b"BS52")
         || number(bytes, 4, 4)? != bytes.len()
     {
-        return Err("invalid BS38 header".into());
+        return Err("invalid BS52 header".into());
     }
     if number(bytes, DS_DIRECTIVE, 2)? >= number(bytes, 62, 2)? {
         return Err("invalid DS directive ID".into());
@@ -80,8 +80,8 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
             return Err("invalid statement head identities".into());
         }
     }
-    let loop_offset = number(bytes, 212, 4)?;
-    let loop_bytes = number(bytes, 216, 4)?;
+    let loop_offset = number(bytes, 196, 4)?;
+    let loop_bytes = number(bytes, 200, 4)?;
     let loop_plan = region(bytes, loop_offset, loop_bytes, 1)?;
     let loop_name_count = number(bytes, 62, 2)?;
     if loop_offset < HEADER
@@ -142,8 +142,8 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     }
     let text = region(bytes, text_offset, text_bytes, 1)?;
     vm::packed_text_vm::name_role(text, &[]).map_err(|_| "invalid text plan program")?;
-    let expression_offset = number(bytes, 200, 4)?;
-    let expression_bytes = number(bytes, 204, 4)?;
+    let expression_offset = number(bytes, 184, 4)?;
+    let expression_bytes = number(bytes, 188, 4)?;
     if expression_offset < HEADER
         || expression_offset % 2 != 0
         || expression_bytes == 0
@@ -156,13 +156,12 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     {
         return Err("invalid scalar expression program".into());
     }
-    let declaration_offset = number(bytes, 180, 4)?;
-    let declaration_bytes = number(bytes, 184, 4)?;
+    let declaration_offset = number(bytes, 164, 4)?;
+    let declaration_bytes = number(bytes, 168, 4)?;
     let declaration = region(bytes, declaration_offset, declaration_bytes, 1)?;
     if declaration_offset < HEADER
         || declaration_offset + declaration_bytes > number(bytes, 72, 4)?
-        || number(bytes, 188, 2)? != package::PARSER_VM_MACRO_VERSION as usize
-        || number(bytes, 190, 2)? != 0
+        || number(bytes, 174, 2)? != 0
         || declaration.len() != package::packed_declaration_program([0, 1, 2], 3).len()
         || declaration[..2] != [0x98, 3]
         || declaration[13..] != package::packed_declaration_program([0, 1, 2], 3)[13..]
@@ -175,8 +174,8 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     {
         return Err("invalid scalar declaration policy".into());
     }
-    let binding_offset = number(bytes, 160, 4)?;
-    let binding_count = number(bytes, 164, 4)?;
+    let binding_offset = number(bytes, 144, 4)?;
+    let binding_count = number(bytes, 148, 4)?;
     let bindings = region(bytes, binding_offset, binding_count, 8)?;
     let binding_end = binding_offset
         .checked_add(
@@ -194,26 +193,47 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     {
         return Err("nonzero member-binding reserved field".into());
     }
-    let target_offset = number(bytes, 124, 4)?;
-    let target_bytes = number(bytes, 128, 2)?;
+    let target_offset = number(bytes, 108, 4)?;
+    let target_bytes = number(bytes, 112, 2)?;
     let runtime_bytes = number(bytes, 72, 4)?;
-    let head_offset = number(bytes, 168, 4)?;
-    let head_bytes = number(bytes, 172, 4)?;
+    let head_offset = number(bytes, 152, 4)?;
+    let head_bytes = number(bytes, 156, 4)?;
     if head_offset < binding_end
         || head_bytes != package::inline_head_policy_program().len()
-        || number(bytes, 176, 2)? != package::PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT as usize
-        || number(bytes, 178, 2)? != 0
         || region(bytes, head_offset, head_bytes, 1)? != package::inline_head_policy_program()
         || head_offset + head_bytes > runtime_bytes
     {
         return Err("invalid inline-head policy".into());
+    }
+    let diagnostic_pool = number(bytes, DIAGNOSTIC_POOL, 4)?;
+    let check_diagnostic = |offset: usize| -> Result<(), String> {
+        if offset == 0 {
+            return Ok(());
+        }
+        if diagnostic_pool < HEADER || offset < 3 {
+            return Err("invalid diagnostic template offset".into());
+        }
+        let start = diagnostic_pool + offset - 1;
+        let lengths = region(bytes, start, 4, 1)?;
+        let length: usize = lengths.iter().map(|&value| usize::from(value)).sum();
+        if lengths[0] == 0 && lengths[1] == 0 || start + 4 + length > runtime_bytes {
+            return Err("invalid diagnostic template extent".into());
+        }
+        Ok(())
+    };
+    if diagnostic_pool != 0 {
+        if diagnostic_pool < HEADER || diagnostic_pool % 2 != 0 || diagnostic_pool + 2 > runtime_bytes {
+            return Err("invalid diagnostic pool".into());
+        }
+        check_diagnostic(number(bytes, diagnostic_pool, 2)?)?;
     }
     let target = region(bytes, target_offset, target_bytes, 1)?;
     if target_offset < HEADER
         || target_bytes == 0
         || target_bytes > 26
         || target_offset + target_bytes > runtime_bytes
-        || number(bytes, 130, 2)? & !3 != 0
+        || number(bytes, 114, 2)? & 0xc0 != 0
+        || (bytes[114] != 0) != (bytes[115] & 16 != 0)
         || !target
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
@@ -221,12 +241,22 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         return Err("invalid runtime target identity".into());
     }
     let rows = region(bytes, number(bytes, 16, 4)?, number(bytes, 20, 4)?, ROW)?;
-    let programs = region(bytes, number(bytes, 32, 4)?, number(bytes, 36, 4)?, 12)?;
-    for program in programs.chunks_exact(12) {
-        region(bytes, number(program, 4, 4)?, number(program, 8, 4)?, 1)?;
+    let programs = region(
+        bytes,
+        number(bytes, 32, 4)?,
+        number(bytes, 36, 4)?,
+        crate::native_runtime_package::PROGRAM_BYTES,
+    )?;
+    for program in programs.chunks_exact(crate::native_runtime_package::PROGRAM_BYTES) {
+        region(
+            bytes,
+            number(program, crate::native_runtime_package::PROGRAM_OFFSET, 4)?,
+            number(program, crate::native_runtime_package::PROGRAM_LENGTH, 4)?,
+            1,
+        )?;
     }
-    let builtin_len = number(bytes, 208, 2)?;
-    if builtin_len >= number(bytes, 62, 2)? || number(bytes, 210, 2)? != 0 {
+    let builtin_len = number(bytes, 192, 2)?;
+    if builtin_len >= number(bytes, 62, 2)? || number(bytes, 194, 2)? >= number(bytes, 62, 2)? {
         return Err("invalid builtin header".into());
     }
     let mut builtin_entries = 0;
@@ -280,6 +310,11 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         }
     }
     for (index, row) in rows.chunks_exact(ROW).enumerate() {
+        let diagnostic = number(row, ROW_DIAGNOSTIC, 2)?;
+        check_diagnostic(diagnostic)?;
+        if row[5] == 10 && (row[3] != 254 || diagnostic == 0) {
+            return Err("invalid structural diagnostic row".into());
+        }
         let roles = number(row, super::ROLE_COUNT, 2)?;
         let offset = number(row, super::ROLE_INPUTS, 4)?;
         if roles > super::ROLE_LIMIT
@@ -327,6 +362,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
             14 => "register_immediate",
             15 => "register_register_direct",
             16 => "register_register_register",
+            17 => "immediate_register_register_register",
             _ => "unrecognized",
         };
         let mut reasons = Vec::new();
@@ -363,7 +399,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     Ok(
         json!({"expression_program_offset": expression_offset, "expression_program_bytes": expression_bytes, "byte_size": bytes.len(), "runtime_byte_size": number(bytes,72,4)?,
         "target_key": std::str::from_utf8(target).map_err(|_| "invalid target UTF-8")?,
-        "dictionary_count": dictionary_count, "program_count": programs.len()/12,
+        "dictionary_count": dictionary_count, "program_count": programs.len()/crate::native_runtime_package::PROGRAM_BYTES,
         "table_program_count": package.table_programs.len(),
         "table_mode_counts": table_modes,
         "semantic_program_count": package.semantic_programs.len(),
@@ -433,12 +469,12 @@ fn inventory_accepts_current_target_policy_bits_and_rejects_unknown_bits() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let package = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let mut bytes = prepare_package(&core, &resolved).unwrap();
-    for flags in 0u16..=3 {
-        bytes[130..132].copy_from_slice(&flags.to_be_bytes());
+    for flags in (0u16..=15).chain(0x20..=0x2f).chain([0x0110, 0x041f, 0x0130, 0x043f]) {
+        bytes[114..116].copy_from_slice(&flags.to_be_bytes());
         assert!(inventory(&bytes, &package).is_ok(), "flags {flags}");
     }
-    for flags in [4u16, 5, 0x8000, u16::MAX] {
-        bytes[130..132].copy_from_slice(&flags.to_be_bytes());
+    for flags in [16u16, 48, 64, 128, 0x8000, u16::MAX] {
+        bytes[114..116].copy_from_slice(&flags.to_be_bytes());
         assert_eq!(
             inventory(&bytes, &package).unwrap_err(),
             "invalid runtime target identity"
@@ -452,7 +488,7 @@ fn inventory_rejects_loop_plan_corruption_and_bounds() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let package = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let bytes = prepare_package(&core, &resolved).unwrap();
-    let offset = number(&bytes, 212, 4).unwrap();
+    let offset = number(&bytes, 196, 4).unwrap();
     assert!(inventory(&bytes, &package).is_ok());
     for field in [offset, offset + 15, offset + 16] {
         let mut invalid = bytes.clone();
@@ -464,7 +500,7 @@ fn inventory_rejects_loop_plan_corruption_and_bounds() {
         invalid[field..field + 2].copy_from_slice(&u16::MAX.to_be_bytes());
         assert!(inventory(&invalid, &package).is_err(), "name field {field}");
     }
-    for (field, value) in [(212, 216u32), (212, bytes.len() as u32), (216, 12u32)] {
+    for (field, value) in [(196, 200u32), (196, bytes.len() as u32), (200, 12u32)] {
         let mut invalid = bytes.clone();
         invalid[field..field + 4].copy_from_slice(&value.to_be_bytes());
         assert!(inventory(&invalid, &package).is_err(), "field {field}");
@@ -473,7 +509,7 @@ fn inventory_rejects_loop_plan_corruption_and_bounds() {
     let mut odd = bytes.clone();
     let plan = odd[offset..offset + 13].to_vec();
     odd[offset + 1..offset + 14].copy_from_slice(&plan);
-    odd[212..216].copy_from_slice(&((offset + 1) as u32).to_be_bytes());
+    odd[196..200].copy_from_slice(&((offset + 1) as u32).to_be_bytes());
     assert_eq!(
         inventory(&odd, &package).unwrap_err(),
         "invalid loop header program"
@@ -495,6 +531,31 @@ fn filename(cpu: &str, dialect: &str) -> Result<String, String> {
         return Err(format!("package filename exceeds 30 bytes: {file}"));
     }
     Ok(file)
+}
+
+/// Check the emitted wire keys used by native candidate lookup, including
+/// synthesized implied rows and unsupported recipe barriers.
+#[test]
+fn all_preparable_packages_have_ordered_candidate_lookup_keys() {
+    let registry = engine::build_default_asm_registry();
+    let core = RuntimeModelCore::from_registry(&registry).unwrap();
+    let targets = crate::native_package_build::package_targets(&registry).unwrap();
+    assert!(!targets.is_empty());
+    for target in targets {
+        let label = format!("{}:{}", target.cpu, target.dialect);
+        let resolved = core
+            .resolve_pipeline(&target.cpu, Some(&target.dialect))
+            .unwrap_or_else(|error| panic!("{label}: {error}"));
+        let bytes =
+            prepare_package(&core, &resolved).unwrap_or_else(|error| panic!("{label}: {error}"));
+        let count = number(&bytes, 20, 4).unwrap();
+        let rows = region(&bytes, number(&bytes, 16, 4).unwrap(), count, ROW).unwrap();
+        let keys = rows
+            .chunks_exact(ROW)
+            .map(|row| (row[4], u16::from_be_bytes([row[0], row[1]]), row[2]));
+        assert!(keys.is_sorted(), "{label}: candidate rows are out of order");
+        println!("{label}: {count} ordered rows");
+    }
 }
 
 #[test]
@@ -594,7 +655,7 @@ fn compact_package_inventory_export() {
             targets.push(target);
         }
     }
-    let report = json!({"format": "BS38", "scope": "host generation only; no native execution or parity claim",
+    let report = json!({"format": "BS52", "scope": "host generation only; no native execution or parity claim",
         "unsupported_reason_note": "Final recipe 6 rows are rejection barriers. Nonempty matches consisting entirely of Unsupported semv.reject.v1 declarations identify package rejections. Other or unclassified barriers do not prove gaps in legal instruction support. Empty plans can mean later wire lowering rejected the form. Zero candidates means no compact instruction coverage, not complete support.",
         "summary": {"targets": targets.len(), "generated": successful, "failed": targets.len()-successful,
             "canonical_cpus": registry.cpu_ids().len(), "pipelines_without_instruction_candidates": empty_pipelines,

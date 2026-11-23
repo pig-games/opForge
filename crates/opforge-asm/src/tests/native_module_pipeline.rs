@@ -257,6 +257,8 @@ mod cancellation;
 mod counted_loops;
 #[path = "native_module_data_deltas.rs"]
 mod data_deltas;
+#[path = "native_module_direct_owners.rs"]
+mod direct_owners;
 #[path = "native_module_move_geometry.rs"]
 mod move_geometry;
 #[path = "native_module_publication_cases.rs"]
@@ -557,6 +559,15 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
                 1
             );
         }
+        name if name.starts_with("direct-owners-") => {
+            direct_owners::check(name, &binary);
+            if name == "direct-owners-imported-hunk-fields" {
+                assert_eq!(segments.len(), 3);
+                assert!(segments[1].relocations.contains(&(4, 0)));
+                assert!(segments[1].relocations.contains(&(8, 2)));
+                assert_eq!(&segments[1].payload[8..12], &[0, 0, 0, 12]);
+            }
+        }
         name if name.starts_with("private-pc-cancel-") => cancellation::check(case.name, &binary),
         name if name.starts_with("private-binding-") => binding_fallback::check(&binary),
         name if name.starts_with("private-rigid-span-") => rigid_span::check(case.name, &binary),
@@ -677,6 +688,7 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
         | "private-template-dependency-local-shadow"
         | "private-template-dependency-local-statement"
         | "private-template-dependency-wildcard-parent-gap"
+        | "private-template-dependency-wildcard-late-local"
         | "private-template-dependency-core-root-gap" => {
             template_dependencies::check(case.name, &binary);
             assert!(segments.iter().map(|s| s.relocations.len()).sum::<usize>() >= 2);
@@ -691,10 +703,10 @@ fn module_private_pipeline_live_rust_oracles() {
     for case in private_cases() {
         private_oracle(&case);
     }
-    private_oracle(&template_dependencies::wildcard_parent_case());
+    for case in template_dependencies::wildcard_cases() {
+        private_oracle(&case);
+    }
     private_oracle(&template_dependencies::core_root_case());
-    // Keep the broader shared-binding failure explicit rather than dropping it
-    // from coverage when qualifying the separate wide-interface storage case.
     private_oracle(&private_wide_interface_case(true));
     let files = reset_state_files();
     let dir = scratch();
@@ -854,7 +866,7 @@ fn private_pipeline_native(progress: bool, disk: bool) {
 }
 
 #[test]
-#[ignore = "known reference binding gap: aliased p.Pair.Y fails in frontend.complete before emission; requires FS-UAE"]
+#[ignore = "requires instrumented compact CLI; qualified aliased schema projection in both module modes"]
 fn native_module_private_aliased_schema_projection_gap() {
     private_pipeline_native_cases(true, true, vec![private_wide_interface_case(true)]);
 }
@@ -966,21 +978,6 @@ fn private_pipeline_native_cases(progress: bool, disk: bool, mut cases: Vec<Priv
                     ));
                     continue;
                 }
-                if disk && progress {
-                    let io = store_io(&run.stdout).expect("module-store I/O receipt");
-                    assert_eq!(
-                        io[1], expected[0],
-                        "one persisted image per accepted module"
-                    );
-                    assert!(
-                        io[0] <= io[1],
-                        "layout must not read objects; final emission reads each at most once"
-                    );
-                    eprintln!(
-                        "MODULE_STORE_IO reference={reference} reads={} writes={} cache_hits={}",
-                        io[0], io[1], io[2]
-                    );
-                }
                 if disk {
                     let objects = run
                         .captured_artifacts
@@ -996,6 +993,49 @@ fn private_pipeline_native_cases(progress: bool, disk: bool, mut cases: Vec<Priv
                         assert_eq!(bytes.get(..4), Some(b"OFMI".as_slice()), "{path:?}");
                         let extent = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
                         assert_eq!(extent as usize, bytes.len(), "exact .ofm extent: {path:?}");
+                    }
+                    // The shared cache writes an image before the registry adopts
+                    // it without I/O. Its validity marker accounts for that write;
+                    // uncached and legacy images still require a registry write.
+                    let shared_directory = Path::new("Work/build/ofm");
+                    let markers = run
+                        .captured_artifacts
+                        .keys()
+                        .filter(|path| path.extension().is_some_and(|ext| ext == "ofi"))
+                        .collect::<Vec<_>>();
+                    for marker in &markers {
+                        assert_eq!(marker.parent(), Some(shared_directory));
+                        assert!(
+                            run.captured_artifacts
+                                .contains_key(&marker.with_extension("ofm")),
+                            "shared validity marker requires its exact image: {marker:?}"
+                        );
+                    }
+                    let legacy_objects = objects
+                        .iter()
+                        .filter(|(path, _)| path.parent() != Some(shared_directory))
+                        .count();
+                    if legacy_objects != 0 {
+                        assert!(
+                            markers.is_empty(),
+                            "legacy images cannot use shared markers"
+                        );
+                    }
+                    if progress {
+                        let io = store_io(&run.stdout).expect("module-store I/O receipt");
+                        assert_eq!(
+                            io[1] as usize + markers.len(),
+                            expected[0] as usize,
+                            "each accepted image is written by the registry or adopted from the shared cache"
+                        );
+                        assert!(
+                            io[0] <= expected[0],
+                            "layout must not read objects; final emission reads each at most once"
+                        );
+                        eprintln!(
+                            "MODULE_STORE_IO reference={reference} reads={} writes={} shared_markers={} cache_hits={}",
+                            io[0], io[1], markers.len(), io[2]
+                        );
                     }
                     if let Some((semantic, payload)) = publication_cases::object_counts(case.name)
                         .or_else(|| real_sources::object_counts(case.name))

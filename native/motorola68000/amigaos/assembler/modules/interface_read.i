@@ -13,51 +13,11 @@ clearOwner
 	clr.l (a1)+
 	dbra d1, clearOwner
 	movea.l a0, a6
-	move.l a0, d1
-	beq.w bad
-	btst #0, d1
-	bne.w bad
-	add.l d0, d1
-	bcs.w bad
-	cmpi.l #HEADER_BYTES, d0
-	blo.w bad
-	cmpi.l #memory.LIMIT, d0
-	bhi.w bad
-	cmpi.l #MAGIC, Header.Magic(a6)
-	bne.w bad
-	cmp.l Header.Bytes(a6), d0
-	bne.w bad
-	cmpi.l #HEADER_BYTES, Header.Exports(a6)
-	bne.w bad
-	move.l Header.ExportCount(a6), d1
-	cmpi.l #memory.LIMIT/EXPORT_BYTES, d1
-	bhi.w bad
-	mulu.l #EXPORT_BYTES, d1
-	addi.l #HEADER_BYTES, d1
-	cmp.l Header.Members(a6), d1
-	bne.w bad
-	move.l Header.MemberCount(a6), d2
-	cmpi.l #memory.LIMIT/MEMBER_BYTES, d2
-	bhi.w bad
-	mulu.l #MEMBER_BYTES, d2
-	add.l d2, d1
-	bcs.w bad
-	cmp.l Header.Names(a6), d1
-	bne.w bad
-	add.l Header.NameBytes(a6), d1
-	bcs.w bad
-	addq.l #7, d1
-	bcs.w bad
-	andi.l #$fffffff8, d1
-	cmp.l Header.Arena(a6), d1
-	bne.w bad
-	move.l Header.ArenaBytes(a6), d2
-	add.l d1, d2
-	bcs.w bad
-	cmp.l d0, d2
+	bsr.w validateHeader
 	bne.w bad
 	move.l Header.ExportCount(a6), d7
-	lea HEADER_BYTES(a6), a4
+	movea.l a6, a4
+	adda.l Header.Exports(a6), a4
 	moveq #0, d5
 exports
 	tst.l d7
@@ -125,13 +85,14 @@ fragment
 forwarded
 	tst.l Export.Provenance(a4)
 	bne.w bad
-	cmpi.l #65535, Export.Low(a4)
-	bhi.w bad
+	move.l Export.Low(a4), d0
+	cmp.l Header.DependencyCount(a6), d0
+	bhs.w bad
 	cmpi.l #65535, Export.High(a4)
 	bhi.w bad
 	bra.w nextExport
 scalar
-	cmpi.l #8, Export.Provenance(a4)
+	cmpi.l #values.MAX_SECTION_ID, Export.Provenance(a4)
 	bhi.w bad
 	tst.l Export.Provenance(a4)
 	beq.w nextExport
@@ -258,7 +219,7 @@ done
 	tst.l d0
 	rts
 cell
-	cmpi.l #8, values.Cell.Provenance(a1)
+	cmpi.l #values.MAX_SECTION_ID, values.Cell.Provenance(a1)
 	bhi.w malformed
 	tst.l values.Cell.Provenance(a1)
 	beq.w valid

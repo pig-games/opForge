@@ -23,12 +23,17 @@ const IDENT_CLASS_DOT: u32 = 1 << 5;
 pub struct VmTokenizerInputStream<'a> {
     bytes: &'a [u8],
     cursor: usize,
+    code_end: usize,
 }
 
 impl<'a> VmTokenizerInputStream<'a> {
     pub fn new(bytes: &'a [u8], mode: TokenizerVmStreamMode) -> Self {
         match mode {
-            TokenizerVmStreamMode::LineInputBytes => Self { bytes, cursor: 0 },
+            TokenizerVmStreamMode::LineInputBytes => Self {
+                bytes,
+                cursor: 0,
+                code_end: bytes.len(),
+            },
         }
     }
 
@@ -42,6 +47,14 @@ impl<'a> VmTokenizerInputStream<'a> {
 
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn code_end(&self) -> usize {
+        self.code_end
+    }
+
+    pub fn record_code_end(&mut self, code_end: usize) {
+        self.code_end = self.code_end.min(code_end);
     }
 
     pub fn current_byte(&self) -> Option<u8> {
@@ -686,6 +699,7 @@ pub fn vm_scan_symbol_token(
 ) -> Result<Option<PortableToken>, String> {
     let start = stream.cursor;
     if !comment_prefix.is_empty() && stream.bytes[start..].starts_with(comment_prefix.as_bytes()) {
+        stream.record_code_end(start);
         stream.set_cursor(stream.len());
         return Ok(None);
     }
@@ -891,32 +905,44 @@ pub fn vm_scan_next_core_token<'a>(
     cursor: usize,
     tokenizer: &mut Option<Tokenizer<'a>>,
 ) -> Result<Option<(PortableToken, usize)>, String> {
+    vm_scan_next_core_token_with_end(source_line, line_num, cursor, tokenizer)
+        .map(|(token, _)| token)
+}
+
+/// Preserve the End span produced by the same core scan that supplies tokens.
+/// The second result is meaningful when no token is returned.
+pub fn vm_scan_next_core_token_with_end<'a>(
+    source_line: &'a str,
+    line_num: u32,
+    cursor: usize,
+    tokenizer: &mut Option<Tokenizer<'a>>,
+) -> Result<(Option<(PortableToken, usize)>, usize), String> {
     if cursor >= source_line.len() {
-        return Ok(None);
+        return Ok((None, source_line.len()));
     }
 
     if tokenizer.is_none() {
         *tokenizer = Some(Tokenizer::new(source_line, line_num));
     }
     let Some(tokenizer) = tokenizer.as_mut() else {
-        return Ok(None);
+        return Ok((None, source_line.len()));
     };
     loop {
         let token = tokenizer.next_token().map_err(|err| err.message)?;
         let token_end = token.span.col_end.saturating_sub(1);
         if token_end <= cursor {
             if matches!(token.kind, TokenKind::End) {
-                return Ok(None);
+                return Ok((None, token_end));
             }
             continue;
         }
         if matches!(token.kind, TokenKind::End) {
-            return Ok(None);
+            return Ok((None, token_end));
         }
         if let Some(portable) = PortableToken::from_core_token(token) {
-            return Ok(Some((portable, token_end)));
+            return Ok((Some((portable, token_end)), source_line.len()));
         }
-        return Ok(None);
+        return Ok((None, token_end));
     }
 }
 
@@ -1087,6 +1113,46 @@ mod tests {
             PortableTokenKind::Identifier("label".to_string())
         );
         assert_eq!(next_cursor, 5);
+    }
+
+    #[test]
+    fn vm_scan_symbol_records_only_recognized_comment_boundaries() {
+        let mut stream =
+            VmTokenizerInputStream::new(b"  // comment", TokenizerVmStreamMode::LineInputBytes);
+        assert_eq!(stream.code_end(), 12);
+        stream.set_cursor(2);
+        assert!(
+            vm_scan_symbol_token(&mut stream, 1, "//", IDENT_CLASS_ASCII_ALPHA)
+                .expect("comment")
+                .is_none()
+        );
+        assert_eq!(stream.code_end(), 2);
+        assert!(stream.is_eol());
+
+        let mut skipped =
+            VmTokenizerInputStream::new(b"; skipped", TokenizerVmStreamMode::LineInputBytes);
+        skipped.set_cursor(skipped.len());
+        assert_eq!(skipped.code_end(), 9);
+    }
+
+    #[test]
+    fn vm_scan_core_reports_actual_end_span() {
+        for (source, expected) in [("", 0), ("   ", 3), (" ; comment", 1)] {
+            let mut tokenizer = None;
+            let (token, code_end) =
+                vm_scan_next_core_token_with_end(source, 1, 0, &mut tokenizer).expect("end scan");
+            assert!(token.is_none());
+            assert_eq!(code_end, expected);
+        }
+        let source = "\";\"  ; comment";
+        let mut tokenizer = None;
+        let (token, _) =
+            vm_scan_next_core_token_with_end(source, 1, 0, &mut tokenizer).expect("string scan");
+        let (_, cursor) = token.expect("string");
+        let (token, code_end) = vm_scan_next_core_token_with_end(source, 1, cursor, &mut tokenizer)
+            .expect("comment scan");
+        assert!(token.is_none());
+        assert_eq!(code_end, 5);
     }
 
     #[test]

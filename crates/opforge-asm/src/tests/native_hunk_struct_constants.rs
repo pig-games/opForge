@@ -114,7 +114,10 @@ fn hunk_instruction_addends_cannot_contain_another_address_base() {
         let bytes = build_linker_output_payload(&binary, assembler.sections()).unwrap();
         if instruction == "move.l target+target,target" {
             assert_eq!(assembler.sections()["code"].output_fixups.len(), 1);
-            assert_eq!(&bytes[..10], &[0x23, 0xf9, 0, 0, 0x60, 0x10, 0, 0, 0, 8]);
+            assert_eq!(
+                &bytes[..10],
+                &[0x23, 0xf9, 0, 0, 0x60, 0x10, 0, 0, 0x30, 8]
+            );
         } else {
             assert_eq!(
                 bytes,

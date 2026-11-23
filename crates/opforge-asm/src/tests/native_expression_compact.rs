@@ -1,10 +1,20 @@
 //! Focused proof cases for the compact full-i64 ExprVM entry.
 //!
 //! Selector 0x8000 belongs to this native test protocol. It is not a canonical
-//! ExprVM bytecode version; the native wrapper dispatches it to evalCompact64.
+//! ExprVM bytecode version; the harness selects the shared evaluator's compact scalar boundary.
 use super::*;
 
 const COMPACT_SELECTOR: u16 = 0x8000;
+const CANONICAL_PROVISIONAL_SELECTOR: u16 = 0x4001;
+const COMPACT_PROVISIONAL_SELECTOR: u16 = 0xc000;
+const COMPACT_UNAVAILABLE_SELECTOR: u16 = 0xc001;
+
+fn compact_selector(selector: u16) -> bool {
+    matches!(
+        selector,
+        COMPACT_SELECTOR | COMPACT_PROVISIONAL_SELECTOR | COMPACT_UNAVAILABLE_SELECTOR
+    )
+}
 
 struct CompactCase {
     name: &'static str,
@@ -14,6 +24,7 @@ struct CompactCase {
     pc: u32,
     symbol: i64,
     symbol_refs: u32,
+    unresolved: u32,
 }
 
 fn lit8(code: &mut Vec<u8>, value: i8) {
@@ -55,6 +66,7 @@ fn case(
         pc: 0,
         symbol,
         symbol_refs,
+        unresolved: 0,
     }
 }
 
@@ -217,6 +229,7 @@ fn compact_cases() -> Vec<CompactCase> {
         pc: 0x1234,
         symbol: 2,
         symbol_refs: 1,
+        unresolved: 0,
     });
 
     // Full-width compact symbols, while canonical symbols stay zero-extended
@@ -365,6 +378,80 @@ fn compact_cases() -> Vec<CompactCase> {
         cases.push(case(name, COMPACT_SELECTOR, code, expected, 0, 0));
     }
 
+    // Provisional scalar cells keep their numeric binding while reporting an
+    // unresolved dependency. Typed-unavailable compact cells remain rejected.
+    for selector in [CANONICAL_PROVISIONAL_SELECTOR, COMPACT_PROVISIONAL_SELECTOR] {
+        for symbol in [0, -0x1_0000_0001i64, 0x1_0000_0001] {
+            let mut provisional = case(
+                "provisional scalar arithmetic",
+                selector,
+                vec![0x12, 0, 0, 0x11, 0x21, 6, 0],
+                Ok(if compact_selector(selector) {
+                    symbol
+                } else {
+                    i64::from(symbol as u32)
+                }),
+                symbol,
+                1,
+            );
+            provisional.unresolved = 1;
+            cases.push(provisional);
+        }
+    }
+    cases.push(case(
+        "typed-unavailable scalar rejection",
+        COMPACT_UNAVAILABLE_SELECTOR,
+        vec![0x12, 0, 0, 0],
+        Err(1),
+        0x1_0000_0001,
+        1,
+    ));
+    let mut failed = case(
+        "unresolved symbol before arithmetic failure",
+        COMPACT_PROVISIONAL_SELECTOR,
+        vec![0x12, 0, 0, 0x13, 0, 0x21, 11, 0],
+        Err(1),
+        -0x1_0000_0001,
+        1,
+    );
+    failed.unresolved = 1;
+    cases.push(failed);
+
+    let mut depth_eight = Vec::new();
+    for value in 0..8 {
+        lit8(&mut depth_eight, value);
+    }
+    depth_eight.extend([0x31; 7]);
+    depth_eight.push(0);
+    cases.push(case(
+        "eight live compact cells",
+        COMPACT_SELECTOR,
+        depth_eight,
+        Ok((0..8i64).sum()),
+        0,
+        0,
+    ));
+
+    for (name, tail, status, symbol_refs) in [
+        ("full stack truncated compact literal", vec![0x17, 0], 53, 0),
+        ("full stack compact pc", vec![0x11, 0], 1, 0),
+        ("full stack compact symbol", vec![0x12, 0, 0, 0], 1, 1),
+    ] {
+        let mut code = Vec::new();
+        for value in 0..8 {
+            lit8(&mut code, value);
+        }
+        code.extend(tail);
+        cases.push(case(
+            name,
+            COMPACT_SELECTOR,
+            code,
+            Err(status),
+            0,
+            symbol_refs,
+        ));
+    }
+
     let mut wide = Vec::new();
     wide.push(0x10);
     wide.extend(0x1_0000_0001i64.to_le_bytes());
@@ -391,7 +478,7 @@ fn compact_batch(cases: &[CompactCase]) -> (Vec<u8>, Vec<u8>) {
         input.extend((case.code.len() as u16).to_be_bytes());
         input.extend(case.pc.to_be_bytes());
         input.extend((case.symbol as u32).to_be_bytes());
-        if case.selector == COMPACT_SELECTOR {
+        if compact_selector(case.selector) {
             input.extend(((case.symbol as u64 >> 32) as u32).to_be_bytes());
         }
         input.extend(&case.code);
@@ -405,9 +492,9 @@ fn compact_batch(cases: &[CompactCase]) -> (Vec<u8>, Vec<u8>) {
                 (value as u64 >> 32) as u32,
                 value as u32,
                 case.symbol_refs,
-                0,
+                case.unresolved,
             ],
-            Err(status) => [status, 1, 0, 0, case.symbol_refs, 0],
+            Err(status) => [status, 1, 0, 0, case.symbol_refs, case.unresolved],
         };
         for word in words {
             output.extend(word.to_be_bytes());

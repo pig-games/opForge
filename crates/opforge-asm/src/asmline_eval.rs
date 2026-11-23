@@ -691,11 +691,11 @@ impl<'a> AssemblerContext for AsmLine<'a> {
             return self.eval_symbol_leaf_for_vm_bridge(name, *span);
         }
 
-        if let Some(model) = self.opthread_execution_model.as_ref() {
+        if let Some(model) = self.current_runtime_model() {
             if let Ok(pipeline) = Self::resolve_pipeline_for_cpu(self.registry, self.cpu) {
                 if self.portable_expr_runtime_enabled_for_family(pipeline.family_id.as_str()) {
                     match vm::vm_opcore::evaluate_expression_for_assembler(
-                        model,
+                        &model,
                         self.cpu.as_str(),
                         None,
                         expr,
@@ -827,6 +827,10 @@ impl<'a> AssemblerContext for AsmLine<'a> {
         } else {
             self.pass
         }
+    }
+
+    fn request_layout_stabilization(&self) {
+        self.layout_retry_requested.set(true);
     }
 
     fn should_defer_unstable_symbols(&self) -> bool {

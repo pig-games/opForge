@@ -19,7 +19,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            1200      prv  lbl 
+_45gs02_stz_abs.start  1200      prv  lbl 
 
 Total memory is 7 bytes
 

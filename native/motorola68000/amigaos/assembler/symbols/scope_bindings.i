@@ -4,7 +4,8 @@
 
 	.pub
 
-; A0=scope,A1=configured values Owner. Copy finalized numeric plans.
+; A0=scope,A1=configured values Owner. Publish finalized immutable numeric plans;
+; unchanged bytes may reuse this destination owner's validated installation.
 ; D0/CCR=status; others preserved. Names and preparation storage never escape.
 exportBindings	.block
 	movem.l d1/a0-a2, -(sp)
@@ -13,7 +14,7 @@ exportBindings	.block
 	movea.l memory.Block.Pointer(a0), a1
 	move.l memory.Block.Used(a0), d0
 	movea.l a2, a0
-	jsr bindings.install
+	jsr bindings.installOwned
 	movem.l (sp)+, d1/a0-a2
 	tst.l d0
 	rts
@@ -37,18 +38,15 @@ indexBindingOwners	.block
 	lea layout.LEXICAL_STATE(a0), a4
 entriesReady
 	movea.l a1, a2
-	lea IMPORT_STATE(a0), a1
-	cmp.l imports.KNOWN_DEFINED+memory.Block.Used(a1), d1
-	bhi.w bad
-	movea.l imports.KNOWN_DEFINED_POINTER(a1), a3
-	tst.l d1
-	beq.w definedReady
-	move.l a3, d0
-	beq.w bad
-definedReady
-	adda.l #imports.KNOWN_OWNER, a1
+	movem.l a0/a2, -(sp)
+	lea layout.VALUE_STATE(a0), a0
 	moveq #0, d0
-	move.w layout.State.Base(a0), d0
+	move.w layout.State.Base(a6), d0
+	jsr prep.knownView
+	movem.l (sp)+, a0/a2
+	bne.w bad
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
 	adda.l #BINDING_PLANS, a0
 	jsr plans.indexOwners
 	bra.w done
@@ -99,6 +97,14 @@ done
 	rts
 	.bend  ; materializedCollection
 
+CaptureBindingLocal	.struct
+Fields	.res FIELD_BUFFER_BYTES
+Origin	.long ?
+Scope	.word ?
+Imported	.word ?
+.endstruct
+CAPTURE_BINDING_BYTES = CaptureBindingLocal.Imported+2
+
 ; A0/D0=full value spelling,A1=scope,D1=bound full origin ID.
 ; Capture earlier declared value prefixes longest first. Entire ordinary name
 ; remains bound; shared ExprVM selects actual records at execution.
@@ -108,7 +114,11 @@ captureBinding	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	.VIEW_ENTER a6
-	suba.w #FIELD_BUFFER_BYTES, sp
+	suba.w #CAPTURE_BINDING_BYTES, sp
+	move.l d1, CaptureBindingLocal.Origin(sp)
+	move.w layout.State.Current(a6), CaptureBindingLocal.Scope(sp)
+	clr.w CaptureBindingLocal.Imported(sp)
+	moveq #0, d6
 	movea.l a0, a4
 	move.l d0, d4
 	move.l d1, d7
@@ -131,22 +141,45 @@ dotted
 	cmp.w layout.State.Count(a6), d0
 	bhs.w bad
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
-	btst #0, records.Entry.Flags+1(a3)
+	movea.l a3, a0
+	movea.l a6, a1
+	move.l d7, d1
+	jsr imports.admit
+	cmpi.l #imports.DEFERRED, d0
+	beq.w good
+	cmpi.l #imports.ADMITTED, d0
+	beq.w imported
+	tst.l d0
+	bne.w bad
+	bra.w declaration
+imported
+	; Only actual imported acquisition changes the lookup spelling. Its
+	; canonical identity is absolute; local aliases never become plan owners.
+	move.w #1, CaptureBindingLocal.Imported(sp)
+	clr.w layout.State.Current(a6)
+	move.l d1, d7
+	move.l d1, d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	.VIEW_NAME a6, a3, a4, ViewFrame.Name1, a6, bad
+	moveq #0, d4
+	move.w records.Entry.Length(a3), d4
+declaration
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w capturePrefixes
 	move.w records.Entry.Flags(a3), d0
 	andi.w #records.CONDITIONAL_VALUE, d0
 	beq.w good
 capturePrefixes
-	movea.l a3, a0
-	movea.l a6, a1
-	jsr imports.admit
-	bne.w bad
+	tst.w CaptureBindingLocal.Imported(sp)
+	bne.w prefixes
 	; Complete qualified targets precede lexical value projections. A failed
 	; lookup leaves compound-member alternatives and their ambiguity intact.
 	movea.l a3, a0
 	movea.l a6, a1
 	jsr imports.qualification
 	beq.w good
+prefixes
 	moveq #0, d6
 	move.l d4, d5
 component
@@ -157,7 +190,23 @@ component
 	movea.l a4, a0
 	move.l d5, d0
 	bsr.w declaredName
+	beq.w prefixFound
+	tst.w CaptureBindingLocal.Imported(sp)
 	bne.w component
+	; Alias spellings need the import owner's canonical target. Keep lexical
+	; precedence and reuse the same numeric plan/visibility checks below.
+	move.l d7, d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	movea.l a3, a0
+	move.l d5, d0
+	movea.l a6, a1
+	jsr imports.qualifiedTarget
+	bne.w component
+	move.l d1, d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+prefixFound
 	tst.w records.Entry.ScopeKind(a3)
 	bne.w component
 	move.l View.Index-View.Entry(a3), d0
@@ -258,9 +307,16 @@ bad
 	bra.w done
 good
 	move.l d7, d1
+	tst.l d6
+	bne.w captured
+	; Without a member plan, ordinary reference resolution still owns the
+	; original alias spelling (including missing/private target diagnostics).
+	move.l CaptureBindingLocal.Origin(sp), d1
+captured
 	moveq #0, d0
 done
-	adda.w #FIELD_BUFFER_BYTES, sp
+	move.w CaptureBindingLocal.Scope(sp), layout.State.Current(a6)
+	adda.w #CAPTURE_BINDING_BYTES, sp
 	.VIEW_LEAVE a6
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
@@ -414,6 +470,9 @@ owner
 	movea.l a4, a0
 	move.l a5, d0
 	bsr.w compose
+	cmpi.l #COMPOSE_OVERFLOW, d0
+	beq.w parent
+	tst.l d0
 	bne.w absent
 	bsr.w lookup
 	bne.w relative
@@ -476,14 +535,28 @@ done
 ; A3=entry,A6=scope. Declared symbols and earlier known configuration snapshots
 ; can provide a dotted prefix. D0/CCR=0 when available; other registers kept.
 availableConfigurationName	.block
-	btst #0, records.Entry.Flags+1(a3)
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	bne.w good
-	movem.l d1/a0, -(sp)
-	move.l View.Index-View.Entry(a3), d1
-	movea.l IMPORT_STATE+imports.KNOWN_DEFINED_POINTER(a6), a0
-	tst.b 0(a0, d1.l)
-	movem.l (sp)+, d1/a0
-	beq.w bad
+	movem.l d1-d4/d7/a0, -(sp)
+	move.l View.Index-View.Entry(a3), d7
+	moveq #0, d0
+	move.w layout.State.Base(a6), d0
+	add.l d0, d7
+	moveq #0, d1
+	move.w layout.State.Count(a6), d1
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.known
+	bne.w missing
+	tst.l d4
+	beq.w missing
+	moveq #0, d0
+	bra.w restored
+missing
+	moveq #1, d0
+restored
+	movem.l (sp)+, d1-d4/d7/a0
+	tst.l d0
+	bne.w bad
 good
 	moveq #0, d0
 	rts

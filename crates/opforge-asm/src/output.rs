@@ -2,7 +2,9 @@
 
 //! Output model facade over partitioned `.opasm` artifact stages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use vm::output_model::{OutputFixupRecord, OutputFixupSource, IMPLICIT_HUNK_CODE_SECTION_NAME};
 
 pub use types::artifacts::{
     format_addr, render_dependencies, render_labels, DependencyOutputPolicy, LabelOutputFormat,
@@ -22,6 +24,39 @@ pub use vm::vm_opasm::{
 };
 
 use crate::error::{AsmError, AsmErrorKind};
+
+pub(crate) struct HunkListingSections<'a>(HashSet<&'a str>);
+
+impl<'a> HunkListingSections<'a> {
+    pub(crate) fn from_outputs(
+        outputs: &'a [LinkerOutputDirective],
+        implicit: bool,
+    ) -> Option<Self> {
+        let mut hunks = outputs
+            .iter()
+            .filter(|output| output.format() == Some(LinkerOutputFormat::Hunk))
+            .peekable();
+        if !implicit && hunks.peek().is_none() {
+            return None;
+        }
+        let mut sections = HashSet::new();
+        if implicit {
+            sections.insert(IMPLICIT_HUNK_CODE_SECTION_NAME);
+        }
+        for output in hunks {
+            if let Some(names) = output.option_text_list("sections") {
+                sections.extend(names.iter().map(String::as_str));
+            } else {
+                sections.insert(IMPLICIT_HUNK_CODE_SECTION_NAME);
+            }
+        }
+        Some(Self(sections))
+    }
+
+    pub(crate) fn keeps_addend(&self, fixup: &OutputFixupRecord, source: &str) -> bool {
+        fixup.source == OutputFixupSource::Data || self.0.contains(source)
+    }
+}
 
 pub fn section_kind_name(kind: SectionKind) -> &'static str {
     match kind {

@@ -41,7 +41,12 @@ class NativeRuntimeNoGrowthTests(unittest.TestCase):
     def test_repository_baseline_and_current_sources_pass(self):
         baseline = load_baseline(BASELINE)
         self.assertEqual(len(baseline.hotspot_blocks), 4)
-        self.assertEqual(len(baseline.certified_modules), 10)
+        self.assertEqual(len(baseline.certified_modules), 7)
+        self.assertNotIn("native/motorola68000/amigaos/vm/exprvm/runtime.asm",
+                         baseline.certified_modules)
+        for retired in ("line_iterator", "line_router"):
+            self.assertNotIn(f"native/motorola68000/amigaos/vm/prvm/{retired}.asm",
+                             baseline.certified_modules)
         self.assertNotIn("native/motorola68000/amigaos/vm/tkvm/state.asm",
                          baseline.certified_modules)
         self.assertNotIn("native/motorola68000/amigaos/vm/tkvm/demo_program.asm",

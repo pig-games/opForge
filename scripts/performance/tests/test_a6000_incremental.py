@@ -121,8 +121,8 @@ class IncrementalPairTests(unittest.TestCase):
     def test_accepts_external_release_pair_without_embedding(self):
         manifest = {"bootstrap_defines": [], "bootstrap_package_storage": "external",
                     "output_package_storage": "external", "native_output_file": "build/opforge",
-                    "capture_mode": "disk", "runtime_package_file": "packages/m68020--motorola68k.bin"}
-        files = {"packages/m68020--motorola68k.bin": b"verified"}
+                    "capture_mode": "disk", "runtime_package_file": pair.base.SELF_HOST_ARCHIVE}
+        files = {pair.base.SELF_HOST_ARCHIVE: b"verified"}
         with mock.patch.object(pair.base, "load_bundle", return_value=(manifest, files, b"oracle", "digest")):
             loaded, transferred, _, _ = pair.load_bundle(self.root)
         self.assertEqual(loaded, manifest)

@@ -1,15 +1,12 @@
 schema_version = 1
 
 # Reviewed annotation exemptions for live original VM owners and composition root.
-# These ten executable modules lack @opforge-owner headers; keep the exemptions
+# These seven executable modules lack @opforge-owner headers; keep the exemptions
 # until an intentional source update supplies provenance. They do not exempt
 # import boundaries, source inventory review, or CPU ownership checks.
 certified_modules = [
   "native/motorola68000/amigaos/vm/exprvm/i64_math.asm",
-  "native/motorola68000/amigaos/vm/exprvm/runtime.asm",
   "native/motorola68000/amigaos/main.asm",
-  "native/motorola68000/amigaos/vm/prvm/line_iterator.asm",
-  "native/motorola68000/amigaos/vm/prvm/line_router.asm",
   "native/motorola68000/amigaos/vm/prvm/runtime.asm",
   "native/motorola68000/amigaos/vm/tkvm/char_predicates.asm",
   "native/motorola68000/amigaos/vm/tkvm/control.asm",
@@ -26,5 +23,7 @@ blocks = ["execute", "readExact", "prepare", "prepareCliInputs", "releaseGraph",
 [hotspots."native/motorola68000/amigaos/assembler/prepare/prepare.asm"]
 blocks = ["line", "lineUnfolded", "lineMode", "copy", "tupleTail", "callTail", "tuplePrepare", "name", "validateNameSequence", "packageRegister", "prepareTextDirective", "string", "compile"]
 
+# R1: these private routines partition the existing controller; no new semantic
+# responsibility, public API, heap state or call inside the record loop was introduced.
 [hotspots."native/motorola68000/amigaos/assembler/layout/assembly.asm"]
-blocks = ["beginSizing", "advance", "finishSizing", "emit", "release", "assemble", "execute", "moduleEntries", "refreshViews", "stateRecord", "statementSelected", "statement", "warnByte", "markInstructionRelocs", "markDataReloc", "name", "emitGap", "emitBytes"]
+blocks = ["beginSizing", "advance", "finishSizing", "emit", "release", "assemble", "execute", "validateSession", "initialize", "beginPass", "beginSweep", "traverse", "finishSweep", "finishPass", "retire", "moduleEntries", "refreshViews", "stateRecord", "statement", "warnByte", "markInstructionRelocs", "markDataReloc", "name", "emitGap", "emitBytes"]

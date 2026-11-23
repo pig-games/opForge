@@ -5,16 +5,16 @@
 	.cpu 68020
 	.use opforge.packages.format as package
 	.use opforge.assembler.source.records as writer
-	.use opforge.vm.tkvm.runtime as tokenizer
+	.use opforge.vm.tkvm.abi as tokenizer
 	.priv
-TOKEN_COLON = tokenizer.TK_KIND_COLON
-TOKEN_COMMA = tokenizer.TK_KIND_COMMA
-TOKEN_OPEN_PAREN = tokenizer.TK_KIND_OPEN_PAREN
-TOKEN_CLOSE_PAREN = tokenizer.TK_KIND_CLOSE_PAREN
-TOKEN_OPEN_BRACKET = tokenizer.TK_KIND_OPEN_BRACKET
-TOKEN_CLOSE_BRACKET = tokenizer.TK_KIND_CLOSE_BRACKET
-TOKEN_OPEN_BRACE = tokenizer.TK_KIND_OPEN_BRACE
-TOKEN_CLOSE_BRACE = tokenizer.TK_KIND_CLOSE_BRACE
+TOKEN_COLON = tokenizer.KIND_COLON
+TOKEN_COMMA = tokenizer.KIND_COMMA
+TOKEN_OPEN_PAREN = tokenizer.KIND_OPEN_PAREN
+TOKEN_CLOSE_PAREN = tokenizer.KIND_CLOSE_PAREN
+TOKEN_OPEN_BRACKET = tokenizer.KIND_OPEN_BRACKET
+TOKEN_CLOSE_BRACKET = tokenizer.KIND_CLOSE_BRACKET
+TOKEN_OPEN_BRACE = tokenizer.KIND_OPEN_BRACE
+TOKEN_CLOSE_BRACE = tokenizer.KIND_CLOSE_BRACE
 	.section code, kind=code
 	.pub
 ; A0=writer.Frame,A1=current TKVM token,A2=validated package,A3=lookup callback.

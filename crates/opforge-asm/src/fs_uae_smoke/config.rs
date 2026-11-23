@@ -141,6 +141,12 @@ pub(super) fn rewrite_fs_uae_config_work_mount(
     let mut profile_keys = BTreeSet::new();
     for line in template_text.lines() {
         let trimmed = line.trim_start();
+        let key = trimmed.split_once('=').map(|(key, _)| key.trim());
+        // Test launches must not take the user's mouse, even if the saved
+        // template requests grabbing. Emit each override once below.
+        if matches!(key, Some("initial_input_grab" | "automatic_input_grab")) {
+            continue;
+        }
         if trimmed.starts_with("hard_drive_1") {
             lines.push(format!("hard_drive_1 = {work_mount_path}"));
             replaced_work_mount = true;
@@ -152,7 +158,6 @@ pub(super) fn rewrite_fs_uae_config_work_mount(
             ));
             replaced_zorro_memory = true;
         } else if memory_profile != FsUaeMemoryProfile::Existing {
-            let key = trimmed.split_once('=').map(|(key, _)| key.trim());
             // Presets can reset the pinned CPU/RAM; zero-sized addmem is a no-op.
             if memory_profile == FsUaeMemoryProfile::Budget8MiB68020
                 && matches!(
@@ -194,6 +199,8 @@ pub(super) fn rewrite_fs_uae_config_work_mount(
             }
         }
     }
+    lines.push("initial_input_grab = 0".to_string());
+    lines.push("automatic_input_grab = 0".to_string());
     let mut rewritten = lines.join("\n");
     rewritten.push('\n');
     rewritten
@@ -237,7 +244,7 @@ mod tests {
 
     #[test]
     fn rewrite_fs_uae_config_work_mount_replaces_hard_drive_1() {
-        let template = "[fs-uae]\nhard_drive_0 = /sys\nhard_drive_1 = /old/work\nzorro_iii_memory = 16384\nsave_disk = 0\n";
+        let template = "[fs-uae]\nhard_drive_0 = /sys\nhard_drive_1 = /old/work\nzorro_iii_memory = 16384\nsave_disk = 0\ninitial_input_grab = 1\nautomatic_input_grab = 1\n";
         let rewritten =
             rewrite_fs_uae_config_work_mount(template, "/new/work", FsUaeMemoryProfile::Existing);
 
@@ -246,6 +253,9 @@ mod tests {
         assert!(!rewritten.contains("hard_drive_1 = /old/work"));
         assert!(rewritten.contains("zorro_iii_memory = 65536"));
         assert!(!rewritten.contains("zorro_iii_memory = 16384"));
+        assert!(rewritten.contains("initial_input_grab = 0\n"));
+        assert!(rewritten.contains("automatic_input_grab = 0\n"));
+        assert!(!rewritten.contains("input_grab = 1"));
     }
 
     #[test]
@@ -257,6 +267,8 @@ mod tests {
         assert!(rewritten.contains("hard_drive_0 = /sys"));
         assert!(rewritten.contains("hard_drive_1 = /new/work"));
         assert!(rewritten.contains("zorro_iii_memory = 65536"));
+        assert!(rewritten.contains("initial_input_grab = 0\n"));
+        assert!(rewritten.contains("automatic_input_grab = 0\n"));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 mod handler;
 pub mod module;
 pub mod operand;
+mod package_programs;
 pub mod table;
 
 #[cfg(test)]

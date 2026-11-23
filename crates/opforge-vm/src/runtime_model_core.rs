@@ -9,17 +9,14 @@ use std::sync::Arc;
 use opcore::expr_vm::PortableExprBudgets;
 use opcore::tokenizer::{RegisterChecker, Tokenizer};
 use package::{
-    decode_hierarchy_chunks, decode_state_program, DecodedStateProgram, HierarchyChunks,
-    ModeSelectorDescriptor, OpcpuCodecError, SelectorProgramDescriptor, TokenCaseRule,
-    TokenizerVmDiagnosticMap, TokenizerVmLimits, TokenizerVmOpcode, TokenizerVmStreamMode,
-    DIAG_PARSER_OPASM_V2_SUBCALL_VERSION_MISMATCH, DIAG_PARSER_OPASM_V2_UNKNOWN_SUBCALL_CONTRACT,
-    EXPR_VM_OPCODE_VERSION_V1, EXVM_OPCODE_VERSION, OPERAND_RECORD_VM_VERSION_V1,
-    OPERAND_RECORD_VM_VERSION_V2, OPERAND_RECORD_VM_VERSION_V3, PARSER_AST_SCHEMA_ID_LINE_V1,
-    PARSER_GRAMMAR_ID_LINE_V1, PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-    SEMANTIC_VM_OPCODE_VERSION_V1, SEMANTIC_VM_OPCODE_VERSION_V2, SEMANTIC_VM_OPCODE_VERSION_V3,
-    SEMANTIC_VM_OPCODE_VERSION_V4, SEMANTIC_VM_OPCODE_VERSION_V5, SEMANTIC_VM_OPCODE_VERSION_V6,
-    SEMANTIC_VM_OPCODE_VERSION_V7, SEMANTIC_VM_OPCODE_VERSION_V8, TOKENIZER_VM_OPCODE_VERSION_V1,
-    TOKENIZER_VM_STREAM_VERSION_V1, VALUE_VM_OPCODE_VERSION_V1, VALUE_VM_OPCODE_VERSION_V2,
+    decode_hierarchy_chunks, decode_state_program, DecodedStateProgram, EncodingEndian,
+    HierarchyChunks, ModeSelectorDescriptor, OpcpuCodecError, SelectorProgramDescriptor,
+    SemanticProgramKind, TokenCaseRule, TokenizerVmDiagnosticMap, TokenizerVmLimits,
+    TokenizerVmOpcode, TokenizerVmStreamMode, DIAG_PARSER_OPASM_SUBCALL_VERSION_MISMATCH,
+    DIAG_PARSER_OPASM_UNKNOWN_SUBCALL_CONTRACT, ENCODING_VM_OPCODE_VERSION_V1,
+    EXPR_VM_OPCODE_VERSION_V1, EXVM_OPCODE_VERSION, PARSER_AST_SCHEMA_ID_LINE_V1,
+    PARSER_GRAMMAR_ID_LINE_V1, PARSER_VM_OPCODE_VERSION_V1, TOKENIZER_VM_OPCODE_VERSION_V1,
+    TOKENIZER_VM_STREAM_VERSION_V1, VALUE_VM_OPCODE_VERSION_V1,
 };
 use registry::registry::ModuleRegistry;
 use registry::registry::VmEncodeCandidate;
@@ -36,8 +33,7 @@ use crate::builder::{build_hierarchy_package_from_registry, HierarchyBuildError}
 use crate::bytecode::execute_program;
 use crate::encoding_vm::execute_encoding_program;
 use crate::fixup_vm::{
-    execute_fixup_program_for_version, PortableFixupContext, PortableFixupInput,
-    PortableFixupResult,
+    execute_fixup_program, PortableFixupContext, PortableFixupInput, PortableFixupResult,
 };
 use crate::operand_record_vm::{
     execute_operand_record_program_with_records as execute_operand_record_program_bytes,
@@ -62,6 +58,7 @@ use crate::runtime_model_types::{
 pub(crate) const RELOCATION_FREE_CANDIDATE_MARKER: &[u8] = &[0xff, b'O', b'F', 1];
 pub(crate) const UNREPRESENTED_RELOCATION_CANDIDATE_MARKER: &[u8] = &[0xff, b'O', b'F', 3];
 const OUTPUT_FIXUP_CANDIDATE_MARKER_PREFIX: &[u8] = &[0xff, b'O', b'F', 2];
+const OUTPUT_FIXUP_CANDIDATE_HEADER_BYTES: usize = 15;
 const MAX_OUTPUT_FIXUP_TARGET_BYTES: usize = 1024;
 
 pub(crate) fn output_fixup_candidate_marker(
@@ -70,12 +67,16 @@ pub(crate) fn output_fixup_candidate_marker(
     if fixup.target.len() > MAX_OUTPUT_FIXUP_TARGET_BYTES {
         return Err("portable output fixup target exceeds runtime limit".to_string());
     }
-    let mut marker = Vec::with_capacity(14 + fixup.target.len());
+    let mut marker = Vec::with_capacity(OUTPUT_FIXUP_CANDIDATE_HEADER_BYTES + fixup.target.len());
     marker.extend_from_slice(OUTPUT_FIXUP_CANDIDATE_MARKER_PREFIX);
     marker.extend_from_slice(&fixup.offset.to_be_bytes());
     marker.push(fixup.width);
     marker.push(match fixup.kind {
         crate::fixup_vm::PortableOutputFixupKind::Absolute => 0,
+    });
+    marker.push(match fixup.endian {
+        EncodingEndian::Big => 0,
+        EncodingEndian::Little => 1,
     });
     marker.extend_from_slice(&fixup.encoded_addend.to_be_bytes());
     marker.extend_from_slice(fixup.target.as_bytes());
@@ -88,7 +89,9 @@ fn decode_output_fixup_candidate_marker(
     if !marker.starts_with(OUTPUT_FIXUP_CANDIDATE_MARKER_PREFIX) {
         return Ok(None);
     }
-    if marker.len() < 14 || marker.len() - 14 > MAX_OUTPUT_FIXUP_TARGET_BYTES {
+    if marker.len() < OUTPUT_FIXUP_CANDIDATE_HEADER_BYTES
+        || marker.len() - OUTPUT_FIXUP_CANDIDATE_HEADER_BYTES > MAX_OUTPUT_FIXUP_TARGET_BYTES
+    {
         return Err(RuntimeBridgeError::Resolve(
             "malformed portable output fixup effect".to_string(),
         ));
@@ -103,8 +106,17 @@ fn decode_output_fixup_candidate_marker(
             ))
         }
     };
-    let encoded_addend = u32::from_be_bytes(marker[10..14].try_into().expect("fixed slice"));
-    let target = std::str::from_utf8(&marker[14..])
+    let endian = match marker[10] {
+        0 => EncodingEndian::Big,
+        1 => EncodingEndian::Little,
+        _ => {
+            return Err(RuntimeBridgeError::Resolve(
+                "unsupported portable output fixup byte order".to_string(),
+            ))
+        }
+    };
+    let encoded_addend = u32::from_be_bytes(marker[11..15].try_into().expect("fixed slice"));
+    let target = std::str::from_utf8(&marker[OUTPUT_FIXUP_CANDIDATE_HEADER_BYTES..])
         .map_err(|_| {
             RuntimeBridgeError::Resolve("invalid portable output fixup target".to_string())
         })?
@@ -118,6 +130,7 @@ fn decode_output_fixup_candidate_marker(
         offset,
         width,
         kind,
+        endian,
         target,
         encoded_addend,
     }))
@@ -128,7 +141,7 @@ fn is_candidate_effect_marker(bytes: &[u8]) -> bool {
         || bytes == UNREPRESENTED_RELOCATION_CANDIDATE_MARKER
         || bytes.starts_with(OUTPUT_FIXUP_CANDIDATE_MARKER_PREFIX)
 }
-use crate::runtime_portable_types::PortableTokenizeRequest;
+use crate::runtime_portable_types::{PortableTokenizeOutput, PortableTokenizeRequest};
 use crate::selector_vm::{execute_selector_program, PortableSelectorOutcome};
 use crate::state_vm::{self, PortableStateDirectiveOutcome, StateVmError};
 use crate::structured_encoding_vm::execute_structured_encoding_program;
@@ -201,8 +214,9 @@ pub struct RuntimeModelCore {
     pub dialect_registers: ScopedSymbolMap,
     pub register_encodings: HashMap<RegisterEncodingKey, PortableRegisterRef>,
     pub vm_programs: HashMap<VmProgramKey, Vec<u8>>,
-    pub semantic_programs: HashMap<SemanticProgramKey, (u16, Vec<u8>)>,
+    pub semantic_programs: HashMap<SemanticProgramKey, (SemanticProgramKind, Vec<u8>)>,
     pub value_programs: HashMap<ValueProgramKey, (u16, Vec<u8>)>,
+    pub operand_source_forms: Vec<package::OperandSourceFormDescriptor>,
     pub operand_record_programs: HashMap<OperandRecordProgramKey, (u16, Vec<u8>)>,
     pub selector_programs: HashMap<SelectorProgramKey, Vec<SelectorProgramDescriptor>>,
     pub state_programs: HashMap<StateProgramKey, DecodedStateProgram>,
@@ -254,10 +268,14 @@ impl RuntimeModelCore {
             semantic_programs,
             value_programs,
             operand_record_programs,
+            operand_source_forms,
             selector_programs,
             selectors,
             state_programs,
         } = chunks;
+        let mut operand_source_forms = operand_source_forms;
+        package::canonicalize_operand_source_forms(&mut operand_source_forms);
+        package::validate_operand_source_forms(&operand_source_forms)?;
         if let Some(properties) = cpu_execution_properties.as_deref() {
             package::validate_cpu_execution_properties_contract(properties, &cpus)?;
         }
@@ -297,7 +315,7 @@ impl RuntimeModelCore {
             let program_id = interner.intern(entry.id.as_str());
             scoped_semantic_programs.insert(
                 (owner_tag, owner_id, program_id),
-                (entry.opcode_version, entry.program),
+                (entry.kind, entry.program),
             );
         }
         let mut scoped_value_programs = HashMap::new();
@@ -548,6 +566,7 @@ impl RuntimeModelCore {
             semantic_programs: scoped_semantic_programs,
             value_programs: scoped_value_programs,
             operand_record_programs: scoped_operand_record_programs,
+            operand_source_forms,
             selector_programs: scoped_selector_programs,
             state_programs: scoped_state_programs,
             mode_selectors,
@@ -966,8 +985,17 @@ impl RuntimeModelCore {
         request: &PortableTokenizeRequest<'_>,
         vm_program: &RuntimeTokenizerVmProgram,
     ) -> Result<Vec<PortableToken>, RuntimeBridgeError> {
+        self.tokenize_with_vm_core_output(request, vm_program)
+            .map(|output| output.tokens)
+    }
+
+    pub fn tokenize_with_vm_core_output(
+        &self,
+        request: &PortableTokenizeRequest<'_>,
+        vm_program: &RuntimeTokenizerVmProgram,
+    ) -> Result<PortableTokenizeOutput, RuntimeBridgeError> {
         self.ensure_tokenizer_vm_program_compatible_for_assembler(vm_program)?;
-        self.tokenize_with_prevalidated_vm_core(request, vm_program)
+        self.tokenize_with_prevalidated_vm_core_output(request, vm_program)
     }
 
     pub fn tokenize_with_prevalidated_vm_core(
@@ -975,6 +1003,15 @@ impl RuntimeModelCore {
         request: &PortableTokenizeRequest<'_>,
         vm_program: &RuntimeTokenizerVmProgram,
     ) -> Result<Vec<PortableToken>, RuntimeBridgeError> {
+        self.tokenize_with_prevalidated_vm_core_output(request, vm_program)
+            .map(|output| output.tokens)
+    }
+
+    pub fn tokenize_with_prevalidated_vm_core_output(
+        &self,
+        request: &PortableTokenizeRequest<'_>,
+        vm_program: &RuntimeTokenizerVmProgram,
+    ) -> Result<PortableTokenizeOutput, RuntimeBridgeError> {
         if vm_program.state_entry_offsets.is_empty() {
             return Err(RuntimeBridgeError::Resolve(format!(
                 "{}: tokenizer VM state table is empty",
@@ -1293,12 +1330,13 @@ impl RuntimeModelCore {
                 }
                 TokenizerVmOpcode::ScanCoreToken => {
                     match vm_scan_next_core_token(request, stream.cursor(), &mut core_tokenizer)? {
-                        Some((portable, next_cursor)) => {
+                        (Some((portable, next_cursor)), _) => {
                             push_token(&mut tokens, portable)?;
                             stream.set_cursor(next_cursor);
                             current_byte = stream.current_byte();
                         }
-                        None => {
+                        (None, code_end) => {
+                            stream.record_code_end(code_end);
                             stream.set_cursor(stream.len());
                             current_byte = None;
                         }
@@ -1349,7 +1387,10 @@ impl RuntimeModelCore {
             }
         }
 
-        Ok(tokens)
+        Ok(PortableTokenizeOutput {
+            tokens,
+            code_end: stream.code_end(),
+        })
     }
 
     pub fn is_default_dispatch_tokenizer_vm_program(
@@ -1369,6 +1410,22 @@ impl RuntimeModelCore {
         token_policy: &RuntimeTokenPolicy,
         vm_program: &RuntimeTokenizerVmProgram,
     ) -> Result<Vec<PortableToken>, RuntimeBridgeError> {
+        self.tokenize_with_default_dispatch_core_output(
+            source_line,
+            line_num,
+            token_policy,
+            vm_program,
+        )
+        .map(|output| output.tokens)
+    }
+
+    pub fn tokenize_with_default_dispatch_core_output(
+        &self,
+        source_line: &str,
+        line_num: u32,
+        token_policy: &RuntimeTokenPolicy,
+        vm_program: &RuntimeTokenizerVmProgram,
+    ) -> Result<PortableTokenizeOutput, RuntimeBridgeError> {
         let bytes = source_line.as_bytes();
         let max_steps_per_line = vm_program
             .limits
@@ -1530,7 +1587,10 @@ impl RuntimeModelCore {
             consume_steps(1)?; // Jump loop
         }
 
-        Ok(tokens)
+        Ok(PortableTokenizeOutput {
+            tokens,
+            code_end: stream.code_end(),
+        })
     }
 
     pub fn parser_contract_for_resolved(
@@ -1709,7 +1769,7 @@ impl RuntimeModelCore {
                 ),
             ));
         }
-        if contract.opcode_version != PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT {
+        if contract.opcode_version != PARSER_VM_OPCODE_VERSION_V1 {
             return Err(RuntimeBridgeError::Diagnostic(
                 RuntimeBridgeDiagnostic::new(
                     error_code,
@@ -1836,7 +1896,7 @@ impl RuntimeModelCore {
         )
     }
 
-    pub fn ensure_parser_vm_v2_expr_subcall_contract_for_assembler(
+    pub fn ensure_statement_parser_vm_expr_subcall_contract_for_assembler(
         &self,
         cpu_id: &str,
         dialect_override: Option<&str>,
@@ -1845,8 +1905,8 @@ impl RuntimeModelCore {
         let Some(contract) = self.expr_parser_contract_for_resolved(&resolved) else {
             return Err(RuntimeBridgeError::Diagnostic(
                 RuntimeBridgeDiagnostic::new(
-                    DIAG_PARSER_OPASM_V2_UNKNOWN_SUBCALL_CONTRACT,
-                    "opasm v2 could not resolve an opcore expression parser contract",
+                    DIAG_PARSER_OPASM_UNKNOWN_SUBCALL_CONTRACT,
+                    "opasm could not resolve an opcore expression parser contract",
                     None,
                 ),
             ));
@@ -1854,9 +1914,9 @@ impl RuntimeModelCore {
         if contract.opcode_version != EXVM_OPCODE_VERSION {
             return Err(RuntimeBridgeError::Diagnostic(
                 RuntimeBridgeDiagnostic::new(
-                    DIAG_PARSER_OPASM_V2_SUBCALL_VERSION_MISMATCH,
+                    DIAG_PARSER_OPASM_SUBCALL_VERSION_MISMATCH,
                     format!(
-                        "opasm v2 expression sub-call opcode version mismatch ({} unsupported)",
+                        "opasm expression sub-call opcode version mismatch ({} unsupported)",
                         contract.opcode_version
                     ),
                     None,
@@ -2084,16 +2144,16 @@ impl RuntimeModelCore {
             let Some(owner_id) = owner_id else {
                 continue;
             };
-            let Some((opcode_version, program)) = self
+            let Some((kind, program)) = self
                 .semantic_programs
                 .get(&(owner_tag, owner_id, program_id))
             else {
                 continue;
             };
-            if *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V1 {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "unsupported semantic VM opcode version {opcode_version}"
-                )));
+            if *kind != SemanticProgramKind::Fixed {
+                return Err(RuntimeBridgeError::Resolve(
+                    "semantic program is not a fixed semantic VM program".into(),
+                ));
             }
             return Ok(execute_program(program, operands)?);
         }
@@ -2116,21 +2176,22 @@ impl RuntimeModelCore {
             let Some(owner_id) = owner_id else {
                 continue;
             };
-            let Some((opcode_version, program)) = self
+            let Some((kind, program)) = self
                 .semantic_programs
                 .get(&(owner_tag, owner_id, program_id))
             else {
                 continue;
             };
-            if *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V2
-                && *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V6
-                && *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V8
-            {
+            if *kind != SemanticProgramKind::Encoding {
                 return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not an encoding VM v2/v6/v8 program"
+                    "semantic program '{normalized_id}' is not an encoding VM program"
                 )));
             }
-            return Ok(execute_encoding_program(*opcode_version, program, inputs)?);
+            return Ok(execute_encoding_program(
+                ENCODING_VM_OPCODE_VERSION_V1,
+                program,
+                inputs,
+            )?);
         }
         Err(RuntimeBridgeError::Resolve(format!(
             "encoding program '{normalized_id}' is not defined for the resolved hierarchy"
@@ -2153,15 +2214,15 @@ impl RuntimeModelCore {
             let Some(owner_id) = owner_id else {
                 continue;
             };
-            let Some((opcode_version, program)) = self
+            let Some((kind, program)) = self
                 .semantic_programs
                 .get(&(owner_tag, owner_id, program_id))
             else {
                 continue;
             };
-            if *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V3 {
+            if *kind != SemanticProgramKind::StructuredEncoding {
                 return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not a structured encoding VM v3 program"
+                    "semantic program '{normalized_id}' is not a structured encoding VM program"
                 )));
             }
             return Ok(execute_structured_encoding_program(program, records)?);
@@ -2186,26 +2247,18 @@ impl RuntimeModelCore {
             let Some(owner_id) = owner_id else {
                 continue;
             };
-            let Some((opcode_version, program)) = self
+            let Some((kind, program)) = self
                 .semantic_programs
                 .get(&(owner_tag, owner_id, program_id))
             else {
                 continue;
             };
-            if !matches!(
-                *opcode_version,
-                SEMANTIC_VM_OPCODE_VERSION_V4 | SEMANTIC_VM_OPCODE_VERSION_V7
-            ) {
+            if *kind != SemanticProgramKind::Fixup {
                 return Err(RuntimeBridgeError::Resolve(format!(
                     "semantic program '{normalized_id}' is not a supported fixup VM program"
                 )));
             }
-            return Ok(execute_fixup_program_for_version(
-                *opcode_version,
-                program,
-                inputs,
-                context,
-            )?);
+            return Ok(execute_fixup_program(program, inputs, context)?);
         }
         Err(RuntimeBridgeError::Resolve(format!(
             "fixup program '{normalized_id}' is not defined for the resolved hierarchy"
@@ -2221,6 +2274,21 @@ impl RuntimeModelCore {
         request: PortableBranchRequest,
         context: PortableBranchContext,
     ) -> Result<PortableBranchResult, RuntimeBridgeError> {
+        let program = self.branch_program(resolved, program_id)?;
+        Ok(execute_branch_program(
+            program,
+            scalar_inputs,
+            target_inputs,
+            request,
+            context,
+        )?)
+    }
+
+    pub(crate) fn branch_program(
+        &self,
+        resolved: &ResolvedHierarchy,
+        program_id: &str,
+    ) -> Result<&[u8], RuntimeBridgeError> {
         let normalized_id = program_id.to_ascii_lowercase();
         let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
             RuntimeBridgeError::Resolve(format!("unknown branch program '{normalized_id}'"))
@@ -2229,24 +2297,18 @@ impl RuntimeModelCore {
             let Some(owner_id) = owner_id else {
                 continue;
             };
-            let Some((opcode_version, program)) = self
+            let Some((kind, program)) = self
                 .semantic_programs
                 .get(&(owner_tag, owner_id, program_id))
             else {
                 continue;
             };
-            if *opcode_version != SEMANTIC_VM_OPCODE_VERSION_V5 {
+            if *kind != SemanticProgramKind::Branch {
                 return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not a branch VM v5 program"
+                    "semantic program '{normalized_id}' is not a branch VM program"
                 )));
             }
-            return Ok(execute_branch_program(
-                program,
-                scalar_inputs,
-                target_inputs,
-                request,
-                context,
-            )?);
+            return Ok(program);
         }
         Err(RuntimeBridgeError::Resolve(format!(
             "branch program '{normalized_id}' is not defined for the resolved hierarchy"
@@ -2272,9 +2334,7 @@ impl RuntimeModelCore {
             else {
                 continue;
             };
-            if *opcode_version != VALUE_VM_OPCODE_VERSION_V1
-                && *opcode_version != VALUE_VM_OPCODE_VERSION_V2
-            {
+            if *opcode_version != VALUE_VM_OPCODE_VERSION_V1 {
                 return Err(RuntimeBridgeError::Resolve(format!(
                     "unsupported value VM opcode version {opcode_version}"
                 )));
@@ -2326,16 +2386,6 @@ impl RuntimeModelCore {
             else {
                 continue;
             };
-            if !matches!(
-                *schema_version,
-                OPERAND_RECORD_VM_VERSION_V1
-                    | OPERAND_RECORD_VM_VERSION_V2
-                    | OPERAND_RECORD_VM_VERSION_V3
-            ) {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "unsupported operand-record schema version {schema_version}"
-                )));
-            }
             return Ok(execute_operand_record_program_bytes(
                 *schema_version,
                 program,
@@ -2543,8 +2593,8 @@ fn vm_scan_next_core_token<'a>(
     request: &PortableTokenizeRequest<'a>,
     cursor: usize,
     tokenizer: &mut Option<Tokenizer<'a>>,
-) -> Result<Option<(PortableToken, usize)>, RuntimeBridgeError> {
-    tokenizer_runtime_utils::vm_scan_next_core_token(
+) -> Result<(Option<(PortableToken, usize)>, usize), RuntimeBridgeError> {
+    tokenizer_runtime_utils::vm_scan_next_core_token_with_end(
         request.source_line,
         request.line_num,
         cursor,

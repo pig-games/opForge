@@ -4,6 +4,7 @@
 	.module opforge.vm.prvm.packed_data
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.request as request
 	.include "../../debug/telemetry_macros.i"
 	.pub
 State	.struct
@@ -30,51 +31,18 @@ run	.block
 	beq.w invalidFrame
 	btst #0, d1
 	bne.w invalidFrame
-	cmpi.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
-	blo.w invalidFrame
 	movea.l a0, a4
-	cmpi.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a4)
-	bne.w invalidFrame
-	cmpi.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a4)
-	blo.w invalidFrame
-	cmpi.w #abi.PRVM_ENTRY_KIND_PACKED_DATA, abi.PRVM_FRAME_ENTRY_KIND(a4)
-	bne.w invalidFrame
-	tst.w abi.PRVM_FRAME_CALL_MODE(a4)
-	bne.w invalidFrame
-	cmpi.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a4)
+	moveq #abi.PRVM_ENTRY_KIND_PACKED_DATA, d1
+	jsr request.start
 	bne.w invalidFrame
 	tst.l abi.PRVM_FRAME_FLAGS(a4)
 	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_PTR(a4)
-	bne.w invalidFrame
-	tst.l abi.PRVM_FRAME_TOKEN_COUNT(a4)
-	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_RESULT_CAPACITY(a4), d0
-	bmi.w invalidFrame
-	move.l abi.PRVM_FRAME_SOURCE_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a6
-	move.l abi.PRVM_FRAME_SOURCE_LEN(a4), d6
-	cmpi.l #4, d6
-	blo.w invalidFrame
-	cmpi.l #256, d6
-	bhi.w invalidFrame
-	moveq #0, d0
-	move.b (a6), d0
-	addq.l #1, d0
-	cmp.l d6, d0
+	jsr request.packed
 	bne.w invalidFrame
 	move.b 1(a6), d0
 	andi.b #$c0, d0
 	bne.w invalidFrame
-	move.l abi.PRVM_FRAME_PROGRAM_PTR(a4), d0
-	beq.w invalidFrame
-	movea.l d0, a5
-	cmpi.l #16, abi.PRVM_FRAME_PROGRAM_LEN(a4)
+	cmpi.l #18, abi.PRVM_FRAME_PROGRAM_LEN(a4)
 	bne.w invalidProgram
 	cmpi.b #$93, (a5)
 	bne.w invalidProgram
@@ -83,16 +51,16 @@ run	.block
 	bne.w invalidProgram
 	cmpi.b #$94, 2(a5)
 	bne.w invalidProgram
-	cmpi.b #$95, 5(a5)
+	cmpi.b #$95, 7(a5)
 	bne.w invalidProgram
-	cmpi.b #$83, 14(a5)
+	cmpi.b #$83, 16(a5)
 	bne.w invalidProgram
-	tst.b 15(a5)
+	tst.b 17(a5)
 	bne.w invalidProgram
 	moveq #0, d0
-	move.b 12(a5), d0
+	move.b 14(a5), d0
 	lsl.w #8, d0
-	move.b 13(a5), d0
+	move.b 15(a5), d0
 	tst.w d0
 	beq.w invalidProgram
 wordWidthValid
@@ -119,9 +87,9 @@ clear
 	beq.w matchHead
 	cmpi.l #9, d6
 	blo.w matchHead
-	cmpi.b #1, 4(a6)
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, 4(a6)
 	bhi.w matchHead
-	cmpi.b #5, 8(a6)
+	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, 8(a6)
 	bne.w matchHead
 	moveq #9, d2
 	move.l #5, State.Prefix(a3)
@@ -134,9 +102,9 @@ matchHead
 	sub.l d2, d0
 	cmpi.l #5, d0
 	blo.w noMatch
-	cmpi.b #7, 0(a6, d2.l)
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, 0(a6, d2.l)
 	bne.w noMatch
-	cmpi.b #1, 1(a6, d2.l)
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, 1(a6, d2.l)
 	bhi.w noMatch
 	tst.b 4(a6, d2.l)
 	bne.w noMatch
@@ -149,7 +117,13 @@ matchHead
 	lsl.w #8, d1
 	move.b 4(a5), d1
 	cmp.w d1, d0
+	beq.w matched
+	move.b 5(a5), d1
+	lsl.w #8, d1
+	move.b 6(a5), d1
+	cmp.w d1, d0
 	bne.w noMatch
+matched
 	tst.l State.Prefix(a3)
 	beq.w operand
 	tst.b 7(a6)
@@ -169,33 +143,33 @@ scan
 	bne.w failure
 	moveq #0, d0
 	move.b 0(a6, d2.l), d0
-	cmpi.b #1, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, d0
 	bls.w nameToken
 	cmpi.b #abi.PRVM_TOKEN_KIND_NUMBER, d0
 	beq.w numberToken
 	cmpi.b #abi.PRVM_TOKEN_KIND_WIDE_NUMBER, d0
 	beq.w wideNumberToken
-	cmpi.b #3, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_STRING, d0
 	beq.w stringToken
-	cmpi.b #$81, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_COMPILED_EXPRESSION, d0
 	beq.w compiledToken
-	cmpi.b #$83, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_TYPED_EXPRESSION, d0
 	beq.w compiledToken  ; typed programs are opaque expression capsules too
-	cmpi.b #4, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, d0
 	beq.w commaToken
-	cmpi.b #14, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, d0
 	beq.w openToken
-	cmpi.b #15, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, d0
 	beq.w closeToken
-	cmpi.b #6, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_EQUAL, d0
 	beq.w singleToken
-	cmpi.b #7, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, d0
 	beq.w singleToken
-	cmpi.b #9, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPERATOR, d0
 	beq.w singleToken
-	cmpi.b #16, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPERATOR_FIRST, d0
 	blo.w tokenFailure
-	cmpi.b #39, d0
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPERATOR_LAST, d0
 	bhi.w tokenFailure
 singleToken
 	addq.l #1, d2
@@ -274,7 +248,7 @@ scanned
 	move.l d1, VALUES_BYTES(a3)
 	cmpi.l #4, d0
 	bne.w publishCheck
-	cmpi.b #1, 0(a6, d4.l)
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, 0(a6, d4.l)
 	bhi.w publishCheck
 	tst.b 3(a6, d4.l)
 	bne.w publishCheck
@@ -282,13 +256,13 @@ scanned
 	move.b 1(a6, d4.l), d0
 	lsl.w #8, d0
 	move.b 2(a6, d4.l), d0
-	moveq #6, d5
-	bsr.w unitId
-	beq.w byteWidth
 	moveq #8, d5
 	bsr.w unitId
-	beq.w wordWidth
+	beq.w byteWidth
 	moveq #10, d5
+	bsr.w unitId
+	beq.w wordWidth
+	moveq #12, d5
 	bsr.w unitId
 	bne.w publishCheck
 	moveq #4, d0
@@ -297,7 +271,7 @@ byteWidth
 	moveq #1, d0
 	bra.w fixedWidth
 wordWidth
-	moveq #12, d5
+	moveq #14, d5
 	bsr.w programId
 	move.l d1, d0
 fixedWidth
@@ -378,15 +352,6 @@ unitId	.block
 	rts
 	.bend  ; unitId
 ; One budget unit per envelope/match/token/publication/end operation.
-tick	.block
-	tst.l State.Budget(a3)
-	beq.w exhausted
-	subq.l #1, State.Budget(a3)
-	moveq #0, d0
-	rts
-exhausted
-	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
-	rts
-	.bend  ; tick
+	.include "packed_tick.i"
 	.endsection
 	.endmodule

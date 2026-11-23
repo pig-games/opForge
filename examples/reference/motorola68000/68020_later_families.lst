@@ -45,9 +45,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-far_target       1072      prv  lbl 
-helper           1070      prv  lbl 
-start            1000      prv  lbl 
+_68020_later_families.far_target  1072      prv  lbl 
+_68020_later_families.helper  1070      prv  lbl 
+_68020_later_families.start  1000      prv  lbl 
 
 Total memory is 118 bytes
 

@@ -3,6 +3,7 @@
 //! 45GS02 CPU implementation.
 
 pub mod instructions;
+pub mod package_programs;
 
 pub mod module;
 

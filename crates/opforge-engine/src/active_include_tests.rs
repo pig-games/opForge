@@ -36,10 +36,14 @@ fn assemble_with_depth(
     let pass1 = assembler.pass1(&lines);
     let mut listing = Vec::new();
     if pass1.errors == 0 {
-        assembler
-            .pass2(
-                &lines,
-                &mut asm::listing::ListingWriter::new(&mut listing, false),
+        let mut writer = asm::listing::ListingWriter::new(&mut listing, false);
+        let pass2 = assembler.pass2(&lines, &mut writer).unwrap();
+        let counts = listing_counts(&pass2, &prepared.source_map);
+        writer
+            .footer(
+                &counts,
+                assembler.symbols(),
+                assembler.image().num_entries(),
             )
             .unwrap();
     }
@@ -155,10 +159,7 @@ fn active_include_retains_preprocessor_error_origin() {
 fn active_include_rejects_cycles_and_module_discovery_changes() {
     for (body, message) in [
         (".include \"main.asm\"\n", "cycle"),
-        (
-            ".module introduced\n.endmodule\n",
-            "module discovery support",
-        ),
+        (".module introduced\n", "complete sibling module block"),
     ] {
         let provider = MemorySourceProvider::default()
             .with_file(
@@ -278,7 +279,7 @@ fn active_include_rejects_expanded_module_changes_but_ignores_inactive_changes()
         assembler.diagnostics.iter().any(|diagnostic| diagnostic
             .error
             .message()
-            .contains("module discovery support")),
+            .contains("complete sibling module block")),
         "{:?}",
         assembler.diagnostics
     );
@@ -369,4 +370,79 @@ fn active_include_depth_counts_the_originating_root() {
         assembler.diagnostics
     );
     assert!(assembler.binary_resource_dependencies().is_empty());
+}
+
+fn listing_source_line(listing: &str, source: &str) -> u32 {
+    let row = listing
+        .lines()
+        .find(|line| line.ends_with(source))
+        .unwrap_or_else(|| panic!("missing listing source {source:?}:\n{listing}"));
+    row[..row.len() - source.len()]
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn listing_hides_implicit_scope_wrappers_and_keeps_physical_root_lines() {
+    let provider = MemorySourceProvider::default()
+        .with_file("/virtual/main.asm", "; physical first line\n.byte 1\n");
+    let (assembler, _, listing) = assemble(&provider, &[]);
+    assert!(
+        assembler.diagnostics.is_empty(),
+        "{:?}",
+        assembler.diagnostics
+    );
+    assert!(!listing.contains(".module main"), "{listing}");
+    assert!(!listing.contains(".endmodule"), "{listing}");
+    assert_eq!(listing_source_line(&listing, "; physical first line"), 1);
+    assert_eq!(listing_source_line(&listing, ".byte 1"), 2);
+    assert!(
+        listing.contains("Lines: 2  Errors: 0  Warnings: 0"),
+        "{listing}"
+    );
+}
+
+#[test]
+fn listing_retains_explicit_scope_and_include_and_macro_physical_origins() {
+    let provider = MemorySourceProvider::default()
+        .with_file("/virtual/main.asm", ".module main\n; root\n.if 1\n.include \"leaf.inc\"\n.endif\nEMIT .macro\n.byte 3\n.endmacro\n.EMIT\n.endmodule\n")
+        .with_file("/virtual/leaf.inc", "; child\n.byte 2\n");
+    let (assembler, _, listing) = assemble(&provider, &[]);
+    assert!(
+        assembler.diagnostics.is_empty(),
+        "{:?}",
+        assembler.diagnostics
+    );
+    assert_eq!(listing_source_line(&listing, ".module main"), 1);
+    assert_eq!(listing_source_line(&listing, ".endmodule"), 10);
+    assert_eq!(listing_source_line(&listing, ".byte 2"), 2);
+    assert_eq!(listing_source_line(&listing, ".byte 3"), 7);
+}
+
+#[test]
+fn active_include_diagnostics_retain_physical_context_from_owned_source() {
+    let provider = MemorySourceProvider::default()
+        .with_file(
+            "/virtual/main.asm",
+            ".module main\n.if 1\n.include \"leaf.inc\"\n.endif\n.endmodule\n",
+        )
+        .with_file(
+            "/virtual/leaf.inc",
+            "; physical definition\n\n.bogus ; leaf sentinel\n",
+        );
+    let (mut assembler, _, _) = assemble(&provider, &[]);
+    let map = assembler
+        .acquired_source_map()
+        .expect("acquired include map");
+    let mut diagnostics = assembler.take_diagnostics();
+    remap_diagnostics_with_source_map(&mut diagnostics, &map);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.file.as_deref() == Some("/virtual/leaf.inc"))
+        .expect("include diagnostic");
+    assert_eq!(diagnostic.line, 3);
+    assert_eq!(diagnostic.source.as_deref(), Some(".bogus ; leaf sentinel"));
 }

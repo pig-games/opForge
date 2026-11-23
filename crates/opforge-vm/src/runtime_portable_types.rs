@@ -5,6 +5,7 @@
 use package::TokenizerVmStreamDescriptor;
 use registry::registry::VmEncodeCandidate;
 
+use crate::portable_contract::PortableToken;
 use crate::runtime_model_types::RuntimeTokenPolicy;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,14 @@ pub trait PortableInstructionAdapter: std::fmt::Debug {
     }
     fn mnemonic(&self) -> &str;
     fn vm_encode_candidates(&self) -> &[VmEncodeCandidate];
+}
+
+/// Tokens and the source byte boundary observed by tokenizer execution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortableTokenizeOutput {
+    pub tokens: Vec<PortableToken>,
+    /// First comment byte, or the complete source length when no comment was scanned.
+    pub code_end: usize,
 }
 
 /// Portable tokenization request envelope for runtime VM integration.

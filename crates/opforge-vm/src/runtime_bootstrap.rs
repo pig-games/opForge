@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const VM_RUNTIME_PACKAGE_ARTIFACT_RELATIVE_PATH: &str = "target/vm/opforge-vm-runtime.opasm";
+pub const CPU_SUPPORT_DIRECTORY: &str = "cpu-support";
+pub const CPU_SUPPORT_COMMON_PACKAGE: &str = "common.opasm";
 
 pub fn runtime_package_artifact_path_for_dir(base_dir: &Path) -> PathBuf {
     base_dir.join(VM_RUNTIME_PACKAGE_ARTIFACT_RELATIVE_PATH)

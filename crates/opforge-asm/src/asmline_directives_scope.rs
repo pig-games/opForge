@@ -320,6 +320,13 @@ impl<'a> AsmLine<'a> {
             );
         }
         self.pop_visibility();
+        if self.active_sources.configured() {
+            if let Some(module) = &self.symbol_scope.module_active {
+                self.active_sources
+                    .completed_modules
+                    .insert(module.to_ascii_lowercase());
+            }
+        }
         self.symbol_scope.module_active = None;
         self.symbol_scope.module_scope_depth = 0;
         LineStatus::Ok
@@ -357,6 +364,16 @@ impl<'a> AsmLine<'a> {
             self.symbol_scope
                 .scope_stack
                 .push_anonymous_with_kind(ScopeKind::Block);
+        }
+        if self.source_resources().is_some_and(|resources| {
+            resources
+                .borrow()
+                .origin(self.current_line_num)
+                .is_some_and(|origin| origin.is_macro_scope())
+        }) {
+            self.active_sources
+                .macro_scope_depths
+                .push(self.symbol_scope.scope_stack.depth());
         }
         let unit_index = if !matches!(self.profile_phase, AsmProfilePhase::Pass2)
             && !self.cond_stack.skipping()
@@ -632,10 +649,13 @@ impl<'a> AsmLine<'a> {
                 // Known schema dimensions use ordinary lexical bindings, not
                 // instruction operand placeholders. Forward dimensions still
                 // stabilize before any schema metadata can survive code pruning.
-                self.schema_layout_pending |= self.pass == 1
+                if self.pass == 1
                     && opcore::expression::expression_contains(expr, |node| {
                         matches!(node, Expr::Identifier(_, _) | Expr::Register(_, _))
-                    });
+                    })
+                {
+                    self.layout_retry_requested.set(true);
+                }
                 let saved_requirement = self.require_defined_symbols;
                 self.require_defined_symbols = true;
                 let size = self.eval_expr_for_non_negative_directive(expr, ".res field size");
@@ -820,6 +840,10 @@ impl<'a> AsmLine<'a> {
         match self.symbol_scope.scope_stack.pop_expected(expected) {
             Ok(()) => {
                 if expected == ScopeKind::Block {
+                    let closed_depth = self.symbol_scope.scope_stack.depth() + 1;
+                    if self.active_sources.macro_scope_depths.last() == Some(&closed_depth) {
+                        self.active_sources.macro_scope_depths.pop();
+                    }
                     if let Some((unit_index, previous_unit)) = self.block_unit_stack.pop() {
                         if let Some(index) = unit_index {
                             self.reachable_blocks[index].last_line = self.current_line_num;

@@ -51,7 +51,7 @@ class A6000HotspotTests(unittest.TestCase):
             bundles = self.exports(Path(directory), external=True)
             manifest, cases = hotspots.load_hotspot_cases(bundles[0], bundles[1:])
             runtime = manifest["runtime_package_file"]
-            self.assertEqual(runtime, "packages/m68020--motorola68k.bin")
+            self.assertEqual(runtime, runner.SELF_HOST_ARCHIVE)
             for case in cases:
                 self.assertEqual(case[2][runtime], (bundles[0] / runtime).read_bytes())
 

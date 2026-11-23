@@ -1,3 +1,4 @@
+use package::SemanticProgramKind;
 mod indexed_package;
 mod operand_routing;
 mod prepared_encoding;
@@ -5,7 +6,10 @@ mod target_callback_audit;
 mod tokenizer_fast_equivalence;
 
 use crate::branch_vm::{BranchVmError, PortableBranchContext, PortableBranchRequest};
-use crate::builder::{build_hierarchy_chunks_from_registry, build_hierarchy_package_from_registry};
+use crate::builder::{
+    build_hierarchy_chunks_from_registry, build_hierarchy_package_from_registry,
+    FAMILY_RUNTIME_PACKAGE_MAX_BYTES,
+};
 use crate::bytecode::{OP_EMIT_OPERAND, OP_EMIT_U8, OP_END};
 use crate::execution_model::{
     apply_token_policy_to_token, FamilyExprResolver, HierarchyExecutionModel,
@@ -74,7 +78,7 @@ use families::{
         package_programs as mos6502_value_programs, MOS6502FamilyHandler, Operand,
     },
     register_intel8080_family_stack, register_mos6502_family_stack,
-    register_motorola68000_family_stack, register_motorola6800_family_stack,
+    register_motorola68000_family_stack, register_motorola6800_family_stack, BUILTIN_FAMILY_STACKS,
 };
 use opcore::expr_vm::compile_core_expr_to_portable_program;
 use opcore::expr_vm::set_legacy_expr_compiler_failpoint_for_tests;
@@ -85,14 +89,12 @@ use opcore::parser::{
 use opcore::tokenizer::{ConditionalKind, Span, Token, TokenKind, Tokenizer};
 use package::{
     compile_branch_program, compile_encoding_program, compile_fixed_semantic_program,
-    compile_fixup_program, compile_numeric_encoding_program,
-    compile_parameterized_encoding_program, compile_selector_program,
-    compile_structured_encoding_program, default_token_policy_lexical_defaults,
-    encode_hierarchy_chunks_from_chunks, token_identifier_class, BranchCandidateSpec,
-    BranchProgramSpec, DiagnosticDescriptor, EncodingEndian, EncodingFieldSpec, EncodingStep,
-    ExprContractDescriptor, ExprDiagnosticMap, ExprParserContractDescriptor,
-    ExprParserDiagnosticMap, FixupBase, FixupEncodingStep, FixupRange, FixupTransform,
-    HierarchyChunks, ParserContractDescriptor, ParserDiagnosticMap, ParserVmOpcodeV2,
+    compile_fixup_program, compile_selector_program, compile_structured_encoding_program,
+    default_token_policy_lexical_defaults, encode_hierarchy_chunks_from_chunks,
+    token_identifier_class, BranchCandidateSpec, BranchProgramSpec, DiagnosticDescriptor,
+    EncodingEndian, EncodingFieldSpec, EncodingStep, ExprContractDescriptor, ExprDiagnosticMap,
+    ExprParserContractDescriptor, ExprParserDiagnosticMap, FixupBase, FixupEncodingStep,
+    FixupRange, HierarchyChunks, ParserContractDescriptor, ParserDiagnosticMap, ParserVmOpcode,
     ParserVmProgramDescriptor, PortableRelocationKind, RegisterClassProjection,
     SelectorProgramDescriptor, SelectorProgramMatcher, SelectorProgramOutcome,
     SemanticProgramDescriptor, StructuredEncodingStep, TokenCaseRule, TokenPolicyDescriptor,
@@ -101,11 +103,9 @@ use package::{
     DIAG_EXPR_BUDGET_EXCEEDED, DIAG_EXPR_EVAL_FAILURE, DIAG_EXPR_INVALID_OPCODE,
     DIAG_EXPR_INVALID_PROGRAM, DIAG_EXPR_STACK_DEPTH_EXCEEDED, DIAG_EXPR_STACK_UNDERFLOW,
     DIAG_EXPR_UNKNOWN_SYMBOL, DIAG_EXPR_UNSUPPORTED_FEATURE, DIAG_OPTHREAD_MISSING_VM_PROGRAM,
-    DIAG_PARSER_OPASM_V2_SUBCALL_VERSION_MISMATCH, DIAG_PARSER_OPASM_V2_UNKNOWN_SUBCALL_CONTRACT,
-    EXPR_VM_OPCODE_VERSION_V1, EXVM_OPCODE_VERSION, PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
-    SEMANTIC_VM_OPCODE_VERSION_V1, SEMANTIC_VM_OPCODE_VERSION_V2, SEMANTIC_VM_OPCODE_VERSION_V3,
-    SEMANTIC_VM_OPCODE_VERSION_V4, SEMANTIC_VM_OPCODE_VERSION_V5, SEMANTIC_VM_OPCODE_VERSION_V6,
-    SEMANTIC_VM_OPCODE_VERSION_V7, SEMANTIC_VM_OPCODE_VERSION_V8, TOKENIZER_VM_OPCODE_VERSION_V1,
+    DIAG_PARSER_OPASM_SUBCALL_VERSION_MISMATCH, DIAG_PARSER_OPASM_UNKNOWN_SUBCALL_CONTRACT,
+    EXPR_VM_OPCODE_VERSION_V1, EXVM_OPCODE_VERSION, PARSER_VM_OPCODE_VERSION_V1,
+    TOKENIZER_VM_OPCODE_VERSION_V1,
 };
 use registry::cpu::{CpuFamily, CpuType};
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult, FamilyHandler};
@@ -732,7 +732,7 @@ fn parser_contract_for_test(owner: ScopedOwner) -> ParserContractDescriptor {
         owner,
         grammar_id: "opforge.line.v1".to_string(),
         ast_schema_id: "opforge.ast.line.v1".to_string(),
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         max_ast_nodes_per_line: 512,
         diagnostics: ParserDiagnosticMap {
             unexpected_token: "otp001".to_string(),
@@ -746,67 +746,67 @@ fn parser_contract_for_test(owner: ScopedOwner) -> ParserContractDescriptor {
 fn parser_vm_program_for_test(owner: ScopedOwner) -> ParserVmProgramDescriptor {
     ParserVmProgramDescriptor {
         owner,
-        opcode_version: PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT,
+        opcode_version: PARSER_VM_OPCODE_VERSION_V1,
         program: vec![
-            ParserVmOpcodeV2::BeginStatement as u8,
-            ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-            ParserVmOpcodeV2::IsEol as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::BeginStatement as u8,
+            ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+            ParserVmOpcode::IsEol as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             8,
             0,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekAssignmentOperator as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekAssignmentOperator as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             14,
             0,
-            ParserVmOpcodeV2::FinishAssignment as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekStarOrg as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishAssignment as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekStarOrg as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             36,
             0,
-            ParserVmOpcodeV2::LoadInlineText as u8,
+            ParserVmOpcode::LoadInlineText as u8,
             4,
             b'.',
             b'o',
             b'r',
             b'g',
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ConsumeOperator as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ConsumeOperator as u8,
             0x02,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekKind as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekKind as u8,
             0x03,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             48,
             0,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetDotMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::Jump as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetDotMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::Jump as u8,
             51,
             0,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
         ],
     }
 }
@@ -1085,6 +1085,7 @@ fn intel_only_chunks() -> HierarchyChunks {
         semantic_programs: Vec::new(),
         value_programs: Vec::new(),
         operand_record_programs: Vec::new(),
+        operand_source_forms: Vec::new(),
         selector_programs: Vec::new(),
         state_programs: Vec::new(),
         selectors: Vec::new(),
@@ -1449,6 +1450,129 @@ fn vm_opasm_encode_instruction_from_exprs_stage_runs() {
     .expect("vm_opasm expr encode should succeed")
     .expect("vm_opasm expr encode should emit bytes");
     assert_eq!(bytes, vec![0xA9, 0x42]);
+}
+
+#[test]
+fn generated_rv32im_package_encodes_every_field_layout() {
+    let mut registry = registry::ModuleRegistry::new();
+    families::register_riscv32_family_stack(&mut registry);
+    let model = HierarchyExecutionModel::from_registry(&registry).unwrap();
+    let span = Span::default();
+    let reg = |name: &str| Expr::Identifier(name.into(), span);
+    let number = |value: i64| Expr::Number(value.to_string(), span);
+    let memory = |offset, base| {
+        Expr::Indirect(
+            Box::new(Expr::Tuple(vec![number(offset), reg(base)], span)),
+            span,
+        )
+    };
+    let ctx = TestAssemblerContext::new();
+    for (mnemonic, operands, expected) in [
+        ("lui", vec![reg("fp"), number(-524288)], 0x8000_0437_u32),
+        ("addi", vec![reg("a0"), reg("a1"), number(-2048)], 0x8005_8513),
+        ("srai", vec![reg("a0"), reg("a1"), number(31)], 0x41f5_d513),
+        ("mul", vec![reg("a2"), reg("a0"), reg("a1")], 0x02b5_0633),
+        ("lw", vec![reg("a0"), memory(-2048, "sp")], 0x8001_2503),
+        ("sw", vec![reg("x31"), memory(2047, "sp")], 0x7ff1_2fa3),
+        ("beq", vec![reg("fp"), reg("s0"), number(-4096)], 0x8084_0063),
+        ("jal", vec![reg("ra"), number(-1048576)], 0x8000_00ef),
+        ("fence", vec![number(0), number(15)], 0x00f0_000f),
+        ("ecall", vec![], 0x0000_0073),
+    ] {
+        let output = model
+            .encode_source_instruction_from_exprs_with_effects("rv32i", None, mnemonic, &operands, &ctx)
+            .unwrap_or_else(|error| panic!("{mnemonic}: {error}"))
+            .unwrap_or_else(|| panic!("package has no instruction for {mnemonic}"));
+        assert_eq!(output.0, expected.to_le_bytes(), "{mnemonic}");
+    }
+}
+
+#[test]
+fn generated_rv32im_package_reports_structural_diagnostics() {
+    let mut registry = registry::ModuleRegistry::new();
+    families::register_riscv32_family_stack(&mut registry);
+    let model = HierarchyExecutionModel::from_registry(&registry).unwrap();
+    let first = Span {
+        line: 4,
+        col_start: 10,
+        col_end: 12,
+    };
+    let second = Span {
+        line: 4,
+        col_start: 14,
+        col_end: 16,
+    };
+    let base = Span {
+        line: 4,
+        col_start: 18,
+        col_end: 22,
+    };
+    let reg = |name: &str, span| Expr::Identifier(name.into(), span);
+    let number = |value: &str, span| Expr::Number(value.into(), span);
+    let scaled_base = Expr::Binary {
+        op: opcore::parser::BinaryOp::Multiply,
+        left: Box::new(reg("sp", base)),
+        right: Box::new(number("1", base)),
+        span: base,
+    };
+    let scaled_memory = Expr::Indirect(
+        Box::new(Expr::Tuple(vec![number("4", second), scaled_base], second)),
+        second,
+    );
+    for (mnemonic, operands, expected, span) in [
+        (
+            "lw",
+            vec![reg("a0", first), reg("sp", second)],
+            "expected offset(base-register) memory operand for lw",
+            second,
+        ),
+        (
+            "lw",
+            vec![reg("a0", first), scaled_memory],
+            "expected RV32I register for lw",
+            base,
+        ),
+        (
+            "mul",
+            vec![reg("x32", first), reg("a0", second), reg("a1", base)],
+            "invalid RV32I register x32 for mul",
+            first,
+        ),
+        (
+            "mul",
+            vec![reg("a0", first), reg("a1", second)],
+            "mul requires 3 operands",
+            first,
+        ),
+        (
+            "ecall",
+            vec![number("1", first)],
+            "ecall does not accept operands",
+            first,
+        ),
+        (
+            "amoadd.w",
+            vec![reg("a0", first)],
+            "unsupported RV32I mnemonic amoadd.w",
+            first,
+        ),
+    ] {
+        let error = model
+            .encode_source_instruction_from_exprs_with_effects(
+                "rv32i",
+                None,
+                mnemonic,
+                &operands,
+                &TestAssemblerContext::new(),
+            )
+            .expect_err("malformed RV32IM instruction must fail");
+        assert_eq!(error.to_string(), expected);
+        let crate::runtime_error::RuntimeBridgeError::InstructionDiagnostic(diagnostic) = error
+        else {
+            panic!("expected an instruction diagnostic");
+        };
+        assert_eq!(diagnostic.span, Some(span));
+    }
 }
 
 #[test]
@@ -2041,10 +2165,7 @@ fn execution_model_from_registry_exposes_default_family_parser_contract() {
         .expect("parser contract should resolve");
     assert_eq!(contract.grammar_id, "opforge.line.v1");
     assert_eq!(contract.ast_schema_id, "opforge.ast.line.v1");
-    assert_eq!(
-        contract.opcode_version,
-        PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT
-    );
+    assert_eq!(contract.opcode_version, PARSER_VM_OPCODE_VERSION_V1);
 }
 
 #[test]
@@ -2192,7 +2313,7 @@ fn execution_model_parser_vm_program_resolution_prefers_dialect_then_cpu_then_fa
         )));
     let mut dialect_program =
         parser_vm_program_for_test(ScopedOwner::Dialect("transparent".to_string()));
-    dialect_program.program = vec![ParserVmOpcodeV2::Fail as u8, ParserVmOpcodeV2::End as u8];
+    dialect_program.program = vec![ParserVmOpcode::Fail as u8, ParserVmOpcode::End as u8];
     chunks.parser_vm_programs.push(dialect_program);
 
     let model = HierarchyExecutionModel::from_chunks(chunks).expect("execution model build");
@@ -2202,7 +2323,7 @@ fn execution_model_parser_vm_program_resolution_prefers_dialect_then_cpu_then_fa
         .expect("parser vm program should resolve");
     assert_eq!(
         program.program,
-        vec![ParserVmOpcodeV2::Fail as u8, ParserVmOpcodeV2::End as u8]
+        vec![ParserVmOpcode::Fail as u8, ParserVmOpcode::End as u8]
     );
 }
 
@@ -2215,72 +2336,69 @@ fn execution_model_from_registry_exposes_default_family_parser_vm_program() {
         .resolve_parser_vm_program("m6502", None)
         .expect("parser vm program resolution")
         .expect("parser vm program should resolve");
-    assert_eq!(
-        program.opcode_version,
-        PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT
-    );
+    assert_eq!(program.opcode_version, PARSER_VM_OPCODE_VERSION_V1);
     assert_eq!(
         program.program,
         vec![
-            ParserVmOpcodeV2::BeginStatement as u8,
-            ParserVmOpcodeV2::ParseOptionalLeadingLabel as u8,
-            ParserVmOpcodeV2::IsEol as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::BeginStatement as u8,
+            ParserVmOpcode::ParseOptionalLeadingLabel as u8,
+            ParserVmOpcode::IsEol as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             8,
             0,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekAssignmentOperator as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekAssignmentOperator as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             14,
             0,
-            ParserVmOpcodeV2::FinishAssignment as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekStarOrg as u8,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::FinishAssignment as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekStarOrg as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             36,
             0,
-            ParserVmOpcodeV2::LoadInlineText as u8,
+            ParserVmOpcode::LoadInlineText as u8,
             4,
             b'.',
             b'o',
             b'r',
             b'g',
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ConsumeOperator as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ConsumeOperator as u8,
             0x02,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8,
-            ParserVmOpcodeV2::PeekKind as u8,
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8,
+            ParserVmOpcode::PeekKind as u8,
             0x03,
-            ParserVmOpcodeV2::JumpIfFalse as u8,
+            ParserVmOpcode::JumpIfFalse as u8,
             48,
             0,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetDotMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::Jump as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetDotMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::Jump as u8,
             51,
             0,
-            ParserVmOpcodeV2::LoadIdentifier as u8,
-            ParserVmOpcodeV2::SetMnemonic as u8,
-            ParserVmOpcodeV2::Advance as u8,
-            ParserVmOpcodeV2::ScanTopLevelCommaBoundaries as u8,
-            ParserVmOpcodeV2::ParseOperandExprRange as u8,
+            ParserVmOpcode::LoadIdentifier as u8,
+            ParserVmOpcode::SetMnemonic as u8,
+            ParserVmOpcode::Advance as u8,
+            ParserVmOpcode::ScanTopLevelCommaBoundaries as u8,
+            ParserVmOpcode::ParseOperandExprRange as u8,
             0xFF,
             0xFF,
             0xFF,
             0xFF,
-            ParserVmOpcodeV2::FinishLine as u8,
-            ParserVmOpcodeV2::End as u8
+            ParserVmOpcode::FinishLine as u8,
+            ParserVmOpcode::End as u8
         ]
     );
 }
@@ -2423,7 +2541,7 @@ fn execution_model_validate_parser_contract_for_assembler_rejects_incompatible_o
     let mut chunks =
         build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
     let mut cpu_contract = parser_contract_for_test(ScopedOwner::Cpu("m6502".to_string()));
-    cpu_contract.opcode_version = PARSER_VM_OPCODE_VERSION_V2_OPASM_STATEMENT.saturating_add(1);
+    cpu_contract.opcode_version = PARSER_VM_OPCODE_VERSION_V1.saturating_add(1);
     chunks.parser_contracts.push(cpu_contract);
     let model = HierarchyExecutionModel::from_chunks(chunks).expect("execution model build");
     let err = model
@@ -2482,7 +2600,7 @@ fn execution_model_parse_expression_for_assembler_certified_path_bypasses_core_p
 }
 
 #[test]
-fn parser_vm_v2_parity_exvm_operand_expr_range_preserves_wrappers_with_core_failpoint() {
+fn statement_parser_vm_parity_exvm_operand_expr_range_preserves_wrappers_with_core_failpoint() {
     struct FailpointReset;
 
     impl Drop for FailpointReset {
@@ -4137,12 +4255,12 @@ fn execution_model_expr_parser_contract_resolution_prefers_dialect_then_cpu_then
 }
 
 #[test]
-fn execution_model_parser_vm_v2_expr_subcall_contract_validation_is_runtime_mediated() {
+fn execution_model_statement_parser_vm_expr_subcall_contract_validation_is_runtime_mediated() {
     let registry = mos6502_family_registry();
     let model = HierarchyExecutionModel::from_registry(&registry).expect("execution model build");
     model
-        .ensure_parser_vm_v2_expr_subcall_contract_for_assembler("m6502", None)
-        .expect("default expression parser contract should support opasm v2 subcalls");
+        .ensure_statement_parser_vm_expr_subcall_contract_for_assembler("m6502", None)
+        .expect("default expression parser contract should support opasm subcalls");
 
     let mut chunks =
         build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
@@ -4150,11 +4268,11 @@ fn execution_model_parser_vm_v2_expr_subcall_contract_validation_is_runtime_medi
     let missing_model =
         HierarchyExecutionModel::from_chunks(chunks).expect("execution model build");
     let err = missing_model
-        .ensure_parser_vm_v2_expr_subcall_contract_for_assembler("m6502", None)
+        .ensure_statement_parser_vm_expr_subcall_contract_for_assembler("m6502", None)
         .expect_err("missing expression parser contract should reject v2 subcall");
     assert!(err
         .to_string()
-        .contains(DIAG_PARSER_OPASM_V2_UNKNOWN_SUBCALL_CONTRACT));
+        .contains(DIAG_PARSER_OPASM_UNKNOWN_SUBCALL_CONTRACT));
 
     let mut chunks =
         build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
@@ -4165,11 +4283,11 @@ fn execution_model_parser_vm_v2_expr_subcall_contract_validation_is_runtime_medi
     let mismatch_model =
         HierarchyExecutionModel::from_chunks(chunks).expect("execution model build");
     let err = mismatch_model
-        .ensure_parser_vm_v2_expr_subcall_contract_for_assembler("m6502", None)
+        .ensure_statement_parser_vm_expr_subcall_contract_for_assembler("m6502", None)
         .expect_err("expression parser contract version mismatch should reject v2 subcall");
     assert!(err
         .to_string()
-        .contains(DIAG_PARSER_OPASM_V2_SUBCALL_VERSION_MISMATCH));
+        .contains(DIAG_PARSER_OPASM_SUBCALL_VERSION_MISMATCH));
 }
 
 #[test]
@@ -6578,7 +6696,6 @@ fn generic_selector_runtime_guardrails_allow_family_owned_adapters_only() {
     for term in [
         "parse_postincrement_operand",
         "parse_predecrement_operand",
-        "parse_register_pair_operand",
         "is_m68k_tex_mnemonic",
     ] {
         assert!(
@@ -6590,6 +6707,23 @@ fn generic_selector_runtime_guardrails_allow_family_owned_adapters_only() {
             "generic vm_opasm runtime should not regain family-owned M68K term {term}"
         );
     }
+
+    for migrated in [
+        "parse_register_pair_operand",
+        "is_m68k_cas2_mnemonic",
+        "is_m68k_long_divide_pair_mnemonic",
+    ] {
+        assert!(
+            !m68k_operand_surface.contains(migrated),
+            "retired pair callback remains: {migrated}"
+        );
+        assert!(
+            !generic_vm_opasm.contains(migrated),
+            "pair callback moved into generic parsing: {migrated}"
+        );
+    }
+    assert!(generic_execution_model.contains("package::lower_operand_source_forms"));
+    assert!(generic_vm_opasm.contains("crate::operand_surface_vm::execute"));
 
     assert!(
         generic_execution_model.contains("parse_runtime_operand_surface_expr"),
@@ -6651,6 +6785,30 @@ fn execution_model_encodes_m65c02_instruction_from_expr_operands() {
         .encode_instruction_from_exprs("65c02", None, "BRA", &operands, &ctx)
         .expect("vm expr encode should succeed");
     assert_eq!(bytes, Some(vec![0x80, 0x02]));
+}
+
+#[test]
+fn m65816_package_width_guards_select_scalar_width_and_diagnostic() {
+    let registry = mos6502_family_registry();
+    let model = HierarchyExecutionModel::from_registry(&registry).unwrap();
+    let span = Span::default();
+    let operand = |value: &str| [Expr::Immediate(Box::new(Expr::Number(value.into(), span)), span)];
+    let mut ctx = TestAssemblerContext::new();
+    let encode = |mnemonic, value, ctx: &TestAssemblerContext| {
+        model.encode_instruction_from_exprs("65816", None, mnemonic, &operand(value), ctx)
+    };
+    assert_eq!(encode("BIT", "18", &ctx).unwrap(), Some(vec![0x89, 18]));
+    assert!(encode("LDA", "4660", &ctx).unwrap_err().to_string()
+        .contains("Accumulator immediate value 4660 out of range (0-255) in 8-bit mode"));
+
+    use families::m65816::state::{ACCUMULATOR_8BIT_KEY, EMULATION_MODE_KEY, INDEX_8BIT_KEY};
+    ctx.cpu_flags.insert(ACCUMULATOR_8BIT_KEY.into(), 0);
+    assert_eq!(encode("LDA", "4660", &ctx).unwrap(), Some(vec![0xa9, 0x34, 0x12]));
+    assert_eq!(encode("LDX", "18", &ctx).unwrap(), Some(vec![0xa2, 18]));
+    ctx.cpu_flags.insert(INDEX_8BIT_KEY.into(), 0);
+    assert_eq!(encode("LDX", "4660", &ctx).unwrap(), Some(vec![0xa2, 0x34, 0x12]));
+    ctx.cpu_flags.insert(EMULATION_MODE_KEY.into(), 1);
+    assert_eq!(encode("LDA", "18", &ctx).unwrap(), Some(vec![0xa9, 18]));
 }
 
 #[test]
@@ -6784,6 +6942,124 @@ fn execution_model_intel_expr_resolver_encodes_matching_mvi_program() {
         .encode_instruction_from_exprs("8085", None, "MVI", &operands, &ctx)
         .expect("intel expr resolver should encode MVI");
     assert_eq!(bytes, Some(vec![0x3E, 0x42]));
+}
+
+#[test]
+fn serialized_zilog_byte_load_matrix_matches_canonical_tables() {
+    use crate::binary_source_package::{BinarySourcePackage, CandidateRecipe, Projection};
+    use crate::runtime_model_core::RuntimeModelCore;
+    use families::intel8080::FAMILY_INSTRUCTION_TABLE;
+
+    let bytes = build_hierarchy_package_from_registry(&parity_registry()).unwrap();
+    let model = RuntimeModelCore::from_package_bytes(&bytes).unwrap();
+    let resolved = model.resolve_pipeline("z80", Some("zilog")).unwrap();
+    let package = BinarySourcePackage::prepare(&model, &resolved).unwrap();
+    let names = &package.names;
+    let inputs_for = |program_name| {
+        package
+            .candidates
+            .iter()
+            .filter_map(move |candidate| match &candidate.recipe {
+                CandidateRecipe::SemanticInputs { program, inputs }
+                    if names[usize::from(*program)] == program_name =>
+                {
+                    Some(inputs.as_slice())
+                }
+                _ => None,
+            })
+    };
+    let byte_moves = inputs_for("enc.intel8080.byte-move").collect::<Vec<_>>();
+    let byte_loads = inputs_for("enc.intel8080.byte-load").collect::<Vec<_>>();
+    assert_eq!(byte_moves.len(), 3);
+    assert_eq!(byte_loads.len(), 2);
+
+    let register = |name| {
+        model
+            .register_encoding_for_resolved(&resolved, name)
+            .unwrap()
+    };
+    for row in FAMILY_INSTRUCTION_TABLE {
+        match row.mnemonic {
+            "MOV" => {
+                let dest = register(row.reg1);
+                let source = register(row.reg2);
+                assert!(byte_moves.contains(
+                    &[
+                        Projection::Register {
+                            operand: 0,
+                            class: dest.class
+                        },
+                        Projection::Register {
+                            operand: 1,
+                            class: source.class
+                        },
+                    ]
+                    .as_slice()
+                ));
+                assert_eq!(
+                    model
+                        .execute_encoding_program(
+                            &resolved,
+                            "enc.intel8080.byte-move",
+                            &[i64::from(dest.index), i64::from(source.index)]
+                        )
+                        .unwrap(),
+                    [row.opcode],
+                );
+            }
+            "MVI" => {
+                let dest = register(row.reg1);
+                assert!(byte_loads.contains(
+                    &[
+                        Projection::Register {
+                            operand: 0,
+                            class: dest.class
+                        },
+                        Projection::ScalarExpression(1),
+                    ]
+                    .as_slice()
+                ));
+                for (value, expected) in [(0, 0), (0x123, 0x23), (-1, 0xff)] {
+                    assert_eq!(
+                        model
+                            .execute_encoding_program(
+                                &resolved,
+                                "enc.intel8080.byte-load",
+                                &[i64::from(dest.index), value]
+                            )
+                            .unwrap(),
+                        [row.opcode, expected],
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    let memory = register("M");
+    assert!(!byte_moves.contains(
+        &[
+            Projection::Register {
+                operand: 0,
+                class: memory.class
+            },
+            Projection::Register {
+                operand: 1,
+                class: memory.class
+            },
+        ]
+        .as_slice()
+    ));
+    let intel = model.resolve_pipeline("z80", Some("intel8080")).unwrap();
+    let package = BinarySourcePackage::prepare(&model, &intel).unwrap();
+    assert!(package.candidates.iter().all(|candidate| {
+        match &candidate.recipe {
+            CandidateRecipe::SemanticInputs { program, .. } => !matches!(
+                package.names[usize::from(*program)].as_str(),
+                "enc.intel8080.byte-move" | "enc.intel8080.byte-load"
+            ),
+            _ => true,
+        }
+    }));
 }
 
 #[test]
@@ -8153,13 +8429,13 @@ fn execution_model_runs_fixed_semantics_from_serialized_package_across_families(
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             id: "fixed.nop".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: compile_fixed_semantic_program(&[0x4e, 0x71]),
         },
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "fixed.nop".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V1,
+            kind: SemanticProgramKind::Fixed,
             program: compile_fixed_semantic_program(&[0xea]),
         },
     ];
@@ -8216,14 +8492,14 @@ fn serialized_encoding_programs_own_fields_endian_displacements_and_overflow() {
         build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == m68k_value_programs::ENCODING_TRAP_VECTOR
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V2
+            && program.kind == SemanticProgramKind::Encoding
     }));
     chunks.semantic_programs.extend([
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             id: "encoding.parameterized-register".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V6,
-            program: compile_parameterized_encoding_program(&[EncodingStep::InputFields {
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
                 base_input: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
@@ -8240,7 +8516,7 @@ fn serialized_encoding_programs_own_fields_endian_displacements_and_overflow() {
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             id: "encoding.displacement-word".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V2,
+            kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[EncodingStep::Scalar {
                 input: 0,
                 width: 2,
@@ -8253,7 +8529,7 @@ fn serialized_encoding_programs_own_fields_endian_displacements_and_overflow() {
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("mos6502".to_string()),
             id: "encoding.immediate-word".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V2,
+            kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[
                 EncodingStep::Literal {
                     value: 0xea,
@@ -8273,8 +8549,8 @@ fn serialized_encoding_programs_own_fields_endian_displacements_and_overflow() {
         SemanticProgramDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             id: "encoding.integer-ieee754".to_string(),
-            opcode_version: SEMANTIC_VM_OPCODE_VERSION_V8,
-            program: compile_numeric_encoding_program(&[
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[
                 EncodingStep::IntegerToIeee754 {
                     input: 0,
                     width: 4,
@@ -8444,7 +8720,7 @@ fn serialized_structured_encoding_programs_match_family_oracles_without_callback
         build_hierarchy_chunks_from_registry(&registry).expect("structured hierarchy chunks");
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == m68k_value_programs::ENCODING_BIT_FIELD
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V3
+            && program.kind == SemanticProgramKind::StructuredEncoding
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == m68080_record_programs::ENCODING_AMMX_GROUP
@@ -8453,7 +8729,7 @@ fn serialized_structured_encoding_programs_match_family_oracles_without_callback
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("mos6502".to_string()),
         id: "enc.mask-le".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V3,
+        kind: SemanticProgramKind::StructuredEncoding,
         program: compile_structured_encoding_program(&[StructuredEncodingStep::RegisterMask {
             record: 0,
             width: 2,
@@ -8793,16 +9069,16 @@ fn serialized_fixup_programs_match_pc_relative_deferred_relocation_and_cross_fam
         build_hierarchy_chunks_from_registry(&registry).expect("fixup hierarchy chunks");
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == m68k_value_programs::FIXUP_PC_WORD
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V4
+            && program.kind == SemanticProgramKind::Fixup
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == mos6502_value_programs::FIXUP_RELATIVE_BYTE
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V4
+            && program.kind == SemanticProgramKind::Fixup
     }));
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("mos6502".to_string()),
         id: "fix.reject".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V4,
+        kind: SemanticProgramKind::Fixup,
         program: compile_fixup_program(&[FixupEncodingStep {
             input: 0,
             width: 1,
@@ -8811,7 +9087,7 @@ fn serialized_fixup_programs_match_pc_relative_deferred_relocation_and_cross_fam
             range: FixupRange::Unsigned,
             unresolved: UnresolvedValuePolicy::Reject,
             relocation: PortableRelocationKind::None,
-            transform: FixupTransform::Identity,
+            transform: None,
         }])
         .expect("compile reject fixup"),
     });
@@ -8993,12 +9269,10 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("680x0 package chunks");
     assert!(chunks.semantic_programs.iter().any(|program| {
-        program.id == "fix.m68080.long-counter"
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V7
+        program.id == "fix.m68080.long-counter" && program.kind == SemanticProgramKind::Fixup
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
-        program.id == "fix.m68080.extended-short"
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V7
+        program.id == "fix.m68080.extended-short" && program.kind == SemanticProgramKind::Fixup
     }));
     let bytes = encode_hierarchy_chunks_from_chunks(&chunks).expect("serialize 680x0 package");
     drop(chunks);
@@ -9142,19 +9416,21 @@ fn serialized_branch_programs_match_width_convergence_and_cross_family_oracles()
         build_hierarchy_chunks_from_registry(&registry).expect("branch hierarchy chunks");
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.id == m68k_value_programs::BRANCH_SIZED
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V5
+            && program.kind == SemanticProgramKind::Branch
     }));
     chunks.semantic_programs.push(SemanticProgramDescriptor {
         owner: ScopedOwner::Family("mos6502".to_string()),
         id: "branch.single".to_string(),
-        opcode_version: SEMANTIC_VM_OPCODE_VERSION_V5,
+        kind: SemanticProgramKind::Branch,
         program: compile_branch_program(&BranchProgramSpec {
             opcode_input: 0,
             target_input: 0,
             unresolved_candidate: 7,
+            project_provisional_target: false,
             candidates: vec![BranchCandidateSpec {
                 id: 7,
                 automatic_classes: 1,
+                opcode_override: Some(0xd3),
                 suffix: vec![],
                 displacement_width: 1,
                 endian: EncodingEndian::Little,
@@ -9375,9 +9651,9 @@ fn serialized_branch_programs_match_width_convergence_and_cross_family_oracles()
                 baseline_auto,
                 context,
             )
-            .expect("reuse candidate-width VM for MOS")
+            .expect("reuse candidate-width VM for MOS with an opcode override")
             .bytes,
-        mos_oracle
+        [0xd3, mos_oracle[1]]
     );
 
     assert!(matches!(
@@ -9589,22 +9865,22 @@ fn serialized_all_family_adoptions_match_existing_scalar_record_and_encoding_ora
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.owner == ScopedOwner::Family("intel8080".to_string())
             && program.id == intel8080_package_programs::ENCODING_RESTART_VECTOR
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V2
+            && program.kind == SemanticProgramKind::Encoding
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.owner == ScopedOwner::Cpu("z80".to_string())
             && program.id == intel8080_package_programs::FIXUP_Z80_RELATIVE_BYTE
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V4
+            && program.kind == SemanticProgramKind::Fixup
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.owner == ScopedOwner::Family("motorola6800".to_string())
             && program.id == m6800_package_programs::ENCODING_REGISTER_PAIR
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V3
+            && program.kind == SemanticProgramKind::StructuredEncoding
     }));
     assert!(chunks.semantic_programs.iter().any(|program| {
         program.owner == ScopedOwner::Family("mos6502".to_string())
             && program.id == mos6502_value_programs::ENCODING_UNSIGNED_WORD
-            && program.opcode_version == SEMANTIC_VM_OPCODE_VERSION_V2
+            && program.kind == SemanticProgramKind::Encoding
     }));
     let bytes = encode_hierarchy_chunks_from_chunks(&chunks)
         .expect("serialize all-family package adoptions");
@@ -9986,7 +10262,11 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 28);
+    assert_eq!(chunks.value_programs.len(), 36);
+    assert!(chunks
+        .value_programs
+        .iter()
+        .all(|program| program.opcode_version == package::VALUE_VM_OPCODE_VERSION_V1));
     assert!(chunks.value_programs.iter().any(|program| {
         program.owner == ScopedOwner::Family("motorola68000".to_string())
             && program.id == m68k_value_programs::VALUE_PACKED_THREE_BIT_COUNT
@@ -9997,8 +10277,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        12,
-        "four 68020+ profiles must each override the two address-width value programs, and 68080 adds four integer/AMMX constraints"
+        19,
+        "CPU packages own the 68020+ widths, 68080 integer and AMMX constraints, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10015,6 +10295,25 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     let mos = model
         .resolve_pipeline("m6502", None)
         .expect("resolve m6502 package hierarchy");
+    let banked_mos = model
+        .resolve_pipeline("65816", None)
+        .expect("resolve 65816 package hierarchy");
+    for (program, inputs, expected) in [
+        ("scalar.fold-state-bank", [0x123456, 0x12], Some(0x3456)),
+        ("scalar.fold-state-bank", [0x133456, 0x12], None),
+        ("scalar.fold-state-bank", [0x1000000, 0], None),
+        ("scalar.fold-position-bank", [0x123456, 0x12ffff], Some(0x3456)),
+        ("scalar.fold-position-bank", [0x130000, 0x12ffff], None),
+        ("scalar.offset-direct-page", [0x20ff, 0x2000], Some(0xff)),
+        ("scalar.offset-direct-page", [0x2100, 0x2000], None),
+        ("scalar.offset-direct-page", [0x00ff, 0xff80], None),
+        ("scalar.literal-address", [0x20ff, 0], Some(0)),
+        ("scalar.provisional-address", [0x20ff, 1], Some(1)),
+        ("scalar.provisional-address", [0x20ff, 2], None),
+    ] {
+        let actual = model.execute_value_program(&banked_mos, program, &inputs).ok();
+        assert_eq!(actual, expected, "{program} for inputs {inputs:x?}");
+    }
 
     for value in [i64::MIN, -1, 0, i32::MAX as i64, u32::MAX as i64, i64::MAX] {
         assert_eq!(
@@ -12846,18 +13145,31 @@ fn serialized_m68k_scalar_register_programs_execute_for_all_six_profiles() {
 
 #[test]
 fn serialized_m68k_only_mos65x02_only_and_combined_packages_are_order_independent() {
-    const NATIVE_PACKAGE_STORAGE_CAPACITY: usize = 393_216;
-    let mut m68k_registry = ModuleRegistry::new();
-    register_motorola68000_family_stack(&mut m68k_registry);
-    let m68k_bytes = build_hierarchy_package_from_registry(&m68k_registry)
-        .expect("build unmodified m68k-only package");
-    drop(m68k_registry);
-
-    let mut mos_registry = ModuleRegistry::new();
-    register_mos6502_family_stack(&mut mos_registry);
-    let mos_bytes = build_hierarchy_package_from_registry(&mos_registry)
-        .expect("build unmodified MOS 65x02-only package");
-    drop(mos_registry);
+    let mut family_models = HashMap::new();
+    for (family, register_stack) in BUILTIN_FAMILY_STACKS {
+        let mut registry = ModuleRegistry::new();
+        register_stack(&mut registry);
+        let bytes = build_hierarchy_package_from_registry(&registry).expect("build family package");
+        assert!(
+            bytes.len() <= FAMILY_RUNTIME_PACKAGE_MAX_BYTES,
+            "{} package is {} bytes and exceeds the family budget of {FAMILY_RUNTIME_PACKAGE_MAX_BYTES}",
+            family.as_str(),
+            bytes.len()
+        );
+        let chunks = package::decode_hierarchy_chunks(&bytes).expect("decode family package");
+        assert_eq!(chunks.families.len(), 1);
+        assert_eq!(chunks.families[0].id, family.as_str());
+        let model = HierarchyExecutionModel::from_chunks(chunks).expect("load family package");
+        for cpu in registry.cpu_ids() {
+            assert!(model.resolve_pipeline(cpu.as_str(), None).is_ok());
+        }
+        eprintln!(
+            "PACKAGE_SIZE_REPORT family={} bytes={}",
+            family.as_str(),
+            bytes.len()
+        );
+        family_models.insert(family.as_str(), model);
+    }
 
     let mut combined_mos_first = ModuleRegistry::new();
     register_mos6502_family_stack(&mut combined_mos_first);
@@ -12874,45 +13186,31 @@ fn serialized_m68k_only_mos65x02_only_and_combined_packages_are_order_independen
     drop(combined_m68k_first);
 
     let mut all_family_registry = ModuleRegistry::new();
-    register_intel8080_family_stack(&mut all_family_registry);
-    register_mos6502_family_stack(&mut all_family_registry);
-    register_motorola6800_family_stack(&mut all_family_registry);
-    register_motorola68000_family_stack(&mut all_family_registry);
+    for (_, register_stack) in BUILTIN_FAMILY_STACKS {
+        register_stack(&mut all_family_registry);
+    }
     let all_family_bytes = build_hierarchy_package_from_registry(&all_family_registry)
         .expect("build unmodified all-family package");
-    drop(all_family_registry);
 
     assert_eq!(
         combined_mos_first_bytes, combined_m68k_first_bytes,
         "combined package bytes must not depend on registry insertion order"
     );
-    for (label, bytes) in [
-        ("m68k-only", &m68k_bytes),
-        ("MOS 65x02-only", &mos_bytes),
-        ("combined", &combined_mos_first_bytes),
-        ("all-family", &all_family_bytes),
-    ] {
-        assert!(
-            bytes.len() <= NATIVE_PACKAGE_STORAGE_CAPACITY,
-            "{label} package is {} bytes and exceeds native capacity by {} bytes",
-            bytes.len(),
-            bytes.len().saturating_sub(NATIVE_PACKAGE_STORAGE_CAPACITY)
-        );
-    }
     eprintln!(
-        "PACKAGE_SIZE_REPORT m68k_only={} mos65x02_only={} combined={} all_family={} native_capacity={} all_family_headroom={}",
-        m68k_bytes.len(),
-        mos_bytes.len(),
+        "PACKAGE_SIZE_REPORT combined={} all_family={}",
         combined_mos_first_bytes.len(),
-        all_family_bytes.len(),
-        NATIVE_PACKAGE_STORAGE_CAPACITY,
-        NATIVE_PACKAGE_STORAGE_CAPACITY.saturating_sub(all_family_bytes.len())
+        all_family_bytes.len()
     );
+    let all_family_model = HierarchyExecutionModel::from_package_bytes(&all_family_bytes)
+        .expect("load combined artifact for all families");
+    for cpu in all_family_registry.cpu_ids() {
+        assert!(all_family_model
+            .resolve_pipeline(cpu.as_str(), None)
+            .is_ok());
+    }
 
-    let m68k_model = HierarchyExecutionModel::from_package_bytes(&m68k_bytes)
-        .expect("load m68k-only package after registry destruction");
-    let mos_model = HierarchyExecutionModel::from_package_bytes(&mos_bytes)
-        .expect("load MOS-only package after registry destruction");
+    let m68k_model = &family_models[families::m68k::module::FAMILY_ID.as_str()];
+    let mos_model = &family_models[families::mos6502::module::FAMILY_ID.as_str()];
     let combined_model = HierarchyExecutionModel::from_package_bytes(&combined_mos_first_bytes)
         .expect("load combined package after registry destruction");
     let ctx = TestAssemblerContext::new();
@@ -13299,13 +13597,23 @@ fn serialized_state_program_primitive_is_cross_family() {
             }],
             directives: vec![package::StateDirectiveSpec {
                 id: "portable".to_string(),
-                key: "portable.mode".to_string(),
-                arguments: vec![package::StateArgumentSpec {
-                    id: "on".to_string(),
-                    value: 1,
-                    allowed_profiles: vec!["m6502".to_string(), "m65c02".to_string()],
+                shape: package::StateDirectiveShape::Named,
+                options: vec![package::StateOptionSpec {
+                    names: vec![],
+                    scalar_atoms: false,
+                    rules: vec![package::StateDirectiveRuleSpec {
+                        names: vec!["on".to_string()],
+                        scalar: None,
+                        allowed_profiles: vec!["m6502".to_string(), "m65c02".to_string()],
+                        require: None,
+                        writes: vec![(
+                            "portable.mode".to_string(),
+                            package::StateWriteValue::Constant(1),
+                        )],
+                    }],
                 }],
             }],
+            actions: vec![],
             capabilities: vec![package::StateCapabilitySpec {
                 id: "portable".to_string(),
                 key: "portable.mode".to_string(),
@@ -13356,7 +13664,7 @@ fn serialized_state_program_primitive_is_cross_family() {
 fn absolute_fixup_provenance_preserves_missing_targets_in_mixed_steps() {
     use package::{
         compile_fixup_program, EncodingEndian, FixupBase, FixupEncodingStep, FixupRange,
-        FixupTransform, PortableRelocationKind, UnresolvedValuePolicy,
+        PortableRelocationKind, UnresolvedValuePolicy,
     };
     let step = |input, relocation| FixupEncodingStep {
         input,
@@ -13366,7 +13674,7 @@ fn absolute_fixup_provenance_preserves_missing_targets_in_mixed_steps() {
         range: FixupRange::Unsigned,
         unresolved: UnresolvedValuePolicy::Reject,
         relocation,
-        transform: FixupTransform::Identity,
+        transform: None,
     };
     let program = compile_fixup_program(&[
         step(0, PortableRelocationKind::Absolute),
@@ -13387,7 +13695,7 @@ fn absolute_fixup_provenance_preserves_missing_targets_in_mixed_steps() {
     )
     .unwrap();
     assert_eq!(result.fixups.len(), 1);
-    assert_eq!(result.unrepresented_absolute_inputs, [1]);
+    assert_eq!(result.unrepresented_absolute_inputs, [1, 2]);
     assert_eq!(result.bytes.len(), 12);
 }
 
@@ -13406,4 +13714,121 @@ fn exvm_current_byte_extraction_covers_complete_expression() {
         let actual = parse_exvm_current(source).unwrap();
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source}");
     }
+}
+
+#[test]
+fn serialized_semantic_dispatch_rejects_wrong_program_kinds_before_execution() {
+    let mut registry = ModuleRegistry::new();
+    register_motorola68000_family_stack(&mut registry);
+    let mut chunks = build_hierarchy_chunks_from_registry(&registry).unwrap();
+    chunks.semantic_programs = vec![
+        SemanticProgramDescriptor {
+            owner: ScopedOwner::Family("motorola68000".to_string()),
+            id: "empty.fixed".to_string(),
+            kind: SemanticProgramKind::Fixed,
+            program: compile_fixed_semantic_program(&[]),
+        },
+        SemanticProgramDescriptor {
+            owner: ScopedOwner::Family("motorola68000".to_string()),
+            id: "empty.encoding".to_string(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[]).unwrap(),
+        },
+    ];
+    let bytes = encode_hierarchy_chunks_from_chunks(&chunks).unwrap();
+    let model = HierarchyExecutionModel::from_package_bytes(&bytes).unwrap();
+    let hierarchy = model.resolve_pipeline("m68020", None).unwrap();
+    assert_eq!(
+        model
+            .execute_semantic_program(&hierarchy, "empty.fixed", &[])
+            .unwrap(),
+        Vec::<u8>::new()
+    );
+    assert_eq!(
+        model
+            .execute_encoding_program(&hierarchy, "empty.encoding", &[])
+            .unwrap(),
+        Vec::<u8>::new()
+    );
+    for error in [
+        model
+            .execute_encoding_program(&hierarchy, "empty.fixed", &[])
+            .unwrap_err(),
+        model
+            .execute_semantic_program(&hierarchy, "empty.encoding", &[])
+            .unwrap_err(),
+        model
+            .execute_structured_encoding_program(&hierarchy, "empty.fixed", &[])
+            .unwrap_err(),
+        model
+            .execute_fixup_program(
+                &hierarchy,
+                "empty.fixed",
+                &[],
+                PortableFixupContext { position: 0 },
+            )
+            .unwrap_err(),
+        model
+            .execute_branch_program(
+                &hierarchy,
+                "empty.fixed",
+                &[],
+                &[],
+                PortableBranchRequest::default(),
+                PortableBranchContext { position: 0 },
+            )
+            .unwrap_err(),
+    ] {
+        assert!(matches!(error, RuntimeBridgeError::Resolve(_)), "{error}");
+    }
+}
+
+#[test]
+fn execution_model_scalar_projection_defers_unavailable_arithmetic_but_keeps_strict_errors() {
+    let model = HierarchyExecutionModel::from_registry(&mos6502_and_motorola68000_registry())
+        .expect("execution model build");
+    let span = Span::default();
+    let division = Expr::Binary {
+        op: BinaryOp::Divide,
+        left: Box::new(Expr::Number("1048576".into(), span)),
+        right: Box::new(Expr::Identifier("divisor".into(), span)),
+        span,
+    };
+    let operands = [
+        Expr::Immediate(Box::new(division), span),
+        Expr::Indirect(
+            Box::new(Expr::Tuple(
+                vec![
+                    Expr::Number("0".into(), span),
+                    Expr::Register("a0".into(), span),
+                ],
+                span,
+            )),
+            span,
+        ),
+    ];
+    let encode = |ctx: &TestAssemblerContext| {
+        model.encode_instruction_from_exprs("m68020", None, "CMPI.L", &operands, ctx)
+    };
+    let mut ctx = TestAssemblerContext::new();
+    ctx.pass = 1;
+    assert_eq!(
+        encode(&ctx).unwrap(),
+        Some(vec![0x0c, 0xa8, 0, 0, 0, 0, 0, 0])
+    );
+    ctx.pass = 2;
+    assert!(encode(&ctx).is_err(), "strict missing divisor must fail");
+    ctx.values.insert("divisor".into(), 256);
+    assert_eq!(
+        encode(&ctx).unwrap(),
+        Some(vec![0x0c, 0xa8, 0, 0, 0x10, 0, 0, 0])
+    );
+    ctx.values.insert("divisor".into(), 0);
+    assert!(encode(&ctx).is_err(), "strict zero divisor must fail");
+    ctx.pass = 1;
+    ctx.finalized.insert("divisor".into(), true);
+    assert!(
+        encode(&ctx).is_err(),
+        "available zero divisor must fail during sizing"
+    );
 }

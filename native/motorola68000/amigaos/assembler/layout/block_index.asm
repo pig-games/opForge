@@ -3,12 +3,14 @@
 	.module opforge.assembler.layout.block_index
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
+	.use opforge.assembler.symbols.binding_records as bindingRecords
+	.use opforge.assembler.symbols.bindings as bindings
+	.use opforge.assembler.values.values as values
 	.include "../../debug/memory_telemetry.i"
 	.include "../../debug/binding_telemetry.i"
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.modules.bindings as modules
-	.use opforge.assembler.modules.graph as graph
 	.use opforge.assembler.symbols.imports as imports
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as source
@@ -18,9 +20,12 @@
 	.use opforge.assembler.symbols.materialized_scope as materialized
 	.use opforge.assembler.prepare.expression as expr
 	.use opforge.vm.exprvm.runtime as runtime
-	.use opforge.platform.owner_guards as guards
+	.use opforge.assembler.symbols.provenance as provenance
 	.use opforge.assembler.symbols.binding_plans as plans
 	.use opforge.assembler.modules.records as compiled
+	.use opforge.assembler.modules.registry as registry
+	.use opforge.assembler.modules.image as image
+	.use opforge.assembler.modules.interface_store as interfaceStore
 	.pub
 LIMIT = 65535; packed parent/queue links remain representable words
 	.include "../../debug/block_span.i"
@@ -28,8 +33,24 @@ Scratch	.struct
 Count	.long ?
 WorkspaceOffset	.long ?  ; relative to the first span
 Bytes	.long ?  ; logical stream bound retained with the numeric selection
+SelectionPending	.long ?
+SelectionReady	.long ?
+Destinations	.res source.SECTION_CAPACITY
+Facts	.res memory.Block.Used+4
+Objects	.res memory.Block.Used+4
+Queue	.res memory.Block.Used+4
 	.endstruct
-HEADER_BYTES = Scratch.Bytes+4
+HEADER_BYTES = Scratch.Queue+memory.Block.Used+4
+; Borrowed only during capture; arrays contain ordered offsets and module
+; binding indices+1. FoldedSlots maps an exact source slot to its folded group.
+ModuleOrigins	.struct
+Starts	.long ?
+Owners	.long ?
+Count	.long ?
+LogicalMask	.long ?
+FoldedSlots	.res source.SECTION_CAPACITY
+	.endstruct
+MODULE_ORIGINS_BYTES = ModuleOrigins.FoldedSlots+source.SECTION_CAPACITY
 ROW_BYTES = SPAN_BYTES+2; nesting stack becomes the reachability queue
 	.section bss, kind=bss
 	.priv
@@ -42,13 +63,17 @@ EndRecords	.res long, 1
 Spans	.res long, 1
 WorkspaceOffset	.res long, 1
 Scope	.res long, 1
-Graph	.res long, 1
+Registry	.res long, 1
+SourceCount	.res word, 1
+ObjectNodes	.res byte, memory.Block.Used+4
+SelectionQueue	.res byte, memory.Block.Used+4
+ObjectReader	.res byte, interfaceStore.STATE_BYTES
 Count	.res word, 1
 Head	.res word, 1
 Tail	.res word, 1
 Owners	.res byte, memory.Block.Used+4
-Guards	.res byte, guards.STATE_BYTES
-GuardActive	.res word, 1
+Provenance	.res byte, provenance.STATE_BYTES
+ProvenanceActive	.res word, 1
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
 	.pub
@@ -58,6 +83,7 @@ Marks	.res long, 1
 	.priv
 .endif
 .endif
+	.include "reached_state.i"
 	.endsection
 	.section code, kind=code
 	.pub
@@ -109,6 +135,17 @@ indexView	.block
 	bne.w bad
 	move.l d5, memory.Block.Used(a4)
 	movea.l memory.Block.Pointer(a4), a4
+	; New index allocations never inherit nested owners from old storage.
+	movea.l a4, a0
+	moveq #HEADER_BYTES/2-1, d0
+clearHeader
+	clr.w (a0)+
+	dbra d0, clearHeader
+	moveq #source.SECTION_CAPACITY-1, d0
+	lea Scratch.Destinations(a4), a0
+clearDestinations
+	move.b #source.LAYOUT_UNMAPPED_DESTINATION, (a0)+
+	dbra d0, clearDestinations
 	move.l d7, Scratch.Count(a4)
 	move.l EndRecords, Scratch.Bytes(a4)
 	mulu.w #SPAN_BYTES, d7
@@ -211,6 +248,29 @@ done
 	tst.l d0
 	rts
 	.bend  ; indexView
+
+; A0=owned index memory.Block. Release captured numeric facts and the index.
+; D0/CCR=status; other registers preserved. Safe for an empty descriptor.
+release	.block
+	movem.l a0-a1, -(sp)
+	movea.l memory.Block.Pointer(a0), a1
+	cmpa.w #0, a1
+	beq.w indexOnly
+	move.l a0, -(sp)
+	lea Scratch.Facts(a1), a0
+	jsr memory.release
+	lea Scratch.Objects(a1), a0
+	jsr memory.release
+	lea Scratch.Queue(a1), a0
+	jsr memory.release
+	movea.l (sp)+, a0
+indexOnly
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	moveq #0, d0
+	movem.l (sp)+, a0-a1
+	rts
+	.bend  ; release
 
 	.priv
 ; Validate packed framing and markers before allocation or span writes.
@@ -328,7 +388,7 @@ done
 	.pub
 
 ; Select blocks from a contiguous buffer and apply omitted flags in place.
-; A0=records,D0=bytes,A1=index,D1=span count,A2=scope,A3=graph,A4=package.
+; A0=records,D0=bytes,A1=index,D1=span count,A2=scope,A4=package.
 ; D0/CCR=status; other registers preserved.
 select	.block
 	movem.l d2/a0-a1/a5, -(sp)
@@ -340,7 +400,10 @@ select	.block
 	bne.w done
 	move.l d2, d0
 	movea.l a5, a1
+	move.l a5, -(sp)
+	suba.l a5, a5
 	bsr.w selectView
+	movea.l (sp)+, a5
 	move.l d0, -(sp)
 	lea BufferView, a0
 	jsr views.finish
@@ -356,13 +419,15 @@ done
 	rts
 	.bend  ; select
 
-; Select reachable outer blocks through a dependency-ordered logical view.
-; A0=view Frame,D0=bytes,A1=index,D1=count,A2=scope,A3=graph,A4=package.
+; Select reachable outer blocks through the published record view.
+; A0=view,D0=bytes,A1=index,D1=count,A2=scope,A4=package,
+; A5=compiled registry or zero for a source-only session.
 ; Retain numeric Live decisions in the index; applySelection mutates a later
 ; contiguous materialization. No leased pointer survives a seek.
 ; D0/CCR=status; other registers preserved. Caller finishes the borrowed view.
 selectView	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	move.l a5, Registry
 	move.l a0, View
 	move.l d0, EndRecords
 	cmp.l views.Frame.Bytes(a0), d0
@@ -381,14 +446,14 @@ selectView	.block
 	adda.l #HEADER_BYTES, a1
 	move.l a1, Spans
 	move.l a2, Scope
-	move.l a3, Graph
 	move.w d1, Count
+	move.w d1, SourceCount
 	clr.w Head
 	clr.w Tail
 	.MEMORY_COUNTER_CLEAR QueueAdds
 	.MEMORY_COUNTER_CLEAR Scanned
 	.MEMORY_COUNTER_CLEAR Marks
-	clr.w GuardActive
+	clr.w ProvenanceActive
 	move.l a4, -(sp)  ; source-session package survives the predicate call
 	movea.l Scope, a0
 	lea layout.LEXICAL_STATE(a0), a1
@@ -397,29 +462,31 @@ selectView	.block
 	move.w layout.State.Base(a0), d0
 	move.w layout.State.Count(a0), d1
 	adda.l #scopes.BINDING_PLANS, a0
-	jsr plans.needsGuards
+	jsr plans.needsProvenance
 	movea.l (sp)+, a3
 	bne.w invalid
 	tst.l d2
-	beq.w guardsReady
-	move.w #1, GuardActive
-	lea Guards, a0
+	beq.w provenanceReady
+	move.w #1, ProvenanceActive
+	lea Provenance, a0
 	movea.l View, a1
 	move.l EndRecords, d0
 	movea.l Scope, a2
-	jsr guards.prepareView
+	jsr provenance.prepareView
 	bne.w invalid
 	movea.l Scope, a0
 	adda.l #scopes.BINDING_PLANS, a0
-	lea Guards, a1
+	lea Provenance, a1
 	jsr plans.seal
 	bne.w invalid
-guardsReady
+provenanceReady
+	bsr.w buildObjectNodes
+	bne.w invalid
 	bsr.w indexOwners
 	bne.w invalid
 	moveq #0, d7
 root
-	cmp.w Count, d7
+	cmp.w SourceCount, d7
 	bhs.w outside
 	move.l d7, d0
 	mulu.w #SPAN_BYTES, d0
@@ -428,9 +495,9 @@ root
 	tst.w Span.Parent(a4)
 	bne.w nextRoot
 	move.l Span.Start(a4), d0
-	lea Guards, a0
-	jsr guards.activity
-	cmpi.l #guards.INACTIVE, d0
+	lea Provenance, a0
+	jsr provenance.activity
+	cmpi.l #provenance.INACTIVE, d0
 	beq.w nextRoot
 	moveq #0, d0
 	move.w Span.Entry(a4), d0
@@ -446,12 +513,13 @@ root
 	beq.w liveRoot
 	move.w d1, d3
 	subq.w #1, d3  ; imports retain the zero-based module binding index
-	movea.l Graph, a0
-	; Ownership uses source binding IDs; graph nodes are independently dense.
-	jsr graph.nodeForBinding
-	bne.w invalid
-	cmpi.w #1, graph.Node.File(a0)
-	bne.w nextRoot
+	move.l d1, d0
+	subq.l #1, d0
+	add.l d0, d0
+	movea.l layout.MODULE_STATE+modules.FLAGS_POINTER(a5), a0
+	move.w 0(a0, d0.l), d0
+	andi.w #modules.ENTRY_FILE, d0
+	beq.w nextRoot
 	; An entry-file sibling may also be imported. Import availability alone
 	; must not make its blocks roots; only references make them live.
 	lea layout.IMPORT_STATE(a5), a0
@@ -487,7 +555,7 @@ outsideLine
 	bhi.w invalid
 	move.l a4, d4
 owner
-	cmp.w Count, d7
+	cmp.w SourceCount, d7
 	bhs.w outsideScan
 	move.l d7, d0
 	mulu.w #SPAN_BYTES, d0
@@ -515,10 +583,21 @@ queued
 	bhs.w queueDone
 	addq.w #1, Head
 	add.l d7, d7
-	movea.l Spans, a5
-	adda.l WorkspaceOffset, a5
+	movea.l SelectionQueue+memory.Block.Pointer, a5
 	moveq #0, d0
 	move.w 0(a5, d7.l), d0
+	cmp.w SourceCount, d0
+	blo.w sourceQueued
+	sub.w SourceCount, d0
+	mulu.w #OBJECT_NODE_BYTES, d0
+	movea.l ObjectNodes+memory.Block.Pointer, a5
+	adda.l d0, a5
+	move.l ObjectNode.Module(a5), d1
+	move.l ObjectNode.Owner(a5), d2
+	bsr.w objectEdges
+	bne.w invalid
+	bra.w queued
+sourceQueued
 	movea.l Spans, a5
 	mulu.w #SPAN_BYTES, d0
 	adda.l d0, a5
@@ -538,9 +617,18 @@ selected
 invalid
 	moveq #1, d0
 doneSelect
-	lea Guards, a0
-	jsr guards.release
+	lea Provenance, a0
+	jsr provenance.release
 	lea Owners, a0
+	jsr memory.release
+	move.l d0, -(sp)
+	lea ObjectReader, a0
+	jsr interfaceStore.release
+	move.l (sp)+, d0
+	lea ObjectNodes, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea SelectionQueue, a0
 	jsr memory.release
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -552,6 +640,17 @@ doneSelect
 ; its caller independently of lexical scratch. D0/CCR=status; others preserved.
 applySelection	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	tst.l Scratch.SelectionReady(a1)
+	beq.w storageSelection
+	move.l d0, d7
+	move.l d1, -(sp)
+	moveq #1, d1
+	bsr.w rewriteDestinations
+	move.l (sp)+, d1
+	tst.l d0
+	bne.w invalid
+	move.l d7, d0
+storageSelection
 	cmp.l Scratch.Count(a1), d1
 	bne.w invalid
 	cmp.l Scratch.Bytes(a1), d0
@@ -644,7 +743,7 @@ clearOwner
 ownerSpans
 	moveq #0, d7
 ownerSpan
-	cmp.w Count, d7
+	cmp.w SourceCount, d7
 	bhs.w ownerGood
 	move.l d7, d1
 	mulu.w #SPAN_BYTES, d1
@@ -653,9 +752,9 @@ ownerSpan
 	tst.w Span.Parent(a3)
 	bne.w ownerNext
 	move.l Span.Start(a3), d0
-	lea Guards, a0
-	jsr guards.activity
-	cmpi.l #guards.INACTIVE, d0
+	lea Provenance, a0
+	jsr provenance.activity
+	cmpi.l #provenance.INACTIVE, d0
 	beq.w ownerNext
 	moveq #0, d0
 	move.w Span.Entry(a3), d0
@@ -676,23 +775,12 @@ ownerLine
 	cmp.l d0, d6
 	bhi.w ownerBad
 	move.l a4, d0
-	lea Guards, a0
-	jsr guards.activity
-	cmpi.l #guards.INACTIVE, d0
+	lea Provenance, a0
+	jsr provenance.activity
+	cmpi.l #provenance.INACTIVE, d0
 	beq.w ownerAdvance
 	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a5)
-	beq.w ordinaryOwner
-	cmpi.w #source.LayoutRecord.Opcode+1, d6
-	blo.w ownerBad
-	cmpi.b #compiled.OP_OWNERS, source.LayoutRecord.Opcode(a5)
 	bne.w ownerAdvance
-	movea.l a5, a0
-	move.l d6, d0
-	jsr compiled.ownersView
-	bne.w ownerBad
-	bsr.w saveCompiledOwners
-	bne.w ownerBad
-	bra.w ownerAdvance
 ordinaryOwner
 	cmpi.w #materialized.Record.Kind+1, d6
 	blo.w ownerAdvance
@@ -741,6 +829,8 @@ ownerNext
 	addq.w #1, d7
 	bra.w ownerSpan
 ownerGood
+	bsr.w objectAddresses
+	bne.w ownerBad
 	; Imported addresses have no declaration record in the consumer stream.
 	; Their sparse stored-interface bridge selects the existing whole wrapper.
 	movea.l Scope, a0
@@ -755,6 +845,8 @@ ownerGood
 	tst.l d0
 	bne.w ownerBad
 ordinaryOwners
+	cmpi.w #2, ReferenceMode
+	beq.w capturedOwners
 	; Proxy occurrences have no declaration record. Resolve their selected
 	; numeric prefix to this same table once; each later mark remains O(1).
 	movea.l Scope, a0
@@ -762,11 +854,14 @@ ordinaryOwners
 	moveq #0, d0
 	move.w layout.State.Count(a0), d0
 	moveq #0, d2
-	tst.w GuardActive
+	tst.w ProvenanceActive
 	beq.w certificateReady
-	move.l #Guards, d2
+	move.l #Provenance, d2
 certificateReady
 	jsr scopes.indexBindingOwners
+	bra.w ownerDone
+capturedOwners
+	moveq #0, d0
 	bra.w ownerDone
 ownerBad
 	moveq #1, d0
@@ -775,28 +870,6 @@ ownerDone
 	tst.l d0
 	rts
 	.bend  ; indexOwners
-
-; A1=validated packed owner IDs,D1=count,D7=outer span. Owner metadata
-; establishes reachability only; the fragment runtime supplies actual values.
-; D0/CCR=status; all other registers preserved.
-saveCompiledOwners	.block
-	movem.l d1-d3/a0-a1, -(sp)
-next
-	tst.l d1
-	beq.w good
-	moveq #0, d0
-	move.w (a1)+, d0
-	bsr.w saveOwner
-	bne.w done
-	subq.l #1, d1
-	bra.w next
-good
-	moveq #0, d0
-done
-	movem.l (sp)+, d1-d3/a0-a1
-	tst.l d0
-	rts
-	.bend  ; saveCompiledOwners
 
 ; D0=bound numeric identity, D7=outer span index. Keep the first owner, as
 ; the former source-order search did. D0/CCR=status; other registers preserved.
@@ -847,10 +920,10 @@ scanLine	.block
 	.MEMORY_COUNTER_INC Scanned
 	move.l a0, -(sp)
 	move.l a4, d0
-	lea Guards, a0
-	jsr guards.activity
+	lea Provenance, a0
+	jsr provenance.activity
 	movea.l (sp)+, a0
-	cmpi.l #guards.INACTIVE, d0
+	cmpi.l #provenance.INACTIVE, d0
 	beq.w scanNext
 	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a0)
 	bne.w scanLayout
@@ -866,11 +939,15 @@ scanLine	.block
 	bne.w scanBad
 	bra.w scanNext
 scanLayout
-	cmpi.w #source.LayoutRecord.Opcode+1, d6
-	blo.w scanBad
-	cmpi.b #compiled.OP_REFERENCES, source.LayoutRecord.Opcode(a0)
+	cmpi.w #compiled.OBJECT_BYTES, d6
 	bne.w scanNext
-	bsr.w compiledReferences
+	cmpi.b #compiled.OP_OBJECT, source.LayoutRecord.Opcode(a0)
+	bne.w scanNext
+	move.l d6, d0
+	jsr compiled.objectView
+	bne.w scanBad
+	moveq #0, d2
+	bsr.w objectEdges
 	bne.w scanBad
 scanNext
 	adda.w d6, a4
@@ -881,7 +958,8 @@ scanBad
 	rts
 	.bend  ; scanLine
 
-	.include "../../debug/block_image_refs.i"
+	.include "object_selection.i"
+	.include "reached_selection.i"
 
 ; D0=outer span index. Queue capacity equals the indexed span limit, and each
 ; outer span is enqueued only on its dead-to-live transition. D0/CCR=status;
@@ -892,8 +970,7 @@ enqueue	.block
 	cmp.w Count, d1
 	bhs.w queueFull
 	add.l d1, d1
-	movea.l Spans, a0
-	adda.l WorkspaceOffset, a0
+	movea.l SelectionQueue+memory.Block.Pointer, a0
 	move.w d0, 0(a0, d1.l)
 	addq.w #1, Tail
 	.MEMORY_COUNTER_INC QueueAdds
@@ -921,6 +998,8 @@ token
 	beq.w literal
 	cmpi.b #source.TOKEN_WIDE_NUMBER, d1
 	beq.w wideLiteral
+	cmpi.b #source.TOKEN_NAME_FACTS, d1
+	beq.w nameFacts
 	cmpi.b #source.TOKEN_BINARY_BYTES, d1
 	beq.w binary
 	cmpi.b #3, d1
@@ -944,6 +1023,14 @@ token
 	cmpi.b #41, d1
 	beq.w bad  ; expansion must replace composite recipes before indexing
 	bra.w token
+nameFacts
+	subq.l #1, a0
+	movem.l d1-d2, -(sp)
+	jsr payloads.nameFacts
+	movem.l (sp)+, d1-d2
+	bne.w bad
+	bra.w token
+
 plan
 	move.l d1, d0
 	move.l (sp), d1
@@ -1114,12 +1201,19 @@ struct
 	move.b (a0), d0
 	; The nominal schema is immutable metadata, not a reference to its
 	; declaration's emitted code. Keep numeric bounds validation independent.
+	tst.w ReferenceMode
+	beq.w structScopeBound
+	movea.l SelectedValues, a2
+	move.l values.Owner.Count(a2), d1
+	bra.w structBound
+structScopeBound
 	movea.l Scope, a2
 	moveq #0, d1
 	move.w layout.State.Base(a2), d1
 	moveq #0, d2
 	move.w layout.State.Count(a2), d2
 	add.l d2, d1
+structBound
 	cmp.l d1, d0
 	bhs.w bad
 	moveq #0, d2
@@ -1188,6 +1282,8 @@ doneRefs
 ; An internal label retains its enclosing block and all fallthrough bytes.
 ; Enqueue on first inclusion. Return D0/CCR=status; preserve all other registers.
 mark	.block
+	tst.w ReferenceMode
+	bne.w reachedReference
 	movem.l d1-d3/a0-a4, -(sp)
 	.MEMORY_COUNTER_INC Marks
 	movea.l Scope, a2
@@ -1208,6 +1304,13 @@ mark	.block
 	cmpi.w #scopes.AMBIGUOUS_BINDING_OWNER, d2
 	beq.w ambiguousOwner
 	subq.w #1, d2
+	cmp.w SourceCount, d2
+	blo.w sourceOwner
+	move.l d2, d0
+	sub.w SourceCount, d0
+	bsr.w markObject
+	bra.w markExit
+sourceOwner
 	move.l d2, d1
 	mulu.w #SPAN_BYTES, d1
 	movea.l Spans, a3

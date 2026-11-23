@@ -7,6 +7,7 @@
 	.cpu 68020
 	.pub
 	.use opforge.vm.tkvm.runtime
+	.use opforge.vm.tkvm.abi as lexical
 	.use opforge.vm.tkvm.control
 	.use opforge.vm.tkvm.demo_program
 	.use opforge.vm.tkvm.state
@@ -358,11 +359,11 @@ writeReport	.block
 	move.l d1, d5
 	move.l d2, d6
 	; Reject malformed native buffers before formatting token lines so bad VM state
-	; degrades to TK_STATUS_VM_FAILURE instead of emitting invalid report metadata.
+	; degrades to lexical.STATUS_VM_FAILURE instead of emitting invalid report metadata.
 	move.l d3, d2
 	bsr.w validateVmResult
 	beq.s reportValidated
-	moveq #runtime.TK_STATUS_VM_FAILURE, d4
+	moveq #lexical.STATUS_VM_FAILURE, d4
 	moveq #0, d5
 	moveq #0, d6
 	clr.l d2
@@ -525,15 +526,15 @@ reportDone
 ; Defensive validation in front of report formatting.
 ; The Rust runtime validates token shapes before exposing PortableToken output;
 ; this native harness mirrors that expectation so malformed native state falls
-; back to TK_STATUS_VM_FAILURE instead of emitting invalid token metadata.
+; back to lexical.STATUS_VM_FAILURE instead of emitting invalid token metadata.
 ; Inputs: D4 = status, D5 = token count, D6 = cursor, D2 = scratch bytes used.
-; Outputs: D0.L = 0 when the VM result tuple is safe to report, 1 when it must collapse to TK_STATUS_VM_FAILURE.
+; Outputs: D0.L = 0 when the VM result tuple is safe to report, 1 when it must collapse to lexical.STATUS_VM_FAILURE.
 ; Clobbers: D0-D1/D3/D7/A0/CCR.
 ; CCR: reflects D0.L on return.
 validateVmResult	.block
-	tst.l d4  ; non-negative statuses are TK_STATUS_* VM results, negative are harness failures
+	tst.l d4  ; non-negative statuses are lexical.STATUS_* VM results, negative are harness failures
 	bmi validateNegativeStatus
-	cmpi.l #runtime.TK_STATUS_INVALID_PROGRAM, d4
+	cmpi.l #lexical.STATUS_INVALID_PROGRAM, d4
 	bgt validateInvalid
 	cmp.l #runtime.TOKEN_BUFFER_CAPACITY, d5
 	bhi validateInvalid
@@ -550,7 +551,7 @@ validateTokenLoop
 
 	moveq #0, d0
 	move.w (a0), d0
-	cmpi.l #runtime.TK_KIND_OP_LT, d0  ; last valid kind in the native PortableTokenKind mirror table
+	cmpi.l #lexical.KIND_OP_LT, d0  ; last valid kind in the native PortableTokenKind mirror table
 	bgt validateInvalid
 
 	move.l 4(a0), d0
@@ -701,10 +702,10 @@ done
 	.bend  ; writeHexBytes
 
 ; Token kind name lookup for report emission.
-; The table order is locked to the TK_KIND_* numeric encoding exported by the
+; The table order is locked to the lexical.KIND_* numeric encoding exported by the
 ; native tokenizer VM module.
 kindName	.block
-	cmp.l #runtime.TK_KIND_OP_LT, d0
+	cmp.l #lexical.KIND_OP_LT, d0
 	bhi.s kindUnknown
 	add.l d0, d0
 	add.l d0, d0
@@ -1035,7 +1036,7 @@ KindNameUnknown
 	.byte "unknown", 0
 
 	.align 4
-; kindNamePtrs is indexed directly by the TK_KIND_* numeric code.
+; kindNamePtrs is indexed directly by the lexical.KIND_* numeric code.
 ; Each entry expands the compact native token record into the report text name
 ; that matches PortableTokenKind-oriented test expectations.
 KindNamePtrs

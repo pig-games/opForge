@@ -22,9 +22,9 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-done             100C      prv  lbl 
-loop             1004      prv  lbl 
-start            1000      prv  lbl 
+_68000_condition_loops.done  100C      prv  lbl 
+_68000_condition_loops.loop  1004      prv  lbl 
+_68000_condition_loops.start  1000      prv  lbl 
 
 Total memory is 14 bytes
 

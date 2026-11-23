@@ -85,3 +85,102 @@ fn required_value_deferral_rejects_final_invalid_counts_and_missing_names() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires OPFORGE_CORPUS_IMAGE and fresh FS-UAE completion"]
+fn native_value_v1_packed_count_boundaries() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_breadth_from_env, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof as Proof,
+    };
+    let image =
+        fs::read(std::env::var_os("OPFORGE_CORPUS_IMAGE").expect("frozen native CLI image"))
+            .expect("read frozen native CLI image");
+    let core = vm::runtime_model_core::RuntimeModelCore::from_registry(
+        &engine::build_default_asm_registry(),
+    )
+    .unwrap();
+    let resolved = core.resolve_pipeline("m68020", None).unwrap();
+    let package = crate::native_runtime_package::prepare_package(&core, &resolved).unwrap();
+    let instructions = ["addq.w", "subq.w", "lsl.w", "asr.w"];
+    let mut sources = Vec::new();
+    for count in [1, 7, 8] {
+        let body = instructions
+            .iter()
+            .map(|instruction| format!(" {instruction} #{count},d6\n"))
+            .collect::<String>();
+        sources.push((format!("value-v1-count-{count}"), program("", &body), true));
+    }
+    for instruction in instructions {
+        for count in [0, 9] {
+            sources.push((
+                format!("value-v1-{instruction}-reject-{count}"),
+                program("", &format!(" {instruction} #{count},d6\n")),
+                false,
+            ));
+        }
+    }
+    let prepared: Vec<_> = sources
+        .iter()
+        .map(|(_, source, accepted)| {
+            let lines = source.lines().collect::<Vec<_>>();
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&lines, true).unwrap();
+            assert!(diagnostics.is_empty() == *accepted, "{diagnostics:?}");
+            let bytes: Vec<_> = entries.into_iter().map(|(_, byte)| byte).collect();
+            (
+                accepted.then_some(bytes),
+                [OpforgeNativeCliGuestFile {
+                    relative_path: "source.asm",
+                    bytes: source.as_bytes(),
+                }],
+            )
+        })
+        .collect();
+    let cases: Vec<_> = sources
+        .iter()
+        .zip(&prepared)
+        .map(
+            |((name, _, _), (oracle, files))| OpforgeNativeCliParityCase {
+                name,
+                cpu_override: "68020",
+                extra_assembly_defines: &[],
+                source_override: Some(&package),
+                command_template: Some(
+                    "--runtime-package Work:input.bin -i Work:source.asm --bin Work:output.bin",
+                ),
+                package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+                extra_guest_files: files,
+                proof: oracle.as_ref().map_or(
+                    Proof::ExpectedFailureWithDiagnostic,
+                    |rust_oracle| Proof::ExactArtifact {
+                        relative_path: "Work/output.bin",
+                        rust_oracle,
+                    },
+                ),
+            },
+        )
+        .collect();
+    let results =
+        run_prebuilt_compact_cli_breadth_from_env(&workspace_root(), &cases, &image, 8).unwrap();
+    assert_eq!(results.len(), cases.len());
+    for ((case, result), (oracle, _)) in cases.iter().zip(&results).zip(&prepared) {
+        let name = case.name;
+        let run = result
+            .run
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: {:?}", result.error));
+        assert!(
+            run.protocol_completed && result.error.is_none(),
+            "{name}: {:?}",
+            result.error
+        );
+        assert_eq!(run.exit_code == Some(0), oracle.is_some(), "{name}");
+        assert!(run.exit_code.is_some(), "{name}");
+        // Negative cases establish rejection with a diagnostic, not exact diagnostic parity.
+        assert!(
+            !run.stdout.contains("incompatible runtime package"),
+            "{name}"
+        );
+    }
+}

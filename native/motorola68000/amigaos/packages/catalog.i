@@ -3,8 +3,8 @@ Catalog
 	.long CatalogEnd-Catalog
 	.long CatalogEntries-Catalog
 	.long CatalogAliases-Catalog
-	.word 16
-	.word 40
+	.word 17
+	.word 43
 CatalogEntries
 	.long CatalogKey0-Catalog
 	.word 19
@@ -15,6 +15,10 @@ CatalogEntries
 	.long CatalogDialect0-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily0-Catalog
+	.word 7
+	.word 0
+	.word 1
 	.long CatalogKey1-Catalog
 	.word 18
 	.word 1
@@ -24,6 +28,10 @@ CatalogEntries
 	.long CatalogDialect1-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily1-Catalog
+	.word 7
+	.word 0
+	.word 1
 	.long CatalogKey2-Catalog
 	.word 18
 	.word 1
@@ -33,6 +41,10 @@ CatalogEntries
 	.long CatalogDialect2-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily2-Catalog
+	.word 7
+	.word 0
+	.word 1
 	.long CatalogKey3-Catalog
 	.word 15
 	.word 1
@@ -42,6 +54,10 @@ CatalogEntries
 	.long CatalogDialect3-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily3-Catalog
+	.word 9
+	.word 0
+	.word 2
 	.long CatalogKey4-Catalog
 	.word 11
 	.word 0
@@ -51,6 +67,10 @@ CatalogEntries
 	.long CatalogDialect4-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily4-Catalog
+	.word 9
+	.word 1
+	.word 2
 	.long CatalogKey5-Catalog
 	.word 20
 	.word 1
@@ -60,6 +80,10 @@ CatalogEntries
 	.long CatalogDialect5-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily5-Catalog
+	.word 12
+	.word 0
+	.word 1
 	.long CatalogKey6-Catalog
 	.word 18
 	.word 1
@@ -69,6 +93,10 @@ CatalogEntries
 	.long CatalogDialect6-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily6-Catalog
+	.word 7
+	.word 0
+	.word 1
 	.long CatalogKey7-Catalog
 	.word 19
 	.word 1
@@ -78,6 +106,10 @@ CatalogEntries
 	.long CatalogDialect7-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily7-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey8-Catalog
 	.word 19
 	.word 1
@@ -87,6 +119,10 @@ CatalogEntries
 	.long CatalogDialect8-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily8-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey9-Catalog
 	.word 19
 	.word 1
@@ -96,6 +132,10 @@ CatalogEntries
 	.long CatalogDialect9-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily9-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey10-Catalog
 	.word 19
 	.word 1
@@ -105,6 +145,10 @@ CatalogEntries
 	.long CatalogDialect10-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily10-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey11-Catalog
 	.word 19
 	.word 1
@@ -114,6 +158,10 @@ CatalogEntries
 	.long CatalogDialect11-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily11-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey12-Catalog
 	.word 19
 	.word 1
@@ -123,6 +171,10 @@ CatalogEntries
 	.long CatalogDialect12-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily12-Catalog
+	.word 13
+	.word 0
+	.word 1
 	.long CatalogKey13-Catalog
 	.word 19
 	.word 1
@@ -132,24 +184,49 @@ CatalogEntries
 	.long CatalogDialect13-Catalog
 	.long 0
 	.long 0
-	.long CatalogKey14-Catalog
-	.word 14
+	.long CatalogFamily13-Catalog
+	.word 12
 	.word 0
+	.word 1
+	.long CatalogKey14-Catalog
+	.word 12
+	.word 1
 	.long CatalogCpu14-Catalog
-	.word 3
-	.word 9
+	.word 5
+	.word 5
 	.long CatalogDialect14-Catalog
 	.long 0
 	.long 0
-	.long CatalogKey15-Catalog
-	.word 10
+	.long CatalogFamily14-Catalog
+	.word 7
+	.word 0
 	.word 1
+	.long CatalogKey15-Catalog
+	.word 14
+	.word 0
 	.long CatalogCpu15-Catalog
 	.word 3
-	.word 5
+	.word 9
 	.long CatalogDialect15-Catalog
 	.long 0
 	.long 0
+	.long CatalogFamily15-Catalog
+	.word 9
+	.word 0
+	.word 2
+	.long CatalogKey16-Catalog
+	.word 10
+	.word 1
+	.long CatalogCpu16-Catalog
+	.word 3
+	.word 5
+	.long CatalogDialect16-Catalog
+	.long 0
+	.long 0
+	.long CatalogFamily16-Catalog
+	.word 9
+	.word 1
+	.word 2
 CatalogAliases
 	.long CatalogAliasName0-Catalog
 	.word 4
@@ -304,36 +381,56 @@ CatalogAliases
 	.word 6
 	.long CatalogAliasCpu37-Catalog
 	.long CatalogAliasName38-Catalog
-	.word 7
+	.word 8
 	.word 5
 	.long CatalogAliasCpu38-Catalog
 	.long CatalogAliasName39-Catalog
-	.word 3
-	.word 3
+	.word 7
+	.word 5
 	.long CatalogAliasCpu39-Catalog
+	.long CatalogAliasName40-Catalog
+	.word 5
+	.word 5
+	.long CatalogAliasCpu40-Catalog
+	.long CatalogAliasName41-Catalog
+	.word 7
+	.word 5
+	.long CatalogAliasCpu41-Catalog
+	.long CatalogAliasName42-Catalog
+	.word 3
+	.word 3
+	.long CatalogAliasCpu42-Catalog
 CatalogKey0
 	.byte "45gs02--transparent",0
 CatalogCpu0
 	.byte "45gs02",0
 CatalogDialect0
 	.byte "transparent",0
+CatalogFamily0
+	.byte "mos6502",0
 CatalogKey1
 	.byte "65816--transparent",0
 CatalogCpu1
 	.byte "65816",0
 CatalogDialect1
 	.byte "transparent",0
+CatalogFamily1
+	.byte "mos6502",0
 CatalogKey2
 	.byte "65c02--transparent",0
 CatalogCpu2
 	.byte "65c02",0
 CatalogDialect2
 	.byte "transparent",0
+CatalogFamily2
+	.byte "mos6502",0
 CatalogKey3
 	.byte "8085--intel8080",0
 CatalogCpu3
 	.byte "8085",0
 CatalogDialect3
+	.byte "intel8080",0
+CatalogFamily3
 	.byte "intel8080",0
 CatalogKey4
 	.byte "8085--zilog",0
@@ -341,72 +438,104 @@ CatalogCpu4
 	.byte "8085",0
 CatalogDialect4
 	.byte "zilog",0
+CatalogFamily4
+	.byte "intel8080",0
 CatalogKey5
 	.byte "hd6309--motorola680x",0
 CatalogCpu5
 	.byte "hd6309",0
 CatalogDialect5
 	.byte "motorola680x",0
+CatalogFamily5
+	.byte "motorola6800",0
 CatalogKey6
 	.byte "m6502--transparent",0
 CatalogCpu6
 	.byte "m6502",0
 CatalogDialect6
 	.byte "transparent",0
+CatalogFamily6
+	.byte "mos6502",0
 CatalogKey7
 	.byte "m68000--motorola68k",0
 CatalogCpu7
 	.byte "m68000",0
 CatalogDialect7
 	.byte "motorola68k",0
+CatalogFamily7
+	.byte "motorola68000",0
 CatalogKey8
 	.byte "m68010--motorola68k",0
 CatalogCpu8
 	.byte "m68010",0
 CatalogDialect8
 	.byte "motorola68k",0
+CatalogFamily8
+	.byte "motorola68000",0
 CatalogKey9
 	.byte "m68020--motorola68k",0
 CatalogCpu9
 	.byte "m68020",0
 CatalogDialect9
 	.byte "motorola68k",0
+CatalogFamily9
+	.byte "motorola68000",0
 CatalogKey10
 	.byte "m68030--motorola68k",0
 CatalogCpu10
 	.byte "m68030",0
 CatalogDialect10
 	.byte "motorola68k",0
+CatalogFamily10
+	.byte "motorola68000",0
 CatalogKey11
 	.byte "m68040--motorola68k",0
 CatalogCpu11
 	.byte "m68040",0
 CatalogDialect11
 	.byte "motorola68k",0
+CatalogFamily11
+	.byte "motorola68000",0
 CatalogKey12
 	.byte "m68080--motorola68k",0
 CatalogCpu12
 	.byte "m68080",0
 CatalogDialect12
 	.byte "motorola68k",0
+CatalogFamily12
+	.byte "motorola68000",0
 CatalogKey13
 	.byte "m6809--motorola680x",0
 CatalogCpu13
 	.byte "m6809",0
 CatalogDialect13
 	.byte "motorola680x",0
+CatalogFamily13
+	.byte "motorola6800",0
 CatalogKey14
-	.byte "z80--intel8080",0
+	.byte "rv32i--riscv",0
 CatalogCpu14
-	.byte "z80",0
+	.byte "rv32i",0
 CatalogDialect14
-	.byte "intel8080",0
+	.byte "riscv",0
+CatalogFamily14
+	.byte "riscv32",0
 CatalogKey15
-	.byte "z80--zilog",0
+	.byte "z80--intel8080",0
 CatalogCpu15
 	.byte "z80",0
 CatalogDialect15
+	.byte "intel8080",0
+CatalogFamily15
+	.byte "intel8080",0
+CatalogKey16
+	.byte "z80--zilog",0
+CatalogCpu16
+	.byte "z80",0
+CatalogDialect16
 	.byte "zilog",0
+CatalogFamily16
+	.byte "intel8080",0
 CatalogAliasName0
 	.byte "4510",0
 CatalogAliasCpu0
@@ -560,12 +689,24 @@ CatalogAliasName37
 CatalogAliasCpu37
 	.byte "45gs02",0
 CatalogAliasName38
-	.byte "w65c816",0
+	.byte "risc-v32",0
 CatalogAliasCpu38
-	.byte "65816",0
+	.byte "rv32i",0
 CatalogAliasName39
-	.byte "z80",0
+	.byte "riscv32",0
 CatalogAliasCpu39
+	.byte "rv32i",0
+CatalogAliasName40
+	.byte "rv32i",0
+CatalogAliasCpu40
+	.byte "rv32i",0
+CatalogAliasName41
+	.byte "w65c816",0
+CatalogAliasCpu41
+	.byte "65816",0
+CatalogAliasName42
+	.byte "z80",0
+CatalogAliasCpu42
 	.byte "z80",0
 	.align 2
 CatalogEnd

@@ -1,18 +1,16 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module statement_capture_types
-----                                2  ; Demonstrate statement capture types.
-----                                3  
-----                                4  
+----                                1  ; Demonstrate statement capture types.
+----                                2  
 ----                                5  
-----                                6  
-----                                7  
-----                                8  start
-0000    00                          9      nop
-----                               10  .endmodule
+----                                8  
+----                               11  
+----                               14  
+----                               15  start
+0000    00                         16      nop
 
-Lines: 10  Errors: 0  Warnings: 0
+Lines: 8  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

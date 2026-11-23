@@ -290,23 +290,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; validate
-; A0=Owner,D0=typed-list offset. D0/CCR=status,D2=count; others preserved.
-length	.block
-	movem.l d1/d3/a1, -(sp)
-	move.l d0, d1
-	jsr values.view
-	bne.w done
-	cmpi.l #TYPED_LIST, values.Record.Kind(a1)
-	bne.w invalid
-	move.l values.Record.Count(a1), d2
-	bra.w done
-invalid
-	moveq #values.MALFORMED, d0
-done
-	movem.l (sp)+, d1/d3/a1
-	tst.l d0
-	rts
-	.bend  ; length
 	.priv
 readCell	.block
 	bsr.w validateCell

@@ -44,6 +44,20 @@ pub enum Prefix {
     FdCb,
 }
 
+impl Prefix {
+    pub const fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::None => &[],
+            Self::Cb => &[0xcb],
+            Self::Dd => &[0xdd],
+            Self::Ed => &[0xed],
+            Self::Fd => &[0xfd],
+            Self::DdCb => &[0xdd, 0xcb],
+            Self::FdCb => &[0xfd, 0xcb],
+        }
+    }
+}
+
 /// Instruction table entry.
 #[derive(Clone, Copy, Debug)]
 pub struct InstructionEntry {

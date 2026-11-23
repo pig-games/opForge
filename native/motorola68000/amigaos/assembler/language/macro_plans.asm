@@ -5,11 +5,15 @@
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.source.records as source
 	.include "../../debug/telemetry_macros.i"
 	.pub
 ROW_BYTES = 32
 HEADER_BYTES = 12
 MAX_ROWS = 64
+DISPLAY_NAME = $100; preparation-only declaration or scope-name span
+DISPLAY_NAME_LIMIT = 255
+DISPLAY_DETACHED = 1; exact spelling lies outside the root recipe source
 ; Plan extents and offset+1 handles are unsigned longs. Align to two bytes;
 ; grow only as needed, rather than imposing the shared scratch-block budget.
 ARENA_LIMIT = $fffffffe
@@ -23,6 +27,7 @@ Events	.long ?
 Count	.long ?
 Source	.long ?
 SourceBytes	.long ?
+SpellingStart	.long ?  ; numeric source offset represented by Source[0]
 PackedMap	.long ?
 TokenCount	.long ?
 RecipeEvents	.long ?
@@ -48,30 +53,7 @@ Aux0	.long ?
 Aux1	.long ?
 Aux2	.long ?
 	.endstruct
-GeneratedFrame	.struct
-Arena	.long ?
-PackedEvents	.long ?
-PackedCount	.long ?
-SpellingEvents	.long ?
-SpellingCount	.long ?
-Source	.long ?
-SourceBytes	.long ?
-PackedBytes	.long ?
-RecipeEvents	.long ?
-RecipeCount	.long ?
-	.endstruct
-GENERATED_FRAME_BYTES = GeneratedFrame.RecipeCount+4
 FRAME_BYTES = Frame.RecipeCount+4
-BindFrame	.struct
-Arena	.long ?
-Source	.long ?  ; read-only memory.Block view of captured plans
-Handle	.long ?
-PackedMap	.long ?
-TokenCount	.long ?
-IncludeRecipes	.word ?
-Reserved	.word ?
-.endstruct
-BIND_FRAME_BYTES = BindFrame.Reserved+2
 	.section code, kind=code
 	; A0=zero-initialized arena or prior session. Release storage and reset usage.
 ; D0/CCR=zero; preserves other registers.
@@ -100,6 +82,14 @@ create	.block
 	move.l Row.SpellingStart(a2), d4
 	move.l Row.SpellingEnd(a2), d5
 	sub.l d4, d5
+	bsr.w detachedRow
+	move.l a1, d0
+	beq.w measureSpelling
+	move.l Row.SpellingEnd(a1), d0
+	sub.l Row.SpellingStart(a1), d0
+measureSpelling
+	move.l d0, -(sp)
+	add.l d0, d5
 	moveq #0, d1
 	tst.l Frame.RecipeEvents(a6)
 	beq.w reserve
@@ -108,16 +98,15 @@ create	.block
 	addq.l #4, d1
 reserve
 	bsr.w reservePlan
-	bne.w bad
+	bne.w reserveFailed
+	sub.l (sp)+, d5
 	movea.l Frame.Source(a6), a0
-	adda.l d4, a0
+	move.l d4, d0
+	sub.l Frame.SpellingStart(a6), d0
+	adda.l d0, a0
 	move.l d5, d0
-copySpelling
-	tst.l d0
-	beq.w rows
-	move.b (a0)+, (a5)+
-	subq.l #1, d0
-	bra.w copySpelling
+	bsr.w copySpelling
+	bsr.w copyDetachedSpelling
 rows
 	moveq #7, d0
 copyRow
@@ -137,10 +126,22 @@ copyRow
 	move.l d5, Row.PackedEnd(a1)
 	move.l Row.SpellingStart(a1), d0
 	move.l Row.SpellingEnd(a1), d1
+	cmpi.w #DISPLAY_NAME, Row.Kind(a1)
+	bne.w rebaseSpelling
+	tst.w Row.Flags(a1)
+	beq.w rebaseSpelling
+	sub.l d0, d1
+	movea.l memory.Block.Pointer(a4), a0
+	adda.l d3, a0
+	move.l HEADER_BYTES+Row.SpellingEnd(a0), d0
+	add.l d0, d1
+	bra.w spellingReady
+rebaseSpelling
 	sub.l d4, d0
 	sub.l d4, d1
 	add.l d2, d0
 	add.l d2, d1
+spellingReady
 	move.l d0, Row.SpellingStart(a1)
 	move.l d1, Row.SpellingEnd(a1)
 	cmpi.w #abi.PRVM_RESULT_MACRO_FORMAL, Row.Kind(a1)
@@ -178,6 +179,8 @@ rowReady
 	addq.l #1, d1
 	moveq #0, d0
 	bra.w done
+reserveFailed
+	addq.l #4, sp
 bad
 	moveq #1, d0
 	moveq #0, d1
@@ -191,152 +194,82 @@ invalidCreate
 	rts
 	.bend  ; create
 
-; A0=BindFrame. Captured rows retain token indices via an identity map.
-; Copy selected spelling/recipes and apply the replay writer's fresh map through
-; create; the captured arena is immutable. D0/CCR=status,D1=session plan handle.
-; Other registers preserved. Temporary recipe rows use at most MAX_ROWS*32 bytes.
-bind	.block
-	moveq #0, d0
-	bra.w bindSelected
-	.bend  ; bind
+	.priv
+; A2=first plan event,D7=row count. A1=detached final row or zero; D0 clobbered.
+detachedRow	.block
+	move.l d7, d0
+	subq.l #1, d0
+	lsl.l #5, d0
+	lea 0(a2, d0.l), a1
+	cmpi.w #DISPLAY_NAME, Row.Kind(a1)
+	bne.w absent
+	cmpi.w #DISPLAY_DETACHED, Row.Flags(a1)
+	beq.w done
+absent
+	suba.l a1, a1
+done
+	rts
+	.bend  ; detachedRow
 
-; A0=BindFrame. Validate the identical captured binding without allocation or
-; publication. Arena is ignored; D0/CCR=status,D1=zero; others preserved.
-validateBind	.block
-	moveq #1, d0
-	bra.w bindSelected
-	.bend  ; validateBind
+; Copy the exact bounded detached spelling immediately after the root spelling.
+; A5=destination cursor, A6=create frame. D0/A0-A1 clobbered.
+copyDetachedSpelling	.block
+	bsr.w detachedRow
+	move.l a1, d0
+	beq.w done
+	movea.l Frame.Source(a6), a0
+	move.l Row.SpellingStart(a1), d0
+	sub.l Frame.SpellingStart(a6), d0
+	adda.l d0, a0
+	move.l Row.SpellingEnd(a1), d0
+	sub.l Row.SpellingStart(a1), d0
+	bra.w copySpelling
+done
+	rts
+	.bend  ; copyDetachedSpelling
+
+; A0=source,A5=destination,D0=bytes. Advance both cursors.
+copySpelling	.block
+	tst.l d0
+	beq.w done
+copy
+	move.b (a0)+, (a5)+
+	subq.l #1, d0
+	bne.w copy
+done
+	rts
+	.bend  ; copySpelling
+	.pub
+
 ; A0=Frame. Validate exactly the create boundary without allocating a candidate.
 ; D0/CCR=status; all other registers preserved. No output is published.
 validate	.block
 	bra.w validateCreate
 	.bend  ; validate
-	.priv
-bindSelected	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	movea.l a0, a6
-	move.l d0, -(sp)  ; validation-only selection
-	suba.w #FRAME_BYTES, sp
-	movea.l sp, a5
-	moveq #0, d7
-	clr.l Frame.RecipeEvents(a5)
-	clr.l Frame.RecipeCount(a5)
-	movea.l BindFrame.Source(a6), a0
-	move.l BindFrame.Handle(a6), d1
-	bsr.w resolve
-	bne.w bad
-	movea.l a1, a4
-	movea.l BindFrame.Arena(a6), a0
-	movea.l BindFrame.Source(a6), a2
-	tst.l FRAME_BYTES(a5)
-	bne.w distinct
-	move.l memory.Block.Pointer(a0), d0
-	cmp.l memory.Block.Pointer(a2), d0
-	beq.w bad  ; destination reservation cannot relocate captured input
-distinct
-	move.l a0, Frame.Arena(a5)
-	move.l memory.Block.Pointer(a2), Frame.Source(a5)
-	move.l Plan.Bytes(a4), Frame.SourceBytes(a5)
-	lea HEADER_BYTES(a4), a3
-	move.l a3, Frame.Events(a5)
-	move.l Plan.Count(a4), Frame.Count(a5)
-	move.l BindFrame.PackedMap(a6), Frame.PackedMap(a5)
-	move.l BindFrame.TokenCount(a6), Frame.TokenCount(a5)
-	; The root spelling must lie inside this candidate, beyond its event rows.
-	move.l a3, d0
-	sub.l memory.Block.Pointer(a2), d0
-	move.l Plan.Count(a4), d1
-	lsl.l #5, d1
-	add.l d1, d0
-	move.l Row.SpellingStart(a3), d4
-	cmp.l d0, d4
-	blo.w bad
-	move.l Row.SpellingEnd(a3), d5
-	cmp.l d4, d5
-	blo.w bad
-	cmp.l Plan.Bytes(a4), d5
+
+; A0=unbound PRVM fragment rows,D0=count,D1=whole source bytes.
+; D0/CCR=status; all other registers preserved. Validate before capture
+; publication as well as final plan creation; no token map or arena is needed.
+validateRecipeRows	.block
+	movem.l d5/d7/a2, -(sp)
+	cmpi.l #MAX_ROWS, d0
 	bhi.w bad
-	tst.w BindFrame.IncludeRecipes(a6)
-	beq.w createBound
-	move.l Plan.Recipes(a4), d1
-	beq.w createBound
-	cmp.l d0, d1
-	blo.w bad
-	move.l d4, d2
-	sub.l d1, d2
-	bcs.w bad
-	cmpi.l #4, d2
-	blo.w bad
-	movea.l memory.Block.Pointer(a2), a1
-	adda.l d1, a1
-	move.l (a1)+, d3
-	cmpi.l #MAX_ROWS, d3
-	bhi.w bad
-	move.l d3, d6
-	lsl.l #5, d6
-	addq.l #4, d6
-	cmp.l d2, d6
-	bhi.w bad
-	move.l d3, Frame.RecipeCount(a5)
-	move.l d3, d7
-	lsl.l #5, d7
-	suba.l d7, sp
-	move.l sp, Frame.RecipeEvents(a5)
-	movea.l sp, a2
-recipe
-	tst.l d3
-	beq.w createBound
-	movea.l a2, a0
-	moveq #7, d0
-copyRecipe
-	move.l (a1)+, (a2)+
-	dbra d0, copyRecipe
-	move.l Row.SpellingStart(a0), d0
-	sub.l d4, d0
-	bcs.w bad
-	move.l d0, Row.SpellingStart(a0)
-	move.l Row.SpellingEnd(a0), d0
-	cmp.l d5, d0
-	bhi.w bad
-	sub.l d4, d0
-	bcs.w bad
-	move.l d0, Row.SpellingEnd(a0)
-	cmpi.w #abi.PRVM_RESULT_MACRO_NAMED, Row.Kind(a0)
-	bne.w nextRecipe
-	move.l Row.Aux0(a0), d0
-	sub.l d4, d0
-	bcs.w bad
-	move.l d0, Row.Aux0(a0)
-	move.l Row.Aux1(a0), d0
-	sub.l d4, d0
-	bcs.w bad
-	move.l d0, Row.Aux1(a0)
-nextRecipe
-	subq.l #1, d3
-	bra.w recipe
-createBound
-	movea.l a5, a0
-	tst.l FRAME_BYTES(a5)
-	beq.w publishBound
-	bsr.w validateCreate
-	moveq #0, d1
-	bra.w done
-publishBound
-	bsr.w create
+	movea.l a0, a2
+	move.l d0, d7
+	move.l d1, d5
+	bsr.w validateRecipes
 	bra.w done
 bad
 	moveq #1, d0
-	moveq #0, d1
 done
-	adda.l d7, sp
-	adda.w #FRAME_BYTES+4, sp
-	movem.l (sp)+, d2-d7/a0-a6
+	movem.l (sp)+, d5/d7/a2
 	tst.l d0
 	rts
-	.bend  ; bindSelected
-	.pub
+	.bend  ; validateRecipeRows
+	.priv
 
-; A0=Frame. Shared create/bind preflight without output storage. VM kinds and spans remain owned by the captured plan.
+; A0=Frame. Shared create preflight without output storage. The VM owns kinds
+; and spans; recipe rows remain relative to the selected spelling view.
 validateCreate	.block
 	movem.l d1-d7/a0-a4, -(sp)
 	movea.l a0, a4
@@ -349,7 +282,11 @@ validateCreate	.block
 	move.l Row.SpellingEnd(a2), d5
 	cmp.l d4, d5
 	blo.w bad
-	cmp.l Frame.SourceBytes(a4), d5
+	cmp.l Frame.SpellingStart(a4), d4
+	blo.w bad
+	move.l d5, d0
+	sub.l Frame.SpellingStart(a4), d0
+	cmp.l Frame.SourceBytes(a4), d0
 	bhi.w bad
 row
 	move.l Row.PackedStart(a2), d0
@@ -377,6 +314,8 @@ row
 	move.l Row.SpellingEnd(a2), d1
 	cmp.l d0, d1
 	blo.w bad
+	cmpi.w #DISPLAY_NAME, Row.Kind(a2)
+	beq.w display
 	cmp.l d4, d0
 	blo.w bad
 	cmp.l d5, d1
@@ -387,6 +326,40 @@ row
 	bne.w next
 	move.l Row.Aux2(a2), d0
 	bra.w auxiliary
+display
+	cmpi.l #1, d7
+	bne.w bad
+	tst.w Row.Flags(a2)
+	bne.w detached
+	cmp.l d4, d0
+	blo.w bad
+	cmp.l d5, d1
+	bhi.w bad
+	bra.w displayGeometry
+detached
+	cmpi.w #DISPLAY_DETACHED, Row.Flags(a2)
+	bne.w bad
+	cmp.l Frame.SpellingStart(a4), d0
+	blo.w bad
+	move.l d1, -(sp)
+	sub.l Frame.SpellingStart(a4), d1
+	cmp.l Frame.SourceBytes(a4), d1
+	movem.l (sp)+, d1
+	bhi.w bad
+displayGeometry
+	cmpi.l #source.RECORD_HEADER_BYTES, d2
+	blo.w bad
+	sub.l d2, d3
+	cmpi.l #source.NAME_TOKEN_BYTES, d3
+	bne.w bad
+	move.l Row.Aux0(a2), d2
+	cmp.l Frame.TokenCount(a4), d2
+	bhs.w bad
+	sub.l d0, d1
+	beq.w bad
+	cmpi.l #DISPLAY_NAME_LIMIT, d1
+	bhi.w bad
+	bra.w next
 formal
 	move.l Row.Aux0(a2), d0
 auxiliary
@@ -426,7 +399,7 @@ done
 	.bend  ; validateCreate
 
 ; A2=normalized fragment rows,D7=count,D5=whole spelling bytes.
-; D0/CCR=status; other registers preserved. Shared by both plan constructors.
+; D0/CCR=status; other registers preserved. Shared by preflight and storage.
 validateRecipes	.block
 	movem.l d1-d3/d7/a2, -(sp)
 	moveq #0, d3
@@ -473,135 +446,6 @@ done
 	.bend  ; validateRecipes
 	.pub
 
-	; Merge independent VM representations by argument ordinal. Packed offsets
-; already address the execution record; spelling offsets address the literal list.
-; A0=GeneratedFrame. D0/CCR=status,D1=handle; preserves others.
-createGenerated	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	movea.l a0, a6
-	move.l GeneratedFrame.PackedCount(a6), d7
-	cmp.l GeneratedFrame.SpellingCount(a6), d7
-	bne.w bad
-	tst.l d7
-	beq.w bad
-	cmpi.l #MAX_ROWS, d7
-	bhi.w bad
-	cmpi.l #256, GeneratedFrame.PackedBytes(a6)
-	bhi.w bad
-	movea.l GeneratedFrame.Arena(a6), a4
-	movea.l GeneratedFrame.SpellingEvents(a6), a2
-	move.l Row.SpellingStart(a2), d4
-	move.l Row.SpellingEnd(a2), d5
-	cmp.l d4, d5
-	blo.w bad
-	cmp.l GeneratedFrame.SourceBytes(a6), d5
-	bhi.w bad
-	sub.l d4, d5
-	moveq #0, d1
-	tst.l GeneratedFrame.RecipeEvents(a6)
-	beq.w reserve
-	move.l GeneratedFrame.RecipeCount(a6), d1
-	cmpi.l #MAX_ROWS, d1
-	bhi.w bad
-	lsl.l #5, d1
-	addq.l #4, d1
-reserve
-	bsr.w reservePlan
-	bne.w bad
-	movea.l GeneratedFrame.Source(a6), a0
-	adda.l d4, a0
-	move.l d5, d0
-copySpelling
-	tst.l d0
-	beq.w rowsStart
-	move.b (a0)+, (a5)+
-	subq.l #1, d0
-	bra.w copySpelling
-rowsStart
-	movea.l GeneratedFrame.PackedEvents(a6), a5
-rows
-	move.w Row.Kind(a5), d0
-	cmp.w Row.Kind(a2), d0
-	bne.w bad
-	moveq #7, d0
-copyRow
-	move.l (a5)+, (a3)+
-	dbra d0, copyRow
-	lea -ROW_BYTES(a3), a1
-	move.l Row.PackedStart(a1), d0
-	cmp.l GeneratedFrame.PackedBytes(a6), d0
-	bhi.w bad
-	move.l Row.PackedEnd(a1), d1
-	cmp.l d0, d1
-	blo.w bad
-	cmp.l GeneratedFrame.PackedBytes(a6), d1
-	bhi.w bad
-	move.l Row.SpellingStart(a2), d0
-	move.l Row.SpellingEnd(a2), d1
-	cmp.l d0, d1
-	blo.w bad
-	cmp.l d4, d0
-	blo.w bad
-	cmp.l GeneratedFrame.SourceBytes(a6), d1
-	bhi.w bad
-	movea.l GeneratedFrame.SpellingEvents(a6), a0
-	cmp.l Row.SpellingEnd(a0), d1
-	bhi.w bad
-	sub.l d4, d0
-	sub.l d4, d1
-	add.l d2, d0
-	add.l d2, d1
-	move.l d0, Row.SpellingStart(a1)
-	move.l d1, Row.SpellingEnd(a1)
-	cmpi.w #abi.PRVM_RESULT_MACRO_FORMAL, Row.Kind(a1)
-	beq.w formalType
-	cmpi.w #abi.PRVM_RESULT_MACRO_LINE, Row.Kind(a1)
-	bne.w rowReady
-	move.l Row.Aux2(a1), d0
-	bra.w auxOffset
-formalType
-	move.l Row.Aux0(a1), d0
-auxOffset
-	cmpi.l #-1, d0
-	beq.w rowReady
-	cmp.l GeneratedFrame.PackedBytes(a6), d0
-	bhs.w bad
-rowReady
-	adda.l #ROW_BYTES, a2
-	subq.l #1, d7
-	bne.w rows
-	; The shared normalizer needs only initial-frame event/recipe fields.
-	suba.l #FRAME_BYTES, sp
-	movea.l sp, a0
-	move.l GeneratedFrame.SpellingEvents(a6), Frame.Events(a0)
-	move.l GeneratedFrame.RecipeEvents(a6), Frame.RecipeEvents(a0)
-	move.l GeneratedFrame.RecipeCount(a6), Frame.RecipeCount(a0)
-	move.l a6, -(sp)
-	movea.l a0, a6
-	bsr.w storeRecipes
-	movea.l (sp)+, a6
-	adda.l #FRAME_BYTES, sp
-	tst.l d0
-	bne.w bad
-	move.l d6, memory.Block.Used(a4)
-	.TELEMETRY_COMPACT runtime_profile.compactProgramRows, GeneratedFrame.PackedCount(a6)
-	.TELEMETRY_COMPACT runtime_profile.compactProgramRows, GeneratedFrame.RecipeCount(a6)
-	move.l d6, d0
-	sub.l d3, d0
-	.TELEMETRY_COMPACT runtime_profile.compactMetadataBytes, d0
-	move.l d3, d1
-	addq.l #1, d1
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-	moveq #0, d1
-done
-	movem.l (sp)+, d2-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; createGenerated
-
 ; A0=arena,D1=nonzero handle. D0/CCR=status,A1=plan on success.
 ; Preserves other registers. The bounded plan must remain in the live arena.
 resolve	.block
@@ -641,6 +485,64 @@ done
 	tst.l d0
 	rts
 	.bend  ; resolve
+; A0=arena,D1=handle. D0/CCR=status,A1=owned prospective name spelling,
+; D1=bytes (zero for absent),D2=source token ordinal. Other registers preserved.
+displayView	.block
+	movem.l d3-d4/a2, -(sp)
+	bsr.w resolve
+	bne.w bad
+	move.l Plan.Count(a1), d2
+	subq.l #1, d2
+	lsl.l #5, d2
+	lea HEADER_BYTES(a1, d2.l), a2
+	cmpi.w #DISPLAY_NAME, Row.Kind(a2)
+	bne.w absent
+	move.l d2, d4
+	addi.l #HEADER_BYTES+ROW_BYTES-1, d4
+	add.l d1, d4
+	bcs.w bad
+	cmp.l HEADER_BYTES+Row.SpellingStart(a1), d4
+	bhi.w bad
+	move.l Row.SpellingStart(a2), d3
+	cmp.l HEADER_BYTES+Row.SpellingStart(a1), d3
+	blo.w bad
+	move.l Row.SpellingEnd(a2), d4
+	tst.w Row.Flags(a2)
+	bne.w detached
+	cmp.l HEADER_BYTES+Row.SpellingEnd(a1), d4
+	bhi.w bad
+	bra.w spellingBounds
+detached
+	cmpi.w #DISPLAY_DETACHED, Row.Flags(a2)
+	bne.w bad
+	cmp.l HEADER_BYTES+Row.SpellingEnd(a1), d3
+	bne.w bad
+spellingBounds
+	cmp.l Plan.Bytes(a1), d4
+	bhi.w bad
+	sub.l d3, d4
+	bls.w bad
+	cmpi.l #DISPLAY_NAME_LIMIT, d4
+	bhi.w bad
+	move.l d4, d1
+	move.l Row.Aux0(a2), d2
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d3, a1
+	bra.w ready
+absent
+	moveq #0, d1
+ready
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+	moveq #0, d1
+done
+	movem.l (sp)+, d3-d4/a2
+	tst.l d0
+	rts
+	.bend  ; displayView
+
 ; A0=arena,D1=handle. D0/CCR=RECIPE_READY/ABSENT/INVALID.
 ; On success A1=bounded recipe rows,D1=count,D2=owned spelling base.
 ; Other registers preserved; no pointer survives the arena's next mutation.

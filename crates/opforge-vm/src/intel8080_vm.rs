@@ -26,7 +26,7 @@ pub fn compile_vm_program_for_instruction_entry(entry: &InstructionEntry) -> Opt
     }
 
     let mut program = Vec::new();
-    for &prefix in prefix_bytes(entry.prefix) {
+    for &prefix in entry.prefix.bytes() {
         program.push(OP_EMIT_U8);
         program.push(prefix);
     }
@@ -218,19 +218,7 @@ pub fn compile_vm_program_for_z80_half_index(
 }
 
 pub fn prefix_len(prefix: Prefix) -> usize {
-    prefix_bytes(prefix).len()
-}
-
-fn prefix_bytes(prefix: Prefix) -> &'static [u8] {
-    match prefix {
-        Prefix::None => &[],
-        Prefix::Cb => &[0xCB],
-        Prefix::Dd => &[0xDD],
-        Prefix::Ed => &[0xED],
-        Prefix::Fd => &[0xFD],
-        Prefix::DdCb => &[0xDD, 0xCB],
-        Prefix::FdCb => &[0xFD, 0xCB],
-    }
+    prefix.bytes().len()
 }
 
 fn prefix_key(prefix: Prefix) -> &'static str {

@@ -1,87 +1,149 @@
-# Consolidate current VM contracts
+# Current VM contracts
 
-Status: pending structural work within opcore completion. This document describes
-the migration target; it does not claim current executors already meet it.
+Status, 9 November 2026: the remaining contract migration is implemented and
+qualified. Focused Rust/native controls and full cold/warm 8 MiB comparisons pass;
+timing and allocation runs are separate.
+PRVM and ValueVM were consolidated earlier. There is one current v1 per VM,
+with no legacy executor. Container revisions are separate from VM contracts.
 
-The requirement is one current v1 contract per VM, with no native VM version
-fields, parameters, checks or dispatch. Preserve package/container integrity and
-bounds validation. Before 1.0, migrate generation and execution together and
-remove superseded formats rather than adding compatibility executors.
+## Program kind and current capabilities
 
-## Distinguish kind from version
+SEMV/CSEM describes several executors. Kind selects an executor; it is not a
+revision selector. Each executor has its own current v1 contract:
 
-The current SEMV version field combines unrelated program kinds with successive
-formats. Its values must not all be treated as obsolete historical programs:
+| Semantic kind | Wire kind | Capabilities |
+| --- | ---: | --- |
+| Fixed emission | 1 | Fixed bytes and operand emission |
+| Scalar encoding | 2 | Literals, checked and truncating scalars, bit fields, input bit fields and integer-to-IEEE conversion |
+| Structured encoding | 3 | Current portable operand-record operations |
+| Fixup | 4 | Ordinary and transformed projections, deferred values and relocation identities |
+| Branch | 5 | Current candidate, width, interval and displacement operations |
 
-| Current values | Program kind | Consolidated capabilities |
-|---|---|---|
-| 1 | Fixed emission | Current fixed emission operations |
-| 2, 6, 8 | Encoding | Current union, including input fields and integer-to-IEEE conversion |
-| 3 | Structured encoding | Current structured operations |
-| 4, 7 | Fixup | Current transformed layout, with explicit identity transforms where appropriate |
-| 5 | Branch | Current branch operations |
+`SemanticProgramDescriptor` and runtime maps retain kind and bytes. The canonical
+package codec writes kind plus revision 1, validates both on decoding, and drops
+the revision. Runtime dispatch rejects the wrong kind even when two kinds happen
+to accept the same byte sequence. OPCP container revision **2** rejects the old
+kindless layout; there is no OPCP revision-1 reader.
 
-Introduce a package-owned semantic kind enum. SEMV has one current v1 contract
-covering all these kinds. Dispatch by kind at the generic boundary; individual
-VM execution APIs take current bytecode and inputs, without a version parameter.
+OPRD v1 includes all twelve existing constructors: register, scalar, immediate,
+indirect, updated indirect, tuple, nested address, register pair, register range,
+register list, field and composite. Its v2/v3 constants and feature gates are gone.
+ValueVM, PRVM, TKVM, EXVM, ExprVM, selector, state and table execution retain their
+single current capabilities. User metadata named `version` is unrelated and stays.
 
-VALUE v1/v2 and OPRD v1/v2/v3 are real retained alternatives. Consolidate all
-current operations into their respective v1 contracts. PRVM v1 must contain the
-current statement, macro, file, resume and expression-request capabilities;
-entry and request kinds remain meaningful dispatch information. TKVM, EXVM,
-EXPR, selector and state keep their single current capabilities.
+Rust scalar encoding retains IEEE conversion. The native executor's existing
+IEEE gap remains an explicit operation-based admission barrier for ordinary and
+sequence recipes; kind alone cannot certify native support. This migration does
+not claim new CPU-family parity.
 
-## Serialized and native boundaries
+## Scalar encoding operations
 
-The native compiled capsule currently stores `Kind:u16, Version:u16,
-Offset:u32, Bytes:u32`. Replace it with explicit kind, offset and length; migrate
-table strides, builders and validators together. Keep unknown-kind rejection,
-stage/kind compatibility, overflow, alignment, span and opcode validation.
+EncodingVM v1 includes `TRUNCATED_SCALAR` (`0x06`), represented by
+`EncodingStep::TruncatedScalar`. Its four-byte instruction is opcode, input index,
+width and endian tag. Scalar encoding units support widths of 1 through 4 bytes.
+Endian 0 selects big-endian output and 1 selects little-endian output. The
+truncating operation emits the low `8 * width` bits of the selected scalar without a
+range constraint. For example, width 2 emits `ff ff` for -1 and `00 00` for 65536.
+The package selects this policy explicitly; existing `SCALAR` (`0x02`) retains
+its minimum/maximum checks.
 
-Removing compact capsule fields alone is insufficient: TKPKG services consume
-portable CSEM/CPRD descriptors directly. Remove their per-program version fields
-as part of the same migration. Semantic descriptors carry owner, ID, kind,
-length and bytes; chunks already identifying VALUE or OPRD need no extra kind.
-Update both ordinary and compact codecs and companion equivalence checks.
-The package/container revision identifies the fixed current contract set and
-rejects incompatible containers. Document each VM's own v1 contract explicitly.
+The program decoder checks complete headers, valid width/endian tags, final END
+and absence of trailing bytes. Execution checks the input index and reuses the
+shared output writer. Native emission checks the caller's output capacity before
+writing each unit. Rust retains i64 inputs; native uses its existing signed
+32-bit scalar transport. This operation does not expand native input transport,
+alter the container layout, or introduce another VM revision.
 
-Remove native PRVM frame, parser, resume and expression-request version words,
-setup instructions and comparisons, plus macro/head/declaration/route/iterator
-version fields and TKPKG caches. Repack every producer, consumer and harness
-initializer together. Preserve actual frame sizes, capacities, magic/context
-discrimination, token strides, entry kinds, budgets, modes and status contracts.
-Do not leave version-shaped padding or constant assignments behind.
+## Branch candidate encoding
 
-## Coherent implementation sequence
+BranchVM v1 stores an optional opcode override in bit 7 of the candidate's
+suffix-length byte. When set, one literal opcode follows before the suffix.
+The low seven bits give the suffix length, bounded to eight bytes. The
+override replaces the common first byte without changing instruction size.
+Position proof retains the common input opcode and the chosen candidate so
+forced replay applies the same override.
 
-1. Introduce semantic kinds and consolidate encoding/fixup formats across
-   package codecs, family builders, Rust runtime, compiled capsule generation,
-   compact native and TKPKG services. The newest IEEE operation is currently a
-   native implementation gap and must be retained, not renamed away.
-2. Consolidate VALUE and OPRD operations across codecs, builders and all affected
-   execution services, removing old APIs and dispatch branches.
-3. Consolidate PRVM and repack native request/resume/expression boundaries;
-   remove remaining native version overhead in other VM boundaries.
-4. Update contract documentation and generated package fixtures, audit current
-   production owners and qualify all affected consumers.
+Bit 7 of the program's bounded candidate-count byte enables a sizing target
+estimate for an automatic request. Sizing uses the ordinary candidate order
+and falls back to the configured unresolved candidate when the estimate
+fits none. Provisional geometry requests the existing bounded scalar replay.
+Final emission and live source acquisition require resolved geometry.
 
-Each slice is an atomic generation/execution recovery point. Contract completion
-is claimed only after the entire migration is qualified. Keep the existing
-frozen working executable/package set outside build cache for comparisons; it
-does not justify preserving obsolete production executors.
+## Fixup operations and field coverage
 
-## Evidence
+Fixup v1 has two operations in one decoder and executor:
 
-Exercise package round trips, malformed and truncated descriptors, duplicate
-ownership, companion equivalence and obsolete-container rejection. Cover every
-current operation, especially input fields/IEEE conversion, identity/transformed
-fixups and composite/nested operand constructors. Include malformed unselected
-programs to verify validation is not restricted to the path executed.
+- `PROJECT` uses `transform: None` and retains ordinary cancellation eligibility.
+- `PROJECT_TRANSFORMED` uses `Some(transform)`, including `Some(Identity)`, and
+  retains the transformed operation's conservative native proof policy.
 
-Use live Rust assembly oracles and fresh native completion for compact and
-TKPKG services, plus PRVM suspension/resume, bad spans and capacity failures.
-Run architecture and proof guards, and audit native production source for VM
-version storage/setup/dispatch. Measure each coherent change against an unchanged
-release control, with separate telemetry for heap cost. Requalify current-source
-self-hosting at the completion boundary. Numeric renaming alone is not proof.
+Plain fields keep their previous wire length. No projected-builder alias,
+`for_version` wrapper or revision-selected transform path remains. Native input
+transport stays signed 32-bit; Rust retains its existing 64-bit values. Opaque
+source/section identity and emitted field width remain independent.
+
+Every emitted field needs its own relocation or position-independence coverage.
+A symbolic value emitted without either cannot borrow a sibling relative field's
+proof, even when both fields use the same input index. Rust reports such value
+fields in `unrepresented_absolute_inputs`; consumers still distinguish constants.
+Native records an unrepresented known target as **3**. Its cancellation states
+are absent (0), sole eligible proof (1), multiple same-target proofs (2), and
+unproven coverage (3). Different targets also produce state 3; later fields and
+sequence stages cannot erase it. Instruction Hunk coverage accepts states 1 and 2
+only for the sole source section, without absolute relocation records. Module
+replay and exact-field recipes still require state 1.
+Ordinary branches and valid relative-plus-constant VM output retain their behavior.
+The module owner's narrower sole-field proof remains distinct from instruction
+Hunk coverage.
+
+The shared accounting repair is covered through Rust selector-to-Hunk tests,
+native VM tests in both orders and across successive executions, and full native
+CLI Hunk controls. The CLI controls cover plain and transformed relative fields,
+plus signed constant inputs in both field orders; negatives use an unrepresented symbolic
+absolute value and identify the instruction's source line. The canonical sequence
+builder now admits Constant fixup inputs. The native adapter shares ordinary
+encoding's literal decoder and emits resolved, identity-free numeric records,
+independently of an earlier unresolved symbolic input. Value-program-wrapped
+literals remain outside the shared selector contract. No wire layout changes.
+
+## Native compiled package boundary
+
+**BS43** carries no VM revisions. Its program record is 10 bytes:
+
+| Field | Offset | Bytes |
+| --- | ---: | ---: |
+| Kind | 0 | 2 |
+| Package-relative program offset | 2 | 4 |
+| Program byte length | 6 | 4 |
+
+Semantic kinds use 1–5 above; native table and value programs use 6 and 7. Native
+calls select by kind and pass bounded byte spans, with no revision argument,
+stack word or comparison. The tokenizer header is also 10 bytes: start state,
+state count and case policy (u16 each), then step budget (u32). State offsets and
+program bytes follow. Both package validation and frontend configuration consume
+that layout; neither interprets the start state as a revision.
+
+Keep container identity, unknown-kind rejection, stage/kind compatibility,
+alignment, overflow, spans, state bounds and opcode validation. All positions in
+the package are offsets, not process pointers. Regenerate canonical and native
+packages together; old OPCP/BS40 containers are deliberately rejected before 1.0.
+
+## Qualification and reference
+
+The package-owned operand-source form descriptor, its PRVM v1 plan and the
+BS43 native header fields are specified in the maintained
+[operand source-form contract](../architecture/operand-source-forms.md). That
+contract documents the wire and ownership boundaries; it does not qualify the
+native implementation.
+
+The frozen reference is the qualified pre-migration executable/package set from
+`7079eedc`, preserved outside build cache. The comparison uses identical complete
+candidate source on both engines, separate allocation and uninstrumented timing
+runs, and the installed-Workbench/plain-backdrop **8 MiB** profile with a 64 KiB
+stack. A successful reference comparison is not a claim that the old executable
+reproduces itself from the changed source.
+
+Current evidence is under `/private/tmp/opforge-vm-contracts-04fd8rqn`.
+The [runtime/memory status](native-performance-diagnosis.md) owns final numbers;
+[structural status](native-structural-evolution.md) owns net source accounting.
+A timeout, partial artifact or unrelated early rejection is not qualification.

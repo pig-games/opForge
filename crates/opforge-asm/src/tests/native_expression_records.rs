@@ -48,7 +48,8 @@ fn oracle() -> Vec<u8> {
         .chain([0, 40, 0, 2, 1, 0x10012, 0, 2, 1]) // invalid bare record descriptor
         .chain([0, 1, 1, 1, 1]) // nested equality: equal, changed, provenance, truncated, cycle
         .chain([0, raw_nested_length(), 0]) // shared VM shapes stay distinct from assembler lists
-        .chain(raw_selection()) // independent scalar decoders and typed selector validation
+        .chain(raw_selection()) // scalar representations and typed selector validation
+        .chain([0, 0, 0, 0, 0, 1]) // typed-unavailable payload is zero and unresolved
         .flat_map(u32::to_be_bytes)
         .collect()
 }
@@ -103,7 +104,7 @@ fn raw_selection() -> Vec<u32> {
     }
     let cases = [selection(1i64 << 32), selection(0)];
     let mut expected = Vec::new();
-    // Both native scalar formats represent these same canonical programs.
+    // Both native scalar representations express these same canonical programs.
     for code in cases.iter().cycle().take(4) {
         let program = PortableExprProgram {
             opcode_version: EXPR_VM_OPCODE_VERSION_V1,
@@ -190,23 +191,18 @@ fn assemble(root: &Path) -> (Scratch, Vec<u8>, String) {
     .unwrap();
     let entry = scratch.0.join("entry.asm");
     std::fs::write(&entry, &source).unwrap();
+    let native = root.join("native/motorola68000/amigaos");
     let cli = Cli::parse_from([
         "opForge".to_owned(),
         entry.to_string_lossy().into_owned(),
         "--cpu".into(),
         "68020".into(),
         "-M".into(),
-        root.join("native/motorola68000")
-            .to_string_lossy()
-            .into_owned(),
+        native.clone().to_string_lossy().into_owned(),
         "-I".into(),
-        root.join("native/motorola68000/amigaos")
-            .to_string_lossy()
-            .into_owned(),
+        native.clone().to_string_lossy().into_owned(),
         "-I".into(),
-        root.join("native/motorola68000/amigaos/debug")
-            .to_string_lossy()
-            .into_owned(),
+        native.join("debug").to_string_lossy().into_owned(),
     ]);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(scratch.0.clone());
@@ -226,7 +222,7 @@ fn assemble(root: &Path) -> (Scratch, Vec<u8>, String) {
 
 #[test]
 fn native_expression_records_host_assembles() {
-    assert_eq!(oracle().len(), 17 * 24 + 36 + 5 * 4 + 12 + 4 * 12 + 8 * 24);
+    assert_eq!(oracle().len(), 17 * 24 + 36 + 5 * 4 + 12 + 4 * 12 + 9 * 24);
     assert!(!assemble(&workspace_root()).1.is_empty());
 }
 

@@ -4,7 +4,6 @@
 	.cpu 68020
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.macro_descriptors as macro_descriptors
-	.use opforge.vm.prvm.packed_macro as packed_macro
 	.use opforge.vm.prvm.packed_file as file
 	.use opforge.vm.prvm.packed_declaration as declaration
 	.use opforge.vm.prvm.packed_data as data
@@ -16,7 +15,7 @@
 	.section code, kind=code
 	.pub
 
-; Execute package-selected entries 2 through 10; each executor owns request/program validation.
+; Execute package-selected macro and packed grammar entries; each executor owns request/program validation.
 ; Inputs: A0 request frame, D0 available frame bytes.
 ; Outputs: D0 status, D1 record count, D2 error offset, D3 published bytes.
 ; Clobbers: A0-A3; preserves D4-D7/A4-A6. Executors stage atomic publication.
@@ -44,10 +43,7 @@ run	.block
 	beq descriptors
 	cmpi.w #abi.PRVM_ENTRY_KIND_MACRO_FRAGMENTS, abi.PRVM_FRAME_ENTRY_KIND(a0)
 	beq fragmentEntry
-	cmpi.w #abi.PRVM_ENTRY_KIND_PACKED_MACRO, abi.PRVM_FRAME_ENTRY_KIND(a0)
-	bne invalidArgument
-	jsr packed_macro.run
-	bra done
+	bra invalidArgument
 declarationEntry
 	jsr declaration.run
 	bra done

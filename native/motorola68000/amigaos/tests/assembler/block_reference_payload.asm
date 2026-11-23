@@ -11,7 +11,7 @@
 .use opforge.assembler.symbols.scope_layout as layout
 .use opforge.assembler.symbols.binding_records as records
 .use opforge.assembler.modules.bindings as modules
-.use opforge.assembler.symbols.imports as imports
+.use opforge.assembler.symbols.preparation_values as preparation
 .use opforge.assembler.modules.graph as graph
 .use opforge.assembler.values.values as values
 .use opforge.assembler.prepare.expression as expr
@@ -90,11 +90,24 @@ appendFixture
 	move.l a0, layout.MODULE_STATE+modules.OWNERS_POINTER(a2)
 	move.l #6, layout.MODULE_STATE+modules.OWNERS+memory.Block.Used(a2)
 	move.l #6, layout.MODULE_STATE+modules.OWNERS+memory.Block.Capacity(a2)
-	lea Defined, a0
-	move.l a0, layout.IMPORT_STATE+imports.KNOWN_DEFINED_POINTER(a2)
-	move.l #3, layout.IMPORT_STATE+imports.KNOWN_DEFINED+memory.Block.Used(a2)
-	move.l #3, layout.IMPORT_STATE+imports.KNOWN_DEFINED+memory.Block.Capacity(a2)
-	move.l #3, layout.IMPORT_STATE+imports.KNOWN_OWNER+values.Owner.Count(a2)
+	lea layout.VALUE_STATE(a2), a0
+	moveq #3, d0
+	moveq #0, d1
+	jsr preparation.reserve
+	bne.w bad
+	moveq #0, d7
+knownFixture
+	moveq #0, d0
+	moveq #3, d1
+	moveq #0, d2
+	moveq #0, d3
+	moveq #values.SCALAR, d4
+	moveq #1, d5
+	jsr preparation.setKnown
+	bne.w bad
+	addq.l #1, d7
+	cmpi.l #3, d7
+	blo.w knownFixture
 	lea Graph, a3
 	move.w #1, graph.GraphState.Count(a3)
 	move.w #2, graph.NODES+graph.Node.Binding(a3)
@@ -123,6 +136,7 @@ appendFixture
 	movea.l Scratch+memory.Block.Pointer, a1
 	lea Scope, a2
 	lea Graph, a3
+	suba.l a5, a5  ; source-only selection has no stored-object registry
 	jsr blocks.selectView
 	bne.w bad
 	; Selection decisions survive independently while the prepared view stays
@@ -162,6 +176,8 @@ finish
 	jsr memory.release
 	lea Scope+layout.LEXICAL_STATE, a0
 	jsr lexical.release
+	lea Scope+layout.VALUE_STATE, a0
+	jsr preparation.release
 	move.l (sp)+, d0
 	tst.l d0
 	rts
@@ -172,7 +188,6 @@ DosName	.byte "dos.library", 0
 OutputName	.byte "Work:block-reference-payload.bin", 0
 Result	.byte $5a
 Owners	.word 2, 2, 2
-Defined	.byte 1, 1, 1
 Input
 	.byte StringEnd-Input-1, 0
 	.word 1

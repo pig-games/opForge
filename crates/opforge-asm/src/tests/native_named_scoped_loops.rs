@@ -457,3 +457,138 @@ fn native_named_record_dotted_alias_fs_uae() {
         "dotted cases failed: {failures:?}; all selected cases were attempted"
     );
 }
+
+fn anonymous_block_cases() -> Vec<super::native_source_cases::Case> {
+    let mut cases = [
+        ("minimal", ".block\nvalue .const 7\n.byte value\n.bend\n", Some(vec![7])),
+        ("named-control", "Named .block\nvalue .const 7\n.byte value\n.bend\n", Some(vec![7])),
+        ("inactive", ".if 0\n.block\n.byte Missing\n.bend\n.endif\n.byte 1\n", Some(vec![1])),
+        ("nested", ".block\nvalue .const 1\n.byte value\n.block\nvalue .const 2\n.byte value\n.bend\n.byte value\n.bend\n", Some(vec![1,2,1])),
+        ("nested-named-control", "Outer .block\nvalue .const 1\n.byte value\nInner .block\nvalue .const 2\n.byte value\n.bend\n.byte value\n.bend\n", Some(vec![1,2,1])),
+        ("named-child", ".block\nNamed .block\nchild .const 9\n.byte child\n.bend\n.byte Named.child\n.bend\n.byte 3\n", Some(vec![9,9,3])),
+        ("anonymous-in-named", "Outer .block\nvalue .const 1\n.block\nvalue .const 2\n.byte value\n.bend\n.byte value\n.bend\n", Some(vec![2,1])),
+        ("forward", ".block\n.word forward\n.byte 1\nforward: .byte 2\n.bend\n", Some(vec![3,16,1,2])),
+        ("macro", "emit .macro\nlocal .const 9\n.block\ninside .const 4\n.byte inside\n.bend\n.byte local\n.endmacro\n.emit\n.emit\n", Some(vec![4,9,4,9])),
+        ("loop", ".block\n.bfor 2\n.block\nlocal .const 5\n.byte local\n.bend\n.endfor\n.bend\n", Some(vec![5,5])),
+        ("stray-close", ".bend\n", None),
+        ("missing-close", ".block\n.byte 1\n", None),
+    ].into_iter().map(|(name,body,expected)|super::native_source_cases::Case {
+        name:format!("anonymous-block-{name}"),cpu:"6502".into(),
+        files:vec![("entry.asm",format!(".module main\n.cpu 6502\n.org $1000\n{body}.endmodule\n"))],expected,
+    }).collect::<Vec<_>>();
+    cases.push(super::native_source_cases::Case {
+        name:"anonymous-block-visibility-restore".into(),cpu:"6502".into(),
+        files:vec![("entry.asm",".module main\n.cpu 6502\n.org $1000\n.use provider as p\n.byte p.Published\n.endmodule\n.module provider\n.cpu 6502\n.pub\n.block\n.priv\nlocal .const 3\n.bend\nPublished .const 7\n.endmodule\n".into())],expected:Some(vec![7]),
+    });
+    cases
+}
+
+#[test]
+fn native_anonymous_blocks_rust_controls() {
+    let dir = scratch();
+    for case in anonymous_block_cases() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => assert!(actual.is_err(), "{} must reject", case.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "fresh anonymous block breadth; requires FS-UAE and OPFORGE_ANONYMOUS_BLOCK_IMAGE"]
+fn native_anonymous_blocks_fs_uae() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image =
+        fs::read(std::env::var_os("OPFORGE_ANONYMOUS_BLOCK_IMAGE").expect("frozen native image"))
+            .unwrap();
+    super::native_source_cases::run(&root, &image, &anonymous_block_cases());
+}
+
+fn anonymous_forward_loop_cases() -> Vec<super::native_source_cases::Case> {
+    // Retain the map BIN prerequisite exactly, then vary one structural factor.
+    // Every expected byte sequence is independently fixed before native execution.
+    let original = "emit .macro\nlocal .const 9\n.byte local\n.endmacro\n.block\nHead: .byte 1\n.bend\n lda Forward\n.bfor 2\n.emit\n.endfor\nForward: .byte 3\n";
+    let bytes = vec![1, 0xad, 6, 0, 9, 9, 3];
+    [
+        ("original", original.to_string(), bytes.clone()),
+        (
+            "no-anonymous-block",
+            original.replace(".block\nHead: .byte 1\n.bend\n", "Head: .byte 1\n"),
+            bytes.clone(),
+        ),
+        (
+            "no-forward-load",
+            original.replace(" lda Forward\n", ""),
+            vec![1, 9, 9, 3],
+        ),
+        (
+            "literal-load-bytes",
+            original.replace(" lda Forward\n", ".byte $ad,6,0\n"),
+            bytes.clone(),
+        ),
+        (
+            "two-literal-calls",
+            original.replace(".bfor 2\n.emit\n.endfor\n", ".emit\n.emit\n"),
+            bytes.clone(),
+        ),
+        (
+            "macro-byte-body",
+            original.replace("local .const 9\n.byte local\n", ".byte 9\n"),
+            bytes.clone(),
+        ),
+        (
+            "loop-byte-body",
+            original.replace(".bfor 2\n.emit\n.endfor\n", ".bfor 2\n.byte 9\n.endfor\n"),
+            bytes.clone(),
+        ),
+        (
+            "plain-forward",
+            "Head: .byte 1\n lda Forward\n.byte 9,9\nForward: .byte 3\n".into(),
+            bytes,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body, expected)| super::native_source_cases::Case {
+        name: format!("anonymous-forward-{name}"),
+        cpu: "6502".into(),
+        files: vec![("entry.asm", source("6502", &format!(".org 0\n{body}")))],
+        expected: Some(expected),
+    })
+    .collect()
+}
+
+fn qualify_anonymous_forward_loop_cases(cases: &mut [super::native_source_cases::Case]) {
+    let dir = scratch();
+    for case in cases {
+        let actual = oracle(&dir.0, &case.files[0].1)
+            .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        assert_eq!(Some(&actual), case.expected.as_ref(), "{}", case.name);
+        case.expected = Some(actual);
+    }
+}
+
+#[test]
+fn native_anonymous_forward_loop_rust_controls() {
+    let mut cases = anonymous_forward_loop_cases();
+    assert_eq!(cases.len(), 8);
+    qualify_anonymous_forward_loop_cases(&mut cases);
+}
+
+#[test]
+#[ignore = "requires frozen OPFORGE_ANONYMOUS_BLOCK_IMAGE; anonymous/forward/macro/loop isolation"]
+fn native_anonymous_forward_loop_isolation_fs_uae() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image =
+        fs::read(std::env::var_os("OPFORGE_ANONYMOUS_BLOCK_IMAGE").expect("frozen native image"))
+            .unwrap();
+    let mut cases = anonymous_forward_loop_cases();
+    assert_eq!(cases.len(), 8);
+    qualify_anonymous_forward_loop_cases(&mut cases);
+    super::native_source_cases::run(&root, &image, &cases);
+}

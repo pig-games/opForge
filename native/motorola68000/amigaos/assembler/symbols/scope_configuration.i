@@ -115,6 +115,18 @@ deferredLine	.block
 	beq.w good
 	bra.w bad  ; ordinary repetition cannot redeclare a control label
 ordinaryDeferred
+	; A retained namespace owns lexical scope separately from its address.
+	tst.w layout.State.LoopDepth(a6)
+	bne.w ordinaryPolicy
+	bsr.w directiveHead
+	bne.w ordinaryPolicy
+	tst.b 1+source.NameToken.Qualifier(a2)
+	bne.w ordinaryPolicy
+	move.l d1, d0
+	bsr.w keyword
+	cmpi.l #KEY_NAMESPACE, d0
+	beq.w good
+ordinaryPolicy
 	moveq #0, d1
 	move.b (a0), d1
 	addq.w #1, d1
@@ -159,6 +171,11 @@ directive
 	move.w branch_parser.Record.Head(a0), d0
 	bsr.w keyword
 	tst.l d0
+	beq.w good
+	; Operand-named namespaces bind lexical source even in retained arms.
+	cmpi.w #KEY_NAMESPACE, d0
+	beq.w good
+	cmpi.w #KEY_ENDNAMESPACE, d0
 	beq.w good
 	cmpi.w #KEY_IF, d0
 	blo.w bad
@@ -311,20 +328,44 @@ seedConfiguration	.block
 ; consumption flags survive. D0/CCR=status; D1/D2=current parameter/map counts
 ; on success, zero on failure. Other registers preserved; Current must be zero.
 seedConfigurationRange	.block
+	moveq #0, d2
+	bra.w seedSelectedConfiguration
+	.bend  ; seedConfigurationRange
+
+; A0=source scope,A1=destination scope,D2=one-based source provider binding.
+; Copy only this provider's typed parameters with the same canonical name
+; and descriptor mapping. D1=destination provider or zero for an empty set.
+; D0/CCR=status, D2 scratch; other registers preserved.
+seedModuleParameters	.block
+	moveq #0, d0
+	moveq #0, d1
+	bra.w seedSelectedConfiguration
+	.bend  ; seedModuleParameters
+
+	.priv
+seedSelectedConfiguration	.block
 	movem.l d3-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	move.l d1, -(sp)
+	move.l d2, -(sp)
+	clr.l -(sp)
 	.VIEW_ENTER a6
 	movea.l a0, a5
 	tst.w layout.State.Current(a6)
 	bne.w bad
 	moveq #0, d7
-	move.w IMPORT_STATE+imports.PARAM_COUNT(a5), d7
+	movem.l d0-d2/a0-a2, -(sp)
+	lea layout.VALUE_STATE(a5), a0
+	jsr prep.parameterView
+	move.l d1, d7
+	movea.l a1, a4
+	tst.l d0
+	movem.l (sp)+, d0-d2/a0-a2
+	bne.w bad
 	cmp.l d7, d0
 	bhi.w bad
 	sub.l d0, d7
-	mulu.w #imports.PARAM_BYTES, d0
-	lea IMPORT_STATE+imports.PARAMS(a5), a4
+	mulu.w #pkg.PARAMETER_BYTES, d0
 	adda.l d0, a4
 next
 	tst.w d7
@@ -341,6 +382,11 @@ next
 	beq.w bad
 	cmp.w layout.State.Count(a5), d6
 	bhi.w bad
+	move.l VIEW_SAVED_LONG+4(sp), d2
+	beq.w copyParameter
+	cmp.l d2, d6
+	bne.w advance
+copyParameter
 	bsr.w bindConfigurationName
 	bne.w bad
 	move.l d1, d5
@@ -353,29 +399,48 @@ next
 	bcs.w bad
 	andi.l #$ffff, d1
 	addq.l #1, d1
+	move.l d1, VIEW_SAVED_LONG(sp)
 	movea.l a6, a0
 	move.l d5, d0
 	move.l pkg.Parameter.Low(a4), d2
 	move.l pkg.Parameter.High(a4), d3
 	moveq #0, d4
 	move.w pkg.Parameter.Kind(a4), d4
-	lea IMPORT_STATE+imports.PARAM_OWNER+values.Owner.Arena(a5), a1
-	move.l memory.Block.Used(a1), d6
-	movea.l memory.Block.Pointer(a1), a1
+	movem.l d0-d2/a0/a2, -(sp)
+	lea layout.VALUE_STATE(a5), a0
+	jsr prep.parameterView
+	move.l d2, d6
+	movea.l a2, a1
+	tst.l d0
+	movem.l (sp)+, d0-d2/a0/a2
+	bne.w bad
 	lea remapConfigurationRecord, a2
 	jsr imports.seedParameter
 	bne.w bad
-	adda.w #imports.PARAM_BYTES, a4
+advance
+	adda.w #pkg.PARAMETER_BYTES, a4
 	subq.w #1, d7
 	bra.w next
 good
-	move.l VIEW_SAVED_LONG(sp), d1
+	tst.l VIEW_SAVED_LONG+4(sp)
+	bne.w selected
+	move.l VIEW_SAVED_LONG+8(sp), d1
 	bsr.w seedConfigurationMaps
 	bne.w bad
 	moveq #0, d1
-	move.w IMPORT_STATE+imports.PARAM_COUNT(a5), d1
+	movem.l d0/d2/a0-a2, -(sp)
+	lea layout.VALUE_STATE(a5), a0
+	jsr prep.parameterView
+	tst.l d0
+	movem.l (sp)+, d0/d2/a0-a2
+	bne.w bad
 	moveq #0, d2
 	move.w SECTION_STATE+sections.State.MapCount(a5), d2
+	bra.w done
+selected
+	move.l VIEW_SAVED_LONG(sp), d1
+	moveq #0, d2
+	moveq #0, d0
 	bra.w done
 bad
 	moveq #0, d1
@@ -383,11 +448,11 @@ bad
 	moveq #1, d0
 done
 	.VIEW_LEAVE a6
-	addq.l #4, sp
+	adda.w #12, sp
 	movem.l (sp)+, d3-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; seedConfigurationRange
+	.bend  ; seedSelectedConfiguration
 	.priv
 ; A0=destination Owner,D2=copied offset,A5=configuration scope,A6=semantic
 ; scope. Bind every nominal and member key before publishing the snapshot.
@@ -450,7 +515,8 @@ bad
 
 ; A5=configuration scope,A6=semantic scope,D1=first source map. Rebind new fields
 ; before any dependency section is lowered. Owner/module are entry indices+1;
-; logical/concrete are source IDs. No configuration identity survives.
+; logical is a folded origin ID; concrete is an exact geometry slot.
+; No configuration identity survives.
 ; D0/CCR=status; other registers preserved.
 seedConfigurationMaps	.block
 	movem.l d1-d7/a0-a4, -(sp)
@@ -458,7 +524,7 @@ seedConfigurationMaps	.block
 	suba.w #sections.MAP_BYTES, sp
 	moveq #0, d7
 	move.w SECTION_STATE+sections.State.MapCount(a5), d7
-	cmpi.w #2, d7
+	cmpi.w #sections.MAP_CAPACITY, d7
 	bhi.w bad
 	cmp.l d7, d1
 	bhi.w bad
@@ -474,6 +540,8 @@ nextMap
 field
 	moveq #0, d0
 	move.w 0(a4, d5.w), d0
+	cmpi.w #sections.Map.Concrete, d5
+	beq.w concreteKey
 	cmpi.w #sections.Map.Logical, d5
 	bhs.w sourceId
 	subq.w #1, d0
@@ -487,21 +555,12 @@ entry
 	.VIEW_READ a5, d0, a3, ViewFrame.Entry3, a6, bad
 	cmpi.w #sections.Map.Logical, d5
 	blo.w bindMapModule
-	; A canonical dotted name bound globally loses its lexical leaf/owner.
-	; Bind the original map leaf inside its importing owner instead.
-	move.w sections.Map.Owner(a2), layout.State.Current(a6)
+	; Section identities already carry complete literal source spellings.
 	.VIEW_NAME a5, a3, a0, ViewFrame.Name1, a6, bad
 	moveq #0, d0
 	move.w records.Entry.Length(a3), d0
-	moveq #0, d1
-	move.w records.Entry.Leaf(a3), d1
-	sub.l d1, d0
-	adda.l d1, a0
 	movea.l a6, a1
-	bsr.w bind
-	move.l d0, d3
-	clr.w layout.State.Current(a6)
-	move.l d3, d0
+	bsr.w bindSectionName
 	bne.w bad
 	bra.w store
 bindMapModule
@@ -510,6 +569,26 @@ bindMapModule
 	sub.w layout.State.Base(a6), d1
 	bcs.w bad
 	addq.w #1, d1
+	bra.w store
+concreteKey
+	lea SECTION_STATE(a5), a0
+	movea.l VIEWS(a6), a1
+	adda.w #ViewFrame.Name0, a1
+	move.l #layout.NAME_BYTES-1, d1
+	jsr sections.copySlotName
+	bne.w bad
+	move.l d1, d3
+	movea.l a1, a0
+	move.l d3, d0
+	movea.l a6, a1
+	bsr.w bindSectionName
+	bne.w bad
+	movea.l VIEWS(a6), a1
+	adda.w #ViewFrame.Name0, a1
+	lea SECTION_STATE(a6), a0
+	move.l d3, d0
+	jsr sections.bindReference
+	bne.w bad
 store
 	move.w d1, 0(a2, d5.w)
 	addq.w #2, d5
@@ -533,7 +612,7 @@ nextExisting
 	adda.w #sections.MAP_BYTES, a0
 	bra.w findMap
 appendMap
-	cmpi.w #2, d6
+	cmpi.w #sections.MAP_CAPACITY, d6
 	bhs.w bad
 	move.l (a2), (a0)
 	move.l 4(a2), 4(a0)
@@ -559,15 +638,38 @@ done
 	.bend  ; seedConfigurationMaps
 
 ; A3=configuration entry,A5=configuration scope,A6=semantic scope.
-; Bind its owned canonical spelling globally. D0/CCR=status,D1=new ID,D2=flags;
-; A0/A1 scratch, other registers preserved.
+; Bind its owned canonical spelling globally. A new identity retains the
+; source leaf boundary: the canonical prefix is lexical ownership, while an
+; explicitly dotted source name has Leaf0. Existing destination origins stay.
+; D0/CCR=status,D1=new ID,D2=flags; A0/A1 scratch, other registers preserved.
 bindConfigurationName	.block
+	movem.l d3-d4/a3, -(sp)
 	.VIEW_NAME a5, a3, a0, ViewFrame.Name1, a6, bad
+	moveq #0, d4
+	move.w records.Entry.Leaf(a3), d4
+	moveq #0, d3
+	move.w layout.State.Count(a6), d3
 	moveq #0, d0
 	move.w records.Entry.Length(a3), d0
 	movea.l a6, a1
-	bra.w bind
+	bsr.w bind
+	bne.w done
+	cmp.w layout.State.Count(a6), d3
+	beq.w done
+	; Only the newly allocated lexical identity receives source metadata.
+	move.l d3, d0
+	add.w layout.State.Base(a6), d0
+	cmp.w d1, d0
+	bne.w bad
+	.VIEW_READ a6, d3, a3, ViewFrame.Entry4, a6, bad
+	move.w d4, records.Entry.Leaf(a3)
+	.VIEW_WRITE a6, a3, bad
+	moveq #0, d0
+	bra.w done
 bad
 	moveq #1, d0
+done
+	movem.l (sp)+, d3-d4/a3
+	tst.l d0
 	rts
 	.bend  ; bindConfigurationName

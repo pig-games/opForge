@@ -4,6 +4,7 @@
 //! Motorola 6800 family handler implementation.
 
 use super::is_register;
+use super::module::register_pair;
 use super::operand::{AddressMode, FamilyOperand, IndexedAutoMode, Operand};
 use super::table::{has_mnemonic, lookup_instruction, lookup_prefixed_instruction};
 use opcore::expr::parse_number;
@@ -18,48 +19,6 @@ pub struct M6800FamilyHandler;
 impl M6800FamilyHandler {
     pub fn new() -> Self {
         Self
-    }
-
-    fn register_code(name: &str) -> Option<u8> {
-        match name.to_ascii_uppercase().as_str() {
-            "D" => Some(0x0),
-            "X" => Some(0x1),
-            "Y" => Some(0x2),
-            "U" => Some(0x3),
-            "S" => Some(0x4),
-            "PC" => Some(0x5),
-            // HD6309 16-bit register codes (safe to include at family level;
-            // the assembler will only encounter these when source explicitly
-            // uses HD6309 register names, which are gated by CPU context).
-            "W" => Some(0x6),
-            "V" => Some(0x7),
-            "A" => Some(0x8),
-            "B" => Some(0x9),
-            "CC" => Some(0xA),
-            "DP" => Some(0xB),
-            // HD6309 8-bit register codes
-            "E" => Some(0x6),
-            "F" => Some(0x7),
-            // Note: E/F share numeric code with W/V but are 8-bit (code < 0x8
-            // check in register_pair_size discriminates).  For TFR/EXG the
-            // family-level pair-size guard (below) blocks mismatched widths.
-            // Because E and W share code 0x6, and F and V share code 0x7,
-            // size discrimination must use the register *name* rather than
-            // the code.  This is handled by register_pair_size_by_name.
-            "MD" => Some(0xB),
-            _ => None,
-        }
-    }
-
-    /// Returns the bit-width of a register identified by name.
-    /// This replaces the code-only approach so that HD6309 registers
-    /// sharing the same code but different widths (E/W, F/V) are
-    /// correctly discriminated.
-    fn register_pair_size_by_name(name: &str) -> u8 {
-        match name.to_ascii_uppercase().as_str() {
-            "D" | "X" | "Y" | "U" | "S" | "PC" | "W" | "V" => 16,
-            _ => 8,
-        }
     }
 
     fn is_register_pair_mnemonic(mnemonic: &str) -> bool {
@@ -357,19 +316,19 @@ impl FamilyHandler for M6800FamilyHandler {
                 bytes.push(raw as u8);
             }
             [Operand::Register(src, src_span), Operand::Register(dst, dst_span)] => {
-                let Some(src_code) = Self::register_code(src) else {
+                let Some((src_code, src_width)) = register_pair(src) else {
                     return EncodeResult::error_with_span(
                         format!("invalid register {}", src.to_ascii_uppercase()),
                         *src_span,
                     );
                 };
-                let Some(dst_code) = Self::register_code(dst) else {
+                let Some((dst_code, dst_width)) = register_pair(dst) else {
                     return EncodeResult::error_with_span(
                         format!("invalid register {}", dst.to_ascii_uppercase()),
                         *dst_span,
                     );
                 };
-                if Self::register_pair_size_by_name(src) != Self::register_pair_size_by_name(dst) {
+                if src_width != dst_width {
                     return EncodeResult::error_with_span(
                         format!(
                             "invalid register pair {},{} for {}",

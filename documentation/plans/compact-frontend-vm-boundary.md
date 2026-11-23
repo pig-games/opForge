@@ -1,18 +1,13 @@
 # Compact frontend: VM boundary correction
 
-Earlier frontend evidence: the compact-header source (`fnv1a64:95994e5a743c73e9`)
-completes a full embedded-m68020 release self-host on FS-UAE in 100.5940835 seconds, with exact
-complete fresh Rust Hunk equality. The comparison uses expanded-memory 68040;
-the header change has not yet run on physical A6000 hardware. Separate full
-unchanged-input accounting measures 46,997,384 tracked peak heap bytes.
 Current product fit, identified measurements and memory-budget limits are in
-[runtime and memory status](native-performance-diagnosis.md); complete
-opcore/CPU-family parity remains open. These older expanded-memory results do not
-establish the current build's resource use.
+[runtime and memory status](native-performance-diagnosis.md). Focused contracts
+below do not establish complete opcore/CPU-family parity; the
+[product status](native-runtime-reset.md) owns that qualification boundary.
 
 Rust has one consolidated EXVM v1 grammar/executor. Native preparation executes
-it over bound numeric tokens and lowers a transient offset-based tree to ExprVM
-programs; native EXVM has no version argument, field, check or dispatch. Known
+it over bound numeric tokens and emits ExprVM postfix directly using bounded
+fragment starts; native EXVM has no version argument, field, check or dispatch. Known
 source-site scalar, flat-list and range `.use ... with (...)` values, mutable
 snapshots, compound forwarding and packed iterable `.for` have focused coverage.
 Imported iterator identities, deferred macro register/value binding and lexical
@@ -36,11 +31,13 @@ and the separate performance/memory comparison.
 
 ## Repetition and conditional execution
 
-Parity backlog, paused during the memory/runtime phase: the maintained iterator
-and value macro controls currently fail. The iterator failure also reproduces on
-the pre-sealing reference. Focused coverage listed below must not be read as full
-macro/iterator parity. Restore both controls before closing that language area;
-storage changes do not waive them.
+The register-named iterator control recorded during the memory/runtime phase is
+repaired in shared frontend binding: read-only preview now returns condition
+codes matching its binding status, including when publication is skipped. Literal
+iterators, ordinary-name controls, collection shadowing/restoration and instruction
+register use have focused 68020/6502 coverage. The retained register/value macro
+composition control also matches live Rust after these repairs. These checks do
+not establish complete macro/iterator parity.
 
 Packed replay uses package-owned numeric BranchPlan/LoopPlan roles without
 parsing source text. Rust skips expression evaluation under inactive parents and
@@ -86,8 +83,21 @@ without acquisition retain numeric runtime execution; anonymous scoped iteration
 keep their lexical owner. Rust relayout preserves module template visibility and
 captured definitions needed by active includes while rebuilding emitted state.
 
-Preview borrows the source session and suppresses reference/register publication,
-restoring pending binding state. Scratch identity interning remains monotonic.
+Preview borrows the source session and suppresses reference/register publication
+through the canonical `Scope.PreviewBinding` policy. Success and failure restore the
+prior value, including an already-active outer preview. The shared source-name
+binder normalizes condition codes from its status on every return, so skipped
+publication cannot turn a successful register/value bind into failure. The session
+component checks repeated binding, byte-identical register-named loop-header
+preview and binding after preview. Scratch identity interning
+remains monotonic. There is no duplicate frontend policy word or reverse scratch
+pointer for binding policy. Frame allocation remains four-byte-rounded (92 B);
+its raw field extent is 90 B, with all longword fields grouped before word
+fields so every longword remains four-byte aligned. Scratch shrinks four bytes.
+Template parser callbacks still borrow the frontend descriptor: moved/copied
+Frames require
+`activate` before template execution. This does not make sessions freely movable
+or concurrent.
 TKVM's invalid-composed annotation and PRVM positional spans select whole-line
 substitution before ordinary operand lowering. The package-selected numeric head
 binds immediately; generated operands bind after shared fragment tokenization.
@@ -227,8 +237,8 @@ ownership/copy telemetry validates. Time is 134 guest seconds with the focused
 observer (98.18 preparation, 34.60 assembly), not a release optimization result.
 Case: `404fac74ec19b8b65497e0dcc8556e84d3e21f958eb7dbf94999714090063373`.
 Receipt: `/var/folders/98/663my3_95hqdv6wyjc99vkrw0000gn/T/opforge-a6000-result-5c03wy1h/result.json`.
-The capture wrapper avoids the `.block` formal classifier gap documented below;
-this full run does not qualify the unsupported spelling.
+The capture wrapper used the renamed `arena` formal for that run. The later
+acquisition statement-head checkpoint below separately qualifies operand names.
 
 The current release bundle is `/tmp/opforge-clear-candidate-release-20261013`,
 selected by `/tmp/opforge-a6000-current`. At `120e495b`, the clear-elision state
@@ -244,7 +254,8 @@ output and duration were independently rechecked. This qualifies that full
 current-source release configuration on the A6000; it does not claim complete
 language/family parity or the 2 MiB target. The separate identical-input baseline
 and candidate both take 117 guest seconds, so no full-build speed gain is
-resolved by this pair. See [the comparison](native-performance-diagnosis.md#enduring-earlier-decisions).
+resolved by this pair. Current-source comparisons are tracked in the
+[resource status](native-performance-diagnosis.md).
 
 At `2ed960b4`, all three profiling configurations also complete a full physical
 A6000 self-host from identical 196-input / 2,590,506-byte source, manifest
@@ -300,8 +311,8 @@ and complete fresh Rust equality for the 706,964-byte Hunk (SHA-256
 This uses the expanded-memory A4000/68040 emulator, not the A6000 or constrained
 68020 profile. Separate identical-input accounting reduces tracked heap peak
 48,127,880 → 46,997,384 bytes (−1.08 MiB), with zero cleanup ownership;
-release linked reservation is 740,736 bytes. Separate timing and memory results are summarized
-in the [performance diagnosis](native-performance-diagnosis.md#enduring-earlier-decisions).
+release linked reservation is 740,736 bytes. These are historical measurements;
+the [resource status](native-performance-diagnosis.md) carries current comparisons.
 Hardware validation of this header change remains pending; the future A6000
 launcher is `sh /tmp/opforge-a6000-headers-20261013/run.sh`.
 
@@ -310,8 +321,8 @@ The original candidate's imported struct-member failure was a stale 255 mask in
 The focused imported-member regression fails on the old image and passes after
 repair; the full corrected runs pass too. Upper buckets/collisions, visibility,
 forward bindings, imported reservations/order and identity-growth checks also pass.
-See [the experiment](native-performance-diagnosis.md#enduring-earlier-decisions)
-for the retained separate timing and memory results.
+The scoped timing and memory results are stated above; current-source comparisons
+are tracked in the [resource status](native-performance-diagnosis.md).
 Hardware summary:
 `/var/folders/98/663my3_95hqdv6wyjc99vkrw0000gn/T/opforge-a6000-comparison-pryi1022/comparison.json`.
 Independent audit: `/tmp/opforge-buckets-fixed-hardware-verified-20261013.json`.
@@ -338,10 +349,10 @@ Host names may contain spaces/parentheses; a unique IPv4 address is required.
 access. Defaults are volume `Development` and a one-hour assembly timeout.
 Each invocation creates its own remote directory and local result tree; completed
 results record `remote_host`.
-The current script validates BS38 package headers, mapped source preamble and
+The current script validates BS40 package headers, mapped source preamble and
 exact source/package/image bytes before transfer, then round-trips all inputs
 before execution. Filename components must fit the 30-byte classic limit. A
-fresh matching BS38 bundle is required for the current helper.
+fresh matching BS40 bundle is required for the current helper.
 Guest `Date` brackets assembly at one-second resolution, excluding transfer;
 host command time includes connection and Shell setup. Success requires fresh
 case-bound markers, explicit guest exit zero and exact full-Hunk output. A timeout
@@ -425,17 +436,23 @@ adjacent-colon decisions. The native adapter presents two logical tokens and
 maps the returned cursor to a physical token index, including composed-name
 recipes; the writer uses that index to distinguish package heads from values.
 
-BS38 is the current compact package format; the producer writes `BS38` and the
-native package owner checks the matching magic. Only this latest runtime contract
-is supported; packages must be regenerated. Its 262-byte header retains TextPlan
-and TextPlanBytes at offsets 228 and 232, followed by the named DS directive ID
-as a u16 at offset 236. It appends three preparation-only offset/extent pairs:
-statement compilation at 238/242, matching at 246/250 and head selection at
-254/258. Their bounded programs lie after `RuntimeBytes`; package validation
-checks each program through its owning shared PRVM validator and checks head
-identities against the package name table. They do not select CPU semantics or
-introduce native VM version dispatch. CLI statement routing is still pending
-until the component and template integration work is qualified.
+BS40 is the current compact package format; the producer writes `BS40` and the
+native package owner checks the matching magic. Only the latest contract is
+supported; regenerate packages after changing the format. Its 246-byte header
+removes the packed-macro and spelling-only programs. Reserved regions occupy bytes
+96–97, 160–163 and 172–175. TextPlan/TextPlanBytes are at 212/216, and the named DS directive
+ID is at 220. Shared statement compilation, matching and head-selection pairs
+are at 222/226, 230/234 and 238/242. Their bounded programs lie after RuntimeBytes;
+package validation uses the owning shared PRVM validators and checks head
+identities against the name table. These fields do not select CPU semantics or
+introduce native VM revision dispatch.
+
+Generated macro calls now use one TKVM pass over a transient grammar head and
+expanded arguments. The ordinary call-descriptor program selects boundaries;
+the writer map translates them into the bound packed call. Actual head/label
+identities, spelling recipes and declaration context remain owned by their
+existing sessions. The packed inventory, second spelling lexer and ordinal plan
+merger are removed. Statement templates use the same plan constructor.
 The shared 34-byte TextPlan supplies
 numeric text directive actions and encoding-name roles. Its 17-byte LoopPlan retains numeric
 scoped-for/scoped-while identities to the current envelope. This is one compiled
@@ -541,6 +558,17 @@ offset 30 of each 44-byte candidate row is a
 one-based state guard, zero when unguarded. Dictionary role bit 2 is reserved
 for state-argument spellings and excluded from ordinary name lookup. These
 policies and the state plan stay inside the retained RuntimeBytes prefix.
+The state plan's 24-byte header gives the default, directive, guard and
+instruction-action tables. Each 12-byte action row binds a resolved head,
+emitted opcode and instruction length to a byte offset, bit mask, state key
+and value. Ordered layout applies these rows after relocation checks and
+emission accept the instruction. Unresolved mask bytes cannot update the
+state and request bounded sizing replay. Initial frozen sizing tracks authored
+symbol availability separately from eagerly evaluated numeric cells when a
+reached package has instruction actions. Scalar aliases inherit availability
+at their declaration. Growing source rejects an unavailable effect before
+publishing its layout. Private module admission falls back to ordered layout
+when a prepared instruction head can change state.
 Shared PRVM entry 9 validates the labelled
 scalar declaration envelope using the package-supplied `.const`/`.var`/`.set`
 identity-to-role table and the numeric colon/equal operator policy, returning
@@ -743,8 +771,10 @@ These statements describe the implemented subset. They do not imply complete ass
   identified `7a903cf8` source above; complete language parity remains open.
   Ordinary Rust expression handling still uses core token spelling instead of
   portable numeric metadata. Expression-range and operand-wrapper choices in
-  preparation need a PRVM/package audit. Other native VM contracts still carry
-  version fields/checks pending consolidation; their presence is a migration gap.
+  preparation need a PRVM/package audit. Each VM now has its own consolidated v1;
+  BS41 native programs retain kinds
+  and bounds, without version fields/checks or legacy executors. See the
+  [current contract status](native-runtime-reset.md).
 - Iterable `.for` and iterator-dependent conditionals have the focused BS33
   coverage [described above](#repetition-and-conditional-execution).
   Imported-shadow and qualified-reference probes, register-role separation,
@@ -756,8 +786,13 @@ These statements describe the implemented subset. They do not imply complete ass
   loop/macro parity remains open. Labels inside
   active unscoped loops reject. Counted packed-loop execution has focused
   native/Rust comparison.
-- Named blocks inside anonymous macro scopes remain a separate Rust/native selection
-  edge. Preserve the focused controls when changing macro selection.
+- Named blocks inside anonymous macro scopes now retain enclosing-unit selection.
+  Scope lowering reuses the update binder's lexical block-ancestor search and emits
+  independent block markers only when no enclosing block exists. Inner labels
+  retain their address values; namespaces do not interrupt the search. Existing
+  block indexing and reachability consume these normalized units unchanged.
+  Two-package controls retain anonymous expansion bytes while pruning unused
+  labeled calls and genuine outer blocks; segment expansion remains distinct.
 - Compact projections remain bounded: supported fixups retain one section base plus an
   absolute addend; multi-base, non-affine or section-dependent addend algebra and
   genuine unsupported member-form targets must reject. Non-absolute layout aliases
@@ -836,7 +871,7 @@ behavior rather than preserving the old checkpoint narrative.
 TKVM selects numeric normalization policy and emits normalized unsigned 64-bit
 metadata or deferred invalid/overflow state. The raw writer retains five-byte
 `[2, BE u32]` tokens when the high word is zero; otherwise it emits nine-byte
-`[64, BE u64]` tokens. Packed data/macro services and source walkers treat the
+`[64, BE u64]` tokens. Packed data services and source walkers treat the
 payload as opaque, bounded bytes. Shared EXVM maps both forms to its existing
 numeric terminal and validates Rust's signed i64 literal limit when compiling
 an expression. Literal tree nodes use the existing First/Second fields for
@@ -952,17 +987,28 @@ implementation layers. Shared `.byte`, `.word`, `.org`, and other generic
 directives remain in shared processing; unresolved dot-prefixed names cannot
 fall through to instruction handling.
 
-### Open acquisition classifier gap
+### Acquisition statement-head parity, 17 November 2026
 
-An instruction operand matching a structural directive can be mistaken for a
-labeled directive while acquiring an unexpanded macro body. For example,
-`lea .block,a0` inside a macro with formal `block` opens an extra acquisition
-scope even when that body is disabled; file completion then rejects. The Rust
-macro control is valid. The capture telemetry wrapper uses formal `arena` to
-avoid this case, with identical expanded instructions. This is a compatibility
-correction in that wrapper, not general parity for the source pattern. A later
-shared-language repair must classify the complete statement head through shared
-grammar rather than introducing CPU mnemonic tests in native acquisition.
+Acquisition now selects the physical statement head through the existing package
+PRVM head policy, using a read-only capture adapter in the frontend. Configuration
+consumes that index before applying its existing scope, loop, file and declaration
+roles. Optional labels and adjacent colons use the same shared grammar as normal
+preparation. Template preparation also honors the existing packed indentation
+flag before treating an initial name as a label. No CPU mnemonic exceptions or
+new parser are introduced.
+
+The frozen `c7d7d63d` executable already accepts the old inactive `lea .block,a0`
+fixture and its renamed `arena` control: template ownership masks that role.
+However, inactive operands named `macro`, `endmacro`, `segment` or `endsegment`
+incorrectly change acquisition template depth and reject on both 68020 and 6502.
+The macro parity matrix retains these reproductions, the original pair and active
+`block`/`arena` instruction controls. The former telemetry-only Rust fixture is
+consolidated into this differential matrix. Rust itself rejects an active
+`lea .macro,a0` body as a nested definition; active template-marker operands are
+outside this acquisition parity claim. All 176 native macro cases pass with
+fresh completion and live Rust oracles (130 exact artifacts, 46 expected
+rejections). All 20 shared source binary/Hunk controls, 1,956 host assembler
+tests and native engineering guards also pass.
 
 ### Native proof boundary
 

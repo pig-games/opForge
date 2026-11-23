@@ -13,10 +13,27 @@ ACTIVE = activity.ACTIVE
 INACTIVE = activity.INACTIVE
 UNKNOWN = activity.UNKNOWN
 	.section code, kind=code
+; A0=Owner,A1=owned immutable scope plans,D0=bytes. D0/CCR=status;
+; other registers preserved. Only the scope exporter supplies this trusted input.
+; Reuse an identical validated destination while symbol bounds remain sufficient.
+; Changed, cleared or reinitialized owners take the strict validation path.
+installOwned	.block
+	move.w #1, -(sp)
+	bra.w installChecked
+	.bend  ; installOwned
+
 ; A0=Owner,A1=external concatenated BE plans,D0=bytes. D0/CCR=status.
-; Other registers preserved. Validate before reserve/copy; source cannot alias
-; Bindings. Empty input clears usage. Pass reset/rewind retain installed plans.
+; Other registers preserved. Always validate external plans before reserve/copy;
+; source cannot alias Bindings. Empty input clears usage. Reset retains plans.
 install	.block
+	clr.w -(sp)
+	bra.w installChecked
+	.bend  ; install
+	.priv
+INSTALL_SAVED_BYTES = 12*4; D1-D7/A0-A4 above the wrapper's mode word
+
+; Common input/block preflight; the stacked word enables trusted reuse only.
+installChecked	.block
 	movem.l d1-d7/a0-a4, -(sp)
 	movea.l a0, a4
 	movea.l a1, a3
@@ -28,6 +45,8 @@ install	.block
 	bne.w done
 	tst.l d7
 	beq.w clear
+	btst #0, d7
+	bne.w invalid
 	move.l a3, d5
 	beq.w invalid
 	btst #0, d5
@@ -44,6 +63,27 @@ install	.block
 	cmp.l d0, d5
 	blo.w invalid
 separate
+	; The flag belongs to the entry wrapper, below the preserved caller frame.
+	tst.w INSTALL_SAVED_BYTES(sp)
+	beq.w scanSetup
+	move.l values.Owner.BindingsValidatedCount(a4), d0
+	beq.w scanSetup
+	cmp.l values.Owner.Count(a4), d0
+	bhi.w scanSetup
+	cmp.l memory.Block.Used(a1), d7
+	bne.w scanSetup
+	movea.l memory.Block.Pointer(a1), a1
+	movea.l a3, a2
+	move.l d7, d2
+compare
+	move.w (a2)+, d0
+	cmp.w (a1)+, d0
+	bne.w scanSetup
+	subq.l #2, d2
+	bne.w compare
+	moveq #values.OK, d0
+	bra.w done
+scanSetup
 	movea.l a3, a1
 	move.l d7, d4
 scan
@@ -80,10 +120,12 @@ copy
 	subq.l #1, d1
 	bne.w copy
 	move.l d7, memory.Block.Used(a0)
+	move.l values.Owner.Count(a4), values.Owner.BindingsValidatedCount(a4)
 	moveq #values.OK, d0
 	bra.w done
 clear
 	clr.l memory.Block.Used(a1)
+	clr.l values.Owner.BindingsValidatedCount(a4)
 	moveq #values.OK, d0
 	bra.w done
 invalid
@@ -93,9 +135,11 @@ storage
 	moveq #values.STORAGE, d0
 done
 	movem.l (sp)+, d1-d7/a0-a4
+	addq.l #2, sp
 	tst.l d0
 	rts
-	.bend  ; install
+	.bend  ; installChecked
+	.pub
 ; A0=Owner,D1=full symbol ID. D0/CCR=OK found,BOUNDS absent,MALFORMED invalid.
 ; A1=ephemeral plan,D2=planbytes on success. Other registers preserved.
 ; No allocation; the returned pointer is invalidated only by install/release.
@@ -136,6 +180,7 @@ done
 ; A0=Owner. D0/CCR=OK; other registers preserved. Clear runtime plans explicitly.
 clear	.block
 	clr.l values.Owner.Bindings+memory.Block.Used(a0)
+	clr.l values.Owner.BindingsValidatedCount(a0)
 	moveq #values.OK, d0
 	rts
 	.bend  ; clear
@@ -146,6 +191,80 @@ clear	.block
 declaration	.block
 	jmp activity.declaration
 	.bend  ; declaration
+
+; A0=Owner,D1=full ID,D0=maximum candidate inspections,D2=caller symbol bound.
+; D0/CCR=OK selected,BOUNDS absent/unknown/all inactive,MALFORMED invalid/budget.
+; OK: D1=canonical base,D2=member count,A1=borrowed BE16 member tail.
+; D3=inspections on every return; other registers preserved. No allocation or
+; candidate value evaluation. Tail survives until Bindings install/release.
+; Full-occurrence activity remains the caller's responsibility. Only INACTIVE
+; skips; UNKNOWN stops, and the first ACTIVE commits before availability/kind.
+selectedCandidate	.block
+	movem.l d4-d7/a0/a2-a6, -(sp)
+	move.l d0, d4
+	move.l d2, d5
+	movea.l a0, a6
+	moveq #0, d3
+	bsr.w getBinding
+	tst.l d0
+	bne.w done
+	movea.l a1, a2
+	move.l a1, d0
+	add.l d2, d0
+	bcs.w bad
+	movea.l d0, a4
+	moveq #0, d6
+	move.w layout.Plan.CandidateCount(a2), d6
+	lea HEADER_BYTES(a2), a2
+candidate
+	addq.l #1, d3
+	cmp.l d4, d3
+	bhi.w bad
+	move.l a4, d0
+	sub.l a2, d0
+	cmpi.l #CANDIDATE_BYTES, d0
+	blo.w bad
+	moveq #0, d1
+	move.w (a2)+, d1
+	cmp.l d5, d1
+	bhs.w bad
+	moveq #0, d7
+	move.w (a2)+, d7
+	move.l d7, d0
+	add.l d0, d0
+	add.l a2, d0
+	bcs.w bad
+	movea.l d0, a5
+	cmpa.l a4, a5
+	bhi.w bad
+	movea.l a6, a0
+	bsr.w declaration
+	tst.l d0
+	bne.w bad
+	cmpi.l #INACTIVE, d2
+	beq.w next
+	cmpi.l #UNKNOWN, d2
+	beq.w unavailable
+	movea.l a2, a1
+	move.l d7, d2
+	moveq #values.OK, d0
+	bra.w done
+next
+	movea.l a5, a2
+	subq.l #1, d6
+	bne.w candidate
+	cmpa.l a4, a2
+	bne.w bad
+unavailable
+	moveq #values.BOUNDS, d0
+	bra.w done
+bad
+	moveq #values.MALFORMED, d0
+done
+	movem.l (sp)+, d4-d7/a0/a2-a6
+	tst.l d0
+	rts
+	.bend  ; selectedCandidate
 
 ; A0=Owner,D1=full ID. D0/CCR=OK,D1=exact whole scalar declaration;
 ; BOUNDS means unavailable, projected, compound, or another proxy. MALFORMED
@@ -163,27 +282,18 @@ scalarIdentity	.block
 	beq.w scalar
 	tst.l d0
 	bne.w done
-	moveq #0, d7
-	move.w layout.Plan.CandidateCount(a1), d7
-	lea HEADER_BYTES(a1), a2
-candidate
-	moveq #0, d1
-	move.w layout.Candidate.Base(a2), d1
-	moveq #0, d6
-	move.w layout.Candidate.MemberCount(a2), d6
-	movea.l a3, a0
-	bsr.w declaration
+	move.l values.Owner.Count(a3), d2
+	move.l #65535, d0  ; candidate count is a bounded unsigned word
+	bsr.w selectedCandidate
+	tst.l d0
 	bne.w done
-	cmpi.l #INACTIVE, d2
-	beq.w advance
-	cmpi.l #ACTIVE, d2
+	tst.l d2
 	bne.w absent
-	tst.l d6
-	bne.w absent
-	; A candidate denotes a declaration, never an independently cached proxy.
+	; The selected base still must be a direct whole scalar declaration.
 	bsr.w getBinding
 	cmpi.l #values.BOUNDS, d0
 	bne.w nested
+
 scalar
 	movea.l a3, a0
 	jsr values.getKind
@@ -196,12 +306,6 @@ nested
 	tst.l d0
 	bne.w done
 	bra.w absent
-advance
-	add.l d6, d6
-	addi.l #CANDIDATE_BYTES, d6
-	adda.l d6, a2
-	subq.l #1, d7
-	bne.w candidate
 absent
 	moveq #values.BOUNDS, d0
 done

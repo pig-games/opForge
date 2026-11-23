@@ -22,10 +22,10 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-end              1009      prv  lbl 
-far              100A      prv  lbl 
-near             1004      prv  lbl 
-start            1000      prv  lbl 
+_6809_branches.end  1009      prv  lbl 
+_6809_branches.far  100A      prv  lbl 
+_6809_branches.near  1004      prv  lbl 
+_6809_branches.start  1000      prv  lbl 
 
 Total memory is 11 bytes
 

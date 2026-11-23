@@ -3,13 +3,12 @@
 //! once; only residual bytes of an owned keyword facet are tokenized again.
 use crate::packed_statement_vm::{lower_signature, prepare_tokens, Plan};
 use crate::statement_invocation::{
-    decode_program, route, select_overloads, MatchInput, ScopedPlans,
+    decode_program, extract_head, fallback_views, prefix_match, Accumulator,
 };
 use opcore::macro_processor::NativeStatementExport;
 use opcore::parser::{ParseError, StatementCaptureText};
 use opcore::tokenizer::{Span, Token, TokenKind, Tokenizer};
 use types::packed_statement::NONE;
-use types::statement_invocation::ScopeRow;
 
 pub struct Invocation {
     pub definition: usize,
@@ -60,29 +59,22 @@ pub fn select_source(
     }
     let diagnostic = head_tokens[0].span;
     let policy = decode_program(program, diagnostic)?;
-    let mut keywords = Vec::new();
-    let mut rows = Vec::new();
-    let mut plans = Vec::new();
-    for (index, definition) in definitions.iter().enumerate() {
-        rows.push(ScopeRow {
-            keyword_offset: keywords.len() as u32,
-            keyword_bytes: definition.keyword().len() as u32,
-            plan_id: index as u32,
-            template_id: index as u32,
-        });
-        keywords.extend(definition.keyword().as_bytes());
-        plans.push(definition.signature().prepared_plan().map_or_else(
-            || lower_signature(definition.signature()),
-            |plan| Plan(plan.clone()),
-        ));
-    }
     let (heads, head_arena) = prepare_tokens(&head_tokens);
-    let Some(routing) = route(&policy, &heads, &head_arena, &rows, &keywords, diagnostic)? else {
+    let Some(mut routing) = extract_head(&policy, &heads, &head_arena, diagnostic)? else {
         return Ok(None);
     };
     let head = &heads[routing.head_token as usize];
     let spelling = &head_arena
         [head.literal_offset as usize..(head.literal_offset + head.literal_bytes) as usize];
+    for definition in definitions {
+        let key = definition.keyword().as_bytes();
+        if prefix_match(&policy, spelling, key, diagnostic)? {
+            routing.prefix_bytes = routing.prefix_bytes.max(key.len() as u32);
+        }
+    }
+    if routing.prefix_bytes == 0 {
+        return Ok(None);
+    }
     let residual = &spelling[routing.prefix_bytes as usize..];
     let mut suffix = Tokenizer::new(std::str::from_utf8(residual).unwrap(), line);
     let mut arguments = Vec::new();
@@ -119,22 +111,34 @@ pub fn select_source(
         },
         |token| token.span,
     );
-    let (selected, fallback) = select_overloads(
-        &policy,
-        program,
-        &ScopedPlans {
-            rows: &rows,
-            keywords: &keywords,
-            plans: &plans,
-        },
-        &MatchInput {
-            route: routing,
-            head: spelling,
-            views: &views,
-            arena: &arena,
-            span,
-        },
-    )?;
+    let run_pass = |pass_views: &[_]| {
+        let mut accumulator = Accumulator::new(program, pass_views, &arena, span)?;
+        for (index, definition) in definitions.iter().enumerate() {
+            let key = definition.keyword().as_bytes();
+            if key.len() != routing.prefix_bytes as usize
+                || !prefix_match(&policy, spelling, key, diagnostic)?
+            {
+                continue;
+            }
+            let plan = definition.signature().prepared_plan().map_or_else(
+                || lower_signature(definition.signature()),
+                |plan| Plan(plan.clone()),
+            );
+            accumulator.offer(&plan, index as u32, index as u32)?;
+        }
+        accumulator.finish()
+    };
+    let mut selected = run_pass(&views)?;
+    let fallback = if selected.is_none() {
+        let fallback = fallback_views(&policy, &views, &arena, span)?;
+        selected = run_pass(&fallback)?.map(|mut selected| {
+            selected.used_fallback = true;
+            selected
+        });
+        fallback
+    } else {
+        Vec::new()
+    };
     let Some(selected) = selected else {
         return Ok(None);
     };
@@ -143,7 +147,11 @@ pub fn select_source(
     } else {
         &views
     };
-    let plan = &plans[selected.plan_id as usize];
+    let definition = &definitions[selected.plan_id as usize];
+    let plan = definition.signature().prepared_plan().map_or_else(
+        || lower_signature(definition.signature()),
+        |plan| Plan(plan.clone()),
+    );
     let captures = selected
         .captures
         .iter()

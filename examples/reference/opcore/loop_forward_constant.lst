@@ -1,16 +1,14 @@
 opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
-----                                1  .module loop_forward_constant
-----                                2  ; Immutable counts can be defined after the loop, including dependency chains.
-0000    12                          4      .byte $12
-0001    12                          4      .byte $12
-----                                6  
-----    EQU 0002                    7  count = base + 1
-----    EQU 0001                    8  base .const 1
-----                                9  .endmodule
+----                                1  ; Immutable counts can be defined after the loop, including dependency chains.
+0000    12                          3      .byte $12
+0001    12                          3      .byte $12
+----                                5  
+----    EQU 0002                    6  count = base + 1
+----    EQU 0001                    7  base .const 1
 
-Lines: 9  Errors: 0  Warnings: 0
+Lines: 7  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 

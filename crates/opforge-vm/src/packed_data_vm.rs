@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! VM-owned built-in data operand grammar over immutable compact source.
 use crate::macro_descriptor_vm::DescriptorError;
-use package::package::{PARSER_VM_MACRO_VERSION, PARSER_VM_PACKED_DATA_ENTRY};
+use package::package::{PARSER_VM_OPCODE_VERSION_V1 as PRVM_V1, PARSER_VM_PACKED_DATA_ENTRY};
 
 pub const RESULT_KIND: u16 = 18;
 pub const UNIT_OFFSET: usize = 4;
@@ -28,16 +28,16 @@ pub fn execute(
     capacity: usize,
     mut steps: usize,
 ) -> Result<Vec<[u8; 32]>, DescriptorError> {
-    if entry != PARSER_VM_PACKED_DATA_ENTRY || version != PARSER_VM_MACRO_VERSION {
+    if entry != PARSER_VM_PACKED_DATA_ENTRY || version != PRVM_V1 {
         return Err(error(4, 0, "Invalid packed data entry or version"));
     }
-    if program.len() != 16
+    if program.len() != 18
         || program[0] != 0x93
         || program[1] & !1 != 0
         || program[2] != 0x94
-        || program[5] != 0x95
-        || program[14..] != [0x83, 0]
-        || u16::from_be_bytes([program[12], program[13]]) == 0
+        || program[7] != 0x95
+        || program[16..] != [0x83, 0]
+        || u16::from_be_bytes([program[14], program[15]]) == 0
     {
         return Err(error(6, 0, "Invalid packed data program"));
     }
@@ -69,7 +69,8 @@ pub fn execute(
         || source[head] != 7
         || source[head + 1] > 1
         || source[head + 4] != 0
-        || source[head + 2..head + 4] != program[3..5]
+        || (source[head + 2..head + 4] != program[3..5]
+            && source[head + 2..head + 4] != program[5..7])
     {
         return Ok(Vec::new());
     }
@@ -145,11 +146,11 @@ pub fn execute(
     let mut width = 0u32;
     if comma - start == 4 && source[start] <= 1 && source[start + 3] == 0 {
         let id = &source[start + 1..start + 3];
-        if id == &program[6..8] {
+        if id == &program[8..10] {
             width = 1;
-        } else if id == &program[8..10] {
-            width = u32::from(u16::from_be_bytes([program[12], program[13]]));
         } else if id == &program[10..12] {
+            width = u32::from(u16::from_be_bytes([program[14], program[15]]));
+        } else if id == &program[12..14] {
             width = 4;
         }
     }
@@ -195,8 +196,8 @@ mod tests {
     ) -> Result<Vec<[u8; 32]>, DescriptorError> {
         execute(
             6,
-            2,
-            &packed_data_program(0x1234, 1, 2, 3, word),
+            PRVM_V1,
+            &packed_data_program(0x1234, 0x2345, 1, 2, 3, word),
             source,
             capacity,
             budget,
@@ -294,13 +295,24 @@ mod tests {
         let mut oversized = source.clone();
         oversized.resize(257, 0);
         assert_eq!(run(&oversized, 2, 32, 300).unwrap_err().status, 4);
-        let mut program = packed_data_program(0x1234, 1, 2, 3, 2);
-        program[13] = 0;
+        let mut program = packed_data_program(0x1234, 0x2345, 1, 2, 3, 2);
+        program[15] = 0;
         assert_eq!(
-            execute(6, 2, &program, &source, 32, 20).unwrap_err().status,
+            execute(6, PRVM_V1, &program, &source, 32, 20)
+                .unwrap_err()
+                .status,
             6
         );
     }
+    #[test]
+    fn fill_uses_the_same_bounded_width_and_value_spans() {
+        let mut source = record(false, &[0, 0, 2, 0, 4, 2, 0, 0, 0, 2, 4, 2, 0, 0, 0, 7]);
+        source[6..8].copy_from_slice(&0x2345u16.to_be_bytes());
+        let rows = run(&source, 2, 32, 30).unwrap();
+        assert_eq!(field(&rows[0], FIXED_WIDTH), 2);
+        assert_eq!(field(&rows[0], VALUES_BYTES), 11);
+    }
+
     #[test]
     fn record_boundary_and_balanced_delimiter_limit() {
         let mut operand = vec![0, 0, 2, 0, 4, 3, 240];

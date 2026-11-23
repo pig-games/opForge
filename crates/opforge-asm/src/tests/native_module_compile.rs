@@ -46,6 +46,24 @@ third .block
 .output "leaf.hunk",format=hunk,sections=first,second,third
 .endmodule
 "#;
+// A separate source keeps strict standalone rejection policy unchanged while
+// lifecycle checks inspect the stored interface after two public-template captures.
+const LIFECYCLE_SOURCE: &str = r#".module lifecycle
+.cpu 68020
+.pub
+EMIT .macro value=7
+.byte .value
+.endmacro
+VALUE=3
+.section first,kind=code
+entry .block
+.byte $55
+.bend
+.endsection
+.output "leaf.hunk",format=hunk,sections=first
+.endmodule
+"#;
+
 struct Fixture {
     source: String,
     source_digest: String,
@@ -142,6 +160,9 @@ fn prepare(dir: &Path) -> Fixture {
     );
     fs::write(dir.join("module_compile_package.bin"), package).unwrap();
     fs::write(dir.join("module_compile_source.asm"), &source).unwrap();
+    let lifecycle = section_oracle(dir, LIFECYCLE_SOURCE, "first", 0x55);
+    assert_eq!(lifecycle, [0x55], "live lifecycle payload");
+    fs::write(dir.join("module_compile_lifecycle.asm"), LIFECYCLE_SOURCE).unwrap();
     fs::write(
         dir.join("module_compile_bad_absolute.asm"),
         source
@@ -329,6 +350,8 @@ fn native_module_compile_host_assembles() {
     let fixture = prepare(&dir.0);
     let image = build_probe(&root, &dir.0, false);
     assert!(!image.is_empty());
+    let rejections = build_probe(&root, &dir.0, true);
+    assert!(!rejections.is_empty(), "failure and lifecycle component");
     export_component(&root, &dir.0, &fixture, &image);
 }
 

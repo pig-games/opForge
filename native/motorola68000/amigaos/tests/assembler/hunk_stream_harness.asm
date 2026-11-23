@@ -21,13 +21,12 @@ start	.block
 	move.l d0, DosBase
 	bsr.w rejects
 	bne.w closeBad
-	; Materialized bytes are built by the unchanged native serializer.
-	move.l #Reference, Source+hunk.Frame.Output
-	move.l #MAX_BYTES, Source+hunk.Frame.Capacity
+	; Expected bytes are embedded from the independently assembled Rust fixture.
 	lea Source, a0
-	jsr hunk.build
+	jsr hunk.validate
 	bne.w closeBad
-	clr.l Source+hunk.Frame.Output
+	cmpi.l #ReferenceEnd-Reference, Source+hunk.Frame.Used
+	bne.w closeBad
 	move.l #64, Stream+stream.Frame.Capacity
 	bsr.w compare
 	bne.w closeBad
@@ -70,10 +69,6 @@ rejects	.block
 	bsr.w reject
 	bne.w done
 	move.l #Scratch, Stream+stream.Frame.Buffer
-	move.l #Reference, Source+hunk.Frame.Output
-	bsr.w reject
-	bne.w done
-	clr.l Source+hunk.Frame.Output
 	clr.l Source+hunk.Frame.Count
 	bsr.w reject
 	bne.w done
@@ -206,6 +201,8 @@ finish
 	move.l a2, d1
 	lea Gathered, a1
 	sub.l a1, d1
+	cmpi.l #ReferenceEnd-Reference, d1
+	bne.w bad
 	cmp.l Source+hunk.Frame.Used, d1
 	bne.w bad
 	lea Gathered, a1
@@ -230,7 +227,7 @@ bad
 DosName	.byte "dos.library", 0
 Path	.byte "Work:output.hunk", 0
 	.align 4
-Source	.long Parts, 3, 0, 0, 0
+Source	.long Parts, 3, 0
 Stream	.long Source, Scratch, 64
 	.for field in 0..(stream.FRAME_BYTES-12)/4
 	.long 0
@@ -253,12 +250,13 @@ Payload
 	.endfor
 	.byte $a5
 DataPayload	.byte 7, 8, 9
+Reference	.incbin "hunk-stream-oracle.bin"
+ReferenceEnd
 	.endsection
 	.section bss, kind=bss
 	.align 4
 DosBase	.res long, 1
 Scratch	.res byte, 68
-Reference	.res byte, MAX_BYTES
 Gathered	.res byte, MAX_BYTES
 	.endsection
 	.output "build/hunk_stream_harness", format=hunk, sections=entry, code, data, bss

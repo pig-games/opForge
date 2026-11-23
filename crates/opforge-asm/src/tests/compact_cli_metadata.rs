@@ -168,6 +168,311 @@ fn cases() -> Vec<MetadataCase> {
         "metadata-source-bin-cli-bin-suppresses-vector",
         &[("base.bin", &[0x12, 0x34])],
     );
+    cases.extend([
+        case(
+            "metadata-list-from-cli",
+            "; exact source spelling  \nStart: .byte $01",
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-from-source",
+            "; keep this line  \n\n.meta.output.list",
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-unused-macro",
+            concat!(
+                ".meta.output.list\n; before the definition\n\n",
+                "unused .macro value\n; inside the definition\n\n.byte .value\n.endmacro\n",
+                "; after the definition",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-macro-call",
+            concat!(
+                ".meta.output.list\n.org $800\n",
+                "emit .macro value\n  .byte .value ; exact body .value  \n; supplied: <.@>\n\n.endmacro\n",
+                "outer .macro v\n\t.emit .v   ; call comment\n.endmacro\n",
+                "; before the call\n.emit $2A\n; between the calls\nHere: .outer $3B",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-macro-text",
+            concat!(
+                "show .macro value=MiXeD\n.byte \"<.value/@1/.{value}>\"\n.endmacro\n",
+                "\t.show\n\t.show(Text)",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-macro-composed",
+            concat!(
+                "emit1 .macro value\n.byte .value\n.endmacro\n",
+                "outer .macro suffix,value\n.emit@1 .value\n.endmacro\n",
+                ".outer 1,$2B",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-empty-macro-call",
+            ".meta.output.list\nempty .macro\n.endmacro\n; before\n.empty\n; after",
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-segment",
+            concat!(
+                "inline .segment value\n\t.byte .value ; source .value  \n\n.endsegment\n",
+                ".segment defaulted(value=$4D)\n.byte .value\n.ends\n",
+                ".inline $2A\nEntry: .inline $3B\n.defaulted",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-segment-empty",
+            ".meta.output.list\nempty .segment\n.endsegment\n.empty\nHere: .empty",
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-segment-inherited-label",
+            concat!(
+                "emit .macro value\n.byte .value\n.endmacro\n",
+                "trivia .segment\n\t ; retained first comment  \n.byte $2A\n.ends\n",
+                "blank .segment\n\t \n.byte $2B\n.ends\n",
+                "outer .segment value\n\t.emit .value\n.ends\n",
+                "CommentLabel: .trivia\nBlankLabel: .blank\nNestedLabel: .outer $3B",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-segment-labels-unlisted",
+            concat!(
+                ".org $800\nempty .segment\n.ends\n",
+                "body .segment\n; first line\n.byte $09\n.ends\n",
+                "EmptyLabel: .empty\n.byte $08\nBodyLabel: .body\n.word EmptyLabel,BodyLabel",
+            ),
+            "--hex",
+            &["entry.hex"],
+            true,
+        ),
+        case(
+            "metadata-list-statement",
+            ".meta.output.list\n.statement put byte:value\n.byte .value\n.endstatement\n put $02",
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-statement-captures",
+            concat!(
+                ".statement put byte:value byte:value\n",
+                "\t.byte .value,@1,@2 ; supplied <.@>  \n\n.endstatement\n",
+                ".statement outer byte:left byte:right\n\t put .left .right\n.endstatement\n",
+                "wrap .macro\n outer 7 8\n.endmacro\n",
+                "NestedLabel: outer 5 6\n.wrap",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-statement-empty-and-trivia",
+            concat!(
+                ".statement empty\n.endstatement\n",
+                ".statement trivia\n\t ; first comment  \n.byte $11\n.endstatement\n",
+                ".statement blank\n\t \n.byte $22\n.endstatement\n",
+                " empty\nEmptyLabel: empty\nCommentLabel: trivia\nBlankLabel: blank",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-cli-overrides-source",
+            ".meta.output.list \"source\"",
+            "--list chosen",
+            &["chosen.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-repeated-rows",
+            concat!(
+                ".meta.output.list\n.org $800\n; before the loop\n",
+                ".for 2\n; inside the loop\n\n.byte $22\n.endfor\n",
+                "; after the loop\n.byte $33",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-sparse-symbols",
+            concat!(
+                ".meta.output.list\n",
+                "_Z .const $08\nAlpha .var $19\nAlpha .set $23\n",
+                ".org $1004\n.byte $26\n.org $1002\n.byte $2a,$2b\n",
+                ".ds 2\n.align 8",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-nested-and-while-rows",
+            concat!(
+                ".meta.output.list\n.org $900\n",
+                ".for 2\n; outer row\n.for 0\n; skipped row\n.byte $ff\n.endfor\n",
+                ".for 2\n.byte $ & $ff\n\n.endfor\n; outer tail\n.endfor\n",
+                ".while $ < $906\n.byte $ & $ff\n.endwhile\n; after the while",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-selected-branch",
+            ".if 0\n.byte $ee\n.else\n .byte $01\n.endif",
+            "-l",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-deferred-loop-arms",
+            concat!(
+                ".org $800\n.for 2\n.if $ == $800\n; ordinary then\n",
+                ".for 1\n; for row\n.byte $11\n.endfor\n",
+                ".else\n; ordinary else\n.while $ < $804\n; while row\n.byte $22\n.endwhile\n",
+                ".endif\n.endfor\n.byte $33",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-deferred-match-loops",
+            concat!(
+                ".meta.output.list\n.org $900\n.match $\n.case $901\n",
+                ".while 1/0\n; inactive while\n.byte $ee\n.endwhile\n",
+                ".default\n.for 2\n.byte $44\n.endfor\n.endmatch\n.byte $55",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-deferred-ordinary-arms",
+            ".org $800\n.for 2\n.if $ == $800\n.byte $11\n.else\n.byte $22\n.endif\n.endfor",
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-scoped-for",
+            concat!(
+                ".org $800\n.bfor 2\nentry: .byte 7\n; retained comment\n\n.endfor\n",
+                "empty .bfor 0\n.byte missing\n.endfor",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-scoped-bindings",
+            concat!(
+                ".meta.output.list\n.org $800\nitems: .bfor i in {2,4}\n",
+                "entry: .byte i\nvalue .const i+10\n.endfor\n.byte items[1].value",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-scoped-while",
+            concat!(
+                ".org $800\nn .var 0\nitems: .bwhile n<2\nentry: .byte n\n",
+                "main.n .set main.n+1\n.endwhile\n.byte n",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-scoped-deferred",
+            concat!(
+                ".org $800\n.match 1\n.case 0\n.bfor 2\n.byte $ee\n.endfor\n",
+                ".default\n.bfor 2\nentry: .byte $3c\n.endfor\n.endmatch",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-inactive-for",
+            concat!(
+                ".if 0\n; before the loop\n.for 2\n; loop comment\n\n.byte $ee\n.endfor\n",
+                "; after the loop\n.else\n.byte $01\n.endif",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-inactive-while",
+            concat!(
+                ".meta.output.list\n.if 0\n.while 1/0\n.while 2\n.for 2\n.byte $ee\n.endfor\n.endwhile\n",
+                "; loop tail\n.endwhile\n.endif\n.byte $01",
+            ),
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-macro-inactive-loop",
+            concat!(
+                "emit .macro\n.if 0\n.for 1\n.byte $ff\n.endfor\n",
+                "; retained inactive comment\n.else\n.byte $02\n.endif\n.endmacro\n.emit",
+            ),
+            "--list",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-empty-image",
+            ".meta.output.list",
+            "",
+            &["entry.lst"],
+            true,
+        ),
+        case(
+            "metadata-list-inactive-control",
+            ".if 0\n.meta.output.list\n.endif",
+            "--hex",
+            &["entry.hex"],
+            true,
+        ),
+    ]);
+    set_empty_image(&mut cases, "metadata-list-empty-image");
     cases.extend(blocks::cases());
     cases
 }
@@ -186,17 +491,8 @@ fn source(metadata: &str, root: &str, empty_image: bool) -> String {
     )
 }
 
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "opforge-cli-metadata-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&dir).unwrap();
-    dir
+fn scratch() -> super::native_iterable_loops::Scratch {
+    super::native_iterable_loops::scratch()
 }
 
 fn rust_oracle(base: &Path, case: &MetadataCase) -> Vec<Vec<u8>> {
@@ -259,6 +555,17 @@ fn rust_oracle(base: &Path, case: &MetadataCase) -> Vec<Vec<u8>> {
         .iter()
         .map(|name| {
             let bytes = fs::read(dir.join(name)).unwrap();
+            if name.ends_with(".lst") {
+                // The executable identifies its own build. Compare all
+                // subsequent listing text byte-for-byte with the live oracle.
+                let title_end = bytes.iter().position(|byte| *byte == b'\n').unwrap();
+                assert!(bytes[..title_end].starts_with(b"opForge Assembler v"));
+                return [
+                    b"opForge Assembler | native | BS52\n",
+                    &bytes[title_end + 1..],
+                ]
+                .concat();
+            }
             if name.ends_with(".bin") {
                 let expected = case
                     .binary_outputs
@@ -281,10 +588,10 @@ fn rust_oracle(base: &Path, case: &MetadataCase) -> Vec<Vec<u8>> {
 
 #[test]
 fn compact_cli_metadata_live_rust_oracles() {
-    let dir = scratch();
-    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let scratch = scratch();
+    let dir = &scratch.0;
     for case in cases() {
-        rust_oracle(&dir, &case);
+        rust_oracle(dir, &case);
     }
 }
 
@@ -313,12 +620,12 @@ fn negative_cases() -> Vec<NegativeMetadataCase> {
     for (name, metadata) in [
         ("metadata-reject-unquoted-name", ".meta.output.name base"),
         ("metadata-reject-unquoted-hex", ".meta.output.hex base"),
+        ("metadata-reject-unquoted-list", ".meta.output.list base"),
         (
             "metadata-reject-unquoted-description",
             ".meta.name description",
         ),
         ("metadata-reject-unquoted-version", ".meta.version 1"),
-        ("metadata-reject-list", ".meta.output.list \"Work:list\""),
         (
             "metadata-reject-bin-range",
             ".meta.output.bin \"1000:0fff\"",
@@ -436,8 +743,8 @@ fn compact_cli_inline_source_metadata() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let dir = scratch();
-    let _cleanup = EphemeralArtifactDir(dir.clone());
+    let scratch = scratch();
+    let dir = &scratch.0;
     let telemetry = std::env::var_os("OPFORGE_CLI_METADATA_TELEMETRY").is_some();
     let defines = if telemetry {
         vec![
@@ -578,7 +885,7 @@ fn compact_cli_inline_source_metadata() {
             }
         };
         for case in positive.iter().filter(|case| wanted(case.name)) {
-            let oracle = std::panic::catch_unwind(|| rust_oracle(&dir, case));
+            let oracle = std::panic::catch_unwind(|| rust_oracle(dir, case));
             let Ok(oracle) = oracle else {
                 oracle_failures.push(format!("{}: live Rust oracle failed", case.name));
                 continue;

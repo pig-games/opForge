@@ -6,32 +6,32 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                3  ; When EMIT_PAIR is explicitly listed in the .use import list,
 ----                                4  ; the macro defined in the library module becomes available.
 ----                                5  
-----                                6  .module macro.export.lib
-----                                7      .pub
-----    EQU 0042                    8  LIBVAL  .const $42
-----                                9  
+----                                3  .module macro.export.lib
+----                                4      .pub
+----    EQU 0042                    5  LIBVAL  .const $42
+----                                6  
+----                               11  
+----                               12  .endmodule
+----                                6  .module macro.cross.ok.app
+----                                7      .cpu 65c02
+----                                8  
+----                                9      .use macro.export.lib (LIBVAL, EMIT_PAIR)
 ----                               10  
-----                               11  .endmodule
-----                               12  .module macro.cross.ok.app
-----                               13      .cpu 65c02
-----                               14  
-----                               15      .use macro.export.lib (LIBVAL, EMIT_PAIR)
-----                               16  
-----    EQU 0000                   17      .org $0000
+----    EQU 0000                   11      .org $0000
+----                               12  
+0000    A9 42                      13      lda #LIBVAL         ; Use the exported const ($42)
+----                               14      .block
+0002    AA                          8      .byte $AA
+0003    BB                          9      .byte $BB
+----                               14      .endblock
+----                               15      .block
+0004    CC                          8      .byte $CC
+0005    DD                          9      .byte $DD
+----                               15      .endblock
+0006    00                         16      brk
+----                               17  .endmodule
 ----                               18  
-0000    A9 42                      19      lda #LIBVAL         ; Use the exported const ($42)
-----                               20      .block
-0002    AA                         21      .byte $AA
-0003    BB                         22      .byte $BB
-----                               23      .endblock
-----                               24      .block
-0004    CC                         25      .byte $CC
-0005    DD                         26      .byte $DD
-----                               27      .endblock
-0006    00                         28      brk
-----                               29  .endmodule
-----                               30  
-----                               31  .end
+----                               19  .end
 
 Lines: 31  Errors: 0  Warnings: 0
 

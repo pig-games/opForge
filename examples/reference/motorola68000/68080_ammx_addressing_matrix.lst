@@ -62,8 +62,8 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-ammxTarget       10C2      prv  lbl 
-start            1000      prv  lbl 
+_68080_ammx_addressing_matrix.ammxTarget  10C2      prv  lbl 
+_68080_ammx_addressing_matrix.start  1000      prv  lbl 
 
 Total memory is 195 bytes
 

@@ -1162,7 +1162,7 @@ const SELECTED_SIBLING: &[(&str, &str)] = &[
     ),
     (
         "library/mixed.asm",
-        ".module unused\nbroken_instruction\n.invalid_directive\n.endmodule\n.module chosen\n.cpu m6502\n.org $1000\n.byte 1\n.endmodule\n.end\n",
+        " \t.MoDuLe unused\nbroken_instruction\n.invalid_directive \"unterminated\n.EnDmOdUlE ; ignored tail\n \t.MoDuLe ChOsEn\n.cpu m6502\n.org $1000\n \t\n.byte 1\n.EnDmOdUlE\n.end\n",
     ),
 ];
 
@@ -1238,6 +1238,17 @@ fn binary_discovery_selected_file_rejections_fs_uae() {
     ] {
         native(files, "m6502", None, Some(&["library"]));
     }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; duplicate selected-module rejection"]
+fn binary_discovery_duplicate_selected_module_fs_uae() {
+    native(
+        SELECTED_FILE_DUPLICATE_MODULE,
+        "m6502",
+        None,
+        Some(&["library"]),
+    );
 }
 
 const INCLUDED_GRAPH: &[(&str, &str)] = &[
@@ -1547,10 +1558,10 @@ fn binary_discovery_rejections_fs_uae() {
     );
 }
 
-// Until flat geometry shares the new placement path, reject its nondefault
-// alignment explicitly instead of accepting it while emitting wrong addresses.
+// Shared section geometry now applies region, section and placement alignment
+// to flat output too; each form must resolve the PC to the same aligned address.
 #[test]
-#[ignore = "requires fresh FS-UAE; unsupported flat placement alignment rejects"]
+#[ignore = "requires fresh FS-UAE; aligned flat placement matches the live Rust oracle"]
 fn compact_cli_flat_placement_alignment_gap_fs_uae() {
     let base = ".module main\n.cpu m6502\n.region rom,$1001,$10ff\n.section code,kind=code\nentry .word $\n.endsection\n.place code in rom\n.endmodule\n.end\n";
     for (original, aligned) in [
@@ -1560,7 +1571,8 @@ fn compact_cli_flat_placement_alignment_gap_fs_uae() {
     ] {
         let source = base.replace(original, aligned);
         let files = [("main.asm", source.as_str())];
-        assert_eq!(oracle(&files).unwrap(), [4, 0x10]);
-        compact_cli(&files, &[], &[], None, false);
+        let expected = oracle(&files).expect("live Rust aligned flat-placement oracle");
+        assert_eq!(expected, [4, 0x10]);
+        compact_cli(&files, &[], &[], Some(&expected), false);
     }
 }

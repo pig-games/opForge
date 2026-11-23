@@ -10,6 +10,12 @@ pub enum ExpressionPathOperation {
     QualifiedRegister { qualifier: u16, class: u16 },
     Scale,
     Member(u16),
+    BinaryLeft,
+    BinaryRight,
+    NamedRegister(u16),
+    AdditiveChild { subtract: bool, right: bool },
+    SignedWord { negate: bool, bits: u8 },
+    TupleArity(u8),
 }
 
 pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
@@ -26,6 +32,12 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
         operations.push(match *step {
             "i" => ExpressionPathOperation::Indirect,
             "b" => ExpressionPathOperation::Bracket,
+            "l" => ExpressionPathOperation::BinaryLeft,
+            "r" => ExpressionPathOperation::BinaryRight,
+            "al" | "ar" | "sl" | "sr" => ExpressionPathOperation::AdditiveChild {
+                subtract: step.starts_with('s'),
+                right: step.ends_with('r'),
+            },
             "t0" => ExpressionPathOperation::TupleChild(0),
             "t1" => ExpressionPathOperation::TupleChild(1),
             "t2" => ExpressionPathOperation::TupleChild(2),
@@ -47,8 +59,26 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
             qualifier: names.id(qualifier),
             class,
         }
+    } else if let Some((negate, width)) = terminal
+        .strip_prefix('w')
+        .map(|width| (false, width))
+        .or_else(|| terminal.strip_prefix('v').map(|width| (true, width)))
+    {
+        ExpressionPathOperation::SignedWord {
+            negate,
+            bits: width.parse().ok().filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))?,
+        }
+    } else if let Some(arity) = terminal.strip_prefix('a') {
+        ExpressionPathOperation::TupleArity(
+            arity.parse().ok().filter(|arity| (2..=3).contains(arity))?,
+        )
     } else if *terminal == "s" {
         ExpressionPathOperation::Scale
+    } else if let Some(name) = terminal.strip_prefix('n') {
+        if !identifier(name) {
+            return None;
+        }
+        ExpressionPathOperation::NamedRegister(names.id(name))
     } else if let Some(field) = terminal.strip_prefix('m') {
         if !identifier(field) {
             return None;
@@ -114,8 +144,11 @@ mod tests {
             "xp1:0",
             "xp1:0/i",
             "xp1:0/t3/r0",
-            "xp1:0/l/r0",
-            "xp1:0/nPC",
+            "xp1:0/l",
+            "xp1:0/r",
+            "xp1:0/n",
+            "xp1:0/nD.0",
+            "xp1:0/nPC/r0",
             "xp1:0/qL.c",
             "xp1:0/m",
             "xp1:0/i/i/i/i/i/i/i/i/s",
@@ -123,5 +156,16 @@ mod tests {
             assert_eq!(parse(source, &mut names), None, "{source}");
         }
         assert!(parse("xp1:0/i/i/i/i/i/i/i/s", &mut names).is_some());
+        let d0 = names.id("d0");
+        assert_eq!(
+            parse("xp1:0/r/nD0", &mut names),
+            Some(Projection::ExpressionPath {
+                operand: 0,
+                operations: vec![
+                    ExpressionPathOperation::BinaryRight,
+                    ExpressionPathOperation::NamedRegister(d0),
+                ],
+            })
+        );
     }
 }

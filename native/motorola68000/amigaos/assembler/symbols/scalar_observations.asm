@@ -10,7 +10,6 @@
 	.use opforge.assembler.layout.dependency_layout as graph
 	.use opforge.assembler.language.repeat_inventory as inventory
 	.use opforge.assembler.source.records as source
-	.use opforge.assembler.modules.records as compiled
 	.use opforge.vm.exprvm.runtime as runtime
 	.include "../../debug/memory_telemetry.i"
 	.pub
@@ -150,29 +149,7 @@ mark	.block
 	blo.w good
 	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a1)
 	beq.w sourceDeclaration
-	cmpi.b #compiled.OP_OWNERS, source.LayoutRecord.Opcode(a1)
-	bne.w good
-	; Selection already removed dead whole owners. Capture the placed public
-	; cells at endPass even though their source declarations were retired.
-	move.l a0, -(sp)
-	movea.l a1, a0
-	move.l d2, d0
-	jsr compiled.ownersView
-	movea.l (sp)+, a0
-	bne.w bad
-compiledLabel
-	tst.l d1
-	beq.w good
-	moveq #0, d2
-	move.w (a1)+, d2
-	cmp.l State.Count(a0), d2
-	bhs.w bad
-	mulu.l #ROW_BYTES, d2
-	movea.l State.Rows+memory.Block.Pointer(a0), a2
-	adda.l d2, a2
-	bset #SEEN_BIT, Row.Flags(a2)
-	subq.l #1, d1
-	bra.w compiledLabel
+	bra.w good
 sourceDeclaration
 	cmpi.l #inventory.PackedRecord.Rhs, d2
 	blo.w good

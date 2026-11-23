@@ -4,6 +4,7 @@ use super::*;
 const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
 const DEMO: &str =
     include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/demo_program.asm");
+const TKVM_ABI: &str = include_str!("../../../../native/motorola68000/amigaos/vm/tkvm/abi.asm");
 
 fn quoted_flat_source() -> String {
     format!(".cpu m68020\n.org 0\n.byte \"{ALPHABET}\"\n.end\n")
@@ -24,14 +25,19 @@ fn quoted_hunk_source() -> String {
 }
 
 fn demo_hunk_source() -> String {
-    data_hunk_source(".use opforge.vm.tkvm.demo_program\n", "", DEMO)
+    data_hunk_source(
+        ".use opforge.vm.tkvm.demo_program\n",
+        "",
+        &format!("{DEMO}\n{TKVM_ABI}"),
+    )
 }
 
 fn root_demo_hunk_source() -> String {
-    DEMO.replace(
+    let demo = DEMO.replace(
         "\t.endmodule",
         ".section code,kind=code\n nop\n rts\n.endsection\n.section bss,kind=bss\n.res byte,12\n.endsection\n.output \"build/sections.hunk\",format=hunk,sections=code,bss,data\n.endmodule",
-    )
+    );
+    format!("{demo}\n{TKVM_ABI}")
 }
 
 fn macro_data_hunk_source(inside_data: bool) -> String {

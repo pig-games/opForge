@@ -15,7 +15,7 @@ use vm::vm_opasm::{parse_statement_line_with_model, HierarchyExecutionModel};
 
 const RESULT_RECORD_SIZE: usize = 32;
 const DIAGNOSTIC_RECORD_SIZE: usize = 32;
-const EXPR_REQUEST_RECORD_SIZE: usize = 32;
+const EXPR_REQUEST_RECORD_SIZE: usize = 30;
 const EXPR_RESULT_SLOT_SIZE: usize = 32;
 
 const RESULT_BEGIN_STATEMENT: u16 = 1;
@@ -78,15 +78,15 @@ fn model_for_native_abi() -> HierarchyExecutionModel {
     HierarchyExecutionModel::from_registry(&registry_for_native_abi()).expect("execution model")
 }
 
-fn parse_v2_statement(
+fn parse_native_statement(
     model: &HierarchyExecutionModel,
     line: &str,
     register_checker: &RegisterChecker,
 ) -> Result<LineAst, ParseError> {
-    parse_v2_statement_for_cpu(model, "m6502", line, register_checker)
+    parse_native_statement_for_cpu(model, "m6502", line, register_checker)
 }
 
-fn parse_v2_statement_for_cpu(
+fn parse_native_statement_for_cpu(
     model: &HierarchyExecutionModel,
     cpu_id: &str,
     line: &str,
@@ -279,7 +279,6 @@ fn append_expr_request_record(
     end_token: u32,
     boundary_span: Span,
 ) {
-    append_u16(bytes, 2);
     append_u16(bytes, 1);
     append_u32(bytes, operand_index);
     append_u32(bytes, expr_slot_index);
@@ -294,18 +293,18 @@ fn decode_expr_request_record(bytes: &[u8]) -> Result<NativeExprRequest, String>
     if bytes.len() != EXPR_REQUEST_RECORD_SIZE {
         return Err("expression request record has wrong size".to_string());
     }
-    if read_u16(bytes, 0)? != 2 || read_u16(bytes, 2)? > 1 {
+    if read_u16(bytes, 0)? > 1 {
         return Err("unsupported expression request header".to_string());
     }
     Ok(NativeExprRequest {
-        operand_index: read_u32(bytes, 4)?,
-        expr_slot_index: read_u32(bytes, 8)?,
-        start_token: read_u32(bytes, 12)?,
-        end_token: read_u32(bytes, 16)?,
+        operand_index: read_u32(bytes, 2)?,
+        expr_slot_index: read_u32(bytes, 6)?,
+        start_token: read_u32(bytes, 10)?,
+        end_token: read_u32(bytes, 14)?,
         boundary_span: Span {
-            line: read_u32(bytes, 20)?,
-            col_start: read_u32(bytes, 24)? as usize,
-            col_end: read_u32(bytes, 28)? as usize,
+            line: read_u32(bytes, 18)?,
+            col_start: read_u32(bytes, 22)? as usize,
+            col_end: read_u32(bytes, 26)? as usize,
         },
     })
 }
@@ -363,11 +362,11 @@ fn decode_status_return(status: i32, first: u32, second: u32, third: u32) -> Nat
 }
 
 #[test]
-fn native_prvm_abi_decodes_success_result_to_rust_v2_statement_shape() {
+fn native_prvm_abi_decodes_success_result_to_rust_statement_shape() {
     let model = model_for_native_abi();
     let register_checker = register_checker_from_fn(families::mos6502::is_register);
-    let rust_ast = parse_v2_statement(&model, "start: LDA #42", &register_checker)
-        .expect("Rust PRVM v2 should parse authority line");
+    let rust_ast = parse_native_statement(&model, "start: LDA #42", &register_checker)
+        .expect("Rust PRVM should parse authority line");
     let LineAst::Statement(statement) = &rust_ast else {
         panic!("expected statement AST: {rust_ast:?}");
     };
@@ -431,11 +430,11 @@ fn native_prvm_abi_decodes_success_result_to_rust_v2_statement_shape() {
 }
 
 #[test]
-fn native_prvm_abi_decodes_no_expression_statement_result_to_rust_v2_shape() {
+fn native_prvm_abi_decodes_no_expression_statement_result_to_rust_statement_shape() {
     let model = model_for_native_abi();
     let register_checker = register_checker_from_fn(families::mos6502::is_register);
-    let rust_ast = parse_v2_statement(&model, " NOP", &register_checker)
-        .expect("Rust PRVM v2 should parse no-expression statement");
+    let rust_ast = parse_native_statement(&model, " NOP", &register_checker)
+        .expect("Rust PRVM should parse no-expression statement");
     let LineAst::Statement(statement) = &rust_ast else {
         panic!("expected statement AST: {rust_ast:?}");
     };
@@ -566,8 +565,8 @@ fn native_prvm_abi_decodes_expression_result_slots_for_resume() {
 fn native_prvm_abi_host_bridge_fills_expression_slot_from_rust_parser() {
     let model = model_for_native_abi();
     let register_checker = register_checker_from_fn(families::mos6502::is_register);
-    let rust_ast = parse_v2_statement(&model, " LDA #42", &register_checker)
-        .expect("Rust PRVM v2 should parse expression-bearing line");
+    let rust_ast = parse_native_statement(&model, " LDA #42", &register_checker)
+        .expect("Rust PRVM should parse expression-bearing line");
 
     let mut request_record = Vec::new();
     append_expr_request_record(
@@ -667,8 +666,8 @@ fn native_prvm_abi_host_bridge_fills_multiple_expression_slots_from_rust_parser(
     let model = model_for_native_abi();
     let register_checker = register_checker_from_fn(families::m68k::is_register);
     let source_line = "    MOVE.B D0,D1";
-    let rust_ast = parse_v2_statement_for_cpu(&model, "m68020", source_line, &register_checker)
-        .expect("Rust PRVM v2 should parse m68k multi-operand line");
+    let rust_ast = parse_native_statement_for_cpu(&model, "m68020", source_line, &register_checker)
+        .expect("Rust PRVM should parse m68k multi-operand line");
     let LineAst::Statement(statement) = &rust_ast else {
         panic!("expected statement AST: {rust_ast:?}");
     };
@@ -800,7 +799,7 @@ fn native_prvm_abi_host_bridge_fills_multiple_expression_slots_from_rust_parser(
 }
 
 #[test]
-fn native_prvm_abi_latest_request_rejects_old_or_unknown_headers() {
+fn native_prvm_abi_request_rejects_unknown_modes_and_wrong_extents() {
     let mut record = Vec::new();
     append_expr_request_record(
         &mut record,
@@ -818,17 +817,25 @@ fn native_prvm_abi_latest_request_rejects_old_or_unknown_headers() {
         decode_host_expr_request_record(&record).unwrap().mode,
         NativePrvmExprRequestMode::DynamicBoundary
     );
-    record[2..4].copy_from_slice(&0u16.to_be_bytes());
+    record[0..2].copy_from_slice(&0u16.to_be_bytes());
     assert_eq!(
         decode_host_expr_request_record(&record).unwrap().mode,
         NativePrvmExprRequestMode::StaticRange
     );
-    for (version, mode) in [(1u16, 0u16), (2, 2), (3, 1)] {
-        record[0..2].copy_from_slice(&version.to_be_bytes());
-        record[2..4].copy_from_slice(&mode.to_be_bytes());
+    for mode in [2u16, 3, u16::MAX] {
+        record[0..2].copy_from_slice(&mode.to_be_bytes());
         assert_eq!(
             decode_host_expr_request_record(&record),
             Err(NativePrvmBridgeError::InvalidExpressionRequestHeader)
+        );
+    }
+    record[0..2].copy_from_slice(&1u16.to_be_bytes());
+    for len in [EXPR_REQUEST_RECORD_SIZE - 2, EXPR_REQUEST_RECORD_SIZE + 2] {
+        let mut wrong_extent = record.clone();
+        wrong_extent.resize(len, 0);
+        assert_eq!(
+            decode_host_expr_request_record(&wrong_extent),
+            Err(NativePrvmBridgeError::InvalidExpressionRequestSize { actual: len })
         );
     }
 }
@@ -860,7 +867,7 @@ fn native_prvm_abi_static_empty_range_retains_expression_error() {
             col_end: 5,
         },
     );
-    record[2..4].copy_from_slice(&0u16.to_be_bytes());
+    record[0..2].copy_from_slice(&0u16.to_be_bytes());
     let mut slot = vec![0; NATIVE_PRVM_EXPR_RESULT_SLOT_SIZE];
     let result = bridge
         .handle_expression_request_record(&record, &mut slot)
@@ -882,7 +889,7 @@ fn native_prvm_abi_host_bridge_empty_boundaries_match_dynamic_parser() {
         (" LDA 1,", vec![(1, 2), (3, 3)]),
         (" LDA ,", vec![(1, 1), (2, 2)]),
     ] {
-        let ast = parse_v2_statement(&model, source, &checker).expect("authoritative parser");
+        let ast = parse_native_statement(&model, source, &checker).expect("authoritative parser");
         let LineAst::Statement(statement) = ast else {
             panic!("expected statement")
         };
@@ -999,8 +1006,8 @@ fn native_prvm_abi_host_bridge_preserves_non_empty_expr_error_slot_parity() {
     let model = model_for_native_abi();
     let register_checker = register_checker_from_fn(families::mos6502::is_register);
     let source_line = " LDA 1 +";
-    let rust_ast = parse_v2_statement(&model, source_line, &register_checker)
-        .expect("Rust PRVM v2 should preserve malformed operand expression as AST error");
+    let rust_ast = parse_native_statement(&model, source_line, &register_checker)
+        .expect("Rust PRVM should preserve malformed operand expression as AST error");
     let LineAst::Statement(statement) = &rust_ast else {
         panic!("expected statement AST: {rust_ast:?}");
     };

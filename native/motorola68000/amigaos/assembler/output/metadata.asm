@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use opforge.assembler.prepare.metadata as metadata
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.output.numbers as numbers
 	.pub
 PATH_BYTES = 256
 BIN_KIND = 1
@@ -29,8 +30,10 @@ ResolvedBin	.res PATH_BYTES
 AutoRangeSet	.word ?
 AutoRangeReserved	.word ?
 AutoRangeStart	.long ?
+CliList	.long ?
+ResolvedList	.res PATH_BYTES
 	.endstruct
-FRAME_BYTES = Frame.AutoRangeStart+4
+FRAME_BYTES = Frame.ResolvedList+PATH_BYTES
 	.section code, kind=code
 	.pub
 ; A0=Frame. D0/CCR=0 success, 1 invalid/overflow/escaping path.
@@ -40,6 +43,7 @@ resolve	.block
 	movea.l a0, a4
 	clr.w Frame.HexSet(a4)
 	clr.b Frame.ResolvedHex(a4)
+	clr.b Frame.ResolvedList(a4)
 	clr.b Frame.ResolvedCli(a4)
 	moveq #0, d6  ; effective-base-present flag
 	lea EmptyPath, a5
@@ -127,53 +131,31 @@ resolveHex
 	movea.l a0, a6
 effectiveReady3
 	cmpa.l #0, a6
-	beq.w success
+	beq.w resolveListing
 	tst.w metadata.Config.HexSet(a6)
-	beq.w success
+	beq.w resolveListing
 	cmpi.w #HEX_KIND, Frame.CliKind(a4)
-	beq.w success  ; CLI HEX already owns this record format.
+	beq.w resolveListing  ; CLI HEX already owns this record format.
 	move.w #1, Frame.HexSet(a4)
 	lea metadata.Config.Hex(a6), a0
-	tst.b (a0)
-	bne.w namedHex
-	movea.l a5, a0
 	lea Frame.ResolvedHex(a4), a1
 	lea HexSuffix, a2
-	bsr.w appendSuffix
-	tst.l d0
+	bsr.w resolveTextPath
 	bne.w failure
-	bra.w success
-namedHex
-	lea HexScratch, a1
-	bsr.w copyPath
-	tst.l d0
-	bne.w failure
-	lea HexScratch, a0
-	bsr.w hasExtension
-	tst.l d0
-	bmi.w failure
-	bne.w hexReady
-	lea HexScratch, a0
-	bsr.w pathEnd
-	tst.l d0
-	bmi.w failure
-	lea HexSuffix, a2
-	bsr.w appendAtEnd
-	tst.l d0
-	bne.w failure
-hexReady
-	lea HexScratch, a0
-	lea Frame.ResolvedHex(a4), a1
-	tst.l d6
-	beq.w hexCopyPath
-	movea.l a5, a2
-	bsr.w resolveRelativePath
-	tst.l d0
-	bne.w failure
-	bra.w success
-hexCopyPath
-	bsr.w copyPath
-	tst.l d0
+resolveListing
+	move.l Frame.CliList(a4), d0
+	bne.w listingName
+	cmpa.l #0, a6
+	beq.w success
+	tst.w metadata.Config.ListSet(a6)
+	beq.w success
+	lea metadata.Config.List(a6), a0
+	move.l a0, d0
+listingName
+	movea.l d0, a0
+	lea Frame.ResolvedList(a4), a1
+	lea ListSuffix, a2
+	bsr.w resolveTextPath
 	bne.w failure
 success
 	moveq #0, d0
@@ -334,55 +316,24 @@ binDone
 ; D0=automatic image start. Match shared format_addr's uppercase 4/6/8 digits.
 ; Clobbers D0-D2/A0-A1; returns '-' plus digits in IndexText.
 autoSuffix	.block
-	moveq #4, d2
-	cmpi.l #$ffff, d0
-	bls.w widthReady
-	moveq #6, d2
-	cmpi.l #$ffffff, d0
-	bls.w widthReady
-	moveq #8, d2
-widthReady
 	lea IndexText, a0
 	move.b #'-', (a0)+
-	adda.l d2, a0
-	clr.b (a0)
-	lea HexDigits, a1
-hexDigit
-	move.l d0, d1
-	andi.l #15, d1
-	move.b 0(a1, d1.w), -(a0)
-	lsr.l #4, d0
-	subq.w #1, d2
-	bne.w hexDigit
+	moveq #numbers.ADDRESS_BYTES, d1
+	jsr numbers.address
+	clr.b 0(a0, d1.l)
 	rts
 	.bend  ; autoSuffix
 
 ; D0=one-based ordinal. Produce '-' plus unsigned decimal digits.
 ; Clobbers D0-D3/A0-A2; scratch is owned by this output resolver.
 indexSuffix	.block
-	lea -12(sp), sp
-	lea 12(sp), a0
-	moveq #0, d2
-digits
 	move.l d0, d1
-	moveq #10, d3
-	divu.l d3, d0
-	move.l d0, d3
-	mulu.l #10, d3
-	sub.l d3, d1
-	addi.b #'0', d1
-	move.b d1, -(a0)
-	addq.w #1, d2
-	tst.l d0
-	bne.w digits
-	lea IndexText, a1
-	move.b #'-', (a1)+
-copyDigits
-	move.b (a0)+, (a1)+
-	subq.w #1, d2
-	bne.w copyDigits
-	clr.b (a1)
-	lea 12(sp), sp
+	moveq #0, d0
+	lea IndexText, a0
+	move.b #'-', (a0)+
+	moveq #10, d2
+	jsr numbers.decimal
+	clr.b 0(a0, d1.l)
 	rts
 	.bend  ; indexSuffix
 
@@ -406,6 +357,45 @@ chooseHex
 	lea HexSuffix, a2
 	rts
 	.bend  ; selectCliSuffix
+
+; A0=name,A1=destination,A2=suffix. A5=base,D6=base present.
+; An omitted name uses the base. Explicit names add only a missing extension.
+resolveTextPath	.block
+	tst.b (a0)
+	bne.w named
+	movea.l a5, a0
+	bra.w appendSuffix
+named
+	movea.l a1, a3
+	lea TextScratch, a1
+	bsr.w copyPath
+	tst.l d0
+	bne.w done
+	lea TextScratch, a0
+	bsr.w hasExtension
+	tst.l d0
+	bmi.w done
+	bne.w ready
+	bsr.w pathEnd
+	tst.l d0
+	bmi.w done
+	bsr.w appendAtEnd
+	tst.l d0
+	bne.w done
+ready
+	lea TextScratch, a0
+	movea.l a3, a1
+	tst.l d6
+	beq.w copy
+	movea.l a5, a2
+	bsr.w resolveRelativePath
+	bra.w done
+copy
+	bsr.w copyPath
+done
+	tst.l d0
+	rts
+	.bend  ; resolveTextPath
 
 ; A0=base,A1=destination,A2=suffix. Append even when base has an extension.
 appendSuffix	.block
@@ -738,16 +728,16 @@ pathDone
 
 	.section data, kind=data
 EmptyPath	.byte 0
-HexDigits	.byte "0123456789ABCDEF"
 DashSuffix	.byte "-", 0
 BinSuffix	.byte ".bin", 0
 HunkSuffix	.byte ".hunk", 0
 HexSuffix	.byte ".hex", 0
+ListSuffix	.byte ".lst", 0
 SrecSuffix	.byte ".srec", 0
 	.endsection
 	.section bss, kind=bss
 	.align 2
-HexScratch	.res byte, PATH_BYTES
+TextScratch	.res byte, PATH_BYTES
 BinScratch	.res byte, PATH_BYTES
 IndexText	.res byte, 12
 	.endsection

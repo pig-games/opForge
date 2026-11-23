@@ -71,6 +71,16 @@ fn cases() -> Vec<RecordCase> {
             source_bin: false,
         });
     }
+    for (name, flag, path, prefix) in [
+        ("hex-unplaced-section", "--hex", "entry.hex", ":00000001FF"),
+        ("srec-unplaced-section", "--srec", "entry.srec", "S9030000FC"),
+    ] {
+        result.push(RecordCase {
+            name, cpu: "68020", flag, filename: None, go: None, path,
+            data_prefix: prefix, source_bin: false,
+            source: ".module main\n.cpu 68020\n.section code\n.byte $11,$22\n.endsection\n.endmodule\n".into(),
+        });
+    }
     result.push(RecordCase {
         name: "hex-adjacent-sections-source-bin", cpu: "68020", flag: "--hex", filename: None, go: None,
         path: "entry.hex", data_prefix: ":041000001122334442", source_bin: true,

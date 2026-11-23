@@ -62,7 +62,7 @@ pub fn build_export_sections_payloads(
         }
         let mut filename = name.clone();
         filename.push_str(".bin");
-        outputs.push((filename, section.bytes.clone()));
+        outputs.push((filename, section.flat_bytes(sections).into_owned()));
     }
     outputs
 }

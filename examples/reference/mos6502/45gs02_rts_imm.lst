@@ -17,7 +17,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            0F00      prv  lbl 
+_45gs02_rts_imm.start  0F00      prv  lbl 
 
 Total memory is 2 bytes
 

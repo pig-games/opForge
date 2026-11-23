@@ -7,6 +7,7 @@
 	.use opforge.assembler.language.text_registry as registry
 	.use opforge.assembler.language.string_provider as strings
 	.use opforge.assembler.prepare.expression as expr
+	.use opforge.assembler.source.records as source
 	.use opforge.vm.prvm.packed_text as grammar
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.macro_runtime as vm
@@ -34,6 +35,12 @@ prepare	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	clr.l Frame.Action(a5)
+	movea.l Frame.Record(a5), a1
+	btst #source.FLAG_DISPLAY_ADDRESS_BIT, source.RecordHeader.Flags(a1)
+	beq.w grammarRequest
+	; The compiled loop classifier has validated this label-only observation.
+	bra.w ok
+grammarRequest
 	movea.l Frame.Context(a5), a6
 	movea.l package.Context.Package(a6), a2
 	lea Frame.Request(a5), a0
@@ -42,6 +49,7 @@ prepare	.block
 clear
 	clr.l (a1)+
 	dbra d0, clear
+	clr.w (a1)
 	move.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a0)
 	move.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #abi.PRVM_ENTRY_KIND_PACKED_TEXT, abi.PRVM_FRAME_ENTRY_KIND(a0)
@@ -135,7 +143,6 @@ table
 	bne.w done
 	movea.l a1, a4
 	move.l d1, d6
-	tst.l d6
 	beq.w bad
 	moveq #1, d7
 	cmpi.l #2, Frame.Count(a5)
@@ -182,7 +189,6 @@ escape
 	bne.w done
 	movea.l a1, a4
 	move.l d1, d6
-	tst.l d6
 	beq.w bad
 	moveq #0, d5
 	moveq #1, d7

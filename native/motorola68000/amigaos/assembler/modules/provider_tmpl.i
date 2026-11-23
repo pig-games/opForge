@@ -6,21 +6,43 @@
 templateName	.block
 	movem.l d1-d7/a0-a5, -(sp)
 	move.l d3, State.TemplateProvider(a6)
+	moveq #0, d0
+	bsr.w findTemplateName
+	bne.w done
+	move.l State.TemplateFound(a6), d2
+	subq.l #1, d2
+	move.l State.TemplateProvider(a6), d1
+	move.l d6, d3
+	bsr.w ensureTemplate
+	bne.w done
+	bsr.w drainTemplates
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; templateName
+
+; A6=selected provider state,A5/D7=canonical spelling,D4=module prefix,
+; D0=nonzero for exact-only lookup. D0/CCR=status; other registers kept.
+findTemplateName	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	move.l d0, d6
 	clr.l State.TemplateFound(a6)
-	tst.l State.Reader+reader.State.TemplateBytes(a6)
+	tst.l State.Reader+reader.State.Directory+templates.Header.TemplateCount(a6)
 	beq.w absent
 	moveq #0, d5
 binding
-	cmp.l State.Reader+reader.State.Templates+templates.Header.BindingCount(a6), d5
+	cmp.l State.Reader+reader.State.Directory+templates.Header.BindingCount(a6), d5
 	bhs.w selected
+	.HOTSPOT_COUNT HOTSPOT_TEMPLATE_NAME_ROWS,#1
 	move.l d5, d2
 	mulu.l #names.ROW_BYTES, d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Bindings(a6), d2
+	add.l State.Reader+reader.State.Directory+templates.Header.Bindings(a6), d2
 	moveq #names.ROW_BYTES, d3
 	lea State.Reader(a6), a0
-	jsr reader.templateRead
+	jsr reader.read
 	bne.w bad
-	btst #2, names.Row.Facets+3(a1)
+	btst #names.TEMPLATE_PUBLIC_BIT, names.Row.Facets+3(a1)
 	beq.w next
 	tst.l names.Row.TemplateDependency(a1)
 	bne.w next
@@ -28,6 +50,8 @@ binding
 	move.l names.Row.Bytes(a1), d3
 	cmp.l d7, d3
 	beq.w fullName
+	tst.l d6
+	bne.w next
 	sub.l names.Row.Leaf(a1), d3
 	move.l d7, d0
 	sub.l d4, d0
@@ -36,8 +60,7 @@ binding
 	bne.w next
 	move.l names.Row.Name(a1), d2
 	add.l names.Row.Leaf(a1), d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Names(a6), d2
-	jsr reader.templateRead
+	jsr reader.read
 	bne.w bad
 	movea.l a5, a0
 	adda.l d4, a0
@@ -48,8 +71,7 @@ binding
 	bra.w matched
 fullName
 	move.l names.Row.Name(a1), d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Names(a6), d2
-	jsr reader.templateRead
+	jsr reader.read
 	bne.w bad
 	movea.l a5, a0
 	move.l d7, d0
@@ -68,14 +90,9 @@ next
 	addq.l #1, d5
 	bra.w binding
 selected
-	move.l State.TemplateFound(a6), d2
+	tst.l State.TemplateFound(a6)
 	beq.w absent
-	subq.l #1, d2
-	move.l State.TemplateProvider(a6), d1
-	move.l d6, d3
-	bsr.w ensureTemplate
-	bne.w bad
-	bsr.w drainTemplates
+	moveq #OK, d0
 	bra.w done
 absent
 	moveq #NOT_FOUND, d0
@@ -86,7 +103,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a5
 	tst.l d0
 	rts
-	.bend  ; templateName
+	.bend  ; findTemplateName
 
 ; A6=State,D1=provider,D2=template entity,D3=canonical spelling or zero.
 ; D0/CCR=status,D1=consumer canonical call identity; others preserved.
@@ -122,8 +139,9 @@ allocate
 	move.l d6, Binding.Consumer(a0)
 	move.l #TEMPLATE, Binding.Kind(a0)
 	clr.l Binding.Wrapper(a0)
-	clr.l Binding.Ready(a0)
+	clr.l Binding.Ready(a0)  ; READY_PENDING
 	addi.l #BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
+	.HOTSPOT_MAX HOTSPOT_PROVIDER_PEAK_BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
 	move.l d6, d1
 	moveq #OK, d0
 	bra.w done
@@ -138,6 +156,7 @@ done
 ; A6=State. Seed queued helper overloads only after the previous capsule's
 ; remap/seed completes, preserving the template owner's sequential contract.
 drainTemplates	.block
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_TEMPLATE_DRAIN
 	movem.l d1-d7/a0-a5, -(sp)
 	moveq #0, d7
 binding
@@ -145,10 +164,13 @@ binding
 	bhs.w good
 	movea.l State.Bindings+memory.Block.Pointer(a6), a4
 	adda.l d7, a4
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_TEMPLATE_DRAIN_ROWS, #1
+	.HOTSPOT_BINDING_ROW Binding.Kind(a4), #TEMPLATE, Binding.Ready(a4), HOTSPOT_PROVIDER_TEMPLATE_DRAIN_PENDING, HOTSPOT_PROVIDER_TEMPLATE_DRAIN_READY, HOTSPOT_PROVIDER_TEMPLATE_DRAIN_WRONG_KIND
 	cmpi.l #TEMPLATE, Binding.Kind(a4)
 	bne.w next
-	tst.l Binding.Ready(a4)
+	tst.l Binding.Ready(a4)  ; nonzero means ready under this row kind's policy
 	bne.w next
+	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_TEMPLATE_WORK
 	move.l Binding.Provider(a4), State.TemplateProvider(a6)
 	move.l Binding.Entity(a4), d6
 	move.l Binding.Consumer(a4), d5
@@ -171,18 +193,18 @@ moduleReady
 	movea.l State.Registry(a6), a1
 	move.l State.TemplateProvider(a6), d1
 	jsr reader.select
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_WORK, bad
 	moveq #0, d4
 row
-	cmp.l State.Reader+reader.State.Templates+templates.Header.Count(a6), d4
+	cmp.l State.Reader+reader.State.Directory+templates.Header.TemplateCount(a6), d4
 	bhs.w seeded
 	move.l d4, d1
 	jsr reader.templateRow
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_WORK, bad
 	cmp.l templates.Row.Entity(a1), d6
 	bne.w nextRow
 	bsr.w templateRow
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_WORK, bad
 nextRow
 	addq.l #1, d4
 	; Closure callbacks can select another provider; restore this directory.
@@ -190,12 +212,13 @@ nextRow
 	movea.l State.Registry(a6), a1
 	move.l State.TemplateProvider(a6), d1
 	jsr reader.select
-	bne.w bad
+	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_WORK, bad
 	bra.w row
 seeded
 	movea.l State.Bindings+memory.Block.Pointer(a6), a4
 	adda.l d7, a4
-	move.l #1, Binding.Ready(a4)
+	move.l #READY_LOCAL, Binding.Ready(a4)
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_WORK
 next
 	addi.l #BINDING_BYTES, d7
 	bra.w binding
@@ -207,11 +230,12 @@ bad
 done
 	movem.l (sp)+, d1-d7/a0-a5
 	tst.l d0
+	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_TEMPLATE_DRAIN
 	rts
 	.bend  ; drainTemplates
 
 ; A1=leased selected Row,D5=canonical consumer name,D6=provider entity.
-; Build one checked capsule carrier, never the provider's complete interface.
+; Copy the demanded capsule and statement data into one bounded owner.
 ; D0/CCR=status; other registers preserved.
 templateRow	.block
 	movem.l d1-d7/a0-a5, -(sp)
@@ -224,50 +248,20 @@ saveRow
 	move.l templates.Row.Bytes(sp), d2
 	add.l templates.Row.StatementBytes(sp), d2
 	bcs.w bad
-	addi.l #templates.HEADER_BYTES+templates.ROW_BYTES, d2
-	bcs.w bad
 	cmpi.l #reader.WINDOW_BYTES, d2
 	bhi.w bad
 	lea State.TemplateImage(a6), a0
 	move.l d2, d0
 	jsr memory.reserveExact
 	bne.w bad
+	move.l d2, State.TemplateImage+memory.Block.Used(a6)
 	movea.l State.TemplateImage+memory.Block.Pointer(a6), a4
-	movea.l a4, a0
-	move.l d2, d0
-clear
-	clr.b (a0)+
-	subq.l #1, d0
-	bne.w clear
-	move.l #templates.MAGIC, templates.Header.Magic(a4)
-	move.l d2, templates.Header.Bytes(a4)
-	move.l State.Reader+reader.State.Templates+templates.Header.Base(a6), templates.Header.Base(a4)
-	move.l #templates.HEADER_BYTES, templates.Header.Bindings(a4)
-	move.l #templates.HEADER_BYTES, templates.Header.Names(a4)
-	move.l #templates.HEADER_BYTES, templates.Header.Rows(a4)
-	move.l #1, templates.Header.Count(a4)
-	move.l #templates.HEADER_BYTES+templates.ROW_BYTES, templates.Header.Data(a4)
-	subi.l #templates.HEADER_BYTES+templates.ROW_BYTES, d2
-	move.l d2, templates.Header.DataBytes(a4)
-	lea templates.HEADER_BYTES(a4), a5
-	movea.l sp, a1
-	movea.l a5, a0
-	moveq #templates.ROW_BYTES/4-1, d0
-copyRow
-	move.l (a1)+, (a0)+
-	dbra d0, copyRow
-	clr.l templates.Row.Offset(a5)
-	tst.l templates.Row.StatementBytes(a5)
-	beq.w noStatement
-	move.l templates.Row.Bytes(a5), templates.Row.Statement(a5)
-noStatement
 	move.l templates.Row.Offset(sp), d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Data(a6), d2
 	move.l templates.Row.Bytes(sp), d3
 	lea State.Reader(a6), a0
-	jsr reader.templateRead
+	jsr reader.templateData
 	bne.w bad
-	lea templates.HEADER_BYTES+templates.ROW_BYTES(a4), a0
+	movea.l a4, a0
 	move.l d3, d0
 body
 	move.b (a1)+, (a0)+
@@ -276,12 +270,11 @@ body
 	tst.l templates.Row.StatementBytes(sp)
 	beq.w demand
 	move.l templates.Row.Statement(sp), d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Data(a6), d2
 	move.l templates.Row.StatementBytes(sp), d3
 	lea State.Reader(a6), a0
-	jsr reader.templateRead
+	jsr reader.templateData
 	bne.w bad
-	lea templates.HEADER_BYTES+templates.ROW_BYTES(a4), a0
+	movea.l a4, a0
 	adda.l templates.Row.Bytes(sp), a0
 	move.l d3, d0
 statement
@@ -289,10 +282,17 @@ statement
 	subq.l #1, d0
 	bne.w statement
 demand
+	; Demand receives a row and its bounded data, with no synthesized interface.
+	movea.l sp, a5
+	clr.l templates.Row.Offset(a5)
+	tst.l templates.Row.StatementBytes(a5)
+	beq.w noStatement
+	move.l templates.Row.Bytes(a5), templates.Row.Statement(a5)
+noStatement
 	move.l State.Frontend(a6), State.TemplateFrame+templates.DemandFrame.Frontend(a6)
 	move.l State.TemplateModule(a6), State.TemplateFrame+templates.DemandFrame.Module(a6)
 	move.l a4, State.TemplateFrame+templates.DemandFrame.Image(a6)
-	move.l templates.Header.Bytes(a4), State.TemplateFrame+templates.DemandFrame.Bytes(a6)
+	move.l State.TemplateImage+memory.Block.Used(a6), State.TemplateFrame+templates.DemandFrame.Bytes(a6)
 	move.l a5, State.TemplateFrame+templates.DemandFrame.Row(a6)
 	move.l #templateResolve, State.TemplateFrame+templates.DemandFrame.Resolve(a6)
 	move.l a6, State.TemplateFrame+templates.DemandFrame.Context(a6)
@@ -345,7 +345,7 @@ templateResolve	.block
 	move.l State.TemplateProvider(a6), d1
 	jsr reader.select
 	bne.w bad
-	move.l State.Reader+reader.State.Templates+templates.Header.Base(a6), d0
+	move.l State.Reader+reader.State.Directory+templates.Header.BindingBase(a6), d0
 	cmp.l d0, d7
 	blo.w package
 	move.l State.TemplateProvider(a6), d1
@@ -357,14 +357,14 @@ templateResolve	.block
 	tst.l d0
 	beq.w done
 	move.l d7, d2
-	sub.l State.Reader+reader.State.Templates+templates.Header.Base(a6), d2
-	cmp.l State.Reader+reader.State.Templates+templates.Header.BindingCount(a6), d2
+	sub.l State.Reader+reader.State.Directory+templates.Header.BindingBase(a6), d2
+	cmp.l State.Reader+reader.State.Directory+templates.Header.BindingCount(a6), d2
 	bhs.w bad
 	mulu.l #names.ROW_BYTES, d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Bindings(a6), d2
+	add.l State.Reader+reader.State.Directory+templates.Header.Bindings(a6), d2
 	moveq #names.ROW_BYTES, d3
 	lea State.Reader(a6), a0
-	jsr reader.templateRead
+	jsr reader.read
 	bne.w bad
 	movea.l sp, a0
 	moveq #names.ROW_BYTES/4-1, d0
@@ -374,10 +374,9 @@ row
 	cmp.l names.Row.Namespace(sp), d6
 	bne.w bad
 	move.l names.Row.Name(sp), d2
-	add.l State.Reader+reader.State.Templates+templates.Header.Names(a6), d2
 	move.l names.Row.Bytes(sp), d3
 	lea State.Reader(a6), a0
-	jsr reader.templateRead
+	jsr reader.read
 	bne.w bad
 	tst.l d6
 	bne.w member
@@ -389,7 +388,7 @@ row
 	bne.w bad
 	move.l d1, names.ROW_BYTES(sp)
 	move.l d2, names.ROW_BYTES+4(sp)
-	btst #0, names.Row.Facets+3(sp)
+	btst #names.VALUE_FACET_BIT, names.Row.Facets+3(sp)
 	beq.w template
 	move.l names.Row.ValueDependency(sp), d1
 	bsr.w templateDependency
@@ -422,7 +421,7 @@ originBad
 	tst.l d0
 	bne.w bad
 template
-	btst #1, names.Row.Facets+3(sp)
+	btst #names.TEMPLATE_FACET_BIT, names.Row.Facets+3(sp)
 	beq.w remember
 	; Value hydration may have selected a dependency; restore this provider
 	; before interpreting its template dependency ordinal.
@@ -463,8 +462,9 @@ remember
 	addi.l #ORIGIN_VALUE, d0
 	move.l d0, Binding.Kind(a0)
 	move.l names.ROW_BYTES+4(sp), Binding.Wrapper(a0)
-	move.l #1, Binding.Ready(a0)
+	move.l #READY_LOCAL, Binding.Ready(a0)
 	addi.l #BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
+	.HOTSPOT_MAX HOTSPOT_PROVIDER_PEAK_BINDING_BYTES, State.Bindings+memory.Block.Used(a6)
 	move.l names.ROW_BYTES(sp), d1
 	moveq #OK, d0
 	bra.w done
@@ -480,3 +480,67 @@ done
 	tst.l d0
 	rts
 	.bend  ; templateResolve
+
+	.priv
+; A0/D0=exact canonical spelling,D1=target lexical module index+1,A2=State.
+; D0/CCR=OK (public ordinary template), NOT_FOUND or INVALID. Other registers
+; kept. Read the immutable name and directory rows only; never admit a body.
+probeTemplateExport	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a2, a6
+	movea.l a0, a5
+	move.l d0, d7
+	tst.l d7
+	beq.w bad
+	cmpi.l #records.NAME_BYTES-1, d7
+	bhi.w bad
+	move.l State.Modules+memory.Block.Used(a6), d5
+	movea.l State.Modules+memory.Block.Pointer(a6), a3
+findModule
+	tst.l d5
+	beq.w absent
+	cmp.l Module.Local(a3), d1
+	beq.w inspect
+	adda.w #MODULE_BYTES, a3
+	subi.l #MODULE_BYTES, d5
+	bra.w findModule
+inspect
+	lea State.Reader(a6), a0
+	movea.l State.Registry(a6), a1
+	move.l Module.Stored(a3), d1
+	jsr reader.select
+	bne.w bad
+	moveq #1, d0
+	bsr.w findTemplateName
+	bne.w done
+	move.l State.TemplateFound(a6), d6
+	subq.l #1, d6
+	moveq #0, d4
+row
+	cmp.l State.Reader+reader.State.Directory+templates.Header.TemplateCount(a6), d4
+	bhs.w absent
+	move.l d4, d1
+	jsr reader.templateRow
+	bne.w bad
+	cmp.l templates.Row.Entity(a1), d6
+	bne.w nextRow
+	cmpi.l #1, templates.Row.Visibility(a1)
+	bne.w nextRow
+	tst.l templates.Row.StatementBytes(a1)
+	beq.w found
+nextRow
+	addq.l #1, d4
+	bra.w row
+found
+	moveq #OK, d0
+	bra.w done
+absent
+	moveq #NOT_FOUND, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; probeTemplateExport

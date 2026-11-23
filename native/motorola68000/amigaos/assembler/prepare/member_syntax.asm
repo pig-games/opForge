@@ -4,7 +4,7 @@
 .cpu 68020
 .use opforge.assembler.source.records as source
 .use opforge.packages.format as package
-.use opforge.vm.tkvm.runtime as tokens
+.use opforge.vm.tkvm.abi as tokens
 .pub
 .section code, kind=code
 ; A0=writer.Frame,A1=field token,A2=validated package,A3=dictionary lookup.
@@ -50,7 +50,7 @@ field	.block
 	bne.w absent
 	cmpa.l source.Frame.Tokens(a5), a2
 	beq.w root
-	cmpi.w #tokens.TK_KIND_DOT, source.Token.Kind-source.TOKEN_BYTES(a2)
+	cmpi.w #tokens.KIND_DOT, source.Token.Kind-source.TOKEN_BYTES(a2)
 	beq.w absent  ; shared dot heads cannot select package operand syntax
 root
 	lea source.TOKEN_BYTES(a2), a0
@@ -58,24 +58,24 @@ root
 	sub.l a0, d0
 	cmpi.l #2*source.TOKEN_BYTES, d0
 	blo.w absent
-	cmpi.w #tokens.TK_KIND_DOT, source.Token.Kind-source.TOKEN_BYTES(a4)
+	cmpi.w #tokens.KIND_DOT, source.Token.Kind-source.TOKEN_BYTES(a4)
 	bne.w absent
 	lea -2*source.TOKEN_BYTES(a4), a1
-	cmpi.w #tokens.TK_KIND_NUMBER, source.Token.Kind(a1)
+	cmpi.w #tokens.KIND_NUMBER, source.Token.Kind(a1)
 	beq.w boundary
-	cmpi.w #tokens.TK_KIND_CLOSE_PAREN, source.Token.Kind(a1)
+	cmpi.w #tokens.KIND_CLOSE_PAREN, source.Token.Kind(a1)
 	bne.w absent
 	moveq #1, d0
 paren
 	cmpa.l a0, a1
 	bls.w absent
 	suba.w #source.TOKEN_BYTES, a1
-	cmpi.w #tokens.TK_KIND_CLOSE_PAREN, source.Token.Kind(a1)
+	cmpi.w #tokens.KIND_CLOSE_PAREN, source.Token.Kind(a1)
 	bne.w opening
 	addq.l #1, d0
 	bra.w paren
 opening
-	cmpi.w #tokens.TK_KIND_OPEN_PAREN, source.Token.Kind(a1)
+	cmpi.w #tokens.KIND_OPEN_PAREN, source.Token.Kind(a1)
 	bne.w paren
 	subq.l #1, d0
 	bne.w paren
@@ -83,11 +83,11 @@ boundary
 	cmpa.l a0, a1
 	beq.w fieldName
 	move.w source.Token.Kind-source.TOKEN_BYTES(a1), d0
-	cmpi.w #tokens.TK_KIND_COMMA, d0
+	cmpi.w #tokens.KIND_COMMA, d0
 	beq.w fieldName
-	cmpi.w #tokens.TK_KIND_OPEN_PAREN, d0
+	cmpi.w #tokens.KIND_OPEN_PAREN, d0
 	beq.w fieldName
-	cmpi.w #tokens.TK_KIND_OPEN_BRACKET, d0
+	cmpi.w #tokens.KIND_OPEN_BRACKET, d0
 	bne.w absent
 fieldName
 	movea.l a4, a1
@@ -108,19 +108,19 @@ scan
 	cmpa.l a4, a0
 	beq.w forms
 	move.w source.Token.Kind(a0), d0
-	cmpi.w #tokens.TK_KIND_OPEN_PAREN, d0
+	cmpi.w #tokens.KIND_OPEN_PAREN, d0
 	beq.w open
-	cmpi.w #tokens.TK_KIND_OPEN_BRACKET, d0
+	cmpi.w #tokens.KIND_OPEN_BRACKET, d0
 	beq.w open
-	cmpi.w #tokens.TK_KIND_OPEN_BRACE, d0
+	cmpi.w #tokens.KIND_OPEN_BRACE, d0
 	beq.w open
-	cmpi.w #tokens.TK_KIND_CLOSE_PAREN, d0
+	cmpi.w #tokens.KIND_CLOSE_PAREN, d0
 	beq.w close
-	cmpi.w #tokens.TK_KIND_CLOSE_BRACKET, d0
+	cmpi.w #tokens.KIND_CLOSE_BRACKET, d0
 	beq.w close
-	cmpi.w #tokens.TK_KIND_CLOSE_BRACE, d0
+	cmpi.w #tokens.KIND_CLOSE_BRACE, d0
 	beq.w close
-	cmpi.w #tokens.TK_KIND_COMMA, d0
+	cmpi.w #tokens.KIND_COMMA, d0
 	bne.w next
 	tst.l d3
 	bne.w next

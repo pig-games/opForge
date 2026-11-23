@@ -13,29 +13,29 @@
 validate	.block
 	movem.l d1-d5/a0-a3, -(sp)
 	movea.l a0, a3
-	lea sections.HUNK_SLOTS(a3), a1
+	lea sections.SLOTS(a3), a1
 	moveq #0, d4
-	moveq #7, d5
+	moveq #sections.SLOT_COUNT-1, d5
 slot
 	moveq #0, d1
-	move.w sections.HunkSlot.Target(a1), d1
+	move.w sections.SectionSlot.Target(a1), d1
 	beq.w next
 	subq.w #1, d1
 	btst d1, d4
 	bne.w bad  ; Rust also forbids two logical sections mapping to one target
 	bset d1, d4
 	move.l d1, d2
-	mulu.w #sections.HUNK_SLOT_BYTES, d2
-	lea sections.HUNK_SLOTS(a3), a2
+	mulu.w #sections.SLOT_BYTES, d2
+	lea sections.SLOTS(a3), a2
 	adda.l d2, a2
-	tst.w sections.HunkSlot.Seen(a2)
+	tst.w sections.SectionSlot.Seen(a2)
 	beq.w bad
-	tst.w sections.HunkSlot.Target(a2)
+	tst.w sections.SectionSlot.Target(a2)
 	bne.w bad  ; no chained mappings
-	move.w sections.HunkSlot.Kind(a1), d2
-	cmp.w sections.HunkSlot.Kind(a2), d2
+	move.w sections.SectionSlot.Kind(a1), d2
+	cmp.w sections.SectionSlot.Kind(a2), d2
 	bne.w bad
-	moveq #7, d2
+	moveq #sections.SLOT_COUNT-1, d2
 	sub.w d5, d2
 	lea sections.ORDER(a3), a0
 	move.w sections.State.OrderCount(a3), d3
@@ -45,7 +45,7 @@ selected
 	subq.w #1, d3
 	bne.w selected
 next
-	adda.w #sections.HUNK_SLOT_BYTES, a1
+	adda.w #sections.SLOT_BYTES, a1
 	dbra d5, slot
 	moveq #0, d0
 	bra.w done
@@ -62,23 +62,23 @@ done
 ; D0/CCR=status; other registers preserved.
 freeze	.block
 	movem.l d1-d3/a0-a4, -(sp)
-	lea sections.HUNK_SLOTS(a0), a2
-	moveq #7, d3
+	lea sections.SLOTS(a0), a2
+	moveq #sections.SLOT_COUNT-1, d3
 slot
 	moveq #0, d1
-	move.w sections.HunkSlot.Target(a2), d1
+	move.w sections.SectionSlot.Target(a2), d1
 	beq.w next
 	subq.w #1, d1
-	mulu.w #sections.HUNK_SLOT_BYTES, d1
-	lea sections.HUNK_SLOTS(a0), a3
+	mulu.w #sections.SLOT_BYTES, d1
+	lea sections.SLOTS(a0), a3
 	adda.l d1, a3
-	move.l sections.HunkSlot.Allocation(a3), sections.HunkSlot.Bias(a2)
-	clr.l sections.HunkSlot.PayloadBias(a2)
-	cmpi.w #3, sections.HunkSlot.Kind(a3)
+	move.l sections.SectionSlot.Allocation(a3), sections.SectionSlot.Bias(a2)
+	clr.l sections.SectionSlot.PayloadBias(a2)
+	cmpi.w #3, sections.SectionSlot.Kind(a3)
 	beq.w next
-	move.l sections.HunkSlot.Allocation(a3), sections.HunkSlot.PayloadBias(a2)
+	move.l sections.SectionSlot.Allocation(a3), sections.SectionSlot.PayloadBias(a2)
 next
-	adda.w #sections.HUNK_SLOT_BYTES, a2
+	adda.w #sections.SLOT_BYTES, a2
 	dbra d3, slot
 	move.w #1, sections.State.MapReady(a0)
 	moveq #0, d0
@@ -91,28 +91,28 @@ next
 ; other registers preserved.
 check	.block
 	movem.l d1-d3/a0-a3, -(sp)
-	lea sections.HUNK_SLOTS(a0), a1
-	moveq #7, d3
+	lea sections.SLOTS(a0), a1
+	moveq #sections.SLOT_COUNT-1, d3
 slot
 	moveq #0, d1
-	move.w sections.HunkSlot.Target(a1), d1
+	move.w sections.SectionSlot.Target(a1), d1
 	beq.w next
 	subq.w #1, d1
-	mulu.w #sections.HUNK_SLOT_BYTES, d1
-	lea sections.HUNK_SLOTS(a0), a2
+	mulu.w #sections.SLOT_BYTES, d1
+	lea sections.SLOTS(a0), a2
 	adda.l d1, a2
-	move.l sections.HunkSlot.Allocation(a2), d2
-	cmp.l sections.HunkSlot.Bias(a1), d2
+	move.l sections.SectionSlot.Allocation(a2), d2
+	cmp.l sections.SectionSlot.Bias(a1), d2
 	bne.w bad
 	moveq #0, d2
-	cmpi.w #3, sections.HunkSlot.Kind(a2)
+	cmpi.w #3, sections.SectionSlot.Kind(a2)
 	beq.w payloadChecked
-	move.l sections.HunkSlot.Allocation(a2), d2
+	move.l sections.SectionSlot.Allocation(a2), d2
 payloadChecked
-	cmp.l sections.HunkSlot.PayloadBias(a1), d2
+	cmp.l sections.SectionSlot.PayloadBias(a1), d2
 	bne.w bad
 next
-	adda.w #sections.HUNK_SLOT_BYTES, a1
+	adda.w #sections.SLOT_BYTES, a1
 	dbra d3, slot
 	moveq #0, d0
 	bra.w done
@@ -128,30 +128,30 @@ done
 ; A0=section state. D0/CCR=status; other registers preserved.
 merge	.block
 	movem.l d1-d3/a0-a2, -(sp)
-	lea sections.HUNK_SLOTS(a0), a1
-	moveq #7, d3
+	lea sections.SLOTS(a0), a1
+	moveq #sections.SLOT_COUNT-1, d3
 slot
 	moveq #0, d1
-	move.w sections.HunkSlot.Target(a1), d1
+	move.w sections.SectionSlot.Target(a1), d1
 	beq.w next
 	subq.w #1, d1
-	mulu.w #sections.HUNK_SLOT_BYTES, d1
-	lea sections.HUNK_SLOTS(a0), a2
+	mulu.w #sections.SLOT_BYTES, d1
+	lea sections.SLOTS(a0), a2
 	adda.l d1, a2
-	move.l sections.HunkSlot.Size(a1), d2
-	add.l d2, sections.HunkSlot.Size(a2)
+	move.l sections.SectionSlot.Size(a1), d2
+	add.l d2, sections.SectionSlot.Size(a2)
 	bcs.w bad
-	move.l sections.HunkSlot.Allocation(a1), d2
-	add.l d2, sections.HunkSlot.Allocation(a2)
+	move.l sections.SectionSlot.Allocation(a1), d2
+	add.l d2, sections.SectionSlot.Allocation(a2)
 	bcs.w bad
-	move.l sections.HunkSlot.PayloadBias(a1), d2
-	add.l sections.HunkSlot.Used(a1), d2
+	move.l sections.SectionSlot.PayloadBias(a1), d2
+	add.l sections.SectionSlot.Used(a1), d2
 	bcs.w bad
-	cmp.l sections.HunkSlot.Used(a2), d2
+	cmp.l sections.SectionSlot.Used(a2), d2
 	bls.w next
-	move.l d2, sections.HunkSlot.Used(a2)
+	move.l d2, sections.SectionSlot.Used(a2)
 next
-	adda.w #sections.HUNK_SLOT_BYTES, a1
+	adda.w #sections.SLOT_BYTES, a1
 	dbra d3, slot
 	moveq #0, d0
 	bra.w done

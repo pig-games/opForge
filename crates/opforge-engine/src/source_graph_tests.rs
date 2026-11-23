@@ -460,6 +460,101 @@ mod tests {
     }
 
     #[test]
+    fn configured_publication_order_precedes_macro_execution() {
+        // Configuration sees direct writes, but does not execute macro calls.
+        // The later actual import must not reorder the already-published source.
+        for (name, body, modules, bytes) in [
+            (
+                "unconditional",
+                ".use helper\n",
+                [".module helper", ".module main"],
+                [0x11, 0x22],
+            ),
+            (
+                "direct conditional",
+                "enabled .var 0\nenabled .set 1\n.if enabled\n.use helper\n.endif\n",
+                [".module helper", ".module main"],
+                [0x11, 0x22],
+            ),
+            (
+                "macro conditional",
+                "enabled .var 0\nENABLE .macro\nmain.enabled .set 1\n.endmacro\n.ENABLE\n.if enabled\n.use helper\n.endif\n",
+                [".module main", ".module helper"],
+                [0x22, 0x11],
+            ),
+            (
+                "repeated aliases",
+                ".use helper as first\n.use helper as second\n",
+                [".module helper", ".module main"],
+                [0x11, 0x22],
+            ),
+        ] {
+            let source = format!(
+                ".module main\n{body}.byte $22\n.endmodule\n.module helper\n.byte $11\n.endmodule\n"
+            );
+            let graph = compound_graph(&source).unwrap();
+            assert_eq!(
+                graph
+                    .lines
+                    .iter()
+                    .filter(|line| line.starts_with(".module "))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                modules,
+                "{name}"
+            );
+            for module in modules {
+                let index = graph.lines.iter().position(|line| line == module).unwrap();
+                let physical = source.lines().position(|line| line == module).unwrap();
+                assert_eq!(graph.source_map.origins()[index].line, physical as u32 + 1);
+            }
+            assert_eq!(assemble_graph(graph).unwrap(), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn actual_late_import_suppresses_unreferenced_entry_blocks_without_reordering() {
+        for (enabled, reference, bytes) in [
+            (0, "", vec![0x22, 0x11, 0x33, 0x44]),
+            (1, "", vec![0x22, 0x11]),
+            (1, ".byte helper.kept\n", vec![0x22, 3, 0x11, 0x44]),
+        ] {
+            let graph = compound_graph(&format!(
+                ".module main\nenabled .var 0\nENABLE .macro\nmain.enabled .set {enabled}\n.endmacro\n.ENABLE\n.if enabled\n.use helper\n.endif\n.byte $22\n{reference}.endmodule\n.module helper\n.byte $11\n.pub\nunused .block\n.byte $33\n.bend\nkept .block\n.byte $44\n.bend\n.endmodule\n"
+            )).unwrap();
+            assert_eq!(
+                graph
+                    .lines
+                    .iter()
+                    .filter(|line| line.starts_with(".module "))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [".module main", ".module helper"],
+                "configuration does not execute ENABLE"
+            );
+            assert_eq!(
+                assemble_graph(graph).unwrap(),
+                bytes,
+                "enabled={enabled}, reference={reference:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn macro_expanded_use_still_rejects_block_local_imports() {
+        let graph = compound_graph(concat!(
+            ".module main\nIMPORT .macro\n.use helper\n.endmacro\n.IMPORT\n.byte $22\n.endmodule\n",
+            ".module helper\n.byte $11\n.endmodule\n"
+        ))
+        .unwrap();
+        let error = assemble_graph(graph).unwrap_err();
+        assert!(
+            error.contains(".use must appear at module scope"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn configured_scalar_updates_follow_source_order() {
         for (op, left, right, expected) in [
             ("+=", "1", "2", "3"),

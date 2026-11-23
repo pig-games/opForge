@@ -9,13 +9,13 @@ from hotspot_telemetry import (decode_hotspot_telemetry, expected_samples,
 
 def profile_rows(period=64, seed=0, calls=128, frequency=1000):
     rows = {500: (1, 0, period), 501: (frequency, 3, 0), 502: (32, seed, 0)}
-    for index in range(32):
+    for index in range(42):
         samples = expected_samples(calls, index, period, seed)
         rows[512 + 3 * index] = (index, calls, samples)
         rows[513 + 3 * index] = (samples, 0, 100 * samples)
         rows[514 + 3 * index] = (0, 40 * samples, 0)
     for index in range(len(WORK_COUNTERS)):
-        rows[608 + index] = (index, index * 11, 0)
+        rows[650 + index] = (index, index * 11, 0)
     return rows
 
 
@@ -31,7 +31,7 @@ class HotspotTelemetryTests(unittest.TestCase):
     def test_no_rows_and_partial_and_duplicate(self):
         self.assertIsNone(decode_hotspot_telemetry('assembly done')['hotspot_summary'])
         rows = profile_rows()
-        del rows[608 + len(WORK_COUNTERS) - 1]
+        del rows[650 + len(WORK_COUNTERS) - 1]
         with self.assertRaisesRegex(HotspotTelemetryError, 'incomplete'):
             self.decode(rows)
         text = profile_text(profile_rows())
@@ -41,7 +41,7 @@ class HotspotTelemetryTests(unittest.TestCase):
     def test_sampling_phase_matches_literal_selection_for_all_periods(self):
         for period in (64, 128, 256):
             for seed in (0, 1, 0xffffffff):
-                for index in range(32):
+                for index in range(42):
                     for calls in (0, 1, 63, 64, 65, 127, 500):
                         literal = sum(((call - 1 + 17 * index + seed) & (period - 1)) == 0
                                       for call in range(1, calls + 1))
@@ -56,7 +56,7 @@ class HotspotTelemetryTests(unittest.TestCase):
             (512, (1, 128, 2)), (512, (0, 128, 1)),
             (513, (1, 0, 200)), (513, (129, 0, 200)),
             (514, (0, 201, 0)), (514, (0, 80, 1)),
-            (608, (1, 10, 0)), (609, (2, 10, 0)), (623, (15, 10, 1)),
+            (650, (1, 10, 0)), (651, (2, 10, 0)), (665, (15, 10, 1)),
         ]
         for phase, values in invalid:
             with self.subTest(phase=phase, values=values):
@@ -68,13 +68,13 @@ class HotspotTelemetryTests(unittest.TestCase):
     def test_latest_protocol_requires_all_slots_and_exposes_work_counters(self):
         rows = profile_rows()
         summary = self.decode(rows)
-        self.assertEqual(len(summary['hotspots']), 32)
+        self.assertEqual(len(summary['hotspots']), 42)
         self.assertEqual(summary['hotspots'][-1]['label'], LABELS[-1])
         self.assertEqual(summary['work_counters'], {
             label: index * 11 for index, label in enumerate(WORK_COUNTERS)
         })
         # Missing later slots and current counter rows is incomplete.
-        for phase in range(560, 608 + len(WORK_COUNTERS)):
+        for phase in range(560, 650 + len(WORK_COUNTERS)):
             rows.pop(phase, None)
         with self.assertRaisesRegex(HotspotTelemetryError, 'incomplete'):
             self.decode(rows)

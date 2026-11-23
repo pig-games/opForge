@@ -50,10 +50,10 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-after_fb         1066      prv  lbl 
-after_fdb        1072      prv  lbl 
-after_fdb_long   106C      prv  lbl 
-start            1000      prv  lbl 
+_68080_fpu_surface.after_fb  1066      prv  lbl 
+_68080_fpu_surface.after_fdb  1072      prv  lbl 
+_68080_fpu_surface.after_fdb_long  106C      prv  lbl 
+_68080_fpu_surface.start  1000      prv  lbl 
 
 Total memory is 120 bytes
 

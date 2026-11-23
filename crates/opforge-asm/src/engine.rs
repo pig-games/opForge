@@ -17,7 +17,10 @@ use crate::repetition_driver::{
 use crate::state::{PendingUnitReference, ReachableBlock, ReachableBlockRelayout};
 use asm::error::{AsmError, AsmErrorKind, Diagnostic, LineStatus, PassCounts, Severity};
 use asm::listing::{ListingLine, ListingWriter};
-use asm::output::{LinkerOutputDirective, RegionState, RootMetadata, SectionKind, SectionState};
+use asm::output::{
+    HunkListingSections, LinkerOutputDirective, RegionState, RootMetadata, SectionKind,
+    SectionState,
+};
 use families::{
     register_intel8080_family_stack, register_mos6502_family_stack,
     register_motorola68000_family_stack, register_motorola6800_family_stack,
@@ -50,6 +53,29 @@ fn build_default_registry_for_tests() -> ModuleRegistry {
     registry
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquiredModuleUse {
+    pub owner: String,
+    pub spec: opcore::modules::UseDirectiveSpec,
+    pub params: HashMap<String, types::asm_value::AsmValue>,
+    pub span: opcore::tokenizer::Span,
+    pub origin: types::source_map::SourceOrigin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquiredModuleSource {
+    pub owner: Option<String>,
+    pub lines: Vec<String>,
+    pub origins: Vec<types::source_map::SourceOrigin>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AcquiredModuleGraph {
+    pub uses: Vec<AcquiredModuleUse>,
+    pub sources: Vec<AcquiredModuleSource>,
+    pub sites: Vec<types::source_map::AcquiredGraphSite>,
+}
+
 pub struct Assembler {
     pub symbols: SymbolTable,
     pub image: ImageStore,
@@ -65,6 +91,7 @@ pub struct Assembler {
     typed_value_observations: HashMap<String, types::asm_value::AsmValue>,
     pub diagnostics: Vec<Diagnostic>,
     pub cpu: CpuType,
+    initial_cpu: CpuType,
     pub registry: ModuleRegistry,
     pub root_metadata: RootMetadata,
     pub module_macro_names: HashMap<String, HashMap<String, SymbolVisibility>>,
@@ -75,9 +102,11 @@ pub struct Assembler {
     pub opasm_package_path: Option<std::path::PathBuf>,
     pub runtime_line_router: Option<Rc<dyn RuntimeLineRouter>>,
     runtime_execution_model: Option<HierarchyExecutionModel>,
+    runtime_family_models: Option<Rc<crate::runtime_model::FamilyRuntimeModels>>,
     runtime_parse_cache: Rc<std::cell::RefCell<RuntimeParseCache>>,
     prepared_source: Option<PreparedSource>,
     binary_resources: Option<Rc<std::cell::RefCell<crate::binary_resources::BinaryResources>>>,
+    acquired_graph_probe: Option<AcquiredModuleGraph>,
     collect_runtime_traces: bool,
     pub runtime_processing_traces: Vec<(u8, u32, LineProcessingTrace)>,
     pub runtime_lockstep_report: LockstepReport,
@@ -553,16 +582,20 @@ qualified_share={:.2}%",
             let runtime_execution_model = self.runtime_execution_model.take();
             let mut asm_line = AsmLine::with_cpu_metadata_and_execution_model(
                 &mut self.symbols,
-                self.cpu,
+                self.initial_cpu,
                 &self.registry,
                 root_metadata,
                 runtime_execution_model,
             );
+            if let Some(models) = &self.runtime_family_models {
+                asm_line.set_runtime_family_models(models.clone());
+            }
             asm_line.set_binary_resources(self.binary_resources.clone());
             asm_line
                 .active_sources
                 .set_seeds(self.module_template_seeds.clone());
             asm_line.set_module_parameters(self.module_parameters.clone());
+            asm_line.active_sources.graph_probe = self.acquired_graph_probe.take();
             asm_line.set_runtime_line_router(self.runtime_line_router.clone());
             asm_line.set_reachable_block_relayout(self.block_relayout.clone());
             asm_line.set_runtime_parse_cache(Some(self.runtime_parse_cache.clone()));
@@ -649,6 +682,15 @@ qualified_share={:.2}%",
                 pass_num,
             );
 
+            if counts.errors == 0 {
+                if let Some(diagnostic) = asm_line.missing_acquired_graph_site() {
+                    diagnostics.push(diagnostic);
+                    counts.errors += 1;
+                }
+            }
+
+            self.acquired_graph_probe = asm_line.active_sources.graph_probe.take();
+
             if pass_num == 1 && counts.errors == 0 {
                 self.loop_replay.executed_constant_names = asm_line.executed_constant_names();
                 match asm_line.resolve_absolute_constants() {
@@ -660,7 +702,7 @@ qualified_share={:.2}%",
                 }
             }
 
-            self.constant_layout_changed |= asm_line.schema_layout_pending;
+            self.constant_layout_changed |= asm_line.layout_retry_requested.get();
             self.loop_replay.resolve_loop_observations(
                 &mut asm_line,
                 pass_num,
@@ -1114,6 +1156,7 @@ qualified_share={:.2}%",
             typed_value_observations: HashMap::new(),
             diagnostics: Vec::new(),
             cpu,
+            initial_cpu: cpu,
             registry,
             root_metadata: RootMetadata::default(),
             module_macro_names: HashMap::new(),
@@ -1124,9 +1167,11 @@ qualified_share={:.2}%",
             opasm_package_path: None,
             runtime_line_router: None,
             runtime_execution_model: None,
+            runtime_family_models: None,
             runtime_parse_cache: Rc::new(std::cell::RefCell::new(RuntimeParseCache::default())),
             prepared_source: None,
             binary_resources: None,
+            acquired_graph_probe: None,
             collect_runtime_traces: true,
             runtime_processing_traces: Vec::new(),
             runtime_lockstep_report: LockstepReport::default(),
@@ -1166,14 +1211,37 @@ qualified_share={:.2}%",
     /// Prepare the current request's package before timed assembly work.
     /// Normal passes still initialize lazily; repeated calls reuse the model.
     pub(crate) fn prepare_runtime_execution_model(&mut self) -> bool {
+        self.prepare_family_runtime_models();
+        if self.runtime_family_models.is_some() {
+            return true;
+        }
         if self.runtime_execution_model.is_none() {
             self.runtime_execution_model = crate::runtime_model::build_execution_model_for_request(
                 &self.registry,
-                self.cpu,
+                self.initial_cpu,
                 self.opasm_package_path.as_deref(),
             );
         }
         self.runtime_execution_model.is_some()
+    }
+
+    fn prepare_family_runtime_models(&mut self) {
+        if self.runtime_family_models.is_none() && self.runtime_execution_model.is_none() {
+            self.runtime_family_models = crate::runtime_model::FamilyRuntimeModels::for_request(
+                &self.registry,
+                self.opasm_package_path.as_deref(),
+            )
+            .map(Rc::new);
+        }
+    }
+
+    /// An explicitly selected initial CPU must be available before source switches.
+    pub fn validate_initial_family_package(&mut self) -> Result<(), String> {
+        self.prepare_family_runtime_models();
+        if let Some(models) = &self.runtime_family_models {
+            models.model(self.initial_cpu)?;
+        }
+        Ok(())
     }
 
     pub fn cpu(&self) -> CpuType {
@@ -1186,6 +1254,36 @@ qualified_share={:.2}%",
 
     pub fn image(&self) -> &ImageStore {
         &self.image
+    }
+
+    pub fn listing_output_entries(&self) -> std::io::Result<Vec<(u32, u8)>> {
+        let mut entries = self.image.entries()?;
+        let Some(hunk) = HunkListingSections::from_outputs(
+            &self.root_metadata.linker_outputs,
+            self.implicit_hunk_output_requested,
+        ) else {
+            return Ok(entries);
+        };
+        // The footer uses the same placed addresses as the flat image. Restore
+        // the fields that were emitted as addends for the Hunk listing.
+        for (name, section) in &self.sections {
+            let Some(base) = section.base_addr else {
+                continue;
+            };
+            for fixup in &section.output_fixups {
+                if !hunk.keeps_addend(fixup, name) || fixup.placed_value(&self.sections).is_none() {
+                    continue;
+                }
+                let Some(address) = base.checked_add(fixup.offset) else {
+                    continue;
+                };
+                let Some(end) = address.checked_add(3) else {
+                    continue;
+                };
+                entries.extend((address..=end).zip(fixup.encode_value(fixup.encoded_addend)));
+            }
+        }
+        Ok(entries)
     }
 
     pub fn sections(&self) -> &HashMap<String, SectionState> {
@@ -1264,7 +1362,16 @@ qualified_share={:.2}%",
             && left.fixits == right.fixits
     }
 
+    /// Execute one scratch layout and return active acquired module items.
+    pub fn probe_acquired_module_graph(&mut self, lines: &[String]) -> AcquiredModuleGraph {
+        self.initial_cpu = self.cpu;
+        self.acquired_graph_probe = Some(AcquiredModuleGraph::default());
+        self.run_layout_pass(lines, 1, false, false, &mut Vec::new());
+        self.acquired_graph_probe.take().unwrap_or_default()
+    }
+
     pub fn pass1(&mut self, lines: &[String]) -> PassCounts {
+        self.initial_cpu = self.cpu;
         let pass1_started_at = Instant::now();
         self.qualified_reachability_profile = QualifiedReachabilityProfile::default();
         self.module_timing_profile = ModuleTimingProfile::default();
@@ -1683,9 +1790,10 @@ qualified_share={:.2}%",
         }
 
         let registry = std::mem::replace(&mut self.registry, ModuleRegistry::new());
-        let mut replay = Assembler::with_cpu_and_registry(self.cpu, registry);
+        let mut replay = Assembler::with_cpu_and_registry(self.initial_cpu, registry);
         replay.max_loop_iterations = self.max_loop_iterations;
         replay.opasm_package_path = self.opasm_package_path.clone();
+        replay.runtime_family_models = self.runtime_family_models.clone();
         replay.runtime_line_router = self.runtime_line_router.clone();
         replay.collect_runtime_traces = self.collect_runtime_traces;
         replay.implicit_hunk_output_requested = self.implicit_hunk_output_requested;
@@ -1754,11 +1862,14 @@ qualified_share={:.2}%",
         let runtime_execution_model = self.runtime_execution_model.take();
         let mut asm_line = AsmLine::with_cpu_metadata_and_execution_model(
             &mut self.symbols,
-            self.cpu,
+            self.initial_cpu,
             &self.registry,
             RootMetadata::default(),
             runtime_execution_model,
         );
+        if let Some(models) = &self.runtime_family_models {
+            asm_line.set_runtime_family_models(models.clone());
+        }
         asm_line.set_binary_resources(self.binary_resources.clone());
         asm_line
             .active_sources
@@ -1769,6 +1880,12 @@ qualified_share={:.2}%",
         asm_line.set_runtime_parse_cache(Some(self.runtime_parse_cache.clone()));
         asm_line.set_collect_runtime_traces(self.collect_runtime_traces);
         asm_line.set_profile_phase(AsmProfilePhase::Pass2);
+        if listing.is_enabled() {
+            asm_line.hunk_listing_sections = HunkListingSections::from_outputs(
+                &self.root_metadata.linker_outputs,
+                self.implicit_hunk_output_requested,
+            );
+        }
         asm_line.clear_conditionals();
         asm_line.clear_scopes();
         asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
@@ -1855,6 +1972,14 @@ qualified_share={:.2}%",
             self.prepared_source.as_ref(),
             self.max_loop_iterations,
         )?;
+
+        if counts.errors == 0 {
+            if let Some(diagnostic) = asm_line.missing_acquired_graph_site() {
+                listing.write_diagnostic_with_annotations(&diagnostic, lines)?;
+                diagnostics.push(diagnostic);
+                counts.errors += 1;
+            }
+        }
 
         if pass2_loop_trace_cursor != pass1_loop_trace.len() {
             let diagnostic = Diagnostic::new(
@@ -2026,7 +2151,7 @@ qualified_share={:.2}%",
         deferred_sections.sort_by_key(|(base_addr, name, _)| (*base_addr, *name));
         for (base_addr, _, section) in deferred_sections {
             let output_image_started_at = Instant::now();
-            image.store_slice(base_addr, &section.bytes);
+            image.store_slice(base_addr, &section.flat_bytes(&sections));
             phase_profile::record_direct(
                 PhaseBucket::Pass2OutputImageEmission,
                 output_image_started_at.elapsed(),
@@ -2340,6 +2465,7 @@ qualified_share={:.2}%",
                 .base_addr
                 .and_then(|base| base.checked_add(base_offset))
             {
+                let bytes = self.sections[source].flat_bytes(&self.sections);
                 self.image.store_slice(image_addr, &bytes);
             }
         }
@@ -2617,26 +2743,22 @@ qualified_share={:.2}%",
         }
 
         let listing_started_at = Instant::now();
-        let display_line = asm_line
+        let origin = asm_line
             .source_resources()
-            .and_then(|resources| {
-                let resources = resources.borrow();
-                resources
-                    .is_acquired_line(line_num)
-                    .then(|| resources.origin(line_num))
-                    .flatten()
-            })
-            .map_or(line_num, |origin| origin.line);
-        listing.write_line(ListingLine {
-            addr: line_addr,
-            bytes,
-            status,
-            aux: asm_line.aux_value(),
-            line_num: display_line,
-            source: src,
-            section: asm_line.current_section_name(),
-            cond: asm_line.cond_last(),
-        })?;
+            .and_then(|resources| resources.borrow().origin(line_num));
+        if listing.is_enabled() && !origin.as_ref().is_some_and(|origin| origin.is_generated()) {
+            let listing_bytes = asm_line.listing_bytes();
+            listing.write_line(ListingLine {
+                addr: line_addr,
+                bytes: &listing_bytes,
+                status,
+                aux: asm_line.aux_value(),
+                line_num: origin.as_ref().map_or(line_num, |origin| origin.line),
+                source: src,
+                section: asm_line.current_section_name(),
+                cond: asm_line.cond_last(),
+            })?;
+        }
         phase_profile::record_direct(
             PhaseBucket::Pass2ListingGeneration,
             listing_started_at.elapsed(),

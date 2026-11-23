@@ -16,6 +16,7 @@
 	.use opforge.assembler.values.records as records
 	.use opforge.assembler.language.repeat_inventory as inventory
 	.use opforge.assembler.language.decl_activity as activity
+	.use opforge.assembler.language.declaration as declaration
 	.use opforge.assembler.language.repeat_frames as frames
 	.use opforge.vm.prvm.packed_loop as parser
 	.use opforge.vm.prvm.abi as abi
@@ -24,6 +25,7 @@
 LIMIT = 16
 MAX_ITERATIONS = 65536
 SNAPSHOT_ABSOLUTE = 4
+RESULT_MATERIALIZED = 3
 Slot	.struct
 Body	.long ?  ; offset from current SourceBase
 Remaining	.long ?
@@ -36,7 +38,8 @@ OldHigh	.long ?
 OldKind	.long ?
 OldDefined	.byte ?
 OldSection	.byte ?
-Padding	.word ?
+OldExecutionFacts	.byte ?
+Padding	.byte ?
 Header	.long ?  ; offset from current SourceBase
 Kind	.long ?
 Trace	.long ?
@@ -52,13 +55,14 @@ CollectionTrace	.long ?
 RecordCells	.res memory.Block.Used+4  ; provisional unknown-count collection
 	.endstruct
 SLOT_BYTES = Slot.RecordCells+memory.Block.Used+4
-UNSUPPORTED_LAYOUT = 3
-FILTERED_ONE_MAP_MODE = 2
-FILTERED_TWO_MAP_MODE = 4
 State	.struct
+ScopeContext	.long ?
+ScopeObserver	.long ?  ; optional callback: A0=ScopeContext,D0=iteration 0 enter/1 exit
 Depth	.word ?
 Deferred	.word ?  ; unresolved while observations cannot prove nonexecution
 ConditionPc	.long ?
+ConditionSection	.word ?
+Padding	.word ?
 SourceBase	.long ?  ; transient borrowed view refreshed between records
 SourceBytes	.long ?
 Sweep	.long ?
@@ -199,8 +203,9 @@ done
 	.bend  ; end
 
 ; A0=current record,A1=bounded stream end,A2=assembly context,A3=state.
-; D0=0 ordinary record,1 consumed loop control,2 invalid loop. For a consumed
-; control A0 is the next record (possibly the first body record again).
+; D0=0 ordinary record,1 consumed loop control,2 invalid loop,
+; RESULT_MATERIALIZED for a consumed linear source-materialization boundary.
+; For a consumed control A0 is the next record (possibly a loop back edge).
 ; Preserves D1-D7/A1-A6. All stored addresses are transient execution state,
 ; never part of the binary source representation.
 step	.block
@@ -392,6 +397,9 @@ validateElement
 	jsr values.getKind
 	bne.w invalid
 	move.l d2, Slot.OldKind(a5)
+	jsr values.getExecutionFacts
+	bne.w invalid
+	move.b d2, Slot.OldExecutionFacts(a5)
 	movea.l package.Context.Values(a2), a1
 	move.l d6, d1
 	lsl.l #3, d1
@@ -604,6 +612,10 @@ ordinaryExhausted
 	move.l Slot.OldKind(a5), d2
 	jsr values.setKind
 	bne.w invalid
+	moveq #0, d2
+	move.b Slot.OldExecutionFacts(a5), d2
+	jsr values.setExecutionFacts
+	bne.w invalid
 	move.l d1, d6
 	lsl.l #3, d1
 	movea.l package.Context.Values(a2), a1
@@ -753,7 +765,8 @@ materializedAnonymous
 	subq.w #1, State.Depth(a3)
 materializedConsumed
 	movea.l a4, a0
-	bra.w consumed
+	moveq #RESULT_MATERIALIZED, d0
+	bra.w done
 
 ordinaryExtent
 	move.l a4, d0
@@ -772,22 +785,9 @@ ordinary
 	beq.w ordinaryReady
 	cmpi.l #abi.PRVM_LOOP_BWHILE, Slot.Kind(a1, d1.w)
 	beq.w ordinaryReady
-	cmpi.w #9, d0
-	blo.w ordinaryReady
-	cmpi.b #1, 4(a5)
-	bhi.w ordinaryReady
-	btst #0, 1(a5)
-	beq.w invalid
-	cmpi.w #9, d0
-	blo.w ordinaryReady
-	cmpi.b #5, 8(a5)
-	beq.w invalid
-	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, 8(a5)
-	beq.w invalid
-	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, 8(a5)
-	blo.w ordinaryReady
-	cmpi.b #source.TOKEN_UPDATE_LAST, 8(a5)
-	bls.w invalid
+	movea.l a5, a0
+	jsr declaration.requireUnlabeled
+	bne.w invalid
 ordinaryReady
 	movea.l a5, a0
 	moveq #0, d0
@@ -892,10 +892,30 @@ observe	.block
 	beq.w directive
 regular
 	move.l package.Context.Pc(a2), State.ConditionPc(a3)
+	move.w package.Context.CurrentSection(a2), State.ConditionSection(a3)
 	moveq #0, d0
 	rts
 directive
-	movem.l d1-d2/a0-a1, -(sp)
+	bsr.w loopRole
+	cmpi.l #abi.PRVM_LOOP_MALFORMED, d0
+	beq.w bad
+	cmpi.l #abi.PRVM_LOOP_ORDINARY, d0
+	bne.w ready
+	move.l package.Context.Pc(a2), State.ConditionPc(a3)
+	move.w package.Context.CurrentSection(a2), State.ConditionSection(a3)
+ready
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	tst.l d0
+	rts
+	.bend  ; observe
+
+; A0=validated record,A2=context. D0/CCR=package loop role; others preserved.
+loopRole	.block
+	movem.l d1-d2/a1, -(sp)
 	moveq #0, d0
 	move.b (a0), d0
 	addq.w #1, d0
@@ -903,25 +923,14 @@ directive
 	move.l package.Header.LoopPlanBytes(a1), d1
 	adda.l package.Header.LoopPlan(a1), a1
 	jsr parser.classify
-	cmpi.l #abi.PRVM_LOOP_MALFORMED, d0
-	beq.w bad
-	cmpi.l #abi.PRVM_LOOP_ORDINARY, d0
-	bne.w ready
-	move.l package.Context.Pc(a2), State.ConditionPc(a3)
-ready
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d2/a0-a1
-	tst.l d0
+	movem.l (sp)+, d1-d2/a1
 	rts
-	.bend  ; observe
+	.bend  ; loopRole
 
 ; A0=state,D0=assembly pass. D0/CCR=status; other registers preserved.
 beginPass	.block
 	clr.l State.ConditionPc(a0)
+	clr.w State.ConditionSection(a0)
 	movem.l d1/a0, -(sp)
 	move.l d0, d1
 	lea State.Activity(a0), a0
@@ -1024,6 +1033,8 @@ releaseCells
 	dbra d3, releaseCells
 	movea.l a3, a0
 	clr.w State.Depth(a0)
+	clr.l State.ScopeContext(a0)
+	clr.l State.ScopeObserver(a0)
 	move.l a0, -(sp)
 	lea State.Guard(a0), a0
 	jsr guards.release
@@ -1044,80 +1055,84 @@ releaseCells
 	rts
 	.bend  ; release
 
-; A0=bounded records,D0=bytes,A2=validated package,D1=section mode.
-; While requires source-order PC replay, absent in filtered mapped layout modes 2/4.
-; D0=0 supported,UNSUPPORTED_LAYOUT present while,1 invalid; D1=offset on error.
-; Other registers preserved. Does not reject filtered layouts without while.
-validateLayout	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	movea.l a0, a5
-	cmpi.l #FILTERED_ONE_MAP_MODE, d1
-	beq.w scan
-	cmpi.l #FILTERED_TWO_MAP_MODE, d1
-	bne.w good
-scan
-	move.l a0, d2
-	add.l d0, d2
-	bcs.w bad
-	movea.l d2, a6
-line
-	cmpa.l a6, a0
-	beq.w good
-	bhi.w bad
-	moveq #0, d0
-	move.b (a0), d0
-	addq.w #1, d0
-	cmpi.w #4, d0
-	blo.w bad
-	movea.l a0, a4
-	adda.l d0, a4
-	cmpa.l a6, a4
-	bhi.w bad
-	cmpi.b #materialized.TOKEN, materialized.Record.Kind(a0)
-	beq.w materializedAdvance
-	movea.l a2, a1
-	move.l package.Header.LoopPlanBytes(a2), d1
-	adda.l package.Header.LoopPlan(a2), a1
-	jsr parser.classify
-	cmpi.l #abi.PRVM_LOOP_MALFORMED, d0
-	beq.w bad
-	cmpi.l #abi.PRVM_LOOP_WHILE, d0
-	beq.w unsupported
-	cmpi.l #abi.PRVM_LOOP_BFOR, d0
-	beq.w unsupported
-	cmpi.l #abi.PRVM_LOOP_BWHILE, d0
-	beq.w unsupported
-materializedAdvance
-	movea.l a4, a0
-	bra.w line
-unsupported
-	move.l a0, d1
-	sub.l a5, d1
-	moveq #UNSUPPORTED_LAYOUT, d0
-	bra.w done
-good
-	moveq #0, d0
-	bra.w done
-bad
-	move.l a0, d1
-	sub.l a5, d1
-	moveq #1, d0
-done
-	movem.l (sp)+, d2-d7/a0-a6
+; A0/A1=compiled scalar guard range,A2=context,A3=loop state.
+; D0/CCR=status,D1=truth. Strict source acquisition requires a finalized value.
+testWhile	.block
+	move.l d2, -(sp)
+	moveq #GUARD_STABLE, d2
+	bsr.w guardValue
+	move.l (sp)+, d2
 	tst.l d0
 	rts
-	.bend  ; validateLayout
+	.bend  ; testWhile
+
+; Same ABI as testWhile. A section-relative frontier may select a source
+; branch only when the observed PC has the active section's translation and
+; the guard's scalar result is independent of that translation.
+testRelativeWhile	.block
+	move.w package.Context.CurrentSection(a2), d0
+	beq.w bad
+	cmp.w State.ConditionSection(a3), d0
+	bne.w bad
+	jsr references.proveIndependent
+	bne.w bad
+	bra.w testWhile
+bad
+	moveq #1, d0
+	rts
+	.bend  ; testRelativeWhile
+
+; Same ABI as testWhile. A proved placement supplies the actual address.
+; A guard that depends on origin must also agree with the initial unplaced
+; sizing sweep, where both the PC and finalized labels are section offsets.
+testPlacedWhile	.block
+	movem.l d2-d5/a0/a4, -(sp)
+	movea.l a0, a4
+	bsr.w testRelativeWhile
+	beq.w done
+	moveq #0, d1
+	move.w package.Context.CurrentSection(a2), d1
+	beq.w bad
+	cmp.w State.ConditionSection(a3), d1
+	bne.w bad
+	jsr references.sectionBase
+	bne.w bad
+	movea.l a4, a0
+	move.l d1, d5
+	bsr.w testWhile
+	bne.w done
+	tst.l d5
+	beq.w done
+	tst.l d1
+	sne d4
+	movea.l a4, a0
+	moveq #GUARD_SECTION_OFFSETS, d2
+	bsr.w guardValue
+	bne.w done
+	tst.l d1
+	sne d3
+	cmp.b d4, d3
+	bne.w bad
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d5/a0/a4
+	tst.l d0
+	rts
+	.bend  ; testPlacedWhile
 
 	.priv
-; A0=while header,A2=context,A3=loop state. Evaluate at the previous
-; regular statement's start PC, matching Rust; restore actual emission PC.
+GUARD_STABLE = 1
+GUARD_SECTION_OFFSETS = 2
+; A0=while header,A2=context,A3=loop state. Read the operand using PRVM.
 ; D0/CCR=status,D1=truth,D2 scratch; other registers preserved.
 evaluateWhile	.block
 	movem.l d3/a0-a1, -(sp)
-	move.l a0, -(sp)
 	moveq #0, d0
 	move.b (a0), d0
 	addq.w #1, d0
+	move.l d0, d3
 	movea.l package.Context.Package(a2), a1
 	move.l package.Header.LoopPlanBytes(a1), d1
 	adda.l package.Header.LoopPlan(a1), a1
@@ -1125,51 +1140,82 @@ evaluateWhile	.block
 	cmpi.l #abi.PRVM_LOOP_WHILE, d0
 	beq.w classified
 	cmpi.l #abi.PRVM_LOOP_BWHILE, d0
-	bne.w classifyFailed
+	bne.w failed
 classified
-	move.l d2, d3
+	movea.l a0, a1
+	adda.l d3, a1
+	adda.l d2, a0
+	moveq #0, d2
+	bsr.w guardValue
+	bra.w done
+failed
+	moveq #1, d0
+done
+	movem.l (sp)+, d3/a0-a1
+	tst.l d0
+	rts
+	.bend  ; evaluateWhile
+
+; A0/A1=compiled guard,A2=context,A3=loop state,D2=guard mode, zero for replay.
+; D5=placed origin in GUARD_SECTION_OFFSETS mode.
+; Both callers evaluate at the previous regular statement's start PC.
+; D0/CCR=status,D1=truth,D2 scratch; other registers preserved.
+guardValue	.block
+	movem.l d4/d7, -(sp)
+	move.l a0, -(sp)
+	move.l d2, d7
 	lea State.Guard(a3), a0
 	jsr guards.enter
 	movea.l (sp)+, a0
-	bne.w enterFailed
-	moveq #0, d0
-	move.b (a0), d0
-	addq.w #1, d0
-	movea.l a0, a1
-	adda.l d0, a1
-	adda.l d3, a0
+	bne.w failed
 	move.l package.Context.Pc(a2), -(sp)
 	move.l State.ConditionPc(a3), package.Context.Pc(a2)
+	tst.l d7
+	beq.w ordinary
+	cmpi.l #GUARD_SECTION_OFFSETS, d7
+	beq.w offsets
+	jsr expression.evaluateWithStability
+	bra.w evaluated
+offsets
+	sub.l d5, package.Context.Pc(a2)
+	bcs.w invalid
+	jsr expression.evaluateWithSectionOffsets
+	bra.w evaluated
+ordinary
 	jsr expression.evaluate
+	moveq #0, d4
+evaluated
 	tst.l d0
-	bne.w failed
+	bne.w invalid
 	cmpa.l a1, a0
-	bne.w failed
+	bne.w invalid
+	tst.l d4
+	bne.w invalid
 	tst.l d2
-	beq.w valueReady
+	beq.w ready
+	tst.l d7
+	bne.w invalid
 	cmpi.w #1, package.Context.Pass(a2)
-	bne.w failed
+	bne.w invalid
 	move.w #1, State.Deferred(a3)
-valueReady
+ready
 	or.l package.Context.High(a2), d1
 	moveq #0, d0
 	bra.w restore
-failed
+invalid
 	moveq #1, d0
 restore
 	move.l (sp)+, package.Context.Pc(a2)
 	lea State.Guard(a3), a0
 	jsr guards.leave
-	bra.w finished
-classifyFailed
-	movea.l (sp)+, a0
-enterFailed
+	bra.w done
+failed
 	moveq #1, d0
-finished
-	movem.l (sp)+, d3/a0-a1
+done
+	movem.l (sp)+, d4/d7
 	tst.l d0
 	rts
-	.bend  ; evaluateWhile
+	.bend  ; guardValue
 
 ; A1=new loop slot,A3=state. Initialize replay/path identity; others kept.
 initializeSlot	.block
@@ -1244,10 +1290,28 @@ enterScope	.block
 	move.l Slot.Index(a5), d1
 	lea State.Scopes(a3), a0
 	jsr frames.enter
+	bne.w done
+	tst.l State.ScopeObserver(a3)
+	beq.w done
+	moveq #0, d0
+	bsr.w observeScope
+done
 	movem.l (sp)+, d1/a0
 	tst.l d0
 	rts
 	.bend  ; enterScope
+
+	.priv
+; D0=iteration 0 enter/1 exit,A3=state with observer. D0/CCR=status; others preserved.
+observeScope	.block
+	movem.l a0-a1, -(sp)
+	movea.l State.ScopeObserver(a3), a1
+	movea.l State.ScopeContext(a3), a0
+	jsr (a1)
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	rts
+	.bend  ; observeScope
 
 ; A5=scoped slot,A3=replay state. D0/CCR=status; other registers kept.
 captureScope	.block
@@ -1257,6 +1321,12 @@ captureScope	.block
 	lea State.Scopes(a3), a0
 	jsr frames.capture
 	bne.w done
+	tst.l State.ScopeObserver(a3)
+	beq.w captured
+	moveq #1, d0
+	bsr.w observeScope
+	bne.w done
+captured
 	tst.l Slot.Label(a5)
 	bmi.w done
 	move.l Slot.Header(a5), d0
@@ -1377,7 +1447,10 @@ publishCollection	.block
 	move.b #SNAPSHOT_ABSOLUTE+(1<<expression.COMPOUND_BIT), 0(a0, d3.l)
 	movea.l package.Context.SectionIds(a2), a0
 	clr.b 0(a0, d3.l)
-	moveq #0, d0
+	movea.l package.Context.Owner(a2), a0
+	move.l d3, d1
+	moveq #1, d2
+	jsr values.setFinalized
 	bra.w done
 bad
 	moveq #1, d0
@@ -1543,8 +1616,12 @@ bindElement	.block
 	move.b #SNAPSHOT_ABSOLUTE, 0(a1, d2.l)
 	movea.l package.Context.SectionIds(a2), a1
 	clr.b 0(a1, d2.l)
+	movea.l package.Context.Owner(a2), a0
+	move.l Slot.Variable(a5), d1
+	; Iterator bindings are available without being finalized declarations.
+	moveq #2, d2
+	jsr values.setExecutionFacts
 	.MEMORY_COUNTER_INC IterableBindings
-	moveq #0, d0
 done
 	tst.l d0
 	rts

@@ -30,7 +30,6 @@ clear
 	clr.l (a0)+
 	dbra d0, clear
 	move.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a3)
-	move.w #abi.PRVM_ABI_VERSION_V1, abi.PRVM_FRAME_ABI_VERSION(a3)
 	move.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a3)
 	move.w #abi.PRVM_ENTRY_KIND_PACKED_DECLARATION, abi.PRVM_FRAME_ENTRY_KIND(a3)
 	move.l a5, abi.PRVM_FRAME_SOURCE_PTR(a3)
@@ -46,7 +45,6 @@ clear
 	move.l a0, abi.PRVM_FRAME_RESULT_PTR(a3)
 	move.l #abi.PRVM_RESULT_RECORD_SIZE, abi.PRVM_FRAME_RESULT_CAPACITY(a3)
 	move.l #3, abi.PRVM_FRAME_STEP_BUDGET(a3)
-	move.l #abi.PRVM_PARSER_CONTRACT_VERSION_V2, abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a3)
 	movea.l a3, a0
 	moveq #abi.PRVM_REQUEST_FRAME_SIZE, d0
 	move.l a3, -(sp)
@@ -119,5 +117,31 @@ release
 	tst.l d0
 	rts
 	.bend  ; normalize
+
+; A0=normalized record,D0=bounded byte count. D0/CCR=0 without a label or
+; declaration,1 otherwise; other registers preserved. Repetition owners call
+; this only for selected ordinary records in an unscoped loop body.
+requireUnlabeled	.block
+	cmpi.l #source.DECLARATION_HEADER_BYTES, d0
+	blo.w good
+	cmpi.b #source.TOKEN_NAME_MAX, source.DeclarationRecord.Name(a0)
+	bhi.w good
+	btst #0, source.RecordHeader.Flags(a0)
+	beq.w bad
+	cmpi.b #source.TOKEN_LABEL_DECLARATION, source.DeclarationRecord.Marker(a0)
+	beq.w bad
+	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, source.DeclarationRecord.Marker(a0)
+	beq.w bad
+	cmpi.b #source.TOKEN_MUTABLE_DECLARATION, source.DeclarationRecord.Marker(a0)
+	blo.w good
+	cmpi.b #source.TOKEN_UPDATE_LAST, source.DeclarationRecord.Marker(a0)
+	bls.w bad
+good
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; requireUnlabeled
 	.endsection
 	.endmodule

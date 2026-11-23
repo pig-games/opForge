@@ -40,6 +40,38 @@ fn probe_snapshot(root: &Path, dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn native_assembly_session_probe_host_assembles() {
+    use clap::Parser;
+    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = scratch();
+    let input = dir.0.join("entry.asm");
+    fs::write(&input, ".module main\n.cpu 68020\n.use opforge.tests.assembler.assembly_session_probe as probe\n.section entry,kind=code\nstart\n jsr probe.run\n rts\n.endsection\n.output \"session-probe.hunk\",format=hunk,sections=entry,code,data,bss\n.endmodule\n").unwrap();
+    let native = root.join("native/motorola68000/amigaos");
+    let cli = Cli::parse_from([
+        "opforge".to_owned(),
+        input.to_string_lossy().into_owned(),
+        "-M".into(),
+        native.to_string_lossy().into_owned(),
+        "-I".into(),
+        native.to_string_lossy().into_owned(),
+        "-I".into(),
+        native.join("debug").to_string_lossy().into_owned(),
+    ]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(dir.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap_or_else(|error| match error {
+        cli_core::CliRunError::Assembler { error, .. } => {
+            panic!("session probe: {error}; {:?}", error.diagnostics())
+        }
+        other => panic!("session probe: {other:?}"),
+    });
+    assert!(!fs::read(dir.0.join("session-probe.hunk"))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 #[ignore = "requires configured FS-UAE; fresh assembly session cleanup and output proof"]
 fn native_assembly_session_probe_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -53,7 +85,7 @@ fn native_assembly_session_probe_fs_uae() {
     native_source_cases::run(&root, &image, &cases);
 }
 
-fn cases() -> [Case; 2] {
+fn cases() -> [Case; 5] {
     [
         Case {
             name: "session-probe-text-map-escapes-modules".into(),
@@ -67,7 +99,7 @@ fn cases() -> [Case; 2] {
 .edef "{cr}",13
 .endencode
 .enc custom
-.byte "A{cr}"
+tracked: .byte "A{cr}"
 .endmodule
 .module second
 .cpu 68020
@@ -90,7 +122,7 @@ fn cases() -> [Case; 2] {
 .tdef "xy",9
 .endencode
 .enc custom
-.byte "xy"
+tracked: .byte "xy"
 .endmodule
 .module second
 .cpu 68020
@@ -100,6 +132,51 @@ fn cases() -> [Case; 2] {
                 .into(),
             )],
             expected: Some(vec![9, 10, b'x', b'y']),
+        },
+        // The probe advances one complete record at a time, including control
+        // records. Nested iteration and branch state must survive suspension,
+        // then be rebuilt correctly for convergence and strict emission.
+        Case {
+            name: "session-probe-suspended-control-state".into(),
+            cpu: "68020".into(),
+            files: vec![(
+                "entry.asm",
+                r#".module entry
+.cpu 68020
+tracked:
+item=19
+.for item in {1,2}
+.if item==1
+.for 2
+.byte item+10
+.endfor
+.else
+.byte item+20
+.endif
+.endfor
+.byte item
+.endmodule
+"#
+                .into(),
+            )],
+            expected: Some(vec![11, 11, 22, 19]),
+        },
+        // PC-dependent while state must survive budget-one advances and be
+        // reset for final emission. Inactive bodies must remain unevaluated.
+        Case {
+            name: "session-probe-suspended-while-state".into(),
+            cpu: "68020".into(),
+            files: vec![(
+                "entry.asm",
+                ".cpu 68020\ntracked:\n.while $<3\n.byte 7\n.endwhile\n.while 0\n.byte missing\n.endwhile\n.byte 8\n".into(),
+            )],
+            expected: Some(vec![7, 7, 7, 7, 8]),
+        },
+        Case {
+            name: "session-probe-growing-6502-package".into(),
+            cpu: "6502".into(),
+            files: vec![("entry.asm", ".cpu 6502\ntracked: .byte 7\n".into())],
+            expected: Some(vec![7]),
         },
     ]
 }

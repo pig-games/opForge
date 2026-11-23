@@ -2,27 +2,36 @@
 ; bounded; no source text enters packed records.
 ; @opforge-owner: opforge.assembler.prepare.frontend
 	.module opforge.assembler.prepare.frontend
+	.use opforge.assembler.prepare.output_metadata as outputMetadata
+	.use opforge.assembler.prepare.state_directives as stateOptions
+	.use opforge.assembler.layout.state as packageState
+	.use opforge.assembler.prepare.name_observations as nameObservations
+	.use opforge.assembler.prepare.name_source as nameSource
+	.use opforge.assembler.prepare.syntax_view as syntaxView
+	.use opforge.assembler.prepare.sections as sections
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.include "../../debug/memory_telemetry.i"
 	.include "../../debug/capture_telemetry.i"
-	.use opforge.assembler.symbols.name_store as nameStore
 	.use opforge.packages.format as package
-	.use opforge.assembler.layout.state as state
+	.use opforge.packages.names as names
 	.use opforge.assembler.source.records as writer
+	.use opforge.assembler.source.payload_bounds as payloads
+	.use opforge.assembler.source.occurrences as occurrences
 	.use opforge.assembler.symbols.members as members
 	.use opforge.assembler.prepare.member_syntax as memberSyntax
 	.use opforge.assembler.prepare.prepare as prepare
+	.use opforge.assembler.prepare.operand_surface as operand_surface
 	.use opforge.assembler.prepare.operand_binding as operand_binding
 	.use opforge.assembler.prepare.expression as expression
 	.use opforge.assembler.prepare.data as data_prepare
 	.use opforge.assembler.prepare.metadata as metadata
-	.use opforge.vm.prvm.packed_metadata as metadata_vm
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.binding_records as binding_records
 	.use opforge.assembler.language.structs as structs
 	.use opforge.assembler.language.conditionals as conditionals
+	.use opforge.assembler.source.defines as defines
 	.use opforge.assembler.language.templates as templates
 	.use opforge.assembler.source.capture as capture
 	.use opforge.assembler.language.macro_plans as macro_plans
@@ -31,16 +40,16 @@
 	.use opforge.assembler.language.statement_execution as statement_execution
 	.use opforge.assembler.language.statements as statements
 	.use opforge.assembler.symbols.imports as imports
-	.use opforge.assembler.modules.graph as graph
+	.use opforge.assembler.symbols.preparation_values as preparationValues
 	.use opforge.assembler.layout.block_index as blocks
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.platform.memory as memory
-	.use opforge.assembler.values.values as values
-	.use opforge.assembler.values.structs as struct_values
 	.use opforge.vm.tkvm.runtime as tokenizer
+	.use opforge.vm.tkvm.abi as tokens
 	.use opforge.vm.tkvm.fragments as fragment_tokenizer
 	.use opforge.assembler.language.macro_fragments as fragment_binding
 	.use opforge.vm.tkvm.control as control
+	.use opforge.assembler.prepare.tokenizer_capsule as tokenizer_capsule
 	.use opforge.vm.prvm.macro_runtime as macro_runtime
 	.use opforge.vm.prvm.packed_file as file_parser
 	.use opforge.assembler.language.declaration as declaration
@@ -48,13 +57,27 @@
 	.use opforge.vm.prvm.packed_loop as loop_parser
 	.use opforge.vm.prvm.runtime as parser_runtime
 	.use opforge.vm.prvm.abi as parser_abi
-	.use opforge.vm.prvm.macro_spelling as spelling
 	.use opforge.assembler.language.text_names as textNames
 	.use opforge.vm.prvm.packed_text as text
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
+OCCURRENCE_NAME_BYTES = 255
+OCCURRENCE_LIMIT = 2
+Projection	.struct
+Source	.long ?
+Id	.word ?
+Length	.word ?
+Role	.byte ?
+Visibility	.byte ?
+Flags	.word ?
+	.endstruct
+PROJECTION_BYTES = Projection.Flags+2
+DIAGNOSTIC_SPELLING_BYTES = 64
 Frame	.struct
-Package	.long ?
+; Group longword inputs/state before word flags to retain aligned field access.
+Package	.long ?  ; active validated immutable full BS52 capsule
+SwitchPackage	.long ?  ; optional A0=current package,D0=CPU name ID -> D0/CCR=status,A1=next package
+; SwitchPackage preserves all other registers and returns a validated immutable capsule.
 Source	.long ?
 SourceBytes	.long ?
 Output	.long ?
@@ -62,26 +85,59 @@ Capacity	.long ?
 Used	.long ?
 NameCount	.long ?
 Scratch	.long ?
-Graph	.long ?
-GraphBefore	.long ?
 FileInclude	.long ?  ; optional preparation callback, A0=Frame,A1=PRVM file plan
 Origin	.long ?  ; opaque application source identity for file callbacks
 Metadata	.long ?  ; optional metadata.Config, retained outside execution records
+SourceControl	.long ?  ; optional normalized active-record source-control callback
+SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
+SourcePeek	.long ?  ; transient capture view callback, D0=preview mode
+ListingInvocation	.long ?  ; optional replay callback, A0=Frame,D0=nested
+CaptureMode	.long ?  ; CAPTURE_* candidate retention policy
+PreserveSource	.long ?  ; optional listing spelling, independent of grammar capture
+LexerStatus	.long ?  ; failed physical-line TKVM status, otherwise zero
+LexerOffset	.long ?  ; zero-based physical source offset for that failure
+SourceContext	.long ?  ; borrowed source.replay.State, transient callbacks only
+SourceControlContext	.long ?  ; borrowed source.control.State; independent traversal owner
+PackageChanged	.word ?  ; optional template recipes rebind after a CPU switch
 RootFile	.word ?  ; current source belongs to the entry file (includes inherit it)
 SourcePending	.word ?  ; selected source request awaits caller cursor ownership
 SourceOwned	.word ?  ; current cursor was acquired by an active source include
 ExpansionFloor	.word ?  ; protect suspended parent template frames
 SourceIteration	.word ?  ; selected preparation iteration flattens runtime controls
-SourceControl	.long ?  ; optional packed source-control callback before preparation
-SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
-SourcePeek	.long ?  ; caller-owned transient capture view callback
-PreviewMode	.word ?  ; identity-only binding suppresses semantic references
 AsciiName	.word ?  ; global source-origin encoding identity
 PetsciiName	.word ?
-CaptureBody	.long ?  ; physical acquisition retains whole-line template body plans
+MetadataScope	.word ?  ; zero lets sequential replay discover the scope
+EnableOccurrences	.word ?  ; retained map provenance requested by sink owner
+OccurrenceCount	.word ?
+OccurrenceRole	.word ?
+OccurrenceVisibility	.word ?
+OccurrenceScope	.word ?
+OccurrenceNamedHead	.word ?
+Occurrences	.res OCCURRENCE_LIMIT*PROJECTION_BYTES
+OccurrenceNames	.res OCCURRENCE_LIMIT*OCCURRENCE_NAME_BYTES
+StructName	.res OCCURRENCE_NAME_BYTES+1
+StructNameBytes	.word ?
+StructVisibility	.word ?
+OmitListingRow	.word ?  ; this replayed line belongs to a captured template definition
+HiddenListingRow	.long ?  ; zero displays, positive credits hidden input, negative hides only
+ListingIncludeExtent	.word ?  ; selected authored loop contains a source include
+ListingAuthoredTail	.word ?  ; borrowed from the current module's listing replay
+ListingCallCredits	.long ?  ; authored nested call rows awaiting publication
+WarningAnchors	.word ?  ; count in the frontend warning observation buffer
+AdditiveRoles	.word ?  ; bound operand proof for the current record
+UpdateRoles	.word ?
+DiagnosticTemplate	.word ?  ; one-based package template offset, zero when absent
+DiagnosticLength	.word ?
+DiagnosticSpelling	.res DIAGNOSTIC_SPELLING_BYTES
+DeferredCpu	.word ?  ; a retained conditional may switch packages during layout
 	.endstruct
 	.pub
-FRAME_BYTES = Frame.CaptureBody+4
+METADATA_FOREIGN = -1
+METADATA_ROOT = 1
+FRAME_BYTES = (Frame.DeferredCpu+2+3)&$fffffffc
+CAPTURE_ORDINARY = 0
+CAPTURE_BODY = 1
+CAPTURE_INACTIVE = 2
 PREP_DECLARATION = 1
 PREP_CONDITIONAL = 2
 PREP_CONFIGURATION = 3
@@ -121,20 +177,17 @@ CapturedPlanSelectedHandle	.res long, 1
 .endif
 .endif
 	.pub
-GRAPH_BYTES = graph.SCRATCH_BYTES
-GRAPH_SPAN_BYTES = graph.MAX_SPANS*graph.SPAN_BYTES
 	.priv
 HEADER_BYTES = package.HEADER_BYTES
 PROGRAM = 0
 PROGRAM_BYTES = 4
 PACKAGE_BASE = 8
 DICTIONARY_COUNT = 12
-PACKAGE_END = 16
-LINE_NUMBER = 20
-NEXT_ID = 24
-CAPTURE_RECORD = 28
-SESSION_FRAME = CAPTURE_RECORD+4; borrowed owner for binder preview policy
-LINE_FRAME = SESSION_FRAME+4
+LINE_NUMBER = DICTIONARY_COUNT+4
+DICTIONARY_CAPACITY = LINE_NUMBER+4
+CAPTURE_RECORD = DICTIONARY_CAPACITY+4
+CODE_END = CAPTURE_RECORD+4
+LINE_FRAME = CODE_END+4
 TOKENS = LINE_FRAME+writer.FRAME_BYTES
 TOKEN_CAPACITY = 64
 LEXICAL_BYTES = 1024
@@ -146,16 +199,17 @@ LEXEME_BYTES = NUMBER_BYTES+COMPOSED_BYTES
 PACKED_MAP = TOKENS+TOKEN_CAPACITY*20
 LEXEMES = (PACKED_MAP+(TOKEN_CAPACITY+1)*2+3)&$fffffffc
 ; Keep directly addressed regions below signed d16 displacement limits.
-PACKAGE_BUCKETS = LEXEMES+LEXEME_BYTES
+GRAMMAR_NAME = LEXEMES+LEXEME_BYTES
+PACKAGE_BUCKETS = GRAMMAR_NAME+4
 	.pub
 MACRO_REQUEST = PACKAGE_BUCKETS+256*4
-MACRO_EVENTS = MACRO_REQUEST+parser_abi.PRVM_REQUEST_FRAME_SIZE
+; Owned arenas following the packed request retain their long alignment.
+; Template keys/exposure frames require four-byte-aligned owner addresses.
+MACRO_EVENTS = (MACRO_REQUEST+parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE+3)&$fffffffc
 MACRO_PLANS = MACRO_EVENTS+64*parser_abi.PRVM_RESULT_RECORD_SIZE
 MACRO_FRAME = MACRO_PLANS+macro_plans.STATE_BYTES
-MACRO_SPELL_EVENTS = MACRO_FRAME+macro_plans.GENERATED_FRAME_BYTES
-MACRO_SPELL_FRAME = MACRO_SPELL_EVENTS+64*parser_abi.PRVM_RESULT_RECORD_SIZE
-MACRO_SPELL_SCRATCH = MACRO_SPELL_FRAME+spelling.FRAME_BYTES
-PREPARED_LINE = MACRO_SPELL_SCRATCH+spelling.SCRATCH_BYTES
+MACRO_RECIPES = MACRO_FRAME+macro_plans.FRAME_BYTES
+PREPARED_LINE = MACRO_RECIPES+64*parser_abi.PRVM_RESULT_RECORD_SIZE
 SCOPE_STATE = PREPARED_LINE+256
 CONDITION_STATE = SCOPE_STATE+scopes.SCRATCH_BYTES
 TEMPLATE_STATE = CONDITION_STATE+conditionals.SCRATCH_BYTES
@@ -164,16 +218,29 @@ TEXT_NAME_BUFFER = EXPRESSION_WORK+expression.WORKSPACE_BYTES
 STATEMENT_HEAD_NAMES = TEXT_NAME_BUFFER+layout.NAME_BYTES
 STATEMENT_STATE = STATEMENT_HEAD_NAMES+statement_heads.CACHE_BYTES
 STATEMENT_EXECUTION = STATEMENT_STATE+statement_session.STATE_BYTES
-SCRATCH_BYTES = STATEMENT_EXECUTION+statement_execution.STATE_BYTES
+OUTPUT_LEXICAL = STATEMENT_EXECUTION+statement_execution.STATE_BYTES
+NAME_FACTS = OUTPUT_LEXICAL+outputMetadata.LEXICAL_BYTES
+RAW_SOURCE = NAME_FACTS+4
+RAW_BYTES = RAW_SOURCE+4
+RAW_START = RAW_BYTES+4
+RAW_CODE_END = RAW_START+4
+RAW_LINE = RAW_CODE_END+4+templates.LISTING_LABEL_BYTES
+WARNING_OBSERVATIONS = (RAW_LINE+fragment_tokenizer.MAX_BYTES+templates.LISTING_SUFFIX_BYTES+1)&$fffffffe
+SCRATCH_BYTES = WARNING_OBSERVATIONS+2+prepare.OBSERVATION_LIMIT*prepare.OBSERVATION_BYTES
 	.priv
 FRAGMENT_REQUEST = fragment_binding.FRAME_BYTES
 FRAGMENT_VIEWS = FRAGMENT_REQUEST+fragment_tokenizer.FRAME_BYTES
 FRAGMENT_SCRATCH = FRAGMENT_VIEWS+64*fragment_binding.FRAGMENT_BYTES
-GENERATED_FRAGMENTS = 0
-GENERATED_REQUEST = GENERATED_FRAGMENTS+2*fragment_tokenizer.FRAGMENT_BYTES
-GENERATED_RECORD = GENERATED_REQUEST+fragment_tokenizer.FRAME_BYTES
-GENERATED_SPACE = GENERATED_RECORD+256
-GENERATED_BYTES = GENERATED_SPACE+2
+Generated	.struct
+Source	.res 256
+Record	.res writer.MAX_LINE
+Count	.long ?
+HeadEnd	.long ?
+Label	.long ?  ; packed label offset, or -1
+	.endstruct
+GENERATED_PREFIX_BYTES = 3
+GENERATED_PREFIX_TOKENS = 2
+GENERATED_BYTES = Generated.Label+4
 	.priv
 ; The head policy inspects at most two logical TKVM records. A composed recipe
 ; occupies one logical record, and the three boundary entries map PRVM's cursor
@@ -186,6 +253,9 @@ HEAD_EXPR = HEAD_RESUME+512
 HEAD_TOKENS = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
 HEAD_MAP = HEAD_TOKENS+2*parser_abi.PRVM_TOKEN_RECORD_SIZE
 HEAD_WORK_BYTES = HEAD_MAP+8
+CALL_TOKENS = 0
+CALL_MAP = CALL_TOKENS+TOKEN_CAPACITY*parser_abi.PRVM_TOKEN_RECORD_SIZE
+CALL_VIEW_BYTES = CALL_MAP+(TOKEN_CAPACITY+1)*2
 ; Package nodes hold capsule-relative entries and scratch-relative chain links.
 Node	.struct
 Entry	.long ?
@@ -220,9 +290,72 @@ captureStatementRole	.block
 	rts
 	.bend  ; captureStatementRole
 
-; Compute scratch including one offset-chain node per dictionary entry.
+; A0=frontend Frame,A1=validated owned capture.Record. D0/CCR=status,
+; D1=physical statement-head index. Reuse the package head policy without
+; binding names or touching the session's active writer frame.
+captureHead	.block
+	movem.l d2/a0-a2/a5, -(sp)
+	movea.l a0, a5
+	suba.w #writer.FRAME_BYTES, sp
+	lea capture.HEADER_BYTES(a1), a2
+	move.l a2, writer.Frame.Tokens(sp)
+	moveq #0, d2
+	move.b capture.Record.Count(a1), d2
+	move.l d2, writer.Frame.Count(sp)
+	mulu.w #writer.TOKEN_BYTES, d2
+	move.l d2, writer.Frame.TokenBytes(sp)
+	adda.l d2, a2
+	move.l a2, writer.Frame.Lexemes(sp)
+	move.l capture.Record.LexemeBytes(a1), writer.Frame.LexemeBytes(sp)
+	move.w capture.Record.Line(a1), writer.Frame.SourceLine(sp)
+	movea.l sp, a0
+	bsr.w selectHeadPolicy
+	bne.w done
+	moveq #0, d1
+	move.w writer.Frame.HeadToken(sp), d1
+done
+	adda.w #writer.FRAME_BYTES, sp
+	movem.l (sp)+, d2/a0-a2/a5
+	tst.l d0
+	rts
+	.bend  ; captureHead
+
+; A0=writer record,A1=scope,A2=conditional state,A3=authoring frontend or
+; zero for numeric-only expansion. D0/D1 as conditionals.line. Use the
+; physical operand before package aliases or lexical interning change it.
+selectConditional	.block
+	clr.w conditionals.State.AuthoredDefine(a2)
+	cmpa.w #0, a3
+	beq.w numeric
+	cmpi.b #12, (a0)
+	bne.w numeric
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, writer.RECORD_HEADER_BYTES(a0)
+	bne.w numeric
+	movem.l a0-a4, -(sp)
+	jsr defines.enabled
+	beq.w restore
+	movea.l Frame.Scratch(a3), a4
+	cmpi.l #3, LINE_FRAME+writer.Frame.Count(a4)
+	bne.w restore
+	lea TOKENS+2*writer.TOKEN_BYTES(a4), a0
+	cmpi.w #writer.TOKEN_NAME_MAX, writer.Token.Kind(a0)
+	bhi.w restore
+	move.l writer.Token.Length(a0), d0
+	move.l writer.Token.Offset(a0), d1
+	lea LEXEMES(a4), a0
+	adda.l d1, a0
+	jsr defines.lookup
+	addq.w #1, d0
+	move.w d0, conditionals.State.AuthoredDefine(a2)
+restore
+	movem.l (sp)+, a0-a4
+numeric
+	jmp conditionals.line
+	.bend  ; selectConditional
+
+; Compute scratch including one offset-chain node per catalog dictionary slot.
 ; A0=readable capsule header; D0=status, D1=bytes on success; CCR=D0.
-; Other registers preserved. The capsule byte bound limits count, not a new cap.
+; Other registers preserved. The dictionary count must fit its capsule and reserve.
 scratchSize	.block
 	movem.l d2, -(sp)
 	cmpi.l #package.MAGIC, package.Header.Magic(a0)
@@ -231,9 +364,22 @@ scratchSize	.block
 	cmpi.l #HEADER_BYTES, d2
 	blo.w bad
 	subi.l #HEADER_BYTES, d2
+	tst.l package.Header.Dictionary(a0)
+	bpl.w rawEntries
+	subi.l #package.SHARED_DICTIONARY_BYTES, d2
+	bcs.w bad
+	lsr.l #1, d2
+	bra.w dictionaryCount
+rawEntries
 	lsr.l #3, d2
+dictionaryCount
 	move.l package.Header.DictionaryCount(a0), d1
 	cmp.l d2, d1
+	bhi.w bad
+	cmp.l package.Header.DictionaryCapacity(a0), d1
+	bhi.w bad
+	move.l package.Header.DictionaryCapacity(a0), d1
+	cmpi.l #$1fffffff, d1
 	bhi.w bad
 	lsl.l #3, d1
 	addi.l #SCRATCH_BYTES, d1
@@ -246,40 +392,42 @@ done
 	movem.l (sp)+, d2
 	rts
 	.bend  ; scratchSize
-; Begin a streaming frontend session. A0=Frame with a readable package capsule
-; and scratchSize bytes of caller-owned aligned, zero-initialized scratch (or a
-; prior session ended with finish). D0=0 success, 1 invalid.
+; Begin a streaming frontend session. A0=Frame borrowing a validated immutable
+; full BS52 capsule until finish; the owner must not truncate it meanwhile.
+; Scratch is scratchSize bytes of caller-owned aligned, zero-initialized memory
+; (or a prior session ended with finish). D0=0 success, 1 invalid.
 ; Resets symbols and source-line numbering. Preserves other registers; CCR=D0.
 begin	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.l Frame.LexerStatus(a5)
+	clr.l Frame.LexerOffset(a5)
+	clr.w Frame.DiagnosticTemplate(a5)
 	clr.l Frame.Used(a5)
 	clr.l Frame.NameCount(a5)
+	clr.w Frame.PackageChanged(a5)
+	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
 	clr.w Frame.SourceOwned(a5)
 	clr.w Frame.ExpansionFloor(a5)
 	clr.w Frame.SourceIteration(a5)
-	clr.w Frame.PreviewMode(a5)
-	clr.l Frame.Graph(a5)
+	clr.w Frame.OccurrenceCount(a5)
+	clr.w Frame.StructNameBytes(a5)
 	movea.l Frame.Scratch(a5), a6
 	move.l a6, d0
 	beq.w failed
 	move.l a6, d0
 	andi.l #3, d0
 	bne.w failed
-	move.l a5, SESSION_FRAME(a6)
 	clr.l CAPTURE_RECORD(a6)
-	lea PACKAGE_BUCKETS(a6), a0
-	move.l #256-1, d0
-clearBuckets
-	clr.l (a0)+
-	dbra d0, clearBuckets
-	bsr.w configure
-	bne.w failed
 	movea.l Frame.Package(a5), a0
-	movea.l a6, a1
-	adda.l #STATEMENT_HEAD_NAMES, a1
-	jsr statement_heads.configure
+	move.l a0, d0
+	beq.w failed
+	bsr.w scratchSize
+	bne.w failed
+	move.l package.Header.DictionaryCapacity(a0), DICTIONARY_CAPACITY(a6)
+	movea.l a0, a4
+	bsr.w configure
 	bne.w failed
 	movea.l a6, a0
 	adda.l #STATEMENT_STATE, a0
@@ -289,8 +437,9 @@ clearBuckets
 	jsr statement_execution.begin
 	bne.w failed
 	lea SCOPE_STATE(a6), a0
-	move.l NEXT_ID(a6), d0
 	movea.l Frame.Package(a5), a1
+	moveq #0, d0
+	move.w package.Header.NameCount(a1), d0
 	moveq #0, d1
 	move.w package.Header.EndDirective(a1), d1
 	jsr scopes.begin
@@ -308,13 +457,6 @@ clearBuckets
 	bne.w failed
 	move.w d1, Frame.PetsciiName(a5)
 	lea SCOPE_STATE(a6), a0
-	movea.l Frame.Package(a5), a1
-	jsr scopes.configureLoops
-	lea SCOPE_STATE(a6), a0
-	adda.l #scopes.STRUCT_STATE, a0
-	movea.l Frame.Package(a5), a1
-	jsr structs.configure
-	lea SCOPE_STATE(a6), a0
 	adda.l #scopes.SCRATCH_BYTES, a0
 	jsr conditionals.begin
 	bne.w failed
@@ -330,9 +472,15 @@ clearBuckets
 	move.l a1, templates.State.Plans(a0)
 	move.l #generatedPlan, templates.State.GeneratedPlan(a0)
 	move.l #fragmentLine, templates.State.FragmentLine(a0)
-	move.l a5, templates.State.ParserContext(a0)
-	move.l Frame.Package(a5), templates.State.Package(a0)
+	tst.l Frame.PreserveSource(a5)
+	beq.w readyTemplateBuffer
+	movea.l a6, a1
+	adda.l #RAW_LINE, a1
+	move.l a1, templates.State.ListingBuffer(a0)
+readyTemplateBuffer
+	bsr.w attachPackage
 	move.l #1, LINE_NUMBER(a6)
+	lea SCOPE_STATE(a6), a0
 	jsr scopes.count
 	move.l d0, Frame.NameCount(a5)
 	movea.l a5, a0
@@ -344,26 +492,6 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
 	.bend  ; begin
-; Opt in to numeric module graph ordering. A0=Frame, A1=caller-owned graph
-; scratch. D0/CCR=status; other registers preserved.
-beginGraph	.block
-	movem.l a0-a2, -(sp)
-	move.l a1, d0
-	beq.w badGraph
-	andi.l #3, d0
-	bne.w badGraph
-	move.l a1, Frame.Graph(a0)
-	movea.l a1, a0
-	jsr graph.begin
-	bra.w graphDone
-badGraph
-	moveq #1, d0
-graphDone
-	movem.l (sp)+, a0-a2
-	tst.l d0
-	rts
-	.bend  ; beginGraph
-
 ; A0=frontend Frame,A1=external u16 table,D0=table capacity in bytes.
 ; Copy immutable member keys indexed by actual symbol ID; no allocation/binding.
 ; D0/CCR=status. Other registers preserved; Frame.NameCount refreshed.
@@ -436,26 +564,12 @@ exportBindings	.block
 
 ; A0=frontend Frame,A1=configured values Owner. Copy retained schemas.
 ; D0/CCR=status; others preserved. Seeds outlive all preparation metadata.
-EXPORTED_SEEDS = SCOPE_STATE+scopes.IMPORT_STATE+imports.KNOWN_OWNER+values.Owner.Seeds
 exportSeeds	.block
-	movem.l d1/a0-a2, -(sp)
-	movea.l a1, a2
+	move.l a0, -(sp)
 	movea.l Frame.Scratch(a0), a0
-	adda.l #EXPORTED_SEEDS, a0
-	move.l memory.Block.Used(a0), d0
-	movea.l memory.Block.Pointer(a0), a1
-	movea.l a2, a0
-	jsr struct_values.installSeeds
-	bne.w done
-	movea.l 4(sp), a0  ; saved frontend Frame, independent of copied seed storage
-	movea.l Frame.Scratch(a0), a0
-	adda.l #EXPORTED_SEEDS+values.Owner.SchemaReplay-values.Owner.Seeds, a0
-	move.l memory.Block.Used(a0), d0
-	movea.l memory.Block.Pointer(a0), a1
-	movea.l a2, a0
-	jsr struct_values.installReplaySeeds
-done
-	movem.l (sp)+, d1/a0-a2
+	adda.l #SCOPE_STATE+layout.VALUE_STATE, a0
+	jsr preparationValues.exportSeeds
+	movea.l (sp)+, a0
 	tst.l d0
 	rts
 	.bend  ; exportSeeds
@@ -463,66 +577,60 @@ done
 ; A0=Frame,A1=file basename,D0=name bytes. Enter file-derived module ownership
 ; before lowering physical lines. D0/CCR=status; other registers preserved.
 beginFileDerived	.block
-	movem.l d1-d3/a0-a2, -(sp)
-	movea.l a0, a2
-	movea.l Frame.Scratch(a2), a0
-	lea SCOPE_STATE(a0), a0
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a5
+	movea.l Frame.Scratch(a5), a6
+	move.l d0, d7
+	clr.l Frame.Used(a5)
+	clr.w Frame.OccurrenceCount(a5)
+	lea SCOPE_STATE(a6), a0
 	jsr scopes.beginFileDerived
-	bne.w fileDerivedDone
-	move.l d1, d3
-	movea.l Frame.Graph(a2), a0
-	move.l a0, d0
-	beq.w fileDerivedCount
-	moveq #0, d0
-	moveq #0, d1
-	move.l d3, d2
-	jsr graph.line
-	bne.w fileDerivedDone
-fileDerivedCount
-	movea.l Frame.Scratch(a2), a0
-	lea SCOPE_STATE(a0), a0
+	bne.w done
+	move.l d1, d4
+	lea SCOPE_STATE(a6), a0
 	jsr scopes.count
-	move.l d0, Frame.NameCount(a2)
+	move.l d0, Frame.NameCount(a5)
+	tst.w Frame.EnableOccurrences(a5)
+	beq.w good
+	move.l d7, d1
+	moveq #occurrences.NAMED_SCOPE, d5
+	bsr.w derivedOccurrence
+good
 	moveq #0, d0
-fileDerivedDone
-	movem.l (sp)+, d1-d3/a0-a2
+done
+	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; beginFileDerived
 
-; A0=Frame. Close any file-derived module not already closed by .end; graph
-; receives a zero-byte boundary, leaving physical record provenance intact.
-; D0/CCR=status; other registers preserved.
+; A0=Frame. Close a file-derived module still active at physical EOF.
+; D0/CCR=status; other registers preserved. Used can publish a map carrier.
 endFileDerived	.block
-	movem.l d1-d2/a0-a2, -(sp)
-	movea.l a0, a2
-	movea.l Frame.Scratch(a2), a1
-	movea.l a1, a0
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a5
+	movea.l Frame.Scratch(a5), a6
+	clr.l Frame.Used(a5)
+	clr.w Frame.OccurrenceCount(a5)
+	movea.l a6, a0
 	adda.l #STATEMENT_STATE, a0
 	jsr statement_session.endFile
-	bne.w endFileDerivedDone
-	moveq #0, d2
-	tst.w SCOPE_STATE+scopes.MODULE_STATE+modules.State.FileDerived(a1)
-	beq.w noFileDerivedActive
-	move.w SCOPE_STATE+scopes.MODULE_STATE+modules.State.Active(a1), d2
-noFileDerivedActive
-	lea SCOPE_STATE(a1), a0
+	bne.w done
+	move.w SCOPE_STATE+layout.MODULE_STATE+modules.State.FileDerived(a6), d7
+	lea SCOPE_STATE(a6), a0
 	jsr scopes.endFileDerived
-	bne.w endFileDerivedDone
-	tst.l d2
-	beq.w endFileDerivedOk
-	movea.l Frame.Graph(a2), a0
-	move.l a0, d0
-	beq.w endFileDerivedOk
+	bne.w done
+	tst.w d7
+	beq.w good
+	tst.w Frame.EnableOccurrences(a5)
+	beq.w good
+	moveq #0, d1
+	moveq #0, d4
+	moveq #occurrences.SCOPE_EXIT, d5
+	bsr.w derivedOccurrence
+good
 	moveq #0, d0
-	move.l d2, d1
-	moveq #0, d2
-	jsr graph.line
-	bra.w endFileDerivedDone
-endFileDerivedOk
-	moveq #0, d0
-endFileDerivedDone
-	movem.l (sp)+, d1-d2/a0-a2
+done
+	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; endFileDerived
@@ -554,6 +662,9 @@ lineSet
 line	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.l Frame.LexerStatus(a5)
+	clr.l Frame.LexerOffset(a5)
+	clr.w Frame.DiagnosticTemplate(a5)
 	clr.l Frame.Used(a5)
 	movea.l Frame.Scratch(a5), a6
 	move.l a6, d0
@@ -586,14 +697,16 @@ done
 	.bend  ; line
 
 ; A0=session,A1=capture.Frame with Arena=caller-owned memory.Block.
-; Capture unbound TKVM rows and all VM candidate plans without binding names or
-; advancing scope/template/graph/line state. D0/CCR=status,D1=record handle;
+; Capture unbound TKVM rows, opaque spelling and raw whole-line PRVM recipes
+; without binding names or advancing scope/template/graph/line state. D0/CCR=status,D1=record handle;
 ; other registers preserved. Source is used only here, never by replayLine.
 captureLine	.block
 	.HOTSPOT_ENTER #HOTSPOT_CAPTURE_LINE
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #0
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.l Frame.LexerStatus(a5)
+	clr.l Frame.LexerOffset(a5)
 	movea.l a1, a4
 	movea.l Frame.Scratch(a5), a6
 	move.l a6, d0
@@ -614,27 +727,10 @@ captureLine	.block
 	move.l LINE_NUMBER(a6), capture.Frame.Line(a4)
 	move.w Frame.RootFile(a5), capture.Frame.RootFile(a4)
 	clr.w capture.Frame.Reserved(a4)
-	suba.w #memory.Block.Used+4, sp
-	movea.l sp, a0
-	clr.l memory.Block.Pointer(a0)
-	clr.l memory.Block.Capacity(a0)
-	clr.l memory.Block.Used(a0)
-	move.l a0, capture.Frame.Plans(a4)
 	bsr.w captureCandidates
-	bne.w releaseBad
+	bne.w bad
 	movea.l a4, a0
 	jsr capture.create
-	bra.w release
-releaseBad
-	moveq #1, d0
-	moveq #0, d1
-release
-	move.l d0, -(sp)
-	movea.l capture.Frame.Plans(a4), a0
-	jsr memory.release
-	move.l (sp)+, d0
-	clr.l capture.Frame.Plans(a4)
-	adda.w #memory.Block.Used+4, sp
 	bra.w done
 bad
 	moveq #1, d0
@@ -656,6 +752,10 @@ replayLine	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	clr.l Frame.Used(a5)
+	clr.w Frame.DiagnosticTemplate(a5)
+	clr.w Frame.WarningAnchors(a5)
+	clr.w Frame.OmitListingRow(a5)
+	clr.w Frame.ListingIncludeExtent(a5)
 	movea.l Frame.Scratch(a5), a6
 	move.l a6, d0
 	beq.w bad
@@ -672,12 +772,14 @@ replayLine	.block
 	clr.l Frame.Source(a5)
 	clr.l Frame.SourceBytes(a5)
 	move.l a4, CAPTURE_RECORD(a6)
+	move.l capture.Record.CodeEnd(a4), CODE_END(a6)
 	moveq #0, d1
 	move.w capture.Record.Line(a4), d1
 	move.l d1, LINE_NUMBER(a6)
 	move.l capture.Record.Origin(a4), Frame.Origin(a5)
 	moveq #0, d1
-	move.b capture.Record.RootFile(a4), d1
+	move.b capture.Record.SourceFlags(a4), d1
+	andi.w #capture.ROOT_FILE, d1
 	move.w d1, Frame.RootFile(a5)
 	moveq #0, d1
 	move.b capture.Record.Count(a4), d1
@@ -712,20 +814,54 @@ Origin	.long ?
 Names	.long ?
 Line	.long ?
 Root	.word ?
-Mode	.word ?
 FirstBound	.word ?
 FirstExplicit	.word ?
 BindingMode	.word ?
 .endstruct
 PREVIEW_BYTES = Preview.BindingMode+2
+PEEK_NUMERIC = 0
+PEEK_PLACEMENT = 1
+PEEK_AUTHORED_CALL = 2
 
 ; A0=session,A1=capture block,D1=handle,A2=disjoint MAX_LINE destination.
 ; Bind a numeric preview without executing semantics. D0/CCR=status,A1=preview,
 ; D1=bytes. Other registers preserved. Names may be interned by the binder;
 ; no scope, template, graph or known-value action is performed.
 previewCapture	.block
+	move.l d2, -(sp)
+	moveq #0, d2
+	bsr.w capturedPreview
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; previewCapture
+
+; A0=session,A1=capture block,D1=handle,A2=disjoint MAX_LINE destination.
+; D0/status,D2=authored lines replacing the call,D3=source cutoff boolean.
+; Borrow the capture for the initial argument plan. Acquisition is never run.
+previewAuthoredCall	.block
+	moveq #PEEK_AUTHORED_CALL, d2
+	bra.w capturedPreview
+	.bend  ; previewAuthoredCall
+
+; Same ABI as previewCapture. Lower only a physical .place with known exact
+; geometry names. The lexical borrow ends before returning to the capture owner.
+previewCapturedPlace	.block
+	move.l d2, -(sp)
+	moveq #1, d2
+	bsr.w capturedPreview
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; previewCapturedPlace
+
+	.priv
+; D2 selects a numeric preview or a scoped placement preview.
+capturedPreview	.block
 	.HOTSPOT_ENTER #HOTSPOT_CAPTURE_PREVIEW
-	movem.l d2-d7/a0/a2-a6, -(sp)
+	movem.l d4-d7/a0/a2-a6, -(sp)
+	move.l d2, -(sp)
+	move.l d3, -(sp)
 	suba.w #PREVIEW_BYTES, sp
 	movea.l a0, a5
 	movea.l Frame.Scratch(a5), a6
@@ -736,14 +872,24 @@ previewCapture	.block
 	move.l Frame.NameCount(a5), Preview.Names(sp)
 	move.l LINE_NUMBER(a6), Preview.Line(sp)
 	move.w Frame.RootFile(a5), Preview.Root(sp)
-	move.w Frame.PreviewMode(a5), Preview.Mode(sp)
 	move.w SCOPE_STATE+layout.State.FirstBound(a6), Preview.FirstBound(sp)
 	move.w SCOPE_STATE+layout.State.FirstExplicit(a6), Preview.FirstExplicit(sp)
 	move.w SCOPE_STATE+layout.State.PreviewBinding(a6), Preview.BindingMode(sp)
 	move.w #1, SCOPE_STATE+layout.State.PreviewBinding(a6)
-	move.w #1, Frame.PreviewMode(a5)
 	move.l a2, Frame.Output(a5)
+	cmpi.l #PEEK_PLACEMENT, d2
+	beq.w placement
 	bsr.w bindCapture
+	bne.w bound
+	cmpi.l #PEEK_AUTHORED_CALL, PREVIEW_BYTES+4(sp)
+	bne.w bound
+	bsr.w authoredCapture
+	move.l d2, PREVIEW_BYTES+4(sp)
+	move.l d3, PREVIEW_BYTES(sp)
+	bra.w bound
+placement
+	bsr.w previewPlace
+bound
 	move.l d0, d6
 	move.l Frame.Used(a5), d1
 	move.l Preview.Output(sp), Frame.Output(a5)
@@ -753,18 +899,220 @@ previewCapture	.block
 	move.l Preview.Line(sp), LINE_NUMBER(a6)
 	move.w Preview.Root(sp), Frame.RootFile(a5)
 	move.w Preview.BindingMode(sp), SCOPE_STATE+layout.State.PreviewBinding(a6)
-	move.w Preview.Mode(sp), Frame.PreviewMode(a5)
 	move.w Preview.FirstBound(sp), SCOPE_STATE+layout.State.FirstBound(a6)
 	move.w Preview.FirstExplicit(sp), SCOPE_STATE+layout.State.FirstExplicit(a6)
 	movea.l d7, a1
 	move.l d6, d0
 	adda.w #PREVIEW_BYTES, sp
-	movem.l (sp)+, d2-d7/a0/a2-a6
+	move.l (sp)+, d3
+	move.l (sp)+, d2
+	movem.l (sp)+, d4-d7/a0/a2-a6
 	tst.l d0
 	.HOTSPOT_LEAVE #HOTSPOT_CAPTURE_PREVIEW
 	rts
-	.bend  ; previewCapture
+	.bend  ; capturedPreview
 
+; A5=session,A6=scratch,A1=capture block,D1=handle. The owned writer,
+; lexical rows and bound identities already describe the call.
+; D0/status,D2=count,D3=cutoff. No execution or provider admission.
+authoredCapture	.block
+	move.l a0, -(sp)
+	movea.l a1, a0
+	jsr capture.resolve
+	bne.w done
+	moveq #PEEK_NUMERIC, d0
+	bsr.w authoredCall
+done
+	movea.l (sp)+, a0
+	rts
+	.bend  ; authoredCapture
+
+; A5=session,A6=scratch,D0=PEEK_* mode. Physical seed is A1=resolved capture.
+; Generated seed is D1=body offset. D0/status,D2=count,D3=cutoff.
+; D1=next body offset on success for a generated seed.
+authoredCall	.block
+	movem.l d4-d7/a0-a4, -(sp)
+	move.l d0, d7
+	move.l CAPTURE_RECORD(a6), -(sp)
+	move.l a1, CAPTURE_RECORD(a6)
+	lea MACRO_PLANS(a6), a0
+	move.l memory.Block.Used(a0), -(sp)
+	; The parent record's retained source may already be borrowed for display.
+	suba.w #WARNING_OBSERVATIONS-RAW_SOURCE, sp
+	movea.l a6, a0
+	adda.l #RAW_SOURCE, a0
+	movea.l sp, a1
+	move.l #WARNING_OBSERVATIONS-RAW_SOURCE, d0
+	bsr.w copyCaptureBytes
+	suba.w #templates.AUTHORED_STATE_BYTES, sp
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	movea.l sp, a1
+	jsr templates.beginAuthored
+	move.l Frame.Origin(a5), templates.State.Origin(a0)
+	tst.l d7
+	bne.w generatedSeed
+	bsr.w initialPlan
+	bne.w restore
+	clr.l CAPTURE_RECORD(a6)
+	bra.w seedReady
+generatedSeed
+	clr.l CAPTURE_RECORD(a6)
+	bsr.w clearRawSource
+	movea.l Frame.Output(a5), a1
+	lea SCOPE_STATE(a6), a2
+	moveq #1, d2
+	jsr templates.preview
+	bne.w restore
+	move.l d1, d7
+	tst.l d2
+	beq.w seedReady
+	bsr.w planExpandedCall
+	bne.w restore
+seedReady
+	moveq #-1, d5  ; the invocation replaces one authored source line
+	moveq #0, d6
+	bra.w invoke
+fetch
+	bsr.w clearRawSource
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	movea.l Frame.Output(a5), a1
+	lea SCOPE_STATE(a6), a2
+	jsr templates.next
+	bne.w restore
+	tst.l d1
+	beq.w counted
+	tst.l d6
+	bne.w credit
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	movea.l a6, a2
+	adda.l #TEMPLATE_STATE, a2
+	jsr templates.knownRole
+	cmpi.l #templates.ROLE_CALL, d0
+	bne.w classify
+	tst.w templates.State.LexicalReady(a2)
+	beq.w invoke
+	bsr.w planExpandedCall
+	bne.w restore
+invoke
+	movea.l Frame.Output(a5), a0
+	movea.l a6, a1
+	adda.l #TEMPLATE_STATE, a1
+	lea SCOPE_STATE(a6), a2
+	moveq #templates.ALL_ACTIVE, d0
+	jsr templates.line
+	bne.w restore
+	cmpi.l #templates.ACTION_INVOKE, d1
+	beq.w fetch
+	moveq #1, d0
+	bra.w restore
+classify
+	movea.l Frame.Output(a5), a1
+	moveq #0, d1
+	move.b writer.RecordHeader.Flags(a1), d1
+	move.l d1, d0
+	andi.w #writer.FLAG_PLAN, d0
+	beq.w classifyFileRow
+	; Normal template dispatch strips a call plan on ordinary rows.
+	; This preview owns the scratch row, so expose the same operand extent.
+	movea.l a1, a2
+	moveq #0, d0
+	move.b writer.RecordHeader.Length(a2), d0
+	addq.l #1, d0
+	cmpi.l #writer.RECORD_HEADER_BYTES+writer.PLAN_TOKEN_BYTES, d0
+	blo.w credit
+	adda.l d0, a1
+	lea 1-writer.PLAN_TOKEN_BYTES(a1), a0
+	cmpi.b #writer.MACRO_PLAN, -1(a0)
+	bne.w credit
+	moveq #writer.MACRO_PLAN, d0
+	jsr payloads.plan
+	bne.w credit
+	subq.b #writer.PLAN_TOKEN_BYTES, writer.RecordHeader.Length(a2)
+	andi.b #$ff-writer.FLAG_PLAN, writer.RecordHeader.Flags(a2)
+	movea.l a2, a1
+classifyFileRow
+	movea.l a5, a0
+	jsr classifyFile
+	bne.w credit  ; only valid authored include syntax establishes the cutoff
+	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d1
+	bne.w credit
+	moveq #1, d6
+credit
+	addq.l #1, d5
+	bvc.w fetch
+	moveq #1, d0
+	bra.w restore
+counted
+	move.l d7, d1
+	move.l d5, d2
+	move.l d6, d3
+	moveq #0, d0
+restore
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	movea.l sp, a1
+	jsr templates.endAuthored
+	adda.w #templates.AUTHORED_STATE_BYTES, sp
+	move.l d0, d4
+	movea.l sp, a0
+	movea.l a6, a1
+	adda.l #RAW_SOURCE, a1
+	move.l #WARNING_OBSERVATIONS-RAW_SOURCE, d0
+	bsr.w copyCaptureBytes
+	adda.w #WARNING_OBSERVATIONS-RAW_SOURCE, sp
+	move.l (sp)+, MACRO_PLANS+memory.Block.Used(a6)
+	move.l (sp)+, CAPTURE_RECORD(a6)
+	move.l d4, d0
+	movem.l (sp)+, d4-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; authoredCall
+
+; A0=Front,A1=capture block,D1=handle,A5=Front,A6=scratch,A2=writer buffer.
+; The surrounding preview owns Frame restoration; no selected lexical borrow
+; may be active during this call. D0/CCR=status; private scratch registers.
+previewPlace	.block
+	lea SCOPE_STATE(a6), a3
+	lea scopes.SECTION_STATE(a3), a4
+	tst.l sections.State.OutputLexical(a4)
+	bne.w bad
+	bsr.w bindCapture
+	bne.w bad
+	movea.l a1, a0
+	jsr capture.resolve
+	bne.w bad
+	move.l a1, d3
+	movea.l Frame.Output(a5), a0
+	movea.l a3, a1
+	jsr scopes.statementRole
+	cmpi.l #scopes.KEY_PLACE, d0
+	bne.w bad
+	move.l CAPTURE_RECORD(a6), -(sp)
+	move.l d3, CAPTURE_RECORD(a6)
+	bsr.w configureOutputLexical
+	move.l (sp)+, CAPTURE_RECORD(a6)
+	tst.l d0
+	bne.w clearBorrow
+	movea.l a4, a2
+	jsr sections.previewPlace
+	tst.l d0
+	bne.w clearBorrow
+	move.l #writer.PLACE_RECORD_BYTES, Frame.Used(a5)
+	bra.w clearBorrow
+bad
+	moveq #1, d0
+	; A pre-existing borrow was never touched.
+	rts
+clearBorrow
+	clr.l sections.State.OutputLexical(a4)
+	tst.l d0
+	rts
+	.bend  ; previewPlace
+
+	.pub
 ; A0=session,A1=capture memory.Block,D1=record handle. Materialize only the
 ; writer record with the current binder. No plans/templates/scope semantics or
 ; line advancement. D0/CCR=status; other registers preserved. Used/NameCount
@@ -789,7 +1137,8 @@ bindCapture	.block
 	move.l d1, LINE_NUMBER(a6)
 	move.l capture.Record.Origin(a4), Frame.Origin(a5)
 	moveq #0, d1
-	move.b capture.Record.RootFile(a4), d1
+	move.b capture.Record.SourceFlags(a4), d1
+	andi.w #capture.ROOT_FILE, d1
 	move.w d1, Frame.RootFile(a5)
 	moveq #0, d0
 	move.b capture.Record.Count(a4), d0
@@ -836,6 +1185,52 @@ done
 	tst.l d0
 	rts
 	.bend  ; bindCapture
+
+; Same selected-capture ABI as bindCapture, with an original lexical borrow for
+; synchronous configuration dispatch. The configuration owner clears the borrow
+; on advance/error; the pure binder remains available for acquisition/previews.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: facade
+bindCaptureWithSyntax	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a5
+	movea.l Frame.Scratch(a5), a6
+	move.l a6, d0
+	beq.w noScratch
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+	bsr.w bindCapture
+	bne.w bad
+	movea.l a1, a0
+	jsr capture.resolve
+	bne.w bad
+	move.l CAPTURE_RECORD(a6), -(sp)
+	move.l a1, CAPTURE_RECORD(a6)
+	bsr.w configureOutputLexical
+	move.l (sp)+, CAPTURE_RECORD(a6)
+	tst.l d0
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+noScratch
+	clr.l Frame.Used(a5)
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; bindCaptureWithSyntax
+
+; A0=active frontend. A1=borrowed physical record or zero during expansion.
+; No view survives the active replay callback. Registers and CCR preserved.
+physicalCapture	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	movea.l CAPTURE_RECORD(a0), a1
+	movea.l (sp)+, a0
+	rts
+	.bend  ; physicalCapture
 	.priv
 
 ; A0=owned capture input,A1=disjoint scratch destination,D0=bytes.
@@ -863,32 +1258,21 @@ done
 	rts
 	.bend  ; copyCaptureBytes
 
-; A4=capture request,A5=session,A6=scratch. Candidate grammar failures remain
-; outcomes until contextual replay selects a role. Allocation failure aborts.
+; A4=capture request,A5=session,A6=scratch. Only whole-line fragment
+; candidates run at acquisition; call/header grammar waits for contextual replay.
 captureCandidates	.block
 	.HOTSPOT_ENTER #HOTSPOT_CANDIDATE_ACQUISITION
 	movem.l d1-d7/a0-a4, -(sp)
-	suba.w #(TOKEN_CAPACITY+1)*2, sp
-	movea.l sp, a0
+	cmpi.l #CAPTURE_INACTIVE, Frame.CaptureMode(a5)
+	bne.w selected
+	move.l #capture.LINE_ABSENT, capture.Frame.LineStatus(a4)
+	clr.l capture.Frame.RecipeCount(a4)
 	moveq #0, d0
-identityMap
-	move.w d0, (a0)+
-	addq.w #1, d0
-	cmpi.w #TOKEN_CAPACITY+1, d0
-	blo.w identityMap
-	moveq #1, d4
-	bsr.w captureCandidate
-	bne.w bad
-	move.l d5, capture.Frame.CallStatus(a4)
-	move.l d6, capture.Frame.CallHandle(a4)
-	move.l d7, capture.Frame.CallRecipeStatus(a4)
-	moveq #2, d4
-	bsr.w captureCandidate
-	bne.w bad
-	move.l d5, capture.Frame.HeaderStatus(a4)
-	move.l d6, capture.Frame.HeaderHandle(a4)
-	; Capture candidate plans for the same VM-token predicate used on replay.
-	moveq #1, d5
+	bsr.w captureSpelling
+	bra.w restored
+selected
+	; Acquire raw recipes for the same VM-token predicate used on replay.
+	moveq #capture.LINE_ABSENT, d5
 	moveq #0, d6
 	lea TOKENS(a6), a0
 	move.l capture.Frame.Count(a4), d0
@@ -902,15 +1286,17 @@ identityMap
 	bsr.w namedFragmentCandidate
 	tst.l d0
 	bne.w lineSelected
-	tst.l Frame.CaptureBody(a5)
-	beq.w lineReady
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	bne.w lineReady
+	tst.l Frame.PreserveSource(a5)
+	bne.w plainBody
 	tst.l capture.Frame.Count(a4)
 	beq.w lineReady  ; blank/comment-only bodies have no matching facets
+plainBody
 	moveq #FRAGMENT_NONE, d0  ; whole-line body without a substitution marker
 lineSelected
 	move.l d0, d2  ; candidate role survives until fragment selection
 lineCandidate
-	moveq #3, d4
 	bsr.w captureCandidate
 	bne.w bad
 	tst.l d7
@@ -918,104 +1304,156 @@ lineCandidate
 	moveq #capture.LINE_INVALID, d5  ; retained fragment plans require valid recipes
 lineReady
 	move.l d5, capture.Frame.LineStatus(a4)
-	move.l d6, capture.Frame.LineHandle(a4)
+	move.l d6, capture.Frame.RecipeCount(a4)
+	bsr.w captureSpelling
+	bne.w bad
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	adda.w #(TOKEN_CAPACITY+1)*2, sp
+restored
 	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	.HOTSPOT_LEAVE #HOTSPOT_CANDIDATE_ACQUISITION
 	rts
 	.bend  ; captureCandidates
 
-; A4=capture request,A5=session,A6=scratch,D4=candidate kind.
-; Identity map is at caller SP. D5=descriptor status,D6=handle,D7=recipe status;
+; A4=capture request,A5=session,A6=scratch. Retain opaque suffix bytes;
+; head-selection failure conservatively retains all code, without publishing an error.
+; D0/CCR=status; other registers preserved. Spelling is borrowed until create.
+captureSpelling	.block
+	movem.l d1-d7/a0-a3, -(sp)
+	move.l CODE_END(a6), capture.Frame.CodeEnd(a4)
+	move.l CODE_END(a6), d7
+	move.l d7, d6
+	move.l capture.Frame.Count(a4), d1
+	move.l capture.Frame.LexemeBytes(a4), d3
+	bsr.w configureWriter
+	bsr.w selectHeadPolicy
+	bne.w wholeCode
+	moveq #0, d0
+	move.w writer.Frame.HeadToken(a0), d0
+	tst.l capture.Frame.Count(a4)
+	beq.w suffixReady
+	cmpi.w #tokens.KIND_REGISTER, TOKENS+writer.Token.Kind(a6)
+	bhi.w headExtentReady
+	; Column labels and indented assignments may publish declarations.
+	tst.w d0
+	bne.w wholeCode
+	cmpi.l #2, capture.Frame.Count(a4)
+	blo.w headExtentReady
+	move.w TOKENS+writer.TOKEN_BYTES+writer.Token.Kind(a6), d1
+	cmpi.w #tokens.KIND_DOT, d1
+	beq.w wholeCode
+	cmpi.w #tokens.KIND_OP_EQ, d1
+	beq.w wholeCode
+	cmpi.w #tokens.KIND_QUESTION, d1
+	beq.w wholeCode
+headExtentReady
+	cmp.l capture.Frame.Count(a4), d0
+	bhs.w suffixReady
+	mulu.w #writer.TOKEN_BYTES, d0
+	lea TOKENS(a6), a1
+	adda.l d0, a1
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a1)
+	bne.w suffixReady
+	; Advance past the dot and the complete logical name, including its recipe.
+	adda.w #writer.TOKEN_BYTES, a1
+	lea TOKENS(a6), a2
+	move.l capture.Frame.Count(a4), d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	adda.l d0, a2
+	cmpa.l a2, a1
+	bhs.w wholeCode
+	moveq #1, d0
+	move.w writer.Token.Reserved(a1), d1
+	andi.w #tokenizer.TOKEN_RECIPE_INVALID, d1
+	bne.w wholeCode
+	move.w writer.Token.Reserved(a1), d1
+	andi.w #tokenizer.TOKEN_RECIPE_VALID, d1
+	beq.w headExtent
+	move.l writer.Token.Offset(a1), d1
+	add.l writer.Token.Length(a1), d1
+	bcs.w wholeCode
+	cmp.l capture.Frame.LexemeBytes(a4), d1
+	bhs.w wholeCode
+	lea LEXEMES(a6), a0
+	moveq #0, d0
+	move.b 0(a0, d1.l), d0
+	beq.w wholeCode
+headExtent
+	mulu.w #writer.TOKEN_BYTES, d0
+	adda.l d0, a1
+	cmpa.l a2, a1
+	bhi.w wholeCode
+	beq.w suffixReady
+	move.l writer.Token.Start(a1), d6
+	subq.l #1, d6
+	bcs.w wholeCode
+	cmp.l d7, d6
+	bls.w suffixReady
+wholeCode
+	moveq #0, d6
+suffixReady
+	cmpi.l #capture.LINE_READY, capture.Frame.LineStatus(a4)
+	beq.w wholeSource
+	tst.l Frame.PreserveSource(a5)
+	beq.w selectedSuffix
+wholeSource
+	moveq #0, d6
+	move.l Frame.SourceBytes(a5), d7
+selectedSuffix
+	move.l d6, capture.Frame.CopyStart(a4)
+	sub.l d6, d7
+	move.l d7, capture.Frame.CopyBytes(a4)
+	movea.l Frame.Source(a5), a0
+	adda.l d6, a0
+	move.l a0, capture.Frame.Spelling(a4)
+	moveq #0, d0
+	movem.l (sp)+, d1-d7/a0-a3
+	rts
+	.bend  ; captureSpelling
+
+; A4=capture request,A5=session,A6=scratch. Retain a whole-line candidate.
+; D5=descriptor status,D6=raw recipe count,D7=recipe status;
 ; D0/CCR=allocation/capture status. Other registers preserved.
 captureCandidate	.block
-	movea.l sp, a0
-	addq.l #4, a0  ; skip BSR return address to caller identity map
 	movem.l d1-d4/a0-a4, -(sp)
 	moveq #0, d6
 	moveq #0, d7
-	cmpi.l #3, d4
-	beq.w lineRows
-	bsr.w sourceDescriptors
-	move.l d0, d5
-	bne.w candidateReady
-	tst.l d1
-	bne.w rowsReady
-	moveq #1, d5  ; successful grammar no-match has no candidate plan
-	bra.w candidateReady
-lineRows
-	lea MACRO_EVENTS(a6), a1
-	movea.l a1, a0
-	moveq #macro_plans.ROW_BYTES/4-1, d0
-clearRow
-	clr.l (a0)+
-	dbra d0, clearRow
-	move.w #parser_abi.PRVM_RESULT_MACRO_LINE, macro_plans.Row.Kind(a1)
-	move.l capture.Frame.Count(a4), macro_plans.Row.PackedEnd(a1)
-	move.l Frame.SourceBytes(a5), macro_plans.Row.SpellingEnd(a1)
-	moveq #1, d1
-	moveq #0, d5
-rowsReady
-	lea MACRO_FRAME(a6), a0
-	move.l d1, macro_plans.Frame.Count(a0)
-	move.l capture.Frame.Plans(a4), macro_plans.Frame.Arena(a0)
-	lea MACRO_EVENTS(a6), a1
-	move.l a1, macro_plans.Frame.Events(a0)
-	move.l Frame.Source(a5), macro_plans.Frame.Source(a0)
-	move.l Frame.SourceBytes(a5), macro_plans.Frame.SourceBytes(a0)
-	; Saved A0 is the caller's identity map (D1-D4 precede it on stack).
-	move.l 16(sp), macro_plans.Frame.PackedMap(a0)
-	move.l capture.Frame.Count(a4), macro_plans.Frame.TokenCount(a0)
-	clr.l macro_plans.Frame.RecipeEvents(a0)
-	clr.l macro_plans.Frame.RecipeCount(a0)
-	cmpi.l #2, d4
-	beq.w createCandidate
-	bsr.w captureFragments
-	move.l d0, d7
+	bsr.w physicalLineRecipe
 	bne.w failedRecipes
-	cmpi.l #3, d4
-	bne.w createCandidate
+	move.l macro_plans.Frame.RecipeCount(a0), d6
+	movea.l macro_plans.Frame.RecipeEvents(a0), a1
+	move.l a1, capture.Frame.Recipes(a4)
+	movea.l a1, a0
+	move.l d6, d0
+	move.l Frame.SourceBytes(a5), d1
+	jsr macro_plans.validateRecipeRows
+	bne.w failedRecipes
 	cmpi.l #FRAGMENT_NUMERIC, d2
-	bne.w createCandidate
-	move.l a0, -(sp)
-	move.l macro_plans.Frame.RecipeCount(a0), d0
-	movea.l macro_plans.Frame.RecipeEvents(a0), a0
+	bne.w candidateReady
+	move.l d6, d0
 	moveq #0, d1
 	move.l capture.Frame.Count(a4), d2
 	bsr.w numericSuffixOverlap
-	movea.l (sp)+, a0
 	tst.l d0
-	beq.w createCandidate
-	tst.l Frame.CaptureBody(a5)
-	bne.w createCandidate
-	moveq #capture.LINE_ABSENT, d5  ; ordinary numeric lines retain no plan
-	bra.w candidateReady
+	beq.w candidateReady
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	beq.w candidateReady
+	moveq #capture.LINE_ABSENT, d5
+	moveq #0, d6
+	bra.w ready
 failedRecipes
-	cmpi.l #3, d4
-	bne.w discardRecipes
 	moveq #capture.LINE_INVALID, d5
-	bra.w candidateReady
-discardRecipes
-	clr.l macro_plans.Frame.RecipeEvents(a0)
-	clr.l macro_plans.Frame.RecipeCount(a0)
-createCandidate
-	jsr macro_plans.create
-	bne.w bad
-	move.l d1, d6
+	moveq #0, d6
+	bra.w ready
 candidateReady
+	moveq #capture.LINE_READY, d5
+ready
 	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
 	movem.l (sp)+, d1-d4/a0-a4
-	tst.l d0
 	rts
 	.bend  ; captureCandidate
 
@@ -1038,7 +1476,13 @@ tokenizeLine	.block
 	move.l PROGRAM_BYTES(a6), d3
 	.MEMORY_STAGE #2
 	jsr tokenizer.tkvmRun68000
-	bne.w bad
+	move.l d4, CODE_END(a6)
+	tst.l d0
+	beq.w tokenized
+	move.l d0, Frame.LexerStatus(a5)
+	move.l d2, Frame.LexerOffset(a5)
+	bra.w bad
+tokenized
 	.MEMORY_STAGE #3
 	moveq #0, d0
 	bra.w done
@@ -1078,12 +1522,20 @@ lowerTokens	.block
 	.MEMORY_DETAIL_END #4
 	bne.w failed
 templateDispatch
+	movea.l a6, a1
+	adda.l #TEMPLATE_STATE, a1
+	clr.l templates.State.DisplayName(a1)
+	clr.l templates.State.DisplayNameBytes(a1)
+	clr.l templates.State.DisplayNameToken(a1)
+	bsr.w setTemplateCallSpelling
+	move.l Frame.Origin(a5), templates.State.Origin(a1)
+	bsr.w templateListingInput
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_STATEMENT_STORE
 	bsr.w statementLine
 	.ASSEMBLY_FAILURE_STAGE PreparationInput+PreparationPosition.Status, d0
 	bne.w failed
 	cmpi.w #statements.ACTION_CONSUMED, d1
-	beq.w segmentConsumed
+	beq.w statementConsumed
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_STATEMENT_CALL
 	bsr.w statementInvoke
 	.ASSEMBLY_FAILURE_STAGE PreparationInput+PreparationPosition.Status, d0
@@ -1095,21 +1547,23 @@ templateDispatch
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
 	lea SCOPE_STATE(a6), a2
-	moveq #0, d0
-	movea.l a6, a0
-	adda.l #CONDITION_STATE, a0
-	move.w conditionals.State.Active(a0), d0
-	movea.l Frame.Output(a5), a0
-	move.l Frame.Origin(a5), templates.State.Origin(a1)
+	bsr.w templateActivity
 	.MEMORY_DETAIL_BEGIN #5
 	jsr templates.line
 	.MEMORY_DETAIL_END #5
 	bne.w failed
-	cmpi.w #1, d1
-	beq.w segmentConsumed
-	cmpi.w #2, d1
+	clr.l templates.State.ListingLine(a1)
+	cmpi.w #templates.ACTION_CONSUMED, d1
+	beq.w templateConsumed
+	cmpi.w #templates.ACTION_INVOKE, d1
 	bne.w process
 templateExpanded
+	tst.l Frame.PreserveSource(a5)
+	beq.w expansionReady
+	move.w #1, Frame.OmitListingRow(a5)
+expansionReady
+	moveq #0, d0
+	bsr.w observeListingInvocation
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	movea.l Frame.Output(a5), a1
@@ -1119,24 +1573,32 @@ templateExpanded
 	.MEMORY_DETAIL_END #6
 	bne.w failed
 	tst.l d1
-	beq.w segmentConsumed
+	beq.w emptyPrepared
 	bsr.w expandRecord
 	bne.w failed
 	tst.w Frame.SourcePending(a5)
 	bne.w expansionPublished  ; suspended include owns the next publication
+	tst.l Frame.HiddenListingRow(a5)
+	bne.w expansionPublished  ; a selected control may publish only a count
 	tst.l Frame.Used(a5)
-	beq.w segmentConsumed
+	beq.w emptyPrepared
 expansionPublished
 	addq.l #1, LINE_NUMBER(a6)
 	moveq #0, d0
 	bra.w done
 process
+	movea.l a5, a3
 	bsr.w processRecord
 	bne.w failed
 	addq.l #1, LINE_NUMBER(a6)
 	moveq #0, d0
 	bra.w done
-segmentConsumed
+statementConsumed
+	clr.l templates.State.ListingLine(a1)
+templateConsumed
+	; Rust omits template definitions from the display sequence.
+	move.w #1, Frame.OmitListingRow(a5)
+emptyPrepared
 	movea.l Frame.Output(a5), a0
 	move.b #3, (a0)
 	clr.b 1(a0)
@@ -1157,70 +1619,62 @@ checked
 	rts
 	.bend  ; lowerTokens
 
-; A0=initialized writer Frame,A5=session. Run package PRVM over the unbound
-; logical prefix and pass its physical head index to the generic writer.
-; D0/CCR=status,D1=record bytes; preserves other registers.
-writeWithHeadPolicy	.block
-	bsr.w selectHeadPolicy
-	bne.w done
-	jsr writer.writeLine
-done
-	tst.l d0
-	rts
-	.bend  ; writeWithHeadPolicy
-
-; A0=writer Frame. Select its numeric head using the package PRVM policy;
-; no writer or binder runs. D0/CCR=status; other registers except D1 preserved.
-selectHeadPolicy	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	suba.w #HEAD_WORK_BYTES, sp
+; A0=writer Frame,A1=output rows,A2=boundary map,D0=logical row limit,
+; D1=physical prefix end whose TKVM recipes are collapsed. Other rows are copied.
+; D0/CCR=status,D1=logical count; other registers preserved. No names are bound.
+logicalTokenView	.block
+	movem.l d2-d7/a0-a4, -(sp)
+	move.l d1, -(sp)
+	move.l d0, d3
 	movea.l a0, a4
+	movea.l a2, a3
+	movea.l a1, a2
 	move.l writer.Frame.Count(a4), d7
 	cmpi.l #TOKEN_CAPACITY, d7
-	bhi.w headBad
+	bhi.w bad
 	move.l d7, d0
 	mulu.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, d0
 	cmp.l writer.Frame.TokenBytes(a4), d0
-	bhi.w headBad
+	bhi.w bad
 	movea.l writer.Frame.Tokens(a4), a1
-	lea HEAD_TOKENS(sp), a2
-	lea HEAD_MAP(sp), a3
 	clr.l d5
 	clr.l d6
 	clr.w (a3)+
-headView
-	cmpi.l #2, d5
-	bcc.w headViewReady
+next
+	cmp.l d3, d5
+	bcc.w ready
 	cmp.l d7, d6
-	bcc.w headViewReady
+	bcc.w ready
 	moveq #1, d4
+	cmp.l (sp), d6
+	bcc.w copy
 	move.w writer.Token.Reserved(a1), d0
 	andi.w #tokenizer.TOKEN_RECIPE_INVALID, d0
-	bne.w headBad
+	bne.w bad
 	move.w writer.Token.Reserved(a1), d0
 	andi.w #tokenizer.TOKEN_RECIPE_VALID, d0
-	beq.w headCopy
+	beq.w copy
 	move.l writer.Token.Offset(a1), d0
 	cmp.l writer.Frame.LexemeBytes(a4), d0
-	bhi.w headBad
+	bhi.w bad
 	move.l writer.Frame.LexemeBytes(a4), d1
 	sub.l d0, d1
 	move.l writer.Token.Length(a1), d2
 	cmp.l d1, d2
-	bhi.w headBad
+	bhi.w bad
 	sub.l d2, d1
 	cmpi.l #2, d1
-	blo.w headBad
+	blo.w bad
 	add.l d2, d0
 	movea.l writer.Frame.Lexemes(a4), a0
 	moveq #0, d4
 	move.b 0(a0, d0.l), d4
-	beq.w headBad
+	beq.w bad
 	move.l d7, d0
 	sub.l d6, d0
 	cmp.l d0, d4
-	bhi.w headBad
-headCopy
+	bhi.w bad
+copy
 	move.l writer.Token.Kind(a1), d0
 	move.l d0, writer.Token.Kind(a2)
 	move.l writer.Token.Start(a1), d0
@@ -1242,7 +1696,135 @@ headCopy
 	adda.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, a2
 	add.l #parser_abi.PRVM_TOKEN_RECORD_SIZE, d0
 	adda.l d0, a1
-	bra.w headView
+	bra.w next
+ready
+	move.l d5, d1
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+	moveq #0, d1
+done
+	addq.l #4, sp
+	movem.l (sp)+, d2-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; logicalTokenView
+
+; A0=initialized writer Frame,A5=session. Run package PRVM over the unbound
+; logical prefix and pass its physical head index to the generic writer.
+; D0/CCR=status,D1=record bytes; preserves other registers.
+writeWithHeadPolicy	.block
+	bsr.w selectHeadPolicy
+	bne.w done
+	bsr.w resolveAttachedHead
+	jsr writer.writeLine
+done
+	tst.l d0
+	rts
+	.bend  ; writeWithHeadPolicy
+
+; A0=configured writer Frame,A5=session,A6=scratch. Resolve only a contiguous
+; physical instruction-head spelling witnessed by a qualified package row.
+; Preserve all registers; no source-symbol bindings or token rewrites.
+resolveAttachedHead	.block
+	movem.l d0-d5/a0-a4, -(sp)
+	movea.l a0, a4
+	clr.l writer.Frame.AttachedHead(a4)
+	moveq #0, d4
+	move.w writer.Frame.HeadToken(a4), d4
+	move.l writer.Frame.Count(a4), d0
+	cmpi.l #2, d0
+	blo.w done
+	subq.l #2, d0
+	cmp.l d0, d4
+	bhi.w done
+	move.l d4, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	movea.l writer.Frame.Tokens(a4), a2
+	adda.l d0, a2
+	lea writer.TOKEN_BYTES(a2), a3
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a2)
+	bne.w done
+	tst.w d4
+	beq.w identifier
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind-writer.TOKEN_BYTES(a2)
+	beq.w done
+identifier
+	move.w writer.Token.Reserved(a2), d0
+	andi.w #tokenizer.TOKEN_RECIPE_VALID+tokenizer.TOKEN_RECIPE_INVALID, d0
+	bne.w done
+	cmpi.w #tokens.KIND_OP_PLUS, writer.Token.Kind(a3)
+	bne.w done
+	move.w writer.Token.Reserved(a3), d0
+	andi.w #tokenizer.TOKEN_RECIPE_VALID+tokenizer.TOKEN_RECIPE_INVALID, d0
+	bne.w done
+	move.l writer.Token.End(a2), d0
+	cmp.l writer.Token.Start(a3), d0
+	bne.w done
+	cmpi.l #1, writer.Token.Length(a3)
+	bne.w done
+	move.l writer.Token.Offset(a2), d4
+	move.l writer.Frame.LexemeBytes(a4), d0
+	sub.l d4, d0
+	bcs.w done
+	move.l writer.Token.Length(a2), d5
+	beq.w done
+	; Leave one readable byte for the punctuation after the identifier.
+	cmp.l d0, d5
+	bhs.w done
+	move.l d4, d0
+	add.l d5, d0
+	cmp.l writer.Token.Offset(a3), d0
+	bne.w done
+	movea.l writer.Frame.Lexemes(a4), a0
+	adda.l d4, a0
+	move.l d5, d0
+	addq.l #1, d0
+	movea.l a6, a1
+	bsr.w lookupPackage
+	bne.w done
+	tst.b d2
+	beq.w done
+	movea.l Frame.Package(a5), a2
+	move.l package.Header.RowCount(a2), d4
+	adda.l package.Header.Rows(a2), a2
+row
+	tst.l d4
+	beq.w done
+	cmp.w package.Row.Name(a2), d1
+	bne.w next
+	cmp.b package.Row.Qualifier(a2), d2
+	beq.w found
+next
+	adda.w #package.ROW_BYTES, a2
+	subq.l #1, d4
+	bra.w row
+found
+	; A separate present bit lets name zero and any byte qualifier round-trip.
+	andi.l #$ff, d2
+	ori.w #$100, d2
+	swap d2
+	move.w d1, d2
+	move.l d2, writer.Frame.AttachedHead(a4)
+done
+	movem.l (sp)+, d0-d5/a0-a4
+	rts
+	.bend  ; resolveAttachedHead
+
+; A0=writer Frame. Select its numeric head using the package PRVM policy;
+; no writer or binder runs. D0/CCR=status; other registers except D1 preserved.
+selectHeadPolicy	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	suba.w #HEAD_WORK_BYTES, sp
+	movea.l a0, a4
+	lea HEAD_TOKENS(sp), a1
+	lea HEAD_MAP(sp), a2
+	moveq #2, d0
+	move.l writer.Frame.Count(a4), d1
+	bsr.w logicalTokenView
+	bne.w headBad
+	move.l d1, d5
 headViewReady
 	lea HEAD_REQUEST(sp), a0
 	movea.l a0, a1
@@ -1250,8 +1832,8 @@ headViewReady
 headClear
 	clr.l (a1)+
 	dbra d0, headClear
+	clr.w (a1)
 	move.l #parser_abi.PRVM_MAGIC_OPRP, parser_abi.PRVM_FRAME_MAGIC(a0)
-	move.w #parser_abi.PRVM_ABI_VERSION_V1, parser_abi.PRVM_FRAME_ABI_VERSION(a0)
 	move.w #parser_abi.PRVM_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #parser_abi.PRVM_ENTRY_KIND_OPASM_STATEMENT, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
 	moveq #0, d0
@@ -1284,7 +1866,6 @@ headClear
 	lea HEAD_EXPR(sp), a1
 	move.l a1, parser_abi.PRVM_FRAME_EXPR_REQUEST_PTR(a0)
 	move.l #parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE, parser_abi.PRVM_FRAME_EXPR_REQUEST_SIZE(a0)
-	move.l #parser_abi.PRVM_PARSER_CONTRACT_VERSION_V2, parser_abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l #16, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr parser_runtime.prvmRun68000
@@ -1342,9 +1923,9 @@ namedFragmentCandidate	.block
 next
 	cmpi.l #2, d1
 	blo.w ordinary
-	cmpi.w #tokenizer.TK_KIND_DOT, writer.Token.Kind(a0)
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a0)
 	bne.w advance
-	cmpi.w #tokenizer.TK_KIND_IDENTIFIER, writer.Token.Kind+tokenizer.TOKEN_RECORD_SIZE(a0)
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind+tokenizer.TOKEN_RECORD_SIZE(a0)
 	beq.w selected
 advance
 	adda.w #tokenizer.TOKEN_RECORD_SIZE, a0
@@ -1395,7 +1976,9 @@ noStatePlan
 	move.l package.Header.TextPlanBytes(a1), writer.Frame.TextPlanBytes(a0)
 	move.w package.Header.ResDirective(a1), writer.Frame.WidthDirective(a0)
 	move.w package.Header.EmitDirective(a1), writer.Frame.DataWidthDirective(a0)
+	move.w package.Header.FillDirective(a1), writer.Frame.FillWidthDirective(a0)
 	clr.w writer.Frame.HeadToken(a0)
+	clr.l writer.Frame.AttachedHead(a0)
 	move.l #bindMember, writer.Frame.MemberBinder(a0)
 	lea PACKED_MAP(a6), a1
 	move.l a1, writer.Frame.PackedMap(a0)
@@ -1420,9 +2003,9 @@ candidate
 	move.w writer.Token.Reserved(a0), d0
 	andi.w #tokenizer.TOKEN_RECIPE_INVALID, d0
 	bne.w composedCandidate
-	cmpi.w #tokenizer.TK_KIND_STRING, writer.Token.Kind(a0)
+	cmpi.w #tokens.KIND_STRING, writer.Token.Kind(a0)
 	beq.w stringCandidate
-	cmpi.w #tokenizer.TK_KIND_NUMBER, writer.Token.Kind(a0)
+	cmpi.w #tokens.KIND_NUMBER, writer.Token.Kind(a0)
 	bne.w next
 	cmpi.l #1, writer.Token.Length(a0)
 	bls.w next
@@ -1476,28 +2059,12 @@ candidateReady
 	tst.l capture.Record.LineStatus(a1)
 	bne.w ordinary
 retainedProof
-	move.l capture.Record.LineHandle(a1), d6
-	beq.w bad
-	suba.w #memory.Block.Used+4, sp
-	jsr capture.planView
-	move.l a0, memory.Block.Pointer(sp)
-	move.l d0, memory.Block.Capacity(sp)
-	move.l d0, memory.Block.Used(sp)
-	movea.l sp, a0
-	move.l d6, d1
-	jsr macro_plans.recipeView
-retainedRows
-	move.l d0, d5
-	movea.l a1, a0
-	move.l d1, d0
-	move.l d2, d1
+	moveq #1, d6  ; selected retained input, independent of recipe count
+	jsr capture.recipeView
+	moveq #0, d1
 	move.l d7, d2
-	tst.l d5
-	bne.w capturedProof
 	bsr.w retainedSuffixOverlap
 	move.l d0, d5
-capturedProof
-	adda.w #memory.Block.Used+4, sp
 	cmpi.l #macro_plans.RECIPE_INVALID, d5
 	beq.w bad
 	tst.l d5
@@ -1520,6 +2087,7 @@ selected
 	bsr.w configureWriter
 	bsr.w selectHeadPolicy
 	bne.w bad
+	bsr.w resolveAttachedHead
 	moveq #0, d4
 	move.w writer.Frame.HeadToken(a0), d4
 	cmp.l d7, d4
@@ -1530,8 +2098,11 @@ selected
 	lea TOKENS(a6), a1
 	adda.l d0, a1
 	addq.l #1, d4
+	tst.l writer.Frame.AttachedHead(a0)
+	bne.w twoHeadTokens
 	cmpi.w #parser_abi.PRVM_TOKEN_KIND_DOT, writer.Token.Kind(a1)
 	bne.w headReady
+twoHeadTokens
 	addq.l #1, d4
 	bra.w headReady
 noHead
@@ -1567,7 +2138,7 @@ mapTail
 	tst.l d6
 	beq.w createPhysical
 	moveq #0, d4
-	bsr.w bindCapturedPlan
+	bsr.w createCapturedRecipe
 	bne.w bad
 	bra.w append
 createPhysical
@@ -1619,15 +2190,43 @@ fragmentLinePlan	.block
 	lea SCOPE_STATE(a6), a1
 	jsr templates.role
 	tst.l d0
+	beq.w bodyLine
+	cmpi.l #templates.ROLE_CALL, d0
 	bne.w ready
+	tst.l Frame.PreserveSource(a5)
+	beq.w ready
+	moveq #0, d7  ; expand the whole nested call, including its source spelling
+	bra.w capture
+bodyLine
 	movea.l Frame.Output(a5), a0
 	cmpi.b #writer.RECORD_HEADER_BYTES-1, writer.RecordHeader.Length(a0)
-	beq.w ready  ; no substantive body token needs invocation facets
+	bne.w substantive
+	tst.l Frame.PreserveSource(a5)
+	beq.w ready
+	bra.w optionalCapture
+substantive
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr scopes.statementRole
+	bsr.w requiresLexicalView
+	bne.w requiredLexical
+	bsr.w structuredStateHead
+	beq.w requiredLexical
 	lea TOKENS(a6), a0
 	move.l LINE_FRAME+writer.Frame.Count(a6), d0
 	bsr.w bodyFragmentCandidate
 	tst.l d0
 	bne.w candidateReady
+	movea.l Frame.Output(a5), a0
+	movea.l Frame.Package(a5), a1
+	jsr nameObservations.demand
+	bne.w bad
+	tst.l d1
+	beq.w textNameCandidate
+requiredLexical
+	moveq #FRAGMENT_STRING, d0
+	bra.w candidateReady
+textNameCandidate
 	; Encoding-name formals must be rebound after textual substitution,
 	; even when the original line contains no string literal.
 	bsr.w textNameBody
@@ -1643,7 +2242,7 @@ candidateReady
 	movea.l d0, a0
 	cmpi.l #capture.LINE_ABSENT, capture.Record.LineStatus(a0)
 	bne.w capture
-	tst.l capture.Record.LineHandle(a0)
+	tst.l capture.Record.RecipeCount(a0)
 	bne.w bad
 	bra.w optionalCapture  ; numeric text may still be a future statement capture
 optionalCapture
@@ -1656,29 +2255,38 @@ capture
 	tst.l CAPTURE_RECORD(a6)
 	beq.w physicalCapture
 	moveq #0, d4  ; retained whole-line fragment recipe
-	bsr.w bindCapturedPlan
+	bsr.w createCapturedRecipe
 	bne.w bad
 	bra.w selectedBodyPlan
 physicalCapture
 	.MEMORY_TEMPLATE_WORK #11, #1
 	bsr.w physicalLineRecipe
 	bne.w bad
+	bsr.w addTemplatePlanSpelling
 	jsr macro_plans.create
 	bne.w bad
 selectedBodyPlan
 	tst.l d7
 	beq.w appendCaptured
 	cmpi.l #2, d7
-	beq.w appendCaptured
+	beq.w optionalHeadPlan
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_FRAGMENT_SUFFIX
 	bsr.w numericSuffixPlan
 	cmpi.l #SUFFIX_ABSENT, d0
 	bne.w suffixSelected
 	moveq #2, d7
-	bra.w appendCaptured
+	bra.w optionalHeadPlan
 suffixSelected
 	tst.l d0
 	bne.w bad
+	bra.w appendCaptured
+optionalHeadPlan
+	bsr.w substitutedHeadPlan
+	cmpi.l #SUFFIX_ABSENT, d0
+	beq.w appendCaptured
+	tst.l d0
+	bne.w bad
+	moveq #0, d7  ; actual head substitution requires the existing raw recipe
 appendCaptured
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_FRAGMENT_APPEND
 	lea LINE_FRAME(a6), a0
@@ -1691,6 +2299,7 @@ appendCaptured
 	cmpi.l #2, d7
 	bne.w ready
 	move.b #templates.TOKEN_OPTIONAL_LINE_PLAN, writer.PlanToken.Kind-writer.PLAN_TOKEN_BYTES(a0, d1.l)
+	bra.w ready
 ready
 	moveq #0, d0
 	bra.w done
@@ -1719,9 +2328,9 @@ textNameBody	.block
 	mulu.w #tokenizer.TOKEN_RECORD_SIZE, d2
 	lea TOKENS(a6), a0
 	adda.l d2, a0
-	cmpi.w #tokenizer.TK_KIND_DOT, writer.Token.Kind(a0)
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a0)
 	bne.w ordinary
-	cmpi.w #tokenizer.TK_KIND_IDENTIFIER, writer.Token.Kind+tokenizer.TOKEN_RECORD_SIZE(a0)
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind+tokenizer.TOKEN_RECORD_SIZE(a0)
 	bne.w ordinary
 	add.l d0, d0
 	lea PACKED_MAP(a6), a1
@@ -1748,6 +2357,159 @@ done
 	tst.l d0
 	rts
 	.bend  ; textNameBody
+
+HeadQuery	.struct
+Binding	.res fragment_binding.FRAME_BYTES
+Source	.long ?
+Bytes	.long ?
+Start	.long ?
+.endstruct
+HEAD_QUERY_BYTES = HeadQuery.Start+4
+; Query the producer's current borrowed whole-line MacroFrame. No owned plan
+; is required, and no recipe is retained for an absent substitution. D0 returns
+; MATCHED0/ABSENT1/INVALID2; other registers preserved. The existing selected
+; head supplies the frontier; the fragment owner alone matches formal spelling.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: delegation
+substitutedHeadPlan	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	suba.w #HEAD_QUERY_BYTES, sp
+	movea.l sp, a4
+	; Recipe-typed composed heads retain expandComposite/generatedPlan.
+	; This is the writer's selected numeric frontier, not source spelling.
+	moveq #0, d0
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d0
+	cmp.l LINE_FRAME+writer.Frame.Count(a6), d0
+	bhs.w prospectiveHead
+	add.l d0, d0
+	lea PACKED_MAP(a6), a0
+	moveq #0, d1
+	move.w 0(a0, d0.l), d1
+	movea.l Frame.Output(a5), a0
+	moveq #0, d0
+	move.b writer.RecordHeader.Length(a0), d0
+	subq.l #1, d0  ; at least two bytes remain at the selected head
+	bcs.w prospectiveHead
+	cmp.l d0, d1
+	bhi.w prospectiveHead
+	cmpi.b #tokens.KIND_DOT, 0(a0, d1.l)
+	bne.w prospectiveHead
+	cmpi.b #writer.COMPOSITE, 1(a0, d1.l)
+	beq.w absent
+prospectiveHead
+	lea MACRO_PLANS(a6), a0
+	move.l a0, fragment_binding.Frame.Arena(a4)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.openDef
+	bne.w invalid
+	move.l templates.Def.HeaderPlan(a1), fragment_binding.Frame.Header(a4)
+	moveq #0, d0
+	move.w templates.Def.ParamCount(a1), d0
+	move.l d0, fragment_binding.Frame.FormalCount(a4)
+	moveq #0, d4
+	cmpi.w #templates.KIND_EXTERNAL, templates.Def.Kind(a1)
+	bne.w policyReady
+	moveq #fragment_binding.MODE_LAST_NAMED, d4
+policyReady
+	move.l LINE_FRAME+writer.Frame.Count(a6), d2
+	beq.w absent
+	moveq #0, d0
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d0
+	cmp.l d2, d0
+	bhi.w invalid
+	bne.w selectedHead
+	move.l d2, d0
+	subq.l #1, d0  ; unresolved head: the selected frontier is the whole line
+selectedHead
+	move.l d0, d3
+	mulu.w #writer.TOKEN_BYTES, d0
+	lea TOKENS(a6), a0
+	adda.l d0, a0
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a0)
+	bne.w frontier
+	addq.l #1, d3
+	cmp.l d2, d3
+	bhs.w frontier
+	adda.w #writer.TOKEN_BYTES, a0  ; include the selected dot-head leaf
+frontier
+	move.l writer.Token.End(a0), d5
+	subq.l #1, d5  ; source columns and recipe offsets use different bases
+	lea MACRO_FRAME(a6), a2
+	move.l macro_plans.Frame.RecipeCount(a2), d7
+	beq.w absent
+	movea.l macro_plans.Frame.Events(a2), a0
+	move.l macro_plans.Row.SpellingStart(a0), d6
+	move.l d6, HeadQuery.Start(a4)
+	move.l macro_plans.Row.SpellingEnd(a0), d1
+	sub.l d6, d1
+	bcs.w invalid
+	move.l d1, HeadQuery.Bytes(a4)
+	sub.l macro_plans.Frame.SpellingStart(a2), d6
+	bcs.w invalid
+	move.l d6, d0
+	add.l d1, d0
+	bcs.w invalid
+	cmp.l macro_plans.Frame.SourceBytes(a2), d0
+	bhi.w invalid
+	move.l macro_plans.Frame.Source(a2), d0
+	beq.w invalid
+	add.l d6, d0
+	bcs.w invalid
+	move.l d0, HeadQuery.Source(a4)
+	add.l d1, d0
+	bcs.w invalid
+	movea.l macro_plans.Frame.RecipeEvents(a2), a0
+	move.l d7, d0
+	jsr macro_plans.validateRecipeRows
+	bne.w invalid
+	movea.l macro_plans.Frame.RecipeEvents(a2), a3
+	sub.l HeadQuery.Start(a4), d5
+	bcs.w invalid
+next
+	tst.l d7
+	beq.w absent
+	move.w macro_plans.Row.Kind(a3), d3
+	cmpi.w #parser_abi.PRVM_RESULT_MACRO_POSITIONAL, d3
+	beq.w substitution
+	cmpi.w #parser_abi.PRVM_RESULT_MACRO_SUPPLIED_LIST, d3
+	beq.w substitution
+	cmpi.w #parser_abi.PRVM_RESULT_MACRO_NAMED, d3
+	bne.w advance
+substitution
+	cmp.l macro_plans.Row.SpellingStart(a3), d5
+	bls.w advance
+	cmpi.w #parser_abi.PRVM_RESULT_MACRO_NAMED, d3
+	bne.w matched
+	move.l macro_plans.Row.Aux0(a3), d2
+	move.l macro_plans.Row.Aux1(a3), d0
+	sub.l d2, d0
+	movea.l HeadQuery.Source(a4), a1
+	adda.l d2, a1
+	movea.l a4, a0
+	move.l d4, d1
+	jsr fragment_binding.resolveName
+	bne.w invalid
+	tst.l d1
+	bpl.w matched
+advance
+	adda.w #macro_plans.ROW_BYTES, a3
+	subq.l #1, d7
+	bra.w next
+matched
+	moveq #SUFFIX_MATCHED, d0
+	bra.w done
+absent
+	moveq #SUFFIX_ABSENT, d0
+	bra.w done
+invalid
+	moveq #SUFFIX_INVALID, d0
+done
+	adda.w #HEAD_QUERY_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; substitutedHeadPlan
 
 ; D1=owned whole-line plan,A6=scratch. D0/CCR=0 when a PRVM positional
 ; substitution ends inside a TKVM numeric token,1 absent,2 invalid plan.
@@ -1821,7 +2583,7 @@ numericToken
 	beq.w nextRecipe
 	cmpi.l #FRAGMENT_COMPOSED, d3
 	beq.w composedToken
-	cmpi.w #tokenizer.TK_KIND_NUMBER, writer.Token.Kind(a3)
+	cmpi.w #tokens.KIND_NUMBER, writer.Token.Kind(a3)
 	bne.w nextNumericToken
 	bra.w tokenSelected
 composedToken
@@ -1860,17 +2622,17 @@ done
 ; Bind fragments, then let TKVM alone materialize and lex their logical stream.
 ; Returns only a packed line. No original/expanded text enters writer interfaces.
 FragmentBindingPolicy	.struct
-Mode	.word ?
 BindingMode	.word ?
+SpellingMode	.word ?
 .endstruct
-FRAGMENT_BINDING_POLICY_BYTES = FragmentBindingPolicy.BindingMode+2
+FRAGMENT_BINDING_POLICY_BYTES = FragmentBindingPolicy.SpellingMode+2
 
 fragmentLine	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	movea.l Frame.Scratch(a5), a6
 	suba.w #FRAGMENT_BINDING_POLICY_BYTES, sp
-	move.w Frame.PreviewMode(a5), FragmentBindingPolicy.Mode(sp)
+	move.w d0, FragmentBindingPolicy.SpellingMode(sp)
 	move.w SCOPE_STATE+layout.State.PreviewBinding(a6), FragmentBindingPolicy.BindingMode(sp)
 	; Substitution still interns stable numeric names in inactive records,
 	; but only selected records may publish semantic reference metadata.
@@ -1878,7 +2640,6 @@ fragmentLine	.block
 	adda.l #CONDITION_STATE, a0
 	tst.w conditionals.State.Active(a0)
 	bne.w bindingReady
-	move.w #1, Frame.PreviewMode(a5)
 	move.w #1, SCOPE_STATE+layout.State.PreviewBinding(a6)
 bindingReady
 	move.l a1, -(sp)
@@ -1903,6 +2664,28 @@ bindingReady
 	moveq #0, d0
 	move.w templates.FULL_BYTES(a4), d0
 	move.l d0, fragment_binding.Frame.FullBytes(a0)
+	tst.w FRAGMENT_SCRATCH+4+FragmentBindingPolicy.SpellingMode(sp)
+	beq.w lexicalFragments
+	movea.l a6, a3
+	adda.l #RAW_LINE, a3
+	move.l a3, fragment_binding.Frame.Output(a0)
+	move.l #fragment_tokenizer.MAX_BYTES, fragment_binding.Frame.Capacity(a0)
+	cmpi.w #templates.KIND_EXTERNAL, templates.Def.Kind(a2)
+	beq.w statementText
+	jsr fragment_binding.run
+	bra.w textReady
+statementText
+	jsr fragment_binding.runLastNamed
+textReady
+	bne.w bad
+	movea.l fragment_binding.Frame.Output(a0), a1
+	move.l fragment_binding.Frame.Used(a0), d0
+	cmpi.w #templates.FRAGMENT_DISPLAY, FRAGMENT_SCRATCH+4+FragmentBindingPolicy.SpellingMode(sp)
+	beq.w publishText
+	bsr.w tokenizeLabeledTemplate
+	bne.w bad
+	bra.w publishRaw
+lexicalFragments
 	lea FRAGMENT_VIEWS(sp), a3
 	move.l a3, fragment_binding.Frame.Output(a0)
 	move.l #64*fragment_binding.FRAGMENT_BYTES, fragment_binding.Frame.Capacity(a0)
@@ -1926,53 +2709,43 @@ fragmentsReady
 	move.l #LEXEME_BYTES, fragment_tokenizer.Frame.LexemeCapacity(a0)
 	move.l PROGRAM(a6), fragment_tokenizer.Frame.Program(a0)
 	move.l PROGRAM_BYTES(a6), fragment_tokenizer.Frame.ProgramBytes(a0)
-	jsr fragment_tokenizer.run
+	movea.l a6, a1
+	adda.l #RAW_LINE, a1
+	move.l #fragment_tokenizer.MAX_BYTES, d0
+	jsr fragment_tokenizer.runWithSource
 	bne.w bad
+	movea.l a6, a1
+	adda.l #RAW_LINE, a1
+	move.l FRAGMENT_REQUEST+fragment_tokenizer.Frame.InputBytes(sp), d2
+publishRaw
+	movea.l a6, a0
+	adda.l #RAW_SOURCE, a0
+	move.l a1, (a0)
+	move.l d2, 4(a0)
+	clr.l 8(a0)
+	move.l d4, RAW_CODE_END-RAW_SOURCE(a0)
+	move.l d2, d0
+	bsr.w publishTemplateListing
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.startLine
-	lea LINE_FRAME(a6), a0
-	lea TOKENS(a6), a3
-	move.l a3, writer.Frame.Tokens(a0)
-	move.l #TOKEN_CAPACITY*20, writer.Frame.TokenBytes(a0)
-	move.l d1, writer.Frame.Count(a0)
-	lea LEXEMES(a6), a3
-	move.l a3, writer.Frame.Lexemes(a0)
-	move.l d3, writer.Frame.LexemeBytes(a0)
+	bsr.w configureWriter
 	move.l FRAGMENT_SCRATCH(sp), writer.Frame.Output(a0)
 	move.l #256, writer.Frame.Capacity(a0)
-	move.l #bind, writer.Frame.Binder(a0)
-	move.l a6, writer.Frame.Context(a0)
-	moveq #0, d0
-	move.w templates.CallFrame.CallLine(a4), d0
-	move.w d0, LINE_FRAME+writer.Frame.SourceLine(a6)
-	lea LINE_FRAME(a6), a0
+	move.w templates.CallFrame.CallLine(a4), writer.Frame.SourceLine(a0)
 	clr.l writer.Frame.Source(a0)
 	clr.l writer.Frame.SourceBytes(a0)
-	movea.l Frame.Package(a5), a3
-	move.w package.Header.CpuDirective(a3), writer.Frame.NameDirective(a0)
-	move.l package.Header.StatePlan(a3), d0
-	beq.w noStatePlan
-	add.l a3, d0
-noStatePlan
-	move.l d0, writer.Frame.StatePlan(a0)
-	move.l package.Header.TextPlan(a3), d0
-	add.l a3, d0
-	move.l d0, writer.Frame.TextPlan(a0)
-	move.l package.Header.TextPlanBytes(a3), writer.Frame.TextPlanBytes(a0)
-	move.w package.Header.ResDirective(a3), writer.Frame.WidthDirective(a0)
-	move.w package.Header.EmitDirective(a3), writer.Frame.DataWidthDirective(a0)
-	clr.w writer.Frame.HeadToken(a0)
-	move.l #bindMember, writer.Frame.MemberBinder(a0)
-	lea PACKED_MAP(a6), a3
-	move.l a3, writer.Frame.PackedMap(a0)
 	bsr.w writeWithHeadPolicy
 	bra.w done
+publishText
+	bsr.w publishTemplateListing
+	moveq #0, d0
+	bra.w done
 bad
+	bsr.w clearRawSource
 	moveq #1, d0
 	moveq #0, d1
 done
 	adda.w #FRAGMENT_SCRATCH+4, sp
-	move.w FragmentBindingPolicy.Mode(sp), Frame.PreviewMode(a5)
 	move.w FragmentBindingPolicy.BindingMode(sp), SCOPE_STATE+layout.State.PreviewBinding(a6)
 	adda.w #FRAGMENT_BINDING_POLICY_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
@@ -1980,14 +2753,13 @@ done
 	rts
 	.bend  ; fragmentLine
 
-; Bind a VM-owned call/header plan while initial lexical spans are still live.
+; Parse only the contextually selected call/header role from retained lexical rows.
 ; A5=session frame,A6=scratch. D0/CCR=status; other registers preserved.
 initialPlan	.block
 	movem.l d1-d7/a0-a4, -(sp)
-	movea.l a6, a0
-	adda.l #CONDITION_STATE, a0
-	tst.w conditionals.State.Active(a0)
+	bsr.w templateActivity
 	beq.w ready
+	move.l d0, d5
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
 	movea.l a6, a2
@@ -1996,22 +2768,55 @@ initialPlan	.block
 	tst.l d0
 	beq.w ready
 	move.l d0, d4
-	cmpi.l #2, d4
-	blo.w templateRoleReady
-	movea.l a6, a0
-	adda.l #CONDITION_STATE, a0
-	tst.w conditionals.State.Deferred(a0)
-	bne.w bad
+	cmpi.l #templates.ROLE_CALL, d4
+	beq.w callPlan
+	btst #templates.CAPTURE_BIT, d5
+	beq.w ready
 	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
 	cmp.w Frame.SourceIteration(a5), d0
 	bne.w bad
-templateRoleReady
-	tst.l CAPTURE_RECORD(a6)
-	beq.w physicalPlan
-	bsr.w bindCapturedPlan
+	bra.w ordinaryPlan
+callPlan
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.hasOpen
+	bne.w bodyPlan
+	btst #templates.INVOKE_BIT, d5
+	beq.w ready
+	bra.w ordinaryPlan
+bodyPlan
+	btst #templates.CAPTURE_BIT, d5
+	beq.w ready
+	tst.l Frame.PreserveSource(a5)
+	bne.w ready  ; fragmentLinePlan owns full spelling for nested template calls
+	move.l CAPTURE_RECORD(a6), d0
+	beq.w physicalHead
+	movea.l d0, a0
+	cmpi.l #capture.LINE_ABSENT, capture.Record.LineStatus(a0)
+	beq.w ordinaryPlan
+	bsr.w capturedLineRecipe
+	bra.w headRecipeReady
+physicalHead
+	bsr.w physicalLineRecipe
+headRecipeReady
 	bne.w bad
-	bra.w appendCaptured
-physicalPlan
+	bsr.w substitutedHeadPlan
+	cmpi.l #SUFFIX_ABSENT, d0
+	beq.w ordinaryPlan
+	tst.l d0
+	bne.w bad
+	lea MACRO_FRAME(a6), a0
+	jsr macro_plans.create
+	bne.w bad
+	lea LINE_FRAME(a6), a0
+	jsr writer.appendPlan
+	bne.w bad
+	movea.l Frame.Output(a5), a0
+	andi.b #$ff-writer.FLAG_PLAN, writer.RecordHeader.Flags(a0)
+	ori.b #templates.LINE_PLAN_FLAG, writer.RecordHeader.Flags(a0)
+	move.b #templates.TOKEN_LINE_PLAN, writer.PlanToken.Kind-writer.PLAN_TOKEN_BYTES(a0, d1.l)
+	bra.w ready
+ordinaryPlan
 	bsr.w sourceDescriptors
 	bne.w bad
 	lea MACRO_FRAME(a6), a0
@@ -2020,8 +2825,7 @@ physicalPlan
 	move.l a1, macro_plans.Frame.Arena(a0)
 	lea MACRO_EVENTS(a6), a1
 	move.l a1, macro_plans.Frame.Events(a0)
-	move.l Frame.Source(a5), macro_plans.Frame.Source(a0)
-	move.l Frame.SourceBytes(a5), macro_plans.Frame.SourceBytes(a0)
+	bsr.w planSpelling
 	lea PACKED_MAP(a6), a1
 	move.l a1, macro_plans.Frame.PackedMap(a0)
 	move.l LINE_FRAME+writer.Frame.Count(a6), macro_plans.Frame.TokenCount(a0)
@@ -2038,10 +2842,10 @@ physicalPlan
 	bne.w planReady
 	bsr.w captureFragments
 	bne.w bad
+	bsr.w addTemplatePlanSpelling
 planReady
 	jsr macro_plans.create
 	bne.w bad
-appendCaptured
 	lea LINE_FRAME(a6), a0
 	jsr writer.appendPlan
 	bne.w bad
@@ -2056,73 +2860,49 @@ done
 	rts
 	.bend  ; initialPlan
 
-; A5=session,A6=scratch,D4=role (zero selects string-line candidate).
-; Select only now, after the replay writer has rebound names in current scope.
+; A6=scratch. D0/CCR: templates.line activity bits. Other registers preserved.
+templateActivity	.block
+	move.l a0, -(sp)
+	movea.l a6, a0
+	adda.l #CONDITION_STATE, a0
+	tst.w conditionals.State.Active(a0)
+	beq.w preprocessor
+	moveq #templates.ALL_ACTIVE, d0
+	bra.w done
+preprocessor
+	jsr conditionals.preprocessorActive
+	lsl.l #templates.CAPTURE_BIT, d0
+done
+	movea.l (sp)+, a0
+	rts
+	.bend  ; templateActivity
+
+; A5=session,A6=scratch. Create the final plan from retained raw recipes
+; after the replay writer has rebound names in current scope.
 ; D0/CCR=status,D1=normal handle; others kept.
-bindCapturedPlan	.block
+createCapturedRecipe	.block
 	.HOTSPOT_ENTER #HOTSPOT_PLAN_BIND
 	movem.l d2-d7/a0-a4, -(sp)
 	movea.l CAPTURE_RECORD(a6), a4
-	; Existing gated scalar copies preserve CCR/registers, without borrowed views.
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanRole, d4
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanLineStatus, capture.Record.LineStatus(a4)
-	.ASSEMBLY_FAILURE_STAGE CapturedPlanLineHandle, capture.Record.LineHandle(a4)
+	.ASSEMBLY_FAILURE_STAGE CapturedPlanLineHandle, capture.Record.RecipeCount(a4)
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanBytes, #0
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanUsedBefore, MACRO_PLANS+memory.Block.Used(a6)
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanBindStatus, #-1
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanBoundHandle, #0
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanUsedAfter, MACRO_PLANS+memory.Block.Used(a6)
-	.ASSEMBLY_FAILURE_STAGE CapturedPlanSelectedHandle, #0
-	moveq #0, d7
-	tst.l d4
-	beq.w lineCandidate
-	cmpi.l #1, d4
-	bne.w headerCandidate
-	tst.l capture.Record.CallStatus(a4)
+	.ASSEMBLY_FAILURE_STAGE CapturedPlanSelectedHandle, capture.Record.RecipeCount(a4)
+	bsr.w capturedLineRecipe
 	bne.w bad
-	move.l capture.Record.CallHandle(a4), d6
-	movea.l a6, a0
-	adda.l #TEMPLATE_STATE, a0
-	jsr templates.hasOpen
-	beq.w candidateReady
-	tst.l capture.Record.CallRecipeStatus(a4)
-	bne.w bad
-	moveq #1, d7
-	bra.w candidateReady
-headerCandidate
-	tst.l capture.Record.HeaderStatus(a4)
-	bne.w bad
-	move.l capture.Record.HeaderHandle(a4), d6
-	bra.w candidateReady
-lineCandidate
-	tst.l capture.Record.LineStatus(a4)
-	bne.w bad
-	move.l capture.Record.LineHandle(a4), d6
-	moveq #1, d7
-candidateReady
-	.ASSEMBLY_FAILURE_STAGE CapturedPlanSelectedHandle, d6
-	suba.w #memory.Block.Used+4+macro_plans.BIND_FRAME_BYTES, sp
-	movea.l a4, a1
-	jsr capture.planView
-	.ASSEMBLY_FAILURE_STAGE CapturedPlanBytes, d0
-	move.l a0, memory.Block.Pointer(sp)
-	move.l d0, memory.Block.Capacity(sp)
-	move.l d0, memory.Block.Used(sp)
-	lea memory.Block.Used+4(sp), a0
-	lea MACRO_PLANS(a6), a1
-	move.l a1, macro_plans.BindFrame.Arena(a0)
-	move.l sp, macro_plans.BindFrame.Source(a0)
-	move.l d6, macro_plans.BindFrame.Handle(a0)
-	lea PACKED_MAP(a6), a1
-	move.l a1, macro_plans.BindFrame.PackedMap(a0)
-	move.l LINE_FRAME+writer.Frame.Count(a6), macro_plans.BindFrame.TokenCount(a0)
-	move.w d7, macro_plans.BindFrame.IncludeRecipes(a0)
-	clr.w macro_plans.BindFrame.Reserved(a0)
-	jsr macro_plans.bind
+	bsr.w addTemplatePlanSpelling
+	move.l macro_plans.Frame.RecipeCount(a0), d2
+	mulu.w #parser_abi.PRVM_RESULT_RECORD_SIZE, d2
+	.ASSEMBLY_FAILURE_STAGE CapturedPlanBytes, d2
+	jsr macro_plans.create
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanBindStatus, d0
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanBoundHandle, d1
 	.ASSEMBLY_FAILURE_STAGE CapturedPlanUsedAfter, MACRO_PLANS+memory.Block.Used(a6)
-	adda.w #memory.Block.Used+4+macro_plans.BIND_FRAME_BYTES, sp
 	bra.w done
 bad
 	moveq #1, d0
@@ -2132,13 +2912,53 @@ done
 	tst.l d0
 	.HOTSPOT_LEAVE #HOTSPOT_PLAN_BIND
 	rts
-	.bend  ; bindCapturedPlan
+	.bend  ; createCapturedRecipe
+
+; Preparation-only counterpart of createCapturedRecipe. Returns the existing
+; whole-line MacroFrame in A0; no plan arena mutation or borrowed view survives
+; its caller's decision. Other registers preserved; D0/CCR=status.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: delegation
+capturedLineRecipe	.block
+	movem.l d1-d3/a1-a4, -(sp)
+	movea.l CAPTURE_RECORD(a6), a4
+	tst.l capture.Record.LineStatus(a4)
+	bne.w bad
+	bsr.w initLineRecipe
+	move.l capture.Record.SourceBytes(a4), macro_plans.Row.SpellingEnd+MACRO_EVENTS(a6)
+	movea.l a0, a3
+	movea.l a4, a1
+	jsr capture.recipeView
+	move.l a0, macro_plans.Frame.RecipeEvents(a3)
+	move.l d0, macro_plans.Frame.RecipeCount(a3)
+	jsr capture.spellingView
+	move.l a0, macro_plans.Frame.Source(a3)
+	move.l d0, macro_plans.Frame.SourceBytes(a3)
+	move.l d1, macro_plans.Frame.SpellingStart(a3)
+	movea.l a3, a0
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a1-a4
+	tst.l d0
+	rts
+	.bend  ; capturedLineRecipe
 
 ; A5=session,A6=scratch. Capture a whole physical line through the shared
 ; fragment PRVM. A0=initialized macro Frame,D0/CCR=status; others preserved.
 ; Packed offsets are bound only after the selected numeric head is written.
 physicalLineRecipe	.block
-	movem.l d1-d2/a1-a2, -(sp)
+	bsr.w initLineRecipe
+	bsr.w captureFragments
+	rts
+	.bend  ; physicalLineRecipe
+
+; Initialize the common zeroed whole-line root and current packed binding.
+; A0=macro frame; all other registers preserved, CCR unspecified.
+initLineRecipe	.block
+	movem.l d0/a1, -(sp)
 	lea MACRO_EVENTS(a6), a1
 	movea.l a1, a0
 	moveq #macro_plans.ROW_BYTES/4-1, d0
@@ -2147,6 +2967,10 @@ clearRow
 	dbra d0, clearRow
 	move.w #parser_abi.PRVM_RESULT_MACRO_LINE, macro_plans.Row.Kind(a1)
 	move.l LINE_FRAME+writer.Frame.Count(a6), macro_plans.Row.PackedEnd(a1)
+	tst.l macro_plans.Row.PackedEnd(a1)
+	bne.w tokensReady
+	move.l #-1, macro_plans.Row.Aux2(a1)  ; a blank line has no token zero
+tokensReady
 	move.l Frame.SourceBytes(a5), macro_plans.Row.SpellingEnd(a1)
 	lea MACRO_FRAME(a6), a0
 	move.l a1, macro_plans.Frame.Events(a0)
@@ -2155,37 +2979,156 @@ clearRow
 	move.l a1, macro_plans.Frame.Arena(a0)
 	move.l Frame.Source(a5), macro_plans.Frame.Source(a0)
 	move.l Frame.SourceBytes(a5), macro_plans.Frame.SourceBytes(a0)
+	clr.l macro_plans.Frame.SpellingStart(a0)
 	lea PACKED_MAP(a6), a1
 	move.l a1, macro_plans.Frame.PackedMap(a0)
 	move.l LINE_FRAME+writer.Frame.Count(a6), macro_plans.Frame.TokenCount(a0)
-	bsr.w captureFragments
-	movem.l (sp)+, d1-d2/a1-a2
-	tst.l d0
+	movem.l (sp)+, d0/a1
 	rts
-	.bend  ; physicalLineRecipe
+	.bend  ; initLineRecipe
 
-; A5=session,A6=scratch,D4=call(1) or header role. Existing shared PRVM
-; reads the physical line only during direct preparation or initial capture.
+; A0=macro plan frame,A5=session,A6=scratch. Supply the owned opaque view.
+; Other registers preserved; CCR unspecified.
+planSpelling	.block
+	movem.l d0-d1/a1-a2, -(sp)
+	movea.l a0, a2
+	movea.l CAPTURE_RECORD(a6), a1
+	move.l a1, d0
+	bne.w captured
+	move.l Frame.Source(a5), macro_plans.Frame.Source(a2)
+	move.l CODE_END(a6), macro_plans.Frame.SourceBytes(a2)
+	clr.l macro_plans.Frame.SpellingStart(a2)
+	bra.w done
+captured
+	jsr capture.spellingView
+	move.l a0, macro_plans.Frame.Source(a2)
+	move.l d1, macro_plans.Frame.SpellingStart(a2)
+	move.l capture.Record.CodeEnd(a1), d0
+	sub.l d1, d0
+	move.l d0, macro_plans.Frame.SourceBytes(a2)
+done
+	movea.l a2, a0
+	movem.l (sp)+, d0-d1/a1-a2
+	rts
+	.bend  ; planSpelling
+
+; A0=macro descriptor request. Opaque bytes are copied only by macro_plans.
+; Other registers preserved; CCR unspecified.
+descriptorSpelling	.block
+	movem.l d0-d1/a1-a2, -(sp)
+	movea.l a0, a2
+	movea.l CAPTURE_RECORD(a6), a1
+	move.l a1, d0
+	bne.w captured
+	move.l Frame.Source(a5), parser_abi.PRVM_FRAME_SOURCE_PTR(a2)
+	move.l CODE_END(a6), parser_abi.PRVM_FRAME_SOURCE_LEN(a2)
+	clr.l parser_abi.PRVM_MACRO_FRAME_SPELLING_START(a2)
+	bra.w done
+captured
+	jsr capture.spellingView
+	move.l a0, parser_abi.PRVM_FRAME_SOURCE_PTR(a2)
+	move.l d1, parser_abi.PRVM_MACRO_FRAME_SPELLING_START(a2)
+	move.l capture.Record.CodeEnd(a1), d0
+	sub.l d1, d0
+	move.l d0, parser_abi.PRVM_FRAME_SOURCE_LEN(a2)
+done
+	movea.l a2, a0
+	movem.l (sp)+, d0-d1/a1-a2
+	rts
+	.bend  ; descriptorSpelling
+
+; A5=session,A6=scratch,D4=trusted selected call/header role. Shared PRVM
+; consumes lexical rows and numeric bounds; spelling is an opaque copy view.
 ; D0/CCR=status,D1=event count; other registers preserved.
 sourceDescriptors	.block
 	movem.l d2-d7/a0-a4, -(sp)
+	suba.w #CALL_VIEW_BYTES, sp
 	lea MACRO_REQUEST(a6), a0
 	movea.l a0, a1
-	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
+	moveq #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE/4-1, d0
 clearRequest
 	clr.l (a1)+
 	dbra d0, clearRequest
 	move.l #parser_abi.PRVM_MAGIC_OPRP, parser_abi.PRVM_FRAME_MAGIC(a0)
-	move.w #parser_abi.PRVM_ABI_VERSION_V1, parser_abi.PRVM_FRAME_ABI_VERSION(a0)
-	move.w #parser_abi.PRVM_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
+	move.w #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #parser_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
 	move.l LINE_NUMBER(a6), parser_abi.PRVM_FRAME_LINE_NUM(a0)
-	move.l Frame.Source(a5), parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
-	move.l Frame.SourceBytes(a5), parser_abi.PRVM_FRAME_SOURCE_LEN(a0)
+	bsr.w descriptorSpelling
+	move.w d4, parser_abi.PRVM_MACRO_FRAME_SELECTED_ROLE(a0)
+	cmpi.l #4, d4
+	bne.w selectedRole
+	move.w #1, parser_abi.PRVM_MACRO_FRAME_SELECTED_ROLE(a0)
+	clr.l parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	clr.l parser_abi.PRVM_MACRO_FRAME_SPELLING_START(a0)
+	move.l LINE_FRAME+writer.Frame.Count(a6), d0
+	beq.w outputSourceEmpty
+	mulu.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, d0
+	lea TOKENS(a6), a1
+	move.l writer.Token.End-parser_abi.PRVM_TOKEN_RECORD_SIZE(a1, d0.l), d0
+	subq.l #1, d0
+outputSourceEmpty
+	lea MACRO_REQUEST(a6), a0
+	move.l d0, parser_abi.PRVM_FRAME_SOURCE_LEN(a0)
+selectedRole
 	lea TOKENS(a6), a1
 	move.l a1, parser_abi.PRVM_FRAME_TOKEN_PTR(a0)
 	move.l LINE_FRAME+writer.Frame.Count(a6), parser_abi.PRVM_FRAME_TOKEN_COUNT(a0)
 	move.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, parser_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
+	lea LEXEMES(a6), a1
+	move.l a1, parser_abi.PRVM_FRAME_LEXEME_PTR(a0)
+	move.l LINE_FRAME+writer.Frame.LexemeBytes(a6), parser_abi.PRVM_FRAME_LEXEME_LEN(a0)
+	cmpi.l #4, d4
+	beq.w descriptorCall
+	cmpi.l #1, d4
+	bne.w descriptorTokensReady
+descriptorCall
+	; Reuse the head-policy projection only through the selected call head.
+	; Operand rows retain their physical grammar and opaque spelling.
+	lea LINE_FRAME(a6), a0
+	lea CALL_TOKENS(sp), a1
+	lea CALL_MAP(sp), a2
+	moveq #TOKEN_CAPACITY, d0
+	moveq #0, d1
+	move.w writer.Frame.HeadToken(a0), d1
+	addq.l #2, d1  ; selected dot and its composed name
+	move.l d1, d3
+	bsr.w logicalTokenView
+	bne.w bad
+	lea MACRO_REQUEST(a6), a0
+	move.l a1, parser_abi.PRVM_FRAME_TOKEN_PTR(a0)
+	move.l d1, parser_abi.PRVM_FRAME_TOKEN_COUNT(a0)
+	move.l d1, d7
+	; A composed head's spelling is unresolved. Like generatedPlan's .x,
+	; this grammar-only name never enters the writer or scope binder.
+	move.b #'x', GRAMMAR_NAME(a6)
+	move.l #LEXEME_BYTES+1, parser_abi.PRVM_FRAME_LEXEME_LEN(a0)
+normalizeHead
+	tst.l d7
+	beq.w descriptorTokensReady
+	moveq #0, d0
+	move.w (a2), d0
+	cmp.l d3, d0
+	bcc.w descriptorTokensReady
+	move.w writer.Token.Reserved(a1), d0
+	andi.w #tokenizer.TOKEN_RECIPE_VALID, d0
+	beq.w nextHead
+	clr.l writer.Token.Kind(a1)
+	move.l #LEXEME_BYTES, writer.Token.Offset(a1)
+	move.l #1, writer.Token.Length(a1)
+nextHead
+	adda.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, a1
+	addq.l #2, a2
+	subq.l #1, d7
+	bra.w normalizeHead
+descriptorTokensReady
+	lea MACRO_REQUEST(a6), a0
+	cmpi.l #4, d4
+	bne.w packageDescriptors
+	lea DirectiveOperandProgram, a1
+	move.l a1, parser_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l #DIRECTIVE_OPERAND_BYTES, parser_abi.PRVM_FRAME_PROGRAM_LEN(a0)
+	bra.w descriptorProgramReady
+packageDescriptors
 	movea.l Frame.Package(a5), a1
 	move.l package.Header.MacroCall(a1), d1
 	move.l package.Header.MacroCallBytes(a1), d2
@@ -2197,19 +3140,52 @@ selectedProgram
 	adda.l d1, a1
 	move.l a1, parser_abi.PRVM_FRAME_PROGRAM_PTR(a0)
 	move.l d2, parser_abi.PRVM_FRAME_PROGRAM_LEN(a0)
+descriptorProgramReady
 	lea MACRO_EVENTS(a6), a1
 	move.l a1, parser_abi.PRVM_FRAME_RESULT_PTR(a0)
 	move.l #64*parser_abi.PRVM_RESULT_RECORD_SIZE, parser_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
-	move.l #parser_abi.PRVM_PARSER_CONTRACT_VERSION_V2, parser_abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l #65536, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
-	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
+	moveq #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, d0
 	.MEMORY_TEMPLATE_WORK #10, #1
 	jsr macro_runtime.run
 	bne.w bad
+	cmpi.l #4, d4
+	beq.w restoreDescriptorMap
+	cmpi.l #1, d4
+	bne.w done
+restoreDescriptorMap
+	; Restore the physical ordinals expected by the existing packed map.
+	move.l d1, d7
+	lea MACRO_EVENTS(a6), a1
+	lea CALL_MAP(sp), a2
+mapDescriptor
+	move.l macro_plans.Row.PackedStart(a1), d0
+	add.l d0, d0
+	moveq #0, d2
+	move.w 0(a2, d0.l), d2
+	move.l d2, macro_plans.Row.PackedStart(a1)
+	move.l macro_plans.Row.PackedEnd(a1), d0
+	add.l d0, d0
+	move.w 0(a2, d0.l), d2
+	move.l d2, macro_plans.Row.PackedEnd(a1)
+	cmpi.w #parser_abi.PRVM_RESULT_MACRO_LINE, macro_plans.Row.Kind(a1)
+	bne.w nextDescriptor
+	move.l macro_plans.Row.Aux2(a1), d0
+	cmpi.l #-1, d0
+	beq.w nextDescriptor
+	add.l d0, d0
+	move.w 0(a2, d0.l), d2
+	move.l d2, macro_plans.Row.Aux2(a1)
+nextDescriptor
+	adda.w #macro_plans.ROW_BYTES, a1
+	subq.l #1, d7
+	bne.w mapDescriptor
+	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
+	adda.w #CALL_VIEW_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a4
 	tst.l d0
 	rts
@@ -2221,106 +3197,187 @@ captureFragments	.block
 	.include "frontend_fragment_req.i"
 	.bend  ; captureFragments
 
-; A0=session,A1=complete packed line,A2=expanded call list,D1=list bytes,
-; D2=captured call-plan handle. Lex the list through TKVM before selecting the
-; generated packed/spelling descriptors; substitutions may change token shape.
+; A0=session,A1=complete packed call,A2=expanded argument spelling,D1=bytes.
+; One TKVM pass and the ordinary package macro descriptor program select every
+; argument. The fixed numeric head/label stay bound; only operands are rewritten.
 ; D0/CCR=status,D1=record bytes including its new plan handle; others preserved.
 generatedPlan	.block
 	movem.l d2-d7/a0-a6, -(sp)
+	suba.l #GENERATED_BYTES, sp
 	movea.l a0, a5
 	movea.l a1, a4
 	movea.l a2, a3
 	move.l d1, d6
 	movea.l Frame.Scratch(a5), a6
-	bsr.w relexGeneratedCall
+	cmpi.l #256-GENERATED_PREFIX_BYTES, d6
+	bhi.w bad
+	; Validate only the fixed bound prefix, never argument syntax. A leading
+	; numeric label may have a colon and may have been inherited by a segment.
+	moveq #0, d7
+	move.b writer.RecordHeader.Length(a4), d7
+	addq.l #1, d7
+	cmpi.l #writer.RECORD_HEADER_BYTES+parser_abi.PRVM_PACKED_DOT_BYTES, d7
+	blo.w bad
+	move.l #-1, Generated.Label(sp)
+	lea writer.RECORD_HEADER_BYTES(a4), a0
+	cmpi.b #writer.TOKEN_NAME_MAX, (a0)
+	bhi.w head
+	move.l #writer.RECORD_HEADER_BYTES, Generated.Label(sp)
+	adda.w #writer.NAME_TOKEN_BYTES, a0
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_COLON, (a0)
+	bne.w head
+	addq.l #1, a0
+head
+	move.l a0, d5
+	sub.l a4, d5
+	add.l #parser_abi.PRVM_PACKED_DOT_BYTES, d5
+	cmp.l d7, d5
+	bhi.w bad
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, (a0)
 	bne.w bad
-	move.l d1, d7
+	cmpi.b #writer.TOKEN_NAME_MAX, parser_abi.PackedDot.Name(a0)
+	bhi.w bad
+	move.l d5, Generated.HeadEnd(sp)
+	; This temporary grammar head is never passed to the name binder. Keeping
+	; the same lexical rows for packing and descriptors removes ordinal merging.
+	lea Generated.Source(sp), a0
+	move.b #'.', (a0)+
+	move.b #'x', (a0)+
+	move.b #' ', (a0)+
+	movea.l a3, a1
+	move.l d6, d0
+copySpelling
+	tst.l d0
+	beq.w lex
+	move.b (a1)+, (a0)+
+	subq.l #1, d0
+	bra.w copySpelling
+lex
+	lea Generated.Source(sp), a0
+	move.l d6, d0
+	addq.l #GENERATED_PREFIX_BYTES, d0
+	lea TOKENS(a6), a1
+	moveq #TOKEN_CAPACITY, d1
+	lea LEXEMES(a6), a2
+	move.l #LEXEME_BYTES, d2
+	movea.l PROGRAM(a6), a3
+	move.l PROGRAM_BYTES(a6), d3
+	movem.l d4-d7/a4-a6, -(sp)
+	jsr tokenizer.tkvmRun68000
+	move.l d4, CODE_END(a6)
+	movem.l (sp)+, d4-d7/a4-a6
+	tst.l d0
+	bne.w bad
+	cmpi.l #GENERATED_PREFIX_TOKENS, d1
+	blo.w bad
+	move.l d1, Generated.Count(sp)
+	bsr.w configureWriter
+	addi.l #GENERATED_PREFIX_TOKENS*writer.TOKEN_BYTES, writer.Frame.Tokens(a0)
+	subi.l #GENERATED_PREFIX_TOKENS*writer.TOKEN_BYTES, writer.Frame.TokenBytes(a0)
+	subq.l #GENERATED_PREFIX_TOKENS, writer.Frame.Count(a0)
+	addq.l #GENERATED_PREFIX_TOKENS*2, writer.Frame.PackedMap(a0)
+	lea Generated.Record(sp), a1
+	move.l a1, writer.Frame.Output(a0)
+	move.l #writer.MAX_LINE, writer.Frame.Capacity(a0)
+	move.w writer.RecordHeader.Line(a4), writer.Frame.SourceLine(a0)
+	clr.l writer.Frame.Source(a0)
+	clr.l writer.Frame.SourceBytes(a0)
+	jsr writer.writeValues
+	bne.w bad
+	sub.l #writer.RECORD_HEADER_BYTES, d1
+	move.l Generated.HeadEnd(sp), d5
+	move.l d5, d7
+	add.l d1, d7
+	cmpi.l #writer.MAX_LINE, d7
+	bhi.w bad
+	lea Generated.Record+writer.RECORD_HEADER_BYTES(sp), a0
+	lea 0(a4, d5.l), a1
+copyPacked
+	tst.l d1
+	beq.w map
+	move.b (a0)+, (a1)+
+	subq.l #1, d1
+	bra.w copyPacked
+map
+	; Writer maps include the end sentinel and shared starts for composite
+	; recipes. Translate that complete slice into the already-bound call.
+	lea PACKED_MAP(a6), a0
+	move.w #writer.RECORD_HEADER_BYTES, (a0)+
+	move.l d5, d0
+	sub.l #writer.NAME_TOKEN_BYTES, d0
+	move.w d0, (a0)+
+	sub.l #writer.RECORD_HEADER_BYTES, d5
+	move.l Generated.Count(sp), d0
+	subq.l #GENERATED_PREFIX_TOKENS, d0
+mapArgument
+	add.w d5, (a0)+
+	dbra d0, mapArgument
 	lea MACRO_REQUEST(a6), a0
 	movea.l a0, a1
-	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
+	moveq #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE/4-1, d0
 clearRequest
 	clr.l (a1)+
 	dbra d0, clearRequest
 	move.l #parser_abi.PRVM_MAGIC_OPRP, parser_abi.PRVM_FRAME_MAGIC(a0)
-	move.w #parser_abi.PRVM_ABI_VERSION_V1, parser_abi.PRVM_FRAME_ABI_VERSION(a0)
-	move.w #parser_abi.PRVM_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
-	move.w #parser_abi.PRVM_ENTRY_KIND_PACKED_MACRO, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
-	move.l a4, parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
-	move.l d7, parser_abi.PRVM_FRAME_SOURCE_LEN(a0)
+	move.w #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
+	move.w #parser_abi.PRVM_ENTRY_KIND_MACRO_DESCRIPTORS, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
+	lea Generated.Source(sp), a1
+	move.l a1, parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	addq.l #GENERATED_PREFIX_BYTES, d6
+	move.l CODE_END(a6), parser_abi.PRVM_FRAME_SOURCE_LEN(a0)
+	move.w #1, parser_abi.PRVM_MACRO_FRAME_SELECTED_ROLE(a0)
+	lea TOKENS(a6), a1
+	move.l a1, parser_abi.PRVM_FRAME_TOKEN_PTR(a0)
+	move.l Generated.Count(sp), parser_abi.PRVM_FRAME_TOKEN_COUNT(a0)
+	move.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, parser_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
+	lea LEXEMES(a6), a1
+	move.l a1, parser_abi.PRVM_FRAME_LEXEME_PTR(a0)
+	move.l LINE_FRAME+writer.Frame.LexemeBytes(a6), parser_abi.PRVM_FRAME_LEXEME_LEN(a0)
 	movea.l Frame.Package(a5), a1
-	move.l package.Header.MacroPackedBytes(a1), parser_abi.PRVM_FRAME_PROGRAM_LEN(a0)
-	adda.l package.Header.MacroPacked(a1), a1
+	move.l package.Header.MacroCallBytes(a1), parser_abi.PRVM_FRAME_PROGRAM_LEN(a0)
+	adda.l package.Header.MacroCall(a1), a1
 	move.l a1, parser_abi.PRVM_FRAME_PROGRAM_PTR(a0)
 	lea MACRO_EVENTS(a6), a1
 	move.l a1, parser_abi.PRVM_FRAME_RESULT_PTR(a0)
 	move.l #64*parser_abi.PRVM_RESULT_RECORD_SIZE, parser_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
-	move.l #parser_abi.PRVM_PARSER_CONTRACT_VERSION_V2, parser_abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l #65536, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
-	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
+	moveq #parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE, d0
 	jsr macro_runtime.run
 	bne.w bad
-	move.l d1, d5
-	lea MACRO_SPELL_FRAME(a6), a0
-	move.l PROGRAM(a6), spelling.Frame.TokenProgram(a0)
-	move.l PROGRAM_BYTES(a6), spelling.Frame.TokenBytes(a0)
-	movea.l Frame.Package(a5), a1
-	move.l package.Header.MacroSpellingBytes(a1), spelling.Frame.MacroBytes(a0)
-	adda.l package.Header.MacroSpelling(a1), a1
-	move.l a1, spelling.Frame.MacroProgram(a0)
-	move.l a3, spelling.Frame.Source(a0)
-	move.l d6, spelling.Frame.SourceBytes(a0)
-	lea MACRO_SPELL_SCRATCH(a6), a1
-	move.l a1, spelling.Frame.Scratch(a0)
-	move.l #spelling.SCRATCH_BYTES, spelling.Frame.ScratchBytes(a0)
-	lea MACRO_SPELL_EVENTS(a6), a1
-	move.l a1, spelling.Frame.Result(a0)
-	move.l #64*parser_abi.PRVM_RESULT_RECORD_SIZE, spelling.Frame.ResultBytes(a0)
-	jsr spelling.run
-	bne.w bad
 	lea MACRO_FRAME(a6), a0
-	move.l d1, macro_plans.GeneratedFrame.SpellingCount(a0)
-	move.l d5, macro_plans.GeneratedFrame.PackedCount(a0)
-	lea MACRO_PLANS(a6), a1
-	move.l a1, macro_plans.GeneratedFrame.Arena(a0)
+	move.l d1, macro_plans.Frame.Count(a0)
 	lea MACRO_EVENTS(a6), a1
-	move.l a1, macro_plans.GeneratedFrame.PackedEvents(a0)
-	lea MACRO_SPELL_EVENTS(a6), a1
-	move.l a1, macro_plans.GeneratedFrame.SpellingEvents(a0)
-	move.l a3, macro_plans.GeneratedFrame.Source(a0)
-	move.l d6, macro_plans.GeneratedFrame.SourceBytes(a0)
-	move.l d7, macro_plans.GeneratedFrame.PackedBytes(a0)
-	clr.l macro_plans.GeneratedFrame.RecipeEvents(a0)
-	clr.l macro_plans.GeneratedFrame.RecipeCount(a0)
+	move.l a1, macro_plans.Frame.Events(a0)
+	cmpi.l #-1, Generated.Label(sp)
+	beq.w noLabel
+	clr.l macro_plans.Row.Aux2(a1)  ; map[0] retains the actual numeric label
+noLabel
+	lea MACRO_PLANS(a6), a1
+	move.l a1, macro_plans.Frame.Arena(a0)
+	lea Generated.Source(sp), a1
+	move.l a1, macro_plans.Frame.Source(a0)
+	move.l d6, macro_plans.Frame.SourceBytes(a0)
+	clr.l macro_plans.Frame.SpellingStart(a0)
+	lea PACKED_MAP(a6), a1
+	move.l a1, macro_plans.Frame.PackedMap(a0)
+	move.l Generated.Count(sp), macro_plans.Frame.TokenCount(a0)
+	clr.l macro_plans.Frame.RecipeEvents(a0)
+	clr.l macro_plans.Frame.RecipeCount(a0)
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
 	move.l a0, -(sp)
 	movea.l a1, a0
 	jsr templates.hasOpen
 	movea.l (sp)+, a0
-	beq.w generatedReady
-	; A generated call may itself become part of a captured definition.
-	suba.l #macro_plans.FRAME_BYTES, sp
-	movea.l sp, a0
-	lea MACRO_SPELL_EVENTS(a6), a1
-	move.l a1, macro_plans.Frame.Events(a0)
-	move.l a3, macro_plans.Frame.Source(a0)
+	beq.w create
 	bsr.w captureFragments
-	tst.l d0
-	bne.w generatedCaptureFailed
-	lea MACRO_FRAME(a6), a1
-	move.l macro_plans.Frame.RecipeEvents(a0), macro_plans.GeneratedFrame.RecipeEvents(a1)
-	move.l macro_plans.Frame.RecipeCount(a0), macro_plans.GeneratedFrame.RecipeCount(a1)
-generatedCaptureFailed
-	adda.l #macro_plans.FRAME_BYTES, sp
-	tst.l d0
 	bne.w bad
-	lea MACRO_FRAME(a6), a0
-generatedReady
-	jsr macro_plans.createGenerated
+create
+	jsr macro_plans.create
 	bne.w bad
 	lea LINE_FRAME(a6), a0
 	move.l a4, writer.Frame.Output(a0)
-	move.l #256, writer.Frame.Capacity(a0)
+	move.l #writer.MAX_LINE, writer.Frame.Capacity(a0)
 	move.w d7, writer.Frame.Used(a0)
 	jsr writer.appendPlan
 	bra.w done
@@ -2328,128 +3385,11 @@ bad
 	moveq #1, d0
 	moveq #0, d1
 done
-	movem.l (sp)+, d2-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; generatedPlan
-
-; Relex the original-spelling recipe's expanded argument list, then retain
-; the already bound call head. The VM selects all argument token boundaries.
-; A0=session,A1=packed call,A2=list,D1=list bytes,D2=plan handle.
-; D0/CCR=status,D1=combined packed bytes; preserves other registers.
-relexGeneratedCall	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	suba.l #GENERATED_BYTES, sp
-	movea.l a0, a5
-	movea.l a1, a4
-	movea.l a2, a3
-	move.l d1, d6
-	move.l d2, d4
-	movea.l Frame.Scratch(a5), a6
-	moveq #0, d7
-	move.b (a4), d7
-	addq.l #1, d7
-	lea MACRO_PLANS(a6), a0
-	move.l d4, d1
-	jsr macro_plans.resolve
-	bne.w generatedRelexBad
-	lea macro_plans.HEADER_BYTES(a1), a1
-	cmpi.w #parser_abi.PRVM_RESULT_MACRO_LINE, macro_plans.Row.Kind(a1)
-	bne.w generatedRelexBad
-	move.l macro_plans.Row.PackedEnd(a1), d5
-	cmpi.l #4, d5
-	blo.w generatedRelexBad
-	cmp.l d7, d5
-	bhi.w generatedRelexBad
-	move.b #32, GENERATED_SPACE(sp)
-	lea GENERATED_FRAGMENTS(sp), a0
-	lea GENERATED_SPACE(sp), a1
-	move.l a1, fragment_tokenizer.Fragment.Bytes(a0)
-	move.l #1, fragment_tokenizer.Fragment.Length(a0)
-	lea fragment_tokenizer.FRAGMENT_BYTES(a0), a1
-	move.l a3, fragment_tokenizer.Fragment.Bytes(a1)
-	move.l d6, fragment_tokenizer.Fragment.Length(a1)
-	lea GENERATED_REQUEST(sp), a0
-	lea GENERATED_FRAGMENTS(sp), a1
-	move.l a1, fragment_tokenizer.Frame.Fragments(a0)
-	move.l #2, fragment_tokenizer.Frame.Count(a0)
-	move.l d6, d0
-	addq.l #1, d0
-	move.l d0, fragment_tokenizer.Frame.InputBytes(a0)
-	lea TOKENS(a6), a1
-	move.l a1, fragment_tokenizer.Frame.Tokens(a0)
-	move.l #TOKEN_CAPACITY, fragment_tokenizer.Frame.TokenCapacity(a0)
-	lea LEXEMES(a6), a1
-	move.l a1, fragment_tokenizer.Frame.Lexemes(a0)
-	move.l #LEXEME_BYTES, fragment_tokenizer.Frame.LexemeCapacity(a0)
-	move.l PROGRAM(a6), fragment_tokenizer.Frame.Program(a0)
-	move.l PROGRAM_BYTES(a6), fragment_tokenizer.Frame.ProgramBytes(a0)
-	jsr fragment_tokenizer.run
-	bne.w generatedRelexBad
-	lea LINE_FRAME(a6), a0
-	lea TOKENS(a6), a1
-	move.l a1, writer.Frame.Tokens(a0)
-	move.l #TOKEN_CAPACITY*20, writer.Frame.TokenBytes(a0)
-	move.l d1, writer.Frame.Count(a0)
-	lea LEXEMES(a6), a1
-	move.l a1, writer.Frame.Lexemes(a0)
-	move.l d3, writer.Frame.LexemeBytes(a0)
-	lea GENERATED_RECORD(sp), a1
-	move.l a1, writer.Frame.Output(a0)
-	move.l #256, writer.Frame.Capacity(a0)
-	move.l #bind, writer.Frame.Binder(a0)
-	move.l a6, writer.Frame.Context(a0)
-	move.w 2(a4), writer.Frame.SourceLine(a0)
-	clr.l writer.Frame.Source(a0)
-	clr.l writer.Frame.SourceBytes(a0)
-	movea.l Frame.Package(a5), a1
-	move.w package.Header.CpuDirective(a1), writer.Frame.NameDirective(a0)
-	move.l package.Header.StatePlan(a1), d0
-	beq.w noStatePlan
-	add.l a1, d0
-noStatePlan
-	move.l d0, writer.Frame.StatePlan(a0)
-	move.l package.Header.TextPlan(a1), d0
-	add.l a1, d0
-	move.l d0, writer.Frame.TextPlan(a0)
-	move.l package.Header.TextPlanBytes(a1), writer.Frame.TextPlanBytes(a0)
-	move.w package.Header.ResDirective(a1), writer.Frame.WidthDirective(a0)
-	move.w package.Header.EmitDirective(a1), writer.Frame.DataWidthDirective(a0)
-	clr.w writer.Frame.HeadToken(a0)
-	move.l #bindMember, writer.Frame.MemberBinder(a0)
-	clr.l writer.Frame.PackedMap(a0)
-	; PRVM already selected this operand list; there is no statement head.
-	jsr writer.writeValues
-	bne.w generatedRelexBad
-	move.l d1, d2
-	subq.l #4, d2
-	move.l d5, d3
-	add.l d2, d3
-	cmpi.l #256, d3
-	bhi.w generatedRelexBad
-	lea GENERATED_RECORD+4(sp), a0
-	lea 0(a4, d5.l), a1
-generatedRelexCopy
-	tst.l d2
-	beq.w generatedRelexDone
-	move.b (a0)+, (a1)+
-	subq.l #1, d2
-	bra.w generatedRelexCopy
-generatedRelexDone
-	move.l d3, d1
-	subq.l #1, d3
-	move.b d3, (a4)
-	moveq #0, d0
-	bra.w generatedRelexExit
-generatedRelexBad
-	moveq #1, d0
-	moveq #0, d1
-generatedRelexExit
 	adda.l #GENERATED_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; relexGeneratedCall
+	.bend  ; generatedPlan
 
 ; Emit the next already-tokenized line of a pending segment invocation.
 ; A0=Frame. Used=0 when the invocation is exhausted; the physical source
@@ -2491,11 +3431,13 @@ templateRole	.block
 	rts
 	.bend  ; templateRole
 
-; A0=session,D1=template body offset,A2=disjoint MAX_LINE output.
-; D0/CCR=status,A1=preview,D1=next body offset. Other registers preserved.
+; A0=session,D0=PEEK_NUMERIC or PEEK_AUTHORED_CALL,D1=template body offset,
+; A2=disjoint MAX_LINE output. D0/CCR=status,A1=preview,D1=next body offset.
+; Authored mode returns D2=net authored credit,D3=source cutoff.
 ; No semantic scope action; shared template substitution and binder own the view.
 previewExpansion	.block
-	movem.l d2-d7/a0/a2-a6, -(sp)
+	movem.l d4-d7/a0/a2-a6, -(sp)
+	movem.l d2-d3, -(sp)
 	suba.w #PREVIEW_BYTES, sp
 	movea.l a0, a5
 	movea.l Frame.Scratch(a5), a6
@@ -2506,18 +3448,25 @@ previewExpansion	.block
 	move.l Frame.NameCount(a5), Preview.Names(sp)
 	move.l LINE_NUMBER(a6), Preview.Line(sp)
 	move.w Frame.RootFile(a5), Preview.Root(sp)
-	move.w Frame.PreviewMode(a5), Preview.Mode(sp)
 	move.w SCOPE_STATE+layout.State.FirstBound(a6), Preview.FirstBound(sp)
 	move.w SCOPE_STATE+layout.State.FirstExplicit(a6), Preview.FirstExplicit(sp)
 	move.w SCOPE_STATE+layout.State.PreviewBinding(a6), Preview.BindingMode(sp)
 	move.w #1, SCOPE_STATE+layout.State.PreviewBinding(a6)
-	move.w #1, Frame.PreviewMode(a5)
 	move.l a2, Frame.Output(a5)
+	tst.l d0
+	bne.w authored
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	movea.l a2, a1
 	lea SCOPE_STATE(a6), a2
+	moveq #0, d2
 	jsr templates.preview
+	bra.w restore
+authored
+	bsr.w authoredCall
+	move.l d2, PREVIEW_BYTES(sp)
+	move.l d3, PREVIEW_BYTES+4(sp)
+restore
 	move.l d0, d6
 	move.l Preview.Output(sp), Frame.Output(a5)
 	move.l Preview.Used(sp), Frame.Used(a5)
@@ -2526,13 +3475,13 @@ previewExpansion	.block
 	move.l Preview.Line(sp), LINE_NUMBER(a6)
 	move.w Preview.Root(sp), Frame.RootFile(a5)
 	move.w Preview.BindingMode(sp), SCOPE_STATE+layout.State.PreviewBinding(a6)
-	move.w Preview.Mode(sp), Frame.PreviewMode(a5)
 	move.w Preview.FirstBound(sp), SCOPE_STATE+layout.State.FirstBound(a6)
 	move.w Preview.FirstExplicit(sp), SCOPE_STATE+layout.State.FirstExplicit(a6)
 	movea.l d7, a1
 	move.l d6, d0
 	adda.w #PREVIEW_BYTES, sp
-	movem.l (sp)+, d2-d7/a0/a2-a6
+	movem.l (sp)+, d2-d3
+	movem.l (sp)+, d4-d7/a0/a2-a6
 	tst.l d0
 	rts
 	.bend  ; previewExpansion
@@ -2551,11 +3500,95 @@ conditionalState	.block
 	rts
 	.bend  ; conditionalState
 
+; A0=session. A1/D0=borrowed generated spelling and size, D1=display line
+; (zero before/after expansion), D4=source origin. The view expires on the next frontend call.
+listingView	.block
+	movea.l Frame.Scratch(a0), a1
+	adda.l #TEMPLATE_STATE, a1
+	move.l templates.State.ListingBytes(a1), d0
+	move.l templates.State.ListingLine(a1), d1
+	move.l templates.State.Origin(a1), d4
+	movea.l templates.State.ListingSource(a1), a1
+	rts
+	.bend  ; listingView
+
+; A0=session. D1=generated slice,D2=body record key. Others kept.
+listingRecord	.block
+	move.l a1, -(sp)
+	movea.l Frame.Scratch(a0), a1
+	adda.l #TEMPLATE_STATE, a1
+	move.l templates.State.ListingSlice(a1), d1
+	move.l templates.State.ListingKey(a1), d2
+	movea.l (sp)+, a1
+	rts
+	.bend  ; listingRecord
+
+; A0=session. D0/CCR=status,D1=definition identity,A1=invocation borrow.
+listingInvocation	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.listingInvocation
+	movea.l (sp)+, a0
+	rts
+	.bend  ; listingInvocation
+
+; A1=borrowed invocation,D1=validated replay listing slice.
+setListingInvocation	.block
+	move.l d1, templates.CallFrame.Slice(a1)
+	rts
+	.bend  ; setListingInvocation
+
+; A0=session,A2=visitor,A3=visitor context. Other registers are preserved.
+visitListingInvocation	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.visitListingInvocation
+	movea.l (sp)+, a0
+	rts
+	.bend  ; visitListingInvocation
+
+; As visitListingInvocation, with D1/D2 the current template body extent.
+visitListingExtent	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.visitListingExtent
+	movea.l (sp)+, a0
+	rts
+	.bend  ; visitListingExtent
+
+; A0=session. A1=borrowed (prepared offset, column) word pairs, D0=count.
+; The current frontend publication owns this view until the next record.
+listingAnchors	.block
+	moveq #0, d0
+	move.w Frame.WarningAnchors(a0), d0
+	movea.l Frame.Scratch(a0), a1
+	adda.l #WARNING_OBSERVATIONS+2, a1
+	rts
+	.bend  ; listingAnchors
+
+; A0=session. D0/CCR=nonzero for a generated invocation that only displays.
+listingSuppressed	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.listingSuppressed
+	movea.l (sp)+, a0
+	tst.l d0
+	rts
+	.bend  ; listingSuppressed
+
 nextExpansion	.block
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_TEMPLATE
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	clr.l Frame.Used(a5)
+	clr.w Frame.DiagnosticTemplate(a5)
+	clr.w Frame.WarningAnchors(a5)
+	clr.l Frame.HiddenListingRow(a5)
+	clr.w Frame.ListingIncludeExtent(a5)
 	tst.w Frame.SourcePending(a5)
 	bne.w nextDone
 	movea.l Frame.Scratch(a5), a6
@@ -2578,16 +3611,37 @@ nextDone
 	.bend  ; nextExpansion
 
 	.priv
+; A5=session,D0=nested. Let the listing owner observe the queued invocation.
+; Preserve all registers used by template dispatch.
+observeListingInvocation	.block
+	move.l a1, -(sp)
+	movea.l Frame.ListingInvocation(a5), a1
+	cmpa.w #0, a1
+	beq.w done
+	move.l a0, -(sp)
+	movea.l a5, a0
+	jsr (a1)
+	movea.l (sp)+, a0
+done
+	movea.l (sp)+, a1
+	rts
+	.bend  ; observeListingInvocation
+
 ; A0=template state,A1=output,A2=scope; A5=session.
 ; Protect parent frames suspended by a selected source cursor. Same ABI as next.
 nextTemplate	.block
+	bsr.w clearRawSource
 	move.l a1, -(sp)
 	move.w Frame.ExpansionFloor(a5), templates.State.Floor(a0)
 	clr.w templates.State.NeedLexical(a0)
+	; The retained numeric body may have been bound under any earlier CPU.
+	tst.w Frame.PackageChanged(a5)
+	bne.w needLexical
 	movea.l a6, a1
 	adda.l #STATEMENT_STATE, a1
 	tst.w statements.State.Count(a1)
 	beq.w lexicalModeReady
+needLexical
 	move.w #1, templates.State.NeedLexical(a0)
 lexicalModeReady
 	movea.l (sp)+, a1
@@ -2609,25 +3663,53 @@ generatedLoop
 	adda.l #TEMPLATE_STATE, a0
 	tst.w templates.State.LexicalReady(a0)
 	beq.w templateLookup
+	tst.l Frame.PreserveSource(a5)
+	beq.w lexicalCall
+	bsr.w planExpandedCall
+	bne.w failed
+lexicalCall
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	movea.l a0, a1
+	tst.w templates.State.InheritedLabelPresent(a1)
+	bne.w lexicalCallReady
+	bsr.w setTemplateCallSpelling
+lexicalCallReady
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_STATEMENT_CALL
 	bsr.w statementInvokeExpanded
 	.ASSEMBLY_FAILURE_STAGE PreparationInput+PreparationPosition.Status, d0
 	bne.w failed
 	cmpi.w #statement_execution.ACTION_EXPANDED, d1
-	beq.w nextGenerated
+	beq.w nestedCall
 templateLookup
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a2
-	moveq #0, d0
-	movea.l a6, a1
-	adda.l #CONDITION_STATE, a1
-	move.w conditionals.State.Active(a1), d0
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
+	bsr.w templateActivity
 	jsr templates.line
 	bne.w failed
 	tst.w d1
 	beq.w prepareGenerated
+	cmpi.w #templates.ACTION_INVOKE, d1
+	bne.w nextGenerated
+nestedCall
+	moveq #1, d0
+	bsr.w observeListingInvocation
+	tst.l Frame.PreserveSource(a5)
+	beq.w nextGenerated
+	tst.w Frame.ListingAuthoredTail(a5)
+	beq.w nextGenerated
+	tst.w Frame.SourceOwned(a5)
+	bne.w nextGenerated
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.suppressListingCall
+	beq.w nextGenerated
+	tst.w Frame.SourceIteration(a5)
+	bne.w nextGenerated
+	add.l d0, Frame.ListingCallCredits(a5)
+	bvs.w failed
 nextGenerated
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_TEMPLATE
 	movea.l a6, a0
@@ -2642,12 +3724,18 @@ nextGenerated
 	moveq #0, d0
 	rts
 prepareGenerated
+	suba.l a3, a3
 	bsr.w processRecord
 	bne.w failed
 	tst.w Frame.SourcePending(a5)
 	bne.w sourceSuspended
 	tst.l Frame.Used(a5)
-	beq.w nextGenerated  ; streamed actions publish directly; keep draining the call
+	bne.w prepared
+	tst.l Frame.PreserveSource(a5)
+	beq.w nextGenerated  ; streamed actions publish directly
+	tst.l Frame.HiddenListingRow(a5)
+	beq.w failed
+prepared
 	moveq #0, d0  ; return status flags after testing the published byte count
 	rts
 failed
@@ -2662,38 +3750,17 @@ sourceSuspended
 ; normal numeric selection, binding and expression path to original or expanded
 ; records. This routine does not tokenize source or advance the physical line.
 processRecord	.block
+	clr.w Frame.DiagnosticTemplate(a5)
+	clr.l Frame.HiddenListingRow(a5)
+	clr.w Frame.ListingIncludeExtent(a5)
+	clr.w Frame.WarningAnchors(a5)
+	clr.b SCOPE_STATE+scopes.SECTION_STATE+sections.PENDING_BOUNDARY(a6)
+	clr.w Frame.OccurrenceCount(a5)
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+	bsr.w clearNameFacts
 	.HOTSPOT_ENTER #HOTSPOT_RECORD_PROCESS
 	.HOTSPOT_COUNT HOTSPOT_PROCESS_RECORDS, #1
 	clr.l Frame.Used(a5)
-	; Source-control publications need the same current-module ownership as
-	; ordinary records before they can return through the consumed path.
-	clr.l Frame.GraphBefore(a5)
-	movea.l Frame.Graph(a5), a0
-	move.l a0, d0
-	beq.w sourceGraphReady
-	moveq #0, d0
-	move.w SCOPE_STATE+scopes.MODULE_STATE+modules.State.Active(a6), d0
-	move.l d0, Frame.GraphBefore(a5)
-sourceGraphReady
-	move.l Frame.SourceControl(a5), d0
-	beq.w sourceControlReady
-	movea.l d0, a2
-	movea.l a5, a0
-	movea.l Frame.Output(a5), a1
-	.HOTSPOT_CALL #HOTSPOT_SOURCE_CONTROL, (a2)
-	bne.w failed
-	tst.l d1
-	beq.w sourceControlReady
-	.HOTSPOT_COUNT HOTSPOT_SOURCE_CONSUMED, #1
-	lea SCOPE_STATE(a6), a0
-	.HOTSPOT_CALL #HOTSPOT_SCOPE_COUNT, scopes.count
-	move.l d0, Frame.NameCount(a5)
-	movea.l a5, a0
-	bsr.w checkLexicalSession
-	bne.w failed
-	.HOTSPOT_LEAVE #HOTSPOT_RECORD_PROCESS
-	rts
-sourceControlReady
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_DECLARATION
 	movea.l Frame.Output(a5), a0
 	.HOTSPOT_COUNT_IF_EQ_BYTE writer.RecordHeader.Length(a0), #writer.RECORD_HEADER_BYTES-1, HOTSPOT_PROCESS_EMPTY_INPUTS, #1
@@ -2717,7 +3784,7 @@ declarationReady
 	beq.w sourceGuardMode
 	clr.w conditionals.State.Materializing(a2)
 sourceGuardMode
-	.HOTSPOT_CALL #HOTSPOT_CONDITIONAL, conditionals.line
+	.HOTSPOT_CALL #HOTSPOT_CONDITIONAL, selectConditional
 	.MEMORY_DETAIL_END #2
 	bne.w failed
 	tst.l d1
@@ -2734,6 +3801,46 @@ sourceGuardMode
 	bra.w activeLine
 consumedWithoutLabel
 	.HOTSPOT_COUNT HOTSPOT_CONDITION_CONSUMED, #1
+	tst.w conditionals.State.Active(a2)
+	bne.w discardRecord
+	tst.w conditionals.State.Deferred(a2)
+	bne.w inactiveSourceControl
+	cmpi.b #writer.RECORD_HEADER_BYTES+writer.NAME_TOKEN_BYTES, (a0)
+	blo.w inactiveSourceControl
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, writer.RECORD_HEADER_BYTES(a0)
+	beq.w inactiveNamespaceHead
+	cmpi.b #writer.TOKEN_NAME_MAX, writer.RECORD_HEADER_BYTES(a0)
+	bhi.w inactiveSourceControl
+inactiveNamespaceHead
+	; Preprocessor-visible namespaces own subsequent lexical binding even
+	; while assembler conditions suppress values and output.
+	movea.l a2, a0
+	jsr conditionals.preprocessorActive
+	movea.l Frame.Output(a5), a0
+	beq.w inactiveSourceControl
+	bsr.w classifyOccurrence
+	lea SCOPE_STATE(a6), a1
+	jsr scopes.inactiveNamespace
+	bne.w failed
+	move.w Frame.OccurrenceScope(a5), d0
+	cmp.w SCOPE_STATE+layout.State.Current(a6), d0
+	beq.w inactiveSourceControl
+	bsr.w publishOccurrence
+inactiveSourceControl
+	tst.l Frame.PreserveSource(a5)
+	bne.w observeInactiveSource
+	tst.w CONDITION_STATE+conditionals.State.Uncertain(a6)
+	beq.w discardRecord
+observeInactiveSource
+	move.l Frame.SourceControl(a5), d0
+	beq.w discardRecord
+	movea.l d0, a2
+	movea.l a0, a1
+	movea.l a5, a0
+	jsr (a2)
+	bne.w failed
+	movea.l Frame.Output(a5), a0
+discardRecord
 	move.b #3, (a0)
 	clr.b 1(a0)
 	bra.w conditionReady
@@ -2762,34 +3869,53 @@ activePreparation
 	move.b 1(a0), d0
 	andi.b #scopes.LEXICAL_BLOCK, d0
 	bne.w bindLine
+	; Source selection and body restrictions consume normalized active records.
+	move.l Frame.SourceControl(a5), d0
+	beq.w sourceControlReady
+	movea.l d0, a2
+	movea.l a5, a0
+	movea.l Frame.Output(a5), a1
+	.HOTSPOT_CALL #HOTSPOT_SOURCE_CONTROL, (a2)
+	bne.w failed
+	tst.l d1
+	beq.w sourceControlReady
+	.HOTSPOT_COUNT HOTSPOT_SOURCE_CONSUMED, #1
+	lea SCOPE_STATE(a6), a0
+	.HOTSPOT_CALL #HOTSPOT_SCOPE_COUNT, scopes.count
+	move.l d0, Frame.NameCount(a5)
+	movea.l a5, a0
+	bsr.w checkLexicalSession
+	bne.w failed
+	.HOTSPOT_LEAVE #HOTSPOT_RECORD_PROCESS
+	rts
+sourceControlReady
+	movea.l Frame.Output(a5), a0
 	movea.l Frame.Package(a5), a1
 	lea SCOPE_STATE(a6), a2
 	movea.l Frame.Metadata(a5), a3
-	moveq #0, d1
-	move.w Frame.RootFile(a5), d1
+	bsr.w metadataAuthority
 	.HOTSPOT_CALL #HOTSPOT_METADATA, metadata.check
 	bne.w failed
 	tst.l d1
 	bne.w conditionReady
 bindLine
+	bsr.w classifyOccurrence
 	movea.l Frame.Output(a5), a0
 	; Invocation hygiene is a scope-private record. scopes.line removes its
 	; marker before normal label normalization; operand roles do not apply.
 	btst #scopes.LEXICAL_BLOCK_BIT, 1(a0)
 	bne.w scopeLine
+	bsr.w configureOutputLexical
+	bne.w failed
 	lea SCOPE_STATE(a6), a1
 	move.l Frame.Capacity(a5), d0
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_CONFIGURATION
 	.HOTSPOT_CALL #HOTSPOT_CONFIGURATION, scopes.configurationStatement
 	bne.w failed
-	movea.l Frame.Output(a5), a0
-	movea.l Frame.Package(a5), a1
-	lea SCOPE_STATE(a6), a2
-	.MEMORY_DETAIL_BEGIN #2
-	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_OPERAND_ROLES
-	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.line
-	.MEMORY_DETAIL_END #2
+	bsr.w normalizeStateRecord
 	bne.w failed
+	bsr.w bindInstructionLine
+	bra.w scopedLine
 scopeLine
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_SCOPE
 	movea.l Frame.Output(a5), a0
@@ -2798,7 +3924,11 @@ scopeLine
 	.MEMORY_DETAIL_BEGIN #2
 	.HOTSPOT_CALL #HOTSPOT_SCOPE_LINE, scopes.line
 	.MEMORY_DETAIL_END #2
+scopedLine
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+	tst.l d0
 	bne.w failed
+	bsr.w publishOccurrence
 	movea.l Frame.Output(a5), a0
 	moveq #0, d0
 	move.b (a0), d0
@@ -2829,7 +3959,7 @@ conditionReady
 	.HOTSPOT_BSR #HOTSPOT_FILE_LINE, fileLine
 	bne.w failed
 	tst.l d1
-	bne.w graphLineDone  ; callback published its numeric data and graph bytes
+	bne.w preparedLineDone  ; callback published its numeric data
 	.MEMORY_STAGE #4
 	movea.l Frame.Output(a5), a0
 	movea.l Frame.Package(a5), a1
@@ -2851,16 +3981,49 @@ dataPrepared
 	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
 	sub.w Frame.SourceIteration(a5), d0
 	or.w conditionals.State.Deferred(a4), d0
-	beq.w prepareOrdinary
-	.HOTSPOT_CALL #HOTSPOT_EXPRESSION_PREPARE, prepare.lineUnfolded
+	move.w Frame.UpdateRoles(a5), d3
+	swap d3
+	move.w Frame.AdditiveRoles(a5), d3
+	tst.l Frame.PreserveSource(a5)
+	bne.w prepareObserved
+	suba.l a4, a4
+	.HOTSPOT_CALL #HOTSPOT_EXPRESSION_PREPARE, prepare.lineWithRoles
 	bra.w preparedExpression
-prepareOrdinary
-	.HOTSPOT_CALL #HOTSPOT_EXPRESSION_PREPARE, prepare.line
+prepareObserved
+	movea.l a6, a4
+	adda.l #WARNING_OBSERVATIONS, a4
+	.HOTSPOT_CALL #HOTSPOT_EXPRESSION_PREPARE, prepare.lineWithRoles
+	bne.w preparedExpression
+	tst.w (a4)
+	beq.w preparedExpression
+	bsr.w activeTemplateSource
+	bls.w mapLexicalWarningColumns
+	tst.w templates.State.LexicalReady(a0)
+	bne.w mapLexicalWarningColumns
+	bsr.w mapRenderedWarningColumns
+	bra.w preparedExpression
+mapLexicalWarningColumns
+	bsr.w mapWarningColumns
 preparedExpression
 	.ASSEMBLY_FAILURE_STAGE PreparationInput+PreparationPosition.Status, d0
 	bne.w failed
+	lea PREPARED_LINE(a6), a0
+	movea.l a6, a1
+	adda.l #NAME_FACTS, a1
+	move.l Frame.Capacity(a5), d0
+	jsr nameObservations.append
+	bne.w failed
 	.MEMORY_STAGE #0
-	cmp.l Frame.Capacity(a5), d1
+	lea SCOPE_STATE+scopes.SECTION_STATE+sections.PENDING_BOUNDARY(a6), a2
+	move.l d1, d3
+	moveq #0, d2
+	move.b writer.RecordHeader.Length(a2), d2
+	beq.w preparedSize
+	addq.l #1, d2
+	add.l d2, d3
+	bcs.w failed
+preparedSize
+	cmp.l Frame.Capacity(a5), d3
 	bhi.w failed
 	.HOTSPOT_ENTER #HOTSPOT_PREPARED_COPY
 	lea PREPARED_LINE(a6), a0
@@ -2870,19 +4033,20 @@ copyPrepared
 	move.b (a0)+, (a1)+
 	subq.l #1, d0
 	bne.w copyPrepared
+	tst.l d2
+	beq.w copied
+copyBoundary
+	move.b (a2)+, (a1)+
+	subq.l #1, d2
+	bne.w copyBoundary
+copied
 	.HOTSPOT_LEAVE #HOTSPOT_PREPARED_COPY
-	move.l d1, Frame.Used(a5)
-	movea.l Frame.Graph(a5), a0
-	move.l a0, d0
-	beq.w graphLineDone
-	move.l Frame.Used(a5), d0
-	move.l Frame.GraphBefore(a5), d1
-	movea.l Frame.Scratch(a5), a1
-	moveq #0, d2
-	move.w SCOPE_STATE+scopes.MODULE_STATE+modules.State.Active(a1), d2
-	.HOTSPOT_CALL #HOTSPOT_GRAPH_LINE, graph.line
+	move.l d3, Frame.Used(a5)
+	tst.l Frame.SwitchPackage(a5)
+	beq.w preparedLineDone
+	bsr.w switchPackage
 	bne.w failed
-graphLineDone
+preparedLineDone
 	.HOTSPOT_COUNT_IF_EQ Frame.Used(a5), #writer.RECORD_HEADER_BYTES, HOTSPOT_PROCESS_EMPTY_OUTPUTS, #1
 	lea SCOPE_STATE(a6), a0
 	.HOTSPOT_CALL #HOTSPOT_SCOPE_COUNT, scopes.count
@@ -2890,6 +4054,8 @@ graphLineDone
 	moveq #0, d0
 	bra.w done
 failed
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+	bsr.w clearNameFacts
 	moveq #1, d0
 done
 	tst.l d0
@@ -2906,14 +4072,136 @@ checkedOk
 	.HOTSPOT_LEAVE #HOTSPOT_RECORD_PROCESS
 	rts
 	.bend  ; processRecord
+
+WarningProjection	.struct
+Source	.long ?
+SourceBytes	.long ?
+Output	.long ?
+Capacity	.long ?
+CodeEnd	.long ?
+LexerStatus	.long ?
+LexerOffset	.long ?
+FirstBound	.word ?
+FirstExplicit	.word ?
+Binding	.word ?
+SavedWriter	.res writer.FRAME_BYTES
+Packed	.res writer.MAX_LINE
+	.endstruct
+WARNING_PROJECTION_BYTES = WarningProjection.Packed+writer.MAX_LINE
+
+; A0=template state, A5=frontend, A6=scratch. The byte directive produced
+; anchor observations but its optional numeric recipe did not retain TKVM
+; rows. Recover the map from the already rendered spelling in a disjoint
+; writer buffer, without an acquisition or semantic preparation step.
+; D0/CCR=0, other registers kept. An unavailable map leaves no caret.
+mapRenderedWarningColumns	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	move.l templates.State.ListingSource(a0), d4
+	beq.w done
+	move.l templates.State.ListingBytes(a0), d5
+	beq.w done
+	suba.w #WARNING_PROJECTION_BYTES, sp
+	movea.l sp, a3
+	move.l Frame.Source(a5), WarningProjection.Source(a3)
+	move.l Frame.SourceBytes(a5), WarningProjection.SourceBytes(a3)
+	move.l Frame.Output(a5), WarningProjection.Output(a3)
+	move.l Frame.Capacity(a5), WarningProjection.Capacity(a3)
+	move.l Frame.LexerStatus(a5), WarningProjection.LexerStatus(a3)
+	move.l Frame.LexerOffset(a5), WarningProjection.LexerOffset(a3)
+	move.l CODE_END(a6), WarningProjection.CodeEnd(a3)
+	move.w SCOPE_STATE+layout.State.FirstBound(a6), WarningProjection.FirstBound(a3)
+	move.w SCOPE_STATE+layout.State.FirstExplicit(a6), WarningProjection.FirstExplicit(a3)
+	move.w SCOPE_STATE+layout.State.PreviewBinding(a6), WarningProjection.Binding(a3)
+	lea LINE_FRAME(a6), a0
+	lea WarningProjection.SavedWriter(a3), a1
+	move.l #writer.FRAME_BYTES, d0
+	bsr.w copyCaptureBytes
+	move.l d4, Frame.Source(a5)
+	move.l d5, Frame.SourceBytes(a5)
+	lea WarningProjection.Packed(a3), a0
+	move.l a0, Frame.Output(a5)
+	move.l #writer.MAX_LINE, Frame.Capacity(a5)
+	move.w #1, SCOPE_STATE+layout.State.PreviewBinding(a6)
+	bsr.w tokenizeLine
+	bne.w restore
+	bsr.w writeTokens
+	bne.w restore
+	bsr.w mapWarningColumns
+restore
+	lea WarningProjection.SavedWriter(a3), a0
+	lea LINE_FRAME(a6), a1
+	move.l #writer.FRAME_BYTES, d0
+	bsr.w copyCaptureBytes
+	move.w WarningProjection.Binding(a3), SCOPE_STATE+layout.State.PreviewBinding(a6)
+	move.w WarningProjection.FirstBound(a3), SCOPE_STATE+layout.State.FirstBound(a6)
+	move.w WarningProjection.FirstExplicit(a3), SCOPE_STATE+layout.State.FirstExplicit(a6)
+	move.l WarningProjection.CodeEnd(a3), CODE_END(a6)
+	move.l WarningProjection.LexerStatus(a3), Frame.LexerStatus(a5)
+	move.l WarningProjection.LexerOffset(a3), Frame.LexerOffset(a5)
+	move.l WarningProjection.Capacity(a3), Frame.Capacity(a5)
+	move.l WarningProjection.Output(a3), Frame.Output(a5)
+	move.l WarningProjection.SourceBytes(a3), Frame.SourceBytes(a5)
+	move.l WarningProjection.Source(a3), Frame.Source(a5)
+	adda.w #WARNING_PROJECTION_BYTES, sp
+done
+	movem.l (sp)+, d1-d7/a0-a4
+	moveq #0, d0
+	rts
+	.bend  ; mapRenderedWarningColumns
+
+; Resolve packed anchor offsets while the originating TKVM tokens still live.
+; The head token may start after a label added by contextual preparation.
+mapWarningColumns	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	moveq #0, d7
+	move.w (a4)+, d7
+	move.w d7, Frame.WarningAnchors(a5)
+	moveq #0, d6
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d6
+	move.l LINE_FRAME+writer.Frame.Count(a6), d5
+	lea PACKED_MAP(a6), a2
+	moveq #0, d4
+	move.l d6, d1
+	add.l d1, d1
+	move.w 0(a2, d1.l), d4
+	lea TOKENS(a6), a3
+next
+	moveq #0, d2
+	move.w 2(a4), d2
+	add.w d4, d2
+	moveq #0, d3
+	move.l d6, d0
+find
+	cmp.l d5, d0
+	bhs.w store
+	move.l d0, d1
+	add.l d1, d1
+	cmp.w 0(a2, d1.l), d2
+	beq.w found
+	addq.l #1, d0
+	bra.w find
+found
+	mulu.w #writer.TOKEN_BYTES, d0
+	move.l writer.Token.Start(a3, d0.l), d3
+store
+	move.w d3, 2(a4)
+	addq.l #prepare.OBSERVATION_BYTES, a4
+	subq.w #1, d7
+	bne.w next
+	movem.l (sp)+, d1-d7/a0-a4
+	moveq #0, d0
+	rts
+	.bend  ; mapWarningColumns
 	.pub
 ; Publish one already-numeric data record from a preparation-only file callback.
 ; A0=session,A1=record,D0=bytes. No binding, text parsing or expression compilation
-; occurs here. Updates Used and graph ownership; caller then appends Output.
+; occurs here. Updates Used; caller then appends Output.
 ; D0/CCR=status; preserves other registers. Input/output may coincide.
 data	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.w Frame.OccurrenceCount(a5)
+	clr.w Frame.DiagnosticTemplate(a5)
 	cmpi.l #4, d0
 	blo.w bad
 	cmpi.l #writer.MAX_LINE, d0
@@ -2926,17 +4214,6 @@ copy
 	move.b (a1)+, (a2)+
 	subq.l #1, d0
 	bne.w copy
-	movea.l Frame.Graph(a5), a0
-	move.l a0, d0
-	beq.w good
-	move.l Frame.Used(a5), d0
-	move.l Frame.GraphBefore(a5), d1
-	movea.l Frame.Scratch(a5), a1
-	moveq #0, d2
-	move.w SCOPE_STATE+scopes.MODULE_STATE+modules.State.Active(a1), d2
-	jsr graph.line
-	bra.w done
-good
 	moveq #0, d0
 	bra.w done
 bad
@@ -3007,6 +4284,45 @@ done
 	tst.l d0
 	rts
 	.bend  ; classifyFile
+
+; A0=session,A1=numeric writer. D0/CCR=1 for an authored source include,
+; 0 for another record, or -1 for an invalid file plan. Preserves others.
+; Validate the selected path only when the source action actually executes.
+authoredInclude	.block
+	movem.l d1/a0-a3, -(sp)
+	movea.l a0, a3
+	movea.l a1, a0
+	jsr scopes.directiveHead
+	bne.w absent
+	lea writer.RECORD_HEADER_BYTES(a1), a0
+	cmpa.l a0, a2
+	bne.w absent
+	tst.b writer.NAME_TOKEN_BYTES(a2)
+	bne.w absent
+	cmpi.b #writer.RECORD_HEADER_BYTES+writer.NAME_TOKEN_BYTES, (a1)
+	bls.w absent
+	cmpi.b #writer.RECORD_HEADER_BYTES+writer.NAME_TOKEN_BYTES+2, (a1)
+	bne.w select
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_STRING, writer.NAME_TOKEN_BYTES+1(a2)
+	bne.w select
+	tst.b writer.NAME_TOKEN_BYTES+2(a2)
+	beq.w absent  ; an empty quoted target is absent
+select
+	movea.l a3, a0
+	move.l d1, d0
+	bsr.w selectFileIdentity
+	bmi.w done
+	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d0
+	bne.w absent
+	moveq #1, d0
+	bra.w done
+absent
+	moveq #0, d0
+done
+	movem.l (sp)+, d1/a0-a3
+	tst.l d0
+	rts
+	.bend  ; authoredInclude
 	.priv
 runFilePlan	.block
 	lea MACRO_REQUEST(a6), a0
@@ -3015,8 +4331,8 @@ runFilePlan	.block
 clear
 	clr.l (a1)+
 	dbra d0, clear
+	clr.w (a1)
 	move.l #parser_abi.PRVM_MAGIC_OPRP, parser_abi.PRVM_FRAME_MAGIC(a0)
-	move.w #parser_abi.PRVM_ABI_VERSION_V1, parser_abi.PRVM_FRAME_ABI_VERSION(a0)
 	move.w #parser_abi.PRVM_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #parser_abi.PRVM_ENTRY_KIND_PACKED_FILE, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
 	move.l Frame.Output(a5), parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
@@ -3033,7 +4349,6 @@ clear
 	lea MACRO_EVENTS(a6), a1
 	move.l a1, parser_abi.PRVM_FRAME_RESULT_PTR(a0)
 	move.l #parser_abi.PRVM_RESULT_RECORD_SIZE, parser_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
-	move.l #parser_abi.PRVM_PARSER_CONTRACT_VERSION_V2, parser_abi.PRVM_FRAME_PARSER_CONTRACT_VERSION(a0)
 	move.l #1024, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr macro_runtime.run
@@ -3045,6 +4360,11 @@ clear
 ; A5=session,A6=scratch. D0/CCR=status,D1=handled; preserves other registers.
 fileLine	.block
 	movem.l d2-d7/a0-a4, -(sp)
+	movea.l Frame.Output(a5), a0
+	moveq #0, d1
+	; Scope lowering already reduced this record to a label observation.
+	btst #writer.FLAG_DISPLAY_ADDRESS_BIT, writer.RecordHeader.Flags(a0)
+	bne.w good
 	bsr.w runFilePlan
 	bne.w bad
 	tst.l d1
@@ -3100,18 +4420,12 @@ endFile	.block
 	bne.w done
 	lea SCOPE_STATE(a1), a0
 	adda.l #scopes.SCRATCH_BYTES, a0
-	jsr conditionals.begin
+	jsr conditionals.reset
 	bne.w done
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_SCOPE
 	lea SCOPE_STATE(a1), a0
 	jsr scopes.endFile
 	bne.w done
-	movea.l Frame.Graph(a2), a0
-	move.l a0, d1
-	beq.w resetFileLine
-	jsr graph.endFile
-	bne.w done
-resetFileLine
 	movea.l a2, a0
 	bsr.w checkLexicalSession
 	bne.w done
@@ -3121,31 +4435,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; endFile
-; A0=Frame,A1=caller-owned span output,D0=bytes. Dependency-first spans
-; refer to original packed records and original file ordinals. D0=0,D1=span
-; count; D0=2,D1=missing module index+1; D0=1,D1=0 for invalid graph.
-; CCR reflects D0; other registers preserved.
-orderGraph	.block
-	movem.l a0-a3, -(sp)
-	movea.l a0, a3
-	movea.l Frame.Graph(a3), a0
-	move.l a0, d1
-	beq.w orderBad
-	movea.l Frame.Scratch(a3), a2
-	lea SCOPE_STATE(a2), a2
-	movea.l a2, a3
-	movea.l a1, a2
-	movea.l a3, a1
-	jsr graph.order
-	bra.w orderDone
-orderBad
-	moveq #1, d0
-	moveq #0, d1
-orderDone
-	movem.l (sp)+, a0-a3
-	tst.l d0
-	rts
-	.bend  ; orderGraph
 ; Finalize scoped identities before lexical scratch is released. A0=Frame,
 ; A1=packed records,D0=record bytes. D0/CCR=status; other registers preserved.
 complete	.block
@@ -3270,13 +4559,8 @@ done
 parameterBytes	.block
 	move.l a0, -(sp)
 	movea.l Frame.Scratch(a0), a0
-	lea SCOPE_STATE(a0), a0
-	lea scopes.IMPORT_STATE(a0), a0
-	moveq #0, d1
-	move.w imports.PARAM_COUNT(a0), d1
-	move.l d1, d0
-	mulu.w #imports.PARAM_BYTES, d0
-	add.l imports.PARAM_OWNER+values.Owner.Arena+memory.Block.Used(a0), d0
+	adda.l #SCOPE_STATE+layout.VALUE_STATE, a0
+	jsr preparationValues.parameterBytes
 	movea.l (sp)+, a0
 	rts
 	.bend  ; parameterBytes
@@ -3284,59 +4568,31 @@ parameterBytes	.block
 ; immutable payload before scratch release. Compound offsets are payload-relative.
 ; D0/CCR=status; other registers preserved. No runtime pointers are serialized.
 copyParameters	.block
-	movem.l d1-d2/a0-a2, -(sp)
+	move.l a0, -(sp)
 	movea.l Frame.Scratch(a0), a0
-	lea SCOPE_STATE(a0), a0
-	lea scopes.IMPORT_STATE(a0), a0
-	moveq #0, d1
-	move.w imports.PARAM_COUNT(a0), d1
-	mulu.w #imports.PARAM_BYTES, d1
-	move.l imports.PARAM_OWNER+values.Owner.Arena+memory.Block.Used(a0), d2
-	add.l d1, d2
-	cmp.l d0, d2
-	bne.w parametersBad
-	movea.l imports.PARAM_OWNER+values.Owner.Arena+memory.Block.Pointer(a0), a2
-	move.l imports.PARAM_OWNER+values.Owner.Arena+memory.Block.Used(a0), d2
-	tst.l d1
-	beq.w payload
-	lea imports.PARAMS(a0), a0
-parametersCopy
-	move.b (a0)+, (a1)+
-	subq.l #1, d1
-	bne.w parametersCopy
-payload
-	tst.l d2
-	beq.w parametersDone
-payloadCopy
-	move.l (a2)+, (a1)+
-	subq.l #4, d2
-	bne.w payloadCopy
-parametersDone
-	moveq #0, d0
-	bra.w parametersExit
-parametersBad
-	moveq #1, d0
-parametersExit
-	movem.l (sp)+, d1-d2/a0-a2
+	adda.l #SCOPE_STATE+layout.VALUE_STATE, a0
+	jsr preparationValues.copyParameters
+	movea.l (sp)+, a0
 	tst.l d0
 	rts
 	.bend  ; copyParameters
 ; A0=Frame,A1=ordered prepared records,D0=bytes. Index numeric block spans
-; in a retired name-store block, before lexical scratch is released.
+; in its independent Block, before lexical scratch is released.
 ; D0/CCR=status,D1=span count; all other registers preserved.
 indexBlocks	.block
 	movem.l a0-a2, -(sp)
 	movea.l Frame.Scratch(a0), a2
 	move.l a2, d1
 	beq.w indexBad
-	; Retire all name pages before reusing First as the numeric index block.
+	; Retire spelling pages; the numeric index has independent ownership.
 	lea SCOPE_STATE+layout.LEXICAL_STATE(a2), a0
 	jsr lexical.retireNames
-	lea SCOPE_STATE+scopes.ARENA(a2), a0
-	jsr nameStore.release
+	lea SCOPE_STATE+scopes.INDEX(a2), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	clr.l SCOPE_STATE+layout.State.ArenaUsed(a2)
 	movea.l a1, a0
-	lea SCOPE_STATE+scopes.ARENA+nameStore.State.First(a2), a1
+	lea SCOPE_STATE+scopes.INDEX(a2), a1
 	jsr blocks.index
 	bra.w indexDone
 indexBad
@@ -3348,59 +4604,41 @@ indexDone
 	rts
 	.bend  ; indexBlocks
 ; A0=Frame,A1=ordered records,D0=bytes,D1=indexed span count. Select blocks
-; from numeric references while the preparation metadata and graph still exist.
+; from numeric references while the preparation metadata still exists.
 ; D0/CCR=status; other registers preserved.
 selectBlocks	.block
 	movem.l d2/a0-a4, -(sp)
 	movea.l Frame.Scratch(a0), a2
 	movea.l Frame.Package(a0), a4
-	movea.l Frame.Graph(a0), a3
-	move.l a3, d2
-	beq.w selectBad
 	movea.l a1, a0
 	lea SCOPE_STATE(a2), a2
-	movea.l scopes.ARENA+nameStore.State.First+memory.Block.Pointer(a2), a1
+	movea.l scopes.INDEX+memory.Block.Pointer(a2), a1
 	jsr blocks.select
-	bra.w selectDone
-selectBad
-	moveq #1, d0
-selectDone
 	movem.l (sp)+, d2/a0-a4
 	tst.l d0
 	rts
 	.bend  ; selectBlocks
-; A0=already begun Frame with its readable immutable package and live scratch.
+; A0=already begun Frame with its validated immutable full capsule and live scratch.
 ; Restore this session's package grammar control after another session ends.
-; Rebind scratch callbacks to this Frame address after descriptor moves/swaps;
-; a copied Frame must be activated before its scratch invokes the frontend.
+; Rebind template parser callbacks to this Frame after descriptor moves/swaps;
+; a copied Frame must be activated before its templates invoke the frontend.
 ; Does not reset symbols, templates or lexical state. D0/CCR=status;
 ; other registers preserved. No control-table pointer outlives its package.
 activate	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
 	movea.l Frame.Scratch(a0), a6
-	movea.l a6, a1
-	move.l a1, d0
+	move.l a6, d0
 	beq.w bad
-	tst.l PROGRAM(a1)
+	tst.l PROGRAM(a6)
 	beq.w bad
-	movea.l Frame.Package(a0), a2
-	move.l a2, d0
+	movea.l Frame.Package(a5), a4
+	move.l a4, d0
 	beq.w bad
-	move.l a5, SESSION_FRAME(a6)
-	move.l a5, TEMPLATE_STATE+templates.State.ParserContext(a6)
-	movea.l a2, a0
-	adda.l package.Header.ExpressionPlan(a2), a0
-	move.l package.Header.ExpressionPlanBytes(a2), d0
-	movea.l a6, a1
-	adda.l #EXPRESSION_WORK, a1
-	move.l #expression.WORKSPACE_BYTES, d1
-	jsr expression.configure
-	moveq #0, d0
-	move.w package.Header.BuiltinLenName(a2), d0
-	jsr expression.configureBuiltin
-	adda.l package.Header.Tokenizer(a2), a2
-	bsr.w activateControl
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	move.l a5, templates.State.ParserContext(a0)
+	bsr.w activateGrammar
 	bra.w done
 bad
 	moveq #1, d0
@@ -3438,7 +4676,6 @@ finish	.block
 	clr.l PROGRAM_BYTES(a6)
 	clr.l PACKAGE_BASE(a6)
 	clr.l DICTIONARY_COUNT(a6)
-	clr.l PACKAGE_END(a6)
 	lea LINE_FRAME(a6), a1
 	moveq #10-1, d0
 clearFrame
@@ -3455,6 +4692,8 @@ resetControl
 	moveq #0, d0
 	jsr control.tkvmSetStepBudget68000
 	moveq #0, d0
+	jsr control.setCaseRule
+	moveq #0, d0
 	moveq #0, d1
 	suba.l a0, a0
 	jsr control.tkvmSetProgramStateTable68000
@@ -3463,6 +4702,551 @@ resetControl
 	rts
 	.bend  ; finish
 	.priv
+; A5=frontend Frame,A6=preparation scratch. One caller-owned policy spans
+; operand proof and scope publication only. Every exit releases the policy.
+bindInstructionLine	.block
+	movem.l a0-a3, -(sp)
+	suba.w #scopes.REFERENCE_POLICY_BYTES, sp
+	movea.l Frame.Output(a5), a0
+	movea.l Frame.Package(a5), a1
+	move.l Frame.Capacity(a5), d0
+	bsr.w observeInstructionNames
+	bne.w done
+	lea SCOPE_STATE(a6), a2
+	movea.l sp, a3
+	.MEMORY_DETAIL_BEGIN #2
+	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_OPERAND_ROLES
+	move.l a4, -(sp)
+	movea.l a6, a4
+	adda.l #NAME_FACTS, a4
+	move.l Frame.Capacity(a5), d0
+	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.lineWithDiagnostic
+	movea.l (sp)+, a4
+	.MEMORY_DETAIL_END #2
+	bne.w done
+	tst.l d1
+	beq.w publishScope
+	moveq #0, d0
+	move.w d1, d0
+	subq.l #1, d0
+	swap d1
+	andi.l #$ffff, d1
+	movea.l a5, a0
+	bsr.w captureDiagnosticSpelling
+publishScope
+	move.w scopes.ReferencePolicy.Additive(sp), Frame.AdditiveRoles(a5)
+	move.w scopes.ReferencePolicy.Update(sp), Frame.UpdateRoles(a5)
+	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_SCOPE
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	movea.l sp, a2
+	move.l Frame.Capacity(a5), d0
+	.MEMORY_DETAIL_BEGIN #2
+	.HOTSPOT_CALL #HOTSPOT_SCOPE_LINE, scopes.lineWithReferences
+	.MEMORY_DETAIL_END #2
+done
+	adda.w #scopes.REFERENCE_POLICY_BYTES, sp
+	movem.l (sp)+, a0-a3
+	tst.l d0
+	rts
+	.bend  ; bindInstructionLine
+
+	.pub
+; A0=frontend,D0=token offset in its current writer record,D1=nonzero
+; package template offset. D0/CCR=0 captured,1 unavailable; others kept.
+; Borrow source bytes only long enough to copy one bounded diagnostic spelling.
+captureDiagnosticSpelling	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a5
+	movea.l Frame.Scratch(a5), a6
+	move.l d0, d7
+	move.w d1, d4
+	beq.w bad
+	movea.l Frame.Output(a5), a0
+	moveq #0, d0
+	move.b writer.RecordHeader.Length(a0), d0
+	addq.w #1, d0
+	cmp.l d0, d7
+	bhs.w bad
+	movea.l a0, a1
+	adda.w d0, a1
+	jsr operand_binding.instructionHead
+	bne.w bad
+	move.l a0, d3
+	sub.l Frame.Output(a5), d3
+	sub.l d3, d7
+	bcs.w bad
+	moveq #0, d6
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d6
+	move.l LINE_FRAME+writer.Frame.Count(a6), d5
+	cmpi.l #TOKEN_CAPACITY, d5
+	bhi.w bad
+	cmp.l d5, d6
+	bhs.w bad
+	lea PACKED_MAP(a6), a2
+	move.l d6, d0
+	add.l d0, d0
+	moveq #0, d1
+	move.w 0(a2, d0.l), d1
+	add.l d1, d7
+find
+	cmp.l d5, d6
+	bhs.w bad
+	move.l d6, d0
+	add.l d0, d0
+	cmp.w 0(a2, d0.l), d7
+	beq.w found
+	addq.l #1, d6
+	bra.w find
+found
+	lea TOKENS(a6), a3
+	move.l d6, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	adda.l d0, a3
+	cmpi.w #tokens.KIND_REGISTER, writer.Token.Kind(a3)
+	bhi.w bad
+	move.l writer.Token.Start(a3), d3
+	move.l writer.Token.End(a3), d7
+	cmp.w LINE_FRAME+writer.Frame.HeadToken(a6), d6
+	bne.w span
+	; A qualified unknown head can occupy several joined lexical tokens.
+dotted
+	addq.l #2, d6
+	cmp.l d5, d6
+	bhs.w span
+	lea writer.TOKEN_BYTES(a3), a4
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a4)
+	bne.w span
+	cmp.l writer.Token.Start(a4), d7
+	bne.w span
+	lea writer.TOKEN_BYTES(a4), a3
+	cmpi.w #tokens.KIND_REGISTER, writer.Token.Kind(a3)
+	bhi.w span
+	move.l writer.Token.End(a4), d0
+	cmp.l writer.Token.Start(a3), d0
+	bne.w span
+	move.l writer.Token.End(a3), d7
+	bra.w dotted
+span
+	move.l d3, d6
+	bsr.w rawSourceView
+	bne.w bad
+	move.l d2, d3
+	move.l d1, d2
+	move.l d6, d0
+	move.l d7, d1
+	jsr syntaxView.rawSpan
+	bne.w bad
+	cmpi.l #DIAGNOSTIC_SPELLING_BYTES, d1
+	bhi.w bad
+	movea.l a1, a0
+	lea Frame.DiagnosticSpelling(a5), a1
+	move.l d1, d0
+	bsr.w copyCaptureBytes
+	move.w d1, Frame.DiagnosticLength(a5)
+	move.w d4, Frame.DiagnosticTemplate(a5)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; captureDiagnosticSpelling
+	.priv
+
+; Transient facts never survive a source record or failed publication.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: facade
+clearNameFacts	.block
+	move.l a0, -(sp)
+	movea.l a6, a0
+	adda.l #NAME_FACTS, a0
+	clr.w (a0)
+	clr.w Frame.AdditiveRoles(a5)
+	clr.w Frame.UpdateRoles(a5)
+	movea.l (sp)+, a0
+	rts
+	.bend  ; clearNameFacts
+
+; Capture source-form boundaries before rewriting, then observe the original
+; lexical view after the adapter releases its facet workspace. No name spelling
+; is recovered from bound symbols or promoted register identities.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: delegation
+observeInstructionNames	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	suba.w #nameSource.FRAME_BYTES, sp
+	movea.l sp, a4
+	jsr nameObservations.demand
+	bne.w bad
+	tst.l d1
+	beq.w ordinary
+	move.l d1, nameSource.Frame.Demand(a4)
+	clr.l nameSource.Frame.Captured(a4)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	tst.w templates.State.Depth(a0)
+	beq.w lexicalReady
+	tst.w templates.State.LexicalReady(a0)
+	beq.w bad
+lexicalReady
+	lea TOKENS(a6), a0
+	move.l a0, nameSource.Frame.Tokens(a4)
+	move.l LINE_FRAME+writer.Frame.Count(a6), nameSource.Frame.Count(a4)
+	lea LEXEMES(a6), a0
+	move.l a0, nameSource.Frame.Lexemes(a4)
+	move.l LINE_FRAME+writer.Frame.LexemeBytes(a6), nameSource.Frame.LexemeBytes(a4)
+	lea PACKED_MAP(a6), a0
+	move.l a0, nameSource.Frame.PackedMap(a4)
+	movea.l a6, a0
+	adda.l #NAME_FACTS, a0
+	move.l a0, nameSource.Frame.Facts(a4)
+	movea.l Frame.Output(a5), a0
+	move.l a0, nameSource.Frame.Record(a4)
+	moveq #0, d0
+	move.b (a0), d0
+	addq.l #1, d0
+	movea.l a0, a1
+	adda.l d0, a1
+	jsr operand_binding.instructionHead
+	tst.l d0
+	bne.w bad
+	move.l a0, d2
+	sub.l Frame.Output(a5), d2
+	moveq #0, d0
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d0
+	add.l d0, d0
+	lea PACKED_MAP(a6), a0
+	moveq #0, d1
+	move.w 0(a0, d0.l), d1
+	sub.l d1, d2
+	bmi.w bad
+	cmpi.l #writer.NAME_TOKEN_BYTES+1, d2
+	bhi.w bad
+	move.l d2, nameSource.Frame.PackedBias(a4)
+	movea.l Frame.Output(a5), a0
+	movea.l Frame.Package(a5), a1
+	lea nameSource.capture, a2
+	movea.l a4, a3
+	move.l Frame.Capacity(a5), d0
+	jsr operand_surface.lineWithVisitor
+	bne.w bad
+	movea.l a4, a0
+	jsr nameSource.collect
+	bra.w done
+ordinary
+	movea.l Frame.Output(a5), a0
+	movea.l Frame.Package(a5), a1
+	move.l Frame.Capacity(a5), d0
+	jsr operand_surface.line
+	bra.w done
+bad
+	moveq #1, d0
+done
+	adda.w #nameSource.FRAME_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; observeInstructionNames
+
+	.include "frontend_template_spelling.i"
+
+; Current logical line storage belongs to frontend scratch, never a TKVM
+; private frame. Clearing does not change any tokenizer or binding policy.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: facade
+clearRawSource	.block
+	move.l a0, -(sp)
+	movea.l a6, a0
+	adda.l #RAW_SOURCE, a0
+	clr.l (a0)+
+	clr.l (a0)+
+	clr.l (a0)+
+	clr.l (a0)
+	movea.l (sp)+, a0
+	rts
+	.bend  ; clearRawSource
+
+; A5=session,A6=scratch. Return A0=template state and compare active depth
+; with the floor of this source cursor. LS denotes physical source ownership.
+activeTemplateSource	.block
+	move.l d0, -(sp)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	move.w templates.State.Depth(a0), d0
+	cmp.w Frame.ExpansionFloor(a5), d0
+	movem.l (sp)+, d0
+	rts
+	.bend  ; activeTemplateSource
+
+; A5=session,A6=scratch. D0/status,A0=borrowed source,D1=bytes,D2=origin.
+; Physical/retained sources keep their own extent; templates publish the actual
+; reconstructed caller-owned line. No spelling is read from policy-folded names.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: delegation
+rawSourceView	.block
+	movem.l d3/a1, -(sp)
+	bsr.w activeTemplateSource
+	bls.w physical
+	tst.w templates.State.LexicalReady(a0)
+	beq.w bad
+	movea.l a6, a0
+	adda.l #RAW_SOURCE, a0
+	move.l 4(a0), d1
+	move.l 8(a0), d2
+	movea.l (a0), a0
+	bra.w validate
+physical
+	move.l CAPTURE_RECORD(a6), d0
+	beq.w callerSource
+	movea.l d0, a1
+	jsr capture.spellingView
+	move.l d1, d2
+	move.l d0, d1
+	bra.w validate
+callerSource
+	movea.l Frame.Source(a5), a0
+	move.l Frame.SourceBytes(a5), d1
+	moveq #0, d2
+validate
+	move.l a0, d3
+	beq.w bad
+	tst.l d1
+	beq.w bad
+	add.l d1, d3
+	bcs.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d3/a1
+	tst.l d0
+	rts
+	.bend  ; rawSourceView
+
+; D0=shared directive role. D0/CCR=1 requires original lexical spelling,
+; 0 ordinary. Capture and dispatch use the same bounded core policy.
+; @opforge-owner: opforge.assembler.prepare.frontend
+; @opforge-role: delegation
+requiresLexicalView	.block
+	cmpi.l #scopes.KEY_OUTPUT, d0
+	beq.w required
+	cmpi.l #scopes.KEY_MAPFILE, d0
+	beq.w required
+	cmpi.l #scopes.KEY_EXPORT_SECTIONS, d0
+	beq.w required
+	cmpi.l #scopes.KEY_SECTION, d0
+	beq.w required
+	cmpi.l #scopes.KEY_REGION, d0
+	beq.w required
+	cmpi.l #scopes.KEY_PLACE, d0
+	beq.w required
+	cmpi.l #scopes.KEY_PACK, d0
+	beq.w required
+	cmpi.l #scopes.KEY_USE, d0
+	beq.w required
+	moveq #0, d0
+	rts
+required
+	moveq #1, d0
+	rts
+	.bend  ; requiresLexicalView
+
+; A5=Frame. D1=metadata scope authority; physical include provenance still
+; applies within the selected source row. All other registers preserved.
+metadataAuthority	.block
+	moveq #0, d1
+	tst.w Frame.RootFile(a5)
+	beq.w done
+	tst.w Frame.MetadataScope(a5)
+	bmi.w done
+	beq.w sequential
+	moveq #metadata.SCOPE_ROOT, d1
+	rts
+sequential
+	moveq #metadata.SCOPE_ENTRY_FILE, d1
+done
+	rts
+	.bend  ; metadataAuthority
+
+; Install the selected output/geometry borrow before configuration and scope
+; dispatch. Typed numeric callers outside this frontend retain borrow zero. Captured
+; bodies must regenerate their lexical view through the existing required recipe.
+configureOutputLexical	.block
+	movem.l d1-d3/a0-a3, -(sp)
+	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr scopes.statementRole
+	cmpi.l #scopes.KEY_MAPFILE, d0
+	beq.w metadataOutput
+	cmpi.l #scopes.KEY_EXPORT_SECTIONS, d0
+	bne.w selectedRole
+metadataOutput
+	move.l d0, d3
+	lea SCOPE_STATE(a6), a2
+	movea.l Frame.Metadata(a5), a3
+	bsr.w metadataAuthority
+	jsr metadata.checkScope
+	bne.w bad
+	move.l d3, d0
+selectedRole
+	bsr.w requiresLexicalView
+	beq.w ordinary
+	moveq #1, d0
+	bsr.w borrowOutputLexical
+	bne.w bad
+	move.l a2, SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
+ordinary
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a0-a3
+	tst.l d0
+	rts
+	.bend  ; configureOutputLexical
+
+; A5=frontend,A6=scratch. Canonicalize selected extended state syntax before
+; ordinary scoped references process the remaining scalar operands.
+normalizeStateRecord	.block
+	movem.l d1-d3/a0-a4, -(sp)
+	bsr.w structuredStateHead
+	bne.w ordinary
+	moveq #0, d0
+	bsr.w borrowOutputLexical
+	bne.w done
+	movea.l a2, a0
+	movea.l Frame.Output(a5), a1
+	movea.l Frame.Package(a5), a2
+	lea lookupStateArgument, a3
+	movea.l a6, a4
+	move.l d2, d0
+	move.l Frame.Capacity(a5), d1
+	jsr stateOptions.normalize
+	bra.w done
+ordinary
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/a0-a4
+	tst.l d0
+	rts
+	.bend  ; normalizeStateRecord
+
+; A5=frontend. D0/CCR=0 for the selected keyed or positional state head,
+; D2=raw prefix bytes. Read-only; A0/A2/D1 scratch.
+structuredStateHead	.block
+	movea.l Frame.Package(a5), a2
+	tst.l package.Header.StatePlan(a2)
+	beq.w absent
+	movea.l Frame.Output(a5), a0
+	jsr scopes.directiveHead
+	bne.w absent
+	move.l a2, d2
+	sub.l a0, d2
+	addi.l #writer.NAME_TOKEN_BYTES+1, d2
+	movea.l Frame.Package(a5), a2
+	move.l d1, d0
+	jsr packageState.find
+	bne.w absent
+	cmpi.w #packageState.POSITIONAL, packageState.Directive.Shape(a0)
+	blo.w absent
+	moveq #0, d0
+	rts
+absent
+	moveq #1, d0
+	rts
+	.bend  ; structuredStateHead
+
+; Borrow the frontend's lexical rows and a disjoint copy of its writer record.
+; D0 nonzero requires whole source; A2=Lexical on success. State enum atoms can
+; use retained lexemes when the capture did not preserve whole source.
+borrowOutputLexical	.block
+	movem.l d1-d4/a0-a1/a3, -(sp)
+	move.l d0, d4
+	bsr.w activeTemplateSource
+	bls.w available
+	tst.w templates.State.LexicalReady(a0)
+	beq.w bad
+available
+	movea.l a6, a2
+	adda.l #OUTPUT_LEXICAL, a2
+	bsr.w rawSourceView
+	beq.w sourceReady
+	tst.l d4
+	bne.w bad
+	suba.l a0, a0
+	moveq #0, d1
+	moveq #0, d2
+sourceReady
+	move.l a0, outputMetadata.Lexical.Source(a2)
+	move.l d1, outputMetadata.Lexical.SourceBytes(a2)
+	move.l d2, outputMetadata.Lexical.SpellingStart(a2)
+	move.l a5, outputMetadata.Lexical.Frontend(a2)
+	move.l #outputDescriptors, outputMetadata.Lexical.Describe(a2)
+	lea TOKENS(a6), a0
+	move.l a0, outputMetadata.Lexical.Tokens(a2)
+	move.l LINE_FRAME+writer.Frame.Count(a6), outputMetadata.Lexical.TokenCount(a2)
+	lea LEXEMES(a6), a0
+	move.l a0, outputMetadata.Lexical.Lexemes(a2)
+	move.l LINE_FRAME+writer.Frame.LexemeBytes(a6), outputMetadata.Lexical.LexemeBytes(a2)
+	lea PACKED_MAP(a6), a0
+	move.l a0, outputMetadata.Lexical.PackedMap(a2)
+	movea.l Frame.Output(a5), a0
+	movea.l a2, a3
+	jsr scopes.directiveHead
+	bne.w bad
+	move.l a2, d2
+	sub.l a0, d2
+	movea.l a3, a2
+	moveq #0, d3
+	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d3
+	add.l d3, d3
+	lea PACKED_MAP(a6), a1
+	moveq #0, d1
+	move.w 0(a1, d3.l), d1
+	sub.l d1, d2
+	bmi.w bad
+	cmpi.l #writer.NAME_TOKEN_BYTES+1, d2
+	bhi.w bad
+	move.l d2, outputMetadata.Lexical.PackedBias(a2)
+	moveq #0, d1
+	move.b (a0), d1
+	addq.l #1, d1
+	move.l d1, outputMetadata.Lexical.Bytes(a2)
+	lea outputMetadata.Lexical.Packed(a2), a1
+copy
+	move.b (a0)+, (a1)+
+	subq.l #1, d1
+	bne.w copy
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/a0-a1/a3
+	tst.l d0
+	rts
+	.bend  ; borrowOutputLexical
+
+; A0=borrowed OutputLexical. D0/status,D1=count,A1=descriptor rows;
+; all other registers preserved. No record or spelling outlives this call.
+outputDescriptors	.block
+	movem.l d2-d7/a0/a2-a6, -(sp)
+	movea.l outputMetadata.Lexical.Frontend(a0), a5
+	movea.l Frame.Scratch(a5), a6
+	moveq #4, d4
+	bsr.w sourceDescriptors
+	lea MACRO_EVENTS(a6), a1
+	movem.l (sp)+, d2-d7/a0/a2-a6
+	tst.l d0
+	rts
+	.bend  ; outputDescriptors
+
 ; A0=frontend Frame. D0/CCR=sticky lexical/dependency status; others kept.
 ; Check before publication or release so boolean fallbacks cannot hide failure.
 checkLexicalSession	.block
@@ -3483,125 +5267,48 @@ done
 	rts
 	.bend  ; checkLexicalSession
 
-; Validate only the package surfaces consumed by this frontend. Execution has
-; independent bounds checks for candidate/program tables.
+; A4=validated capsule,A6=scratch. Rebuild the index and head cache in place.
+; The caller proves the dictionary fits the reserved catalog capacity.
 configure	.block
-	movea.l Frame.Package(a5), a0
-	bsr.w scratchSize
-	bne.w bad
-	movea.l Frame.Package(a5), a4
-	cmpi.l #package.MAGIC, package.Header.Magic(a4)
-	bne.w bad
-	move.l package.Header.Bytes(a4), d7
-	cmpi.l #HEADER_BYTES, d7
-	blo.w bad
-	move.l a4, d0
-	add.l d7, d0
-	bcs.w bad
-	move.l d0, PACKAGE_END(a6)
-	movea.l a4, a2
-	jsr state.validate
-	bne.w bad
-	move.l package.Header.ExpressionPlan(a4), d0
-	cmpi.l #HEADER_BYTES, d0
-	blo.w bad
-	btst #0, d0
-	bne.w bad
-	move.l package.Header.RuntimeBytes(a4), d1
-	cmp.l d7, d1
-	bhi.w bad
-	sub.l d0, d1
-	bcs.w bad
-	move.l package.Header.ExpressionPlanBytes(a4), d2
-	beq.w bad
-	cmpi.l #65535, d2
-	bhi.w bad
-	cmp.l d1, d2
-	bhi.w bad
-	lea 0(a4, d0.l), a0
-	move.l d2, d0
+	movea.l a4, a0
 	movea.l a6, a1
-	adda.l #EXPRESSION_WORK, a1
-	move.l #expression.WORKSPACE_BYTES, d1
-	jsr expression.configure
-	moveq #0, d0
-	move.w package.Header.BuiltinLenName(a4), d0
-	jsr expression.configureBuiltin
-	bsr.w validateMacroPrograms
-	bne.w bad
-	bsr.w validateMemberBindings
-	bne.w bad
-	moveq #0, d0
-	move.w package.Header.NameCount(a4), d0
-	move.l d0, NEXT_ID(a6)
-	tst.w package.Header.BuiltinReserved(a4)
-	bne.w bad
-	move.w package.Header.BuiltinLenName(a4), d1
-	cmp.w d0, d1
-	bhs.w bad
-	move.l package.Header.Dictionary(a4), d0
-	cmpi.l #HEADER_BYTES, d0
-	blo.w bad
-	cmp.l d7, d0
-	bhi.w bad
-	movea.l a4, a2
-	adda.l d0, a2
+	adda.l #STATEMENT_HEAD_NAMES, a1
+	jsr statement_heads.configure
+	bne.w done
+	lea PACKAGE_BUCKETS(a6), a0
+	move.l #256-1, d0
+clearBuckets
+	clr.l (a0)+
+	dbra d0, clearBuckets
+	movea.l a4, a0
+	jsr names.begin
 	move.l a4, PACKAGE_BASE(a6)
 	move.l package.Header.DictionaryCount(a4), d6
 	move.l d6, DICTIONARY_COUNT(a6)
 	movea.l a6, a3
 	adda.l #SCRATCH_BYTES, a3
-	moveq #0, d3
 dictLoop
 	tst.l d6
 	beq.w indexDictionary
-	move.l PACKAGE_END(a6), d0
-	sub.l a2, d0
-	cmpi.l #package.DICTIONARY_ENTRY_BYTES, d0
-	blo.w bad
-	cmpi.b #package.DICTIONARY_ROLE_ALLOWED, package.DictionaryEntry.Roles(a2)
-	bhi.w bad
-	moveq #0, d1
-	move.w (a2), d1
-	beq.w bad
-	moveq #0, d2
-	move.w 2(a2), d2
-	cmp.l NEXT_ID(a6), d2
-	bhs.w bad
-	btst #package.DICTIONARY_BUILTIN_BIT, package.DictionaryEntry.Roles(a2)
-	beq.w dictionaryNext
-	cmp.w package.Header.BuiltinLenName(a4), d2
-	bne.w bad
-	tst.b package.DictionaryEntry.Qualifier(a2)
-	bne.w bad
-	addq.l #1, d3
-dictionaryNext
-	addi.l #6, d1
-	addq.l #1, d1
-	andi.l #$fffffffe, d1
-	cmp.l d0, d1
-	bhi.w bad
+	jsr names.next
 	move.l a2, d2
 	sub.l a4, d2
 	move.l d2, Node.Entry(a3)
 	addq.l #8, a3
-	adda.l d1, a2
 	subq.l #1, d6
 	bra.w dictLoop
 ; Insert backwards so duplicate folded spellings retain original first-match order.
 indexDictionary
-	cmpi.l #1, d3
-	bne.w bad
 	move.l DICTIONARY_COUNT(a6), d6
 indexLoop
 	tst.l d6
-	beq.w configureTokenizer
+	beq.w activatePackage
 	subq.l #8, a3
 	movea.l a4, a2
 	adda.l Node.Entry(a3), a2
 	moveq #0, d0
-	move.w (a2), d0
-	lea 6(a2), a0
+	move.w package.DictionaryEntry.Length(a2), d0
+	lea package.DICTIONARY_ENTRY_BYTES(a2), a0
 	bsr.w hash
 	lsl.l #2, d0
 	lea PACKAGE_BUCKETS(a6), a1
@@ -3612,199 +5319,172 @@ indexLoop
 	move.l d0, (a1)
 	subq.l #1, d6
 	bra.w indexLoop
-configureTokenizer
-	move.l package.Header.Tokenizer(a4), d0
-	cmpi.l #HEADER_BYTES, d0
-	blo.w bad
-	cmp.l d7, d0
-	bhi.w bad
-	sub.l d0, d7
-	move.l package.Header.TokenizerBytes(a4), d6
-	cmp.l d7, d6
-	bhi.w bad
-	cmpi.l #16, d6
-	blo.w bad
-	lea 0(a4, d0.l), a2
-	cmpi.w #1, (a2)
-	bne.w bad
-	moveq #0, d4
-	move.w 4(a2), d4
-	beq.w bad
-	moveq #0, d5
-	move.w 2(a2), d5
-	cmp.l d4, d5
-	bhs.w bad
-	move.l d4, d0
-	lsl.l #2, d0
-	addi.l #12, d0
-	cmp.l d6, d0
-	bhs.w bad
-	sub.l d0, d6
-	move.l d6, PROGRAM_BYTES(a6)
-	lea 0(a2, d0.l), a0
-	move.l a0, PROGRAM(a6)
-	lea 12(a2), a0
-	move.l d4, d0
-checkStates
-	move.l (a0)+, d1
-	cmp.l d6, d1
-	bhs.w bad
-	subq.l #1, d0
-	bne.w checkStates
-	bsr.w activateControl
-	rts
-bad
-	moveq #1, d0
+activatePackage
+	bsr.w activateGrammar
+done
+	tst.l d0
 	rts
 	.bend  ; configure
 
-; A2=validated package tokenizer header. Install its shared TKVM control.
-; D0/CCR=status; clobbers D1/A0, other registers preserved.
-activateControl	.block
-	move.l 8(a2), d0
-	ble.w bad
-	jsr control.tkvmSetStepBudget68000
-	lea 12(a2), a0
+; A4=capsule,A6=scratch. Install the active grammar and save the TKVM view.
+activateGrammar	.block
+	movea.l a4, a0
+	adda.l package.Header.ExpressionPlan(a4), a0
+	move.l package.Header.ExpressionPlanBytes(a4), d0
+	movea.l a6, a1
+	adda.l #EXPRESSION_WORK, a1
+	move.l #expression.WORKSPACE_BYTES, d1
+	jsr expression.configure
 	moveq #0, d0
-	move.w 4(a2), d0
+	move.w package.Header.BuiltinLenName(a4), d0
+	jsr expression.configureBuiltin
+	movea.l a4, a0
+	jsr tokenizer_capsule.activate
+	bne.w done
+	move.l a1, PROGRAM(a6)
+	move.l d1, PROGRAM_BYTES(a6)
+done
+	rts
+	.bend  ; activateGrammar
+
+; A5=frontend,A6=scratch. Refresh the package borrows of initialized owners.
+attachPackage	.block
+	movea.l Frame.Package(a5), a1
+	lea SCOPE_STATE(a6), a0
+	move.w package.Header.EndDirective(a1), layout.State.EndDirective(a0)
+	jsr scopes.configureLoops
+	adda.l #scopes.STRUCT_STATE, a0
+	jsr structs.configure
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	move.l a5, templates.State.ParserContext(a0)
+	move.l a1, templates.State.Package(a0)
+	rts
+	.bend  ; attachPackage
+
+	.pub
+; A0=session,A1=numeric preview. D0/CCR nonzero for a possible CPU change,
+; including malformed controls to validate if reached. No package activation.
+classifyCpuTransition	.block
+	movem.l d1/a0-a1, -(sp)
+	movea.l Frame.Package(a0), a0
 	moveq #0, d1
-	move.w 2(a2), d1
-	jsr control.tkvmSetProgramStateTable68000
+	move.b writer.RecordHeader.Length(a1), d1
+	addq.l #1, d1
+	bsr.w cpuTransition
+	movem.l (sp)+, d1/a0-a1
+	rts
+	.bend  ; classifyCpuTransition
+
+	.priv
+; A0=package,A1=record,D1=bytes. D0/CCR=0 no change,1 transition,-1 malformed.
+; D1 is the canonical target on transition. A1 advances over the record.
+cpuTransition	.block
+	move.b writer.RecordHeader.Flags(a1), d0
+	andi.b #writer.FLAG_LAYOUT+writer.FLAG_OMIT, d0
+	bne.w unchanged
+	subi.l #writer.RECORD_HEADER_BYTES, d1
+	lea writer.RECORD_HEADER_BYTES(a1), a1
+	cmpi.l #parser_abi.PRVM_PACKED_LABEL_BYTES, d1
+	blo.w unchanged
+	cmpi.b #writer.TOKEN_NAME_MAX, parser_abi.PackedName.Kind(a1)
+	bhi.w directive
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_COLON, parser_abi.PRVM_PACKED_LABEL_COLON(a1)
+	bne.w unchanged
+	adda.w #parser_abi.PRVM_PACKED_LABEL_BYTES, a1
+	subq.l #parser_abi.PRVM_PACKED_LABEL_BYTES, d1
+directive
+	cmpi.l #parser_abi.PRVM_PACKED_DOT_BYTES, d1
+	blo.w unchanged
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, parser_abi.PackedDot.Kind(a1)
+	bne.w unchanged
+	cmpi.b #writer.TOKEN_NAME_MAX, parser_abi.PackedDot.Name+parser_abi.PackedName.Kind(a1)
+	bhi.w unchanged
+	tst.b parser_abi.PackedDot.Name+parser_abi.PackedName.Qualifier(a1)
+	bne.w unchanged
+	move.w parser_abi.PackedDot.Name+parser_abi.PackedName.Id(a1), d0
+	cmp.w package.Header.CpuDirective(a0), d0
+	bne.w unchanged
+	cmpi.l #parser_abi.PRVM_PACKED_DOT_BYTES+parser_abi.PRVM_PACKED_NAME_BYTES, d1
+	bne.w bad
+	adda.w #parser_abi.PRVM_PACKED_DOT_BYTES, a1
+	cmpi.b #writer.TOKEN_NAME_MAX, parser_abi.PackedName.Kind(a1)
+	bhi.w bad
+	tst.b parser_abi.PackedName.Qualifier(a1)
+	bne.w bad
+	moveq #0, d1
+	move.w parser_abi.PackedName.Id(a1), d1
+	cmp.w package.Header.CpuName(a0), d1
+	beq.w unchanged
+	moveq #1, d0
+	rts
+unchanged
 	moveq #0, d0
 	rts
 bad
-	moveq #1, d0
+	moveq #-1, d0
 	rts
-	.bend  ; activateControl
+	.bend  ; cpuTransition
 
-; The five package-selected macro programs live in the preparation region.
-; A4=capsule, D7=complete capsule size; D0/CCR=status, other registers preserved.
-validateMacroPrograms	.block
-	movem.l d1-d3/a0, -(sp)
-	cmpi.w #2, package.Header.MacroVersion(a4)
-	bne.w bad
-	move.w package.Header.ForDirective(a4), d0
-	cmp.w package.Header.NameCount(a4), d0
-	bhs.w bad
-	move.w package.Header.EndforDirective(a4), d0
-	cmp.w package.Header.NameCount(a4), d0
-	bhs.w bad
-	cmp.w package.Header.ForDirective(a4), d0
-	beq.w bad
-	move.l package.Header.RuntimeBytes(a4), d3
-	cmpi.l #HEADER_BYTES, d3
-	blo.w bad
-	cmp.l d7, d3
-	bhi.w bad
-	lea package.Header.MacroCall(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.MacroHeader(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.MacroPacked(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.MacroSpelling(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.MacroFragments(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.FilePlan(a4), a0
-	bsr.w region
-	bne.w bad
-	lea package.Header.MetadataPlan(a4), a0
-	bsr.w region
-	bne.w bad
-	move.l package.Header.MetadataPlan(a4), d0
-	lea 0(a4, d0.l), a0
-	move.l package.Header.MetadataPlanBytes(a4), d0
-	jsr metadata_vm.validate
-	bne.w bad
-	; The loop envelope belongs to the retained grammar region.
-	move.l d7, -(sp)
-	move.l d3, d7
-	move.l #HEADER_BYTES, d3
-	lea package.Header.LoopPlan(a4), a0
-	bsr.w region
-	bne.w retainedDone
-	lea package.Header.BranchPlan(a4), a0
-	bsr.w region
-	bne.w retainedDone
-	lea package.Header.TextPlan(a4), a0
-	bsr.w region
-retainedDone
-	move.l (sp)+, d7
-	bra.w done
-region
-	move.l (a0), d0
-	cmp.l d3, d0
-	blo.w badRegion
-	cmp.l d7, d0
-	bhi.w badRegion
-	move.l 4(a0), d1
-	ble.w badRegion
-	move.l d7, d2
-	sub.l d0, d2
-	cmp.l d2, d1
-	bhi.w badRegion
-	moveq #0, d0
-	rts
-badRegion
-	moveq #1, d0
-	rts
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d3/a0
-	tst.l d0
-	rts
-	.bend  ; validateMacroPrograms
-
-; Validate the contextual member table once, before callbacks can read it.
-; A4=capsule,D7=complete size; D0/CCR=status; other registers preserved.
-validateMemberBindings	.block
-	movem.l d1-d3/a0, -(sp)
-	move.l package.Header.MemberBindingCount(a4), d1
-	cmpi.l #65535, d1
-	bhi.w bad
-	move.l package.Header.MemberBindings(a4), d0
-	cmpi.l #HEADER_BYTES, d0
-	blo.w bad
-	btst #0, d0
-	bne.w bad
+; A5=frontend,A6=scratch. Activate a selected packed CPU control after
+; ordinary record preparation, before binding any subsequent record.
+; D0/CCR=status; other registers preserved. The directive remains published
+; so layout can reset target state at the same position during every pass.
+switchPackage	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	movea.l Frame.Package(a5), a0
+	movea.l Frame.Output(a5), a1
+	move.l Frame.Used(a5), d1
+	bsr.w cpuTransition
+	beq.w unchanged
+	bmi.w bad
 	move.l d1, d2
-	lsl.l #3, d2
-	add.l d0, d2
-	bcs.w bad
-	cmp.l package.Header.RuntimeBytes(a4), d2
-	bhi.w bad
-	lea 0(a4, d0.l), a0
-next
-	tst.l d1
-	beq.w good
-	move.w package.MemberBinding.Name(a0), d2
-	cmp.w package.Header.NameCount(a4), d2
-	bhs.w bad
-	move.w package.MemberBinding.Field(a0), d2
-	cmp.w package.Header.NameCount(a4), d2
-	bhs.w bad
-	tst.w package.MemberBinding.Reserved(a0)
+	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d1
+	sub.w Frame.SourceIteration(a5), d1
 	bne.w bad
-	adda.w #package.MEMBER_BINDING_BYTES, a0
-	subq.l #1, d1
-	bra.w next
-good
+	tst.w SCOPE_STATE+layout.State.Deferred(a6)
+	bne.w retained
+	move.l d2, d0
+	movea.l Frame.SwitchPackage(a5), a2
+	jsr (a2)
+	bne.w bad
+	move.l a1, d0
+	beq.w bad
+	cmp.w package.Header.CpuName(a1), d2
+	bne.w bad
+	movea.l Frame.Package(a5), a0
+	move.w package.Header.NameCount(a0), d0
+	cmp.w package.Header.NameCount(a1), d0
+	bne.w bad
+	move.l package.Header.NameDomain(a0), d0
+	cmp.l package.Header.NameDomain(a1), d0
+	bne.w bad
+	move.l package.Header.NameDomainLow(a0), d0
+	cmp.l package.Header.NameDomainLow(a1), d0
+	bne.w bad
+	move.l DICTIONARY_CAPACITY(a6), d0
+	cmp.l package.Header.DictionaryCount(a1), d0
+	blo.w bad
+	movea.l a1, a4
+	bsr.w configure
+	bne.w bad
+	move.l a4, Frame.Package(a5)
+	bsr.w attachPackage
+	move.w #1, Frame.PackageChanged(a5)
+	bra.w unchanged
+retained
+	; Runtime selection owns this record. Keep binding subsequent source
+	; against the current frontend package until a definite switch.
+	move.w #1, Frame.DeferredCpu(a5)
+unchanged
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d3/a0
-	tst.l d0
+	movem.l (sp)+, d1-d7/a0-a4
 	rts
-	.bend  ; validateMemberBindings
+	.bend  ; switchPackage
 
 	.pub
 ; A0=session,A1=validated immutable capture record. D0/CCR=assignment hint1/0.
@@ -3950,10 +5630,8 @@ fileRole	.block
 	tst.l d2
 	bne.w absent
 	move.l d1, d0
-	movea.l Frame.Package(a2), a0
-	move.l package.Header.FilePlanBytes(a0), d1
-	adda.l package.Header.FilePlan(a0), a0
-	jsr file_parser.selectIdentity
+	movea.l a2, a0
+	bsr.w selectFileIdentity
 	bra.w done
 absent
 	moveq #0, d0
@@ -3963,31 +5641,15 @@ done
 	rts
 	.bend  ; fileRole
 
-; A0=session with a capture-selected writer record. Parse the full file action
-; through PRVM and queue its bounded request. Caller owns static eligibility.
-captureFile	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a5
-	movea.l Frame.Scratch(a5), a6
-	bsr.w runFilePlan
-	bne.w bad
-	cmpi.l #1, d1
-	bne.w bad
-	move.l Frame.FileInclude(a5), d0
-	beq.w bad
-	movea.l d0, a2
-	movea.l a5, a0
-	lea MACRO_EVENTS(a6), a1
-	jsr (a2)
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; captureFile
 	.priv
+; A0=session,D0=directive identity. D0/CCR=action,0 absent,-1 invalid.
+; D1 and A0 clobbered.
+selectFileIdentity	.block
+	movea.l Frame.Package(a0), a0
+	move.l package.Header.FilePlanBytes(a0), d1
+	adda.l package.Header.FilePlan(a0), a0
+	jmp file_parser.selectIdentity
+	.bend  ; selectFileIdentity
 
 ; Writer's optional member callback: A0=writer.Frame,A1=current token.
 ; D0=0 member/1 ordinary/2 invalid,D1=base ID,D2=field ID,D3=base qualifier;
@@ -4007,7 +5669,24 @@ bindMember	.block
 ; D0=0 found/1 absent,D1=name,D2=qualifier,D3=roles; CCR=D0.
 ; Preserve D4-D7/A2-A6; no source symbols or scope state are touched.
 lookupPackage	.block
+	moveq #0, d3
+	bra.w lookupDictionary
+	.bend  ; lookupPackage
+
+; Same dictionary lookup for package-owned state argument spellings.
+; This callback preserves the original dictionary-owner borrow in A1.
+lookupStateArgument	.block
+	movem.l d2-d3/a1, -(sp)
+	moveq #-1, d3
+	bsr.w lookupDictionary
+	movem.l (sp)+, d2-d3/a1
+	tst.l d0
+	rts
+	.bend  ; lookupStateArgument
+
+lookupDictionary	.block
 	movem.l d4-d7/a2-a6, -(sp)
+	move.l d3, d5
 	movea.l a1, a6
 	movea.l a0, a2
 	move.l d0, d6
@@ -4030,6 +5709,10 @@ next
 	bsr.w equal
 	bne.w advance
 	btst #package.DICTIONARY_STATE_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
+	sne d0
+	cmp.b d5, d0
+	bne.w advance
+	btst #package.DICTIONARY_CPU_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
 	bne.w advance
 	moveq #0, d1
 	move.w package.DictionaryEntry.Name(a3), d1
@@ -4048,7 +5731,7 @@ done
 	movem.l (sp)+, d4-d7/a2-a6
 	tst.l d0
 	rts
-	.bend  ; lookupPackage
+	.bend  ; lookupDictionary
 ; Writer callback ABI: lexical bytes A0/D0, D2=leading-name role;
 ; outputs D1=id,D2=qualifier,D0/status.
 ; A1=Scratch context. Preserves D3-D7/A2-A6.
@@ -4064,28 +5747,35 @@ bind	.block
 	; The shared writer has already selected the physical statement head.
 	; Admit its stored spelling before statement execution tests its row count;
 	; retain the ordinary package identity unless a dot-template probe selects it.
-	tst.l SCOPE_STATE+layout.State.DependencyResolve(a6)
-	beq.w headAdmitted
-	tst.w SCOPE_STATE+layout.State.PreviewBinding(a6)
-	bne.w headAdmitted
 	movea.l a6, a4
-	adda.l #SCOPE_STATE+scopes.IMPORT_STATE, a4
+	adda.l #SCOPE_STATE, a4
+	tst.l layout.State.DependencyResolve(a4)
+	beq.w headAdmitted
+	tst.w layout.State.PreviewBinding(a4)
+	bne.w headAdmitted
+	adda.l #scopes.IMPORT_STATE, a4
 	tst.w imports.COUNT(a4)
 	beq.w headAdmitted
 	cmpi.l #writer.BIND_ROLE_INLINE_HEAD, d5
+	beq.w admitHead
+	cmpi.l #2, d5  ; leading-dot directive/template head
 	beq.w admitHead
 	cmpi.l #1, d5
 	bne.w headAdmitted
 	tst.w LINE_FRAME+writer.Frame.HeadToken(a6)
 	bne.w headAdmitted
 admitHead
-	tst.w CONDITION_STATE+conditionals.State.Active(a6)
+	movea.l a6, a4
+	adda.l #CONDITION_STATE, a4
+	tst.w conditionals.State.Active(a4)
 	beq.w headAdmitted
-	tst.w TEMPLATE_STATE+templates.State.Open(a6)
+	movea.l a6, a4
+	adda.l #TEMPLATE_STATE, a4
+	tst.w templates.State.Open(a4)
 	bne.w headAdmitted
-	tst.w TEMPLATE_STATE+templates.State.ExternalOpen(a6)
+	tst.w templates.State.ExternalOpen(a4)
 	bne.w headAdmitted
-	tst.w TEMPLATE_STATE+templates.State.Skipping(a6)
+	tst.w templates.State.Skipping(a4)
 	bne.w headAdmitted
 	movea.l a6, a4
 	adda.l #STATEMENT_STATE, a4
@@ -4112,7 +5802,7 @@ headAdmitted
 	cmpi.l #writer.BIND_ROLE_MEMBER_NAME, d2
 	beq.w syntaxMember
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d2
-	beq.w packageName
+	beq.w syntaxMember
 	cmpi.l #writer.BIND_ROLE_INLINE_HEAD, d2
 	beq.w packageName
 	; writeValues has no declaration frontier. A first-column operand must
@@ -4162,6 +5852,21 @@ findPackage
 	move.l d6, d0
 	bsr.w equal
 	bne.w advance
+	btst #package.DICTIONARY_CPU_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
+	beq.w regularFacet
+	cmpi.l #writer.BIND_ROLE_PACKAGE_NAME, d5
+	beq.w entryFound
+	bra.w advance
+regularFacet
+	cmpi.l #writer.BIND_ROLE_PACKAGE_NAME, d5
+	bne.w callFacet
+	; Detached capsules keep the current CPU in their ordinary dictionary.
+	movea.l PACKAGE_BASE(a6), a1
+	move.w package.Header.CpuName(a1), d0
+	cmp.w package.DictionaryEntry.Name(a3), d0
+	bne.w advance
+	bra.w entryFound
+callFacet
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
 	bne.w statePackageEntry
 	btst #package.DICTIONARY_BUILTIN_BIT, package.DictionaryEntry.Roles(a3)
@@ -4192,6 +5897,8 @@ ordinaryBoundName
 	bne.w packageBound
 	btst #package.DICTIONARY_REGISTER_OR_NAMED_BIT, package.DictionaryEntry.Roles(a3)
 	beq.w contextualGrammar
+	btst #package.DICTIONARY_LEXICAL_NAMED_BIT, package.DictionaryEntry.Roles(a3)
+	bne.w sourceCandidate
 	; Value/template operands retain both source and package register facets.
 	; Their consuming numeric operand resolves the role after substitution.
 	movem.l d1-d2/a0-a2, -(sp)
@@ -4315,6 +6022,10 @@ syntaxMember
 	movem.l (sp)+, a0-a3
 	tst.l d0
 	beq.w good
+	; A postfix operand member can precede '(' just like a call name.
+	; Only an existing package member proof overrides ordinary call binding.
+	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
+	beq.w packageName
 	bra.w findSymbol
 
 findSymbol
@@ -4370,16 +6081,16 @@ sourceBound
 	bne.w sourceDone
 	tst.l d5
 	bne.w sourceDone
-	movea.l SESSION_FRAME(a6), a4
-	tst.w Frame.PreviewMode(a4)
+	tst.w layout.State.PreviewBinding(a1)
 	bne.w sourceDone
 	move.l d2, -(sp)
 	movea.l a2, a0
 	move.l d6, d0
 	jsr scopes.captureBinding
 	move.l (sp)+, d2
-	tst.l d0
 sourceDone
+	; Preview may skip publication; callers still consume binding status in CCR.
+	tst.l d0
 	rts
 good
 	moveq #0, d0
@@ -4528,6 +6239,7 @@ different
 	moveq #1, d0
 	rts
 	.bend  ; equal
+	.include "frontend_occurrences.i"
 	.include "../language/statement_frontend.i"
 	.endsection
 	.section data, kind=data
@@ -4537,5 +6249,11 @@ PetsciiSpelling	.byte "petscii"
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.
 LexicalEntry	.res byte, binding_records.ENTRY_BYTES
+	.endsection
+	.section data, kind=data
+DirectiveOperandProgram
+	.byte $80, 1, 9, $81, 1, 44, $83, 0
+DIRECTIVE_OPERAND_BYTES = $-DirectiveOperandProgram
+	.align 2
 	.endsection
 	.endmodule

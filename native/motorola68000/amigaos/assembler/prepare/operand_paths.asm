@@ -1,4 +1,4 @@
-; Numeric package-owned expression paths over bounded prepared operands.
+; Numeric expression paths over bounded prepared operands and an admitted package.
 ; @opforge-owner: opforge.assembler.prepare.operand_paths
 	.module opforge.assembler.prepare.operand_paths
 	.cpu 68020
@@ -13,14 +13,21 @@ KIND = 26
 STATUS_OK = 0
 STATUS_MALFORMED = 1
 MAX_BYTES = 32
-STEP_BYTES = 4
-UNWRAP_PAREN = 1
+STEP_BYTES = package.PATH_STEP_BYTES
+UNWRAP_PAREN = package.PATH_UNWRAP_PAREN
 UNWRAP_BRACKET = 2
 TUPLE_CHILD = 3
-REGISTER_VALUE = 4
+REGISTER_VALUE = package.PATH_REGISTER_VALUE
 QUALIFIED_REGISTER = 5
 SCALE_VALUE = 6
 MEMBER_VALUE = 7
+BINARY_LEFT = 8
+BINARY_RIGHT = 9
+NAMED_REGISTER = package.PATH_NAMED_REGISTER
+ADDITIVE_LEFT = package.PATH_ADDITIVE_LEFT
+ADDITIVE_RIGHT = package.PATH_ADDITIVE_RIGHT
+SIGNED_WORD = package.PATH_SIGNED_WORD
+TUPLE_ARITY = package.PATH_TUPLE_ARITY
 	.priv
 ProductView	.struct
 LeftStart	.long ?
@@ -31,13 +38,14 @@ RightStart	.long ?
 PRODUCT_VIEW_BYTES = ProductView.RightStart+4
 Evaluation	.struct
 Observed	.word ?
-Geometry	.word ?
+Geometry	.word ?  ; bit0 placement observation, bit1 epoch stability
+Stability	.word ?
 	.endstruct
-EVALUATION_BYTES = Evaluation.Geometry+2
+EVALUATION_BYTES = Evaluation.Stability+2
 	.section code, kind=code
 	.pub
 
-; A0/A1=exact prepared operand,A2=package.Context,A4=Projection.
+; A0/A1=exact prepared operand,A2=admitted package.Context,A4=Projection.
 ; D0/CCR=status,D3=projected value,D2=unresolved (scalar terminal only).
 ; Preserves D4-D7/A2-A6. Containers select bounded views; terminal steps
 ; consume exact leaves. The package owns all class, qualifier and member IDs.
@@ -54,15 +62,29 @@ evaluateGeometry	.block
 	moveq #1, d0
 	bra.w evaluateMode
 	.bend  ; evaluateGeometry
+
+; Same projected scalar, additionally D4=sticky epoch instability from reached
+; scalar evaluations. Structural steps never manufacture symbol observations.
+evaluateWithStability	.block
+	moveq #2, d0
+	bra.w evaluateMode
+	.bend  ; evaluateWithStability
+
+evaluateGeometryWithStability	.block
+	moveq #3, d0
+	bra.w evaluateMode
+	.bend  ; evaluateGeometryWithStability
 	.priv
 evaluateMode	.block
 	movem.l d4-d7/a2-a6, -(sp)
 	suba.w #EVALUATION_BYTES, sp
 	clr.w Evaluation.Observed(sp)
+	clr.w Evaluation.Stability(sp)
 	move.w d0, Evaluation.Geometry(sp)
 	cmpi.b #KIND, package.Projection.Kind(a4)
 	bne.w bad
-	tst.w package.Projection.Reserved(a4)
+	move.w package.Projection.Reserved(a4), d0
+	andi.w #$ffff-(1<<package.SCALAR_EXACT_SIGNED_BIT), d0
 	bne.w bad
 	moveq #0, d4
 	move.w package.Projection.Class(a4), d4
@@ -106,8 +128,16 @@ next
 	bne.w bad
 	cmpi.b #TUPLE_CHILD, d6
 	beq.w child
+	cmpi.b #ADDITIVE_LEFT, d6
+	beq.w additiveChild
+	cmpi.b #ADDITIVE_RIGHT, d6
+	beq.w additiveChild
 	tst.l d7
 	bne.w bad
+	cmpi.b #BINARY_LEFT, d6
+	beq.w productChild
+	cmpi.b #BINARY_RIGHT, d6
+	beq.w productChild
 	moveq #nested.RAW_PAREN_OPEN, d1
 	cmpi.b #UNWRAP_PAREN, d6
 	beq.w unwrap
@@ -125,7 +155,40 @@ child
 	jsr nested.select
 	bne.w done
 	bra.w next
+productChild
+	move.l a5, -(sp)
+	jsr products.splitView
+	bne.w productFailed
+	cmpi.b #BINARY_LEFT, d6
+	beq.w productReady
+	movea.l a6, a0
+	movea.l a5, a1
+productReady
+	movea.l (sp)+, a5
+	bra.w next
+additiveChild
+	cmpi.b #products.ADD, d7
+	beq.w additiveOperator
+	cmpi.b #products.SUBTRACT, d7
+	bne.w bad
+additiveOperator
+	move.l a5, -(sp)
+	move.l d7, d0
+	jsr products.splitOperator
+	bne.w productFailed
+	cmpi.b #ADDITIVE_LEFT, d6
+	beq.w productReady
+	movea.l a6, a0
+	movea.l a5, a1
+	bra.w productReady
+productFailed
+	movea.l (sp)+, a5
+	bra.w done
 terminal
+	cmpi.b #TUPLE_ARITY, d6
+	beq.w tupleArity
+	cmpi.b #SIGNED_WORD, d6
+	beq.w signedWord
 	cmpi.b #REGISTER_VALUE, d6
 	beq.w plainRegister
 	cmpi.b #QUALIFIED_REGISTER, d6
@@ -134,7 +197,51 @@ terminal
 	beq.w scale
 	cmpi.b #MEMBER_VALUE, d6
 	beq.w member
+	cmpi.b #NAMED_REGISTER, d6
+	beq.w plainRegister
 	bra.w bad
+tupleArity
+	tst.l d7
+	bne.w bad
+	cmpi.l #2, d5
+	blo.w bad
+	cmpi.l #3, d5
+	bhi.w bad
+	move.l d5, d0
+	jsr nested.requireArity
+	bne.w done
+	move.l d5, d3
+	moveq #0, d2
+	bra.w done
+signedWord
+	cmpi.l #1, d7
+	bhi.w bad
+	tst.l d5
+	beq.w bad
+	cmpi.l #32, d5
+	bhi.w bad
+	bne.w signedScalar
+	tst.l d7
+	bne.w bad
+signedScalar
+	bsr.w scalar
+	bne.w done
+	move.l d1, d3
+	tst.l d2
+	bne.w done
+	tst.l d7
+	beq.w signedRange
+	neg.l d3
+signedRange
+	moveq #32, d0
+	sub.l d5, d0
+	move.l d3, d1
+	lsl.l d0, d1
+	asr.l d0, d1
+	cmp.l d3, d1
+	bne.w bad
+	moveq #STATUS_OK, d0
+	bra.w done
 plainRegister
 	tst.l d7
 	bne.w bad
@@ -216,6 +323,12 @@ bad
 done
 	moveq #0, d1
 	move.w Evaluation.Observed(sp), d1
+	btst #1, Evaluation.Geometry+1(sp)
+	beq.w restored
+	; The first saved register is D4; publish only the explicitly requested fact.
+	clr.l EVALUATION_BYTES(sp)
+	move.w Evaluation.Stability(sp), EVALUATION_BYTES+2(sp)
+restored
 	adda.w #EVALUATION_BYTES, sp
 	movem.l (sp)+, d4-d7/a2-a6
 	tst.l d0
@@ -223,7 +336,8 @@ done
 	.bend  ; evaluateMode
 	.priv
 
-; Exact numeric register leaf. D5=class,D7=encoded qualifier (zero plain).
+; Exact numeric register leaf. D5=class or exact name (NAMED_REGISTER).
+; D7=encoded qualifier (zero plain).
 ; D0/CCR=status,D3=value,D2=0; scratch D1/D4/A6. Cursor remains bounded.
 register	.block
 	move.l a1, d0
@@ -236,25 +350,25 @@ register	.block
 	bne.w bad
 	moveq #0, d1
 	move.w 1(a0), d1
+	cmpi.b #NAMED_REGISTER, d6
+	bne.w lookup
+	cmp.w d5, d1
+	bne.w bad
+lookup
 	movea.l package.Context.Package(a2), a6
 	move.l package.Header.RegisterRows(a6), d0
 	move.l package.Header.RegisterCount(a6), d2
-	cmpi.l #$ffff, d2
-	bhi.w bad
-	move.l d2, d4
-	mulu.w #6, d4
-	add.l d0, d4
-	bcs.w bad
-	cmp.l package.Header.Bytes(a6), d4
-	bhi.w bad
 	adda.l d0, a6
 next
 	tst.l d2
 	beq.w bad
 	cmp.w (a6), d1
 	bne.w advance
+	cmpi.b #NAMED_REGISTER, d6
+	beq.w value
 	cmp.w 2(a6), d5
 	bne.w advance
+value
 	moveq #0, d3
 	move.w 4(a6), d3
 	moveq #0, d2
@@ -313,7 +427,7 @@ done
 ; D2=unresolved; Frame.High=high64 on success. Preserve A0/A1 and D3-D7.
 ; Names use a temporary pointer-free PUSH_SYMBOL capsule for shared ExprVM.
 scalar	.block
-	movem.l a0-a1, -(sp)
+	movem.l d4/a0-a1, -(sp)
 	move.l a1, d0
 	sub.l a0, d0
 	cmpi.l #3, d0
@@ -340,12 +454,12 @@ scalar	.block
 	movea.l sp, a0
 	lea 6(sp), a1
 	bsr.w observeScalar
-	jsr expression.evaluate
+	bsr.w evaluateObserved
 	adda.w #6, sp
 	bra.w done
 compiled
 	bsr.w observeScalar
-	jsr expression.evaluate
+	bsr.w evaluateObserved
 	bne.w done
 	cmpa.l a1, a0
 	bne.w bad
@@ -354,16 +468,32 @@ compiled
 bad
 	moveq #STATUS_MALFORMED, d0
 done
-	movem.l (sp)+, a0-a1
+	movem.l (sp)+, d4/a0-a1
 	tst.l d0
 	rts
 	.bend  ; scalar
+
+; Use the reached scalar evaluation's own symbol-read observation. No extra walk
+; and no callback survives the invocation. Failed alternatives remain sticky.
+evaluateObserved	.block
+	btst #1, Evaluation.Geometry+1(a4)
+	beq.w ordinary
+	jsr expression.evaluateWithStability
+	tst.l d4
+	beq.w done
+	move.w #1, Evaluation.Stability(a4)
+done
+	tst.l d0
+	rts
+ordinary
+	jmp expression.evaluate
+	.bend  ; evaluateObserved
 
 ; A0/A1=actual scalar input,A4=Evaluation. Preserve evaluation inputs/status.
 ; This observes before ExprVM, including failures, but never before a path's
 ; structural steps have selected this scalar. Earlier observations are sticky.
 observeScalar	.block
-	tst.w Evaluation.Geometry(a4)
+	btst #0, Evaluation.Geometry+1(a4)
 	beq.w done
 	tst.w Evaluation.Observed(a4)
 	bne.w done

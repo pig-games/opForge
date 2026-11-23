@@ -1,5 +1,5 @@
 //! Connected compact CLI statement invocation; every source has a live Rust oracle.
-use super::native_iterable_loops::{build_image, oracle, run_case, scratch};
+use super::native_iterable_loops::{build_image, oracle, scratch};
 use super::*;
 const CASES: &[(&str, &str, &[u8])] = &[
     ("statement-comment-only-body", ".statement EMPTY\n    ; body comment\n;without a space\n\n.endstatement\n EMPTY\n.byte 1\n", &[1]),
@@ -16,7 +16,7 @@ const CASES: &[(&str, &str, &[u8])] = &[
     ("statement-macro-coexist", ".statement LOAD byte:x\n.byte 1\n.endstatement\nLOAD .macro x\n.byte 2\n.endmacro\n LOAD 7\n.LOAD 8\n", &[1,2]),
 ];
 // Definitions may be captured before their callee exists; replay must retain
-// lexical facets and resolve through the same caller-visible statement vectors.
+// lexical facets and resolve through the same caller-visible definition exposures.
 const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
     ("statement-expanded-macro-forward-formal", "WRAP .macro x\n LOAD .x\n.endmacro\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 7\n", &[7]),
     ("statement-expanded-segment-forward-formal", "WRAP .segment x\n LOAD .x\n.endsegment\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 8\n", &[8]),
@@ -132,28 +132,37 @@ fn native_statement_calls_fs_uae() {
     let selected = std::env::var("OPFORGE_STATEMENT_CASE").ok();
     let cases = CASES
         .iter()
-        .map(|(name, body, _)| (*name, source(body), false))
+        .map(|(name, body, bytes)| (*name, source(body), Some(*bytes)))
         .chain(
             GRAPH_CASES
                 .iter()
-                .map(|(name, body, bytes)| (*name, graph_source(body), bytes.is_none())),
+                .map(|(name, body, bytes)| (*name, graph_source(body), *bytes)),
         )
         .chain(
             EXPANDED_CASES
                 .iter()
-                .map(|(name, body, _)| (*name, expanded_source(body), false)),
-        );
-    let mut ran = 0;
-    for (name, source, failure) in cases {
-        if selected.as_deref().is_some_and(|selected| {
-            selected != name
-                && !(selected == "graph" && GRAPH_CASES.iter().any(|case| case.0 == name))
-                && !(selected == "expanded" && EXPANDED_CASES.iter().any(|case| case.0 == name))
-        }) {
-            continue;
-        }
-        run_case(&root, &dir.0, &image, name, "68020", &source, failure);
-        ran += 1;
-    }
-    assert!(ran > 0, "statement selection did not execute any cases");
+                .map(|(name, body, bytes)| (*name, expanded_source(body), Some(*bytes))),
+        )
+        .filter(|(name, _, _)| {
+            !selected.as_deref().is_some_and(|selected| {
+                selected != *name
+                    && !(selected == "graph" && GRAPH_CASES.iter().any(|case| case.0 == *name))
+                    && !(selected == "expanded"
+                        && EXPANDED_CASES.iter().any(|case| case.0 == *name))
+            })
+        })
+        .map(|(name, source, bytes)| super::native_source_cases::Case {
+            name: name.into(),
+            cpu: "68020".into(),
+            files: vec![("entry.asm", source)],
+            expected: bytes.map(<[u8]>::to_vec),
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !cases.is_empty(),
+        "statement selection did not execute any cases"
+    );
+    // The source batch recomputes each live Rust oracle before execution and
+    // requires source-language diagnostics for every expected rejection.
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, 8);
 }

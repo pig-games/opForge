@@ -9,7 +9,7 @@
 ROUTE = 6
 SELECT = 8
 	.section code, kind=code
-; A0=successful current RouteFrame/SelectFrame,D0=frame bytes,D1=kind above.
+; A0=successful current InvocationInput/SelectFrame,D0=frame bytes,D1=kind above.
 ; D0/status (zero pass,4 invariant failure); others preserved. Controls never
 ; alter semantic inputs. Mutable output/workspace words are restored exactly.
 run	.block
@@ -25,7 +25,7 @@ run	.block
 	bne.w done
 	cmpi.l #ROUTE, d7
 	bne.w selectFrame
-	lea abi.RouteFrame.StepBudget(a4), a1
+	lea abi.InvocationInput.StepBudget(a4), a1
 	bra.w frameCell
 selectFrame
 	lea abi.SelectFrame.StepBudget(a4), a1
@@ -39,52 +39,38 @@ frameCell
 	bne.w done
 	cmpi.l #ROUTE, d7
 	bne.w selectInputs
-	tst.l abi.RouteFrame.TokenCount(a4)
-	beq.w routeScope
-	movea.l abi.RouteFrame.TokenPtr(a4), a1
+	tst.l abi.InvocationInput.TokenCount(a4)
+	beq.w routeArena
+	movea.l abi.InvocationInput.TokenPtr(a4), a1
 	adda.w #abi.TokenView.ColStart, a1
 	bsr.w probe
 	bne.w done
-routeScope
-	tst.l abi.RouteFrame.ScopeCount(a4)
-	beq.w routeOutput
-	movea.l abi.RouteFrame.ScopePtr(a4), a1
+routeArena
+	cmpi.l #4, abi.InvocationInput.ArenaBytes(a4)
+	blo.w passed
+	movea.l abi.InvocationInput.ArenaPtr(a4), a1
 	bsr.w probe
 	bne.w done
-routeOutput
-	cmpi.l #4, abi.RouteFrame.OutputCapacity(a4)
-	blo.w passed
-	movea.l abi.RouteFrame.OutputPtr(a4), a1
-	bsr.w mutable
-	bra.w done
+	bra.w passed
+
 selectInputs
 	tst.l abi.SelectFrame.TokenCount(a4)
-	beq.w selectScope
+	beq.w selectArena
 	movea.l abi.SelectFrame.TokenPtr(a4), a1
 	adda.w #abi.TokenView.ColStart, a1
 	bsr.w probe
 	bne.w done
-selectScope
-	tst.l abi.SelectFrame.ScopeCount(a4)
-	beq.w plan
-	movea.l abi.SelectFrame.ScopePtr(a4), a1
+selectArena
+	cmpi.l #4, abi.SelectFrame.ArenaBytes(a4)
+	blo.w selectState
+	movea.l abi.SelectFrame.ArenaPtr(a4), a1
 	bsr.w probe
 	bne.w done
-plan
-	tst.l abi.SelectFrame.PlanRefsCount(a4)
-	beq.w selectOutput
-	movea.l abi.SelectFrame.PlanRefsPtr(a4), a1
-	bsr.w probe  ; immutable descriptor array
+selectState
+	movea.l abi.SelectFrame.StatePtr(a4), a1
+	bsr.w mutable
 	bne.w done
-	movea.l abi.SelectFrame.PlanRefsPtr(a4), a1
-	cmpi.l #4, abi.PlanRef.Bytes(a1)
-	blo.w selectOutput
-	movea.l (a1), a1  ; PlanRef.Ptr / immutable extent word
-	move.l (a1), d0
-	cmp.l abi.SelectFrame.PlanRefsCount(a4), d0
-	blo.w selectOutput  ; do not mask overlap with an earlier exhaustion preflight
-	bsr.w probe
-	bne.w done
+
 selectOutput
 	cmpi.l #4, abi.SelectFrame.OutputCapacity(a4)
 	blo.w fallbackOutput
@@ -110,7 +96,100 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
 	.bend  ; run
+; A0=begun State,A1/D1=one caller plan/bytes. D0/status/CCR; others preserved.
+; An offered immutable plan cannot also supply the shared budget cell.
+offer	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a4
+	movea.l a1, a5
+	move.l selector.State.Budget(a4), -(sp)
+	move.l (a5), -(sp)
+	move.l a5, selector.State.Budget(a4)
+	moveq #0, d2
+	moveq #0, d3
+	jsr selector.offer
+	cmpi.l #abi.INVALID_ARGUMENT, d0
+	bne.w failed
+	move.l (sp), d0
+	cmp.l (a5), d0
+	bne.w failed
+	moveq #abi.OK, d0
+	bra.w done
+failed
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	addq.l #4, sp
+	move.l (sp)+, selector.State.Budget(a4)
+	tst.l d0
+	movem.l (sp)+, d1-d7/a0-a6
+	rts
+	.bend  ; offer
+; A0/D0=four-byte head,A1/D1=four-byte key,A2=validated policy,A3=live budget.
+; D0/status/CCR (zero pass); others preserved. Probe each immutable input as a
+; budget cell, requiring INVALID_ARGUMENT and unchanged complete input bytes.
+prefix	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	cmpi.l #4, d0
+	bne.w invalid
+	cmpi.l #4, d1
+	bne.w invalid
+	movea.l a0, a4
+	movea.l a1, a5
+	movea.l a2, a6
+	move.l (a4), d4
+	move.l (a5), d5
+	move.l (a6), d6
+	move.l 4(a6), d7
+	movea.l a4, a3
+	bsr.w prefixProbe
+	bne.w done
+	movea.l a5, a3
+	bsr.w prefixProbe
+	bne.w done
+	; Select an aligned positive word fully within the trailing ASCII ranges.
+	; A9 can begin at an odd address in the packed match program.
+	lea 4(a6), a3
+	move.l a3, d0
+	btst #0, d0
+	beq.w policyCell
+	subq.l #1, a3
+policyCell
+	bsr.w prefixProbe
+	bra.w done
+invalid
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	tst.l d0
+	movem.l (sp)+, d1-d7/a0-a6
+	rts
+	.bend  ; prefix
 	.priv
+; A3=aliased positive cell; A4/A5/A6 and D4-D7 retain all immutable bytes.
+prefixProbe	.block
+	movea.l a4, a0
+	moveq #4, d0
+	movea.l a5, a1
+	moveq #4, d1
+	movea.l a6, a2
+	jsr route.prefix
+	cmpi.l #abi.INVALID_ARGUMENT, d0
+	bne.w failed
+	cmp.l (a4), d4
+	bne.w failed
+	cmp.l (a5), d5
+	bne.w failed
+	cmp.l (a6), d6
+	bne.w failed
+	cmp.l 4(a6), d7
+	bne.w failed
+	moveq #abi.OK, d0
+	bra.w done
+failed
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	tst.l d0
+	rts
+	.bend  ; prefixProbe
 ; A1=caller-owned mutable word. Seed a valid positive cell, restore every byte.
 mutable	.block
 	move.l (a1), -(sp)
@@ -130,10 +209,10 @@ probe	.block
 	move.l d6, d0
 	cmpi.l #ROUTE, d7
 	bne.w select
-	jsr route.runBudget
+	jsr route.extract
 	bra.w returned
 select
-	jsr selector.runBudget
+	jsr selector.begin
 returned
 	cmp.l d5, d0
 	bne.w failed

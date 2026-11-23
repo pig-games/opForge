@@ -36,6 +36,15 @@ located
 	move.l #FailureMessageEnd, d3
 	sub.l d2, d3
 	jsr DOS_WRITE(a6)
+	tst.l InAssembly
+	beq.w packageDiagnostic
+	cmpi.w #assembly.FAILURE_ACQUISITION, Work+assembly.Frame.Failure
+	bne.w packageDiagnostic
+	move.l d4, d1
+	move.l #AcquisitionDecisionFailure, d2
+	move.l #AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure, d3
+	jsr DOS_WRITE(a6)
+packageDiagnostic
 	tst.l PackageStatus
 	beq.w afterPackage
 	move.l #PackageFailure, d2
@@ -43,23 +52,9 @@ located
 	move.l d4, d1
 	jsr DOS_WRITE(a6)
 afterPackage
-	tst.l InAssembly
-	beq.w afterLayout
-	lea Work, a0
-	cmpi.w #assembly.FAILURE_WHILE_LAYOUT, assembly.Frame.Failure(a0)
-	beq.w showWhileLayout
-	cmpi.w #assembly.FAILURE_MUTABLE_LAYOUT, assembly.Frame.Failure(a0)
-	bne.w afterLayout
-	move.l #MutableLayoutFailure, d2
-	move.l #MutableLayoutFailureEnd-MutableLayoutFailure, d3
-	bra.w writeLayoutFailure
-showWhileLayout
-	move.l #WhileLayoutFailure, d2
-	move.l #WhileLayoutFailureEnd-WhileLayoutFailure, d3
-writeLayoutFailure
-	move.l d4, d1
-	jsr DOS_WRITE(a6)
-afterLayout
+	bsr.w reportInstructionFailure
+	bsr.w reportTokenizerFailure
+
 	tst.l SourceOrdinal
 	bne.w sourcePath
 	; Preparation state is stale after the assembly owner starts.
@@ -94,14 +89,19 @@ sourcePath
 	move.l #FailureNewline, d2
 	moveq #1, d3
 	jsr DOS_WRITE(a6)
-	; The capture line buffer is no longer the source of an assembly record.
+	; A raw preview is valid only for this exact failing emitting origin/line.
 	tst.l InAssembly
 	bne.w done
-	move.l LineUsed, d5
+	lea SourceAcquisition, a0
+	move.l OriginId, d1
+	bne.w originReady
+	move.l SourceOrdinal, d1
+originReady
+	move.l SourceLine, d2
+	jsr acquisition.lineView
+	move.l d1, d5
 	beq.w done
-	cmpi.l #LINE_BYTES, d5
-	bhi.w done
-	move.l LineBuffer, d6
+	move.l a1, d6
 	beq.w done
 	move.l d4, d1
 	move.l #FailureSourceLine, d2
@@ -132,7 +132,7 @@ sourceOriginPath	.block
 	lsl.l #8, d1
 	move.l d1, d2
 	addi.l #PATH_BYTES, d2
-	lea OriginPaths, a1
+	lea SourceAcquisition+acquisition.State.Origins, a1
 	cmp.l memory.Block.Used(a1), d2
 	bhi.w candidate
 	cmp.l memory.Block.Capacity(a1), d2
@@ -147,14 +147,14 @@ sourceOriginPath	.block
 candidate
 	tst.l DiscoverMode
 	beq.w working
-	move.l SourceOrdinal, d1
-	cmp.l CandidateCount, d1
+	move.l SourceOrdinal, d2
+	lea SourceProgram, a0
+	jsr program.candidates
+	cmp.l d1, d2
 	bhi.w bad
-	cmpi.l #CANDIDATE_LIMIT, d1
+	cmpi.l #CANDIDATE_LIMIT, d2
 	bhi.w bad
-	lsl.l #8, d1
-	move.l d1, d2
-	lea CandidatePaths, a1
+	lsl.l #8, d2
 	cmp.l memory.Block.Used(a1), d2
 	bhi.w bad
 	cmp.l memory.Block.Capacity(a1), d2
@@ -195,6 +195,16 @@ locateFailure	.block
 	clr.l SourceOrdinal
 	clr.l SourceLine
 	lea Work, a0
+	cmpi.w #assembly.FAILURE_ACQUISITION, assembly.Frame.Failure(a0)
+	bne.w recordOrigin
+	move.l assembly.Frame.DecisionOrigin(a0), d0
+	beq.w recordOrigin
+	move.l d0, SourceOrdinal
+	moveq #0, d0
+	move.w assembly.Frame.Line(a0), d0
+	move.l d0, SourceLine
+	rts
+recordOrigin
 	move.l assembly.Frame.RecordOffset(a0), d4
 	lea Records, a0
 	move.l d4, d0
@@ -204,7 +214,7 @@ locateFailure	.block
 	bhi.w done
 	movea.l memory.Block.Pointer(a0), a2
 	adda.l d4, a2
-	move.l OriginCount, d3
+	move.l RootRecordSink+record_sink.State.OriginCount, d3
 	lea OriginSpans, a0
 	movea.l memory.Block.Pointer(a0), a0
 loop
@@ -311,3 +321,151 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; writeDiagnostic
+
+; Render the package's bounded decimal template before the package lease ends.
+; D4=DOS output handle. This is the same decimal formatter used for artifacts.
+reportInstructionFailure	.block
+	tst.l InAssembly
+	beq.w done
+	move.l Work+assembly.Frame.InstructionFailurePackage, d0
+	beq.w done
+	lea RootRecordSink, a0
+	move.l Work+assembly.Frame.RecordOffset, d0
+	jsr record_sink.findDiagnosticSpelling
+	beq.w spelling
+selectedTemplate
+	lea Work+assembly.Frame.InstructionDiagnostic, a2
+	move.l package.DiagnosticResult.Text(a2), d7
+	beq.w done
+	moveq #0, d6
+	move.w package.DiagnosticResult.Prefix(a2), d6
+	btst #package.DIAGNOSTIC_LITERAL_BIT, d6
+	beq.w prefixReady
+literal
+	bclr #package.DIAGNOSTIC_LITERAL_BIT, d6
+	move.l d7, d2
+	move.l d6, d3
+	bsr.w writeDiagnostic
+	bra.w newline
+prefixReady
+	tst.l d6
+	beq.w decimal
+	move.l d7, d2
+	move.l d6, d3
+	bsr.w writeDiagnostic
+decimal
+	lea -22(sp), sp
+	movea.l sp, a0
+	move.l package.DiagnosticResult.High(a2), d0
+	move.l package.DiagnosticResult.Low(a2), d1
+	tst.l d0
+	bpl.w positive
+	move.b #'-', (a0)+
+	neg.l d1
+	negx.l d0
+positive
+	moveq #numbers.DECIMAL_BYTES, d2
+	jsr numbers.decimal
+	bne.w release
+	move.l d1, d3
+	move.l a0, d2
+	sub.l sp, d2
+	add.l d2, d3
+	move.l sp, d2
+	bsr.w writeDiagnostic
+release
+	lea 22(sp), sp
+	moveq #0, d3
+	move.w package.DiagnosticResult.Suffix(a2), d3
+	beq.w newline
+	move.l d7, d2
+	add.l d6, d2
+	bsr.w writeDiagnostic
+	bra.w newline
+spelling
+	movea.l a1, a3
+	movea.l Work+assembly.Frame.InstructionFailurePackage, a2
+	move.w record_sink.DiagnosticSpelling.Cpu(a3), d0
+	cmp.w package.Header.CpuName(a2), d0
+	bne.w selectedTemplate
+	move.l package.Header.DiagnosticPool(a2), d1
+	beq.w selectedTemplate
+	moveq #0, d0
+	move.w record_sink.DiagnosticSpelling.Template(a3), d0
+	cmpi.w #3, d0
+	blo.w selectedTemplate
+	subq.l #1, d0
+	add.l d1, d0
+	bcs.w selectedTemplate
+	move.l package.Header.RuntimeBytes(a2), d2
+	sub.l d0, d2
+	bcs.w selectedTemplate
+	subq.l #package.DIAGNOSTIC_LENGTHS, d2
+	bcs.w selectedTemplate
+	adda.l d0, a2
+	moveq #0, d0
+	move.b (a2), d0
+	moveq #0, d1
+	move.b 1(a2), d1
+	add.l d1, d0
+	cmp.l d2, d0
+	bhi.w selectedTemplate
+	lea package.DIAGNOSTIC_LENGTHS(a2), a0
+	move.l a0, d7
+	moveq #0, d6
+	move.b (a2), d6
+	beq.w writeSpelling
+	move.l d7, d2
+	move.l d6, d3
+	bsr.w writeDiagnostic
+writeSpelling
+	lea record_sink.DiagnosticSpelling.Token(a3), a0
+	move.l a0, d2
+	moveq #0, d3
+	move.w record_sink.DiagnosticSpelling.Length(a3), d3
+	bsr.w writeDiagnostic
+	moveq #0, d3
+	move.b 1(a2), d3
+	beq.w newline
+	move.l d7, d2
+	add.l d6, d2
+	bsr.w writeDiagnostic
+newline
+	move.l #FailureNewline, d2
+	moveq #1, d3
+	bsr.w writeDiagnostic
+done
+	rts
+	.bend  ; reportInstructionFailure
+
+; Preparation's active Frame retains the physical lexer reason through cleanup.
+; The public line/capture ABI remains boolean. D4=output handle. All kept.
+reportTokenizerFailure	.block
+	movem.l d0-d3/a0/a6, -(sp)
+	tst.l InAssembly
+	bne.w done
+	move.l Front+frontend.Frame.LexerStatus, d0
+	beq.w done
+	lea TokenizerStatusValue, a0
+	bsr.w hexField
+	move.l Front+frontend.Frame.LexerOffset, d0
+	addq.l #1, d0  ; present one-based columns
+	lea TokenizerColumnValue, a0
+	bsr.w hexField
+	movea.l DosBase, a6
+	move.l d4, d1
+	move.l #TokenizerFailure, d2
+	move.l #TokenizerFailureEnd-TokenizerFailure, d3
+	jsr DOS_WRITE(a6)
+done
+	movem.l (sp)+, d0-d3/a0/a6
+	rts
+	.bend  ; reportTokenizerFailure
+	.endsection
+	.section data, kind=data
+TokenizerFailure	.byte "tokenizer: status $"
+TokenizerStatusValue	.byte "00000000, column $"
+TokenizerColumnValue	.byte "00000000", 10
+TokenizerFailureEnd
+	.endsection
+	.section code, kind=code

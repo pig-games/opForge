@@ -742,7 +742,8 @@ connection. Instrumentation defines are empty. All 194 mapped inputs and the
 complete 706,888-byte output identify the same case; its hardware output SHA-256
 matches the complete emulator and Rust outputs. Receipt:
 `/var/folders/98/663my3_95hqdv6wyjc99vkrw0000gn/T/opforge-a6000-result-ewffglzb/result.json`.
-This is the physical release baseline for the [current resource diagnosis](../plans/native-performance-diagnosis.md).
+This is a historical physical baseline for that source and executable; it is not
+hardware qualification of the [current implementation](../plans/native-performance-diagnosis.md).
 
 The same full workload's separate instrumented A6000 run succeeds with exact
 complete output in 191 seconds. Preparation/assembly phase clocks are 155.38 /
@@ -750,8 +751,8 @@ complete output in 191 seconds. Preparation/assembly phase clocks are 155.38 /
 entry; all 109,772,320 allocated bytes are freed with no failure or profiling
 errors. The approximately 62% instrumented elapsed overhead must not be treated
 as a release regression or applied uniformly to stage times. Binding/raw records
-account for 100.79 instrumented seconds, about 65% of preparation. Full stage,
-ownership and work-count analysis is maintained in the resource diagnosis above.
+account for 100.79 instrumented seconds, about 65% of preparation. Those stage/ownership counts describe that historical instrumented case. The
+resource diagnosis above owns current measurements and retained decisions.
 Receipt: `/var/folders/98/663my3_95hqdv6wyjc99vkrw0000gn/T/opforge-a6000-result-4i2o6ro3/result.json`.
 
 The focused capture observer's current 195-input full A6000 run completes in

@@ -1,5 +1,6 @@
 //! Frozen maintained preparation workloads through the existing single-case runner.
 //! OPFORGE_PREPARATION_CAPTURE_MODE=disk adds --capture-dir Work:; unset is resident.
+//! Each run stages the current m68020 runtime package for external-package images.
 use super::native_full_selfhost_comparison::{
     capture_command, capture_mode, capture_scratch_files,
 };
@@ -111,14 +112,31 @@ fn native_preparation_benchmark_fs_uae() {
             rust_oracle: &hunk,
         },
     ];
-    let files = owned
+    let (package_path, package) =
+        crate::native_package_build::test_cpu_package("motorola68000", "m68020");
+    let (common_path, common) = crate::native_package_build::test_common_package("motorola68000");
+    fs::create_dir_all(inputs.join(&package_path).parent().unwrap()).unwrap();
+    fs::write(inputs.join(&package_path), &package).unwrap();
+    fs::write(inputs.join(&common_path), &common).unwrap();
+    let mut files = owned
         .iter()
         .map(|(name, bytes)| OpforgeNativeCliGuestFile {
             relative_path: name,
             bytes,
         })
         .collect::<Vec<_>>();
-    let command = capture_command("-i Work:main.asm -M Work: -I Work:", capture_mode);
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: &package_path,
+        bytes: &package,
+    });
+    files.push(OpforgeNativeCliGuestFile {
+        relative_path: &common_path,
+        bytes: &common,
+    });
+    let command = capture_command(
+        "-i Work:main.asm -M Work: -I Work: -P Work:cpu-support",
+        capture_mode,
+    );
     let case = OpforgeNativeCliParityCase {
         name: "native-preparation-benchmark",
         cpu_override: "68020",
@@ -180,6 +198,11 @@ fn native_preparation_benchmark_fs_uae() {
     let sources = owned.iter().map(|(path, bytes)| json!({
         "path": path, "bytes": bytes.len(), "digest": opforge_self_host_package_digest(bytes),
     })).collect::<Vec<_>>();
+    let memory = run
+        .captured_artifacts
+        .get(Path::new("Work/memory.bin"))
+        .map(|bytes| native_package_loading_performance::memory(bytes));
+    let static_bytes = native_package_loading_performance::linked_static_bytes(&image);
     let result = json!({
         "capture_mode": capture_mode, "capture_scratch_files_remaining": scratch_files,
         "success": success, "workload": workload, "sources": sources, "artifacts": artifacts,
@@ -188,7 +211,13 @@ fn native_preparation_benchmark_fs_uae() {
         "guest_protocol_completed": run.protocol_completed, "assembler_exit_code": run.exit_code,
         "exact_rust_match": exact, "start_to_done_host_seconds": run.start_to_done_host_seconds,
         "native_image_digest": run.native_image_digest, "image_bytes": image.len(),
-        "linked_static_reserved_bytes": native_package_loading_performance::linked_static_bytes(&image),
+        "linked_static_reserved_bytes": static_bytes,
+        "memory": memory,
+        "package_path": package_path, "package_bytes": package.len(),
+        "package_digest": opforge_self_host_package_digest(&package),
+        "common_path": common_path,
+        "common_bytes": common.len(),
+        "common_digest": opforge_self_host_package_digest(&common),
         "live_rust_oracle_digest": opforge_self_host_package_digest(&oracle),
         "output_bytes": oracle.len(),
     });

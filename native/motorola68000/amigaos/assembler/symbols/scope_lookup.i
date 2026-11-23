@@ -3,7 +3,11 @@
 ; Keep compose/lookup register contracts together; lookup returns its bucket on a miss.
 
 ; A0/D0=name, D3=scope index+1. Returns folded lookup input A2/D6, leaf
-; offset D7 and D5=explicitly qualified. Clobbers D0-D2/A0-A1/A3; keeps D3/D4.
+; offset D7 and D5=explicitly qualified. D0/CCR=0 ready,1 invalid,
+; COMPOSE_OVERFLOW when only owner qualification exceeds the name bound; that
+; result retains the bare A2/D6 spelling with D7=0.
+; Clobbers D0-D2/A0-A1/A3; keeps D3/D4.
+COMPOSE_OVERFLOW = 2
 compose	.block
 	movea.l a0, a2
 	move.l d0, d6
@@ -20,6 +24,22 @@ scan
 	beq.w qualified
 	subq.l #1, d0
 	bne.w scan
+	bra.w composeOwner
+qualified
+	moveq #1, d5
+ready
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; compose
+
+; A2/D6=bounded suffix outside Name0,D3=owner index+1. Prefix with
+; that owner's complete spelling even if the suffix is dotted.
+; Same results as compose, with D5 preserved.
+composeOwner	.block
+	moveq #0, d7
 	tst.w d3
 	beq.w ready
 	move.l d3, d0
@@ -31,7 +51,7 @@ scan
 	move.l d6, d0
 	add.l d7, d0
 	cmpi.l #layout.NAME_BYTES-1, d0
-	bhi.w bad
+	bhi.w overflow
 	.VIEW_NAME a6, a3, a0, ViewFrame.Name0, a6, bad
 	lea BUFFER(a6), a1
 	move.l d7, d1
@@ -49,16 +69,17 @@ leaf
 	bne.w leaf
 	lea BUFFER(a6), a2
 	add.l d7, d6
-	bra.w ready
-qualified
-	moveq #1, d5
 ready
 	moveq #0, d0
+	rts
+overflow
+	moveq #0, d7
+	moveq #COMPOSE_OVERFLOW, d0
 	rts
 bad
 	moveq #1, d0
 	rts
-	.bend  ; compose
+	.bend  ; composeOwner
 
 ; A2/D6=lookup bytes. D0/CCR=found status, A3=entry; D4=bucket (even on miss).
 ; Clobbers D0-D2/A0-A1/A3; preserves other registers.
@@ -137,8 +158,10 @@ compare
 	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_LOOKUP
 	rts
 next
-	moveq #0, d2
-	move.w records.Entry.Next(a3), d2
+	move.l View.Index-View.Entry(a3), d0
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.bucket
+	bne.w missing
 	bra.w chain
 missing
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_MISSES, #1

@@ -24,7 +24,7 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-start            2500      prv  lbl 
+_45gs02_implied_flag_control_overrides.start  2500      prv  lbl 
 
 Total memory is 8 bytes
 

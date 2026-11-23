@@ -17,6 +17,13 @@ prepareRequest	.block
 	move.l Local.Source+session.Snapshot.Arena(a6), calls.PrepareFrame.HeadArena(a0)
 	move.l Local.Source+session.Snapshot.ArenaBytes(a6), calls.PrepareFrame.HeadArenaBytes(a0)
 	move.l #STEP_BUDGET, calls.PrepareFrame.StepBudget(a0)
+	movea.l State.Work+memory.Block.Pointer(a4), a1
+	adda.l #KEY_OFFSET, a1
+	move.l a1, calls.PrepareFrame.Key(a0)
+	move.l #calls.KEY_BYTES, calls.PrepareFrame.KeyCapacity(a0)
+	adda.w #calls.KEY_BYTES, a1
+	move.l a1, calls.PrepareFrame.Head(a0)
+	move.l Local.Source+session.Snapshot.ArenaBytes(a6), calls.PrepareFrame.HeadCapacity(a0)
 	movem.l (sp)+, a0-a1
 	rts
 	.bend  ; prepareRequest
@@ -134,11 +141,7 @@ lexicalLabel
 	move.w #1, Local.Call+templates.ExternalCall.LabelPresent(a6)
 	move.l writer.RECORD_HEADER_BYTES(a0), Local.Call+templates.ExternalCall.Label(a6)
 labelReady
-	move.l abi.Selection.PlanId(a2), d1
-	movea.l a4, a0
-	jsr calls.chosen
-	bne.w done
-	move.w definitions.Row.Name(a1), Local.Call+templates.ExternalCall.CallName(a6)
+	move.w State.Calls+calls.State.Name+2(a4), Local.Call+templates.ExternalCall.CallName(a6)
 	moveq #abi.OK, d0
 	bra.w done
 invalid

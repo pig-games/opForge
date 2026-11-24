@@ -154,6 +154,26 @@ individual operations. FS-UAE mounts scratch through the host filesystem,
 so the guest transfer savings and the observed cold timing regression quantify
 different costs.
 
+The physical A6000 ran the same instrumented executables and frozen inputs
+as the two 8 MiB emulator runs. Both hardware variants matched the 427,472-byte
+Rust oracle, rebuilt all 222 objects cold and reused all 222 warm.
+
+| A6000 metric | Whole-interface checkpoint | Numeric lexical paths |
+| --- | ---: | ---: |
+| Cold guest time | 406 s | 446 s |
+| Warm guest time | 10 s | 10 s |
+| Cold binding and raw records | 241.66 s | 277.55 s |
+| Cold tracked heap peak | 6,532,048 B | 6,609,920 B |
+| Warm tracked heap peak | 4,084,056 B | 4,096,368 B |
+
+Both hardware variants had zero name and interface reads. They each wrote
+2,688 bytes of names cold and 24 bytes warm, in 224 and two calls respectively.
+Binding and raw records accounted for about 36 of the extra 40 cold seconds.
+These timings are from one instrumented pair on the installed hardware. Both
+builds already use adaptive storage, so this pair measures the change in name
+representation at the available RAM, with zero remaining reads in those two
+categories.
+
 An offline count over the same 222 stored objects compared separate
 prefix-first and leaf-first tries per object. The 27,538 stored export,
 member, binding and output-symbol names produced 20,711 prefix-first nodes
@@ -162,6 +182,33 @@ binary search in each child range averaged 2.37 comparisons per step in
 prefix order and 1.96 in leaf order. In prefix order, 53.8% of steps had one
 child. These counts describe the stored corpus and exclude component text
 resolution, insertion and elapsed time.
+
+## Prepared module dependency IDs
+
+Fresh compilation already has the provider IDs in object-local dependency
+order. The registry retains that directory at publication. Warm admission
+resolves each stored dependency filename once before checking cached imports.
+Forwarded exports, stored templates and the linker consume the numeric
+directory. The frozen workload has 743 dependency entries and 1,942 imports
+across 222 modules. The packed directory and module offsets/counts account for
+4,748 bytes before allocation rounding.
+[Interface contract](native-module-interfaces.md#bounded-consumer-access)
+
+The candidate's 349-file release source (`fnv1a64:a9cc66972a676dbe`)
+self-built on the same 8 MiB Workbench setup. Cold rebuilt 223 modules in
+300 guest seconds. Warm reused all 223 in 9 seconds. Both phases exited
+zero, matched the live 429,504-byte Rust Hunk (`fnv1a64:3120a99c545a2f54`)
+and left scratch empty.
+
+On the frozen 348-file workload, the instrumented 8 MiB run took 302 seconds
+cold and 9 warm, compared with 301 and 9 at `5c2de552`. The 3,867 linker
+import-cache misses in each phase use the prepared numeric directory. The
+scratch and object transfer counts and bytes were identical, including
+27,891 ranged object reads cold and 8,335 warm. Both Hunks matched live Rust,
+and all 222 `.ofm` files matched the reference byte for byte. Cold tracked
+peak was 5,111,200 bytes in both runs. Warm increased from 2,163,104 to
+2,167,456 bytes. The pair shows no measurable runtime improvement at
+one-second guest clock resolution.
 
 ## Current parity-branch self-build
 

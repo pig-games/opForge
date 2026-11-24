@@ -210,6 +210,38 @@ peak was 5,111,200 bytes in both runs. Warm increased from 2,163,104 to
 2,167,456 bytes. The pair shows no measurable runtime improvement at
 one-second guest clock resolution.
 
+## Single-pass lexical binding
+
+At `eb9f772c`, source preparation folds each component while reading it and
+uses the finished path to fetch its binding ID. The preparer starts from the
+known owner path for unqualified names and reuses the resolved leaf for
+ordinary ancestor searches. The packed records carry the selected IDs into
+later stages. The stored dependency and entity IDs serve the same purpose
+across module boundaries. [Lexical storage contract](native-module-interfaces.md#bounded-consumer-access)
+
+The instrumented comparison used the same frozen source, configuration and
+8 MiB FS-UAE setup as the preceding preparation change. Both variants matched
+the 427,472-byte live Rust Hunk and produced the same 222 `.ofm` files.
+Cold rebuilt all 222 and warm reused all 222. All measured scratch and object
+transfer counts and bytes were identical.
+
+| 8 MiB metric | Previous preparation | Single component walk |
+| --- | ---: | ---: |
+| Cold guest time | 302 s | 289 s |
+| Warm guest time | 9 s | 9 s |
+| Cold binding and raw records | 188.32 s | 178.48 s |
+| Cold tracked heap peak | 5,111,200 B | 5,078,160 B |
+| Warm tracked heap peak | 2,167,456 B | 2,166,936 B |
+
+This recovered 13 seconds of the gap with the older 263-second
+whole-interface checkpoint on the same emulator workload. The matched pair
+isolates the lexical representation change after dependency preparation.
+
+The 348-file release self-built in 292 seconds cold and 9 seconds warm on
+the same 8 MiB setup. It rebuilt and reused all 222 objects, respectively.
+Both phases matched the live 429,592-byte Rust Hunk
+(`fnv1a64:6178f0c6e9f52ec0`) and left scratch empty.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

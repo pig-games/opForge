@@ -667,6 +667,14 @@ tracked peak from 16,961,864 to 14,348,984 bytes. It moved 213,624 more
 scratch bytes than the 2 MiB trial. All four pairs matched the live Rust
 Hunk, produced the same 222 module objects and reused all 222 warm.
 
+At 74 MiB, a fresh matched FS-UAE pair took 195 s cold and 6 s warm
+with `dd48a83f` and 193 s cold and 6 s warm with the 3 MiB reserve
+(`6e3babc4`). Capture reads, capture writes and lexical reads stayed at
+zero. Peak capture payload capacity was 49,840,128 bytes in both cold
+runs. Peak tracked cold allocation was 54,588,072 B without the reserve
+and 54,588,088 B with it. Both builds matched the Rust Hunk and the same
+222 module objects. This single pair shows no observed slowdown at 74 MiB.
+
 The uninstrumented 8 MiB release self-built in 218 s cold and 9 s warm.
 It rebuilt and then reused all 222 modules and left scratch empty. Both
 outputs matched the 430,612-byte bootstrap and live Rust Hunk

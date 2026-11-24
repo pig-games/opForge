@@ -387,48 +387,24 @@ done
 	rts
 	.bend  ; importRow
 
-; A0=State,D1=zero-based dependency ordinal. D0/CCR=status,A1=leased
-; exact current-build object filename,D1=bytes. Other registers preserved.
-dependencyName	.block
-	movem.l d2-d4, -(sp)
-	cmp.l State.Directory+interface.Header.DependencyCount(a0), d1
-	bhs.w missing
-	move.l d1, d2
-	mulu.l #interface.DEPENDENCY_BYTES, d2
-	add.l State.Directory+interface.Header.Dependencies(a0), d2
-	moveq #interface.DEPENDENCY_BYTES, d3
-	bsr.w read
-	bne.w done
-	move.l interface.Dependency.Name(a1), d2
-	move.l interface.Dependency.NameBytes(a1), d3
+; A0=selected State,D1=object-local dependency ordinal -> current provider ID.
+; D0/CCR=status; other registers preserved. No interface read is required.
+dependencyProvider	.block
+	movem.l d2/a0, -(sp)
+	tst.l State.Bytes(a0)
 	beq.w bad
-	cmpi.l #30, d3
-	bhi.w bad
-	cmp.l State.Directory+interface.Header.Names(a0), d2
-	blo.w bad
-	move.l d2, d4
-	add.l d3, d4
-	bcs.w bad
-	move.l State.Directory+interface.Header.Names(a0), d1
-	add.l State.Directory+interface.Header.NameBytes(a0), d1
-	cmp.l d1, d4
-	bhi.w bad
-	bsr.w read
-	bne.w done
-	move.l d3, d1
+	move.l d1, d2
+	move.l State.Module(a0), d1
+	movea.l State.Registry(a0), a0
+	jsr registry.dependencyProvider
 	bra.w done
-missing
-	moveq #NOT_FOUND, d0
-	bra.w clear
 bad
 	moveq #INVALID, d0
-clear
-	suba.l a1, a1
 done
-	movem.l (sp)+, d2-d4
+	movem.l (sp)+, d2/a0
 	tst.l d0
 	rts
-	.bend  ; dependencyName
+	.bend  ; dependencyProvider
 
 ; A0=State,D1=module-local member ID. D0/CCR=status,A1=leased member row.
 ; Other registers preserved; shares the same bounded page cache as valueRow.
@@ -802,11 +778,7 @@ resolveUncached	.block
 	bne.w bad
 	move.l interface.Import.Entity(a1), d5
 	move.l interface.Import.Dependency(a1), d1
-	bsr.w dependencyName
-	bne.w bad
-	move.l d1, d2
-	movea.l a4, a0
-	jsr registry.findObject
+	bsr.w dependencyProvider
 	bne.w bad
 	move.l d5, d2
 	movea.l a5, a0
@@ -849,11 +821,7 @@ next
 	bne.w address
 	move.l values.Export.High(a1), d5
 	move.l values.Export.Low(a1), d1
-	bsr.w dependencyName
-	bne.w bad
-	move.l d1, d2
-	movea.l a4, a0
-	jsr registry.findObject
+	bsr.w dependencyProvider
 	bne.w bad
 	bra.w next
 address

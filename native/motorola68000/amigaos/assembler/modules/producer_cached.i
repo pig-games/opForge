@@ -13,6 +13,14 @@ _restore	.block
 	beq.w bad
 	adda.l moduleImage.Header.Semantics(a4), a4
 	move.l assemblyInterface.Header.DependencyCount(a4), d7
+	move.l d7, d6
+	lsl.l #2, d6
+	lea Attempt.Interface+moduleInterfaces.Attempt.Providers(a5), a0
+	move.l d6, d0
+	jsr memory.reserve
+	bne.w failed
+	movea.l memory.Block.Pointer(a0), a6
+	movea.l a6, a2
 	movea.l a4, a3
 	adda.l assemblyInterface.Header.Dependencies(a4), a3
 providerNext
@@ -23,10 +31,12 @@ providerNext
 	adda.l assemblyInterface.Dependency.Name(a3), a1
 	bsr.w provider
 	bne.w bad
+	move.l d1, (a2)+
 	adda.w #assemblyInterface.DEPENDENCY_BYTES, a3
 	subq.l #1, d7
 	bra.w providerNext
 imports
+	move.l d6, memory.Block.Used(a0)
 	move.l assemblyInterface.Header.ImportCount(a4), d7
 	movea.l a4, a3
 	adda.l assemblyInterface.Header.Imports(a4), a3
@@ -35,15 +45,8 @@ importNext
 	beq.w configured
 	move.l assemblyInterface.Import.Entity(a3), d5
 	move.l assemblyInterface.Import.Dependency(a3), d0
-	mulu.l #assemblyInterface.DEPENDENCY_BYTES, d0
-	movea.l a4, a2
-	adda.l assemblyInterface.Header.Dependencies(a4), a2
-	adda.l d0, a2
-	move.l assemblyInterface.Dependency.NameBytes(a2), d2
-	movea.l a4, a1
-	adda.l assemblyInterface.Dependency.Name(a2), a1
-	bsr.w provider
-	bne.w bad
+	lsl.l #2, d0
+	move.l 0(a6, d0.l), d1
 	move.l d5, d2
 	movea.l Attempt.Session(a5), a0
 	movea.l Session.Interfaces(a0), a0
@@ -90,6 +93,7 @@ good
 	moveq #0, d0
 	bra.w done
 bad
+	clr.l Attempt.Interface+moduleInterfaces.Attempt.Providers+memory.Block.Used(a5)
 	lea Attempt.Dependencies(a5), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)

@@ -317,13 +317,7 @@ templateDependency	.block
 	beq.w self
 	subq.l #1, d1
 	lea State.Reader(a6), a0
-	jsr reader.dependencyName
-	bne.w done
-	move.l d1, d2
-	movea.l State.Registry(a6), a0
-	jsr registry.findObject
-done
-	tst.l d0
+	jsr reader.dependencyProvider
 	rts
 self
 	move.l State.TemplateProvider(a6), d1

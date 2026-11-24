@@ -137,7 +137,16 @@ are independently capped at 64 KiB each. An active consumer's module table has
 | Binding | Provider, entity, consumer ID, kind, wrapper, ready state | 24 |
 
 Bindings materialize only on value/member/template demand; provider interfaces
-remain immutable. Lexical scratch has independent name and entry owners over
+remain immutable. Module preparation publishes a packed directory of four-byte
+registry IDs in `OFMA` dependency order. Fresh preparation already has the IDs
+from constructing the dependency rows. Warm admission binds each dependency
+filename once and uses that directory to validate the cached imports. Forwarded
+exports, closed templates and fragment linking use the installed directory and
+the stored entity IDs. Fragment placement remains a separate linker operation.
+The on-disk format still carries the filenames needed to bind the directory in
+a new build.
+
+Lexical scratch has independent name and entry owners over
 [`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm),
 with independent lifetimes. The bounded name budgets are 64 KiB for ordinary
 scopes and 1 MiB for configuration. On systems with spare Fast RAM, ordinary

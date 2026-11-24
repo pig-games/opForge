@@ -8,7 +8,6 @@
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.modules.interface_store as reader
-	.use opforge.assembler.modules.registry as registry
 	.use opforge.assembler.modules.semantic_exports as interface
 	.use opforge.assembler.modules.scope as scope
 	.use opforge.platform.memory as memory
@@ -295,11 +294,7 @@ scoped
 forwarded
 	move.l interface.Export.High(a1), -(sp)
 	move.l interface.Export.Low(a1), d1
-	jsr reader.dependencyName
-	bne.w forwardedBad
-	move.l d1, d2
-	movea.l State.Registry(a6), a0
-	jsr registry.findObject
+	jsr reader.dependencyProvider
 	bne.w forwardedBad
 	move.l (sp)+, d2
 	move.l d6, d3
@@ -879,11 +874,7 @@ forwarded
 	bhs.w bad
 	move.l interface.Export.High(a1), -(sp)
 	move.l interface.Export.Low(a1), d1
-	jsr reader.dependencyName
-	bne.w forwardReadBad
-	move.l d1, d2
-	movea.l State.Registry(a6), a0
-	jsr registry.findObject
+	jsr reader.dependencyProvider
 	bne.w forwardReadBad
 	movea.l State.ActiveProvider(a6), a5
 	move.l d1, State.ActiveProvider(a6)

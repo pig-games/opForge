@@ -102,26 +102,11 @@ retainedBlock	.block
 	lea ObjectDirectory, a2
 	jsr registry.configure
 	bne.w bad
-	lea Build, a0
-	move.l #InterfaceBuild, image.Frame.Semantics(a0)
+	move.l #InterfaceBuild, Build+image.Frame.Semantics
 	move.l #EmptyValues, InterfaceBuild+interface.Frame.Owner
-	jsr image.build
-	bne.w bad
-	move.l image.Frame.Used(a0), d0
-	lea Owner, a0
-	jsr memory.reserveExact
-	bne.w bad
-	move.l Build+image.Frame.Used, memory.Block.Used(a0)
-	move.l memory.Block.Pointer(a0), Build+image.Frame.Output
-	move.l memory.Block.Capacity(a0), Build+image.Frame.Capacity
-	lea Build, a0
-	jsr image.build
-	bne.w bad
-	lea Registry, a0
-	lea Owner, a1
 	lea ObjectName, a2
 	moveq #5, d2
-	jsr registry.add
+	bsr.w addObject
 	bne.w bad
 	jsr registry.store
 	bne.w bad
@@ -147,7 +132,8 @@ retainedBlock	.block
 	bne.w bad
 	cmpi.l #interface.MAGIC, interface.Header.Magic(a1)
 	bne.w bad
-	moveq #0, d7
+	bsr.w preparedProviders
+	move.l d0, d7
 	bra.w cleanup
 bad
 	moveq #22, d7
@@ -162,13 +148,88 @@ cleanup
 	move.l d7, d0
 	rts
 	.bend  ; retainedBlock
+
+; Build a second object whose dependency zero refers to real provider ID zero.
+; The registry owns the numeric map even after its producer and image retire.
+preparedProviders	.block
+	movea.l Registry+registry.State.Modules+memory.Block.Pointer, a0
+	lea registry.Module.FileName(a0), a0
+	lea Dependency, a1
+	move.l a0, interface.Dependency.Name(a1)
+	moveq #0, d0
+length
+	tst.b (a0)+
+	beq.w named
+	addq.l #1, d0
+	bra.w length
+named
+	move.l d0, interface.Dependency.NameBytes(a1)
+	move.l a1, InterfaceBuild+interface.Frame.Dependencies
+	move.l #1, InterfaceBuild+interface.Frame.DependencyCount
+	lea ConsumerName, a2
+	moveq #8, d2
+	bsr.w addObject
+	bne.w bad
+	lea Providers, a1
+	jsr registry.installProviders
+	beq.w bad
+	clr.l ProviderId
+	jsr registry.installProviders
+	bne.w bad
+	move.l #-1, ProviderId
+	jsr registry.store
+	bne.w bad
+	movea.l a0, a1
+	lea Reader, a0
+	jsr reader.select
+	bne.w bad
+	moveq #1, d1
+	jsr reader.dependencyProvider
+	beq.w bad
+	moveq #0, d1
+	jsr reader.dependencyProvider
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #23, d0
+	rts
+	.bend  ; preparedProviders
+
+; A2=name,D2=length; A0=registry,D1=module ID on success.
+addObject	.block
+	lea Build, a0
+	clr.l image.Frame.Output(a0)
+	jsr image.build
+	bne.w done
+	move.l image.Frame.Used(a0), d0
+	lea Owner, a0
+	jsr memory.reserveExact
+	bne.w done
+	move.l Build+image.Frame.Used, memory.Block.Used(a0)
+	move.l memory.Block.Pointer(a0), Build+image.Frame.Output
+	move.l memory.Block.Capacity(a0), Build+image.Frame.Capacity
+	lea Build, a0
+	jsr image.build
+	bne.w done
+	lea Registry, a0
+	lea Owner, a1
+	jsr registry.add
+done
+	rts
+	.bend  ; addObject
 	.endsection
 	.section data, kind=data
 DosName	.byte "dos.library", 0
 OutputName	.byte "output.bin", 0
 ObjectDirectory	.byte "Work:interface-proof", 0
 ObjectName	.byte "probe"
+ConsumerName	.byte "consumer"
 	.align 4
+Providers	.long ProviderId, 4, 4
+ProviderId	.long -1
 Result	.long $49465231, 0  ; IFR1 plus checked status
 	.endsection
 	.section bss, kind=bss
@@ -178,6 +239,7 @@ Session	.res byte, interfaces.SESSION_BYTES
 DosBase	.res long, 1
 Build	.res byte, image.FRAME_BYTES
 InterfaceBuild	.res byte, interface.FRAME_BYTES
+Dependency	.res byte, interface.DEPENDENCY_BYTES
 EmptyValues	.res byte, values.OWNER_BYTES
 Owner	.res byte, memory.Block.Used+4
 Registry	.res byte, registry.STATE_BYTES

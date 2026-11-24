@@ -25,7 +25,7 @@ SESSION_BYTES = Session.Private+moduleProvider.STATE_BYTES
 Attempt	.struct
 Session	.long ?  ; borrowed owning session
 Dependencies	.res memory.Block.Used+4
-Providers	.res memory.Block.Used+4
+Providers	.res memory.Block.Used+4  ; registry IDs in object-local dependency order
 Imports	.res memory.Block.Used+4
 	.endstruct
 ATTEMPT_BYTES = Attempt.Imports+memory.Block.Used+4

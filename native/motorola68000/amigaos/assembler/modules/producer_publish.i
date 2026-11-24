@@ -49,6 +49,9 @@ register
 	move.l Attempt.Request+Request.NameBytes(a5), d2
 	jsr moduleRegistry.name
 	bne.w bad
+	lea Attempt.Interface+moduleInterfaces.Attempt.Providers(a5), a1
+	jsr moduleRegistry.installProviders
+	bne.w bad
 	bsr.w mapSections
 	bne.w bad
 	movem.l a1, -(sp)

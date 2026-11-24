@@ -343,13 +343,13 @@ Imports: `opforge.platform.memory`, `opforge.packages.format`, `opforge.assemble
 
 Source: `native/motorola68000/amigaos/assembler/modules/provider.asm`
 
-Entry: `begin`. Static routines: 35. Possible imports: 19. Section declarations: `code`.
+Entry: `begin`. Static routines: 35. Possible imports: 18. Section declarations: `code`.
 
 Literal include closure (5 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/modules/provider_routes.i`, `native/motorola68000/amigaos/assembler/modules/provider_prefix.i`, `native/motorola68000/amigaos/assembler/modules/provider_tmpl.i`.
 
 Routines: `begin`, `add`, `lookup`, `acquire`, `materialize`, `resolve`, `admitMemberBase`, `drain`, `hydrate`, `valueSlot`, `address`, `prepareRecord`, `ensure`, `bindMember`, `reference`, `equal`, `fold`, `owners`, `seed`, `seal`, `release`, `routeKey`, `routeFind`, `routeRemember`, `prefixHash`, `prefixPrepare`, `prefixFind`, `templateName`, `findTemplateName`, `ensureTemplate`, `drainTemplates`, `templateRow`, `templateDependency`, `templateResolve`, `probeTemplateExport`.
 
-Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.symbols.scope_layout`, `opforge.assembler.symbols.lexical_store`, `opforge.assembler.symbols.binding_records`, `opforge.assembler.modules.interface_store`, `opforge.assembler.modules.registry`, `opforge.assembler.modules.semantic_exports`, `opforge.assembler.modules.scope`, `opforge.platform.memory`, `opforge.assembler.values.values`, `opforge.assembler.layout.assembly`, `opforge.packages.format`, `opforge.assembler.layout.dependencies`, `opforge.assembler.symbols.scopes`, `opforge.assembler.modules.remap`, `opforge.assembler.modules.templates`, `opforge.assembler.modules.template_names`, `opforge.vm.exprvm.runtime`, `opforge.debug.hotspot_profile`.
+Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.symbols.scope_layout`, `opforge.assembler.symbols.lexical_store`, `opforge.assembler.symbols.binding_records`, `opforge.assembler.modules.interface_store`, `opforge.assembler.modules.semantic_exports`, `opforge.assembler.modules.scope`, `opforge.platform.memory`, `opforge.assembler.values.values`, `opforge.assembler.layout.assembly`, `opforge.packages.format`, `opforge.assembler.layout.dependencies`, `opforge.assembler.symbols.scopes`, `opforge.assembler.modules.remap`, `opforge.assembler.modules.templates`, `opforge.assembler.modules.template_names`, `opforge.vm.exprvm.runtime`, `opforge.debug.hotspot_profile`.
 
 ## `opforge.assembler.output.plan`
 

@@ -9,6 +9,7 @@
 	.use opforge.assembler.modules.object_store as io
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.modules.image as image
+	.use opforge.assembler.modules.assembly_interface as interface
 	.pub
 State	.struct
 Modules	.res memory.Block.Used+4
@@ -19,6 +20,7 @@ Cached	.long ?  ; module ID plus one, zero means no valid image
 Cache	.res memory.Block.Used+4
 Io	.res io.CONTEXT_BYTES
 ImportTargets	.res memory.Block.Used+4  ; optional interface resolver table
+Providers	.res memory.Block.Used+4  ; dependency ordinal to current registry ID
 InterfaceBytes	.long ?  ; rounded retained interface bytes across this registry
 	.endstruct
 STATE_BYTES = State.InterfaceBytes+4
@@ -30,6 +32,8 @@ Stored	.long ?
 PlacementStart	.long ?  ; byte offset into State.Placements
 Count	.long ?
 Binding	.long ?  ; actual lexical module identity for root eligibility
+ProviderStart	.long ?  ; byte offset into State.Providers
+ProviderCount	.long ?
 Sections	.res image.SECTION_LIMIT*4  ; object-local declared section to global concrete slot
 FileName	.res io.NAME_BYTES  ; bounded component; no duplicate qualified-name pool
 	.endstruct
@@ -154,6 +158,7 @@ nameReady
 	clr.l memory.Block.Used(a0)
 	clr.l Module.Stored(a3)
 	clr.l Module.Binding(a3)
+	clr.l Module.ProviderCount(a3)
 	lea Module.Sections(a3), a1
 	moveq #image.SECTION_LIMIT-1, d0
 clearSections
@@ -286,6 +291,88 @@ done
 	tst.l d0
 	rts
 	.bend  ; name
+
+; A0=Registry,D1=pending module,A1=prepared provider-ID Block. Copy the
+; object-local directory before storing its image. D0/CCR=status; others kept.
+installProviders	.block
+	movem.l d1-d4/a0-a4/a6, -(sp)
+	movea.l a0, a6
+	bsr.w moduleRow
+	bne.w bad
+	tst.l Module.ProviderCount(a4)
+	bne.w bad
+	movea.l Module.Image+memory.Block.Pointer(a4), a3
+	tst.l Module.Stored(a4)
+	bne.w bad
+	move.l image.Header.Semantics(a3), d2
+	beq.w empty
+	adda.l d2, a3
+	move.l interface.Header.DependencyCount(a3), d2
+	lsl.l #2, d2
+	bra.w sized
+empty
+	moveq #0, d2
+sized
+	cmp.l memory.Block.Used(a1), d2
+	bne.w bad
+	tst.l d2
+	beq.w good
+	movea.l memory.Block.Pointer(a1), a2
+	lea State.Providers(a6), a0
+	move.l memory.Block.Used(a0), d3
+	move.l d3, d0
+	add.l d2, d0
+	bcs.w bad
+	jsr memory.reserve
+	bne.w bad
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d3, a1
+	move.l d2, d4
+copy
+	move.l (a2)+, d0
+	cmp.l d1, d0
+	bhs.w bad
+	move.l d0, (a1)+
+	subq.l #4, d4
+	bne.w copy
+	move.l d3, Module.ProviderStart(a4)
+	add.l d2, memory.Block.Used(a0)
+	lsr.l #2, d2
+	move.l d2, Module.ProviderCount(a4)
+good
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1-d4/a0-a4/a6
+	tst.l d0
+	rts
+	.bend  ; installProviders
+
+; A0=Registry,D1=consumer,D2=object-local dependency ordinal. D1=provider ID
+; on success. D0/CCR=status; others preserved.
+dependencyProvider	.block
+	movem.l a4/a6, -(sp)
+	movea.l a0, a6
+	bsr.w moduleRow
+	bne.w done
+	cmp.l Module.ProviderCount(a4), d2
+	bhs.w bad
+	movea.l State.Providers+memory.Block.Pointer(a6), a6
+	adda.l Module.ProviderStart(a4), a6
+	move.l d2, d0
+	lsl.l #2, d0
+	move.l 0(a6, d0.l), d1
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, a4/a6
+	tst.l d0
+	rts
+	.bend  ; dependencyProvider
 
 ; Borrow resident linker directory without acquiring payload.
 ; A0=Registry,D1=module -> A1=metadata,A2=module row; D0/CCR=status.
@@ -747,6 +834,8 @@ next
 	bra.w next
 tables
 	lea State.ImportTargets(a2), a0
+	jsr memory.release
+	lea State.Providers(a2), a0
 	jsr memory.release
 	lea State.Cache(a2), a0
 	jsr memory.release

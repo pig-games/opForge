@@ -1,4 +1,4 @@
-; Interned ASCII name components, shared paths and original casing.
+; Interned ASCII name components, shared paths and retained source bytes.
 ; @opforge-owner: opforge.assembler.symbols.name_paths
 	.module opforge.assembler.symbols.name_paths
 	.cpu 68020
@@ -14,24 +14,34 @@ Mask	.long ?
 	.endstruct
 STATE_BYTES = State.Mask+4
 NAME_MAX = records.NAME_BYTES-1
-CASE_BYTES = (NAME_MAX+7)/8
 NODE_COUNT_LIMIT = 65535*(2*records.NAME_BYTES+1)
-TEXT_LIMIT = 65535*(NAME_MAX+CASE_BYTES)
+; Bound spellings and distinct component fragments share the text owner.
+TEXT_LIMIT = 65535*2*NAME_MAX
 	.priv
 Node	.struct
 Hash	.long ?  ; path hash keeps its byte length in the high byte
 Next	.long ?
 Key	.long ?  ; parent path ID, or tagged blob length
-Value	.long ?  ; component ID, or text offset
+Value	.long ?  ; component ID, or text offset with an optional folding bit
 	.endstruct
 NODE_BYTES = Node.Value+4
 NODE_SHIFT = 4
 NODE_LIMIT = NODE_COUNT_LIMIT*NODE_BYTES
 TEXT_TAG = $80000000
-CASE_TAG = $c0000000
+SPELLING_TAG = $c0000000
+UNFOLDED_BIT = 31
 BLOB_TAGS = $c0000000
 BUCKET_MIN = 64
 BUCKET_MAX = 16384
+ParseFrame	.struct
+Folded	.res records.NAME_BYTES
+Source	.long ?
+Part	.long ?
+Extent	.long ?  ; logical offset plus one when the raw source already has backing
+Length	.long ?
+Fold	.long ?
+	.endstruct
+PARSE_BYTES = ParseFrame.Fold+4
 	.section code, kind=code
 	.pub
 ; A0=State,A1=DOS,A2=parent,D0=bounded text budget. D0/CCR=status.
@@ -41,32 +51,38 @@ configure	.block
 	jmp pager.configureAdaptive
 	.bend  ; configure
 
-; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=path. Other registers kept.
-; Add absent components and edges. Case is stored separately for new bindings.
-resolve	.block
-	move.l d3, -(sp)
-	moveq #0, d3
-	bsr.w resolveBelow
-	movem.l (sp)+, d3
-	rts
-	.bend  ; resolve
-
-; Same input as resolve, D3=already interned owner path or zero for root.
+; A0=State,A1=name,D0=bytes,D3=owner path or zero. D1=path,D0/CCR=status.
+; Add missing components and edges. Other registers kept.
 resolveBelow	.block
-	move.l d2, -(sp)
+	movem.l d2/d4, -(sp)
 	moveq #1, d2
+	moveq #0, d4
 	bsr.w parse
-	movem.l (sp)+, d2
+	movem.l (sp)+, d2/d4
 	rts
 	.bend  ; resolveBelow
 
-; Same input as resolve. D0/CCR=status,D1=path or zero. No insertion.
-find	.block
-	movem.l d2-d3, -(sp)
-	moveq #0, d2
+; A0=State,A1=source name,D0=bytes,D2=retained offset. D1=path,D0/CCR=status.
+; New components can refer directly to this complete source name.
+resolveRetained	.block
+	movem.l d2-d4, -(sp)
+	move.l d2, d4
+	addq.l #1, d4
+	moveq #1, d2
 	moveq #0, d3
 	bsr.w parse
-	movem.l (sp)+, d2-d3
+	movem.l (sp)+, d2-d4
+	rts
+	.bend  ; resolveRetained
+
+; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=path or zero. No insertion.
+find	.block
+	movem.l d2-d4, -(sp)
+	moveq #0, d2
+	moveq #0, d3
+	moveq #0, d4
+	bsr.w parse
+	movem.l (sp)+, d2-d4
 	rts
 	.bend  ; find
 
@@ -198,179 +214,78 @@ done
 	rts
 	.bend  ; reparentLeaf
 
-; A0=State,A1=original spelling,D0=checked length. D0/CCR=status,
-; D1=case mask ID or zero. Only newly allocated spelling rows need this.
-casing	.block
-	movem.l d2-d6/a0-a3/a6, -(sp)
-	suba.w #CASE_BYTES, sp
+; A0=State,A1=source name,D0=checked positive length. D0/CCR=status,
+; D1=exact spelling ID,D2=contiguous pager offset. Other registers kept.
+; Identical source spellings share the bytes, including across namespaces.
+remember	.block
+	movem.l d3-d7/a0-a2/a6, -(sp)
 	movea.l a0, a6
-	movea.l sp, a3
-	.for CASE_BYTES/4
-	clr.l (a3)+
-	.endfor
-	movea.l sp, a3
-	move.l d0, d6
-	moveq #0, d4
-	moveq #0, d5
-next
-	move.b (a1)+, d1
-	cmpi.b #'A', d1
-	blo.w folded
-	cmpi.b #'Z', d1
-	bhi.w folded
-	move.l d4, d3
-	lsr.w #3, d3
-	bset d4, 0(a3, d3.w)
-	moveq #1, d5
-folded
-	addq.l #1, d4
-	cmp.l d6, d4
-	blo.w next
-	moveq #0, d1
-	tst.l d5
-	beq.w good
-	move.l d6, d0
-	addq.l #7, d0
-	lsr.w #3, d0
-	movea.l sp, a1
-	movea.l a1, a0
-	move.l d0, d2
+	move.l d0, d7
+	movea.l a1, a2
 	moveq #0, d5
 hash
 	moveq #0, d1
-	move.b (a0)+, d1
+	move.b (a2)+, d1
 	move.l d5, d3
 	lsl.l #5, d5
 	add.l d3, d5
 	add.l d1, d5
-	subq.l #1, d2
+	subq.l #1, d0
 	bne.w hash
-	moveq #1, d2
-	move.l #CASE_TAG, d3
-	bsr.w blob
+	move.l d7, d0
+	move.l #SPELLING_TAG, d3
+	bsr.w searchText
+	bne.w done
+	tst.l d1
+	beq.w append
+	move.l d1, d0
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Value(a2), d2
 	bra.w done
-good
-	moveq #0, d0
+append
+	movea.l a6, a0
+	move.l #TEXT_LIMIT, State.Text+pager.State.Limit(a6)
+	move.l d7, d0
+	jsr pager.append
+	bne.w done
+	move.l d1, d2
+	move.l d7, d0
+	bsr.w insertText
 done
-	adda.w #CASE_BYTES, sp
-	movem.l (sp)+, d2-d6/a0-a3/a6
+	movem.l (sp)+, d3-d7/a0-a2/a6
 	tst.l d0
 	rts
-	.bend  ; casing
+	.bend  ; remember
 
-; A0=State,A1=destination,D0=length,D1=path,D2=casing or zero.
-; Reconstruct the requested prefix in its original case. D0/CCR=status.
+; A0=State,A1=destination,D0=length,D1=exact spelling ID. D0/CCR=status.
+; Copy retained source bytes verbatim. Requests can end at a spelling prefix.
 copy	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	suba.w #CASE_BYTES+4, sp
+	movem.l d1-d3/a0/a2/a6, -(sp)
 	movea.l a0, a6
-	movea.l a1, a5
-	move.l d0, d7
-	move.l d0, CASE_BYTES(sp)
-	move.l d1, d6
-	move.l d2, d5
-	tst.l d7
-	beq.w bad
-	cmpi.l #NAME_MAX, d7
-	bhi.w bad
-	move.l d6, d0
-	bsr.w nodeAt
-	bne.w bad
-	move.l Node.Hash(a2), d4
-	rol.l #8, d4
-	andi.l #$ff, d4
-	cmp.l d4, d7
-	bhi.w bad
-	lea 0(a5, d7.l), a4
-	clr.b (a4)
-component
-	move.l d6, d0
-	bsr.w nodeAt
-	bne.w bad
-	move.l Node.Key(a2), d6
-	bmi.w bad
-	move.l Node.Value(a2), d0
-	bsr.w nodeAt
-	bne.w bad
-	move.l Node.Key(a2), d0
-	tst.l d0
-	bpl.w bad
-	bclr #31, d0
-	cmpi.l #NAME_MAX, d0
-	bhi.w bad
-	cmp.l d4, d0
-	bhi.w bad
-	sub.l d0, d4
-	move.l d7, d0
-	sub.l d4, d0
-	bls.w separator
-	move.l d4, d7
-	suba.l d0, a4
-	move.l Node.Value(a2), d1
-	movea.l a4, a1
-	jsr pager.copy
-	bne.w bad
-separator
-	tst.l d6
-	beq.w textReady
-	tst.l d4
-	beq.w bad
-	subq.l #1, d4
-	cmp.l d4, d7
-	bls.w component
-	subq.l #1, d7
-	move.b #'.', -(a4)
-	bra.w component
-textReady
-	tst.l d4
-	bne.w bad
-	tst.l d7
-	bne.w bad
-	tst.l d5
-	beq.w good
-	move.l d5, d0
-	bsr.w nodeAt
-	bne.w bad
-	move.l Node.Key(a2), d0
 	move.l d0, d3
-	andi.l #BLOB_TAGS, d3
-	cmpi.l #CASE_TAG, d3
+	move.l d1, d0
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Key(a2), d2
+	move.l d2, d0
+	andi.l #BLOB_TAGS, d0
+	cmpi.l #SPELLING_TAG, d0
 	bne.w bad
-	andi.l #$3fffffff, d0
-	move.l CASE_BYTES(sp), d7
-	move.l d7, d4
-	addq.l #7, d4
-	lsr.w #3, d4
-	cmp.l d4, d0
-	blo.w bad
-	move.l d4, d0
+	andi.l #$3fffffff, d2
+	cmp.l d2, d3
+	bhi.w bad
 	move.l Node.Value(a2), d1
-	movea.l sp, a1
+	move.l d3, d0
 	jsr pager.copy
-	bne.w bad
-	movea.l sp, a3
-applyCase
-	moveq #0, d4
-	move.b (a3)+, d4
-	moveq #7, d3
-caseBit
-	lsr.b #1, d4
-	bcc.w nextByte
-	andi.b #$df, (a5)
-nextByte
-	addq.l #1, a5
-	subq.l #1, d7
-	beq.w good
-	dbra d3, caseBit
-	bra.w applyCase
-good
+	bne.w done
+	clr.b 0(a1, d3.l)
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	adda.w #CASE_BYTES+4, sp
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d1-d3/a0/a2/a6
 	tst.l d0
 	rts
 	.bend  ; copy
@@ -398,7 +313,9 @@ clear
 ; component as its bytes are consumed, then advance exactly one path edge.
 parse	.block
 	movem.l d2-d7/a0-a6, -(sp)
-	suba.w #records.NAME_BYTES, sp
+	suba.w #PARSE_BYTES, sp
+	move.l a1, ParseFrame.Source(sp)
+	move.l d4, ParseFrame.Extent(sp)
 	movea.l a0, a6
 	movea.l a1, a4
 	movea.l a1, a5
@@ -425,7 +342,9 @@ parse	.block
 	cmpi.l #NAME_MAX, d0
 	bhi.w bad
 start
-	movea.l sp, a2
+	lea ParseFrame.Folded(sp), a2
+	move.l a4, ParseFrame.Part(sp)
+	clr.l ParseFrame.Fold(sp)
 	moveq #0, d5
 scan
 	cmpa.l a5, a4
@@ -440,6 +359,7 @@ scan
 	cmpi.b #'Z', d0
 	bhi.w folded
 	addi.b #32, d0
+	move.l #1<<UNFOLDED_BIT, ParseFrame.Fold(sp)
 folded
 	move.b d0, (a2)+
 	move.l d5, d3
@@ -450,13 +370,46 @@ folded
 part
 	move.l a2, d0
 	sub.l sp, d0
-	movea.l sp, a1
-	move.l d7, d2
+	move.l d0, ParseFrame.Length(sp)
+	lea ParseFrame.Folded(sp), a1
 	move.l #TEXT_TAG, d3
-	bsr.w blob
+	bsr.w searchText
 	bne.w bad
 	tst.l d1
+	bne.w edge
+	tst.l d7
 	beq.w good
+	tst.l ParseFrame.Length(sp)
+	beq.w empty
+	tst.l ParseFrame.Extent(sp)
+	bne.w backed
+	; A speculative lookup retains just its new component. Full spellings
+	; are recorded when binding publishes an identity.
+	movea.l ParseFrame.Part(sp), a1
+	move.l ParseFrame.Length(sp), d0
+	movea.l a6, a0
+	bsr.w remember
+	bne.w bad
+	move.l d2, d1
+	bra.w foldOffset
+backed
+	move.l ParseFrame.Extent(sp), d1
+	subq.l #1, d1
+	move.l ParseFrame.Part(sp), d0
+	sub.l ParseFrame.Source(sp), d0
+	add.l d0, d1
+foldOffset
+	or.l ParseFrame.Fold(sp), d1
+	bra.w insert
+empty
+	moveq #0, d1
+insert
+	move.l ParseFrame.Length(sp), d0
+	move.l #TEXT_TAG, d3
+	bsr.w insertText
+	bne.w bad
+edge
+	move.l d7, d2
 	move.l a4, d3
 	sub.l d6, d3
 	move.l d4, d0
@@ -475,18 +428,17 @@ good
 bad
 	moveq #1, d0
 done
-	adda.w #records.NAME_BYTES, sp
+	adda.w #PARSE_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; parse
 
-; A6=State,A1=bytes,D0=length,D2=allow insertion,D3=blob tag,D5=byte hash.
-; D0/CCR=status,D1=interned ID or zero. Other registers preserved.
-blob	.block
+; A6=State,A1=bytes,D0=length,D3=text tag,D5=byte hash. D0/CCR=status,
+; D1=interned ID or zero. Component queries are already folded.
+searchText	.block
 	movem.l d2-d7/a0-a5, -(sp)
 	movea.l a1, a4
-	move.l d2, d7
 	move.l d0, d6
 	move.l d3, d4
 	or.l d6, d4
@@ -495,7 +447,7 @@ blob	.block
 	bsr.w head
 chain
 	tst.l d1
-	beq.w absent
+	beq.w good
 	move.l d1, d0
 	bsr.w nodeAt
 	bne.w bad
@@ -507,6 +459,8 @@ chain
 	beq.w good
 	movea.l d1, a5
 	move.l Node.Value(a2), d1
+	move.l d1, d7
+	bclr #UNFOLDED_BIT, d1
 	movea.l a6, a0
 	jsr pager.acquire
 	bne.w bad
@@ -514,11 +468,29 @@ chain
 	blo.w short
 	movea.l a4, a0
 	move.l d6, d0
+	tst.l d7
+	bmi.w foldedByte
 compare
 	cmpm.b (a0)+, (a1)+
 	bne.w mismatch
 	subq.l #1, d0
 	bne.w compare
+	bra.w matched
+foldedByte
+	move.b (a1)+, d2
+	cmp.b (a0)+, d2
+	beq.w nextByte
+	cmpi.b #'A', d2
+	blo.w mismatch
+	cmpi.b #'Z', d2
+	bhi.w mismatch
+	addi.b #32, d2
+	cmp.b -1(a0), d2
+	bne.w mismatch
+nextByte
+	subq.l #1, d0
+	bne.w foldedByte
+matched
 	movea.l a6, a0
 	move.l d3, d1
 	jsr pager.releaseView
@@ -539,21 +511,6 @@ short
 next
 	move.l Node.Next(a2), d1
 	bra.w chain
-absent
-	tst.l d7
-	beq.w good
-	tst.l d6
-	beq.w insert
-	movea.l a6, a0
-	move.l #TEXT_LIMIT, State.Text+pager.State.Limit(a6)
-	movea.l a4, a1
-	move.l d6, d0
-	jsr pager.append
-	bne.w bad
-	move.l d1, d6
-insert
-	bsr.w addNode
-	bra.w done
 good
 	moveq #0, d0
 	bra.w done
@@ -563,10 +520,24 @@ done
 	movem.l (sp)+, d2-d7/a0-a5
 	tst.l d0
 	rts
-	.bend  ; blob
+	.bend  ; searchText
+
+; A6=State,D0=length,D1=text offset,D3=tag,D5=byte hash. D0/CCR=status,
+; D1=inserted ID. The backing bytes are already committed.
+insertText	.block
+	movem.l d4-d6, -(sp)
+	move.l d3, d4
+	or.l d0, d4
+	eor.l d4, d5
+	eori.l #$9e3779b9, d5
+	move.l d1, d6
+	bsr.w addNode
+	movem.l (sp)+, d4-d6
+	rts
+	.bend  ; insertText
 
 ; A6=State,D0=parent,D1=component,D2=allow insertion,D3=prefix byte length.
-; Same outputs as blob.
+; D0/CCR=status,D1=path or zero.
 pair	.block
 	movem.l d2-d7/a0-a3, -(sp)
 	move.l d0, d4

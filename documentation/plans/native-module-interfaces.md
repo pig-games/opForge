@@ -149,8 +149,8 @@ a new build.
 Lexical scratch has independent name and entry owners over
 [`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm),
 with independent lifetimes. The bounded name budgets are 64 KiB for ordinary
-scopes and 1 MiB for configuration. On systems with spare Fast RAM, ordinary
-scopes can retain up to 1 MiB and both kinds of scope can defer spilling.
+scopes and 256 KiB for configuration. On systems with spare Fast RAM, both
+kinds of scope can retain up to 1 MiB and defer spilling.
 See [adaptive lexical storage](native-lazy-preparation.md) for the memory policy.
 Semantic entries remain in the existing 32 KiB RAM chunks until scope release.
 Whole 36-byte entries give 910 entries per chunk;
@@ -159,7 +159,7 @@ owner, plus directory metadata. Simultaneous scopes contribute separately to pea
 memory. Capture and prepared records use the same page engine with their own
 budgets; lexical storage has no active/retained tiers or prepared-store dependency.
 RAM lexical owners need no DOS context. Attaching text backing preserves
-earlier path IDs and casing masks. The semantic entry owner remains resident.
+earlier path IDs and spelling spans. The semantic entry owner remains resident.
 
 Lexical readers copy rows and spellings into caller-owned buffers; edits commit
 through `writeEntry`. `Entry.Name` remains a canonical lexical identity, including
@@ -170,26 +170,29 @@ identities retain their own boundary. Rebinding the full canonical name alone
 would turn bare `Data` into apparent source spelling `main.Data`, breaking
 literal section-keyword matching after a typed `.use`.
 
-Each eight-byte lexical bridge row holds a path ID and an optional casing mask
-ID. Interned path nodes link a parent path with an ASCII-folded component.
-Empty components preserve leading, repeated and trailing dots. During source
-preparation, a lookup folds and hashes each component as it advances the path.
-The final path indexes one 16-bit lexical ordinal per namespace. An unqualified
-name starts from its owner's resolved path. Ancestor checks for ordinary leaf
-references reuse the component ID. The prepared records keep numeric binding
-IDs, and stored module imports keep dependency ordinals and provider-local
-entity IDs.
+Each eight-byte lexical bridge row holds a path ID and a spelling ID. The spelling
+ID refers to one contiguous copy of its original bytes. Identical source spellings
+share that span within a lexical session. Interned path nodes link a parent path
+with a case-insensitive component ID. A component can refer directly to bytes
+within a retained spelling. A speculative lookup retains only a missing
+component's bytes. Comparisons fold the representative when needed. Empty
+components preserve leading, repeated and trailing dots. The final path
+indexes one 16-bit lexical ordinal per namespace. An unqualified name starts from
+its owner's resolved path. Ancestor checks for ordinary leaf references reuse the
+component ID. The prepared records keep numeric binding IDs, and stored module
+imports keep dependency ordinals and provider-local entity IDs.
 
 Ordinary qualified import routing compares the first component with each alias
 leaf ID and checks registered module prefixes against ancestor path IDs. Route
 cache probes use the immutable lexical identity and import generation. Rejected
-candidates and unclaimed admission probes require no reconstructed spelling.
-The existing binding and provider callbacks still take contiguous names, and
-completed-template claim checking still uses its relative textual route.
+candidates and unclaimed admission probes use those IDs throughout. The binding
+and provider callbacks take contiguous names, and completed-template claim
+checking uses its relative textual route.
 
-Text readers reconstruct the original spelling in their own buffers. Fixed-size
-semantic rows use the checked identity times entry size as their logical pager
-offset. Storage failures remain sticky. Name retirement releases the lookup
+Text consumers, including the stored-module writer, copy original bytes directly
+from the retained span. Fixed-size semantic rows use the checked identity times
+entry size as their logical pager offset. Storage failures remain sticky.
+Name retirement releases the lookup
 directory, paths and text pages. Entry copies and the separate block index
 remain available for numeric consumers.
 

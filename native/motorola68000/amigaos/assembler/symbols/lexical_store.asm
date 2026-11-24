@@ -9,9 +9,9 @@
 	.pub
 Bridge	.struct
 Path	.long ?  ; shared folded path for this lexical identity
-Case	.long ?  ; optional original-casing mask ID
+Spelling	.long ?  ; exact retained source spelling ID
 	.endstruct
-BRIDGE_BYTES = Bridge.Case+4
+BRIDGE_BYTES = Bridge.Spelling+4
 State	.struct
 Bridge	.res memory.Block.Used+4
 Index	.res memory.Block.Used+4  ; two entry ordinals plus one per path ID
@@ -28,7 +28,9 @@ ENTRY_LIMIT = LIMIT*records.ENTRY_BYTES
 INDEX_ROW_BYTES = 4
 INDEX_LIMIT = paths.NODE_COUNT_LIMIT*INDEX_ROW_BYTES
 NAME_BUDGET = 65536; spelling payload only; entries remain resident through release
-CONFIGURATION_NAME_BUDGET = 1048576
+; Leave space for configuration's other live owners on small systems. The
+; adaptive pager can retain extra pages when there is spare Fast RAM.
+CONFIGURATION_NAME_BUDGET = 8*pager.PAGE_BYTES
 	.section code, kind=code
 	.pub
 ; A0=zero/live RAM State,A1=DOS,A2=scratch parent. D0/CCR=status; others kept.
@@ -108,26 +110,26 @@ appendBoundName	.block
 	addq.l #1, d0
 	bsr.w reserve
 	bne.w bad
+	lea State.Names(a6), a0
+	move.l d7, d0
+	jsr paths.remember
+	bne.w bad
+	movea.l d1, a3
 	tst.l d5
 	beq.w unindexed
 	bsr.w reserveIndex
 	bne.w bad
-	bra.w saveCase
+	bra.w saveSpelling
 unindexed
-	lea State.Names(a6), a0
 	move.l d7, d0
-	jsr paths.resolve
+	jsr paths.resolveRetained
 	bne.w bad
 	move.l d1, d5
-saveCase
-	lea State.Names(a6), a0
-	move.l d7, d0
-	jsr paths.casing
-	bne.w bad
+saveSpelling
 	mulu.w #BRIDGE_BYTES, d6
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
 	move.l d5, Bridge.Path(a2, d6.l)
-	move.l d1, Bridge.Case(a2, d6.l)
+	move.l a3, Bridge.Spelling(a2, d6.l)
 	moveq #0, d0
 	bra.w done
 bad
@@ -220,7 +222,7 @@ reserveEntry
 	mulu.w #BRIDGE_BYTES, d0
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
 	clr.l Bridge.Path(a2, d0.l)
-	clr.l Bridge.Case(a2, d0.l)
+	clr.l Bridge.Spelling(a2, d0.l)
 ownName
 	addq.l #1, d6
 	cmpa.w #0, a3
@@ -438,7 +440,7 @@ done
 ; A0=State,A1=buffer,D0=canonical lexical identity,D1=full or prefix length.
 ; D0/CCR=status; others kept. Includes a newly written zero terminator.
 copyName	.block
-	movem.l d1-d2/d7/a0/a2/a6, -(sp)
+	movem.l d1/d7/a0/a2/a6, -(sp)
 	movea.l a0, a6
 	tst.l State.NamesRetired(a6)
 	bne.w bad
@@ -449,8 +451,7 @@ copyName	.block
 	bhi.w bad
 	bsr.w row
 	bne.w done
-	move.l Bridge.Path(a2), d1
-	move.l Bridge.Case(a2), d2
+	move.l Bridge.Spelling(a2), d1
 	lea State.Names(a6), a0
 	move.l d7, d0
 	jsr paths.copy
@@ -458,7 +459,7 @@ copyName	.block
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d2/d7/a0/a2/a6
+	movem.l (sp)+, d1/d7/a0/a2/a6
 	bra.w status
 	.bend  ; copyName
 

@@ -83,10 +83,10 @@ append
 	cmpi.l #COUNT, d6
 	blo.w append
 	; Names retain bounded backing; every dense semantic row remains resident.
-	; Only 256 original spellings occur; repeated rows must not recopy text.
-	; Prior RAM row0 keeps its identity when spelling backing attaches.
+	; Each of the 256 distinct original spellings supplies one text span.
+	; Its folded components and all repeated rows share those bytes.
 	cmpi.l #256*NAME_LENGTH, store.State.Names+paths.State.Text+pager.State.LogicalUsed(a0)
-	bhi.w finish
+	bne.w finish
 	cmpi.l #COUNT*records.ENTRY_BYTES, store.State.Entries+pager.State.LogicalUsed(a0)
 	bne.w finish
 	cmpi.l #store.NAME_BUDGET, store.State.Names+paths.State.Text+pager.State.Reserved(a0)
@@ -294,9 +294,13 @@ compareCase
 	dbra d2, compareCase
 	movea.l a4, a1
 	moveq #MIXED_LENGTH, d0
-	jsr store.findPath
+	moveq #0, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w bad
-	cmp.l d4, d1
+	tst.l d1
+	bne.w bad
+	cmp.l d4, d2
 	bne.w bad
 	adda.w #MIXED_LENGTH+1, a4
 	addq.l #1, d6
@@ -305,23 +309,35 @@ compareCase
 	; Empty dot components and edge dots remain part of the identity.
 	lea NoLeadingDot, a1
 	moveq #MIXED_LENGTH-1, d0
-	jsr store.findPath
+	moveq #0, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w bad
 	tst.l d1
+	bne.w bad
+	tst.l d2
 	bne.w bad
 	lea NoTrailingDot, a1
 	moveq #MIXED_LENGTH-1, d0
-	jsr store.findPath
+	moveq #0, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w bad
 	tst.l d1
+	bne.w bad
+	tst.l d2
 	beq.w bad
-	cmp.l d4, d1  ; The shorter name already exists as a distinct prefix.
+	cmp.l d4, d2  ; The shorter name already exists as a distinct prefix.
 	beq.w bad
 	lea NoEmptyPart, a1
 	moveq #MIXED_LENGTH-1, d0
-	jsr store.findPath
+	moveq #0, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w bad
 	tst.l d1
+	bne.w bad
+	tst.l d2
 	bne.w bad
 	; Qualified import routing can ask for a prefix within a component.
 	moveq #0, d0

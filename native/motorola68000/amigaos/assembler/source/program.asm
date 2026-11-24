@@ -1842,12 +1842,23 @@ build
 seeded
 	bsr.w seedRoot
 	bne.w bad
-	bsr.w recordSchedule
+	; Check graph completeness before its configuration owner is released.
+	tst.l State.PlanEnabled(a6)
+	beq.w releasePlan
+	movea.l State.Graph+memory.Block.Pointer(a6), a0
+	move.l State.ScheduleCount(a6), d0
+	cmp.w graph.GraphState.Count(a0), d0
+	beq.w releasePlan
+	clr.l State.PlanEnabled(a6)
 releasePlan
+	move.l State.PathCount(a6), -(sp)
 	bsr.w releaseConfig
+	movea.l (sp)+, a1
 	bne.w bad
 	tst.l State.Failed(a6)
 	bne.w bad
+	move.l a1, d3
+	bsr.w recordSchedule
 	move.l #1, State.Retired(a6)
 	movea.l State.Settings+Request.RootFront(a6), a0
 	jsr frontend.activate

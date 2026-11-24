@@ -115,10 +115,9 @@ phases exited zero, matched the live 428,008-byte Rust Hunk
 
 ## Numeric lexical paths
 
-Native now keeps folded name components and casing masks separately from its
-resident path nodes. Ordinary lexical lookup compares path IDs. Text consumers
-can reconstruct an original spelling or its requested prefix. The current
-`.ofm` writer uses this reader to emit the preserved spelling.
+At `5c2de552`, native kept folded name components and casing masks separately
+from its resident path nodes. Ordinary lexical lookup compared path IDs. The
+`.ofm` writer used the text reader to reconstruct the preserved spelling.
 [Lexical storage contract](native-module-interfaces.md#bounded-consumer-access)
 
 The candidate's own 349-file release source (`fnv1a64:c86817d9091842b9`) passed
@@ -415,12 +414,37 @@ interned IDs.
 
 The numeric build also entered the component parser 1,076,268 times, with a
 51.84-second inclusive estimate across its callers. Ordinary lexical scope
-lookup as a whole stayed flat. The paired data identifies child work in import
-resolution and more expensive spelling materialization as the strongest
-leads. The scope totals identify individual costs across their callers. The
-sampled import total and global spelling-copy total include some of the same
-work, and the exact share of the import increase that comes from spelling
-reconstruction still needs caller-specific measurement.
+lookup as a whole stayed flat. The sampled import and global spelling-copy
+totals overlap.
+
+### Import-resolution call sites
+
+A second matched sampled pair timed separate call sites inside `resolveMode`
+on the same revisions, workload and 8 MiB setup. Both builds produced the
+same 222 objects and matched the Rust Hunk. Additional timers increased
+observer work. The import-resolution gap in this pair was 20.16 seconds.
+
+| Cold sampled call site | Calls on each branch | Whole-interface | Numeric binder | Increase |
+| --- | ---: | ---: | ---: | ---: |
+| Copy query before route lookup | 341,850 | 3.99 s | 5.00 s | 1.00 s |
+| Fetch and extract alias candidate leaf | 742,216 | 11.55 s | 19.16 s | 7.60 s |
+| Fetch selected alias target name | 78,583 | 1.98 s | 1.50 s | −0.48 s |
+| Fetch full module-path candidate name | 512,628 | 6.26 s | 10.50 s | 4.24 s |
+| Global bind after routing | 269,309 | 31.94 s | 35.98 s | 4.04 s |
+| Struct-member binding | 61,718 | 5.73 s | 10.56 s | 4.83 s |
+| Route table probe | 331,007 | 1.10 s | 1.06 s | −0.04 s |
+
+The four spelling sites account for an estimated 12.36 extra seconds. For
+each alias candidate, `entryLeaf` first reads a complete name through
+`entryName`, then scans for the last dot. For each registered module-path
+candidate, the string router reads a complete name before checking its length
+and prefix. The flat store copies a contiguous span. The numeric store at
+`83d9bdc5` walks its component tree and restores case for each of those reads.
+The timed children of the alias and full-path fetches account for 11.66 of
+their 11.84 extra seconds. The fetch routines' own time changed by 0.18 seconds.
+The route table caches the route; its hits still enter downstream binding.
+Independent call-site sampling makes the subtotals approximate. Warm issued
+only 11 import resolutions on either branch.
 
 ### Numeric qualified import routing
 
@@ -443,6 +467,51 @@ The uninstrumented candidate self-built its own 348-file source on 8 MiB in
 241 seconds cold and 9 seconds warm. It rebuilt and reused 222 objects,
 respectively. Both phases exited zero, matched the live 430,504-byte Rust Hunk
 (`fnv1a64:6adda53ce0e3d9a6`), and left scratch empty.
+
+### Retained source spellings
+
+The lexical store keeps one contiguous span per distinct original spelling.
+Components can point into those spans. Text consumers read retained bytes
+without walking the path or restoring case. Numeric paths remain the lookup
+key. The existing `.ofm` and output formats still take spelling bytes.
+[Lexical storage contract](native-module-interfaces.md#bounded-consumer-access)
+
+On 8 MiB, a trial with the former configuration budget failed to allocate the
+202,144-byte planner snapshot during cold and warm. The final modules were
+reusable, but the cold run left no `schedule.ofs` for warm acquisition. The
+warm run read 3,377,864 capture scratch bytes and spent 16.83 seconds in binding
+and raw records. The prior 9-second warm run read zero capture scratch bytes
+and spent 3.37 seconds in that region. Both runs entered that region 1,460 times.
+The saved schedule's 202,142-byte planner payload rounds up to that failed
+request. Its remaining bytes hold the source stamps and schedule envelope.
+
+With a 256 KiB configuration spelling budget on 8 MiB, the frozen workload
+took 253 seconds cold and 9 seconds warm, versus 245 and 9 at `244ba959`.
+Cold binding and raw records took 140.94 seconds, versus 138.34. The build
+retained its acquisition schedule, recorded zero failed allocations, and
+matched the baseline's 222 `.ofm` files. The tracked cold and warm peaks
+were 5,929,872 and 2,178,712 bytes. The larger payload and smaller resident
+window added 153,950 cold lexical scratch reads totaling 746,563,472 bytes.
+Warm lexical and capture scratch reads stayed at zero. The frozen comparison
+records guest results from the completed run recovered after a desktop restart.
+
+The same implementation self-built its own source with exact Rust parity, but
+took 23 seconds warm and left no acquisition schedule. The planner now checks
+the graph before retiring configuration and allocates the saved plan afterward.
+The publication rows and acquisition's capture regions and origins are still
+available at that boundary. The focused incremental test verifies warm reuse,
+dependency edits, and recovery from a damaged schedule.
+
+With that lifetime change, the uninstrumented release self-built on 8 MiB in
+252 seconds cold and 9 seconds warm. It rebuilt and reused 222 objects,
+respectively, kept `schedule.ofs`, and left scratch empty. Both runs matched
+the live 430,420-byte Rust Hunk (`fnv1a64:a35d7a09e3fe7a54`).
+
+The final frozen comparison took 254 seconds cold and 9 seconds warm, with
+141.74 and 3.38 seconds in the binding region. It matched the 222 baseline
+objects and the live Rust Hunk. Aggregate cold scratch reads remained
+820,406,856 bytes and warm reads stayed at zero. The tracked cold heap peak
+fell from 5,929,872 to 5,460,280 bytes after shifting the schedule allocation.
 
 ## Current parity-branch self-build
 

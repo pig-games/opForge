@@ -35,7 +35,8 @@ done
 	rts
 	.bend  ; unpackBlock
 
-; Produce from the same owned Work/dependency/name rows used for publication.
+; D3=candidate count before releasing configuration. Produce from the owned
+; publication rows and acquisition's capture regions and origins.
 recordSchedule	.block
 	movem.l d0-d7/a0-a5, -(sp)
 	lea -FILE_SET_BYTES(sp), sp
@@ -45,6 +46,8 @@ recordSchedule	.block
 	bsr.w clearBytes
 	tst.l State.PlanEnabled(a6)
 	beq.w done
+	tst.l State.Restored(a6)
+	bne.w done
 	tst.l State.SeededParameters(a6)
 	bne.w done
 	tst.l State.SeededMaps(a6)
@@ -52,9 +55,6 @@ recordSchedule	.block
 	move.l State.ScheduleCount(a6), d7
 	cmpi.l #2, d7
 	blo.w done
-	movea.l State.Graph+memory.Block.Pointer(a6), a0
-	cmp.w graph.GraphState.Count(a0), d7
-	bne.w done
 	bsr.w captureOwner
 	cmp.l captures.State.Count(a0), d7
 	bne.w done
@@ -230,6 +230,7 @@ work
 	movea.l State.Schedule+memory.Block.Pointer(a6), a4
 	moveq #0, d4
 	move.l d7, d6
+	move.l State.PathCount(a6), d3
 row
 	move.l Work.File(a4), d2
 	bsr.w claimFile
@@ -303,11 +304,12 @@ rejectSchedule	.block
 	rts
 	.bend  ; rejectSchedule
 
-; D2=one-based file ID,A3=zeroed file bitset. Every selected owner is unique.
+; D2=one-based file ID,D3=candidate count,A3=zeroed file bitset.
+; Every selected owner is unique.
 claimFile	.block
 	move.l d2, d0
 	subq.l #1, d0
-	cmp.l State.PathCount(a6), d0
+	cmp.l d3, d0
 	bhs.w bad
 	move.l d0, d1
 	lsr.l #3, d1

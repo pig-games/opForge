@@ -746,7 +746,7 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
- 'opforge.assembler.driver': ('8e927604b7199d1153b6123477a30819c0ab4d51b9917807cf8b204d24fe4ffb', 102, 77, ('code', 'data', 'bss', 'bss', 'data', 'code'), 168),
+ 'opforge.assembler.driver': ('a2e403fd1e52356bff5ec903f0b8ccc859f0d25e56ce233d4bacdc41837b0409', 102, 78, ('code', 'data', 'bss', 'bss', 'data', 'code'), 168),
  'opforge.assembler.prepare.frontend': ('d76dd5c31d4f4524ed1956d44b1cbd02e36bdea3ae313ae7b2869462f492eb0e', 153, 57, ('bss', 'code', 'data', 'bss', 'data'), 179),
  'opforge.assembler.prepare.prepare': ('726df5f977846e273dae99f064aa063667e9f3a4a02e64befc76c73ba1a12efd', 14, 12, ('code', 'bss'), 5),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),

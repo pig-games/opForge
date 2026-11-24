@@ -35,6 +35,8 @@ activatePackage	.block
 	bne.w releaseFailed
 	addi.l #PACKAGE_LEASE_BYTES, PackageLeases+memory.Block.Used
 	movea.l loader.Frame.Data(a0), a1
+	movea.l a1, a0
+	jsr nameObservations.prepareDemand
 	bra.w done
 releaseFailed
 	jsr loader.release
@@ -130,6 +132,7 @@ found
 	.bend  ; findPackage
 
 retainPackageLeases	.block
+	jsr nameObservations.clearDemand
 	movem.l a2-a3, -(sp)
 	movea.l PackageLeases+memory.Block.Pointer, a2
 	move.l PackageLeases+memory.Block.Used, d0

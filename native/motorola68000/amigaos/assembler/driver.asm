@@ -12,6 +12,7 @@
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.prepare.frontend as frontend
+	.use opforge.assembler.prepare.name_observations as nameObservations
 	.use opforge.assembler.language.statement_execution as statement_execution
 	.use opforge.assembler.source.acquisition as acquisition
 	.use opforge.assembler.source.program as program
@@ -600,6 +601,7 @@ freeBlocks
 	jsr metadata.release
 	bsr.w releaseScheduledFrontend
 	bsr.w releaseCapturedSources
+	jsr nameObservations.clearDemand
 	bsr.w releasePackageLeases
 	lea PackageSource, a0
 	jsr loader.release
@@ -720,6 +722,7 @@ load
 	movea.l loader.Frame.Data(a0), a4
 	.MEMORY_PROGRESS_BLOCK DosBase, #PROGRESS_PACKAGE, PackageSource, loader.Frame.Storage, loader.Frame.Bytes, loader.Frame.ReadCalls
 	movea.l a4, a0
+	jsr nameObservations.prepareDemand
 	jsr frontend.scratchSize
 	.MEMORY_SETUP_RESULT DosBase, #PROGRESS_FRONTEND_SIZE
 	bne.w closeBad
@@ -1015,6 +1018,7 @@ recordsRebuilt
 	bsr.w prepareSelectionDiscovery
 	bne.w bad
 discoveryReady
+	jsr nameObservations.clearDemand
 	; Retained CPU controls need the initial dictionary for layout admission.
 	movea.l PackageSource+loader.Frame.Data, a4
 	tst.w Front+frontend.Frame.DeferredCpu

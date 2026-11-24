@@ -249,7 +249,36 @@ demandChecks	.block
 	bne.w bad
 	cmpi.l #5, d1
 	bne.w bad
+	; The same instruction key can demand different operands in another package.
+	lea DemandOther, a5
+	movea.l a2, a0
+	movea.l a5, a1
+	move.w #DEMAND_BYTES/2-1, d0
+copyPackage
+	move.w (a0)+, (a1)+
+	dbra d0, copyPackage
+	move.b #1, DEMAND_PROJECTIONS+12+package.Projection.Operand(a5)
+	movea.l a2, a0
+	jsr observations.prepareDemand
+	movea.l a5, a0
+	jsr observations.prepareDemand
+	lea InvalidRecord, a0
+	movea.l a5, a1
+	jsr observations.demand
+	bne.w bad
+	cmpi.l #3, d1
+	bne.w bad
+	movea.l a2, a1
+	jsr observations.demand
+	bne.w bad
+	cmpi.l #5, d1
+	bne.w bad
+	; Reacquiring storage after retirement must see the new package bytes.
+	jsr observations.clearDemand
 	move.b #3, package.Projection.Operand(a4)
+	movea.l a2, a0
+	jsr observations.prepareDemand
+	lea InvalidRecord, a0
 	jsr observations.demand
 	tst.l d0
 	beq.w bad
@@ -549,6 +578,7 @@ ExprWorkspace	.res byte, expression.WORKSPACE_BYTES
 Frame	.res byte, observations.FRAME_BYTES
 Scratch	.res byte, observations.SCRATCH_BYTES
 DemandPackage	.res byte, DEMAND_BYTES
+DemandOther	.res byte, DEMAND_BYTES
 Overflow	.res byte, 256
 ResultBuffer	.res byte, 4096
 	.endsection

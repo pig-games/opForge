@@ -429,12 +429,68 @@ bad
 	rts
 	.bend  ; lookup
 
+	.priv
+DEMAND_PACKAGES = 8
+DEMAND_KEYS = 16
+DemandTable	.struct
+Package	.long ?
+Count	.long ?
+Entries	.res DEMAND_KEYS*4
+	.endstruct
+DEMAND_BYTES = DemandTable.Entries+DEMAND_KEYS*4
+
 	.pub
-; A0=admitted writer record,A1=validated package. D0=status,D1=operand mask.
-; Union matching head/qualifier RoleInputs once, independently of candidate
-; success, state, shape or numeric values. Never resolve or promote a name.
+; A0=full validated immutable package. All registers and CCR preserved.
+; The driver owns every registered pointer until clearDemand. Oversized or
+; invalid tables take the checked scan and preserve its per-head diagnostics.
+prepareDemand	.block
+	move.w ccr, -(sp)
+	movem.l d0-d7/a0-a6, -(sp)
+	movea.l a0, a5
+	bsr.w findDemandTable
+	beq.w done
+	move.l DemandUsed, d0
+	cmpi.l #DEMAND_PACKAGES*DEMAND_BYTES, d0
+	bhs.w done
+	lea DemandTables, a6
+	adda.l d0, a6
+	clr.l DemandTable.Count(a6)
+	bsr.w demandRows
+	bne.w done
+row
+	tst.l d5
+	beq.w ready
+	bsr.w rowDemand
+	bne.w done
+	tst.b d4
+	beq.w advance
+	bsr.w mergeDemand
+	bne.w done
+advance
+	adda.w #package.ROW_BYTES, a3
+	subq.l #1, d5
+	bra.w row
+ready
+	move.l a5, DemandTable.Package(a6)
+	addi.l #DEMAND_BYTES, DemandUsed
+done
+	movem.l (sp)+, d0-d7/a0-a6
+	move.w (sp)+, ccr
+	rts
+	.bend  ; prepareDemand
+
+; Retire all registered package borrows. Registers and CCR preserved.
+clearDemand	.block
+	move.w ccr, -(sp)
+	clr.l DemandUsed
+	move.w (sp)+, ccr
+	rts
+	.bend  ; clearDemand
+
+; A0=admitted writer record,A1=validated package. D0/CCR=status,D1=mask.
+; Read the union for this head/qualifier across all shape and state variants.
 demand	.block
-	movem.l d2-d7/a0-a6, -(sp)
+	movem.l a0-a2/a5, -(sp)
 	movea.l a1, a5
 	moveq #0, d0
 	move.b source.RecordHeader.Length(a0), d0
@@ -448,10 +504,140 @@ demand	.block
 	beq.w empty
 	tst.l d0
 	bne.w bad
-	moveq #0, d6
-	move.w source.NameToken.Id(a0), d6
+	moveq #0, d1
+	move.w source.NameToken.Id(a0), d1
+	swap d1
+	moveq #0, d0
+	move.b source.NameToken.Qualifier(a0), d0
+	lsl.w #8, d0
+	or.l d0, d1
+	bsr.w findDemandTable
+	bne.w scan
+	bsr.w findDemand
+	bne.w empty
+	moveq #0, d1
+	move.b -1(a2), d1
+	moveq #0, d0
+	bra.w done
+scan
+	bsr.w scanDemand
+	bra.w done
+empty
+	moveq #0, d1
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #0, d1
+	moveq #1, d0
+done
+	movem.l (sp)+, a0-a2/a5
+	tst.l d0
+	rts
+	.bend  ; demand
+
+	.priv
+; A5=package. D0=0 and A1=registered table, or D0=1. CCR reflects D0.
+findDemandTable	.block
+	lea DemandTables, a1
+	move.l DemandUsed, d0
+next
+	tst.l d0
+	beq.w absent
+	cmpa.l DemandTable.Package(a1), a5
+	beq.w found
+	adda.w #DEMAND_BYTES, a1
+	subi.l #DEMAND_BYTES, d0
+	bra.w next
+found
+	moveq #0, d0
+	rts
+absent
+	moveq #1, d0
+	rts
+	.bend  ; findDemandTable
+
+; A1=table,D1=key (high 24 bits). Success A2 points past the match.
+findDemand	.block
+	move.l d2, -(sp)
+	move.l DemandTable.Count(a1), d2
+	lea DemandTable.Entries(a1), a2
+next
+	tst.l d2
+	beq.w absent
+	move.l (a2)+, d0
+	andi.l #$ffffff00, d0
+	cmp.l d1, d0
+	beq.w found
+	subq.l #1, d2
+	bra.w next
+found
+	moveq #0, d0
+	bra.w done
+absent
+	moveq #1, d0
+done
+	movem.l (sp)+, d2
+	rts
+	.bend  ; findDemand
+
+; A3=row,A6=unpublished table,D4=mask. D0/CCR=status. D1/A1/A2 scratch.
+mergeDemand	.block
+	movea.l a6, a1
+	move.l package.Row.Name(a3), d1
+	andi.l #$ffffff00, d1
+	bsr.w findDemand
+	bne.w insert
+	or.b d4, -1(a2)
+	bra.w good
+insert
+	cmpi.l #DEMAND_KEYS, DemandTable.Count(a6)
+	bhs.w bad
+	or.l d4, d1
+	move.l d1, (a2)
+	addq.l #1, DemandTable.Count(a6)
+good
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; mergeDemand
+
+; D1=checked head key,A5=package. Same result as demand.
+scanDemand	.block
+	movem.l d2-d7/a3-a4, -(sp)
+	move.l d1, d6
 	moveq #0, d7
-	move.b source.NameToken.Qualifier(a0), d7
+	bsr.w demandRows
+	bne.w bad
+row
+	tst.l d5
+	beq.w good
+	move.l package.Row.Name(a3), d0
+	andi.l #$ffffff00, d0
+	cmp.l d6, d0
+	bne.w advance
+	bsr.w rowDemand
+	bne.w bad
+	or.l d4, d7
+advance
+	adda.w #package.ROW_BYTES, a3
+	subq.l #1, d5
+	bra.w row
+good
+	move.l d7, d1
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #0, d1
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d7/a3-a4
+	rts
+	.bend  ; scanDemand
+
+; A5=package. A3=checked first row,D5=row count,D0/CCR=status.
+demandRows	.block
 	move.l package.Header.RowCount(a5), d5
 	cmpi.l #65535, d5
 	bhi.w bad
@@ -463,17 +649,19 @@ demand	.block
 	bhi.w bad
 	movea.l a5, a3
 	adda.l package.Header.Rows(a5), a3
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; demandRows
+
+; A3=row,A5=package. D4=valid role mask,D0/CCR=status. D2/D3/A4 scratch.
+rowDemand	.block
 	moveq #0, d4
-row
-	tst.l d5
-	beq.w good
-	cmp.w package.Row.Name(a3), d6
-	bne.w nextRow
-	cmp.b package.Row.Qualifier(a3), d7
-	bne.w nextRow
 	moveq #0, d3
 	move.w package.Row.RoleCount(a3), d3
-	beq.w nextRow
+	beq.w good
 	cmpi.w #16, d3
 	bhi.w bad
 	move.l d3, d0
@@ -504,25 +692,15 @@ nextRole
 	adda.w #12, a4
 	subq.w #1, d3
 	bne.w role
-nextRow
-	adda.w #package.ROW_BYTES, a3
-	subq.l #1, d5
-	bra.w row
-empty
-	moveq #0, d4
 good
-	move.l d4, d1
 	moveq #0, d0
-	bra.w done
-bad
-	moveq #0, d1
-	moveq #1, d0
-done
-	movem.l (sp)+, d2-d7/a0-a6
-	tst.l d0
 	rts
-	.bend  ; demand
+bad
+	moveq #1, d0
+	rts
+	.bend  ; rowDemand
 
+	.pub
 ; A0=cooked instruction,A1=NameFacts,D0=capacity. D0=status,D1=record bytes.
 ; Preflight before mutation; facts carry no identities or expression recipe.
 append	.block
@@ -575,5 +753,10 @@ done
 	tst.l d0
 	rts
 	.bend  ; append
+	.endsection
+	.priv
+	.section bss, kind=bss
+DemandUsed	.res long, 1
+DemandTables	.res byte, DEMAND_PACKAGES*DEMAND_BYTES
 	.endsection
 	.endmodule

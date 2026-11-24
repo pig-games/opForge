@@ -254,7 +254,7 @@ one sample per revision on the common FS-UAE Workbench setup.
 | --- | ---: | ---: | ---: |
 | Guest time | 276 s | 263 s | 289 s |
 | Binding and raw records | 164.28 s | 156.22 s | 178.48 s |
-| Lexical scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B | 0 / 0 B |
+| Lexical scratch reads | 90,667 / 2,968,792,291 B | 90,667 / 2,968,792,291 B | 0 / 0 B |
 | Object range reads | 31,606 / 581,463,640 B | 27,891 / 567,292,808 B | 27,891 / 567,292,808 B |
 
 Warm guest time was 9 seconds in each run. Main and the current build counted
@@ -291,14 +291,47 @@ overlap and the diagnostic wall time includes the extra instrumentation.
 The instruction demand routine made 109,287 full scans of the 3,436-row
 68020 candidate table, visiting 375,510,132 rows. The actual package has
 13 name-uniqueness projections across five mnemonic/qualifier keys. This
-loop also runs on main. The first speed experiment is to build a sparse
-operand-demand map once per immutable CPU package and use it in both
-ordinary preparation and template capture. The map must union all matching
-rows, preserve invalid projection diagnostics and follow the active package
-across CPU switches. Actual source-name observations still run per record.
-Measure it against the whole-interface checkpoint and current implementation
-with exact outputs, cold and warm timings and the 8 MiB memory target.
-[Instruction demand loop](../../native/motorola68000/amigaos/assembler/prepare/name_observations.asm)
+loop also ran on main before the package index below.
+
+## Package-owned instruction demand
+
+Native preparation derives a sparse operand mask from each full CPU package
+when the driver loads it. The key is the package pointer, mnemonic ID and
+qualifier. The mask unions name-uniqueness roles across all candidate forms.
+Ordinary preparation and template capture share the index and still observe
+the actual operands at each source occurrence. `.cpu` activates the selected
+package's table. The driver drops the borrows before retiring the full packages.
+
+The index reserves 580 bytes of BSS for eight packages with up to 16 nonzero
+keys each. A package that exceeds either bound or fails projection validation
+uses the checked row scan. This preserves the former per-mnemonic validation
+behavior. The standard build derives the index from the existing package format.
+[Implementation](../../native/motorola68000/amigaos/assembler/prepare/name_observations.asm)
+
+The lightly instrumented 8 MiB benchmark used the frozen 348-file workload
+and external packages from the main-branch comparison. On the
+whole-interface branch, cold time fell from 263 to 238 guest seconds and
+binding and raw-record time fell from 156.22 to 129.03 seconds. Main took
+276 seconds on these inputs. Warm took 9 seconds in each run. The instrumented
+before-and-after pair recorded identical DOS transfer counts and byte totals,
+an identical 4,947,568-byte cold tracked heap peak, and 222 matching objects.
+Both phases matched the 427,472-byte live Rust Hunk.
+
+On the single-component binder, the same package index lowered cold time from
+289 to 262 seconds and binding and raw-record time from 178.48 to 149.74
+seconds. Warm time was 9 seconds. The before-and-after pair again recorded
+identical DOS transfer counts and byte totals, an identical 5,078,160-byte
+tracked cold heap peak, and 222 matching objects. Both phases matched the same
+live Rust Hunk. The indexed single-component binder was 24 seconds behind the
+indexed whole-interface branch, with 20.71 seconds of the gap in binding and
+raw records.
+
+The uninstrumented release from the whole-interface branch self-built its own
+348-file source on the same 8 MiB FS-UAE configuration. Cold took 237 guest
+seconds and rebuilt all 222 objects. Warm took 9 seconds and reused all 222.
+Both phases exited zero, left scratch empty and matched the live 428,460-byte
+Rust Hunk (`fnv1a64:a068106af269b0ea`). The source manifest was
+`fnv1a64:2ec3493be485d532`.
 
 ## Current parity-branch self-build
 

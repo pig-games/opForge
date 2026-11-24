@@ -3,6 +3,11 @@
 	.module opforge.tests.assembler.interfaces_probe
 	.cpu 68020
 	.use opforge.assembler.modules.interfaces as interfaces
+	.use opforge.assembler.modules.assembly_interface as interface
+	.use opforge.assembler.modules.image as image
+	.use opforge.assembler.modules.interface_store as reader
+	.use opforge.assembler.modules.registry as registry
+	.use opforge.assembler.values.values as values
 	.use opforge.platform.memory as memory
 	.use opforge.platform.library_vectors as vectors
 	.use opforge.tests.support.result_io as resultIo
@@ -16,6 +21,8 @@ entry	.block
 	jsr vectors.EXEC_OPEN_LIBRARY(a6)
 	move.l d0, DosBase
 	beq.w bad
+	jsr retainedBlock
+	bne.w cleanup
 	lea Attempt, a0
 	lea Session, a1
 	jsr interfaces.prepareAttempt
@@ -87,9 +94,80 @@ done
 	rts
 	.bend  ; entry
 	.endsection
+	.section code, kind=code
+; Publish a real validated object, release its full image and borrow its OFMA.
+retainedBlock	.block
+	lea Registry, a0
+	movea.l DosBase, a1
+	lea ObjectDirectory, a2
+	jsr registry.configure
+	bne.w bad
+	lea Build, a0
+	move.l #InterfaceBuild, image.Frame.Semantics(a0)
+	move.l #EmptyValues, InterfaceBuild+interface.Frame.Owner
+	jsr image.build
+	bne.w bad
+	move.l image.Frame.Used(a0), d0
+	lea Owner, a0
+	jsr memory.reserveExact
+	bne.w bad
+	move.l Build+image.Frame.Used, memory.Block.Used(a0)
+	move.l memory.Block.Pointer(a0), Build+image.Frame.Output
+	move.l memory.Block.Capacity(a0), Build+image.Frame.Capacity
+	lea Build, a0
+	jsr image.build
+	bne.w bad
+	lea Registry, a0
+	lea Owner, a1
+	lea ObjectName, a2
+	moveq #5, d2
+	jsr registry.add
+	bne.w bad
+	jsr registry.store
+	bne.w bad
+	jsr registry.pending
+	cmpi.l #registry.INVALID, d0
+	bne.w bad
+	jsr registry.retainedInterface
+	bne.w bad
+	movea.l a1, a3
+	move.l a3, d0
+	beq.w bad
+	movea.l a0, a1
+	lea Reader, a0
+	jsr reader.select
+	bne.w bad
+	tst.l reader.State.Window+memory.Block.Pointer(a0)
+	bne.w bad
+	moveq #0, d2
+	moveq #interface.HEADER_BYTES, d3
+	jsr reader.read
+	bne.w bad
+	cmpa.l a3, a1
+	bne.w bad
+	cmpi.l #interface.MAGIC, interface.Header.Magic(a1)
+	bne.w bad
+	moveq #0, d7
+	bra.w cleanup
+bad
+	moveq #22, d7
+cleanup
+	lea Reader, a0
+	jsr reader.release
+	lea Registry, a0
+	jsr registry.release
+	or.l d0, d7
+	lea Owner, a0
+	jsr memory.release
+	move.l d7, d0
+	rts
+	.bend  ; retainedBlock
+	.endsection
 	.section data, kind=data
 DosName	.byte "dos.library", 0
 OutputName	.byte "output.bin", 0
+ObjectDirectory	.byte "Work:interface-proof", 0
+ObjectName	.byte "probe"
 	.align 4
 Result	.long $49465231, 0  ; IFR1 plus checked status
 	.endsection
@@ -98,6 +176,12 @@ Result	.long $49465231, 0  ; IFR1 plus checked status
 Attempt	.res byte, interfaces.ATTEMPT_BYTES
 Session	.res byte, interfaces.SESSION_BYTES
 DosBase	.res long, 1
+Build	.res byte, image.FRAME_BYTES
+InterfaceBuild	.res byte, interface.FRAME_BYTES
+EmptyValues	.res byte, values.OWNER_BYTES
+Owner	.res byte, memory.Block.Used+4
+Registry	.res byte, registry.STATE_BYTES
+Reader	.res byte, reader.STATE_BYTES
 	.endsection
 	.output "interfaces-probe.hunk", format=hunk, sections=entry, code, data, bss
 	.endmodule

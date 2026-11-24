@@ -16,7 +16,7 @@ WINDOW_BYTES = 65536
 State	.struct
 Registry	.long ?
 Module	.long ?
-ObjectBytes	.long ?
+Block	.long ?  ; complete interface borrowed from the registry, or zero
 Offset	.long ?  ; object-relative OFMA start
 Bytes	.long ?
 Directory	.res interface.HEADER_BYTES
@@ -30,8 +30,7 @@ NOT_FOUND = 2
 	.section code, kind=code
 	.pub
 ; A0=zero/live State,A1=Registry,D1=module. D0/CCR=status; others preserved.
-; Checks the flat directory through a bounded window; keeps no object image or
-; frontend owner.
+; Checks the flat directory of a retained module block or bounded range.
 ; A failed selection invalidates the prior selection and all outstanding leases.
 ; Re-selecting the same immutable registry object retains its cached page. The
 ; caller must release this reader before registry removal or object mutation.
@@ -47,6 +46,7 @@ select	.block
 	beq.w good
 selecting
 	clr.l State.Bytes(a6)
+	clr.l State.Block(a6)
 	clr.l State.Window+memory.Block.Used(a6)
 	move.l a1, State.Registry(a6)
 	move.l d1, State.Module(a6)
@@ -64,7 +64,6 @@ selecting
 	blo.w bad
 	cmpi.l #memory.LIMIT, d7
 	bhi.w bad
-	move.l d7, State.ObjectBytes(a6)
 	move.l image.Header.Semantics(a5), d2
 	cmpi.l #image.HEADER_BYTES, d2
 	blo.w bad
@@ -77,7 +76,11 @@ selecting
 	bcs.w bad
 	cmp.l d7, d0
 	bne.w bad
-	; Check the one directory through the bounded cache before retaining it.
+	; The retained block has the same reader and validation contract as a range.
+	movea.l State.Registry(a6), a0
+	jsr registry.retainedInterface
+	bne.w bad
+	move.l a1, State.Block(a6)
 	move.l d6, State.Bytes(a6)
 	movea.l a6, a0
 	moveq #0, d2
@@ -98,6 +101,7 @@ good
 	bra.w done
 bad
 	clr.l State.Bytes(a6)
+	clr.l State.Block(a6)
 	clr.l State.Window+memory.Block.Used(a6)
 	moveq #INVALID, d0
 done
@@ -110,7 +114,7 @@ done
 ; A0=selected State,D2=OFMA-relative offset,D3=positive bytes<=WINDOW_BYTES.
 ; D0/CCR=status,A1=immutable lease. Others preserved. Every read/select/release
 ; may invalidate a lease; callers copy records before another reader operation.
-; A cache fill reads at most 64 KiB and allocates exactly that bounded capacity.
+; Disk-backed ranges read at most 64 KiB using a bounded window.
 read	.block
 	movem.l d1-d7/a0/a2-a6, -(sp)
 	movea.l a0, a6
@@ -125,6 +129,12 @@ read	.block
 	bcs.w bad
 	cmp.l State.Bytes(a6), d4
 	bhi.w bad
+	move.l State.Block(a6), d0
+	beq.w window
+	movea.l d0, a1
+	adda.l d2, a1
+	bra.w good
+window
 	cmp.l State.Start(a6), d2
 	blo.w fill
 	move.l State.Start(a6), d0
@@ -168,6 +178,7 @@ borrowed
 	movea.l State.Window+memory.Block.Pointer(a6), a1
 	sub.l State.Start(a6), d2
 	adda.l d2, a1
+good
 	moveq #OK, d0
 	bra.w done
 bad

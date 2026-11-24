@@ -1,10 +1,11 @@
 ; Request-owned images, mutable placements, and public address bindings.
 ; @opforge-owner: opforge.assembler.modules.registry
-; Disk ownership retains offset-only linker metadata and one final emission image.
-; Semantic interface installation belongs to its separate canonical owner.
+; Disk ownership retains linker metadata, eligible interface blocks and one
+; final emission image.
 	.module opforge.assembler.modules.registry
 	.cpu 68020
 	.include "../../debug/memory_telemetry.i"
+	.include "../../debug/capture_telemetry.i"
 	.use opforge.assembler.modules.object_store as io
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.modules.image as image
@@ -18,11 +19,12 @@ Cached	.long ?  ; module ID plus one, zero means no valid image
 Cache	.res memory.Block.Used+4
 Io	.res io.CONTEXT_BYTES
 ImportTargets	.res memory.Block.Used+4  ; optional interface resolver table
+InterfaceBytes	.long ?  ; rounded retained interface bytes across this registry
 	.endstruct
-STATE_BYTES = State.ImportTargets+memory.Block.Used+4
+STATE_BYTES = State.InterfaceBytes+4
 Module	.struct
 Image	.res memory.Block.Used+4  ; resident or not-yet-stored full image owner
-Metadata	.res memory.Block.Used+4  ; disk: validated [0,Header.Payload) copy
+Metadata	.res memory.Block.Used+4  ; Used is the linker prefix; an aligned OFMA can follow
 ImageBytes	.long ?  ; full serialized extent, independent of Metadata.Used
 Stored	.long ?
 PlacementStart	.long ?  ; byte offset into State.Placements
@@ -54,6 +56,10 @@ STORED = 1
 PROGRESS_STORE_IO = 451
 PROGRESS_STORE_BYTES = 452
 PROGRESS_IMPORT_TARGETS = 459
+	.priv
+INTERFACE_BUDGET = 65536
+FAST_INTERFACE_BUDGET = 3*memory.LIMIT
+	.pub
 	.section code, kind=code
 ; A0=zero Registry,A1=DOS base,A2=exact object directory path.
 ; D0/CCR=status; all other registers preserved. Configure before any add.
@@ -89,7 +95,8 @@ done
 ; A0=zero/live Registry,A1=owned immutable image Block. Disk also requires
 ; A2=qualified module spelling,D2=positive spelling bytes<=255. D0/CCR=status;
 ; success D1=module ID (zero based), consumes A1's complete owner descriptor.
-; Disk mode copies linker metadata and retains the full owner until store.
+; Disk mode copies linker metadata and eligible interfaces, retaining the full
+; image owner until store.
 ; No IO occurs here; pending borrows serve immutable publication construction.
 ; Other registers preserved. Validate and reserve every table before committing
 ; Used lengths; failure leaves caller image ownership and registry rows intact.
@@ -157,17 +164,8 @@ clearSections
 	move.l memory.Block.Used(a5), d0
 	cmpi.l #memory.LIMIT, d0
 	bhi.w bad
-	move.l image.Header.Payload(a4), d2
-	move.l d2, d0
-	jsr memory.reserveExact
+	bsr.w retainMetadata
 	bne.w bad
-	move.l d2, memory.Block.Used(a0)
-	movea.l memory.Block.Pointer(a0), a1
-	movea.l a4, a2
-copyMetadata
-	move.b (a2)+, (a1)+
-	subq.l #1, d2
-	bne.w copyMetadata
 storageReady
 	movea.l State.Placements+memory.Block.Pointer(a6), a0
 	adda.l d6, a0
@@ -221,6 +219,30 @@ done
 	tst.l d0
 	rts
 	.bend  ; add
+
+; A0=Registry,D1=module. A1=stable complete OFMA or null when using the
+; bounded range reader. D0/CCR=status; others preserved. The registry owns
+; the block through release, including after publication frees the image.
+retainedInterface	.block
+	movem.l a4/a6, -(sp)
+	suba.l a1, a1
+	movea.l a0, a6
+	bsr.w moduleRow
+	bne.w done
+	move.l Module.Metadata+memory.Block.Used(a4), d0
+	addq.l #7, d0
+	andi.l #$fffffff8, d0
+	cmp.l Module.Metadata+memory.Block.Capacity(a4), d0
+	bhs.w absent
+	movea.l Module.Metadata+memory.Block.Pointer(a4), a1
+	adda.l d0, a1
+absent
+	moveq #OK, d0
+done
+	movem.l (sp)+, a4/a6
+	tst.l d0
+	rts
+	.bend  ; retainedInterface
 
 ; A0=Registry,D1=module,A1=qualified spelling,D2=positive bytes<=255.
 ; D0/CCR=status; other registers preserved. Assign exact current-build object
@@ -746,6 +768,74 @@ clear
 	rts
 	.bend  ; release
 	.priv
+; A0=empty Metadata, A4=validated image, A6=registry. Copy the linker prefix.
+; Retain a complete OFMA in the same allocation when the byte budget permits.
+; Allocation pressure falls back to the mandatory prefix. The full image was
+; already read or compiled, so retaining the block does not need a file read.
+retainMetadata	.block
+	movem.l d1-d4/a1-a2, -(sp)
+	move.l image.Header.Payload(a4), d2
+	move.l d2, d3
+	addq.l #7, d3
+	andi.l #$fffffff8, d3
+	move.l image.Header.SemanticsBytes(a4), d4
+	beq.w prefix
+	move.l d4, d0
+	addq.l #7, d0
+	andi.l #$fffffff8, d0
+	move.l State.InterfaceBytes(a6), d1
+	add.l d0, d1
+	cmpi.l #FAST_INTERFACE_BUDGET, d1
+	bhi.w prefix
+	add.l d3, d0
+	cmpi.l #memory.LIMIT, d0
+	bhi.w prefix
+	cmpi.l #INTERFACE_BUDGET, d1
+	bhi.w fast
+	.CAPTURE_GROW_BEGIN
+	jsr memory.tryOptional
+	.CAPTURE_GROW_END
+	bra.w allocated
+fast
+	.CAPTURE_GROW_BEGIN
+	jsr memory.tryOptionalFast
+	.CAPTURE_GROW_END
+allocated
+	bne.w prefix
+	move.l d1, State.InterfaceBytes(a6)
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d3, a1
+	movea.l a4, a2
+	adda.l image.Header.Semantics(a4), a2
+	move.l d4, d1
+	bsr.w copyBytes
+	bra.w copyPrefix
+prefix
+	move.l d2, d0
+	jsr memory.reserveExact
+	bne.w done
+copyPrefix
+	move.l d2, memory.Block.Used(a0)
+	movea.l memory.Block.Pointer(a0), a1
+	movea.l a4, a2
+	move.l d2, d1
+	bsr.w copyBytes
+	moveq #OK, d0
+done
+	movem.l (sp)+, d1-d4/a1-a2
+	tst.l d0
+	rts
+	.bend  ; retainMetadata
+
+; A2=source, A1=destination, D1=positive byte count.
+copyBytes	.block
+next
+	move.b (a2)+, (a1)+
+	subq.l #1, d1
+	bne.w next
+	rts
+	.bend  ; copyBytes
+
 ; A6=Registry,D1=module ID. D0/CCR=status,A4=Module row; D1 preserved.
 moduleRow	.block
 	cmpi.l #65535, d1

@@ -118,10 +118,18 @@ It validates structural transport, not complete value/template VM semantics.
 
 ## Bounded consumer access
 
-The reader owns one 64 KiB window. Owned value descriptors and template capsules
-are independently capped at 64 KiB each. An active consumer's module table has 8-byte rows and its
-binding table has 24-byte rows, each capped at 64 KiB. These exclude the registry's
-resident link metadata.
+The registry can retain a module's complete `OFMA` interface beside its linker
+metadata. On publication or warm admission, the registry already has a validated
+object image. It copies eligible interfaces from that image and holds them by
+module ID until registry release. The first 64 KiB of retained interface bytes
+can use ordinary RAM. Retention above that budget requires spare Fast RAM and
+is capped at 3 MiB per registry. Allocation failure leaves the ordinary disk
+path available.
+
+Readers borrow the retained block directly. A reader without a retained block
+owns one 64 KiB fallback window. Owned value descriptors and template capsules
+are independently capped at 64 KiB each. An active consumer's module table has
+8-byte rows and its binding table has 24-byte rows, each capped at 64 KiB.
 
 | Per-consumer record | Fields | Bytes |
 | --- | --- | ---: |
@@ -162,9 +170,8 @@ name owner; entry copies remain available for later numeric consumers, and the
 numeric block index owns a separate Block.
 
 The header reader serves covered object-header ranges from retained link metadata
-and validates the assembly directory through the existing window, without
-additional heap capacity. Its stored-interface lease is separate from lexical
-pager ownership.
+and validates the assembly directory before borrowing a retained block or range
+window. Its stored-interface lease is separate from lexical pager ownership.
 
 `interface_store.acquireValue` resolves a provider-local entity in the selected
 immutable stored module. It returns a caller-owned export snapshot and a bounded

@@ -217,14 +217,13 @@ range reads separately in diagnostic builds. [Registry I/O paths](../../native/m
    offsets, pin and retirement checks, and publication order. If a spill fails,
    keep the dirty owner intact and follow the existing I/O failure path.
    [Capture storage and retirement](native-lazy-preparation.md)
-2. **Reuse immutable module bytes within the build.** Retain useful interface
-   ranges or already owned object bytes after successful publication, and
-   cache validated ranges as warm-build objects are demanded. Key retained data
-   by the live object identity and generation. Use existing read and lease
-   boundaries, and drop temporary copies when their consumers finish. Preserve
-   `.ofm` and `.ofi` publication, freshness and invalidation so subsequent
-   invocations can still reuse their objects. Prioritize repeated interface
-   reads. The final emitter already reads each selected payload at most once.
+2. **Retain complete immutable interfaces within the build.** Publish a
+   retained interface by registry module ID using the validated bytes already
+   available during registry admission. The first 64 KiB can use ordinary RAM.
+   Spare Fast RAM allows retention up to 3 MiB. When there is insufficient
+   space or allocation fails, the reader uses its existing bounded window.
+   The registry owns each retained block until release. The final emitter
+   reads each selected payload at most once.
    [Stored interfaces](native-module-interfaces.md)
    · [Module object lifecycle](native-fragment-preparation.md)
 

@@ -136,17 +136,42 @@ done
 	.bend  ; optionalFastBytes
 
 ; A0=Block with no allocated payload, D0=checked eight-byte-aligned capacity.
-; D0/CCR=status. Used and other registers preserved. Miss leaves the block
-; intact so callers can reuse an existing page or continue with disk backing.
+; D0/CCR=status. Used and other registers preserved, including on a miss.
+tryOptional	.block
+	move.l d1, -(sp)
+	moveq #0, d1
+	bsr.w allocateOptional
+	move.l (sp)+, d1
+	tst.l d0
+	rts
+	.bend  ; tryOptional
+
+; Same contract as tryOptional, using Fast RAM above the mandatory headroom.
 tryOptionalFast	.block
-	movem.l d1-d2/a0-a2/a6, -(sp)
-	movea.l a0, a2
+	movem.l d1-d2, -(sp)
 	move.l d0, d2
 	bsr.w optionalFastBytes
 	cmp.l d2, d0
 	blo.w miss
 	move.l d2, d0
-	move.l #$10001+FAST_MEMORY, d1
+	moveq #FAST_MEMORY, d1
+	bsr.w allocateOptional
+	bra.w done
+miss
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2
+	tst.l d0
+	rts
+	.bend  ; tryOptionalFast
+
+	.priv
+; D1 adds an Exec memory requirement to the shared optional allocation.
+allocateOptional	.block
+	movem.l d1-d2/a0-a2/a6, -(sp)
+	movea.l a0, a2
+	move.l d0, d2
+	ori.l #$10001, d1
 	movea.l 4.w, a6
 	jsr vectors.EXEC_ALLOC_MEM(a6)
 	tst.l d0
@@ -164,8 +189,9 @@ done
 	movem.l (sp)+, d1-d2/a0-a2/a6
 	tst.l d0
 	rts
-	.bend  ; tryOptionalFast
+	.bend  ; allocateOptional
 
+	.pub
 ; A0=Block. Free owned allocation and clear pointer/capacity; Used retained.
 ; Preserves all registers; CCR unspecified. Safe for an empty block.
 release	.block

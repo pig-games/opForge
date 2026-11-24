@@ -15,7 +15,7 @@ compilation. Current qualification, budget and measurement status live in
 | Prepared backing | Checked module-bounded views over the shared pager, with a 128 KiB resident payload budget through finalization/reachability. |
 | Lexical backing | Spelling pages use a 64 KiB bounded budget during assembly and a 1 MiB budget during configuration. Available Fast RAM can raise the assembly budget to 1 MiB. Semantic entries stay in independent RAM chunks through scope release. |
 | `.ofm` objects | Persistent `build/ofm` (or `--incremental-dir`) serves incremental reuse and final linking. Temporary captures have separate cleanup ownership. |
-| Stored interfaces | Published `.ofm` objects persist one flat `OFMA` value/template/statement interface for bounded, on-demand numeric resolution. |
+| Stored interfaces | Published `.ofm` objects persist one flat `OFMA` value/template/statement interface. The registry can retain validated whole interfaces and otherwise reads bounded ranges on demand. |
 
 Capture, prepared records and lexical payloads use the same
 [`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm)

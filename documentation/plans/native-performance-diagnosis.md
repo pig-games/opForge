@@ -69,6 +69,50 @@ all 222 objects in 264 guest seconds. The unchanged build reused all 222 in
 (`fnv1a64:845dec5eb4aedb6f`) and left scratch empty. The pager and injected
 allocation-failure controls passed on the same memory profile.
 
+## Whole stored interfaces
+
+The disk registry can retain complete `OFMA` blocks when it receives the
+validated `.ofm` image on publication or warm admission. A consumer can borrow
+that block by numeric module ID. This replaces repeat range transfers for a
+retained object. The bounded allowance is 64 KiB of interfaces across the
+registry. Spare Fast RAM allows up to 3 MiB. Other interfaces use the existing
+range reader. [Registry and reader contract](native-module-interfaces.md#bounded-consumer-access)
+
+The instrumented comparison used the same frozen 348-file workload and external
+packages as the lexical-storage study. The reference already includes adaptive
+lexical storage. Both 8 MiB runs used an unrestricted FS-UAE 68020, installed
+Workbench 47.2, a 64 KiB stack and default disk capture.
+
+| 8 MiB logical interface transfers | Reference | Whole-block retention |
+| --- | ---: | ---: |
+| Cold calls | 31,606 | 27,891 |
+| Cold bytes | 581,463,640 | 567,292,808 |
+| Warm calls | 9,071 | 8,335 |
+| Warm bytes | 127,234,676 | 124,082,732 |
+
+Both runs rebuilt 222 cold objects and reused 222 warm objects. Cold and warm
+Hunks matched live Rust, all 222 `.ofm` files matched byte for byte across the
+comparison, and temporary scratch was empty at completion. All other measured
+transfer counts were identical. Tracked cold heap peaks were both 4,947,568
+bytes. Warm tracked peak increased from 2,085,272 to 2,150,792 bytes. The guest
+clock reported 279 and 263 seconds cold and 9 seconds for both warm runs.
+These elapsed times are individual instrumented emulator observations.
+
+The 74 MiB comparison uses the prior adaptive lexical-storage measurement
+as its reference, with identical probe gates, source workload, packages and
+boot settings. Whole-block retention reduced cold interface range reads from
+31,606 calls and 581,463,640 bytes to zero. Warm fell from 9,071 calls and
+127,234,676 bytes to zero. The 222 objects and both output Hunks matched the
+reference byte for byte. Tracked cold heap peak went from 4,947,568 to
+6,532,048 bytes, and warm from 2,085,272 to 4,083,944 bytes. Guest time was
+254 and 234 seconds cold, and 8 and 7 seconds warm.
+
+The candidate also self-built its own 348-file release source
+(`fnv1a64:0fd01bb2131d82e6`) on 8 MiB. The cold build rebuilt all 222 objects
+in 263 guest seconds. The warm build reused all 222 in 9 guest seconds. Both
+phases exited zero, matched the live 428,008-byte Rust Hunk
+(`fnv1a64:ba515f137c11305e`) and left scratch empty.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

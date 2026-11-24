@@ -111,6 +111,9 @@ The full self-host commands are `opforge src --rebuild` for a cold build and
 current configuration before per-module object admission, using cached unbound
 configuration records where valid and acquiring bodies only for misses, then
 link and write outputs. An unchanged invocation is therefore still a real build.
+The disk registry can keep complete, validated module interfaces from those
+objects so imports can resolve from memory. It keeps a bounded set on
+small systems and uses spare Fast RAM for more interfaces.
 Native builds automatically use spare Fast RAM for frequently reread symbol
 spellings. The spelling pager keeps additional pages resident and writes them
 to scratch on eviction. The bounded policy applies when little free Fast RAM

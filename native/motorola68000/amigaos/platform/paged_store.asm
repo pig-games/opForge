@@ -24,12 +24,14 @@ Failure	.long ?
 Victim	.long ?
 Limit	.long ?  ; zero selects the signed-offset ceiling
 Writer	.long ?  ; last dense row, including dedicated allocations
+AdaptiveLimit	.long ?  ; zero selects eager backing
+SpillEnd	.long ?  ; next physical offset when writes are deferred
 Io	.res io.CONTEXT_BYTES
 .endstruct
 Row	.struct
 Base	.long ?
 Storage	.res memory.Block.Used+4
-Backed	.long ?
+Backed	.long ?  ; physical file offset plus one, or zero
 Pins	.long ?
 Live	.long ?
 Dirty	.long ?
@@ -44,6 +46,7 @@ EXTENT_BYTES = Extent.End+4
 ROW_SHIFT = 5
 PAGE_BYTES = 32768
 DEDICATED_THRESHOLD = 4096
+ADAPTIVE_LIMIT = memory.LIMIT
 FAILURE_IO = 1
 FAILURE_BUDGET = 2
 FAILURE_ALLOCATION = 3
@@ -167,6 +170,22 @@ done
 	tst.l d0
 	rts
 	.bend  ; configure
+
+; Same contract as configure. A private store can defer scratch writes until
+; eviction if there is enough Fast RAM for at least one additional page.
+configureAdaptive	.block
+	bsr.w configure
+	bne.w done
+	jsr memory.optionalFastBytes
+	cmpi.l #PAGE_BYTES, d0
+	blo.w bounded
+	move.l #ADAPTIVE_LIMIT, State.AdaptiveLimit(a0)
+	move.l State.LogicalUsed(a0), State.SpillEnd(a0)
+bounded
+	moveq #0, d0
+done
+	rts
+	.bend  ; configureAdaptive
 
 ; A0=zero-initialized State,A1=record,D0=positive bytes. D0/CCR=status,
 ; D1=dense logical handle on success (zero on failure). Others preserved.
@@ -580,9 +599,9 @@ done
 	rts
 	.bend  ; releaseOffset
 
-; A0=State. Persist dirty pages and close the writer boundary.
-; D0/CCR=status; all other registers preserved. Reject pinned dirty pages;
-; release every modified view before sealing. IO failure retains dirty ownership.
+; A0=State. Close the writer boundary. Eagerly backed owners persist dirty pages.
+; D0/CCR=status; other registers preserved. Reject pinned dirty pages.
+; IO failure retains dirty ownership.
 seal	.block
 	movem.l d1/a2/a4, -(sp)
 	movea.l a0, a4
@@ -596,6 +615,8 @@ next
 	beq.w advance
 	tst.l Row.Pins(a2)
 	bne.w leased
+	tst.l State.AdaptiveLimit(a4)
+	bne.w advance
 	bsr.w flushRow
 	bne.w done
 advance
@@ -890,6 +911,8 @@ sealActive	.block
 	subq.l #1, a2
 	tst.l Row.Pins(a2)
 	bne.w leased
+	tst.l State.AdaptiveLimit(a4)
+	bne.w close
 	bsr.w flushRow
 	bne.w done
 close
@@ -908,6 +931,7 @@ done
 	.bend  ; sealActive
 
 ; A4=State,A2=row. Write dirty resident bytes before reuse or explicit seal.
+; Deferred backing appends new extents so retired logical gaps need no writes.
 ; D0/CCR=status; other registers preserved. Never called for a pinned dirty row.
 flushRow	.block
 	movem.l d1-d2/a0-a1, -(sp)
@@ -917,6 +941,13 @@ flushRow	.block
 	beq.w good
 	lea State.Io(a4), a0
 	move.l Row.Base(a2), d1
+	tst.l State.AdaptiveLimit(a4)
+	beq.w write
+	move.l Row.Backed(a2), d1
+	subq.l #1, d1
+	bcc.w write
+	move.l State.SpillEnd(a4), d1
+write
 	movea.l Row.Storage+memory.Block.Pointer(a2), a1
 	move.l Row.Storage+memory.Block.Used(a2), d2
 	jsr io.write
@@ -924,7 +955,15 @@ flushRow	.block
 	.STORE_COUNT DiskWrites, #1
 	.STORE_COUNT DiskWriteBytes, d2
 	clr.l Row.Dirty(a2)
-	move.l #1, Row.Backed(a2)
+	addq.l #1, d1
+	move.l d1, Row.Backed(a2)
+	tst.l State.AdaptiveLimit(a4)
+	beq.w good
+	subq.l #1, d1
+	add.l d2, d1
+	cmp.l State.SpillEnd(a4), d1
+	bls.w good
+	move.l d1, State.SpillEnd(a4)
 good
 	moveq #0, d0
 	bra.w done
@@ -951,6 +990,19 @@ provide	.block
 	beq.w allocate
 	cmp.l State.Budget(a4), d7
 	bhi.w budget
+	move.l State.Reserved(a4), d0
+	add.l d7, d0
+	cmp.l State.Budget(a4), d0
+	bls.w allocate
+	cmp.l State.AdaptiveLimit(a4), d0
+	bhi.w findVictim
+	movea.l a3, a0
+	move.l d7, d0
+	.CAPTURE_GROW_BEGIN
+	jsr memory.tryOptionalFast
+	.CAPTURE_GROW_END
+	beq.w charge
+findVictim
 	moveq #0, d5  ; unpinned writer is a last-resort victim only
 	move.l State.Directory+memory.Block.Used(a4), d3
 	move.l State.Victim(a4), d2
@@ -960,8 +1012,10 @@ provide	.block
 room
 	move.l State.Budget(a4), d0
 	sub.l State.Reserved(a4), d0
+	bcs.w inspectVictim
 	cmp.l d7, d0
 	bhs.w allocate
+inspectVictim
 	tst.l d3
 	bne.w candidate
 	tst.l d5
@@ -1037,6 +1091,7 @@ allocate
 	move.l d6, memory.Block.Used(a3)
 	tst.l d0
 	bne.w allocation
+charge
 	move.l memory.Block.Capacity(a3), d0
 	add.l d0, State.Reserved(a4)
 	.STORE_PEAK
@@ -1069,7 +1124,8 @@ resident	.block
 	bsr.w provide
 	bne.w failed
 	lea State.Io(a4), a0
-	move.l Row.Base(a2), d1
+	move.l Row.Backed(a2), d1
+	subq.l #1, d1
 	movea.l Row.Storage+memory.Block.Pointer(a2), a1
 	move.l d3, d2
 	jsr io.read

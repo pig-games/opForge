@@ -179,9 +179,10 @@ with the [contract](native-incremental-preparation.md) as the behavior owner.
 This remains far from the historical eight-second warm target.
 
 Capture, prepared records and independent lexical names/entries share one concrete
-pager. Backed names retain a 64 KiB budget; entries remain in RAM chunks, and the
-existing resident bridge owns hash/link metadata. The latest unchanged-input
-release pair improves cold/edited/warm **204/41/29→180/30/23 s**, with tracked
+pager. The ordinary bounded name budget is 64 KiB, and spare Fast RAM enables
+[adaptive lexical storage](native-lazy-preparation.md). Entries remain in RAM
+chunks, and the resident bridge owns hash/link metadata. An earlier unchanged-input
+release pair improved cold/edited/warm **204/41/29→180/30/23 s**, with tracked
 heap **3.09→3.24 MiB cold / 2.83→3.20 MiB incremental**. The workload fits the
 maintained 8 MiB desktop, with cleanup reaching zero. These are separate release
 and accounting runs, not complete-process peak or physical hardware timings.

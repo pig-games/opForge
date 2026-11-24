@@ -53,6 +53,8 @@ fillName
 	lea Scratch, a2
 	jsr store.configure
 	bne.w finish
+	; Keep the bounded paging control independent of the guest RAM profile.
+	clr.l store.State.Names+pager.State.AdaptiveLimit(a0)
 	cmpi.l #store.NAME_LIMIT, store.State.Names+pager.State.Limit(a0)
 	bne.w finish
 	moveq #1, d6

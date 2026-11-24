@@ -45,14 +45,14 @@ configureConfiguration	.block
 	.bend  ; configureConfiguration
 
 	.priv
-; D0=spelling page budget. Attach the same backing in either session.
+; D0=bounded spelling budget. Use extra Fast RAM for either session when available.
 configureNames	.block
 	movem.l d1/a0-a3, -(sp)
 	movea.l a0, a3
 	move.l #NAME_LIMIT, State.Names+pager.State.Limit(a3)
 	move.l #ENTRY_LIMIT, State.Entries+pager.State.Limit(a3)
 	lea State.Names(a3), a0
-	jsr pager.configure
+	jsr pager.configureAdaptive
 	movem.l (sp)+, d1/a0-a3
 	bra.w status
 	.bend  ; configureNames

@@ -131,9 +131,12 @@ resident link metadata.
 Bindings materialize only on value/member/template demand; provider interfaces
 remain immutable. Lexical scratch has independent name and entry owners over
 [`platform.paged_store`](../../native/motorola68000/amigaos/platform/paged_store.asm),
-with independent lifetimes. Names use a 64 KiB resident payload budget when
-scratch backing is attached; semantic entries remain in the existing 32 KiB RAM
-chunks until scope release. Whole 36-byte entries give 910 entries per chunk;
+with independent lifetimes. The bounded name budgets are 64 KiB for ordinary
+scopes and 1 MiB for configuration. On systems with spare Fast RAM, ordinary
+scopes can retain up to 1 MiB and both kinds of scope can defer spilling.
+See [adaptive lexical storage](native-lazy-preparation.md) for the memory policy.
+Semantic entries remain in the existing 32 KiB RAM chunks until scope release.
+Whole 36-byte entries give 910 entries per chunk;
 the logical 65,535-entry limit permits at most 2,392,064 B of entry payload per
 owner, plus directory metadata. Simultaneous scopes contribute separately to peak
 memory. Capture and prepared records use the same page engine with their own

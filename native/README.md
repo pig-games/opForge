@@ -111,6 +111,11 @@ The full self-host commands are `opforge src --rebuild` for a cold build and
 current configuration before per-module object admission, using cached unbound
 configuration records where valid and acquiring bodies only for misses, then
 link and write outputs. An unchanged invocation is therefore still a real build.
+Native builds automatically use spare Fast RAM for frequently reread symbol
+spellings. The spelling pager keeps additional pages resident and writes them
+to scratch on eviction. The bounded policy applies when little free Fast RAM
+is available. See [capture storage](../documentation/plans/native-lazy-preparation.md#storage-policies).
+
 Deleting `build/ofm` clears the persistent module cache; `--rebuild` bypasses reuse.
 `--rebuild` also bypasses preparation reuse. The rejected completed-build
 freshness shortcut is not part of the product.

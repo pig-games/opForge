@@ -1,5 +1,74 @@
 # Native performance and memory status
 
+## I/O by storage owner
+
+The `c2c0b6c9` baseline used the frozen 348-file native self-build and the
+same external package throughout (`fnv1a64:213444690ffbb2c4`). An unrestricted
+FS-UAE 68020 with 74 MiB total RAM ran `opforge src --rebuild` followed by
+`opforge src` under installed Workbench 47.2. Both phases completed the fresh
+guest protocol, exited zero and matched the 427,472-byte live Rust Hunk.
+Cold built all 222 `.ofm` objects, totaling 2,967,908 bytes. Warm reused all 222.
+
+The counters cover selected logical DOS reads and writes. They count completed
+transfers and bytes, independent of filesystem cache hits and physical media.
+
+| Baseline path | Cold read calls / bytes | Cold write calls / bytes | Warm read calls / bytes |
+| --- | ---: | ---: | ---: |
+| Lexical name scratch | 90,667 / 2,968,792,291 | 290 / 2,163,604 | 0 / 0 |
+| Tokenized source scratch | 2,397 / 73,843,384 | 1,521 / 45,893,452 | 0 / 0 |
+| Prepared-record scratch | 0 / 0 | 4 / 53,328 | 0 / 0 |
+| Stored interface ranges | 31,606 / 581,463,640 | | 9,071 / 127,234,676 |
+| Whole object reads | 211 / 2,779,652 | | 211 / 2,779,652 |
+
+- **Lexical names.** Name IDs lead to byte offsets in 32 KiB pages containing
+  complete dotted names. Exact comparison after hash and length checks fetches
+  the bytes and folds ASCII case. Name composition and export preparation fetch
+  names too. Cycling the bounded windows repeatedly reads the same small
+  working set. [Lexical lookup](../../native/motorola68000/amigaos/assembler/symbols/scope_lookup.i)
+  · [Numeric qualified names](native-68080-optimizations.md#numeric-qualified-names)
+- **Stored interfaces.** An interface reader keeps one selected provider and one
+  64 KiB window. Changing providers invalidates that window. A window miss beyond
+  the retained registry prefix opens the `.ofm`, checks the exact file length,
+  seeks, reads the range and closes the file. All 222 interfaces fit individually
+  within one window. Their median size is 6,564 bytes, the largest is 53,160 bytes
+  and all together occupy 2,101,220 bytes, of which their name arenas occupy
+  1,253,595 bytes. The warm cost therefore comes from
+  repeatedly loading provider interfaces through the single-provider window.
+  [Interface window](../../native/motorola68000/amigaos/assembler/modules/interface_store.asm)
+  · [Stored object reads](../../native/motorola68000/amigaos/assembler/modules/object_store.asm)
+- **Tokenized source.** Discovery can capture many source bodies before the sealed
+  schedule starts publishing objects. The scratch store carries tokenized lines
+  and provenance until those modules replay and retire their ranges. Earlier
+  retirement can trade temporary writes and rereads for additional visits to the
+  original source. [Source scheduling](../../native/motorola68000/amigaos/assembler/source/program.asm)
+  · [Module-at-a-time experiment](native-68080-optimizations.md#module-at-a-time-storage-experiment)
+
+Splitting the baseline's serialized export, member, binding and output-symbol
+names on dots gives 27,538 named rows and 7,512 distinct ASCII-folded
+components. The per-object maxima are 366 components and 619 prefix nodes.
+The deepest path has seven components. Of the distinct folded
+components, 3,503 have more than one observed casing. These counts describe
+stored interfaces and provide a size test for component IDs; live frontend
+names and representation overhead need separate measurement.
+
+With the same frozen source, packages, emulator profile and diagnostic
+defines, adaptive lexical storage reduced cold name scratch reads from
+90,667 calls and 2,968,792,291 bytes to zero. Cold name scratch writes fell
+from 290 calls and 2,163,604 bytes to 224 calls and 2,688 bytes. Source and
+prepared scratch, stored-interface ranges and whole-object reads had identical
+counts in both runs. Warm name scratch remained at zero reads and two writes
+totaling 24 bytes. Both runs produced byte-identical cold and warm Hunks and
+the same 222 `.ofm` files. Cold took 271 and 254 guest seconds, respectively,
+in these instrumented runs. These timings are individual emulator observations.
+
+The adaptive build also passed a separate release self-build on an unrestricted
+FS-UAE 68020 with 8 MiB total RAM, installed Workbench 47.2, a 64 KiB stack and
+default disk capture. Its own 348-file source (`fnv1a64:c3462352afa68320`) rebuilt
+all 222 objects in 264 guest seconds. The unchanged build reused all 222 in
+8 guest seconds. Both exited zero, matched the live 427,724-byte Rust Hunk
+(`fnv1a64:845dec5eb4aedb6f`) and left scratch empty. The pager and injected
+allocation-failure controls passed on the same memory profile.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

@@ -16,6 +16,10 @@ Used	.long ?
 LIMIT = 1048576
 LIMIT_FAILURE = 64
 ALLOC_FAILURE = 128
+	.priv
+FAST_MEMORY = 4
+FAST_HEADROOM = 8*1024*1024
+	.pub
 	.section code, kind=code
 ; A0=zero-initialized Block, D0=minimum capacity. Preserves other registers.
 ; D0/CCR=status. Growth doubles from 256 bytes, capped at LIMIT. Old storage
@@ -114,6 +118,53 @@ done
 	tst.l d0
 	rts
 	.bend  ; reserveExact
+
+; D0=free Fast RAM above the headroom for the ordinary build and other tasks.
+; Other registers preserved. The amount is advisory.
+optionalFastBytes	.block
+	movem.l d1/a0-a1/a6, -(sp)
+	movea.l 4.w, a6
+	moveq #FAST_MEMORY, d1
+	jsr vectors.EXEC_AVAIL_MEM(a6)
+	subi.l #FAST_HEADROOM, d0
+	bcc.w done
+	moveq #0, d0
+done
+	movem.l (sp)+, d1/a0-a1/a6
+	tst.l d0
+	rts
+	.bend  ; optionalFastBytes
+
+; A0=Block with no allocated payload, D0=checked eight-byte-aligned capacity.
+; D0/CCR=status. Used and other registers preserved. Miss leaves the block
+; intact so callers can reuse an existing page or continue with disk backing.
+tryOptionalFast	.block
+	movem.l d1-d2/a0-a2/a6, -(sp)
+	movea.l a0, a2
+	move.l d0, d2
+	bsr.w optionalFastBytes
+	cmp.l d2, d0
+	blo.w miss
+	move.l d2, d0
+	move.l #$10001+FAST_MEMORY, d1
+	movea.l 4.w, a6
+	jsr vectors.EXEC_ALLOC_MEM(a6)
+	tst.l d0
+	beq.w miss
+	move.l d0, Block.Pointer(a2)
+	move.l d2, Block.Capacity(a2)
+	.MEMORY_ALLOC d2
+	.CAPTURE_LIFE_ALLOC d2
+	.CAPTURE_GROW #0, #0, d2
+	moveq #0, d0
+	bra.w done
+miss
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/a0-a2/a6
+	tst.l d0
+	rts
+	.bend  ; tryOptionalFast
 
 ; A0=Block. Free owned allocation and clear pointer/capacity; Used retained.
 ; Preserves all registers; CCR unspecified. Safe for an empty block.

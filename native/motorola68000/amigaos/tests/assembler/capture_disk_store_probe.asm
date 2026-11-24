@@ -168,6 +168,9 @@ cleared
 	jsr store.configure
 	beq.w directoryFailed
 	jsr store.cleanup
+	bsr.w deferredSpill
+	beq.w closeDos
+	moveq #PROBE_FAILED, d4
 	bra.w closeDos
 directoryFailed
 	moveq #PROBE_FAILED, d4
@@ -186,6 +189,65 @@ done
 	tst.l d0
 	rts
 	.bend  ; run
+
+; Exercise the deferred policy at its baseline cap on any guest memory profile.
+; Retiring the first page before writing must still allow reload after eviction.
+deferredSpill	.block
+	lea State, a0
+	movea.l DosBase, a1
+	lea Scratch, a2
+	move.l #BUDGET, d0
+	jsr store.configure
+	bne.w failed
+	move.l #BUDGET, store.State.AdaptiveLimit(a0)
+	moveq #0, d6
+append
+	move.l d6, d0
+	bsr.w fillSource
+	lea Source, a1
+	move.l #RECORD_BYTES, d0
+	jsr store.append
+	bne.w failed
+	addq.l #1, d6
+	cmpi.l #2, d6
+	bne.w more
+	jsr store.seal
+	bne.w failed
+	tst.l store.State.SpillEnd(a0)
+	bne.w failed
+	moveq #0, d1
+	move.l #RECORD_BYTES, d2
+	jsr store.retire
+	bne.w failed
+more
+	cmpi.l #4, d6
+	blo.w append
+	cmpi.l #RECORD_BYTES, store.State.SpillEnd(a0)
+	bne.w failed
+	; The first written page has logical offset RECORD_BYTES and file offset 0.
+	move.l #RECORD_BYTES+7, d1
+	lea ReadBuffer, a1
+	moveq #1, d0
+	jsr store.copy
+	bne.w failed
+	cmpi.b #8, ReadBuffer
+	bne.w failed
+	move.l #3*RECORD_BYTES+13, d1
+	moveq #1, d0
+	jsr store.copy
+	bne.w failed
+	cmpi.b #16, ReadBuffer
+	bne.w failed
+	moveq #0, d0
+	bra.w done
+failed
+	moveq #1, d0
+done
+	move.l d0, -(sp)
+	jsr store.cleanup
+	move.l (sp)+, d0
+	rts
+	.bend  ; deferredSpill
 
 ; Read the latest committed resident writer bytes before any seal. The next
 ; append in run then exercises writer/append coexistence after this copied read.

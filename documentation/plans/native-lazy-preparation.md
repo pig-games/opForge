@@ -8,12 +8,12 @@ compilation. Current qualification, budget and measurement status live in
 
 | Mechanism | Contract |
 |---|---|
-| CLI disk capture | Default in working-directory `build/scratch`; `--capture-dir DIR` overrides it. Capture, prepared and lexical name backing share the configured scratch parent. |
+| CLI disk capture | Defaults to `build/scratch` in the working directory. `--capture-dir DIR` overrides the parent shared by physical captures, prepared records and lexical names. |
 | Resident capture | Reference/library route when `Frame.CaptureDirectory` is null; captures may retire after owned publication. |
 | Complete-graph replay | Disk inputs retain the same semantic engine and closed schedule. |
 | Raw capture | Complete records remain contiguous within shared pages or dedicated large extents; handles are dense logical offsets. |
 | Prepared backing | Checked module-bounded views over the shared pager, with a 128 KiB resident payload budget through finalization/reachability. |
-| Lexical backing | Independent owners: backed names have a 64 KiB payload budget; semantic entries remain in 32 KiB RAM chunks through scope release. Stable numeric identities and caller-owned copies. |
+| Lexical backing | Spelling pages use a 64 KiB bounded budget during assembly and a 1 MiB budget during configuration. Available Fast RAM can raise the assembly budget to 1 MiB. Semantic entries stay in independent RAM chunks through scope release. |
 | `.ofm` objects | Persistent `build/ofm` (or `--incremental-dir`) serves incremental reuse and final linking. Temporary captures have separate cleanup ownership. |
 | Stored interfaces | Published `.ofm` objects persist one flat `OFMA` value/template/statement interface for bounded, on-demand numeric resolution. |
 
@@ -24,7 +24,16 @@ dirty writeback and buffer reuse. Each owner has its own directory, budget and
 lifetime; sharing the implementation does not share payload ownership.
 [`platform.scratch_file`](../../native/motorola68000/amigaos/platform/scratch_file.asm)
 owns the private DOS transport. RAM owners need no DOS context and retain their
-live pages; attaching backing preserves the existing live prefix before eviction.
+live pages. Attaching backing preserves the existing live prefix before eviction.
+
+Lexical spelling storage can defer writes until eviction when Exec reports
+at least one extra page of free Fast RAM above 8 MiB of headroom. Extra pages
+are allocated only as needed, up to 1 MiB per spelling store. Each extra
+allocation checks Fast RAM again. A miss uses the existing unpinned-page
+eviction path. The bounded policy writes on sealing. Adaptive sealing closes
+the writer and leaves dirty pages resident until eviction. Scratch file offsets
+are independent of logical record offsets, so retiring an unwritten page leaves
+no hole in the file.
 
 ## Configuration and suspended source execution
 
@@ -65,15 +74,16 @@ same pointer-free records and payload as before.
 ## Capture acquisition and retirement
 
 Page directories may move, but logical offsets and numeric lease identities do
-not. Creating a later dense row persists the prior writer first; explicit sealing
-closes a writer boundary. A direct resident read does not flush or close the
-writer. Under pressure, eviction prefers other unpinned buffers and may persist
-an unpinned writer as a last resort. Appending while that writer is pinned fails;
-pins on older frozen rows remain valid across later directory growth.
+not. Creating a later dense row closes the prior writer. Eager backing persists
+the writer at that boundary. Explicit sealing also closes the writer. A direct
+resident read leaves the writer open. Under pressure, eviction prefers other
+unpinned buffers and may persist an unpinned writer as a last resort. Appending
+while that writer is pinned fails; pins on older frozen rows remain valid across
+later directory growth.
 
 Disk capture has a 1 MiB resident payload budget, including writer and reader
-buffers. Prepared records have a separate 128 KiB budget. Backed lexical names
-have a separate 64 KiB budget. These limits count resident capacity, excluding
+buffers. Prepared records have a separate 128 KiB budget. Lexical names use
+the bounded or adaptive budgets above. These limits count resident capacity, excluding
 directories, executable, stack and OS storage. Semantic entries remain resident:
 whole 36-byte rows pack 910 per 32 KiB chunk, with at most 2,392,064 payload bytes
 per owner at the 65,535-entry logical limit. Their directory metadata and overlapping

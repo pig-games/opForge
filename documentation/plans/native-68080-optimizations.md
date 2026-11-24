@@ -188,7 +188,7 @@ window. The module object transport opens and closes a file for each disk
 range read. On any host with enough free memory, retaining useful data can
 avoid those transfers and reuse already validated bytes.
 [Current memory budget](native-performance-diagnosis.md#memory-budget-and-measured-limits)
-· [Prepared storage](../../native/motorola68000/amigaos/assembler/prepare/record_store.asm)
+· [Shared scratch pager](../../native/motorola68000/amigaos/platform/paged_store.asm)
 · [Module interface window](../../native/motorola68000/amigaos/assembler/modules/interface_store.asm)
 · [Object range I/O](../../native/motorola68000/amigaos/assembler/modules/object_store.asm)
 
@@ -240,6 +240,60 @@ or fragmented Fast RAM and injected allocation failure. Record available Fast
 RAM, largest block, peak retained bytes, scratch spills, range reads, cache
 hits and release elapsed time. Retain each storage change when the reduced work
 yields a reproducible release improvement and preserves the 8 MiB fit target.
+
+### Module-at-a-time storage experiment
+
+Keep `.ofm` as the unit of publication, read and retention. It already holds
+one module's relocatable payload and a separate, pointer-free import interface.
+The ordinary writer sends the entire object range in one DOS write request
+and retries a short write. Make the bounded disk path efficient by aligning
+publication, reads and retirement with module ownership. Extra RAM can keep
+the same blocks resident. The expensive question on a small machine is whether
+discovery needs to retain raw capture for the whole selected program before
+publishing any objects.
+
+First test the existing format with a compact configured schedule and one
+active module body. Acquire, compile, publish and retire each eligible module
+in dependency order. Reuse the existing publication and retirement boundaries
+from the resident streaming path where they apply to disk builds. Keep the
+current source path for cases requiring shared replay. Consumers should be able
+to read an import-interface block by offset,
+look up a provider-local symbol through its numeric index and release the
+block after processing its consumers. With room, retain the interface or its
+complete object. Compare any extra source reads or tokenization with the
+scratch traffic removed. Preserve declaration-order effects, relocations and
+exact cold and warm output on 8 MiB. Count interface loads by provider and
+measure how often the same block crosses the disk boundary.
+[Object publication](native-fragment-preparation.md)
+· [Stored interface and identities](native-module-interfaces.md)
+
+### Numeric qualified names
+
+Intern each distinct ASCII-folded name component once. A qualified name is a
+short sequence of component IDs. In the live registry, share common prefixes
+with a table keyed by `(parent path ID, component ID)`. For example,
+`opforge.assembler.prepare` and `opforge.assembler.symbols` share the node for
+`opforge.assembler`. Store a path ID on each symbol and compare IDs during
+resolution. Use 16-bit IDs where counts are proven to fit, with a checked
+representation for larger tables. Measure both component and path counts
+before choosing the layout.
+
+The current resolver already folds ASCII case. Keep one lowercase string per
+component and fold the source bytes when interning or looking up a component.
+Preserve the casing selected for output by the existing binding, including
+names whose first lexical occurrence precedes their declaration.
+Measure an optional original string against compact ASCII case information.
+Reconstruct dotted text at boundaries that take text, including the current
+`.ofm` writer and diagnostics. Keep encoding names and case-sensitive layout
+names in their own domains. Consumer aliases, lexical precedence and the
+distinction between an authored qualifier and an implicit module prefix belong
+to bindings.
+
+Test the live registry against the existing `.ofm` format first. If the format
+then limits interface I/O, try a contiguous dictionary, path index, and
+metadata block in `.ofm`. Persist object-local IDs and translate when a
+provider enters a build. Measure name resolution, retained memory and DOS
+transfers independently of module acquisition and retirement.
 
 ## Core features and limits
 

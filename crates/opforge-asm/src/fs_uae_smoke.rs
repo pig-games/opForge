@@ -4477,6 +4477,10 @@ mod native_hotspot_telemetry;
 mod native_symbol_buckets;
 
 #[cfg(test)]
+#[path = "tests/native_68080_profile.rs"]
+mod native_68080_profile;
+
+#[cfg(test)]
 #[path = "tests/native_full_selfhost_comparison.rs"]
 mod native_full_selfhost_comparison;
 

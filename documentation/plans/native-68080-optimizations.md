@@ -2,8 +2,7 @@
 
 Select optimized implementation modules with conditional `.use` at their import
 sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
-standard CLI define `-D OPFORGE_NATIVE_68080` selects the measured scalar and
-AMMX implementations for the 68080. With the symbol undefined, the 68080
+standard CLI define `-D OPFORGE_NATIVE_68080` selects the 68080 implementation modules. With the symbol undefined, the 68080
 instruction work should leave the generic executable byte for byte identical
 to a baseline with the same shared native features. Adaptive storage is a
 separate change for all supported AmigaOS hosts. It uses available memory to
@@ -12,10 +11,10 @@ avoid scratch I/O and repeated module reads.
 ## CLI defines and conditional imports
 
 Use repeatable `-D NAME[=VAL]` (`--define`) for build selection. The standard
-Rust CLI already accepts it and defaults an omitted value to `1`. Teach the
-native package builder to forward the same option to the standard assembler
-configuration. `OPFORGE_NATIVE_68080` selects the host instruction
-implementations. Project `.cpu`, `--cpu`, and the selected BS38 package
+Rust and Native CLIs accept it. The native package builder forwards the
+option to the standard Rust assembler configuration and records it in
+`manifest.json` as `assembly_defines`. `OPFORGE_NATIVE_68080` selects the host instruction
+implementations. Project `.cpu`, `--cpu`, and the selected BS52 package
 continue to control the assembled program.
 [Standard CLI options](../../crates/opforge-cli-core/src/cli.rs)
 · [Native package builder](../../crates/opforge-asm/examples/build_native_packages.rs)
@@ -25,7 +24,7 @@ continue to control the assembled program.
 | `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
 | `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Selects the measured implementation for each optimized operation. |
 
-The proposed host build and on-device self-host commands use the same define.
+The host build and on-device self-host command use the same define.
 
 ```sh
 cargo run -p asm --example build_native_packages -- \
@@ -43,18 +42,12 @@ hardware. A selected AMMX routine can use a scalar path below a measured
 crossover and handle partial tails exactly. Keep benchmark alternatives in test
 harnesses or Git history.
 
-The native CLI currently marks `-D`/`--define` unsupported. Add general native
-support for the standard option as a separate prerequisite. Make the effective
-defines available during preprocessing and module discovery, including in
-dependency modules. Check bare and explicit values, repeated flags and
-conditional visibility against the Rust CLI. Record the effective defines and
-required host CPU in the build manifest, and identify the optimized bundle in
-its distribution name.
-Include effective defines in incremental configuration identity. Verify that
-alternating builds with and without the define in the same store invalidates
-affected objects and that an unchanged repeat build reuses its own objects.
+Native carries the define list through module discovery and includes it in
+the incremental configuration identity. Verify that alternating profile
+builds against one store invalidates affected objects and that an unchanged
+repeat build reuses its own objects.
 [Native options](../../native/motorola68000/amigaos/cli/arguments.asm)
-· [Incremental identity](../../native/motorola68000/amigaos/assembler/modules/cache.i)
+· [Incremental identity](../../native/motorola68000/amigaos/assembler/modules/incremental_key.i)
 
 For example, the [TKVM runtime](../../native/motorola68000/amigaos/vm/tkvm/runtime.asm)
 already imports a scanner and calls `scanner.scanIdentifierToken` directly. A
@@ -102,6 +95,51 @@ Keep vectors within leaf routines,
 honor the full register contract, and keep extended values out of OS and
 callback boundaries. Scope any change to task state to the optimized build.
 [CPU detection][detect] · [Apollo bit and task context][apollo-bit]
+
+## First implementation checkpoint
+
+The baseline is `a8245c41`. It includes numeric binding, adaptive capture,
+the capture replay changes and the lexical Fast RAM reserve. The first
+opt-in kernel copies disjoint block growth with paired longword moves after
+aligning the destination. The caller still owns allocation, publication and
+freeing. Generic growth expands its original byte loop in place. The
+generic Hunk matches the baseline byte for byte at 430,612 bytes. The
+68080 Hunk is 430,744 bytes and checks the Exec CPU flag at launch. Its
+copy uses a 32-bit subtract and branch. On 68020 FS-UAE, the unchanged
+generic assembler built each import selection with the other provider
+absent. Both results matched fresh Rust Hunks. The 68080 executable returned
+exit 20 with the CPU diagnostic on the same emulator. Physical copy
+correctness, crossover and elapsed-time measurements are pending.
+
+The initial AMMX trial exposed missing support for the tested postincrement
+`LOAD` and `STORE` forms and SR instructions used to manage Apollo task
+context. The `DBRA.L` trial also needs an independent hardware check of the
+displacement base. These remain separate from the paired-move trial.
+Apollo reports alignment penalties on Core 12841 and different write
+combining on Core 13000+. Use the physical core revision when comparing the
+scalar and AMMX kernels. The block-growth trial establishes the build seam.
+An older profile bounded the whole allocation, copy and free scope at 2.81 s
+on its 8 MiB workload. The recent 74 MiB profile measured only 0.35 s of
+emission copy and zero fill.
+[Apollo copy measurements and revision notes][align]
+· [Sizing and emission profile](native-performance-diagnosis.md#inside-sizing-and-emission)
+
+### Shared candidate filtering
+
+The frozen 68020 package has 2,826 of 3,436 rows with none of the four
+predicates tested by the candidate loop. Each sizing and emission pass
+called the filter helpers 1.43 million times. Static row counts establish
+an opportunity. The executed distribution determines the gain.
+
+First test skipping the exclusion, operand-form and tuple-class helpers
+when their corresponding row fields are zero. Preserve validation and guard
+order for active predicates. Name-uniqueness can be skipped more broadly
+only when the validated package demand index confirms absence for the
+mnemonic and qualifier. Missing name observations cannot establish absence.
+Keep the checked path for unindexed and malformed cases. This experiment
+applies across host CPUs and can be measured independently of the 68080
+profile. Reusing a selected recipe between passes has a larger semantic
+surface because layout, operand values, fixups and package state can change.
 
 ## Optimization candidates
 
@@ -345,8 +383,8 @@ component resolution and binding rules when timing search policies.
 Adaptive storage can be developed and qualified independently of the CLI define
 and instruction changes.
 
-1. **Prove the selection and build.** Qualify native `-D` against the Rust CLI,
-   then freeze that generic baseline. Start with a small real `.use` seam and
+1. **Prove the selection and build.** Compare native `-D` against the Rust CLI
+   on the frozen generic baseline. Start with a small real `.use` seam and
    test graph selection with the define present and absent. Assemble the small
    68080 module with opForge's current package and compare encodings with the
    PRM and an independent assembler where applicable. Follow with a mixed-CPU
@@ -396,12 +434,12 @@ and instruction changes.
    · [Frozen-workload runner](../../scripts/performance/run_a6000_comparison.py)
    · [Native parity contract](../../agents/rules/native-rust-parity-porting.md)
 
-Apollo source links pin the reviewed repository snapshot. The hardware results
+Apollo source links identify the reviewed reference revisions. The hardware results
 above apply to the revisions named in those sources. The opForge speedups,
 break-even lengths and supported 68080 core/OS combinations remain to be measured.
 [Apollo 68080 knowledge base index](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/index.md)
 
-[align]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/align-copy-destination.md
+[align]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/ba0cd60ada73e393e09cb6e87f32c704ec327802/core/best-practices/align-copy-destination.md
 [allocmem]: https://developer.amigaos3.net/autodocs/exec.library/AllocMem.html
 [ammx]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/best-practices/ammx-where-it-wins.md
 [apollo-bit]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/apollo-bit.md

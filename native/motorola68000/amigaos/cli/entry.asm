@@ -10,6 +10,10 @@ OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
 GET_ARG_STR = -534
 PUT_STR = -948
+.ifdef OPFORGE_NATIVE_68080
+EXEC_ATTN_FLAGS = 296
+AFF_68080 = 1<<10
+.endif
 	.section code, kind=code
 	.pub
 ; Shell entry: A0=checked catalog image; D0=AmigaDOS exit code.
@@ -24,6 +28,14 @@ start	.block
 	tst.l d0
 	beq.w unavailable
 	move.l d0, DosBase
+.ifdef OPFORGE_NATIVE_68080
+	move.w EXEC_ATTN_FLAGS(a6), d1
+	andi.w #AFF_68080, d1
+	bne.s supportedHost
+	move.l #HostCpuError, d1
+	bra.w error
+supportedHost
+.endif
 	movea.l d0, a6
 	jsr GET_ARG_STR(a6)
 	tst.l d0
@@ -163,6 +175,9 @@ closeDos	.block
 	.bend  ; closeDos
 	.endsection
 	.section data, kind=data
+.ifdef OPFORGE_NATIVE_68080
+HostCpuError	.byte "This opForge build requires a 68080.", 10, 0
+.endif
 DosName	.byte "dos.library", 0
 EmptyArgs	.byte 0
 DefaultRoot	.byte "PROGDIR:cpu-support", 0

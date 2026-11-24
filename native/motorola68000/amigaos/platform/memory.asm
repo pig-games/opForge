@@ -3,6 +3,19 @@
 	.module opforge.platform.memory
 	.cpu 68020
 	.use opforge.platform.library_vectors as vectors
+.ifdef OPFORGE_NATIVE_68080
+	.use opforge.platform.copy_68080 as bulk
+COPY_GROWTH .macro
+	jsr bulk.disjoint
+.endmacro
+.else
+COPY_GROWTH .macro
+copy
+	move.b (a0)+, (a1)+
+	subq.l #1, d2
+	bne.w copy
+.endmacro
+.endif
 	.include "../debug/memory_telemetry.i"
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/capture_lifetime.i"
@@ -235,10 +248,7 @@ grow	.block
 	movea.l a5, a1
 	move.l Block.Used(a4), d2
 	beq.w copied
-copy
-	move.b (a0)+, (a1)+
-	subq.l #1, d2
-	bne.w copy
+	.COPY_GROWTH
 copied
 	movea.l a4, a0
 	bsr.w release

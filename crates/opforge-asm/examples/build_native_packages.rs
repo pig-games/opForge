@@ -19,6 +19,14 @@ struct Args {
     external_only: bool,
     #[arg(long)]
     embed_all: bool,
+    /// Predefine an assembly symbol, with a default value of 1.
+    #[arg(
+        short = 'D',
+        long = "define",
+        value_name = "NAME[=VAL]",
+        conflicts_with = "catalog_only"
+    )]
+    defines: Vec<String>,
     /// Generate assets and configured source without assembling the executable.
     #[arg(long)]
     catalog_only: bool,
@@ -70,6 +78,11 @@ fn run(args: Args) -> Result<(), String> {
             "--include-path".into(),
             native.to_string_lossy().into_owned(),
         ]);
+        cli_args.extend(
+            args.defines
+                .iter()
+                .map(|define| format!("--define={define}")),
+        );
         let cli = cli_core::Cli::try_parse_from(cli_args).map_err(|e| e.to_string())?;
         let mut config = cli_core::validate_cli(&cli)
             .map_err(|e| format!("invalid native CLI assembly configuration: {e:?}"))?;
@@ -96,6 +109,17 @@ fn run(args: Args) -> Result<(), String> {
         }
         let distributed_executable = build.output_dir.join("opforge");
         std::fs::copy(&executable, &distributed_executable).map_err(|e| e.to_string())?;
+        if !config.defines.is_empty() {
+            let manifest = std::fs::read(&build.manifest_path).map_err(|e| e.to_string())?;
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
+            manifest["assembly_defines"] = serde_json::json!(config.defines);
+            std::fs::write(
+                &build.manifest_path,
+                serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+        }
         println!("Executable: {}", distributed_executable.display());
     }
     println!(

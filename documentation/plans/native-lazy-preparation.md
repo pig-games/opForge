@@ -13,7 +13,7 @@ compilation. Current qualification, budget and measurement status live in
 | Complete-graph replay | Disk inputs retain the same semantic engine and closed schedule. |
 | Raw capture | Complete records remain contiguous within shared pages or dedicated large extents; handles are dense logical offsets. |
 | Prepared backing | Checked module-bounded views over the shared pager, with a 128 KiB resident payload budget through finalization/reachability. |
-| Lexical backing | Spelling pages use a 64 KiB bounded budget during assembly and a 1 MiB budget during configuration. Available Fast RAM can raise the assembly budget to 1 MiB. Semantic entries stay in independent RAM chunks through scope release. |
+| Lexical backing | Component text and casing masks use a 64 KiB bounded budget during assembly and a 1 MiB budget during configuration. Available Fast RAM can raise the assembly budget to 1 MiB. Path nodes stay resident until name retirement. Semantic entries stay in independent RAM chunks through scope release. |
 | `.ofm` objects | Persistent `build/ofm` (or `--incremental-dir`) serves incremental reuse and final linking. Temporary captures have separate cleanup ownership. |
 | Stored interfaces | Published `.ofm` objects persist one flat `OFMA` value/template/statement interface. The registry can retain validated whole interfaces and otherwise reads bounded ranges on demand. |
 
@@ -26,9 +26,9 @@ lifetime; sharing the implementation does not share payload ownership.
 owns the private DOS transport. RAM owners need no DOS context and retain their
 live pages. Attaching backing preserves the existing live prefix before eviction.
 
-Lexical spelling storage can defer writes until eviction when Exec reports
+Lexical text storage can defer writes until eviction when Exec reports
 at least one extra page of free Fast RAM above 8 MiB of headroom. Extra pages
-are allocated only as needed, up to 1 MiB per spelling store. Each extra
+are allocated only as needed, up to 1 MiB per text store. Each extra
 allocation checks Fast RAM again. A miss uses the existing unpinned-page
 eviction path. The bounded policy writes on sealing. Adaptive sealing closes
 the writer and leaves dirty pages resident until eviction. Scratch file offsets

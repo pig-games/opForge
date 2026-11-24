@@ -149,8 +149,8 @@ the logical 65,535-entry limit permits at most 2,392,064 B of entry payload per
 owner, plus directory metadata. Simultaneous scopes contribute separately to peak
 memory. Capture and prepared records use the same page engine with their own
 budgets; lexical storage has no active/retained tiers or prepared-store dependency.
-RAM lexical owners need no DOS context. Attaching spelling backing preserves prior
-identities and payloads; it does not attach the entry owner to disk.
+RAM lexical owners need no DOS context. Attaching text backing preserves
+earlier path IDs and casing masks. The semantic entry owner remains resident.
 
 Lexical readers copy rows and spellings into caller-owned buffers; edits commit
 through `writeEntry`. `Entry.Name` remains a canonical lexical identity, including
@@ -161,12 +161,15 @@ identities retain their own boundary. Rebinding the full canonical name alone
 would turn bare `Data` into apparent source spelling `main.Data`, breaking
 literal section-keyword matching after a typed `.use`.
 
-Each eight-byte resident bridge row holds a folded spelling hash, bucket link
-and name-pager offset. Fixed-size semantic rows
-use the checked identity times entry size as their logical pager offset. Bucket
-links are independent of payload proxy chains. There is no incremental mutation
-subscription. Storage failures remain sticky. Name retirement releases only the
-name owner; entry copies remain available for later numeric consumers, and the
+Each 12-byte resident lexical bridge row holds a folded name hash, bucket link,
+path ID and optional casing mask ID. Interned path nodes link a parent path
+with an ASCII-folded component. Empty components preserve leading, repeated and
+trailing dots. Lookup maps the query to a path ID and compares numeric IDs
+within the existing namespace. Readers that need text reconstruct the original
+bytes in their own buffers. Fixed-size semantic rows use the checked identity
+times entry size as their logical pager offset. Bucket links are independent
+of payload proxy chains. Storage failures remain sticky. Name retirement releases
+the path index and text pages. Entry copies remain available for later numeric consumers, and the
 numeric block index owns a separate Block.
 
 The header reader serves covered object-header ranges from retained link metadata

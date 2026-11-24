@@ -3,11 +3,13 @@
 	.module opforge.tests.assembler.lexical_names_probe
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as store
+	.use opforge.assembler.symbols.name_paths as paths
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.paged_store as pager
 	.use opforge.platform.memory as memory
 PROBE_FAILED = 88
-COUNT = 1400  ; more than eight 32 KiB name rows grows the pager directory
+COUNT = 1400; distinct long components grow the text pager directory
+TEXT = store.State.Names+paths.State.Text
 	.pub
 	.section code, kind=code
 ; No DOS inputs. D0/CCR=0 success or 88 failure; other registers preserved.
@@ -23,6 +25,7 @@ fill
 	addq.l #1, d2
 	cmpi.l #255, d2
 	blo.w fill
+	move.b #',', Pattern+'.'  ; keep the shared suffix in one component
 	.ifdef OPFORGE_LEXICAL_NAMES_EXPECT_BRIDGE_FAILURE
 	; A fixture-only fail-once at the bridge allocator must publish no row/name.
 	lea Pattern, a1
@@ -30,7 +33,7 @@ fill
 	moveq #0, d1
 	jsr store.appendName
 	beq.w finish
-	.for offset in {store.State.Count, store.State.Bridge+memory.Block.Used, store.State.Names+pager.State.LogicalUsed, store.State.Entries+pager.State.LogicalUsed}
+	.for offset in {store.State.Count, store.State.Bridge+memory.Block.Used, TEXT+pager.State.LogicalUsed, store.State.Entries+pager.State.LogicalUsed}
 	tst.l offset(a0)
 	bne.w finish
 	.endfor
@@ -78,13 +81,12 @@ append
 	cmpi.l #COUNT, d6
 	blo.w append
 	lea State, a0
-	cmpi.l #(COUNT-1)*255, store.State.Names+pager.State.LogicalUsed(a0)
-	bne.w finish
+	move.l TEXT+pager.State.LogicalUsed(a0), d5
 	cmpi.l #COUNT*records.ENTRY_BYTES, store.State.Entries+pager.State.LogicalUsed(a0)
 	bne.w finish
-	cmpi.l #256, store.State.Names+pager.State.Directory+memory.Block.Used(a0)
+	cmpi.l #8*pager.ROW_BYTES, TEXT+pager.State.Directory+memory.Block.Used(a0)
 	bls.w finish
-	tst.l store.State.Names+pager.State.Configured(a0)
+	tst.l TEXT+pager.State.Configured(a0)
 	bne.w finish
 	; Copies span both sides of page boundaries and directory growth.
 	.for index in {0, 1, 127, 128, 129, 255, 256, COUNT-1}
@@ -121,7 +123,7 @@ append
 	.endfor
 	cmpi.l #COUNT, store.State.Count(a0)
 	bne.w finish
-	cmpi.l #(COUNT-1)*255, store.State.Names+pager.State.LogicalUsed(a0)
+	cmp.l TEXT+pager.State.LogicalUsed(a0), d5
 	bne.w finish
 	jsr store.check
 	beq.w finish
@@ -139,7 +141,7 @@ append
 	cmpi.l #2, d2
 	bne.w finish
 	.for offset in {pager.State.Reserved, pager.State.Directory+memory.Block.Pointer, pager.State.LogicalUsed}
-	tst.l store.State.Names+offset(a0)
+	tst.l TEXT+offset(a0)
 	bne.w finish
 	.endfor
 	lea Entry, a1
@@ -188,6 +190,9 @@ appendPattern	.block
 	lea State, a0
 	lea Pattern, a1
 	move.b d6, (a1)
+	move.w d6, d0
+	lsr.w #8, d0
+	move.b d0, 1(a1)
 	move.l #255, d0
 	move.l d6, d1
 	jsr store.appendName
@@ -229,14 +234,17 @@ verify	.block
 	bne.w done
 	cmp.b (a1), d3
 	bne.w bad
-	moveq #1, d2
-bytes
-	cmp.b 0(a1, d2.l), d2
+	lsr.w #8, d3
+	cmp.b 1(a1), d3
 	bne.w bad
-	addq.l #1, d2
-	cmpi.l #255, d2
-	blo.w bytes
-	tst.b 255(a1)
+	addq.l #2, a1
+	lea Pattern+2, a2
+	move.w #252, d2
+bytes
+	cmpm.b (a1)+, (a2)+
+	bne.w bad
+	dbra d2, bytes
+	tst.b (a1)
 	bne.w bad
 	moveq #0, d0
 	bra.w done

@@ -84,7 +84,7 @@ bad
 ; A2/D6=lookup bytes. D0/CCR=found status, A3=entry; D4=bucket (even on miss).
 ; Clobbers D0-D2/A0-A1/A3; preserves other registers.
 lookup	.block
-	suba.w #layout.NAME_BYTES, sp
+	clr.l -(sp)  ; candidate path ID, resolved only when the chain needs it
 	.HOTSPOT_ENTER #HOTSPOT_SCOPE_LOOKUP
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES, d6
 	.HOTSPOT_ENTER #HOTSPOT_LOOKUP_HASH
@@ -127,33 +127,26 @@ namespaceReady
 	cmp.w records.Entry.Length(a3), d6
 	bne.w next
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_NAME_COMPARES, #1
-	movem.l d0-d1/a0-a1, -(sp)
+	tst.l (sp)
+	bne.w compare
+	lea layout.LEXICAL_STATE(a6), a0
+	movea.l a2, a1
+	move.l d6, d0
+	jsr lexical.findPath
+	bne.w missing
+	tst.l d1
+	beq.w missing
+	move.l d1, (sp)
+compare
 	lea layout.LEXICAL_STATE(a6), a0
 	move.l records.Entry.Name(a3), d0
-	moveq #0, d1
-	move.w records.Entry.Length(a3), d1
-	lea VIEW_RESULT(sp), a1
-	jsr lexical.copyName
-	movem.l (sp)+, d0-d1/a0-a1
+	jsr lexical.namePath
 	bne.w missing
-	movea.l sp, a1
-	movea.l a2, a0
-	move.l d6, d0
-compare
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_COMPARE_BYTES, #1
-	moveq #0, d1
-	move.b (a0)+, d1
-	bsr.w fold
-	move.w d1, d2
-	move.b (a1)+, d1
-	bsr.w fold
-	cmp.b d1, d2
+	cmp.l (sp), d1
 	bne.w next
-	subq.l #1, d0
-	bne.w compare
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HITS, #1
 	.HOTSPOT_LEAVE #HOTSPOT_LOOKUP_CHAIN
-	adda.w #layout.NAME_BYTES, sp
+	addq.l #4, sp
 	moveq #0, d0
 	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_LOOKUP
 	rts
@@ -166,7 +159,7 @@ next
 missing
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_MISSES, #1
 	.HOTSPOT_LEAVE #HOTSPOT_LOOKUP_CHAIN
-	adda.w #layout.NAME_BYTES, sp
+	addq.l #4, sp
 	moveq #1, d0
 	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_LOOKUP
 	rts

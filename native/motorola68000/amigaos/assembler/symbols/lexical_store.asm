@@ -1,21 +1,23 @@
-; Copied lexical rows: bounded spelling backing and resident entry chunks.
+; Copied lexical rows with interned name paths and resident entry chunks.
 ; @opforge-owner: opforge.assembler.symbols.lexical_store
 	.module opforge.assembler.symbols.lexical_store
 	.cpu 68020
 	.use opforge.platform.memory as memory
 	.use opforge.platform.paged_store as pager
 	.use opforge.assembler.symbols.binding_records as records
+	.use opforge.assembler.symbols.name_paths as paths
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
 Bridge	.struct
 Hash	.word ?  ; folded spelling hash; bucket masks use at most fourteen bits
 Next	.word ?  ; resident source-name bucket link, index+1; zero ends a chain
-Name	.long ?  ; dense name-pager offset for this canonical lexical identity
+Path	.long ?  ; shared folded path for this lexical identity
+Case	.long ?  ; optional original-casing mask ID
 	.endstruct
-BRIDGE_BYTES = Bridge.Name+4
+BRIDGE_BYTES = Bridge.Case+4
 State	.struct
 Bridge	.res memory.Block.Used+4
-Names	.res pager.STATE_BYTES
+Names	.res paths.STATE_BYTES
 Entries	.res pager.STATE_BYTES  ; dense semantic rows retain the pager's RAM policy
 Count	.long ?
 Failure	.long ?  ; sticky: lookup absence must not swallow storage errors
@@ -23,14 +25,14 @@ NamesRetired	.long ?
 	.endstruct
 STATE_BYTES = State.NamesRetired+4
 LIMIT = 65535
-NAME_LIMIT = LIMIT*(records.NAME_BYTES-1)
+NAME_LIMIT = paths.TEXT_LIMIT
 ENTRY_LIMIT = LIMIT*records.ENTRY_BYTES
 NAME_BUDGET = 65536; spelling payload only; entries remain resident through release
 CONFIGURATION_NAME_BUDGET = 1048576
 	.section code, kind=code
 	.pub
 ; A0=zero/live RAM State,A1=DOS,A2=scratch parent. D0/CCR=status; others kept.
-; Attach spelling backing without changing prior lexical identities or bytes.
+; Attach text backing without changing prior lexical identities or bytes.
 ; Entries keep their existing RAM chunks, bounded logically by ENTRY_LIMIT.
 configure	.block
 	move.l #NAME_BUDGET, d0
@@ -49,10 +51,9 @@ configureConfiguration	.block
 configureNames	.block
 	movem.l d1/a0-a3, -(sp)
 	movea.l a0, a3
-	move.l #NAME_LIMIT, State.Names+pager.State.Limit(a3)
 	move.l #ENTRY_LIMIT, State.Entries+pager.State.Limit(a3)
 	lea State.Names(a3), a0
-	jsr pager.configureAdaptive
+	jsr paths.configure
 	movem.l (sp)+, d1/a0-a3
 	bra.w status
 	.bend  ; configureNames
@@ -64,7 +65,7 @@ reserve	.block
 	movem.l d1/a0, -(sp)
 	cmpi.l #LIMIT, d0
 	bhi.w bad
-	lsl.l #3, d0
+	mulu.w #BRIDGE_BYTES, d0
 	lea State.Bridge(a0), a0
 	move.l #LIMIT*BRIDGE_BYTES, d1
 	jsr memory.reserveBounded
@@ -96,7 +97,7 @@ appendName	.block
 	addq.l #1, d0
 	bsr.w reserve
 	bne.w bad
-	; Hash before append can move/evict the caller's borrowed spelling payload.
+	; Keep the source-name bucket hash independent of the path ID.
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES, d7
 	movea.l a1, a3
 	move.l d7, d2
@@ -117,13 +118,13 @@ folded
 	subq.l #1, d2
 	bne.w hash
 	lea State.Names(a6), a0
-	move.l #NAME_LIMIT, pager.State.Limit(a0)
 	move.l d7, d0
-	jsr pager.append
+	jsr paths.intern
 	bne.w bad
-	lsl.l #3, d6
+	mulu.w #BRIDGE_BYTES, d6
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
-	move.l d1, Bridge.Name(a2, d6.l)
+	move.l d1, Bridge.Path(a2, d6.l)
+	move.l d2, Bridge.Case(a2, d6.l)
 	move.w d4, Bridge.Hash(a2, d6.l)
 	moveq #0, d0
 	bra.w done
@@ -154,17 +155,19 @@ appendEntry	.block
 	jsr pager.append
 	bne.w bad
 	move.l d6, d0
-	lsl.l #3, d0
+	mulu.w #BRIDGE_BYTES, d0
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
 	; Shared-name proxies have no private spelling/hash and never join buckets.
 	cmp.l records.Entry.Name(a1), d6
 	beq.w ownName
 	clr.w Bridge.Hash(a2, d0.l)
+	clr.l Bridge.Path(a2, d0.l)
+	clr.l Bridge.Case(a2, d0.l)
 ownName
 	clr.w Bridge.Next(a2, d0.l)
 	addq.l #1, State.Count(a6)
 	move.l State.Count(a6), d0
-	lsl.l #3, d0
+	mulu.w #BRIDGE_BYTES, d0
 	move.l d0, State.Bridge+memory.Block.Used(a6)
 	move.l d6, d0
 	movea.l a6, a0
@@ -263,10 +266,43 @@ done
 	bra.w status
 	.bend  ; setBucketNext
 
-; A0=State,A1=NAME_BYTES buffer,D0=canonical lexical identity,D1=length.
+; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=interned path or zero.
+; Existing prefixes also have path IDs. A caller finds bindings separately.
+findPath	.block
+	movem.l a0, -(sp)
+	tst.l State.NamesRetired(a0)
+	bne.w bad
+	lea State.Names(a0), a0
+	jsr paths.find
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a0
+	bra.w status
+	.bend  ; findPath
+
+; A0=State,D0=canonical lexical identity. D0/CCR=status,D1=folded path.
+namePath	.block
+	movem.l a2/a6, -(sp)
+	movea.l a0, a6
+	tst.l State.NamesRetired(a6)
+	bne.w bad
+	bsr.w row
+	bne.w done
+	move.l Bridge.Path(a2), d1
+	bne.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a2/a6
+	bra.w status
+	.bend  ; namePath
+
+; A0=State,A1=buffer,D0=canonical lexical identity,D1=full or prefix length.
 ; D0/CCR=status; others kept. Includes a newly written zero terminator.
 copyName	.block
-	movem.l d1/d7/a0/a2/a6, -(sp)
+	movem.l d1-d2/d7/a0/a2/a6, -(sp)
 	movea.l a0, a6
 	tst.l State.NamesRetired(a6)
 	bne.w bad
@@ -277,18 +313,16 @@ copyName	.block
 	bhi.w bad
 	bsr.w row
 	bne.w done
-	move.l Bridge.Name(a2), d1
+	move.l Bridge.Path(a2), d1
+	move.l Bridge.Case(a2), d2
 	lea State.Names(a6), a0
 	move.l d7, d0
-	jsr pager.copy
-	bne.w done
-	clr.b 0(a1, d7.l)
-	moveq #0, d0
+	jsr paths.copy
 	bra.w done
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1/d7/a0/a2/a6
+	movem.l (sp)+, d1-d2/d7/a0/a2/a6
 	bra.w status
 	.bend  ; copyName
 
@@ -299,25 +333,25 @@ check	.block
 	rts
 	.bend  ; check
 
-; A0=State. Release only spelling payloads; entries and canonical IDs survive.
+; A0=State. Release name paths and component text. Semantic entries survive.
 ; Registers kept; CCR unspecified. Repeated retirement is safe.
 retireNames	.block
 	movem.l d0/a0-a1, -(sp)
 	movea.l a0, a1
 	lea State.Names(a1), a0
-	jsr pager.cleanup
+	jsr paths.release
 	move.l #1, State.NamesRetired(a1)
 	movem.l (sp)+, d0/a0-a1
 	rts
 	.bend  ; retireNames
 
-; A0=State. Release both independent pagers and bridge, then zero the State.
+; A0=State. Release names, entry pages and bridge, then zero the State.
 ; All registers kept; CCR unspecified. Safe after partial configuration/failure.
 release	.block
 	movem.l d0/a0-a1, -(sp)
 	movea.l a0, a1
 	lea State.Names(a1), a0
-	jsr pager.cleanup
+	jsr paths.release
 	lea State.Entries(a1), a0
 	jsr pager.cleanup
 	lea State.Bridge(a1), a0
@@ -345,7 +379,7 @@ done
 row	.block
 	cmp.l State.Count(a6), d0
 	bhs.w bad
-	lsl.l #3, d0
+	mulu.w #BRIDGE_BYTES, d0
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
 	adda.l d0, a2
 	moveq #0, d0

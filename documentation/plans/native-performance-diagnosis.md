@@ -113,6 +113,56 @@ in 263 guest seconds. The warm build reused all 222 in 9 guest seconds. Both
 phases exited zero, matched the live 428,008-byte Rust Hunk
 (`fnv1a64:ba515f137c11305e`) and left scratch empty.
 
+## Numeric lexical paths
+
+Native now keeps folded name components and casing masks separately from its
+resident path nodes. Ordinary lexical lookup compares path IDs. Text consumers
+can reconstruct an original spelling or its requested prefix. The current
+`.ofm` writer uses this reader to emit the preserved spelling.
+[Lexical storage contract](native-module-interfaces.md#bounded-consumer-access)
+
+The candidate's own 349-file release source (`fnv1a64:c86817d9091842b9`) passed
+on the maintained 8 MiB FS-UAE 68020 with installed Workbench 47.2, a 64 KiB
+stack, external packages and default disk capture. The cold build rebuilt
+223 modules in 304 guest seconds. The warm build reused all 223 in 9 seconds.
+Both exited zero, matched the live 429,416-byte Rust Hunk
+(`fnv1a64:b6e14bf3583d441f`) and left scratch empty. Focused native probes
+passed for case folding, name prefixes, shared aliases, text-page growth,
+and pager allocation failure.
+
+The matched 8 MiB comparison used the previous whole-interface checkpoint
+(`7b761f7a`) and the same frozen 348-file workload, external packages, probe
+defines and FS-UAE settings. Both variants matched the live 427,472-byte
+Rust Hunk and produced byte-identical `.ofm` files for all 222 modules.
+
+| 8 MiB metric | Whole-interface checkpoint | Numeric lexical paths |
+| --- | ---: | ---: |
+| Cold guest time | 263 s | 301 s |
+| Warm guest time | 9 s | 9 s |
+| Cold name scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B |
+| Cold name scratch writes | 290 / 2,163,604 B | 225 / 35,445 B |
+| Cold tracked heap peak | 4,947,568 B | 5,111,200 B |
+| Warm tracked heap peak | 2,150,792 B | 2,163,104 B |
+
+Source scratch and object transfer counts were identical. The binding and
+raw-record stage grew from 156.22 to 187.60 seconds at the same call count.
+The current binding path hashes the entire name to enter its lexical hash
+chain and then resolves the individual components for ID comparison.
+Owner-qualified callers can also reconstruct dotted prefixes before lookup.
+The instrumentation times the stage as a whole and does not isolate those
+individual operations. FS-UAE mounts scratch through the host filesystem,
+so the guest transfer savings and the observed cold timing regression quantify
+different costs.
+
+An offline count over the same 222 stored objects compared separate
+prefix-first and leaf-first tries per object. The 27,538 stored export,
+member, binding and output-symbol names produced 20,711 prefix-first nodes
+and 89,905 leaf-first nodes. With already-resolved components, a model using
+binary search in each child range averaged 2.37 comparisons per step in
+prefix order and 1.96 in leaf order. In prefix order, 53.8% of steps had one
+child. These counts describe the stored corpus and exclude component text
+resolution, insertion and elapsed time.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

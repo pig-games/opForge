@@ -268,31 +268,40 @@ measure how often the same block crosses the disk boundary.
 
 ### Numeric qualified names
 
-Intern each distinct ASCII-folded name component once. A qualified name is a
-short sequence of component IDs. In the live registry, share common prefixes
-with a table keyed by `(parent path ID, component ID)`. For example,
+Native's live lexical registry interns each distinct ASCII-folded name
+component and shares common prefixes in a table keyed by
+`(parent path ID, component ID)`. For example,
 `opforge.assembler.prepare` and `opforge.assembler.symbols` share the node for
-`opforge.assembler`. Store a path ID on each symbol and compare IDs during
-resolution. Use 16-bit IDs where counts are proven to fit, with a checked
-representation for larger tables. Measure both component and path counts
-before choosing the layout.
+`opforge.assembler`. A lexical name points to its final path node, and the
+resolver compares path IDs after looking up the query's components. Internal
+component and path IDs are 32-bit because a scope can need more nodes than its
+65,535 lexical entries. Measure their counts before choosing a stored width.
 
-The current resolver already folds ASCII case. Keep one lowercase string per
-component and fold the source bytes when interning or looking up a component.
-Preserve the casing selected for output by the existing binding, including
-names whose first lexical occurrence precedes their declaration.
-Measure an optional original string against compact ASCII case information.
-Reconstruct dotted text at boundaries that take text, including the current
-`.ofm` writer and diagnostics. Keep encoding names and case-sensitive layout
-names in their own domains. Consumer aliases, lexical precedence and the
-distinction between an authored qualifier and an implicit module prefix belong
-to bindings.
+Each component stores one lowercase string. A shared bit mask records the
+uppercase positions needed to recover the spelling selected by each lexical
+binding. The reader reconstructs dotted text for boundaries including the
+current `.ofm` writer and diagnostics. Encoding names retain a separate binding
+namespace, and case-sensitive layout names retain their own representation.
+Consumer aliases, lexical precedence and the difference between an authored
+qualifier and an implicit module prefix belong to bindings.
 
-Test the live registry against the existing `.ofm` format first. If the format
-then limits interface I/O, try a contiguous dictionary, path index, and
-metadata block in `.ofm`. Persist object-local IDs and translate when a
-provider enters a build. Measure name resolution, retained memory and DOS
-transfers independently of module acquisition and retirement.
+A stored dictionary can extend this representation to `.ofm`. Test a
+contiguous dictionary, path index and metadata block. Persist object-local IDs
+and translate when a provider enters a build. Measure name resolution, retained
+memory and DOS transfers independently of module acquisition and retirement.
+Listings can render normalized symbol names from the dictionary. Where a
+diagnostic needs authored case, a physical source span can recover it. Generated
+names and imported objects also need a spelling when no physical span exists.
+Keep their presentation policy with the diagnostic or stored interface.
+
+For stepwise lookup, keep each parent's children together in component order.
+An authored qualified name can walk from its first component to its last.
+When a caller already knows the parent path ID, it can start with the next
+component. Test a direct comparison for a single child and a binary search
+for a larger range. Frozen object directories can sort those ranges during
+publication. Measure mutable scope insertion separately. Use the same
+component resolution and binding rules when timing search policies.
+[Prefix and leaf layout counts](native-performance-diagnosis.md#numeric-lexical-paths)
 
 ## Core features and limits
 

@@ -511,13 +511,25 @@ Imports: `opforge.assembler.driver`, `opforge.cli.arguments`, `opforge.cli.input
 
 Source: `native/motorola68000/amigaos/assembler/symbols/lexical_store.asm`
 
-Entry: `configure`. Static routines: 17. Possible imports: 4. Section declarations: `code`.
+Entry: `configure`. Static routines: 19. Possible imports: 5. Section declarations: `code`.
 
 Literal include closure (2 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`.
 
-Routines: `configure`, `configureConfiguration`, `configureNames`, `reserve`, `appendName`, `appendEntry`, `readEntry`, `writeEntry`, `bucket`, `setBucketNext`, `copyName`, `check`, `retireNames`, `release`, `status`, `row`, `copyEntry`.
+Routines: `configure`, `configureConfiguration`, `configureNames`, `reserve`, `appendName`, `appendEntry`, `readEntry`, `writeEntry`, `bucket`, `setBucketNext`, `findPath`, `namePath`, `copyName`, `check`, `retireNames`, `release`, `status`, `row`, `copyEntry`.
 
-Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.assembler.symbols.binding_records`, `opforge.debug.hotspot_profile`.
+Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.assembler.symbols.binding_records`, `opforge.assembler.symbols.name_paths`, `opforge.debug.hotspot_profile`.
+
+## `opforge.assembler.symbols.name_paths`
+
+Source: `native/motorola68000/amigaos/assembler/symbols/name_paths.asm`
+
+Entry: `intern`. Static routines: 12. Possible imports: 3. Section declarations: `code`.
+
+Literal include closure (0 files): (none).
+
+Routines: `configure`, `intern`, `find`, `copy`, `release`, `parse`, `blob`, `pair`, `nodeAt`, `head`, `addNode`, `growBuckets`.
+
+Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`, `opforge.platform.paged_store`.
 
 ## `opforge.assembler.output.artifacts`
 

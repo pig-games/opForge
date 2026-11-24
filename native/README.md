@@ -114,10 +114,10 @@ link and write outputs. An unchanged invocation is therefore still a real build.
 The disk registry can keep complete, validated module interfaces from those
 objects so imports can resolve from memory. It keeps a bounded set on
 small systems and uses spare Fast RAM for more interfaces.
-Native builds automatically use spare Fast RAM for frequently reread symbol
-spellings. The spelling pager keeps additional pages resident and writes them
-to scratch on eviction. The bounded policy applies when little free Fast RAM
-is available. See [capture storage](../documentation/plans/native-lazy-preparation.md#storage-policies).
+During assembly, Native resolves symbol names through interned component and
+path IDs. The name pager stores shared component text and masks for original
+case. Spare Fast RAM allows it to retain more of that payload. See
+[capture storage](../documentation/plans/native-lazy-preparation.md#storage-policies).
 
 Deleting `build/ofm` clears the persistent module cache; `--rebuild` bypasses reuse.
 `--rebuild` also bypasses preparation reuse. The rejected completed-build

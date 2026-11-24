@@ -3,14 +3,16 @@
 	.module opforge.tests.assembler.lexical_store_probe
 	.cpu 68020
 	.use opforge.assembler.symbols.lexical_store as store
+	.use opforge.assembler.symbols.name_paths as paths
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
 	.use opforge.platform.paged_store as pager
 OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
-; Private entry/name payload exceeds the prepared-source store's old 3 MiB cap.
+; Repeated long names exercise interning independently of dense entry growth.
 COUNT = 12000
 NAME_LENGTH = 255
+MIXED_LENGTH = 11
 ENTRIES_PER_PAGE = pager.PAGE_BYTES/records.ENTRY_BYTES
 ENTRY_PAGES = (COUNT+ENTRIES_PER_PAGE-1)/ENTRIES_PER_PAGE
 ENTRY_CAPACITY = ENTRY_PAGES*pager.PAGE_BYTES
@@ -29,6 +31,10 @@ run	.block
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
+	bsr.w foldedPaths
+	bne.w finish
+	lea State, a0
+	jsr store.release
 	lea Name, a1
 	move.w #NAME_LENGTH-1, d0
 fillName
@@ -54,8 +60,8 @@ fillName
 	jsr store.configure
 	bne.w finish
 	; Keep the bounded paging control independent of the guest RAM profile.
-	clr.l store.State.Names+pager.State.AdaptiveLimit(a0)
-	cmpi.l #store.NAME_LIMIT, store.State.Names+pager.State.Limit(a0)
+	clr.l store.State.Names+paths.State.Text+pager.State.AdaptiveLimit(a0)
+	cmpi.l #store.NAME_LIMIT, store.State.Names+paths.State.Text+pager.State.Limit(a0)
 	bne.w finish
 	moveq #1, d6
 append
@@ -77,12 +83,13 @@ append
 	cmpi.l #COUNT, d6
 	blo.w append
 	; Names retain bounded backing; every dense semantic row remains resident.
-	; Prior RAM row0 keeps its identity when only spelling backing attaches.
-	cmpi.l #COUNT*NAME_LENGTH, store.State.Names+pager.State.LogicalUsed(a0)
-	bne.w finish
+	; Only 256 original spellings occur; repeated rows must not recopy text.
+	; Prior RAM row0 keeps its identity when spelling backing attaches.
+	cmpi.l #256*NAME_LENGTH, store.State.Names+paths.State.Text+pager.State.LogicalUsed(a0)
+	bhi.w finish
 	cmpi.l #COUNT*records.ENTRY_BYTES, store.State.Entries+pager.State.LogicalUsed(a0)
 	bne.w finish
-	cmpi.l #store.NAME_BUDGET, store.State.Names+pager.State.Reserved(a0)
+	cmpi.l #store.NAME_BUDGET, store.State.Names+paths.State.Text+pager.State.Reserved(a0)
 	bhi.w finish
 	tst.l store.State.Entries+pager.State.Configured(a0)
 	bne.w finish
@@ -195,7 +202,7 @@ read
 	bne.w finish
 	; The numeric post-binding frontier retires names while entries remain valid.
 	jsr store.retireNames
-	tst.l store.State.Names+pager.State.Reserved(a0)
+	tst.l store.State.Names+paths.State.Text+pager.State.Reserved(a0)
 	bne.w finish
 	move.l #COUNT-1, d0
 	lea Entry, a1
@@ -237,10 +244,114 @@ done
 	tst.l d0
 	rts
 	.bend  ; run
+
+	.priv
+; Exercise folded identity independently of the long-name residency workload.
+; D0/CCR=status; D1-D6/A0-A4 scratch. State is released by the caller.
+foldedPaths	.block
+	lea State, a0
+	lea MixedName, a4
+	moveq #0, d6
+	moveq #0, d4
+appendCase
+	movea.l a4, a1
+	moveq #MIXED_LENGTH, d0
+	move.l d6, d1
+	jsr store.appendName
+	bne.w bad
+	lea Entry, a1
+	move.l d1, records.Entry.Name(a1)
+	move.w #MIXED_LENGTH, records.Entry.Length(a1)
+	clr.w records.Entry.Target(a1)
+	move.l d6, d0
+	jsr store.appendEntry
+	bne.w bad
+	move.l d6, d0
+	jsr store.namePath
+	bne.w bad
+	tst.l d1
+	beq.w bad
+	tst.l d6
+	beq.w firstPath
+	cmp.l d4, d1
+	bne.w bad
+	bra.w copyCase
+firstPath
+	move.l d1, d4
+copyCase
+	move.l d6, d0
+	moveq #MIXED_LENGTH, d1
+	lea Copy, a1
+	jsr store.copyName
+	bne.w bad
+	movea.l a4, a2
+	movea.l a1, a3
+	moveq #MIXED_LENGTH, d2
+compareCase
+	move.b (a2)+, d3
+	cmp.b (a3)+, d3
+	bne.w bad
+	dbra d2, compareCase
+	movea.l a4, a1
+	moveq #MIXED_LENGTH, d0
+	jsr store.findPath
+	bne.w bad
+	cmp.l d4, d1
+	bne.w bad
+	adda.w #MIXED_LENGTH+1, a4
+	addq.l #1, d6
+	cmpi.l #2, d6
+	blo.w appendCase
+	; Empty dot components and edge dots remain part of the identity.
+	lea NoLeadingDot, a1
+	moveq #MIXED_LENGTH-1, d0
+	jsr store.findPath
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	lea NoTrailingDot, a1
+	moveq #MIXED_LENGTH-1, d0
+	jsr store.findPath
+	bne.w bad
+	tst.l d1
+	beq.w bad
+	cmp.l d4, d1  ; The shorter name already exists as a distinct prefix.
+	beq.w bad
+	lea NoEmptyPart, a1
+	moveq #MIXED_LENGTH-1, d0
+	jsr store.findPath
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	; Qualified import routing can ask for a prefix within a component.
+	moveq #0, d0
+	moveq #7, d1
+	lea Copy, a1
+	jsr store.copyName
+	bne.w bad
+	lea MixedName, a2
+	moveq #6, d2
+prefixBytes
+	cmpm.b (a1)+, (a2)+
+	bne.w bad
+	dbra d2, prefixBytes
+	tst.b (a1)
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; foldedPaths
 	.endsection
 	.section data, kind=data
 DosName	.byte "dos.library", 0
 Scratch	.byte "Work:", 0
+MixedName	.byte ".Mix..Part.", 0
+	.byte ".mIX..pART.", 0
+NoLeadingDot	.byte "Mix..Part.", 0
+NoTrailingDot	.byte ".Mix..Part", 0
+NoEmptyPart	.byte ".Mix.Part.", 0
 	.endsection
 	.section bss, kind=bss
 	.align 4

@@ -340,29 +340,35 @@ One cold/warm pair per revision ran on the same physical A6000, with about
 defines used in the 8 MiB FS-UAE comparison. The common input fingerprint was
 `c7188e6223928cfef1fac145f539829b41ae368fbfbefb23553ee8702ac0dba1`.
 Every cold run rebuilt 222 objects and every warm run reused all 222. The
-captured Hunks matched the 427,472-byte Rust oracle in both phases for all
-three revisions. All 222 captured `.ofm` files were byte-identical across
-revisions.
+captured Hunks matched the 427,472-byte Rust oracle in both phases on all
+four revisions. The captured `.ofm` sets also matched byte for byte, including
+the numeric-consumer run against its exact FS-UAE bundle.
 
-| Physical A6000 metric | Main `c2c0b6c9` | Whole-interface `a54b9030` | Numeric binder `83d9bdc5` |
-| --- | ---: | ---: | ---: |
-| Cold guest elapsed | 550 s | 351 s | 388 s |
-| Warm guest elapsed | 27 s | 10 s | 10 s |
-| Cold binding and raw records | 309.09 s | 192.04 s | 220.31 s |
-| Cold source I/O and other | 185.03 s | 116.25 s | 124.74 s |
-| Cold lexical scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B | 0 / 0 B |
-| Cold interface range reads | 31,606 / 581,463,640 B | 0 / 0 B | 0 / 0 B |
-| Warm interface range reads | 9,071 / 127,234,676 B | 0 / 0 B | 0 / 0 B |
+| Physical A6000 metric | Main `c2c0b6c9` | Whole-interface `a54b9030` | Numeric binder `83d9bdc5` | Numeric consumers `a901f240` |
+| --- | ---: | ---: | ---: | ---: |
+| Cold guest elapsed | 550 s | 351 s | 388 s | 367 s |
+| Warm guest elapsed | 27 s | 10 s | 10 s | 14 s |
+| Cold binding and raw records | 309.09 s | 192.04 s | 220.31 s | 196.18 s |
+| Warm binding and raw records | 7.52 s | 5.06 s | 5.11 s | 6.82 s |
+| Cold source I/O and other | 185.03 s | 116.25 s | 124.74 s | 124.35 s |
+| Cold lexical scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B | 0 / 0 B | 0 / 0 B |
+| Cold interface range reads | 31,606 / 581,463,640 B | 0 / 0 B | 0 / 0 B | 0 / 0 B |
+| Warm interface range reads | 9,071 / 127,234,676 B | 0 / 0 B | 0 / 0 B | 0 / 0 B |
 
 Whole-interface took 199 fewer cold seconds than main, a 36% reduction.
-The two optimized branches recorded identical transfer counts and byte totals
+The three optimized revisions recorded identical transfer counts and byte totals
 for all measured owners in both phases, including 211 whole-interface reads
-in each phase. The numeric binder took 37 more cold seconds than
-whole-interface, with 28.27 seconds in binding and raw records and another
-8.49 seconds in the source I/O and other stage. The stage clocks cover the
-work in those regions and the transfer totals count logical DOS traffic.
-The subsequent numeric import routing change (`244ba959`) has emulator
-measurements below. Its hardware time remains open.
+in each phase. Cold capture made 2,397 reads totaling 73,843,384 bytes and
+1,521 writes totaling 45,893,452 bytes. The numeric binder took 37 more cold
+seconds than whole-interface, with 28.27 seconds in binding and raw records
+and another 8.49 seconds in the source I/O and other stage. Numeric consumers
+recovered 21 cold seconds and 24.13 seconds in binding compared with that binder.
+Against whole-interface, the 16-second cold gap includes 4.14 seconds in
+binding and 8.10 in source I/O and other work. Warm is four seconds longer,
+including 1.76 seconds in binding and 0.99 in module discovery, with the same
+stage entry counts. The stage clocks cover the work in those regions and the
+transfer totals count logical DOS traffic. Each hardware comparison has one
+sample per revision.
 
 ### Paired profiles of the optimized branches
 
@@ -539,6 +545,8 @@ files. Each cold run rebuilt 222 objects and each warm run reused 222.
 The scratch byte counters are 32-bit totals and can wrap on this workload.
 The read call counts give a direct comparison at this scale. The candidate
 kept the acquisition schedule and performed zero warm scratch reads.
+The exact A6000 bundle, with per-owner transfer counters, ran in 229 / 9
+seconds on 8 MiB FS-UAE. On the physical A6000 it ran in 367 / 14 seconds.
 
 The uninstrumented release self-built its own 347-file source on the same
 8 MiB setup in 226 seconds cold and 9 seconds warm. It rebuilt and reused

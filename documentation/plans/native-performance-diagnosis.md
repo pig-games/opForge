@@ -681,6 +681,34 @@ outputs matched the 430,612-byte bootstrap and live Rust Hunk
 (`fnv1a64:a21bfc41d96b04a4`). The source manifest was
 `fnv1a64:0c5ad6d8d183bb7f`.
 
+### Time in the assembly engine
+
+The same frozen 348-file workload ran on unrestricted 68020 FS-UAE with
+74 MiB total RAM and the `6e3babc4` executable as the baseline. A temporary
+diagnostic overlay reused the existing MEMD E-clock detail scopes. The
+probe-disabled executable matched the release bootstrap byte for byte.
+Cold rebuilt 222 module objects and warm reused all 222. Both outputs
+matched the 427,472-byte live Rust Hunk and all 222 objects matched the
+baseline. The timed pair took 193 s cold and 6 s warm.
+
+| Measured scope | Cold | Warm |
+| --- | ---: | ---: |
+| Shared engine sizing and layout | 15.330 s | 0.072 s |
+| Shared engine final emission | 17.630 s | 0.689 s |
+| **Sizing and emission combined** | **32.960 s** | **0.761 s** |
+| Assembly session release | 0.009 s | 0.0001 s |
+| Private module object construction after emission | 1.393 s | 0 s |
+| Module publication and persistence | 0.286 s | 0.265 s |
+| Final Hunk artifact writing | 0.015 s | 0.014 s |
+
+The cold engine ran once for every private module and once for the root.
+Warm ran the root alone. The existing 50 Hz driver clock measured the
+root assembly and link interval at 0.78 s cold and 0.76 s warm. That
+interval overlaps the root's sizing and emission above. The driver calls
+private module assembly during source preparation, so its preparation
+clock includes the private backend work. The separate root section
+selection sizing path had zero calls in this workload.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

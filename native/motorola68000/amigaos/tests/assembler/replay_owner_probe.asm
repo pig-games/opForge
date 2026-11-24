@@ -74,6 +74,9 @@ captureNext
 	adda.w #LINE_BYTES, a4
 	bra.w captureNext
 captured
+	move.l #31, ExitCode
+	bsr.w regionLookup
+	bne.w cleanup
 	move.l #29, ExitCode
 	bsr.w relocateCapturedStorage
 	bne.w cleanup
@@ -239,6 +242,80 @@ done
 	move.l ExitCode, d0
 	rts
 	.bend  ; entry
+
+; A following region can reuse the scan result. An empty region at the
+; boundary, a rewind, and an earlier region extended by nested acquisition
+; must still resolve in directory order.
+regionLookup	.block
+	lea HintCaptures, a0
+	moveq #1, d1
+	moveq #0, d2
+	jsr captures.newRegion
+	bne.w done
+	bsr.w appendFixture
+	bne.w done
+	move.l HintCaptures+captures.State.Bytes, d5
+	lea HintCaptures, a0
+	moveq #2, d1
+	moveq #0, d2
+	jsr captures.newRegion
+	bne.w done
+	moveq #3, d1
+	jsr captures.newRegion
+	bne.w done
+	bsr.w appendFixture
+	bne.w done
+	move.l d5, d1
+	moveq #3, d2
+	bsr.w expectRegion
+	bne.w done
+	addq.l #2, d1
+	bsr.w expectRegion
+	bne.w done
+	moveq #0, d1
+	moveq #1, d2
+	bsr.w expectRegion
+	bne.w done
+	move.l d5, d1
+	moveq #2, d2
+	bsr.w expectRegion
+	bne.w done
+	lea HintCaptures, a0
+	moveq #0, d1
+	jsr captures.select
+	bne.w done
+	bsr.w appendFixture
+	bne.w done
+	move.l d5, d1
+	addq.l #2, d1
+	moveq #1, d2
+	bsr.w expectRegion
+done
+	lea HintCaptures, a0
+	jsr captures.cleanup
+	tst.l d0
+	rts
+	.bend  ; regionLookup
+
+appendFixture	.block
+	lea Captures+captures.State.Line, a0
+	move.l memory.Block.Used(a0), d0
+	movea.l memory.Block.Pointer(a0), a1
+	lea HintCaptures, a0
+	jmp captures.append
+	.bend  ; appendFixture
+
+; D1=offset,D2=expected file. D0/CCR=status. D1/D2 preserved.
+expectRegion	.block
+	lea HintCaptures, a0
+	jsr captures.locate
+	bne.w done
+	cmp.l capture.Region.File(a0), d2
+	beq.w done  ; D0 is still zero
+	moveq #1, d0
+done
+	rts
+	.bend  ; expectRegion
 
 ; Move every resident capture chunk while its old allocation is still live.
 ; Transfer the replacement descriptor only after byte comparison, then free the
@@ -457,6 +534,7 @@ PackageEnd
 Relocated	.res byte, memory.Block.Used+4
 Original	.res byte, memory.Block.Used+4
 Captures	.res byte, captures.STATE_BYTES
+HintCaptures	.res byte, captures.STATE_BYTES
 CaptureRole	.res byte, ROLE_BYTES
 Root	.res byte, ROLE_BYTES
 Private	.res byte, ROLE_BYTES

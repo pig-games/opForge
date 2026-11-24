@@ -15,8 +15,10 @@ Current	.long ?
 Bytes	.long ?
 Line	.res memory.Block.Used+4
 Request	.res capture.FRAME_BYTES
+HintRow	.long ?  ; cached directory byte offset plus one
+HintOffset	.long ?  ; lowest offset proved by the ordered scan
 	.endstruct
-STATE_BYTES = State.Request+capture.FRAME_BYTES
+STATE_BYTES = State.HintOffset+4
 	.section code, kind=code
 	.pub
 ; A0=State,D1=file,D2=derived binding. D0/CCR=status; others preserved.
@@ -123,6 +125,7 @@ beginExtent	.block
 	clr.l State.Regions+memory.Block.Used(a0)
 	clr.l State.Count(a0)
 	clr.l State.Current(a0)
+	clr.l State.HintRow(a0)
 	bra.w newRegion
 	.bend  ; beginExtent
 
@@ -202,6 +205,8 @@ append	.block
 	jsr store.append
 	bne.w done
 	move.l d3, State.Bytes(a2)
+	; A resumed acquisition can extend an earlier region across the hint.
+	clr.l State.HintRow(a2)
 	mulu.w #capture.REGION_BYTES, d2
 	movea.l State.Regions+memory.Block.Pointer(a2), a0
 	adda.l d2, a0
@@ -220,15 +225,27 @@ done
 ; Nonempty regions match [Base,End); an empty region matches only its file.
 locate	.block
 	movem.l d3/a1, -(sp)
-	move.l State.Count(a0), d3
-	movea.l State.Regions+memory.Block.Pointer(a0), a0
+	movea.l a0, a1
+	move.l State.HintRow(a1), d0
+	beq.w scan
+	; All earlier regions were skipped at HintOffset. Their ends and any
+	; empty matches at that offset cannot win at a strictly higher offset.
+	cmp.l State.HintOffset(a1), d1
+	bls.w scan
+	movea.l State.Regions+memory.Block.Pointer(a1), a0
+	lea -1(a0, d0.l), a0
+	cmp.l capture.Region.End(a0), d1
+	blo.w good
+scan
+	move.l State.Count(a1), d3
+	movea.l State.Regions+memory.Block.Pointer(a1), a0
 next
 	tst.l d3
 	beq.w bad
 	cmp.l capture.Region.Base(a0), d1
 	blo.w bad
 	cmp.l capture.Region.End(a0), d1
-	blo.w good
+	blo.w found
 	bne.w advance
 	cmp.l capture.Region.Base(a0), d1
 	bne.w advance
@@ -238,6 +255,13 @@ advance
 	adda.w #capture.REGION_BYTES, a0
 	subq.l #1, d3
 	bra.w next
+found
+	move.l a0, d0
+	sub.l State.Regions+memory.Block.Pointer(a1), d0
+	beq.w good  ; the first row already has a direct path
+	addq.l #1, d0
+	move.l d0, State.HintRow(a1)
+	move.l d1, State.HintOffset(a1)
 good
 	moveq #0, d0
 	bra.w done
@@ -316,6 +340,7 @@ cleanup	.block
 	clr.l State.Count(a2)
 	clr.l State.Current(a2)
 	clr.l State.Bytes(a2)
+	clr.l State.HintRow(a2)
 	lea State.Request(a2), a1
 	move.w #capture.FRAME_BYTES-1, d0
 clearRequest

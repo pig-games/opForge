@@ -790,7 +790,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
                                     0,
                                     ('code',),
                                     0),
- 'opforge.assembler.source.captures': ('67c551e7786817877455e402e6e27c53d706c41f84d6493461038d1bd93c54b2', 15, 4, ('code',), 13),
+ 'opforge.assembler.source.captures': ('c7eaef275fda8ca23b14195204395894ec545e49017e4af93c61e36b92bd47fb', 15, 4, ('code',), 13),
  'opforge.assembler.source.record_sink': ('0fb1d1e95c45e8ebde246314944213a9dc8c2e020075a67ca764388353feabbb', 8, 6, ('code',), 35),
  'opforge.assembler.source.replay': ('f8e31ed233076d8c409e91c30ba288e3742e1b95ad782e1626659e7bdb76fdb9', 44, 12, ('code',), 41),
  'opforge.assembler.modules.producer': ('d5220767d60128957eee8e1fb4e6c144958052e373c162f2272b4934edbb25b4', 23, 27, ('code',), 10),

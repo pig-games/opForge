@@ -38,13 +38,17 @@ fn lexical_names_image(dir: &Path) -> (Vec<u8>, String) {
         copy_tree(&source_root, &fixture);
         let module = fixture.join("amigaos/assembler/symbols/lexical_store.asm");
         let text = fs::read_to_string(&module).unwrap();
-        let needle = "\tjsr memory.reserveBounded\n";
+        let needle = "\tmove.l #LIMIT*BRIDGE_BYTES, d1\n\tjsr memory.reserveBounded\n";
         assert_eq!(
             text.matches(needle).count(),
             1,
             "one bridge allocation boundary"
         );
-        let text = text.replacen(needle, "\tbsr.w bridgeAllocationFault\n", 1);
+        let text = text.replacen(
+            needle,
+            "\tmove.l #LIMIT*BRIDGE_BYTES, d1\n\tbsr.w bridgeAllocationFault\n",
+            1,
+        );
         let fault = r#"	.section code, kind=code
 bridgeAllocationFault .block
 	tst.l BridgeAllocationFailed

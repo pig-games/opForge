@@ -15,6 +15,7 @@ Mask	.long ?
 STATE_BYTES = State.Mask+4
 NAME_MAX = records.NAME_BYTES-1
 CASE_BYTES = (NAME_MAX+7)/8
+NODE_COUNT_LIMIT = 65535*(2*records.NAME_BYTES+1)
 TEXT_LIMIT = 65535*(NAME_MAX+CASE_BYTES)
 	.priv
 Node	.struct
@@ -25,18 +26,12 @@ Value	.long ?  ; component ID, or text offset
 	.endstruct
 NODE_BYTES = Node.Value+4
 NODE_SHIFT = 4
-NODE_LIMIT = 65535*(2*records.NAME_BYTES+1)*NODE_BYTES
+NODE_LIMIT = NODE_COUNT_LIMIT*NODE_BYTES
 TEXT_TAG = $80000000
 CASE_TAG = $c0000000
 BLOB_TAGS = $c0000000
 BUCKET_MIN = 64
 BUCKET_MAX = 16384
-Input	.struct
-Folded	.res records.NAME_BYTES
-Casing	.res CASE_BYTES
-Mixed	.long ?
-	.endstruct
-INPUT_BYTES = Input.Mixed+4
 	.section code, kind=code
 	.pub
 ; A0=State,A1=DOS,A2=parent,D0=bounded text budget. D0/CCR=status.
@@ -46,21 +41,145 @@ configure	.block
 	jmp pager.configureAdaptive
 	.bend  ; configure
 
-; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=path,D2=casing ID or zero.
-; A path or casing ID remains valid until release. Other registers preserved.
-intern	.block
-	moveq #1, d2
-	bra.w parse
-	.bend  ; intern
+; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=path. Other registers kept.
+; Add absent components and edges. Case is stored separately for new bindings.
+resolve	.block
+	move.l d3, -(sp)
+	moveq #0, d3
+	bsr.w resolveBelow
+	movem.l (sp)+, d3
+	rts
+	.bend  ; resolve
 
-; Same input as intern. D0/CCR=status,D1=path or zero. No insertion.
-find	.block
+; Same input as resolve, D3=already interned owner path or zero for root.
+resolveBelow	.block
 	move.l d2, -(sp)
-	moveq #0, d2
+	moveq #1, d2
 	bsr.w parse
 	movem.l (sp)+, d2
 	rts
+	.bend  ; resolveBelow
+
+; Same input as resolve. D0/CCR=status,D1=path or zero. No insertion.
+find	.block
+	movem.l d2-d3, -(sp)
+	moveq #0, d2
+	moveq #0, d3
+	bsr.w parse
+	movem.l (sp)+, d2-d3
+	rts
 	.bend  ; find
+
+; A0=State,D0=path,D1=new parent (zero for root),D2=expected leaf bytes.
+; D0/CCR=0 with D1=matched path or zero, 1 invalid, 2 if suffix has dots.
+; Reuse the resolved leaf component during an ancestor lookup.
+reparentLeaf	.block
+	movem.l d2-d6/a2/a6, -(sp)
+	movea.l a0, a6
+	move.l d1, d5
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Value(a2), d6
+	move.l d6, d0
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Key(a2), d4
+	bclr #31, d4
+	beq.w bad
+	cmp.l d2, d4
+	bne.w multi
+	move.l d4, d3
+	tst.l d5
+	beq.w edge
+	move.l d5, d0
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Hash(a2), d0
+	rol.l #8, d0
+	andi.l #$ff, d0
+	add.l d0, d3
+	addq.l #1, d3
+	cmpi.l #NAME_MAX, d3
+	bls.w edge
+	moveq #0, d0
+	moveq #0, d1
+	bra.w done
+edge
+	move.l d5, d0
+	move.l d6, d1
+	moveq #0, d2
+	bsr.w pair
+	bra.w done
+multi
+	moveq #2, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d6/a2/a6
+	tst.l d0
+	rts
+	.bend  ; reparentLeaf
+
+; A0=State,A1=original spelling,D0=checked length. D0/CCR=status,
+; D1=case mask ID or zero. Only newly allocated spelling rows need this.
+casing	.block
+	movem.l d2-d6/a0-a3/a6, -(sp)
+	suba.w #CASE_BYTES, sp
+	movea.l a0, a6
+	movea.l sp, a3
+	.for CASE_BYTES/4
+	clr.l (a3)+
+	.endfor
+	movea.l sp, a3
+	move.l d0, d6
+	moveq #0, d4
+	moveq #0, d5
+next
+	move.b (a1)+, d1
+	cmpi.b #'A', d1
+	blo.w folded
+	cmpi.b #'Z', d1
+	bhi.w folded
+	move.l d4, d3
+	lsr.w #3, d3
+	bset d4, 0(a3, d3.w)
+	moveq #1, d5
+folded
+	addq.l #1, d4
+	cmp.l d6, d4
+	blo.w next
+	moveq #0, d1
+	tst.l d5
+	beq.w good
+	move.l d6, d0
+	addq.l #7, d0
+	lsr.w #3, d0
+	movea.l sp, a1
+	movea.l a1, a0
+	move.l d0, d2
+	moveq #0, d5
+hash
+	moveq #0, d1
+	move.b (a0)+, d1
+	move.l d5, d3
+	lsl.l #5, d5
+	add.l d3, d5
+	add.l d1, d5
+	subq.l #1, d2
+	bne.w hash
+	moveq #1, d2
+	move.l #CASE_TAG, d3
+	bsr.w blob
+	bra.w done
+good
+	moveq #0, d0
+done
+	adda.w #CASE_BYTES, sp
+	movem.l (sp)+, d2-d6/a0-a3/a6
+	tst.l d0
+	rts
+	.bend  ; casing
 
 ; A0=State,A1=destination,D0=length,D1=path,D2=casing or zero.
 ; Reconstruct the requested prefix in its original case. D0/CCR=status.
@@ -198,134 +317,103 @@ clear
 	.bend  ; release
 
 	.priv
-; A0=State,A1=name,D0=length,D2=allow insertion. Equal folded text always
-; traverses the same path, including empty components between literal dots.
+; A0=State,A1=name,D0=length,D2=allow insertion,D3=parent path. Fold each
+; component as its bytes are consumed, then advance exactly one path edge.
 parse	.block
-	movem.l d3-d7/a0-a6, -(sp)
-	suba.w #INPUT_BYTES, sp
+	movem.l d2-d7/a0-a6, -(sp)
+	suba.w #records.NAME_BYTES, sp
 	movea.l a0, a6
-	move.l d0, d6
+	movea.l a1, a4
+	movea.l a1, a5
+	adda.l d0, a5
+	move.l a1, d6
 	move.l d2, d7
-	tst.l d6
+	move.l d3, d4
+	tst.l d0
 	beq.w bad
-	cmpi.l #NAME_MAX, d6
+	cmpi.l #NAME_MAX, d0
 	bhi.w bad
-	lea Input.Casing(sp), a3
-	.for CASE_BYTES/4
-	clr.l (a3)+
-	.endfor
-	lea Input.Casing(sp), a3
-	clr.l Input.Mixed(sp)
-	lea Input.Folded(sp), a2
-	moveq #0, d4
-fold
-	move.b (a1)+, d0
+	tst.l d4
+	beq.w start
+	move.l d0, d5
+	move.l d4, d0
+	bsr.w nodeAt
+	bne.w bad
+	move.l Node.Hash(a2), d0
+	rol.l #8, d0
+	andi.l #$ff, d0
+	addq.l #1, d0
+	sub.l d0, d6
+	add.l d5, d0
+	cmpi.l #NAME_MAX, d0
+	bhi.w bad
+start
+	movea.l sp, a2
+	moveq #0, d5
+scan
+	cmpa.l a5, a4
+	beq.w part
+	moveq #0, d0
+	move.b (a4), d0
+	cmpi.b #'.', d0
+	beq.w part
+	addq.l #1, a4
 	cmpi.b #'A', d0
 	blo.w folded
 	cmpi.b #'Z', d0
 	bhi.w folded
 	addi.b #32, d0
-	tst.l d7
-	beq.w folded
-	move.l d4, d3
-	lsr.w #3, d3
-	bset d4, 0(a3, d3.w)
-	st Input.Mixed(sp)
 folded
 	move.b d0, (a2)+
-	addq.l #1, d4
-	cmp.l d6, d4
-	blo.w fold
-	lea Input.Folded(sp), a4
-	movea.l a2, a5
-	moveq #0, d4
-start
-	movea.l a4, a3
-scan
-	cmpa.l a5, a4
-	beq.w part
-	cmpi.b #'.', (a4)
-	beq.w part
-	addq.l #1, a4
+	move.l d5, d3
+	lsl.l #5, d5
+	add.l d3, d5
+	add.l d0, d5
 	bra.w scan
 part
-	move.l a4, d0
-	sub.l a3, d0
-	movea.l a3, a1
+	move.l a2, d0
+	sub.l sp, d0
+	movea.l sp, a1
 	move.l d7, d2
 	move.l #TEXT_TAG, d3
 	bsr.w blob
 	bne.w bad
 	tst.l d1
-	beq.w missing
-	lea Input.Folded(sp), a0
+	beq.w good
 	move.l a4, d3
-	sub.l a0, d3
+	sub.l d6, d3
 	move.l d4, d0
 	bsr.w pair
 	bne.w bad
 	tst.l d1
-	beq.w missing
+	beq.w good
 	move.l d1, d4
 	cmpa.l a5, a4
-	beq.w pathReady
+	beq.w good
 	addq.l #1, a4
 	bra.w start
-pathReady
-	moveq #0, d2
-	tst.l Input.Mixed(sp)
-	beq.w good
-	lea Input.Casing(sp), a1
-	move.l d6, d0
-	addq.l #7, d0
-	lsr.w #3, d0
-	moveq #1, d2
-	move.l #CASE_TAG, d3
-	bsr.w blob
-	bne.w bad
-	move.l d1, d2
 good
-	move.l d4, d1
-	moveq #0, d0
-	bra.w done
-missing
-	moveq #0, d1
-	moveq #0, d2
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	adda.w #INPUT_BYTES, sp
-	movem.l (sp)+, d3-d7/a0-a6
+	adda.w #records.NAME_BYTES, sp
+	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; parse
 
-; A6=State,A1=bytes,D0=length,D2=allow insertion,D3=blob tag.
+; A6=State,A1=bytes,D0=length,D2=allow insertion,D3=blob tag,D5=byte hash.
 ; D0/CCR=status,D1=interned ID or zero. Other registers preserved.
 blob	.block
 	movem.l d2-d7/a0-a5, -(sp)
-	suba.w #records.NAME_BYTES, sp
 	movea.l a1, a4
 	move.l d2, d7
 	move.l d0, d6
 	move.l d3, d4
 	or.l d6, d4
-	move.l d4, d5
-	move.l d6, d0
-	beq.w hashed
-	movea.l a4, a0
-hash
-	moveq #0, d1
-	move.b (a0)+, d1
-	move.l d5, d2
-	lsl.l #5, d5
-	add.l d2, d5
-	add.l d1, d5
-	subq.l #1, d0
-	bne.w hash
-hashed
+	eor.l d4, d5
 	eori.l #$9e3779b9, d5
 	bsr.w head
 chain
@@ -340,22 +428,37 @@ chain
 	bne.w next
 	tst.l d6
 	beq.w good
-	move.l d1, d3
+	movea.l d1, a5
 	move.l Node.Value(a2), d1
-	move.l d6, d0
-	movea.l sp, a1
 	movea.l a6, a0
-	jsr pager.copy
+	jsr pager.acquire
 	bne.w bad
-	move.l d3, d1
+	cmp.l d6, d2
+	blo.w short
 	movea.l a4, a0
 	move.l d6, d0
 compare
 	cmpm.b (a0)+, (a1)+
-	bne.w next
+	bne.w mismatch
 	subq.l #1, d0
 	bne.w compare
+	movea.l a6, a0
+	move.l d3, d1
+	jsr pager.releaseView
+	bne.w bad
+	move.l a5, d1
 	bra.w good
+mismatch
+	movea.l a6, a0
+	move.l d3, d1
+	jsr pager.releaseView
+	bne.w bad
+	bra.w next
+short
+	movea.l a6, a0
+	move.l d3, d1
+	jsr pager.releaseView
+	bra.w bad
 next
 	move.l Node.Next(a2), d1
 	bra.w chain
@@ -380,7 +483,6 @@ good
 bad
 	moveq #1, d0
 done
-	adda.w #records.NAME_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a5
 	tst.l d0
 	rts

@@ -1,6 +1,5 @@
 ; Part of opforge.assembler.symbols.scopes; not an independent module.
-; Name composition, hashed lexical lookup and shared directive keyword lookup.
-; Keep compose/lookup register contracts together; lookup returns its bucket on a miss.
+; Name composition, component-path lookup and shared directive keyword lookup.
 
 ; A0/D0=name, D3=scope index+1. Returns folded lookup input A2/D6, leaf
 ; offset D7 and D5=explicitly qualified. D0/CCR=0 ready,1 invalid,
@@ -9,6 +8,22 @@
 ; Clobbers D0-D2/A0-A1/A3; keeps D3/D4.
 COMPOSE_OVERFLOW = 2
 compose	.block
+	bsr.w spellingShape
+	bne.w done
+	tst.w layout.State.BindingNamespace(a6)
+	bne.w ready
+	tst.l d5
+	beq.w owner
+ready
+	moveq #0, d0
+done
+	rts
+owner
+	bra.w composeOwner
+	.bend  ; compose
+
+; A0/D0=spelling. A2/D6=source bytes, D5=has a dot, D7=zero.
+spellingShape	.block
 	movea.l a0, a2
 	move.l d0, d6
 	moveq #0, d7
@@ -18,13 +33,13 @@ compose	.block
 	cmpi.l #layout.NAME_BYTES-1, d0
 	bhi.w bad
 	tst.w layout.State.BindingNamespace(a6)
-	bne.w ready  ; encoding spelling has no lexical/member qualification
+	bne.w ready
 scan
 	cmpi.b #'.', (a0)+
 	beq.w qualified
 	subq.l #1, d0
 	bne.w scan
-	bra.w composeOwner
+	bra.w ready
 qualified
 	moveq #1, d5
 ready
@@ -33,7 +48,46 @@ ready
 bad
 	moveq #1, d0
 	rts
-	.bend  ; compose
+	.bend  ; spellingShape
+
+; Set up binding of original source bytes below a known owner. D4=owner
+; path or zero, and D7=prefix bytes. Construct the spelling only on a miss.
+prepareName	.block
+	moveq #0, d4
+	bsr.w spellingShape
+	bne.w done
+	tst.w layout.State.BindingNamespace(a6)
+	bne.w ready
+	tst.l d5
+	bne.w ready
+	tst.w d3
+	beq.w ready
+	move.l d3, d0
+	subq.w #1, d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	move.w records.Entry.Length(a3), d7
+	addq.w #1, d7
+	move.l d6, d0
+	add.l d7, d0
+	cmpi.l #layout.NAME_BYTES-1, d0
+	bhi.w overflow
+	lea layout.LEXICAL_STATE(a6), a0
+	move.l records.Entry.Name(a3), d0
+	jsr lexical.namePath
+	bne.w bad
+	move.l d1, d4
+ready
+	moveq #0, d0
+done
+	rts
+overflow
+	moveq #0, d7
+	moveq #COMPOSE_OVERFLOW, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; prepareName
 
 ; A2/D6=bounded suffix outside Name0,D3=owner index+1. Prefix with
 ; that owner's complete spelling even if the suffix is dotted.
@@ -81,89 +135,98 @@ bad
 	rts
 	.bend  ; composeOwner
 
-; A2/D6=lookup bytes. D0/CCR=found status, A3=entry; D4=bucket (even on miss).
+; A2/D6=lookup bytes. D0/CCR=found status,A3=entry,D4=resolved path or zero.
 ; Clobbers D0-D2/A0-A1/A3; preserves other registers.
 lookup	.block
-	clr.l -(sp)  ; candidate path ID, resolved only when the chain needs it
-	.HOTSPOT_ENTER #HOTSPOT_SCOPE_LOOKUP
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES, d6
-	.HOTSPOT_ENTER #HOTSPOT_LOOKUP_HASH
-	movea.l a2, a0
-	move.l d6, d0
 	moveq #0, d4
-hash
-	moveq #0, d1
-	move.b (a0)+, d1
-	bsr.w fold
-	move.l d4, d2
-	lsl.l #5, d4
-	add.l d2, d4
-	add.l d1, d4
-	subq.l #1, d0
-	bne.w hash
-	.HOTSPOT_LEAVE #HOTSPOT_LOOKUP_HASH
-	and.l layout.State.BucketMask(a6), d4
-	move.l d4, d0
-	add.w d0, d0
-	movea.l layout.BUCKETS_POINTER(a6), a0
 	moveq #0, d2
-	move.w 0(a0, d0.w), d2
-	.HOTSPOT_ENTER #HOTSPOT_LOOKUP_CHAIN
-chain
-	tst.w d2
-	beq.w missing
-	subq.w #1, d2
-	.VIEW_READ a6, d2, a3, ViewFrame.Entry3, a6, missing
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_CHAIN_PROBES, #1
-	moveq #0, d0
-	btst #records.ENCODING_NAME_HIGH_BIT, records.Entry.Flags(a3)
-	beq.w namespaceReady
-	moveq #1, d0
-namespaceReady
-	.HOTSPOT_COUNT_IF_NE_WORD layout.State.BindingNamespace(a6), d0, HOTSPOT_LOOKUP_NAMESPACE_REJECTS, #1
-	cmp.w layout.State.BindingNamespace(a6), d0
-	bne.w next
-	.HOTSPOT_COUNT_IF_NE_WORD records.Entry.Length(a3), d6, HOTSPOT_LOOKUP_LENGTH_REJECTS, #1
-	cmp.w records.Entry.Length(a3), d6
-	bne.w next
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_NAME_COMPARES, #1
-	tst.l (sp)
-	bne.w compare
+	bra.w lookupPath
+	.bend  ; lookup
+
+; Same contract, with D4=known owner path, and insertion permitted.
+resolveName	.block
+	moveq #1, d2
+	bra.w lookupPath
+	.bend  ; resolveName
+
+; D2=allow path insertion. A miss can have a path with no binding in this namespace.
+lookupPath	.block
+	.HOTSPOT_ENTER #HOTSPOT_SCOPE_LOOKUP
 	lea layout.LEXICAL_STATE(a6), a0
 	movea.l a2, a1
 	move.l d6, d0
-	jsr lexical.findPath
+	moveq #0, d1
+	move.w layout.State.BindingNamespace(a6), d1
+	jsr lexical.findBindingBelow
+	move.l d2, d4
+	tst.l d0
 	bne.w missing
-	tst.l d1
+	tst.w d1
 	beq.w missing
-	move.l d1, (sp)
-compare
-	lea layout.LEXICAL_STATE(a6), a0
-	move.l records.Entry.Name(a3), d0
-	jsr lexical.namePath
-	bne.w missing
-	cmp.l (sp), d1
-	bne.w next
+	subq.w #1, d1
+	.VIEW_READ a6, d1, a3, ViewFrame.Entry3, a6, missing
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HITS, #1
-	.HOTSPOT_LEAVE #HOTSPOT_LOOKUP_CHAIN
-	addq.l #4, sp
 	moveq #0, d0
-	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_LOOKUP
-	rts
-next
-	move.l View.Index-View.Entry(a3), d0
-	lea layout.LEXICAL_STATE(a6), a0
-	jsr lexical.bucket
-	bne.w missing
-	bra.w chain
+	bra.w done
 missing
 	.HOTSPOT_COUNT HOTSPOT_LOOKUP_MISSES, #1
-	.HOTSPOT_LEAVE #HOTSPOT_LOOKUP_CHAIN
-	addq.l #4, sp
 	moveq #1, d0
+done
 	.HOTSPOT_LEAVE #HOTSPOT_SCOPE_LOOKUP
 	rts
-	.bend  ; lookup
+	.bend  ; lookupPath
+
+; A4=reference spelling entry,D3=ancestor index+1 (zero for root).
+; D0/CCR=0 hit and A3=entry, 1 absent, 2 invalid. Preserve D3/A4/D7.
+lookupAncestor	.block
+	movem.l d4-d7/a4, -(sp)
+	moveq #-1, d1
+	tst.w d3
+	beq.w relative
+	move.l d3, d0
+	subq.w #1, d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	move.l records.Entry.Name(a3), d1
+relative
+	moveq #0, d2
+	move.w records.Entry.Length(a4), d2
+	sub.w records.Entry.Leaf(a4), d2
+	bls.w bad
+	move.l records.Entry.Name(a4), d0
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.findAncestor
+	beq.w binding
+	cmpi.l #2, d0
+	bne.w bad
+	; Canonical metadata may supply a dotted suffix without an explicit token.
+	.VIEW_NAME a6, a4, a0, ViewFrame.Name1, a6, bad
+	moveq #0, d0
+	move.w records.Entry.Leaf(a4), d0
+	adda.l d0, a0
+	move.l d2, d0
+	bsr.w compose
+	cmpi.l #COMPOSE_OVERFLOW, d0
+	beq.w missing
+	tst.l d0
+	bne.w bad
+	bsr.w lookup
+	bra.w done
+binding
+	tst.w d1
+	beq.w missing
+	subq.w #1, d1
+	.VIEW_READ a6, d1, a3, ViewFrame.Entry3, a6, bad
+	moveq #0, d0
+	bra.w done
+missing
+	moveq #1, d0
+	bra.w done
+bad
+	moveq #2, d0
+done
+	movem.l (sp)+, d4-d7/a4
+	rts
+	.bend  ; lookupAncestor
 
 ; D1=ASCII byte, fold uppercase letters only. Other registers preserved.
 fold	.block

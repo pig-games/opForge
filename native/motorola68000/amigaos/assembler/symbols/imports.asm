@@ -3538,88 +3538,42 @@ findDeclaredBind	.block
 
 ; A0/D0=name bytes,A1=caller Entry destination,A6=scope.
 ; D0=status,D1=target,A0=caller-owned declared Entry.
-; Preserve remaining registers; use the scope binder's folded hash chains.
-; Proxies have separate import chains and are never inserted in these buckets.
+; Preserve remaining registers. Only the value namespace has declarations.
 findDeclared	.block
-	movem.l d2-d5/a1-a4, -(sp)
-	suba.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
+	movem.l d2/a1-a4, -(sp)
+	suba.w #records.ENTRY_BYTES, sp
 	movea.l a1, a4
-	movea.l a0, a2
-	move.l d0, d5
-	moveq #0, d4
-hash
-	moveq #0, d1
-	move.b (a0)+, d1
-	bsr.w fold
-	move.l d4, d2
-	lsl.l #5, d4
-	add.l d2, d4
-	add.l d1, d4
-	subq.l #1, d0
-	bne.w hash
-	and.l layout.State.BucketMask(a6), d4
-	add.w d4, d4
-	move.l d4, d0
-	movea.l layout.BUCKETS_POINTER(a6), a0
-	moveq #0, d4
-	move.w 0(a0, d0.w), d4
-candidate
-	tst.w d4
-	beq.w bad
-	subq.w #1, d4
-	move.l d4, d0
+	movea.l a0, a1
 	lea layout.LEXICAL_STATE(a6), a0
+	moveq #0, d1
+	moveq #0, d2
+	jsr lexical.findBinding
+	bne.w bad
+	tst.w d1
+	beq.w bad
+	move.l d1, d0
+	subq.w #1, d0
 	movea.l sp, a1
 	jsr lexical.readEntry
 	bne.w bad
 	movea.l sp, a3
 	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
-	beq.w next
-	cmp.w records.Entry.Length(a3), d5
-	bne.w next
-	lea layout.LEXICAL_STATE(a6), a0
-	lea records.ENTRY_BYTES(sp), a1
-	move.l records.Entry.Name(a3), d0
-	move.l d5, d1
-	jsr lexical.copyName
-	bne.w bad
-	lea records.ENTRY_BYTES(sp), a0
-	movea.l a2, a1
-	move.l d5, d3
-compare
+	beq.w bad
 	moveq #0, d1
-	move.b (a0)+, d1
-	bsr.w fold
-	move.l d1, d2
-	move.b (a1)+, d1
-	bsr.w fold
-	cmp.b d2, d1
-	bne.w next
-	subq.l #1, d3
-	bne.w compare
+	move.w records.Entry.Target(a3), d1
 	movea.l a4, a0
 	movea.l a4, a1
 	moveq #records.ENTRY_BYTES/4-1, d2
 copyEntry
 	move.l (a3)+, (a1)+
 	dbra d2, copyEntry
-	movea.l sp, a3
-	moveq #0, d1
-	move.w records.Entry.Target(a3), d1
 	moveq #0, d0
 	bra.w done
-next
-	move.l d4, d0
-	lea layout.LEXICAL_STATE(a6), a0
-	jsr lexical.bucket
-	bne.w bad
-	move.l d2, d4
-	bra.w candidate
 bad
 	moveq #1, d0
 done
-	adda.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
-	movem.l (sp)+, d2-d5/a1-a4
+	adda.w #records.ENTRY_BYTES, sp
+	movem.l (sp)+, d2/a1-a4
 	tst.l d0
 	rts
 	.bend  ; findDeclared

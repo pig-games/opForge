@@ -42,21 +42,13 @@ DependencyContext	.long ?  ; borrowed active dependency registry, never serializ
 DependencyOwners	.long ?  ; optional sparse used-address whole-block owner bridge
 DependencyBinder	.long ?  ; real binder for immutable dependency admission at references
 DependencyFailed	.word ?  ; sticky failed demand; partial publication cannot be replayed
-BucketCount	.long ?
-BucketMask	.long ?
-IndexedCount	.long ?  ; only entries reachable from the scope buckets
 AcquiredUse	.long ?  ; one-shot callback after ordinary .use binding
 SeededUse	.word ?  ; configuration already owns this acquired import's values
-Reserved	.word ?  ; align the following owned blocks
+Active	.word ?  ; scope has begun and owns its preparation tables
 .endstruct
 ITERATOR_STATE = State.LoopDepth
-; Owned power-of-two buckets; doubled offsets stay within signed-word indexing.
-BUCKET_INITIAL = 256
-BUCKET_MAX = 16384
-BUCKETS = State.SeededUse+4
-BUCKETS_POINTER = BUCKETS+memory.Block.Pointer
 ; The numeric post-binding block index has its own ordinary Block.
-INDEX = BUCKETS+memory.Block.Used+4
+INDEX = State.Active+2
 LEXICAL_STATE = INDEX+memory.Block.Used+4
 BUFFER = LEXICAL_STATE+lexical.STATE_BYTES
 MODULE_STATE = BUFFER+NAME_BYTES

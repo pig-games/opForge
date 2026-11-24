@@ -430,14 +430,20 @@ fn assert_hotspot_counter_relationships(
         counter("LOOKUP_HITS") + counter("LOOKUP_MISSES"),
         lookup_calls
     );
-    assert_eq!(calls(30), lookup_calls);
-    assert_eq!(calls(31), lookup_calls);
+    // Component-path lookup retires the full-name hash and collision chain.
+    assert_eq!(calls(30), 0);
+    assert_eq!(calls(31), 0);
     assert_eq!(
-        lookup_chain_probes,
-        lookup_namespace_rejects + lookup_length_rejects + lookup_name_compares
+        [
+            lookup_hash_bytes,
+            lookup_chain_probes,
+            lookup_namespace_rejects,
+            lookup_length_rejects,
+            lookup_name_compares,
+            lookup_compare_bytes,
+        ],
+        [0; 6],
     );
-    assert!(lookup_compare_bytes >= lookup_name_compares);
-    assert!(lookup_hash_bytes >= lookup_calls);
     assert!(
         capture_empty_records > 0,
         "fixture should capture blank/comment records"

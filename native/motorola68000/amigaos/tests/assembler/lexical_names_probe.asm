@@ -61,17 +61,26 @@ fill
 	moveq #1, d0
 	bsr.w verify
 	bne.w finish
-	; Resident bucket links do not alias payload proxy links or shared names.
-	moveq #0, d0
-	moveq #2, d1
-	jsr store.setBucketNext
+	; The shared spelling resolves to its indexed owner in the value namespace.
+	lea State, a0
+	lea Pattern, a1
+	clr.w (a1)
+	move.l #255, d0
+	moveq #0, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w finish
-	moveq #1, d0
-	jsr store.bucket
+	cmpi.l #1, d1
+	bne.w finish
+	move.l d2, d4
+	move.l #255, d0
+	moveq #1, d1
+	moveq #0, d2
+	jsr store.findBinding
 	bne.w finish
 	tst.l d1
 	bne.w finish
-	tst.l d2
+	cmp.l d2, d4
 	bne.w finish
 	moveq #2, d6
 append
@@ -134,11 +143,8 @@ append
 	lea State, a0
 	jsr store.retireNames
 	jsr store.retireNames
-	; Bridge growth and independent name retirement retain resident chain links.
-	moveq #0, d0
-	jsr store.bucket
-	bne.w finish
-	cmpi.l #2, d2
+	; Retirement drops the path-to-binding index while retaining numeric entries.
+	tst.l store.State.Index+memory.Block.Pointer(a0)
 	bne.w finish
 	.for offset in {pager.State.Reserved, pager.State.Directory+memory.Block.Pointer, pager.State.LogicalUsed}
 	tst.l TEXT+offset(a0)
@@ -186,16 +192,27 @@ done
 	.priv
 ; D6=next lexical index. D0/CCR=status; other registers kept.
 appendPattern	.block
-	movem.l d1/a0-a1, -(sp)
+	movem.l d1-d3/a0-a1, -(sp)
 	lea State, a0
 	lea Pattern, a1
 	move.b d6, (a1)
 	move.w d6, d0
 	lsr.w #8, d0
 	move.b d0, 1(a1)
+	moveq #0, d3
+	tst.l d6
+	bne.w spelling
+	move.l #255, d0
+	moveq #0, d1
+	moveq #1, d2
+	jsr store.findBinding
+	bne.w done
+	move.l d2, d3
+spelling
 	move.l #255, d0
 	move.l d6, d1
-	jsr store.appendName
+	move.l d3, d2
+	jsr store.appendBoundName
 	bne.w done
 	cmp.l d6, d1
 	bne.w bad
@@ -204,12 +221,13 @@ appendPattern	.block
 	move.w #255, records.Entry.Length(a1)
 	move.w d6, records.Entry.Target(a1)
 	move.l d6, d0
-	jsr store.appendEntry
+	move.l d3, d1
+	jsr store.appendBinding
 	bra.w done
 bad
 	moveq #PROBE_FAILED, d0
 done
-	movem.l (sp)+, d1/a0-a1
+	movem.l (sp)+, d1-d3/a0-a1
 	tst.l d0
 	rts
 	.bend  ; appendPattern

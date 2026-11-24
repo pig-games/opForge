@@ -520,7 +520,7 @@ TARGETS = {
     ),
     'opforge.assembler.symbols.name_paths': (
         'native/motorola68000/amigaos/assembler/symbols/name_paths.asm',
-        'intern',
+        'resolve',
         (
             'opforge.assembler.symbols.binding_records',
             'opforge.platform.memory',
@@ -751,7 +751,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.assembler.prepare.prepare': ('726df5f977846e273dae99f064aa063667e9f3a4a02e64befc76c73ba1a12efd', 14, 12, ('code', 'bss'), 5),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('397d3d1eca8ff027972dc4a673a529cf0b4954708a5e9d50c363bb9b60dff061', 31, 14, ('code', 'bss'), 75),
- 'opforge.assembler.symbols.imports': ('faffdcf5224b392b8f58f31d7c17423ef2b3a2b1ee129438c94866c1115fce56', 80, 17, ('code', 'data'), 84),
+ 'opforge.assembler.symbols.imports': ('00df96656049f50a2d383be2f731f3ea41885fc441797764f996fde354cfae6e', 80, 17, ('code', 'data'), 84),
  'opforge.assembler.prepare.data': ('b012ea0baece39b4e0c4cbc89b7a6d75d4ed570513bae7b84294fdf15ad525cb',
                                     1,
                                     8,
@@ -780,8 +780,8 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.vm.encoding.runtime': ('2e89e294d1d4fd42448b7ce6692bcb19b6bbac4323997de81da09c44741603c8', 24, 2, ('data', 'code'), 18),
  'opforge.vm.value.runtime': ('1180134bb51dfde2d92ff9ca8b94e7db638092d3f337e937d39f7b0f9f693e7b', 3, 1, ('code',), 4),
  'opforge.cli.entry': ('444007372964263254f060272a73056c45c8c738f5556f3f67f0b41c2387a57c', 2, 4, ('code', 'data', 'bss'), 12),
- 'opforge.assembler.symbols.lexical_store': ('dadf9e72ac1133210c55db3e438bdd0583d47abcb2dde554a2dbdff4df281620', 19, 5, ('code',), 31),
- 'opforge.assembler.symbols.name_paths': ('d24f664acc8a6f8a49f7d024e41870d8a49e92d50aca17a00a8979bf326a9d77', 12, 3, ('code',), 8),
+ 'opforge.assembler.symbols.lexical_store': ('ed3f5058f8317a31d5b4cf197178fd554345dd7bfe8da62245ac9a2aabbe8015', 23, 4, ('code',), 25),
+ 'opforge.assembler.symbols.name_paths': ('b2f838c713801dc39ea73e7691e93f3c2bee5ed34e5b03b35594f9b7f8614368', 15, 3, ('code',), 9),
  'opforge.assembler.output.artifacts': ('53a24fc281f3977367ca57bf6b23a73505a9ee5d155f3d5db5dc95461dce5fc7', 27, 23, ('code',), 38),
  'opforge.assembler.modules.interfaces': ('ba69183e0a9d62a980cc0389515abe95c15eba1fc3d12bea35ae02fe3c5829b0', 25, 13, ('code',), 17),
  'opforge.assembler.modules.incremental': ('103bf9bf1301489682fbe9a23660978aaf307659a54df770d62836747149a332', 81, 20, ('code', 'data'), 40),

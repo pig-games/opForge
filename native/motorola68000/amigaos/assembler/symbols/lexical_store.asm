@@ -6,17 +6,15 @@
 	.use opforge.platform.paged_store as pager
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.symbols.name_paths as paths
-	.include "../../debug/hotspot_telemetry.i"
 	.pub
 Bridge	.struct
-Hash	.word ?  ; folded spelling hash; bucket masks use at most fourteen bits
-Next	.word ?  ; resident source-name bucket link, index+1; zero ends a chain
 Path	.long ?  ; shared folded path for this lexical identity
 Case	.long ?  ; optional original-casing mask ID
 	.endstruct
 BRIDGE_BYTES = Bridge.Case+4
 State	.struct
 Bridge	.res memory.Block.Used+4
+Index	.res memory.Block.Used+4  ; two entry ordinals plus one per path ID
 Names	.res paths.STATE_BYTES
 Entries	.res pager.STATE_BYTES  ; dense semantic rows retain the pager's RAM policy
 Count	.long ?
@@ -27,6 +25,8 @@ STATE_BYTES = State.NamesRetired+4
 LIMIT = 65535
 NAME_LIMIT = paths.TEXT_LIMIT
 ENTRY_LIMIT = LIMIT*records.ENTRY_BYTES
+INDEX_ROW_BYTES = 4
+INDEX_LIMIT = paths.NODE_COUNT_LIMIT*INDEX_ROW_BYTES
 NAME_BUDGET = 65536; spelling payload only; entries remain resident through release
 CONFIGURATION_NAME_BUDGET = 1048576
 	.section code, kind=code
@@ -78,12 +78,23 @@ done
 	.bend  ; reserve
 
 ; A0=State,A1=spelling,D0=length,D1=next lexical index.
-; D0/CCR=status,D1=canonical lexical identity unchanged; others preserved.
-; Only appendEntry publishes Count. Entry.Name may reference another row's name.
+; D0/CCR=status,D1=lexical identity unchanged; others kept.
+; Unindexed origin: retain spelling without making it a name lookup target.
 appendName	.block
+	move.l d2, -(sp)
+	moveq #0, d2
+	bsr.w appendBoundName
+	movem.l (sp)+, d2
+	rts
+	.bend  ; appendName
+
+; Same inputs and outputs, D2=prepared path or zero for an unindexed origin.
+; For an indexed name, stage the slot and spelling before appending the Entry.
+appendBoundName	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
 	move.l d1, d6
+	move.l d2, d5
 	tst.l State.NamesRetired(a6)
 	bne.w bad
 	cmp.l State.Count(a6), d6
@@ -97,35 +108,26 @@ appendName	.block
 	addq.l #1, d0
 	bsr.w reserve
 	bne.w bad
-	; Keep the source-name bucket hash independent of the path ID.
-	.HOTSPOT_COUNT HOTSPOT_LOOKUP_HASH_BYTES, d7
-	movea.l a1, a3
-	move.l d7, d2
-	moveq #0, d4
-hash
-	moveq #0, d3
-	move.b (a3)+, d3
-	cmpi.b #'A', d3
-	blo.w folded
-	cmpi.b #'Z', d3
-	bhi.w folded
-	addi.b #32, d3
-folded
-	move.l d4, d5
-	lsl.l #5, d4
-	add.l d5, d4
-	add.l d3, d4
-	subq.l #1, d2
-	bne.w hash
+	tst.l d5
+	beq.w unindexed
+	bsr.w reserveIndex
+	bne.w bad
+	bra.w saveCase
+unindexed
 	lea State.Names(a6), a0
 	move.l d7, d0
-	jsr paths.intern
+	jsr paths.resolve
+	bne.w bad
+	move.l d1, d5
+saveCase
+	lea State.Names(a6), a0
+	move.l d7, d0
+	jsr paths.casing
 	bne.w bad
 	mulu.w #BRIDGE_BYTES, d6
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
-	move.l d1, Bridge.Path(a2, d6.l)
-	move.l d2, Bridge.Case(a2, d6.l)
-	move.w d4, Bridge.Hash(a2, d6.l)
+	move.l d5, Bridge.Path(a2, d6.l)
+	move.l d1, Bridge.Case(a2, d6.l)
 	moveq #0, d0
 	bra.w done
 bad
@@ -133,15 +135,73 @@ bad
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	bra.w status
-	.bend  ; appendName
+	.bend  ; appendBoundName
+
+; A6=State,D5=path. Result D0/CCR=status; preserves A1 and D5-D7.
+reserveIndex	.block
+	cmpi.l #paths.NODE_COUNT_LIMIT, d5
+	bhi.w bad
+	move.l d5, d4
+	lsl.l #2, d4
+	lea State.Index(a6), a0
+	move.l memory.Block.Used(a0), d3
+	cmp.l d3, d4
+	bls.w good
+	move.l d4, d0
+	move.l #INDEX_LIMIT, d1
+	jsr memory.reserveBounded
+	bne.w done
+	movea.l memory.Block.Pointer(a0), a2
+	adda.l d3, a2
+	move.l d4, memory.Block.Used(a0)
+clear
+	clr.l (a2)+
+	addq.l #INDEX_ROW_BYTES, d3
+	cmp.l d4, d3
+	blo.w clear
+good
+	moveq #0, d0
+done
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; reserveIndex
 
 ; A0=State,A1=complete Entry,D0=next lexical index. D0/CCR=status; others kept.
+; Unindexed records include import proxies and template origins.
 appendEntry	.block
+	move.l d1, -(sp)
+	moveq #0, d1
+	bsr.w appendBinding
+	movem.l (sp)+, d1
+	rts
+	.bend  ; appendEntry
+
+; Same contract with D1=prepared path. Entry and lookup slot publish together.
+appendBinding	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
 	move.l d0, d6
 	cmp.l State.Count(a6), d6
 	bne.w bad
+	suba.l a3, a3
+	tst.l d1
+	beq.w reserveEntry
+	move.l d1, d2
+	lsl.l #2, d2
+	cmp.l State.Index+memory.Block.Used(a6), d2
+	bhi.w bad
+	movea.l State.Index+memory.Block.Pointer(a6), a3
+	adda.l d2, a3
+	subq.l #INDEX_ROW_BYTES, a3
+	btst #records.ENCODING_NAME_HIGH_BIT, records.Entry.Flags(a1)
+	beq.w slot
+	addq.l #2, a3
+slot
+	tst.w (a3)
+	bne.w bad
+reserveEntry
 	addq.l #1, d0
 	bsr.w reserve
 	bne.w bad
@@ -154,23 +214,22 @@ appendEntry	.block
 	moveq #records.ENTRY_BYTES, d0
 	jsr pager.append
 	bne.w bad
+	cmp.l records.Entry.Name(a1), d6
+	beq.w ownName
 	move.l d6, d0
 	mulu.w #BRIDGE_BYTES, d0
 	movea.l State.Bridge+memory.Block.Pointer(a6), a2
-	; Shared-name proxies have no private spelling/hash and never join buckets.
-	cmp.l records.Entry.Name(a1), d6
-	beq.w ownName
-	clr.w Bridge.Hash(a2, d0.l)
 	clr.l Bridge.Path(a2, d0.l)
 	clr.l Bridge.Case(a2, d0.l)
 ownName
-	clr.w Bridge.Next(a2, d0.l)
-	addq.l #1, State.Count(a6)
-	move.l State.Count(a6), d0
-	mulu.w #BRIDGE_BYTES, d0
-	move.l d0, State.Bridge+memory.Block.Used(a6)
-	move.l d6, d0
-	movea.l a6, a0
+	addq.l #1, d6
+	cmpa.w #0, a3
+	beq.w publish
+	move.w d6, (a3)
+publish
+	move.l d6, State.Count(a6)
+	mulu.w #BRIDGE_BYTES, d6
+	move.l d6, State.Bridge+memory.Block.Used(a6)
 	moveq #0, d0
 	bra.w done
 bad
@@ -178,7 +237,7 @@ bad
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	bra.w status
-	.bend  ; appendEntry
+	.bend  ; appendBinding
 
 ; A0=State,A1=caller-owned Entry,D0=lexical index. D0/CCR=status; others kept.
 ; No borrowed page pointer escapes this copied API.
@@ -232,57 +291,47 @@ done
 	bra.w status
 	.bend  ; writeEntry
 
-; A0=State,D0=lexical index. D0/CCR=status,D1=hash,D2=next bucket link.
-; Other registers kept. Resident index access never leases entry/name payloads.
-bucket	.block
-	movem.l a2/a6, -(sp)
-	movea.l a0, a6
-	bsr.w row
-	bne.w done
-	moveq #0, d1
-	move.w Bridge.Hash(a2), d1
-	moveq #0, d2
-	move.w Bridge.Next(a2), d2
-done
-	movem.l (sp)+, a2/a6
-	bra.w status
-	.bend  ; bucket
+; A0=State,A1=spelling,D0=bytes,D1=namespace (0 or 1),D2=allow insertion.
+; D0/CCR=status,D2=path ID,D1=matching lexical index plus one or zero.
+; Walking the spelling resolves both the path and its existing binding.
+findBinding	.block
+	move.l d4, -(sp)
+	moveq #0, d4
+	bsr.w findBindingBelow
+	movem.l (sp)+, d4
+	rts
+	.bend  ; findBinding
 
-; A0=State,D0=lexical index,D1=next bucket link (index+1 or zero).
-; D0/CCR=status; others kept. Payload Entry.Next owns unrelated proxy chains.
-setBucketNext	.block
-	movem.l a2/a6, -(sp)
-	movea.l a0, a6
-	cmp.l State.Count(a6), d1
-	bhi.w bad
-	bsr.w row
-	bne.w done
-	move.w d1, Bridge.Next(a2)
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, a2/a6
-	bra.w status
-	.bend  ; setBucketNext
-
-; A0=State,A1=name,D0=bytes. D0/CCR=status,D1=interned path or zero.
-; Existing prefixes also have path IDs. A caller finds bindings separately.
-findPath	.block
-	movem.l a0, -(sp)
+; Same inputs and outputs, D4=known parent path for the inserting lookup.
+findBindingBelow	.block
+	movem.l d3-d5/a0, -(sp)
+	move.l d1, d5
 	tst.l State.NamesRetired(a0)
 	bne.w bad
 	lea State.Names(a0), a0
+	tst.l d2
+	beq.w find
+	move.l d4, d3
+	jsr paths.resolveBelow
+	bra.w path
+find
 	jsr paths.find
+path
+	lea -State.Names(a0), a0
+	bne.w bad
+	move.l d1, d2
+	move.l d5, d3
+	bsr.w bindingAt
 	bra.w done
 bad
+	moveq #0, d2
 	moveq #1, d0
 done
-	movem.l (sp)+, a0
+	movem.l (sp)+, d3-d5/a0
 	bra.w status
-	.bend  ; findPath
+	.bend  ; findBindingBelow
 
-; A0=State,D0=canonical lexical identity. D0/CCR=status,D1=folded path.
+; A0=State,D0=lexical spelling ID -> D1=interned path. D0/CCR=status.
 namePath	.block
 	movem.l a2/a6, -(sp)
 	movea.l a0, a6
@@ -291,13 +340,74 @@ namePath	.block
 	bsr.w row
 	bne.w done
 	move.l Bridge.Path(a2), d1
-	bne.w done
+	beq.w bad
+	moveq #0, d0
+	bra.w done
 bad
 	moveq #1, d0
 done
 	movem.l (sp)+, a2/a6
 	bra.w status
 	.bend  ; namePath
+
+; A0=State,D0=spelling ID,D1=ancestor spelling ID or -1 for root,
+; D2=suffix bytes. D0/CCR=0 and D1=binding index plus one or zero;
+; 1 invalid, 2 suffix has multiple components. Other registers kept.
+findAncestor	.block
+	movem.l d2-d4/a0, -(sp)
+	move.l d1, d3
+	bsr.w namePath
+	bne.w done
+	move.l d1, d4
+	moveq #0, d1
+	tst.l d3
+	bmi.w reparent
+	move.l d3, d0
+	bsr.w namePath
+	bne.w done
+reparent
+	move.l d4, d0
+	lea State.Names(a0), a0
+	jsr paths.reparentLeaf
+	lea -State.Names(a0), a0
+	beq.w bind
+	cmpi.l #2, d0
+	beq.w fallback
+	bra.w done
+bind
+	move.l d1, d2
+	moveq #0, d3
+	bsr.w bindingAt
+done
+	movem.l (sp)+, d2-d4/a0
+	bra.w status
+fallback
+	movem.l (sp)+, d2-d4/a0
+	tst.l d0
+	rts
+	.bend  ; findAncestor
+
+	.priv
+; A0=State,D2=path,D3=namespace. D1=entry index plus one. D0/CCR=0.
+bindingAt	.block
+	moveq #0, d1
+	tst.l d2
+	beq.w done
+	move.l d2, d4
+	lsl.l #2, d4
+	cmp.l State.Index+memory.Block.Used(a0), d4
+	bhi.w done
+	move.l a0, -(sp)
+	movea.l State.Index+memory.Block.Pointer(a0), a0
+	adda.l d4, a0
+	add.w d3, d3
+	move.w -INDEX_ROW_BYTES(a0, d3.w), d1
+	movea.l (sp)+, a0
+done
+	moveq #0, d0
+	rts
+	.bend  ; bindingAt
+	.pub
 
 ; A0=State,A1=buffer,D0=canonical lexical identity,D1=full or prefix length.
 ; D0/CCR=status; others kept. Includes a newly written zero terminator.
@@ -340,6 +450,8 @@ retireNames	.block
 	movea.l a0, a1
 	lea State.Names(a1), a0
 	jsr paths.release
+	lea State.Index(a1), a0
+	jsr memory.release
 	move.l #1, State.NamesRetired(a1)
 	movem.l (sp)+, d0/a0-a1
 	rts
@@ -352,6 +464,8 @@ release	.block
 	movea.l a0, a1
 	lea State.Names(a1), a0
 	jsr paths.release
+	lea State.Index(a1), a0
+	jsr memory.release
 	lea State.Entries(a1), a0
 	jsr pager.cleanup
 	lea State.Bridge(a1), a0

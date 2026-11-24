@@ -11,7 +11,7 @@ begin	.block
 	cmpi.l #65535, d0
 	bhi.w bad
 	; begin accepts fresh/released storage, never clears live edge owners.
-	tst.l layout.BUCKETS_POINTER(a0)
+	tst.w layout.State.Active(a0)
 	bne.w bad
 	tst.l IMPORT_STATE+imports.ITEMS_POINTER(a0)
 	bne.w bad
@@ -59,8 +59,7 @@ begin	.block
 	clr.w layout.State.FirstBound(a0)
 	clr.w layout.State.FirstExplicit(a0)
 	clr.l VIEWS(a0)
-	jsr buckets.begin
-	bne.w bad
+	move.w #1, layout.State.Active(a0)
 	lea MODULE_STATE(a1), a0
 	moveq #0, d0
 	move.w layout.State.Base(a1), d0
@@ -102,7 +101,7 @@ configureLoops	.block
 release	.block
 	movem.l a0-a1, -(sp)
 	movea.l a0, a1
-	jsr buckets.release
+	clr.w layout.State.Active(a1)
 	lea layout.LEXICAL_STATE(a1), a0
 	jsr lexical.release
 	lea INDEX(a1), a0
@@ -435,7 +434,7 @@ bindName	.block
 	moveq #0, d5
 	moveq #0, d3
 	move.w layout.State.Current(a6), d3
-	bsr.w compose
+	bsr.w prepareName
 	cmpi.l #COMPOSE_OVERFLOW, d0
 	beq.w lookupOrigin
 	tst.l d0
@@ -457,16 +456,17 @@ metadata
 find
 	btst #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
 	bne.w allocate
-	bsr.w lookup
+	bsr.w resolveName
 	beq.w found
-	movea.l a6, a0
-	jsr buckets.ensure
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.check
 	bne.w bad
-	tst.l d1
-	beq.w bucketReady
-	bsr.w lookup  ; growth changed the mask, rederive the absent-name bucket
-bucketReady
 allocate
+	tst.l d7
+	beq.w reserveEntry
+	bsr.w composeOwner
+	bne.w bad
+reserveEntry
 	moveq #0, d0
 	move.w layout.State.Count(a6), d0
 	addq.l #1, d0
@@ -488,7 +488,8 @@ stableName
 	move.l d6, d0
 	moveq #0, d1
 	move.w layout.State.Count(a6), d1
-	jsr lexical.appendName
+	move.l d4, d2
+	jsr lexical.appendBoundName
 	movem.l (sp)+, a0-a1
 	bne.w bad
 	move.l d1, d0  ; immutable spelling handle, published with its entry below
@@ -528,25 +529,10 @@ kindReady
 	lea layout.LEXICAL_STATE(a6), a0
 	movea.l a3, a1
 	move.l View.Index-View.Entry(a3), d0
-	jsr lexical.appendEntry
+	move.l d4, d1
+	jsr lexical.appendBinding
 	movem.l (sp)+, d0-d1/a0-a1
 	bne.w bad
-	btst #BIND_UNINDEXED_BIT, BIND_MODE_BYTE(sp)
-	bne.w appended
-	movea.l layout.BUCKETS_POINTER(a6), a4
-	add.w d4, d4
-	movem.l d0-d1/a0, -(sp)
-	lea layout.LEXICAL_STATE(a6), a0
-	moveq #0, d1
-	move.w 0(a4, d4.w), d1
-	move.l View.Index-View.Entry(a3), d0
-	jsr lexical.setBucketNext
-	movem.l (sp)+, d0-d1/a0
-	bne.w bad
-	addq.w #1, d1
-	move.w d1, 0(a4, d4.w)
-	addq.l #1, layout.State.IndexedCount(a6)
-appended
 	addq.w #1, layout.State.Count(a6)
 	add.l d6, layout.State.ArenaUsed(a6)
 found

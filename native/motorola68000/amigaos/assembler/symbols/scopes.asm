@@ -7,7 +7,6 @@
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.symbols.scope_layout as layout
-	.use opforge.assembler.symbols.scope_buckets as buckets
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.imports as imports

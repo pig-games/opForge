@@ -273,7 +273,9 @@ component and shares common prefixes in a table keyed by
 `(parent path ID, component ID)`. For example,
 `opforge.assembler.prepare` and `opforge.assembler.symbols` share the node for
 `opforge.assembler`. A lexical name points to its final path node, and the
-resolver compares path IDs after looking up the query's components. Internal
+resolver reads the numeric binding directly from the final path. An unqualified
+name starts from its resolved owner path, and ancestor checks can reuse its
+leaf component. Internal
 component and path IDs are 32-bit because a scope can need more nodes than its
 65,535 lexical entries. Measure their counts before choosing a stored width.
 

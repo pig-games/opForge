@@ -905,19 +905,10 @@ parent
 	bsr.w updateParentVisible
 	bne.w good
 parentVisible
-	.VIEW_NAME a6, a4, a0, ViewFrame.Name1, a6, bad
-	moveq #0, d0
-	move.w records.Entry.Leaf(a4), d0
-	adda.l d0, a0
-	moveq #0, d0
-	move.w records.Entry.Length(a4), d0
-	sub.w records.Entry.Leaf(a4), d0
-	bsr.w compose
-	cmpi.l #COMPOSE_OVERFLOW, d0
-	beq.w parent
+	bsr.w lookupAncestor
+	cmpi.l #2, d0
+	beq.w bad
 	tst.l d0
-	bne.w bad
-	bsr.w lookup
 	bne.w parent
 	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
 	beq.w parent

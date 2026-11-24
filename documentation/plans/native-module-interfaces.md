@@ -170,16 +170,21 @@ identities retain their own boundary. Rebinding the full canonical name alone
 would turn bare `Data` into apparent source spelling `main.Data`, breaking
 literal section-keyword matching after a typed `.use`.
 
-Each 12-byte resident lexical bridge row holds a folded name hash, bucket link,
-path ID and optional casing mask ID. Interned path nodes link a parent path
-with an ASCII-folded component. Empty components preserve leading, repeated and
-trailing dots. Lookup maps the query to a path ID and compares numeric IDs
-within the existing namespace. Readers that need text reconstruct the original
-bytes in their own buffers. Fixed-size semantic rows use the checked identity
-times entry size as their logical pager offset. Bucket links are independent
-of payload proxy chains. Storage failures remain sticky. Name retirement releases
-the path index and text pages. Entry copies remain available for later numeric consumers, and the
-numeric block index owns a separate Block.
+Each eight-byte lexical bridge row holds a path ID and an optional casing mask
+ID. Interned path nodes link a parent path with an ASCII-folded component.
+Empty components preserve leading, repeated and trailing dots. During source
+preparation, a lookup folds and hashes each component as it advances the path.
+The final path indexes one 16-bit lexical ordinal per namespace. An unqualified
+name starts from its owner's resolved path. Ancestor checks for ordinary leaf
+references reuse the component ID. The prepared records keep numeric binding
+IDs, and stored module imports keep dependency ordinals and provider-local
+entity IDs.
+
+Text readers reconstruct the original spelling in their own buffers. Fixed-size
+semantic rows use the checked identity times entry size as their logical pager
+offset. Storage failures remain sticky. Name retirement releases the lookup
+directory, paths and text pages. Entry copies and the separate block index
+remain available for numeric consumers.
 
 The header reader serves covered object-header ranges from retained link metadata
 and validates the assembly directory before borrowing a retained block or range

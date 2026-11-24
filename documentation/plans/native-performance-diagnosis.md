@@ -242,6 +242,64 @@ the same 8 MiB setup. It rebuilt and reused all 222 objects, respectively.
 Both phases matched the live 429,592-byte Rust Hunk
 (`fnv1a64:6178f0c6e9f52ec0`) and left scratch empty.
 
+## Main-branch comparison and preparation costs
+
+The 8 MiB main-branch rerun used the light diagnostic build of `c2c0b6c9`,
+the same frozen 348 source files, external package and telemetry gates as the
+single-path run. Both completed fresh cold and warm phases, matched live Rust
+and produced the same 222 `.ofm` files byte for byte. These timings represent
+one sample per revision on the common FS-UAE Workbench setup.
+
+| Cold metric | Main | Whole-interface checkpoint | Single component walk |
+| --- | ---: | ---: | ---: |
+| Guest time | 276 s | 263 s | 289 s |
+| Binding and raw records | 164.28 s | 156.22 s | 178.48 s |
+| Lexical scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B | 0 / 0 B |
+| Object range reads | 31,606 / 581,463,640 B | 27,891 / 567,292,808 B | 27,891 / 567,292,808 B |
+
+Warm guest time was 9 seconds in each run. Main and the current build counted
+the same 356,514 entries into binding and raw-record work. Its 14.20-second
+increase accounts for the net 13-second cold regression against main.
+The EClock stage includes packed record construction, declaration and operand
+preparation, and the work called by those stages. The transfer counters measure
+DOS traffic through selected owners, including repeat visits to the same
+scratch pages. The emulator's host-backed volume can serve those pages from
+memory. Relative to the whole-interface checkpoint, 21.72 seconds of the
+26-second gap appear across individual module timers.
+
+Layout and linking reuse the prepared identities. The cold source binder
+still reads and verifies components for each textual occurrence. Consumer
+preparation can also route an import by its registered prefix and search the
+selected interface for a public spelling.
+[Path parser](../../native/motorola68000/amigaos/assembler/symbols/name_paths.asm)
+· [Provider resolution](../../native/motorola68000/amigaos/assembler/modules/provider.asm)
+
+A separate sampled diagnostic run of the current build matched Rust, all 222
+objects and the transfer counters of the light run. The estimates below scale
+one sampled run by its observed invocation counts. Inclusive measurements can
+overlap and the diagnostic wall time includes the extra instrumentation.
+
+| Cold routine | Calls | Estimated inclusive time |
+| --- | ---: | ---: |
+| Import resolution | 341,850 | 62.7 s |
+| Instruction name-observation demand | 157,110 | 33.4 s |
+| Provider resolution | 269,180 | 27.3 s |
+| Interface window refill | 27,891 | 17.9 s |
+| Lexical lookup | 768,654 | 15.1 s |
+| Provider prefix search | 269,180 | 3.4 s |
+
+The instruction demand routine made 109,287 full scans of the 3,436-row
+68020 candidate table, visiting 375,510,132 rows. The actual package has
+13 name-uniqueness projections across five mnemonic/qualifier keys. This
+loop also runs on main. The first speed experiment is to build a sparse
+operand-demand map once per immutable CPU package and use it in both
+ordinary preparation and template capture. The map must union all matching
+rows, preserve invalid projection diagnostics and follow the active package
+across CPU switches. Actual source-name observations still run per record.
+Measure it against the whole-interface checkpoint and current implementation
+with exact outputs, cold and warm timings and the 8 MiB memory target.
+[Instruction demand loop](../../native/motorola68000/amigaos/assembler/prepare/name_observations.asm)
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

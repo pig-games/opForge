@@ -156,12 +156,14 @@ bad
 	rts
 	.bend  ; select
 
-; A0=State,A1=DOS base,A2=directory,D0=budget. D0/CCR=status; others kept.
+; A0=State,A1=DOS base,A2=directory,D0=base budget. D0/CCR=status;
+; others kept. Spare Fast RAM holds live capture chunks until retirement.
 configure	.block
-	move.l a0, -(sp)
+	movem.l d1/a0, -(sp)
 	lea State.Store(a0), a0
-	jsr store.configure
-	movea.l (sp)+, a0
+	move.l #store.RESIDENT_LIMIT, d1
+	jsr store.configureAdaptive
+	movem.l (sp)+, d1/a0
 	tst.l d0
 	rts
 	.bend  ; configure

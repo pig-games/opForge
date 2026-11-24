@@ -190,16 +190,29 @@ done
 	rts
 	.bend  ; run
 
-; Exercise the deferred policy at its baseline cap on any guest memory profile.
-; Retiring the first page before writing must still allow reload after eviction.
+; Exercise the caller's optional third page when Fast RAM permits it. A small
+; guest exercises the same deferred spill and retirement at the baseline cap.
 deferredSpill	.block
 	lea State, a0
 	movea.l DosBase, a1
 	lea Scratch, a2
 	move.l #BUDGET, d0
-	jsr store.configure
+	move.l #BUDGET+RECORD_BYTES, d1
+	jsr store.configureAdaptive
+	bne.w failed
+	moveq #2, d7
+	jsr memory.optionalFastBytes
+	cmpi.l #RECORD_BYTES, d0
+	bhs.w expanded
+	tst.l store.State.AdaptiveLimit(a0)
 	bne.w failed
 	move.l #BUDGET, store.State.AdaptiveLimit(a0)
+	bra.w begin
+expanded
+	cmpi.l #BUDGET+RECORD_BYTES, store.State.AdaptiveLimit(a0)
+	bne.w failed
+	addq.l #1, d7
+begin
 	moveq #0, d6
 append
 	move.l d6, d0
@@ -209,8 +222,12 @@ append
 	jsr store.append
 	bne.w failed
 	addq.l #1, d6
-	cmpi.l #2, d6
+	cmp.l d7, d6
 	bne.w more
+	move.l d7, d0
+	mulu.w #RECORD_BYTES, d0
+	cmp.l store.State.Reserved(a0), d0
+	bne.w failed
 	jsr store.seal
 	bne.w failed
 	tst.l store.State.SpillEnd(a0)
@@ -220,7 +237,9 @@ append
 	jsr store.retire
 	bne.w failed
 more
-	cmpi.l #4, d6
+	move.l d7, d0
+	addq.l #2, d0
+	cmp.l d0, d6
 	blo.w append
 	cmpi.l #RECORD_BYTES, store.State.SpillEnd(a0)
 	bne.w failed
@@ -232,11 +251,16 @@ more
 	bne.w failed
 	cmpi.b #8, ReadBuffer
 	bne.w failed
-	move.l #3*RECORD_BYTES+13, d1
+	move.l d7, d1
+	addq.l #1, d1
+	mulu.w #RECORD_BYTES, d1
+	addi.l #13, d1
 	moveq #1, d0
 	jsr store.copy
 	bne.w failed
-	cmpi.b #16, ReadBuffer
+	move.l d7, d0
+	add.b #14, d0
+	cmp.b ReadBuffer, d0
 	bne.w failed
 	moveq #0, d0
 	bra.w done

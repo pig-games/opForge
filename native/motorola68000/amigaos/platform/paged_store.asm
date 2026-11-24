@@ -46,7 +46,7 @@ EXTENT_BYTES = Extent.End+4
 ROW_SHIFT = 5
 PAGE_BYTES = 32768
 DEDICATED_THRESHOLD = 4096
-ADAPTIVE_LIMIT = memory.LIMIT
+RESIDENT_LIMIT = $7ffffff8
 FAILURE_IO = 1
 FAILURE_BUDGET = 2
 FAILURE_ALLOCATION = 3
@@ -171,15 +171,18 @@ done
 	rts
 	.bend  ; configure
 
-; Same contract as configure. A private store can defer scratch writes until
-; eviction if there is enough Fast RAM for at least one additional page.
+; Same contract as configure, with D1=optional resident ceiling (eight-byte
+; aligned, at most RESIDENT_LIMIT). Defer writes until eviction when spare
+; Fast RAM can hold an additional page. Each optional allocation rechecks it.
 configureAdaptive	.block
 	bsr.w configure
 	bne.w done
+	cmp.l State.Budget(a0), d1
+	bls.w bounded
 	jsr memory.optionalFastBytes
 	cmpi.l #PAGE_BYTES, d0
 	blo.w bounded
-	move.l #ADAPTIVE_LIMIT, State.AdaptiveLimit(a0)
+	move.l d1, State.AdaptiveLimit(a0)
 	move.l State.LogicalUsed(a0), State.SpillEnd(a0)
 bounded
 	moveq #0, d0
@@ -992,6 +995,7 @@ provide	.block
 	bhi.w budget
 	move.l State.Reserved(a4), d0
 	add.l d7, d0
+	bcs.w findVictim
 	cmp.l State.Budget(a4), d0
 	bls.w allocate
 	cmp.l State.AdaptiveLimit(a4), d0

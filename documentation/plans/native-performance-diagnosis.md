@@ -554,6 +554,44 @@ all 222 objects, respectively. Both phases matched the live 430,496-byte
 Rust Hunk (`fnv1a64:233b05f6d96d8d0b`). The source manifest was
 `fnv1a64:c99bafed0a043c81`.
 
+### Adaptive source capture
+
+Disk capture retains live source pages in spare Fast RAM above the existing
+8 MiB headroom. Retirement releases a page once its last live range is gone.
+The pager spills a live page when more buffers are needed and an optional
+allocation misses. [Capture policy](native-lazy-preparation.md#capture-acquisition-and-retirement)
+
+The matched 74 MiB FS-UAE pair used an unrestricted 68020, the same 348 frozen
+sources, external 68020 package and per-owner telemetry as the A6000 bundle.
+Both builds rebuilt 222 objects cold and reused all 222 warm. The four Hunks
+matched the live 427,472-byte Rust output and the 222 stored objects matched
+byte for byte across the pair.
+
+| Metric | Bounded capture `a901f240` | Adaptive capture |
+| --- | ---: | ---: |
+| Cold guest time | 207 s | 202 s |
+| Warm guest time | 7 s | 6 s |
+| Cold capture read calls / bytes | 2,397 / 73,843,384 | 0 / 0 |
+| Cold capture write calls / bytes | 1,521 / 45,893,452 | 0 / 0 |
+| Warm capture write calls / bytes | 6 / 170,480 | 0 / 0 |
+| Cold tracked heap peak | 6,971,888 B | 54,588,072 B |
+
+At 8 MiB the same frozen workload matched the previous 229 s cold and 9 s
+warm observation. Capture reads and writes matched in both phases, as did
+the 5,460,296-byte cold and 2,180,760-byte warm tracked peaks. Hunk and
+stored object output matched the 74 MiB pair.
+
+The uninstrumented release self-built its own 347-file source on the 8 MiB
+setup in 227 s cold and 9 s warm. It rebuilt all 222 objects and then reused
+all 222. Both phases produced the same 430,528-byte Hunk as the bootstrap
+and the live Rust build (`fnv1a64:d101668d5232decc`) and left scratch empty.
+The source manifest was `fnv1a64:069accd76a3ae74c`. Pager coverage passed at
+8 and 74 MiB, and the 8 MiB allocation-failure control passed.
+
+The timed pair consists of one cold and warm run per build. Transfer counts
+describe logical capture I/O, independent of host filesystem caching.
+Physical A6000 timing of adaptive capture is pending.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the
@@ -1660,8 +1698,8 @@ sharing that lookup with preparation.
   timestamp/size freshness, source order, placement and failure ownership remain.
 - One shared pager owns capture/prepared/name/entry storage mechanics. Only names
   have the lexical disk cap; resident Entries replace the former two-page churn.
-  Capture/prepared budgets remain 1 MiB/128 KiB. No page-size policy, async worker
-  or new copied-read executor was introduced.
+  Capture uses a 1 MiB base and can retain live pages in spare Fast RAM.
+  Prepared records retain their 128 KiB budget.
 
 ## Numeric sealing capacity (S2)
 

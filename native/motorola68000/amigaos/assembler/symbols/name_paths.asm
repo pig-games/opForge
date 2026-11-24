@@ -47,8 +47,13 @@ PARSE_BYTES = ParseFrame.Fold+4
 ; A0=State,A1=DOS,A2=parent,D0=bounded text budget. D0/CCR=status.
 ; Names interned before attachment keep their IDs and text offsets.
 configure	.block
+	move.l d1, -(sp)
 	move.l #TEXT_LIMIT, State.Text+pager.State.Limit(a0)
-	jmp pager.configureAdaptive
+	move.l #memory.LIMIT, d1
+	jsr pager.configureAdaptive
+	move.l (sp)+, d1
+	tst.l d0
+	rts
 	.bend  ; configure
 
 ; A0=State,A1=name,D0=bytes,D3=owner path or zero. D1=path,D0/CCR=status.

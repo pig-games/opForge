@@ -81,9 +81,13 @@ unpinned buffers and may persist an unpinned writer as a last resort. Appending
 while that writer is pinned fails; pins on older frozen rows remain valid across
 later directory growth.
 
-Disk capture has a 1 MiB resident payload budget, including writer and reader
-buffers. Prepared records have a separate 128 KiB budget. Lexical names use
-the bounded or adaptive budgets above. These limits count resident capacity, excluding
+Disk capture has a 1 MiB base payload budget, including writer and reader
+buffers. With spare Fast RAM above the existing 8 MiB reserve, capture can
+allocate extra chunks as needed. Each optional allocation checks available
+Fast RAM and falls back to eviction on a miss. The adaptive store writes live
+chunks when it evicts them and drops fully retired chunks without writing them.
+Prepared records have a separate 128 KiB budget. Lexical names use the bounded
+or adaptive budgets above. These limits count resident capacity, excluding
 directories, executable, stack and OS storage. Semantic entries remain resident:
 whole 36-byte rows pack 910 per 32 KiB chunk, with at most 2,392,064 payload bytes
 per owner at the 65,535-entry logical limit. Their directory metadata and overlapping

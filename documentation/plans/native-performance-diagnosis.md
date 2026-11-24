@@ -588,9 +588,60 @@ and the live Rust build (`fnv1a64:d101668d5232decc`) and left scratch empty.
 The source manifest was `fnv1a64:069accd76a3ae74c`. Pager coverage passed at
 8 and 74 MiB, and the 8 MiB allocation-failure control passed.
 
-The timed pair consists of one cold and warm run per build. Transfer counts
-describe logical capture I/O, independent of host filesystem caching.
-Physical A6000 timing of adaptive capture is pending.
+At 26 MiB total RAM, the same bounded and adaptive executables took 203 and
+204 s cold, respectively, and 6 s warm. FS-UAE reported 24 MiB of installed
+Fast RAM. Adaptive capture reduced cold capture reads from 2,397 calls and
+73,843,384 bytes to 1,355 calls and 40,942,680 bytes. Capture writes fell
+from 1,521 calls and 45,893,452 bytes to 1,355 calls and 40,942,680 bytes.
+Lexical reads rose from zero to 994 calls and 32,548,616 bytes, offsetting
+most of the read savings. Interface-range reads stayed at zero. Cold
+tracked peak rose from 6,971,888 to 16,961,864 bytes. Both builds
+produced exact Hunks and the same 222 objects as the 74 MiB pair.
+
+On the physical A6000, the matched bundle ran in 379 s cold and 14 s warm
+with bounded capture (`a901f240`) and 351 s cold and 15 s warm with adaptive
+capture (`f2cf86b6`). Cold capture traffic fell from 3,918 DOS transfers
+and 119,736,836 bytes to zero. Warm capture writes fell from six to zero.
+Both builds matched the 427,472-byte Rust Hunk, rebuilt 222 modules cold and
+reused all 222 warm. Peak tracked cold allocation rose from 6,971,888 to
+54,588,072 bytes. The earlier bounded A6000 run took 367 s cold.
+
+Each timed comparison consists of one cold and warm run per build. The
+guest clock resolves whole seconds. Capture counts measure logical transfers.
+
+### Capture replay
+
+The region lookup remembers the directory row found by an ordered scan.
+A higher offset inside that region can reuse the row. Appending a record
+invalidates the hint because nested acquisition can extend an earlier
+region. Offsets at or below the saved scan offset use the ordered scan,
+including file disambiguation for empty regions.
+
+The frontend reuses the validated record within the existing page pin
+(`dd48a83f`). Replay still checks the full record and the enclosing source
+span before handing off the borrowed record.
+
+The 348 frozen source files and external package match the adaptive-only
+controls above. Each new build ran one cold and one warm phase per profile.
+
+| FS-UAE profile | Adaptive only `f2cf86b6` cold / warm | Region hint `81dca3d0` cold / warm | Hint and one validation `dd48a83f` cold / warm |
+| --- | ---: | ---: | ---: |
+| 8 MiB | 229 / 9 s | 224 / 8 s | 225 / 9 s |
+| 74 MiB | 202 / 6 s | 195 / 7 s | 196 / 6 s |
+
+The hint reduced the cold source I/O and other processing stage by 5.11 s
+at 8 MiB and 5.44 s at 74 MiB. Removing the second validation reduced
+that stage by another 0.23 and 0.15 s, respectively, with one second
+more elapsed cold in each observation. Tracked peak allocation and
+measured capture and metadata transfer counts matched across all three
+builds on each memory profile. Every run produced the exact 427,472-byte
+Rust Hunk and the same 222 `.ofm` objects. Warm reused all 222.
+
+The uninstrumented `dd48a83f` release self-built on 8 MiB in 219 s cold
+and 9 s warm. It rebuilt and then reused all 222 objects and left scratch
+empty. Both outputs matched the 430,568-byte bootstrap and live Rust Hunk
+(`fnv1a64:c292489cf8c7aa50`). The source manifest was
+`fnv1a64:ff920c6ed0aa0b0c`.
 
 ## Current parity-branch self-build
 

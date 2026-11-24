@@ -81,6 +81,11 @@ unpinned buffers and may persist an unpinned writer as a last resort. Appending
 while that writer is pinned fails; pins on older frozen rows remain valid across
 later directory growth.
 
+Replay resolves and validates each record under its page pin before checking
+the enclosing source span. The frontend receives that same validated record
+for the synchronous replay call. The caller releases the pin after replay
+and any listing work that uses the record.
+
 Disk capture has a 1 MiB base payload budget, including writer and reader
 buffers. With spare Fast RAM above the existing 8 MiB reserve, capture can
 allocate extra chunks as needed. Each optional allocation checks available

@@ -180,6 +180,13 @@ references reuse the component ID. The prepared records keep numeric binding
 IDs, and stored module imports keep dependency ordinals and provider-local
 entity IDs.
 
+Ordinary qualified import routing compares the first component with each alias
+leaf ID and checks registered module prefixes against ancestor path IDs. Route
+cache probes use the immutable lexical identity and import generation. Rejected
+candidates and unclaimed admission probes require no reconstructed spelling.
+The existing binding and provider callbacks still take contiguous names, and
+completed-template claim checking still uses its relative textual route.
+
 Text readers reconstruct the original spelling in their own buffers. Fixed-size
 semantic rows use the checked identity times entry size as their logical pager
 offset. Storage failures remain sticky. Name retirement releases the lookup

@@ -350,6 +350,32 @@ done
 	bra.w status
 	.bend  ; namePath
 
+; Numeric path queries for the current lexical session. Only D0/CCR and
+; the documented component outputs change. Calls borrow no text pages.
+firstComponent	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.firstComponent
+	movea.l (sp)+, a0
+	rts
+	.bend  ; firstComponent
+
+lastComponent	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.lastComponent
+	movea.l (sp)+, a0
+	rts
+	.bend  ; lastComponent
+
+hasPrefix	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.hasPrefix
+	movea.l (sp)+, a0
+	rts
+	.bend  ; hasPrefix
+
 ; A0=State,D0=spelling ID,D1=ancestor spelling ID or -1 for root,
 ; D2=suffix bytes. D0/CCR=0 and D1=binding index plus one or zero;
 ; 1 invalid, 2 suffix has multiple components. Other registers kept.

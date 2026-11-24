@@ -1,5 +1,5 @@
 ; Part of opforge.assembler.symbols.imports; not an independent module.
-; Bounded textual-route memoization. Targets/declaration availability are never
+; Bounded qualified import route memoization. Targets/declaration availability are never
 ; cached: every hit resumes ordinary binding and semantic validation.
 	.priv
 ; A0=import state. Invalidate on release as well as begin, since Count restarts.
@@ -36,8 +36,8 @@ locateRoute	.block
 	rts
 	.bend  ; locateRoute
 
-; A2/D6=owned spelling,A3=original proxy,A4=imports.
-; D0/CCR=0 hit,1 miss; hit D7=alias ordinal+1 (zero=no alias),D5=dot offset.
+; A3=original proxy with complete name,A4=imports,D5=first component bytes.
+; D0/CCR=0 hit,1 miss; hit D7=alias ordinal+1 (zero=no alias).
 ; Other registers preserved. No pointer into the cache escapes.
 getRoute	.block
 	movem.l d1-d4/a0-a1, -(sp)
@@ -51,15 +51,8 @@ getRoute	.block
 	move.l records.Entry.Name(a3), d1
 	cmp.l RouteRow.Name(a0), d1
 	bne.w missing
-	moveq #0, d5
-	move.w RouteRow.Prefix(a0), d5
-	; Cached offsets are validated before indexing the caller's name.
 	tst.w d5
 	beq.w missing
-	cmp.l d6, d5
-	bhs.w missing
-	cmpi.b #'.', 0(a2, d5.l)
-	bne.w missing
 	moveq #0, d7
 	move.w RouteRow.Alias(a0), d7
 	cmp.w COUNT(a4), d7
@@ -90,7 +83,6 @@ putRoute	.block
 	move.l records.Entry.Name(a3), RouteRow.Name(a0)
 	move.w d3, RouteRow.Count(a0)
 	move.w d7, RouteRow.Alias(a0)
-	move.w d5, RouteRow.Prefix(a0)
 	move.w d2, RouteRow.Owner(a0)  ; publish valid key last
 done
 	movem.l (sp)+, d0-d4/a0-a1

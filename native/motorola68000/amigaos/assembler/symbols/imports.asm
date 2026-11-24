@@ -55,10 +55,9 @@ Name	.long ?
 Owner	.word ?  ; zero marks an invalid cache row
 Count	.word ?  ; import append generation
 Alias	.word ?  ; Item ordinal+1; zero means completed no-alias route
-Prefix	.word ?  ; first dot offset in original spelling
 .endstruct
 ROUTE_ROWS = 256
-ROUTE_ROW_BYTES = RouteRow.Prefix+2
+ROUTE_ROW_BYTES = RouteRow.Alias+2
 ROUTES = PROXIES+256*2
 	.pub
 SCRATCH_BYTES = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
@@ -97,7 +96,9 @@ FINISH_LOCAL_BYTES = ImportsLocal.IndexA+4
 TEMPLATE_LOCAL_BYTES = ImportsLocal.IndexA+4
 VALIDATE_LOCAL_BYTES = ImportsLocal.IndexA+4
 RESOLVE_MODE = ImportsLocal.NameB+layout.NAME_BYTES
-RESOLVE_LOCAL_BYTES = RESOLVE_MODE+4
+RESOLVE_PATH = RESOLVE_MODE+4
+RESOLVE_FIRST = RESOLVE_PATH+4
+RESOLVE_LOCAL_BYTES = RESOLVE_FIRST+4
 TEMPLATE_PROBE = records.NAMESPACE_TEMPLATE|$100
 TEMPORARY_PROXY = 2
 	.pub
@@ -1895,18 +1896,20 @@ resolveMode	.block
 resolveQualified
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	bne.w routeMiss  ; completion already borrows a bounded relative spelling
-	moveq #0, d0
-	move.l records.Entry.Name(a3), d0
-	moveq #0, d1
-	move.w records.Entry.Length(a3), d1
-	lea layout.LEXICAL_STATE(a6), a0
-	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
-	jsr lexical.copyName
-	bne.w bad
-	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a0
-	movea.l a0, a2
 	moveq #0, d6
 	move.w records.Entry.Length(a3), d6
+	lea layout.LEXICAL_STATE(a6), a0
+	move.l records.Entry.Name(a3), d0
+	jsr lexical.namePath
+	bne.w bad
+	move.l d1, RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp)
+	move.l d1, d0
+	jsr lexical.firstComponent
+	bne.w bad
+	cmp.l d6, d2
+	bhs.w bad
+	move.l d2, d5
+	move.l d1, RESOLVE_FIRST+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp)
 	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	beq.w routeMiss
 	bsr.w getRoute
@@ -1927,6 +1930,8 @@ cachedAlias
 	bra.w aliasFound
 routeMiss
 	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_MISSES, #1
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w imports
 	moveq #0, d5
 prefix
 	cmp.w d6, d5
@@ -1956,10 +1961,21 @@ aliasLoop
 	movea.l ITEMS_POINTER(a4), a1
 	adda.l d0, a1
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w aliasQualifier
+	bne.w templateAlias
+	moveq #0, d0
+	move.w Item.Qualifier(a1), d0
+	bsr.w entryPath
+	bne.w bad
+	move.l d1, d0
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.lastComponent
+	bne.w bad
+	cmp.l RESOLVE_FIRST+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d1
+	bne.w aliasNext
+	bra.w aliasCache
+templateAlias
 	tst.w Item.Qualifier(a1)
 	beq.w aliasNext
-aliasQualifier
 	moveq #0, d0
 	move.w Item.Qualifier(a1), d0
 	move.l a1, -(sp)
@@ -1971,8 +1987,6 @@ aliasQualifier
 	bne.w aliasNext
 	bsr.w prefixEqual
 	bne.w aliasNext
-	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w aliasCache
 	bsr.w checkTemplateAliasSelection
 	bne.w aliasNext
 aliasCache
@@ -1983,7 +1997,14 @@ aliasFound
 	moveq #0, d0
 	move.w Item.Target(a1), d0
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w aliasName
+	bne.w aliasProvider
+	move.l d0, d7
+	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
+	bsr.w loadQualifiedSpelling
+	bne.w bad
+	move.l d7, d0
+	bra.w aliasName
+aliasProvider
 	move.l d0, d4
 	addq.l #1, d4
 aliasName
@@ -2029,6 +2050,20 @@ fullLoop
 	adda.l d0, a1
 	moveq #0, d0
 	move.w Item.Target(a1), d0
+	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w templateFullPath
+	bsr.w entryPath
+	bne.w bad
+	cmp.l d6, d2
+	bhs.w fullNext
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.hasPrefix
+	beq.w matchedFullPath
+	cmpi.l #1, d0
+	beq.w fullNext
+	bra.w bad
+templateFullPath
 	move.l a1, -(sp)
 	lea ImportsLocal.NameB+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+4(sp), a1
 	bsr.w entryName
@@ -2042,8 +2077,6 @@ fullLoop
 	bne.w fullNext
 	bsr.w prefixEqual
 	bne.w fullNext
-	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w matchedFullPath
 	bsr.w checkWholeQualifiedImport
 	bne.w fullNext
 	moveq #0, d4
@@ -2070,10 +2103,7 @@ ordinaryFullPath
 	tst.w d3
 	beq.w rememberExact
 	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w rememberExact
-	movea.l a2, a0
-	move.l d6, d0
-	bra.w bind
+	bne.w bindOriginal
 rememberExact
 	; D7 is zero only after the complete ambiguity-checked path scan.
 	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
@@ -2089,11 +2119,10 @@ exact
 exactTarget
 	move.w (sp), d0
 	btst #records.TEMPLATE_PROXY_BIT, d0
-	beq.w numericExact
-	movea.l a2, a0
-	move.l d6, d0
-	bra.w bind
-numericExact
+	bne.w bindOriginal
+	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
+	bsr.w loadQualifiedSpelling
+	bne.w bad
 	; Real reference resolution may demand an exact stored export before the
 	; ordinary member-base search. Qualification probes keep their lookup-only
 	; binder and must not allocate identities, records or value cells.
@@ -2110,6 +2139,12 @@ numericMember
 	moveq #0, d0
 	bsr.w resolveStructMember
 	bra.w done
+bindOriginal
+	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
+	bsr.w loadQualifiedSpelling
+	bne.w bad
+	movea.l a2, a0
+	move.l d6, d0
 bind
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	bne.w templateExport
@@ -3326,6 +3361,39 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; tokenName
+
+; Copy only at a binder boundary that still takes contiguous source bytes.
+; A3=origin,A1=destination,A6=scope,D6=length. D0/CCR=status,A2=destination.
+loadQualifiedSpelling	.block
+	movem.l d1/a0, -(sp)
+	move.l records.Entry.Name(a3), d0
+	move.l d6, d1
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.copyName
+	movea.l a1, a2
+	movem.l (sp)+, d1/a0
+	rts
+	.bend  ; loadQualifiedSpelling
+
+; D0=entry index,A6=scope. D0/CCR=status,D1=path,D2=length. Other regs kept.
+entryPath	.block
+	movem.l a0-a1, -(sp)
+	suba.w #records.ENTRY_BYTES, sp
+	andi.l #$ffff, d0
+	lea layout.LEXICAL_STATE(a6), a0
+	movea.l sp, a1
+	jsr lexical.readEntry
+	bne.w done
+	moveq #0, d2
+	move.w records.Entry.Length(a1), d2
+	move.l records.Entry.Name(a1), d0
+	jsr lexical.namePath
+done
+	adda.w #records.ENTRY_BYTES, sp
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	rts
+	.bend  ; entryPath
 
 ; D0=entry index,A1=caller NAME_BYTES buffer,A6=scope state.
 ; A0/D0=owned full bytes; D1/A1 scratch.

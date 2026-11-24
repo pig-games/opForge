@@ -390,6 +390,28 @@ sampled import total and global spelling-copy total include some of the same
 work, and the exact share of the import increase that comes from spelling
 reconstruction still needs caller-specific measurement.
 
+### Numeric qualified import routing
+
+The ordinary qualified resolver now tests aliases against a component ID and
+registered module names against ancestor path IDs. The route table uses the
+immutable lexical identity, owner and import generation. An unclaimed
+admission can return using those IDs. Accepted routes that call the current
+binder or provider still materialize its contiguous input spelling. Completed
+template claim checks use their existing relative textual route.
+[Import routing](../../native/motorola68000/amigaos/assembler/symbols/imports.asm)
+
+On the frozen 348-file, 8 MiB comparison against `83d9bdc5`, cold guest time
+fell from 262 to 245 seconds. Binding and raw records fell from 149.74 to
+138.34 seconds at 356,514 stage entries in both runs. Warm took 9 seconds.
+The measured DOS transfer groups matched, cold and warm matched live Rust,
+and all 222 `.ofm` images were identical. The targeted native route probe
+passed its alias precedence, repeated route and invalidation checks.
+
+The uninstrumented candidate self-built its own 348-file source on 8 MiB in
+241 seconds cold and 9 seconds warm. It rebuilt and reused 222 objects,
+respectively. Both phases exited zero, matched the live 430,504-byte Rust Hunk
+(`fnv1a64:6adda53ce0e3d9a6`), and left scratch empty.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

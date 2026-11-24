@@ -70,6 +70,83 @@ find	.block
 	rts
 	.bend  ; find
 
+; A0=State,D0=path. D0/CCR=status,D1=first component,D2=its byte length.
+firstComponent	.block
+	movem.l a2/a6, -(sp)
+	movea.l a0, a6
+ancestor
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Key(a2), d0
+	bmi.w bad
+	tst.l d0
+	bne.w ancestor
+	move.l Node.Value(a2), d1
+	move.l Node.Hash(a2), d2
+	rol.l #8, d2
+	andi.l #$ff, d2
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a2/a6
+	rts
+	.bend  ; firstComponent
+
+; A0=State,D0=path. D0/CCR=status,D1=final component. Other registers kept.
+lastComponent	.block
+	movem.l a2/a6, -(sp)
+	movea.l a0, a6
+	bsr.w nodeAt
+	bne.w done
+	tst.l Node.Key(a2)
+	bmi.w bad
+	move.l Node.Value(a2), d1
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a2/a6
+	rts
+	.bend  ; lastComponent
+
+; A0=State,D0=path,D1=prefix path,D2=prefix bytes. D0/CCR=0 on a match,
+; 1 on absence, 2 on invalid backing. The caller checks its spelling bound.
+hasPrefix	.block
+	movem.l d3/a2/a6, -(sp)
+	movea.l a0, a6
+ancestor
+	move.l d0, d3
+	bsr.w nodeAt
+	bne.w bad
+	tst.l Node.Key(a2)
+	bmi.w bad
+	move.l Node.Hash(a2), d0
+	rol.l #8, d0
+	andi.l #$ff, d0
+	cmp.l d2, d0
+	blo.w absent
+	beq.w compare
+	move.l Node.Key(a2), d0
+	bne.w ancestor
+	bra.w absent
+compare
+	cmp.l d1, d3
+	bne.w absent
+	moveq #0, d0
+	bra.w done
+absent
+	moveq #1, d0
+	bra.w done
+bad
+	moveq #2, d0
+done
+	movem.l (sp)+, d3/a2/a6
+	rts
+	.bend  ; hasPrefix
+
 ; A0=State,D0=path,D1=new parent (zero for root),D2=expected leaf bytes.
 ; D0/CCR=0 with D1=matched path or zero, 1 invalid, 2 if suffix has dots.
 ; Reuse the resolved leaf component during an ancestor lookup.

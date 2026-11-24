@@ -709,6 +709,53 @@ private module assembly during source preparation, so its preparation
 clock includes the private backend work. The separate root section
 selection sizing path had zero calls in this workload.
 
+#### Inside sizing and emission
+
+A temporary assembly-only overlay collected exact coarse E-clock intervals
+and independently sampled one in 64 calls on the same frozen 74 MiB
+workload. The lighter sampler added 2.91 s to the measured cold assembly
+engine and the whole pair took 199 s cold and 6 s warm. An earlier, heavier
+sampler raised the engine time to 47.90 s. Both samplers reported the same
+call counts. Both runs matched the fresh Rust Hunk and all 222 control
+module objects. The probe-disabled executable matched the release bootstrap.
+
+| Exact cold interval with light probes | Sizing | Emission |
+| --- | ---: | ---: |
+| Initialization, including symbol seeding and initial inventory scans | 1.48 s | 0 s |
+| Pass and sweep setup | 0.49 s | 0.54 s |
+| Traversal of prepared records | 14.59 s | 18.76 s |
+| Pass and sweep completion | 0.01 s | <0.01 s |
+| Total of timed intervals | **16.57 s** | **19.30 s** |
+
+| Sampled cold interval with light probes | Sizing | Emission |
+| --- | ---: | ---: |
+| Instruction selection and encoding | 9.56 s | 9.82 s |
+| Record controls and symbol-scope observation | 2.37 s | 4.49 s |
+| Instruction operand-reference scan for Hunk output | 0 s | 1.02 s |
+| Instruction relocation and position-proof handling | 0.31 s | 0.91 s |
+| Byte routing and emission bookkeeping | 0.48 s | 1.20 s |
+| Actual byte copying and zero fill, within byte routing | 0 s | 0.35 s |
+
+Both passes called the instruction encoder 108,698 times. Each made
+1,425,180 candidate-filter calls, attempted 348,274 rows, and made 560,821
+operand-projection and VM-input preparation calls. The same search is
+performed again during emission. The package recipe VM itself accounted
+for an estimated 1.43 s in sizing and 1.54 s in emission, including about
+8,100 replay calls for already compiled objects in the latter. The encoder
+estimates include operand preparation, predicate checks, and recipe
+execution. Independently scaled timings for the short nested helpers can
+sum higher than the parent interval. The counts describe the repeated
+work and the broader scopes support the timing comparison.
+
+Emission adds before/after symbol-scope observation and records relocation
+and position proofs. The emitted-byte callback that maps output to private
+module spans accounted for about 0.70 s within byte routing. Actual copy
+and zero fill took about 0.31–0.35 s across the two samplers. The previous
+coarse run placed the final Hunk file write at 0.015 s outside the assembly
+engine. Warm reuse exercised the encoder just twice per pass. The root
+still replayed all 222 object records and executed 8,130 profiled recipe VM
+calls in emission, compared with six during sizing.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

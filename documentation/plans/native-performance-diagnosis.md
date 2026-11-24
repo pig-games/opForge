@@ -333,6 +333,63 @@ Both phases exited zero, left scratch empty and matched the live 428,460-byte
 Rust Hunk (`fnv1a64:a068106af269b0ea`). The source manifest was
 `fnv1a64:2ec3493be485d532`.
 
+### Paired profiles of the optimized branches
+
+The sampled pair used `a54b9030` and `83d9bdc5` with the same frozen workload,
+8 MiB FS-UAE setup and 128-call sample period at seed zero. Both diagnostic
+overlays used matching scope boundaries where the branches share code. Loop
+body work counters and provider opportunity probes were removed from both
+profiles. Both overlays produced byte-identical release Hunks with probes
+disabled. The two fresh profiles matched the live Rust Hunk, each other and
+the light runs' 222 objects. Cold rebuilt all 222 objects, warm reused all 222,
+and the measured DOS transfer totals matched the corresponding light runs.
+
+| Cold stage | Whole-interface | Numeric binder | Numeric minus whole-interface |
+| --- | ---: | ---: | ---: |
+| Light guest elapsed | 238 s | 262 s | 24 s |
+| Sampled guest elapsed | 262 s | 285 s | 23 s |
+| Light binding and raw records | 129.03 s | 149.74 s | 20.72 s |
+| Sampled binding and raw records | 147.43 s | 169.96 s | 22.53 s |
+
+Both profiled warm builds took 9 seconds. The profile below reports E-clock
+estimates extrapolated from sampled invocations. Inclusive rows can overlap.
+A routine's self estimate subtracts timed children, including forced child
+windows, and still includes uninstrumented callees and some observer costs.
+
+| Cold sampled scope | Whole-interface | Numeric binder | Numeric minus whole-interface |
+| --- | ---: | ---: | ---: |
+| Import resolution, inclusive | 57.45 s | 77.85 s | +20.41 s |
+| Import resolution, self | 19.36 s | 16.84 s | −2.51 s |
+| Import resolution, timed children | 38.09 s | 61.01 s | +22.92 s |
+| Spelling copy, inclusive | 31.28 s | 39.38 s | +8.10 s |
+| Spelling copy, self | 20.80 s | 39.38 s | +18.59 s |
+| Ordinary scope lookup, inclusive | 23.57 s | 23.36 s | −0.21 s |
+| Import route table lookup | 1.02 s | 0.95 s | −0.07 s |
+| Scratch page reads, all owners | 10.34 s | 0.74 s | −9.59 s |
+
+Both variants entered import resolution 341,850 times and probed its route
+cache 331,007 times. The increased import time sits below the resolver. The
+numeric build called `copyName` 3,122,511 times, down from 3,862,534, but its
+sampled self cost rose from about 5.4 to 12.6 microseconds per call. The flat
+spelling store copies one span. The path store walks back through the name's
+components, copies the selected spans, inserts separators and reapplies the
+case mask. Qualified import routing reconstructs the input spelling before
+checking its route cache. Its alias and registered full-path searches also
+materialize spellings through `entryName` and `entryLeaf`. These copies are
+performed while binding textual source, including names that already have
+interned IDs.
+[Spelling reconstruction](../../native/motorola68000/amigaos/assembler/symbols/name_paths.asm)
+· [Import resolution](../../native/motorola68000/amigaos/assembler/symbols/imports.asm)
+
+The numeric build also entered the component parser 1,076,268 times, with a
+51.84-second inclusive estimate across its callers. Ordinary lexical scope
+lookup as a whole stayed flat. The paired data identifies child work in import
+resolution and more expensive spelling materialization as the strongest
+leads. The scope totals identify individual costs across their callers. The
+sampled import total and global spelling-copy total include some of the same
+work, and the exact share of the import increase that comes from spelling
+reconstruction still needs caller-specific measurement.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

@@ -567,7 +567,6 @@ next
 	bne.w bad
 	bsr.w acquire
 	bne.w bad
-	movea.l a0, a4
 	jsr capture.resolve
 	bne.w pinnedBad
 	move.l capture.Record.Bytes(a1), d7
@@ -581,7 +580,6 @@ next
 	moveq #0, d0
 	move.w capture.Record.Line(a1), d0
 	move.l d0, State.Line(a6)
-	move.l d1, d6
 	movea.l a1, a3
 	move.l State.Listing(a6), d4
 	beq.w prepare
@@ -620,11 +618,10 @@ prepare
 	movea.l a6, a0
 	bsr.w location
 	bne.w pinnedBad
-	move.l d6, d1
 	movea.l State.Front(a6), a0
 	move.l State.AuthoredTail(a6), d0
 	move.w d0, frontend.Frame.ListingAuthoredTail(a0)
-	movea.l a4, a1
+	movea.l a3, a1
 	jsr frontend.replayLine
 	bne.w unpinLine
 	tst.l State.Listing(a6)

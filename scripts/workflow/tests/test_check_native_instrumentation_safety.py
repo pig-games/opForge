@@ -65,6 +65,15 @@ class InstrumentationSafetyTests(unittest.TestCase):
         path = "native/motorola68000/amigaos/tests/tkpkg/debug_cli.asm"
         self.assertTrue(validate_text(path, "move.l d0, RequestBuffer ; debug"))
 
+    def test_functional_operand_spelling_exception_is_owner_and_routine_scoped(self):
+        owner = "native/motorola68000/amigaos/assembler/prepare/frontend.asm"
+        call = "bsr.w captureDiagnosticSpelling"
+        routine = f"bindInstructionLine .block\n{call}\n.bend ; bindInstructionLine"
+        self.assertEqual(validate_text(owner, routine), [])
+        self.assertTrue(validate_text(owner, f"{routine}\n{call}"))
+        self.assertTrue(validate_text("native/motorola68000/amigaos/other.asm", routine))
+        self.assertTrue(validate_text(owner, routine.replace(call, "bsr.w debugPrint")))
+
 
 if __name__ == "__main__":
     unittest.main()

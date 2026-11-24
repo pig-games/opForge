@@ -742,8 +742,8 @@ done
 	rts
 	.bend  ; captureLine
 
-; A0=session,A1=capture memory.Block,D1=record handle. Replay existing owned
-; tokens through current contextual binding and all ordinary semantic consumers.
+; A0=session,A1=record resolved by capture.resolve under the caller's live lease.
+; Replay owned tokens through contextual binding and ordinary semantic consumers.
 ; No original source is read or re-tokenized. D0/CCR=status; other regs preserved.
 ; Frame.Used/NameCount and nextExpansion retain the direct line API contract.
 replayLine	.block
@@ -759,9 +759,6 @@ replayLine	.block
 	movea.l Frame.Scratch(a5), a6
 	move.l a6, d0
 	beq.w bad
-	movea.l a1, a0
-	jsr capture.resolve
-	bne.w bad
 	movea.l a1, a4
 	.HOTSPOT_COUNT_IF_EQ_BYTE capture.Record.Count(a4), #0, HOTSPOT_REPLAY_EMPTY_RECORDS, #1
 	move.l capture.Record.LexemeBytes(a4), d3

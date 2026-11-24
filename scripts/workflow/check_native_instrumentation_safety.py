@@ -22,13 +22,18 @@ RAW_CALL = re.compile(
     re.I,
 )
 PROHIBITED = re.compile(r"\b(?:LastErrorBuffer|RequestBuffer|ServiceBuffer)\b", re.I)
-FUNCTIONAL_BYTE_WARNING_OWNER = (
-    "native/motorola68000/amigaos/assembler/driver_diagnostics.i"
-)
-# Warning text is part of the program's behavior. Exempt only its exact writer
-# calls inside the routine that formats those warnings.
-FUNCTIONAL_BYTE_WARNING_BEGIN = re.compile(r"^\s*reportByteWarning\s+\.block\b", re.I)
-FUNCTIONAL_BYTE_WARNING_CALL = re.compile(r"^\s*bsr\.w\s+writeDiagnostic\s*(?:;.*)?$", re.I)
+# User-visible diagnostics are part of program behavior. Exempt only these
+# exact calls in the routines responsible for the warning or error text.
+FUNCTIONAL_DIAGNOSTICS = {
+    "native/motorola68000/amigaos/assembler/driver_diagnostics.i": (
+        re.compile(r"^\s*reportByteWarning\s+\.block\b", re.I),
+        re.compile(r"^\s*bsr\.w\s+writeDiagnostic\s*(?:;.*)?$", re.I),
+    ),
+    "native/motorola68000/amigaos/assembler/prepare/frontend.asm": (
+        re.compile(r"^\s*bindInstructionLine\s+\.block\b", re.I),
+        re.compile(r"^\s*bsr\.w\s+captureDiagnosticSpelling\s*(?:;.*)?$", re.I),
+    ),
+}
 
 
 def validate_text(path: str, text: str) -> list[str]:
@@ -36,17 +41,17 @@ def validate_text(path: str, text: str) -> list[str]:
         return []
     errors: list[str] = []
     lines = text.splitlines()
-    in_functional_byte_warning = False
+    functional = FUNCTIONAL_DIAGNOSTICS.get(path)
+    in_functional_diagnostic = False
     for index, line in enumerate(lines):
-        if path == FUNCTIONAL_BYTE_WARNING_OWNER and FUNCTIONAL_BYTE_WARNING_BEGIN.search(line):
-            in_functional_byte_warning = True
-        functional_byte_warning_call = (
-            in_functional_byte_warning and FUNCTIONAL_BYTE_WARNING_CALL.fullmatch(line) is not None
+        if functional is not None and functional[0].search(line):
+            in_functional_diagnostic = True
+        functional_call = (
+            functional is not None
+            and in_functional_diagnostic
+            and functional[1].fullmatch(line) is not None
         )
-        if (
-            not functional_byte_warning_call
-            and RAW_CALL.search(line)
-        ):
+        if not functional_call and RAW_CALL.search(line):
             errors.append(f"{path}:{index + 1}: raw debug/diagnostic call is forbidden")
         if PROHIBITED.search(line) and ("debug" in line.lower() or "diag" in line.lower()):
             errors.append(f"{path}:{index + 1}: instrumentation touches a prohibited buffer")
@@ -75,8 +80,8 @@ def validate_text(path: str, text: str) -> list[str]:
                         )
                     break
                 cursor += 1
-        if in_functional_byte_warning and re.match(r"^\s*\.bend\b", line, re.I):
-            in_functional_byte_warning = False
+        if in_functional_diagnostic and re.match(r"^\s*\.bend\b", line, re.I):
+            in_functional_diagnostic = False
     return errors
 
 

@@ -333,6 +333,38 @@ Both phases exited zero, left scratch empty and matched the live 428,460-byte
 Rust Hunk (`fnv1a64:a068106af269b0ea`). The source manifest was
 `fnv1a64:2ec3493be485d532`.
 
+### Matched A6000 comparison
+
+One cold/warm pair per revision ran on the same physical A6000, with about
+1.57 GB free at entry. The bundle shared 348 frozen source files, the external
+68020 package and common dictionary, disk capture and the light telemetry
+defines used in the 8 MiB FS-UAE comparison. The common input fingerprint was
+`c7188e6223928cfef1fac145f539829b41ae368fbfbefb23553ee8702ac0dba1`.
+Every cold run rebuilt 222 objects and every warm run reused all 222. The
+captured Hunks matched the 427,472-byte Rust oracle in both phases for all
+three revisions. All 222 captured `.ofm` files were byte-identical across
+revisions.
+
+| Physical A6000 metric | Main `c2c0b6c9` | Whole-interface `a54b9030` | Numeric binder `83d9bdc5` |
+| --- | ---: | ---: | ---: |
+| Cold guest elapsed | 550 s | 351 s | 388 s |
+| Warm guest elapsed | 27 s | 10 s | 10 s |
+| Cold binding and raw records | 309.09 s | 192.04 s | 220.31 s |
+| Cold source I/O and other | 185.03 s | 116.25 s | 124.74 s |
+| Cold lexical scratch reads | 90,667 / 2,968,792,291 B | 0 / 0 B | 0 / 0 B |
+| Cold interface range reads | 31,606 / 581,463,640 B | 0 / 0 B | 0 / 0 B |
+| Warm interface range reads | 9,071 / 127,234,676 B | 0 / 0 B | 0 / 0 B |
+
+Whole-interface took 199 fewer cold seconds than main, a 36% reduction.
+The two optimized branches recorded identical transfer counts and byte totals
+for all measured owners in both phases, including 211 whole-interface reads
+in each phase. The numeric binder took 37 more cold seconds than
+whole-interface, with 28.27 seconds in binding and raw records and another
+8.49 seconds in the source I/O and other stage. The stage clocks cover the
+work in those regions and the transfer totals count logical DOS traffic.
+The subsequent numeric import routing change (`244ba959`) has emulator
+measurements below. Its hardware time remains open.
+
 ### Paired profiles of the optimized branches
 
 The sampled pair used `a54b9030` and `83d9bdc5` with the same frozen workload,

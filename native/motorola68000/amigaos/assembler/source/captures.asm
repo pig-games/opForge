@@ -159,8 +159,8 @@ bad
 	rts
 	.bend  ; select
 
-; A0=State,A1=DOS base,A2=directory,D0=base budget. D0/CCR=status;
-; others kept. Spare Fast RAM holds live capture chunks until retirement.
+; A0=State,A1=DOS base,A2=directory,D0=base budget,D2=extra Fast RAM headroom.
+; D0/CCR=status; others kept. Spare Fast RAM holds live chunks until retirement.
 configure	.block
 	movem.l d1/a0, -(sp)
 	lea State.Store(a0), a0

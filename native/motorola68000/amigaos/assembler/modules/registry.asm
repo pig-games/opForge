@@ -886,9 +886,13 @@ retainMetadata	.block
 	.CAPTURE_GROW_END
 	bra.w allocated
 fast
+	move.l d1, -(sp)
+	moveq #0, d1
 	.CAPTURE_GROW_BEGIN
 	jsr memory.tryOptionalFast
 	.CAPTURE_GROW_END
+	move.l (sp)+, d1
+	tst.l d0
 allocated
 	bne.w prefix
 	move.l d1, State.InterfaceBytes(a6)

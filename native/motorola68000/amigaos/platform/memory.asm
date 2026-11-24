@@ -146,11 +146,14 @@ tryOptional	.block
 	rts
 	.bend  ; tryOptional
 
-; Same contract as tryOptional, using Fast RAM above the mandatory headroom.
+; Same contract as tryOptional, using Fast RAM above the mandatory headroom
+; and the caller's extra headroom in D1.
 tryOptionalFast	.block
 	movem.l d1-d2, -(sp)
 	move.l d0, d2
 	bsr.w optionalFastBytes
+	sub.l d1, d0
+	bcs.w miss
 	cmp.l d2, d0
 	blo.w miss
 	move.l d2, d0

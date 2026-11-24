@@ -190,19 +190,20 @@ done
 	rts
 	.bend  ; run
 
-; Exercise the caller's optional third page when Fast RAM permits it. A small
-; guest exercises the same deferred spill and retirement at the baseline cap.
+; Exercise the caller's optional third page while leaving one page of extra
+; headroom. A small guest exercises deferred spill at the baseline cap.
 deferredSpill	.block
 	lea State, a0
 	movea.l DosBase, a1
 	lea Scratch, a2
 	move.l #BUDGET, d0
 	move.l #BUDGET+RECORD_BYTES, d1
+	move.l #RECORD_BYTES, d2
 	jsr store.configureAdaptive
 	bne.w failed
 	moveq #2, d7
 	jsr memory.optionalFastBytes
-	cmpi.l #RECORD_BYTES, d0
+	cmpi.l #2*RECORD_BYTES, d0
 	bhs.w expanded
 	tst.l store.State.AdaptiveLimit(a0)
 	bne.w failed
@@ -210,6 +211,8 @@ deferredSpill	.block
 	bra.w begin
 expanded
 	cmpi.l #BUDGET+RECORD_BYTES, store.State.AdaptiveLimit(a0)
+	bne.w failed
+	cmpi.l #RECORD_BYTES, store.State.FastHeadroom(a0)
 	bne.w failed
 	addq.l #1, d7
 begin

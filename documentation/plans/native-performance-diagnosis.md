@@ -643,6 +643,36 @@ empty. Both outputs matched the 430,568-byte bootstrap and live Rust Hunk
 (`fnv1a64:c292489cf8c7aa50`). The source manifest was
 `fnv1a64:ff920c6ed0aa0b0c`.
 
+### Fast RAM for lexical spellings
+
+Capture checks an additional Fast RAM reserve before enabling adaptive
+growth and before each optional page allocation. The driver leaves three
+lexical spelling store ceilings, covering the configuration, root and
+private-module frontends. Lexical pages remain allocated on demand.
+
+A fresh 26 MiB FS-UAE control used `dd48a83f`. The extra-reserve builds
+changed only the growth policy on that revision. All used the same frozen
+sources, external package and telemetry as the replay comparisons. Each
+row records one cold and warm pair.
+
+| Extra lexical reserve | Cold / warm | Cold lexical reads, calls / bytes | Cold capture reads and writes, bytes each | All cold scratch transfer bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 0 MiB | 207 / 6 s | 994 / 32,548,616 | 40,942,680 | 115,243,040 |
+| 1 MiB | 199 / 6 s | 218 / 7,138,665 | 41,976,872 | 91,770,594 |
+| 2 MiB | 198 / 6 s | 42 / 1,375,319 | 43,178,564 | 88,410,632 |
+| 3 MiB | 197 / 7 s | 0 / 0 | 44,284,120 | 88,624,256 |
+
+The selected 3 MiB reserve eliminated lexical rereads and reduced cold
+tracked peak from 16,961,864 to 14,348,984 bytes. It moved 213,624 more
+scratch bytes than the 2 MiB trial. All four pairs matched the live Rust
+Hunk, produced the same 222 module objects and reused all 222 warm.
+
+The uninstrumented 8 MiB release self-built in 218 s cold and 9 s warm.
+It rebuilt and then reused all 222 modules and left scratch empty. Both
+outputs matched the 430,612-byte bootstrap and live Rust Hunk
+(`fnv1a64:a21bfc41d96b04a4`). The source manifest was
+`fnv1a64:0c5ad6d8d183bb7f`.
+
 ## Current parity-branch self-build
 
 At `a7eea569`, the full `opforge src` cold and warm builds pass on the

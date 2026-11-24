@@ -87,10 +87,12 @@ for the synchronous replay call. The caller releases the pin after replay
 and any listing work that uses the record.
 
 Disk capture has a 1 MiB base payload budget, including writer and reader
-buffers. With spare Fast RAM above the existing 8 MiB reserve, capture can
-allocate extra chunks as needed. Each optional allocation checks available
-Fast RAM and falls back to eviction on a miss. The adaptive store writes live
-chunks when it evicts them and drops fully retired chunks without writing them.
+buffers. Optional capture growth leaves the existing 8 MiB reserve plus
+room for the three 1 MiB lexical spelling stores in configuration, root
+and private-module preparation. Those stores allocate pages on demand.
+Each optional capture allocation checks available Fast RAM and falls back
+to eviction on a miss. The adaptive store writes live chunks when it evicts
+them and drops fully retired chunks without writing them.
 Prepared records have a separate 128 KiB budget. Lexical names use the bounded
 or adaptive budgets above. These limits count resident capacity, excluding
 directories, executable, stack and OS storage. Semantic entries remain resident:

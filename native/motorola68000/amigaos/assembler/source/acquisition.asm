@@ -56,8 +56,9 @@ RetireChildren	.long ?  ; ownership policy, only after successful replay/reader 
 Acquired	.long ?  ; A0=journal context,A1=bounded path,D1=owner; no result/retention
 JournalContext	.long ?
 PreserveSource	.long ?  ; retain exact physical spelling for listing replay
+CaptureHeadroom	.long ?  ; extra Fast RAM left for higher-priority payloads
 	.endstruct
-REQUEST_BYTES = Request.PreserveSource+4
+REQUEST_BYTES = Request.CaptureHeadroom+4
 FileSpec	.struct
 Path	.long ?
 Owner	.long ?  ; emitting/root file ordinal, independent of physical origin
@@ -220,6 +221,7 @@ rootsReady
 	movea.l State.Settings+Request.Dos(a6), a1
 	movea.l State.Settings+Request.Backing(a6), a2
 	move.l State.Settings+Request.CaptureBudget(a6), d0
+	move.l State.Settings+Request.CaptureHeadroom(a6), d2
 	jsr captures.configure
 	bne.w failed
 ready

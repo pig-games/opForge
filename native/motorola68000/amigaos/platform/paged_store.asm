@@ -26,6 +26,7 @@ Limit	.long ?  ; zero selects the signed-offset ceiling
 Writer	.long ?  ; last dense row, including dedicated allocations
 AdaptiveLimit	.long ?  ; zero selects eager backing
 SpillEnd	.long ?  ; next physical offset when writes are deferred
+FastHeadroom	.long ?  ; additional Fast RAM left for other owners
 Io	.res io.CONTEXT_BYTES
 .endstruct
 Row	.struct
@@ -172,17 +173,21 @@ done
 	.bend  ; configure
 
 ; Same contract as configure, with D1=optional resident ceiling (eight-byte
-; aligned, at most RESIDENT_LIMIT). Defer writes until eviction when spare
-; Fast RAM can hold an additional page. Each optional allocation rechecks it.
+; aligned, at most RESIDENT_LIMIT), D2=extra Fast RAM headroom. Defer writes
+; until eviction when spare Fast RAM can hold an additional page. Each optional
+; allocation rechecks headroom, including the extra bytes.
 configureAdaptive	.block
 	bsr.w configure
 	bne.w done
 	cmp.l State.Budget(a0), d1
 	bls.w bounded
 	jsr memory.optionalFastBytes
+	sub.l d2, d0
+	bcs.w bounded
 	cmpi.l #PAGE_BYTES, d0
 	blo.w bounded
 	move.l d1, State.AdaptiveLimit(a0)
+	move.l d2, State.FastHeadroom(a0)
 	move.l State.LogicalUsed(a0), State.SpillEnd(a0)
 bounded
 	moveq #0, d0
@@ -1002,6 +1007,7 @@ provide	.block
 	bhi.w findVictim
 	movea.l a3, a0
 	move.l d7, d0
+	move.l State.FastHeadroom(a4), d1
 	.CAPTURE_GROW_BEGIN
 	jsr memory.tryOptionalFast
 	.CAPTURE_GROW_END

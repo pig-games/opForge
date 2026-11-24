@@ -15,6 +15,7 @@ Mask	.long ?
 STATE_BYTES = State.Mask+4
 NAME_MAX = records.NAME_BYTES-1
 NODE_COUNT_LIMIT = 65535*(2*records.NAME_BYTES+1)
+RESIDENT_BYTES = memory.LIMIT
 ; Bound spellings and distinct component fragments share the text owner.
 TEXT_LIMIT = 65535*2*NAME_MAX
 	.priv
@@ -47,11 +48,12 @@ PARSE_BYTES = ParseFrame.Fold+4
 ; A0=State,A1=DOS,A2=parent,D0=bounded text budget. D0/CCR=status.
 ; Names interned before attachment keep their IDs and text offsets.
 configure	.block
-	move.l d1, -(sp)
+	movem.l d1-d2, -(sp)
 	move.l #TEXT_LIMIT, State.Text+pager.State.Limit(a0)
-	move.l #memory.LIMIT, d1
+	move.l #RESIDENT_BYTES, d1
+	moveq #0, d2
 	jsr pager.configureAdaptive
-	move.l (sp)+, d1
+	movem.l (sp)+, d1-d2
 	tst.l d0
 	rts
 	.bend  ; configure

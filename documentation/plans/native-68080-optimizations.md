@@ -216,6 +216,20 @@ surface because layout, operand values, fixups and package state can change.
    [Cache behavior][cache] · [TOUCH limits][touch] · [MOVE2][move2]
    · [PERM][perm] · [VPERM][vperm] · [Copy measurements][align]
 
+### AMMX memory operands
+
+Use a direct memory source when one AMMX operation consumes the vector.
+For example, `PADDUSB (a0)+,d1,d2` combines the source access and arithmetic
+in one instruction. Check the full operand extent before a postincrement
+access. In the identifier scanner, compare loading once into a register
+when both classification and case folding need the same bytes.
+
+Use a memory destination when the instruction supports it and its transform
+matches the required output. `PACK3216 d2,d3,(a1)+` writes RGB565 directly.
+For exact byte copies, compare paired scalar moves with AMMX `LOAD`/`STORE`.
+Keep the exact byte and tail checks for each candidate.
+[Direct AMMX operands][direct-ammx] · [PACK3216 reference][pack3216]
+
 ## CPU-independent adaptive storage
 
 The 8 MiB Workbench self-build is a fit target. The current 6.5 MiB process
@@ -467,3 +481,5 @@ break-even lengths and supported 68080 core/OS combinations remain to be measure
 [touch]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/touch-misuse.md
 [upper]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/pitfalls/ammx-upper-32-bits.md
 [vperm]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/fc6621e6cc5c733e462ddfca22901d3630954e5d/core/cpu-68080/prm/ammx/vperm.md
+[direct-ammx]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/ba0cd60ada73e393e09cb6e87f32c704ec327802/core/pitfalls/ammx-separate-load-and-store.md
+[pack3216]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/ba0cd60ada73e393e09cb6e87f32c704ec327802/core/cpu-68080/prm/ammx/pack3216.md

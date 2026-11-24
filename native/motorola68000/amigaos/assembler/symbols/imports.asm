@@ -108,13 +108,13 @@ RESOLVE_CACHE_BIT = 0
 RESOLVE_ADMISSION_BIT = 1
 RESOLVE_TEMPLATE_CHECK_BIT = 2
 TEMPLATE_EXPORT_ABSENT = 2
+NEEDS_SPELLING = 3
 PARAMETERS_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
 CLAIM_LOCAL_BYTES = ImportsLocal.IndexA+4
 SEED_LOCAL_BYTES = ImportsLocal.IndexA+4
 SCOPED_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
 EXPRESSION_LOCAL_BYTES = ImportsLocal.IndexA+4
 WILDCARD_LOCAL_BYTES = ImportsLocal.NameB+layout.NAME_BYTES
-MEMBER_LOCAL_BYTES = ImportsLocal.NameA+layout.NAME_BYTES
 IMPORT_VIEW_SAVED_BYTES = 4*4
 SAVED_POINTER_BYTES = 4
 NAMESPACE_BYTES = 2
@@ -136,7 +136,6 @@ SEED_SAVED_BYTES = 14*4
 SCOPED_SAVED_BYTES = 12*4
 EXPRESSION_SAVED_BYTES = 11*4
 WILDCARD_SAVED_BYTES = 10*4
-MEMBER_SAVED_BYTES = 11*4
 ; Offsets include the caller's saved registers and current private stack locals.
 ; Each copy has its own retained index; helpers may acquire other lexical pages.
 IMPORT_ENTRY	.macro ownerArg, sourceIndexArg, outputArg, entrySlotArg, indexSlotArg, failureArg
@@ -1252,26 +1251,20 @@ proxyNamespaceReady
 	bne.w found
 	; Struct definitions must exist at the reference site. Import and absolute
 	; targets may still be forward references, so only gate the member fallback.
-	move.l records.Entry.Name(a3), d0
-	moveq #0, d1
-	move.w records.Entry.Length(a3), d1
-	lea layout.LEXICAL_STATE(a6), a0
-	lea ImportsLocal.NameA+REFERENCE_SAVED_BYTES+NAMESPACE_BYTES(sp), a1
-	jsr lexical.copyName
-	bne.w bad
-	lea ImportsLocal.NameA+REFERENCE_SAVED_BYTES+NAMESPACE_BYTES(sp), a0
-	movea.l a0, a2
 	moveq #0, d6
 	move.w records.Entry.Length(a3), d6
-	moveq #0, d5
-memberDot
-	cmp.w d6, d5
+	lea layout.LEXICAL_STATE(a6), a0
+	move.l records.Entry.Name(a3), d0
+	jsr lexical.namePath
+	bne.w bad
+	movea.l d1, a2
+	move.l d1, d0
+	jsr lexical.firstComponent
+	bne.w bad
+	cmp.l d6, d2
 	bhs.w found
-	cmpi.b #'.', 0(a2, d5.l)
-	beq.w memberAvailable
-	addq.w #1, d5
-	bra.w memberDot
-memberAvailable
+	move.l d2, d5
+	move.l a2, d1
 	moveq #1, d0
 	bsr.w resolveStructMember
 	bne.w found
@@ -1902,6 +1895,15 @@ resolveQualified
 	move.l records.Entry.Name(a3), d0
 	jsr lexical.namePath
 	bne.w bad
+	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w completePath
+	move.l d1, d0
+	move.l d6, d2
+	jsr lexical.prefixAt
+	bne.w bad
+	tst.l d1
+	beq.w bad
+completePath
 	move.l d1, RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp)
 	move.l d1, d0
 	jsr lexical.firstComponent
@@ -1999,6 +2001,23 @@ aliasFound
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	bne.w aliasProvider
 	move.l d0, d7
+	bsr.w entryPath
+	bne.w bad
+	move.l d1, d3
+	lea layout.LEXICAL_STATE(a6), a0
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
+	move.l d5, d2
+	jsr lexical.prefixAt
+	bne.w bad
+	move.l d3, d2
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
+	jsr lexical.rebase
+	bne.w bad
+	move.l d1, d0
+	bsr.w bindPath
+	beq.w bound
+	cmpi.l #NEEDS_SPELLING, d0
+	bne.w bad
 	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
 	bsr.w loadQualifiedSpelling
 	bne.w bad
@@ -2120,26 +2139,36 @@ exactTarget
 	move.w (sp), d0
 	btst #records.TEMPLATE_PROXY_BIT, d0
 	bne.w bindOriginal
-	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
-	bsr.w loadQualifiedSpelling
-	bne.w bad
-	; Real reference resolution may demand an exact stored export before the
-	; ordinary member-base search. Qualification probes keep their lookup-only
-	; binder and must not allocate identities, records or value cells.
+	; Admission can materialize a stored export before member lookup. A
+	; qualification probe sees only the declarations already present.
 	tst.l layout.State.DependencyResolve(a6)
 	beq.w numericMember
 	lea findDeclaredBind, a0
 	cmpa.l a0, a5
 	beq.w numericMember
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
+	bsr.w bindPath
+	beq.w numericMember
+	cmpi.l #NEEDS_SPELLING, d0
+	bne.w bad
+	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
+	bsr.w loadQualifiedSpelling
+	bne.w bad
 	movea.l a2, a0
 	move.l d6, d0
 	bsr.w globalBind
 	bne.w bad
 numericMember
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d1
 	moveq #0, d0
 	bsr.w resolveStructMember
 	bra.w done
 bindOriginal
+	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
+	bsr.w bindPath
+	beq.w bound
+	cmpi.l #NEEDS_SPELLING, d0
+	bne.w bad
 	lea ImportsLocal.NameA+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), a1
 	bsr.w loadQualifiedSpelling
 	bne.w bad
@@ -2150,6 +2179,7 @@ bind
 	bne.w templateExport
 	bsr.w globalBind
 	bne.w bad
+bound
 	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	beq.w declaredTarget
 	moveq #ADMITTED, d0
@@ -3447,149 +3477,146 @@ done
 	rts
 	.bend  ; entryLeaf
 
-; A2/D6=raw dotted spelling,D5=first dot,A3=origin proxy,A6=scope.
-; Exact lexical names retain priority. Otherwise a bare struct base is looked up from
-; the captured lexical scope, checking its definition-time struct identity.
-; Dotted bases remain absolute/imported, matching Rust member-base resolution.
-; D0=1 when recording availability, 0 at completion. D0=status,D1=target,
-; D2=struct identity+1 (zero for exact symbols); other registers preserved.
-; No identities are allocated.
+; D1=qualified path,D5=first component bytes,D6=qualified bytes,A3=origin.
+; D0=1 to record definition-time availability, 0 at completion. D0/CCR=status,
+; D1=target,D2=struct ID plus one or zero for exact symbols. Other registers kept.
 resolveStructMember	.block
-	suba.w #MEMBER_LOCAL_BYTES, sp
 	movem.l d3-d7/a0-a5, -(sp)
-	move.l d0, d2
-	movea.l a2, a4
+	suba.w #records.ENTRY_BYTES, sp
+	movea.l d0, a5
+	movea.l d1, a4
+	movea.l a4, a2
+	lea layout.LEXICAL_STATE(a6), a0
+parents
 	moveq #0, d7
 	move.w records.Entry.ProxyOriginScope(a3), d7
-	move.l d6, d3  ; first search complete dotted names, then bare bases
-	bra.w ancestor
-memberFallback
-	tst.l d2
-	bne.w available
-	tst.w records.Entry.MemberBase(a3)
-	beq.w bad
-available
-	move.l d5, d3
-	moveq #0, d7
-	move.w records.Entry.ProxyOriginScope(a3), d7
-	move.l d5, d0
-	addq.l #1, d0
-singleField
-	cmp.l d6, d0
-	bhs.w ancestor
-	cmpi.b #'.', 0(a4, d0.l)
-	beq.w bad
-	addq.l #1, d0
-	bra.w singleField
 ancestor
+	moveq #0, d3
 	tst.w d7
-	beq.w globalBase
+	beq.w candidate
 	move.l d7, d0
 	subq.w #1, d0
-	lea layout.LEXICAL_STATE(a6), a0
-	lea ImportsLocal.EntryB+MEMBER_SAVED_BYTES(sp), a1
+	movea.l sp, a1
 	jsr lexical.readEntry
 	bne.w bad
-	movea.l a1, a0
 	moveq #0, d7
-	move.w records.Entry.Owner(a0), d7
-	moveq #0, d4
-	move.w records.Entry.Length(a0), d4
-	move.l records.Entry.Name(a0), d0
-	move.l d4, d1
-	lea layout.LEXICAL_STATE(a6), a0
-	lea ImportsLocal.NameA+MEMBER_SAVED_BYTES(sp), a1
-	jsr lexical.copyName
-	bne.w bad
-	lea ImportsLocal.NameA+MEMBER_SAVED_BYTES(sp), a0
-	lea layout.BUFFER(a6), a1
-	move.l d4, d0
-copyPrefix
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w copyPrefix
-	move.b #'.', (a1)+
-	addq.l #1, d4
-	bra.w base
-globalBase
-	moveq #0, d4
-	lea layout.BUFFER(a6), a1
-base
-	move.l d4, d0
+	move.w records.Entry.Owner(a1), d7
+	moveq #0, d0
+	move.w records.Entry.Length(a1), d0
 	add.l d6, d0
+	addq.l #1, d0
 	cmpi.l #layout.NAME_BYTES-1, d0
-	bls.w candidateFits
-	cmp.l d6, d3
-	bne.w bad  ; preserve member-base validation
-	tst.l d4
-	beq.w bad  ; even the unqualified spelling exceeds the bound
-	bra.w ancestor  ; an oversized inner exact candidate cannot hide ancestors
-candidateFits
-	movea.l a4, a0
-	move.l d3, d0
-copyBase
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w copyBase
-	add.l d3, d4
-	lea layout.BUFFER(a6), a0
-	move.l d4, d0
-	lea ImportsLocal.EntryB+MEMBER_SAVED_BYTES(sp), a1
-	bsr.w findDeclared
-	bne.w missingCandidate
-	cmp.l d6, d3
-	beq.w exactFound
-	bra.w member
-missingCandidate
-	cmp.l d3, d4
+	bls.w ownerPath
+	cmpa.l a4, a2
+	beq.w ancestor  ; an overlong exact candidate cannot hide outer scopes
+	bra.w bad
+ownerPath
+	move.l records.Entry.Name(a1), d0
+	jsr lexical.namePath
+	bne.w bad
+	move.l d1, d3
+candidate
+	move.l a2, d0
+	tst.l d3
+	beq.w declared
+	moveq #0, d1
+	move.l d3, d2
+	jsr lexical.rebase
+	bne.w bad
+	move.l d1, d0
+declared
+	movea.l sp, a1
+	bsr.w findDeclaredPath
+	beq.w matched
+	lea layout.LEXICAL_STATE(a6), a0
+	tst.l d3
 	bne.w ancestor
-	cmp.l d6, d3
-	beq.w memberFallback
-	bra.w bad  ; the global bare base was the final candidate
-member
+	cmpa.l a4, a2
+	bne.w bad
+	; For the member fallback the suffix must consist of a single field.
+	cmpa.w #0, a5
+	bne.w field
+	tst.w records.Entry.MemberBase(a3)
+	beq.w bad
+field
+	tst.l d5
+	beq.w bad
+	move.l a4, d0
+	jsr lexical.parent
+	bne.w bad
+	movea.l d1, a2
+	move.l d1, d0
+	jsr lexical.parent
+	bne.w bad
+	tst.l d1
+	bne.w bad
+	bra.w parents
+matched
+	cmpa.l a4, a2
+	beq.w exact
 	btst #records.STRUCT_TYPE_BIT, records.Entry.Flags+1(a0)
 	beq.w bad  ; a nearer nonstruct declaration shadows outer struct types
 	moveq #0, d0
 	move.w records.Entry.Target(a0), d0
 	sub.w layout.State.Base(a6), d0
 	addq.w #1, d0
-	tst.l d2
-	bne.w captured
+	cmpa.w #0, a5
+	bne.w fieldTarget
 	cmp.w records.Entry.MemberBase(a3), d0
-	bne.w bad  ; a struct declared after the reference cannot replace its base
-captured
-	move.l d0, d2
-	lea layout.BUFFER(a6), a1
-	adda.l d4, a1
-	movea.l a4, a0
-	adda.l d5, a0
-	move.l d6, d0
-	sub.l d5, d0
-copyField
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-	bne.w copyField
-	add.l d6, d4
-	sub.l d5, d4
-	lea layout.BUFFER(a6), a0
-	move.l d4, d0
-	lea ImportsLocal.EntryB+MEMBER_SAVED_BYTES(sp), a1
-	bsr.w findDeclared
-	bra.w done  ; a missing member must not fall back to an outer struct
-exactFound
-	; Exact scalar symbols, including generated offsets, permit forward lookup.
-	; Definition-time identity checks belong only to member-base evaluation.
+	bne.w bad
+fieldTarget
+	movea.l d0, a5
+	move.l a4, d0
+	tst.l d3
+	beq.w fieldDeclared
+	moveq #0, d1
+	move.l d3, d2
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.rebase
+	bne.w bad
+	move.l d1, d0
+fieldDeclared
+	movea.l sp, a1
+	bsr.w findDeclaredPath
+	move.l a5, d2
+	bra.w done
+exact
 	moveq #0, d2
-	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
+	adda.w #records.ENTRY_BYTES, sp
 	movem.l (sp)+, d3-d7/a0-a5
-	adda.w #MEMBER_LOCAL_BYTES, sp
 	tst.l d0
 	rts
 	.bend  ; resolveStructMember
+
+; D0=path,A1=caller Entry destination,A6=scope. D0/CCR=status,D1=target,
+; A0=caller's declared value Entry on success. Other registers kept.
+findDeclaredPath	.block
+	lea layout.LEXICAL_STATE(a6), a0
+	moveq #0, d1
+	jsr lexical.lookupPath
+	bne.w done
+	tst.w d1
+	beq.w bad
+	move.l d1, d0
+	subq.w #1, d0
+	jsr lexical.readEntry
+	bne.w done
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
+	beq.w bad
+	moveq #0, d1
+	move.w records.Entry.Target(a1), d1
+	movea.l a1, a0
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+done
+	rts
+	.bend  ; findDeclaredPath
 
 ; Lookup-only binder adapter: discard the copied Entry before returning.
 ; A0/D0=name,A1=scope ignored,A6=scope. D0/status,D1=target; no view escapes.
@@ -3646,9 +3673,57 @@ done
 	rts
 	.bend  ; findDeclared
 
+; D0=path,A5=binder,A6=scope. Bind an already indexed origin, optionally
+; demanding a provider facet. Other binders and new identities use the
+; caller's text path. D0/CCR=status or NEEDS_SPELLING,D1=bound ID on success.
+bindPath	.block
+	movem.l d2/a0-a3, -(sp)
+	move.l d0, d2
+	lea findDeclaredBind, a0
+	cmpa.l a0, a5
+	beq.w declared
+	cmpa.l layout.State.DependencyBinder(a6), a5
+	bne.w spelling
+	lea layout.LEXICAL_STATE(a6), a0
+	moveq #0, d1
+	move.w layout.State.BindingNamespace(a6), d1
+	jsr lexical.lookupPath
+	bne.w done
+	tst.w d1
+	beq.w spelling
+	subq.w #1, d1
+	add.w layout.State.Base(a6), d1
+	movea.l layout.State.DependencyResolve(a6), a3
+	cmpa.w #0, a3
+	beq.w good
+	suba.l a0, a0
+	move.l d2, d0
+	movea.l a6, a1
+	movea.l layout.State.DependencyContext(a6), a2
+	jsr (a3)
+	cmpi.l #2, d0
+	bne.w done
+good
+	moveq #0, d0
+	bra.w done
+declared
+	suba.w #records.ENTRY_BYTES, sp
+	movea.l sp, a1
+	bsr.w findDeclaredPath
+	adda.w #records.ENTRY_BYTES, sp
+	bra.w done
+spelling
+	moveq #NEEDS_SPELLING, d0
+done
+	movem.l (sp)+, d2/a0-a3
+	tst.l d0
+	rts
+	.bend  ; bindPath
+
 ; A0/D0=qualified name,A5=binder,A6=scope state. D0/status,D1/ID,D2scratch;
 ; A0/A1 scratch. No process pointer is stored in preparation metadata.
-; Optional DependencyResolve: A0/D0=original spelling, D1=bound consumer ID,
+; Optional DependencyResolve: A0/D0=original spelling, or null A0/D0=path.
+; D1=bound consumer ID,
 ; A1=scope,A2=DependencyContext. D0=0 success,1 invalid,2 absent (retain D1).
 ; All other registers are preserved. Resolve preserves existing local facets.
 globalBind	.block

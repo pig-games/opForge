@@ -378,6 +378,50 @@ hasPrefix	.block
 	rts
 	.bend  ; hasPrefix
 
+; A0=State,D0=path. D0/CCR=status,D1=parent,D2=path bytes.
+parent	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.parent
+	movea.l (sp)+, a0
+	rts
+	.bend  ; parent
+
+; A0=State,D0=path,D2=prefix bytes. D0/CCR=status,D1=prefix ID or zero.
+prefixAt	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.prefixAt
+	movea.l (sp)+, a0
+	rts
+	.bend  ; prefixAt
+
+; A0=State,D0=path,D1=old parent,D2=new parent. D0/CCR=status,
+; D1=existing path or zero. Parent ID zero denotes the root.
+rebase	.block
+	move.l a0, -(sp)
+	lea State.Names(a0), a0
+	jsr paths.rebase
+	movea.l (sp)+, a0
+	rts
+	.bend  ; rebase
+
+; A0=State,D0=known path or zero,D1=namespace (0 or 1).
+; D0/CCR=status,D1=binding index plus one or zero. Other registers preserved.
+lookupPath	.block
+	tst.l State.NamesRetired(a0)
+	bne.w bad
+	movem.l d2-d4, -(sp)
+	move.l d0, d2
+	move.l d1, d3
+	bsr.w bindingAt
+	movem.l (sp)+, d2-d4
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; lookupPath
+
 ; A0=State,D0=spelling ID,D1=ancestor spelling ID or -1 for root,
 ; D2=suffix bytes. D0/CCR=0 and D1=binding index plus one or zero;
 ; 1 invalid, 2 suffix has multiple components. Other registers kept.

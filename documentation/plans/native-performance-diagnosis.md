@@ -491,7 +491,8 @@ Cold binding and raw records took 140.94 seconds, versus 138.34. The build
 retained its acquisition schedule, recorded zero failed allocations, and
 matched the baseline's 222 `.ofm` files. The tracked cold and warm peaks
 were 5,929,872 and 2,178,712 bytes. The larger payload and smaller resident
-window added 153,950 cold lexical scratch reads totaling 746,563,472 bytes.
+window added 153,950 cold lexical scratch reads. The 32-bit byte counter
+reported 746,563,472 for those reads.
 Warm lexical and capture scratch reads stayed at zero. The frozen comparison
 records guest results from the completed run recovered after a desktop restart.
 
@@ -510,8 +511,40 @@ the live 430,420-byte Rust Hunk (`fnv1a64:a35d7a09e3fe7a54`).
 The final frozen comparison took 254 seconds cold and 9 seconds warm, with
 141.74 and 3.38 seconds in the binding region. It matched the 222 baseline
 objects and the live Rust Hunk. Aggregate cold scratch reads remained
-820,406,856 bytes and warm reads stayed at zero. The tracked cold heap peak
+156,347 calls and warm reads stayed at zero. The tracked cold heap peak
 fell from 5,929,872 to 5,460,280 bytes after shifting the schedule allocation.
+
+### Numeric global and member lookup
+
+The binding index now supplies existing global origins directly. Alias paths
+and struct-member candidates reuse their component IDs under the selected
+parent. The provider prefix directory indexes registered module path IDs,
+which lets absent prefixes return before fetching any spelling. The provider
+uses spelling bytes at the existing stored export directory boundary.
+[Consumer contract](native-module-interfaces.md#bounded-consumer-access)
+
+The 8 MiB FS-UAE comparison ran the same 348 frozen files, external 68020
+package, disk capture and light telemetry. Both phases matched the live
+427,472-byte Rust Hunk and all three revisions produced the same 222 `.ofm`
+files. Each cold run rebuilt 222 objects and each warm run reused 222.
+
+| Metric | Whole-interface `a54b9030` | Previous numeric `918abd7c` | Numeric consumers |
+| --- | ---: | ---: | ---: |
+| Cold guest time | 238 s | 254 s | 230 s |
+| Cold binding and raw records | 129.03 s | 141.74 s | 125.17 s |
+| Cold scratch read calls | 93,064 | 156,347 | 85,881 |
+| Cold tracked heap peak | 4,947,568 B | 5,460,280 B | 5,460,280 B |
+| Warm guest time | 9 s | 9 s | 9 s |
+
+The scratch byte counters are 32-bit totals and can wrap on this workload.
+The read call counts give a direct comparison at this scale. The candidate
+kept the acquisition schedule and performed zero warm scratch reads.
+
+The uninstrumented release self-built its own 347-file source on the same
+8 MiB setup in 226 seconds cold and 9 seconds warm. It rebuilt and reused
+all 222 objects, respectively. Both phases matched the live 430,496-byte
+Rust Hunk (`fnv1a64:233b05f6d96d8d0b`). The source manifest was
+`fnv1a64:c99bafed0a043c81`.
 
 ## Current parity-branch self-build
 

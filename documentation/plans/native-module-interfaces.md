@@ -185,9 +185,13 @@ imports keep dependency ordinals and provider-local entity IDs.
 Ordinary qualified import routing compares the first component with each alias
 leaf ID and checks registered module prefixes against ancestor path IDs. Route
 cache probes use the immutable lexical identity and import generation. Rejected
-candidates and unclaimed admission probes use those IDs throughout. The binding
-and provider callbacks take contiguous names, and completed-template claim
-checking uses its relative textual route.
+candidates and unclaimed admission probes use those IDs throughout. Existing
+global identities and struct-member candidates use the numeric binding index.
+Alias substitution and lexical ancestor search can look up a suffix under a
+different parent by reusing its component IDs. The provider registers module
+path IDs and walks the query's proper prefixes, longest first. It reads a
+spelling when it reaches the stored interface's export directory. New identity
+publication and completed-template claim checking use their existing byte inputs.
 
 Text consumers, including the stored-module writer, copy original bytes directly
 from the retained span. Fixed-size semantic rows use the checked identity times

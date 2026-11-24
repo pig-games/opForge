@@ -128,6 +128,128 @@ done
 	rts
 	.bend  ; lastComponent
 
+; A0=State,D0=path. D0/CCR=status, D1=parent, D2=path bytes.
+parent	.block
+	movem.l a2/a6, -(sp)
+	movea.l a0, a6
+	bsr.w nodeAt
+	bne.w done
+	move.l Node.Key(a2), d1
+	bmi.w bad
+	moveq #0, d2
+	move.b Node.Hash(a2), d2
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a2/a6
+	rts
+	.bend  ; parent
+
+; A0=State,D0=path,D2=prefix bytes. D0/CCR=status,D1=path at that
+; component boundary or zero. A caller may request the whole path.
+prefixAt	.block
+	movem.l d3/a2/a6, -(sp)
+	movea.l a0, a6
+ancestor
+	move.l d0, d1
+	bsr.w nodeAt
+	bne.w done
+	moveq #0, d3
+	move.b Node.Hash(a2), d3
+	move.l Node.Key(a2), d0
+	bmi.w bad
+	cmp.l d2, d3
+	beq.w good
+	blo.w absent
+	tst.l d0
+	bne.w ancestor
+absent
+	moveq #0, d1
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d3/a2/a6
+	rts
+	.bend  ; prefixAt
+
+; A0=State,D0=path,D1=old parent,D2=new parent. Zero denotes the root.
+; Look up the same suffix under the new parent without changing the directory.
+; D0/CCR=status,D1=existing path or zero. Both parents are checked path IDs.
+rebase	.block
+	movem.l d2-d7/a2-a6, -(sp)
+	movea.l sp, a5
+	movea.l a0, a6
+	move.l d0, d7
+	move.l d1, d6
+	move.l d2, d5
+	moveq #0, d4
+	move.l d5, d0
+	beq.w oldParent
+	bsr.w nodeAt
+	bne.w done
+	tst.l Node.Key(a2)
+	bmi.w bad
+	move.b Node.Hash(a2), d4
+	addq.l #1, d4
+oldParent
+	move.l d6, d0
+	beq.w suffix
+	bsr.w nodeAt
+	bne.w done
+	tst.l Node.Key(a2)
+	bmi.w bad
+	moveq #0, d3
+	move.b Node.Hash(a2), d3
+	addq.l #1, d3
+	sub.l d3, d4
+suffix
+	move.l d7, d0
+save
+	cmp.l d6, d0
+	beq.w lookup
+	bsr.w nodeAt
+	bne.w done
+	moveq #0, d3
+	move.b Node.Hash(a2), d3
+	add.l d4, d3
+	cmpi.l #NAME_MAX, d3
+	bhi.w absent
+	move.l d3, -(sp)
+	move.l Node.Value(a2), -(sp)
+	move.l Node.Key(a2), d0
+	bpl.w save
+	bra.w bad
+lookup
+	move.l d5, d1
+edge
+	cmpa.l sp, a5
+	beq.w good
+	move.l d1, d0
+	move.l (sp)+, d1
+	move.l (sp)+, d3
+	moveq #0, d2
+	bsr.w pair
+	bne.w done
+	tst.l d1
+	bne.w edge
+absent
+	moveq #0, d1
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movea.l a5, sp
+	movem.l (sp)+, d2-d7/a2-a6
+	rts
+	.bend  ; rebase
+
 ; A0=State,D0=path,D1=prefix path,D2=prefix bytes. D0/CCR=0 on a match,
 ; 1 on absence, 2 on invalid backing. The caller checks its spelling bound.
 hasPrefix	.block

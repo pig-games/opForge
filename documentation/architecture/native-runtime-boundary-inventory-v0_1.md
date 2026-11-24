@@ -247,11 +247,11 @@ Imports: `opforge.platform.memory`, `opforge.assembler.values.values`, `opforge.
 
 Source: `native/motorola68000/amigaos/assembler/symbols/imports.asm`
 
-Entry: `resolve`. Static routines: 82. Possible imports: 17. Section declarations: `code`, `data`.
+Entry: `resolve`. Static routines: 84. Possible imports: 17. Section declarations: `code`, `data`.
 
 Literal include closure (12 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/binding_telemetry.i`, `native/motorola68000/amigaos/debug/binding_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/symbols/import_dependencies.i`, `native/motorola68000/amigaos/assembler/symbols/imports_template_collisions.i`, `native/motorola68000/amigaos/assembler/symbols/import_routes.i`, `native/motorola68000/amigaos/assembler/language/template_exposure.i`, `native/motorola68000/amigaos/assembler/language/template_keys.i`, `native/motorola68000/amigaos/platform/copy_bytes.i`.
 
-Routines: `begin`, `reserveItems`, `reserveSelections`, `reserve`, `release`, `captureValue`, `invalidateMutable`, `configurationTarget`, `targetSpelling`, `admitAcquired`, `boundModuleTarget`, `moduleLevel`, `line`, `reference`, `qualification`, `qualifiedTarget`, `admit`, `referenceTemplate`, `referenceNamespace`, `demandReference`, `selectedTarget`, `selectedWithProvider`, `finish`, `resolveTemplate`, `templateAliasTarget`, `templateAliasCandidate`, `validateSelected`, `resolve`, `resolveMode`, `targetDeclared`, `targetPublic`, `parameters`, `markParameterKey`, `claimParameterSet`, `seedParameter`, `evaluateScoped`, `entryLeafBytes`, `evaluateRange`, `evaluateKnown`, `evaluateValue`, `evaluateValueMode`, `knownLocal`, `availableLocal`, `storeKnown`, `nextParameterToken`, `wildcardTarget`, `wildcardTemplateTarget`, `wildcardMode`, `prefixEqual`, `tokenName`, `loadQualifiedSpelling`, `entryPath`, `entryName`, `entryLeaf`, `resolveStructMember`, `findDeclaredBind`, `findDeclared`, `globalBind`, `fold`, `reserveRows`, `seedDependency`, `checkWholeQualifiedImport`, `checkTemplateAliasSelection`, `checkTemplateClaim`, `checkUnqualifiedTemplateClaim`, `probeQualifiedTemplateExport`, `clearRoutes`, `locateRoute`, `getRoute`, `putRoute`, `templateExposure`, `exposureImportHead`, `exposureLocalModule`, `exposureAdvanceItem`, `exposureRequest`, `exposureCursorCheck`, `exposureSpans`, `exposureSpanBound`, `exposureCommitCursor`, `exposurePublish`, `exposureCopy`, `statementKeywordBytes`.
+Routines: `begin`, `reserveItems`, `reserveSelections`, `reserve`, `release`, `captureValue`, `invalidateMutable`, `configurationTarget`, `targetSpelling`, `admitAcquired`, `boundModuleTarget`, `moduleLevel`, `line`, `reference`, `qualification`, `qualifiedTarget`, `admit`, `referenceTemplate`, `referenceNamespace`, `demandReference`, `selectedTarget`, `selectedWithProvider`, `finish`, `resolveTemplate`, `templateAliasTarget`, `templateAliasCandidate`, `validateSelected`, `resolve`, `resolveMode`, `targetDeclared`, `targetPublic`, `parameters`, `markParameterKey`, `claimParameterSet`, `seedParameter`, `evaluateScoped`, `entryLeafBytes`, `evaluateRange`, `evaluateKnown`, `evaluateValue`, `evaluateValueMode`, `knownLocal`, `availableLocal`, `storeKnown`, `nextParameterToken`, `wildcardTarget`, `wildcardTemplateTarget`, `wildcardMode`, `prefixEqual`, `tokenName`, `loadQualifiedSpelling`, `entryPath`, `entryName`, `entryLeaf`, `resolveStructMember`, `findDeclaredPath`, `findDeclaredBind`, `findDeclared`, `bindPath`, `globalBind`, `fold`, `reserveRows`, `seedDependency`, `checkWholeQualifiedImport`, `checkTemplateAliasSelection`, `checkTemplateClaim`, `checkUnqualifiedTemplateClaim`, `probeQualifiedTemplateExport`, `clearRoutes`, `locateRoute`, `getRoute`, `putRoute`, `templateExposure`, `exposureImportHead`, `exposureLocalModule`, `exposureAdvanceItem`, `exposureRequest`, `exposureCursorCheck`, `exposureSpans`, `exposureSpanBound`, `exposureCommitCursor`, `exposurePublish`, `exposureCopy`, `statementKeywordBytes`.
 
 Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`, `opforge.assembler.symbols.scope_layout`, `opforge.assembler.symbols.preparation_values`, `opforge.assembler.symbols.lexical_store`, `opforge.assembler.modules.bindings`, `opforge.assembler.prepare.sections`, `opforge.assembler.prepare.expression`, `opforge.packages.format`, `opforge.assembler.source.records`, `opforge.assembler.symbols.bindings`, `opforge.assembler.values.values`, `opforge.assembler.values.structs`, `opforge.vm.exprvm.assignment`, `opforge.debug.runtime_profile`, `opforge.debug.binding_diagnostic`, `opforge.debug.hotspot_profile`.
 
@@ -343,11 +343,11 @@ Imports: `opforge.platform.memory`, `opforge.packages.format`, `opforge.assemble
 
 Source: `native/motorola68000/amigaos/assembler/modules/provider.asm`
 
-Entry: `begin`. Static routines: 35. Possible imports: 18. Section declarations: `code`.
+Entry: `begin`. Static routines: 32. Possible imports: 18. Section declarations: `code`.
 
-Literal include closure (5 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/modules/provider_routes.i`, `native/motorola68000/amigaos/assembler/modules/provider_prefix.i`, `native/motorola68000/amigaos/assembler/modules/provider_tmpl.i`.
+Literal include closure (4 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/modules/provider_prefix.i`, `native/motorola68000/amigaos/assembler/modules/provider_tmpl.i`.
 
-Routines: `begin`, `add`, `lookup`, `acquire`, `materialize`, `resolve`, `admitMemberBase`, `drain`, `hydrate`, `valueSlot`, `address`, `prepareRecord`, `ensure`, `bindMember`, `reference`, `equal`, `fold`, `owners`, `seed`, `seal`, `release`, `routeKey`, `routeFind`, `routeRemember`, `prefixHash`, `prefixPrepare`, `prefixFind`, `templateName`, `findTemplateName`, `ensureTemplate`, `drainTemplates`, `templateRow`, `templateDependency`, `templateResolve`, `probeTemplateExport`.
+Routines: `begin`, `add`, `lookup`, `acquire`, `materialize`, `resolve`, `admitMemberBase`, `drain`, `hydrate`, `valueSlot`, `address`, `prepareRecord`, `ensure`, `bindMember`, `reference`, `equal`, `fold`, `owners`, `seed`, `seal`, `release`, `prefixBucket`, `prefixPrepare`, `prefixFind`, `templateName`, `findTemplateName`, `ensureTemplate`, `drainTemplates`, `templateRow`, `templateDependency`, `templateResolve`, `probeTemplateExport`.
 
 Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.symbols.scope_layout`, `opforge.assembler.symbols.lexical_store`, `opforge.assembler.symbols.binding_records`, `opforge.assembler.modules.interface_store`, `opforge.assembler.modules.semantic_exports`, `opforge.assembler.modules.scope`, `opforge.platform.memory`, `opforge.assembler.values.values`, `opforge.assembler.layout.assembly`, `opforge.packages.format`, `opforge.assembler.layout.dependencies`, `opforge.assembler.symbols.scopes`, `opforge.assembler.modules.remap`, `opforge.assembler.modules.templates`, `opforge.assembler.modules.template_names`, `opforge.vm.exprvm.runtime`, `opforge.debug.hotspot_profile`.
 
@@ -511,11 +511,11 @@ Imports: `opforge.assembler.driver`, `opforge.cli.arguments`, `opforge.cli.input
 
 Source: `native/motorola68000/amigaos/assembler/symbols/lexical_store.asm`
 
-Entry: `configure`. Static routines: 26. Possible imports: 4. Section declarations: `code`.
+Entry: `configure`. Static routines: 30. Possible imports: 4. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
-Routines: `configure`, `configureConfiguration`, `configureNames`, `reserve`, `appendName`, `appendBoundName`, `reserveIndex`, `appendEntry`, `appendBinding`, `readEntry`, `writeEntry`, `findBinding`, `findBindingBelow`, `namePath`, `firstComponent`, `lastComponent`, `hasPrefix`, `findAncestor`, `bindingAt`, `copyName`, `check`, `retireNames`, `release`, `status`, `row`, `copyEntry`.
+Routines: `configure`, `configureConfiguration`, `configureNames`, `reserve`, `appendName`, `appendBoundName`, `reserveIndex`, `appendEntry`, `appendBinding`, `readEntry`, `writeEntry`, `findBinding`, `findBindingBelow`, `namePath`, `firstComponent`, `lastComponent`, `hasPrefix`, `parent`, `prefixAt`, `rebase`, `lookupPath`, `findAncestor`, `bindingAt`, `copyName`, `check`, `retireNames`, `release`, `status`, `row`, `copyEntry`.
 
 Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.assembler.symbols.binding_records`, `opforge.assembler.symbols.name_paths`.
 
@@ -523,11 +523,11 @@ Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.ass
 
 Source: `native/motorola68000/amigaos/assembler/symbols/name_paths.asm`
 
-Entry: `resolveBelow`. Static routines: 19. Possible imports: 3. Section declarations: `code`.
+Entry: `resolveBelow`. Static routines: 22. Possible imports: 3. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
-Routines: `configure`, `resolveBelow`, `resolveRetained`, `find`, `firstComponent`, `lastComponent`, `hasPrefix`, `reparentLeaf`, `remember`, `copy`, `release`, `parse`, `searchText`, `insertText`, `pair`, `nodeAt`, `head`, `addNode`, `growBuckets`.
+Routines: `configure`, `resolveBelow`, `resolveRetained`, `find`, `firstComponent`, `lastComponent`, `parent`, `prefixAt`, `rebase`, `hasPrefix`, `reparentLeaf`, `remember`, `copy`, `release`, `parse`, `searchText`, `insertText`, `pair`, `nodeAt`, `head`, `addNode`, `growBuckets`.
 
 Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`, `opforge.platform.paged_store`.
 

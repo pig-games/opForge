@@ -45,8 +45,6 @@ TemplateFound	.long ?
 LocalValue	.long ?
 LocalTemplate	.long ?
 ResolveModule	.long ?
-Routes	.res memory.Block.Used+4
-RoutesAttempted	.long ?
 PrefixIndex	.res memory.Block.Used+4
 PrefixGeneration	.long ?
 PrefixAttempt	.long ?
@@ -60,8 +58,11 @@ STATE_BYTES = State.Record+memory.Block.Used+4
 Module	.struct
 Local	.long ?
 Stored	.long ?
+Path	.long ?
+Length	.long ?
 	.endstruct
-MODULE_BYTES = Module.Stored+4
+MODULE_BYTES = Module.Length+4
+MODULE_LIMIT = 8192
 Binding	.struct
 Provider	.long ?
 Entity	.long ?
@@ -79,9 +80,8 @@ MEMBER = 1
 TEMPLATE = 2
 ORIGIN_VALUE = 3
 ORIGIN_MEMBER = 4
-RESOLVE_ROUTE_KEY = records.ENTRY_BYTES+2*records.NAME_BYTES
-RESOLVE_ROUTE_STATUS = RESOLVE_ROUTE_KEY+4
-RESOLVE_STACK_BYTES = RESOLVE_ROUTE_STATUS+4
+RESOLVE_QUERY_BYTES = records.ENTRY_BYTES+records.NAME_BYTES
+RESOLVE_STACK_BYTES = RESOLVE_QUERY_BYTES+4
 	.priv
 READY_PENDING = 0; consumer identity allocated; owning drain still owes publication
 READY_LOCAL = 1; local binding completed by its value/template policy
@@ -121,7 +121,8 @@ done
 ; Register only the module handle; never enumerate its exported names.
 ; D0/CCR=status; other registers preserved.
 add	.block
-	movem.l d1-d4/a0-a2, -(sp)
+	movem.l d1-d6/a0-a2, -(sp)
+	suba.w #records.ENTRY_BYTES, sp
 	movea.l a0, a2
 	tst.l d1
 	beq.w bad
@@ -141,18 +142,34 @@ existing
 	bne.w bad
 	bra.w good
 append
+	move.l d1, d3
+	move.l d1, d0
+	subq.l #1, d0
+	movea.l State.Scope(a2), a0
+	adda.l #layout.LEXICAL_STATE, a0
+	movea.l sp, a1
+	jsr lexical.readEntry
+	bne.w bad
+	moveq #0, d6
+	move.w records.Entry.Length(sp), d6
+	beq.w bad
+	move.l records.Entry.Name(sp), d0
+	jsr lexical.namePath
+	bne.w bad
+	move.l d1, d5
 	move.l d4, d0
 	addi.l #MODULE_BYTES, d0
 	bcs.w bad
 	lea State.Modules(a2), a0
-	move.l d1, d3
-	move.l #65536, d1
+	move.l #MODULE_LIMIT*MODULE_BYTES, d1
 	jsr memory.reserveBounded
 	bne.w bad
 	movea.l State.Modules+memory.Block.Pointer(a2), a1
 	adda.l d4, a1
 	move.l d3, Module.Local(a1)
 	move.l d2, Module.Stored(a1)
+	move.l d5, Module.Path(a1)
+	move.l d6, Module.Length(a1)
 	addi.l #MODULE_BYTES, State.Modules+memory.Block.Used(a2)
 good
 	moveq #OK, d0
@@ -160,7 +177,8 @@ good
 bad
 	moveq #INVALID, d0
 done
-	movem.l (sp)+, d1-d4/a0-a2
+	adda.w #records.ENTRY_BYTES, sp
+	movem.l (sp)+, d1-d6/a0-a2
 	tst.l d0
 	rts
 	.bend  ; add
@@ -326,32 +344,38 @@ done
 	.bend  ; materialize
 	.pub
 
-; Import callback. The canonical name is matched against registered module
-; prefixes, longest first. A successful lookup hydrates only that one entity.
-; A0/D0=name,D1=consumer ID,A1=scope,A2=State. D0/CCR=status,D1=ID;
-; all other registers preserved. Local declarations retain precedence.
+; Import callback. A0/D0=original bytes, or null A0 with D0=bound query path.
+; D1=consumer ID,A1=scope,A2=State. D0/CCR=status,D1=ID; others preserved.
+; Choose the longest registered prefix before reading text for the wire lookup.
 resolve	.block
 	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_RESOLVE
-	.HOTSPOT_PROVIDER_KEY a2, a0, d0, State.Modules+memory.Block.Used(a2)
 	movem.l d2-d7/a0-a6, -(sp)
 	suba.w #RESOLVE_STACK_BYTES, sp
 	movea.l a2, a6
 	movea.l a0, a5
 	move.l d0, d7
+	move.l d0, RESOLVE_QUERY_BYTES(sp)
 	move.l d1, d6
-	tst.l d7
-	beq.w bad
-	cmpi.l #records.NAME_BYTES-1, d7
-	bhi.w bad
-	lea records.ENTRY_BYTES+records.NAME_BYTES(sp), a1
-	move.l d7, d0
-copySpelling
-	move.b (a5)+, (a1)+
-	subq.l #1, d0
-	bne.w copySpelling
-	lea records.ENTRY_BYTES+records.NAME_BYTES(sp), a5
 	movea.l State.Scope(a6), a4
-	move.l d1, d0
+	cmpa.w #0, a5
+	beq.w route
+	; The text binder has already interned this query, which may differ from
+	; the spelling of an aliased target.
+	movea.l a5, a1
+	lea layout.LEXICAL_STATE(a4), a0
+	moveq #0, d1
+	moveq #0, d2
+	jsr lexical.findBinding
+	bne.w bad
+	move.l d2, d7
+route
+	move.l d7, d0
+	beq.w absent
+	.HOTSPOT_BSR #HOTSPOT_PROVIDER_PREFIX, prefixFind
+	bne.w bad
+	tst.l d4
+	beq.w absent
+	move.l d6, d0
 	sub.w layout.State.Base(a4), d0
 	bcs.w absent
 	andi.l #$ffff, d0
@@ -369,84 +393,27 @@ valueFresh
 	move.w records.Entry.TemplateFlags(sp), d0
 	andi.l #records.TEMPLATE_DECLARED+records.STATEMENT_DECLARED, d0
 	move.l d0, State.LocalTemplate(a6)
-	.HOTSPOT_ENTER #HOTSPOT_PROVIDER_PREFIX
-	bsr.w prefixFind
-	cmpi.l #INVALID, d0
-	bne.w indexStatus
-	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_PREFIX
-	bra.w bad
-indexStatus
-	tst.l d0
-	beq.w routeReady
-	movea.l sp, a1
-	lea records.ENTRY_BYTES(sp), a2
-	bsr.w routeKey
-	move.l d0, RESOLVE_ROUTE_STATUS(sp)
-	move.l d1, RESOLVE_ROUTE_KEY(sp)
-	tst.l d0
-	bne.w routeIneligible
-	bsr.w routeFind
-	bne.w routeMiss
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_HITS, #1
-	bra.w routeReady
-routeIneligible
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_INELIGIBLE, #1
-	bra.w routeScan
-routeMiss
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_ROUTE_MISSES, #1
-routeScan
-	movea.l State.Modules+memory.Block.Pointer(a6), a3
-	move.l State.Modules+memory.Block.Used(a6), d5
-	moveq #0, d4
-	moveq #0, d3
-module
-	tst.l d5
-	beq.w selected
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_ROWS, #1
-	move.l Module.Local(a3), d0
-	subq.l #1, d0
-	lea layout.LEXICAL_STATE(a4), a0
-	movea.l sp, a1
-	jsr lexical.readEntry
-	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_PREFIX, bad
-	moveq #0, d2
-	move.w records.Entry.Length(sp), d2
-	cmp.l d7, d2
-	bhs.w next
-	cmp.l d4, d2
-	bls.w next
-	lea layout.LEXICAL_STATE(a4), a0
+	lea records.ENTRY_BYTES(sp), a1
+	cmpa.w #0, a5
+	bne.w copySpelling
 	move.l records.Entry.Name(sp), d0
-	move.l d2, d1
-	lea records.ENTRY_BYTES(sp), a1
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_BYTES, d2
+	moveq #0, d7
+	move.w records.Entry.Length(sp), d7
+	cmp.l d4, d7
+	bls.w bad
+	move.l d7, d1
 	jsr lexical.copyName
-	.HOTSPOT_BNE_LEAVE #HOTSPOT_PROVIDER_PREFIX, bad
-	movea.l a5, a0
-	lea records.ENTRY_BYTES(sp), a1
-	move.l d2, d0
-	bsr.w equal
-	bne.w next
-	cmpi.b #'.', 0(a5, d2.l)
-	bne.w next
-	move.l d2, d4
-	move.l Module.Stored(a3), d3
-	move.l Module.Local(a3), State.Demand+scope.DemandFrame.Module(a6)
-	move.l Module.Local(a3), State.ResolveModule(a6)
-	move.l Module.Local(a3), State.FallbackModule(a6)
-next
-	adda.w #MODULE_BYTES, a3
-	subi.l #MODULE_BYTES, d5
-	bra.w module
-selected
-	tst.l RESOLVE_ROUTE_STATUS(sp)
-	bne.w routeReady
-	move.l RESOLVE_ROUTE_KEY(sp), d1
-	bsr.w routeRemember
-routeReady
-	.HOTSPOT_LEAVE #HOTSPOT_PROVIDER_PREFIX
-	tst.l d4
-	beq.w absent
+	bne.w bad
+	bra.w spellingReady
+copySpelling
+	move.l RESOLVE_QUERY_BYTES(sp), d7
+	move.l d7, d0
+copyByte
+	move.b (a5)+, (a1)+
+	subq.l #1, d0
+	bne.w copyByte
+spellingReady
+	lea records.ENTRY_BYTES(sp), a5
 	lea State.Reader(a6), a0
 	movea.l State.Registry(a6), a1
 	move.l d3, d1
@@ -1043,7 +1010,6 @@ fold	.block
 done
 	rts
 	.bend  ; fold
-	.include "provider_routes.i"
 	.include "provider_prefix.i"
 	.include "provider_tmpl.i"
 	.pub
@@ -1215,10 +1181,6 @@ seal	.block
 detached
 	clr.l State.Scope(a2)
 	clr.l State.Frontend(a2)
-	lea State.Routes(a2), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	clr.l State.RoutesAttempted(a2)
 	lea State.PrefixIndex(a2), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
@@ -1261,10 +1223,6 @@ release	.block
 	clr.l layout.State.DependencyOwners(a1)
 	clr.l layout.State.DependencyBinder(a1)
 owners
-	lea State.Routes(a2), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	clr.l State.RoutesAttempted(a2)
 	lea State.PrefixIndex(a2), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)

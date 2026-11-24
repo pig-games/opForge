@@ -1,50 +1,28 @@
-; Direct registered-prefix directory. Detached numeric links refer
-; only to append-only Module rows; lexical names remain owned by the scope.
+; Hash registered path IDs to append-only Module rows.
 PREFIX_LINK_BYTES = 4
-; Module rows are 8 bytes and links are 4: divide byte row offsets by two.
-PREFIX_ROW_TO_LINK_SHIFT = 1
+PREFIX_ROW_TO_LINK_SHIFT = 2  ; 16-byte Module rows and 4-byte links
 PREFIX_BUCKET_BYTES = 256*PREFIX_LINK_BYTES
-PREFIX_MAX_BYTES = PREFIX_BUCKET_BYTES+(65536/MODULE_BYTES)*PREFIX_LINK_BYTES
-PREFIX_UNAVAILABLE = 3
+PREFIX_MAX_BYTES = PREFIX_BUCKET_BYTES+MODULE_LIMIT*PREFIX_LINK_BYTES
 
-; A0/D0=spelling. D0=folded hash bucket byte offset; others preserved.
-prefixHash	.block
-	movem.l d1-d3/a0, -(sp)
-	move.l d0, d3
-	moveq #0, d2
-next
-	moveq #0, d1
-	move.b (a0)+, d1
-	cmpi.b #'A', d1
-	blo.w folded
-	cmpi.b #'Z', d1
-	bhi.w folded
-	addi.b #32, d1
-folded
-	rol.l #5, d2
-	eor.l d1, d2
-	subq.l #1, d3
-	bne.w next
-	andi.l #255, d2
-	lsl.l #2, d2
-	move.l d2, d0
-	movem.l (sp)+, d1-d3/a0
+; D0=path ID. Return bucket byte offset. D1 scratch.
+prefixBucket	.block
+	move.l d0, d1
+	lsr.l #8, d1
+	eor.l d1, d0
+	andi.l #255, d0
+	lsl.l #2, d0
 	rts
-	.bend  ; prefixHash
+	.bend  ; prefixBucket
 
-; A6=State,A4=scope. D0=OK, INVALID or unavailable; others preserved.
-; Rebuild after a real registration append. Allocation failure disables this
-; generation and permits the reference scan without retries;
-; malformed lexical storage remains an error.
+; A6=State. Rebuild for a new registration generation. A failed allocation
+; leaves the caller's ordered numeric scan available.
 prefixPrepare	.block
-	movem.l d1-d7/a0-a3, -(sp)
-	suba.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
+	movem.l d1/d6-d7/a0-a3, -(sp)
 	move.l State.Modules+memory.Block.Used(a6), d7
-	beq.w unavailable
 	cmp.l State.PrefixGeneration(a6), d7
 	beq.w good
 	cmp.l State.PrefixAttempt(a6), d7
-	beq.w unavailable
+	beq.w done
 	move.l d7, State.PrefixAttempt(a6)
 	clr.l State.PrefixGeneration(a6)
 	move.l d7, d0
@@ -53,45 +31,27 @@ prefixPrepare	.block
 	move.l #PREFIX_MAX_BYTES, d1
 	lea State.PrefixIndex(a6), a0
 	jsr memory.reserveBounded
-	bne.w allocationFailed
+	bne.w done
 	movea.l State.PrefixIndex+memory.Block.Pointer(a6), a3
 	movea.l a3, a0
 	move.w #PREFIX_BUCKET_BYTES/4-1, d0
 clear
 	clr.l (a0)+
 	dbra d0, clear
-	; Reverse insertion preserves the scan's first-registration tie winner.
+	; Reverse insertion keeps the first registration on equal paths.
 	move.l d7, d6
-row
-	subi.l #MODULE_BYTES, d6
 	movea.l State.Modules+memory.Block.Pointer(a6), a2
 	adda.l d6, a2
+row
+	subi.l #MODULE_BYTES, d6
+	suba.w #MODULE_BYTES, a2
 	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_ROWS, #1
-	move.l Module.Local(a2), d0
-	subq.l #1, d0
-	lea layout.LEXICAL_STATE(a4), a0
-	movea.l sp, a1
-	jsr lexical.readEntry
-	bne.w bad
-	moveq #0, d5
-	move.w records.Entry.Length(sp), d5
-	beq.w bad
-	cmpi.l #records.NAME_BYTES-1, d5
-	bhi.w bad
-	move.l records.Entry.Name(sp), d0
-	move.l d5, d1
-	lea records.ENTRY_BYTES(sp), a1
-	lea layout.LEXICAL_STATE(a4), a0
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_BYTES, d5
-	jsr lexical.copyName
-	bne.w bad
-	lea records.ENTRY_BYTES(sp), a0
-	move.l d5, d0
-	bsr.w prefixHash
+	move.l Module.Path(a2), d0
+	bsr.w prefixBucket
 	move.l d6, d1
 	lsr.l #PREFIX_ROW_TO_LINK_SHIFT, d1
-	addi.l #PREFIX_BUCKET_BYTES, d1
-	lea 0(a3, d1.l), a0
+	lea PREFIX_BUCKET_BYTES(a3), a0
+	adda.l d1, a0
 	move.l 0(a3, d0.l), (a0)
 	move.l d6, d1
 	addq.l #1, d1
@@ -100,97 +60,76 @@ row
 	bne.w row
 	move.l d7, State.PrefixGeneration(a6)
 good
-	moveq #OK, d0
-	bra.w done
-allocationFailed
-	lea State.PrefixIndex(a6), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-unavailable
-	moveq #PREFIX_UNAVAILABLE, d0
-	bra.w done
-bad
-	clr.l State.PrefixAttempt(a6)
-	; Invalid lexical storage is an error, not optional-allocation fallback.
-	lea State.PrefixIndex(a6), a0
-	jsr memory.release
-	clr.l memory.Block.Used(a0)
-	moveq #INVALID, d0
 done
-	adda.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
-	movem.l (sp)+, d1-d7/a0-a3
-	tst.l d0
+	movem.l (sp)+, d1/d6-d7/a0-a3
 	rts
 	.bend  ; prefixPrepare
 
-; A6=State,A4=scope,A5/D7=owned full query. D0=status; D3/D4 and
-; selection side effects exactly match the scan. OK includes an absent prefix.
-; Other registers preserved. No name-result memo is consulted or populated.
+; D0=query path,A4=scope,A6=State. D0/CCR=status,D3=provider and D4=prefix
+; bytes (both zero on miss). Only strict component ancestors can provide it.
 prefixFind	.block
-	movem.l d1-d2/d5-d6/a0-a3, -(sp)
-	suba.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
-	bsr.w prefixPrepare
-	bne.w done
+	movem.l d1-d2/d5-d7/a0-a3, -(sp)
 	moveq #0, d3
 	moveq #0, d4
-	move.l d7, d5
-component
-	subq.l #1, d5
+	move.l State.Modules+memory.Block.Used(a6), d7
 	beq.w good
-	cmpi.b #'.', 0(a5, d5.l)
-	bne.w component
-	movea.l a5, a0
+	move.l d0, d5
+	bsr.w prefixPrepare
+	lea layout.LEXICAL_STATE(a4), a0
 	move.l d5, d0
-	bsr.w prefixHash
+	jsr lexical.parent
+	bne.w done
+boundary
+	move.l d1, d5
+	beq.w good
+	move.l d5, d0
+	jsr lexical.parent
+	bne.w done
+	tst.l d2
+	beq.w good
+	movea.l d1, a1
+	cmp.l State.PrefixGeneration(a6), d7
+	bne.w scan
+	move.l d5, d0
+	bsr.w prefixBucket
 	movea.l State.PrefixIndex+memory.Block.Pointer(a6), a3
 	move.l 0(a3, d0.l), d6
 candidate
 	tst.l d6
-	beq.w component
+	beq.w nextBoundary
 	subq.l #1, d6
 	movea.l State.Modules+memory.Block.Pointer(a6), a2
 	adda.l d6, a2
 	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_ROWS, #1
-	move.l Module.Local(a2), d0
-	subq.l #1, d0
-	lea layout.LEXICAL_STATE(a4), a0
-	movea.l sp, a1
-	jsr lexical.readEntry
-	bne.w bad
-	moveq #0, d2
-	move.w records.Entry.Length(sp), d2
-	cmp.l d5, d2
-	bne.w next
-	move.l records.Entry.Name(sp), d0
-	move.l d2, d1
-	lea layout.LEXICAL_STATE(a4), a0
-	lea records.ENTRY_BYTES(sp), a1
-	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_BYTES, d2
-	jsr lexical.copyName
-	bne.w bad
-	movea.l a5, a0
-	move.l d2, d0
-	bsr.w equal
-	bne.w next
-	move.l d5, d4
-	move.l Module.Stored(a2), d3
-	move.l Module.Local(a2), State.Demand+scope.DemandFrame.Module(a6)
-	move.l Module.Local(a2), State.ResolveModule(a6)
-	move.l Module.Local(a2), State.FallbackModule(a6)
-	bra.w good
-next
+	cmp.l Module.Path(a2), d5
+	beq.w selected
 	lsr.l #PREFIX_ROW_TO_LINK_SHIFT, d6
 	addi.l #PREFIX_BUCKET_BYTES, d6
 	move.l 0(a3, d6.l), d6
 	bra.w candidate
+scan
+	movea.l State.Modules+memory.Block.Pointer(a6), a2
+	move.l d7, d6
+next
+	.HOTSPOT_COUNT HOTSPOT_PROVIDER_PREFIX_ROWS, #1
+	cmp.l Module.Path(a2), d5
+	beq.w selected
+	adda.w #MODULE_BYTES, a2
+	subi.l #MODULE_BYTES, d6
+	bne.w next
+nextBoundary
+	move.l a1, d1
+	bra.w boundary
+selected
+	move.l Module.Stored(a2), d3
+	move.l Module.Length(a2), d4
+	move.l Module.Local(a2), State.Demand+scope.DemandFrame.Module(a6)
+	move.l Module.Local(a2), State.ResolveModule(a6)
+	move.l Module.Local(a2), State.FallbackModule(a6)
 good
 	moveq #OK, d0
-	bra.w done
-bad
-	moveq #INVALID, d0
 done
-	adda.w #records.ENTRY_BYTES+records.NAME_BYTES, sp
-	movem.l (sp)+, d1-d2/d5-d6/a0-a3
+	movem.l (sp)+, d1-d2/d5-d7/a0-a3
 	tst.l d0
 	rts
 	.bend  ; prefixFind

@@ -48,8 +48,8 @@ The shipped Motorola 68000 example set now includes focused FPU fixtures such as
 AmigaOS Hunk executable output is available both through in-source
 `.output ..., format=hunk` directives and through the CLI shorthand
 `--cpu 68000 --hunk ...` for flat 68000-family sources.
-In the Rust CLI, use `debug=line` on a Hunk output directive for source-level
-stepping, or `debug=full` to include named labels for debugger breakpoints.
+Use `debug=line` on a Hunk output directive for source-level stepping, or
+`debug=full` to include named labels for debugger breakpoints.
 
 The current executable Hunk notation surface is now frozen as an explicit
 documented `v0.3` matrix. Natural bare-symbol forms such as `LEA label,A1`,

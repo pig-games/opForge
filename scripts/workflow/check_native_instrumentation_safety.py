@@ -25,6 +25,10 @@ PROHIBITED = re.compile(r"\b(?:LastErrorBuffer|RequestBuffer|ServiceBuffer)\b", 
 # User-visible diagnostics are part of program behavior. Exempt only these
 # exact calls in the routines responsible for the warning or error text.
 FUNCTIONAL_DIAGNOSTICS = {
+    "native/motorola68000/amigaos/assembler/layout/assembly.asm": (
+        re.compile(r"^\s*statement\s+\.block\b", re.I),
+        re.compile(r"^\s*jsr\s+encoding\.copyFailureDiagnostic\s*(?:;.*)?$", re.I),
+    ),
     "native/motorola68000/amigaos/assembler/driver_diagnostics.i": (
         re.compile(r"^\s*reportByteWarning\s+\.block\b", re.I),
         re.compile(r"^\s*bsr\.w\s+writeDiagnostic\s*(?:;.*)?$", re.I),

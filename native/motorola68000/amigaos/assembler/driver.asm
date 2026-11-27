@@ -34,6 +34,7 @@
 	.use opforge.assembler.layout.section_claims as sectionClaims
 	.use opforge.assembler.prepare.section_selection as sectionSelection
 	.use opforge.assembler.output.artifacts as artifacts
+	.use opforge.assembler.output.hunk_debug as hunkInfo
 	.use opforge.assembler.output.numbers as numbers
 	.use opforge.assembler.output.symbol_rows as symbolRows
 	.use opforge.assembler.modules.output_symbols as providerSymbols
@@ -228,6 +229,7 @@ execute	.block
 	jsr defines.configure
 	movea.l 8(sp), a0
 	clr.w AcquiredGraphShared
+	clr.w CollectHunkDebug
 	moveq #0, d2
 	moveq #0, d0
 attempt
@@ -237,6 +239,11 @@ attempt
 	bpl.w done
 	cmpi.l #RETRY_ACQUIRED_GRAPH, d0
 	beq.w graphRetry
+	cmpi.l #RETRY_HUNK_DEBUG, d0
+	bne.w ordinaryRetry
+	move.l d1, d0
+	bra.w restart
+ordinaryRetry
 	neg.l d0
 	bra.w restart
 graphRetry
@@ -273,6 +280,7 @@ releaseRecipes
 RETRY_LISTING = -1
 RETRY_MAP_SYMBOLS = -2
 RETRY_ACQUIRED_GRAPH = -3
+RETRY_HUNK_DEBUG = -4
 ; A source-selected listing or symbol map can require another preparation.
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
@@ -283,6 +291,7 @@ executeOnce	.block
 	clr.w CollectListing
 	clr.w RequireMapSymbols
 	clr.w PrivateSourceSymbols
+	clr.w RequestedHunkDebug
 	cmpi.l #-RETRY_MAP_SYMBOLS, d0
 	bne.w listingMode
 	move.w #1, RequireMapSymbols
@@ -301,8 +310,11 @@ listingPolicy
 	move.w Frame.WarningsAsErrors(a0), CliWarningsAsErrors
 	move.l Frame.CaptureDirectory(a0), CaptureDirectory
 	move.w Frame.ReferenceModules(a0), ReferenceModules
+	tst.w CollectHunkDebug
+	bne.w preserveSource
 	tst.w CollectListing
 	beq.w modulePolicy
+preserveSource
 	move.w #1, ReferenceModules  ; stored objects lack source rows
 modulePolicy
 	tst.w AcquiredGraphShared
@@ -436,6 +448,13 @@ sourceReady
 	clr.w PrepStep
 	bsr.w prepare
 	bne.w failed
+	move.w RequestedHunkDebug, d0
+	cmp.w CollectHunkDebug, d0
+	bls.w preparedOutput
+	move.w d0, CollectHunkDebug
+	move.l #RETRY_HUNK_DEBUG, ReturnCode
+	bra.w cleanup
+preparedOutput
 	; Final CPU package selection precedes emission-span capture in both entry APIs.
 	lea MetadataConfig, a0
 	jsr metadata.select
@@ -965,6 +984,14 @@ parametersSaved
 	movea.l Front+frontend.Frame.Scratch, a0
 	adda.l #frontend.SCOPE_STATE+scopes.SECTION_STATE, a0
 	move.w sectionPrepare.State.GeometryRequests(a0), d0
+	btst #sectionPrepare.HUNK_LINES_BIT, d0
+	beq.w checkListingSymbols
+	move.w #source.HUNK_DEBUG_LINE, RequestedHunkDebug
+	btst #sectionPrepare.HUNK_SYMBOLS_BIT, d0
+	beq.w checkListingSymbols
+	move.w #source.HUNK_DEBUG_FULL, RequestedHunkDebug
+	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
+checkListingSymbols
 	tst.w CollectListing
 	beq.w outputViews
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
@@ -1223,6 +1250,10 @@ captureSpans
 	move.l #appendEmission, assembly.Frame.Emitted(a0)
 assemble
 	lea Work, a0
+	tst.w CollectHunkDebug
+	beq.w noHunkObserver
+	move.l #appendHunkEmission, assembly.Frame.Emitted(a0)
+noHunkObserver
 	move.l #PrivateRegistry, assembly.Frame.Registry(a0)
 	clr.l assembly.Frame.Seed(a0)
 	tst.l PrivatePublishedCount
@@ -1259,6 +1290,59 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; run
+
+; A0=assembly.Frame,D2=buffer offset,D4=nonzero statement byte source.
+; Observe only initialized code statements in selected sections.
+; D0/CCR=status; other registers preserved.
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: delegation
+appendHunkEmission	.block
+	movem.l d1-d7/a0-a3, -(sp)
+	tst.l d4
+	beq.w skip
+	movea.l assembly.Frame.Sections(a0), a1
+	tst.w sections.State.Active(a1)
+	beq.w skip
+	tst.w sections.State.HunkSelected(a1)
+	beq.w skip
+	cmpi.w #1, sections.State.ActiveKind(a1)
+	bne.w skip
+	moveq #0, d5
+	move.w sections.State.HunkCurrent(a1), d5
+	move.l d5, d0
+	mulu.w #sections.SLOT_BYTES, d0
+	lea sections.SLOTS(a1), a3
+	adda.l d0, a3
+	move.l d2, d6
+	sub.l sections.SectionSlot.Start(a3), d6
+	bcs.w bad
+	moveq #0, d7
+	move.w assembly.Frame.Line(a0), d7
+	beq.w skip
+	move.l assembly.Frame.RecordOffset(a0), d0
+	lea SourceReplay, a0
+	jsr replay.preparedLocation
+	bne.w bad
+	lea ArtifactState+artifacts.State.HunkDebugRows, a0
+	move.l d5, d0
+	move.l d2, d1
+	move.l d7, d2
+	move.l d6, d3
+	jsr hunkInfo.append
+	bra.w restore
+skip
+	moveq #0, d0
+	bra.w restore
+bad
+	moveq #1, d0
+restore
+	movem.l (sp)+, d1-d7/a0-a3
+	tst.l d0
+	bne.w failed
+	bra.w appendEmission
+failed
+	rts
+	.bend  ; appendHunkEmission
 
 ; A0=assembly.Frame,D1=address,D2=buffer offset,D3=initialized bytes.
 ; Capture numeric final-pass spans for requested addressed or flat output.
@@ -1799,6 +1883,8 @@ CliWarningsAsErrors	.res word, 1
 CaptureDirectory	.res long, 1
 ReferenceModules	.res word, 1
 CollectListing	.res word, 1
+CollectHunkDebug	.res word, 1
+RequestedHunkDebug	.res word, 1
 RequireMapSymbols	.res word, 1
 PrivateSourceSymbols	.res word, 1
 CliListing	.res long, 1

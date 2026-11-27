@@ -19,7 +19,7 @@ Cursor	.struct
 Records	.long ?
 Bytes	.long ?
 Offset	.long ?
-Options	.long ?  ; immutable flat options, map/export mode byte, or zero for Hunk
+Options	.long ?  ; immutable flat options or map/export/Hunk debug mode byte
 	.endstruct
 CURSOR_BYTES = Cursor.Options+4
 	.priv
@@ -105,7 +105,15 @@ slots
 	cmpi.b #20, 4(a4)
 	bne.w flatKind
 	cmpi.w #HUNK, d1
+	beq.w path
+	cmpi.w #source.HUNK_DEBUG_LINE, d1
+	beq.w withSourceInfo
+	cmpi.w #source.HUNK_DEBUG_FULL, d1
 	bne.w bad
+withSourceInfo
+	lea -1(a5), a3
+	move.l a3, Cursor.Options(a6)
+	moveq #HUNK, d1
 	bra.w path
 flatKind
 	cmpi.w #BIN, d1

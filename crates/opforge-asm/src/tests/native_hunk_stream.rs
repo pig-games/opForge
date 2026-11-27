@@ -135,3 +135,126 @@ fn native_hunk_stream_fs_uae() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn native_hunk_debug_two_hunks_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+
+    let image_path = std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable");
+    let image = fs::read(image_path).unwrap();
+    let capture = std::env::var_os("OPFORGE_NATIVE_HUNK_DEBUG_CAPTURE").map(PathBuf::from);
+    let root = super::create_temp_dir("hunk-debug-native-oracle");
+    let worker = b".section body,kind=code\nworker .block\n moveq #5,d0\n addq.l #1,d0\n rts\n.bend\n.endsection\n";
+    fs::write(root.join("worker.inc"), worker).unwrap();
+
+    for mode in ["line", "full"] {
+        let source = format!(
+            ".module main\n.cpu 68020\n.section entry,kind=code\nentry .block\n jsr worker\n rts\n.bend\n.endsection\n.include \"worker.inc\"\n.output \"multi.hunk\", format=hunk, sections=entry,body, debug={mode}\n.endmodule\n",
+        );
+        let input = root.join("multi.asm");
+        fs::write(&input, &source).unwrap();
+        let cli = Cli::parse_from(["opforge", input.to_str().unwrap()]);
+        let mut config = validate_cli(&cli).unwrap();
+        config.out_dir = Some(root.clone());
+        run_with_validated_cli_with_context(&cli, &config).unwrap();
+        let oracle = fs::read(root.join("multi.hunk")).unwrap();
+        let oracle = guest_debug_paths(&oracle, &root);
+
+        let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+        let files = [
+            OpforgeNativeCliGuestFile {
+                relative_path: "multi.asm",
+                bytes: source.as_bytes(),
+            },
+            OpforgeNativeCliGuestFile {
+                relative_path: "worker.inc",
+                bytes: worker,
+            },
+        ]
+        .into_iter()
+        .chain(
+            packages
+                .iter()
+                .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                    relative_path,
+                    bytes,
+                }),
+        )
+        .collect::<Vec<_>>();
+        let case = OpforgeNativeCliParityCase {
+            name: mode,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(source.as_bytes()),
+            command_template: Some("Work:multi.asm -P Work:cpu-support"),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: OpforgeNativeCliProof::ExactArtifact {
+                relative_path: "Work/multi.hunk",
+                rust_oracle: &oracle,
+            },
+        };
+        let FsUaeSmokeOutcome::Completed { runs } =
+            run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()
+        else {
+            panic!("fresh native execution required");
+        };
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(
+            run.protocol_completed && run.success,
+            "{mode}: protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+            run.protocol_completed,
+            run.exit_code,
+            run.stdout,
+            run.stderr
+        );
+        assert_eq!(run.exit_code, Some(0));
+        if let Some(path) = &capture {
+            fs::write(
+                path.join(format!("native-{mode}.hunk")),
+                &run.captured_artifacts[&PathBuf::from("Work/multi.hunk")],
+            )
+            .unwrap();
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+// The host and guest open the same files with different pathname syntax.
+// Translate the two fixture filenames, preserving all executable and line bytes.
+fn guest_debug_paths(hunk: &[u8], root: &Path) -> Vec<u8> {
+    let mut result = Vec::new();
+    let mut at = 0;
+    for filename in ["multi.asm", "worker.inc"] {
+        let path = root.join(filename).canonicalize().unwrap();
+        let path = path.to_str().unwrap().as_bytes();
+        let name_start = at
+            + hunk[at..]
+                .windows(path.len())
+                .position(|bytes| bytes == path)
+                .unwrap();
+        assert_eq!(&hunk[name_start - 12..name_start - 4], b"\0\0\0\0LINE");
+        let read = |start| u32::from_be_bytes(hunk[start..start + 4].try_into().unwrap());
+        let name_words = read(name_start - 4);
+        let payload = read(name_start - 16);
+        let guest_name = format!("Work:{filename}");
+        let guest_words = (guest_name.len() as u32 + 4) / 4;
+        result.extend_from_slice(&hunk[at..name_start - 16]);
+        result.extend_from_slice(&(payload - name_words + guest_words).to_be_bytes());
+        result.extend_from_slice(&hunk[name_start - 12..name_start - 4]);
+        result.extend_from_slice(&guest_words.to_be_bytes());
+        result.extend_from_slice(guest_name.as_bytes());
+        result.resize(
+            result.len() + guest_words as usize * 4 - guest_name.len(),
+            0,
+        );
+        at = name_start + name_words as usize * 4;
+    }
+    result.extend_from_slice(&hunk[at..]);
+    result
+}

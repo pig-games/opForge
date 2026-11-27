@@ -421,7 +421,8 @@ return
 ; preserves other registers, supplies Frame.Output/Capacity before final emission.
 ; Null Allocate measures only; final emit still requires valid caller capacity.
 ; PendingSourceSelection is pinned independently and always forbids emission.
-; Optional Emitted(A0=Frame,D1=address,D2=buffer offset,D3=bytes) runs only
+; Optional Emitted(A0=Frame,D1=address,D2=buffer offset,D3=bytes,D4=source
+; or zero for padding) runs only
 ; for nonempty initialized final-pass emissions, before advancing state. It returns D0/CCR
 ; status and preserves other registers. No text/CPU grammar enters the callback.
 ; Optional SwitchPackage(D0.L=canonical name ID) returns D0/CCR status
@@ -3268,6 +3269,7 @@ checked
 	move.l d0, d3
 	move.l d1, d2
 	move.l pkg.Context.Pc(a2), d1
+	move.l a0, d4  ; byte source, zero for initialized padding
 	movea.l a3, a0
 	jsr (a1)
 	tst.l d0

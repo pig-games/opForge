@@ -37,7 +37,7 @@ Options	.res source.FLAT_OUTPUT_OPTION_BYTES
 PathBytes	.word ?
 FillBytes	.word ?
 LoadBytes	.word ?
-Mode	.word ?  ; map symbols or export BSS policy
+Mode	.word ?  ; map/export policy or Hunk debug mode
 Path	.res source.MAX_LINE
 Fill	.res source.MAX_LINE
 Load	.res source.MAX_LINE
@@ -53,6 +53,7 @@ KEY_FILL = 5
 KEY_LOAD = 6
 KEY_DIR = 7
 KEY_INCLUDE = 8
+KEY_DEBUG = 9
 EXPORT_REQUIRED_OPTIONS = (1<<KEY_DIR)+(1<<KEY_FORMAT)
 KeyEntry	.struct
 Offset	.word ?
@@ -232,11 +233,28 @@ option
 	beq.w sections
 	cmpi.l #KEY_CONTIGUOUS, d1
 	beq.w contiguous
+	cmpi.l #KEY_DEBUG, d1
+	beq.w sourceInfo
 	bsr.w imageRange
 	bne.w bad
 	move.l d1, Draft.Options+source.FlatOutputOptions.Start(a5)
 	move.l d2, Draft.Options+source.FlatOutputOptions.End(a5)
 	ori.w #source.OUTPUT_IMAGE, Draft.Options+source.FlatOutputOptions.Flags(a5)
+	bra.w advanced
+sourceInfo
+	movea.l Work.Value(a6), a0
+	move.l Work.ValueBytes(a6), d0
+	lea LineWord(pc), a1
+	bsr.w wordEquals
+	beq.w linesOnly
+	move.l Work.ValueBytes(a6), d0
+	lea FullWord(pc), a1
+	bsr.w wordEquals
+	bne.w bad
+	move.w #source.HUNK_DEBUG_FULL, Draft.Mode(a5)
+	bra.w advanced
+linesOnly
+	move.w #source.HUNK_DEBUG_LINE, Draft.Mode(a5)
 	bra.w advanced
 format
 	movea.l Work.Value(a6), a0
@@ -401,6 +419,8 @@ ordinaryRequirements
 	beq.w bad
 	cmpi.w #2, Draft.Format(a5)
 	beq.w hunk
+	tst.w Draft.Mode(a5)
+	bne.w bad
 	move.w Draft.Options+source.FlatOutputOptions.Flags(a5), d0
 	andi.w #source.OUTPUT_IMAGE+source.OUTPUT_FILL, d0
 	beq.w loadPolicy
@@ -835,7 +855,7 @@ done
 KeyWords
 	.byte KEY_FORMAT, 6, "format", KEY_SECTIONS, 8, "sections"
 	.byte KEY_CONTIGUOUS, 10, "contiguous", KEY_IMAGE, 5, "image"
-	.byte KEY_FILL, 4, "fill", KEY_LOAD, 8, "loadaddr", 0
+	.byte KEY_FILL, 4, "fill", KEY_LOAD, 8, "loadaddr", KEY_DEBUG, 5, "debug", 0
 ExportKeyWords
 	.byte KEY_DIR, 3, "dir", KEY_FORMAT, 6, "format", KEY_INCLUDE, 7, "include", 0
 BssWord	.byte "bss", 0
@@ -847,6 +867,8 @@ NoneWord	.byte "none", 0
 BinWord	.byte "bin", 0
 PrgWord	.byte "prg", 0
 HunkWord	.byte "hunk", 0
+LineWord	.byte "line", 0
+FullWord	.byte "full", 0
 TrueWord	.byte "true", 0
 YesWord	.byte "yes", 0
 OneWord	.byte "1", 0

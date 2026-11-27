@@ -141,6 +141,76 @@ done
 	rts
 	.bend  ; location
 
+; A0=State,D0=logical prepared-record offset. D0/CCR=0 found,1 absent;
+; D1=physical origin,A1=borrowed NUL path,D2=path bytes on success.
+; Other registers preserved. No allocation; run/path views remain caller-owned.
+; The path expires on origin-table growth or acquisition.finish, not retirement
+; of captured source pages. The packed record supplies its own physical line.
+preparedLocation	.block
+	movem.l d3-d6/a0/a2-a3, -(sp)
+	move.l d0, d6
+	movea.l a0, a3
+	movea.l State.Sink(a3), a0
+	move.l a0, d0
+	beq.w bad
+	move.l sink.State.Origins(a0), d0
+	beq.w bad
+	movea.l d0, a0
+	move.l memory.Block.Used(a0), d3
+	cmp.l memory.Block.Capacity(a0), d3
+	bhi.w bad
+	move.l memory.Block.Pointer(a0), d0
+	beq.w bad
+	movea.l d0, a2
+next
+	cmpi.l #sink.SPAN_BYTES, d3
+	blo.w bad
+	cmp.l sink.Span.Start(a2), d6
+	blo.w bad
+	cmp.l sink.Span.End(a2), d6
+	blo.w found
+	adda.w #sink.SPAN_BYTES, a2
+	subi.l #sink.SPAN_BYTES, d3
+	bra.w next
+found
+	move.l sink.Span.File(a2), d1
+	move.l State.Origins(a3), d0
+	beq.w bad
+	movea.l d0, a0
+	move.l memory.Block.Used(a0), d3
+	cmp.l memory.Block.Capacity(a0), d3
+	bhi.w bad
+	tst.l memory.Block.Pointer(a0)
+	beq.w bad
+	movea.l a3, a0
+	bsr.w location
+	bne.w bad
+	movea.l a1, a2
+	moveq #0, d2
+	move.l #PATH_BYTES, d3
+path
+	tst.b (a2)+
+	beq.w terminated
+	addq.l #1, d2
+	subq.l #1, d3
+	bne.w path
+	bra.w bad
+terminated
+	tst.l d2
+	beq.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #0, d1
+	moveq #0, d2
+	suba.l a1, a1
+	moveq #1, d0
+done
+	movem.l (sp)+, d3-d6/a0/a2-a3
+	tst.l d0
+	rts
+	.bend  ; preparedLocation
+
 ; A0=Front,A1=place record destination,D1=after matching loop,D2=stream end.
 ; D0/CCR=0 for a proved physical root-tail placement, 1 otherwise. All other
 ; registers preserved. Only an already-owned capture is read.

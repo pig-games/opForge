@@ -34,6 +34,8 @@ start	.block
 	move.l #65, Stream+stream.Frame.Capacity
 	bsr.w compare
 	bne.w closeBad
+	bsr.w compareAuxiliary
+	bne.w closeBad
 	lea Stream, a0
 	jsr stream.begin
 	bne.w closeBad
@@ -97,10 +99,80 @@ rejects	.block
 	bsr.w reject
 	bne.w done
 	clr.l Parts+2*hunk.SEGMENT_BYTES+hunk.Part.Data
+	move.l #6, Parts+hunk.Part.DebugBytes
+	bsr.w reject
+	bne.w done
+	move.l #4, Parts+hunk.Part.DebugBytes
+	bsr.w reject
+	bne.w done
+	move.l #AuxiliaryBlocks+1, Parts+hunk.Part.DebugData
+	bsr.w reject
+	bne.w done
+	move.l #$fffffffc, Parts+hunk.Part.DebugData
+	bsr.w reject
+	bne.w done
+	clr.l Parts+hunk.Part.DebugBytes
+	clr.l Parts+hunk.Part.DebugData
 	moveq #0, d0
 done
 	rts
 	.bend  ; rejects
+
+; Borrow a debug block larger than the transport scratch buffer, immediately
+; after the final BSS header and before its END. Restore the plain oracle source.
+compareAuxiliary	.block
+	move.l #AuxiliaryBlocks, Parts+2*hunk.SEGMENT_BYTES+hunk.Part.DebugData
+	move.l #AuxiliaryEnd-AuxiliaryBlocks, Parts+2*hunk.SEGMENT_BYTES+hunk.Part.DebugBytes
+	lea Stream, a0
+	jsr stream.begin
+	bne.w bad
+	moveq #0, d6
+	moveq #0, d7
+chunk
+	lea Stream, a0
+	jsr stream.next
+	cmpi.l #stream.END, d0
+	beq.w finish
+	tst.l d0
+	bne.w bad
+	addq.l #1, d7
+	cmpi.l #32, d7
+	bhi.w bad
+	lea AuxiliaryBlocks, a1
+	cmpa.l a1, a0
+	beq.w borrowed
+	tst.l d6
+	beq.w chunk
+	cmpi.l #1, d6
+	bne.w bad
+	cmpi.l #4, d1
+	bne.w bad
+	cmpi.l #hunk.HUNK_END, (a0)
+	bne.w bad
+	addq.l #1, d6
+	bra.w chunk
+borrowed
+	tst.l d6
+	bne.w bad
+	cmpi.l #AuxiliaryEnd-AuxiliaryBlocks, d1
+	bne.w bad
+	addq.l #1, d6
+	bra.w chunk
+finish
+	cmpi.l #2, d6
+	bne.w bad
+	cmpi.l #ReferenceEnd-Reference+AuxiliaryEnd-AuxiliaryBlocks, Source+hunk.Frame.Used
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	clr.l Parts+2*hunk.SEGMENT_BYTES+hunk.Part.DebugBytes
+	clr.l Parts+2*hunk.SEGMENT_BYTES+hunk.Part.DebugData
+	tst.l d0
+	rts
+	.bend  ; compareAuxiliary
 
 ; Each failed begin must latch ERROR, with no item available afterwards.
 reject	.block
@@ -235,11 +307,11 @@ Stream	.long Source, Scratch, 64
 Output	.long Path, 0, 0, 0, 0, stream.next, Stream
 Parts
 	.word 1, 0
-	.long Payload, 257, 257, Fixups, 64
+	.long Payload, 257, 257, Fixups, 64, 0, 0
 	.word 2, 0
-	.long DataPayload, 3, 3, 0, 0
+	.long DataPayload, 3, 3, 0, 0, 0, 0
 	.word 3, 0
-	.long 0, 0, 17, 0, 0
+	.long 0, 0, 17, 0, 0, 0, 0
 Fixups
 	.for index in 0..64
 	.long 1+(index&1), index*4
@@ -250,6 +322,13 @@ Payload
 	.endfor
 	.byte $a5
 DataPayload	.byte 7, 8, 9
+	.align 4
+AuxiliaryBlocks	.long $3f0, 0  ; empty HUNK_SYMBOL followed by HUNK_DEBUG
+	.long $3f1, 1025
+	.for value in 0..1025
+	.long 0
+	.endfor
+AuxiliaryEnd
 Reference	.incbin "hunk-stream-oracle.bin"
 ReferenceEnd
 	.endsection

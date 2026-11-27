@@ -1182,7 +1182,7 @@ and `hunk`. Library/object packaging over the module graph is not implemented in
 v0.1; requests such as `format=hunklib`, `format=hunk-object`, and
 `format=c64os-library` fail with an explicit unsupported-policy diagnostic.
 
-The Rust assembler can attach debugger information to a Hunk executable:
+The Rust and Native assemblers can attach debugger information to a Hunk executable.
 
 ```asm
 .output "build/tool.hunk", format=hunk, sections=code, data, debug=full
@@ -1195,7 +1195,12 @@ The Rust assembler can attach debugger information to a Hunk executable:
 - Omit `debug` for a plain executable. The option belongs to the source
   `.output` directive.
 
-Keep the source files at their build paths for source breakpoints in PUAE.
+PUAE uses the paths recorded by the assembler. For Native builds these can be
+AmigaDOS paths such as `Work:worker.inc`. Breakpoints can use the recorded
+location, for example `Work:worker.inc:4`.
+
+Native debug builds replay module source to retain line locations. Ordinary
+builds can reuse compiled modules through the OFM cache.
 
 #### 3.10.1 Root input
 

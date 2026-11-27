@@ -33,12 +33,14 @@ STATE_OFFSETS = 7
 STATE_SEGMENT_END = 8
 STATE_DONE = 9
 STATE_FAILED = 10
+STATE_DEBUG = 11
+STATE_DEBUG_PAYLOAD = 12
 	.section code, kind=code
 	.pub
 ; A0=Frame. D0/CCR=0 success, ERROR failure; other registers preserved.
 ; Validate and measure the complete source before resetting iteration.
 ; Caller owns the frame/buffer and all source records and payloads until END.
-; Buffer must not alias either frame, the parts, fixups or payloads. All input
+; Buffer must not alias either frame, the parts, fixups, debug blocks or payloads. All input
 ; fields and borrowed bytes remain stable until END; frame state is private.
 begin	.block
 	movem.l d1-d7/a0-a6, -(sp)
@@ -83,7 +85,8 @@ done
 ; Generator ABI: A0=Frame; D0/CCR=ITEM, END or ERROR. ITEM returns A0=data,
 ; D1=nonzero bytes, valid until the next call. Other registers preserved.
 ; Metadata is even-addressed in Buffer, payload is returned directly, and
-; 0..3 padding bytes are returned separately. No payload-sized allocation/copy.
+; 0..3 padding bytes are returned separately. Prevalidated debug blocks are borrowed
+; after relocations and before END. No payload-sized allocation/copy.
 ; Repeated END is allowed. Any error latches STATE_FAILED until a successful begin.
 next	.block
 	movem.l d2-d7/a1-a6, -(sp)
@@ -107,6 +110,10 @@ dispatch
 	beq.w group
 	cmpi.l #STATE_OFFSETS, d0
 	beq.w offsets
+	cmpi.l #STATE_DEBUG, d0
+	beq.w auxiliary
+	cmpi.l #STATE_DEBUG_PAYLOAD, d0
+	beq.w auxiliaryPayload
 	cmpi.l #STATE_SEGMENT_END, d0
 	beq.w segmentEnd
 	cmpi.l #STATE_DONE, d0
@@ -171,7 +178,7 @@ padding
 	bra.w yieldItem
 relocations
 	tst.l hunk.Part.FixupCount(a6)
-	beq.w segmentEnd
+	beq.w auxiliary
 	move.l #hunk.HUNK_RELOC32, (a3)+
 	clr.l Frame.Target(a4)
 	move.l #STATE_GROUP, Frame.State(a4)
@@ -228,6 +235,27 @@ offsetsDone
 	bra.w metadata
 groupsDone
 	clr.l (a3)+
+	move.l #STATE_DEBUG, Frame.State(a4)
+	bra.w metadata
+auxiliary
+	move.l hunk.Part.DebugBytes(a6), d1
+	beq.w segmentEnd
+	move.l d1, Frame.Remaining(a4)
+	move.l hunk.Part.DebugData(a6), Frame.Cursor(a4)
+	move.l #STATE_DEBUG_PAYLOAD, Frame.State(a4)
+auxiliaryPayload
+	movea.l Frame.Cursor(a4), a0
+	move.l Frame.Remaining(a4), d1
+	cmpi.l #$7ffffffc, d1
+	bls.w auxiliaryChunk
+	move.l #$7ffffffc, d1
+auxiliaryChunk
+	add.l d1, Frame.Cursor(a4)
+	bcs.w bad
+	sub.l d1, Frame.Remaining(a4)
+	bne.w yieldItem
+	move.l #STATE_SEGMENT_END, Frame.State(a4)
+	bra.w yieldItem
 segmentEnd
 	move.l #hunk.HUNK_END, (a3)+
 	addq.l #1, Frame.Index(a4)

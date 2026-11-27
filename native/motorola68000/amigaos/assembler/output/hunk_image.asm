@@ -16,12 +16,14 @@ Used	.long ?
 Size	.long ?
 Fixups	.long ?
 FixupCount	.long ?
+DebugData	.long ?  ; borrowed prevalidated big-endian HUNK_SYMBOL/HUNK_DEBUG blocks
+DebugBytes	.long ?  ; aligned byte count; zero means absent
 	.endstruct
 Reloc	.struct
 Target	.long ?  ; zero-based index in Frame.Segments
 Offset	.long ?  ; byte offset of an initialized absolute longword
 	.endstruct
-SEGMENT_BYTES = Part.FixupCount+4
+SEGMENT_BYTES = Part.DebugBytes+4
 FIXUP_BYTES = Reloc.Offset+4
 MAX_SEGMENTS = 16
 HUNK_HEADER = $3f3
@@ -38,6 +40,7 @@ STATUS_BAD = 1
 ; A0=Frame. Validate input and publish the exact Hunk byte count in Used.
 ; D0/CCR=0 on success, 1 on failure; other registers preserved. Failure clears Used.
 ; Fixups require ascending byte offsets; interleaved target sections are allowed.
+; Caller validates debug block contents and owns their storage until streaming ends.
 validate	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
@@ -159,6 +162,20 @@ emptyGroup
 	cmp.l d7, d2
 	blo.w group
 next
+	move.l Part.DebugBytes(a6), d4
+	beq.w noAuxiliaryBlocks
+	move.l d4, d0
+	andi.l #3, d0
+	bne.w bad
+	move.l Part.DebugData(a6), d0
+	beq.w bad
+	btst #0, d0
+	bne.w bad
+	add.l d4, d0
+	bcs.w bad
+	add.l d4, d1
+	bcs.w bad
+noAuxiliaryBlocks
 	adda.l #SEGMENT_BYTES, a5
 	addq.l #1, d6
 	cmp.l d7, d6

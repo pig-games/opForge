@@ -2,9 +2,8 @@
 
 ## Unreleased changes
 
-- The Rust assembler accepts `debug=line` and `debug=full` on source Hunk
-  outputs. Use these options for source-line and qualified-symbol breakpoints
-  in PUAE.
+- Rust and Native accept `debug=line` and `debug=full` on source Hunk outputs.
+  Use these options for source-line and qualified-symbol breakpoints in PUAE.
 
 ## Scope
 

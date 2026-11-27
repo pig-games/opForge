@@ -156,6 +156,13 @@ mapRequested
 	ori.w #1<<MAP_SYMBOLS_BIT, State.GeometryRequests(a4)
 	bra.w build
 selectStart
+	tst.w outputMetadata.Draft.Mode(a5)
+	beq.w beginSelection
+	ori.w #1<<HUNK_LINES_BIT, State.GeometryRequests(a4)
+	cmpi.w #source.HUNK_DEBUG_FULL, outputMetadata.Draft.Mode(a5)
+	bne.w beginSelection
+	ori.w #1<<HUNK_SYMBOLS_BIT, State.GeometryRequests(a4)
+beginSelection
 	moveq #0, d6
 	moveq #0, d4
 selectSection
@@ -266,9 +273,16 @@ header
 	move.l d7, d0
 	add.l d0, d0
 	bsr.w copyOutputBytes
-	move.b d5, (a1)+
 	cmpi.w #2, d5
-	beq.w path
+	bne.w flatHeader
+	move.w outputMetadata.Draft.Mode(a5), d0
+	bne.w hunkFormat
+	move.l d5, d0
+hunkFormat
+	move.b d0, (a1)+
+	bra.w path
+flatHeader
+	move.b d5, (a1)+
 	lea outputMetadata.Draft.Options(a5), a0
 	moveq #source.FLAT_OUTPUT_OPTION_BYTES, d0
 	bsr.w copyOutputBytes

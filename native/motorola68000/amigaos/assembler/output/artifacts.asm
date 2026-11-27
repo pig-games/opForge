@@ -8,6 +8,7 @@
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.output.hunk_image as hunk
 	.use opforge.assembler.output.hunk_stream as hunk_stream
+	.use opforge.assembler.output.hunk_debug as hunkInfo
 	.use opforge.assembler.output.map_geometry as mapGeometry
 	.use opforge.assembler.output.map_text as mapText
 	.use opforge.assembler.output.listing_text as listingText
@@ -55,6 +56,10 @@ REQUEST_BYTES = Request.ListPath+4
 State	.struct
 Options	.res REQUEST_BYTES
 HunkRelocs	.res memory.Block.Used+4
+HunkDebugRows	.res memory.Block.Used+4
+HunkDebugBytes	.res memory.Block.Used+4
+HunkSymbolsReady	.word ?
+SelectedHunkDebug	.word ?
 HunkFrame	.res hunk.Frame.Used+4
 HunkStream	.res hunk_stream.FRAME_BYTES
 HunkSelected	.word ?
@@ -97,6 +102,8 @@ PROGRESS_RECORD_OUTPUT = 31
 configure	.block
 	movem.l d1-d2/a0-a2/a6, -(sp)
 	movea.l a0, a6
+	clr.w State.HunkSymbolsReady(a6)
+	clr.w State.SelectedHunkDebug(a6)
 	move.w #REQUEST_BYTES-1, d1
 copyRequest
 	move.b (a1)+, (a0)+
@@ -163,6 +170,12 @@ finish	.block
 	clr.l memory.Block.Used(a0)
 	lea State.HunkRelocs(a6), a0
 	jsr memory.release
+	lea State.HunkDebugRows(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea State.HunkDebugBytes(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	movem.l (sp)+, d0-d2/a0-a2/a6
 	rts
 	.bend  ; finish
@@ -271,6 +284,12 @@ mapArtifact
 	bsr.w writeMap
 	bra.w written
 hunkArtifact
+	clr.w State.SelectedHunkDebug(a6)
+	move.l State.OutputCursor+output_plan.Cursor.Options(a6), d0
+	beq.w hunkSelected
+	movea.l d0, a0
+	move.b (a0), State.SelectedHunkDebug+1(a6)
+hunkSelected
 	bsr.w selectOutput
 	bne.w bad
 	bsr.w writeSelected

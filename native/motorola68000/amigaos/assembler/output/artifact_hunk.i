@@ -99,6 +99,7 @@ keepPart
 	move.l sections.SectionSlot.Allocation(a2), hunk.Part.Size(a4)
 	clr.l hunk.Part.Fixups(a4)
 	clr.l hunk.Part.FixupCount(a4)
+	clr.l hunk.Part.DebugBytes(a4)
 	cmpi.w #3, d1
 	beq.w partReady
 	move.l sections.SectionSlot.Start(a2), d0
@@ -119,6 +120,11 @@ nextPart
 serialize
 	bsr.w collectRelocs
 	bne.w badSelect
+	tst.w State.SelectedHunkDebug(a6)
+	beq.w frame
+	bsr.w collectHunkInfo
+	bne.w badSelect
+frame
 	lea State.HunkFrame(a6), a0
 	lea State.HunkParts(a6), a2
 	move.l a2, hunk.Frame.Segments(a0)
@@ -232,3 +238,117 @@ done
 	tst.l d0
 	rts
 	.bend  ; collectRelocs
+
+; A6=State, D7=number of emitted parts. Build opt-in debugger records
+; after placement. Borrowed per-part pointers are installed after growth ends.
+; D0/CCR=status, other registers preserved.
+collectHunkInfo	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	cmpi.w #source.HUNK_DEBUG_FULL, State.SelectedHunkDebug(a6)
+	bne.w encode
+	tst.w State.HunkSymbolsReady(a6)
+	bne.w encode
+	bsr.w appendHunkSymbols
+	bne.w done
+	move.w #1, State.HunkSymbolsReady(a6)
+encode
+	lea State.HunkDebugBytes(a6), a5
+	clr.l memory.Block.Used(a5)
+	lea State.HunkParts(a6), a4
+	lea State.PartSlots(a6), a3
+	move.l d7, d6
+	beq.w good
+part
+	move.l memory.Block.Used(a5), d4
+	lea State.HunkDebugRows(a6), a0
+	movea.l a5, a1
+	moveq #0, d0
+	move.b (a3)+, d0
+	moveq #0, d1
+	move.w State.SelectedHunkDebug(a6), d1
+	jsr hunkInfo.encode
+	bne.w done
+	move.l d4, hunk.Part.DebugData(a4)
+	move.l memory.Block.Used(a5), d0
+	sub.l d4, d0
+	move.l d0, hunk.Part.DebugBytes(a4)
+	adda.w #hunk.SEGMENT_BYTES, a4
+	subq.l #1, d6
+	bne.w part
+	lea State.HunkParts(a6), a4
+	move.l d7, d6
+	move.l memory.Block.Pointer(a5), d0
+resolve
+	add.l d0, hunk.Part.DebugData(a4)
+	adda.w #hunk.SEGMENT_BYTES, a4
+	subq.l #1, d6
+	bne.w resolve
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; collectHunkInfo
+
+; Use existing final declaration occurrences. An address label anchors itself;
+; scalar values, aliases and ambient addresses have no Hunk symbol record.
+; A6=State. D0/CCR=status; other registers preserved.
+appendHunkSymbols	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	movea.l State.Options+Request.SymbolRows(a6), a5
+	move.l a5, d0
+	beq.w bad
+	movea.l a5, a0
+	jsr symbolRows.count
+	move.l d0, d7
+	moveq #0, d6
+	movea.l State.Options+Request.Assembly(a6), a4
+	movea.l assembly.Frame.Sections(a4), a4
+	lea sections.SLOTS(a4), a4
+next
+	cmp.l d7, d6
+	beq.w good
+	movea.l a5, a0
+	move.l d6, d1
+	jsr symbolRows.raw
+	bne.w bad
+	move.l symbolRows.Row.Id(a1), d0
+	cmp.l symbolRows.Row.AnchorId(a1), d0
+	bne.w advance
+	move.l symbolRows.Row.Fragment(a1), d0
+	beq.w advance
+	subq.l #1, d0
+	cmpi.l #sections.SLOT_COUNT, d0
+	bhs.w bad
+	move.l d0, d4
+	mulu.w #sections.SLOT_BYTES, d4
+	lea 0(a4, d4.l), a3
+	move.l symbolRows.Row.Value(a1), d3
+	sub.l sections.SectionSlot.Origin(a3), d3
+	bcs.w bad
+	moveq #0, d4
+	move.w sections.SectionSlot.Target(a3), d4
+	beq.w symbol
+	move.l d4, d0
+	subq.l #1, d0
+symbol
+	move.l symbolRows.Row.NameBytes(a1), d1
+	movea.l a2, a1
+	moveq #0, d2
+	lea State.HunkDebugRows(a6), a0
+	jsr hunkInfo.append
+	bne.w done
+advance
+	addq.l #1, d6
+	bra.w next
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; appendHunkSymbols

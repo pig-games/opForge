@@ -5213,6 +5213,8 @@ sourceReady
 	move.w Frame.MetadataScope(a5), outputMetadata.Lexical.ModuleScope(a2)
 	move.l Frame.ResolveLibrary(a5), outputMetadata.Lexical.ResolveLibrary(a2)
 	move.l Frame.VisitLibraryNamespace(a5), outputMetadata.Lexical.VisitLibraryNamespace(a2)
+	move.l #scopes.bindOrigin, outputMetadata.Lexical.BindPrepareName(a2)
+	move.l #invokeOutputPrepare, outputMetadata.Lexical.RunPrepare(a2)
 	move.l #outputDescriptors, outputMetadata.Lexical.Describe(a2)
 	lea TOKENS(a6), a0
 	move.l a0, outputMetadata.Lexical.Tokens(a2)
@@ -5258,6 +5260,20 @@ done
 	tst.l d0
 	rts
 	.bend  ; borrowOutputLexical
+
+; A0=output lexical view,A1=scope,A2=call-name token,A3=named argument rows,
+; D0=count,D1=call line. The template owner copies all inputs before returning.
+invokeOutputPrepare	.block
+	movem.l a0/a4, -(sp)
+	movea.l outputMetadata.Lexical.Frontend(a0), a4
+	movea.l Frame.Scratch(a4), a0
+	adda.l #TEMPLATE_STATE, a0
+	move.l Frame.Origin(a4), templates.State.Origin(a0)
+	jsr templates.invokeNamed
+	movem.l (sp)+, a0/a4
+	tst.l d0
+	rts
+	.bend  ; invokeOutputPrepare
 
 ; A0=borrowed OutputLexical. D0/status,D1=count,A1=descriptor rows;
 ; all other registers preserved. No record or spelling outlives this call.

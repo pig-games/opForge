@@ -16,10 +16,11 @@ mod macro_processor_directives;
 #[cfg(test)]
 #[path = "macro_processor_statements.rs"]
 mod macro_processor_statements;
+pub use macro_processor_args_subst::split_macro_arguments;
 use macro_processor_args_subst::{parse_macro_params, substitute_line};
 use macro_processor_definitions::{
     build_macro_args, format_macro_block_start, parse_macro_def_line, parse_macro_end_line,
-    parse_macro_invocation,
+    parse_macro_invocation, resolve_macro_lookup_key,
 };
 #[cfg(test)]
 use macro_processor_directives::parse_statement_directive;
@@ -262,6 +263,57 @@ impl Default for MacroProcessor {
 }
 
 impl MacroProcessor {
+    /// Substitute a segment selected by a source directive. The caller schedules
+    /// its body through ordinary active source traversal.
+    pub fn expand_named_segment(
+        &self,
+        name: &str,
+        explicit: HashMap<String, String>,
+        context_args: &[(&str, String)],
+        line: u32,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+        let error = |message: String| MacroError::new(message, Some(line), Some(1));
+        let key = resolve_macro_lookup_key(name, &self.namespace_stack, &self.macros)
+            .ok_or_else(|| error(format!("Unknown prepare segment '{name}'")))?;
+        let def = &self.macros[&key];
+        if def.wrap_scope {
+            return Err(error(format!("Prepare hook '{name}' must be a .segment")));
+        }
+        let mut explicit = explicit;
+        let mut args = Vec::with_capacity(def.params.len());
+        for param in &def.params {
+            let param_name = param.name.as_deref().expect("named segment parameter");
+            let value = context_args
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(param_name))
+                .map(|(_, value)| value.clone())
+                .or_else(|| explicit.remove(&to_upper(param_name)))
+                .or_else(|| param.default.clone())
+                .ok_or_else(|| error(format!("Missing prepare argument '{param_name}'")))?;
+            args.push(value);
+        }
+        if let Some(key) = explicit.keys().min() {
+            return Err(error(format!(
+                "Unknown or reserved prepare argument '{key}'"
+            )));
+        }
+        let invocation = MacroInvocation {
+            label: None,
+            resolved_key: key,
+            full_list: args.join(", "),
+            args,
+            indent: String::new(),
+        };
+        let args = build_macro_args(def, &invocation);
+        Ok((
+            def.body
+                .iter()
+                .map(|line| substitute_line(line, &args))
+                .collect(),
+            def.origins.clone(),
+        ))
+    }
+
     /// Make existing templates available in source order while execution owns
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {

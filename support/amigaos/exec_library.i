@@ -19,7 +19,7 @@ OpenCount	.word ?
 SegmentList	.long ?
 .endstruct
 
-exec_library	.segment libname, major, minor, idtext
+exec_library_header	.segment libname, major, minor
 	.if (.major < 0) || (.major > 255)
 	.error "Exec library version must fit an unsigned byte"
 	.endif
@@ -38,7 +38,9 @@ ExecResident
 ExecName
 	.byte .libname, 0
 ExecId
-	.byte .idtext, 0
+.endsegment
+
+exec_library_init	.segment major, minor
 	.align 2
 ExecAutoInit
 	.long _ExecLibraryBase.SegmentList+4, ExecVectors, 0, _execInit
@@ -111,7 +113,28 @@ ExecVectors
 	.long _execOpen, _execClose, _execExpunge, _execReserved
 .endsegment
 
+exec_library	.segment libname, major, minor, idtext
+	.exec_library_header .libname, .major, .minor
+	.byte .idtext, 0
+	.exec_library_init .major, .minor
+.endsegment
+
 exec_library_end	.segment
 	.long -1
 _execEnd
+.endsegment
+
+; Emit a decimal digit once this value has reached the place's minimum.
+exec_library_digit	.segment value, place, minimum
+	.if (.value) >= (.minimum)
+	.byte 48 + ((.value) / (.place)) % 10
+	.endif
+.endsegment
+
+exec_library_decimal	.segment value
+	.exec_library_digit .value, 10000, 10000
+	.exec_library_digit .value, 1000, 1000
+	.exec_library_digit .value, 100, 100
+	.exec_library_digit .value, 10, 10
+	.exec_library_digit .value, 1, 0
 .endsegment

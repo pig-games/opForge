@@ -152,7 +152,7 @@ pub(super) fn parse_macro_invocation(
     }))
 }
 
-fn resolve_macro_lookup_key(
+pub(super) fn resolve_macro_lookup_key(
     name: &str,
     namespace_stack: &[Option<String>],
     macros: &HashMap<String, MacroDef>,

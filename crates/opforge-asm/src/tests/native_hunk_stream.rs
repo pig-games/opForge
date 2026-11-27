@@ -689,11 +689,20 @@ const EXEC_LIBRARY_SOURCE: &[u8] = include_bytes!("../../tests/fixtures/hunk_exe
 const EXEC_LIBRARY_CALLER: &[u8] =
     include_bytes!("../../tests/fixtures/hunk_exec_library_caller.asm");
 const EXEC_LIBRARY_SUPPORT: &[u8] = include_bytes!("../../../../support/amigaos/exec_library.i");
+const EXEC_LIBRARY_PREPARED: &[u8] =
+    include_bytes!("../../tests/fixtures/hunk_exec_library_prepared.asm");
+const EXEC_LIBRARY_PREPARE_MODULE: &[u8] =
+    include_bytes!("../../../../support/amigaos/library_output.asm");
 
 fn assemble_exec_library_fixture(root: &Path) -> Vec<u8> {
-    fs::write(root.join("library.asm"), EXEC_LIBRARY_SOURCE).unwrap();
+    assemble_exec_library_source(root, EXEC_LIBRARY_SOURCE)
+}
+
+fn assemble_exec_library_source(root: &Path, source: &[u8]) -> Vec<u8> {
+    fs::write(root.join("library.asm"), source).unwrap();
     fs::write(root.join("caller.asm"), EXEC_LIBRARY_CALLER).unwrap();
     fs::write(root.join("exec_library.i"), EXEC_LIBRARY_SUPPORT).unwrap();
+    fs::write(root.join("library_output.asm"), EXEC_LIBRARY_PREPARE_MODULE).unwrap();
     let library = root.join("library.asm");
     let caller = root.join("caller.asm");
     let cli = Cli::parse_from([
@@ -707,6 +716,66 @@ fn assemble_exec_library_fixture(root: &Path) -> Vec<u8> {
     config.out_dir = Some(root.to_path_buf());
     run_with_validated_cli_with_context(&cli, &config).unwrap();
     fs::read(root.join("arith.library")).unwrap()
+}
+
+#[test]
+fn exec_library_prepare_matches_manual_resident_byte_for_byte() {
+    let manual = scratch();
+    let prepared = scratch();
+    assert_eq!(
+        assemble_exec_library_source(&prepared.0, EXEC_LIBRARY_PREPARED),
+        assemble_exec_library_fixture(&manual.0),
+    );
+}
+
+#[test]
+fn exec_library_prepare_formats_the_full_version_and_revision() {
+    let manual = scratch();
+    let prepared = scratch();
+    let manual_source = std::str::from_utf8(EXEC_LIBRARY_SOURCE).unwrap().replace(
+        "1, 2, \"arith.library 1.2\"",
+        "255, 65535, \"arith.library 255.65535\"",
+    );
+    let prepared_source = std::str::from_utf8(EXEC_LIBRARY_PREPARED)
+        .unwrap()
+        .replace("revision=2, version=1", "revision=65535, version=255");
+    assert_eq!(
+        assemble_exec_library_source(&prepared.0, prepared_source.as_bytes()),
+        assemble_exec_library_source(&manual.0, manual_source.as_bytes()),
+    );
+}
+
+#[test]
+fn output_prepare_handles_active_outputs_and_default_arguments() {
+    let root = scratch();
+    let input = root.0.join("main.asm");
+    fs::write(
+        &input,
+        r#".module main
+.cpu 68000
+prefix .segment output_section, marker=42
+    .section .{output_section}, kind=code
+    .byte .marker
+    .endsection
+.endsegment
+.if 0
+    .output "inactive", format=hunk, prepare=not_a_template()
+.endif
+.output "default.hunk", format=hunk, prepare=prefix()
+.output "custom.hunk", format=hunk, prepare=prefix(marker=7)
+.endmodule
+"#,
+    )
+    .unwrap();
+    let cli = Cli::parse_from(["opforge", input.to_str().unwrap()]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    let default = fs::read(root.0.join("default.hunk")).unwrap();
+    let custom = fs::read(root.0.join("custom.hunk")).unwrap();
+    assert_eq!(&default[32..36], &[42, 0, 0, 0]);
+    assert_eq!(&custom[32..36], &[7, 0, 0, 0]);
+    assert!(!root.0.join("inactive").exists());
 }
 
 #[test]
@@ -726,6 +795,24 @@ fn exec_library_source_emits_a_two_hunk_resident() {
 #[test]
 #[ignore = "requires FS-UAE and a current native executable"]
 fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
+    check_exec_library_on_native(
+        "exec-library",
+        EXEC_LIBRARY_SOURCE,
+        "Work:library.asm -P Work:cpu-support --quiet\nWork:caller.hunk",
+    );
+}
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn exec_library_prepare_matches_rust_fs_uae() {
+    check_exec_library_on_native(
+        "exec-library-prepare",
+        EXEC_LIBRARY_PREPARED,
+        "Work:library.asm -P Work:cpu-support",
+    );
+}
+
+fn check_exec_library_on_native(name: &str, source: &[u8], command: &str) {
     use crate::fs_uae_smoke::{
         run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
         OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
@@ -745,7 +832,11 @@ fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
         },
         OpforgeNativeCliGuestFile {
             relative_path: "library.asm",
-            bytes: EXEC_LIBRARY_SOURCE,
+            bytes: source,
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "library_output.asm",
+            bytes: EXEC_LIBRARY_PREPARE_MODULE,
         },
         OpforgeNativeCliGuestFile {
             relative_path: "caller.hunk",
@@ -761,11 +852,11 @@ fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
             }),
     );
     let case = OpforgeNativeCliParityCase {
-        name: "exec-library",
+        name,
         cpu_override: "68020",
         extra_assembly_defines: &[],
-        source_override: Some(EXEC_LIBRARY_SOURCE),
-        command_template: Some("Work:library.asm -P Work:cpu-support --quiet\nWork:caller.hunk"),
+        source_override: Some(source),
+        command_template: Some(command),
         package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
         extra_guest_files: &files,
         proof: OpforgeNativeCliProof::ExactArtifact {
@@ -789,7 +880,7 @@ fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
         run.stderr
     );
     println!(
-        "disk library lifecycle passed with an exact {}-byte Rust match",
+        "{name} passed with an exact {}-byte Rust match",
         oracle.len()
     );
 }

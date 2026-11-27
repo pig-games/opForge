@@ -751,7 +751,7 @@ TARGETS = {
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
  'opforge.assembler.driver': ('58e633046d1296fea916b5eb934d71525a75251ca3b8517017f245bdab8f29df', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 185),
- 'opforge.assembler.prepare.frontend': ('76aa5118518be759a3d5899ace662aa5253e2367a3e7e3855d5f8a9c7c3e8036', 153, 57, ('bss', 'code', 'data', 'bss', 'data'), 179),
+ 'opforge.assembler.prepare.frontend': ('40e1bb953a8410e084f0c6822b8c501a7d104e313bc1eb5d7771244e81f56c06', 154, 57, ('bss', 'code', 'data', 'bss', 'data'), 179),
  'opforge.assembler.prepare.prepare': ('726df5f977846e273dae99f064aa063667e9f3a4a02e64befc76c73ba1a12efd', 14, 12, ('code', 'bss'), 5),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('397d3d1eca8ff027972dc4a673a529cf0b4954708a5e9d50c363bb9b60dff061', 31, 14, ('code', 'bss'), 75),

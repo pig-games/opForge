@@ -14,9 +14,10 @@
   static libraries during the same command that assembles the executable.
 - Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
   export as `arith.answer`. Both forms retain demand-driven member selection.
-- Build classic AmigaOS runtime `.library` files with `format=hunk` and
-  `support/amigaos/exec_library.i`. The include supplies the Resident tag
-  and standard lifecycle vectors for libraries loaded by Exec's `OpenLibrary`.
+- Use `prepare=libout.resident(version=1, revision=2, vectors={answer})` with
+  `format=hunk` to generate an AmigaOS runtime library's Resident section
+  and lifecycle vectors. The generic `prepare=` option runs a source segment
+  and prepends its generated section to the output.
 
 ## AmigaOS source modules
 

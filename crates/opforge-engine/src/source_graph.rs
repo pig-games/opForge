@@ -1612,7 +1612,7 @@ pub(crate) fn load_module_graph_contextual(
             expand_with_processor(&mut mp, module_lines, &source.origins)?;
         if expanded
             .iter()
-            .any(|line| opcore::preprocess::parse_include_target_from_source_line(line).is_some())
+            .any(|line| AsmMacroProcessor::needs_active_source(line))
         {
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }

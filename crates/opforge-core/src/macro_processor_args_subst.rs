@@ -14,7 +14,7 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parts = split_params(text);
+    let parts = split_macro_arguments(text);
     let mut params = Vec::new();
     for part in parts {
         let spec = part.trim();
@@ -78,7 +78,7 @@ pub(super) fn parse_macro_args(text: &str, line_num: u32) -> Result<Vec<String>,
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parts = split_params(text);
+    let parts = split_macro_arguments(text);
     let mut out = Vec::new();
     for part in parts {
         let trimmed = part.trim();
@@ -94,7 +94,7 @@ pub(super) fn parse_macro_args(text: &str, line_num: u32) -> Result<Vec<String>,
     Ok(out)
 }
 
-fn split_params(text: &str) -> Vec<String> {
+pub fn split_macro_arguments(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_single = false;
@@ -102,16 +102,12 @@ fn split_params(text: &str) -> Vec<String> {
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
         match c {
-            '\\' if (in_single || in_double) && i + 1 < bytes.len() => {
+            '\\' if in_single || in_double => {
                 current.push(c);
-                i += 1;
-                current.push(bytes[i] as char);
-                i += 1;
+                current.extend(chars.next());
                 continue;
             }
             '\'' if !in_double => {
@@ -144,15 +140,12 @@ fn split_params(text: &str) -> Vec<String> {
                 && bracket_depth == 0
                 && brace_depth == 0 =>
             {
-                out.push(current.clone());
-                current.clear();
-                i += 1;
+                out.push(std::mem::take(&mut current));
                 continue;
             }
             _ => {}
         }
         current.push(c);
-        i += 1;
     }
     out.push(current);
     out

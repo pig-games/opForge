@@ -1181,6 +1181,17 @@ instead of emitting overlapping addresses.
 `hunk`. Rust and Native also support indexed Amiga static link libraries
 through `format=hunklib`.
 
+`prepare=segment(key=value, ...)` selects a `.segment` in the declaring
+module or from one of its imports. Named arguments bind to the segment's
+formal parameters. Use braces around a nonempty comma-separated operand list
+to pass it as a single macro argument. The segment receives `output_section`, a generated section identifier.
+It can also accept `name`, the quoted output basename. Declare the generated
+section with `.section .{output_section}, kind=code` or a different section kind for
+your format. The output includes that section first, followed by the sections
+listed in `sections=`. List any additional sections the segment declares by
+name. The body uses ordinary source directives, symbol references and
+relocations.
+
 ```asm
 .output "build/arith.lib", format=hunklib, sections=code, data, bss
 ```
@@ -1297,20 +1308,15 @@ an integrated executable. Standalone `format=hunk-object` and
 **AmigaOS runtime libraries**
 
 A classic AmigaOS `.library` is a relocatable Hunk load file with an Exec Resident
-tag in its first code hunk. Include
-[`exec_library.i`](../support/amigaos/exec_library.i) to emit the tag, library base
-initialization and the standard Open, Close, Expunge and Reserved vectors.
+tag in its first code hunk. Use the
+[`amigaos.library.output` module](../support/amigaos/library_output.asm) to generate
+that hunk, library base initialization and the standard Open, Close, Expunge and
+Reserved vectors.
 
 ```asm
 .module arith
 .cpu 68000
-.include "exec_library.i"
-
-.section resident, kind=code
-    .exec_library "arith.library", 1, 2, "arith.library 1.2"
-    .long answer
-    .exec_library_end
-.endsection
+.use amigaos.library.output as libout
 
 .section routines, kind=code
 answer .block
@@ -1319,18 +1325,20 @@ answer .block
 .bend
 .endsection
 
-.output "arith.library", format=hunk, sections=resident,routines
+.output "arith.library", format=hunk, sections=routines, prepare=libout.resident(version=1, revision=2, vectors={answer})
 .endmodule
 ```
 
-Build the module with `opforge arith.asm -I support/amigaos` from the repository
-root, or put the include beside your source. Put `.exec_library` at the start
-of the first emitted section. Its arguments are the Resident name, major
-version (0–255), revision (0–65535), and identification string. List the public
-function addresses in ABI order and end the table with `.exec_library_end` in
-the same section. Subsequent versions can append new functions while
-retaining the offsets of existing functions. Include all sections referenced
-by the Resident and its routines in the Hunk output.
+Build with `opforge arith.asm -M support/amigaos -I support/amigaos` from the
+repository root. The macro uses the output basename as the Resident name.
+`version` accepts 0–255 and `revision` accepts 0–65535. List the exported
+routine labels in ABI order and include the sections they reference.
+Subsequent versions can append functions while retaining existing offsets.
+
+For a custom Resident, include [`exec_library.i`](../support/amigaos/exec_library.i)
+and put `.exec_library "arith.library", 1, 2, "arith.library 1.2"` at the start
+of the first emitted section. Follow it with `.long` entries for the exported
+routine labels and `.exec_library_end` to terminate the table.
 
 Install the file in `LIBS:` or pass its full path to Exec's `OpenLibrary`.
 Pass the required major version in `D0`. On success, put the returned library

@@ -339,7 +339,17 @@ impl AsmLine<'_> {
         {
             return Ok(None);
         }
-        let (lines, origins) = self.expand_acquired_lines(&[source.to_string()], &[origin])?;
+        let (lines, origins) = if crate::output_prepare::is_prepare_output(source) {
+            if self.active_sources.activity_failed || !self.cond_stack.source_activity_resolved() {
+                return Err("Output preparation depends on unresolved symbols".into());
+            }
+            self.begin_source_execution();
+            self.active_sources.processors[&self.active_sources.current_module]
+                .expand_output_prepare(source, line, origin)
+                .map_err(|err| err.message().to_string())?
+        } else {
+            self.expand_acquired_lines(&[source.to_string()], &[origin])?
+        };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
         }

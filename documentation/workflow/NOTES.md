@@ -187,3 +187,11 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   probe lives under `tests::`, not `fs_uae_smoke::`; the wrong qualified name
   returned exit zero with zero tests. Listing the exact test before launch and
   checking the executed count caught it before native evidence was reported.
+
+- **Source-processing macros.** Explore accepting lists of structured assembly
+  lines as macro arguments, including instructions, directives and their
+  operands. A pre-processing hook could extend `prepare=` to inspect or
+  transform selected source. A post-processing hook could operate on the
+  corresponding structured result. Work out the phase boundaries and how
+  transforms preserve source locations, symbol scope and relocation
+  information. This is follow-up design work.

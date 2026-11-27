@@ -19,6 +19,7 @@
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.language.template_index as index
+	.use opforge.assembler.language.named_arguments as named
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.prepare.expression as closedExpression
@@ -1255,6 +1256,8 @@ done
 	.bend  ; bindCallPlan
 
 	.bend  ; line
+
+	.include "templates_named.i"
 
 ; A0=state,D0=0 view / 1 seek,D1=body offset for seek.
 ; D0/CCR=status,D1=current record offset,D2=body end,D3=invocation depth.

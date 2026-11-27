@@ -20,6 +20,7 @@ mod prepared_source_experiment_tests;
 mod tests;
 
 mod active_sources;
+mod output_prepare;
 pub mod engine;
 pub mod error;
 pub mod expression;

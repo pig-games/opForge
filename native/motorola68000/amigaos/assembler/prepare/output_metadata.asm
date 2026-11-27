@@ -10,6 +10,10 @@
 	.use opforge.vm.tkvm.abi as tokens
 	.use opforge.assembler.prepare.library_namespace as namespace
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.assembler.prepare.nested_operands as nested
+	.use opforge.assembler.prepare.syntax_view as syntax
+	.use opforge.assembler.language.named_arguments as named
+	.use opforge.vm.tkvm.runtime as tokenizer
 	.pub
 ; All pointers expire at return from the selected scope-line dispatch. The
 ; initial packed copy is disjoint from the record normalized by scope binding.
@@ -30,8 +34,10 @@ SpellingStart	.long ?
 ModuleScope	.word ?  ; negative for imported module source
 ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
+BindPrepareName	.long ?
+RunPrepare	.long ?
 	.endstruct
-LEXICAL_BYTES = Lexical.VisitLibraryNamespace+4
+LEXICAL_BYTES = Lexical.RunPrepare+4
 NamespaceContext	.struct
 Binder	.long ?
 Scope	.long ?
@@ -87,6 +93,7 @@ KeyCount	.long ?
 KeyUsed	.long ?
 Seen	.long ?
 LoadInvalid	.long ?
+PrepareArgument	.long ?
 Role	.long ?
 Value	.long ?
 ValueBytes	.long ?
@@ -150,6 +157,7 @@ clearDraft
 	clr.l Work.KeyUsed(a6)
 	clr.l Work.Seen(a6)
 	clr.l Work.LoadInvalid(a6)
+	clr.l Work.PrepareArgument(a6)
 	movea.l Lexical.Describe(a0), a2
 	move.l a2, d0
 	beq.w bad
@@ -166,6 +174,14 @@ clearDraft
 	lea 32(a1), a1
 	move.l a1, Work.Cursor(a6)
 nextArgument
+	tst.l Work.Mode(a6)
+	bne.w project
+	tst.l Work.Index(a6)
+	beq.w project
+	bsr.w prepareOption
+	bmi.w bad
+	bne.w advanced
+project
 	bsr.w projectArgument
 	bne.w bad
 	cmpi.w #source.OUTPUT_FORMAT_EXPORT_SECTIONS, Draft.Format(a5)
@@ -424,8 +440,11 @@ ordinaryRequirements
 	bne.w good
 	tst.w Draft.Format(a5)
 	beq.w bad
+	tst.l Work.PrepareArgument(a6)
+	bne.w hasSelection
 	tst.w Draft.SectionCount(a5)
 	beq.w bad
+hasSelection
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
 	beq.w library
 	btst #KEY_MEMBERS-8, Work.Seen+2(a6)
@@ -463,6 +482,11 @@ hunk
 	andi.l #$78, d0
 	bne.w bad
 good
+	tst.l Work.PrepareArgument(a6)
+	beq.w ready
+	bsr.w runPrepare
+	bne.w bad
+ready
 	moveq #0, d0
 	bra.w done
 bad
@@ -473,6 +497,8 @@ done
 	tst.l d0
 	rts
 	.bend  ; prepareMode
+
+	.include "output_prepare.i"
 
 	.pub
 ; A0=Lexical,A1=destination record,A2=alias binder,A3=binding context,D0=capacity.

@@ -53,6 +53,20 @@ thread_local! {
 }
 
 impl AsmMacroProcessor {
+    pub fn needs_active_source(source: &str) -> bool {
+        opcore::preprocess::parse_include_target_from_source_line(source).is_some()
+            || crate::output_prepare::is_prepare_output(source)
+    }
+
+    pub(crate) fn expand_output_prepare(
+        &self,
+        source: &str,
+        line: u32,
+        origin: types::source_map::SourceOrigin,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+        crate::output_prepare::expand(source, line, origin, &self.inner)
+    }
+
     pub(crate) fn for_source_execution(max_depth: usize) -> Self {
         let mut processor = Self::new(max_depth);
         processor.inner = processor.inner.with_runtime_streaming();

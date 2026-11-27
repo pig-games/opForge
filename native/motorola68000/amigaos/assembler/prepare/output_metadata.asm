@@ -26,8 +26,9 @@ Source	.long ?
 SourceBytes	.long ?
 SpellingStart	.long ?
 ModuleScope	.word ?  ; negative for imported module source
+ResolveLibrary	.long ?
 	.endstruct
-LEXICAL_BYTES = Lexical.ModuleScope+2
+LEXICAL_BYTES = Lexical.ResolveLibrary+4
 ; Complete semantic draft; no borrowed text or expression pointers survive.
 ; Sections are exact geometry slot references; final mapping is section-owned.
 Draft	.struct
@@ -154,29 +155,8 @@ clearDraft
 	lea 32(a1), a1
 	move.l a1, Work.Cursor(a6)
 nextArgument
-	movea.l Work.Cursor(a6), a4
-	cmpi.w #abi.PRVM_RESULT_MACRO_ARGUMENT, (a4)
+	bsr.w projectArgument
 	bne.w bad
-	lea Work.Projection(a6), a0
-	movea.l Work.Input(a6), a1
-	move.l Lexical.Tokens(a1), projection.Frame.Tokens(a0)
-	move.l Lexical.TokenCount(a1), projection.Frame.Count(a0)
-	move.l Lexical.Lexemes(a1), projection.Frame.Lexemes(a0)
-	move.l Lexical.LexemeBytes(a1), projection.Frame.LexemeBytes(a0)
-	move.l Lexical.Source(a1), projection.Frame.Source(a0)
-	move.l Lexical.SourceBytes(a1), projection.Frame.SourceBytes(a0)
-	move.l Lexical.SpellingStart(a1), projection.Frame.SpellingStart(a0)
-	move.l 4(a4), projection.Frame.First(a0)
-	move.l 8(a4), projection.Frame.Last(a0)
-	lea Work.Text(a6), a1
-	move.l a1, projection.Frame.Output(a0)
-	move.l #projection.TEXT_LIMIT, projection.Frame.Capacity(a0)
-	jsr projection.project
-	bne.w bad
-	lea Work.Text(a6), a0
-	adda.l Work.Projection+projection.Frame.ValueOffset(a6), a0
-	move.l a0, Work.Value(a6)
-	move.l Work.Projection+projection.Frame.ValueBytes(a6), Work.ValueBytes(a6)
 	cmpi.w #source.OUTPUT_FORMAT_EXPORT_SECTIONS, Draft.Format(a5)
 	beq.w exportOption
 	tst.l Work.Index(a6)
@@ -482,7 +462,158 @@ done
 	tst.l d0
 	rts
 	.bend  ; prepareMode
+
+	.pub
+; A0=Lexical,A1=destination record,A2=alias binder,A3=binding context,D0=capacity.
+; Binder A0/D0=name,A1=context returns D1=numeric alias. Resolver A0=frontend,
+; A1=decoded path,A2=256 byte destination. D0/CCR=0 success or 1 invalid.
+linklib	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	suba.l #WORK_BYTES, sp
+	movea.l sp, a6
+	move.l a0, Work.Input(a6)
+	move.l a2, Work.Binder(a6)
+	move.l a3, Work.Scope(a6)
+	movea.l a1, a5
+	move.l d0, d7
+	movea.l Lexical.Describe(a0), a2
+	jsr (a2)
+	bne.w bad
+	cmpi.l #2, d1
+	blo.w bad
+	cmpi.l #64, d1
+	bhi.w bad
+	cmpi.w #abi.PRVM_RESULT_MACRO_LINE, (a1)
+	bne.w bad
+	subq.l #1, d1
+	move.l d1, Work.Remaining(a6)
+	lea 32(a1), a1
+	move.l a1, Work.Cursor(a6)
+	bsr.w projectArgument
+	bne.w bad
+	cmpi.l #projection.TEXT, Work.Projection+projection.Frame.Kind(a6)
+	bne.w bad
+	move.l Work.ValueBytes(a6), d0
+	beq.w bad
+	cmpi.l #255, d0
+	bhi.w bad
+	movea.l Work.Value(a6), a1
+	clr.b 0(a1, d0.l)
+	movea.l Work.Input(a6), a0
+	movea.l Lexical.ResolveLibrary(a0), a3
+	cmpa.l #0, a3
+	beq.w bad
+	movea.l Lexical.Frontend(a0), a0
+	lea Work.Normalized(a6), a2
+	jsr (a3)
+	bne.w bad
+	lea Work.Normalized(a6), a0
+	moveq #0, d0
+pathBytes
+	addq.l #1, d0
+	cmpi.l #255, d0
+	bhi.w bad
+	tst.b (a0)+
+	bne.w pathBytes
+	move.l d0, d1
+	addi.l #source.LibraryRecord.Path, d1
+	cmp.l d7, d1
+	bhi.w bad
+	move.b d0, source.LibraryRecord.PathBytes(a5)
+	move.b #source.LAYOUT_LINKLIB, source.LibraryRecord.Opcode(a5)
+	clr.b source.LibraryRecord.Count(a5)
+	lea Work.Normalized(a6), a0
+	lea source.LibraryRecord.Path(a5), a1
+	bsr.w copyBytes
+	movea.l a1, a4
+next
+	addi.l #32, Work.Cursor(a6)
+	subq.l #1, Work.Remaining(a6)
+	beq.w publish
+	move.l a4, -(sp)
+	bsr.w projectArgument
+	movea.l (sp)+, a4
+	bne.w bad
+	cmpi.l #projection.OPTION, Work.Projection+projection.Frame.Kind(a6)
+	bne.w bad
+	cmpi.l #projection.TEXT, Work.Projection+projection.Frame.ValueKind(a6)
+	bne.w bad
+	move.l Work.ValueBytes(a6), d6
+	beq.w bad
+	move.l a4, d0
+	sub.l a5, d0
+	addi.l #source.LibraryBinding.Name, d0
+	add.l d6, d0
+	cmp.l d7, d0
+	bhi.w bad
+	move.l Work.Projection+projection.Frame.KeyBytes(a6), d0
+	beq.w bad
+	lea Work.Text(a6), a0
+	adda.l Work.Projection+projection.Frame.KeyOffset(a6), a0
+	movea.l Work.Scope(a6), a1
+	movea.l Work.Binder(a6), a2
+	jsr (a2)
+	bne.w bad
+	move.b d1, 1(a4)
+	lsr.w #8, d1
+	move.b d1, (a4)
+	move.b d6, source.LibraryBinding.NameBytes(a4)
+	lea source.LibraryBinding.Name(a4), a1
+	movea.l Work.Value(a6), a0
+	move.l d6, d0
+	bsr.w copyBytes
+	movea.l a1, a4
+	addq.b #1, source.LibraryRecord.Count(a5)
+	bra.w next
+publish
+	move.l a4, d0
+	sub.l a5, d0
+	subq.l #1, d0
+	move.b d0, source.RecordHeader.Length(a5)
+	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a5)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	adda.l #WORK_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; linklib
+
 	.priv
+projectArgument	.block
+	movea.l Work.Cursor(a6), a4
+	cmpi.w #abi.PRVM_RESULT_MACRO_ARGUMENT, (a4)
+	bne.w bad
+	lea Work.Projection(a6), a0
+	movea.l Work.Input(a6), a1
+	move.l Lexical.Tokens(a1), projection.Frame.Tokens(a0)
+	move.l Lexical.TokenCount(a1), projection.Frame.Count(a0)
+	move.l Lexical.Lexemes(a1), projection.Frame.Lexemes(a0)
+	move.l Lexical.LexemeBytes(a1), projection.Frame.LexemeBytes(a0)
+	move.l Lexical.Source(a1), projection.Frame.Source(a0)
+	move.l Lexical.SourceBytes(a1), projection.Frame.SourceBytes(a0)
+	move.l Lexical.SpellingStart(a1), projection.Frame.SpellingStart(a0)
+	move.l 4(a4), projection.Frame.First(a0)
+	move.l 8(a4), projection.Frame.Last(a0)
+	lea Work.Text(a6), a1
+	move.l a1, projection.Frame.Output(a0)
+	move.l #projection.TEXT_LIMIT, projection.Frame.Capacity(a0)
+	jsr projection.project
+	bne.w bad
+	lea Work.Text(a6), a0
+	adda.l Work.Projection+projection.Frame.ValueOffset(a6), a0
+	move.l a0, Work.Value(a6)
+	move.l Work.Projection+projection.Frame.ValueBytes(a6), Work.ValueBytes(a6)
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; projectArgument
+
 copyBytes	.block
 	tst.l d0
 	beq.w done

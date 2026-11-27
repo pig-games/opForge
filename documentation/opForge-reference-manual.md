@@ -1214,7 +1214,7 @@ to the selected sections. The Hunk index uses 16-bit longword counts and
 member offsets, and 16-bit byte offsets for label definitions. Section
 alignment can be up to four bytes.
 
-The Rust assembler can also assemble and link the application in one command.
+Rust and Native can also assemble and link the application in one command.
 Declare an archive and its imported symbols at module scope:
 
 ```asm
@@ -1243,8 +1243,12 @@ from other archive members.
 A module brought in through `.use` can declare its own `.linklib`.
 Each path is resolved relative to the declaring file or through an include
 root such as `-I`. The linker selects members from the declared archives,
-searching for exports in declaration order. The `--dependencies` option
+searching for exports in declaration order. The Rust CLI's `--dependencies` option
 includes the archive files in the build rule.
+
+Native accepts relative archive paths, including paths found through `-I`.
+Its limits are 127 declared symbol bindings, 16 emitted hunks, 1 MiB per
+input archive, and 1 MiB of initialized bytes across the linked sections.
 
 To link a prebuilt caller object that imports `arith.answer`, use the Rust
 `link` subcommand:

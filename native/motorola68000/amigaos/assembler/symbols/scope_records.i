@@ -261,6 +261,8 @@ ordinaryDirective
 	beq.w metadataOutputControl
 	cmpi.l #KEY_OUTPUT, d0
 	beq.w outputControl
+	cmpi.l #KEY_LINKLIB, d0
+	beq.w libraryControl
 	; Other directives retain their existing generic preparation/assembly route.
 	addq.l #5, a0
 	bra.w references
@@ -381,6 +383,22 @@ outputControl
 	lea memberIdentity, a3
 	move.l d4, d0
 	jsr sections.output
+	bne.w bad
+	bra.w ok
+libraryControl
+	tst.l d7
+	bpl.w bad
+	move.w layout.State.Current(a6), d0
+	cmp.w MODULE_STATE+modules.State.Active(a6), d0
+	bne.w bad
+	movea.l SECTION_STATE+sections.State.OutputLexical(a6), a0
+	cmpa.l #0, a0
+	beq.w bad
+	movea.l a5, a1
+	lea bindLibraryAlias(pc), a2
+	movea.l a6, a3
+	move.l d4, d0
+	jsr outputMetadata.linklib
 	bne.w bad
 	bra.w ok
 importing
@@ -661,6 +679,32 @@ lineReturn
 	tst.l d0
 	rts
 	.bend  ; lineWithReferences
+	.priv
+; A0/D0=alias spelling,A1=scope. D1=declared ID, D0/CCR=status.
+bindLibraryAlias	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	movea.l a1, a6
+	jsr bindOrigin
+	bne.w done
+	subq.l #6, sp
+	movea.l sp, a0
+	clr.b (a0)
+	move.b d1, 2(a0)
+	lsr.w #8, d1
+	move.b d1, 1(a0)
+	clr.b 3(a0)
+	move.b #source.TOKEN_CONSTANT_DECLARATION, 4(a0)
+	bsr.w declare
+	moveq #0, d1
+	move.b 1(a0), d1
+	lsl.w #8, d1
+	move.b 2(a0), d1
+	addq.l #6, sp
+done
+	movem.l (sp)+, d2-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; bindLibraryAlias
 
 	.priv
 ; A0=actual opcode,A4=record end,A6=scope. Tail offset survives label insertion.

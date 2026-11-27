@@ -56,8 +56,9 @@ Binary	.long ?  ; A0=Frontend,A1=file plan,A2=Context; status; binary only
 Context	.long ?
 Control	.res control.STATE_BYTES
 Slice	.long ?  ; current physical acquired slice, zero without provenance
+Library	.long ?  ; A0=Frontend,A1=name,A2=result,A3=Context
 	.endstruct
-STATE_BYTES = State.Slice+4
+STATE_BYTES = State.Library+4
 	.priv
 TAIL_DIRECTIVE_LENGTH = source.RECORD_HEADER_BYTES+abi.PackedDot.Name+source.NAME_TOKEN_BYTES-1
 PLACEMENT_SCRATCH_BYTES = (source.PLACE_RECORD_BYTES+1)&$fffffffe
@@ -85,6 +86,7 @@ listingReady
 	move.l #position, frontend.Frame.SourceCursor(a1)
 	move.l #peekWithMode, frontend.Frame.SourcePeek(a1)
 	move.l #fileAction, frontend.Frame.FileInclude(a1)
+	move.l #libraryPath, frontend.Frame.ResolveLibrary(a1)
 	move.l #control.line, frontend.Frame.SourceControl(a1)
 	movea.l a1, a0
 	jsr control.begin
@@ -109,11 +111,33 @@ finish	.block
 	clr.l frontend.Frame.SourceCursor(a0)
 	clr.l frontend.Frame.SourcePeek(a0)
 	clr.l frontend.Frame.FileInclude(a0)
+	clr.l frontend.Frame.ResolveLibrary(a0)
 done
 	movem.l (sp)+, a0
 	move.w (sp)+, ccr
 	rts
 	.bend  ; finish
+
+; A0=Frontend,A1=NUL library spelling,A2=resolved path buffer.
+; D0/CCR=status; other registers preserved by the physical resolver.
+libraryPath	.block
+	movem.l a3-a4, -(sp)
+	movea.l frontend.Frame.SourceContext(a0), a4
+	movea.l State.Library(a4), a3
+	cmpa.l #0, a3
+	beq.w bad
+	move.l a3, -(sp)
+	movea.l State.Context(a4), a3
+	movea.l (sp)+, a4
+	jsr (a4)
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, a3-a4
+	tst.l d0
+	rts
+	.bend  ; libraryPath
 
 ; A0=State,D1=physical origin. D0/CCR=status,A1=bounded borrowed path row.
 ; Other registers kept. The view expires on origin-table append.

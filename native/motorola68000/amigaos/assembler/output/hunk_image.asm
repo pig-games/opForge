@@ -126,7 +126,7 @@ sizeValid
 	beq.w payload
 executablePayload
 	tst.l d4
-	beq.w bad  ; empty initialized sections are filtered by the caller
+	beq.w payload  ; retained archive units can contain empty initialized parts
 	tst.l Part.Data(a6)
 	beq.w bad
 	addi.l #3, d4

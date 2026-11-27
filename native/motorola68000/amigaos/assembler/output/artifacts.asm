@@ -10,6 +10,8 @@
 	.use opforge.assembler.output.hunk_stream as hunk_stream
 	.use opforge.assembler.output.hunk_debug as hunkInfo
 	.use opforge.assembler.output.hunk_library as hunkLibrary
+	.use opforge.assembler.output.hunk_link_session as linkSession
+	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.output.map_geometry as mapGeometry
 	.use opforge.assembler.output.map_text as mapText
 	.use opforge.assembler.output.listing_text as listingText
@@ -50,8 +52,9 @@ StartSet	.word ?
 Start	.long ?
 SymbolRows	.long ?  ; optional published occurrence view
 ListPath	.long ?  ; optional CLI name including explicit empty for the default
+Libraries	.long ?  ; optional final active linklib.State
 	.endstruct
-REQUEST_BYTES = Request.ListPath+4
+REQUEST_BYTES = Request.Libraries+4
 ; Output-owned cursors/frames, path/prefix/range selection and two allocations.
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
@@ -61,6 +64,7 @@ HunkDebugRows	.res memory.Block.Used+4
 HunkDebugBytes	.res memory.Block.Used+4
 HunkLibraryRows	.res memory.Block.Used+4
 HunkLibraryIndex	.res memory.Block.Used+4
+HunkLink	.res linkSession.STATE_BYTES
 HunkSymbolsReady	.word ?
 SelectedHunkMode	.word ?
 HunkFrame	.res hunk.Frame.Used+4
@@ -185,6 +189,8 @@ finish	.block
 	lea State.HunkLibraryIndex(a6), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
+	lea State.HunkLink(a6), a0
+	jsr linkSession.release
 	movem.l (sp)+, d0-d2/a0-a2/a6
 	rts
 	.bend  ; finish
@@ -320,6 +326,12 @@ writeSelected	.block
 	clr.w State.HunkSelected(a6)
 	bra.w writeHunk
 ordinary
+	move.l State.Options+Request.Libraries(a6), d0
+	beq.w flatOutput
+	movea.l d0, a0
+	tst.l linklib.State.Records+memory.Block.Used(a0)
+	bne.w bad
+flatOutput
 	clr.w State.SelectedRangeSet(a6)
 	cmpi.w #output_plan.BIN, State.SelectedOutputKind(a6)
 	beq.w writeFlat
@@ -331,6 +343,9 @@ ordinary
 	tst.w sections.State.ScalarFlat(a1)
 	bne.w writeFlat
 	bra.w writeFixed
+bad
+	moveq #1, d0
+	rts
 	.bend  ; writeSelected
 
 ; Transport an already selected payload range and optional PRG prefix.

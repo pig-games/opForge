@@ -292,10 +292,12 @@ replayPrivate	.block
 	move.l a1, replay.State.Sink(a6)
 	clr.l replay.State.Materialize(a6)
 	clr.l replay.State.Binary(a6)
+	clr.l replay.State.Library(a6)
 	move.l Session.Acquisition(a4), replay.State.Context(a6)
 	beq.w replayReady
 	move.l #acquisition.materialize, replay.State.Materialize(a6)
 	move.l #acquisition.binary, replay.State.Binary(a6)
+	move.l #acquisition.libraryPath, replay.State.Library(a6)
 replayReady
 	movea.l a6, a0
 	jsr replay.begin

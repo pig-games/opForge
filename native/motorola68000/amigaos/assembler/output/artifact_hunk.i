@@ -16,6 +16,12 @@ writeHunk	.block
 	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
 	bne.w executable
 library
+	move.l State.Options+Request.Libraries(a6), d0
+	beq.w libraryIndex
+	movea.l d0, a0
+	tst.l linklib.State.Records+memory.Block.Used(a0)
+	bne.w bad
+libraryIndex
 	bsr.w collectLibraryIndex
 	bne.w bad
 	lea State.HunkStream(a6), a0
@@ -24,7 +30,21 @@ library
 	jsr hunk_stream.beginLibrary
 	bra.w started
 executable
-	movea.l a1, a0
+	move.l State.Options+Request.Libraries(a6), d0
+	beq.w beginExecutable
+	movea.l d0, a1
+	tst.l linklib.State.Records+memory.Block.Used(a1)
+	beq.w beginExecutable
+	lea State.HunkLink(a6), a0
+	lea State.HunkFrame(a6), a2
+	movea.l State.Options+Request.Relocs(a6), a3
+	lea State.SlotToPart(a6), a4
+	movea.l State.Options+Request.DosBase(a6), a5
+	jsr linkSession.build
+	bne.w bad
+	move.l a1, State.HunkStream+hunk_stream.Frame.Source(a6)
+beginExecutable
+	lea State.HunkStream(a6), a0
 	jsr hunk_stream.begin
 started
 	bne.w bad
@@ -220,6 +240,8 @@ record
 	bne.w skipRecord
 	moveq #0, d0
 	move.b assembly.OutputReloc.Target(a3), d0
+	cmpi.w #source.LINKLIB_FIRST_TARGET, d0
+	bhs.w skipRecord
 	cmpi.l #sections.SLOT_COUNT, d0
 	bhs.w bad
 	lea State.SlotToPart(a6), a0

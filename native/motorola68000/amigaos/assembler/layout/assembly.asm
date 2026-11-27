@@ -24,6 +24,7 @@
 	.use opforge.assembler.source.acquisition_decisions as decisions
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.output.control as outputControl
+	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.output.symbol_rows as symbolRows
 	.use opforge.assembler.source.listing_rows as listing
 	.use opforge.assembler.layout.sections as sections
@@ -112,6 +113,7 @@ SwitchPackage	.long ?  ; optional validated runtime package lookup by CPU name I
 InstructionDiagnostic	.res pkg.DIAGNOSTIC_RESULT_BYTES
 InstructionFailurePackage	.long ?  ; borrowed until failure reporting completes
 AddressedFlat	.long ?  ; retain payload for a requested addressed flat image
+LinkLibraries	.long ?  ; optional linklib.State, rebuilt each sweep
 	.endstruct
 
 OutputReloc	.struct
@@ -123,7 +125,7 @@ Offset	.long ?
 OUTPUT_RELOC_BYTES = OutputReloc.Offset+4
 OUTPUT_RELOC_LITTLE_BIT = 0
 OUTPUT_RELOC_FLAT_ONLY_BIT = 1
-FRAME_BYTES = Frame.AddressedFlat+4
+FRAME_BYTES = Frame.LinkLibraries+4
 DECLARATION_BEGIN_SWEEP = 0
 DECLARATION_LABEL = 1
 DATA_UNHANDLED = 0
@@ -965,6 +967,12 @@ validateMapping
 	jsr mapping.validate
 	bne.w bad
 outputReady
+	move.l Frame.LinkLibraries(a5), d0
+	beq.w linkLibrariesReady
+	movea.l d0, a0
+	clr.l linklib.State.Records+memory.Block.Used(a0)
+	clr.l linklib.State.Count(a0)
+linkLibrariesReady
 	lea RepeatState+repetition.State.Guard, a0
 	movea.l Frame.Records(a5), a1
 	move.l Frame.RecordBytes(a5), d0
@@ -1358,6 +1366,8 @@ terminalVerified
 	move.w #1, Session+session.State.Ended
 	bra.w terminated
 layoutControl
+	cmpi.b #source.LAYOUT_LINKLIB, source.LayoutRecord.Opcode(a4)
+	beq.w libraryDescriptor
 	cmpi.b #moduleRecords.OP_OBJECT, source.LayoutRecord.Opcode(a4)
 	beq.w compiledObject
 	cmpi.b #source.LAYOUT_MAP_OUTPUT, source.LayoutRecord.Opcode(a4)
@@ -1409,6 +1419,17 @@ outputRecordReady
 	movea.l Frame.OutputRecords(a5), a3
 	jsr outputControl.observe
 outputRecordDone
+	movem.l (sp)+, a0-a3
+	bne.w bad
+	bra.w scopeRecordDone
+libraryDescriptor
+	movem.l a0-a3, -(sp)
+	movea.l a4, a0
+	movea.l a4, a1
+	adda.l d6, a1
+	movea.l a6, a2
+	movea.l Frame.LinkLibraries(a5), a3
+	jsr linklib.observe
 	movem.l (sp)+, a0-a3
 	bne.w bad
 	bra.w scopeRecordDone

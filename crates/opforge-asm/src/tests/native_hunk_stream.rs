@@ -460,3 +460,179 @@ fn native_hunk_library_matches_rust_fs_uae() {
         .unwrap();
     }
 }
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn native_linklib_matches_rust_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+
+    const PRODUCER: &[u8] = include_bytes!("../../tests/fixtures/hunk_split_library.asm");
+    const DIRECT: &str = concat!(
+        ".module main\n.cpu 68020\n.linklib \"lib/arith.lib\", answer=arith.answer, unused=arith.unused\n",
+        ".section entry,kind=code\n jsr answer\n rts\n.endsection\n",
+        ".section pointers,kind=data\n .long answer\n.endsection\n",
+        ".output \"app.hunk\",format=hunk,sections=entry,pointers\n.endmodule\n",
+    );
+    const BRIDGE: &str = concat!(
+        ".module bridge\n.cpu 68020\n.linklib \"lib/arith.lib\", answer=arith.answer\n",
+        ".section bridge_code,kind=code\n.pub\nrun .block\n jsr answer\n rts\n.bend\n.endsection\n.endmodule\n",
+    );
+    const IMPORTED: &str = concat!(
+        ".module main\n.cpu 68020\n.use bridge\n.section entry,kind=code\n",
+        " jsr bridge.run\n rts\n.endsection\n",
+        ".output \"app.hunk\",format=hunk,sections=entry,bridge_code\n.endmodule\n",
+    );
+    const CLASSIC: &str = concat!(
+        ".module main\n.cpu 68020\n.linklib \"lib/arith.lib\"\n",
+        ".linklib \"lib/foreign.lib\", answer=\"Get\"\n.section entry,kind=code\n",
+        " jsr answer\n rts\n.endsection\n",
+        ".output \"app.hunk\",format=hunk,sections=entry\n.endmodule\n",
+    );
+
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let root = scratch();
+    let producer = root.0.join("arith.asm");
+    fs::write(&producer, PRODUCER).unwrap();
+    let assemble = |path: &Path, module_root: Option<&Path>| {
+        let mut args = vec!["opforge", path.to_str().unwrap()];
+        if let Some(module_root) = module_root {
+            args.extend(["-M", module_root.to_str().unwrap()]);
+        }
+        let cli = Cli::parse_from(args);
+        let mut config = validate_cli(&cli).unwrap();
+        config.out_dir = Some(root.0.clone());
+        run_with_validated_cli_with_context(&cli, &config).unwrap();
+    };
+    assemble(&producer, None);
+    let archive = fs::read(root.0.join("arith.lib")).unwrap();
+    fs::remove_file(producer).unwrap();
+    fs::create_dir_all(root.0.join("lib")).unwrap();
+    fs::write(root.0.join("lib/arith.lib"), &archive).unwrap();
+    // A classic HUNK_UNIT archive, with a CHIP code part and an exact-case
+    // external export. The indexed archive in this case has no references.
+    let classic = [
+        0x3e7u32,
+        0,
+        0x400003e9,
+        1,
+        0x702a4e75,
+        0x3ef,
+        0x01000001,
+        u32::from_be_bytes(*b"Get\0"),
+        0,
+        0,
+        0x3f2,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect::<Vec<_>>();
+    fs::write(root.0.join("lib/foreign.lib"), &classic).unwrap();
+    let modules = scratch();
+    fs::create_dir_all(modules.0.join("lib")).unwrap();
+    fs::write(modules.0.join("bridge.asm"), BRIDGE).unwrap();
+    fs::write(modules.0.join("lib/arith.lib"), &archive).unwrap();
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+
+    for (name, source, command, module_root, archive_path, count) in [
+        (
+            "direct",
+            DIRECT,
+            "Work:main.asm -P Work:cpu-support --quiet",
+            None,
+            "lib/arith.lib",
+            6u32,
+        ),
+        (
+            "module",
+            IMPORTED,
+            "Work:main.asm -M Work:modules -P Work:cpu-support --quiet",
+            Some(modules.0.as_path()),
+            "modules/lib/arith.lib",
+            6,
+        ),
+        (
+            "classic",
+            CLASSIC,
+            "Work:main.asm -P Work:cpu-support --quiet",
+            None,
+            "lib/arith.lib",
+            2,
+        ),
+    ] {
+        let main = root.0.join("main.asm");
+        fs::write(&main, source).unwrap();
+        assemble(&main, module_root);
+        let oracle = fs::read(root.0.join("app.hunk")).unwrap();
+        assert_eq!(&oracle[8..12], &count.to_be_bytes());
+        assert!(!oracle
+            .windows(b"arith.unused".len())
+            .any(|bytes| bytes == b"arith.unused"));
+        let mut files = vec![
+            OpforgeNativeCliGuestFile {
+                relative_path: "main.asm",
+                bytes: source.as_bytes(),
+            },
+            OpforgeNativeCliGuestFile {
+                relative_path: archive_path,
+                bytes: &archive,
+            },
+        ];
+        if module_root.is_some() {
+            files.push(OpforgeNativeCliGuestFile {
+                relative_path: "modules/bridge.asm",
+                bytes: BRIDGE.as_bytes(),
+            });
+        }
+        if name == "classic" {
+            files.push(OpforgeNativeCliGuestFile {
+                relative_path: "lib/foreign.lib",
+                bytes: &classic,
+            });
+        }
+        files.extend(
+            packages
+                .iter()
+                .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                    relative_path,
+                    bytes,
+                }),
+        );
+        let case = OpforgeNativeCliParityCase {
+            name,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(source.as_bytes()),
+            command_template: Some(command),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: OpforgeNativeCliProof::ExactArtifact {
+                relative_path: "Work/app.hunk",
+                rust_oracle: &oracle,
+            },
+        };
+        let FsUaeSmokeOutcome::Completed { runs } =
+            run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()
+        else {
+            panic!("fresh native execution required");
+        };
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(
+            run.protocol_completed && run.success && run.exit_code == Some(0),
+            "{name}: protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+            run.protocol_completed,
+            run.exit_code,
+            run.stdout,
+            run.stderr
+        );
+        println!(
+            "{name}: exact Rust match, {} bytes, {count} hunks",
+            oracle.len()
+        );
+    }
+}

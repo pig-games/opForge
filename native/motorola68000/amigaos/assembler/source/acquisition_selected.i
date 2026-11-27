@@ -203,6 +203,42 @@ done
 	tst.l d0
 	rts
 	.bend  ; binary
+	.pub
+; A0=frontend,A1=relative name,A2=result,A3=acquisition. Borrow the same
+; author-directory and include-root policy as binary includes.
+libraryPath	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a3, a6
+	movea.l a2, a4
+	move.l a1, State.Lookup+Lookup.Name(a6)
+	move.l #abi.FILE_ACTION_BINARY, State.Lookup+Lookup.Kind(a6)
+	move.l frontend.Frame.Origin(a0), State.Lookup+Lookup.Author(a6)
+	movea.l frontend.Frame.SourceContext(a0), a0
+	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
+	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
+	bsr.w find
+	bne.w done
+	move.l State.OpenHandle(a6), d1
+	clr.l State.OpenHandle(a6)
+	bsr.w closeHandle
+	tst.l d0
+	beq.w bad
+	lea State.Selected(a6), a0
+	movea.l a4, a1
+	bsr.w copyPath
+	bne.w done
+	move.l State.Lookup+Lookup.Owner(a6), d1
+	lea State.Selected(a6), a0
+	bsr.w notifyAcquired
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; libraryPath
 	.priv
 ; file_data callback borrows only its actual Front and that Front's sink. No
 ; acquisition state retains either owner or a record pointer after this call.

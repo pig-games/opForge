@@ -604,7 +604,7 @@ baseSection	.block
 	move.l a3, -(sp)
 	cmpi.l #SECTION_ID_BASE+1, d1
 	blo.w encoded
-	cmpi.l #SECTION_ID_BASE+values.MAX_SECTION_ID, d1
+	cmpi.l #SECTION_ID_BASE+source.LINKLIB_TARGET_LIMIT, d1
 	bhi.w bad
 	subi.l #SECTION_ID_BASE, d1
 	bra.w ready
@@ -627,7 +627,12 @@ ready
 	tst.l d1
 	beq.w bad
 	cmpi.l #values.MAX_SECTION_ID, d1
+	bls.w valid
+	cmpi.l #source.LINKLIB_FIRST_TARGET+1, d1
+	blo.w bad
+	cmpi.l #source.LINKLIB_TARGET_LIMIT, d1
 	bhi.w bad
+valid
 	moveq #STATUS_CLEAR, d0
 	bra.w done
 bad
@@ -644,7 +649,13 @@ sectionBase	.block
 	tst.l d1
 	beq.w bad
 	cmpi.l #values.MAX_SECTION_ID, d1
+	bls.w placed
+	cmpi.l #source.LINKLIB_FIRST_TARGET+1, d1
+	blo.w bad
+	cmpi.l #source.LINKLIB_TARGET_LIMIT, d1
 	bhi.w bad
+	bra.w unplaced
+placed
 	movea.l pkg.Context.SectionBases(a2), a3
 	move.l a3, d0
 	beq.w unplaced

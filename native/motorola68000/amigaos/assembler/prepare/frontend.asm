@@ -130,11 +130,12 @@ DiagnosticTemplate	.word ?  ; one-based package template offset, zero when absen
 DiagnosticLength	.word ?
 DiagnosticSpelling	.res DIAGNOSTIC_SPELLING_BYTES
 DeferredCpu	.word ?  ; a retained conditional may switch packages during layout
+ResolveLibrary	.long ?
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.DeferredCpu+2+3)&$fffffffc
+FRAME_BYTES = (Frame.ResolveLibrary+4+3)&$fffffffc
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -5029,6 +5030,8 @@ done
 ; @opforge-owner: opforge.assembler.prepare.frontend
 ; @opforge-role: delegation
 requiresLexicalView	.block
+	cmpi.l #scopes.KEY_LINKLIB, d0
+	beq.w required
 	cmpi.l #scopes.KEY_OUTPUT, d0
 	beq.w required
 	cmpi.l #scopes.KEY_MAPFILE, d0
@@ -5185,6 +5188,7 @@ sourceReady
 	move.l d2, outputMetadata.Lexical.SpellingStart(a2)
 	move.l a5, outputMetadata.Lexical.Frontend(a2)
 	move.w Frame.MetadataScope(a5), outputMetadata.Lexical.ModuleScope(a2)
+	move.l Frame.ResolveLibrary(a5), outputMetadata.Lexical.ResolveLibrary(a2)
 	move.l #outputDescriptors, outputMetadata.Lexical.Describe(a2)
 	lea TOKENS(a6), a0
 	move.l a0, outputMetadata.Lexical.Tokens(a2)

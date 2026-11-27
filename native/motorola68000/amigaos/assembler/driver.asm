@@ -46,6 +46,7 @@
 	.use opforge.packages.loader as loader
 	.use opforge.cli.progress as progress
 	.use opforge.platform.files as incrementalStore
+	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.modules.incremental as moduleIncremental
 	.use opforge.assembler.modules.configuration_program as configProgram
 	.use opforge.assembler.modules.configuration as configuration
@@ -477,6 +478,7 @@ artifactsReady
 	move.l #Output, artifacts.Request.Data(a1)
 	move.l #EmissionSpans, artifacts.Request.Spans(a1)
 	move.l #RelocBlock, artifacts.Request.Relocs(a1)
+	move.l #LinkLibraries, artifacts.Request.Libraries(a1)
 	move.l #Records, artifacts.Request.Records(a1)
 	move.l #MetadataConfig, artifacts.Request.Config(a1)
 	move.l Work+assembly.Frame.SymbolRows, artifacts.Request.SymbolRows(a1)
@@ -650,6 +652,8 @@ freeBlocks
 	jsr symbolRows.release
 	clr.l Work+assembly.Frame.SymbolRows
 	lea RelocBlock, a0
+	jsr memory.release
+	lea LinkLibraries+linklib.State.Records, a0
 	jsr memory.release
 	lea OriginSpans, a0
 	jsr memory.release
@@ -1205,6 +1209,7 @@ runtimePackage
 	move.l d0, assembly.Frame.ModuleCount(a0)
 	move.l #Context, assembly.Frame.Context(a0)
 	move.l #ArtifactState+artifacts.State.ResolvedOutputs, assembly.Frame.OutputRecords(a0)
+	move.l #LinkLibraries, assembly.Frame.LinkLibraries(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
 	move.l #reportByteWarning, assembly.Frame.Warn(a0)
@@ -1425,7 +1430,16 @@ appendReloc	.block
 	cmpi.l #sections.SLOT_COUNT, d0
 	bhs.w bad
 	cmpi.l #sections.SLOT_COUNT, d1
+	blo.w targetReady
+	cmpi.l #source.LINKLIB_FIRST_TARGET, d1
+	blo.w bad
+	move.l d1, d3
+	subi.l #source.LINKLIB_FIRST_TARGET, d3
+	cmp.l LinkLibraries+linklib.State.Count, d3
 	bhs.w bad
+	btst #assembly.OUTPUT_RELOC_FLAT_ONLY_BIT, d5
+	bne.w bad
+targetReady
 	move.l d0, d6
 	move.l d1, d7
 	move.l d2, d4
@@ -1995,6 +2009,7 @@ ParameterBytes	.res long, 1
 ParameterCount	.res long, 1
 Output	.res byte, memory.Block.Used+4
 RelocBlock	.res byte, memory.Block.Used+4
+LinkLibraries	.res byte, linklib.STATE_BYTES
 	.align 4
 EmissionSpans	.res byte, memory.Block.Used+4
 	.align 4

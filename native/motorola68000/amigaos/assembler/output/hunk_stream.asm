@@ -120,12 +120,19 @@ validated
 	movea.l Frame.Source(a4), a0
 	move.l hunk.Frame.Used(a0), d1
 	tst.l Frame.LibraryIndex(a4)
-	beq.w expected
+	beq.w headerCapacity
 	move.l d1, Frame.LibraryBodyBytes(a4)
 	addq.l #8, d1
 	bcs.w bad
 	add.l Frame.LibraryBytes(a4), d1
 	bcs.w bad
+	bra.w expected
+headerCapacity
+	move.l hunk.Frame.Count(a0), d0
+	lsl.l #2, d0
+	addi.l #20, d0
+	cmp.l Frame.Capacity(a4), d0
+	bhi.w bad
 expected
 	move.l d1, Frame.Expected(a4)
 	move.l hunk.Frame.Segments(a0), Frame.Segment(a4)
@@ -203,6 +210,11 @@ table
 	move.l hunk.Part.Size(a1), d0
 	addq.l #3, d0
 	lsr.l #2, d0
+	moveq #0, d1
+	move.w hunk.Part.Reserved(a1), d1
+	lsl.l #8, d1
+	lsl.l #8, d1
+	or.l d1, d0
 	move.l d0, (a3)+
 	adda.l #hunk.SEGMENT_BYTES, a1
 	dbra d2, table

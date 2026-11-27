@@ -16,6 +16,7 @@
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.prepare.sections as sections
+	.use opforge.assembler.prepare.output_metadata as outputMetadata
 	.use opforge.assembler.language.structs as structs
 	.use opforge.assembler.values.structs as struct_values
 	.use opforge.packages.format as pkg
@@ -98,6 +99,7 @@ KEY_ENDMATCH = 33
 KEY_PACK = 34
 KEY_MAPFILE = 35
 KEY_EXPORT_SECTIONS = 36
+KEY_LINKLIB = 37
 SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
@@ -250,6 +252,7 @@ Words
 	.byte KEY_OUTPUT, 6, "output"
 	.byte KEY_MAPFILE, 7, "mapfile"
 	.byte KEY_EXPORT_SECTIONS, 14, "exportsections"
+	.byte KEY_LINKLIB, 7, "linklib"
 	.byte KEY_SEGMENT, 7, "segment"
 	.byte KEY_ENDSEGMENT, 10, "endsegment"
 	.byte KEY_ENDSEGMENT, 4, "ends"

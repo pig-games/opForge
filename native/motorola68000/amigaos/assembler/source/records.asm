@@ -128,6 +128,21 @@ LAYOUT_OUTPUT_EXPRESSION = 27
 LAYOUT_LABELED_OUTPUT = 28
 LAYOUT_MAP_OUTPUT = 29
 LAYOUT_EXPORT_SECTIONS = 30
+LAYOUT_LINKLIB = 31
+LINKLIB_FIRST_TARGET = 128
+LINKLIB_TARGET_LIMIT = 255
+LibraryRecord	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+PathBytes	.byte ?  ; includes terminating NUL
+Count	.byte ?
+Path	.byte ?
+	.endstruct
+LibraryBinding	.struct
+Id	.word ?
+NameBytes	.byte ?
+Name	.byte ?
+	.endstruct
 OUTPUT_FORMAT_MAP = 6
 OUTPUT_FORMAT_EXPORT_SECTIONS = 7
 MAP_SYMBOLS_NONE = 0

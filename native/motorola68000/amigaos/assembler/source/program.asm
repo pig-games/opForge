@@ -17,7 +17,7 @@
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.binding_records as records
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.dos as dos
 	.use opforge.assembler.symbols.imports as imports
 	.use opforge.assembler.source.paths as paths
 	.include "../../debug/capture_telemetry.i"
@@ -128,21 +128,18 @@ Diagnostic	.res acquisition.RESULT_BYTES
 STATE_BYTES = State.Diagnostic+acquisition.RESULT_BYTES
 	.priv
 DEPTH_LIMIT = 8
-FIB_BYTES = 260
 Traversal	.struct
 Dos	.long ?
 Context	.long ?
 Candidate	.res PATH_BYTES
-Frames	.res (PATH_BYTES+FIB_BYTES)*DEPTH_LIMIT
+Frames	.res (PATH_BYTES+dos.FIB_BYTES)*DEPTH_LIMIT
 .endstruct
-WALK_BYTES = Traversal.Frames+(PATH_BYTES+FIB_BYTES)*DEPTH_LIMIT
+WALK_BYTES = Traversal.Frames+(PATH_BYTES+dos.FIB_BYTES)*DEPTH_LIMIT
 Directory	.struct
 Path	.res PATH_BYTES
-Fib	.res FIB_BYTES
+Fib	.res dos.FIB_BYTES
 .endstruct
-DIRECTORY_BYTES = Directory.Fib+FIB_BYTES
-FIB_TYPE = 4
-FIB_NAME = 8
+DIRECTORY_BYTES = Directory.Fib+dos.FIB_BYTES
 	.section code, kind=code
 	.include "program_acquired_uses.i"
 copy	.block
@@ -527,25 +524,25 @@ walkDirectory	.block
 	movea.l Traversal.Dos(a5), a6
 	lea Directory.Path(a4), a0
 	move.l a0, d1
-	moveq #-2, d2
-	jsr vectors.DOS_LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	tst.l d0
 	beq.w fail
 	move.l d0, d6
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
 	move.l a0, d2
-	jsr vectors.DOS_EXAMINE(a6)
+	jsr dos.EXAMINE(a6)
 	tst.l d0
 	beq.w unlockBad
 next
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
 	move.l a0, d2
-	jsr vectors.DOS_EX_NEXT(a6)
+	jsr dos.EX_NEXT(a6)
 	tst.l d0
 	beq.w endEntries
-	lea Directory.Fib+FIB_NAME(a4), a1
+	lea Directory.Fib+dos.Fib.Name(a4), a1
 	cmpi.b #'.', (a1)
 	bne.w candidate
 	tst.b 1(a1)
@@ -559,12 +556,12 @@ candidate
 	lea Traversal.Candidate(a5), a2
 	bsr.w walkCopy
 	bne.w unlockBad
-	lea Directory.Fib+FIB_NAME(a4), a0
+	lea Directory.Fib+dos.Fib.Name(a4), a0
 	bsr.w walkAppend
 	bne.w unlockBad
-	tst.l Directory.Fib+FIB_TYPE(a4)
+	tst.l Directory.Fib+dos.Fib.EntryType(a4)
 	bgt.w descend
-	lea Directory.Fib+FIB_NAME(a4), a0
+	lea Directory.Fib+dos.Fib.Name(a4), a0
 	bsr.w walkSuffix
 	tst.l d0
 	beq.w next
@@ -592,16 +589,16 @@ descend
 	bne.w unlockBad
 	bra.w next
 endEntries
-	jsr vectors.DOS_IOERR(a6)
-	cmpi.l #232, d0
+	jsr dos.IOERR(a6)
+	cmpi.l #dos.NO_MORE_ENTRIES, d0
 	bne.w unlockBad
 	move.l d6, d1
-	jsr vectors.DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	moveq #0, d0
 	bra.w done
 unlockBad
 	move.l d6, d1
-	jsr vectors.DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 fail
 	moveq #1, d0
 done

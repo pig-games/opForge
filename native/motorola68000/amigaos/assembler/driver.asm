@@ -8,7 +8,8 @@
 .error "chunked capture does not support the contiguous-region lifetime observer"
 .endif
 	.cpu 68020
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
+	.use amigaos.dos as dos
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.prepare.frontend as frontend
@@ -103,11 +104,6 @@ RECORD_LIMIT = source.RECORD_LIMIT
 CANDIDATE_LIMIT = graph.LIMIT; discovery shares the module-graph upper bound
 PATH_BYTES = acquisition.PATH_BYTES
 ORIGIN_LIMIT = acquisition.ORIGIN_LIMIT
-DOS_OUTPUT = -60
-DOS_WRITE = -48
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_PUT_STR = -948
 STEP_BIND = 2
 PROGRESS_SOURCE_BEGIN = 1
 PROGRESS_SOURCE_END = 2
@@ -404,8 +400,7 @@ configured
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l 4.w, a6
-	jsr vectors.EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w cleanup
 	move.l d0, DosBase
@@ -517,7 +512,7 @@ artifactsReady
 	beq.w warningsReady
 	movea.l DosBase, a6
 	move.l #WarningsFailure, d1
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 warningsReady
 	lea CacheSession, a0
@@ -527,17 +522,17 @@ warningsReady
 captureFailed
 	movea.l DosBase, a6
 	move.l #CaptureBackingFailure, d1
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 outputFailed
 	movea.l DosBase, a6
 	move.l #OutputFailure, d1
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 missingRecordOutput
 	movea.l DosBase, a6
 	move.l #GoFailure, d1
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 failed
 	tst.w AcquiredGraphPending
@@ -550,7 +545,7 @@ reportPreparationFailure
 	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+pages.State.Failure, PreparedStore+pages.State.LogicalUsed, Records+memory.Block.Used
 	movea.l DosBase, a6
 	move.l #PreparedStoreFailure, d1
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 captureStatus
 	move.l SourceAcquisition+acquisition.State.Captures+captures.State.Store+pages.State.Failure, d0
@@ -573,7 +568,7 @@ captureLeaseFailed
 	move.l #CaptureLeaseFailure, d1
 reportCaptureFailure
 	movea.l DosBase, a6
-	jsr DOS_PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bra.w cleanup
 sourceFailed
 	bsr.w reportFailure
@@ -688,8 +683,7 @@ freeBlocks
 	bsr.w finishProgress
 	movea.l d0, a1
 	clr.l DosBase
-	movea.l 4.w, a6
-	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d1-d7/a0-a6
@@ -708,7 +702,7 @@ loop
 	beq.w good
 	move.l d3, d4
 	move.l InputHandle, d1
-	jsr vectors.DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0
@@ -865,7 +859,7 @@ rootsDone
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr vectors.DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w closeBad
 candidateCountReady
@@ -1161,7 +1155,7 @@ closeInput	.block
 	move.l InputHandle, d1
 	beq.w good
 	clr.l InputHandle
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w bad
 good
@@ -1524,7 +1518,7 @@ complete
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr vectors.DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w bad
 adopt
@@ -1854,7 +1848,8 @@ PreparedStoreFailure	.byte "prepared records: bounded storage failed", 10, 0
 CaptureBudgetFailure	.byte "capture store: resident payload budget exhausted (record too large or readers pinned)", 10, 0
 CaptureAllocationFailure	.byte "capture store: memory allocation failed", 10, 0
 CaptureLeaseFailure	.byte "capture store: invalid or unbalanced reader lease", 10, 0
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 WarningsFailure	.byte "--Werror: warnings treated as errors", 10, 0
 OutputFailure	.byte "opforge: output failed", 10, 0
 PackageFailure	.byte "package: missing, invalid or incompatible runtime package", 10

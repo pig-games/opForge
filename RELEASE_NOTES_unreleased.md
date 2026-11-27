@@ -17,3 +17,8 @@
 - Build classic AmigaOS runtime `.library` files with `format=hunk` and
   `support/amigaos/exec_library.i`. The include supplies the Resident tag
   and standard lifecycle vectors for libraries loaded by Exec's `OpenLibrary`.
+
+## AmigaOS source modules
+
+- Reuse the Exec, DOS, and timer interfaces used by Native opForge through
+  `amigaos.exec`, `amigaos.dos`, and `amigaos.timer`.

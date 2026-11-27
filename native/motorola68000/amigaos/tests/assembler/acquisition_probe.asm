@@ -15,7 +15,7 @@
 	.use opforge.assembler.modules.configuration as configuration
 	.use opforge.assembler.modules.graph as graph
 	.use opforge.platform.memory as memory
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
 	.use opforge.tests.support.result_io as resultIo
 EXEC_BASE = 4
 ROOT_INCLUDE_LINE = 5
@@ -33,7 +33,7 @@ entry	.block
 	movea.l EXEC_BASE.w, a6
 	lea DosName, a1
 	moveq #0, d0
-	jsr vectors.EXEC_OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	move.l d0, DosBase
 	beq.w cleanup
 	lea Options, a1
@@ -315,7 +315,7 @@ cleaned
 close
 	movea.l DosBase, a1
 	movea.l EXEC_BASE.w, a6
-	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+	jsr exec.CLOSE_LIBRARY(a6)
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l ExitCode, d0

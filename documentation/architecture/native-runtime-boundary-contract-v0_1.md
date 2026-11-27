@@ -349,7 +349,7 @@ and origin dirty tracking, and source-path change notices are removed.
 `symbols.lexical_store` retains copied lexical entry/name access and its existing
 semantic storage-failure behavior. Acquisition still supplies successful
 source/asset stamps to the cache session and owns current origin paths.
-`platform.files.Fib` remains the shared public OS directory-entry layout used
+`amigaos.dos.Fib` remains the shared public OS directory-entry layout used
 by source enumeration and file stamp checks.
 
 ## Shared byte paging

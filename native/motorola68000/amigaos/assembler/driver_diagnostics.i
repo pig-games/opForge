@@ -28,14 +28,14 @@ located
 	lea FailureLine, a0
 	bsr.w hexField
 	movea.l DosBase, a6
-	jsr DOS_OUTPUT(a6)
+	jsr dos.OUTPUT(a6)
 	move.l d0, d1
 	beq.w done
 	move.l d1, d4
 	move.l #FailureMessage, d2
 	move.l #FailureMessageEnd, d3
 	sub.l d2, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	tst.l InAssembly
 	beq.w packageDiagnostic
 	cmpi.w #assembly.FAILURE_ACQUISITION, Work+assembly.Frame.Failure
@@ -43,14 +43,14 @@ located
 	move.l d4, d1
 	move.l #AcquisitionDecisionFailure, d2
 	move.l #AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 packageDiagnostic
 	tst.l PackageStatus
 	beq.w afterPackage
 	move.l #PackageFailure, d2
 	move.l #PackageFailureEnd-PackageFailure, d3
 	move.l d4, d1
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 afterPackage
 	bsr.w reportInstructionFailure
 	bsr.w reportTokenizerFailure
@@ -70,7 +70,7 @@ afterPackage
 	move.l #FailurePrepStep, d2
 	move.l #FailurePrepStepEnd, d3
 	sub.l d2, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	bra.w done
 sourcePath
 	bsr.w sourceOriginPath
@@ -80,15 +80,15 @@ sourcePath
 	move.l d4, d1
 	move.l #FailurePath, d2
 	moveq #8, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d4, d1
 	move.l d6, d2
 	move.l d5, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d4, d1
 	move.l #FailureNewline, d2
 	moveq #1, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	; A raw preview is valid only for this exact failing emitting origin/line.
 	tst.l InAssembly
 	bne.w done
@@ -106,15 +106,15 @@ originReady
 	move.l d4, d1
 	move.l #FailureSourceLine, d2
 	moveq #6, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d4, d1
 	move.l d6, d2
 	move.l d5, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d4, d1
 	move.l #FailureNewline, d2
 	moveq #1, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 done
 	rts
 	.bend  ; reportFailure
@@ -270,7 +270,7 @@ reportByteWarning	.block
 	lea WarningLine, a0
 	bsr.w hexField
 	movea.l DosBase, a6
-	jsr DOS_OUTPUT(a6)
+	jsr dos.OUTPUT(a6)
 	move.l d0, d4
 	beq.w bad
 	move.l #WarningMessage, d2
@@ -309,10 +309,10 @@ done
 	.bend  ; reportByteWarning
 
 ; D4=output handle,D2=bytes,D3=length,A6=DOS. D0/CCR=0 iff fully written.
-; DOS_WRITE retains D2/D3; the callback owns their scratch values.
+; dos.WRITE retains D2/D3; the callback owns their scratch values.
 writeDiagnostic	.block
 	move.l d4, d1
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmp.l d3, d0
 	bne.w bad
 	moveq #0, d0
@@ -456,7 +456,7 @@ reportTokenizerFailure	.block
 	move.l d4, d1
 	move.l #TokenizerFailure, d2
 	move.l #TokenizerFailureEnd-TokenizerFailure, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 done
 	movem.l (sp)+, d0-d3/a0/a6
 	rts

@@ -10,7 +10,7 @@ fn candidate_order_probe(root: &Path, dir: &Path) -> (Vec<u8>, Vec<u8>) {
 .cpu 68020
 .use opforge.assembler.source.program as program
 .use opforge.platform.memory as memory
-.use opforge.platform.library_vectors as vectors
+.use amigaos.exec as exec
 .use opforge.tests.support.result_io as resultIo
 PATH_BYTES=program.PATH_BYTES
 PATH_COUNT=5
@@ -26,7 +26,7 @@ start .block
  lea DosName,a1
  moveq #DOS_MIN_VERSION,d0
  movea.l EXEC_BASE.w,a6
- jsr vectors.EXEC_OPEN_LIBRARY(a6)
+ jsr exec.OPEN_LIBRARY(a6)
  move.l d0,DosBase
  beq.w cleanup
 "#,
@@ -63,7 +63,7 @@ cleanup
  beq.w done
  movea.l d0,a1
  movea.l EXEC_BASE.w,a6
- jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+ jsr exec.CLOSE_LIBRARY(a6)
 done
  movem.l (sp)+,d1-d7/a0-a6
  move.l ReturnCode,d0

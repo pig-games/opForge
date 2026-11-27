@@ -11,7 +11,7 @@
 	.use opforge.assembler.prepare.frontend as frontend
 	.use opforge.packages.validation as validation
 	.use opforge.platform.memory as memory
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.tests.support.result_io as resultIo
 EXEC_BASE = 4
@@ -218,7 +218,7 @@ cleaned
 	movea.l EXEC_BASE.w, a6
 	lea DosName, a1
 	moveq #0, d0
-	jsr vectors.EXEC_OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w ioFailed
 	movea.l d0, a6
@@ -233,7 +233,7 @@ cleaned
 close
 	movea.l DosBase, a1
 	movea.l EXEC_BASE.w, a6
-	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+	jsr exec.CLOSE_LIBRARY(a6)
 	bra.w done
 ioFailed
 	move.l #28, ExitCode

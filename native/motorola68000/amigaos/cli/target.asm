@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.cli.target
 	.module opforge.cli.target
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.cli.arguments as args
 	.use opforge.assembler.source.line_input as lines
 	.use opforge.vm.tkvm.runtime as tokenizer
@@ -11,9 +12,6 @@
 	.pub
 OK = 0
 ERROR = 1
-DOS_OPEN = -30
-DOS_CLOSE = -36
-MODE_OLDFILE = 1005
 LINE_BYTES = 1024
 PREAMBLE_LINES = 4096
 	.section code, kind=code
@@ -50,8 +48,8 @@ clearLineState
 	move.l a6, LineState+lines.State.Dos
 	lea args.State.Input(a4), a0
 	move.l a0, d1
-	move.l #MODE_OLDFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, LineState+lines.State.Handle
 	beq.w failed
 	lea Request, a0
@@ -175,7 +173,7 @@ cleanup
 	move.l LineState+lines.State.Handle, d1
 	beq.w restore
 	movea.l LineState+lines.State.Dos, a6
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	clr.l LineState+lines.State.Handle
 restore
 	move.l SavedBudget, tkstate.TkvmStepBudget

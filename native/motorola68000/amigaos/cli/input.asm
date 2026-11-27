@@ -2,18 +2,12 @@
 ; @opforge-owner: opforge.cli.input
 	.module opforge.cli.input
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.cli.arguments as args
 	.pub
 OK = 0
 MISSING = 1
 CAPACITY = 2
-LOCK = -84
-UNLOCK = -90
-EXAMINE = -102
-READ_LOCK = -2
-FIB_BYTES = 260
-FIB_TYPE = 4
-FIB_NAME = 8
 	.section code, kind=code
 	.pub
 ; Resolve State.Input in place. A0=args.State, A6=dos.library.
@@ -22,7 +16,7 @@ FIB_NAME = 8
 ; Owns one temporary lock and FIB; all return paths release them.
 resolve	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	suba.w #FIB_BYTES, sp
+	suba.w #dos.FIB_BYTES, sp
 	movea.l a0, a4
 	movea.l a1, a5
 	lea args.State.Input(a4), a0
@@ -32,7 +26,7 @@ resolve	.block
 named
 	bsr.w inspect
 	bne.w done
-	move.l FIB_TYPE(sp), d5
+	move.l dos.Fib.EntryType(sp), d5
 	bgt.w inputDirectory
 	lea args.State.Input(a4), a0
 	bsr.w sourceName
@@ -40,7 +34,7 @@ named
 inputDirectory
 	bsr.w outputName
 	bne.w done
-	tst.l FIB_TYPE(sp)
+	tst.l dos.Fib.EntryType(sp)
 	ble.w file
 	lea args.State.Input(a4), a0
 	movea.l a0, a1
@@ -68,7 +62,7 @@ copyMain
 	bne.w copyMain
 	bsr.w inspect
 	bne.w done
-	tst.l FIB_TYPE(sp)
+	tst.l dos.Fib.EntryType(sp)
 	bgt.w failMissing
 file
 	lea args.State.Input(a4), a0
@@ -120,7 +114,7 @@ failMissing
 failCapacity
 	moveq #CAPACITY, d0
 done
-	adda.w #FIB_BYTES, sp
+	adda.w #dos.FIB_BYTES, sp
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a5
 	rts
@@ -241,7 +235,7 @@ outputBase	.block
 	lea args.State.Input(a4), a0
 	tst.l d5
 	ble.s outputBasePath
-	lea FIB_NAME+8(sp), a0  ; outputName plus this helper each add a return address
+	lea dos.Fib.Name+8(sp), a0  ; outputName plus this helper each add a return address
 outputBasePath
 	movea.l a0, a2
 outputBaseFind
@@ -299,18 +293,18 @@ outputBaseBad
 ; D0/CCR=status, clobbers D1/D2/A2; OS calls may destroy scratch registers.
 inspect	.block
 	move.l a0, d1
-	moveq #READ_LOCK, d2
-	jsr LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	tst.l d0
 	beq.w fail
 	move.l d0, d7
 	move.l d0, d1
 	lea 4(sp), a2
 	move.l a2, d2
-	jsr EXAMINE(a6)
+	jsr dos.EXAMINE(a6)
 	move.l d0, d6
 	move.l d7, d1
-	jsr UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	tst.l d6
 	beq.w fail
 	moveq #OK, d0

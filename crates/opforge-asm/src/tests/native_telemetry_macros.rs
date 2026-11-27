@@ -280,16 +280,16 @@ fn assemble_memory_telemetry_case(label: &str, source: &str, defines: &[String])
         // Keep each owner's real include base instead of concatenating its
         // source into the root fixture and losing ../debug resolution.
         fs::create_dir_all(temp.join("debug")).unwrap();
-        fs::create_dir_all(temp.join("platform")).unwrap();
+        fs::create_dir_all(temp.join("platform/libraries")).unwrap();
         stage_telemetry_fixture_files(&temp.join("debug"));
         fs::write(temp.join("debug/binding_diagnostic.asm"), diagnostic).unwrap();
         fs::write(temp.join("platform/memory.asm"), memory).unwrap();
         fs::copy(
-            root.join("native/motorola68000/amigaos/platform/library_vectors.asm"),
-            temp.join("platform/library_vectors.asm"),
+            root.join("native/motorola68000/amigaos/platform/libraries/exec.asm"),
+            temp.join("platform/libraries/exec.asm"),
         )
         .unwrap();
-        format!("{body}\n.include \"debug/binding_diagnostic.asm\"\n.include \"platform/memory.asm\"\n.include \"platform/library_vectors.asm\"\n.end\n")
+        format!("{body}\n.include \"debug/binding_diagnostic.asm\"\n.include \"platform/memory.asm\"\n.include \"platform/libraries/exec.asm\"\n.end\n")
     } else {
         source.to_string()
     };

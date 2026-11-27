@@ -13,8 +13,8 @@ _toolIdentity	.block
 	bne.w failed
 	pea Session.ToolPath(a6)
 	move.l (sp)+, d1
-	move.l #CACHE_DOS_OLD_FILE, d2
-	.cacheDos CACHE_DOS_OPEN
+	move.l #dos.MODE_OLD_FILE, d2
+	.cacheDos dos.OPEN
 	move.l d0, d7
 	beq.w release
 	move.l #$811c9dc5, d5
@@ -23,7 +23,7 @@ next
 	move.l d7, d1
 	move.l memory.Block.Pointer(a5), d2
 	move.l #CACHE_TOOL_BUFFER_BYTES, d3
-	.cacheDos CACHE_DOS_READ
+	.cacheDos dos.READ
 	tst.l d0
 	bmi.w closeBad
 	beq.w finish
@@ -36,7 +36,7 @@ next
 	bra.w next
 finish
 	move.l d7, d1
-	.cacheDos CACHE_DOS_CLOSE
+	.cacheDos dos.CLOSE
 	tst.l d0
 	beq.w release
 	move.l d5, Session.ToolInfo(a6)
@@ -45,7 +45,7 @@ finish
 	bra.w free
 closeBad
 	move.l d7, d1
-	.cacheDos CACHE_DOS_CLOSE
+	.cacheDos dos.CLOSE
 release
 	moveq #1, d7
 free

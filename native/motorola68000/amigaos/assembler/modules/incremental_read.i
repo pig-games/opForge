@@ -16,49 +16,49 @@ _begin	.block
 	jsr files.ensureDirectory
 	bne.w bad
 	move.l #Empty, d1
-	moveq #-2, d2
-	.cacheDos CACHE_DOS_LOCK
+	moveq #dos.READ_LOCK, d2
+	.cacheDos dos.LOCK
 	move.l d0, d4
 	beq.w bad
 	move.l d4, d1
 	pea Session.WorkingPath(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos CACHE_DOS_NAME_FROM_LOCK
+	.cacheDos dos.NAME_FROM_LOCK
 	move.l d0, d5
 	move.l d4, d1
-	.cacheDos CACHE_DOS_UNLOCK
+	.cacheDos dos.UNLOCK
 	tst.l d5
 	beq.w bad
 	pea Session.RootPath(a6)
 	move.l (sp)+, d1
-	moveq #-2, d2
-	.cacheDos CACHE_DOS_LOCK
+	moveq #dos.READ_LOCK, d2
+	.cacheDos dos.LOCK
 	move.l d0, d4
 	beq.w good
 	move.l d4, d1
 	pea Session.CanonicalRoot(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos CACHE_DOS_NAME_FROM_LOCK
+	.cacheDos dos.NAME_FROM_LOCK
 	move.l d0, d5
 	move.l d4, d1
-	.cacheDos CACHE_DOS_UNLOCK
+	.cacheDos dos.UNLOCK
 	tst.l d5
 	beq.w good
 	pea Session.ToolName(a6)
 	move.l (sp)+, d1
 	move.l #PATH_BYTES, d2
-	.cacheDos CACHE_DOS_PROGRAM_NAME
+	.cacheDos dos.GET_PROGRAM_NAME
 	tst.l d0
 	beq.w good  ; no reliable tool identity: safely compile without reuse
-	.cacheDos CACHE_DOS_PROGRAM_DIR
+	.cacheDos dos.GET_PROGRAM_DIR
 	move.l d0, d1
 	beq.w good
 	pea Session.ToolPath(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos CACHE_DOS_NAME_FROM_LOCK
+	.cacheDos dos.NAME_FROM_LOCK
 	tst.l d0
 	beq.w good
 	lea Session.ToolName(a6), a0
@@ -88,7 +88,7 @@ good
 	bra.w done
 bad
 	move.l #Unavailable, d1
-	.cacheDos DOS_PUT_STR
+	.cacheDos dos.PUT_STR
 	moveq #0, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6

@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.source.line_input
 	.module opforge.assembler.source.line_input
 	.cpu 68020
+	.use amigaos.dos as dos
 	.include "../../debug/memory_telemetry.i"
 	.pub
 
@@ -9,7 +10,6 @@ LINE = 0
 EOF = 1
 ERROR = 2
 LIMIT = 3
-DOS_READ = -42
 
 State	.struct
 Cursor	.long ?
@@ -83,7 +83,7 @@ refill
 	move.l State.Capacity(a2), d3
 	movea.l State.Dos(a2), a6
 	.MEMORY_INPUT_READ
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	move.l d0, d4
 	movem.l (sp)+, d1-d3/a0-a1
 	tst.l d4

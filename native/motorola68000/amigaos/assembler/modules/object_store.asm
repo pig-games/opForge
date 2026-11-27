@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.modules.object_store
 	.module opforge.assembler.modules.object_store
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.platform.files as files
 	.use opforge.platform.memory as memory
 	.pub
@@ -22,11 +23,6 @@ LIMIT = 1048576
 OK = 0
 INVALID = 1
 	.priv
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_READ = -42
-DOS_SEEK = -66
-MODE_OLDFILE = 1005
 	.section code, kind=code
 	.pub
 ; A0=zero Context,A1=DOS base,A2=exact object directory path. D0/CCR=status;
@@ -206,17 +202,17 @@ read	.block
 	bne.w bad
 	lea Context.Final(a5), a0
 	move.l a0, d1
-	move.l #MODE_OLDFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Context.File(a5)
 	beq.w bad
-	moveq #DOS_READ, d7
+	moveq #dos.READ, d7
 	bsr.w transfer
 	bne.w failed
 	move.l Context.File(a5), d1
 	move.l sp, d2
 	moveq #1, d3
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w failed
 	bsr.w closeFile
@@ -259,29 +255,29 @@ readRange	.block
 	bhi.w bad
 	lea Context.Final(a5), a0
 	move.l a0, d1
-	move.l #MODE_OLDFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Context.File(a5)
 	beq.w bad
 	move.l d0, d1
 	moveq #0, d2
 	moveq #1, d3
-	jsr DOS_SEEK(a6)
+	jsr dos.SEEK(a6)
 	cmpi.l #-1, d0
 	beq.w failed
 	move.l Context.File(a5), d1
 	moveq #0, d2
 	moveq #-1, d3
-	jsr DOS_SEEK(a6)
+	jsr dos.SEEK(a6)
 	cmp.l (sp), d0
 	bne.w failed
 	move.l Context.File(a5), d1
 	move.l 4(sp), d2
 	moveq #-1, d3
-	jsr DOS_SEEK(a6)
+	jsr dos.SEEK(a6)
 	cmpi.l #-1, d0
 	beq.w failed
-	moveq #DOS_READ, d7
+	moveq #dos.READ, d7
 	bsr.w transfer
 	bne.w failed
 	bsr.w closeFile
@@ -424,7 +420,7 @@ closeFile	.block
 	move.l Context.File(a5), d1
 	beq.w good
 	clr.l Context.File(a5)
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w bad
 good

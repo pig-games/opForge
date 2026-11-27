@@ -151,7 +151,7 @@ acknowledged
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr vectors.DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w failed
 	lea SourceAcquisition, a0

@@ -130,7 +130,8 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
 // This helper executes between CLI invocations, outside their measured lifetime.
 const PATCH: &str = r#".module patch
 .cpu 68020
-.use opforge.platform.library_vectors as vectors
+.use amigaos.exec as exec
+.use amigaos.dos as dos
 DOS_SEEK = -66 ; DOS seek is used only by this test helper
 .section entry,kind=code
 entry .block
@@ -139,19 +140,19 @@ entry .block
  movea.l 4.w,a6
  lea DosName,a1
  moveq #0,d0
- jsr vectors.EXEC_OPEN_LIBRARY(a6)
+ jsr exec.OPEN_LIBRARY(a6)
  tst.l d0
  beq.w done
  movea.l d0,a6
  move.l #Metadata,d1
  move.l #1005,d2
- jsr vectors.DOS_OPEN(a6)
+ jsr dos.OPEN(a6)
  move.l d0,d6
  beq.w library
  move.l d6,d1
  move.l #Buffer,d2
  move.l #65536,d3
- jsr vectors.DOS_READ(a6)
+ jsr dos.READ(a6)
  move.l d0,d4
  bmi.w close
  cmpi.l #60,d4
@@ -215,17 +216,17 @@ found
  move.l d6,d1
  move.l a4,d2
  move.l d4,d3
- jsr vectors.DOS_WRITE(a6)
+ jsr dos.WRITE(a6)
  cmp.l d4,d0
  bne.w close
  moveq #0,d7
 close
  move.l d6,d1
- jsr vectors.DOS_CLOSE(a6)
+ jsr dos.CLOSE(a6)
 library
  movea.l a6,a1
  movea.l 4.w,a6
- jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+ jsr exec.CLOSE_LIBRARY(a6)
 done
  move.l d7,d0
  movem.l (sp)+,d1-d7/a0-a6

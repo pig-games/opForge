@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.modules.incremental
 	.module opforge.assembler.modules.incremental
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.assembler.modules.configuration_program as cfg
 	.use opforge.platform.memory as memory
 	.use opforge.platform.digest as digest
@@ -51,20 +52,8 @@ Changed	.long ?  ; nonzero propagates rebuild even within one clock tick
 .endstruct
 GENERATION_BYTES = Generation.Changed+4
 	.priv
-CACHE_DOS_LOCK = -84
-CACHE_DOS_UNLOCK = -90
-CACHE_DOS_OLD_FILE = 1005
 CACHE_TOOL_BUFFER_BYTES = 4096
 BLOCK_BYTES = memory.Block.Used+4
-CACHE_DOS_OPEN = -30
-CACHE_DOS_CLOSE = -36
-CACHE_DOS_READ = -42
-CACHE_DOS_OUTPUT = -60
-CACHE_DOS_WRITE = -48
-CACHE_DOS_DELETE = -72
-CACHE_DOS_NAME_FROM_LOCK = -402
-CACHE_DOS_PROGRAM_NAME = -576
-CACHE_DOS_PROGRAM_DIR = -600
 
 	.pub
 SOURCE_BYTES = cfg.SOURCE_BYTES
@@ -182,9 +171,6 @@ Report	.res REPORT_STORAGE_BYTES
 	.endstruct
 SESSION_BYTES = Session.Report+REPORT_STORAGE_BYTES
 	.priv
-CACHE_DOS_IOERR = -132
-CACHE_OBJECT_NOT_FOUND = 205
-DOS_PUT_STR = -948
 ; A6 is always Session inside this module, including across DOS calls.
 cacheDos	.macro vector
 	move.l a6, -(sp)

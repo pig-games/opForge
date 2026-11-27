@@ -456,7 +456,7 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
         source_root.join("tests/assembler/capture_lifetime_probe.asm"),
         source_root.join("debug/capture_lifetime.asm"),
         source_root.join("vm/prvm/abi.asm"),
-        source_root.join("platform/library_vectors.asm"),
+        source_root.join("platform/libraries/exec.asm"),
     ];
     let mut staged = std::collections::BTreeSet::new();
     while let Some(input) = pending.pop() {

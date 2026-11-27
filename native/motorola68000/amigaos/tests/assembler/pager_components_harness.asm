@@ -7,7 +7,8 @@
 	.use opforge.tests.assembler.prepared_store_probe as prepared
 	.use opforge.tests.assembler.lexical_store_probe as lexical
 	.use opforge.tests.assembler.lexical_names_probe as names
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
+	.use amigaos.dos as dos
 	.priv
 EXEC_BASE = 4
 MODE_NEWFILE = 1006
@@ -34,25 +35,25 @@ start	.block
 	lea DosName, a1
 	moveq #36, d0
 	movea.l EXEC_BASE.w, a6
-	jsr vectors.EXEC_OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	move.l d0, DosBase
 	beq.w done
 	movea.l d0, a6
 	move.l #OutputName, d1
 	move.l #MODE_NEWFILE, d2
-	jsr vectors.DOS_OPEN(a6)
+	jsr dos.OPEN(a6)
 	move.l d0, OutputHandle
 	beq.w closeLibrary
 	move.l d0, d1
 	move.l #Result, d2
 	moveq #RESULT_BYTES, d3
-	jsr vectors.DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #RESULT_BYTES, d0
 	bne.w closeFile
 	clr.l ReturnCode
 closeFile
 	move.l OutputHandle, d1
-	jsr vectors.DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w closeFailed
 	tst.l ReturnCode
@@ -74,7 +75,7 @@ closeFailed
 closeLibrary
 	movea.l DosBase, a1
 	movea.l EXEC_BASE.w, a6
-	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+	jsr exec.CLOSE_LIBRARY(a6)
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6

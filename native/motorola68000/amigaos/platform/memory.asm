@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.platform.memory
 	.module opforge.platform.memory
 	.cpu 68020
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
 .ifdef OPFORGE_NATIVE_68080
 	.use opforge.platform.copy_68080 as bulk
 COPY_GROWTH	.macro
@@ -136,9 +136,9 @@ done
 ; Other registers preserved. The amount is advisory.
 optionalFastBytes	.block
 	movem.l d1/a0-a1/a6, -(sp)
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	moveq #FAST_MEMORY, d1
-	jsr vectors.EXEC_AVAIL_MEM(a6)
+	jsr exec.AVAIL_MEM(a6)
 	subi.l #FAST_HEADROOM, d0
 	bcc.w done
 	moveq #0, d0
@@ -188,8 +188,8 @@ allocateOptional	.block
 	movea.l a0, a2
 	move.l d0, d2
 	ori.l #$10001, d1
-	movea.l 4.w, a6
-	jsr vectors.EXEC_ALLOC_MEM(a6)
+	movea.l exec.BASE_ADDRESS.w, a6
+	jsr exec.ALLOC_MEM(a6)
 	tst.l d0
 	beq.w miss
 	move.l d0, Block.Pointer(a2)
@@ -219,8 +219,8 @@ release	.block
 	move.l Block.Capacity(a0), d0
 	.MEMORY_FREE d0
 	.CAPTURE_LIFE_FREE d0
-	movea.l 4.w, a6
-	jsr vectors.EXEC_FREE_MEM(a6)
+	movea.l exec.BASE_ADDRESS.w, a6
+	jsr exec.FREE_MEM(a6)
 	clr.l Block.Pointer(a2)
 	clr.l Block.Capacity(a2)
 done
@@ -236,8 +236,8 @@ grow	.block
 	.HOTSPOT_ENTER #HOTSPOT_BLOCK_GROW
 	move.l d4, d0
 	move.l #$10001, d1
-	movea.l 4.w, a6
-	jsr vectors.EXEC_ALLOC_MEM(a6)
+	movea.l exec.BASE_ADDRESS.w, a6
+	jsr exec.ALLOC_MEM(a6)
 	tst.l d0
 	beq.w bad
 	movea.l d0, a5

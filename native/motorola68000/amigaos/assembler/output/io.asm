@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.output.io
 	.module opforge.assembler.output.io
 	.cpu 68020
+	.use amigaos.dos as dos
 	.pub
 Frame	.struct
 Path	.long ?
@@ -13,15 +14,7 @@ Generator	.long ?
 Context	.long ?
 	.endstruct
 FRAME_BYTES = Frame.Context+4
-OPEN = -30
-CLOSE = -36
-DOS_WRITE = -48
-LOCK = -84
-UNLOCK = -90
-CREATE_DIR = -120
-READ_LOCK = -2
 PATH_BYTES = 256
-NEW_FILE = 1006
 	.section code, kind=code
 	.pub
 ; A0=Frame,A6=dos.library. Create/truncate a file, write optional container
@@ -39,8 +32,8 @@ write	.block
 	bsr.w parents
 	bne.w bad
 	move.l Frame.Path(a5), d1
-	move.l #NEW_FILE, d2
-	jsr OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w bad
 	move.l d0, d4
@@ -72,14 +65,14 @@ fixed
 	bne.w closeBad
 finishFile
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w bad
 	moveq #0, d0
 	bra.w done
 closeBad
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 bad
 	moveq #1, d0
 done
@@ -115,17 +108,17 @@ scan
 	beq.w scan
 	clr.b -1(a2)
 	move.l sp, d1
-	moveq #READ_LOCK, d2
-	jsr LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	tst.l d0
 	bne.w release
 	move.l sp, d1
-	jsr CREATE_DIR(a6)
+	jsr dos.CREATE_DIR(a6)
 	tst.l d0
 	beq.w bad
 release
 	move.l d0, d1
-	jsr UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	move.b #'/', -1(a2)
 	bra.w scan
 good
@@ -149,7 +142,7 @@ loop
 	move.l d4, d1
 	move.l d5, d2
 	move.l d6, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	tst.l d0
 	ble.w bad
 	cmp.l d6, d0

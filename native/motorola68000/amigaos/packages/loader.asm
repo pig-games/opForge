@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.packages.loader
 	.module opforge.packages.loader
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.packages.catalog as catalog
 	.use opforge.packages.format as package
 	.use opforge.packages.names as names
@@ -9,18 +10,11 @@
 	.use opforge.packages.validation as validation
 	.use opforge.platform.memory as memory
 	.include "../debug/memory_telemetry.i"
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_READ = -42
-DOS_SEEK = -66
-MODE_OLDFILE = 1005
 PATH_BYTES = 256
 COMMON_MAGIC = $42434d31; BCM1
 COMMON_FILE_HEADER_BYTES = 16
 ARCHIVE_MAGIC = $42464132; BFA2
 ARCHIVE_RECORD_BYTES = 8; header and index rows are each eight bytes
-SEEK_START = -1
-SEEK_END = 1
 	.pub
 OK = 0
 INVALID_PACKAGE = 1
@@ -156,8 +150,8 @@ file
 	move.l Frame.Path(a5), d1
 	beq.w invalid
 	movea.l Frame.DosBase(a5), a6
-	move.l #MODE_OLDFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w missing
 	move.l d0, Frame.Handle(a5)
@@ -217,7 +211,7 @@ copyHeader
 	move.l #EndByte, d2
 	moveq #1, d3
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w invalid
 closeCapsule
@@ -453,14 +447,14 @@ nextEntry
 	movea.l Frame.DosBase(a5), a6
 	move.l Frame.Handle(a5), d1
 	moveq #0, d2
-	moveq #SEEK_END, d3
-	jsr DOS_SEEK(a6)
+	moveq #dos.SEEK_END, d3
+	jsr dos.SEEK(a6)
 	tst.l d0
 	bmi.w ioFailure
 	move.l Frame.Handle(a5), d1
 	move.l d4, d2
-	moveq #SEEK_START, d3
-	jsr DOS_SEEK(a6)
+	moveq #dos.SEEK_START, d3
+	jsr dos.SEEK(a6)
 	tst.l d0
 	bmi.w ioFailure
 	cmp.l d5, d0  ; Seek returns the position before seeking
@@ -539,9 +533,9 @@ advance
 	bra.w find
 open
 	move.l #Path, d1
-	move.l #MODE_OLDFILE, d2
+	move.l #dos.MODE_OLD_FILE, d2
 	movea.l Frame.DosBase(a5), a6
-	jsr DOS_OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w missing
 	move.l d0, Frame.Handle(a5)
@@ -574,7 +568,7 @@ open
 	move.l #EndByte, d2
 	moveq #1, d3
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w allocatedRejected
 	bsr.w close
@@ -660,7 +654,7 @@ loop
 	move.l d3, d4
 	move.l Frame.Handle(a5), d1
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0
@@ -684,7 +678,7 @@ close	.block
 	beq.w done
 	clr.l Frame.Handle(a5)
 	movea.l Frame.DosBase(a5), a6
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 done
 	rts
 	.bend  ; close

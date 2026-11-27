@@ -2,16 +2,13 @@
 ; @opforge-owner: opforge.cli.entry
 	.module opforge.cli.entry
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos as dos
 	.use opforge.assembler.driver as app
 	.use opforge.cli.arguments as args
 	.use opforge.cli.input as input
 	.use opforge.cli.target as target
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-GET_ARG_STR = -534
-PUT_STR = -948
 .ifdef OPFORGE_NATIVE_68080
-EXEC_ATTN_FLAGS = 296
 AFF_68080 = 1<<10
 .endif
 	.section code, kind=code
@@ -23,13 +20,12 @@ start	.block
 	move.l a0, CatalogPointer
 	lea DosName, a1
 	moveq #36, d0
-	movea.l 4.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w unavailable
 	move.l d0, DosBase
 .ifdef OPFORGE_NATIVE_68080
-	move.w EXEC_ATTN_FLAGS(a6), d1
+	move.w exec.ATTN_FLAGS(a6), d1
 	andi.w #AFF_68080, d1
 	bne.s supportedHost
 	move.l #HostCpuError, d1
@@ -37,7 +33,7 @@ start	.block
 supportedHost
 .endif
 	movea.l d0, a6
-	jsr GET_ARG_STR(a6)
+	jsr dos.GET_ARG_STR(a6)
 	tst.l d0
 	bne.w tail
 	move.l #EmptyArgs, d0
@@ -143,7 +139,7 @@ version
 	move.l #VersionText, d1
 information
 	movea.l DosBase, a6
-	jsr PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bsr.w closeDos
 	moveq #0, d0
 	bra.w done
@@ -158,7 +154,7 @@ missingTarget
 	bra.w error
 error
 	movea.l DosBase, a6
-	jsr PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	bsr.w closeDos
 unavailable
 	moveq #20, d0
@@ -169,8 +165,7 @@ done
 	.priv
 closeDos	.block
 	movea.l DosBase, a1
-	movea.l 4.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	rts
 	.bend  ; closeDos
 	.endsection
@@ -178,7 +173,8 @@ closeDos	.block
 .ifdef OPFORGE_NATIVE_68080
 HostCpuError	.byte "This opForge build requires a 68080.", 10, 0
 .endif
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 EmptyArgs	.byte 0
 DefaultRoot	.byte "PROGDIR:cpu-support", 0
 UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10

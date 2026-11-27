@@ -43,8 +43,8 @@ fn memory_case() -> PrivateCase {
         ),
         ("library/binary_memory.asm", MEMORY.into()),
         (
-            "library/library_vectors.asm",
-            include_str!("../../../../native/motorola68000/amigaos/platform/library_vectors.asm").into(),
+            "library/exec.asm",
+            include_str!("../../../../native/motorola68000/amigaos/platform/libraries/exec.asm").into(),
         ),
     ];
     files.extend(INCLUDES.map(|(path, source)| (path, source.into())));

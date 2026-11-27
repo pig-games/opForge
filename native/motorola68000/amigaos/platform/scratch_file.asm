@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.platform.scratch_file
 	.module opforge.platform.scratch_file
 	.cpu 68020
+	.use amigaos.dos as dos
 	.pub
 Context	.struct
 Dos	.long ?
@@ -11,15 +12,6 @@ End	.long ?
 Path	.res 512
 .endstruct
 CONTEXT_BYTES = Context.Path+512
-OPEN = -30
-CLOSE = -36
-DOS_READ = -42
-DOS_WRITE = -48
-DELETE = -72
-SEEK = -66
-UNLOCK = -90
-CREATE_DIR = -120
-MODE_NEWFILE = 1006
 	.section code, kind=code
 ; A0=zero Context,A1=DOS base,A2=existing parent path. D0/CCR=status.
 ; Other registers preserved. Atomically owns a fresh directory before opening file.
@@ -58,7 +50,7 @@ attempt
 	clr.b (a4)
 	move.l a4, Context.End(a5)
 	move.l a3, d1
-	jsr CREATE_DIR(a6)
+	jsr dos.CREATE_DIR(a6)
 	tst.l d0
 	bne.w owned
 	addq.l #1, d7
@@ -68,13 +60,13 @@ attempt
 owned
 	move.l #1, Context.Owned(a5)
 	move.l d0, d1
-	jsr UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	move.l #$2f636170, (a4)+
 	move.l #$74757265, (a4)+
 	clr.b (a4)
 	move.l a3, d1
-	move.l #MODE_NEWFILE, d2
-	jsr OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Context.File(a5)
 	beq.w bad
 	moveq #0, d0
@@ -94,7 +86,7 @@ done
 ; Other registers preserved. Partial failed writes are never committed by owner.
 write	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	moveq #DOS_WRITE, d7
+	moveq #dos.WRITE, d7
 	bsr.w transfer
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -102,7 +94,7 @@ write	.block
 	.bend  ; write
 read	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	moveq #DOS_READ, d7
+	moveq #dos.READ, d7
 	bsr.w transfer
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -123,14 +115,14 @@ transfer	.block
 	move.l Context.File(a5), d1
 	beq.w bad
 	moveq #-1, d3
-	jsr SEEK(a6)
+	jsr dos.SEEK(a6)
 	tst.l d0
 	bmi.w bad
 	; Verify the resulting position too: Seek returns the previous position.
 	move.l Context.File(a5), d1
 	moveq #0, d2
 	moveq #0, d3
-	jsr SEEK(a6)
+	jsr dos.SEEK(a6)
 	sub.l d6, d5
 	cmp.l d5, d0
 	bne.w bad
@@ -166,19 +158,19 @@ cleanup	.block
 	move.l Context.File(a2), d1
 	beq.w directory
 	clr.l Context.File(a2)
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 directory
 	tst.l Context.Owned(a2)
 	beq.w done
 	clr.l Context.Owned(a2)
 	lea Context.Path(a2), a0
 	move.l a0, d1
-	jsr DELETE(a6)
+	jsr dos.DELETE(a6)
 	movea.l Context.End(a2), a0
 	clr.b (a0)
 	lea Context.Path(a2), a0
 	move.l a0, d1
-	jsr DELETE(a6)
+	jsr dos.DELETE(a6)
 done
 	movem.l (sp)+, d0-d3/a0-a2/a6
 	rts

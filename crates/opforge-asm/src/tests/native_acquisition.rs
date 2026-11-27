@@ -164,7 +164,7 @@ fn literal_scan_cases() -> Vec<(Vec<u8>, usize, u32, usize, usize)> {
 
 fn build_literal_scan_probe(root: &Path, dir: &Path) -> (Vec<u8>, Vec<u8>) {
     let cases = literal_scan_cases();
-    let mut source = String::from(".module tests.literal_scan\n.cpu 68020\n.use opforge.assembler.source.declarations as declarations\n.use opforge.platform.library_vectors as vectors\n.use opforge.tests.support.result_io as resultIo\n.section entry,kind=code\nstart .block\n movem.l d1-d7/a0-a6,-(sp)\n movea.l 4.w,a6\n lea DosName,a1\n moveq #0,d0\n jsr vectors.EXEC_OPEN_LIBRARY(a6)\n move.l d0,DosBase\n beq.w done\n");
+    let mut source = String::from(".module tests.literal_scan\n.cpu 68020\n.use opforge.assembler.source.declarations as declarations\n.use amigaos.exec as exec\n.use opforge.tests.support.result_io as resultIo\n.section entry,kind=code\nstart .block\n movem.l d1-d7/a0-a6,-(sp)\n movea.l 4.w,a6\n lea DosName,a1\n moveq #0,d0\n jsr exec.OPEN_LIBRARY(a6)\n move.l d0,DosBase\n beq.w done\n");
     let mut expected = Vec::new();
     for (index, (_, bound, role, offset, len)) in cases.iter().enumerate() {
         // Poison every preserved register and CCR. Save results immediately so
@@ -195,7 +195,7 @@ fn build_literal_scan_probe(root: &Path, dir: &Path) -> (Vec<u8>, Vec<u8>) {
         expected.extend((*offset as u32).to_be_bytes());
         expected.extend(1u32.to_be_bytes());
     }
-    source.push_str(&format!(" movea.l DosBase,a6\n move.l #OutputName,d1\n move.l #Results,d2\n move.l #{},d3\n jsr resultIo.writeExact\n move.l d0,ReturnCode\n bra.w close\nfailed\n move.l #20,ReturnCode\nclose\n movea.l DosBase,a1\n movea.l 4.w,a6\n jsr vectors.EXEC_CLOSE_LIBRARY(a6)\ndone\n movem.l (sp)+,d1-d7/a0-a6\n move.l ReturnCode,d0\n rts\n .bend ; start\n.endsection\n.section data,kind=data\nDosName .byte \"dos.library\",0\nOutputName .byte \"output.bin\",0\n.align 4\nDosBase .long 0\nReturnCode .long 20\nFlags .word 0\n", expected.len()));
+    source.push_str(&format!(" movea.l DosBase,a6\n move.l #OutputName,d1\n move.l #Results,d2\n move.l #{},d3\n jsr resultIo.writeExact\n move.l d0,ReturnCode\n bra.w close\nfailed\n move.l #20,ReturnCode\nclose\n movea.l DosBase,a1\n movea.l 4.w,a6\n jsr exec.CLOSE_LIBRARY(a6)\ndone\n movem.l (sp)+,d1-d7/a0-a6\n move.l ReturnCode,d0\n rts\n .bend ; start\n.endsection\n.section data,kind=data\nDosName .byte \"dos.library\",0\nOutputName .byte \"output.bin\",0\n.align 4\nDosBase .long 0\nReturnCode .long 20\nFlags .word 0\n", expected.len()));
     for (index, (bytes, ..)) in cases.iter().enumerate() {
         source.push_str(&format!("Line{index}\n"));
         // Keep generated statements within the tokenizer's per-line budget;

@@ -1,0 +1,36 @@
+; Exec library vectors, base fields and inline library calls.
+; @opforge-owner: amigaos.exec
+	.module amigaos.exec
+	.cpu 68000
+	.pub
+ALLOC_MEM = -198
+FREE_MEM = -210
+AVAIL_MEM = -216
+OPEN_LIBRARY = -552
+CLOSE_LIBRARY = -414
+OPEN_DEVICE = -444
+CLOSE_DEVICE = -450
+CREATE_IO_REQUEST = -654
+DELETE_IO_REQUEST = -660
+CREATE_MSG_PORT = -666
+DELETE_MSG_PORT = -672
+BASE_ADDRESS = 4
+FIND_TASK = -294
+ATTN_FLAGS = 296
+IO_DEVICE = 20
+LIB_VERSION = 20
+
+; A1=NUL library name, D0=minimum version. Returns D0=library base or zero.
+; A6 is set to ExecBase. Scratch registers and CCR follow the Exec ABI.
+openLibrary	.segment
+	movea.l amigaos.exec.BASE_ADDRESS.w, a6
+	jsr amigaos.exec.OPEN_LIBRARY(a6)
+	.endsegment
+
+; A1=previously opened library. A6 is set to ExecBase.
+; Scratch registers and CCR follow the Exec ABI.
+closeLibrary	.segment
+	movea.l amigaos.exec.BASE_ADDRESS.w, a6
+	jsr amigaos.exec.CLOSE_LIBRARY(a6)
+	.endsegment
+	.endmodule

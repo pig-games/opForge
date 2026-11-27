@@ -2,17 +2,13 @@
 ; @opforge-owner: opforge.debug.memory_profile
 	.module opforge.debug.memory_profile
 	.cpu 68020
-	.use opforge.platform.library_vectors as vectors
-READ_ECLOCK = -60; timer.device V36 clock vector
+	.use amigaos.timer as timer
+	.use amigaos.exec as exec
+	.use amigaos.dos as dos
 TOKEN_OPCODE_COUNT = 21
 TOKEN_OPCODE_MAX = TOKEN_OPCODE_COUNT-1
 STAGE_COUNT = 7
 DETAIL_COUNT = 7
-
-ClockStamp	.struct
-High	.long ?
-Low	.long ?
-	.endstruct
 
 Fields	.struct
 Magic	.long ?
@@ -70,7 +66,8 @@ Path	.byte "memory.bin", 0
 .else
 Path	.byte "Work:memory.bin", 0
 .endif
-TimerName	.byte "timer.device", 0
+TimerName
+	.timer.deviceName
 .ifdef OPFORGE_PREPARATION_PROGRESS
 ProgressLine	.byte "progress p="
 ProgressPhase	.byte "00000000"
@@ -92,7 +89,7 @@ Request	.res long, 1
 Timer	.res long, 1
 Active	.res long, 1
 Current	.res long, 1
-Previous	.res long, 2
+Previous	.res byte, timer.E_CLOCK_BYTES
 Stamp	.res long, 2
 PreviousOpcode	.res long, 1
 ScopeActive	.res long, 2
@@ -117,13 +114,13 @@ InputStart	.res long, 1
 ; Available after clock 0 until save closes the device, including assembly.
 readClock	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	clr.l ClockStamp.High(a0)
-	clr.l ClockStamp.Low(a0)
+	clr.l timer.EClockVal.High(a0)
+	clr.l timer.EClockVal.Low(a0)
 	moveq #0, d0
 	tst.l Timer
 	beq.w done
 	movea.l Timer, a6
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 done
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a6
@@ -198,13 +195,13 @@ progress	.block
 	move.l Fields.Live(a0), d0
 	lea ProgressLive, a0
 	bsr.w progressHex
-	jsr vectors.DOS_OUTPUT(a6)
+	jsr dos.OUTPUT(a6)
 	tst.l d0
 	beq.w done
 	move.l d0, d1
 	move.l #ProgressLine, d2
 	moveq #PROGRESS_BYTES, d3
-	jsr vectors.DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
@@ -220,15 +217,15 @@ phase	.block
 	tst.l d0
 	bne.w later
 	move.l #RECORD_MAGIC, Fields.Magic(a2)
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	moveq #0, d0
-	move.w 20(a6), d0
+	move.w exec.LIB_VERSION(a6), d0
 	move.l d0, Fields.ExecVersion(a2)
 	moveq #0, d1
-	jsr vectors.EXEC_AVAIL_MEM(a6)
+	jsr exec.AVAIL_MEM(a6)
 	move.l d0, Fields.FreeAtEntry(a2)
 	move.l #$20000, d1
-	jsr vectors.EXEC_AVAIL_MEM(a6)
+	jsr exec.AVAIL_MEM(a6)
 	move.l d0, Fields.LargestAtEntry(a2)
 	bra.w done
 later
@@ -259,20 +256,20 @@ save	.block
 	movea.l (sp)+, a6
 	lea Record, a0
 	moveq #0, d0
-	move.w 20(a6), d0
+	move.w exec.LIB_VERSION(a6), d0
 	move.l d0, Fields.DosVersion(a0)
 	move.l #Path, d1
-	move.l #1006, d2
-	jsr vectors.DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w done
 	move.l d0, d4
 	move.l d4, d1
 	move.l #Record, d2
 	move.l #RECORD_BYTES, d3
-	jsr vectors.DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d4, d1
-	jsr vectors.DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
@@ -356,7 +353,7 @@ stamp
 	lea Fields.Clocks(a0), a0
 	adda.l d0, a0
 	move.l a0, d1
-	jsr vectors.DOS_DATE_STAMP(a6)
+	jsr dos.DATE_STAMP(a6)
 done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
@@ -375,7 +372,7 @@ stage	.block
 	move.l d0, d7
 	movea.l Timer, a6
 	lea Stamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lea Stamp, a0
@@ -436,7 +433,7 @@ detailBegin	.block
 	move.l d0, DetailIndex
 	movea.l Timer, a6
 	lea DetailStamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	move.l #1, DetailActive
@@ -473,7 +470,7 @@ detailEnd	.block
 	bne.w mismatch
 	movea.l Timer, a6
 	lea Stamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lea Stamp, a0
@@ -523,7 +520,7 @@ bindSampleBegin	.block
 	bne.w done
 	movea.l Timer, a6
 	lea BindingSampleStamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	move.l #1, BindingSampleActive
@@ -549,7 +546,7 @@ bindSampleEnd	.block
 	lea Record, a2
 	movea.l Timer, a6
 	lea Stamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lea Stamp, a0
@@ -588,7 +585,7 @@ inputBegin	.block
 	move.l d0, InputStart
 	movea.l Timer, a6
 	lea InputStamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	move.l #1, InputActive
@@ -623,7 +620,7 @@ inputEnd	.block
 	bcs.w overflow
 	movea.l Timer, a6
 	lea Stamp, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lea Stamp, a0
@@ -759,7 +756,7 @@ tokenScopeBegin	.block
 	lea ScopeStamp, a0
 	adda.l d7, a0
 	movea.l Timer, a6
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	bra.w done
@@ -793,7 +790,7 @@ tokenScopeEnd	.block
 	clr.l (a3)
 	lea Stamp, a0
 	movea.l Timer, a6
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lsl.l #3, d7
@@ -877,27 +874,27 @@ store
 ; No I/O requests are submitted. Private helpers clobber D0-D1/A0-A2/A6/CCR.
 ; Exec V36 port/request vectors; timer ReadEClock is the V36 -60 vector.
 openTimer	.block
-	movea.l 4.w, a6
-	jsr vectors.EXEC_CREATE_MSG_PORT(a6)
+	movea.l exec.BASE_ADDRESS.w, a6
+	jsr exec.CREATE_MSG_PORT(a6)
 	move.l d0, Port
 	beq.w failed
 	movea.l d0, a0
-	moveq #40, d0
-	jsr vectors.EXEC_CREATE_IO_REQUEST(a6)
+	moveq #timer.REQUEST_BYTES, d0
+	jsr exec.CREATE_IO_REQUEST(a6)
 	move.l d0, Request
 	beq.w failed
 	movea.l d0, a1
 	lea TimerName, a0
-	moveq #2, d0
+	moveq #timer.UNIT_ECLOCK, d0
 	moveq #0, d1
-	jsr vectors.EXEC_OPEN_DEVICE(a6)
+	jsr exec.OPEN_DEVICE(a6)
 	tst.l d0
 	bne.w failed
 	movea.l Request, a0
-	move.l 20(a0), Timer
+	move.l exec.IO_DEVICE(a0), Timer
 	movea.l Timer, a6
 	lea Previous, a0
-	jsr READ_ECLOCK(a6)
+	jsr timer.READ_ECLOCK(a6)
 	lea Record, a2
 	move.l d0, Fields.Frequency(a2)
 	beq.w failed
@@ -929,23 +926,23 @@ scopesClosed
 	beq.w detailClosed
 	ori.l #256, Fields.Error(a2)
 detailClosed
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	tst.l Timer
 	beq.w freeRequest
 	movea.l Request, a1
-	jsr vectors.EXEC_CLOSE_DEVICE(a6)
+	jsr exec.CLOSE_DEVICE(a6)
 	clr.l Timer
 freeRequest
 	tst.l Request
 	beq.w freePort
 	movea.l Request, a0
-	jsr vectors.EXEC_DELETE_IO_REQUEST(a6)
+	jsr exec.DELETE_IO_REQUEST(a6)
 	clr.l Request
 freePort
 	tst.l Port
 	beq.w done
 	movea.l Port, a0
-	jsr vectors.EXEC_DELETE_MSG_PORT(a6)
+	jsr exec.DELETE_MSG_PORT(a6)
 	clr.l Port
 done
 	rts

@@ -6,6 +6,10 @@ is [`motorola68000/amigaos/main.asm`](motorola68000/amigaos/main.asm); the entry
 selects `.cpu 68020`, includes the maintained external-only package catalog, and
 declares the Hunk output `build/opforge`.
 
+Native uses reusable [AmigaOS source modules](motorola68000/amigaos/platform/libraries/README.md)
+for the Exec, DOS and timer interfaces. Other 680x0 projects can import the
+same modules by adding their directory as a module root.
+
 Build the executable and package assets with the maintained package builder. Use
 a fresh absolute output directory whose parent already exists:
 

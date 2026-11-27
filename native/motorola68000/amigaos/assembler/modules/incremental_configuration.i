@@ -2,10 +2,7 @@
 CONFIGURATION_FILES = 512
 CONFIGURATION_NAME_BYTES = 32
 CONFIGURATION_LIMIT = 1048576
-CONFIGURATION_DOS_EXAMINE = -102
-CONFIGURATION_DOS_EXNEXT = -108
-CONFIGURATION_NO_MORE = 232
-CONFIGURATION_FIB_FRAME_BYTES = files.FIB_BYTES+4; DOS FIB longword alignment slack
+CONFIGURATION_FIB_FRAME_BYTES = dos.FIB_BYTES+dos.FIB_ALIGNMENT; DOS FIB longword alignment slack
 
 ; A1=cfg.Lookup,A2=cfg.View. D0/CCR=0 optional result,D1=hit.
 ; Borrowed View expires at _releaseConfiguration. All other registers preserved.
@@ -197,12 +194,12 @@ access
 	bne.w positionsBad
 	pea cfg.Source.Path(a2)
 	move.l (sp)+, d1
-	move.l #CACHE_DOS_OLD_FILE, d2
-	.cacheDos CACHE_DOS_OPEN
+	move.l #dos.MODE_OLD_FILE, d2
+	.cacheDos dos.OPEN
 	tst.l d0
 	beq.w positionsBad
 	move.l d0, d1
-	.cacheDos CACHE_DOS_CLOSE
+	.cacheDos dos.CLOSE
 	tst.l d0
 	beq.w positionsBad
 	addq.l #1, d6
@@ -392,23 +389,23 @@ _configurationFiles	.block
 	movea.l d0, a4
 	move.l Session.Config+Settings.Directory(a6), d1
 	moveq #-2, d2
-	.cacheDos CACHE_DOS_LOCK
+	.cacheDos dos.LOCK
 	move.l d0, d7
 	beq.w frameBad
 	move.l d7, d1
 	move.l a4, d2
-	.cacheDos CONFIGURATION_DOS_EXAMINE
+	.cacheDos dos.EXAMINE
 	tst.l d0
 	beq.w unlockBad
 next
 	move.l d7, d1
 	move.l a4, d2
-	.cacheDos CONFIGURATION_DOS_EXNEXT
+	.cacheDos dos.EX_NEXT
 	tst.l d0
 	beq.w end
-	tst.l files.Fib.EntryType(a4)
+	tst.l dos.Fib.EntryType(a4)
 	bpl.w next
-	lea files.Fib.Name(a4), a0
+	lea dos.Fib.Name(a4), a0
 	moveq #0, d6
 length
 	cmpi.l #30, d6
@@ -457,16 +454,16 @@ digit
 	addi.l #CONFIGURATION_NAME_BYTES, Session.ConfigurationFiles+memory.Block.Used(a6)
 	bra.w next
 end
-	.cacheDos CACHE_DOS_IOERR
-	cmpi.l #CONFIGURATION_NO_MORE, d0
+	.cacheDos dos.IOERR
+	cmpi.l #dos.NO_MORE_ENTRIES, d0
 	bne.w unlockBad
 	move.l d7, d1
-	.cacheDos CACHE_DOS_UNLOCK
+	.cacheDos dos.UNLOCK
 	lea CONFIGURATION_FIB_FRAME_BYTES(sp), sp
 	bra.w good
 unlockBad
 	move.l d7, d1
-	.cacheDos CACHE_DOS_UNLOCK
+	.cacheDos dos.UNLOCK
 frameBad
 	clr.l Session.ConfigurationFiles+memory.Block.Used(a6)
 	lea CONFIGURATION_FIB_FRAME_BYTES(sp), sp

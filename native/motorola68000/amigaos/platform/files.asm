@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.platform.files
 	.module opforge.platform.files
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.platform.memory as memory
 	.pub
 FileInfo	.struct
@@ -12,45 +13,8 @@ Ticks	.long ?
 	.endstruct
 INFO_BYTES = FileInfo.Ticks+4
 	.priv
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_READ = -42
-DOS_WRITE = -48
-DOS_DELETE = -72
-DOS_RENAME = -78
-DOS_LOCK = -84
-DOS_UNLOCK = -90
-DOS_EXAMINE = -102
-DOS_CREATE_DIR = -120
-DOS_IOERR = -132
-READ_LOCK = -2
-OLD_FILE = 1005
-NEW_FILE = 1006
-OBJECT_NOT_FOUND = 205
 PATH_BYTES = 512
-	.pub
-; Shared dos/dos.h FileInfoBlock layout for bounded directory enumeration.
-; This is the platform ABI, independent of stored assembler formats.
-Fib	.struct
-DiskKey	.long ?
-EntryType	.long ?
-Name	.res 108
-Protection	.long ?
-Type	.long ?
-Bytes	.long ?
-Blocks	.long ?
-Days	.long ?
-Minutes	.long ?
-Ticks	.long ?
-Comment	.res 80
-OwnerUid	.word ?
-OwnerGid	.word ?
-Reserved	.res 32
-	.endstruct
-FIB_BYTES = Fib.Reserved+32
-	.priv
-FIB_ALIGNMENT = 4
-FIB_FRAME_BYTES = FIB_BYTES+FIB_ALIGNMENT
+FIB_FRAME_BYTES = dos.FIB_BYTES+dos.FIB_ALIGNMENT
 DIRECTORY_FRAME_BYTES = PATH_BYTES+FIB_FRAME_BYTES
 	.section code, kind=code
 	.pub
@@ -61,30 +25,30 @@ stamp	.block
 	lea -FIB_FRAME_BYTES(sp), sp
 	; DOS Examine requires a longword-aligned FIB, independent of caller SP.
 	move.l sp, d2
-	addq.l #FIB_ALIGNMENT-1, d2
-	andi.l #-FIB_ALIGNMENT, d2
+	addq.l #dos.FIB_ALIGNMENT-1, d2
+	andi.l #-dos.FIB_ALIGNMENT, d2
 	movea.l d2, a3
 	movea.l a1, a5
 	movea.l a2, a6
 	move.l a0, d1
-	moveq #READ_LOCK, d2
-	jsr DOS_LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	move.l d0, d4
 	beq.w bad
 	move.l d4, d1
 	move.l a3, d2
-	jsr DOS_EXAMINE(a6)
+	jsr dos.EXAMINE(a6)
 	move.l d0, d5
 	move.l d4, d1
-	jsr DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	tst.l d5
 	beq.w bad
-	tst.l Fib.EntryType(a3)
+	tst.l dos.Fib.EntryType(a3)
 	bpl.w bad
-	move.l Fib.Bytes(a3), FileInfo.Bytes(a5)
-	move.l Fib.Days(a3), FileInfo.Days(a5)
-	move.l Fib.Minutes(a3), FileInfo.Minutes(a5)
-	move.l Fib.Ticks(a3), FileInfo.Ticks(a5)
+	move.l dos.Fib.Bytes(a3), FileInfo.Bytes(a5)
+	move.l dos.Fib.Days(a3), FileInfo.Days(a5)
+	move.l dos.Fib.Minutes(a3), FileInfo.Minutes(a5)
+	move.l dos.Fib.Ticks(a3), FileInfo.Ticks(a5)
 	moveq #0, d0
 	bra.w done
 bad
@@ -126,24 +90,24 @@ loadBounded	.block
 	jsr memory.reserveExact
 	bne.w bad
 	move.l a4, d1
-	move.l #OLD_FILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, d7
 	beq.w bad
 	move.l memory.Block.Pointer(a5), d4
 	move.l d6, d5
-	moveq #DOS_READ, d0
+	moveq #dos.READ, d0
 	bsr.w transfer
 	bne.w closeBad
 	move.l d7, d1
 	lea 16(sp), a0
 	move.l a0, d2
 	moveq #1, d3
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bne.w closeBad
 	move.l d7, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w bad
 	move.l d6, memory.Block.Used(a5)
@@ -151,7 +115,7 @@ loadBounded	.block
 	bra.w done
 closeBad
 	move.l d7, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 bad
 	moveq #1, d0
 done
@@ -235,15 +199,15 @@ temporary
 	bsr.w discardTemporary
 	bne.w bad
 	move.l sp, d1
-	move.l #NEW_FILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, d7
 	beq.w bad
-	moveq #DOS_WRITE, d0
+	moveq #dos.WRITE, d0
 	bsr.w transfer
 	move.l d0, d6
 	move.l d7, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w discard
 	tst.l d6
@@ -262,23 +226,23 @@ temporary
 	bra.w publish
 replace
 	move.l a4, d1
-	jsr DOS_DELETE(a6)
+	jsr dos.DELETE(a6)
 	tst.l d0
 	bne.w publish
-	jsr DOS_IOERR(a6)
-	cmpi.l #OBJECT_NOT_FOUND, d0
+	jsr dos.IOERR(a6)
+	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w discard
 publish
 	move.l sp, d1
 	move.l a4, d2
-	jsr DOS_RENAME(a6)
+	jsr dos.RENAME(a6)
 	tst.l d0
 	beq.w discard
 	moveq #0, d0
 	bra.w done
 discard
 	move.l sp, d1
-	jsr DOS_DELETE(a6)
+	jsr dos.DELETE(a6)
 bad
 	moveq #1, d0
 done
@@ -297,8 +261,8 @@ ensureDirectory	.block
 	; Keep the path byte-addressable and align only DOS Examine's FIB view.
 	lea PATH_BYTES(sp), a5
 	move.l a5, d2
-	addq.l #FIB_ALIGNMENT-1, d2
-	andi.l #-FIB_ALIGNMENT, d2
+	addq.l #dos.FIB_ALIGNMENT-1, d2
+	andi.l #-dos.FIB_ALIGNMENT, d2
 	movea.l d2, a5
 	movea.l a2, a6
 	movea.l sp, a3
@@ -333,28 +297,28 @@ scan
 component
 	clr.b (a4)
 	move.l a3, d1
-	moveq #READ_LOCK, d2
-	jsr DOS_LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	tst.l d0
 	bne.w examine
-	jsr DOS_IOERR(a6)
-	cmpi.l #OBJECT_NOT_FOUND, d0
+	jsr dos.IOERR(a6)
+	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
 	move.l a3, d1
-	jsr DOS_CREATE_DIR(a6)
+	jsr dos.CREATE_DIR(a6)
 	tst.l d0
 	beq.w bad
 examine
 	move.l d0, d7
 	move.l d7, d1
 	move.l a5, d2
-	jsr DOS_EXAMINE(a6)
+	jsr dos.EXAMINE(a6)
 	move.l d0, d6
 	move.l d7, d1
-	jsr DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	tst.l d6
 	beq.w bad
-	tst.l Fib.EntryType(a5)
+	tst.l dos.Fib.EntryType(a5)
 	ble.w bad
 	tst.b d5
 	beq.w good
@@ -386,7 +350,7 @@ discardTemporary	.block
 	tst.l d0
 	bne.w bad
 	move.l a0, d1
-	jsr DOS_DELETE(a6)
+	jsr dos.DELETE(a6)
 	tst.l d0
 	beq.w bad
 good
@@ -400,21 +364,21 @@ done
 	rts
 	.bend  ; discardTemporary
 
-; A0=path,A6=DOS. D0/CCR=0 only when DOS reports OBJECT_NOT_FOUND.
+; A0=path,A6=DOS. D0/CCR=0 only when DOS reports dos.OBJECT_NOT_FOUND.
 ; Clobbers D1/D2; preserves A0.
 absent	.block
 	move.l a0, -(sp)
 	move.l a0, d1
-	moveq #READ_LOCK, d2
-	jsr DOS_LOCK(a6)
+	moveq #dos.READ_LOCK, d2
+	jsr dos.LOCK(a6)
 	tst.l d0
 	beq.w missing
 	move.l d0, d1
-	jsr DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	bra.w bad
 missing
-	jsr DOS_IOERR(a6)
-	cmpi.l #OBJECT_NOT_FOUND, d0
+	jsr dos.IOERR(a6)
+	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
 	moveq #0, d0
 	movea.l (sp)+, a0

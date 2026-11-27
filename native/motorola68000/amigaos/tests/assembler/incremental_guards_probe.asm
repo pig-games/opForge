@@ -4,7 +4,7 @@
 	.module opforge.tests.assembler.incremental_guards_probe
 	.cpu 68020
 	.use opforge.platform.memory as memory
-	.use opforge.platform.library_vectors as vectors
+	.use amigaos.exec as exec
 	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.modules.image as moduleImage
 	.use opforge.assembler.modules.assembly_interface as assemblyInterface
@@ -179,7 +179,7 @@ finish
 	movea.l 4.w, a6
 	lea DosName, a1
 	moveq #0, d0
-	jsr vectors.EXEC_OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w done
 	movea.l d0, a6
@@ -189,7 +189,7 @@ finish
 	jsr resultIo.writeExact
 	movea.l a6, a1
 	movea.l 4.w, a6
-	jsr vectors.EXEC_CLOSE_LIBRARY(a6)
+	jsr exec.CLOSE_LIBRARY(a6)
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l Result+4, d0

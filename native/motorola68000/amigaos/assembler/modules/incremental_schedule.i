@@ -137,12 +137,12 @@ done
 scheduleReadable	.block
 	movem.l d1-d2, -(sp)
 	move.l a0, d1
-	move.l #CACHE_DOS_OLD_FILE, d2
-	.cacheDos CACHE_DOS_OPEN
+	move.l #dos.MODE_OLD_FILE, d2
+	.cacheDos dos.OPEN
 	tst.l d0
 	beq.w bad
 	move.l d0, d1
-	.cacheDos CACHE_DOS_CLOSE
+	.cacheDos dos.CLOSE
 	tst.l d0
 	beq.w bad
 	moveq #0, d0

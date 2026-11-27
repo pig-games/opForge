@@ -4,6 +4,7 @@
 
 	.module opforge.assembler.source.file_data
 	.cpu 68020
+	.use amigaos.dos as dos
 	.use opforge.assembler.source.records as source
 	.use opforge.platform.memory as memory
 	.include "../../debug/memory_telemetry.i"
@@ -20,7 +21,6 @@ Context	.long ?
 	.endstruct
 FRAME_BYTES = Frame.Context+4
 IO_BYTES = 4096
-DOS_READ = -42
 	.priv
 State	.struct
 Prefix	.res 12  ; nine possible header/label bytes; keep stack storage aligned
@@ -73,7 +73,7 @@ read
 	move.l a0, d2
 	move.l #IO_BYTES, d3
 	.MEMORY_INPUT_READ
-	jsr DOS_READ(a6)
+	jsr dos.READ(a6)
 	movea.l (sp)+, a6
 	tst.l d0
 	bmi.w bad

@@ -39,12 +39,13 @@ ASSEMBLER_IMPORTS = {
 OWNER_IMPORTS = {
     f"{NATIVE_ROOT}/cli/entry.asm": frozenset({
         "opforge.assembler.driver", "opforge.cli.arguments", "opforge.cli.input",
-        "opforge.cli.target",
+        "opforge.cli.target", "amigaos.exec", "amigaos.dos",
     }),
     f"{NATIVE_ROOT}/packages/loader.asm": frozenset({
         "opforge.packages.catalog", "opforge.packages.format",
         "opforge.packages.names", "opforge.packages.validation",
         "opforge.platform.digest", "opforge.platform.memory", "opforge.debug.memory_profile",
+        "amigaos.dos",
     }),
 }
 

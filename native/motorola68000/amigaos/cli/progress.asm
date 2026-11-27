@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.cli.progress
 	.module opforge.cli.progress
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos as dos
 	.pub
 PREPARING = 0
 PROCESSING = 1
@@ -15,11 +17,6 @@ LINKED = 8
 PREPARED = 9
 LABEL_BYTES = 256
 BUFFER_BYTES = 384
-DateStamp	.struct
-Days	.long ?
-Minutes	.long ?
-Ticks	.long ?
-	.endstruct
 Frame	.struct
 DosBase	.long ?
 Enabled	.word ?
@@ -28,17 +25,12 @@ Started	.long ?
 Active	.word ?
 ActiveReserved	.word ?
 Label	.res LABEL_BYTES
-Stamp	.res DateStamp.Ticks+4
+Stamp	.res dos.DATE_STAMP_BYTES
 Buffer	.res BUFFER_BYTES
 Decimal	.res 12
 	.endstruct
 FRAME_BYTES = Frame.Decimal+12
 	.priv
-DATE_STAMP = -192
-FIND_TASK = -294
-WRITE = -48
-PR_CES = 224
-PR_COS = 160
 TICKS_SECOND = 50
 TICKS_MINUTE = 3000
 MINUTES_DAY = 1440
@@ -132,13 +124,13 @@ tick	.block
 	lea Frame.Stamp(a5), a0
 	move.l a0, d1
 	movea.l Frame.DosBase(a5), a6
-	jsr DATE_STAMP(a6)
+	jsr dos.DATE_STAMP(a6)
 	lea Frame.Stamp(a5), a0
-	move.l DateStamp.Days(a0), d2
+	move.l dos.DateStamp.Days(a0), d2
 	mulu.l #MINUTES_DAY, d2
-	add.l DateStamp.Minutes(a0), d2
+	add.l dos.DateStamp.Minutes(a0), d2
 	mulu.l #TICKS_MINUTE, d2
-	move.l DateStamp.Ticks(a0), d0
+	move.l dos.DateStamp.Ticks(a0), d0
 	add.l d2, d0
 	rts
 	.bend  ; tick
@@ -197,14 +189,14 @@ copy
 ; Clobbers D0-D3/A0-A1/A6/CCR; preserves A3/A5.
 emit	.block
 	suba.l a1, a1
-	movea.l 4.w, a6
-	jsr FIND_TASK(a6)
+	movea.l exec.BASE_ADDRESS.w, a6
+	jsr exec.FIND_TASK(a6)
 	tst.l d0
 	beq.w done
 	movea.l d0, a0
-	move.l PR_CES(a0), d1
+	move.l dos.PROCESS_ERROR_OUTPUT(a0), d1
 	bne.w handle
-	move.l PR_COS(a0), d1
+	move.l dos.PROCESS_OUTPUT(a0), d1
 	beq.w done
 handle
 	lea Frame.Buffer(a5), a0
@@ -212,7 +204,7 @@ handle
 	move.l a3, d3
 	sub.l d2, d3
 	movea.l Frame.DosBase(a5), a6
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 done
 	rts
 	.bend  ; emit

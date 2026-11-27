@@ -1338,7 +1338,9 @@ base in `A6` and call the first function with `jsr -30(a6)`. Additional
 functions are at `-36(a6)`, `-42(a6)`, and so on. Each function defines its
 argument and result registers. When finished, pass the base to
 `CloseLibrary`. The supplied lifecycle code shares one base across opens
-and defers an expunge until the last caller closes it.
+and defers an expunge until the last caller closes it. For callers,
+the [AmigaOS source modules](../native/motorola68000/amigaos/platform/libraries/README.md)
+provide named vectors and inline open and close segments.
 
 Select a library module as a build root to emit its `.library`. The Rust CLI
 can assemble the library and its caller in one invocation by selecting both

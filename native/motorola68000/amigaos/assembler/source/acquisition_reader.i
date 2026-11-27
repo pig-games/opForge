@@ -282,17 +282,17 @@ done
 ; A0=path,A6=State. D0=handle or zero. DOS only borrows its library base.
 openPath	.block
 	move.l a0, d1
-	move.l #OLD_FILE, d2
+	move.l #dos.MODE_OLD_FILE, d2
 	move.l a6, -(sp)
 	movea.l State.Settings+Request.Dos(a6), a6
-	jsr vectors.DOS_OPEN(a6)
+	jsr dos.OPEN(a6)
 	movea.l (sp)+, a6
 	rts
 	.bend  ; openPath
 closeHandle	.block
 	move.l a6, -(sp)
 	movea.l State.Settings+Request.Dos(a6), a6
-	jsr vectors.DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	movea.l (sp)+, a6
 	rts
 	.bend  ; closeHandle

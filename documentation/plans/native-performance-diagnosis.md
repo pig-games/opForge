@@ -1918,3 +1918,24 @@ or 2 MiB fit. Follow [product status](native-runtime-reset.md), the
 [deferred quality assessment](native-structural-evolution.md#deferred-adversarial-decisions)
 when selecting new work. No source code or new optimization is authorized by
 these notes.
+
+## A6000 release baseline with numeric template lookup
+
+The qualified same-module template fallback composes existing lexical paths
+and looks up the result in the active binding namespace. This removes the
+text composition on this fallback while preserving declaration and owner checks.
+
+On 27 November 2026 the quiet A6000 Shell pair assembled the same 348-file
+self-host input with external packages and `-D OPFORGE_NATIVE_68080`.
+
+| Build | Cold | Warm |
+| --- | ---: | ---: |
+| Scalar control | 289 s | 9 s |
+| Numeric template lookup | 284 s | 10 s |
+
+Both builds matched the live Rust Hunk oracle, and all 222 OFMs matched
+between builds. Guest clocks had one-second resolution. The promoted build
+uses the scalar 68080 block-copy implementation. The AMMX scanner and the
+later cache-admission experiments remain in their experiment branches.
+The measured bootstrap SHA-256 was
+`c49d61c52601390a23bafed6819efe5eccf10de4806bb8593163fd0a28d2488f`.

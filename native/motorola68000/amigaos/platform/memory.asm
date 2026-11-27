@@ -5,11 +5,11 @@
 	.use opforge.platform.library_vectors as vectors
 .ifdef OPFORGE_NATIVE_68080
 	.use opforge.platform.copy_68080 as bulk
-COPY_GROWTH .macro
+COPY_GROWTH	.macro
 	jsr bulk.disjoint
 .endmacro
 .else
-COPY_GROWTH .macro
+COPY_GROWTH	.macro
 copy
 	move.b (a0)+, (a1)+
 	subq.l #1, d2

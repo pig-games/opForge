@@ -561,14 +561,36 @@ lookupModuleTemplate	.block
 	moveq #0, d6
 	move.w records.Entry.Length(a4), d6
 	beq.w missing
-	.VIEW_NAME a6, a4, a2, ViewFrame.Name1, a6, missing
 	moveq #0, d3
 	move.w MODULE_STATE+modules.State.Active(a6), d3
 	beq.w missing
-	bsr.w composeOwner
+	subq.w #1, d3
+	.VIEW_READ a6, d3, a3, ViewFrame.Entry3, a6, missing
+	; Append the existing qualified suffix below the active module path.
+	lea layout.LEXICAL_STATE(a6), a0
+	move.l records.Entry.Name(a4), d0
+	jsr lexical.namePath
 	bne.w missing
-	bsr.w lookup
+	move.l d1, d7
+	move.l records.Entry.Name(a3), d0
+	jsr lexical.namePath
 	bne.w missing
+	move.l d1, d2
+	move.l d7, d0
+	moveq #0, d1
+	jsr lexical.rebase
+	bne.w missing
+	tst.l d1
+	beq.w missing
+	move.l d1, d0
+	moveq #0, d1
+	move.w layout.State.BindingNamespace(a6), d1
+	jsr lexical.lookupPath
+	bne.w missing
+	tst.l d1
+	beq.w missing
+	subq.l #1, d1
+	.VIEW_READ a6, d1, a3, ViewFrame.Entry3, a6, missing
 	btst #records.TEMPLATE_DECLARED_BIT, records.Entry.TemplateFlags+1(a3)
 	beq.w missing
 	move.w MODULE_STATE+modules.State.Active(a6), d0

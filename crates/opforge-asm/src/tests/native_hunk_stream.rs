@@ -477,8 +477,8 @@ fn native_linklib_matches_rust_fs_uae() {
         ".output \"app.hunk\",format=hunk,sections=entry,pointers\n.endmodule\n",
     );
     const BRIDGE: &str = concat!(
-        ".module bridge\n.cpu 68020\n.linklib \"lib/arith.lib\" as math\n",
-        ".section bridge_code,kind=code\n.pub\nrun .block\n jsr math.answer\n rts\n.bend\n.endsection\n.endmodule\n",
+        ".module bridge\n.cpu 68020\n.linklib \"lib/arith.lib\", answer=arith.answer\n",
+        ".section bridge_code,kind=code\n.pub\nrun .block\n jsr answer\n rts\n.bend\n.endsection\n.endmodule\n",
     );
     const IMPORTED: &str = concat!(
         ".module main\n.cpu 68020\n.use bridge\n.section entry,kind=code\n",
@@ -487,8 +487,8 @@ fn native_linklib_matches_rust_fs_uae() {
     );
     const CLASSIC: &str = concat!(
         ".module main\n.cpu 68020\n.linklib \"lib/arith.lib\"\n",
-        ".linklib \"lib/foreign.lib\"\n.section entry,kind=code\n",
-        " jsr foreign.Get\n rts\n.endsection\n",
+        ".linklib \"lib/foreign.lib\", answer=\"Get\"\n.section entry,kind=code\n",
+        " jsr answer\n rts\n.endsection\n",
         ".output \"app.hunk\",format=hunk,sections=entry\n.endmodule\n",
     );
 
@@ -534,7 +534,6 @@ fn native_linklib_matches_rust_fs_uae() {
     fs::write(root.0.join("lib/foreign.lib"), &classic).unwrap();
     let modules = scratch();
     fs::create_dir_all(modules.0.join("lib")).unwrap();
-    fs::write(modules.0.join("bridge.asm"), BRIDGE).unwrap();
     fs::write(modules.0.join("lib/arith.lib"), &archive).unwrap();
     let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
 
@@ -546,7 +545,13 @@ fn native_linklib_matches_rust_fs_uae() {
     };
     let aliased = namespaced(" as arith");
     let shorthand = namespaced("");
-    for (name, source, command, module_root, archive_path, count) in [
+    let namespaced_bridge = BRIDGE
+        .replace(", answer=arith.answer", " as math")
+        .replace("jsr answer", "jsr math.answer");
+    let namespaced_classic = CLASSIC
+        .replace(r#", answer="Get""#, "")
+        .replace("jsr answer", "jsr foreign.Get");
+    for (name, source, command, bridge, archive_path, count) in [
         (
             "direct",
             DIRECT,
@@ -575,7 +580,15 @@ fn native_linklib_matches_rust_fs_uae() {
             "module",
             IMPORTED,
             "Work:main.asm -M Work:modules -P Work:cpu-support --quiet",
-            Some(modules.0.as_path()),
+            Some(BRIDGE),
+            "modules/lib/arith.lib",
+            6,
+        ),
+        (
+            "module-namespace",
+            IMPORTED,
+            "Work:main.asm -M Work:modules -P Work:cpu-support --quiet",
+            Some(namespaced_bridge.as_str()),
             "modules/lib/arith.lib",
             6,
         ),
@@ -587,10 +600,21 @@ fn native_linklib_matches_rust_fs_uae() {
             "lib/arith.lib",
             2,
         ),
+        (
+            "classic-namespace",
+            &namespaced_classic,
+            "Work:main.asm -P Work:cpu-support --quiet",
+            None,
+            "lib/arith.lib",
+            2,
+        ),
     ] {
+        if let Some(bridge) = bridge {
+            fs::write(modules.0.join("bridge.asm"), bridge).unwrap();
+        }
         let main = root.0.join("main.asm");
         fs::write(&main, source).unwrap();
-        assemble(&main, module_root);
+        assemble(&main, bridge.map(|_| modules.0.as_path()));
         let oracle = fs::read(root.0.join("app.hunk")).unwrap();
         assert_eq!(&oracle[8..12], &count.to_be_bytes());
         assert!(!oracle
@@ -606,13 +630,13 @@ fn native_linklib_matches_rust_fs_uae() {
                 bytes: &archive,
             },
         ];
-        if module_root.is_some() {
+        if let Some(bridge) = bridge {
             files.push(OpforgeNativeCliGuestFile {
                 relative_path: "modules/bridge.asm",
-                bytes: BRIDGE.as_bytes(),
+                bytes: bridge.as_bytes(),
             });
         }
-        if name == "classic" {
+        if name.starts_with("classic") {
             files.push(OpforgeNativeCliGuestFile {
                 relative_path: "lib/foreign.lib",
                 bytes: &classic,

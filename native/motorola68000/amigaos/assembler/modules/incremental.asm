@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.assembler.modules.incremental
 	.module opforge.assembler.modules.incremental
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.modules.configuration_program as cfg
 	.use opforge.platform.memory as memory
 	.use opforge.platform.digest as digest

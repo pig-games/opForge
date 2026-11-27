@@ -4,7 +4,7 @@
 
 	.module opforge.assembler.source.file_data
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.source.records as source
 	.use opforge.platform.memory as memory
 	.include "../../debug/memory_telemetry.i"

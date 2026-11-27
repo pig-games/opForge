@@ -4,7 +4,7 @@
 	.cpu 68020
 	.use amigaos.timer as timer
 	.use amigaos.exec as exec
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 TOKEN_OPCODE_COUNT = 21
 TOKEN_OPCODE_MAX = TOKEN_OPCODE_COUNT-1
 STAGE_COUNT = 7

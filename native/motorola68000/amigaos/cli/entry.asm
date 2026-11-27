@@ -3,7 +3,7 @@
 	.module opforge.cli.entry
 	.cpu 68020
 	.use amigaos.exec as exec
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.driver as app
 	.use opforge.cli.arguments as args
 	.use opforge.cli.input as input

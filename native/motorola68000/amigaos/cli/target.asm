@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.cli.target
 	.module opforge.cli.target
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.cli.arguments as args
 	.use opforge.assembler.source.line_input as lines
 	.use opforge.vm.tkvm.runtime as tokenizer

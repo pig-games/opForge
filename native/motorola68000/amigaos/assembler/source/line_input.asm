@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.assembler.source.line_input
 	.module opforge.assembler.source.line_input
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.include "../../debug/memory_telemetry.i"
 	.pub
 

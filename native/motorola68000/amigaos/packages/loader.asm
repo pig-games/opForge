@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.packages.loader
 	.module opforge.packages.loader
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.packages.catalog as catalog
 	.use opforge.packages.format as package
 	.use opforge.packages.names as names

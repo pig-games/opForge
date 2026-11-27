@@ -7,7 +7,8 @@ The modules have no opForge runtime dependencies.
 | Module | Interface |
 | --- | --- |
 | `amigaos.exec` | ExecBase, the vectors used by Native opForge, and inline `openLibrary` and `closeLibrary` segments |
-| `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib` and `DateStamp` |
+| `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib`, `DateStamp` and a public `base` slot |
+| `amigaos.dos.interface` | DOS declarations for callers that already own their library base pointer |
 | `amigaos.timer` | `ReadEClock`, the EClock unit and request size, and `EClockVal` |
 | `amigaos.calls` | The `.call` macro for modules that export a base and vector offsets |
 

@@ -849,7 +849,14 @@ fn amigaos_library_calls_match_explicit_instructions_fs_uae() {
     let workspace = workspace_root();
     let modules = workspace.join(AMIGAOS_MODULES);
     let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
-    let sources = ["calls.asm", "dos.asm", "exec.asm", "timer.asm"].map(|name| {
+    let sources = [
+        "calls.asm",
+        "dos.asm",
+        "dos_declarations.i",
+        "exec.asm",
+        "timer.asm",
+    ]
+    .map(|name| {
         (
             format!("libraries/{name}"),
             fs::read(modules.join(name)).unwrap(),

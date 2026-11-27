@@ -8,7 +8,7 @@
 	.use opforge.tests.assembler.lexical_store_probe as lexical
 	.use opforge.tests.assembler.lexical_names_probe as names
 	.use amigaos.exec as exec
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.priv
 EXEC_BASE = 4
 MODE_NEWFILE = 1006

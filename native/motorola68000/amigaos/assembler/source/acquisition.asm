@@ -25,7 +25,7 @@
 	.use opforge.packages.format as package
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.macro_runtime as parser
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.platform.memory as memory
 	.include "../../debug/hotspot_telemetry.i"
 	.include "../../debug/capture_telemetry.i"

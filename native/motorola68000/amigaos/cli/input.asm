@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.cli.input
 	.module opforge.cli.input
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.cli.arguments as args
 	.pub
 OK = 0

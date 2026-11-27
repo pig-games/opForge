@@ -131,7 +131,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
 const PATCH: &str = r#".module patch
 .cpu 68020
 .use amigaos.exec as exec
-.use amigaos.dos as dos
+.use amigaos.dos.interface as dos
 DOS_SEEK = -66 ; DOS seek is used only by this test helper
 .section entry,kind=code
 entry .block

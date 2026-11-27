@@ -9,7 +9,7 @@
 .endif
 	.cpu 68020
 	.use amigaos.exec as exec
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.prepare.frontend as frontend

@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.assembler.output.io
 	.module opforge.assembler.output.io
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.pub
 Frame	.struct
 Path	.long ?

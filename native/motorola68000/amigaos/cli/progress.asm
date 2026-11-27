@@ -3,7 +3,7 @@
 	.module opforge.cli.progress
 	.cpu 68020
 	.use amigaos.exec as exec
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.pub
 PREPARING = 0
 PROCESSING = 1

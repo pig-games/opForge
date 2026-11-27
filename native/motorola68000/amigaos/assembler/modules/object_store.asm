@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.assembler.modules.object_store
 	.module opforge.assembler.modules.object_store
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.platform.files as files
 	.use opforge.platform.memory as memory
 	.pub

@@ -17,7 +17,7 @@
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.lexical_store as lexical
 	.use opforge.assembler.symbols.binding_records as records
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.symbols.imports as imports
 	.use opforge.assembler.source.paths as paths
 	.include "../../debug/capture_telemetry.i"

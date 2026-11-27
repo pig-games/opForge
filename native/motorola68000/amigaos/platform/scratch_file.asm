@@ -2,7 +2,7 @@
 ; @opforge-owner: opforge.platform.scratch_file
 	.module opforge.platform.scratch_file
 	.cpu 68020
-	.use amigaos.dos as dos
+	.use amigaos.dos.interface as dos
 	.pub
 Context	.struct
 Dos	.long ?

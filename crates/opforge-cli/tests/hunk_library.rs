@@ -63,14 +63,7 @@ fn library_metadata_follows_the_selected_build_roots() {
         .windows(b"arith.answer".len())
         .any(|name| name == b"arith.answer"));
 
-    // HUNK_UNIT caller has one code section and a REF32 to arith.answer.
-    let caller = [
-        0x3e7u32, 0, 0x3e9, 2, 0x4eb90000, 0x00004e75, 0x3ef, 0x81000003, 0x61726974, 0x682e616e,
-        0x73776572, 1, 2, 0, 0x3f2,
-    ]
-    .into_iter()
-    .flat_map(u32::to_be_bytes)
-    .collect::<Vec<_>>();
+    let caller = arith_caller();
     fs::write(root.join("caller.o"), &caller).unwrap();
     let link = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_opforge"))
@@ -106,4 +99,53 @@ fn library_metadata_follows_the_selected_build_roots() {
     let output = link(&["--library", "arith.lib", "-o", "caller.o"]);
     assert!(!output.status.success(), "{output:?}");
     assert_eq!(fs::read(root.join("caller.o")).unwrap(), caller);
+}
+
+fn arith_caller() -> Vec<u8> {
+    // HUNK_UNIT caller has one code section and a REF32 to arith.answer.
+    [
+        0x3e7u32, 0, 0x3e9, 2, 0x4eb90000, 0x00004e75, 0x3ef, 0x81000003, 0x61726974, 0x682e616e,
+        0x73776572, 1, 2, 0, 0x3f2,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect()
+}
+
+#[test]
+fn split_library_includes_only_members_reachable_from_the_caller() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(
+        root.join("arith.asm"),
+        include_bytes!("../../opforge-asm/tests/fixtures/hunk_split_library.asm"),
+    )
+    .unwrap();
+    fs::write(root.join("caller.o"), arith_caller()).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(&["arith.asm"]);
+    run(&[
+        "link",
+        "caller.o",
+        "--library",
+        "arith.lib",
+        "-o",
+        "app.hunk",
+    ]);
+    let archive = fs::read(root.join("arith.lib")).unwrap();
+    let app = fs::read(root.join("app.hunk")).unwrap();
+    let contains =
+        |bytes: &[u8], marker: &[u8]| bytes.windows(marker.len()).any(|window| window == marker);
+    assert!(contains(&archive, b"arith.unused"));
+    assert!(!contains(&app, b"arith.unused"));
+    assert!(!contains(&app, &[0x70, 99])); // unused member's MOVEQ
+    assert_eq!(&app[8..12], &5u32.to_be_bytes()); // caller plus entry, helper, data and BSS
+    assert!(contains(&app, &[0, 0, 0, 17, 0, 0, 0, 42]));
 }

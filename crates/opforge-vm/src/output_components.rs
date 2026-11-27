@@ -102,6 +102,14 @@ pub(crate) fn build_linker_output_payload_via_registry(
     sections: &HashMap<String, SectionState>,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     let component = resolve_output_component(&output.format_id)?;
+    if output.format() != Some(LinkerOutputFormat::HunkLibrary)
+        && output.option("members").is_some()
+    {
+        return Err(ArtifactBuildError::new(
+            ".output members requires format=hunklib",
+            Some(output.path.clone()),
+        ));
+    }
     if component != BuiltinOutputComponent::Hunk && output.option("debug").is_some() {
         return Err(ArtifactBuildError::new(
             ".output debug requires format=hunk",

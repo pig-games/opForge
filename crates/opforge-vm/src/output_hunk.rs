@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_model::{
@@ -32,13 +32,26 @@ pub(crate) fn build_hunk_library_output_payload(
     sections: &HashMap<String, SectionState>,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     for key in output.options.keys() {
-        if key != "sections" {
+        if !matches!(key.as_str(), "sections" | "members") {
             return Err(ArtifactBuildError::new(
                 format!("format=hunklib does not support {key}"),
                 Some(output.path.clone()),
             ));
         }
     }
+    let split = if output.option("members").is_none() {
+        false
+    } else if output
+        .option_text("members")
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("sections"))
+    {
+        true
+    } else {
+        return Err(ArtifactBuildError::new(
+            "format=hunklib supports members=sections",
+            Some(output.path.clone()),
+        ));
+    };
     if output.option_text_list("sections").is_none() {
         return Err(ArtifactBuildError::new(
             "format=hunklib requires explicit sections",
@@ -47,7 +60,7 @@ pub(crate) fn build_hunk_library_output_payload(
     }
     let input = collect_hunk_output_input(output, sections)?;
     let name = output.path.rsplit(['/', '\\', ':']).next().unwrap_or("");
-    crate::output_hunk_library::build_hunk_library_payload(&input, name)
+    crate::output_hunk_library::build_hunk_library_payload(&input, name, split)
 }
 
 fn validate_hunk_options(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildError> {
@@ -305,8 +318,17 @@ pub(crate) fn append_relocation_hunks(
     segment: &HunkSegmentInput,
     all_segments: &[HunkSegmentInput],
 ) -> Result<(), ArtifactBuildError> {
+    let groups = group_relocations(segment, all_segments)?;
+    append_relocation_groups(bytes, groups, &segment.name)
+}
+
+pub(crate) fn group_relocations(
+    segment: &HunkSegmentInput,
+    all_segments: &[HunkSegmentInput],
+) -> Result<BTreeMap<usize, Vec<u32>>, ArtifactBuildError> {
+    let mut groups = BTreeMap::<usize, Vec<u32>>::new();
     if segment.fixups.is_empty() {
-        return Ok(());
+        return Ok(groups);
     }
 
     let payload_len = u32::try_from(segment.initialized_bytes.len()).map_err(|_| {
@@ -316,7 +338,6 @@ pub(crate) fn append_relocation_hunks(
         )
     })?;
 
-    let mut grouped_offsets: HashMap<u32, Vec<u32>> = HashMap::new();
     for fixup in &segment.fixups {
         if !fixup.source_section.eq_ignore_ascii_case(&segment.name) {
             return Err(ArtifactBuildError::new(
@@ -355,28 +376,35 @@ pub(crate) fn append_relocation_hunks(
                 Some(segment.name.clone()),
             ));
         }
-        grouped_offsets
-            .entry(u32::try_from(target_index).unwrap_or(u32::MAX))
-            .or_default()
-            .push(fixup.offset);
+        groups.entry(target_index).or_default().push(fixup.offset);
     }
 
-    let mut grouped_entries: Vec<(u32, Vec<u32>)> = grouped_offsets.into_iter().collect();
-    grouped_entries.sort_by_key(|(target_index, _)| *target_index);
-
-    push_be_u32(bytes, HUNK_RELOC32);
-    for (target_index, mut offsets) in grouped_entries {
+    for offsets in groups.values_mut() {
         offsets.sort_unstable();
+    }
+    Ok(groups)
+}
+
+pub(crate) fn append_relocation_groups(
+    bytes: &mut Vec<u8>,
+    groups: BTreeMap<usize, Vec<u32>>,
+    section_name: &str,
+) -> Result<(), ArtifactBuildError> {
+    if groups.is_empty() {
+        return Ok(());
+    }
+    push_be_u32(bytes, HUNK_RELOC32);
+    for (target_index, offsets) in groups {
         push_be_u32(
             bytes,
             u32::try_from(offsets.len()).map_err(|_| {
                 ArtifactBuildError::new(
                     "format=hunk relocation count exceeds supported range",
-                    Some(segment.name.clone()),
+                    Some(section_name.to_owned()),
                 )
             })?,
         );
-        push_be_u32(bytes, target_index);
+        push_be_u32(bytes, u32::try_from(target_index).unwrap_or(u32::MAX));
         for offset in offsets {
             push_be_u32(bytes, offset);
         }

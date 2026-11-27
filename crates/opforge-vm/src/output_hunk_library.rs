@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_hunk::{
-    append_relocation_hunks, append_segment_body, hunk_kind_word, longword_count, padded_byte_len,
-    push_be_u32,
+    append_relocation_groups, append_segment_body, group_relocations, hunk_kind_word,
+    longword_count, padded_byte_len, push_be_u32,
 };
 use crate::output_model::{
     HunkMemoryType, HunkOutputInput, LinkerOutputRelocationDisposition, SectionKind,
@@ -47,11 +47,12 @@ fn intern(
     Ok(offset)
 }
 
-/// One indexed translation unit. Definitions and names live only in HUNK_INDEX.
+/// Indexed translation units. Definitions live only in HUNK_INDEX.
 /// RKRM DOS §11.7; the size word before index hunk type is also read by vlink.
 pub(crate) fn build_hunk_library_payload(
     input: &HunkOutputInput,
     unit_name: &str,
+    split: bool,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     if input.segments.is_empty() || unit_name.is_empty() {
         return Err(invalid("requires a named, nonempty translation unit"));
@@ -60,16 +61,12 @@ pub(crate) fn build_hunk_library_payload(
         return Err(invalid("requires known relocation disposition"));
     }
     let count = word(input.segments.len())?;
-    let mut strings = vec![0];
-    let mut offsets = BTreeMap::from([(String::new(), 0)]);
-    let unit_offset = intern(&mut strings, &mut offsets, unit_name)?;
     let mut names = BTreeSet::new();
     let mut exports = BTreeSet::new();
     for segment in &input.segments {
         if !names.insert(segment.name.to_ascii_lowercase()) {
             return Err(invalid("requires unique section names"));
         }
-        intern(&mut strings, &mut offsets, &segment.name)?;
         if segment.source_lines.is_some() || segment.memory_type == HunkMemoryType::Slow {
             return Err(invalid("does not support debug lines or slow memory"));
         }
@@ -102,51 +99,105 @@ pub(crate) fn build_hunk_library_payload(
                         "export offset exceeds section or 16-bit index range",
                     ));
                 }
-                intern(&mut strings, &mut offsets, name)?;
             }
         }
     }
-    if exports.is_empty() {
-        return Err(invalid("requires at least one export"));
+    let anchor = exports
+        .first()
+        .ok_or_else(|| invalid("requires at least one export"))?;
+    let aliases = if split {
+        input
+            .segments
+            .iter()
+            .map(|section| format!("{anchor}:{}", section.name))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let mut strings = vec![0];
+    let mut offsets = BTreeMap::from([(String::new(), 0)]);
+    let mut body = Vec::new();
+    let mut records = Vec::new();
+    if !split {
+        push_word(&mut records, intern(&mut strings, &mut offsets, unit_name)?);
+        push_word(&mut records, 0);
+        push_word(&mut records, count);
+    }
+    for (slot, segment) in input.segments.iter().enumerate() {
+        let section_offset = intern(&mut strings, &mut offsets, &segment.name)?;
+        if split {
+            push_word(&mut records, section_offset);
+            push_word(&mut records, word(body.len() / 4)?);
+            push_word(&mut records, 1);
+        }
+        append_segment_body(&mut body, segment, true)?;
+        let mut groups = group_relocations(segment, &input.segments)?;
+        push_word(&mut records, section_offset);
+        push_word(
+            &mut records,
+            longword_count(segment.allocation_size_bytes)? as u16,
+        );
+        push_word(
+            &mut records,
+            (hunk_kind_word(segment.kind) | (segment.memory_type.segment_bits() >> 16)) as u16,
+        );
+        if split {
+            let local = groups
+                .remove(&slot)
+                .map(|offsets| (0, offsets))
+                .into_iter()
+                .collect();
+            append_relocation_groups(&mut body, local, &segment.name)?;
+            push_word(&mut records, word(groups.len())?);
+            if !groups.is_empty() {
+                push_be_u32(&mut body, 0x3ef); // HUNK_EXT
+                for (target, fields) in groups {
+                    let alias = &aliases[target];
+                    push_word(&mut records, intern(&mut strings, &mut offsets, alias)?);
+                    let words = padded_byte_len(alias.len())? / 4;
+                    push_be_u32(&mut body, 0x8100_0000 | words as u32); // EXT_REF32
+                    body.extend_from_slice(alias.as_bytes());
+                    body.resize(body.len() + words * 4 - alias.len(), 0);
+                    push_be_u32(&mut body, fields.len() as u32);
+                    for offset in fields {
+                        push_be_u32(&mut body, offset);
+                    }
+                }
+                push_be_u32(&mut body, 0);
+            }
+        } else {
+            append_relocation_groups(&mut body, groups, &segment.name)?;
+            push_word(&mut records, 0);
+        }
+        push_be_u32(&mut body, 0x3f2); // HUNK_END
+        push_word(
+            &mut records,
+            word(segment.symbols.as_ref().map_or(0, BTreeMap::len) + usize::from(split))?,
+        );
+        if let Some(symbols) = &segment.symbols {
+            for (name, value) in symbols {
+                push_word(&mut records, intern(&mut strings, &mut offsets, name)?);
+                push_word(&mut records, *value as u16);
+                push_word(&mut records, 1); // EXT_DEF: section-relative definition.
+            }
+        }
+        if split {
+            // A reserved name for the section base leaves each encoded addend intact.
+            push_word(
+                &mut records,
+                intern(&mut strings, &mut offsets, &aliases[slot])?,
+            );
+            push_word(&mut records, 0);
+            push_word(&mut records, 1);
+        }
     }
     if strings.len() % 2 != 0 {
         strings.push(0);
     }
-    let string_size = word(strings.len())?;
-    let mut body = Vec::new();
     let mut index = Vec::new();
-    push_word(&mut index, string_size);
+    push_word(&mut index, word(strings.len())?);
     index.extend_from_slice(&strings);
-    push_word(&mut index, unit_offset);
-    // Offsets are longwords from the first byte of HUNK_LIB's payload.
-    push_word(&mut index, 0);
-    push_word(&mut index, count);
-    for segment in &input.segments {
-        append_segment_body(&mut body, segment, true)?;
-        append_relocation_hunks(&mut body, segment, &input.segments)?;
-        push_be_u32(&mut body, 0x3f2); // HUNK_END
-        push_word(&mut index, offsets[&segment.name]);
-        push_word(
-            &mut index,
-            longword_count(segment.allocation_size_bytes)? as u16,
-        );
-        push_word(
-            &mut index,
-            (hunk_kind_word(segment.kind) | (segment.memory_type.segment_bits() >> 16)) as u16,
-        );
-        push_word(&mut index, 0); // No external references in this bounded writer.
-        push_word(
-            &mut index,
-            word(segment.symbols.as_ref().map_or(0, BTreeMap::len))?,
-        );
-        if let Some(symbols) = &segment.symbols {
-            for (name, value) in symbols {
-                push_word(&mut index, offsets[name]);
-                push_word(&mut index, *value as u16);
-                push_word(&mut index, 1); // EXT_DEF: section-relative definition.
-            }
-        }
-    }
+    index.extend_from_slice(&records);
     index.resize(padded_byte_len(index.len())?, 0);
     let mut bytes = Vec::new();
     push_be_u32(&mut bytes, 0x3fa); // HUNK_LIB
@@ -187,7 +238,7 @@ mod tests {
 
     #[test]
     fn indexed_unit_has_stripped_body_and_complete_index() {
-        let bytes = build_hunk_library_payload(&input(), "unit").unwrap();
+        let bytes = build_hunk_library_payload(&input(), "unit", false).unwrap();
         let mut expected = Vec::new();
         for value in [0x3fa, 4, 0x4000_03e9, 1, 0x4e75_0000, 0x3f2, 0x3fb, 12] {
             push_be_u32(&mut expected, value);
@@ -210,12 +261,12 @@ mod tests {
             .as_mut()
             .unwrap()
             .insert("outside".into(), 3);
-        assert!(build_hunk_library_payload(&value, "unit").is_err());
+        assert!(build_hunk_library_payload(&value, "unit", false).is_err());
         let mut value = input();
         value.segments[0].allocation_size_bytes = 4;
-        assert!(build_hunk_library_payload(&value, "unit").is_err());
+        assert!(build_hunk_library_payload(&value, "unit", false).is_err());
         let mut value = input();
         value.segments[0].symbols = None;
-        assert!(build_hunk_library_payload(&value, "unit").is_err());
+        assert!(build_hunk_library_payload(&value, "unit", false).is_err());
     }
 }

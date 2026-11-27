@@ -1,5 +1,11 @@
 # opForge v0.9.7 Release Notes
 
+## Unreleased changes
+
+- The Rust assembler accepts `debug=line` and `debug=full` on source Hunk
+  outputs. Use these options for source-line and qualified-symbol breakpoints
+  in PUAE.
+
 ## Scope
 
 This release is centered on the Motorola 68000-family expansion that landed on

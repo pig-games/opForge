@@ -1913,11 +1913,17 @@ qualified_share={:.2}%",
             section.hunk_relocation_compatible = true;
             section.hunk_fixup_error = None;
             section.output_fixups.clear();
+            section.hunk_debug = None;
             section.emitted = false;
         }
         if uses_implicit_hunk_code_section {
             Self::seed_implicit_hunk_code_section(&mut asm_line);
         }
+        Self::enable_hunk_debug(
+            &self.root_metadata.linker_outputs,
+            self.block_relayout.as_deref(),
+            &mut asm_line.layout.sections,
+        );
         self.image = ImageStore::new();
 
         let mut addr: u32 = 0;
@@ -2393,6 +2399,7 @@ qualified_share={:.2}%",
             let bytes = source_section.bytes.clone();
             let size = source_section.max_pc;
             let fixups = source_section.output_fixups.clone();
+            let debug = source_section.hunk_debug.clone();
             let relocation_free = source_section.relocation_free_certified;
             let hunk_compatible = source_section.hunk_relocation_compatible;
             let hunk_error = source_section.hunk_fixup_error.clone();
@@ -2454,6 +2461,21 @@ qualified_share={:.2}%",
                 })?;
                 target_section.output_fixups.push(fixup);
             }
+            if let (Some(source), Some(target)) = (debug, &mut target_section.hunk_debug) {
+                for (file, mut lines) in source.lines {
+                    for line in &mut lines {
+                        line.offset += base_offset;
+                    }
+                    target.lines.entry(file).or_default().append(&mut lines);
+                }
+                if let (Some(source), Some(target)) = (source.symbols, &mut target.symbols) {
+                    target.extend(
+                        source
+                            .into_iter()
+                            .map(|(name, offset)| (name, offset + base_offset)),
+                    );
+                }
+            }
             target_section.relocation_free_certified &= relocation_free;
             target_section.hunk_relocation_compatible &= hunk_compatible;
             if target_section.hunk_fixup_error.is_none() {
@@ -2472,6 +2494,32 @@ qualified_share={:.2}%",
         self.qualified_reachability_profile.apply_section_maps_time += started_at.elapsed();
         self.qualified_reachability_profile.apply_section_maps_count += 1;
         Ok(())
+    }
+
+    fn enable_hunk_debug(
+        outputs: &[LinkerOutputDirective],
+        relayout: Option<&ReachableBlockRelayout>,
+        sections: &mut HashMap<String, SectionState>,
+    ) {
+        let implicit = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
+        for output in outputs {
+            let Some(mode) = output.hunk_debug_mode() else {
+                continue;
+            };
+            let names = output.option_text_list("sections").unwrap_or(&implicit);
+            for (name, section) in &mut *sections {
+                let target = relayout
+                    .and_then(|plan| plan.mapped_sections.get(name))
+                    .unwrap_or(name);
+                if !(names.contains(name) || names.contains(target)) {
+                    continue;
+                }
+                let debug = section.hunk_debug.get_or_insert_with(Default::default);
+                if mode == vm::output_model::HunkDebugMode::Full {
+                    debug.symbols.get_or_insert_with(Default::default);
+                }
+            }
+        }
     }
 
     pub fn hunk_output_relocation_disposition_for(

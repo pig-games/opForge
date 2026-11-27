@@ -15,6 +15,26 @@ pub enum SectionKind {
     Bss,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct HunkSourceLine {
+    pub line: u32,
+    pub offset: u32,
+}
+
+pub type HunkSourceLines = BTreeMap<String, Vec<HunkSourceLine>>;
+
+#[derive(Debug, Clone, Default)]
+pub struct HunkDebugInfo {
+    pub lines: HunkSourceLines,
+    pub symbols: Option<BTreeMap<String, u32>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkDebugMode {
+    Line,
+    Full,
+}
+
 #[derive(Debug, Clone)]
 pub struct SectionState {
     pub start_pc: u32,
@@ -33,6 +53,7 @@ pub struct SectionState {
     pub hunk_relocation_compatible: bool,
     pub hunk_fixup_error: Option<String>,
     pub output_fixups: Vec<OutputFixupRecord>,
+    pub hunk_debug: Option<Box<HunkDebugInfo>>,
 }
 
 impl Default for SectionState {
@@ -54,6 +75,7 @@ impl Default for SectionState {
             hunk_relocation_compatible: true,
             hunk_fixup_error: None,
             output_fixups: Vec::new(),
+            hunk_debug: None,
         }
     }
 }
@@ -425,6 +447,8 @@ pub struct HunkSegmentInput {
     pub allocation_size_bytes: u32,
     pub memory_type: HunkMemoryType,
     pub fixups: Vec<OutputFixupRecord>,
+    pub source_lines: Option<HunkSourceLines>,
+    pub symbols: Option<BTreeMap<String, u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -468,6 +492,21 @@ pub struct LinkerOutputDirective {
 }
 
 impl LinkerOutputDirective {
+    #[must_use]
+    pub fn hunk_debug_mode(&self) -> Option<HunkDebugMode> {
+        if self.format() != Some(LinkerOutputFormat::Hunk) {
+            return None;
+        }
+        let mode = self.option_text("debug")?;
+        if mode.eq_ignore_ascii_case("line") {
+            Some(HunkDebugMode::Line)
+        } else if mode.eq_ignore_ascii_case("full") {
+            Some(HunkDebugMode::Full)
+        } else {
+            None
+        }
+    }
+
     #[must_use]
     pub fn format(&self) -> Option<LinkerOutputFormat> {
         LinkerOutputFormat::from_format_id(&self.format_id)

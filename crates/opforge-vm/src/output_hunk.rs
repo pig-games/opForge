@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_model::{
-    HunkOutputInput, HunkSegmentInput, LinkerOutputDirective, LinkerOutputRelocationDisposition,
-    OutputFixupKind, SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
+    HunkDebugMode, HunkOutputInput, HunkSegmentInput, HunkSourceLines, LinkerOutputDirective,
+    LinkerOutputRelocationDisposition, OutputFixupKind, SectionKind, SectionState,
+    IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
 
 const HUNK_HEADER: u32 = 0x0000_03f3;
@@ -13,6 +14,8 @@ const HUNK_CODE: u32 = 0x0000_03e9;
 const HUNK_DATA: u32 = 0x0000_03ea;
 const HUNK_BSS: u32 = 0x0000_03eb;
 const HUNK_RELOC32: u32 = 0x0000_03ec;
+const HUNK_SYMBOL: u32 = 0x0000_03f0;
+const HUNK_DEBUG: u32 = 0x0000_03f1;
 const HUNK_END: u32 = 0x0000_03f2;
 
 pub(crate) fn build_hunk_output_payload(
@@ -25,6 +28,12 @@ pub(crate) fn build_hunk_output_payload(
 }
 
 fn validate_hunk_options(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildError> {
+    if output.option("debug").is_some() && output.hunk_debug_mode().is_none() {
+        return Err(ArtifactBuildError::new(
+            "format=hunk supports debug=line or debug=full",
+            Some(output.path.clone()),
+        ));
+    }
     for key in ["image", "fill", "loadaddr", "contiguous"] {
         if output.option(key).is_some() {
             return Err(ArtifactBuildError::new(
@@ -53,6 +62,7 @@ fn collect_hunk_output_input(
         ));
     };
 
+    let debug_mode = output.hunk_debug_mode();
     let mut segments = Vec::new();
     for section_name in section_names {
         let Some(section) = sections.get(section_name) else {
@@ -71,6 +81,10 @@ fn collect_hunk_output_input(
             continue;
         }
         let allocation_size_bytes = section.max_pc.max(section.bytes.len() as u32);
+        let debug = section
+            .hunk_debug
+            .as_deref()
+            .filter(|_| debug_mode.is_some());
         segments.push(HunkSegmentInput {
             name: section_name.clone(),
             kind: section.kind,
@@ -78,6 +92,12 @@ fn collect_hunk_output_input(
             allocation_size_bytes,
             memory_type: section.hunk_memory_type,
             fixups: section.output_fixups.clone(),
+            source_lines: debug.map(|info| info.lines.clone()),
+            symbols: if debug_mode == Some(HunkDebugMode::Full) {
+                debug.and_then(|info| info.symbols.clone())
+            } else {
+                None
+            },
         });
     }
 
@@ -159,10 +179,76 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
         {
             append_relocation_hunks(&mut bytes, segment, &input.segments)?;
         }
+        if let Some(symbols) = &segment.symbols {
+            if !symbols.is_empty() {
+                push_be_u32(&mut bytes, HUNK_SYMBOL);
+                for (name, offset) in symbols {
+                    let name_words = debug_name_words(name)?;
+                    push_be_u32(&mut bytes, name_words);
+                    append_debug_name(&mut bytes, name, name_words);
+                    push_be_u32(&mut bytes, *offset);
+                }
+                push_be_u32(&mut bytes, 0);
+            }
+        }
+        if let Some(lines) = &segment.source_lines {
+            append_line_debug_hunks(&mut bytes, lines)?;
+        }
         push_be_u32(&mut bytes, HUNK_END);
     }
 
     Ok(bytes)
+}
+
+fn append_line_debug_hunks(
+    bytes: &mut Vec<u8>,
+    files: &HunkSourceLines,
+) -> Result<(), ArtifactBuildError> {
+    for (file, lines) in files {
+        let overflow = || {
+            ArtifactBuildError::new(
+                "format=hunk LINE debug block exceeds supported size",
+                Some(file.clone()),
+            )
+        };
+        let name_words = debug_name_words(file)?;
+        let line_words = u32::try_from(lines.len())
+            .ok()
+            .and_then(|count| count.checked_mul(2))
+            .ok_or_else(overflow)?;
+        let payload_words = (3 + name_words)
+            .checked_add(line_words)
+            .ok_or_else(overflow)?;
+        push_be_u32(bytes, HUNK_DEBUG);
+        push_be_u32(bytes, payload_words);
+        push_be_u32(bytes, 0); // Offsets are relative to the start of this hunk.
+        bytes.extend_from_slice(b"LINE");
+        push_be_u32(bytes, name_words);
+        append_debug_name(bytes, file, name_words);
+        for line in lines {
+            push_be_u32(bytes, line.line);
+            push_be_u32(bytes, line.offset);
+        }
+    }
+    Ok(())
+}
+
+fn debug_name_words(name: &str) -> Result<u32, ArtifactBuildError> {
+    let bytes = u32::try_from(name.len())
+        .ok()
+        .and_then(|len| len.checked_add(1))
+        .ok_or_else(|| {
+            ArtifactBuildError::new(
+                "format=hunk debug name exceeds supported size",
+                None::<String>,
+            )
+        })?;
+    longword_count(bytes)
+}
+
+fn append_debug_name(bytes: &mut Vec<u8>, name: &str, words: u32) {
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.resize(bytes.len() + (words as usize * 4 - name.len()), 0);
 }
 
 fn append_relocation_hunks(

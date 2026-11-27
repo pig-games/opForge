@@ -1897,9 +1897,16 @@ impl<'a> AsmLine<'a> {
     fn track_section_symbol(&mut self, full_name: &str) {
         self.track_declaration_block_owner(full_name);
         if let Some(section_name) = self.layout.current_section.as_ref() {
-            if let Some(section) = self.layout.sections.get(section_name) {
+            if let Some(section) = self.layout.sections.get_mut(section_name) {
                 self.section_symbol_starts
                     .insert(full_name.to_string(), section.start_pc);
+                if let Some(symbols) = section
+                    .hunk_debug
+                    .as_mut()
+                    .and_then(|debug| debug.symbols.as_mut())
+                {
+                    symbols.insert(full_name.to_string(), section.pc);
+                }
             }
             self.layout
                 .section_symbol_sections
@@ -1960,6 +1967,25 @@ impl<'a> AsmLine<'a> {
                             let mut fixup = fixup.clone();
                             fixup.offset = offset;
                             section.output_fixups.push(fixup);
+                        }
+                        if let Some(debug) = section
+                            .hunk_debug
+                            .as_mut()
+                            .filter(|_| section.kind == SectionKind::Code)
+                        {
+                            let origin = self.binary_resources.as_ref().and_then(|resources| {
+                                resources.borrow().origin(self.current_line_num)
+                            });
+                            if let Some(origin) = origin.filter(|origin| !origin.is_generated()) {
+                                if let Some(file) = origin.file.filter(|file| !file.is_empty()) {
+                                    debug.lines.entry(file).or_default().push(
+                                        vm::output_model::HunkSourceLine {
+                                            line: origin.line,
+                                            offset: base_offset,
+                                        },
+                                    );
+                                }
+                            }
                         }
                         section.bytes.extend_from_slice(&self.bytes);
                     }

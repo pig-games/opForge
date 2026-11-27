@@ -1182,6 +1182,21 @@ and `hunk`. Library/object packaging over the module graph is not implemented in
 v0.1; requests such as `format=hunklib`, `format=hunk-object`, and
 `format=c64os-library` fail with an explicit unsupported-policy diagnostic.
 
+The Rust assembler can attach debugger information to a Hunk executable:
+
+```asm
+.output "build/tool.hunk", format=hunk, sections=code, data, debug=full
+```
+
+- `debug=line` records source file paths and physical line numbers for emitted
+  statements in code sections, including statements from included files.
+- `debug=full` adds section-relative labels in code, data and BSS. Use the
+  qualified symbol name for a debugger breakpoint, for example `main.worker`.
+- Omit `debug` for a plain executable. The option belongs to the source
+  `.output` directive.
+
+Keep the source files at their build paths for source breakpoints in PUAE.
+
 #### 3.10.1 Root input
 
 - `-i` accepts a **file** or **folder**.

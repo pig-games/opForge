@@ -25,8 +25,9 @@ Packed	.res source.MAX_LINE
 Source	.long ?
 SourceBytes	.long ?
 SpellingStart	.long ?
+ModuleScope	.word ?  ; negative for imported module source
 	.endstruct
-LEXICAL_BYTES = Lexical.SpellingStart+4
+LEXICAL_BYTES = Lexical.ModuleScope+2
 ; Complete semantic draft; no borrowed text or expression pointers survive.
 ; Sections are exact geometry slot references; final mapping is section-owned.
 Draft	.struct
@@ -270,7 +271,14 @@ format
 	lea HunkWord(pc), a1
 	move.l Work.ValueBytes(a6), d0
 	bsr.w wordEquals
+	beq.w executable
+	lea LibraryWord(pc), a1
+	move.l Work.ValueBytes(a6), d0
+	bsr.w wordEquals
 	bne.w bad
+	move.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
+	bra.w advanced
+executable
 	move.w #2, Draft.Format(a5)
 	bra.w advanced
 bin
@@ -417,6 +425,8 @@ ordinaryRequirements
 	beq.w bad
 	tst.w Draft.SectionCount(a5)
 	beq.w bad
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
+	beq.w library
 	cmpi.w #2, Draft.Format(a5)
 	beq.w hunk
 	tst.w Draft.Mode(a5)
@@ -431,6 +441,12 @@ loadPolicy
 	bne.w good
 	tst.l Work.LoadInvalid(a6)
 	bne.w bad
+	bra.w good
+library
+	cmpi.l #2, Work.KeyCount(a6)  ; format and sections
+	bne.w bad
+	move.w #2, Draft.Format(a5)
+	move.w #source.HUNK_LIBRARY_FORMAT, Draft.Mode(a5)
 	bra.w good
 hunk
 	move.l Work.Seen(a6), d0
@@ -867,6 +883,7 @@ NoneWord	.byte "none", 0
 BinWord	.byte "bin", 0
 PrgWord	.byte "prg", 0
 HunkWord	.byte "hunk", 0
+LibraryWord	.byte "hunklib", 0
 LineWord	.byte "line", 0
 FullWord	.byte "full", 0
 TrueWord	.byte "true", 0

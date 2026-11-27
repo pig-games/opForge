@@ -1178,7 +1178,7 @@ logical sections cannot yet share a mapped target; these cases report an error
 instead of emitting overlapping addresses.
 
 `.output` supports integrated executable payloads for `bin`, `prg`, and
-`hunk`. The Rust assembler also supports indexed Amiga static link libraries
+`hunk`. Rust and Native also support indexed Amiga static link libraries
 through `format=hunklib`.
 
 ```asm
@@ -1203,7 +1203,16 @@ alignment can be up to four bytes.
 
 Pass the archive to a Hunk linker such as vlink along with the caller object.
 The linker incorporates the member when the caller references one of its
-exports. Standalone `format=hunk-object` and `format=c64os-library` output
+exports. For example, with a caller object that imports `arith.answer`:
+
+```sh
+vlink -bamigahunk -Bstatic -o build/app.hunk caller.o build/arith.lib
+```
+
+An opForge build can also use the library module’s source through `.use` when
+producing an integrated executable. Consuming a prebuilt archive currently
+requires an external linker and a caller object with external references.
+Standalone `format=hunk-object` and `format=c64os-library` output
 remain reserved.
 
 The Rust and Native assemblers can attach debugger information to a Hunk executable.

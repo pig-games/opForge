@@ -258,3 +258,153 @@ fn guest_debug_paths(hunk: &[u8], root: &Path) -> Vec<u8> {
     result.extend_from_slice(&hunk[at..]);
     result
 }
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn native_hunk_library_matches_rust_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+
+    const SOURCE: &str = concat!(
+        ".module arith\n.cpu 68020\n.section support_code,kind=code\n.pub\n",
+        "answer .block\n lea table,a0\n move.l (a0),d0\n lea scratch,a1\n",
+        " move.l d0,(a1)\n rts\n.bend\n.endsection\n.priv\n",
+        ".section constants,kind=data\ntable .long 42\n.endsection\n",
+        ".section workspace,kind=bss\n.pub\nscratch .res byte,4\n.endsection\n",
+        ".output \"arith.lib\", format=hunklib, sections=support_code,constants,workspace\n",
+        ".endmodule\n",
+    );
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let root = scratch();
+    let input = root.0.join("arith.asm");
+    fs::write(&input, SOURCE).unwrap();
+    let cli = Cli::parse_from(["opforge", input.to_str().unwrap()]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    let oracle = fs::read(root.0.join("arith.lib")).unwrap();
+
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    let files = [OpforgeNativeCliGuestFile {
+        relative_path: "arith.asm",
+        bytes: SOURCE.as_bytes(),
+    }]
+    .into_iter()
+    .chain(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    )
+    .collect::<Vec<_>>();
+    let case = OpforgeNativeCliParityCase {
+        name: "hunk-library",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(SOURCE.as_bytes()),
+        command_template: Some("Work:arith.asm -P Work:cpu-support --quiet"),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/arith.lib",
+            rust_oracle: &oracle,
+        },
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(
+        run.protocol_completed && run.success,
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.exit_code, Some(0));
+    if let Some(path) = std::env::var_os("OPFORGE_NATIVE_HUNK_LIBRARY_CAPTURE") {
+        fs::write(
+            path,
+            &run.captured_artifacts[&PathBuf::from("Work/arith.lib")],
+        )
+        .unwrap();
+    }
+
+    // Importing the same module as source leaves library production to its own
+    // build root. The caller deliberately selects a different Hunk order.
+    const CALLER: &str = concat!(
+        ".module main\n.cpu 68020\n.use arith\n.section entry,kind=code\n",
+        " jsr arith.answer\n rts\n.endsection\n",
+        ".output \"app.hunk\", format=hunk, sections=entry,support_code,constants,workspace\n",
+        ".endmodule\n",
+    );
+    let input = root.0.join("main.asm");
+    fs::write(&input, CALLER).unwrap();
+    let cli = Cli::parse_from([
+        "opforge",
+        input.to_str().unwrap(),
+        "-M",
+        root.0.to_str().unwrap(),
+    ]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    let app = fs::read(root.0.join("app.hunk")).unwrap();
+    let guest_files = [
+        OpforgeNativeCliGuestFile {
+            relative_path: "main.asm",
+            bytes: CALLER.as_bytes(),
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "modules/arith.asm",
+            bytes: SOURCE.as_bytes(),
+        },
+    ]
+    .into_iter()
+    .chain(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    )
+    .collect::<Vec<_>>();
+    let caller = OpforgeNativeCliParityCase {
+        name: "hunk-library-imported-source",
+        source_override: Some(CALLER.as_bytes()),
+        command_template: Some("Work:main.asm -M Work:modules -P Work:cpu-support --quiet"),
+        extra_guest_files: &guest_files,
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/app.hunk",
+            rust_oracle: &app,
+        },
+        ..case
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace_root(), &caller, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(
+        run.protocol_completed && run.success,
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.exit_code, Some(0));
+}

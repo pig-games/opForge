@@ -5184,6 +5184,7 @@ sourceReady
 	move.l d1, outputMetadata.Lexical.SourceBytes(a2)
 	move.l d2, outputMetadata.Lexical.SpellingStart(a2)
 	move.l a5, outputMetadata.Lexical.Frontend(a2)
+	move.w Frame.MetadataScope(a5), outputMetadata.Lexical.ModuleScope(a2)
 	move.l #outputDescriptors, outputMetadata.Lexical.Describe(a2)
 	lea TOKENS(a6), a0
 	move.l a0, outputMetadata.Lexical.Tokens(a2)

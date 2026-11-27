@@ -554,6 +554,17 @@ flatSyntax
 prepared
 	tst.l d0
 	bne.w bad
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
+	bne.w writeDraft
+	movea.l d6, a0
+	movea.l State.OutputLexical(a0), a0
+	tst.w outputMetadata.Lexical.ModuleScope(a0)
+	bpl.w writeDraft
+	move.b #source.RECORD_HEADER_BYTES-1, source.RecordHeader.Length(a5)
+	clr.b source.RecordHeader.Flags(a5)
+	moveq #0, d0
+	bra.w done
+writeDraft
 	movea.l a5, a0
 	movea.l a6, a1
 	movea.l sp, a2

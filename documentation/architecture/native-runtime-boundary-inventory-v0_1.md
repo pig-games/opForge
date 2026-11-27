@@ -367,11 +367,11 @@ Imports: `opforge.assembler.layout.sections`, `opforge.assembler.layout.hunk_pla
 
 Source: `native/motorola68000/amigaos/assembler/output/hunk_image.asm`
 
-Entry: `validate`. Static routines: 3. Possible imports: 0. Section declarations: `code`.
+Entry: `validate`. Static routines: 4. Possible imports: 0. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
-Routines: `validate`, `measure`, `countTarget`.
+Routines: `validate`, `validateLibrary`, `measure`, `countTarget`.
 
 Imports: (none).
 
@@ -535,13 +535,13 @@ Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`,
 
 Source: `native/motorola68000/amigaos/assembler/output/artifacts.asm`
 
-Entry: `configure`. Static routines: 29. Possible imports: 24. Section declarations: `code`.
+Entry: `configure`. Static routines: 30. Possible imports: 25. Section declarations: `code`.
 
 Literal include closure (8 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/output/artifact_map.i`, `native/motorola68000/amigaos/assembler/output/artifact_exports.i`, `native/motorola68000/amigaos/assembler/output/artifact_flat.i`, `native/motorola68000/amigaos/assembler/output/artifact_bins.i`, `native/motorola68000/amigaos/assembler/output/artifact_listing.i`, `native/motorola68000/amigaos/assembler/output/artifact_hunk.i`.
 
-Routines: `configure`, `write`, `finish`, `transport`, `writeAll`, `writeSelected`, `writeFixed`, `reserveStream`, `writeRecords`, `recordView`, `writeMap`, `readMapRow`, `writeExportedSections`, `writeFlatArtifact`, `projectFlatRelocs`, `reverseRelocBytes`, `writeFlat`, `writeSourceFlat`, `configureFlat`, `streamFlat`, `writeMetadataBins`, `writeListing`, `listingSymbolName`, `listingNext`, `writeHunk`, `selectOutput`, `collectRelocs`, `collectHunkInfo`, `appendHunkSymbols`.
+Routines: `configure`, `write`, `finish`, `transport`, `writeAll`, `writeSelected`, `writeFixed`, `reserveStream`, `writeRecords`, `recordView`, `writeMap`, `readMapRow`, `writeExportedSections`, `writeFlatArtifact`, `projectFlatRelocs`, `reverseRelocBytes`, `writeFlat`, `writeSourceFlat`, `configureFlat`, `streamFlat`, `writeMetadataBins`, `writeListing`, `listingSymbolName`, `listingNext`, `writeHunk`, `selectOutput`, `collectRelocs`, `collectHunkInfo`, `appendHunkSymbols`, `collectLibraryIndex`.
 
-Imports: `opforge.assembler.layout.assembly`, `opforge.assembler.layout.sections`, `opforge.assembler.source.records`, `opforge.assembler.output.hunk_image`, `opforge.assembler.output.hunk_stream`, `opforge.assembler.output.hunk_debug`, `opforge.assembler.output.map_geometry`, `opforge.assembler.output.map_text`, `opforge.assembler.output.listing_text`, `opforge.assembler.output.ordinal_sort`, `opforge.assembler.source.listing_rows`, `opforge.platform.paged_store`, `opforge.assembler.output.symbol_rows`, `opforge.assembler.prepare.geometry_names`, `opforge.assembler.output.plan`, `opforge.assembler.output.io`, `opforge.assembler.output.records`, `opforge.assembler.output.spans`, `opforge.assembler.output.flat`, `opforge.assembler.prepare.metadata`, `opforge.assembler.output.metadata`, `opforge.platform.files`, `opforge.platform.memory`, `opforge.debug.memory_profile`.
+Imports: `opforge.assembler.layout.assembly`, `opforge.assembler.layout.sections`, `opforge.assembler.source.records`, `opforge.assembler.output.hunk_image`, `opforge.assembler.output.hunk_stream`, `opforge.assembler.output.hunk_debug`, `opforge.assembler.output.hunk_library`, `opforge.assembler.output.map_geometry`, `opforge.assembler.output.map_text`, `opforge.assembler.output.listing_text`, `opforge.assembler.output.ordinal_sort`, `opforge.assembler.source.listing_rows`, `opforge.platform.paged_store`, `opforge.assembler.output.symbol_rows`, `opforge.assembler.prepare.geometry_names`, `opforge.assembler.output.plan`, `opforge.assembler.output.io`, `opforge.assembler.output.records`, `opforge.assembler.output.spans`, `opforge.assembler.output.flat`, `opforge.assembler.prepare.metadata`, `opforge.assembler.output.metadata`, `opforge.platform.files`, `opforge.platform.memory`, `opforge.debug.memory_profile`.
 
 ## `opforge.assembler.modules.interfaces`
 

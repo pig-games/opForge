@@ -11,8 +11,19 @@ writeHunk	.block
 	move.l a2, hunk_stream.Frame.Source(a1)
 	move.l memory.Block.Pointer(a0), hunk_stream.Frame.Buffer(a1)
 	move.l #STREAM_BYTES, hunk_stream.Frame.Capacity(a1)
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
+	bne.w executable
+	bsr.w collectLibraryIndex
+	bne.w bad
+	lea State.HunkStream(a6), a0
+	movea.l State.HunkLibraryIndex+memory.Block.Pointer(a6), a1
+	move.l State.HunkLibraryIndex+memory.Block.Used(a6), d1
+	jsr hunk_stream.beginLibrary
+	bra.w started
+executable
 	movea.l a1, a0
 	jsr hunk_stream.begin
+started
 	bne.w bad
 	lea State.OutputWrite(a6), a0
 	move.l State.SelectedOutputPath(a6), output_io.Frame.Path(a0)
@@ -81,6 +92,12 @@ part
 	moveq #0, d1
 	move.w sections.SectionSlot.Kind(a2), d1
 	move.l sections.SectionSlot.Used(a2), d2
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
+	bne.w skipEmpty
+	cmpi.l #4, sections.SectionSlot.Align(a2)
+	bhi.w badSelect
+	bra.w keepPart
+skipEmpty
 	cmpi.w #3, d1
 	beq.w keepPart
 	tst.l d2
@@ -120,7 +137,9 @@ nextPart
 serialize
 	bsr.w collectRelocs
 	bne.w badSelect
-	tst.w State.SelectedHunkDebug(a6)
+	tst.w State.SelectedHunkMode(a6)
+	beq.w frame
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
 	beq.w frame
 	bsr.w collectHunkInfo
 	bne.w badSelect
@@ -244,10 +263,11 @@ done
 ; D0/CCR=status, other registers preserved.
 collectHunkInfo	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	cmpi.w #source.HUNK_DEBUG_FULL, State.SelectedHunkDebug(a6)
+	cmpi.w #source.HUNK_DEBUG_FULL, State.SelectedHunkMode(a6)
 	bne.w encode
 	tst.w State.HunkSymbolsReady(a6)
 	bne.w encode
+	moveq #0, d0
 	bsr.w appendHunkSymbols
 	bne.w done
 	move.w #1, State.HunkSymbolsReady(a6)
@@ -265,7 +285,7 @@ part
 	moveq #0, d0
 	move.b (a3)+, d0
 	moveq #0, d1
-	move.w State.SelectedHunkDebug(a6), d1
+	move.w State.SelectedHunkMode(a6), d1
 	jsr hunkInfo.encode
 	bne.w done
 	move.l d4, hunk.Part.DebugData(a4)
@@ -293,9 +313,11 @@ done
 
 ; Use existing final declaration occurrences. An address label anchors itself;
 ; scalar values, aliases and ambient addresses have no Hunk symbol record.
-; A6=State. D0/CCR=status; other registers preserved.
+; A6=State,D0=0 for debugger symbols, nonzero for public library labels.
+; D0/CCR=status; other registers preserved.
 appendHunkSymbols	.block
 	movem.l d1-d7/a0-a5, -(sp)
+	move.l d0, d5
 	movea.l State.Options+Request.SymbolRows(a6), a5
 	move.l a5, d0
 	beq.w bad
@@ -313,6 +335,11 @@ next
 	move.l d6, d1
 	jsr symbolRows.raw
 	bne.w bad
+	tst.l d5
+	beq.w addressLabel
+	btst #symbolRows.PUBLIC_BIT, symbolRows.Row.Flags+3(a1)
+	beq.w advance
+addressLabel
 	move.l symbolRows.Row.Id(a1), d0
 	cmp.l symbolRows.Row.AnchorId(a1), d0
 	bne.w advance
@@ -337,6 +364,16 @@ symbol
 	movea.l a2, a1
 	moveq #0, d2
 	lea State.HunkDebugRows(a6), a0
+	tst.l d5
+	beq.w append
+	lea State.SlotToPart(a6), a3
+	moveq #0, d4
+	move.b 0(a3, d0.w), d4
+	cmpi.w #$ff, d4
+	beq.w advance
+	move.l d4, d0
+	lea State.HunkLibraryRows(a6), a0
+append
 	jsr hunkInfo.append
 	bne.w done
 advance
@@ -352,3 +389,63 @@ done
 	tst.l d0
 	rts
 	.bend  ; appendHunkSymbols
+
+; A6=artifact State. Build a bounded archive index from selected layout views.
+; D0/CCR=status; other registers preserved.
+collectLibraryIndex	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	lea -hunk.MAX_SEGMENTS*8(sp), sp
+	clr.l State.HunkLibraryRows+memory.Block.Used(a6)
+	clr.l State.HunkLibraryIndex+memory.Block.Used(a6)
+	moveq #1, d0
+	bsr.w appendHunkSymbols
+	bne.w done
+	movea.l sp, a4
+	lea State.PartSlots(a6), a5
+	move.l State.HunkFrame+hunk.Frame.Count(a6), d7
+	beq.w bad
+names
+	moveq #0, d0
+	move.b (a5)+, d0
+	mulu.w #geometryNames.ROW_BYTES, d0
+	lea State.GeometryNames+geometryNames.Snapshot.Rows(a6), a1
+	adda.l d0, a1
+	lea State.GeometryNames+geometryNames.Snapshot.Bank(a6), a0
+	jsr geometryNames.view
+	bne.w done
+	move.l a0, (a4)+
+	move.l d1, (a4)+
+	subq.l #1, d7
+	bne.w names
+	movea.l State.SelectedOutputPath(a6), a4
+	movea.l a4, a5
+basename
+	move.b (a5)+, d0
+	beq.w extent
+	cmpi.b #':', d0
+	beq.w separator
+	cmpi.b #'/', d0
+	beq.w separator
+	cmpi.b #92, d0
+	bne.w basename
+separator
+	movea.l a5, a4
+	bra.w basename
+extent
+	move.l a5, d1
+	sub.l a4, d1
+	subq.l #1, d1
+	lea State.HunkLibraryIndex(a6), a0
+	lea State.HunkFrame(a6), a1
+	lea State.HunkLibraryRows(a6), a2
+	movea.l sp, a3
+	jsr hunkLibrary.build
+	bra.w done
+bad
+	moveq #1, d0
+done
+	lea hunk.MAX_SEGMENTS*8(sp), sp
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; collectLibraryIndex

@@ -135,7 +135,7 @@ fillNext
 	bne.w fill
 	movea.l Context.Scratch+memory.Block.Pointer(a6), a0
 	move.l Context.Count(a6), d0
-	lea compare(pc), a1
+	lea compareRows(pc), a1
 	jsr ordering.sort
 	bne.w bad
 	; Measure all bytes before reserving destination storage.
@@ -336,7 +336,8 @@ zero
 
 ; Sort callback: row pointers in D1/D2; symbols first, exact names then original
 ; row address. Address tie-break preserves producer order for equal file paths.
-compare	.block
+	.pub
+compareRows	.block
 	movem.l d1-d2/a1-a2, -(sp)
 	movea.l d1, a1
 	movea.l d2, a2
@@ -365,7 +366,8 @@ good
 	moveq #0, d0
 	movem.l (sp)+, d1-d2/a1-a2
 	rts
-	.bend  ; compare
+	.bend  ; compareRows
+	.priv
 
 ; D1/D2=row pointers. D3=unsigned lexicographic name comparison; others preserved.
 compareNames	.block

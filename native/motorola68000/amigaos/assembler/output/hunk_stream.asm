@@ -16,8 +16,11 @@ Cursor	.long ?
 Remaining	.long ?
 Emitted	.long ?
 Expected	.long ?
+LibraryIndex	.long ?  ; zero selects executable streaming
+LibraryBytes	.long ?
+LibraryBodyBytes	.long ?
 	.endstruct
-FRAME_BYTES = Frame.Expected+4
+FRAME_BYTES = Frame.LibraryBodyBytes+4
 MIN_CAPACITY = 64
 ITEM = 0
 END = 1
@@ -35,6 +38,7 @@ STATE_DONE = 9
 STATE_FAILED = 10
 STATE_DEBUG = 11
 STATE_DEBUG_PAYLOAD = 12
+STATE_LIBRARY_INDEX = 13
 	.section code, kind=code
 	.pub
 ; A0=Frame. D0/CCR=0 success, ERROR failure; other registers preserved.
@@ -43,6 +47,26 @@ STATE_DEBUG_PAYLOAD = 12
 ; Buffer must not alias either frame, the parts, fixups, debug blocks or payloads. All input
 ; fields and borrowed bytes remain stable until END; frame state is private.
 begin	.block
+	clr.l Frame.LibraryIndex(a0)
+	bra.w beginCommon
+	.bend  ; begin
+
+; A0=Frame, A1=borrowed preencoded HUNK_INDEX (tag and length included),
+; D1=byte count. Other registers preserved; D0/CCR=0 or ERROR.
+; Index contents are caller-validated and remain stable until END.
+beginLibrary	.block
+	cmpa.l #0, a1
+	beq.w invalidIndex
+	move.l a1, Frame.LibraryIndex(a0)
+	move.l d1, Frame.LibraryBytes(a0)
+	bra.w beginCommon
+invalidIndex
+	move.l #STATE_FAILED, Frame.State(a0)
+	moveq #ERROR, d0
+	rts
+	.bend  ; beginLibrary
+	.priv
+beginCommon	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
 	move.l #STATE_FAILED, Frame.State(a4)
@@ -64,11 +88,46 @@ begin	.block
 	btst #0, d0
 	bne.w bad
 	movea.l d0, a0
+	tst.l Frame.LibraryIndex(a4)
+	beq.w executable
+	move.l Frame.LibraryIndex(a4), d0
+	btst #0, d0
+	bne.w bad
+	move.l Frame.LibraryBytes(a4), d1
+	cmpi.l #8, d1
+	blo.w bad
+	cmpi.l #$7ffffffc, d1
+	bhi.w bad
+	move.l d1, d2
+	andi.l #3, d2
+	bne.w bad
+	add.l d1, d0
+	bcs.w bad
+	movea.l Frame.LibraryIndex(a4), a1
+	cmpi.l #hunk.HUNK_INDEX, (a1)
+	bne.w bad
+	subq.l #8, d1
+	lsr.l #2, d1
+	cmp.l 4(a1), d1
+	bne.w bad
+	jsr hunk.validateLibrary
+	bra.w validated
+executable
 	jsr hunk.validate
+validated
 	tst.l d0
 	bne.w bad
 	movea.l Frame.Source(a4), a0
-	move.l hunk.Frame.Used(a0), Frame.Expected(a4)
+	move.l hunk.Frame.Used(a0), d1
+	tst.l Frame.LibraryIndex(a4)
+	beq.w expected
+	move.l d1, Frame.LibraryBodyBytes(a4)
+	addq.l #8, d1
+	bcs.w bad
+	add.l Frame.LibraryBytes(a4), d1
+	bcs.w bad
+expected
+	move.l d1, Frame.Expected(a4)
 	move.l hunk.Frame.Segments(a0), Frame.Segment(a4)
 	clr.l Frame.Index(a4)
 	move.l #STATE_HEADER, Frame.State(a4)
@@ -80,7 +139,8 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; begin
+	.bend  ; beginCommon
+	.pub
 
 ; Generator ABI: A0=Frame; D0/CCR=ITEM, END or ERROR. ITEM returns A0=data,
 ; D1=nonzero bytes, valid until the next call. Other registers preserved.
@@ -96,6 +156,8 @@ next	.block
 	movea.l Frame.Buffer(a4), a3
 dispatch
 	move.l Frame.State(a4), d0
+	cmpi.l #STATE_LIBRARY_INDEX, d0
+	beq.w libraryIndex
 	cmpi.l #STATE_HEADER, d0
 	beq.w header
 	cmpi.l #STATE_SEGMENT, d0
@@ -120,6 +182,15 @@ dispatch
 	beq.w finish
 	bra.w bad
 header
+	tst.l Frame.LibraryIndex(a4)
+	beq.w executableHeader
+	move.l #hunk.HUNK_LIB, (a3)+
+	move.l Frame.LibraryBodyBytes(a4), d0
+	lsr.l #2, d0
+	move.l d0, (a3)+
+	move.l #STATE_SEGMENT, Frame.State(a4)
+	bra.w metadata
+executableHeader
 	move.l #hunk.HUNK_HEADER, (a3)+
 	clr.l (a3)+
 	move.l hunk.Frame.Count(a5), d2
@@ -156,6 +227,8 @@ segmentSize
 	move.l d0, (a3)+
 	bra.w metadata
 payload
+	tst.l Frame.Remaining(a4)
+	beq.w padding
 	movea.l Frame.Cursor(a4), a0
 	move.l Frame.Remaining(a4), d1
 	cmpi.l #$7ffffffc, d1
@@ -266,6 +339,15 @@ segmentEnd
 	cmp.l hunk.Frame.Count(a5), d0
 	blo.w metadata
 	move.l #STATE_DONE, Frame.State(a4)
+	tst.l Frame.LibraryIndex(a4)
+	beq.w metadata
+	move.l #STATE_LIBRARY_INDEX, Frame.State(a4)
+	bra.w metadata
+libraryIndex
+	movea.l Frame.LibraryIndex(a4), a0
+	move.l Frame.LibraryBytes(a4), d1
+	move.l #STATE_DONE, Frame.State(a4)
+	bra.w yieldItem
 metadata
 	movea.l Frame.Buffer(a4), a0
 	move.l a3, d1

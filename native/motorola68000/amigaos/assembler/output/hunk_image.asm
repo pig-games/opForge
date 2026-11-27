@@ -26,6 +26,8 @@ Offset	.long ?  ; byte offset of an initialized absolute longword
 SEGMENT_BYTES = Part.DebugBytes+4
 FIXUP_BYTES = Reloc.Offset+4
 MAX_SEGMENTS = 16
+HUNK_LIB = $3fa
+HUNK_INDEX = $3fb
 HUNK_HEADER = $3f3
 HUNK_CODE = $3e9
 HUNK_DATA = $3ea
@@ -45,6 +47,7 @@ validate	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
 	clr.l Frame.Used(a4)
+	suba.l a3, a3
 	bsr.w measure
 	bne.w done
 	move.l d1, Frame.Used(a4)
@@ -53,6 +56,21 @@ done
 	tst.l d0
 	rts
 	.bend  ; validate
+; A0=Frame. Measure library body (without LIB header or INDEX).
+; Same status/preservation contract as validate; indexed sizes are 16-bit longs.
+validateLibrary	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a4
+	clr.l Frame.Used(a4)
+	movea.l #1, a3
+	bsr.w measure
+	bne.w done
+	move.l d1, Frame.Used(a4)
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; validateLibrary
 	.priv
 
 ; Validate the complete input and measure with checked 32-bit arithmetic.
@@ -65,11 +83,17 @@ measure	.block
 	movea.l Frame.Segments(a4), a5
 	move.l a5, d0
 	beq.w bad
+	cmpa.l #0, a3
+	bne.w libraryHeader
 	cmpi.w #1, Part.Kind(a5)
 	bne.w bad
 	move.l d7, d1
 	lsl.l #2, d1
 	addi.l #20, d1  ; header, names terminator, range and table
+	bra.w measuredHeader
+libraryHeader
+	moveq #0, d1
+measuredHeader
 	moveq #0, d6
 segment
 	movea.l a5, a6
@@ -84,11 +108,25 @@ segment
 	lsr.l #2, d3
 	cmpi.l #$3fffffff, d3
 	bhi.w bad
+	cmpa.l #0, a3
+	beq.w sizeValid
+	cmpi.l #$ffff, d3
+	bhi.w bad
+	tst.l Part.DebugBytes(a6)
+	bne.w bad
+sizeValid
 	move.l Part.Used(a6), d4
 	cmpi.w #3, d2
 	beq.w bss
 	cmp.l Part.Size(a6), d4
 	bhi.w bad
+	cmpa.l #0, a3
+	beq.w executablePayload
+	cmp.l Part.Size(a6), d4
+	bne.w bad
+	tst.l d4
+	beq.w payload
+executablePayload
 	tst.l d4
 	beq.w bad  ; empty initialized sections are filtered by the caller
 	tst.l Part.Data(a6)

@@ -156,6 +156,11 @@ mapRequested
 	ori.w #1<<MAP_SYMBOLS_BIT, State.GeometryRequests(a4)
 	bra.w build
 selectStart
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, outputMetadata.Draft.Mode(a5)
+	bne.w lineInfo
+	ori.w #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT), State.GeometryRequests(a4)
+	bra.w beginSelection
+lineInfo
 	tst.w outputMetadata.Draft.Mode(a5)
 	beq.w beginSelection
 	ori.w #1<<HUNK_LINES_BIT, State.GeometryRequests(a4)

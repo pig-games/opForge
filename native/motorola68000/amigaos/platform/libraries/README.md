@@ -9,7 +9,7 @@ The modules have no opForge runtime dependencies.
 | `amigaos.exec` | ExecBase, the vectors used by Native opForge, and inline `openLibrary` and `closeLibrary` segments |
 | `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib` and `DateStamp` |
 | `amigaos.timer` | `ReadEClock`, the EClock unit and request size, and `EClockVal` |
-| `amigaos.calls` | The `LIBCALL` statement and `.call` macro for modules that export a base and vector offsets |
+| `amigaos.calls` | The `.call` macro for modules that export a base and vector offsets |
 
 ```sh
 opforge app.asm -M native/motorola68000/amigaos/platform/libraries
@@ -20,21 +20,20 @@ in `A1` and its minimum version in `D0` to `.exec.openLibrary`. Check the
 returned base in `D0` before saving it. Each successful open has a matching
 close.
 
-Selectively import `LIBCALL` for the statement form or `call` for the
-macro form. Pass the import alias and the vector name. Both emit a
-`movea.l` from the module's
-public `base` into `A6`, followed by a `jsr` through that vector. Set the
-arguments and read the results according to the library's calling convention.
+Import `call` and pass the library's import alias and the vector name. The
+macro emits a `movea.l` from the module's public `base` into `A6`, followed
+by a `jsr` through that vector. Set the arguments and read the results
+according to the library's calling convention.
 Each call reloads `A6`, so calls to different open libraries can interleave.
 
 ```asm
     .use amigaos.exec as exec
     .use amigaos.dos as dos
-    .use amigaos.calls (call, LIBCALL)
+    .use amigaos.calls (call)
 
     ; After a successful OpenLibrary for dos.library, save its returned base.
     move.l d0, dos.base
-    LIBCALL dos, OUTPUT
+    .call dos, OUTPUT
 
     moveq #0, d1
     .call exec, AVAIL_MEM
@@ -47,7 +46,7 @@ Each call reloads `A6`, so calls to different open libraries can interleave.
 `exec.base` names address 4, where the system stores ExecBase. For DOS and timer, the caller
 stores the open base in `dos.base` or `timer.base`. Select the
 `library_bases` BSS section in a Hunk output that uses those slots, or map it
-into another selected BSS section. A project library can use `LIBCALL` too by
+into another selected BSS section. A project library can use `.call` too by
 exporting a `base` slot and its vector constants.
 
 When passing a `dos.Fib` to

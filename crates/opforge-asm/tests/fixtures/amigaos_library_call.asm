@@ -4,11 +4,11 @@
 .use amigaos.exec as exec
 .use amigaos.dos as dos
 .use amigaos.timer as clock
-.use amigaos.calls (call, LIBCALL)
+.use amigaos.calls (call)
 .section code,kind=code
-    LIBCALL dos, OUTPUT
+    .call dos, OUTPUT
     .call clock, READ_ECLOCK
-    LIBCALL exec, AVAIL_MEM
+    .call exec, AVAIL_MEM
     rts
 .endsection
 .output "call.hunk",format=hunk,sections=code,library_bases

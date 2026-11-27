@@ -1990,8 +1990,8 @@ FRAGMENT_NUMERIC = 1
 FRAGMENT_STRING = 2
 FRAGMENT_COMPOSED = 3; VM-invalid name annotation may require whole-line substitution
 ; A0=TKVM rows,D0=count. D0/CCR=body fragment candidate role; other regs kept.
-; Numeric suffixes and invalid composed annotations require positional span
-; overlap later. All candidate kinds and annotations come from TKVM.
+; Numeric suffixes and invalid composed annotations require a positional span
+; check later. All candidate kinds and annotations come from TKVM.
 bodyFragmentCandidate	.block
 	movem.l d1-d2/a0, -(sp)
 	move.l d0, d1
@@ -2007,7 +2007,15 @@ candidate
 	cmpi.w #tokens.KIND_NUMBER, writer.Token.Kind(a0)
 	bne.w next
 	cmpi.l #1, writer.Token.Length(a0)
-	bls.w next
+	bhi.w numericCandidate
+	cmpi.l #2, d1
+	blo.w next
+	move.w writer.Token.Kind+writer.TOKEN_BYTES(a0), d0
+	cmpi.w #tokens.KIND_DOT, d0
+	beq.w numericCandidate
+	cmpi.w #tokens.KIND_OP_RANGE, d0
+	bne.w next
+numericCandidate
 	tst.l d2
 	bne.w next
 	moveq #FRAGMENT_NUMERIC, d2
@@ -2511,7 +2519,7 @@ done
 	.bend  ; substitutedHeadPlan
 
 ; D1=owned whole-line plan,A6=scratch. D0/CCR=0 when a PRVM positional
-; substitution ends inside a TKVM numeric token,1 absent,2 invalid plan.
+; substitution joins a suffix across a numeric token,1 absent,2 invalid plan.
 ; Other registers preserved; malformed owned plans never select packed fallback.
 ; Lexical concatenation is selected by VM spans, never marker spelling.
 numericSuffixPlan	.block
@@ -2598,6 +2606,20 @@ tokenSelected
 	subq.l #1, d0
 	cmp.l d0, d5
 	blo.w matched
+	bne.w nextNumericToken
+	cmpi.l #FRAGMENT_NUMERIC, d3
+	bne.w nextNumericToken
+	cmpi.l #2, d4
+	blo.w nextNumericToken
+	; A following adjacent dot can join with a substituted identifier.
+	addq.l #1, d0
+	cmp.l writer.Token.Start+writer.TOKEN_BYTES(a3), d0
+	bne.w nextNumericToken
+	move.w writer.Token.Kind+writer.TOKEN_BYTES(a3), d0
+	cmpi.w #tokens.KIND_DOT, d0
+	beq.w matched
+	cmpi.w #tokens.KIND_OP_RANGE, d0
+	beq.w matched
 nextNumericToken
 	adda.w #tokenizer.TOKEN_RECORD_SIZE, a3
 	subq.l #1, d4

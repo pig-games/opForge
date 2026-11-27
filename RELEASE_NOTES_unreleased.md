@@ -22,6 +22,5 @@
 
 - Reuse the Exec, DOS, and timer interfaces used by Native opForge through
   `amigaos.exec`, `amigaos.dos`, and `amigaos.timer`.
-- Import `call` and `LIBCALL` from `amigaos.calls` for calls such as
-  `.call dos, OUTPUT` and `LIBCALL dos, OUTPUT`. Both load the module's
-  exported base into `A6` before calling the vector.
+- Import `call` from `amigaos.calls` for calls such as `.call dos, OUTPUT`.
+  The macro loads the module's exported base into `A6` before calling the vector.

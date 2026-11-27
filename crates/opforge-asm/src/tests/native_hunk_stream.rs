@@ -816,7 +816,7 @@ fn assemble_library_call(root: &Path, source: &str) -> Vec<u8> {
 fn explicit_library_calls() -> String {
     LIBRARY_CALL_SOURCE
         .replace(
-            "LIBCALL dos, OUTPUT",
+            ".call dos, OUTPUT",
             "movea.l dos.base, a6\n    jsr dos.OUTPUT(a6)",
         )
         .replace(
@@ -824,7 +824,7 @@ fn explicit_library_calls() -> String {
             "movea.l clock.base, a6\n    jsr clock.READ_ECLOCK(a6)",
         )
         .replace(
-            "LIBCALL exec, AVAIL_MEM",
+            ".call exec, AVAIL_MEM",
             "movea.l exec.base, a6\n    jsr exec.AVAIL_MEM(a6)",
         )
 }

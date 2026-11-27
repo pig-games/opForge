@@ -8,9 +8,4 @@ call	.segment library, vector
 	movea.l .1.base, a6
 	jsr .1..2(a6)
 	.endsegment
-
-	.statement LIBCALL long:library "," long:vector
-	movea.l .1.base, a6
-	jsr .1..2(a6)
-	.endstatement
 	.endmodule

@@ -239,6 +239,12 @@ done
 	tst.l d0
 	rts
 	.bend  ; libraryPath
+
+; A0=namespace request,A1=acquisition. The physical owner supplies DOS.
+visitLibraryNamespace	.block
+	move.l State.Settings+Request.Dos(a1), libraryNamespace.Request.Dos(a0)
+	jmp libraryNamespace.visit
+	.bend  ; visitLibraryNamespace
 	.priv
 ; file_data callback borrows only its actual Front and that Front's sink. No
 ; acquisition state retains either owner or a record pointer after this call.

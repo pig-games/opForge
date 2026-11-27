@@ -81,35 +81,10 @@ append	.block
 	beq.w done
 	bsr.w reserveOccurrences
 	bne.w bad
-	move.l State.Prepared(a6), d0
-	bne.w paged
-	movea.l State.Records(a6), a0
-	move.l memory.Block.Used(a0), d0
-	add.l frontend.Frame.Used(a5), d0
-	bcs.w bad
-	move.l #records.RECORD_LIMIT, d1
-	jsr memory.reserveBounded
-	bne.w bad
-	movea.l memory.Block.Pointer(a0), a2
-	adda.l memory.Block.Used(a0), a2
-	move.l frontend.Frame.Used(a5), d0
-	add.l d0, memory.Block.Used(a0)
 	movea.l frontend.Frame.Output(a5), a1
-copy
-	tst.l d0
-	beq.w provenance
-	move.b (a1)+, (a2)+
-	subq.l #1, d0
-	bra.w copy
-paged
-	movea.l d0, a0
-	move.l frontend.Frame.Used(a5), d0
-	movea.l frontend.Frame.Output(a5), a1
-	jsr store.append
+	move.l frontend.Frame.Used(a5), d3
+	bsr.w appendBytes
 	bne.w bad
-	movea.l State.Records(a6), a1
-	move.l store.State.LogicalUsed(a0), memory.Block.Used(a1)
-provenance
 	bsr.w originRun
 	bne.w done
 	bsr.w publishDiagnosticSpelling
@@ -124,6 +99,64 @@ done
 	rts
 	.bend  ; append
 
+; A0=State,A1=checked synthetic record,D0=bytes,D1=physical origin.
+; Copy the packed record and provenance without publishing lexical occurrences.
+; D0/CCR=status, other registers preserved.
+appendRecord	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a6
+	move.l d1, State.Origin(a6)
+	move.l d0, d3
+	movea.l State.Records(a6), a0
+	move.l memory.Block.Used(a0), State.Offset(a6)
+	bsr.w appendBytes
+	bne.w done
+	bsr.w originRun
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; appendRecord
+
+	.priv
+; A6=State,A1=record view,D3=bytes. No pointer into the sink survives growth.
+; D0/CCR=status, A0-A2/D1 scratch. A5 and D3 remain unchanged.
+appendBytes	.block
+	move.l State.Prepared(a6), d0
+	bne.w paged
+	movea.l State.Records(a6), a0
+	move.l memory.Block.Used(a0), d0
+	add.l d3, d0
+	bcs.w bad
+	move.l #records.RECORD_LIMIT, d1
+	jsr memory.reserveBounded
+	bne.w bad
+	movea.l memory.Block.Pointer(a0), a2
+	adda.l memory.Block.Used(a0), a2
+	move.l d3, d0
+	add.l d0, memory.Block.Used(a0)
+copy
+	tst.l d0
+	beq.w done
+	move.b (a1)+, (a2)+
+	subq.l #1, d0
+	bra.w copy
+paged
+	movea.l d0, a0
+	move.l d3, d0
+	jsr store.append
+	bne.w bad
+	movea.l State.Records(a6), a1
+	move.l store.State.LogicalUsed(a0), memory.Block.Used(a1)
+	moveq #0, d0
+done
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; appendBytes
+
+	.pub
 ; A0=State,D1=origin,D2=start of already-appended carrier bytes.
 ; D0/CCR=status; other registers preserved. No record bytes are copied.
 recordOrigin	.block

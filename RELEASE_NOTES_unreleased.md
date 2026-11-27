@@ -12,3 +12,5 @@
   into an executable with `opforge link`.
 - Rust and Native recognize module-level `.linklib` declarations and link external
   static libraries during the same command that assembles the executable.
+- Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
+  export as `arith.answer`. Both forms retain demand-driven member selection.

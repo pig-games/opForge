@@ -7,6 +7,8 @@
 	.use opforge.assembler.language.numeric_literals as literals
 	.use opforge.assembler.language.text_names as textNames
 	.use opforge.assembler.prepare.expression as expression
+	.use opforge.vm.tkvm.abi as tokens
+	.use opforge.assembler.prepare.library_namespace as namespace
 	.use opforge.vm.prvm.abi as abi
 	.pub
 ; All pointers expire at return from the selected scope-line dispatch. The
@@ -27,8 +29,14 @@ SourceBytes	.long ?
 SpellingStart	.long ?
 ModuleScope	.word ?  ; negative for imported module source
 ResolveLibrary	.long ?
+VisitLibraryNamespace	.long ?
 	.endstruct
-LEXICAL_BYTES = Lexical.ResolveLibrary+4
+LEXICAL_BYTES = Lexical.VisitLibraryNamespace+4
+NamespaceContext	.struct
+Binder	.long ?
+Scope	.long ?
+Record	.long ?
+	.endstruct
 ; Complete semantic draft; no borrowed text or expression pointers survive.
 ; Sections are exact geometry slot references; final mapping is section-owned.
 Draft	.struct
@@ -82,6 +90,9 @@ LoadInvalid	.long ?
 Role	.long ?
 Value	.long ?
 ValueBytes	.long ?
+Namespace	.res namespace.REQUEST_BYTES
+NamespaceContext	.res NamespaceContext.Record+4
+Argument	.res 32
 Projection	.res projection.FRAME_BYTES
 Keys	.res 64*KEY_ENTRY_BYTES
 KeyText	.res 1024
@@ -466,7 +477,9 @@ done
 	.pub
 ; A0=Lexical,A1=destination record,A2=alias binder,A3=binding context,D0=capacity.
 ; Binder A0/D0=name,A1=context returns D1=numeric alias. Resolver A0=frontend,
-; A1=decoded path,A2=256 byte destination. D0/CCR=0 success or 1 invalid.
+; A1=decoded path,A2=256 byte destination. Namespace visitor receives
+; A0=Lexical,A1=namespace.Request,A2=NamespaceContext, preserving all but D0.
+; D0/CCR=0 success or 1 invalid.
 linklib	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.l #WORK_BYTES, sp
@@ -489,7 +502,7 @@ linklib	.block
 	move.l d1, Work.Remaining(a6)
 	lea 32(a1), a1
 	move.l a1, Work.Cursor(a6)
-	bsr.w projectArgument
+	bsr.w libraryPathArgument
 	bne.w bad
 	cmpi.l #projection.TEXT, Work.Projection+projection.Frame.Kind(a6)
 	bne.w bad
@@ -497,7 +510,10 @@ linklib	.block
 	beq.w bad
 	cmpi.l #255, d0
 	bhi.w bad
+	bsr.w libraryStem
+	bne.w bad
 	movea.l Work.Value(a6), a1
+	move.l Work.ValueBytes(a6), d0
 	clr.b 0(a1, d0.l)
 	movea.l Work.Input(a6), a0
 	movea.l Lexical.ResolveLibrary(a0), a3
@@ -526,6 +542,25 @@ pathBytes
 	lea source.LibraryRecord.Path(a5), a1
 	bsr.w copyBytes
 	movea.l a1, a4
+	cmpi.l #1, Work.Remaining(a6)
+	bne.w next
+	movea.l Work.Input(a6), a0
+	movea.l Lexical.VisitLibraryNamespace(a0), a3
+	cmpa.l #0, a3
+	beq.w bad
+	lea Work.Namespace(a6), a1
+	lea Work.Normalized(a6), a2
+	move.l a2, namespace.Request.Path(a1)
+	clr.l namespace.Request.Dos(a1)
+	clr.l namespace.Request.Emit(a1)
+	clr.l namespace.Request.Context(a1)
+	lea Work.NamespaceContext(a6), a2
+	move.l Work.Binder(a6), NamespaceContext.Binder(a2)
+	move.l Work.Scope(a6), NamespaceContext.Scope(a2)
+	move.l a5, NamespaceContext.Record(a2)
+	jsr (a3)
+	bne.w bad
+	bra.w publish
 next
 	addi.l #32, Work.Cursor(a6)
 	subq.l #1, Work.Remaining(a6)
@@ -552,6 +587,7 @@ next
 	adda.l Work.Projection+projection.Frame.KeyOffset(a6), a0
 	movea.l Work.Scope(a6), a1
 	movea.l Work.Binder(a6), a2
+	moveq #0, d2
 	jsr (a2)
 	bne.w bad
 	move.b d1, 1(a4)
@@ -583,6 +619,178 @@ done
 	.bend  ; linklib
 
 	.priv
+; Borrow and narrow a copy of the descriptor, never the caller's observation.
+libraryPathArgument	.block
+	clr.l Work.Namespace+namespace.Request.Alias(a6)
+	clr.l Work.Namespace+namespace.Request.AliasBytes(a6)
+	movea.l Work.Cursor(a6), a0
+	move.l 4(a0), d1
+	move.l 8(a0), d2
+	sub.l d1, d2
+	cmpi.l #1, d2
+	beq.w plain
+	cmpi.l #3, d2
+	bne.w bad
+	cmpi.l #1, Work.Remaining(a6)
+	bne.w bad
+	movea.l Work.Input(a6), a3
+	move.l d1, d0
+	addq.l #1, d0
+	mulu.w #source.TOKEN_BYTES, d0
+	movea.l Lexical.Tokens(a3), a2
+	adda.l d0, a2
+	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a2)
+	bne.w bad
+	bsr.w libraryLexeme
+	bne.w bad
+	lea AsWord(pc), a1
+	bsr.w wordEquals
+	bne.w bad
+	adda.w #source.TOKEN_BYTES, a2
+	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a2)
+	bne.w bad
+	bsr.w libraryLexeme
+	bne.w bad
+	bsr.w libraryName
+	bne.w bad
+	move.l a0, Work.Namespace+namespace.Request.Alias(a6)
+	move.l source.Token.Length(a2), Work.Namespace+namespace.Request.AliasBytes(a6)
+plain
+	movea.l Work.Cursor(a6), a0
+	lea Work.Argument(a6), a1
+	moveq #8-1, d0
+copy
+	move.l (a0)+, (a1)+
+	dbra d0, copy
+	move.l Work.Argument+4(a6), d0
+	addq.l #1, d0
+	move.l d0, Work.Argument+8(a6)
+	move.l Work.Cursor(a6), -(sp)
+	lea Work.Argument(a6), a0
+	move.l a0, Work.Cursor(a6)
+	bsr.w projectArgument
+	move.l (sp)+, Work.Cursor(a6)
+	tst.l d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; libraryPathArgument
+
+; A2=lexical row,A3=Lexical; A0/D0=bounded spelling, D0/status on failure.
+libraryLexeme	.block
+	move.l source.Token.Offset(a2), d0
+	move.l source.Token.Length(a2), d3
+	add.l d0, d3
+	bcs.w bad
+	cmp.l Lexical.LexemeBytes(a3), d3
+	bhi.w bad
+	movea.l Lexical.Lexemes(a3), a0
+	adda.l d0, a0
+	move.l source.Token.Length(a2), d0
+	cmp.l d0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; libraryLexeme
+
+; A0/D0=ASCII identifier. Inputs preserved; D0/CCR=status.
+libraryName	.block
+	movem.l d1-d2/a0, -(sp)
+	move.l d0, d2
+	beq.w bad
+	moveq #0, d1
+next
+	move.b (a0)+, d1
+	cmpi.b #'_', d1
+	beq.w accepted
+	cmpi.b #'A', d1
+	blo.w digit
+	cmpi.b #'Z', d1
+	bls.w accepted
+	cmpi.b #'a', d1
+	blo.w bad
+	cmpi.b #'z', d1
+	bls.w accepted
+	bra.w bad
+digit
+	cmp.l d0, d2
+	beq.w bad
+	cmpi.b #'0', d1
+	blo.w bad
+	cmpi.b #'9', d1
+	bhi.w bad
+accepted
+	subq.l #1, d2
+	bne.w next
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/a0
+	tst.l d0
+	rts
+	.bend  ; libraryName
+
+; Preserve the declared basename before resolving the archive resource path.
+libraryStem	.block
+	movem.l d1-d3/a0-a2, -(sp)
+	movea.l Work.Value(a6), a0
+	movea.l a0, a1
+	move.l Work.ValueBytes(a6), d1
+	moveq #0, d2
+scan
+	move.b (a0)+, d0
+	cmpi.b #'/', d0
+	beq.w separator
+	cmpi.b #':', d0
+	beq.w separator
+	cmpi.b #92, d0
+	beq.w separator
+	cmpi.b #'.', d0
+	bne.w advance
+	move.l a0, d2
+	subq.l #1, d2
+	bra.w advance
+separator
+	movea.l a0, a1
+	moveq #0, d2
+advance
+	subq.l #1, d1
+	bne.w scan
+	tst.l d2
+	beq.w end
+	movea.l d2, a0
+end
+	move.l a0, d3
+	sub.l a1, d3
+	movea.l a1, a0
+	move.l d3, d0
+	lea Work.Rhs(a6), a1
+	move.l a1, Work.Namespace+namespace.Request.Stem(a6)
+	move.l d3, Work.Namespace+namespace.Request.StemBytes(a6)
+	bsr.w copyBytes
+	clr.b (a1)
+	cmpi.l #1, Work.Remaining(a6)
+	bne.w good
+	tst.l Work.Namespace+namespace.Request.Alias(a6)
+	bne.w good
+	lea Work.Rhs(a6), a0
+	move.l d3, d0
+	bsr.w libraryName
+	bne.w done
+	move.l a0, Work.Namespace+namespace.Request.Alias(a6)
+	move.l d3, Work.Namespace+namespace.Request.AliasBytes(a6)
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/a0-a2
+	tst.l d0
+	rts
+	.bend  ; libraryStem
+
 projectArgument	.block
 	movea.l Work.Cursor(a6), a4
 	cmpi.w #abi.PRVM_RESULT_MACRO_ARGUMENT, (a4)
@@ -1018,6 +1226,7 @@ done
 	rts
 	.bend  ; compileValue
 
+AsWord	.byte "as", 0
 KeyWords
 	.byte KEY_FORMAT, 6, "format", KEY_SECTIONS, 8, "sections"
 	.byte KEY_CONTIGUOUS, 10, "contiguous", KEY_IMAGE, 5, "image"

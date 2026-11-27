@@ -3,6 +3,8 @@
 	.module opforge.assembler.source.replay
 	.cpu 68020
 	.use opforge.assembler.prepare.frontend as frontend
+	.use opforge.assembler.prepare.output_metadata as outputMetadata
+	.use opforge.assembler.prepare.library_namespace as libraryNamespace
 	.use opforge.assembler.source.captures as captures
 	.use opforge.assembler.source.capture as capture
 	.use opforge.assembler.source.records as source
@@ -57,9 +59,15 @@ Context	.long ?
 Control	.res control.STATE_BYTES
 Slice	.long ?  ; current physical acquired slice, zero without provenance
 Library	.long ?  ; A0=Frontend,A1=name,A2=result,A3=Context
+Namespace	.long ?  ; A0=request,A1=physical owner
 	.endstruct
-STATE_BYTES = State.Library+4
+STATE_BYTES = State.Namespace+4
 	.priv
+NamespaceVisit	.struct
+Replay	.long ?
+Declaration	.long ?
+	.endstruct
+NAMESPACE_VISIT_BYTES = NamespaceVisit.Declaration+4
 TAIL_DIRECTIVE_LENGTH = source.RECORD_HEADER_BYTES+abi.PackedDot.Name+source.NAME_TOKEN_BYTES-1
 PLACEMENT_SCRATCH_BYTES = (source.PLACE_RECORD_BYTES+1)&$fffffffe
 AUTHORED_TAIL_CREDIT_BIT = 8; replay-local flag above the capture's source byte
@@ -87,6 +95,7 @@ listingReady
 	move.l #peekWithMode, frontend.Frame.SourcePeek(a1)
 	move.l #fileAction, frontend.Frame.FileInclude(a1)
 	move.l #libraryPath, frontend.Frame.ResolveLibrary(a1)
+	move.l #visitLibraryNamespace, frontend.Frame.VisitLibraryNamespace(a1)
 	move.l #control.line, frontend.Frame.SourceControl(a1)
 	movea.l a1, a0
 	jsr control.begin
@@ -112,6 +121,7 @@ finish	.block
 	clr.l frontend.Frame.SourcePeek(a0)
 	clr.l frontend.Frame.FileInclude(a0)
 	clr.l frontend.Frame.ResolveLibrary(a0)
+	clr.l frontend.Frame.VisitLibraryNamespace(a0)
 done
 	movem.l (sp)+, a0
 	move.w (sp)+, ccr
@@ -138,6 +148,89 @@ done
 	tst.l d0
 	rts
 	.bend  ; libraryPath
+
+	.priv
+; Bridge the lexical declaration, physical archive reader and prepared sink.
+visitLibraryNamespace	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l outputMetadata.Lexical.Frontend(a0), a3
+	movea.l frontend.Frame.SourceContext(a3), a3
+	movea.l State.Namespace(a3), a4
+	cmpa.l #0, a4
+	beq.w missing
+	lea -NAMESPACE_VISIT_BYTES(sp), sp
+	move.l a3, NamespaceVisit.Replay(sp)
+	move.l a2, NamespaceVisit.Declaration(sp)
+	move.l #emitLibraryMember, libraryNamespace.Request.Emit(a1)
+	move.l sp, libraryNamespace.Request.Context(a1)
+	movea.l a1, a0
+	movea.l State.Context(a3), a1
+	jsr (a4)
+	lea NAMESPACE_VISIT_BYTES(sp), sp
+	bra.w done
+missing
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; visitLibraryNamespace
+
+; One pathless record per binding keeps the prepared line size bounded.
+emitLibraryMember	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l a0, a4
+	movea.l a2, a5
+	move.l d2, d7
+	cmpi.l #source.MAX_LINE-source.LibraryRecord.Path-source.LibraryBinding.Name, d7
+	bhi.w tooLarge
+	movea.l NamespaceVisit.Declaration(a4), a3
+	movea.l outputMetadata.NamespaceContext.Scope(a3), a6
+	movea.l outputMetadata.NamespaceContext.Binder(a3), a2
+	movea.l a1, a0
+	movea.l a6, a1
+	move.l d1, d0
+	moveq #1, d2
+	jsr (a2)
+	bne.w done
+	lea -source.MAX_LINE(sp), sp
+	move.l d7, d0
+	addi.l #source.LibraryRecord.Path+source.LibraryBinding.Name, d0
+	move.l d0, d3
+	subq.l #1, d0
+	move.b d0, source.RecordHeader.Length(sp)
+	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(sp)
+	movea.l outputMetadata.NamespaceContext.Record(a3), a0
+	move.w source.RecordHeader.Line(a0), source.RecordHeader.Line(sp)
+	move.b #source.LAYOUT_LINKLIB, source.LibraryRecord.Opcode(sp)
+	clr.b source.LibraryRecord.PathBytes(sp)
+	move.b #1, source.LibraryRecord.Count(sp)
+	lea source.LibraryRecord.Path(sp), a1
+	move.b d1, 1(a1)
+	lsr.w #8, d1
+	move.b d1, (a1)
+	move.b d7, source.LibraryBinding.NameBytes(a1)
+	lea source.LibraryBinding.Name(a1), a1
+copyName
+	move.b (a5)+, (a1)+
+	subq.l #1, d7
+	bne.w copyName
+	movea.l NamespaceVisit.Replay(a4), a4
+	movea.l State.Sink(a4), a0
+	movea.l sp, a1
+	move.l d3, d0
+	move.l State.Origin(a4), d1
+	jsr sink.appendRecord
+	lea source.MAX_LINE(sp), sp
+	bra.w done
+tooLarge
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; emitLibraryMember
+	.pub
 
 ; A0=State,D1=physical origin. D0/CCR=status,A1=bounded borrowed path row.
 ; Other registers kept. The view expires on origin-table append.

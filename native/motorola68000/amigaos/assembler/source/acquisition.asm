@@ -14,6 +14,7 @@
 	.use opforge.assembler.source.listing_rows as listing
 	.use opforge.assembler.source.record_sink as sink
 	.use opforge.assembler.prepare.frontend as frontend
+	.use opforge.assembler.prepare.library_namespace as libraryNamespace
 	.use opforge.assembler.modules.configuration as configuration
 	.use opforge.assembler.modules.configuration_program as cfg
 	.use opforge.vm.tkvm.runtime as ownedToken

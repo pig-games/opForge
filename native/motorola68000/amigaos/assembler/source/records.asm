@@ -134,7 +134,7 @@ LINKLIB_TARGET_LIMIT = 255
 LibraryRecord	.struct
 Header	.res RECORD_HEADER_BYTES
 Opcode	.byte ?
-PathBytes	.byte ?  ; includes terminating NUL
+PathBytes	.byte ?  ; includes terminating NUL, zero for binding continuation
 Count	.byte ?
 Path	.byte ?
 	.endstruct

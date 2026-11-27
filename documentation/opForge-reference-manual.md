@@ -1215,14 +1215,14 @@ member offsets, and 16-bit byte offsets for label definitions. Section
 alignment can be up to four bytes.
 
 Rust and Native can also assemble and link the application in one command.
-Declare an archive and its imported symbols at module scope:
+Declare an archive at module scope. Its exports are available through a namespace.
 
 ```asm
 .module main
 .cpu 68020
-.linklib "lib/arith.lib", answer=arith.answer
+.linklib "lib/arith.lib" as arith
 .section entry, kind=code
-    jsr answer
+    jsr arith.answer
     rts
 .endsection
 .output "app.hunk", format=hunk, sections=entry
@@ -1233,12 +1233,18 @@ Declare an archive and its imported symbols at module scope:
 opforge main.asm
 ```
 
-In each `local=export` binding, the name on the left is used in source and
-the name on the right is matched case-sensitively by the linker. Quote the
-export name if it contains characters outside opForge identifier syntax.
-Imported addresses can be used in supported 32-bit absolute relocation
-fields. A path-only declaration adds an archive for resolving dependencies
-from other archive members.
+Omit `as arith` to use the filename stem as the namespace. Use an explicit
+alias when the stem is not a valid identifier or when another namespace is
+clearer. An export that already begins with the filename stem and a dot has
+that prefix replaced by the chosen namespace. For example, the export
+`arith.answer` becomes `math.answer` with `as math`. A flat export named
+`Get` is available as `arith.Get`. The linker uses the exact case-sensitive
+name recorded in the archive.
+
+Use an explicit binding such as `.linklib "lib/arith.lib", answer=arith.answer`
+to expose just that export as `answer` in source. Quote the export name
+if it contains characters outside opForge identifier syntax. Imported addresses
+can be used in supported 32-bit absolute relocation fields.
 
 A module brought in through `.use` can declare its own `.linklib`.
 Each path is resolved relative to the declaring file or through an include
@@ -1249,6 +1255,9 @@ includes the archive files in the build rule.
 Native accepts relative archive paths, including paths found through `-I`.
 Its limits are 127 declared symbol bindings, 16 emitted hunks, 1 MiB per
 input archive, and 1 MiB of initialized bytes across the linked sections.
+Every usable export in a declared namespace counts toward the binding limit.
+The executable includes only the archive members needed by the program and
+their dependencies.
 
 To link a prebuilt caller object that imports `arith.answer`, use the Rust
 `link` subcommand:

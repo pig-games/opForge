@@ -595,11 +595,11 @@ Imports: `opforge.assembler.source.capture`, `opforge.assembler.prepare.frontend
 
 Source: `native/motorola68000/amigaos/assembler/source/record_sink.asm`
 
-Entry: `append`. Static routines: 8. Possible imports: 6. Section declarations: `code`.
+Entry: `append`. Static routines: 10. Possible imports: 6. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
-Routines: `begin`, `append`, `recordOrigin`, `findDiagnosticSpelling`, `publishDiagnosticSpelling`, `reserveOccurrences`, `publishOccurrences`, `originRun`.
+Routines: `begin`, `append`, `appendRecord`, `appendBytes`, `recordOrigin`, `findDiagnosticSpelling`, `publishDiagnosticSpelling`, `reserveOccurrences`, `publishOccurrences`, `originRun`.
 
 Imports: `opforge.assembler.prepare.frontend`, `opforge.platform.paged_store`, `opforge.assembler.source.records`, `opforge.assembler.source.occurrences`, `opforge.platform.memory`, `opforge.packages.format`.
 
@@ -607,13 +607,13 @@ Imports: `opforge.assembler.prepare.frontend`, `opforge.platform.paged_store`, `
 
 Source: `native/motorola68000/amigaos/assembler/source/replay.asm`
 
-Entry: `span`. Static routines: 46. Possible imports: 12. Section declarations: `code`.
+Entry: `span`. Static routines: 48. Possible imports: 14. Section declarations: `code`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/source/replay_template_listing.i`.
 
-Routines: `begin`, `finish`, `libraryPath`, `location`, `preparedLocation`, `previewPlacement`, `fileAction`, `position`, `peek`, `peekWithMode`, `peekTail`, `tailDirective`, `drain`, `slice`, `child`, `skipSibling`, `openChildListing`, `physical`, `span`, `authoredContext`, `appendCreditContext`, `priorContext`, `captureContext`, `appendListing`, `appendHiddenListing`, `countHiddenListing`, `listingRange`, `appendCapturedListing`, `captureSpelling`, `listingBeforeSpan`, `listingAfterSpan`, `appendSkippedContext`, `appendTrivia`, `appendPhysicalRange`, `appendFront`, `appendWarningAnchors`, `appendGeneratedListing`, `appendGeneratedAuthoredContext`, `locate`, `acquire`, `releaseView`, `stem`, `reserveRuntimeListing`, `visitRuntimeListing`, `appendSkippedGeneratedContext`, `visitSkippedGeneratedContext`.
+Routines: `begin`, `finish`, `libraryPath`, `visitLibraryNamespace`, `emitLibraryMember`, `location`, `preparedLocation`, `previewPlacement`, `fileAction`, `position`, `peek`, `peekWithMode`, `peekTail`, `tailDirective`, `drain`, `slice`, `child`, `skipSibling`, `openChildListing`, `physical`, `span`, `authoredContext`, `appendCreditContext`, `priorContext`, `captureContext`, `appendListing`, `appendHiddenListing`, `countHiddenListing`, `listingRange`, `appendCapturedListing`, `captureSpelling`, `listingBeforeSpan`, `listingAfterSpan`, `appendSkippedContext`, `appendTrivia`, `appendPhysicalRange`, `appendFront`, `appendWarningAnchors`, `appendGeneratedListing`, `appendGeneratedAuthoredContext`, `locate`, `acquire`, `releaseView`, `stem`, `reserveRuntimeListing`, `visitRuntimeListing`, `appendSkippedGeneratedContext`, `visitSkippedGeneratedContext`.
 
-Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.source.captures`, `opforge.assembler.source.capture`, `opforge.assembler.source.records`, `opforge.assembler.source.control`, `opforge.assembler.source.record_sink`, `opforge.assembler.source.listing_rows`, `opforge.assembler.symbols.scopes`, `opforge.assembler.modules.configuration`, `opforge.vm.prvm.abi`, `opforge.platform.memory`, `opforge.debug.memory_profile`.
+Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.prepare.output_metadata`, `opforge.assembler.prepare.library_namespace`, `opforge.assembler.source.captures`, `opforge.assembler.source.capture`, `opforge.assembler.source.records`, `opforge.assembler.source.control`, `opforge.assembler.source.record_sink`, `opforge.assembler.source.listing_rows`, `opforge.assembler.symbols.scopes`, `opforge.assembler.modules.configuration`, `opforge.vm.prvm.abi`, `opforge.platform.memory`, `opforge.debug.memory_profile`.
 
 ## `opforge.assembler.modules.producer`
 
@@ -631,13 +631,13 @@ Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.source.replay`
 
 Source: `native/motorola68000/amigaos/assembler/source/acquisition.asm`
 
-Entry: `readSelected`. Static routines: 56. Possible imports: 26. Section declarations: `code`, `data`.
+Entry: `readSelected`. Static routines: 57. Possible imports: 27. Section declarations: `code`, `data`.
 
 Literal include closure (12 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_lifetime.i`, `native/motorola68000/amigaos/assembler/source/acquisition_scan.i`, `native/motorola68000/amigaos/assembler/source/acquisition_selected.i`, `native/motorola68000/amigaos/assembler/source/acquisition_configuration.i`, `native/motorola68000/amigaos/assembler/source/acquisition_reader.i`, `native/motorola68000/amigaos/assembler/source/acquisition_lookup.i`, `native/motorola68000/amigaos/assembler/source/acquisition_capture.i`, `native/motorola68000/amigaos/assembler/source/acquisition_selection.i`.
 
-Routines: `configure`, `readSelected`, `adoptOrigins`, `captureOwner`, `originOwner`, `rootOwner`, `writer`, `resultView`, `lineView`, `origin`, `endConfiguration`, `retireCaptures`, `retireReaders`, `finish`, `scanDeclarations`, `materialize`, `binary`, `libraryPath`, `appendData`, `enterStatic`, `installConfiguration`, `validateConfiguration`, `startConfigurationRegion`, `finishConfigurationRegion`, `unsafeConfiguration`, `currentConfigurationRegion`, `constructReader`, `nextOrigin`, `bodyOrigin`, `readPhysical`, `pushReader`, `popReader`, `closeCurrent`, `closePending`, `closeReaders`, `openPath`, `closeHandle`, `copyPath`, `retainOrigin`, `publishResult`, `find`, `tryPath`, `isCycle`, `nameFromPlan`, `notifyAcquired`, `captureOne`, `expandCapture`, `processCaptured`, `appendCaptured`, `staticRecord`, `listingInclude`, `bindStatic`, `parseStaticFile`, `staticLiteral`, `selectLine`, `foldSelectionByte`.
+Routines: `configure`, `readSelected`, `adoptOrigins`, `captureOwner`, `originOwner`, `rootOwner`, `writer`, `resultView`, `lineView`, `origin`, `endConfiguration`, `retireCaptures`, `retireReaders`, `finish`, `scanDeclarations`, `materialize`, `binary`, `libraryPath`, `visitLibraryNamespace`, `appendData`, `enterStatic`, `installConfiguration`, `validateConfiguration`, `startConfigurationRegion`, `finishConfigurationRegion`, `unsafeConfiguration`, `currentConfigurationRegion`, `constructReader`, `nextOrigin`, `bodyOrigin`, `readPhysical`, `pushReader`, `popReader`, `closeCurrent`, `closePending`, `closeReaders`, `openPath`, `closeHandle`, `copyPath`, `retainOrigin`, `publishResult`, `find`, `tryPath`, `isCycle`, `nameFromPlan`, `notifyAcquired`, `captureOne`, `expandCapture`, `processCaptured`, `appendCaptured`, `staticRecord`, `listingInclude`, `bindStatic`, `parseStaticFile`, `staticLiteral`, `selectLine`, `foldSelectionByte`.
 
-Imports: `opforge.assembler.source.captures`, `opforge.assembler.source.records`, `opforge.assembler.source.capture`, `opforge.assembler.source.line_input`, `opforge.assembler.source.paths`, `opforge.assembler.source.file_data`, `opforge.assembler.source.declarations`, `opforge.assembler.source.replay`, `opforge.assembler.source.listing_rows`, `opforge.assembler.source.record_sink`, `opforge.assembler.prepare.frontend`, `opforge.assembler.modules.configuration`, `opforge.assembler.modules.configuration_program`, `opforge.vm.tkvm.runtime`, `opforge.assembler.language.conditionals`, `opforge.assembler.source.defines`, `opforge.assembler.symbols.scopes`, `opforge.assembler.symbols.scope_layout`, `opforge.packages.format`, `opforge.vm.prvm.abi`, `opforge.vm.prvm.macro_runtime`, `opforge.platform.library_vectors`, `opforge.platform.memory`, `opforge.debug.hotspot_profile`, `opforge.debug.capture_profile`, `opforge.debug.capture_lifetime`.
+Imports: `opforge.assembler.source.captures`, `opforge.assembler.source.records`, `opforge.assembler.source.capture`, `opforge.assembler.source.line_input`, `opforge.assembler.source.paths`, `opforge.assembler.source.file_data`, `opforge.assembler.source.declarations`, `opforge.assembler.source.replay`, `opforge.assembler.source.listing_rows`, `opforge.assembler.source.record_sink`, `opforge.assembler.prepare.frontend`, `opforge.assembler.prepare.library_namespace`, `opforge.assembler.modules.configuration`, `opforge.assembler.modules.configuration_program`, `opforge.vm.tkvm.runtime`, `opforge.assembler.language.conditionals`, `opforge.assembler.source.defines`, `opforge.assembler.symbols.scopes`, `opforge.assembler.symbols.scope_layout`, `opforge.packages.format`, `opforge.vm.prvm.abi`, `opforge.vm.prvm.macro_runtime`, `opforge.platform.library_vectors`, `opforge.platform.memory`, `opforge.debug.hotspot_profile`, `opforge.debug.capture_profile`, `opforge.debug.capture_lifetime`.
 
 ## `opforge.assembler.source.program`
 

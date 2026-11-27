@@ -41,10 +41,13 @@ build	.block
 nextFile
 	tst.l d7
 	beq.w collectPointers
+	tst.b source.LibraryRecord.PathBytes(a0)
+	beq.w nextRecord
 	lea source.LibraryRecord.Path(a0), a1
 	bsr.w loadFile
 	bne.w bad
 	add.l d1, d6
+nextRecord
 	moveq #0, d0
 	move.b source.RecordHeader.Length(a0), d0
 	addq.l #1, d0

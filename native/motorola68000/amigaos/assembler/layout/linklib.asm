@@ -30,7 +30,7 @@ observe	.block
 	move.l a1, d7
 	sub.l a0, d7
 	bcs.w bad
-	cmpi.l #source.LibraryRecord.Path+1, d7
+	cmpi.l #source.LibraryRecord.Path, d7
 	blo.w bad
 	moveq #0, d0
 	move.b source.RecordHeader.Length(a4), d0
@@ -48,9 +48,15 @@ observe	.block
 	bhi.w bad
 	moveq #0, d0
 	move.b source.LibraryRecord.PathBytes(a4), d0
+	lea source.LibraryRecord.Path(a4), a2
+	tst.l d0
+	bne.w pathSize
+	tst.l d6
+	beq.w bad
+	bra.w bindings
+pathSize
 	cmpi.l #2, d0
 	blo.w bad
-	lea source.LibraryRecord.Path(a4), a2
 	move.l a5, d1
 	sub.l a2, d1
 	cmp.l d1, d0
@@ -63,6 +69,7 @@ path
 	bne.w path
 	tst.b (a2)+
 	bne.w bad
+bindings
 	movea.l a2, a1
 	move.l d6, d5
 validate

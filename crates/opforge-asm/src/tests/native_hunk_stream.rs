@@ -477,8 +477,8 @@ fn native_linklib_matches_rust_fs_uae() {
         ".output \"app.hunk\",format=hunk,sections=entry,pointers\n.endmodule\n",
     );
     const BRIDGE: &str = concat!(
-        ".module bridge\n.cpu 68020\n.linklib \"lib/arith.lib\", answer=arith.answer\n",
-        ".section bridge_code,kind=code\n.pub\nrun .block\n jsr answer\n rts\n.bend\n.endsection\n.endmodule\n",
+        ".module bridge\n.cpu 68020\n.linklib \"lib/arith.lib\" as math\n",
+        ".section bridge_code,kind=code\n.pub\nrun .block\n jsr math.answer\n rts\n.bend\n.endsection\n.endmodule\n",
     );
     const IMPORTED: &str = concat!(
         ".module main\n.cpu 68020\n.use bridge\n.section entry,kind=code\n",
@@ -487,8 +487,8 @@ fn native_linklib_matches_rust_fs_uae() {
     );
     const CLASSIC: &str = concat!(
         ".module main\n.cpu 68020\n.linklib \"lib/arith.lib\"\n",
-        ".linklib \"lib/foreign.lib\", answer=\"Get\"\n.section entry,kind=code\n",
-        " jsr answer\n rts\n.endsection\n",
+        ".linklib \"lib/foreign.lib\"\n.section entry,kind=code\n",
+        " jsr foreign.Get\n rts\n.endsection\n",
         ".output \"app.hunk\",format=hunk,sections=entry\n.endmodule\n",
     );
 
@@ -538,6 +538,14 @@ fn native_linklib_matches_rust_fs_uae() {
     fs::write(modules.0.join("lib/arith.lib"), &archive).unwrap();
     let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
 
+    let namespaced = |declaration: &str| {
+        DIRECT
+            .replace(", answer=arith.answer, unused=arith.unused", declaration)
+            .replace("jsr answer", "jsr arith.answer")
+            .replace(".long answer", ".long arith.answer")
+    };
+    let aliased = namespaced(" as arith");
+    let shorthand = namespaced("");
     for (name, source, command, module_root, archive_path, count) in [
         (
             "direct",
@@ -546,6 +554,22 @@ fn native_linklib_matches_rust_fs_uae() {
             None,
             "lib/arith.lib",
             6u32,
+        ),
+        (
+            "namespace",
+            &aliased,
+            "Work:main.asm -P Work:cpu-support --quiet",
+            None,
+            "lib/arith.lib",
+            6,
+        ),
+        (
+            "filename-default",
+            &shorthand,
+            "Work:main.asm -P Work:cpu-support --quiet",
+            None,
+            "lib/arith.lib",
+            6,
         ),
         (
             "module",

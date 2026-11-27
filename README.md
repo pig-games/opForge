@@ -55,8 +55,9 @@ Rust and Native also write indexed static Amiga link libraries with
 Use `members=sections` to make each section independently linkable.
 The Rust CLI links relocatable Hunk objects and static libraries with
 `opforge link caller.o --library arith.lib -o app.hunk`.
-Use `.linklib "arith.lib", answer=arith.answer` in source to assemble
-and link a Hunk executable in one Rust or Native CLI invocation.
+Use `.linklib "arith.lib"` or `.linklib "arith.lib" as arith` in source
+and call `arith.answer` to assemble and link a Hunk executable in one
+Rust or Native CLI invocation.
 
 The current executable Hunk notation surface is now frozen as an explicit
 documented `v0.3` matrix. Natural bare-symbol forms such as `LEA label,A1`,

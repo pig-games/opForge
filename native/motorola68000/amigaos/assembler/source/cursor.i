@@ -25,6 +25,7 @@ provenance
 	move.l #acquisition.materialize, replay.State.Materialize(a0)
 	move.l #acquisition.binary, replay.State.Binary(a0)
 	move.l #acquisition.libraryPath, replay.State.Library(a0)
+	move.l #acquisition.visitLibraryNamespace, replay.State.Namespace(a0)
 	move.l #SourceAcquisition, replay.State.Context(a0)
 	move.l #testAcquisitionWhile, replay.State.Control+source_control.State.ActualWhile(a0)
 	move.l #testAcquisitionIf, replay.State.Control+source_control.State.ActualIf(a0)

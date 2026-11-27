@@ -680,10 +680,25 @@ lineReturn
 	rts
 	.bend  ; lineWithReferences
 	.priv
-; A0/D0=alias spelling,A1=scope. D1=declared ID, D0/CCR=status.
+; A0/D0=alias spelling,A1=scope,D2=1 for a module-local namespace member.
+; D1=declared ID, D0/CCR=status.
 bindLibraryAlias	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a1, a6
+	tst.l d2
+	beq.w bindAlias
+	; Dotted source bindings are absolute by default. Namespace members
+	; belong to the declaring module and resolve like its relative paths.
+	movea.l a0, a2
+	move.l d0, d6
+	moveq #0, d3
+	move.w layout.State.Current(a6), d3
+	bsr.w composeOwner
+	bne.w done
+	movea.l a2, a0
+	move.l d6, d0
+	movea.l a6, a1
+bindAlias
 	jsr bindOrigin
 	bne.w done
 	subq.l #6, sp

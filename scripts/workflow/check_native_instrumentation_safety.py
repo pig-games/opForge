@@ -33,6 +33,10 @@ FUNCTIONAL_DIAGNOSTICS = {
         re.compile(r"^\s*reportByteWarning\s+\.block\b", re.I),
         re.compile(r"^\s*bsr\.w\s+writeDiagnostic\s*(?:;.*)?$", re.I),
     ),
+    "native/motorola68000/amigaos/assembler/source/record_sink.asm": (
+        re.compile(r"^\s*append\s+\.block\b", re.I),
+        re.compile(r"^\s*bsr\.w\s+publishDiagnosticSpelling\s*(?:;.*)?$", re.I),
+    ),
     "native/motorola68000/amigaos/assembler/prepare/frontend.asm": (
         re.compile(r"^\s*bindInstructionLine\s+\.block\b", re.I),
         re.compile(r"^\s*bsr\.w\s+captureDiagnosticSpelling\s*(?:;.*)?$", re.I),

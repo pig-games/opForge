@@ -1292,8 +1292,57 @@ with `-Fhunk` can also link with `vlink -bamigahunk -Bstatic`.
 
 An opForge build can also use a library module’s source through `.use` to produce
 an integrated executable. Standalone `format=hunk-object` and
-`format=c64os-library` output
-remain reserved. AmigaOS runtime `.library` files have a separate format and ABI.
+`format=c64os-library` output remain reserved.
+
+**AmigaOS runtime libraries**
+
+A classic AmigaOS `.library` is a relocatable Hunk load file with an Exec Resident
+tag in its first code hunk. Include
+[`exec_library.i`](../support/amigaos/exec_library.i) to emit the tag, library base
+initialization and the standard Open, Close, Expunge and Reserved vectors.
+
+```asm
+.module arith
+.cpu 68000
+.include "exec_library.i"
+
+.section resident, kind=code
+    .exec_library "arith.library", 1, 2, "arith.library 1.2"
+    .long answer
+    .exec_library_end
+.endsection
+
+.section routines, kind=code
+answer .block
+    moveq #42, d0
+    rts
+.bend
+.endsection
+
+.output "arith.library", format=hunk, sections=resident,routines
+.endmodule
+```
+
+Build the module with `opforge arith.asm -I support/amigaos` from the repository
+root, or put the include beside your source. Put `.exec_library` at the start
+of the first emitted section. Its arguments are the Resident name, major
+version (0–255), revision (0–65535), and identification string. List the public
+function addresses in ABI order and end the table with `.exec_library_end` in
+the same section. Subsequent versions can append new functions while
+retaining the offsets of existing functions. Include all sections referenced
+by the Resident and its routines in the Hunk output.
+
+Install the file in `LIBS:` or pass its full path to Exec's `OpenLibrary`.
+Pass the required major version in `D0`. On success, put the returned library
+base in `A6` and call the first function with `jsr -30(a6)`. Additional
+functions are at `-36(a6)`, `-42(a6)`, and so on. Each function defines its
+argument and result registers. When finished, pass the base to
+`CloseLibrary`. The supplied lifecycle code shares one base across opens
+and defers an expunge until the last caller closes it.
+
+Select a library module as a build root to emit its `.library`. The Rust CLI
+can assemble the library and its caller in one invocation by selecting both
+roots with `-i`. The caller opens the separate file at runtime.
 
 The Rust and Native assemblers can attach debugger information to a Hunk executable.
 

@@ -684,3 +684,112 @@ fn native_linklib_matches_rust_fs_uae() {
         );
     }
 }
+
+const EXEC_LIBRARY_SOURCE: &[u8] = include_bytes!("../../tests/fixtures/hunk_exec_library.asm");
+const EXEC_LIBRARY_CALLER: &[u8] =
+    include_bytes!("../../tests/fixtures/hunk_exec_library_caller.asm");
+const EXEC_LIBRARY_SUPPORT: &[u8] = include_bytes!("../../../../support/amigaos/exec_library.i");
+
+fn assemble_exec_library_fixture(root: &Path) -> Vec<u8> {
+    fs::write(root.join("library.asm"), EXEC_LIBRARY_SOURCE).unwrap();
+    fs::write(root.join("caller.asm"), EXEC_LIBRARY_CALLER).unwrap();
+    fs::write(root.join("exec_library.i"), EXEC_LIBRARY_SUPPORT).unwrap();
+    let library = root.join("library.asm");
+    let caller = root.join("caller.asm");
+    let cli = Cli::parse_from([
+        "opforge",
+        "-i",
+        library.to_str().unwrap(),
+        "-i",
+        caller.to_str().unwrap(),
+    ]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.to_path_buf());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    fs::read(root.join("arith.library")).unwrap()
+}
+
+#[test]
+fn exec_library_source_emits_a_two_hunk_resident() {
+    let root = scratch();
+    let library = assemble_exec_library_fixture(&root.0);
+    assert_eq!(&library[..4], &0x3f3u32.to_be_bytes()); // HUNK_HEADER
+    assert_eq!(&library[8..12], &2u32.to_be_bytes());
+    assert_eq!(&library[36..42], &[0x70, 0xff, 0x4e, 0x75, 0x4a, 0xfc]);
+    assert_eq!(&library[50..54], &[0x80, 1, 9, 0]); // auto-init/version/type/priority
+    let caller = fs::read(root.0.join("caller.hunk")).unwrap();
+    assert!(!caller
+        .windows(library.len())
+        .any(|window| window == library));
+}
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+
+    let root = scratch();
+    let oracle = assemble_exec_library_fixture(&root.0);
+    let caller = fs::read(root.0.join("caller.hunk")).unwrap();
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    let mut files = vec![
+        OpforgeNativeCliGuestFile {
+            relative_path: "exec_library.i",
+            bytes: EXEC_LIBRARY_SUPPORT,
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "library.asm",
+            bytes: EXEC_LIBRARY_SOURCE,
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "caller.hunk",
+            bytes: &caller,
+        },
+    ];
+    files.extend(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    );
+    let case = OpforgeNativeCliParityCase {
+        name: "exec-library",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(EXEC_LIBRARY_SOURCE),
+        command_template: Some("Work:library.asm -P Work:cpu-support --quiet\nWork:caller.hunk"),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/arith.library",
+            rust_oracle: &oracle,
+        },
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(
+        run.protocol_completed && run.success && run.exit_code == Some(0),
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+    println!(
+        "disk library lifecycle passed with an exact {}-byte Rust match",
+        oracle.len()
+    );
+}

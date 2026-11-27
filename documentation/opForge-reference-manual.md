@@ -1194,11 +1194,24 @@ one invocation, each with its own section layout.
 opforge -M src -i src/main.asm -i src/arith.asm -i src/io.asm
 ```
 
-The listed sections form one archive member. Mark address labels with `.pub`
-to export their qualified names, such as `arith.answer`. The member retains
-internal 32-bit relocations. References must resolve during assembly and
-relocation targets must belong to its selected sections. The Hunk index uses
-16-bit section sizes in longwords and 16-bit label offsets in bytes. Section
+By default, the listed sections form one archive member. Add
+`members=sections` to make each selected section a separate member:
+
+```asm
+.output "build/arith.lib", format=hunklib, sections=entry,helper,constants,unused, members=sections
+```
+
+Mark address labels with `.pub` to export qualified names such as
+`arith.answer`. Put routines that should be selectable independently in
+separate sections. With `members=sections`, references within a section
+remain local relocations, and 32-bit absolute references to other sections
+pull in those members at link time. Helpers, data, and BSS can remain private
+in source. Keep code that relies on fall-through or on fixed relative offsets
+in the same section.
+
+References must resolve during assembly and relocation targets must belong
+to the selected sections. The Hunk index uses 16-bit longword counts and
+member offsets, and 16-bit byte offsets for label definitions. Section
 alignment can be up to four bytes.
 
 Use the Rust CLI to link a caller object that imports `arith.answer`:
@@ -1214,10 +1227,11 @@ their exports satisfy unresolved references, including references from other
 selected members. Matching is case-sensitive, and libraries are searched in
 command-line order.
 
-A selected member contributes all of its sections. Use separate library
-modules to keep independently usable routines out of the same member. For
-example, if only `arith.answer` is referenced, the linker can omit the entire
-`graphics.lib` archive from this executable:
+A selected member contributes its entire contents. For the split archive
+above, a call to `arith.answer` can pull in `entry` and the sections it
+references while omitting `unused`. The same rule applies across archives.
+For example, this link can omit the entire `graphics.lib` archive when
+neither the caller nor a selected member refers to it:
 
 ```sh
 opforge link caller.o --library arith.lib --library graphics.lib -o app.hunk

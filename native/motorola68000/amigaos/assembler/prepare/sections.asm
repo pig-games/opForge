@@ -555,7 +555,10 @@ prepared
 	tst.l d0
 	bne.w bad
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
+	beq.w libraryScope
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
 	bne.w writeDraft
+libraryScope
 	movea.l d6, a0
 	movea.l State.OutputLexical(a0), a0
 	tst.w outputMetadata.Lexical.ModuleScope(a0)

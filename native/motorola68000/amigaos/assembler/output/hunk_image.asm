@@ -16,7 +16,7 @@ Used	.long ?
 Size	.long ?
 Fixups	.long ?
 FixupCount	.long ?
-DebugData	.long ?  ; borrowed prevalidated big-endian HUNK_SYMBOL/HUNK_DEBUG blocks
+DebugData	.long ?  ; borrowed prevalidated HUNK_SYMBOL, HUNK_DEBUG or HUNK_EXT blocks
 DebugBytes	.long ?  ; aligned byte count; zero means absent
 	.endstruct
 Reloc	.struct
@@ -112,8 +112,6 @@ segment
 	beq.w sizeValid
 	cmpi.l #$ffff, d3
 	bhi.w bad
-	tst.l Part.DebugBytes(a6)
-	bne.w bad
 sizeValid
 	move.l Part.Used(a6), d4
 	cmpi.w #3, d2

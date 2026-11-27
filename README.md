@@ -52,6 +52,7 @@ Use `debug=line` on a Hunk output directive for source-level stepping, or
 `debug=full` to include named labels for debugger breakpoints.
 Rust and Native also write indexed static Amiga link libraries with
 `.output ..., format=hunklib, sections=...`.
+Use `members=sections` to make each section independently linkable.
 The Rust CLI links relocatable Hunk objects and static libraries with
 `opforge link caller.o --library arith.lib -o app.hunk`.
 

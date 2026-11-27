@@ -12,7 +12,10 @@ writeHunk	.block
 	move.l memory.Block.Pointer(a0), hunk_stream.Frame.Buffer(a1)
 	move.l #STREAM_BYTES, hunk_stream.Frame.Capacity(a1)
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
+	beq.w library
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
 	bne.w executable
+library
 	bsr.w collectLibraryIndex
 	bne.w bad
 	lea State.HunkStream(a6), a0
@@ -93,7 +96,10 @@ part
 	move.w sections.SectionSlot.Kind(a2), d1
 	move.l sections.SectionSlot.Used(a2), d2
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
+	beq.w libraryPart
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
 	bne.w skipEmpty
+libraryPart
 	cmpi.l #4, sections.SectionSlot.Align(a2)
 	bhi.w badSelect
 	bra.w keepPart
@@ -140,6 +146,8 @@ serialize
 	tst.w State.SelectedHunkMode(a6)
 	beq.w frame
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, State.SelectedHunkMode(a6)
+	beq.w frame
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
 	beq.w frame
 	bsr.w collectHunkInfo
 	bne.w badSelect
@@ -439,6 +447,12 @@ extent
 	lea State.HunkFrame(a6), a1
 	lea State.HunkLibraryRows(a6), a2
 	movea.l sp, a3
+	moveq #0, d2
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
+	bne.w indexMode
+	moveq #1, d2
+indexMode
+	lea State.HunkDebugBytes(a6), a5
 	jsr hunkLibrary.build
 	bra.w done
 bad

@@ -111,6 +111,8 @@ slots
 	cmpi.w #source.HUNK_DEBUG_FULL, d1
 	beq.w withSourceInfo
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, d1
+	beq.w withSourceInfo
+	cmpi.w #source.HUNK_LIBRARY_SECTIONS, d1
 	bne.w bad
 withSourceInfo
 	lea -1(a5), a3

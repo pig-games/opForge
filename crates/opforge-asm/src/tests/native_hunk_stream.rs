@@ -407,4 +407,56 @@ fn native_hunk_library_matches_rust_fs_uae() {
         run.stderr
     );
     assert_eq!(run.exit_code, Some(0));
+
+    const SPLIT: &[u8] = include_bytes!("../../tests/fixtures/hunk_split_library.asm");
+    let input = root.0.join("arith.asm");
+    fs::write(&input, SPLIT).unwrap();
+    let cli = Cli::parse_from(["opforge", input.to_str().unwrap()]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    let split_library = fs::read(root.0.join("arith.lib")).unwrap();
+    let split_files = [OpforgeNativeCliGuestFile {
+        relative_path: "arith.asm",
+        bytes: SPLIT,
+    }]
+    .into_iter()
+    .chain(files.iter().skip(1).map(|file| OpforgeNativeCliGuestFile {
+        relative_path: file.relative_path,
+        bytes: file.bytes,
+    }))
+    .collect::<Vec<_>>();
+    let split_case = OpforgeNativeCliParityCase {
+        name: "hunk-library-split-members",
+        source_override: Some(SPLIT),
+        extra_guest_files: &split_files,
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/arith.lib",
+            rust_oracle: &split_library,
+        },
+        ..case
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace_root(), &split_case, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(
+        run.protocol_completed && run.success,
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.exit_code, Some(0));
+    if let Some(path) = std::env::var_os("OPFORGE_NATIVE_HUNK_SPLIT_CAPTURE") {
+        fs::write(
+            path,
+            &run.captured_artifacts[&PathBuf::from("Work/arith.lib")],
+        )
+        .unwrap();
+    }
 }

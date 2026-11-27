@@ -6,5 +6,7 @@
   Use these options for source-line and qualified-symbol breakpoints in PUAE.
 - Rust and Native emit indexed Amiga static link libraries with `format=hunklib`,
   qualified public labels, and relocations between the selected sections.
+  Use `members=sections` to keep unused sections out of the linked executable
+  while following references to private code, data, and BSS.
 - The Rust CLI links relocatable Amiga Hunk objects and static libraries
   into an executable with `opforge link`.

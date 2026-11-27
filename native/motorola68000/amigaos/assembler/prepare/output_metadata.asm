@@ -55,6 +55,7 @@ KEY_LOAD = 6
 KEY_DIR = 7
 KEY_INCLUDE = 8
 KEY_DEBUG = 9
+KEY_MEMBERS = 10
 EXPORT_REQUIRED_OPTIONS = (1<<KEY_DIR)+(1<<KEY_FORMAT)
 KeyEntry	.struct
 Offset	.word ?
@@ -236,6 +237,8 @@ option
 	beq.w contiguous
 	cmpi.l #KEY_DEBUG, d1
 	beq.w sourceInfo
+	cmpi.l #KEY_MEMBERS, d1
+	beq.w members
 	bsr.w imageRange
 	bne.w bad
 	move.l d1, Draft.Options+source.FlatOutputOptions.Start(a5)
@@ -256,6 +259,13 @@ sourceInfo
 	bra.w advanced
 linesOnly
 	move.w #source.HUNK_DEBUG_LINE, Draft.Mode(a5)
+	bra.w advanced
+members
+	movea.l Work.Value(a6), a0
+	move.l Work.ValueBytes(a6), d0
+	lea SectionsWord(pc), a1
+	bsr.w wordEquals
+	bne.w bad
 	bra.w advanced
 format
 	movea.l Work.Value(a6), a0
@@ -427,6 +437,8 @@ ordinaryRequirements
 	beq.w bad
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
 	beq.w library
+	btst #KEY_MEMBERS-8, Work.Seen+2(a6)
+	bne.w bad
 	cmpi.w #2, Draft.Format(a5)
 	beq.w hunk
 	tst.w Draft.Mode(a5)
@@ -443,10 +455,17 @@ loadPolicy
 	bne.w bad
 	bra.w good
 library
-	cmpi.l #2, Work.KeyCount(a6)  ; format and sections
+	moveq #2, d0  ; format and sections
+	move.w #source.HUNK_LIBRARY_FORMAT, d1
+	btst #KEY_MEMBERS-8, Work.Seen+2(a6)
+	beq.w libraryKeys
+	addq.l #1, d0
+	move.w #source.HUNK_LIBRARY_SECTIONS, d1
+libraryKeys
+	cmp.l Work.KeyCount(a6), d0
 	bne.w bad
 	move.w #2, Draft.Format(a5)
-	move.w #source.HUNK_LIBRARY_FORMAT, Draft.Mode(a5)
+	move.w d1, Draft.Mode(a5)
 	bra.w good
 hunk
 	move.l Work.Seen(a6), d0
@@ -871,7 +890,8 @@ done
 KeyWords
 	.byte KEY_FORMAT, 6, "format", KEY_SECTIONS, 8, "sections"
 	.byte KEY_CONTIGUOUS, 10, "contiguous", KEY_IMAGE, 5, "image"
-	.byte KEY_FILL, 4, "fill", KEY_LOAD, 8, "loadaddr", KEY_DEBUG, 5, "debug", 0
+	.byte KEY_FILL, 4, "fill", KEY_LOAD, 8, "loadaddr", KEY_DEBUG, 5, "debug"
+	.byte KEY_MEMBERS, 7, "members", 0
 ExportKeyWords
 	.byte KEY_DIR, 3, "dir", KEY_FORMAT, 6, "format", KEY_INCLUDE, 7, "include", 0
 BssWord	.byte "bss", 0
@@ -884,6 +904,7 @@ BinWord	.byte "bin", 0
 PrgWord	.byte "prg", 0
 HunkWord	.byte "hunk", 0
 LibraryWord	.byte "hunklib", 0
+SectionsWord	.byte "sections", 0
 LineWord	.byte "line", 0
 FullWord	.byte "full", 0
 TrueWord	.byte "true", 0

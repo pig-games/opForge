@@ -10,3 +10,5 @@
   while following references to private code, data, and BSS.
 - The Rust CLI links relocatable Amiga Hunk objects and static libraries
   into an executable with `opforge link`.
+- Rust recognizes module-level `.linklib` declarations and links external
+  static libraries during the same command that assembles the executable.

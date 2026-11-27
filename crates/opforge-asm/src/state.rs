@@ -192,6 +192,7 @@ pub struct AsmOutputState {
     pub in_meta_block: bool,
     pub in_output_block: bool,
     pub output_cpu_block: Option<String>,
+    pub hunk_imports_seen: bool,
 }
 
 impl AsmOutputState {
@@ -202,6 +203,7 @@ impl AsmOutputState {
             in_meta_block: false,
             in_output_block: false,
             output_cpu_block: None,
+            hunk_imports_seen: false,
         }
     }
 }

@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_model::{
-    HunkDebugMode, HunkOutputInput, HunkSegmentInput, HunkSourceLines, LinkerOutputDirective,
-    LinkerOutputFormat, LinkerOutputRelocationDisposition, OutputFixupKind, SectionKind,
-    SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
+    HunkDebugMode, HunkLibraryInput, HunkOutputInput, HunkSegmentInput, HunkSourceLines,
+    LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition, OutputFixupKind,
+    SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
 
 const HUNK_HEADER: u32 = 0x0000_03f3;
@@ -25,6 +25,31 @@ pub(crate) fn build_hunk_output_payload(
     validate_hunk_options(output)?;
     let input = collect_hunk_output_input(output, sections)?;
     build_hunk_payload(&input)
+}
+
+pub fn build_linked_hunk_output_payload(
+    output: &LinkerOutputDirective,
+    sections: &HashMap<String, SectionState>,
+    archives: &[HunkLibraryInput],
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    if output.format() != Some(LinkerOutputFormat::Hunk) {
+        return Err(ArtifactBuildError::new(
+            "Library linking requires format=hunk",
+            Some(&output.path),
+        ));
+    }
+    validate_hunk_options(output)?;
+    let input = collect_hunk_output_input(output, sections)?;
+    let paths: Vec<_> = archives
+        .iter()
+        .map(|archive| archive.path.to_string_lossy())
+        .collect();
+    let archives: Vec<_> = paths
+        .iter()
+        .zip(archives)
+        .map(|(path, archive)| (path.as_ref(), archive.bytes.as_slice()))
+        .collect();
+    crate::link_hunk::link_assembled_hunk(&input, &archives)
 }
 
 pub(crate) fn build_hunk_library_output_payload(

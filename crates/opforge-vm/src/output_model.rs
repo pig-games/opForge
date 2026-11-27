@@ -202,8 +202,15 @@ pub struct RootMetadata {
     pub output_default: OutputConfig,
     pub output_by_target: HashMap<String, OutputConfig>,
     pub linker_outputs: Vec<LinkerOutputDirective>,
+    pub hunk_libraries: Vec<HunkLibraryInput>,
     pub mapfiles: Vec<MapFileDirective>,
     pub export_sections: Vec<ExportSectionsDirective>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HunkLibraryInput {
+    pub path: std::path::PathBuf,
+    pub bytes: std::sync::Arc<Vec<u8>>,
 }
 
 impl RootMetadata {
@@ -365,6 +372,7 @@ pub enum OutputFixupSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputFixupTarget {
     Section(String),
+    External(String),
 }
 
 impl OutputFixupTarget {
@@ -372,8 +380,19 @@ impl OutputFixupTarget {
     pub fn section_name(&self) -> Option<&str> {
         match self {
             Self::Section(name) => Some(name.as_str()),
+            Self::External(_) => None,
         }
     }
+}
+
+/// An external symbol supplies an unresolved relocation base. Use an
+/// identifier outside the source section namespace while evaluating expressions.
+pub fn external_relocation_base(symbol: &str) -> String {
+    format!("\0{symbol}")
+}
+
+pub fn external_relocation_symbol(base: &str) -> Option<&str> {
+    base.strip_prefix('\0')
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -415,7 +434,10 @@ impl OutputFixupRecord {
             source,
             offset,
             kind: OutputFixupKind::Abs32,
-            target: OutputFixupTarget::Section(target_section),
+            target: match external_relocation_symbol(&target_section) {
+                Some(symbol) => OutputFixupTarget::External(symbol.to_owned()),
+                None => OutputFixupTarget::Section(target_section),
+            },
             encoded_addend,
             endian,
             compatibility: OutputFixupCompatibility::hunk_reloc32(),

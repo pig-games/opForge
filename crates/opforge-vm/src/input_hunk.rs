@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::output_artifacts::ArtifactBuildError;
-use crate::output_model::{HunkMemoryType, SectionKind};
+use crate::output_model::{HunkMemoryType, HunkSourceLines, SectionKind};
 
 #[derive(Debug)]
 pub(crate) struct HunkInputUnit<'a> {
@@ -20,6 +20,7 @@ pub(crate) struct HunkInputSection<'a> {
     pub size: u32,
     pub definitions: BTreeMap<&'a str, u32>,
     pub symbols: BTreeMap<&'a str, u32>,
+    pub source_lines: Option<&'a HunkSourceLines>,
     pub relocations: Vec<(u32, u32)>,
     pub references: Vec<(u32, &'a str)>,
 }
@@ -129,6 +130,7 @@ fn section<'a>(
         size,
         definitions: BTreeMap::new(),
         symbols: BTreeMap::new(),
+        source_lines: None,
         relocations: Vec::new(),
         references: Vec::new(),
     };
@@ -199,7 +201,7 @@ fn section<'a>(
     }
 }
 
-fn validate(unit: &HunkInputUnit<'_>) -> Result<(), ArtifactBuildError> {
+pub(crate) fn validate(unit: &HunkInputUnit<'_>) -> Result<(), ArtifactBuildError> {
     if unit.sections.is_empty() {
         return Err(invalid("empty translation unit"));
     }

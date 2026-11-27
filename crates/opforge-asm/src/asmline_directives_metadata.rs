@@ -242,6 +242,7 @@ impl<'a> AsmLine<'a> {
                 Some(LineStatus::NothingDone)
             }
             "MAPFILE" => Some(self.mapfile_directive_ast(operands)),
+            "LINKLIB" => Some(self.linklib_directive_ast(operands)),
             "EXPORTSECTIONS" => Some(self.exportsections_directive_ast(operands)),
             _ if self.output_state.in_meta_block && directive.starts_with("OUTPUT.") => {
                 if self.output_state.in_output_block {
@@ -414,6 +415,85 @@ impl<'a> AsmLine<'a> {
             .as_deref()
             .zip(self.symbol_scope.module_active.as_deref())
             .is_some_and(|(root, active)| !active.eq_ignore_ascii_case(root))
+    }
+
+    fn linklib_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
+        if let Some(status) = self.validate_metadata_module_scope(".linklib") {
+            return status;
+        }
+        let Some((Expr::String(path, span), bindings)) = operands.split_first() else {
+            return self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".linklib requires a quoted archive path",
+                None,
+            );
+        };
+        let loaded = self
+            .binary_resources
+            .as_ref()
+            .ok_or_else(|| ".linklib source resource context unavailable".to_string())
+            .and_then(|resources| {
+                let path = std::str::from_utf8(path)
+                    .map_err(|_| ".linklib path must be UTF-8".to_string())?;
+                resources
+                    .borrow_mut()
+                    .load_asset(self.current_line_num, path, "LINKLIB")
+            });
+        let (path, bytes) = match loaded {
+            Ok(archive) => archive,
+            Err(message) => {
+                return self.failure_at_span(
+                    LineStatus::Error,
+                    AsmErrorKind::Io,
+                    &message,
+                    None,
+                    *span,
+                );
+            }
+        };
+
+        for binding in bindings {
+            let (name, target, span) = match self.parse_option_kv(".linklib", binding) {
+                Ok(binding) => binding,
+                Err(status) => return status,
+            };
+            let external = match target {
+                Expr::Identifier(name, _) => Some(name.as_str()),
+                Expr::String(bytes, _) => std::str::from_utf8(bytes).ok(),
+                _ => None,
+            }
+            .filter(|name| !name.is_empty() && !name.contains('\0'));
+            let Some(external) = external else {
+                return self.failure_at_span(
+                    LineStatus::Error,
+                    AsmErrorKind::Directive,
+                    ".linklib requires a nonempty external symbol name",
+                    None,
+                    span,
+                );
+            };
+            let label = Label { name, span };
+            let provenance = crate::state::SymbolRelocation::Section(
+                vm::output_model::external_relocation_base(external),
+            );
+            let value = AsmValue::RelocatableScalar {
+                value: 0,
+                provenance: provenance.clone(),
+            };
+            let (full_name, _) = match self.bind_declared_value(&label, &value, false) {
+                Ok(binding) => binding,
+                Err(status) => return status,
+            };
+            self.sync_value_symbol(&full_name, &value);
+            self.layout.symbol_relocations.insert(full_name, provenance);
+        }
+        let archives = &mut self.output_state.root_metadata.hunk_libraries;
+        if !archives.iter().any(|existing| existing.path == path) {
+            archives.push(vm::output_model::HunkLibraryInput { path, bytes });
+        }
+        self.output_state.hunk_imports_seen = true;
+        LineStatus::Ok
     }
 
     pub fn expr_text_value(&self, expr: &Expr) -> Option<String> {

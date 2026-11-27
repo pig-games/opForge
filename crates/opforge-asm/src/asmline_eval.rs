@@ -799,11 +799,10 @@ impl<'a> AssemblerContext for AsmLine<'a> {
             }
             _ => self.eval_expr(expr)?,
         };
-        let Some(section) = self.layout.sections.get(&target_section) else {
+        let Some(base) = self.hunk_relocation_base_address(&target_section) else {
             return Ok(None);
         };
-        let base = i64::from(section.base_addr.unwrap_or(0));
-        let addend = value.checked_sub(base).ok_or_else(|| {
+        let addend = value.checked_sub(i64::from(base)).ok_or_else(|| {
             "section relocation value underflows the target section base".to_string()
         })?;
         Ok(Some(registry::family::AbsoluteRelocation {

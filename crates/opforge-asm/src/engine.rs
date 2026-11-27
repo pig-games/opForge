@@ -611,6 +611,8 @@ qualified_share={:.2}%",
             asm_line.clear_conditionals();
             asm_line.clear_scopes();
             if pass_num > 1 {
+                asm_line.output_state.hunk_imports_seen =
+                    !self.root_metadata.hunk_libraries.is_empty();
                 asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
                 asm_line.layout.absolute_constant_symbols = self.absolute_constant_symbols.clone();
                 asm_line.layout.symbol_relocations = self.symbol_relocations.clone();
@@ -1953,6 +1955,7 @@ qualified_share={:.2}%",
         }
         asm_line.clear_conditionals();
         asm_line.clear_scopes();
+        asm_line.output_state.hunk_imports_seen = !self.root_metadata.hunk_libraries.is_empty();
         asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
         asm_line.layout.concrete_section_declarations = self.concrete_section_declarations.clone();
         asm_line.layout.absolute_constant_symbols = self.absolute_constant_symbols.clone();

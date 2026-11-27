@@ -1214,7 +1214,40 @@ to the selected sections. The Hunk index uses 16-bit longword counts and
 member offsets, and 16-bit byte offsets for label definitions. Section
 alignment can be up to four bytes.
 
-Use the Rust CLI to link a caller object that imports `arith.answer`:
+The Rust assembler can also assemble and link the application in one command.
+Declare an archive and its imported symbols at module scope:
+
+```asm
+.module main
+.cpu 68020
+.linklib "lib/arith.lib", answer=arith.answer
+.section entry, kind=code
+    jsr answer
+    rts
+.endsection
+.output "app.hunk", format=hunk, sections=entry
+.endmodule
+```
+
+```sh
+opforge main.asm
+```
+
+In each `local=export` binding, the name on the left is used in source and
+the name on the right is matched case-sensitively by the linker. Quote the
+export name if it contains characters outside opForge identifier syntax.
+Imported addresses can be used in supported 32-bit absolute relocation
+fields. A path-only declaration adds an archive for resolving dependencies
+from other archive members.
+
+A module brought in through `.use` can declare its own `.linklib`.
+Each path is resolved relative to the declaring file or through an include
+root such as `-I`. The linker selects members from the declared archives,
+searching for exports in declaration order. The `--dependencies` option
+includes the archive files in the build rule.
+
+To link a prebuilt caller object that imports `arith.answer`, use the Rust
+`link` subcommand:
 
 ```sh
 opforge link caller.o --library build/arith.lib -o build/app.hunk
@@ -1244,9 +1277,9 @@ symbols. Other relocation forms, absolute definitions, and object line-debug
 records require a linker that supports them. For example, a vasm caller assembled
 with `-Fhunk` can also link with `vlink -bamigahunk -Bstatic`.
 
-An opForge build can use the library module’s source through `.use` to produce
-an integrated executable. Linking a prebuilt archive takes a relocatable caller
-object. Standalone `format=hunk-object` and `format=c64os-library` output
+An opForge build can also use a library module’s source through `.use` to produce
+an integrated executable. Standalone `format=hunk-object` and
+`format=c64os-library` output
 remain reserved. AmigaOS runtime `.library` files have a separate format and ABI.
 
 The Rust and Native assemblers can attach debugger information to a Hunk executable.

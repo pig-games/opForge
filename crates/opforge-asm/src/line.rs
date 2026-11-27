@@ -1761,11 +1761,10 @@ impl<'a> AsmLine<'a> {
         let Some(target_section) = self.hunk_abs32_target_section_for_expr(expr) else {
             return Ok(None);
         };
-        let value = self.eval_expr_for_data_directive(expr)?;
-        let Some(section) = self.layout.sections.get(&target_section) else {
+        let value = self.eval_expr_for_relocatable_field(expr)? as u32;
+        let Some(base_addr) = self.hunk_relocation_base_address(&target_section) else {
             return Ok(None);
         };
-        let base_addr = section.base_addr.unwrap_or(0);
         let adjusted = value.checked_sub(base_addr).ok_or_else(|| {
             AstEvalError::directive(
                 "section relocation value underflows the target section base",
@@ -1842,11 +1841,10 @@ impl<'a> AsmLine<'a> {
         let Some(target_section) = self.hunk_abs32_target_section_for_data_expr(expr) else {
             return Ok(None);
         };
-        let value = self.eval_expr_for_data_directive(expr)?;
-        let Some(section) = self.layout.sections.get(&target_section) else {
+        let value = self.eval_expr_for_relocatable_field(expr)? as u32;
+        let Some(base_addr) = self.hunk_relocation_base_address(&target_section) else {
             return Ok(None);
         };
-        let base_addr = section.base_addr.unwrap_or(0);
         let adjusted = value.checked_sub(base_addr).ok_or_else(|| {
             AstEvalError::directive(
                 "section relocation value underflows the target section base",
@@ -3661,6 +3659,7 @@ impl<'a> AsmLine<'a> {
         expr: &Expr,
         directive_name: &str,
     ) -> Result<u32, AstEvalError> {
+        self.reject_hunk_import_in_scalar_context(expr)?;
         let _expr_eval_scope = self.pass_expr_eval_scope();
         if let Some((name, span)) = self.find_private_symbol_in_expr(expr) {
             return Err(ast_eval_from_asm_error(self.visibility_error(&name), span));
@@ -3700,6 +3699,11 @@ impl<'a> AsmLine<'a> {
         &self,
         expr: &Expr,
     ) -> Result<i64, AstEvalError> {
+        self.reject_hunk_import_in_scalar_context(expr)?;
+        self.eval_expr_for_relocatable_field(expr)
+    }
+
+    fn eval_expr_for_relocatable_field(&self, expr: &Expr) -> Result<i64, AstEvalError> {
         let _expr_eval_scope = self.pass_expr_eval_scope();
         if let Some((name, span)) = self.find_private_symbol_in_expr(expr) {
             return Err(ast_eval_from_asm_error(self.visibility_error(&name), span));
@@ -3751,57 +3755,82 @@ impl<'a> AsmLine<'a> {
     }
 
     fn find_private_symbol_in_expr(&self, expr: &Expr) -> Option<(String, Span)> {
-        match expr {
-            Expr::Identifier(name, span) | Expr::Register(name, span) => {
-                self.find_private_symbol_name(name, *span)
+        Self::find_symbol_in_expr(expr, &|name, span| {
+            self.find_private_symbol_name(name, span)
+        })
+    }
+
+    fn reject_hunk_import_in_scalar_context(&self, expr: &Expr) -> Result<(), AstEvalError> {
+        if !self.output_state.hunk_imports_seen {
+            return Ok(());
+        }
+        let found = Self::find_symbol_in_expr(expr, &|name, span| {
+            if self.lookup_loop_var(name).is_some() {
+                return None;
             }
+            let resolved = self.resolve_symbol_name_for_relocation(name)?;
+            let Some(crate::state::SymbolRelocation::Section(base)) =
+                self.layout.symbol_relocations.get(&resolved)
+            else {
+                return None;
+            };
+            vm::output_model::external_relocation_symbol(base).map(|_| span)
+        });
+        if let Some(span) = found {
+            return Err(AstEvalError::expression(
+                "External Hunk symbols require a 32-bit absolute relocation",
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn find_symbol_in_expr<T>(expr: &Expr, find: &impl Fn(&str, Span) -> Option<T>) -> Option<T> {
+        match expr {
+            Expr::Identifier(name, span) | Expr::Register(name, span) => find(name, *span),
             Expr::Indirect(inner, _)
             | Expr::IndirectLong(inner, _)
             | Expr::Immediate(inner, _)
-            | Expr::Unary { expr: inner, .. } => self.find_private_symbol_in_expr(inner),
+            | Expr::Unary { expr: inner, .. } => Self::find_symbol_in_expr(inner, find),
             Expr::List(items, _) => items
                 .iter()
-                .find_map(|item| self.find_private_symbol_in_expr(item)),
-            Expr::Index { base, index, .. } => self
-                .find_private_symbol_in_expr(base)
-                .or_else(|| self.find_private_symbol_in_expr(index)),
-            Expr::Member { base, .. } => self.find_private_symbol_in_expr(base),
+                .find_map(|item| Self::find_symbol_in_expr(item, find)),
+            Expr::Index { base, index, .. } => Self::find_symbol_in_expr(base, find)
+                .or_else(|| Self::find_symbol_in_expr(index, find)),
+            Expr::Member { base, .. } => Self::find_symbol_in_expr(base, find),
             Expr::StructLiteral {
                 type_name,
                 fields,
                 span,
-            } => self.find_private_symbol_name(type_name, *span).or_else(|| {
+            } => find(type_name, *span).or_else(|| {
                 fields
                     .iter()
-                    .find_map(|(_, value)| self.find_private_symbol_in_expr(value))
+                    .find_map(|(_, value)| Self::find_symbol_in_expr(value, find))
             }),
             Expr::Call { args, .. } => args
                 .iter()
-                .find_map(|arg| self.find_private_symbol_in_expr(arg)),
+                .find_map(|arg| Self::find_symbol_in_expr(arg, find)),
             Expr::Placeholder(_) => None,
             Expr::Tuple(items, _) => items
                 .iter()
-                .find_map(|item| self.find_private_symbol_in_expr(item)),
+                .find_map(|item| Self::find_symbol_in_expr(item, find)),
             Expr::Ternary {
                 cond,
                 then_expr,
                 else_expr,
                 ..
-            } => self
-                .find_private_symbol_in_expr(cond)
-                .or_else(|| self.find_private_symbol_in_expr(then_expr))
-                .or_else(|| self.find_private_symbol_in_expr(else_expr)),
-            Expr::Binary { left, right, .. } => self
-                .find_private_symbol_in_expr(left)
-                .or_else(|| self.find_private_symbol_in_expr(right)),
+            } => Self::find_symbol_in_expr(cond, find)
+                .or_else(|| Self::find_symbol_in_expr(then_expr, find))
+                .or_else(|| Self::find_symbol_in_expr(else_expr, find)),
+            Expr::Binary { left, right, .. } => Self::find_symbol_in_expr(left, find)
+                .or_else(|| Self::find_symbol_in_expr(right, find)),
             Expr::Range {
                 start, end, step, ..
-            } => self
-                .find_private_symbol_in_expr(start)
-                .or_else(|| self.find_private_symbol_in_expr(end))
+            } => Self::find_symbol_in_expr(start, find)
+                .or_else(|| Self::find_symbol_in_expr(end, find))
                 .or_else(|| {
                     step.as_ref()
-                        .and_then(|step_expr| self.find_private_symbol_in_expr(step_expr))
+                        .and_then(|step_expr| Self::find_symbol_in_expr(step_expr, find))
                 }),
             Expr::Error(_, _) | Expr::Number(_, _) | Expr::Dollar(_) | Expr::String(_, _) => None,
         }
@@ -4511,7 +4540,7 @@ fn is_meta_block_directive(mnemonic: &str) -> bool {
     let upper = mnemonic.to_ascii_uppercase();
     matches!(
         upper.as_str(),
-        ".META" | ".NAME" | ".VERSION" | ".OUTPUT" | ".ENDOUTPUT" | ".ENDMETA"
+        ".META" | ".NAME" | ".VERSION" | ".OUTPUT" | ".ENDOUTPUT" | ".ENDMETA" | ".LINKLIB"
     ) || upper.starts_with(".OUTPUT.")
 }
 

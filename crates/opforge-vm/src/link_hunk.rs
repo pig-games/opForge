@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use package::EncodingEndian;
 
-use crate::input_hunk::{read_library, read_object, HunkInputUnit};
+use crate::input_hunk::{read_library, read_object, validate, HunkInputSection, HunkInputUnit};
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_hunk::build_hunk_payload;
 use crate::output_model::{
     HunkOutputInput, HunkSegmentInput, LinkerOutputRelocationDisposition, OutputFixupRecord,
-    OutputFixupSource,
+    OutputFixupSource, OutputFixupTarget,
 };
 
 /// Link relocatable Amiga Hunk objects and indexed libraries into a load file.
@@ -32,39 +32,73 @@ pub fn link_hunk_executable(
         link.include(unit)?;
     }
 
-    let mut members = Vec::new();
-    let mut providers = BTreeMap::new();
-    for &(path, bytes) in libraries {
-        let units = read_library(bytes)
-            .map_err(|err| ArtifactBuildError::new(err.message(), Some(path)))?;
-        for unit in units {
-            for name in unit
-                .sections
-                .iter()
-                .flat_map(|section| section.definitions.keys())
+    link.include_libraries(libraries)?;
+    link.write()
+}
+
+pub(crate) fn link_assembled_hunk(
+    input: &HunkOutputInput,
+    libraries: &[(&str, &[u8])],
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    if input.relocation_disposition == LinkerOutputRelocationDisposition::Unknown {
+        return build_hunk_payload(input);
+    }
+    let mut sections = Vec::with_capacity(input.segments.len());
+    for segment in &input.segments {
+        let mut relocations = Vec::new();
+        let mut references = Vec::new();
+        for fixup in &segment.fixups {
+            let end = fixup.offset.checked_add(4).map(|end| end as usize);
+            if !fixup.supports_hunk_reloc32()
+                || !fixup.source_section.eq_ignore_ascii_case(&segment.name)
+                || fixup.endian != EncodingEndian::Big
+                || fixup.offset & 1 != 0
+                || end.is_none_or(|end| end > segment.initialized_bytes.len())
             {
-                providers.entry(*name).or_insert(members.len());
+                return Err(ArtifactBuildError::new(
+                    "Invalid Hunk link relocation",
+                    Some(&segment.name),
+                ));
             }
-            members.push(Some(unit));
+            match &fixup.target {
+                OutputFixupTarget::Section(name) => {
+                    let ordinal = input
+                        .segments
+                        .iter()
+                        .position(|segment| segment.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| {
+                            ArtifactBuildError::new(
+                                "Hunk relocation target is outside output",
+                                Some(name),
+                            )
+                        })?;
+                    relocations.push((fixup.offset, ordinal as u32));
+                }
+                OutputFixupTarget::External(name) => references.push((fixup.offset, name.as_str())),
+            }
         }
+        sections.push(HunkInputSection {
+            name: &segment.name,
+            kind: segment.kind,
+            memory_type: segment.memory_type,
+            size: segment.allocation_size_bytes,
+            payload: &segment.initialized_bytes,
+            definitions: BTreeMap::new(),
+            symbols: segment
+                .symbols
+                .iter()
+                .flat_map(|table| table.iter().map(|(name, value)| (name.as_str(), *value)))
+                .collect(),
+            source_lines: segment.source_lines.as_ref(),
+            relocations,
+            references,
+        });
     }
-    while let Some(index) = link
-        .needed
-        .iter()
-        .filter_map(|name| providers.get(name))
-        .min()
-    {
-        let member = members[*index]
-            .take()
-            .expect("a needed definition is still unselected");
-        link.include(member)?;
-    }
-    if let Some(name) = link.needed.first() {
-        return Err(ArtifactBuildError::new(
-            "Unresolved Hunk symbol",
-            Some(*name),
-        ));
-    }
+    let unit = HunkInputUnit { name: "", sections };
+    validate(&unit)?;
+    let mut link = HunkLink::default();
+    link.include(unit)?;
+    link.include_libraries(libraries)?;
     link.write()
 }
 
@@ -77,6 +111,46 @@ struct HunkLink<'a> {
 }
 
 impl<'a> HunkLink<'a> {
+    fn include_libraries(
+        &mut self,
+        libraries: &[(&str, &'a [u8])],
+    ) -> Result<(), ArtifactBuildError> {
+        let mut members = Vec::new();
+        let mut providers = BTreeMap::new();
+        for &(path, bytes) in libraries {
+            let units = read_library(bytes)
+                .map_err(|err| ArtifactBuildError::new(err.message(), Some(path)))?;
+            for unit in units {
+                for name in unit
+                    .sections
+                    .iter()
+                    .flat_map(|section| section.definitions.keys())
+                {
+                    providers.entry(*name).or_insert(members.len());
+                }
+                members.push(Some(unit));
+            }
+        }
+        while let Some(index) = self
+            .needed
+            .iter()
+            .filter_map(|name| providers.get(name))
+            .min()
+        {
+            let member = members[*index]
+                .take()
+                .expect("a needed definition is still unselected");
+            self.include(member)?;
+        }
+        if let Some(name) = self.needed.first() {
+            return Err(ArtifactBuildError::new(
+                "Unresolved Hunk symbol",
+                Some(*name),
+            ));
+        }
+        Ok(())
+    }
+
     fn include(&mut self, unit: HunkInputUnit<'a>) -> Result<(), ArtifactBuildError> {
         let first = self.section_count;
         for (index, section) in unit.sections.iter().enumerate() {
@@ -154,7 +228,7 @@ impl<'a> HunkLink<'a> {
                     allocation_size_bytes: section.size,
                     memory_type: section.memory_type,
                     fixups,
-                    source_lines: None,
+                    source_lines: section.source_lines.cloned(),
                     symbols: (!symbols.is_empty()).then_some(symbols),
                 });
             }

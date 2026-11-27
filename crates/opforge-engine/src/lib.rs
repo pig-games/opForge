@@ -49,7 +49,7 @@ use vm::runtime_bootstrap;
 use vm::vm_opasm::{
     build_bin_output_payload as build_bin_payload_with_vm,
     build_export_sections_payloads as build_export_sections_payloads_with_vm,
-    build_hex_output_payload as build_hex_payload_with_vm,
+    build_hex_output_payload as build_hex_payload_with_vm, build_linked_hunk_output_payload,
     build_linker_output_payload as build_linker_output_payload_with_vm,
     build_mapfile_text as build_mapfile_text_with_vm,
     build_srec_output_payload as build_srec_payload_with_vm,
@@ -692,10 +692,36 @@ pub fn emit_linker_outputs(
     out_dir: Option<&Path>,
     output_sink: &dyn OutputSink,
 ) -> Result<(), AsmError> {
+    emit_linked_outputs(outputs, sections, out_dir, output_sink, &[])
+}
+
+fn emit_linked_outputs(
+    outputs: &[asm::output::LinkerOutputDirective],
+    sections: &HashMap<String, SectionState>,
+    out_dir: Option<&Path>,
+    output_sink: &dyn OutputSink,
+    archives: &[vm::output_model::HunkLibraryInput],
+) -> Result<(), AsmError> {
     for output in outputs {
-        let payload = build_linker_output_payload_with_vm(output, sections)
-            .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))?;
+        let payload = if archives.is_empty() {
+            build_linker_output_payload_with_vm(output, sections)
+        } else {
+            build_linked_hunk_output_payload(output, sections, archives)
+        }
+        .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))?;
         let output_path = resolve_artifact_output_path(&output.path, out_dir)?;
+        if !archives.is_empty() {
+            let resolved = output_path
+                .canonicalize()
+                .unwrap_or_else(|_| output_path.clone());
+            if archives.iter().any(|archive| archive.path == resolved) {
+                return Err(AsmError::new(
+                    AsmErrorKind::Directive,
+                    "Hunk output path would replace a library input",
+                    Some(&output.path),
+                ));
+            }
+        }
         ensure_parent_dir(output_sink, &output_path)?;
         let mut file = match output_sink.create_file(&output_path) {
             Ok(file) => file,
@@ -1896,6 +1922,28 @@ fn run_assembly_with_prepared(
         suppress_outputs: request.suppress_outputs,
     })?;
     let mut dependency_targets = output_plan.dependency_targets();
+    if !assembler.root_metadata.hunk_libraries.is_empty() && !request.suppress_outputs {
+        let requested_outputs = &assembler.root_metadata.linker_outputs;
+        if output_plan.hex_path().is_some()
+            || output_plan.srec_path().is_some()
+            || !output_plan.effective_bin_specs.is_empty()
+            || !assembler.root_metadata.export_sections.is_empty()
+            || requested_outputs
+                .iter()
+                .any(|output| output.format() != Some(vm::output_model::LinkerOutputFormat::Hunk))
+            || (requested_outputs.is_empty() && output_plan.hunk_path().is_none())
+        {
+            return Err(AsmRunError::new(
+                AsmError::new(
+                    AsmErrorKind::Directive,
+                    ".linklib requires Hunk executable output",
+                    None,
+                ),
+                remap_diags(&mut assembler),
+                report_lines.clone(),
+            ));
+        }
+    }
 
     let listing_requested = output_plan.list_path().is_some();
     let list_output: Box<dyn Write> = if let Some(path) = output_plan.list_path() {
@@ -2231,11 +2279,12 @@ fn run_assembly_with_prepared(
 
     if !request.suppress_outputs {
         let output_started_at = Instant::now();
-        if let Err(err) = emit_linker_outputs(
+        if let Err(err) = emit_linked_outputs(
             &assembler.root_metadata.linker_outputs,
             assembler.sections(),
             request.out_dir,
             output_sink,
+            &assembler.root_metadata.hunk_libraries,
         ) {
             let traces = assembler.runtime_processing_traces().to_vec();
             return Err(AsmRunError::new_with_traces(
@@ -2247,11 +2296,12 @@ fn run_assembly_with_prepared(
         }
         if let Some(hunk_path) = output_plan.hunk_path() {
             let output = synthetic_hunk_output(hunk_path, &assembler);
-            if let Err(err) = emit_linker_outputs(
+            if let Err(err) = emit_linked_outputs(
                 std::slice::from_ref(&output),
                 assembler.sections(),
                 None,
                 output_sink,
+                &assembler.root_metadata.hunk_libraries,
             ) {
                 let traces = assembler.runtime_processing_traces().to_vec();
                 return Err(AsmRunError::new_with_traces(

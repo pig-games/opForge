@@ -149,3 +149,78 @@ fn split_library_includes_only_members_reachable_from_the_caller() {
     assert_eq!(&app[8..12], &5u32.to_be_bytes()); // caller plus entry, helper, data and BSS
     assert!(contains(&app, &[0, 0, 0, 17, 0, 0, 0, 42]));
 }
+
+#[test]
+fn assembly_links_source_declared_libraries() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let dependency = root.join("modules");
+    fs::create_dir(&dependency).unwrap();
+    fs::write(
+        dependency.join("arith.asm"),
+        include_bytes!("../../opforge-asm/tests/fixtures/hunk_split_library.asm"),
+    )
+    .unwrap();
+    let run = |cwd: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let built = run(&dependency, &["arith.asm"]);
+    assert!(built.status.success(), "{built:?}");
+    fs::rename(dependency.join("arith.asm"), root.join("unused-source.txt")).unwrap();
+
+    const DECLARATION: &str =
+        ".linklib \"modules/arith.lib\", answer=arith.answer, unused=arith.unused";
+    const MAIN: &str = ".module main\n.cpu 68020\n        {library}\n.section entry,kind=code\n jsr answer\n rts\n.endsection\n        .output \"main.hunk\", format=hunk, sections=entry, debug=full\n.endmodule\n";
+    let write_main = |declaration: &str| {
+        fs::write(
+            root.join("main.asm"),
+            MAIN.replace("{library}", declaration),
+        )
+        .unwrap();
+    };
+    write_main(DECLARATION);
+    let output = run(root, &["main.asm", "--dependencies", "deps.mk"]);
+    assert!(output.status.success(), "{output:?}");
+    let app = fs::read(root.join("main.hunk")).unwrap();
+    assert_eq!(&app[8..12], &5u32.to_be_bytes());
+    assert!(app.windows(4).any(|bytes| bytes == b"LINE"));
+    assert!(!app
+        .windows(b"arith.unused".len())
+        .any(|bytes| bytes == b"arith.unused"));
+    assert!(fs::read_to_string(root.join("deps.mk"))
+        .unwrap()
+        .contains("modules/arith.lib"));
+
+    write_main(&DECLARATION.replace("arith.answer", "arith.missing"));
+    let missing = run(root, &["main.asm"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Unresolved Hunk symbol"));
+    assert_eq!(fs::read(root.join("main.hunk")).unwrap(), app);
+
+    write_main(&format!("{DECLARATION}\n.if answer\n.endif"));
+    let condition = run(root, &["main.asm"]);
+    assert!(!condition.status.success(), "{condition:?}");
+    assert!(String::from_utf8_lossy(&condition.stderr).contains("External Hunk symbols require"));
+
+    fs::write(dependency.join("bridge.asm"), concat!(
+        ".module bridge\n.cpu 68020\n.linklib \"arith.lib\", answer=arith.answer\n",
+        ".section bridge_code,kind=code\n.pub\ncall .block\n jsr answer\n rts\n.bend\n.endsection\n.endmodule\n",
+    )).unwrap();
+    fs::write(
+        root.join("nested.asm"),
+        concat!(
+            ".module nested\n.cpu 68020\n.use bridge\n.section entry,kind=code\n",
+            " jsr bridge.call\n rts\n.endsection\n",
+            ".output \"nested.hunk\", format=hunk, sections=entry,bridge_code\n.endmodule\n",
+        ),
+    )
+    .unwrap();
+    let linked = run(root, &["nested.asm"]);
+    assert!(linked.status.success(), "{linked:?}");
+    let nested = fs::read(root.join("nested.hunk")).unwrap();
+    assert_eq!(&nested[8..12], &6u32.to_be_bytes());
+}

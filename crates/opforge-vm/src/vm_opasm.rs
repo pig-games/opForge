@@ -20,14 +20,15 @@ use types::symbol::SymbolTable;
 pub use crate::builder;
 pub use crate::execution_model::apply_token_policy_to_token;
 pub use crate::intel8080_vm;
-pub use crate::listing::{ListingLine, ListingWriter};
 pub use crate::link_hunk::link_hunk_executable;
+pub use crate::listing::{ListingLine, ListingWriter};
 pub use crate::native6502;
 pub use crate::native6502_abi;
 pub use crate::output_artifacts::{
     build_export_sections_payloads, build_linker_output_payload, build_mapfile_text,
     ArtifactBuildError,
 };
+pub use crate::output_hunk::build_linked_hunk_output_payload;
 pub use crate::output_model::{
     parse_bin_output_arg, parse_bin_range_str, resolve_bin_path, resolve_output_base,
     resolve_output_path, BinOutputSpec, BinRange, ExportSectionsDirective, ExportSectionsFormat,

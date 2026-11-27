@@ -10,7 +10,7 @@ pub(crate) struct BinaryResources {
     source_map: SourceMap,
     original_line_count: usize,
     cache: HashMap<PathBuf, Arc<Vec<u8>>>,
-    resolved: HashMap<(u32, String), Arc<Vec<u8>>>,
+    resolved: HashMap<(u32, String), PathBuf>,
     sources: HashMap<
         (u32, String, Vec<types::source_map::SourceOrigin>),
         Arc<crate::active_sources::RuntimeSource>,
@@ -111,23 +111,35 @@ impl BinaryResources {
         Ok(bytes)
     }
     pub(crate) fn load(&mut self, line: u32, filename: &str) -> Result<Arc<Vec<u8>>, String> {
+        self.load_asset(line, filename, "INCBIN")
+            .map(|(_, bytes)| bytes)
+    }
+
+    pub(crate) fn load_asset(
+        &mut self,
+        line: u32,
+        filename: &str,
+        directive: &str,
+    ) -> Result<(PathBuf, Arc<Vec<u8>>), String> {
         if filename.is_empty() || filename.contains('\0') {
-            return Err("INCBIN requires a nonempty filename without NUL".into());
+            return Err(format!(
+                "{directive} requires a nonempty filename without NUL"
+            ));
         }
         let request = (line, filename.to_string());
-        if let Some(bytes) = self.resolved.get(&request) {
-            return Ok(bytes.clone());
+        if let Some(path) = self.resolved.get(&request) {
+            return Ok((path.clone(), self.cache[path].clone()));
         }
         let context = self
             .source_map
             .origin_for_line(line)
             .and_then(|origin| origin.binary_context.as_ref())
-            .ok_or("INCBIN source resource context unavailable")?;
+            .ok_or_else(|| format!("{directive} source resource context unavailable"))?;
         let reader = self
             .source_map
             .binary_reader
             .as_ref()
-            .ok_or("INCBIN source provider has no owned binary reader")?;
+            .ok_or_else(|| format!("{directive} source provider has no owned binary reader"))?;
         let path = Path::new(filename);
         let candidates = if path.is_absolute() {
             vec![path.to_path_buf()]
@@ -144,25 +156,32 @@ impl BinaryResources {
                 continue;
             };
             if !context.allowed_roots.iter().any(|root| {
+                let root = if root.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    root
+                };
                 reader
                     .canonicalize(root)
                     .is_ok_and(|root| canonical.starts_with(root))
             }) {
                 continue;
             }
-            if let Some(bytes) = self.cache.get(&canonical) {
-                self.resolved.insert(request, bytes.clone());
-                return Ok(bytes.clone());
-            }
-            let bytes = Arc::new(reader.read_bytes(&canonical).map_err(|error| {
-                format!("Error opening binary file {}: {error}", canonical.display())
-            })?);
-            self.cache.insert(canonical, bytes.clone());
-            self.resolved.insert(request, bytes.clone());
-            return Ok(bytes);
+            let bytes = match self.cache.get(&canonical) {
+                Some(bytes) => bytes.clone(),
+                None => {
+                    let bytes = Arc::new(reader.read_bytes(&canonical).map_err(|error| {
+                        format!("Error opening binary file {}: {error}", canonical.display())
+                    })?);
+                    self.cache.insert(canonical.clone(), bytes.clone());
+                    bytes
+                }
+            };
+            self.resolved.insert(request, canonical.clone());
+            return Ok((canonical, bytes));
         }
         Err(format!(
-            "INCBIN file not found: {filename} (searched: {})",
+            "{directive} file not found: {filename} (searched: {})",
             candidates
                 .iter()
                 .map(|path| path.display().to_string())

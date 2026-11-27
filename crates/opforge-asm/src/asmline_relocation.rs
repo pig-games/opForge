@@ -8,6 +8,16 @@ use super::*;
 use crate::state::SymbolRelocation;
 
 impl AsmLine<'_> {
+    pub(super) fn hunk_relocation_base_address(&self, target: &str) -> Option<u32> {
+        if vm::output_model::external_relocation_symbol(target).is_some() {
+            return Some(0);
+        }
+        self.layout
+            .sections
+            .get(target)
+            .map(|section| section.base_addr.unwrap_or(0))
+    }
+
     /// Logical source bytes are appended to a concrete Hunk segment. Relocation
     /// addends are relative to that segment's base, including its existing bytes.
     pub(super) fn hunk_output_section(&self, name: &str) -> String {

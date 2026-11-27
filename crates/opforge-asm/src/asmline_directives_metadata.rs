@@ -429,16 +429,23 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         };
+        let Ok(filename) = std::str::from_utf8(path) else {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".linklib path must be UTF-8",
+                None,
+                *span,
+            );
+        };
         let loaded = self
             .binary_resources
             .as_ref()
             .ok_or_else(|| ".linklib source resource context unavailable".to_string())
             .and_then(|resources| {
-                let path = std::str::from_utf8(path)
-                    .map_err(|_| ".linklib path must be UTF-8".to_string())?;
                 resources
                     .borrow_mut()
-                    .load_asset(self.current_line_num, path, "LINKLIB")
+                    .load_asset(self.current_line_num, filename, "LINKLIB")
             });
         let (path, bytes) = match loaded {
             Ok(archive) => archive,
@@ -453,7 +460,19 @@ impl<'a> AsmLine<'a> {
             }
         };
 
-        for binding in bindings {
+        let basename = filename.rsplit(['/', '\\', ':']).next().unwrap_or("");
+        let stem = basename.rsplit_once('.').map_or(basename, |(stem, _)| stem);
+        let namespace = match bindings {
+            [] => Some((stem, *span)),
+            [Expr::Identifier(alias, span)] => Some((alias.as_str(), *span)),
+            _ => None,
+        };
+        if let Some((alias, span)) = namespace {
+            if let Err(status) = self.bind_linklib_namespace(alias, stem, span, &path, &bytes) {
+                return status;
+            }
+        }
+        for binding in bindings.iter().filter(|_| namespace.is_none()) {
             let (name, target, span) = match self.parse_option_kv(".linklib", binding) {
                 Ok(binding) => binding,
                 Err(status) => return status,
@@ -473,20 +492,9 @@ impl<'a> AsmLine<'a> {
                     span,
                 );
             };
-            let label = Label { name, span };
-            let provenance = crate::state::SymbolRelocation::Section(
-                vm::output_model::external_relocation_base(external),
-            );
-            let value = AsmValue::RelocatableScalar {
-                value: 0,
-                provenance: provenance.clone(),
-            };
-            let (full_name, _) = match self.bind_declared_value(&label, &value, false) {
-                Ok(binding) => binding,
-                Err(status) => return status,
-            };
-            self.sync_value_symbol(&full_name, &value);
-            self.layout.symbol_relocations.insert(full_name, provenance);
+            if let Err(status) = self.bind_linklib_symbol(name, external, span) {
+                return status;
+            }
         }
         let archives = &mut self.output_state.root_metadata.hunk_libraries;
         if !archives.iter().any(|existing| existing.path == path) {
@@ -494,6 +502,75 @@ impl<'a> AsmLine<'a> {
         }
         self.output_state.hunk_imports_seen = true;
         LineStatus::Ok
+    }
+
+    fn bind_linklib_namespace(
+        &mut self,
+        alias: &str,
+        stem: &str,
+        span: Span,
+        path: &std::path::Path,
+        bytes: &[u8],
+    ) -> Result<(), LineStatus> {
+        if !linklib_identifier(alias) {
+            return Err(self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".linklib namespace must be an identifier (use 'as' to choose a name)",
+                Some(alias),
+                span,
+            ));
+        }
+        let exports = self
+            .binary_resources
+            .as_ref()
+            .expect("resolved archive resources")
+            .borrow_mut()
+            .hunk_exports(path, bytes);
+        let exports = exports.map_err(|message| {
+            self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                &message,
+                None,
+                span,
+            )
+        })?;
+        for export in &*exports {
+            let suffix = export
+                .split_once('.')
+                .filter(|(prefix, _)| prefix.eq_ignore_ascii_case(stem))
+                .map_or(export.as_str(), |(_, suffix)| suffix);
+            if !suffix.split('.').all(linklib_identifier) {
+                continue; // Internal section-base aliases are not source identifiers.
+            }
+            let name = self
+                .symbol_scope
+                .scope_stack
+                .qualify(&format!("{alias}.{suffix}"));
+            self.bind_linklib_symbol(name, export, span)?;
+        }
+        Ok(())
+    }
+
+    fn bind_linklib_symbol(
+        &mut self,
+        name: String,
+        external: &str,
+        span: Span,
+    ) -> Result<(), LineStatus> {
+        let label = Label { name, span };
+        let provenance = crate::state::SymbolRelocation::Section(
+            vm::output_model::external_relocation_base(external),
+        );
+        let value = AsmValue::RelocatableScalar {
+            value: 0,
+            provenance: provenance.clone(),
+        };
+        let (full_name, _) = self.bind_declared_value(&label, &value, false)?;
+        self.sync_value_symbol(&full_name, &value);
+        self.layout.symbol_relocations.insert(full_name, provenance);
+        Ok(())
     }
 
     pub fn expr_text_value(&self, expr: &Expr) -> Option<String> {
@@ -1394,4 +1471,12 @@ impl<'a> AsmLine<'a> {
         }
         None
     }
+}
+
+fn linklib_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }

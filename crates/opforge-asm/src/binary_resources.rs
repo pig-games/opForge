@@ -10,6 +10,7 @@ pub(crate) struct BinaryResources {
     source_map: SourceMap,
     original_line_count: usize,
     cache: HashMap<PathBuf, Arc<Vec<u8>>>,
+    hunk_exports: HashMap<PathBuf, Arc<Vec<String>>>,
     resolved: HashMap<(u32, String), PathBuf>,
     sources: HashMap<
         (u32, String, Vec<types::source_map::SourceOrigin>),
@@ -23,12 +24,29 @@ impl BinaryResources {
             source_map,
             original_line_count,
             cache: HashMap::new(),
+            hunk_exports: HashMap::new(),
             resolved: HashMap::new(),
             sources: HashMap::new(),
         }
     }
     pub(crate) fn dependencies(&self) -> Vec<PathBuf> {
         self.cache.keys().cloned().collect()
+    }
+
+    pub(crate) fn hunk_exports(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<Arc<Vec<String>>, String> {
+        if let Some(exports) = self.hunk_exports.get(path) {
+            return Ok(exports.clone());
+        }
+        let exports = vm::vm_opasm::hunk_library_exports(bytes)
+            .map_err(|err| format!("{}: {}", path.display(), err.message()))?;
+        let exports = Arc::new(exports.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        self.hunk_exports
+            .insert(path.to_path_buf(), exports.clone());
+        Ok(exports)
     }
     pub(crate) fn acquired_source_map(&self) -> Option<SourceMap> {
         if self.source_map.origins().len() <= self.original_line_count {

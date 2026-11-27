@@ -120,6 +120,12 @@ pub(super) fn process_opcore_statement_request(
                 Err(err) => ProcessingOutcome::Error(err),
             };
         }
+        if upper.as_str() == "LINKLIB" {
+            return match parser.parse_linklib_directive(label) {
+                Ok(ast) => ProcessingOutcome::Done(ast),
+                Err(err) => ProcessingOutcome::Error(err),
+            };
+        }
         let (kind, needs_expr, list_exprs) = match upper.as_str() {
             "IF" => (ConditionalKind::If, true, false),
             "ELSEIF" => (ConditionalKind::ElseIf, true, false),

@@ -195,6 +195,22 @@ fn assembly_links_source_declared_libraries() {
         .unwrap()
         .contains("modules/arith.lib"));
 
+    for (declaration, call) in [
+        (r#".linklib "modules/arith.lib" as arith"#, "arith.answer"),
+        (r#".linklib "modules/arith.lib""#, "arith.answer"),
+        (r#".linklib "modules/arith.lib" as math"#, "math.answer"),
+    ] {
+        fs::write(
+            root.join("main.asm"),
+            MAIN.replace("{library}", declaration)
+                .replace("jsr answer", &format!("jsr {call}")),
+        )
+        .unwrap();
+        let linked = run(root, &["main.asm"]);
+        assert!(linked.status.success(), "{declaration}: {linked:?}");
+        assert_eq!(fs::read(root.join("main.hunk")).unwrap(), app);
+    }
+
     write_main(&DECLARATION.replace("arith.answer", "arith.missing"));
     let missing = run(root, &["main.asm"]);
     assert!(!missing.status.success(), "{missing:?}");

@@ -710,6 +710,9 @@ pub(super) fn parse_compat_mixed_line(parser: &mut Parser) -> Result<LineAst, Pa
         if upper.as_str() == "USE" {
             return parser.parse_use_directive(span);
         }
+        if upper.as_str() == "LINKLIB" {
+            return parser.parse_linklib_directive(label);
+        }
         if upper.as_str() == "PLACE" {
             return parse_place_directive(parser, span);
         }

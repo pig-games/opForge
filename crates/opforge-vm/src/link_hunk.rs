@@ -12,6 +12,15 @@ use crate::output_model::{
     OutputFixupSource, OutputFixupTarget,
 };
 
+/// Return exact Hunk export spellings for source namespace binding.
+pub fn hunk_library_exports(bytes: &[u8]) -> Result<BTreeSet<&str>, ArtifactBuildError> {
+    Ok(read_library(bytes)?
+        .into_iter()
+        .flat_map(|unit| unit.sections)
+        .flat_map(|section| section.definitions.into_keys())
+        .collect())
+}
+
 /// Link relocatable Amiga Hunk objects and indexed libraries into a load file.
 /// The first input section supplies the executable entry point. Archive
 /// members are included on demand in library order.

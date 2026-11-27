@@ -691,6 +691,53 @@ impl Parser {
         }
     }
 
+    fn parse_linklib_directive(&mut self, label: Option<Label>) -> Result<LineAst, ParseError> {
+        let span = self.current_span();
+        let Some(Token {
+            kind: TokenKind::String(path),
+            span,
+        }) = self.next()
+        else {
+            return Err(ParseError {
+                message: ".linklib requires a quoted archive path".into(),
+                span,
+            });
+        };
+        let mut operands = vec![Expr::String(path.bytes, span)];
+        if self.match_keyword("as") {
+            let (name, span) = self.parse_ident_like("Expected namespace after 'as'")?;
+            operands.push(Expr::Identifier(name, span));
+        } else {
+            while self.consume_comma() {
+                let binding = self.parse_expr()?;
+                if !matches!(
+                    &binding,
+                    Expr::Binary {
+                        op: BinaryOp::Eq,
+                        ..
+                    }
+                ) {
+                    return Err(ParseError {
+                        message: "Expected local=export binding in .linklib".into(),
+                        span: crate::expression::expr_span(&binding),
+                    });
+                }
+                operands.push(binding);
+            }
+        }
+        if self.index < self.tokens.len() {
+            return Err(ParseError {
+                message: "Unexpected trailing tokens in .linklib".into(),
+                span: self.current_span(),
+            });
+        }
+        Ok(LineAst::Statement(StatementAst {
+            label,
+            mnemonic: Some(".linklib".into()),
+            operands,
+        }))
+    }
+
     fn parse_use_directive(&mut self, start_span: Span) -> Result<LineAst, ParseError> {
         let (module_id, _module_span) = self.parse_ident_like("Expected module id after .use")?;
         let mut alias = None;

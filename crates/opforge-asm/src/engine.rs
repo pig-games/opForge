@@ -577,7 +577,10 @@ qualified_share={:.2}%",
             let root_metadata = if pass_num == 1 {
                 std::mem::take(&mut self.root_metadata)
             } else {
-                RootMetadata::default()
+                RootMetadata {
+                    root_module_id: self.root_metadata.root_module_id.clone(),
+                    ..RootMetadata::default()
+                }
             };
             let runtime_execution_model = self.runtime_execution_model.take();
             let mut asm_line = AsmLine::with_cpu_metadata_and_execution_model(
@@ -894,8 +897,9 @@ qualified_share={:.2}%",
                 let Some(section_names) = output.option_text_list("sections") else {
                     continue;
                 };
-                let requires_explicit_placement =
-                    output.format() != Some(vm::output_model::LinkerOutputFormat::Hunk);
+                let requires_explicit_placement = !output
+                    .format()
+                    .is_some_and(LinkerOutputFormat::is_hunk_family);
                 for section_name in section_names {
                     let is_placed = asm_line
                         .layout
@@ -999,6 +1003,7 @@ qualified_share={:.2}%",
         }
         self.record_reachability_edges();
         self.record_hunk_entry_references();
+        self.record_hunk_library_roots();
         let qualified_reachability = QualifiedReachabilityIndexes::build(
             &self.symbols,
             &mut self.qualified_reachability_profile,
@@ -1650,6 +1655,63 @@ qualified_share={:.2}%",
         }
     }
 
+    fn record_hunk_library_roots(&mut self) {
+        let selected: HashSet<&str> = self
+            .root_metadata
+            .linker_outputs
+            .iter()
+            .filter(|output| output.format() == Some(LinkerOutputFormat::HunkLibrary))
+            .filter_map(|output| output.option_text_list("sections"))
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+
+        let mut roots = Vec::new();
+        for symbol in self.symbols.entries() {
+            if symbol.visibility != SymbolVisibility::Public {
+                continue;
+            }
+            let (Some(owner), Some(section)) = (
+                symbol.module_id.as_deref(),
+                self.section_symbol_sections.get(&symbol.name),
+            ) else {
+                continue;
+            };
+            if let Some(logical) = self.symbols.logical_section(owner, section) {
+                for module in self.symbols.modules() {
+                    for import in &module.imports {
+                        if import.module_id.eq_ignore_ascii_case(owner)
+                            && Self::resolved_import_section_target(
+                                &self.sections,
+                                &self.concrete_section_declarations,
+                                &module.name,
+                                import,
+                                logical,
+                                true,
+                            )
+                            .is_some_and(|target| selected.contains(target.as_str()))
+                        {
+                            roots.push((module.name.clone(), symbol.name.clone()));
+                        }
+                    }
+                }
+            } else if selected.contains(section.as_str()) {
+                let root = self
+                    .root_metadata
+                    .root_module_id
+                    .as_deref()
+                    .unwrap_or(owner);
+                roots.push((root.to_string(), symbol.name.clone()));
+            }
+        }
+        for (root, symbol) in roots {
+            self.symbols.record_output_root_reference(&root, &symbol);
+        }
+    }
+
     fn finish_reachable_block_layout(
         &mut self,
         lines: &[String],
@@ -1864,7 +1926,10 @@ qualified_share={:.2}%",
             &mut self.symbols,
             self.initial_cpu,
             &self.registry,
-            RootMetadata::default(),
+            RootMetadata {
+                root_module_id: self.root_metadata.root_module_id.clone(),
+                ..RootMetadata::default()
+            },
             runtime_execution_model,
         );
         if let Some(models) = &self.runtime_family_models {
@@ -1914,12 +1979,13 @@ qualified_share={:.2}%",
             section.hunk_fixup_error = None;
             section.output_fixups.clear();
             section.hunk_debug = None;
+            section.hunk_exports = None;
             section.emitted = false;
         }
         if uses_implicit_hunk_code_section {
             Self::seed_implicit_hunk_code_section(&mut asm_line);
         }
-        Self::enable_hunk_debug(
+        Self::enable_hunk_metadata(
             &self.root_metadata.linker_outputs,
             self.block_relayout.as_deref(),
             &mut asm_line.layout.sections,
@@ -2260,7 +2326,10 @@ qualified_share={:.2}%",
 
     fn refresh_hunk_output_relocation_dispositions(&mut self) {
         for output in &mut self.root_metadata.linker_outputs {
-            if output.format() != Some(LinkerOutputFormat::Hunk) {
+            if !output
+                .format()
+                .is_some_and(LinkerOutputFormat::is_hunk_family)
+            {
                 continue;
             }
             output.relocation_disposition =
@@ -2400,6 +2469,7 @@ qualified_share={:.2}%",
             let size = source_section.max_pc;
             let fixups = source_section.output_fixups.clone();
             let debug = source_section.hunk_debug.clone();
+            let exports = source_section.hunk_exports.clone();
             let relocation_free = source_section.relocation_free_certified;
             let hunk_compatible = source_section.hunk_relocation_compatible;
             let hunk_error = source_section.hunk_fixup_error.clone();
@@ -2476,6 +2546,13 @@ qualified_share={:.2}%",
                     );
                 }
             }
+            if let (Some(source), Some(target)) = (exports, &mut target_section.hunk_exports) {
+                target.extend(
+                    source
+                        .into_iter()
+                        .map(|(name, offset)| (name, offset + base_offset)),
+                );
+            }
             target_section.relocation_free_certified &= relocation_free;
             target_section.hunk_relocation_compatible &= hunk_compatible;
             if target_section.hunk_fixup_error.is_none() {
@@ -2496,16 +2573,18 @@ qualified_share={:.2}%",
         Ok(())
     }
 
-    fn enable_hunk_debug(
+    fn enable_hunk_metadata(
         outputs: &[LinkerOutputDirective],
         relayout: Option<&ReachableBlockRelayout>,
         sections: &mut HashMap<String, SectionState>,
     ) {
         let implicit = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
         for output in outputs {
-            let Some(mode) = output.hunk_debug_mode() else {
+            let debug_mode = output.hunk_debug_mode();
+            let library = output.format() == Some(LinkerOutputFormat::HunkLibrary);
+            if debug_mode.is_none() && !library {
                 continue;
-            };
+            }
             let names = output.option_text_list("sections").unwrap_or(&implicit);
             for (name, section) in &mut *sections {
                 let target = relayout
@@ -2514,9 +2593,14 @@ qualified_share={:.2}%",
                 if !(names.contains(name) || names.contains(target)) {
                     continue;
                 }
-                let debug = section.hunk_debug.get_or_insert_with(Default::default);
-                if mode == vm::output_model::HunkDebugMode::Full {
-                    debug.symbols.get_or_insert_with(Default::default);
+                if library {
+                    section.hunk_exports.get_or_insert_with(Default::default);
+                }
+                if let Some(mode) = debug_mode {
+                    let debug = section.hunk_debug.get_or_insert_with(Default::default);
+                    if mode == vm::output_model::HunkDebugMode::Full {
+                        debug.symbols.get_or_insert_with(Default::default);
+                    }
                 }
             }
         }
@@ -2578,7 +2662,10 @@ qualified_share={:.2}%",
             {
                 continue;
             }
-            if output.format() == Some(vm::output_model::LinkerOutputFormat::Hunk) {
+            if output
+                .format()
+                .is_some_and(LinkerOutputFormat::is_hunk_family)
+            {
                 referenced_by_hunk = true;
             } else {
                 return false;

@@ -22380,7 +22380,7 @@ fn linker_output_unknown_format_rejects_at_registry_boundary() {
 
 #[test]
 fn linker_output_rejects_unsupported_library_object_policies() {
-    for format_id in ["hunklib", "hunk-object", "c64os-library"] {
+    for format_id in ["hunk-object", "c64os-library"] {
         let assembler = run_passes(&[
             ".module main",
             ".region ram, $1000, $10ff",

@@ -1907,6 +1907,12 @@ impl<'a> AsmLine<'a> {
                 {
                     symbols.insert(full_name.to_string(), section.pc);
                 }
+                if let Some(exports) = &mut section.hunk_exports {
+                    if self.symbol_scope.visibility_stack.last() == Some(&SymbolVisibility::Public)
+                    {
+                        exports.insert(full_name.to_string(), section.pc);
+                    }
+                }
             }
             self.layout
                 .section_symbol_sections

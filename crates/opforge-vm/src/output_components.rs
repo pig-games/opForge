@@ -6,14 +6,15 @@ use crate::output_artifacts::ArtifactBuildError;
 use crate::output_model::{LinkerOutputDirective, LinkerOutputFormat, SectionState};
 use types::artifacts::format_addr;
 
-const BUILTIN_OUTPUT_FORMAT_IDS: &[&str] = &["bin", "prg", "hunk"];
-const UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS: &[&str] = &["hunklib", "hunk-object", "c64os-library"];
+const BUILTIN_OUTPUT_FORMAT_IDS: &[&str] = &["bin", "prg", "hunk", "hunklib"];
+const UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS: &[&str] = &["hunk-object", "c64os-library"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuiltinOutputComponent {
     Bin,
     Prg,
     Hunk,
+    HunkLibrary,
 }
 
 impl BuiltinOutputComponent {
@@ -22,6 +23,7 @@ impl BuiltinOutputComponent {
             Self::Bin => LinkerOutputFormat::Bin.format_id(),
             Self::Prg => LinkerOutputFormat::Prg.format_id(),
             Self::Hunk => LinkerOutputFormat::Hunk.format_id(),
+            Self::HunkLibrary => LinkerOutputFormat::HunkLibrary.format_id(),
         }
     }
 
@@ -40,6 +42,9 @@ impl BuiltinOutputComponent {
                 build_prg_payload(output, &ordered)
             }
             Self::Hunk => crate::output_hunk::build_hunk_output_payload(output, sections),
+            Self::HunkLibrary => {
+                crate::output_hunk::build_hunk_library_output_payload(output, sections)
+            }
         }
     }
 }
@@ -62,6 +67,7 @@ pub(crate) fn resolve_output_component(
         BuiltinOutputComponent::Bin,
         BuiltinOutputComponent::Prg,
         BuiltinOutputComponent::Hunk,
+        BuiltinOutputComponent::HunkLibrary,
     ] {
         if component.format_id().eq_ignore_ascii_case(format_id) {
             return Ok(component);

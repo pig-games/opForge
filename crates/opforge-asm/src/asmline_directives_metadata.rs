@@ -370,6 +370,21 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn validate_metadata_scope(&mut self, directive: &str) -> Option<LineStatus> {
+        if let Some(status) = self.validate_metadata_module_scope(directive) {
+            return Some(status);
+        }
+        if self.in_imported_module() {
+            return Some(self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                &format!("{directive} is only allowed in the root module"),
+                None,
+            ));
+        }
+        None
+    }
+
+    fn validate_metadata_module_scope(&mut self, directive: &str) -> Option<LineStatus> {
         if !self.in_module() {
             if self.symbol_scope.saw_explicit_module || self.symbol_scope.scope_stack.depth() != 0 {
                 return Some(self.failure(
@@ -389,20 +404,16 @@ impl<'a> AsmLine<'a> {
                 None,
             ));
         }
-        if let (Some(root_id), Some(module_id)) = (
-            self.output_state.root_metadata.root_module_id.as_deref(),
-            self.symbol_scope.module_active.as_deref(),
-        ) {
-            if !module_id.eq_ignore_ascii_case(root_id) {
-                return Some(self.failure(
-                    LineStatus::Error,
-                    AsmErrorKind::Directive,
-                    &format!("{directive} is only allowed in the root module"),
-                    None,
-                ));
-            }
-        }
         None
+    }
+
+    fn in_imported_module(&self) -> bool {
+        self.output_state
+            .root_metadata
+            .root_module_id
+            .as_deref()
+            .zip(self.symbol_scope.module_active.as_deref())
+            .is_some_and(|(root, active)| !active.eq_ignore_ascii_case(root))
     }
 
     pub fn expr_text_value(&self, expr: &Expr) -> Option<String> {
@@ -883,7 +894,7 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn linker_output_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
-        if let Some(status) = self.validate_metadata_scope(".output") {
+        if let Some(status) = self.validate_metadata_module_scope(".output") {
             return status;
         }
         if operands.len() < 2 {
@@ -1051,6 +1062,14 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         };
+        if self.in_imported_module() {
+            if format_id.eq_ignore_ascii_case("hunklib") {
+                return LineStatus::Ok;
+            }
+            if let Some(status) = self.validate_metadata_scope(".output") {
+                return status;
+            }
+        }
 
         self.output_state
             .root_metadata

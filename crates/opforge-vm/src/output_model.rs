@@ -54,6 +54,7 @@ pub struct SectionState {
     pub hunk_fixup_error: Option<String>,
     pub output_fixups: Vec<OutputFixupRecord>,
     pub hunk_debug: Option<Box<HunkDebugInfo>>,
+    pub hunk_exports: Option<Box<BTreeMap<String, u32>>>,
 }
 
 impl Default for SectionState {
@@ -76,6 +77,7 @@ impl Default for SectionState {
             hunk_fixup_error: None,
             output_fixups: Vec::new(),
             hunk_debug: None,
+            hunk_exports: None,
         }
     }
 }
@@ -285,6 +287,7 @@ pub enum LinkerOutputFormat {
     Bin,
     Prg,
     Hunk,
+    HunkLibrary,
 }
 
 impl LinkerOutputFormat {
@@ -294,6 +297,7 @@ impl LinkerOutputFormat {
             Self::Bin => "bin",
             Self::Prg => "prg",
             Self::Hunk => "hunk",
+            Self::HunkLibrary => "hunklib",
         }
     }
 
@@ -305,9 +309,16 @@ impl LinkerOutputFormat {
             Some(Self::Prg)
         } else if format_id.eq_ignore_ascii_case("hunk") {
             Some(Self::Hunk)
+        } else if format_id.eq_ignore_ascii_case("hunklib") {
+            Some(Self::HunkLibrary)
         } else {
             None
         }
+    }
+
+    #[must_use]
+    pub fn is_hunk_family(self) -> bool {
+        matches!(self, Self::Hunk | Self::HunkLibrary)
     }
 }
 

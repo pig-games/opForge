@@ -1177,10 +1177,34 @@ Each logical section currently has one concrete target per assembly. Distinct
 logical sections cannot yet share a mapped target; these cases report an error
 instead of emitting overlapping addresses.
 
-`.output` currently supports integrated executable payloads for `bin`, `prg`,
-and `hunk`. Library/object packaging over the module graph is not implemented in
-v0.1; requests such as `format=hunklib`, `format=hunk-object`, and
-`format=c64os-library` fail with an explicit unsupported-policy diagnostic.
+`.output` supports integrated executable payloads for `bin`, `prg`, and
+`hunk`. The Rust assembler also supports indexed Amiga static link libraries
+through `format=hunklib`.
+
+```asm
+.output "build/arith.lib", format=hunklib, sections=code, data, bss
+```
+
+Describe the output in the library module and select that module as an assembly
+root. A module loaded only through `.use` contributes source to the current root
+without writing its library artifact. The Rust CLI can select several roots in
+one invocation, each with its own section layout.
+
+```sh
+opforge -M src -i src/main.asm -i src/arith.asm -i src/io.asm
+```
+
+The listed sections form one archive member. Mark address labels with `.pub`
+to export their qualified names, such as `arith.answer`. The member retains
+internal 32-bit relocations. References must resolve during assembly and
+relocation targets must belong to its selected sections. The Hunk index uses
+16-bit section sizes in longwords and 16-bit label offsets in bytes. Section
+alignment can be up to four bytes.
+
+Pass the archive to a Hunk linker such as vlink along with the caller object.
+The linker incorporates the member when the caller references one of its
+exports. Standalone `format=hunk-object` and `format=c64os-library` output
+remain reserved.
 
 The Rust and Native assemblers can attach debugger information to a Hunk executable.
 

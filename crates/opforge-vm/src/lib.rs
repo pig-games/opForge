@@ -37,6 +37,7 @@ pub mod operand_surface_vm;
 pub mod output_artifacts;
 pub(crate) mod output_components;
 pub(crate) mod output_hunk;
+mod output_hunk_library;
 pub mod output_model;
 pub mod packed_branch_vm;
 pub mod packed_data_vm;

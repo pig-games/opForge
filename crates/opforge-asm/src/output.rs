@@ -34,7 +34,11 @@ impl<'a> HunkListingSections<'a> {
     ) -> Option<Self> {
         let mut hunks = outputs
             .iter()
-            .filter(|output| output.format() == Some(LinkerOutputFormat::Hunk))
+            .filter(|output| {
+                output
+                    .format()
+                    .is_some_and(LinkerOutputFormat::is_hunk_family)
+            })
             .peekable();
         if !implicit && hunks.peek().is_none() {
             return None;

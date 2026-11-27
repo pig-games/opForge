@@ -50,6 +50,8 @@ AmigaOS Hunk executable output is available both through in-source
 `--cpu 68000 --hunk ...` for flat 68000-family sources.
 Use `debug=line` on a Hunk output directive for source-level stepping, or
 `debug=full` to include named labels for debugger breakpoints.
+The Rust CLI also writes indexed static Amiga link libraries with
+`.output ..., format=hunklib, sections=...`.
 
 The current executable Hunk notation surface is now frozen as an explicit
 documented `v0.3` matrix. Natural bare-symbol forms such as `LEA label,A1`,

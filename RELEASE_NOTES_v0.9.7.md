@@ -4,6 +4,8 @@
 
 - Rust and Native accept `debug=line` and `debug=full` on source Hunk outputs.
   Use these options for source-line and qualified-symbol breakpoints in PUAE.
+- Rust emits indexed Amiga static link libraries with `format=hunklib`,
+  qualified public labels, and relocations between the selected sections.
 
 ## Scope
 

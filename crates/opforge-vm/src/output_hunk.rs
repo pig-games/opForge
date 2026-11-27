@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_model::{
     HunkDebugMode, HunkOutputInput, HunkSegmentInput, HunkSourceLines, LinkerOutputDirective,
-    LinkerOutputRelocationDisposition, OutputFixupKind, SectionKind, SectionState,
-    IMPLICIT_HUNK_CODE_SECTION_NAME,
+    LinkerOutputFormat, LinkerOutputRelocationDisposition, OutputFixupKind, SectionKind,
+    SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
 
 const HUNK_HEADER: u32 = 0x0000_03f3;
@@ -25,6 +25,29 @@ pub(crate) fn build_hunk_output_payload(
     validate_hunk_options(output)?;
     let input = collect_hunk_output_input(output, sections)?;
     build_hunk_payload(&input)
+}
+
+pub(crate) fn build_hunk_library_output_payload(
+    output: &LinkerOutputDirective,
+    sections: &HashMap<String, SectionState>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    for key in output.options.keys() {
+        if key != "sections" {
+            return Err(ArtifactBuildError::new(
+                format!("format=hunklib does not support {key}"),
+                Some(output.path.clone()),
+            ));
+        }
+    }
+    if output.option_text_list("sections").is_none() {
+        return Err(ArtifactBuildError::new(
+            "format=hunklib requires explicit sections",
+            Some(output.path.clone()),
+        ));
+    }
+    let input = collect_hunk_output_input(output, sections)?;
+    let name = output.path.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    crate::output_hunk_library::build_hunk_library_payload(&input, name)
 }
 
 fn validate_hunk_options(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildError> {
@@ -63,6 +86,7 @@ fn collect_hunk_output_input(
     };
 
     let debug_mode = output.hunk_debug_mode();
+    let library = output.format() == Some(LinkerOutputFormat::HunkLibrary);
     let mut segments = Vec::new();
     for section_name in section_names {
         let Some(section) = sections.get(section_name) else {
@@ -77,7 +101,13 @@ fn collect_hunk_output_input(
                 Some(section_name.clone()),
             ));
         }
-        if section.kind != SectionKind::Bss && section.bytes.is_empty() {
+        if library && section.align > 4 {
+            return Err(ArtifactBuildError::new(
+                "format=hunklib supports section alignment through four bytes",
+                Some(section_name.clone()),
+            ));
+        }
+        if !library && section.kind != SectionKind::Bss && section.bytes.is_empty() {
             continue;
         }
         let allocation_size_bytes = section.max_pc.max(section.bytes.len() as u32);
@@ -93,7 +123,9 @@ fn collect_hunk_output_input(
             memory_type: section.hunk_memory_type,
             fixups: section.output_fixups.clone(),
             source_lines: debug.map(|info| info.lines.clone()),
-            symbols: if debug_mode == Some(HunkDebugMode::Full) {
+            symbols: if library {
+                section.hunk_exports.as_deref().cloned()
+            } else if debug_mode == Some(HunkDebugMode::Full) {
                 debug.and_then(|info| info.symbols.clone())
             } else {
                 None
@@ -154,26 +186,7 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
     }
 
     for segment in &input.segments {
-        push_be_u32(&mut bytes, hunk_kind_word(segment.kind));
-        let payload_size_bytes = if segment.kind == SectionKind::Bss {
-            segment.allocation_size_bytes
-        } else {
-            u32::try_from(segment.initialized_bytes.len()).map_err(|_| {
-                ArtifactBuildError::new(
-                    "format=hunk payload exceeds supported size",
-                    Some(segment.name.clone()),
-                )
-            })?
-        };
-        push_be_u32(&mut bytes, longword_count(payload_size_bytes)?);
-        if segment.kind != SectionKind::Bss {
-            bytes.extend_from_slice(&segment.initialized_bytes);
-            let padded_len = padded_byte_len(segment.initialized_bytes.len())?;
-            bytes.resize(
-                bytes.len() + (padded_len - segment.initialized_bytes.len()),
-                0,
-            );
-        }
+        append_segment_body(&mut bytes, segment, false)?;
         if input.relocation_disposition
             == LinkerOutputRelocationDisposition::RelocationRecordsPresent
         {
@@ -198,6 +211,42 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
     }
 
     Ok(bytes)
+}
+
+pub(crate) fn append_segment_body(
+    bytes: &mut Vec<u8>,
+    segment: &HunkSegmentInput,
+    object_memory_bits: bool,
+) -> Result<(), ArtifactBuildError> {
+    push_be_u32(
+        bytes,
+        hunk_kind_word(segment.kind)
+            | if object_memory_bits {
+                segment.memory_type.segment_bits()
+            } else {
+                0
+            },
+    );
+    let payload_size_bytes = if segment.kind == SectionKind::Bss {
+        segment.allocation_size_bytes
+    } else {
+        u32::try_from(segment.initialized_bytes.len()).map_err(|_| {
+            ArtifactBuildError::new(
+                "format=hunk payload exceeds supported size",
+                Some(segment.name.clone()),
+            )
+        })?
+    };
+    push_be_u32(bytes, longword_count(payload_size_bytes)?);
+    if segment.kind != SectionKind::Bss {
+        bytes.extend_from_slice(&segment.initialized_bytes);
+        let padded_len = padded_byte_len(segment.initialized_bytes.len())?;
+        bytes.resize(
+            bytes.len() + (padded_len - segment.initialized_bytes.len()),
+            0,
+        );
+    }
+    Ok(())
 }
 
 fn append_line_debug_hunks(
@@ -251,7 +300,7 @@ fn append_debug_name(bytes: &mut Vec<u8>, name: &str, words: u32) {
     bytes.resize(bytes.len() + (words as usize * 4 - name.len()), 0);
 }
 
-fn append_relocation_hunks(
+pub(crate) fn append_relocation_hunks(
     bytes: &mut Vec<u8>,
     segment: &HunkSegmentInput,
     all_segments: &[HunkSegmentInput],
@@ -296,7 +345,11 @@ fn append_relocation_hunks(
                 Some(target_section.to_string()),
             ));
         };
-        if fixup.offset > payload_len.saturating_sub(4) {
+        if fixup
+            .offset
+            .checked_add(4)
+            .is_none_or(|end| end > payload_len)
+        {
             return Err(ArtifactBuildError::new(
                 "format=hunk relocation offset exceeds initialized payload",
                 Some(segment.name.clone()),
@@ -332,7 +385,7 @@ fn append_relocation_hunks(
     Ok(())
 }
 
-fn hunk_kind_word(kind: SectionKind) -> u32 {
+pub(crate) fn hunk_kind_word(kind: SectionKind) -> u32 {
     match kind {
         SectionKind::Code => HUNK_CODE,
         SectionKind::Data => HUNK_DATA,
@@ -340,18 +393,18 @@ fn hunk_kind_word(kind: SectionKind) -> u32 {
     }
 }
 
-fn push_be_u32(bytes: &mut Vec<u8>, value: u32) {
+pub(crate) fn push_be_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_be_bytes());
 }
 
-fn longword_count(byte_len: u32) -> Result<u32, ArtifactBuildError> {
+pub(crate) fn longword_count(byte_len: u32) -> Result<u32, ArtifactBuildError> {
     let padded = byte_len.checked_add(3).ok_or_else(|| {
         ArtifactBuildError::new("format=hunk size arithmetic overflow", None::<String>)
     })?;
     Ok(padded / 4)
 }
 
-fn padded_byte_len(byte_len: usize) -> Result<usize, ArtifactBuildError> {
+pub(crate) fn padded_byte_len(byte_len: usize) -> Result<usize, ArtifactBuildError> {
     let rem = byte_len % 4;
     if rem == 0 {
         Ok(byte_len)

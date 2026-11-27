@@ -9,6 +9,7 @@ The modules have no opForge runtime dependencies.
 | `amigaos.exec` | ExecBase, the vectors used by Native opForge, and inline `openLibrary` and `closeLibrary` segments |
 | `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib` and `DateStamp` |
 | `amigaos.timer` | `ReadEClock`, the EClock unit and request size, and `EClockVal` |
+| `amigaos.calls` | The `LIBCALL` statement and `.call` macro for modules that export a base and vector offsets |
 
 ```sh
 opforge app.asm -M native/motorola68000/amigaos/platform/libraries
@@ -17,25 +18,37 @@ opforge app.asm -M native/motorola68000/amigaos/platform/libraries
 The `amigaos.exec` segments load ExecBase into `A6`. Pass the library name
 in `A1` and its minimum version in `D0` to `.exec.openLibrary`. Check the
 returned base in `D0` before saving it. Each successful open has a matching
-close. The same caller can keep several libraries open and choose which one
-to call by loading its saved base into `A6`.
+close.
+
+Selectively import `LIBCALL` for the statement form or `call` for the
+macro form. Pass the import alias and the vector name. Both emit a
+`movea.l` from the module's
+public `base` into `A6`, followed by a `jsr` through that vector. Set the
+arguments and read the results according to the library's calling convention.
+Each call reloads `A6`, so calls to different open libraries can interleave.
 
 ```asm
     .use amigaos.exec as exec
     .use amigaos.dos as dos
+    .use amigaos.calls (call, LIBCALL)
 
-    ; DosBase and ArithBase contain bases from earlier successful opens.
-    movea.l DosBase, a6
-    jsr dos.OUTPUT(a6)
+    ; After a successful OpenLibrary for dos.library, save its returned base.
+    move.l d0, dos.base
+    LIBCALL dos, OUTPUT
 
-    movea.l ArithBase, a6
-    jsr -30(a6)  ; first arith.library export
+    moveq #0, d1
+    .call exec, AVAIL_MEM
 
-    ; Close arith.library when done with it. DosBase is still available.
-    movea.l ArithBase, a1
+    movea.l dos.base, a1
     .exec.closeLibrary
+    clr.l dos.base
 ```
 
-The vector constants assemble into direct calls. Each caller owns its
-library bases, file handles and error handling. When passing a `dos.Fib` to
+`exec.base` names address 4, where the system stores ExecBase. For DOS and timer, the caller
+stores the open base in `dos.base` or `timer.base`. Select the
+`library_bases` BSS section in a Hunk output that uses those slots, or map it
+into another selected BSS section. A project library can use `LIBCALL` too by
+exporting a `base` slot and its vector constants.
+
+When passing a `dos.Fib` to
 `Examine` or `ExNext`, align the buffer to `dos.FIB_ALIGNMENT`.

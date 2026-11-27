@@ -15,4 +15,7 @@ E_CLOCK_BYTES = EClockVal.Low+4
 deviceName	.segment
 	.byte "timer.device", 0
 	.endsegment
+	.section library_bases, kind=bss
+Base	.res long, 1  ; caller stores the open library or device base
+	.endsection
 	.endmodule

@@ -61,4 +61,7 @@ DATE_STAMP_BYTES = DateStamp.Ticks+4
 libraryName	.segment
 	.byte "dos.library", 0
 	.endsegment
+	.section library_bases, kind=bss
+Base	.res long, 1  ; caller stores the open library or device base
+	.endsection
 	.endmodule

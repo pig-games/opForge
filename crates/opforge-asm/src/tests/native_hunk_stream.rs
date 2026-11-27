@@ -793,3 +793,110 @@ fn exec_library_matches_rust_and_loads_from_disk_fs_uae() {
         oracle.len()
     );
 }
+
+const LIBRARY_CALL_SOURCE: &str = include_str!("../../tests/fixtures/amigaos_library_call.asm");
+const AMIGAOS_MODULES: &str = "native/motorola68000/amigaos/platform/libraries";
+
+fn assemble_library_call(root: &Path, source: &str) -> Vec<u8> {
+    let input = root.join("main.asm");
+    fs::write(&input, source).unwrap();
+    let libraries = workspace_root().join(AMIGAOS_MODULES);
+    let cli = Cli::parse_from([
+        "opforge",
+        input.to_str().unwrap(),
+        "-M",
+        libraries.to_str().unwrap(),
+    ]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.to_path_buf());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    fs::read(root.join("call.hunk")).unwrap()
+}
+
+fn explicit_library_calls() -> String {
+    LIBRARY_CALL_SOURCE
+        .replace(
+            "LIBCALL dos, OUTPUT",
+            "movea.l dos.base, a6\n    jsr dos.OUTPUT(a6)",
+        )
+        .replace(
+            ".call clock, READ_ECLOCK",
+            "movea.l clock.base, a6\n    jsr clock.READ_ECLOCK(a6)",
+        )
+        .replace(
+            "LIBCALL exec, AVAIL_MEM",
+            "movea.l exec.base, a6\n    jsr exec.AVAIL_MEM(a6)",
+        )
+}
+
+#[test]
+fn amigaos_library_calls_match_explicit_instructions() {
+    let root = scratch();
+    let expected = assemble_library_call(&root.0, &explicit_library_calls());
+    let assembled = assemble_library_call(&root.0, LIBRARY_CALL_SOURCE);
+    assert_eq!(assembled, expected);
+}
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn amigaos_library_calls_match_explicit_instructions_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    let root = scratch();
+    let expected = assemble_library_call(&root.0, &explicit_library_calls());
+    let workspace = workspace_root();
+    let modules = workspace.join(AMIGAOS_MODULES);
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    let sources = ["calls.asm", "dos.asm", "exec.asm", "timer.asm"].map(|name| {
+        (
+            format!("libraries/{name}"),
+            fs::read(modules.join(name)).unwrap(),
+        )
+    });
+    let mut files = vec![OpforgeNativeCliGuestFile {
+        relative_path: "main.asm",
+        bytes: LIBRARY_CALL_SOURCE.as_bytes(),
+    }];
+    files.extend(
+        sources
+            .iter()
+            .chain(&packages)
+            .map(|(name, bytes)| OpforgeNativeCliGuestFile {
+                relative_path: name,
+                bytes,
+            }),
+    );
+    let case = OpforgeNativeCliParityCase {
+        name: "amigaos-library-calls",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(LIBRARY_CALL_SOURCE.as_bytes()),
+        command_template: Some("Work:main.asm -M Work:libraries -P Work:cpu-support --quiet"),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/call.hunk",
+            rust_oracle: &expected,
+        },
+    };
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace, &case, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert!(
+        run.protocol_completed && run.success && run.exit_code == Some(0),
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+}

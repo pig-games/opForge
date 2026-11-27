@@ -1,8 +1,8 @@
 # AmigaOS source modules
 
 Add this directory as a module root with `-M`. Each module can be imported
-independently by a 680x0 project. The modules have no opForge runtime
-dependencies.
+independently by a 680x0 project and inherits its existing CPU selection.
+The modules have no opForge runtime dependencies.
 
 | Module | Interface |
 | --- | --- |

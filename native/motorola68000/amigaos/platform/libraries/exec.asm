@@ -1,7 +1,6 @@
 ; Exec library vectors, base fields and inline library calls.
 ; @opforge-owner: amigaos.exec
 	.module amigaos.exec
-	.cpu 68000
 	.pub
 ALLOC_MEM = -198
 FREE_MEM = -210

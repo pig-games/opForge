@@ -1,7 +1,6 @@
 ; timer.device interface used for EClock timing.
 ; @opforge-owner: amigaos.timer
 	.module amigaos.timer
-	.cpu 68000
 	.pub
 READ_ECLOCK = -60
 UNIT_ECLOCK = 2

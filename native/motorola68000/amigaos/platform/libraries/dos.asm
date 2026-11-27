@@ -1,7 +1,6 @@
 ; DOS library vectors, file modes and public structure layouts.
 ; @opforge-owner: amigaos.dos
 	.module amigaos.dos
-	.cpu 68000
 	.pub
 OPEN = -30
 CLOSE = -36

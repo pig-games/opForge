@@ -1214,6 +1214,15 @@ their exports satisfy unresolved references, including references from other
 selected members. Matching is case-sensitive, and libraries are searched in
 command-line order.
 
+A selected member contributes all of its sections. Use separate library
+modules to keep independently usable routines out of the same member. For
+example, if only `arith.answer` is referenced, the linker can omit the entire
+`graphics.lib` archive from this executable:
+
+```sh
+opforge link caller.o --library arith.lib --library graphics.lib -o app.hunk
+```
+
 The linker accepts `HUNK_UNIT` objects, indexed `HUNK_LIB` archives, and
 archives formed from concatenated `HUNK_UNIT` records. It supports `HUNK_RELOC32`,
 section-relative exports, 32-bit absolute external references, and named

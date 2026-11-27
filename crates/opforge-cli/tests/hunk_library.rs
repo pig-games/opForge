@@ -62,4 +62,48 @@ fn library_metadata_follows_the_selected_build_roots() {
     assert!(!other
         .windows(b"arith.answer".len())
         .any(|name| name == b"arith.answer"));
+
+    // HUNK_UNIT caller has one code section and a REF32 to arith.answer.
+    let caller = [
+        0x3e7u32, 0, 0x3e9, 2, 0x4eb90000, 0x00004e75, 0x3ef, 0x81000003, 0x61726974, 0x682e616e,
+        0x73776572, 1, 2, 0, 0x3f2,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect::<Vec<_>>();
+    fs::write(root.join("caller.o"), &caller).unwrap();
+    let link = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(&root)
+            .arg("link")
+            .arg("caller.o")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = link(&[
+        "--library",
+        "other.lib",
+        "--library",
+        "arith.lib",
+        "-o",
+        "linked.hunk",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let linked = fs::read(root.join("linked.hunk")).unwrap();
+    assert_eq!(&linked[..4], &0x3f3_u32.to_be_bytes());
+    // Caller, arith's code, and arith's data. The unrelated member is unused.
+    assert_eq!(&linked[8..12], &3u32.to_be_bytes());
+    assert!(linked
+        .windows(16)
+        .any(|record| record == [0, 0, 3, 0xec, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2]));
+    let output = link(&["--library", "other.lib", "-o", "linked.hunk"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Unresolved Hunk symbol: arith.answer")
+    );
+    assert_eq!(fs::read(root.join("linked.hunk")).unwrap(), linked);
+    let output = link(&["--library", "arith.lib", "-o", "caller.o"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(fs::read(root.join("caller.o")).unwrap(), caller);
 }

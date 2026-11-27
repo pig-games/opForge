@@ -1,12 +1,5 @@
 # opForge v0.9.7 Release Notes
 
-## Unreleased changes
-
-- Rust and Native accept `debug=line` and `debug=full` on source Hunk outputs.
-  Use these options for source-line and qualified-symbol breakpoints in PUAE.
-- Rust and Native emit indexed Amiga static link libraries with `format=hunklib`,
-  qualified public labels, and relocations between the selected sections.
-
 ## Scope
 
 This release is centered on the Motorola 68000-family expansion that landed on

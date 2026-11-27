@@ -1201,19 +1201,30 @@ relocation targets must belong to its selected sections. The Hunk index uses
 16-bit section sizes in longwords and 16-bit label offsets in bytes. Section
 alignment can be up to four bytes.
 
-Pass the archive to a Hunk linker such as vlink along with the caller object.
-The linker incorporates the member when the caller references one of its
-exports. For example, with a caller object that imports `arith.answer`:
+Use the Rust CLI to link a caller object that imports `arith.answer`:
 
 ```sh
-vlink -bamigahunk -Bstatic -o build/app.hunk caller.o build/arith.lib
+opforge link caller.o --library build/arith.lib -o build/app.hunk
 ```
 
-An opForge build can also use the library module’s source through `.use` when
-producing an integrated executable. Consuming a prebuilt archive currently
-requires an external linker and a caller object with external references.
-Standalone `format=hunk-object` and `format=c64os-library` output
-remain reserved.
+Pass additional objects as positional arguments and repeat `--library` for
+additional archives. The executable starts at the first code section of the
+first object, which must begin with entry code. The linker pulls members when
+their exports satisfy unresolved references, including references from other
+selected members. Matching is case-sensitive, and libraries are searched in
+command-line order.
+
+The linker accepts `HUNK_UNIT` objects, indexed `HUNK_LIB` archives, and
+archives formed from concatenated `HUNK_UNIT` records. It supports `HUNK_RELOC32`,
+section-relative exports, 32-bit absolute external references, and named
+symbols. Other relocation forms, absolute definitions, and object line-debug
+records require a linker that supports them. For example, a vasm caller assembled
+with `-Fhunk` can also link with `vlink -bamigahunk -Bstatic`.
+
+An opForge build can use the library module’s source through `.use` to produce
+an integrated executable. Linking a prebuilt archive takes a relocatable caller
+object. Standalone `format=hunk-object` and `format=c64os-library` output
+remain reserved. AmigaOS runtime `.library` files have a separate format and ABI.
 
 The Rust and Native assemblers can attach debugger information to a Hunk executable.
 

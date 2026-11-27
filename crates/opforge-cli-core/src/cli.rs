@@ -100,7 +100,8 @@ Use -o/--outfile to set the output base name when filenames are omitted.
 For -b, ranges are optional: ssss:eeee (4-8 hex digits each).
 If a range is omitted, the binary spans the emitted output.
 With multiple -b ranges and no filenames, outputs are named <base>-ssss.bin.
-With multiple inputs, -o must be a directory and explicit output filenames are not allowed.";
+With multiple inputs, -o must be a directory and explicit output filenames are not allowed.
+Use opforge link --help for Amiga Hunk object and static library linking.";
 
 const DEFAULT_MAX_LOOP_ITERATIONS: u32 = 65_536;
 

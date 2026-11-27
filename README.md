@@ -52,6 +52,8 @@ Use `debug=line` on a Hunk output directive for source-level stepping, or
 `debug=full` to include named labels for debugger breakpoints.
 Rust and Native also write indexed static Amiga link libraries with
 `.output ..., format=hunklib, sections=...`.
+The Rust CLI links relocatable Hunk objects and static libraries with
+`opforge link caller.o --library arith.lib -o app.hunk`.
 
 The current executable Hunk notation surface is now frozen as an explicit
 documented `v0.3` matrix. Natural bare-symbol forms such as `LEA label,A1`,

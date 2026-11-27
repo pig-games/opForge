@@ -21,6 +21,7 @@ pub use crate::builder;
 pub use crate::execution_model::apply_token_policy_to_token;
 pub use crate::intel8080_vm;
 pub use crate::listing::{ListingLine, ListingWriter};
+pub use crate::link_hunk::link_hunk_executable;
 pub use crate::native6502;
 pub use crate::native6502_abi;
 pub use crate::output_artifacts::{

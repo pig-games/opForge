@@ -1,0 +1,10 @@
+# opForge unreleased changes
+
+## Hunk output and linking
+
+- Rust and Native accept `debug=line` and `debug=full` on source Hunk outputs.
+  Use these options for source-line and qualified-symbol breakpoints in PUAE.
+- Rust and Native emit indexed Amiga static link libraries with `format=hunklib`,
+  qualified public labels, and relocations between the selected sections.
+- The Rust CLI links relocatable Amiga Hunk objects and static libraries
+  into an executable with `opforge link`.

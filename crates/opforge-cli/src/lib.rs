@@ -18,6 +18,8 @@ use cli_core::{
     BUILD_PROFILE_SUMMARY, VERSION,
 };
 
+mod hunk_link;
+
 struct DiagnosticsSink {
     writer: Option<Box<dyn Write>>,
 }
@@ -1000,6 +1002,10 @@ fn emit_last_resort_failure(cli_config: &CliConfig, message: &str) {
 }
 
 pub fn run_main() {
+    let mut args = std::env::args_os();
+    if args.nth(1).as_deref() == Some(std::ffi::OsStr::new("link")) {
+        std::process::exit(hunk_link::run(args));
+    }
     let cli = Cli::parse();
     let registry = if cli.print_cpusupport || cli.print_capabilities {
         Some(api::registry::default_asm_registry())

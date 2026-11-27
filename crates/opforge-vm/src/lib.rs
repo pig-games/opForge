@@ -23,6 +23,8 @@ pub(crate) mod exvm_runtime;
 pub mod fixup_vm;
 pub mod hierarchy;
 pub mod intel8080_vm;
+mod input_hunk;
+mod link_hunk;
 pub mod listing;
 #[cfg(test)]
 mod macro_descriptor_token_tests;

@@ -6,14 +6,14 @@
 	.use opforge.platform.memory as memory
 	.use opforge.platform.files as files
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.support.result_io as resultIo
 	.priv
-EXEC_BASE = 4
 STALE_METADATA_BYTES = 26  ; existing "unrequested stale metadata" fixture
 	.section entry, kind=code
 entry	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	movea.l EXEC_BASE.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -127,8 +127,7 @@ cleanup
 	moveq #8, d3
 	jsr resultIo.writeExact
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l Result+4, d0
@@ -136,7 +135,8 @@ done
 	.bend  ; entry
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 	.align 4
 Result	.long $49435231, 0  ; ICR1 plus checked status

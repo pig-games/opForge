@@ -1,6 +1,8 @@
 ; Actual package encoding with repeated, distinct and affine source identities.
 	.module opforge.tests.assembler.fixup_identity_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.layout.encoding as encoding
 	.use opforge.packages.format as package
 	.use opforge.packages.validation as validation
@@ -25,13 +27,6 @@
 	.priv
 RESET_RECORD_BYTES = abi.PRVM_PACKED_RECORD_BYTES+abi.PRVM_PACKED_DOT_BYTES+abi.PRVM_PACKED_NAME_BYTES
 INTERFACE_RECORD_BYTES = source.DECLARATION_HEADER_BYTES+5
-EXEC_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 PathCase	.struct
 Start	.long ?
 End	.long ?
@@ -75,35 +70,33 @@ start	.block
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w done
 	jsr encodeCases
 	bne.w closeLibrary
 	movea.l DosBase, a6
 	move.l #OutputPath, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Handle
 	beq.w closeLibrary
 	move.l d0, d1
 	move.l #Result, d2
 	move.l ResultBytes, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmp.l ResultBytes, d0
 	bne.w closeFile
 	clr.l ReturnCode
 closeFile
 	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w closeLibrary
 	move.l #20, ReturnCode
 closeLibrary
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6
@@ -1493,7 +1486,8 @@ ScalarMinimum	.byte 0,0,0,$80
 ScalarOverWord	.byte 0,0,1,0
 	.align 4
 
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputPath	.byte "Work:output.bin", 0
 	.endsection
 	.section bss, kind=bss

@@ -30,7 +30,6 @@ LIMIT = 1048576
 LIMIT_FAILURE = 64
 ALLOC_FAILURE = 128
 	.priv
-FAST_MEMORY = 4
 FAST_HEADROOM = 8*1024*1024
 	.pub
 	.section code, kind=code
@@ -137,7 +136,7 @@ done
 optionalFastBytes	.block
 	movem.l d1/a0-a1/a6, -(sp)
 	movea.l exec.BASE_ADDRESS.w, a6
-	moveq #FAST_MEMORY, d1
+	moveq #exec.MEMF_FAST, d1
 	jsr exec.AVAIL_MEM(a6)
 	subi.l #FAST_HEADROOM, d0
 	bcc.w done
@@ -170,7 +169,7 @@ tryOptionalFast	.block
 	cmp.l d2, d0
 	blo.w miss
 	move.l d2, d0
-	moveq #FAST_MEMORY, d1
+	moveq #exec.MEMF_FAST, d1
 	bsr.w allocateOptional
 	bra.w done
 miss
@@ -187,9 +186,8 @@ allocateOptional	.block
 	movem.l d1-d2/a0-a2/a6, -(sp)
 	movea.l a0, a2
 	move.l d0, d2
-	ori.l #$10001, d1
-	movea.l exec.BASE_ADDRESS.w, a6
-	jsr exec.ALLOC_MEM(a6)
+	ori.l #(exec.MEMF_CLEAR|exec.MEMF_PUBLIC), d1
+	.exec.allocMem
 	tst.l d0
 	beq.w miss
 	move.l d0, Block.Pointer(a2)
@@ -219,8 +217,7 @@ release	.block
 	move.l Block.Capacity(a0), d0
 	.MEMORY_FREE d0
 	.CAPTURE_LIFE_FREE d0
-	movea.l exec.BASE_ADDRESS.w, a6
-	jsr exec.FREE_MEM(a6)
+	.exec.freeMem
 	clr.l Block.Pointer(a2)
 	clr.l Block.Capacity(a2)
 done
@@ -235,9 +232,8 @@ done
 grow	.block
 	.HOTSPOT_ENTER #HOTSPOT_BLOCK_GROW
 	move.l d4, d0
-	move.l #$10001, d1
-	movea.l exec.BASE_ADDRESS.w, a6
-	jsr exec.ALLOC_MEM(a6)
+	move.l #(exec.MEMF_CLEAR|exec.MEMF_PUBLIC), d1
+	.exec.allocMem
 	tst.l d0
 	beq.w bad
 	movea.l d0, a5

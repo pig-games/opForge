@@ -1,11 +1,11 @@
 ; Focused bounded-generator proof. Host assembly is not native execution proof.
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.output.hunk_image as hunk
 	.use opforge.assembler.output.hunk_stream as stream
 	.use opforge.assembler.output.io as io
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
 MAX_BYTES = 1024
 	.section entry, kind=code
 	.pub
@@ -14,8 +14,7 @@ start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	lea DosName, a1
 	moveq #36, d0
-	movea.l 4.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w bad
 	move.l d0, DosBase
@@ -49,8 +48,7 @@ closeBad
 	moveq #20, d7
 close
 	movea.l DosBase, a1
-	movea.l 4.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	move.l d7, d0
 	bra.w done
 bad
@@ -296,7 +294,8 @@ bad
 	.bend  ; compare
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 Path	.byte "Work:output.hunk", 0
 	.align 4
 Source	.long Parts, 3, 0

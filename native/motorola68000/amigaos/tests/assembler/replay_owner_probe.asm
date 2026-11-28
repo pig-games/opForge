@@ -12,9 +12,9 @@
 	.use opforge.packages.validation as validation
 	.use opforge.platform.memory as memory
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.tests.support.result_io as resultIo
-EXEC_BASE = 4
 Role	.struct
 Frame	.res frontend.FRAME_BYTES
 Scratch	.res memory.Block.Used+4
@@ -215,7 +215,7 @@ cleanup
 	move.l #27, ExitCode
 cleaned
 	move.l ExitCode, Result+4
-	movea.l EXEC_BASE.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -232,8 +232,7 @@ cleaned
 	move.l #28, ExitCode
 close
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	bra.w done
 ioFailed
 	move.l #28, ExitCode
@@ -490,7 +489,8 @@ allocations
 	.bend  ; releaseRole
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 	.align 4
 Result	.long $43525031, 20  ; CRP1, status, moved chunk count, poisoned byte count

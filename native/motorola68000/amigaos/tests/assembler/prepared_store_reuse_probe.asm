@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.tests.assembler.prepared_store_reuse_probe
 	.module opforge.tests.assembler.prepared_store_reuse_probe
 	.cpu 68020
+	.use amigaos.dos.interface as dos
 	.use opforge.platform.paged_store as store
 	.use opforge.platform.scratch_file as io
 	.use opforge.platform.memory as memory
@@ -11,9 +12,6 @@ RECORDS_PER_PAGE = store.PAGE_BYTES/RECORD_BYTES
 RESIDENT_PAGES = PAYLOAD_BUDGET/store.PAGE_BYTES
 SHORT_BYTES = 7
 TOTAL_BYTES = RESIDENT_PAGES*store.PAGE_BYTES+SHORT_BYTES
-DOS_OPEN = -30
-DOS_CLOSE = -36
-MODE_NEWFILE = 1006
 	.pub
 	.section code, kind=code
 ; A0=DOS base. D0/CCR=status; others preserved. Owns and cleans its fixture.
@@ -543,11 +541,11 @@ verifyReadFailure	.block
 	movea.l DosBase, a6
 	move.l store.State.Io+io.Context.File(a0), d1
 	clr.l store.State.Io+io.Context.File(a0)
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	lea State+store.State.Io+io.Context.Path, a1
 	move.l a1, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	lea State, a0
 	move.l d0, store.State.Io+io.Context.File(a0)
 	beq.w bad

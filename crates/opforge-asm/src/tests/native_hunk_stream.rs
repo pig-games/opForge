@@ -918,6 +918,14 @@ fn explicit_library_calls() -> String {
             ".call exec, AVAIL_MEM",
             "movea.l exec.base, a6\n    jsr exec.AVAIL_MEM(a6)",
         )
+        .replace(
+            ".exec.allocMem",
+            "movea.l exec.BASE_ADDRESS.w, a6\n    jsr exec.ALLOC_MEM(a6)",
+        )
+        .replace(
+            ".exec.freeMem",
+            "movea.l exec.BASE_ADDRESS.w, a6\n    jsr exec.FREE_MEM(a6)",
+        )
 }
 
 #[test]

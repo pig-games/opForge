@@ -2,14 +2,11 @@
 ; @opforge-owner: opforge.tests.assembler.capture_disk_store_probe
 	.module opforge.tests.assembler.capture_disk_store_probe
 	.cpu 68020
+	.use amigaos.dos.interface as dos
+	.use amigaos.exec as exec
 	.use opforge.platform.paged_store as store
 	.use opforge.platform.memory as memory
 	.use opforge.platform.scratch_file as io
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-DOS_LOCK = -84
-DOS_UNLOCK = -90
-ACCESS_READ = -2
 BUDGET = 65536
 RECORD_BYTES = 32768
 RECORD_SHIFT = 15
@@ -23,10 +20,10 @@ run	.block
 	moveq #PROBE_FAILED, d4
 	lea State, a0
 	jsr store.cleanup
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #36, d0
-	jsr OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -180,8 +177,7 @@ cleanupFailed
 	moveq #CLEANUP_FAILED, d4
 closeDos
 	movea.l DosBase, a1
-	movea.l 4.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	clr.l DosBase
 done
 	move.l d4, d0
@@ -457,13 +453,13 @@ failed
 expectAbsent	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l a1, d1
-	moveq #ACCESS_READ, d2
+	moveq #dos.READ_LOCK, d2
 	movea.l DosBase, a6
-	jsr DOS_LOCK(a6)
+	jsr dos.LOCK(a6)
 	tst.l d0
 	beq.w absent
 	move.l d0, d1
-	jsr DOS_UNLOCK(a6)
+	jsr dos.UNLOCK(a6)
 	moveq #1, d0
 absent
 	movem.l (sp)+, d1-d7/a0-a6
@@ -472,7 +468,8 @@ absent
 	.bend  ; expectAbsent
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 Scratch	.byte "Work:", 0
 MissingScratch	.byte "Work:opforge-missing-parent/capture", 0
 	.endsection

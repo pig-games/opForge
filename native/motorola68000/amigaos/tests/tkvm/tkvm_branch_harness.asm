@@ -3,21 +3,14 @@
 
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.vm.tkvm.runtime
 	.use opforge.vm.tkvm.abi as lexical
 	.use opforge.vm.tkvm.state
 	.use opforge.vm.tkvm.control
 	.use opforge.vm.tkvm.fragments
 
-SYS_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-OPEN = -30
-CLOSE = -36
-READ = -42
-WRITE = -48
-MODE_OLDFILE = 1005
-MODE_NEWFILE = 1006
 RETURN_FAIL = 20
 CASE_CAPACITY = 64
 PROGRAM_CAPACITY = 256
@@ -47,8 +40,7 @@ start	.block
 	move.l #RETURN_FAIL, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -65,8 +57,7 @@ start	.block
 	clr.l ReturnCode
 closeDos
 	movea.l DosBase, a1
-	movea.l SYS_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6
@@ -210,19 +201,19 @@ done
 ; Clobbers: D0-D4/A0/A6/CCR.
 readInput	.block
 	move.l #InputPath, d1
-	move.l #MODE_OLDFILE, d2
+	move.l #dos.MODE_OLD_FILE, d2
 	movea.l DosBase, a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.s fail
 	move.l d0, d4
 	move.l d0, d1
 	move.l #InputBuffer, d2
 	move.l #INPUT_BUFFER_BYTES, d3
-	jsr READ(a6)
+	jsr dos.READ(a6)
 	move.l d0, InputLength
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l InputLength
 	bmi.s fail
 	cmpi.l #INPUT_CAPACITY, InputLength
@@ -548,19 +539,19 @@ fail
 ; Clobbers: D0-D4/A6/CCR.
 writeOutput	.block
 	move.l #OutputPath, d1
-	move.l #MODE_NEWFILE, d2
+	move.l #dos.MODE_NEW_FILE, d2
 	movea.l DosBase, a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.s fail
 	move.l d0, d4
 	move.l d0, d1
 	move.l #ResultBuffer, d2
 	move.l OutputLength, d3
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d0, -(sp)
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	move.l (sp)+, d0
 	cmp.l OutputLength, d0
 	bne.s fail
@@ -584,7 +575,7 @@ RawProgram
 RawProgramEnd
 	.align 2
 DosName
-	.byte "dos.library", 0
+	.dos.libraryName
 InputPath
 	.byte "Work:tkvm-branch-cases.bin", 0
 OutputPath

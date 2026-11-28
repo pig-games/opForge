@@ -10,8 +10,6 @@
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
 	.priv
-EXEC_BASE = 4
-MODE_NEWFILE = 1006
 RESULT_BYTES = 20
 	.pub
 	.section entry, kind=code
@@ -34,13 +32,12 @@ start	.block
 	move.l d0, (a3)+
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr exec.OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w done
 	movea.l d0, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
+	move.l #dos.MODE_NEW_FILE, d2
 	jsr dos.OPEN(a6)
 	move.l d0, OutputHandle
 	beq.w closeLibrary
@@ -74,8 +71,7 @@ closeFailed
 	move.l #20, ReturnCode
 closeLibrary
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6
@@ -85,7 +81,8 @@ done
 	.endsection
 	.priv
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "Work:pager-components.bin", 0
 	.endsection
 	.section bss, kind=bss

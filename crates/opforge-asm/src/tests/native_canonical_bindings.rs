@@ -277,6 +277,7 @@ bad
 
 fn source(root: &Path) -> String {
     // Reuse the maintained DOS artifact/exit protocol rather than another runner.
+    const DOS_NAME_LABEL: &str = "\nDosName\n";
     let harness = fs::read_to_string(
         root.join("native/motorola68000/amigaos/tests/assembler/lexical_names_harness.asm"),
     )
@@ -290,7 +291,7 @@ fn source(root: &Path) -> String {
         ("jsr probe.run", 1),
         ("\t.endsection", 3),
         ("lexical-names-probe", 2),
-        ("DosName\t.byte", 1),
+        (DOS_NAME_LABEL, 1),
         ("ReturnCode\t.res long, 1", 1),
     ] {
         assert_eq!(
@@ -313,7 +314,7 @@ fn source(root: &Path) -> String {
     .replace("jsr probe.run", "bsr.w probeRun")
     .replacen("\t.endsection", &format!("{PROBE}\n\t.endsection"), 1)
     .replace("lexical-names-probe", "canonical-binding-probe")
-    .replace("DosName\t.byte", &format!("Outer .byte \"outer\"\nItem .byte \"item\"\nQualified .byte \"outer.item\"\nMissing .byte \"outer.missing\"\nLongOwner .byte \"{}\"\nOtherOwner .byte \"{}\"\nDosName\t.byte", "n".repeat(252), "m".repeat(252)))
+    .replace(DOS_NAME_LABEL, &format!("\nOuter .byte \"outer\"\nItem .byte \"item\"\nQualified .byte \"outer.item\"\nMissing .byte \"outer.missing\"\nLongOwner .byte \"{}\"\nOtherOwner .byte \"{}\"{DOS_NAME_LABEL}", "n".repeat(252), "m".repeat(252)))
     .replace("ReturnCode\t.res long, 1", "ReturnCode\t.res long, 1\nScope .res byte, scopes.SCRATCH_BYTES\nEntry .res byte, records.ENTRY_BYTES")
 }
 

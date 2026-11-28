@@ -2,19 +2,11 @@
 ; Streaming native macro-entry PRVM fixture harness.
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.vm.prvm.abi as prvm_abi
 	.use opforge.vm.prvm.runtime
 
-SYS_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-PUT_STR = -948
-OPEN = -30
-CLOSE = -36
-READ = -42
-WRITE = -48
-MODE_OLDFILE = 1005
-MODE_NEWFILE = 1006
 RETURN_FAIL = 20
 RETURN_OK = 0
 PROGRAM_CAPACITY = 256
@@ -43,7 +35,6 @@ LexemeLength .word ?
 .endstruct
 MACRO_INPUT_BYTES = MacroInput.LexemeLength+2
 
-
 	.section entry, kind=code
 	.pub
 start	.block
@@ -51,8 +42,7 @@ start	.block
 	move.l #RETURN_FAIL, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w noDos
 	move.l d0, DosBase
@@ -76,8 +66,7 @@ report
 	move.l a1, d1
 	bsr.w putStr
 	movea.l DosBase, a1
-	movea.l SYS_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6
 	rts
@@ -94,7 +83,7 @@ noDos
 ; Clobbers: D0/A6/CCR; DOSBase remains stored separately.
 putStr	.block
 	movea.l DosBase, a6
-	jsr PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	rts
 	.bend  ; putStr
 
@@ -103,14 +92,14 @@ putStr	.block
 openFiles	.block
 	movea.l DosBase, a6
 	move.l #InputPath, d1
-	move.l #MODE_OLDFILE, d2
-	jsr OPEN(a6)
+	move.l #dos.MODE_OLD_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.s fail
 	move.l d0, InputHandle
 	move.l #OutputPath, d1
-	move.l #MODE_NEWFILE, d2
-	jsr OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.s fail
 	move.l d0, OutputHandle
@@ -127,12 +116,12 @@ closeFiles	.block
 	movea.l DosBase, a6
 	move.l InputHandle, d1
 	beq.s closeOutput
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	clr.l InputHandle
 closeOutput
 	move.l OutputHandle, d1
 	beq.s done
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	clr.l OutputHandle
 done
 	moveq #0, d0
@@ -175,7 +164,7 @@ checkEnd
 	lea ExtraByte, a0
 	move.l a0, d2
 	moveq #1, d3
-	jsr READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	bmi.s fail
 	bne.s fail
@@ -368,14 +357,14 @@ writeCase	.block
 	move.l a0, d2
 	move.l #RESULT_RECORD_BYTES, d3
 	movea.l DosBase, a6
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #RESULT_RECORD_BYTES, d0
 	bne.s fail
 	move.l OutputHandle, d1
 	lea ResultBytes, a0
 	move.l a0, d2
 	move.l #RESULT_CAPACITY, d3
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #RESULT_CAPACITY, d0
 	bne.s fail
 	moveq #0, d0
@@ -397,7 +386,7 @@ readLoop
 	move.l InputHandle, d1
 	move.l ReadCursor, d2
 	move.l ReadLeft, d3
-	jsr READ(a6)
+	jsr dos.READ(a6)
 	tst.l d0
 	ble.s fail
 	add.l d0, ReadCursor
@@ -415,7 +404,7 @@ fail
 
 	.section data, kind=data
 DosName
-	.byte "dos.library", 0
+	.dos.libraryName
 InputPath
 	.byte "Work:prvm-macro-cases.bin", 0
 OutputPath

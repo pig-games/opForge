@@ -2,16 +2,13 @@
 
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.vm.prvm.abi as prvm_abi
 	.use opforge.vm.prvm.runtime
 
-SYS_BASE                        = 4
 RETURN_OK                       = 0
 RETURN_FAIL                     = 20
-
-OPEN_LIBRARY                    = -552
-CLOSE_LIBRARY                   = -414
-PUT_STR                         = -948
 
 PRVM_OPCODE_END                 = $00
 PRVM_OPCODE_JUMP                = $01
@@ -43,16 +40,14 @@ start	.block
 
 	lea DosName(PC), a1
 	moveq #36, d0
-	movea.l SYS_BASE.W, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 
 	tst.l d0
 	bne.s haveDos
 
 	lea DosName(PC), a1
 	moveq #0, d0
-	movea.l SYS_BASE.W, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 
@@ -86,8 +81,7 @@ reportFailure
 
 closeDos
 	movea.l a5, a1
-	movea.l SYS_BASE.W, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 
 done
 	move.l d7, d0
@@ -97,7 +91,7 @@ done
 
 putStr	.block
 	movea.l a5, a6
-	jsr PUT_STR(a6)
+	jsr dos.PUT_STR(a6)
 	rts
 	.bend  ; putStr
 
@@ -209,7 +203,7 @@ digit
 	.bend  ; formatStatus
 
 DosName
-	.byte "dos.library", 0
+	.dos.libraryName
 ReportSuccessText
 	.byte "OPFORGE-PRVM 1", 10
 	.byte "STATUS 0", 10

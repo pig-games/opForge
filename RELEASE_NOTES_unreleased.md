@@ -25,3 +25,5 @@
   `amigaos.exec`, `amigaos.dos`, and `amigaos.timer`.
 - Import `call` from `amigaos.calls` for calls such as `.call dos, OUTPUT`.
   The macro loads the module's exported base into `A6` before calling the vector.
+- The Native code and its harnesses use shared AmigaOS declarations. The Exec
+  module also provides inline `allocMem` and `freeMem` segments.

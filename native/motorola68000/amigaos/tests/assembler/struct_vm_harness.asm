@@ -3,17 +3,12 @@
 
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.vm.exprvm.values_runtime as typed
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.values.structs as structs
 	.use opforge.platform.memory as memory
-SYS_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-OPEN = -30
-CLOSE = -36
-WRITE = -48
-MODE_NEWFILE = 1006
 RETURN_FAIL = 20
 SYMBOL_COUNT = 7
 CapturedField	.struct
@@ -37,8 +32,7 @@ start	.block
 	move.l #RETURN_FAIL, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -49,8 +43,7 @@ start	.block
 	clr.l ReturnCode
 closeDos
 	movea.l DosBase, a1
-	movea.l SYS_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	rts
@@ -211,19 +204,19 @@ done
 
 writeOutput	.block
 	move.l #OutputPath, d1
-	move.l #MODE_NEWFILE, d2
+	move.l #dos.MODE_NEW_FILE, d2
 	movea.l DosBase, a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w fail
 	move.l d0, d4
 	move.l d0, d1
 	move.l #ResultBuffer, d2
 	move.l #OUTPUT_BYTES, d3
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d0, -(sp)
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	move.l (sp)+, d0
 	cmpi.l #OUTPUT_BYTES, d0
 	bne.w fail
@@ -235,7 +228,8 @@ fail
 	.bend  ; writeOutput
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputPath	.byte "Work:struct-vm.bin", 0
 	.align 4
 OversizedTypeHeader	.long values.STRUCT_TYPE, 65536, 0, 0

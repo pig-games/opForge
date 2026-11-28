@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.tests.assembler.module_shared_probe
 	.module opforge.tests.assembler.module_shared_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.modules.compiler as compiler
 	.use opforge.packages.validation as validation
 	.use opforge.assembler.modules.image as image
@@ -10,13 +12,6 @@
 	.include "module_shared_fixture.i"
 	.include "memory_telemetry.i"
 	.priv
-EXEC_BASE=4
-EXEC_OPEN_LIBRARY=-552
-EXEC_CLOSE_LIBRARY=-414
-DOS_OPEN=-30
-DOS_CLOSE=-36
-DOS_WRITE=-48
-MODE_NEWFILE=1006
 Metric	.struct
 Magic	.long ?
 Compiles	.long ?
@@ -51,8 +46,7 @@ start	.block
 	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w cleanup
 	.MEMORY_PHASE #0
@@ -68,39 +62,39 @@ start	.block
 	.MEMORY_CLOCK DosBase, #2
 	movea.l DosBase, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Handle
 	beq.w closeLibrary
 	move.l d0, d1
 	move.l #Result, d2
 	move.l #OUTPUT_BYTES, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #OUTPUT_BYTES, d0
 	bne.w closeFile
 	clr.l ReturnCode
 closeFile
 	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w metricsFailed
 	tst.l ReturnCode
 	bne.w closeLibrary
 	move.l #MetricsName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, Handle
 	beq.w metricsFailed
 	move.l d0, d1
 	move.l #Metrics, d2
 	move.l #METRIC_BYTES, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #METRIC_BYTES, d0
 	beq.w closeMetrics
 	move.l #20, ReturnCode
 closeMetrics
 	move.l Handle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w closeLibrary
 metricsFailed
@@ -110,8 +104,7 @@ closeLibrary
 	.MEMORY_PHASE #3
 	.MEMORY_SAVE DosBase
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 cleanup
 	jsr releaseOwners
 	move.l ReturnCode, d0
@@ -443,7 +436,8 @@ PackageEnd
 Source
 	.incbin "module_shared_source.txt"
 SourceEnd
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 MetricsName	.byte "metrics.bin", 0
 	.endsection

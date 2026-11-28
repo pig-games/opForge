@@ -5,6 +5,8 @@
 
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.tkvm.tokvm_cli_harness as cli_harness
 	.use opforge.vm.tkvm.runtime
 
@@ -25,17 +27,17 @@ start	.block
 	clr.l d2  ; no Workbench startup message is pending until GetMsg succeeds
 
 	suba.l a1, a1  ; Exec FindTask(NULL) => current process, same host contract as C/Rust launchers
-	movea.l cli_harness.SYS_BASE.W, a6  ; Exec base for FindTask/WaitPort/GetMsg/ReplyMsg/Forbid
-	jsr cli_harness.FIND_TASK(a6)
+	movea.l exec.BASE_ADDRESS.W, a6  ; Exec base for FindTask/WaitPort/GetMsg/ReplyMsg/Forbid
+	jsr exec.FIND_TASK(a6)
 
 	movea.l d0, a2
-	tst.l cli_harness.PR_CLI(a2)  ; tokvm's first native slice only supports Shell launches, not Workbench icons
+	tst.l dos.PROCESS_CLI(a2)  ; tokvm's first native slice only supports Shell launches, not Workbench icons
 	bne.w cli
 
-	lea cli_harness.PR_MSG_PORT(a2), a0
-	jsr cli_harness.WAIT_PORT(a6)
-	lea cli_harness.PR_MSG_PORT(a2), a0
-	jsr cli_harness.GET_MSG(a6)
+	lea dos.PROCESS_MSG_PORT(a2), a0
+	jsr exec.WAIT_PORT(a6)
+	lea dos.PROCESS_MSG_PORT(a2), a0
+	jsr exec.GET_MSG(a6)
 	move.l d0, d2  ; cache the startup message so we can ReplyMsg before returning
 	moveq #cli_harness.RETURN_WORKBENCH_UNSUPPORTED, d7  ; host-visible status for unsupported Workbench activation
 	bra.w reply
@@ -47,9 +49,9 @@ cli
 reply
 	tst.l d2  ; only Workbench launches require a reply to the startup message
 	beq.w done
-	jsr cli_harness.FORBID(a6)
+	jsr exec.FORBID(a6)
 	movea.l d2, a1
-	jsr cli_harness.REPLY_MSG(a6)
+	jsr exec.REPLY_MSG(a6)
 
 done
 	move.l d7, d0  ; Amiga return register carries the harness/native VM outcome

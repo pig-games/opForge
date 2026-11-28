@@ -43,10 +43,16 @@ COND_BRANCH_RE = re.compile(
     r"^\s*b(?:ra|hi|ls|cc|cs|ne|eq|vc|vs|pl|mi|ge|lt|gt|le|hs|lo)\s*(?:\.[sbwlSBWL])?\b"
 )
 
-CALL_RE = re.compile(r"^\s*(?:bsr|jsr)\s*(?:\.[sbwlSBWL])?\b")
 CALL_TARGET_RE = re.compile(
     r"^\s*(?:bsr|jsr)\s*(?:\.[sbwlSBWL])?\s+(?P<target>[^\s;]+)"
 )
+EXEC_CALL_RE = re.compile(r"^\s*\.exec\.(openLibrary|closeLibrary|allocMem|freeMem)\s*$")
+EXEC_CALL_VECTORS = {
+    "openLibrary": "OPEN_LIBRARY",
+    "closeLibrary": "CLOSE_LIBRARY",
+    "allocMem": "ALLOC_MEM",
+    "freeMem": "FREE_MEM",
+}
 
 TST_DATA_RE = re.compile(
     rf"^\s*tst\.(?P<width>{WIDTH_RE})\s+(?P<reg>{DATA_REG_RE})\s*(?:;.*)?$",
@@ -198,7 +204,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/prvm/prvm_smoke.asm",
         block_name="start",
-        call_target="OPEN_LIBRARY(a6)",
+        call_target="exec.OPEN_LIBRARY(a6)",
         tst_width="l",
         branch_text="beq.w done",
         reason="fallback OS/library handle acquisition probe",
@@ -206,7 +212,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/prvm/prvm_debug_cli.asm",
         block_name="start",
-        call_target="OPEN_LIBRARY(a6)",
+        call_target="exec.OPEN_LIBRARY(a6)",
         tst_width="l",
         branch_text="beq.w done",
         reason="fallback OS/library handle acquisition probe",
@@ -254,7 +260,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/tkvm/tokvm_cli_harness.asm",
         block_name="amigaosCliFileioInit",
-        call_target="OPEN_LIBRARY(a6)",
+        call_target="exec.OPEN_LIBRARY(a6)",
         tst_width="l",
         branch_text="beq.s fail",
         reason="direct DOS library-open handle probe",
@@ -262,7 +268,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/tkvm/tokvm_cli_harness.asm",
         block_name="amigaosCliFileioOpenInput",
-        call_target="OPEN(a6)",
+        call_target="dos.OPEN(a6)",
         tst_width="l",
         branch_text="bne.s done",
         reason="direct DOS input-open handle probe",
@@ -270,7 +276,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/tkvm/tokvm_cli_harness.asm",
         block_name="amigaosCliFileioOpenOutput",
-        call_target="OPEN(a6)",
+        call_target="dos.OPEN(a6)",
         tst_width="l",
         branch_text="bne.s done",
         reason="direct DOS output-open handle probe",
@@ -278,7 +284,7 @@ REVIEWED_RETAINED_CALL_TST_SITES = (
     ReviewedRetainedCallSite(
         path_suffix="native/motorola68000/amigaos/tests/tkvm/tokvm_cli_harness.asm",
         block_name="amigaosCliFileioClose",
-        call_target="CLOSE(a6)",
+        call_target="dos.CLOSE(a6)",
         tst_width="l",
         branch_text="bne.w ok",
         reason="direct DOS close outcome probe",
@@ -345,6 +351,8 @@ def is_instruction_line(line: str) -> bool:
         return False
     if BLOCK_LABEL_RE.match(code):
         return False
+    if parse_call_target(code) is not None:
+        return True
     if has_label_or_directive(code):
         return False
     return bool(INSTRUCTION_RE.match(code))
@@ -355,10 +363,12 @@ def is_conditional_branch(line: str) -> bool:
 
 
 def parse_call_target(line: str) -> str | None:
-    match = CALL_TARGET_RE.match(strip_comment(line))
-    if match is None:
-        return None
-    return match.group("target")
+    code = strip_comment(line)
+    if match := CALL_TARGET_RE.match(code):
+        return match.group("target")
+    if match := EXEC_CALL_RE.match(code):
+        return f"exec.{EXEC_CALL_VECTORS[match.group(1)]}(a6)"
+    return None
 
 
 def normalize_operand(operand: str) -> str:
@@ -650,8 +660,7 @@ def classify_inventory_site(
                 reason = (
                     f"previous instruction writes {tst_reg} but CCR width {write.width} differs from tst.{tst_width}"
                 )
-        elif prev_line is not None and CALL_RE.match(strip_comment(prev_line)) and tst_reg == "d0":
-            call_target = parse_call_target(prev_line)
+        elif prev_line is not None and tst_reg == "d0" and (call_target := parse_call_target(prev_line)):
             branch_line = next_line if next_line is not None and is_conditional_branch(next_line) else ""
             if is_reviewed_retained_call_site(
                 path=path,
@@ -772,8 +781,7 @@ def find_redundant_tests(path: Path, lines: Sequence[str]) -> list[Finding]:
             continue
 
         # Report-only call-return pattern. Only for D0 and only adjacent.
-        if CALL_RE.match(strip_comment(prev)) and tst_reg == "d0":
-            call_target = parse_call_target(prev)
+        if tst_reg == "d0" and (call_target := parse_call_target(prev)):
             block_name = line_to_block.get(i)
             prev_line_text = lines[i - 1].rstrip("\n") if i > 0 else None
             if is_reviewed_retained_call_site(
@@ -903,11 +911,8 @@ def format_inventory_site(site: InventorySite, explain: bool = False) -> str:
     ]
 
     if explain and site.prev_line is not None:
-        prev_code = strip_comment(site.prev_line).strip()
-        if CALL_RE.match(prev_code):
-            target = parse_call_target(site.prev_line)
-            if target is not None:
-                parts.append(f"  call-target: {target}")
+        if target := parse_call_target(site.prev_line):
+            parts.append(f"  call-target: {target}")
         write = parse_ccr_setting_write_to_data_reg(site.prev_line)
         if write is not None:
             parts.append(

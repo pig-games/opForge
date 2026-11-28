@@ -1,6 +1,8 @@
 ; Direct external storage/cursor controls; source routing is separate.
 .module main
 .cpu 68020
+.use amigaos.exec as exec
+.use amigaos.dos.interface as dos
 .use opforge.assembler.language.templates as templates
 .use opforge.assembler.symbols.scopes as scopes
 .use opforge.assembler.language.macro_plans as plans
@@ -8,13 +10,6 @@
 .use opforge.assembler.source.records as writer
 .use opforge.vm.prvm.abi as abi
 .priv
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 ; Test-only failure phases; success remains exactly zero.
 PHASE_SCOPE = 41
 PHASE_TEMPLATE = 42
@@ -43,29 +38,27 @@ start	.block
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
 	movea.l d0, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, OutputHandle
 	beq.w closeLibrary
 	jsr cases
 	move.l d0, ReturnCode
 	movea.l DosBase, a6
 	move.l OutputHandle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w closeLibrary
 	move.l #20, ReturnCode
 closeLibrary
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	tst.l d0
@@ -344,7 +337,7 @@ next
 	move.l OutputHandle, d1
 	move.l a3, d2
 	move.l d5, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	tst.l d0
 	ble.w fail
 	cmp.l d5, d0
@@ -528,7 +521,8 @@ done
 	.bend ; namedChecks
 .endsection
 .section data,kind=data
-DosName .byte "dos.library",0
+DosName
+	.dos.libraryName
 OutputName .byte "Work:statement-templates-results.bin",0
 Keyword .byte "T"
 Formal .byte "x"

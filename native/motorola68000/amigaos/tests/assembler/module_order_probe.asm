@@ -11,15 +11,15 @@
 	.use opforge.packages.validation as validation
 	.use opforge.platform.memory as memory
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.support.result_io as resultIo
 	.priv
-EXEC_BASE = 4
 	.include "module_order_fixture.i"
 	.section entry, kind=code
 entry .block
 	movem.l d1-d7/a0-a6, -(sp)
 	moveq #1, d7
-	movea.l EXEC_BASE.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -152,8 +152,7 @@ report
 	moveq #16, d3
 	jsr resultIo.writeExact
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l Result+4, d0
@@ -337,7 +336,8 @@ buffers
 	.bend  ; cleanup
 	.endsection
 	.section data, kind=data
-DosName .byte "dos.library",0
+DosName
+	.dos.libraryName
 OutputName .byte "output.bin",0
 MissingPath .byte "Work:order-missing.asm",0
 RootPath .byte "Work:order-entry.asm",0

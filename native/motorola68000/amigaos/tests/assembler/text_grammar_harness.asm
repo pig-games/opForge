@@ -1,13 +1,12 @@
 ; Shared PRVM text grammar component proof; does not qualify source integration.
 .module main
 .cpu 68020
+.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 .use opforge.vm.prvm.packed_text as text
 .use opforge.vm.prvm.abi as abi
 .use opforge.assembler.output.io as io
 ; Amiga Exec library ABI used only by this standalone harness.
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
 ROWS = 4
 CASE_BYTES = ROWS*abi.PRVM_RESULT_RECORD_SIZE
 RESULT_BYTES = CASE_BYTES*3
@@ -263,8 +262,7 @@ done
 writeResults	.block
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w failed
 	movea.l d0, a5
@@ -276,8 +274,7 @@ writeResults	.block
 	jsr io.write
 	move.l d0, d7
 	movea.l a5, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	move.l d7, d0
 	tst.l d0
 	rts
@@ -353,7 +350,8 @@ LabelFlags	.byte 0, abi.PRVM_PACKED_FLAG_PLAN, abi.PRVM_PACKED_FLAG_MUTABLE_SNAP
 LabelFlagsEnd
 ActiveFlags	.byte abi.PRVM_PACKED_FLAG_INDENT, abi.PRVM_PACKED_FLAG_INDENT+abi.PRVM_PACKED_FLAG_MUTABLE_SNAPSHOT, abi.PRVM_PACKED_FLAG_INDENT+abi.PRVM_PACKED_FLAG_PLAN
 InactiveFlags	.byte abi.PRVM_PACKED_FLAG_OMIT, abi.PRVM_PACKED_FLAG_LAYOUT
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "Work:build/text-grammar.bin", 0
 .endsection
 .section bss, kind=bss

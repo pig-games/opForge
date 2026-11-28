@@ -3,6 +3,7 @@
 	.module opforge.tests.assembler.paths_probe
 	.cpu 68020
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.source.paths as paths
 	.use opforge.tests.support.result_io as resultIo
 UnaryCase	.struct
@@ -29,7 +30,6 @@ Expected	.long ?
 Status	.long ?
 	.endstruct
 RESOLVE_BYTES = ResolveCase.Status+4
-EXEC_BASE = 4
 	.section entry, kind=code
 entry	.block
 	movem.l d1-d7/a0-a6, -(sp)
@@ -110,7 +110,7 @@ resolvePassed
 	clr.l ExitCode
 write
 	move.l d6, Result+4
-	movea.l EXEC_BASE.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -127,8 +127,7 @@ write
 	move.l #21, ExitCode
 closeLibrary
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	bra.w done
 ioFailed
 	move.l #21, ExitCode
@@ -163,7 +162,8 @@ different
 	.bend  ; exact
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 	.align 4
 Result	.long $50544831, 0  ; PTH1 plus number of independently checked cases

@@ -15449,7 +15449,7 @@ fn motorola68020_tokvm_interpreter_preserves_output_handle_across_hex_writes() {
     assert!(
         tokvm_source_contains(
             &source,
-            "amigaosCliFileioWriteExact\t.block\n        MOVEM.L D1-D7/A2-A6,-(SP)\n        MOVE.L D0,D3\n        MOVE.L A0,D2\n        MOVEA.L GLOBALS_DOS_BASE(A4),A6\n        JSR WRITE(A6)"
+            "amigaosCliFileioWriteExact\t.block\n        MOVEM.L D1-D7/A2-A6,-(SP)\n        MOVE.L D0,D3\n        MOVE.L A0,D2\n        MOVEA.L GLOBALS_DOS_BASE(A4),A6\n        JSR dos.WRITE(A6)"
         ),
         "expected amigaos_cli_fileio_write_exact to preserve D1 so repeated hex-pair writes keep a valid output handle"
     );

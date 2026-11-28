@@ -16,8 +16,8 @@
 	.use opforge.assembler.modules.graph as graph
 	.use opforge.platform.memory as memory
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.support.result_io as resultIo
-EXEC_BASE = 4
 ROOT_INCLUDE_LINE = 5
 	.include "acquisition_fixture.i"
 Journal	.struct
@@ -30,7 +30,7 @@ JOURNAL_BYTES = Journal.Failures+4
 entry	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l #20, ExitCode
-	movea.l EXEC_BASE.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -314,8 +314,7 @@ cleaned
 	move.l #25, ExitCode
 close
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l ExitCode, d0
@@ -694,7 +693,8 @@ done
 	.bend  ; sameObservedPath
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 RootPath	.byte "Work:source.asm", 0
 ChildPath	.byte "Work:parts/child.inc", 0

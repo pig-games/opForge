@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.tests.assembler.map_text
 .module main
 .cpu 68020
+.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 .use opforge.assembler.output.map_text as map
 .use opforge.assembler.output.numbers as numbers
 .use opforge.assembler.output.io as io
@@ -14,8 +16,7 @@ start	.block
 	.MEMORY_PHASE #0
 	lea DosName, a1
 	moveq #36, d0
-	movea.l 4.w, a6
-	jsr -552(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w cleanup
 	jsr cases
@@ -38,8 +39,7 @@ cleanup
 	move.l DosBase, d0
 	beq.w done
 	movea.l d0, a1
-	movea.l 4.w, a6
-	jsr -414(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	movem.l (sp)+, d2-d7/a2-a6
@@ -324,7 +324,8 @@ done
 	.bend
 .endsection
 .section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputPath	.byte "Work:map-text.bin", 0
 DecimalMax	.byte "18446744073709551615"
 Guard	.byte $a5, $a5, $a5, $a5

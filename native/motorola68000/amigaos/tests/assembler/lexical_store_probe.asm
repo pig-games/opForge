@@ -2,13 +2,13 @@
 ; @opforge-owner: opforge.tests.assembler.lexical_store_probe
 	.module opforge.tests.assembler.lexical_store_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.symbols.lexical_store as store
 	.use opforge.assembler.symbols.name_paths as paths
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.platform.memory as memory
 	.use opforge.platform.paged_store as pager
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
 ; Repeated long names exercise interning independently of dense entry growth.
 COUNT = 12000
 NAME_LENGTH = 255
@@ -24,10 +24,10 @@ run	.block
 	moveq #88, d7
 	lea State, a0
 	jsr store.release
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #36, d0
-	jsr OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -235,9 +235,9 @@ cleaned
 cleanupFailed
 	moveq #89, d7
 closeLibrary
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	movea.l DosBase, a1
-	jsr CLOSE_LIBRARY(a6)
+	jsr exec.CLOSE_LIBRARY(a6)
 done
 	move.l d7, d0
 	movem.l (sp)+, d1-d7/a0-a6
@@ -361,7 +361,8 @@ bad
 	.bend  ; foldedPaths
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 Scratch	.byte "Work:", 0
 MixedName	.byte ".Mix..Part.", 0
 	.byte ".mIX..pART.", 0

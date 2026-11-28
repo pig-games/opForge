@@ -9,6 +9,8 @@
     .call dos, OUTPUT
     .call clock, READ_ECLOCK
     .call exec, AVAIL_MEM
+    .exec.allocMem
+    .exec.freeMem
     rts
 .endsection
 .output "call.hunk",format=hunk,sections=code,library_bases

@@ -2,6 +2,8 @@
 ; @opforge-evidence: level=D; role=permanent-contract; authority=focused-contract; lifecycle=permanent
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.prepare.name_observations as observations
 	.use opforge.tests.support.result_io as resultIo
 	.use opforge.assembler.source.records as source
@@ -17,17 +19,13 @@ Visit	.struct
 Mode	.word ?
 Count	.word ?
 .endstruct
-SYS_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
 	.section entry, kind=code
 	.pub
 start	.block
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -50,8 +48,7 @@ start	.block
 	clr.l ReturnCode
 close
 	movea.l DosBase, a1
-	movea.l SYS_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	rts
@@ -539,7 +536,8 @@ done
 	.bend  ; lookup
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputPath	.byte "Work:binary-exvm-nodes.bin", 0
 	.align 2
 Leaf	.byte 1, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0

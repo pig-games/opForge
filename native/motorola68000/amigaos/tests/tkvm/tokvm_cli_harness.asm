@@ -5,40 +5,14 @@
 
 	.module opforge.tests.tkvm.tokvm_cli_harness
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.pub
 	.use opforge.vm.tkvm.runtime
 	.use opforge.vm.tkvm.abi as lexical
 	.use opforge.vm.tkvm.control
 	.use opforge.vm.tkvm.demo_program
 	.use opforge.vm.tkvm.state
-
-; ---------------------------------------------------------------------------
-; AmigaOS Exec/DOS offsets used by the CLI harness layer.
-; ---------------------------------------------------------------------------
-
-SYS_BASE                        = 4
-
-PR_CLI                          = 172
-PR_MSG_PORT                     = 92
-
-OPEN_LIBRARY                    = -552
-CLOSE_LIBRARY                   = -414
-FIND_TASK                       = -294
-WAIT_PORT                       = -384
-GET_MSG                         = -372
-REPLY_MSG                       = -378
-FORBID                          = -132
-
-OPEN                            = -30
-CLOSE                           = -36
-READ                            = -42
-WRITE                           = -48
-OUTPUT                          = -60
-IO_ERR                          = -132
-GET_ARG_STR                     = -534
-
-MODE_OLDFILE                    = 1005
-MODE_NEWFILE                    = 1006
 
 ; Process exit codes returned from the Amiga entry path.
 RETURN_OK                       = 0
@@ -735,13 +709,12 @@ amigaosCliFileioInit	.block
 	clr.l GLOBALS_OUTPUT_HANDLE(a4)
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.W, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.s fail
 	move.l d0, GLOBALS_DOS_BASE(a4)
 	movea.l d0, a6
-	jsr OUTPUT(a6)
+	jsr dos.OUTPUT(a6)
 	move.l d0, GLOBALS_STDOUT_HANDLE(a4)
 	moveq #0, d0
 	bra.w done
@@ -760,8 +733,7 @@ amigaosCliFileioShutdown	.block
 	move.l GLOBALS_DOS_BASE(a4), d0
 	beq.s done
 	movea.l d0, a1
-	movea.l SYS_BASE.W, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	clr.l GLOBALS_DOS_BASE(a4)
 
 done
@@ -773,7 +745,7 @@ done
 amigaosCliFileioGetArgStr	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr GET_ARG_STR(a6)
+	jsr dos.GET_ARG_STR(a6)
 	movea.l d0, a0
 	movem.l (sp)+, d2-d7/a2-a6
 	rts
@@ -784,9 +756,9 @@ amigaosCliFileioOpenInput	.block
 	; Open the source file in read-only mode and cache IoErr on failure so
 	; later diagnostics or debugging can inspect the DOS reason code.
 	move.l a0, d1
-	move.l #MODE_OLDFILE, d2
+	move.l #dos.MODE_OLD_FILE, d2
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	bne.s done
 	bsr.w amigaosCliFileioCaptureIoerr
@@ -801,9 +773,9 @@ done
 amigaosCliFileioOpenOutput	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l a0, d1
-	move.l #MODE_NEWFILE, d2
+	move.l #dos.MODE_NEW_FILE, d2
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	bne.s done
 	bsr.w amigaosCliFileioCaptureIoerr
@@ -820,7 +792,7 @@ amigaosCliFileioRead	.block
 	move.l a0, d2  ; DOS Read uses D2=buffer, D3=len in the helper's stable calling convention
 	move.l d0, d3
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr READ(a6)
+	jsr dos.READ(a6)
 	cmp.l #-1, d0
 	bne.s done
 	bsr.w amigaosCliFileioCaptureIoerr
@@ -859,7 +831,7 @@ amigaosCliFileioWriteExact	.block
 	move.l d0, d3
 	move.l a0, d2
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmp.l #-1, d0
 	beq.s fail
 	cmp.l d3, d0
@@ -885,7 +857,7 @@ done
 amigaosCliFileioClose	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w ok
 	bsr.w amigaosCliFileioCaptureIoerr
@@ -904,7 +876,7 @@ done
 ; inspect D0 after every failed host I/O operation.
 amigaosCliFileioCaptureIoerr	.block
 	movea.l GLOBALS_DOS_BASE(a4), a6
-	jsr IO_ERR(a6)
+	jsr dos.IOERR(a6)
 	move.l d0, GLOBALS_LAST_IOERR(a4)
 	rts
 	.bend  ; amigaosCliFileioCaptureIoerr
@@ -914,7 +886,7 @@ amigaosCliFileioCaptureIoerr	.block
 
 ; Static strings and lookup tables for the host/report layer.
 DosName
-	.byte "dos.library", 0
+	.dos.libraryName
 
 UsageMessage
 	.byte "Usage: tokvm <input-path> <output-path>", 10, 0

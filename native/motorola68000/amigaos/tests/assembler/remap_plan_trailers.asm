@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.tests.assembler.remap_plan_trailers
 .module opforge.tests.assembler.remap_plan_trailers
 .cpu 68020
+.use amigaos.exec as exec
+.use amigaos.dos.interface as dos
 .use opforge.assembler.symbols.binding_records as records
 .use opforge.assembler.prepare.expression as expression
 .use opforge.vm.exprvm.runtime as runtime
@@ -9,13 +11,6 @@
 .use opforge.assembler.source.records as source
 .include "binding_telemetry.i"
 .priv
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 .pub
 .section entry, kind=code
 start	.block
@@ -25,8 +20,7 @@ start	.block
 	move.l d0, CaseStatus
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w done
 	.BINDING_DIAGNOSTIC_REPORT DosBase
@@ -34,27 +28,26 @@ start	.block
 	bne.w closeLibrary
 	movea.l d0, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, OutputHandle
 	beq.w closeLibrary
 	move.l d0, d1
 	move.l #Result, d2
 	moveq #1, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #1, d0
 	bne.w closeFile
 	clr.l ReturnCode
 closeFile
 	move.l OutputHandle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w closeLibrary
 	move.l #20, ReturnCode
 closeLibrary
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	tst.l d0
@@ -195,7 +188,8 @@ bad
 	.bend  ; readFixtureEntry
 .endsection
 .section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "Work:remap-plan-trailers.bin", 0
 Result	.byte $5a
 Call

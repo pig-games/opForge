@@ -6,7 +6,7 @@ The modules have no opForge runtime dependencies.
 
 | Module | Interface |
 | --- | --- |
-| `amigaos.exec` | ExecBase, the vectors used by Native opForge, and inline `openLibrary` and `closeLibrary` segments |
+| `amigaos.exec` | ExecBase, vectors, memory flags, and inline `openLibrary`, `closeLibrary`, `allocMem`, and `freeMem` segments |
 | `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib`, `DateStamp` and a public `base` slot |
 | `amigaos.dos.interface` | DOS declarations for callers that already own their library base pointer |
 | `amigaos.timer` | `ReadEClock`, the EClock unit and request size, and `EClockVal` |
@@ -20,6 +20,10 @@ The `amigaos.exec` segments load ExecBase into `A6`. Pass the library name
 in `A1` and its minimum version in `D0` to `.exec.openLibrary`. Check the
 returned base in `D0` before saving it. Each successful open has a matching
 close.
+
+`.exec.allocMem` takes the size in `D0` and a combination of `exec.MEMF_*`
+flags in `D1`. It returns the address or zero in `D0`. To release the block
+with `.exec.freeMem`, pass its address in `A1` and its size in `D0`.
 
 Import `call` and pass the library's import alias and the vector name. The
 macro emits a `movea.l` from the module's public `base` into `A6`, followed

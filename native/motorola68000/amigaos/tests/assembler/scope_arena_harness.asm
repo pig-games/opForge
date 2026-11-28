@@ -1,14 +1,10 @@
 ; Scope storage component observation; no source parser or package is involved.
 	.module opforge.tests.assembler.scope_arena_harness
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.symbols.scope_layout as layout
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 SOURCE_BASE = 1000
 NAME_BYTES = 128
 NAME_COUNT = 10000
@@ -62,25 +58,24 @@ observed
 	jsr scopes.release
 	lea DosName, a1
 	moveq #36, d0
-	movea.l 4.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w unavailable
 	movea.l d0, a5
 	movea.l a5, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.w failed
 	move.l d0, d4
 	move.l d4, d1
 	move.l #Observation, d2
 	move.l #OBS_BYTES, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d0, d5
 	move.l d4, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	beq.w failed
 	cmpi.l #OBS_BYTES, d5
@@ -91,8 +86,7 @@ failed
 	moveq #20, d7
 closeLibrary
 	movea.l a5, a1
-	movea.l 4.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	move.l d7, d0
 	bra.w done
 unavailable
@@ -137,7 +131,8 @@ nextDigit
 	.bend  ; spell
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "Work:scope-arena.bin", 0
 HexDigits	.byte "0123456789abcdef"
 Name	.fill byte, NAME_BYTES, $61

@@ -1,6 +1,8 @@
 ; Actual compiler, retired source/image, and moved section-fragment replay.
 	.module opforge.tests.assembler.module_geometry_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.support.result_io as resultIo
 	.use opforge.assembler.modules.compiler as compiler
 	.use opforge.packages.validation as validation
@@ -18,9 +20,6 @@
 	.use opforge.vm.exprvm.runtime as retainedRuntime
 	.include "module_geometry_fixture.i"
 	.priv
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
 FAIL_ARITHMETIC = 21
 FAIL_RECORDS = 22
 FAIL_MOVE = 24
@@ -66,8 +65,7 @@ start	.block
 	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w cleanup
 	jsr cases
@@ -88,8 +86,7 @@ outputFailed
 closeLibrary
 	jsr releaseOwners
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 cleanup
 	jsr releaseOwners
 	move.l ReturnCode, d0
@@ -642,7 +639,8 @@ PackageEnd
 Source
 	.incbin "module_geometry_source.txt"
 SourceEnd
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 	.endsection
 	.section bss, kind=bss

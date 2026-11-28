@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.tests.assembler.module_image_probe
 	.module opforge.tests.assembler.module_image_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.interface_store as storedInterface
 	.use opforge.assembler.modules.assembly_interface as interface
@@ -18,13 +20,6 @@
 	.include "module_image_payload.i"
 	.include "module_registry_mode.i"
 	.priv
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
-DOS_OPEN = -30
-DOS_CLOSE = -36
-DOS_WRITE = -48
-MODE_NEWFILE = 1006
 IMAGE_BYTES = image.HEADER_BYTES+3*image.BLOCK_BYTES+image.RELOC_BYTES+PAYLOAD_BYTES
 GUARD_VALUE = $a5a5a5a5
 FAIL_ACQUISITION = 21
@@ -41,8 +36,7 @@ start	.block
 	move.l #20, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w cleanup
 	jsr cases
@@ -50,20 +44,20 @@ start	.block
 	bne.w closeLibrary
 	movea.l DosBase, a6
 	move.l #OutputName, d1
-	move.l #MODE_NEWFILE, d2
-	jsr DOS_OPEN(a6)
+	move.l #dos.MODE_NEW_FILE, d2
+	jsr dos.OPEN(a6)
 	move.l d0, OutputHandle
 	beq.w closeLibrary
 	move.l d0, d1
 	move.l #Result, d2
 	moveq #44, d3
-	jsr DOS_WRITE(a6)
+	jsr dos.WRITE(a6)
 	cmpi.l #44, d0
 	bne.w closeFile
 	clr.l ReturnCode
 closeFile
 	move.l OutputHandle, d1
-	jsr DOS_CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	tst.l d0
 	bne.w closeLibrary
 	move.l #20, ReturnCode
@@ -73,8 +67,7 @@ closeLibrary
 	lea RegistryOwner, a0
 	jsr memory.release
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 cleanup
 	lea Compiled, a0
 	jsr memory.release
@@ -946,7 +939,8 @@ Target	.long $1000
 ResolveId	.long 17
 ResolveFails	.long 0
 PatchBytes	.long 4
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "Work:output.bin", 0
 Source
 	.incbin "module_image_payload.bin"

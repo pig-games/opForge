@@ -16,9 +16,28 @@ DELETE_MSG_PORT = -672
 BASE_ADDRESS = 4
 BASE = BASE_ADDRESS; address holding ExecBase
 FIND_TASK = -294
+FORBID = -132
+GET_MSG = -372
+REPLY_MSG = -378
+WAIT_PORT = -384
+MEMF_PUBLIC = 1
+MEMF_FAST = 4
+MEMF_CLEAR = $10000
 ATTN_FLAGS = 296
 IO_DEVICE = 20
 LIB_VERSION = 20
+
+; D0=bytes, D1=memory flags. Returns D0=allocated address or zero.
+allocMem	.segment
+	movea.l amigaos.exec.BASE_ADDRESS.w, a6
+	jsr amigaos.exec.ALLOC_MEM(a6)
+	.endsegment
+
+; A1=allocated address, D0=bytes. A6 is set to ExecBase.
+freeMem	.segment
+	movea.l amigaos.exec.BASE_ADDRESS.w, a6
+	jsr amigaos.exec.FREE_MEM(a6)
+	.endsegment
 
 ; A1=NUL library name, D0=minimum version. Returns D0=library base or zero.
 ; A6 is set to ExecBase. Scratch registers and CCR follow the Exec ABI.

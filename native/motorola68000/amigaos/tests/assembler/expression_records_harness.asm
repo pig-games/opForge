@@ -3,6 +3,8 @@
 
 	.module main
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.prepare.expression as expression
 	.use opforge.assembler.prepare.operand_paths as paths
 	.use opforge.assembler.prepare.fold as fold
@@ -14,13 +16,6 @@
 	.use opforge.assembler.symbols.bindings as bindings
 	.use opforge.packages.format as package
 
-SYS_BASE = 4
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
-OPEN = -30
-CLOSE = -36
-WRITE = -48
-MODE_NEWFILE = 1006
 RETURN_FAIL = 20
 PATH_STEPS = (package.HEADER_BYTES+3)&$fffffffc
 PATH_PACKAGE_BYTES = PATH_STEPS+8
@@ -49,8 +44,7 @@ start	.block
 	move.l #RETURN_FAIL, ReturnCode
 	lea DosName, a1
 	moveq #36, d0
-	movea.l SYS_BASE.w, a6
-	jsr OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -61,8 +55,7 @@ start	.block
 	clr.l ReturnCode
 closeDos
 	movea.l DosBase, a1
-	movea.l SYS_BASE.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	move.l ReturnCode, d0
 	rts
@@ -572,19 +565,19 @@ done
 
 writeOutput	.block
 	move.l #OutputPath, d1
-	move.l #MODE_NEWFILE, d2
+	move.l #dos.MODE_NEW_FILE, d2
 	movea.l DosBase, a6
-	jsr OPEN(a6)
+	jsr dos.OPEN(a6)
 	tst.l d0
 	beq.s fail
 	move.l d0, d4
 	move.l d0, d1
 	move.l #ResultBuffer, d2
 	move.l OutputLength, d3
-	jsr WRITE(a6)
+	jsr dos.WRITE(a6)
 	move.l d0, -(sp)
 	move.l d4, d1
-	jsr CLOSE(a6)
+	jsr dos.CLOSE(a6)
 	move.l (sp)+, d0
 	cmp.l OutputLength, d0
 	bne.s fail
@@ -596,7 +589,8 @@ fail
 	.bend  ; writeOutput
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputPath	.byte "Work:expression-records.bin", 0
 	.align 4
 ; 4294967297 + 2 narrows only to compact I64, preserving its high word.

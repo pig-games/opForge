@@ -2,11 +2,11 @@
 ; @opforge-owner: opforge.tests.assembler.prepared_store_probe
 	.module opforge.tests.assembler.prepared_store_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.platform.paged_store as store
 	.use opforge.assembler.source.record_view as views
 	.use opforge.tests.assembler.prepared_store_reuse_probe as reuse
-OPEN_LIBRARY = -552
-CLOSE_LIBRARY = -414
 PROBE_FAILED = 88
 CLEANUP_FAILED = 89
 PAYLOAD_BUDGET = 4*store.PAGE_BYTES
@@ -21,10 +21,10 @@ run	.block
 	moveq #PROBE_FAILED, d4
 	lea State, a0
 	jsr store.cleanup
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #36, d0
-	jsr OPEN_LIBRARY(a6)
+	jsr exec.OPEN_LIBRARY(a6)
 	tst.l d0
 	beq.w done
 	move.l d0, DosBase
@@ -153,8 +153,7 @@ cleanupFailed
 	moveq #CLEANUP_FAILED, d4
 closeDos
 	movea.l DosBase, a1
-	movea.l 4.w, a6
-	jsr CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 	clr.l DosBase
 done
 	move.l d4, d0
@@ -271,7 +270,8 @@ done
 	.bend  ; verifyViews
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 Scratch	.byte "Work:", 0
 	.align 4
 	.endsection

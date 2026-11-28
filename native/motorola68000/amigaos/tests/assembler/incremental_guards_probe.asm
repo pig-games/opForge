@@ -5,6 +5,7 @@
 	.cpu 68020
 	.use opforge.platform.memory as memory
 	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.modules.image as moduleImage
 	.use opforge.assembler.modules.assembly_interface as assemblyInterface
@@ -176,7 +177,7 @@ bad
 	moveq #20, d0
 finish
 	move.l d0, Result+4
-	movea.l 4.w, a6
+	movea.l exec.BASE_ADDRESS.w, a6
 	lea DosName, a1
 	moveq #0, d0
 	jsr exec.OPEN_LIBRARY(a6)
@@ -188,8 +189,7 @@ finish
 	moveq #8, d3
 	jsr resultIo.writeExact
 	movea.l a6, a1
-	movea.l 4.w, a6
-	jsr exec.CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	move.l Result+4, d0
@@ -254,7 +254,8 @@ bad
 	.include "assembler/modules/incremental_origins.i"
 	.endsection
 	.section data, kind=data
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 	.align 4
 Result	.long $4f475231, 0  ; OGR1 and checked status

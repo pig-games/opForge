@@ -2,6 +2,8 @@
 ; @opforge-owner: opforge.tests.assembler.module_compile_probe
 	.module opforge.tests.assembler.module_compile_probe
 	.cpu 68020
+	.use amigaos.exec as exec
+	.use amigaos.dos.interface as dos
 	.use opforge.tests.support.result_io as resultIo
 	.use opforge.assembler.modules.compiler as compiler
 	.use opforge.packages.validation as validation
@@ -14,9 +16,6 @@
 	.include "module_compile_fixture.i"
 	.include "memory_telemetry.i"
 	.priv
-EXEC_BASE = 4
-EXEC_OPEN_LIBRARY = -552
-EXEC_CLOSE_LIBRARY = -414
 FAIL_PUBLICATION = 21
 FAIL_SELECTION = 22
 FAIL_MOVE = 23
@@ -49,8 +48,7 @@ start	.block
 	bne.w cleanup
 	lea DosName, a1
 	moveq #36, d0
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_OPEN_LIBRARY(a6)
+	.exec.openLibrary
 	move.l d0, DosBase
 	beq.w cleanup
 	.MEMORY_PHASE #0
@@ -85,8 +83,7 @@ closeLibrary
 	.MEMORY_PHASE #3
 	.MEMORY_SAVE DosBase
 	movea.l DosBase, a1
-	movea.l EXEC_BASE.w, a6
-	jsr EXEC_CLOSE_LIBRARY(a6)
+	.exec.closeLibrary
 cleanup
 	jsr releaseOwners
 	move.l ReturnCode, d0
@@ -776,7 +773,8 @@ ChoicesName	.byte "leaf.Choices"
 ChoicesNameEnd
 ValueName	.byte "Value"
 ValueNameEnd
-DosName	.byte "dos.library", 0
+DosName
+	.dos.libraryName
 OutputName	.byte "output.bin", 0
 MetricsName	.byte "metrics.bin", 0
 	.endsection

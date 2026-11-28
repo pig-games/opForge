@@ -935,6 +935,7 @@ callSyntax
 	moveq #0, d2  ; internal Def/index carrier
 	bsr.w startCall
 	bne.w bad
+	movea.l (sp), a1  ; explicit caller scope for named formal matching
 	bsr.w bindCallPlan
 	bne.w bad
 	moveq #0, d1
@@ -1173,7 +1174,8 @@ done
 	rts
 	.bend  ; bindHeaderPlan
 
-; A4=invocation frame,A5=record,A6=state. D0=status; others preserved.
+; A0=definition,A1=scope,A4=invocation frame,A5=record,A6=state.
+; D0=status; others preserved. Named calls share the explicit named transport.
 bindCallPlan	.block
 	movem.l d1-d7/a0-a3, -(sp)
 	move.l State.ActivePlan(a6), d0
@@ -1183,6 +1185,13 @@ bindCallPlan	.block
 	move.l plans.Row.Aux1(a3), d7
 	cmpi.l #PARAM_LIMIT, d7
 	bhi.w bad
+	tst.l d7
+	beq.w positional
+	bsr.w bindOrdinaryNamed
+	bne.w done
+	tst.l d1
+	bne.w good
+positional
 	move.w d7, CallFrame.ArgCount(a4)
 	clr.w CallFrame.ArgBytes(a4)
 	clr.w TEXT_BYTES(a4)
@@ -1258,6 +1267,8 @@ done
 	.bend  ; line
 
 	.include "templates_named.i"
+	.include "templates_named_call.i"
+	.pub
 
 ; A0=state,D0=0 view / 1 seek,D1=body offset for seek.
 ; D0/CCR=status,D1=current record offset,D2=body end,D3=invocation depth.

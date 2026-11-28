@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use super::{MacroArgs, MacroDef, MacroError, MacroInvocation, MacroKind};
 
-use super::macro_processor_args_subst::{extract_paren_list, parse_label, parse_macro_args};
+use super::macro_processor_args_subst::{
+    extract_paren_list, is_valid_ident, parse_label, parse_macro_args,
+};
 
 pub(super) fn parse_macro_def_line(
     code: &str,
@@ -143,6 +145,13 @@ pub(super) fn parse_macro_invocation(
     }
 
     let args = parse_macro_args(&full_list, line_num)?;
+    let (args, full_list) = if args.iter().any(|arg| named_argument(arg).is_some()) {
+        let args = bind_named_invocation(&macros[&resolved_key], args, line_num)?;
+        let full_list = args.join(", ");
+        (args, full_list)
+    } else {
+        (args, full_list)
+    };
     Ok(Some(MacroInvocation {
         label,
         resolved_key,
@@ -150,6 +159,69 @@ pub(super) fn parse_macro_invocation(
         full_list,
         indent,
     }))
+}
+
+fn named_argument(arg: &str) -> Option<(&str, &str)> {
+    let (key, value) = arg.split_once('=')?;
+    let key = key.trim();
+    if !is_valid_ident(key) || key.contains('.') || value.starts_with('=') {
+        return None;
+    }
+    Some((key, value.trim()))
+}
+
+fn bind_named_invocation(
+    def: &MacroDef,
+    args: Vec<String>,
+    line_num: u32,
+) -> Result<Vec<String>, MacroError> {
+    let error = |message: String| MacroError::new(message, Some(line_num), Some(1));
+    let mut saw_name = false;
+    let mut values = vec![None; def.params.len()];
+    for (position, arg) in args.into_iter().enumerate() {
+        let (slot, value) = if let Some((key, value)) = named_argument(&arg) {
+            saw_name = true;
+            let slot = def
+                .params
+                .iter()
+                .position(|param| {
+                    param
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(key))
+                })
+                .ok_or_else(|| error(format!("Unknown macro argument '{key}'")))?;
+            if value.is_empty() {
+                return Err(error(format!("Missing value for macro argument '{key}'")));
+            }
+            (slot, value.to_string())
+        } else {
+            if saw_name {
+                return Err(error(
+                    "Positional macro arguments must precede named arguments".into(),
+                ));
+            }
+            (position, arg)
+        };
+        let destination = values
+            .get_mut(slot)
+            .ok_or_else(|| error("Too many positional macro arguments".into()))?;
+        if destination.is_some() {
+            let name = def.params[slot].name.as_deref().unwrap_or_default();
+            return Err(error(format!("Duplicate macro argument '{name}'")));
+        }
+        *destination = Some(value);
+    }
+    values
+        .into_iter()
+        .zip(&def.params)
+        .map(|(actual, formal)| {
+            actual.or_else(|| formal.default.clone()).ok_or_else(|| {
+                let name = formal.name.as_deref().unwrap_or_default();
+                error(format!("Missing macro argument '{name}'"))
+            })
+        })
+        .collect()
 }
 
 pub(super) fn resolve_macro_lookup_key(

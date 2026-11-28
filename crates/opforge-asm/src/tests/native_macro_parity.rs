@@ -12,6 +12,28 @@ struct Case {
 
 const POSITIVE: &[Case] = &[
     Case {
+        name: "named-call-segment-and-macro",
+        body: r#"PAIR .macro first, second=2, third=3
+.byte .first, @2, .third
+.endmacro
+INLINE .segment first, second=2, third=3
+.byte .@
+.endsegment
+TEXT .segment value
+.byte .value
+.endsegment
+symbol .const 7
+.PAIR THIRD=8, first=1
+.PAIR(4, third = 9, second=5)
+.INLINE(THIRD=6, first=7)
+.INLINE 8, third=9
+.INLINE symbol==7, third=4
+.INLINE symbol==7
+.TEXT value="a=b,c"
+"#,
+        expected: b"\x01\x02\x08\x04\x05\x09\x07\x02\x06\x08\x02\x09\x01\x02\x04\x01a=b,c",
+    },
+    Case {
         name: "substituted-argument-scoped-iterator-priority",
         body: "SHADOW .macro value\nitem .const 7\n.byte @1\n.endmacro\n.bfor item in {2,4}\n.SHADOW item\n.byte item\n.endfor\n",
         // The active iterator wins here in the live Rust expansion, even though
@@ -251,6 +273,26 @@ const LOOP_POSITIVE: &[Case] = &[
 // This matrix adds consumed substitution/visibility/loop combinations.
 const BAD: &[(&str, &str)] = &[
     (
+        "named-call-unknown",
+        "PAIR .macro first=1\n.byte .first\n.endmacro\n.PAIR typo=2\n",
+    ),
+    (
+        "named-call-duplicate",
+        "PAIR .segment first, second=2\n.byte .first,.second\n.endsegment\n.PAIR 1, FIRST=2\n",
+    ),
+    (
+        "named-call-positional-after-named",
+        "PAIR .macro first, second\n.byte .first,.second\n.endmacro\n.PAIR first=1, 2\n",
+    ),
+    (
+        "named-call-missing-required",
+        "PAIR .segment first, second\n.byte .first,.second\n.endsegment\n.PAIR(second=2)\n",
+    ),
+    (
+        "named-call-missing-value",
+        "PAIR .macro first=1\n.byte .first\n.endmacro\n.PAIR first=\n",
+    ),
+    (
         "macro-local-declaration-in-unscoped-loop",
         "EMIT .macro\nitem .const 9\n.byte item\n.endmacro\n.for item in {2,4}\n.EMIT\n.byte item\n.endfor\n",
     ),
@@ -297,11 +339,6 @@ const BAD: &[(&str, &str)] = &[
     (
         "zero-positional-sigil-as-value",
         "ZERO .macro value\n.byte @0\n.endmacro\n.ZERO 7\n",
-    ),
-    (
-        "named-actual-is-not-parameter-binding",
-        // Actuals are positional text; `value=7` is not a named binding syntax.
-        "NAMED .macro value=2\n.byte .value\n.endmacro\n.NAMED(value=7)\n",
     ),
     ("unclosed-definition", "BROKEN .macro value\n.byte .value\n"),
     ("unmatched-endmacro", ".endmacro\n.byte 1\n"),
@@ -578,6 +615,11 @@ fn qualified_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>>)>
                 "WRAP .macro\n.lib.MISSING 13\n.endmacro\n.byte 9",
             ),
             Some(vec![9]),
+        ),
+        (
+            "named-call-qualified-macro",
+            public.replace(".lib.EMIT 13", ".lib.EMIT value=13"),
+            Some(vec![13]),
         ),
         (
             "qualified-macro-local-shadow",

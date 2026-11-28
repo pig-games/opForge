@@ -1,5 +1,10 @@
 # opForge unreleased changes
 
+## Assembly language
+
+- Rust and Native accept named arguments for `.macro` and `.segment` calls.
+  Write `name=value` in any order after any positional arguments.
+
 ## Hunk output and linking
 
 - Rust and Native accept `debug=line` and `debug=full` on source Hunk outputs.

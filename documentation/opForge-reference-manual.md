@@ -1765,6 +1765,25 @@ branches and unused macro bodies do not force template loading.
 - Full argument list: `.@`
 - Text form: `@1` .. `@9`
 
+Calls to `.macro` and `.segment` definitions accept positional arguments,
+named arguments written `name=value`, or positional arguments followed by
+named arguments. Match names case-insensitively. Named arguments may appear in
+any order, and unfilled parameters use their declared defaults. Each parameter
+can be supplied once, and every parameter without a default needs a value.
+
+```
+EMIT .macro value, count=1, marker=0
+    .byte .value, .count, .marker
+.endmacro
+
+.EMIT 42, marker=7
+.EMIT(marker=7, value=42)
+```
+
+Both calls emit `42, 1, 7`. With named arguments, `.@` expands to values in
+parameter declaration order, including defaults. Use `==` for equality in an
+argument expression.
+
 A parameter named `block` is valid in an instruction operand such as
 ` lea .block,a0`. In an inactive macro branch, operands named `macro`,
 `endmacro`, `segment` or `endsegment` do not open or close native acquisition

@@ -116,6 +116,28 @@ matched
 	moveq #0, d2
 	bsr.w startCall
 	bne.w bad
+	bsr.w bindNamedValues
+	bne.w bad
+	movea.l NamedLocal.Definition(a5), a0
+	move.l NamedLocal.Line(a5), d1
+	bsr.w queueCall
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	adda.w #NAMED_LOCAL_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; invokeNamed
+
+	.priv
+; A5=NamedLocal with formal-indexed Bindings,A4=empty call frame,A6=state.
+; Copy actual/default packed values and spelling in formal order. D0=status;
+; all other registers preserved. No invocation is published here.
+bindNamedValues	.block
+	movem.l d1-d7/a0-a3, -(sp)
 	moveq #0, d7
 bind
 	movea.l NamedLocal.Definition(a5), a3
@@ -212,16 +234,12 @@ publish
 	move.l a2, d0
 	sub.l a0, d0
 	move.w d0, FULL_BYTES(a4)
-	movea.l NamedLocal.Definition(a5), a0
-	move.l NamedLocal.Line(a5), d1
-	bsr.w queueCall
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	adda.w #NAMED_LOCAL_BYTES, sp
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d1-d7/a0-a3
 	tst.l d0
 	rts
-	.bend  ; invokeNamed
+	.bend  ; bindNamedValues

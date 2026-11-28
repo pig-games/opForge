@@ -54,7 +54,7 @@ next
 	bne.w bad
 	moveq #0, d5
 	move.w pkg.Parameter.Kind(a3), d5
-	cmpi.l #values.STRUCT_LITERAL, d5
+	cmpi.l #values.STRING_LIST, d5
 	bhi.w bad
 	cmpi.l #values.ADDRESS_RECORD, d5
 	beq.w bad

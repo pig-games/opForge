@@ -39,9 +39,9 @@ Rebuild the loader and package tree together to install the new target.
 
 Host package generation shares the Rust hierarchy/runtime model.
 [`native_runtime_package.rs`](../crates/opforge-asm/src/native_runtime_package.rs)
-lowers a selected target into the BS52 capsule consumed by the native assembler.
+lowers a selected target into the BS53 capsule consumed by the native assembler.
 [`native_package_build.rs`](../crates/opforge-asm/src/native_package_build.rs)
-emits a BFA2 file for each CPU with its dialect index and compact BS52
+emits a BFA2 file for each CPU with its dialect index and compact BS53
 capsules. A BCM1 `common.opn` contains the dictionary entries used by every
 CPU in the family. The loader reads only reached targets and validates each
 capsule against the common dictionary. Reached CPUs share that dictionary

@@ -592,6 +592,8 @@ clear
 dependencies	.block
 	movem.l d1-d7/a0-a4, -(sp)
 	move.l interface.Export.Kind(a4), d4
+	cmpi.l #values.STRING, d4
+	bhs.w good
 	cmpi.l #values.TYPED_LIST, d4
 	blo.w good
 	movea.l SourceView.Owner(a5), a0

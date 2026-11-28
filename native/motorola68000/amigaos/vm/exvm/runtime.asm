@@ -98,6 +98,7 @@ Scratch	.long ?
 ScratchBytes	.long ?
 Mode	.long ?
 LenName	.long ?
+SplitName	.long ?
 FieldCount	.long ?
 Anchor	.long ?
 	.endstruct
@@ -852,12 +853,17 @@ closed
 	moveq #expr.EXPRVM_OPCODE_BUILD_LIST, d1
 	cmpi.l #NONE, Sequence.Name(sp)
 	beq.w emit
+	moveq #1, d4  ; ExprBuiltin::Len
 	cmpi.l #MODE_TYPED, Request.Mode(a5)
 	bne.w callReady
 	move.l Sequence.Name(sp), d0
 	cmp.l Request.LenName(a5), d0
+	beq.w arity
+	cmp.l Request.SplitName(a5), d0
 	bne.w invalidCall
-	cmpi.l #1, Sequence.Count(sp)
+	moveq #2, d4  ; ExprBuiltin::Split
+arity
+	cmp.l Sequence.Count(sp), d4
 	beq.w callReady
 invalidCall
 	bsr.w semanticError
@@ -865,7 +871,7 @@ callReady
 	moveq #expr.EXPRVM_OPCODE_CALL_BUILTIN, d1
 	bsr.w emitByte
 	bne.w done
-	moveq #1, d1  ; canonical ExprBuiltin::Len
+	move.l d4, d1
 emit
 	bsr.w emitByte
 	bne.w done
@@ -1389,6 +1395,8 @@ valueName	.block
 	cmpi.l #NONE, d4
 	beq.w good
 	cmp.l Request.LenName(a5), d4
+	beq.w bad
+	cmp.l Request.SplitName(a5), d4
 	beq.w bad
 good
 	moveq #STATUS_OK, d0

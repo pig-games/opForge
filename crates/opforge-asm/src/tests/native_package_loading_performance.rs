@@ -206,7 +206,7 @@ fn native_package_loading_performance() {
                 b"BS26".as_slice(),
                 b"BS37".as_slice(),
                 b"BS38".as_slice(),
-                b"BS52".as_slice(),
+                b"BS53".as_slice(),
             ]
             .contains(&package.get(..4).unwrap_or(&[])),
             "baseline must carry its own known frozen native contract"

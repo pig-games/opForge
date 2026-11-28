@@ -626,7 +626,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             "--help",
             "Usage: opforge [OPTIONS] FILE|DIRECTORY",
         ),
-        ("version-success", "-V", "opForge native | BS52"),
+        ("version-success", "-V", "opForge native | BS53"),
     ] {
         run(
             name,
@@ -636,7 +636,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             if name == "version-success" {
                 OpforgeNativeCliProof::ExactStdoutLines {
                     prefix: "",
-                    rust_oracle: b"opForge native | BS52",
+                    rust_oracle: b"opForge native | BS53",
                 }
             } else {
                 OpforgeNativeCliProof::SuccessfulExitContaining(text)

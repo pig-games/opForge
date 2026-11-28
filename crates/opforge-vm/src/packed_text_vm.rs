@@ -271,7 +271,14 @@ pub fn execute(
                 }
                 NAME
             }
-            TEXT | NULL | PTEXT => {
+            TEXT | NULL => {
+                if literal {
+                    STRING
+                } else {
+                    EXPRESSION
+                }
+            }
+            PTEXT => {
                 if !literal {
                     return Err(error(5, offset, "Text operand requires literal string"));
                 }
@@ -400,7 +407,12 @@ mod tests {
         assert!(run(&record(4, &[]), 32, 100).is_ok());
         for head in [8, 9, 10] {
             assert!(run(&record(head, &string), 64, 100).is_ok());
-            assert_eq!(run(&record(head, &number), 64, 100).unwrap_err().status, 5);
+            if head == 10 {
+                assert_eq!(run(&record(head, &number), 64, 100).unwrap_err().status, 5);
+            } else {
+                let rows = run(&record(head, &number), 64, 100).unwrap();
+                assert_eq!(rows[1][OPERAND_TYPE + 1], EXPRESSION as u8);
+            }
             assert_eq!(run(&record(head, &[]), 64, 100).unwrap_err().status, 5);
         }
         let mut range = string.to_vec();
@@ -419,6 +431,31 @@ mod tests {
             run(&record(1, &[0, 0, 20, 1]), 64, 100).unwrap_err().status,
             5
         );
+    }
+    #[test]
+    fn computed_text_spans_keep_literal_and_capsule_roles_distinct() {
+        let indexed = [
+            TOKEN_STRING,
+            2,
+            b'A',
+            b'B',
+            TOKEN_OPEN_BRACKET,
+            TOKEN_NUMBER,
+            0,
+            0,
+            0,
+            1,
+            TOKEN_CLOSE_BRACKET,
+        ];
+        let capsule = [TOKEN_TYPED_EXPRESSION, 1, 0];
+        for operand in [&indexed[..], &capsule[..]] {
+            for head in [8, 9] {
+                let rows = run(&record(head, operand), 64, 100).unwrap();
+                assert_eq!(rows[1][OPERAND_TYPE + 1], EXPRESSION as u8);
+                assert_eq!(field(&rows[1], OPERAND_BYTES), operand.len() as u32);
+            }
+            assert_eq!(run(&record(10, operand), 64, 100).unwrap_err().status, 5);
+        }
     }
     #[test]
     fn current_record_flags_preserve_activity_policy() {

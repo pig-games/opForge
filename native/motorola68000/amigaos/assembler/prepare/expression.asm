@@ -81,21 +81,25 @@ deferCompile	.block
 	rts
 	.bend  ; deferCompile
 
-; D0=validated package .len numeric name ID, or -1 when clearing a session.
+; D0=.len and D1=.split package name IDs, both -1 when clearing a session.
 ; Preserves other registers; D0/CCR=0. No lexical name reaches evaluation.
-configureBuiltin	.block
+configureBuiltins	.block
 	move.l d0, LenName
+	move.l d1, SplitName
 	moveq #0, d0
 	rts
-	.bend  ; configureBuiltin
+	.bend  ; configureBuiltins
 
 ; D1=numeric name ID. D0/CCR=0 only for the configured builtin call name.
 ; Other registers preserved; syntax and call placement remain compiler-owned.
 isBuiltin	.block
-	cmp.l LenName, d1
-	bne.w unknown
 	tst.l d1
 	bmi.w unknown
+	cmp.l LenName, d1
+	beq.w known
+	cmp.l SplitName, d1
+	bne.w unknown
+known
 	moveq #0, d0
 	rts
 unknown
@@ -481,6 +485,7 @@ observeSyntax	.block
 	move.l d0, compiler.Request.TokenBytes(a2)
 	bsr.w configureRequest
 	move.l #-1, compiler.Request.LenName(a2)
+	move.l #-1, compiler.Request.SplitName(a2)
 	move.l a3, compiler.Request.Output(a2)
 	move.l a4, d0
 	sub.l a3, d0
@@ -585,6 +590,7 @@ configureRequest	.block
 	move.l Program, compiler.Request.Program(a2)
 	move.l ProgramBytes, compiler.Request.ProgramBytes(a2)
 	move.l LenName, compiler.Request.LenName(a2)
+	move.l SplitName, compiler.Request.SplitName(a2)
 	move.l #STEP_BUDGET, compiler.Request.StepBudget(a2)
 	lea COMPILER_WORK(a2), a0
 	move.l a0, compiler.Request.Scratch(a2)
@@ -1093,7 +1099,7 @@ compactScalar
 	bne.w malformed
 	tst.l d2
 	beq.w scalarValue
-	cmpi.l #structs.LITERAL, d2
+	cmpi.l #values.STRING_LIST, d2
 	bhi.w malformed
 	move.l d2, Frame.Kind(a5)
 	lsl.l #3, d1
@@ -1236,6 +1242,21 @@ typedResult
 capturedValue
 	move.l d3, Frame.Kind(a2)
 	.else
+	cmpi.l #values.STRING, d3
+	bne.w typedRecord
+	movem.l a0-a1, -(sp)
+	movea.l a6, a0
+	jsr values.resolveString
+	bne.w projectedString
+	movea.l a1, a0
+	jsr runtime.evaluateString
+projectedString
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	beq.w typedScalar
+	move.l d5, values.Owner.Arena+memory.Block.Used(a6)
+	bra.w done
+typedRecord
 	cmpi.l #records.ADDRESS_RECORD, d3
 	bne.w typedNotRecord
 	movem.l d1-d2/d5/a0, -(sp)
@@ -1398,6 +1419,8 @@ Workspace
 WorkspaceBytes
 	.res long, 1
 LenName
+	.res long, 1
+SplitName
 	.res long, 1
 	.endsection
 	.endmodule

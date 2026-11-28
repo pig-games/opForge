@@ -42,7 +42,7 @@ Count	.long ?
 	.endstruct
 PLAN_BYTES = PlanInput.Count+4
 Request	.struct
-Package	.long ?  ; borrowed validated immutable full BS52 capsule for this owner
+Package	.long ?  ; borrowed validated immutable full BS53 capsule for this owner
 Acquisition	.long ?
 Dos	.long ?
 LexicalDirectory	.long ?

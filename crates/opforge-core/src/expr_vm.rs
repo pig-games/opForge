@@ -76,29 +76,74 @@ impl ExprVmOpcode {
 #[repr(u8)]
 pub enum ExprBuiltin {
     Len = 1,
+    Split = 2,
 }
 
 impl ExprBuiltin {
     pub fn from_name(name: &str) -> Option<Self> {
-        name.eq_ignore_ascii_case(".len").then_some(Self::Len)
+        if name.eq_ignore_ascii_case(".len") {
+            Some(Self::Len)
+        } else if name.eq_ignore_ascii_case(".split") {
+            Some(Self::Split)
+        } else {
+            None
+        }
+    }
+
+    fn arity(self) -> u16 {
+        match self {
+            Self::Len => 1,
+            Self::Split => 2,
+        }
+    }
+
+    fn arity_error(self) -> &'static str {
+        match self {
+            Self::Len => ".len() expects exactly one argument",
+            Self::Split => ".split() expects exactly two arguments",
+        }
     }
 
     pub fn from_u8(id: u8) -> Option<Self> {
         match id {
             1 => Some(Self::Len),
+            2 => Some(Self::Split),
             _ => None,
         }
     }
+}
+
+/// Split decoded bytes on a nonempty literal delimiter, preserving empty fields.
+pub fn split_string<'a>(
+    bytes: &'a [u8],
+    separator: &'a [u8],
+) -> Result<impl Iterator<Item = &'a [u8]>, &'static str> {
+    if separator.is_empty() {
+        return Err(".split() separator cannot be empty");
+    }
+    let mut remaining = Some(bytes);
+    Ok(std::iter::from_fn(move || {
+        let bytes = remaining.take()?;
+        if let Some(offset) = bytes
+            .windows(separator.len())
+            .position(|window| window == separator)
+        {
+            remaining = Some(&bytes[offset + separator.len()..]);
+            Some(&bytes[..offset])
+        } else {
+            Some(bytes)
+        }
+    }))
 }
 
 fn read_builtin(code: &[u8], ip: &mut usize) -> Result<ExprBuiltin, PortableExprError> {
     let builtin = ExprBuiltin::from_u8(read_u8(code, ip)?).ok_or_else(|| {
         PortableExprError::new(DIAG_EXPR_INVALID_PROGRAM, "unknown expression builtin ID")
     })?;
-    if read_u16_le(code, ip)? != 1 {
+    if read_u16_le(code, ip)? != builtin.arity() {
         return Err(PortableExprError::new(
             DIAG_EXPR_INVALID_PROGRAM,
-            ".len() expects exactly one argument",
+            builtin.arity_error(),
         ));
     }
     Ok(builtin)
@@ -1168,6 +1213,21 @@ fn eval_portable_expr_program_internal(
                 })?;
                 let right_value = pop_value(&mut stack)?;
                 let left_value = pop_value(&mut stack)?;
+                if let (PortableExprValue::String(left), PortableExprValue::String(right)) =
+                    (&left_value, &right_value)
+                {
+                    if matches!(binary, ExprVmBinary::Eq | ExprVmBinary::Ne) {
+                        let equal = left == right;
+                        stack.push(PortableExprValue::Int(i64::from(
+                            if binary == ExprVmBinary::Eq {
+                                equal
+                            } else {
+                                !equal
+                            },
+                        )));
+                        continue;
+                    }
+                }
                 let right = portable_expr_value_to_scalar(&right_value, ctx)?;
                 let left = portable_expr_value_to_scalar(&left_value, ctx)?;
                 let result = apply_binary(binary.to_core(), left, right, Span::default())
@@ -1395,6 +1455,9 @@ fn eval_portable_expr_program_internal(
                 let base = pop_value(&mut stack)?;
                 let value = match base {
                     PortableExprValue::List(items) => items.get(index).cloned(),
+                    PortableExprValue::String(bytes) => bytes
+                        .get(index)
+                        .map(|byte| PortableExprValue::Int(i64::from(*byte))),
                     PortableExprValue::Range(range) => {
                         range_value_get(&range, index).map(PortableExprValue::Int)
                     }
@@ -1411,8 +1474,32 @@ fn eval_portable_expr_program_internal(
             }
             ExprVmOpcode::CallBuiltin => {
                 let builtin = read_builtin(code, &mut ip)?;
+                if builtin == ExprBuiltin::Split {
+                    let separator = pop_value(&mut stack)?;
+                    let text = pop_value(&mut stack)?;
+                    let (PortableExprValue::String(text), PortableExprValue::String(separator)) =
+                        (text, separator)
+                    else {
+                        return Err(PortableExprError::new(
+                            DIAG_EXPR_EVAL_FAILURE,
+                            ".split() expects string arguments",
+                        ));
+                    };
+                    let parts = split_string(&text, &separator).map_err(|message| {
+                        PortableExprError::new(DIAG_EXPR_EVAL_FAILURE, message)
+                    })?;
+                    let mut fields = Vec::new();
+                    for part in parts {
+                        enforce_shape_item_budget(fields.len() + 1, budgets)?;
+                        fields.push(PortableExprValue::String(part.to_vec()));
+                    }
+                    stack.push(PortableExprValue::List(fields));
+                    enforce_stack_budget(&stack, budgets)?;
+                    continue;
+                }
                 let value = pop_value(&mut stack)?;
                 let length = match (builtin, value) {
+                    (ExprBuiltin::Len, PortableExprValue::String(bytes)) => bytes.len(),
                     (ExprBuiltin::Len, PortableExprValue::List(items)) => items.len(),
                     (ExprBuiltin::Len, PortableExprValue::Range(range)) => {
                         let start = portable_expr_value_to_scalar(&range.start, ctx)?;
@@ -1435,7 +1522,7 @@ fn eval_portable_expr_program_internal(
                     _ => {
                         return Err(PortableExprError::new(
                             DIAG_EXPR_EVAL_FAILURE,
-                            ".len() expects a range or list argument",
+                            ".len() expects a string, range or list argument",
                         ))
                     }
                 };
@@ -1767,8 +1854,8 @@ fn validate_typed_bytecode(code: &[u8], symbols: &[String]) -> Result<(), Portab
                 (1, 1)
             }
             ExprVmOpcode::CallBuiltin => {
-                read_builtin(code, &mut ip)?;
-                (1, 1)
+                let builtin = read_builtin(code, &mut ip)?;
+                (usize::from(builtin.arity()), 1)
             }
             ExprVmOpcode::EmitDiag | ExprVmOpcode::Fail | ExprVmOpcode::PushRegisterRef => {
                 return Err(PortableExprError::new(
@@ -2076,17 +2163,20 @@ impl ExprCompiler {
                         *span,
                     )
                 })?;
-                if args.len() != 1 {
+                if args.len() != usize::from(builtin.arity()) {
                     return Err(PortableExprError::with_span(
                         DIAG_EXPR_EVAL_FAILURE,
-                        ".len() expects exactly one argument",
+                        builtin.arity_error(),
                         *span,
                     ));
                 }
-                self.compile(&args[0])?;
+                for arg in args {
+                    self.compile(arg)?;
+                }
                 self.code.push(ExprVmOpcode::CallBuiltin as u8);
                 self.code.push(builtin as u8);
-                self.emit_u16(1);
+                self.emit_u16(builtin.arity());
+                self.stack_collapse(args.len())?;
                 Ok(())
             }
             Expr::Placeholder(span) => Err(PortableExprError::with_span(
@@ -3549,6 +3639,143 @@ mod tests {
             args: vec![argument],
             span: span(),
         }
+    }
+
+    #[test]
+    fn builtin_split_preserves_byte_fields_and_budgets() {
+        let string = |bytes: &[u8]| Expr::String(bytes.to_vec(), span());
+        let split = |text: &[u8], separator: &[u8]| Expr::Call {
+            name: ".split".into(),
+            args: vec![string(text), string(separator)],
+            span: span(),
+        };
+        for (text, separator, expected) in [
+            (
+                &b"::a::::"[..],
+                &b"::"[..],
+                vec![&b""[..], &b"a"[..], &b""[..], &b""[..]],
+            ),
+            (&b"aaa"[..], &b"aa"[..], vec![&b""[..], &b"a"[..]]),
+            (&b""[..], &b","[..], vec![&b""[..]]),
+            (&b"a\0b"[..], &b"\0"[..], vec![&b"a"[..], &b"b"[..]]),
+        ] {
+            let program =
+                compile_core_expr_to_portable_program_shape_preserving(&split(text, separator))
+                    .unwrap();
+            let value =
+                eval_portable_expr_typed_program(&program, &TestCtx::default(), Default::default())
+                    .unwrap()
+                    .value;
+            assert_eq!(
+                value,
+                PortableExprValue::List(
+                    expected
+                        .into_iter()
+                        .map(|bytes| PortableExprValue::String(bytes.to_vec()))
+                        .collect()
+                )
+            );
+        }
+        let empty =
+            compile_core_expr_to_portable_program_shape_preserving(&split(b"a", b"")).unwrap();
+        assert!(
+            eval_portable_expr_typed_program(&empty, &TestCtx::default(), Default::default())
+                .unwrap_err()
+                .message
+                .contains("separator cannot be empty")
+        );
+        let limited =
+            compile_core_expr_to_portable_program_shape_preserving(&split(b",,", b",")).unwrap();
+        assert_eq!(
+            eval_portable_expr_typed_program(
+                &limited,
+                &TestCtx::default(),
+                PortableExprTypedBudgets {
+                    max_shape_items: 2,
+                    ..Default::default()
+                }
+            )
+            .unwrap_err()
+            .code,
+            DIAG_EXPR_BUDGET_EXCEEDED
+        );
+    }
+
+    #[test]
+    fn strings_compare_bytes_and_expose_length_and_index() {
+        for (left, right, expected) in [
+            (b"long".as_slice(), b"long".as_slice(), 1),
+            (b"long".as_slice(), b"longer".as_slice(), 0),
+            (b"".as_slice(), b"".as_slice(), 1),
+        ] {
+            for op in [BinaryOp::Eq, BinaryOp::Ne] {
+                let expr = Expr::Binary {
+                    op,
+                    left: Box::new(Expr::String(left.to_vec(), span())),
+                    right: Box::new(Expr::String(right.to_vec(), span())),
+                    span: span(),
+                };
+                let program = compile_core_expr_to_portable_program(&expr).unwrap();
+                assert_eq!(
+                    eval_portable_expr_program(&program, &TestCtx::default(), Default::default())
+                        .unwrap()
+                        .value,
+                    if op == BinaryOp::Eq {
+                        expected
+                    } else {
+                        1 - expected
+                    }
+                );
+                let typed = compile_core_expr_to_portable_program_shape_preserving(&expr).unwrap();
+                assert_eq!(
+                    eval_portable_expr_typed_program(
+                        &typed,
+                        &TestCtx::default(),
+                        Default::default()
+                    )
+                    .unwrap()
+                    .value,
+                    PortableExprValue::Int(if op == BinaryOp::Eq {
+                        expected
+                    } else {
+                        1 - expected
+                    })
+                );
+            }
+        }
+        let mixed = Expr::Binary {
+            op: BinaryOp::Eq,
+            left: Box::new(Expr::String(vec![b'A'], span())),
+            right: Box::new(Expr::Number("65".into(), span())),
+            span: span(),
+        };
+        let program = compile_core_expr_to_portable_program(&mixed).unwrap();
+        assert_eq!(
+            eval_portable_expr_program(&program, &TestCtx::default(), Default::default())
+                .unwrap()
+                .value,
+            1
+        );
+        let expr = len_call(Expr::String(vec![0xff, 0, b'a'], span()));
+        let program = compile_core_expr_to_portable_program(&expr).unwrap();
+        assert_eq!(
+            eval_portable_expr_program(&program, &TestCtx::default(), Default::default())
+                .unwrap()
+                .value,
+            3
+        );
+        let expr = Expr::Index {
+            base: Box::new(Expr::String(vec![0xff, 0], span())),
+            index: Box::new(Expr::Number("0".into(), span())),
+            span: span(),
+        };
+        let program = compile_core_expr_to_portable_program(&expr).unwrap();
+        assert_eq!(
+            eval_portable_expr_program(&program, &TestCtx::default(), Default::default())
+                .unwrap()
+                .value,
+            255
+        );
     }
 
     #[test]

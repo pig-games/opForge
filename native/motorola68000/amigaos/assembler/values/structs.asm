@@ -528,6 +528,11 @@ record
 	cmp.l d7, d2
 	bhi.w bad
 	move.l d2, d6
+	; Strings carry no nominal identities; descriptorBytes validated their bounds.
+	cmpi.l #values.STRING, values.Record.Kind(a3)
+	beq.w next
+	cmpi.l #values.STRING_LIST, values.Record.Kind(a3)
+	beq.w next
 	cmpi.l #TYPE, values.Record.Kind(a3)
 	blo.w next
 	cmpi.l #LITERAL, values.Record.Kind(a3)

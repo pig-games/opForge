@@ -28,14 +28,8 @@ impl<'a> AsmLine<'a> {
             "BYTE" | "DB" => Some(self.store_arg_list_ast(operands, 1, ".byte")),
             "WORD" | "DW" => Some(self.store_arg_list_ast(operands, 2, ".word")),
             "LONG" => Some(self.store_arg_list_ast(operands, 4, ".long")),
-            "TEXT" => {
-                self.mark_current_section_not_relocation_free();
-                Some(self.text_directive_ast(operands))
-            }
-            "NULL" => {
-                self.mark_current_section_not_relocation_free();
-                Some(self.null_directive_ast(operands))
-            }
+            "TEXT" => Some(self.text_directive_ast(operands)),
+            "NULL" => Some(self.null_directive_ast(operands)),
             "PTEXT" => {
                 self.mark_current_section_not_relocation_free();
                 Some(self.ptext_directive_ast(operands))

@@ -13521,8 +13521,8 @@ fn motorola68020_opforge_native_cli_shell_assembles_current_pipeline() {
         .windows(4)
         .any(|bytes| bytes == [0x48, 0xe7, 0x3f, 0x3e]));
     assert!(payload
-        .windows(b"opForge native | BS52".len())
-        .any(|bytes| bytes == b"opForge native | BS52"));
+        .windows(b"opForge native | BS53".len())
+        .any(|bytes| bytes == b"opForge native | BS53"));
     assert!(payload
         .windows(b"Usage: opforge [OPTIONS]".len())
         .any(|bytes| bytes == b"Usage: opforge [OPTIONS]"));
@@ -15629,7 +15629,7 @@ fn normalize_listing_for_reference_compare(text: &str) -> String {
         .filter(|line| {
             let trimmed = line.trim_start();
             !(trimmed.starts_with("opForge Assembler v")
-                || trimmed == "opForge Assembler | native | BS52"
+                || trimmed == "opForge Assembler | native | BS53"
                 || trimmed.starts_with("Build profile:")
                 || trimmed.contains("| vm-only |")
                 || trimmed.contains("| full-runtime |"))

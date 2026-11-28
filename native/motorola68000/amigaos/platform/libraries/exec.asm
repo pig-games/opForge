@@ -26,6 +26,7 @@ MEMF_CLEAR = $10000
 ATTN_FLAGS = 296
 IO_DEVICE = 20
 LIB_VERSION = 20
+LIB_REVISION = 22
 
 ; D0=bytes, D1=memory flags. Returns D0=allocated address or zero.
 allocMem	.segment
@@ -39,11 +40,50 @@ freeMem	.segment
 	jsr amigaos.exec.FREE_MEM(a6)
 	.endsegment
 
-; A1=NUL library name, D0=minimum version. Returns D0=library base or zero.
+; Omitted lib/version use A1/D0. Returns D0=library base or zero.
 ; A6 is set to ExecBase. Scratch registers and CCR follow the Exec ABI.
-openLibrary	.segment
+openLibrary	.segment lib="", version=-1, revision=-1
+	.if .len(.lib)
+	.block
+	lea libraryName(pc), a1
+	bra.w nameReady
+libraryName
+	.if .len(.split(.lib, ".")) == 1 && .len(.split(.lib, ":")) == 1 && .len(.split(.lib, "/")) == 1
+	.text .lib
+	.null ".library"
+	.else
+	.null .lib
+	.endif
+	.align 2
+nameReady
+	.bend
+	.endif
+	.if .version != -1
+	move.l #.version, d0
+	.endif
+	.if .revision != -1
+	move.l d0, -(sp)
+	.endif
 	movea.l amigaos.exec.BASE_ADDRESS.w, a6
 	jsr amigaos.exec.OPEN_LIBRARY(a6)
+	.if .revision != -1
+	.block
+	move.l (sp)+, d1
+	tst.l d0
+	beq.w verified
+	movea.l d0, a0
+	cmp.w amigaos.exec.LIB_VERSION(a0), d1
+	blo.w verified
+	bhi.w tooOld
+	cmpi.w #.revision, amigaos.exec.LIB_REVISION(a0)
+	bhs.w verified
+tooOld
+	movea.l d0, a1
+	jsr amigaos.exec.CLOSE_LIBRARY(a6)
+	moveq #0, d0
+verified
+	.bend
+	.endif
 	.endsegment
 
 ; A1=previously opened library. A6 is set to ExecBase.

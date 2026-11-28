@@ -351,7 +351,7 @@ pub(crate) fn checked_archive_capsule_range(
         let capsule = archive
             .get(offset..cursor)
             .expect("capsule must fit family archive");
-        assert_eq!(&capsule[..4], b"BS52");
+        assert_eq!(&capsule[..4], b"BS53");
         assert_eq!(long(capsule, 4), capsule.len());
         assert_eq!(long(capsule, 8), 0x8000_0000 | long(capsule, RUNTIME_BYTES));
         let start = long(capsule, TARGET_OFFSET);
@@ -662,7 +662,7 @@ pub fn build_native_packages(
         }
     }
     let manifest = serde_json::json!({
-        "format": "BS52",
+        "format": "BS53",
         "external_format": "BFA2",
         "scope": "host catalog build inputs; no native execution or parity claim",
         "embedded_files": embedded_files,
@@ -755,11 +755,11 @@ mod tests {
     }
     #[test]
     fn cpu_archive_encodes_contiguous_target_ranges_in_order() {
-        let (archive, entries) = cpu_archive(&[b"BS52first", b"BS52second"]).unwrap();
+        let (archive, entries) = cpu_archive(&[b"BS53first", b"BS53second"]).unwrap();
         assert_eq!(entries, vec![(24, 9), (33, 10)]);
         assert_eq!(
             archive,
-            b"BFA2\0\x02\0\0\0\0\0\x18\0\0\0\x09\0\0\0\x21\0\0\0\x0aBS52firstBS52second"
+            b"BFA2\0\x02\0\0\0\0\0\x18\0\0\0\x09\0\0\0\x21\0\0\0\x0aBS53firstBS53second"
         );
     }
 

@@ -16,10 +16,20 @@ The modules have no opForge runtime dependencies.
 opforge app.asm -M native/motorola68000/amigaos/platform/libraries
 ```
 
-The `amigaos.exec` segments load ExecBase into `A6`. Pass the library name
-in `A1` and its minimum version in `D0` to `.exec.openLibrary`. Check the
-returned base in `D0` before saving it. Each successful open has a matching
-close.
+The `amigaos.exec` segments load ExecBase into `A6`. `.exec.openLibrary`
+accepts positional and named arguments.
+
+```asm
+    .exec.openLibrary "dos", 37
+    .exec.openLibrary lib="LIBS:dos.library", version=37, revision=2
+```
+
+A bare name gets the `.library` suffix. Names containing a dot, colon, or
+slash are used as written. Omit `lib` to use the NUL-terminated name already
+in `A1`, and omit `version` to use the minimum version already in `D0`.
+If supplied, `revision` is checked when the library version matches the
+requested version. A newer version satisfies the request. Check `D0` for a
+nonzero base before saving it. Each successful open has a matching close.
 
 `.exec.allocMem` takes the size in `D0` and a combination of `exec.MEMF_*`
 flags in `D1`. It returns the address or zero in `D0`. To release the block

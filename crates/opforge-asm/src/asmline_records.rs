@@ -107,7 +107,13 @@ impl AsmLine<'_> {
             } => [cond, then_expr, else_expr]
                 .iter()
                 .any(|expr| self.expression_uses_typed_value(expr)),
-            Expr::List(items, _) | Expr::Tuple(items, _) | Expr::Call { args: items, .. } => items
+            Expr::Call { name, args, .. } => {
+                name.eq_ignore_ascii_case(".split")
+                    || args
+                        .iter()
+                        .any(|expr| self.expression_uses_typed_value(expr))
+            }
+            Expr::List(items, _) | Expr::Tuple(items, _) => items
                 .iter()
                 .any(|expr| self.expression_uses_typed_value(expr)),
             Expr::Identifier(name, _) | Expr::Register(name, _) => {
@@ -117,6 +123,7 @@ impl AsmLine<'_> {
                         Some(
                             AsmValue::Record { .. }
                                 | AsmValue::Values(_)
+                                | AsmValue::String(_)
                                 | AsmValue::RelocatableScalar { .. }
                         )
                     )

@@ -219,7 +219,7 @@ done
 ; Compound cells name an existing descriptor in this Owner, with no provenance.
 validateCell	.block
 	movem.l d1-d3/a1, -(sp)
-	cmpi.l #values.STRUCT_LITERAL, values.Cell.Kind(a1)
+	cmpi.l #values.STRING_LIST, values.Cell.Kind(a1)
 	bhi.w invalid
 	move.l values.Cell.Provenance(a1), d0
 	cmpi.l #-1, d0

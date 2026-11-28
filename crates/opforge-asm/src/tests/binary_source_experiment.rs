@@ -139,7 +139,7 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         let target_bytes = usize::from(word(112));
         let runtime_bytes = long(72);
         let expected = format!("{cpu}--{}", resolved.dialect_id);
-        assert_eq!(&bytes[..4], b"BS52");
+        assert_eq!(&bytes[..4], b"BS53");
         use crate::native_runtime_package::{
             OPERAND_SOURCE_PLAN, STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH,
         };
@@ -346,10 +346,13 @@ fn binary_source_packages_prepare() {
     for cpu in ["m6502", "m68000", "m68040", "m68080"] {
         let resolved = core.resolve_pipeline(cpu, None).unwrap();
         let bytes = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&bytes[..4], b"BS52");
+        assert_eq!(&bytes[..4], b"BS53");
         assert_eq!(long(&bytes, 4), bytes.len());
         let builtin_len = u16::from_be_bytes(bytes[192..194].try_into().unwrap());
         assert!(builtin_len < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
+        let builtin_split = u16::from_be_bytes(bytes[174..176].try_into().unwrap());
+        assert!(builtin_split < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
+        assert_ne!(builtin_len, builtin_split);
         let fill_id = u16::from_be_bytes(bytes[194..196].try_into().unwrap());
         assert!(fill_id < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
         let declaration = long(&bytes, 164);
@@ -366,13 +369,18 @@ fn binary_source_packages_prepare() {
                 bytes[entry..entry + 2].try_into().unwrap(),
             ));
             if bytes[entry + 5] & 8 != 0 {
+                let (id, bit) = match &bytes[entry + 6..entry + 6 + length] {
+                    b"len" => (builtin_len, 1),
+                    b"split" => (builtin_split, 2),
+                    unexpected => panic!("unexpected builtin {unexpected:?}"),
+                };
                 assert_eq!(
                     u16::from_be_bytes(bytes[entry + 2..entry + 4].try_into().unwrap()),
-                    builtin_len
+                    id
                 );
                 assert_eq!(bytes[entry + 4], 0);
-                assert_eq!(&bytes[entry + 6..entry + 6 + length], b"len");
-                builtin_count += 1;
+                assert_eq!(builtin_count & bit, 0);
+                builtin_count |= bit;
             }
             if bytes[entry + 5] & 16 != 0 {
                 assert_eq!(&bytes[entry + 6..entry + 6 + length], b"x");
@@ -394,7 +402,7 @@ fn binary_source_packages_prepare() {
             }
             entry = (entry + 6 + length + 1) & !1;
         }
-        assert_eq!(builtin_count, 1);
+        assert_eq!(builtin_count, 3);
         assert_eq!(repeat_count, 1);
 
         let runtime_bytes = long(&bytes, 72);

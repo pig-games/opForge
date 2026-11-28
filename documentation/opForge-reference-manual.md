@@ -128,7 +128,7 @@ Unary `<` and `>` select the low or high byte of a value:
 Safety rules:
 - Division/modulo by zero reports a diagnostic error.
 - Shift counts are bounded during evaluation.
-- String literals in expression context are limited to 1-byte and 2-byte forms.
+- A string used as a number must encode to one or two bytes. Two bytes form a big-endian integer.
 - Expression evaluation enforces a maximum recursion depth.
 
 ### 2.6 Expression operators
@@ -182,16 +182,32 @@ flattening everything into scalar constants.
 
 - Ranges: `start..end`, `start..=end`, optional step `:step`.
 - Lists: `{expr, expr, ...}`.
-- Indexing: `value[n]` for range/list values.
+- Indexing: `value[n]` for ranges, lists, and strings. Indices start at zero.
 - Member access: `value.field` when a struct type is associated with the value.
 - Typed struct literals: `TypeName { field: expr, ... }`.
-- Builtin length: `.len(expr)` for range/list values.
+- Builtin length: `.len(expr)` for ranges, lists, and strings.
+- Literal splitting: `.split(text, separator)` returns a list of strings.
 
 List elements must have a scalar projection: numbers, addresses and retained
 loop records are supported; nested lists or ranges as list elements are rejected,
 including temporary list expressions. Indexing preserves a retained record's
 members and an address's section identity. Iterating a list instead binds each
 element's signed 64-bit scalar projection, without members or relocation identity.
+Lists produced by `.split` retain their string elements. To iterate over these
+strings, loop over the indices and read each field with `parts[i]`.
+
+Strings can be stored in compile-time symbols. `.len` counts decoded bytes, string
+indexing returns a byte value, and `==` and `!=` compare strings byte-for-byte.
+`.split` uses a literal nonempty separator and preserves leading, repeated and
+trailing empty fields. A string with no separator occurrences produces one field,
+including when the input is empty. Text encoding is applied when emitting a string.
+
+```asm
+parts = .split("LIBS:dos.library", ":")
+.if parts[0] == "LIBS"
+    .null parts[1]
+.endif
+```
 
 Dotted-name resolution order is:
 1. exact dotted symbol lookup in the normal symbol namespace/scope;
@@ -434,8 +450,8 @@ dc.b expr[, expr...]         ; 68000-style alias for .byte
 dc.w expr[, expr...]         ; 68000-style alias for .word
 .long expr[, expr...]
 dc.l expr[, expr...]         ; 68000-style alias for .long
-.text "string"[, "string"...]
-.null "string"
+.text string_expr[, string_expr...]
+.null string_expr
 .ptext "string"
 .ds expr
 .emit unit, expr[, expr...]  ; unit = byte|word|long or numeric size
@@ -461,7 +477,8 @@ The important constraints are:
   use a named width such as `word` or a literal unit expression and a
   literal value expression. A computed count is permitted.
 - `--Werror` treats warnings as a failure after writing the requested outputs.
-- `.null` is strict: it errors if the encoded source text already contains byte `0`.
+- `.text` and `.null` emit evaluated strings using the active text encoding.
+- `.null` appends one zero byte and rejects encoded strings that already contain zero.
 
 #### 3.5.1 Text encoding directives
 
@@ -1071,8 +1088,8 @@ Notes:
   at that site, so later replacements do not alter the imported value. Each
   parameter becomes a private constant in the imported module. Repeated imports of one
   module must agree on their complete values.
-  Strings are not symbol values. Rust supports scalar, flat-list, range, struct
-  type and struct-instance values at this graph boundary. Struct parameters
+  Rust supports scalar, string, flat-list, range, struct type and struct-instance
+  values at this graph boundary. Struct parameters
   preserve the declaring module's nominal type identity and field geometry;
   an incoming type or its alias can construct instances in the dependency.
   A schema must have known field sizes and conditional choices when passed.

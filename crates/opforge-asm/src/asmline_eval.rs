@@ -308,6 +308,9 @@ impl<'a> AsmLine<'a> {
                 }
             }
             Expr::Call { name, args, span } => {
+                if name.eq_ignore_ascii_case(".split") {
+                    return self.eval_split(args, *span);
+                }
                 if !name.eq_ignore_ascii_case(".len") {
                     return Err(AstEvalError::expression(
                         "Unknown compile-time function call",
@@ -324,7 +327,7 @@ impl<'a> AsmLine<'a> {
                 match value.len() {
                     Some(length) => Ok(AsmValue::Scalar(i64::try_from(length).unwrap_or(i64::MAX))),
                     None => Err(AstEvalError::expression(
-                        ".len() expects a range or list argument",
+                        ".len() expects a range, list or string argument",
                         *span,
                     )),
                 }
@@ -354,14 +357,42 @@ impl<'a> AsmLine<'a> {
                     self.eval_value_ast(else_expr)
                 }
             }
-            Expr::Binary { .. }
-            | Expr::Number(_, _)
-            | Expr::Unary { .. }
-            | Expr::Dollar(_)
-            | Expr::String(_, _) => self
+            Expr::String(bytes, _) => Ok(AsmValue::String(bytes.clone())),
+            Expr::Binary { .. } | Expr::Number(_, _) | Expr::Unary { .. } | Expr::Dollar(_) => self
                 .eval_expr_for_signed_scalar_context(expr)
                 .map(AsmValue::Scalar),
         }
+    }
+
+    fn eval_split(&self, args: &[Expr], span: Span) -> Result<AsmValue, AstEvalError> {
+        let [text, separator] = args else {
+            return Err(AstEvalError::expression(
+                ".split() expects exactly two arguments",
+                span,
+            ));
+        };
+        let text = self.eval_value_ast(text)?;
+        let separator = self.eval_value_ast(separator)?;
+        let (AsmValue::String(text), AsmValue::String(separator)) = (text, separator) else {
+            return Err(AstEvalError::expression(
+                ".split() expects two string arguments",
+                span,
+            ));
+        };
+        let parts = opcore::expr_vm::split_string(&text, &separator)
+            .map_err(|message| AstEvalError::expression(message, span))?;
+        let limit = opcore::expr_vm::PortableExprTypedBudgets::default().max_shape_items;
+        let mut values = Vec::new();
+        for part in parts {
+            if values.len() == limit {
+                return Err(AstEvalError::expression(
+                    ".split() result exceeds list limit",
+                    span,
+                ));
+            }
+            values.push(AsmValue::String(part.to_vec()));
+        }
+        Ok(AsmValue::Values(values))
     }
 
     pub(super) fn resolve_struct_def_for_literal(
@@ -520,6 +551,9 @@ impl<'a> AsmLine<'a> {
             | Expr::Call { .. } => {
                 let value = self.eval_value_ast(expr)?;
                 match value {
+                    AsmValue::String(bytes) => self
+                        .eval_string_leaf_for_vm_bridge(&bytes, expr_span(expr))
+                        .map_err(|message| AstEvalError::expression(message, expr_span(expr))),
                     AsmValue::Scalar(value) | AsmValue::RelocatableScalar { value, .. } => {
                         Ok(value)
                     }
@@ -611,6 +645,11 @@ impl<'a> AsmLine<'a> {
                 right,
                 span,
             } => {
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    if let Some(equal) = self.compare_string_values(left, right) {
+                        return Ok(i64::from(equal == (*op == BinaryOp::Eq)));
+                    }
+                }
                 let left_val = self.eval_signed_host_expr(left)?;
                 let right_val = self.eval_signed_host_expr(right)?;
                 self.apply_signed_binary_op(
@@ -621,6 +660,16 @@ impl<'a> AsmLine<'a> {
                 )
             }
         }
+    }
+
+    fn compare_string_values(&self, left: &Expr, right: &Expr) -> Option<bool> {
+        let AsmValue::String(left) = self.eval_value_ast(left).ok()? else {
+            return None;
+        };
+        let AsmValue::String(right) = self.eval_value_ast(right).ok()? else {
+            return None;
+        };
+        Some(left == right)
     }
 
     pub fn failure_at_span(
@@ -931,11 +980,13 @@ impl<'a> AsmLine<'a> {
         }
 
         if let Some(full_name) = self.resolve_scoped_value_name(name) {
-            if let Some(value) = self
-                .lookup_value_symbol(&full_name)
-                .and_then(AsmValue::as_scalar)
-            {
-                return Ok(value);
+            if let Some(value) = self.lookup_value_symbol(&full_name) {
+                if let Some(value) = value.as_scalar() {
+                    return Ok(value);
+                }
+                if let AsmValue::String(bytes) = value {
+                    return self.eval_string_leaf_for_vm_bridge(bytes, span);
+                }
             }
             let message = match self.lookup_value_symbol(&full_name) {
                 Some(AsmValue::List(_)) => "List cannot be evaluated as scalar expression",

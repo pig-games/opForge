@@ -111,7 +111,7 @@ parameter
 	moveq #0, d4
 	move.w package.Parameter.Kind(a4), d4
 	beq.w nextParameter
-	cmpi.l #values.STRUCT_LITERAL, d4
+	cmpi.l #values.STRING_LIST, d4
 	bhi.w bad
 	lea layout.VALUE_STATE(a5), a0
 	move.l package.Parameter.Low(a4), d1
@@ -119,6 +119,8 @@ parameter
 	bne.w done
 	cmp.l values.Record.Kind(a1), d4
 	bne.w bad
+	cmpi.l #values.STRING, d4
+	bhs.w nextParameter
 	cmpi.l #values.STRUCT_TYPE, d4
 	blo.w nextParameter
 	bsr.w _structInputs

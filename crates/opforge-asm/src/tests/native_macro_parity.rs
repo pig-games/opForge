@@ -926,3 +926,248 @@ fn native_macro_parity_fs_uae() {
         .collect::<Vec<_>>();
     native_source_cases::run_source_language_batch_with_packages(&root, &image, &cases, 64, &files);
 }
+
+// String cases share the source-tree runner, so every native proof is checked
+// against a fresh Rust assembly rather than a stored native artifact.
+fn string_cases(cpu: &str) -> Vec<native_source_cases::Case> {
+    let positives: &[(&str, &str, &[u8])] = &[
+        (
+            "string-opcode-keeps-compact-scalar-reservations",
+            "Sample .struct\nName .res 108\nTail .byte ?\n.endstruct\n.byte Sample, Sample.Tail\n",
+            &[109, 108],
+        ),
+        (
+            "split-multibyte-empty-and-missing-fields",
+            r#"parts .const .split("::a::::b::", "::")
+.byte .len(parts), .len(parts[0]), .len(parts[2]), .len(parts[4])
+.text parts[1], parts[3], .split("whole", "::")[0]
+.byte .len(.split("", "::"))
+"#,
+            b"\x05\x00\x00\x00abwhole\x01",
+        ),
+        (
+            "split-escaped-delimiter-and-byte-index",
+            r#"parts .const .split("A\n\tB\n\tC", "\n\t")
+.text parts[0], parts[1], parts[2]
+.byte "A\n\tB"[1], "A\n\tB"[3], .len("A\n\tB"), .len("\x80\xFF")
+"#,
+            b"ABC\nB\x04\x02",
+        ),
+        (
+            "string-exact-comparison",
+            r#".byte "Ab"=="Ab", "Ab"=="ab", "Ab"!="ab", "Ab"!="Ab"
+.byte "a"=="ab", "ab"=="a", "a"!="ab", ""==""
+.byte "\n"=="\x0A", "a\0b"=="a\0c", "a\0b"!="a\0c"
+"#,
+            &[1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1],
+        ),
+        (
+            "string-evaluated-text-null-and-escapes",
+            r#"parts .const .split("A\n|B\t|C\\\"|D\0E", "|")
+.text parts[0], parts[1], parts[2], parts[3]
+.null parts[1]
+.null .split("Q:R", ":")[1]
+"#,
+            b"A\nB\tC\\\"D\0EB\t\0R\0",
+        ),
+        (
+            "string-macro-segment-composition",
+            r#"EMIT .macro value
+.text .split(.value, "::")[1]
+.byte .len(.value), .value[0]
+.endmacro
+TAIL .segment value
+.null .split(.value, "::")[0]
+.endsegment
+.EMIT "A::BC"
+.TAIL "D::EF"
+"#,
+            b"BC\x05AD\0",
+        ),
+        (
+            "string-symbols-retain-text-and-character-projection",
+            r#"name .const "longer"
+letter .const 'A'
+alias .const name
+.text alias, letter
+.byte letter, .len(letter)
+.null .split(name, "g")[1]
+"#,
+            b"longerAA\x01er\0",
+        ),
+        (
+            "string-conditional-empty-literal",
+            r#".if .len("")
+.byte 1
+.else
+.byte 2
+.endif
+"#,
+            &[2],
+        ),
+        (
+            "string-conditional-compares-split-field",
+            r#"parts = .split("LIBS:dos.library", ":")
+.if parts[0] == "LIBS"
+    .null parts[1]
+.endif
+"#,
+            b"dos.library\0",
+        ),
+        (
+            "string-conditional-default-argument",
+            r#"INLINE .segment lib="", version=-1, revision=-1
+.if .len(.lib)
+.text .lib
+.else
+.byte 2
+.endif
+.if .version != -1
+.byte 3
+.endif
+.if .revision != -1
+.byte 4
+.endif
+.endsegment
+.INLINE
+"#,
+            &[2],
+        ),
+    ];
+    let mut cases = positives
+        .iter()
+        .map(|(name, body, expected)| native_source_cases::Case {
+            name: (*name).into(),
+            cpu: cpu.into(),
+            files: vec![("entry.asm", source(cpu, body))],
+            expected: Some(expected.to_vec()),
+        })
+        .collect::<Vec<_>>();
+    cases.push(native_source_cases::Case {
+        name: "string-conditional-imported-default".into(),
+        cpu: cpu.into(),
+        files: vec![(
+            "entry.asm",
+            format!(
+                r#".module main
+.cpu {cpu}
+.use provider as lib
+.lib.emit
+.endmodule
+.module provider
+.cpu {cpu}
+.pub
+EMIT .segment name=""
+.if .len(.name)
+.text .name
+.else
+.byte 2
+.endif
+.endsegment
+.endmodule
+"#
+            ),
+        )],
+        expected: Some(vec![2]),
+    });
+    cases.push(native_source_cases::Case {
+        name: "string-module-exports".into(),
+        cpu: cpu.into(),
+        files: vec![(
+            "entry.asm",
+            format!(
+                r#".module main
+.cpu {cpu}
+.use dictionary as words
+.text words.parts[1]
+.null words.display
+.endmodule
+.module dictionary
+.cpu {cpu}
+.pub
+display .const "left:right"
+parts .const .split(display, ":")
+.endmodule
+"#
+            ),
+        )],
+        expected: Some(b"rightleft:right\0".to_vec()),
+    });
+    for (name, body) in [
+        ("string-empty-separator", ".text .split(\"abc\", \"\")[0]\n"),
+        (
+            "string-list-index-out-of-bounds",
+            ".text .split(\"a:b\", \":\")[2]\n",
+        ),
+        ("string-byte-index-out-of-bounds", ".byte \"ab\"[2]\n"),
+        (
+            "string-null-embedded-nul",
+            ".null .split(\"A\\0B:C\", \":\")[0]\n",
+        ),
+    ] {
+        cases.push(native_source_cases::Case {
+            name: name.into(),
+            cpu: cpu.into(),
+            files: vec![("entry.asm", source(cpu, body))],
+            expected: None,
+        });
+    }
+    cases
+}
+
+#[test]
+fn native_string_parity_rust_oracles() {
+    let dir = scratch();
+    for cpu in ["68020", "6502"] {
+        for case in string_cases(cpu) {
+            let actual = oracle(&dir.0, &case.files[0].1);
+            match case.expected {
+                Some(expected) => assert_eq!(
+                    actual.unwrap_or_else(|error| panic!("{cpu}/{}: {error}", case.name)),
+                    expected,
+                    "{cpu}/{}",
+                    case.name
+                ),
+                None => assert!(actual.is_err(), "Rust accepted {cpu}/{}", case.name),
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; focused string matrix with fresh Rust oracles"]
+fn native_string_parity_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = scratch();
+    let image = std::env::var_os("OPFORGE_STRING_IMAGE")
+        .map(|path| fs::read(path).unwrap())
+        .unwrap_or_else(|| build_image(&root, &dir.0));
+    let filter = std::env::var("OPFORGE_STRING_FILTER").unwrap_or_default();
+    let cpus = std::env::var("OPFORGE_STRING_CPUS").unwrap_or_else(|_| "68020,6502".into());
+    let mut cases = Vec::new();
+    for cpu in cpus.split(',').map(str::trim) {
+        assert!(
+            matches!(cpu, "68020" | "6502"),
+            "unknown string fixture CPU {cpu}"
+        );
+        cases.extend(string_cases(cpu).into_iter().filter(|case| {
+            filter.is_empty() || filter.split(',').any(|item| case.name.contains(item))
+        }));
+    }
+    assert!(
+        !cases.is_empty(),
+        "string filter selected no cases: {filter}"
+    );
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000", "mos6502"]);
+    let files = packages
+        .iter()
+        .map(|(name, bytes)| OpforgeNativeCliGuestFile {
+            relative_path: name,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    native_source_cases::run_source_language_batch_with_packages(&root, &image, &cases, 32, &files);
+}

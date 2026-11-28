@@ -561,7 +561,7 @@ fn rust_oracle(base: &Path, case: &MetadataCase) -> Vec<Vec<u8>> {
                 let title_end = bytes.iter().position(|byte| *byte == b'\n').unwrap();
                 assert!(bytes[..title_end].starts_with(b"opForge Assembler v"));
                 return [
-                    b"opForge Assembler | native | BS52\n",
+                    b"opForge Assembler | native | BS53\n",
                     &bytes[title_end + 1..],
                 ]
                 .concat();

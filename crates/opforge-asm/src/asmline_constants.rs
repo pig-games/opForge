@@ -199,7 +199,8 @@ impl AsmLine<'_> {
         match self.eval_expr_for_signed_scalar_context(expr) {
             Ok(scalar) => match self.eval_value_ast(expr) {
                 Ok(
-                    value @ (AsmValue::List(_)
+                    value @ (AsmValue::String(_)
+                    | AsmValue::List(_)
                     | AsmValue::Values(_)
                     | AsmValue::Record { .. }
                     | AsmValue::RelocatableScalar { .. }
@@ -639,12 +640,20 @@ fn expression_dependencies<'a>(
             }
             eligible
         }
-        Expr::Call { args, .. } => {
+        Expr::Call { name, args, .. } => {
+            if structured && name.eq_ignore_ascii_case(".split") {
+                let mut eligible = true;
+                for arg in args {
+                    eligible &= expression_dependencies(arg, names, structured, struct_literals);
+                }
+                return eligible;
+            }
             for arg in args {
                 scalar_dependencies(arg, names);
             }
             false
         }
+        Expr::String(_, _) => structured,
         Expr::Range {
             start, end, step, ..
         } => {

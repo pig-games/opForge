@@ -1,4 +1,4 @@
-//! Build BS52 runtime packages for the native assembler from the shared runtime model.
+//! Build BS53 runtime packages for the native assembler from the shared runtime model.
 //! Lower resolved target metadata into numeric dictionaries, candidate records and
 //! VM programs, then serialize an offset-based, big-endian package. CPU semantics
 //! come from the shared package definitions; no project source is consumed here.
@@ -60,6 +60,7 @@ pub(crate) const DICTIONARY_CAPACITY: usize = NAME_DOMAIN + 8;
 pub(crate) const HEADER: usize = DICTIONARY_CAPACITY + 4;
 const DICTIONARY_COUNT: usize = 12;
 const DIAGNOSTIC_POOL: usize = 160;
+const BUILTIN_SPLIT_NAME: usize = 174;
 const ROW_DIAGNOSTIC: usize = 34;
 const DICTIONARY_LIMIT: u32 = u16::MAX as u32;
 // The path reader requires four-byte offsets independently of header growth.
@@ -312,14 +313,14 @@ struct DictionaryBinding {
     roles: DictionaryRoleFlags,
 }
 
-/// A BS52 block and its complete acquisition-owned name identities.
+/// A BS53 block and its complete acquisition-owned name identities.
 /// The name index is the existing wire identity; spellings retain interner order.
 pub(crate) struct PreparedPackage {
     pub(crate) bytes: Vec<u8>,
     pub(crate) names: Vec<String>,
 }
 
-/// Prepare a self-contained BS52 block for one resolved package hierarchy.
+/// Prepare a self-contained BS53 block for one resolved package hierarchy.
 /// Offsets and lengths are big-endian and relative to the block start.
 /// Unsupported candidate recipes remain explicit rows, never silent omissions.
 pub fn prepare_package(
@@ -333,7 +334,7 @@ pub fn prepare_package(
 
 /// Retain the package-owned names plus the directive, policy, CPU and builtin
 /// identities appended by acquisition preparation. No identities are recovered
-/// from dictionary witnesses, and exposing them does not change BS52 bytes.
+/// from dictionary witnesses, and exposing them does not change BS53 bytes.
 pub(crate) fn prepare_package_with_names(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
@@ -824,6 +825,14 @@ fn prepare_numeric_package(
         0,
         DictionaryRoleFlags::BUILTIN,
     )?;
+    let builtin_split = acquire_name(&mut names, "split")?;
+    bind(
+        &mut dictionary,
+        "split".into(),
+        builtin_split,
+        0,
+        DictionaryRoleFlags::BUILTIN,
+    )?;
     let total_names = word(names.len())?;
     candidates.sort_by_key(|row| {
         (
@@ -837,8 +846,9 @@ fn prepare_numeric_package(
         )
     });
     let mut out = vec![0; PATHS_OFFSET];
-    out[..4].copy_from_slice(b"BS52");
+    out[..4].copy_from_slice(b"BS53");
     set_word(&mut out, 192, builtin_len);
+    set_word(&mut out, BUILTIN_SPLIT_NAME, builtin_split);
     set_word(&mut out, 194, fill_id);
     // Structural policies come from canonical projections, never CPU identities.
     let retain_indirect = package
@@ -2827,7 +2837,7 @@ mod dictionary_role_contract_tests {
         assert_eq!(&unsupported[ROLE_COUNT..], &wire[ROLE_COUNT..]);
 
         let prepared = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&prepared[..4], b"BS52");
+        assert_eq!(&prepared[..4], b"BS53");
         let rows = u32::from_be_bytes(prepared[16..20].try_into().unwrap()) as usize;
         let count = u32::from_be_bytes(prepared[20..24].try_into().unwrap()) as usize;
         assert!(

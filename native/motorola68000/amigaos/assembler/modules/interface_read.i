@@ -46,7 +46,7 @@ exportValue
 	beq.w fragment
 	cmpi.l #FORWARDED_ENTITY, d3
 	beq.w forwarded
-	cmpi.l #values.STRUCT_LITERAL, d3
+	cmpi.l #values.STRING_LIST, d3
 	bhi.w bad
 	tst.l d3
 	beq.w scalar
@@ -240,6 +240,8 @@ closure	.block
 	move.l d3, d4
 	movea.l a1, a3
 	move.l values.Record.Count(a3), d7
+	cmpi.l #values.STRING, d4
+	bhs.w good
 	cmpi.l #values.STRUCT_TYPE, d4
 	bhs.w nominal
 	cmpi.l #values.ADDRESS_RECORD, d4

@@ -8,7 +8,7 @@
 .pub
 INVALID_PROGRAM = 6
 .section code, kind=code
-; A0=validated immutable full BS52 capsule. D0/status,A1=bytecode,
+; A0=validated immutable full BS53 capsule. D0/status,A1=bytecode,
 ; D1=bytecode bytes on success. The package owner validates before this call.
 ; CCR reflects D0; others preserved. Installs the same capsule's state table
 ; and step budget; caller keeps the immutable capsule alive throughout TKVM runs.

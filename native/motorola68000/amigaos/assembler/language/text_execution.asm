@@ -7,6 +7,8 @@
 	.use opforge.assembler.language.text_registry as registry
 	.use opforge.assembler.language.string_provider as strings
 	.use opforge.assembler.prepare.expression as expr
+	.use opforge.assembler.values.values as values
+	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as source
 	.use opforge.vm.prvm.packed_text as grammar
 	.use opforge.vm.prvm.abi as abi
@@ -252,10 +254,7 @@ emit	.block
 	moveq #0, d7
 loop
 	bsr.w operand
-	bsr.w rawString
-	bne.w done
-	movea.l Frame.State(a5), a0
-	jsr strings.encode
+	bsr.w encodedString
 	bne.w done
 	move.l d1, d6
 	movea.l a1, a4
@@ -346,6 +345,55 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; rawString
+; A0/A1=operand span,A3=result row,A5=Frame,A6=Context.
+; D0/status,A1/D1=encoded bytes. Other registers preserved; CCR reflects D0.
+; Literal data bypasses evaluation. Computed strings borrow the arena only until
+; encoding completes; rewind every evaluation exit before output publication.
+encodedString	.block
+	movem.l d2-d4/a0/a2-a4, -(sp)
+	cmpi.w #grammar.STRING, abi.PRVM_TEXT_OPERAND_TYPE(a3)
+	bne.w computed
+	bsr.w rawString
+	bne.w done
+	movea.l Frame.State(a5), a0
+	jsr strings.encode
+	bra.w done
+computed
+	cmpi.l #grammar.PTEXT, Frame.Action(a5)
+	beq.w bad
+	cmpi.w #grammar.EXPRESSION, abi.PRVM_TEXT_OPERAND_TYPE(a3)
+	bne.w bad
+	movea.l package.Context.Owner(a6), a4
+	cmpa.w #0, a4
+	beq.w bad
+	move.l values.Owner.Arena+memory.Block.Used(a4), d4
+	movea.l a6, a2
+	jsr expr.evaluateValue
+	bne.w rewind
+	tst.l d2
+	bne.w rewindBad
+	cmpa.l a1, a0
+	bne.w rewindBad
+	cmpi.l #values.STRING, package.Context.Kind(a6)
+	bne.w rewindBad
+	movea.l a4, a0
+	jsr values.resolveString
+	bne.w rewind
+	movea.l Frame.State(a5), a0
+	jsr strings.encode
+rewind
+	move.l d4, values.Owner.Arena+memory.Block.Used(a4)
+	bra.w done
+rewindBad
+	moveq #1, d0
+	bra.w rewind
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d4/a0/a2-a4
+	tst.l d0
+	rts
+	.bend  ; encodedString
 ; Source characters are decoded bytes, independent of selected mapping.
 sourceByte	.block
 	bsr.w operand

@@ -3157,6 +3157,8 @@ nextParameterToken	.block
 	move.b (a0), d1
 	cmpi.w #1, d1
 	bls.w nameToken
+	cmpi.w #3, d1
+	beq.w stringToken
 	cmpi.w #2, d1
 	beq.w numberToken
 	cmpi.w #source.TOKEN_WIDE_NUMBER, d1
@@ -3166,6 +3168,16 @@ nextParameterToken	.block
 	cmpi.w #39, d1
 	bhi.w badToken
 	addq.l #1, a0
+	bra.w tokenBounds
+stringToken
+	move.l a4, d1
+	sub.l a0, d1
+	cmpi.l #2, d1
+	blo.w badToken
+	moveq #0, d1
+	move.b 1(a0), d1
+	addq.l #2, d1
+	adda.l d1, a0
 	bra.w tokenBounds
 nameToken
 	addq.l #4, a0

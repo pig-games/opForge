@@ -231,7 +231,7 @@ Entry: `configure`. Static routines: 31. Possible imports: 14. Section declarati
 
 Literal include closure (6 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`.
 
-Routines: `configure`, `deferCompile`, `configureBuiltin`, `isBuiltin`, `capsuleSpan`, `literalCapsule`, `normalizeSyntax`, `validateSyntax`, `bindFields`, `rawTokenEnd`, `compile`, `compileUnfolded`, `observeSyntax`, `observeAnchor`, `isLiteral`, `compileValue`, `compileValueUnfolded`, `configureRequest`, `compileMode`, `requiresTyped`, `compoundSymbols`, `bareTypeScalar`, `leafStability`, `evaluate`, `evaluateWithSymbols`, `evaluateWithObservations`, `evaluateWithStability`, `evaluateWithSectionOffsets`, `testAvailability`, `evaluateTransient`, `evaluateValue`.
+Routines: `configure`, `deferCompile`, `configureBuiltins`, `isBuiltin`, `capsuleSpan`, `literalCapsule`, `normalizeSyntax`, `validateSyntax`, `bindFields`, `rawTokenEnd`, `compile`, `compileUnfolded`, `observeSyntax`, `observeAnchor`, `isLiteral`, `compileValue`, `compileValueUnfolded`, `configureRequest`, `compileMode`, `requiresTyped`, `compoundSymbols`, `bareTypeScalar`, `leafStability`, `evaluate`, `evaluateWithSymbols`, `evaluateWithObservations`, `evaluateWithStability`, `evaluateWithSectionOffsets`, `testAvailability`, `evaluateTransient`, `evaluateValue`.
 
 Imports: `opforge.vm.prvm.abi`, `opforge.vm.exprvm.runtime`, `opforge.assembler.prepare.fold`, `opforge.vm.exvm.runtime`, `opforge.vm.exprvm.values_runtime`, `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.assembler.source.records`, `opforge.debug.runtime_profile`, `opforge.debug.memory_profile`, `opforge.debug.hotspot_profile`.
 
@@ -399,7 +399,7 @@ Entry: `validate`. Static routines: 8. Possible imports: 15. Section declaration
 
 Literal include closure (0 files): (none).
 
-Routines: `validate`, `validateWithCommon`, `qualifierKnown`, `diagnosticTemplate`, `table`, `macro`, `preparationProgram`, `span`.
+Routines: `validate`, `validateWithCommon`, `qualifierKnown`, `validateMessageTemplate`, `table`, `macro`, `preparationProgram`, `span`.
 
 Imports: `opforge.packages.format`, `opforge.packages.names`, `opforge.assembler.layout.state`, `opforge.platform.memory`, `opforge.vm.tkvm.abi`, `opforge.vm.prvm.abi`, `opforge.vm.prvm.packed_branch`, `opforge.vm.prvm.packed_declaration`, `opforge.vm.prvm.packed_text`, `opforge.vm.prvm.packed_metadata`, `opforge.vm.prvm.statement_abi`, `opforge.vm.prvm.statement_compile`, `opforge.vm.prvm.statement_match`, `opforge.vm.prvm.statement_head`, `opforge.vm.prvm.operand_surface`.
 
@@ -431,11 +431,11 @@ Imports: `opforge.vm.exprvm.i64_math`.
 
 Source: `native/motorola68000/amigaos/vm/exprvm/values_runtime.asm`
 
-Entry: `evaluate`. Static routines: 31. Possible imports: 7. Section declarations: `code`, `data`.
+Entry: `evaluate`. Static routines: 32. Possible imports: 7. Section declarations: `code`, `data`.
 
 Literal include closure (2 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`.
 
-Routines: `evaluate`, `evaluateCompact`, `evaluateAssembler`, `evaluateScalar`, `evaluateScalarCompact`, `evaluateCompactStability`, `evaluateAssemblerStability`, `evaluateScalarCompactStability`, `evaluateCompactOffsets`, `evaluateAssemblerOffsets`, `evaluateCompactObservations`, `evaluateAssemblerObservations`, `evaluateScalarCompactObservations`, `evaluateMode`, `initialize`, `complete`, `observeStability`, `observations`, `abort`, `literalAdmission`, `discard`, `top`, `push`, `bindingSymbol`, `unavailableChildren`, `project`, `arithmeticProvenance`, `byte`, `wordLe`, `longLe`, `listProjection`.
+Routines: `evaluate`, `evaluateCompact`, `evaluateAssembler`, `evaluateScalar`, `evaluateScalarCompact`, `evaluateCompactStability`, `evaluateAssemblerStability`, `evaluateScalarCompactStability`, `evaluateCompactOffsets`, `evaluateAssemblerOffsets`, `evaluateCompactObservations`, `evaluateAssemblerObservations`, `evaluateScalarCompactObservations`, `evaluateMode`, `initialize`, `splitStrings`, `complete`, `observeStability`, `observations`, `abort`, `literalAdmission`, `discard`, `top`, `push`, `bindingSymbol`, `unavailableChildren`, `project`, `arithmeticProvenance`, `byte`, `wordLe`, `longLe`, `listProjection`.
 
 Imports: `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.vm.exprvm.runtime`, `opforge.debug.runtime_profile`.
 

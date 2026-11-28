@@ -34,7 +34,7 @@
 	.include "../../debug/memory_telemetry.i"
 	.pub
 Context	.struct
-Package	.long ?  ; borrowed validated immutable full BS52 capsule for this owner
+Package	.long ?  ; borrowed validated immutable full BS53 capsule for this owner
 Source	.long ?
 Bytes	.long ?
 Initialize	.long ?  ; optional A0=private frontend,A1=Context -> D0 status

@@ -768,6 +768,11 @@ prepareRecord	.block
 	beq.w good
 	movea.l State.Record+memory.Block.Pointer(a6), a4
 	move.l values.Record.Kind(a4), d6
+	; Byte strings and flat string lists contain no identity dependencies.
+	cmpi.l #values.STRING, d6
+	beq.w good
+	cmpi.l #values.STRING_LIST, d6
+	beq.w good
 	move.l values.Record.Count(a4), d7
 	cmpi.l #values.STRUCT_TYPE, d6
 	blo.w addressRecord

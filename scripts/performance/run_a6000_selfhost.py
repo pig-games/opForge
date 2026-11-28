@@ -39,7 +39,7 @@ DENSE_TELEMETRY_DEFINES = {
     "OPFORGE_TEMPLATE_WORK_TELEMETRY", "OPFORGE_INPUT_TELEMETRY",
 }
 PACKAGE_HEADER_BYTES = 266
-PACKAGE_MAGIC = b"BS52"
+PACKAGE_MAGIC = b"BS53"
 SELF_HOST_TARGET = "m68020--motorola68k"
 CPU_SUPPORT_DIR = "cpu-support"
 SELF_HOST_ARCHIVE = f"{CPU_SUPPORT_DIR}/motorola68000/m68020.opn"
@@ -47,6 +47,8 @@ SELF_HOST_COMMON = f"{CPU_SUPPORT_DIR}/motorola68000/common.opn"
 SELF_HOST_EXTERNAL_ASSETS = (SELF_HOST_ARCHIVE, SELF_HOST_COMMON)
 SELF_HOST_EMBEDDED_ASSET = "embedded/" + SELF_HOST_TARGET + ".bin"
 DECLARATION_PLAN_BYTES = 116  # prvm_packed_declaration.PLAN_BYTES
+BUILTIN_SPLIT_NAME_OFFSET = 174
+BUILTIN_LEN_NAME_OFFSET = 192
 BRANCH_PLAN_OFFSET = 204
 BRANCH_PLAN_BYTES_OFFSET = 208
 TEXT_PLAN_OFFSET = 212
@@ -383,14 +385,15 @@ def load_bundle(bundle):
     if any(package[offset + 6:offset + 8] != b"\0\0"
            for offset in range(bindings_offset, bindings_end, 8)):
         raise ValueError("Invalid member-binding reserved field")
+    if package[162:164] != b"\0\0":
+        raise ValueError("Invalid head-policy program header")
     for label, header_offset, expected_size in (
         ("head-policy", 152, 4), ("declaration", 164, DECLARATION_PLAN_BYTES)
     ):
         offset = int.from_bytes(package[header_offset:header_offset + 4], "big")
         size = int.from_bytes(package[header_offset + 4:header_offset + 8], "big")
-        reserved = package[header_offset + 10:header_offset + 12]
         if (offset < PACKAGE_HEADER_BYTES or offset % 2 or size != expected_size
-                or offset + size > runtime_bytes or reserved != b"\0\0"):
+                or offset + size > runtime_bytes):
             raise ValueError(f"Invalid {label} program header")
     expression_offset = int.from_bytes(package[184:188], "big")
     expression_size = int.from_bytes(package[188:192], "big")
@@ -405,6 +408,10 @@ def load_bundle(bundle):
         raise ValueError("Invalid loop-plan program region")
     loop = package[loop_offset:loop_offset + loop_size]
     name_count = int.from_bytes(package[62:64], "big")
+    builtin_len = int.from_bytes(package[BUILTIN_LEN_NAME_OFFSET:BUILTIN_LEN_NAME_OFFSET + 2], "big")
+    builtin_split = int.from_bytes(package[BUILTIN_SPLIT_NAME_OFFSET:BUILTIN_SPLIT_NAME_OFFSET + 2], "big")
+    if builtin_len == builtin_split or max(builtin_len, builtin_split) >= name_count:
+        raise ValueError("Invalid expression builtin IDs")
     ds_directive_id = int.from_bytes(
         package[NAMED_DS_DIRECTIVE_OFFSET:NAMED_DS_DIRECTIVE_OFFSET + 2], "big"
     )

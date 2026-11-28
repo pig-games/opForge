@@ -463,6 +463,8 @@ remapConfigurationRecord	.block
 	jsr values.view
 	bne.w done
 	move.l values.Record.Kind(a1), d4
+	cmpi.l #values.STRING, d4
+	bhs.w good
 	cmpi.l #values.STRUCT_TYPE, d4
 	blo.w good
 	cmpi.l #values.STRUCT_LITERAL, d4

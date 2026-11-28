@@ -1,4 +1,4 @@
-//! Host-only BS52 inventory; generation and explicit rejection rows are not native proof.
+//! Host-only BS53 inventory; generation and explicit rejection rows are not native proof.
 use super::{prepare_package, DIAGNOSTIC_POOL, DS_DIRECTIVE, HEADER, ROW, ROW_DIAGNOSTIC};
 use serde_json::{json, Value};
 use std::{
@@ -36,10 +36,10 @@ fn region(bytes: &[u8], offset: usize, count: usize, width: usize) -> Result<&[u
 
 fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, String> {
     if bytes.len() < HEADER
-        || bytes.get(..4) != Some(b"BS52")
+        || bytes.get(..4) != Some(b"BS53")
         || number(bytes, 4, 4)? != bytes.len()
     {
-        return Err("invalid BS52 header".into());
+        return Err("invalid BS53 header".into());
     }
     if number(bytes, DS_DIRECTIVE, 2)? >= number(bytes, 62, 2)? {
         return Err("invalid DS directive ID".into());
@@ -161,7 +161,6 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     let declaration = region(bytes, declaration_offset, declaration_bytes, 1)?;
     if declaration_offset < HEADER
         || declaration_offset + declaration_bytes > number(bytes, 72, 4)?
-        || number(bytes, 174, 2)? != 0
         || declaration.len() != package::packed_declaration_program([0, 1, 2], 3).len()
         || declaration[..2] != [0x98, 3]
         || declaration[13..] != package::packed_declaration_program([0, 1, 2], 3)[13..]
@@ -256,10 +255,16 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         )?;
     }
     let builtin_len = number(bytes, 192, 2)?;
-    if builtin_len >= number(bytes, 62, 2)? || number(bytes, 194, 2)? >= number(bytes, 62, 2)? {
+    let builtin_split = number(bytes, 174, 2)?;
+    let name_count = number(bytes, 62, 2)?;
+    if builtin_len == builtin_split
+        || builtin_len >= name_count
+        || builtin_split >= name_count
+        || number(bytes, 194, 2)? >= name_count
+    {
         return Err("invalid builtin header".into());
     }
-    let mut builtin_entries = 0;
+    let mut builtin_entries = 0u8;
     let dictionary_count = number(bytes, 12, 4)?;
     let mut dictionary_offset = number(bytes, 8, 4)?;
     for _ in 0..dictionary_count {
@@ -267,20 +272,23 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         let entry = length.checked_add(6).ok_or("dictionary length overflow")?;
         let row = region(bytes, dictionary_offset, entry, 1)?;
         if row[5] & 8 != 0 {
-            if number(bytes, dictionary_offset + 2, 2)? != builtin_len
-                || row[4] != 0
-                || &row[6..] != b"len"
-            {
+            let id = number(row, 2, 2)?;
+            let bit = match &row[6..] {
+                b"len" if id == builtin_len => 1,
+                b"split" if id == builtin_split => 2,
+                _ => return Err("invalid builtin dictionary mapping".into()),
+            };
+            if row[4] != 0 || builtin_entries & bit != 0 {
                 return Err("invalid builtin dictionary mapping".into());
             }
-            builtin_entries += 1;
+            builtin_entries |= bit;
         }
         dictionary_offset = dictionary_offset
             .checked_add(entry)
             .and_then(|end| end.checked_add(end % 2))
             .ok_or("dictionary offset overflow")?;
     }
-    if builtin_entries != 1 {
+    if builtin_entries != 3 {
         return Err("missing or duplicate builtin dictionary mapping".into());
     }
     if dictionary_offset != number(bytes, 40, 4)? {
@@ -655,7 +663,7 @@ fn compact_package_inventory_export() {
             targets.push(target);
         }
     }
-    let report = json!({"format": "BS52", "scope": "host generation only; no native execution or parity claim",
+    let report = json!({"format": "BS53", "scope": "host generation only; no native execution or parity claim",
         "unsupported_reason_note": "Final recipe 6 rows are rejection barriers. Nonempty matches consisting entirely of Unsupported semv.reject.v1 declarations identify package rejections. Other or unclassified barriers do not prove gaps in legal instruction support. Empty plans can mean later wire lowering rejected the form. Zero candidates means no compact instruction coverage, not complete support.",
         "summary": {"targets": targets.len(), "generated": successful, "failed": targets.len()-successful,
             "canonical_cpus": registry.cpu_ids().len(), "pipelines_without_instruction_candidates": empty_pipelines,

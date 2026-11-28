@@ -274,7 +274,7 @@ kind
 	beq.w scalar
 	cmpi.l #values.FRAGMENT_ADDRESS, d4
 	beq.w fragment
-	cmpi.l #descriptors.STRUCT_LITERAL, d4
+	cmpi.l #descriptors.STRING_LIST, d4
 	bhi.w bad
 	tst.l values.Export.High(a5)
 	bne.w bad

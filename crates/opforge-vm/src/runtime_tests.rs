@@ -904,6 +904,9 @@ impl AssemblerContext for TestAssemblerContext {
                         AsmValue::Scalar(value) | AsmValue::RelocatableScalar { value, .. } => {
                             Ok(*value)
                         }
+                        AsmValue::String(bytes) => {
+                            self.eval_expr(&Expr::String(bytes.clone(), Span::default()))
+                        }
                         AsmValue::Record { scalar, .. } => scalar
                             .as_scalar()
                             .ok_or_else(|| "record has no scalar projection".to_string()),

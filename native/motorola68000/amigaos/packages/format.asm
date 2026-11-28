@@ -5,7 +5,7 @@
 	.cpu 68020
 	.pub
 
-MAGIC = $42533532; BS52
+MAGIC = $42533533; BS53
 TARGET_PRESERVE_WRAPPERS = 1
 TARGET_NESTED_PATHS = 2
 TARGET_ADDITIVE_PATHS = 4
@@ -134,7 +134,7 @@ DiagnosticPool	.long ?  ; optional pool, starting with a one-based unknown-head 
 DeclarationPlan	.long ?
 DeclarationPlanBytes	.long ?
 DeclarationPlanReserved	.word ?
-DeclarationReserved	.word ?
+BuiltinSplitName	.word ?
 StatePlan	.long ?
 StatePlanBytes	.long ?
 ExpressionPlan	.long ?

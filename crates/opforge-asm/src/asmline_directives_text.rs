@@ -473,17 +473,34 @@ impl<'a> AsmLine<'a> {
         expr: &Expr,
         directive_name: &str,
     ) -> Result<(Vec<u8>, Span), AstEvalError> {
-        match expr {
+        let computed;
+        let span = expr_span(expr);
+        let raw = match expr {
             Expr::String(raw, span) => {
-                let encoded =
-                    self.encode_text_bytes(raw, *span, directive_name, AsmErrorKind::Directive)?;
-                Ok((encoded, *span))
+                return self
+                    .encode_text_bytes(raw, *span, directive_name, AsmErrorKind::Directive)
+                    .map(|encoded| (encoded, *span));
             }
-            _ => Err(AstEvalError::directive(
-                format!("{directive_name} expects string operand"),
-                expr_span(expr),
-            )),
-        }
+            _ if matches!(directive_name, ".text" | ".null") => {
+                if let AsmValue::String(bytes) = self.eval_value_ast(expr)? {
+                    computed = bytes;
+                    computed.as_slice()
+                } else {
+                    return Err(AstEvalError::directive(
+                        format!("{directive_name} expects string operand"),
+                        span,
+                    ));
+                }
+            }
+            _ => {
+                return Err(AstEvalError::directive(
+                    format!("{directive_name} expects string operand"),
+                    span,
+                ));
+            }
+        };
+        self.encode_text_bytes(raw, span, directive_name, AsmErrorKind::Directive)
+            .map(|encoded| (encoded, span))
     }
 
     pub fn text_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {

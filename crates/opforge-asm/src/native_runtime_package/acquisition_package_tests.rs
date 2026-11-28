@@ -36,7 +36,7 @@ fn acquisition_names_preserve_package_ids_and_wrapper_bytes_across_pipelines() {
     let pipelines = pipelines(&registry, &core);
     for resolved in &pipelines {
         let bytes = prepare_package(&core, resolved).unwrap();
-        assert_eq!(&bytes[..4], b"BS52");
+        assert_eq!(&bytes[..4], b"BS53");
         let prepared = prepare_package_with_names(&core, resolved).unwrap();
         assert_eq!(prepared.bytes, bytes);
         assert_eq!(

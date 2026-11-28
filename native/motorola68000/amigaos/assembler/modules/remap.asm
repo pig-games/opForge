@@ -56,7 +56,7 @@ copyValue	.block
 	addi.l #interface.EXPORT_BYTES, d0
 	bcs.w bad
 	move.l interface.Export.Kind(a1), d3
-	cmpi.l #values.STRUCT_LITERAL, d3
+	cmpi.l #values.STRING_LIST, d3
 	bhi.w bad
 	move.l d3, Frame.Kind(a5)
 	move.l interface.Export.Low(a1), Frame.Low(a5)
@@ -109,6 +109,8 @@ record	.block
 	movea.l a1, a4
 	move.l values.Record.Count(a4), d7
 	move.l values.Record.Kind(a4), d6
+	cmpi.l #values.STRING, d6
+	bhs.w good
 	cmpi.l #values.TYPED_LIST, d6
 	blo.w good
 	cmpi.l #values.STRUCT_TYPE, d6

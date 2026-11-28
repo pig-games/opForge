@@ -158,7 +158,7 @@ fn artifacts_oracle(source: &str, outputs: &[&str]) -> Vec<Vec<u8>> {
                 assert!(bytes[..title_end].starts_with(b"opForge Assembler v"));
                 bytes.splice(
                     ..title_end,
-                    b"opForge Assembler | native | BS52".iter().copied(),
+                    b"opForge Assembler | native | BS53".iter().copied(),
                 );
             }
             bytes

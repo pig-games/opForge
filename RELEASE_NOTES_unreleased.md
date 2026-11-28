@@ -4,6 +4,9 @@
 
 - Rust and Native accept named arguments for `.macro` and `.segment` calls.
   Write `name=value` in any order after any positional arguments.
+- Compile-time strings support `.split`, `.len`, byte indexing, and exact
+  equality. `.text` and `.null` accept computed strings.
+- Rebuild Native runtime packages for the BS53 capsule format.
 
 ## Hunk output and linking
 
@@ -32,3 +35,5 @@
   The macro loads the module's exported base into `A6` before calling the vector.
 - The Native code and its harnesses use shared AmigaOS declarations. The Exec
   module also provides inline `allocMem` and `freeMem` segments.
+- `.exec.openLibrary` accepts optional `lib`, `version`, and `revision`
+  arguments. A bare name such as `"dos"` expands to `"dos.library"`.

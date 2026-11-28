@@ -25,6 +25,7 @@ MAX_DEPTH = 128
 STEP_LIMIT = 65536
 UNAVAILABLE_KIND = -1; private stack cell; never published as a values Kind
 LEN_ID = 1
+SPLIT_ID = 2
 MODE_COMPACT_BIT = 0
 MODE_ASSEMBLER_BIT = 1
 MODE_SCALAR_BIT = 2
@@ -79,7 +80,7 @@ WORK_BYTES = PACKED+MAX_DEPTH*values.FIELD_BYTES
 	.section code, kind=code
 
 ; A0/D0=canonical program/bytes,A2=Frame (40 bytes). D0/CCR=status;
-; D1=low,D2=unresolved,D3=kind (values.SCALAR through STRUCT_LITERAL),
+; D1=low,D2=unresolved,D3=kind (values.SCALAR through values.STRING_LIST),
 ; D4=symbol presence. Frame.Provenance receives section identity or -1 unsafe.
 ; Frame.High receives scalar high (zero for compounds). A0=after End on success.
 ; Preserves D5-D7/A1-A6. Scratch lives in Owner.Work, reserved once at entry;
@@ -209,10 +210,11 @@ observationReady
 	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_SYMBOL, d1
 	beq.w symbol
 	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_STRING_LITERAL, d1
-	bne.w notString
+	bne.w afterStringOpcode
+	; The compact byte-literal opcode shares this byte in its own mode.
 	btst #MODE_COMPACT_BIT, State.Mode+3(a3)
 	beq.w stringLiteral
-notString
+afterStringOpcode
 	cmpi.b #runtime.EXPRVM_OPCODE_APPLY_UNARY, d1
 	beq.w unary
 	cmpi.b #runtime.EXPRVM_OPCODE_APPLY_BINARY, d1
@@ -331,6 +333,23 @@ stringLiteral
 	cmp.l d1, d0
 	blo.w malformed
 	move.l d1, d6
+	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
+	bne.w numericString
+	movea.l Frame.Owner(a6), a0
+	movea.l a4, a1
+	move.l d6, d0
+	jsr values.storeString
+	tst.l d0
+	bne.w storage
+	adda.l d6, a4
+	move.l d1, d6
+	bsr.w push
+	bne.w literalDepthError
+	move.l d6, Cell.Low(a1)
+	clr.l Cell.High(a1)
+	move.l #values.STRING, Cell.Kind(a1)
+	bra.w next
+numericString
 	movea.l a4, a0
 	jsr runtime.evaluateString
 	tst.l d0
@@ -444,7 +463,7 @@ kind
 	jsr values.getKind
 	tst.l d0
 	bne.w malformed
-	cmpi.l #structs.LITERAL, d2
+	cmpi.l #values.STRING_LIST, d2
 	bhi.w malformed
 	move.l d2, Cell.Kind(a1)
 	tst.l d2
@@ -630,6 +649,17 @@ arithmeticKnown
 	cmpi.l #UNAVAILABLE_KIND, Cell.Kind-CELL_BYTES(a1)
 	beq.w unavailableArithmetic
 arithmeticOperands
+	cmpi.l #2, d6
+	bne.w numericOperands
+	cmpi.l #values.STRING, Cell.Kind(a1)
+	bne.w numericOperands
+	cmpi.l #values.STRING, Cell.Kind-CELL_BYTES(a1)
+	bne.w numericOperands
+	cmpi.l #runtime.EXPRVM_BINARY_EQ, State.Operator(a3)
+	beq.w stringCompare
+	cmpi.l #runtime.EXPRVM_BINARY_NE, State.Operator(a3)
+	beq.w stringCompare
+numericOperands
 	bsr.w project
 	bne.w malformed
 	cmpi.l #2, d6
@@ -971,6 +1001,10 @@ index
 	bne.w malformed
 	tst.l Cell.Provenance(a1)
 	bne.w malformed
+	cmpi.l #values.STRING_LIST, Cell.Kind-CELL_BYTES(a1)
+	beq.w stringListIndex
+	cmpi.l #values.STRING, Cell.Kind-CELL_BYTES(a1)
+	beq.w stringIndex
 	cmpi.l #records.TYPED_LIST, Cell.Kind-CELL_BYTES(a1)
 	beq.w typedIndex
 	tst.l Cell.Kind-CELL_BYTES(a1)
@@ -1014,6 +1048,8 @@ unavailableIndex
 builtin
 	bsr.w byte
 	bne.w malformed
+	cmpi.l #SPLIT_ID, d1
+	beq.w splitBuiltin
 	cmpi.l #LEN_ID, d1
 	bne.w malformed
 	bsr.w wordLe
@@ -1024,10 +1060,15 @@ builtin
 	bne.w malformed
 	cmpi.l #UNAVAILABLE_KIND, Cell.Kind(a1)
 	beq.w next
+	cmpi.l #values.STRING, Cell.Kind(a1)
+	beq.w stringLength
+	cmpi.l #values.STRING_LIST, Cell.Kind(a1)
+	beq.w compoundLength
 	tst.l Cell.Kind(a1)
 	beq.w malformed
 	cmpi.l #records.TYPED_LIST, Cell.Kind(a1)
 	bhi.w malformed
+compoundLength
 	move.l Cell.Low(a1), d1
 	movea.l Frame.Owner(a6), a0
 	jsr values.compoundLength
@@ -1038,6 +1079,108 @@ builtin
 	clr.l Cell.Kind(a1)
 	clr.l Cell.Provenance(a1)
 	bra.w next
+stringLength
+	move.l Cell.Low(a1), d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.resolveString
+	tst.l d0
+	bne.w malformed
+	bsr.w top
+	move.l d1, Cell.Low(a1)
+	clr.l Cell.High(a1)
+	clr.l Cell.Kind(a1)
+	clr.l Cell.Provenance(a1)
+	bra.w next
+stringListIndex
+	move.l Cell.Low(a1), d1
+	move.l Cell.Low-CELL_BYTES(a1), d0
+	movea.l Frame.Owner(a6), a0
+	jsr values.stringListGet
+	tst.l d0
+	bne.w malformed
+	moveq #0, d3
+	moveq #values.STRING, d4
+	moveq #0, d5
+	bra.w elementResult
+stringIndex
+	move.l Cell.Low(a1), d6
+	move.l Cell.Low-CELL_BYTES(a1), d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.resolveString
+	tst.l d0
+	bne.w malformed
+	cmp.l d1, d6
+	bhs.w malformed
+	moveq #0, d2
+	move.b 0(a1, d6.l), d2
+	moveq #0, d3
+	moveq #0, d4
+	moveq #0, d5
+	bra.w elementResult
+stringCompare
+	move.l Cell.Low-CELL_BYTES(a1), d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.resolveString
+	tst.l d0
+	bne.w malformed
+	movea.l a1, a2
+	move.l d1, d5
+	bsr.w top
+	move.l Cell.Low(a1), d1
+	jsr values.resolveString
+	tst.l d0
+	bne.w malformed
+	moveq #0, d3
+	cmp.l d1, d5
+	bne.w comparedStrings
+compareBytes
+	tst.l d5
+	beq.w equalStrings
+	cmpm.b (a1)+, (a2)+
+	bne.w comparedStrings
+	subq.l #1, d5
+	bra.w compareBytes
+equalStrings
+	moveq #1, d3
+comparedStrings
+	cmpi.l #runtime.EXPRVM_BINARY_NE, State.Operator(a3)
+	bne.w stringBoolean
+	eori.l #1, d3
+stringBoolean
+	subq.l #1, d7
+	bsr.w top
+	move.l d3, Cell.Low(a1)
+	clr.l Cell.High(a1)
+	clr.l Cell.Kind(a1)
+	clr.l Cell.Provenance(a1)
+	bra.w next
+splitBuiltin
+	bsr.w wordLe
+	bne.w malformed
+	cmpi.l #2, d1
+	bne.w malformed
+	cmpi.l #2, d7
+	blo.w malformed
+	bsr.w top
+	cmpi.l #UNAVAILABLE_KIND, Cell.Kind(a1)
+	beq.w unavailableIndex
+	cmpi.l #UNAVAILABLE_KIND, Cell.Kind-CELL_BYTES(a1)
+	beq.w unavailableIndex
+	cmpi.l #values.STRING, Cell.Kind(a1)
+	bne.w malformed
+	cmpi.l #values.STRING, Cell.Kind-CELL_BYTES(a1)
+	bne.w malformed
+	bsr.w splitStrings
+	tst.l d0
+	bne.w malformed
+	subq.l #1, d7
+	bsr.w top
+	move.l d2, Cell.Low(a1)
+	clr.l Cell.High(a1)
+	move.l #values.STRING_LIST, Cell.Kind(a1)
+	clr.l Cell.Provenance(a1)
+	bra.w next
+
 finish
 	bsr.w complete
 	bne.w failed
@@ -1138,6 +1281,119 @@ noSpace
 	moveq #STATUS_STORAGE, d0
 	rts
 	.bend  ; initialize
+
+; A1=separator cell with text below,A6=Frame. D0/CCR=status,D2=list offset.
+; Preserve D3-D7/A0-A5. Temporary table holds at most 256 immutable string cells.
+; Re-resolve arena offsets after every append because allocation can move Arena.
+splitStrings	.block
+	movem.l d3-d7/a0-a5, -(sp)
+	suba.w #memory.Block.Used+4, sp
+	clr.l memory.Block.Pointer(sp)
+	clr.l memory.Block.Capacity(sp)
+	clr.l memory.Block.Used(sp)
+	move.l Cell.Low(a1), d4
+	move.l Cell.Low-CELL_BYTES(a1), d3
+	movea.l Frame.Owner(a6), a0
+	move.l d3, d1
+	jsr values.resolveString
+	bne.w done
+	cmpi.l #255, d1
+	bls.w fieldCapacity
+	move.l #255, d1
+fieldCapacity
+	addq.l #1, d1
+	lsl.l #4, d1
+	move.l d1, d0
+	movea.l sp, a0
+	jsr memory.reserveExact
+	bne.w noSpace
+	movea.l memory.Block.Pointer(sp), a3
+	moveq #0, d5  ; first byte of current field
+	moveq #0, d6  ; output field count
+field
+	movea.l Frame.Owner(a6), a0
+	move.l d4, d1
+	jsr values.resolveString
+	tst.l d0
+	bne.w done
+	movea.l a1, a2
+	move.l d1, d7
+	beq.w bad
+	move.l d3, d1
+	jsr values.resolveString
+	tst.l d0
+	bne.w done
+	movea.l a1, a4
+	move.l d1, d2
+	move.l d5, d1
+scan
+	move.l d2, d0
+	sub.l d1, d0
+	cmp.l d7, d0
+	blo.w lastField
+	lea 0(a4, d1.l), a0
+	movea.l a2, a1
+	move.l d7, d0
+compare
+	cmpm.b (a0)+, (a1)+
+	bne.w advance
+	subq.l #1, d0
+	bne.w compare
+	bra.w emit
+advance
+	addq.l #1, d1
+	bra.w scan
+lastField
+	move.l d2, d1
+emit
+	cmpi.l #256, d6
+	bhs.w bad
+	move.l d1, -(sp)
+	move.l d2, -(sp)
+	lea 0(a4, d5.l), a1
+	move.l d1, d0
+	sub.l d5, d0
+	movea.l Frame.Owner(a6), a0
+	jsr values.storeString
+	move.l (sp)+, d2
+	move.l (sp)+, d5
+	tst.l d0
+	bne.w done
+	move.l d6, d0
+	lsl.l #4, d0
+	lea 0(a3, d0.l), a1
+	move.l d1, Cell.Low(a1)
+	clr.l Cell.High(a1)
+	move.l #values.STRING, Cell.Kind(a1)
+	clr.l Cell.Provenance(a1)
+	addq.l #1, d6
+	cmp.l d2, d5
+	beq.w append
+	add.l d7, d5
+	bra.w field
+append
+	movea.l a3, a1
+	move.l d6, d0
+	move.l d0, d1
+	lsl.l #4, d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.storeStringList
+	bra.w done
+bad
+	moveq #STATUS_MALFORMED, d0
+	bra.w done
+noSpace
+	moveq #STATUS_STORAGE, d0
+done
+	movem.l d0/d2, -(sp)
+	lea 8(sp), a0
+	jsr memory.release
+	movem.l (sp)+, d0/d2
+	adda.w #memory.Block.Used+4, sp
+	movem.l (sp)+, d3-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; splitStrings
 
 ; A3=active Work,A4/A5=cursor/end,A6=Frame,D7=depth. Validate End and publish
 ; one result: D0/CCR=status,D1=low,D2=unresolved,D3=kind,D4=symbol presence,
@@ -1471,13 +1727,15 @@ done
 	rts
 	.bend  ; unavailableChildren
 
-; A1=cell,A6=Frame. Project address record default; reject other compounds.
+; A1=cell,A6=Frame. Project record defaults and numeric character strings.
 ; D0/CCR=status. Preserves D1-D7/A0-A2, including arithmetic arity.
 project	.block
 	cmpi.l #UNAVAILABLE_KIND, Cell.Kind(a1)
 	beq.w ok
 	tst.l Cell.Kind(a1)
 	beq.w ok
+	cmpi.l #values.STRING, Cell.Kind(a1)
+	beq.w string
 	cmpi.l #records.ADDRESS_RECORD, Cell.Kind(a1)
 	bne.w bad
 	movem.l d1-d7/a0-a2, -(sp)
@@ -1502,6 +1760,23 @@ restored
 	movem.l (sp)+, d1-d7/a0-a2
 	tst.l d0
 	rts
+string
+	movem.l d1-d7/a0-a2, -(sp)
+	movea.l a1, a2
+	move.l Cell.Low(a2), d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.resolveString
+	tst.l d0
+	bne.w restored
+	movea.l a1, a0
+	jsr runtime.evaluateString
+	tst.l d0
+	bne.w restored
+	move.l d1, Cell.Low(a2)
+	clr.l Cell.High(a2)
+	clr.l Cell.Kind(a2)
+	clr.l Cell.Provenance(a2)
+	bra.w restored
 ok
 	moveq #STATUS_OK, d0
 	rts
@@ -1619,7 +1894,7 @@ done
 	.bend  ; longLe
 
 ; A3=Work,A6=Frame,D6=first cell index. D0/CCR=status; others preserved.
-; Validate assembler list projections without flattening cells or allocating.
+; Validate assembler list projections; pack short character literals as scalars.
 listProjection	.block
 	movem.l d1-d5/a0-a1, -(sp)
 	move.l d6, d0
@@ -1634,7 +1909,12 @@ scan
 	move.l Cell.Low(a1), d2
 	move.l Cell.Kind(a1), d4
 	move.l #MAX_DEPTH, d5
-project
+	cmpi.l #values.STRING, d4
+	bne.w projectDefault
+	bsr.w project
+	bne.w done
+	bra.w advance
+projectDefault
 	tst.l d4
 	beq.w advance
 	cmpi.l #records.ADDRESS_RECORD, d4
@@ -1647,7 +1927,7 @@ project
 	move.l (sp)+, d5
 	tst.l d0
 	bne.w done
-	bra.w project
+	bra.w projectDefault
 advance
 	adda.l #CELL_BYTES, a1
 	subq.l #1, d1

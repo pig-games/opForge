@@ -157,7 +157,7 @@ fn indexed_displacement_paths_preserve_roles_sign_and_signed_width() {
         let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
         let programs = Programs::prepare(&numeric).unwrap();
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS52");
+        assert_eq!(&wire[..4], b"BS53");
         assert_eq!(wire[115] & 4, 4);
         for subtract in [false, true] {
             let op = if subtract { 19 } else { 18 };
@@ -215,7 +215,7 @@ fn absolute_address_evidence_has_a_separate_four_slot_role() {
         let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
         let programs = Programs::prepare(&numeric).unwrap();
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS52");
+        assert_eq!(&wire[..4], b"BS53");
         assert_eq!(wire[114], 4, "excluded index class is published once");
         assert_eq!(wire[115] & 16, 16);
         assert_eq!(programs.absolute_class, Some(3));

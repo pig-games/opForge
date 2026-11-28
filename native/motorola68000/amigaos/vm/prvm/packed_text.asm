@@ -307,8 +307,10 @@ typed
 	move.w #EXPRESSION, Span.Kind(a2)
 	cmpi.l #BEGIN, d5
 	bls.w nameType
+	cmpi.l #PTEXT, d5
+	beq.w stringType
 	cmpi.l #TEXT, d5
-	bcc.w stringType
+	bcc.w valueType
 	cmpi.l #TABLE, d5
 	beq.w firstString
 	cmpi.l #ESCAPE, d5
@@ -329,6 +331,8 @@ firstString
 escapeType
 	tst.l d7
 	beq.w stringType
+valueType
+	; Computed text/null operands retain their exact expression span.
 	tst.l d1
 	beq.w typeDone
 stringType

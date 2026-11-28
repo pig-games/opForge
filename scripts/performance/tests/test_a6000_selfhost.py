@@ -339,6 +339,8 @@ class HardwareCompletionTests(unittest.TestCase):
         package = bytearray(runner.PACKAGE_HEADER_BYTES)
         package[:4] = runner.PACKAGE_MAGIC
         package[62:64] = (10).to_bytes(2, "big")
+        struct.pack_into(">H", package, runner.BUILTIN_LEN_NAME_OFFSET, 5)
+        struct.pack_into(">H", package, runner.BUILTIN_SPLIT_NAME_OFFSET, 6)
         package[runner.NAMED_DS_DIRECTIVE_OFFSET:runner.NAMED_DS_DIRECTIVE_OFFSET + 2] = (4).to_bytes(2, "big")
 
         def append_aligned(data):
@@ -885,6 +887,11 @@ class HardwareCompletionTests(unittest.TestCase):
             (144, 4, 201, "member-binding table"),
             (168, 4, 13, "declaration"),
             (168, 4, 23, "declaration"),
+            (162, 2, 1, "head-policy"),
+            (runner.BUILTIN_LEN_NAME_OFFSET, 2, 6, "expression builtin IDs"),
+            (runner.BUILTIN_LEN_NAME_OFFSET, 2, 65535, "expression builtin IDs"),
+            (runner.BUILTIN_SPLIT_NAME_OFFSET, 2, 5, "expression builtin IDs"),
+            (runner.BUILTIN_SPLIT_NAME_OFFSET, 2, 65535, "expression builtin IDs"),
             (144, 4, 219, "member-binding table"),
             (148, 4, 6, "member-binding"),
             (148, 4, 0xFFFFFFFF, "member-binding table"),
@@ -917,7 +924,6 @@ class HardwareCompletionTests(unittest.TestCase):
                 (start, 4, 201, label),
                 (start, 4, 227, label),
                 (start + 4, 4, 0, label),
-                (start + 10, 2, 1, label),
             ])
         for header_offset, label in (
             (runner.STATEMENT_COMPILE_OFFSET, "statement-compile"),

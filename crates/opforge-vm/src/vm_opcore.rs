@@ -523,6 +523,7 @@ struct RuntimePortableExprEvalContext<'a> {
 fn asm_value_to_portable_expr_value(value: AsmValue) -> PortableExprValue {
     match value {
         AsmValue::Scalar(value) => PortableExprValue::Int(value),
+        AsmValue::String(bytes) => PortableExprValue::String(bytes),
         AsmValue::RelocatableScalar { value, provenance } => {
             PortableExprValue::RelocatableScalar { value, provenance }
         }
@@ -1019,6 +1020,7 @@ fn portable_expr_value_to_absolute_scalar(value: PortableExprValue) -> Result<i6
 fn portable_expr_value_to_asm_value(value: PortableExprValue) -> Result<AsmValue, String> {
     Ok(match value {
         PortableExprValue::Int(value) => AsmValue::Scalar(value),
+        PortableExprValue::String(bytes) => AsmValue::String(bytes),
         PortableExprValue::RelocatableScalar { value, provenance } => {
             AsmValue::RelocatableScalar { value, provenance }
         }
@@ -1077,9 +1079,11 @@ fn portable_expr_value_to_asm_value(value: PortableExprValue) -> Result<AsmValue
                 .into_iter()
                 .map(portable_expr_value_to_asm_value)
                 .collect::<Result<Vec<_>, _>>()?;
-            // Assembler lists still require scalar projections. Records and
-            // addresses qualify without flattening; nested lists do not.
-            if items.iter().any(|item| item.as_scalar().is_none()) {
+            // Preserve strings, records and addresses in flat assembler lists.
+            if items
+                .iter()
+                .any(|item| item.as_scalar().is_none() && !matches!(item, AsmValue::String(_)))
+            {
                 return Err("List items must have a scalar projection".into());
             }
             if items.iter().all(|item| matches!(item, AsmValue::Scalar(_))) {

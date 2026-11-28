@@ -1633,7 +1633,7 @@ fn run_listing_output_cases_with_packages<const N: usize>(
         assert!(oracle.listing[..title_end].starts_with(b"opForge Assembler v"));
         oracle.listing.splice(
             ..title_end,
-            b"opForge Assembler | native | BS52".iter().copied(),
+            b"opForge Assembler | native | BS53".iter().copied(),
         );
         oracle
     });

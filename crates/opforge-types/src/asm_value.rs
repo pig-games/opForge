@@ -18,6 +18,7 @@ pub enum ScalarProvenance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AsmValue {
     Scalar(i64),
+    String(Vec<u8>),
     RelocatableScalar {
         value: i64,
         provenance: ScalarProvenance,
@@ -154,6 +155,7 @@ impl AsmValue {
             | AsmValue::Record { .. }
             | AsmValue::Struct(_)
             | AsmValue::StructInstance(_) => None,
+            AsmValue::String(bytes) => Some(bytes.len()),
             AsmValue::Values(items) => Some(items.len()),
             AsmValue::List(items) => Some(items.len()),
             AsmValue::Range { start, end, step } => Some(range_len(*start, *end, *step)),
@@ -167,6 +169,7 @@ impl AsmValue {
     pub fn iter(&self) -> Option<AsmValueIter<'_>> {
         match self {
             AsmValue::Scalar(_)
+            | AsmValue::String(_)
             | AsmValue::RelocatableScalar { .. }
             | AsmValue::Record { .. }
             | AsmValue::Struct(_)
@@ -192,6 +195,7 @@ impl AsmValue {
             | AsmValue::Record { .. }
             | AsmValue::Struct(_)
             | AsmValue::StructInstance(_) => None,
+            AsmValue::String(bytes) => bytes.get(index).map(|byte| i64::from(*byte)),
             AsmValue::Values(items) => items.get(index).and_then(AsmValue::as_scalar),
             AsmValue::List(items) => items.get(index).copied(),
             AsmValue::Range { start, end, step } => {

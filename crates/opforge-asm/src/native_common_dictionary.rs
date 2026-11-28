@@ -75,10 +75,10 @@ fn append_cell(dictionary: &mut Vec<u8>, entry: &[u8]) -> Result<u16, String> {
 
 fn dictionary(capsule: &[u8]) -> Result<Vec<&[u8]>, String> {
     if !(HEADER_BYTES..=MAX_CAPSULE_BYTES).contains(&capsule.len())
-        || &capsule[..4] != b"BS52"
+        || &capsule[..4] != b"BS53"
         || field(capsule, BYTES) != capsule.len()
     {
-        return Err("invalid raw BS52 capsule".into());
+        return Err("invalid raw BS53 capsule".into());
     }
     let mut cursor = field(capsule, DICTIONARY);
     let end = field(capsule, TOKENIZER);
@@ -90,7 +90,7 @@ fn dictionary(capsule: &[u8]) -> Result<Vec<&[u8]>, String> {
         || end < cursor
         || count > (end - cursor) / 8
     {
-        return Err("invalid raw BS52 dictionary bounds".into());
+        return Err("invalid raw BS53 dictionary bounds".into());
     }
     let mut cells = Vec::with_capacity(count);
     for _ in 0..count {
@@ -99,7 +99,7 @@ fn dictionary(capsule: &[u8]) -> Result<Vec<&[u8]>, String> {
         cells.push(cell);
     }
     if cursor != end {
-        return Err("invalid raw BS52 dictionary extent".into());
+        return Err("invalid raw BS53 dictionary extent".into());
     }
     Ok(cells)
 }
@@ -109,11 +109,11 @@ fn read_cell(bytes: &[u8], offset: usize) -> Result<&[u8], String> {
         .get(offset..offset + 2)
         .map(|word| u16::from_be_bytes(word.try_into().unwrap()) as usize)
         .filter(|&length| length != 0)
-        .ok_or("invalid BS52 dictionary cell length")?;
+        .ok_or("invalid BS53 dictionary cell length")?;
     let end = offset + (6 + length).next_multiple_of(2);
     bytes
         .get(offset..end)
-        .ok_or_else(|| "truncated BS52 dictionary cell".into())
+        .ok_or_else(|| "truncated BS53 dictionary cell".into())
 }
 
 fn compact_capsule(
@@ -154,7 +154,7 @@ fn compact_capsule(
     let new_end = compact.len();
     compact.extend_from_slice(&raw[old_end..]);
     if compact.len() > MAX_COMPACT_CAPSULE_BYTES {
-        return Err("compact BS52 exceeds native capsule size bound".into());
+        return Err("compact BS53 exceeds native capsule size bound".into());
     }
     let compact_bytes = compact.len() as u32;
     set_field(&mut compact, BYTES, compact_bytes);
@@ -162,7 +162,7 @@ fn compact_capsule(
     for offset in PREPARATION_OFFSETS {
         let target = field(raw, offset);
         if !(old_end..raw.len()).contains(&target) {
-            return Err("invalid BS52 preparation plan offset".into());
+            return Err("invalid BS53 preparation plan offset".into());
         }
         set_field(&mut compact, offset, (new_end + target - old_end) as u32);
     }
@@ -191,10 +191,10 @@ fn digest(bytes: &[u8]) -> [u32; 2] {
 #[cfg(test)]
 pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<u8>, String> {
     if !(HEADER_BYTES..=MAX_COMPACT_CAPSULE_BYTES).contains(&compact.len())
-        || &compact[..4] != b"BS52"
+        || &compact[..4] != b"BS53"
         || field(compact, BYTES) != compact.len()
     {
-        return Err("invalid compact BS52 capsule".into());
+        return Err("invalid compact BS53 capsule".into());
     }
     let start = field(compact, DICTIONARY) & !(COMPACT_DICTIONARY as usize);
     if field(compact, DICTIONARY) & (COMPACT_DICTIONARY as usize) == 0
@@ -202,15 +202,15 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
         || start < HEADER_BYTES
         || start & 1 != 0
     {
-        return Err("invalid compact BS52 dictionary start".into());
+        return Err("invalid compact BS53 dictionary start".into());
     }
     let descriptor = compact
         .get(start..start + COMPACT_DESCRIPTOR_BYTES)
-        .ok_or("truncated compact BS52 descriptor")?;
+        .ok_or("truncated compact BS53 descriptor")?;
     if common_file.get(..4) != Some(b"BCM1")
         || common_file.get(4..COMMON_HEADER_BYTES) != Some(&descriptor[..COMMON_DESCRIPTOR_BYTES])
     {
-        return Err("compact BS52 uses a different BCM1 dictionary".into());
+        return Err("compact BS53 uses a different BCM1 dictionary".into());
     }
     let common = &common_file[COMMON_HEADER_BYTES..];
     let common_digest = [field(descriptor, 4) as u32, field(descriptor, 8) as u32];
@@ -225,17 +225,17 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
     let local_size = field(descriptor, COMMON_DESCRIPTOR_BYTES);
     let refs_start = start + COMPACT_DESCRIPTOR_BYTES;
     if local_size > DICTIONARY_LIMIT || local_size & 1 != 0 || compact_end >= compact.len() {
-        return Err("invalid compact BS52 local dictionary bounds".into());
+        return Err("invalid compact BS53 local dictionary bounds".into());
     }
     let refs = field(compact, DICTIONARY_COUNT)
         .checked_mul(2)
         .and_then(|count| compact.get(refs_start..refs_start.checked_add(count)?))
-        .ok_or("invalid compact BS52 reference bounds")?;
+        .ok_or("invalid compact BS53 reference bounds")?;
     let local_start = refs_start + refs.len();
     let local = compact
         .get(local_start..compact_end)
         .filter(|bytes| bytes.len() == local_size)
-        .ok_or("invalid compact BS52 local dictionary size")?;
+        .ok_or("invalid compact BS53 local dictionary size")?;
 
     let mut raw = compact[..start].to_vec();
     let mut common_cursor = 0;
@@ -248,20 +248,20 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
             (local, &mut local_cursor)
         };
         if usize::from(reference & !COMMON_REF) != *cursor {
-            return Err("compact BS52 dictionary references must consume cells in order".into());
+            return Err("compact BS53 dictionary references must consume cells in order".into());
         }
         let cell = read_cell(cells, *cursor)?;
         *cursor += cell.len();
         raw.extend_from_slice(cell);
     }
     if common_cursor != common.len() || local_cursor != local.len() {
-        return Err("compact BS52 dictionary did not consume all cells".into());
+        return Err("compact BS53 dictionary did not consume all cells".into());
     }
 
     let raw_end = raw.len();
     raw.extend_from_slice(&compact[compact_end..]);
     if raw.len() > MAX_CAPSULE_BYTES {
-        return Err("restored BS52 exceeds native capsule size bound".into());
+        return Err("restored BS53 exceeds native capsule size bound".into());
     }
     let raw_len = raw.len() as u32;
     set_field(&mut raw, BYTES, raw_len);
@@ -269,7 +269,7 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
     for offset in PREPARATION_OFFSETS {
         let target = field(compact, offset);
         if !(compact_end..compact.len()).contains(&target) {
-            return Err("invalid compact BS52 preparation plan offset".into());
+            return Err("invalid compact BS53 preparation plan offset".into());
         }
         set_field(&mut raw, offset, (raw_end + target - compact_end) as u32);
     }

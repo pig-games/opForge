@@ -249,7 +249,7 @@ fn seeded_catalog_preserves_pipeline_semantics_and_shared_wire_identity() {
         );
         let wire = prepare_package_with_name_seed(&core, resolved, &seed, &aliases).unwrap();
         assert_eq!(wire.names, seed);
-        assert_eq!(&wire.bytes[..4], b"BS52");
+        assert_eq!(&wire.bytes[..4], b"BS53");
         assert_eq!(wire_u16(&wire.bytes, 62) as usize, seed.len());
         let domain =
             u64::from_be_bytes(wire.bytes[NAME_DOMAIN..NAME_DOMAIN + 8].try_into().unwrap());

@@ -26,6 +26,8 @@ TYPED_LIST = 3
 ADDRESS_RECORD = 4
 STRUCT_TYPE = 5
 STRUCT_LITERAL = 6
+STRING = 7
+STRING_LIST = 8
 OK = 0
 MALFORMED = 1
 STORAGE = 2
@@ -61,6 +63,16 @@ CELL_BYTES = 16
 FIELD_BYTES = 20
 RECORD_BASE_BYTES = 24
 HEADER_BYTES = 8
+; String lists are flat transport records: Size includes header/table/padding,
+; followed by Count relative byte-offset/length pairs and Bytes decoded bytes.
+; Record.Count is Size for this kind, allowing header-only bounded sizing.
+StringList	.struct
+Kind	.long ?
+Size	.long ?
+Count	.long ?
+Bytes	.long ?
+.endstruct
+STRING_LIST_HEADER_BYTES = StringList.Bytes+4
 ELEMENT_BYTES = 8
 MAX_ELEMENTS = (memory.LIMIT-HEADER_BYTES)/ELEMENT_BYTES
 MAX_SECTION_ID = 32; scalar provenance uses zero=absolute, -1=unsafe
@@ -365,6 +377,287 @@ release	.block
 	rts
 	.bend  ; release
 
+; Store decoded bytes in a self-contained, aligned immutable descriptor.
+; A0=Owner,A1=bytes,D0=length. D0/CCR=status,D1=offset; others preserved.
+; Source may be inside the live arena; its offset is retained across growth.
+storeString	.block
+	movem.l d2-d7/a0-a3, -(sp)
+	move.l d0, d4
+	cmpi.l #memory.LIMIT-HEADER_BYTES, d4
+	bhi.w noSpace
+	movea.l a0, a2
+	movea.l a1, a3
+	lea Owner.Arena(a2), a1
+	bsr.w block
+	bne.w done
+	move.l memory.Block.Used(a1), d1
+	move.l d1, d0
+	andi.l #7, d0
+	bne.w invalid
+	move.l d4, d5
+	addi.l #HEADER_BYTES+7, d5
+	andi.l #$fffffff8, d5
+	move.l d1, d6
+	add.l d5, d6
+	bcs.w noSpace
+	cmpi.l #memory.LIMIT, d6
+	bhi.w noSpace
+	moveq #-1, d7
+	tst.l d4
+	beq.w reserve
+	move.l a3, d0
+	beq.w invalid
+	move.l d0, d2
+	add.l d4, d2
+	bcs.w invalid
+	move.l memory.Block.Pointer(a1), d3
+	cmp.l d3, d0
+	blo.w external
+	sub.l d3, d0
+	cmp.l memory.Block.Capacity(a1), d0
+	bhs.w reserve
+	move.l d0, d7
+	add.l d4, d0
+	bcs.w invalid
+	cmp.l d1, d0
+	bhi.w invalid
+	bra.w reserve
+external
+	cmp.l d3, d2
+	bhi.w invalid
+reserve
+	movea.l a1, a0
+	move.l d6, d0
+	jsr memory.reserve
+	tst.l d0
+	bne.w noSpace
+	movea.l memory.Block.Pointer(a0), a1
+	tst.l d7
+	bmi.w sourceReady
+	movea.l a1, a3
+	adda.l d7, a3
+sourceReady
+	adda.l d1, a1
+	move.l #STRING, (a1)+
+	move.l d4, (a1)+
+	subi.l #HEADER_BYTES, d5
+copy
+	tst.l d4
+	beq.w padding
+	move.b (a3)+, (a1)+
+	subq.l #1, d5
+	subq.l #1, d4
+	bra.w copy
+padding
+	tst.l d5
+	beq.w publish
+	clr.b (a1)+
+	subq.l #1, d5
+	bra.w padding
+publish
+	move.l d6, memory.Block.Used(a0)
+	moveq #OK, d0
+	bra.w done
+invalid
+	moveq #MALFORMED, d0
+	bra.w done
+noSpace
+	moveq #STORAGE, d0
+done
+	movem.l (sp)+, d2-d7/a0-a3
+	tst.l d0
+	rts
+	.bend  ; storeString
+
+; A0=Owner,D1=offset -> D0/CCR=status,A1=borrowed bytes,D1=length.
+; Other registers preserved. The byte view expires on arena growth/rewind.
+resolveString	.block
+	move.l d3, -(sp)
+	bsr.w view
+	bne.w done
+	cmpi.l #STRING, Record.Kind(a1)
+	bne.w bad
+	move.l Record.Count(a1), d1
+	lea HEADER_BYTES(a1), a1
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #MALFORMED, d0
+done
+	move.l (sp)+, d3
+	tst.l d0
+	rts
+	.bend  ; resolveString
+
+; A0=Owner,A1=external STRING Cells,D0=count,D1=source bytes.
+; D0/CCR=status,D2=offset; others preserved. One bounded arena reserve;
+; cell offsets survive growth and the resulting descriptor owns all bytes.
+storeStringList	.block
+	movem.l d1/d3-d7/a0-a6, -(sp)
+	movea.l a0, a2
+	movea.l a1, a3
+	move.l d0, d4
+	cmpi.l #(memory.LIMIT-STRING_LIST_HEADER_BYTES)/CELL_BYTES, d4
+	bhi.w noSpace
+	lsl.l #4, d0
+	cmp.l d1, d0
+	bhi.w invalid
+	move.l a3, d1
+	tst.l d0
+	beq.w sourceReady
+	tst.l d1
+	beq.w invalid
+	btst #0, d1
+	bne.w invalid
+	add.l d0, d1
+	bcs.w invalid
+	move.l Owner.Arena+memory.Block.Pointer(a2), d3
+	cmp.l d3, d1
+	bls.w sourceReady
+	add.l Owner.Arena+memory.Block.Capacity(a2), d3
+	move.l a3, d1
+	cmp.l d3, d1
+	blo.w invalid
+sourceReady
+	moveq #0, d3
+	move.l d4, d7
+	movea.l a3, a4
+measure
+	tst.l d7
+	beq.w measured
+	cmpi.l #STRING, Cell.Kind(a4)
+	bne.w invalid
+	tst.l Cell.High(a4)
+	bne.w invalid
+	tst.l Cell.Provenance(a4)
+	bne.w invalid
+	move.l Cell.Low(a4), d1
+	movea.l a2, a0
+	bsr.w resolveString
+	bne.w done
+	add.l d1, d3
+	bcs.w noSpace
+	cmpi.l #memory.LIMIT, d3
+	bhi.w noSpace
+	adda.w #CELL_BYTES, a4
+	subq.l #1, d7
+	bra.w measure
+measured
+	move.l d4, d5
+	lsl.l #3, d5
+	addi.l #STRING_LIST_HEADER_BYTES, d5
+	add.l d3, d5
+	bcs.w noSpace
+	addq.l #7, d5
+	andi.l #$fffffff8, d5
+	cmpi.l #memory.LIMIT, d5
+	bhi.w noSpace
+	lea Owner.Arena(a2), a1
+	move.l d3, -(sp)
+	bsr.w block
+	move.l (sp)+, d3
+	tst.l d0
+	bne.w done
+	move.l memory.Block.Used(a1), d2
+	move.l d2, d0
+	andi.l #7, d0
+	bne.w invalid
+	move.l d2, d6
+	add.l d5, d6
+	bcs.w noSpace
+	cmpi.l #memory.LIMIT, d6
+	bhi.w noSpace
+	movea.l a1, a0
+	move.l d6, d0
+	jsr memory.reserve
+	tst.l d0
+	bne.w noSpace
+	movea.l memory.Block.Pointer(a0), a4
+	adda.l d2, a4
+	move.l #STRING_LIST, Record.Kind(a4)
+	move.l d5, Record.Count(a4)
+	move.l d4, StringList.Count(a4)
+	move.l d3, StringList.Bytes(a4)
+	lea STRING_LIST_HEADER_BYTES(a4), a5
+	movea.l a5, a6
+	move.l d4, d0
+	lsl.l #3, d0
+	adda.l d0, a6
+	move.l d4, d7
+copyField
+	tst.l d7
+	beq.w padding
+	move.l Cell.Low(a3), d1
+	movea.l a2, a0
+	bsr.w resolveString
+	bne.w done
+	move.l a6, d0
+	sub.l a4, d0
+	move.l d0, (a5)+
+	move.l d1, (a5)+
+copyBytes
+	tst.l d1
+	beq.w nextField
+	move.b (a1)+, (a6)+
+	subq.l #1, d1
+	bra.w copyBytes
+nextField
+	adda.w #CELL_BYTES, a3
+	subq.l #1, d7
+	bra.w copyField
+padding
+	movea.l a4, a5
+	adda.l d5, a5
+clear
+	cmpa.l a5, a6
+	bhs.w publish
+	clr.b (a6)+
+	bra.w clear
+publish
+	move.l d6, Owner.Arena+memory.Block.Used(a2)
+	moveq #OK, d0
+	bra.w done
+invalid
+	moveq #MALFORMED, d0
+	bra.w done
+noSpace
+	moveq #STORAGE, d0
+done
+	movem.l (sp)+, d1/d3-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; storeStringList
+
+; A0=Owner,D0=descriptor offset,D1=index. D0/CCR=status,D2=STRING offset.
+; Other registers preserved. Materializes one selected field in the same arena.
+stringListGet	.block
+	movem.l d1/d3-d4/a1, -(sp)
+	move.l d1, d4
+	move.l d0, d1
+	bsr.w view
+	bne.w done
+	cmpi.l #STRING_LIST, Record.Kind(a1)
+	bne.w invalid
+	cmp.l StringList.Count(a1), d4
+	bhs.w outOfRange
+	lsl.l #3, d4
+	move.l STRING_LIST_HEADER_BYTES+4(a1, d4.l), d0
+	move.l STRING_LIST_HEADER_BYTES(a1, d4.l), d1
+	adda.l d1, a1
+	bsr.w storeString
+	move.l d1, d2
+	bra.w done
+outOfRange
+	moveq #BOUNDS, d0
+	bra.w done
+invalid
+	moveq #MALFORMED, d0
+done
+	movem.l (sp)+, d1/d3-d4/a1
+	tst.l d0
+	rts
+	.bend  ; stringListGet
+
 ; A0=Owner,A1=external scalar pairs,D0=count,D1=source bytes.
 ; D0/CCR=status,D2=offset on success; others preserved. Source must not alias
 ; Arena. One reserve precedes all writes; empty lists do not read the source.
@@ -492,7 +785,7 @@ copyRecord	.block
 	beq.w invalid
 	cmpi.l #LIST, d7
 	beq.w kindReady
-	cmpi.l #STRUCT_LITERAL, d7
+	cmpi.l #STRING_LIST, d7
 	bhi.w invalid
 kindReady
 	move.l d0, d4
@@ -529,6 +822,8 @@ separate
 	adda.l d1, a1
 	cmp.l Record.Kind(a1), d7
 	bne.w invalid
+	cmpi.l #STRING, d7
+	beq.w stringRecord
 	cmpi.l #TYPED_LIST, d7
 	bhs.w typedRecord
 	cmpi.l #RANGE, d7
@@ -545,15 +840,35 @@ separate
 	move.l d4, d1
 	bsr.w appendList
 	bra.w done
+stringRecord
+	bsr.w descriptorBytes
+	bne.w done
+	cmp.l d4, d2
+	bhi.w invalid
+	move.l Record.Count(a1), d0
+	lea HEADER_BYTES(a1), a1
+	bsr.w storeString
+	move.l d1, d2
+	bra.w done
 typedRecord
 	bsr.w descriptorBytes
 	bne.w done
 	cmp.l d4, d2
 	bhi.w invalid
+	cmpi.l #STRING_LIST, d7
+	beq.w stringListRecord
 	cmpi.l #STRUCT_TYPE, d7
 	blo.w typedShapeReady
 	bsr.w validateStruct
 	bne.w done
+stringListRecord
+	cmpi.l #STRING_LIST, d7
+	bne.w typedShapeReady
+	bsr.w validateStringList
+	bne.w done
+	move.l d2, d6
+	movea.l a1, a2
+	bra.w typedAllocate
 typedShapeReady
 	move.l d2, d6
 	movea.l a1, a2
@@ -649,8 +964,18 @@ compoundLength	.block
 	beq.w rangeValue
 	cmpi.l #ADDRESS_RECORD, Record.Kind(a1)
 	beq.w invalid
+	cmpi.l #STRING_LIST, Record.Kind(a1)
+	beq.w stringListLength
+	cmpi.l #STRING, Record.Kind(a1)
+	beq.w length
 	cmpi.l #STRUCT_TYPE, Record.Kind(a1)
 	bhs.w invalid
+	bra.w length
+stringListLength
+	move.l StringList.Count(a1), d1
+	moveq #0, d2
+	bra.w done
+length
 	move.l Record.Count(a1), d1
 	moveq #0, d2
 	bra.w done
@@ -676,6 +1001,8 @@ compoundGet	.block
 	beq.w rangeValue
 	cmpi.l #ADDRESS_RECORD, Record.Kind(a1)
 	beq.w invalid
+	cmpi.l #STRING, Record.Kind(a1)
+	bhs.w invalid
 	tst.l d4
 	bne.w outOfBounds
 	cmp.l Record.Count(a1), d2
@@ -758,6 +1085,10 @@ equalRecord	.block
 	beq.w structLiteral
 	lea HEADER_BYTES(a1), a1
 	lea HEADER_BYTES(a2), a2
+	cmpi.l #STRING_LIST, d5
+	beq.w stringListBytes
+	cmpi.l #STRING, d5
+	beq.w bytes
 	cmpi.l #TYPED_LIST, d5
 	beq.w cells
 	cmpi.l #ADDRESS_RECORD, d5
@@ -765,6 +1096,19 @@ equalRecord	.block
 	; Legacy lists still compare their scalar64 pairs in stored order.
 	add.l d4, d4
 	bra.w words
+stringListBytes
+	subq.l #HEADER_BYTES, d4
+bytes
+	tst.l d4
+	beq.w good
+	tst.l d7
+	beq.w bad
+	subq.l #1, d7
+	move.b (a1)+, d3
+	cmp.b (a2)+, d3
+	bne.w bad
+	subq.l #1, d4
+	bra.w bytes
 structType
 	lea StructRecord.Nominal(a1), a1
 	lea StructRecord.Nominal(a2), a2
@@ -867,7 +1211,7 @@ equalCell	.block
 	move.l Cell.Kind(a1), d3
 	cmp.l Cell.Kind(a2), d3
 	bne.w bad
-	cmpi.l #STRUCT_LITERAL, d3
+	cmpi.l #STRING_LIST, d3
 	bhi.w bad
 	move.l Cell.Provenance(a1), d0
 	cmp.l Cell.Provenance(a2), d0
@@ -929,7 +1273,7 @@ setKind	.block
 	movem.l d1-d3/a0-a2, -(sp)
 	cmp.l Owner.Count(a0), d1
 	bhs.w outOfBounds
-	cmpi.l #STRUCT_LITERAL, d2
+	cmpi.l #STRING_LIST, d2
 	bhi.w invalid
 	movea.l a0, a2
 	lea Owner.Kinds(a0), a1
@@ -978,7 +1322,7 @@ getKind	.block
 	beq.w good
 	movea.l memory.Block.Pointer(a1), a1
 	move.b 0(a1, d1.l), d2
-	cmpi.l #STRUCT_LITERAL, d2
+	cmpi.l #STRING_LIST, d2
 	bhi.w invalid
 good
 	moveq #OK, d0
@@ -1061,6 +1405,10 @@ view	.block
 	bhi.w bad
 	movea.l memory.Block.Pointer(a1), a1
 	adda.l d1, a1
+	cmpi.l #STRING_LIST, Record.Kind(a1)
+	beq.w typedRecord
+	cmpi.l #STRING, Record.Kind(a1)
+	beq.w typedRecord
 	cmpi.l #RANGE, Record.Kind(a1)
 	beq.w rangeRecord
 	cmpi.l #TYPED_LIST, Record.Kind(a1)
@@ -1094,6 +1442,13 @@ typedRecord
 	bcs.w bad
 	cmp.l Owner.Arena+memory.Block.Used(a0), d3
 	bhi.w bad
+	cmpi.l #STRING_LIST, Record.Kind(a1)
+	bne.w notStringList
+	bsr.w validateStringList
+	bra.w done
+notStringList
+	cmpi.l #STRING, Record.Kind(a1)
+	beq.w typedReady
 	cmpi.l #STRUCT_TYPE, Record.Kind(a1)
 	blo.w typedReady
 	bsr.w validateStruct
@@ -1116,6 +1471,69 @@ done
 	rts
 	.bend  ; view
 
+	.priv
+; A1=complete bounded STRING_LIST descriptor. D0/CCR=status; others kept.
+; Require canonical contiguous spans and zero alignment padding, so copying
+; and equality need neither pointer relocation nor recursive child traversal.
+validateStringList	.block
+	movem.l d1-d5/a2, -(sp)
+	move.l Record.Count(a1), d5
+	cmpi.l #STRING_LIST_HEADER_BYTES, d5
+	blo.w bad
+	move.l StringList.Count(a1), d1
+	move.l d5, d2
+	subi.l #STRING_LIST_HEADER_BYTES, d2
+	lsr.l #3, d2
+	cmp.l d2, d1
+	bhi.w bad
+	move.l d1, d2
+	lsl.l #3, d2
+	addi.l #STRING_LIST_HEADER_BYTES, d2
+	move.l d2, d3
+	add.l StringList.Bytes(a1), d3
+	bcs.w bad
+	cmp.l d5, d3
+	bhi.w bad
+	move.l d3, d4
+	addq.l #7, d4
+	andi.l #$fffffff8, d4
+	cmp.l d5, d4
+	bne.w bad
+	lea STRING_LIST_HEADER_BYTES(a1), a2
+span
+	tst.l d1
+	beq.w spansReady
+	cmp.l (a2)+, d2
+	bne.w bad
+	add.l (a2)+, d2
+	bcs.w bad
+	cmp.l d3, d2
+	bhi.w bad
+	subq.l #1, d1
+	bra.w span
+spansReady
+	cmp.l d3, d2
+	bne.w bad
+	movea.l a1, a2
+	adda.l d3, a2
+padding
+	cmp.l d5, d3
+	bhs.w good
+	tst.b (a2)+
+	bne.w bad
+	addq.l #1, d3
+	bra.w padding
+good
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #MALFORMED, d0
+done
+	movem.l (sp)+, d1-d5/a2
+	tst.l d0
+	rts
+	.bend  ; validateStringList
+
 ; A1=header already bounded to8bytes. D0/CCR=status,D2=aligned record bytes.
 ; Others preserved. Structural sizing only; callers validate extent and cells.
 	.pub
@@ -1125,6 +1543,10 @@ done
 descriptorBytes	.block
 	move.l d3, -(sp)
 	move.l Record.Count(a1), d2
+	cmpi.l #STRING_LIST, Record.Kind(a1)
+	beq.w stringListSize
+	cmpi.l #STRING, Record.Kind(a1)
+	beq.w stringSize
 	cmpi.l #LIST, Record.Kind(a1)
 	beq.w scalarListSize
 	cmpi.l #RANGE, Record.Kind(a1)
@@ -1141,6 +1563,20 @@ descriptorBytes	.block
 	bhi.w bad
 	mulu.w #FIELD_BYTES, d2
 	addi.l #STRUCT_BASE_BYTES, d2
+	bra.w aligned
+stringListSize
+	cmpi.l #STRING_LIST_HEADER_BYTES, d2
+	blo.w bad
+	cmpi.l #memory.LIMIT, d2
+	bhi.w bad
+	move.l d2, d3
+	andi.l #7, d3
+	bne.w bad
+	bra.w good
+stringSize
+	cmpi.l #memory.LIMIT-HEADER_BYTES, d2
+	bhi.w bad
+	addi.l #HEADER_BYTES, d2
 	bra.w aligned
 typeSize
 	cmpi.l #(memory.LIMIT-STRUCT_BASE_BYTES)/STRUCT_FIELD_BYTES, d2

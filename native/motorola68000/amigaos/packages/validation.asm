@@ -1,5 +1,5 @@
 ; @opforge-owner: opforge.packages.validation
-; Shared structural boundary for embedded and external BS52 packages.
+; Shared structural boundary for embedded and external BS53 packages.
 ; Checks identity, regions and table records. Preparation policy validation is
 ; delegated to its shared VM owner; runtime engines retain execution bounds.
 	.module opforge.packages.validation
@@ -40,7 +40,7 @@ DICTIONARY_RANGE_BYTES = DictionaryRange.Offset+4
 DICTIONARY_WORK_BYTES = 2*DICTIONARY_RANGE_BYTES
 	.pub
 	.section code, kind=code
-; A0=BS52 bytes,D0=readable length,A1=optional expected canonical NUL key.
+; A0=BS53 bytes,D0=readable length,A1=optional expected canonical NUL key.
 ; D0/CCR=status. Preserves all other registers; no allocation or mutation.
 ; Readable length is trusted; every package read stays inside that span.
 ; Success admits one immutable full capsule to preparation and tokenizer setup;
@@ -96,6 +96,11 @@ validateWithCommon	.block
 	move.w package.Header.BuiltinLenName(a4), d0
 	cmp.w package.Header.NameCount(a4), d0
 	bhs.w bad
+	move.w package.Header.BuiltinSplitName(a4), d1
+	cmp.w package.Header.NameCount(a4), d1
+	bhs.w bad
+	cmp.w d0, d1
+	beq.w bad
 	move.w package.Header.DsDirective(a4), d0
 	cmp.w package.Header.NameCount(a4), d0
 	bhs.w bad
@@ -204,7 +209,7 @@ candidateTables
 	moveq #0, d0
 	move.w (a3), d0
 	beq.w candidateBounds
-	bsr.w diagnosticTemplate
+	bsr.w validateMessageTemplate
 	bne.w bad
 candidateBounds
 	move.l #package.HEADER_BYTES, d3
@@ -223,7 +228,7 @@ candidateLoop
 	moveq #0, d0
 	move.w package.Row.Diagnostic(a3), d0
 	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a3)
-	bne.w diagnosticReference
+	bne.w messageReference
 	tst.w d0
 	beq.w bad
 	cmpi.b #package.DIAGNOSTIC_SHAPE, package.Row.Shape(a3)
@@ -236,16 +241,16 @@ candidateLoop
 	bhi.w bad
 	move.w package.Row.TableProgram(a3), d1
 	cmpi.w #$ffff, d1
-	beq.w diagnosticReference
+	beq.w messageReference
 	andi.w #$7fff, d1
 	cmpi.w #package.DIAGNOSTIC_TUPLE_SECOND*256+package.OPERAND_LIMIT-1, d1
 	bhi.w bad
 	cmpi.b #package.OPERAND_LIMIT, d1
 	bhs.w bad
-diagnosticReference
+messageReference
 	tst.w d0
 	beq.w roleReserved
-	bsr.w diagnosticTemplate
+	bsr.w validateMessageTemplate
 	bne.w bad
 roleReserved
 	tst.w package.Row.RoleReserved(a3)
@@ -443,8 +448,6 @@ textNames
 	movea.l a4, a2
 	jsr state.validate
 	bne.w bad
-	tst.w package.Header.DeclarationReserved(a4)
-	bne.w bad
 	move.l package.Header.DeclarationPlan(a4), d0
 	btst #0, d0
 	bne.w bad
@@ -606,17 +609,25 @@ dictionaryCpuArgument
 dictionaryBuiltin
 	btst #package.DICTIONARY_BUILTIN_BIT, package.DictionaryEntry.Roles(a3)
 	beq.w dictionaryNext
+	moveq #0, d1
 	cmp.w package.Header.BuiltinLenName(a4), d0
+	beq.w builtinRole
+	cmp.w package.Header.BuiltinSplitName(a4), d0
 	bne.w bad
+	moveq #1, d1
+builtinRole
 	tst.b package.DictionaryEntry.Qualifier(a3)
 	bne.w bad
-	addq.l #1, a5
+	move.l a5, d0
+	bset d1, d0
+	bne.w bad
+	movea.l d0, a5
 dictionaryNext
 	subq.l #1, d6
 	bra.w dictionaryLoop
 tokenizer
 	move.l a5, d0
-	cmpi.l #1, d0
+	cmpi.l #3, d0
 	bne.w bad
 	; Validate a direct dictionary's start even when there are no entries.
 	move.l package.Header.Dictionary(a4), d0
@@ -782,7 +793,7 @@ known
 	.bend  ; qualifierKnown
 ; D0=one-based value diagnostic offset,A4=capsule. Validate both templates
 ; entirely inside the retained runtime region. Preserve row cursor and bounds.
-diagnosticTemplate	.block
+validateMessageTemplate	.block
 	movem.l d1-d4/a3, -(sp)
 	cmpi.l #3, d0
 	blo.w bad
@@ -817,7 +828,7 @@ done
 	movem.l (sp)+, d1-d4/a3
 	tst.l d0
 	rts
-	.bend  ; diagnosticTemplate
+	.bend  ; validateMessageTemplate
 ; D0=table offset,D2=count,D1=record bytes. D0/CCR=status,A3=table.
 table	.block
 	cmpi.l #COUNT_LIMIT, d2

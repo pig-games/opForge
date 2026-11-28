@@ -94,6 +94,7 @@ syntaxMode
 inputs
 	move.l (a3)+, compiler.Request.StepBudget(a0)
 	move.l #LEN_NAME_ID, compiler.Request.LenName(a0)
+	move.l #-1, compiler.Request.SplitName(a0)
 	move.l #Payload, compiler.Request.Output(a0)
 	move.l #CompilerScratch, compiler.Request.Scratch(a0)
 	move.l #compiler.SCRATCH_BYTES, compiler.Request.ScratchBytes(a0)

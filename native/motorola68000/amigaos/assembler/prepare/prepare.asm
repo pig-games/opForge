@@ -1103,7 +1103,21 @@ expression
 	movea.l a0, a1
 	adda.l d6, a1
 	movem.l d4/d7/a1, -(sp)
+	cmpi.w #textGrammar.TEXT, TextResults+loop_abi.PRVM_TEXT_ACTION
+	beq.w stringValue
+	cmpi.w #textGrammar.NULL, TextResults+loop_abi.PRVM_TEXT_ACTION
+	bne.w scalarValue
+stringValue
+	tst.w UNFOLDED(a6)
+	beq.w ordinaryValue
+	jsr expression.compileValueUnfolded
+	bra.w valueCompiled
+ordinaryValue
+	jsr expression.compileValue
+	bra.w valueCompiled
+scalarValue
 	bsr.w compile
+valueCompiled
 	move.l d0, d1
 	movem.l (sp)+, d4/d7/a1
 	tst.l d1

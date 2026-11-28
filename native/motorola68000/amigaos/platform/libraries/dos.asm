@@ -3,7 +3,9 @@
 	.module amigaos.dos
 	.pub
 	.include "dos_declarations.i"
+	.include "dos_calls.i"
 	.section library_bases, kind=bss
-Base	.res long, 1  ; caller stores the open library or device base
+Base
+BaseSlot	.res long, 1  ; storage shared with the public Base label
 	.endsection
 	.endmodule

@@ -6,18 +6,60 @@ The modules have no opForge runtime dependencies.
 
 | Module | Interface |
 | --- | --- |
-| `amigaos.exec` | ExecBase, vectors, memory flags, and inline `openLibrary`, `closeLibrary`, `allocMem`, and `freeMem` segments |
-| `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib`, `DateStamp` and a public `base` slot |
+| `amigaos.exec` | ExecBase, vectors, memory flags, and function helpers such as `openLibrary`, `availMem`, and `openDevice` |
+| `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib`, `DateStamp`, a public `base` slot, and function helpers such as `open`, `write`, and `close` |
 | `amigaos.dos.interface` | DOS declarations for callers that already own their library base pointer |
-| `amigaos.timer` | `ReadEClock`, the EClock unit and request size, and `EClockVal` |
+| `amigaos.timer` | The `readEClock` helper, the EClock unit and request size, `EClockVal`, and a public `base` slot |
 | `amigaos.calls` | The `.call` macro for modules that export a base and vector offsets |
 
 ```sh
 opforge app.asm -M native/motorola68000/amigaos/platform/libraries
 ```
 
-The `amigaos.exec` segments load ExecBase into `A6`. `.exec.openLibrary`
-accepts positional and named arguments.
+## Calling functions
+
+Each helper expands inline to argument setup and a library-vector `jsr`.
+Pass assembler operands positionally or use `name=value` to supply just the
+ones you need. Omitted arguments use the registers already set by the caller.
+The helper loads explicit operands in signature order, then loads the library
+base into `A6`. If a source operand depends on a register the helper would
+overwrite earlier, set up the registers yourself and omit those arguments.
+
+Exec helpers load the system base from address 4 by default. DOS and timer
+helpers load their module's `base` slot by default. Pass `base=a6` to keep
+using the base already in `A6`, or pass another operand such as `base=a5`.
+
+```asm
+    .use amigaos.exec as exec
+    .use amigaos.dos as dos
+    .use amigaos.timer as clock
+
+    ; With a successful DOS OpenLibrary result in D0.
+    move.l d0, dos.base
+    .dos.output
+    .dos.write file=d0, buffer=#message, length=#messageLength, base=a6
+
+    .exec.availMem flags=#0
+
+    ; The caller has opened timer.device and saved its base in clock.base.
+    lea sample, a0
+    .clock.readEClock
+
+    .exec.closeLibrary library=dos.base
+    clr.l dos.base
+```
+
+`exec.base` names address 4, where the system stores ExecBase. Select the
+`library_bases` BSS section in a Hunk output that uses `dos.base` or
+`clock.base`, or map it into another selected BSS section.
+Align a `dos.Fib` passed to `.dos.examine` or `.dos.exNext` to `dos.FIB_ALIGNMENT`.
+See [exec.asm](exec.asm), [dos_calls.i](dos_calls.i), and [timer.asm](timer.asm)
+for all signatures, ABI registers, and results.
+
+## Opening a library
+
+`.exec.openLibrary` accepts a library name string and numeric version and
+revision arguments.
 
 ```asm
     .exec.openLibrary "dos", 37
@@ -31,38 +73,9 @@ If supplied, `revision` is checked when the library version matches the
 requested version. A newer version satisfies the request. Check `D0` for a
 nonzero base before saving it. Each successful open has a matching close.
 
-`.exec.allocMem` takes the size in `D0` and a combination of `exec.MEMF_*`
-flags in `D1`. It returns the address or zero in `D0`. To release the block
-with `.exec.freeMem`, pass its address in `A1` and its size in `D0`.
+## Calling a vector directly
 
-Import `call` and pass the library's import alias and the vector name. The
-macro emits a `movea.l` from the module's public `base` into `A6`, followed
-by a `jsr` through that vector. Set the arguments and read the results
-according to the library's calling convention.
-Each call reloads `A6`, so calls to different open libraries can interleave.
-
-```asm
-    .use amigaos.exec as exec
-    .use amigaos.dos as dos
-    .use amigaos.calls (call)
-
-    ; After a successful OpenLibrary for dos.library, save its returned base.
-    move.l d0, dos.base
-    .call dos, OUTPUT
-
-    moveq #0, d1
-    .call exec, AVAIL_MEM
-
-    movea.l dos.base, a1
-    .exec.closeLibrary
-    clr.l dos.base
-```
-
-`exec.base` names address 4, where the system stores ExecBase. For DOS and timer, the caller
-stores the open base in `dos.base` or `timer.base`. Select the
-`library_bases` BSS section in a Hunk output that uses those slots, or map it
-into another selected BSS section. A project library can use `.call` too by
-exporting a `base` slot and its vector constants.
-
-When passing a `dos.Fib` to
-`Examine` or `ExNext`, align the buffer to `dos.FIB_ALIGNMENT`.
+Import `call` from `amigaos.calls` for generic calls such as `.call dos, OUTPUT`.
+The macro loads the imported module's `base` into `A6` and jumps through the
+given vector. The caller sets up the function's arguments. A project library
+can use the same macro by exporting a `base` slot and its vector constants.

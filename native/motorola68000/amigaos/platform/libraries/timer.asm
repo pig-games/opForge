@@ -15,7 +15,22 @@ E_CLOCK_BYTES = EClockVal.Low+4
 deviceName	.segment
 	.byte "timer.device", 0
 	.endsegment
+
+; A0=destination EClockVal. Returns D0=ticks per second.
+readEClock	.segment destination=a0, base=default
+	.if ".{destination}" != "a0"
+	movea.l .destination, a0
+	.endif
+	.if ".{base}" == "default"
+	movea.l amigaos.timer.BaseSlot, a6
+	.elseif ".{base}" != "a6"
+	movea.l .base, a6
+	.endif
+	jsr amigaos.timer.READ_ECLOCK(a6)
+	.endsegment
+
 	.section library_bases, kind=bss
-Base	.res long, 1  ; caller stores the open library or device base
+Base
+BaseSlot	.res long, 1  ; storage shared with the public Base label
 	.endsection
 	.endmodule

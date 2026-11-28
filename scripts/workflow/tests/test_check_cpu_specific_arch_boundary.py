@@ -68,6 +68,18 @@ class CpuSpecificArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(findings, [])
 
+    def test_segment_parameter_exception_stays_inside_its_definition(self):
+        findings = self.scan_native(
+            "open .segment base=4.w\n"
+            "\tmovea.l .base, a6\n"
+            "\t.endsegment\n"
+            "\tmovea.l .base, a6\n"
+            "movea .segment operand\n"
+            "\t.ends\n",
+            terms=("movea",),
+        )
+        self.assertEqual([finding.line for finding in findings], [4, 5])
+
     def test_macro_parameters_do_not_hide_definitions_or_data(self):
         findings = self.scan_native(
             "LEVEL .macro tighter, block, byte, word\n"

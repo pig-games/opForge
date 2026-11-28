@@ -37,3 +37,6 @@
   module also provides inline `allocMem` and `freeMem` segments.
 - `.exec.openLibrary` accepts optional `lib`, `version`, and `revision`
   arguments. A bare name such as `"dos"` expands to `"dos.library"`.
+- Exec, DOS, and timer modules expose function-level helpers with optional
+  positional and named operands. Omitted arguments use the ABI registers.
+  Pass `base=a6` to reuse the current base register.

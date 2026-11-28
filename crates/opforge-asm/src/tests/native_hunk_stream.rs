@@ -894,6 +894,7 @@ const OPEN_LIBRARY_CALLS: &str = r#".module main
     .exec.openLibrary
     .exec.openLibrary "dos", 37
     .exec.openLibrary revision=2
+    .exec.openLibrary base=a6
     rts
 .endsection
 .output "call.hunk", format=hunk, sections=code
@@ -923,20 +924,52 @@ fn explicit_library_calls() -> String {
             "movea.l dos.base, a6\n    jsr dos.OUTPUT(a6)",
         )
         .replace(
-            ".call clock, READ_ECLOCK",
+            ".dos.output",
+            "movea.l dos.base, a6\n    jsr dos.OUTPUT(a6)",
+        )
+        .replace(
+            ".dos.open #stamp, #dos.MODE_OLD_FILE",
+            "move.l #stamp, d1\n    move.l #dos.MODE_OLD_FILE, d2\n    movea.l dos.base, a6\n    jsr dos.OPEN(a6)",
+        )
+        .replace(
+            ".dos.write length=#20, base=a6, buffer=a0",
+            "move.l a0, d2\n    move.l #20, d3\n    jsr dos.WRITE(a6)",
+        )
+        .replace(
+            ".dos.read file=(a2), buffer=4(a3), length=#20, base=a5",
+            "move.l (a2), d1\n    move.l 4(a3), d2\n    move.l #20, d3\n    movea.l a5, a6\n    jsr dos.READ(a6)",
+        )
+        .replace(
+            ".dos.dateStamp #stamp",
+            "move.l #stamp, d1\n    movea.l dos.base, a6\n    jsr dos.DATE_STAMP(a6)",
+        )
+        .replace(
+            ".clock.readEClock base=a6, destination=a2",
+            "movea.l a2, a0\n    jsr clock.READ_ECLOCK(a6)",
+        )
+        .replace(
+            ".clock.readEClock",
             "movea.l clock.base, a6\n    jsr clock.READ_ECLOCK(a6)",
         )
         .replace(
-            ".call exec, AVAIL_MEM",
-            "movea.l exec.base, a6\n    jsr exec.AVAIL_MEM(a6)",
+            ".exec.allocMem flags=#exec.MEMF_CLEAR, bytes=#64",
+            "move.l #64, d0\n    move.l #exec.MEMF_CLEAR, d1\n    movea.l 4.w, a6\n    jsr exec.ALLOC_MEM(a6)",
         )
         .replace(
-            ".exec.allocMem",
-            "movea.l exec.BASE_ADDRESS.w, a6\n    jsr exec.ALLOC_MEM(a6)",
+            ".exec.freeMem address=d0, base=a6",
+            "movea.l d0, a1\n    jsr exec.FREE_MEM(a6)",
         )
         .replace(
-            ".exec.freeMem",
-            "movea.l exec.BASE_ADDRESS.w, a6\n    jsr exec.FREE_MEM(a6)",
+            ".exec.availMem flags=#0",
+            "move.l #0, d1\n    movea.l 4.w, a6\n    jsr exec.AVAIL_MEM(a6)",
+        )
+        .replace(
+            ".exec.openDevice flags=#0, unit=#clock.UNIT_ECLOCK, name=a2, request=a3, base=a6",
+            "movea.l a2, a0\n    move.l #clock.UNIT_ECLOCK, d0\n    movea.l a3, a1\n    move.l #0, d1\n    jsr exec.OPEN_DEVICE(a6)",
+        )
+        .replace(
+            ".exec.closeLibrary library=dos.base",
+            "movea.l dos.base, a1\n    movea.l 4.w, a6\n    jsr exec.CLOSE_LIBRARY(a6)",
         )
 }
 
@@ -977,6 +1010,7 @@ close
 done
     .bend"#,
         )
+        .replace(".exec.openLibrary base=a6", "jsr -552(a6)")
         .replace(".exec.openLibrary", "movea.l 4.w, a6\n    jsr -552(a6)")
 }
 
@@ -1010,6 +1044,7 @@ fn amigaos_library_calls_match_explicit_instructions_fs_uae() {
         &[
             "calls.asm",
             "dos.asm",
+            "dos_calls.i",
             "dos_declarations.i",
             "exec.asm",
             "timer.asm",

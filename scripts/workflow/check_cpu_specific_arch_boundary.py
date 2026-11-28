@@ -151,9 +151,8 @@ WARNING_ONLY_TERMS = {
 
 
 NATIVE_ASM_EXTENSIONS = {".asm", ".s"}
-NATIVE_DEFINITION_DIRECTIVES = {".block", ".macro", ".struct", ".union"}
+NATIVE_DEFINITION_DIRECTIVES = {".block", ".macro", ".segment", ".struct", ".union"}
 NATIVE_STORAGE_DIRECTIVES = {".word", ".long", ".dword", ".quad", ".res", ".fill"}
-NATIVE_CONTEXT_DIRECTIVES = {".module", ".namespace", ".section", ".segment"}
 NATIVE_DATA_DIRECTIVE_RE = re.compile(r"^\s*(?:\.(?:ascii|asciz|byte|string|text)|dc\.[bwl])\b", re.IGNORECASE)
 NATIVE_CONTEXT_DIRECTIVE_RE = re.compile(
     r"^\s*(?P<directive>\.(?:module|namespace|section|segment))\s+(?P<name>[^\s,]+)",
@@ -488,7 +487,7 @@ def scan_native_asm_file(
 
     violations: list[Violation] = []
     pending_data_label: tuple[str, bool] | None = None
-    macro_parameters: list[set[str]] = []
+    template_parameters: list[set[str]] = []
 
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
         line = strip_asm_comment(raw_line)
@@ -531,9 +530,9 @@ def scan_native_asm_file(
             )
             continue
 
-        if stripped.lower() == ".endmacro":
-            if macro_parameters:
-                macro_parameters.pop()
+        if stripped.lower() in {".endmacro", ".endsegment", ".ends"}:
+            if template_parameters:
+                template_parameters.pop()
             pending_data_label = None
             continue
 
@@ -541,23 +540,23 @@ def scan_native_asm_file(
         if definition_match:
             directive = definition_match.group("directive").lower()
             operand_tail = line[definition_match.end("directive"):].lstrip()
-            # A declared macro parameter in operand position is not a directive;
+            # A declared template parameter in operand position is not a directive;
             # a following operand operator, comma, or indexed-address suffix
             # continues the operand.
-            # Keep real definitions and data directives scanned, even inside macros.
+            # Keep real definitions and data directives scanned inside templates.
             if (
                 line[0].isspace()
-                and macro_parameters
-                and directive[1:] in macro_parameters[-1]
+                and template_parameters
+                and directive[1:] in template_parameters[-1]
                 and (not operand_tail or operand_tail.startswith((",", "(", "+", "-")))
                 and directive not in NATIVE_DEFINITION_DIRECTIVES | NATIVE_STORAGE_DIRECTIVES
                 and not NATIVE_DATA_DIRECTIVE_RE.match(directive)
             ):
                 pending_data_label = None
                 continue
-            if directive == ".macro":
+            if directive in {".macro", ".segment"}:
                 parameters = line[definition_match.end("directive"):]
-                macro_parameters.append({
+                template_parameters.append({
                     match.group(1).lower()
                     for parameter in parameters.split(",")
                     if (match := re.match(r"\s*([A-Za-z_][\w]*)", parameter))

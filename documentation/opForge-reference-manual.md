@@ -1365,7 +1365,10 @@ argument and result registers. When finished, pass the base to
 `CloseLibrary`. The supplied lifecycle code shares one base across opens
 and defers an expunge until the last caller closes it. For callers,
 the [AmigaOS source modules](../native/motorola68000/amigaos/platform/libraries/README.md)
-provide named vectors and inline open and close segments.
+provide named vectors and inline function helpers such as `.exec.openLibrary`,
+`.dos.write`, and `.clock.readEClock` when timer is imported as `clock`.
+Omit arguments that are already in their ABI registers. Pass `base=a6`
+when `A6` already holds the selected library or device base.
 
 Select a library module as a build root to emit its `.library`. The Rust CLI
 can assemble the library and its caller in one invocation by selecting both

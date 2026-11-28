@@ -171,13 +171,14 @@ Report	.res REPORT_STORAGE_BYTES
 	.endstruct
 SESSION_BYTES = Session.Report+REPORT_STORAGE_BYTES
 	.priv
-; A6 is always Session inside this module, including across DOS calls.
-cacheDos	.macro vector
+; Borrow the session's DOS base for a call, then restore the session in A6.
+enterDos	.segment
 	move.l a6, -(sp)
 	movea.l Session.Config+Settings.Dos(a6), a6
-	jsr .vector(a6)
+	.endsegment
+leaveDos	.segment
 	movea.l (sp)+, a6
-.endmacro
+	.endsegment
 	.section code, kind=code
 	.priv
 	.include "incremental_configuration.i"

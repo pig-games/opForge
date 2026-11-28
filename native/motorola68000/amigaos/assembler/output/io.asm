@@ -33,7 +33,7 @@ write	.block
 	bne.w bad
 	move.l Frame.Path(a5), d1
 	move.l #dos.MODE_NEW_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	tst.l d0
 	beq.w bad
 	move.l d0, d4
@@ -65,14 +65,14 @@ fixed
 	bne.w closeBad
 finishFile
 	move.l d4, d1
-	jsr dos.CLOSE(a6)
+	.dos.close
 	tst.l d0
 	beq.w bad
 	moveq #0, d0
 	bra.w done
 closeBad
 	move.l d4, d1
-	jsr dos.CLOSE(a6)
+	.dos.close
 bad
 	moveq #1, d0
 done
@@ -109,16 +109,16 @@ scan
 	clr.b -1(a2)
 	move.l sp, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	tst.l d0
 	bne.w release
 	move.l sp, d1
-	jsr dos.CREATE_DIR(a6)
+	.dos.createDir
 	tst.l d0
 	beq.w bad
 release
 	move.l d0, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	move.b #'/', -1(a2)
 	bra.w scan
 good
@@ -142,7 +142,7 @@ loop
 	move.l d4, d1
 	move.l d5, d2
 	move.l d6, d3
-	jsr dos.WRITE(a6)
+	.dos.write
 	tst.l d0
 	ble.w bad
 	cmp.l d6, d0

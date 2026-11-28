@@ -49,7 +49,7 @@ clearLineState
 	lea args.State.Input(a4), a0
 	move.l a0, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	move.l d0, LineState+lines.State.Handle
 	beq.w failed
 	lea Request, a0
@@ -173,7 +173,7 @@ cleanup
 	move.l LineState+lines.State.Handle, d1
 	beq.w restore
 	movea.l LineState+lines.State.Dos, a6
-	jsr dos.CLOSE(a6)
+	.dos.close
 	clr.l LineState+lines.State.Handle
 restore
 	move.l SavedBudget, tkstate.TkvmStepBudget

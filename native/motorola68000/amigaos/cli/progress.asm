@@ -124,7 +124,7 @@ tick	.block
 	lea Frame.Stamp(a5), a0
 	move.l a0, d1
 	movea.l Frame.DosBase(a5), a6
-	jsr dos.DATE_STAMP(a6)
+	.dos.dateStamp
 	lea Frame.Stamp(a5), a0
 	move.l dos.DateStamp.Days(a0), d2
 	mulu.l #MINUTES_DAY, d2
@@ -189,8 +189,7 @@ copy
 ; Clobbers D0-D3/A0-A1/A6/CCR; preserves A3/A5.
 emit	.block
 	suba.l a1, a1
-	movea.l exec.BASE_ADDRESS.w, a6
-	jsr exec.FIND_TASK(a6)
+	.exec.findTask
 	tst.l d0
 	beq.w done
 	movea.l d0, a0
@@ -204,7 +203,7 @@ handle
 	move.l a3, d3
 	sub.l d2, d3
 	movea.l Frame.DosBase(a5), a6
-	jsr dos.WRITE(a6)
+	.dos.write
 done
 	rts
 	.bend  ; emit

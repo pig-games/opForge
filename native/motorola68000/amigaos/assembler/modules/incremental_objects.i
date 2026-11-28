@@ -72,10 +72,14 @@ _invalidateModuleCache	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	pea Session.MetaPath(a6)
 	move.l (sp)+, d1
-	.cacheDos dos.DELETE
+	.enterDos
+	.dos.deleteFile
+	.leaveDos
 	tst.l d0
 	bne.w good
-	.cacheDos dos.IOERR
+	.enterDos
+	.dos.ioErr
+	.leaveDos
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
 good

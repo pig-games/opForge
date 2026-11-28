@@ -525,21 +525,21 @@ walkDirectory	.block
 	lea Directory.Path(a4), a0
 	move.l a0, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	tst.l d0
 	beq.w fail
 	move.l d0, d6
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
 	move.l a0, d2
-	jsr dos.EXAMINE(a6)
+	.dos.examine
 	tst.l d0
 	beq.w unlockBad
 next
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
 	move.l a0, d2
-	jsr dos.EX_NEXT(a6)
+	.dos.exNext
 	tst.l d0
 	beq.w endEntries
 	lea Directory.Fib+dos.Fib.Name(a4), a1
@@ -589,16 +589,16 @@ descend
 	bne.w unlockBad
 	bra.w next
 endEntries
-	jsr dos.IOERR(a6)
+	.dos.ioErr
 	cmpi.l #dos.NO_MORE_ENTRIES, d0
 	bne.w unlockBad
 	move.l d6, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	moveq #0, d0
 	bra.w done
 unlockBad
 	move.l d6, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 fail
 	moveq #1, d0
 done

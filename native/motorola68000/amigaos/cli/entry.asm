@@ -33,7 +33,7 @@ start	.block
 supportedHost
 .endif
 	movea.l d0, a6
-	jsr dos.GET_ARG_STR(a6)
+	.dos.getArgStr
 	tst.l d0
 	bne.w tail
 	move.l #EmptyArgs, d0
@@ -139,7 +139,7 @@ version
 	move.l #VersionText, d1
 information
 	movea.l DosBase, a6
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bsr.w closeDos
 	moveq #0, d0
 	bra.w done
@@ -154,7 +154,7 @@ missingTarget
 	bra.w error
 error
 	movea.l DosBase, a6
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bsr.w closeDos
 unavailable
 	moveq #20, d0

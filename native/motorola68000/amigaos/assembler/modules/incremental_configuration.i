@@ -195,11 +195,15 @@ access
 	pea cfg.Source.Path(a2)
 	move.l (sp)+, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	.cacheDos dos.OPEN
+	.enterDos
+	.dos.open
+	.leaveDos
 	tst.l d0
 	beq.w positionsBad
 	move.l d0, d1
-	.cacheDos dos.CLOSE
+	.enterDos
+	.dos.close
+	.leaveDos
 	tst.l d0
 	beq.w positionsBad
 	addq.l #1, d6
@@ -389,18 +393,24 @@ _configurationFiles	.block
 	movea.l d0, a4
 	move.l Session.Config+Settings.Directory(a6), d1
 	moveq #-2, d2
-	.cacheDos dos.LOCK
+	.enterDos
+	.dos.lock
+	.leaveDos
 	move.l d0, d7
 	beq.w frameBad
 	move.l d7, d1
 	move.l a4, d2
-	.cacheDos dos.EXAMINE
+	.enterDos
+	.dos.examine
+	.leaveDos
 	tst.l d0
 	beq.w unlockBad
 next
 	move.l d7, d1
 	move.l a4, d2
-	.cacheDos dos.EX_NEXT
+	.enterDos
+	.dos.exNext
+	.leaveDos
 	tst.l d0
 	beq.w end
 	tst.l dos.Fib.EntryType(a4)
@@ -454,16 +464,22 @@ digit
 	addi.l #CONFIGURATION_NAME_BYTES, Session.ConfigurationFiles+memory.Block.Used(a6)
 	bra.w next
 end
-	.cacheDos dos.IOERR
+	.enterDos
+	.dos.ioErr
+	.leaveDos
 	cmpi.l #dos.NO_MORE_ENTRIES, d0
 	bne.w unlockBad
 	move.l d7, d1
-	.cacheDos dos.UNLOCK
+	.enterDos
+	.dos.unLock
+	.leaveDos
 	lea CONFIGURATION_FIB_FRAME_BYTES(sp), sp
 	bra.w good
 unlockBad
 	move.l d7, d1
-	.cacheDos dos.UNLOCK
+	.enterDos
+	.dos.unLock
+	.leaveDos
 frameBad
 	clr.l Session.ConfigurationFiles+memory.Block.Used(a6)
 	lea CONFIGURATION_FIB_FRAME_BYTES(sp), sp

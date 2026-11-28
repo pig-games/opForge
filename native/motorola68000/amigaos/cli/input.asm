@@ -294,17 +294,17 @@ outputBaseBad
 inspect	.block
 	move.l a0, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	tst.l d0
 	beq.w fail
 	move.l d0, d7
 	move.l d0, d1
 	lea 4(sp), a2
 	move.l a2, d2
-	jsr dos.EXAMINE(a6)
+	.dos.examine
 	move.l d0, d6
 	move.l d7, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	tst.l d6
 	beq.w fail
 	moveq #OK, d0

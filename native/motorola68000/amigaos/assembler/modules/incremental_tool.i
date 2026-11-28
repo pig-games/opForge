@@ -14,7 +14,9 @@ _toolIdentity	.block
 	pea Session.ToolPath(a6)
 	move.l (sp)+, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	.cacheDos dos.OPEN
+	.enterDos
+	.dos.open
+	.leaveDos
 	move.l d0, d7
 	beq.w release
 	move.l #$811c9dc5, d5
@@ -23,7 +25,9 @@ next
 	move.l d7, d1
 	move.l memory.Block.Pointer(a5), d2
 	move.l #CACHE_TOOL_BUFFER_BYTES, d3
-	.cacheDos dos.READ
+	.enterDos
+	.dos.read
+	.leaveDos
 	tst.l d0
 	bmi.w closeBad
 	beq.w finish
@@ -36,7 +40,9 @@ next
 	bra.w next
 finish
 	move.l d7, d1
-	.cacheDos dos.CLOSE
+	.enterDos
+	.dos.close
+	.leaveDos
 	tst.l d0
 	beq.w release
 	move.l d5, Session.ToolInfo(a6)
@@ -45,7 +51,9 @@ finish
 	bra.w free
 closeBad
 	move.l d7, d1
-	.cacheDos dos.CLOSE
+	.enterDos
+	.dos.close
+	.leaveDos
 release
 	moveq #1, d7
 free

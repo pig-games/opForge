@@ -512,7 +512,7 @@ artifactsReady
 	beq.w warningsReady
 	movea.l DosBase, a6
 	move.l #WarningsFailure, d1
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 warningsReady
 	lea CacheSession, a0
@@ -522,17 +522,17 @@ warningsReady
 captureFailed
 	movea.l DosBase, a6
 	move.l #CaptureBackingFailure, d1
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 outputFailed
 	movea.l DosBase, a6
 	move.l #OutputFailure, d1
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 missingRecordOutput
 	movea.l DosBase, a6
 	move.l #GoFailure, d1
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 failed
 	tst.w AcquiredGraphPending
@@ -545,7 +545,7 @@ reportPreparationFailure
 	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+pages.State.Failure, PreparedStore+pages.State.LogicalUsed, Records+memory.Block.Used
 	movea.l DosBase, a6
 	move.l #PreparedStoreFailure, d1
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 captureStatus
 	move.l SourceAcquisition+acquisition.State.Captures+captures.State.Store+pages.State.Failure, d0
@@ -568,7 +568,7 @@ captureLeaseFailed
 	move.l #CaptureLeaseFailure, d1
 reportCaptureFailure
 	movea.l DosBase, a6
-	jsr dos.PUT_STR(a6)
+	.dos.putStr
 	bra.w cleanup
 sourceFailed
 	bsr.w reportFailure
@@ -702,7 +702,7 @@ loop
 	beq.w good
 	move.l d3, d4
 	move.l InputHandle, d1
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0
@@ -859,7 +859,7 @@ rootsDone
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w closeBad
 candidateCountReady
@@ -1155,7 +1155,7 @@ closeInput	.block
 	move.l InputHandle, d1
 	beq.w good
 	clr.l InputHandle
-	jsr dos.CLOSE(a6)
+	.dos.close
 	tst.l d0
 	beq.w bad
 good
@@ -1518,7 +1518,7 @@ complete
 	move.l InputHandle, d1
 	move.l #ManifestWord, d2
 	moveq #1, d3
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w bad
 adopt

@@ -363,12 +363,16 @@ _finish	.block
 	move.l Session.Misses(a6), d0
 	lea Session.Report+ReportLayout.Misses(a6), a0
 	bsr.w _hex
-	.cacheDos dos.OUTPUT
+	.enterDos
+	.dos.output
+	.leaveDos
 	move.l d0, d1
 	pea Session.Report(a6)
 	move.l (sp)+, d2
 	move.l #REPORT_BYTES, d3
-	.cacheDos dos.WRITE
+	.enterDos
+	.dos.write
+	.leaveDos
 release
 	bsr.w _releaseAttempt
 	lea Session.Invariant(a6), a0

@@ -8,7 +8,7 @@ The modules have no opForge runtime dependencies.
 | --- | --- |
 | `amigaos.exec` | ExecBase, vectors, memory flags, and function helpers such as `openLibrary`, `availMem`, and `openDevice` |
 | `amigaos.dos` | DOS vectors, file modes, process output fields, `Fib`, `DateStamp`, a public `base` slot, and function helpers such as `open`, `write`, and `close` |
-| `amigaos.dos.interface` | DOS declarations for callers that already own their library base pointer |
+| `amigaos.dos.interface` | DOS declarations and function helpers for callers that already own their library base pointer |
 | `amigaos.timer` | The `readEClock` helper, the EClock unit and request size, `EClockVal`, and a public `base` slot |
 | `amigaos.calls` | The `.call` macro for modules that export a base and vector offsets |
 
@@ -28,6 +28,9 @@ overwrite earlier, set up the registers yourself and omit those arguments.
 Exec helpers load the system base from address 4 by default. DOS and timer
 helpers load their module's `base` slot by default. Pass `base=a6` to keep
 using the base already in `A6`, or pass another operand such as `base=a5`.
+The `amigaos.dos.interface` helpers take their arguments from the ABI
+registers and call through the DOS base already in `A6`. This import has
+no library base storage.
 
 ```asm
     .use amigaos.exec as exec

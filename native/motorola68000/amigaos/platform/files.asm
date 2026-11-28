@@ -32,15 +32,15 @@ stamp	.block
 	movea.l a2, a6
 	move.l a0, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	move.l d0, d4
 	beq.w bad
 	move.l d4, d1
 	move.l a3, d2
-	jsr dos.EXAMINE(a6)
+	.dos.examine
 	move.l d0, d5
 	move.l d4, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	tst.l d5
 	beq.w bad
 	tst.l dos.Fib.EntryType(a3)
@@ -91,7 +91,7 @@ loadBounded	.block
 	bne.w bad
 	move.l a4, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	move.l d0, d7
 	beq.w bad
 	move.l memory.Block.Pointer(a5), d4
@@ -103,11 +103,11 @@ loadBounded	.block
 	lea 16(sp), a0
 	move.l a0, d2
 	moveq #1, d3
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w closeBad
 	move.l d7, d1
-	jsr dos.CLOSE(a6)
+	.dos.close
 	tst.l d0
 	beq.w bad
 	move.l d6, memory.Block.Used(a5)
@@ -115,7 +115,7 @@ loadBounded	.block
 	bra.w done
 closeBad
 	move.l d7, d1
-	jsr dos.CLOSE(a6)
+	.dos.close
 bad
 	moveq #1, d0
 done
@@ -200,14 +200,14 @@ temporary
 	bne.w bad
 	move.l sp, d1
 	move.l #dos.MODE_NEW_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	move.l d0, d7
 	beq.w bad
 	moveq #dos.WRITE, d0
 	bsr.w transfer
 	move.l d0, d6
 	move.l d7, d1
-	jsr dos.CLOSE(a6)
+	.dos.close
 	tst.l d0
 	beq.w discard
 	tst.l d6
@@ -226,23 +226,23 @@ temporary
 	bra.w publish
 replace
 	move.l a4, d1
-	jsr dos.DELETE(a6)
+	.dos.deleteFile
 	tst.l d0
 	bne.w publish
-	jsr dos.IOERR(a6)
+	.dos.ioErr
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w discard
 publish
 	move.l sp, d1
 	move.l a4, d2
-	jsr dos.RENAME(a6)
+	.dos.rename
 	tst.l d0
 	beq.w discard
 	moveq #0, d0
 	bra.w done
 discard
 	move.l sp, d1
-	jsr dos.DELETE(a6)
+	.dos.deleteFile
 bad
 	moveq #1, d0
 done
@@ -298,24 +298,24 @@ component
 	clr.b (a4)
 	move.l a3, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	tst.l d0
 	bne.w examine
-	jsr dos.IOERR(a6)
+	.dos.ioErr
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
 	move.l a3, d1
-	jsr dos.CREATE_DIR(a6)
+	.dos.createDir
 	tst.l d0
 	beq.w bad
 examine
 	move.l d0, d7
 	move.l d7, d1
 	move.l a5, d2
-	jsr dos.EXAMINE(a6)
+	.dos.examine
 	move.l d0, d6
 	move.l d7, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	tst.l d6
 	beq.w bad
 	tst.l dos.Fib.EntryType(a5)
@@ -350,7 +350,7 @@ discardTemporary	.block
 	tst.l d0
 	bne.w bad
 	move.l a0, d1
-	jsr dos.DELETE(a6)
+	.dos.deleteFile
 	tst.l d0
 	beq.w bad
 good
@@ -370,14 +370,14 @@ absent	.block
 	move.l a0, -(sp)
 	move.l a0, d1
 	moveq #dos.READ_LOCK, d2
-	jsr dos.LOCK(a6)
+	.dos.lock
 	tst.l d0
 	beq.w missing
 	move.l d0, d1
-	jsr dos.UNLOCK(a6)
+	.dos.unLock
 	bra.w bad
 missing
-	jsr dos.IOERR(a6)
+	.dos.ioErr
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
 	moveq #0, d0

@@ -887,6 +887,20 @@ fn check_exec_library_on_native(name: &str, source: &[u8], command: &str) {
 
 const LIBRARY_CALL_SOURCE: &str = include_str!("../../tests/fixtures/amigaos_library_call.asm");
 const AMIGAOS_MODULES: &str = "native/motorola68000/amigaos/platform/libraries";
+const BORROWED_DOS_CALLS: &str = r#".module main
+.cpu 68000
+.use amigaos.dos.interface as dos
+.section code, kind=code
+    move.l a6, -(sp)
+    movea.l a5, a6
+    .dos.output
+    .dos.write
+    movea.l (sp)+, a6
+    rts
+.endsection
+.output "call.hunk", format=hunk, sections=code
+.endmodule
+"#;
 const OPEN_LIBRARY_CALLS: &str = r#".module main
 .cpu 68000
 .use amigaos.exec as exec
@@ -973,6 +987,12 @@ fn explicit_library_calls() -> String {
         )
 }
 
+fn explicit_borrowed_dos_calls() -> String {
+    BORROWED_DOS_CALLS
+        .replace(".dos.output", "jsr dos.OUTPUT(a6)")
+        .replace(".dos.write", "jsr dos.WRITE(a6)")
+}
+
 fn explicit_open_library_calls() -> String {
     OPEN_LIBRARY_CALLS
         .replace(
@@ -1023,6 +1043,13 @@ fn amigaos_library_calls_match_explicit_instructions() {
 }
 
 #[test]
+fn amigaos_borrowed_dos_calls_match_explicit_instructions() {
+    let root = scratch();
+    let expected = assemble_library_call(&root.0, &explicit_borrowed_dos_calls());
+    assert_eq!(assemble_library_call(&root.0, BORROWED_DOS_CALLS), expected);
+}
+
+#[test]
 fn amigaos_open_library_arguments_match_explicit_instructions() {
     let root = scratch();
     let expected = assemble_library_call(&root.0, &explicit_open_library_calls());
@@ -1048,6 +1075,21 @@ fn amigaos_library_calls_match_explicit_instructions_fs_uae() {
             "dos_declarations.i",
             "exec.asm",
             "timer.asm",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn amigaos_borrowed_dos_calls_match_explicit_instructions_fs_uae() {
+    check_amigaos_calls_fs_uae(
+        "amigaos-borrowed-dos-calls",
+        BORROWED_DOS_CALLS,
+        &explicit_borrowed_dos_calls(),
+        &[
+            "dos_interface.asm",
+            "dos_declarations.i",
+            "dos_borrowed_calls.i",
         ],
     );
 }

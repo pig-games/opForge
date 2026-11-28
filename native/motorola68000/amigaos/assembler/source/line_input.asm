@@ -83,7 +83,7 @@ refill
 	move.l State.Capacity(a2), d3
 	movea.l State.Dos(a2), a6
 	.MEMORY_INPUT_READ
-	jsr dos.READ(a6)
+	.dos.read
 	move.l d0, d4
 	movem.l (sp)+, d1-d3/a0-a1
 	tst.l d4

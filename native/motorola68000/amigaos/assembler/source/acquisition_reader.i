@@ -285,14 +285,14 @@ openPath	.block
 	move.l #dos.MODE_OLD_FILE, d2
 	move.l a6, -(sp)
 	movea.l State.Settings+Request.Dos(a6), a6
-	jsr dos.OPEN(a6)
+	.dos.open
 	movea.l (sp)+, a6
 	rts
 	.bend  ; openPath
 closeHandle	.block
 	move.l a6, -(sp)
 	movea.l State.Settings+Request.Dos(a6), a6
-	jsr dos.CLOSE(a6)
+	.dos.close
 	movea.l (sp)+, a6
 	rts
 	.bend  ; closeHandle

@@ -151,7 +151,7 @@ file
 	beq.w invalid
 	movea.l Frame.DosBase(a5), a6
 	move.l #dos.MODE_OLD_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	tst.l d0
 	beq.w missing
 	move.l d0, Frame.Handle(a5)
@@ -211,7 +211,7 @@ copyHeader
 	move.l #EndByte, d2
 	moveq #1, d3
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w invalid
 closeCapsule
@@ -448,13 +448,13 @@ nextEntry
 	move.l Frame.Handle(a5), d1
 	moveq #0, d2
 	moveq #dos.SEEK_END, d3
-	jsr dos.SEEK(a6)
+	.dos.seek
 	tst.l d0
 	bmi.w ioFailure
 	move.l Frame.Handle(a5), d1
 	move.l d4, d2
 	moveq #dos.SEEK_START, d3
-	jsr dos.SEEK(a6)
+	.dos.seek
 	tst.l d0
 	bmi.w ioFailure
 	cmp.l d5, d0  ; Seek returns the position before seeking
@@ -535,7 +535,7 @@ open
 	move.l #Path, d1
 	move.l #dos.MODE_OLD_FILE, d2
 	movea.l Frame.DosBase(a5), a6
-	jsr dos.OPEN(a6)
+	.dos.open
 	tst.l d0
 	beq.w missing
 	move.l d0, Frame.Handle(a5)
@@ -568,7 +568,7 @@ open
 	move.l #EndByte, d2
 	moveq #1, d3
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w allocatedRejected
 	bsr.w close
@@ -654,7 +654,7 @@ loop
 	move.l d3, d4
 	move.l Frame.Handle(a5), d1
 	.MEMORY_COUNTER_INC Frame.ReadCalls(a5)
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0
@@ -678,7 +678,7 @@ close	.block
 	beq.w done
 	clr.l Frame.Handle(a5)
 	movea.l Frame.DosBase(a5), a6
-	jsr dos.CLOSE(a6)
+	.dos.close
 done
 	rts
 	.bend  ; close

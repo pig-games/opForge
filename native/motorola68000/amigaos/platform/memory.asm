@@ -137,7 +137,7 @@ optionalFastBytes	.block
 	movem.l d1/a0-a1/a6, -(sp)
 	movea.l exec.BASE_ADDRESS.w, a6
 	moveq #exec.MEMF_FAST, d1
-	jsr exec.AVAIL_MEM(a6)
+	.exec.availMem base=a6
 	subi.l #FAST_HEADROOM, d0
 	bcc.w done
 	moveq #0, d0

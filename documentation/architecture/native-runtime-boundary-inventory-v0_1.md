@@ -107,11 +107,10 @@ stream fails. No notification packet or path-change comparison remains. Its
 origin map retains registration/rebinding; its author path remains real
 resolution input.
 `amigaos.dos.interface.Fib` is the shared directory-entry layout for source
-acquisition and cache invalidation. Native callers already own their open DOS
-base pointers and import the declaration-only interface. That lets private module
-preparation publish those definitions without replaying the base storage in the
-root frontend. The `amigaos.dos` module supplies the same declarations and the
-`base` slot used by `.call`.
+acquisition and cache invalidation. Native callers own their open DOS base
+pointers and use the interface's inline helpers after loading the pointer
+into `A6`. The interface has no base storage to replay in the root frontend.
+The `amigaos.dos` module also supplies a `base` slot for its default calls.
 
 The reviewed sources preserve package ownership of CPU/family semantics and
 shared handling of generic directives. Each VM has its own consolidated v1

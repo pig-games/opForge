@@ -73,7 +73,7 @@ read
 	move.l a0, d2
 	move.l #IO_BYTES, d3
 	.MEMORY_INPUT_READ
-	jsr dos.READ(a6)
+	.dos.read
 	movea.l (sp)+, a6
 	tst.l d0
 	bmi.w bad

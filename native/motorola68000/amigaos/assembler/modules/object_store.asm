@@ -203,7 +203,7 @@ read	.block
 	lea Context.Final(a5), a0
 	move.l a0, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	move.l d0, Context.File(a5)
 	beq.w bad
 	moveq #dos.READ, d7
@@ -212,7 +212,7 @@ read	.block
 	move.l Context.File(a5), d1
 	move.l sp, d2
 	moveq #1, d3
-	jsr dos.READ(a6)
+	.dos.read
 	tst.l d0
 	bne.w failed
 	bsr.w closeFile
@@ -256,25 +256,25 @@ readRange	.block
 	lea Context.Final(a5), a0
 	move.l a0, d1
 	move.l #dos.MODE_OLD_FILE, d2
-	jsr dos.OPEN(a6)
+	.dos.open
 	move.l d0, Context.File(a5)
 	beq.w bad
 	move.l d0, d1
 	moveq #0, d2
 	moveq #1, d3
-	jsr dos.SEEK(a6)
+	.dos.seek
 	cmpi.l #-1, d0
 	beq.w failed
 	move.l Context.File(a5), d1
 	moveq #0, d2
 	moveq #-1, d3
-	jsr dos.SEEK(a6)
+	.dos.seek
 	cmp.l (sp), d0
 	bne.w failed
 	move.l Context.File(a5), d1
 	move.l 4(sp), d2
 	moveq #-1, d3
-	jsr dos.SEEK(a6)
+	.dos.seek
 	cmpi.l #-1, d0
 	beq.w failed
 	moveq #dos.READ, d7
@@ -420,7 +420,7 @@ closeFile	.block
 	move.l Context.File(a5), d1
 	beq.w good
 	clr.l Context.File(a5)
-	jsr dos.CLOSE(a6)
+	.dos.close
 	tst.l d0
 	beq.w bad
 good

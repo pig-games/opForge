@@ -17,48 +17,66 @@ _begin	.block
 	bne.w bad
 	move.l #Empty, d1
 	moveq #dos.READ_LOCK, d2
-	.cacheDos dos.LOCK
+	.enterDos
+	.dos.lock
+	.leaveDos
 	move.l d0, d4
 	beq.w bad
 	move.l d4, d1
 	pea Session.WorkingPath(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos dos.NAME_FROM_LOCK
+	.enterDos
+	.dos.nameFromLock
+	.leaveDos
 	move.l d0, d5
 	move.l d4, d1
-	.cacheDos dos.UNLOCK
+	.enterDos
+	.dos.unLock
+	.leaveDos
 	tst.l d5
 	beq.w bad
 	pea Session.RootPath(a6)
 	move.l (sp)+, d1
 	moveq #dos.READ_LOCK, d2
-	.cacheDos dos.LOCK
+	.enterDos
+	.dos.lock
+	.leaveDos
 	move.l d0, d4
 	beq.w good
 	move.l d4, d1
 	pea Session.CanonicalRoot(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos dos.NAME_FROM_LOCK
+	.enterDos
+	.dos.nameFromLock
+	.leaveDos
 	move.l d0, d5
 	move.l d4, d1
-	.cacheDos dos.UNLOCK
+	.enterDos
+	.dos.unLock
+	.leaveDos
 	tst.l d5
 	beq.w good
 	pea Session.ToolName(a6)
 	move.l (sp)+, d1
 	move.l #PATH_BYTES, d2
-	.cacheDos dos.GET_PROGRAM_NAME
+	.enterDos
+	.dos.getProgramName
+	.leaveDos
 	tst.l d0
 	beq.w good  ; no reliable tool identity: safely compile without reuse
-	.cacheDos dos.GET_PROGRAM_DIR
+	.enterDos
+	.dos.getProgramDir
+	.leaveDos
 	move.l d0, d1
 	beq.w good
 	pea Session.ToolPath(a6)
 	move.l (sp)+, d2
 	move.l #PATH_BYTES, d3
-	.cacheDos dos.NAME_FROM_LOCK
+	.enterDos
+	.dos.nameFromLock
+	.leaveDos
 	tst.l d0
 	beq.w good
 	lea Session.ToolName(a6), a0
@@ -88,7 +106,9 @@ good
 	bra.w done
 bad
 	move.l #Unavailable, d1
-	.cacheDos dos.PUT_STR
+	.enterDos
+	.dos.putStr
+	.leaveDos
 	moveq #0, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6

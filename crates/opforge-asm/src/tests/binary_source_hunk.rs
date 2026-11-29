@@ -128,6 +128,16 @@ pub(crate) fn segments(bytes: &[u8]) -> Result<Vec<Segment<'_>>, &'static str> {
                         relocation_sites.push((offset, target));
                     }
                 },
+                0x3f0 => loop {
+                    let name_words = r.word()?;
+                    if name_words == 0 {
+                        break;
+                    }
+                    r.skip_words(name_words)?;
+                    if u64::from(r.word()?) > reserved {
+                        return Err("symbol outside segment");
+                    }
+                },
                 _ => return Err("unsupported or missing segment terminator"),
             }
         }

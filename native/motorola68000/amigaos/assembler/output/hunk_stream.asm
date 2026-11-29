@@ -39,6 +39,12 @@ STATE_FAILED = 10
 STATE_DEBUG = 11
 STATE_DEBUG_PAYLOAD = 12
 STATE_LIBRARY_INDEX = 13
+	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.linklib "opforge-hunk.lib", begin=opforge.assembler.output.hunk_stream.begin
+	.linklib "opforge-hunk.lib", beginLibrary=opforge.assembler.output.hunk_stream.beginLibrary
+	.linklib "opforge-hunk.lib", next=opforge.assembler.output.hunk_stream.next
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_stream_code, kind=code
 .else
@@ -404,4 +410,5 @@ done
 .endif
 Zeros	.long 0
 	.endsection
+.endif
 	.endmodule

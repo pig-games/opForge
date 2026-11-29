@@ -3,6 +3,11 @@
 	.module opforge.assembler.output.ordinal_sort
 	.cpu 68020
 	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.linklib "opforge-hunk.lib", sort=opforge.assembler.output.ordinal_sort.sort
+	.linklib "opforge-hunk.lib", sortLongPairsBySecond=opforge.assembler.output.ordinal_sort.sortLongPairsBySecond
+	.linklib "opforge-hunk.lib", listingSymbols=opforge.assembler.output.ordinal_sort.listingSymbols
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_sort_code, kind=code
 .else
@@ -309,4 +314,5 @@ done
 	rts
 	.bend  ; uppercase
 	.endsection
+.endif
 	.endmodule

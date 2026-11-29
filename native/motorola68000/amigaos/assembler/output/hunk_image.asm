@@ -36,6 +36,11 @@ HUNK_RELOC32 = $3ec
 HUNK_END = $3f2
 STATUS_OK = 0
 STATUS_BAD = 1
+	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.linklib "opforge-hunk.lib", validate=opforge.assembler.output.hunk_image.validate
+	.linklib "opforge-hunk.lib", validateLibrary=opforge.assembler.output.hunk_image.validateLibrary
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_image_code, kind=code
 .else
@@ -250,4 +255,5 @@ done
 	.bend  ; countTarget
 
 	.endsection
+.endif
 	.endmodule

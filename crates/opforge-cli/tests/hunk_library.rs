@@ -174,7 +174,7 @@ fn assembly_links_source_declared_libraries() {
 
     const DECLARATION: &str =
         ".linklib \"modules/arith.lib\", answer=arith.answer, unused=arith.unused";
-    const MAIN: &str = ".module main\n.cpu 68020\n        {library}\n.section entry,kind=code\n jsr answer\n rts\n.endsection\n        .output \"main.hunk\", format=hunk, sections=entry, debug=full\n.endmodule\n";
+    const MAIN: &str = ".module main\n.cpu 68020\n        {library}\n.section entry,kind=code\n jsr answer\n rts\n .byte 0\nlocalPointer .long localPointer\n.endsection\n        .output \"main.hunk\", format=hunk, sections=entry, debug=full\n.endmodule\n";
     let write_main = |declaration: &str| {
         fs::write(
             root.join("main.asm"),
@@ -210,6 +210,23 @@ fn assembly_links_source_declared_libraries() {
         assert!(linked.status.success(), "{declaration}: {linked:?}");
         assert_eq!(fs::read(root.join("main.hunk")).unwrap(), app);
     }
+
+    // Internal odd-offset fixups pass through. The linker still must reject
+    // an odd-offset external addend it would have to patch.
+    fs::write(
+        root.join("main.asm"),
+        MAIN.replace("{library}", DECLARATION)
+            .replace("localPointer .long localPointer", ".long answer"),
+    )
+    .unwrap();
+    let unaligned_external = run(root, &["main.asm"]);
+    assert!(
+        !unaligned_external.status.success(),
+        "{unaligned_external:?}"
+    );
+    assert!(String::from_utf8_lossy(&unaligned_external.stderr)
+        .contains("Invalid Hunk link relocation"));
+    assert_eq!(fs::read(root.join("main.hunk")).unwrap(), app);
 
     write_main(&DECLARATION.replace("arith.answer", "arith.missing"));
     let missing = run(root, &["main.asm"]);

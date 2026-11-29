@@ -47,6 +47,11 @@ Unit	.long ?  ; borrowed archive.Unit pointer
 First	.long ?  ; final output ordinal, -1 before selection
 	.endstruct
 MEMBER_BYTES = Member.First+4
+	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.linklib "opforge-hunk.lib", build=opforge.assembler.output.hunk_link.build
+	.linklib "opforge-hunk.lib", release=opforge.assembler.output.hunk_link.release
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_link_code, kind=code
 .else
@@ -792,4 +797,5 @@ done
 	rts
 	.bend  ; symbolRow
 	.endsection
+.endif
 	.endmodule

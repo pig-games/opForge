@@ -29,6 +29,12 @@ Total	.long ?
 CONTEXT_BYTES = Context.Total+4
 MODE_LINE = $12
 MODE_FULL = $22
+	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.linklib "opforge-hunk.lib", append=opforge.assembler.output.hunk_debug.append
+	.linklib "opforge-hunk.lib", encode=opforge.assembler.output.hunk_debug.encode
+	.linklib "opforge-hunk.lib", compareRows=opforge.assembler.output.hunk_debug.compareRows
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_debug_code, kind=code
 .else
@@ -412,4 +418,5 @@ done
 	rts
 	.bend  ; compareNames
 	.endsection
+.endif
 	.endmodule

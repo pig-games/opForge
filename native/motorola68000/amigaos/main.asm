@@ -2,11 +2,20 @@
 	.module main
 	.cpu 68020
 	.use opforge.cli.entry as cli
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	.use opforge.assembler.output.hunk_archive as archive
+	.linklib "opforge-hunk.lib", readArchive=opforge.assembler.output.hunk_archive.read
+	.linklib "opforge-hunk.lib", releaseArchive=opforge.assembler.output.hunk_archive.release
+.endif
 	.section entry, kind=code
 	.pub
 ; AmigaDOS executable entry. Tail-call the Shell adapter with the build catalog.
 ; D0=exit code on return; preserves D2-D7/A2-A6 through cli.start.
 start	.block
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+	move.l #readArchive, archive.ReadTarget
+	move.l #releaseArchive, archive.ReleaseTarget
+.endif
 	lea Catalog, a0
 	jmp cli.start
 	.bend  ; start

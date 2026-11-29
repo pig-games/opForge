@@ -72,6 +72,26 @@ RefsStart	.long ?
 Record	.res RECORD_BYTES
 .endstruct
 CONTEXT_BYTES = Context.Record+RECORD_BYTES
+	.pub
+.ifdef OPFORGE_LINK_HUNK_SERVICES
+; The executable entry installs the linked addresses before entering the CLI.
+; This interface can still be compiled as an OFM for source preparation.
+	.section bss, kind=bss
+ReadTarget	.res long, 1
+ReleaseTarget	.res long, 1
+	.endsection
+	.section code, kind=code
+read	.block
+	move.l ReadTarget, -(sp)
+	rts
+	.bend  ; read
+
+release	.block
+	move.l ReleaseTarget, -(sp)
+	rts
+	.bend  ; release
+	.endsection
+.else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_archive_code, kind=code
 .else
@@ -1043,4 +1063,5 @@ done
 	rts
 	.bend  ; utf8
 	.endsection
+.endif
 	.endmodule

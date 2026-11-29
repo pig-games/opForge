@@ -662,7 +662,8 @@ fn native_linklib_matches_rust_fs_uae() {
     const DIRECT: &str = concat!(
         ".module main\n.cpu 68020\n.linklib \"lib/arith.lib\", answer=arith.answer, unused=arith.unused\n",
         ".section entry,kind=code\n jsr answer\n rts\n.endsection\n",
-        ".section pointers,kind=data\n .long answer\n.endsection\n",
+        // The internal data relocation at offset 5 passes through the linker.
+        ".section pointers,kind=data\n .long answer\n .byte 0\nlocalPointer .long localPointer\n.endsection\n",
         ".output \"app.hunk\",format=hunk,sections=entry,pointers\n.endmodule\n",
     );
     const BRIDGE: &str = concat!(

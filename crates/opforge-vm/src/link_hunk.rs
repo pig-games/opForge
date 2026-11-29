@@ -61,8 +61,10 @@ pub(crate) fn link_assembled_hunk(
             if !fixup.supports_hunk_reloc32()
                 || !fixup.source_section.eq_ignore_ascii_case(&segment.name)
                 || fixup.endian != EncodingEndian::Big
-                || fixup.offset & 1 != 0
                 || end.is_none_or(|end| end > segment.initialized_bytes.len())
+                // Existing section fixups pass through to HUNK_RELOC32. Only
+                // external addends are patched by the static linker.
+                || (matches!(fixup.target, OutputFixupTarget::External(_)) && fixup.offset & 1 != 0)
             {
                 return Err(ArtifactBuildError::new(
                     "Invalid Hunk link relocation",

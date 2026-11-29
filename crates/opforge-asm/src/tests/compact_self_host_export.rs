@@ -3,6 +3,7 @@
 //! export_compact_self_host_bundle -- --ignored --nocapture --test-threads=1
 //! Ships the native package tree. Self-host defaults to the external 68020 files. Set
 //! OPFORGE_COMPACT_EXPORT_NATIVE=1 for fresh full native qualification.
+//! OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE supplies the static link input.
 use super::*;
 use crate::fs_uae_smoke::{
     run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliExpectedArtifact,
@@ -152,6 +153,17 @@ fn export_bundle(failure_capture: bool) {
     let scratch = create_artifact_dir(&workspace, "compact-self-host-export").unwrap();
     let cleanup = EphemeralArtifactDir(scratch.clone());
     let dependencies = scratch.join("dependencies.d");
+    let hunk_services =
+        std::env::var_os("OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE").map(|input| {
+            let archive = scratch.join("opforge-hunk.lib");
+            fs::copy(input, &archive).expect("stage Hunk services archive");
+            archive
+        });
+    let release_defines = if hunk_services.is_some() {
+        vec!["OPFORGE_LINK_HUNK_SERVICES".to_owned()]
+    } else {
+        Vec::new()
+    };
     let instrumented = std::env::var("OPFORGE_COMPACT_EXPORT_INSTRUMENTED").as_deref() == Ok("1");
     let selection = |name| match std::env::var(name) {
         Err(std::env::VarError::NotPresent) => None,
@@ -195,12 +207,12 @@ fn export_bundle(failure_capture: bool) {
             source_root.to_string_lossy().into_owned(),
         ]);
     }
+    if hunk_services.is_some() {
+        args.extend(["-I".into(), scratch.to_string_lossy().into_owned()]);
+    }
     let cli = Cli::parse_from(args.clone());
     let mut config = validate_cli(&cli).expect("validate live release self-build");
-    assert!(
-        config.defines.is_empty(),
-        "release oracle requires no defines"
-    );
+    config.defines = release_defines.clone();
     config.out_dir = Some(scratch.clone());
     run_with_validated_cli_with_context(&cli, &config).unwrap_or_else(|error| {
         panic!(
@@ -210,6 +222,12 @@ fn export_bundle(failure_capture: bool) {
     });
     let oracle = fs::read(scratch.join("build/opforge")).unwrap();
     let allocation = hunk::allocation(&oracle).expect("strict release Hunk allocation");
+    if hunk_services.is_some() {
+        assert!(
+            allocation.segments > 4,
+            "expected linked Hunk services members"
+        );
+    }
     let dependency_text = fs::read_to_string(&dependencies).unwrap();
     let phase_only = std::env::var("OPFORGE_PHASE_ONLY").as_deref() == Ok("1");
     // Retain the established completion-failure snapshot without the dense work
@@ -234,7 +252,7 @@ fn export_bundle(failure_capture: bool) {
     // In particular, heap accounting does not require dense progress/failure
     // snapshots. Do not combine a define list with a preset profile.
     let configured_defines = std::env::var("OPFORGE_COMPACT_EXPORT_DEFINES").ok();
-    let bootstrap_defines: Vec<String> = if let Some(defines) = configured_defines {
+    let mut bootstrap_defines: Vec<String> = if let Some(defines) = configured_defines {
         assert!(
             instrumented && !hotspot_only && !capture_only && !phase_only && !binding_failure_only,
             "explicit defines require an instrumented export without a preset profile"
@@ -299,6 +317,7 @@ fn export_bundle(failure_capture: bool) {
     } else {
         Vec::new()
     };
+    bootstrap_defines.extend(release_defines.iter().cloned());
     let embedded_files = if let Some(build) = &package_build {
         assert_eq!(build.embedded_files.len(), 1);
         args[1] = build.cli_source_path.to_string_lossy().into_owned();
@@ -340,25 +359,18 @@ fn export_bundle(failure_capture: bool) {
             .split_whitespace()
             .map(|name| {
                 let path = PathBuf::from(name);
-                let (logical, origin) =
-                    if let Some(build) = package_build.as_ref().filter(|_| output_embedded) {
-                        if path == build.cli_source_path {
-                            (PathBuf::from(ENTRY), "configured_entry")
-                        } else if path == build.catalog_path {
-                            (PathBuf::from("catalog.i"), "generated_catalog")
-                        } else if path.starts_with(build.output_dir.join("embedded")) {
-                            (
-                                path.strip_prefix(&build.output_dir).unwrap().to_path_buf(),
-                                "package_asset",
-                            )
-                        } else {
-                            (
-                                path.strip_prefix(&source_root)
-                                    .expect("native source dependency")
-                                    .to_path_buf(),
-                                "native",
-                            )
-                        }
+                let (logical, origin) = if hunk_services.as_ref() == Some(&path) {
+                    (PathBuf::from("opforge-hunk.lib"), "hunk_services_archive")
+                } else if let Some(build) = package_build.as_ref().filter(|_| output_embedded) {
+                    if path == build.cli_source_path {
+                        (PathBuf::from(ENTRY), "configured_entry")
+                    } else if path == build.catalog_path {
+                        (PathBuf::from("catalog.i"), "generated_catalog")
+                    } else if path.starts_with(build.output_dir.join("embedded")) {
+                        (
+                            path.strip_prefix(&build.output_dir).unwrap().to_path_buf(),
+                            "package_asset",
+                        )
                     } else {
                         (
                             path.strip_prefix(&source_root)
@@ -366,7 +378,15 @@ fn export_bundle(failure_capture: bool) {
                                 .to_path_buf(),
                             "native",
                         )
-                    };
+                    }
+                } else {
+                    (
+                        path.strip_prefix(&source_root)
+                            .expect("native source dependency")
+                            .to_path_buf(),
+                        "native",
+                    )
+                };
                 assert!(logical
                     .components()
                     .all(|part| { matches!(part, std::path::Component::Normal(_)) }));
@@ -463,7 +483,11 @@ fn export_bundle(failure_capture: bool) {
         SELF_HOST_ARCHIVE.into()
     };
     let native_output_file = "build/opforge";
-    let command = "opforge src";
+    let mut command = "opforge src".to_owned();
+    for define in &release_defines {
+        command.push_str(" -D ");
+        command.push_str(define);
+    }
     assert!(
         command.len() <= 255,
         "classic Shell command exceeds 255 bytes"
@@ -508,7 +532,7 @@ fn export_bundle(failure_capture: bool) {
         "classic_filename_component_limit": AMIGAOS_CLASSIC_FILENAME_COMPONENT_MAX,
         "classic_filename_compatible": long_components.is_empty(),
         "over_classic_limit_components": long_components,
-        "release_defines": [],
+        "release_defines": release_defines,
         "release_hunk_bytes": oracle.len(),
         "release_hunk_digest": opforge_self_host_package_digest(&oracle),
         "release_hunk_allocation_bytes": allocation.total(),
@@ -562,6 +586,7 @@ fn export_bundle(failure_capture: bool) {
     let relocated_cli = Cli::parse_from(relocated_args);
     let mut relocated_config = validate_cli(&relocated_cli).unwrap();
     relocated_config.out_dir = Some(scratch.join("relocated"));
+    relocated_config.defines = release_defines;
     run_with_validated_cli_with_context(&relocated_cli, &relocated_config)
         .expect("fresh release assembly of relocated bundle inputs");
     assert_eq!(

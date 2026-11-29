@@ -107,20 +107,33 @@ composition boundaries. Module semantic exports are owned by
 `assembler/modules/semantic_exports.asm`; the assembler-facing interface is
 `assembler/modules/assembly_interface.asm`.
 
-## Static Hunk services preview
+## Static Hunk services
 
-Build the preview with the Rust CLI from the repository root:
+Build the archive and the archive-linked Native executable from the repository
+root:
 
 ```sh
 cargo run -p cli --bin opforge -- native/motorola68000/libraries/hunk.asm \
   -M native/motorola68000/amigaos -I native/motorola68000/amigaos \
   -D OPFORGE_BUILD_HUNK_LIBRARY
+cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
+  -I build -D OPFORGE_LINK_HUNK_SERVICES
 ```
 
-`build/opforge-hunk.lib` contains separate Hunk members for the archive
-reader, linker, image validator, stream writer, and their support code and
-data. The define selects archive sections only for this build. The stock
-CLI build continues to assemble its Hunk services from the source modules.
+The first command writes `build/opforge-hunk.lib`. Its independently selectable
+members contain the reader, linker, validator, stream writer, and their support
+routines and data. The second command writes `build/opforge`. The service
+modules retain their frame definitions and import the archive's routines through
+`.linklib`. The executable entry installs the archive reader addresses at startup
+so the frontend can still use compiled module objects. Omit
+`OPFORGE_LINK_HUNK_SERVICES` for a source-only bootstrap.
+
+The archive is a build input. The executable loads with its selected Hunk
+members already linked. To rebuild the linked configuration on AmigaOS, put
+`opforge-hunk.lib` in the exported bundle's `src` directory and run
+`opforge src -D OPFORGE_LINK_HUNK_SERVICES`. Set
+`OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE` to the archive's path when running
+the compact self-host export to package and qualify that configuration.
 
 The `opforge.hunk` entry points use those modules' existing register and frame
 interfaces.

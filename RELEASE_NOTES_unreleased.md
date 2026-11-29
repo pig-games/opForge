@@ -22,6 +22,10 @@
   static libraries during the same command that assembles the executable.
 - Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
   export as `arith.answer`. Both forms retain demand-driven member selection.
+- Build Native opForge against its Hunk services archive with
+  `-D OPFORGE_LINK_HUNK_SERVICES`. The build resolves `opforge-hunk.lib`
+  through the normal include search path and links its selected members into
+  the executable.
 - Use `prepare=libout.resident(version=1, revision=2, vectors={answer})` with
   `format=hunk` to generate an AmigaOS runtime library's Resident section
   and lifecycle vectors. The generic `prepare=` option runs a source segment

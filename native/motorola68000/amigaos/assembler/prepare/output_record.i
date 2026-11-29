@@ -161,7 +161,7 @@ selectStart
 	cmpi.w #source.HUNK_LIBRARY_SECTIONS, outputMetadata.Draft.Mode(a5)
 	bne.w lineInfo
 libraryRequests
-	ori.w #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT), State.GeometryRequests(a4)
+	ori.w #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT)+(1<<HUNK_LIBRARY_ROOTS_BIT), State.GeometryRequests(a4)
 	bra.w beginSelection
 lineInfo
 	tst.w outputMetadata.Draft.Mode(a5)

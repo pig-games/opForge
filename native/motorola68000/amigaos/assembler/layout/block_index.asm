@@ -19,6 +19,7 @@
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.assembler.symbols.materialized_scope as materialized
 	.use opforge.assembler.prepare.expression as expr
+	.use opforge.assembler.prepare.sections as sections
 	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.assembler.symbols.provenance as provenance
 	.use opforge.assembler.symbols.binding_plans as plans
@@ -483,6 +484,8 @@ provenanceReady
 	bsr.w buildObjectNodes
 	bne.w invalid
 	bsr.w indexOwners
+	bne.w invalid
+	bsr.w archiveRoots
 	bne.w invalid
 	moveq #0, d7
 root
@@ -959,6 +962,7 @@ scanBad
 	.bend  ; scanLine
 
 	.include "object_selection.i"
+	.include "archive_roots.i"
 	.include "reached_selection.i"
 
 ; D0=outer span index. Queue capacity equals the indexed span limit, and each

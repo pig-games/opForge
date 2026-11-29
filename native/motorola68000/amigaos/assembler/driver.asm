@@ -227,6 +227,7 @@ execute	.block
 	movea.l 8(sp), a0
 	clr.w AcquiredGraphShared
 	clr.w CollectHunkDebug
+	clr.w ArchiveSourceReplay
 	moveq #0, d2
 	moveq #0, d0
 attempt
@@ -236,7 +237,7 @@ attempt
 	bpl.w done
 	cmpi.l #RETRY_ACQUIRED_GRAPH, d0
 	beq.w graphRetry
-	cmpi.l #RETRY_HUNK_DEBUG, d0
+	cmpi.l #RETRY_REFERENCE_OUTPUT, d0
 	bne.w ordinaryRetry
 	move.l d1, d0
 	bra.w restart
@@ -277,7 +278,7 @@ releaseRecipes
 RETRY_LISTING = -1
 RETRY_MAP_SYMBOLS = -2
 RETRY_ACQUIRED_GRAPH = -3
-RETRY_HUNK_DEBUG = -4
+RETRY_REFERENCE_OUTPUT = -4
 ; A source-selected listing or symbol map can require another preparation.
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
@@ -307,12 +308,14 @@ listingPolicy
 	move.w Frame.WarningsAsErrors(a0), CliWarningsAsErrors
 	move.l Frame.CaptureDirectory(a0), CaptureDirectory
 	move.w Frame.ReferenceModules(a0), ReferenceModules
+	tst.w ArchiveSourceReplay
+	bne.w preserveSource
 	tst.w CollectHunkDebug
 	bne.w preserveSource
 	tst.w CollectListing
 	beq.w modulePolicy
 preserveSource
-	move.w #1, ReferenceModules  ; stored objects lack source rows
+	move.w #1, ReferenceModules  ; stored objects lack some exported labels and source rows
 modulePolicy
 	tst.w AcquiredGraphShared
 	bne.w sharedModulePolicy
@@ -448,7 +451,7 @@ sourceReady
 	cmp.w CollectHunkDebug, d0
 	bls.w preparedOutput
 	move.w d0, CollectHunkDebug
-	move.l #RETRY_HUNK_DEBUG, ReturnCode
+	move.l #RETRY_REFERENCE_OUTPUT, ReturnCode
 	bra.w cleanup
 preparedOutput
 	; Final CPU package selection precedes emission-span capture in both entry APIs.
@@ -535,6 +538,8 @@ missingRecordOutput
 	.dos.putStr
 	bra.w cleanup
 failed
+	cmpi.l #RETRY_REFERENCE_OUTPUT, ReturnCode
+	beq.w cleanup
 	tst.w AcquiredGraphPending
 	beq.w reportPreparationFailure
 	move.l #RETRY_ACQUIRED_GRAPH, ReturnCode
@@ -893,6 +898,8 @@ sourcesPrepared
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_ORDER, SourceOrdinal, SourceLine, Records, memory.Block.Used
 	bsr.w completeRootRecords
 	bne.w completionBad
+	bsr.w archiveNeedsSource
+	bne.w bad
 	bsr.w sealAcquisitionBindings
 	bne.w completionBad
 	lea Front, a0
@@ -1080,6 +1087,27 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; prepare
+
+; Archive membership depends on every public label in the selected sections.
+; Admitted module objects can have filtered exports and bodies. Replay their
+; sources before deciding reachability or publishing any output.
+; D0/CCR indicates whether this execution must restart with source replay.
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: facade
+archiveNeedsSource	.block
+	tst.l PrivateRegistry+moduleRegistry.State.Modules+memory.Block.Used
+	beq.w ready
+	movea.l Front+frontend.Frame.Scratch, a0
+	btst #sectionPrepare.HUNK_LIBRARY_ROOTS_BIT, frontend.SCOPE_STATE+scopes.SECTION_STATE+sectionPrepare.State.GeometryRequests+1(a0)
+	beq.w ready
+	move.w #1, ArchiveSourceReplay
+	move.l #RETRY_REFERENCE_OUTPUT, ReturnCode
+	moveq #1, d0
+	rts
+ready
+	moveq #0, d0
+	rts
+	.bend  ; archiveNeedsSource
 
 ; Configure the CLI's preparation-only discovery and include search storage.
 ; D0/CCR=status. The caller owns all blocks and releases them on either path.
@@ -1891,6 +1919,7 @@ CliOutputKind	.res word, 1
 CliWarningsAsErrors	.res word, 1
 CaptureDirectory	.res long, 1
 ReferenceModules	.res word, 1
+ArchiveSourceReplay	.res word, 1
 CollectListing	.res word, 1
 CollectHunkDebug	.res word, 1
 RequestedHunkDebug	.res word, 1

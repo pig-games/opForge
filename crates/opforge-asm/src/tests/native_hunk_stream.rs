@@ -81,6 +81,83 @@ fn native_hunk_services_archive_selects_stream_and_dependencies() {
 
 #[test]
 #[ignore = "requires configured FS-UAE and a current Native executable"]
+fn native_hunk_services_archive_produces_rust_bytes_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
+        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    let dir = scratch();
+    let workspace = workspace_root();
+    let (reference, _) = build_hunk_services(&dir.0);
+    let base = workspace.join("native/motorola68000/amigaos");
+    let mut sources = vec![(
+        "library.asm".to_string(),
+        fs::read(workspace.join(HUNK_SERVICES_SOURCE)).unwrap(),
+    )];
+    for name in [
+        "assembler/output/hunk_archive.asm",
+        "assembler/output/hunk_image.asm",
+        "assembler/output/hunk_link.asm",
+        "assembler/output/hunk_stream.asm",
+        "assembler/output/hunk_debug.asm",
+        "assembler/output/ordinal_sort.asm",
+        "debug/capture_lifetime.i",
+        "debug/capture_telemetry.i",
+        "debug/capture_telemetry_noop.i",
+        "debug/hotspot_telemetry.i",
+        "debug/hotspot_telemetry_noop.i",
+        "debug/memory_telemetry.i",
+        "debug/memory_telemetry_noop.i",
+        "platform/libraries/exec.asm",
+        "platform/memory.asm",
+    ] {
+        sources.push((format!("src/{name}"), fs::read(base.join(name)).unwrap()));
+    }
+    sources.extend(crate::native_package_build::test_family_packages(&[
+        "motorola68000",
+    ]));
+    let files = sources
+        .iter()
+        .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+            relative_path,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current Native executable"))
+            .unwrap();
+    for (name, mode) in [
+        ("hunk-services-default", ""),
+        ("hunk-services-reference", " --reference-modules"),
+    ] {
+        let command = format!(
+            "Work:library.asm -M Work:src -I Work:src -P Work:cpu-support -D {HUNK_SERVICES_DEFINE} --quiet{mode}"
+        );
+        let case = OpforgeNativeCliParityCase {
+            name,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(b""),
+            command_template: Some(&command),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: OpforgeNativeCliProof::ExactArtifact {
+                relative_path: "Work/build/opforge-hunk.lib",
+                rust_oracle: &reference,
+            },
+        };
+        let FsUaeSmokeOutcome::Completed { runs } =
+            run_prebuilt_compact_cli_case_from_env(&workspace, &case, &image).unwrap()
+        else {
+            panic!("{name} must complete a fresh Native archive build");
+        };
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].protocol_completed && runs[0].exit_code == Some(0) && runs[0].success);
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE and a current Native executable"]
 fn native_hunk_services_archive_links_and_runs_fs_uae() {
     use crate::fs_uae_smoke::{
         run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,

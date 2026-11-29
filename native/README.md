@@ -135,8 +135,10 @@ interfaces.
 The
 [stream caller](../crates/opforge-asm/tests/fixtures/native_hunk_archive_caller.asm)
 shows how to import just the required entry points with `.linklib`.
-Native can link callers against the Rust-built archive. Native archive production
-still differs from Rust for this composition, so use the Rust build above.
+Native can build the same archive with the arguments above. When the build has
+admitted compiled module objects, Native replays their source for archive output
+to include all public labels in the selected concrete sections. Callers can link
+against the archive from either assembler.
 
 ## Validation and performance records
 

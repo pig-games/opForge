@@ -47,9 +47,7 @@ clearLineState
 	move.l #LINE_BYTES, LineState+lines.State.Capacity
 	move.l a6, LineState+lines.State.Dos
 	lea args.State.Input(a4), a0
-	move.l a0, d1
-	move.l #dos.MODE_OLD_FILE, d2
-	.dos.open
+	.dos.open name=a0, accessMode=#dos.MODE_OLD_FILE
 	move.l d0, LineState+lines.State.Handle
 	beq.w failed
 	lea Request, a0

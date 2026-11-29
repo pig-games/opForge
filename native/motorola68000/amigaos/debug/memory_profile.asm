@@ -119,8 +119,7 @@ readClock	.block
 	moveq #0, d0
 	tst.l Timer
 	beq.w done
-	movea.l Timer, a6
-	.timer.readEClock base=a6
+	.timer.readEClock base=Timer
 done
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a6
@@ -224,8 +223,7 @@ phase	.block
 	moveq #0, d1
 	.exec.availMem base=a6
 	move.l d0, Fields.FreeAtEntry(a2)
-	move.l #$20000, d1
-	.exec.availMem base=a6
+	.exec.availMem flags=#$20000, base=a6
 	move.l d0, Fields.LargestAtEntry(a2)
 	bra.w done
 later
@@ -258,18 +256,12 @@ save	.block
 	moveq #0, d0
 	move.w exec.LIB_VERSION(a6), d0
 	move.l d0, Fields.DosVersion(a0)
-	move.l #Path, d1
-	move.l #dos.MODE_NEW_FILE, d2
-	.dos.open
+	.dos.open name=#Path, accessMode=#dos.MODE_NEW_FILE
 	tst.l d0
 	beq.w done
 	move.l d0, d4
-	move.l d4, d1
-	move.l #Record, d2
-	move.l #RECORD_BYTES, d3
-	.dos.write
-	move.l d4, d1
-	.dos.close
+	.dos.write file=d4, buffer=#Record, length=#RECORD_BYTES
+	.dos.close file=d4
 done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
@@ -352,8 +344,7 @@ stamp
 	lea Record, a0
 	lea Fields.Clocks(a0), a0
 	adda.l d0, a0
-	move.l a0, d1
-	.dos.dateStamp
+	.dos.dateStamp ds=a0
 done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
@@ -755,8 +746,7 @@ tokenScopeBegin	.block
 	lsl.l #3, d7
 	lea ScopeStamp, a0
 	adda.l d7, a0
-	movea.l Timer, a6
-	.timer.readEClock base=a6
+	.timer.readEClock base=Timer
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	bra.w done
@@ -789,8 +779,7 @@ tokenScopeEnd	.block
 	beq.w mismatch
 	clr.l (a3)
 	lea Stamp, a0
-	movea.l Timer, a6
-	.timer.readEClock base=a6
+	.timer.readEClock base=Timer
 	cmp.l Fields.Frequency(a2), d0
 	bne.w frequency
 	lsl.l #3, d7
@@ -928,20 +917,17 @@ detailClosed
 	movea.l exec.BASE_ADDRESS.w, a6
 	tst.l Timer
 	beq.w freeRequest
-	movea.l Request, a1
-	.exec.closeDevice base=a6
+	.exec.closeDevice request=Request, base=a6
 	clr.l Timer
 freeRequest
 	tst.l Request
 	beq.w freePort
-	movea.l Request, a0
-	.exec.deleteIORequest base=a6
+	.exec.deleteIORequest request=Request, base=a6
 	clr.l Request
 freePort
 	tst.l Port
 	beq.w done
-	movea.l Port, a0
-	.exec.deleteMsgPort base=a6
+	.exec.deleteMsgPort port=Port, base=a6
 	clr.l Port
 done
 	rts

@@ -235,9 +235,7 @@ done
 ; Allocate before releasing old storage so failure preserves all block state.
 grow	.block
 	.HOTSPOT_ENTER #HOTSPOT_BLOCK_GROW
-	move.l d4, d0
-	move.l #(exec.MEMF_CLEAR|exec.MEMF_PUBLIC), d1
-	.exec.allocMem
+	.exec.allocMem bytes=d4, flags=#(exec.MEMF_CLEAR|exec.MEMF_PUBLIC)
 	tst.l d0
 	beq.w bad
 	movea.l d0, a5

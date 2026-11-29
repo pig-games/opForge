@@ -49,8 +49,7 @@ attempt
 	bsr.w hex
 	clr.b (a4)
 	move.l a4, Context.End(a5)
-	move.l a3, d1
-	.dos.createDir
+	.dos.createDir name=a3
 	tst.l d0
 	bne.w owned
 	addq.l #1, d7
@@ -59,14 +58,11 @@ attempt
 	bra.w bad
 owned
 	move.l #1, Context.Owned(a5)
-	move.l d0, d1
-	.dos.unLock
+	.dos.unLock lock=d0
 	move.l #$2f636170, (a4)+
 	move.l #$74757265, (a4)+
 	clr.b (a4)
-	move.l a3, d1
-	move.l #dos.MODE_NEW_FILE, d2
-	.dos.open
+	.dos.open name=a3, accessMode=#dos.MODE_NEW_FILE
 	move.l d0, Context.File(a5)
 	beq.w bad
 	moveq #0, d0
@@ -164,13 +160,11 @@ directory
 	beq.w done
 	clr.l Context.Owned(a2)
 	lea Context.Path(a2), a0
-	move.l a0, d1
-	.dos.deleteFile
+	.dos.deleteFile name=a0
 	movea.l Context.End(a2), a0
 	clr.b (a0)
 	lea Context.Path(a2), a0
-	move.l a0, d1
-	.dos.deleteFile
+	.dos.deleteFile name=a0
 done
 	movem.l (sp)+, d0-d3/a0-a2/a6
 	rts

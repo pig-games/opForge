@@ -531,15 +531,13 @@ walkDirectory	.block
 	move.l d0, d6
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
-	move.l a0, d2
-	.dos.examine
+	.dos.examine infoBlock=a0
 	tst.l d0
 	beq.w unlockBad
 next
 	move.l d6, d1
 	lea Directory.Fib(a4), a0
-	move.l a0, d2
-	.dos.exNext
+	.dos.exNext infoBlock=a0
 	tst.l d0
 	beq.w endEntries
 	lea Directory.Fib+dos.Fib.Name(a4), a1
@@ -592,13 +590,11 @@ endEntries
 	.dos.ioErr
 	cmpi.l #dos.NO_MORE_ENTRIES, d0
 	bne.w unlockBad
-	move.l d6, d1
-	.dos.unLock
+	.dos.unLock lock=d6
 	moveq #0, d0
 	bra.w done
 unlockBad
-	move.l d6, d1
-	.dos.unLock
+	.dos.unLock lock=d6
 fail
 	moveq #1, d0
 done

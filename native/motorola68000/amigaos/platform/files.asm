@@ -35,12 +35,9 @@ stamp	.block
 	.dos.lock
 	move.l d0, d4
 	beq.w bad
-	move.l d4, d1
-	move.l a3, d2
-	.dos.examine
+	.dos.examine lock=d4, infoBlock=a3
 	move.l d0, d5
-	move.l d4, d1
-	.dos.unLock
+	.dos.unLock lock=d4
 	tst.l d5
 	beq.w bad
 	tst.l dos.Fib.EntryType(a3)
@@ -89,9 +86,7 @@ loadBounded	.block
 	move.l d6, d0
 	jsr memory.reserveExact
 	bne.w bad
-	move.l a4, d1
-	move.l #dos.MODE_OLD_FILE, d2
-	.dos.open
+	.dos.open name=a4, accessMode=#dos.MODE_OLD_FILE
 	move.l d0, d7
 	beq.w bad
 	move.l memory.Block.Pointer(a5), d4
@@ -106,16 +101,14 @@ loadBounded	.block
 	.dos.read
 	tst.l d0
 	bne.w closeBad
-	move.l d7, d1
-	.dos.close
+	.dos.close file=d7
 	tst.l d0
 	beq.w bad
 	move.l d6, memory.Block.Used(a5)
 	moveq #0, d0
 	bra.w done
 closeBad
-	move.l d7, d1
-	.dos.close
+	.dos.close file=d7
 bad
 	moveq #1, d0
 done
@@ -198,16 +191,13 @@ temporary
 	movea.l sp, a0
 	bsr.w discardTemporary
 	bne.w bad
-	move.l sp, d1
-	move.l #dos.MODE_NEW_FILE, d2
-	.dos.open
+	.dos.open name=sp, accessMode=#dos.MODE_NEW_FILE
 	move.l d0, d7
 	beq.w bad
 	moveq #dos.WRITE, d0
 	bsr.w transfer
 	move.l d0, d6
-	move.l d7, d1
-	.dos.close
+	.dos.close file=d7
 	tst.l d0
 	beq.w discard
 	tst.l d6
@@ -225,8 +215,7 @@ temporary
 	bne.w discard
 	bra.w publish
 replace
-	move.l a4, d1
-	.dos.deleteFile
+	.dos.deleteFile name=a4
 	tst.l d0
 	bne.w publish
 	.dos.ioErr
@@ -239,8 +228,7 @@ publish
 	moveq #0, d0
 	bra.w done
 discard
-	move.l sp, d1
-	.dos.deleteFile
+	.dos.deleteFile name=sp
 bad
 	moveq #1, d0
 done
@@ -302,18 +290,14 @@ component
 	.dos.ioErr
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w bad
-	move.l a3, d1
-	.dos.createDir
+	.dos.createDir name=a3
 	tst.l d0
 	beq.w bad
 examine
 	move.l d0, d7
-	move.l d7, d1
-	move.l a5, d2
-	.dos.examine
+	.dos.examine lock=d7, infoBlock=a5
 	move.l d0, d6
-	move.l d7, d1
-	.dos.unLock
+	.dos.unLock lock=d7
 	tst.l d6
 	beq.w bad
 	tst.l dos.Fib.EntryType(a5)
@@ -347,8 +331,7 @@ discardTemporary	.block
 	lea INFO_BYTES(sp), sp
 	tst.l d0
 	bne.w bad
-	move.l a0, d1
-	.dos.deleteFile
+	.dos.deleteFile name=a0
 	tst.l d0
 	beq.w bad
 good
@@ -371,8 +354,7 @@ absent	.block
 	.dos.lock
 	tst.l d0
 	beq.w missing
-	move.l d0, d1
-	.dos.unLock
+	.dos.unLock lock=d0
 	bra.w bad
 missing
 	.dos.ioErr

@@ -29,9 +29,11 @@ Exec helpers load the system base from address 4 by default. DOS and timer
 helpers load their module's `base` slot by default. Pass `base=a6` to keep
 using the base already in `A6`, or pass another operand such as `base=a5`.
 The `amigaos.dos.interface` helpers call through the DOS base already in
-`A6` and take their arguments from the ABI registers by default.
-`.dos.rename oldName=sp, newName=a4` also accepts explicit path operands
-with this import. This import has no library base storage.
+`A6` and take their arguments from the ABI registers by default. Use the
+same operand names as the owned DOS helpers, such as
+`.dos.rename oldName=sp, newName=a4` or
+`.dos.write file=d4, buffer=a0, length=d6`. This import has no library base
+storage.
 
 ```asm
     .use amigaos.exec as exec

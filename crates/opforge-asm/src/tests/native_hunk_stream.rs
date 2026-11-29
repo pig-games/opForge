@@ -1085,6 +1085,10 @@ const BORROWED_DOS_CALLS: &str = r#".module main
     movea.l a5, a6
     .dos.output
     .dos.write
+    .dos.write length=d6, file=d4, buffer=a0
+    .dos.read buffer=4(a3), length=#20, file=(a2)
+    .dos.rename oldName=sp, newName=a4
+    .dos.close file=d4
     movea.l (sp)+, a6
     rts
 .endsection
@@ -1180,7 +1184,20 @@ fn explicit_library_calls() -> String {
 fn explicit_borrowed_dos_calls() -> String {
     BORROWED_DOS_CALLS
         .replace(".dos.output", "jsr dos.OUTPUT(a6)")
+        .replace(
+            ".dos.write length=d6, file=d4, buffer=a0",
+            "move.l d4, d1\n    move.l a0, d2\n    move.l d6, d3\n    jsr dos.WRITE(a6)",
+        )
         .replace(".dos.write", "jsr dos.WRITE(a6)")
+        .replace(
+            ".dos.read buffer=4(a3), length=#20, file=(a2)",
+            "move.l (a2), d1\n    move.l 4(a3), d2\n    move.l #20, d3\n    jsr dos.READ(a6)",
+        )
+        .replace(
+            ".dos.rename oldName=sp, newName=a4",
+            "move.l sp, d1\n    move.l a4, d2\n    jsr dos.RENAME(a6)",
+        )
+        .replace(".dos.close file=d4", "move.l d4, d1\n    jsr dos.CLOSE(a6)")
 }
 
 fn explicit_open_library_calls() -> String {

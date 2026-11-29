@@ -201,9 +201,7 @@ read	.block
 	bsr.w bufferRange
 	bne.w bad
 	lea Context.Final(a5), a0
-	move.l a0, d1
-	move.l #dos.MODE_OLD_FILE, d2
-	.dos.open
+	.dos.open name=a0, accessMode=#dos.MODE_OLD_FILE
 	move.l d0, Context.File(a5)
 	beq.w bad
 	moveq #dos.READ, d7
@@ -254,9 +252,7 @@ readRange	.block
 	cmp.l d0, d1
 	bhi.w bad
 	lea Context.Final(a5), a0
-	move.l a0, d1
-	move.l #dos.MODE_OLD_FILE, d2
-	.dos.open
+	.dos.open name=a0, accessMode=#dos.MODE_OLD_FILE
 	move.l d0, Context.File(a5)
 	beq.w bad
 	move.l d0, d1

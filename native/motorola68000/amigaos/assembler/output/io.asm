@@ -31,9 +31,7 @@ write	.block
 	beq.w bad
 	bsr.w parents
 	bne.w bad
-	move.l Frame.Path(a5), d1
-	move.l #dos.MODE_NEW_FILE, d2
-	.dos.open
+	.dos.open name=Frame.Path(a5), accessMode=#dos.MODE_NEW_FILE
 	tst.l d0
 	beq.w bad
 	move.l d0, d4
@@ -64,15 +62,13 @@ fixed
 	bsr.w bytes
 	bne.w closeBad
 finishFile
-	move.l d4, d1
-	.dos.close
+	.dos.close file=d4
 	tst.l d0
 	beq.w bad
 	moveq #0, d0
 	bra.w done
 closeBad
-	move.l d4, d1
-	.dos.close
+	.dos.close file=d4
 bad
 	moveq #1, d0
 done
@@ -112,13 +108,11 @@ scan
 	.dos.lock
 	tst.l d0
 	bne.w release
-	move.l sp, d1
-	.dos.createDir
+	.dos.createDir name=sp
 	tst.l d0
 	beq.w bad
 release
-	move.l d0, d1
-	.dos.unLock
+	.dos.unLock lock=d0
 	move.b #'/', -1(a2)
 	bra.w scan
 good
@@ -139,10 +133,7 @@ bytes	.block
 	tst.l d5
 	beq.w bad
 loop
-	move.l d4, d1
-	move.l d5, d2
-	move.l d6, d3
-	.dos.write
+	.dos.write file=d4, buffer=d5, length=d6
 	tst.l d0
 	ble.w bad
 	cmp.l d6, d0

@@ -7,6 +7,8 @@
 - Compile-time strings support `.split`, `.len`, byte indexing, and exact
   equality. `.text` and `.null` accept computed strings.
 - Rebuild Native runtime packages for the BS53 capsule format.
+- Borrowed AmigaOS DOS helpers accept named operands such as
+  `.dos.write file=d4, buffer=a0, length=d6` using the base already in `A6`.
 
 ## Hunk output and linking
 

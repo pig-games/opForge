@@ -150,8 +150,7 @@ file
 	move.l Frame.Path(a5), d1
 	beq.w invalid
 	movea.l Frame.DosBase(a5), a6
-	move.l #dos.MODE_OLD_FILE, d2
-	.dos.open
+	.dos.open accessMode=#dos.MODE_OLD_FILE
 	tst.l d0
 	beq.w missing
 	move.l d0, Frame.Handle(a5)

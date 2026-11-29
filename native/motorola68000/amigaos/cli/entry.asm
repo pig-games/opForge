@@ -164,8 +164,7 @@ done
 	.bend  ; start
 	.priv
 closeDos	.block
-	movea.l DosBase, a1
-	.exec.closeLibrary
+	.exec.closeLibrary library=DosBase
 	rts
 	.bend  ; closeDos
 	.endsection

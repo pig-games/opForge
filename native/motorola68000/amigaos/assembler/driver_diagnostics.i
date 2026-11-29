@@ -40,17 +40,13 @@ located
 	beq.w packageDiagnostic
 	cmpi.w #assembly.FAILURE_ACQUISITION, Work+assembly.Frame.Failure
 	bne.w packageDiagnostic
-	move.l d4, d1
-	move.l #AcquisitionDecisionFailure, d2
-	move.l #AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure, d3
-	.dos.write
+	.dos.write file=d4, buffer=#AcquisitionDecisionFailure, length=#AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure
 packageDiagnostic
 	tst.l PackageStatus
 	beq.w afterPackage
 	move.l #PackageFailure, d2
 	move.l #PackageFailureEnd-PackageFailure, d3
-	move.l d4, d1
-	.dos.write
+	.dos.write file=d4
 afterPackage
 	bsr.w reportInstructionFailure
 	bsr.w reportTokenizerFailure
@@ -81,10 +77,7 @@ sourcePath
 	move.l #FailurePath, d2
 	moveq #8, d3
 	.dos.write
-	move.l d4, d1
-	move.l d6, d2
-	move.l d5, d3
-	.dos.write
+	.dos.write file=d4, buffer=d6, length=d5
 	move.l d4, d1
 	move.l #FailureNewline, d2
 	moveq #1, d3
@@ -107,10 +100,7 @@ originReady
 	move.l #FailureSourceLine, d2
 	moveq #6, d3
 	.dos.write
-	move.l d4, d1
-	move.l d6, d2
-	move.l d5, d3
-	.dos.write
+	.dos.write file=d4, buffer=d6, length=d5
 	move.l d4, d1
 	move.l #FailureNewline, d2
 	moveq #1, d3
@@ -311,8 +301,7 @@ done
 ; D4=output handle,D2=bytes,D3=length,A6=DOS. D0/CCR=0 iff fully written.
 ; dos.WRITE retains D2/D3; the callback owns their scratch values.
 writeDiagnostic	.block
-	move.l d4, d1
-	.dos.write
+	.dos.write file=d4
 	cmp.l d3, d0
 	bne.w bad
 	moveq #0, d0
@@ -453,10 +442,7 @@ reportTokenizerFailure	.block
 	lea TokenizerColumnValue, a0
 	bsr.w hexField
 	movea.l DosBase, a6
-	move.l d4, d1
-	move.l #TokenizerFailure, d2
-	move.l #TokenizerFailureEnd-TokenizerFailure, d3
-	.dos.write
+	.dos.write file=d4, buffer=#TokenizerFailure, length=#TokenizerFailureEnd-TokenizerFailure
 done
 	movem.l (sp)+, d0-d3/a0/a6
 	rts

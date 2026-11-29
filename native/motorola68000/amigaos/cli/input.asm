@@ -300,11 +300,9 @@ inspect	.block
 	move.l d0, d7
 	move.l d0, d1
 	lea 4(sp), a2
-	move.l a2, d2
-	.dos.examine
+	.dos.examine infoBlock=a2
 	move.l d0, d6
-	move.l d7, d1
-	.dos.unLock
+	.dos.unLock lock=d7
 	tst.l d6
 	beq.w fail
 	moveq #OK, d0

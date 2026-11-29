@@ -514,8 +514,7 @@ artifactsReady
 	tst.l assembly.Frame.Warnings(a0)
 	beq.w warningsReady
 	movea.l DosBase, a6
-	move.l #WarningsFailure, d1
-	.dos.putStr
+	.dos.putStr str=#WarningsFailure
 	bra.w cleanup
 warningsReady
 	lea CacheSession, a0
@@ -524,18 +523,15 @@ warningsReady
 	bra.w cleanup
 captureFailed
 	movea.l DosBase, a6
-	move.l #CaptureBackingFailure, d1
-	.dos.putStr
+	.dos.putStr str=#CaptureBackingFailure
 	bra.w cleanup
 outputFailed
 	movea.l DosBase, a6
-	move.l #OutputFailure, d1
-	.dos.putStr
+	.dos.putStr str=#OutputFailure
 	bra.w cleanup
 missingRecordOutput
 	movea.l DosBase, a6
-	move.l #GoFailure, d1
-	.dos.putStr
+	.dos.putStr str=#GoFailure
 	bra.w cleanup
 failed
 	cmpi.l #RETRY_REFERENCE_OUTPUT, ReturnCode
@@ -549,8 +545,7 @@ reportPreparationFailure
 	beq.w captureStatus
 	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+pages.State.Failure, PreparedStore+pages.State.LogicalUsed, Records+memory.Block.Used
 	movea.l DosBase, a6
-	move.l #PreparedStoreFailure, d1
-	.dos.putStr
+	.dos.putStr str=#PreparedStoreFailure
 	bra.w cleanup
 captureStatus
 	move.l SourceAcquisition+acquisition.State.Captures+captures.State.Store+pages.State.Failure, d0
@@ -706,8 +701,7 @@ loop
 	tst.l d3
 	beq.w good
 	move.l d3, d4
-	move.l InputHandle, d1
-	.dos.read
+	.dos.read file=InputHandle
 	tst.l d0
 	ble.w bad
 	cmp.l d4, d0

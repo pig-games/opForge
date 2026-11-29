@@ -28,7 +28,13 @@ deleteFile	.segment
 	jsr amigaos.dos.interface.DELETE(a6)
 	.endsegment
 
-rename	.segment
+rename	.segment oldName=d1, newName=d2
+	.if ".{oldName}" != "d1"
+	move.l .oldName, d1
+	.endif
+	.if ".{newName}" != "d2"
+	move.l .newName, d2
+	.endif
 	jsr amigaos.dos.interface.RENAME(a6)
 	.endsegment
 

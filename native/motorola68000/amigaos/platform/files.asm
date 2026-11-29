@@ -233,9 +233,7 @@ replace
 	cmpi.l #dos.OBJECT_NOT_FOUND, d0
 	bne.w discard
 publish
-	move.l sp, d1
-	move.l a4, d2
-	.dos.rename
+	.dos.rename oldName=sp, newName=a4
 	tst.l d0
 	beq.w discard
 	moveq #0, d0

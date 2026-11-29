@@ -39,7 +39,11 @@ STATE_FAILED = 10
 STATE_DEBUG = 11
 STATE_DEBUG_PAYLOAD = 12
 STATE_LIBRARY_INDEX = 13
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_stream_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Frame. D0/CCR=0 success, ERROR failure; other registers preserved.
 ; Validate and measure the complete source before resetting iteration.
@@ -393,7 +397,11 @@ done
 	.bend  ; next
 	.endsection
 	.priv
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_stream_data, kind=data
+.else
 	.section data, kind=data
+.endif
 Zeros	.long 0
 	.endsection
 	.endmodule

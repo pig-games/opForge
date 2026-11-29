@@ -370,7 +370,7 @@ Imports: `opforge.assembler.layout.sections`, `opforge.assembler.layout.hunk_pla
 
 Source: `native/motorola68000/amigaos/assembler/output/hunk_image.asm`
 
-Entry: `validate`. Static routines: 4. Possible imports: 0. Section declarations: `code`.
+Entry: `validate`. Static routines: 4. Possible imports: 0. Section declarations: `hunk_image_code`, `code`.
 
 Literal include closure (0 files): (none).
 

@@ -29,7 +29,11 @@ Total	.long ?
 CONTEXT_BYTES = Context.Total+4
 MODE_LINE = $12
 MODE_FULL = $22
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_debug_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=rows Block,A1=borrowed name,D0=slot,D1=name bytes,D2=line,D3=offset.
 ; Append one row. D0/CCR=0 or 1; other registers preserved. Names must remain

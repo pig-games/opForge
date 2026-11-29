@@ -5,7 +5,7 @@
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.output.hunk_image as hunk
 	.use opforge.assembler.output.hunk_archive as archive
-	.use opforge.assembler.output.hunk_debug as debug
+	.use opforge.assembler.output.hunk_debug as symbols
 	.pub
 Reference	.struct
 Part	.long ?
@@ -47,7 +47,11 @@ Unit	.long ?  ; borrowed archive.Unit pointer
 First	.long ?  ; final output ordinal, -1 before selection
 	.endstruct
 MEMBER_BYTES = Member.First+4
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_link_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=zero-initialized Frame with borrowed Source, References and Archives.
 ; D0/CCR=OK, INVALID, UNRESOLVED or DUPLICATE; other registers preserved.
@@ -340,7 +344,7 @@ partEmpty
 	move.l archive.Part.RecordCount(a3), d5
 outputRecord
 	tst.l d5
-	beq.w partDebug
+	beq.w encodePartSymbols
 	move.l archive.Record.Kind(a2), d0
 	cmpi.l #archive.RELOC, d0
 	beq.w localRelocation
@@ -370,13 +374,13 @@ recordNext
 	adda.l #archive.RECORD_BYTES, a2
 	subq.l #1, d5
 	bra.w outputRecord
-partDebug
+encodePartSymbols
 	move.l Frame.Debug+memory.Block.Used(a6), hunk.Part.DebugData(a4)
 	lea Frame.Rows(a6), a0
 	lea Frame.Debug(a6), a1
 	move.l Frame.PartIndex(a6), d0
 	moveq #$22, d1
-	jsr debug.encode
+	jsr symbols.encode
 	bne.w invalidInput
 	move.l Frame.Debug+memory.Block.Used(a6), d0
 	sub.l hunk.Part.DebugData(a4), d0
@@ -399,17 +403,17 @@ finish
 	adda.l d0, a4
 	move.l Frame.Result+hunk.Frame.Count(a6), d7
 	sub.l hunk.Frame.Count(a0), d7
-fixDebug
+resolveSymbolOffsets
 	tst.l d7
 	beq.w validate
 	tst.l hunk.Part.DebugBytes(a4)
-	beq.w nextDebug
+	beq.w nextSymbolPart
 	move.l Frame.Debug+memory.Block.Pointer(a6), d0
 	add.l d0, hunk.Part.DebugData(a4)
-nextDebug
+nextSymbolPart
 	adda.l #hunk.SEGMENT_BYTES, a4
 	subq.l #1, d7
-	bra.w fixDebug
+	bra.w resolveSymbolOffsets
 validate
 	move.l Frame.Parts+memory.Block.Pointer(a6), Frame.Result+hunk.Frame.Segments(a6)
 	lea Frame.Result(a6), a0
@@ -778,7 +782,7 @@ append
 	move.l archive.Record.NameBytes(a2), d1
 	moveq #0, d2
 	move.l archive.Record.Value(a2), d3
-	jsr debug.append
+	jsr symbols.append
 	bra.w done
 good
 	moveq #0, d0

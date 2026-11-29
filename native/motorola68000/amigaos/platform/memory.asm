@@ -32,7 +32,11 @@ ALLOC_FAILURE = 128
 	.priv
 FAST_HEADROOM = 8*1024*1024
 	.pub
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_memory_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=zero-initialized Block, D0=minimum capacity. Preserves other registers.
 ; D0/CCR=status. Growth doubles from 256 bytes, capped at LIMIT. Old storage
 ; survives allocation failure; copy overlap contributes to telemetry peak.

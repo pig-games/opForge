@@ -3,7 +3,11 @@
 	.module opforge.assembler.output.ordinal_sort
 	.cpu 68020
 	.pub
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_sort_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=mutable longword ordinal array, D0=count, A1=compare callback, A2=context.
 ; Callback takes A0=context, D1/D2=ordinals and returns D0=status, D3=-1/0/+1.
 ; It preserves all other registers. Array order can be partial on failure.

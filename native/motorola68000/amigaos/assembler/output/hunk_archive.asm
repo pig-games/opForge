@@ -72,7 +72,11 @@ RefsStart	.long ?
 Record	.res RECORD_BYTES
 .endstruct
 CONTEXT_BYTES = Context.Record+RECORD_BYTES
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_archive_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Frame, with three zero-initialized/reusable Blocks. All bytes stay stable
 ; until release. D0/CCR=0 success, 1 invalid/allocation failure; others preserved.

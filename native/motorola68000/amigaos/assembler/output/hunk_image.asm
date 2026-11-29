@@ -36,7 +36,11 @@ HUNK_RELOC32 = $3ec
 HUNK_END = $3f2
 STATUS_OK = 0
 STATUS_BAD = 1
+.ifdef OPFORGE_BUILD_HUNK_LIBRARY
+	.section hunk_image_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=Frame. Validate input and publish the exact Hunk byte count in Used.

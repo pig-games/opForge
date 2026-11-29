@@ -107,6 +107,37 @@ composition boundaries. Module semantic exports are owned by
 `assembler/modules/semantic_exports.asm`; the assembler-facing interface is
 `assembler/modules/assembly_interface.asm`.
 
+## Static Hunk services preview
+
+Build the preview with the Rust CLI from the repository root:
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/libraries/hunk.asm \
+  -M native/motorola68000/amigaos -I native/motorola68000/amigaos \
+  -D OPFORGE_BUILD_HUNK_LIBRARY
+```
+
+`build/opforge-hunk.lib` contains separate Hunk members for the archive
+reader, linker, image validator, stream writer, and their support code and
+data. The define selects archive sections only for this build. The stock
+CLI build continues to assemble its Hunk services from the source modules.
+
+The `opforge.hunk` entry points use those modules' existing register and frame
+interfaces.
+
+| Entry points | Frame and ownership |
+| --- | --- |
+| `readArchive`, `releaseArchive` | The caller keeps archive bytes alive until release. The archive frame owns the decoded tables. |
+| `linkImage`, `releaseLink` | The link frame borrows the source image, reference array, and archives, and owns the linked image's backing storage. |
+| `validateImage` | The caller owns the image frame, its parts, and their payloads and fixups. |
+| `beginStream`, `nextChunk` | The caller supplies an image, frame, and metadata buffer. Consume each returned chunk before requesting the next. |
+
+The
+[stream caller](../crates/opforge-asm/tests/fixtures/native_hunk_archive_caller.asm)
+shows how to import just the required entry points with `.linklib`.
+Native can link callers against the Rust-built archive. Native archive production
+still differs from Rust for this composition, so use the Rust build above.
+
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and

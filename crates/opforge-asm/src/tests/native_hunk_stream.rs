@@ -33,6 +33,118 @@ fn live_oracle(dir: &Path) -> Vec<u8> {
     fs::read(dir.join("out.hunk")).unwrap()
 }
 
+const HUNK_SERVICES_SOURCE: &str = "native/motorola68000/libraries/hunk.asm";
+const HUNK_SERVICES_DEFINE: &str = "OPFORGE_BUILD_HUNK_LIBRARY";
+const HUNK_SERVICES_CALLER: &str =
+    include_str!("../../tests/fixtures/native_hunk_archive_caller.asm");
+
+fn build_hunk_services(dir: &Path) -> (Vec<u8>, Vec<u8>) {
+    let workspace = workspace_root();
+    let sources = workspace.join("native/motorola68000/amigaos");
+    let root = workspace.join(HUNK_SERVICES_SOURCE);
+    let cli = Cli::parse_from([
+        "opforge",
+        root.to_str().unwrap(),
+        "-M",
+        sources.to_str().unwrap(),
+        "-I",
+        sources.to_str().unwrap(),
+        "-D",
+        HUNK_SERVICES_DEFINE,
+    ]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(dir.to_path_buf());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+
+    let caller = dir.join("caller.asm");
+    fs::write(&caller, HUNK_SERVICES_CALLER).unwrap();
+    let cli = Cli::parse_from(["opforge", caller.to_str().unwrap()]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(dir.to_path_buf());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    (
+        fs::read(dir.join("build/opforge-hunk.lib")).unwrap(),
+        fs::read(dir.join("caller.hunk")).unwrap(),
+    )
+}
+
+#[test]
+fn native_hunk_services_archive_selects_stream_and_dependencies() {
+    let dir = scratch();
+    let (library, caller) = build_hunk_services(&dir.0);
+    assert_eq!(&library[..4], &0x3fau32.to_be_bytes()); // HUNK_LIB
+    assert_eq!(&caller[..4], &0x3f3u32.to_be_bytes()); // HUNK_HEADER
+                                                       // Caller entry/data/BSS and the stream code, validator code and stream data.
+                                                       // The linker, archive reader and heap code remain unselected.
+    assert_eq!(&caller[8..12], &6u32.to_be_bytes());
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE and a current Native executable"]
+fn native_hunk_services_archive_links_and_runs_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    let dir = scratch();
+    let workspace = workspace_root();
+    let (library, caller) = build_hunk_services(&dir.0);
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    let mut files = vec![
+        OpforgeNativeCliGuestFile {
+            relative_path: "caller.asm",
+            bytes: HUNK_SERVICES_CALLER.as_bytes(),
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "build/opforge-hunk.lib",
+            bytes: &library,
+        },
+    ];
+    files.extend(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    );
+    let expected = [
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/caller.hunk",
+            rust_oracle: &caller,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/caller.rc",
+            rust_oracle: b"0\n",
+        },
+    ];
+    let case = OpforgeNativeCliParityCase {
+        name: "native-hunk-services-caller",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(b""),
+        command_template: Some(
+            "Work:caller.asm -P Work:cpu-support --quiet\n\
+             Echo $RC >Work:caller.rc\n\
+             Work:caller.hunk",
+        ),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&expected),
+    };
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current Native executable"))
+            .unwrap();
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace, &case, &image).unwrap()
+    else {
+        panic!("fresh native caller execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed && runs[0].exit_code == Some(0) && runs[0].success);
+}
+
 fn oracle_source() -> &'static str {
     ".module entry\n.cpu 68020\n\
      .section code,kind=code\n\

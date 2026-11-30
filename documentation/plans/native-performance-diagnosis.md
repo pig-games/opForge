@@ -1939,3 +1939,25 @@ uses the scalar 68080 block-copy implementation. The AMMX scanner and the
 later cache-admission experiments remain in their experiment branches.
 The measured bootstrap SHA-256 was
 `c49d61c52601390a23bafed6819efe5eccf10de4806bb8593163fd0a28d2488f`.
+
+## Native Hunk relocation range reuse
+
+The fragment linker already locates the contiguous relocation range in each
+validated OFMI image. Hunk fixup emission now walks that borrowed range
+directly. The image layout and fixup resolution are unchanged.
+[Object lifetime](native-fragment-preparation.md#ofm-lifecycle)
+
+A matched FS-UAE 68020 comparison used 8 MiB total RAM, Workbench 47.2, a
+64 KiB stack, default disk capture and `-D OPFORGE_LINK_HUNK_SERVICES`.
+Both executables assembled the same candidate source and external package and
+archive files. The reference executable was built from `752c041c`.
+
+| Build | Cold / warm guest elapsed | Cold / warm root link |
+| --- | ---: | ---: |
+| Reference | 236 / 10 s | 1.96 / 1.94 s |
+| Borrowed relocation range | 234 / 9 s | 1.80 / 1.84 s |
+
+Both cold builds rebuilt all 231 objects and both warm builds reused all 231.
+The four 464,124-byte Hunks matched live Rust, and the stored OFMs matched
+between builds. Guest elapsed time is reported to the second. The subsecond
+root-link measurement isolates the phase affected by this change.

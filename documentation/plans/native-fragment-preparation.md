@@ -19,8 +19,11 @@ only. `add` retains the pending full image and copies the linker prefix; pending
 state supplies carrier extraction. Store writes one named `.ofm` per eligible
 module and retires pending ownership. `acquireEmit` reads payload only during
 final Hunk emission and caches one current module. Unlinked/BSS-only objects may
-need zero payload reads; selected payloads are read at most once. Successful
-cleanup preserves `.ofm` deliverables and retires ephemeral capture owners.
+need zero payload reads; selected payloads are read at most once. The fragment
+linker returns the relocation range it used to patch the payload. Hunk fixup
+emission borrows that same range from the cached image until the current
+fragment is emitted. Successful cleanup preserves `.ofm` deliverables and
+retires ephemeral capture owners.
 
 Normal CLI builds use one persistent `build/ofm` directory, overridden by
 `--incremental-dir`. The linker adopts validated cache hits and persisted rebuilds

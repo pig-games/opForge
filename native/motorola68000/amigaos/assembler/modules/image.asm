@@ -766,23 +766,25 @@ done
 ; Preflight uses bounded stack scratch.
 ; Input/output/Frame do not overlap.
 link	.block
-	movem.l a0-a1, -(sp)
+	movem.l d1/a0-a1, -(sp)
 	movea.l a0, a1
 	move.l LinkFrame.ImageBytes(a1), d0
 	movea.l LinkFrame.Image(a1), a0
 	bsr.w validate
-	movem.l (sp)+, a0-a1
 	bne.w done
+	movea.l a1, a0
 	bsr.w linkValidated
 done
+	movem.l (sp)+, d1/a0-a1
 	tst.l d0
 	rts
 	.bend  ; link
 
-; Same linking contract; Image MUST have passed validate for ImageBytes and
-; remained immutable. Avoids validating unrelated payload/directory rows again.
+; Same linking contract on a validated immutable image. A1/D1 return the
+; borrowed relocation rows/count for this fragment, or zero/zero on failure.
+; The range expires when the image owner retires or replaces its payload.
 linkValidated	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d2-d7/a0/a2-a6, -(sp)
 	suba.l #PATCH_CAPACITY, sp
 	movea.l a0, a6
 	movea.l LinkFrame.Image(a6), a0
@@ -960,13 +962,18 @@ passDone
 	bra.w pass
 good
 	move.l d7, LinkFrame.Used(a6)
+	movea.l a2, a1
+	move.l d3, d1
+	sub.l d5, d1
 	moveq #0, d0
 	bra.w done
 bad
+	suba.l a1, a1
+	moveq #0, d1
 	moveq #1, d0
 done
 	adda.l #PATCH_CAPACITY, sp
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d2-d7/a0/a2-a6
 	tst.l d0
 	rts
 	.bend  ; linkValidated

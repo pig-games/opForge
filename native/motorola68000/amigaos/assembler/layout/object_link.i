@@ -298,22 +298,16 @@ done
 	rts
 	.bend  ; objectAddresses
 
-; Absolute fields have the same section/offset callback as shared DATA and
-; instruction emission. Relative recipe programs emit no Hunk relocation.
-; Forward the linked addend and any external global source identity. Internal
-; Fragment targets have no invented source symbol and retain NO_BASE.
+; A1/D1=borrowed relocation rows/count returned for the current fragment.
+; Absolute fields use the same section/offset callback as shared DATA and
+; instruction emission. Relative recipes emit no Hunk relocation.
 objectRelocations	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l ObjectPatch+moduleImage.LinkFrame.Image, a6
-	move.l moduleImage.Header.RelocCount(a6), d7
-	movea.l a6, a5
-	adda.l moduleImage.Header.Relocs(a6), a5
+	movem.l d1-d7/a0-a5, -(sp)
+	move.l d1, d7
+	movea.l a1, a5
 next
 	tst.l d7
 	beq.w good
-	move.l moduleImage.Reloc.Block(a5), d0
-	cmp.l ObjectState+ObjectLink.Fragment, d0
-	bne.w advance
 	cmpi.l #moduleImage.PROGRAM_ABSOLUTE, moduleImage.Reloc.Program(a5)
 	bne.w advance
 	move.l moduleImage.Reloc.Target(a5), d1
@@ -360,7 +354,7 @@ good
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d1-d7/a0-a5
 	tst.l d0
 	rts
 	.bend  ; objectRelocations

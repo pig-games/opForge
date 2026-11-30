@@ -69,6 +69,23 @@ program IDs and arguments are opaque; a compatible caller-supplied package
 executor must return exactly the requested patch span. CPU encoding rules do not
 belong here.
 
+Native objects can retain static-library declarations between the relocation
+table and the first fragment payload. The payload offset also bounds this
+optional stream. An absolute 32-bit library relocation uses target tag
+`0x80010000` with a 16-bit binding ordinal. The ordinal belongs to the
+object's declaration stream. Assembly assigns its project-wide slot when it
+encounters the object, and Hunk output resolves the exact external name
+against the archive. The original source's lexical IDs stay local to the
+object and have no role in final linking.
+
+The incremental journal tracks archives separately from the prepared source
+list. An explicit binding to an archive in the declaring file's directory
+guards its presence. Replacing the archive body keeps the caller object and
+lets final linking resolve its external name against the replacement. An
+archive namespace depends on its enumerated exports, so that form currently
+guards the archive's content stamp. A path chosen through a search root
+retains the regular source guard.
+
 This is raw fragment linking, not a complete Hunk writer, relaxation engine or
 source assembler. Hunk relocation publication remains with its output owner. No
 output payload is returned on a resolution or patch failure. The immutable input

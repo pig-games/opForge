@@ -129,6 +129,7 @@ done
 	.bend  ; finish
 
 ; A0=Frontend,A1=NUL library spelling,A2=resolved path buffer.
+; D0 selects the archive guard kind.
 ; D0/CCR=status; other registers preserved by the physical resolver.
 libraryPath	.block
 	movem.l a3-a4, -(sp)

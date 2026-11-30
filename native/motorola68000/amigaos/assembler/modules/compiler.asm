@@ -1,6 +1,7 @@
 ; Restricted real-source producer for independently relocatable leaf blocks.
 ; @opforge-owner: opforge.assembler.modules.compiler
 	.module opforge.assembler.modules.compiler
+	.use opforge.assembler.layout.linklib as linklib
 	.cpu 68020
 	.use opforge.assembler.prepare.frontend as frontend
 	.use opforge.assembler.source.record_sink as recordSink
@@ -112,6 +113,7 @@ FacetRequest	.res byte, moduleTemplates.CAPTURE_BYTES
 PublicState	.res byte, exports.STATE_BYTES
 LayoutState	.res byte, layout.STATE_BYTES
 Metadata	.res byte, metadata.CONFIG_BYTES
+LinkLibraries	.res byte, linklib.STATE_BYTES
 TransientEnd
 	.endsection
 	.section code, kind=code
@@ -417,6 +419,7 @@ exportsReady
 	move.l #Cells, Work+assembly.Frame.Context
 	move.l #allocateOutput, Work+assembly.Frame.Allocate
 	move.l #captureAbsolute, Work+assembly.Frame.AddReloc
+	move.l #LinkLibraries, Work+assembly.Frame.LinkLibraries
 	move.l #captureInstruction, Work+assembly.Frame.Instruction
 	move.l #seedSymbols, Work+assembly.Frame.Seed
 	move.l #captureReserved, Work+assembly.Frame.CaptureReserved
@@ -672,6 +675,8 @@ next
 	cmpi.b #sections.CONTROL_SECTION, d0
 	beq.w nextRecord
 	cmpi.b #sections.CONTROL_END_SECTION, d0
+	beq.w nextRecord
+	cmpi.b #source.LAYOUT_LINKLIB, d0
 	beq.w nextRecord
 	cmpi.b #sections.CONTROL_OUTPUT, d0
 	bne.w bad
@@ -1085,6 +1090,8 @@ buildInterface
 	move.l Context.Sections(a0), Build+image.Frame.Sections
 	move.l Context.SectionCount(a0), Build+image.Frame.SectionCount
 	move.l Context.Reset(a0), Build+image.Frame.Reset
+	move.l LinkLibraries+linklib.State.Records+memory.Block.Pointer, Build+image.Frame.Libraries
+	move.l LinkLibraries+linklib.State.Records+memory.Block.Used, Build+image.Frame.LibraryBytes
 	clr.l Build+image.Frame.Output
 	lea Build, a0
 	jsr image.build
@@ -1170,6 +1177,8 @@ done
 	.bend  ; clearFrame
 
 cleanup	.block
+	lea LinkLibraries+linklib.State.Records, a0
+	jsr memory.release
 	bsr.w retireFrontend
 	bsr.w sealNumeric
 	lea LayoutState, a0

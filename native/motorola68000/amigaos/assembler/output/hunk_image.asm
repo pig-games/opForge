@@ -38,8 +38,17 @@ STATUS_OK = 0
 STATUS_BAD = 1
 	.pub
 .ifdef OPFORGE_LINK_HUNK_SERVICES
-	.linklib "opforge-hunk.lib", validate=opforge.assembler.output.hunk_image.validate
-	.linklib "opforge-hunk.lib", validateLibrary=opforge.assembler.output.hunk_image.validateLibrary
+	.priv
+	.linklib "../../opforge-hunk.lib", validateFromArchive=opforge.assembler.output.hunk_image.validate
+	.linklib "../../opforge-hunk.lib", validateLibraryFromArchive=opforge.assembler.output.hunk_image.validateLibrary
+	.section code, kind=code
+	.pub
+; The dispatch entries form one public veneer table with ordinary fragment addresses.
+validate
+	jmp validateFromArchive
+validateLibrary
+	jmp validateLibraryFromArchive
+	.endsection
 .else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_image_code, kind=code

@@ -275,6 +275,10 @@ next
 	move.l d7, d1
 	bra.w target
 imported
+	move.l d2, d0
+	andi.l #image.LIBRARY_TARGET_MASK, d0
+	cmpi.l #image.LIBRARY_TARGET, d0
+	beq.w advance  ; archive member reachability is owned by Hunk linking
 	andi.l #$7fffffff, d2
 	move.l d7, d1
 	movea.l Registry, a0

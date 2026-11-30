@@ -135,10 +135,20 @@ localKnown
 	move.l moduleRegistry.Placement.Section(a3), d2
 	bra.w good
 external
+	move.l d1, d2
+	andi.l #moduleImage.LIBRARY_TARGET_MASK, d2
+	cmpi.l #moduleImage.LIBRARY_TARGET, d2
+	beq.w library
 	andi.l #$7fffffff, d1
 	bsr.w objectImportedTarget
 	bne.w bad
 	bra.w good
+library
+	moveq #0, d2
+	move.w d1, d2
+	add.l ObjectState+ObjectLink.LibraryBase, d2
+	addi.l #source.LINKLIB_FIRST_TARGET, d2
+	moveq #0, d1  ; the final archive linker owns this address
 good
 	moveq #0, d0
 	bra.w done

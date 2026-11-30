@@ -6,6 +6,7 @@
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.layout.linklib as linklib
 	.pub
 Section	.struct
 Name	.res paths.CAPACITY
@@ -67,6 +68,9 @@ Arguments	.long ?
 	.endstruct
 RELOC_BYTES = Reloc.Arguments+4
 PATCH_CAPACITY = 4096
+; High word distinguishes library ordinals from OFMA interface import ordinals.
+LIBRARY_TARGET = $80010000
+LIBRARY_TARGET_MASK = $ffff0000
 PROGRAM_ABSOLUTE = $ffffffff
 ; Shared data recipes reserve IDs outside the package's u16 program domain.
 PROGRAM_DATA_DELTA_BE = $fffffffe
@@ -89,8 +93,10 @@ SemanticsBytes	.long ?
 Sections	.long ?
 SectionCount	.long ?
 Reset	.long ?
+Libraries	.long ?  ; packed .linklib records, before the first fragment payload
+LibraryBytes	.long ?
 	.endstruct
-FRAME_BYTES = Frame.Reset+4
+FRAME_BYTES = Frame.LibraryBytes+4
 LinkFrame	.struct
 Image	.long ?
 ImageBytes	.long ?
@@ -242,6 +248,13 @@ field
 	addq.l #1, d5
 	bra.w nextReloc
 checked
+	move.l Frame.LibraryBytes(a6), d0
+	add.l d0, d4
+	bcs.w bad
+	movea.l Frame.Libraries(a6), a0
+	jsr linklib.validate
+	bne.w bad
+	movea.l d1, a3
 	movea.l Frame.Semantics(a6), a0
 	cmpa.w #0, a0
 	beq.w noSemantics
@@ -267,12 +280,23 @@ importTarget
 	beq.w importsChecked
 	move.l Reloc.Target(a4), d0
 	bpl.w nextImport
+	move.l d0, d1
+	andi.l #LIBRARY_TARGET_MASK, d1
+	cmpi.l #LIBRARY_TARGET, d1
+	beq.w libraryImport
 	tst.l Frame.SemanticsBytes(a6)
 	beq.w bad
 	andi.l #$7fffffff, d0
 	movea.l Frame.Semantics(a6), a0
 	cmp.l semantics.Frame.ImportCount(a0), d0
 	bhs.w bad
+	bra.w nextImport
+libraryImport
+	cmpi.l #PROGRAM_ABSOLUTE, Reloc.Program(a4)
+	bne.w bad
+	andi.l #$ffff, d0
+	cmpa.l d0, a3
+	bls.w bad
 nextImport
 	adda.w #RELOC_BYTES, a4
 	subq.l #1, d5
@@ -324,6 +348,12 @@ semanticHeaderReady
 	move.l d7, d1
 	mulu.l #RELOC_BYTES, d1
 	add.l Header.Relocs(a5), d1
+	movea.l a5, a1
+	adda.l d1, a1
+	movea.l Frame.Libraries(a6), a0
+	move.l Frame.LibraryBytes(a6), d0
+	bsr.w copyBytes
+	add.l Frame.LibraryBytes(a6), d1
 	move.l d1, Header.Payload(a5)
 	movea.l a5, a3
 	adda.l Header.Blocks(a5), a3
@@ -385,6 +415,7 @@ done
 ; base and length must form a nonwrapping address extent.
 validate	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	subq.l #4, sp  ; validated library binding count
 	movea.l a0, a6
 	move.l d0, d7
 	move.l a0, d0
@@ -436,8 +467,17 @@ validate	.block
 	bhi.w bad
 	mulu.l #RELOC_BYTES, d5
 	add.l d5, d4
-	cmp.l Header.Payload(a6), d4
+	move.l Header.Payload(a6), d0
+	cmp.l d7, d0
+	bhi.w bad
+	sub.l d4, d0
+	bcs.w bad
+	movea.l a6, a0
+	adda.l d4, a0
+	jsr linklib.validate
 	bne.w bad
+	move.l d1, (sp)
+	move.l Header.Payload(a6), d4
 	movea.l a6, a2
 	adda.l Header.Blocks(a6), a2
 	moveq #0, d5
@@ -546,12 +586,23 @@ locate
 field
 	move.l Reloc.Target(a4), d0
 	bpl.w targetChecked
+	move.l d0, d1
+	andi.l #LIBRARY_TARGET_MASK, d1
+	cmpi.l #LIBRARY_TARGET, d1
+	beq.w storedLibraryImport
 	tst.l Header.SemanticsBytes(a6)
 	beq.w bad
 	andi.l #$7fffffff, d0
 	movea.l a6, a0
 	adda.l Header.Semantics(a6), a0
 	cmp.l semantics.Header.ImportCount(a0), d0
+	bhs.w bad
+	bra.w targetChecked
+storedLibraryImport
+	cmpi.l #PROGRAM_ABSOLUTE, Reloc.Program(a4)
+	bne.w bad
+	andi.l #$ffff, d0
+	cmp.l (sp), d0
 	bhs.w bad
 targetChecked
 	move.l Reloc.Span(a4), d1
@@ -577,10 +628,29 @@ good
 bad
 	moveq #1, d0
 done
+	addq.l #4, sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; validate
+
+; A0=validated image. A1=borrowed library declarations, D2=bytes and
+; D1=number of binding slots. D0/CCR=status, other registers preserved.
+libraryView	.block
+	move.l Header.RelocCount(a0), d0
+	mulu.l #RELOC_BYTES, d0
+	add.l Header.Relocs(a0), d0
+	movea.l a0, a1
+	adda.l d0, a1
+	move.l Header.Payload(a0), d2
+	sub.l d0, d2
+	move.l a0, -(sp)
+	movea.l a1, a0
+	move.l d2, d0
+	jsr linklib.validate
+	movea.l (sp)+, a0
+	rts
+	.bend  ; libraryView
 
 ; A0=image,D0=bytes. Success A1=borrowed semantic image,D1=bytes.
 ; D0/CCR=status; missing semantics is NOT_FOUND; others preserved.

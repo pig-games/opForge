@@ -4,9 +4,20 @@
 	.cpu 68020
 	.pub
 .ifdef OPFORGE_LINK_HUNK_SERVICES
-	.linklib "opforge-hunk.lib", sort=opforge.assembler.output.ordinal_sort.sort
-	.linklib "opforge-hunk.lib", sortLongPairsBySecond=opforge.assembler.output.ordinal_sort.sortLongPairsBySecond
-	.linklib "opforge-hunk.lib", listingSymbols=opforge.assembler.output.ordinal_sort.listingSymbols
+	.priv
+	.linklib "../../opforge-hunk.lib", sortFromArchive=opforge.assembler.output.ordinal_sort.sort
+	.linklib "../../opforge-hunk.lib", sortLongPairsBySecondFromArchive=opforge.assembler.output.ordinal_sort.sortLongPairsBySecond
+	.linklib "../../opforge-hunk.lib", listingSymbolsFromArchive=opforge.assembler.output.ordinal_sort.listingSymbols
+	.section code, kind=code
+	.pub
+; The dispatch entries form one public veneer table with ordinary fragment addresses.
+sort
+	jmp sortFromArchive
+sortLongPairsBySecond
+	jmp sortLongPairsBySecondFromArchive
+listingSymbols
+	jmp listingSymbolsFromArchive
+	.endsection
 .else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_sort_code, kind=code

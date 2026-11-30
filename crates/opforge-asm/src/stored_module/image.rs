@@ -16,6 +16,10 @@ pub const SIGNED_DELTA_BE: u32 = u32::MAX - 3;
 pub const SIGNED_DELTA_LE: u32 = u32::MAX - 4;
 const PATCH_CAPACITY: u32 = 4096;
 const MAGIC: u32 = 0x4f464d49;
+const LIBRARY_TARGET: u32 = 0x8001_0000;
+const LIBRARY_LAYOUT: u8 = 16;
+const LIBRARY_RECORD: u8 = 31;
+const LIBRARY_LIMIT: u32 = 127;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section<'a> {
@@ -30,10 +34,14 @@ pub struct BlockId(pub u32);
 /// Zero-based ordinal in this object's interface import directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportOrdinal(pub u32);
+/// Zero-based binding ordinal in this object's packed library declarations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryOrdinal(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Local(BlockId),
     Import(ImportOrdinal),
+    Library(LibraryOrdinal),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -111,17 +119,19 @@ impl<'a> Image<'a> {
                     .ok_or_else(|| invalid("block table overflow"))?,
             )
             .ok_or_else(|| invalid("block table overflow"))?;
-        let payload = reloc_offset
+        let library_start = reloc_offset
             .checked_add(
                 relocs
                     .checked_mul(RELOC_BYTES)
                     .ok_or_else(|| invalid("relocation table overflow"))?,
             )
             .ok_or_else(|| invalid("relocation table overflow"))?;
-        if reloc_offset != block_end || read_u32(bytes, 24)? as usize != payload {
+        let payload = read_u32(bytes, 24)? as usize;
+        if reloc_offset != block_end || payload < library_start {
             return Err(invalid("noncanonical OFMI tables"));
         }
         region(bytes, 0, payload)?;
+        let library_bindings = library_count(&bytes[library_start..payload])?;
         let mut result = Self {
             bytes,
             sections,
@@ -208,6 +218,11 @@ impl<'a> Image<'a> {
                     return Err(invalid("import ordinal outside directory"));
                 }
             }
+            if let Target::Library(LibraryOrdinal(ordinal)) = relocation.target {
+                if u32::from(ordinal) >= library_bindings || relocation.program != ABSOLUTE {
+                    return Err(invalid("invalid library relocation"));
+                }
+            }
             match relocation.program {
                 ABSOLUTE if relocation.span != 4 => {
                     return Err(invalid("absolute patch requires four bytes"))
@@ -277,6 +292,8 @@ impl<'a> Image<'a> {
                 offset: word(1),
                 target: if target & 0x80000000 == 0 {
                     Target::Local(BlockId(target))
+                } else if target & 0xffff_0000 == LIBRARY_TARGET {
+                    Target::Library(LibraryOrdinal(target as u16))
                 } else {
                     Target::Import(ImportOrdinal(target & 0x7fffffff))
                 },
@@ -294,4 +311,49 @@ impl<'a> Image<'a> {
     pub fn interface(&self) -> Option<super::interface::Interface<'a>> {
         self.interface
     }
+}
+
+// The linker prefix retains the exact packed declarations produced by Native.
+// Lexical IDs in the two leading binding bytes are local to its assembler.
+fn library_count(mut bytes: &[u8]) -> Result<u32, Error> {
+    let mut count = 0;
+    while let Some(&length) = bytes.first() {
+        let length = usize::from(length) + 1;
+        let [_, flags, _, _, LIBRARY_RECORD, path_bytes, bindings, rest @ ..] =
+            region(bytes, 0, length)?
+        else {
+            return Err(invalid("invalid library declaration"));
+        };
+        if flags & LIBRARY_LAYOUT == 0 {
+            return Err(invalid("invalid library record flags"));
+        }
+        let (path, mut names) = rest
+            .split_at_checked(usize::from(*path_bytes))
+            .ok_or_else(|| invalid("truncated library path"))?;
+        if path.is_empty() {
+            if *bindings == 0 {
+                return Err(invalid("empty library continuation"));
+            }
+        } else if path.len() < 2 || path.last() != Some(&0) || path[..path.len() - 1].contains(&0) {
+            return Err(invalid("invalid library path"));
+        }
+        for _ in 0..*bindings {
+            let [_, _, name_length, rest @ ..] = names else {
+                return Err(invalid("truncated library binding"));
+            };
+            let (name, remaining) = rest
+                .split_at_checked(usize::from(*name_length))
+                .ok_or_else(|| invalid("truncated library name"))?;
+            if name.is_empty() || name.contains(&0) {
+                return Err(invalid("invalid library name"));
+            }
+            names = remaining;
+        }
+        count += u32::from(*bindings);
+        if !names.is_empty() || count > LIBRARY_LIMIT {
+            return Err(invalid("invalid library binding extent"));
+        }
+        bytes = &bytes[length..];
+    }
+    Ok(count)
 }

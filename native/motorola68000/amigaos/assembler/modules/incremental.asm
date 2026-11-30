@@ -338,6 +338,7 @@ refreshOrigins	.block
 	.bend  ; refreshOrigins
 
 ; A0=Session,A1=acquired normalized path,D1=physical source owner.
+; D2 is the configuration source guard kind.
 ; Advisory recording: unavailable stamp disables optional reuse. Registers kept.
 recordSource	.block
 	movem.l d0/a0/a6, -(sp)

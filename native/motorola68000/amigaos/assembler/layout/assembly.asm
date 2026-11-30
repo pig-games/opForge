@@ -55,8 +55,9 @@ Module	.long ?
 Fragment	.long ?
 Descriptor	.long ?  ; metadata borrow; contains no payload pointer
 Placement	.long ?
+LibraryBase	.long ?  ; first library relocation slot for this occurrence
 	.endstruct
-OBJECT_LINK_BYTES = ObjectLink.Placement+4
+OBJECT_LINK_BYTES = ObjectLink.LibraryBase+4
 ; A numeric section control is eleven bytes; keep private stack scratch aligned.
 OBJECT_CONTROL_BYTES = (source.CONCRETE_SECTION_BYTES+3)&$fffffffc
 

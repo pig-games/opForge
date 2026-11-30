@@ -547,6 +547,11 @@ linklib	.block
 	beq.w bad
 	movea.l Lexical.Frontend(a0), a0
 	lea Work.Normalized(a6), a2
+	moveq #source.ARCHIVE_CONTENT, d0
+	cmpi.l #1, Work.Remaining(a6)
+	beq.w archiveGuard
+	moveq #source.ARCHIVE_PRESENCE, d0
+archiveGuard
 	jsr (a3)
 	bne.w bad
 	lea Work.Normalized(a6), a0

@@ -4,6 +4,7 @@
 	.module opforge.assembler.modules.configuration_program
 	.cpu 68020
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.source.records as sourceRecords
 	.use opforge.assembler.source.capture as capture
 	.use opforge.assembler.source.captures as captures
 	.use opforge.assembler.modules.configuration as configuration
@@ -12,6 +13,9 @@
 MAGIC = $43465032; CFP2, latest sparse configuration input contract
 LIMIT = 262144
 PATH_BYTES = 256
+SOURCE_CONTENT = sourceRecords.SOURCE_CONTENT
+ARCHIVE_PRESENCE = sourceRecords.ARCHIVE_PRESENCE
+ARCHIVE_CONTENT = sourceRecords.ARCHIVE_CONTENT
 Header	.struct
 Magic	.long ?
 Bytes	.long ?
@@ -27,8 +31,9 @@ Source	.struct
 Owner	.long ?
 Path	.res PATH_BYTES
 Info	.res 16
+Guard	.long ?  ; source content or late archive prerequisite
 	.endstruct
-SOURCE_BYTES = Source.Info+16
+SOURCE_BYTES = Source.Guard+4
 View	.struct
 Program	.long ?
 Sources	.long ?

@@ -96,6 +96,25 @@ emitCompiledObject	.block
 	jsr state.reset
 	bne.w bad
 resetReady
+	; Append declarations where their owning module occurs, before any of its
+	; fragments emit. The prepared lexical IDs remain local to that object.
+	movea.l Frame.LinkLibraries(a5), a3
+	clr.l ObjectState+ObjectLink.LibraryBase
+	movea.l a1, a4
+	movea.l a1, a0
+	jsr moduleImage.libraryView
+	bne.w bad
+	tst.l d2
+	beq.w declarationsReady
+	cmpa.w #0, a3
+	beq.w bad
+	move.l linklib.State.Count(a3), ObjectState+ObjectLink.LibraryBase
+	movea.l a1, a0
+	move.l d2, d0
+	jsr linklib.append
+	bne.w bad
+declarationsReady
+	movea.l a4, a1
 	move.l moduleImage.Header.BlockCount(a1), d6
 	movea.l a1, a4
 	adda.l moduleImage.Header.Blocks(a1), a4

@@ -433,6 +433,8 @@ absolute	.block
 	movea.l State.Labels+memory.Block.Pointer(a6), a0
 	cmpi.l #$ffffffff, 0(a0, d0.l)
 	bne.w identityReady
+	cmpi.l #source.LINKLIB_FIRST_TARGET, d1
+	bhs.w identityReady
 	tst.l State.External(a6)
 	beq.w bad
 identityReady
@@ -672,6 +674,8 @@ targetGeometry
 	move.l d1, d5
 	bra.w targetReady
 externalTarget
+	cmpi.l #source.LINKLIB_FIRST_TARGET, PendingRow.Section(a2)
+	bhs.w libraryTarget
 	cmpi.l #POSITION_CANCELLATION, PendingRow.Position(a2)
 	beq.w sourceBad
 	move.l State.External(a6), d0
@@ -690,6 +694,14 @@ externalTarget
 	bne.w sourceBad
 	move.l d1, d5
 	move.l d2, d4
+	move.l (sp)+, d3
+	bra.w targetReady
+libraryTarget
+	cmpi.l #image.PROGRAM_ABSOLUTE, PendingRow.Program(a2)
+	bne.w sourceBad
+	move.l PendingRow.Section(a2), d5
+	addi.l #image.LIBRARY_TARGET-source.LINKLIB_FIRST_TARGET, d5
+	move.l PendingRow.Value(a2), d4
 	move.l (sp)+, d3
 targetReady
 	; Alignment between fragments can change even inside one whole block.

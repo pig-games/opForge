@@ -131,6 +131,10 @@ LAYOUT_EXPORT_SECTIONS = 30
 LAYOUT_LINKLIB = 31
 LINKLIB_FIRST_TARGET = 128
 LINKLIB_TARGET_LIMIT = 255
+; Input freshness authority for static archive acquisition.
+SOURCE_CONTENT = 0
+ARCHIVE_PRESENCE = 1
+ARCHIVE_CONTENT = 2
 LibraryRecord	.struct
 Header	.res RECORD_HEADER_BYTES
 Opcode	.byte ?

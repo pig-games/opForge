@@ -480,8 +480,6 @@ symbolCell
 	beq.w symbolValues
 	moveq #0, d0
 	move.b 0(a2, d6.l), d0
-	ext.w d0
-	ext.l d0
 	move.l d0, Cell.Provenance(a1)
 symbolValues
 	tst.l Cell.Kind(a1)
@@ -1642,8 +1640,6 @@ candidateKind
 	move.l a0, d0
 	beq.w candidateValues
 	move.b 0(a0, d1.l), d5
-	ext.w d5
-	ext.l d5
 candidateValues
 	lsl.l #3, d1
 	movea.l Frame.Values(a6), a0

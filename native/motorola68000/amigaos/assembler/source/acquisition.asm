@@ -93,8 +93,9 @@ Owner	.long ?
 Author	.long ?  ; origin of the definition authorizing this relative name
 Active	.long ?  ; active captured callsite for source cycles
 Name	.long ?
+Fallback	.long ?  ; selected outside the definition directory
 	.endstruct
-LOOKUP_BYTES = Lookup.Name+4
+LOOKUP_BYTES = Lookup.Fallback+4
 Scanner	.struct
 Conditions	.res conditionals.SCRATCH_BYTES
 TemplateDepth	.word ?

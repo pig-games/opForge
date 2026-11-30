@@ -624,6 +624,218 @@ fn run_with_sources(action: Action, sources: [&str; 4], name: Option<&str>) {
     }
 }
 
+#[test]
+#[ignore = "requires fresh FS-UAE three-phase static archive reuse proof"]
+fn native_linklib_incremental_reuses_callers_after_archive_change() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    use crate::stored_module::image::{Image, Target};
+    use clap::Parser;
+    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
+
+    const BRIDGE: &str = concat!(
+        ".module bridge
+.cpu 68020
+.linklib \"arith.lib\", answer=arith.answer
+",
+        ".section code,kind=code
+.pub
+run .block
+ jsr answer
+ rts
+.bend
+.endsection
+",
+        ".section data,kind=data
+.pub
+ptr .block
+ .long answer+2
+.bend
+.endsection
+.endmodule
+",
+    );
+    const CLIENT: &str = concat!(
+        ".module client
+.cpu 68020
+.use bridge
+.section code,kind=code
+",
+        ".pub
+entry .block
+ jsr bridge.run
+ move.l bridge.ptr,d0
+ rts
+.bend
+.endsection
+.endmodule
+",
+    );
+    const MAIN: &str = concat!(
+        ".module main
+.cpu 68020
+.use client
+.section entry,kind=code
+ jsr client.entry
+",
+        " rts
+.endsection
+.output \"app.hunk\",format=hunk,sections=entry,code,data
+.endmodule
+",
+    );
+    const PRODUCER: &str = include_str!("../../tests/fixtures/hunk_split_library.asm");
+
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let temp = scratch();
+    let root = &temp.0;
+    let assemble = |input: &[&str]| {
+        let cli = Cli::parse_from(std::iter::once("opforge").chain(input.iter().copied()));
+        let mut config = validate_cli(&cli).unwrap();
+        config.out_dir = Some(root.clone());
+        run_with_validated_cli_with_context(&cli, &config).unwrap();
+    };
+    let producer = root.join("arith.asm");
+    let modules = root.join("modules");
+    fs::create_dir(&modules).unwrap();
+    fs::write(modules.join("bridge.asm"), BRIDGE).unwrap();
+    fs::write(modules.join("client.asm"), CLIENT).unwrap();
+    fs::write(root.join("main.asm"), MAIN).unwrap();
+    let build = |text: &str| {
+        fs::write(&producer, text).unwrap();
+        assemble(&[producer.to_str().unwrap()]);
+        let archive = fs::read(root.join("arith.lib")).unwrap();
+        fs::write(modules.join("arith.lib"), &archive).unwrap();
+        assemble(&[
+            root.join("main.asm").to_str().unwrap(),
+            "-M",
+            modules.to_str().unwrap(),
+        ]);
+        (archive, fs::read(root.join("app.hunk")).unwrap())
+    };
+    let (archive, original) = build(PRODUCER);
+    let (changed_archive, changed) = build(&PRODUCER.replace(".long 42", ".long 43, 44"));
+    assert_ne!(original, changed);
+    assert_ne!(archive.len(), changed_archive.len());
+
+    let mut files = [
+        ("main.asm", MAIN.as_bytes()),
+        ("modules/bridge.asm", BRIDGE.as_bytes()),
+        ("modules/client.asm", CLIENT.as_bytes()),
+        ("modules/arith.lib", archive.as_slice()),
+        ("replacement.lib", changed_archive.as_slice()),
+    ]
+    .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+        relative_path,
+        bytes,
+    })
+    .to_vec();
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    files.extend(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    );
+    let args = "Work:main.asm -M Work:modules -P Work:cpu-support --incremental-dir Work:cache";
+    let mut command = String::new();
+    for phase in ["cold", "warm", "changed"] {
+        if phase != "cold" {
+            command.push_str("C:Delete Work:app.hunk QUIET\n");
+        }
+        if phase == "changed" {
+            command.push_str("C:Copy Work:replacement.lib Work:modules/arith.lib\nEcho $RC >Work:replacement.rc\n");
+        }
+        let executable = if phase == "cold" {
+            ""
+        } else {
+            "Work:build/opforge "
+        };
+        command.push_str(&format!(
+            "{executable}{args} >Work:{phase}.txt *>Work:{phase}.progress\n             Echo $RC >Work:{phase}.rc\n             C:Copy Work:app.hunk Work:{phase}.hunk\n             C:List Work:cache/#?.ofm FILES LFORMAT \"%N|%D|%T\" >Work:{phase}.stamps\n"
+        ));
+        if phase != "changed" {
+            command.push_str("C:Wait 2 SECS\n");
+        }
+    }
+    command.push_str("C:Type Work:changed.txt");
+    let expected = [
+        ("Work/cold.rc", b"0\n".as_slice()),
+        ("Work/warm.rc", b"0\n".as_slice()),
+        ("Work/replacement.rc", b"0\n".as_slice()),
+        ("Work/changed.rc", b"0\n".as_slice()),
+        ("Work/cold.hunk", &original),
+        ("Work/warm.hunk", &original),
+        ("Work/changed.hunk", &changed),
+    ]
+    .map(
+        |(relative_path, rust_oracle)| OpforgeNativeCliExpectedArtifact {
+            relative_path,
+            rust_oracle,
+        },
+    );
+    let case = OpforgeNativeCliParityCase {
+        name: "static-archive-caller-ofm-reuse",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(MAIN.as_bytes()),
+        command_template: Some(&command),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&expected),
+    };
+    let FsUaeSmokeOutcome::Completed { runs } = run_prebuilt_compact_cli_case_from_env(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        &case,
+        &image,
+    )
+    .unwrap() else {
+        panic!("fresh native execution required");
+    };
+    let [run] = runs.as_slice() else {
+        panic!("expected one fresh guest run");
+    };
+    assert!(run.success && run.protocol_completed);
+    let capture = |path: &str| &run.captured_artifacts[Path::new(path)];
+    for (phase, expected) in [("cold", (0, 2)), ("warm", (2, 0)), ("changed", (2, 0))] {
+        let text = std::str::from_utf8(capture(&format!("Work/{phase}.txt"))).unwrap();
+        assert_eq!(
+            counters(text),
+            expected,
+            "{phase}: {text}\n{}",
+            String::from_utf8_lossy(capture(&format!("Work/{phase}.progress")))
+        );
+    }
+    assert_eq!(capture("Work/cold.stamps"), capture("Work/warm.stamps"));
+    assert_eq!(capture("Work/cold.stamps"), capture("Work/changed.stamps"));
+    let bytes = run
+        .captured_artifacts
+        .iter()
+        .find_map(|(path, bytes)| {
+            let name = path.file_name()?.to_str()?;
+            (path.parent() == Some(Path::new("Work/cache"))
+                && name.starts_with("bridge-")
+                && name.ends_with(".ofm"))
+            .then_some(bytes)
+        })
+        .expect("cached bridge .ofm");
+    assert_eq!(
+        Image::read(bytes)
+            .unwrap()
+            .relocations()
+            .filter(|reloc| matches!(reloc.target, Target::Library(_)))
+            .count(),
+        2
+    );
+}
+
 #[path = "native_incremental_origins.rs"]
 mod origins;
 

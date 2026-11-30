@@ -208,6 +208,7 @@ done
 ; author-directory and include-root policy as binary includes.
 libraryPath	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	move.l d0, d7
 	movea.l a3, a6
 	movea.l a2, a4
 	move.l a1, State.Lookup+Lookup.Name(a6)
@@ -229,7 +230,13 @@ libraryPath	.block
 	bne.w done
 	move.l State.Lookup+Lookup.Owner(a6), d1
 	lea State.Selected(a6), a0
-	bsr.w notifyAcquired
+	move.l d7, d2
+	tst.l State.Lookup+Lookup.Fallback(a6)
+	beq.w notify
+	; A search-root choice can be shadowed; retain normal acquisition guards.
+	moveq #source.SOURCE_CONTENT, d2
+notify
+	bsr.w notifyInput
 	moveq #0, d0
 	bra.w done
 bad

@@ -207,6 +207,10 @@ geometryExpression	.block
 	move.l pkg.Context.Provenance(a2), d0
 	beq.w absolute
 	cmpi.l #values.MAX_SECTION_ID, d0
+	bls.w referenced
+	cmpi.l #source.LINKLIB_FIRST_TARGET+1, d0
+	blo.w bad
+	cmpi.l #source.LINKLIB_TARGET_LIMIT, d0
 	bhi.w bad
 referenced
 	moveq #1, d1
@@ -693,7 +697,12 @@ resolved
 	move.l pkg.Context.Provenance(a2), d1
 	beq.w absolute
 	cmpi.l #values.MAX_SECTION_ID, d1
+	bls.w section
+	cmpi.l #source.LINKLIB_FIRST_TARGET+1, d1
+	blo.w bad
+	cmpi.l #source.LINKLIB_TARGET_LIMIT, d1
 	bhi.w bad
+section
 	addi.l #SECTION_ID_BASE, d1
 	moveq #STATUS_SECTION, d0
 	bra.w done

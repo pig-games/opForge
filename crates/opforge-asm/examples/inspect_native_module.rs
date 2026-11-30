@@ -49,6 +49,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             let target = match row.target {
                 Target::Local(id) => json!({"local_fragment":id.0}),
                 Target::Import(id) => json!({"interface_import_ordinal":id.0}),
+                Target::Library(id) => json!({"library_import_ordinal":id.0}),
             };
             json!({"fragment":row.block.0,"fragment_offset":row.offset,
             "target":target,"unsigned_addend":row.addend,"span":row.span,

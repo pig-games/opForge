@@ -49,8 +49,17 @@ First	.long ?  ; final output ordinal, -1 before selection
 MEMBER_BYTES = Member.First+4
 	.pub
 .ifdef OPFORGE_LINK_HUNK_SERVICES
-	.linklib "opforge-hunk.lib", build=opforge.assembler.output.hunk_link.build
-	.linklib "opforge-hunk.lib", release=opforge.assembler.output.hunk_link.release
+	.priv
+	.linklib "../../opforge-hunk.lib", buildFromArchive=opforge.assembler.output.hunk_link.build
+	.linklib "../../opforge-hunk.lib", releaseFromArchive=opforge.assembler.output.hunk_link.release
+	.section code, kind=code
+	.pub
+; The dispatch entries form one public veneer table with ordinary fragment addresses.
+build
+	jmp buildFromArchive
+release
+	jmp releaseFromArchive
+	.endsection
 .else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_link_code, kind=code

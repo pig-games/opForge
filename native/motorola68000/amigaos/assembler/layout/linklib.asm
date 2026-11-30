@@ -24,6 +24,140 @@ observe	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	cmpa.l #0, a3
 	beq.w bad
+	movea.l a2, a6
+	movea.l a0, a4
+	move.l a1, d7
+	sub.l a0, d7
+	bsr.w record
+	bne.w done
+	move.l d1, d6
+	move.l State.Count(a3), d4
+	movea.l a4, a0
+	move.l d7, d0
+	bsr.w append
+	bne.w done
+	addi.l #source.LINKLIB_FIRST_TARGET+1, d4
+publish
+	tst.l d6
+	beq.w good
+	moveq #0, d1
+	move.b (a1)+, d1
+	lsl.w #8, d1
+	move.b (a1)+, d1
+	movea.l pkg.Context.Defined(a6), a0
+	move.b #dependencies.LABEL, 0(a0, d1.l)
+	movea.l pkg.Context.SectionIds(a6), a0
+	move.b d4, 0(a0, d1.l)
+	lsl.l #3, d1
+	movea.l pkg.Context.Values(a6), a0
+	clr.l 0(a0, d1.l)
+	clr.l 4(a0, d1.l)
+	moveq #0, d0
+	move.b (a1)+, d0
+	adda.l d0, a1
+	addq.l #1, d4
+	subq.l #1, d6
+	bra.w publish
+good
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_INVALID, d0
+	bra.w done
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; observe
+
+; A0=packed declarations,D0=byte count. D1=total bindings on success.
+; Validates the exact extent independently of a caller's lexical IDs.
+validate	.block
+	movem.l d2-d4/a0-a2, -(sp)
+	move.l d0, d3
+	moveq #0, d4
+	suba.l a2, a2
+	tst.l d3
+	beq.w good
+	move.l a0, d0
+	beq.w bad
+	add.l d3, d0
+	bcs.w bad
+next
+	tst.l d3
+	beq.w good
+	moveq #0, d2
+	move.b source.RecordHeader.Length(a0), d2
+	addq.l #1, d2
+	cmp.l d3, d2
+	bhi.w bad
+	movea.l a0, a1
+	adda.l d2, a1
+	bsr.w record
+	bne.w done
+	add.l d1, d4
+	cmpi.l #source.LINKLIB_TARGET_LIMIT-source.LINKLIB_FIRST_TARGET, d4
+	bhi.w bad
+	adda.l d2, a0
+	sub.l d2, d3
+	bra.w next
+good
+	move.l d4, d1
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_INVALID, d0
+done
+	movem.l (sp)+, d2-d4/a0-a2
+	tst.l d0
+	rts
+	.bend  ; validate
+
+; A0=validated declaration bytes,D0=size,D1=binding count,A3=destination.
+; A1 is preserved so the source observer can still publish its lexical cells.
+append	.block
+	movem.l d1-d4/a0-a2, -(sp)
+	move.l d1, d4
+	add.l State.Count(a3), d4
+	bcs.w bad
+	cmpi.l #source.LINKLIB_TARGET_LIMIT-source.LINKLIB_FIRST_TARGET, d4
+	bhi.w bad
+	move.l d0, d2
+	beq.w good
+	movea.l a0, a2
+	lea State.Records(a3), a0
+	move.l memory.Block.Used(a0), d3
+	add.l d3, d0
+	bcs.w bad
+	jsr memory.reserve
+	bne.w noMemory
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d3, a1
+	add.l d2, memory.Block.Used(a0)
+copy
+	move.b (a2)+, (a1)+
+	subq.l #1, d2
+	bne.w copy
+	move.l d4, State.Count(a3)
+good
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_INVALID, d0
+	bra.w done
+noMemory
+	moveq #STATUS_MEMORY, d0
+done
+	movem.l (sp)+, d1-d4/a0-a2
+	tst.l d0
+	rts
+	.bend  ; append
+
+	.priv
+; A0/A1=exact record extent,A2=optional lexical Context. D1=binding count,
+; A1=first binding on success. All other inputs preserved.
+record	.block
+	movem.l d2-d7/a0/a2-a6, -(sp)
 	movea.l a0, a4
 	movea.l a1, a5
 	movea.l a2, a6
@@ -37,15 +171,12 @@ observe	.block
 	addq.l #1, d0
 	cmp.l d7, d0
 	bne.w bad
+	btst #source.FLAG_LAYOUT_BIT, source.RecordHeader.Flags(a4)
+	beq.w bad
 	cmpi.b #source.LAYOUT_LINKLIB, source.LibraryRecord.Opcode(a4)
 	bne.w bad
 	moveq #0, d6
 	move.b source.LibraryRecord.Count(a4), d6
-	move.l State.Count(a3), d0
-	add.l d6, d0
-	bcs.w bad
-	cmpi.l #source.LINKLIB_TARGET_LIMIT-source.LINKLIB_FIRST_TARGET, d0
-	bhi.w bad
 	moveq #0, d0
 	move.b source.LibraryRecord.PathBytes(a4), d0
 	lea source.LibraryRecord.Path(a4), a2
@@ -83,73 +214,39 @@ validate
 	move.b (a2)+, d1
 	lsl.w #8, d1
 	move.b (a2)+, d1
+	cmpa.w #0, a6
+	beq.w name
 	cmp.l pkg.Context.Count(a6), d1
 	bhs.w bad
+name
 	moveq #0, d1
 	move.b (a2)+, d1
 	beq.w bad
 	subi.l #source.LibraryBinding.Name, d0
 	cmp.l d0, d1
 	bhi.w bad
-	adda.l d1, a2
+nameByte
+	tst.b (a2)+
+	beq.w bad
+	subq.l #1, d1
+	bne.w nameByte
 	subq.l #1, d5
 	bra.w validate
 validated
 	cmpa.l a5, a2
 	bne.w bad
-	move.l State.Records+memory.Block.Used(a3), d0
-	add.l d7, d0
-	bcs.w bad
-	lea State.Records(a3), a0
-	jsr memory.reserve
-	bne.w noMemory
-	movea.l State.Records+memory.Block.Pointer(a3), a0
-	adda.l State.Records+memory.Block.Used(a3), a0
-	movea.l a4, a2
-	move.l d7, d0
-copy
-	move.b (a2)+, (a0)+
-	subq.l #1, d0
-	bne.w copy
-	add.l d7, State.Records+memory.Block.Used(a3)
-	move.l State.Count(a3), d4
-	addi.l #source.LINKLIB_FIRST_TARGET+1, d4
-publish
-	tst.l d6
-	beq.w good
-	moveq #0, d1
-	move.b (a1)+, d1
-	lsl.w #8, d1
-	move.b (a1)+, d1
-	movea.l pkg.Context.Defined(a6), a0
-	move.b #dependencies.LABEL, 0(a0, d1.l)
-	movea.l pkg.Context.SectionIds(a6), a0
-	move.b d4, 0(a0, d1.l)
-	lsl.l #3, d1
-	movea.l pkg.Context.Values(a6), a0
-	clr.l 0(a0, d1.l)
-	clr.l 4(a0, d1.l)
-	moveq #0, d0
-	move.b (a1)+, d0
-	adda.l d0, a1
-	addq.l #1, d4
-	addq.l #1, State.Count(a3)
-	subq.l #1, d6
-	bra.w publish
-good
+	move.l d6, d1
 	moveq #STATUS_OK, d0
 	bra.w done
 bad
 	moveq #STATUS_INVALID, d0
-	bra.w done
-noMemory
-	moveq #STATUS_MEMORY, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d2-d7/a0/a2-a6
 	tst.l d0
 	rts
-	.bend  ; observe
+	.bend  ; record
 
+	.pub
 ; A0=State,D0=normalized external target slot. D0/CCR=status; on success
 ; A1=name bytes,D1=length (without NUL), valid until Records grows or resets.
 ; Other registers preserved. Failure returns A1=0,D1=0.

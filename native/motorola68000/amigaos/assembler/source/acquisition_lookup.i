@@ -20,9 +20,11 @@ find	.block
 	lea State.Selected(a6), a1
 	jsr paths.parent
 	bne.w invalidInput
+	clr.l State.Lookup+Lookup.Fallback(a6)
 	bsr.w tryPath
 	beq.w done
 	bmi.w done
+	move.l #1, State.Lookup+Lookup.Fallback(a6)
 	bsr.w unsafeConfiguration
 	moveq #0, d7
 root
@@ -162,6 +164,17 @@ done
 ; or mutation. Its advisory result is ignored. All registers/CCR preserved.
 notifyAcquired	.block
 	move.w ccr, -(sp)
+	move.l d2, -(sp)
+	moveq #0, d2
+	bsr.w notifyInput
+	move.l (sp)+, d2
+	move.w (sp)+, ccr
+	rts
+	.bend  ; notifyAcquired
+
+; D2=0 for ordinary sources or nonzero for a link-only file.
+notifyInput	.block
+	move.w ccr, -(sp)
 	movem.l d0-d7/a0-a6, -(sp)
 	move.l State.Settings+Request.Acquired(a6), d0
 	beq.w done
@@ -173,4 +186,4 @@ done
 	movem.l (sp)+, d0-d7/a0-a6
 	move.w (sp)+, ccr
 	rts
-	.bend  ; notifyAcquired
+	.bend  ; notifyInput

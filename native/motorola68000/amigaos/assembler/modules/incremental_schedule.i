@@ -216,6 +216,9 @@ adoptScheduleSources	.block
 next
 	cmpi.l #1, cfg.Source.Owner(a3)
 	bne.w advance
+	tst.l cfg.Source.Guard(a3)
+	bne.w advance
+	bsr.w skipArchiveSources
 	tst.l d5
 	beq.w bad
 	cmpi.l #1, cfg.Source.Owner(a4)
@@ -235,6 +238,7 @@ advance
 	adda.w #SOURCE_BYTES, a3
 	subq.l #1, d6
 	bne.w next
+	bsr.w skipArchiveSources
 	tst.l d5
 	bne.w bad
 	mulu.l #SOURCE_BYTES, d7
@@ -257,6 +261,24 @@ done
 	tst.l d0
 	rts
 	.bend  ; adoptScheduleSources
+
+	.priv
+; A4/D5 walk the current journal, skipping archive prerequisites already
+; checked by openSchedule. Only the cursor and CCR change.
+skipArchiveSources	.block
+next
+	tst.l d5
+	beq.w done
+	tst.l cfg.Source.Guard(a4)
+	beq.w done
+	adda.w #SOURCE_BYTES, a4
+	subi.l #SOURCE_BYTES, d5
+	bra.w next
+done
+	rts
+	.bend  ; skipArchiveSources
+
+	.pub
 
 ; A0=session. End an unsuccessful borrow, retaining the new build key.
 closeSchedule	.block

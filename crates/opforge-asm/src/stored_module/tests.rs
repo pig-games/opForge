@@ -46,6 +46,38 @@ fn set(bytes: &mut [u8], offset: usize, word: u32) {
 }
 
 #[test]
+fn library_relocation_requires_a_bounded_declaration() {
+    const RELOC: usize = HEADER_BYTES + BLOCK_BYTES;
+    const PAYLOAD: usize = RELOC + RELOC_BYTES;
+    let mut bytes = object(ABSOLUTE, 4, 2, 0);
+    set(&mut bytes, RELOC + 8, 0x8001_0000);
+    assert!(Image::read(&bytes).is_err());
+    // One declaration with path "a.lib" and one external binding, "f".
+    let record = [
+        16, 16, 0, 0, 31, 6, 1, b'a', b'.', b'l', b'i', b'b', 0, 0, 1, 1, b'f',
+    ];
+    bytes.splice(PAYLOAD..PAYLOAD, record);
+    let bytes_len = bytes.len() as u32;
+    set(&mut bytes, 4, bytes_len);
+    set(&mut bytes, 24, (PAYLOAD + record.len()) as u32);
+    set(
+        &mut bytes,
+        HEADER_BYTES + 4,
+        (PAYLOAD + record.len()) as u32,
+    );
+    let image = Image::read(&bytes).unwrap();
+    assert_eq!(
+        image.relocations().next().unwrap().target,
+        Target::Library(LibraryOrdinal(0))
+    );
+    set(&mut bytes, RELOC + 8, 0x8001_0001);
+    assert!(Image::read(&bytes).is_err());
+    set(&mut bytes, RELOC + 8, 0x8001_0000);
+    bytes[PAYLOAD + 12] = b'x'; // Reject an unterminated path.
+    assert!(Image::read(&bytes).is_err());
+}
+
+#[test]
 fn native_object_decodes_and_relocates_twice_without_retaining_placement() {
     let image = Image::read(REAL).unwrap();
     assert_eq!(image.blocks().len(), 1);

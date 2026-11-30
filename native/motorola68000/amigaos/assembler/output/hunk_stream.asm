@@ -41,9 +41,20 @@ STATE_DEBUG_PAYLOAD = 12
 STATE_LIBRARY_INDEX = 13
 	.pub
 .ifdef OPFORGE_LINK_HUNK_SERVICES
-	.linklib "opforge-hunk.lib", begin=opforge.assembler.output.hunk_stream.begin
-	.linklib "opforge-hunk.lib", beginLibrary=opforge.assembler.output.hunk_stream.beginLibrary
-	.linklib "opforge-hunk.lib", next=opforge.assembler.output.hunk_stream.next
+	.priv
+	.linklib "../../opforge-hunk.lib", beginFromArchive=opforge.assembler.output.hunk_stream.begin
+	.linklib "../../opforge-hunk.lib", beginLibraryFromArchive=opforge.assembler.output.hunk_stream.beginLibrary
+	.linklib "../../opforge-hunk.lib", nextFromArchive=opforge.assembler.output.hunk_stream.next
+	.section code, kind=code
+	.pub
+; The dispatch entries form one public veneer table with ordinary fragment addresses.
+begin
+	jmp beginFromArchive
+beginLibrary
+	jmp beginLibraryFromArchive
+next
+	jmp nextFromArchive
+	.endsection
 .else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
 	.section hunk_stream_code, kind=code

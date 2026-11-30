@@ -1961,3 +1961,20 @@ Both cold builds rebuilt all 231 objects and both warm builds reused all 231.
 The four 464,124-byte Hunks matched live Rust, and the stored OFMs matched
 between builds. Guest elapsed time is reported to the second. The subsecond
 root-link measurement isolates the phase affected by this change.
+
+### Private module instruction selection
+
+A separate instrumented 8 MiB run on the same workload sampled every 128th
+encoder call and candidate attempt. Its Hunk and all OFMs matched the release
+runs. Private assembly took 38.92 s over 231 calls. Sizing and emission each
+selected 112,929 instructions, visited 2,675,371 candidate rows and tried
+359,478 recipes, of which 246,549 rejected the operands.
+
+The sampled emission encoder expanded to 12.34 s. About 5.98 s was outside
+recipe attempts and 1.93 s was spent on failed attempts. Their sum, about 8 s,
+is a ceiling on what skipping the second candidate search could remove in
+this profile. The outside-recipe time also includes operand handling and
+instrumentation. A whole-module signature that included the selected row, PC,
+width and unresolved status matched for six modules. The reuse rate for
+individual instructions still needs measurement. Warm OFM reuse ran zero
+private assembly and instruction-selection calls.

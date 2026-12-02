@@ -18,7 +18,6 @@ incrementalBegin	.block
 	move.w CliMode, moduleIncremental.Settings.Mode(a0)
 	move.w CliWarningsAsErrors, moduleIncremental.Settings.WarningsAsErrors(a0)
 	move.w CliOutputKind, moduleIncremental.Settings.OutputKind(a0)
-	move.w CliQuiet, moduleIncremental.Settings.Quiet(a0)
 	move.w ArtifactState+artifacts.State.Options+artifacts.Request.StartSet, moduleIncremental.Settings.StartSet(a0)
 	move.l ArtifactState+artifacts.State.Options+artifacts.Request.Start, moduleIncremental.Settings.Start(a0)
 	move.l PackageSource+loader.Frame.Cpu, moduleIncremental.Settings.Cpu(a0)
@@ -39,6 +38,12 @@ ready
 	lea CacheSession, a0
 	jsr moduleIncremental.begin
 	bsr.w cacheInspect
+	tst.l CacheSession+moduleIncremental.Session.Unavailable
+	beq.w initialized
+	move.l #CacheUnavailable, d2
+	bsr.w reportMessage
+initialized
+	moveq #0, d0
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
@@ -237,11 +242,20 @@ incrementalPublished	.block
 	.bend  ; incrementalPublished
 
 incrementalFinish	.block
-	movem.l d0/a0, -(sp)
+	movem.l d0-d1/a0-a1, -(sp)
+	movea.l RunResult, a1
+	tst.l CacheSession+moduleIncremental.Session.Enabled
+	beq.w release
+	move.l CacheSession+moduleIncremental.Session.Hits, api.Result.Reused(a1)
+	move.l CacheSession+moduleIncremental.Session.Misses, api.Result.Rebuilt(a1)
+	moveq #api.BUILD, d1
+	moveq #api.INCREMENTAL, d0
+	bsr.w notifyProgress
+release
 	lea CacheSession, a0
 	jsr moduleIncremental.finish
 	bsr.w cacheInspect
-	movem.l (sp)+, d0/a0
+	movem.l (sp)+, d0-d1/a0-a1
 	tst.l d0
 	rts
 	.bend  ; incrementalFinish

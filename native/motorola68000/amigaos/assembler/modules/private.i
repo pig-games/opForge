@@ -56,12 +56,11 @@ tryPrivateModule	.block
 	bsr.w prepareProducer
 	bne.w failed
 	clr.w PrivateReused
-	lea ModuleProgress, a0
 	lea ProducerAttempt+REQUEST_NAME, a1
 	move.l ProducerAttempt+REQUEST_NAME_BYTES, d0
 	clr.b 0(a1, d0.l)
-	moveq #progress.PROCESSING, d0
-	jsr progress.begin
+	moveq #api.PROCESSING, d0
+	bsr.w beginModuleProgress
 	bsr.w incrementalTry
 	bne.w failed
 	tst.l d1

@@ -64,7 +64,6 @@ entry	.block
 	lea Second, a0
 	jsr incremental.finish
 	move.l #CacheDirectory, Settings+incremental.Settings.Directory
-	move.w #1, Settings+incremental.Settings.Quiet
 	lea First, a0
 	lea Settings, a1
 	jsr incremental.begin

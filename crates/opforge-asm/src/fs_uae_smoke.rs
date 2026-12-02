@@ -4505,6 +4505,8 @@ mod native_source_controls;
 mod native_store_probes;
 
 #[cfg(test)]
+#[path = "tests/native_assemble_api.rs"]
+mod native_assemble_api;
 #[path = "tests/native_incremental.rs"]
 mod native_incremental;
 #[cfg(test)]

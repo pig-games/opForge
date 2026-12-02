@@ -21,32 +21,35 @@ reportFailure	.block
 	.MEMORY_PROGRESS_BLOCK DosBase, #PROGRESS_ASSEMBLY_SECTIONS, assembly.Position, AssemblyPosition.Mode, AssemblyPosition.Count, AssemblyPosition.Pass
 	.MEMORY_PROGRESS_BLOCK DosBase, #PROGRESS_ASSEMBLY_SELECTION, encoding.Selection, SelectionPosition.Priority, SelectionPosition.Recipe, SelectionPosition.Projection
 located
+	movea.l RunResult, a0
+	move.l SourceOrdinal, api.Result.Source(a0)
+	move.l SourceLine, api.Result.Line(a0)
+	movea.l RunRequest, a0
+	tst.l api.Request.Diagnostic(a0)
+	beq.w done
 	move.l SourceOrdinal, d0
 	lea FailureFile, a0
 	bsr.w hexField
 	move.l SourceLine, d0
 	lea FailureLine, a0
 	bsr.w hexField
-	movea.l DosBase, a6
-	.dos.output
-	move.l d0, d1
-	beq.w done
-	move.l d1, d4
 	move.l #FailureMessage, d2
 	move.l #FailureMessageEnd, d3
 	sub.l d2, d3
-	.dos.write
+	bsr.w writeDiagnostic
 	tst.l InAssembly
 	beq.w packageDiagnostic
 	cmpi.w #assembly.FAILURE_ACQUISITION, Work+assembly.Frame.Failure
 	bne.w packageDiagnostic
-	.dos.write file=d4, buffer=#AcquisitionDecisionFailure, length=#AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure
+	move.l #AcquisitionDecisionFailure, d2
+	move.l #AcquisitionDecisionFailureEnd-AcquisitionDecisionFailure, d3
+	bsr.w writeDiagnostic
 packageDiagnostic
 	tst.l PackageStatus
 	beq.w afterPackage
 	move.l #PackageFailure, d2
 	move.l #PackageFailureEnd-PackageFailure, d3
-	.dos.write file=d4
+	bsr.w writeDiagnostic
 afterPackage
 	bsr.w reportInstructionFailure
 	bsr.w reportTokenizerFailure
@@ -62,26 +65,25 @@ afterPackage
 	move.w PrepStep, d0
 	lea FailurePrepStepValue, a0
 	bsr.w hexField
-	move.l d4, d1
 	move.l #FailurePrepStep, d2
 	move.l #FailurePrepStepEnd, d3
 	sub.l d2, d3
-	.dos.write
+	bsr.w writeDiagnostic
 	bra.w done
 sourcePath
 	bsr.w sourceOriginPath
 	bne.w done
 	move.l d3, d5
 	move.l a0, d6
-	move.l d4, d1
 	move.l #FailurePath, d2
 	moveq #8, d3
-	.dos.write
-	.dos.write file=d4, buffer=d6, length=d5
-	move.l d4, d1
+	bsr.w writeDiagnostic
+	move.l d6, d2
+	move.l d5, d3
+	bsr.w writeDiagnostic
 	move.l #FailureNewline, d2
 	moveq #1, d3
-	.dos.write
+	bsr.w writeDiagnostic
 	; A raw preview is valid only for this exact failing emitting origin/line.
 	tst.l InAssembly
 	bne.w done
@@ -96,15 +98,15 @@ originReady
 	beq.w done
 	move.l a1, d6
 	beq.w done
-	move.l d4, d1
 	move.l #FailureSourceLine, d2
 	moveq #6, d3
-	.dos.write
-	.dos.write file=d4, buffer=d6, length=d5
-	move.l d4, d1
+	bsr.w writeDiagnostic
+	move.l d6, d2
+	move.l d5, d3
+	bsr.w writeDiagnostic
 	move.l #FailureNewline, d2
 	moveq #1, d3
-	.dos.write
+	bsr.w writeDiagnostic
 done
 	rts
 	.bend  ; reportFailure
@@ -259,10 +261,6 @@ reportByteWarning	.block
 	move.l SourceLine, d0
 	lea WarningLine, a0
 	bsr.w hexField
-	movea.l DosBase, a6
-	.dos.output
-	move.l d0, d4
-	beq.w bad
 	move.l #WarningMessage, d2
 	move.l #WarningMessageEnd-WarningMessage, d3
 	bsr.w writeDiagnostic
@@ -286,8 +284,6 @@ reportByteWarning	.block
 good
 	moveq #0, d0
 	bra.w done
-bad
-	moveq #1, d0
 done
 	move.l (sp)+, d1
 	move.l d1, SourceLine
@@ -298,21 +294,42 @@ done
 	rts
 	.bend  ; reportByteWarning
 
-; D4=output handle,D2=bytes,D3=length,A6=DOS. D0/CCR=0 iff fully written.
-; dos.WRITE retains D2/D3; the callback owns their scratch values.
+; D2=NUL diagnostic. The optional sink borrows it for the duration of a call.
+reportMessage	.block
+	movea.l d2, a1
+	moveq #0, d3
+measure
+	tst.b 0(a1, d3.l)
+	beq.w ready
+	addq.l #1, d3
+	bra.w measure
+ready
+	bra.w writeDiagnostic
+	.bend  ; reportMessage
+
+; D2=bytes,D3=length. D0/CCR=0 on success; other registers preserved.
 writeDiagnostic	.block
-	.dos.write file=d4
-	cmp.l d3, d0
-	bne.w bad
+	movem.l d1/a0-a3, -(sp)
+	movea.l RunRequest, a0
+	movea.l api.Request.Diagnostic(a0), a3
+	cmpa.w #0, a3
+	beq.w ignored
+	movea.l api.Request.Context(a0), a0
+	movea.l d2, a1
+	movea.l DosBase, a2
+	move.l d3, d0
+	jsr (a3)
+	bra.w done
+ignored
 	moveq #0, d0
-	rts
-bad
-	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a3
+	tst.l d0
 	rts
 	.bend  ; writeDiagnostic
 
 ; Render the package's bounded decimal template before the package lease ends.
-; D4=DOS output handle. This is the same decimal formatter used for artifacts.
+; This is the same decimal formatter used for artifacts.
 reportInstructionFailure	.block
 	tst.l InAssembly
 	beq.w done
@@ -428,7 +445,7 @@ done
 	.bend  ; reportInstructionFailure
 
 ; Preparation's active Frame retains the physical lexer reason through cleanup.
-; The public line/capture ABI remains boolean. D4=output handle. All kept.
+; The public line/capture ABI remains boolean. All registers kept.
 reportTokenizerFailure	.block
 	movem.l d0-d3/a0/a6, -(sp)
 	tst.l InAssembly
@@ -441,8 +458,9 @@ reportTokenizerFailure	.block
 	addq.l #1, d0  ; present one-based columns
 	lea TokenizerColumnValue, a0
 	bsr.w hexField
-	movea.l DosBase, a6
-	.dos.write file=d4, buffer=#TokenizerFailure, length=#TokenizerFailureEnd-TokenizerFailure
+	move.l #TokenizerFailure, d2
+	move.l #TokenizerFailureEnd-TokenizerFailure, d3
+	bsr.w writeDiagnostic
 done
 	movem.l (sp)+, d0-d3/a0/a6
 	rts

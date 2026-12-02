@@ -30,7 +30,11 @@ FUNCTIONAL_DIAGNOSTICS = {
         re.compile(r"^\s*jsr\s+encoding\.copyFailureDiagnostic\s*(?:;.*)?$", re.I),
     ),
     "native/motorola68000/amigaos/assembler/driver_diagnostics.i": (
-        re.compile(r"^\s*(?:reportByteWarning|reportInstructionFailure)\s+\.block\b", re.I),
+        re.compile(
+            r"^\s*(?:reportFailure|reportByteWarning|reportInstructionFailure|reportTokenizerFailure)"
+            r"\s+\.block\b",
+            re.I,
+        ),
         re.compile(
             r"^\s*(?:bsr\.w\s+writeDiagnostic|jsr\s+record_sink\.findDiagnosticSpelling)\s*(?:;.*)?$",
             re.I,

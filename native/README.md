@@ -153,6 +153,38 @@ admitted compiled module objects, Native replays their source for archive output
 to include all public labels in the selected concrete sections. Callers can link
 against the archive from either assembler.
 
+## Native assembly API
+
+A Native program can call the same assembler engine as the Shell command.
+Import `opforge.assembler.api` for the request, result and observer declarations
+and call `opforge.assembler.driver.assemble` with the two records in `A0` and
+`A1`. Both records are caller-owned, word-aligned and separate. Zero the
+request before setting fields. The call preserves all registers except `D0`,
+which mirrors `Result.Status`. The condition codes reflect that status.
+
+For a file build, set `Mode=MODE_DISCOVERY`, `SourcePath`, and the target
+catalog, CPU and package root. For an explicit runtime package,
+leave `Cpu` zero and set `PackagePath`. Use `OUTPUT_SOURCE` to take the output requests
+from source metadata, or set an output kind and path. The current API reads
+and writes AmigaDOS files. Request strings, catalog bytes and optional
+observer context stay valid until the call returns.
+
+The result contains a status, a failure category and the source ordinal and
+line when available. It also reports module reuse and rebuild counts from the
+final attempt. Optional synchronous progress and diagnostic callbacks can
+copy the events or bytes they need. The Shell adapter implements those callbacks
+for its usual progress display and messages. The engine allows one active
+invocation per loaded instance. Attempts to enter it concurrently or from an
+observer return `BUSY`. The caller may use the same request and result records
+again after return.
+
+The
+[standalone caller](../crates/opforge-asm/tests/fixtures/native_assemble_caller.asm)
+shows initialization, callback use, failure handling and sequential calls.
+It links the engine from Native source modules. The current engine's code
+section exceeds the Hunk archive index's 16-bit longword size field, so this
+API is presently distributed in source form.
+
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and

@@ -16,7 +16,7 @@ INVENTORY = ROOT / "documentation/architecture/native-runtime-boundary-inventory
 TARGETS = {
     'opforge.assembler.driver': (
         'native/motorola68000/amigaos/assembler/driver.asm',
-        'execute',
+        'assemble',
         (
             'opforge.assembler.symbols.lexical_store',
             'opforge.assembler.modules.bindings',
@@ -34,7 +34,7 @@ TARGETS = {
             'opforge.assembler.prepare.metadata',
             'opforge.packages.format',
             'opforge.packages.loader',
-            'opforge.cli.progress',
+            'opforge.assembler.api',
             'opforge.platform.files',
             'opforge.platform.memory',
             'opforge.assembler.source.records',
@@ -750,7 +750,7 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
- 'opforge.assembler.driver': ('edb3d55cab20c6284acfd9e35b754031eb861d3419606b3c9f20bcd08ad14dfd', 104, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 182),
+ 'opforge.assembler.driver': ('abdfed8e3f34ddab9b65f68cfacb7c76890a7ff4610485dfaf9ceeb9d32ec0d9', 109, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 202),
  'opforge.assembler.prepare.frontend': ('6b1de53f8dab206c2e550f5a39386e80141b5d02e053e1c8f685048034694532', 154, 57, ('bss', 'code', 'data', 'bss', 'data'), 179),
  'opforge.assembler.prepare.prepare': ('4ff52b218a4f5dd3e6f7920a475b90a06f2a168341cc013a85c11d1856ba1353', 14, 12, ('code', 'bss'), 5),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
@@ -783,12 +783,12 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.vm.tkvm.runtime': ('94865859b8045c650718f9d699b76bf21cb54d57f93bce73ef3fbd69cd64a452', 8, 6, ('code',), 35),
  'opforge.vm.encoding.runtime': ('2e89e294d1d4fd42448b7ce6692bcb19b6bbac4323997de81da09c44741603c8', 24, 2, ('data', 'code'), 18),
  'opforge.vm.value.runtime': ('1180134bb51dfde2d92ff9ca8b94e7db638092d3f337e937d39f7b0f9f693e7b', 3, 1, ('code',), 4),
- 'opforge.cli.entry': ('0ea8a5484460c505e3e6b5c4b1e57df9aa79d22dc3cc4d6eab2247a509ce1caf', 2, 6, ('code', 'data', 'bss'), 15),
+ 'opforge.cli.entry': ('942f86e0f15d210bc9325cafd0fc27c863e9ed18401895a2be274eef3f7bdc23', 2, 8, ('code', 'data', 'bss'), 16),
  'opforge.assembler.symbols.lexical_store': ('5d6211c998ec15de0cad20a3ccadbfcde6d73921a2bd915d7af2cc83b33e4900', 30, 4, ('code',), 29),
  'opforge.assembler.symbols.name_paths': ('79c1a9cabd5312d46d2cd1cf4368120312dba0dcc7f3730eb926d0ddb8c5d95b', 22, 3, ('code',), 17),
  'opforge.assembler.output.artifacts': ('b9431a7592a288f93f92d4a341b9550be4fc37ea8e6b4bd28c6bf98c7af9293b', 30, 27, ('code',), 57),
  'opforge.assembler.modules.interfaces': ('ba69183e0a9d62a980cc0389515abe95c15eba1fc3d12bea35ae02fe3c5829b0', 25, 13, ('code',), 17),
- 'opforge.assembler.modules.incremental': ('c15755b66247f3932835f2e0f2ef68d8b2bede9d2e52d53d94323efe3a777bd2', 83, 21, ('code', 'data'), 41),
+ 'opforge.assembler.modules.incremental': ('2fa962440cfb9d35cbe62be95b34d60f4d568641130362885db58b342c4c9e9a', 82, 21, ('code', 'data'), 40),
  'opforge.assembler.source.paths': ('2b7f38ead19fd5217c8078c8d2574d0e5444783fc122fefd54e32e84b0e7fb91',
                                     9,
                                     0,

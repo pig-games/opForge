@@ -3,6 +3,7 @@
 _begin	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	clr.l Session.Enabled(a6)
+	clr.l Session.Unavailable(a6)
 	clr.l Session.Shared(a6)
 	clr.l Session.DigestPackage(a6)
 	clr.l Session.Hits(a6)
@@ -105,10 +106,7 @@ good
 	moveq #0, d0
 	bra.w done
 bad
-	move.l #Unavailable, d1
-	.enterDos
-	.dos.putStr
-	.leaveDos
+	move.l #1, Session.Unavailable(a6)
 	moveq #0, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6

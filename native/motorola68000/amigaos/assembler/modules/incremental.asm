@@ -69,7 +69,7 @@ OutputKind	.word ?
 StartSet	.word ?
 Start	.long ?
 Rebuild	.word ?
-Quiet	.word ?
+Reserved	.word ?
 Cpu	.long ?
 Dialect	.long ?
 RootPackage	.long ?
@@ -110,24 +110,6 @@ Saved	.long ?
 Generation	.long ?
 	.endstruct
 STATUS_BYTES = Status.Generation+4
-	.priv
-; Diagnostic bytes are shared by compile-time geometry and emitted template.
-; Native expression values support byte lists; no assembly-address geometry is
-; needed while the preparer constructs reusable Session fields.
-REPORT_PREFIX = {$69, $6e, $63, $72, $65, $6d, $65, $6e, $74, $61, $6c, $3a, $20, $72, $65, $75, $73, $65, $64, $3d, $30, $78}; 'incremental: reused=0x'
-REPORT_MIDDLE = {$20, $72, $65, $62, $75, $69, $6c, $74, $3d, $30, $78}; ' rebuilt=0x'
-ZERO_DIGIT = $30; ASCII zero for counter text
-COUNTER_DIGITS = 32/4; one hex digit per nibble of the u32 counters
-ReportLayout	.struct
-Prefix	.res .len(REPORT_PREFIX)
-Hits	.res COUNTER_DIGITS
-Middle	.res .len(REPORT_MIDDLE)
-Misses	.res COUNTER_DIGITS
-Newline	.byte ?
-	.endstruct
-REPORT_BYTES = ReportLayout.Newline+1
-REPORT_STORAGE_BYTES = (REPORT_BYTES+3)&$fffffffc
-	.pub
 Session	.struct
 Config	.res SETTINGS_BYTES
 Current	.res REQUEST_BYTES
@@ -167,9 +149,9 @@ PlanKey	.res 8
 PlanPath	.res PATH_BYTES
 PlanPending	.long ?
 ConfigurationBorrow	.long ?
-Report	.res REPORT_STORAGE_BYTES
+Unavailable	.long ?
 	.endstruct
-SESSION_BYTES = Session.Report+REPORT_STORAGE_BYTES
+SESSION_BYTES = Session.Unavailable+4
 	.priv
 ; Borrow the session's DOS base for a call, then restore the session in A6.
 enterDos	.segment
@@ -510,21 +492,6 @@ storeObject	.block
 	.priv
 ScheduleFile	.byte "schedule.ofs", 0
 Empty	.byte 0
-Unavailable	.byte "incremental: cache unavailable; assembling fresh", 10, 0
-Report
-	.for reportByte in REPORT_PREFIX
-	.byte reportByte
-	.endfor
-	.for COUNTER_DIGITS
-	.byte ZERO_DIGIT
-	.endfor
-	.for reportByte in REPORT_MIDDLE
-	.byte reportByte
-	.endfor
-	.for COUNTER_DIGITS
-	.byte ZERO_DIGIT
-	.endfor
-	.byte 10
 ObjectDirectoryName	.byte "objects", 0
 	.endsection
 	.endmodule

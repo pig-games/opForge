@@ -2,15 +2,21 @@
 	.module main
 	.cpu 68020
 	.use opforge.assembler.driver as app
+	.use opforge.assembler.api as api
+	.use opforge.cli.progress as progress
 	.section entry, kind=code
 	.pub
 start	.block
 	lea Config, a0
-	move.l #InputPath, app.Frame.PackagePath(a0)
-	clr.l app.Frame.SourcePath(a0)
-	move.l #OutputPath, app.Frame.OutputPath(a0)
-	clr.w app.Frame.Mode(a0)
-	jsr app.execute
+	move.l #InputPath, api.Request.PackagePath(a0)
+	clr.l api.Request.SourcePath(a0)
+	move.l #OutputPath, api.Request.OutputPath(a0)
+	move.l #progress.emitText, api.Request.Diagnostic(a0)
+	lea Result, a1
+	jsr app.assemble
+	beq.w done
+	moveq #20, d0
+done
 	rts
 	.bend  ; start
 	.endsection
@@ -20,7 +26,8 @@ OutputPath	.byte "Work:output.bin", 0
 	.endsection
 	.section bss, kind=bss
 	.align 4
-Config	.res byte, app.FRAME_BYTES
+Config	.res byte, api.REQUEST_BYTES
+Result	.res byte, api.RESULT_BYTES
 	.endsection
 	.output "build/binary_source_harness", format=hunk, sections=entry, code, data, bss
 	.endmodule

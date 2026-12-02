@@ -1,49 +1,68 @@
-; CLI-only presentation. No callback or progress state enters semantic execution.
-; Public app entry frames select quiet independently of debug telemetry.
-beginProgress .block
-	movem.l d0/a0-a1, -(sp)
-	lea BuildProgress, a0
-	move.l DosBase, progress.Frame.DosBase(a0)
-	clr.w progress.Frame.Active(a0)
-	clr.w progress.Frame.Enabled(a0)
-	lea ModuleProgress, a1
-	move.l DosBase, progress.Frame.DosBase(a1)
-	clr.w progress.Frame.Active(a1)
-	clr.w progress.Frame.Enabled(a1)
-	cmpi.w #2, CliMode
-	bne.w done
-	tst.w CliQuiet
-	bne.w done
-	move.w #1, progress.Frame.Enabled(a0)
-	move.w #1, progress.Frame.Enabled(a1)
-	movea.l EntryPath, a1
-	moveq #progress.PREPARING, d0
-	jsr progress.begin
+; Report synchronous phase changes. D0=event,D1=scope,A1=borrowed
+; label on entry (zero on exit). Observers cannot change assembly state.
+notifyProgress	.block
+	move.w ccr, -(sp)
+	movem.l d0-d1/a0-a3, -(sp)
+	movea.l RunRequest, a0
+	movea.l api.Request.Progress(a0), a3
+	cmpa.w #0, a3
+	beq.w done
+	movea.l api.Request.Context(a0), a0
+	movea.l DosBase, a2
+	jsr (a3)
 done
-	movem.l (sp)+, d0/a0-a1
+	movem.l (sp)+, d0-d1/a0-a3
+	move.w (sp)+, ccr
 	rts
-	.bend ; beginProgress
+	.bend  ; notifyProgress
+
+beginProgress	.block
+	movem.l d0-d1/a1, -(sp)
+	movea.l EntryPath, a1
+	moveq #api.BUILD, d1
+	moveq #api.PREPARING, d0
+	bsr.w notifyProgress
+	movem.l (sp)+, d0-d1/a1
+	rts
+	.bend  ; beginProgress
+
+; D0=event,A1=borrowed label. Preserve the caller's status registers.
+beginModuleProgress	.block
+	move.l d1, -(sp)
+	moveq #api.MODULE, d1
+	bsr.w notifyProgress
+	move.l (sp)+, d1
+	rts
+	.bend  ; beginModuleProgress
+
+; D0=event. All other registers preserved.
+endModuleProgress	.block
+	movem.l d1/a1, -(sp)
+	suba.l a1, a1
+	bsr.w beginModuleProgress
+	movem.l (sp)+, d1/a1
+	rts
+	.bend  ; endModuleProgress
 
 ; Complete one private attempt; a fallback is deferred, never called assembled.
 ; D0=attempt status,D1=handled. All registers and incoming CCR preserved.
 finishModuleProgress .block
 	move.w ccr, -(sp)
 	movem.l d0/a0, -(sp)
-	lea ModuleProgress, a0
 	tst.l d0
 	bne.w failed
-	moveq #progress.DEFERRED, d0
+	moveq #api.DEFERRED, d0
 	tst.l d1
 	beq.w report
-	moveq #progress.REUSED, d0
+	moveq #api.REUSED, d0
 	tst.w PrivateReused
 	bne.w report
-	moveq #progress.ASSEMBLED, d0
+	moveq #api.ASSEMBLED, d0
 	bra.w report
 failed
-	moveq #progress.FAILED, d0
+	moveq #api.PROGRESS_FAILED, d0
 report
-	jsr progress.finish
+	bsr.w endModuleProgress
 	movem.l (sp)+, d0/a0
 	move.w (sp)+, ccr
 	rts
@@ -51,23 +70,23 @@ report
 
 ; End after output and cleanup. A pending root/link phase failed; successfully
 ; linked output was already closed. All registers/CCR preserved, including DOS.
-finishProgress .block
+finishProgress	.block
 	move.w ccr, -(sp)
-	movem.l d0/a0, -(sp)
-	lea ModuleProgress, a0
-	moveq #progress.FAILED, d0
-	jsr progress.finish
-	lea BuildProgress, a0
+	movem.l d0-d1/a1, -(sp)
+	moveq #api.PROGRESS_FAILED, d0
+	bsr.w endModuleProgress
+	moveq #api.BUILD, d1
+	suba.l a1, a1
 	tst.l ReturnCode
 	bmi.w prepared
 	bne.w report
-	moveq #progress.FINISHED, d0
+	moveq #api.FINISHED, d0
 	bra.w report
 prepared
-	moveq #progress.PREPARED, d0
+	moveq #api.PREPARED, d0
 report
-	jsr progress.finish
-	movem.l (sp)+, d0/a0
+	bsr.w notifyProgress
+	movem.l (sp)+, d0-d1/a1
 	move.w (sp)+, ccr
 	rts
 	.bend ; finishProgress
@@ -88,20 +107,18 @@ replayReportedSpan .block
 	bhi.w replay
 	movea.l SourceAcquisition+acquisition.State.Origins+memory.Block.Pointer, a1
 	adda.l d1, a1
-	lea ModuleProgress, a0
-	moveq #progress.PREPARING, d0
-	jsr progress.begin
+	moveq #api.PREPARING, d0
+	bsr.w beginModuleProgress
 replay
 	movea.l a4, a0
 	bsr.w replayCapturedSpan
 	move.l d0, d7
-	lea ModuleProgress, a0
-	moveq #progress.PREPARED, d0
+	moveq #api.PREPARED, d0
 	tst.l d7
 	beq.w report
-	moveq #progress.FAILED, d0
+	moveq #api.PROGRESS_FAILED, d0
 report
-	jsr progress.finish
+	bsr.w endModuleProgress
 	move.l d7, d0
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0

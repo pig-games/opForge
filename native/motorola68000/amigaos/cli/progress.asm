@@ -4,17 +4,8 @@
 	.cpu 68020
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
+	.use opforge.assembler.api as api
 	.pub
-PREPARING = 0
-PROCESSING = 1
-REUSED = 2
-LINKING = 3
-FINISHED = 4
-FAILED = 5
-ASSEMBLED = 6
-DEFERRED = 7
-LINKED = 8
-PREPARED = 9
 LABEL_BYTES = 256
 BUFFER_BYTES = 384
 Frame	.struct
@@ -30,12 +21,86 @@ Buffer	.res BUFFER_BYTES
 Decimal	.res 12
 	.endstruct
 FRAME_BYTES = Frame.Decimal+12
+SESSION_BYTES = 2*FRAME_BYTES
 	.priv
 TICKS_SECOND = 50
 TICKS_MINUTE = 3000
 MINUTES_DAY = 1440
 	.section code, kind=code
 	.pub
+; api progress callback. Context owns two Frame records (build, module).
+notify	.block
+	cmpi.l #api.INCREMENTAL, d0
+	beq.w incremental
+	cmpi.l #api.MODULE, d1
+	bne.w selected
+	adda.w #FRAME_BYTES, a0
+selected
+	move.l a2, Frame.DosBase(a0)
+	move.w #1, Frame.Enabled(a0)
+	cmpa.w #0, a1
+	beq.w ended
+	jmp begin
+ended
+	jmp finish
+	.bend  ; notify
+
+; api diagnostic sink. Write exactly the borrowed text to Shell Output.
+emitText	.block
+	move.l a6, -(sp)
+	movem.l d2-d3, -(sp)
+	move.l a1, d2
+	move.l d0, d3
+	movea.l a2, a6
+	.dos.output
+	tst.l d0
+	beq.w failed
+	.dos.write file=d0
+	cmp.l d3, d0
+	bne.w failed
+	moveq #0, d0
+	bra.w done
+failed
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d3
+	movea.l (sp)+, a6
+	rts
+	.bend  ; emitText
+
+	.priv
+; A1=Result, A2=DOS base. Use the existing diagnostic sink.
+incremental	.block
+	move.l api.Result.Reused(a1), d0
+	lea ReusedDigits, a0
+	bsr.w hexCounter
+	move.l api.Result.Rebuilt(a1), d0
+	lea RebuiltDigits, a0
+	bsr.w hexCounter
+	lea Counts, a1
+	moveq #CountsEnd-Counts, d0
+	jmp emitText
+	.bend  ; incremental
+
+; D0=value, A0=eight writable bytes. Preserve the borrowed result in A1.
+hexCounter	.block
+	move.l d2, -(sp)
+	moveq #7, d2
+digit
+	rol.l #4, d0
+	move.l d0, d1
+	andi.l #15, d1
+	cmpi.b #9, d1
+	bls.w decimal
+	addq.b #7, d1
+decimal
+	addi.b #'0', d1
+	move.b d1, (a0)+
+	dbra d2, digit
+	move.l (sp)+, d2
+	rts
+	.bend  ; hexCounter
+
 ; Begin one visible phase. A0=caller-owned Frame, A1=NUL label, D0=action.
 ; Caller initializes DosBase/Enabled; begin replaces the active label/timestamp.
 ; Disabled or unavailable DOS is a no-op. All registers and incoming CCR kept.
@@ -138,9 +203,9 @@ tick	.block
 ; A5=Frame,D7=action. A3=buffer end; clobbers D0/A1-A2/CCR.
 heading	.block
 	lea Frame.Buffer(a5), a3
-	cmpi.l #PREPARED, d7
+	cmpi.l #api.PREPARED, d7
 	bls.w known
-	moveq #FAILED, d7
+	moveq #api.PROGRESS_FAILED, d7
 known
 	lea Actions, a1
 	lsl.l #2, d7
@@ -220,5 +285,10 @@ TextAssembled	.byte "   Assembled ", 0
 TextDeferred	.byte "    Deferred ", 0
 TextLinked	.byte "      Linked ", 0
 TextPrepared	.byte "    Prepared ", 0
+Counts	.byte "incremental: reused=0x"
+ReusedDigits	.byte "00000000"
+	.byte " rebuilt=0x"
+RebuiltDigits	.byte "00000000", 10
+CountsEnd
 	.endsection
 	.endmodule

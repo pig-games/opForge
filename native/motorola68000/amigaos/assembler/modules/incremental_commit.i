@@ -349,31 +349,6 @@ _releaseAttempt	.block
 
 _finish	.block
 	movem.l d0-d7/a0-a6, -(sp)
-	tst.l Session.Enabled(a6)
-	beq.w release
-	tst.w Session.Config+Settings.Quiet(a6)
-	bne.w release
-	lea Report, a0
-	lea Session.Report(a6), a1
-	move.l #REPORT_BYTES, d0
-	bsr.w copy
-	move.l Session.Hits(a6), d0
-	lea Session.Report+ReportLayout.Hits(a6), a0
-	bsr.w _hex
-	move.l Session.Misses(a6), d0
-	lea Session.Report+ReportLayout.Misses(a6), a0
-	bsr.w _hex
-	.enterDos
-	.dos.output
-	.leaveDos
-	move.l d0, d1
-	pea Session.Report(a6)
-	move.l (sp)+, d2
-	move.l #REPORT_BYTES, d3
-	.enterDos
-	.dos.write
-	.leaveDos
-release
 	bsr.w _releaseAttempt
 	lea Session.Invariant(a6), a0
 	jsr memory.release
@@ -388,21 +363,3 @@ release
 	movem.l (sp)+, d0-d7/a0-a6
 	rts
 	.bend  ; _finish
-
-_hex	.block
-	movem.l d0-d3/a0, -(sp)
-	moveq #COUNTER_DIGITS-1, d3
-next
-	rol.l #4, d0
-	move.l d0, d1
-	andi.l #15, d1
-	addi.b #'0', d1
-	cmpi.b #'9', d1
-	bls.w digit
-	addq.b #7, d1
-digit
-	move.b d1, (a0)+
-	dbra d3, next
-	movem.l (sp)+, d0-d3/a0
-	rts
-	.bend  ; _hex

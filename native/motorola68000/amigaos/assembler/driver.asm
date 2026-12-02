@@ -45,7 +45,7 @@
 	.use opforge.assembler.prepare.metadata as metadata
 	.use opforge.packages.format as package
 	.use opforge.packages.loader as loader
-	.use opforge.cli.progress as progress
+	.use opforge.assembler.api as api
 	.use opforge.platform.files as incrementalStore
 	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.modules.incremental as moduleIncremental
@@ -183,46 +183,73 @@ SOURCE_CAPTURE_SNAPSHOT	.macro boundary
 .endif
 ; End capture snapshot wrapper.
 	.include "../debug/hotspot_telemetry.i"
-	.pub
-Frame	.struct
-PackagePath	.long ?
-SourcePath	.long ?
-OutputPath	.long ?
-Mode	.word ?  ; zero: manifest harness; one: single source; two: discovery
-OutputKind	.word ?  ; zero: harness auto; one: flat binary; two: Hunk; three: source-only
-ModuleRoots	.long ?
-ModuleCount	.long ?
-IncludeRoots	.long ?
-IncludeCount	.long ?
-Catalog	.long ?
-CatalogBytes	.long ?
-Cpu	.long ?
-Dialect	.long ?
-PackageRoot	.long ?
-StartSet	.word ?
-Start	.long ?
-OutputBase	.long ?  ; Shell input basename, independent of source selection
-OutputDefault	.word ?  ; CLI output filename was omitted
-WarningsAsErrors	.word ?
-CaptureDirectory	.long ?  ; optional disk-backed capture scratch directory
-ReferenceModules	.word ?
-Reserved	.word ?
-IncrementalDirectory	.long ?
-Rebuild	.word ?
-Quiet	.word ?
-ListPath	.long ?  ; optional CLI name; an empty string selects the default
-Defines	.long ?  ; borrowed NUL-terminated argument vector
-DefineBytes	.long ?
-	.endstruct
-FRAME_BYTES = Frame.DefineBytes+4
 	.section code, kind=code
 	.pub
-; Assemble one package and source selection. A0=Frame, D0=Shell return code.
-; Preserves D1-D7/A0-A6. Every path frees owned allocations.
-execute	.block
+; A0=api.Request, A1=api.Result, separate aligned caller-owned records.
+; D0/CCR=api status; all other registers preserved. Borrows request storage
+; for this synchronous call. One active call per loaded engine; nested or
+; concurrent calls report BUSY. The result carries no engine pointers.
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: facade
+assemble	.block
+	movem.l d1-d2/a0-a2/a6, -(sp)
+	move.l a1, d0
+	beq.w invalidResult
+	btst #0, d0
+	bne.w invalidResult
+	clr.l api.Result.Status(a1)
+	clr.l api.Result.Reason(a1)
+	clr.l api.Result.Source(a1)
+	clr.l api.Result.Line(a1)
+	clr.l api.Result.Reused(a1)
+	clr.l api.Result.Rebuilt(a1)
+	move.l a0, d0
+	beq.w invalidRequest
+	btst #0, d0
+	bne.w invalidRequest
+	cmpi.w #api.MODE_DISCOVERY, api.Request.Mode(a0)
+	bhi.w invalidRequest
+	cmpi.w #api.OUTPUT_SREC, api.Request.OutputKind(a0)
+	bhi.w invalidRequest
+	movea.l a0, a2
+	.exec.forbid
+	tst.w ActiveRequest
+	bne.w busy
+	move.w #1, ActiveRequest
+	.exec.permit base=a6
+	move.l 12(sp), RunResult
+	move.l a2, RunRequest
+	movea.l a2, a0
+	bsr.w assembleRequest
+	clr.l RunRequest
+	clr.l RunResult
+	clr.w ActiveRequest
+	bra.w publish
+busy
+	.exec.permit base=a6
+	moveq #api.BUSY, d0
+	bra.w publish
+invalidRequest
+	moveq #api.INVALID_REQUEST, d0
+publish
+	movea.l 12(sp), a1
+	move.l d0, api.Result.Status(a1)
+	bra.w done
+invalidResult
+	moveq #api.INVALID_REQUEST, d0
+done
+	movem.l (sp)+, d1-d2/a0-a2/a6
+	tst.l d0
+	rts
+	.bend  ; assemble
+
+	.priv
+; @opforge-owner: opforge.assembler.driver
+; @opforge-role: facade
+assembleRequest	.block
 	movem.l d1-d2/a0, -(sp)
-	move.l Frame.DefineBytes(a0), d0
-	movea.l Frame.Defines(a0), a0
+	move.l api.Request.DefineBytes(a0), d0
+	movea.l api.Request.Defines(a0), a0
 	jsr defines.configure
 	movea.l 8(sp), a0
 	clr.w AcquiredGraphShared
@@ -253,7 +280,9 @@ restart
 	movea.l 8(sp), a0
 	bra.w attempt
 unstable
-	moveq #20, d0
+	movea.l RunResult, a0
+	move.l #api.FAILURE_PREPARATION, api.Result.Reason(a0)
+	moveq #api.FAILED, d0
 done
 	move.l AcquiredParameterScope+memory.Block.Pointer, d1
 	beq.w releaseRecipes
@@ -272,9 +301,8 @@ releaseRecipes
 	movem.l (sp)+, d1-d2/a0
 	tst.l d0
 	rts
-	.bend  ; execute
+	.bend  ; assembleRequest
 
-	.priv
 RETRY_LISTING = -1
 RETRY_MAP_SYMBOLS = -2
 RETRY_ACQUIRED_GRAPH = -3
@@ -284,6 +312,15 @@ RETRY_REFERENCE_OUTPUT = -4
 ; @opforge-role: facade
 executeOnce	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	movea.l RunResult, a1
+	clr.l api.Result.Reason(a1)
+	clr.l api.Result.Source(a1)
+	clr.l api.Result.Line(a1)
+	clr.l api.Result.Reused(a1)
+	clr.l api.Result.Rebuilt(a1)
+	clr.l InAssembly
+	clr.l SourceOrdinal
+	clr.l SourceLine
 	clr.w AcquiredGraphPending
 	clr.l PendingAcquiredUse
 	clr.w CollectListing
@@ -297,17 +334,17 @@ executeOnce	.block
 listingMode
 	move.w d0, CollectListing
 listingPath
-	move.l Frame.ListPath(a0), d0
+	move.l api.Request.ListPath(a0), d0
 	move.l d0, CliListing
 	beq.w listingPolicy
 	move.w #1, CollectListing
 listingPolicy
-	move.l Frame.PackagePath(a0), InputName
-	move.l Frame.SourcePath(a0), EntryPath
-	move.w Frame.Mode(a0), CliMode
-	move.w Frame.WarningsAsErrors(a0), CliWarningsAsErrors
-	move.l Frame.CaptureDirectory(a0), CaptureDirectory
-	move.w Frame.ReferenceModules(a0), ReferenceModules
+	move.l api.Request.PackagePath(a0), InputName
+	move.l api.Request.SourcePath(a0), EntryPath
+	move.w api.Request.Mode(a0), CliMode
+	move.w api.Request.WarningsAsErrors(a0), CliWarningsAsErrors
+	move.l api.Request.CaptureDirectory(a0), CaptureDirectory
+	move.w api.Request.ReferenceModules(a0), ReferenceModules
 	tst.w ArchiveSourceReplay
 	bne.w preserveSource
 	tst.w CollectHunkDebug
@@ -324,18 +361,17 @@ modulePolicy
 sharedModulePolicy
 	move.w #1, ReferenceModules
 incrementalPolicy
-	move.l Frame.IncrementalDirectory(a0), CacheSettings+moduleIncremental.Settings.Directory
-	move.w Frame.Rebuild(a0), CacheSettings+moduleIncremental.Settings.Rebuild
-	move.w Frame.Quiet(a0), CliQuiet
-	move.w Frame.OutputKind(a0), CliOutputKind
+	move.l api.Request.IncrementalDirectory(a0), CacheSettings+moduleIncremental.Settings.Directory
+	move.w api.Request.Rebuild(a0), CacheSettings+moduleIncremental.Settings.Rebuild
+	move.w api.Request.OutputKind(a0), CliOutputKind
 	lea ArtifactState+artifacts.State.Options, a1
-	move.w Frame.StartSet(a0), artifacts.Request.StartSet(a1)
-	move.l Frame.Start(a0), artifacts.Request.Start(a1)
-	move.l Frame.OutputBase(a0), artifacts.Request.Base(a1)
-	move.w Frame.OutputDefault(a0), artifacts.Request.Default(a1)
-	move.w Frame.OutputKind(a0), artifacts.Request.Kind(a1)
-	move.w Frame.Mode(a0), artifacts.Request.Mode(a1)
-	move.l Frame.OutputPath(a0), artifacts.Request.Path(a1)
+	move.w api.Request.StartSet(a0), artifacts.Request.StartSet(a1)
+	move.l api.Request.Start(a0), artifacts.Request.Start(a1)
+	move.l api.Request.OutputBase(a0), artifacts.Request.Base(a1)
+	move.w api.Request.OutputDefault(a0), artifacts.Request.Default(a1)
+	move.w api.Request.OutputKind(a0), artifacts.Request.Kind(a1)
+	move.w api.Request.Mode(a0), artifacts.Request.Mode(a1)
+	move.l api.Request.OutputPath(a0), artifacts.Request.Path(a1)
 	move.l a0, -(sp)
 	lea MetadataConfig, a0
 	jsr metadata.clear
@@ -347,25 +383,25 @@ incrementalPolicy
 	.MEMORY_COUNTER_CLEAR activation.Selections
 	.MEMORY_COUNTER_CLEAR activation.Roots
 	.MEMORY_COUNTER_CLEAR activation.GlobalSelections
-	move.l Frame.ModuleRoots(a0), CliModuleRoots
-	move.l Frame.ModuleCount(a0), CliModuleCount
-	move.l Frame.IncludeRoots(a0), CliIncludeRoots
-	move.l Frame.IncludeCount(a0), CliIncludeCount
-	move.l Frame.Defines(a0), CacheSettings+moduleIncremental.Settings.Defines
-	move.l Frame.DefineBytes(a0), CacheSettings+moduleIncremental.Settings.DefineBytes
+	move.l api.Request.ModuleRoots(a0), CliModuleRoots
+	move.l api.Request.ModuleCount(a0), CliModuleCount
+	move.l api.Request.IncludeRoots(a0), CliIncludeRoots
+	move.l api.Request.IncludeCount(a0), CliIncludeCount
+	move.l api.Request.Defines(a0), CacheSettings+moduleIncremental.Settings.Defines
+	move.l api.Request.DefineBytes(a0), CacheSettings+moduleIncremental.Settings.DefineBytes
 	lea PackageSource, a1
-	move.l Frame.Catalog(a0), loader.Frame.Catalog(a1)
-	move.l Frame.CatalogBytes(a0), loader.Frame.CatalogBytes(a1)
-	move.l Frame.Cpu(a0), loader.Frame.Cpu(a1)
-	move.l Frame.Dialect(a0), loader.Frame.Dialect(a1)
-	move.l Frame.PackageRoot(a0), loader.Frame.Root(a1)
+	move.l api.Request.Catalog(a0), loader.Frame.Catalog(a1)
+	move.l api.Request.CatalogBytes(a0), loader.Frame.CatalogBytes(a1)
+	move.l api.Request.Cpu(a0), loader.Frame.Cpu(a1)
+	move.l api.Request.Dialect(a0), loader.Frame.Dialect(a1)
+	move.l api.Request.PackageRoot(a0), loader.Frame.Root(a1)
 	clr.l PackageStatus
 	tst.l InputName
 	bne.w packageConfigured
 	tst.l loader.Frame.Cpu(a1)
 	beq.w invalidConfig
 packageConfigured
-	cmpi.w #3, CliOutputKind
+	cmpi.w #api.OUTPUT_SOURCE, CliOutputKind
 	beq.w outputConfigured
 	tst.l ArtifactState+artifacts.State.Options+artifacts.Request.Path
 	beq.w invalidConfig
@@ -386,7 +422,7 @@ includesReady
 	tst.l CliIncludeRoots
 	beq.w invalidConfig
 entryReady
-	movea.l Frame.SourcePath(a0), a1
+	movea.l api.Request.SourcePath(a0), a1
 	move.l a1, d0
 	beq.w invalidConfig
 	lea SourcePath, a0
@@ -400,7 +436,8 @@ copyPath
 configured
 	.MEMORY_PHASE #0
 	.CAPTURE_LIFE_CLEAR
-	move.l #20, ReturnCode
+	move.l #api.FAILED, ReturnCode
+	move.l #api.FAILURE_SYSTEM, FailureReason
 	lea DosName, a1
 	moveq #36, d0
 	.exec.openLibrary
@@ -408,6 +445,7 @@ configured
 	beq.w cleanup
 	move.l d0, DosBase
 	bsr.w beginProgress
+	move.l #api.FAILURE_PREPARATION, FailureReason
 	bsr.w incrementalBegin
 	bne.w failed
 	tst.l CaptureDirectory
@@ -488,10 +526,10 @@ artifactsReady
 	beq.w missingRecordOutput
 	tst.l d0
 	bne.w failed
-	lea ModuleProgress, a0
 	movea.l EntryPath, a1
-	moveq #progress.LINKING, d0
-	jsr progress.begin
+	moveq #api.LINKING, d0
+	bsr.w beginModuleProgress
+	move.l #api.FAILURE_ASSEMBLY, FailureReason
 	.MEMORY_CLOCK DosBase, #1
 	.MEMORY_PHASE #1
 	.CAPTURE_LIFE_PHASE #capture_life.ASSEMBLY
@@ -505,16 +543,16 @@ artifactsReady
 	lea ArtifactState, a0
 	jsr artifacts.write
 	bne.w outputFailed
-	lea ModuleProgress, a0
-	moveq #progress.LINKED, d0
-	jsr progress.finish
+	moveq #api.LINKED, d0
+	bsr.w endModuleProgress
 	tst.w CliWarningsAsErrors
 	beq.w warningsReady
 	lea Work, a0
 	tst.l assembly.Frame.Warnings(a0)
 	beq.w warningsReady
-	movea.l DosBase, a6
-	.dos.putStr str=#WarningsFailure
+	move.l #api.FAILURE_WARNINGS, FailureReason
+	move.l #WarningsFailure, d2
+	bsr.w reportMessage
 	bra.w cleanup
 warningsReady
 	lea CacheSession, a0
@@ -522,16 +560,19 @@ warningsReady
 	clr.l ReturnCode
 	bra.w cleanup
 captureFailed
-	movea.l DosBase, a6
-	.dos.putStr str=#CaptureBackingFailure
+	move.l #api.FAILURE_CAPTURE, FailureReason
+	move.l #CaptureBackingFailure, d2
+	bsr.w reportMessage
 	bra.w cleanup
 outputFailed
-	movea.l DosBase, a6
-	.dos.putStr str=#OutputFailure
+	move.l #api.FAILURE_OUTPUT, FailureReason
+	move.l #OutputFailure, d2
+	bsr.w reportMessage
 	bra.w cleanup
 missingRecordOutput
-	movea.l DosBase, a6
-	.dos.putStr str=#GoFailure
+	move.l #api.FAILURE_OUTPUT, FailureReason
+	move.l #GoFailure, d2
+	bsr.w reportMessage
 	bra.w cleanup
 failed
 	cmpi.l #RETRY_REFERENCE_OUTPUT, ReturnCode
@@ -544,8 +585,9 @@ reportPreparationFailure
 	tst.l PreparedStore+pages.State.Failure
 	beq.w captureStatus
 	.MEMORY_PROGRESS DosBase, #PROGRESS_PREPARED_STORE_FAILURE, PreparedStore+pages.State.Failure, PreparedStore+pages.State.LogicalUsed, Records+memory.Block.Used
-	movea.l DosBase, a6
-	.dos.putStr str=#PreparedStoreFailure
+	move.l #api.FAILURE_CAPTURE, FailureReason
+	move.l #PreparedStoreFailure, d2
+	bsr.w reportMessage
 	bra.w cleanup
 captureStatus
 	move.l SourceAcquisition+acquisition.State.Captures+captures.State.Store+pages.State.Failure, d0
@@ -567,15 +609,25 @@ captureAllocationFailed
 captureLeaseFailed
 	move.l #CaptureLeaseFailure, d1
 reportCaptureFailure
-	movea.l DosBase, a6
-	.dos.putStr
+	move.l #api.FAILURE_CAPTURE, FailureReason
+	move.l d1, d2
+	bsr.w reportMessage
 	bra.w cleanup
 sourceFailed
+	tst.l PackageStatus
+	beq.w reportSource
+	move.l #api.FAILURE_PACKAGE, FailureReason
+reportSource
 	bsr.w reportFailure
 	bra.w cleanup
 invalidConfig
-	move.l #20, ReturnCode
+	move.l #api.INVALID_REQUEST, ReturnCode
 cleanup
+	cmpi.l #api.FAILED, ReturnCode
+	bne.w retire
+	movea.l RunResult, a0
+	move.l FailureReason, api.Result.Reason(a0)
+retire
 	bsr.w retireAcquisitionSizing
 	lea LiveRecords, a0
 	jsr memory.release
@@ -632,6 +684,12 @@ freeBlocks
 	jsr storage.release
 	lea ValueOwner, a0
 	jsr values.release
+	; Retire the borrowed symbol and package views with their owners.
+	lea Context, a0
+	moveq #package.CONTEXT_BYTES-1, d0
+clearContext
+	clr.b (a0)+
+	dbra d0, clearContext
 	lea Parameters, a0
 	jsr memory.release
 	lea Output, a0
@@ -1872,6 +1930,7 @@ CaptureAllocationFailure	.byte "capture store: memory allocation failed", 10, 0
 CaptureLeaseFailure	.byte "capture store: invalid or unbalanced reader lease", 10, 0
 DosName
 	.dos.libraryName
+CacheUnavailable	.byte "incremental: cache unavailable; assembling fresh", 10, 0
 WarningsFailure	.byte "--Werror: warnings treated as errors", 10, 0
 OutputFailure	.byte "opforge: output failed", 10, 0
 PackageFailure	.byte "package: missing, invalid or incompatible runtime package", 10
@@ -1901,10 +1960,10 @@ FailureNewline	.byte 10
 	.section bss, kind=bss
 	.align 4
 DosBase	.res long, 1
-CliQuiet	.res word, 1
-	.align 4
-BuildProgress	.res byte, progress.FRAME_BYTES
-ModuleProgress	.res byte, progress.FRAME_BYTES
+RunRequest	.res long, 1
+RunResult	.res long, 1
+FailureReason	.res long, 1
+ActiveRequest	.res word, 1
 PrivateReused	.res word, 1
 InputName	.res long, 1
 EntryPath	.res long, 1  ; borrowed original root, independent of mutable SourcePath

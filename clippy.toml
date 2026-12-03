@@ -1,0 +1,2 @@
+# Keep lint suggestions within the workspace's verified compiler compatibility.
+msrv = "1.87.0"

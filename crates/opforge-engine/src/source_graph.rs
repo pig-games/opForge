@@ -1315,27 +1315,40 @@ pub fn load_module_graph_with_provider(
             lines: root_lines,
             origins: Vec::new(),
         },
-        defines,
-        include_roots,
-        module_roots,
-        pp_macro_depth,
-        source_provider,
+        ModuleGraphOptions {
+            defines,
+            include_roots,
+            module_roots,
+            pp_macro_depth,
+            source_provider,
+        },
         &asm::engine::AcquiredModuleGraph::default(),
         false,
     )
 }
 
+pub(crate) struct ModuleGraphOptions<'a> {
+    pub(crate) defines: &'a [String],
+    pub(crate) include_roots: &'a [PathBuf],
+    pub(crate) module_roots: &'a [PathBuf],
+    pub(crate) pp_macro_depth: usize,
+    pub(crate) source_provider: &'a dyn SourceProvider,
+}
+
 pub(crate) fn load_module_graph_contextual(
     root_path: &Path,
     root_source: PreparedRootSource,
-    defines: &[String],
-    include_roots: &[PathBuf],
-    module_roots: &[PathBuf],
-    pp_macro_depth: usize,
-    source_provider: &dyn SourceProvider,
+    options: ModuleGraphOptions<'_>,
     acquired: &asm::engine::AcquiredModuleGraph,
     defer_missing: bool,
 ) -> Result<ModuleGraphResult, AsmRunError> {
+    let ModuleGraphOptions {
+        defines,
+        include_roots,
+        module_roots,
+        pp_macro_depth,
+        source_provider,
+    } = options;
     let PreparedRootSource {
         lines: root_lines,
         origins: root_origins,

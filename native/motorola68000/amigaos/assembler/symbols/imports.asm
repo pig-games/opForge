@@ -997,7 +997,6 @@ qualifiedTarget	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	move.l d0, d2
-	tst.l d2
 	beq.w absent
 	cmpi.l #layout.NAME_BYTES-1, d2
 	bhi.w absent

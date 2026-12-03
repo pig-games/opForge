@@ -484,7 +484,6 @@ probeTemplateExport	.block
 	movea.l a2, a6
 	movea.l a0, a5
 	move.l d0, d7
-	tst.l d7
 	beq.w bad
 	cmpi.l #records.NAME_BYTES-1, d7
 	bhi.w bad

@@ -4683,7 +4683,7 @@ mod tests {
                 .origins()
                 .iter()
                 .filter_map(|origin| origin.file.as_deref())
-                .any(|file| file == "/virtual/modules/dep.asm"),
+                .any(|file| Path::new(file) == Path::new("/virtual/modules/dep.asm")),
             "source origins: {:?}",
             prepared.source_map().origins()
         );

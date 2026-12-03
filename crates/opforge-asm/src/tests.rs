@@ -17065,9 +17065,20 @@ fn string_expressions_are_supported_by_portable_vm() {
     let status = process_line(&mut asm, "    .enc petscii", 0, 1);
     assert_eq!(status, LineStatus::Ok);
 
-    let status = process_line(&mut asm, "VAL .const 'a'", 0, 1);
+    let status = process_line(&mut asm, "VAL .const 'a'", 0, 2);
     assert_eq!(status, LineStatus::DirEqu);
-    assert_eq!(asm.symbols().lookup("VAL"), Some(0x41));
+    let status = process_line(&mut asm, "FIXED .const 'a'+0", 0, 3);
+    assert_eq!(status, LineStatus::DirEqu);
+    assert_eq!(asm.symbols().lookup("FIXED"), Some(0x41));
+
+    assert_eq!(process_line(&mut asm, ".byte VAL", 0, 4), LineStatus::Ok);
+    assert_eq!(asm.bytes(), &[0x41]);
+    assert_eq!(process_line(&mut asm, ".enc ascii", 0, 5), LineStatus::Ok);
+    assert_eq!(
+        process_line(&mut asm, ".byte VAL,FIXED", 1, 6),
+        LineStatus::Ok
+    );
+    assert_eq!(asm.bytes(), &[0x61, 0x41]);
 }
 
 #[test]

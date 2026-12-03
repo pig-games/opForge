@@ -1068,7 +1068,6 @@ bindLiteral
 	bne.w bad
 	lea NAME_TEXT(a4), a0
 	move.l NAME_LENGTH(a4), d0
-	tst.l d0
 	beq.w bad
 	movea.l State.NameBinder(a4), a5
 	move.l a5, d3

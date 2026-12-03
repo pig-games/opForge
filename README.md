@@ -88,8 +88,8 @@ Detailed documentation:
 - [`examples/`](examples): sample assembler programs and reference fixtures
 
 `libopforge` and `opforge-ffi` are published and usable, but they are still
-pre-1.0 host surfaces. Treat `v0.9.7` as a documented public preview rather
-than a long-term stable API promise.
+prerelease host surfaces. The [v1.0.0-beta.1 release notes](RELEASE_NOTES_v1.0.0-beta.1.md)
+describe the beta target; it is not a long-term stable API promise.
 
 ## Installation
 

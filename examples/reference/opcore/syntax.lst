@@ -92,7 +92,7 @@ ADDR    BYTES                    LINE  SOURCE
 ----                               89      
 ----                               90  ; The following .byte directives are all equivalent  
 ----    EQU 000D                   91  CR  .const 13
-----    EQU 000A                   92  LF  .const '\n'
+----    EQU 0000                   92  LF  .const '\n'
 20A9    41 42 43 31 32 33 0D 0A    93      .byte  "ABC123\r\n"
 20B1    41 42 43 31 32 33 0D 0A    94      .byte  "ABC123",CR,LF
 20B9    41 42 43 31 32 33 0D 0A    95      .byte  "ABC123",13,10
@@ -313,7 +313,7 @@ syntax.IFLAB     F012      prv  lbl
 syntax.jump_tab  219D      prv  lbl 
 syntax.LABEL1    2000      prv  lbl 
 syntax.LABEL2    2001      prv  lbl 
-syntax.LF        000A      prv  lbl 
+syntax.LF        0000      prv  lbl
 syntax.NO        0000      prv  lbl 
 syntax.NOSPACE   2002      prv  lbl 
 syntax.num0      0037      prv  lbl 

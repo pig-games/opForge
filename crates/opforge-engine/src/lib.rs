@@ -1371,11 +1371,13 @@ pub fn prepare_assembly_session(
         source_graph::load_module_graph_contextual(
             request.root_path,
             root_source.clone(),
-            request.defines,
-            request.include_roots,
-            request.module_paths,
-            request.pp_macro_depth,
-            source_provider,
+            source_graph::ModuleGraphOptions {
+                defines: request.defines,
+                include_roots: request.include_roots,
+                module_roots: request.module_paths,
+                pp_macro_depth: request.pp_macro_depth,
+                source_provider,
+            },
             acquired,
             true,
         )

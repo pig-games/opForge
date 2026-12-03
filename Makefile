@@ -9,6 +9,8 @@ ifeq ($(REPO_ROOT),)
 $(error Cannot determine repository root; refusing cleanup)
 endif
 MANUAL_PDF := documentation/opForge-reference-manual.pdf
+MANUAL_PDF_ENGINE ?= xelatex
+MANUAL_PRINT_CSS := documentation/reference-manual-print.css
 VM_RUNTIME_ARTIFACT := target/vm/opforge-vm-runtime.opasm
 VM_FAMILY_DIR ?= target/vm/cpu-support
 EXTERNAL_ORACLE_VASM_ENV := $(if $(OPFORGE_VASM_BIN),OPFORGE_VASM_BIN="$(OPFORGE_VASM_BIN)")
@@ -207,7 +209,11 @@ reference:
 
 manual-pdf:
 	mkdir -p documentation
-	pandoc $(MANUAL_MD) --from gfm --pdf-engine=xelatex -V geometry:margin=1in -V mainfont='Arial Unicode MS' -V sansfont='Arial' -V monofont='Menlo' -o $(MANUAL_PDF)
+ifeq ($(MANUAL_PDF_ENGINE),weasyprint)
+	pandoc $(MANUAL_MD) --from gfm --lua-filter=documentation/reference-manual-links.lua --no-highlight --pdf-engine=weasyprint --css=$(MANUAL_PRINT_CSS) --metadata pagetitle='opForge Reference Manual' -o $(MANUAL_PDF)
+else
+	pandoc $(MANUAL_MD) --from gfm --lua-filter=documentation/reference-manual-links.lua --pdf-engine=$(MANUAL_PDF_ENGINE) -V geometry:margin=1in -V mainfont='Arial Unicode MS' -V sansfont='Arial' -V monofont='Menlo' -o $(MANUAL_PDF)
+endif
 
 loc:
 	python3 scripts/count_asm_lines.py native

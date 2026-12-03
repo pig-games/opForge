@@ -179,7 +179,9 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         assert_eq!(rows_offset % 4, 0);
         assert_eq!(word(114) & 2 != 0, rows_offset > paths_offset);
         assert_eq!(word(96), 0);
-        assert_eq!(long(172), 0);
+        // The reserved word is followed by the package-local builtin split identity.
+        assert_eq!(word(172), 0);
+        assert!(word(174) > 0 && word(174) < word(62));
         let loop_offset = long(196);
         assert!(loop_offset >= PACKAGE_HEADER_BYTES && loop_offset + long(200) <= runtime_bytes);
         assert_eq!(long(200), 17);

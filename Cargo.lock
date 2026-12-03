@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "cli-core"
-version = "0.9.7"
+version = "1.0.0-beta.1"
 dependencies = [
  "clap",
  "engine",
@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "libopforge"
-version = "0.9.7"
+version = "1.0.0-beta.1"
 dependencies = [
  "asm",
  "engine",

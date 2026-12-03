@@ -102,7 +102,6 @@ valid
 	movea.l SavedSp, sp
 	movem.l Before, d1-d7/a0-a6
 	move.l CallStatus, d0
-	tst.l d0
 	bra.w done
 invalid
 	movea.l SavedSp, sp

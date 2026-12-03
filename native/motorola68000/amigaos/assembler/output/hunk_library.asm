@@ -169,7 +169,6 @@ reserveRecords
 	bne.w section
 	movea.l Context.Unit(a6), a1
 	move.l Context.UnitBytes(a6), d1
-	tst.l d1
 	beq.w bad
 	bsr.w intern
 	bne.w bad

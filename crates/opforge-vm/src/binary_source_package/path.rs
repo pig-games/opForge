@@ -79,13 +79,9 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
             return None;
         }
         ExpressionPathOperation::NamedRegister(names.id(name))
-    } else if let Some(field) = terminal.strip_prefix('m') {
-        if !identifier(field) {
-            return None;
-        }
-        ExpressionPathOperation::Member(names.id(field))
     } else {
-        return None;
+        let field = terminal.strip_prefix('m').filter(|field| identifier(field))?;
+        ExpressionPathOperation::Member(names.id(field))
     };
     operations.push(operation);
     Some(Projection::ExpressionPath {

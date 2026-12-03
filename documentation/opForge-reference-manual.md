@@ -1,9 +1,21 @@
 # opForge Reference Manual
 
 This document describes the opForge assembler language, directives, and tooling.
-It follows a chapter layout similar to 64tass. Sections marked **Planned** describe
-features that are not implemented yet.
-This manual is validated against opForge CLI `0.9.7` (crate `0.9.7`).
+It covers the shared source language and explicitly identifies differences
+between the Rust CLI and Native AmigaOS CLI. The target release is
+`v1.0.0-beta.1`; Native uses the [matching BS53 executable and packages](#native-amigaos-cli).
+
+- [Introduction and quick starts](#1-introduction)
+- [Expressions and data types](#2-expressions-and-data-types)
+- [Source, layout, and output](#3-compiler-directives)
+- [Data and text](#data-and-text)
+- [Control flow, structures, and scope](#control-flow-structures-and-scope)
+- [Modules and targets](#modules-and-targets)
+- [Macros and statement patterns](#4-pseudo-instructions)
+- [Command-line options](#5-command-line-options)
+- [Messages and listings](#6-messages)
+- [Quick reference](#7-appendix-quick-reference)
+- [AmigaOS Hunk relocations](#8-appendix-amigaos-hunk-relocations)
 
 ## 1. Introduction
 
@@ -31,17 +43,7 @@ It supports:
 - Optional listing, Intel HEX, Motorola S-record, AmigaOS Hunk executable,
   and binary outputs.
 
-The `.cpu` directive currently accepts:
-
-- Intel 8080 family: `8080` (alias for `8085`), `8085`, `z80`
-- MOS 6502 family: `6502`, `m6502`, `65c02`, `65816`, `65c816`, `w65c816`,
-  `45gs02`, `m45gs02`, `mega65`, `4510`, `csg4510`
-- Motorola 6800 family: `6809`, `m6809`, `mc6809`, `6309`, `m6309`,
-  `h6309`, `hitachi6309`, `hd6309`
-- Motorola 68000 family: `68000`, `m68000`, `mc68000`, `68010`, `m68010`,
-  `mc68010`, `68020`, `m68020`, `mc68020`, `68030`, `m68030`, `mc68030`,
-  `68040`, `m68040`, `mc68040`, `68080`, `m68080`, `mc68080`
-- RISC-V 32-bit family: `rv32i`, `riscv32`, `risc-v32`
+See [Target CPU](#311-target-cpu) for CPU IDs, aliases, and selection rules.
 
 RV32IM accepts `x0` through `x31` and the standard ABI register names.
 Loads, stores, and `jalr` accept `(offset, base)` or `(base)` for a zero
@@ -52,7 +54,34 @@ native packages share messages for malformed instruction operands, unsupported
 mnemonics, and out-of-range or misaligned values. Native reports include the
 source path and line in the AmigaOS diagnostic format.
 
-### 1.1 Usage tips
+### 1.1 Quick starts
+
+Save this complete source as `hello.asm`:
+
+```asm
+.cpu 6502
+.org $1000
+.byte $a9, $01, $60
+```
+
+**Rust** (in the opForge checkout; place `hello.asm` at its root):
+
+```sh
+cargo build --locked --release -p cli --bin opforge
+target/release/opforge --bin hello.bin hello.asm
+```
+
+**Native AmigaOS** (after installing the paired executable and `cpu-support/`
+tree; run from the directory containing `hello.asm`):
+
+```text
+opforge hello.asm --bin hello.bin
+```
+
+Both commands assemble for the selected 6502 target and write the three bytes
+`a9 01 60` to `hello.bin`.
+
+### 1.2 Usage tips
 
 - Directives, preprocessor directives, and conditionals are dot-prefixed
   (`.org`, `.if`, `.ifdef`).
@@ -101,6 +130,23 @@ Strings accept the following escape sequences:
 ```
 
 Any other escape sequence inserts the escaped character as-is.
+
+A complete compile-time string example:
+
+```asm
+.cpu 6502
+.org $1000
+fields = .split("AB,CD", ",")
+first = fields[0]
+.byte first[1]
+.if first == "AB"
+    .text first
+.endif
+.null fields[1]
+```
+
+This emits hexadecimal `42 41 42 43 44 00`: the indexed byte `B`, the
+two bytes of `AB` selected by the comparison, and the zero-terminated `CD`.
 
 ### 2.3 Booleans
 
@@ -254,64 +300,15 @@ Notes:
 - Conditions controlling deferred acquisition need known values. An unresolved
   guard is diagnosed before the assembler opens the file. Keep both boundaries
   of a repetition or an included module together in one source stream.
-- The native checkpoint now acquires active current-module includes,
-  including macro/segment filename arguments, definitions introduced by includes,
-  nested acquisition and definition-relative imported templates. Counted
-  and scalar list/range loops can acquire files from physical source or expanded
-  templates, including file actions reached through nested macro calls. Anonymous
-  scoped loops retain separate iteration-local names, and named collections can
-  acquire files when their guards are known during preparation. Ordinary
-  forward-count loops without file acquisition retain their runtime execution
-  path.
-- A flat native `.if` or `.elseif` can select a direct `.include` or `.incbin`
-  using the current PC and finalized values from the executed prefix. For
-  example, after `start: .byte $11`, `.if $-start == 1` selects an include
-  in its body. Inactive arms leave their files unopened. Sizing and emission
-  verify the recorded decision.
-- A flat native `.match` can select an `.include` in its first matching
-  `.case` or in `.default`, including one reached through an already-defined
-  macro. The selector and reached case expressions can read the current PC
-  and finalized values from the executed prefix. An
-  unselected arm leaves its file unopened. Later passes verify the values
-  that selected the arm. A later `.include` inside the same `.match` requires
-  every operand of the winning `.case` to be available, even when the
-  include is in an inactive arm.
-- Flat native `.while` loops can acquire files
-  using the actual sizing state. A guard such as `.while $ < 2` reads the
-  previous ordinary statement's start address. The guard can also read an
-  already-executed label in that module. Later sizing and emission verify each
-  decision from the prepared records.
-- In a standalone placed concrete section, a guard such as `.while $-start < 2`
-  can acquire files when `start` is a finalized label in the same section and
-  the executed prefix has fixed-width data. The section base cancels from the
-  guard, and final sizing and emission verify the decision at placed addresses.
-- A native guard can use the current PC, literal constants and finalized direct
-  labels from the same section when the root's matching `.endsection` and
-  `.place` follow the loop unconditionally. Before acquiring a file, the guard
-  must give the same result with section offsets and with placed addresses.
-  For example, `.while $ < start+2+(start&$3f)` can acquire files when the section
-  starts on a 64-byte boundary. An executed `.const` can retain the address
-  of a finalized label or the scalar difference between two finalized labels
-  in that section. The guard can read those values under the same placement
-  check. If a sequential `.cpu` switch precedes the section, live sizing uses
-  the selected CPU when it executes the section body.
-- A literal `.align` before that guard can advance live sizing when the proven
-  section origin is a multiple of the alignment boundary. This gives both
-  sizing passes the same padding before they evaluate the guard.
-- An operand-free instruction or an instruction with a literal immediate and
-  an optional following register can advance live sizing inside the section
-  when the package encoder proves its width independent of placement. The
-  immediate may also be a constant expression that folds to one numeric
-  value. For example, on 68020 `start: moveq #7,d0` can precede a guard that
-  reads `$-start`.
-- Native capture now acquires static includes before module discovery and
-  dependency ordering. Included module declarations, sections and `.use` edges
-  participate in the captured graph. Nested paths use the including file; assets
-  retain their physical origin. Preprocessor guards select acquisition, while
-  scalar conditionals, loops and template bodies retain deferred file actions.
-  Selected physical files are captured completely, so an active missing include
-  in a sibling module is diagnosed; unselected module files remain unopened.
-  This focused coverage does not establish complete native include parity.
+- **Native acquisition:** Named, counted, and iterable loops can acquire files
+  when their collection or count, guard, and path are known at acquisition.
+  In a flat source stream, direct file actions in `.if`/`.elseif`, reached
+  `.match` arms, and supported `.while` bodies can also use the current PC and
+  finalized labels from the executed prefix. For placed sections, a supported
+  guard must give the same answer with section offsets and placed addresses.
+  Native diagnoses unavailable operands rather than opening a file speculatively;
+  an unselected arm leaves its file unopened. See the [Native frontend
+  boundary](plans/compact-frontend-vm-boundary.md) for precise support limits.
 - `.incbin` includes the raw bytes of a binary file at the current program counter.
 - Binary files are loaded only for active `.incbin` statements, including expanded
   macros or segments. An inactive conditional or an unused definition does not
@@ -412,7 +409,8 @@ Common output declarations look like this:
 Supported `format=` values:
 - `bin` — raw binary image
 - `prg` — Commodore PRG (2-byte little-endian load address prefix)
-- `hunk` — AmigaOS executable Hunk format
+- `hunk` — AmigaOS executable or runtime-library Hunk format
+- `hunklib` — indexed AmigaOS static link archive
 - `srec` — Motorola S-record
 
 The format chooses the container; the options around it control how strictly
@@ -433,8 +431,15 @@ Output mode rules:
   source file. Hunk output also honors `.section ..., memory=chip|fast|slow|any`
   for selected sections.
 
-The supported bare-symbol Hunk notation matrix is documented in
-§9 (Appendix: AmigaOS Hunk symbolic notation boundary).
+AmigaOS workflows:
+
+- [Build an indexed static archive](#build-a-static-hunk-archive) with `format=hunklib`.
+- [Consume a static archive](#consume-a-static-hunk-archive) with `.linklib`.
+- [Emit Hunk debug records](#include-hunk-debug-records) with `debug=line` or `debug=full`.
+- [Generate an AmigaOS Resident library](#generate-an-amigaos-resident-library) with `prepare=`.
+- See [AmigaOS Hunk relocations](#8-appendix-amigaos-hunk-relocations) for symbolic operands.
+
+## Data and text
 
 ### 3.5 Data directives
 
@@ -565,6 +570,8 @@ For `=`, `:=`, `:?=`, `.const`, `.var`, and `.set`, symbol values may be scalar,
 or struct-instance values.
 Compound assignment operators (`+=`, `-=`, etc.) are scalar-only and reject non-scalar symbols.
 
+## Control flow, structures, and scope
+
 ### 3.7 Conditional assembly
 
 ```
@@ -677,65 +684,13 @@ Notes:
   It supplies the loop value in expressions; instruction register operands keep
   their register meaning. The input collection is evaluated before activating
   the iterator, and any shadowed value is restored after the loop.
-- The experimental BS33 packed native iterable `.for` and iterator-dependent
-  `.if`/`.elseif`/`.else` have focused qualification: nineteen combined positive
-  scenarios per 68020 and 6502 package match live Rust, including nine conditional
-  cases; twelve negative cases complete with expected rejection. An active
-  iterator shadows bare imported names without retaining an unused imported
-  block; qualified imported references remain bound to their declarations.
-  Nested restoration, input evaluation before iterator activation, register/value
-  binding and scalar misuse have focused checks. Replay uses package-owned
-  numeric branch plans without source parsing. Deferred preparation-only
-  declarations, scopes, configuration, metadata, file operations and macro
-  definitions reject; complete lazy file/reachability parity is not established.
-  Conditional repetition has focused native proof for flat, whole-Hunk and
-  mapped output on both packages. The shared source-order traversal retains
-  active PC-dependent `.while` execution, later mutable updates, readonly
-  snapshots and reopened sections. Twenty-two loop/layout controls qualify
-  these combinations; complete `.while` and scoped `.bfor`/`.bwhile` parity
-  remain open. Current evidence is in
-  the [native frontend boundary](plans/compact-frontend-vm-boundary.md).
-
-  BS35 adds focused native support for anonymous counted and list/range iterable
-  `.bfor` on both packages. Forty-three combined scenarios match live Rust,
-  covering nested local labels and constants, forward chains, mutable and
-  compound snapshots, wide/signed values,
-  local macro expansion, zero-count bodies and selected conditional constants.
-  Inactive constants do not evaluate unavailable references; selected branches
-  support forward chains, compound constants and mutable snapshots. Duplicate
-  active immutable definitions still reject. Conditions against later local
-  mutable values use bounded sizing replay with retained final values for each
-  iteration; final emission requires stable decisions and loop invocation paths.
-  Newly selected loop paths or guards without an executed initializer still
-  reject. Per-iteration labels and nested
-  section-relative aliases also match complete Rust Hunk files, including
-  relocations. Active missing values, cycles, escaped local names and malformed
-  scope boundaries reject. Iterable expressions keep a frozen snapshot, bind each
-  element before resolving local constants and restore iterator bindings at close.
-  Subsequent focused checkpoints add signed 64-bit iterable elements and scalar
-  projections of retained records/addresses. Indexed list elements preserve
-  members and relocation identity; iterator bindings discard both, matching Rust.
-  See the [native frontend boundary](plans/compact-frontend-vm-boundary.md).
-  Hunk direct iterator data, iterator-derived
-  scalar constants and per-iteration relocations have focused proof on both packages.
-  An iterator can shadow a section label without inheriting its relocation;
-  a qualified reference to the original label retains its fixup.
-  Labeled counted/list/range `.bfor` now has separate focused coverage for indexed
-  addresses, immediate members, nested collections and grouped record aliases,
-  including Hunk relocations. Plain dotted record aliases use shared numeric
-  occurrence bindings. Active composed imported members have focused coverage for
-  known immutable compounds, forward fields and mutable compound kinds.
-  General dynamic ownership and forward compound aliases remain unqualified.
-  Active includes within preparation-known named loops have focused coverage for
-  empty results, iterable/count/while snapshots and nested acquired collections;
-  PC-dependent acquisition remains a separate gap. See the [native frontend
-  boundary](plans/compact-frontend-vm-boundary.md).
-  Anonymous and labeled `.bwhile` also have focused native coverage. Full
-  `.bwhile` parity, mapped scoped replay and general forward-value/layout
-  convergence remain open. These
-  focused results do not establish complete loop/macro parity. A full
-  current-source self-host is qualified; see the [self-host qualification and
-  limits](plans/compact-frontend-vm-boundary.md#full-current-source-self-host-qualification).
+- **Native repetition:** Counted and scalar list/range loops, supported
+  scoped `.bfor` and `.bwhile` forms, and preparation-known file acquisition
+  are subject to bounded layout replay. A scope, configuration or file action
+  that is not supported on a deferred path is diagnosed. Later passes must
+  agree on traversals and file guards. Full scoped-loop, general forward
+  compound-alias, and arbitrary dynamic-owner parity are not claimed.
+  See [Native frontend limits](plans/compact-frontend-vm-boundary.md).
 
 Scalar `.for` and `.bfor` counts may refer forward to immutable constants whose
 dependencies are independent of labels, the program counter, mutable values and
@@ -985,6 +940,8 @@ Examples in the repo:
 - [examples/scopes.asm](../examples/opcore/scopes.asm)
 - [examples/scopes_namespace.asm](../examples/opcore/scopes_namespace.asm)
 
+## Modules and targets
+
 ### 3.10 Modules and metadata
 
 Modules define semantic scopes and imports; `.use` loads dependencies by module-id:
@@ -1194,6 +1151,8 @@ Each logical section currently has one concrete target per assembly. Distinct
 logical sections cannot yet share a mapped target; these cases report an error
 instead of emitting overlapping addresses.
 
+#### Build a static Hunk archive
+
 `.output` supports integrated executable payloads for `bin`, `prg`, and
 `hunk`. Rust and Native also support indexed Amiga static link libraries
 through `format=hunklib`.
@@ -1209,18 +1168,33 @@ listed in `sections=`. List any additional sections the segment declares by
 name. The body uses ordinary source directives, symbol references and
 relocations.
 
+Save the following as `arith.asm`:
+
 ```asm
-.output "build/arith.lib", format=hunklib, sections=code, data, bss
+.module arith
+.cpu 68000
+.section code, kind=code
+.pub
+answer:
+    moveq #42,d0
+    rts
+.priv
+.endsection
+.output "lib/arith.lib", format=hunklib, sections=code
+.endmodule
 ```
 
-Describe the output in the library module and select that module as an assembly
-root. A module loaded only through `.use` contributes source to the current root
-without writing its library artifact. The Rust CLI can select several roots in
-one invocation, each with its own section layout.
+Create its output directory and assemble the module as the root:
 
 ```sh
-opforge -M src -i src/main.asm -i src/arith.asm -i src/io.asm
+mkdir -p lib
+opforge arith.asm
 ```
+
+The result is the indexed archive `lib/arith.lib`, with the public export
+`arith.answer`. A module loaded only by `.use` contributes source without writing
+its own library artifact. The Rust CLI can select several roots by repeating
+`-i` when you need several independent outputs.
 
 By default, the listed sections form one archive member. Add
 `members=sections` to make each selected section a separate member:
@@ -1245,6 +1219,10 @@ alignment can be up to four bytes.
 Rust and Native can also assemble and link the application in one command.
 Declare an archive at module scope. Its exports are available through a namespace.
 
+#### Consume a static Hunk archive
+
+With `lib/arith.lib` built as above, save this as `main.asm` beside `arith.asm`:
+
 ```asm
 .module main
 .cpu 68020
@@ -1260,6 +1238,9 @@ Declare an archive at module scope. Its exports are available through a namespac
 ```sh
 opforge main.asm
 ```
+
+The emitted `app.hunk` contains the caller and the archive member exporting
+`arith.answer`.
 
 Omit `as arith` to use the filename stem as the namespace. Use an explicit
 alias when the stem is not a valid identifier or when another namespace is
@@ -1322,7 +1303,7 @@ An opForge build can also use a library module’s source through `.use` to prod
 an integrated executable. Standalone `format=hunk-object` and
 `format=c64os-library` output remain reserved.
 
-**AmigaOS runtime libraries**
+#### Generate an AmigaOS Resident library
 
 A classic AmigaOS `.library` is a relocatable Hunk load file with an Exec Resident
 tag in its first code hunk. Use the
@@ -1346,8 +1327,15 @@ answer .block
 .endmodule
 ```
 
-Build with `opforge arith.asm -M support/amigaos -I support/amigaos` from the
-repository root. The macro uses the output basename as the Resident name.
+Save this independent example as `arith-resident.asm` in the repository root,
+then run:
+
+```sh
+opforge arith-resident.asm -M support/amigaos -I support/amigaos
+```
+
+This writes `arith.library` with its Resident in the first Hunk. The macro uses
+the output basename as the Resident name.
 `version` accepts 0–255 and `revision` accepts 0–65535. List the exported
 routine labels in ABI order and include the sections they reference.
 Subsequent versions can append functions while retaining existing offsets.
@@ -1374,11 +1362,32 @@ Select a library module as a build root to emit its `.library`. The Rust CLI
 can assemble the library and its caller in one invocation by selecting both
 roots with `-i`. The caller opens the separate file at runtime.
 
+#### Include Hunk debug records
+
 The Rust and Native assemblers can attach debugger information to a Hunk executable.
 
+Save this as `tool.asm`:
+
 ```asm
-.output "build/tool.hunk", format=hunk, sections=code, data, debug=full
+.module tool
+.cpu 68000
+.section code, kind=code
+.pub
+start:
+    moveq #0,d0
+    rts
+.priv
+.endsection
+.output "build/tool.hunk", format=hunk, sections=code, debug=full
+.endmodule
 ```
+
+```sh
+mkdir -p build
+opforge tool.asm
+```
+
+The executable `build/tool.hunk` includes the debugging records selected below.
 
 - `debug=line` records source file paths and physical line numbers for emitted
   statements in code sections, including statements from included files.
@@ -1464,7 +1473,7 @@ read when grouped by CPU family. CPU identifiers are case-insensitive, and the
 same canonical names and registered aliases are accepted by both `.cpu` and the
 CLI `--cpu <ID>` option.
 
-On native AmigaOS, a selected `.cpu` can load another target from the same BS43
+On native AmigaOS, a selected `.cpu` can load another target from the same BS53
 catalog build. The switch applies to following statements and persists when an
 include or macro returns. A flat `.if`, `.match` or `.while` can select a different
 CPU when preparation can evaluate its guard, including guards that read the live
@@ -1811,6 +1820,18 @@ scopes. This does not establish support for active template-marker operands;
 the Rust preprocessor currently rejects active ` lea .macro,a0` as a nested
 definition.
 
+For a positional-only call, `.@` preserves the arguments supplied by the
+caller; omitted trailing defaults are not added to that list. A direct
+parameter reference such as `.b` still sees its default. This call emits only
+`42`:
+
+```asm
+PAIR .macro a, b=7
+    .byte .@
+.endmacro
+.PAIR 42
+```
+
 Text parameters can compose a nested call's name. For example, this emits `42`:
 
 ```
@@ -1847,6 +1868,19 @@ Alternate directive-first form:
 ```
 
 `.ends` is an alias for `.endsegment`.
+
+Named segment arguments also bind by declaration order, not by call order:
+
+```asm
+PAIR .segment first, second=7
+    .byte .@
+.endsegment
+.PAIR 42
+.PAIR second=8, first=43
+```
+
+The two calls emit `42, 43, 8` (decimal). The positional-only call passes one
+value to `.@`; the named call normalizes its arguments into declaration order.
 
 ### 4.4 Statement patterns (`.statement`)
 
@@ -1942,136 +1976,61 @@ tmp .const 3        ; resolves in caller scope unless body adds explicit .block
 
 ## 5. Command line options
 
-The native AmigaOS CLI enables incremental module reuse by default.
-It stores `.ofm` objects and `.ofi` timestamp/publication metadata under
-`build/ofm` in the working directory. `--incremental-dir DIR` overrides that
-location, and `--rebuild` recompiles modules even when cached objects are fresh.
-Final linking reads those same objects: there is no second per-build object
-directory. An unchanged module leaves its `.ofm` untouched, while a stale module
-replaces its existing object. Replacement writes and closes a temporary file
-before publishing the complete object, then publishes its `.ofi` validity metadata.
-These options currently belong to the native CLI; they are not Rust CLI options.
+The source language is shared, but the two executables are not interchangeable.
+Use the option reference for the implementation you are running. Both use the
+source `.cpu` to override a CLI-provided initial target when reached.
 
-Native CLI builds use bounded temporary storage in `build/scratch` by default;
-`--capture-dir DIR` overrides it. Both scratch and object directories are relative
-to the current working directory and are created when needed. For example,
-`opforge src` reads `src/main.asm`, uses `src` as its default module/include
-root, honors source `.cpu` and `.output` declarations, and reuses `build/ofm`.
-An explicit `-I src/debug` adds a search directory; it does not replace the
-default root or change object storage.
+### Shared flag names
 
-The native CLI prints plain module progress to the process error stream
-(falling back to its output stream when no error stream is available). Each
-`Processing` line identifies a dependency module. Its timed completion says
-`Assembled`, `Reused` for an accepted cache hit, or `Deferred` when processing
-continues through shared replay. The selected project root goes directly to
-shared replay on every build. Only dependencies are candidates for private
-compilation and object reuse. Ordinary shared replay reports `Preparing` /
-`Prepared` by captured source path; final emission still happens in the link
-phase. Module time includes cache validation, compilation when needed, and
-object publication; it does not include earlier source discovery. `Linking`/`Linked` covers the shared root assembly and final
-output, and `Finished` reports total assembly and cleanup time. Times are elapsed
-wall time at AmigaDOS's 50 Hz resolution (0.02 s), not CPU time. A failed build
-reports `Failed` instead of a successful completion.
+| Flag | Purpose | Important differences |
+|---|---|---|
+| `-i, --infile FILE\|DIR` | Select a source file or project directory. | Rust accepts repeated explicit roots; Native accepts one root and selects `main.asm` from a directory. |
+| `-I, --include-path DIR`, `-M, --module-path DIR` | Add include/module search roots, repeatable. | The root source directory is part of the default search. |
+| `-D, --define NAME[=VALUE]` | Define a preprocessor name, repeatable. | Use the platform shell's quoting rules. |
+| `--cpu ID` | Set the initial CPU. | Without it, use the root `.cpu` or the implementation's default. |
+| `-P, --package-path DIR` | Set a package root. | Each implementation expects its own package format. |
+| `-l, --list [FILE]`, `-b, --bin [FILE]`, `-x, --hex [FILE]`, `-s, --srec [FILE]`, `--hunk [FILE]` | Request listings or assembled artifacts. | Rust additionally accepts explicit binary ranges, described below. |
+| `-g, --go ADDRESS` | Set a HEX or S-record start address (4–8 hex digits). | Hunk output does not use this flag. |
+| `--Werror` | Fail if warnings occur. | Diagnostic rendering differs by implementation. |
+| `-q, --quiet` | Reduce output. | Rust suppresses diagnostics on successful assembly; Native suppresses progress and build summaries, not errors or cache-unavailable warnings. |
+| `-h, --help`, `-V, --version` | Print help or build identity. | Native also identifies the package contract. |
 
-Use `-q` or `--quiet` to suppress this progress and the incremental-count summary.
-Errors and cache-unavailable warnings remain visible. There are no terminal
-control codes, so redirected progress remains readable. This reporting currently
-belongs to the native CLI; Rust CLI reporting is unchanged.
+### Rust CLI
 
-Freshness uses the source/include/asset acquisition timestamps and file sizes,
-plus dependency rebuilds. Source contents are not hashed or diffed. Configuration,
-tool and package compatibility are checked separately. Discovery, configuration
-and final linking still execute; only eligible private-module compilation is
-reused. Use one writer per cache directory. Removing the cache forces a fresh
-build. See [stored-module interfaces](plans/native-module-interfaces.md) for the
-current conservative invalidation and storage limits.
-
-Syntax:
-
-```
-opForge [OPTIONS] [INPUT]...
+```text
+opforge [OPTIONS] [INPUT]...
 ```
 
-The CLI is easiest to read in four groups: how input is discovered, how output
-is produced, how diagnostics are rendered, and a smaller set of switches that
-adjust assembler behavior.
+Omitted input selects `.`. A folder must contain one eligible `main.*` root;
+use repeated `-i` for several roots. For example, from a project's root:
 
-Inputs:
-- `[INPUT]...`: one positional input is treated like `-i INPUT`; multiple positional
-  inputs require explicit `-i/--infile`. `.` selects the current directory; omitted
-  input also defaults to `.`.
-- `-i, --infile <FILE|FOLDER>`: input `.asm` file or folder (repeatable). Folder inputs
-  must contain exactly one `main.*` root module.
-- `-I, --include-path <DIR>`: additional include search roots (repeatable). Include
-  resolution order: including-file directory, root-file directory, then explicit include
-  roots in CLI order.
-- `-M, --module-path <DIR>`: additional module search roots (repeatable). Module
-  resolution order: input root directory, then module roots in CLI order.
+```sh
+opforge -i src/main.asm -I src/include -M src --hunk tool.hunk
+```
 
-Outputs:
-- `-l, --list [FILE]`: listing output (optional filename).
-- `-x, --hex [FILE]`: Intel HEX output (optional filename).
-- `-s, --srec [FILE]`: Motorola S-record output (optional filename).
-- `--hunk [FILE]`: AmigaOS Hunk executable output (optional filename).
-- `-b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]`: binary image with optional range(s),
-  repeatable (`ssss`/`eeee` are 4-8 hex digits).
-- `--dependencies <FILE>`: write Makefile-compatible dependency rules.
-- `--dependencies-append`: append dependency rules to an existing dependency file.
-- `--make-phony`: emit phony targets for dependency paths.
-- `--labels <FILE>`: write symbol labels.
-- `--vice-labels`: write `--labels` output in VICE-compatible format.
-- `--ctags-labels`: write `--labels` output in ctags-compatible format.
+This requests the explicitly named Hunk artifact `tool.hunk` in the working
+directory.
 
-Diagnostics:
-- `--format <text|json>`: select diagnostic output format (default: `text`).
-- `--diagnostics-style <rustc|classic>`: select diagnostic rendering style (default: `rustc`).
-- `-q, --quiet`: suppress diagnostics for successful assembly runs.
-- `-E, --error <FILE>`: route diagnostics to file instead of stderr.
-- `--error-append`: append diagnostics to `--error` file.
-- `--no-error`: disable diagnostic routing.
-- `-w, --no-warn`: suppress warning diagnostics.
-- `--Wall`: enable all warning classes (reserved for future groups).
-- `--Werror`: treat warnings as errors.
+Rust-only options:
 
-Other options:
-- `-o, --outfile <BASE>`: output base name if output filename omitted.
-- `-f, --fill <hh>`: fill byte for binary output (hex). Requires binary output. Defaults to `FF`.
-- `-g, --go <aaaa>`: execution start address in HEX/S-record output (4-8 hex digits).
-  Requires HEX or S-record output.
-- `-D, --define <NAME[=VALUE]>`: define a preprocessor name (repeatable).
-- `-c, --cond-debug`: include conditional state in listing.
-- `--line-numbers`: listing compatibility flag for line-number column (enabled by default).
-- `--tab-size <N>`: expand tab characters in listing source column.
-- `--verbose-list`: listing compatibility flag (reserved for expanded listing sections).
-- `--fmt`: format input files in place (shorthand for `--fmt-write`). Folder inputs and
-  root source-file inputs also include linked module files.
-- `--fmt-check`: check formatting for input files without writing changes. Folder inputs
-  and root source-file inputs include linked module files.
-- `--fmt-write`: apply formatter changes in place for input files. Folder inputs and
-  root source-file inputs include linked module files.
-- `--fmt-stdout`: format exactly one input file and write the result to stdout.
-- `--fmt-config <FILE>`: formatter config file path (requires a formatter mode flag).
-- `--cpu <ID>`: select the initial CPU before source parsing (`.cpu` in source
-  can still override later). It uses the same case-insensitive canonical names
-  and registered aliases as `.cpu`; for example, `6502` resolves to `m6502`.
-- `-P, --package-path <DIR>` loads external packages by CPU family from DIR.
-- `--opasm-package <FILE>`: load runtime `.opasm` package from FILE and prefer it over
-  artifact/bundled package sources.
-- `--print-capabilities`: print deterministic capability metadata and exit.
-- `--print-cpusupport`: print deterministic CPU support metadata and exit.
-- `--pp-macro-depth <N>`: maximum preprocessor macro expansion depth (default `64`, minimum `1`).
-- `--max-loop-iterations <N>`: maximum `.for`/`.while` iterations before emitting an
-  error (default `65536`, minimum `1`).
-- `--input-asm-ext <EXT>`: additional accepted source-file extension for direct file inputs.
-- `--input-inc-ext <EXT>`: additional accepted root-module extension for folder inputs.
-- `-h, --help`: print help.
-- `-V, --version`: print version.
+| Options | Purpose |
+|---|---|
+| `-o, --outfile BASE` | Output basename (or directory when using multiple inputs). Does not request an artifact by itself. |
+| `-b [FILE:ssss:eeee\|ssss:eeee\|FILE]`, `-f, --fill HH` | Emit binary images, optionally with ranges (repeatable); the default fill is `FF`. |
+| `--dependencies FILE`, `--dependencies-append`, `--make-phony` | Write, append, and optionally add phony targets to Makefile dependency rules. |
+| `--labels FILE`, `--vice-labels`, `--ctags-labels` | Write symbol labels, optionally in VICE or ctags format. |
+| `--format text\|json`, `--diagnostics-style rustc\|classic` | Select machine-readable or text diagnostics and the text style. Defaults: `text`, `rustc`. |
+| `--fixits-dry-run`, `--apply-fixits`, `--fixits-output FILE` | Plan machine-applicable fixes without edits, apply them after diagnostics, or write a structured JSON plan. Dry-run and apply are mutually exclusive. |
+| `-E, --error FILE`, `--error-append`, `--no-error` | Route diagnostics to a file, append, or disable diagnostic routing. |
+| `-w, --no-warn`, `--Wall` | Suppress warnings or enable all warning classes. |
+| `-c, --cond-debug`, `--line-numbers`, `--tab-size N`, `--verbose-list` | Configure listing details. |
+| `--fmt`, `--fmt-check`, `--fmt-write`, `--fmt-stdout`, `--fmt-config FILE` | Format source or control formatting. See [Formatter configuration](#51-formatter-configuration). |
+| `--opasm-package FILE` | Prefer an explicit runtime `.opasm` over artifact or bundled packages. |
+| `--print-capabilities`, `--print-cpusupport` | Print deterministic metadata and exit. |
+| `--pp-macro-depth N`, `--max-loop-iterations N` | Bound preprocessor macro expansion and assembly loops (defaults: 64 and 65536). |
+| `--input-asm-ext EXT`, `--input-inc-ext EXT` | Add a direct-source or folder-root extension. |
 
-The default capability and CPU-support reports include the shipped Motorola
-68000-family lineage entries through `m68080`.
-
-The following rules are the ones most likely to affect day-to-day invocation:
+Rust CLI output and formatting rules:
 - If multiple inputs are provided, `-o` must be a directory and explicit output
   filenames are not allowed; each input uses its own base name under the output
   directory.
@@ -2080,10 +2039,10 @@ The following rules are the ones most likely to affect day-to-day invocation:
   requested; `-o` provides a base name for requested outputs with omitted
   filenames, but does not request output by itself. The shared library's default
   output policy is unchanged.
-- Relative filenames supplied to CLI output flags are anchored to the input
-  file's directory. A literal path in a source `.output` directive is relative
-  to the process working directory, or to the configured output directory when
-  one is set.
+- An explicitly named `--hunk FILE` path resolves from the working directory.
+  The default output names derive from the selected input or `-o`; use an
+  explicit path when the output location matters. A literal source `.output`
+  path is relative to the working directory or configured output directory.
 - Formatter mode (`--fmt`, `--fmt-check`, `--fmt-write`, `--fmt-stdout`) requires at
   least one input and cannot be combined with assembler output flags or fixit options.
 - `--fmt-stdout` requires exactly one input.
@@ -2095,13 +2054,44 @@ The following rules are the ones most likely to affect day-to-day invocation:
 - `--hunk` does not currently consume `-g`; AmigaOS executable hunks remain
   loader-relocatable and use the Hunk segment/relocation records emitted by
   the Hunk writer.
-- Motorola 68000-family `MOVE.L` immediate addresses retain their Hunk relocation
-  when an addend is present, including memory destinations such as
-  `move.l #buffer+4, Frame.Pointer(a0)`. The immediate field holds the section-relative
-  address plus addend; the Hunk loader supplies the target section base.
-- Absolute memory-to-memory `MOVE.B`, `MOVE.W` and `MOVE.L` retain both address
-  relocations, including independent addends, for example
-  `move.w source+2, destination+4`.
+### Native AmigaOS CLI
+
+```text
+opforge [OPTIONS] FILE|DIRECTORY
+```
+
+Omitted input selects `.`. A directory selects its `main.asm`; there is one
+root. For example, from the project directory with a deployed package tree:
+
+```text
+opforge src --package-path PROGDIR:cpu-support --hunk tool.hunk
+```
+
+This assembles `src/main.asm` and requests a Hunk artifact named `tool.hunk`.
+With no command-line or source output request, Native only validates.
+
+| Native-only options | Purpose |
+|---|---|
+| `--runtime-package FILE` | Load an explicit BS53 runtime capsule. This is not a Rust `.opasm`. |
+| `-d, --dialect NAME` | Select a package dialect. |
+| `--incremental-dir DIR` | Set the module object and metadata directory (default: `build/ofm`). |
+| `--rebuild` | Rebuild modules even when cached objects are fresh. |
+| `--reference-modules` | Use shared reference module preparation. |
+| `--capture-dir DIR` | Set the disk scratch directory (default: `build/scratch`). |
+
+Native uses incremental reuse by default. Relative cache and scratch paths
+are based on the working directory. Reuse depends on timestamps, file sizes,
+dependency rebuilds, and compatibility checks, not source hashes. Use one
+writer per cache directory. `--quiet` hides progress and build summaries,
+but errors and cache-unavailable warnings remain visible.
+
+**Package upgrade.** Install the Native executable and matching BS53
+`cpu-support/` tree together. Do not mix an old executable with a new package
+tree, or a new executable with old CPU-support assets. The
+[Native build and deployment guide](../native/README.md#native-opforge) shows how
+to build a fresh pair; copy the generated `opforge` and `cpu-support/` together.
+The normal Native lookup uses `PROGDIR:cpu-support`; `-P DIR` selects another
+matching tree. Verify the executable with `opforge --version`.
 
 ### 5.1 Formatter configuration
 
@@ -2192,6 +2182,19 @@ scripts/workflow/run_native_68000_format_gate.sh
 
 ## 6. Messages
 
+**Rust.** The default text style points to the source with a span and can add
+notes, help, or suggestions. For example, validate `bad.asm` with
+`opforge --diagnostics-style rustc bad.asm`; use `--format json` when tooling
+needs structured diagnostics and `--diagnostics-style classic` for traditional
+text rendering.
+
+**Native AmigaOS.** Use `opforge bad.asm --quiet` to suppress the progress and
+build summary during troubleshooting. Errors still report the source path and
+line in AmigaOS text format. Native does not accept Rust's JSON, diagnostic
+style, or fixit flags. For example, a reached missing include is still
+diagnosed when progress is quiet.
+
+
 Diagnostics include a line/column and a highlighted span in listings. Terminal
 output may use ANSI colors to highlight the offending region.
 
@@ -2231,7 +2234,7 @@ the feature you want and just need the exact directive name or operator form.
 .for  .bfor  .endfor  .while  .bwhile  .endwhile
 .struct  .endstruct
 .ifdef  .ifndef  .include  .incbin
-.module  .endmodule  .use  .pub  .priv  .block  .endblock  .bend  .namespace  .endn  .endnamespace
+.module  .endmodule  .use  .linklib  .pub  .priv  .block  .endblock  .bend  .namespace  .endn  .endnamespace
 .macro  .endmacro  .endm  .segment  .endsegment  .ends  .statement  .endstatement
 .meta  .endmeta  .name  .version  .output  .endoutput  .list  .hex  .bin  .mapfile  .exportsections
 .meta.name  .meta.version
@@ -2256,419 +2259,23 @@ create?" without rereading the full discussion.
 | `.segment` | Namespace-aware (same lookup as `.macro`) | Inline expansion (no implicit wrapper) | Body symbols resolve in caller scope | Use explicit `.block` in body if isolation is needed |
 | `.statement` | Module keyword registry, flat across blocks/namespaces; `.use` controls imported keys | Inline expansion (no implicit wrapper) | Body symbols resolve in caller scope | Cannot be defined inside `.macro`/`.segment`; statement definitions are not nested |
 
-## 8. Appendix: multi-CPU architecture
-
-This appendix describes the modular architecture that allows opForge to support
-multiple CPU targets through a common framework, including Intel 8080-family
-CPUs, MOS 6502-family CPUs, Motorola 6800-family CPUs, and the shipped
-Motorola 68000-family lineage through `m68080`.
-
-It is written for readers who want to understand how CPU support is organized
-internally, not just which directives are available at source level.
-
-### Overview
-
-The assembler is organized into layers with hierarchical parsing and encoding.
-The diagram below is schematic and does not attempt to list every currently
-registered family or CPU:
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Assembler Core                           │
-│  (preprocessing, macro expansion, symbol table, output)     │
-└─────────────────────────────────────────────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Generic Parser                           │
-│  Handles: labels, directives, macros, scopes, expressions   │
-│  Extracts: mnemonic + operand expressions for instructions  │
-│  Does NOT interpret addressing mode syntax                  │
-└─────────────────────────────────────────────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────────────────────────┐
-│                 Module Registry                             │
-│  Registers CPU families + CPU variants                      │
-│  Binds dialect + family + cpu into a pipeline               │
-└─────────────────────────────────────────────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Syntax Dialect (optional)                │
-│  Maps dialect-specific mnemonics to canonical forms         │
-│  Can rewrite family-level operands                          │
-└─────────────────────────────────────────────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    CPU Family Layer                         │
-│  - Parses operands into family addressing modes             │
-│  - Encodes instructions common to all family members        │
-│  - Falls through to CPU-specific for extensions             │
-└─────────────────────────────────────────────────────────────┘
-       │                               │
-       ▼                               ▼
-┌───────────────────┐           ┌───────────────────┐
-│   Intel8080       │           │    MOS6502        │
-│   Family          │           │    Family         │
-│                   │           │                   │
-│ Dialects:         │           │ Dialect:          │
-│  • Intel (8085)   │           │  • Transparent    │
-│  • Zilog (Z80)    │           │                   │
-└───────────────────┘           └───────────────────┘
-       │                               │
-    ┌─────┴─────┐                   ┌─────┴─────┐
-    ▼           ▼                   ▼           ▼
-┌───────┐  ┌───────┐           ┌───────┐  ┌───────┐  ┌───────┐
-│ 8085  │  │  Z80  │           │ 6502  │  │ 65C02 │  │ 65816 │
-│ CPU   │  │ CPU   │           │ CPU   │  │ CPU   │  │ CPU   │
-└───────┘  └───────┘           └───────┘  └───────┘  └───────┘
-```
-
-### Assembler pipeline (CPU family/dialect)
-
-Read this pipeline from top to bottom: each stage narrows a parsed instruction
-from generic syntax into a family-specific form and finally into a concrete CPU
-encoding.
-
-#### Registry
-
-- Families and CPUs are registered in Rust at startup.
-- CPU names are case-insensitive and resolved via the registry.
-
-#### Selection
-
-- `.cpu <name>` selects the active CPU.
-- There is **no `.dialect` directive**.
-- Dialect mapping (when present) is selected by CPU default or family canonical dialect.
-
-#### Encoding pipeline
-
-1. Parse operands with the **family handler**.
-2. Apply **dialect mapping** (mnemonic + operand rewrite).
-3. Attempt **family pre-encode** (optional).
-4. Resolve operands with the **CPU handler**.
-5. Run **CPU validator** (trait exists, currently unused by CPUs).
-6. Encode with **family handler**; fall back to **CPU handler** for extensions.
-
-#### VM hierarchy bridge (v1)
-
-See also:
-- [VM Boundary & Protocol Specification (v1)](vm-boundary-protocol-v1.md) (host/VM
-  boundary + strictness rules)
-- [VM Ultimate64 ABI Contract (v1)](vm-ultimate64-abi-contract-v1.md) (constrained-runtime ABI for `*.opasm`)
-
-- The VM runtime bridge provides host-facing target selection:
-  - `set_active_cpu(cpu_id)`
-  - `resolve_pipeline(cpu_id, dialect_override?)`
-- Dialect override is host policy only; source still has **no `.dialect` directive**.
-- The bridge validates override compatibility against family ownership + optional CPU allow-list.
-- Dialect modules are rewrite-only surfaces; instruction encoding remains family/CPU owned.
-
-#### VM runtime package source selection
-
-`make build-vm-package` exports the built-in CPU support files to
-`target/vm/cpu-support/`. Each family directory contains `common.opasm` and one
-`.opasm` file per canonical CPU. The common file and each individual CPU file
-must fit together within 384 KiB. To choose another root, run
-`cargo run -p cli --bin build_vm_package -- --family-dir DIR`.
-
-Use `opforge --package-path target/vm/cpu-support -i program.asm` to assemble
-with the exported packages. The initial CPU comes from `--cpu` or the default
-8085 profile. Each executed `.cpu` can load a new CPU file, and reached CPUs
-in the same family reuse one family model.
-An unbundled executable looks for `cpu-support/` beside itself, so the same
-installation works from any working directory. `make vm-only-build-unbundled`
-and `make vm-only-release-unbundled` build that directory beside the executable.
-A program that selects its CPU in the source preamble can run with just the
-common and CPU-specific files for the target it selects.
-
-For Rust builds, `--opasm-package <FILE>` or `OPFORGE_OPASM_PACKAGE` selects one
-explicit package. `make build-vm-runtime-artifact` produces a combined file
-for tools that need a single package. `--package-path` takes precedence over
-the environment variable. The high-level assembly and session APIs accept a
-package file or family directory through the existing package path option.
-Builds with `vm-runtime-opasm-artifact` also support
-`target/vm/opforge-vm-runtime.opasm` when no installed directory is present.
-Bundled builds continue to provide their built-in runtime packages.
-
-The native executable uses the same `--cpu`, source `.cpu`, and `--package-path`
-selection rules. Native packages live at `cpu-support/<family>/<cpu>.opn`
-and include the CPU's dialects. Reached CPUs share their family's
-`common.opn` dictionary during preparation. An embedded target takes precedence
-over its external files. The A6000 release and self-host bundle includes
-packages for all supported native families. The self-host source selects
-68020. To upgrade a native deployment that used `.bin` package filenames,
-rebuild the loader and regenerate its `.opn` package tree together using
-the [native package builder](../native/README.md).
-
-- Runtime packages may carry optional [CPU execution properties (`CPEX`
-  v2)](cpu-execution-properties-v2.md), including canonical CPU word size, address
-  bounds and data byte order. Earlier CPEX versions are rejected; regenerate packages
-  with the current builder. Missing metadata remains explicit, and native numeric data
-  emission requires it. This metadata transport alone does not add reservation behavior.
-- Lower-level engine/editor helpers such as `libopforge::processing`,
-  `editor_parse_line`, and `editor_route_line` do not broaden this into CLI-style
-  fallback behavior.
-- In `vm-runtime-only` mode, those helpers should be called with an explicit runtime
-  model via the `*_with_model` entrypoints, or with the default artifact file present
-  when `vm-runtime-opasm-artifact` is enabled.
-- If neither an explicit model nor the default artifact is available, those helpers
-  report an unavailable runtime model instead of generating or bundling one implicitly.
-
-### VM boundary (certified families)
-
-For certified families, the per-line assembly hot path uses VM contracts for
-tokenization, parser envelope execution, expression parsing/evaluation, and
-authoritative encode tables.
-
-Expression work uses two named VM contracts:
-- `EXVM` is the expression parser VM. It parses covered mathematical expression
-  token ranges such as literals, symbols, grouping, operators, ternaries,
-  ranges, lists, struct literals, member access, and index access.
-- `EXPR` is the portable expression evaluator VM. It evaluates the compact
-  expression program compiled from a parsed expression AST.
-
-The parser VM (`PRVM`) still owns statement shapes and CPU-family operand
-wrappers. When PRVM crosses into `EXVM`, it passes only the pure expression range
-inside an operand. Immediate prefixes, m68k tuple/postincrement/predecrement
-forms, register pairs, bitfield suffixes, long-indirect bracket forms, and other
-operand-shape syntax remain outside `EXVM`. Calls and placeholders are retained
-as explicit compatibility/out-of-scope value nodes; they are not covered `EXVM`
-grammar and strict execution reports deterministic unsupported diagnostics for
-them.
-
-Canonical host/VM boundary and failure/strictness rules:
-- [VM Boundary & Protocol Specification (v1)](vm-boundary-protocol-v1.md)
-
-### Layer responsibilities
-
-These layers are intentionally separated so that syntax, CPU selection, and
-byte emission can evolve without collapsing into one monolithic encoder.
-
-**Assembler Core**
-- File inclusion and preprocessing
-- Output generation (listing files, hex files)
-- Error collection and reporting
-- Two-pass assembly coordination
-
-**Generic Parser**
-- Labels, directives, macros, scopes, expressions, comments
-- Extracts instruction mnemonic + operand expressions
-- Does **not** interpret addressing mode syntax
-
-**Module Registry**
-- Registers family and CPU handlers
-- Resolves pipeline (family + CPU + dialect mapping)
-
-**Family Handler**
-- Parses family-common operand syntax
-- Encodes family-common instructions
-- Falls through to CPU handler for extensions
-
-**CPU Handler**
-- Resolves ambiguous operands
-- Encodes CPU-specific instructions
-- Validates CPU-specific constraints
-
-### Hierarchical processing
-
-1. Generic parser extracts mnemonic + operand expressions.
-2. Family handler parses expressions into family operands.
-3. Dialect mapping rewrites mnemonic/operands (if needed).
-4. Family pre-encode (optional) attempts encoding from family operands.
-5. CPU handler resolves ambiguous operands to CPU-specific operands and applies CPU validation.
-6. Encode with family handler first; CPU handler encodes extensions when family returns `NotFound`.
-
-### Family extensions
-
-The tables below show the practical shape of family inheritance: a base family
-defines the common forms, and richer CPUs widen the accepted syntax or mnemonic
-set without changing the surrounding assembler model.
-
-**MOS 6502 Family**
-
-Operand syntax extensions:
-
-| Syntax | 6502 (Base) | 65C02 (Extended) |
-|--------|-------------|------------------|
-| `#$20` | Immediate ✓ | Immediate ✓ |
-| `$20` | Zero Page ✓ | Zero Page ✓ |
-| `($20,X)` | Indexed Indirect ✓ | Indexed Indirect ✓ |
-| `($20),Y` | Indirect Indexed ✓ | Indirect Indexed ✓ |
-| `($20)` | ✗ Invalid | Zero Page Indirect ✓ |
-| `($1234,X)` | ✗ Invalid | Absolute Indexed Indirect ✓ |
-
-Instruction extensions:
-
-| Instruction | 6502 (Base) | 65C02 (Extended) |
-|-------------|-------------|------------------|
-| `LDA` | ✓ All modes | ✓ All modes + ($zp) |
-| `BRA` | ✗ | ✓ Branch Always |
-| `PHX`, `PLX` | ✗ | ✓ Push/Pull X |
-| `PHY`, `PLY` | ✗ | ✓ Push/Pull Y |
-| `STP`, `WAI` | ✗ | ✓ Stop/Wait |
-| `DEC A`/`INC A` | ✗ | ✓ Accumulator mode (`DEA`/`INA` aliases) |
-| `BIT #imm`, `BIT zp,X`, `BIT abs,X` | ✗ | ✓ Extended BIT modes |
-| `STZ` | ✗ | ✓ Store Zero |
-| `TRB`, `TSB` | ✗ | ✓ Test and Reset/Set Bits |
-| `BBSn`, `BBRn` | ✗ | ✓ Branch on Bit Set/Reset |
-| `RMBn`, `SMBn` | ✗ | ✓ Reset/Set Memory Bit |
-
-**MOS 6502 Family (65816 additions)**
-
-Currently implemented 65816-specific additions:
-- `BRL`, `JML`, `JSL`, `RTL`
-- `JMP [$nnnn]` (alias for `JML [$nnnn]`)
-- `REP`, `SEP`, `XCE`, `XBA`
-- `PHB`, `PLB`, `PHD`, `PLD`, `PHK`, `TCD`, `TDC`, `TCS`, `TSC`
-- `PEA`, `PEI`, `PER`, `COP`, `WDM`
-- `MVN`, `MVP`
-- operand forms: `d,S`, `(d,S),Y`, bracketed indirect (`[...]`, `[...,Y]`) for supported instructions
-- runtime-state directives: see §3.11.2.1
-
-**Intel 8080 Family**
-
-Operand syntax extensions:
-
-| Syntax | 8080/8085 (Base) | Z80 (Extended) |
-|--------|------------------|----------------|
-| `A`, `B`, `HL` | Register ✓ | Register ✓ |
-| `(HL)` | Indirect ✓ | Indirect ✓ |
-| `(IX+d)`, `(IY+d)` | ✗ | CB-prefix targets only ✓ (general forms not yet encoded) |
-
-Instruction extensions:
-
-The Z80 adds `DJNZ`, `JR` (with conditions), `EX`, `EXX`, block operations
-(`LDI`, `LDIR`, etc.), bit operations (`BIT`, `SET`, `RES`), and shifts/rotates
-including `SLL`. Z80-specific registers include `IX`, `IY`, `IXH`, `IXL`, `IYH`,
-and `IYL`.
-
-### Syntax dialects (8080 vs Z80)
-
-This table is a reminder that opForge treats dialect differences as syntax
-surface over a shared underlying instruction family. The byte encoding is the
-same where the instruction semantics line up.
-
-| Operation | 8080/8085 Dialect | Z80 Dialect | Opcode |
-|-----------|-------------------|-------------|--------|
-| Move register | `MOV A,B` | `LD A,B` | 78 |
-| Move immediate | `MVI A,55h` | `LD A,55h` | 3E 55 |
-| Load direct | `LDA 1234h` | `LD A,(1234h)` | 3A 34 12 |
-| Store direct | `STA 1234h` | `LD (1234h),A` | 32 34 12 |
-| Jump | `JMP 1000h` | `JP 1000h` | C3 00 10 |
-| Jump if zero | `JZ 1000h` | `JP Z,1000h` | CA 00 10 |
-| Call | `CALL 1000h` | `CALL 1000h` | CD 00 10 |
-| Return | `RET` | `RET` | C9 |
-| Add register | `ADD B` | `ADD A,B` | 80 |
-| Add immediate | `ADI 10h` | `ADD A,10h` | C6 10 |
-
-### Core abstractions
-
-- **CpuType**: concrete processor (I8085, Z80, M6502, M65C02, M65816, M45GS02, M6809, HD6309)
-- **CpuFamily**: processor family (Intel8080, MOS6502, Motorola6800)
-
-### Handler traits (summary)
-
-**FamilyHandler** provides:
-- Operand parsing for family-common syntax
-- Optional pre-encoding using family operands
-- Instruction encoding for family-common mnemonics
-- Register and condition code recognition
-
-**CpuHandler** provides:
-- Resolution of ambiguous operands to CPU-specific forms
-- Instruction encoding for CPU-specific mnemonics
-- Query methods for supported mnemonics
-
-### Instruction resolution architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      Dialect Layer                               │
-│  Maps dialect mnemonic → canonical mnemonic + operand transform │
-│  Operates on family operands                                     │
-└─────────────────────────────────────────────────────────────────┘
-                  ↓
-┌─────────────────────────────────────────────────────────────────┐
-│            Family Pre-Encode (optional)                          │
-│  (canonical mnemonic, family operands) → bytes or NotFound       │
-└─────────────────────────────────────────────────────────────────┘
-                  ↓
-┌─────────────────────────────────────────────────────────────────┐
-│           CPU Operand Resolution + Validation                    │
-│  family operands → CPU operands (+ optional validator)           │
-└─────────────────────────────────────────────────────────────────┘
-                  ↓
-┌─────────────────────────────────────────────────────────────────┐
-│        Family Base Encoder (resolved operands)                   │
-│  (canonical mnemonic, CPU operands) → bytes or NotFound          │
-└─────────────────────────────────────────────────────────────────┘
-                  ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                  CPU Extension Encoder                           │
-│  CPU-only mnemonics and encodings                                │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Module interfaces (summary)
-
-```rust
-pub trait FamilyModule: Send + Sync {
-    fn family_id(&self) -> CpuFamily;
-    fn family_cpu_id(&self) -> Option<CpuType> { None }
-    fn family_cpu_name(&self) -> Option<&'static str> { None }
-    fn cpu_names(&self, registry: &ModuleRegistry) -> Vec<String>;
-    fn canonical_dialect(&self) -> &'static str;
-    fn dialects(&self) -> Vec<Box<dyn DialectModule>>;
-    fn handler(&self) -> Box<dyn FamilyHandlerDyn>;
-}
-
-pub trait CpuModule: Send + Sync {
-    fn cpu_id(&self) -> CpuType;
-    fn family_id(&self) -> CpuFamily;
-    fn cpu_name(&self) -> &'static str;
-    fn default_dialect(&self) -> &'static str;
-    fn handler(&self) -> Box<dyn CpuHandlerDyn>;
-    fn validator(&self) -> Option<Box<dyn CpuValidator>> { None }
-}
-
-pub trait DialectModule: Send + Sync {
-    fn dialect_id(&self) -> &'static str;
-    fn family_id(&self) -> CpuFamily;
-    fn map_mnemonic(
-        &self,
-        mnemonic: &str,
-        operands: &dyn FamilyOperandSet,
-    ) -> Option<(String, Box<dyn FamilyOperandSet>)>;
-}
-```
-
-## 9. Appendix: AmigaOS Hunk symbolic notation boundary
-
-This appendix gives the short reader-facing rule for the current executable
-Hunk notation boundary.
-
-For `format=hunk`, opForge accepts natural bare-symbol instruction spelling
-only for the frozen one-symbol subset where:
-
-- there is exactly one relocatable symbol-bearing operand
-- the assembler has one canonical absolute-long encoding for that form
-- that encoding maps directly onto the current executable `HUNK_RELOC32`
-  support
-
-Representative covered forms include:
-
-```asm
-.long target
-LEA target,A1
-MOVE.L D0,target
-ADDI.W #1,target
-MOVEM.L target,D1/D3
-CAS.W D0,D1,target
-BFTST target{3:5}
-```
+For the implementation model, see the [package and CPU architecture](architecture/package-and-cpu-architecture.md),
+[CPU-family extension guide](libopforge-cpu-family-extension-guide.md), and
+[VM execution modes](libopforge-execution-modes-and-lockstep-guide.md).
+
+## 8. Appendix: AmigaOS Hunk relocations
+
+Hunk relocations are defined by the address fields actually emitted. Each
+supported absolute-long address field carries one section base and an absolute
+addend. The target section is recorded in `HUNK_RELOC32`. Multiple supported
+fields can have independent relocations, even when they target the same section.
+
+| Source spelling | Handling |
+|---|---|
+| `.long target`, `LEA target,A1`, `MOVE.L D0,target`, `ADDI.W #1,target`, `MOVEM.L target,D1/D3`, `CAS.W D0,D1,target`, `BFTST target{3:5}` | Bare symbol spelling is accepted for these qualified forms, with one absolute-long relocation. |
+| `MOVE.B source+2,destination+4`, `MOVE.W source+2,destination+4`, `MOVE.L source+2,destination+4` | Both absolute address fields relocate independently, including independent addends. Rust and Native cover the two-address forms. |
+| An instruction whose absolute address width is structurally ambiguous | Use explicit absolute-long notation, for example `(target).L` where that addressing form is allowed. The instruction's data-size suffix and an address operand's width are separate. |
+| `MOVE.L #target+target,D1`, `MOVE.L (target,A0),D0` | Not representable by the supported executable absolute-long relocation for these shapes. Explicit width does not make an unsupported relocation valid. |
 
 Within the supported absolute-long address forms, one section
 address may carry an absolute addend: a literal, constant equate or struct-field
@@ -2764,47 +2371,10 @@ Expressions with multiple address bases, or a constant minus an address, cannot
 be represented by `HUNK_RELOC32` and are rejected for Hunk output; flat binary
 output still permits their evaluated numeric values.
 
-Representative explicit-only or unsupported forms include:
+The assembler does not infer a width for an ambiguous symbolic form. It
+diagnoses the missing explicit address width or the unsupported relocation.
+For absolute memory-to-memory moves, apply the rule to each operand separately;
+two operands are not in themselves a reason for rejection.
 
-```asm
-MOVE.L target1,target2
-MOVE.L #target+target,D1
-MOVE.L (target,A0),D0
-```
-
-In practice, if a symbolic instruction form is not part of the frozen
-one-symbol executable subset, opForge does not guess. It fails explicitly with
-either an "explicit `.L` notation required" diagnostic or an "unsupported
-symbolic Hunk instruction form in `v0.3`" diagnostic, depending on whether the
-shape is ambiguous or outside the supported relocation model.
-
-The authoritative full compatibility matrix lives in
+The earlier engineering qualification matrix (which does not supersede current two-operand coverage) is in
 [opForge-amiga-hunk-executable-completeness-spec-v0_3.md](opForge-amiga-hunk-executable-completeness-spec-v0_3.md).
-
-## 10. Appendix: VM package authoring notes (v0.1 draft)
-
-See also:
-- [VM Boundary & Protocol Specification (v1)](vm-boundary-protocol-v1.md)
-- [VM Ultimate64 ABI Contract (v1)](vm-ultimate64-abi-contract-v1.md)
-
-### Ownership rules
-
-- Put canonical/shared instruction forms in **family** scope.
-- Put CPU-only mnemonics, overrides, and capability-specific forms in **CPU** scope.
-- Put syntax rewrites only in **dialect** scope (mnemonic/operand/token rewrites).
-- Dialects never encode bytes directly; they rewrite into canonical family/CPU encode paths.
-
-### Compatibility and fallback rules
-
-- Dialect namespace is family-owned.
-- `resolve_pipeline` order is: explicit host override -> CPU default dialect -> family canonical dialect.
-- Optional dialect CPU allow-lists are enforced after selection.
-- Source files have no `.dialect` directive in compatibility mode.
-
-### Native-to-package migration checklist
-
-1. Extract shared forms/registers from family handlers into family-scoped package metadata.
-2. Move CPU extension forms/registers into CPU-scoped overlays.
-3. Convert dialect mapper tables into deterministic rewrite rules.
-4. Keep directives/macros/linker/output behavior host-owned in v0.1.
-5. Add parity vectors (`.optst`) and run `make test-vm-parity`.

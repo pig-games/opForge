@@ -45,12 +45,12 @@ use vm::builder::build_hierarchy_package_from_registry;
 use vm::builder::{
     build_hierarchy_chunks_from_registry, build_hierarchy_package_for_export, HierarchyBuildError,
 };
+use vm::output_components::{OutputView, BUILTIN_OUTPUTS};
 use vm::runtime_bootstrap;
 use vm::vm_opasm::{
     build_bin_output_payload as build_bin_payload_with_vm,
     build_export_sections_payloads as build_export_sections_payloads_with_vm,
-    build_hex_output_payload as build_hex_payload_with_vm, build_linked_hunk_output_payload,
-    build_linker_output_payload as build_linker_output_payload_with_vm,
+    build_hex_output_payload as build_hex_payload_with_vm,
     build_mapfile_text as build_mapfile_text_with_vm,
     build_srec_output_payload as build_srec_payload_with_vm,
     parse_statement_line_with_model as parse_line_with_vm_model,
@@ -703,12 +703,15 @@ fn emit_linked_outputs(
     archives: &[vm::output_model::HunkLibraryInput],
 ) -> Result<(), AsmError> {
     for output in outputs {
-        let payload = if archives.is_empty() {
-            build_linker_output_payload_with_vm(output, sections)
-        } else {
-            build_linked_hunk_output_payload(output, sections, archives)
-        }
-        .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))?;
+        let payload = BUILTIN_OUTPUTS
+            .plan(output)
+            .and_then(|plan| {
+                plan.emit(OutputView {
+                    sections,
+                    libraries: archives,
+                })
+            })
+            .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))?;
         let output_path = resolve_artifact_output_path(&output.path, out_dir)?;
         if !archives.is_empty() {
             let resolved = output_path
@@ -1930,7 +1933,7 @@ fn run_assembly_with_prepared(
             || !assembler.root_metadata.export_sections.is_empty()
             || requested_outputs
                 .iter()
-                .any(|output| output.format() != Some(vm::output_model::LinkerOutputFormat::Hunk))
+                .any(|output| !BUILTIN_OUTPUTS.requirements(output).external_libraries)
             || (requested_outputs.is_empty() && output_plan.hunk_path().is_none())
         {
             return Err(AsmRunError::new(

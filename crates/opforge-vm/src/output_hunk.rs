@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::output_artifacts::ArtifactBuildError;
+use crate::output_components::OutputView;
 use crate::output_model::{
     HunkDebugMode, HunkLibraryInput, HunkOutputInput, HunkSegmentInput, HunkSourceLines,
     LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition, OutputFixupKind,
@@ -18,13 +19,15 @@ const HUNK_SYMBOL: u32 = 0x0000_03f0;
 const HUNK_DEBUG: u32 = 0x0000_03f1;
 const HUNK_END: u32 = 0x0000_03f2;
 
-pub(crate) fn build_hunk_output_payload(
+pub(crate) fn encode_hunk(
     output: &LinkerOutputDirective,
-    sections: &HashMap<String, SectionState>,
+    view: OutputView<'_>,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
-    validate_hunk_options(output)?;
-    let input = collect_hunk_output_input(output, sections)?;
-    build_hunk_payload(&input)
+    let input = collect_hunk_output_input(output, view.sections)?;
+    if view.libraries.is_empty() {
+        return build_hunk_payload(&input);
+    }
+    link_hunk_output(&input, view.libraries)
 }
 
 pub fn build_linked_hunk_output_payload(
@@ -40,6 +43,13 @@ pub fn build_linked_hunk_output_payload(
     }
     validate_hunk_options(output)?;
     let input = collect_hunk_output_input(output, sections)?;
+    link_hunk_output(&input, archives)
+}
+
+fn link_hunk_output(
+    input: &HunkOutputInput,
+    archives: &[HunkLibraryInput],
+) -> Result<Vec<u8>, ArtifactBuildError> {
     let paths: Vec<_> = archives
         .iter()
         .map(|archive| archive.path.to_string_lossy())
@@ -49,13 +59,18 @@ pub fn build_linked_hunk_output_payload(
         .zip(archives)
         .map(|(path, archive)| (path.as_ref(), archive.bytes.as_slice()))
         .collect();
-    crate::link_hunk::link_assembled_hunk(&input, &archives)
+    crate::link_hunk::link_assembled_hunk(input, &archives)
 }
 
-pub(crate) fn build_hunk_library_output_payload(
+pub(crate) fn validate_hunk_library_options(
     output: &LinkerOutputDirective,
-    sections: &HashMap<String, SectionState>,
-) -> Result<Vec<u8>, ArtifactBuildError> {
+) -> Result<(), ArtifactBuildError> {
+    if output.option("debug").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output debug requires format=hunk",
+            Some(&output.path),
+        ));
+    }
     for key in output.options.keys() {
         if !matches!(key.as_str(), "sections" | "members") {
             return Err(ArtifactBuildError::new(
@@ -64,31 +79,44 @@ pub(crate) fn build_hunk_library_output_payload(
             ));
         }
     }
-    let split = if output.option("members").is_none() {
-        false
-    } else if output
-        .option_text("members")
-        .is_some_and(|mode| mode.eq_ignore_ascii_case("sections"))
+    if output.option("members").is_some()
+        && !output
+            .option_text("members")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("sections"))
     {
-        true
-    } else {
         return Err(ArtifactBuildError::new(
             "format=hunklib supports members=sections",
             Some(output.path.clone()),
         ));
-    };
+    }
     if output.option_text_list("sections").is_none() {
         return Err(ArtifactBuildError::new(
             "format=hunklib requires explicit sections",
             Some(output.path.clone()),
         ));
     }
-    let input = collect_hunk_output_input(output, sections)?;
+    Ok(())
+}
+
+pub(crate) fn encode_hunk_library(
+    output: &LinkerOutputDirective,
+    view: OutputView<'_>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    let split = output.option("members").is_some();
+    let input = collect_hunk_output_input(output, view.sections)?;
     let name = output.path.rsplit(['/', '\\', ':']).next().unwrap_or("");
     crate::output_hunk_library::build_hunk_library_payload(&input, name, split)
 }
 
-fn validate_hunk_options(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildError> {
+pub(crate) fn validate_hunk_options(
+    output: &LinkerOutputDirective,
+) -> Result<(), ArtifactBuildError> {
+    if output.option("members").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output members requires format=hunklib",
+            Some(&output.path),
+        ));
+    }
     if output.option("debug").is_some() && output.hunk_debug_mode().is_none() {
         return Err(ArtifactBuildError::new(
             "format=hunk supports debug=line or debug=full",

@@ -6,10 +6,11 @@
 	.use opforge.assembler.layout.hunk_placement as placement
 	.use opforge.assembler.output.records as records
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.output.providers as providers
 	.pub
-BIN = 1
-HUNK = 2
-PRG = 3
+BIN = providers.BIN
+HUNK = providers.HUNK
+PRG = providers.PRG
 MAP = source.OUTPUT_FORMAT_MAP
 EXPORT_SECTIONS = source.OUTPUT_FORMAT_EXPORT_SECTIONS
 ITEM = 0

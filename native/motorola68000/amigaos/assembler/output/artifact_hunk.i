@@ -61,37 +61,14 @@ bad
 	rts
 	.bend  ; writeHunk
 
-; Build selected native Hunk sections from numeric assembly metadata.
-; The flat path keeps its existing write buffer. A Hunk selection borrows its
-; parts until writeSelected consumes it. D0/CCR=status.
-selectOutput	.block
+; Plan native Hunk parts from completed numeric section and relocation views.
+; A6=State, D0/CCR=status; all other registers preserved.
+planHunkParts	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	clr.w State.HunkSelected(a6)
 	movea.l State.Options+Request.Assembly(a6), a5
-	move.l assembly.Frame.Used(a5), State.WriteBytes(a6)
+	move.l assembly.Frame.Used(a5), d5
 	movea.l State.Options+Request.Data(a6), a0
-	move.l memory.Block.Pointer(a0), State.WritePointer(a6)
 	movea.l assembly.Frame.Sections(a5), a5
-	cmpi.w #1, State.SelectedOutputKind(a6)
-	beq.w requireFlat
-	cmpi.w #output_plan.HUNK, State.SelectedOutputKind(a6)
-	bne.w sourceFormat
-	; CLI Hunk output still needs the source-owned section selection.
-	; Mapped flat geometry must not silently provide an implicit selection.
-	tst.w sections.State.OutputSeen(a5)
-	beq.w badSelect
-	cmpi.w #sections.SECTION_MODE, sections.State.Mode(a5)
-	bne.w badSelect
-	bra.w sourceFormat
-requireFlat
-	; Fragment geometry alone does not choose a Hunk artifact. Without a
-	; source Hunk descriptor, BIN uses addressed spans over the retained buffer.
-	tst.w sections.State.OutputSeen(a5)
-	bne.w badSelect
-	bra.w selected
-sourceFormat
-	cmpi.w #sections.SECTION_MODE, sections.State.Mode(a5)
-	bne.w selected
 	lea State.HunkParts(a6), a4
 	lea State.HunkFrame(a6), a1
 	clr.l hunk.Frame.Count(a1)
@@ -148,7 +125,7 @@ keepPart
 	move.l sections.SectionSlot.Start(a2), d0
 	add.l d2, d0
 	bcs.w badSelect
-	cmp.l State.WriteBytes(a6), d0
+	cmp.l d5, d0
 	bhi.w badSelect
 	move.l memory.Block.Pointer(a0), d0
 	add.l sections.SectionSlot.Start(a2), d0
@@ -176,8 +153,6 @@ frame
 	lea State.HunkParts(a6), a2
 	move.l a2, hunk.Frame.Segments(a0)
 	move.l d7, hunk.Frame.Count(a0)
-	move.w #1, State.HunkSelected(a6)
-selected
 	moveq #0, d0
 	bra.w selectDone
 badSelect
@@ -186,7 +161,7 @@ selectDone
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; selectOutput
+	.bend  ; planHunkParts
 
 ; Convert slot-number relocation records to emitted Hunk indices. Output parts
 ; stay in selected order; each part's fixups are contiguous and offset-ordered.

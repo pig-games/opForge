@@ -69,7 +69,6 @@ HunkSymbolsReady	.word ?
 SelectedHunkMode	.word ?
 HunkFrame	.res hunk.Frame.Used+4
 HunkStream	.res hunk_stream.FRAME_BYTES
-HunkSelected	.word ?
 HunkParts	.res hunk.MAX_SEGMENTS*hunk.SEGMENT_BYTES
 SlotToPart	.res sections.SLOT_COUNT
 PartSlots	.res hunk.MAX_SEGMENTS
@@ -223,17 +222,19 @@ explicit
 	beq.w recordArtifact
 	cmpi.w #record_output.SREC, State.Options+Request.Kind(a6)
 	beq.w recordArtifact
-	move.w State.Options+Request.Kind(a6), d0
-	move.w d0, State.SelectedOutputKind(a6)
-	bsr.w selectOutput
-	bne.w bad
+	move.w State.Options+Request.Kind(a6), d1
 	move.l State.Options+Request.Path(a6), State.SelectedOutputPath(a6)
+	clr.l State.OutputCursor+output_plan.Cursor.Options(a6)
 	clr.l State.PrefixBytes(a6)
-	bsr.w writeSelected
+	tst.w d1
+	beq.w autoArtifact
+	bsr.w writeProvider
 	bne.w bad
-	tst.w State.Options+Request.Kind(a6)
-	beq.w complete
 	bra.w sources
+autoArtifact
+	bsr.w writeAuto
+	bne.w bad
+	bra.w complete
 recordArtifact
 	movea.l State.Options+Request.Assembly(a6), a0
 	movea.l assembly.Frame.Sections(a0), a1
@@ -281,33 +282,20 @@ copyPath
 	bne.w copyPath
 	clr.b (a3)
 	clr.l State.PrefixBytes(a6)
-	cmpi.w #output_plan.HUNK, d1
-	beq.w hunkArtifact
 	cmpi.w #output_plan.MAP, d1
 	beq.w mapArtifact
 	cmpi.w #output_plan.EXPORT_SECTIONS, d1
 	beq.w exportArtifact
-	lea writeSourceFlat(pc), a4
-	bra.w flatArtifact
+	bsr.w writeProvider
+	bra.w written
 
 exportArtifact
 	lea writeExportedSections(pc), a4
-flatArtifact
 	bsr.w writeFlatArtifact
 	bra.w written
 mapArtifact
 	bsr.w writeMap
 	bra.w written
-hunkArtifact
-	clr.w State.SelectedHunkMode(a6)
-	move.l State.OutputCursor+output_plan.Cursor.Options(a6), d0
-	beq.w hunkSelected
-	movea.l d0, a0
-	move.b (a0), State.SelectedHunkMode+1(a6)
-hunkSelected
-	bsr.w selectOutput
-	bne.w bad
-	bsr.w writeSelected
 written
 	bne.w bad
 	bra.w next
@@ -319,37 +307,10 @@ bad
 	rts
 	.bend  ; writeAll
 
-; Transport only. A Hunk selection consumes its prepared streaming frame.
-writeSelected	.block
-	tst.w State.HunkSelected(a6)
-	beq.w ordinary
-	clr.w State.HunkSelected(a6)
-	bra.w writeHunk
-ordinary
-	move.l State.Options+Request.Libraries(a6), d0
-	beq.w flatOutput
-	movea.l d0, a0
-	tst.l linklib.State.Records+memory.Block.Used(a0)
-	bne.w bad
-flatOutput
-	clr.w State.SelectedRangeSet(a6)
-	cmpi.w #output_plan.BIN, State.SelectedOutputKind(a6)
-	beq.w writeFlat
-	tst.w State.SelectedOutputKind(a6)
-	bne.w writeFixed
-	; Harness auto retains its existing section-owned selection.
-	movea.l State.Options+Request.Assembly(a6), a0
-	movea.l assembly.Frame.Sections(a0), a1
-	tst.w sections.State.ScalarFlat(a1)
-	bne.w writeFlat
-	bra.w writeFixed
-bad
-	moveq #1, d0
-	rts
-	.bend  ; writeSelected
+	.include "artifact_providers.i"
 
 ; Transport an already selected payload range and optional PRG prefix.
-; A6=State. D0/CCR=status; A0/A2 scratch, as in writeSelected.
+; A6=State. D0/CCR=status; A0/A2 scratch.
 writeFixed	.block
 	lea State.OutputWrite(a6), a0
 	move.l State.SelectedOutputPath(a6), output_io.Frame.Path(a0)

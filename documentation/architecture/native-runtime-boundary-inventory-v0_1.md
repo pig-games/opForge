@@ -358,13 +358,13 @@ Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.symbols.scope_
 
 Source: `native/motorola68000/amigaos/assembler/output/plan.asm`
 
-Entry: `next`. Static routines: 3. Possible imports: 4. Section declarations: `code`.
+Entry: `next`. Static routines: 3. Possible imports: 5. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
 Routines: `next`, `sectionData`, `spans`.
 
-Imports: `opforge.assembler.layout.sections`, `opforge.assembler.layout.hunk_placement`, `opforge.assembler.output.records`, `opforge.assembler.source.records`.
+Imports: `opforge.assembler.layout.sections`, `opforge.assembler.layout.hunk_placement`, `opforge.assembler.output.records`, `opforge.assembler.source.records`, `opforge.assembler.output.providers`.
 
 ## `opforge.assembler.output.hunk_image`
 
@@ -538,11 +538,11 @@ Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`,
 
 Source: `native/motorola68000/amigaos/assembler/output/artifacts.asm`
 
-Entry: `configure`. Static routines: 30. Possible imports: 27. Section declarations: `code`.
+Entry: `configure`. Static routines: 35. Possible imports: 27. Section declarations: `code`.
 
-Literal include closure (8 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/output/artifact_map.i`, `native/motorola68000/amigaos/assembler/output/artifact_exports.i`, `native/motorola68000/amigaos/assembler/output/artifact_flat.i`, `native/motorola68000/amigaos/assembler/output/artifact_bins.i`, `native/motorola68000/amigaos/assembler/output/artifact_listing.i`, `native/motorola68000/amigaos/assembler/output/artifact_hunk.i`.
+Literal include closure (9 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/output/artifact_providers.i`, `native/motorola68000/amigaos/assembler/output/artifact_map.i`, `native/motorola68000/amigaos/assembler/output/artifact_exports.i`, `native/motorola68000/amigaos/assembler/output/artifact_flat.i`, `native/motorola68000/amigaos/assembler/output/artifact_bins.i`, `native/motorola68000/amigaos/assembler/output/artifact_listing.i`, `native/motorola68000/amigaos/assembler/output/artifact_hunk.i`.
 
-Routines: `configure`, `write`, `finish`, `transport`, `writeAll`, `writeSelected`, `writeFixed`, `reserveStream`, `writeRecords`, `recordView`, `writeMap`, `readMapRow`, `writeExportedSections`, `writeFlatArtifact`, `projectFlatRelocs`, `reverseRelocBytes`, `writeFlat`, `writeSourceFlat`, `configureFlat`, `streamFlat`, `writeMetadataBins`, `writeListing`, `listingSymbolName`, `listingNext`, `writeHunk`, `selectOutput`, `collectRelocs`, `collectHunkInfo`, `appendHunkSymbols`, `collectLibraryIndex`.
+Routines: `configure`, `write`, `finish`, `transport`, `writeAll`, `writeFixed`, `reserveStream`, `writeRecords`, `recordView`, `writeProvider`, `planFlatProvider`, `emitFlatProvider`, `planHunkProvider`, `writeAuto`, `requireNoLibraries`, `writeMap`, `readMapRow`, `writeExportedSections`, `writeFlatArtifact`, `projectFlatRelocs`, `reverseRelocBytes`, `writeFlat`, `planSourceFlat`, `configureFlat`, `streamFlat`, `writeMetadataBins`, `writeListing`, `listingSymbolName`, `listingNext`, `writeHunk`, `planHunkParts`, `collectRelocs`, `collectHunkInfo`, `appendHunkSymbols`, `collectLibraryIndex`.
 
 Imports: `opforge.assembler.layout.assembly`, `opforge.assembler.layout.sections`, `opforge.assembler.source.records`, `opforge.assembler.output.hunk_image`, `opforge.assembler.output.hunk_stream`, `opforge.assembler.output.hunk_debug`, `opforge.assembler.output.hunk_library`, `opforge.assembler.output.hunk_link_session`, `opforge.assembler.layout.linklib`, `opforge.assembler.output.map_geometry`, `opforge.assembler.output.map_text`, `opforge.assembler.output.listing_text`, `opforge.assembler.output.ordinal_sort`, `opforge.assembler.source.listing_rows`, `opforge.platform.paged_store`, `opforge.assembler.output.symbol_rows`, `opforge.assembler.prepare.geometry_names`, `opforge.assembler.output.plan`, `opforge.assembler.output.io`, `opforge.assembler.output.records`, `opforge.assembler.output.spans`, `opforge.assembler.output.flat`, `opforge.assembler.prepare.metadata`, `opforge.assembler.output.metadata`, `opforge.platform.files`, `opforge.platform.memory`, `opforge.debug.memory_profile`.
 

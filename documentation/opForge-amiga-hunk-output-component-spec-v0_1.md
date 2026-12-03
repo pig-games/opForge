@@ -6,10 +6,29 @@ This specification defines the desired output-generation contract for adding
 AmigaOS Hunk executable output to opForge and for making future file formats
 pluggable as output components.
 
-The first Hunk target is a classic AmigaDOS executable file suitable for
-eventual FS-UAE smoke tests of small 68000 programs, including drafts such as
-the tokenizer VM. The component model is an internal Rust extension seam, not a
-runtime dynamic-plugin system.
+The provider registry is selected at build time. Hunk executables and flat BIN
+images share the provider contract. PRG and Hunk archives use the same
+dispatch with their existing format rules.
+
+## Provider API
+
+Rust registers `OutputProvider` entries in `vm::output_components`. A provider
+declares the metadata it needs during assembly, validates the output request
+when the registry builds an `OutputPlan`, and encodes a borrowed `OutputView`.
+The engine publishes the resulting payload through its existing output sink.
+Hunk can request relocation records, debug lines, symbols and static library
+inputs. BIN uses the placed section contents and its image options. The CLI
+`--hunk` path synthesizes a request for the same provider.
+
+Native lowers format options and metadata requirements in
+`assembler/output/providers.asm`. The artifact dispatcher selects a pair of
+plan and emit callbacks in `assembler/output/artifact_providers.i` using the
+normalized format ID. Providers borrow the completed assembly and stream to
+the existing output transport. Each call uses the artifact owner's scratch
+state and releases it through the normal assembly lifecycle.
+
+The source-level `prepare=` macro runs before assembly layout. Its generated
+sections and relocations are available to the selected output provider.
 
 ## Problem
 

@@ -37,7 +37,7 @@ pub mod native_prvm;
 pub mod operand_record_vm;
 pub mod operand_surface_vm;
 pub mod output_artifacts;
-pub(crate) mod output_components;
+pub mod output_components;
 pub(crate) mod output_hunk;
 mod output_hunk_library;
 pub mod output_model;

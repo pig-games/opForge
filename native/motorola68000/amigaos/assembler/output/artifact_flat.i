@@ -127,7 +127,7 @@ bad
 
 ; D2=count,A1=slot words from output.plan.next; Cursor.Options is immutable.
 ; Validate selection and complete image bounds before creating any file.
-writeSourceFlat	.block
+planSourceFlat	.block
 	move.l d2, -(sp)
 	move.l a1, -(sp)
 	bsr.w configureFlat
@@ -169,11 +169,12 @@ loadReady
 	move.b d2, State.Prefix+1(a6)
 	move.l #2, State.PrefixBytes(a6)
 ready
-	bra.w streamFlat
+	moveq #0, d0
+	rts
 bad
 	moveq #1, d0
 	rts
-	.bend  ; writeSourceFlat
+	.bend  ; planSourceFlat
 
 ; Install only common transport inputs. Caller configures selection/range/fill.
 configureFlat	.block

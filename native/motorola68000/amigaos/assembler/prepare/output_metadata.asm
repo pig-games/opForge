@@ -3,6 +3,7 @@
 	.module opforge.assembler.prepare.output_metadata
 	.cpu 68020
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.output.providers as providers
 	.use opforge.assembler.language.expression_text as projection
 	.use opforge.assembler.language.numeric_literals as literals
 	.use opforge.assembler.language.text_names as textNames
@@ -63,14 +64,14 @@ DRAFT_BYTES = (Draft.Load+source.MAX_LINE+3)&$fffffffc
 	.priv
 KEY_FORMAT = 1
 KEY_SECTIONS = 2
-KEY_CONTIGUOUS = 3
-KEY_IMAGE = 4
-KEY_FILL = 5
-KEY_LOAD = 6
+KEY_CONTIGUOUS = providers.KEY_CONTIGUOUS
+KEY_IMAGE = providers.KEY_IMAGE
+KEY_FILL = providers.KEY_FILL
+KEY_LOAD = providers.KEY_LOAD
 KEY_DIR = 7
 KEY_INCLUDE = 8
 KEY_DEBUG = 9
-KEY_MEMBERS = 10
+KEY_MEMBERS = providers.KEY_MEMBERS
 EXPORT_REQUIRED_OPTIONS = (1<<KEY_DIR)+(1<<KEY_FORMAT)
 KeyEntry	.struct
 Offset	.word ?
@@ -277,32 +278,11 @@ members
 format
 	movea.l Work.Value(a6), a0
 	move.l Work.ValueBytes(a6), d0
-	lea BinWord(pc), a1
-	move.l Work.ValueBytes(a6), d0
-	bsr.w wordEquals
-	beq.w bin
-	lea PrgWord(pc), a1
-	move.l Work.ValueBytes(a6), d0
-	bsr.w wordEquals
-	beq.w prg
-	lea HunkWord(pc), a1
-	move.l Work.ValueBytes(a6), d0
-	bsr.w wordEquals
-	beq.w executable
-	lea LibraryWord(pc), a1
-	move.l Work.ValueBytes(a6), d0
-	bsr.w wordEquals
-	bne.w bad
-	move.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
-	bra.w advanced
-executable
-	move.w #2, Draft.Format(a5)
-	bra.w advanced
-bin
-	move.w #1, Draft.Format(a5)
-	bra.w advanced
-prg
-	move.w #3, Draft.Format(a5)
+	lea providers.FormatWords, a1
+	bsr.w keyRole
+	tst.w d1
+	beq.w bad
+	move.w d1, Draft.Format(a5)
 	bra.w advanced
 sections
 	move.l #1, Work.InSections(a6)
@@ -445,42 +425,16 @@ ordinaryRequirements
 	tst.w Draft.SectionCount(a5)
 	beq.w bad
 hasSelection
-	cmpi.w #source.HUNK_LIBRARY_FORMAT, Draft.Format(a5)
-	beq.w library
-	btst #KEY_MEMBERS-8, Work.Seen+2(a6)
+	move.w Draft.Format(a5), d0
+	move.w Draft.Mode(a5), d1
+	move.w Draft.Options+source.FlatOutputOptions.Flags(a5), d2
+	move.l Work.Seen(a6), d3
+	move.l Work.KeyCount(a6), d4
+	move.l Work.LoadInvalid(a6), d5
+	jsr providers.plan
 	bne.w bad
-	cmpi.w #2, Draft.Format(a5)
-	beq.w hunk
-	tst.w Draft.Mode(a5)
-	bne.w bad
-	move.w Draft.Options+source.FlatOutputOptions.Flags(a5), d0
-	andi.w #source.OUTPUT_IMAGE+source.OUTPUT_FILL, d0
-	beq.w loadPolicy
-	cmpi.w #source.OUTPUT_IMAGE+source.OUTPUT_FILL, d0
-	bne.w bad
-loadPolicy
-	cmpi.w #3, Draft.Format(a5)
-	bne.w good
-	tst.l Work.LoadInvalid(a6)
-	bne.w bad
-	bra.w good
-library
-	moveq #2, d0  ; format and sections
-	move.w #source.HUNK_LIBRARY_FORMAT, d1
-	btst #KEY_MEMBERS-8, Work.Seen+2(a6)
-	beq.w libraryKeys
-	addq.l #1, d0
-	move.w #source.HUNK_LIBRARY_SECTIONS, d1
-libraryKeys
-	cmp.l Work.KeyCount(a6), d0
-	bne.w bad
-	move.w #2, Draft.Format(a5)
 	move.w d1, Draft.Mode(a5)
-	bra.w good
-hunk
-	move.l Work.Seen(a6), d0
-	andi.l #$78, d0
-	bne.w bad
+	move.w d2, Draft.Format(a5)
 good
 	tst.l Work.PrepareArgument(a6)
 	beq.w ready
@@ -1272,9 +1226,6 @@ AllWord	.byte "all", 0
 PublicWord	.byte "public", 0
 NoneWord	.byte "none", 0
 BinWord	.byte "bin", 0
-PrgWord	.byte "prg", 0
-HunkWord	.byte "hunk", 0
-LibraryWord	.byte "hunklib", 0
 SectionsWord	.byte "sections", 0
 LineWord	.byte "line", 0
 FullWord	.byte "full", 0

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use vm::output_components::BUILTIN_OUTPUTS;
 use vm::output_model::{OutputFixupRecord, OutputFixupSource, IMPLICIT_HUNK_CODE_SECTION_NAME};
 
 pub use types::artifacts::{
@@ -34,11 +35,7 @@ impl<'a> HunkListingSections<'a> {
     ) -> Option<Self> {
         let mut hunks = outputs
             .iter()
-            .filter(|output| {
-                output
-                    .format()
-                    .is_some_and(LinkerOutputFormat::is_hunk_family)
-            })
+            .filter(|output| BUILTIN_OUTPUTS.requirements(output).relocations)
             .peekable();
         if !implicit && hunks.peek().is_none() {
             return None;

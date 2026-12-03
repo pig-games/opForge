@@ -9,6 +9,7 @@
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.prepare.output_metadata as outputMetadata
+	.use opforge.assembler.output.providers as providers
 	.use opforge.assembler.prepare.geometry_names as geometryNames
 	.use opforge.assembler.prepare.syntax_view as syntaxView
 	.use opforge.assembler.prepare.nested_operands as nested
@@ -60,11 +61,11 @@ SNAPSHOT_BYTES = NAME_BLOCK
 ; record. The frontend clears this per-line result before each dispatch.
 PENDING_BOUNDARY = NAME_BLOCK+memory.Block.Used+4
 SCRATCH_BYTES = (PENDING_BOUNDARY+source.LOGICAL_SECTION_BYTES+3)&$fffffffc
-GEOMETRY_NAMES = 1
-MAP_SYMBOLS_BIT = 1
-HUNK_LINES_BIT = 2
-HUNK_SYMBOLS_BIT = 3
-HUNK_LIBRARY_ROOTS_BIT = 4
+GEOMETRY_NAMES = providers.GEOMETRY_NAMES
+MAP_SYMBOLS_BIT = providers.MAP_SYMBOLS_BIT
+HUNK_LINES_BIT = providers.SOURCE_LINES_BIT
+HUNK_SYMBOLS_BIT = providers.SYMBOLS_BIT
+HUNK_LIBRARY_ROOTS_BIT = providers.EXPORT_ROOTS_BIT
 CONTROL_SECTION = 1
 CONTROL_ENDSECTION = 2
 CONTROL_REGION = 3

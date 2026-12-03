@@ -156,21 +156,9 @@ mapRequested
 	ori.w #1<<MAP_SYMBOLS_BIT, State.GeometryRequests(a4)
 	bra.w build
 selectStart
-	cmpi.w #source.HUNK_LIBRARY_FORMAT, outputMetadata.Draft.Mode(a5)
-	beq.w libraryRequests
-	cmpi.w #source.HUNK_LIBRARY_SECTIONS, outputMetadata.Draft.Mode(a5)
-	bne.w lineInfo
-libraryRequests
-	ori.w #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT)+(1<<HUNK_LIBRARY_ROOTS_BIT), State.GeometryRequests(a4)
-	bra.w beginSelection
-lineInfo
-	tst.w outputMetadata.Draft.Mode(a5)
-	beq.w beginSelection
-	ori.w #1<<HUNK_LINES_BIT, State.GeometryRequests(a4)
-	cmpi.w #source.HUNK_DEBUG_FULL, outputMetadata.Draft.Mode(a5)
-	bne.w beginSelection
-	ori.w #1<<HUNK_SYMBOLS_BIT, State.GeometryRequests(a4)
-beginSelection
+	move.w outputMetadata.Draft.Mode(a5), d0
+	jsr providers.requirements
+	or.w d0, State.GeometryRequests(a4)
 	moveq #0, d6
 	moveq #0, d4
 selectSection

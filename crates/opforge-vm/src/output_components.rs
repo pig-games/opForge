@@ -3,50 +3,208 @@
 use std::collections::HashMap;
 
 use crate::output_artifacts::ArtifactBuildError;
-use crate::output_model::{LinkerOutputDirective, LinkerOutputFormat, SectionState};
+use crate::output_hunk;
+use crate::output_model::{HunkDebugMode, HunkLibraryInput, LinkerOutputDirective, SectionState};
 use types::artifacts::format_addr;
 
-const BUILTIN_OUTPUT_FORMAT_IDS: &[&str] = &["bin", "prg", "hunk", "hunklib"];
 const UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS: &[&str] = &["hunk-object", "c64os-library"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuiltinOutputComponent {
-    Bin,
-    Prg,
-    Hunk,
-    HunkLibrary,
+/// Assembly information a provider needs before its output can be emitted.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OutputRequirements {
+    pub relocations: bool,
+    pub source_lines: bool,
+    pub symbols: bool,
+    pub export_roots: bool,
+    pub external_libraries: bool,
 }
 
-impl BuiltinOutputComponent {
-    fn format_id(self) -> &'static str {
-        match self {
-            Self::Bin => LinkerOutputFormat::Bin.format_id(),
-            Self::Prg => LinkerOutputFormat::Prg.format_id(),
-            Self::Hunk => LinkerOutputFormat::Hunk.format_id(),
-            Self::HunkLibrary => LinkerOutputFormat::HunkLibrary.format_id(),
-        }
+/// Borrowed completed assembly shared by all output providers.
+pub struct OutputView<'a> {
+    pub sections: &'a HashMap<String, SectionState>,
+    pub libraries: &'a [HunkLibraryInput],
+}
+
+type OutputEncoder =
+    fn(&LinkerOutputDirective, OutputView<'_>) -> Result<Vec<u8>, ArtifactBuildError>;
+
+/// Statically registered implementation of a linker output format.
+pub struct OutputProvider {
+    pub format_id: &'static str,
+    pub requirements: fn(&LinkerOutputDirective) -> OutputRequirements,
+    pub validate: fn(&LinkerOutputDirective) -> Result<(), ArtifactBuildError>,
+    pub encode: OutputEncoder,
+}
+
+/// A validated request bound to its format provider.
+pub struct OutputPlan<'a> {
+    provider: &'a OutputProvider,
+    request: &'a LinkerOutputDirective,
+}
+
+impl OutputPlan<'_> {
+    /// Build the complete payload for the caller's output sink.
+    pub fn emit(&self, view: OutputView<'_>) -> Result<Vec<u8>, ArtifactBuildError> {
+        (self.provider.encode)(self.request, view)
+    }
+}
+
+/// Selects a provider by the request's format ID.
+pub struct OutputRegistry<'a> {
+    providers: &'a [OutputProvider],
+}
+
+impl<'a> OutputRegistry<'a> {
+    #[must_use]
+    pub const fn new(providers: &'a [OutputProvider]) -> Self {
+        Self { providers }
     }
 
-    fn build_payload(
-        self,
-        output: &LinkerOutputDirective,
-        sections: &HashMap<String, SectionState>,
-    ) -> Result<Vec<u8>, ArtifactBuildError> {
-        match self {
-            Self::Bin => {
-                let ordered = collect_linker_sections(output, sections)?;
-                build_bin_payload(output, &ordered)
-            }
-            Self::Prg => {
-                let ordered = collect_linker_sections(output, sections)?;
-                build_prg_payload(output, &ordered)
-            }
-            Self::Hunk => crate::output_hunk::build_hunk_output_payload(output, sections),
-            Self::HunkLibrary => {
-                crate::output_hunk::build_hunk_library_output_payload(output, sections)
-            }
-        }
+    fn find(&self, format_id: &str) -> Option<&'a OutputProvider> {
+        self.providers
+            .iter()
+            .find(|provider| provider.format_id.eq_ignore_ascii_case(format_id))
     }
+
+    /// Inspect requirements without changing when output diagnostics are issued.
+    #[must_use]
+    pub fn requirements(&self, request: &LinkerOutputDirective) -> OutputRequirements {
+        self.find(&request.format_id)
+            .map_or_else(OutputRequirements::default, |provider| {
+                (provider.requirements)(request)
+            })
+    }
+
+    pub fn plan<'b>(
+        &'b self,
+        request: &'b LinkerOutputDirective,
+    ) -> Result<OutputPlan<'b>, ArtifactBuildError> {
+        let provider = self
+            .find(&request.format_id)
+            .ok_or_else(|| self.unknown_format(&request.format_id))?;
+        (provider.validate)(request)?;
+        Ok(OutputPlan { provider, request })
+    }
+
+    fn unknown_format(&self, format_id: &str) -> ArtifactBuildError {
+        if UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS
+            .iter()
+            .any(|unsupported| unsupported.eq_ignore_ascii_case(format_id))
+        {
+            return ArtifactBuildError::new(
+                format!(
+                    ".output format '{}' requests library/object packaging over the module graph, which is not implemented in v0.1",
+                    format_id
+                ),
+                None::<String>,
+            );
+        }
+        let formats: Vec<_> = self
+            .providers
+            .iter()
+            .map(|provider| provider.format_id)
+            .collect();
+        ArtifactBuildError::new(
+            format!(
+                "Unknown .output format '{}'; supported formats: {}",
+                format_id,
+                formats.join(", ")
+            ),
+            None::<String>,
+        )
+    }
+}
+
+pub static BUILTIN_OUTPUTS: OutputRegistry<'static> = OutputRegistry::new(&[
+    OutputProvider {
+        format_id: "bin",
+        requirements: flat_requirements,
+        validate: validate_flat,
+        encode: encode_bin,
+    },
+    OutputProvider {
+        format_id: "prg",
+        requirements: flat_requirements,
+        validate: validate_flat,
+        encode: encode_prg,
+    },
+    OutputProvider {
+        format_id: "hunk",
+        requirements: hunk_requirements,
+        validate: output_hunk::validate_hunk_options,
+        encode: output_hunk::encode_hunk,
+    },
+    OutputProvider {
+        format_id: "hunklib",
+        requirements: archive_requirements,
+        validate: output_hunk::validate_hunk_library_options,
+        encode: output_hunk::encode_hunk_library,
+    },
+]);
+
+fn flat_requirements(_: &LinkerOutputDirective) -> OutputRequirements {
+    OutputRequirements::default()
+}
+
+fn hunk_requirements(output: &LinkerOutputDirective) -> OutputRequirements {
+    let debug = output.hunk_debug_mode();
+    OutputRequirements {
+        relocations: true,
+        source_lines: debug.is_some(),
+        symbols: debug == Some(HunkDebugMode::Full),
+        external_libraries: true,
+        ..OutputRequirements::default()
+    }
+}
+
+fn archive_requirements(_: &LinkerOutputDirective) -> OutputRequirements {
+    OutputRequirements {
+        relocations: true,
+        export_roots: true,
+        ..OutputRequirements::default()
+    }
+}
+
+fn validate_flat(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildError> {
+    if output.option("members").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output members requires format=hunklib",
+            Some(&output.path),
+        ));
+    }
+    if output.option("debug").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output debug requires format=hunk",
+            Some(&output.path),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn build_linker_output_payload_via_registry(
+    output: &LinkerOutputDirective,
+    sections: &HashMap<String, SectionState>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    BUILTIN_OUTPUTS.plan(output)?.emit(OutputView {
+        sections,
+        libraries: &[],
+    })
+}
+
+fn encode_bin(
+    output: &LinkerOutputDirective,
+    view: OutputView<'_>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    let ordered = collect_linker_sections(output, view.sections)?;
+    build_bin_payload(output, &ordered)
+}
+
+fn encode_prg(
+    output: &LinkerOutputDirective,
+    view: OutputView<'_>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    let ordered = collect_linker_sections(output, view.sections)?;
+    build_prg_payload(output, &ordered)
 }
 
 #[derive(Debug, Clone)]
@@ -54,69 +212,6 @@ struct ResolvedLinkerSection {
     name: String,
     base: u32,
     bytes: Vec<u8>,
-}
-
-pub(crate) fn supported_output_format_ids() -> &'static [&'static str] {
-    BUILTIN_OUTPUT_FORMAT_IDS
-}
-
-pub(crate) fn resolve_output_component(
-    format_id: &str,
-) -> Result<BuiltinOutputComponent, ArtifactBuildError> {
-    for component in [
-        BuiltinOutputComponent::Bin,
-        BuiltinOutputComponent::Prg,
-        BuiltinOutputComponent::Hunk,
-        BuiltinOutputComponent::HunkLibrary,
-    ] {
-        if component.format_id().eq_ignore_ascii_case(format_id) {
-            return Ok(component);
-        }
-    }
-
-    if UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS
-        .iter()
-        .any(|unsupported| unsupported.eq_ignore_ascii_case(format_id))
-    {
-        return Err(ArtifactBuildError::new(
-            format!(
-                ".output format '{}' requests library/object packaging over the module graph, which is not implemented in v0.1",
-                format_id
-            ),
-            None::<String>,
-        ));
-    }
-
-    Err(ArtifactBuildError::new(
-        format!(
-            "Unknown .output format '{}'; supported formats: {}",
-            format_id,
-            supported_output_format_ids().join(", ")
-        ),
-        None::<String>,
-    ))
-}
-
-pub(crate) fn build_linker_output_payload_via_registry(
-    output: &LinkerOutputDirective,
-    sections: &HashMap<String, SectionState>,
-) -> Result<Vec<u8>, ArtifactBuildError> {
-    let component = resolve_output_component(&output.format_id)?;
-    if output.format() != Some(LinkerOutputFormat::HunkLibrary)
-        && output.option("members").is_some()
-    {
-        return Err(ArtifactBuildError::new(
-            ".output members requires format=hunklib",
-            Some(output.path.clone()),
-        ));
-    }
-    if component != BuiltinOutputComponent::Hunk && output.option("debug").is_some() {
-        return Err(ArtifactBuildError::new(
-            ".output debug requires format=hunk",
-            Some(output.path.clone()),
-        ));
-    }
-    component.build_payload(output, sections)
 }
 
 fn collect_linker_sections(
@@ -416,27 +511,54 @@ fn build_prg_payload(
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_output_component, BuiltinOutputComponent};
+    use super::*;
+    use crate::output_model::LinkerOutputOptionValue;
 
     #[test]
-    fn resolve_output_component_accepts_bin_and_prg() {
-        assert_eq!(
-            resolve_output_component("bin").expect("bin should resolve"),
-            BuiltinOutputComponent::Bin
+    fn registry_plans_and_emits_a_registered_format() {
+        let providers = [OutputProvider {
+            format_id: "count",
+            requirements: |_| OutputRequirements {
+                symbols: true,
+                ..Default::default()
+            },
+            validate: |request| {
+                request.option("sections").map(|_| ()).ok_or_else(|| {
+                    ArtifactBuildError::new("count requires sections", None::<String>)
+                })
+            },
+            encode: |_, view| Ok(vec![view.sections.len() as u8]),
+        }];
+        let registry = OutputRegistry::new(&providers);
+        let mut request = LinkerOutputDirective {
+            path: "out.count".into(),
+            format_id: "COUNT".into(),
+            options: Default::default(),
+            relocation_disposition: Default::default(),
+        };
+        assert!(registry.requirements(&request).symbols);
+        assert!(registry.plan(&request).is_err());
+        request.options.insert(
+            "sections".into(),
+            LinkerOutputOptionValue::TextList(vec!["code".into()]),
         );
-        assert_eq!(
-            resolve_output_component("prg").expect("prg should resolve"),
-            BuiltinOutputComponent::Prg
-        );
-        assert_eq!(
-            resolve_output_component("hunk").expect("hunk should resolve"),
-            BuiltinOutputComponent::Hunk
-        );
+        let sections = HashMap::from([("code".into(), SectionState::default())]);
+        let payload = registry
+            .plan(&request)
+            .unwrap()
+            .emit(OutputView {
+                sections: &sections,
+                libraries: &[],
+            })
+            .unwrap();
+        assert_eq!(payload, [1]);
     }
 
     #[test]
-    fn resolve_output_component_rejects_unknown_format() {
-        let err = resolve_output_component("elf").expect_err("unknown format should fail");
-        assert!(err.message().contains("supported formats: bin, prg, hunk"));
+    fn registry_rejects_unknown_format() {
+        let err = BUILTIN_OUTPUTS.unknown_format("elf");
+        assert!(err
+            .message()
+            .contains("supported formats: bin, prg, hunk, hunklib"));
     }
 }

@@ -391,6 +391,7 @@ TARGETS = {
         'next',
         (
             'opforge.assembler.layout.sections',
+            'opforge.assembler.output.providers',
         ),
     ),
     'opforge.assembler.output.hunk_image': (
@@ -768,7 +769,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.assembler.source.control': ('87f32d1ddf6cb465aeb6569d3a05c78036b7f806f4c9e6714d8e7f9fbea78066', 21, 15, ('code',), 8),
  'opforge.assembler.language.statement_execution': ('519b800f8e672af135fb43638f5c3c7077faa5f7f7a5f05cd84dce59cd691536', 8, 12, ('bss', 'code'), 17),
  'opforge.assembler.modules.provider': ('8dbfa3b111406d078ff8447a637b3d8220e62196b61c7a18c7789964f657f6de', 32, 18, ('code',), 23),
- 'opforge.assembler.output.plan': ('4cd87921acb39bb8f3dcfda111a48937a758282445be07a083e979ef0c3335f3', 3, 4, ('code',), 5),
+ 'opforge.assembler.output.plan': ('8c19a7e78235809d228a397bfeeebfa8fd3d165ca8a5337f75d68853b8eb127c', 3, 5, ('code',), 5),
  'opforge.assembler.output.hunk_image': ('ed7dfea48ca540469be9666fc5dad11d8138b4c6f2d85ee9479af23032a050f4', 4, 0, ('code', 'hunk_image_code', 'code'), 12),
  'opforge.packages.loader': ('7aa9fb1a5ebed7c7a56d6e095b5f0bdecafc49564317e7be0d6f1a68575dc0cd', 10, 8, ('code', 'bss'), 27),
  'opforge.packages.validation': ('6d3b236f5b5764e6ff0633d499d66497c6d42d50daa5b51349f474acea73cac1', 8, 15, ('code',), 12),
@@ -786,7 +787,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.cli.entry': ('942f86e0f15d210bc9325cafd0fc27c863e9ed18401895a2be274eef3f7bdc23', 2, 8, ('code', 'data', 'bss'), 16),
  'opforge.assembler.symbols.lexical_store': ('5d6211c998ec15de0cad20a3ccadbfcde6d73921a2bd915d7af2cc83b33e4900', 30, 4, ('code',), 29),
  'opforge.assembler.symbols.name_paths': ('79c1a9cabd5312d46d2cd1cf4368120312dba0dcc7f3730eb926d0ddb8c5d95b', 22, 3, ('code',), 17),
- 'opforge.assembler.output.artifacts': ('b9431a7592a288f93f92d4a341b9550be4fc37ea8e6b4bd28c6bf98c7af9293b', 30, 27, ('code',), 57),
+ 'opforge.assembler.output.artifacts': ('9f560040eca78e05ff693dcdd422456ab9c0ce7b63c3cc3e87d1d32ae5612325', 35, 27, ('code',), 58),
  'opforge.assembler.modules.interfaces': ('ba69183e0a9d62a980cc0389515abe95c15eba1fc3d12bea35ae02fe3c5829b0', 25, 13, ('code',), 17),
  'opforge.assembler.modules.incremental': ('2fa962440cfb9d35cbe62be95b34d60f4d568641130362885db58b342c4c9e9a', 82, 21, ('code', 'data'), 40),
  'opforge.assembler.source.paths': ('2b7f38ead19fd5217c8078c8d2574d0e5444783fc122fefd54e32e84b0e7fb91',

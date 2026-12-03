@@ -41,6 +41,7 @@ use types::symbol::{
     ImportedSymbolResolution, LogicalSectionContract, LogicalSectionKind, ModuleImport,
     ReachableUnit, SymbolProfileStatSnapshot, SymbolTable, SymbolVisibility,
 };
+use vm::output_components::BUILTIN_OUTPUTS;
 use vm::output_model::{LinkerOutputFormat, IMPLICIT_HUNK_CODE_SECTION_NAME};
 use vm::vm_opasm::HierarchyExecutionModel;
 
@@ -899,9 +900,7 @@ qualified_share={:.2}%",
                 let Some(section_names) = output.option_text_list("sections") else {
                     continue;
                 };
-                let requires_explicit_placement = !output
-                    .format()
-                    .is_some_and(LinkerOutputFormat::is_hunk_family);
+                let requires_explicit_placement = !BUILTIN_OUTPUTS.requirements(output).relocations;
                 for section_name in section_names {
                     let is_placed = asm_line
                         .layout
@@ -1662,7 +1661,7 @@ qualified_share={:.2}%",
             .root_metadata
             .linker_outputs
             .iter()
-            .filter(|output| output.format() == Some(LinkerOutputFormat::HunkLibrary))
+            .filter(|output| BUILTIN_OUTPUTS.requirements(output).export_roots)
             .filter_map(|output| output.option_text_list("sections"))
             .flatten()
             .map(String::as_str)
@@ -2329,10 +2328,7 @@ qualified_share={:.2}%",
 
     fn refresh_hunk_output_relocation_dispositions(&mut self) {
         for output in &mut self.root_metadata.linker_outputs {
-            if !output
-                .format()
-                .is_some_and(LinkerOutputFormat::is_hunk_family)
-            {
+            if !BUILTIN_OUTPUTS.requirements(output).relocations {
                 continue;
             }
             output.relocation_disposition =
@@ -2583,9 +2579,8 @@ qualified_share={:.2}%",
     ) {
         let implicit = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
         for output in outputs {
-            let debug_mode = output.hunk_debug_mode();
-            let library = output.format() == Some(LinkerOutputFormat::HunkLibrary);
-            if debug_mode.is_none() && !library {
+            let requirements = BUILTIN_OUTPUTS.requirements(output);
+            if !requirements.source_lines && !requirements.export_roots {
                 continue;
             }
             let names = output.option_text_list("sections").unwrap_or(&implicit);
@@ -2596,12 +2591,12 @@ qualified_share={:.2}%",
                 if !(names.contains(name) || names.contains(target)) {
                     continue;
                 }
-                if library {
+                if requirements.export_roots {
                     section.hunk_exports.get_or_insert_with(Default::default);
                 }
-                if let Some(mode) = debug_mode {
+                if requirements.source_lines {
                     let debug = section.hunk_debug.get_or_insert_with(Default::default);
-                    if mode == vm::output_model::HunkDebugMode::Full {
+                    if requirements.symbols {
                         debug.symbols.get_or_insert_with(Default::default);
                     }
                 }
@@ -2665,10 +2660,7 @@ qualified_share={:.2}%",
             {
                 continue;
             }
-            if output
-                .format()
-                .is_some_and(LinkerOutputFormat::is_hunk_family)
-            {
+            if BUILTIN_OUTPUTS.requirements(output).relocations {
                 referenced_by_hunk = true;
             } else {
                 return false;

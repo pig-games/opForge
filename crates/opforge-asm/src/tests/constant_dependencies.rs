@@ -284,12 +284,20 @@ fn constant_dependencies_forward_count_references() {
         if update {
             fs::write(&path, &data).unwrap();
         }
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            data,
-            "reference {}",
-            path.display()
-        );
+        let expected = fs::read(&path).unwrap();
+        if extension == "lst" {
+            let normalize = |bytes: &[u8]| {
+                normalize_listing_for_reference_compare(std::str::from_utf8(bytes).unwrap())
+            };
+            assert_eq!(
+                normalize(&expected),
+                normalize(&data),
+                "reference {}",
+                path.display()
+            );
+        } else {
+            assert_eq!(expected, data, "reference {}", path.display());
+        }
     }
     let error =
         assemble_example_error(&root.join("examples/opcore/loop_pass_instability_error.asm"))

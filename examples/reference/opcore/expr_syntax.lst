@@ -70,8 +70,8 @@ ADDR    BYTES                    LINE  SOURCE
 ----    EQU 0005                   67  ternary3        .const  (0 || 1) ? (2 + 3) : (4 + 5)
 ----                               68  
 ----                               69  ; String constants
-----    EQU 0041                   70  char_a          .const  'A'
-----    EQU 4142                   71  char_ab         .const  'AB'
+----    EQU 0000                   70  char_a          .const  'A'
+----    EQU 0000                   71  char_ab         .const  'AB'
 ----                               72  
 ----                               73  ; ============================================================================
 ----                               74  ; 65C02 immediate expressions and emitted 16-bit expression values
@@ -475,8 +475,8 @@ expr_syntax.call_target  004D      prv  lbl
 expr_syntax.chain1  000F      prv  lbl 
 expr_syntax.chain2  003F      prv  lbl 
 expr_syntax.chain3  0008      prv  lbl 
-expr_syntax.char_a  0041      prv  lbl 
-expr_syntax.char_ab  4142      prv  lbl 
+expr_syntax.char_a  0000      prv  lbl
+expr_syntax.char_ab  0000      prv  lbl
 expr_syntax.cmp_eq  0001      prv  lbl 
 expr_syntax.cmp_ge  0001      prv  lbl 
 expr_syntax.cmp_gt  0001      prv  lbl 

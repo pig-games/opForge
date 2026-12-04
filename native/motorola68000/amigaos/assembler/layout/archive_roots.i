@@ -59,7 +59,7 @@ advance
 	adda.w d6, a4
 	bra.w line
 complete
-	moveq #0, d0
+	bsr.w objectArchiveRoots
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -68,3 +68,70 @@ noArchive
 	moveq #0, d0
 	rts
 	.bend  ; archiveRoots
+
+; D7=selected concrete sections. Private images retain their own direct
+; public address identities, so archive roots do not need source replay.
+objectArchiveRoots	.block
+	move.l Registry, d0
+	beq.w good
+	movea.l d0, a6
+	move.l registry.State.Modules+memory.Block.Used(a6), d5
+	move.l #registry.MODULE_BYTES, d0
+	divu.l d0, d5
+	moveq #0, d6
+module
+	cmp.l d5, d6
+	bhs.w good
+	lea ObjectReader, a0
+	movea.l a6, a1
+	move.l d6, d1
+	jsr interfaceStore.select
+	bne.w done
+	movea.l ObjectReader+interfaceStore.State.Directory+moduleExports.Header.Exports, a5
+	move.l ObjectReader+interfaceStore.State.Directory+moduleExports.Header.ExportCount, d4
+address
+	tst.l d4
+	beq.w nextModule
+	lea ObjectReader, a0
+	move.l a5, d2
+	moveq #moduleExports.EXPORT_BYTES, d3
+	jsr interfaceStore.read
+	bne.w done
+	tst.l moduleExports.Export.NameBytes(a1)
+	beq.w nextAddress
+	cmpi.l #moduleExports.FRAGMENT_ADDRESS, moduleExports.Export.Kind(a1)
+	bne.w nextAddress
+	tst.l moduleExports.Export.Provenance(a1)
+	bne.w nextAddress
+	move.l moduleExports.Export.High(a1), d2
+	movea.l d2, a4
+	movea.l a6, a0
+	move.l d6, d1
+	jsr registry.section
+	bne.w done
+	btst d1, d7
+	beq.w nextAddress
+	movea.l a6, a0
+	move.l d6, d1
+	move.l a4, d2
+	jsr registry.locate
+	bne.w done
+	move.l image.Block.Owner(a2), d2
+	beq.w nextAddress
+	bsr.w findObject
+	bne.w done
+	move.l d3, d0
+	bsr.w markObject
+	bne.w done
+nextAddress
+	adda.w #moduleExports.EXPORT_BYTES, a5
+	subq.l #1, d4
+	bra.w address
+nextModule
+	addq.l #1, d6
+	bra.w module
+good
+	moveq #0, d0
+done
+	rts
+	.bend  ; objectArchiveRoots

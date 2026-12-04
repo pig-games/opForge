@@ -24,6 +24,7 @@ MAP_SYMBOLS_BIT = 1
 SOURCE_LINES_BIT = 2
 SYMBOLS_BIT = 3
 EXPORT_ROOTS_BIT = 4
+ALL_SYMBOL_ROWS_BIT = 5
 
 	.section code, kind=code
 	.pub
@@ -101,6 +102,11 @@ requirements	.block
 	moveq #0, d0
 	rts
 exports
+	cmpi.w #source.HUNK_LIBRARY_FIRST_EXPORTS, d0
+	beq.w firstExports
+	moveq #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT)+(1<<EXPORT_ROOTS_BIT)+(1<<ALL_SYMBOL_ROWS_BIT), d0
+	rts
+firstExports
 	moveq #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT)+(1<<EXPORT_ROOTS_BIT), d0
 	rts
 lines

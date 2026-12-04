@@ -917,8 +917,9 @@ fn native_linklib_builds_missing_archive_fs_uae() {
     let producer = producer.replace(
         output_line,
         &format!(
-            "{output_line}\n{}",
-            output_line.replace("arith.lib", "mirror.lib")
+            "{}\n{}",
+            output_line.replace("arith.lib", "build/arith.lib"),
+            output_line.replace("arith.lib", "build/mirror.lib")
         ),
     );
     fs::write(&main, source).unwrap();
@@ -926,8 +927,9 @@ fn native_linklib_builds_missing_archive_fs_uae() {
     let cli = Cli::parse_from(["opforge", main.to_str().unwrap()]);
     let mut config = validate_cli(&cli).unwrap();
     config.out_dir = Some(root.0.clone());
+    config.include_paths.push(root.0.join("build"));
     run_with_validated_cli_with_context(&cli, &config).unwrap();
-    let archive = fs::read(root.0.join("arith.lib")).unwrap();
+    let archive = fs::read(root.0.join("build/arith.lib")).unwrap();
     let output = fs::read(root.0.join("app.hunk")).unwrap();
     let mut files = vec![
         OpforgeNativeCliGuestFile {
@@ -962,11 +964,11 @@ fn native_linklib_builds_missing_archive_fs_uae() {
             rust_oracle: b"0\n",
         },
         OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/arith.lib",
+            relative_path: "Work/build/arith.lib",
             rust_oracle: &archive,
         },
         OpforgeNativeCliExpectedArtifact {
-            relative_path: "Work/mirror.lib",
+            relative_path: "Work/build/mirror.lib",
             rust_oracle: &archive,
         },
         OpforgeNativeCliExpectedArtifact {
@@ -980,11 +982,11 @@ fn native_linklib_builds_missing_archive_fs_uae() {
         extra_assembly_defines: &[],
         source_override: Some(source.as_bytes()),
         command_template: Some(concat!(
-            "Work:main.asm -P Work:cpu-support >Work:cold.log\n",
+            "Work:main.asm -I build -P Work:cpu-support >Work:cold.log\n",
             "Echo $RC >Work:cold.rc\n",
             "Copy Work:app.hunk Work:cold.hunk\n",
             "Delete Work:app.hunk Work:arith.asm QUIET\n",
-            "Work:build/opforge Work:main.asm -P Work:cpu-support --quiet\n",
+            "Work:build/opforge Work:main.asm -I build -P Work:cpu-support --quiet\n",
             "Echo $RC >Work:warm.rc\n",
             "C:Type Work:cold.log",
         )),

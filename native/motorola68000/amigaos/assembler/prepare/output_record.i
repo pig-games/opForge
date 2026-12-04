@@ -153,7 +153,7 @@ mapRequested
 	ori.w #GEOMETRY_NAMES, State.GeometryRequests(a4)
 	tst.w outputMetadata.Draft.Mode(a5)
 	beq.w build
-	ori.w #1<<MAP_SYMBOLS_BIT, State.GeometryRequests(a4)
+	ori.w #(1<<MAP_SYMBOLS_BIT)+(1<<ALL_SYMBOL_ROWS_BIT), State.GeometryRequests(a4)
 	bra.w build
 selectStart
 	move.w outputMetadata.Draft.Mode(a5), d0

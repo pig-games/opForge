@@ -77,7 +77,6 @@ takePending
 	clr.l api.Request.OutputPath(a0)
 	clr.l api.Request.ListPath(a0)
 	clr.w api.Request.StartSet(a0)
-	move.w #1, api.Request.ReferenceModules(a0)
 	clr.l api.Request.IncrementalDirectory(a0)
 	clr.w api.Request.Rebuild(a0)
 	move.l d7, d0

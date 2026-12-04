@@ -368,6 +368,16 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     fs::create_dir(&output).expect("fresh result directory required");
     let image = checked_file(directory, &input["image"]);
     let exported_oracle = checked_file(directory, &input["oracle"]);
+    let engine_archive = input
+        .get("engine_archive")
+        .filter(|row| !row.is_null())
+        .map(|row| checked_file(directory, row));
+    let engine_defines = ["OPFORGE_LINK_LIBOPFORGE", "OPFORGE_BUILD_LIBOPFORGE"];
+    if engine_archive.is_some() {
+        assert_eq!(input["input_command"], "src");
+        assert!(input["changed_source"].is_null());
+        assert!(!budget_failure_diagnostic);
+    }
     let rows = input["files"].as_array().unwrap();
     let mut owned = rows
         .iter()
@@ -434,6 +444,10 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     let mut config = validate_cli(&cli).expect("validate live full workload oracle");
     config.out_dir = Some(output.clone());
     assert!(config.defines.is_empty(), "release live oracle");
+    if engine_archive.is_some() {
+        config.defines.extend(engine_defines.map(str::to_owned));
+        config.include_paths.push(output.join("build"));
+    }
     run_with_validated_cli_with_context(&cli, &config).unwrap_or_else(|error| {
         let message = match error {
             cli_core::CliRunError::Assembler { error, .. } => {
@@ -476,6 +490,14 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         opforge_self_host_package_digest(&oracle), oracle.len(),
         opforge_self_host_package_digest(&exported_oracle), exported_oracle.len()
     );
+    if let Some(expected) = &engine_archive {
+        let archive = output.join("build/libopforge.lib");
+        assert_eq!(
+            &fs::read(&archive).expect("live Rust engine archive"),
+            expected
+        );
+        fs::remove_file(archive).unwrap();
+    }
     let mutation = input.get("changed_source").filter(|value| !value.is_null());
     assert!(
         mutation.is_none() || incremental,
@@ -548,10 +570,17 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         .iter()
         .map(|value| value.as_str().unwrap())
         .collect::<Vec<_>>();
-    let command = module_command(
+    let mut command = module_command(
         &selfhost_capture_command(command, capture_mode, default_capture),
         input["module_mode"].as_str(),
     );
+    if engine_archive.is_some() {
+        command.push_str(" -I build");
+        for define in engine_defines {
+            command.push_str(" -D ");
+            command.push_str(define);
+        }
+    }
     let assembly_command = command.clone();
     let instrumented = define_strings.contains(&"OPFORGE_MEMORY_TELEMETRY");
     let scratch_setup = if default_capture {
@@ -579,6 +608,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
                 &phase_token,
                 instrumented,
             ));
+            if engine_archive.is_some() && phase == "cold" {
+                script.push_str("Copy Work:build/libopforge.lib Work:cold.lib\n");
+            }
         }
         script
     } else {
@@ -593,6 +625,12 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     };
     let command = complete_guest_command(&command);
     let mut proof_bytes = vec![("Work/build/opforge".to_owned(), final_oracle.to_vec())];
+    if let Some(expected) = &engine_archive {
+        proof_bytes.push(("Work/build/libopforge.lib".to_owned(), expected.clone()));
+        if incremental {
+            proof_bytes.push(("Work/cold.lib".to_owned(), expected.clone()));
+        }
+    }
     for phase in ["cold", "changed", "warm"] {
         if phase == "changed" && mutation.is_none() {
             continue;
@@ -613,7 +651,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             ));
         }
     }
-    let incremental_proof = proof_bytes
+    let artifact_proof = proof_bytes
         .iter()
         .map(|(path, bytes)| OpforgeNativeCliExpectedArtifact {
             relative_path: path,
@@ -631,7 +669,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         proof: if budget_failure_diagnostic {
             OpforgeNativeCliProof::ExpectedFailureWithDiagnostic
         } else if incremental {
-            OpforgeNativeCliProof::ExactArtifacts(&incremental_proof)
+            OpforgeNativeCliProof::ExactArtifacts(&artifact_proof)
+        } else if engine_archive.is_some() {
+            OpforgeNativeCliProof::ExactArtifacts(&artifact_proof[..2])
         } else {
             OpforgeNativeCliProof::ExactArtifact {
                 relative_path: "Work/build/opforge",
@@ -733,7 +773,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     }
     // Inventory deliverables already captured by the runner; no guest observer
     // or additional file reads are added to the measured execution interval.
-    let objects: Vec<_> = run
+    let (producer_objects, objects): (Vec<_>, Vec<_>) = run
         .captured_artifacts
         .iter()
         .filter_map(|(path, bytes)| {
@@ -749,7 +789,11 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
                     .is_some_and(|extension| extension == "ofm"))
             .then_some((relative, bytes.len()))
         })
-        .collect();
+        .partition(|(path, _)| {
+            engine_archive.is_some()
+                && default_capture
+                && path.parent() == Some(Path::new("build/scratch/objects"))
+        });
     let object_sizes = objects.iter().map(|(_, bytes)| *bytes).collect::<Vec<_>>();
     // Retain single-run comparisons of older frozen executables. Incremental
     // comparisons additionally qualify the current shared-store contract.
@@ -836,6 +880,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         "success": run.success && run.protocol_completed && run.exit_code == Some(0) && scratch_files.is_empty() && cache_reuse_verified,
         "guest_protocol_completed": run.protocol_completed, "assembler_exit_code": run.exit_code,
         "exact_rust_match": run.verified_output.as_deref() == Some(final_oracle),
+        "exact_engine_archive_match": engine_archive.as_ref().map(|expected| {
+            run.captured_artifacts.get(Path::new("Work/build/libopforge.lib")) == Some(expected)
+        }),
         "self_host": !budget_failure_diagnostic && define_strings.is_empty()
             && mutation.is_none() && image == oracle && run.success && run.protocol_completed
             && run.exit_code == Some(0)
@@ -846,6 +893,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         "memory": memory, "private_modules": private_modules,
         "module_store_reads_writes_hits": store_io,
         "module_object_files": object_sizes.len(),
+        "engine_producer_object_files": engine_archive.as_ref().map(|_| producer_objects.len()),
         "module_object_bytes": object_sizes.iter().sum::<usize>(),
         "native_image_digest": run.native_image_digest, "image_bytes": image.len(),
         "linked_static_reserved_bytes": static_bytes, "live_rust_oracle_digest": opforge_self_host_package_digest(final_oracle),

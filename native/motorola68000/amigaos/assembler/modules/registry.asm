@@ -395,6 +395,44 @@ done
 	rts
 	.bend  ; directory
 
+; A0=Registry,D1=global section -> D0/CCR=0 if no private image declares it.
+; Include unplaced sections so a positive result is independent of liveness.
+sectionUnshared	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	move.l d1, d7
+	move.l State.Modules+memory.Block.Used(a0), d6
+	move.l #MODULE_BYTES, d0
+	divu.l d0, d6
+	moveq #0, d5
+module
+	cmp.l d6, d5
+	bhs.w unshared
+	move.l d5, d1
+	bsr.w directory
+	bne.w done
+	move.l image.Header.SectionCount(a1), d4
+	lea Module.Sections(a2), a3
+section
+	tst.l d4
+	beq.w nextModule
+	cmp.l (a3)+, d7
+	beq.w shared
+	subq.l #1, d4
+	bra.w section
+nextModule
+	addq.l #1, d5
+	bra.w module
+unshared
+	moveq #0, d0
+	bra.w done
+shared
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; sectionUnshared
+
 ; A0=Registry,D1=module,D2=fragment -> D1=global section,D2=kind,
 ; D3=declaration alignment. D0/CCR=status; others preserved. No payload IO.
 section	.block

@@ -27,6 +27,7 @@
 	.use opforge.assembler.modules.registry as registry
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.interface_store as interfaceStore
+	.use opforge.assembler.modules.semantic_exports as moduleExports
 	.pub
 LIMIT = 65535; packed parent/queue links remain representable words
 	.include "../../debug/block_span.i"

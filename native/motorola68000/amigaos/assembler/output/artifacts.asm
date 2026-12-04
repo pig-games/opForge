@@ -178,6 +178,7 @@ finish	.block
 	clr.l memory.Block.Used(a0)
 	lea State.HunkRelocs(a6), a0
 	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea State.HunkDebugRows(a6), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)

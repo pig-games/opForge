@@ -334,6 +334,7 @@ executeOnce	.block
 	clr.w CollectListing
 	clr.w RequireMapSymbols
 	clr.w PrivateSourceSymbols
+	clr.w RootArchiveSymbols
 	clr.w RequestedHunkDebug
 	cmpi.l #-RETRY_MAP_SYMBOLS, d0
 	bne.w listingMode
@@ -512,6 +513,8 @@ preparedOutput
 selectedListing
 	tst.w PrivateSourceSymbols
 	beq.w artifactsReady
+	tst.w RootArchiveSymbols
+	bne.w artifactsReady
 	tst.l Work+assembly.Frame.SymbolRows
 	beq.w artifactsReady
 	move.l #RETRY_MAP_SYMBOLS, ReturnCode
@@ -1155,9 +1158,9 @@ bad
 	rts
 	.bend  ; prepare
 
-; Archive membership depends on every public label in the selected sections.
-; Admitted module objects can have filtered exports and bodies. Replay their
-; sources before deciding reachability or publishing any output.
+; A first-section index can use exact root rows if the output has no other
+; symbol consumers and no private module contributes to that concrete section.
+; Public object addresses in all selected sections still seed reachability.
 ; D0/CCR indicates whether this execution must restart with source replay.
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
@@ -1165,8 +1168,28 @@ archiveNeedsSource	.block
 	tst.l PrivateRegistry+moduleRegistry.State.Modules+memory.Block.Used
 	beq.w ready
 	movea.l Front+frontend.Frame.Scratch, a0
-	btst #sectionPrepare.HUNK_LIBRARY_ROOTS_BIT, frontend.SCOPE_STATE+scopes.SECTION_STATE+sectionPrepare.State.GeometryRequests+1(a0)
+	adda.l #frontend.SCOPE_STATE+scopes.SECTION_STATE, a0
+	move.w sectionPrepare.State.GeometryRequests(a0), d0
+	btst #sectionPrepare.HUNK_LIBRARY_ROOTS_BIT, d0
 	beq.w ready
+	btst #sectionPrepare.ALL_SYMBOL_ROWS_BIT, d0
+	bne.w replay
+	btst #sectionPrepare.HUNK_SYMBOLS_BIT, d0
+	bne.w replay
+	tst.w CollectListing
+	bne.w replay
+	tst.l sectionPrepare.State.LogicalDeclared(a0)
+	bne.w replay
+	tst.w sectionPrepare.State.OutputCount(a0)
+	beq.w replay
+	moveq #0, d1
+	move.b sectionPrepare.OUTPUT_SLOTS(a0), d1
+	lea PrivateRegistry, a0
+	jsr moduleRegistry.sectionUnshared
+	bne.w replay
+	move.w #1, RootArchiveSymbols
+	bra.w ready
+replay
 	move.w #1, ArchiveSourceReplay
 	move.l #RETRY_REFERENCE_OUTPUT, ReturnCode
 	moveq #1, d0
@@ -1366,6 +1389,8 @@ selectedAssembly
 	bne.w assembled
 	bra.w selectedAssembly
 appendSymbols
+	tst.w RootArchiveSymbols
+	bne.w rootSymbolsReady
 	movea.l Work+assembly.Frame.SymbolRows, a0
 	cmpa.w #0, a0
 	beq.w assembled
@@ -1373,6 +1398,9 @@ appendSymbols
 	beq.w assembled
 	lea PrivateRegistry, a1
 	jsr providerSymbols.append
+	bra.w assembled
+rootSymbolsReady
+	moveq #0, d0
 assembled
 	.MEMORY_PROGRESS DosBase, #PROGRESS_ASSEMBLY_WORK, assembly.TraversalPasses, assembly.TraversalRecords, PrivatePublishedCount
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_ROOTS, activation.Selections, activation.Roots, activation.GlobalSelections
@@ -1995,6 +2023,7 @@ CollectHunkDebug	.res word, 1
 RequestedHunkDebug	.res word, 1
 RequireMapSymbols	.res word, 1
 PrivateSourceSymbols	.res word, 1
+RootArchiveSymbols	.res word, 1
 CliListing	.res long, 1
 	.align 4
 	.align 4

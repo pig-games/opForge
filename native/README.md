@@ -148,10 +148,9 @@ interfaces.
 The
 [stream caller](../crates/opforge-asm/tests/fixtures/native_hunk_archive_caller.asm)
 shows how to import just the required entry points with `.linklib`.
-Native can build the same archive with the arguments above. When the build has
-admitted compiled module objects, Native replays their source for archive output
-to include all public labels in the selected concrete sections. Callers can link
-against the archive from either assembler.
+Native can build the same archive with the arguments above. It replays module
+source when the archive needs symbol rows from its dependencies. Callers can
+link against the archive from either assembler.
 
 ## Native assembly API
 
@@ -214,22 +213,30 @@ cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
 The CLI's `.linklib` declaration uses `opforge.asm` to build
 `build/libopforge.lib` when the archive is missing. It then writes
 `build/opforge` with the engine and Hunk services linked into the executable.
-If the archive already exists, `-I build -D OPFORGE_LINK_LIBOPFORGE` suffices.
-To rebuild that configuration on AmigaOS with the prepared archive, put
-`libopforge.lib` alongside `src/main.asm` and run
-`opforge src -D OPFORGE_LINK_LIBOPFORGE`. Use the Rust build above to produce
-the full engine archive for this self-build. Native cold builds of the full
-archive currently stop during source preparation, including on the expanded
-74 MiB FS-UAE profile. The 8 MiB self-build is verified with the archive present.
-Set
-`OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE` to the archive path to package
+For the same one-command build on AmigaOS, stage the library's
+`native/motorola68000/libraries/opforge.asm` as `src/opforge.asm` beside
+the other self-host sources and run
+
+```text
+opforge src -I build -D OPFORGE_LINK_LIBOPFORGE -D OPFORGE_BUILD_LIBOPFORGE
+```
+
+The same command reuses `build/libopforge.lib` on subsequent builds. The first
+archive section holds the API and belongs to the archive's root module, so
+Native emits its exact symbol index from that module and links the engine
+from separately compiled objects. With the default disk capture directory,
+the archive producer's completed objects are in `build/scratch/objects`.
+The CLI's incremental objects and validity markers are in `build/ofm`.
+
+Set `OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE` to the archive path to package
 and qualify this configuration with the compact self-host exporter.
 
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and
-`opforge src` for an unchanged incremental build. Objects remain in one
-`build/ofm` set. The earlier `cohort.ofc` bypass is retired. Current builds perform
+`opforge src` for an unchanged incremental build. The application's
+incremental objects remain in one `build/ofm` set. The earlier `cohort.ofc`
+bypass is retired. Current builds perform
 current configuration before per-module object admission, using cached unbound
 configuration records where valid and acquiring bodies only for misses, then
 link and write outputs. An unchanged invocation is therefore still a real build.

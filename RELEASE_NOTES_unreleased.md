@@ -31,6 +31,8 @@
   export as `arith.answer`. Both forms retain demand-driven member selection.
 - Add `from "arith.asm"` to `.linklib` to build a missing archive from its
   source module during the application build. Existing archives are reused.
+- Native can build a missing `libopforge.lib` during the same command that
+  links it into the CLI, including on the 8 MiB self-host profile.
 - Build Native opForge against its Hunk services archive with
   `-D OPFORGE_LINK_HUNK_SERVICES`. The build resolves `opforge-hunk.lib`
   through the normal include search path and links its selected members into

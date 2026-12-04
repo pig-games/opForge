@@ -9,17 +9,22 @@
 	.use opforge.cli.arguments as args
 	.use opforge.cli.input as input
 	.use opforge.cli.target as target
+.ifdef OPFORGE_LINK_OPFORGE_LIBRARY
+	.use opforge.library.interface as library
+.endif
 .ifdef OPFORGE_NATIVE_68080
 AFF_68080 = 1<<10
 .endif
 	.section code, kind=code
 	.pub
-; A0=checked catalog image, A1=assemble entry point with the public API ABI.
+; A0=checked catalog image. For a linked engine A1=assemble entry point.
 ; D0=AmigaDOS exit code; preserves D2-D7/A2-A6.
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l a0, CatalogPointer
+.ifndef OPFORGE_LINK_OPFORGE_LIBRARY
 	move.l a1, AssembleEntry
+.endif
 	lea DosName, a1
 	moveq #36, d0
 	.exec.openLibrary
@@ -135,11 +140,25 @@ execute
 	move.l #progress.notify, api.Request.Progress(a0)
 callAssembler
 	move.w args.State.ReferenceModules(a2), api.Request.ReferenceModules(a0)
+.ifdef OPFORGE_LINK_OPFORGE_LIBRARY
+	.exec.openLibrary lib="opforge", version=library.VERSION
+	tst.l d0
+	beq.w missingEngine
+	movea.l d0, a3
+.endif
 	bsr.w closeDos
 	lea Config, a0
 	lea Result, a1
+.ifdef OPFORGE_LINK_OPFORGE_LIBRARY
+	movea.l a3, a6
+	jsr library.ASSEMBLE(a6)
+	move.l d0, d2
+	.exec.closeLibrary library=a3
+	move.l d2, d0
+.else
 	movea.l AssembleEntry, a2
 	jsr (a2)
+.endif
 	beq.w done
 	bra.w unavailable
 help
@@ -162,6 +181,10 @@ badInput
 missingTarget
 	move.l #TargetError, d1
 	bra.w error
+.ifdef OPFORGE_LINK_OPFORGE_LIBRARY
+missingEngine
+	move.l #EngineError, d1
+.endif
 error
 	movea.l DosBase, a6
 	.dos.putStr
@@ -215,13 +238,18 @@ VersionText	.byte "opForge native | BS53", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
 InputError	.byte "opforge: invalid input; expected readable .asm file or directory with main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0
+.ifdef OPFORGE_LINK_OPFORGE_LIBRARY
+EngineError	.byte "opforge: cannot open a compatible opforge.library in LIBS:", 10, 0
+.endif
 	.align 4
 	.endsection
 	.section bss, kind=bss
 	.align 4
 DosBase	.res long, 1
 CatalogPointer	.res long, 1
+.ifndef OPFORGE_LINK_OPFORGE_LIBRARY
 AssembleEntry	.res long, 1
+.endif
 Config	.res byte, api.REQUEST_BYTES
 Result	.res byte, api.RESULT_BYTES
 Progress	.res byte, progress.SESSION_BYTES

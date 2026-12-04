@@ -372,11 +372,30 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         .get("engine_archive")
         .filter(|row| !row.is_null())
         .map(|row| checked_file(directory, row));
-    let engine_defines = ["OPFORGE_LINK_LIBOPFORGE", "OPFORGE_BUILD_LIBOPFORGE"];
-    if engine_archive.is_some() {
+    let prebuilt_archive = input["engine_archive_prebuilt"].as_bool().unwrap_or(false);
+    assert!(!prebuilt_archive || engine_archive.is_some());
+    let engine_library = input
+        .get("engine_library")
+        .filter(|row| !row.is_null())
+        .map(|row| checked_file(directory, row));
+    assert!(engine_archive.is_none() || engine_library.is_none());
+    let engine_defines: &[&str] = if engine_archive.is_some() {
+        &["OPFORGE_LINK_LIBOPFORGE", "OPFORGE_BUILD_LIBOPFORGE"]
+    } else if engine_library.is_some() {
+        &["OPFORGE_LINK_OPFORGE_LIBRARY"]
+    } else {
+        &[]
+    };
+    if !engine_defines.is_empty() {
         assert_eq!(input["input_command"], "src");
         assert!(input["changed_source"].is_null());
         assert!(!budget_failure_diagnostic);
+    }
+    if engine_library.is_some() {
+        assert!(
+            incremental,
+            "runtime library comparison uses the incremental pair"
+        );
     }
     let rows = input["files"].as_array().unwrap();
     let mut owned = rows
@@ -444,9 +463,16 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     let mut config = validate_cli(&cli).expect("validate live full workload oracle");
     config.out_dir = Some(output.clone());
     assert!(config.defines.is_empty(), "release live oracle");
-    if engine_archive.is_some() {
-        config.defines.extend(engine_defines.map(str::to_owned));
+    let archive_path = output.join("build/libopforge.lib");
+    if !engine_defines.is_empty() {
+        config
+            .defines
+            .extend(engine_defines.iter().map(|define| (*define).to_owned()));
         config.include_paths.push(output.join("build"));
+    }
+    if let Some(archive) = engine_archive.as_ref().filter(|_| prebuilt_archive) {
+        fs::create_dir(archive_path.parent().unwrap()).unwrap();
+        fs::write(&archive_path, archive).unwrap();
     }
     run_with_validated_cli_with_context(&cli, &config).unwrap_or_else(|error| {
         let message = match error {
@@ -491,12 +517,17 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         opforge_self_host_package_digest(&exported_oracle), exported_oracle.len()
     );
     if let Some(expected) = &engine_archive {
-        let archive = output.join("build/libopforge.lib");
         assert_eq!(
-            &fs::read(&archive).expect("live Rust engine archive"),
+            &fs::read(&archive_path).expect("live Rust engine archive"),
             expected
         );
-        fs::remove_file(archive).unwrap();
+        fs::remove_file(archive_path).unwrap();
+    }
+    if let Some(archive) = engine_archive.as_ref().filter(|_| prebuilt_archive) {
+        owned.push(("build/libopforge.lib".into(), archive.clone()));
+    }
+    if let Some(library) = &engine_library {
+        owned.push(("libs/opforge.library".into(), library.clone()));
     }
     let mutation = input.get("changed_source").filter(|value| !value.is_null());
     assert!(
@@ -574,7 +605,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         &selfhost_capture_command(command, capture_mode, default_capture),
         input["module_mode"].as_str(),
     );
-    if engine_archive.is_some() {
+    if !engine_defines.is_empty() {
         command.push_str(" -I build");
         for define in engine_defines {
             command.push_str(" -D ");
@@ -592,6 +623,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         let mut script = format!(
             "--version\n{scratch_setup}Copy Work:build/opforge Work:incremental_bootstrap\n"
         );
+        if engine_library.is_some() {
+            script.push_str("C:Assign LIBS: Work:libs ADD\nEcho $RC >Work:library-assign.rc\n");
+        }
         for phase in ["cold", "changed", "warm"] {
             if phase == "changed" {
                 let Some(mutation) = mutation else { continue };
@@ -608,7 +642,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
                 &phase_token,
                 instrumented,
             ));
-            if engine_archive.is_some() && phase == "cold" {
+            if engine_archive.is_some() && !prebuilt_archive && phase == "cold" {
                 script.push_str("Copy Work:build/libopforge.lib Work:cold.lib\n");
             }
         }
@@ -627,9 +661,13 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     let mut proof_bytes = vec![("Work/build/opforge".to_owned(), final_oracle.to_vec())];
     if let Some(expected) = &engine_archive {
         proof_bytes.push(("Work/build/libopforge.lib".to_owned(), expected.clone()));
-        if incremental {
+        if incremental && !prebuilt_archive {
             proof_bytes.push(("Work/cold.lib".to_owned(), expected.clone()));
         }
+    }
+    if let Some(library) = &engine_library {
+        proof_bytes.push(("Work/libs/opforge.library".into(), library.clone()));
+        proof_bytes.push(("Work/library-assign.rc".into(), b"0\n".to_vec()));
     }
     for phase in ["cold", "changed", "warm"] {
         if phase == "changed" && mutation.is_none() {
@@ -791,6 +829,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         })
         .partition(|(path, _)| {
             engine_archive.is_some()
+                && !prebuilt_archive
                 && default_capture
                 && path.parent() == Some(Path::new("build/scratch/objects"))
         });
@@ -905,6 +944,8 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             "changed_guest_seconds": changed_seconds,
             "changed_memory": changed_memory,
             "changed_assembler_exit_code": changed_exit_code,
+            "engine_archive_prebuilt": engine_archive.as_ref().map(|_| prebuilt_archive),
+            "engine_library_digest": engine_library.as_deref().map(opforge_self_host_package_digest),
             "changed_source": mutation,
             "changed_live_rust_oracle_digest": changed_oracle.as_ref()
                 .map(|bytes| opforge_self_host_package_digest(bytes)),

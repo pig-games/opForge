@@ -259,6 +259,25 @@ selects the runtime library with `-D OPFORGE_USE_DYNAMIC_LIBRARY`. The parity
 test builds both callers, loads `Work:opforge.library` through Exec, and compares
 their Hunk and BIN files with a live Rust assembly of the same input.
 
+#### Runtime-linked Native CLI
+
+Select the runtime engine when assembling the Native CLI.
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
+  -D OPFORGE_LINK_OPFORGE_LIBRARY
+```
+
+The resulting `build/opforge` opens `opforge.library` from the AmigaOS library
+search path for each assembly command. Put the library in `LIBS:` and keep the
+CPU packages beside the CLI in `cpu-support`, or supply them with `-P`.
+Choose one engine selector per build. The runtime selector is incompatible
+with `OPFORGE_LINK_LIBOPFORGE` and `OPFORGE_LINK_HUNK_SERVICES`.
+
+On AmigaOS, run `opforge src -D OPFORGE_LINK_OPFORGE_LIBRARY` to self-build
+the runtime-linked CLI. Add `--rebuild` for a cold module-cache run. Help and
+version requests work before the library is installed.
+
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and

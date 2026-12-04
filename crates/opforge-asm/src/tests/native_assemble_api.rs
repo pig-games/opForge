@@ -91,7 +91,7 @@ fn native_assemble_api_matches_cli_fs_uae() {
     let api = fs::read(modules.join("assembler/api.asm")).unwrap();
     let catalog = fs::read(modules.join("packages/catalog.i")).unwrap();
     let exec = fs::read(modules.join("platform/libraries/exec.asm")).unwrap();
-    let interface = fs::read(libraries.join("opforge_interface.asm")).unwrap();
+    let interface = fs::read(modules.join("assembler/library_interface.asm")).unwrap();
     fs::write(dir.0.join("assembler/api.asm"), &api).unwrap();
     fs::write(dir.0.join("packages/catalog.i"), &catalog).unwrap();
     fs::write(dir.0.join("exec.asm"), &exec).unwrap();

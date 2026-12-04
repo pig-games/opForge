@@ -3,6 +3,104 @@
 use std::{fs, process::Command};
 
 #[test]
+fn assembly_builds_a_missing_archive_and_reuses_it_without_its_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/main.asm"),
+        concat!(
+            ".module main\n.cpu 68020\n",
+            ".linklib \"arith.lib\" from \"arith.asm\" as math\n",
+            ".section entry,kind=code\n jsr math.answer\n rts\n.endsection\n",
+            ".output \"app.hunk\", format=hunk, sections=entry\n.endmodule\n",
+        ),
+    )
+    .unwrap();
+    let producer = root.join("src/arith.asm");
+    let producer_text = include_str!("../../opforge-asm/tests/fixtures/hunk_split_library.asm")
+        .replace("\"arith.lib\"", "\"build/arith.lib\"");
+    fs::write(&producer, &producer_text).unwrap();
+    let run = |source: &str| {
+        Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(root)
+            .args(["-I", "build", source])
+            .output()
+            .unwrap()
+    };
+    let archive = root.join("build/arith.lib");
+    let executable = root.join("app.hunk");
+    let result = run("src/main.asm");
+    assert!(result.status.success(), "{result:?}");
+    let generated = fs::read(&archive).unwrap();
+    let linked = fs::read(&executable).unwrap();
+    assert!(linked.len() > 32);
+    assert!(!linked.windows(2).any(|bytes| bytes == [0x70, 99]));
+
+    fs::remove_file(&producer).unwrap();
+    let result = run("src/main.asm");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(&archive).unwrap(), generated);
+    assert_eq!(fs::read(&executable).unwrap(), linked);
+
+    fs::write(&producer, &producer_text).unwrap();
+    let result = run("src/arith.asm");
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(&archive).unwrap(), generated);
+
+    fs::write(&archive, b"broken archive").unwrap();
+    let result = run("src/main.asm");
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(fs::read(&archive).unwrap(), b"broken archive");
+    assert_eq!(fs::read(&executable).unwrap(), linked);
+}
+
+#[test]
+fn a_missing_archive_requires_a_matching_producer_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("main.asm"),
+        concat!(
+            ".module main\n.cpu 68020\n",
+            ".linklib \"arith.lib\" from \"arith.asm\", answer=arith.answer\n",
+            ".section code,kind=code\n jsr answer\n rts\n.endsection\n",
+            ".output \"app.hunk\", format=hunk, sections=code\n.endmodule\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("arith.asm"),
+        include_str!("../../opforge-asm/tests/fixtures/hunk_split_library.asm")
+            .replace("\"arith.lib\"", "\"wrong.lib\""),
+    )
+    .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(root)
+            .arg("main.asm")
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert!(!result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("matching hunklib output"));
+    for path in ["app.hunk", "arith.lib", "wrong.lib"] {
+        assert!(!root.join(path).exists(), "{path}");
+    }
+
+    fs::rename(root.join("arith.asm"), root.join("unused.asm")).unwrap();
+    fs::write(
+        root.join("arith.asm"),
+        ".module arith\n.cpu 68020\n.linklib \"main.lib\" from \"main.asm\"\n.endmodule\n",
+    )
+    .unwrap();
+    let result = run();
+    assert!(!result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Circular static archive dependency"));
+}
+
+#[test]
 fn library_metadata_follows_the_selected_build_roots() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

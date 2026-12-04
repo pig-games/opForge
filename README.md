@@ -58,6 +58,8 @@ The Rust CLI links relocatable Hunk objects and static libraries with
 Use `.linklib "arith.lib"` or `.linklib "arith.lib" as arith` in source
 and call `arith.answer` to assemble and link a Hunk executable in one
 Rust or Native CLI invocation.
+Add `from "arith.asm"` after the archive path to assemble its producing module
+when the archive is missing.
 For runtime AmigaOS `.library` files, use the
 [Exec library source include](support/amigaos/exec_library.i) with
 `format=hunk` to emit the Resident tag, version and function vectors.

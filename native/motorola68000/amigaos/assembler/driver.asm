@@ -48,6 +48,7 @@
 	.use opforge.assembler.api as api
 	.use opforge.platform.files as incrementalStore
 	.use opforge.assembler.layout.linklib as linklib
+	.use opforge.assembler.source.archive_build as archiveBuild
 	.use opforge.assembler.modules.incremental as moduleIncremental
 	.use opforge.assembler.modules.configuration_program as configProgram
 	.use opforge.assembler.modules.configuration as configuration
@@ -220,7 +221,9 @@ assemble	.block
 	move.l 12(sp), RunResult
 	move.l a2, RunRequest
 	movea.l a2, a0
-	bsr.w assembleRequest
+	moveq #0, d0
+	clr.l RunArchive
+	bsr.w assembleWithArchives
 	clr.l RunRequest
 	clr.l RunResult
 	clr.w ActiveRequest
@@ -244,6 +247,8 @@ done
 	.bend  ; assemble
 
 	.priv
+	.include "driver_archives.i"
+
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
 assembleRequest	.block
@@ -262,6 +267,8 @@ attempt
 	bsr.w executeOnce
 	tst.l d0
 	bpl.w done
+	cmpi.l #RETRY_ARCHIVE, d0
+	beq.w done
 	cmpi.l #RETRY_ACQUIRED_GRAPH, d0
 	beq.w graphRetry
 	cmpi.l #RETRY_REFERENCE_OUTPUT, d0
@@ -307,6 +314,7 @@ RETRY_LISTING = -1
 RETRY_MAP_SYMBOLS = -2
 RETRY_ACQUIRED_GRAPH = -3
 RETRY_REFERENCE_OUTPUT = -4
+RETRY_ARCHIVE = -5
 ; A source-selected listing or symbol map can require another preparation.
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
@@ -515,6 +523,7 @@ artifactsReady
 	move.l #EmissionSpans, artifacts.Request.Spans(a1)
 	move.l #RelocBlock, artifacts.Request.Relocs(a1)
 	move.l #LinkLibraries, artifacts.Request.Libraries(a1)
+	move.l RunArchive, artifacts.Request.ArchiveBuild(a1)
 	move.l #Records, artifacts.Request.Records(a1)
 	move.l #MetadataConfig, artifacts.Request.Config(a1)
 	move.l Work+assembly.Frame.SymbolRows, artifacts.Request.SymbolRows(a1)
@@ -575,6 +584,11 @@ missingRecordOutput
 	bsr.w reportMessage
 	bra.w cleanup
 failed
+	tst.b ArchivePending+archiveBuild.Dependency.Source
+	beq.w ordinaryFailure
+	move.l #RETRY_ARCHIVE, ReturnCode
+	bra.w cleanup
+ordinaryFailure
 	cmpi.l #RETRY_REFERENCE_OUTPUT, ReturnCode
 	beq.w cleanup
 	tst.w AcquiredGraphPending
@@ -706,6 +720,7 @@ clearContext
 	clr.l Work+assembly.Frame.SymbolRows
 	lea RelocBlock, a0
 	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea LinkLibraries+linklib.State.Records, a0
 	jsr memory.release
 	lea OriginSpans, a0
@@ -1962,6 +1977,8 @@ FailureNewline	.byte 10
 DosBase	.res long, 1
 RunRequest	.res long, 1
 RunResult	.res long, 1
+RunArchive	.res long, 1
+ArchivePending	.res byte, archiveBuild.DEPENDENCY_BYTES
 FailureReason	.res long, 1
 ActiveRequest	.res word, 1
 PrivateReused	.res word, 1

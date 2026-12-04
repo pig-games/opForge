@@ -29,6 +29,8 @@
   static libraries during the same command that assembles the executable.
 - Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
   export as `arith.answer`. Both forms retain demand-driven member selection.
+- Add `from "arith.asm"` to `.linklib` to build a missing archive from its
+  source module during the application build. Existing archives are reused.
 - Build Native opForge against its Hunk services archive with
   `-D OPFORGE_LINK_HUNK_SERVICES`. The build resolves `opforge-hunk.lib`
   through the normal include search path and links its selected members into

@@ -17,6 +17,7 @@ beginSourceAcquisition	.block
 	move.l #CAPTURE_RESIDENT_BYTES, acquisition.Request.CaptureBudget(a1)
 	; Configuration, root and private module frontends can own spelling pages.
 	move.l #3*lexical.NAME_RESIDENT_BYTES, acquisition.Request.CaptureHeadroom(a1)
+	move.l #ArchivePending, acquisition.Request.ArchivePending(a1)
 	moveq #0, d0
 	move.w CollectListing, d0
 	move.l d0, acquisition.Request.PreserveSource(a1)

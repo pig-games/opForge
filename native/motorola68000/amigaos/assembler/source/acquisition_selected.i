@@ -204,11 +204,12 @@ done
 	rts
 	.bend  ; binary
 	.pub
-; A0=frontend,A1=relative name,A2=result,A3=acquisition. Borrow the same
-; author-directory and include-root policy as binary includes.
+; A0=frontend,A1=relative name,A2=result,A3=acquisition,D1=optional producer.
+; Borrow the author-directory and include-root policy of binary includes.
 libraryPath	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l d0, d7
+	move.l d1, d6
 	movea.l a3, a6
 	movea.l a2, a4
 	move.l a1, State.Lookup+Lookup.Name(a6)
@@ -218,7 +219,15 @@ libraryPath	.block
 	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
 	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
 	bsr.w find
+	beq.w found
+	cmpi.l #1, d0
 	bne.w done
+	tst.l d6
+	beq.w done
+	bsr.w queueArchive
+	moveq #1, d0
+	bra.w done
+found
 	move.l State.OpenHandle(a6), d1
 	clr.l State.OpenHandle(a6)
 	bsr.w closeHandle
@@ -247,6 +256,47 @@ done
 	rts
 	.bend  ; libraryPath
 
+	.priv
+; Only a miss reaches here. Snapshot the ordinary, authorized lookup paths
+; before replacing the lookup name by the producer source.
+queueArchive	.block
+	move.l State.Settings+Request.ArchivePending(a6), d0
+	beq.w done
+	movea.l d0, a5
+	tst.b archiveBuild.Dependency.Source(a5)
+	bne.w done
+	move.l State.Settings+Request.RootCount(a6), d0
+	addq.l #1, d0
+	lsl.l #8, d0
+	movea.l a5, a0
+	jsr memory.reserveExact
+	bne.w done
+	clr.l memory.Block.Used(a5)
+	move.l a5, State.Lookup+Lookup.Candidates(a6)
+	bsr.w find
+	clr.l State.Lookup+Lookup.Candidates(a6)
+	tst.l memory.Block.Used(a5)
+	beq.w abandon
+	move.l d6, State.Lookup+Lookup.Name(a6)
+	bsr.w find
+	bne.w abandon
+	move.l State.OpenHandle(a6), d1
+	clr.l State.OpenHandle(a6)
+	bsr.w closeHandle
+	tst.l d0
+	beq.w abandon
+	lea State.Selected(a6), a0
+	lea archiveBuild.Dependency.Source(a5), a1
+	bsr.w copyPath
+	beq.w done
+abandon
+	movea.l a5, a0
+	jsr archiveBuild.release
+done
+	rts
+	.bend  ; queueArchive
+
+	.pub
 ; A0=namespace request,A1=acquisition. The physical owner supplies DOS.
 visitLibraryNamespace	.block
 	move.l State.Settings+Request.Dos(a1), libraryNamespace.Request.Dos(a0)

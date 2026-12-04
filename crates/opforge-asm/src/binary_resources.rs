@@ -6,12 +6,38 @@ use std::{
     sync::Arc,
 };
 use types::source_map::SourceMap;
+
+#[derive(Debug, Clone)]
+pub struct ArchiveBuildRequest {
+    pub source: PathBuf,
+    pub archive: PathBuf,
+    pub candidates: Vec<PathBuf>,
+    pub allowed_roots: Vec<PathBuf>,
+}
+
+enum AssetError {
+    Missing {
+        message: String,
+        candidates: Vec<PathBuf>,
+    },
+    Invalid(String),
+}
+
+impl AssetError {
+    fn message(self) -> String {
+        match self {
+            Self::Missing { message, .. } | Self::Invalid(message) => message,
+        }
+    }
+}
+
 pub(crate) struct BinaryResources {
     source_map: SourceMap,
     original_line_count: usize,
     cache: HashMap<PathBuf, Arc<Vec<u8>>>,
     hunk_exports: HashMap<PathBuf, Arc<Vec<String>>>,
     resolved: HashMap<(u32, String), PathBuf>,
+    pub(crate) pending_archive: Option<ArchiveBuildRequest>,
     sources: HashMap<
         (u32, String, Vec<types::source_map::SourceOrigin>),
         Arc<crate::active_sources::RuntimeSource>,
@@ -26,6 +52,7 @@ impl BinaryResources {
             cache: HashMap::new(),
             hunk_exports: HashMap::new(),
             resolved: HashMap::new(),
+            pending_archive: None,
             sources: HashMap::new(),
         }
     }
@@ -139,10 +166,57 @@ impl BinaryResources {
         filename: &str,
         directive: &str,
     ) -> Result<(PathBuf, Arc<Vec<u8>>), String> {
+        self.lookup_asset(line, filename, directive)
+            .map_err(AssetError::message)
+    }
+
+    pub(crate) fn load_library(
+        &mut self,
+        line: u32,
+        filename: &str,
+        producer: Option<&str>,
+    ) -> Result<(PathBuf, Arc<Vec<u8>>), String> {
+        match (self.lookup_asset(line, filename, "LINKLIB"), producer) {
+            (Ok(asset), _) => Ok(asset),
+            (
+                Err(AssetError::Missing {
+                    message,
+                    candidates,
+                }),
+                Some(producer),
+            ) => {
+                if self.pending_archive.is_none() {
+                    let (source, _) = self.load_asset(line, producer, "LINKLIB producer")?;
+                    let allowed_roots = self
+                        .source_map
+                        .origin_for_line(line)
+                        .and_then(|origin| origin.binary_context.as_ref())
+                        .expect("validated library context")
+                        .allowed_roots
+                        .clone();
+                    self.pending_archive = Some(ArchiveBuildRequest {
+                        source,
+                        archive: PathBuf::from(filename),
+                        candidates,
+                        allowed_roots,
+                    });
+                }
+                Err(message)
+            }
+            (Err(error), _) => Err(error.message()),
+        }
+    }
+
+    fn lookup_asset(
+        &mut self,
+        line: u32,
+        filename: &str,
+        directive: &str,
+    ) -> Result<(PathBuf, Arc<Vec<u8>>), AssetError> {
         if filename.is_empty() || filename.contains('\0') {
-            return Err(format!(
+            return Err(AssetError::Invalid(format!(
                 "{directive} requires a nonempty filename without NUL"
-            ));
+            )));
         }
         let request = (line, filename.to_string());
         if let Some(path) = self.resolved.get(&request) {
@@ -152,12 +226,14 @@ impl BinaryResources {
             .source_map
             .origin_for_line(line)
             .and_then(|origin| origin.binary_context.as_ref())
-            .ok_or_else(|| format!("{directive} source resource context unavailable"))?;
-        let reader = self
-            .source_map
-            .binary_reader
-            .as_ref()
-            .ok_or_else(|| format!("{directive} source provider has no owned binary reader"))?;
+            .ok_or_else(|| {
+                AssetError::Invalid(format!("{directive} source resource context unavailable"))
+            })?;
+        let reader = self.source_map.binary_reader.as_ref().ok_or_else(|| {
+            AssetError::Invalid(format!(
+                "{directive} source provider has no owned binary reader"
+            ))
+        })?;
         let path = Path::new(filename);
         let candidates = if path.is_absolute() {
             vec![path.to_path_buf()]
@@ -189,7 +265,10 @@ impl BinaryResources {
                 Some(bytes) => bytes.clone(),
                 None => {
                     let bytes = Arc::new(reader.read_bytes(&canonical).map_err(|error| {
-                        format!("Error opening binary file {}: {error}", canonical.display())
+                        AssetError::Invalid(format!(
+                            "Error opening binary file {}: {error}",
+                            canonical.display()
+                        ))
                     })?);
                     self.cache.insert(canonical.clone(), bytes.clone());
                     bytes
@@ -198,14 +277,18 @@ impl BinaryResources {
             self.resolved.insert(request, canonical.clone());
             return Ok((canonical, bytes));
         }
-        Err(format!(
+        let message = format!(
             "{directive} file not found: {filename} (searched: {})",
             candidates
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
-        ))
+        );
+        Err(AssetError::Missing {
+            message,
+            candidates,
+        })
     }
 }
 

@@ -69,6 +69,8 @@ tryPath	.block
 	jsr paths.resolve
 	tst.l d0
 	bne.w done
+	tst.l State.Lookup+Lookup.Candidates(a6)
+	bne.w collectCandidate
 	cmpi.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
 	bne.w open
 	move.l State.Lookup+Lookup.Active(a6), d1
@@ -97,6 +99,15 @@ open
 	move.l d0, State.OpenHandle(a6)
 	moveq #0, d0
 	bra.w done
+collectCandidate
+	movea.l State.Lookup+Lookup.Candidates(a6), a3
+	move.l memory.Block.Used(a3), d6
+	movea.l memory.Block.Pointer(a3), a1
+	adda.l d6, a1
+	lea State.Selected(a6), a0
+	bsr.w copyPath
+	bne.w invalidInput
+	addi.l #PATH_BYTES, memory.Block.Used(a3)
 missing
 	moveq #1, d0
 	bra.w done

@@ -74,9 +74,16 @@ finishProgress	.block
 	move.w ccr, -(sp)
 	movem.l d0-d1/a1, -(sp)
 	moveq #api.PROGRESS_FAILED, d0
+	cmpi.l #RETRY_ARCHIVE, ReturnCode
+	bne.w endModule
+	moveq #api.DEFERRED, d0
+endModule
 	bsr.w endModuleProgress
 	moveq #api.BUILD, d1
 	suba.l a1, a1
+	cmpi.l #RETRY_ARCHIVE, ReturnCode
+	beq.w report
+	moveq #api.PROGRESS_FAILED, d0
 	tst.l ReturnCode
 	bmi.w prepared
 	bne.w report
@@ -117,6 +124,9 @@ replay
 	tst.l d7
 	beq.w report
 	moveq #api.PROGRESS_FAILED, d0
+	tst.b ArchivePending+archiveBuild.Dependency.Source
+	beq.w report
+	moveq #api.DEFERRED, d0
 report
 	bsr.w endModuleProgress
 	move.l d7, d0

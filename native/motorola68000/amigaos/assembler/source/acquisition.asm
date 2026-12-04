@@ -27,6 +27,7 @@
 	.use opforge.vm.prvm.macro_runtime as parser
 	.use amigaos.dos.interface as dos
 	.use opforge.platform.memory as memory
+	.use opforge.assembler.source.archive_build as archiveBuild
 	.include "../../debug/hotspot_telemetry.i"
 	.include "../../debug/capture_telemetry.i"
 	.include "../../debug/capture_lifetime.i"
@@ -57,8 +58,9 @@ Acquired	.long ?  ; A0=journal context,A1=bounded path,D1=owner; no result/reten
 JournalContext	.long ?
 PreserveSource	.long ?  ; retain exact physical spelling for listing replay
 CaptureHeadroom	.long ?  ; extra Fast RAM left for higher-priority payloads
+ArchivePending	.long ?  ; optional coordinator-owned missing archive dependency
 	.endstruct
-REQUEST_BYTES = Request.CaptureHeadroom+4
+REQUEST_BYTES = Request.ArchivePending+4
 FileSpec	.struct
 Path	.long ?
 Owner	.long ?  ; emitting/root file ordinal, independent of physical origin
@@ -94,8 +96,9 @@ Author	.long ?  ; origin of the definition authorizing this relative name
 Active	.long ?  ; active captured callsite for source cycles
 Name	.long ?
 Fallback	.long ?  ; selected outside the definition directory
+Candidates	.long ?  ; optional missing archive path collection
 	.endstruct
-LOOKUP_BYTES = Lookup.Fallback+4
+LOOKUP_BYTES = Lookup.Candidates+4
 Scanner	.struct
 Conditions	.res conditionals.SCRATCH_BYTES
 TemplateDepth	.word ?
@@ -166,6 +169,7 @@ STATE_BYTES = State.Configured+4
 configure	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a6
+	clr.l State.Lookup+Lookup.Candidates(a6)
 	lea State.Settings(a6), a0
 	move.w #REQUEST_BYTES-1, d0
 copySettings

@@ -517,6 +517,12 @@ linklib	.block
 	beq.w archiveGuard
 	moveq #source.ARCHIVE_PRESENCE, d0
 archiveGuard
+	moveq #0, d1
+	tst.b Work.KeyText(a6)
+	beq.w resolveArchive
+	pea Work.KeyText(a6)
+	move.l (sp)+, d1
+resolveArchive
 	jsr (a3)
 	bne.w bad
 	lea Work.Normalized(a6), a0
@@ -619,18 +625,20 @@ done
 libraryPathArgument	.block
 	clr.l Work.Namespace+namespace.Request.Alias(a6)
 	clr.l Work.Namespace+namespace.Request.AliasBytes(a6)
+	clr.b Work.KeyText(a6)
 	movea.l Work.Cursor(a6), a0
-	move.l 4(a0), d1
-	move.l 8(a0), d2
-	sub.l d1, d2
-	cmpi.l #1, d2
+	move.l 4(a0), d6
+	move.l 8(a0), d5
+	sub.l d6, d5
+	cmpi.l #1, d5
 	beq.w plain
-	cmpi.l #3, d2
+	cmpi.l #3, d5
+	beq.w suffix
+	cmpi.l #5, d5
 	bne.w bad
-	cmpi.l #1, Work.Remaining(a6)
-	bne.w bad
+suffix
 	movea.l Work.Input(a6), a3
-	move.l d1, d0
+	move.l d6, d0
 	addq.l #1, d0
 	mulu.w #source.TOKEN_BYTES, d0
 	movea.l Lexical.Tokens(a3), a2
@@ -638,6 +646,38 @@ libraryPathArgument	.block
 	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a2)
 	bne.w bad
 	bsr.w libraryLexeme
+	bne.w bad
+	lea FromWord(pc), a1
+	bsr.w wordEquals
+	bne.w alias
+	cmpi.w #tokens.KIND_STRING, source.TOKEN_BYTES+source.Token.Kind(a2)
+	bne.w bad
+	move.l d6, d1
+	addq.l #2, d1
+	bsr.w projectLibraryToken
+	bne.w bad
+	cmpi.l #projection.TEXT, Work.Projection+projection.Frame.Kind(a6)
+	bne.w bad
+	move.l Work.ValueBytes(a6), d0
+	beq.w bad
+	cmpi.l #255, d0
+	bhi.w bad
+	movea.l Work.Value(a6), a0
+	lea Work.KeyText(a6), a1
+	bsr.w copyBytes
+	clr.b (a1)
+	subq.l #2, d5
+	cmpi.l #1, d5
+	beq.w plain
+	adda.w #2*source.TOKEN_BYTES, a2
+	bsr.w libraryLexeme
+	bne.w bad
+alias
+	cmpi.l #3, d5
+	bne.w bad
+	cmpi.l #1, Work.Remaining(a6)
+	bne.w bad
+	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a2)
 	bne.w bad
 	lea AsWord(pc), a1
 	bsr.w wordEquals
@@ -652,13 +692,24 @@ libraryPathArgument	.block
 	move.l a0, Work.Namespace+namespace.Request.Alias(a6)
 	move.l source.Token.Length(a2), Work.Namespace+namespace.Request.AliasBytes(a6)
 plain
+	move.l d6, d1
+	bra.w projectLibraryToken
+bad
+	moveq #1, d0
+	rts
+	.bend  ; libraryPathArgument
+
+; D1=token index. Narrow a local descriptor for exactly one quoted argument.
+projectLibraryToken	.block
+	movem.l d1-d7/a0-a4, -(sp)
 	movea.l Work.Cursor(a6), a0
 	lea Work.Argument(a6), a1
 	moveq #8-1, d0
 copy
 	move.l (a0)+, (a1)+
 	dbra d0, copy
-	move.l Work.Argument+4(a6), d0
+	move.l d1, Work.Argument+4(a6)
+	move.l d1, d0
 	addq.l #1, d0
 	move.l d0, Work.Argument+8(a6)
 	move.l Work.Cursor(a6), -(sp)
@@ -666,12 +717,10 @@ copy
 	move.l a0, Work.Cursor(a6)
 	bsr.w projectArgument
 	move.l (sp)+, Work.Cursor(a6)
+	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	rts
-bad
-	moveq #1, d0
-	rts
-	.bend  ; libraryPathArgument
+	.bend  ; projectLibraryToken
 
 ; A2=lexical row,A3=Lexical; A0/D0=bounded spelling, D0/status on failure.
 libraryLexeme	.block
@@ -1223,6 +1272,7 @@ done
 	.bend  ; compileValue
 
 AsWord	.byte "as", 0
+FromWord	.byte "from", 0
 KeyWords
 	.byte KEY_FORMAT, 6, "format", KEY_SECTIONS, 8, "sections"
 	.byte KEY_CONTIGUOUS, 10, "contiguous", KEY_IMAGE, 5, "image"

@@ -76,7 +76,140 @@ done
 	tst.l d0
 	rts
 	.bend  ; write
+
+; A0=Frame,A6=DOS. Stream to an owned staging directory, then rename to
+; the final path. Existing archives are preserved, including on a race.
+writeIfMissing	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	suba.l #MISSING_BYTES, sp
+	movea.l a0, a5
+	movea.l sp, a4
+	movea.l Frame.Path(a5), a3
+	move.l a3, d1
+	bsr.w parents
+	bne.w bad
+	bsr.w archivePresent
+	beq.w good
+	bmi.w bad
+	movea.l a5, a0
+	lea Missing.Frame(a4), a1
+	moveq #FRAME_BYTES/4-1, d0
+copyFrame
+	move.l (a0)+, (a1)+
+	dbra d0, copyFrame
+	movea.l a3, a0
+	lea Missing.Directory(a4), a1
+	movea.l a1, a2
+	move.w #PATH_BYTES-1, d0
+parent
+	move.b (a0)+, d1
+	beq.w parentReady
+	move.b d1, (a1)+
+	cmpi.b #':', d1
+	beq.w separator
+	cmpi.b #'/', d1
+	bne.w parentByte
+separator
+	movea.l a1, a2
+parentByte
+	dbra d0, parent
+	bra.w bad
+parentReady
+	move.l a2, d0
+	sub.l a4, d0
+	cmpi.l #PATH_BYTES-18, d0
+	bhi.w bad
+	movea.l a2, a1
+	move.b #'o', (a1)+
+	move.b #'p', (a1)+
+	move.b #'f', (a1)+
+	move.b #'-', (a1)+
+	move.l sp, d5
+	moveq #7, d0
+digit
+	rol.l #4, d5
+	moveq #15, d1
+	and.l d5, d1
+	addi.b #'0', d1
+	cmpi.b #'9', d1
+	bls.w digitReady
+	addi.b #'a'-'9'-1, d1
+digitReady
+	move.b d1, (a1)+
+	dbra d0, digit
+	clr.b (a1)
+	.dos.createDir name=a4
+	tst.l d0
+	beq.w bad
+	.dos.unLock lock=d0
+	movea.l a4, a0
+	lea Missing.Temp(a4), a1
+copyDirectory
+	move.b (a0)+, (a1)+
+	bne.w copyDirectory
+	subq.l #1, a1
+	move.b #'/', (a1)+
+	move.b #'a', (a1)+
+	clr.b (a1)
+	lea Missing.Temp(a4), a5
+	lea Missing.Frame(a4), a0
+	move.l a5, Frame.Path(a0)
+	bsr.w write
+	bne.w discard
+	bsr.w archivePresent
+	beq.w reuse
+	bmi.w discard
+	.dos.rename oldName=a5, newName=a3
+	tst.l d0
+	bne.w published
+	bsr.w archivePresent
+	bne.w discard
+reuse
+	.dos.deleteFile name=a5
+published
+	.dos.deleteFile name=a4
+good
+	moveq #0, d0
+	bra.w done
+discard
+	.dos.deleteFile name=a5
+	.dos.deleteFile name=a4
+bad
+	moveq #1, d0
+done
+	adda.l #MISSING_BYTES, sp
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; writeIfMissing
+
 	.priv
+Missing	.struct
+Directory	.res PATH_BYTES
+Temp	.res PATH_BYTES
+Frame	.res FRAME_BYTES
+	.endstruct
+MISSING_BYTES = Missing.Frame+FRAME_BYTES
+
+; A3=archive path,A6=DOS; zero if present, positive if absent, negative error.
+archivePresent	.block
+	.dos.lock name=a3, accessMode=#dos.READ_LOCK
+	tst.l d0
+	beq.w absent
+	.dos.unLock lock=d0
+	moveq #0, d0
+	rts
+absent
+	.dos.ioErr
+	cmpi.l #dos.OBJECT_NOT_FOUND, d0
+	bne.w error
+	moveq #1, d0
+	rts
+error
+	moveq #-1, d0
+	rts
+	.bend  ; archivePresent
+
 ; D1=path,A6=dos.library; D0/CCR=status, other registers preserved.
 ; Copy before temporarily terminating each parent prefix; never mutate caller data.
 parents	.block

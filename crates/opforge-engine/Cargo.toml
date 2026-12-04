@@ -18,3 +18,4 @@ package = { path = "../opforge-package" }
 registry = { path = "../opforge-registry" }
 types = { path = "../opforge-types" }
 serde_json = "1"
+tempfile = "3"

@@ -704,6 +704,20 @@ impl Parser {
             });
         };
         let mut operands = vec![Expr::String(path.bytes, span)];
+        if self.match_keyword("from") {
+            let span = self.current_span();
+            let Some(Token {
+                kind: TokenKind::String(source),
+                span,
+            }) = self.next()
+            else {
+                return Err(ParseError {
+                    message: "Expected a quoted library source path after 'from'".into(),
+                    span,
+                });
+            };
+            operands.push(Expr::String(source.bytes, span));
+        }
         if self.match_keyword("as") {
             let (name, span) = self.parse_ident_like("Expected namespace after 'as'")?;
             operands.push(Expr::Identifier(name, span));

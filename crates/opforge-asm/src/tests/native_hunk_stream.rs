@@ -452,9 +452,9 @@ fn guest_debug_paths(hunk: &[u8], root: &Path) -> Vec<u8> {
 #[ignore = "requires FS-UAE and a current native executable"]
 fn native_hunk_library_matches_rust_fs_uae() {
     use crate::fs_uae_smoke::{
-        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliExpectedArtifact,
-        OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase,
-        OpforgeNativeCliProof,
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
     };
 
     const SOURCE: &str = concat!(
@@ -886,6 +886,131 @@ fn native_linklib_matches_rust_fs_uae() {
             oracle.len()
         );
     }
+}
+
+#[test]
+#[ignore = "requires FS-UAE and a current native executable"]
+fn native_linklib_builds_missing_archive_fs_uae() {
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current native executable"))
+            .unwrap();
+    let root = scratch();
+    let main = root.0.join("main.asm");
+    let source = concat!(
+        ".module main\n.cpu 68020\n",
+        ".linklib \"arith.lib\" from \"arith.asm\" as math\n",
+        ".linklib \"mirror.lib\" from \"arith.asm\", spare=arith.unused\n",
+        ".section entry,kind=code\n jsr math.answer\n rts\n.endsection\n",
+        ".output \"app.hunk\",format=hunk,sections=entry\n.endmodule\n",
+    );
+    let producer = include_str!("../../tests/fixtures/hunk_split_library.asm");
+    let output_line = producer
+        .lines()
+        .find(|line| line.trim_start().starts_with(".output"))
+        .unwrap();
+    let producer = producer.replace(
+        output_line,
+        &format!(
+            "{output_line}\n{}",
+            output_line.replace("arith.lib", "mirror.lib")
+        ),
+    );
+    fs::write(&main, source).unwrap();
+    fs::write(root.0.join("arith.asm"), &producer).unwrap();
+    let cli = Cli::parse_from(["opforge", main.to_str().unwrap()]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(root.0.clone());
+    run_with_validated_cli_with_context(&cli, &config).unwrap();
+    let archive = fs::read(root.0.join("arith.lib")).unwrap();
+    let output = fs::read(root.0.join("app.hunk")).unwrap();
+    let mut files = vec![
+        OpforgeNativeCliGuestFile {
+            relative_path: "main.asm",
+            bytes: source.as_bytes(),
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "arith.asm",
+            bytes: producer.as_bytes(),
+        },
+    ];
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    files.extend(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    );
+    let proofs = [
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/cold.rc",
+            rust_oracle: b"0\n",
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/cold.hunk",
+            rust_oracle: &output,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/warm.rc",
+            rust_oracle: b"0\n",
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/arith.lib",
+            rust_oracle: &archive,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/mirror.lib",
+            rust_oracle: &archive,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/app.hunk",
+            rust_oracle: &output,
+        },
+    ];
+    let case = OpforgeNativeCliParityCase {
+        name: "linklib-build-on-miss",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(source.as_bytes()),
+        command_template: Some(concat!(
+            "Work:main.asm -P Work:cpu-support >Work:cold.log\n",
+            "Echo $RC >Work:cold.rc\n",
+            "Copy Work:app.hunk Work:cold.hunk\n",
+            "Delete Work:app.hunk Work:arith.asm QUIET\n",
+            "Work:build/opforge Work:main.asm -P Work:cpu-support --quiet\n",
+            "Echo $RC >Work:warm.rc\n",
+            "C:Type Work:cold.log",
+        )),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&proofs),
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()
+    else {
+        panic!("fresh native execution required");
+    };
+    let [run] = runs.as_slice() else {
+        panic!("one guest run expected")
+    };
+    assert!(
+        run.protocol_completed && run.success && run.exit_code == Some(0),
+        "protocol={}, exit={:?}, stdout={:?}, stderr={:?}",
+        run.protocol_completed,
+        run.exit_code,
+        run.stdout,
+        run.stderr
+    );
+    assert!(!run
+        .captured_artifacts
+        .contains_key(Path::new("Work/arith.asm")));
 }
 
 const EXEC_LIBRARY_SOURCE: &[u8] = include_bytes!("../../tests/fixtures/hunk_exec_library.asm");

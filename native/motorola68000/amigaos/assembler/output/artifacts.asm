@@ -12,6 +12,7 @@
 	.use opforge.assembler.output.hunk_library as hunkLibrary
 	.use opforge.assembler.output.hunk_link_session as linkSession
 	.use opforge.assembler.layout.linklib as linklib
+	.use opforge.assembler.source.archive_build as archiveBuild
 	.use opforge.assembler.output.map_geometry as mapGeometry
 	.use opforge.assembler.output.map_text as mapText
 	.use opforge.assembler.output.listing_text as listingText
@@ -53,8 +54,9 @@ Start	.long ?
 SymbolRows	.long ?  ; optional published occurrence view
 ListPath	.long ?  ; optional CLI name including explicit empty for the default
 Libraries	.long ?  ; optional final active linklib.State
+ArchiveBuild	.long ?  ; optional missing archive path set
 	.endstruct
-REQUEST_BYTES = Request.Libraries+4
+REQUEST_BYTES = Request.ArchiveBuild+4
 ; Output-owned cursors/frames, path/prefix/range selection and two allocations.
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
@@ -208,6 +210,8 @@ transport	.block
 ; Execute requested artifacts after one completed assembly. The harness retains
 ; its explicit capture path; Shell invocations additionally honor source paths.
 writeAll	.block
+	tst.l State.Options+Request.ArchiveBuild(a6)
+	bne.w writeLibraryOutput
 	tst.b State.MetadataOutput+metadata_output.Frame.ResolvedList(a6)
 	beq.w ordinary
 	bsr.w writeListing
@@ -260,11 +264,7 @@ sources
 	bsr.w writeFlatArtifact
 	bne.w bad
 sourceDescriptors
-	lea State.OutputCursor(a6), a0
-	lea State.ResolvedOutputs(a6), a1
-	move.l memory.Block.Pointer(a1), output_plan.Cursor.Records(a0)
-	move.l memory.Block.Used(a1), output_plan.Cursor.Bytes(a0)
-	clr.l output_plan.Cursor.Offset(a0)
+	bsr.w beginOutputs
 next
 	lea State.OutputCursor(a6), a0
 	jsr output_plan.next
@@ -273,14 +273,7 @@ next
 	tst.l d0
 	bne.w bad
 	move.w d1, State.SelectedOutputKind(a6)
-	lea State.OutputPath(a6), a3
-	move.l a3, State.SelectedOutputPath(a6)
-	move.l d3, d4
-copyPath
-	move.b (a2)+, (a3)+
-	subq.w #1, d4
-	bne.w copyPath
-	clr.b (a3)
+	bsr.w copyOutputPath
 	clr.l State.PrefixBytes(a6)
 	cmpi.w #output_plan.MAP, d1
 	beq.w mapArtifact
@@ -306,6 +299,29 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; writeAll
+
+beginOutputs	.block
+	lea State.OutputCursor(a6), a0
+	lea State.ResolvedOutputs(a6), a1
+	move.l memory.Block.Pointer(a1), output_plan.Cursor.Records(a0)
+	move.l memory.Block.Used(a1), output_plan.Cursor.Bytes(a0)
+	clr.l output_plan.Cursor.Offset(a0)
+	rts
+	.bend  ; beginOutputs
+
+copyOutputPath	.block
+	lea State.OutputPath(a6), a3
+	move.l a3, State.SelectedOutputPath(a6)
+	move.l d3, d4
+copyPath
+	move.b (a2)+, (a3)+
+	subq.w #1, d4
+	bne.w copyPath
+	clr.b (a3)
+	rts
+	.bend  ; copyOutputPath
+
+	.include "artifact_archive_build.i"
 
 	.include "artifact_providers.i"
 

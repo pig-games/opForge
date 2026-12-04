@@ -224,6 +224,8 @@ impl QualifiedReachabilityIndexes {
     }
 }
 
+pub use crate::binary_resources::ArchiveBuildRequest;
+
 impl Assembler {
     fn module_timing_profile_enabled() -> bool {
         static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -1200,6 +1202,12 @@ qualified_share={:.2}%",
             .as_ref()
             .map(|resources| resources.borrow().dependencies())
             .unwrap_or_default()
+    }
+
+    pub fn take_archive_build_request(&mut self) -> Option<ArchiveBuildRequest> {
+        self.binary_resources
+            .as_ref()
+            .and_then(|resources| resources.borrow_mut().pending_archive.take())
     }
 
     pub fn acquired_source_map(&self) -> Option<types::source_map::SourceMap> {

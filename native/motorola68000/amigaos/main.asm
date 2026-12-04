@@ -3,7 +3,7 @@
 	.cpu 68020
 	.use opforge.cli.entry as cli
 .ifdef OPFORGE_LINK_LIBOPFORGE
-	.linklib "libopforge.lib", assemble=opforge.assemble
+	.linklib "libopforge.lib" from "opforge.asm", assemble=opforge.assemble
 .else
 	.use opforge.assembler.driver (assemble)
 .ifdef OPFORGE_LINK_HUNK_SERVICES
@@ -32,5 +32,9 @@ start	.block
 	.align 4
 	.include "packages/catalog.i"
 	.endsection
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.output "build/opforge", format=hunk, sections=entry, code, front_code, data, bss
+.else
 	.output "build/opforge", format=hunk, sections=entry, code, data, bss
+.endif
 	.endmodule

@@ -201,17 +201,27 @@ sections available to its internal relocations. The
 [standalone caller](../crates/opforge-asm/tests/fixtures/native_assemble_caller.asm)
 shows initialization, callback use, failure handling and sequential calls.
 
-To link the Native CLI against the engine archive, build the CLI with:
+The Rust CLI can build the archive-linked Native CLI from the repository root
+in one command.
 
 ```sh
 cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
-  -I build -D OPFORGE_LINK_LIBOPFORGE
+  -M native/motorola68000/amigaos -I native/motorola68000/amigaos \
+  -I build -I native/motorola68000/libraries \
+  -D OPFORGE_LINK_LIBOPFORGE -D OPFORGE_BUILD_LIBOPFORGE
 ```
 
-This writes `build/opforge` with the engine and its Hunk services linked into
-the executable. To rebuild that configuration on AmigaOS, put
+The CLI's `.linklib` declaration uses `opforge.asm` to build
+`build/libopforge.lib` when the archive is missing. It then writes
+`build/opforge` with the engine and Hunk services linked into the executable.
+If the archive already exists, `-I build -D OPFORGE_LINK_LIBOPFORGE` suffices.
+To rebuild that configuration on AmigaOS with the prepared archive, put
 `libopforge.lib` alongside `src/main.asm` and run
-`opforge src -D OPFORGE_LINK_LIBOPFORGE`. Set
+`opforge src -D OPFORGE_LINK_LIBOPFORGE`. Use the Rust build above to produce
+the full engine archive for this self-build. Native cold builds of the full
+archive currently stop during source preparation, including on the expanded
+74 MiB FS-UAE profile. The 8 MiB self-build is verified with the archive present.
+Set
 `OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE` to the archive path to package
 and qualify this configuration with the compact self-host exporter.
 

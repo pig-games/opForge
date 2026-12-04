@@ -438,6 +438,21 @@ impl<'a> AsmLine<'a> {
                 *span,
             );
         };
+        let (producer, bindings) = match bindings {
+            [Expr::String(source, source_span), rest @ ..] => {
+                let Ok(source) = std::str::from_utf8(source) else {
+                    return self.failure_at_span(
+                        LineStatus::Error,
+                        AsmErrorKind::Directive,
+                        ".linklib producer path must be UTF-8",
+                        None,
+                        *source_span,
+                    );
+                };
+                (Some(source), rest)
+            }
+            _ => (None, bindings),
+        };
         let loaded = self
             .binary_resources
             .as_ref()
@@ -445,7 +460,7 @@ impl<'a> AsmLine<'a> {
             .and_then(|resources| {
                 resources
                     .borrow_mut()
-                    .load_asset(self.current_line_num, filename, "LINKLIB")
+                    .load_library(self.current_line_num, filename, producer)
             });
         let (path, bytes) = match loaded {
             Ok(archive) => archive,

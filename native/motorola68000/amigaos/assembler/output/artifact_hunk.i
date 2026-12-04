@@ -51,7 +51,16 @@ started
 	move.l #hunk_stream.next, output_io.Frame.Generator(a0)
 	lea State.HunkStream(a6), a2
 	move.l a2, output_io.Frame.Context(a0)
+	tst.l State.Options+Request.ArchiveBuild(a6)
+	bne.w publishNew
 	bsr.w transport
+	rts
+publishNew
+	move.l a6, -(sp)
+	movea.l State.Options+Request.DosBase(a6), a6
+	jsr output_io.writeIfMissing
+	movea.l (sp)+, a6
+	tst.l d0
 	rts
 bad
 	moveq #1, d0

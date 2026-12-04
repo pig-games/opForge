@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod active_include_tests;
+mod archive_build;
 mod io;
 mod processing;
 mod source_graph;
@@ -1087,6 +1088,7 @@ pub struct AssemblyPreparationRequest<'a> {
     pub source_provider: Option<&'a dyn SourceProvider>,
 }
 
+#[derive(Clone, Copy)]
 pub struct AssemblyExecutionRequest<'a> {
     pub root_path: &'a Path,
     pub input_base: &'a str,
@@ -1682,6 +1684,16 @@ pub fn run_assembly(request: AssemblyExecutionRequest<'_>) -> Result<AsmRunRepor
     let _target_callbacks = install_target_callback_audit(request.execution_mode)?;
     let _phase_profile = phase_profile::install_for_current_thread_if_enabled();
     let assembly_started_at = Instant::now();
+    let result = archive_build::run(request);
+    phase_profile::record_direct(PhaseBucket::AssemblyTotal, assembly_started_at.elapsed());
+    phase_profile::emit_summary_if_active();
+    result
+}
+
+fn run_assembly_once(
+    request: AssemblyExecutionRequest<'_>,
+    archive: Option<&mut archive_build::Attempt<'_>>,
+) -> Result<AsmRunReport, AsmRunError> {
     let fs_output_sink = FsOutputSink;
     let output_sink: &dyn OutputSink = request.output_sink.unwrap_or(&fs_output_sink);
     let effective_include_paths =
@@ -1710,7 +1722,7 @@ pub fn run_assembly(request: AssemblyExecutionRequest<'_>) -> Result<AsmRunRepor
     ) = prepared.into_parts();
     let expanded_lines = Arc::new(prepared_lines);
     let (cpu, registry, max_loop_iterations) = session.into_parts();
-    let result = run_assembly_with_prepared(
+    run_assembly_with_prepared(
         PreparedAssemblyRuntime {
             cpu,
             registry,
@@ -1727,10 +1739,8 @@ pub fn run_assembly(request: AssemblyExecutionRequest<'_>) -> Result<AsmRunRepor
         output_sink,
         request,
         None,
-    );
-    phase_profile::record_direct(PhaseBucket::AssemblyTotal, assembly_started_at.elapsed());
-    phase_profile::emit_summary_if_active();
-    result
+        archive,
+    )
 }
 
 pub fn run_prepared_assembly(
@@ -1794,6 +1804,7 @@ pub fn run_prepared_assembly(
             suppress_outputs: request.suppress_outputs,
         },
         Some(&mut *registry_guard),
+        None,
     );
     phase_profile::record_direct(PhaseBucket::AssemblyTotal, assembly_started_at.elapsed());
     phase_profile::emit_summary_if_active();
@@ -1824,6 +1835,7 @@ fn run_assembly_with_prepared(
     output_sink: &dyn OutputSink,
     request: AssemblyExecutionRequest<'_>,
     registry_slot: Option<&mut AsmRegistry>,
+    mut archive: Option<&mut archive_build::Attempt<'_>>,
 ) -> Result<AsmRunReport, AsmRunError> {
     let PreparedAssemblyRuntime {
         cpu,
@@ -1905,6 +1917,20 @@ fn run_assembly_with_prepared(
             report_lines.clone(),
         )
     })?;
+    if let Some(attempt) = archive.as_deref_mut() {
+        if let Some(missing) = assembler.take_archive_build_request() {
+            attempt.missing = Some(missing);
+            return Err(AsmRunError::new(
+                AsmError::new(
+                    AsmErrorKind::Io,
+                    "Static archive must be built before assembly",
+                    None,
+                ),
+                remap_diags(&mut assembler),
+                report_lines.clone(),
+            ));
+        }
+    }
     let output_plan = resolve_output_plan(OutputPlanningRequest {
         input_base: request.input_base,
         source_lines: &report_lines,
@@ -1925,7 +1951,12 @@ fn run_assembly_with_prepared(
         suppress_outputs: request.suppress_outputs,
     })?;
     let mut dependency_targets = output_plan.dependency_targets();
-    if !assembler.root_metadata.hunk_libraries.is_empty() && !request.suppress_outputs {
+    let building_archive = archive
+        .as_ref()
+        .is_some_and(|attempt| attempt.producer.is_some());
+    if !assembler.root_metadata.hunk_libraries.is_empty()
+        && (!request.suppress_outputs || building_archive)
+    {
         let requested_outputs = &assembler.root_metadata.linker_outputs;
         if output_plan.hex_path().is_some()
             || output_plan.srec_path().is_some()
@@ -2065,6 +2096,18 @@ fn run_assembly_with_prepared(
             report_lines.clone(),
             traces,
         ));
+    }
+
+    if let Some(dependency) = archive.and_then(|attempt| attempt.producer) {
+        archive_build::publish(
+            dependency,
+            &assembler.root_metadata.linker_outputs,
+            assembler.sections(),
+            request.out_dir,
+        )
+        .map_err(|error| {
+            AsmRunError::new(error, remap_diags(&mut assembler), report_lines.clone())
+        })?;
     }
 
     if let Some(hex_path) = output_plan.hex_path() {

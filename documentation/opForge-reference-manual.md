@@ -1289,6 +1289,27 @@ root such as `-I`. The linker selects members from the declared archives,
 searching for exports in declaration order. The Rust CLI's `--dependencies` option
 includes the archive files in the build rule.
 
+The optional `from` clause names a module that can produce a missing archive.
+
+```asm
+.linklib "lib/arith.lib" from "arith.asm" as arith
+```
+
+The assembler first searches for the archive as usual. On a miss, it resolves
+the producer source through the same file search and assembles it as a separate
+root. The producer must declare a `format=hunklib` output at one of the
+locations searched for the archive. For example, a producer assembled from the
+project directory can declare `.output "lib/arith.lib", format=hunklib, sections=code`.
+The assembler publishes that archive and resumes the caller. The producer's
+other output requests are skipped. The clause also works with the filename
+namespace shorthand and with explicit `local=export` bindings.
+
+An existing archive is reused even when the producer source has changed or is
+unavailable. Delete the archive or assemble the producer explicitly to refresh
+it. An invalid archive produces a diagnostic. The automatic producer build runs
+in ordinary filesystem assemblies. Prepared Rust API sessions and sessions with
+custom I/O can use the declaration with a prebuilt archive.
+
 Native accepts relative archive paths, including paths found through `-I`.
 Its limits are 127 declared symbol bindings, 16 emitted hunks, 1 MiB per
 input archive, and 1 MiB of initialized bytes across the linked sections.

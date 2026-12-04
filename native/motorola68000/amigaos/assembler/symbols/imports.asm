@@ -193,7 +193,11 @@ IMPORT_DYNAMIC_PUBLISH	.macro ownerArg, entrySlotArg, indexSlotArg, failureArg
 	movem.l (sp)+, d0-d1/a0-a1
 	bne.w .failureArg
 .endmacro
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=fresh/released import scratch. D0/CCR=status; other registers preserved.

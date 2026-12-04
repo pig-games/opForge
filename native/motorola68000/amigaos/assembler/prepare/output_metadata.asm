@@ -72,6 +72,7 @@ KEY_DIR = 7
 KEY_INCLUDE = 8
 KEY_DEBUG = 9
 KEY_MEMBERS = providers.KEY_MEMBERS
+KEY_EXPORTS = providers.KEY_EXPORTS
 EXPORT_REQUIRED_OPTIONS = (1<<KEY_DIR)+(1<<KEY_FORMAT)
 KeyEntry	.struct
 Offset	.word ?
@@ -109,7 +110,11 @@ Rhs	.res source.MAX_LINE
 Normalized	.res source.MAX_LINE
 	.endstruct
 WORK_BYTES = (Work.Normalized+source.MAX_LINE+3)&$fffffffc
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=borrowed Lexical,A1=scope,A2=literal-name binder,A3=member callback,
 ; A4=disjoint Draft,D1=section binding context. D0/status; others preserved.
@@ -247,6 +252,8 @@ option
 	beq.w sourceInfo
 	cmpi.l #KEY_MEMBERS, d1
 	beq.w members
+	cmpi.l #KEY_EXPORTS, d1
+	beq.w exports
 	bsr.w imageRange
 	bne.w bad
 	move.l d1, Draft.Options+source.FlatOutputOptions.Start(a5)
@@ -269,9 +276,13 @@ linesOnly
 	move.w #source.HUNK_DEBUG_LINE, Draft.Mode(a5)
 	bra.w advanced
 members
+	lea SectionsWord(pc), a1
+	bra.w policyWord
+exports
+	lea FirstWord(pc), a1
+policyWord
 	movea.l Work.Value(a6), a0
 	move.l Work.ValueBytes(a6), d0
-	lea SectionsWord(pc), a1
 	bsr.w wordEquals
 	bne.w bad
 	bra.w advanced
@@ -1216,7 +1227,7 @@ KeyWords
 	.byte KEY_FORMAT, 6, "format", KEY_SECTIONS, 8, "sections"
 	.byte KEY_CONTIGUOUS, 10, "contiguous", KEY_IMAGE, 5, "image"
 	.byte KEY_FILL, 4, "fill", KEY_LOAD, 8, "loadaddr", KEY_DEBUG, 5, "debug"
-	.byte KEY_MEMBERS, 7, "members", 0
+	.byte KEY_MEMBERS, 7, "members", KEY_EXPORTS, 7, "exports", 0
 ExportKeyWords
 	.byte KEY_DIR, 3, "dir", KEY_FORMAT, 6, "format", KEY_INCLUDE, 7, "include", 0
 BssWord	.byte "bss", 0
@@ -1227,6 +1238,7 @@ PublicWord	.byte "public", 0
 NoneWord	.byte "none", 0
 BinWord	.byte "bin", 0
 SectionsWord	.byte "sections", 0
+FirstWord	.byte "first", 0
 LineWord	.byte "line", 0
 FullWord	.byte "full", 0
 TrueWord	.byte "true", 0

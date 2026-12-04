@@ -72,7 +72,7 @@ pub(crate) fn validate_hunk_library_options(
         ));
     }
     for key in output.options.keys() {
-        if !matches!(key.as_str(), "sections" | "members") {
+        if !matches!(key.as_str(), "sections" | "members" | "exports") {
             return Err(ArtifactBuildError::new(
                 format!("format=hunklib does not support {key}"),
                 Some(output.path.clone()),
@@ -89,6 +89,17 @@ pub(crate) fn validate_hunk_library_options(
             Some(output.path.clone()),
         ));
     }
+    if output.option("exports").is_some()
+        && (output.option("members").is_some()
+            || !output
+                .option_text("exports")
+                .is_some_and(|mode| mode.eq_ignore_ascii_case("first")))
+    {
+        return Err(ArtifactBuildError::new(
+            "format=hunklib supports exports=first for a single archive member",
+            Some(&output.path),
+        ));
+    }
     if output.option_text_list("sections").is_none() {
         return Err(ArtifactBuildError::new(
             "format=hunklib requires explicit sections",
@@ -103,7 +114,12 @@ pub(crate) fn encode_hunk_library(
     view: OutputView<'_>,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     let split = output.option("members").is_some();
-    let input = collect_hunk_output_input(output, view.sections)?;
+    let mut input = collect_hunk_output_input(output, view.sections)?;
+    if output.option("exports").is_some() {
+        for section in input.segments.iter_mut().skip(1) {
+            section.symbols = None;
+        }
+    }
     let name = output.path.rsplit(['/', '\\', ':']).next().unwrap_or("");
     crate::output_hunk_library::build_hunk_library_payload(&input, name, split)
 }
@@ -114,6 +130,12 @@ pub(crate) fn validate_hunk_options(
     if output.option("members").is_some() {
         return Err(ArtifactBuildError::new(
             ".output members requires format=hunklib",
+            Some(&output.path),
+        ));
+    }
+    if output.option("exports").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output exports requires format=hunklib",
             Some(&output.path),
         ));
     }

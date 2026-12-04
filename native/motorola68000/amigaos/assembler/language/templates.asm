@@ -218,7 +218,11 @@ CALL_OPEN = 1; macro lexical scope opener is next
 CALL_BODY = 2; ordinary body records follow the opener/first labeled record
 CALL_CLOSE = 3; macro lexical scope closer is next
 CALL_DONE = 4; invocation has no remaining record
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.include "template_external.i"
 	.include "template_unavailable.i"
 	.priv

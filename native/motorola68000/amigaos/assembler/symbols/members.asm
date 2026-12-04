@@ -15,7 +15,11 @@ TOKEN_OPEN_BRACKET = tokenizer.KIND_OPEN_BRACKET
 TOKEN_CLOSE_BRACKET = tokenizer.KIND_CLOSE_BRACKET
 TOKEN_OPEN_BRACE = tokenizer.KIND_OPEN_BRACE
 TOKEN_CLOSE_BRACE = tokenizer.KIND_CLOSE_BRACE
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=writer.Frame,A1=current TKVM token,A2=validated package,A3=lookup callback.
 ; Lookup: A0/D0=bounded spelling,A1=writer context; D0=0 found/1 absent,

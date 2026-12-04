@@ -72,7 +72,11 @@ Settings	.long ?
 StagedBin	.res BIN_BYTES
 	.endstruct
 FRAME_BYTES = Frame.StagedBin+BIN_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=fresh Config. Zero-initialize without releasing storage. Registers kept.
 clear	.block

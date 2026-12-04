@@ -263,7 +263,11 @@ Node	.struct
 Entry	.long ?
 Next	.long ?
 	.endstruct
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=frontend Frame,A1=validated owned capture.Record. D0/CCR=statement
 ; status,D1=shared A8 role. Other registers preserved. Acquisition examines

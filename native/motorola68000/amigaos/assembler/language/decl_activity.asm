@@ -26,7 +26,11 @@ Open	.word ?
 Reserved	.word ?
 .endstruct
 STATE_BYTES = State.Reserved+2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state,A1=inventory,A2=context. D0/CCR=status; others preserved.
 ; Allocate two bounded numeric maps only for ordinary-loop global candidates.
 ; Published uses -1 unknown,0 inactive,record offset+1 active. Current is a

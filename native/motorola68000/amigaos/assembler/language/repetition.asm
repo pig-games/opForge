@@ -79,7 +79,11 @@ Slots	.res LIMIT*SLOT_BYTES
 	.endstruct
 SLOTS = State.Slots
 STATE_BYTES = State.Slots+LIMIT*SLOT_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=state,A1=inventory,A2=context,A3=records,D0=bytes. Initialize scoped
 ; replay ownership after preparation. D0/CCR=status; other registers preserved.

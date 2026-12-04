@@ -34,7 +34,11 @@ RightEnd	.long ?
 RightStart	.long ?
 	.endstruct
 PRODUCT_VIEW_BYTES = ProductView.RightStart+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0/A1=exact raw leaf span, A3/A4=bounded output.

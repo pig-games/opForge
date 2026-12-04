@@ -190,7 +190,7 @@ Imports: `amigaos.exec`, `amigaos.dos.interface`, `opforge.assembler.symbols.lex
 
 Source: `native/motorola68000/amigaos/assembler/prepare/frontend.asm`
 
-Entry: `captureStatementRole`. Static routines: 154. Possible imports: 57. Section declarations: `bss`, `code`, `data`, `bss`, `data`.
+Entry: `captureStatementRole`. Static routines: 154. Possible imports: 57. Section declarations: `bss`, `front_code`, `code`, `data`, `bss`, `data`.
 
 Literal include closure (10 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/prepare/frontend_fragment_req.i`, `native/motorola68000/amigaos/assembler/prepare/frontend_template_spelling.i`, `native/motorola68000/amigaos/assembler/prepare/frontend_occurrences.i`, `native/motorola68000/amigaos/assembler/language/statement_frontend.i`.
 
@@ -202,7 +202,7 @@ Imports: `opforge.assembler.prepare.output_metadata`, `opforge.assembler.prepare
 
 Source: `native/motorola68000/amigaos/assembler/prepare/prepare.asm`
 
-Entry: `line`. Static routines: 14. Possible imports: 12. Section declarations: `code`, `bss`.
+Entry: `line`. Static routines: 14. Possible imports: 12. Section declarations: `front_code`, `code`, `bss`.
 
 Literal include closure (0 files): (none).
 
@@ -226,7 +226,7 @@ Imports: `opforge.packages.format`, `opforge.assembler.symbols.scopes`, `opforge
 
 Source: `native/motorola68000/amigaos/assembler/prepare/expression.asm`
 
-Entry: `configure`. Static routines: 31. Possible imports: 14. Section declarations: `code`, `bss`.
+Entry: `configure`. Static routines: 31. Possible imports: 14. Section declarations: `front_code`, `code`, `bss`.
 
 Literal include closure (6 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`.
 
@@ -238,7 +238,7 @@ Imports: `opforge.vm.prvm.abi`, `opforge.vm.exprvm.runtime`, `opforge.assembler.
 
 Source: `native/motorola68000/amigaos/assembler/symbols/preparation_values.asm`
 
-Entry: `begin`. Static routines: 18. Possible imports: 6. Section declarations: `code`.
+Entry: `begin`. Static routines: 18. Possible imports: 6. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -250,7 +250,7 @@ Imports: `opforge.platform.memory`, `opforge.assembler.values.values`, `opforge.
 
 Source: `native/motorola68000/amigaos/assembler/symbols/imports.asm`
 
-Entry: `resolve`. Static routines: 84. Possible imports: 17. Section declarations: `code`, `data`.
+Entry: `resolve`. Static routines: 84. Possible imports: 17. Section declarations: `front_code`, `code`, `data`.
 
 Literal include closure (12 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/binding_telemetry.i`, `native/motorola68000/amigaos/debug/binding_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/symbols/import_dependencies.i`, `native/motorola68000/amigaos/assembler/symbols/imports_template_collisions.i`, `native/motorola68000/amigaos/assembler/symbols/import_routes.i`, `native/motorola68000/amigaos/assembler/language/template_exposure.i`, `native/motorola68000/amigaos/assembler/language/template_keys.i`, `native/motorola68000/amigaos/platform/copy_bytes.i`.
 
@@ -262,7 +262,7 @@ Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`,
 
 Source: `native/motorola68000/amigaos/assembler/prepare/data.asm`
 
-Entry: `check`. Static routines: 1. Possible imports: 8. Section declarations: `code`, `bss`.
+Entry: `check`. Static routines: 1. Possible imports: 8. Section declarations: `front_code`, `code`, `bss`.
 
 Literal include closure (0 files): (none).
 
@@ -322,7 +322,7 @@ Imports: `opforge.packages.format`, `opforge.assembler.source.records`, `opforge
 
 Source: `native/motorola68000/amigaos/assembler/source/control.asm`
 
-Entry: `begin`. Static routines: 21. Possible imports: 15. Section declarations: `code`.
+Entry: `begin`. Static routines: 21. Possible imports: 15. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -334,7 +334,7 @@ Imports: `opforge.assembler.symbols.preparation_values`, `opforge.assembler.prep
 
 Source: `native/motorola68000/amigaos/assembler/language/statement_execution.asm`
 
-Entry: `begin`. Static routines: 8. Possible imports: 12. Section declarations: `bss`, `code`.
+Entry: `begin`. Static routines: 8. Possible imports: 12. Section declarations: `bss`, `front_code`, `code`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/language/statement_exec_req.i`.
 
@@ -514,7 +514,7 @@ Imports: `amigaos.exec`, `amigaos.dos.interface`, `opforge.assembler.driver`, `o
 
 Source: `native/motorola68000/amigaos/assembler/symbols/lexical_store.asm`
 
-Entry: `configure`. Static routines: 30. Possible imports: 4. Section declarations: `code`.
+Entry: `configure`. Static routines: 30. Possible imports: 4. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -526,7 +526,7 @@ Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.ass
 
 Source: `native/motorola68000/amigaos/assembler/symbols/name_paths.asm`
 
-Entry: `resolveBelow`. Static routines: 22. Possible imports: 3. Section declarations: `code`.
+Entry: `resolveBelow`. Static routines: 22. Possible imports: 3. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -574,7 +574,7 @@ Imports: `amigaos.dos.interface`, `opforge.assembler.modules.configuration_progr
 
 Source: `native/motorola68000/amigaos/assembler/source/paths.asm`
 
-Entry: `resolve`. Static routines: 9. Possible imports: 0. Section declarations: `code`.
+Entry: `resolve`. Static routines: 9. Possible imports: 0. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -586,7 +586,7 @@ Imports: (none).
 
 Source: `native/motorola68000/amigaos/assembler/source/captures.asm`
 
-Entry: `append`. Static routines: 15. Possible imports: 4. Section declarations: `code`.
+Entry: `append`. Static routines: 15. Possible imports: 4. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -598,7 +598,7 @@ Imports: `opforge.assembler.source.capture`, `opforge.assembler.prepare.frontend
 
 Source: `native/motorola68000/amigaos/assembler/source/record_sink.asm`
 
-Entry: `append`. Static routines: 10. Possible imports: 6. Section declarations: `code`.
+Entry: `append`. Static routines: 10. Possible imports: 6. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
@@ -610,7 +610,7 @@ Imports: `opforge.assembler.prepare.frontend`, `opforge.platform.paged_store`, `
 
 Source: `native/motorola68000/amigaos/assembler/source/replay.asm`
 
-Entry: `span`. Static routines: 48. Possible imports: 14. Section declarations: `code`.
+Entry: `span`. Static routines: 48. Possible imports: 14. Section declarations: `front_code`, `code`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/assembler/source/replay_template_listing.i`.
 
@@ -634,7 +634,7 @@ Imports: `opforge.assembler.prepare.frontend`, `opforge.assembler.source.replay`
 
 Source: `native/motorola68000/amigaos/assembler/source/acquisition.asm`
 
-Entry: `readSelected`. Static routines: 58. Possible imports: 27. Section declarations: `code`, `data`.
+Entry: `readSelected`. Static routines: 58. Possible imports: 27. Section declarations: `front_code`, `code`, `data`.
 
 Literal include closure (12 files): `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_lifetime.i`, `native/motorola68000/amigaos/assembler/source/acquisition_scan.i`, `native/motorola68000/amigaos/assembler/source/acquisition_selected.i`, `native/motorola68000/amigaos/assembler/source/acquisition_configuration.i`, `native/motorola68000/amigaos/assembler/source/acquisition_reader.i`, `native/motorola68000/amigaos/assembler/source/acquisition_lookup.i`, `native/motorola68000/amigaos/assembler/source/acquisition_capture.i`, `native/motorola68000/amigaos/assembler/source/acquisition_selection.i`.
 
@@ -646,7 +646,7 @@ Imports: `opforge.assembler.source.captures`, `opforge.assembler.source.records`
 
 Source: `native/motorola68000/amigaos/assembler/source/program.asm`
 
-Entry: `run`. Static routines: 61. Possible imports: 19. Section declarations: `code`.
+Entry: `run`. Static routines: 61. Possible imports: 19. Section declarations: `front_code`, `code`.
 
 Literal include closure (5 files): `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_lifetime.i`, `native/motorola68000/amigaos/assembler/source/program_acquired_uses.i`, `native/motorola68000/amigaos/assembler/source/program_schedule.i`.
 
@@ -694,7 +694,7 @@ Imports: `opforge.vm.prvm.abi`, `opforge.vm.prvm.request`, `opforge.debug.runtim
 
 Source: `native/motorola68000/amigaos/assembler/prepare/operand_surface.asm`
 
-Entry: `line`. Static routines: 4. Possible imports: 6. Section declarations: `code`.
+Entry: `line`. Static routines: 4. Possible imports: 6. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 

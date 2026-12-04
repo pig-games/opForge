@@ -70,7 +70,11 @@ NAMESPACE_VALUE = 0
 NAMESPACE_TEMPLATE = 1
 ; Includes room for the terminator in preparation-only composition/copy buffers.
 NAME_BYTES = 256
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=packed records,D0=bytes,A1=checked reader context (normally lexical.State),
 ; A2=checked readEntry callback; D1=source ID base,D2=entry count. D0/CCR=status; other registers preserved.

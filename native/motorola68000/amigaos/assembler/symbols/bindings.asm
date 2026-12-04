@@ -12,7 +12,11 @@ CANDIDATE_BYTES = layout.CANDIDATE_HEADER_BYTES
 ACTIVE = activity.ACTIVE
 INACTIVE = activity.INACTIVE
 UNKNOWN = activity.UNKNOWN
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Owner,A1=owned immutable scope plans,D0=bytes. D0/CCR=status;
 ; other registers preserved. Only the scope exporter supplies this trusted input.
 ; Reuse an identical validated destination while symbol bounds remain sufficient.

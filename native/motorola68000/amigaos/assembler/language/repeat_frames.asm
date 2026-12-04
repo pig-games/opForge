@@ -45,7 +45,11 @@ Cells	.res cells.STATE_BYTES
 Graph	.res graph.FRAME_BYTES
 	.endstruct
 STATE_BYTES = State.Graph+graph.FRAME_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state,A1=prepared inventory,A2=context,A3=records,D0=bytes.
 ; Registers preserved; CCR unspecified. Existing storage must be released first.
 prepare	.block

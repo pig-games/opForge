@@ -6,7 +6,11 @@
 .use opforge.packages.format as package
 .use opforge.vm.tkvm.abi as tokens
 .pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+.section front_code, kind=code
+.else
 .section code, kind=code
+.endif
 ; A0=writer.Frame,A1=field token,A2=validated package,A3=dictionary lookup.
 ; Lookup ABI matches binary_members.bind. Return D0=0 syntax member/1 ordinary,
 ; D1=package field ID,D2=syntax role. Preserve D3-D7/A0-A6; no publication.

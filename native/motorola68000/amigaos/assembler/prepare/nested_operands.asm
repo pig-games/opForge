@@ -29,7 +29,11 @@ RAW_PAREN_OPEN = 14
 RAW_PAREN_CLOSE = 15
 SPAN_OUTER_COMMA_BIT = 2
 SPAN_GROUP_ONLY_BIT = 3
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0/A1=remaining raw line,A2=raw package header.
 ; A6=first complete operand end (before comma).

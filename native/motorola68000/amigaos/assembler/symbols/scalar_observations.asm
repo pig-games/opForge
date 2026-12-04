@@ -32,7 +32,11 @@ Changed	.word ?
 Reserved	.word ?
 .endstruct
 STATE_BYTES = State.Reserved+2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=zero-initialized state,A1=context. D0/CCR=status; others preserved.
 ; One 12-byte row per source ID, at most 768 KiB. Eligible IDs are global
 ; labels or readonly layout roots with an expression; selected-only, scoped,

@@ -32,7 +32,11 @@ MODE_FRAGMENTS = 1
 MODE_LAST_NAMED = 2
 FRAGMENTS_BIT = 0
 LAST_NAMED_BIT = 1
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Frame. D0/CCR=status, Frame.Used=payload bytes on success.
 ; Preserves other registers. All arena spans must belong to their selected plan.
 run	.block

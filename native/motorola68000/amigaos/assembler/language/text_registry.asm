@@ -6,7 +6,11 @@
 	.cpu 68020
 	.use opforge.assembler.language.text_layout as layout
 	.use opforge.platform.memory as memory
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State,D1=u16 identity. D0=status,A3=owned Entry or zero for builtin.
 ; Clobbers D4/A3. CCR reflects D0. Newest replacement definition wins.

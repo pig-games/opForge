@@ -9,7 +9,11 @@ OPEN = 14
 CLOSE = 15
 COMMA = 4
 NAME_MAX = 1
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0/A1=raw operand, A3/A4=bounded output. Preserve A1-A2/A4-A6,D1-D7.
 ; A0/A3 advance; D0/CCR=status. Preserve the outer scalar/tuple syntax while
 ; compiling its first scalar once; output is uncommitted caller scratch.

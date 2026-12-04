@@ -178,12 +178,28 @@ invocation per loaded instance. Attempts to enter it concurrently or from an
 observer return `BUSY`. The caller may use the same request and result records
 again after return.
 
-The
+### Static libopforge
+
+Build `libopforge.lib` and the standalone caller from the repository root.
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/libraries/opforge.asm \
+  -M native/motorola68000/amigaos -D OPFORGE_BUILD_LIBOPFORGE
+cargo run -p cli --bin opforge -- crates/opforge-asm/tests/fixtures/native_assemble_caller.asm \
+  -M native/motorola68000/amigaos -I native/motorola68000/amigaos -I build
+```
+
+The archive is written to `build/libopforge.lib`. Import the request definitions
+from `opforge.assembler.api` and bind the archive entry point with
+`.linklib "libopforge.lib", assemble=opforge.assemble`. The library uses the
+same register and state contract described above. Keep the target catalog and
+CPU support packages available to the calling program.
+
+The archive contains one member with an API section, two engine code sections,
+data, and BSS. `exports=first` exposes the API section and keeps the remaining
+sections available to its internal relocations. The
 [standalone caller](../crates/opforge-asm/tests/fixtures/native_assemble_caller.asm)
 shows initialization, callback use, failure handling and sequential calls.
-It links the engine from Native source modules. The current engine's code
-section exceeds the Hunk archive index's 16-bit longword size field, so this
-API is presently distributed in source form.
 
 ## Validation and performance records
 

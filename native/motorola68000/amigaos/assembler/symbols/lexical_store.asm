@@ -32,7 +32,11 @@ NAME_BUDGET = 65536; spelling payload only; entries remain resident through rele
 ; Leave space for configuration's other live owners on small systems. The
 ; adaptive pager can retain extra pages when there is spare Fast RAM.
 CONFIGURATION_NAME_BUDGET = 8*pager.PAGE_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=zero/live RAM State,A1=DOS,A2=scratch parent. D0/CCR=status; others kept.
 ; Attach text backing without changing prior lexical identities or bytes.

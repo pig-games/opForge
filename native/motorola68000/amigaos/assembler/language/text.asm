@@ -7,7 +7,11 @@
 	.use opforge.assembler.language.text_layout as layout
 	.use opforge.assembler.language.text_registry as registry
 	.use opforge.platform.memory as memory
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=zero-initialized State,D1/D2=canonical ASCII/PETSCII name IDs.
 ; D0=status; all other registers saved. IDs are registered by the tokenizer.

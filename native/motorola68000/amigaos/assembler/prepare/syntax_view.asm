@@ -24,7 +24,11 @@ SourceBytes	.long ?
 SpellingStart	.long ?
 .endstruct
 FRAME_BYTES = Frame.SpellingStart+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Frame. D0/CCR=status; other registers preserved. Used publishes only on
 ; success. Map has one u16 packed offset per original token boundary. Names
 ; retain lexical kind with dummy ordinal IDs; numbers use dummy zero values.

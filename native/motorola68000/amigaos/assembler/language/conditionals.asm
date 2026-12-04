@@ -66,7 +66,11 @@ Padding	.res 2
 DEFERRED_SLOT_BYTES = DeferredSlot.Padding+2
 DEFERRED_SLOT_SHIFT = 3
 SCRATCH_BYTES = DEFERRED_SLOTS+LIMIT*DEFERRED_SLOT_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=state. Start a strict semantic source with no open conditionals.
 begin	.block

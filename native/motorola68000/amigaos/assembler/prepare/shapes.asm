@@ -10,7 +10,11 @@ CLOSE_PAREN = 15
 PLUS = 18
 MINUS = 19
 DIVIDE = 22
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0/A1=bounded operand. D0=1 for one complete expression capsule.
 ; All other registers are preserved. This proves its root shape only; the

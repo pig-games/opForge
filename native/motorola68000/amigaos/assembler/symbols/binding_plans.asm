@@ -18,7 +18,11 @@ Block	.res memory.Block.Used+4
 Current	.long ?
 .endstruct
 STATE_BYTES = State.Current+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=State,D0=full origin ID. Begin one plan. Other registers preserved.
 start	.block
 	movem.l d1-d2/a1, -(sp)

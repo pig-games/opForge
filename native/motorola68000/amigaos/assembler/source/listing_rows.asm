@@ -76,7 +76,11 @@ Acquired	.res memory.Block.Used+4
 	.endstruct
 STATE_BYTES = State.Acquired+memory.Block.Used+4
 
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=State,A1=borrowed source,D0=bytes,D1=physical line,D2=start,D3=end.
 ; Append one display row, including blanks and empty ranges. Record intervals
 ; are half-open and nonoverlapping in display order. A failed append publishes

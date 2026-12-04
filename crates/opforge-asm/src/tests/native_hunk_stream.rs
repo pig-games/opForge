@@ -452,8 +452,9 @@ fn guest_debug_paths(hunk: &[u8], root: &Path) -> Vec<u8> {
 #[ignore = "requires FS-UAE and a current native executable"]
 fn native_hunk_library_matches_rust_fs_uae() {
     use crate::fs_uae_smoke::{
-        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliGuestFile,
-        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome, OpforgeNativeCliExpectedArtifact,
+        OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase,
+        OpforgeNativeCliProof,
     };
 
     const SOURCE: &str = concat!(
@@ -463,6 +464,7 @@ fn native_hunk_library_matches_rust_fs_uae() {
         ".section constants,kind=data\ntable .long 42\n.endsection\n",
         ".section workspace,kind=bss\n.pub\nscratch .res byte,4\n.endsection\n",
         ".output \"arith.lib\", format=hunklib, sections=support_code,constants,workspace\n",
+        ".output \"facade.lib\", format=hunklib, sections=support_code,constants,workspace, exports=first\n",
         ".endmodule\n",
     );
     let image =
@@ -476,6 +478,10 @@ fn native_hunk_library_matches_rust_fs_uae() {
     config.out_dir = Some(root.0.clone());
     run_with_validated_cli_with_context(&cli, &config).unwrap();
     let oracle = fs::read(root.0.join("arith.lib")).unwrap();
+    let facade = fs::read(root.0.join("facade.lib")).unwrap();
+    assert!(oracle.windows(13).any(|name| name == b"arith.scratch"));
+    assert!(!facade.windows(13).any(|name| name == b"arith.scratch"));
+    assert!(facade.windows(12).any(|name| name == b"arith.answer"));
 
     let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
     let files = [OpforgeNativeCliGuestFile {
@@ -492,6 +498,16 @@ fn native_hunk_library_matches_rust_fs_uae() {
             }),
     )
     .collect::<Vec<_>>();
+    let archives = [
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/arith.lib",
+            rust_oracle: &oracle,
+        },
+        OpforgeNativeCliExpectedArtifact {
+            relative_path: "Work/facade.lib",
+            rust_oracle: &facade,
+        },
+    ];
     let case = OpforgeNativeCliParityCase {
         name: "hunk-library",
         cpu_override: "68020",
@@ -500,10 +516,7 @@ fn native_hunk_library_matches_rust_fs_uae() {
         command_template: Some("Work:arith.asm -P Work:cpu-support --quiet"),
         package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
         extra_guest_files: &files,
-        proof: OpforgeNativeCliProof::ExactArtifact {
-            relative_path: "Work/arith.lib",
-            rust_oracle: &oracle,
-        },
+        proof: OpforgeNativeCliProof::ExactArtifacts(&archives),
     };
     let FsUaeSmokeOutcome::Completed { runs } =
         run_prebuilt_compact_cli_case_from_env(&workspace_root(), &case, &image).unwrap()

@@ -153,7 +153,11 @@ Result	.res RESULT_BYTES
 Configured	.long ?
 	.endstruct
 STATE_BYTES = State.Configured+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=initially-zero State,A1=Request. Snapshot options and own the same fixed
 ; IO/line/writer geometry as the driver. D0/CCR=status; other registers kept.

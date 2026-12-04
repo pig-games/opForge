@@ -10,7 +10,11 @@ NAME_MAX = 1
 COMMA = 4
 OPEN = 14
 CLOSE = 15
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0/A1=complete prepared operand, D0=expected arity (2/3, or 0 for either), D1=item index.

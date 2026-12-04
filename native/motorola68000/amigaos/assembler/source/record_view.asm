@@ -19,7 +19,11 @@ FRAME_BYTES = Frame.WindowPointer+4
 STATUS_OK = 0
 STATUS_BAD = 1
 STATUS_EOF = 2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=zero/live Frame,A1=borrowed buffer,D0=bytes. D0/CCR=status;
 ; other registers preserved. Release an existing lease, then clear cache.
 ; A nonempty buffer requires a nonzero pointer. Frame owns no payload allocation.

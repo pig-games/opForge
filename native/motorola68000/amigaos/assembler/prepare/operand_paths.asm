@@ -42,7 +42,11 @@ Geometry	.word ?  ; bit0 placement observation, bit1 epoch stability
 Stability	.word ?
 	.endstruct
 EVALUATION_BYTES = Evaluation.Stability+2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0/A1=exact prepared operand,A2=admitted package.Context,A4=Projection.

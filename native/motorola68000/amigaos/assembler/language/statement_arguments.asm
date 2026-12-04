@@ -49,7 +49,11 @@ Write	.res writer.FRAME_BYTES
 Record	.res writer.MAX_LINE
 	.endstruct
 LOCAL_BYTES = Local.Record+writer.MAX_LINE
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Frame. D0/CCR=status,D1=full spelling bytes,D2=packed bytes; others
 ; preserved. The live writer frame is exclusively borrowed while callbacks run,

@@ -26,7 +26,11 @@ NAME_LIMIT = ROW_COUNT*NAME_BYTES
 RESULT_EQUAL = 0
 RESULT_DIFFERENT = 1
 RESULT_INVALID = 2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=owned Snapshot. Release its exact-name bank and clear published counts.
 ; D0/CCR=status; other registers preserved. Safe for an empty snapshot.
 releaseSnapshot	.block

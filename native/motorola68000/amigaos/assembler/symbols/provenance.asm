@@ -66,7 +66,11 @@ STATE_BYTES = State.Branches+branches.STATE_BYTES
 	.priv
 Current	.res long, 1  ; synchronous proof callback; cleared before return
 	.endsection
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State,A1=bounded compiled records,D0=bytes,A2=scope,A3=package.
 ; Contiguous adapter for prepareView. D0/CCR=status; others preserved.

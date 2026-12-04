@@ -74,7 +74,11 @@ SourceFlags	.byte ?
 Tokens	.byte ?
 .endstruct
 HEADER_BYTES = Record.Tokens
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Frame. Append a variable-size record to Arena. Caller owns input views;
 ; they must not overlap destination storage. D0/CCR=status,D1=offset+1 handle.
 ; Other registers preserved. A failed record is never published in Arena.Used.

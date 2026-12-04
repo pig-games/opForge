@@ -16,7 +16,11 @@
 	.use opforge.vm.prvm.packed_text as textGrammar
 	.use opforge.vm.prvm.macro_runtime as textVm
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=valid writer record, A1=distinct 256-byte output, A2=validated package.
 ; Returns D0/CCR status, D1=record length (zero on failure). Other registers

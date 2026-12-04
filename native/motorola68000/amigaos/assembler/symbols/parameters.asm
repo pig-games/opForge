@@ -8,7 +8,11 @@
 	.use opforge.assembler.layout.dependencies as dependencies
 	.use opforge.vm.exprvm.runtime as runtime
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=Context with cleared symbol cells and a reset value owner.
 ; Parameters is a bounded table followed by immutable payload; compound offsets

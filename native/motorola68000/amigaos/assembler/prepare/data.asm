@@ -17,7 +17,11 @@ Result	.res 32
 Name	.res 4
 .endstruct
 FRAME_BYTES = Frame.Name+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=writer record,A1=package,A2=scope state. D0/CCR=status; others kept.
 ; Grammar stays in PRVM. Binding checks source IDs at this preparation point,
 ; before whole-source constant resolution can make a forward unit look known.

@@ -54,7 +54,11 @@ Aux1	.long ?
 Aux2	.long ?
 	.endstruct
 FRAME_BYTES = Frame.RecipeCount+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	; A0=zero-initialized arena or prior session. Release storage and reset usage.
 ; D0/CCR=zero; preserves other registers.
 begin	.block

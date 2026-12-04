@@ -7,7 +7,11 @@
 .use opforge.vm.tkvm.control as control
 .pub
 INVALID_PROGRAM = 6
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+.section front_code, kind=code
+.else
 .section code, kind=code
+.endif
 ; A0=validated immutable full BS53 capsule. D0/status,A1=bytecode,
 ; D1=bytecode bytes on success. The package owner validates before this call.
 ; CCR reflects D0; others preserved. Installs the same capsule's state table

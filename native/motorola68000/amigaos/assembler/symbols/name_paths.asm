@@ -43,7 +43,11 @@ Length	.long ?
 Fold	.long ?
 	.endstruct
 PARSE_BYTES = ParseFrame.Fold+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State,A1=DOS,A2=parent,D0=bounded text budget. D0/CCR=status.
 ; Names interned before attachment keep their IDs and text offsets.

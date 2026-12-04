@@ -67,7 +67,11 @@ Stack	.res syntax.BUILD_LIMIT*ITEM_BYTES
 WORK_BYTES = (Work.Stack+syntax.BUILD_LIMIT*ITEM_BYTES+3)&$fffffffc
 OP_SUBTRACT = 2
 OP_EQUAL = 13
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Frame over borrowed lexical rows. Output is bounded text scratch, disjoint
 ; from inputs. D0/status, other registers preserved. No syntax/binding decisions

@@ -106,7 +106,11 @@ BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
 VIEWS = BINDING_PLANS+plans.STATE_BYTES
 SCRATCH_BYTES = VIEWS+4
 	.include "scope_views.i"
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; One lexical-session owner, organized by responsibility below. These literal
 ; facets share this module, its private helpers and its current code section.

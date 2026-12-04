@@ -38,7 +38,11 @@ Spans	.res 2*EVENT_LIMIT*4
 .endstruct
 	.pub
 SCRATCH_BYTES = Work.Spans+2*EVENT_LIMIT*4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Frame. D0/CCR=status,D1=duplicate(0/1); other registers preserved.
 ; Lookup: A0=Context,D0/D1=packed start/end; D0=status,A1=borrow,D1=bytes.
 ; It preserves D2-D7/A0/A2-A6. Spelling borrows last through finish;

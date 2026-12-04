@@ -86,7 +86,11 @@ ViewCount	.long ?
 Label	.long ?
 	.endstruct
 LOCAL_BYTES = (Local.Label+4+3)&$fffffffc
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=zeroed State or prior completed session. D0/CCR=zero; others preserved.
 begin	.block

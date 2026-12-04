@@ -37,7 +37,11 @@ Spellings	.long ?  ; paired Block of exact source spelling bytes
 DiagnosticSpellings	.long ?  ; optional Block of diagnostic-only spelling rows
 	.endstruct
 STATE_BYTES = State.DiagnosticSpellings+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State with borrowed destinations configured. Begin a new provenance epoch;
 ; record bytes remain caller-owned. D0/CCR=0; other registers preserved.

@@ -15,7 +15,11 @@
 	.priv
 LAYOUT = 1
 OBSERVATION_FLAG = $100; register-only refresh role, never a source-record flag
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; Same inputs/outputs as execute. Provisional sizing refreshes a retained

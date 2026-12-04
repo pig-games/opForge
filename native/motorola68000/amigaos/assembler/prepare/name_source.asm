@@ -42,7 +42,11 @@ Tape	.res syntax.BUILD_LIMIT*syntax.SYNTAX_EVENT_BYTES
 Scratch	.res names.SCRATCH_BYTES
 .endstruct
 WORK_BYTES = (Work.Scratch+names.SCRATCH_BYTES+3)&$fffffffc
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; operand_surface visitor ABI. Capture offsets only; no parser runs while the
 ; source-form adapter's facet workspace is active. Missing maps remain unknown.

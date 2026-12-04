@@ -25,7 +25,11 @@ Storage	.res memory.Block.Used+4
 STATE_BYTES = State.Storage+memory.Block.Used+4
 OK = 0
 INVALID = 1
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state,D1=iteration count,D2=direct declaration count.
 ; Append (iterations+one saved enclosing frame) full cell rows.
 ; D0/CCR=status,D3=offset on success. Other registers preserved.

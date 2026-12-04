@@ -61,7 +61,11 @@ CLOSED_WORK_BYTES = ClosedWork.TextBase+4
 ClosedBusy	.res long, 1
 ClosedScratch	.res byte, CLOSED_WORK_BYTES
 	.endsection
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=ExportFrame. Copy one available closed facet and its selected plans.
 ; Numeric source identities remain for remapClosed; no source pointer survives.

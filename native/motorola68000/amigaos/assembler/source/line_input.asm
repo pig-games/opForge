@@ -21,7 +21,11 @@ Dos	.long ?
 	.endstruct
 SCRATCH_BYTES = State.Dos+4
 
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; Collect one physical line from a buffered DOS source. LF is consumed but not
 ; copied; CR remains in the output for the caller to handle. The caller owns all

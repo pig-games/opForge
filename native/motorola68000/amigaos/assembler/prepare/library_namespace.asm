@@ -26,7 +26,11 @@ Name	.res 12
 Archive	.res archive.FRAME_BYTES
 .endstruct
 LOCAL_BYTES = Local.Archive+archive.FRAME_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Request with resolved NUL path and identifier alias. D0/CCR=0 success,
 ; 1 transport/archive/allocation failure, or nonzero callback status. Others

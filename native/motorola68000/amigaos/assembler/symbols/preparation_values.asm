@@ -20,7 +20,11 @@ Expression	.res 256
 	.endstruct
 	.pub
 STATE_BYTES = State.Expression+256
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=fresh/released State. D0/CCR=status; others preserved.

@@ -71,7 +71,11 @@ NAMESPACE_VISIT_BYTES = NamespaceVisit.Declaration+4
 TAIL_DIRECTIVE_LENGTH = source.RECORD_HEADER_BYTES+abi.PackedDot.Name+source.NAME_TOKEN_BYTES-1
 PLACEMENT_SCRATCH_BYTES = (source.PLACE_RECORD_BYTES+1)&$fffffffe
 AUTHORED_TAIL_CREDIT_BIT = 8; replay-local flag above the capture's source byte
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State with borrowed Front/Captures/Origins/Sink and optional callbacks.
 ; Install actual-owner callback contexts. D0/CCR=status; other registers kept.

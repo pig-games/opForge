@@ -7,7 +7,11 @@
 	.use opforge.platform.memory as memory
 	.use opforge.vm.exprvm.runtime as runtime
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=session TextState or zero at cleanup. D0/CCR=0, others preserved.
 configure	.block
 	movem.l a0-a1, -(sp)

@@ -85,7 +85,11 @@ Selector	.res selector.STATE_BYTES
 	.endstruct
 LOCAL_BYTES = Local.Selector+selector.STATE_BYTES
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=State. Clear only borrowed query state; execution owns all scratch.
 ; D0/CCR=zero; others preserved. Name/Route are numeric result handles only.
 begin	.block

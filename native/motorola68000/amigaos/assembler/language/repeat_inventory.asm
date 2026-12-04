@@ -87,7 +87,11 @@ SCAN_FULL = 0
 SCAN_FLAT = 1
 SCAN_RELATIVE = 2
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state,A1=compiled records,D0=record bytes,A2=context,A3=MemberKeys.
 ; D0/CCR=status; other registers preserved. Build once after lexical binding.
 ; Direct declarations include nested blocks/namespaces, but a nested scoped

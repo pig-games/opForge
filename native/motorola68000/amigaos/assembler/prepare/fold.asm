@@ -13,7 +13,11 @@ ENTRY_BYTES = 4
 MAP_BYTES = 256
 SCRATCH_BYTES = MAP_BYTES+runtime.EXPRVM_STACK_CAPACITY*ENTRY_BYTES
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0/D0=compiler-validated canonical expression payload and length, including END (1..255).
 ; Returns D0/CCR=status (0=success, 1=failure), D1=compact payload length.
 ; Preserves D2-D7/A0-A6. Uses bounded temporary stack storage; no source access.

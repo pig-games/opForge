@@ -26,7 +26,11 @@ Reserved	.word ?
 Sources	.res claims.MAP_CAPACITY*4
 	.endstruct
 WORK_BYTES = (Work.Sources+claims.MAP_CAPACITY*4+3)&$fffffffc
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=completed sections.State,A1=scope,A2=zero/live claims.State,A3=record view.

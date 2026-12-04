@@ -27,7 +27,11 @@ Replacement	.res memory.Block.Used+4
 .endstruct
 STAGE_BYTES = Stage.Replacement+memory.Block.Used+4
 WORK_BYTES = STAGES*STAGE_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State,A1=Context,D0=new Count. Other registers kept; D0/CCR=status.
 ; Context.Owner is a live typed owner. Reserve all replacement storage before

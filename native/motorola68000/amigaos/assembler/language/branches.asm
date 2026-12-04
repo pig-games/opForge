@@ -41,7 +41,11 @@ Trace	.res trace.STATE_BYTES
 Slots	.res LIMIT*SLOT_BYTES
 	.endstruct
 STATE_BYTES = State.Slots+LIMIT*SLOT_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state,A1=loop state,A2=records,D0=guard policy.
 ; Begin a complete sizing/emission pass; per-sweep branch stacks reset separately.
 ; Registers preserved; CCR unspecified. Trace storage is enabled only after

@@ -29,7 +29,11 @@ Buffer	.res IO_BYTES
 	.endstruct
 STATE_BYTES = State.Buffer+IO_BYTES
 BLOCK_BYTES = memory.Block.Used+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=Frame with an open asset and PRVM-validated source record. Callback receives
 ; A0=packed record, D0=bytes, A1=Context, returns D0/CCR=status; preserves others.

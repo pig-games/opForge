@@ -25,7 +25,11 @@ ROWS = State.Used+2
 ARENA = ROWS+LIMIT*ROW_BYTES
 EXPLICIT_FILES = ARENA+ARENA_BYTES
 SCRATCH_BYTES = EXPLICIT_FILES+LIMIT*2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=caller-owned SCRATCH_BYTES. Reset the bounded index. D0/CCR=status.
 begin	.block

@@ -21,7 +21,11 @@ Next	.word ?
 ExactNext	.word ?
 	.endstruct
 NODE_BYTES = Node.ExactNext+2
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=zero-initialized state or a prior session. Release nodes and clear the
 ; count and all bucket heads/tails. D0/CCR=zero; other registers preserved.

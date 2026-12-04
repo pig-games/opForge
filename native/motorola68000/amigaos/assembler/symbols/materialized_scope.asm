@@ -20,7 +20,11 @@ Label	.word ?
 Index	.long ?
 .endstruct
 RECORD_BYTES = Record.Index+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=destination,D0=action,D1=label,D2=index,D3=source line.
 ; D0/CCR=status. Other registers preserved; no retained interior pointers.
 emit	.block

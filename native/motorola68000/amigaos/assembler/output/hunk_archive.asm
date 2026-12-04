@@ -694,6 +694,8 @@ externals
 reference
 	bsr.w longword
 	bne.w done
+	btst #0, d1  ; the linker patches external addends as aligned longwords
+	bne.w bad
 	bsr.w fixup
 	bne.w done
 	bsr.w addRecord
@@ -745,8 +747,6 @@ done
 fixup	.block
 	cmpi.l #3, Part.Kind(a4)
 	beq.w bad
-	btst #0, d1
-	bne.w bad
 	move.l d1, d0
 	addq.l #4, d0
 	bcs.w bad

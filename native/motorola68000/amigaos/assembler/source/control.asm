@@ -77,7 +77,11 @@ ActualIf	.long ?  ; optional A0=Front,A1/A2=guard,D2=line
 ActualMatch	.long ?  ; optional A0=Front,A1/A2=operand,D2=line,D3=selector/candidate/availability
 	.endstruct
 STATE_BYTES = State.ActualMatch+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=session, SourceControlContext=zero-initialized State. Reset its traversal.
 ; D0/CCR=0 success,1 missing context;

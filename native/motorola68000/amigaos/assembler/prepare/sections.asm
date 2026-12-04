@@ -73,7 +73,11 @@ CONTROL_PLACE = 4
 CONTROL_PACK = 5
 SAVED_OWNER_INPUT = 2; low word of D1 saved first by line
 BOUNDARY_LABEL_BYTES = source.RECORD_HEADER_BYTES+source.NAME_TOKEN_BYTES+1
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=State. Clear preparation-only section identities.
@@ -557,10 +561,7 @@ prepared
 	tst.l d0
 	bne.w bad
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
-	beq.w libraryScope
-	cmpi.w #source.HUNK_LIBRARY_SECTIONS, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
-	bne.w writeDraft
-libraryScope
+	blo.w writeDraft
 	movea.l d6, a0
 	movea.l State.OutputLexical(a0), a0
 	tst.w outputMetadata.Lexical.ModuleScope(a0)

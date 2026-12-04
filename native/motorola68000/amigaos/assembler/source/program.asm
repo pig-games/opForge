@@ -140,7 +140,11 @@ Path	.res PATH_BYTES
 Fib	.res dos.FIB_BYTES
 .endstruct
 DIRECTORY_BYTES = Directory.Fib+dos.FIB_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.include "program_acquired_uses.i"
 copy	.block
 	tst.l d0

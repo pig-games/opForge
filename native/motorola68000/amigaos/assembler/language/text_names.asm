@@ -9,7 +9,11 @@ STATUS_OVERFLOW = 2
 REPLACEMENT_FIRST = $ef
 REPLACEMENT_SECOND = $bf
 REPLACEMENT_LAST = $bd
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0/D0=input bytes, A1/D1=output/capacity, nonoverlapping buffers.
 ; D0=status,D1=normalized bytes; preserves D2-D7/A0-A6.
 ; No allocation or source-identifier lookup. Empty normalized names reject.

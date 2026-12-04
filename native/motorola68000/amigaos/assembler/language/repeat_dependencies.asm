@@ -8,7 +8,11 @@
 	.use opforge.packages.format as pkg
 	.use opforge.assembler.prepare.expression as expression
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=graph.Frame. Initialize only directly-owned declarations.
 ; D0/CCR=status,D1=scalar root count. Other registers preserved.
 ; Live values/availability are untouched, including pass-one final values.

@@ -46,7 +46,11 @@ Facets	.res abi.PRVM_OPERAND_SURFACE_MAX_TOKENS*abi.PRVM_TOKEN_RECORD_SIZE
 Staged	.res source.MAX_LINE
 	.endstruct
 WORK_BYTES = Work.Staged+source.MAX_LINE
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=mutable packed record,A1=validated package,D0=caller capacity bytes.
 ; D0/CCR=0 success,2 malformed/overflow. Other registers preserved.

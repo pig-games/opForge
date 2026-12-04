@@ -19,7 +19,11 @@ HintRow	.long ?  ; cached directory byte offset plus one
 HintOffset	.long ?  ; lowest offset proved by the ordered scan
 	.endstruct
 STATE_BYTES = State.HintOffset+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=State,D1=file,D2=derived binding. D0/CCR=status; others preserved.
 ; Commit a new empty numeric region. Descriptor borrows expire on append/newRegion.

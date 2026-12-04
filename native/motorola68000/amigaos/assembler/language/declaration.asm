@@ -13,7 +13,11 @@ Request	.res abi.PRVM_REQUEST_FRAME_SIZE
 Result	.res abi.PRVM_RESULT_RECORD_SIZE
 .endstruct
 FRAME_BYTES = Frame.Result+abi.PRVM_RESULT_RECORD_SIZE
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=writer record,A1=validated package. D0/CCR=status; other registers kept.
 ; Shrinks a matched declaration in place, retaining its source line and label.
 ; Run after template capture/expansion or configuration record selection, before

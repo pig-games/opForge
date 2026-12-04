@@ -22,7 +22,11 @@ Action	.long ?
 Identity	.long ?
 	.endstruct
 UPDATE_BYTES = UpdateFrame.Identity+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=name+mutable marker+compiled scalar,A1=end,A2=Context.
 ; D0/CCR=status; other registers preserved. Stores both signed64 words only

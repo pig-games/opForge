@@ -373,16 +373,17 @@ localRelocation
 	movea.l Frame.Current(a6), a0
 	move.l Member.First(a0), d1
 	add.l archive.Record.Target(a2), d1
-	moveq #0, d2
-	bra.w patch
+	move.l archive.Record.Value(a2), d0
+	bsr.w relocate.local
+	bra.w relocationStatus
 externalRelocation
 	movea.l archive.Record.Name(a2), a0
 	move.l archive.Record.NameBytes(a2), d0
 	bsr.w definition
 	bne.w invalidInput
-patch
 	move.l archive.Record.Value(a2), d0
 	bsr.w relocate
+relocationStatus
 	bne.w invalidInput
 recordNext
 	adda.l #archive.RECORD_BYTES, a2
@@ -713,6 +714,7 @@ done
 	.bend  ; ownPart
 ; A4=part,D0=offset,D1=global target,D2=definition value. Patch big-endian
 ; addend with wrapping addition; insert fixup by offset for hunk validation.
+; The local entry forwards a bounded archive relocation with its addend intact.
 ; Other registers preserved; D0/CCR=status.
 relocate	.block
 	movem.l d1-d7/a0-a3, -(sp)
@@ -726,6 +728,11 @@ relocate	.block
 	movea.l hunk.Part.Data(a4), a0
 	adda.l d3, a0
 	add.l d2, (a0)
+	bra.w insertFixup
+local
+	movem.l d1-d7/a0-a3, -(sp)
+	move.l d0, d3
+insertFixup
 	movea.l hunk.Part.Fixups(a4), a0
 	move.l hunk.Part.FixupCount(a4), d4
 	movea.l a0, a1

@@ -2,7 +2,7 @@
 	.module caller
 	.cpu 68020
 	.use opforge.assembler.api as api
-	.use opforge.assembler.driver as libopforge
+	.linklib "libopforge.lib", assemble=opforge.assemble
 	.section entry, kind=code
 	.pub
 start	.block
@@ -12,14 +12,14 @@ start	.block
 	move.l #Source, api.Request.SourcePath(a0)
 	move.l #FirstOutput, api.Request.OutputPath(a0)
 	move.l #Catalog, api.Request.Catalog(a0)
-	move.l (Catalog), api.Request.CatalogBytes(a0)
+	move.l Catalog, api.Request.CatalogBytes(a0)
 	move.l #PackageRoot, api.Request.PackageRoot(a0)
 	move.w #api.MODE_DISCOVERY, api.Request.Mode(a0)
 	move.w #api.OUTPUT_HUNK, api.Request.OutputKind(a0)
 	move.l #DiagnosticBytes, api.Request.Context(a0)
 	move.l #diagnostic, api.Request.Diagnostic(a0)
 	move.l #progress, api.Request.Progress(a0)
-	jsr libopforge.assemble
+	jsr assemble
 	cmpi.l #api.FAILED, d0
 	bne.w fail
 	cmpi.l #api.FAILED, api.Result.Status(a1)
@@ -36,7 +36,7 @@ start	.block
 	clr.l api.Request.PackagePath(a0)
 	move.l #Target, api.Request.Cpu(a0)
 	clr.l DiagnosticBytes
-	jsr libopforge.assemble
+	jsr assemble
 	bne.w firstStatus
 	tst.l api.Result.Status(a1)
 	bne.w firstResult
@@ -46,7 +46,7 @@ start	.block
 	bne.w firstDiagnostic
 
 	move.l #SecondOutput, api.Request.OutputPath(a0)
-	jsr libopforge.assemble
+	jsr assemble
 	bne.w secondStatus
 	tst.l api.Result.Status(a1)
 	bne.w secondResult
@@ -91,7 +91,7 @@ progress	.block
 	move.w #1, NestedSeen
 	lea Request, a0
 	lea NestedResult, a1
-	jsr libopforge.assemble
+	jsr assemble
 done
 	rts
 	.bend  ; progress
@@ -114,5 +114,5 @@ NestedResult	.res byte, api.RESULT_BYTES
 DiagnosticBytes	.res long, 1
 NestedSeen	.res word, 1
 	.endsection
-	.output "caller.hunk", format=hunk, sections=entry,code,data,bss
+	.output "caller.hunk", format=hunk, sections=entry, code, data, bss
 	.endmodule

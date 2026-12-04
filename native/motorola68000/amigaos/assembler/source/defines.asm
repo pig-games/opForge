@@ -3,7 +3,11 @@
 ; @opforge-owner: opforge.assembler.source.defines
 	.module opforge.assembler.source.defines
 	.cpu 68020
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=borrowed NUL-separated argument bytes, D0=extent (zero releases view).

@@ -16,6 +16,7 @@ KEY_IMAGE = 4
 KEY_FILL = 5
 KEY_LOAD = 6
 KEY_MEMBERS = 10
+KEY_EXPORTS = 11
 
 ; The preparation aggregate also carries geometry and map requests.
 GEOMETRY_NAMES = 1
@@ -41,6 +42,8 @@ plan	.block
 	beq.w library
 	btst #KEY_MEMBERS, d3
 	bne.w bad
+	btst #KEY_EXPORTS, d3
+	bne.w bad
 	cmpi.w #HUNK, d0
 	beq.w executable
 	tst.w d1
@@ -59,9 +62,16 @@ library
 	moveq #2, d0  ; format and sections
 	move.w #source.HUNK_LIBRARY_FORMAT, d1
 	btst #KEY_MEMBERS, d3
-	beq.w libraryKeys
+	beq.w exportPolicy
 	addq.l #1, d0
 	move.w #source.HUNK_LIBRARY_SECTIONS, d1
+exportPolicy
+	btst #KEY_EXPORTS, d3
+	beq.w libraryKeys
+	cmpi.w #source.HUNK_LIBRARY_FORMAT, d1
+	bne.w bad
+	addq.l #1, d0
+	move.w #source.HUNK_LIBRARY_FIRST_EXPORTS, d1
 libraryKeys
 	cmp.l d4, d0
 	bne.w bad
@@ -83,9 +93,7 @@ bad
 ; D0.w=packed mode. Return D0.l=metadata requirements; other registers preserved.
 requirements	.block
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, d0
-	beq.w exports
-	cmpi.w #source.HUNK_LIBRARY_SECTIONS, d0
-	beq.w exports
+	bhs.w exports
 	cmpi.w #source.HUNK_DEBUG_LINE, d0
 	beq.w lines
 	cmpi.w #source.HUNK_DEBUG_FULL, d0

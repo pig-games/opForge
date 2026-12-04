@@ -115,7 +115,11 @@ EmptyPackedMap	.word ?
 Formals	.res (templates.PARAM_LIMIT+1)*macroPlans.ROW_BYTES
 	.endstruct
 LOCAL_BYTES = Local.Formals+(templates.PARAM_LIMIT+1)*macroPlans.ROW_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0=State. Release rows/plans/keyword spelling, clearing all live handles.

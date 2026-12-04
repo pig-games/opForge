@@ -172,6 +172,12 @@ fn validate_flat(output: &LinkerOutputDirective) -> Result<(), ArtifactBuildErro
             Some(&output.path),
         ));
     }
+    if output.option("exports").is_some() {
+        return Err(ArtifactBuildError::new(
+            ".output exports requires format=hunklib",
+            Some(&output.path),
+        ));
+    }
     if output.option("debug").is_some() {
         return Err(ArtifactBuildError::new(
             ".output debug requires format=hunk",

@@ -29,7 +29,11 @@ Results	.res RESULT_BYTES
 Replacement	.res 256
 	.endstruct
 FRAME_BYTES = Frame.Replacement+256
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Frame. Stage the grammar and execute state effects before output filtering.
 ; D0=status; Frame.Action=zero for no match, otherwise grammar action.
 ; Preserves other registers; CCR reflects D0. Caller executes emit only if selected.

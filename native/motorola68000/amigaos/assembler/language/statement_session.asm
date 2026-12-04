@@ -72,7 +72,11 @@ Facets	.res facets.FRAME_BYTES
 Definition	.res statements.FRAME_BYTES
 	.endstruct
 LOCAL_BYTES = Local.Definition+statements.FRAME_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=zero-initialized or completed State. D0/CCR=zero; others preserved.
 ; Dynamic buffers are acquired only when a statement definition/body needs them.

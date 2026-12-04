@@ -71,7 +71,11 @@ High	.long ?
 Low	.long ?
 	.endstruct
 NUMBER_VALUE_BYTES = NumberValue.Low+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=caller-owned Frame. D0/CCR=statement status; other registers preserved.
 ; Counts are rows; all capacities/extents are bytes. At most TOKEN_LIMIT rows.

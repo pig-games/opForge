@@ -13,7 +13,11 @@ State	.struct
 Buffer	.res memory.Block.Used+4
 .endstruct
 STATE_BYTES = memory.Block.Used+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=State,A1=inventory,A2=context,D0=headeroffset,D1=startPC,D2=startSection.
 ; D0/CCR=status,D3=recordoffset on success; others preserved. Temporary cells
 ; use one owned buffer; descriptors retain only numeric keys and arena offsets.

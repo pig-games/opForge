@@ -13,7 +13,11 @@
 	.use opforge.vm.prvm.abi as abi
 	.include "../../debug/memory_telemetry.i"
 	.pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=graph.Frame initialized for the live iteration; Branch is the selected
 ; .if/.elseif/.else control offset. Activate directly owned constants until the
 ; next sibling control. Nested branches remain dormant until PRVM selects them.

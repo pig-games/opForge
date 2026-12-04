@@ -32,7 +32,11 @@ KEY_STRUCT = 20
 KEY_ENDSTRUCT = 21
 KEY_DB = 22
 KEY_DW = 23
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=state. D0/CCR=status; other registers preserved.
 begin	.block
 	clr.w State.Active(a0)

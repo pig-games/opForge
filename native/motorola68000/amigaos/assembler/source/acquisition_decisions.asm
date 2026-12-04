@@ -19,7 +19,11 @@ Value	.long ?
 Bytes	.long ?
 	.endstruct
 ROW_BYTES = Row.Bytes+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=Block,A1/A2=compiled guard outside Block. D0=record offset,
 ; D1=truth or match scalar,D2=line,D3=iteration,D4=origin,D5=guard kind.
 ; D0/CCR=status. Preserve other registers and commit only a complete row.

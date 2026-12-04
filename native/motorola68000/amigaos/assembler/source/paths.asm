@@ -16,7 +16,11 @@ Roots	.long ?  ; borrowed count * CAPACITY-byte root table, valid for this call
 Count	.long ?
 	.endstruct
 REQUEST_BYTES = Request.Count+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 ; A0=NUL source path,A1=CAPACITY-byte destination. D0/CCR=0 parent found,
 ; 1 invalid or no separator. Other registers preserved. No filesystem access.
 

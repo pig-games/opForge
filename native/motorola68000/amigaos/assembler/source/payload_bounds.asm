@@ -5,7 +5,11 @@
 .use opforge.assembler.source.records as source
 .use opforge.vm.prvm.abi as abi
 .pub
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+.section front_code, kind=code
+.else
 .section code, kind=code
+.endif
 ; A0=complete wrapper28,A1=exact end. D0/status; success A0=label prefix,
 ; A2=complete inner output record (A1 remains its exact end). Other registers
 ; preserved. Failure leaves both output pointers unchanged.

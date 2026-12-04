@@ -57,7 +57,11 @@ Provenance	.long ?
 	.endstruct
 FRAME_BYTES = Frame.Provenance+4
 EXPRESSION_POLICY = Frame.Reserved
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; Install validated package grammar and session-owned transient workspace.
 ; A0/D0=program/bytes, A1/D1=workspace/bytes. D0/CCR=0; others preserved.

@@ -123,6 +123,7 @@ HUNK_DEBUG_LINE = $12
 HUNK_DEBUG_FULL = $22
 HUNK_LIBRARY_FORMAT = $32
 HUNK_LIBRARY_SECTIONS = $42
+HUNK_LIBRARY_FIRST_EXPORTS = $52
 LAYOUT_FLAT_OUTPUT = 21
 LAYOUT_OUTPUT_EXPRESSION = 27
 LAYOUT_LABELED_OUTPUT = 28
@@ -339,7 +340,11 @@ Length	.long ?
 	.endstruct
 TOKEN_BYTES = Token.Length+4
 
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=Frame, whose input/output storage must not overlap. Tokens are native
 ; 20-byte TKVM records; Count records must fit TokenBytes. SourceLine is u16.

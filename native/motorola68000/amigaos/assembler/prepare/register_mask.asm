@@ -5,7 +5,11 @@
 	.include "../../debug/telemetry_macros.i"
 	.use opforge.packages.format as pkg
 	.use opforge.vm.prvm.abi as abi
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 
 ; A0/A1=list bounds,A4=bounded mask projection,A5=admitted BSP package.

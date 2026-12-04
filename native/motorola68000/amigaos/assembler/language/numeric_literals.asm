@@ -3,7 +3,11 @@
 	.module opforge.assembler.language.numeric_literals
 	.cpu 68020
 	.use opforge.vm.tkvm.runtime as tokenizer
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=exact literal spelling,D0=bytes. D0/CCR=0 success,1 malformed/range;
 ; D1=u32 on success, zero on failure. Other registers preserved.

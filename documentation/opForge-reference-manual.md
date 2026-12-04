@@ -1237,6 +1237,15 @@ pull in those members at link time. Helpers, data, and BSS can remain private
 in source. Keep code that relies on fall-through or on fixed relative offsets
 in the same section.
 
+For a single archive member, use `exports=first` to publish public address
+labels from the first listed section. Code, data, and BSS in the other listed
+sections remain in the member, with their relocation targets available to the
+entire library. Put the public entry points in the first section.
+
+```asm
+.output "build/api.lib", format=hunklib, sections=entry,implementation,data, exports=first
+```
+
 References must resolve during assembly and relocation targets must belong
 to the selected sections. The Hunk index uses 16-bit longword counts and
 member offsets, and 16-bit byte offsets for label definitions. Section

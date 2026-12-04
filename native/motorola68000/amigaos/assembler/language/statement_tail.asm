@@ -48,7 +48,11 @@ Budget	.long ?
 Required	.long ?
 .endstruct
 LOCAL_BYTES = Local.Required+4
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+.section front_code, kind=code
+.else
 .section code, kind=code
+.endif
 .pub
 ; A0=zero-initialized/prior State; begin releases prior ownership.
 ; D0/CCR=abi.OK; other registers preserved.

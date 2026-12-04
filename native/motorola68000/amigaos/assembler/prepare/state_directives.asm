@@ -28,7 +28,11 @@ Text	.res projection.TEXT_LIMIT
 	.endstruct
 WORK_BYTES = (Work.Text+projection.TEXT_LIMIT+3)&$fffffffc
 
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=borrowed Lexical, A1=disjoint raw output, A2=validated package,
 ; A3=contextual spelling lookup, A4=lookup context. D0=prefix bytes through

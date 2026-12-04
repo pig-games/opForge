@@ -95,9 +95,13 @@ fn kind_memory(word: u32) -> Result<(SectionKind, HunkMemoryType), ArtifactBuild
     Ok((kind, memory))
 }
 
-fn fixup_offset(section: &HunkInputSection<'_>, offset: u32) -> Result<(), ArtifactBuildError> {
+fn fixup_offset(
+    section: &HunkInputSection<'_>,
+    offset: u32,
+    external: bool,
+) -> Result<(), ArtifactBuildError> {
     if section.kind == SectionKind::Bss
-        || offset & 1 != 0
+        || (external && offset & 1 != 0)
         || offset.checked_add(4).is_none_or(|end| end > section.size)
     {
         return Err(invalid(
@@ -149,7 +153,9 @@ fn section<'a>(
                 }
                 for _ in 0..count {
                     let offset = r.u32()?;
-                    fixup_offset(&result, offset)?;
+                    // The linker preserves the addend and forwards this
+                    // section-relative field to the Hunk loader.
+                    fixup_offset(&result, offset, false)?;
                     result.relocations.push((offset, target));
                 }
             },
@@ -176,7 +182,7 @@ fn section<'a>(
                         }
                         for _ in 0..count {
                             let offset = r.u32()?;
-                            fixup_offset(&result, offset)?;
+                            fixup_offset(&result, offset, true)?;
                             result.references.push((offset, name));
                         }
                     }
@@ -431,6 +437,20 @@ mod tests {
             data.push(0x3f2);
             assert!(read_object(&words(&data)).is_err());
         }
+    }
+
+    #[test]
+    fn unaligned_internal_fixups_pass_through_but_external_addends_require_alignment() {
+        let internal = words(&[0x3e7, 0, 0x3e9, 2, 0, 0, 0x3ec, 1, 0, 1, 0, 0x3f2]);
+        assert_eq!(
+            read_object(&internal).unwrap().sections[0].relocations,
+            [(1, 0)]
+        );
+
+        let external = words(&[
+            0x3e7, 0, 0x3e9, 2, 0, 0, 0x3ef, 0x81000001, 0x66000000, 1, 1, 0, 0x3f2,
+        ]);
+        assert!(read_object(&external).is_err());
     }
 
     #[test]

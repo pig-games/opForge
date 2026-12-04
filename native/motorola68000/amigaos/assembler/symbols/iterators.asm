@@ -22,7 +22,11 @@ Depth	.word ?
 Slots	.res SLOTS_BYTES
 	.endstruct
 STATE_BYTES = State.Slots+SLOTS_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 
 ; A0=state. Reset the lexical overlay; no clobbers.
 begin	.block

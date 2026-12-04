@@ -10,7 +10,11 @@
 	.use opforge.assembler.source.records as source
 	.priv
 ALLOWED_FLAGS = (1<<bindings.DECLARED_BIT)+bindings.LABEL_VALUE+bindings.REFERENCED+bindings.OPTIONAL_REFERENCED
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=frontend, A1=packed record range, D0=bytes, D1=pinned symbol count.
 ; D0/CCR=status; other registers preserved. Copy each record into bounded

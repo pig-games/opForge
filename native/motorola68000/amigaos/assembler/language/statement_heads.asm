@@ -37,7 +37,11 @@ VIEWS = 0
 NAMES = VIEWS+HEAD_LIMIT*abi.TOKEN_BYTES
 REQUEST = NAMES+HEAD_LIMIT*abi.IDENTITY_BYTES
 LOCAL_BYTES = REQUEST+abi.HEAD_FRAME_BYTES
+.ifdef OPFORGE_BUILD_LIBOPFORGE
+	.section front_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
 ; A0=validated capsule,A1=caller-owned Cache. D0/CCR=status; other registers
 ; preserved. Resolve both package-owned head spellings once, not for every line.

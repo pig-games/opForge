@@ -41,6 +41,9 @@
   `format=hunk` to generate an AmigaOS runtime library's Resident section
   and lifecycle vectors. The generic `prepare=` option runs a source segment
   and prepends its generated section to the output.
+- Build `opforge.library` for AmigaOS programs that call the Native assembler
+  through Exec's `OpenLibrary`. Its `assemble` vector uses the same request
+  and result records as `libopforge.lib`.
 
 ## AmigaOS source modules
 

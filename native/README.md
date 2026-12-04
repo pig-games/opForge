@@ -231,6 +231,34 @@ The CLI's incremental objects and validity markers are in `build/ofm`.
 Set `OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE` to the archive path to package
 and qualify this configuration with the compact self-host exporter.
 
+### Runtime opforge.library
+
+Build the AmigaOS runtime library from the repository root.
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/libraries/opforge_library.asm \
+  -M native/motorola68000/amigaos -M native/motorola68000/libraries \
+  -M support/amigaos -I native/motorola68000/amigaos -I support/amigaos
+```
+
+This writes `opforge.library` for a 68020 or later. The source's `prepare=`
+hook generates the Resident section and Exec lifecycle vectors. Install the
+file in `LIBS:` or pass its full path to `OpenLibrary`. The library's initial
+version is 1.0.
+
+Import `opforge.library.interface` for `VERSION` and `ASSEMBLE`. Open the library
+with `VERSION` as the minimum version, put the returned base in `A6`, and call
+`jsr library.ASSEMBLE(a6)` with the request in `A0` and result in `A1`.
+`ASSEMBLE` is the first custom vector at `-30`. The same request, result, callback,
+catalog, and CPU package contract applies. All opens share one engine instance.
+An overlapping call returns `BUSY`. Close the base with `CloseLibrary` when
+the caller is finished.
+
+The [Shell caller](../crates/opforge-asm/tests/fixtures/native_assemble_caller.asm)
+selects the runtime library with `-D OPFORGE_USE_DYNAMIC_LIBRARY`. The parity
+test builds both callers, loads `Work:opforge.library` through Exec, and compares
+their Hunk and BIN files with a live Rust assembly of the same input.
+
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and

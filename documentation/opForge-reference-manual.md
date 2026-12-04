@@ -1404,6 +1404,9 @@ Select a library module as a build root to emit its `.library`. The Rust CLI
 can assemble the library and its caller in one invocation by selecting both
 roots with `-i`. The caller opens the separate file at runtime.
 
+Native opForge uses this mechanism for [`opforge.library`](../native/README.md#runtime-opforgelibrary),
+which exposes the assembler request and result API to AmigaOS programs.
+
 The Rust and Native assemblers can attach debugger information to a Hunk executable.
 
 ```asm

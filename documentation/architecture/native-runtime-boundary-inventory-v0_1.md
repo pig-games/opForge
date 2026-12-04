@@ -502,13 +502,13 @@ Imports: `opforge.debug.runtime_profile`.
 
 Source: `native/motorola68000/amigaos/cli/entry.asm`
 
-Entry: `start`. Static routines: 2. Possible imports: 8. Section declarations: `code`, `data`, `bss`.
+Entry: `start`. Static routines: 2. Possible imports: 7. Section declarations: `code`, `data`, `bss`.
 
 Literal include closure (0 files): (none).
 
 Routines: `start`, `closeDos`.
 
-Imports: `amigaos.exec`, `amigaos.dos.interface`, `opforge.assembler.driver`, `opforge.assembler.api`, `opforge.cli.progress`, `opforge.cli.arguments`, `opforge.cli.input`, `opforge.cli.target`.
+Imports: `amigaos.exec`, `amigaos.dos.interface`, `opforge.assembler.api`, `opforge.cli.progress`, `opforge.cli.arguments`, `opforge.cli.input`, `opforge.cli.target`.
 
 ## `opforge.assembler.symbols.lexical_store`
 

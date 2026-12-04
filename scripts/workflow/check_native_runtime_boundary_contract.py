@@ -38,7 +38,7 @@ ASSEMBLER_IMPORTS = {
 # property. The loader's possible debug dependency comes from its gated include.
 OWNER_IMPORTS = {
     f"{NATIVE_ROOT}/cli/entry.asm": frozenset({
-        "opforge.assembler.driver", "opforge.assembler.api", "opforge.cli.progress",
+        "opforge.assembler.api", "opforge.cli.progress",
         "opforge.cli.arguments", "opforge.cli.input", "opforge.cli.target",
         "amigaos.exec", "amigaos.dos.interface",
     }),

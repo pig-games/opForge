@@ -201,6 +201,20 @@ sections available to its internal relocations. The
 [standalone caller](../crates/opforge-asm/tests/fixtures/native_assemble_caller.asm)
 shows initialization, callback use, failure handling and sequential calls.
 
+To link the Native CLI against the engine archive, build the CLI with:
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
+  -I build -D OPFORGE_LINK_LIBOPFORGE
+```
+
+This writes `build/opforge` with the engine and its Hunk services linked into
+the executable. To rebuild that configuration on AmigaOS, put
+`libopforge.lib` alongside `src/main.asm` and run
+`opforge src -D OPFORGE_LINK_LIBOPFORGE`. Set
+`OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE` to the archive path to package
+and qualify this configuration with the compact self-host exporter.
+
 ## Validation and performance records
 
 The full self-host commands are `opforge src --rebuild` for a cold build and

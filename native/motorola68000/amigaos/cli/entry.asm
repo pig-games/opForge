@@ -4,7 +4,6 @@
 	.cpu 68020
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
-	.use opforge.assembler.driver as app
 	.use opforge.assembler.api as api
 	.use opforge.cli.progress as progress
 	.use opforge.cli.arguments as args
@@ -15,11 +14,12 @@ AFF_68080 = 1<<10
 .endif
 	.section code, kind=code
 	.pub
-; Shell entry: A0=checked catalog image; D0=AmigaDOS exit code.
-; Preserves D2-D7/A2-A6. The composition root retains the catalog throughout.
+; A0=checked catalog image, A1=assemble entry point with the public API ABI.
+; D0=AmigaDOS exit code; preserves D2-D7/A2-A6.
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
 	move.l a0, CatalogPointer
+	move.l a1, AssembleEntry
 	lea DosName, a1
 	moveq #36, d0
 	.exec.openLibrary
@@ -138,7 +138,8 @@ callAssembler
 	bsr.w closeDos
 	lea Config, a0
 	lea Result, a1
-	jsr app.assemble
+	movea.l AssembleEntry, a2
+	jsr (a2)
 	beq.w done
 	bra.w unavailable
 help
@@ -220,6 +221,7 @@ TargetError	.byte "opforge: cannot select initial target from root preamble", 10
 	.align 4
 DosBase	.res long, 1
 CatalogPointer	.res long, 1
+AssembleEntry	.res long, 1
 Config	.res byte, api.REQUEST_BYTES
 Result	.res byte, api.RESULT_BYTES
 Progress	.res byte, progress.SESSION_BYTES

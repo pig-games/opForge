@@ -3,7 +3,8 @@
 //! export_compact_self_host_bundle -- --ignored --nocapture --test-threads=1
 //! Ships the native package tree. Self-host defaults to the external 68020 files. Set
 //! OPFORGE_COMPACT_EXPORT_NATIVE=1 for fresh full native qualification.
-//! OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE supplies the static link input.
+//! OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE supplies the static engine.
+//! OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE supplies just the Hunk services.
 use super::*;
 use crate::fs_uae_smoke::{
     run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliExpectedArtifact,
@@ -153,17 +154,32 @@ fn export_bundle(failure_capture: bool) {
     let scratch = create_artifact_dir(&workspace, "compact-self-host-export").unwrap();
     let cleanup = EphemeralArtifactDir(scratch.clone());
     let dependencies = scratch.join("dependencies.d");
-    let hunk_services =
-        std::env::var_os("OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE").map(|input| {
-            let archive = scratch.join("opforge-hunk.lib");
-            fs::copy(input, &archive).expect("stage Hunk services archive");
-            archive
-        });
-    let release_defines = if hunk_services.is_some() {
-        vec!["OPFORGE_LINK_HUNK_SERVICES".to_owned()]
-    } else {
-        Vec::new()
-    };
+    // Match the product composition's preference for the whole engine archive.
+    let static_archive = [
+        (
+            "OPFORGE_COMPACT_EXPORT_LIBOPFORGE_ARCHIVE",
+            "libopforge.lib",
+            "OPFORGE_LINK_LIBOPFORGE",
+            "engine_archive",
+        ),
+        (
+            "OPFORGE_COMPACT_EXPORT_HUNK_SERVICES_ARCHIVE",
+            "opforge-hunk.lib",
+            "OPFORGE_LINK_HUNK_SERVICES",
+            "hunk_services_archive",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(option, filename, define, origin)| {
+        let input = std::env::var_os(option)?;
+        let staged = scratch.join(filename);
+        fs::copy(input, &staged).expect("stage static archive");
+        Some((staged, filename, define, origin))
+    });
+    let release_defines = static_archive
+        .iter()
+        .map(|(_, _, define, _)| (*define).to_owned())
+        .collect::<Vec<_>>();
     let instrumented = std::env::var("OPFORGE_COMPACT_EXPORT_INSTRUMENTED").as_deref() == Ok("1");
     let selection = |name| match std::env::var(name) {
         Err(std::env::VarError::NotPresent) => None,
@@ -207,7 +223,7 @@ fn export_bundle(failure_capture: bool) {
             source_root.to_string_lossy().into_owned(),
         ]);
     }
-    if hunk_services.is_some() {
+    if static_archive.is_some() {
         args.extend(["-I".into(), scratch.to_string_lossy().into_owned()]);
     }
     let cli = Cli::parse_from(args.clone());
@@ -222,10 +238,10 @@ fn export_bundle(failure_capture: bool) {
     });
     let oracle = fs::read(scratch.join("build/opforge")).unwrap();
     let allocation = hunk::allocation(&oracle).expect("strict release Hunk allocation");
-    if hunk_services.is_some() {
+    if static_archive.is_some() {
         assert!(
             allocation.segments > 4,
-            "expected linked Hunk services members"
+            "expected linked static archive sections"
         );
     }
     let dependency_text = fs::read_to_string(&dependencies).unwrap();
@@ -359,8 +375,12 @@ fn export_bundle(failure_capture: bool) {
             .split_whitespace()
             .map(|name| {
                 let path = PathBuf::from(name);
-                let (logical, origin) = if hunk_services.as_ref() == Some(&path) {
-                    (PathBuf::from("opforge-hunk.lib"), "hunk_services_archive")
+                let (logical, origin) = if let Some((_, filename, _, origin)) = static_archive
+                    .as_ref()
+                    .filter(|(candidate, filename, _, _)| {
+                        *candidate == path || path == source_root.join(filename)
+                    }) {
+                    (PathBuf::from(filename), *origin)
                 } else if let Some(build) = package_build.as_ref().filter(|_| output_embedded) {
                     if path == build.cli_source_path {
                         (PathBuf::from(ENTRY), "configured_entry")
@@ -399,6 +419,15 @@ fn export_bundle(failure_capture: bool) {
             })
             .collect::<Vec<_>>();
     sources.sort_by(|left, right| left.0.cmp(&right.0));
+    if let Some((archive, filename, _, _)) = &static_archive {
+        let expected = fs::read(archive).unwrap();
+        assert!(
+            sources.iter().any(|(logical, _, bytes, _)| {
+                logical == Path::new(filename) && *bytes == expected
+            }),
+            "selected archive must match the configured static link input"
+        );
+    }
     assert!(sources
         .iter()
         .any(|(logical, _, _, _)| logical == Path::new(ENTRY)));

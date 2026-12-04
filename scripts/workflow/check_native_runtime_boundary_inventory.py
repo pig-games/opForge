@@ -505,7 +505,7 @@ TARGETS = {
         'native/motorola68000/amigaos/cli/entry.asm',
         'start',
         (
-            'opforge.assembler.driver',
+            'opforge.assembler.api',
             'opforge.cli.arguments',
             'opforge.cli.input',
             'opforge.cli.target',
@@ -784,7 +784,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.vm.tkvm.runtime': ('94865859b8045c650718f9d699b76bf21cb54d57f93bce73ef3fbd69cd64a452', 8, 6, ('code',), 35),
  'opforge.vm.encoding.runtime': ('2e89e294d1d4fd42448b7ce6692bcb19b6bbac4323997de81da09c44741603c8', 24, 2, ('data', 'code'), 18),
  'opforge.vm.value.runtime': ('1180134bb51dfde2d92ff9ca8b94e7db638092d3f337e937d39f7b0f9f693e7b', 3, 1, ('code',), 4),
- 'opforge.cli.entry': ('942f86e0f15d210bc9325cafd0fc27c863e9ed18401895a2be274eef3f7bdc23', 2, 8, ('code', 'data', 'bss'), 16),
+ 'opforge.cli.entry': ('9eaeb9e78cedc7f750c22ce048b2bdaddf8c580ec2c7ea841cb17d32095b59af', 2, 7, ('code', 'data', 'bss'), 16),
  'opforge.assembler.symbols.lexical_store': ('d02728afb31833d299add0c329e1a8b39705f48e425657f1a66664dcc3059404', 30, 4, ('front_code', 'code'), 29),
  'opforge.assembler.symbols.name_paths': ('a287df306dece12e718424e386879592918d3245ff9d166a86d7c413dcc8c4a1', 22, 3, ('front_code', 'code'), 17),
  'opforge.assembler.output.artifacts': ('b555ebed746001fb265e812271fe345e5331467b1889388e775d0d84fc06057e', 35, 27, ('code',), 58),

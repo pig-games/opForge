@@ -21,6 +21,8 @@
 - Use `exports=first` with a single Hunk archive member to publish just the
   first section's public addresses. Native `libopforge.lib` uses it to expose
   `opforge.assemble` with the shared request and result records.
+- Build the Native CLI with `-D OPFORGE_LINK_LIBOPFORGE` to link its
+  assembly engine from `libopforge.lib`.
 - The Rust CLI links relocatable Amiga Hunk objects and static libraries
   into an executable with `opforge link`.
 - Rust and Native recognize module-level `.linklib` declarations and link external

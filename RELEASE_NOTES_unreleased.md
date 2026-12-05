@@ -40,6 +40,9 @@
 - Build `opforge-flat.lib` with `-D OPFORGE_BUILD_FLAT_LIBRARY` to stream raw
   BIN output from a standalone Native caller. BIN and Hunk share the same
   stream calling convention.
+- Assemble the Native CLI or `opforge.library` with
+  `-D OPFORGE_LINK_FLAT_OUTPUT` to link its flat provider from
+  `opforge-flat.lib` beside the Native source tree's `main.asm`.
 - Use `prepare=libout.resident(version=1, revision=2, vectors={answer})` with
   `format=hunk` to generate an AmigaOS runtime library's Resident section
   and lifecycle vectors. The generic `prepare=` option runs a source segment

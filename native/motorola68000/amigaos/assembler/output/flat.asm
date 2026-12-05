@@ -33,6 +33,18 @@ INVALID = provider.ERROR
 STATUS_OK = 0
 STATUS_BAD = 1
 	.priv
+.ifdef OPFORGE_LINK_FLAT_OUTPUT
+	.linklib "../../opforge-flat.lib", beginFromArchive=opforge.flat.beginStream, nextFromArchive=opforge.flat.nextChunk
+	.section code, kind=code
+	.pub
+begin	.block
+	jmp beginFromArchive
+	.bend  ; begin
+next	.block
+	jmp nextFromArchive
+	.bend  ; next
+	.endsection
+.else
 MAGIC = $464c4154
 .ifdef OPFORGE_BUILD_FLAT_LIBRARY
 	.section flat_stream_code, kind=code
@@ -379,4 +391,5 @@ done
 	rts
 	.bend  ; disjoint
 	.endsection
+.endif
 	.endmodule

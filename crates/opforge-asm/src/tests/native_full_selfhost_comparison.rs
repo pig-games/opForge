@@ -378,6 +378,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         .get("engine_library")
         .filter(|row| !row.is_null())
         .map(|row| checked_file(directory, row));
+    let link_flat_archive = input["link_flat_archive"].as_bool().unwrap_or(false);
     assert!(engine_archive.is_none() || engine_library.is_none());
     let engine_defines: &[&str] = if engine_archive.is_some() {
         &["OPFORGE_LINK_LIBOPFORGE", "OPFORGE_BUILD_LIBOPFORGE"]
@@ -396,6 +397,10 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             incremental,
             "runtime library comparison uses the incremental pair"
         );
+    }
+    if link_flat_archive {
+        assert_eq!(input["input_command"], "src");
+        assert!(incremental && !budget_failure_diagnostic && engine_defines.is_empty());
     }
     let rows = input["files"].as_array().unwrap();
     let mut owned = rows
@@ -417,6 +422,11 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             .find(|(name, _)| name == path)
             .map(|(_, bytes)| bytes)
     };
+    let flat_archive = link_flat_archive.then(|| {
+        external_asset("src/opforge-flat.lib")
+            .expect("stage flat archive beside the Native source root")
+            .clone()
+    });
     match (
         external_asset(SELF_HOST_COMMON),
         external_asset(SELF_HOST_ARCHIVE),
@@ -473,6 +483,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     if let Some(archive) = engine_archive.as_ref().filter(|_| prebuilt_archive) {
         fs::create_dir(archive_path.parent().unwrap()).unwrap();
         fs::write(&archive_path, archive).unwrap();
+    }
+    if link_flat_archive {
+        config.defines.push("OPFORGE_LINK_FLAT_OUTPUT".into());
     }
     run_with_validated_cli_with_context(&cli, &config).unwrap_or_else(|error| {
         let message = match error {
@@ -612,6 +625,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             command.push_str(define);
         }
     }
+    if link_flat_archive {
+        command.push_str(" -D OPFORGE_LINK_FLAT_OUTPUT");
+    }
     let assembly_command = command.clone();
     let instrumented = define_strings.contains(&"OPFORGE_MEMORY_TELEMETRY");
     let scratch_setup = if default_capture {
@@ -668,6 +684,9 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
     if let Some(library) = &engine_library {
         proof_bytes.push(("Work/libs/opforge.library".into(), library.clone()));
         proof_bytes.push(("Work/library-assign.rc".into(), b"0\n".to_vec()));
+    }
+    if let Some(archive) = &flat_archive {
+        proof_bytes.push(("Work/src/opforge-flat.lib".into(), archive.clone()));
     }
     for phase in ["cold", "changed", "warm"] {
         if phase == "changed" && mutation.is_none() {
@@ -946,6 +965,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             "changed_assembler_exit_code": changed_exit_code,
             "engine_archive_prebuilt": engine_archive.as_ref().map(|_| prebuilt_archive),
             "engine_library_digest": engine_library.as_deref().map(opforge_self_host_package_digest),
+            "flat_archive_digest": flat_archive.as_deref().map(opforge_self_host_package_digest),
             "changed_source": mutation,
             "changed_live_rust_oracle_digest": changed_oracle.as_ref()
                 .map(|bytes| opforge_self_host_package_digest(bytes)),

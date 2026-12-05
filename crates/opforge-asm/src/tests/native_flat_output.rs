@@ -688,3 +688,139 @@ fn native_flat_archive_matches_rust_fs_uae() {
         expected.len()
     );
 }
+
+#[test]
+#[ignore = "requires configured FS-UAE and both archive-linked CLI configurations"]
+fn native_flat_linked_cli_matches_rust_fs_uae() {
+    use super::native_iterable_loops::scratch;
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    use clap::Parser;
+    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
+    use std::fs;
+
+    const BIN: &str = r#".module bin
+.cpu 68020
+.region first,$1000,$1001
+.region second,$1006,$1007
+.section low,kind=data
+.byte $11,$22
+.endsection
+.section high,kind=data
+.byte $33,$44
+.endsection
+.place low in first
+.place high in second
+.output "probe.bin",format=bin,sections=low,high,image="$0ffe..$2001",fill=$a5
+.endmodule
+"#;
+    const HUNK: &str = r#".module hunk
+.cpu 68020
+.section code,kind=code
+    move.l #payload,d0
+    rts
+.endsection
+.section data,kind=data
+payload: .byte 1,2,3
+.endsection
+.output "probe.hunk",format=hunk,sections=code,data
+.endmodule
+"#;
+    let dir = scratch();
+    for (name, source) in [("bin.asm", BIN), ("hunk.asm", HUNK)] {
+        let input = dir.0.join(name);
+        fs::write(&input, source).unwrap();
+        let cli = Cli::parse_from(["opforge", input.to_str().unwrap()]);
+        let mut config = validate_cli(&cli).unwrap();
+        config.out_dir = Some(dir.0.clone());
+        run_with_validated_cli_with_context(&cli, &config).unwrap();
+    }
+    let binary = fs::read(dir.0.join("probe.bin")).unwrap();
+    let hunk = fs::read(dir.0.join("probe.hunk")).unwrap();
+    assert!(binary.len() > 4096, "exercise more than one stream chunk");
+    let runtime = fs::read(std::env::var_os("OPFORGE_FLAT_RUNTIME_LIBRARY").unwrap()).unwrap();
+    let packages = crate::native_package_build::test_family_packages(&["motorola68000"]);
+    let mut files = vec![
+        OpforgeNativeCliGuestFile {
+            relative_path: "bin.asm",
+            bytes: BIN.as_bytes(),
+        },
+        OpforgeNativeCliGuestFile {
+            relative_path: "hunk.asm",
+            bytes: HUNK.as_bytes(),
+        },
+    ];
+    files.extend(
+        packages
+            .iter()
+            .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+                relative_path,
+                bytes,
+            }),
+    );
+    let mut expected = [
+        ("Work/probe.bin", binary.as_slice()),
+        ("Work/probe.hunk", hunk.as_slice()),
+        ("Work/bin.rc", b"0\n"),
+        ("Work/hunk.rc", b"0\n"),
+    ]
+    .map(
+        |(relative_path, rust_oracle)| OpforgeNativeCliExpectedArtifact {
+            relative_path,
+            rust_oracle,
+        },
+    )
+    .to_vec();
+    for (name, image_var, dynamic) in [
+        ("flat-archive-cli", "OPFORGE_FLAT_LINKED_IMAGE", false),
+        ("flat-archive-runtime", "OPFORGE_FLAT_RUNTIME_IMAGE", true),
+    ] {
+        let assign = if dynamic {
+            files.push(OpforgeNativeCliGuestFile {
+                relative_path: "libs/opforge.library",
+                bytes: &runtime,
+            });
+            expected.push(OpforgeNativeCliExpectedArtifact {
+                relative_path: "Work/assign.rc",
+                rust_oracle: b"0\n",
+            });
+            "C:Assign LIBS: Work:libs ADD\nEcho $RC >Work:assign.rc\n"
+        } else {
+            ""
+        };
+        let command = format!(
+            "--version\n{assign}\
+             Work:build/opforge Work:bin.asm -P Work:cpu-support --quiet\n\
+             Echo $RC >Work:bin.rc\n\
+             Work:build/opforge Work:hunk.asm -P Work:cpu-support --quiet\n\
+             Echo $RC >Work:hunk.rc\n\
+             C:Type Work:hunk.rc"
+        );
+        let case = OpforgeNativeCliParityCase {
+            name,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(b""),
+            command_template: Some(&command),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: OpforgeNativeCliProof::ExactArtifacts(&expected),
+        };
+        let image = fs::read(std::env::var_os(image_var).expect(image_var)).unwrap();
+        let FsUaeSmokeOutcome::Completed { runs } =
+            run_prebuilt_compact_cli_case_from_env(&root(), &case, &image).unwrap()
+        else {
+            panic!("fresh Native execution required for {name}");
+        };
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].protocol_completed && runs[0].exit_code == Some(0) && runs[0].success);
+        eprintln!(
+            "{name} matched Rust BIN ({} bytes) and Hunk ({} bytes)",
+            binary.len(),
+            hunk.len()
+        );
+    }
+}

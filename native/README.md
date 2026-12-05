@@ -180,6 +180,19 @@ defines its input records and frame layout. BIN uses sorted spans over an
 immutable payload. Hunk uses segment and relocation records. Both can stream
 through the same generator and context fields in the file transport.
 
+Place the archive beside the Native source tree's `main.asm`, as with the
+Hunk services archive, then select it when assembling the Native CLI.
+
+```sh
+cp build/opforge-flat.lib native/motorola68000/amigaos/
+cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
+  -D OPFORGE_LINK_FLAT_OUTPUT
+```
+
+This embeds the selected flat archive member in `build/opforge`. On AmigaOS,
+put `opforge-flat.lib` in `src` and self-build with
+`opforge src -D OPFORGE_LINK_FLAT_OUTPUT`.
+
 ## Native assembly API
 
 A Native program can call the same assembler engine as the Shell command.
@@ -273,6 +286,12 @@ This writes `opforge.library` for a 68020 or later. The source's `prepare=`
 hook generates the Resident section and Exec lifecycle vectors. Install the
 file in `LIBS:` or pass its full path to `OpenLibrary`. The library's initial
 version is 1.0.
+
+To link the flat archive into the runtime engine, stage `opforge-flat.lib`
+beside the Native source tree's `main.asm`. Add `-D OPFORGE_LINK_FLAT_OUTPUT` to the
+`opforge_library.asm` build above. Build its Shell executable with
+`-D OPFORGE_LINK_OPFORGE_LIBRARY` as shown below. The archive is a build
+input for `opforge.library`.
 
 Import `opforge.library.interface` for `VERSION` and `ASSEMBLE`. Open the library
 with `VERSION` as the minimum version, put the returned base in `A6`, and call

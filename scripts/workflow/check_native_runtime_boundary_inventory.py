@@ -788,7 +788,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.cli.entry': ('4317647d1543ad56c71ef9a8706d6762f0cfe9e8d29dd00eed5ed89a27a7047b', 2, 8, ('code', 'data', 'bss'), 18),
  'opforge.assembler.symbols.lexical_store': ('d02728afb31833d299add0c329e1a8b39705f48e425657f1a66664dcc3059404', 30, 4, ('front_code', 'code'), 29),
  'opforge.assembler.symbols.name_paths': ('a287df306dece12e718424e386879592918d3245ff9d166a86d7c413dcc8c4a1', 22, 3, ('front_code', 'code'), 17),
- 'opforge.assembler.output.artifacts': ('80407ad801411495020d1b9a6ae4c597a927c38a274ff6ece75fbd5d841103cf', 38, 28, ('code',), 58),
+ 'opforge.assembler.output.artifacts': ('3a717135c50d51632a877a036017ae03cb143fac65afd1b2d8de72d01dec547b', 38, 28, ('code',), 58),
  'opforge.assembler.modules.interfaces': ('ba69183e0a9d62a980cc0389515abe95c15eba1fc3d12bea35ae02fe3c5829b0', 25, 13, ('code',), 17),
  'opforge.assembler.modules.incremental': ('2fa962440cfb9d35cbe62be95b34d60f4d568641130362885db58b342c4c9e9a', 82, 21, ('code', 'data'), 40),
  'opforge.assembler.source.paths': ('49a5f48c44bc6c704b419e789c11e178ebb1113ea22eb4d8e17a2b825b388f0e',

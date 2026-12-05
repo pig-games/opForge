@@ -99,6 +99,7 @@ fn native_hunk_services_archive_produces_rust_bytes_fs_uae() {
         "assembler/output/hunk_image.asm",
         "assembler/output/hunk_link.asm",
         "assembler/output/hunk_stream.asm",
+        "assembler/output/stream_provider.asm",
         "assembler/output/hunk_debug.asm",
         "assembler/output/ordinal_sort.asm",
         "debug/capture_lifetime.i",

@@ -3,6 +3,7 @@
 	.module opforge.assembler.output.flat
 	.cpu 68020
 	.use opforge.assembler.output.records as records
+	.use opforge.assembler.output.stream_provider as provider
 	.pub
 Frame	.struct
 Data	.long ?
@@ -26,15 +27,31 @@ Remaining	.long ?
 RemainingHigh	.long ?
 	.endstruct
 FRAME_BYTES = Frame.RemainingHigh+4
-ITEM = 0
-END = 1
-INVALID = 2
+ITEM = provider.ITEM
+END = provider.END
+INVALID = provider.ERROR
 STATUS_OK = 0
 STATUS_BAD = 1
 	.priv
 MAGIC = $464c4154
+.ifdef OPFORGE_BUILD_FLAT_LIBRARY
+	.section flat_stream_code, kind=code
+.else
 	.section code, kind=code
+.endif
 	.pub
+; Shared output stream begin ABI. Geometry is available in the Frame.
+begin	.block
+	move.l d1, -(sp)
+	bsr.w init
+	beq.w done
+	moveq #provider.ERROR, d0
+done
+	move.l (sp)+, d1
+	tst.l d0
+	rts
+	.bend  ; begin
+
 ; A0=even Frame. D0/CCR=status,D1=load address on success (zero on failure);
 ; other registers preserved. Publish Load/Extent/ExtentHigh only after complete
 ; preflight. Failure publishes nothing and leaves Frame/input/output bytes alone.

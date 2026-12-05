@@ -3,6 +3,7 @@
 	.module opforge.assembler.output.io
 	.cpu 68020
 	.use amigaos.dos.interface as dos
+	.use opforge.assembler.output.stream_provider as provider
 	.pub
 Frame	.struct
 Path	.long ?
@@ -21,8 +22,8 @@ PATH_BYTES = 256
 ; prefix then payload, and close on every opened path. Handles short writes;
 ; a zero/negative/oversized write or failed close returns D0/CCR=1, else 0.
 ; Path is NUL-terminated within PATH_BYTES. Creates missing parent directories.
-; Optional Generator(A0=Context) returns D0/CCR ITEM=0,A0=data,D1=bytes;
-; END=1 or error>=2, preserving other registers. Fixed Data/Bytes are used only
+; Optional Generator(A0=Context) uses the output stream provider ABI.
+; Fixed Data/Bytes are used only
 ; without a generator. Other registers preserved; no ownership is transferred.
 write	.block
 	movem.l d1-d7/a0-a6, -(sp)
@@ -45,7 +46,7 @@ chunk
 	movea.l d7, a2
 	movea.l Frame.Context(a5), a0
 	jsr (a2)
-	cmpi.l #1, d0
+	cmpi.l #provider.END, d0
 	beq.w finishFile
 	tst.l d0
 	bne.w closeBad

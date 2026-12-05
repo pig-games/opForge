@@ -152,6 +152,34 @@ Native can build the same archive with the arguments above. It replays module
 source when the archive needs symbol rows from its dependencies. Callers can
 link against the archive from either assembler.
 
+## Static flat output
+
+Build the archive and standalone caller from the repository root.
+
+```sh
+cargo run -p cli --bin opforge -- native/motorola68000/libraries/flat.asm \
+  -M native/motorola68000/amigaos -I native/motorola68000/amigaos \
+  -D OPFORGE_BUILD_FLAT_LIBRARY
+cargo run -p cli --bin opforge -- crates/opforge-asm/tests/fixtures/native_flat_archive_caller.asm \
+  -M native/motorola68000/amigaos -I native/motorola68000/amigaos -I .
+```
+
+The first command writes `build/opforge-flat.lib`. Import
+`opforge.flat.beginStream` and `opforge.flat.nextChunk` with `.linklib`. The
+[standalone caller](../crates/opforge-asm/tests/fixtures/native_flat_archive_caller.asm)
+uses an explicit BIN range and streams the initialized bytes and padding to a
+file. The archive writes the flat payload. Callers can supply a container
+prefix, as the CLI does for PRG.
+
+BIN and Hunk use the same
+[stream ABI](motorola68000/amigaos/assembler/output/stream_provider.asm).
+Pass the caller-owned frame in `A0` to `beginStream`, then pass that same frame
+to each `nextChunk`. On `ITEM`, `A0` points to borrowed bytes and `D1` gives
+their count. Consume or copy them before requesting the next chunk. The format
+defines its input records and frame layout. BIN uses sorted spans over an
+immutable payload. Hunk uses segment and relocation records. Both can stream
+through the same generator and context fields in the file transport.
+
 ## Native assembly API
 
 A Native program can call the same assembler engine as the Shell command.

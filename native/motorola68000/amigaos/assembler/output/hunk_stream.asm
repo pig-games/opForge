@@ -3,6 +3,7 @@
 	.module opforge.assembler.output.hunk_stream
 	.cpu 68020
 	.use opforge.assembler.output.hunk_image as hunk
+	.use opforge.assembler.output.stream_provider as provider
 	.pub
 Frame	.struct
 Source	.long ?  ; hunk.Frame; source records stay stable until END
@@ -22,9 +23,9 @@ LibraryBodyBytes	.long ?
 	.endstruct
 FRAME_BYTES = Frame.LibraryBodyBytes+4
 MIN_CAPACITY = 64
-ITEM = 0
-END = 1
-ERROR = 2
+ITEM = provider.ITEM
+END = provider.END
+ERROR = provider.ERROR
 	.priv
 STATE_HEADER = 1
 STATE_SEGMENT = 2

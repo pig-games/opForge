@@ -557,3 +557,134 @@ fn native_flat_output_fs_uae() {
         runs[0].start_to_done_host_seconds
     );
 }
+
+#[test]
+#[ignore = "requires configured FS-UAE and a current Native executable"]
+fn native_flat_archive_matches_rust_fs_uae() {
+    use super::native_iterable_loops::scratch;
+    use crate::fs_uae_smoke::{
+        run_prebuilt_compact_cli_case_from_env, FsUaeSmokeOutcome,
+        OpforgeNativeCliExpectedArtifact, OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode,
+        OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+    };
+    use clap::Parser;
+    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
+    use std::fs;
+
+    const DEFINE: &str = "OPFORGE_BUILD_FLAT_LIBRARY";
+    const CALLER: &[u8] = include_bytes!("../../tests/fixtures/native_flat_archive_caller.asm");
+    let repo = root();
+    let native = repo.join("native/motorola68000/amigaos");
+    let producer = repo.join("native/motorola68000/libraries/flat.asm");
+    let dir = scratch();
+    let host_build = |input: &Path, options: &[&str]| {
+        let mut args = vec![
+            "opforge",
+            input.to_str().unwrap(),
+            "-M",
+            native.to_str().unwrap(),
+            "-I",
+            native.to_str().unwrap(),
+            "-I",
+            dir.0.to_str().unwrap(),
+        ];
+        args.extend_from_slice(options);
+        let cli = Cli::parse_from(args);
+        let mut config = validate_cli(&cli).unwrap();
+        config.out_dir = Some(dir.0.clone());
+        run_with_validated_cli_with_context(&cli, &config).unwrap();
+    };
+    host_build(&producer, &["-D", DEFINE]);
+    let archive = fs::read(dir.0.join("build/opforge-flat.lib")).unwrap();
+    let caller_source = dir.0.join("caller.asm");
+    fs::write(&caller_source, CALLER).unwrap();
+    host_build(&caller_source, &[]);
+    let caller = fs::read(dir.0.join("flat-caller.hunk")).unwrap();
+    let input = dir.0.join("oracle.asm");
+    fs::write(
+        &input,
+        ".module oracle\n.cpu 68020\n.org $1000\n.byte 1, 2, 3\n.org $1006\n.byte $5a, $b7\n.endmodule\n",
+    )
+    .unwrap();
+    host_build(&input, &["--bin", "oracle.bin:0FFE:1009", "--fill", "AA"]);
+    let expected = fs::read(dir.0.join("oracle.bin")).unwrap();
+    assert_eq!(expected.len(), 12);
+
+    let mut sources = vec![
+        ("library.asm".into(), fs::read(&producer).unwrap()),
+        ("caller.asm".into(), CALLER.to_vec()),
+    ];
+    for path in [
+        "assembler/output/flat.asm",
+        "assembler/output/io.asm",
+        "assembler/output/records.asm",
+        "assembler/output/stream_provider.asm",
+        "debug/memory_telemetry.i",
+        "debug/memory_telemetry_noop.i",
+        "platform/libraries/dos_borrowed_calls.i",
+        "platform/libraries/dos_declarations.i",
+        "platform/libraries/dos_interface.asm",
+        "platform/libraries/exec.asm",
+    ] {
+        sources.push((format!("src/{path}"), fs::read(native.join(path)).unwrap()));
+    }
+    sources.extend(crate::native_package_build::test_family_packages(&[
+        "motorola68000",
+    ]));
+    let files = sources
+        .iter()
+        .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+            relative_path,
+            bytes,
+        })
+        .collect::<Vec<_>>();
+    let outputs = [
+        ("Work/build/opforge-flat.lib", archive.as_slice()),
+        ("Work/flat-caller.hunk", caller.as_slice()),
+        ("Work/flat.bin", expected.as_slice()),
+        ("Work/archive.rc", b"0\n"),
+        ("Work/link.rc", b"0\n"),
+        ("Work/caller.rc", b"0\n"),
+    ];
+    let proof = outputs.map(
+        |(relative_path, rust_oracle)| OpforgeNativeCliExpectedArtifact {
+            relative_path,
+            rust_oracle,
+        },
+    );
+    let command = format!(
+        "Work:library.asm -M Work:src -I Work:src -P Work:cpu-support -D {DEFINE} --quiet >Work:archive.stdout\n\
+         Echo $RC >Work:archive.rc\n\
+         Work:build/opforge Work:caller.asm -M Work:src -I Work:src -P Work:cpu-support --quiet >Work:link.stdout\n\
+         Echo $RC >Work:link.rc\n\
+         Work:flat-caller.hunk\n\
+         Echo $RC >Work:caller.rc\n\
+         C:Type Work:link.stdout"
+    );
+    let case = OpforgeNativeCliParityCase {
+        name: "native-static-flat-provider-caller",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(b""),
+        command_template: Some(&command),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&proof),
+    };
+    let image =
+        fs::read(std::env::var_os("OPFORGE_HUNK_IMAGE").expect("current Native executable"))
+            .unwrap();
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&repo, &case, &image).unwrap()
+    else {
+        panic!("fresh Native flat archive and caller execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed && runs[0].exit_code == Some(0) && runs[0].success);
+    eprintln!(
+        "Native archive ({} bytes), linked caller ({} bytes) and sparse BIN ({} bytes) match Rust",
+        archive.len(),
+        caller.len(),
+        expected.len()
+    );
+}

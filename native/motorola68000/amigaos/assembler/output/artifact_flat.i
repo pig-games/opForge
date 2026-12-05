@@ -194,7 +194,7 @@ done
 
 streamFlat	.block
 	lea State.FlatFrame(a6), a0
-	jsr flat_output.init
+	jsr flat_output.begin
 	bne.w bad
 	lea State.OutputWrite(a6), a0
 	move.l State.SelectedOutputPath(a6), output_io.Frame.Path(a0)

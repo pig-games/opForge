@@ -27,6 +27,12 @@ normalized format ID. Providers borrow the completed assembly and stream to
 the existing output transport. Each call uses the artifact owner's scratch
 state and releases it through the normal assembly lifecycle.
 
+The Native BIN and Hunk payload writers expose the same `beginStream` and
+`nextChunk` register and status contract, with caller-owned format frames.
+The [static flat archive](../native/README.md#static-flat-output) exports
+that interface for standalone BIN callers. The Hunk services archive uses
+the same interface for executables.
+
 The source-level `prepare=` macro runs before assembly layout. Its generated
 sections and relocations are available to the selected output provider.
 

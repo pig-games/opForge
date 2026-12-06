@@ -30,12 +30,23 @@ EditorPane: opForge IDE
 The desktop test covers parent/child hierarchy, child order, button text and
 handler binding, status text, and ANSI output.
 
-With [FS-UAE configured](../../agents/rules/fs-uae.md), run
-`cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture` to
-compare the Amiga assembler against the desktop assembler using this source.
-The current Native port reports `unsupported or invalid input` at the
-EditorPane invocation and produces no binary. The renderer runs on the
-desktop.
+With [FS-UAE configured](../../agents/rules/fs-uae.md), run the focused
+capture and splice comparison against the live desktop assembler:
+
+```sh
+cargo test -p asm native_capture_splice_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
+Native captures inline instructions and groups authored in the selected source.
+It replays captured statements in their original caller scope, then resumes the
+macro scope. A grouped argument generated wholly inside a macro expansion
+still needs template-cursor capture support.
+
+Run `cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture`
+to include the complete EditorPane and immutable `.let` diagnostic. EditorPane
+also needs structured inspection, iteration, and locals. The current Native
+assembler reports `unsupported or invalid input` at the EditorPane invocation
+and produces no binary. The renderer runs on the desktop.
 
 The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
 NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes

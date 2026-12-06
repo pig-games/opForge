@@ -7,6 +7,7 @@
 	.use opforge.assembler.prepare.library_namespace as libraryNamespace
 	.use opforge.assembler.source.captures as captures
 	.use opforge.assembler.source.capture as capture
+	.use opforge.assembler.language.named_arguments as named
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.control as control
 	.use opforge.assembler.source.record_sink as sink
@@ -33,7 +34,7 @@ Line	.long ?
 Owned	.word ?
 RootFile	.word ?
 ExpansionFloor	.word ?
-Padding	.word ?
+BodyReplay	.word ?
 Slice	.long ?
 	.endstruct
 SUSPENSION_BYTES = Suspension.Slice+4
@@ -60,8 +61,11 @@ Control	.res control.STATE_BYTES
 Slice	.long ?  ; current physical acquired slice, zero without provenance
 Library	.long ?  ; A0=Frontend,A1=name,A2=result,A3=Context
 Namespace	.long ?  ; A0=request,A1=physical owner
+Bodies	.res memory.Block.Used+4
+BodyRecords	.res memory.Block.Used+4
+BodyReplay	.word ?  ; owned capture records supply the current cursor
 	.endstruct
-STATE_BYTES = State.Namespace+4
+STATE_BYTES = (State.BodyReplay+2+3)&$fffffffc
 	.priv
 NamespaceVisit	.struct
 Replay	.long ?
@@ -97,6 +101,9 @@ listingReady
 	move.l #libraryPath, frontend.Frame.ResolveLibrary(a1)
 	move.l #visitLibraryNamespace, frontend.Frame.VisitLibraryNamespace(a1)
 	move.l #control.line, frontend.Frame.SourceControl(a1)
+	move.l #captureBody, frontend.Frame.CaptureBody(a1)
+	clr.l frontend.Frame.PendingSplice(a1)
+	clr.w State.BodyReplay(a0)
 	movea.l a1, a0
 	jsr control.begin
 	movem.l (sp)+, a0-a2
@@ -104,12 +111,19 @@ listingReady
 	rts
 	.bend  ; begin
 
-; A0=State. Release only this replay's lazy control storage. All registers and
-; original CCR/status survive; borrowed captures/records remain caller-owned.
+; A0=State. Release owned control and structured-body storage. All registers
+; and original CCR/status survive; borrowed physical captures remain caller-owned.
 finish	.block
 	move.w ccr, -(sp)
-	movem.l a0, -(sp)
-	movea.l State.Front(a0), a0
+	movem.l d0/a0-a1, -(sp)
+	movea.l a0, a1
+	lea State.Bodies(a1), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea State.BodyRecords(a1), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l State.Front(a1), a0
 	cmpa.l #0, a0
 	beq.w done
 	jsr control.finish
@@ -122,8 +136,10 @@ finish	.block
 	clr.l frontend.Frame.FileInclude(a0)
 	clr.l frontend.Frame.ResolveLibrary(a0)
 	clr.l frontend.Frame.VisitLibraryNamespace(a0)
+	clr.l frontend.Frame.CaptureBody(a0)
+	clr.l frontend.Frame.PendingSplice(a0)
 done
-	movem.l (sp)+, a0
+	movem.l (sp)+, d0/a0-a1
 	move.w (sp)+, ccr
 	rts
 	.bend  ; finish
@@ -541,6 +557,8 @@ peekWithMode	.block
 	move.l d3, 4(sp)
 	bra.w done
 physical
+	tst.w State.BodyReplay(a6)
+	bne.w ownedBody
 	cmp.l State.Cursor+Cursor.Start(a6), d1
 	blo.w bad
 	cmp.l State.Cursor+Cursor.End(a6), d1
@@ -589,6 +607,11 @@ unpin
 	move.l d6, d1
 	bsr.w releaseView
 	move.l (sp)+, d1
+	bra.w done
+ownedBody
+	cmpi.l #frontend.PEEK_PLACEMENT, d4
+	beq.w bad
+	bsr.w peekCapturedBody
 	bra.w done
 bad
 	moveq #1, d0
@@ -692,6 +715,13 @@ extent
 	; This extent is authored even when no iteration visits the include.
 	move.l #1, State.AuthoredTail(a6)
 pendingSource
+	move.l frontend.Frame.PendingSplice(a0), d1
+	beq.w pendingInclude
+	clr.l frontend.Frame.PendingSplice(a0)
+	bsr.w spliceBody
+	bne.w bad
+	bra.w expansion
+pendingInclude
 	tst.w frontend.Frame.SourcePending(a0)
 	beq.w append
 	bsr.w appendGeneratedAuthoredContext
@@ -895,6 +925,7 @@ saveCursor
 	move.l State.Origin(a6), Suspension.Origin(a5)
 	move.l State.Line(a6), Suspension.Line(a5)
 	move.l State.Slice(a6), Suspension.Slice(a5)
+	move.w State.BodyReplay(a6), Suspension.BodyReplay(a5)
 	move.l d3, State.Slice(a6)
 	movea.l State.Front(a6), a0
 	move.w frontend.Frame.SourceOwned(a0), Suspension.Owned(a5)
@@ -926,6 +957,7 @@ floorReady
 	move.l d6, State.Cursor+Cursor.Start(a6)
 	move.l d6, State.Cursor+Cursor.Offset(a6)
 	move.l d7, State.Cursor+Cursor.End(a6)
+	clr.w State.BodyReplay(a6)
 	movea.l a6, a0
 	bsr.w slice
 	move.l d0, d7
@@ -942,6 +974,7 @@ restoreCursor
 	dbra d0, restoreCursor
 	move.l Suspension.Floor(a5), State.Floor(a6)
 	move.l Suspension.Slice(a5), State.Slice(a6)
+	move.w Suspension.BodyReplay(a5), State.BodyReplay(a6)
 	tst.l d7
 	bne.w childFailure
 	move.l Suspension.Origin(a5), State.Origin(a6)
@@ -1138,6 +1171,7 @@ done
 
 	.priv
 	.include "replay_template_listing.i"
+	.include "replay_structured.i"
 
 ; A6=replay,A3=pinned capture,A0=frontend,D5=global capture offset.
 ; Return D4=signed listing context handle or zero if provenance is absent.

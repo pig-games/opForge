@@ -89,6 +89,7 @@ ListingBuffer	.long ?  ; optional caller-owned expansion spelling
 ListingSource	.long ?  ; physical input or the last generated row
 ListingBytes	.long ?
 ListingLine	.long ?
+CaptureBody	.long ?  ; preparation callback, borrowed for the current replay
 Indents	.res memory.Block.Used+4
 	.endstruct
 CallFrame	.struct
@@ -120,6 +121,7 @@ ListingSuppressed	.word ?  ; the caller's authored row replaces this expansion
 Slice	.long ?
 IndentStart	.long ?
 IndentEnd	.long ?
+BodyHandle	.long ?  ; replay-owned capture identity, independent of scalar arguments
 Argument	.byte ?
 	.endstruct
 TEXT_PAREN = CallFrame.Argument+ARG_LIMIT
@@ -186,8 +188,9 @@ ParamCount	.word ?
 HeaderPlan	.long ?
 Origin	.long ?  ; definition source identity, never a path or pointer
 Flags	.long ?  ; preparation-only body availability, never serialized
+BodyParameter	.long ?  ; final InstructionList formal, one-based; zero for scalar templates
 	.endstruct
-DEF_BYTES = Def.Flags+4
+DEF_BYTES = Def.BodyParameter+4
 STATE_CORE_BYTES = State.Indents+memory.Block.Used+4
 LISTING_SUFFIX_BYTES = 9
 LISTING_LABEL_BYTES = plans.DISPLAY_NAME_LIMIT+1
@@ -712,6 +715,8 @@ directiveName
 	beq.w directiveHeader
 	cmpi.l #scopes.KEY_MACRO, d0
 	beq.w directiveMacroHeader
+	cmpi.l #scopes.KEY_SPLICE, d0
+	beq.w ordinary
 qualifiedCall
 	tst.w State.Open(a6)
 	bne.w capture
@@ -869,6 +874,7 @@ checkedHeader
 newDefinition
 	bsr.w reserveDefinition
 	bne.w bad
+	movea.l (sp), a1
 	bsr.w bindHeaderPlan
 	bne.w bad
 parametersDone
@@ -1088,9 +1094,10 @@ done
 	.pub
 
 	; VM rows select packed and spelling spans. These helpers only bind/copy.
-; A0=definition,A5=record,A6=state. Preserve caller registers except status.
+; A0=definition,A1=scope,A5=record,A6=state. Preserve caller registers except status.
 bindHeaderPlan	.block
 	movem.l d1-d7/a0-a4, -(sp)
+	move.l a1, -(sp)
 	movea.l a0, a3
 	move.l State.ActivePlan(a6), d0
 	beq.w bad
@@ -1104,6 +1111,7 @@ bindHeaderPlan	.block
 	cmpi.l #PARAM_LIMIT, d7
 	bhi.w bad
 	move.w d7, Def.ParamCount(a3)
+	clr.l Def.BodyParameter(a3)
 	lea plans.ROW_BYTES(a1), a4
 	moveq #0, d6
 next
@@ -1122,6 +1130,28 @@ next
 	move.l d6, d0
 	add.w d0, d0
 	move.w 1(a1), Def.Parameter(a3, d0.w)
+	move.l plans.Row.Aux0(a4), d0
+	cmpi.l #-1, d0
+	beq.w defaultValue
+	moveq #0, d1
+	move.w State.RawBytes(a6), d1
+	subq.l #source.NAME_TOKEN_BYTES, d1
+	cmp.l d1, d0
+	bhi.w bad
+	lea 0(a5, d0.l), a1
+	movea.l (sp), a0
+	bsr.w instructionListType
+	bne.w bad
+	tst.l d1
+	beq.w defaultValue
+	move.l d6, d0
+	addq.l #1, d0
+	cmp.l d7, d0
+	bne.w bad
+	cmpi.l #-1, plans.Row.Aux1(a4)
+	bne.w bad
+	move.l d0, Def.BodyParameter(a3)
+defaultValue
 	move.l plans.Row.Aux1(a4), d0
 	cmpi.l #-1, d0
 	beq.w advance
@@ -1169,10 +1199,82 @@ good
 bad
 	moveq #1, d0
 done
+	addq.l #4, sp
 	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	rts
 	.bend  ; bindHeaderPlan
+
+; A0=scope,A1=bound type token. D0/CCR=status,D1=InstructionList boolean.
+; Inspect the retained lexical leaf without publishing a value binding.
+; Scratch is consumed before returning; all other registers are preserved.
+instructionListType	.block
+	movem.l d2-d5/a0-a4, -(sp)
+	movea.l a0, a3
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w bad
+	tst.b source.NameToken.Qualifier(a1)
+	bne.w ordinary
+	moveq #0, d0
+	move.w source.NameToken.Id(a1), d0
+	sub.w layout.State.Base(a3), d0
+	bcs.w ordinary
+	cmp.w layout.State.Count(a3), d0
+	bhs.w ordinary
+	lea layout.LEXICAL_STATE(a3), a0
+	lea LexicalEntry, a1
+	jsr lexical.readEntry
+	bne.w bad
+	lea LexicalEntry, a2
+	move.l records.Entry.Name(a2), d0
+	moveq #0, d1
+	move.w records.Entry.Length(a2), d1
+	move.l d1, d3
+	lea layout.LEXICAL_STATE(a3), a0
+	lea LexicalName, a1
+	jsr lexical.copyName
+	bne.w bad
+	lea LexicalName, a1
+	moveq #0, d2
+	moveq #0, d4
+leaf
+	cmp.l d3, d2
+	bhs.w compare
+	cmpi.b #'.', 0(a1, d2.w)
+	bne.w next
+	move.l d2, d4
+	addq.l #1, d4
+next
+	addq.l #1, d2
+	bra.w leaf
+compare
+	sub.l d4, d3
+	cmpi.l #15, d3
+	bne.w ordinary
+	adda.l d4, a1
+	lea InstructionListName, a2
+	moveq #15-1, d2
+character
+	move.b (a1)+, d3
+	ori.b #$20, d3
+	cmp.b (a2)+, d3
+	bne.w ordinary
+	dbra d2, character
+	moveq #1, d1
+	bra.w good
+ordinary
+	moveq #0, d1
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #0, d1
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d5/a0-a4
+	tst.l d0
+	rts
+	.bend  ; instructionListType
 
 ; A0=definition,A1=scope,A4=invocation frame,A5=record,A6=state.
 ; D0=status; others preserved. Named calls share the explicit named transport.
@@ -1183,10 +1285,13 @@ bindCallPlan	.block
 	movea.l d0, a3
 	lea plans.HEADER_BYTES(a3), a3
 	move.l plans.Row.Aux1(a3), d7
+	tst.l Def.BodyParameter(a0)
+	bne.w namedBinding
 	cmpi.l #PARAM_LIMIT, d7
 	bhi.w bad
 	tst.l d7
 	beq.w positional
+namedBinding
 	bsr.w bindOrdinaryNamed
 	bne.w done
 	tst.l d1
@@ -1268,6 +1373,8 @@ done
 
 	.include "templates_named.i"
 	.include "templates_named_call.i"
+	.include "templates_bodies.i"
+	.include "templates_groups.i"
 	.pub
 
 ; A0=state,D0=0 view / 1 seek,D1=body offset for seek.
@@ -2234,6 +2341,10 @@ widePositionalParameter
 	cmpi.l #PARAM_LIMIT, d7
 	bhs.w copyToken
 substituteParameter
+	move.l d7, d0
+	addq.l #1, d0
+	cmp.l Def.BodyParameter(a4), d0
+	beq.w bodyArgument
 	move.w d7, d0
 	add.w d0, d0
 	moveq #0, d6
@@ -2260,6 +2371,16 @@ argumentStart
 	movea.l (sp)+, a2
 	bne.w bad
 	bra.w advanceArgument
+bodyArgument
+	; Named and positional typed formals share one local lexical reference.
+	lea 1+source.NAME_TOKEN_BYTES(a5), a0
+	cmpa.l a1, a0
+	bhi.w bad
+	add.w d7, d7
+	move.b #abi.PRVM_TOKEN_KIND_DOT, (a5)+
+	clr.b (a5)+
+	move.w Def.Parameter(a4, d7.w), (a5)+
+	clr.b (a5)+
 advanceArgument
 	adda.w d5, a3
 	bra.w tokens
@@ -3025,6 +3146,7 @@ startCall	.block
 	move.w Def.ParamCount(a0), d5
 	clr.w CallFrame.ArgBytes(a4)
 	clr.w CallFrame.ArgCount(a4)
+	clr.l CallFrame.BodyHandle(a4)
 	clr.w TEXT_PAREN(a4)
 	clr.w TEXT_BYTES(a4)
 	clr.w FULL_BYTES(a4)
@@ -3344,6 +3466,9 @@ done
 	tst.l d0
 	rts
 	.bend  ; replayIterator
+	.endsection
+	.section data, kind=data
+InstructionListName	.byte "instructionlist"
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

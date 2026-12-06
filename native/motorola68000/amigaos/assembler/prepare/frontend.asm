@@ -132,11 +132,13 @@ DiagnosticSpelling	.res DIAGNOSTIC_SPELLING_BYTES
 DeferredCpu	.word ?  ; a retained conditional may switch packages during layout
 ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
+CaptureBody	.long ?  ; optional front/actual/kind -> replay-owned handle
+PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.VisitLibraryNamespace+4+3)&$fffffffc
+FRAME_BYTES = (Frame.PendingSplice+4+3)&$fffffffc
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -408,6 +410,7 @@ begin	.block
 	clr.l Frame.Used(a5)
 	clr.l Frame.NameCount(a5)
 	clr.w Frame.PackageChanged(a5)
+	clr.l Frame.PendingSplice(a5)
 	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
 	clr.w Frame.SourceOwned(a5)
@@ -1546,6 +1549,7 @@ templateDispatch
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
 	lea SCOPE_STATE(a6), a2
+	bsr.w setBodyReplay
 	bsr.w templateActivity
 	.MEMORY_DETAIL_BEGIN #5
 	jsr templates.line
@@ -1575,6 +1579,8 @@ expansionReady
 	beq.w emptyPrepared
 	bsr.w expandRecord
 	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w expansionPublished
 	tst.w Frame.SourcePending(a5)
 	bne.w expansionPublished  ; suspended include owns the next publication
 	tst.l Frame.HiddenListingRow(a5)
@@ -2193,6 +2199,7 @@ fragmentLinePlan	.block
 	bne.w bad
 	move.l a1, d0
 	beq.w ready
+	move.l templates.Def.BodyParameter(a1), d6
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
 	jsr templates.role
@@ -2200,9 +2207,12 @@ fragmentLinePlan	.block
 	beq.w bodyLine
 	cmpi.l #templates.ROLE_CALL, d0
 	bne.w ready
+	tst.l d6
+	bne.w lexicalCallBody
 	tst.l Frame.PreserveSource(a5)
 	beq.w ready
-	moveq #0, d7  ; expand the whole nested call, including its source spelling
+lexicalCallBody
+	moveq #0, d7  ; the generated call needs its full binding recipe
 	bra.w capture
 bodyLine
 	movea.l Frame.Output(a5), a0
@@ -2787,7 +2797,17 @@ initialPlan	.block
 	adda.l #TEMPLATE_STATE, a2
 	jsr templates.role
 	tst.l d0
+	bne.w roleSelected
+	; An expanded typed call can share a package directive's spelling.
+	; Select its bound template before discarding the lexical argument plan.
+	movea.l a2, a0
+	jsr templates.hasCapturedBody
 	beq.w ready
+	movea.l Frame.Output(a5), a0
+	jsr templates.typedCall
+	beq.w ready
+	moveq #templates.ROLE_CALL, d0
+roleSelected
 	move.l d0, d4
 	cmpi.l #templates.ROLE_CALL, d4
 	beq.w callPlan
@@ -2880,6 +2900,39 @@ done
 	tst.l d0
 	rts
 	.bend  ; initialPlan
+
+; A1=template state. Borrow this frame's source replay and suspension depth.
+setBodyReplay	.block
+	move.l Frame.CaptureBody(a5), templates.State.CaptureBody(a1)
+	move.w Frame.ExpansionFloor(a5), templates.State.Floor(a1)
+	rts
+	.bend  ; setBodyReplay
+
+; A5=frontend,A6=scratch. D0/CCR=status. Leave ordinary records untouched.
+; A deferred condition needs layout-time selection before it can replay source.
+scheduleSplice	.block
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	movea.l a6, a2
+	adda.l #TEMPLATE_STATE, a2
+	jsr templates.spliceBody
+	bne.w done
+	tst.l d1
+	beq.w ordinary
+	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
+	bne.w bad
+	tst.l Frame.CaptureBody(a5)
+	beq.w bad
+	move.l d1, Frame.PendingSplice(a5)
+ordinary
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	tst.l d0
+	rts
+	.bend  ; scheduleSplice
 
 ; A6=scratch. D0/CCR: templates.line activity bits. Other registers preserved.
 templateActivity	.block
@@ -3439,6 +3492,20 @@ expansionCursor	.block
 	rts
 	.bend  ; expansionCursor
 
+; A0=session,A1=numeric preview. D0=nonzero for an exactly grouped typed
+; template actual. Preview dispatch has no invocation or capture side effects.
+groupedCall	.block
+	movem.l a0-a2, -(sp)
+	movea.l Frame.Scratch(a0), a2
+	movea.l a1, a0
+	lea SCOPE_STATE(a2), a1
+	adda.l #TEMPLATE_STATE, a2
+	jsr templates.groupedCall
+	movem.l (sp)+, a0-a2
+	tst.l d0
+	rts
+	.bend  ; groupedCall
+
 ; A0=session,A1=numeric writer. D0=existing template role, no semantic action.
 templateRole	.block
 	movem.l a0-a2, -(sp)
@@ -3610,6 +3677,8 @@ nextExpansion	.block
 	clr.w Frame.WarningAnchors(a5)
 	clr.l Frame.HiddenListingRow(a5)
 	clr.w Frame.ListingIncludeExtent(a5)
+	tst.l Frame.PendingSplice(a5)
+	bne.w nextDone
 	tst.w Frame.SourcePending(a5)
 	bne.w nextDone
 	movea.l Frame.Scratch(a5), a6
@@ -3658,6 +3727,8 @@ nextTemplate	.block
 	; The retained numeric body may have been bound under any earlier CPU.
 	tst.w Frame.PackageChanged(a5)
 	bne.w needLexical
+	jsr templates.hasCapturedBody
+	bne.w needLexical
 	movea.l a6, a1
 	adda.l #STATEMENT_STATE, a1
 	tst.w statements.State.Count(a1)
@@ -3685,7 +3756,10 @@ generatedLoop
 	tst.w templates.State.LexicalReady(a0)
 	beq.w templateLookup
 	tst.l Frame.PreserveSource(a5)
+	bne.w lexicalCallPlan
+	jsr templates.hasCapturedBody
 	beq.w lexicalCall
+lexicalCallPlan
 	bsr.w planExpandedCall
 	bne.w failed
 lexicalCall
@@ -3707,6 +3781,7 @@ templateLookup
 	lea SCOPE_STATE(a6), a2
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
+	bsr.w setBodyReplay
 	bsr.w templateActivity
 	jsr templates.line
 	bne.w failed
@@ -3748,6 +3823,8 @@ prepareGenerated
 	suba.l a3, a3
 	bsr.w processRecord
 	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w sourceSuspended
 	tst.w Frame.SourcePending(a5)
 	bne.w sourceSuspended
 	tst.l Frame.Used(a5)
@@ -3890,6 +3967,12 @@ activePreparation
 	move.b 1(a0), d0
 	andi.b #scopes.LEXICAL_BLOCK, d0
 	bne.w bindLine
+	; Splices suspend after this record so the replay owner can restore lexical
+	; caller context and drain the captured source through the ordinary frontend.
+	bsr.w scheduleSplice
+	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w sourceConsumed
 	; Source selection and body restrictions consume normalized active records.
 	move.l Frame.SourceControl(a5), d0
 	beq.w sourceControlReady
@@ -3900,6 +3983,7 @@ activePreparation
 	bne.w failed
 	tst.l d1
 	beq.w sourceControlReady
+sourceConsumed
 	.HOTSPOT_COUNT HOTSPOT_SOURCE_CONSUMED, #1
 	lea SCOPE_STATE(a6), a0
 	.HOTSPOT_CALL #HOTSPOT_SCOPE_COUNT, scopes.count

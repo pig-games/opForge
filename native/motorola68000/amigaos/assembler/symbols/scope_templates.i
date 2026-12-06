@@ -3,6 +3,92 @@
 ; Template origins remain distinct from value/declaration facets in the same owner.
 
 	.pub
+; A retained body keeps lexical IDs and iterator overlays from its original
+; caller. This context belongs to the same live scope session; it owns no arena
+; pointers and remains valid when lexical/value storage grows.
+CapturedScope	.struct
+Base	.word ?
+Current	.word ?
+Module	.word ?
+Visibility	.word ?
+Loops	.res layout.State.PendingRepeat+2-layout.State.LoopDepth
+MaterializedLoops	.word ?
+	.endstruct
+CAPTURE_SCOPE_BYTES = CapturedScope.MaterializedLoops+2
+
+; A0=live scope,A1=caller-owned CAPTURE_SCOPE_BYTES. Copy the lexical caller
+; context without changing scope, values or output metadata. D0/CCR=status;
+; other registers preserved. Forwarding retains this snapshot unchanged.
+captureScope	.block
+	movem.l d1/a0-a2, -(sp)
+	tst.w layout.State.Active(a0)
+	beq.w bad
+	move.w layout.State.Base(a0), CapturedScope.Base(a1)
+	move.w layout.State.Current(a0), CapturedScope.Current(a1)
+	move.w MODULE_STATE+modules.State.Active(a0), CapturedScope.Module(a1)
+	move.w MODULE_STATE+modules.State.Visibility(a0), CapturedScope.Visibility(a1)
+	move.w layout.State.MaterializedLoops(a0), CapturedScope.MaterializedLoops(a1)
+	lea CapturedScope.Loops(a1), a2
+	lea layout.State.LoopDepth(a0), a0
+	move.w #(layout.State.PendingRepeat+2-layout.State.LoopDepth)/2-1, d1
+copy
+	move.w (a0)+, (a2)+
+	dbra d1, copy
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; captureScope
+
+; A0=live scope,A1=immutable captured context from that session. Apply lexical
+; caller ownership and loop overlays while keeping declarations, preparation
+; values, import tables and output metadata live. D0/CCR=status; other registers
+; preserved. Save the current context separately before nested replay and restore
+; it afterward. Invalid session/range metadata leaves scope unchanged.
+restoreScope	.block
+	movem.l d1/a0-a2, -(sp)
+	tst.w layout.State.Active(a0)
+	beq.w bad
+	move.w CapturedScope.Base(a1), d1
+	cmp.w layout.State.Base(a0), d1
+	bne.w bad
+	move.w CapturedScope.Current(a1), d1
+	cmp.w layout.State.Count(a0), d1
+	bhi.w bad
+	move.w CapturedScope.Module(a1), d1
+	cmp.w layout.State.Count(a0), d1
+	bhi.w bad
+	cmpi.w #modules.PUBLIC, CapturedScope.Visibility(a1)
+	bhi.w bad
+	cmpi.w #iterators.LIMIT, CapturedScope.Loops(a1)
+	bhi.w bad
+	move.w CapturedScope.Loops+layout.State.PendingRepeat-layout.State.LoopDepth(a1), d1
+	cmp.w layout.State.Count(a0), d1
+	bhi.w bad
+	move.w CapturedScope.Current(a1), layout.State.Current(a0)
+	move.w CapturedScope.Module(a1), MODULE_STATE+modules.State.Active(a0)
+	move.w CapturedScope.Visibility(a1), MODULE_STATE+modules.State.Visibility(a0)
+	move.w CapturedScope.MaterializedLoops(a1), layout.State.MaterializedLoops(a0)
+	lea CapturedScope.Loops(a1), a2
+	lea layout.State.LoopDepth(a0), a0
+	move.w #(layout.State.PendingRepeat+2-layout.State.LoopDepth)/2-1, d1
+copy
+	move.w (a2)+, (a0)+
+	dbra d1, copy
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; restoreScope
+
 ; A0=owned directive leaf,D0=bytes. Classify using the same table as numeric
 ; preparation, without allocating an identity. D0/CCR=KEY_* or zero; other
 ; registers preserved. Input must be a bounded TKVM identifier spelling.

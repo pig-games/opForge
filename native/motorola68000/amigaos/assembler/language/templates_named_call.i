@@ -27,6 +27,8 @@ bindOrdinaryNamed	.block
 acquire
 	cmp.l NamedLocal.Count(a5), d7
 	bhs.w acquired
+	cmpi.l #PARAM_LIMIT, d7
+	bhs.w bad
 	cmpi.w #9, plans.Row.Kind(a3)
 	bne.w bad
 	movea.l OrdinaryNamed.Record(a5), a1
@@ -34,15 +36,20 @@ acquire
 	movea.l memory.Block.Pointer(a0), a0
 	bsr.w ordinaryArgument
 	bne.w bad
+	bsr.w collectBodyTail
+	bne.w bad
 	or.w named.Argument.Reserved(a2), d5
 	adda.w #named.ARGUMENT_BYTES, a2
 	adda.w #plans.ROW_BYTES, a3
 	addq.l #1, d7
 	bra.w acquire
 acquired
+	movea.l NamedLocal.Definition(a5), a3
+	tst.l Def.BodyParameter(a3)
+	bne.w mapArguments
 	tst.w d5
 	beq.w positional
-	movea.l NamedLocal.Definition(a5), a3
+mapArguments
 	cmpi.w #PARAM_LIMIT, Def.ParamCount(a3)
 	bhi.w bad
 	lea NamedLocal.Bindings(a5), a0

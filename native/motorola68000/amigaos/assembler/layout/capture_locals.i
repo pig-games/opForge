@@ -336,7 +336,7 @@ setCaptureTextCell	.block
 	jsr values.setKind
 	bne.w done
 	movea.l pkg.Context.Defined(a2), a0
-	move.b #mutable.DEFINED+(1<<expr.COMPOUND_BIT), 0(a0, d1.l)
+	move.b #mutable.DEFINED+(1<<expr.COMPOUND_BIT)+(1<<CAPTURE_TEXT_BIT), 0(a0, d1.l)
 	movea.l pkg.Context.SectionIds(a2), a0
 	clr.b 0(a0, d1.l)
 	lsl.l #3, d1

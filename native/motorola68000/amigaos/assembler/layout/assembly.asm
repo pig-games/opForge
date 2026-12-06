@@ -2471,8 +2471,6 @@ reserveByteCount
 	bne.w bad
 	cmpa.l a1, a0
 	bne.w bad
-	tst.l pkg.Context.Kind(a2)
-	bne.w bad
 	moveq #listing.RESERVE, d0
 	bsr.w listNumeric
 	bne.w done
@@ -2579,7 +2577,8 @@ dataBinary
 	bra.w dataNext
 
 dataExpression
-	; A bare typed string has the same data semantics as a literal string.
+	; Private captured text has direct-literal data semantics. Ordinary typed
+	; strings stay on the shared scalar evaluator and package-endian packer.
 	; Keep the exact compiled operand boundary before borrowing its descriptor.
 	movem.l a0-a3, -(sp)
 	bsr.w dataStringSymbol

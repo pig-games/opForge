@@ -4314,6 +4314,9 @@ mod native_binding_plan_grow;
 #[path = "tests/native_candidate_ranges.rs"]
 mod native_candidate_ranges;
 #[cfg(test)]
+#[path = "tests/native_word_string_data.rs"]
+mod native_word_string_data;
+#[cfg(test)]
 #[path = "tests/native_compact_reservation.rs"]
 mod native_compact_reservation;
 #[cfg(test)]

@@ -761,7 +761,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
                                     8,
                                     ('code', 'bss'),
                                     1),
- 'opforge.assembler.layout.assembly': ('b1e999fd4f50800eb56eaf0f5daa95857de20132fcc104b13dd180060c65f690', 67, 41, ('bss', 'code'), 92),
+ 'opforge.assembler.layout.assembly': ('a33b193f4e92952a75ec6d98c1e2f86076269eaa4b0e71e4da0f52d9178f3367', 67, 41, ('bss', 'code'), 92),
  'opforge.assembler.layout.encoding': ('0f9245d97665428a602ecbc79f54645021c6c43e5a68b3f38619c157d4798d23', 64, 22, ('bss', 'code'), 89),
  'opforge.assembler.layout.dependencies': ('9121e729451ab1f2ec496f995b78fd4ec0a84f8cf0cfefc71d77638b17a10c07', 17, 17, ('bss', 'code'), 17),
  'opforge.assembler.layout.sections': ('ef7480a897fe35be9555f4442e26cf24a8d5c8a6fdc40ad7b511d41c53c179a2', 17, 6, ('code',), 10),

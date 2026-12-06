@@ -1,8 +1,12 @@
 ; @opforge-owner: opforge.assembler.layout.assembly
-; Direct string cells keep decoded bytes until the ordinary data encoder runs.
+; String cells keep decoded bytes until the ordinary data encoder runs.
 	.priv
+; Private captured text is spliced as a direct quoted operand by preparation.
+; This bit belongs only to its unavailable-to-source capture text cell; keep
+; ordinary typed strings on the scalar path, including mutable declarations.
+CAPTURE_TEXT_BIT = 6
 ; A0/A1=prepared data operand/end,A2=context.
-; D0/CCR=0 string,1 ordinary,2 invalid. On a string A0=after its capsule,
+; D0/CCR=0 captured string,1 ordinary,2 invalid. On a string A0=after its capsule,
 ; A1/D1=borrowed decoded bytes/length. Other registers preserved.
 dataStringSymbol	.block
 	movem.l d2-d4/a2-a4, -(sp)
@@ -29,7 +33,8 @@ symbol
 	cmp.l pkg.Context.Count(a2), d1
 	bhs.w invalid
 	movea.l pkg.Context.Defined(a2), a0
-	tst.b 0(a0, d1.l)
+	move.b 0(a0, d1.l), d4
+	btst #CAPTURE_TEXT_BIT, d4
 	beq.w ordinary
 	movea.l pkg.Context.Owner(a2), a0
 	cmpa.w #0, a0

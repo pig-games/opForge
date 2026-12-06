@@ -9,6 +9,7 @@ Writable	.word ?
 LoopDepth	.word ?
 	.endstruct
 LOCAL_BYTES = Local.LoopDepth+2
+LOCAL_PENDING_BIT = 15
 
 ; A0=scope,A1=invocation,A6=session,D0=leaf ID. A3=nearest local
 ; or zero. CCR reflects presence; all other registers preserved.
@@ -22,6 +23,8 @@ next
 	bls.w absent
 	subi.l #LOCAL_BYTES, d2
 	lea 0(a4, d2.l), a3
+	btst #LOCAL_PENDING_BIT-8, Local.Writable(a3)
+	bne.w next
 	move.w Local.Name(a3), d1
 	bsr.w parameterEqual
 	bne.w next
@@ -69,30 +72,55 @@ done
 	.pub
 LOCAL_SELECTED_BIT = 0
 LOCAL_DEFERRED_BIT = 1
+OPTIONAL_FALSE = 1
+OPTIONAL_TRUE = 2
+PRUNE_ARM = 0
+PRUNE_CLOSE = 1
+PRUNE_ENDGUARD = 2
 
-; A0=session,D1=closing/switching condition depth or zero for no boundary.
-; Remove locals declared in the outgoing arm, preserving mutations to
-; earlier scopes. All registers preserved; CCR unspecified.
+; A0=session,D1=condition depth,D2=0 arm turnover,1 close,2 endguard.
+; D0/CCR=status,D1=static diagnostic or zero. Other registers preserved.
+; Pending guard aliases survive turnover and become visible only at endguard.
 pruneLocals	.block
-	movem.l d0/d2/a0-a3, -(sp)
+	movem.l d2-d4/a0-a3, -(sp)
 	tst.w d1
-	beq.w done
+	beq.w success
 	bsr.w activeBodyFrame
-	beq.w done
+	beq.w success
 	lea State.Locals(a0), a2
-	move.l memory.Block.Used(a2), d2
+	move.l memory.Block.Used(a2), d3
 	movea.l memory.Block.Pointer(a2), a3
 next
-	cmp.l CallFrame.LocalBase(a1), d2
+	cmp.l CallFrame.LocalBase(a1), d3
 	bls.w kept
-	subi.l #LOCAL_BYTES, d2
-	cmp.w Local.Depth(a3, d2.l), d1
-	bls.w next
-	addi.l #LOCAL_BYTES, d2
+	subi.l #LOCAL_BYTES, d3
+	cmp.w Local.Depth(a3, d3.l), d1
+	bhi.w retain
+	tst.w Local.Writable(a3, d3.l)
+	bpl.w next  ; pending is the sign bit of Writable
+	cmp.w Local.Depth(a3, d3.l), d1
+	bne.w missing
+	tst.w d2
+	beq.w retain
+	cmpi.w #PRUNE_ENDGUARD, d2
+	bne.w missing
+	subq.w #1, Local.Depth(a3, d3.l)
+	clr.w Local.Writable(a3, d3.l)
+retain
+	addi.l #LOCAL_BYTES, d3
 kept
-	move.l d2, memory.Block.Used(a2)
+	move.l d3, memory.Block.Used(a2)
+success
+	moveq #0, d1
+	moveq #0, d0
+	bra.w done
+missing
+	lea LocalMissingEndguard, a1
+	move.l a1, d1
+	moveq #1, d0
 done
-	movem.l (sp)+, d0/d2/a0-a3
+	movem.l (sp)+, d2-d4/a0-a3
+	tst.l d0
 	rts
 	.bend  ; pruneLocals
 
@@ -116,22 +144,8 @@ localLine	.block
 	movea.l a1, a2
 	btst #LOCAL_DEFERRED_BIT, 1(sp)
 	bne.w deferred
-	moveq #0, d0
-	move.b source.RecordHeader.Length(a5), d0
-	addq.l #1, d0
-	lea source.RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES(a5), a3
-	adda.l d0, a5
-	move.l a5, d0
-	sub.l a3, d0
-	cmpi.l #source.NAME_TOKEN_BYTES, d0
-	blo.w invalidName
-	cmpi.b #source.TOKEN_NAME_MAX, (a3)
-	bhi.w invalidName
-	tst.b source.NameToken.Qualifier(a3)
+	bsr.w readBindingName
 	bne.w invalidName
-	moveq #0, d4
-	move.w source.NameToken.Id(a3), d4
-	adda.w #source.NAME_TOKEN_BYTES, a3
 	moveq #0, d7  ; no initializer
 	cmpa.l a5, a3
 	beq.w bare
@@ -180,24 +194,10 @@ initializer
 	moveq #0, d1
 	tst.l d7
 	beq.w store
-	move.l a5, d0
-	sub.l a3, d0
-	cmpi.l #1+source.NAME_TOKEN_BYTES, d0
+	bsr.w readBindingValue
 	bne.w invalidValue
-	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a3)+
-	bne.w invalidValue
-	cmpi.b #source.TOKEN_NAME_MAX, (a3)
-	bhi.w invalidValue
-	tst.b source.NameToken.Qualifier(a3)
-	bne.w invalidValue
-	moveq #0, d0
-	move.w source.NameToken.Id(a3), d0
-	movea.l a4, a0
-	bsr.w bodyReference
+	tst.l d1
 	bne.w store
-	movea.l a2, a1
-	bsr.w lookupLocal
-	beq.w invalidValue
 	btst #LOCAL_SELECTED_BIT, 1(sp)
 	beq.w store
 	lea LocalUnset, a0
@@ -280,20 +280,141 @@ done
 	rts
 	.bend  ; localLine
 
+; Optional binding: same inputs as localLine; D2=0 ordinary,1 false,2 true.
+; The immutable alias captures identity now, including a present empty value.
+optionalLine	.block
+	movem.l d3-d7/a0-a6, -(sp)
+	move.w d2, -(sp)
+	move.l d1, d6
+	movea.l a0, a5
+	movea.l a1, a4
+	movea.l a2, a6
+	bsr.w optionalHead
+	beq.w ordinary
+	move.l d0, d5
+	cmpi.l #scopes.KEY_IFLET, d5
+	bne.w destinationDepth
+	addq.w #1, d6
+destinationDepth
+	movea.l a6, a0
+	bsr.w activeBodyFrame
+	beq.w allocation
+	movea.l a1, a2
+	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	bne.w deferred
+	bsr.w readBindingName
+	bne.w invalidName
+	cmpa.l a5, a3
+	beq.w invalidSyntax
+	cmpi.b #abi.PRVM_TOKEN_KIND_OP_EQ, (a3)+
+	bne.w invalidSyntax
+findDestination
+	move.l a3, -(sp)
+	move.l d4, d0
+	movea.l a4, a0
+	movea.l a2, a1
+	bsr.w lookupLocal
+	move.l a3, d3
+	movea.l (sp)+, a3
+	tst.l d3
+	beq.w formal
+	movea.l d3, a0
+	cmp.w Local.Depth(a0), d6
+	bne.w formal
+	move.w layout.State.LoopDepth(a4), d0
+	cmp.w Local.LoopDepth(a0), d0
+	beq.w duplicate
+formal
+	move.l d4, d0
+	movea.l a4, a0
+	bsr.w hasFormal
+	bne.w duplicate
+	moveq #0, d1
+	bsr.w readBindingValue
+	bne.w invalidValue
+	moveq #OPTIONAL_FALSE, d3
+	tst.l d1
+	beq.w presence
+	moveq #OPTIONAL_TRUE, d3
+presence
+	cmpi.l #scopes.KEY_GUARDLET, d5
+	bne.w selected
+	moveq #OPTIONAL_FALSE+OPTIONAL_TRUE, d0
+	sub.w d3, d0
+	move.w d0, d3
+selected
+	move.w d3, -(sp)
+	btst #LOCAL_SELECTED_BIT, 3(sp)
+	bne.w append
+	moveq #0, d1  ; inactive declarations retain only lexical identity
+append
+	move.l d1, d7
+	lea State.Locals(a6), a0
+	move.l memory.Block.Used(a0), d3
+	move.l d3, d0
+	addi.l #LOCAL_BYTES, d0
+	bcs.w appendFailure
+	jsr memory.reserve
+	bne.w appendFailure
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d3, a1
+	move.w d4, Local.Name(a1)
+	move.w d6, Local.Depth(a1)
+	move.l d7, Local.Handle(a1)
+	clr.w Local.Writable(a1)
+	cmpi.l #scopes.KEY_GUARDLET, d5
+	bne.w installed
+	addq.w #1, Local.Depth(a1)
+	bset #LOCAL_PENDING_BIT-8, Local.Writable(a1)
+installed
+	move.w layout.State.LoopDepth(a4), Local.LoopDepth(a1)
+	addi.l #LOCAL_BYTES, memory.Block.Used(a0)
+consumed
+	moveq #0, d2
+	move.w (sp)+, d2
+	bra.w success
+ordinary
+	moveq #0, d2
+success
+	moveq #0, d1
+	moveq #0, d0
+	bra.w done
+invalidName
+	lea LocalNameExpected, a0
+	bra.w localError
+invalidSyntax
+	lea LocalSyntax, a0
+	bra.w localError
+invalidValue
+	lea LocalValueExpected, a0
+	bra.w localError
+duplicate
+	lea LocalDuplicate, a0
+	bra.w localError
+deferred
+	lea LocalDeferred, a0
+localError
+	move.l a0, d1
+	bra.w bad
+appendFailure
+	addq.l #2, sp
+allocation
+	moveq #0, d1
+bad
+	moveq #0, d2
+	moveq #1, d0
+done
+	addq.l #2, sp
+	movem.l (sp)+, d3-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; optionalLine
+
 	.priv
-; A0=writer record,A1=scope. Classify only an unqualified head-first local
-; directive. A label-first .var remains the scalar declaration form.
+; A0=writer record,A1=scope. Classify only an unqualified head-first
+; binding directive. A label-first .var remains the scalar declaration form.
 localHead	.block
-	jsr scopes.directiveHead
-	bne.w ordinary
-	lea source.RECORD_HEADER_BYTES(a0), a3
-	cmpa.l a3, a2
-	bne.w ordinary
-	tst.b 4(a2)
-	bne.w ordinary
-	move.l d1, d0
-	movea.l a1, a0
-	jsr scopes.classifyDirective
+	bsr.w bindingHead
 	cmpi.l #scopes.KEY_LOCAL_LET, d0
 	blo.w ordinary
 	cmpi.l #scopes.KEY_LOCAL_ASSIGN, d0
@@ -304,6 +425,91 @@ ordinary
 	moveq #0, d0
 	rts
 	.bend  ; localHead
+
+optionalHead	.block
+	bsr.w bindingHead
+	cmpi.l #scopes.KEY_IFLET, d0
+	beq.w done
+	cmpi.l #scopes.KEY_GUARDLET, d0
+	beq.w done
+	moveq #0, d0
+done
+	tst.l d0
+	rts
+	.bend  ; optionalHead
+
+bindingHead	.block
+	jsr scopes.directiveHead
+	bne.w ordinary
+	lea source.RECORD_HEADER_BYTES(a0), a3
+	cmpa.l a3, a2
+	bne.w ordinary
+	tst.b 4(a2)
+	bne.w ordinary
+	move.l d1, d0
+	movea.l a1, a0
+	jmp scopes.classifyDirective
+ordinary
+	moveq #0, d0
+	rts
+	.bend  ; bindingHead
+
+; A5=writer record. Return D4=leaf ID, A3=next token, A5=record end.
+; D0/CCR=status, other registers preserved.
+readBindingName	.block
+	moveq #0, d0
+	move.b source.RecordHeader.Length(a5), d0
+	addq.l #1, d0
+	lea source.RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES(a5), a3
+	adda.l d0, a5
+	move.l a5, d0
+	sub.l a3, d0
+	cmpi.l #source.NAME_TOKEN_BYTES, d0
+	blo.w invalidName
+	cmpi.b #source.TOKEN_NAME_MAX, (a3)
+	bhi.w invalidName
+	tst.b source.NameToken.Qualifier(a3)
+	bne.w invalidName
+	moveq #0, d4
+	move.w source.NameToken.Id(a3), d4
+	adda.w #source.NAME_TOKEN_BYTES, a3
+	moveq #0, d0
+	rts
+invalidName
+	moveq #1, d0
+	rts
+	.bend  ; readBindingName
+
+; A3..A5=initializer,A4=scope,A2=invocation,A6=session.
+; D0/CCR=status,D1=handle or zero for a declared unset local.
+; A0/A1/A3 scratch.
+readBindingValue	.block
+	move.l a5, d0
+	sub.l a3, d0
+	cmpi.l #1+source.NAME_TOKEN_BYTES, d0
+	bne.w invalidValue
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a3)+
+	bne.w invalidValue
+	cmpi.b #source.TOKEN_NAME_MAX, (a3)
+	bhi.w invalidValue
+	tst.b source.NameToken.Qualifier(a3)
+	bne.w invalidValue
+	moveq #0, d0
+	move.w source.NameToken.Id(a3), d0
+	movea.l a4, a0
+	bsr.w bodyReference
+	bne.w ready
+	movea.l a2, a1
+	bsr.w lookupLocal
+	beq.w invalidValue
+	moveq #0, d1
+ready
+	moveq #0, d0
+	rts
+invalidValue
+	moveq #1, d0
+	rts
+	.bend  ; readBindingValue
 
 	.pub
 ; A0=scope,A2=session,D0=bare leaf. D0/status,D1=captured value.

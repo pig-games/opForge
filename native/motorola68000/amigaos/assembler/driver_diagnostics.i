@@ -71,6 +71,12 @@ afterPackage
 	cmpa.w #0, a0
 	beq.w preparationDiagnosticReady
 	move.l a0, d2
+	move.l Front+frontend.Frame.PreparationTextBytes, d3
+	bmi.w preparationDiagnosticStatic
+	cmpi.l #source.MAX_LINE, d3
+	blo.w preparationDiagnosticWrite
+	bra.w preparationDiagnosticReady
+preparationDiagnosticStatic
 	moveq #0, d3
 preparationDiagnosticLength
 	cmpi.l #source.MAX_LINE, d3

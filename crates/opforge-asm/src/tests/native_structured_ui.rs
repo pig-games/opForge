@@ -1,6 +1,6 @@
 //! Native correctness cases for the same source used by the desktop UI demo.
 use super::native_iterable_loops::{build_image, oracle, scratch};
-use super::native_source_cases::{run_diagnostic_batch_with_packages, Case};
+use super::native_source_cases::{run_diagnostic_batch_with_export, Case};
 use super::*;
 
 const EDITOR: &str = include_str!("../../../../examples/structured_ui/editor.asm");
@@ -439,6 +439,50 @@ fn inspection_fixtures() -> Vec<Case> {
     ]
 }
 
+fn optional_binding_fixtures() -> Vec<Case> {
+    let source = |body: &str, calls: &str| {
+        format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
+    };
+    vec![
+        fixture("structured-iflet-present-empty", source(
+            "    .iflet saved = .content\n        .byte 1\n        .splice saved\n    .else\n        .byte 2\n    .endif\n",
+            "    .EMIT\n    .EMIT .byte 7\n"), Some(vec![1, 1, 7])),
+        fixture("structured-iflet-absent", source(
+            "    .var absent\n    .iflet saved = .absent\n        .error \"absent branch executed\"\n    .else\n        .byte 2\n    .endif\n",
+            "    .EMIT\n"), Some(vec![2])),
+        fixture("structured-iflet-branch-expiry", source(
+            "    .var saved = .content\n    .iflet saved = .content\n        .splice saved\n    .else\n        .assign saved = .content\n    .endif\n    .assign saved = .content\n    .splice saved\n",
+            "    .EMIT .byte 7\n"), Some(vec![7, 7])),
+        fixture("structured-iflet-else-expiry", source(
+            "    .var absent\n    .var saved = .content\n    .iflet saved = .absent\n        .error \"absent branch executed\"\n    .else\n        .assign saved = .content\n        .splice saved\n    .endif\n",
+            "    .EMIT .byte 8\n"), Some(vec![8])),
+        fixture("structured-assign-immutable-iflet", source(
+            "    .iflet saved = .content\n        .assign saved = .content\n    .endif\n",
+            "    .EMIT .byte 1\n"), None),
+        fixture("structured-guardlet-after-endguard", source(
+            "    .guardlet saved = .content\n        .error \"content required\"\n    .endguard\n    .splice saved\n    .byte 3\n",
+            "    .EMIT\n    .EMIT .byte 9\n"), Some(vec![3, 9, 3])),
+        fixture("structured-guardlet-rejection", source(
+            "    .var absent\n    .guardlet saved = .absent\n        .error \"optional binding required\"\n    .endguard\n    .splice saved\n",
+            "    .EMIT\n"), None),
+        fixture("structured-assign-immutable-guardlet", source(
+            "    .guardlet saved = .content\n        .error \"content required\"\n    .endguard\n    .assign saved = .content\n",
+            "    .EMIT .byte 1\n"), None),
+        fixture("structured-guardlet-pending-scope", source(
+            "    .var absent\n    .var outer = .content\n    .if 1\n        .guardlet outer = .absent\n            .splice .outer\n        .endguard\n        .iflet saved = .outer\n            .error \"absent guard binding was present\"\n        .else\n            .byte 3\n        .endif\n    .endif\n    .splice .outer\n",
+            "    .EMIT .byte 7\n"), Some(vec![7, 3, 7])),
+        fixture("structured-guardlet-wrong-close", source(
+            "    .guardlet saved = .content\n        .byte 9\n    .endif\n",
+            "    .EMIT .byte 7\n"), None),
+        fixture("structured-deferred-error-inactive", source(
+            "    .if later\n        .error \"deferred error branch executed\"\n    .endif\n    .byte 7\n",
+            "    .EMIT\nlater .const 0\n"), Some(vec![7])),
+        fixture("structured-iflet-nested-scope", source(
+            "    .var absent\n    .iflet saved = .content\n        .iflet saved = .absent\n            .error \"absent nested branch executed\"\n        .else\n            .splice saved\n        .endif\n        .splice saved\n    .endif\n",
+            "    .EMIT .byte 6\n"), Some(vec![6, 6])),
+    ]
+}
+
 fn fixtures(dir: &Path) -> Vec<Case> {
     let expected = oracle(dir, EDITOR).expect("desktop EditorPane oracle");
     let missing_toolbar = EDITOR.replacen(TOOLBAR_CALL, "", 1);
@@ -458,6 +502,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(capture_fixtures());
     cases.extend(local_fixtures());
     cases.extend(inspection_fixtures());
+    cases.extend(optional_binding_fixtures());
     cases
 }
 
@@ -516,6 +561,14 @@ fn run_native_cases(cases: &[Case]) {
                     line_containing(source, "children required"),
                     "children required",
                 )),
+                "structured-guardlet-rejection" => Some((
+                    line_containing(source, "optional binding required"),
+                    "optional binding required",
+                )),
+                "structured-guardlet-wrong-close" => Some((
+                    line_containing(source, ".endif"),
+                    "Missing .endguard for .guardlet",
+                )),
                 "structured-ui-missing-toolbar" => {
                     Some((line_containing(source, MISSING_TOOLBAR), MISSING_TOOLBAR))
                 }
@@ -535,7 +588,19 @@ fn run_native_cases(cases: &[Case]) {
             bytes,
         })
         .collect::<Vec<_>>();
-    run_diagnostic_batch_with_packages(&root, &image, cases, cases.len(), &files, &diagnostics);
+    let export = std::env::var_os("OPFORGE_EDITOR_GUEST_BINARY").map(PathBuf::from);
+    let export = export
+        .as_deref()
+        .filter(|_| cases.iter().any(|case| case.name == "structured-ui-editor"));
+    run_diagnostic_batch_with_export(
+        &root,
+        &image,
+        cases,
+        cases.len(),
+        &files,
+        &diagnostics,
+        export.map(|path| ("structured-ui-editor", path)),
+    );
 }
 
 #[test]
@@ -561,4 +626,27 @@ fn native_structured_ui_fs_uae() {
 #[ignore = "requires configured FS-UAE; structured length, ordered iteration and lazy mnemonic inspection"]
 fn native_structured_inspection_fs_uae() {
     run_native_cases(&inspection_fixtures());
+}
+
+#[test]
+fn native_structured_optional_binding_rust_oracles() {
+    let dir = scratch();
+    for case in optional_binding_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => assert!(actual.is_err(), "Rust accepted {}", case.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; optional binding presence, scope and exact rejection"]
+fn native_structured_optional_binding_fs_uae() {
+    run_native_cases(&optional_binding_fixtures());
 }

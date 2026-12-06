@@ -750,8 +750,8 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
- 'opforge.assembler.driver': ('120bd733e5796fbf8dc99bb3206ea795ce40dfd5ce75ef50e5f51289c725ad9e', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 200),
- 'opforge.assembler.prepare.frontend': ('ec4df34b4a5b4bee6c89ba9ef2c3dfa624dd11c375ef44473af659c6c542d46d', 168, 57, ('bss', 'code', 'data', 'bss', 'data'), 194),
+ 'opforge.assembler.driver': ('b1d4fb960b6785467eff6a093e6767ae2656da0a4dfa32cd4ad5a95c6f1fe89d', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 204),
+ 'opforge.assembler.prepare.frontend': ('2791f5f504228125cf4adc2c631bd3694321d7b0e2734aa5aff9429786a8cb4c', 170, 57, ('bss', 'code', 'data', 'bss', 'data'), 205),
  'opforge.assembler.prepare.prepare': ('75a827f36953884aaa09715c74228fa5c1b82254bb839a0495a3ae9c9dde9202', 14, 12, ('code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('4e4f61fa45366e8acd3dd1b29ecef332632f3eaee14fb88b6b186d877c8a0aee', 31, 14, ('code', 'bss'), 75),
@@ -761,7 +761,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
                                     8,
                                     ('code', 'bss'),
                                     1),
- 'opforge.assembler.layout.assembly': ('961e0ae0ddab6aca3f4a15f332f4be4b2d0eba4b13e4ccad8a1582069f08c2b3', 59, 41, ('bss', 'code'), 85),
+ 'opforge.assembler.layout.assembly': ('6d44ea52afc1fd33c12ad6ca51a65e0a71061e53cc7fd8653f7c5ce7450ddf76', 59, 41, ('bss', 'code'), 86),
  'opforge.assembler.layout.encoding': ('0f9245d97665428a602ecbc79f54645021c6c43e5a68b3f38619c157d4798d23', 64, 22, ('bss', 'code'), 89),
  'opforge.assembler.layout.dependencies': ('9121e729451ab1f2ec496f995b78fd4ec0a84f8cf0cfefc71d77638b17a10c07', 17, 17, ('bss', 'code'), 17),
  'opforge.assembler.layout.sections': ('ef7480a897fe35be9555f4442e26cf24a8d5c8a6fdc40ad7b511d41c53c179a2', 17, 6, ('code',), 10),

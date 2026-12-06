@@ -2270,16 +2270,7 @@ stateReady
 errorDirective
 	; Branch/repetition selection precedes statement execution. Only an active
 	; error reaches here; validate one literal before retaining its decoded bytes.
-	move.l a1, d0
-	sub.l a0, d0
-	cmpi.l #2, d0
-	blo.w bad
-	cmpi.b #dataabi.PRVM_TOKEN_KIND_STRING, (a0)+
-	bne.w bad
-	moveq #0, d1
-	move.b (a0)+, d1
-	subq.l #2, d0
-	cmp.l d1, d0
+	jsr payloads.errorLiteral
 	bne.w bad
 	lea ErrorMessage, a4
 	move.l d1, d2

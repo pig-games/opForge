@@ -134,15 +134,17 @@ ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
 CaptureBody	.long ?  ; optional front/actual/kind -> replay-owned handle
 PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
-PreparationDiagnostic	.long ?  ; static NUL text retained through preparation failure
+PreparationDiagnostic	.long ?  ; text retained through preparation failure
 PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
 PreparationDiagnosticOrigin	.long ?  ; authored application source identity
 QueryBody	.long ?  ; optional source replay count/node/mnemonic query
+PreparationTextBytes	.long ?  ; -1 for static NUL text, otherwise exact bytes
+PreparationText	.res writer.MAX_LINE  ; owned literal for a selected .error
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.QueryBody+4+3)&$fffffffc
+FRAME_BYTES = (Frame.PreparationText+writer.MAX_LINE+3)&$fffffffc
 BODY_COUNT = 0
 BODY_NODE = 1
 BODY_MNEMONIC = 2
@@ -3001,10 +3003,12 @@ done
 
 	.include "frontend_structured.i"
 
-; A2=live conditional state, D1=selection result. D0/CCR=status,D2=consumed
-; local directive. Preserve D1 and the live writer/conditional addresses.
+; D0=zero for optional openers, one for ordinary local directives.
+; A2=conditional state, D1=selected source. D0/CCR=status,D2=result.
+; Preserve D1 and live writer/conditional addresses.
 prepareStructuredLocal	.block
-	movem.l d1/a0-a2, -(sp)
+	movem.l d1/d3/a0-a2, -(sp)
+	move.l d0, d3
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	jsr templates.hasCapturedBody
@@ -3027,6 +3031,13 @@ select
 	move.w CONDITION_STATE+conditionals.State.Depth(a6), d1
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
+	tst.l d3
+	bne.w local
+	jsr templates.optionalLine
+	bne.w localFailure
+	move.w d2, CONDITION_STATE+conditionals.State.OptionalTruth(a6)
+	bra.w good
+local
 	jsr templates.localLine
 	bne.w localFailure
 	tst.l d2
@@ -3041,35 +3052,113 @@ good
 	moveq #0, d0
 	bra.w done
 localFailure
-	tst.l d1
-	beq.w bad
-	move.l d1, Frame.PreparationDiagnostic(a5)
-	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
-	moveq #0, d0
-	move.w templates.State.AuthoredLine(a2), d0
-	move.l d0, Frame.PreparationDiagnosticLine(a5)
-bad
-	moveq #1, d0
+	movea.l a2, a0
+	bsr.w retainLocalFailure
 done
-	movem.l (sp)+, d1/a0-a2
+	movem.l (sp)+, d1/d3/a0-a2
 	tst.l d0
 	rts
 	.bend  ; prepareStructuredLocal
 
-; A2=live conditional state. Keep D1's selected/consumed result for the
-; ordinary frontend. A control consumes its outgoing arm even when inactive.
+; A2=live conditional state. D0/CCR=status. Preserve D1 selection and
+; writer/conditional addresses. An arm switch may keep a pending guard binding.
 expireBranchLocals	.block
+	moveq #0, d0
 	tst.w conditionals.State.LocalBoundary(a2)
 	beq.w done
-	movem.l d1/a0, -(sp)
-	move.w conditionals.State.LocalBoundary(a2), d1
+	movem.l d1/d3/a0-a2, -(sp)
+	moveq #0, d3
+	move.w conditionals.State.LocalBoundary(a2), d3
+	moveq #templates.PRUNE_ARM, d2
+	cmp.w conditionals.State.Depth(a2), d3
+	beq.w prune
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr scopes.statementRole
+	moveq #templates.PRUNE_CLOSE, d2
+	cmpi.l #scopes.KEY_ENDGUARD, d0
+	bne.w prune
+	moveq #templates.PRUNE_ENDGUARD, d2
+prune
+	move.l d3, d1
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	jsr templates.pruneLocals
-	movem.l (sp)+, d1/a0
+	beq.w pruned
+	bsr.w retainLocalFailure
+pruned
+	movem.l (sp)+, d1/d3/a0-a2
 done
+	tst.l d0
 	rts
 	.bend  ; expireBranchLocals
+
+; A0=template session,D1=optional static text. D0/CCR=failure.
+retainLocalFailure	.block
+	tst.l d1
+	beq.w failed
+	move.l d1, Frame.PreparationDiagnostic(a5)
+	move.l #-1, Frame.PreparationTextBytes(a5)
+	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
+	moveq #0, d0
+	move.w templates.State.AuthoredLine(a0), d0
+	move.l d0, Frame.PreparationDiagnosticLine(a5)
+failed
+	moveq #1, d0
+	rts
+	.bend  ; retainLocalFailure
+
+; A5=frontend,A6=scratch. D0/CCR=0 ordinary or layout-owned,1 explicit
+; source failure. Other registers preserved. A selected .error must stop
+; preparation before a later rejected record can replace its message.
+checkSourceError	.block
+	movem.l d1-d2/a0-a3, -(sp)
+	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
+	bne.w ordinary
+	tst.w CONDITION_STATE+conditionals.State.Uncertain(a6)
+	bne.w ordinary
+	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
+	cmp.w Frame.SourceIteration(a5), d0
+	bne.w ordinary
+	movea.l Frame.Output(a5), a0
+	jsr scopes.directiveHead
+	bne.w ordinary
+	tst.b parser_abi.PackedDot.Name+parser_abi.PackedName.Qualifier(a2)
+	bne.w ordinary
+	movea.l Frame.Package(a5), a1
+	cmp.w package.Header.ErrorDirective(a1), d1
+	bne.w ordinary
+	moveq #0, d0
+	move.b writer.RecordHeader.Length(a0), d0
+	addq.l #1, d0
+	lea 0(a0, d0.l), a1
+	lea parser_abi.PRVM_PACKED_DOT_BYTES(a2), a0
+	jsr payloads.errorLiteral
+	bne.w done
+	lea Frame.PreparationText(a5), a1
+	move.l a1, Frame.PreparationDiagnostic(a5)
+	move.l d1, Frame.PreparationTextBytes(a5)
+	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
+	movea.l Frame.Output(a5), a2
+	moveq #0, d2
+	move.w writer.RecordHeader.Line(a2), d2
+	move.l d2, Frame.PreparationDiagnosticLine(a5)
+	tst.l d1
+	beq.w rejected
+copy
+	move.b (a0)+, (a1)+
+	subq.l #1, d1
+	bne.w copy
+rejected
+	moveq #1, d0
+	bra.w done
+ordinary
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d2/a0-a3
+	tst.l d0
+	rts
+	.bend  ; checkSourceError
 
 ; A6=scratch. D0/CCR: templates.line activity bits. Other registers preserved.
 templateActivity	.block
@@ -4014,17 +4103,25 @@ declarationReady
 	lea SCOPE_STATE(a6), a1
 	lea SCOPE_STATE(a6), a2
 	adda.l #scopes.SCRATCH_BYTES, a2
-	.MEMORY_DETAIL_BEGIN #2
 	move.w Frame.SourceIteration(a5), conditionals.State.Materializing(a2)
 	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
 	cmp.w Frame.SourceIteration(a5), d0
 	beq.w sourceGuardMode
 	clr.w conditionals.State.Materializing(a2)
 sourceGuardMode
+	clr.w conditionals.State.OptionalTruth(a2)
+	moveq #0, d0
+	moveq #0, d1
+	move.w conditionals.State.Active(a2), d1
+	bsr.w prepareStructuredLocal
+	bne.w failed
+	.MEMORY_DETAIL_BEGIN #2
 	.HOTSPOT_CALL #HOTSPOT_CONDITIONAL, selectConditional
 	.MEMORY_DETAIL_END #2
 	bne.w failed
 	bsr.w expireBranchLocals
+	bne.w failed
+	moveq #1, d0
 	bsr.w prepareStructuredLocal
 	bne.w failed
 	tst.l d2
@@ -4111,6 +4208,8 @@ activePreparation
 	move.b 1(a0), d0
 	andi.b #scopes.LEXICAL_BLOCK, d0
 	bne.w bindLine
+	bsr.w checkSourceError
+	bne.w failed
 	; Splices suspend after this record so the replay owner can restore lexical
 	; caller context and drain the captured source through the ordinary frontend.
 	bsr.w scheduleSplice

@@ -1924,8 +1924,10 @@ to visit nodes in source order. `.child.mnemonic` preserves the mnemonic's
 spelling for string comparison in `.match`. Inspection leaves a child
 unexpanded. An explicit `.splice` of the child or an alias replays in the
 original caller scope.
-Macro locals in retained layout conditions and the optional binding controls
-`.iflet` and `.guardlet` still require desktop assembly.
+Native supports `.iflet` and `.guardlet` in branches selected during source
+preparation. These bind immutable aliases to the original capture. An empty
+captured instruction list is present. Macro locals in retained layout
+conditions still require desktop assembly.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

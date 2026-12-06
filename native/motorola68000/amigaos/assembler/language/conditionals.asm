@@ -56,7 +56,7 @@ AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
 Inverse	.word ?  ; current scalar guard inverts successful truth
 LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
 InspectedOperand	.word ?  ; this frontend record materialized a mnemonic string
-Padding	.word ?
+OptionalTruth	.word ?  ; zero ordinary, one false, two true
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -88,6 +88,7 @@ begin	.block
 ; A0=state. Reset per-file branch state, keeping the replay callback.
 reset	.block
 	clr.w State.InspectedOperand(a0)
+	clr.w State.OptionalTruth(a0)
 	clr.w State.LocalBoundary(a0)
 	clr.w State.Depth(a0)
 	clr.w State.Deferred(a0)
@@ -178,6 +179,8 @@ line	.block
 	clr.w State.PublishBytes(a4)
 	clr.w State.Inverse(a4)
 	clr.w State.LocalBoundary(a4)
+	tst.w State.OptionalTruth(a4)
+	bne.w openOptional
 	; An active loop retains expression conditionals for replay. Outer static
 	; inactive regions still use normal preparation filtering.
 	tst.w State.Active(a4)
@@ -620,6 +623,10 @@ endmatchLine
 	cmpi.b #MATCH_KIND, SLOTS+Slot.Kind(a4, d2.w)
 	bne.w bad
 	bra.w closeFrame
+openOptional
+	; Optional bindings already resolved presence during source preparation.
+	moveq #EXPRESSION, d7
+	bra.w ordinaryIf
 ifLine
 	tst.w State.Acquisition(a4)
 	beq.w ordinaryIf
@@ -709,6 +716,12 @@ staticUnavailable
 	move.w d2, State.Uncertain(a4)
 	bra.w ifStored
 evaluateIf
+	moveq #0, d1
+	move.w State.OptionalTruth(a4), d1
+	beq.w evaluateScalar
+	subq.l #1, d1
+	bra.w ifValue
+evaluateScalar
 	bsr.w evaluateCondition
 	beq.w ifValue
 	; An unavailable opening guard cannot select preparation effects. Retain

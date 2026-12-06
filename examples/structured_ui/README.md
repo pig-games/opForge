@@ -1,6 +1,6 @@
 # Structured macro UI experiment
 
-This desktop-only example assembles nested macros into a conventional retained
+This example assembles nested macros into a conventional retained
 object tree, then renders that data as ANSI text. The renderer knows the binary
 record format, but does not read assembly source or contain a component tree.
 The `buildProject` handler is stored as a binding string; it is not executed.
@@ -59,9 +59,16 @@ structured `.for`, mnemonic matching, and caller-scope child replay:
 cargo test -p asm native_structured_inspection_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
-The complete Native comparison with `native_structured_ui_fs_uae` also includes
-EditorPane. EditorPane still needs Native `.guardlet` and `.iflet`. The renderer
-runs on the desktop.
+The complete Native comparison assembles the unchanged EditorPane and checks
+the missing Toolbar diagnostic. To render the verified binary produced by the
+FS-UAE guest on the desktop:
+
+```sh
+artifact_dir="$(mktemp -d)"
+OPFORGE_EDITOR_GUEST_BINARY="$artifact_dir/editor.bin" \
+  cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture --test-threads=1
+python3 examples/structured_ui/render.py --plain "$artifact_dir/editor.bin"
+```
 
 The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
 NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes

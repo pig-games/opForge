@@ -104,6 +104,9 @@ KEY_SPLICE = 38
 KEY_LOCAL_LET = 39
 KEY_LOCAL_VAR = 40
 KEY_LOCAL_ASSIGN = 41
+KEY_IFLET = 42
+KEY_GUARDLET = 43
+KEY_ENDGUARD = 44
 SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
@@ -281,6 +284,9 @@ Words
 	.byte KEY_LOCAL_LET, 3, "let"
 	.byte KEY_LOCAL_VAR, 3, "var"
 	.byte KEY_LOCAL_ASSIGN, 6, "assign"
+	.byte KEY_IFLET, 5, "iflet"
+	.byte KEY_GUARDLET, 8, "guardlet"
+	.byte KEY_ENDGUARD, 8, "endguard"
 	.byte 0
 	.align 2  ; the next module shares this instruction section
 	.include "../language/statement_binding.i"

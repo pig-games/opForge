@@ -725,7 +725,7 @@ directiveName
 	beq.w directiveMacroHeader
 	cmpi.l #scopes.KEY_SPLICE, d0
 	blo.w qualifiedCall
-	cmpi.l #scopes.KEY_LOCAL_ASSIGN, d0
+	cmpi.l #scopes.KEY_ENDGUARD, d0
 	bls.w ordinary
 qualifiedCall
 	tst.w State.Open(a6)
@@ -3493,6 +3493,7 @@ LocalUndeclared	.byte ".assign requires a declared structured macro local", 0
 LocalImmutable	.byte "Cannot assign to an immutable structured macro local", 0
 LocalDeferred	.byte "Structured macro locals require a selected source branch", 0
 LocalUnset	.byte "Structured macro local is unset", 0
+LocalMissingEndguard	.byte "Missing .endguard for .guardlet", 0
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

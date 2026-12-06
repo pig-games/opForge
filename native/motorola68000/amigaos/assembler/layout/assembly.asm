@@ -1406,9 +1406,11 @@ captureLocal
 	beq.w omitted
 	movea.l a4, a0
 	move.l d6, d0
+	movea.l a3, a1
 	movea.l a6, a2
 	bsr.w applyCaptureLocal
 	bne.w bad
+	move.l d1, d6
 	bra.w scopeRecordDone
 outputDescriptor
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #6

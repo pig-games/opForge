@@ -640,6 +640,78 @@ LATER .const {flag}
     ]
 }
 
+fn long_layout_text_fixtures() -> Vec<Case> {
+    let source = |flag: u8, text: &str, body: &str| {
+        format!(
+            r#".cpu 68000
+.org 0
+EMIT .macro enabled, InstructionList children
+    .var selected
+    .for child in .children
+        .match .child.mnemonic
+        .case "Long"
+            .if .enabled
+                .assign selected = .child
+            .endif
+        .case "Short"
+            .if !.enabled
+                .assign selected = .child
+            .endif
+        .endmatch
+    .endfor
+{body}.endmacro
+    .EMIT LATER, children=.block
+        {text}  ; the captured comment is excluded
+        .Short 2
+    .bend
+LATER .const {flag}
+.end
+"#
+        )
+    };
+    let text_at_length = |length: usize| {
+        let mut text = r#".Long  "a; b", "say \"hi\"", "#.to_string();
+        let spelling = "CapturedOperand_".repeat(6);
+        while length - text.len() > spelling.len() {
+            text.push_str(&spelling[..72]);
+            text.push_str(", ");
+        }
+        text.push_str(&spelling[..length - text.len()]);
+        text
+    };
+    let terminated = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        Some(bytes)
+    };
+    let mut cases = Vec::new();
+    for length in [244, 245, 248, 249, 488, 600, 1000] {
+        let text = text_at_length(length);
+        assert_eq!(text.len(), length);
+        cases.push(fixture(
+            &format!("structured-layout-text-length-{length}"),
+            source(1, &text, "    .byte .selected.text,0\n"),
+            terminated(&text),
+        ));
+    }
+    let text = text_at_length(600);
+    cases.push(fixture(
+        "structured-layout-text-long-forward-false",
+        source(0, &text, "    .byte .selected.text,0\n"),
+        terminated(".Short 2"),
+    ));
+    cases.push(fixture(
+        "structured-layout-text-long-alias",
+        source(
+            1,
+            &text,
+            "    .let saved = .selected\n    .for child in .children\n        .assign selected = .child\n    .endfor\n    .text .saved.text\n    .byte 0,.selected.text,0\n",
+        ),
+        terminated(&format!("{text}\0.Short 2")),
+    ));
+    cases
+}
+
 fn optional_binding_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
@@ -983,6 +1055,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(inspection_fixtures());
     cases.extend(text_inspection_fixtures());
     cases.extend(layout_text_fixtures());
+    cases.extend(long_layout_text_fixtures());
     cases.extend(optional_binding_fixtures());
     cases.extend(isset_guard_fixtures());
     cases.extend(deferred_binding_fixtures());
@@ -1342,4 +1415,21 @@ fn native_structured_layout_text_rust_oracles() {
 #[ignore = "requires configured FS-UAE; direct text reads from layout-selected nodes"]
 fn native_structured_layout_text_fs_uae() {
     run_native_cases(&layout_text_fixtures());
+}
+
+#[test]
+fn native_structured_long_layout_text_rust_oracles() {
+    let dir = scratch();
+    for case in long_layout_text_fixtures() {
+        let expected = case.expected.expect("long text positive fixture");
+        let actual = oracle(&dir.0, &case.files[0].1)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
+        assert_eq!(actual, expected, "{}", case.name);
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; long direct text reads from layout-selected nodes"]
+fn native_structured_long_layout_text_fs_uae() {
+    run_native_cases(&long_layout_text_fixtures());
 }

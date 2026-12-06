@@ -2,9 +2,11 @@
 ; Private capture cells retain handle, optional count and optional node text.
 ; String descriptors share the current sweep's value arena with ordinary values.
 	.priv
-; A0=packed record,D0=bytes,A2=context. D0/CCR=status; others preserved.
+; A0=packed record,D0=bytes,A1=stream end,A2=context.
+; D0/CCR=status,D1=consumed stream bytes; other registers preserved.
 applyCaptureLocal	.block
-	movem.l d1-d7/a0-a4, -(sp)
+	movem.l d2-d7/a0-a4, -(sp)
+	move.l d0, -(sp)
 	cmpi.l #source.CAPTURE_TEXT_PREFIX_BYTES, d0
 	blo.w bad
 	cmpi.l #source.MAX_LINE, d0
@@ -70,10 +72,8 @@ copyText
 	bsr.w copyCaptureText
 	bra.w done
 setText
-	move.l d2, d0
-	subi.l #source.CAPTURE_TEXT_PREFIX_BYTES, d0
-	lea source.CAPTURE_TEXT_PREFIX_BYTES(a4), a1
-	bsr.w storeCaptureText
+	bsr.w captureTextChunks
+	move.l d1, (sp)
 	bra.w done
 requireList
 	tst.b 1(a0, d4.l)
@@ -108,10 +108,120 @@ bad
 good
 	moveq #0, d0
 done
-	movem.l (sp)+, d1-d7/a0-a4
+	move.l (sp)+, d1
+	movem.l (sp)+, d2-d7/a0-a4
 	tst.l d0
 	rts
 	.bend  ; applyCaptureLocal
+
+; A4=first text record,A1=bounded stream end,D2=first record bytes,
+; D4=base slot,A2=context. Validate and gather a complete canonical sequence.
+; D0/CCR=status,D1=consumed bytes. Publish one immutable value after all chunks
+; validate. A bounded heap buffer is released on every exit.
+captureTextChunks	.block
+	movem.l d2-d7/a0-a6, -(sp)
+	suba.w #memory.Block.Used+4, sp
+	movea.l sp, a5
+	clr.l memory.Block.Pointer(a5)
+	clr.l memory.Block.Capacity(a5)
+	clr.l memory.Block.Used(a5)
+	movea.l a1, a6
+	movea.l a4, a3
+	move.l source.CaptureLocal.Value(a4), d6
+	cmpi.l #source.MAX_SOURCE_LINE_BYTES, d6
+	bhi.w bad
+	moveq #0, d5
+	cmpi.l #source.CAPTURE_TEXT_CHUNK_BYTES, d6
+	bls.w begin
+	movea.l a5, a0
+	move.l d6, d0
+	jsr memory.reserveExact
+	bne.w bad
+begin
+	moveq #0, d7
+chunk
+	move.l a6, d0
+	sub.l a3, d0
+	bcs.w bad
+	cmpi.l #source.CAPTURE_TEXT_PREFIX_BYTES, d0
+	blo.w bad
+	moveq #0, d2
+	move.b source.RecordHeader.Length(a3), d2
+	addq.l #1, d2
+	cmp.l d0, d2
+	bhi.w bad
+	cmpi.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a3)
+	bne.w bad
+	cmpi.b #source.LAYOUT_CAPTURE_LOCAL, source.CaptureLocal.Opcode(a3)
+	bne.w bad
+	cmp.w source.CaptureLocal.Slot(a3), d4
+	bne.w bad
+	move.w source.RecordHeader.Line(a4), d0
+	cmp.w source.RecordHeader.Line(a3), d0
+	bne.w bad
+	tst.l d7
+	beq.w first
+	cmpi.b #source.CAPTURE_TEXT_CONTINUE, source.CaptureLocal.Action(a3)
+	bne.w bad
+	cmp.l source.CaptureLocal.Value(a3), d7
+	bne.w bad
+	bra.w width
+first
+	cmpi.b #source.CAPTURE_SET_TEXT, source.CaptureLocal.Action(a3)
+	bne.w bad
+width
+	move.l d6, d3
+	sub.l d7, d3
+	bcs.w bad
+	cmpi.l #source.CAPTURE_TEXT_CHUNK_BYTES, d3
+	bls.w measured
+	move.l #source.CAPTURE_TEXT_CHUNK_BYTES, d3
+measured
+	move.l d3, d0
+	addi.l #source.CAPTURE_TEXT_PREFIX_BYTES, d0
+	cmp.l d2, d0
+	bne.w bad
+	cmpi.l #source.CAPTURE_TEXT_CHUNK_BYTES, d6
+	bls.w single
+	lea source.CAPTURE_TEXT_PREFIX_BYTES(a3), a0
+	movea.l memory.Block.Pointer(a5), a1
+	adda.l d7, a1
+	add.l d3, d7
+copy
+	tst.l d3
+	beq.w copied
+	move.b (a0)+, (a1)+
+	subq.l #1, d3
+	bra.w copy
+copied
+	adda.l d2, a3
+	cmp.l d6, d7
+	blo.w chunk
+	move.l a3, d5
+	sub.l a4, d5
+	movea.l memory.Block.Pointer(a5), a1
+	move.l d6, d0
+	bsr.w storeCaptureText
+	bra.w release
+single
+	move.l d2, d5
+	lea source.CAPTURE_TEXT_PREFIX_BYTES(a3), a1
+	move.l d6, d0
+	bsr.w storeCaptureText
+	bra.w release
+bad
+	moveq #1, d0
+release
+	move.l d0, d7
+	movea.l a5, a0
+	jsr memory.release
+	move.l d5, d1
+	move.l d7, d0
+	adda.w #memory.Block.Used+4, sp
+	movem.l (sp)+, d2-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; captureTextChunks
 
 ; D0=capture slot,A2=context. Validate all three adjacent cells; preserve D0.
 captureCellTriple	.block

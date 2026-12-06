@@ -106,6 +106,13 @@ chooses a node, including an alias that keeps an earlier selection:
 cargo test -p asm native_structured_layout_text_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
+The long-text comparison checks byte-exact results across prepared record
+boundaries, including a 1000-byte node selected by a forward flag:
+
+```sh
+cargo test -p asm native_structured_long_layout_text_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
 The complete Native comparison assembles EditorPane and checks
 the missing Toolbar diagnostic. To render the verified binary produced by the
 FS-UAE guest on the desktop:

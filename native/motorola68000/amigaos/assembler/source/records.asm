@@ -18,6 +18,7 @@ STATUS_OVERFLOW = 2
 STATUS_UNSUPPORTED = 3
 STATUS_BIND_FAILED = 4
 MAX_LINE = 256
+MAX_SOURCE_LINE_BYTES = 4096
 SECTION_CAPACITY = values.MAX_SECTION_ID
 REGION_CAPACITY = 16
 PLACEMENT_CAPACITY = 16
@@ -135,6 +136,7 @@ CAPTURE_COPY = 1
 CAPTURE_REQUIRE_LIST = 2
 CAPTURE_SET_TEXT = 3
 CAPTURE_REQUIRE_TEXT = 4
+CAPTURE_TEXT_CONTINUE = 5
 CAPTURE_LENGTH_UNAVAILABLE = -1
 CaptureLocal	.struct
 Header	.res RECORD_HEADER_BYTES
@@ -145,8 +147,10 @@ Value	.long ?  ; literal handle or source slot
 Length	.long ?  ; list count or CAPTURE_LENGTH_UNAVAILABLE
 	.endstruct
 CAPTURE_LOCAL_BYTES = CaptureLocal.Length+4
-; SET_TEXT owns raw decoded text from this prefix through the record end.
-CAPTURE_TEXT_PREFIX_BYTES = CaptureLocal.Value
+; SET_TEXT.Value is the full byte count. Each TEXT_CONTINUE.Value is the
+; offset of its bytes. Payloads are consecutive after the SET_TEXT header.
+CAPTURE_TEXT_PREFIX_BYTES = CaptureLocal.Length
+CAPTURE_TEXT_CHUNK_BYTES = MAX_LINE-CAPTURE_TEXT_PREFIX_BYTES
 CAPTURE_TEXT_CELL = 2
 LINKLIB_FIRST_TARGET = 128
 LINKLIB_TARGET_LIMIT = 255

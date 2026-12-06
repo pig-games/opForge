@@ -932,13 +932,7 @@ publish
 	bne.w restore
 	bsr.w appendStructuredRecord
 	bne.w restore
-	move.l d5, d0
-	move.l d6, d1
-	jsr frontend.structuredSetText
-	bne.w restore
-	tst.l frontend.Frame.Used(a0)
-	beq.w restore
-	bsr.w appendStructuredRecord
+	bsr.w publishCaptureText
 restore
 	move.l d0, d7
 	movea.l a5, a0
@@ -963,6 +957,38 @@ done
 	tst.l d0
 	rts
 	.bend  ; publishStructuredLocal
+
+; A4=Front,A6=replay,D5=slot,D6=value. Borrow a literal node once and copy
+; its text to consecutive rows. The prepared sink never grows BodyRecords.
+; D0/CCR=status; other registers preserved.
+publishCaptureText	.block
+	movem.l d1-d2/a0-a2, -(sp)
+	tst.l d6
+	ble.w good  ; unset and copied values have no literal payload
+	movea.l a4, a0
+	moveq #frontend.BODY_TEXT, d0
+	move.l d6, d1
+	bsr.w queryBody
+	bne.w good  ; list descriptors have no node text
+	movea.l a1, a2
+	moveq #0, d2
+chunk
+	movea.l a4, a0
+	movea.l a2, a1
+	move.l d5, d0
+	jsr frontend.structuredTextChunk
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	cmp.l d1, d2
+	blo.w chunk
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d2/a0-a2
+	tst.l d0
+	rts
+	.bend  ; publishCaptureText
 
 ; A4=Front,A5=saved Frame,A6=replay,D4=read count. The handle guard keeps the
 ; authored unset diagnostic. A separate check supplies sizing's empty text.

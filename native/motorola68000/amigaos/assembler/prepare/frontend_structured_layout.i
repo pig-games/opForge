@@ -84,27 +84,24 @@ structuredCheckText	.block
 	rts
 	.bend  ; structuredCheckText
 
-; A0=Frame,D0=handle slot,D1=value. Publish a literal node's text after its
-; handle record. Unset, list and copy writes have no literal text payload.
-; D0/CCR=status; other registers preserved. Frame.Used=0 when no row is needed.
-structuredSetText	.block
-	movem.l d1-d4/a0-a2/a5, -(sp)
+; A0=Frame,A1=borrowed node text,D0=handle slot,D1=full length,D2=offset.
+; Write one bounded row. D0/CCR=status,D2=next offset, other registers kept.
+structuredTextChunk	.block
+	movem.l d1/d3-d4/a0-a1/a5, -(sp)
 	movea.l a0, a5
 	clr.l Frame.Used(a5)
-	tst.l d1
-	ble.w good
 	move.l d0, d4
-	movea.l Frame.QueryBody(a5), a2
-	cmpa.w #0, a2
-	beq.w bad
-	moveq #BODY_TEXT, d0
-	jsr (a2)
-	tst.l d0
-	bne.w good  ; only node descriptors supply text
-	move.l d1, d0
+	cmpi.l #writer.MAX_SOURCE_LINE_BYTES, d1
+	bhi.w bad
+	move.l d1, d3
+	sub.l d2, d3
+	bcs.w bad
+	cmpi.l #writer.CAPTURE_TEXT_CHUNK_BYTES, d3
+	bls.w sizeReady
+	move.l #writer.CAPTURE_TEXT_CHUNK_BYTES, d3
+sizeReady
+	move.l d3, d0
 	addi.l #writer.CAPTURE_TEXT_PREFIX_BYTES, d0
-	cmpi.l #writer.MAX_LINE, d0
-	bhi.w good  ; the read check diagnoses an unrepresentable payload
 	cmp.l Frame.Capacity(a5), d0
 	bhi.w bad
 	move.l d0, Frame.Used(a5)
@@ -113,25 +110,35 @@ structuredSetText	.block
 	move.b d0, writer.RecordHeader.Length(a0)
 	move.b #writer.FLAG_LAYOUT, writer.RecordHeader.Flags(a0)
 	move.b #writer.LAYOUT_CAPTURE_LOCAL, writer.CaptureLocal.Opcode(a0)
-	move.b #writer.CAPTURE_SET_TEXT, writer.CaptureLocal.Action(a0)
 	move.w d4, writer.CaptureLocal.Slot(a0)
+	tst.l d2
+	bne.w continuation
+	move.b #writer.CAPTURE_SET_TEXT, writer.CaptureLocal.Action(a0)
+	move.l d1, writer.CaptureLocal.Value(a0)
+	bra.w payload
+continuation
+	move.b #writer.CAPTURE_TEXT_CONTINUE, writer.CaptureLocal.Action(a0)
+	move.l d2, writer.CaptureLocal.Value(a0)
+payload
 	lea writer.CAPTURE_TEXT_PREFIX_BYTES(a0), a0
+	adda.l d2, a1
+	add.l d3, d2
+	bra.w copyReady
 copy
-	tst.l d1
-	beq.w good
 	move.b (a1)+, (a0)+
-	subq.l #1, d1
-	bra.w copy
-good
+	subq.l #1, d3
+copyReady
+	tst.l d3
+	bne.w copy
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d4/a0-a2/a5
+	movem.l (sp)+, d1/d3-d4/a0-a1/a5
 	tst.l d0
 	rts
-	.bend  ; structuredSetText
+	.bend  ; structuredTextChunk
 
 	.priv
 ; A5=Frame,D4=destination,D3=source or handle,D2=action,D1=list count.

@@ -1939,9 +1939,10 @@ length of a list chosen during layout. `.for child in .selected` snapshots
 that list on entry and visits its children in source order. Inside the loop,
 `.child.mnemonic` and `.child.text` inspect the current node, and
 `.splice .child` replays it in caller scope. When a layout condition selects
-a node into a local, `.selected.text` reads that node directly. An alias
-declared with `.let saved = .selected` keeps the selected text across later
-assignments to `selected`.
+a node into a local, `.selected.text` reads that node directly. The text can
+span multiple prepared records and follows the usual Native source-line limit
+of 4096 bytes. An alias declared with `.let saved = .selected` keeps the
+selected text across later assignments to `selected`.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

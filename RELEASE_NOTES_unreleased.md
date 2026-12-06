@@ -50,8 +50,11 @@
 - Build `opforge.library` for AmigaOS programs that call the Native assembler
   through Exec's `OpenLibrary`. Its `assemble` vector uses the same request
   and result records as `libopforge.lib`.
-- Assemble the Native CLI with `-D OPFORGE_LINK_OPFORGE_LIBRARY` to load its
-  engine through Exec at runtime. Install `opforge.library` in `LIBS:`.
+- The Native package builder now produces the runtime-linked CLI and
+  `libs/opforge.library` by default. Install the matching library in `LIBS:`.
+  Pass `--standalone` to build a single self-contained executable. For direct
+  assembly of the CLI, select the runtime engine with
+  `-D OPFORGE_LINK_OPFORGE_LIBRARY`.
 
 ## AmigaOS source modules
 

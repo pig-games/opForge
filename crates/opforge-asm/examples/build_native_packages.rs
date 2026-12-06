@@ -2,7 +2,13 @@
 //! Host-only package/catalog builder; run with --help for options.
 use asm::native_package_build::{build_native_packages, select_embeds};
 use clap::Parser;
-use std::path::PathBuf;
+use cli_core::{Cli, CliConfig, CliRunError};
+use std::path::{Path, PathBuf};
+
+const RUNTIME_ENGINE: &str = "OPFORGE_LINK_OPFORGE_LIBRARY";
+const STATIC_ENGINE: &str = "OPFORGE_LINK_LIBOPFORGE";
+const HUNK_SERVICES: &str = "OPFORGE_LINK_HUNK_SERVICES";
+const RUNTIME_LIBRARY: &str = "libs/opforge.library";
 
 #[derive(Parser)]
 struct Args {
@@ -27,7 +33,10 @@ struct Args {
         conflicts_with = "catalog_only"
     )]
     defines: Vec<String>,
-    /// Generate assets and configured source without assembling the executable.
+    /// Build a self-contained executable without opforge.library.
+    #[arg(long, conflicts_with = "catalog_only")]
+    standalone: bool,
+    /// Generate assets and configured source without building AmigaOS binaries.
     #[arg(long)]
     catalog_only: bool,
 }
@@ -65,55 +74,39 @@ fn run(args: Args) -> Result<(), String> {
         let build_dir = build.output_dir.join("build");
         std::fs::create_dir(&build_dir).map_err(|e| e.to_string())?;
         let executable = build_dir.join("opforge");
-        let mut cli_args = vec![
-            "opForge".to_string(),
-            build.cli_source_path.to_string_lossy().into_owned(),
-        ];
         let native = root.join("native/motorola68000/amigaos");
-        cli_args.extend([
-            "--module-path".into(),
-            native.to_string_lossy().into_owned(),
-        ]);
-        cli_args.extend([
-            "--include-path".into(),
-            native.to_string_lossy().into_owned(),
-        ]);
-        cli_args.extend(
-            args.defines
-                .iter()
-                .map(|define| format!("--define={define}")),
-        );
-        let cli = cli_core::Cli::try_parse_from(cli_args).map_err(|e| e.to_string())?;
-        let mut config = cli_core::validate_cli(&cli)
-            .map_err(|e| format!("invalid native CLI assembly configuration: {e:?}"))?;
-        config.out_dir = Some(build.output_dir.clone());
-        cli_core::run_with_validated_cli_with_context(&cli, &config).map_err(
-            |error| match error {
-                cli_core::CliRunError::Assembler { error, .. } => {
-                    let mut message = format!("native CLI assembly failed: {}", error.summary());
-                    for diagnostic in error.diagnostics().iter().take(6) {
-                        message.push_str(&format!("\n{diagnostic:?}"));
-                    }
-                    message
-                }
-                cli_core::CliRunError::Workflow { error, .. } => {
-                    format!("native CLI assembly failed: {error}")
-                }
-                cli_core::CliRunError::WarningsAsErrors { .. } => {
-                    "native CLI assembly failed: warnings treated as errors".into()
-                }
-            },
+        let (cli, mut config) = assembly_config(
+            &build.cli_source_path,
+            &[&native],
+            &args.defines,
+            &build.output_dir,
         )?;
-        if !executable.is_file() {
-            return Err(format!("assembly did not create {}", executable.display()));
+        let uses_library = select_engine(&mut config.defines, args.standalone)?;
+        assemble(&cli, &config, &executable)?;
+        if uses_library {
+            let library = build.output_dir.join(RUNTIME_LIBRARY);
+            let destination = library.parent().expect("library output directory");
+            std::fs::create_dir(destination).map_err(|e| e.to_string())?;
+            let (library_cli, mut library_config) = assembly_config(
+                &root.join("native/motorola68000/libraries/opforge_library.asm"),
+                &[&native, &root.join("support/amigaos")],
+                &[],
+                destination,
+            )?;
+            library_config.defines.clone_from(&config.defines);
+            assemble(&library_cli, &library_config, &library)?;
+            println!("Runtime library: {}", library.display());
         }
         let distributed_executable = build.output_dir.join("opforge");
         std::fs::copy(&executable, &distributed_executable).map_err(|e| e.to_string())?;
-        if !config.defines.is_empty() {
+        if uses_library || !config.defines.is_empty() {
             let manifest = std::fs::read(&build.manifest_path).map_err(|e| e.to_string())?;
             let mut manifest: serde_json::Value =
                 serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
             manifest["assembly_defines"] = serde_json::json!(config.defines);
+            if uses_library {
+                manifest["runtime_library"] = serde_json::json!(RUNTIME_LIBRARY);
+            }
             std::fs::write(
                 &build.manifest_path,
                 serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
@@ -128,5 +121,73 @@ fn run(args: Args) -> Result<(), String> {
         build.package_paths.len(),
         build.embedded_files.len()
     );
+    Ok(())
+}
+
+fn select_engine(defines: &mut Vec<String>, standalone: bool) -> Result<bool, String> {
+    let has_define = |name| {
+        defines.iter().any(|define| {
+            let symbol = define
+                .split_once('=')
+                .map_or(define.as_str(), |(key, _)| key);
+            symbol.trim().eq_ignore_ascii_case(name)
+        })
+    };
+    let explicit_runtime = has_define(RUNTIME_ENGINE);
+    if explicit_runtime && standalone {
+        return Err(format!("--standalone conflicts with -D {RUNTIME_ENGINE}"));
+    }
+    if explicit_runtime {
+        return Ok(true);
+    }
+    if standalone || has_define(STATIC_ENGINE) || has_define(HUNK_SERVICES) {
+        return Ok(false);
+    }
+    defines.push(RUNTIME_ENGINE.into());
+    Ok(true)
+}
+
+fn assembly_config(
+    source: &Path,
+    roots: &[&Path],
+    defines: &[String],
+    destination: &Path,
+) -> Result<(Cli, CliConfig), String> {
+    let mut args = vec!["opForge".to_string(), source.to_string_lossy().into_owned()];
+    for root in roots {
+        let path = root.to_string_lossy().into_owned();
+        args.extend([
+            "--module-path".into(),
+            path.clone(),
+            "--include-path".into(),
+            path,
+        ]);
+    }
+    args.extend(defines.iter().map(|define| format!("--define={define}")));
+    let cli = Cli::try_parse_from(args).map_err(|e| e.to_string())?;
+    let mut config = cli_core::validate_cli(&cli)
+        .map_err(|e| format!("invalid native assembly configuration: {e:?}"))?;
+    config.out_dir = Some(destination.to_path_buf());
+    Ok((cli, config))
+}
+
+fn assemble(cli: &Cli, config: &CliConfig, output: &Path) -> Result<(), String> {
+    cli_core::run_with_validated_cli_with_context(cli, config).map_err(|error| {
+        let details = match error {
+            CliRunError::Assembler { error, .. } => {
+                let mut message = error.summary().to_string();
+                for diagnostic in error.diagnostics().iter().take(6) {
+                    message.push_str(&format!("\n{diagnostic:?}"));
+                }
+                message
+            }
+            CliRunError::Workflow { error, .. } => error.to_string(),
+            CliRunError::WarningsAsErrors { .. } => "warnings treated as errors".into(),
+        };
+        format!("assembly of {} failed: {details}", output.display())
+    })?;
+    if !output.is_file() {
+        return Err(format!("assembly did not create {}", output.display()));
+    }
     Ok(())
 }

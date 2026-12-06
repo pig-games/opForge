@@ -20,7 +20,13 @@ cargo run -p asm --example build_native_packages -- \
 
 The builder retains the assembly output at `build/opforge` and copies the
 deployable executable to `opforge` at the top of that directory, beside
-`cpu-support/`. Each `cpu-support/<family>/` directory contains `common.opn`
+`cpu-support/`. It builds the runtime engine at `libs/opforge.library`.
+Keep `cpu-support/` beside `opforge` on AmigaOS and install the matching
+library in `LIBS:`, for example with `Copy libs/opforge.library LIBS:` from
+the transferred build directory. Pass `--standalone` to the builder for a
+self-contained executable.
+
+Each `cpu-support/<family>/` directory contains `common.opn`
 and one `<cpu>.opn` file per canonical CPU. The `.opn` extension identifies
 native CPU support packages. Portable VM packages use `.opasm`, and raw
 binary files use `.bin`. Ship the root beside the executable or select another
@@ -48,9 +54,9 @@ capsule against the common dictionary. Reached CPUs share that dictionary
 during preparation. Layout retains only each reached target's execution
 prefix. Package generation runs on the Rust host.
 When upgrading a deployment with `.bin` CPU support packages, run the builder
-above into a fresh output directory. Deploy the rebuilt `opforge` loader and
-the generated `cpu-support/` tree together. Regenerate both whenever the
-native package contract changes.
+above into a fresh output directory. Deploy the rebuilt `opforge`, its runtime
+library, and the generated `cpu-support/` tree together whenever the native
+package contract changes.
 Sequential `.cpu` directives use packages generated in the same catalog build.
 The native assembler resolves each reached target from that catalog and keeps
 the selected CPU active for following source, including after an include or macro
@@ -308,7 +314,8 @@ their Hunk and BIN files with a live Rust assembly of the same input.
 
 #### Runtime-linked Native CLI
 
-Select the runtime engine when assembling the Native CLI.
+The package builder selects the runtime engine by default. When assembling
+the Native CLI directly, select the same configuration with this command.
 
 ```sh
 cargo run -p cli --bin opforge -- native/motorola68000/amigaos \
@@ -319,7 +326,9 @@ The resulting `build/opforge` opens `opforge.library` from the AmigaOS library
 search path for each assembly command. Put the library in `LIBS:` and keep the
 CPU packages beside the CLI in `cpu-support`, or supply them with `-P`.
 Choose one engine selector per build. The runtime selector is incompatible
-with `OPFORGE_LINK_LIBOPFORGE` and `OPFORGE_LINK_HUNK_SERVICES`.
+with `OPFORGE_LINK_LIBOPFORGE` and `OPFORGE_LINK_HUNK_SERVICES`. The package
+builder keeps either explicit static selector and builds the corresponding
+self-contained executable.
 
 On AmigaOS, run `opforge src -D OPFORGE_LINK_OPFORGE_LIBRARY` to self-build
 the runtime-linked CLI. Add `--rebuild` for a cold module-cache run. Help and

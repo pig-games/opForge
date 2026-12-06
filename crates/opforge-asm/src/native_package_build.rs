@@ -830,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn configured_product_starts_with_catalog_tail_call() {
+    fn configured_runtime_product_starts_with_catalog_tail_call() {
         use clap::Parser;
         use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -870,6 +870,8 @@ mod tests {
             native.to_string_lossy().into_owned(),
             "-I".into(),
             native.join("debug").to_string_lossy().into_owned(),
+            "-D".into(),
+            "OPFORGE_LINK_OPFORGE_LIBRARY".into(),
         ]);
         let mut config = validate_cli(&cli).unwrap();
         config.out_dir = Some(build.output_dir.clone());

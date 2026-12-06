@@ -1975,6 +1975,11 @@ tmp .const 3        ; resolves in caller scope unless body adds explicit .block
 
 ## 5. Command line options
 
+The default Native AmigaOS package includes the `opforge` executable, its
+`cpu-support/` packages and `libs/opforge.library`. Install the matching
+library in `LIBS:`. Use the package builder's `--standalone` option for a
+self-contained executable. See the [Native build guide](../native/README.md).
+
 The native AmigaOS CLI enables incremental module reuse by default.
 It stores `.ofm` objects and `.ofi` timestamp/publication metadata under
 `build/ofm` in the working directory. `--incremental-dir DIR` overrides that

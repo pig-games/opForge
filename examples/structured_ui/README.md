@@ -11,6 +11,15 @@ It requires a Toolbar with `.guardlet` and emits Status only when `.iflet` binds
 one. The initial `.guard` checks for an empty child list. Typed bodies, local
 bindings, and splicing are experimental.
 
+`ShowEditor` also passes the raw instruction `move.l d0,d1` to
+`CheckMoveInstruction` twice, once in a `.block`/`.bend` argument and once
+inline. Both forms must capture one node with the same source text. The check
+uses inspection only, so the instruction contributes no bytes to the UI data.
+The `UiTag` namespace groups the assembler constants for open and close
+records. The entry point serializes the `UiFileHeader` struct as the magic
+bytes and format version, then indexes the `demoText` string list to pass
+the title and status text to `ShowEditor`.
+
 From the repository root:
 
 ```sh

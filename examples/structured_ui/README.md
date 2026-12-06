@@ -37,10 +37,17 @@ capture and splice comparison against the live desktop assembler:
 cargo test -p asm native_capture_splice_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
-Native captures inline instructions and groups authored in the selected source.
-It replays captured statements in their original caller scope, then resumes the
-macro scope. A grouped argument generated wholly inside a macro expansion
-still needs template-cursor capture support.
+Native captures inline instructions and groups from source or from macro
+expansion. It replays captured statements in their original caller scope, then
+resumes the callee. The macro that generated a group continues after its
+closing `.bend`.
+
+The generated-group comparison checks substitution, caller-scope replay,
+empty and nested groups, repeated splices, and lazy inspection:
+
+```sh
+cargo test -p asm native_generated_capture_fs_uae -- --ignored --nocapture --test-threads=1
+```
 
 Run the focused Native local-binding comparison separately:
 

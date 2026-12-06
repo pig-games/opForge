@@ -751,7 +751,7 @@ TARGETS = {
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
  'opforge.assembler.driver': ('b1d4fb960b6785467eff6a093e6767ae2656da0a4dfa32cd4ad5a95c6f1fe89d', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 204),
- 'opforge.assembler.prepare.frontend': ('0942f3832d22b1246724cf673cbb5afaef93c6d9602c1a5c2036ffe63df67522', 182, 58, ('bss', 'code', 'data', 'bss', 'data'), 220),
+ 'opforge.assembler.prepare.frontend': ('ae975287c740020f6dd6b81860b92fb0f2daa5359c479e705ec511578f9af0a4', 186, 58, ('bss', 'code', 'data', 'bss', 'data'), 224),
  'opforge.assembler.prepare.prepare': ('75a827f36953884aaa09715c74228fa5c1b82254bb839a0495a3ae9c9dde9202', 14, 12, ('code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('4e4f61fa45366e8acd3dd1b29ecef332632f3eaee14fb88b6b186d877c8a0aee', 31, 14, ('code', 'bss'), 75),
@@ -796,7 +796,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
                                     0),
  'opforge.assembler.source.captures': ('44902391ad0aaa14c16c74144554b3a674402ef3475f22adb8337659f26b6753', 15, 4, ('code',), 13),
  'opforge.assembler.source.record_sink': ('ddd31be3667a90aa1a35549928c0ecf1801d30311779cc07bcc1cfb247988d76', 10, 6, ('code',), 37),
- 'opforge.assembler.source.replay': ('2c3a618bb3324219116d7467b1410f1482673ebee1775b29f5e912554d893d8f', 59, 17, ('code',), 55),
+ 'opforge.assembler.source.replay': ('be208abbcd75884a91d6d1efc6770bfdf3b5e7452e99c49efe996d7967d3856b', 60, 17, ('code',), 56),
  'opforge.assembler.modules.producer': ('3c006b6f03f0982762471cc719b3a6c06aa774700a74636d0ff84882c2095287', 23, 27, ('code',), 10),
  'opforge.assembler.source.acquisition': ('f82a85c2bad5077a0c448312ce029a2a954033fc167aa45e18ad4c77cac74b58', 57, 27, ('code', 'data'), 48),
  'opforge.assembler.source.program': ('4366551d506c495d7e844d3be3c68edbb372949191a5e32c77c8671d35a9f0f0', 61, 19, ('code',), 32),

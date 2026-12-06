@@ -140,6 +140,8 @@ PendingLocalCheck	.word ?
 PendingLocalLine	.word ?  ; authored initializer line
 PendingStructuredSplice	.long ?  ; private slot and candidate cursor
 PendingStructuredChoices	.long ?
+GeneratedGroupRecipes	.word ?  ; this open definition can generate a grouped actual
+GeneratedGroupReserved	.word ?
 PreparationDiagnostic	.long ?  ; text retained through preparation failure
 PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
 PreparationDiagnosticOrigin	.long ?  ; authored application source identity
@@ -433,6 +435,7 @@ begin	.block
 	clr.l Frame.PendingSplice(a5)
 	clr.l Frame.PendingLocal(a5)
 	clr.l Frame.PendingStructuredSplice(a5)
+	clr.w Frame.GeneratedGroupRecipes(a5)
 	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
 	clr.w Frame.SourceOwned(a5)
@@ -1579,6 +1582,7 @@ done
 lowerTokens	.block
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_WRITER
 	movem.l d1-d7/a0-a6, -(sp)
+	bsr.w noteGeneratedGroup
 	.MEMORY_STAGE #3
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.startLine
@@ -2291,7 +2295,15 @@ fragmentLinePlan	.block
 	tst.l d6
 	bne.w lexicalCallBody
 	tst.l Frame.PreserveSource(a5)
+	bne.w lexicalCallBody
+	tst.w Frame.GeneratedGroupRecipes(a5)
+	bne.w lexicalCallBody
+	; A formal can produce the final .block marker only when expanded.
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.typedCall
 	beq.w ready
+	move.w #1, Frame.GeneratedGroupRecipes(a5)
 lexicalCallBody
 	moveq #0, d7  ; the generated call needs its full binding recipe
 	bra.w capture
@@ -2408,6 +2420,43 @@ done
 	tst.l d0
 	rts
 	.bend  ; fragmentLinePlan
+
+; A5=frontend,A6=scratch,D1=TKVM count. Remember an authored trailing .block
+; even when the eventual typed callee is not bound until expansion.
+; A definition without grouped actuals retains the ordinary numeric call path.
+noteGeneratedGroup	.block
+	movem.l d0-d2/a0-a1, -(sp)
+	lea TEMPLATE_STATE(a6), a0
+	jsr templates.hasOpen
+	bne.w body
+	clr.w Frame.GeneratedGroupRecipes(a5)
+	bra.w done
+body
+	tst.w Frame.GeneratedGroupRecipes(a5)
+	bne.w done
+	cmpi.l #4, d1
+	blo.w done
+	move.l d1, d0
+	subq.l #2, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	lea TOKENS(a6), a1
+	adda.l d0, a1
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a1)
+	bne.w done
+	adda.w #writer.TOKEN_BYTES, a1
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a1)
+	bne.w done
+	lea LEXEMES(a6), a0
+	adda.l writer.Token.Offset(a1), a0
+	move.l writer.Token.Length(a1), d0
+	jsr scopes.classifySpelling
+	cmpi.l #scopes.KEY_BLOCK, d0
+	bne.w done
+	move.w #1, Frame.GeneratedGroupRecipes(a5)
+done
+	movem.l (sp)+, d0-d2/a0-a1
+	rts
+	.bend  ; noteGeneratedGroup
 
 ; A5=session,A6=scratch. Return FRAGMENT_STRING for a shared text-name
 ; envelope with a named first-operand formal, otherwise zero. Use the writer's
@@ -3031,6 +3080,7 @@ ExpectedSpliceName	.byte "Expected .splice .name", 0
 	.align 2
 
 	.include "frontend_structured.i"
+	.include "frontend_generated_capture.i"
 	.include "frontend_structured_layout.i"
 
 	.pub
@@ -3802,6 +3852,7 @@ expansionDepth	.block
 	rts
 	.bend  ; expansionDepth
 
+EXPANSION_NEXT = templates.CURSOR_NEXT
 ; A0=session,D0=cursor operation,D1=seek offset. Same outputs as templates.cursor.
 ; Active template source owns its body cursor; parent invocations remain suspended.
 expansionCursor	.block
@@ -4084,7 +4135,13 @@ generatedLoop
 	tst.l Frame.PreserveSource(a5)
 	bne.w lexicalCallPlan
 	jsr templates.hasCapturedBody
-	beq.w lexicalCall
+	bne.w lexicalCallPlan
+	movea.l a0, a2
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.knownRole
+	cmpi.l #templates.ROLE_CALL, d0
+	bne.w lexicalCall
 lexicalCallPlan
 	bsr.w planExpandedCall
 	bne.w failed

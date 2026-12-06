@@ -16,6 +16,11 @@ Source	.long ?
 SourceBytes	.long ?
 Kind	.long ?
 After	.long ?
+Generated	.word ?  ; parent invocation owns the grouped source cursor
+Padding	.word ?
+End	.long ?
+RowStart	.long ?
+Snapshot	.res memory.Block.Used+4
 Frame	.res capture.FRAME_BYTES
 Text	.res source.MAX_LINE
 	.endstruct
@@ -49,6 +54,12 @@ clearDescriptor
 	move.l d1, d4
 	move.l d1, BodyCapture.Kind(a3)
 	clr.l BodyCapture.After(a3)
+	clr.w BodyCapture.Generated(a3)
+	lea BodyCapture.Snapshot(a3), a2
+	moveq #(memory.Block.Used+4)/4-1, d0
+clearSnapshot
+	clr.l (a2)+
+	dbra d0, clearSnapshot
 	movea.l frontend.Frame.SourceContext(a5), a6
 	cmpa.w #0, a6
 	beq.w missing
@@ -69,19 +80,56 @@ clearDescriptor
 	movea.l a5, a0
 	jsr frontend.expansionDepth
 	cmp.w frontend.Frame.ExpansionFloor(a5), d0
-	bhi.w bad
+	bhi.w generated
 	jsr frontend.physicalCapture
 	cmpa.w #0, a1
 	beq.w bad
 	move.l State.Cursor+Cursor.Next(a6), d6
+	move.l State.Cursor+Cursor.End(a6), BodyCapture.End(a3)
+	bra.w beginScan
+generated
+	move.w #1, BodyCapture.Generated(a3)
+	lea BodyCapture.Snapshot(a3), a1
+	jsr frontend.beginGeneratedCapture
+	bne.w bad
+	moveq #frontend.EXPANSION_NEXT, d0
+	jsr frontend.expansionCursor
+	bne.w bad
+	move.l d1, d6
+	move.l d2, BodyCapture.End(a3)
+	lea BodyCapture.Frame(a3), a1
+	movea.l a1, a0
+	moveq #capture.FRAME_BYTES/4-1, d0
+clearGeneratedFrame
+	clr.l (a0)+
+	dbra d0, clearGeneratedFrame
+	lea State.BodyRecords(a6), a0
+	move.l a0, capture.Frame.Arena(a1)
+beginScan
 	moveq #1, d4
 scan
-	cmp.l State.Cursor+Cursor.End(a6), d6
+	cmp.l BodyCapture.End(a3), d6
 	bhs.w bad
 	move.l d6, d1
+	tst.w BodyCapture.Generated(a3)
+	beq.w physicalRow
+	move.l State.BodyRecords+memory.Block.Used(a6), BodyCapture.RowStart(a3)
+	movea.l a5, a0
+	lea BodyCapture.Frame(a3), a1
+	lea State.Peek(a6), a2
+	jsr frontend.captureGeneratedRow
+	bne.w bad
+	lea State.Peek(a6), a1
+	bra.w classifyRow
+physicalRow
 	bsr.w peekCapturedBody
 	bne.w bad
+classifyRow
 	move.l d1, d7
+	cmp.l d6, d7
+	bls.w bad
+	cmp.l BodyCapture.End(a3), d7
+	bhi.w bad
 	moveq #0, d2
 	move.b (a1), d2
 	move.l a1, -(sp)
@@ -111,13 +159,22 @@ close
 	subq.l #1, d4
 	beq.w scanned
 copy
+	tst.w BodyCapture.Generated(a3)
+	bne.w advance
 	move.l d6, d1
 	bsr.w copyBodyCapture
 	bne.w bad
+advance
 	move.l d7, d6
 	bra.w scan
 scanned
 	move.l d7, BodyCapture.After(a3)  ; publish cursor only after descriptor
+	tst.w BodyCapture.Generated(a3)
+	beq.w publish
+	; The matching outer close belongs to the argument envelope, not its body.
+	move.l BodyCapture.RowStart(a3), State.BodyRecords+memory.Block.Used(a6)
+	moveq #0, d0
+	bsr.w restoreGeneratedCapture
 	bra.w publish
 inline
 	move.l #1, Body.Count(a3)
@@ -170,10 +227,20 @@ publish
 descriptor
 	move.l (a2)+, (a1)+
 	dbra d0, descriptor
-	addi.l #BODY_BYTES, memory.Block.Used(a0)
 	cmpi.l #2, BodyCapture.Kind(a3)
-	bne.w ready
+	bne.w descriptorReady
+	tst.w BodyCapture.Generated(a3)
+	beq.w physicalCursor
+	movea.l a5, a0
+	moveq #1, d0
+	move.l BodyCapture.After(a3), d1
+	jsr frontend.expansionCursor
+	bne.w bad
+	bra.w descriptorReady
+physicalCursor
 	move.l BodyCapture.After(a3), State.Cursor+Cursor.Next(a6)
+descriptorReady
+	addi.l #BODY_BYTES, State.Bodies+memory.Block.Used(a6)
 ready
 	move.l d6, d1
 	addq.l #1, d1
@@ -181,6 +248,8 @@ ready
 	bra.w done
 bad
 	move.l d5, State.BodyRecords+memory.Block.Used(a6)
+	moveq #1, d0
+	bsr.w restoreGeneratedCapture
 missing
 	moveq #0, d1
 	moveq #1, d0
@@ -190,6 +259,22 @@ done
 	tst.l d0
 	rts
 	.bend  ; captureBody
+
+; A3=BodyCapture,A5=frontend. End a borrowed generated-row view exactly once.
+; All registers and incoming status/CCR are preserved.
+restoreGeneratedCapture	.block
+	move.w ccr, -(sp)
+	movem.l d0/a0-a1, -(sp)
+	tst.l BodyCapture.Snapshot+memory.Block.Pointer(a3)
+	beq.w done
+	movea.l a5, a0
+	lea BodyCapture.Snapshot(a3), a1
+	jsr frontend.endGeneratedCapture
+done
+	movem.l (sp)+, d0/a0-a1
+	move.w (sp)+, ccr
+	rts
+	.bend  ; restoreGeneratedCapture
 
 ; A6=replay,D1=physical or owned-record offset. D0/status,A1=preview,D1=next.
 ; Other registers preserved. Physical leases close before the preview returns.

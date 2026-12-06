@@ -240,6 +240,57 @@ fn capture_fixtures() -> Vec<Case> {
     ]
 }
 
+fn generated_capture_fixtures() -> Vec<Case> {
+    let source = |wrapper: &str, callee: &str, calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\nVALUE .const 99\n{callee}.endmacro\nMAKE .macro value\nVALUE .const 33\n{wrapper}.endmacro\nCALLER .block\nVALUE .const 7\n{calls}    .byte VALUE\n.bend\n.end\n"
+        )
+    };
+    vec![
+        fixture(
+            "structured-generated-block-caller-scope",
+            source(
+                "    .EMIT content=.block\n        .byte .value,VALUE\n    .bend\n    .byte VALUE\n",
+                "    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n",
+                "    .MAKE 5\n",
+            ),
+            Some(vec![1, 5, 33, 99, 33, 7]),
+        ),
+        fixture(
+            "structured-generated-block-empty",
+            source(
+                "    .EMIT content=.block\n    .bend\n    .byte VALUE\n",
+                "    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n",
+                "    .MAKE 5\n",
+            ),
+            Some(vec![0, 99, 33, 7]),
+        ),
+        fixture(
+            "structured-generated-block-lazy",
+            source(
+                "    .EMIT content=.block\n        .FAIL\n    .bend\n    .byte VALUE\n",
+                "    .byte .len(.content)\n",
+                "FAIL .macro\n    .error \"generated capture expanded eagerly\"\n.endmacro\n    .MAKE 5\n",
+            ),
+            Some(vec![1, 33, 7]),
+        ),
+        fixture(
+            "structured-generated-block-repeated",
+            source(
+                "    .EMIT content=.block\n        .byte .value,VALUE\n    .bend\n    .byte VALUE\n",
+                "    .splice .content\n    .byte VALUE\n    .splice .content\n",
+                "    .MAKE 5\n    .MAKE 6\n",
+            ),
+            Some(vec![5, 33, 99, 5, 33, 33, 6, 33, 99, 6, 33, 33, 7]),
+        ),
+        fixture(
+            "structured-generated-block-nested",
+            ".cpu 68000\n.org 0\nLEAF .macro InstructionList content\nVALUE .const 88\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nEMIT .macro InstructionList content\nVALUE .const 99\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nMAKE .macro value\nVALUE .const 33\n    .EMIT content=.block\n        .LEAF content=.block\n            .byte .value,VALUE\n        .bend\n        .byte VALUE+1\n    .bend\n    .byte VALUE\n.endmacro\nCALLER .block\nVALUE .const 7\n    .MAKE 5\n    .byte VALUE\n.bend\n.end\n",
+            Some(vec![2, 1, 5, 33, 88, 34, 99, 33, 7]),
+        ),
+    ]
+}
+
 fn local_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(
@@ -782,6 +833,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
         fixture("structured-ui-missing-toolbar", missing_toolbar, None),
     ];
     cases.extend(capture_fixtures());
+    cases.extend(generated_capture_fixtures());
     cases.extend(local_fixtures());
     cases.extend(inspection_fixtures());
     cases.extend(optional_binding_fixtures());
@@ -1079,4 +1131,21 @@ fn native_structured_bare_splice_rust_rejection() {
         .unwrap();
     let error = oracle(&dir.0, &case.files[0].1).unwrap_err();
     assert!(error.contains("Expected .splice .name"), "{error}");
+}
+
+#[test]
+fn native_generated_capture_rust_oracles() {
+    let dir = scratch();
+    for case in generated_capture_fixtures() {
+        let expected = case.expected.expect("generated capture positive fixture");
+        let actual = oracle(&dir.0, &case.files[0].1)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
+        assert_eq!(actual, expected, "{}", case.name);
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; macro-generated groups and caller-scope replay"]
+fn native_generated_capture_fs_uae() {
+    run_native_cases(&generated_capture_fixtures());
 }

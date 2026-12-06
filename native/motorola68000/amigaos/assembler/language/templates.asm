@@ -1398,8 +1398,9 @@ done
 	.include "templates_groups.i"
 	.pub
 
-; A0=state,D0=0 view / 1 seek,D1=body offset for seek.
-; D0/CCR=status,D1=current record offset,D2=body end,D3=invocation depth.
+CURSOR_NEXT = 2
+; A0=state,D0=0 view / 1 seek / CURSOR_NEXT,D1=body offset for seek.
+; D0/CCR=status,D1=current or next offset,D2=body end,D3=invocation depth.
 ; Other registers preserved. Only the currently returning invocation is seekable.
 cursor	.block
 	movem.l d4/a1-a2, -(sp)
@@ -1418,6 +1419,8 @@ cursor	.block
 	move.l Def.Last(a2), d2
 	tst.l d4
 	beq.w view
+	cmpi.l #CURSOR_NEXT, d4
+	beq.w nextOffset
 	cmpi.l #1, d4
 	bne.w bad
 	cmp.l Def.First(a2), d1
@@ -1427,6 +1430,10 @@ cursor	.block
 	move.l d1, CallFrame.Cursor(a1)
 view
 	move.l State.RecordOffset(a0), d1
+	bra.w ready
+nextOffset
+	move.l CallFrame.Cursor(a1), d1
+ready
 	moveq #0, d0
 	bra.w done
 bad
@@ -1516,8 +1523,17 @@ endAuthored	.block
 CursorSnapshot	.struct
 State	.res DEFS
 Frame	.res FRAME_BYTES
+Mode	.word ?
 .endstruct
-PREVIEW_BYTES = CursorSnapshot.Frame+FRAME_BYTES
+PREVIEW_BYTES = CursorSnapshot.Mode+2
+PREVIEW_CAPTURE = 2
+
+; Same inputs as preview; force lexical output and also return D3=authored
+; line and D4=origin for the materialized row.
+previewForCapture	.block
+	moveq #PREVIEW_CAPTURE, d2
+	bra.w preview
+	.bend  ; previewForCapture
 ; A0=state,A1=disjoint output,A2=scope,D1=body offset,D2=force lexical recipes.
 ; D0/CCR=status,D1=next body offset,D2=lexical rows ready. Other registers preserved.
 ; Uses the existing substitution owner, restoring all invocation state.
@@ -1528,6 +1544,7 @@ preview	.block
 	movea.l a0, a6
 	movea.l a1, a3
 	movea.l a2, a4
+	move.w d2, CursorSnapshot.Mode(a5)
 	move.l d1, d7
 	moveq #0, d0
 	move.w State.Depth(a6), d0
@@ -1561,6 +1578,13 @@ seekBody
 	move.l d0, d5
 	moveq #0, d2
 	move.w State.LexicalReady(a6), d2
+	cmpi.w #PREVIEW_CAPTURE, CursorSnapshot.Mode(a5)
+	bne.w restoreFrame
+	moveq #0, d0
+	move.w State.AuthoredLine(a6), d0
+	move.l d0, PREVIEW_BYTES(sp)  ; capture returns the saved D3/D4 positions
+	move.l State.Origin(a6), PREVIEW_BYTES+4(sp)
+restoreFrame
 	move.l d6, d0
 	mulu.w #FRAME_BYTES, d0
 	lea FRAMES(a6), a2

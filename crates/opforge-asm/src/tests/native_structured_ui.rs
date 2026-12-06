@@ -235,6 +235,126 @@ fn capture_fixtures() -> Vec<Case> {
     ]
 }
 
+fn local_fixtures() -> Vec<Case> {
+    let source = |body: &str, calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n"
+        )
+    };
+    vec![
+        fixture("structured-assign-immutable", ASSIGN_TO_LET, None),
+        fixture(
+            "structured-assign-immutable-snapshot",
+            source(
+                "    .var current = .content\n    .let saved = .current\n    .assign saved = .content\n",
+                "    .EMIT .byte 1\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-assign-immutable-inactive",
+            source(
+                "    .let saved = .content\n    .if 0\n        .assign saved = .content\n    .endif\n",
+                "    .EMIT .byte 1\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-assign-immutable-inactive-local",
+            source(
+                "    .if 0\n        .let saved = .content\n        .assign saved = .content\n    .endif\n",
+                "    .EMIT .byte 1\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-let-alias-chain",
+            source(
+                "    .let first = .content\n    .let saved = .first\n    .splice saved\n",
+                "    .EMIT .byte 7\n",
+            ),
+            Some(vec![7]),
+        ),
+        fixture(
+            "structured-var-initializer",
+            source(
+                "    .var pending = .content\n    .splice .pending\n",
+                "    .EMIT .byte 8\n",
+            ),
+            Some(vec![8]),
+        ),
+        fixture(
+            "structured-var-declare-assign",
+            source(
+                "    .var pending\n    .assign pending = .content\n    .splice pending\n",
+                "    .EMIT .byte 9\n",
+            ),
+            Some(vec![9]),
+        ),
+        fixture(
+            "structured-var-branch-assignment",
+            source(
+                "    .var pending\n    .var unset\n    .if 0\n        .assign pending = .unset\n    .else\n        .if 1\n            .assign pending = .content\n        .endif\n    .endif\n    .splice pending\n",
+                "    .EMIT .byte 10\n",
+            ),
+            Some(vec![10]),
+        ),
+        fixture(
+            "structured-local-branch-shadow",
+            source(
+                "    .var pending = .content\n    .if 1\n        .let pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice pending\n",
+                "    .EMIT .byte 15\n",
+            ),
+            Some(vec![15, 15]),
+        ),
+        fixture(
+            "structured-local-else-expiry",
+            source(
+                "    .var pending = .content\n    .if 0\n        .let pending = .content\n    .else\n        .assign pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice pending\n",
+                "    .EMIT .byte 16\n",
+            ),
+            Some(vec![16, 16]),
+        ),
+        fixture(
+            "structured-let-snapshot",
+            source(
+                "    .var pending = .content\n    .let saved = .pending\n    .assign pending = .content\n    .splice .saved\n    .splice .pending\n",
+                "    .EMIT .byte 11\n",
+            ),
+            Some(vec![11, 11]),
+        ),
+        fixture(
+            "structured-local-invocation-scope",
+            source(
+                "    .let saved = .content\n    .var pending\n    .assign pending = .saved\n    .splice pending\n",
+                "    .EMIT .byte 12\n    .EMIT .byte 13\n",
+            ),
+            Some(vec![12, 13]),
+        ),
+        fixture(
+            "structured-local-caller-scope",
+            source(
+                "VALUE .const 99\n    .var pending\n    .assign pending = .content\n    .let saved = .pending\n    .splice saved\n    .byte VALUE\n",
+                "CALLER .block\nVALUE .const 7\n    .EMIT content=.block\n        .byte VALUE\n    .bend\n.bend\n",
+            ),
+            Some(vec![7, 99]),
+        ),
+        fixture(
+            "structured-local-scalar-var-coexistence",
+            source(
+                "pending .var 6\n    .var pending = .content\npending .set 7\n    .byte pending\n    .splice .pending\n",
+                "    .EMIT .byte 14\n",
+            ),
+            Some(vec![7, 14]),
+        ),
+        fixture(
+            "structured-local-forwarded-alias",
+            ".cpu 68000\n.org 0\nFORWARD .macro InstructionList content\nVALUE .const 99\n    .let saved = .content\n    .CHILD .saved\n.endmacro\nCHILD .macro InstructionList content\nVALUE .const 88\n    .var pending = .content\n    .splice pending\n.endmacro\nCALLER .block\nVALUE .const 7\n    .FORWARD content=.block\n        .byte VALUE\n    .bend\n.bend\n.end\n",
+            Some(vec![7]),
+        ),
+    ]
+}
+
 fn fixtures(dir: &Path) -> Vec<Case> {
     let expected = oracle(dir, EDITOR).expect("desktop EditorPane oracle");
     let missing_toolbar = EDITOR.replacen(TOOLBAR_CALL, "", 1);
@@ -250,9 +370,9 @@ fn fixtures(dir: &Path) -> Vec<Case> {
         ),
         fixture("structured-ui-editor", EDITOR, Some(expected)),
         fixture("structured-ui-missing-toolbar", missing_toolbar, None),
-        fixture("structured-assign-immutable", ASSIGN_TO_LET, None),
     ];
     cases.extend(capture_fixtures());
+    cases.extend(local_fixtures());
     cases
 }
 
@@ -293,7 +413,7 @@ fn run_native_cases(cases: &[Case]) {
                 "structured-ui-missing-toolbar" => {
                     Some((line_containing(source, MISSING_TOOLBAR), MISSING_TOOLBAR))
                 }
-                "structured-assign-immutable" => Some((
+                name if name.starts_with("structured-assign-immutable") => Some((
                     line_containing(source, ".assign saved"),
                     IMMUTABLE_ASSIGNMENT,
                 )),
@@ -316,6 +436,12 @@ fn run_native_cases(cases: &[Case]) {
 #[ignore = "requires configured FS-UAE; grouped capture, repeated and caller-scope splicing"]
 fn native_capture_splice_fs_uae() {
     run_native_cases(&capture_fixtures());
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; structured locals and exact immutable-assignment diagnostics"]
+fn native_structured_locals_fs_uae() {
+    run_native_cases(&local_fixtures());
 }
 
 #[test]

@@ -161,44 +161,41 @@ done
 ; A0=scope,A6=template session,D0=unqualified leaf. D1=currently visible
 ; captured formal handle or zero. D0 and all other registers preserved.
 bodyReference	.block
-	movem.l d0/d2/a0-a3, -(sp)
-	moveq #0, d1
-	moveq #0, d2
-	move.w State.Depth(a6), d2
-	cmp.w State.Floor(a6), d2
-	bls.w done
-	subq.w #1, d2
-	mulu.w #FRAME_BYTES, d2
-	lea FRAMES(a6), a1
-	adda.l d2, a1
-	tst.l CallFrame.BodyHandle(a1)
-	beq.w done
-	movea.l a0, a3
+	movem.l d0/d2/a0-a4, -(sp)
+	movea.l a0, a4
+	movea.l a6, a0
+	bsr.w activeBodyFrame
+	beq.w absent
+	move.l (sp), d0
+	movea.l a4, a0
+	bsr.w lookupLocal
+	beq.w formal
+	move.l Local.Handle(a3), d1
+	bra.w done
+formal
 	movea.l a6, a0
 	bsr.w frameDefinition
 	move.l Def.BodyParameter(a2), d2
-	beq.w done
+	beq.w absent
 	subq.w #1, d2
 	add.w d2, d2
 	move.w Def.Parameter(a2, d2.w), d1
-	movea.l a3, a0
+	movea.l a4, a0
 	bsr.w parameterEqual
-	beq.w found
-	moveq #0, d1
-	bra.w done
-found
+	bne.w absent
 	move.l CallFrame.BodyHandle(a1), d1
+	bra.w done
+absent
+	moveq #0, d1
 done
-	movem.l (sp)+, d0/d2/a0-a3
+	movem.l (sp)+, d0/d2/a0-a4
 	tst.l d1
 	rts
 	.bend  ; bodyReference
 
-	.pub
-; A0=template state. D0/CCR=nonzero while expanding a typed body owner.
-; Other registers preserved. A suspended parent is outside this cursor.
-hasCapturedBody	.block
-	move.l a1, -(sp)
+; A0=template state. D0/CCR=capture handle or zero, A1=current frame if
+; present. Other registers preserved. The cursor cannot see suspended locals.
+activeBodyFrame	.block
 	moveq #0, d0
 	move.w State.Depth(a0), d0
 	cmp.w State.Floor(a0), d0
@@ -206,13 +203,21 @@ hasCapturedBody	.block
 	subq.w #1, d0
 	mulu.w #FRAME_BYTES, d0
 	lea FRAMES(a0), a1
-	move.l CallFrame.BodyHandle(a1, d0.l), d0
-	bra.w done
+	adda.l d0, a1
+	move.l CallFrame.BodyHandle(a1), d0
+	rts
 absent
 	moveq #0, d0
-done
+	rts
+	.bend  ; activeBodyFrame
+
+	.pub
+; A0=template state. D0/CCR=nonzero while expanding a typed body owner.
+; Other registers preserved.
+hasCapturedBody	.block
+	move.l a1, -(sp)
+	bsr.w activeBodyFrame
 	movea.l (sp)+, a1
-	tst.l d0
 	rts
 	.bend  ; hasCapturedBody
 

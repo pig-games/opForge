@@ -134,11 +134,14 @@ ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
 CaptureBody	.long ?  ; optional front/actual/kind -> replay-owned handle
 PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
+PreparationDiagnostic	.long ?  ; static NUL text retained through preparation failure
+PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
+PreparationDiagnosticOrigin	.long ?  ; authored application source identity
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.PendingSplice+4+3)&$fffffffc
+FRAME_BYTES = (Frame.PreparationDiagnosticOrigin+4+3)&$fffffffc
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -404,6 +407,9 @@ done
 begin	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.l Frame.PreparationDiagnostic(a5)
+	clr.l Frame.PreparationDiagnosticLine(a5)
+	clr.l Frame.PreparationDiagnosticOrigin(a5)
 	clr.l Frame.LexerStatus(a5)
 	clr.l Frame.LexerOffset(a5)
 	clr.w Frame.DiagnosticTemplate(a5)
@@ -2908,7 +2914,7 @@ setBodyReplay	.block
 	rts
 	.bend  ; setBodyReplay
 
-; A5=frontend,A6=scratch. D0/CCR=status. Leave ordinary records untouched.
+; A5=frontend,A6=scratch. D0/CCR=status, leave ordinary records untouched.
 ; A deferred condition needs layout-time selection before it can replay source.
 scheduleSplice	.block
 	movea.l Frame.Output(a5), a0
@@ -2933,6 +2939,76 @@ done
 	tst.l d0
 	rts
 	.bend  ; scheduleSplice
+
+; A2=live conditional state, D1=selection result. D0/CCR=status,D2=consumed
+; local directive. Preserve D1 and the live writer/conditional addresses.
+prepareStructuredLocal	.block
+	movem.l d1/a0-a2, -(sp)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.hasCapturedBody
+	beq.w ordinary
+	movea.l a0, a2
+	moveq #0, d2
+	tst.l d1
+	beq.w testRetained
+	bset #templates.LOCAL_SELECTED_BIT, d2
+testRetained
+	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
+	cmp.w Frame.SourceIteration(a5), d0
+	bne.w deferred
+	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
+	beq.w select
+deferred
+	bset #templates.LOCAL_DEFERRED_BIT, d2
+select
+	moveq #0, d1
+	move.w CONDITION_STATE+conditionals.State.Depth(a6), d1
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.localLine
+	bne.w localFailure
+	tst.l d2
+	beq.w ordinary
+	tst.l Frame.PreserveSource(a5)
+	beq.w good
+	move.l #-1, Frame.HiddenListingRow(a5)
+	bra.w good
+ordinary
+	moveq #0, d2
+good
+	moveq #0, d0
+	bra.w done
+localFailure
+	tst.l d1
+	beq.w bad
+	move.l d1, Frame.PreparationDiagnostic(a5)
+	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
+	moveq #0, d0
+	move.w templates.State.AuthoredLine(a2), d0
+	move.l d0, Frame.PreparationDiagnosticLine(a5)
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; prepareStructuredLocal
+
+; A2=live conditional state. Keep D1's selected/consumed result for the
+; ordinary frontend. A control consumes its outgoing arm even when inactive.
+expireBranchLocals	.block
+	tst.w conditionals.State.LocalBoundary(a2)
+	beq.w done
+	movem.l d1/a0, -(sp)
+	move.w conditionals.State.LocalBoundary(a2), d1
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.pruneLocals
+	movem.l (sp)+, d1/a0
+done
+	rts
+	.bend  ; expireBranchLocals
 
 ; A6=scratch. D0/CCR: templates.line activity bits. Other registers preserved.
 templateActivity	.block
@@ -3885,6 +3961,11 @@ sourceGuardMode
 	.HOTSPOT_CALL #HOTSPOT_CONDITIONAL, selectConditional
 	.MEMORY_DETAIL_END #2
 	bne.w failed
+	bsr.w expireBranchLocals
+	bsr.w prepareStructuredLocal
+	bne.w failed
+	tst.l d2
+	bne.w sourceConsumed
 	tst.l d1
 	bne.w activeLine
 	movea.l Frame.Output(a5), a0

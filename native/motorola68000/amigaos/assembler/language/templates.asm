@@ -69,6 +69,7 @@ Package	.long ?  ; session capsule supplies shared core directive identities
 FragmentLine	.long ?  ; VM-owned whole-line expansion callback
 Floor	.word ?  ; source cursor protects suspended parent invocation frames
 RecordDepth	.word ?  ; invocation owning the last returned body record
+AuthoredLine	.word ?  ; body provenance retained for preparation diagnostics
 RecordOffset	.long ?  ; numeric body offset, never a pointer
 ListingSlice	.long ?
 ListingKey	.long ?
@@ -90,6 +91,7 @@ ListingSource	.long ?  ; physical input or the last generated row
 ListingBytes	.long ?
 ListingLine	.long ?
 CaptureBody	.long ?  ; preparation callback, borrowed for the current replay
+Locals	.res memory.Block.Used+4
 Indents	.res memory.Block.Used+4
 	.endstruct
 CallFrame	.struct
@@ -122,6 +124,7 @@ Slice	.long ?
 IndentStart	.long ?
 IndentEnd	.long ?
 BodyHandle	.long ?  ; replay-owned capture identity, independent of scalar arguments
+LocalBase	.long ?  ; first invocation-owned row in the local arena
 Argument	.byte ?
 	.endstruct
 TEXT_PAREN = CallFrame.Argument+ARG_LIMIT
@@ -284,6 +287,7 @@ begin	.block
 	clr.w State.Depth(a0)
 	clr.w State.Floor(a0)
 	clr.w State.RecordDepth(a0)
+	clr.w State.AuthoredLine(a0)
 	clr.l State.RecordOffset(a0)
 	clr.l State.Origin(a0)
 	clr.l DEFAULT_USED(a0)
@@ -302,6 +306,10 @@ begin	.block
 finish	.block
 	movem.l a0, -(sp)
 	lea State.Indents(a0), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l (sp), a0
+	lea State.Locals(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0
@@ -716,7 +724,9 @@ directiveName
 	cmpi.l #scopes.KEY_MACRO, d0
 	beq.w directiveMacroHeader
 	cmpi.l #scopes.KEY_SPLICE, d0
-	beq.w ordinary
+	blo.w qualifiedCall
+	cmpi.l #scopes.KEY_LOCAL_ASSIGN, d0
+	bls.w ordinary
 qualifiedCall
 	tst.w State.Open(a6)
 	bne.w capture
@@ -1374,6 +1384,7 @@ done
 	.include "templates_named.i"
 	.include "templates_named_call.i"
 	.include "templates_bodies.i"
+	.include "templates_locals.i"
 	.include "templates_groups.i"
 	.pub
 
@@ -1762,6 +1773,7 @@ emitted
 	movea.l NextLocal.Output(sp), a1
 	move.l NextLocal.Line(sp), d2
 	move.l NextLocal.Origin(sp), d3
+	move.w d2, State.AuthoredLine(a0)
 	bsr.w retainErrorOrigin
 	bra.w done
 macroOpen
@@ -1813,6 +1825,7 @@ exhausted
 	beq.w popFrame
 	move.l CallFrame.IndentStart(a6), State.Indents+memory.Block.Used(a0)
 popFrame
+	move.l CallFrame.LocalBase(a6), State.Locals+memory.Block.Used(a0)
 	subq.w #1, State.Depth(a0)
 	bne.w nextFrame
 noFrames
@@ -1826,6 +1839,7 @@ bad
 	movea.l NextLocal.Session(sp), a0
 	bsr.w clearLexicalRecord
 	clr.w State.Depth(a0)
+	clr.l State.Locals+memory.Block.Used(a0)
 	moveq #0, d1
 done
 	adda.w #NEXT_LOCAL_BYTES, sp
@@ -3147,6 +3161,7 @@ startCall	.block
 	clr.w CallFrame.ArgBytes(a4)
 	clr.w CallFrame.ArgCount(a4)
 	clr.l CallFrame.BodyHandle(a4)
+	move.l State.Locals+memory.Block.Used(a6), CallFrame.LocalBase(a4)
 	clr.w TEXT_PAREN(a4)
 	clr.w TEXT_BYTES(a4)
 	clr.w FULL_BYTES(a4)
@@ -3469,6 +3484,15 @@ done
 	.endsection
 	.section data, kind=data
 InstructionListName	.byte "instructionlist"
+LocalNameExpected	.byte "Expected a local name without a leading dot", 0
+LocalInitializerExpected	.byte ".let requires an initializer", 0
+LocalSyntax	.byte "Expected a structured local declaration or assignment", 0
+LocalValueExpected	.byte "Expected a captured instruction list or node", 0
+LocalDuplicate	.byte ".let name is already bound in this scope", 0
+LocalUndeclared	.byte ".assign requires a declared structured macro local", 0
+LocalImmutable	.byte "Cannot assign to an immutable structured macro local", 0
+LocalDeferred	.byte "Structured macro locals require a selected source branch", 0
+LocalUnset	.byte "Structured macro local is unset", 0
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

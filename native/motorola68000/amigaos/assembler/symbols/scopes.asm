@@ -101,6 +101,9 @@ KEY_MAPFILE = 35
 KEY_EXPORT_SECTIONS = 36
 KEY_LINKLIB = 37
 KEY_SPLICE = 38
+KEY_LOCAL_LET = 39
+KEY_LOCAL_VAR = 40
+KEY_LOCAL_ASSIGN = 41
 SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
@@ -275,6 +278,9 @@ Words
 	.byte KEY_DEFAULT, 7, "default"
 	.byte KEY_ENDMATCH, 8, "endmatch"
 	.byte KEY_SPLICE, 6, "splice"
+	.byte KEY_LOCAL_LET, 3, "let"
+	.byte KEY_LOCAL_VAR, 3, "var"
+	.byte KEY_LOCAL_ASSIGN, 6, "assign"
 	.byte 0
 	.align 2  ; the next module shares this instruction section
 	.include "../language/statement_binding.i"

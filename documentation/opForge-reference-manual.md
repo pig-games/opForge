@@ -1914,6 +1914,13 @@ block executes its body only when the condition is false. Use
 `.error "message"` reports the quoted message as an assembly error
 when its statement executes.
 
+The experimental Native Amiga assembler supports `.let`, `.var`, and
+`.assign` for instruction-list captures and aliases in source-selected macro
+branches. Splicing an alias uses the capture's original caller scope. Assigning
+to a `.let` reports an error even in a source-known inactive branch.
+Macro locals in retained layout conditions, structured iteration, and
+optional bindings still require desktop assembly.
+
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.
 

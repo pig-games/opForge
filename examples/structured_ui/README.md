@@ -42,11 +42,19 @@ It replays captured statements in their original caller scope, then resumes the
 macro scope. A grouped argument generated wholly inside a macro expansion
 still needs template-cursor capture support.
 
+Run the focused Native local-binding comparison separately:
+
+```sh
+cargo test -p asm native_structured_locals_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
+This checks `.let` aliases, mutable `.var` bindings, and `.assign` in
+source-selected macro branches. It verifies caller-scope replay through a
+local and checks the immutable-binding diagnostic at the authored `.assign`.
+
 Run `cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture`
-to include the complete EditorPane and immutable `.let` diagnostic. EditorPane
-also needs structured inspection, iteration, and locals. The current Native
-assembler reports `unsupported or invalid input` at the EditorPane invocation
-and produces no binary. The renderer runs on the desktop.
+to include the complete EditorPane. Native EditorPane still needs structured
+inspection, iteration, and optional bindings. The renderer runs on the desktop.
 
 The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
 NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes

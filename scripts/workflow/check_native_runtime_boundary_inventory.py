@@ -750,8 +750,8 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e7387c4e546320aa40f7269b63b860f733d956d5251fb299', 18, 6, ('code',), 15),
- 'opforge.assembler.driver': ('136e2ebf29d193ca9548764c89a7131986049003fafbaf67d74cf18406374411', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 185),
- 'opforge.assembler.prepare.frontend': ('44ba4e547b44bff0fda27062734ff93864a7a806949de348b122624a5630a13e', 157, 57, ('bss', 'code', 'data', 'bss', 'data'), 180),
+ 'opforge.assembler.driver': ('2a19004ee15c02522ab8574b50a2aab53c7ee2b7ae2ffcd3a1e17a098c94149f', 103, 81, ('code', 'data', 'bss', 'bss', 'data', 'code'), 200),
+ 'opforge.assembler.prepare.frontend': ('6174c248edda380562852fcb26ac503d1b5019ca0285c4103f65964be1bb9897', 159, 57, ('bss', 'code', 'data', 'bss', 'data'), 191),
  'opforge.assembler.prepare.prepare': ('75a827f36953884aaa09715c74228fa5c1b82254bb839a0495a3ae9c9dde9202', 14, 12, ('code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('dfc6ddee65d879c0208440780f2d667ba9ea7605e4c5422644526d7191517e0b', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('4e4f61fa45366e8acd3dd1b29ecef332632f3eaee14fb88b6b186d877c8a0aee', 31, 14, ('code', 'bss'), 75),
@@ -802,7 +802,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('7ca60629570627e4e
  'opforge.assembler.source.program': ('7ec108c31c9ae2bf7ee701674c8e714e6395f0595d33c00d4fe44bc489a539e3', 61, 19, ('code',), 32),
  'opforge.assembler.modules.template_format': ('9b7341975c7ade5b6a9b166ab8b06605725044f7d9729aba3d6a94967536ef2a', 1, 5, ('code',), 1),
  'opforge.vm.exprvm.values_runtime': ('a82ec34fa93e4eebe51b11e2ac61077c8a4749fa6fbfe653fbc4340adaefe46e', 32, 7, ('code', 'data'), 79),
- 'opforge.assembler.modules.configuration': ('66b3e5b66b362fbfacd63e89abfd5f0da662bf18d6ea9bbf51f067d42e3dc96d', 23, 14, ('code',), 17),
+ 'opforge.assembler.modules.configuration': ('825e50eafb0cee3fc5c054715dd6368b2c3046c46898b6b6d95b355e06f0b13b', 23, 14, ('code',), 17),
  'opforge.vm.prvm.operand_surface': ('e490833b2c1f7f028cb10cc8350d4c08709948df668c87f369d61b705a221973', 4, 3, ('code',), 20),
  'opforge.assembler.prepare.operand_surface': ('79a92de2982b1d6d2dd89dcb52732686cd0143753fd9ce6ba377aeaab6b53caa', 4, 6, ('code',), 2)}
 

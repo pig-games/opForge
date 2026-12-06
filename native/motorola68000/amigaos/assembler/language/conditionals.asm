@@ -49,6 +49,7 @@ Acquisition	.word ?  ; capture policy retains every expression guard
 PublishBytes	.word ?  ; consumed control prefix for ordinary scope preparation
 AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
 Inverse	.word ?  ; current scalar guard inverts successful truth
+LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -79,6 +80,7 @@ begin	.block
 
 ; A0=state. Reset per-file branch state, keeping the replay callback.
 reset	.block
+	clr.w State.LocalBoundary(a0)
 	clr.w State.Depth(a0)
 	clr.w State.Deferred(a0)
 	move.w #1, State.Active(a0)
@@ -167,6 +169,7 @@ line	.block
 	clr.w State.LabelParent(a4)
 	clr.w State.PublishBytes(a4)
 	clr.w State.Inverse(a4)
+	clr.w State.LocalBoundary(a4)
 	; An active loop retains expression conditionals for replay. Outer static
 	; inactive regions still use normal preparation filtering.
 	tst.w State.Active(a4)
@@ -524,6 +527,7 @@ matchArm
 	bne.w bad
 	tst.b Slot.ElseSeen(a2)
 	bne.w bad
+	move.w State.Depth(a4), State.LocalBoundary(a4)
 	moveq #0, d0
 	move.b Slot.Parent(a2), d0
 	move.w d0, State.LabelParent(a4)
@@ -728,6 +732,7 @@ branchLine
 	move.w d0, State.LabelParent(a4)
 	cmpi.b #MATCH_KIND, Slot.Kind(a2)
 	beq.w bad
+	move.w State.Depth(a4), State.LocalBoundary(a4)
 	move.b (a5), d0
 	addq.w #1, d0
 	cmp.w State.OperandOffset(a4), d0
@@ -822,6 +827,7 @@ closeFrame
 	moveq #0, d2
 	move.w State.Depth(a4), d2
 	beq.w bad
+	move.w d2, State.LocalBoundary(a4)
 	subq.w #1, State.Depth(a4)
 	move.w State.Depth(a4), d0
 	cmp.w State.Uncertain(a4), d0

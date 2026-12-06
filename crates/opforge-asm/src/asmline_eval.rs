@@ -66,6 +66,36 @@ impl<'a> AsmLine<'a> {
         result
     }
 
+    pub(super) fn eval_match_value_ast(&self, expr: &Expr) -> Result<MatchValue, AstEvalError> {
+        match self.eval_value_ast(expr) {
+            Ok(AsmValue::String(bytes)) => {
+                let scalar = self
+                    .eval_string_leaf_for_vm_bridge(&bytes, expr_span(expr))
+                    .ok()
+                    .map(|value| value as u32);
+                Ok(MatchValue::String { bytes, scalar })
+            }
+            Ok(AsmValue::Scalar(value)) => {
+                self.reject_hunk_import_in_scalar_context(expr)?;
+                Ok(MatchValue::Scalar(value as u32))
+            }
+            _ => self
+                .eval_expr_for_scalar_context(expr)
+                .map(MatchValue::Scalar),
+        }
+    }
+
+    pub fn eval_match_value_ast_requiring_defined_symbols(
+        &mut self,
+        expr: &Expr,
+    ) -> Result<MatchValue, AstEvalError> {
+        let saved_requirement = self.require_defined_symbols;
+        self.require_defined_symbols = true;
+        let result = self.eval_match_value_ast(expr);
+        self.require_defined_symbols = saved_requirement;
+        result
+    }
+
     pub fn eval_value_ast(&self, expr: &Expr) -> Result<AsmValue, AstEvalError> {
         // A skipped declaration behind an unresolved guard may replace this
         // shorter owner. Initial layout uses the same unavailable scalar as a

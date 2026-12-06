@@ -42,7 +42,7 @@ use families::m68k::FamilyOperand as M68KFamilyOperand;
 #[cfg(not(feature = "vm-runtime-only"))]
 use families::mos6502::module::FAMILY_ID as MOS6502_FAMILY_ID;
 use opcore::conditional::{ConditionalBlockKind, ConditionalSubType};
-use opcore::conditional::{ConditionalContext, ConditionalStack};
+use opcore::conditional::{ConditionalContext, ConditionalStack, MatchValue};
 use opcore::expression::{
     expr_span, expression_contains, parse_number_text, AstEvalError, AstEvalErrorKind,
 };

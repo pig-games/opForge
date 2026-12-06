@@ -70,3 +70,84 @@ fn match_control_labels_publish_under_enclosing_activity() {
         );
     }
 }
+
+#[test]
+fn match_guard_replay_selects_forward_string_cases() {
+    for (selector, extra_case, expected) in [
+        ("Toolbar", ", missing", &[7, 7][..]),
+        ("Status", "", &[8, 8, 8][..]),
+    ] {
+        let source = format!(
+            r#".match later
+.case "Toolbar"{extra_case}
+count .const 2
+.for count
+    .byte 7
+.endfor
+.default
+count .const 3
+.for count
+    .byte 8
+.endfor
+.endmatch
+later .const "{selector}"
+"#
+        );
+        assert_eq!(bytes("m68000", &source), expected);
+    }
+    assert_eq!(
+        bytes(
+            "m68000",
+            r#".match "Toolbar"
+.case later
+    .byte 7
+.default
+    .byte 8
+.endmatch
+later .const "Toolbar"
+"#
+        ),
+        [7]
+    );
+}
+
+#[test]
+fn match_accepts_plain_and_explicitly_scoped_case_bodies() {
+    let source = r#"
+value .const 9
+.match "Body"
+.case "body"
+    .byte missing
+.case "Body"
+scoped .block
+value .const 4
+    .byte value
+.bend
+.case "Body"
+    .byte missing
+.endmatch
+    .byte value, scoped.value
+
+.match "Plain"
+.case "Plain"
+visible .const 7
+.endmatch
+    .byte visible
+"#;
+    assert_eq!(bytes("m68000", source), [4, 9, 4, 7]);
+}
+
+#[test]
+fn match_preserves_numeric_comparisons_with_short_strings() {
+    let source = r#"
+.match 65
+.case "A"
+    .byte 1
+.endmatch
+.match "AB"
+.case $4142
+    .byte 2
+.endmatch
+"#;
+    assert_eq!(bytes("m68000", source), [1, 2]);
+}

@@ -21,6 +21,25 @@ pub enum ConditionalSubType {
     Default,
 }
 
+/// A value compared by a .match selector and its cases.
+#[derive(Debug, Clone)]
+pub enum MatchValue {
+    Scalar(u32),
+    String { bytes: Vec<u8>, scalar: Option<u32> },
+}
+
+impl MatchValue {
+    pub fn matches(&self, case: &Self) -> bool {
+        match (self, case) {
+            (Self::Scalar(left), Self::Scalar(right)) => left == right,
+            (Self::String { bytes: left, .. }, Self::String { bytes: right, .. }) => left == right,
+            // Short strings were accepted in numeric cases before text matching.
+            (Self::Scalar(value), Self::String { scalar, .. })
+            | (Self::String { scalar, .. }, Self::Scalar(value)) => *scalar == Some(*value),
+        }
+    }
+}
+
 /// State of a conditional block.
 #[derive(Debug, Clone)]
 pub struct ConditionalContext {
@@ -30,7 +49,7 @@ pub struct ConditionalContext {
     pub sub_type: ConditionalSubType,
     pub matched: bool,
     pub skipping: bool,
-    pub switch_value: Option<u32>,
+    pub switch_value: Option<MatchValue>,
     /// Source acquisition cannot use provisional forward-reference values.
     pub source_activity_resolved: bool,
 }

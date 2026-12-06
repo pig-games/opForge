@@ -398,3 +398,29 @@ toolbar .set 7
 "#;
     assert_eq!(assemble(source), [7, 8]);
 }
+
+#[test]
+fn string_match_does_not_require_unused_case_operands_before_an_include() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("input.asm"),
+        r#".cpu 68000
+.match "Toolbar"
+.case "Toolbar", missing
+    .include "selected.inc"
+.endmatch
+"#,
+    )
+    .unwrap();
+    fs::write(directory.path().join("selected.inc"), ".byte 7\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(directory.path())
+        .env_remove("OPFORGE_OPASM_PACKAGE")
+        .env_remove("OPFORGE_CPU")
+        .arg(directory.path().join("input.asm"))
+        .args(["--bin", "output.bin"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(directory.path().join("output.bin")).unwrap(), [7]);
+}

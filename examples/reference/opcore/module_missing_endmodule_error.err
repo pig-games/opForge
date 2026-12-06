@@ -1,0 +1,6 @@
+Assembly failed:
+5: ERROR [asm202]
+    5 | <end of file>
+help: add a matching .endmodule to close the open module block
+suggestion: replace 5:1-1 with ".endmodule"
+ERROR: Found .module without .endmodule

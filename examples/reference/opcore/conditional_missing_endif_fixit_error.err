@@ -1,0 +1,6 @@
+Assembly failed:
+9: ERROR [asm201]
+    9 | <source unavailable>
+help: add a matching .endif to close the open conditional block
+suggestion: replace 9:1-1 with ".endif"
+ERROR: Found .if without .endif in pass 1

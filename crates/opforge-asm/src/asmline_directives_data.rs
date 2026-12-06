@@ -240,7 +240,7 @@ impl<'a> AsmLine<'a> {
                 )
             }
         };
-        let scalar_val = Self::scalar_shadow_for_value_symbol(&value);
+        let scalar_val = self.scalar_shadow_for_value_symbol(&value);
         let label = self.label.clone().unwrap_or_default();
         if self.pass == 1 && self.selective_import_conflict(&label) {
             return self.failure_at(

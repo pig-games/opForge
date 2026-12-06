@@ -93,6 +93,52 @@ fn native_listing_symbols_live_rust_canonical_footer_and_addresses() {
 }
 
 #[test]
+fn native_listing_symbols_short_strings_keep_scalar_projection() {
+    let source = br#".module main
+.cpu 68020
+char_a .const 'A'
+char_ab .const 'AB'
+lf .const '\n'
+long_text .const 'ABC'
+empty_text .const ''
+alias .const char_ab
+.text char_a,char_ab,lf,long_text,empty_text
+.word alias+1
+.encode custom
+.cdef "A","A",1
+.endencode
+.enc custom
+encoded .const 'A'
+.byte encoded
+.endmodule
+"#;
+    let oracle = build_listing_symbol_oracle("short-strings", source);
+    assert_eq!(oracle.bin, b"AAB\nABC\x41\x43\x01");
+    let listing = std::str::from_utf8(&oracle.listing).expect("listing UTF-8");
+    for (name, value) in [
+        ("char_a", "0041"),
+        ("char_ab", "4142"),
+        ("lf", "000A"),
+        ("long_text", "0000"),
+        ("empty_text", "0000"),
+        ("alias", "4142"),
+        ("encoded", "0001"),
+    ] {
+        assert!(
+            listing.lines().any(|line| {
+                line.contains(&format!("EQU {value}")) && line.contains(&format!("{name} .const"))
+            }),
+            "missing EQU projection for {name}: {listing}"
+        );
+        let expected = format!("{:<15}  {value:<8}  prv  lbl ", format!("main.{name}"));
+        assert!(
+            listing.lines().any(|line| line == expected),
+            "missing symbol projection for {name}: {listing}"
+        );
+    }
+}
+
+#[test]
 fn native_listing_symbols_leading_underscore_live_rust_oracle() {
     // Level A: actual Rust accepts the complete retained source. Native
     // preprocessing and artifact parity require the separate Level D case.

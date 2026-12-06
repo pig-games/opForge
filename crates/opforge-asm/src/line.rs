@@ -1304,10 +1304,13 @@ impl<'a> AsmLine<'a> {
             .contains_key(&Self::value_symbol_key(name))
     }
 
-    fn scalar_shadow_for_value_symbol(value: &AsmValue) -> u32 {
+    fn scalar_shadow_for_value_symbol(&self, value: &AsmValue) -> u32 {
         value.as_scalar().map_or_else(
             || match value {
                 AsmValue::Struct(def) => def.size,
+                AsmValue::String(bytes) => self
+                    .eval_string_leaf_for_vm_bridge(bytes, Span::default())
+                    .map_or(0, |value| value as u32),
                 _ => 0,
             },
             |value| value as u32,
@@ -3065,7 +3068,7 @@ impl<'a> AsmLine<'a> {
         is_rw: bool,
     ) -> Result<(String, u32), LineStatus> {
         let full_name = self.scoped_define_name(&label.name);
-        let scalar_val = Self::scalar_shadow_for_value_symbol(value);
+        let scalar_val = self.scalar_shadow_for_value_symbol(value);
         if self.pass == 1 && self.selective_import_conflict(&label.name) {
             return Err(self.failure_at_span(
                 LineStatus::Error,

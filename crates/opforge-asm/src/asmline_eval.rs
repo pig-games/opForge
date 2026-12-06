@@ -985,7 +985,11 @@ impl<'a> AssemblerContext for AsmLine<'a> {
 }
 
 impl<'a> AsmLine<'a> {
-    fn eval_string_leaf_for_vm_bridge(&self, bytes: &[u8], span: Span) -> Result<i64, String> {
+    pub(super) fn eval_string_leaf_for_vm_bridge(
+        &self,
+        bytes: &[u8],
+        span: Span,
+    ) -> Result<i64, String> {
         let encoded_bytes = self
             .encode_text_bytes(bytes, span, "String expression", AsmErrorKind::Expression)
             .map_err(|e| e.error.message().to_string())?;

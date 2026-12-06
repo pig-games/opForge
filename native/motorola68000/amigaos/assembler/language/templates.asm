@@ -3494,6 +3494,7 @@ LocalImmutable	.byte "Cannot assign to an immutable structured macro local", 0
 LocalDeferred	.byte "Structured macro locals require a selected source branch", 0
 LocalUnset	.byte "Structured macro local is unset", 0
 LocalMissingEndguard	.byte "Missing .endguard for .guardlet", 0
+LocalIssetSyntax	.byte "Expected .isset(name)", 0
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

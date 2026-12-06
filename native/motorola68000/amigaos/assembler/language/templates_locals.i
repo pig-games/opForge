@@ -280,8 +280,9 @@ done
 	rts
 	.bend  ; localLine
 
-; Optional binding: same inputs as localLine; D2=0 ordinary,1 false,2 true.
-; The immutable alias captures identity now, including a present empty value.
+; Source-known structured condition: same inputs as localLine. D2 is zero
+; for an ordinary line or the truth of the selected branch. Optional aliases
+; capture identity immediately. A presence guard only reads the binding.
 optionalLine	.block
 	movem.l d3-d7/a0-a6, -(sp)
 	move.w d2, -(sp)
@@ -291,6 +292,8 @@ optionalLine	.block
 	movea.l a2, a6
 	bsr.w optionalHead
 	beq.w ordinary
+	cmpi.l #scopes.KEY_GUARD, d0
+	beq.w presenceGuard
 	move.l d0, d5
 	cmpi.l #scopes.KEY_IFLET, d5
 	bne.w destinationDepth
@@ -373,6 +376,59 @@ consumed
 	moveq #0, d2
 	move.w (sp)+, d2
 	bra.w success
+presenceGuard
+	; Leave scalar guards to the expression path unless the operand starts
+	; with the unqualified structured predicate.
+	moveq #0, d0
+	move.b source.RecordHeader.Length(a5), d0
+	addq.l #1, d0
+	lea source.RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES(a5), a3
+	adda.l d0, a5
+	move.l a5, d0
+	sub.l a3, d0
+	cmpi.l #abi.PRVM_PACKED_DOT_BYTES, d0
+	blo.w ordinary
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, abi.PackedDot.Kind(a3)
+	bne.w ordinary
+	cmpi.b #source.TOKEN_NAME_MAX, abi.PackedDot.Name+source.NameToken.Kind(a3)
+	bhi.w ordinary
+	tst.b abi.PackedDot.Name+source.NameToken.Qualifier(a3)
+	bne.w ordinary
+	moveq #0, d0
+	move.w abi.PackedDot.Name+source.NameToken.Id(a3), d0
+	movea.l a4, a0
+	jsr scopes.classifyDirective
+	cmpi.l #scopes.KEY_ISSET, d0
+	bne.w ordinary
+	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	bne.w deferred
+	adda.w #abi.PRVM_PACKED_DOT_BYTES, a3
+	move.l a5, d0
+	sub.l a3, d0
+	cmpi.l #2+source.NAME_TOKEN_BYTES, d0
+	blo.w invalidPresence
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a3)+
+	bne.w invalidPresence
+	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, -(a5)
+	bne.w invalidPresence
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a3)
+	bne.w presenceName
+	addq.l #1, a3
+presenceName
+	movea.l a6, a0
+	bsr.w activeBodyFrame
+	beq.w allocation
+	movea.l a1, a2
+	bsr.w readBindingReference
+	bne.w invalidValue
+	moveq #OPTIONAL_FALSE, d2
+	tst.l d1
+	bne.w success
+	moveq #OPTIONAL_TRUE, d2
+	bra.w success
+invalidPresence
+	lea LocalIssetSyntax, a0
+	bra.w localError
 ordinary
 	moveq #0, d2
 success
@@ -432,6 +488,8 @@ optionalHead	.block
 	beq.w done
 	cmpi.l #scopes.KEY_GUARDLET, d0
 	beq.w done
+	cmpi.l #scopes.KEY_GUARD, d0
+	beq.w done
 	moveq #0, d0
 done
 	tst.l d0
@@ -490,6 +548,18 @@ readBindingValue	.block
 	bne.w invalidValue
 	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a3)+
 	bne.w invalidValue
+	bra.w readBindingReference
+invalidValue
+	moveq #1, d0
+	rts
+	.bend  ; readBindingValue
+
+; As readBindingValue, starting at an unqualified name.
+readBindingReference	.block
+	move.l a5, d0
+	sub.l a3, d0
+	cmpi.l #source.NAME_TOKEN_BYTES, d0
+	bne.w invalidValue
 	cmpi.b #source.TOKEN_NAME_MAX, (a3)
 	bhi.w invalidValue
 	tst.b source.NameToken.Qualifier(a3)
@@ -509,7 +579,7 @@ ready
 invalidValue
 	moveq #1, d0
 	rts
-	.bend  ; readBindingValue
+	.bend  ; readBindingReference
 
 	.pub
 ; A0=scope,A2=session,D0=bare leaf. D0/status,D1=captured value.

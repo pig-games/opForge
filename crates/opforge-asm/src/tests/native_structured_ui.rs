@@ -483,6 +483,49 @@ fn optional_binding_fixtures() -> Vec<Case> {
     ]
 }
 
+fn isset_guard_fixtures() -> Vec<Case> {
+    let source = |body: &str, calls: &str| {
+        format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
+    };
+    let empty_body = "    .var toolbar = .content\n    .guard .isset(toolbar)\n        .error \"empty local must be present\"\n    .endguard\n    .guard .isset(.content)\n        .error \"empty formal must be present\"\n    .endguard\n    .guard .isset(content)\n        .error \"empty named formal must be present\"\n    .endguard\n    .byte 1\n    .splice .toolbar\n";
+    vec![
+        fixture(
+            "structured-isset-guard-set",
+            source(
+                "    .var toolbar\n    .assign toolbar = .content\n    .guard .isset(toolbar)\n        .error \"assigned toolbar required\"\n    .endguard\n    .splice .toolbar\n",
+                "    .EMIT .byte 7\n",
+            ),
+            Some(vec![7]),
+        ),
+        fixture(
+            "structured-isset-guard-unset",
+            source(
+                "    .var toolbar\n    .guard .isset(toolbar)\n        .error \"isset guard requires toolbar\"\n    .endguard\n    .byte 9\n",
+                "    .EMIT .byte 7\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-isset-guard-empty-inline",
+            source(empty_body, "    .EMIT\n"),
+            Some(vec![1]),
+        ),
+        fixture(
+            "structured-isset-guard-empty-block",
+            source(empty_body, "    .EMIT content=.block\n    .bend\n"),
+            Some(vec![1]),
+        ),
+        fixture(
+            "structured-isset-guard-dotted-local",
+            source(
+                "    .var toolbar = .content\n    .guard .isset(.toolbar)\n        .error \"dotted toolbar required\"\n    .endguard\n    .splice .toolbar\n",
+                "    .EMIT .byte 8\n",
+            ),
+            Some(vec![8]),
+        ),
+    ]
+}
+
 fn fixtures(dir: &Path) -> Vec<Case> {
     let expected = oracle(dir, EDITOR).expect("desktop EditorPane oracle");
     let missing_toolbar = EDITOR.replacen(TOOLBAR_CALL, "", 1);
@@ -503,6 +546,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(local_fixtures());
     cases.extend(inspection_fixtures());
     cases.extend(optional_binding_fixtures());
+    cases.extend(isset_guard_fixtures());
     cases
 }
 
@@ -560,6 +604,10 @@ fn run_native_cases(cases: &[Case]) {
                 "structured-inspection-empty-guard-rejection" => Some((
                     line_containing(source, "children required"),
                     "children required",
+                )),
+                "structured-isset-guard-unset" => Some((
+                    line_containing(source, "isset guard requires toolbar"),
+                    "isset guard requires toolbar",
                 )),
                 "structured-guardlet-rejection" => Some((
                     line_containing(source, "optional binding required"),
@@ -649,4 +697,31 @@ fn native_structured_optional_binding_rust_oracles() {
 #[ignore = "requires configured FS-UAE; optional binding presence, scope and exact rejection"]
 fn native_structured_optional_binding_fs_uae() {
     run_native_cases(&optional_binding_fixtures());
+}
+
+#[test]
+fn native_structured_isset_guard_rust_oracles() {
+    let dir = scratch();
+    for case in isset_guard_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => assert!(
+                actual.unwrap_err().contains("isset guard requires toolbar"),
+                "Rust must report the authored rejection for {}",
+                case.name
+            ),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; isset guard presence and exact authored rejection"]
+fn native_structured_isset_guard_fs_uae() {
+    run_native_cases(&isset_guard_fixtures());
 }

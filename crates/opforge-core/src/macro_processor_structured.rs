@@ -362,8 +362,20 @@ impl MacroProcessor {
                             })?
                             .trim()
                             .trim_start_matches('.');
-                        let value =
-                            self.structured_value_ref(&format!(".{name}"), origin.line, scopes)?;
+                        // A dotted formal can already be replaced by its capture
+                        // token. A bare formal still needs the named argument.
+                        let value = if parse_list_token(name).is_some()
+                            || parse_node_token(name).is_some()
+                        {
+                            self.structured_value_ref(name, origin.line, scopes)
+                        } else if let Some(argument) = parameters
+                            .get(&name.to_ascii_uppercase())
+                            .filter(|_| local_binding(name, scopes).is_none())
+                        {
+                            self.structured_value_ref(argument, origin.line, scopes)
+                        } else {
+                            self.structured_value_ref(&format!(".{name}"), origin.line, scopes)
+                        }?;
                         scopes.push(HashMap::new());
                         out.push(".guard".to_string());
                         out_origins.push(

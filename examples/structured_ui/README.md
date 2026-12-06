@@ -59,6 +59,13 @@ structured `.for`, mnemonic matching, and caller-scope child replay:
 cargo test -p asm native_structured_inspection_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
+The focused Native presence-guard comparison exercises `.guard .isset(name)`
+with set and unset bindings and with empty inline and grouped captures:
+
+```sh
+cargo test -p asm native_structured_isset_guard_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
 The complete Native comparison assembles the unchanged EditorPane and checks
 the missing Toolbar diagnostic. To render the verified binary produced by the
 FS-UAE guest on the desktop:

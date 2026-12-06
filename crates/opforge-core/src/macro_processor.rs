@@ -248,6 +248,7 @@ impl NativeStatementExport {
 #[derive(Debug, Clone)]
 pub struct MacroProcessor {
     structured_lists: Vec<InstructionList>,
+    next_structured_local: usize,
     runtime_streaming: bool,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
@@ -322,6 +323,7 @@ impl MacroProcessor {
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {
         self.structured_lists.clone_from(&seed.structured_lists);
+        self.next_structured_local = self.next_structured_local.max(seed.next_structured_local);
         for (name, def) in &seed.macros {
             self.macros
                 .entry(name.clone())
@@ -346,6 +348,7 @@ impl MacroProcessor {
     pub fn new() -> Self {
         Self {
             structured_lists: Vec::new(),
+            next_structured_local: 0,
             runtime_streaming: false,
             runtime_tail: false,
             macros: HashMap::new(),
@@ -731,6 +734,10 @@ impl MacroProcessor {
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
         self.expand_contextual(lines, origins, 0)
     }
+    pub fn is_structured_condition(source: &str) -> bool {
+        matches!(source, ".iflet" | ".guard" | ".guardlet")
+    }
+
     pub fn is_structured_splice(source: &str) -> bool {
         let (code, _) = crate::text_utils::split_comment(source);
         code.split_whitespace()
@@ -961,6 +968,13 @@ impl MacroProcessor {
                 let _ = name;
                 def.body.push(line.clone());
                 def.origins.push(origin.clone());
+                continue;
+            }
+
+            if Self::is_structured_condition(code) && origin.structured_scope().is_some() {
+                self.runtime_tail |= !self.runtime_streaming;
+                out.push(line.clone());
+                out_origins.push(origin);
                 continue;
             }
 

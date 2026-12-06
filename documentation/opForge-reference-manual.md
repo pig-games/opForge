@@ -1860,6 +1860,35 @@ Use `.len(.pending)` to inspect the count and `.selected.mnemonic` or
 node. Inspection leaves its expansion deferred. An active `.splice .selected`
 or `.splice .pending` replays the captured source in caller scope.
 
+A declaration like `.let toolbar` starts unset. Assign a captured list or node
+with `toolbar .set .child` inside an active branch or loop. Assignment updates
+the declared local in the enclosing scope. Each macro expansion starts with
+fresh locals.
+
+`.iflet bar = .toolbar` opens a branch when the capture is present. The
+binding is available in that branch until `.else` or `.endif`.
+`.guardlet items = .children` runs its body when the capture is unset and
+makes the binding available after `.endguard` when the capture is present.
+Use `.splice bar` to replay the original capture in caller scope.
+
+```asm
+    .guardlet primary = .toolbar
+        .error "EditorPane requires a Toolbar"
+    .endguard
+    .splice primary
+```
+
+A capture known during macro expansion can also feed a structured `.for` or
+node inspection. Captures selected during assembly can be assigned, tested
+for presence, or spliced.
+
+A captured empty list is present and has length zero. To require a nonempty
+list, use `.guard .len(.children) > 0`. A `.guard condition`
+block executes its body only when the condition is false. Use
+`.isset(toolbar)` as its condition to require a set macro local.
+`.error "message"` reports the quoted message as an assembly error
+when its statement executes.
+
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.
 
@@ -2276,7 +2305,9 @@ the feature you want and just need the exact directive name or operator form.
 .meta.output.name  .meta.output.<target>.name  .meta.output.list  .meta.output.hex  .meta.output.bin  .meta.output.fill
 ```
 
-The experimental desktop macro body directives are `.let` and `.splice`.
+The experimental desktop macro body directives include `.let`, `.iflet`,
+`.guardlet`, and `.splice`. Use `.guard`/`.endguard` and `.error`
+for assembly-time validation.
 
 ### 7.2 Assignment operators
 

@@ -121,7 +121,22 @@ fn execute_lines_with_base<C: RepetitionPass>(
         let line_num = u32::try_from(idx)
             .unwrap_or(u32::MAX.saturating_sub(1))
             .saturating_add(first_line);
-        let src = &lines[idx];
+        let source = &lines[idx];
+        let structured_condition = if source_mode
+            && opcore::macro_processor::MacroProcessor::is_structured_condition(source)
+        {
+            asm_line.begin_source_execution();
+            asm_line.resolve_structured_condition(line_num)
+        } else {
+            None
+        };
+        let guard = if structured_condition.is_none() {
+            lower_guard_condition(source)
+        } else {
+            None
+        };
+        let rewritten = structured_condition.or(guard.as_deref());
+        let src = rewritten.unwrap_or(source);
         if source_mode && src.is_empty() && !asm_line.cond_stack.skipping() {
             match asm_line.apply_structured_scope(line_num) {
                 Ok(true) => {
@@ -136,7 +151,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 }
             }
         }
-        if source_mode {
+        if source_mode && rewritten.is_none() {
             let directive = opcore::preprocess::parse_asm_directive_name(src);
             if directive
                 .as_deref()
@@ -338,7 +353,11 @@ fn execute_lines_with_base<C: RepetitionPass>(
             }
         }
 
-        let prepared_line = prepared_source.and_then(|source| source.get(idx));
+        let prepared_line = if rewritten.is_none() {
+            prepared_source.and_then(|source| source.get(idx))
+        } else {
+            None
+        };
         let parsed_line = parse_or_prepare_line(asm_line, src, line_num, prepared_line);
         if let Some(parsed) = parsed_line.as_ref() {
             let statement_parts = repetition::statement_parts(&parsed.ast);
@@ -775,6 +794,24 @@ fn execute_lines_with_base<C: RepetitionPass>(
     }
 
     Ok(())
+}
+
+fn lower_guard_condition(source: &str) -> Option<String> {
+    let code = source.trim_start();
+    let (head, operands) = code.split_once(char::is_whitespace).unwrap_or((code, ""));
+    if head.eq_ignore_ascii_case(".guard") {
+        let (condition, _) = opcore::text_utils::split_comment(operands);
+        Some(format!(".if !({})", condition.trim()))
+    } else if head.eq_ignore_ascii_case(".endguard")
+        && opcore::text_utils::split_comment(operands)
+            .0
+            .trim()
+            .is_empty()
+    {
+        Some(".endif".to_string())
+    } else {
+        None
+    }
 }
 
 fn emit_source_error<C: RepetitionPass>(

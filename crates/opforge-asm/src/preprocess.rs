@@ -57,6 +57,7 @@ impl AsmMacroProcessor {
         opcore::preprocess::parse_include_target_from_source_line(source).is_some()
             || crate::output_prepare::is_prepare_output(source)
             || MacroProcessor::is_structured_splice(source)
+            || MacroProcessor::is_structured_condition(source)
     }
 
     pub(crate) fn expand_output_prepare(

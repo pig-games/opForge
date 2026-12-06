@@ -237,3 +237,146 @@ fn let_rejects_scalar_values_and_parameter_name_collisions() {
         assert!(diagnostics.contains(message), "{diagnostics}");
     }
 }
+
+#[test]
+fn iflet_binds_the_selected_node_and_restarts_unset_on_each_call() {
+    let source = r#"
+Toolbar .macro value
+    .byte .value
+.endmacro
+
+PROBE .macro InstructionList children
+VALUE .const 99
+    .let toolbar
+    .for child in .children
+        .if .child.mnemonic == "Toolbar"
+            toolbar .set .child
+        .endif
+    .endfor
+    .iflet bar = .toolbar
+        .splice bar
+    .else
+        .byte 0
+    .endif
+.endmacro
+
+CALLER .block
+VALUE .const 7
+    .PROBE children=.block
+        .Toolbar 1
+        .Toolbar VALUE
+        .byte $ff
+    .bend
+    .PROBE .byte $ff
+    .PROBE .Toolbar VALUE
+.bend
+"#;
+    assert_eq!(assemble(source), [7, 0, 7]);
+}
+
+#[test]
+fn iflet_can_distinguish_an_empty_capture_from_an_unset_slot() {
+    let source = r#"
+PROBE .macro InstructionList children
+    .let missing
+    .iflet items = .children
+        .byte .len(.items)
+        .iflet item = .missing
+            .error "unexpectedly set"
+        .else
+            .byte 1
+        .endif
+    .else
+        .error "empty list is still present"
+    .endif
+.endmacro
+    .PROBE children=.block
+    .bend
+"#;
+    assert_eq!(assemble(source), [0, 1]);
+}
+
+const REQUIRED_TOOLBAR: &str = r#"
+Toolbar .macro value
+    .byte .value
+.endmacro
+
+REQUIRE .macro InstructionList children
+    .let toolbar
+    .for child in .children
+        .if .child.mnemonic == "Toolbar"
+            toolbar .set .child
+        .endif
+    .endfor
+    CHECK
+.endmacro
+"#;
+
+#[test]
+fn presence_guard_and_guardlet_skip_errors_and_bind_in_the_surrounding_scope() {
+    let template = REQUIRED_TOOLBAR.replace(
+        "CHECK",
+        r#".guard .isset(toolbar)
+        .error "missing toolbar"
+    .endguard
+    .guardlet selected = .toolbar
+        .error "missing toolbar"
+    .endguard
+    .splice selected"#,
+    );
+    let source = format!("{template}\n .REQUIRE .Toolbar 7\n");
+    assert_eq!(assemble(&source), [7]);
+
+    let source = r#"
+REQUIRE .macro InstructionList children
+    .guardlet items = .children
+        .error "missing children"
+    .endguard
+    .for child in .items
+        .splice child
+    .endfor
+.endmacro
+    .REQUIRE .byte 8
+"#;
+    assert_eq!(assemble(source), [8]);
+}
+
+#[test]
+fn missing_optional_bindings_can_report_a_custom_assembly_error() {
+    for check in [
+        ".guard .isset(toolbar)\n .error \"missing toolbar\"\n .endguard",
+        ".guardlet selected = .toolbar\n .error \"missing toolbar\"\n .endguard",
+        ".iflet selected = .toolbar\n .splice selected\n .else\n .error \"missing toolbar\"\n .endif",
+    ] {
+        let template = REQUIRED_TOOLBAR.replace("CHECK", check);
+        let source = format!("{template}\n .REQUIRE .byte 1\n");
+        let (directory, output) = run_assembler(&source);
+        assert!(!output.status.success());
+        assert!(!directory.path().join("output.bin").exists());
+        let diagnostics = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(diagnostics.contains("missing toolbar"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn a_scalar_guard_runs_its_body_only_when_the_condition_is_false() {
+    let source = r#"
+    .guard flag == 1
+        .error "late flag was not one"
+    .endguard
+    .guard 0
+        .byte 3
+    .endguard
+    .if 0
+        .guard 0
+            .error "inactive guard"
+        .endguard
+    .endif
+flag .const 1
+"#;
+    assert_eq!(assemble(source), [3]);
+}

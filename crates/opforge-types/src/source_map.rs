@@ -3,12 +3,28 @@
 
 //! Source map support for mapping expanded assembler lines back to origin files.
 
-/// Internal execution boundaries for lazily spliced caller-owned source.
+/// Internal source operations for structured macro expansion.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StructuredScopeAction {
     Capture(String),
     Enter(String),
     Leave,
+    ClearLocal(usize),
+    SetLocal(usize, StructuredValueRef),
+    BindLocal {
+        slot: usize,
+        value: StructuredValueRef,
+        when_present: bool,
+    },
+    GuardPresent(StructuredValueRef),
+    SpliceLocal(usize),
+}
+
+/// A capture handle or an execution-time slot holding one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StructuredValueRef {
+    Capture(String),
+    Local(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

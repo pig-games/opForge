@@ -782,18 +782,22 @@ impl Preprocessor {
             let runtime_token = runtime_directive.as_deref().unwrap_or(&token);
             match runtime_token {
                 "IFDEF" | "IFNDEF" => self.conditional_owners.push(true),
-                "IF" => {
+                "IF" | "IFLET" => {
                     self.conditional_owners.push(false);
                     self.runtime_blocks.push("ENDIF".into());
+                }
+                "GUARD" | "GUARDLET" => {
+                    self.conditional_owners.push(false);
+                    self.runtime_blocks.push("ENDGUARD".into());
                 }
                 "SWITCH" => self.runtime_blocks.push("ENDSWITCH".into()),
                 "MATCH" => self.runtime_blocks.push("ENDMATCH".into()),
                 "FOR" | "BFOR" => self.runtime_blocks.push("ENDFOR".into()),
                 "WHILE" | "BWHILE" => self.runtime_blocks.push("ENDWHILE".into()),
-                "ENDIF" => {
+                "ENDIF" | "ENDGUARD" => {
                     assembler_conditional = self.conditional_owners.pop() == Some(false);
                     if assembler_conditional
-                        && self.runtime_blocks.last().is_some_and(|end| end == "ENDIF")
+                        && self.runtime_blocks.last().is_some_and(|end| end == runtime_token)
                     {
                         self.runtime_blocks.pop();
                     }

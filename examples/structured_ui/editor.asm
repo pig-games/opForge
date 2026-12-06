@@ -3,12 +3,29 @@
 .org 0
 
 EditorPane .macro title, InstructionList children
-    .let items = .children
-    .byte 1, "EditorPane", 0, .title, 0, 0
-    .for child in .items
-        .let entry = .child
-        .splice .entry
+    .guard .len(.children) > 0
+        .error "EditorPane requires children"
+    .endguard
+
+    .let toolbar
+    .let status
+    .for child in .children
+        .if .child.mnemonic == "Toolbar"
+            toolbar .set .child
+        .elseif .child.mnemonic == "Status"
+            status .set .child
+        .endif
     .endfor
+
+    .guardlet primary = .toolbar
+        .error "EditorPane requires a Toolbar"
+    .endguard
+
+    .byte 1, "EditorPane", 0, .title, 0, 0
+    .splice primary
+    .iflet footer = .status
+        .splice footer
+    .endif
     .byte 0
 .endmacro
 

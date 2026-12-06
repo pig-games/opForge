@@ -4,7 +4,7 @@
 use super::macro_processor_args_subst::{is_valid_ident, parse_label};
 use super::{MacroError, MacroProcessor};
 use std::collections::HashMap;
-use types::source_map::{SourceOrigin, StructuredScopeAction};
+use types::source_map::{SourceOrigin, StructuredScopeAction, StructuredValueRef};
 
 #[derive(Debug, Clone)]
 pub(super) struct InstructionList {
@@ -118,35 +118,84 @@ impl MacroProcessor {
         ))
     }
 
-    fn bind_structured_local(
+    fn new_structured_local(&mut self) -> usize {
+        let slot = self.next_structured_local;
+        self.next_structured_local += 1;
+        slot
+    }
+
+    fn structured_value_ref(
         &self,
+        value: &str,
+        line: u32,
+        scopes: &[LocalBindings],
+    ) -> Result<StructuredValueRef, MacroError> {
+        if let Some(binding) = value
+            .strip_prefix('.')
+            .and_then(|name| local_binding(name, scopes))
+        {
+            return Ok(match binding {
+                LocalBinding::Capture(handle) => StructuredValueRef::Capture(handle.clone()),
+                LocalBinding::Slot { id, .. } => StructuredValueRef::Local(*id),
+            });
+        }
+        let list = parse_list_token(value).and_then(|index| self.structured_lists.get(index));
+        let node = parse_node_token(value)
+            .and_then(|(list, index)| self.structured_lists.get(list)?.nodes.get(index));
+        if list.is_some() || node.is_some() {
+            return Ok(StructuredValueRef::Capture(value.to_string()));
+        }
+        Err(MacroError::new(
+            "Expected a captured instruction list or node",
+            Some(line),
+            Some(1),
+        ))
+    }
+
+    fn bind_structured_local(
+        &mut self,
         declaration: &str,
         line: u32,
         parameters: &HashMap<String, String>,
         scopes: &mut [LocalBindings],
-    ) -> Result<(), MacroError> {
-        let error = |message| MacroError::new(message, Some(line), Some(1));
-        let (name, value) = declaration
+    ) -> Result<Option<StructuredScopeAction>, MacroError> {
+        let (name, initializer) = declaration
             .split_once('=')
-            .map(|(name, value)| (name.trim(), value.trim()))
-            .filter(|(name, _)| name.is_ascii() && is_valid_ident(name))
-            .ok_or_else(|| error("Expected .let name = .value"))?;
-        let key = name.to_ascii_uppercase();
-        if parameters.contains_key(&key) || scopes.last().unwrap().contains_key(&key) {
-            return Err(error(".let name is already bound in this scope"));
-        }
-
-        let value = local_value(value, scopes).unwrap_or(value);
-        let list = parse_list_token(value).and_then(|index| self.structured_lists.get(index));
-        let node = parse_node_token(value)
-            .and_then(|(list, index)| self.structured_lists.get(list)?.nodes.get(index));
-        if list.is_none() && node.is_none() {
-            return Err(error(".let expects a captured instruction list or node"));
-        }
-
-        let handle = value.to_string();
-        scopes.last_mut().unwrap().insert(key, handle);
-        Ok(())
+            .map_or((declaration.trim(), None), |(name, value)| {
+                (name.trim(), Some(value.trim()))
+            });
+        let name = binding_name(name, line, parameters, scopes.last().unwrap())?;
+        let (binding, action) = if let Some(value) = initializer {
+            match self
+                .structured_value_ref(value, line, scopes)
+                .map_err(|_| {
+                    MacroError::new(
+                        ".let expects a captured instruction list or node",
+                        Some(line),
+                        Some(1),
+                    )
+                })? {
+                StructuredValueRef::Capture(handle) => (LocalBinding::Capture(handle), None),
+                value => {
+                    let id = self.new_structured_local();
+                    (
+                        LocalBinding::Slot {
+                            id,
+                            writable: false,
+                        },
+                        Some(StructuredScopeAction::SetLocal(id, value)),
+                    )
+                }
+            }
+        } else {
+            let id = self.new_structured_local();
+            (
+                LocalBinding::Slot { id, writable: true },
+                Some(StructuredScopeAction::ClearLocal(id)),
+            )
+        };
+        scopes.last_mut().unwrap().insert(name, binding);
+        Ok(action)
     }
 
     fn inspect_structured_line(&self, line: &str, scopes: &[LocalBindings]) -> String {
@@ -201,7 +250,7 @@ impl MacroProcessor {
     /// Lower structured iteration to ordinary active source. Splices remain lazy:
     /// runtime conditional traversal decides whether their contents are executed.
     pub(super) fn expand_structured_body(
-        &self,
+        &mut self,
         lines: &[String],
         origins: &[SourceOrigin],
         parameters: &HashMap<String, String>,
@@ -210,13 +259,14 @@ impl MacroProcessor {
     }
 
     fn lower_structured_body(
-        &self,
+        &mut self,
         lines: &[String],
         origins: &[SourceOrigin],
         parameters: &HashMap<String, String>,
         scopes: &mut Vec<LocalBindings>,
     ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
         let base_depth = scopes.len();
+        let mut guard_bindings: Vec<(usize, String, LocalBinding)> = Vec::new();
         let mut out = Vec::new();
         let mut out_origins = Vec::new();
         let mut index = 0;
@@ -227,8 +277,17 @@ impl MacroProcessor {
                 "ELSE" | "ELSEIF" | "CASE" | "DEFAULT" if scopes.len() > base_depth => {
                     scopes.last_mut().unwrap().clear();
                 }
-                "ENDIF" | "ENDMATCH" if scopes.len() > base_depth => {
+                "ENDIF" | "ENDMATCH" | "ENDGUARD" if scopes.len() > base_depth => {
+                    let depth = scopes.len();
                     scopes.pop();
+                    if kind == "ENDGUARD"
+                        && guard_bindings
+                            .last()
+                            .is_some_and(|(level, ..)| *level == depth)
+                    {
+                        let (_, name, binding) = guard_bindings.pop().unwrap();
+                        scopes.last_mut().unwrap().insert(name, binding);
+                    }
                 }
                 _ => {}
             }
@@ -237,10 +296,134 @@ impl MacroProcessor {
             let (head, rest) = statement
                 .split_once(char::is_whitespace)
                 .unwrap_or((statement, ""));
+            let origin = &origins[index];
             if head.eq_ignore_ascii_case(".let") {
-                self.bind_structured_local(rest, origins[index].line, parameters, scopes)?;
+                if let Some(action) =
+                    self.bind_structured_local(rest, origin.line, parameters, scopes)?
+                {
+                    out.push(String::new());
+                    out_origins.push(origin.clone().with_structured_scope(action));
+                }
                 index += 1;
                 continue;
+            }
+            let guardlet = head.eq_ignore_ascii_case(".guardlet");
+            if guardlet || head.eq_ignore_ascii_case(".iflet") {
+                let (name, value) = rest.split_once('=').ok_or_else(|| {
+                    MacroError::new(
+                        format!("Expected {head} name = .value"),
+                        Some(origin.line),
+                        Some(1),
+                    )
+                })?;
+                let value = self.structured_value_ref(value.trim(), origin.line, scopes)?;
+                let mut branch = HashMap::new();
+                let destination = if guardlet {
+                    scopes.last().unwrap()
+                } else {
+                    &branch
+                };
+                let name = binding_name(name.trim(), origin.line, parameters, destination)?;
+                let slot = self.new_structured_local();
+                let binding = match &value {
+                    StructuredValueRef::Capture(handle) => LocalBinding::Capture(handle.clone()),
+                    StructuredValueRef::Local(_) => LocalBinding::Slot {
+                        id: slot,
+                        writable: false,
+                    },
+                };
+                if guardlet {
+                    guard_bindings.push((scopes.len() + 1, name, binding));
+                } else {
+                    branch.insert(name, binding);
+                }
+                scopes.push(branch);
+                out.push(head.to_ascii_lowercase());
+                out_origins.push(origin.clone().with_structured_scope(
+                    StructuredScopeAction::BindLocal {
+                        slot,
+                        value,
+                        when_present: !guardlet,
+                    },
+                ));
+                index += 1;
+                continue;
+            }
+            if head.eq_ignore_ascii_case(".guard") {
+                if let Some((predicate, name)) = rest.trim().split_once('(') {
+                    if predicate.trim_end().eq_ignore_ascii_case(".isset") {
+                        let name = name
+                            .strip_suffix(')')
+                            .ok_or_else(|| {
+                                MacroError::new("Expected .isset(name)", Some(origin.line), Some(1))
+                            })?
+                            .trim()
+                            .trim_start_matches('.');
+                        let value =
+                            self.structured_value_ref(&format!(".{name}"), origin.line, scopes)?;
+                        scopes.push(HashMap::new());
+                        out.push(".guard".to_string());
+                        out_origins.push(
+                            origin
+                                .clone()
+                                .with_structured_scope(StructuredScopeAction::GuardPresent(value)),
+                        );
+                        index += 1;
+                        continue;
+                    }
+                }
+            }
+            if kind == "SET" {
+                let (label, offset, _) = parse_label(code);
+                if let Some(local) = label
+                    .as_deref()
+                    .and_then(|name| local_binding(name, scopes))
+                {
+                    let LocalBinding::Slot { id, writable: true } = *local else {
+                        return Err(MacroError::new(
+                            "Cannot assign to an immutable structured macro local",
+                            Some(origin.line),
+                            Some(1),
+                        ));
+                    };
+                    let (_, value) = code[offset..]
+                        .trim_start()
+                        .split_once(char::is_whitespace)
+                        .unwrap_or(("", ""));
+                    let value = value.trim();
+                    let value = self.structured_value_ref(value, origin.line, scopes)?;
+                    out.push(String::new());
+                    out_origins.push(
+                        origin
+                            .clone()
+                            .with_structured_scope(StructuredScopeAction::SetLocal(id, value)),
+                    );
+                    index += 1;
+                    continue;
+                }
+            }
+            if head.eq_ignore_ascii_case(".splice") {
+                let reference = rest.trim();
+                if let Some(local) =
+                    local_binding(reference.strip_prefix('.').unwrap_or(reference), scopes)
+                {
+                    match local {
+                        LocalBinding::Capture(handle) => {
+                            out.push(format!(".splice {handle}"));
+                            out_origins.push(origin.clone());
+                        }
+                        LocalBinding::Slot { id, .. } => {
+                            out.push(source.clone());
+                            out_origins.push(
+                                origin
+                                    .clone()
+                                    .with_structured_scope(StructuredScopeAction::SpliceLocal(*id)),
+                            );
+                        }
+                    }
+                    index += 1;
+                    continue;
+                }
             }
 
             let line = self.inspect_structured_line(source, scopes);
@@ -256,6 +439,7 @@ impl MacroProcessor {
                 None
             };
             if let Some((list_index, list, variable)) = structured {
+                let node_count = list.nodes.len();
                 let mut end = index + 1;
                 let mut nesting = 1;
                 while end < lines.len() {
@@ -277,10 +461,10 @@ impl MacroProcessor {
                     ));
                 }
                 let variable = variable.trim_start_matches('.').to_ascii_uppercase();
-                for node_index in 0..list.nodes.len() {
+                for node_index in 0..node_count {
                     scopes.push(HashMap::from([(
                         variable.clone(),
-                        node_token(list_index, node_index),
+                        LocalBinding::Capture(node_token(list_index, node_index)),
                     )]));
                     let (nested, nested_origins) = self.lower_structured_body(
                         &lines[index + 1..end],
@@ -294,7 +478,7 @@ impl MacroProcessor {
                 }
                 index = end + 1;
             } else {
-                if matches!(kind.as_str(), "IF" | "IFDEF" | "IFNDEF" | "MATCH") {
+                if matches!(kind.as_str(), "IF" | "IFDEF" | "IFNDEF" | "MATCH" | "GUARD") {
                     scopes.push(HashMap::new());
                 }
                 out.push(line);
@@ -302,24 +486,63 @@ impl MacroProcessor {
                 index += 1;
             }
         }
+        if !guard_bindings.is_empty() {
+            return Err(MacroError::new(
+                "Missing .endguard for .guardlet",
+                None,
+                None,
+            ));
+        }
         scopes.truncate(base_depth);
         Ok((out, out_origins))
     }
 }
 
-type LocalBindings = HashMap<String, String>;
+enum LocalBinding {
+    Capture(String),
+    Slot { id: usize, writable: bool },
+}
 
-fn local_value<'a>(reference: &str, scopes: &'a [LocalBindings]) -> Option<&'a str> {
-    let name = reference.strip_prefix('.')?;
+type LocalBindings = HashMap<String, LocalBinding>;
+
+fn binding_name(
+    name: &str,
+    line: u32,
+    parameters: &HashMap<String, String>,
+    locals: &LocalBindings,
+) -> Result<String, MacroError> {
+    if !name.is_ascii() || !is_valid_ident(name) {
+        return Err(MacroError::new(
+            "Expected a local name without a leading dot",
+            Some(line),
+            Some(1),
+        ));
+    }
+    let key = name.to_ascii_uppercase();
+    if parameters.contains_key(&key) || locals.contains_key(&key) {
+        return Err(MacroError::new(
+            ".let name is already bound in this scope",
+            Some(line),
+            Some(1),
+        ));
+    }
+    Ok(key)
+}
+
+fn local_binding<'a>(name: &str, scopes: &'a [LocalBindings]) -> Option<&'a LocalBinding> {
     let name = name
         .strip_prefix('{')
         .and_then(|name| name.strip_suffix('}'))
         .unwrap_or(name);
     let key = name.to_ascii_uppercase();
-    scopes
-        .iter()
-        .rev()
-        .find_map(|scope| scope.get(&key).map(String::as_str))
+    scopes.iter().rev().find_map(|scope| scope.get(&key))
+}
+
+fn local_value<'a>(reference: &str, scopes: &'a [LocalBindings]) -> Option<&'a str> {
+    match local_binding(reference.strip_prefix('.')?, scopes)? {
+        LocalBinding::Capture(handle) => Some(handle),
+        LocalBinding::Slot { .. } => None,
+    }
 }
 
 fn statement_code(code: &str) -> &str {

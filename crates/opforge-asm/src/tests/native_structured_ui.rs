@@ -12,6 +12,7 @@ const IMMUTABLE_ASSIGNMENT: &str = "Cannot assign to an immutable structured mac
 const INLINE_SPLICE: &str = r#".cpu 68000
 .org 0
 EMIT .macro InstructionList content
+    .byte .len(.content),0
     .splice .content
 .endmacro
     .EMIT move.l d0,d1
@@ -59,6 +60,7 @@ EMIT .macro InstructionList content
 const BLOCK_INSTRUCTION_SPLICE: &str = r#".cpu 68000
 .org 0
 EMIT .macro InstructionList content
+    .byte .len(.content),0
     .splice .content
 .endmacro
     .EMIT content=.block
@@ -200,12 +202,41 @@ fn capture_fixtures() -> Vec<Case> {
         fixture(
             "structured-inline-splice",
             INLINE_SPLICE,
-            Some(vec![0x22, 0x00]),
+            Some(vec![1, 0, 0x22, 0x00]),
         ),
         fixture(
             "structured-block-instruction-splice",
             BLOCK_INSTRUCTION_SPLICE,
-            Some(vec![0x22, 0x00]),
+            Some(vec![1, 0, 0x22, 0x00]),
+        ),
+        fixture(
+            "structured-mixed-raw-assembly",
+            r#".cpu 68000
+.org 0
+EMIT .macro InstructionList content
+VALUE .const 99
+    .byte .len(.content),0
+    .for item in .content
+        .splice .item
+    .endfor
+.endmacro
+MARK .macro
+    nop
+.endmacro
+CALLER .block
+VALUE .const 7
+    .EMIT content=.block
+        moveq #VALUE,d0
+        bra.s done
+        .MARK
+        .word VALUE
+done:   rts
+    .bend
+    .word done
+.bend
+.end
+"#,
+            Some(vec![5, 0, 0x70, 7, 0x60, 4, 0x4e, 0x71, 0, 7, 0x4e, 0x75, 0, 10]),
         ),
         fixture(
             "structured-block-caller-scope",
@@ -255,6 +286,15 @@ fn generated_capture_fixtures() -> Vec<Case> {
                 "    .MAKE 5\n",
             ),
             Some(vec![1, 5, 33, 99, 33, 7]),
+        ),
+        fixture(
+            "structured-generated-block-raw-instructions",
+            source(
+                "    .EMIT content=.block\n        moveq #.value,d1\n        moveq #VALUE,d0\n    .bend\n",
+                "    .byte .len(.content),0\n    .splice .content\n",
+                "    .MAKE 5\n",
+            ),
+            Some(vec![2, 0, 0x72, 5, 0x70, 33, 7]),
         ),
         fixture(
             "structured-generated-block-empty",

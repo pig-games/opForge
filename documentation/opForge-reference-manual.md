@@ -1848,9 +1848,10 @@ The expanded name uses ordinary macro scope lookup and import visibility.
 #### Experimental instruction lists
 
 A final parameter declared `InstructionList children` captures an ordered list
-of immediate source statements. The capture takes the rest of the call, so
-write scalar arguments first. An inline instruction keeps its operand commas.
-Use `children=.block` and close with `.bend` for zero or more statements.
+of immediate source statements. A list can mix CPU instructions, assembler
+directives, labels, and macro calls. The capture takes the rest of the call,
+so write scalar arguments first. An inline instruction keeps its operand
+commas. Use `children=.block` and close with `.bend` for zero or more statements.
 
 ```asm
 EMIT .macro InstructionList children

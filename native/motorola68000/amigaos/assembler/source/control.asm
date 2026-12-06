@@ -37,10 +37,13 @@ Remaining	.long ?
 Index	.long ?
 Variable	.long ?
 Descriptor	.long ?
+Structured	.long ?  ; captured InstructionList handle, zero for scalar loops
+LocalMark	.long ?
 Kind	.long ?
 Label	.long ?
 Scoped	.word ?
 Actual	.word ?  ; use live sizing for every decision in this loop
+PriorIteration	.word ?  ; lexical materialization depth before this stream opens
 Header	.res source.MAX_LINE
 .endstruct
 SLOT_BYTES = Slot.Header+source.MAX_LINE
@@ -52,6 +55,7 @@ Batch	.res source.MAX_LINE
 Depth	.word ?
 PendingKind	.long ?
 PendingVariable	.long ?
+PendingStructured	.long ?
 PendingStreamEnd	.long ?
 PendingStreamKey	.long ?
 PendingHeader	.long ?
@@ -273,6 +277,9 @@ selected
 	beq.w closing
 	move.l d0, State.PendingKind(a5)
 	move.l d1, State.PendingVariable(a5)
+	bsr.w structuredOperand
+	bne.w bad
+	move.l d1, State.PendingStructured(a5)
 	move.l frontend.Frame.SourceCursor(a4), d0
 	beq.w ordinary
 	movea.l d0, a2
@@ -287,9 +294,12 @@ selected
 	move.l d1, State.PendingHeader(a5)
 	bsr.w scanBody
 	bne.w bad
+	tst.l State.PendingStructured(a5)
+	bne.w structuredSelected
 	move.l State.Effects(a5), d0
 	andi.l #EFFECT_FILE+EFFECT_CALL+EFFECT_CPU, d0
 	beq.w ordinary
+structuredSelected
 	tst.l frontend.Frame.PreserveSource(a4)
 	beq.w materialize
 	tst.w frontend.Frame.SourceOwned(a4)
@@ -324,8 +334,11 @@ materialize
 	move.l State.PendingKind(a5), Slot.Kind(a3)
 	move.l State.PendingVariable(a5), Slot.Variable(a3)
 	clr.l Slot.Descriptor(a3)
+	move.l State.PendingStructured(a5), Slot.Structured(a3)
+	clr.l Slot.LocalMark(a3)
 	clr.l Slot.Index(a3)
 	clr.w Slot.Actual(a3)
+	move.w frontend.Frame.SourceIteration(a4), Slot.PriorIteration(a3)
 	moveq #0, d0
 	movea.l State.Record(a5), a0
 	move.b (a0), d0
@@ -356,9 +369,17 @@ openSelected
 	tst.l d1
 	beq.w skipLoop
 	move.l d1, Slot.Remaining(a3)
+	tst.l Slot.Structured(a3)
+	beq.w iterationMarked
+	movea.l a4, a0
+	jsr frontend.structuredLocalMark
+	move.l d1, Slot.LocalMark(a3)
+iterationMarked
 	addq.w #1, State.Depth(a5)
-	move.w State.Depth(a5), layout.State.MaterializedLoops(a6)
-	move.w State.Depth(a5), frontend.Frame.SourceIteration(a4)
+	move.w Slot.PriorIteration(a3), d0
+	addq.w #1, d0
+	move.w d0, layout.State.MaterializedLoops(a6)
+	move.w d0, frontend.Frame.SourceIteration(a4)
 	bsr.w openIteration
 	bne.w bad
 	bsr.w selectIterator
@@ -414,6 +435,13 @@ closing
 	bne.w ordinary
 	cmp.l Slot.Close(a3), d1
 	bne.w ordinary
+	tst.l Slot.Structured(a3)
+	beq.w localsExpired
+	movea.l a4, a0
+	move.l Slot.LocalMark(a3), d1
+	jsr frontend.structuredLocalRewind
+	bne.w bad
+localsExpired
 	move.l #-1, frontend.Frame.HiddenListingRow(a4)
 	moveq #materialized.ITERATION_CLOSE, d0
 	bsr.w boundary
@@ -459,8 +487,8 @@ finishMarker
 	bsr.w boundary
 	bne.w bad
 	subq.w #1, State.Depth(a5)
-	move.w State.Depth(a5), layout.State.MaterializedLoops(a6)
-	move.w State.Depth(a5), frontend.Frame.SourceIteration(a4)
+	move.w Slot.PriorIteration(a3), layout.State.MaterializedLoops(a6)
+	move.w Slot.PriorIteration(a3), frontend.Frame.SourceIteration(a4)
 	bra.w consumed
 ; Selected source loops disappear before runtime replay. Apply the same
 ; ordinary-record restriction while their innermost owner is still available.
@@ -469,12 +497,19 @@ ordinaryRecord
 	move.w State.Depth(a5), d0
 	beq.w ordinary
 	; Retained nested loops apply their own active-body policy at runtime.
+	move.w frontend.Frame.SourceIteration(a4), d0
 	cmp.w layout.State.LoopDepth(a6), d0
 	bne.w ordinary
+	move.w State.Depth(a5), d0
 	subq.w #1, d0
 	mulu.w #SLOT_BYTES, d0
 	movea.l State.Slots+memory.Block.Pointer(a5), a3
 	adda.l d0, a3
+	; A caller-scope splice can suspend this slot even when it restores
+	; equal lexical and materialized depths in the callee.
+	move.w frontend.Frame.SourceIteration(a4), d0
+	cmp.w Slot.PriorIteration(a3), d0
+	bls.w ordinary
 	tst.w Slot.Scoped(a3)
 	bne.w ordinary
 	movea.l State.Record(a5), a0
@@ -681,6 +716,8 @@ done
 	rts
 	.bend  ; scanBranchEffects
 
+	.include "control_structured.i"
+
 ; A0=writer record. Return the shared package loop classifier result.
 ; A4=session,A5=State. D0=role,D1=variable,D2=operand offset; preserves other registers.
 classifyLoop	.block
@@ -844,6 +881,17 @@ done
 ; A3=slot,A6=scope. D0/status,D1=count or while activity. Strict EXVM.
 evaluateHeader	.block
 	movem.l d4-d7/a0-a2, -(sp)
+	tst.l Slot.Structured(a3)
+	beq.w ordinaryHeader
+	movea.l a4, a0
+	movea.l frontend.Frame.QueryBody(a4), a2
+	moveq #0, d0
+	move.l Slot.Structured(a3), d1
+	jsr (a2)
+	bne.w bad
+	moveq #0, d2
+	bra.w countBounds
+ordinaryHeader
 	lea Slot.Header(a3), a0
 	bsr.w classifyLoop
 	cmpi.l #abi.PRVM_LOOP_MALFORMED, d0
@@ -936,6 +984,21 @@ done
 ; A3=slot,A6=scope. Seed the fresh iterator scalar for normal preparation.
 selectIterator	.block
 	movem.l d1-d3/a0, -(sp)
+	tst.l Slot.Structured(a3)
+	beq.w ordinaryIterator
+	move.l a2, -(sp)
+	movea.l a4, a0
+	movea.l frontend.Frame.QueryBody(a4), a2
+	moveq #1, d0
+	move.l Slot.Structured(a3), d1
+	move.l Slot.Index(a3), d2
+	jsr (a2)
+	movea.l (sp)+, a2
+	bne.w done
+	move.l Slot.Variable(a3), d0
+	jsr frontend.structuredBindIterator
+	bra.w done
+ordinaryIterator
 	tst.l Slot.Variable(a3)
 	bmi.w good
 	lea layout.VALUE_STATE(a6), a0

@@ -52,9 +52,16 @@ This checks `.let` aliases, mutable `.var` bindings, and `.assign` in
 source-selected macro branches. It verifies caller-scope replay through a
 local and checks the immutable-binding diagnostic at the authored `.assign`.
 
-Run `cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture`
-to include the complete EditorPane. Native EditorPane still needs structured
-inspection, iteration, and optional bindings. The renderer runs on the desktop.
+The focused Native inspection and iteration comparison covers `.len`,
+structured `.for`, mnemonic matching, and caller-scope child replay:
+
+```sh
+cargo test -p asm native_structured_inspection_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
+The complete Native comparison with `native_structured_ui_fs_uae` also includes
+EditorPane. EditorPane still needs Native `.guardlet` and `.iflet`. The renderer
+runs on the desktop.
 
 The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
 NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes

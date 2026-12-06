@@ -137,11 +137,15 @@ PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
 PreparationDiagnostic	.long ?  ; static NUL text retained through preparation failure
 PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
 PreparationDiagnosticOrigin	.long ?  ; authored application source identity
+QueryBody	.long ?  ; optional source replay count/node/mnemonic query
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.PreparationDiagnosticOrigin+4+3)&$fffffffc
+FRAME_BYTES = (Frame.QueryBody+4+3)&$fffffffc
+BODY_COUNT = 0
+BODY_NODE = 1
+BODY_MNEMONIC = 2
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -1332,6 +1336,8 @@ restored
 ; D0/CCR=status; other registers preserved. Spelling is borrowed until create.
 captureSpelling	.block
 	movem.l d1-d7/a0-a3, -(sp)
+	clr.l capture.Frame.Head(a4)
+	clr.l capture.Frame.HeadBytes(a4)
 	move.l CODE_END(a6), capture.Frame.CodeEnd(a4)
 	move.l CODE_END(a6), d7
 	move.l d7, d6
@@ -1340,6 +1346,8 @@ captureSpelling	.block
 	bsr.w configureWriter
 	bsr.w selectHeadPolicy
 	bne.w wholeCode
+	bsr.w captureHeadSpelling
+	bne.w captureSpellingBad
 	moveq #0, d0
 	move.w writer.Frame.HeadToken(a0), d0
 	tst.l capture.Frame.Count(a4)
@@ -1419,9 +1427,60 @@ selectedSuffix
 	adda.l d6, a0
 	move.l a0, capture.Frame.Spelling(a4)
 	moveq #0, d0
+	bra.w captureSpellingDone
+captureSpellingBad
+	moveq #1, d0
+captureSpellingDone
 	movem.l (sp)+, d1-d7/a0-a3
 	rts
 	.bend  ; captureSpelling
+
+; A0=configured writer,A4=capture request,A5=frontend,A6=scratch.
+; Retain only the exact authored head range while physical Source exists.
+; D0/CCR=status; other registers preserved. Blank/label-only rows have no head.
+captureHeadSpelling	.block
+	movem.l d1-d3/a0-a2, -(sp)
+	moveq #0, d1
+	move.w writer.Frame.HeadToken(a0), d1
+	cmp.l capture.Frame.Count(a4), d1
+	bhs.w good
+	mulu.w #writer.TOKEN_BYTES, d1
+	lea TOKENS(a6), a1
+	adda.l d1, a1
+	move.l writer.Token.Start(a1), d1
+	subq.l #1, d1
+	bcs.w bad
+	move.l CODE_END(a6), d2
+	cmp.l Frame.SourceBytes(a5), d2
+	bhi.w bad
+	cmp.l d2, d1
+	bhi.w bad
+	movea.l Frame.Source(a5), a1
+	adda.l d1, a1
+	move.l a1, capture.Frame.Head(a4)
+	sub.l d1, d2
+	moveq #0, d1
+next
+	cmp.l d2, d1
+	bhs.w measured
+	cmpi.b #32, 0(a1, d1.l)
+	bls.w measured
+	addq.l #1, d1
+	bra.w next
+measured
+	cmpi.l #writer.MAX_LINE-1, d1
+	bhi.w bad
+	move.l d1, capture.Frame.HeadBytes(a4)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a0-a2
+	tst.l d0
+	rts
+	.bend  ; captureHeadSpelling
 
 ; A4=capture request,A5=session,A6=scratch. Retain a whole-line candidate.
 ; D5=descriptor status,D6=raw recipe count,D7=recipe status;
@@ -2940,6 +2999,8 @@ done
 	rts
 	.bend  ; scheduleSplice
 
+	.include "frontend_structured.i"
+
 ; A2=live conditional state, D1=selection result. D0/CCR=status,D2=consumed
 ; local directive. Preserve D1 and the live writer/conditional addresses.
 prepareStructuredLocal	.block
@@ -3935,6 +3996,8 @@ processRecord	.block
 	.HOTSPOT_ENTER #HOTSPOT_RECORD_PROCESS
 	.HOTSPOT_COUNT HOTSPOT_PROCESS_RECORDS, #1
 	clr.l Frame.Used(a5)
+	bsr.w inspectStructuredOperands
+	bne.w failed
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_DECLARATION
 	movea.l Frame.Output(a5), a0
 	.HOTSPOT_COUNT_IF_EQ_BYTE writer.RecordHeader.Length(a0), #writer.RECORD_HEADER_BYTES-1, HOTSPOT_PROCESS_EMPTY_INPUTS, #1

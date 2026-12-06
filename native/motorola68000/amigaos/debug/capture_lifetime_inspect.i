@@ -109,6 +109,9 @@ inspect	.block
 	move.w Layout.CopyOffset(a5), d0
 	add.l 0(a4, d0.l), d1
 	bcs.w extentOverflow
+	move.w Layout.HeadOffset(a5), d0
+	add.l 0(a4, d0.l), d1
+	bcs.w extentOverflow
 	move.l d1, Scan.Plans(sp)
 	moveq #0, d0
 	move.w Layout.SourceOffset(a5), d0

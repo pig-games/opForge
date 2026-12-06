@@ -154,7 +154,7 @@ appendCaptured	.block
 	jsr captures.append
 	bne.w done
 	lea State.Captures+captures.State.Line(a6), a4
-	.CAPTURE_APPEND State.Captures+captures.State.Line(a6), capture.HEADER_BYTES, capture.Record.Count, capture.Record.LexemeBytes, capture.Record.RecipeCount, capture.Record.CopyBytes, capture.Record.SourceBytes, d7
+	.CAPTURE_APPEND State.Captures+captures.State.Line(a6), capture.HEADER_BYTES, capture.Record.Count, capture.Record.LexemeBytes, capture.Record.RecipeCount, capture.Record.CopyBytes, capture.Record.HeadBytes, capture.Record.SourceBytes, d7
 	.CAPTURE_LIFE_RECORD State.Captures+captures.State.Line+memory.Block.Pointer(a6), #CaptureLifeLayout, State.Captures+captures.State.Current(a6), memory.Block.Capacity(a4), d7
 	cmpi.w #BODY, State.Current+Reader.Policy(a6)
 	beq.w good

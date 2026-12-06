@@ -27,6 +27,7 @@ BytesOffset	.word ?
 LexemesOffset	.word ?
 RecipesOffset	.word ?
 CopyOffset	.word ?
+HeadOffset	.word ?
 SourceOffset	.word ?
 TokenBytes	.word ?
 KindOffset	.word ?

@@ -355,6 +355,90 @@ fn local_fixtures() -> Vec<Case> {
     ]
 }
 
+// Keep this inspection slice independent of EditorPane's optional-value controls.
+// Every positive native case still carries its own freshly assembled Rust oracle.
+fn inspection_fixtures() -> Vec<Case> {
+    let source = |body: &str, calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n{body}.endmacro\nButton .macro value\n    .byte .value\n.endmacro\nStatus .macro value\n    .byte .value\n.endmacro\nFAIL .macro\n    .error \"inspection eagerly consumed a child\"\n.endmacro\n{calls}.end\n"
+        )
+    };
+    let replay = "    .byte .len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n";
+    vec![
+        fixture(
+            "structured-inspection-empty-guard-rejection",
+            source(
+                "    .guard .len(.children)\n        .error \"children required\"\n    .endguard\n",
+                "    .EMIT children=.block\n    .bend\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-inspection-original-mnemonic",
+            source(
+                "    .byte .len(.children)\n    .for child in .children\n        .match .child.mnemonic\n        .case \"Button\"\n            .byte 1\n        .case \"button\"\n            .byte 2\n        .case \"bUtToN\"\n            .byte 3\n        .case \"move.l\"\n            .byte 4\n        .case \"MOVE.L\"\n            .byte 5\n        .endmatch\n    .endfor\n",
+                "    .EMIT children=.block\n\n        ; comments and empty lines are not children\n        .Button 7 ; trailing comment\n        .button 8\n\n        .bUtToN 9\n        move.l d0,d1\n        MOVE.L d1,d2\n        ; all statements remain unconsumed templates\n    .bend\n",
+            ),
+            Some(vec![5, 1, 2, 3, 4, 5]),
+        ),
+        fixture(
+            "structured-inspection-nested-loop-local-scope",
+            source(
+                "    .var selected\n    .for outer in .children\n        .for inner in .children\n            .let saved = .inner\n            .splice .saved\n            .assign selected = .inner\n        .endfor\n        .splice .outer\n    .endfor\n    .splice .selected\n",
+                "    .EMIT children=.block\n        .Button 7\n        .Status 8\n    .bend\n",
+            ),
+            Some(vec![7, 8, 7, 7, 8, 8, 8]),
+        ),
+        fixture(
+            "structured-inspection-empty-inline",
+            source(replay, "    .EMIT\n"),
+            Some(vec![0]),
+        ),
+        fixture(
+            "structured-inspection-empty-block",
+            source(replay, "    .EMIT children=.block\n    .bend\n"),
+            Some(vec![0]),
+        ),
+        fixture(
+            "structured-inspection-inline",
+            source(replay, "    .EMIT children=.Button 7\n"),
+            Some(vec![1, 7]),
+        ),
+        fixture(
+            "structured-inspection-positive-guard",
+            source(
+                "    .guard .len(.children) > 0\n        .error \"children required\"\n    .endguard\n    .byte .len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n",
+                "    .EMIT children=.block\n        .Button 7\n        .Status 8\n        .Button 9\n    .bend\n",
+            ),
+            Some(vec![3, 7, 8, 9]),
+        ),
+        fixture(
+            "structured-inspection-match-lazy-ordered",
+            source(
+                "    .byte .len(.children)\n    .for child in .children\n        .match .child.mnemonic\n        .case \"Button\"\n            .byte 1\n            .splice .child\n        .case \"Status\"\n            .byte 2\n            .splice .child\n        .endmatch\n    .endfor\n",
+                "    .EMIT children=.block\n        .Status 8\n        .FAIL\n        .Button 7\n        .Status 9\n    .bend\n",
+            ),
+            Some(vec![4, 2, 8, 1, 7, 2, 9]),
+        ),
+        fixture(
+            "structured-inspection-local-selection-caller-scope",
+            source(
+                "VALUE .const 99\n    .var selected\n    .for child in .children\n        .match .child.mnemonic\n        .case \"Button\"\n            .assign selected = .child\n        .endmatch\n    .endfor\n    .let saved = .selected\n    .splice saved\n    .splice .selected\n    .byte VALUE\n",
+                "CALLER .block\nVALUE .const 7\n    .EMIT children=.block\n        .FAIL\n        .Button VALUE+1\n        .Button VALUE\n    .bend\n.bend\n",
+            ),
+            Some(vec![7, 7, 99]),
+        ),
+        fixture(
+            "structured-inspection-nested-toolbar-replay",
+            source(
+                replay,
+                "Toolbar .macro InstructionList children\nVALUE .const 88\n    .byte 240,.len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n    .byte 241\n.endmacro\nCALLER .block\nVALUE .const 7\n    .EMIT children=.block\n        .Toolbar children=.block\n            .Button VALUE\n            .Status VALUE+1\n        .bend\n        .Toolbar children=.Button VALUE+2\n        .Status VALUE+3\n    .bend\n.bend\n",
+            ),
+            Some(vec![3, 240, 2, 7, 8, 241, 240, 1, 9, 241, 10]),
+        ),
+    ]
+}
+
 fn fixtures(dir: &Path) -> Vec<Case> {
     let expected = oracle(dir, EDITOR).expect("desktop EditorPane oracle");
     let missing_toolbar = EDITOR.replacen(TOOLBAR_CALL, "", 1);
@@ -373,6 +457,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     ];
     cases.extend(capture_fixtures());
     cases.extend(local_fixtures());
+    cases.extend(inspection_fixtures());
     cases
 }
 
@@ -396,6 +481,23 @@ fn native_structured_ui_rust_oracles() {
     }
 }
 
+#[test]
+fn native_structured_inspection_rust_oracles() {
+    let dir = scratch();
+    for case in inspection_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => assert!(actual.is_err(), "Rust accepted {}", case.name),
+        }
+    }
+}
+
 fn run_native_cases(cases: &[Case]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -410,6 +512,10 @@ fn run_native_cases(cases: &[Case]) {
         .map(|case| {
             let source = &case.files[0].1;
             match case.name.as_str() {
+                "structured-inspection-empty-guard-rejection" => Some((
+                    line_containing(source, "children required"),
+                    "children required",
+                )),
                 "structured-ui-missing-toolbar" => {
                     Some((line_containing(source, MISSING_TOOLBAR), MISSING_TOOLBAR))
                 }
@@ -449,4 +555,10 @@ fn native_structured_locals_fs_uae() {
 fn native_structured_ui_fs_uae() {
     let dir = scratch();
     run_native_cases(&fixtures(&dir.0));
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; structured length, ordered iteration and lazy mnemonic inspection"]
+fn native_structured_inspection_fs_uae() {
+    run_native_cases(&inspection_fixtures());
 }

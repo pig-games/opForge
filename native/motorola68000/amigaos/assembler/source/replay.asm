@@ -12,7 +12,9 @@
 	.use opforge.assembler.source.control as control
 	.use opforge.assembler.source.record_sink as sink
 	.use opforge.assembler.source.listing_rows as listing
+	.use opforge.assembler.layout.state as layout
 	.use opforge.assembler.symbols.scopes as scopes
+	.use opforge.assembler.symbols.scope_layout as scopeLayout
 	.use opforge.assembler.modules.configuration as configuration
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.platform.memory as memory
@@ -63,6 +65,9 @@ Library	.long ?  ; A0=Frontend,A1=name,A2=result,A3=Context
 Namespace	.long ?  ; A0=request,A1=physical owner
 Bodies	.res memory.Block.Used+4
 BodyRecords	.res memory.Block.Used+4
+QueryHandle	.long ?  ; last list queried by indexed iteration
+QueryIndex	.long ?  ; next immediate node ordinal
+QueryOffset	.long ?  ; next owned-record offset
 BodyReplay	.word ?  ; owned capture records supply the current cursor
 	.endstruct
 STATE_BYTES = (State.BodyReplay+2+3)&$fffffffc
@@ -102,8 +107,10 @@ listingReady
 	move.l #visitLibraryNamespace, frontend.Frame.VisitLibraryNamespace(a1)
 	move.l #control.line, frontend.Frame.SourceControl(a1)
 	move.l #captureBody, frontend.Frame.CaptureBody(a1)
+	move.l #queryBody, frontend.Frame.QueryBody(a1)
 	clr.l frontend.Frame.PendingSplice(a1)
 	clr.w State.BodyReplay(a0)
+	clr.l State.QueryHandle(a0)
 	movea.l a1, a0
 	jsr control.begin
 	movem.l (sp)+, a0-a2
@@ -137,6 +144,7 @@ finish	.block
 	clr.l frontend.Frame.ResolveLibrary(a0)
 	clr.l frontend.Frame.VisitLibraryNamespace(a0)
 	clr.l frontend.Frame.CaptureBody(a0)
+	clr.l frontend.Frame.QueryBody(a0)
 	clr.l frontend.Frame.PendingSplice(a0)
 done
 	movem.l (sp)+, d0/a0-a1

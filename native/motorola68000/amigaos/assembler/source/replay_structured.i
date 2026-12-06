@@ -5,6 +5,8 @@ Body	.struct
 Start	.long ?
 End	.long ?
 File	.long ?
+Kind	.long ?  ; zero=list, one=immediate node view
+Count	.long ?  ; immediate nonblank source nodes, zero for node views
 Scope	.res scopes.CAPTURE_SCOPE_BYTES
 	.endstruct
 BODY_BYTES = (Body.Scope+scopes.CAPTURE_SCOPE_BYTES+3)&$fffffffc
@@ -26,8 +28,9 @@ Body	.res BODY_BYTES
 Scope	.res scopes.CAPTURE_SCOPE_BYTES
 Record	.res memory.Block.Used+4
 File	.long ?
+Iteration	.word ?
 	.endstruct
-BODY_SUSPENSION_BYTES = BodySuspension.File+4
+BODY_SUSPENSION_BYTES = (BodySuspension.Iteration+2+3)&$fffffffc
 
 ; A0=Front,A1=exact argument,D1=0 empty/1 inline/2 grouped. D0=status,
 ; D1=owned nonzero body handle. Other registers preserved. A failed grouped
@@ -79,6 +82,8 @@ scan
 	bsr.w peekCapturedBody
 	bne.w bad
 	move.l d1, d7
+	moveq #0, d2
+	move.b (a1), d2
 	move.l a1, -(sp)
 	movea.l State.Front(a6), a0
 	jsr frontend.scopeState
@@ -86,6 +91,12 @@ scan
 	jsr scopes.statementRole
 	cmpi.l #scopes.KEY_ENDBLOCK, d0
 	beq.w close
+	cmpi.l #1, d4
+	bne.w countedRow
+	cmpi.l #source.RECORD_HEADER_BYTES, d2
+	bls.w countedRow
+	addq.l #1, Body.Count(a3)
+countedRow
 	cmpi.l #scopes.KEY_BLOCK, d0
 	beq.w open
 	movea.l State.Front(a6), a0
@@ -109,6 +120,7 @@ scanned
 	move.l d7, BodyCapture.After(a3)  ; publish cursor only after descriptor
 	bra.w publish
 inline
+	move.l #1, Body.Count(a3)
 	move.l frontend.Frame.Source(a5), BodyCapture.Source(a3)
 	move.l frontend.Frame.SourceBytes(a5), BodyCapture.SourceBytes(a3)
 	move.l named.Argument.TextBytes(a4), d2
@@ -348,6 +360,7 @@ saveCursor
 	move.l State.File(a6), BodySuspension.File(a5)
 	move.w State.BodyReplay(a6), BodySuspension.BodyReplay(a5)
 	movea.l State.Front(a6), a0
+	move.w frontend.Frame.SourceIteration(a0), BodySuspension.Iteration(a5)
 	move.w frontend.Frame.SourceOwned(a0), Suspension.Owned(a5)
 	move.w frontend.Frame.RootFile(a0), Suspension.RootFile(a5)
 	move.w frontend.Frame.ExpansionFloor(a0), Suspension.ExpansionFloor(a5)
@@ -359,6 +372,9 @@ saveCursor
 	lea BodySuspension.Body+Body.Scope(a5), a1
 	jsr scopes.restoreScope
 	bne.w restore
+	move.w scopeLayout.State.MaterializedLoops(a0), d0
+	movea.l State.Front(a6), a0
+	move.w d0, frontend.Frame.SourceIteration(a0)
 	move.w #1, State.BodyReplay(a6)
 	move.l BodySuspension.Body+Body.File(a5), State.File(a6)
 	move.l BodySuspension.Body+Body.Start(a5), State.Cursor+Cursor.Start(a6)
@@ -437,6 +453,7 @@ copyCursor
 	move.l Suspension.Line(a5), State.Line(a6)
 keepFailureLocation
 	movea.l State.Front(a6), a0
+	move.w BodySuspension.Iteration(a5), frontend.Frame.SourceIteration(a0)
 	move.w Suspension.Owned(a5), frontend.Frame.SourceOwned(a0)
 	move.w Suspension.RootFile(a5), frontend.Frame.RootFile(a0)
 	move.w Suspension.ExpansionFloor(a5), frontend.Frame.ExpansionFloor(a0)
@@ -455,3 +472,270 @@ done
 	tst.l d0
 	rts
 	.bend  ; spliceBody
+
+; A0=frontend,D0=count/node/mnemonic,D1=handle,D2=zero-based index.
+; D0/CCR=status,D1=result,A1=borrowed mnemonic for operation 2. Others kept.
+; Indexed views retain arena offsets and share immutable captures/caller scope.
+QUERY_SCOPE = BODY_BYTES
+QUERY_SCOPE_READY = QUERY_SCOPE+scopes.CAPTURE_SCOPE_BYTES
+QUERY_SAVED_A1 = QUERY_SCOPE_READY+4
+QUERY_OPERATION = QUERY_SAVED_A1+4
+QUERY_HANDLE = QUERY_OPERATION+4
+QUERY_BYTES = QUERY_HANDLE+4
+queryBody	.block
+	movem.l d2-d7/a0/a2-a6, -(sp)
+	suba.w #QUERY_BYTES, sp
+	movea.l sp, a5
+	clr.l QUERY_SCOPE_READY(a5)
+	move.l a1, QUERY_SAVED_A1(a5)
+	move.l d0, QUERY_OPERATION(a5)
+	move.l d1, QUERY_HANDLE(a5)
+	move.l d0, d7
+	move.l d2, d4
+	movea.l frontend.Frame.SourceContext(a0), a6
+	cmpa.w #0, a6
+	beq.w bad
+	tst.l d1
+	beq.w bad
+	subq.l #1, d1
+	move.l d1, d0
+	move.l #BODY_BYTES, d2
+	divu.l d2, d0
+	mulu.l #BODY_BYTES, d0
+	cmp.l d1, d0
+	bne.w bad
+	move.l State.Bodies+memory.Block.Used(a6), d0
+	sub.l d1, d0
+	bcs.w bad
+	cmpi.l #BODY_BYTES, d0
+	blo.w bad
+	movea.l State.Bodies+memory.Block.Pointer(a6), a0
+	adda.l d1, a0
+	movea.l a5, a2
+	moveq #BODY_BYTES/4-1, d0
+copyDescriptor
+	move.l (a0)+, (a2)+
+	dbra d0, copyDescriptor
+	cmpi.l #frontend.BODY_COUNT, d7
+	bne.w queryNotCount
+	tst.l Body.Kind(a5)
+	bne.w bad
+	move.l Body.Count(a5), d1
+	bra.w good
+queryNotCount
+	cmpi.l #frontend.BODY_NODE, d7
+	bne.w queryScope
+	cmp.l Body.Count(a5), d4
+	bhs.w bad
+queryScope
+	cmpi.l #frontend.BODY_MNEMONIC, d7
+	beq.w mnemonic
+	movea.l State.Front(a6), a0
+	jsr frontend.scopeState
+	movea.l a1, a0
+	lea QUERY_SCOPE(a5), a1
+	jsr scopes.captureScope
+	bne.w bad
+	move.l #1, QUERY_SCOPE_READY(a5)
+	movea.l State.Front(a6), a0
+	jsr frontend.scopeState
+	movea.l a1, a0
+	lea Body.Scope(a5), a1
+	jsr scopes.restoreScope
+	bne.w bad
+	tst.l Body.Kind(a5)
+	bne.w bad
+	cmpi.l #frontend.BODY_NODE, d7
+	bhi.w bad
+	move.l Body.Start(a5), d6
+	moveq #0, d5
+	cmpi.l #frontend.BODY_NODE, d7
+	bne.w nextNode
+	move.l QUERY_HANDLE(a5), d0
+	cmp.l State.QueryHandle(a6), d0
+	bne.w resetIndex
+	cmp.l State.QueryIndex(a6), d4
+	blo.w resetIndex
+	move.l State.QueryIndex(a6), d5
+	move.l State.QueryOffset(a6), d6
+	bra.w nextNode
+resetIndex
+	move.l d0, State.QueryHandle(a6)
+	clr.l State.QueryIndex(a6)
+	move.l d6, State.QueryOffset(a6)
+nextNode
+	cmp.l Body.End(a5), d6
+	beq.w counted
+	bhi.w bad
+	move.l d6, d1
+	bsr.w queryRecord
+	bne.w bad
+	moveq #0, d0
+	move.b capture.Record.Count(a1), d0
+	beq.w skipRow
+	; Label-only rows remain nodes; comment/blank rows have no lexical tokens.
+	move.l d6, d3
+	moveq #0, d2
+nodeRows
+	move.l d6, d1
+	bsr.w queryPreview
+	bne.w bad
+	move.l d1, d6
+	cmp.l Body.End(a5), d6
+	bhi.w bad
+	move.l a1, -(sp)
+	movea.l State.Front(a6), a0
+	jsr frontend.scopeState
+	movea.l (sp)+, a0
+	jsr scopes.statementRole
+	cmpi.l #scopes.KEY_ENDBLOCK, d0
+	beq.w closing
+	cmpi.l #scopes.KEY_BLOCK, d0
+	beq.w opening
+	movea.l State.Front(a6), a0
+	lea State.Peek(a6), a1
+	jsr frontend.groupedCall
+	tst.l d0
+	beq.w depthReady
+opening
+	addq.l #1, d2
+	bra.w depthReady
+closing
+	subq.l #1, d2
+depthReady
+	tst.l d2
+	ble.w nodeReady
+	cmp.l Body.End(a5), d6
+	bhs.w bad
+	bra.w nodeRows
+nodeReady
+	cmpi.l #frontend.BODY_NODE, d7
+	bne.w advance
+	move.l d5, State.QueryIndex(a6)
+	addq.l #1, State.QueryIndex(a6)
+	move.l d6, State.QueryOffset(a6)
+	cmp.l d4, d5
+	beq.w publishNode
+advance
+	addq.l #1, d5
+	bra.w nextNode
+skipRow
+	move.l capture.Record.Bytes(a1), d0
+	add.l d0, d6
+	bcs.w bad
+	bra.w nextNode
+counted
+	tst.l d7
+	bne.w bad
+	move.l d5, d1
+	bra.w good
+publishNode
+	move.l d3, Body.Start(a5)
+	move.l d6, Body.End(a5)
+	move.l #1, Body.Kind(a5)
+	clr.l Body.Count(a5)
+	lea State.Bodies(a6), a0
+	move.l memory.Block.Used(a0), d6
+	move.l d6, d0
+	addi.l #BODY_BYTES, d0
+	bcs.w bad
+	jsr memory.reserve
+	bne.w bad
+	movea.l memory.Block.Pointer(a0), a1
+	adda.l d6, a1
+	movea.l a5, a2
+	moveq #BODY_BYTES/4-1, d0
+copyNode
+	move.l (a2)+, (a1)+
+	dbra d0, copyNode
+	addi.l #BODY_BYTES, memory.Block.Used(a0)
+	move.l d6, d1
+	addq.l #1, d1
+	bra.w good
+mnemonic
+	cmpi.l #1, Body.Kind(a5)
+	bne.w bad
+	move.l Body.Start(a5), d1
+	bsr.w queryRecord
+	bne.w bad
+	jsr capture.headView
+	movea.l a0, a1
+	move.l d0, d1
+	; Desktop removes leading directive dots without normalizing authored case.
+stripDot
+	tst.l d1
+	beq.w good
+	cmpi.b #'.', (a1)
+	bne.w good
+	addq.l #1, a1
+	subq.l #1, d1
+	bra.w stripDot
+
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	move.l d0, d7
+	move.l d1, d6
+	movea.l a1, a4
+	tst.l QUERY_SCOPE_READY(a5)
+	beq.w scopeRestored
+	movea.l State.Front(a6), a0
+	jsr frontend.scopeState
+	movea.l a1, a0
+	lea QUERY_SCOPE(a5), a1
+	jsr scopes.restoreScope
+	tst.l d0
+	beq.w scopeRestored
+	moveq #1, d7
+scopeRestored
+	move.l d6, d1
+	movea.l a4, a1
+	cmpi.l #frontend.BODY_MNEMONIC, QUERY_OPERATION(a5)
+	beq.w resultReady
+	movea.l QUERY_SAVED_A1(a5), a1
+resultReady
+	move.l d7, d0
+	adda.w #QUERY_BYTES, sp
+	movem.l (sp)+, d2-d7/a0/a2-a6
+	tst.l d0
+	rts
+	.bend  ; queryBody
+
+; A6=replay,D1=owned offset. D0=status,A1=validated record. Others kept.
+queryRecord	.block
+	movem.l d1/a0, -(sp)
+	lea State.BodyRecords(a6), a0
+	addq.l #1, d1
+	jsr capture.resolve
+	movem.l (sp)+, d1/a0
+	tst.l d0
+	rts
+	.bend  ; queryRecord
+
+; Owned preview with no changes to the suspended physical cursor.
+; A6=replay,D1=owned offset. D0=status,A1=preview,D1=next. Others kept.
+queryPreview	.block
+	movem.l d2/a0/a2, -(sp)
+	move.l d1, d2
+	bsr.w queryRecord
+	bne.w done
+	add.l capture.Record.Bytes(a1), d2
+	bcs.w bad
+	lea State.BodyRecords(a6), a1
+	movea.l State.Front(a6), a0
+	lea State.Peek(a6), a2
+	addq.l #1, d1
+	jsr frontend.previewCapture
+	bne.w done
+	move.l d2, d1
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/a0/a2
+	tst.l d0
+	rts
+	.bend  ; queryPreview

@@ -3,9 +3,11 @@
 .org 0
 
 EditorPane .macro title, InstructionList children
+    .let items = .children
     .byte 1, "EditorPane", 0, .title, 0, 0
-    .for child in .children
-        .splice .child
+    .for child in .items
+        .let entry = .child
+        .splice .entry
     .endfor
     .byte 0
 .endmacro

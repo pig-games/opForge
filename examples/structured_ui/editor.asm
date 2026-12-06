@@ -10,12 +10,11 @@ EditorPane .macro title, InstructionList children
     .var toolbar
     .var status
     .for child in .children
-        .match 1
-        .case .child.mnemonic == "Toolbar"
+        .if .child.mnemonic == "Toolbar"
             .assign toolbar = .child
-        .case .child.mnemonic == "Status"
+        .elseif .child.mnemonic == "Status"
             .assign status = .child
-        .endmatch
+        .endif
     .endfor
 
     .guardlet primary = .toolbar

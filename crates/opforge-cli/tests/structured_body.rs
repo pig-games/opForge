@@ -424,3 +424,25 @@ fn string_match_does_not_require_unused_case_operands_before_an_include() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read(directory.path().join("output.bin")).unwrap(), [7]);
 }
+
+#[test]
+fn assign_rejects_immutable_let_bindings() {
+    for initializer in [".children", ".current"] {
+        let source = format!(
+            "EMIT .macro InstructionList children\n\
+             .var current = .children\n\
+             .let saved = {initializer}\n\
+             .assign saved = .children\n\
+             .endmacro\n\
+             .EMIT .byte 1\n"
+        );
+        let (directory, output) = run_assembler(&source);
+        assert!(!output.status.success());
+        assert!(!directory.path().join("output.bin").exists());
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostics.contains("Cannot assign to an immutable structured macro local"),
+            "{diagnostics}"
+        );
+    }
+}

@@ -46,9 +46,13 @@ Status .macro text
     .byte 1, "Status", 0, .text, 0, 0, 0
 .endmacro
 
-    .byte "OFUI1"
-    .EditorPane "opForge IDE", children=.block
+ShowEditor .macro title, statusText
+    .EditorPane .title, children=.block
         .Toolbar children=.Button "Build", "buildProject"
-        .Status "Ready"
+        .Status .statusText
     .bend
+.endmacro
+
+    .byte "OFUI1"
+    .ShowEditor "opForge IDE", "Ready"
 .end

@@ -4,6 +4,8 @@ This example assembles nested macros into a conventional retained
 object tree, then renders that data as ANSI text. The renderer knows the binary
 record format, but does not read assembly source or contain a component tree.
 The `buildProject` handler is stored as a binding string; it is not executed.
+`ShowEditor` generates the `.block`/`.bend` argument for `EditorPane`, passing
+its `statusText` parameter through to the captured `Status` call.
 The editor matches each child's captured mnemonic against Toolbar and Status.
 It requires a Toolbar with `.guardlet` and emits Status only when `.iflet` binds
 one. The initial `.guard` checks for an empty child list. Typed bodies, local

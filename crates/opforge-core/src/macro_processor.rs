@@ -248,6 +248,7 @@ impl NativeStatementExport {
 #[derive(Debug, Clone)]
 pub struct MacroProcessor {
     structured_lists: Vec<InstructionList>,
+    structured_iterations: Vec<macro_processor_structured::StructuredIteration>,
     next_structured_local: usize,
     runtime_streaming: bool,
     runtime_tail: bool,
@@ -323,6 +324,8 @@ impl MacroProcessor {
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {
         self.structured_lists.clone_from(&seed.structured_lists);
+        self.structured_iterations
+            .clone_from(&seed.structured_iterations);
         self.next_structured_local = self.next_structured_local.max(seed.next_structured_local);
         for (name, def) in &seed.macros {
             self.macros
@@ -348,6 +351,7 @@ impl MacroProcessor {
     pub fn new() -> Self {
         Self {
             structured_lists: Vec::new(),
+            structured_iterations: Vec::new(),
             next_structured_local: 0,
             runtime_streaming: false,
             runtime_tail: false,

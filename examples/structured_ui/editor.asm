@@ -23,9 +23,9 @@ EditorPane .macro title, InstructionList children
     .endguard
 
     .byte 1, "EditorPane", 0, .title, 0, 0
-    .splice primary
+    .splice .primary
     .iflet footer = .status
-        .splice footer
+        .splice .footer
     .endif
     .byte 0
 .endmacro

@@ -122,6 +122,32 @@ fn execute_lines_with_base<C: RepetitionPass>(
             .unwrap_or(u32::MAX.saturating_sub(1))
             .saturating_add(first_line);
         let source = &lines[idx];
+        if source_mode {
+            match asm_line.resolve_structured_inspection(line_num, source) {
+                Ok(Some(inspected)) => {
+                    execute_lines_with_base(
+                        ctx,
+                        &inspected.lines,
+                        0,
+                        inspected.lines.len(),
+                        asm_line,
+                        addr,
+                        unscoped_repeat_kind,
+                        None,
+                        max_loop_iterations,
+                        inspected.first_line,
+                    )?;
+                    idx += 1;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    emit_source_error(ctx, asm_line, line_num, source, &message, lines)?;
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
         let structured_condition = if source_mode
             && opcore::macro_processor::MacroProcessor::is_structured_condition(source)
         {

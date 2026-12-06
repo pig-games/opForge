@@ -1845,7 +1845,7 @@ OUTER .macro suffix,value
 
 The expanded name uses ordinary macro scope lookup and import visibility.
 
-#### Experimental desktop assembler support for instruction lists
+#### Experimental instruction lists
 
 A final parameter declared `InstructionList children` captures an ordered list
 of immediate source statements. The capture takes the rest of the call, so
@@ -1894,13 +1894,14 @@ mutable symbols.
 binding is available in that branch until `.else` or `.endif`.
 `.guardlet items = .children` runs its body when the capture is unset and
 makes the binding available after `.endguard` when the capture is present.
-Use `.splice bar` to replay the original capture in caller scope.
+Use `.splice .bar` to replay the original capture in caller scope. The
+operand uses a dot-prefixed reference.
 
 ```asm
     .guardlet primary = .toolbar
         .error "EditorPane requires a Toolbar"
     .endguard
-    .splice primary
+    .splice .primary
 ```
 
 A capture known during macro expansion can also feed a structured `.for` or
@@ -1927,8 +1928,11 @@ Native supports `.iflet`, `.guardlet`, and `.guard .isset(toolbar)`. A capture
 assignment can depend on a branch resolved during layout, such as `.if` using
 a flag defined after the macro call. A following optional binding snapshots the
 selected capture, and `.splice` replays it in its original caller scope.
-An empty captured instruction list is present. Native inspection and structured
-iteration require a capture known during source preparation.
+An empty captured instruction list is present. `.len(.selected)` reads the
+length of a list chosen during layout. `.for child in .selected` snapshots
+that list on entry and visits its children in source order. Inside the loop,
+`.child.mnemonic` inspects the current node, and `.splice .child` replays it
+in caller scope.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

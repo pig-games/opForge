@@ -74,7 +74,15 @@ replay, and errors when a required capture is unset.
 cargo test -p asm native_structured_deferred_binding_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
-The complete Native comparison assembles the unchanged EditorPane and checks
+The layout inspection comparison uses a forward-defined flag to select a
+capture and checks `.len`, ordered `.for` iteration, empty captures, and
+caller-scope replay.
+
+```sh
+cargo test -p asm native_structured_layout_inspection_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
+The complete Native comparison assembles EditorPane and checks
 the missing Toolbar diagnostic. To render the verified binary produced by the
 FS-UAE guest on the desktop:
 

@@ -1369,6 +1369,8 @@ terminalVerified
 	move.w #1, Session+session.State.Ended
 	bra.w terminated
 layoutControl
+	cmpi.b #source.LAYOUT_CAPTURE_LOCAL, source.LayoutRecord.Opcode(a4)
+	beq.w captureLocal
 	cmpi.b #source.LAYOUT_LINKLIB, source.LayoutRecord.Opcode(a4)
 	beq.w libraryDescriptor
 	cmpi.b #moduleRecords.OP_OBJECT, source.LayoutRecord.Opcode(a4)
@@ -1397,6 +1399,16 @@ layoutControl
 	bne.w bad
 sectionPosition
 	.ASSEMBLY_POSITION Position, d7, d5, SectionState, sections.State.Mode, sections.State.HunkCurrent, sections.State.OrderCount
+	bra.w scopeRecordDone
+captureLocal
+	; Geometry controls can cross inactive branches. Capture writes cannot.
+	tst.w BranchState+branches.State.Active
+	beq.w omitted
+	movea.l a4, a0
+	move.l d6, d0
+	movea.l a6, a2
+	bsr.w applyCaptureLocal
+	bne.w bad
 	bra.w scopeRecordDone
 outputDescriptor
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #6
@@ -3363,6 +3375,7 @@ done
 	rts
 	.bend  ; emit
 
+	.include "capture_locals.i"
 	.include "data_emit.i"
 	.endsection
 	.endmodule

@@ -2997,7 +2997,15 @@ scheduleSplice	.block
 	movea.l a6, a2
 	adda.l #TEMPLATE_STATE, a2
 	jsr templates.spliceBody
+	beq.w reference
+	cmpi.l #templates.SPLICE_NAME_EXPECTED, d0
 	bne.w done
+	lea ExpectedSpliceName, a0
+	move.l a0, d1
+	movea.l a2, a0
+	bsr.w retainLocalFailure
+	bra.w done
+reference
 	tst.l d1
 	beq.w ordinary
 	tst.l Frame.CaptureBody(a5)
@@ -3019,6 +3027,8 @@ done
 	tst.l d0
 	rts
 	.bend  ; scheduleSplice
+ExpectedSpliceName	.byte "Expected .splice .name", 0
+	.align 2
 
 	.include "frontend_structured.i"
 	.include "frontend_structured_layout.i"
@@ -4179,6 +4189,7 @@ processRecord	.block
 	.HOTSPOT_ENTER #HOTSPOT_RECORD_PROCESS
 	.HOTSPOT_COUNT HOTSPOT_PROCESS_RECORDS, #1
 	clr.l Frame.Used(a5)
+	clr.w CONDITION_STATE+conditionals.State.LayoutOptional(a6)
 	bsr.w inspectStructuredOperands
 	bne.w failed
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_DECLARATION
@@ -4204,7 +4215,6 @@ declarationReady
 	clr.w conditionals.State.Materializing(a2)
 sourceGuardMode
 	clr.w conditionals.State.OptionalTruth(a2)
-	clr.w conditionals.State.LayoutOptional(a2)
 	moveq #0, d0
 	moveq #0, d1
 	move.w conditionals.State.Active(a2), d1

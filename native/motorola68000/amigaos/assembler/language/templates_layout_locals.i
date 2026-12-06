@@ -141,12 +141,53 @@ publishLocal	.block
 	moveq #0, d1
 	move.w Local.Slot(a3), d1
 	bne.w publish
-	; Scope identity count makes the spelling unique within the current session.
+	movea.l a4, a0
+	bsr.w newLayoutSlot
+	bne.w done
+	move.w d1, Local.Slot(a3)
+publish
+	move.l d1, State.LayoutSlot(a6)
+	move.l d3, State.LayoutValue(a6)
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/a0-a2
+	tst.l d0
+	rts
+	.bend  ; publishLocal
+
+	.pub
+; A0=scope. Allocate a private handle cell followed by its optional list count.
+; D0/CCR=status,D1=handle slot; other registers preserved.
+newLayoutSlot	.block
+	movem.l d2/a0-a1, -(sp)
+	movea.l a0, a1
+	bsr.w newLayoutCell
+	bne.w done
+	move.l d1, d2
+	bsr.w newLayoutCell
+	bne.w done
+	subq.l #1, d1
+	cmp.l d2, d1
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/a0-a1
+	tst.l d0
+	rts
+	.bend  ; newLayoutSlot
+
+	.priv
+; A1=scope. D0/status,D1=fresh private cell. Preserve the scope and D2.
+newLayoutCell	.block
+	movem.l d2/a1, -(sp)
 	subq.l #6, sp
 	movea.l sp, a0
 	move.b #'#', (a0)+
 	move.b #'L', (a0)+
-	move.w layout.State.Count(a4), d1
+	move.w layout.State.Count(a1), d1
 	moveq #3, d2
 digit
 	rol.w #4, d1
@@ -161,29 +202,23 @@ storeDigit
 	dbra d2, digit
 	movea.l sp, a0
 	moveq #6, d0
-	movea.l a4, a1
 	jsr scopes.bindCanonicalOrigin
 	addq.l #6, sp
 	tst.l d0
 	bne.w done
+	movea.l 4(sp), a1
 	tst.l d1
 	beq.w bad
-	movea.l a4, a0
+	movea.l a1, a0
 	jsr scopes.declareLocalSlot
-	bne.w done
-	move.w d1, Local.Slot(a3)
-publish
-	move.l d1, State.LayoutSlot(a6)
-	move.l d3, State.LayoutValue(a6)
-	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d3/a0-a2
+	movem.l (sp)+, d2/a1
 	tst.l d0
 	rts
-	.bend  ; publishLocal
+	.bend  ; newLayoutCell
 
 	.pub
 ; A0=session,D0=one-based candidate cursor. D0/status,D1=handle,D2=next.

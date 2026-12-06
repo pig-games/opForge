@@ -637,17 +637,41 @@ invalidValue
 	.bend  ; readBindingReference
 
 	.pub
-; A0=scope,A2=session,D0=bare leaf. D0/status,D1=captured value.
+; A0=scope,A2=session,D0=bare leaf. D0/status,D1=static capture or
+; bit31|slot with D2=layout choices. Other registers preserved.
 bodyValue	.block
-	movem.l a1/a6, -(sp)
+	movem.l d3-d4/a0-a4/a6, -(sp)
+	move.l d0, d4
+	movea.l a0, a4
 	movea.l a2, a6
+	movea.l a6, a0
+	bsr.w activeBodyFrame
+	beq.w absent
+	move.l d4, d0
+	movea.l a4, a0
+	bsr.w lookupLocal
+	beq.w formal
+	move.l Local.Handle(a3), d1
+	moveq #0, d2
+	tst.w Local.Dynamic(a3)
+	beq.w test
+	moveq #0, d1
+	move.w Local.Slot(a3), d1
+	bset #LAYOUT_LOCAL_BIT, d1
+	move.l Local.Choices(a3), d2
+	bra.w test
+formal
+	moveq #0, d2
 	bsr.w bodyReference
-	moveq #0, d0
+test
 	tst.l d1
-	bne.w done
+	beq.w absent
+	moveq #0, d0
+	bra.w done
+absent
 	moveq #1, d0
 done
-	movem.l (sp)+, a1/a6
+	movem.l (sp)+, d3-d4/a0-a4/a6
 	tst.l d0
 	rts
 	.bend  ; bodyValue

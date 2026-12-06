@@ -137,6 +137,44 @@ impl AsmLine<'_> {
             .and_then(|origin| origin.structured_scope().cloned())
     }
 
+    pub(crate) fn resolve_structured_inspection(
+        &mut self,
+        line: u32,
+        source: &str,
+    ) -> Result<Option<Arc<RuntimeSource>>, String> {
+        if self.structured_action(line) != Some(StructuredScopeAction::InspectLine)
+            || !source.contains("$<opforge:local:")
+            || self.cond_stack.skipping()
+        {
+            return Ok(None);
+        }
+        self.begin_source_execution();
+        let empty = HashMap::new();
+        let locals = self
+            .active_sources
+            .structured_locals
+            .get(&self.active_sources.current_module)
+            .unwrap_or(&empty);
+        let resolved = self.active_sources.processors[&self.active_sources.current_module]
+            .inspect_runtime_structured_line(source, locals, self.pass_number() == 1)
+            .map_err(|error| error.message().to_string())?;
+        if resolved == source {
+            return Ok(None);
+        }
+        let resources = self
+            .source_resources()
+            .ok_or("Source resource context unavailable")?;
+        let origin = resources
+            .borrow()
+            .origin(line)
+            .unwrap_or_else(|| SourceOrigin::new(None, line));
+        let key = (line, format!("inspection:{resolved}"));
+        let expanded = resources
+            .borrow_mut()
+            .intern_source(key, vec![resolved], vec![origin]);
+        Ok(Some(expanded))
+    }
+
     /// Convert a structured presence check to an ordinary assembler condition.
     pub(crate) fn resolve_structured_condition(&mut self, line: u32) -> Option<&'static str> {
         let action = self.structured_action(line)?;
@@ -195,7 +233,9 @@ impl AsmLine<'_> {
             }
             StructuredScopeAction::BindLocal { .. }
             | StructuredScopeAction::GuardPresent(_)
-            | StructuredScopeAction::SpliceLocal(_) => return Ok(false),
+            | StructuredScopeAction::SpliceLocal(_)
+            | StructuredScopeAction::InspectLine
+            | StructuredScopeAction::IterateLocal { .. } => return Ok(false),
             StructuredScopeAction::Capture(token) => {
                 self.active_sources.structured_scopes.insert(
                     key(token),
@@ -505,6 +545,10 @@ impl AsmLine<'_> {
         {
             return Ok(None);
         }
+        let iteration = match origin.structured_scope() {
+            Some(StructuredScopeAction::IterateLocal { slot, body }) => Some((*slot, *body)),
+            _ => None,
+        };
         let resolved_splice = match origin.structured_scope() {
             Some(StructuredScopeAction::SpliceLocal(id)) => {
                 let Some(handle) = self.active_sources.structured_local(*id) else {
@@ -526,7 +570,28 @@ impl AsmLine<'_> {
             .as_ref()
             .map(|lines| lines.as_slice())
             .unwrap_or(call);
-        let (lines, origins) = if crate::output_prepare::is_prepare_output(source) {
+        let (lines, origins) = if let Some((slot, body)) = iteration {
+            self.begin_source_execution();
+            let handle = self
+                .active_sources
+                .structured_local(slot)
+                .map(str::to_string);
+            let Some(handle) = handle else {
+                if self.pass_number() == 1 {
+                    return Ok(Some(Arc::new(RuntimeSource {
+                        lines: Vec::new(),
+                        first_line: line,
+                    })));
+                }
+                return Err("Structured macro local is unset".into());
+            };
+            self.active_sources
+                .processors
+                .get_mut(&self.active_sources.current_module)
+                .unwrap()
+                .expand_runtime_structured_iteration(body, &handle)
+                .map_err(|error| error.message().to_string())?
+        } else if crate::output_prepare::is_prepare_output(source) {
             if self.active_sources.activity_failed || !self.cond_stack.source_activity_resolved() {
                 return Err("Output preparation depends on unresolved symbols".into());
             }

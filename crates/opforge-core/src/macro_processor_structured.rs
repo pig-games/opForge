@@ -18,6 +18,26 @@ struct InstructionNode {
     origins: Vec<SourceOrigin>,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct StructuredIteration {
+    lines: Vec<String>,
+    origins: Vec<SourceOrigin>,
+    parameters: HashMap<String, String>,
+    scopes: Vec<LocalBindings>,
+    variable: String,
+}
+
+fn local_token(id: usize) -> String {
+    format!("$<opforge:local:{id}>")
+}
+fn parse_local_token(token: &str) -> Option<usize> {
+    token
+        .strip_prefix("$<opforge:local:")?
+        .strip_suffix('>')?
+        .parse()
+        .ok()
+}
+
 fn list_token(index: usize) -> String {
     format!("$<opforge:list:{index}>")
 }
@@ -228,11 +248,23 @@ impl MacroProcessor {
                 .and_then(|s| s.strip_suffix(')'))
             {
                 let inner = inner.trim();
+                if let Some(LocalBinding::Slot { id, .. }) = inner
+                    .strip_prefix('.')
+                    .and_then(|name| local_binding(name, scopes))
+                {
+                    return Some(format!(".len({})", local_token(*id)));
+                }
                 let handle = local_value(inner, scopes).unwrap_or(inner);
                 let list = self.structured_lists.get(parse_list_token(handle)?)?;
                 return Some(list.nodes.len().to_string());
             }
             if let Some((handle, member)) = token.rsplit_once('.') {
+                if let Some(LocalBinding::Slot { id, .. }) = handle
+                    .strip_prefix('.')
+                    .and_then(|name| local_binding(name, scopes))
+                {
+                    return Some(format!("{}.{member}", local_token(*id)));
+                }
                 let handle = local_value(handle, scopes).unwrap_or(handle);
                 if let Some((list, index)) = parse_node_token(handle) {
                     let node = self.structured_lists.get(list)?.nodes.get(index)?;
@@ -247,6 +279,90 @@ impl MacroProcessor {
             None
         });
         format!("{head}{operands}")
+    }
+
+    /// Resolve inspection against the capture slots selected by this traversal.
+    pub fn inspect_runtime_structured_line(
+        &self,
+        source: &str,
+        locals: &HashMap<usize, String>,
+        sizing: bool,
+    ) -> Result<String, MacroError> {
+        let mut missing = false;
+        let source = rewrite_code_tokens(source, |token| {
+            let (reference, suffix) = if let Some(inner) = token
+                .strip_prefix(".len(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                (inner, None)
+            } else if let Some((reference, member)) = token.rsplit_once('.') {
+                (reference, Some(member))
+            } else {
+                return None;
+            };
+            let id = parse_local_token(reference)?;
+            let Some(handle) = locals.get(&id) else {
+                missing = true;
+                return Some(if suffix.is_some() {
+                    quoted("")
+                } else {
+                    "0".into()
+                });
+            };
+            Some(match suffix {
+                Some(member) => format!("{handle}.{member}"),
+                None => format!(".len({handle})"),
+            })
+        });
+        if missing && !sizing {
+            return Err(MacroError::new(
+                "Structured macro local is unset",
+                None,
+                None,
+            ));
+        }
+        Ok(self.inspect_structured_line(&source, &[]))
+    }
+
+    /// Lower a selected list's loop with the lexical bindings saved at its opener.
+    pub fn expand_runtime_structured_iteration(
+        &mut self,
+        body: usize,
+        handle: &str,
+    ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+        let iteration = self
+            .structured_iterations
+            .get(body)
+            .cloned()
+            .ok_or_else(|| MacroError::new("Missing structured iteration body", None, None))?;
+        let list = parse_list_token(handle)
+            .and_then(|index| {
+                self.structured_lists
+                    .get(index)
+                    .map(|list| (index, list.nodes.len()))
+            })
+            .ok_or_else(|| {
+                MacroError::new(".for expects a captured instruction list", None, None)
+            })?;
+        let mut scopes = iteration.scopes;
+        let mut lines = Vec::new();
+        let mut origins = Vec::new();
+        for node in 0..list.1 {
+            scopes.push(HashMap::from([(
+                iteration.variable.clone(),
+                LocalBinding::Capture(node_token(list.0, node)),
+            )]));
+            let (body, body_origins) = self.lower_structured_body(
+                &iteration.lines,
+                &iteration.origins,
+                &iteration.parameters,
+                &mut scopes,
+            )?;
+            scopes.pop();
+            lines.extend(body);
+            origins.extend(body_origins);
+        }
+        Ok((lines, origins))
     }
 
     /// Lower structured iteration to ordinary active source. Splices remain lazy:
@@ -418,6 +534,13 @@ impl MacroProcessor {
             }
             if head.eq_ignore_ascii_case(".splice") {
                 let reference = rest.trim();
+                if !reference.starts_with('.') && !reference.starts_with("$<opforge:") {
+                    return Err(MacroError::new(
+                        "Expected .splice .name",
+                        Some(origin.line),
+                        Some(1),
+                    ));
+                }
                 if let Some(local) =
                     local_binding(reference.strip_prefix('.').unwrap_or(reference), scopes)
                 {
@@ -452,8 +575,21 @@ impl MacroProcessor {
             } else {
                 None
             };
-            if let Some((list_index, list, variable)) = structured {
-                let node_count = list.nodes.len();
+            let dynamic_iteration = if words.len() == 4
+                && words[0].eq_ignore_ascii_case(".for")
+                && words[2].eq_ignore_ascii_case("in")
+            {
+                words[3]
+                    .strip_prefix('.')
+                    .and_then(|name| local_binding(name, scopes))
+                    .and_then(|binding| match binding {
+                        LocalBinding::Slot { id, .. } => Some((*id, words[1])),
+                        LocalBinding::Capture(_) => None,
+                    })
+            } else {
+                None
+            };
+            if structured.is_some() || dynamic_iteration.is_some() {
                 let mut end = index + 1;
                 let mut nesting = 1;
                 while end < lines.len() {
@@ -474,6 +610,29 @@ impl MacroProcessor {
                         None,
                     ));
                 }
+                if let Some((slot, variable)) = dynamic_iteration {
+                    let body = self.structured_iterations.len();
+                    self.structured_iterations.push(StructuredIteration {
+                        lines: lines[index + 1..end].to_vec(),
+                        origins: origins[index + 1..end].to_vec(),
+                        parameters: parameters.clone(),
+                        scopes: scopes.clone(),
+                        variable: variable.trim_start_matches('.').to_ascii_uppercase(),
+                    });
+                    out.push(".splice".into());
+                    out_origins.push(
+                        origin
+                            .clone()
+                            .with_structured_scope(StructuredScopeAction::IterateLocal {
+                                slot,
+                                body,
+                            }),
+                    );
+                    index = end + 1;
+                    continue;
+                }
+                let (list_index, list, variable) = structured.unwrap();
+                let node_count = list.nodes.len();
                 let variable = variable.trim_start_matches('.').to_ascii_uppercase();
                 for node_index in 0..node_count {
                     scopes.push(HashMap::from([(
@@ -495,8 +654,15 @@ impl MacroProcessor {
                 if matches!(kind.as_str(), "IF" | "IFDEF" | "IFNDEF" | "MATCH" | "GUARD") {
                     scopes.push(HashMap::new());
                 }
+                let runtime_inspection = line.contains("$<opforge:local:");
                 out.push(line);
-                out_origins.push(origins[index].clone());
+                out_origins.push(if runtime_inspection {
+                    origins[index]
+                        .clone()
+                        .with_structured_scope(StructuredScopeAction::InspectLine)
+                } else {
+                    origins[index].clone()
+                });
                 index += 1;
             }
         }
@@ -512,6 +678,7 @@ impl MacroProcessor {
     }
 }
 
+#[derive(Debug, Clone)]
 enum LocalBinding {
     Capture(String),
     Slot { id: usize, writable: bool },

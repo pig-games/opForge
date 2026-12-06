@@ -10,50 +10,88 @@ STRUCTURED_BRANCH_COUNT = 4
 STRUCTURED_VALUE_LOCAL_BIT = 31
 STRUCTURED_RECORD_MAX = writer.RECORD_HEADER_BYTES+parser_abi.PRVM_PACKED_DOT_BYTES+writer.NAME_TOKEN_BYTES+1+writer.NUMBER_BYTES
 
-; A0=Frame,D0=destination canonical ID,D1=capture or bit31|source canonical ID.
-; D0/CCR=status. Other registers preserved. The original source line survives.
-; Prepare one mutable scalar write and publish it through the normal data owner.
+; A0=Frame. Allocate a private layout capture cell pair.
+; D0/CCR=status,D1=handle slot; other registers preserved.
+structuredNewSlot	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #SCOPE_STATE, a0
+	jsr templates.newLayoutSlot
+	movea.l (sp)+, a0
+	rts
+	.bend  ; structuredNewSlot
+
+; A0=Frame,D0=destination slot,D1=capture or bit31|source slot.
+; D0/CCR=status. Other registers preserved. Retain the list count with identity.
 structuredSet	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d1-d4/a0-a2/a5, -(sp)
 	movea.l a0, a5
-	cmpi.l #STRUCTURED_RECORD_MAX, Frame.Capacity(a5)
-	blo.w bad
-	cmpi.l #$ffff, d0
-	bhi.w bad
-	movea.l Frame.Output(a5), a0
-	move.b #writer.FLAG_INDENT, writer.RecordHeader.Flags(a0)
-	lea writer.RECORD_HEADER_BYTES(a0), a1
-	clr.b (a1)+
-	move.w d0, (a1)+
-	clr.b (a1)+
-	move.b #writer.TOKEN_MUTABLE_DECLARATION, (a1)+
-	btst #STRUCTURED_VALUE_LOCAL_BIT, d1
-	bne.w local
-	move.b #parser_abi.PRVM_TOKEN_KIND_NUMBER, (a1)+
-	move.l d1, (a1)+
-	bra.w sized
-local
-	move.l d1, d0
-	bclr #STRUCTURED_VALUE_LOCAL_BIT, d0
-	cmpi.l #$ffff, d0
-	bhi.w bad
-	clr.b (a1)+
-	move.w d0, (a1)+
-	clr.b (a1)+
-sized
-	move.l a1, d0
-	sub.l a0, d0
-	subq.l #1, d0
-	move.b d0, writer.RecordHeader.Length(a0)
-	bsr.w prepareStructuredRecord
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
+	move.l d0, d4
+	move.l d1, d3
+	moveq #writer.CAPTURE_SET, d2
+	moveq #writer.CAPTURE_LENGTH_UNAVAILABLE, d1
+	tst.l d3
+	beq.w record
+	bmi.w copy
+	movea.l Frame.QueryBody(a5), a2
+	cmpa.w #0, a2
+	beq.w record
+	move.l d3, d1
+	moveq #BODY_COUNT, d0
+	jsr (a2)
+	moveq #writer.CAPTURE_SET, d2
+	tst.l d0
+	beq.w record
+	moveq #writer.CAPTURE_LENGTH_UNAVAILABLE, d1
+	bra.w record
+copy
+	bclr #STRUCTURED_VALUE_LOCAL_BIT, d3
+	moveq #writer.CAPTURE_COPY, d2
+record
+	bsr.w packedCaptureLocal
+	movem.l (sp)+, d1-d4/a0-a2/a5
 	tst.l d0
 	rts
 	.bend  ; structuredSet
+
+; A0=Frame,D0=handle slot. D0/CCR=status; other registers preserved.
+; A layout-selected .for checks the selected value before any candidate executes.
+structuredCheckList	.block
+	movem.l d1-d4/a0/a5, -(sp)
+	movea.l a0, a5
+	move.l d0, d4
+	moveq #0, d3
+	moveq #writer.CAPTURE_REQUIRE_LIST, d2
+	moveq #writer.CAPTURE_LENGTH_UNAVAILABLE, d1
+	bsr.w packedCaptureLocal
+	movem.l (sp)+, d1-d4/a0/a5
+	tst.l d0
+	rts
+	.bend  ; structuredCheckList
+
+	.priv
+; A5=Frame,D4=destination,D3=source or handle,D2=action,D1=list count.
+packedCaptureLocal	.block
+	cmpi.l #writer.CAPTURE_LOCAL_BYTES, Frame.Capacity(a5)
+	blo.w bad
+	cmpi.l #$fffe, d4
+	bhi.w bad
+	movea.l Frame.Output(a5), a0
+	move.b #writer.CAPTURE_LOCAL_BYTES-1, writer.RecordHeader.Length(a0)
+	move.b #writer.FLAG_LAYOUT, writer.RecordHeader.Flags(a0)
+	move.b #writer.LAYOUT_CAPTURE_LOCAL, writer.CaptureLocal.Opcode(a0)
+	move.b d2, writer.CaptureLocal.Action(a0)
+	move.w d4, writer.CaptureLocal.Slot(a0)
+	move.l d3, writer.CaptureLocal.Value(a0)
+	move.l d1, writer.CaptureLocal.Length(a0)
+	move.l #writer.CAPTURE_LOCAL_BYTES, Frame.Used(a5)
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; packedCaptureLocal
+	.pub
 
 ; A0=Frame,D0=STRUCTURED_* kind,D1=slot ID,D2=literal capture handle.
 ; D0/CCR=status. Other registers preserved. Publish a prepared branch record.

@@ -129,6 +129,20 @@ LAYOUT_LABELED_OUTPUT = 28
 LAYOUT_MAP_OUTPUT = 29
 LAYOUT_EXPORT_SECTIONS = 30
 LAYOUT_LINKLIB = 31
+LAYOUT_CAPTURE_LOCAL = 32
+CAPTURE_SET = 0
+CAPTURE_COPY = 1
+CAPTURE_REQUIRE_LIST = 2
+CAPTURE_LENGTH_UNAVAILABLE = -1
+CaptureLocal	.struct
+Header	.res RECORD_HEADER_BYTES
+Opcode	.byte ?
+Action	.byte ?
+Slot	.word ?
+Value	.long ?  ; literal handle or source slot
+Length	.long ?  ; list count or CAPTURE_LENGTH_UNAVAILABLE
+	.endstruct
+CAPTURE_LOCAL_BYTES = CaptureLocal.Length+4
 LINKLIB_FIRST_TARGET = 128
 LINKLIB_TARGET_LIMIT = 255
 LibraryRecord	.struct

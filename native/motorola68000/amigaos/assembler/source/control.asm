@@ -38,6 +38,9 @@ Index	.long ?
 Variable	.long ?
 Descriptor	.long ?
 Structured	.long ?  ; captured InstructionList handle, zero for scalar loops
+Choices	.long ?  ; remaining immutable candidate cursor for a layout slot
+Snapshot	.long ?  ; private execution identity, zero for a source-known loop
+Envelope	.word ?  ; generated runtime selection currently surrounds the body
 LocalMark	.long ?
 Kind	.long ?
 Label	.long ?
@@ -56,6 +59,7 @@ Depth	.word ?
 PendingKind	.long ?
 PendingVariable	.long ?
 PendingStructured	.long ?
+PendingChoices	.long ?
 PendingStreamEnd	.long ?
 PendingStreamKey	.long ?
 PendingHeader	.long ?
@@ -168,7 +172,9 @@ activityKnown
 	tst.w conditionals.State.Active(a1)
 	beq.w inactive
 	tst.w conditionals.State.Deferred(a1)
-	bne.w ordinary  ; layout owns loops under a deferred branch
+	beq.w resolved
+	bsr.w retainedStructuredLoop
+	bne.w ordinary
 	bra.w resolved
 inactive
 	tst.l frontend.Frame.PreserveSource(a4)
@@ -335,6 +341,9 @@ materialize
 	move.l State.PendingVariable(a5), Slot.Variable(a3)
 	clr.l Slot.Descriptor(a3)
 	move.l State.PendingStructured(a5), Slot.Structured(a3)
+	move.l State.PendingChoices(a5), Slot.Choices(a3)
+	clr.l Slot.Snapshot(a3)
+	clr.w Slot.Envelope(a3)
 	clr.l Slot.LocalMark(a3)
 	clr.l Slot.Index(a3)
 	clr.w Slot.Actual(a3)
@@ -349,7 +358,15 @@ copyHeader
 	move.b (a0)+, (a1)+
 	subq.l #1, d0
 	bne.w copyHeader
+	tst.l Slot.Structured(a3)
+	bpl.w sourceHeader
+	bsr.w snapshotStructuredLoop
+	bne.w bad
+	bsr.w selectStructuredCandidate
+	bra.w headerEvaluated
+sourceHeader
 	bsr.w evaluateHeader
+headerEvaluated
 	bne.w unavailableHeader
 	tst.l frontend.Frame.PreserveSource(a4)
 	beq.w openSelected
@@ -391,6 +408,8 @@ iterationMarked
 skipLoop
 	moveq #materialized.COLLECTION_CLOSE, d0
 	bsr.w boundary
+	bne.w bad
+	bsr.w closeStructuredCandidate
 	bne.w bad
 	move.l Slot.After(a3), d1
 	bsr.w seek
@@ -486,6 +505,27 @@ finishMarker
 	moveq #materialized.COLLECTION_CLOSE, d0
 	bsr.w boundary
 	bne.w bad
+	bsr.w closeStructuredCandidate
+	bne.w bad
+	tst.l Slot.Snapshot(a3)
+	beq.w completedCandidates
+	clr.l Slot.Index(a3)
+	bsr.w selectStructuredCandidate
+	bne.w bad
+	tst.l d1
+	beq.w completedCandidates
+	move.l d1, Slot.Remaining(a3)
+	bsr.w openCollection
+	bne.w bad
+	bsr.w openIteration
+	bne.w bad
+	bsr.w selectIterator
+	bne.w bad
+	move.l Slot.Body(a3), d1
+	bsr.w seek
+	bne.w bad
+	bra.w consumed
+completedCandidates
 	subq.w #1, State.Depth(a5)
 	move.w Slot.PriorIteration(a3), layout.State.MaterializedLoops(a6)
 	move.w Slot.PriorIteration(a3), frontend.Frame.SourceIteration(a4)

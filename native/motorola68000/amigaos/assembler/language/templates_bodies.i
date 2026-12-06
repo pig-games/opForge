@@ -223,6 +223,7 @@ hasCapturedBody	.block
 	rts
 	.bend  ; hasCapturedBody
 
+SPLICE_NAME_EXPECTED = 2
 ; A0=writer record,A1=scope,A2=template state. D0/CCR=status,
 ; D1=static capture, zero ordinary, or bit31|layout slot with D2=choices.
 ; Other registers preserved.
@@ -242,13 +243,9 @@ spliceBody	.block
 	add.l a0, d2
 	sub.l a3, d2
 	cmpi.l #1+source.NAME_TOKEN_BYTES, d2
-	bne.w bare
+	bne.w syntax
 	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a3)+
-	bne.w bad
-	bra.w reference
-bare
-	cmpi.l #source.NAME_TOKEN_BYTES, d2
-	bne.w bad
+	bne.w syntax
 reference
 	cmpi.b #source.TOKEN_NAME_MAX, (a3)
 	bhi.w bad
@@ -282,6 +279,10 @@ staticBody
 ordinary
 	moveq #0, d1
 	moveq #0, d0
+	bra.w done
+syntax
+	moveq #0, d1
+	moveq #SPLICE_NAME_EXPECTED, d0
 	bra.w done
 bad
 	moveq #0, d1

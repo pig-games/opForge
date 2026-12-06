@@ -18,6 +18,11 @@ pub enum StructuredScopeAction {
     },
     GuardPresent(StructuredValueRef),
     SpliceLocal(usize),
+    InspectLine,
+    IterateLocal {
+        slot: usize,
+        body: usize,
+    },
 }
 
 /// A capture handle or an execution-time slot holding one.

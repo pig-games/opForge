@@ -255,7 +255,7 @@ VALUE .const 99
         .endif
     .endfor
     .iflet bar = .toolbar
-        .splice bar
+        .splice .bar
     .else
         .byte 0
     .endif
@@ -323,7 +323,7 @@ fn presence_guard_and_guardlet_skip_errors_and_bind_in_the_surrounding_scope() {
     .guardlet selected = .toolbar
         .error "missing toolbar"
     .endguard
-    .splice selected"#,
+    .splice .selected"#,
     );
     let source = format!("{template}\n .REQUIRE .Toolbar 7\n");
     assert_eq!(assemble(&source), [7]);
@@ -334,7 +334,7 @@ REQUIRE .macro InstructionList children
         .error "missing children"
     .endguard
     .for child in .items
-        .splice child
+        .splice .child
     .endfor
 .endmacro
     .REQUIRE .byte 8
@@ -347,7 +347,7 @@ fn missing_optional_bindings_can_report_a_custom_assembly_error() {
     for check in [
         ".guard .isset(toolbar)\n .error \"missing toolbar\"\n .endguard",
         ".guardlet selected = .toolbar\n .error \"missing toolbar\"\n .endguard",
-        ".iflet selected = .toolbar\n .splice selected\n .else\n .error \"missing toolbar\"\n .endif",
+        ".iflet selected = .toolbar\n .splice .selected\n .else\n .error \"missing toolbar\"\n .endif",
     ] {
         let template = REQUIRED_TOOLBAR.replace("CHECK", check);
         let source = format!("{template}\n .REQUIRE .byte 1\n");
@@ -391,7 +391,7 @@ toolbar .var 6
 toolbar .set 7
     .byte toolbar
     .iflet selected = .toolbar
-        .splice selected
+        .splice .selected
     .endif
 .endmacro
     .EMIT .byte 8

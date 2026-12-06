@@ -183,6 +183,11 @@ fn fixture(name: &str, source: impl Into<String>, expected: Option<Vec<u8>>) -> 
 fn capture_fixtures() -> Vec<Case> {
     vec![
         fixture(
+            "structured-bare-splice-rejection",
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .let saved = .content\n    .splice saved\n.endmacro\n    .EMIT .byte 7\n.end\n",
+            None,
+        ),
+        fixture(
             "structured-empty-inline-splice",
             EMPTY_INLINE_SPLICE,
             Some(vec![1, 2]),
@@ -270,7 +275,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-let-alias-chain",
             source(
-                "    .let first = .content\n    .let saved = .first\n    .splice saved\n",
+                "    .let first = .content\n    .let saved = .first\n    .splice .saved\n",
                 "    .EMIT .byte 7\n",
             ),
             Some(vec![7]),
@@ -286,7 +291,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-var-declare-assign",
             source(
-                "    .var pending\n    .assign pending = .content\n    .splice pending\n",
+                "    .var pending\n    .assign pending = .content\n    .splice .pending\n",
                 "    .EMIT .byte 9\n",
             ),
             Some(vec![9]),
@@ -294,7 +299,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-var-branch-assignment",
             source(
-                "    .var pending\n    .var unset\n    .if 0\n        .assign pending = .unset\n    .else\n        .if 1\n            .assign pending = .content\n        .endif\n    .endif\n    .splice pending\n",
+                "    .var pending\n    .var unset\n    .if 0\n        .assign pending = .unset\n    .else\n        .if 1\n            .assign pending = .content\n        .endif\n    .endif\n    .splice .pending\n",
                 "    .EMIT .byte 10\n",
             ),
             Some(vec![10]),
@@ -302,7 +307,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-local-branch-shadow",
             source(
-                "    .var pending = .content\n    .if 1\n        .let pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice pending\n",
+                "    .var pending = .content\n    .if 1\n        .let pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice .pending\n",
                 "    .EMIT .byte 15\n",
             ),
             Some(vec![15, 15]),
@@ -310,7 +315,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-local-else-expiry",
             source(
-                "    .var pending = .content\n    .if 0\n        .let pending = .content\n    .else\n        .assign pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice pending\n",
+                "    .var pending = .content\n    .if 0\n        .let pending = .content\n    .else\n        .assign pending = .content\n        .splice .pending\n    .endif\n    .assign pending = .content\n    .splice .pending\n",
                 "    .EMIT .byte 16\n",
             ),
             Some(vec![16, 16]),
@@ -326,7 +331,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-local-invocation-scope",
             source(
-                "    .let saved = .content\n    .var pending\n    .assign pending = .saved\n    .splice pending\n",
+                "    .let saved = .content\n    .var pending\n    .assign pending = .saved\n    .splice .pending\n",
                 "    .EMIT .byte 12\n    .EMIT .byte 13\n",
             ),
             Some(vec![12, 13]),
@@ -334,7 +339,7 @@ fn local_fixtures() -> Vec<Case> {
         fixture(
             "structured-local-caller-scope",
             source(
-                "VALUE .const 99\n    .var pending\n    .assign pending = .content\n    .let saved = .pending\n    .splice saved\n    .byte VALUE\n",
+                "VALUE .const 99\n    .var pending\n    .assign pending = .content\n    .let saved = .pending\n    .splice .saved\n    .byte VALUE\n",
                 "CALLER .block\nVALUE .const 7\n    .EMIT content=.block\n        .byte VALUE\n    .bend\n.bend\n",
             ),
             Some(vec![7, 99]),
@@ -349,7 +354,7 @@ fn local_fixtures() -> Vec<Case> {
         ),
         fixture(
             "structured-local-forwarded-alias",
-            ".cpu 68000\n.org 0\nFORWARD .macro InstructionList content\nVALUE .const 99\n    .let saved = .content\n    .CHILD .saved\n.endmacro\nCHILD .macro InstructionList content\nVALUE .const 88\n    .var pending = .content\n    .splice pending\n.endmacro\nCALLER .block\nVALUE .const 7\n    .FORWARD content=.block\n        .byte VALUE\n    .bend\n.bend\n.end\n",
+            ".cpu 68000\n.org 0\nFORWARD .macro InstructionList content\nVALUE .const 99\n    .let saved = .content\n    .CHILD .saved\n.endmacro\nCHILD .macro InstructionList content\nVALUE .const 88\n    .var pending = .content\n    .splice .pending\n.endmacro\nCALLER .block\nVALUE .const 7\n    .FORWARD content=.block\n        .byte VALUE\n    .bend\n.bend\n.end\n",
             Some(vec![7]),
         ),
     ]
@@ -423,7 +428,7 @@ fn inspection_fixtures() -> Vec<Case> {
         fixture(
             "structured-inspection-local-selection-caller-scope",
             source(
-                "VALUE .const 99\n    .var selected\n    .for child in .children\n        .match .child.mnemonic\n        .case \"Button\"\n            .assign selected = .child\n        .endmatch\n    .endfor\n    .let saved = .selected\n    .splice saved\n    .splice .selected\n    .byte VALUE\n",
+                "VALUE .const 99\n    .var selected\n    .for child in .children\n        .match .child.mnemonic\n        .case \"Button\"\n            .assign selected = .child\n        .endmatch\n    .endfor\n    .let saved = .selected\n    .splice .saved\n    .splice .selected\n    .byte VALUE\n",
                 "CALLER .block\nVALUE .const 7\n    .EMIT children=.block\n        .FAIL\n        .Button VALUE+1\n        .Button VALUE\n    .bend\n.bend\n",
             ),
             Some(vec![7, 7, 99]),
@@ -445,25 +450,25 @@ fn optional_binding_fixtures() -> Vec<Case> {
     };
     vec![
         fixture("structured-iflet-present-empty", source(
-            "    .iflet saved = .content\n        .byte 1\n        .splice saved\n    .else\n        .byte 2\n    .endif\n",
+            "    .iflet saved = .content\n        .byte 1\n        .splice .saved\n    .else\n        .byte 2\n    .endif\n",
             "    .EMIT\n    .EMIT .byte 7\n"), Some(vec![1, 1, 7])),
         fixture("structured-iflet-absent", source(
             "    .var absent\n    .iflet saved = .absent\n        .error \"absent branch executed\"\n    .else\n        .byte 2\n    .endif\n",
             "    .EMIT\n"), Some(vec![2])),
         fixture("structured-iflet-branch-expiry", source(
-            "    .var saved = .content\n    .iflet saved = .content\n        .splice saved\n    .else\n        .assign saved = .content\n    .endif\n    .assign saved = .content\n    .splice saved\n",
+            "    .var saved = .content\n    .iflet saved = .content\n        .splice .saved\n    .else\n        .assign saved = .content\n    .endif\n    .assign saved = .content\n    .splice .saved\n",
             "    .EMIT .byte 7\n"), Some(vec![7, 7])),
         fixture("structured-iflet-else-expiry", source(
-            "    .var absent\n    .var saved = .content\n    .iflet saved = .absent\n        .error \"absent branch executed\"\n    .else\n        .assign saved = .content\n        .splice saved\n    .endif\n",
+            "    .var absent\n    .var saved = .content\n    .iflet saved = .absent\n        .error \"absent branch executed\"\n    .else\n        .assign saved = .content\n        .splice .saved\n    .endif\n",
             "    .EMIT .byte 8\n"), Some(vec![8])),
         fixture("structured-assign-immutable-iflet", source(
             "    .iflet saved = .content\n        .assign saved = .content\n    .endif\n",
             "    .EMIT .byte 1\n"), None),
         fixture("structured-guardlet-after-endguard", source(
-            "    .guardlet saved = .content\n        .error \"content required\"\n    .endguard\n    .splice saved\n    .byte 3\n",
+            "    .guardlet saved = .content\n        .error \"content required\"\n    .endguard\n    .splice .saved\n    .byte 3\n",
             "    .EMIT\n    .EMIT .byte 9\n"), Some(vec![3, 9, 3])),
         fixture("structured-guardlet-rejection", source(
-            "    .var absent\n    .guardlet saved = .absent\n        .error \"optional binding required\"\n    .endguard\n    .splice saved\n",
+            "    .var absent\n    .guardlet saved = .absent\n        .error \"optional binding required\"\n    .endguard\n    .splice .saved\n",
             "    .EMIT\n"), None),
         fixture("structured-assign-immutable-guardlet", source(
             "    .guardlet saved = .content\n        .error \"content required\"\n    .endguard\n    .assign saved = .content\n",
@@ -478,7 +483,7 @@ fn optional_binding_fixtures() -> Vec<Case> {
             "    .if later\n        .error \"deferred error branch executed\"\n    .endif\n    .byte 7\n",
             "    .EMIT\nlater .const 0\n"), Some(vec![7])),
         fixture("structured-iflet-nested-scope", source(
-            "    .var absent\n    .iflet saved = .content\n        .iflet saved = .absent\n            .error \"absent nested branch executed\"\n        .else\n            .splice saved\n        .endif\n        .splice saved\n    .endif\n",
+            "    .var absent\n    .iflet saved = .content\n        .iflet saved = .absent\n            .error \"absent nested branch executed\"\n        .else\n            .splice .saved\n        .endif\n        .splice .saved\n    .endif\n",
             "    .EMIT .byte 6\n"), Some(vec![6, 6])),
     ]
 }
@@ -529,12 +534,12 @@ fn isset_guard_fixtures() -> Vec<Case> {
 fn deferred_binding_fixtures() -> Vec<Case> {
     let source = |calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected\n    .if .enabled\n        .assign selected = .content\n    .endif\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected\n    .if .enabled\n        .assign selected = .content\n    .endif\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
         )
     };
     let candidate_source = |calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nNode .macro value\n    .byte .value\n.endmacro\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected = .content\n    .for child in .content\n        .if .enabled\n            .assign selected = .child\n        .else\n            .assign selected = .content\n        .endif\n    .endfor\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nNode .macro value\n    .byte .value\n.endmacro\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected = .content\n    .for child in .content\n        .if .enabled\n            .assign selected = .child\n        .else\n            .assign selected = .content\n        .endif\n    .endfor\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
         )
     };
     vec![
@@ -595,10 +600,167 @@ fn deferred_binding_fixtures() -> Vec<Case> {
                 "    .guard .isset(selected)\n",
             )
             .replace(
-                "    .splice saved\n",
-                "    .iflet saved = .selected\n        .splice saved\n    .else\n        .error \"forward-selected capture required\"\n    .endif\n",
+                "    .splice .saved\n",
+                "    .iflet saved = .selected\n        .splice .saved\n    .else\n        .error \"forward-selected capture required\"\n    .endif\n",
             ),
             Some(vec![7, 99]),
+        ),
+    ]
+}
+
+fn layout_inspection_fixtures() -> Vec<Case> {
+    let source = |calls: &str| {
+        format!(
+            r#".cpu 68000
+.org 0
+Node .macro value
+    .byte .value
+.endmacro
+Status .macro value
+    .byte .value
+.endmacro
+FAIL .macro
+    .error "unselected child was expanded"
+.endmacro
+EMIT .macro enabled, InstructionList content
+VALUE .const 99
+    .var selected
+    .if .enabled
+        .assign selected = .content
+    .endif
+    .guardlet saved = .selected
+        .error "layout inspection requires a capture"
+    .endguard
+    .byte .len(.selected), .len(.saved)
+    .for child in .saved
+        .match .child.mnemonic
+        .case "Node"
+            .byte 1
+            .splice .child
+        .case "Status"
+            .byte 2
+            .splice .child
+        .endmatch
+    .endfor
+    .byte VALUE
+.endmacro
+{calls}.end
+"#
+        )
+    };
+    vec![
+        fixture(
+            "structured-layout-inspection-length-only",
+            ".cpu 68000
+.org 0
+EMIT .macro InstructionList content
+    .var selected
+    .if LATER
+        .assign selected = .content
+    .endif
+    .byte .len(.selected)
+.endmacro
+    .EMIT content=.block
+        .byte 7
+        .byte 8
+    .bend
+LATER .const 1
+.end
+",
+            Some(vec![2]),
+        ),
+        fixture(
+            "structured-layout-inspection-loop-only",
+            ".cpu 68000
+.org 0
+EMIT .macro InstructionList content
+    .var selected
+    .if LATER
+        .assign selected = .content
+    .endif
+    .for child in .selected
+        .splice .child
+    .endfor
+.endmacro
+    .EMIT content=.block
+        .byte 7
+        .byte 8
+    .bend
+LATER .const 1
+.end
+",
+            Some(vec![7, 8]),
+        ),
+        fixture(
+            "structured-layout-inspection-list",
+            source(
+                "CALLER .block
+VALUE .const 7
+    .EMIT enabled=LATER, content=.block
+        .Node VALUE
+        .Status VALUE+1
+    .bend
+.bend
+LATER .const 1
+",
+            ),
+            Some(vec![2, 2, 1, 7, 2, 8, 99]),
+        ),
+        fixture(
+            "structured-layout-inspection-empty",
+            source(
+                "    .EMIT enabled=LATER, content=.block
+    .bend
+LATER .const 1
+",
+            ),
+            Some(vec![0, 0, 99]),
+        ),
+        fixture(
+            "structured-layout-inspection-unset",
+            source(
+                "    .EMIT enabled=LATER, content=.Node 7
+LATER .const 0
+",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-layout-inspection-lazy",
+            source(
+                "CALLER .block
+VALUE .const 17
+    .EMIT enabled=LATER, content=.block
+        .Status VALUE+1
+        .FAIL
+        .Node VALUE
+    .bend
+.bend
+LATER .const 1
+",
+            ),
+            Some(vec![3, 3, 2, 18, 1, 17, 99]),
+        ),
+        fixture(
+            "structured-layout-inspection-repeated",
+            source(
+                "FIRST .block
+VALUE .const 7
+    .EMIT enabled=LATER, content=.block
+        .Node VALUE
+        .Status VALUE+1
+    .bend
+.bend
+SECOND .block
+VALUE .const 17
+    .EMIT enabled=LATER, content=.Node VALUE
+.bend
+    .EMIT enabled=LATER, content=.block
+    .bend
+LATER .const 1
+",
+            ),
+            Some(vec![2, 2, 1, 7, 2, 8, 99, 1, 1, 1, 17, 99, 0, 0, 99]),
         ),
     ]
 }
@@ -625,6 +787,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(optional_binding_fixtures());
     cases.extend(isset_guard_fixtures());
     cases.extend(deferred_binding_fixtures());
+    cases.extend(layout_inspection_fixtures());
     cases
 }
 
@@ -679,6 +842,10 @@ fn run_native_cases(cases: &[Case]) {
         .map(|case| {
             let source = &case.files[0].1;
             match case.name.as_str() {
+                "structured-bare-splice-rejection" => Some((
+                    line_containing(source, ".splice saved"),
+                    "Expected .splice .name",
+                )),
                 "structured-inspection-empty-guard-rejection" => Some((
                     line_containing(source, "children required"),
                     "children required",
@@ -686,6 +853,10 @@ fn run_native_cases(cases: &[Case]) {
                 "structured-isset-guard-unset" => Some((
                     line_containing(source, "isset guard requires toolbar"),
                     "isset guard requires toolbar",
+                )),
+                "structured-layout-inspection-unset" => Some((
+                    line_containing(source, "layout inspection requires a capture"),
+                    "layout inspection requires a capture",
                 )),
                 "structured-deferred-assign-unset-source" => Some((
                     line_containing(source, ".assign selected = .missing"),
@@ -731,7 +902,7 @@ fn run_native_cases(cases: &[Case]) {
         &root,
         &image,
         cases,
-        cases.len(),
+        cases.len().min(64),
         &files,
         &diagnostics,
         export.map(|path| ("structured-ui-editor", path)),
@@ -856,7 +1027,7 @@ fn structured_unset_locals_still_fail_after_sizing() {
             "Structured macro local is unset",
         ),
         (
-            ".splice absent",
+            ".splice .absent",
             "Cannot splice an unset structured macro local",
         ),
     ] {
@@ -868,4 +1039,44 @@ fn structured_unset_locals_still_fail_after_sizing() {
             .unwrap_or_else(|| panic!("{operation} unexpectedly assembled"));
         assert!(actual.contains(expected), "{operation}: {actual}");
     }
+}
+
+#[test]
+fn native_structured_layout_inspection_rust_oracles() {
+    let dir = scratch();
+    for case in layout_inspection_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => assert!(
+                actual
+                    .unwrap_err()
+                    .contains("layout inspection requires a capture"),
+                "Rust must report the authored rejection for {}",
+                case.name
+            ),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; layout-selected capture count, ordered iteration and caller-scope replay"]
+fn native_structured_layout_inspection_fs_uae() {
+    run_native_cases(&layout_inspection_fixtures());
+}
+
+#[test]
+fn native_structured_bare_splice_rust_rejection() {
+    let dir = scratch();
+    let case = capture_fixtures()
+        .into_iter()
+        .find(|case| case.name == "structured-bare-splice-rejection")
+        .unwrap();
+    let error = oracle(&dir.0, &case.files[0].1).unwrap_err();
+    assert!(error.contains("Expected .splice .name"), "{error}");
 }

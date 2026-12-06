@@ -97,6 +97,24 @@ impl AsmMacroProcessor {
         self.inner.instruction_list_call_len(lines)
     }
 
+    pub(crate) fn inspect_runtime_structured_line(
+        &self,
+        source: &str,
+        locals: &std::collections::HashMap<usize, String>,
+        sizing: bool,
+    ) -> Result<String, MacroError> {
+        self.inner
+            .inspect_runtime_structured_line(source, locals, sizing)
+    }
+
+    pub(crate) fn expand_runtime_structured_iteration(
+        &mut self,
+        body: usize,
+        handle: &str,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+        self.inner.expand_runtime_structured_iteration(body, handle)
+    }
+
     pub fn expand(&mut self, lines: &[String]) -> Result<Vec<String>, AsmMacroError> {
         clear_preprocess_runtime_processing_traces();
         let result = self.inner.expand(lines);

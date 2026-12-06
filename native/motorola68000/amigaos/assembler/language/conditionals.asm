@@ -57,7 +57,7 @@ Inverse	.word ?  ; current scalar guard inverts successful truth
 LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
 InspectedOperand	.word ?  ; this frontend record materialized a mnemonic string
 OptionalTruth	.word ?  ; zero ordinary, one false, two true
-LayoutOptional	.word ?  ; rewritten optional opener reads an execution slot
+LayoutOptional	.word ?  ; inspection or presence reads an execution slot
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -247,7 +247,11 @@ deferredPolicy
 	tst.w d1
 	beq.w deferredOrdinary
 	cmpi.w #branches.MATCH, d1
-	beq.w deferIf
+	bne.w deferredGuard
+	tst.w State.InspectedOperand(a4)
+	bne.w preparation
+	bra.w deferIf
+deferredGuard
 	cmpi.w #branches.GUARD, d1
 	beq.w deferIf
 	cmpi.w #branches.IF, d1

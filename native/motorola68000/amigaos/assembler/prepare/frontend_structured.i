@@ -1,7 +1,8 @@
 ; @opforge-owner: opforge.assembler.prepare.frontend
 	.pub
 ; Resolve a structured reference for the source-control loop owner.
-; A0=frontend,D0=leaf ID. D0/CCR=0 found,1 absent or unset,D1=handle.
+; A0=frontend,D0=leaf ID. D0/CCR=status,D1=static handle or bit31|slot
+; with D2=layout choices.
 structuredReference	.block
 	movem.l a0/a2, -(sp)
 	movea.l Frame.Scratch(a0), a2
@@ -19,6 +20,7 @@ structuredBindIterator	.block
 	lea SCOPE_STATE(a2), a0
 	moveq #0, d2
 	move.w CONDITION_STATE+conditionals.State.Depth(a2), d2
+	add.w CONDITION_STATE+conditionals.State.Deferred(a2), d2
 	adda.l #TEMPLATE_STATE, a2
 	jsr templates.bindIterationLocal
 	movem.l (sp)+, d2/a0/a2
@@ -47,6 +49,7 @@ structuredLocalRewind	.block
 
 	.priv
 TOK = writer.TOKEN_BYTES
+INSPECT_LAYOUT_COUNT = 3
 ; A5=frontend,A6=scratch,A3=authoring frontend or zero for a generated record.
 ; Use the live TKVM ordinals and writer map to replace only complete structured
 ; operands. Keep the original text for spelling, warnings and listings.
@@ -165,12 +168,24 @@ resolve
 	bne.w advance
 	tst.l d1
 	beq.w advance
+	bmi.w layoutOperand
 	move.l d4, d0
 	movea.l Frame.QueryBody(a5), a2
 	movea.l a5, a0
 	jsr (a2)
 	tst.l d0
 	bne.w unavailable
+	bra.w replace
+layoutOperand
+	cmpi.l #BODY_COUNT, d4
+	bne.w advance
+	bclr #templates.LAYOUT_LOCAL_BIT, d1
+	addq.l #1, d1  ; the count is the second cell of a layout capture
+	moveq #INSPECT_LAYOUT_COUNT, d4
+	tst.w CONDITION_STATE+conditionals.State.Active(a6)
+	beq.w replace
+	move.w #1, CONDITION_STATE+conditionals.State.LayoutOptional(a6)
+replace
 	bsr.w replaceInspection
 	bne.w done
 	add.l d5, d7
@@ -269,6 +284,11 @@ replaceInspection	.block
 	moveq #parser_abi.PRVM_NUMBER_BYTES, d6
 	cmpi.l #BODY_COUNT, d4
 	beq.w width
+	cmpi.l #INSPECT_LAYOUT_COUNT, d4
+	bne.w stringWidth
+	moveq #writer.NAME_TOKEN_BYTES, d6
+	bra.w width
+stringWidth
 	move.l d1, d6
 	addq.l #parser_abi.PRVM_PACKED_STRING_HEADER_BYTES, d6
 width
@@ -307,10 +327,17 @@ shiftLeft
 	subq.l #1, d0
 	bne.w shiftLeft
 payload
+	cmpi.l #INSPECT_LAYOUT_COUNT, d4
+	beq.w layoutCount
 	cmpi.l #BODY_COUNT, d4
 	bne.w string
 	move.b #parser_abi.PRVM_TOKEN_KIND_NUMBER, (a0)+
 	move.l d1, (a0)
+	bra.w map
+layoutCount
+	clr.b (a0)+
+	move.w d1, (a0)+
+	clr.b (a0)
 	bra.w map
 string
 	move.w #1, CONDITION_STATE+conditionals.State.InspectedOperand(a6)

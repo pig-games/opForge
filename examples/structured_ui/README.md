@@ -68,6 +68,14 @@ structured `.for`, mnemonic matching, and caller-scope child replay:
 cargo test -p asm native_structured_inspection_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
+The `.child.text` comparison checks original spelling and comment trimming
+for inline, grouped, and macro-generated nodes, plus iteration over a
+layout-selected capture:
+
+```sh
+cargo test -p asm native_structured_text_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
 The focused Native presence-guard comparison exercises `.guard .isset(name)`
 with set and unset bindings and with empty inline and grouped captures:
 

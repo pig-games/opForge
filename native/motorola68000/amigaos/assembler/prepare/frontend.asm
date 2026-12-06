@@ -145,7 +145,7 @@ GeneratedGroupReserved	.word ?
 PreparationDiagnostic	.long ?  ; text retained through preparation failure
 PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
 PreparationDiagnosticOrigin	.long ?  ; authored application source identity
-QueryBody	.long ?  ; optional source replay count/node/mnemonic query
+QueryBody	.long ?  ; optional source replay count/node/property query
 PreparationTextBytes	.long ?  ; -1 for static NUL text, otherwise exact bytes
 PreparationText	.res writer.MAX_LINE  ; owned literal for a selected .error
 	.endstruct
@@ -158,6 +158,7 @@ STRUCTURED_CHECK_SLOT = templates.LAYOUT_CHECK_SLOT
 BODY_COUNT = 0
 BODY_NODE = 1
 BODY_MNEMONIC = 2
+BODY_TEXT = 3
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -1430,7 +1431,14 @@ suffixReady
 	cmpi.l #capture.LINE_READY, capture.Frame.LineStatus(a4)
 	beq.w wholeSource
 	tst.l Frame.PreserveSource(a5)
+	bne.w wholeSource
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	bne.w selectedSuffix
+	tst.l capture.Frame.Count(a4)
 	beq.w selectedSuffix
+	; Lazy inspection can still read a body row with no usable recipe.
+	moveq #0, d6
+	bra.w selectedSuffix
 wholeSource
 	moveq #0, d6
 	move.l Frame.SourceBytes(a5), d7

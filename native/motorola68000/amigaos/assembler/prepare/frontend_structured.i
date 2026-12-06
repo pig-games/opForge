@@ -49,7 +49,7 @@ structuredLocalRewind	.block
 
 	.priv
 TOK = writer.TOKEN_BYTES
-INSPECT_LAYOUT_COUNT = 3
+INSPECT_LAYOUT_COUNT = 4
 ; A5=frontend,A6=scratch,A3=authoring frontend or zero for a generated record.
 ; Use the live TKVM ordinals and writer map to replace only complete structured
 ; operands. Keep the original text for spelling, warnings and listings.
@@ -121,26 +121,40 @@ member
 	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind+3*TOK(a3)
 	bne.w qualifiedMember
 	lea 3*TOK(a3), a0
+	moveq #BODY_MNEMONIC, d4
 	lea MnemonicName, a1
 	bsr.w inspectKeyword
+	beq.w splitMember
+	moveq #BODY_TEXT, d4
+	lea TextName, a1
+	bsr.w inspectKeyword
 	bne.w qualifiedMember
+splitMember
 	moveq #4, d5
-	moveq #BODY_MNEMONIC, d4
 	move.l d7, d0
 	bra.w reference
 qualifiedMember
 	; TKVM can bind a contiguous qualified name as one identifier. Split the
 	; member suffix before binding the capture leaf in the current invocation.
 	lea TOK(a3), a0
-	bsr.w mnemonicLeaf
+	moveq #BODY_MNEMONIC, d4
+	lea MnemonicName, a1
+	moveq #MnemonicNameEnd-MnemonicName, d0
+	bsr.w memberLeaf
+	bne.w bindMember
+	lea TOK(a3), a0
+	moveq #BODY_TEXT, d4
+	lea TextName, a1
+	moveq #TextNameEnd-TextName, d0
+	bsr.w memberLeaf
 	beq.w advance
+bindMember
 	lea SCOPE_STATE(a6), a1
 	jsr scopes.bindCanonicalOrigin
 	bne.w done
 	tst.l d2
 	bne.w advance
 	moveq #2, d5
-	moveq #BODY_MNEMONIC, d4
 	move.l d1, d0
 	bra.w resolve
 reference
@@ -232,24 +246,23 @@ done
 	rts
 	.bend  ; inspectKeyword
 
-; A0=TKVM identifier. A0/D0=bare capture leaf before ".mnemonic", or
-; D0=zero for a different spelling. Other registers preserved.
-mnemonicLeaf	.block
+; A0=TKVM identifier,A1=member name,D0=suffix bytes including dot.
+; A0/D0=bare capture leaf, or D0=zero on mismatch. Other registers preserved.
+memberLeaf	.block
 	movem.l d1-d2/a1-a2, -(sp)
 	move.l writer.Token.Length(a0), d1
-	subi.l #MnemonicNameEnd-MnemonicName, d1
+	sub.l d0, d1
 	bls.w absent
 	move.l writer.Token.Offset(a0), d0
 	lea LEXEMES(a6), a0
 	adda.l d0, a0
-	lea 0(a0, d1.l), a1
-	cmpi.b #'.', (a1)+
+	lea 0(a0, d1.l), a2
+	cmpi.b #'.', (a2)+
 	bne.w absent
-	lea MnemonicName, a2
 compare
-	move.b (a2)+, d2
+	move.b (a1)+, d2
 	beq.w matched
-	cmp.b (a1)+, d2
+	cmp.b (a2)+, d2
 	beq.w compare
 absent
 	moveq #0, d1
@@ -257,10 +270,10 @@ matched
 	move.l d1, d0
 	movem.l (sp)+, d1-d2/a1-a2
 	rts
-	.bend  ; mnemonicLeaf
+	.bend  ; memberLeaf
 
 ; Replace D5 lexical rows starting at D7 in A4's writer record. D4=query
-; kind,D1=count or mnemonic size,A1=borrowed mnemonic. D0/CCR=status.
+; kind,D1=count or string size,A1=borrowed string. D0/CCR=status.
 ; The packed and lexical maps stay synchronized at untouched boundaries.
 replaceInspection	.block
 	movem.l d1-d7/a0-a3, -(sp)
@@ -378,4 +391,6 @@ done
 LengthName	.byte "len", 0
 MnemonicName	.byte "mnemonic", 0
 MnemonicNameEnd
+TextName	.byte "text", 0
+TextNameEnd
 	.align 2

@@ -55,7 +55,7 @@ PublishBytes	.word ?  ; consumed control prefix for ordinary scope preparation
 AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
 Inverse	.word ?  ; current scalar guard inverts successful truth
 LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
-InspectedOperand	.word ?  ; this frontend record materialized a mnemonic string
+InspectedOperand	.word ?  ; this frontend record materialized a node string
 OptionalTruth	.word ?  ; zero ordinary, one false, two true
 LayoutOptional	.word ?  ; inspection or presence reads an execution slot
 GuardOwner	.long ?  ; optional replay frontend for live selection

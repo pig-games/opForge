@@ -1876,9 +1876,12 @@ to another binding and cannot reuse a parameter name or a name already bound
 in the same scope.
 
 Use `.len(.pending)` to inspect the count and `.selected.mnemonic` or
-`.selected.text` to inspect a node. A nested macro invocation occupies one
-node. Inspection leaves its expansion deferred. An active `.splice .selected`
-or `.splice .pending` replays the captured source in caller scope.
+`.selected.text` to inspect a node. The `.text` property returns the first
+captured line with surrounding whitespace and the trailing comment removed.
+It preserves the spelling inside the line, including quoted semicolons. A
+nested macro invocation occupies one node. Inspection leaves its expansion
+deferred. An active `.splice .selected` or `.splice .pending` replays the
+captured source in caller scope.
 
 `.let alias = .child` declares an immutable macro-local binding and requires an
 initializer. `.var toolbar` declares a mutable macro local that starts unset.
@@ -1923,9 +1926,10 @@ is an error even in an inactive branch with a known condition.
 
 Use `.len(.children)` for the immediate node count and `.for child in .children`
 to visit nodes in source order. `.child.mnemonic` preserves the mnemonic's
-spelling for string comparison in `.match`. Inspection leaves a child
-unexpanded. An explicit `.splice` of the child or an alias replays in the
-original caller scope.
+spelling for string comparison in `.match`. Use `.child.text` to
+read the first captured line, including the opening line of a grouped call.
+Inspection leaves the child unexpanded. An explicit `.splice` of the child or
+an alias replays in the original caller scope.
 Native supports `.iflet`, `.guardlet`, and `.guard .isset(toolbar)`. A capture
 assignment can depend on a branch resolved during layout, such as `.if` using
 a flag defined after the macro call. A following optional binding snapshots the
@@ -1933,8 +1937,8 @@ selected capture, and `.splice` replays it in its original caller scope.
 An empty captured instruction list is present. `.len(.selected)` reads the
 length of a list chosen during layout. `.for child in .selected` snapshots
 that list on entry and visits its children in source order. Inside the loop,
-`.child.mnemonic` inspects the current node, and `.splice .child` replays it
-in caller scope.
+`.child.mnemonic` and `.child.text` inspect the current node, and
+`.splice .child` replays it in caller scope.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

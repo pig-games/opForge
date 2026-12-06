@@ -205,8 +205,12 @@ clearFrame
 	dbra d0, clearFrame
 	lea State.BodyRecords(a6), a0
 	move.l a0, capture.Frame.Arena(a1)
+	; Inline actuals need the same whole-row spelling as grouped body rows.
+	move.l frontend.Frame.CaptureMode(a5), -(sp)
+	move.l #frontend.CAPTURE_BODY, frontend.Frame.CaptureMode(a5)
 	movea.l a5, a0
 	jsr frontend.captureLine
+	move.l (sp)+, frontend.Frame.CaptureMode(a5)
 	move.l BodyCapture.Source(a3), frontend.Frame.Source(a5)
 	move.l BodyCapture.SourceBytes(a3), frontend.Frame.SourceBytes(a5)
 	tst.l d0
@@ -558,8 +562,8 @@ done
 	rts
 	.bend  ; spliceBody
 
-; A0=frontend,D0=count/node/mnemonic,D1=handle,D2=zero-based index.
-; D0/CCR=status,D1=result,A1=borrowed mnemonic for operation 2. Others kept.
+; A0=frontend,D0=count/node/mnemonic/text,D1=handle,D2=zero-based index.
+; D0/CCR=status,D1=result,A1=borrowed string for a node property. Others kept.
 ; Indexed views retain arena offsets and share immutable captures/caller scope.
 QUERY_SCOPE = BODY_BYTES
 QUERY_SCOPE_READY = QUERY_SCOPE+scopes.CAPTURE_SCOPE_BYTES
@@ -614,7 +618,9 @@ queryNotCount
 	bhs.w bad
 queryScope
 	cmpi.l #frontend.BODY_MNEMONIC, d7
-	beq.w mnemonic
+	beq.w nodeString
+	cmpi.l #frontend.BODY_TEXT, d7
+	beq.w nodeString
 	movea.l State.Front(a6), a0
 	jsr frontend.scopeState
 	movea.l a1, a0
@@ -737,12 +743,14 @@ copyNode
 	move.l d6, d1
 	addq.l #1, d1
 	bra.w good
-mnemonic
+nodeString
 	cmpi.l #1, Body.Kind(a5)
 	bne.w bad
 	move.l Body.Start(a5), d1
 	bsr.w queryRecord
 	bne.w bad
+	cmpi.l #frontend.BODY_TEXT, d7
+	beq.w nodeText
 	jsr capture.headView
 	movea.l a0, a1
 	move.l d0, d1
@@ -756,6 +764,31 @@ stripDot
 	subq.l #1, d1
 	bra.w stripDot
 
+nodeText
+	; The first row owns its code spelling, including authored quotes and spaces.
+	; TKVM recorded the unquoted comment boundary when the row was acquired.
+	jsr capture.spellingView
+	tst.l d1
+	bne.w bad
+	move.l capture.Record.CodeEnd(a1), d1
+	cmp.l d0, d1
+	bhi.w bad
+	movea.l a0, a1
+trimStart
+	tst.l d1
+	beq.w good
+	move.b (a1), d0
+	bsr.w nodeTextWhitespace
+	bne.w trimEnd
+	addq.l #1, a1
+	subq.l #1, d1
+	bra.w trimStart
+trimEnd
+	move.b -1(a1, d1.l), d0
+	bsr.w nodeTextWhitespace
+	bne.w good
+	subq.l #1, d1
+	bne.w trimEnd
 good
 	moveq #0, d0
 	bra.w done
@@ -780,6 +813,8 @@ scopeRestored
 	movea.l a4, a1
 	cmpi.l #frontend.BODY_MNEMONIC, QUERY_OPERATION(a5)
 	beq.w resultReady
+	cmpi.l #frontend.BODY_TEXT, QUERY_OPERATION(a5)
+	beq.w resultReady
 	movea.l QUERY_SAVED_A1(a5), a1
 resultReady
 	move.l d7, d0
@@ -788,6 +823,16 @@ resultReady
 	tst.l d0
 	rts
 	.bend  ; queryBody
+
+; The line tokenizer accepts spaces and horizontal tabs outside tokens.
+; D0=byte. Z if it is whitespace; other registers preserved.
+nodeTextWhitespace	.block
+	cmpi.b #' ', d0
+	beq.w done
+	cmpi.b #9, d0
+done
+	rts
+	.bend  ; nodeTextWhitespace
 
 ; A6=replay,D1=owned offset. D0=status,A1=validated record. Others kept.
 queryRecord	.block

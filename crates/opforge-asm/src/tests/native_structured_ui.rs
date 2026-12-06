@@ -495,6 +495,71 @@ fn inspection_fixtures() -> Vec<Case> {
     ]
 }
 
+fn text_inspection_fixtures() -> Vec<Case> {
+    let source = |calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .for child in .children\n        .byte .child.text,0\n    .endfor\n.endmacro\n{calls}.end\n"
+        )
+    };
+    let terminated = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        Some(bytes)
+    };
+    vec![
+        fixture(
+            "structured-text-inline",
+            source("    .EMIT move.l d0,d1 ; trailing comment\n"),
+            terminated("move.l d0,d1"),
+        ),
+        fixture(
+            "structured-text-block-spacing",
+            source("    .EMIT children=.block\n\n        ; comment-only rows are skipped\n\t  move.l  d0, d1  \t ; trailing comment\n    .bend\n"),
+            terminated("move.l  d0, d1"),
+        ),
+        fixture(
+            "structured-text-quoted-semicolon",
+            source("    .EMIT children=.block\n        .MISSING \"a; b\", \"say \\\"hi\\\"\" ; trailing comment\n    .bend\n"),
+            terminated(".MISSING \"a; b\", \"say \\\"hi\\\"\""),
+        ),
+        fixture(
+            "structured-text-nested-first-row",
+            source("NEST .macro InstructionList children\n    .error \"inspection expanded the nested call\"\n.endmacro\n    .EMIT children=.block\n        .NEST children=.block ; only this row is inspected\n            .byte 7\n        .bend\n    .bend\n"),
+            terminated(".NEST children=.block"),
+        ),
+        fixture(
+            "structured-text-generated-substitution",
+            source("MAKE .macro value\n    .EMIT children=.block\n        .MISSING .value, \"a; b\" ; generated comment\n    .bend\n.endmacro\n    .MAKE 7\n"),
+            terminated(".MISSING 7, \"a; b\""),
+        ),
+        fixture(
+            "structured-text-match",
+            r#".cpu 68000
+.org 0
+EMIT .macro InstructionList children
+    .for child in .children
+        .match .child.text
+        .case "move.l  d0, d1"
+            .byte .child.mnemonic,0,.child.text,0
+        .endmatch
+    .endfor
+.endmacro
+    .EMIT children=.block
+        move.l d0,d1
+        move.l  d0, d1
+    .bend
+.end
+"#,
+            terminated("move.l\0move.l  d0, d1"),
+        ),
+        fixture(
+            "structured-text-layout-selected",
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .var selected\n    .if LATER\n        .assign selected = .children\n    .endif\n    .for child in .selected\n        .let saved = .child\n        .byte .saved.text,0\n    .endfor\n.endmacro\n    .EMIT children=.block\n        .MISSING 1 ; lazy first node\n        .MISSING 2\n    .bend\nLATER .const 1\n.end\n",
+            terminated(".MISSING 1\0.MISSING 2"),
+        ),
+    ]
+}
+
 fn optional_binding_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
@@ -836,6 +901,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(generated_capture_fixtures());
     cases.extend(local_fixtures());
     cases.extend(inspection_fixtures());
+    cases.extend(text_inspection_fixtures());
     cases.extend(optional_binding_fixtures());
     cases.extend(isset_guard_fixtures());
     cases.extend(deferred_binding_fixtures());
@@ -1148,4 +1214,21 @@ fn native_generated_capture_rust_oracles() {
 #[ignore = "requires configured FS-UAE; macro-generated groups and caller-scope replay"]
 fn native_generated_capture_fs_uae() {
     run_native_cases(&generated_capture_fixtures());
+}
+
+#[test]
+fn native_structured_text_rust_oracles() {
+    let dir = scratch();
+    for case in text_inspection_fixtures() {
+        let expected = case.expected.expect("text inspection positive fixture");
+        let actual = oracle(&dir.0, &case.files[0].1)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", case.name));
+        assert_eq!(actual, expected, "{}", case.name);
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; exact captured node source text"]
+fn native_structured_text_fs_uae() {
+    run_native_cases(&text_inspection_fixtures());
 }

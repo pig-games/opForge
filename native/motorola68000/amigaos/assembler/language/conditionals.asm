@@ -48,6 +48,7 @@ LabelParent	.word ?  ; enclosing branch activity before this control
 Acquisition	.word ?  ; capture policy retains every expression guard
 PublishBytes	.word ?  ; consumed control prefix for ordinary scope preparation
 AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
+Inverse	.word ?  ; current scalar guard inverts successful truth
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -165,6 +166,7 @@ line	.block
 	clr.w State.LabelBytes(a4)
 	clr.w State.LabelParent(a4)
 	clr.w State.PublishBytes(a4)
+	clr.w State.Inverse(a4)
 	; An active loop retains expression conditionals for replay. Outer static
 	; inactive regions still use normal preparation filtering.
 	tst.w State.Active(a4)
@@ -207,6 +209,8 @@ preprocessorHead
 	movea.l a5, a0
 	jsr branches.selectDetailed
 	bne.w bad
+	cmpi.w #branches.GUARD, d1
+	beq.w deferredPolicy
 	cmpi.w #branches.IF, d1
 	bne.w preparation
 deferredPolicy
@@ -225,6 +229,8 @@ deferredPolicy
 	tst.w d1
 	beq.w deferredOrdinary
 	cmpi.w #branches.MATCH, d1
+	beq.w deferIf
+	cmpi.w #branches.GUARD, d1
 	beq.w deferIf
 	cmpi.w #branches.IF, d1
 	beq.w deferIf
@@ -281,7 +287,11 @@ deferIf
 	lea DEFERRED_SLOTS(a4), a2
 	adda.w d2, a2
 	clr.b DeferredSlot.ElseSeen(a2)
+	move.b #branches.IF, DeferredSlot.Kind(a2)
+	cmpi.w #branches.GUARD, d1
+	beq.w deferredKindReady
 	move.b d1, DeferredSlot.Kind(a2)
+deferredKindReady
 	move.w layout.State.LoopDepth(a6), DeferredSlot.LoopDepth(a2)
 	move.w State.Depth(a4), DeferredSlot.PreparationDepth(a2)
 	addq.w #1, State.Deferred(a4)
@@ -359,6 +369,11 @@ preparationRole
 	beq.w defaultLine
 	cmpi.w #branches.ENDMATCH, d1
 	beq.w endmatchLine
+	cmpi.w #branches.GUARD, d1
+	bne.w ordinaryIfRole
+	move.w #1, State.Inverse(a4)
+	bra.w ifLine
+ordinaryIfRole
 	cmpi.w #branches.IF, d1
 	beq.w ifLine
 	cmpi.w #branches.ELSEIF, d1
@@ -586,6 +601,9 @@ ifLine
 	tst.w State.Active(a4)
 	beq.w ordinaryIf
 	moveq #branches.IF, d1
+	tst.w State.Inverse(a4)
+	beq.w deferIf
+	moveq #branches.GUARD, d1
 	bra.w deferIf
 ordinaryIf
 	move.w State.Active(a4), State.LabelParent(a4)
@@ -666,6 +684,9 @@ evaluateIf
 	move.l a1, d0
 	beq.w bad
 	moveq #branches.IF, d1
+	tst.w State.Inverse(a4)
+	beq.w deferIf
+	moveq #branches.GUARD, d1
 	bra.w deferIf
 ifValue
 	tst.l d1
@@ -926,6 +947,7 @@ unavailable
 	bra.w done
 known
 	or.l d2, d1
+	bsr.w invertTruth
 	moveq #0, d0
 	bra.w done
 tryLive
@@ -942,6 +964,8 @@ tryLive
 	moveq #0, d2
 	move.w source.RecordHeader.Line(a5), d2
 	jsr (a3)
+	bne.w done
+	bsr.w invertTruth
 	bra.w done
 failed
 	moveq #1, d0
@@ -950,6 +974,18 @@ done
 	tst.l d0
 	rts
 	.bend  ; evaluateCondition
+
+; Invert successful scalar guard truth only. Unavailable static conditions
+; retain their existing uncertainty result. D1=truth; other registers kept.
+invertTruth	.block
+	tst.w State.Inverse(a4)
+	beq.w done
+	tst.l d1
+	seq d1
+	andi.l #1, d1
+done
+	rts
+	.bend  ; invertTruth
 
 ; A5=control record,A6=scope. Validate one packed preprocessor name. Read its
 ; spelling without consulting assembler values. D0/CCR=status,D1=defined.

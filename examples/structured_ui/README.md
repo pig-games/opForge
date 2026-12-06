@@ -27,10 +27,14 @@ EditorPane: opForge IDE
   Status: Ready
 ```
 
-The test assembles through the desktop CLI and asserts parent/child hierarchy,
-child order, button text and handler binding, status text, and ANSI output.
-No interactive terminal toolkit, build action, native renderer, or Native Amiga
-parity is exercised.
+The desktop test covers parent/child hierarchy, child order, button text and
+handler binding, status text, and ANSI output.
+
+With [FS-UAE configured](../../agents/rules/fs-uae.md), run
+`cargo test -p asm native_structured_ui_fs_uae -- --ignored --nocapture` to
+compare the Amiga assembler against the desktop assembler using this source.
+The current Native port stops at the typed `children=.block` argument, before
+it can produce an EditorPane binary. The renderer runs on the desktop.
 
 The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
 NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes

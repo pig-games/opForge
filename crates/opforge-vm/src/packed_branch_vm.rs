@@ -6,6 +6,7 @@ use package::package::{PACKED_BRANCH_HEAD_COUNT, PACKED_BRANCH_OPCODE};
 pub enum Branch {
     Ordinary,
     If,
+    Guard,
     Elseif,
     Else,
     Endif,
@@ -59,7 +60,7 @@ pub fn classify(program: &[u8], record: &[u8]) -> Classification {
             .chunks_exact(4)
             .enumerate()
             .any(|(index, row)| {
-                row[2] != index as u8 + 1 || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5))
+                row[2] != index as u8 + 1 || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5 | 8))
             })
         || !(4..=256).contains(&record.len())
         || usize::from(record[0]) + 1 != record.len()
@@ -100,6 +101,8 @@ pub fn classify(program: &[u8], record: &[u8]) -> Classification {
         6 => Branch::Case,
         7 => Branch::Default,
         8 => Branch::Endmatch,
+        9 => Branch::Guard,
+        10 => Branch::Endif,
         _ => Branch::Malformed,
     };
     Classification {
@@ -124,7 +127,7 @@ mod tests {
     }
     #[test]
     fn roles_and_operand_policies_are_numeric() {
-        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263]);
+        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263, 264, 265]);
         for (head, role, expression) in [
             (256, Branch::If, true),
             (257, Branch::Elseif, true),
@@ -134,6 +137,8 @@ mod tests {
             (261, Branch::Case, true),
             (262, Branch::Default, false),
             (263, Branch::Endmatch, false),
+            (264, Branch::Guard, true),
+            (265, Branch::Endif, false),
         ] {
             assert_eq!(execute(&program, &record(head, expression)), role);
             assert_eq!(
@@ -141,7 +146,7 @@ mod tests {
                 Branch::Malformed
             );
         }
-        assert_eq!(execute(&program, &record(264, true)), Branch::Ordinary);
+        assert_eq!(execute(&program, &record(266, true)), Branch::Ordinary);
         let mut private = record(256, true);
         private[1] = 128;
         assert_eq!(execute(&program, &private), Branch::If);
@@ -166,7 +171,7 @@ mod tests {
 
     #[test]
     fn leading_numeric_labels_preserve_roles_and_original_operand_offsets() {
-        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263]);
+        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263, 264, 265]);
         for (head, branch, expression) in [
             (256, Branch::If, true),
             (257, Branch::Elseif, true),
@@ -176,6 +181,8 @@ mod tests {
             (261, Branch::Case, true),
             (262, Branch::Default, false),
             (263, Branch::Endmatch, false),
+            (264, Branch::Guard, true),
+            (265, Branch::Endif, false),
         ] {
             for colon in [false, true] {
                 let prefix = NAME_TOKEN_BYTES + usize::from(colon);
@@ -220,7 +227,7 @@ mod tests {
 
     #[test]
     fn label_normalization_is_bounded_and_rejects_noncanonical_prefixes() {
-        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263]);
+        let program = packed_branch_program([256, 257, 258, 259, 260, 261, 262, 263, 264, 265]);
         for colon in [false, true] {
             let bytes = labelled_record(256, true, colon);
             for end in 0..bytes.len() {
@@ -262,7 +269,7 @@ mod tests {
 
     #[test]
     fn program_and_record_fail_atomically() {
-        let program = packed_branch_program([1, 2, 3, 4, 5, 6, 7, 8]);
+        let program = packed_branch_program([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
         let bytes = record(1, true);
         for length in 0..program.len() {
             assert_eq!(execute(&program[..length], &bytes), Branch::Malformed);

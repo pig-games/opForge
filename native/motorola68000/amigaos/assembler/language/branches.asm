@@ -156,6 +156,8 @@ prefix	.block
 	beq.w absent
 	cmpi.w #parser.MATCH, d1
 	beq.w opening
+	cmpi.w #parser.GUARD, d1
+	beq.w opening
 	cmpi.w #parser.IF, d1
 	beq.w opening
 	moveq #0, d2
@@ -245,6 +247,8 @@ step	.block
 	move.w State.Depth(a6), d6
 	cmpi.w #parser.MATCH, d7
 	beq.w opening
+	cmpi.w #parser.GUARD, d7
+	beq.w opening
 	cmpi.w #parser.IF, d7
 	beq.w opening
 	tst.w d6
@@ -300,7 +304,11 @@ opening
 	move.b d0, Slot.Parent(a3)
 	clr.b Slot.Taken(a3)
 	clr.b Slot.ElseSeen(a3)
+	move.b #parser.IF, Slot.Kind(a3)
+	cmpi.w #parser.GUARD, d7
+	beq.w openingKindReady
 	move.b d7, Slot.Kind(a3)
+openingKindReady
 	clr.l Slot.Unavailable(a3)
 	clr.l Slot.Provisional(a3)
 	addq.w #1, State.Depth(a6)
@@ -516,6 +524,12 @@ evaluateOperand
 	.MEMORY_COUNTER_INC DeferredEvaluations
 available
 	or.l package.Context.High(a2), d1
+	cmpi.w #parser.GUARD, d7
+	bne.w truthReady
+	tst.l d1
+	seq d1
+	andi.l #1, d1
+truthReady
 	tst.l State.Trace+trace.State.Enabled(a6)
 	beq.w evaluated
 	move.l a5, d0

@@ -1479,10 +1479,22 @@ done
 	.bend  ; savePreview
 	.pub
 
+	.priv
+NextLocal	.struct
+Scope	.long ?
+Session	.long ?
+Output	.long ?
+Line	.long ?
+Origin	.long ?
+	.endstruct
+NEXT_LOCAL_BYTES = NextLocal.Origin+4
+	.pub
+
 ; A0=template state,A1=distinct 256-byte output,A2=scope state.
 ; D0/CCR=status;
 ; D1=expanded raw record length, zero when the queued call is exhausted.
-; The source line is the invocation line. Other registers preserved.
+; Ordinary source lines use the invocation line; explicit errors retain their
+; authored body origin and line. Other registers preserved.
 ; NeedLexical selects optional recipes. LexicalReady and inherited label metadata
 ; describe only this successful record; next clears them even on exhaustion/error.
 next	.block
@@ -1491,11 +1503,15 @@ next	.block
 	movea.l a1, a5
 	clr.l State.ListingSlice(a6)
 	bsr.w clearLexicalRecord
-	move.l a6, -(sp)  ; session state
-	move.l a2, -(sp)  ; scope state
+	suba.w #NEXT_LOCAL_BYTES, sp
+	move.l a6, NextLocal.Session(sp)
+	move.l a2, NextLocal.Scope(sp)
+	move.l a1, NextLocal.Output(sp)
+	clr.l NextLocal.Line(sp)
+	clr.l NextLocal.Origin(sp)
 nextFrame
 	moveq #0, d1
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.w State.Depth(a0), d0
 	cmp.w State.Floor(a0), d0
 	bls.w noFrames
@@ -1517,7 +1533,7 @@ nextFrame
 	cmpi.w #CALL_DONE, CallFrame.CallPhase(a6)
 	beq.w exhausted
 bodyRecord
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w clearLexicalRecord
 	moveq #0, d0
 	move.l CallFrame.Cursor(a6), d0
@@ -1534,7 +1550,8 @@ finishMacro
 	move.w #CALL_CLOSE, CallFrame.CallPhase(a6)
 	bra.w macroClose
 bodyAvailable
-	movea.l 4(sp), a3
+	movea.l NextLocal.Session(sp), a3
+	move.l Def.Origin(a4), NextLocal.Origin(sp)
 	move.l d0, State.RecordOffset(a3)
 	move.l d0, State.ListingKey(a3)
 	move.w State.Depth(a3), State.RecordDepth(a3)
@@ -1552,6 +1569,7 @@ bodyAvailable
 	move.l d5, d0
 	bsr.w validateBodyPlan
 	bne.w bad
+	move.w source.RecordHeader.Line(a3), NextLocal.Line+2(sp)
 	move.l d7, d0
 	move.l d2, CallFrame.Cursor(a6)
 	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
@@ -1563,7 +1581,7 @@ bodyAvailable
 	cmpi.w #source.RECORD_HEADER_BYTES, d5
 	beq.w bodyRecord
 substantive
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.l State.ListingBuffer(a0)
 	beq.w bodyPlan
 	move.l State.ListingBuffer(a0), State.ListingSource(a0)
@@ -1579,7 +1597,7 @@ bodyPlan
 	blo.w bad
 	cmpi.b #TOKEN_OPTIONAL_LINE_PLAN, source.PlanToken.Kind-source.PLAN_TOKEN_BYTES(a2)
 	bne.w requiredRecipe
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.w State.NeedLexical(a0)
 	bne.w requiredRecipe
 	tst.l State.ListingLine(a0)
@@ -1599,13 +1617,13 @@ optionalReady
 	suba.w #source.PLAN_TOKEN_BYTES, a2
 	bra.w bodyTextReady
 requiredRecipe
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l d7, d0
 	bsr.w emitRecipe
 	bne.w bad
 	tst.l d1
 	beq.w bodyRecord
-	bra.w done
+	bra.w emitted
 tokenBody
 	tst.l State.ListingLine(a0)
 	bne.w bad  ; listing replay retains a recipe for every template body row
@@ -1624,26 +1642,32 @@ tokenBody
 	move.w d0, SIDE_BYTES(a6)
 	movea.l a0, a2
 	move.l source.PlanToken.Handle(a2), d1
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w bodyDisplayName
 	bne.w bad
 bodyTextReady
-	movea.l 4(sp), a0
-	movea.l (sp), a1
+	movea.l NextLocal.Session(sp), a0
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitRecord
 	bne.w bad
+emitted
+	movea.l NextLocal.Session(sp), a0
+	movea.l NextLocal.Output(sp), a1
+	move.l NextLocal.Line(sp), d2
+	move.l NextLocal.Origin(sp), d3
+	bsr.w retainErrorOrigin
 	bra.w done
 macroOpen
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l #-1, State.ListingKey(a0)
-	movea.l (sp), a1
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitOpen
 	bne.w bad
 	bra.w done
 macroClose
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l #-2, State.ListingKey(a0)
-	movea.l (sp), a1
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitClose
 	bne.w bad
 	bra.w done
@@ -1659,7 +1683,7 @@ externalExhausted
 	clr.b 1(a5)
 	move.w CallFrame.CallLine(a6), 2(a5)
 	move.l CallFrame.CallLabel(a6), 4(a5)
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w publishInheritedLabel
 	tst.w Def.Kind(a4)
 	beq.w emptyListing
@@ -1677,7 +1701,7 @@ emptyLabelReady
 	moveq #0, d0
 	bra.w done
 exhausted
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.l State.ListingBuffer(a0)
 	beq.w popFrame
 	move.l CallFrame.IndentStart(a6), State.Indents+memory.Block.Used(a0)
@@ -1685,23 +1709,71 @@ popFrame
 	subq.w #1, State.Depth(a0)
 	bne.w nextFrame
 noFrames
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	clr.l State.ListingSlice(a0)
 	moveq #0, d1
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w clearLexicalRecord
 	clr.w State.Depth(a0)
 	moveq #0, d1
 done
-	addq.l #8, sp
+	adda.w #NEXT_LOCAL_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; next
+
+	.priv
+; A0=session,A1=successful output,D1=bytes,D2=authored line,D3=origin.
+; Only explicit source errors retain authored coordinates; ordinary expansion
+; records keep their invocation coordinates. Registers preserved; CCR unspecified.
+retainErrorOrigin	.block
+	movem.l d0-d3/a0-a3, -(sp)
+	cmpi.l #branches.Record.Operand, d1
+	blo.w done
+	movea.l State.Package(a0), a3
+	move.l a3, d0
+	beq.w done
+	movea.l a1, a2
+	adda.l d1, a2
+	lea source.RECORD_HEADER_BYTES(a1), a1
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a1)
+	beq.w head
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w done
+	addq.l #source.NAME_TOKEN_BYTES, a1
+	cmpa.l a2, a1
+	bhs.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, (a1)
+	bne.w head
+	addq.l #1, a1
+head
+	move.l a2, d0
+	sub.l a1, d0
+	cmpi.l #1+source.NAME_TOKEN_BYTES, d0
+	blo.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a1)+
+	bne.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w done
+	tst.b source.NameToken.Qualifier(a1)
+	bne.w done
+	move.w source.NameToken.Id(a1), d0
+	cmp.w package.Header.ErrorDirective(a3), d0
+	bne.w done
+	; Recover the output base from the complete extent, independent of labels.
+	suba.l d1, a2
+	move.w d2, source.RecordHeader.Line(a2)
+	move.l d3, State.Origin(a0)
+done
+	movem.l (sp)+, d0-d3/a0-a3
+	rts
+	.bend  ; retainErrorOrigin
+	.pub
 
 ; A0=template state. D0/status, A1=current frame, D1=stable definition
 ; identity in separate internal/external namespaces. Other registers kept.

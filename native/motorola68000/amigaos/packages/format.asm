@@ -159,8 +159,9 @@ OperandSourceBytes	.long ?
 NameDomain	.long ?
 NameDomainLow	.long ?
 DictionaryCapacity	.long ?
+ErrorDirective	.word ?  ; shared source diagnostic with one decoded literal string
 	.endstruct
-HEADER_BYTES = Header.DictionaryCapacity+4
+HEADER_BYTES = Header.ErrorDirective+2
 
 ; Adjacent preparation-program fields share this bounded offset/extent pair.
 PreparationProgram	.struct

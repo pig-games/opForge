@@ -38,6 +38,8 @@ select	.block
 	beq.w selected
 	cmpi.l #branch.DEFAULT, d1
 	beq.w selected
+	cmpi.l #branch.GUARD, d1
+	beq.w selected
 	cmpi.l #branch.IF, d1
 	beq.w selected
 	cmpi.l #branch.ELSEIF, d1
@@ -57,6 +59,8 @@ next
 	bsr.w loopDepth
 	bne.w done
 	cmpi.l #branch.MATCH, d1
+	beq.w opening
+	cmpi.l #branch.GUARD, d1
 	beq.w opening
 	cmpi.l #branch.IF, d1
 	beq.w opening

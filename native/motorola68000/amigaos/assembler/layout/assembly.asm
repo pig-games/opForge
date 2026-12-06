@@ -181,6 +181,9 @@ DataPc	.res long, 1
 PendingFlatGap	.res long, 1
 DataBytes
 	.res byte, 4
+; Own diagnostic bytes independently of paged prepared-record views.
+ErrorMessage
+	.res byte, source.MAX_LINE
 SectionState
 	.res byte, sections.SCRATCH_BYTES
 BranchState
@@ -2211,6 +2214,8 @@ directive
 	beq.w fillDirective
 	tst.l d1
 	bne.w bad
+	cmp.w pkg.Header.ErrorDirective(a3), d0
+	beq.w errorDirective
 	cmp.w pkg.Header.CpuDirective(a3), d0
 	beq.w cpu
 	cmp.w pkg.Header.AlignDirective(a3), d0
@@ -2262,6 +2267,37 @@ stateReady
 	bne.w bad
 	move.w #1, BranchChanged
 	bra.w ok
+errorDirective
+	; Branch/repetition selection precedes statement execution. Only an active
+	; error reaches here; validate one literal before retaining its decoded bytes.
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #2, d0
+	blo.w bad
+	cmpi.b #dataabi.PRVM_TOKEN_KIND_STRING, (a0)+
+	bne.w bad
+	moveq #0, d1
+	move.b (a0)+, d1
+	subq.l #2, d0
+	cmp.l d1, d0
+	bne.w bad
+	lea ErrorMessage, a4
+	move.l d1, d2
+copyError
+	tst.l d2
+	beq.w errorReady
+	move.b (a0)+, (a4)+
+	subq.l #1, d2
+	bra.w copyError
+errorReady
+	movea.l Session+session.State.Frame, a0
+	move.l a3, Frame.InstructionFailurePackage(a0)
+	lea Frame.InstructionDiagnostic(a0), a0
+	move.l #ErrorMessage, pkg.DiagnosticResult.Text(a0)
+	bset #pkg.DIAGNOSTIC_LITERAL_BIT, d1
+	move.w d1, pkg.DiagnosticResult.Prefix(a0)
+	clr.w pkg.DiagnosticResult.Suffix(a0)
+	bra.w bad
 fillDirective
 	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
 	beq.w bad

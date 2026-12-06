@@ -124,7 +124,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
             let head = u16::from_be_bytes([row[0], row[1]]) as usize;
             head >= number(bytes, 62, 2).unwrap_or(0)
                 || row[2] != index as u8 + 1
-                || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5))
+                || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5 | 8))
         })
     {
         return Err("invalid branch plan program".into());

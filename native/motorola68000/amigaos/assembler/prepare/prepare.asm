@@ -188,6 +188,8 @@ directive
 	bne.w bad
 	cmpi.w #branches.CASE, d4
 	beq.w scalar
+	cmpi.w #branches.GUARD, d4
+	beq.w oneScalar
 	cmpi.w #branches.MATCH, d4
 	beq.w oneScalar
 	cmpi.w #branches.ELSE, d4
@@ -248,6 +250,9 @@ ordinaryLoopDirective
 	cmp.w package.Header.CpuDirective(a2), d7
 	beq.w copyRest
 	cmp.w package.Header.EndDirective(a2), d7
+	beq.w copyRest
+	; Preserve the decoded literal for selected runtime diagnostic validation.
+	cmp.w package.Header.ErrorDirective(a2), d7
 	beq.w copyRest
 	cmp.w package.Header.ForDirective(a2), d7
 	beq.w loopHeader

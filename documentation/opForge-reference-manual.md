@@ -1884,7 +1884,8 @@ or `.splice .pending` replays the captured source in caller scope.
 initializer. `.var toolbar` declares a mutable macro local that starts unset.
 It can also take an initializer, as in `.var toolbar = .child`. Use
 `.assign toolbar = .child` to update the nearest declared mutable local
-inside an active branch or loop. Each macro expansion starts with fresh locals.
+inside an active branch or loop. Assigning to an immutable `.let` binding
+is an assembly error. Each macro expansion starts with fresh locals.
 
 The label-first assembler directive `count .var 7` is available for ordinary
 mutable symbols.

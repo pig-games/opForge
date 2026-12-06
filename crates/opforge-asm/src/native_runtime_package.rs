@@ -57,7 +57,8 @@ pub(crate) const OPERAND_SOURCE_PLAN: usize = STATEMENT_HEAD_BYTES + 4;
 pub(crate) const OPERAND_SOURCE_BYTES: usize = OPERAND_SOURCE_PLAN + 4;
 pub(crate) const NAME_DOMAIN: usize = OPERAND_SOURCE_BYTES + 4;
 pub(crate) const DICTIONARY_CAPACITY: usize = NAME_DOMAIN + 8;
-pub(crate) const HEADER: usize = DICTIONARY_CAPACITY + 4;
+pub(crate) const ERROR_DIRECTIVE: usize = DICTIONARY_CAPACITY + 4;
+pub(crate) const HEADER: usize = ERROR_DIRECTIVE + 2;
 const DICTIONARY_COUNT: usize = 12;
 const DIAGNOSTIC_POOL: usize = 160;
 const BUILTIN_SPLIT_NAME: usize = 174;
@@ -540,7 +541,7 @@ fn prepare_numeric_package(
     }
     let mut directive_ids = Vec::new();
     for directive in [
-        "cpu", "org", "byte", "word", "long", "end", "align", "res", "for", "endfor", "ds",
+        "cpu", "org", "byte", "word", "long", "end", "align", "res", "for", "endfor", "ds", "error",
     ] {
         let id = acquire_name(&mut names, directive)?;
         bind(
@@ -568,7 +569,8 @@ fn prepare_numeric_package(
     }
     let mut branch_heads = [0; package::package::PACKED_BRANCH_HEAD_COUNT];
     for (head, spelling) in branch_heads.iter_mut().zip([
-        "if", "elseif", "else", "endif", "match", "case", "default", "endmatch",
+        "if", "elseif", "else", "endif", "match", "case", "default", "endmatch", "guard",
+        "endguard",
     ]) {
         *head = acquire_name(&mut names, spelling)?;
         bind(
@@ -1265,6 +1267,7 @@ fn prepare_numeric_package(
             8 => 66,
             9 => 98,
             10 => DS_DIRECTIVE,
+            11 => ERROR_DIRECTIVE,
             _ => unreachable!(),
         };
         set_word(&mut out, offset, *id);

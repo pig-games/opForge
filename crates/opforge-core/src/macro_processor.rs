@@ -1056,7 +1056,7 @@ impl MacroProcessor {
                     }
                 }
                 let (expanded, expanded_origins) = if instruction_list_param(&def).is_some() {
-                    self.expand_structured_body(&expanded, &expanded_origins)?
+                    self.expand_structured_body(&expanded, &expanded_origins, &args.named)?
                 } else {
                     (expanded, expanded_origins)
                 };
@@ -1188,6 +1188,7 @@ mod tests {
             .expand_structured_body(
                 &[format!(".byte .len({token})")],
                 &[types::source_map::SourceOrigin::new(None, 1)],
+                &std::collections::HashMap::new(),
             )
             .unwrap();
         assert_eq!(lines, vec![".byte 3"]);

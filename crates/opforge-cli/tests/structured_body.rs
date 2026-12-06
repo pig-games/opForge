@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{fs, process::Command};
+use std::{
+    fs,
+    process::{Command, Output},
+};
 
-fn assemble(source: &str) -> Vec<u8> {
+fn run_assembler(source: &str) -> (tempfile::TempDir, Output) {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("input.asm"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
@@ -12,6 +15,11 @@ fn assemble(source: &str) -> Vec<u8> {
         .args(["--cpu", "68000", "-i", "input.asm", "--bin", "output.bin"])
         .output()
         .unwrap();
+    (directory, output)
+}
+
+fn assemble(source: &str) -> Vec<u8> {
+    let (directory, output) = run_assembler(source);
     assert!(
         output.status.success(),
         "stdout: {}\nstderr: {}",
@@ -140,4 +148,92 @@ fn conditional_splice_skips_a_recursive_child_without_expanding_it() {
 fn forwarding_a_list_retains_the_original_caller_scope() {
     let source = "EMIT .macro InstructionList content\nVALUE .const 23\n .splice .content\n.endmacro\nFORWARD .macro InstructionList content\nVALUE .const 19\n .EMIT .content\n .for child in .content\n  .splice .child\n .endfor\n.endmacro\nCALLER .block\nVALUE .const 42\n .FORWARD content=.block\n  .byte VALUE\n .bend\n .byte VALUE\n.bend\n";
     assert_eq!(assemble(source), [42, 42, 42]);
+}
+
+#[test]
+fn let_binds_lists_and_nodes_without_changing_caller_scope() {
+    let source = r#"
+EMIT .macro InstructionList content
+VALUE .const 99
+    .let pending = .content
+    .byte .len(.pending)
+    .for .len(.pending)
+        .byte 10
+    .endfor
+    .for child in .pending
+        .let entry = .child
+        .if .ENTRY.mnemonic == "byte"
+            .splice .{entry}
+        .endif
+    .endfor
+.endmacro
+
+FORWARD .macro InstructionList content
+VALUE .const 88
+    .let copy = .content
+    .let forwarded = .copy
+    .EMIT .forwarded
+.endmacro
+
+CALLER .block
+VALUE .const 7
+    .FORWARD content=.block
+        .byte VALUE
+        move.l d0,d1
+        .byte VALUE + 1
+    .bend
+.bend
+"#;
+    assert_eq!(assemble(source), [3, 10, 10, 10, 7, 8]);
+}
+
+#[test]
+fn let_bindings_are_local_to_each_macro_call_and_conditional_branch() {
+    let source = r#"
+EMIT .macro InstructionList content
+    .let splice = .content
+    .for child in .content
+        .if 0
+            .let splice = .child
+        .else
+            .byte .len(.splice)
+        .endif
+        .match 2
+        .case 1
+            .let splice = .child
+        .default
+            .byte .len(.splice)
+        .endmatch
+    .endfor
+    .splice .splice
+.endmacro
+    .EMIT .byte 7
+    .EMIT .byte 8
+"#;
+    assert_eq!(assemble(source), [1, 1, 7, 1, 1, 8]);
+}
+
+#[test]
+fn let_rejects_scalar_values_and_parameter_name_collisions() {
+    for (declaration, message) in [
+        (
+            ".let local = 42",
+            ".let expects a captured instruction list or node",
+        ),
+        (
+            ".let content = .content",
+            ".let name is already bound in this scope",
+        ),
+    ] {
+        let (_, output) = run_assembler(&format!(
+            "EMIT .macro InstructionList content\n {declaration}\n.endmacro\n .EMIT .byte 1\n"
+        ));
+        assert!(!output.status.success());
+        let diagnostics = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(diagnostics.contains(message), "{diagnostics}");
+    }
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-use super::{MacroArgs, MacroError, MacroProcessor};
+use super::macro_processor_args_subst::{is_valid_ident, parse_label};
+use super::{MacroError, MacroProcessor};
+use std::collections::HashMap;
 use types::source_map::{SourceOrigin, StructuredScopeAction};
 
 #[derive(Debug, Clone)]
@@ -58,20 +60,7 @@ impl MacroProcessor {
                 index += 1;
             }
             let (code, _) = crate::text_utils::split_comment(&lines[start]);
-            let (label, offset, indent) = super::macro_processor_args_subst::parse_label(code);
-            // Column-zero names are opForge's colonless labels. Indented
-            // instructions have no label unless an explicit colon is present.
-            let first = code
-                .trim_start()
-                .split_whitespace()
-                .next()
-                .unwrap_or_default();
-            let statement = if label.is_some() && (indent.is_empty() || first.ends_with(':')) {
-                &code[offset..]
-            } else {
-                code
-            };
-            let mnemonic = statement
+            let mnemonic = statement_code(code)
                 .split_whitespace()
                 .next()
                 .unwrap_or_default()
@@ -129,25 +118,84 @@ impl MacroProcessor {
         ))
     }
 
-    fn inspect_structured_line(&self, line: &str) -> String {
-        rewrite_code_tokens(line, |token| {
+    fn bind_structured_local(
+        &self,
+        declaration: &str,
+        line: u32,
+        parameters: &HashMap<String, String>,
+        scopes: &mut [LocalBindings],
+    ) -> Result<(), MacroError> {
+        let error = |message| MacroError::new(message, Some(line), Some(1));
+        let (name, value) = declaration
+            .split_once('=')
+            .map(|(name, value)| (name.trim(), value.trim()))
+            .filter(|(name, _)| name.is_ascii() && is_valid_ident(name))
+            .ok_or_else(|| error("Expected .let name = .value"))?;
+        let key = name.to_ascii_uppercase();
+        if parameters.contains_key(&key) || scopes.last().unwrap().contains_key(&key) {
+            return Err(error(".let name is already bound in this scope"));
+        }
+
+        let value = local_value(value, scopes).unwrap_or(value);
+        let list = parse_list_token(value).and_then(|index| self.structured_lists.get(index));
+        let node = parse_node_token(value)
+            .and_then(|(list, index)| self.structured_lists.get(list)?.nodes.get(index));
+        if list.is_none() && node.is_none() {
+            return Err(error(".let expects a captured instruction list or node"));
+        }
+
+        let handle = value.to_string();
+        scopes.last_mut().unwrap().insert(key, handle);
+        Ok(())
+    }
+
+    fn inspect_structured_line(&self, line: &str, scopes: &[LocalBindings]) -> String {
+        let (code, _) = crate::text_utils::split_comment(line);
+        let head = statement_code(code);
+        let statement_end = head
+            .find(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '$'))
+            .unwrap_or(head.len());
+        let mut operand_start = code.len() - head.len() + statement_end;
+        if head[..statement_end].eq_ignore_ascii_case(".for")
+            && code[operand_start..]
+                .split_whitespace()
+                .nth(1)
+                .is_some_and(|word| word.eq_ignore_ascii_case("in"))
+        {
+            // Preserve a named loop's variable while resolving its iterable.
+            let rest = code[operand_start..].trim_start();
+            operand_start =
+                code.len() - rest.len() + rest.find(char::is_whitespace).unwrap_or(rest.len());
+        }
+        let (head, operands) = line.split_at(operand_start);
+        let operands = rewrite_code_tokens(operands, |token| {
+            if let Some(value) = local_value(token, scopes) {
+                return Some(value.to_string());
+            }
             if let Some(inner) = token
                 .strip_prefix(".len(")
                 .and_then(|s| s.strip_suffix(')'))
             {
-                let list = self.structured_lists.get(parse_list_token(inner)?)?;
+                let inner = inner.trim();
+                let handle = local_value(inner, scopes).unwrap_or(inner);
+                let list = self.structured_lists.get(parse_list_token(handle)?)?;
                 return Some(list.nodes.len().to_string());
             }
-            let (handle, member) = token.rsplit_once('.')?;
-            let (list, index) = parse_node_token(handle)?;
-            let node = self.structured_lists.get(list)?.nodes.get(index)?;
-            let (code, _) = crate::text_utils::split_comment(&node.lines[0]);
-            match member {
-                "text" => Some(quoted(code.trim())),
-                "mnemonic" => Some(quoted(&node.mnemonic)),
-                _ => None,
+            if let Some((handle, member)) = token.rsplit_once('.') {
+                let handle = local_value(handle, scopes).unwrap_or(handle);
+                if let Some((list, index)) = parse_node_token(handle) {
+                    let node = self.structured_lists.get(list)?.nodes.get(index)?;
+                    let (code, _) = crate::text_utils::split_comment(&node.lines[0]);
+                    return match member {
+                        "text" => Some(quoted(code.trim())),
+                        "mnemonic" => Some(quoted(&node.mnemonic)),
+                        _ => None,
+                    };
+                }
             }
-        })
+            None
+        });
+        format!("{head}{operands}")
     }
 
     /// Lower structured iteration to ordinary active source. Splices remain lazy:
@@ -156,12 +204,46 @@ impl MacroProcessor {
         &self,
         lines: &[String],
         origins: &[SourceOrigin],
+        parameters: &HashMap<String, String>,
     ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+        self.lower_structured_body(lines, origins, parameters, &mut vec![HashMap::new()])
+    }
+
+    fn lower_structured_body(
+        &self,
+        lines: &[String],
+        origins: &[SourceOrigin],
+        parameters: &HashMap<String, String>,
+        scopes: &mut Vec<LocalBindings>,
+    ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+        let base_depth = scopes.len();
         let mut out = Vec::new();
         let mut out_origins = Vec::new();
         let mut index = 0;
         while index < lines.len() {
-            let line = self.inspect_structured_line(&lines[index]);
+            let source = &lines[index];
+            let kind = directive(source);
+            match kind.as_str() {
+                "ELSE" | "ELSEIF" | "CASE" | "DEFAULT" if scopes.len() > base_depth => {
+                    scopes.last_mut().unwrap().clear();
+                }
+                "ENDIF" | "ENDMATCH" if scopes.len() > base_depth => {
+                    scopes.pop();
+                }
+                _ => {}
+            }
+            let (code, _) = crate::text_utils::split_comment(source);
+            let statement = code.trim();
+            let (head, rest) = statement
+                .split_once(char::is_whitespace)
+                .unwrap_or((statement, ""));
+            if head.eq_ignore_ascii_case(".let") {
+                self.bind_structured_local(rest, origins[index].line, parameters, scopes)?;
+                index += 1;
+                continue;
+            }
+
+            let line = self.inspect_structured_line(source, scopes);
             let (code, _) = crate::text_utils::split_comment(&line);
             let words: Vec<_> = code.split_whitespace().collect();
             let structured = if words.len() == 4
@@ -194,41 +276,63 @@ impl MacroProcessor {
                         None,
                     ));
                 }
+                let variable = variable.trim_start_matches('.').to_ascii_uppercase();
                 for node_index in 0..list.nodes.len() {
-                    let mut named = std::collections::HashMap::new();
-                    named.insert(
-                        variable.trim_start_matches('.').to_ascii_uppercase(),
+                    scopes.push(HashMap::from([(
+                        variable.clone(),
                         node_token(list_index, node_index),
-                    );
-                    let args = MacroArgs {
-                        named,
-                        positional: Vec::new(),
-                        full_list: String::new(),
-                    };
-                    let body: Vec<_> = lines[index + 1..end]
-                        .iter()
-                        .map(|l| {
-                            let token = node_token(list_index, node_index);
-                            let l = rewrite_code_tokens(l, |part| {
-                                part.strip_prefix(&format!(".{variable}."))
-                                    .map(|member| format!("{token}.{member}"))
-                            });
-                            super::substitute_line(&l, &args)
-                        })
-                        .collect();
-                    let (nested, nested_origins) =
-                        self.expand_structured_body(&body, &origins[index + 1..end])?;
+                    )]));
+                    let (nested, nested_origins) = self.lower_structured_body(
+                        &lines[index + 1..end],
+                        &origins[index + 1..end],
+                        parameters,
+                        scopes,
+                    )?;
+                    scopes.pop();
                     out.extend(nested);
                     out_origins.extend(nested_origins);
                 }
                 index = end + 1;
             } else {
+                if matches!(kind.as_str(), "IF" | "IFDEF" | "IFNDEF" | "MATCH") {
+                    scopes.push(HashMap::new());
+                }
                 out.push(line);
                 out_origins.push(origins[index].clone());
                 index += 1;
             }
         }
+        scopes.truncate(base_depth);
         Ok((out, out_origins))
+    }
+}
+
+type LocalBindings = HashMap<String, String>;
+
+fn local_value<'a>(reference: &str, scopes: &'a [LocalBindings]) -> Option<&'a str> {
+    let name = reference.strip_prefix('.')?;
+    let name = name
+        .strip_prefix('{')
+        .and_then(|name| name.strip_suffix('}'))
+        .unwrap_or(name);
+    let key = name.to_ascii_uppercase();
+    scopes
+        .iter()
+        .rev()
+        .find_map(|scope| scope.get(&key).map(String::as_str))
+}
+
+fn statement_code(code: &str) -> &str {
+    let (label, offset, indent) = parse_label(code);
+    let first = code
+        .trim_start()
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    if label.is_some() && (indent.is_empty() || first.ends_with(':')) {
+        code[offset..].trim_start()
+    } else {
+        code.trim_start()
     }
 }
 
@@ -301,14 +405,21 @@ fn rewrite_code_tokens(line: &str, mut rewrite: impl FnMut(&str) -> Option<Strin
                 .map(|n| index + n + 1)
                 .unwrap_or(bytes.len());
             while index < bytes.len()
-                && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'.' | b'_'))
+                && (bytes[index].is_ascii_alphanumeric()
+                    || matches!(bytes[index], b'.' | b'_' | b'$'))
             {
                 index += 1;
             }
         } else if bytes[index] == b'.' || bytes[index].is_ascii_alphabetic() {
             index += 1;
+            if code[start..].starts_with(".{") {
+                if let Some(end) = code[index..].find('}') {
+                    index += end + 1;
+                }
+            }
             while index < bytes.len()
-                && (bytes[index].is_ascii_alphanumeric() || matches!(bytes[index], b'.' | b'_'))
+                && (bytes[index].is_ascii_alphanumeric()
+                    || matches!(bytes[index], b'.' | b'_' | b'$'))
             {
                 index += 1;
             }
@@ -354,8 +465,10 @@ mod tests {
         );
         for (index, node) in nodes.iter().enumerate() {
             assert_eq!(
-                processor
-                    .inspect_structured_line(&format!(".byte {}.mnemonic", node_token(0, index))),
+                processor.inspect_structured_line(
+                    &format!(".byte {}.mnemonic", node_token(0, index)),
+                    &[]
+                ),
                 format!(".byte {}", quoted(&node.mnemonic))
             );
         }
@@ -401,7 +514,7 @@ mod tests {
             format!(".byte {node}.mnemonic"),
         ];
         let (output, output_origins) = processor
-            .expand_structured_body(&source, &vec![origin.clone(); 3])
+            .expand_structured_body(&source, &vec![origin.clone(); 3], &HashMap::new())
             .unwrap();
         assert_eq!(
             output,

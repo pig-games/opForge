@@ -1834,8 +1834,10 @@ Use `children=.block` and close with `.bend` for zero or more statements.
 
 ```asm
 EMIT .macro InstructionList children
-    .for child in .children
-        .splice .child
+    .let pending = .children
+    .for child in .pending
+        .let selected = .child
+        .splice .selected
     .endfor
 .endmacro
 
@@ -1846,10 +1848,17 @@ EMIT .macro InstructionList children
 ```
 
 Each call above emits one instruction. An empty block iterates zero times.
-Use `.len(.children)` to inspect the count and `.child.mnemonic` or
-`.child.text` to inspect a node during iteration. A nested macro invocation
-occupies one node. Inspection emits no source. An active `.splice .child`
-or `.splice .children` replays the captured source in caller scope.
+`.let name = .value` gives a captured list or node a local name and emits
+no source. References like `.pending` are case-insensitive. A binding is
+visible from its declaration to the end of the macro expansion, structured
+loop iteration, or conditional branch that contains it. A binding may refer
+to another binding and cannot reuse a parameter name or a name already bound
+in the same scope.
+
+Use `.len(.pending)` to inspect the count and `.selected.mnemonic` or
+`.selected.text` to inspect a node. A nested macro invocation occupies one
+node. Inspection leaves its expansion deferred. An active `.splice .selected`
+or `.splice .pending` replays the captured source in caller scope.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.
@@ -2266,6 +2275,8 @@ the feature you want and just need the exact directive name or operator form.
 .meta.name  .meta.version
 .meta.output.name  .meta.output.<target>.name  .meta.output.list  .meta.output.hex  .meta.output.bin  .meta.output.fill
 ```
+
+The experimental desktop macro body directives are `.let` and `.splice`.
 
 ### 7.2 Assignment operators
 

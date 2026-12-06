@@ -4,8 +4,8 @@ This desktop-only example assembles nested macros into a conventional retained
 object tree, then renders that data as ANSI text. The renderer knows the binary
 record format, but does not read assembly source or contain a component tree.
 The `buildProject` handler is stored as a binding string; it is not executed.
-The editor searches the captured children for a Toolbar and a Status. It
-requires a Toolbar with `.guardlet` and emits Status only when `.iflet` binds
+The editor uses `.match` to find a Toolbar and a Status in its captured
+children. It requires a Toolbar with `.guardlet` and emits Status only when `.iflet` binds
 one. The initial `.guard` checks for an empty child list. Typed bodies, local
 bindings, and splicing are experimental.
 

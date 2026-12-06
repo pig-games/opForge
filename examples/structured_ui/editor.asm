@@ -7,14 +7,15 @@ EditorPane .macro title, InstructionList children
         .error "EditorPane requires children"
     .endguard
 
-    .let toolbar
-    .let status
+    .var toolbar
+    .var status
     .for child in .children
-        .if .child.mnemonic == "Toolbar"
-            toolbar .set .child
-        .elseif .child.mnemonic == "Status"
-            status .set .child
-        .endif
+        .match 1
+        .case .child.mnemonic == "Toolbar"
+            .assign toolbar = .child
+        .case .child.mnemonic == "Status"
+            .assign status = .child
+        .endmatch
     .endfor
 
     .guardlet primary = .toolbar

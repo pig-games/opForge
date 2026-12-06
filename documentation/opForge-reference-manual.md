@@ -1860,10 +1860,14 @@ Use `.len(.pending)` to inspect the count and `.selected.mnemonic` or
 node. Inspection leaves its expansion deferred. An active `.splice .selected`
 or `.splice .pending` replays the captured source in caller scope.
 
-A declaration like `.let toolbar` starts unset. Assign a captured list or node
-with `toolbar .set .child` inside an active branch or loop. Assignment updates
-the declared local in the enclosing scope. Each macro expansion starts with
-fresh locals.
+`.let alias = .child` declares an immutable macro-local binding and requires an
+initializer. `.var toolbar` declares a mutable macro local that starts unset.
+It can also take an initializer, as in `.var toolbar = .child`. Use
+`.assign toolbar = .child` to update the nearest declared mutable local
+inside an active branch or loop. Each macro expansion starts with fresh locals.
+
+The label-first assembler directive `count .var 7` is available for ordinary
+mutable symbols.
 
 `.iflet bar = .toolbar` opens a branch when the capture is present. The
 binding is available in that branch until `.else` or `.endif`.
@@ -2305,7 +2309,7 @@ the feature you want and just need the exact directive name or operator form.
 .meta.output.name  .meta.output.<target>.name  .meta.output.list  .meta.output.hex  .meta.output.bin  .meta.output.fill
 ```
 
-The experimental desktop macro body directives include `.let`, `.iflet`,
+The experimental desktop macro body directives include `.let`, `.assign`, `.iflet`,
 `.guardlet`, and `.splice`. Use `.guard`/`.endguard` and `.error`
 for assembly-time validation.
 

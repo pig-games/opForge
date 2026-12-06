@@ -158,41 +158,43 @@ impl MacroProcessor {
         line: u32,
         parameters: &HashMap<String, String>,
         scopes: &mut [LocalBindings],
+        writable: bool,
     ) -> Result<Option<StructuredScopeAction>, MacroError> {
+        let directive = if writable { ".var" } else { ".let" };
         let (name, initializer) = declaration
             .split_once('=')
             .map_or((declaration.trim(), None), |(name, value)| {
                 (name.trim(), Some(value.trim()))
             });
+        if !writable && initializer.is_none() {
+            return Err(MacroError::new(
+                ".let requires an initializer",
+                Some(line),
+                Some(1),
+            ));
+        }
         let name = binding_name(name, line, parameters, scopes.last().unwrap())?;
-        let (binding, action) = if let Some(value) = initializer {
-            match self
-                .structured_value_ref(value, line, scopes)
-                .map_err(|_| {
-                    MacroError::new(
-                        ".let expects a captured instruction list or node",
-                        Some(line),
-                        Some(1),
-                    )
-                })? {
-                StructuredValueRef::Capture(handle) => (LocalBinding::Capture(handle), None),
-                value => {
-                    let id = self.new_structured_local();
-                    (
-                        LocalBinding::Slot {
-                            id,
-                            writable: false,
-                        },
-                        Some(StructuredScopeAction::SetLocal(id, value)),
-                    )
-                }
+        let initializer = initializer
+            .map(|value| self.structured_value_ref(value, line, scopes))
+            .transpose()
+            .map_err(|_| {
+                MacroError::new(
+                    format!("{directive} expects a captured instruction list or node"),
+                    Some(line),
+                    Some(1),
+                )
+            })?;
+        let (binding, action) = match (writable, initializer) {
+            (false, Some(StructuredValueRef::Capture(handle))) => {
+                (LocalBinding::Capture(handle), None)
             }
-        } else {
-            let id = self.new_structured_local();
-            (
-                LocalBinding::Slot { id, writable: true },
-                Some(StructuredScopeAction::ClearLocal(id)),
-            )
+            (_, initializer) => {
+                let id = self.new_structured_local();
+                let action = initializer.map_or(StructuredScopeAction::ClearLocal(id), |value| {
+                    StructuredScopeAction::SetLocal(id, value)
+                });
+                (LocalBinding::Slot { id, writable }, Some(action))
+            }
         };
         scopes.last_mut().unwrap().insert(name, binding);
         Ok(action)
@@ -297,9 +299,10 @@ impl MacroProcessor {
                 .split_once(char::is_whitespace)
                 .unwrap_or((statement, ""));
             let origin = &origins[index];
-            if head.eq_ignore_ascii_case(".let") {
+            let writable = head.eq_ignore_ascii_case(".var");
+            if writable || head.eq_ignore_ascii_case(".let") {
                 if let Some(action) =
-                    self.bind_structured_local(rest, origin.line, parameters, scopes)?
+                    self.bind_structured_local(rest, origin.line, parameters, scopes, writable)?
                 {
                     out.push(String::new());
                     out_origins.push(origin.clone().with_structured_scope(action));
@@ -373,34 +376,33 @@ impl MacroProcessor {
                     }
                 }
             }
-            if kind == "SET" {
-                let (label, offset, _) = parse_label(code);
-                if let Some(local) = label
-                    .as_deref()
-                    .and_then(|name| local_binding(name, scopes))
-                {
-                    let LocalBinding::Slot { id, writable: true } = *local else {
-                        return Err(MacroError::new(
-                            "Cannot assign to an immutable structured macro local",
-                            Some(origin.line),
-                            Some(1),
-                        ));
-                    };
-                    let (_, value) = code[offset..]
-                        .trim_start()
-                        .split_once(char::is_whitespace)
-                        .unwrap_or(("", ""));
-                    let value = value.trim();
-                    let value = self.structured_value_ref(value, origin.line, scopes)?;
-                    out.push(String::new());
-                    out_origins.push(
-                        origin
-                            .clone()
-                            .with_structured_scope(StructuredScopeAction::SetLocal(id, value)),
-                    );
-                    index += 1;
-                    continue;
-                }
+            if head.eq_ignore_ascii_case(".assign") {
+                let (name, value) = rest.split_once('=').ok_or_else(|| {
+                    MacroError::new("Expected .assign name = .value", Some(origin.line), Some(1))
+                })?;
+                let local = local_binding(name.trim(), scopes).ok_or_else(|| {
+                    MacroError::new(
+                        ".assign requires a declared structured macro local",
+                        Some(origin.line),
+                        Some(1),
+                    )
+                })?;
+                let LocalBinding::Slot { id, writable: true } = *local else {
+                    return Err(MacroError::new(
+                        "Cannot assign to an immutable structured macro local",
+                        Some(origin.line),
+                        Some(1),
+                    ));
+                };
+                let value = self.structured_value_ref(value.trim(), origin.line, scopes)?;
+                out.push(String::new());
+                out_origins.push(
+                    origin
+                        .clone()
+                        .with_structured_scope(StructuredScopeAction::SetLocal(id, value)),
+                );
+                index += 1;
+                continue;
             }
             if head.eq_ignore_ascii_case(".splice") {
                 let reference = rest.trim();

@@ -216,6 +216,7 @@ EMIT .macro InstructionList content
 #[test]
 fn let_rejects_scalar_values_and_parameter_name_collisions() {
     for (declaration, message) in [
+        (".let local", ".let requires an initializer"),
         (
             ".let local = 42",
             ".let expects a captured instruction list or node",
@@ -247,10 +248,10 @@ Toolbar .macro value
 
 PROBE .macro InstructionList children
 VALUE .const 99
-    .let toolbar
+    .var toolbar
     .for child in .children
         .if .child.mnemonic == "Toolbar"
-            toolbar .set .child
+            .assign toolbar = .child
         .endif
     .endfor
     .iflet bar = .toolbar
@@ -278,7 +279,7 @@ VALUE .const 7
 fn iflet_can_distinguish_an_empty_capture_from_an_unset_slot() {
     let source = r#"
 PROBE .macro InstructionList children
-    .let missing
+    .var missing
     .iflet items = .children
         .byte .len(.items)
         .iflet item = .missing
@@ -302,10 +303,10 @@ Toolbar .macro value
 .endmacro
 
 REQUIRE .macro InstructionList children
-    .let toolbar
+    .var toolbar
     .for child in .children
         .if .child.mnemonic == "Toolbar"
-            toolbar .set .child
+            .assign toolbar = .child
         .endif
     .endfor
     CHECK
@@ -379,4 +380,21 @@ fn a_scalar_guard_runs_its_body_only_when_the_condition_is_false() {
 flag .const 1
 "#;
     assert_eq!(assemble(source), [3]);
+}
+
+#[test]
+fn initialized_macro_vars_and_label_first_assembler_vars_coexist() {
+    let source = r#"
+EMIT .macro InstructionList children
+toolbar .var 6
+    .var toolbar = .children
+toolbar .set 7
+    .byte toolbar
+    .iflet selected = .toolbar
+        .splice selected
+    .endif
+.endmacro
+    .EMIT .byte 8
+"#;
+    assert_eq!(assemble(source), [7, 8]);
 }

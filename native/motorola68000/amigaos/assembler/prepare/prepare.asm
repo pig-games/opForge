@@ -187,11 +187,11 @@ directive
 	bsr.w copy
 	bne.w bad
 	cmpi.w #branches.CASE, d4
-	beq.w scalar
+	beq.w caseScalar
 	cmpi.w #branches.GUARD, d4
 	beq.w oneScalar
 	cmpi.w #branches.MATCH, d4
-	beq.w oneScalar
+	beq.w matchScalar
 	cmpi.w #branches.ELSE, d4
 	bhs.w noOperands
 	bra.w oneScalar
@@ -373,8 +373,24 @@ scalarReady
 	bsr.w compile
 	bne.w bad
 	bra.w scalarTail
+caseScalar
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_STRING, (a0)
+	bne.w scalar
+	jsr expression.compileValueUnfolded
+	bne.w bad
+	bra.w scalarTail
+matchScalar
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_STRING, (a0)
+	bne.w oneScalar
+	jsr expression.compileValueUnfolded
+	bra.w oneScalarReady
 oneScalar
 	bsr.w compile
+oneScalarReady
 	bne.w bad
 	cmpa.l a1, a0
 	bne.w bad
@@ -495,7 +511,7 @@ scalarTail
 	bsr.w copy
 	bne.w bad
 	cmpi.w #branches.CASE, d4
-	beq.w scalar
+	beq.w caseScalar
 	cmp.w package.Header.OrgDirective(a2), d4
 	beq.w scalar
 	; .emit consumes scalar VM values, including encoded string literals.

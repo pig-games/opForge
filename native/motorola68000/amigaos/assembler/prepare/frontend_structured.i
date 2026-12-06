@@ -49,7 +49,7 @@ structuredLocalRewind	.block
 
 	.priv
 TOK = writer.TOKEN_BYTES
-INSPECT_LAYOUT_COUNT = 4
+INSPECT_LAYOUT_CELL = 4
 ; A5=frontend,A6=scratch,A3=authoring frontend or zero for a generated record.
 ; Use the live TKVM ordinals and writer map to replace only complete structured
 ; operands. Keep the original text for spelling, warnings and listings.
@@ -191,11 +191,22 @@ resolve
 	bne.w unavailable
 	bra.w replace
 layoutOperand
-	cmpi.l #BODY_COUNT, d4
-	bne.w advance
 	bclr #templates.LAYOUT_LOCAL_BIT, d1
-	addq.l #1, d1  ; the count is the second cell of a layout capture
-	moveq #INSPECT_LAYOUT_COUNT, d4
+	cmpi.l #BODY_COUNT, d4
+	beq.w layoutCount
+	cmpi.l #BODY_TEXT, d4
+	bne.w advance
+	tst.w CONDITION_STATE+conditionals.State.Active(a6)
+	beq.w textSlot
+	bsr.w queueTextRead
+	bne.w done
+textSlot
+	addq.l #writer.CAPTURE_TEXT_CELL, d1
+	bra.w layoutCell
+layoutCount
+	addq.l #1, d1  ; the count follows the handle
+layoutCell
+	moveq #INSPECT_LAYOUT_CELL, d4
 	tst.w CONDITION_STATE+conditionals.State.Active(a6)
 	beq.w replace
 	move.w #1, CONDITION_STATE+conditionals.State.LayoutOptional(a6)
@@ -217,6 +228,40 @@ done
 	tst.l d0
 	rts
 	.bend  ; inspectStructuredOperands
+
+; D1=layout capture base. Publish one active check per slot before this row.
+; D0/CCR=status; preserve the operand scanner's registers.
+queueTextRead	.block
+	movem.l d2/a0, -(sp)
+	moveq #0, d2
+	move.w Frame.PendingTextReadCount(a5), d2
+	lea Frame.PendingTextReads(a5), a0
+	move.l d2, d0
+find
+	tst.l d0
+	beq.w append
+	cmp.w (a0)+, d1
+	beq.w good
+	subq.l #1, d0
+	bra.w find
+append
+	cmpi.l #TOKEN_CAPACITY/2, d2
+	bhs.w bad
+	move.w d1, (a0)
+	addq.w #1, Frame.PendingTextReadCount(a5)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	move.w templates.State.AuthoredLine(a0), Frame.PendingTextReadLine(a5)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/a0
+	tst.l d0
+	rts
+	.bend  ; queueTextRead
 
 ; A0=TKVM name row,A1=keyword. D0/CCR=0 equal. Other registers preserved.
 inspectKeyword	.block
@@ -297,7 +342,7 @@ replaceInspection	.block
 	moveq #parser_abi.PRVM_NUMBER_BYTES, d6
 	cmpi.l #BODY_COUNT, d4
 	beq.w width
-	cmpi.l #INSPECT_LAYOUT_COUNT, d4
+	cmpi.l #INSPECT_LAYOUT_CELL, d4
 	bne.w stringWidth
 	moveq #writer.NAME_TOKEN_BYTES, d6
 	bra.w width
@@ -340,7 +385,7 @@ shiftLeft
 	subq.l #1, d0
 	bne.w shiftLeft
 payload
-	cmpi.l #INSPECT_LAYOUT_COUNT, d4
+	cmpi.l #INSPECT_LAYOUT_CELL, d4
 	beq.w layoutCount
 	cmpi.l #BODY_COUNT, d4
 	bne.w string

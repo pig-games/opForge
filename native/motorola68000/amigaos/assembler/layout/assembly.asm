@@ -2577,6 +2577,38 @@ dataBinary
 	bra.w dataNext
 
 dataExpression
+	; A bare typed string has the same data semantics as a literal string.
+	; Keep the exact compiled operand boundary before borrowing its descriptor.
+	movem.l a0-a3, -(sp)
+	bsr.w dataStringSymbol
+	cmpi.l #1, d0
+	beq.w ordinaryDataOperand
+	tst.l d0
+	bne.w invalidDataOperand
+	movea.l a0, a5
+	lea TextState, a0
+	jsr stringProvider.encode
+	movea.l a1, a4
+	movem.l (sp)+, a0-a3
+	bne.w bad
+	tst.l d1
+	bne.w dataSymbolBytes
+	movea.l a5, a0  ; unresolved sizing placeholder emits no bytes
+	bra.w dataNext
+dataSymbolBytes
+	cmpi.l #1, d1
+	beq.w dataStringScalar
+	move.l d1, d0
+	movea.l a4, a0
+	bsr.w emitBytes
+	bne.w bad
+	movea.l a5, a0
+	bra.w dataNext
+invalidDataOperand
+	movem.l (sp)+, a0-a3
+	bra.w bad
+ordinaryDataOperand
+	movem.l (sp)+, a0-a3
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #FAILURE_DATA_EVALUATION
 	movea.l a0, a5
 	move.l a2, -(sp)
@@ -3376,6 +3408,7 @@ done
 	.bend  ; emit
 
 	.include "capture_locals.i"
+	.include "data_strings.i"
 	.include "data_emit.i"
 	.endsection
 	.endmodule

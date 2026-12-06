@@ -10,7 +10,7 @@ STRUCTURED_BRANCH_COUNT = 4
 STRUCTURED_VALUE_LOCAL_BIT = 31
 STRUCTURED_RECORD_MAX = writer.RECORD_HEADER_BYTES+parser_abi.PRVM_PACKED_DOT_BYTES+writer.NAME_TOKEN_BYTES+1+writer.NUMBER_BYTES
 
-; A0=Frame. Allocate a private layout capture cell pair.
+; A0=Frame. Allocate private layout capture cells for handle, count and text.
 ; D0/CCR=status,D1=handle slot; other registers preserved.
 structuredNewSlot	.block
 	move.l a0, -(sp)
@@ -69,12 +69,76 @@ structuredCheckList	.block
 	rts
 	.bend  ; structuredCheckList
 
+; A0=Frame,D0=handle slot. Check a direct text read at its authored row.
+; D0/CCR=status; other registers preserved.
+structuredCheckText	.block
+	movem.l d1-d4/a0/a5, -(sp)
+	movea.l a0, a5
+	move.l d0, d4
+	moveq #0, d3
+	moveq #writer.CAPTURE_REQUIRE_TEXT, d2
+	moveq #0, d1
+	bsr.w packedCaptureLocal
+	movem.l (sp)+, d1-d4/a0/a5
+	tst.l d0
+	rts
+	.bend  ; structuredCheckText
+
+; A0=Frame,D0=handle slot,D1=value. Publish a literal node's text after its
+; handle record. Unset, list and copy writes have no literal text payload.
+; D0/CCR=status; other registers preserved. Frame.Used=0 when no row is needed.
+structuredSetText	.block
+	movem.l d1-d4/a0-a2/a5, -(sp)
+	movea.l a0, a5
+	clr.l Frame.Used(a5)
+	tst.l d1
+	ble.w good
+	move.l d0, d4
+	movea.l Frame.QueryBody(a5), a2
+	cmpa.w #0, a2
+	beq.w bad
+	moveq #BODY_TEXT, d0
+	jsr (a2)
+	tst.l d0
+	bne.w good  ; only node descriptors supply text
+	move.l d1, d0
+	addi.l #writer.CAPTURE_TEXT_PREFIX_BYTES, d0
+	cmpi.l #writer.MAX_LINE, d0
+	bhi.w good  ; the read check diagnoses an unrepresentable payload
+	cmp.l Frame.Capacity(a5), d0
+	bhi.w bad
+	move.l d0, Frame.Used(a5)
+	movea.l Frame.Output(a5), a0
+	subq.l #1, d0
+	move.b d0, writer.RecordHeader.Length(a0)
+	move.b #writer.FLAG_LAYOUT, writer.RecordHeader.Flags(a0)
+	move.b #writer.LAYOUT_CAPTURE_LOCAL, writer.CaptureLocal.Opcode(a0)
+	move.b #writer.CAPTURE_SET_TEXT, writer.CaptureLocal.Action(a0)
+	move.w d4, writer.CaptureLocal.Slot(a0)
+	lea writer.CAPTURE_TEXT_PREFIX_BYTES(a0), a0
+copy
+	tst.l d1
+	beq.w good
+	move.b (a1)+, (a0)+
+	subq.l #1, d1
+	bra.w copy
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/a0-a2/a5
+	tst.l d0
+	rts
+	.bend  ; structuredSetText
+
 	.priv
 ; A5=Frame,D4=destination,D3=source or handle,D2=action,D1=list count.
 packedCaptureLocal	.block
 	cmpi.l #writer.CAPTURE_LOCAL_BYTES, Frame.Capacity(a5)
 	blo.w bad
-	cmpi.l #$fffe, d4
+	cmpi.l #$fffd, d4
 	bhi.w bad
 	movea.l Frame.Output(a5), a0
 	move.b #writer.CAPTURE_LOCAL_BYTES-1, writer.RecordHeader.Length(a0)

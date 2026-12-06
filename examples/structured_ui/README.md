@@ -99,6 +99,13 @@ caller-scope replay.
 cargo test -p asm native_structured_layout_inspection_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
+The direct node text comparison reads `.selected.text` after a forward flag
+chooses a node, including an alias that keeps an earlier selection:
+
+```sh
+cargo test -p asm native_structured_layout_text_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
 The complete Native comparison assembles EditorPane and checks
 the missing Toolbar diagnostic. To render the verified binary produced by the
 FS-UAE guest on the desktop:

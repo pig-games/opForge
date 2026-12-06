@@ -870,16 +870,20 @@ done
 	rts
 	.bend  ; queryPreview
 
-; A6=replay,A0=Front. Publish a queued scalar assignment before the current
-; prepared source record. Preserve the complete publication across the helper,
+; A6=replay,A0=Front. Publish queued capture assignments and text checks before
+; the current source record. Preserve its complete publication across the helper,
 ; including lexical occurrences and listing state. D0/CCR=status; others kept.
 LOCAL_PUBLICATION_RECORD = frontend.FRAME_BYTES
 LOCAL_PUBLICATION_BYTES = LOCAL_PUBLICATION_RECORD+source.MAX_LINE
 publishStructuredLocal	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	move.l frontend.Frame.PendingLocal(a0), d0
+	move.l frontend.Frame.PendingLocal(a0), d5
+	moveq #0, d4
+	move.w frontend.Frame.PendingTextReadCount(a0), d4
+	move.l d5, d0
+	or.l d4, d0
 	beq.w good
-	move.l d0, d5
+	clr.w frontend.Frame.PendingTextReadCount(a0)
 	move.l frontend.Frame.PendingLocalValue(a0), d6
 	moveq #0, d3
 	move.w frontend.Frame.PendingLocalCheck(a0), d3
@@ -900,6 +904,10 @@ saveFrame
 saveRecord
 	move.l (a0)+, (a1)+
 	dbra d2, saveRecord
+	bsr.w publishTextReads
+	bne.w restore
+	tst.l d5
+	beq.w restore
 	movea.l frontend.Frame.Output(a4), a1
 	move.w frontend.Frame.PendingLocalLine(a4), source.RecordHeader.Line(a1)
 	movea.l a4, a0
@@ -922,6 +930,14 @@ publish
 	move.l d6, d1
 	jsr frontend.structuredSet
 	bne.w restore
+	bsr.w appendStructuredRecord
+	bne.w restore
+	move.l d5, d0
+	move.l d6, d1
+	jsr frontend.structuredSetText
+	bne.w restore
+	tst.l frontend.Frame.Used(a0)
+	beq.w restore
 	bsr.w appendStructuredRecord
 restore
 	move.l d0, d7
@@ -947,6 +963,37 @@ done
 	tst.l d0
 	rts
 	.bend  ; publishStructuredLocal
+
+; A4=Front,A5=saved Frame,A6=replay,D4=read count. The handle guard keeps the
+; authored unset diagnostic. A separate check supplies sizing's empty text.
+publishTextReads	.block
+	movem.l d1-d2/a0-a2, -(sp)
+	move.l d4, d2
+	lea frontend.Frame.PendingTextReads(a5), a2
+next
+	tst.l d2
+	beq.w good
+	moveq #0, d1
+	move.w (a2)+, d1
+	movea.l a4, a0
+	movea.l frontend.Frame.Output(a4), a1
+	move.w frontend.Frame.PendingTextReadLine(a5), source.RecordHeader.Line(a1)
+	bsr.w appendStructuredPresence
+	bne.w done
+	move.l d1, d0
+	jsr frontend.structuredCheckText
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	subq.l #1, d2
+	bra.w next
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d2/a0-a2
+	tst.l d0
+	rts
+	.bend  ; publishTextReads
 
 ; A6=replay,A0=Front. Each possible immutable body is prepared in caller scope
 ; under a runtime slot comparison. Ordinary layout selection executes exactly

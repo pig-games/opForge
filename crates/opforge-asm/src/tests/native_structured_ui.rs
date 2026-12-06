@@ -560,6 +560,86 @@ EMIT .macro InstructionList children
     ]
 }
 
+fn layout_text_fixtures() -> Vec<Case> {
+    let source = |flag: u8, after_selection: &str| {
+        format!(
+            r#".cpu 68000
+.org 0
+EMIT .macro enabled, InstructionList children
+    .var selected
+    .for child in .children
+        .match .child.mnemonic
+        .case "Short"
+            .if .enabled
+                .assign selected = .child
+            .endif
+        .case "Long"
+            .if !.enabled
+                .assign selected = .child
+            .endif
+        .endmatch
+    .endfor
+{after_selection}.endmacro
+    .EMIT LATER, children=.block
+        .Short 1 ; only captured spelling is read
+        .Long "long; text", 2
+    .bend
+LATER .const {flag}
+.end
+"#
+        )
+    };
+    let terminated = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        Some(bytes)
+    };
+    vec![
+        fixture(
+            "structured-layout-text-forward-true",
+            source(1, "    .byte .selected.text,0\n"),
+            terminated(".Short 1"),
+        ),
+        fixture(
+            "structured-layout-text-forward-false",
+            source(0, "    .byte .selected.text,0\n"),
+            terminated(".Long \"long; text\", 2"),
+        ),
+        fixture(
+            "structured-layout-text-alias-snapshot",
+            source(
+                1,
+                "    .let saved = .selected\n    .for child in .children\n        .assign selected = .child\n    .endfor\n    .byte .saved.text,0,.selected.text,0\n",
+            ),
+            terminated(".Short 1\0.Long \"long; text\", 2"),
+        ),
+        fixture(
+            "structured-layout-text-directive",
+            source(0, "    .text .selected.text\n    .byte 0\n"),
+            terminated(".Long \"long; text\", 2"),
+        ),
+        fixture(
+            "structured-layout-text-match",
+            source(
+                0,
+                r#"    .match .selected.text
+    .case ".Short 1"
+        .byte 1
+    .case ".Long \"long; text\", 2"
+        .byte 2
+    .endmatch
+"#,
+            ),
+            Some(vec![2]),
+        ),
+        fixture(
+            "structured-layout-text-unset",
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .var selected\n    .for child in .children\n        .if LATER\n            .assign selected = .child\n        .endif\n    .endfor\n    .byte .selected.text,0\n.endmacro\n    .EMIT children=.Short 1\nLATER .const 0\n.end\n",
+            None,
+        ),
+    ]
+}
+
 fn optional_binding_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
@@ -902,6 +982,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(local_fixtures());
     cases.extend(inspection_fixtures());
     cases.extend(text_inspection_fixtures());
+    cases.extend(layout_text_fixtures());
     cases.extend(optional_binding_fixtures());
     cases.extend(isset_guard_fixtures());
     cases.extend(deferred_binding_fixtures());
@@ -975,6 +1056,10 @@ fn run_native_cases(cases: &[Case]) {
                 "structured-layout-inspection-unset" => Some((
                     line_containing(source, "layout inspection requires a capture"),
                     "layout inspection requires a capture",
+                )),
+                "structured-layout-text-unset" => Some((
+                    line_containing(source, ".byte .selected.text"),
+                    "Structured macro local is unset",
                 )),
                 "structured-deferred-assign-unset-source" => Some((
                     line_containing(source, ".assign selected = .missing"),
@@ -1231,4 +1316,30 @@ fn native_structured_text_rust_oracles() {
 #[ignore = "requires configured FS-UAE; exact captured node source text"]
 fn native_structured_text_fs_uae() {
     run_native_cases(&text_inspection_fixtures());
+}
+
+#[test]
+fn native_structured_layout_text_rust_oracles() {
+    let dir = scratch();
+    for case in layout_text_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => {
+                let error = actual.unwrap_err();
+                assert!(error.contains("Structured macro local is unset"), "{error}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; direct text reads from layout-selected nodes"]
+fn native_structured_layout_text_fs_uae() {
+    run_native_cases(&layout_text_fixtures());
 }

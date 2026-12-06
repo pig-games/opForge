@@ -133,6 +133,8 @@ LAYOUT_CAPTURE_LOCAL = 32
 CAPTURE_SET = 0
 CAPTURE_COPY = 1
 CAPTURE_REQUIRE_LIST = 2
+CAPTURE_SET_TEXT = 3
+CAPTURE_REQUIRE_TEXT = 4
 CAPTURE_LENGTH_UNAVAILABLE = -1
 CaptureLocal	.struct
 Header	.res RECORD_HEADER_BYTES
@@ -143,6 +145,9 @@ Value	.long ?  ; literal handle or source slot
 Length	.long ?  ; list count or CAPTURE_LENGTH_UNAVAILABLE
 	.endstruct
 CAPTURE_LOCAL_BYTES = CaptureLocal.Length+4
+; SET_TEXT owns raw decoded text from this prefix through the record end.
+CAPTURE_TEXT_PREFIX_BYTES = CaptureLocal.Value
+CAPTURE_TEXT_CELL = 2
 LINKLIB_FIRST_TARGET = 128
 LINKLIB_TARGET_LIMIT = 255
 LibraryRecord	.struct

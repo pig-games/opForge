@@ -156,7 +156,7 @@ done
 	.bend  ; publishLocal
 
 	.pub
-; A0=scope. Allocate a private handle cell followed by its optional list count.
+; A0=scope. Allocate adjacent private handle, list count and node text cells.
 ; D0/CCR=status,D1=handle slot; other registers preserved.
 newLayoutSlot	.block
 	movem.l d2/a0-a1, -(sp)
@@ -167,6 +167,11 @@ newLayoutSlot	.block
 	bsr.w newLayoutCell
 	bne.w done
 	subq.l #1, d1
+	cmp.l d2, d1
+	bne.w bad
+	bsr.w newLayoutCell
+	bne.w done
+	subq.l #2, d1
 	cmp.l d2, d1
 	bne.w bad
 	moveq #0, d0

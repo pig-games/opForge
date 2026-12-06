@@ -140,6 +140,9 @@ PendingLocalCheck	.word ?
 PendingLocalLine	.word ?  ; authored initializer line
 PendingStructuredSplice	.long ?  ; private slot and candidate cursor
 PendingStructuredChoices	.long ?
+PendingTextReadCount	.word ?
+PendingTextReadLine	.word ?
+PendingTextReads	.res 32*2  ; base slots referenced by this authored row
 GeneratedGroupRecipes	.word ?  ; this open definition can generate a grouped actual
 GeneratedGroupReserved	.word ?
 PreparationDiagnostic	.long ?  ; text retained through preparation failure
@@ -436,6 +439,7 @@ begin	.block
 	clr.l Frame.PendingSplice(a5)
 	clr.l Frame.PendingLocal(a5)
 	clr.l Frame.PendingStructuredSplice(a5)
+	clr.w Frame.PendingTextReadCount(a5)
 	clr.w Frame.GeneratedGroupRecipes(a5)
 	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
@@ -1673,6 +1677,8 @@ expansionReady
 	tst.l Frame.PendingLocal(a5)
 	bne.w expansionPublished
 	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w expansionPublished
+	tst.w Frame.PendingTextReadCount(a5)
 	bne.w expansionPublished
 	tst.w Frame.SourcePending(a5)
 	bne.w expansionPublished  ; suspended include owns the next publication
@@ -4064,6 +4070,8 @@ nextExpansion	.block
 	bne.w nextDone
 	tst.l Frame.PendingStructuredSplice(a5)
 	bne.w nextDone
+	tst.w Frame.PendingTextReadCount(a5)
+	bne.w nextDone
 	tst.w Frame.SourcePending(a5)
 	bne.w nextDone
 	movea.l Frame.Scratch(a5), a6
@@ -4219,6 +4227,8 @@ prepareGenerated
 	tst.l Frame.PendingLocal(a5)
 	bne.w sourceSuspended
 	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w sourceSuspended
+	tst.w Frame.PendingTextReadCount(a5)
 	bne.w sourceSuspended
 	tst.w Frame.SourcePending(a5)
 	bne.w sourceSuspended

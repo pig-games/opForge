@@ -3,6 +3,14 @@
 
 //! Source map support for mapping expanded assembler lines back to origin files.
 
+/// Internal execution boundaries for lazily spliced caller-owned source.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StructuredScopeAction {
+    Capture(String),
+    Enter(String),
+    Leave,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SourceOrigin {
     pub file: Option<String>,
@@ -10,6 +18,7 @@ pub struct SourceOrigin {
     /// Internal scope scaffolding executes but has no physical listing row.
     generated: bool,
     macro_scope: bool,
+    structured_scope: Option<StructuredScopeAction>,
     /// Definition-site authority retained through include/macro expansion.
     pub binary_context: Option<crate::binary_resource::BinaryResourceContext>,
 }
@@ -21,6 +30,7 @@ impl SourceOrigin {
             line,
             generated: false,
             macro_scope: false,
+            structured_scope: None,
             binary_context: None,
         }
     }
@@ -43,6 +53,16 @@ impl SourceOrigin {
 
     pub fn is_macro_scope(&self) -> bool {
         self.macro_scope
+    }
+
+    pub fn with_structured_scope(mut self, action: StructuredScopeAction) -> Self {
+        self.generated = true;
+        self.structured_scope = Some(action);
+        self
+    }
+
+    pub fn structured_scope(&self) -> Option<&StructuredScopeAction> {
+        self.structured_scope.as_ref()
     }
 }
 

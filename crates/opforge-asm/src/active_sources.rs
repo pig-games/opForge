@@ -47,8 +47,17 @@ pub(crate) struct ActiveSources {
     pub(crate) captured_definitions: std::collections::HashSet<u32>,
     pub(crate) completed_modules: std::collections::HashSet<String>,
     pub(crate) macro_scope_depths: Vec<usize>,
+    pub(crate) structured_scopes: HashMap<(String, String), CapturedScope>,
+    pub(crate) suspended_structured_scopes: Vec<CapturedScope>,
     pub(crate) graph_probe: Option<crate::engine::AcquiredModuleGraph>,
     pub(crate) graph_replay_cursor: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapturedScope {
+    stack: opcore::scope::ScopeStack,
+    visibility: Vec<types::symbol::SymbolVisibility>,
+    macro_depths: Vec<usize>,
 }
 
 impl ActiveSources {
@@ -96,6 +105,76 @@ impl PreprocessFileLoader for AcquiredFile {
 }
 
 impl AsmLine<'_> {
+    /// Only generated origin metadata can switch caller scope; source text has
+    /// no directive that grants access to these saved lexical contexts.
+    pub(crate) fn apply_structured_scope(&mut self, line: u32) -> Result<bool, String> {
+        use types::source_map::StructuredScopeAction;
+        let action = self
+            .source_resources()
+            .and_then(|resources| resources.borrow().origin(line))
+            .and_then(|origin| origin.structured_scope().cloned());
+        let Some(action) = action else {
+            return Ok(false);
+        };
+        let key = |token| {
+            (
+                self.symbol_scope.module_active.clone().unwrap_or_default(),
+                token,
+            )
+        };
+        match action {
+            StructuredScopeAction::Capture(token) => {
+                self.active_sources.structured_scopes.insert(
+                    key(token),
+                    CapturedScope {
+                        stack: self.symbol_scope.scope_stack.clone(),
+                        visibility: self.symbol_scope.visibility_stack.clone(),
+                        macro_depths: self.active_sources.macro_scope_depths.clone(),
+                    },
+                );
+            }
+            StructuredScopeAction::Enter(token) => {
+                let mut caller = self
+                    .active_sources
+                    .structured_scopes
+                    .get(&key(token))
+                    .cloned()
+                    .ok_or("Missing captured caller scope for .splice")?;
+                caller
+                    .stack
+                    .preserve_anonymous_counter(&self.symbol_scope.scope_stack);
+                let suspended = CapturedScope {
+                    stack: std::mem::replace(&mut self.symbol_scope.scope_stack, caller.stack),
+                    visibility: std::mem::replace(
+                        &mut self.symbol_scope.visibility_stack,
+                        caller.visibility,
+                    ),
+                    macro_depths: std::mem::replace(
+                        &mut self.active_sources.macro_scope_depths,
+                        caller.macro_depths,
+                    ),
+                };
+                self.active_sources
+                    .suspended_structured_scopes
+                    .push(suspended);
+            }
+            StructuredScopeAction::Leave => {
+                let mut suspended = self
+                    .active_sources
+                    .suspended_structured_scopes
+                    .pop()
+                    .ok_or("Unmatched captured caller scope boundary")?;
+                suspended
+                    .stack
+                    .preserve_anonymous_counter(&self.symbol_scope.scope_stack);
+                self.symbol_scope.scope_stack = suspended.stack;
+                self.symbol_scope.visibility_stack = suspended.visibility;
+                self.active_sources.macro_scope_depths = suspended.macro_depths;
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn observe_acquired_graph_site(
         &mut self,
         line: u32,
@@ -310,11 +389,25 @@ impl AsmLine<'_> {
         }
     }
 
+    pub(crate) fn active_invocation_len(&self, lines: &[String]) -> Result<usize, String> {
+        match self
+            .active_sources
+            .processors
+            .get(&self.active_sources.current_module)
+        {
+            Some(processor) => processor
+                .instruction_list_call_len(lines)
+                .map_err(|err| err.message().to_string()),
+            None => Ok(1),
+        }
+    }
+
     pub(crate) fn expand_active_invocation(
         &mut self,
         line: u32,
-        source: &str,
+        call: &[String],
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
+        let source = call[0].as_str();
         if self.active_sources.seeds.is_empty() && self.active_sources.processors.is_empty() {
             return Ok(None);
         }
@@ -348,7 +441,17 @@ impl AsmLine<'_> {
                 .expand_output_prepare(source, line, origin)
                 .map_err(|err| err.message().to_string())?
         } else {
-            self.expand_acquired_lines(&[source.to_string()], &[origin])?
+            let mut origins = vec![origin];
+            let resources = resources.borrow();
+            for offset in 1..call.len() as u32 {
+                origins.push(
+                    resources
+                        .origin(line + offset)
+                        .unwrap_or_else(|| SourceOrigin::new(None, line + offset)),
+                );
+            }
+            drop(resources);
+            self.expand_acquired_lines(call, &origins)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);

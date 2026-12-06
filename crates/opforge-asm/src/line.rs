@@ -983,6 +983,8 @@ impl<'a> AsmLine<'a> {
     pub fn clear_scopes(&mut self) {
         self.active_sources.completed_modules.clear();
         self.active_sources.macro_scope_depths.clear();
+        self.active_sources.structured_scopes.clear();
+        self.active_sources.suspended_structured_scopes.clear();
         self.active_sources.graph_replay_cursor = 0;
         self.symbol_scope.scope_stack.clear();
         self.symbol_scope.visibility_stack.clear();

@@ -1,0 +1,34 @@
+; Experimental structured-body DSL. Produces data, not executable UI code.
+.cpu 68000
+.org 0
+
+EditorPane .macro title, InstructionList children
+    .byte 1, "EditorPane", 0, .title, 0, 0
+    .for child in .children
+        .splice .child
+    .endfor
+    .byte 0
+.endmacro
+
+Toolbar .macro InstructionList children
+    .byte 1, "Toolbar", 0, 0, 0
+    .for child in .children
+        .splice .child
+    .endfor
+    .byte 0
+.endmacro
+
+Button .macro title, handler
+    .byte 1, "Button", 0, .title, 0, .handler, 0, 0
+.endmacro
+
+Status .macro text
+    .byte 1, "Status", 0, .text, 0, 0, 0
+.endmacro
+
+    .byte "OFUI1"
+    .EditorPane "opForge IDE", children=.block
+        .Toolbar children=.Button "Build", "buildProject"
+        .Status "Ready"
+    .bend
+.end

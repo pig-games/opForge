@@ -1,0 +1,35 @@
+# Structured macro UI experiment
+
+This desktop-only example assembles nested macros into a conventional retained
+object tree, then renders that data as ANSI text. The renderer knows the binary
+record format, but does not read assembly source or contain a component tree.
+The `buildProject` handler is stored as a binding string; it is not executed.
+Typed body and splice syntax are experimental.
+
+From the repository root:
+
+```sh
+cargo build -p cli --bin opforge
+target/debug/opforge --bin /tmp/opforge-editor.bin examples/structured_ui/editor.asm
+python3 examples/structured_ui/render.py /tmp/opforge-editor.bin
+OPFORGE="$PWD/target/debug/opforge" python3 -m unittest discover -s examples/structured_ui -p 'test_demo.py'
+```
+
+The [saved terminal output](editor.txt) shows the result of rendering with `--plain`:
+
+```text
+EditorPane: opForge IDE
+  Toolbar
+    Button: Build [onClick=buildProject]
+  Status: Ready
+```
+
+The test assembles through the desktop CLI and asserts parent/child hierarchy,
+child order, button text and handler binding, status text, and ANSI output.
+No interactive terminal toolkit, build action, native renderer, or Native Amiga
+parity is exercised.
+
+The binary begins with ASCII `OFUI1`. Each node is byte `1`, followed by three
+NUL-terminated UTF-8 strings (kind, displayed text, handler). A byte `0` closes
+the current node. Nodes appear in preorder, so child order is preserved. The
+loader rejects malformed tags, incomplete trees, and multiple roots.

@@ -71,6 +71,20 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
             type_name: type_name.map(|value| value.to_string()),
         });
     }
+    for (index, param) in params.iter().enumerate() {
+        if param
+            .type_name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("InstructionList"))
+            && (index + 1 != params.len() || param.default.is_some())
+        {
+            return Err(MacroError::new(
+                "InstructionList must be the final macro parameter and cannot have a default",
+                Some(line_num),
+                None,
+            ));
+        }
+    }
     Ok(params)
 }
 

@@ -11,6 +11,9 @@ use std::collections::{HashMap, HashSet};
 mod macro_processor_args_subst;
 #[path = "macro_processor_definitions.rs"]
 mod macro_processor_definitions;
+#[path = "macro_processor_structured.rs"]
+mod macro_processor_structured;
+use macro_processor_structured::InstructionList;
 #[path = "macro_processor_directives.rs"]
 mod macro_processor_directives;
 #[cfg(test)]
@@ -19,8 +22,8 @@ mod macro_processor_statements;
 pub use macro_processor_args_subst::split_macro_arguments;
 use macro_processor_args_subst::{parse_macro_params, substitute_line};
 use macro_processor_definitions::{
-    build_macro_args, format_macro_block_start, parse_macro_def_line, parse_macro_end_line,
-    parse_macro_invocation, resolve_macro_lookup_key,
+    build_macro_args, format_macro_block_start, instruction_list_param, parse_macro_def_line,
+    parse_macro_end_line, parse_macro_invocation, resolve_macro_lookup_key,
 };
 #[cfg(test)]
 use macro_processor_directives::parse_statement_directive;
@@ -244,6 +247,7 @@ impl NativeStatementExport {
 
 #[derive(Debug, Clone)]
 pub struct MacroProcessor {
+    structured_lists: Vec<InstructionList>,
     runtime_streaming: bool,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
@@ -317,6 +321,7 @@ impl MacroProcessor {
     /// Make existing templates available in source order while execution owns
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {
+        self.structured_lists.clone_from(&seed.structured_lists);
         for (name, def) in &seed.macros {
             self.macros
                 .entry(name.clone())
@@ -340,6 +345,7 @@ impl MacroProcessor {
     }
     pub fn new() -> Self {
         Self {
+            structured_lists: Vec::new(),
             runtime_streaming: false,
             runtime_tail: false,
             macros: HashMap::new(),
@@ -725,6 +731,34 @@ impl MacroProcessor {
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
         self.expand_contextual(lines, origins, 0)
     }
+    pub fn is_structured_splice(source: &str) -> bool {
+        let (code, _) = crate::text_utils::split_comment(source);
+        code.split_whitespace()
+            .next()
+            .is_some_and(|head| head.eq_ignore_ascii_case(".splice"))
+    }
+
+    /// Number of source lines occupied by a typed list invocation.
+    pub fn instruction_list_call_len(&self, lines: &[String]) -> Result<usize, MacroError> {
+        let Some(line) = lines.first() else {
+            return Ok(0);
+        };
+        let (code, _) = crate::text_utils::split_comment(line);
+        let Some(inv) = parse_macro_invocation(code, &self.macros, &self.namespace_stack, 1)?
+        else {
+            return Ok(1);
+        };
+        let def = &self.macros[&inv.resolved_key];
+        if instruction_list_param(def)
+            .and_then(|slot| inv.args.get(slot))
+            .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
+        {
+            self.instruction_block_len(lines, 1)
+        } else {
+            Ok(1)
+        }
+    }
+
     fn expand_lines(&mut self, lines: &[String], depth: usize) -> Result<Vec<String>, MacroError> {
         self.expand_contextual(lines, &[], depth)
             .map(|(lines, _)| lines)
@@ -753,7 +787,11 @@ impl MacroProcessor {
         let mut skip_statement_body = false;
         let statement_hooks = self.statement_support.as_ref().map(|support| support.hooks);
 
+        let mut captured_until = 0;
         for (idx, line) in lines.iter().enumerate() {
+            if idx < captured_until {
+                continue;
+            }
             let line_num = idx as u32 + 1;
             let origin = origins
                 .get(idx)
@@ -926,7 +964,23 @@ impl MacroProcessor {
                 continue;
             }
 
-            if let Some(inv) =
+            if Self::is_structured_splice(code) {
+                // Only active traversal knows whether an enclosing conditional
+                // selects this splice. Keep subsequent source in lexical order.
+                if !self.runtime_streaming {
+                    self.runtime_tail = true;
+                    out.push(line.clone());
+                    out_origins.push(origin);
+                    continue;
+                }
+                if let Some((spliced, spliced_origins)) = self.splice_instruction_list(code)? {
+                    out.extend(spliced);
+                    out_origins.extend(spliced_origins);
+                    continue;
+                }
+            }
+
+            if let Some(mut inv) =
                 parse_macro_invocation(code, &self.macros, &self.namespace_stack, line_num)?
             {
                 let def = self
@@ -934,9 +988,44 @@ impl MacroProcessor {
                     .get(&inv.resolved_key)
                     .cloned()
                     .ok_or_else(|| MacroError::new("Unknown macro", Some(line_num), Some(1)))?;
+                let mut structured_capture = None;
+                if let Some(slot) = instruction_list_param(&def) {
+                    let source = inv.args.get(slot).cloned().unwrap_or_default();
+                    let (captured, captured_origins) =
+                        if source.trim().eq_ignore_ascii_case(".block") {
+                            let length = self.instruction_block_len(&lines[idx..], line_num)?;
+                            captured_until = idx + length;
+                            let body = lines[idx + 1..idx + length - 1].to_vec();
+                            let body_origins = (idx + 1..idx + length - 1)
+                                .map(|index| {
+                                    origins.get(index).cloned().unwrap_or_else(|| {
+                                        types::source_map::SourceOrigin::new(None, index as u32 + 1)
+                                    })
+                                })
+                                .collect();
+                            (body, body_origins)
+                        } else if source.trim().is_empty() {
+                            (Vec::new(), Vec::new())
+                        } else {
+                            (vec![format!("    {source}")], vec![origin.clone()])
+                        };
+                    let previous_list_count = self.structured_lists.len();
+                    let handle = self.capture_instruction_list(captured, captured_origins)?;
+                    inv.args.resize(slot + 1, String::new());
+                    if self.structured_lists.len() != previous_list_count {
+                        structured_capture = Some(handle.clone());
+                    }
+                    inv.args[slot] = handle;
+                }
                 let args = build_macro_args(&def, &inv);
                 let mut expanded = Vec::new();
                 let mut expanded_origins = Vec::new();
+                if let Some(handle) = structured_capture {
+                    expanded.push(String::new());
+                    expanded_origins.push(origin.clone().with_structured_scope(
+                        types::source_map::StructuredScopeAction::Capture(handle),
+                    ));
+                }
                 if def.wrap_scope {
                     expanded.push(format_macro_block_start(&inv));
                     expanded_origins.push(origin.clone().with_macro_scope());
@@ -966,6 +1055,11 @@ impl MacroProcessor {
                         expanded_origins.push(origin.clone());
                     }
                 }
+                let (expanded, expanded_origins) = if instruction_list_param(&def).is_some() {
+                    self.expand_structured_body(&expanded, &expanded_origins)?
+                } else {
+                    (expanded, expanded_origins)
+                };
                 let (nested, nested_origins) = if self.runtime_streaming {
                     (expanded, expanded_origins)
                 } else {
@@ -1021,9 +1115,83 @@ impl MacroProcessor {
     }
 }
 
+impl MacroProcessor {
+    /// Classify structural delimiters by statement/formal meaning, never suffix.
+    fn instruction_block_delta(&self, code: &str, line_num: u32) -> Result<i32, MacroError> {
+        let (_, offset, _) = macro_processor_args_subst::parse_label(code);
+        let statement = code[offset..].trim();
+        if statement.eq_ignore_ascii_case(".block") {
+            return Ok(1);
+        }
+        if statement.eq_ignore_ascii_case(".bend") || statement.eq_ignore_ascii_case(".endblock") {
+            return Ok(-1);
+        }
+        if let Some(inv) =
+            parse_macro_invocation(code, &self.macros, &self.namespace_stack, line_num)?
+        {
+            if instruction_list_param(&self.macros[&inv.resolved_key])
+                .and_then(|slot| inv.args.get(slot))
+                .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
+            {
+                return Ok(1);
+            }
+        }
+        Ok(0)
+    }
+
+    fn instruction_block_len(&self, lines: &[String], line_num: u32) -> Result<usize, MacroError> {
+        let mut nesting = 1i32;
+        for (index, line) in lines.iter().enumerate().skip(1) {
+            let (code, _) = crate::text_utils::split_comment(line);
+            nesting += self.instruction_block_delta(code, line_num + index as u32)?;
+            if nesting == 0 {
+                return Ok(index + 1);
+            }
+        }
+        Err(MacroError::new(
+            "Missing .bend for captured InstructionList block",
+            Some(line_num),
+            Some(1),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CompileTimeVisibility, MacroProcessor};
+
+    #[test]
+    fn captured_block_symbols_do_not_open_nested_blocks() {
+        let mut mp = MacroProcessor::new();
+        mp.expand(&[
+            "CAP .macro InstructionList content".into(),
+            ".endmacro".into(),
+            "SCALAR .macro value".into(),
+            ".endmacro".into(),
+        ])
+        .unwrap();
+        let source = [
+            ".CAP content=.block",
+            "    .byte foo.block",
+            "    .SCALAR .block",
+            ".bend",
+        ]
+        .map(str::to_string);
+        assert_eq!(mp.instruction_list_call_len(&source).unwrap(), 4);
+        // Grouping must see three immediate nodes, rather than swallowing the tail.
+        let body = ["    .byte foo.block", "    .SCALAR .block", "    .byte 9"].map(str::to_string);
+        let origins = (1..=3)
+            .map(|line| types::source_map::SourceOrigin::new(None, line))
+            .collect();
+        let token = mp.capture_instruction_list(body.to_vec(), origins).unwrap();
+        let (lines, _) = mp
+            .expand_structured_body(
+                &[format!(".byte .len({token})")],
+                &[types::source_map::SourceOrigin::new(None, 1)],
+            )
+            .unwrap();
+        assert_eq!(lines, vec![".byte 3"]);
+    }
 
     #[test]
     fn visibility_index_tracks_public_and_private_macros() {

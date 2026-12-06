@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::{fs, process::Command};
+
+fn assemble(source: &str) -> Vec<u8> {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("input.asm"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(directory.path())
+        .env_remove("OPFORGE_OPASM_PACKAGE")
+        .env_remove("OPFORGE_CPU")
+        .args(["--cpu", "68000", "-i", "input.asm", "--bin", "output.bin"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::read(directory.path().join("output.bin")).unwrap()
+}
+
+const ITERATE: &str = "ITERATE .macro InstructionList content\n    .byte .len(.content)\n    .for instruction in .content\n        .splice .instruction\n    .endfor\n.endmacro\n";
+
+#[test]
+fn empty_inline_and_block_bodies_have_ordered_list_semantics() {
+    assert_eq!(
+        assemble(&format!(
+            "{ITERATE}    .ITERATE content=.block\n    .bend\n"
+        )),
+        [0]
+    );
+    let inline = assemble(&format!("{ITERATE}    .ITERATE move.l d0,d1\n"));
+    let block = assemble(&format!(
+        "{ITERATE}    .ITERATE content=.block\n        move.l d0,d1\n    .bend\n"
+    ));
+    assert_eq!(inline, [1, 0x22, 0x00]);
+    assert_eq!(inline, block);
+}
+
+#[test]
+fn nested_child_keeps_its_comma_arguments_and_separate_body() {
+    let fixture = include_str!("fixtures/structured_body/nested.asm");
+    assert_eq!(assemble(fixture), [1, 3, 7, 1, 0x22, 0x00]);
+    let inline = fixture.replace(
+        "    .PARENT content=.block\n        .CHILD 3, 7, move.l d0,d1\n    .bend",
+        "    .PARENT .CHILD 3, 7, move.l d0,d1",
+    );
+    assert_eq!(assemble(&inline), [1, 3, 7, 1, 0x22, 0x00]);
+}
+
+#[test]
+fn inspecting_and_skipping_a_child_does_not_execute_it() {
+    assert_eq!(
+        assemble(include_str!("fixtures/structured_body/inspect.asm")),
+        [2, 1, 2]
+    );
+}
+
+#[test]
+fn scalar_macros_and_standalone_block_scopes_still_work() {
+    assert_eq!(assemble("PAIR .macro first, second=7\n .byte .first,.second\n.endmacro\nSCOPE .block\nVALUE .const 9\n.bend\n .PAIR 3\n .byte SCOPE.VALUE\n"), [3, 7, 9]);
+}
+
+#[test]
+fn a_spliced_instruction_reports_its_caller_source_line() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = "EMIT .macro InstructionList content\n .splice .content\n.endmacro\n\n .EMIT content=.block\n .byte missing_caller_symbol\n .bend\n";
+    fs::write(directory.path().join("input.asm"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(directory.path())
+        .env_remove("OPFORGE_OPASM_PACKAGE")
+        .env_remove("OPFORGE_CPU")
+        .env("NO_COLOR", "1")
+        .args([
+            "--cpu",
+            "68000",
+            "--diagnostics-style",
+            "classic",
+            "-i",
+            "input.asm",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "undefined caller symbol unexpectedly assembled"
+    );
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        diagnostics.contains("6 |  .byte missing_caller_symbol"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
+fn included_source_captures_a_nested_child_block() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("input.asm"),
+        format!(
+            ".include \"{}\"\n",
+            directory.path().join("child.inc").display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("child.inc"),
+        include_str!("fixtures/structured_body/nested.asm"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(directory.path())
+        .env_remove("OPFORGE_OPASM_PACKAGE")
+        .env_remove("OPFORGE_CPU")
+        .args(["--cpu", "68000", "-i"])
+        .arg(directory.path().join("input.asm"))
+        .args(["--bin", "output.bin"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(
+        fs::read(directory.path().join("output.bin")).unwrap(),
+        [1, 3, 7, 1, 0x22, 0x00]
+    );
+}
+
+#[test]
+fn conditional_splice_skips_a_recursive_child_without_expanding_it() {
+    let source = "RECURSE .macro first, second, InstructionList content\n .RECURSE .first, .second, .content\n.endmacro\nSELECT .macro InstructionList content\n .for child in .content\n  .if .child.mnemonic == \"move.l\"\n   .splice .child\n  .endif\n .endfor\n.endmacro\n .SELECT content=.block\n  .RECURSE 3, 7, move.l d0,d1\n  move.l d0,d1\n .bend\n";
+    assert_eq!(assemble(source), [0x22, 0x00]);
+}
+
+#[test]
+fn forwarding_a_list_retains_the_original_caller_scope() {
+    let source = "EMIT .macro InstructionList content\nVALUE .const 23\n .splice .content\n.endmacro\nFORWARD .macro InstructionList content\nVALUE .const 19\n .EMIT .content\n .for child in .content\n  .splice .child\n .endfor\n.endmacro\nCALLER .block\nVALUE .const 42\n .FORWARD content=.block\n  .byte VALUE\n .bend\n .byte VALUE\n.bend\n";
+    assert_eq!(assemble(source), [42, 42, 42]);
+}

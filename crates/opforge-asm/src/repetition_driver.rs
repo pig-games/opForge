@@ -122,6 +122,20 @@ fn execute_lines_with_base<C: RepetitionPass>(
             .unwrap_or(u32::MAX.saturating_sub(1))
             .saturating_add(first_line);
         let src = &lines[idx];
+        if source_mode && src.is_empty() && !asm_line.cond_stack.skipping() {
+            match asm_line.apply_structured_scope(line_num) {
+                Ok(true) => {
+                    idx += 1;
+                    continue;
+                }
+                Ok(false) => {}
+                Err(message) => {
+                    emit_source_error(ctx, asm_line, line_num, src, &message, lines)?;
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
         if source_mode {
             let directive = opcore::preprocess::parse_asm_directive_name(src);
             if directive
@@ -221,7 +235,9 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
             let include_target = opcore::preprocess::parse_include_target_from_source_line(src);
-            if include_target.is_some() {
+            if include_target.is_some()
+                || opcore::macro_processor::MacroProcessor::is_structured_splice(src)
+            {
                 asm_line.begin_source_execution();
             }
             if include_target.is_some()
@@ -238,6 +254,19 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
 
+            let call_len = match asm_line.active_invocation_len(&lines[idx..end_idx_exclusive]) {
+                Ok(len) => len,
+                Err(message) if !asm_line.cond_stack.skipping() => {
+                    emit_source_error(ctx, asm_line, line_num, src, &message, lines)?;
+                    idx += 1;
+                    continue;
+                }
+                Err(_) => 1,
+            };
+            if call_len > 1 && asm_line.cond_stack.skipping() {
+                idx += call_len;
+                continue;
+            }
             if !asm_line.cond_stack.skipping() {
                 let expanded = if let Some(filename) = include_target {
                     asm_line
@@ -245,7 +274,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line
-                        .expand_active_invocation(line_num, src)
+                        .expand_active_invocation(line_num, &lines[idx..idx + call_len])
                         .map(|source| (None, source))
                         .map_err(SourceAcquisitionError::from)
                 };
@@ -291,17 +320,17 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             asm_line.active_sources.include_stack.pop();
                         }
                         result?;
-                        idx += 1;
+                        idx += call_len;
                         continue;
                     }
                     Err(SourceAcquisitionError::Message(message)) => {
                         emit_source_error(ctx, asm_line, line_num, src, &message, lines)?;
-                        idx += 1;
+                        idx += call_len;
                         continue;
                     }
                     Err(SourceAcquisitionError::Diagnostic(diagnostic)) => {
                         ctx.emit_error(*diagnostic, lines)?;
-                        idx += 1;
+                        idx += call_len;
                         continue;
                     }
                     Ok((_, None)) => {}

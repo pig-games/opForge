@@ -1825,6 +1825,35 @@ OUTER .macro suffix,value
 
 The expanded name uses ordinary macro scope lookup and import visibility.
 
+#### Experimental desktop assembler support for instruction lists
+
+A final parameter declared `InstructionList children` captures an ordered list
+of immediate source statements. The capture takes the rest of the call, so
+write scalar arguments first. An inline instruction keeps its operand commas.
+Use `children=.block` and close with `.bend` for zero or more statements.
+
+```asm
+EMIT .macro InstructionList children
+    .for child in .children
+        .splice .child
+    .endfor
+.endmacro
+
+    .EMIT move.l d0,d1
+    .EMIT children=.block
+        move.l d0,d1
+    .bend
+```
+
+Each call above emits one instruction. An empty block iterates zero times.
+Use `.len(.children)` to inspect the count and `.child.mnemonic` or
+`.child.text` to inspect a node during iteration. A nested macro invocation
+occupies one node. Inspection emits no source. An active `.splice .child`
+or `.splice .children` replays the captured source in caller scope.
+
+The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
+object tree with nested macros and a button handler binding.
+
 ### 4.3 Segment macros
 
 `.segment` defines a macro that expands inline without an implicit

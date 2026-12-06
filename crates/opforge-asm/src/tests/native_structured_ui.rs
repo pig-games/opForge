@@ -641,11 +641,12 @@ LATER .const {flag}
 }
 
 fn long_layout_text_fixtures() -> Vec<Case> {
-    let source = |flag: u8, text: &str, body: &str| {
+    let source = |flag: u8, text: &str, declarations: &str, body: &str| {
         format!(
-            r#".cpu 68000
+            r#".module main
+.cpu 68000
 .org 0
-EMIT .macro enabled, InstructionList children
+{declarations}EMIT .macro enabled, InstructionList children
     .var selected
     .for child in .children
         .match .child.mnemonic
@@ -665,15 +666,17 @@ EMIT .macro enabled, InstructionList children
         .Short 2
     .bend
 LATER .const {flag}
+.endmodule
 .end
 "#
         )
     };
     let text_at_length = |length: usize| {
         let mut text = r#".Long  "a; b", "say \"hi\"", "#.to_string();
-        let spelling = "CapturedOperand_".repeat(6);
+        // Long authored operands pack into small name tokens on Amiga.
+        let spelling = "CapturedOperand_".repeat(15);
         while length - text.len() > spelling.len() {
-            text.push_str(&spelling[..72]);
+            text.push_str(&spelling[..224]);
             text.push_str(", ");
         }
         text.push_str(&spelling[..length - text.len()]);
@@ -685,19 +688,19 @@ LATER .const {flag}
         Some(bytes)
     };
     let mut cases = Vec::new();
-    for length in [244, 245, 248, 249, 488, 600, 1000] {
+    for length in [244, 245, 248, 249, 488, 600, 1000, 4000] {
         let text = text_at_length(length);
         assert_eq!(text.len(), length);
         cases.push(fixture(
             &format!("structured-layout-text-length-{length}"),
-            source(1, &text, "    .byte .selected.text,0\n"),
+            source(1, &text, "", "    .byte .selected.text,0\n"),
             terminated(&text),
         ));
     }
     let text = text_at_length(600);
     cases.push(fixture(
         "structured-layout-text-long-forward-false",
-        source(0, &text, "    .byte .selected.text,0\n"),
+        source(0, &text, "", "    .byte .selected.text,0\n"),
         terminated(".Short 2"),
     ));
     cases.push(fixture(
@@ -705,9 +708,37 @@ LATER .const {flag}
         source(
             1,
             &text,
+            "",
             "    .let saved = .selected\n    .for child in .children\n        .assign selected = .child\n    .endfor\n    .text .saved.text\n    .byte 0,.selected.text,0\n",
         ),
         terminated(&format!("{text}\0.Short 2")),
+    ));
+    let prefix = text_at_length(1500);
+    let text = format!("{prefix}|tail");
+    cases.push(fixture(
+        "structured-layout-text-long-string-list",
+        source(1, &text, "", "    .text .split(.selected.text, \"|\")[0]\n"),
+        Some(prefix.into_bytes()),
+    ));
+    cases.push(fixture(
+        "structured-layout-text-long-list",
+        source(
+            1,
+            &text,
+            "",
+            "spelling .var .selected.text\nsizes .var { .len(spelling), 17 }\n    .word sizes[0],sizes[1],.len(sizes)\n",
+        ),
+        Some(vec![0x05, 0xe1, 0, 17, 0, 2]),
+    ));
+    cases.push(fixture(
+        "structured-layout-text-long-struct",
+        source(
+            1,
+            &text,
+            "Measure .struct\nsize .word ?\ntag .byte ?\n.endstruct\n",
+            "spelling .var .selected.text\nmetric .var main.Measure{size:.len(spelling),tag:7}\n    .word metric.size\n    .byte metric.tag\n",
+        ),
+        Some(vec![0x05, 0xe1, 7]),
     ));
     cases
 }

@@ -1634,7 +1634,7 @@ impl Default for TokenizerVmLimits {
         Self {
             max_steps_per_line: 2048,
             max_tokens_per_line: 256,
-            max_lexeme_bytes: 1024,
+            max_lexeme_bytes: 4096,
             max_errors_per_line: 16,
         }
     }

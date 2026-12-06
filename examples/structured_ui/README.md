@@ -107,7 +107,9 @@ cargo test -p asm native_structured_layout_text_fs_uae -- --ignored --nocapture 
 ```
 
 The long-text comparison checks byte-exact results across prepared record
-boundaries, including a 1000-byte node selected by a forward flag:
+boundaries, including a 4000-byte node selected by a forward flag. It also
+checks splitting long selected text into a string list and storing its measured
+length in a numeric list and a struct:
 
 ```sh
 cargo test -p asm native_structured_long_layout_text_fs_uae -- --ignored --nocapture --test-threads=1

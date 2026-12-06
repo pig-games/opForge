@@ -132,7 +132,7 @@ impl RuntimeBudgetProfile {
                 max_parser_vm_program_bytes: 256,
                 max_tokenizer_steps_per_line: 4096,
                 max_tokenizer_tokens_per_line: 256,
-                max_tokenizer_lexeme_bytes: 1024,
+                max_tokenizer_lexeme_bytes: TokenizerVmLimits::default().max_lexeme_bytes,
                 max_tokenizer_errors_per_line: 16,
             },
             Self::RetroConstrained => RuntimeBudgetLimits {

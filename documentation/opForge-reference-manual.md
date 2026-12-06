@@ -1942,7 +1942,10 @@ that list on entry and visits its children in source order. Inside the loop,
 a node into a local, `.selected.text` reads that node directly. The text can
 span multiple prepared records and follows the usual Native source-line limit
 of 4096 bytes. An alias declared with `.let saved = .selected` keeps the
-selected text across later assignments to `selected`.
+selected text across later assignments to `selected`. The default desktop
+tokenizer allows 4096 lexeme bytes per line, including strings emitted from
+captured text. The retro profile and packages with lower budgets apply their
+own limits.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

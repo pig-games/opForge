@@ -1914,22 +1914,21 @@ block executes its body only when the condition is false. Use
 `.error "message"` reports the quoted message as an assembly error
 when its statement executes.
 
-The experimental Native Amiga assembler supports instruction-list captures and
-`.let`, `.var`, and `.assign` in branches selected during source preparation.
-Assigning to a `.let` is an error even in an inactive branch with a known
-condition.
+The experimental Native Amiga assembler supports instruction-list captures,
+`.let`, `.var`, and `.assign`. Assigning to a `.let` is an error even in
+an inactive branch with a known condition.
 
 Use `.len(.children)` for the immediate node count and `.for child in .children`
 to visit nodes in source order. `.child.mnemonic` preserves the mnemonic's
 spelling for string comparison in `.match`. Inspection leaves a child
 unexpanded. An explicit `.splice` of the child or an alias replays in the
 original caller scope.
-Native supports `.iflet`, `.guardlet`, and `.guard .isset(toolbar)` when the
-branch can be selected during source preparation. The optional binding
-directives bind immutable aliases to the original capture. A presence guard
-checks whether a binding holds a capture. An empty captured instruction list
-is present. Macro locals in retained layout conditions still require desktop
-assembly.
+Native supports `.iflet`, `.guardlet`, and `.guard .isset(toolbar)`. A capture
+assignment can depend on a branch resolved during layout, such as `.if` using
+a flag defined after the macro call. A following optional binding snapshots the
+selected capture, and `.splice` replays it in its original caller scope.
+An empty captured instruction list is present. Native inspection and structured
+iteration require a capture known during source preparation.
 
 The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
 object tree with nested macros and a button handler binding.

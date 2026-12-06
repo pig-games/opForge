@@ -1007,10 +1007,10 @@ repetitionPass
 	moveq #branches.POLICY_OWNED, d0
 	cmpi.w #2, d7
 	beq.w strictBranches
-	; A frozen stream can finish recording the labels needed by a match operand.
+	; A frozen stream can finish recording labels needed by branch operands.
 	tst.w Session+session.State.Growing
 	bne.w branchPass
-	moveq #branches.POLICY_MATCH_REPLAY, d0
+	moveq #branches.POLICY_LAYOUT_REPLAY, d0
 	bra.w branchPass
 strictBranches
 	moveq #branches.POLICY_STRICT, d0
@@ -2268,10 +2268,12 @@ stateReady
 	move.w #1, BranchChanged
 	bra.w ok
 errorDirective
-	; Branch/repetition selection precedes statement execution. Only an active
-	; error reaches here; validate one literal before retaining its decoded bytes.
+	; Sizing may visit a provisional branch before a forward selector settles.
+	; Report the authored error during the final, strict traversal.
 	jsr payloads.errorLiteral
 	bne.w bad
+	cmpi.w #1, pkg.Context.Pass(a2)
+	beq.w ok
 	lea ErrorMessage, a4
 	move.l d1, d2
 copyError

@@ -693,6 +693,8 @@ drain	.block
 	movea.l a0, a6
 published
 	movea.l State.Front(a6), a0
+	bsr.w publishStructuredLocal
+	bne.w bad
 	tst.l State.Listing(a6)
 	beq.w credits
 	tst.l State.AuthoredTail(a6)
@@ -723,6 +725,12 @@ extent
 	; This extent is authored even when no iteration visits the include.
 	move.l #1, State.AuthoredTail(a6)
 pendingSource
+	tst.l frontend.Frame.PendingStructuredSplice(a0)
+	beq.w ordinarySplice
+	bsr.w spliceStructuredLocal
+	bne.w bad
+	bra.w expansion
+ordinarySplice
 	move.l frontend.Frame.PendingSplice(a0), d1
 	beq.w pendingInclude
 	clr.l frontend.Frame.PendingSplice(a0)

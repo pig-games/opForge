@@ -1633,6 +1633,9 @@ pub(crate) fn load_module_graph_contextual(
         if expanded
             .iter()
             .any(|line| AsmMacroProcessor::needs_active_source(line))
+            || expanded_origins
+                .iter()
+                .any(|origin| origin.structured_scope().is_some())
         {
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }

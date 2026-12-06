@@ -185,9 +185,13 @@ impl AsmLine<'_> {
                 let value = self
                     .active_sources
                     .structured_value(&value)
-                    .ok_or("Structured macro local is unset")?
-                    .to_string();
-                self.active_sources.set_structured_local(id, Some(value));
+                    .map(str::to_string);
+                // Sizing can visit a provisional branch before its selector is
+                // defined. The final traversal still requires a present value.
+                if value.is_none() && self.pass_number() != 1 {
+                    return Err("Structured macro local is unset".into());
+                }
+                self.active_sources.set_structured_local(id, value);
             }
             StructuredScopeAction::BindLocal { .. }
             | StructuredScopeAction::GuardPresent(_)
@@ -503,10 +507,17 @@ impl AsmLine<'_> {
         }
         let resolved_splice = match origin.structured_scope() {
             Some(StructuredScopeAction::SpliceLocal(id)) => {
-                let handle = self
-                    .active_sources
-                    .structured_local(*id)
-                    .ok_or("Cannot splice an unset structured macro local")?;
+                let Some(handle) = self.active_sources.structured_local(*id) else {
+                    // A forward selector can leave the slot provisionally
+                    // unset while sizing. Replay after layout resolves it.
+                    if self.pass_number() == 1 {
+                        return Ok(Some(Arc::new(RuntimeSource {
+                            lines: Vec::new(),
+                            first_line: line,
+                        })));
+                    }
+                    return Err("Cannot splice an unset structured macro local".into());
+                };
                 Some([format!(".splice {handle}")])
             }
             _ => None,

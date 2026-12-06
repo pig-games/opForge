@@ -57,6 +57,7 @@ Inverse	.word ?  ; current scalar guard inverts successful truth
 LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
 InspectedOperand	.word ?  ; this frontend record materialized a mnemonic string
 OptionalTruth	.word ?  ; zero ordinary, one false, two true
+LayoutOptional	.word ?  ; rewritten optional opener reads an execution slot
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -89,6 +90,7 @@ begin	.block
 reset	.block
 	clr.w State.InspectedOperand(a0)
 	clr.w State.OptionalTruth(a0)
+	clr.w State.LayoutOptional(a0)
 	clr.w State.LocalBoundary(a0)
 	clr.w State.Depth(a0)
 	clr.w State.Deferred(a0)
@@ -181,6 +183,8 @@ line	.block
 	clr.w State.LocalBoundary(a4)
 	tst.w State.OptionalTruth(a4)
 	bne.w openOptional
+	tst.w State.LayoutOptional(a4)
+	bne.w deferredPolicy
 	; An active loop retains expression conditionals for replay. Outer static
 	; inactive regions still use normal preparation filtering.
 	tst.w State.Active(a4)
@@ -275,6 +279,7 @@ deferredMatchArm
 	cmpi.w #branches.DEFAULT, d1
 	bne.w bad
 deferredArm
+	bsr.w recordLocalBoundary
 	tst.b DeferredSlot.ElseSeen(a2)
 	bne.w bad
 	cmpi.w #branches.DEFAULT, d1
@@ -311,6 +316,7 @@ deferredKindReady
 	addq.w #1, State.Deferred(a4)
 	bra.w deferredReady
 deferEndif
+	bsr.w recordLocalBoundary
 	tst.w State.Deferred(a4)
 	beq.w bad
 	move.w layout.State.LoopDepth(a6), d0
@@ -543,7 +549,7 @@ matchArm
 	bne.w bad
 	tst.b Slot.ElseSeen(a2)
 	bne.w bad
-	move.w State.Depth(a4), State.LocalBoundary(a4)
+	bsr.w recordLocalBoundary
 	moveq #0, d0
 	move.b Slot.Parent(a2), d0
 	move.w d0, State.LabelParent(a4)
@@ -777,7 +783,7 @@ branchLine
 	move.w d0, State.LabelParent(a4)
 	cmpi.b #MATCH_KIND, Slot.Kind(a2)
 	beq.w bad
-	move.w State.Depth(a4), State.LocalBoundary(a4)
+	bsr.w recordLocalBoundary
 	move.b (a5), d0
 	addq.w #1, d0
 	cmp.w State.OperandOffset(a4), d0
@@ -872,7 +878,7 @@ closeFrame
 	moveq #0, d2
 	move.w State.Depth(a4), d2
 	beq.w bad
-	move.w d2, State.LocalBoundary(a4)
+	bsr.w recordLocalBoundary
 	subq.w #1, State.Depth(a4)
 	move.w State.Depth(a4), d0
 	cmp.w State.Uncertain(a4), d0
@@ -1005,6 +1011,56 @@ sameMnemonic	.block
 	movem.l (sp)+, d1-d2/a0
 	rts
 	.bend  ; sameMnemonic
+
+recordLocalBoundary	.block
+	move.w State.Depth(a4), State.LocalBoundary(a4)
+	move.w d0, -(sp)
+	move.w State.Deferred(a4), d0
+	add.w d0, State.LocalBoundary(a4)
+	move.w (sp)+, d0
+	rts
+	.bend  ; recordLocalBoundary
+
+	.pub
+; A0=conditional state,D0=current loop depth. Open a retained replay envelope.
+; D0/CCR=status; other registers preserved. No expression effects run here.
+enterStructuredReplay	.block
+	movem.l d1/a1, -(sp)
+	moveq #0, d1
+	move.w State.Deferred(a0), d1
+	cmpi.w #LIMIT, d1
+	bhs.w bad
+	lsl.w #DEFERRED_SLOT_SHIFT, d1
+	lea DEFERRED_SLOTS(a0), a1
+	adda.w d1, a1
+	clr.b DeferredSlot.ElseSeen(a1)
+	move.b #branches.IF, DeferredSlot.Kind(a1)
+	move.w d0, DeferredSlot.LoopDepth(a1)
+	move.w State.Depth(a0), DeferredSlot.PreparationDepth(a1)
+	addq.w #1, State.Deferred(a0)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a1
+	tst.l d0
+	rts
+	.bend  ; enterStructuredReplay
+
+; A0=conditional state. Leave the generated replay envelope.
+; D0/CCR=status; other registers preserved.
+leaveStructuredReplay	.block
+	tst.w State.Deferred(a0)
+	beq.w bad
+	subq.w #1, State.Deferred(a0)
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; leaveStructuredReplay
+	.priv
 
 ; A5=conditional writer record,A6=scope,A4=conditional state. Use the shared
 ; expression evaluator in both modes; only static discovery converts failure

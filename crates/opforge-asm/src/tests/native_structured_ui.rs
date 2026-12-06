@@ -526,6 +526,83 @@ fn isset_guard_fixtures() -> Vec<Case> {
     ]
 }
 
+fn deferred_binding_fixtures() -> Vec<Case> {
+    let source = |calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected\n    .if .enabled\n        .assign selected = .content\n    .endif\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+        )
+    };
+    let candidate_source = |calls: &str| {
+        format!(
+            ".cpu 68000\n.org 0\nNode .macro value\n    .byte .value\n.endmacro\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected = .content\n    .for child in .content\n        .if .enabled\n            .assign selected = .child\n        .else\n            .assign selected = .content\n        .endif\n    .endfor\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+        )
+    };
+    vec![
+        fixture(
+            "structured-deferred-assign-guardlet-set",
+            source(
+                "CALLER .block\nVALUE .const 7\n    .EMIT enabled=LATER, content=.byte VALUE\n.bend\nLATER .const 1\n",
+            ),
+            Some(vec![7, 99]),
+        ),
+        fixture(
+            "structured-deferred-assign-guardlet-unset",
+            source(
+                "CALLER .block\nVALUE .const 7\n    .EMIT enabled=LATER, content=.byte VALUE\n.bend\nLATER .const 0\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-deferred-assign-guardlet-repeated",
+            source(
+                "FIRST .block\nVALUE .const 7\n    .EMIT enabled=LATER, content=.byte VALUE\n.bend\nSECOND .block\nVALUE .const 8\n    .EMIT enabled=LATER, content=.byte VALUE\n.bend\nLATER .const 1\n",
+            ),
+            Some(vec![7, 99, 8, 99]),
+        ),
+        fixture(
+            "structured-deferred-assign-guardlet-fresh-local",
+            source(
+                "CALLER .block\nVALUE .const 7\n    .EMIT enabled=SET_LATER, content=.byte VALUE\n    .EMIT enabled=UNSET_LATER, content=.byte VALUE\n.bend\nSET_LATER .const 1\nUNSET_LATER .const 0\n",
+            ),
+            None,
+        ),
+        fixture(
+            "structured-deferred-assign-guardlet-candidates",
+            candidate_source(
+                "FIRST .block\nVALUE .const 7\n    .EMIT enabled=CHOOSE_LIST, content=.block\n        .Node VALUE\n        .Node VALUE+1\n    .bend\n.bend\nSECOND .block\nVALUE .const 17\n    .EMIT enabled=CHOOSE_NODE, content=.block\n        .Node VALUE\n        .Node VALUE+1\n    .bend\n.bend\nCHOOSE_LIST .const 0\nCHOOSE_NODE .const 1\n",
+            ),
+            Some(vec![7, 8, 99, 18, 99]),
+        ),
+        fixture(
+            "structured-deferred-assign-guardlet-label-selector",
+            candidate_source(
+                "CALLER .block\nVALUE .const 7\n    .EMIT enabled=FLAG_END-FLAG_BEGIN, content=.block\n        .Node VALUE\n        .Node VALUE+1\n    .bend\n.bend\nFLAG_BEGIN .byte 0\nFLAG_END\n",
+            ),
+            Some(vec![8, 99, 0]),
+        ),
+        fixture(
+            "structured-deferred-assign-unset-source",
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .var selected\n    .var missing\n    .if LATER\n        .assign selected = .missing\n    .endif\n    .byte 1\n.endmacro\n    .EMIT .byte 7\nLATER .const 1\n.end\n",
+            None,
+        ),
+        fixture(
+            "structured-deferred-presence-iflet",
+            source(
+                "CALLER .block\nVALUE .const 7\n    .EMIT enabled=LATER, content=.byte VALUE\n.bend\nLATER .const 1\n",
+            )
+            .replace(
+                "    .guardlet saved = .selected\n",
+                "    .guard .isset(selected)\n",
+            )
+            .replace(
+                "    .splice saved\n",
+                "    .iflet saved = .selected\n        .splice saved\n    .else\n        .error \"forward-selected capture required\"\n    .endif\n",
+            ),
+            Some(vec![7, 99]),
+        ),
+    ]
+}
+
 fn fixtures(dir: &Path) -> Vec<Case> {
     let expected = oracle(dir, EDITOR).expect("desktop EditorPane oracle");
     let missing_toolbar = EDITOR.replacen(TOOLBAR_CALL, "", 1);
@@ -547,6 +624,7 @@ fn fixtures(dir: &Path) -> Vec<Case> {
     cases.extend(inspection_fixtures());
     cases.extend(optional_binding_fixtures());
     cases.extend(isset_guard_fixtures());
+    cases.extend(deferred_binding_fixtures());
     cases
 }
 
@@ -608,6 +686,15 @@ fn run_native_cases(cases: &[Case]) {
                 "structured-isset-guard-unset" => Some((
                     line_containing(source, "isset guard requires toolbar"),
                     "isset guard requires toolbar",
+                )),
+                "structured-deferred-assign-unset-source" => Some((
+                    line_containing(source, ".assign selected = .missing"),
+                    "Structured macro local is unset",
+                )),
+                "structured-deferred-assign-guardlet-unset"
+                | "structured-deferred-assign-guardlet-fresh-local" => Some((
+                    line_containing(source, "forward flag requires a capture"),
+                    "forward flag requires a capture",
                 )),
                 "structured-guardlet-rejection" => Some((
                     line_containing(source, "optional binding required"),
@@ -724,4 +811,61 @@ fn native_structured_isset_guard_rust_oracles() {
 #[ignore = "requires configured FS-UAE; isset guard presence and exact authored rejection"]
 fn native_structured_isset_guard_fs_uae() {
     run_native_cases(&isset_guard_fixtures());
+}
+
+#[test]
+fn native_structured_deferred_binding_rust_oracles() {
+    let dir = scratch();
+    for case in deferred_binding_fixtures() {
+        let actual = oracle(&dir.0, &case.files[0].1);
+        match case.expected {
+            Some(expected) => assert_eq!(
+                actual.unwrap_or_else(|error| panic!("{}: {error:?}", case.name)),
+                expected,
+                "{}",
+                case.name
+            ),
+            None => {
+                let expected = if case.name == "structured-deferred-assign-unset-source" {
+                    "Structured macro local is unset"
+                } else {
+                    "forward flag requires a capture"
+                };
+                assert!(
+                    actual.unwrap_err().contains(expected),
+                    "Rust must report the authored rejection for {}",
+                    case.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; forward-selected assignment, guardlet and caller-scope replay"]
+fn native_structured_deferred_binding_fs_uae() {
+    run_native_cases(&deferred_binding_fixtures());
+}
+
+#[test]
+fn structured_unset_locals_still_fail_after_sizing() {
+    let dir = scratch();
+    for (operation, expected) in [
+        (
+            ".assign target = .absent",
+            "Structured macro local is unset",
+        ),
+        (
+            ".splice absent",
+            "Cannot splice an unset structured macro local",
+        ),
+    ] {
+        let source = format!(
+            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .var absent\n    .var target\n    {operation}\n.endmacro\n    .EMIT .byte 7\n.end\n"
+        );
+        let actual = oracle(&dir.0, &source)
+            .err()
+            .unwrap_or_else(|| panic!("{operation} unexpectedly assembled"));
+        assert!(actual.contains(expected), "{operation}: {actual}");
+    }
 }

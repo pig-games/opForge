@@ -170,6 +170,8 @@ bodyReference	.block
 	movea.l a4, a0
 	bsr.w lookupLocal
 	beq.w formal
+	tst.w Local.Dynamic(a3)
+	bne.w absent
 	move.l Local.Handle(a3), d1
 	bra.w done
 formal
@@ -222,9 +224,10 @@ hasCapturedBody	.block
 	.bend  ; hasCapturedBody
 
 ; A0=writer record,A1=scope,A2=template state. D0/CCR=status,
-; D1=selected capture handle or zero for an ordinary line. Other registers kept.
+; D1=static capture, zero ordinary, or bit31|layout slot with D2=choices.
+; Other registers preserved.
 spliceBody	.block
-	movem.l d2-d4/a0-a3/a6, -(sp)
+	movem.l d3-d4/a0-a3/a6, -(sp)
 	movea.l a2, a6
 	bsr.w spliceHead
 	tst.l d0
@@ -253,7 +256,25 @@ reference
 	bne.w bad
 	moveq #0, d0
 	move.w source.NameToken.Id(a3), d0
-	movea.l a1, a0
+	move.l d0, d4
+	movea.l a1, a2
+	movea.l a6, a0
+	bsr.w activeBodyFrame
+	beq.w bad
+	movea.l a2, a0
+	move.l d4, d0
+	bsr.w lookupLocal
+	beq.w staticBody
+	tst.w Local.Dynamic(a3)
+	beq.w staticBody
+	moveq #0, d1
+	move.w Local.Slot(a3), d1
+	bset #LAYOUT_LOCAL_BIT, d1
+	move.l Local.Choices(a3), d2
+	moveq #0, d0
+	bra.w done
+staticBody
+	moveq #0, d2
 	bsr.w bodyReference
 	beq.w bad
 	moveq #0, d0
@@ -266,7 +287,7 @@ bad
 	moveq #0, d1
 	moveq #1, d0
 done
-	movem.l (sp)+, d2-d4/a0-a3/a6
+	movem.l (sp)+, d3-d4/a0-a3/a6
 	tst.l d0
 	rts
 	.bend  ; spliceBody

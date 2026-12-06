@@ -66,6 +66,14 @@ with set and unset bindings and with empty inline and grouped captures:
 cargo test -p asm native_structured_isset_guard_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
+The deferred-binding comparison checks forward flags and label differences that
+control `.assign` during layout. It also checks optional bindings, caller-scope
+replay, and errors when a required capture is unset.
+
+```sh
+cargo test -p asm native_structured_deferred_binding_fs_uae -- --ignored --nocapture --test-threads=1
+```
+
 The complete Native comparison assembles the unchanged EditorPane and checks
 the missing Toolbar diagnostic. To render the verified binary produced by the
 FS-UAE guest on the desktop:

@@ -92,6 +92,12 @@ ListingBytes	.long ?
 ListingLine	.long ?
 CaptureBody	.long ?  ; preparation callback, borrowed for the current replay
 Locals	.res memory.Block.Used+4
+LocalChoices	.res memory.Block.Used+4
+LayoutSlot	.long ?  ; destination for a prepared statement-time write
+LayoutValue	.long ?
+LayoutCheck	.word ?  ; initializer presence is checked during layout
+LayoutBranch	.word ?  ; optional test lowered to an ordinary runtime guard
+LayoutTest	.word ?
 Indents	.res memory.Block.Used+4
 	.endstruct
 CallFrame	.struct
@@ -310,6 +316,10 @@ finish	.block
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0
 	lea State.Locals(a0), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l (sp), a0
+	lea State.LocalChoices(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0

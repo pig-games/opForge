@@ -739,3 +739,183 @@ done
 	tst.l d0
 	rts
 	.bend  ; queryPreview
+
+; A6=replay,A0=Front. Publish a queued scalar assignment before the current
+; prepared source record. Preserve the complete publication across the helper,
+; including lexical occurrences and listing state. D0/CCR=status; others kept.
+LOCAL_PUBLICATION_RECORD = frontend.FRAME_BYTES
+LOCAL_PUBLICATION_BYTES = LOCAL_PUBLICATION_RECORD+source.MAX_LINE
+publishStructuredLocal	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	move.l frontend.Frame.PendingLocal(a0), d0
+	beq.w good
+	move.l d0, d5
+	move.l frontend.Frame.PendingLocalValue(a0), d6
+	moveq #0, d3
+	move.w frontend.Frame.PendingLocalCheck(a0), d3
+	clr.l frontend.Frame.PendingLocal(a0)
+	clr.l frontend.Frame.PendingLocalValue(a0)
+	clr.w frontend.Frame.PendingLocalCheck(a0)
+	suba.w #LOCAL_PUBLICATION_BYTES, sp
+	movea.l sp, a5
+	movea.l a0, a4
+	movea.l a5, a1
+	move.l #frontend.FRAME_BYTES/4-1, d2
+saveFrame
+	move.l (a0)+, (a1)+
+	dbra d2, saveFrame
+	movea.l frontend.Frame.Output(a4), a0
+	lea LOCAL_PUBLICATION_RECORD(a5), a1
+	moveq #source.MAX_LINE/4-1, d2
+saveRecord
+	move.l (a0)+, (a1)+
+	dbra d2, saveRecord
+	movea.l frontend.Frame.Output(a4), a1
+	move.w frontend.Frame.PendingLocalLine(a4), source.RecordHeader.Line(a1)
+	movea.l a4, a0
+	cmpi.w #frontend.STRUCTURED_CHECK_UNSET, d3
+	beq.w missingLiteral
+	cmpi.w #frontend.STRUCTURED_CHECK_SLOT, d3
+	bne.w publish
+	move.l d6, d1
+	andi.l #$ffff, d1
+	bsr.w appendStructuredPresence
+	bne.w restore
+	bra.w publish
+missingLiteral
+	jsr frontend.structuredError
+	bne.w restore
+	bsr.w appendStructuredRecord
+	bne.w restore
+publish
+	move.l d5, d0
+	move.l d6, d1
+	jsr frontend.structuredSet
+	bne.w restore
+	bsr.w appendStructuredRecord
+restore
+	move.l d0, d7
+	movea.l a5, a0
+	movea.l a4, a1
+	move.l #frontend.FRAME_BYTES/4-1, d2
+restoreFrame
+	move.l (a0)+, (a1)+
+	dbra d2, restoreFrame
+	lea LOCAL_PUBLICATION_RECORD(a5), a0
+	movea.l frontend.Frame.Output(a4), a1
+	moveq #source.MAX_LINE/4-1, d2
+restoreRecord
+	move.l (a0)+, (a1)+
+	dbra d2, restoreRecord
+	adda.w #LOCAL_PUBLICATION_BYTES, sp
+	move.l d7, d0
+	bra.w done
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; publishStructuredLocal
+
+; A6=replay,A0=Front. Each possible immutable body is prepared in caller scope
+; under a runtime slot comparison. Ordinary layout selection executes exactly
+; the selected body. D0/CCR=status; other registers preserved.
+spliceStructuredLocal	.block
+	movem.l d1-d7/a0-a5, -(sp)
+	move.l frontend.Frame.PendingStructuredSplice(a0), d5
+	move.l frontend.Frame.PendingStructuredChoices(a0), d4
+	clr.l frontend.Frame.PendingStructuredSplice(a0)
+	clr.l frontend.Frame.PendingStructuredChoices(a0)
+	movea.l frontend.Frame.Output(a0), a1
+	moveq #0, d7
+	move.w source.RecordHeader.Line(a1), d7
+	move.l d5, d1
+	bsr.w appendStructuredPresence
+	bne.w done
+next
+	tst.l d4
+	beq.w good
+	movea.l State.Front(a6), a0
+	move.l d4, d0
+	jsr frontend.nextStructuredChoice
+	bne.w done
+	move.l d2, d4
+	tst.l d1
+	beq.w next
+	move.l d1, d6
+	movea.l frontend.Frame.Output(a0), a1
+	move.w d7, source.RecordHeader.Line(a1)
+	moveq #frontend.STRUCTURED_EQUAL, d0
+	move.l d6, d2
+	move.l d5, d1
+	jsr frontend.structuredBranch
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	movea.l State.Front(a6), a0
+	jsr frontend.enterStructuredLayout
+	bne.w done
+	move.l d6, d1
+	bsr.w spliceBody
+	move.l d0, d3
+	movea.l State.Front(a6), a0
+	jsr frontend.leaveStructuredLayout
+	or.l d3, d0
+	bne.w done
+	movea.l frontend.Frame.Output(a0), a1
+	move.w d7, source.RecordHeader.Line(a1)
+	moveq #frontend.STRUCTURED_END, d0
+	jsr frontend.structuredBranch
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	bra.w next
+good
+	movea.l State.Front(a6), a0
+	clr.l frontend.Frame.Used(a0)
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d7/a0-a5
+	tst.l d0
+	rts
+	.bend  ; spliceStructuredLocal
+
+; A6=replay,A0=Front,D1=slot identity. Retain the ordinary runtime guard
+; and error before consuming a capture-valued slot. D0/CCR=status; others kept.
+appendStructuredPresence	.block
+	movem.l d1/a0, -(sp)
+	moveq #frontend.STRUCTURED_PRESENT, d0
+	jsr frontend.structuredBranch
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	jsr frontend.structuredError
+	bne.w done
+	bsr.w appendStructuredRecord
+	bne.w done
+	moveq #frontend.STRUCTURED_END, d0
+	jsr frontend.structuredBranch
+	bne.w done
+	bsr.w appendStructuredRecord
+done
+	movem.l (sp)+, d1/a0
+	tst.l d0
+	rts
+	.bend  ; appendStructuredPresence
+
+; A6=replay,A0=Front. Synthetic controls retain source origin and their authored
+; line, without adding lexical occurrences or duplicate listing rows.
+; D0/CCR=status; other registers preserved.
+appendStructuredRecord	.block
+	movem.l d1/a0-a1, -(sp)
+	move.l frontend.Frame.Used(a0), d0
+	movea.l State.Front(a6), a1
+	movea.l frontend.Frame.Output(a1), a1
+	move.l State.Origin(a6), d1
+	movea.l State.Sink(a6), a0
+	jsr sink.appendRecord
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; appendStructuredRecord

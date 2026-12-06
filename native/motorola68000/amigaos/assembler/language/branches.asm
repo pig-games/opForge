@@ -16,7 +16,7 @@ RESULT_INVALID = 2
 RESULT_SELECTED = 3
 POLICY_OWNED = 0
 POLICY_STRICT = 1
-POLICY_MATCH_REPLAY = 2
+POLICY_LAYOUT_REPLAY = 2
 Slot	.struct
 Parent	.byte ?
 Taken	.byte ?
@@ -459,7 +459,7 @@ certified
 	beq.w available
 	cmpi.w #POLICY_STRICT, State.Policy(a6)
 	beq.w failed
-	cmpi.w #POLICY_MATCH_REPLAY, State.Policy(a6)
+	cmpi.w #POLICY_LAYOUT_REPLAY, State.Policy(a6)
 	beq.w deferred
 	movem.l a0/d2, -(sp)
 	movea.l State.Loops(a6), a0
@@ -515,9 +515,12 @@ evaluateOperand
 	beq.w available
 	cmpi.w #POLICY_STRICT, State.Policy(a6)
 	beq.w failed
+	cmpi.w #POLICY_LAYOUT_REPLAY, State.Policy(a6)
+	beq.w provisionalValue
 	movea.l State.Loops(a6), a0
 	jsr loops.provisionalControls
 	bne.w failed
+provisionalValue
 	move.l #1, Slot.Provisional(a3)
 	move.w #1, State.Deferred(a6)
 	move.l #1, State.Trace+trace.State.Enabled(a6)

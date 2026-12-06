@@ -7,8 +7,11 @@ Depth	.word ?
 Handle	.long ?  ; zero is unset
 Writable	.word ?
 LoopDepth	.word ?
+Slot	.word ?  ; private layout value identity, zero for a static alias
+Dynamic	.word ?  ; the slot, rather than Handle, owns the live value
+Choices	.long ?  ; one-based offset of immutable candidate list
 	.endstruct
-LOCAL_BYTES = Local.LoopDepth+2
+LOCAL_BYTES = Local.Choices+4
 LOCAL_PENDING_BIT = 15
 
 ; A0=scope,A1=invocation,A6=session,D0=leaf ID. A3=nearest local
@@ -72,6 +75,12 @@ done
 	.pub
 LOCAL_SELECTED_BIT = 0
 LOCAL_DEFERRED_BIT = 1
+LOCAL_REPEATED_BIT = 2
+LAYOUT_LOCAL_BIT = 31
+LAYOUT_GUARD = 1
+LAYOUT_IF = 2
+LAYOUT_CHECK_UNSET = 1
+LAYOUT_CHECK_SLOT = 2
 OPTIONAL_FALSE = 1
 OPTIONAL_TRUE = 2
 PRUNE_ARM = 0
@@ -135,6 +144,8 @@ localLine	.block
 	movea.l a0, a5
 	movea.l a1, a4
 	movea.l a2, a6
+	clr.l State.LayoutSlot(a6)
+	clr.w State.LayoutCheck(a6)
 	bsr.w localHead
 	beq.w ordinary
 	move.l d0, d5
@@ -142,7 +153,7 @@ localLine	.block
 	bsr.w activeBodyFrame
 	beq.w allocation
 	movea.l a1, a2
-	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	btst #LOCAL_REPEATED_BIT, 1(sp)
 	bne.w deferred
 	bsr.w readBindingName
 	bne.w invalidName
@@ -192,6 +203,7 @@ existing
 	beq.w immutable
 initializer
 	moveq #0, d1
+	moveq #0, d2
 	tst.l d7
 	beq.w store
 	bsr.w readBindingValue
@@ -200,39 +212,61 @@ initializer
 	bne.w store
 	btst #LOCAL_SELECTED_BIT, 1(sp)
 	beq.w store
+	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	bne.w store
 	lea LocalUnset, a0
 	bra.w localError
 store
 	btst #LOCAL_SELECTED_BIT, 1(sp)
 	bne.w selectedValue
 	tst.l d3
-	bne.w consumed  ; the inactive arm does not mutate an outer slot
-	moveq #0, d1  ; retain the declaration's name and mutability only
+	bne.w consumed
+	moveq #0, d1
 selectedValue
 	tst.l d3
-	beq.w append
-	movea.l d3, a0
-	move.l d1, Local.Handle(a0)
-	bra.w consumed
-append
-	move.l d1, d7
-	lea State.Locals(a6), a0
-	move.l memory.Block.Used(a0), d3
-	move.l d3, d0
-	addi.l #LOCAL_BYTES, d0
-	bcs.w allocation
-	jsr memory.reserve
+	bne.w writeValue
+	bsr.w appendLocal
 	bne.w allocation
-	movea.l memory.Block.Pointer(a0), a1
-	adda.l d3, a1
-	move.w d4, Local.Name(a1)
-	move.w d6, Local.Depth(a1)
-	move.l d7, Local.Handle(a1)
-	cmpi.l #scopes.KEY_LOCAL_VAR, d5
-	seq Local.Writable+1(a1)
-	clr.b Local.Writable(a1)
-	move.w layout.State.LoopDepth(a4), Local.LoopDepth(a1)
-	addi.l #LOCAL_BYTES, memory.Block.Used(a0)
+writeValue
+	movea.l d3, a3
+	btst #LOCAL_SELECTED_BIT, 1(sp)
+	beq.w consumed
+	tst.w Local.Dynamic(a3)
+	bne.w writeDynamic
+	tst.l d1
+	bmi.w promote
+	cmpi.l #scopes.KEY_LOCAL_ASSIGN, d5
+	bne.w writeStatic
+	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	bne.w promote
+writeStatic
+	move.l d1, Local.Handle(a3)
+	tst.l d7
+	beq.w testWritable
+	tst.l d1
+	beq.w publishValue
+testWritable
+	tst.w Local.Writable(a3)
+	beq.w consumed
+	bra.w publishValue
+promote
+	bsr.w promoteLocal
+	bne.w allocation
+writeDynamic
+	bsr.w rememberValue
+	bne.w allocation
+publishValue
+	bsr.w publishLocal
+	bne.w allocation
+	tst.l d7
+	beq.w consumed
+	tst.l d1
+	bpl.w testUnset
+	move.w #LAYOUT_CHECK_SLOT, State.LayoutCheck(a6)
+	bra.w consumed
+testUnset
+	bne.w consumed
+	move.w #LAYOUT_CHECK_UNSET, State.LayoutCheck(a6)
 consumed
 	moveq #1, d2
 	bra.w success
@@ -290,6 +324,9 @@ optionalLine	.block
 	movea.l a0, a5
 	movea.l a1, a4
 	movea.l a2, a6
+	clr.l State.LayoutSlot(a6)
+	clr.w State.LayoutCheck(a6)
+	clr.w State.LayoutBranch(a6)
 	bsr.w optionalHead
 	beq.w ordinary
 	cmpi.l #scopes.KEY_GUARD, d0
@@ -303,7 +340,7 @@ destinationDepth
 	bsr.w activeBodyFrame
 	beq.w allocation
 	movea.l a1, a2
-	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	btst #LOCAL_REPEATED_BIT, 1(sp)
 	bne.w deferred
 	bsr.w readBindingName
 	bne.w invalidName
@@ -332,49 +369,52 @@ formal
 	movea.l a4, a0
 	bsr.w hasFormal
 	bne.w duplicate
-	moveq #0, d1
 	bsr.w readBindingValue
 	bne.w invalidValue
-	moveq #OPTIONAL_FALSE, d3
+	btst #LOCAL_SELECTED_BIT, 1(sp)
+	beq.w inactiveBinding
 	tst.l d1
-	beq.w presence
-	moveq #OPTIONAL_TRUE, d3
-presence
+	bmi.w runtimeBinding
+	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	bne.w runtimeBinding
+	bra.w staticBinding
+inactiveBinding
+	moveq #0, d1
+staticBinding
+	bsr.w appendLocal
+	bne.w allocation
+	movea.l d3, a3
+	move.l d1, Local.Handle(a3)
+	bsr.w markGuardBinding
+	moveq #OPTIONAL_FALSE, d2
+	tst.l d1
+	beq.w staticTruth
+	moveq #OPTIONAL_TRUE, d2
+staticTruth
 	cmpi.l #scopes.KEY_GUARDLET, d5
-	bne.w selected
+	bne.w success
 	moveq #OPTIONAL_FALSE+OPTIONAL_TRUE, d0
-	sub.w d3, d0
-	move.w d0, d3
-selected
-	move.w d3, -(sp)
-	btst #LOCAL_SELECTED_BIT, 3(sp)
-	bne.w append
-	moveq #0, d1  ; inactive declarations retain only lexical identity
-append
-	move.l d1, d7
-	lea State.Locals(a6), a0
-	move.l memory.Block.Used(a0), d3
-	move.l d3, d0
-	addi.l #LOCAL_BYTES, d0
-	bcs.w appendFailure
-	jsr memory.reserve
-	bne.w appendFailure
-	movea.l memory.Block.Pointer(a0), a1
-	adda.l d3, a1
-	move.w d4, Local.Name(a1)
-	move.w d6, Local.Depth(a1)
-	move.l d7, Local.Handle(a1)
-	clr.w Local.Writable(a1)
+	sub.w d2, d0
+	move.w d0, d2
+	bra.w success
+runtimeBinding
+	bsr.w appendLocal
+	bne.w allocation
+	movea.l d3, a3
+	bsr.w markGuardBinding
+	move.w #1, Local.Dynamic(a3)
+	bsr.w rememberValue
+	bne.w allocation
+	bsr.w publishLocal
+	bne.w allocation
+	move.w Local.Slot(a3), State.LayoutTest(a6)
+	moveq #LAYOUT_IF, d0
 	cmpi.l #scopes.KEY_GUARDLET, d5
-	bne.w installed
-	addq.w #1, Local.Depth(a1)
-	bset #LOCAL_PENDING_BIT-8, Local.Writable(a1)
-installed
-	move.w layout.State.LoopDepth(a4), Local.LoopDepth(a1)
-	addi.l #LOCAL_BYTES, memory.Block.Used(a0)
-consumed
+	bne.w layoutTest
+	moveq #LAYOUT_GUARD, d0
+layoutTest
+	move.w d0, State.LayoutBranch(a6)
 	moveq #0, d2
-	move.w (sp)+, d2
 	bra.w success
 presenceGuard
 	; Leave scalar guards to the expression path unless the operand starts
@@ -400,7 +440,7 @@ presenceGuard
 	jsr scopes.classifyDirective
 	cmpi.l #scopes.KEY_ISSET, d0
 	bne.w ordinary
-	btst #LOCAL_DEFERRED_BIT, 1(sp)
+	btst #LOCAL_REPEATED_BIT, 1(sp)
 	bne.w deferred
 	adda.w #abi.PRVM_PACKED_DOT_BYTES, a3
 	move.l a5, d0
@@ -421,6 +461,14 @@ presenceName
 	movea.l a1, a2
 	bsr.w readBindingReference
 	bne.w invalidValue
+	btst #LOCAL_SELECTED_BIT, 1(sp)
+	beq.w knownPresence
+	tst.l d1
+	bpl.w knownPresence
+	move.w d1, State.LayoutTest(a6)
+	moveq #LAYOUT_GUARD, d0
+	bra.w layoutTest
+knownPresence
 	moveq #OPTIONAL_FALSE, d2
 	tst.l d1
 	bne.w success
@@ -452,8 +500,6 @@ deferred
 localError
 	move.l a0, d1
 	bra.w bad
-appendFailure
-	addq.l #2, sp
 allocation
 	moveq #0, d1
 bad
@@ -539,7 +585,7 @@ invalidName
 	.bend  ; readBindingName
 
 ; A3..A5=initializer,A4=scope,A2=invocation,A6=session.
-; D0/CCR=status,D1=handle or zero for a declared unset local.
+; D0/CCR=status,D1=encoded value,D2=its candidate list for a layout slot.
 ; A0/A1/A3 scratch.
 readBindingValue	.block
 	move.l a5, d0
@@ -566,13 +612,22 @@ readBindingReference	.block
 	bne.w invalidValue
 	moveq #0, d0
 	move.w source.NameToken.Id(a3), d0
+	moveq #0, d2
 	movea.l a4, a0
-	bsr.w bodyReference
-	bne.w ready
 	movea.l a2, a1
 	bsr.w lookupLocal
-	beq.w invalidValue
+	beq.w formal
+	move.l Local.Handle(a3), d1
+	tst.w Local.Dynamic(a3)
+	beq.w ready
 	moveq #0, d1
+	move.w Local.Slot(a3), d1
+	bset #LAYOUT_LOCAL_BIT, d1
+	move.l Local.Choices(a3), d2
+	bra.w ready
+formal
+	bsr.w bodyReference
+	beq.w invalidValue
 ready
 	moveq #0, d0
 	rts
@@ -651,6 +706,8 @@ bindIterationLocal	.block
 	move.l d3, Local.Handle(a1)
 	clr.w Local.Writable(a1)
 	move.w layout.State.LoopDepth(a4), Local.LoopDepth(a1)
+	clr.l Local.Slot(a1)
+	clr.l Local.Choices(a1)
 	addi.l #LOCAL_BYTES, memory.Block.Used(a0)
 	moveq #0, d0
 	bra.w done
@@ -661,3 +718,5 @@ done
 	tst.l d0
 	rts
 	.bend  ; bindIterationLocal
+
+	.include "templates_layout_locals.i"

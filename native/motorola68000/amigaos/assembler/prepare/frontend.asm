@@ -134,6 +134,12 @@ ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
 CaptureBody	.long ?  ; optional front/actual/kind -> replay-owned handle
 PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
+PendingLocal	.long ?  ; queued private capture-slot write before this record
+PendingLocalValue	.long ?
+PendingLocalCheck	.word ?
+PendingLocalLine	.word ?  ; authored initializer line
+PendingStructuredSplice	.long ?  ; private slot and candidate cursor
+PendingStructuredChoices	.long ?
 PreparationDiagnostic	.long ?  ; text retained through preparation failure
 PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
 PreparationDiagnosticOrigin	.long ?  ; authored application source identity
@@ -145,6 +151,8 @@ PreparationText	.res writer.MAX_LINE  ; owned literal for a selected .error
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
 FRAME_BYTES = (Frame.PreparationText+writer.MAX_LINE+3)&$fffffffc
+STRUCTURED_CHECK_UNSET = templates.LAYOUT_CHECK_UNSET
+STRUCTURED_CHECK_SLOT = templates.LAYOUT_CHECK_SLOT
 BODY_COUNT = 0
 BODY_NODE = 1
 BODY_MNEMONIC = 2
@@ -423,6 +431,8 @@ begin	.block
 	clr.l Frame.NameCount(a5)
 	clr.w Frame.PackageChanged(a5)
 	clr.l Frame.PendingSplice(a5)
+	clr.l Frame.PendingLocal(a5)
+	clr.l Frame.PendingStructuredSplice(a5)
 	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
 	clr.w Frame.SourceOwned(a5)
@@ -1647,6 +1657,10 @@ expansionReady
 	bsr.w expandRecord
 	bne.w failed
 	tst.l Frame.PendingSplice(a5)
+	bne.w expansionPublished
+	tst.l Frame.PendingLocal(a5)
+	bne.w expansionPublished
+	tst.l Frame.PendingStructuredSplice(a5)
 	bne.w expansionPublished
 	tst.w Frame.SourcePending(a5)
 	bne.w expansionPublished  ; suspended include owns the next publication
@@ -2976,7 +2990,7 @@ setBodyReplay	.block
 	.bend  ; setBodyReplay
 
 ; A5=frontend,A6=scratch. D0/CCR=status, leave ordinary records untouched.
-; A deferred condition needs layout-time selection before it can replay source.
+; Layout slots publish their candidates under runtime selection envelopes.
 scheduleSplice	.block
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
@@ -2986,11 +3000,16 @@ scheduleSplice	.block
 	bne.w done
 	tst.l d1
 	beq.w ordinary
-	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
-	bne.w bad
 	tst.l Frame.CaptureBody(a5)
 	beq.w bad
+	tst.l d1
+	bmi.w layoutSplice
 	move.l d1, Frame.PendingSplice(a5)
+	bra.w ordinary
+layoutSplice
+	bclr #templates.LAYOUT_LOCAL_BIT, d1
+	move.l d1, Frame.PendingStructuredSplice(a5)
+	move.l d2, Frame.PendingStructuredChoices(a5)
 ordinary
 	moveq #0, d0
 	bra.w done
@@ -3002,13 +3021,50 @@ done
 	.bend  ; scheduleSplice
 
 	.include "frontend_structured.i"
+	.include "frontend_structured_layout.i"
+
+	.pub
+; A0=frontend,D0=candidate cursor. D0/status,D1=handle,D2=next.
+nextStructuredChoice	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.nextChoice
+	movea.l (sp)+, a0
+	rts
+	.bend  ; nextStructuredChoice
+
+; A0=frontend. D0/CCR=status; other registers preserved.
+enterStructuredLayout	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	moveq #0, d0
+	move.w SCOPE_STATE+layout.State.LoopDepth(a0), d0
+	adda.l #CONDITION_STATE, a0
+	jsr conditionals.enterStructuredReplay
+	movea.l (sp)+, a0
+	rts
+	.bend  ; enterStructuredLayout
+
+; A0=frontend. D0/CCR=status; other registers preserved.
+leaveStructuredLayout	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #CONDITION_STATE, a0
+	jsr conditionals.leaveStructuredReplay
+	movea.l (sp)+, a0
+	rts
+	.bend  ; leaveStructuredLayout
+
+	.priv
 
 ; D0=zero for optional openers, one for ordinary local directives.
 ; A2=conditional state, D1=selected source. D0/CCR=status,D2=result.
 ; Preserve D1 and live writer/conditional addresses.
 prepareStructuredLocal	.block
-	movem.l d1/d3/a0-a2, -(sp)
+	movem.l d1/d3-d4/a0-a3, -(sp)
 	move.l d0, d3
+	movea.l a2, a3
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	jsr templates.hasCapturedBody
@@ -3021,25 +3077,41 @@ prepareStructuredLocal	.block
 testRetained
 	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
 	cmp.w Frame.SourceIteration(a5), d0
-	bne.w deferred
-	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
+	beq.w testBranch
+	bset #templates.LOCAL_REPEATED_BIT, d2
+testBranch
+	tst.w conditionals.State.Deferred(a3)
 	beq.w select
-deferred
 	bset #templates.LOCAL_DEFERRED_BIT, d2
 select
 	moveq #0, d1
-	move.w CONDITION_STATE+conditionals.State.Depth(a6), d1
+	move.w conditionals.State.Depth(a3), d1
+	add.w conditionals.State.Deferred(a3), d1
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
 	tst.l d3
 	bne.w local
 	jsr templates.optionalLine
 	bne.w localFailure
-	move.w d2, CONDITION_STATE+conditionals.State.OptionalTruth(a6)
-	bra.w good
+	move.w d2, conditionals.State.OptionalTruth(a3)
+	bsr.w queueStructuredWrite
+	move.w templates.State.LayoutBranch(a2), d4
+	beq.w good
+	moveq #STRUCTURED_PRESENT, d0
+	cmpi.w #templates.LAYOUT_GUARD, d4
+	beq.w branchReady
+	moveq #STRUCTURED_IF_PRESENT, d0
+branchReady
+	moveq #0, d1
+	move.w templates.State.LayoutTest(a2), d1
+	move.w #1, conditionals.State.LayoutOptional(a3)
+	movea.l a5, a0
+	bsr.w writeStructuredBranch
+	bra.w done
 local
 	jsr templates.localLine
 	bne.w localFailure
+	bsr.w queueStructuredWrite
 	tst.l d2
 	beq.w ordinary
 	tst.l Frame.PreserveSource(a5)
@@ -3055,10 +3127,22 @@ localFailure
 	movea.l a2, a0
 	bsr.w retainLocalFailure
 done
-	movem.l (sp)+, d1/d3/a0-a2
+	movem.l (sp)+, d1/d3-d4/a0-a3
 	tst.l d0
 	rts
 	.bend  ; prepareStructuredLocal
+
+; A2=template session,A5=frontend. A queued write precedes its guard record.
+queueStructuredWrite	.block
+	tst.l templates.State.LayoutSlot(a2)
+	beq.w done
+	move.l templates.State.LayoutSlot(a2), Frame.PendingLocal(a5)
+	move.l templates.State.LayoutValue(a2), Frame.PendingLocalValue(a5)
+	move.w templates.State.LayoutCheck(a2), Frame.PendingLocalCheck(a5)
+	move.w templates.State.AuthoredLine(a2), Frame.PendingLocalLine(a5)
+done
+	rts
+	.bend  ; queueStructuredWrite
 
 ; A2=live conditional state. D0/CCR=status. Preserve D1 selection and
 ; writer/conditional addresses. An arm switch may keep a pending guard binding.
@@ -3070,7 +3154,9 @@ expireBranchLocals	.block
 	moveq #0, d3
 	move.w conditionals.State.LocalBoundary(a2), d3
 	moveq #templates.PRUNE_ARM, d2
-	cmp.w conditionals.State.Depth(a2), d3
+	move.w conditionals.State.Depth(a2), d0
+	add.w conditionals.State.Deferred(a2), d0
+	cmp.w d0, d3
 	beq.w prune
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
@@ -3905,6 +3991,10 @@ nextExpansion	.block
 	clr.w Frame.ListingIncludeExtent(a5)
 	tst.l Frame.PendingSplice(a5)
 	bne.w nextDone
+	tst.l Frame.PendingLocal(a5)
+	bne.w nextDone
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w nextDone
 	tst.w Frame.SourcePending(a5)
 	bne.w nextDone
 	movea.l Frame.Scratch(a5), a6
@@ -4051,6 +4141,10 @@ prepareGenerated
 	bne.w failed
 	tst.l Frame.PendingSplice(a5)
 	bne.w sourceSuspended
+	tst.l Frame.PendingLocal(a5)
+	bne.w sourceSuspended
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w sourceSuspended
 	tst.w Frame.SourcePending(a5)
 	bne.w sourceSuspended
 	tst.l Frame.Used(a5)
@@ -4110,6 +4204,7 @@ declarationReady
 	clr.w conditionals.State.Materializing(a2)
 sourceGuardMode
 	clr.w conditionals.State.OptionalTruth(a2)
+	clr.w conditionals.State.LayoutOptional(a2)
 	moveq #0, d0
 	moveq #0, d1
 	move.w conditionals.State.Active(a2), d1
@@ -4215,6 +4310,8 @@ activePreparation
 	bsr.w scheduleSplice
 	bne.w failed
 	tst.l Frame.PendingSplice(a5)
+	bne.w sourceConsumed
+	tst.l Frame.PendingStructuredSplice(a5)
 	bne.w sourceConsumed
 	; Source selection and body restrictions consume normalized active records.
 	move.l Frame.SourceControl(a5), d0

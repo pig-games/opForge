@@ -246,6 +246,46 @@ fn completion_uses_nearest_prior_cpu_context() {
 }
 
 #[test]
+fn completion_offers_structured_macro_directives() {
+    let source_file = unique_temp_file("structured-body.asm");
+    let uri = path_to_file_uri(&source_file);
+    let mut client = LspTestClient::spawn().expect("spawn lsp");
+    let _ = client.initialize(json!({}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({
+            "textDocument": {
+                "uri": uri,
+                "version": 1,
+                "languageId": "opforge",
+                "text": ".cpu 68000\nPane .macro InstructionList children\n    .gua\n    .spl\n.endmacro\n"
+            }
+        }),
+    );
+    for (line, character, expected) in [
+        (2, 8, &[".guard", ".guardlet"][..]),
+        (3, 8, &[".splice"][..]),
+    ] {
+        let result = client.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character}
+            }),
+        );
+        let items = result.as_array().expect("completion array");
+        for directive in expected {
+            assert!(
+                items.iter().any(|item| item["label"] == *directive),
+                "missing {directive}: {items:?}"
+            );
+        }
+    }
+    client.shutdown();
+}
+
+#[test]
 fn diagnostics_are_deduplicated_by_stable_key() {
     let temp_dir = unique_temp_dir();
     let src_dir = temp_dir.join("src");

@@ -30,6 +30,13 @@
         ]
       }
     ],
+    "grammars": [
+      {
+        "language": "opforge",
+        "scopeName": "source.opforge",
+        "path": "./syntaxes/opforge.tmLanguage.json"
+      }
+    ],
     "configuration": {
       "title": "opforgeLsp",
       "properties": {

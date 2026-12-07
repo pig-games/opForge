@@ -36,6 +36,10 @@ The extension itself can be pointed at a specific language-server binary with:
 
 ## Editing assembly
 
+The opForge language mode provides VS Code syntax highlighting for instructions,
+directives, macros, labels, literals and comments. The grammar works
+as soon as a file opens. The file's language mode is shown in the status bar.
+
 Completion follows the active `.cpu` and includes shared assembler directives
 such as `.byte`, `.match`, and `.splice`. Go to Definition works on dot-prefixed
 macro and segment calls, including a macro passed as an inline captured

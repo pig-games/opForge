@@ -1,0 +1,204 @@
+{
+  "name": "opForge",
+  "scopeName": "source.opforge",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#declarations" },
+    { "include": "#statements" },
+    { "include": "#expressions" }
+  ],
+  "repository": {
+    "comment": {
+      "match": ";.*$",
+      "name": "comment.line.semicolon.opforge"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "(?i)^([a-z_][a-z0-9_.$]*)(:)?[ \t]+(\\.(?:macro|segment))\\b",
+          "captures": {
+            "1": { "name": "entity.name.function.macro.opforge" },
+            "2": { "name": "punctuation.separator.label.opforge" },
+            "3": { "name": "keyword.other.directive.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^[ \t]*(\\.(?:macro|segment|statement))[ \t]+([a-z_][a-z0-9_.$]*)",
+          "captures": {
+            "1": { "name": "keyword.other.directive.opforge" },
+            "2": { "name": "entity.name.function.macro.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^([a-z_][a-z0-9_.$]*)(:)?[ \t]+(\\.struct)\\b",
+          "captures": {
+            "1": { "name": "entity.name.type.struct.opforge" },
+            "2": { "name": "punctuation.separator.label.opforge" },
+            "3": { "name": "keyword.other.directive.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^[ \t]*(\\.(?:module|namespace|section))[ \t]+([a-z_][a-z0-9_.$]*)",
+          "captures": {
+            "1": { "name": "keyword.other.directive.opforge" },
+            "2": { "name": "entity.name.namespace.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^[ \t]*(\\.(?:for|bfor))[ \t]+([a-z_][a-z0-9_]*)[ \t]+(in)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.opforge" },
+            "2": { "name": "variable.other.opforge" },
+            "3": { "name": "keyword.control.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^[ \t]*(\\.(?:let|var|assign|iflet|guardlet))[ \t]+([a-z_][a-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.opforge" },
+            "2": { "name": "variable.other.opforge" }
+          }
+        },
+        {
+          "match": "(?i)^([A-Za-z_][A-Za-z0-9_.$]*|\\*)[ \t]*((?:\\.\\.=|<<=|>>=|<\\?=|>\\?=|\\*\\*=|&&=|\\|\\|=|[:+*/%&|^.\\-x]=|:\\?=|=(?!=)))",
+          "captures": {
+            "1": { "name": "variable.other.opforge" },
+            "2": { "name": "keyword.operator.assignment.opforge" }
+          }
+        }
+      ]
+    },
+    "statements": {
+      "begin": "^(?:([A-Za-z_][A-Za-z0-9_.$]*)(:(?!=))?[ \t]*|[ \t]+|(?=\\.[A-Za-z_]))",
+      "beginCaptures": {
+        "1": { "name": "entity.name.label.opforge" },
+        "2": { "name": "punctuation.separator.label.opforge" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#directives" },
+        { "include": "#macro-call" },
+        {
+          "match": "\\G[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)*",
+          "name": "keyword.mnemonic.opforge"
+        },
+        { "include": "#expressions" }
+      ]
+    },
+    "directives": {
+      "patterns": [
+        {
+          "match": "(?i)\\G\\.(?:if|ifdef|ifndef|elseif|else|endif|match|case|default|endmatch|for|bfor|endfor|while|bwhile|endwhile|let|assign|iflet|guard|guardlet|endguard|splice|error)(?![A-Za-z0-9_.$])",
+          "name": "keyword.control.opforge"
+        },
+        {
+          "match": "(?i)\\G\\.(?:org|align|region|place|pack|section|endsection|cpu|end|fpu|apollo|assume|al|as|databank|dbank|dpage|xl|xs|encoding|enc|encode|endencode|cdef|tdef|edef|byte|db|word|dw|long|text|null|ptext|ds|emit|res|fill|const|var|set|struct|endstruct|include|incbin|module|endmodule|use|linklib|pub|priv|block|endblock|bend|namespace|endn|endnamespace|macro|endmacro|endm|segment|endsegment|ends|statement|endstatement|meta\\.(?:name|version|output(?:\\.[A-Za-z_][A-Za-z0-9_]*)?\\.(?:name|list|hex|bin|fill))|meta|endmeta|name|version|output|endoutput|list|hex|bin|mapfile|exportsections)(?![A-Za-z0-9_.$])",
+          "name": "keyword.other.directive.opforge"
+        }
+      ]
+    },
+    "macro-call": {
+      "begin": "\\G(\\.[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.macro.opforge" }
+      },
+      "end": "(?=$)",
+      "patterns": [
+        {
+          "match": "(?i)(?<![A-Za-z0-9_.$])([A-Za-z_][A-Za-z0-9_]*)[ \t]*(=)[ \t]*(\\.block)\\b",
+          "captures": {
+            "1": { "name": "variable.parameter.opforge" },
+            "2": { "name": "keyword.operator.assignment.opforge" },
+            "3": { "name": "keyword.other.directive.opforge" }
+          }
+        },
+        {
+          "match": "(?<![A-Za-z0-9_.$])([A-Za-z_][A-Za-z0-9_]*)[ \t]*(=)[ \t]*(\\.[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?=\\(|[ \t]+[^ \t,;)=])",
+          "captures": {
+            "1": { "name": "variable.parameter.opforge" },
+            "2": { "name": "keyword.operator.assignment.opforge" },
+            "3": { "name": "entity.name.function.macro.opforge" }
+          }
+        },
+        { "include": "#expressions" }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        {
+          "match": "(?i)(?<![A-Za-z0-9_.$])\\.(?:len|split|isset)\\b(?=[ \t]*\\()",
+          "name": "support.function.builtin.opforge"
+        },
+        {
+          "match": "(?i)(?<![A-Za-z0-9_.$])InstructionList\\b",
+          "name": "support.type.opforge"
+        },
+        {
+          "match": "(?<![A-Za-z0-9_.$\\]\\}])(?:\\.\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\.[1-9]\\b|@[1-9]\\b|\\.@|\\.[A-Za-z_][A-Za-z0-9_]*)",
+          "name": "variable.parameter.opforge"
+        },
+        {
+          "match": "(?<=[A-Za-z0-9_\\]\\}])\\.([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "variable.other.property.opforge" }
+          }
+        },
+        {
+          "match": "(?i)(?<![A-Za-z0-9_.$])(?:d[0-7]|a[0-7]|fp[0-7]|fpcr|fpsr|fpiar|pc|sp|sr|ccr|usp|af'?|bc|de|hl|ix[hl]?|iy[hl]?|[abcdehlmrxysu]|x(?:[12]?[0-9]|3[01])|zero|ra|gp|tp|t[0-6]|s(?:1[01]|[0-9]))(?![A-Za-z0-9_.$])",
+          "name": "variable.language.register.opforge"
+        },
+        {
+          "match": "[#?]|\\$(?![0-9A-Fa-f_])|\\.\\.=?|[=<>!+*/%&|^~\\-]+",
+          "name": "keyword.operator.opforge"
+        },
+        {
+          "match": "[,:\\[\\](){}]",
+          "name": "punctuation.separator.opforge"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.opforge",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [{ "include": "#escape" }]
+        },
+        {
+          "name": "string.quoted.single.opforge",
+          "begin": "(?<![A-Za-z0-9_])'",
+          "end": "'|$",
+          "patterns": [{ "include": "#escape" }]
+        }
+      ]
+    },
+    "escape": {
+      "match": "\\\\(?:x[0-9A-Fa-f]{2}|.)",
+      "name": "constant.character.escape.opforge"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "match": "(?i)\\$[0-9a-f_]+|(?<![A-Za-z0-9_$])[0-9][0-9a-f_]*h\\b",
+          "name": "constant.numeric.hex.opforge"
+        },
+        {
+          "match": "(?i)%[01_]+|(?<![A-Za-z0-9_$])[01][01_]*b\\b",
+          "name": "constant.numeric.binary.opforge"
+        },
+        {
+          "match": "(?i)(?<![A-Za-z0-9_$])[0-7][0-7_]*[oq]\\b",
+          "name": "constant.numeric.octal.opforge"
+        },
+        {
+          "match": "(?i)(?<![A-Za-z0-9_$])[0-9][0-9_]*d?\\b",
+          "name": "constant.numeric.decimal.opforge"
+        }
+      ]
+    }
+  }
+}

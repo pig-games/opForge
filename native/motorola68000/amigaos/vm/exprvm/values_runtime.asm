@@ -1060,6 +1060,8 @@ builtin
 	bne.w malformed
 	cmpi.l #UNAVAILABLE_KIND, Cell.Kind(a1)
 	beq.w next
+	cmpi.l #structs.TYPE, Cell.Kind(a1)
+	beq.w structLength
 	cmpi.l #values.STRING, Cell.Kind(a1)
 	beq.w stringLength
 	cmpi.l #values.STRING_LIST, Cell.Kind(a1)
@@ -1079,12 +1081,24 @@ compoundLength
 	clr.l Cell.Kind(a1)
 	clr.l Cell.Provenance(a1)
 	bra.w next
+structLength
+	; Schema byte size is independent of field count and arena descriptor bytes.
+	move.l Cell.Low(a1), d1
+	movea.l Frame.Owner(a6), a0
+	jsr values.view
+	tst.l d0
+	bne.w malformed
+	cmpi.l #structs.TYPE, values.StructRecord.Kind(a1)
+	bne.w malformed
+	move.l values.StructRecord.Size(a1), d1
+	bra.w scalarLength
 stringLength
 	move.l Cell.Low(a1), d1
 	movea.l Frame.Owner(a6), a0
 	jsr values.resolveString
 	tst.l d0
 	bne.w malformed
+scalarLength
 	bsr.w top
 	move.l d1, Cell.Low(a1)
 	clr.l Cell.High(a1)

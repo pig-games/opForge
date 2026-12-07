@@ -1501,6 +1501,7 @@ fn eval_portable_expr_program_internal(
                 let length = match (builtin, value) {
                     (ExprBuiltin::Len, PortableExprValue::String(bytes)) => bytes.len(),
                     (ExprBuiltin::Len, PortableExprValue::List(items)) => items.len(),
+                    (ExprBuiltin::Len, PortableExprValue::StructType(def)) => def.size as usize,
                     (ExprBuiltin::Len, PortableExprValue::Range(range)) => {
                         let start = portable_expr_value_to_scalar(&range.start, ctx)?;
                         let end = portable_expr_value_to_scalar(&range.end, ctx)?;
@@ -1522,7 +1523,7 @@ fn eval_portable_expr_program_internal(
                     _ => {
                         return Err(PortableExprError::new(
                             DIAG_EXPR_EVAL_FAILURE,
-                            ".len() expects a string, range or list argument",
+                            ".len() expects a string, range, list or struct type",
                         ))
                     }
                 };

@@ -185,7 +185,7 @@ flattening everything into scalar constants.
 - Indexing: `value[n]` for ranges, lists, and strings. Indices start at zero.
 - Member access: `value.field` when a struct type is associated with the value.
 - Typed struct literals: `TypeName { field: expr, ... }`.
-- Builtin length: `.len(expr)` for ranges, lists, and strings.
+- Builtin length: `.len(expr)` for ranges, lists, strings, and struct types.
 - Literal splitting: `.split(text, separator)` returns a list of strings.
 
 List elements must have a scalar projection: numbers, addresses and retained
@@ -841,6 +841,13 @@ Generated symbols:
 - `Point`: struct size in bytes.
 - `Point.x`, `Point.y`: field offsets.
 
+`.len(Point)` returns the total byte size of the type. The same query works
+through a typed alias. Use it as the count for a byte reservation in a BSS section.
+
+```asm
+pointStorage .res byte, .len(Point)
+```
+
 When a labeled `.bfor` has inferred/annotated struct layout, indexed member access is available:
 
 ```
@@ -877,8 +884,7 @@ Instances retain their values when copied to another symbol. Instances are not
 implicit numbers and do not support `.len`. Scalar directives can use an original
 struct name as its byte size (for example, `.byte Point`). Assignments preserve
 the type; typed aliases and compound expressions do not implicitly convert it
-to a number. Derive numeric extents from field offsets when size arithmetic is
-needed.
+to a number. Use `.len` to get the byte size of a struct type or its alias.
 
 Member resolution keeps a unified namespace:
 - exact dotted symbols are resolved first;

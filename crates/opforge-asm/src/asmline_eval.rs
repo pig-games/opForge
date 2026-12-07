@@ -354,10 +354,13 @@ impl<'a> AsmLine<'a> {
                     ));
                 }
                 let value = self.eval_value_ast(&args[0])?;
+                if let AsmValue::Struct(def) = &value {
+                    return Ok(AsmValue::Scalar(i64::from(def.size)));
+                }
                 match value.len() {
                     Some(length) => Ok(AsmValue::Scalar(i64::try_from(length).unwrap_or(i64::MAX))),
                     None => Err(AstEvalError::expression(
-                        ".len() expects a range, list or string argument",
+                        ".len() expects a string, range, list or struct type",
                         *span,
                     )),
                 }

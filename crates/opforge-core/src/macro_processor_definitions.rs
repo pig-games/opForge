@@ -144,7 +144,7 @@ pub(super) fn parse_macro_invocation(
         ));
     }
 
-    let args = parse_macro_args(&full_list, line_num)?;
+    let args = parse_invocation_args(&macros[&resolved_key], &full_list, line_num)?;
     let (args, full_list) = if args.iter().any(|arg| named_argument(arg).is_some()) {
         let args = bind_named_invocation(&macros[&resolved_key], args, line_num)?;
         let full_list = args.join(", ");
@@ -159,6 +159,48 @@ pub(super) fn parse_macro_invocation(
         full_list,
         indent,
     }))
+}
+
+/// A captured source list is deliberately the final formal: its inline source
+/// owns the remainder of the invocation, including instruction operand commas.
+pub(super) fn instruction_list_param(def: &MacroDef) -> Option<usize> {
+    def.params.iter().position(|param| {
+        param
+            .type_name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("InstructionList"))
+    })
+}
+
+fn parse_invocation_args(
+    def: &MacroDef,
+    source: &str,
+    line_num: u32,
+) -> Result<Vec<String>, MacroError> {
+    let Some(body_slot) = instruction_list_param(def) else {
+        return parse_macro_args(source, line_num);
+    };
+    if source.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let parts = super::split_macro_arguments(source);
+    let mut args = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let body_name = def.params[body_slot].name.as_deref().unwrap_or_default();
+        let is_body =
+            named_argument(part).is_some_and(|(key, _)| key.eq_ignore_ascii_case(body_name));
+        let positional_body = index == body_slot
+            && named_argument(part).is_none()
+            && !args
+                .iter()
+                .any(|arg: &String| named_argument(arg).is_some());
+        if is_body || positional_body {
+            args.push(parts[index..].join(","));
+            return Ok(args);
+        }
+        args.extend(parse_macro_args(part, line_num)?);
+    }
+    Ok(args)
 }
 
 fn named_argument(arg: &str) -> Option<(&str, &str)> {
@@ -285,5 +327,45 @@ pub(super) fn format_macro_block_start(inv: &MacroInvocation) -> String {
         format!("{} .block", label)
     } else {
         format!("{}{}", inv.indent, ".block")
+    }
+}
+
+#[cfg(test)]
+mod structured_argument_tests {
+    use super::super::{CompileTimeVisibility, MacroParam};
+    use super::*;
+
+    fn definition() -> MacroDef {
+        MacroDef {
+            params: vec![MacroParam {
+                name: Some("content".into()),
+                default: None,
+                type_name: Some("InstructionList".into()),
+            }],
+            body: Vec::new(),
+            origins: Vec::new(),
+            wrap_scope: true,
+            visibility: CompileTimeVisibility::Private,
+        }
+    }
+
+    #[test]
+    fn inline_instruction_keeps_operand_commas() {
+        assert_eq!(
+            parse_invocation_args(&definition(), "move.l d0,d1", 1).unwrap(),
+            vec!["move.l d0,d1"]
+        );
+    }
+
+    #[test]
+    fn nested_inline_macro_keeps_its_named_arguments() {
+        let args = parse_invocation_args(
+            &definition(),
+            "content=.Child x=1,y=2,content=move.l d0,d1",
+            1,
+        )
+        .unwrap();
+        let bound = bind_named_invocation(&definition(), args, 1).unwrap();
+        assert_eq!(bound, vec![".Child x=1,y=2,content=move.l d0,d1"]);
     }
 }

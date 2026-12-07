@@ -1165,12 +1165,15 @@ enum Item9DiagnosticKind {
     UnknownDirective,
     InvalidNumber,
     InvalidImageSpan,
+    UnclosedConditional,
+    UnmatchedConditional,
+    UnclosedModule,
+    UnmatchedModule,
 }
 
 struct Item9StagedCase {
     name: &'static str,
     reference_error: String,
-    rust_kind: Item9DiagnosticKind,
 }
 
 struct Item7OracleDir(PathBuf);
@@ -1440,6 +1443,14 @@ fn item9_classify_rust_diagnostic(text: &str) -> Option<Item9DiagnosticKind> {
         Some(Item9DiagnosticKind::InvalidNumber)
     } else if folded.contains("invalid image span range") {
         Some(Item9DiagnosticKind::InvalidImageSpan)
+    } else if folded.contains("found .if without .endif") {
+        Some(Item9DiagnosticKind::UnclosedConditional)
+    } else if folded.contains(".endif found without matching .if") {
+        Some(Item9DiagnosticKind::UnmatchedConditional)
+    } else if folded.contains("found .module without .endmodule") {
+        Some(Item9DiagnosticKind::UnclosedModule)
+    } else if folded.contains(".endblock/.endmodule found without matching .block/.module") {
+        Some(Item9DiagnosticKind::UnmatchedModule)
     } else {
         None
     }
@@ -1511,9 +1522,6 @@ fn item9_staged_cases() -> Vec<Item9StagedCase> {
                 .join("examples/reference/opcore")
                 .join(reference_stem)
                 .with_extension("err");
-            if !reference_path.exists() {
-                return None;
-            }
             let source = item7_native_source(assignment);
             let mut guest_files = NATIVE_OPCORE_ASSIGNMENTS
                 .iter()
@@ -1569,7 +1577,6 @@ fn item9_staged_cases() -> Vec<Item9StagedCase> {
             Some(Item9StagedCase {
                 name: assignment.source_path,
                 reference_error,
-                rust_kind,
             })
         })
         .collect()
@@ -1769,16 +1776,8 @@ fn native_reference_opcore_diagnostic_contract_uses_live_rust_and_checked_refere
     // Rust CLI oracle. The oracle's semantic failure must agree with that
     // root's checked reference. This does not execute native code.
     let cases = item9_staged_cases();
-    assert_eq!(cases.len(), 13, "reviewed Item 9 error-reference inventory");
+    assert_eq!(cases.len(), 18, "reviewed Item 9 error-reference inventory");
     assert!(cases.iter().all(|case| !case.reference_error.is_empty()));
-    assert!(cases.iter().all(|case| matches!(
-        case.rust_kind,
-        Item9DiagnosticKind::UnknownInstruction
-            | Item9DiagnosticKind::UnexpectedEndExpression
-            | Item9DiagnosticKind::UnknownDirective
-            | Item9DiagnosticKind::InvalidNumber
-            | Item9DiagnosticKind::InvalidImageSpan
-    )));
     let accounted = cases.iter().map(|case| case.name).collect::<HashSet<_>>();
     let reachable = crate::native_reference_parity::NATIVE_OPCORE_DIAGNOSTIC_REACHABLE_ROOTS
         .iter()
@@ -1824,47 +1823,10 @@ fn native_reference_opcore_diagnostic_contract_uses_live_rust_and_checked_refere
         })
         .map(|assignment| assignment.source_path)
         .collect::<HashSet<_>>();
-    let success_roots = crate::native_reference_parity::NATIVE_OPCORE_DIAGNOSTIC_SUCCESS_ROOTS
-        .iter()
-        .map(|(name, reason)| {
-            assert!(
-                !reason.trim().is_empty(),
-                "Item 9 successful-reference reason for {name}"
-            );
-            let assignment = NATIVE_OPCORE_ASSIGNMENTS
-                .iter()
-                .find(|assignment| assignment.source_path == *name)
-                .unwrap_or_else(|| panic!("missing Item 9 successful-reference root {name}"));
-            let NativeOpcoreRole::Root { reference_stem } = assignment.role else {
-                panic!("Item 9 successful-reference path is not a root: {name}");
-            };
-            let reference_root = workspace_root().join("examples/reference/opcore");
-            assert!(
-                reference_root
-                    .join(format!("{reference_stem}.hex"))
-                    .is_file()
-                    || reference_root
-                        .join(format!("{reference_stem}.lst"))
-                        .is_file(),
-                "Item 9 successful root {name} must own a normal output reference"
-            );
-            assert!(
-                !reference_root
-                    .join(format!("{reference_stem}.err"))
-                    .exists(),
-                "Item 9 successful root {name} must not masquerade as diagnostic evidence"
-            );
-            *name
-        })
-        .collect::<HashSet<_>>();
-    assert!(accounted.is_disjoint(&success_roots));
     assert_eq!(
-        accounted
-            .union(&success_roots)
-            .copied()
-            .collect::<HashSet<_>>(),
+        accounted,
         diagnostic_assignments,
-        "all 18 assigned Item 9 roots must be classified without a cap or silent omission"
+        "all 18 assigned Item 9 roots must have checked diagnostic references"
     );
 }
 

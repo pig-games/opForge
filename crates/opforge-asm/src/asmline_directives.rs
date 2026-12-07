@@ -34,6 +34,7 @@ impl<'a> AsmLine<'a> {
         }
         match directive {
             "END" => LineStatus::Ok,
+            "ERROR" => self.error_directive_ast(operands),
             _ => match self.apply_cpu_runtime_directive(directive, operands) {
                 Ok(true) => LineStatus::Ok,
                 Ok(false) => LineStatus::NothingDone,
@@ -42,6 +43,29 @@ impl<'a> AsmLine<'a> {
                 }
             },
         }
+    }
+
+    fn error_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
+        // Layout can visit a provisional branch before its condition resolves.
+        if self.pass == 1 {
+            return LineStatus::Ok;
+        }
+        let [Expr::String(message, span)] = operands else {
+            return self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".error requires one quoted message",
+                None,
+            );
+        };
+        let message = String::from_utf8_lossy(message);
+        self.failure_at_span(
+            LineStatus::Error,
+            AsmErrorKind::Directive,
+            &message,
+            None,
+            *span,
+        )
     }
 }
 

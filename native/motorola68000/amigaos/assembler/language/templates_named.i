@@ -147,6 +147,11 @@ bind
 	lsl.w #2, d0
 	lea NamedLocal.Bindings(a5), a0
 	move.l 0(a0, d0.w), d2
+	move.l d7, d1
+	addq.l #1, d1
+	cmp.l Def.BodyParameter(a3), d1
+	beq.w body
+	tst.l d2
 	beq.w default
 	movea.l d2, a2
 	movea.l named.Argument.Packed(a2), a1
@@ -191,6 +196,17 @@ copyText
 	move.b (a0)+, (a1)+
 	subq.l #1, d3
 	bne.w copyText
+	bra.w next
+body
+	movea.l d2, a2
+	bsr.w bindBody
+	bne.w bad
+	bsr.w bodySpelling
+	bne.w bad
+	move.w d7, d0
+	add.w d0, d0
+	move.w CallFrame.ArgBytes(a4), CallFrame.ArgEnd0(a4, d0.w)
+next
 	move.w d7, d0
 	add.w d0, d0
 	lea TEXT_END0(a4), a1

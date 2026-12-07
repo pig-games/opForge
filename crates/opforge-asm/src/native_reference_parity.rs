@@ -163,28 +163,25 @@ pub(crate) const NATIVE_OPCORE_DIAGNOSTIC_NATIVE_BLOCKERS: &[(&str, &str)] = &[
         "examples/opcore/linker_regions_phase6_image_span_overflow.asm",
         "native reports generic flat-output write failure instead of Rust's invalid image-span diagnostic",
     ),
-];
-
-pub(crate) const NATIVE_OPCORE_DIAGNOSTIC_SUCCESS_ROOTS: &[(&str, &str)] = &[
     (
         "examples/opcore/conditional_missing_endif_fixit_error.asm",
-        "the current stored source succeeds in Rust and owns normal output references, not a diagnostic reference",
+        "native reports an unclosed conditional without Rust's .endif fix-it",
     ),
     (
         "examples/opcore/conditional_unmatched_endif_error.asm",
-        "the current stored source succeeds in Rust and owns normal output references, not a diagnostic reference",
+        "native identifies the .endif line with a generic error, while Rust explains the missing .if",
     ),
     (
         "examples/opcore/module_missing_endmodule_error.asm",
-        "the current stored source succeeds in Rust and owns normal output references, not a diagnostic reference",
+        "native rejects the unclosed module without Rust's .endmodule fix-it",
     ),
     (
         "examples/opcore/multi_error_reporting_error.asm",
-        "the current stored source succeeds in Rust and owns normal output references, not a diagnostic reference",
+        "native rejects the unmatched .endif first, while Rust rejects the unmatched .endmodule during preprocessing",
     ),
     (
         "examples/opcore/section_missing_endsection_error.asm",
-        "the current stored source succeeds in Rust and owns normal output references, not a diagnostic reference",
+        "native ends with a generic error, while Rust reports the unclosed module and section",
     ),
 ];
 

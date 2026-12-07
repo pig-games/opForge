@@ -21,6 +21,17 @@ reportFailure	.block
 	.MEMORY_PROGRESS_BLOCK DosBase, #PROGRESS_ASSEMBLY_SECTIONS, assembly.Position, AssemblyPosition.Mode, AssemblyPosition.Count, AssemblyPosition.Pass
 	.MEMORY_PROGRESS_BLOCK DosBase, #PROGRESS_ASSEMBLY_SELECTION, encoding.Selection, SelectionPosition.Priority, SelectionPosition.Recipe, SelectionPosition.Projection
 located
+	; Immediate preparation errors own authored coordinates independently of
+	; the invocation cursor. The packet survives frontend scratch cleanup.
+	tst.l InAssembly
+	bne.w failureLocationReady
+	tst.l Front+frontend.Frame.PreparationDiagnostic
+	beq.w failureLocationReady
+	move.l Front+frontend.Frame.PreparationDiagnosticOrigin, d0
+	move.l d0, OriginId
+	move.l d0, SourceOrdinal
+	move.l Front+frontend.Frame.PreparationDiagnosticLine, SourceLine
+failureLocationReady
 	movea.l RunResult, a0
 	move.l SourceOrdinal, api.Result.Source(a0)
 	move.l SourceLine, api.Result.Line(a0)
@@ -53,6 +64,34 @@ packageDiagnostic
 afterPackage
 	bsr.w reportInstructionFailure
 	bsr.w reportTokenizerFailure
+	tst.l InAssembly
+	bne.w preparationDiagnosticReady
+	movea.l Front+frontend.Frame.PreparationDiagnostic, a0
+	cmpa.w #0, a0
+	beq.w preparationDiagnosticReady
+	move.l a0, d2
+	move.l Front+frontend.Frame.PreparationTextBytes, d3
+	bmi.w preparationDiagnosticStatic
+	cmpi.l #source.MAX_LINE, d3
+	blo.w preparationDiagnosticWrite
+	bra.w preparationDiagnosticReady
+preparationDiagnosticStatic
+	moveq #0, d3
+preparationDiagnosticLength
+	cmpi.l #source.MAX_LINE, d3
+	bhs.w preparationDiagnosticReady
+	tst.b (a0)+
+	beq.w preparationDiagnosticWrite
+	addq.l #1, d3
+	bra.w preparationDiagnosticLength
+preparationDiagnosticWrite
+	bsr.w writeDiagnostic
+	bne.w done
+	move.l #FailureNewline, d2
+	moveq #1, d3
+	bsr.w writeDiagnostic
+	bne.w done
+preparationDiagnosticReady
 
 	tst.l SourceOrdinal
 	bne.w sourcePath

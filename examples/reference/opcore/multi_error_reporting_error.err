@@ -1,0 +1,7 @@
+Assembly failed:
+5: ERROR [asm102]
+    3 | 
+    4 |         .endif
+    5 |         .endmodule
+      | ^
+ERROR: .endblock/.endmodule found without matching .block/.module

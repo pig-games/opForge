@@ -21,7 +21,7 @@ Arena	.res memory.Block.Used+4
 REGION_BYTES = Region.Arena+memory.Block.Used+4
 BODY_COMPLETE = 1; span can replay without rereading its selected physical root
 CFG_SAFE = 2; static source includes used literal definition-directory winners
-MAGIC = $42435031; BCP1, latest capture contract
+MAGIC = $42435032; BCP2, authored-head capture contract
 ROOT_FILE = 1
 LISTING_NO_COUNT_BIT = 1
 LISTING_HIDDEN_INCLUDE_BIT = 2
@@ -53,10 +53,12 @@ CopyStart	.long ?
 CopyBytes	.long ?
 CodeEnd	.long ?
 LineStatus	.long ?
+Head	.long ?  ; borrowed original authored head, never normalized lexemes
+HeadBytes	.long ?
 .endstruct
-FRAME_BYTES = Frame.LineStatus+4
-; Owned header: ten raw longs, then Line.word/Count.byte/SourceFlags.byte.
-; Tokens begin at byte 44; Frame keeps full-width inputs.
+FRAME_BYTES = Frame.HeadBytes+4
+; Owned header: eleven raw longs, then Line.word/Count.byte/SourceFlags.byte.
+; Tokens begin at byte 48; Frame keeps full-width inputs.
 Record	.struct
 Magic	.long ?
 Bytes	.long ?
@@ -68,6 +70,7 @@ CopyStart	.long ?
 CopyBytes	.long ?
 CodeEnd	.long ?
 LineStatus	.long ?
+HeadBytes	.long ?  ; original authored head appended after opaque spelling
 Line	.word ?
 Count	.byte ?
 SourceFlags	.byte ?
@@ -94,6 +97,11 @@ create	.block
 	bhi.w bad
 	cmpi.w #1, Frame.RootFile(a6)
 	bhi.w bad
+	move.l Frame.HeadBytes(a6), d0
+	cmpi.l #writer.MAX_LINE-1, d0
+	bhi.w bad
+	cmp.l Frame.CodeEnd(a6), d0
+	bhi.w bad
 	mulu.w #TOKEN_BYTES, d6
 	addi.l #HEADER_BYTES, d6
 	add.l Frame.LexemeBytes(a6), d6
@@ -109,6 +117,8 @@ create	.block
 	add.l d0, d6
 	bcs.w bad
 	add.l Frame.CopyBytes(a6), d6
+	bcs.w bad
+	add.l Frame.HeadBytes(a6), d6
 	bcs.w bad
 	addq.l #3, d6
 	bcs.w bad
@@ -140,6 +150,7 @@ create	.block
 	move.w Frame.RootFile(a6), d0
 	move.b d0, Record.SourceFlags(a3)
 	move.l Frame.RecipeCount(a6), Record.RecipeCount(a3)
+	move.l Frame.HeadBytes(a6), Record.HeadBytes(a3)
 	lea Frame.CopyStart(a6), a0
 	lea Record.CopyStart(a3), a1
 	moveq #3, d0
@@ -168,7 +179,10 @@ outcomes
 	movea.l Frame.Spelling(a6), a0
 	move.l Frame.CopyBytes(a6), d0
 	bsr.w copy
-	; A1 ends the spelling; D6 is the aligned record extent.
+	movea.l Frame.Head(a6), a0
+	move.l Frame.HeadBytes(a6), d0
+	bsr.w copy
+	; A1 ends the authored head; D6 is the aligned record extent.
 	move.l a3, d0
 	add.l d6, d0
 	sub.l a1, d0
@@ -176,6 +190,7 @@ outcomes
 	move.l Frame.RecipeCount(a6), d5
 	lsl.l #5, d5
 	add.l Frame.CopyBytes(a6), d5
+	add.l Frame.HeadBytes(a6), d5
 	.CAPTURE_CONSTRUCTION d4, Frame.Count(a6), Frame.LexemeBytes(a6), d5
 	movea.l a3, a1
 	move.l d6, d0
@@ -254,6 +269,16 @@ spellingView	.block
 	move.l Record.CopyStart(a1), d1
 	rts
 	.bend  ; spellingView
+; A1=validated record. A0=owned original authored head,D0=bytes.
+; Other registers preserved; CCR unspecified. The view expires on arena growth.
+headView	.block
+	move.l d1, -(sp)
+	bsr.w spellingView
+	adda.l d0, a0
+	move.l Record.HeadBytes(a1), d0
+	move.l (sp)+, d1
+	rts
+	.bend  ; headView
 	.priv
 ; A1=record,D0=readable record bytes. Validate every token's owned spans.
 validate	.block
@@ -286,12 +311,19 @@ validate	.block
 	bcs.w bad
 	add.l Record.CopyBytes(a1), d0
 	bcs.w bad
+	add.l Record.HeadBytes(a1), d0
+	bcs.w bad
 	addq.l #3, d0
 	bcs.w bad
 	andi.l #$fffffffc, d0
 	cmp.l d5, d0
 	bne.w bad
 	cmpi.b #CAPTURE_FLAGS, Record.SourceFlags(a1)
+	bhi.w bad
+	move.l Record.HeadBytes(a1), d0
+	cmpi.l #writer.MAX_LINE-1, d0
+	bhi.w bad
+	cmp.l Record.CodeEnd(a1), d0
 	bhi.w bad
 	move.l Record.CodeEnd(a1), d0
 	cmp.l Record.SourceBytes(a1), d0

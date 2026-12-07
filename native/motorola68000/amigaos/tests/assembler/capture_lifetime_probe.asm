@@ -12,8 +12,9 @@ Lexemes	.long ?
 RecipeCount	.long ?
 Source	.long ?
 CopyBytes	.long ?
+HeadBytes	.long ?
 .endstruct
-HEADER_BYTES = Header.CopyBytes+4
+HEADER_BYTES = Header.HeadBytes+4
 Token	.struct
 Kind	.word ?
 Reserved	.word ?
@@ -92,19 +93,19 @@ run	.block
 	bne.w done
 	cmpi.l #5, life.Fields.Tokens(a0)
 	bne.w done
-	cmpi.l #236, life.Fields.OriginalBytes(a0)
+	cmpi.l #252, life.Fields.OriginalBytes(a0)
 	bne.w done
-	cmpi.l #220, life.Fields.CompactBytes(a0)
+	cmpi.l #236, life.Fields.CompactBytes(a0)
 	bne.w done
 	cmpi.l #2, life.Fields.FallbackRecords(a0)
 	bne.w done
 	cmpi.l #3, life.Fields.FallbackTokens(a0)
 	bne.w done
-	cmpi.l #96, life.Fields.HeaderBytes(a0)
+	cmpi.l #112, life.Fields.HeaderBytes(a0)
 	bne.w done
 	cmpi.l #3, life.Fields.LexemeBytes(a0)
 	bne.w done
-	cmpi.l #34, life.Fields.PlanBytes(a0)
+	cmpi.l #36, life.Fields.PlanBytes(a0)
 	bne.w done
 	cmpi.l #HEADER_BYTES, life.Fields.RecordHeaderWidth(a0)
 	bne.w done
@@ -131,9 +132,9 @@ run	.block
 	bne.w done
 	cmpi.l #5, life.RegionRow.Tokens(a1)
 	bne.w done
-	cmpi.l #236, life.RegionRow.OriginalUsed(a1)
+	cmpi.l #252, life.RegionRow.OriginalUsed(a1)
 	bne.w done
-	cmpi.l #220, life.RegionRow.CompactUsed(a1)
+	cmpi.l #236, life.RegionRow.CompactUsed(a1)
 	bne.w done
 	cmpi.l #256, life.RegionRow.ActualCapacity(a1)
 	bne.w done
@@ -288,11 +289,12 @@ Seed	.long $10101010, $21212121, $32323232, $43434343
 	.long $18181818, $29292929, $3a3a3a3a, $4b4b4b4b
 	.long $5c5c5c5c, $6d6d6d6d, $7e7e7e7e
 Packet	.word HEADER_BYTES, Header.Count, Header.Bytes, Header.Lexemes
-	.word Header.RecipeCount, Header.CopyBytes, Header.Source, TOKEN_BYTES, Token.Kind, Token.Reserved
+	.word Header.RecipeCount, Header.CopyBytes, Header.HeadBytes, Header.Source
+	.word TOKEN_BYTES, Token.Kind, Token.Reserved
 	.word Token.Start, Token.End, Token.Offset, Token.Length
 	.align 4
 Narrow	.byte 2, 0, 0, 0
-	.long NarrowEnd-Narrow, 3, 1, 70000, 2
+	.long NarrowEnd-Narrow, 3, 1, 70000, 2, 2
 	.word 255, 65535
 	.long 65535, 0, 65535, 1
 	.word 1, $8000
@@ -300,23 +302,23 @@ Narrow	.byte 2, 0, 0, 0
 	.byte 1, 2, 3
 	.align 4
 	.long 0, 0, 0, 0, 0, 0, 0, 0  ; one raw recipe row, opaque to the observer
-	.byte 4, 5
+	.byte 4, 5, 6, 7  ; copied spelling followed by authored head
 	.align 4
 NarrowEnd
 WideKind	.byte 2, 0, 0, 0
-	.long WideKindEnd-WideKind, 0, 0, 12, 0
+	.long WideKindEnd-WideKind, 0, 0, 12, 0, 0
 	.word 256, 2
 	.long 1, 2, 3, 4
 	.word 1, 3
 	.long 5, 6, 7, 8
 WideKindEnd
 WideField	.byte 1, 0, 0, 0
-	.long WideFieldEnd-WideField, 0, 0, 12, 0
+	.long WideFieldEnd-WideField, 0, 0, 12, 0, 0
 	.word 2, 5
 	.long 65536, 0, 0, 0
 WideFieldEnd
 Empty	.byte 0, 0, 0, 0
-	.long EmptyEnd-Empty, 0, 0, 0, 0
+	.long EmptyEnd-Empty, 0, 0, 0, 0, 0
 EmptyEnd
 	.endsection
 	.section bss, kind=bss

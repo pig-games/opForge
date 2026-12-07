@@ -182,6 +182,9 @@ DataPc	.res long, 1
 PendingFlatGap	.res long, 1
 DataBytes
 	.res byte, 4
+; Own diagnostic bytes independently of paged prepared-record views.
+ErrorMessage
+	.res byte, source.MAX_LINE
 SectionState
 	.res byte, sections.SCRATCH_BYTES
 BranchState
@@ -1005,10 +1008,10 @@ repetitionPass
 	moveq #branches.POLICY_OWNED, d0
 	cmpi.w #2, d7
 	beq.w strictBranches
-	; A frozen stream can finish recording the labels needed by a match operand.
+	; A frozen stream can finish recording labels needed by branch operands.
 	tst.w Session+session.State.Growing
 	bne.w branchPass
-	moveq #branches.POLICY_MATCH_REPLAY, d0
+	moveq #branches.POLICY_LAYOUT_REPLAY, d0
 	bra.w branchPass
 strictBranches
 	moveq #branches.POLICY_STRICT, d0
@@ -1367,6 +1370,8 @@ terminalVerified
 	move.w #1, Session+session.State.Ended
 	bra.w terminated
 layoutControl
+	cmpi.b #source.LAYOUT_CAPTURE_LOCAL, source.LayoutRecord.Opcode(a4)
+	beq.w captureLocal
 	cmpi.b #source.LAYOUT_LINKLIB, source.LayoutRecord.Opcode(a4)
 	beq.w libraryDescriptor
 	cmpi.b #moduleRecords.OP_OBJECT, source.LayoutRecord.Opcode(a4)
@@ -1395,6 +1400,18 @@ layoutControl
 	bne.w bad
 sectionPosition
 	.ASSEMBLY_POSITION Position, d7, d5, SectionState, sections.State.Mode, sections.State.HunkCurrent, sections.State.OrderCount
+	bra.w scopeRecordDone
+captureLocal
+	; Geometry controls can cross inactive branches. Capture writes cannot.
+	tst.w BranchState+branches.State.Active
+	beq.w omitted
+	movea.l a4, a0
+	move.l d6, d0
+	movea.l a3, a1
+	movea.l a6, a2
+	bsr.w applyCaptureLocal
+	bne.w bad
+	move.l d1, d6
 	bra.w scopeRecordDone
 outputDescriptor
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #6
@@ -2212,6 +2229,8 @@ directive
 	beq.w fillDirective
 	tst.l d1
 	bne.w bad
+	cmp.w pkg.Header.ErrorDirective(a3), d0
+	beq.w errorDirective
 	cmp.w pkg.Header.CpuDirective(a3), d0
 	beq.w cpu
 	cmp.w pkg.Header.AlignDirective(a3), d0
@@ -2263,6 +2282,30 @@ stateReady
 	bne.w bad
 	move.w #1, BranchChanged
 	bra.w ok
+errorDirective
+	; Sizing may visit a provisional branch before a forward selector settles.
+	; Report the authored error during the final, strict traversal.
+	jsr payloads.errorLiteral
+	bne.w bad
+	cmpi.w #1, pkg.Context.Pass(a2)
+	beq.w ok
+	lea ErrorMessage, a4
+	move.l d1, d2
+copyError
+	tst.l d2
+	beq.w errorReady
+	move.b (a0)+, (a4)+
+	subq.l #1, d2
+	bra.w copyError
+errorReady
+	movea.l Session+session.State.Frame, a0
+	move.l a3, Frame.InstructionFailurePackage(a0)
+	lea Frame.InstructionDiagnostic(a0), a0
+	move.l #ErrorMessage, pkg.DiagnosticResult.Text(a0)
+	bset #pkg.DIAGNOSTIC_LITERAL_BIT, d1
+	move.w d1, pkg.DiagnosticResult.Prefix(a0)
+	clr.w pkg.DiagnosticResult.Suffix(a0)
+	bra.w bad
 fillDirective
 	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
 	beq.w bad
@@ -2429,8 +2472,6 @@ reserveByteCount
 	bne.w bad
 	cmpa.l a1, a0
 	bne.w bad
-	tst.l pkg.Context.Kind(a2)
-	bne.w bad
 	moveq #listing.RESERVE, d0
 	bsr.w listNumeric
 	bne.w done
@@ -2537,6 +2578,39 @@ dataBinary
 	bra.w dataNext
 
 dataExpression
+	; Private captured text has direct-literal data semantics. Ordinary typed
+	; strings stay on the shared scalar evaluator and package-endian packer.
+	; Keep the exact compiled operand boundary before borrowing its descriptor.
+	movem.l a0-a3, -(sp)
+	bsr.w dataStringSymbol
+	cmpi.l #1, d0
+	beq.w ordinaryDataOperand
+	tst.l d0
+	bne.w invalidDataOperand
+	movea.l a0, a5
+	lea TextState, a0
+	jsr stringProvider.encode
+	movea.l a1, a4
+	movem.l (sp)+, a0-a3
+	bne.w bad
+	tst.l d1
+	bne.w dataSymbolBytes
+	movea.l a5, a0  ; unresolved sizing placeholder emits no bytes
+	bra.w dataNext
+dataSymbolBytes
+	cmpi.l #1, d1
+	beq.w dataStringScalar
+	move.l d1, d0
+	movea.l a4, a0
+	bsr.w emitBytes
+	bne.w bad
+	movea.l a5, a0
+	bra.w dataNext
+invalidDataOperand
+	movem.l (sp)+, a0-a3
+	bra.w bad
+ordinaryDataOperand
+	movem.l (sp)+, a0-a3
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #FAILURE_DATA_EVALUATION
 	movea.l a0, a5
 	move.l a2, -(sp)
@@ -3335,6 +3409,8 @@ done
 	rts
 	.bend  ; emit
 
+	.include "capture_locals.i"
+	.include "data_strings.i"
 	.include "data_emit.i"
 	.endsection
 	.endmodule

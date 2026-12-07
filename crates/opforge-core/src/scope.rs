@@ -64,6 +64,11 @@ impl ScopeStack {
         self.segments.len()
     }
 
+    /// Switching a lexical context must not reuse anonymous scope identities.
+    pub fn preserve_anonymous_counter(&mut self, other: &Self) {
+        self.anon_counter = self.anon_counter.max(other.anon_counter);
+    }
+
     pub fn prefix(&self, depth: usize) -> String {
         self.segments[..depth].join(".")
     }

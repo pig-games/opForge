@@ -486,6 +486,7 @@ padded
 	clr.l capture.Record.RecipeCount(a3)
 	clr.l capture.Record.CopyStart(a3)
 	clr.l capture.Record.CopyBytes(a3)
+	clr.l capture.Record.HeadBytes(a3)
 	move.l #capture.LINE_ABSENT, capture.Record.LineStatus(a3)
 provenance
 	clr.b capture.Record.SourceFlags(a3)

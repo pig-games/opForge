@@ -4314,6 +4314,9 @@ mod native_binding_plan_grow;
 #[path = "tests/native_candidate_ranges.rs"]
 mod native_candidate_ranges;
 #[cfg(test)]
+#[path = "tests/native_word_string_data.rs"]
+mod native_word_string_data;
+#[cfg(test)]
 #[path = "tests/native_compact_reservation.rs"]
 mod native_compact_reservation;
 #[cfg(test)]
@@ -4321,6 +4324,9 @@ mod native_compact_reservation;
 mod native_composed_include_binding;
 #[path = "tests/native_data_narrowing.rs"]
 mod native_data_narrowing;
+#[cfg(test)]
+#[path = "tests/native_error.rs"]
+mod native_error;
 #[path = "tests/native_forward_branches.rs"]
 mod native_forward_branches;
 #[cfg(test)]
@@ -4337,7 +4343,7 @@ mod native_iterable_loops;
 #[cfg(test)]
 #[path = "tests/native_lexical_names.rs"]
 mod native_lexical_names;
-#[cfg(test)]
+
 #[path = "tests/native_macro_parity.rs"]
 mod native_macro_parity;
 #[path = "tests/native_macro_plan_clone.rs"]
@@ -4383,6 +4389,8 @@ mod native_struct_name_edges;
 mod native_struct_parameters;
 #[path = "tests/native_struct_vm.rs"]
 mod native_struct_vm;
+#[path = "tests/native_structured_ui.rs"]
+mod native_structured_ui;
 #[cfg(test)]
 #[path = "tests/native_template_imports.rs"]
 mod native_template_imports;

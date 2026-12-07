@@ -45,26 +45,28 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
     let mut cursor = origins + count * 4;
     assert_eq!(cursor + word(cfg, 24), cfg.len());
     assert!(cursor < cfg.len());
+    const CAPTURE_HEADER: usize = 48;
     while cursor < cfg.len() {
         let size = word(cfg, cursor + 4);
-        assert!(size >= 44 && size % 4 == 0);
+        assert!(size >= CAPTURE_HEADER && size % 4 == 0);
         let row = cfg.get(cursor..cursor + size).expect("bounded capture row");
-        assert_eq!(&row[..4], b"BCP1");
+        assert_eq!(&row[..4], b"BCP2");
         assert!((1..=count).contains(&word(row, 16)), "local record origin");
-        assert_eq!(row[43], 0, "wire does not retain a prior root-file bit");
-        let tokens = usize::from(row[42]);
+        assert_eq!(row[47], 0, "wire does not retain a prior root-file bit");
+        let tokens = usize::from(row[46]);
         assert!(tokens <= 64);
-        let lexemes = 44 + tokens * 20;
+        let lexemes = CAPTURE_HEADER + tokens * 20;
         let lexeme_end = lexemes + word(row, 8);
         assert!(
             word(row, 32) <= word(row, 12),
             "retained code extent fits original source geometry"
         );
         let kind = |index: usize| {
-            u16::from_be_bytes(row[44 + index * 20..46 + index * 20].try_into().unwrap())
+            let token = CAPTURE_HEADER + index * 20;
+            u16::from_be_bytes(row[token..token + 2].try_into().unwrap())
         };
         for index in 0..tokens {
-            let token = 44 + index * 20;
+            let token = CAPTURE_HEADER + index * 20;
             assert!(word(row, token + 12) + word(row, token + 16) <= word(row, 8));
         }
         let head = if tokens >= 2 && kind(0) <= 1 {
@@ -77,7 +79,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
             0
         };
         let import = if head + 1 < tokens && kind(head) == 7 && kind(head + 1) <= 1 {
-            let token = 44 + (head + 1) * 20;
+            let token = CAPTURE_HEADER + (head + 1) * 20;
             let start = lexemes + word(row, token + 12);
             let end = start + word(row, token + 16);
             let name = std::str::from_utf8(&row[start..end])
@@ -111,7 +113,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
             assert!(word(row, 28) > 0, "imports retain their lexical view");
             assert_eq!(
                 row.len(),
-                align(lexeme_end + 32 * word(row, 20) + word(row, 28))
+                align(align(lexeme_end) + 32 * word(row, 20) + word(row, 28) + word(row, 40))
             );
         } else {
             assert_eq!(row.len(), align(lexeme_end));
@@ -119,6 +121,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
             assert_eq!(word(row, 24), 0);
             assert_eq!(word(row, 28), 0);
             assert_eq!(word(row, 36), 1, "compact line plan is absent");
+            assert_eq!(word(row, 40), 0, "compact row does not retain a head view");
         }
         cursor += size;
     }

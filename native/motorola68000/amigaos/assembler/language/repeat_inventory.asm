@@ -769,6 +769,8 @@ branchDepth	.block
 	beq.w bad
 	cmpi.l #branch.MATCH, d1
 	beq.w opening
+	cmpi.l #branch.GUARD, d1
+	beq.w opening
 	cmpi.l #branch.IF, d1
 	beq.w opening
 	cmpi.l #branch.ENDMATCH, d1

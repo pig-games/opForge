@@ -885,12 +885,7 @@ fn default_family_tokenizer_vm_program(family_id: &str) -> TokenizerVmProgramDes
         start_state: 0,
         state_entry_offsets: vec![0],
         stream: TokenizerVmStreamDescriptor::default(),
-        limits: TokenizerVmLimits {
-            max_steps_per_line: 2048,
-            max_tokens_per_line: 256,
-            max_lexeme_bytes: 1024,
-            max_errors_per_line: 16,
-        },
+        limits: TokenizerVmLimits::default(),
         diagnostics: TokenizerVmDiagnosticMap {
             invalid_char: DIAG_TOKENIZER_INVALID_CHAR.to_string(),
             unterminated_string: DIAG_TOKENIZER_UNTERMINATED_STRING.to_string(),

@@ -73,7 +73,7 @@ impl<'a> AsmLine<'a> {
                     return LineStatus::Skip;
                 }
                 let val = match exprs.first() {
-                    Some(expr) => match self.eval_expr_for_scalar_context(expr) {
+                    Some(expr) => match self.eval_match_value_ast(expr) {
                         Ok(v) => v,
                         Err(err) => {
                             return self.failure_at_span(
@@ -85,13 +85,14 @@ impl<'a> AsmLine<'a> {
                             );
                         }
                     },
-                    None => 0,
+                    None => MatchValue::Scalar(0),
                 };
                 let prev = self.cond_stack.last();
                 let mut ctx = ConditionalContext::new(prev, ConditionalBlockKind::Switch);
                 if self.active_sources.enabled() {
                     ctx.source_activity_resolved &= exprs.first().is_none_or(|expr| {
-                        self.eval_scalar_ast_requiring_defined_symbols(expr).is_ok()
+                        self.eval_match_value_ast_requiring_defined_symbols(expr)
+                            .is_ok()
                     });
                 }
                 ctx.switch_value = Some(val);
@@ -255,33 +256,8 @@ impl<'a> AsmLine<'a> {
                 if skip_level > 0 {
                     return LineStatus::Skip;
                 }
-                let (switch_val, sub_type, kind) = match self.cond_stack.last() {
-                    Some(ctx) => {
-                        let sv = match ctx.switch_value {
-                            Some(v) => v,
-                            None => {
-                                return self.failure_at_span(
-                                    LineStatus::Error,
-                                    AsmErrorKind::Conditional,
-                                    ".case found without matching .match",
-                                    None,
-                                    expr_err_span,
-                                );
-                            }
-                        };
-                        (sv, ctx.sub_type, ctx.kind)
-                    }
-                    None => {
-                        return self.failure_at_span(
-                            LineStatus::Error,
-                            AsmErrorKind::Conditional,
-                            ".case found without matching .match",
-                            None,
-                            expr_err_span,
-                        );
-                    }
-                };
-                if kind != ConditionalBlockKind::Switch {
+                let ctx = self.cond_stack.last().expect("checked case frame");
+                let Some(switch_value) = ctx.switch_value.as_ref() else {
                     return self.failure_at_span(
                         LineStatus::Error,
                         AsmErrorKind::Conditional,
@@ -289,8 +265,8 @@ impl<'a> AsmLine<'a> {
                         None,
                         expr_err_span,
                     );
-                }
-                if sub_type == ConditionalSubType::Default {
+                };
+                if ctx.sub_type == ConditionalSubType::Default {
                     return self.failure_at_span(
                         LineStatus::Error,
                         AsmErrorKind::Conditional,
@@ -299,13 +275,13 @@ impl<'a> AsmLine<'a> {
                         expr_err_span,
                     );
                 }
-                let matched = self.cond_stack.last().is_some_and(|ctx| ctx.matched);
+                let mut remaining = exprs.iter();
                 let mut case_match = false;
-                if !matched {
-                    for expr in exprs {
-                        match self.eval_expr_for_scalar_context(expr) {
-                            Ok(val) => {
-                                if val == switch_val {
+                if !ctx.matched {
+                    for expr in remaining.by_ref() {
+                        match self.eval_match_value_ast(expr) {
+                            Ok(value) => {
+                                if switch_value.matches(&value) {
                                     case_match = true;
                                     break;
                                 }
@@ -322,12 +298,12 @@ impl<'a> AsmLine<'a> {
                         }
                     }
                 }
-                let sub_type = ConditionalSubType::Case;
+                let evaluated = &exprs[..exprs.len() - remaining.len()];
                 let source_activity_resolved = !self.active_sources.enabled()
-                    || self.cond_stack.last().is_some_and(|ctx| ctx.matched)
-                    || exprs
-                        .iter()
-                        .all(|expr| self.eval_value_ast_requiring_defined_symbols(expr).is_ok());
+                    || evaluated.iter().all(|expr| {
+                        self.eval_match_value_ast_requiring_defined_symbols(expr)
+                            .is_ok()
+                    });
                 let Some(ctx) = self.cond_stack.last_mut() else {
                     return self.failure_at_span(
                         LineStatus::Error,
@@ -339,14 +315,11 @@ impl<'a> AsmLine<'a> {
                 };
                 if !ctx.skipping {
                     ctx.skipping = true;
-                    ctx.sub_type = sub_type;
                 } else if !ctx.matched && case_match {
                     ctx.matched = true;
                     ctx.skipping = false;
-                    ctx.sub_type = sub_type;
-                } else {
-                    ctx.sub_type = sub_type;
                 }
+                ctx.sub_type = ConditionalSubType::Case;
                 ctx.source_activity_resolved &= source_activity_resolved;
                 let active = !ctx.skipping;
                 self.observe_match_arm(Some(exprs), active);

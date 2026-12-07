@@ -177,6 +177,9 @@ directive
 	beq.w good
 	cmpi.w #KEY_ENDNAMESPACE, d0
 	beq.w good
+	; The template owner retains splice choices under runtime branch controls.
+	cmpi.w #KEY_SPLICE, d0
+	beq.w good
 	cmpi.w #KEY_IF, d0
 	blo.w bad
 	cmpi.w #KEY_ENDMATCH, d0

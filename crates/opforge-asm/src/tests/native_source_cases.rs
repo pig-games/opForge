@@ -26,6 +26,7 @@ struct SourceInputs<'a> {
     module_roots: &'a [&'a str],
     source_rejections: bool,
     diagnostics: &'a [Option<(u32, &'a str)>],
+    artifact_export: Option<(&'a str, &'a Path)>,
 }
 
 impl<'a> SourceInputs<'a> {
@@ -37,6 +38,7 @@ impl<'a> SourceInputs<'a> {
             module_roots: &[],
             source_rejections: false,
             diagnostics: &[],
+            artifact_export: None,
         }
     }
 }
@@ -115,6 +117,19 @@ pub(super) fn run_diagnostic_batch_with_packages(
     packages: &[OpforgeNativeCliGuestFile<'_>],
     diagnostics: &[Option<(u32, &str)>],
 ) {
+    run_diagnostic_batch_with_export(root, image, cases, batch_size, packages, diagnostics, None);
+}
+
+/// Export only a selected, fully verified fresh guest artifact after the batch passes.
+pub(super) fn run_diagnostic_batch_with_export(
+    root: &Path,
+    image: &[u8],
+    cases: &[Case],
+    batch_size: usize,
+    packages: &[OpforgeNativeCliGuestFile<'_>],
+    diagnostics: &[Option<(u32, &str)>],
+    artifact_export: Option<(&str, &Path)>,
+) {
     assert!(diagnostics.is_empty() || diagnostics.len() == cases.len());
     run_with_inputs(
         root,
@@ -129,6 +144,7 @@ pub(super) fn run_diagnostic_batch_with_packages(
             },
             source_rejections: true,
             diagnostics,
+            artifact_export,
             ..SourceInputs::plain(batch_size)
         },
     );
@@ -184,6 +200,7 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         module_roots,
         source_rejections,
         diagnostics,
+        artifact_export,
     } = inputs;
     let mut package_paths = std::collections::HashSet::new();
     for package in packages {
@@ -396,6 +413,22 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         failures.is_empty(),
         "source-tree batch failures: {failures:?}"
     );
+    if let Some((name, destination)) = artifact_export {
+        let index = cases
+            .iter()
+            .position(|case| case.name == name)
+            .expect("export case must belong to this fresh batch");
+        assert!(
+            cases[index].expected.is_some(),
+            "export requires a successful case"
+        );
+        let run = results[index].run.as_ref().expect("verified guest run");
+        let bytes = run
+            .captured_artifacts
+            .get(Path::new("Work/out.bin"))
+            .expect("verified guest binary captured in memory");
+        fs::write(destination, bytes).expect("export verified guest binary");
+    }
 }
 
 // Native capacity checks may deliberately reject valid Rust input. Callers must

@@ -111,7 +111,7 @@ const SITES: &str = r#"
  .CAPTURE_CONSTRUCTION_CLEAR_BEGIN d4
  .CAPTURE_CONSTRUCTION_CLEAR_GAP d4, d5
  .CAPTURE_CONSTRUCTION d4, 8(a4), 12(a4), 8(a5)
- .CAPTURE_APPEND Temp, 44, 42, 8, 20, 28, 12, d0
+ .CAPTURE_APPEND Temp, 48, 46, 8, 20, 28, 40, 12, d0
  .CAPTURE_RESTORE Temp
  .CAPTURE_COPY d6
  .CAPTURE_GROW d5, 4(a4), d7
@@ -188,13 +188,14 @@ fn native_capture_telemetry_wrappers_preserve_ccr_before_setup_and_balance_frame
  lea Temp,a0
  movea.l capture_profile.BlockView.Pointer(a0),a0
  moveq #0,d1
- move.b 42(a0),d1
+ move.b 46(a0),d1
  move.l 8(a0),d2
  move.l 20(a0),d3
  lsl.l #5,d3
  add.l 28(a0),d3
+ add.l 40(a0),d3
  move.l 12(a0),d4
- move.l #44,d6
+ move.l #48,d6
  jsr capture_profile.append
  movem.l (sp)+,d1-d6/a0
  move.w (sp)+,ccr
@@ -332,7 +333,7 @@ fn assert_disk_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u3
     let [records, headers, tokens] = rows[&401];
     let [lexemes, plans, padding] = rows[&402];
     assert!(records > 0 && tokens > 0 && lexemes > 0 && plans > 0);
-    assert_eq!(headers, records.checked_mul(44).unwrap());
+    assert_eq!(headers, records.checked_mul(48).unwrap());
     assert_eq!(tokens % 20, 0);
     let composed = [headers, tokens, lexemes, plans, padding]
         .into_iter()

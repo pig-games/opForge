@@ -1,0 +1,6 @@
+Assembly failed:
+6: ERROR [asm202]
+    6 | <end of file>
+help: add a matching .endmodule to close the open module block
+suggestion: replace 6:1-1 with ".endmodule"
+ERROR: Found .module without .endmodule

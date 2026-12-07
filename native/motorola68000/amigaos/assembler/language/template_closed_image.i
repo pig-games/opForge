@@ -117,6 +117,22 @@ validateClosed	.block
 	bhi.w bad
 	cmpi.w #PARAM_LIMIT, Def.ParamCount(a5)
 	bhi.w bad
+	move.l Def.BodyParameter(a5), d0
+	beq.w bodyParameterReady
+	moveq #0, d1
+	move.w Def.ParamCount(a5), d1
+	cmp.l d1, d0
+	bne.w bad
+	subq.l #1, d0
+	lsl.l #2, d0
+	move.l Def.DefaultStart0(a5, d0.w), d1
+	cmp.l Def.DefaultEnd0(a5, d0.w), d1
+	bne.w bad
+	move.l Def.TextStart0(a5, d0.w), d1
+	lea Def.TextEnd0(a5), a0
+	cmp.l 0(a0, d0.w), d1
+	bne.w bad
+bodyParameterReady
 	tst.l Def.Flags(a5)
 	bne.w bad
 	tst.l Def.First(a5)

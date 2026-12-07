@@ -1960,7 +1960,8 @@ done
 	.align 2
 CaptureLifeLayout
 	.word capture.HEADER_BYTES, capture.Record.Count, capture.Record.Bytes
-	.word capture.Record.LexemeBytes, capture.Record.RecipeCount, capture.Record.CopyBytes, capture.Record.SourceBytes
+	.word capture.Record.LexemeBytes, capture.Record.RecipeCount, capture.Record.CopyBytes
+	.word capture.Record.HeadBytes, capture.Record.SourceBytes
 	.word source.TOKEN_BYTES, source.Token.Kind, source.Token.Reserved
 	.word source.Token.Start, source.Token.End, source.Token.Offset, source.Token.Length
 .endif

@@ -15,7 +15,7 @@ CAPTURE_CONSTRUCTION_CLEAR_GAP	.macro counter, bytes
 .endmacro
 CAPTURE_CONSTRUCTION	.macro clearBytes, count, lexemeBytes, planBytes
 .endmacro
-CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffset, copyOffset, sourceOffset, bytes
+CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffset, copyOffset, headOffset, sourceOffset, bytes
 .endmacro
 CAPTURE_RESTORE	.macro arena
 .endmacro

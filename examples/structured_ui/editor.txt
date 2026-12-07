@@ -1,0 +1,4 @@
+EditorPane: opForge IDE
+  Toolbar
+    Button: Build [onClick=buildProject]
+  Status: Ready

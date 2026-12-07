@@ -520,6 +520,7 @@ impl AsmLine<'_> {
                                 ),
                             )
                         })?;
+                    let scalar_shadow = self.scalar_shadow_for_value_symbol(&value);
                     let entry = self
                         .symbols
                         .entry_mut(&definition.name)
@@ -537,7 +538,7 @@ impl AsmLine<'_> {
                                 != Some(&value)
                         }
                     };
-                    entry.val = Self::scalar_shadow_for_value_symbol(&value);
+                    entry.val = scalar_shadow;
                     entry.updated = true;
                     // Keep the signed semantic value and ABI shadow synchronized.
                     self.sync_value_symbol(&definition.name, &value);

@@ -24,7 +24,6 @@ TokenCount .word ?
 EntryKind .word ?
 CallMode .word ?
 .endstruct
-CASE_INPUT_BYTES = CaseInput.CallMode+2
 
 ; Entry 2 alone extends the stream; raw fragment entry transport stays unchanged.
 MacroInput .struct
@@ -145,7 +144,7 @@ caseLoop
 	beq.w checkEnd
 	lea CaseHeader, a0
 	move.l a0, ReadPointer
-	move.l #CASE_INPUT_BYTES, ReadRemaining
+	move.l #.len(CaseInput), ReadRemaining
 	bsr.w readExact
 	tst.l d0
 	bne.w fail
@@ -438,7 +437,7 @@ ReadLeft
 CaseCount
 	.res long, 1
 CaseHeader
-	.res byte, CASE_INPUT_BYTES
+	.res byte, .len(CaseInput)
 MacroHeader
 	.res byte, MACRO_INPUT_BYTES
 StepBudget

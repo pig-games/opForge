@@ -101,6 +101,9 @@ validateWithCommon	.block
 	bhs.w bad
 	cmp.w d0, d1
 	beq.w bad
+	move.w package.Header.ErrorDirective(a4), d0
+	cmp.w package.Header.NameCount(a4), d0
+	bhs.w bad
 	move.w package.Header.DsDirective(a4), d0
 	cmp.w package.Header.NameCount(a4), d0
 	bhs.w bad
@@ -394,6 +397,8 @@ branchRows
 	cmp.b branches.Row.Role(a2), d6
 	bne.w bad
 	moveq #0, d0
+	cmpi.w #branches.GUARD, d6
+	beq.w branchExpression
 	cmpi.w #branches.MATCH, d6
 	beq.w branchExpression
 	cmpi.w #branches.CASE, d6

@@ -50,6 +50,43 @@ Tail .word ?
 .end
 "#;
 
+const STRUCT_LENGTH_RESERVATION: &str = r#".module main
+.cpu m68020
+Header .struct
+Tag .byte ?
+Payload .long ?
+Tail .word ?
+.endstruct
+Alias .const Header
+.region room, $1000, $10ff
+.section code, kind=code
+.byte .len(Header),.len(Alias),AfterHeader-CaseHeader
+.endsection
+.section scratch, kind=bss
+CaseHeader .res byte, .len(Header)
+AfterHeader .res byte, 1
+.endsection
+.pack in room : code, scratch
+.endmodule
+"#;
+
+#[test]
+fn compact_struct_type_length_reservation_rust() {
+    assert_eq!(oracle(STRUCT_LENGTH_RESERVATION, "68020").unwrap(), [7, 7, 7]);
+    let invalid = STRUCT_LENGTH_RESERVATION.replace(
+        ".len(Header),.len(Alias),AfterHeader-CaseHeader",
+        ".len(Header { Tag: 1, Payload: 2, Tail: 3 })",
+    );
+    let error = oracle(&invalid, "68020").unwrap_err();
+    assert!(error.contains("expects a string, range, list or struct type"));
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; struct type byte length and BSS reservation"]
+fn compact_struct_type_length_reservation_fs_uae() {
+    native(STRUCT_LENGTH_RESERVATION, "m68020");
+}
+
 const MACRO: &str = r#".cpu m6502
 emit .macro
 Local .struct

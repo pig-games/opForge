@@ -10,7 +10,7 @@ use std::{
 };
 use types::{
     binary_resource::BinaryResourceReader,
-    source_map::{AcquiredGraphSite, SourceOrigin},
+    source_map::{AcquiredGraphSite, SourceOrigin, StructuredScopeAction, StructuredValueRef},
 };
 
 pub(crate) struct RuntimeSource {
@@ -47,8 +47,18 @@ pub(crate) struct ActiveSources {
     pub(crate) captured_definitions: std::collections::HashSet<u32>,
     pub(crate) completed_modules: std::collections::HashSet<String>,
     pub(crate) macro_scope_depths: Vec<usize>,
+    pub(crate) structured_locals: HashMap<String, HashMap<usize, String>>,
+    pub(crate) structured_scopes: HashMap<(String, String), CapturedScope>,
+    pub(crate) suspended_structured_scopes: Vec<CapturedScope>,
     pub(crate) graph_probe: Option<crate::engine::AcquiredModuleGraph>,
     pub(crate) graph_replay_cursor: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapturedScope {
+    stack: opcore::scope::ScopeStack,
+    visibility: Vec<types::symbol::SymbolVisibility>,
+    macro_depths: Vec<usize>,
 }
 
 impl ActiveSources {
@@ -58,6 +68,31 @@ impl ActiveSources {
     ) {
         self.seeds = seeds;
     }
+    fn structured_local(&self, id: usize) -> Option<&str> {
+        self.structured_locals
+            .get(&self.current_module)?
+            .get(&id)
+            .map(String::as_str)
+    }
+
+    fn set_structured_local(&mut self, id: usize, value: Option<String>) {
+        if let Some(value) = value {
+            self.structured_locals
+                .entry(self.current_module.clone())
+                .or_default()
+                .insert(id, value);
+        } else if let Some(locals) = self.structured_locals.get_mut(&self.current_module) {
+            locals.remove(&id);
+        }
+    }
+
+    fn structured_value<'a>(&'a self, value: &'a StructuredValueRef) -> Option<&'a str> {
+        match value {
+            StructuredValueRef::Capture(handle) => Some(handle),
+            StructuredValueRef::Local(id) => self.structured_local(*id),
+        }
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.seeds.contains_key(&self.current_module)
             || self.processors.contains_key(&self.current_module)
@@ -96,6 +131,163 @@ impl PreprocessFileLoader for AcquiredFile {
 }
 
 impl AsmLine<'_> {
+    fn structured_action(&self, line: u32) -> Option<StructuredScopeAction> {
+        self.source_resources()
+            .and_then(|resources| resources.borrow().origin(line))
+            .and_then(|origin| origin.structured_scope().cloned())
+    }
+
+    pub(crate) fn resolve_structured_inspection(
+        &mut self,
+        line: u32,
+        source: &str,
+    ) -> Result<Option<Arc<RuntimeSource>>, String> {
+        if self.structured_action(line) != Some(StructuredScopeAction::InspectLine)
+            || !source.contains("$<opforge:local:")
+            || self.cond_stack.skipping()
+        {
+            return Ok(None);
+        }
+        self.begin_source_execution();
+        let empty = HashMap::new();
+        let locals = self
+            .active_sources
+            .structured_locals
+            .get(&self.active_sources.current_module)
+            .unwrap_or(&empty);
+        let resolved = self.active_sources.processors[&self.active_sources.current_module]
+            .inspect_runtime_structured_line(source, locals, self.pass_number() == 1)
+            .map_err(|error| error.message().to_string())?;
+        if resolved == source {
+            return Ok(None);
+        }
+        let resources = self
+            .source_resources()
+            .ok_or("Source resource context unavailable")?;
+        let origin = resources
+            .borrow()
+            .origin(line)
+            .unwrap_or_else(|| SourceOrigin::new(None, line));
+        let key = (line, format!("inspection:{resolved}"));
+        let expanded = resources
+            .borrow_mut()
+            .intern_source(key, vec![resolved], vec![origin]);
+        Ok(Some(expanded))
+    }
+
+    /// Convert a structured presence check to an ordinary assembler condition.
+    pub(crate) fn resolve_structured_condition(&mut self, line: u32) -> Option<&'static str> {
+        let action = self.structured_action(line)?;
+        let selected = match action {
+            StructuredScopeAction::BindLocal {
+                slot,
+                value,
+                when_present,
+            } => {
+                if self.cond_stack.skipping() {
+                    return Some(".if 0");
+                }
+                let value = self
+                    .active_sources
+                    .structured_value(&value)
+                    .map(str::to_string);
+                let present = value.is_some();
+                self.active_sources.set_structured_local(slot, value);
+                present == when_present
+            }
+            StructuredScopeAction::GuardPresent(value) => {
+                !self.cond_stack.skipping()
+                    && self.active_sources.structured_value(&value).is_none()
+            }
+            _ => return None,
+        };
+        Some(if selected { ".if 1" } else { ".if 0" })
+    }
+
+    /// Apply source operations emitted by structured macro expansion.
+    pub(crate) fn apply_structured_scope(&mut self, line: u32) -> Result<bool, String> {
+        let Some(action) = self.structured_action(line) else {
+            return Ok(false);
+        };
+        let key = |token| {
+            (
+                self.symbol_scope.module_active.clone().unwrap_or_default(),
+                token,
+            )
+        };
+        match action {
+            StructuredScopeAction::ClearLocal(id) => {
+                self.active_sources.set_structured_local(id, None);
+            }
+            StructuredScopeAction::SetLocal(id, value) => {
+                let value = self
+                    .active_sources
+                    .structured_value(&value)
+                    .map(str::to_string);
+                // Sizing can visit a provisional branch before its selector is
+                // defined. The final traversal still requires a present value.
+                if value.is_none() && self.pass_number() != 1 {
+                    return Err("Structured macro local is unset".into());
+                }
+                self.active_sources.set_structured_local(id, value);
+            }
+            StructuredScopeAction::BindLocal { .. }
+            | StructuredScopeAction::GuardPresent(_)
+            | StructuredScopeAction::SpliceLocal(_)
+            | StructuredScopeAction::InspectLine
+            | StructuredScopeAction::IterateLocal { .. } => return Ok(false),
+            StructuredScopeAction::Capture(token) => {
+                self.active_sources.structured_scopes.insert(
+                    key(token),
+                    CapturedScope {
+                        stack: self.symbol_scope.scope_stack.clone(),
+                        visibility: self.symbol_scope.visibility_stack.clone(),
+                        macro_depths: self.active_sources.macro_scope_depths.clone(),
+                    },
+                );
+            }
+            StructuredScopeAction::Enter(token) => {
+                let mut caller = self
+                    .active_sources
+                    .structured_scopes
+                    .get(&key(token))
+                    .cloned()
+                    .ok_or("Missing captured caller scope for .splice")?;
+                caller
+                    .stack
+                    .preserve_anonymous_counter(&self.symbol_scope.scope_stack);
+                let suspended = CapturedScope {
+                    stack: std::mem::replace(&mut self.symbol_scope.scope_stack, caller.stack),
+                    visibility: std::mem::replace(
+                        &mut self.symbol_scope.visibility_stack,
+                        caller.visibility,
+                    ),
+                    macro_depths: std::mem::replace(
+                        &mut self.active_sources.macro_scope_depths,
+                        caller.macro_depths,
+                    ),
+                };
+                self.active_sources
+                    .suspended_structured_scopes
+                    .push(suspended);
+            }
+            StructuredScopeAction::Leave => {
+                let mut suspended = self
+                    .active_sources
+                    .suspended_structured_scopes
+                    .pop()
+                    .ok_or("Unmatched captured caller scope boundary")?;
+                suspended
+                    .stack
+                    .preserve_anonymous_counter(&self.symbol_scope.scope_stack);
+                self.symbol_scope.scope_stack = suspended.stack;
+                self.symbol_scope.visibility_stack = suspended.visibility;
+                self.active_sources.macro_scope_depths = suspended.macro_depths;
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn observe_acquired_graph_site(
         &mut self,
         line: u32,
@@ -310,11 +502,25 @@ impl AsmLine<'_> {
         }
     }
 
+    pub(crate) fn active_invocation_len(&self, lines: &[String]) -> Result<usize, String> {
+        match self
+            .active_sources
+            .processors
+            .get(&self.active_sources.current_module)
+        {
+            Some(processor) => processor
+                .instruction_list_call_len(lines)
+                .map_err(|err| err.message().to_string()),
+            None => Ok(1),
+        }
+    }
+
     pub(crate) fn expand_active_invocation(
         &mut self,
         line: u32,
-        source: &str,
+        call: &[String],
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
+        let source = call[0].as_str();
         if self.active_sources.seeds.is_empty() && self.active_sources.processors.is_empty() {
             return Ok(None);
         }
@@ -339,7 +545,53 @@ impl AsmLine<'_> {
         {
             return Ok(None);
         }
-        let (lines, origins) = if crate::output_prepare::is_prepare_output(source) {
+        let iteration = match origin.structured_scope() {
+            Some(StructuredScopeAction::IterateLocal { slot, body }) => Some((*slot, *body)),
+            _ => None,
+        };
+        let resolved_splice = match origin.structured_scope() {
+            Some(StructuredScopeAction::SpliceLocal(id)) => {
+                let Some(handle) = self.active_sources.structured_local(*id) else {
+                    // A forward selector can leave the slot provisionally
+                    // unset while sizing. Replay after layout resolves it.
+                    if self.pass_number() == 1 {
+                        return Ok(Some(Arc::new(RuntimeSource {
+                            lines: Vec::new(),
+                            first_line: line,
+                        })));
+                    }
+                    return Err("Cannot splice an unset structured macro local".into());
+                };
+                Some([format!(".splice {handle}")])
+            }
+            _ => None,
+        };
+        let call = resolved_splice
+            .as_ref()
+            .map(|lines| lines.as_slice())
+            .unwrap_or(call);
+        let (lines, origins) = if let Some((slot, body)) = iteration {
+            self.begin_source_execution();
+            let handle = self
+                .active_sources
+                .structured_local(slot)
+                .map(str::to_string);
+            let Some(handle) = handle else {
+                if self.pass_number() == 1 {
+                    return Ok(Some(Arc::new(RuntimeSource {
+                        lines: Vec::new(),
+                        first_line: line,
+                    })));
+                }
+                return Err("Structured macro local is unset".into());
+            };
+            self.active_sources
+                .processors
+                .get_mut(&self.active_sources.current_module)
+                .unwrap()
+                .expand_runtime_structured_iteration(body, &handle)
+                .map_err(|error| error.message().to_string())?
+        } else if crate::output_prepare::is_prepare_output(source) {
             if self.active_sources.activity_failed || !self.cond_stack.source_activity_resolved() {
                 return Err("Output preparation depends on unresolved symbols".into());
             }
@@ -348,7 +600,17 @@ impl AsmLine<'_> {
                 .expand_output_prepare(source, line, origin)
                 .map_err(|err| err.message().to_string())?
         } else {
-            self.expand_acquired_lines(&[source.to_string()], &[origin])?
+            let mut origins = vec![origin];
+            let resources = resources.borrow();
+            for offset in 1..call.len() as u32 {
+                origins.push(
+                    resources
+                        .origin(line + offset)
+                        .unwrap_or_else(|| SourceOrigin::new(None, line + offset)),
+                );
+            }
+            drop(resources);
+            self.expand_acquired_lines(call, &origins)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);

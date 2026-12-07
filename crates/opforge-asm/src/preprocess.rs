@@ -56,6 +56,8 @@ impl AsmMacroProcessor {
     pub fn needs_active_source(source: &str) -> bool {
         opcore::preprocess::parse_include_target_from_source_line(source).is_some()
             || crate::output_prepare::is_prepare_output(source)
+            || MacroProcessor::is_structured_splice(source)
+            || MacroProcessor::is_structured_condition(source)
     }
 
     pub(crate) fn expand_output_prepare(
@@ -89,6 +91,28 @@ impl AsmMacroProcessor {
                 }),
             runtime_processing_traces: Vec::new(),
         }
+    }
+
+    pub(crate) fn instruction_list_call_len(&self, lines: &[String]) -> Result<usize, MacroError> {
+        self.inner.instruction_list_call_len(lines)
+    }
+
+    pub(crate) fn inspect_runtime_structured_line(
+        &self,
+        source: &str,
+        locals: &std::collections::HashMap<usize, String>,
+        sizing: bool,
+    ) -> Result<String, MacroError> {
+        self.inner
+            .inspect_runtime_structured_line(source, locals, sizing)
+    }
+
+    pub(crate) fn expand_runtime_structured_iteration(
+        &mut self,
+        body: usize,
+        handle: &str,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+        self.inner.expand_runtime_structured_iteration(body, handle)
     }
 
     pub fn expand(&mut self, lines: &[String]) -> Result<Vec<String>, AsmMacroError> {

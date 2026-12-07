@@ -179,7 +179,11 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         assert_eq!(rows_offset % 4, 0);
         assert_eq!(word(114) & 2 != 0, rows_offset > paths_offset);
         assert_eq!(word(96), 0);
-        assert_eq!(long(172), 0);
+        // DeclarationPlanReserved occupies one word; the next word carries
+        // BuiltinSplitName and must survive runtime-prefix relocation.
+        assert_eq!(word(172), 0);
+        let builtin_split = word(174);
+        assert!(builtin_split > 0 && builtin_split < word(62));
         let loop_offset = long(196);
         assert!(loop_offset >= PACKAGE_HEADER_BYTES && loop_offset + long(200) <= runtime_bytes);
         assert_eq!(long(200), 17);
@@ -238,6 +242,7 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         assert_eq!(word(114) & !3, 0);
         assert!(target_offset >= PACKAGE_HEADER_BYTES);
         assert_eq!(target_bytes, expected.len());
+        assert!(target_offset + target_bytes <= runtime_bytes);
         assert_eq!(
             &bytes[target_offset..target_offset + target_bytes],
             expected.as_bytes()
@@ -316,6 +321,11 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         let mut embedded = vec![0xa5; 19];
         embedded.extend_from_slice(&bytes[..runtime_bytes]);
         let moved = &embedded[19..];
+        assert_eq!(u16::from_be_bytes(moved[172..174].try_into().unwrap()), 0);
+        assert_eq!(
+            u16::from_be_bytes(moved[174..176].try_into().unwrap()),
+            builtin_split
+        );
         let moved_offset = u32::from_be_bytes(moved[108..112].try_into().unwrap()) as usize;
         let moved_bytes = usize::from(u16::from_be_bytes(moved[112..114].try_into().unwrap()));
         assert_eq!(

@@ -56,6 +56,10 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     invalid_ds[crate::native_runtime_package::DS_DIRECTIVE
         ..crate::native_runtime_package::DS_DIRECTIVE + 2]
         .copy_from_slice(&name_count.to_be_bytes());
+    let mut invalid_error = valid.clone();
+    invalid_error[crate::native_runtime_package::ERROR_DIRECTIVE
+        ..crate::native_runtime_package::ERROR_DIRECTIVE + 2]
+        .copy_from_slice(&name_count.to_be_bytes());
     let mut reserved = valid.clone();
     reserved[rows + 35] = 1;
     let mut form = valid.clone();
@@ -63,6 +67,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     let mut cases = vec![
         ("valid-package", valid.clone(), 0),
         ("invalid-ds-directive-id", invalid_ds, 1),
+        ("invalid-error-directive-id", invalid_error, 1),
         ("nonzero-row-reserved", reserved, 1),
         ("invalid-third-form", form, 1),
     ];
@@ -721,6 +726,10 @@ fn compact_package_validation_component_fixture_contract() {
             "invalid-ds-directive-id" => {
                 crate::native_runtime_package::DS_DIRECTIVE
                     ..crate::native_runtime_package::DS_DIRECTIVE + 2
+            }
+            "invalid-error-directive-id" => {
+                crate::native_runtime_package::ERROR_DIRECTIVE
+                    ..crate::native_runtime_package::ERROR_DIRECTIVE + 2
             }
             "superseded-package" => 0..4,
             name if name.starts_with("operand-source-") => {

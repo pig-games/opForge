@@ -185,7 +185,7 @@ flattening everything into scalar constants.
 - Indexing: `value[n]` for ranges, lists, and strings. Indices start at zero.
 - Member access: `value.field` when a struct type is associated with the value.
 - Typed struct literals: `TypeName { field: expr, ... }`.
-- Builtin length: `.len(expr)` for ranges, lists, and strings.
+- Builtin length: `.len(expr)` for ranges, lists, strings, and struct types.
 - Literal splitting: `.split(text, separator)` returns a list of strings.
 
 List elements must have a scalar projection: numbers, addresses and retained
@@ -607,12 +607,32 @@ closing .endif
 .endmatch
 ```
 
-The match expression is evaluated once; the first matching `.case` wins, and
-`.default` is used if no case matches. Match and case values compare their low
-32 bits: `-1` matches `$ffffffff`, and `$ffffffff+1` matches `0`. Each `.case`
-evaluates its expressions in order and stops at its first match. Later `.case`
-expressions are not evaluated after a case wins; `.case` after `.default`
-remains invalid. The opening `.match` requires exactly one scalar expression.
+The opening `.match` requires one numeric or string expression. The first
+matching `.case` wins, and `.default` runs when no case matches. Numeric
+values compare their low 32 bits. For example, `-1` matches `$ffffffff`, and
+`$ffffffff+1` matches `0`. Strings compare their decoded bytes case-sensitively.
+For numeric comparisons, a string that encodes to one or two bytes in
+the active text encoding can still match its packed numeric value.
+
+Each `.case` tests its values from left to right and stops at its first
+match. Later cases are skipped. A `.case` after `.default` is an error.
+
+A plain case body uses the surrounding scope. Use `.block` and `.bend`
+to give its declarations a local scope.
+
+```asm
+kind .const "Toolbar"
+
+    .match kind
+    .case "Toolbar"
+toolbar .block
+width .const 12
+    .byte width
+.bend
+    .case "Status"
+    .byte 4
+    .endmatch
+```
 
 Labels on `.match`, `.case`, `.default` and `.endmatch` follow the enclosing
 activity and current-address rules described above for `.if` controls. Both
@@ -821,6 +841,13 @@ Generated symbols:
 - `Point`: struct size in bytes.
 - `Point.x`, `Point.y`: field offsets.
 
+`.len(Point)` returns the total byte size of the type. The same query works
+through a typed alias. Use it as the count for a byte reservation in a BSS section.
+
+```asm
+pointStorage .res byte, .len(Point)
+```
+
 When a labeled `.bfor` has inferred/annotated struct layout, indexed member access is available:
 
 ```
@@ -857,8 +884,7 @@ Instances retain their values when copied to another symbol. Instances are not
 implicit numbers and do not support `.len`. Scalar directives can use an original
 struct name as its byte size (for example, `.byte Point`). Assignments preserve
 the type; typed aliases and compound expressions do not implicitly convert it
-to a number. Derive numeric extents from field offsets when size arithmetic is
-needed.
+to a number. Use `.len` to get the byte size of a struct type or its alias.
 
 Member resolution keeps a unified namespace:
 - exact dotted symbols are resolved first;
@@ -1858,6 +1884,112 @@ OUTER .macro suffix,value
 
 The expanded name uses ordinary macro scope lookup and import visibility.
 
+#### Experimental instruction lists
+
+A final parameter declared `InstructionList children` captures an ordered list
+of immediate source statements. A list can mix CPU instructions, assembler
+directives, labels, and macro calls. The capture takes the rest of the call,
+so write scalar arguments first. An inline instruction keeps its operand
+commas. Use `children=.block` and close with `.bend` for zero or more statements.
+
+```asm
+EMIT .macro InstructionList children
+    .let pending = .children
+    .for child in .pending
+        .let selected = .child
+        .splice .selected
+    .endfor
+.endmacro
+
+    .EMIT move.l d0,d1
+    .EMIT children=.block
+        move.l d0,d1
+    .bend
+```
+
+Each call above emits one instruction. An empty block iterates zero times.
+`.let name = .value` gives a captured list or node a local name and emits
+no source. References like `.pending` are case-insensitive. A binding is
+visible from its declaration to the end of the macro expansion, structured
+loop iteration, or conditional branch that contains it. A binding may refer
+to another binding and cannot reuse a parameter name or a name already bound
+in the same scope.
+
+Use `.len(.pending)` to inspect the count and `.selected.mnemonic` or
+`.selected.text` to inspect a node. The `.text` property returns the first
+captured line with surrounding whitespace and the trailing comment removed.
+It preserves the spelling inside the line, including quoted semicolons. A
+nested macro invocation occupies one node. Inspection leaves its expansion
+deferred. An active `.splice .selected` or `.splice .pending` replays the
+captured source in caller scope.
+
+`.let alias = .child` declares an immutable macro-local binding and requires an
+initializer. `.var toolbar` declares a mutable macro local that starts unset.
+It can also take an initializer, as in `.var toolbar = .child`. Use
+`.assign toolbar = .child` to update the nearest declared mutable local
+inside an active branch or loop. Assigning to an immutable `.let` binding
+is an assembly error. Each macro expansion starts with fresh locals.
+
+The label-first assembler directive `count .var 7` is available for ordinary
+mutable symbols.
+
+`.iflet bar = .toolbar` opens a branch when the capture is present. The
+binding is available in that branch until `.else` or `.endif`.
+`.guardlet items = .children` runs its body when the capture is unset and
+makes the binding available after `.endguard` when the capture is present.
+Use `.splice .bar` to replay the original capture in caller scope. The
+operand uses a dot-prefixed reference.
+
+```asm
+    .guardlet primary = .toolbar
+        .error "EditorPane requires a Toolbar"
+    .endguard
+    .splice .primary
+```
+
+A capture known during macro expansion can also feed a structured `.for` or
+node inspection. Captures selected during assembly can be assigned, tested
+for presence, or spliced.
+
+A captured empty list is present and has length zero. To require a nonempty
+list, use `.guard .len(.children) > 0`. A `.guard condition`
+block executes its body only when the condition is false. Use
+`.isset(toolbar)` as its condition to require a set macro local.
+`.error "message"` reports the quoted message as an assembly error
+when its statement executes.
+
+The experimental Native Amiga assembler supports instruction-list captures,
+`.let`, `.var`, and `.assign`. It can capture a `.block`/`.bend` argument
+generated by a macro. Substitution uses the macro that generated the group,
+and that macro resumes after the matching `.bend`. Assigning to a `.let`
+is an error even in an inactive branch with a known condition.
+
+Use `.len(.children)` for the immediate node count and `.for child in .children`
+to visit nodes in source order. `.child.mnemonic` preserves the mnemonic's
+spelling for string comparison in `.match`. Use `.child.text` to
+read the first captured line, including the opening line of a grouped call.
+Inspection leaves the child unexpanded. An explicit `.splice` of the child or
+an alias replays in the original caller scope.
+Native supports `.iflet`, `.guardlet`, and `.guard .isset(toolbar)`. A capture
+assignment can depend on a branch resolved during layout, such as `.if` using
+a flag defined after the macro call. A following optional binding snapshots the
+selected capture, and `.splice` replays it in its original caller scope.
+An empty captured instruction list is present. `.len(.selected)` reads the
+length of a list chosen during layout. `.for child in .selected` snapshots
+that list on entry and visits its children in source order. Inside the loop,
+`.child.mnemonic` and `.child.text` inspect the current node, and
+`.splice .child` replays it in caller scope. When a layout condition selects
+a node into a local, `.selected.text` reads that node directly. The text can
+span multiple prepared records and follows the usual Native source-line limit
+of 4096 bytes. An alias declared with `.let saved = .selected` keeps the
+selected text across later assignments to `selected`. The default desktop
+tokenizer allows 4096 lexeme bytes per line, including strings emitted from
+captured text. The retro profile and packages with lower budgets apply their
+own limits.
+
+The [desktop ANSI example](../examples/structured_ui/README.md) builds a retained
+object tree with nested macros and a button handler binding.
+
 ### 4.3 Segment macros
 
 `.segment` defines a macro that expands inline without an implicit
@@ -2275,6 +2407,10 @@ the feature you want and just need the exact directive name or operator form.
 .meta.name  .meta.version
 .meta.output.name  .meta.output.<target>.name  .meta.output.list  .meta.output.hex  .meta.output.bin  .meta.output.fill
 ```
+
+The experimental desktop macro body directives include `.let`, `.assign`, `.iflet`,
+`.guardlet`, and `.splice`. Use `.guard`/`.endguard` and `.error`
+for assembly-time validation.
 
 ### 7.2 Assignment operators
 

@@ -1,0 +1,7 @@
+Assembly failed:
+5: ERROR [asm201]
+    3 | 
+    4 |         lda #$11
+    5 |         .endif
+      |               ^
+ERROR: .endif found without matching .if

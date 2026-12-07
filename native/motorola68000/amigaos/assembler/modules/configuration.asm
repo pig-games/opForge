@@ -786,6 +786,11 @@ selectHead
 	move.l d0, d1
 	move.l (sp)+, d0
 	movea.l (sp)+, a1
+	cmpi.l #scopes.KEY_LOCAL_VAR, d1
+	bne.w ordinaryRole
+	moveq #0, d1
+	bra.w declarationRole  ; label-first .var is still a scalar declaration
+ordinaryRole
 	tst.l d1
 	bne.w done
 	movem.l d0/a1, -(sp)

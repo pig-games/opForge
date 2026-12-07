@@ -80,7 +80,7 @@ CAPTURE_CONSTRUCTION	.macro clearBytes, count, lexemeBytes, planBytes
 .endmacro
 
 ; countOffset identifies the compact capture header's unsigned byte count.
-CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffset, copyOffset, sourceOffset, bytes
+CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffset, copyOffset, headOffset, sourceOffset, bytes
 	move.w ccr, -(sp)
 	movem.l d1-d6/a0, -(sp)
 	move.l .bytes, d5
@@ -92,6 +92,7 @@ CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffse
 	move.l .recipeOffset(a0), d3
 	lsl.l #5, d3
 	add.l .copyOffset(a0), d3
+	add.l .headOffset(a0), d3
 	move.l .sourceOffset(a0), d4
 	move.l #.headerBytes, d6
 	jsr capture_profile.append

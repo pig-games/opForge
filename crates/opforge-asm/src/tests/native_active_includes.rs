@@ -591,26 +591,43 @@ fn actual_state_cases(cpu: &str) -> Vec<PositiveCase> {
     cases
 }
 
-fn match_include_availability_cases(cpu: &str) -> Vec<super::native_source_cases::Case> {
-    [
+fn match_include_availability_cases(cpu: &str) -> Vec<(super::native_source_cases::Case, bool)> {
+    // Native requires availability beyond the first matching operand when the
+    // case controls an INCLUDE. Rust short-circuits and emits the same bytes.
+    let short_circuited = [
         (
             "match-unresolved-selected-include",
             ".case 1,missing\n.include \"one.inc\"\n",
-            None,
         ),
         (
             "match-unresolved-inactive-include",
             ".case 1,missing\n.byte $22\n.case 2\n.include \"absent.inc\"\n",
-            None,
         ),
         (
             "match-unresolved-inactive-bare-include",
             ".case 1,missing\n.byte $22\n.case 2\n.include absent.inc\n",
-            None,
         ),
         (
             "match-invalid-trailing-operand",
             ".case 1,1/0\n.include \"one.inc\"\n",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, body)| (name, body, Some(vec![0x11, 0x22, 0x33]), true));
+    [
+        (
+            "match-reached-unresolved-selected-include",
+            ".case missing,1\n.include \"one.inc\"\n",
+            None,
+        ),
+        (
+            "match-reached-unresolved-inactive-include",
+            ".case 2,missing\n.byte $22\n.case 1\n.include \"absent.inc\"\n",
+            None,
+        ),
+        (
+            "match-reached-unresolved-inactive-bare-include",
+            ".case 2,missing\n.byte $22\n.case 1\n.include absent.inc\n",
             None,
         ),
         (
@@ -640,17 +657,24 @@ fn match_include_availability_cases(cpu: &str) -> Vec<super::native_source_cases
         ),
     ]
     .into_iter()
-    .map(|(name, body, expected)| super::native_source_cases::Case {
-        name: name.into(),
-        cpu: cpu.into(),
-        files: vec![
-            (
-                "entry.asm",
-                format!(".module app\n.cpu {cpu}\n.org $1000\nstart: .byte $11\n.match $-start\n{body}.endmatch\n.byte $33\n.endmodule\n"),
-            ),
-            ("one.inc", ".byte $22\n".into()),
-        ],
-        expected,
+    .map(|(name, body, expected)| (name, body, expected, false))
+    .chain(short_circuited)
+    .map(|(name, body, expected, native_requires_trailing_operands)| {
+        (
+            super::native_source_cases::Case {
+                name: name.into(),
+                cpu: cpu.into(),
+                files: vec![
+                    (
+                        "entry.asm",
+                        format!(".module app\n.cpu {cpu}\n.org $1000\nstart: .byte $11\n.match $-start\n{body}.endmatch\n.byte $33\n.endmodule\n"),
+                    ),
+                    ("one.inc", ".byte $22\n".into()),
+                ],
+                expected,
+            },
+            native_requires_trailing_operands,
+        )
     })
     .collect()
 }
@@ -683,18 +707,19 @@ fn native_actual_state_acquisition_rust_oracles() {
             let dir = scratch();
             assert_eq!(live_oracle(&dir.0, &files), expected, "{name} cpu={cpu}");
         }
-        for case in match_include_availability_cases(cpu) {
+        for (case, _) in match_include_availability_cases(cpu) {
             let dir = scratch();
             let result = oracle_result(&dir.0, &case.files);
             match case.expected {
                 Some(expected) => assert_eq!(result, Ok(expected), "{} cpu={cpu}", case.name),
-                None => assert!(
-                    result
-                        .unwrap_err()
-                        .contains("INCLUDE activity depends on unresolved symbols"),
-                    "{} cpu={cpu}",
-                    case.name
-                ),
+                None => {
+                    assert!(
+                        result.as_ref().is_err_and(|error| error
+                            .contains("INCLUDE activity depends on unresolved symbols")),
+                        "{} cpu={cpu}: {result:?}",
+                        case.name
+                    )
+                }
             }
         }
     }
@@ -712,6 +737,16 @@ fn native_actual_state_acquisition_fs_uae() {
             .unwrap();
     let flat_only = std::env::var("OPFORGE_ACTUAL_INCLUDE_LAYOUT").as_deref() == Ok("flat");
     let selected = std::env::var("OPFORGE_ACTUAL_INCLUDE_CASES").ok();
+    let is_selected = |case: &super::native_source_cases::Case| {
+        selected
+            .as_ref()
+            .is_none_or(|names| names.split(',').any(|item| item.trim() == case.name))
+    };
+    let (native_rejections, match_cases): (Vec<_>, Vec<_>) = POSITIVE_CPUS
+        .iter()
+        .flat_map(|&cpu| match_include_availability_cases(cpu))
+        .filter(|(case, _)| is_selected(case))
+        .partition(|(_, native_requires_trailing_operands)| *native_requires_trailing_operands);
     let cases = POSITIVE_CPUS
         .iter()
         .flat_map(|&cpu| {
@@ -726,17 +761,13 @@ fn native_actual_state_acquisition_fs_uae() {
                         expected: Some(expected),
                     },
                 )
-                .chain(match_include_availability_cases(cpu))
         })
         .chain((!flat_only).then(narrow_placement_case))
-        .filter(|case| {
-            selected
-                .as_ref()
-                .is_none_or(|names| names.split(',').any(|item| item.trim() == case.name))
-        })
+        .filter(is_selected)
+        .chain(match_cases.into_iter().map(|(case, _)| case))
         .collect::<Vec<_>>();
     assert!(
-        !cases.is_empty(),
+        !cases.is_empty() || !native_rejections.is_empty(),
         "no actual-state acquisition cases selected"
     );
     let packages = crate::native_package_build::test_family_packages(&["mos6502", "motorola68000"]);
@@ -747,9 +778,85 @@ fn native_actual_state_acquisition_fs_uae() {
             bytes,
         })
         .collect::<Vec<_>>();
-    super::native_source_cases::run_source_language_batch_with_packages(
-        &root, &image, &cases, 8, &files,
-    );
+    if !cases.is_empty() {
+        super::native_source_cases::run_source_language_batch_with_packages(
+            &root, &image, &cases, 8, &files,
+        );
+    }
+    if !native_rejections.is_empty() {
+        let cases = native_rejections
+            .into_iter()
+            .map(|(case, _)| case)
+            .collect::<Vec<_>>();
+        verify_native_match_include_rejections(&root, &image, &cases, &files);
+    }
+}
+
+fn verify_native_match_include_rejections(
+    root: &Path,
+    image: &[u8],
+    cases: &[super::native_source_cases::Case],
+    packages: &[OpforgeNativeCliGuestFile<'_>],
+) {
+    let guest_files = cases
+        .iter()
+        .map(|case| {
+            assert_eq!(
+                oracle_result(&scratch().0, &case.files).as_ref(),
+                Ok(case.expected.as_ref().unwrap()),
+                "{} cpu={}",
+                case.name,
+                case.cpu
+            );
+            case.files
+                .iter()
+                .map(|(path, source)| OpforgeNativeCliGuestFile {
+                    relative_path: path,
+                    bytes: source.as_bytes(),
+                })
+                .chain(packages.iter().copied())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let parity_cases = cases
+        .iter()
+        .zip(&guest_files)
+        .map(|(case, files)| OpforgeNativeCliParityCase {
+            name: &case.name,
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(case.files[0].1.as_bytes()),
+            command_template: Some("Work:entry.asm --bin Work:out.bin -P Work:cpu-support"),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: files,
+            proof: OpforgeNativeCliProof::ExpectedFailureContaining(
+                "binary source: unsupported or invalid input",
+            ),
+        })
+        .collect::<Vec<_>>();
+    let results = run_prebuilt_compact_cli_breadth_from_env(root, &parity_cases, image, 8)
+        .expect("fresh Native match include rejections");
+    assert_eq!(results.len(), cases.len());
+    for (case, result) in cases.iter().zip(results) {
+        let label = format!("{} cpu={}", case.name, case.cpu);
+        assert!(result.error.is_none(), "{label}: {:?}", result.error);
+        let run = result.run.expect("fresh guest result");
+        assert!(run.protocol_completed, "{label}");
+        assert_eq!(run.exit_code, Some(20), "{label}");
+        let include_line = case.files[0]
+            .1
+            .lines()
+            .position(|line| line.starts_with(".include "))
+            .expect("match include location")
+            + 1;
+        let origin = format!("[file 00000001, line {include_line:08X}]");
+        assert!(
+            run.stdout.contains(&origin),
+            "{label}: expected {origin} in {:?}",
+            run.stdout
+        );
+        eprintln!("{label}: {}", run.stdout.trim());
+    }
 }
 
 #[test]

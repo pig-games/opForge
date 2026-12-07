@@ -50,6 +50,11 @@ fn native_reference_manifest_carries_current_focused_non_seed_cases() {
             "65c02",
             NativeReferenceSourceMode::SourceBinFromExample,
         ),
+        (
+            "examples/structured_ui/editor.asm",
+            "m68000",
+            NativeReferenceSourceMode::SourceBinFromExample,
+        ),
     ];
 
     for (asm_path, cpu_id, source_mode) in current_focused_cases {

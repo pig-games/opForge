@@ -132,11 +132,36 @@ DiagnosticSpelling	.res DIAGNOSTIC_SPELLING_BYTES
 DeferredCpu	.word ?  ; a retained conditional may switch packages during layout
 ResolveLibrary	.long ?
 VisitLibraryNamespace	.long ?
+CaptureBody	.long ?  ; optional front/actual/kind -> replay-owned handle
+PendingSplice	.long ?  ; selected splice waits for cursor/scope suspension
+PendingLocal	.long ?  ; queued private capture-slot write before this record
+PendingLocalValue	.long ?
+PendingLocalCheck	.word ?
+PendingLocalLine	.word ?  ; authored initializer line
+PendingStructuredSplice	.long ?  ; private slot and candidate cursor
+PendingStructuredChoices	.long ?
+PendingTextReadCount	.word ?
+PendingTextReadLine	.word ?
+PendingTextReads	.res 32*2  ; base slots referenced by this authored row
+GeneratedGroupRecipes	.word ?  ; this open definition can generate a grouped actual
+GeneratedGroupReserved	.word ?
+PreparationDiagnostic	.long ?  ; text retained through preparation failure
+PreparationDiagnosticLine	.long ?  ; authored source line for that diagnostic
+PreparationDiagnosticOrigin	.long ?  ; authored application source identity
+QueryBody	.long ?  ; optional source replay count/node/property query
+PreparationTextBytes	.long ?  ; -1 for static NUL text, otherwise exact bytes
+PreparationText	.res writer.MAX_LINE  ; owned literal for a selected .error
 	.endstruct
 	.pub
 METADATA_FOREIGN = -1
 METADATA_ROOT = 1
-FRAME_BYTES = (Frame.VisitLibraryNamespace+4+3)&$fffffffc
+FRAME_BYTES = (Frame.PreparationText+writer.MAX_LINE+3)&$fffffffc
+STRUCTURED_CHECK_UNSET = templates.LAYOUT_CHECK_UNSET
+STRUCTURED_CHECK_SLOT = templates.LAYOUT_CHECK_SLOT
+BODY_COUNT = 0
+BODY_NODE = 1
+BODY_MNEMONIC = 2
+BODY_TEXT = 3
 CAPTURE_ORDINARY = 0
 CAPTURE_BODY = 1
 CAPTURE_INACTIVE = 2
@@ -406,12 +431,20 @@ done
 begin	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a5
+	clr.l Frame.PreparationDiagnostic(a5)
+	clr.l Frame.PreparationDiagnosticLine(a5)
+	clr.l Frame.PreparationDiagnosticOrigin(a5)
 	clr.l Frame.LexerStatus(a5)
 	clr.l Frame.LexerOffset(a5)
 	clr.w Frame.DiagnosticTemplate(a5)
 	clr.l Frame.Used(a5)
 	clr.l Frame.NameCount(a5)
 	clr.w Frame.PackageChanged(a5)
+	clr.l Frame.PendingSplice(a5)
+	clr.l Frame.PendingLocal(a5)
+	clr.l Frame.PendingStructuredSplice(a5)
+	clr.w Frame.PendingTextReadCount(a5)
+	clr.w Frame.GeneratedGroupRecipes(a5)
 	clr.w Frame.DeferredCpu(a5)
 	clr.w Frame.SourcePending(a5)
 	clr.w Frame.SourceOwned(a5)
@@ -1327,6 +1360,8 @@ restored
 ; D0/CCR=status; other registers preserved. Spelling is borrowed until create.
 captureSpelling	.block
 	movem.l d1-d7/a0-a3, -(sp)
+	clr.l capture.Frame.Head(a4)
+	clr.l capture.Frame.HeadBytes(a4)
 	move.l CODE_END(a6), capture.Frame.CodeEnd(a4)
 	move.l CODE_END(a6), d7
 	move.l d7, d6
@@ -1335,6 +1370,8 @@ captureSpelling	.block
 	bsr.w configureWriter
 	bsr.w selectHeadPolicy
 	bne.w wholeCode
+	bsr.w captureHeadSpelling
+	bne.w captureSpellingBad
 	moveq #0, d0
 	move.w writer.Frame.HeadToken(a0), d0
 	tst.l capture.Frame.Count(a4)
@@ -1402,7 +1439,14 @@ suffixReady
 	cmpi.l #capture.LINE_READY, capture.Frame.LineStatus(a4)
 	beq.w wholeSource
 	tst.l Frame.PreserveSource(a5)
+	bne.w wholeSource
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	bne.w selectedSuffix
+	tst.l capture.Frame.Count(a4)
 	beq.w selectedSuffix
+	; Lazy inspection can still read a body row with no usable recipe.
+	moveq #0, d6
+	bra.w selectedSuffix
 wholeSource
 	moveq #0, d6
 	move.l Frame.SourceBytes(a5), d7
@@ -1414,9 +1458,60 @@ selectedSuffix
 	adda.l d6, a0
 	move.l a0, capture.Frame.Spelling(a4)
 	moveq #0, d0
+	bra.w captureSpellingDone
+captureSpellingBad
+	moveq #1, d0
+captureSpellingDone
 	movem.l (sp)+, d1-d7/a0-a3
 	rts
 	.bend  ; captureSpelling
+
+; A0=configured writer,A4=capture request,A5=frontend,A6=scratch.
+; Retain only the exact authored head range while physical Source exists.
+; D0/CCR=status; other registers preserved. Blank/label-only rows have no head.
+captureHeadSpelling	.block
+	movem.l d1-d3/a0-a2, -(sp)
+	moveq #0, d1
+	move.w writer.Frame.HeadToken(a0), d1
+	cmp.l capture.Frame.Count(a4), d1
+	bhs.w good
+	mulu.w #writer.TOKEN_BYTES, d1
+	lea TOKENS(a6), a1
+	adda.l d1, a1
+	move.l writer.Token.Start(a1), d1
+	subq.l #1, d1
+	bcs.w bad
+	move.l CODE_END(a6), d2
+	cmp.l Frame.SourceBytes(a5), d2
+	bhi.w bad
+	cmp.l d2, d1
+	bhi.w bad
+	movea.l Frame.Source(a5), a1
+	adda.l d1, a1
+	move.l a1, capture.Frame.Head(a4)
+	sub.l d1, d2
+	moveq #0, d1
+next
+	cmp.l d2, d1
+	bhs.w measured
+	cmpi.b #32, 0(a1, d1.l)
+	bls.w measured
+	addq.l #1, d1
+	bra.w next
+measured
+	cmpi.l #writer.MAX_LINE-1, d1
+	bhi.w bad
+	move.l d1, capture.Frame.HeadBytes(a4)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a0-a2
+	tst.l d0
+	rts
+	.bend  ; captureHeadSpelling
 
 ; A4=capture request,A5=session,A6=scratch. Retain a whole-line candidate.
 ; D5=descriptor status,D6=raw recipe count,D7=recipe status;
@@ -1503,6 +1598,7 @@ done
 lowerTokens	.block
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_WRITER
 	movem.l d1-d7/a0-a6, -(sp)
+	bsr.w noteGeneratedGroup
 	.MEMORY_STAGE #3
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.startLine
@@ -1550,6 +1646,7 @@ templateDispatch
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
 	lea SCOPE_STATE(a6), a2
+	bsr.w setBodyReplay
 	bsr.w templateActivity
 	.MEMORY_DETAIL_BEGIN #5
 	jsr templates.line
@@ -1579,6 +1676,14 @@ expansionReady
 	beq.w emptyPrepared
 	bsr.w expandRecord
 	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w expansionPublished
+	tst.l Frame.PendingLocal(a5)
+	bne.w expansionPublished
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w expansionPublished
+	tst.w Frame.PendingTextReadCount(a5)
+	bne.w expansionPublished
 	tst.w Frame.SourcePending(a5)
 	bne.w expansionPublished  ; suspended include owns the next publication
 	tst.l Frame.HiddenListingRow(a5)
@@ -2197,6 +2302,7 @@ fragmentLinePlan	.block
 	bne.w bad
 	move.l a1, d0
 	beq.w ready
+	move.l templates.Def.BodyParameter(a1), d6
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
 	jsr templates.role
@@ -2204,9 +2310,20 @@ fragmentLinePlan	.block
 	beq.w bodyLine
 	cmpi.l #templates.ROLE_CALL, d0
 	bne.w ready
+	tst.l d6
+	bne.w lexicalCallBody
 	tst.l Frame.PreserveSource(a5)
+	bne.w lexicalCallBody
+	tst.w Frame.GeneratedGroupRecipes(a5)
+	bne.w lexicalCallBody
+	; A formal can produce the final .block marker only when expanded.
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.typedCall
 	beq.w ready
-	moveq #0, d7  ; expand the whole nested call, including its source spelling
+	move.w #1, Frame.GeneratedGroupRecipes(a5)
+lexicalCallBody
+	moveq #0, d7  ; the generated call needs its full binding recipe
 	bra.w capture
 bodyLine
 	movea.l Frame.Output(a5), a0
@@ -2321,6 +2438,43 @@ done
 	tst.l d0
 	rts
 	.bend  ; fragmentLinePlan
+
+; A5=frontend,A6=scratch,D1=TKVM count. Remember an authored trailing .block
+; even when the eventual typed callee is not bound until expansion.
+; A definition without grouped actuals retains the ordinary numeric call path.
+noteGeneratedGroup	.block
+	movem.l d0-d2/a0-a1, -(sp)
+	lea TEMPLATE_STATE(a6), a0
+	jsr templates.hasOpen
+	bne.w body
+	clr.w Frame.GeneratedGroupRecipes(a5)
+	bra.w done
+body
+	tst.w Frame.GeneratedGroupRecipes(a5)
+	bne.w done
+	cmpi.l #4, d1
+	blo.w done
+	move.l d1, d0
+	subq.l #2, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	lea TOKENS(a6), a1
+	adda.l d0, a1
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a1)
+	bne.w done
+	adda.w #writer.TOKEN_BYTES, a1
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a1)
+	bne.w done
+	lea LEXEMES(a6), a0
+	adda.l writer.Token.Offset(a1), a0
+	move.l writer.Token.Length(a1), d0
+	jsr scopes.classifySpelling
+	cmpi.l #scopes.KEY_BLOCK, d0
+	bne.w done
+	move.w #1, Frame.GeneratedGroupRecipes(a5)
+done
+	movem.l (sp)+, d0-d2/a0-a1
+	rts
+	.bend  ; noteGeneratedGroup
 
 ; A5=session,A6=scratch. Return FRAGMENT_STRING for a shared text-name
 ; envelope with a named first-operand formal, otherwise zero. Use the writer's
@@ -2791,7 +2945,17 @@ initialPlan	.block
 	adda.l #TEMPLATE_STATE, a2
 	jsr templates.role
 	tst.l d0
+	bne.w roleSelected
+	; An expanded typed call can share a package directive's spelling.
+	; Select its bound template before discarding the lexical argument plan.
+	movea.l a2, a0
+	jsr templates.hasCapturedBody
 	beq.w ready
+	movea.l Frame.Output(a5), a0
+	jsr templates.typedCall
+	beq.w ready
+	moveq #templates.ROLE_CALL, d0
+roleSelected
 	move.l d0, d4
 	cmpi.l #templates.ROLE_CALL, d4
 	beq.w callPlan
@@ -2884,6 +3048,281 @@ done
 	tst.l d0
 	rts
 	.bend  ; initialPlan
+
+; A1=template state. Borrow this frame's source replay and suspension depth.
+setBodyReplay	.block
+	move.l Frame.CaptureBody(a5), templates.State.CaptureBody(a1)
+	move.w Frame.ExpansionFloor(a5), templates.State.Floor(a1)
+	rts
+	.bend  ; setBodyReplay
+
+; A5=frontend,A6=scratch. D0/CCR=status, leave ordinary records untouched.
+; Layout slots publish their candidates under runtime selection envelopes.
+scheduleSplice	.block
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	movea.l a6, a2
+	adda.l #TEMPLATE_STATE, a2
+	jsr templates.spliceBody
+	beq.w reference
+	cmpi.l #templates.SPLICE_NAME_EXPECTED, d0
+	bne.w done
+	lea ExpectedSpliceName, a0
+	move.l a0, d1
+	movea.l a2, a0
+	bsr.w retainLocalFailure
+	bra.w done
+reference
+	tst.l d1
+	beq.w ordinary
+	tst.l Frame.CaptureBody(a5)
+	beq.w bad
+	tst.l d1
+	bmi.w layoutSplice
+	move.l d1, Frame.PendingSplice(a5)
+	bra.w ordinary
+layoutSplice
+	bclr #templates.LAYOUT_LOCAL_BIT, d1
+	move.l d1, Frame.PendingStructuredSplice(a5)
+	move.l d2, Frame.PendingStructuredChoices(a5)
+ordinary
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	tst.l d0
+	rts
+	.bend  ; scheduleSplice
+ExpectedSpliceName	.byte "Expected .splice .name", 0
+	.align 2
+
+	.include "frontend_structured.i"
+	.include "frontend_generated_capture.i"
+	.include "frontend_structured_layout.i"
+
+	.pub
+; A0=frontend,D0=candidate cursor. D0/status,D1=handle,D2=next.
+nextStructuredChoice	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.nextChoice
+	movea.l (sp)+, a0
+	rts
+	.bend  ; nextStructuredChoice
+
+; A0=frontend. D0/CCR=status; other registers preserved.
+enterStructuredLayout	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	moveq #0, d0
+	move.w SCOPE_STATE+layout.State.LoopDepth(a0), d0
+	adda.l #CONDITION_STATE, a0
+	jsr conditionals.enterStructuredReplay
+	movea.l (sp)+, a0
+	rts
+	.bend  ; enterStructuredLayout
+
+; A0=frontend. D0/CCR=status; other registers preserved.
+leaveStructuredLayout	.block
+	move.l a0, -(sp)
+	movea.l Frame.Scratch(a0), a0
+	adda.l #CONDITION_STATE, a0
+	jsr conditionals.leaveStructuredReplay
+	movea.l (sp)+, a0
+	rts
+	.bend  ; leaveStructuredLayout
+
+	.priv
+
+; D0=zero for optional openers, one for ordinary local directives.
+; A2=conditional state, D1=selected source. D0/CCR=status,D2=result.
+; Preserve D1 and live writer/conditional addresses.
+prepareStructuredLocal	.block
+	movem.l d1/d3-d4/a0-a3, -(sp)
+	move.l d0, d3
+	movea.l a2, a3
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.hasCapturedBody
+	beq.w ordinary
+	movea.l a0, a2
+	moveq #0, d2
+	tst.l d1
+	beq.w testRetained
+	bset #templates.LOCAL_SELECTED_BIT, d2
+testRetained
+	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
+	cmp.w Frame.SourceIteration(a5), d0
+	beq.w testBranch
+	bset #templates.LOCAL_REPEATED_BIT, d2
+testBranch
+	tst.w conditionals.State.Deferred(a3)
+	beq.w select
+	bset #templates.LOCAL_DEFERRED_BIT, d2
+select
+	moveq #0, d1
+	move.w conditionals.State.Depth(a3), d1
+	add.w conditionals.State.Deferred(a3), d1
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	tst.l d3
+	bne.w local
+	jsr templates.optionalLine
+	bne.w localFailure
+	move.w d2, conditionals.State.OptionalTruth(a3)
+	bsr.w queueStructuredWrite
+	move.w templates.State.LayoutBranch(a2), d4
+	beq.w good
+	moveq #STRUCTURED_PRESENT, d0
+	cmpi.w #templates.LAYOUT_GUARD, d4
+	beq.w branchReady
+	moveq #STRUCTURED_IF_PRESENT, d0
+branchReady
+	moveq #0, d1
+	move.w templates.State.LayoutTest(a2), d1
+	move.w #1, conditionals.State.LayoutOptional(a3)
+	movea.l a5, a0
+	bsr.w writeStructuredBranch
+	bra.w done
+local
+	jsr templates.localLine
+	bne.w localFailure
+	bsr.w queueStructuredWrite
+	tst.l d2
+	beq.w ordinary
+	tst.l Frame.PreserveSource(a5)
+	beq.w good
+	move.l #-1, Frame.HiddenListingRow(a5)
+	bra.w good
+ordinary
+	moveq #0, d2
+good
+	moveq #0, d0
+	bra.w done
+localFailure
+	movea.l a2, a0
+	bsr.w retainLocalFailure
+done
+	movem.l (sp)+, d1/d3-d4/a0-a3
+	tst.l d0
+	rts
+	.bend  ; prepareStructuredLocal
+
+; A2=template session,A5=frontend. A queued write precedes its guard record.
+queueStructuredWrite	.block
+	tst.l templates.State.LayoutSlot(a2)
+	beq.w done
+	move.l templates.State.LayoutSlot(a2), Frame.PendingLocal(a5)
+	move.l templates.State.LayoutValue(a2), Frame.PendingLocalValue(a5)
+	move.w templates.State.LayoutCheck(a2), Frame.PendingLocalCheck(a5)
+	move.w templates.State.AuthoredLine(a2), Frame.PendingLocalLine(a5)
+done
+	rts
+	.bend  ; queueStructuredWrite
+
+; A2=live conditional state. D0/CCR=status. Preserve D1 selection and
+; writer/conditional addresses. An arm switch may keep a pending guard binding.
+expireBranchLocals	.block
+	moveq #0, d0
+	tst.w conditionals.State.LocalBoundary(a2)
+	beq.w done
+	movem.l d1/d3/a0-a2, -(sp)
+	moveq #0, d3
+	move.w conditionals.State.LocalBoundary(a2), d3
+	moveq #templates.PRUNE_ARM, d2
+	move.w conditionals.State.Depth(a2), d0
+	add.w conditionals.State.Deferred(a2), d0
+	cmp.w d0, d3
+	beq.w prune
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr scopes.statementRole
+	moveq #templates.PRUNE_CLOSE, d2
+	cmpi.l #scopes.KEY_ENDGUARD, d0
+	bne.w prune
+	moveq #templates.PRUNE_ENDGUARD, d2
+prune
+	move.l d3, d1
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.pruneLocals
+	beq.w pruned
+	bsr.w retainLocalFailure
+pruned
+	movem.l (sp)+, d1/d3/a0-a2
+done
+	tst.l d0
+	rts
+	.bend  ; expireBranchLocals
+
+; A0=template session,D1=optional static text. D0/CCR=failure.
+retainLocalFailure	.block
+	tst.l d1
+	beq.w failed
+	move.l d1, Frame.PreparationDiagnostic(a5)
+	move.l #-1, Frame.PreparationTextBytes(a5)
+	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
+	moveq #0, d0
+	move.w templates.State.AuthoredLine(a0), d0
+	move.l d0, Frame.PreparationDiagnosticLine(a5)
+failed
+	moveq #1, d0
+	rts
+	.bend  ; retainLocalFailure
+
+; A5=frontend,A6=scratch. D0/CCR=0 ordinary or layout-owned,1 explicit
+; source failure. Other registers preserved. A selected .error must stop
+; preparation before a later rejected record can replace its message.
+checkSourceError	.block
+	movem.l d1-d2/a0-a3, -(sp)
+	tst.w CONDITION_STATE+conditionals.State.Deferred(a6)
+	bne.w ordinary
+	tst.w CONDITION_STATE+conditionals.State.Uncertain(a6)
+	bne.w ordinary
+	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
+	cmp.w Frame.SourceIteration(a5), d0
+	bne.w ordinary
+	movea.l Frame.Output(a5), a0
+	jsr scopes.directiveHead
+	bne.w ordinary
+	tst.b parser_abi.PackedDot.Name+parser_abi.PackedName.Qualifier(a2)
+	bne.w ordinary
+	movea.l Frame.Package(a5), a1
+	cmp.w package.Header.ErrorDirective(a1), d1
+	bne.w ordinary
+	moveq #0, d0
+	move.b writer.RecordHeader.Length(a0), d0
+	addq.l #1, d0
+	lea 0(a0, d0.l), a1
+	lea parser_abi.PRVM_PACKED_DOT_BYTES(a2), a0
+	jsr payloads.errorLiteral
+	bne.w done
+	lea Frame.PreparationText(a5), a1
+	move.l a1, Frame.PreparationDiagnostic(a5)
+	move.l d1, Frame.PreparationTextBytes(a5)
+	move.l Frame.Origin(a5), Frame.PreparationDiagnosticOrigin(a5)
+	movea.l Frame.Output(a5), a2
+	moveq #0, d2
+	move.w writer.RecordHeader.Line(a2), d2
+	move.l d2, Frame.PreparationDiagnosticLine(a5)
+	tst.l d1
+	beq.w rejected
+copy
+	move.b (a0)+, (a1)+
+	subq.l #1, d1
+	bne.w copy
+rejected
+	moveq #1, d0
+	bra.w done
+ordinary
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d2/a0-a3
+	tst.l d0
+	rts
+	.bend  ; checkSourceError
 
 ; A6=scratch. D0/CCR: templates.line activity bits. Other registers preserved.
 templateActivity	.block
@@ -3431,6 +3870,7 @@ expansionDepth	.block
 	rts
 	.bend  ; expansionDepth
 
+EXPANSION_NEXT = templates.CURSOR_NEXT
 ; A0=session,D0=cursor operation,D1=seek offset. Same outputs as templates.cursor.
 ; Active template source owns its body cursor; parent invocations remain suspended.
 expansionCursor	.block
@@ -3442,6 +3882,20 @@ expansionCursor	.block
 	tst.l d0
 	rts
 	.bend  ; expansionCursor
+
+; A0=session,A1=numeric preview. D0=nonzero for an exactly grouped typed
+; template actual. Preview dispatch has no invocation or capture side effects.
+groupedCall	.block
+	movem.l a0-a2, -(sp)
+	movea.l Frame.Scratch(a0), a2
+	movea.l a1, a0
+	lea SCOPE_STATE(a2), a1
+	adda.l #TEMPLATE_STATE, a2
+	jsr templates.groupedCall
+	movem.l (sp)+, a0-a2
+	tst.l d0
+	rts
+	.bend  ; groupedCall
 
 ; A0=session,A1=numeric writer. D0=existing template role, no semantic action.
 templateRole	.block
@@ -3614,6 +4068,14 @@ nextExpansion	.block
 	clr.w Frame.WarningAnchors(a5)
 	clr.l Frame.HiddenListingRow(a5)
 	clr.w Frame.ListingIncludeExtent(a5)
+	tst.l Frame.PendingSplice(a5)
+	bne.w nextDone
+	tst.l Frame.PendingLocal(a5)
+	bne.w nextDone
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w nextDone
+	tst.w Frame.PendingTextReadCount(a5)
+	bne.w nextDone
 	tst.w Frame.SourcePending(a5)
 	bne.w nextDone
 	movea.l Frame.Scratch(a5), a6
@@ -3662,6 +4124,8 @@ nextTemplate	.block
 	; The retained numeric body may have been bound under any earlier CPU.
 	tst.w Frame.PackageChanged(a5)
 	bne.w needLexical
+	jsr templates.hasCapturedBody
+	bne.w needLexical
 	movea.l a6, a1
 	adda.l #STATEMENT_STATE, a1
 	tst.w statements.State.Count(a1)
@@ -3689,7 +4153,16 @@ generatedLoop
 	tst.w templates.State.LexicalReady(a0)
 	beq.w templateLookup
 	tst.l Frame.PreserveSource(a5)
-	beq.w lexicalCall
+	bne.w lexicalCallPlan
+	jsr templates.hasCapturedBody
+	bne.w lexicalCallPlan
+	movea.l a0, a2
+	movea.l Frame.Output(a5), a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.knownRole
+	cmpi.l #templates.ROLE_CALL, d0
+	bne.w lexicalCall
+lexicalCallPlan
 	bsr.w planExpandedCall
 	bne.w failed
 lexicalCall
@@ -3711,6 +4184,7 @@ templateLookup
 	lea SCOPE_STATE(a6), a2
 	movea.l a6, a1
 	adda.l #TEMPLATE_STATE, a1
+	bsr.w setBodyReplay
 	bsr.w templateActivity
 	jsr templates.line
 	bne.w failed
@@ -3752,6 +4226,14 @@ prepareGenerated
 	suba.l a3, a3
 	bsr.w processRecord
 	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w sourceSuspended
+	tst.l Frame.PendingLocal(a5)
+	bne.w sourceSuspended
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w sourceSuspended
+	tst.w Frame.PendingTextReadCount(a5)
+	bne.w sourceSuspended
 	tst.w Frame.SourcePending(a5)
 	bne.w sourceSuspended
 	tst.l Frame.Used(a5)
@@ -3786,6 +4268,9 @@ processRecord	.block
 	.HOTSPOT_ENTER #HOTSPOT_RECORD_PROCESS
 	.HOTSPOT_COUNT HOTSPOT_PROCESS_RECORDS, #1
 	clr.l Frame.Used(a5)
+	clr.w CONDITION_STATE+conditionals.State.LayoutOptional(a6)
+	bsr.w inspectStructuredOperands
+	bne.w failed
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_DECLARATION
 	movea.l Frame.Output(a5), a0
 	.HOTSPOT_COUNT_IF_EQ_BYTE writer.RecordHeader.Length(a0), #writer.RECORD_HEADER_BYTES-1, HOTSPOT_PROCESS_EMPTY_INPUTS, #1
@@ -3802,16 +4287,29 @@ declarationReady
 	lea SCOPE_STATE(a6), a1
 	lea SCOPE_STATE(a6), a2
 	adda.l #scopes.SCRATCH_BYTES, a2
-	.MEMORY_DETAIL_BEGIN #2
 	move.w Frame.SourceIteration(a5), conditionals.State.Materializing(a2)
 	move.w SCOPE_STATE+layout.State.LoopDepth(a6), d0
 	cmp.w Frame.SourceIteration(a5), d0
 	beq.w sourceGuardMode
 	clr.w conditionals.State.Materializing(a2)
 sourceGuardMode
+	clr.w conditionals.State.OptionalTruth(a2)
+	moveq #0, d0
+	moveq #0, d1
+	move.w conditionals.State.Active(a2), d1
+	bsr.w prepareStructuredLocal
+	bne.w failed
+	.MEMORY_DETAIL_BEGIN #2
 	.HOTSPOT_CALL #HOTSPOT_CONDITIONAL, selectConditional
 	.MEMORY_DETAIL_END #2
 	bne.w failed
+	bsr.w expireBranchLocals
+	bne.w failed
+	moveq #1, d0
+	bsr.w prepareStructuredLocal
+	bne.w failed
+	tst.l d2
+	bne.w sourceConsumed
 	tst.l d1
 	bne.w activeLine
 	movea.l Frame.Output(a5), a0
@@ -3894,6 +4392,16 @@ activePreparation
 	move.b 1(a0), d0
 	andi.b #scopes.LEXICAL_BLOCK, d0
 	bne.w bindLine
+	bsr.w checkSourceError
+	bne.w failed
+	; Splices suspend after this record so the replay owner can restore lexical
+	; caller context and drain the captured source through the ordinary frontend.
+	bsr.w scheduleSplice
+	bne.w failed
+	tst.l Frame.PendingSplice(a5)
+	bne.w sourceConsumed
+	tst.l Frame.PendingStructuredSplice(a5)
+	bne.w sourceConsumed
 	; Source selection and body restrictions consume normalized active records.
 	move.l Frame.SourceControl(a5), d0
 	beq.w sourceControlReady
@@ -3904,6 +4412,7 @@ activePreparation
 	bne.w failed
 	tst.l d1
 	beq.w sourceControlReady
+sourceConsumed
 	.HOTSPOT_COUNT HOTSPOT_SOURCE_CONSUMED, #1
 	lea SCOPE_STATE(a6), a0
 	.HOTSPOT_CALL #HOTSPOT_SCOPE_COUNT, scopes.count

@@ -40,5 +40,11 @@
     "cpu_id": "65c02",
     "source_mode": "source-bin-from-example",
     "command_template": "{input} --bin {bin} --cpu 65c02"
+  },
+  {
+    "asm_path": "examples/structured_ui/editor.asm",
+    "cpu_id": "m68000",
+    "source_mode": "source-bin-from-example",
+    "command_template": "{input} --bin {bin} --cpu m68000"
   }
 ]

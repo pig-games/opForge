@@ -1,0 +1,111 @@
+opForge Assembler v0.9.7
+ADDR    BYTES                    LINE  SOURCE
+------  -----------------------  ----  ------
+----                                1  ; Experimental structured-body DSL. Produces data, not executable UI code.
+----                                2  .cpu 68000
+----    EQU 0000                    3  .org 0
+----                                4  
+----                                5  .namespace UiTag
+----    EQU 0000                    6  closeNode .const 0
+----    EQU 0001                    7  openNode .const 1
+----                                8  .endnamespace
+----                                9  
+----                               10  UiFileHeader .struct
+----                               11  magic .long ?
+----                               12  version .byte ?
+----                               13  .endstruct
+----                               14  
+----    EQU 0000                   15  uiHeader .const UiFileHeader { magic: $4f465549, version: '1' } ; ASCII "OFUI1"
+----    EQU 0000                   16  demoText .const .split("opForge IDE|Ready", "|")
+----                               17  
+----                               47  
+----                               55  
+----                               59  
+----                               65  
+----                               66  ; Inspect the captured instruction without emitting it into the UI data.
+----                               77  
+----                               89  
+0000    4F 46 55 49                90      .long uiHeader.magic
+0004    31                         91      .byte uiHeader.version
+----                               92      .block
+----                               79      .block
+----                               68  .if !(1 == 1)
+----                               69          .error "Expected one captured instruction"
+----                               70  .endif
+----                               72  .if !("move.l d0,d1" == "move.l d0,d1")
+----                               73              .error "Expected move.l d0,d1"
+----                               74  .endif
+----                               79      .endblock
+----                               82      .block
+----                               68  .if !(1 == 1)
+----                               69          .error "Expected one captured instruction"
+----                               70  .endif
+----                               72  .if !("move.l d0,d1" == "move.l d0,d1")
+----                               73              .error "Expected move.l d0,d1"
+----                               74  .endif
+----                               82      .endblock
+----                               83  
+----                               84      .block
+----                               19  .if !(2 > 0)
+----                               20          .error "EditorPane requires children"
+----                               21  .endif
+----                               22  
+----                               26          .match "Toolbar"
+----                               27          .case "Toolbar"
+----                               29          .case "Status"
+----                               31          .endmatch
+----                               26          .match "Status"
+----                               27          .case "Toolbar"
+----                               29          .case "Status"
+----                               31          .endmatch
+----                               33  
+----                               35          .error "EditorPane requires a Toolbar"
+----                               36  .endif
+----                               37  
+0005    01 45 64 69 74 6F 72 50 61 6E 65 00    38      .byte UiTag.openNode, "EditorPane", 0
+0011    6F 70 46 6F 72 67 65 20 49 44 45 00    39      .null demoText[0]
+001D    00                         40      .byte 0
+----                               85          .block
+001E    01 54 6F 6F 6C 62 61 72 00 00 00    49      .byte UiTag.openNode, "Toolbar", 0, 0, 0
+----                               85      .block
+0029    01 42 75 74 74 6F 6E 00 42 75 69 6C 64 00 62 75 69 6C 64 50 72 6F 6A 65 63 74 00 00    57      .byte UiTag.openNode, "Button", 0, "Build", 0, "buildProject", 0, UiTag.closeNode
+----                               85      .endblock
+0045    00                         53      .byte UiTag.closeNode
+----                               85          .endblock
+----                               86          .block
+0046    01 53 74 61 74 75 73 00    61      .byte UiTag.openNode, "Status", 0
+004E    52 65 61 64 79 00          62      .null demoText[1]
+0054    00 00                      63      .byte 0, UiTag.closeNode
+----                               86          .endblock
+----                               44      .endif
+0056    00                         45      .byte UiTag.closeNode
+----                               84      .endblock
+----                               92      .endblock
+----                               93  .end
+
+Lines: 69  Errors: 0  Warnings: 0
+
+SYMBOL TABLE
+
+NAME             VALUE     VIS  KIND
+---------------  --------  ---  ----
+editor.demoText  0000      prv  lbl 
+editor.UiFileHeader  0005      prv  lbl 
+editor.UiFileHeader.magic  0000      prv  lbl 
+editor.UiFileHeader.version  0004      prv  lbl 
+editor.uiHeader  0000      prv  lbl 
+editor.UiTag.closeNode  0000      prv  lbl 
+editor.UiTag.openNode  0001      prv  lbl 
+
+Total memory is 87 bytes
+
+GENERATED OUTPUT
+
+ADDR    BYTES
+------  -----------------------
+0000    4F 46 55 49 31 01 45 64 69 74 6F 72 50 61 6E 65
+0010    00 6F 70 46 6F 72 67 65 20 49 44 45 00 00 01 54
+0020    6F 6F 6C 62 61 72 00 00 00 01 42 75 74 74 6F 6E
+0030    00 42 75 69 6C 64 00 62 75 69 6C 64 50 72 6F 6A
+0040    65 63 74 00 00 00 01 53 74 61 74 75 73 00 52 65
+0050    61 64 79 00 00 00 00

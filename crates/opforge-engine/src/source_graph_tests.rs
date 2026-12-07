@@ -235,6 +235,35 @@ mod tests {
     }
 
     #[test]
+    fn load_module_graph_selects_imports_using_string_match() {
+        let project = temp_dir();
+        let root = project.join("main.asm");
+        let dependency = project.join("dep.asm");
+        fs::write(
+            &root,
+            r#".module main
+selected .const "Toolbar"
+.match selected
+.case "toolbar"
+.use missing.module
+.case "Toolbar", missing
+.use dep
+.default
+.use other.missing.module
+.endmatch
+.endmodule
+"#,
+        )
+        .unwrap();
+        fs::write(&dependency, ".module dep\n.byte 7\n.endmodule\n").unwrap();
+
+        let root_lines = crate::expand_source_file(&root, &[], &[], 64).unwrap();
+        let graph = load_module_graph(&root, root_lines, &[], &[], &[], 64).unwrap();
+        assert_eq!(graph.dependency_files, [dependency.canonicalize().unwrap()]);
+        fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
     fn load_module_graph_uses_active_entry_declaration_after_inactive_duplicate() {
         let project = temp_dir();
         let root = project.join("main.asm");

@@ -381,6 +381,28 @@ done
 	rts
 	.bend  ; declareDeferredNamespaceLabel
 
+	.pub
+; A0=scope,D1=private capture-slot identity. Mark its lexical value owner
+; without publishing a preparation-time scalar. D0/CCR=status; others kept.
+declareLocalSlot	.block
+	movem.l d1/a0/a3/a6, -(sp)
+	movea.l a0, a6
+	.VIEW_ENTER a6
+	subq.l #6, sp
+	movea.l sp, a0
+	clr.b source.NameToken.Kind(a0)
+	move.w d1, source.NameToken.Id(a0)
+	clr.b source.NameToken.Qualifier(a0)
+	move.b #source.TOKEN_MUTABLE_DECLARATION, source.NAME_TOKEN_BYTES(a0)
+	bsr.w declare
+	addq.l #6, sp
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d1/a0/a3/a6
+	tst.l d0
+	rts
+	.bend  ; declareLocalSlot
+	.priv
+
 ; A0=name token, A6=state. D0/status, D1/A3 scratch; other registers kept.
 declare	.block
 	cmpi.b #1, 3(a0)

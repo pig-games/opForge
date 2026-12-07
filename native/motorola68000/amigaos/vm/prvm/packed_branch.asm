@@ -12,7 +12,9 @@ MATCH = 5
 CASE = 6
 DEFAULT = 7
 ENDMATCH = 8
-HEAD_COUNT = 8
+GUARD = 9
+ENDGUARD = 10
+HEAD_COUNT = 10
 COMMA_TOKEN = abi.PRVM_TOKEN_KIND_COMMA
 OPCODE = $9a
 NON_STATEMENT_FLAGS = $18; omitted and layout-only packed records
@@ -124,6 +126,11 @@ selected
 	tst.b Record.Qualifier(a0)
 	bne.w bad
 	move.b Row.Role(a2), d1
+	; Endguard shares the ordinary conditional closing contract.
+	cmpi.b #ENDGUARD, d1
+	bne.w operandPolicy
+	moveq #ENDIF, d1
+operandPolicy
 	tst.l d5
 	bne.w done
 	tst.b Row.Expression(a2)

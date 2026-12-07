@@ -69,6 +69,7 @@ Package	.long ?  ; session capsule supplies shared core directive identities
 FragmentLine	.long ?  ; VM-owned whole-line expansion callback
 Floor	.word ?  ; source cursor protects suspended parent invocation frames
 RecordDepth	.word ?  ; invocation owning the last returned body record
+AuthoredLine	.word ?  ; body provenance retained for preparation diagnostics
 RecordOffset	.long ?  ; numeric body offset, never a pointer
 ListingSlice	.long ?
 ListingKey	.long ?
@@ -89,6 +90,14 @@ ListingBuffer	.long ?  ; optional caller-owned expansion spelling
 ListingSource	.long ?  ; physical input or the last generated row
 ListingBytes	.long ?
 ListingLine	.long ?
+CaptureBody	.long ?  ; preparation callback, borrowed for the current replay
+Locals	.res memory.Block.Used+4
+LocalChoices	.res memory.Block.Used+4
+LayoutSlot	.long ?  ; destination for a prepared statement-time write
+LayoutValue	.long ?
+LayoutCheck	.word ?  ; initializer presence is checked during layout
+LayoutBranch	.word ?  ; optional test lowered to an ordinary runtime guard
+LayoutTest	.word ?
 Indents	.res memory.Block.Used+4
 	.endstruct
 CallFrame	.struct
@@ -120,6 +129,8 @@ ListingSuppressed	.word ?  ; the caller's authored row replaces this expansion
 Slice	.long ?
 IndentStart	.long ?
 IndentEnd	.long ?
+BodyHandle	.long ?  ; replay-owned capture identity, independent of scalar arguments
+LocalBase	.long ?  ; first invocation-owned row in the local arena
 Argument	.byte ?
 	.endstruct
 TEXT_PAREN = CallFrame.Argument+ARG_LIMIT
@@ -186,8 +197,9 @@ ParamCount	.word ?
 HeaderPlan	.long ?
 Origin	.long ?  ; definition source identity, never a path or pointer
 Flags	.long ?  ; preparation-only body availability, never serialized
+BodyParameter	.long ?  ; final InstructionList formal, one-based; zero for scalar templates
 	.endstruct
-DEF_BYTES = Def.Flags+4
+DEF_BYTES = Def.BodyParameter+4
 STATE_CORE_BYTES = State.Indents+memory.Block.Used+4
 LISTING_SUFFIX_BYTES = 9
 LISTING_LABEL_BYTES = plans.DISPLAY_NAME_LIMIT+1
@@ -285,6 +297,7 @@ begin	.block
 	clr.w State.Depth(a0)
 	clr.w State.Floor(a0)
 	clr.w State.RecordDepth(a0)
+	clr.w State.AuthoredLine(a0)
 	clr.l State.RecordOffset(a0)
 	clr.l State.Origin(a0)
 	clr.l DEFAULT_USED(a0)
@@ -303,6 +316,14 @@ begin	.block
 finish	.block
 	movem.l a0, -(sp)
 	lea State.Indents(a0), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l (sp), a0
+	lea State.Locals(a0), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l (sp), a0
+	lea State.LocalChoices(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0
@@ -716,6 +737,10 @@ directiveName
 	beq.w directiveHeader
 	cmpi.l #scopes.KEY_MACRO, d0
 	beq.w directiveMacroHeader
+	cmpi.l #scopes.KEY_SPLICE, d0
+	blo.w qualifiedCall
+	cmpi.l #scopes.KEY_ENDGUARD, d0
+	bls.w ordinary
 qualifiedCall
 	tst.w State.Open(a6)
 	bne.w capture
@@ -873,6 +898,7 @@ checkedHeader
 newDefinition
 	bsr.w reserveDefinition
 	bne.w bad
+	movea.l (sp), a1
 	bsr.w bindHeaderPlan
 	bne.w bad
 parametersDone
@@ -1092,9 +1118,10 @@ done
 	.pub
 
 	; VM rows select packed and spelling spans. These helpers only bind/copy.
-; A0=definition,A5=record,A6=state. Preserve caller registers except status.
+; A0=definition,A1=scope,A5=record,A6=state. Preserve caller registers except status.
 bindHeaderPlan	.block
 	movem.l d1-d7/a0-a4, -(sp)
+	move.l a1, -(sp)
 	movea.l a0, a3
 	move.l State.ActivePlan(a6), d0
 	beq.w bad
@@ -1108,6 +1135,7 @@ bindHeaderPlan	.block
 	cmpi.l #PARAM_LIMIT, d7
 	bhi.w bad
 	move.w d7, Def.ParamCount(a3)
+	clr.l Def.BodyParameter(a3)
 	lea plans.ROW_BYTES(a1), a4
 	moveq #0, d6
 next
@@ -1126,6 +1154,28 @@ next
 	move.l d6, d0
 	add.w d0, d0
 	move.w 1(a1), Def.Parameter(a3, d0.w)
+	move.l plans.Row.Aux0(a4), d0
+	cmpi.l #-1, d0
+	beq.w defaultValue
+	moveq #0, d1
+	move.w State.RawBytes(a6), d1
+	subq.l #source.NAME_TOKEN_BYTES, d1
+	cmp.l d1, d0
+	bhi.w bad
+	lea 0(a5, d0.l), a1
+	movea.l (sp), a0
+	bsr.w instructionListType
+	bne.w bad
+	tst.l d1
+	beq.w defaultValue
+	move.l d6, d0
+	addq.l #1, d0
+	cmp.l d7, d0
+	bne.w bad
+	cmpi.l #-1, plans.Row.Aux1(a4)
+	bne.w bad
+	move.l d0, Def.BodyParameter(a3)
+defaultValue
 	move.l plans.Row.Aux1(a4), d0
 	cmpi.l #-1, d0
 	beq.w advance
@@ -1173,10 +1223,82 @@ good
 bad
 	moveq #1, d0
 done
+	addq.l #4, sp
 	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	rts
 	.bend  ; bindHeaderPlan
+
+; A0=scope,A1=bound type token. D0/CCR=status,D1=InstructionList boolean.
+; Inspect the retained lexical leaf without publishing a value binding.
+; Scratch is consumed before returning; all other registers are preserved.
+instructionListType	.block
+	movem.l d2-d5/a0-a4, -(sp)
+	movea.l a0, a3
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w bad
+	tst.b source.NameToken.Qualifier(a1)
+	bne.w ordinary
+	moveq #0, d0
+	move.w source.NameToken.Id(a1), d0
+	sub.w layout.State.Base(a3), d0
+	bcs.w ordinary
+	cmp.w layout.State.Count(a3), d0
+	bhs.w ordinary
+	lea layout.LEXICAL_STATE(a3), a0
+	lea LexicalEntry, a1
+	jsr lexical.readEntry
+	bne.w bad
+	lea LexicalEntry, a2
+	move.l records.Entry.Name(a2), d0
+	moveq #0, d1
+	move.w records.Entry.Length(a2), d1
+	move.l d1, d3
+	lea layout.LEXICAL_STATE(a3), a0
+	lea LexicalName, a1
+	jsr lexical.copyName
+	bne.w bad
+	lea LexicalName, a1
+	moveq #0, d2
+	moveq #0, d4
+leaf
+	cmp.l d3, d2
+	bhs.w compare
+	cmpi.b #'.', 0(a1, d2.w)
+	bne.w next
+	move.l d2, d4
+	addq.l #1, d4
+next
+	addq.l #1, d2
+	bra.w leaf
+compare
+	sub.l d4, d3
+	cmpi.l #15, d3
+	bne.w ordinary
+	adda.l d4, a1
+	lea InstructionListName, a2
+	moveq #15-1, d2
+character
+	move.b (a1)+, d3
+	ori.b #$20, d3
+	cmp.b (a2)+, d3
+	bne.w ordinary
+	dbra d2, character
+	moveq #1, d1
+	bra.w good
+ordinary
+	moveq #0, d1
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #0, d1
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d5/a0-a4
+	tst.l d0
+	rts
+	.bend  ; instructionListType
 
 ; A0=definition,A1=scope,A4=invocation frame,A5=record,A6=state.
 ; D0=status; others preserved. Named calls share the explicit named transport.
@@ -1187,10 +1309,13 @@ bindCallPlan	.block
 	movea.l d0, a3
 	lea plans.HEADER_BYTES(a3), a3
 	move.l plans.Row.Aux1(a3), d7
+	tst.l Def.BodyParameter(a0)
+	bne.w namedBinding
 	cmpi.l #PARAM_LIMIT, d7
 	bhi.w bad
 	tst.l d7
 	beq.w positional
+namedBinding
 	bsr.w bindOrdinaryNamed
 	bne.w done
 	tst.l d1
@@ -1272,10 +1397,14 @@ done
 
 	.include "templates_named.i"
 	.include "templates_named_call.i"
+	.include "templates_bodies.i"
+	.include "templates_locals.i"
+	.include "templates_groups.i"
 	.pub
 
-; A0=state,D0=0 view / 1 seek,D1=body offset for seek.
-; D0/CCR=status,D1=current record offset,D2=body end,D3=invocation depth.
+CURSOR_NEXT = 2
+; A0=state,D0=0 view / 1 seek / CURSOR_NEXT,D1=body offset for seek.
+; D0/CCR=status,D1=current or next offset,D2=body end,D3=invocation depth.
 ; Other registers preserved. Only the currently returning invocation is seekable.
 cursor	.block
 	movem.l d4/a1-a2, -(sp)
@@ -1294,6 +1423,8 @@ cursor	.block
 	move.l Def.Last(a2), d2
 	tst.l d4
 	beq.w view
+	cmpi.l #CURSOR_NEXT, d4
+	beq.w nextOffset
 	cmpi.l #1, d4
 	bne.w bad
 	cmp.l Def.First(a2), d1
@@ -1303,6 +1434,10 @@ cursor	.block
 	move.l d1, CallFrame.Cursor(a1)
 view
 	move.l State.RecordOffset(a0), d1
+	bra.w ready
+nextOffset
+	move.l CallFrame.Cursor(a1), d1
+ready
 	moveq #0, d0
 	bra.w done
 bad
@@ -1392,8 +1527,17 @@ endAuthored	.block
 CursorSnapshot	.struct
 State	.res DEFS
 Frame	.res FRAME_BYTES
+Mode	.word ?
 .endstruct
-PREVIEW_BYTES = CursorSnapshot.Frame+FRAME_BYTES
+PREVIEW_BYTES = CursorSnapshot.Mode+2
+PREVIEW_CAPTURE = 2
+
+; Same inputs as preview; force lexical output and also return D3=authored
+; line and D4=origin for the materialized row.
+previewForCapture	.block
+	moveq #PREVIEW_CAPTURE, d2
+	bra.w preview
+	.bend  ; previewForCapture
 ; A0=state,A1=disjoint output,A2=scope,D1=body offset,D2=force lexical recipes.
 ; D0/CCR=status,D1=next body offset,D2=lexical rows ready. Other registers preserved.
 ; Uses the existing substitution owner, restoring all invocation state.
@@ -1404,6 +1548,7 @@ preview	.block
 	movea.l a0, a6
 	movea.l a1, a3
 	movea.l a2, a4
+	move.w d2, CursorSnapshot.Mode(a5)
 	move.l d1, d7
 	moveq #0, d0
 	move.w State.Depth(a6), d0
@@ -1437,6 +1582,13 @@ seekBody
 	move.l d0, d5
 	moveq #0, d2
 	move.w State.LexicalReady(a6), d2
+	cmpi.w #PREVIEW_CAPTURE, CursorSnapshot.Mode(a5)
+	bne.w restoreFrame
+	moveq #0, d0
+	move.w State.AuthoredLine(a6), d0
+	move.l d0, PREVIEW_BYTES(sp)  ; capture returns the saved D3/D4 positions
+	move.l State.Origin(a6), PREVIEW_BYTES+4(sp)
+restoreFrame
 	move.l d6, d0
 	mulu.w #FRAME_BYTES, d0
 	lea FRAMES(a6), a2
@@ -1483,10 +1635,22 @@ done
 	.bend  ; savePreview
 	.pub
 
+	.priv
+NextLocal	.struct
+Scope	.long ?
+Session	.long ?
+Output	.long ?
+Line	.long ?
+Origin	.long ?
+	.endstruct
+NEXT_LOCAL_BYTES = NextLocal.Origin+4
+	.pub
+
 ; A0=template state,A1=distinct 256-byte output,A2=scope state.
 ; D0/CCR=status;
 ; D1=expanded raw record length, zero when the queued call is exhausted.
-; The source line is the invocation line. Other registers preserved.
+; Ordinary source lines use the invocation line; explicit errors retain their
+; authored body origin and line. Other registers preserved.
 ; NeedLexical selects optional recipes. LexicalReady and inherited label metadata
 ; describe only this successful record; next clears them even on exhaustion/error.
 next	.block
@@ -1495,11 +1659,15 @@ next	.block
 	movea.l a1, a5
 	clr.l State.ListingSlice(a6)
 	bsr.w clearLexicalRecord
-	move.l a6, -(sp)  ; session state
-	move.l a2, -(sp)  ; scope state
+	suba.w #NEXT_LOCAL_BYTES, sp
+	move.l a6, NextLocal.Session(sp)
+	move.l a2, NextLocal.Scope(sp)
+	move.l a1, NextLocal.Output(sp)
+	clr.l NextLocal.Line(sp)
+	clr.l NextLocal.Origin(sp)
 nextFrame
 	moveq #0, d1
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.w State.Depth(a0), d0
 	cmp.w State.Floor(a0), d0
 	bls.w noFrames
@@ -1521,7 +1689,7 @@ nextFrame
 	cmpi.w #CALL_DONE, CallFrame.CallPhase(a6)
 	beq.w exhausted
 bodyRecord
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w clearLexicalRecord
 	moveq #0, d0
 	move.l CallFrame.Cursor(a6), d0
@@ -1538,7 +1706,8 @@ finishMacro
 	move.w #CALL_CLOSE, CallFrame.CallPhase(a6)
 	bra.w macroClose
 bodyAvailable
-	movea.l 4(sp), a3
+	movea.l NextLocal.Session(sp), a3
+	move.l Def.Origin(a4), NextLocal.Origin(sp)
 	move.l d0, State.RecordOffset(a3)
 	move.l d0, State.ListingKey(a3)
 	move.w State.Depth(a3), State.RecordDepth(a3)
@@ -1556,6 +1725,7 @@ bodyAvailable
 	move.l d5, d0
 	bsr.w validateBodyPlan
 	bne.w bad
+	move.w source.RecordHeader.Line(a3), NextLocal.Line+2(sp)
 	move.l d7, d0
 	move.l d2, CallFrame.Cursor(a6)
 	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
@@ -1567,7 +1737,7 @@ bodyAvailable
 	cmpi.w #source.RECORD_HEADER_BYTES, d5
 	beq.w bodyRecord
 substantive
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.l State.ListingBuffer(a0)
 	beq.w bodyPlan
 	move.l State.ListingBuffer(a0), State.ListingSource(a0)
@@ -1583,7 +1753,7 @@ bodyPlan
 	blo.w bad
 	cmpi.b #TOKEN_OPTIONAL_LINE_PLAN, source.PlanToken.Kind-source.PLAN_TOKEN_BYTES(a2)
 	bne.w requiredRecipe
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.w State.NeedLexical(a0)
 	bne.w requiredRecipe
 	tst.l State.ListingLine(a0)
@@ -1603,13 +1773,13 @@ optionalReady
 	suba.w #source.PLAN_TOKEN_BYTES, a2
 	bra.w bodyTextReady
 requiredRecipe
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l d7, d0
 	bsr.w emitRecipe
 	bne.w bad
 	tst.l d1
 	beq.w bodyRecord
-	bra.w done
+	bra.w emitted
 tokenBody
 	tst.l State.ListingLine(a0)
 	bne.w bad  ; listing replay retains a recipe for every template body row
@@ -1628,26 +1798,33 @@ tokenBody
 	move.w d0, SIDE_BYTES(a6)
 	movea.l a0, a2
 	move.l source.PlanToken.Handle(a2), d1
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w bodyDisplayName
 	bne.w bad
 bodyTextReady
-	movea.l 4(sp), a0
-	movea.l (sp), a1
+	movea.l NextLocal.Session(sp), a0
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitRecord
 	bne.w bad
+emitted
+	movea.l NextLocal.Session(sp), a0
+	movea.l NextLocal.Output(sp), a1
+	move.l NextLocal.Line(sp), d2
+	move.l NextLocal.Origin(sp), d3
+	move.w d2, State.AuthoredLine(a0)
+	bsr.w retainErrorOrigin
 	bra.w done
 macroOpen
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l #-1, State.ListingKey(a0)
-	movea.l (sp), a1
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitOpen
 	bne.w bad
 	bra.w done
 macroClose
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	move.l #-2, State.ListingKey(a0)
-	movea.l (sp), a1
+	movea.l NextLocal.Scope(sp), a1
 	bsr.w emitClose
 	bne.w bad
 	bra.w done
@@ -1663,7 +1840,7 @@ externalExhausted
 	clr.b 1(a5)
 	move.w CallFrame.CallLine(a6), 2(a5)
 	move.l CallFrame.CallLabel(a6), 4(a5)
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w publishInheritedLabel
 	tst.w Def.Kind(a4)
 	beq.w emptyListing
@@ -1681,31 +1858,81 @@ emptyLabelReady
 	moveq #0, d0
 	bra.w done
 exhausted
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	tst.l State.ListingBuffer(a0)
 	beq.w popFrame
 	move.l CallFrame.IndentStart(a6), State.Indents+memory.Block.Used(a0)
 popFrame
+	move.l CallFrame.LocalBase(a6), State.Locals+memory.Block.Used(a0)
 	subq.w #1, State.Depth(a0)
 	bne.w nextFrame
 noFrames
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	clr.l State.ListingSlice(a0)
 	moveq #0, d1
 	moveq #0, d0
 	bra.w done
 bad
 	moveq #1, d0
-	movea.l 4(sp), a0
+	movea.l NextLocal.Session(sp), a0
 	bsr.w clearLexicalRecord
 	clr.w State.Depth(a0)
+	clr.l State.Locals+memory.Block.Used(a0)
 	moveq #0, d1
 done
-	addq.l #8, sp
+	adda.w #NEXT_LOCAL_BYTES, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; next
+
+	.priv
+; A0=session,A1=successful output,D1=bytes,D2=authored line,D3=origin.
+; Only explicit source errors retain authored coordinates; ordinary expansion
+; records keep their invocation coordinates. Registers preserved; CCR unspecified.
+retainErrorOrigin	.block
+	movem.l d0-d3/a0-a3, -(sp)
+	cmpi.l #branches.Record.Operand, d1
+	blo.w done
+	movea.l State.Package(a0), a3
+	move.l a3, d0
+	beq.w done
+	movea.l a1, a2
+	adda.l d1, a2
+	lea source.RECORD_HEADER_BYTES(a1), a1
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a1)
+	beq.w head
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w done
+	addq.l #source.NAME_TOKEN_BYTES, a1
+	cmpa.l a2, a1
+	bhs.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, (a1)
+	bne.w head
+	addq.l #1, a1
+head
+	move.l a2, d0
+	sub.l a1, d0
+	cmpi.l #1+source.NAME_TOKEN_BYTES, d0
+	blo.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a1)+
+	bne.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bhi.w done
+	tst.b source.NameToken.Qualifier(a1)
+	bne.w done
+	move.w source.NameToken.Id(a1), d0
+	cmp.w package.Header.ErrorDirective(a3), d0
+	bne.w done
+	; Recover the output base from the complete extent, independent of labels.
+	suba.l d1, a2
+	move.w d2, source.RecordHeader.Line(a2)
+	move.l d3, State.Origin(a0)
+done
+	movem.l (sp)+, d0-d3/a0-a3
+	rts
+	.bend  ; retainErrorOrigin
+	.pub
 
 ; A0=template state. D0/status, A1=current frame, D1=stable definition
 ; identity in separate internal/external namespaces. Other registers kept.
@@ -2166,6 +2393,10 @@ widePositionalParameter
 	cmpi.l #PARAM_LIMIT, d7
 	bhs.w copyToken
 substituteParameter
+	move.l d7, d0
+	addq.l #1, d0
+	cmp.l Def.BodyParameter(a4), d0
+	beq.w bodyArgument
 	move.w d7, d0
 	add.w d0, d0
 	moveq #0, d6
@@ -2192,6 +2423,16 @@ argumentStart
 	movea.l (sp)+, a2
 	bne.w bad
 	bra.w advanceArgument
+bodyArgument
+	; Named and positional typed formals share one local lexical reference.
+	lea 1+source.NAME_TOKEN_BYTES(a5), a0
+	cmpa.l a1, a0
+	bhi.w bad
+	add.w d7, d7
+	move.b #abi.PRVM_TOKEN_KIND_DOT, (a5)+
+	clr.b (a5)+
+	move.w Def.Parameter(a4, d7.w), (a5)+
+	clr.b (a5)+
 advanceArgument
 	adda.w d5, a3
 	bra.w tokens
@@ -2957,6 +3198,8 @@ startCall	.block
 	move.w Def.ParamCount(a0), d5
 	clr.w CallFrame.ArgBytes(a4)
 	clr.w CallFrame.ArgCount(a4)
+	clr.l CallFrame.BodyHandle(a4)
+	move.l State.Locals+memory.Block.Used(a6), CallFrame.LocalBase(a4)
 	clr.w TEXT_PAREN(a4)
 	clr.w TEXT_BYTES(a4)
 	clr.w FULL_BYTES(a4)
@@ -3276,6 +3519,20 @@ done
 	tst.l d0
 	rts
 	.bend  ; replayIterator
+	.endsection
+	.section data, kind=data
+InstructionListName	.byte "instructionlist"
+LocalNameExpected	.byte "Expected a local name without a leading dot", 0
+LocalInitializerExpected	.byte ".let requires an initializer", 0
+LocalSyntax	.byte "Expected a structured local declaration or assignment", 0
+LocalValueExpected	.byte "Expected a captured instruction list or node", 0
+LocalDuplicate	.byte ".let name is already bound in this scope", 0
+LocalUndeclared	.byte ".assign requires a declared structured macro local", 0
+LocalImmutable	.byte "Cannot assign to an immutable structured macro local", 0
+LocalDeferred	.byte "Structured macro locals require a selected source branch", 0
+LocalUnset	.byte "Structured macro local is unset", 0
+LocalMissingEndguard	.byte "Missing .endguard for .guardlet", 0
+LocalIssetSyntax	.byte "Expected .isset(name)", 0
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

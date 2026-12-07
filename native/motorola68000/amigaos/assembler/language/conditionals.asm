@@ -8,6 +8,8 @@
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.symbols.imports as imports
+	.use opforge.assembler.symbols.preparation_values as prep
+	.use opforge.assembler.values.values as values
 	.use opforge.packages.format as package
 	.use opforge.vm.prvm.packed_branch as branches
 	.use opforge.vm.prvm.packed_loop as loop_parser
@@ -24,6 +26,9 @@ EXPRESSION = 0
 DEFINED = 1
 NOT_DEFINED = 2
 MATCH_KIND = 3
+MATCH_STATIC = 0
+MATCH_LIVE = 1
+MATCH_INSPECTED = 2
 Slot	.struct
 Parent	.byte ?
 Taken	.byte ?
@@ -31,7 +36,7 @@ ElseSeen	.byte ?
 Kind	.byte ?
 ValueLow	.long ?
 PreprocessorArm	.byte ?  ; local selection, independent of assembler activity
-LiveMatch	.byte ?  ; selector was acquired at the live sizing frontier
+MatchMode	.byte ?  ; scoped scalar, live sizing or inspected mnemonic selector
 Reserved	.res 2
 Unavailable	.long ?
 	.endstruct
@@ -48,6 +53,11 @@ LabelParent	.word ?  ; enclosing branch activity before this control
 Acquisition	.word ?  ; capture policy retains every expression guard
 PublishBytes	.word ?  ; consumed control prefix for ordinary scope preparation
 AuthoredDefine	.word ?  ; zero unavailable, one absent, two defined
+Inverse	.word ?  ; current scalar guard inverts successful truth
+LocalBoundary	.word ?  ; outgoing preparation arm depth, zero without a boundary
+InspectedOperand	.word ?  ; this frontend record materialized a node string
+OptionalTruth	.word ?  ; zero ordinary, one false, two true
+LayoutOptional	.word ?  ; inspection or presence reads an execution slot
 GuardOwner	.long ?  ; optional replay frontend for live selection
 SelectGuard	.long ?  ; A0=owner,A1/A2=raw guard,D2=line. D0=status,D1=truth
 SelectMatch	.long ?  ; as SelectGuard, D3=selector/candidate/availability,A1=raw end
@@ -82,6 +92,10 @@ begin	.block
 
 ; A0=state. Reset per-file branch state, keeping the replay callback.
 reset	.block
+	clr.w State.InspectedOperand(a0)
+	clr.w State.OptionalTruth(a0)
+	clr.w State.LayoutOptional(a0)
+	clr.w State.LocalBoundary(a0)
 	clr.w State.Depth(a0)
 	clr.w State.Deferred(a0)
 	move.w #1, State.Active(a0)
@@ -169,6 +183,12 @@ line	.block
 	clr.w State.LabelBytes(a4)
 	clr.w State.LabelParent(a4)
 	clr.w State.PublishBytes(a4)
+	clr.w State.Inverse(a4)
+	clr.w State.LocalBoundary(a4)
+	tst.w State.OptionalTruth(a4)
+	bne.w openOptional
+	tst.w State.LayoutOptional(a4)
+	bne.w deferredPolicy
 	; An active loop retains expression conditionals for replay. Outer static
 	; inactive regions still use normal preparation filtering.
 	tst.w State.Active(a4)
@@ -211,6 +231,8 @@ preprocessorHead
 	movea.l a5, a0
 	jsr branches.selectDetailed
 	bne.w bad
+	cmpi.w #branches.GUARD, d1
+	beq.w deferredPolicy
 	cmpi.w #branches.IF, d1
 	bne.w preparation
 deferredPolicy
@@ -229,6 +251,12 @@ deferredPolicy
 	tst.w d1
 	beq.w deferredOrdinary
 	cmpi.w #branches.MATCH, d1
+	bne.w deferredGuard
+	tst.w State.InspectedOperand(a4)
+	bne.w preparation
+	bra.w deferIf
+deferredGuard
+	cmpi.w #branches.GUARD, d1
 	beq.w deferIf
 	cmpi.w #branches.IF, d1
 	beq.w deferIf
@@ -259,6 +287,7 @@ deferredMatchArm
 	cmpi.w #branches.DEFAULT, d1
 	bne.w bad
 deferredArm
+	bsr.w recordLocalBoundary
 	tst.b DeferredSlot.ElseSeen(a2)
 	bne.w bad
 	cmpi.w #branches.DEFAULT, d1
@@ -285,12 +314,17 @@ deferIf
 	lea DEFERRED_SLOTS(a4), a2
 	adda.w d2, a2
 	clr.b DeferredSlot.ElseSeen(a2)
+	move.b #branches.IF, DeferredSlot.Kind(a2)
+	cmpi.w #branches.GUARD, d1
+	beq.w deferredKindReady
 	move.b d1, DeferredSlot.Kind(a2)
+deferredKindReady
 	move.w layout.State.LoopDepth(a6), DeferredSlot.LoopDepth(a2)
 	move.w State.Depth(a4), DeferredSlot.PreparationDepth(a2)
 	addq.w #1, State.Deferred(a4)
 	bra.w deferredReady
 deferEndif
+	bsr.w recordLocalBoundary
 	tst.w State.Deferred(a4)
 	beq.w bad
 	move.w layout.State.LoopDepth(a6), d0
@@ -363,6 +397,11 @@ preparationRole
 	beq.w defaultLine
 	cmpi.w #branches.ENDMATCH, d1
 	beq.w endmatchLine
+	cmpi.w #branches.GUARD, d1
+	bne.w ordinaryIfRole
+	move.w #1, State.Inverse(a4)
+	bra.w ifLine
+ordinaryIfRole
 	cmpi.w #branches.IF, d1
 	beq.w ifLine
 	cmpi.w #branches.ELSEIF, d1
@@ -480,6 +519,8 @@ matchLine
 	beq.w preparedMatch
 	tst.w State.Static(a4)
 	bne.w preparedMatch
+	tst.w State.InspectedOperand(a4)
+	bne.w inspectedMatch
 	tst.l State.SelectMatch(a4)
 	beq.w retainMatch
 	moveq #0, d3
@@ -492,7 +533,10 @@ retainMatch
 	moveq #branches.MATCH, d1
 	bra.w deferIf
 liveMatch
-	moveq #1, d6
+	moveq #MATCH_LIVE, d6
+	bra.w preparedMatch
+inspectedMatch
+	moveq #MATCH_INSPECTED, d6
 preparedMatch
 	moveq #MATCH_KIND, d7
 	bra.w ifLine
@@ -513,6 +557,7 @@ matchArm
 	bne.w bad
 	tst.b Slot.ElseSeen(a2)
 	bne.w bad
+	bsr.w recordLocalBoundary
 	moveq #0, d0
 	move.b Slot.Parent(a2), d0
 	move.w d0, State.LabelParent(a4)
@@ -532,7 +577,9 @@ matchArm
 	move.b (a5), d0
 	lea 1(a5, d0.w), a1
 matchCandidate
-	tst.b Slot.LiveMatch(a2)
+	cmpi.b #MATCH_INSPECTED, Slot.MatchMode(a2)
+	beq.w inspectedCase
+	cmpi.b #MATCH_STATIC, Slot.MatchMode(a2)
 	beq.w staticCase
 	moveq #1, d3
 	bsr.w selectCaseOperand
@@ -544,10 +591,11 @@ staticCase
 compareCase
 	cmp.l Slot.ValueLow(a2), d1
 	bne.w nextMatchCandidate
+matchedCandidate
 	move.b #1, Slot.Taken(a2)
 	move.w #1, State.Active(a4)
-	tst.b Slot.LiveMatch(a2)
-	beq.w consumed
+	cmpi.b #MATCH_LIVE, Slot.MatchMode(a2)
+	bne.w consumed
 	tst.w State.Uncertain(a4)
 	bne.w consumed
 remainingCaseOperands
@@ -562,6 +610,13 @@ remainingCaseOperands
 	tst.l d1
 	bne.w remainingCaseOperands
 	bra.w markUncertain
+inspectedCase
+	bsr.w scopedValue
+	bne.w bad
+	cmpi.l #values.STRING, d3
+	bne.w nextMatchCandidate
+	bsr.w sameMnemonic
+	beq.w matchedCandidate
 nextMatchCandidate
 	cmpa.l a1, a0
 	beq.w consumed
@@ -582,6 +637,10 @@ endmatchLine
 	cmpi.b #MATCH_KIND, SLOTS+Slot.Kind(a4, d2.w)
 	bne.w bad
 	bra.w closeFrame
+openOptional
+	; Optional bindings already resolved presence during source preparation.
+	moveq #EXPRESSION, d7
+	bra.w ordinaryIf
 ifLine
 	tst.w State.Acquisition(a4)
 	beq.w ordinaryIf
@@ -590,6 +649,9 @@ ifLine
 	tst.w State.Active(a4)
 	beq.w ordinaryIf
 	moveq #branches.IF, d1
+	tst.w State.Inverse(a4)
+	beq.w deferIf
+	moveq #branches.GUARD, d1
 	bra.w deferIf
 ordinaryIf
 	move.w State.Active(a4), State.LabelParent(a4)
@@ -612,7 +674,7 @@ ifExpression
 	clr.w Slot.Taken(a2)
 	move.b d7, Slot.Kind(a2)
 	clr.b Slot.PreprocessorArm(a2)
-	clr.b Slot.LiveMatch(a2)
+	clr.b Slot.MatchMode(a2)
 	clr.l Slot.Unavailable(a2)
 	cmpi.w #MATCH_KIND, d7
 	beq.w assemblyGuard
@@ -632,9 +694,9 @@ assemblyGuard
 	beq.w staticMatch
 	bra.w evaluateIf
 staticMatch
-	tst.w d6
-	beq.w scopedMatch
-	move.b #1, Slot.LiveMatch(a2)
+	move.b d6, Slot.MatchMode(a2)
+	cmpi.w #MATCH_LIVE, d6
+	bne.w scopedMatch
 	move.l d1, Slot.ValueLow(a2)
 	bra.w ifStored
 scopedMatch
@@ -644,8 +706,17 @@ scopedMatch
 	moveq #0, d0
 	move.b (a5), d0
 	lea 1(a5, d0.w), a1
+	cmpi.w #MATCH_INSPECTED, d6
+	beq.w scopedInspected
 	bsr.w scopedScalar
 	bne.w staticUnavailable
+	bra.w saveSelector
+scopedInspected
+	bsr.w scopedValue
+	bne.w bad
+	cmpi.l #values.STRING, d3
+	bne.w bad
+saveSelector
 	cmpa.l a1, a0
 	bne.w bad
 	move.l d1, Slot.ValueLow(a2)
@@ -659,6 +730,12 @@ staticUnavailable
 	move.w d2, State.Uncertain(a4)
 	bra.w ifStored
 evaluateIf
+	moveq #0, d1
+	move.w State.OptionalTruth(a4), d1
+	beq.w evaluateScalar
+	subq.l #1, d1
+	bra.w ifValue
+evaluateScalar
 	bsr.w evaluateCondition
 	beq.w ifValue
 	; An unavailable opening guard cannot select preparation effects. Retain
@@ -670,6 +747,9 @@ evaluateIf
 	move.l a1, d0
 	beq.w bad
 	moveq #branches.IF, d1
+	tst.w State.Inverse(a4)
+	beq.w deferIf
+	moveq #branches.GUARD, d1
 	bra.w deferIf
 ifValue
 	tst.l d1
@@ -711,6 +791,7 @@ branchLine
 	move.w d0, State.LabelParent(a4)
 	cmpi.b #MATCH_KIND, Slot.Kind(a2)
 	beq.w bad
+	bsr.w recordLocalBoundary
 	move.b (a5), d0
 	addq.w #1, d0
 	cmp.w State.OperandOffset(a4), d0
@@ -805,6 +886,7 @@ closeFrame
 	moveq #0, d2
 	move.w State.Depth(a4), d2
 	beq.w bad
+	bsr.w recordLocalBoundary
 	subq.w #1, State.Depth(a4)
 	move.w State.Depth(a4), d0
 	cmp.w State.Uncertain(a4), d0
@@ -874,30 +956,119 @@ selectMatchOperand	.block
 	rts
 	.bend  ; selectMatchOperand
 
-; A0..A1=raw scalar sequence,A6=scope. Shared EXVM determines one expression
-; extent; scoped evaluation owns bindings and i64 scalar semantics.
-; D0/CCR=status,D1/D2=low/high,A0=after expression; other registers preserved.
+; A0..A1=raw sequence,A6=scope. Compile to discover one expression extent.
+; D0/CCR=status,D1/D2=value,A0=end of that expression.
 scopedScalar	.block
-	movem.l d3-d7/a2-a6, -(sp)
-	lea -256(sp), sp
+	move.l d3, -(sp)
+	moveq #0, d3
+	bsr.w evaluateMatchOperand
+	move.l (sp)+, d3
+	tst.l d0
+	rts
+	.bend  ; scopedScalar
+
+; As scopedScalar, with D3=known value kind on success.
+scopedValue	.block
+	moveq #1, d3
+	bra.w evaluateMatchOperand
+	.bend  ; scopedValue
+
+evaluateMatchOperand	.block
+	movem.l a2-a6, -(sp)
+	lea -source.MAX_LINE(sp), sp
 	movea.l a0, a5
 	movea.l sp, a3
-	lea 256(sp), a4
+	lea source.MAX_LINE(sp), a4
+	tst.l d3
+	bne.w compileTyped
 	jsr expression.compileUnfolded
+	bra.w compiled
+compileTyped
+	jsr expression.compileValueUnfolded
+compiled
 	bne.w done
 	movea.l a0, a4
 	movem.l a0-a1, -(sp)
 	movea.l a5, a0
 	movea.l a4, a1
 	movea.l a6, a2
+	; D3 is caller-owned for scalar evaluation and the output for typed values.
+	tst.l d3
+	bne.w typed
 	jsr imports.evaluateScoped
+	bra.w evaluated
+typed
+	jsr imports.evaluateKnown
+evaluated
 	movem.l (sp)+, a0-a1
 done
-	lea 256(sp), sp
-	movem.l (sp)+, d3-d7/a2-a6
+	lea source.MAX_LINE(sp), sp
+	movem.l (sp)+, a2-a6
 	tst.l d0
 	rts
-	.bend  ; scopedScalar
+	.bend  ; evaluateMatchOperand
+
+; A2=slot,A6=scope,D1=case string handle. CCR Z for exact string equality.
+; Both handles are offsets in the current preparation value owner.
+sameMnemonic	.block
+	movem.l d1-d2/a0, -(sp)
+	lea layout.VALUE_STATE(a6), a0
+	jsr prep.knownOwner
+	move.l Slot.ValueLow(a2), d2
+	jsr values.equalValues
+	movem.l (sp)+, d1-d2/a0
+	rts
+	.bend  ; sameMnemonic
+
+recordLocalBoundary	.block
+	move.w State.Depth(a4), State.LocalBoundary(a4)
+	move.w d0, -(sp)
+	move.w State.Deferred(a4), d0
+	add.w d0, State.LocalBoundary(a4)
+	move.w (sp)+, d0
+	rts
+	.bend  ; recordLocalBoundary
+
+	.pub
+; A0=conditional state,D0=current loop depth. Open a retained replay envelope.
+; D0/CCR=status; other registers preserved. No expression effects run here.
+enterStructuredReplay	.block
+	movem.l d1/a1, -(sp)
+	moveq #0, d1
+	move.w State.Deferred(a0), d1
+	cmpi.w #LIMIT, d1
+	bhs.w bad
+	lsl.w #DEFERRED_SLOT_SHIFT, d1
+	lea DEFERRED_SLOTS(a0), a1
+	adda.w d1, a1
+	clr.b DeferredSlot.ElseSeen(a1)
+	move.b #branches.IF, DeferredSlot.Kind(a1)
+	move.w d0, DeferredSlot.LoopDepth(a1)
+	move.w State.Depth(a0), DeferredSlot.PreparationDepth(a1)
+	addq.w #1, State.Deferred(a0)
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a1
+	tst.l d0
+	rts
+	.bend  ; enterStructuredReplay
+
+; A0=conditional state. Leave the generated replay envelope.
+; D0/CCR=status; other registers preserved.
+leaveStructuredReplay	.block
+	tst.w State.Deferred(a0)
+	beq.w bad
+	subq.w #1, State.Deferred(a0)
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; leaveStructuredReplay
+	.priv
 
 ; A5=conditional writer record,A6=scope,A4=conditional state. Use the shared
 ; expression evaluator in both modes; only static discovery converts failure
@@ -930,6 +1101,7 @@ unavailable
 	bra.w done
 known
 	or.l d2, d1
+	bsr.w invertTruth
 	moveq #0, d0
 	bra.w done
 tryLive
@@ -946,6 +1118,8 @@ tryLive
 	moveq #0, d2
 	move.w source.RecordHeader.Line(a5), d2
 	jsr (a3)
+	bne.w done
+	bsr.w invertTruth
 	bra.w done
 failed
 	moveq #1, d0
@@ -954,6 +1128,18 @@ done
 	tst.l d0
 	rts
 	.bend  ; evaluateCondition
+
+; Invert successful scalar guard truth only. Unavailable static conditions
+; retain their existing uncertainty result. D1=truth; other registers kept.
+invertTruth	.block
+	tst.w State.Inverse(a4)
+	beq.w done
+	tst.l d1
+	seq d1
+	andi.l #1, d1
+done
+	rts
+	.bend  ; invertTruth
 
 ; A5=control record,A6=scope. Validate one packed preprocessor name. Read its
 ; spelling without consulting assembler values. D0/CCR=status,D1=defined.

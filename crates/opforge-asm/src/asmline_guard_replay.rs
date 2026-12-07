@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Erik van der Tier
 
 //! Immutable conditional predicates used to certify loop layout replay.
-use super::asmline_constants::scalar_dependencies;
+use super::asmline_constants::{scalar_dependencies, value_dependencies};
 use super::*;
 use crate::engine::repetition_trace::{GuardObservation, GuardPredicate};
 
@@ -42,8 +42,7 @@ impl AsmLine<'_> {
         }
     }
 
-    /// Capture match equality without rewriting its u32 scalar projection into
-    /// signed truth expressions. Each case is an ordered, short-circuit OR arm.
+    /// Capture the selector and ordered case operands for layout replay.
     pub(super) fn observe_match_opening(&mut self, selector: Option<&Expr>) {
         if matches!(self.profile_phase, AsmProfilePhase::Pass2) {
             return;
@@ -97,15 +96,30 @@ impl AsmLine<'_> {
         };
         let loop_variable_dependent = expressions.iter().any(|expr| {
             let mut names = Vec::new();
-            scalar_dependencies(expr, &mut names);
+            if matches!(predicate, GuardPredicate::Match { .. }) {
+                value_dependencies(expr, &mut names);
+            } else {
+                scalar_dependencies(expr, &mut names);
+            }
             names
                 .into_iter()
                 .any(|name| self.lookup_loop_var(name).is_some())
         });
-        let unresolved_at_observation = expressions.iter().any(|expr| {
-            self.eval_scalar_ast_requiring_defined_symbols(expr)
-                .is_err()
-        });
+        let unresolved_at_observation = match &predicate {
+            GuardPredicate::If { tests, .. } => tests.iter().any(|expr| {
+                self.eval_scalar_ast_requiring_defined_symbols(expr)
+                    .is_err()
+            }),
+            GuardPredicate::Match {
+                selector,
+                cases,
+                last_case_positive,
+            } => match_activity(selector.as_ref(), cases, *last_case_positive, |expr| {
+                self.eval_match_value_ast_requiring_defined_symbols(expr)
+                    .ok()
+            })
+            .is_none(),
+        };
         let index = self.guard_observations.len();
         self.guard_observations.push(GuardObservation {
             key: (self.current_line_num, self.repetition_path.clone()),
@@ -119,8 +133,8 @@ impl AsmLine<'_> {
         index
     }
 
-    /// Only an immutable scalar predicate can authorize a layout traversal
-    /// change. Contextual values retain ordinary pass-instability diagnostics.
+    /// Only immutable operands can authorize a layout traversal change.
+    /// Contextual values retain ordinary pass-instability diagnostics.
     pub(crate) fn immutable_guard_activity(&mut self, guard: &GuardObservation) -> Option<bool> {
         if guard.loop_variable_dependent {
             return None;
@@ -145,25 +159,13 @@ impl AsmLine<'_> {
                 selector,
                 cases,
                 last_case_positive,
-            } => (|| {
-                let value = match selector {
-                    Some(expr) => self.immutable_guard_scalar(expr)? as u32,
-                    None => 0,
-                };
-                for (index, arm) in cases.iter().enumerate() {
-                    let mut matched = false;
-                    for expr in arm {
-                        if self.immutable_guard_scalar(expr)? as u32 == value {
-                            matched = true;
-                            break;
-                        }
-                    }
-                    if matched {
-                        return Some(*last_case_positive && index + 1 == cases.len());
-                    }
+            } => match_activity(selector.as_ref(), cases, *last_case_positive, |expr| {
+                if self.immutable_guard_dependencies(expr, true) {
+                    self.eval_match_value_ast(expr).ok()
+                } else {
+                    None
                 }
-                Some(!last_case_positive)
-            })(),
+            }),
         };
         self.symbol_scope = saved_scope;
         self.cpu = saved_cpu;
@@ -172,18 +174,50 @@ impl AsmLine<'_> {
     }
 
     fn immutable_guard_scalar(&self, expr: &Expr) -> Option<i64> {
-        let mut names = Vec::new();
-        if !scalar_dependencies(expr, &mut names) {
-            return None;
+        if self.immutable_guard_dependencies(expr, false) {
+            self.eval_expr_for_signed_scalar_context(expr).ok()
+        } else {
+            None
         }
-        for name in names {
-            let name = self.resolve_scoped_name(name).ok()??;
-            if !self.immutable_scalar_constants.contains(&name)
-                || self.symbols.entry(&name).is_none_or(|entry| entry.rw)
-            {
-                return None;
+    }
+
+    fn immutable_guard_dependencies(&self, expr: &Expr, typed: bool) -> bool {
+        let mut names = Vec::new();
+        let valid = if typed {
+            value_dependencies(expr, &mut names)
+        } else {
+            scalar_dependencies(expr, &mut names)
+        };
+        valid
+            && names.into_iter().all(|name| {
+                self.resolve_scoped_name(name)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|name| {
+                        (self.immutable_scalar_constants.contains(&name)
+                            || typed && self.immutable_value_constants.contains(&name))
+                            && self.symbols.entry(&name).is_some_and(|entry| !entry.rw)
+                    })
+            })
+    }
+}
+
+fn match_activity(
+    selector: Option<&Expr>,
+    cases: &[Vec<Expr>],
+    last_case_positive: bool,
+    mut evaluate: impl FnMut(&Expr) -> Option<MatchValue>,
+) -> Option<bool> {
+    let value = match selector {
+        Some(expr) => evaluate(expr)?,
+        None => MatchValue::Scalar(0),
+    };
+    for (index, arm) in cases.iter().enumerate() {
+        for expr in arm {
+            if value.matches(&evaluate(expr)?) {
+                return Some(last_case_positive && index + 1 == cases.len());
             }
         }
-        self.eval_expr_for_signed_scalar_context(expr).ok()
     }
+    Some(!last_case_positive)
 }

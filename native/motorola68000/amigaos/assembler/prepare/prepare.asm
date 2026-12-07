@@ -191,9 +191,11 @@ directive
 	bsr.w copy
 	bne.w bad
 	cmpi.w #branches.CASE, d4
-	beq.w scalar
-	cmpi.w #branches.MATCH, d4
+	beq.w caseScalar
+	cmpi.w #branches.GUARD, d4
 	beq.w oneScalar
+	cmpi.w #branches.MATCH, d4
+	beq.w matchScalar
 	cmpi.w #branches.ELSE, d4
 	bhs.w noOperands
 	bra.w oneScalar
@@ -252,6 +254,9 @@ ordinaryLoopDirective
 	cmp.w package.Header.CpuDirective(a2), d7
 	beq.w copyRest
 	cmp.w package.Header.EndDirective(a2), d7
+	beq.w copyRest
+	; Preserve the decoded literal for selected runtime diagnostic validation.
+	cmp.w package.Header.ErrorDirective(a2), d7
 	beq.w copyRest
 	cmp.w package.Header.ForDirective(a2), d7
 	beq.w loopHeader
@@ -372,8 +377,24 @@ scalarReady
 	bsr.w compile
 	bne.w bad
 	bra.w scalarTail
+caseScalar
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_STRING, (a0)
+	bne.w scalar
+	jsr expression.compileValueUnfolded
+	bne.w bad
+	bra.w scalarTail
+matchScalar
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_STRING, (a0)
+	bne.w oneScalar
+	jsr expression.compileValueUnfolded
+	bra.w oneScalarReady
 oneScalar
 	bsr.w compile
+oneScalarReady
 	bne.w bad
 	cmpa.l a1, a0
 	bne.w bad
@@ -494,7 +515,7 @@ scalarTail
 	bsr.w copy
 	bne.w bad
 	cmpi.w #branches.CASE, d4
-	beq.w scalar
+	beq.w caseScalar
 	cmp.w package.Header.OrgDirective(a2), d4
 	beq.w scalar
 	; .emit consumes scalar VM values, including encoded string literals.

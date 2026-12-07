@@ -307,5 +307,26 @@ done
 	tst.l d0
 	rts
 .bend
+; A0..A1=raw .error operands. D0/CCR=status,A0=decoded bytes and D1=length
+; on success. A single packed string must cover the entire operand range.
+errorLiteral	.block
+	move.l a1, d0
+	sub.l a0, d0
+	bcs.w bad
+	cmpi.l #abi.PRVM_PACKED_STRING_HEADER_BYTES, d0
+	blo.w bad
+	cmpi.b #abi.PRVM_TOKEN_KIND_STRING, (a0)+
+	bne.w bad
+	moveq #0, d1
+	move.b (a0)+, d1
+	subq.l #abi.PRVM_PACKED_STRING_HEADER_BYTES, d0
+	cmp.l d1, d0
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; errorLiteral
 .endsection
 .endmodule

@@ -13,6 +13,7 @@ const COMPACT_DS_POSITIVE: &[(&str, &str)] = &[
     ("separate-region-bss", ".module main\n.cpu 68020\n.region ram,0,255\n.region rom,256,511\n.section vars,kind=bss\nbegin:\n.ds 4\nfinish:\n.endsection\n.section data,kind=data\n.byte finish-begin\n.endsection\n.place vars in ram\n.place data in rom\n.endmodule\n"),
     ("flat-leading-trailing-gap", ".module main\n.cpu 68020\n.org $2000\n.ds 3\n.byte $5a\n.ds 4\n.endmodule\n"),
     ("initialized-section-gap", ".module main\n.cpu 68020\n.region image,0,255\n.section data,kind=data\nbegin .byte 1\n.ds 3\nafter .byte after-begin\n.endsection\n.place data in image\n.endmodule\n"),
+    ("flat-gap-after-string-constant", ".module main\n.cpu 68020\n.org $2000\nlf .const '\\n'\n.byte lf\nsize .const 1\nbuffer .ds size * 4\n.word buffer\n.endmodule\n"),
     ("flat-arithmetic-forward-gap", ".module main\n.cpu 68020\n.org $2000\n.byte $a5\nbuffer .ds Size*4\nafter .byte after-buffer\n.ds 0\n.byte $5a\nSize .const 2\n.endmodule\n"),
     ("placed-bss-byte-reservation", ".module main\n.cpu 68020\n.region image,0,255\n.section vars,kind=bss\nbegin:\n.ds 4\n.ds 0\nfinish:\n.endsection\n.section data,kind=data\n.byte finish-begin\n.endsection\n.place vars in image\n.place data in image\n.endmodule\n"),
 ];
@@ -32,6 +33,7 @@ fn native_compact_ds_live_rust_controls() {
         let bytes = oracle(&dir.0, source).unwrap_or_else(|error| panic!("{name}: {error}"));
         let expected: &[u8] = match *name {
             "flat-leading-trailing-gap" => &[0x5a],
+            "flat-gap-after-string-constant" => &[0x0a, 0, 0, 0, 0, 0x20, 1],
             "flat-arithmetic-forward-gap" => &[0xa5, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0x5a],
             "placed-bss-byte-reservation" | "same-region-bss-res" | "separate-region-bss" => &[4],
             "initialized-section-gap" => &[1, 0, 0, 0, 4],

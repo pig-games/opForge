@@ -9,6 +9,7 @@ use asm::line::AsmLine;
 use asm::phase_profile::{self, PhaseBucket};
 use asm::preprocess::{AsmMacroExports, AsmMacroProcessor};
 use asm::repetition;
+use opcore::conditional::MatchValue;
 use opcore::expr::{eval_expr as eval_core_expr, EvalContext};
 use opcore::expression::expression_contains;
 use opcore::macro_processor::CompileTimeVisibility;
@@ -137,7 +138,7 @@ struct ActiveConditionalFrame {
     parent_active: bool,
     branch_taken: bool,
     current_active: bool,
-    switch_value: Option<i64>,
+    switch_value: Option<MatchValue>,
     uncertain: bool,
     unresolved: bool,
 }
@@ -290,6 +291,22 @@ impl StaticConditionalEvalContext {
                 self.values.insert(name, AsmValue::Struct(definition));
             }
         }
+    }
+
+    fn evaluate_match(&self, expr: &Expr) -> Result<MatchValue, String> {
+        if contains_current_address(expr) {
+            return Err("Current address ($) not available".into());
+        }
+        if !contains_string_literal(expr) {
+            if let Ok(value) = eval_core_expr(expr, self) {
+                return Ok(MatchValue::Scalar(value as u32));
+            }
+        }
+        self.with_evaluator(|evaluator| {
+            evaluator
+                .eval_match_value_ast_requiring_defined_symbols(expr)
+                .map_err(|error| error.error.message().to_owned())
+        })
     }
 
     fn evaluate_scalar(&self, expr: &Expr) -> Result<i64, String> {
@@ -594,18 +611,19 @@ fn apply_conditional_ast(
             let switch_value = if parent_active {
                 exprs
                     .first()
-                    .and_then(|expr| values.evaluate_scalar(expr).ok())
+                    .and_then(|expr| values.evaluate_match(expr).ok())
             } else {
                 None
             };
+            let unresolved = switch_value.is_none();
             stack.push(ActiveConditionalFrame {
                 kind: ActiveConditionalKind::Switch,
                 parent_active,
                 branch_taken: false,
                 current_active: false,
                 switch_value,
-                uncertain: include_unknown && switch_value.is_none(),
-                unresolved: parent_active && switch_value.is_none(),
+                uncertain: include_unknown && unresolved,
+                unresolved: parent_active && unresolved,
             });
         }
         ConditionalKind::Case => {
@@ -617,18 +635,20 @@ fn apply_conditional_ast(
             }
             let mut case_match = false;
             let mut case_unknown = frame.switch_value.is_none();
-            if frame.parent_active && !frame.branch_taken && frame.switch_value.is_some() {
-                for expr in exprs {
-                    match values.evaluate_scalar(expr) {
-                        Ok(value) if Some(value) == frame.switch_value => {
-                            case_match = true;
-                            break;
-                        }
-                        Ok(_) => {}
-                        Err(_) => {
-                            frame.unresolved = true;
-                            case_unknown = true;
-                            break;
+            if frame.parent_active && !frame.branch_taken {
+                if let Some(selector) = &frame.switch_value {
+                    for expr in exprs {
+                        match values.evaluate_match(expr) {
+                            Ok(value) if selector.matches(&value) => {
+                                case_match = true;
+                                break;
+                            }
+                            Ok(_) => {}
+                            Err(_) => {
+                                frame.unresolved = true;
+                                case_unknown = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1613,6 +1633,9 @@ pub(crate) fn load_module_graph_contextual(
         if expanded
             .iter()
             .any(|line| AsmMacroProcessor::needs_active_source(line))
+            || expanded_origins
+                .iter()
+                .any(|origin| origin.structured_scope().is_some())
         {
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }

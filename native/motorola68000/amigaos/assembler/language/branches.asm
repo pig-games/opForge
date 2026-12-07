@@ -5,6 +5,7 @@
 	.use opforge.packages.format as package
 	.use opforge.vm.prvm.packed_branch as parser
 	.use opforge.assembler.prepare.expression as expression
+	.use opforge.assembler.values.values as values
 	.use opforge.assembler.language.repetition as loops
 	.use opforge.debug.branch_trace as trace
 	.include "../../debug/memory_telemetry.i"
@@ -16,7 +17,7 @@ RESULT_INVALID = 2
 RESULT_SELECTED = 3
 POLICY_OWNED = 0
 POLICY_STRICT = 1
-POLICY_MATCH_REPLAY = 2
+POLICY_LAYOUT_REPLAY = 2
 Slot	.struct
 Parent	.byte ?
 Taken	.byte ?
@@ -25,9 +26,11 @@ Kind	.byte ?
 ValueLow	.long ?
 Provisional	.long ?  ; a tested guard or case operand was unavailable
 Unavailable	.long ?
+ValueKind	.long ?  ; scalar or immutable STRING descriptor in the current owner
+Padding	.res 12
 	.endstruct
-SLOT_BYTES = Slot.Unavailable+4
-SLOT_SHIFT = 4
+SLOT_BYTES = Slot.Padding+12
+SLOT_SHIFT = 5
 State	.struct
 Depth	.word ?
 Active	.word ?
@@ -160,6 +163,8 @@ prefix	.block
 	beq.w absent
 	cmpi.w #parser.MATCH, d1
 	beq.w opening
+	cmpi.w #parser.GUARD, d1
+	beq.w opening
 	cmpi.w #parser.IF, d1
 	beq.w opening
 	moveq #0, d2
@@ -249,6 +254,8 @@ step	.block
 	move.w State.Depth(a6), d6
 	cmpi.w #parser.MATCH, d7
 	beq.w opening
+	cmpi.w #parser.GUARD, d7
+	beq.w opening
 	cmpi.w #parser.IF, d7
 	beq.w opening
 	tst.w d6
@@ -304,9 +311,14 @@ opening
 	move.b d0, Slot.Parent(a3)
 	clr.b Slot.Taken(a3)
 	clr.b Slot.ElseSeen(a3)
+	move.b #parser.IF, Slot.Kind(a3)
+	cmpi.w #parser.GUARD, d7
+	beq.w openingKindReady
 	move.b d7, Slot.Kind(a3)
+openingKindReady
 	clr.l Slot.Unavailable(a3)
 	clr.l Slot.Provisional(a3)
+	clr.l Slot.ValueKind(a3)
 	addq.w #1, State.Depth(a6)
 	clr.w State.Active(a6)
 	tst.w d0
@@ -338,7 +350,7 @@ matchBranch
 	lea 0(a5, d0.w), a0
 	movea.l a4, a1
 caseValue
-	bsr.w evaluateScalar
+	bsr.w evaluateMatch
 	bne.w bad
 	tst.l d2
 	beq.w caseAvailable
@@ -347,8 +359,22 @@ caseValue
 caseAvailable
 	tst.l Slot.Unavailable(a3)
 	bne.w nextCase
+	move.l package.Context.Kind(a2), d0
+	cmp.l Slot.ValueKind(a3), d0
+	bne.w nextCase
+	tst.l d0
+	bne.w caseString
 	cmp.l Slot.ValueLow(a3), d1
 	bne.w nextCase
+	bra.w caseSelected
+caseString
+	movem.l d2/a0, -(sp)
+	move.l Slot.ValueLow(a3), d2
+	movea.l package.Context.Owner(a2), a0
+	jsr values.equalValues
+	movem.l (sp)+, d2/a0
+	bne.w nextCase
+caseSelected
 	move.b #1, Slot.Taken(a3)
 	move.w #1, State.Active(a6)
 	bra.w selected
@@ -363,10 +389,11 @@ matchValue
 	move.w State.OperandOffset(a6), d0
 	lea 0(a5, d0.w), a0
 	movea.l a4, a1
-	bsr.w evaluateScalar
+	bsr.w evaluateMatch
 	bne.w bad
 	cmpa.l a1, a0
 	bne.w bad
+	move.l package.Context.Kind(a2), Slot.ValueKind(a3)
 	move.l d1, Slot.ValueLow(a3)
 	move.l d2, Slot.Unavailable(a3)
 	bra.w consumed
@@ -431,15 +458,27 @@ restore
 	rts
 	.bend  ; observeMatch
 
-; A0..A1=compiled scalar wrapper,A2=context,A6=state.
-; D0/CCR=status,D1=low,D2=unavailable,A0=after wrapper; high in context.
-; D3-D7/A1-A6 preserved. Certify exactly the consumed wrapper for owner replay.
-evaluateScalar	.block
+; A0..A1=compiled match wrapper,A2=context,A6=state.
+; D0/CCR=status,D1=scalar low or STRING descriptor,D2=unavailable,A0=after.
+; Context.Kind distinguishes scalar and string. Retained descriptors live in
+; the sweep's value owner. Certify exactly the consumed wrapper for owner replay.
+evaluateMatch	.block
 	movem.l d3/a3-a4, -(sp)
 	.MEMORY_COUNTER_INC Evaluations
 	movea.l a0, a4
+	jsr expression.evaluateValue
+	bne.w scalarMatch
+	move.l package.Context.Kind(a2), d0
+	beq.w matchKindReady
+	cmpi.l #values.STRING, d0
+	beq.w matchKindReady
+scalarMatch
+	; Keep the ordinary scalar projection for operands such as address records.
+	movea.l a4, a0
 	jsr expression.evaluate
 	bne.w failed
+	clr.l package.Context.Kind(a2)
+matchKindReady
 	move.l State.Proof(a6), d0
 	beq.w certified
 	movea.l d0, a3
@@ -455,7 +494,7 @@ certified
 	beq.w available
 	cmpi.w #POLICY_STRICT, State.Policy(a6)
 	beq.w failed
-	cmpi.w #POLICY_MATCH_REPLAY, State.Policy(a6)
+	cmpi.w #POLICY_LAYOUT_REPLAY, State.Policy(a6)
 	beq.w deferred
 	movem.l a0/d2, -(sp)
 	movea.l State.Loops(a6), a0
@@ -478,7 +517,7 @@ done
 	movem.l (sp)+, d3/a3-a4
 	tst.l d0
 	rts
-	.bend  ; evaluateScalar
+	.bend  ; evaluateMatch
 
 ; A5=record,A4=record end,A2=context. D0/CCR=status,D1=truth; D2 scratch.
 evaluate	.block
@@ -511,15 +550,24 @@ evaluateOperand
 	beq.w available
 	cmpi.w #POLICY_STRICT, State.Policy(a6)
 	beq.w failed
+	cmpi.w #POLICY_LAYOUT_REPLAY, State.Policy(a6)
+	beq.w provisionalValue
 	movea.l State.Loops(a6), a0
 	jsr loops.provisionalControls
 	bne.w failed
+provisionalValue
 	move.l #1, Slot.Provisional(a3)
 	move.w #1, State.Deferred(a6)
 	move.l #1, State.Trace+trace.State.Enabled(a6)
 	.MEMORY_COUNTER_INC DeferredEvaluations
 available
 	or.l package.Context.High(a2), d1
+	cmpi.w #parser.GUARD, d7
+	bne.w truthReady
+	tst.l d1
+	seq d1
+	andi.l #1, d1
+truthReady
 	tst.l State.Trace+trace.State.Enabled(a6)
 	beq.w evaluated
 	move.l a5, d0

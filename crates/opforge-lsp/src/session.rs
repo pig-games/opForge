@@ -18,7 +18,7 @@ use crate::lsp::completion::{completion_items, CompletionRequestContext};
 use crate::lsp::config::LspConfig;
 use crate::lsp::diagnostics::{dedup_diagnostics, diagnostics_for_uri};
 use crate::lsp::document_state::{DocumentState, UseImportDecl};
-use crate::lsp::document_symbols::document_symbols;
+use crate::lsp::document_symbols::{document_symbols, symbol_kind_to_lsp};
 use crate::lsp::member_context::member_completion_context;
 use crate::lsp::validation_runner::{run_validation, ValidationDiagnostic};
 use crate::lsp::workspace_index::WorkspaceIndex;
@@ -435,7 +435,7 @@ impl LspSession {
                 .map(|symbol| {
                     json!({
                         "name": symbol.name,
-                        "kind": workspace_symbol_kind_to_lsp(&symbol.kind),
+                        "kind": symbol_kind_to_lsp(&symbol.kind),
                         "location": {
                             "uri": symbol.uri,
                             "range": {
@@ -716,19 +716,6 @@ impl LspSession {
             }
         }
         dedup_diagnostics(merged)
-    }
-}
-
-fn workspace_symbol_kind_to_lsp(kind: &crate::lsp::document_state::SymbolKind) -> u32 {
-    match kind {
-        crate::lsp::document_state::SymbolKind::Module => 2,
-        crate::lsp::document_state::SymbolKind::Namespace => 3,
-        crate::lsp::document_state::SymbolKind::Macro => 12,
-        crate::lsp::document_state::SymbolKind::Label
-        | crate::lsp::document_state::SymbolKind::Assignment => 13,
-        crate::lsp::document_state::SymbolKind::Section => 5,
-        crate::lsp::document_state::SymbolKind::Statement => 6,
-        crate::lsp::document_state::SymbolKind::UseImport => 9,
     }
 }
 

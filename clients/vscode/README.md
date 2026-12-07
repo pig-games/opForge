@@ -47,6 +47,8 @@ captured instruction. For included declarations, both follow the active
 preprocessor branches using `opforgeLsp.defines`. Hover shows the declaration
 and its source location. Rename updates resolvable call sites and import selectors.
 Explicit aliases keep their spelling when the exported declaration is renamed.
+In an expression like `Block.Pointer(a0)`, hover and Go to Definition follow the
+struct declaration on `Block` and the field declaration on `Pointer`.
 
 Validation checks the latest unsaved text after the configured debounce interval.
 The server also checks source output layout without writing output files.

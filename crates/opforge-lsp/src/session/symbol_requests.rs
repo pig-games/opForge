@@ -89,9 +89,10 @@ impl LspSession {
         let Some(cursor) = code_cursor_at(source, character) else {
             return Value::Null;
         };
-        if let Some(token) = self.reference_token_at(doc, line, source, cursor) {
+        let token = self.reference_token_at(doc, line, source, cursor);
+        if let Some(token) = token.as_ref() {
             if let Some(symbol) = self
-                .template_call_symbols(doc, line, source, &token, true)
+                .template_call_symbols(doc, line, source, token, true)
                 .first()
             {
                 let mut hover = indexed_symbol_hover(symbol, &doc.uri);
@@ -100,9 +101,18 @@ impl LspSession {
             }
         }
 
-        let word = token_word_at(source, cursor);
-        let member = member_lookup_context(source, cursor);
-        hover_response(
+        let receiver = token
+            .as_ref()
+            .and_then(|token| self.member_receiver_at(doc, line, source, token, cursor));
+        let (word, member) = if let Some(receiver) = &receiver {
+            (Cow::Borrowed(receiver.text), None)
+        } else {
+            (
+                Cow::Owned(token_word_at(source, cursor)),
+                member_lookup_context(source, cursor),
+            )
+        };
+        let mut hover = hover_response(
             self.context.snapshot(),
             &self.workspace_index,
             Some(doc),
@@ -115,7 +125,11 @@ impl LspSession {
                 member_ctx: member.as_ref(),
             },
         )
-        .unwrap_or(Value::Null)
+        .unwrap_or(Value::Null);
+        if let Some(receiver) = receiver.filter(|_| !hover.is_null()) {
+            hover["range"] = lsp_range(line, receiver.columns(source, false));
+        }
+        hover
     }
 
     pub(super) fn handle_definition(&self, params: &Value) -> Value {
@@ -164,23 +178,28 @@ impl LspSession {
                     .collect(),
             );
         }
-        let member = member_lookup_context(source, cursor);
+        let receiver = self.member_receiver_at(doc, line, source, &token, cursor);
+        let (word, member) = if let Some(receiver) = &receiver {
+            (receiver.text, None)
+        } else {
+            (token.text, member_lookup_context(source, cursor))
+        };
         let definitions = definition_locations(
             &self.config,
             &self.workspace_index,
             Some(doc),
             &doc.uri,
             line,
-            token.text,
+            word,
             member.as_ref(),
         );
         // Keep member and module lookups from the editor model. A textual include
         // is needed before falling back to an arbitrary workspace name.
         if member.is_none()
-            && local_definition_candidates(doc, token.text, line).is_empty()
-            && self.imported_symbols(doc, token.text).is_empty()
+            && local_definition_candidates(doc, word, line).is_empty()
+            && self.imported_symbols(doc, word).is_empty()
         {
-            if let Some(target) = self.included_symbol(doc, token.text) {
+            if let Some(target) = self.included_symbol(doc, word) {
                 return json!([symbol_location(&target)]);
             }
         }
@@ -406,6 +425,32 @@ impl LspSession {
                 .filter(|receiver| receiver.bytes.contains(&cursor))
                 .unwrap_or(token),
         )
+    }
+
+    fn member_receiver_at<'a>(
+        &self,
+        doc: &DocumentState,
+        line: u32,
+        source: &str,
+        token: &SymbolToken<'a>,
+        cursor: usize,
+    ) -> Option<SymbolToken<'a>> {
+        let (base, _) = token.text.rsplit_once('.')?;
+        let end = token.bytes.start + base.len();
+        if cursor >= end {
+            return None;
+        }
+        let member = member_lookup_context(source, end + 1)?;
+        // A dotted module import or mnemonic can look like a field access.
+        // Resolve the receiver on its own only when the field is known.
+        self.workspace_index
+            .member_fields_for_symbol(&self.config, &doc.uri, Some(doc), line, &member.base_symbol)
+            .iter()
+            .any(|field| field.name.eq_ignore_ascii_case(&member.field_name))
+            .then_some(SymbolToken {
+                text: base,
+                bytes: token.bytes.start..end,
+            })
     }
 
     fn macro_receiver<'a>(

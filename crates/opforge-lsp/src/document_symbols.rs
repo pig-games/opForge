@@ -27,11 +27,12 @@ pub fn document_symbols(doc: &DocumentState) -> Vec<Value> {
     out
 }
 
-fn symbol_kind_to_lsp(kind: &SymbolKind) -> u32 {
+pub(super) fn symbol_kind_to_lsp(kind: &SymbolKind) -> u32 {
     match kind {
         SymbolKind::Module => 2,
         SymbolKind::Namespace => 3,
         SymbolKind::Macro => 12,
+        SymbolKind::Struct => 23,
         SymbolKind::Label | SymbolKind::Assignment => 13,
         SymbolKind::Section => 5,
         SymbolKind::Statement => 6,

@@ -3,9 +3,7 @@
 
 use std::path::PathBuf;
 
-use libopforge::opcore::{
-    editor_parse_line, expr_text, AssignOp, Expr, Label, LineAst, Span, UseItem,
-};
+use libopforge::opcore::{editor_parse_line, expr_text, AssignOp, Expr, Label, LineAst, UseItem};
 use libopforge::registry::{scan_cpu_transitions, AsmRegistry, CpuType};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +13,7 @@ pub enum SymbolKind {
     Module,
     Namespace,
     Macro,
+    Struct,
     Section,
     Statement,
     UseImport,
@@ -28,6 +27,7 @@ impl SymbolKind {
             SymbolKind::Module => "module",
             SymbolKind::Namespace => "namespace",
             SymbolKind::Macro => "macro",
+            SymbolKind::Struct => "struct",
             SymbolKind::Section => "section",
             SymbolKind::Statement => "statement",
             SymbolKind::UseImport => "import",
@@ -453,10 +453,10 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                 let operands = &statement.operands;
                 let mnemonic_lower = mnemonic.as_ref().map(|value| value.to_ascii_lowercase());
                 if let Some(label) = label {
-                    let kind = if matches!(mnemonic_lower.as_deref(), Some(".macro" | ".segment")) {
-                        SymbolKind::Macro
-                    } else {
-                        SymbolKind::Label
+                    let kind = match mnemonic_lower.as_deref() {
+                        Some(".macro" | ".segment") => SymbolKind::Macro,
+                        Some(".struct") => SymbolKind::Struct,
+                        _ => SymbolKind::Label,
                     };
                     symbols.push(build_symbol(
                         label.name.clone(),
@@ -504,14 +504,20 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                         Some(".struct") => {
                             if let Some(label) = label {
                                 active_struct = Some(ActiveStructDecl::new(label, &base_meta));
-                            } else if let Some(struct_name) = operand_name(operands) {
+                            } else if let Some(
+                                Expr::Identifier(name, span) | Expr::Register(name, span),
+                            ) = operands.first()
+                            {
+                                symbols.push(build_symbol(
+                                    name.clone(),
+                                    SymbolKind::Struct,
+                                    line_num,
+                                    span.col_start as u32,
+                                    base_meta.clone(),
+                                ));
                                 let pseudo_label = Label {
-                                    name: struct_name,
-                                    span: Span {
-                                        line: line_num,
-                                        col_start: 1,
-                                        col_end: 1,
-                                    },
+                                    name: name.clone(),
+                                    span: *span,
                                 };
                                 active_struct =
                                     Some(ActiveStructDecl::new(&pseudo_label, &base_meta));

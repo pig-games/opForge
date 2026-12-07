@@ -431,7 +431,39 @@ impl WorkspaceIndex {
         ) {
             let (owner_uri, type_name) = type_name;
             let owner_doc = current_doc.filter(|doc| doc.uri == owner_uri);
-            out.extend(self.struct_fields_for_type(&owner_uri, owner_doc, &type_name));
+            out.extend(self.struct_fields_for_type(&owner_uri, owner_doc, |decl| {
+                decl.name.eq_ignore_ascii_case(&type_name)
+            }));
+        } else if out.is_empty() {
+            if let Some(decl) = current_doc
+                .into_iter()
+                .flat_map(|doc| local_definition_candidates(doc, base_symbol, request_line))
+                .find(|decl| decl.kind == SymbolKind::Struct)
+            {
+                return self.struct_fields_for_type(current_uri, current_doc, |candidate| {
+                    candidate.line == decl.line && candidate.col_start == decl.col_start
+                });
+            }
+            for decl in self
+                .imported_symbols_named(config, current_uri, current_doc, base_symbol)
+                .into_iter()
+                .filter(|decl| decl.kind == SymbolKind::Struct)
+            {
+                let owner_doc = if self.struct_types_by_uri.contains_key(&decl.uri) {
+                    None
+                } else {
+                    uri_to_path(&decl.uri).and_then(|path| {
+                        build_document_state_from_file(&default_asm_registry(), &path)
+                    })
+                };
+                out.extend(self.struct_fields_for_type(
+                    &decl.uri,
+                    owner_doc.as_ref(),
+                    |candidate| {
+                        candidate.line == decl.line && candidate.col_start == decl.col_start
+                    },
+                ));
+            }
         }
         dedup_member_fields(out)
     }
@@ -515,12 +547,12 @@ impl WorkspaceIndex {
         &self,
         current_uri: &str,
         current_doc: Option<&DocumentState>,
-        type_name: &str,
+        matches_type: impl Fn(&StructTypeDecl) -> bool,
     ) -> Vec<MemberFieldCandidate> {
         let mut out = Vec::new();
 
         for struct_decl in self.struct_types_for_context(current_uri, current_doc) {
-            if struct_decl.name.eq_ignore_ascii_case(type_name) {
+            if matches_type(struct_decl) {
                 collect_member_fields_from_struct(
                     &mut out,
                     current_uri,

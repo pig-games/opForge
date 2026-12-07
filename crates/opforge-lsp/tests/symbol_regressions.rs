@@ -360,3 +360,62 @@ fn included_macro_navigation_and_hover_follow_defines_and_open_buffers() {
     );
     client.shutdown();
 }
+
+#[test]
+fn struct_type_and_field_requests_resolve_each_part_of_type_field() {
+    let workspace = Workspace::new();
+    let other = workspace.file(
+        "other.asm",
+        ".module fixture.other\nBlock .struct\nPointer .byte ?\n.endstruct\n.endmodule\n",
+    );
+    let source = "\
+    .module fixture.memory
+    .cpu 68000
+Block\t.struct
+Pointer\t.long ?
+Capacity\t.long ?
+.endstruct
+.namespace Layout
+    .struct Block
+Pointer .word ?
+.endstruct
+.endnamespace
+release .block
+    move.l Block.Pointer(a0), d0
+    clr.l block.capacity(a2)
+.bend
+    .word Layout.Block.Pointer
+    .use fixture.other as other
+    .byte other.Block.Pointer
+.endmodule
+";
+    let path = workspace.file("memory.asm", source);
+    let mut client = workspace.client();
+    let uri = open(&mut client, &path);
+    let other_uri = path_to_file_uri(&other);
+
+    for (use_line, word, decl, def_uri, def_line, def_col, kind) in [
+        (12, "Block", "Block\t.struct", &uri, 2, 0, "struct"),
+        (12, "Pointer", "Pointer\t.long ?", &uri, 3, 0, "field"),
+        (13, "capacity", "Capacity\t.long ?", &uri, 4, 0, "field"),
+        (15, "Block", ".struct Block", &uri, 7, 12, "struct"),
+        (15, "Pointer", "Pointer .word ?", &uri, 8, 0, "field"),
+        (17, "Block", "Block .struct", &other_uri, 1, 0, "struct"),
+        (17, "Pointer", "Pointer .byte ?", &other_uri, 2, 0, "field"),
+    ] {
+        let use_col = source.lines().nth(use_line).unwrap().find(word).unwrap() as u32 + 1;
+        let params =
+            json!({"textDocument": {"uri": uri}, "position": start(use_line as u32, use_col)});
+        let definitions = client.request("textDocument/definition", params.clone());
+        assert_eq!(definitions.as_array().unwrap().len(), 1, "{definitions}");
+        assert_eq!(&definitions[0]["uri"], def_uri);
+        assert_eq!(definitions[0]["range"]["start"], start(def_line, def_col));
+
+        let hover = client.request("textDocument/hover", params);
+        let text = hover["contents"]["value"].as_str().expect("struct hover");
+        assert!(text.contains(&format!("Kind: `{kind}`")), "{text}");
+        assert!(text.contains(&format!("Decl: `{decl}`")), "{text}");
+    }
+
+    client.shutdown();
+}

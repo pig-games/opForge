@@ -47,6 +47,8 @@ instruction. Rename updates resolvable call sites and import selectors.
 Explicit aliases keep their spelling when the exported declaration is renamed.
 
 Validation checks the latest unsaved text after the configured debounce interval.
-The server also checks source output layout without writing output files. Set
-`opforgeLsp.includePaths` to an enclosing directory when an include crosses the
-source file's directory. Both workspace-relative and absolute paths are accepted.
+The server also checks source output layout without writing output files.
+Parent-relative includes such as `../debug/constants.i` resolve within the
+workspace. Use `opforgeLsp.includePaths` for dependencies outside the workspace.
+Both workspace-relative and absolute search paths are accepted. Go to Definition
+on a quoted `.include` filename opens the included file.

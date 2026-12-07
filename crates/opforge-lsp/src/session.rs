@@ -72,6 +72,7 @@ pub enum OutboundMessage {
 
 pub struct LspSession {
     config: LspConfig,
+    workspace_roots: Vec<String>,
     context: AsmRegistryContext,
     documents: HashMap<String, DocumentState>,
     workspace_index: WorkspaceIndex,
@@ -104,6 +105,7 @@ impl LspSession {
         let (validation_tx, validation_rx) = mpsc::channel();
         Self {
             config: LspConfig::default(),
+            workspace_roots: Vec::new(),
             context: AsmRegistryContext::new(registry),
             documents: HashMap::new(),
             workspace_index: WorkspaceIndex::default(),
@@ -206,7 +208,8 @@ impl LspSession {
     fn handle_initialize(&mut self, params: &Value) -> Value {
         self.config
             .update_from_workspace_settings(params.get("initializationOptions"));
-        merge_initialize_roots(&mut self.config, params);
+        self.workspace_roots = initialize_roots_from_params(params);
+        merge_workspace_roots(&mut self.config, &self.workspace_roots);
         self.rebuild_workspace_index();
 
         json!({
@@ -236,6 +239,7 @@ impl LspSession {
         let previous = self.config.clone();
         self.config
             .update_from_workspace_settings(params.get("settings"));
+        merge_workspace_roots(&mut self.config, &self.workspace_roots);
         self.rebuild_workspace_index();
         if validation_refresh_required(&previous, &self.config) {
             return self.refresh_validation_for_open_documents();
@@ -795,16 +799,10 @@ fn group_diagnostics_by_uri(
     grouped
 }
 
-fn merge_initialize_roots(config: &mut LspConfig, params: &Value) {
-    let mut merged = config.roots.clone();
-    for root in initialize_roots_from_params(params) {
-        if !merged.iter().any(|existing| existing == &root) {
-            merged.push(root);
-        }
-    }
-    merged.sort();
-    merged.dedup();
-    config.roots = merged;
+fn merge_workspace_roots(config: &mut LspConfig, workspace_roots: &[String]) {
+    config.roots.extend_from_slice(workspace_roots);
+    config.roots.sort();
+    config.roots.dedup();
 }
 
 fn initialize_roots_from_params(params: &Value) -> Vec<String> {
@@ -1037,7 +1035,10 @@ fn collect_overlay_source_files(
 
     let registry = default_asm_registry();
     let source_provider = overlay_source_provider(active_doc, open_docs);
-    let include_paths = resolved_overlay_search_paths(&config.include_paths, original_root);
+    let include_paths = resolved_overlay_search_paths(
+        &include_paths_for_source_root(config, original_root),
+        original_root,
+    );
     let mut cursor = 0usize;
     while cursor < queued.len() {
         let current_path = queued[cursor].clone();
@@ -1102,6 +1103,20 @@ fn overlay_source_provider(
     Arc::from(source_provider.with_fs_fallback())
 }
 
+pub(crate) fn include_paths_for_source_root(config: &LspConfig, source_root: &Path) -> Vec<String> {
+    let mut paths = config.include_paths.clone();
+    if configured_workspace_roots(config)
+        .iter()
+        .any(|root| root == source_root)
+    {
+        let workspace_path = source_root.to_string_lossy().into_owned();
+        if !paths.contains(&workspace_path) {
+            paths.push(workspace_path);
+        }
+    }
+    paths
+}
+
 fn resolved_overlay_search_paths(paths: &[String], original_root: &Path) -> Vec<PathBuf> {
     paths
         .iter()
@@ -1150,6 +1165,7 @@ fn collect_overlay_include_dependencies(
                 &include_target,
                 include_paths,
                 source_provider,
+                |_| true,
             ) else {
                 continue;
             };
@@ -1169,6 +1185,7 @@ fn collect_overlay_include_dependencies(
                 &incbin_target,
                 include_paths,
                 source_provider,
+                |_| true,
             ) else {
                 continue;
             };
@@ -1182,13 +1199,14 @@ fn resolve_overlay_include_target(
     include_target: &str,
     include_paths: &[PathBuf],
     source_provider: &dyn SourceProvider,
+    accept: impl Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
     let include_path = PathBuf::from(include_target);
     if include_path.is_absolute() {
         return source_provider
             .is_file(&include_path)
             .ok()
-            .filter(|is_file| *is_file)
+            .filter(|is_file| *is_file && accept(&include_path))
             .map(|_| include_path);
     }
 
@@ -1202,10 +1220,12 @@ fn resolve_overlay_include_target(
 
     for candidate in candidates {
         if source_provider.is_file(&candidate).ok().unwrap_or(false) {
-            return source_provider
+            let path = source_provider
                 .canonicalize(&candidate)
-                .ok()
-                .or(Some(candidate));
+                .unwrap_or(candidate);
+            if accept(&path) {
+                return Some(path);
+            }
         }
     }
 

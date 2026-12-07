@@ -30,9 +30,46 @@ impl SymbolToken<'_> {
     }
 }
 
+struct IncludeLookup {
+    paths: Vec<PathBuf>,
+    allowed_roots: Vec<PathBuf>,
+    provider: Arc<dyn SourceProvider>,
+}
+
+impl IncludeLookup {
+    fn resolve(&self, from: &Path, target: &str) -> Option<PathBuf> {
+        resolve_overlay_include_target(from, target, &self.paths, self.provider.as_ref(), |path| {
+            let canonical = fs::canonicalize(path).ok();
+            let candidate = canonical.as_deref().unwrap_or(path);
+            self.allowed_roots
+                .iter()
+                .any(|root| candidate.starts_with(root))
+        })
+    }
+}
+
 impl LspSession {
     pub(super) fn handle_definition(&self, params: &Value) -> Value {
-        let Some((doc, line, source, cursor)) = self.symbol_request(params) else {
+        let Some((doc, line, source, character)) = self.document_position(params) else {
+            return json!([]);
+        };
+        let cursor = byte_index_at_utf16_column(source, character);
+        if let Some(target) = parse_include_target_from_source_line(source) {
+            let on_filename = non_code_ranges(source).first().is_some_and(|range| {
+                range.contains(&cursor)
+                    && matches!(source.as_bytes().get(range.start), Some(b'"' | b'\''))
+            });
+            if on_filename {
+                let found = self
+                    .include_lookup(doc)
+                    .and_then(|lookup| lookup.resolve(doc.path.as_deref()?, &target));
+                return found.map_or_else(
+                    || json!([]),
+                    |path| json!([{"uri": path_to_file_uri(&path), "range": lsp_range(1, 0..0)}]),
+                );
+            }
+        }
+        let Some(cursor) = code_cursor_at(source, character) else {
             return json!([]);
         };
         let Some(token) = self.reference_token_at(doc, line, source, cursor) else {
@@ -144,7 +181,7 @@ impl LspSession {
         })
     }
 
-    fn symbol_request(&self, params: &Value) -> Option<(&DocumentState, u32, &str, usize)> {
+    fn document_position(&self, params: &Value) -> Option<(&DocumentState, u32, &str, usize)> {
         let uri = params.pointer("/textDocument/uri")?.as_str()?;
         let line = params
             .pointer("/position/line")
@@ -156,19 +193,15 @@ impl LspSession {
             .unwrap_or(0);
         let doc = self.documents.get(uri)?;
         let source = doc.lines.get(line as usize)?;
-        Some((
-            doc,
-            line + 1,
-            source,
-            code_cursor_at(source, column as usize)?,
-        ))
+        Some((doc, line + 1, source, column as usize))
     }
 
     fn requested_symbol(
         &self,
         params: &Value,
     ) -> Option<(IndexedSymbol, u32, &str, SymbolToken<'_>)> {
-        let (doc, line, source, cursor) = self.symbol_request(params)?;
+        let (doc, line, source, character) = self.document_position(params)?;
+        let cursor = code_cursor_at(source, character)?;
         let token = self.reference_token_at(doc, line, source, cursor)?;
         let target = self.resolve_symbol(doc, line, source, &token)?;
         Some((target, line, source, token))
@@ -418,20 +451,35 @@ impl LspSession {
             .imported_symbols_named(&self.config, &doc.uri, Some(doc), word)
     }
 
+    fn include_lookup(&self, doc: &DocumentState) -> Option<IncludeLookup> {
+        let active_path = doc.path.as_ref()?;
+        let source_root = overlay_root_for_active_file(&self.config, active_path);
+        let paths = resolved_overlay_search_paths(
+            &include_paths_for_source_root(&self.config, &source_root),
+            &source_root,
+        );
+        let provider = overlay_source_provider(doc, &self.documents);
+        let allowed_roots = std::iter::once(active_path.parent()?)
+            .chain(paths.iter().map(PathBuf::as_path))
+            .filter_map(|root| {
+                fs::canonicalize(root)
+                    .or_else(|_| provider.canonicalize(root))
+                    .ok()
+            })
+            .collect();
+        Some(IncludeLookup {
+            paths,
+            allowed_roots,
+            provider,
+        })
+    }
+
     fn included_symbol(&self, doc: &DocumentState, word: &str) -> Option<IndexedSymbol> {
         if word.starts_with('.') {
             return None;
         }
-        let path = doc.path.as_ref()?;
-        let root = overlay_root_for_active_file(&self.config, path);
-        let include_paths = resolved_overlay_search_paths(&self.config.include_paths, &root);
-        let provider = overlay_source_provider(doc, &self.documents);
-        let base = path.parent()?;
-        let allowed: Vec<PathBuf> = std::iter::once(base)
-            .chain(include_paths.iter().map(PathBuf::as_path))
-            .filter_map(|path| provider.canonicalize(path).ok())
-            .collect();
-        let mut visited = HashSet::from([path.clone()]);
+        let lookup = self.include_lookup(doc)?;
+        let mut visited = HashSet::from([doc.path.as_ref()?.clone()]);
         let mut queue = vec![Cow::Borrowed(doc)];
         while let Some(including) = queue.pop() {
             let including_path = including.path.as_ref()?;
@@ -440,17 +488,10 @@ impl LspSession {
                 .iter()
                 .filter_map(|line| parse_include_target_from_source_line(line))
             {
-                let Some(path) = resolve_overlay_include_target(
-                    including_path,
-                    &target,
-                    &include_paths,
-                    provider.as_ref(),
-                ) else {
+                let Some(path) = lookup.resolve(including_path, &target) else {
                     continue;
                 };
-                if !allowed.iter().any(|allowed| path.starts_with(allowed))
-                    || !visited.insert(path.clone())
-                {
+                if !visited.insert(path.clone()) {
                     continue;
                 }
                 let Some(included) = self.document_for_uri(&path_to_file_uri(&path)) else {

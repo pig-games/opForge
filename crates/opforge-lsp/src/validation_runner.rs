@@ -7,6 +7,7 @@ use libopforge::asm::{Assembler, AssemblerWorkflowError};
 use libopforge::diagnostics::{AsmRunReport, Diagnostic, Severity};
 
 use crate::lsp::config::LspConfig;
+use crate::lsp::session::include_paths_for_source_root;
 
 #[derive(Debug, Clone, Default)]
 pub struct ValidationFixit {
@@ -42,8 +43,7 @@ pub fn run_validation(
     source_root: &Path,
     effective_module_roots: &[PathBuf],
 ) -> ValidationRunResult {
-    let include_paths: Vec<PathBuf> = config
-        .include_paths
+    let include_paths: Vec<PathBuf> = include_paths_for_source_root(config, source_root)
         .iter()
         .map(|include| PathBuf::from(rebase_config_path(include, source_root, working_dir)))
         .collect();

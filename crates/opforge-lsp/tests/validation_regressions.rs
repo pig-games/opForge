@@ -93,6 +93,97 @@ fn debounced_final_edit_is_eventually_validated_without_save_or_another_edit() {
 }
 
 #[test]
+fn parent_relative_includes_resolve_after_workspace_settings_refresh() {
+    let scratch = Scratch::new();
+    let workspace = scratch.0.join("workspace");
+    let platform = workspace.join("platform");
+    let debug = workspace.join("debug");
+    fs::create_dir_all(&platform).unwrap();
+    fs::create_dir_all(&debug).unwrap();
+    let header = debug.join("telemetry.i");
+    fs::write(&header, "FROM_DEBUG = 7\n").unwrap();
+    let path = platform.join("main.asm");
+    let text = ".cpu 6502\n.include \"../debug/telemetry.i\"\n.byte FROM_DEBUG\n";
+    fs::write(&path, text).unwrap();
+    let workspace_uri = path_to_file_uri(&workspace);
+    let uri = path_to_file_uri(&path);
+    let mut session = LspSession::new();
+    session.handle_message(&json!({"id":1,"method":"initialize","params":{
+        "workspaceFolders":[{"uri":workspace_uri,"name":"workspace"}]
+    }}));
+    let opened = session.handle_message(&json!({"method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"version":1,"text":text}
+    }}));
+    let initial = published(opened, &uri).unwrap_or_else(|| wait_publish(&mut session, &uri));
+    assert_eq!(initial["diagnostics"], json!([]), "{initial}");
+
+    let refreshed = session.handle_message(&json!({
+        "method":"workspace/didChangeConfiguration",
+        "params":{"settings":{"opforgeLsp":{
+            "roots":[],"includePaths":[],"validation":{"debounceMs":100}
+        }}}
+    }));
+    let refreshed = published(refreshed, &uri).unwrap_or_else(|| wait_publish(&mut session, &uri));
+    assert_eq!(refreshed["diagnostics"], json!([]), "{refreshed}");
+
+    for (line, character) in [(1, 21), (2, 9)] {
+        let messages = session.handle_message(&json!({
+            "id":2,"method":"textDocument/definition","params":{
+                "textDocument":{"uri":uri},"position":{"line":line,"character":character}
+            }
+        }));
+        let result = messages
+            .into_iter()
+            .find_map(|message| match message {
+                OutboundMessage::Response { result, .. } => Some(result),
+                _ => None,
+            })
+            .expect("definition response");
+        let target = result[0]["uri"].as_str().expect("include target URI");
+        let target_path = lsp::session::uri_to_path(target).unwrap();
+        assert_eq!(
+            fs::canonicalize(target_path).unwrap(),
+            fs::canonicalize(&header).unwrap()
+        );
+    }
+}
+
+#[test]
+fn workspace_include_boundary_rejects_parent_paths_outside_the_workspace() {
+    let scratch = Scratch::new();
+    let workspace = scratch.0.join("workspace");
+    fs::create_dir_all(workspace.join("platform")).unwrap();
+    fs::write(scratch.0.join("outside.i"), ".byte 7\n").unwrap();
+    let path = workspace.join("platform/main.asm");
+    let text = ".include \"../../outside.i\"\n";
+    fs::write(&path, text).unwrap();
+    let uri = path_to_file_uri(&path);
+    let mut session = LspSession::new();
+    session.handle_message(&json!({"id":1,"method":"initialize","params":{
+        "rootUri": path_to_file_uri(&workspace)
+    }}));
+    let opened = session.handle_message(&json!({"method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"version":1,"text":text}
+    }}));
+    let result = published(opened, &uri).unwrap_or_else(|| wait_publish(&mut session, &uri));
+    assert_eq!(
+        result["diagnostics"][0]["code"],
+        json!("asm102"),
+        "{result}"
+    );
+    assert!(session
+        .handle_message(&json!({
+            "id":2,"method":"textDocument/definition","params":{
+                "textDocument":{"uri":uri},"position":{"line":0,"character":17}
+            }
+        }))
+        .into_iter()
+        .any(|message| matches!(
+            message, OutboundMessage::Response { result, .. } if result == json!([])
+        )));
+}
+
+#[test]
 fn absolute_workspace_include_root_uses_overlay_contents() {
     let scratch = Scratch::new();
     let source = scratch.0.join("source");

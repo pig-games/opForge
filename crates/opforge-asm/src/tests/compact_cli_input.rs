@@ -4,7 +4,7 @@
 use super::*;
 use crate::native_package_build::{build_native_packages, EmbedSelection, NativePackageBuild};
 use clap::Parser;
-use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
+use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli, VERSION};
 
 type Tree = &'static [(&'static str, &'static [u8])];
 
@@ -620,13 +620,14 @@ fn compact_cli_input_defaults_and_argument_integration() {
             0,
         );
     }
+    let native_version = format!("opForge native {VERSION} | BS53");
     for (name, command, text) in [
         (
             "help-success",
             "--help",
             "Usage: opforge [OPTIONS] FILE|DIRECTORY",
         ),
-        ("version-success", "-V", "opForge native | BS53"),
+        ("version-success", "-V", native_version.as_str()),
     ] {
         run(
             name,
@@ -636,7 +637,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             if name == "version-success" {
                 OpforgeNativeCliProof::ExactStdoutLines {
                     prefix: "",
-                    rust_oracle: b"opForge native | BS53",
+                    rust_oracle: text.as_bytes(),
                 }
             } else {
                 OpforgeNativeCliProof::SuccessfulExitContaining(text)

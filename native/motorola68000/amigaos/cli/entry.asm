@@ -234,7 +234,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -V, --version        Build identity", 10
 	.byte "Root-file directory is the default module/include search root.", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
-VersionText	.byte "opForge native | BS53", 10, 0
+VersionText	.byte "opForge native 1.0.0-beta.1 | BS53", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
 InputError	.byte "opforge: invalid input; expected readable .asm file or directory with main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0

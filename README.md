@@ -89,9 +89,9 @@ Detailed documentation:
 - [Assembler VM Path Guide](documentation/opforge-assembler-vm-path-guide-v0_1.md): contributor-facing walkthrough of the assembler VM path from source file through tokenization, parsing, expression handling, encoding, and artifact emission
 - [`examples/`](examples): sample assembler programs and reference fixtures
 
-`libopforge` and `opforge-ffi` are published and usable, but they are still
-pre-1.0 host surfaces. Treat `v0.9.7` as a documented public preview rather
-than a long-term stable API promise.
+The current development version is `1.0.0-beta.1` for both Rust and Native.
+The published `libopforge` and `opforge-ffi` host APIs remain public previews
+during the beta.
 
 ## Installation
 

@@ -1,5 +1,9 @@
 # opForge unreleased changes
 
+## Version
+
+- The Rust and Native executables report `1.0.0-beta.1` with `--version`.
+
 ## Assembly language
 
 - Rust and Native accept named arguments for `.macro` and `.segment` calls.

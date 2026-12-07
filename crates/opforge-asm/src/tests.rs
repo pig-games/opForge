@@ -13518,9 +13518,10 @@ fn motorola68020_opforge_native_cli_shell_assembles_current_pipeline() {
     assert!(payload
         .windows(4)
         .any(|bytes| bytes == [0x48, 0xe7, 0x3f, 0x3e]));
+    let version = format!("opForge native {VERSION} | BS53");
     assert!(payload
-        .windows(b"opForge native | BS53".len())
-        .any(|bytes| bytes == b"opForge native | BS53"));
+        .windows(version.len())
+        .any(|bytes| bytes == version.as_bytes()));
     assert!(payload
         .windows(b"Usage: opforge [OPTIONS]".len())
         .any(|bytes| bytes == b"Usage: opforge [OPTIONS]"));

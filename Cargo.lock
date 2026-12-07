@@ -160,7 +160,7 @@ checksum = "c3e64b0cc0439b12df2fa678eae89a1c56a529fd067a9115f7827f1fffd22b32"
 
 [[package]]
 name = "cli"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "clap",
  "cli-core",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "cli-core"
-version = "0.9.7"
+version = "1.0.0-beta.1"
 dependencies = [
  "clap",
  "engine",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "libopforge"
-version = "0.9.7"
+version = "1.0.0-beta.1"
 dependencies = [
  "asm",
  "engine",

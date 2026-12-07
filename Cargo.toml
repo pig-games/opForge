@@ -31,3 +31,6 @@ members = [
 	"crates/opforge-cli-core",
 ]
 resolver = "2"
+
+[workspace.package]
+version = "1.0.0-beta.1"

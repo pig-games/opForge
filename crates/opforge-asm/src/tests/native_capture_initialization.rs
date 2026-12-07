@@ -26,6 +26,9 @@ struct Case {
     root: u8,
 }
 impl Case {
+    fn head_bytes(self) -> usize {
+        self.code_end.min(5)
+    }
     fn copy_start(self) -> usize {
         if self.status == 0 {
             0
@@ -74,11 +77,11 @@ fn oracle(case: Case) -> Vec<u8> {
     // Independent explicit wire oracle; Frame.Reserved is never serialized.
     let tokens = token_rows(case.count, case.lexemes);
     let recipes = case.recipes();
-    let recipe_offset = (44 + tokens.len() + case.lexemes + 3) & !3;
-    let bytes = (recipe_offset + recipes.len() + case.copy_bytes + 3) & !3;
+    let recipe_offset = (48 + tokens.len() + case.lexemes + 3) & !3;
+    let bytes = (recipe_offset + recipes.len() + case.copy_bytes + case.head_bytes() + 3) & !3;
     let mut result = Vec::new();
     for value in [
-        0x4243_5031,
+        0x4243_5032, // BCP2 authored-head capture contract.
         bytes as u32,
         case.lexemes as u32,
         case.source_bytes as u32,
@@ -88,18 +91,20 @@ fn oracle(case: Case) -> Vec<u8> {
         case.copy_bytes as u32,
         case.code_end as u32,
         case.status,
+        case.head_bytes() as u32,
     ] {
         result.extend_from_slice(&value.to_be_bytes());
     }
     result.extend_from_slice(&case.line.to_be_bytes());
     result.push(case.count as u8);
     result.push(case.root);
-    assert_eq!(result.len(), 44);
+    assert_eq!(result.len(), 48);
     result.extend(tokens);
     result.extend((0..case.lexemes).map(|i| 0x31 + i as u8));
     result.resize(recipe_offset, 0);
     result.extend(recipes);
     result.extend_from_slice(&SPELLING[case.copy_start()..case.copy_start() + case.copy_bytes]);
+    result.extend_from_slice(&SPELLING[..case.head_bytes()]);
     result.resize(bytes, 0);
     result
 }
@@ -176,12 +181,16 @@ fn probe_source() -> String {
         fs::read_to_string(root.join("native/motorola68000/amigaos/assembler/source/records.asm"))
             .unwrap();
     // The writer implementation brings the whole lowering pipeline. Capture
-    // consumes only its public Token ABI; take that declaration from its owner.
+    // consumes its public Token ABI and line bound; take them from their owner.
     let token_abi = writer.split_once("\nToken\t.struct\n").unwrap().1;
     let token_abi = token_abi.split_once("\t.endstruct").unwrap().0;
     let token_bytes = writer
         .lines()
         .find(|line| line.starts_with("TOKEN_BYTES = "))
+        .unwrap();
+    let max_line = writer
+        .lines()
+        .find(|line| line.starts_with("MAX_LINE = "))
         .unwrap();
     let mut checks = String::new();
     let mut data = String::new();
@@ -220,6 +229,8 @@ fn probe_source() -> String {
  move.l #{copy_bytes},capture.Frame.CopyBytes+Frame
  move.l #{code_end},capture.Frame.CodeEnd+Frame
  move.l #{status},capture.Frame.LineStatus+Frame
+ move.l #Spelling,capture.Frame.Head+Frame
+ move.l #{head_bytes},capture.Frame.HeadBytes+Frame
  move.l #Expected{index},Expected
  move.l #{bytes},RecordBytes
  move.l #1,ExpectedHandle
@@ -237,6 +248,7 @@ fn probe_source() -> String {
  cmpi.b #$a5,ArenaBytes+{twice}
  bne.w bad
 "#,
+            head_bytes = case.head_bytes(),
             recipe_count = recipes.len() / 32,
             copy_start = case.copy_start(),
             bytes = expected.len(),
@@ -261,6 +273,8 @@ fn probe_source() -> String {
         "move.l #3,capture.Frame.LineStatus+Frame",
         "move.l #1,capture.Frame.CopyStart+Frame",
         "move.l #1,capture.Frame.LineStatus+Frame",
+        "move.l #256,capture.Frame.HeadBytes+Frame",
+        "move.l #8,capture.Frame.HeadBytes+Frame",
         "move.l #99,capture.Frame.CodeEnd+Frame",
         "move.l #$fffffffc,capture.Frame.LexemeBytes+Frame",
         "move.l #memory.LIMIT+1,capture.Frame.LexemeBytes+Frame",
@@ -280,6 +294,8 @@ fn probe_source() -> String {
  move.l #13,capture.Frame.CopyBytes+Frame
  move.l #7,capture.Frame.CodeEnd+Frame
  clr.l capture.Frame.LineStatus+Frame
+ move.l #Spelling,capture.Frame.Head+Frame
+ move.l #5,capture.Frame.HeadBytes+Frame
  {setup}
  move.l memory.Block.Used+Arena,ExpectedUsed
  clr.l ExpectedHandle
@@ -404,7 +420,7 @@ Seeds .long $101,$202,$303,$404,$505,$606,$707,$808
 Arena .long ArenaBytes,4096,0
 Frame .long Arena,0,0,LexemeBytes,0,13,${ORIGIN:08x},65535
  .word 1,$beef
- .long 0,0,0,0,0,0,0
+ .long 0,0,0,0,0,0,0,Spelling,0
 LexemeBytes .byte $31,$32,$33,$34,$35,$36,$37
 Spelling .byte "macro x ; hi!"
  .align 4
@@ -436,6 +452,7 @@ AfterCCR .res word,1
 Token .struct
 {token_abi}.endstruct
 {token_bytes}
+{max_line}
 .endmodule
 .end
 "#
@@ -505,9 +522,10 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
 fn native_capture_initialization_rust_oracle_and_actual_probe_host_assembles() {
     for case in cases() {
         let expected = oracle(case);
-        assert_eq!(&expected[40..42], &case.line.to_be_bytes());
-        assert_eq!(expected[42], case.count as u8);
-        assert_eq!(expected[43], case.root);
+        assert_eq!(&expected[44..46], &case.line.to_be_bytes());
+        assert_eq!(expected[46], case.count as u8);
+        assert_eq!(expected[47], case.root);
+        assert_eq!(&expected[40..44], &(case.head_bytes() as u32).to_be_bytes());
         assert_eq!(
             &expected[24..40],
             &[
@@ -521,10 +539,10 @@ fn native_capture_initialization_rust_oracle_and_actual_probe_host_assembles() {
             .collect::<Vec<_>>()
         );
         assert_eq!(
-            &expected[44..44 + case.count * 20],
+            &expected[48..48 + case.count * 20],
             &token_rows(case.count, case.lexemes)
         );
-        let end_lexemes = 44 + case.count * 20 + case.lexemes;
+        let end_lexemes = 48 + case.count * 20 + case.lexemes;
         let recipe_start = (end_lexemes + 3) & !3;
         assert!(expected[end_lexemes..recipe_start].iter().all(|&v| v == 0));
         let recipes = case.recipes();
@@ -537,7 +555,12 @@ fn native_capture_initialization_rust_oracle_and_actual_probe_host_assembles() {
             &expected[spelling_start..spelling_start + case.copy_bytes],
             &SPELLING[case.copy_start()..case.copy_start() + case.copy_bytes]
         );
-        assert!(expected[spelling_start + case.copy_bytes..]
+        let head_start = spelling_start + case.copy_bytes;
+        assert_eq!(
+            &expected[head_start..head_start + case.head_bytes()],
+            &SPELLING[..case.head_bytes()]
+        );
+        assert!(expected[head_start + case.head_bytes()..]
             .iter()
             .all(|&v| v == 0));
     }

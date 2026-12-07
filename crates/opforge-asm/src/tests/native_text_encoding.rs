@@ -337,10 +337,11 @@ select .macro name
 .cpu 68020
 .enc petscii
 saved .const "A"
+savedCode .const "A"+0
 .byte saved, "a"+1
 .word "AB"+1
 .enc ascii
-.byte "A",saved
+.byte "A",saved,savedCode
 .endmodule
 "#,
     ),
@@ -401,7 +402,9 @@ fn native_text_integration_live_rust_controls() {
             "inactive-controls-and-labels" => Some(&[7, 65, 65, 97, 0, 0, 2, 0, 0]),
             "normalized-global-names" => Some(&[193, 9, 17]),
             "encoding-names-through-macro-namespace" => Some(&[193, 17, 65]),
-            "encoded-expression-values" => Some(&[193, 66, 193, 195, 65, 193]),
+            // A saved string uses the emission encoding. The saved numeric
+            // expression keeps the value computed in PETSCII.
+            "encoded-expression-values" => Some(&[193, 66, 193, 195, 65, 65, 193]),
             "parameterized-encoding-definitions" => Some(&[7, 8]),
             "bare-encoding-names-in-macros" => Some(&[7, 8, 193]),
             _ => None,

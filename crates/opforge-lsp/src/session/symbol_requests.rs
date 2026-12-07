@@ -9,8 +9,10 @@ use libopforge::opcore::{PreprocessFileLoader, Preprocessor};
 use serde_json::Map;
 
 use super::*;
-use crate::lsp::definition::{definition_locations, macro_definition_locations};
+use crate::lsp::definition::definition_locations;
 use crate::lsp::document_state::{SymbolDecl, SymbolKind};
+use crate::lsp::hover::{hover_response, indexed_symbol_hover, HoverRequestContext};
+use crate::lsp::member_context::member_lookup_context;
 use crate::lsp::workspace_index::{
     local_definition_candidates, local_template_candidates, IndexedSymbol,
 };
@@ -80,6 +82,42 @@ impl PreprocessFileLoader for IncludeLookup {
 }
 
 impl LspSession {
+    pub(super) fn handle_hover(&self, params: &Value) -> Value {
+        let Some((doc, line, source, character)) = self.document_position(params) else {
+            return Value::Null;
+        };
+        let Some(cursor) = code_cursor_at(source, character) else {
+            return Value::Null;
+        };
+        if let Some(token) = self.reference_token_at(doc, line, source, cursor) {
+            if let Some(symbol) = self
+                .template_call_symbols(doc, line, source, &token, true)
+                .first()
+            {
+                let mut hover = indexed_symbol_hover(symbol, &doc.uri);
+                hover["range"] = lsp_range(line, token.columns(source, false));
+                return hover;
+            }
+        }
+
+        let word = token_word_at(source, cursor);
+        let member = member_lookup_context(source, cursor);
+        hover_response(
+            self.context.snapshot(),
+            &self.workspace_index,
+            Some(doc),
+            self.resolve_cpu_for_request(Some(doc), line),
+            HoverRequestContext {
+                config: &self.config,
+                current_uri: &doc.uri,
+                request_line: line,
+                word: &word,
+                member_ctx: member.as_ref(),
+            },
+        )
+        .unwrap_or(Value::Null)
+    }
+
     pub(super) fn handle_definition(&self, params: &Value) -> Value {
         let Some((doc, line, source, character)) = self.document_position(params) else {
             return json!([]);
@@ -113,16 +151,18 @@ impl LspSession {
         {
             return json!([symbol_location(&target)]);
         }
-        let templates = self.find_template_locations(doc, line, source, &token, |name| {
-            let locations = self.indexed_template_locations(doc, line, name);
-            if locations.is_empty() {
-                self.included_template_locations(doc, line, name)
-            } else {
-                locations
-            }
-        });
+        let templates = self.template_call_symbols(doc, line, source, &token, true);
         if !templates.is_empty() {
-            return Value::Array(templates);
+            let mut seen = HashSet::new();
+            return Value::Array(
+                templates
+                    .iter()
+                    .filter(|symbol| {
+                        seen.insert((&symbol.uri, symbol.line, symbol.col_start, symbol.col_end))
+                    })
+                    .map(symbol_location)
+                    .collect(),
+            );
         }
         let member = member_lookup_context(source, cursor);
         let definitions = definition_locations(
@@ -262,15 +302,19 @@ impl LspSession {
         if let Some(decl) = doc.symbols.iter().find(|decl| {
             decl.line == line && decl.col_start == column && decl.kind != SymbolKind::UseImport
         }) {
-            return Some(indexed_decl(doc, decl));
+            return Some(indexed_decl(doc.uri.clone(), decl));
         }
-        if let Some(location) = self.template_locations(doc, line, source, token).first() {
-            return self.symbol_at_location(location);
+        if let Some(template) = self
+            .template_call_symbols(doc, line, source, token, false)
+            .into_iter()
+            .next()
+        {
+            return Some(template);
         }
         local_definition_candidates(doc, token.text, line)
             .into_iter()
             .find(|decl| !matches!(decl.kind, SymbolKind::UseImport | SymbolKind::Macro))
-            .map(|decl| indexed_decl(doc, &decl))
+            .map(|decl| indexed_decl(doc.uri.clone(), &decl))
             .or_else(|| {
                 let mut imports = self.imported_symbols(doc, token.text).into_iter();
                 let target = imports.next()?;
@@ -392,16 +436,15 @@ impl LspSession {
         if tail.starts_with('=') || token.text.contains('.') {
             return None;
         }
-        let call = symbol_tokens(source)
+        let template = symbol_tokens(source)
             .take_while(|previous| previous.bytes.start < token.bytes.start)
             .filter(|previous| previous.text.starts_with('.'))
             .filter_map(|previous| {
-                self.template_locations(doc, line, source, &previous)
+                self.template_call_symbols(doc, line, source, &previous, false)
                     .into_iter()
                     .next()
             })
             .last()?;
-        let template = self.symbol_at_location(&call)?;
         let definition_doc = self.document_for_uri(&template.uri)?;
         let param = definition_doc.symbols.iter().find(|symbol| {
             symbol.line == template.line
@@ -409,40 +452,17 @@ impl LspSession {
                 && symbol.kind == SymbolKind::Assignment
                 && symbol.name.eq_ignore_ascii_case(token.text)
         })?;
-        Some(indexed_decl(&definition_doc, param))
+        Some(indexed_decl(definition_doc.uri.clone(), param))
     }
 
-    fn template_locations(
+    fn template_call_symbols(
         &self,
         doc: &DocumentState,
         line: u32,
         source: &str,
         token: &SymbolToken<'_>,
-    ) -> Vec<Value> {
-        self.find_template_locations(doc, line, source, token, |name| {
-            self.indexed_template_locations(doc, line, name)
-        })
-    }
-
-    fn indexed_template_locations(&self, doc: &DocumentState, line: u32, name: &str) -> Vec<Value> {
-        macro_definition_locations(
-            &self.config,
-            &self.workspace_index,
-            Some(doc),
-            &doc.uri,
-            line,
-            name,
-        )
-    }
-
-    fn find_template_locations(
-        &self,
-        doc: &DocumentState,
-        line: u32,
-        source: &str,
-        token: &SymbolToken<'_>,
-        lookup: impl Fn(&str) -> Vec<Value>,
-    ) -> Vec<Value> {
+        follow_includes: bool,
+    ) -> Vec<IndexedSymbol> {
         let Some(name) = token.text.strip_prefix('.').filter(|name| !name.is_empty()) else {
             return Vec::new();
         };
@@ -452,6 +472,7 @@ impl LspSession {
         let Some(opcode) = statement_opcode(source, line) else {
             return Vec::new();
         };
+        let lookup = |name| self.template_symbols(doc, line, name, follow_includes);
         if opcode.bytes.start == token.bytes.start {
             return lookup(name);
         }
@@ -472,12 +493,37 @@ impl LspSession {
         Vec::new()
     }
 
-    fn included_template_locations(
+    fn template_symbols(
+        &self,
+        doc: &DocumentState,
+        line: u32,
+        name: &str,
+        follow_includes: bool,
+    ) -> Vec<IndexedSymbol> {
+        let locals = local_template_candidates(doc, name, line);
+        if !locals.is_empty() {
+            return locals
+                .iter()
+                .map(|decl| indexed_decl(doc.uri.clone(), decl))
+                .collect();
+        }
+        let imports: Vec<_> = self
+            .imported_symbols(doc, name)
+            .into_iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Macro)
+            .collect();
+        if imports.is_empty() && follow_includes {
+            return self.included_templates(doc, line, name);
+        }
+        imports
+    }
+
+    fn included_templates(
         &self,
         doc: &DocumentState,
         request_line: u32,
         name: &str,
-    ) -> Vec<Value> {
+    ) -> Vec<IndexedSymbol> {
         let is_directive = self
             .context
             .snapshot()
@@ -531,27 +577,18 @@ impl LspSession {
             preprocessor.lines().join("\n"),
         );
         expanded.refresh_derived_state(self.context.registry());
-        let mut locations = Vec::new();
-        for symbol in local_template_candidates(&expanded, name, expanded_line as u32 + 1) {
-            let Some(origin) = origins.get(symbol.line as usize - 1) else {
-                continue;
-            };
-            let Some(origin_file) = origin.file.as_deref() else {
-                continue;
-            };
-            let original = Path::new(origin_file);
-            let canonical = lookup
-                .canonicalize(original)
-                .unwrap_or_else(|_| original.to_path_buf());
-            let location = json!({
-                "uri": path_to_file_uri(&canonical),
-                "range": lsp_range(origin.line, symbol.col_start - 1..symbol.col_end - 1),
-            });
-            if !locations.contains(&location) {
-                locations.push(location);
-            }
-        }
-        locations
+        local_template_candidates(&expanded, name, expanded_line as u32 + 1)
+            .into_iter()
+            .filter_map(|mut decl| {
+                let origin = origins.get(decl.line as usize - 1)?;
+                let original = Path::new(origin.file.as_deref()?);
+                let canonical = lookup
+                    .canonicalize(original)
+                    .unwrap_or_else(|_| original.to_path_buf());
+                decl.line = origin.line;
+                Some(indexed_decl(path_to_file_uri(&canonical), &decl))
+            })
+            .collect()
     }
 
     fn source_import_item_at(
@@ -632,7 +669,7 @@ impl LspSession {
                     continue;
                 };
                 if let Some(decl) = local_definition_candidates(&included, word, u32::MAX).first() {
-                    return Some(indexed_decl(&included, decl));
+                    return Some(indexed_decl(included.uri.clone(), decl));
                 }
                 queue.push(included);
             }
@@ -665,18 +702,6 @@ impl LspSession {
         doc.refresh_derived_state(self.context.registry());
         Some(Cow::Owned(doc))
     }
-
-    fn symbol_at_location(&self, location: &Value) -> Option<IndexedSymbol> {
-        let uri = location.get("uri")?.as_str()?;
-        let line = location.pointer("/range/start/line")?.as_u64()? as u32 + 1;
-        let column = location.pointer("/range/start/character")?.as_u64()? as u32 + 1;
-        let doc = self.document_for_uri(uri)?;
-        let decl = doc
-            .symbols
-            .iter()
-            .find(|decl| decl.line == line && decl.col_start == column)?;
-        Some(indexed_decl(&doc, decl))
-    }
 }
 
 fn is_macro_binding(symbol: &SymbolDecl) -> bool {
@@ -687,11 +712,11 @@ fn is_macro_binding(symbol: &SymbolDecl) -> bool {
             .any(|part| part.starts_with("macro:"))
 }
 
-fn indexed_decl(doc: &DocumentState, decl: &SymbolDecl) -> IndexedSymbol {
+fn indexed_decl(uri: String, decl: &SymbolDecl) -> IndexedSymbol {
     IndexedSymbol {
         name: decl.name.clone(),
         kind: decl.kind.clone(),
-        uri: doc.uri.clone(),
+        uri,
         line: decl.line,
         col_start: decl.col_start,
         col_end: decl.col_end,

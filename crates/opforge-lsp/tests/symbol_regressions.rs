@@ -264,23 +264,38 @@ Toolbar .macro InstructionList children
 }
 
 #[test]
-fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
+fn included_macro_navigation_and_hover_follow_defines_and_open_buffers() {
     let workspace = Workspace::new();
     fs::create_dir(workspace.0.join("src")).unwrap();
     fs::create_dir(workspace.0.join("debug")).unwrap();
     let main = workspace.file(
         "src/main.asm",
-        ".module app\n.namespace Trace\n.include \"../debug/select.i\"\n    .TRACK 1\n.endnamespace\n    .Trace.TRACK 2\n.endmodule\n.include \"missing.i\"\n",
+        ".module app\n.namespace Trace\n.include \"../debug/select.i\"\n    .TRACK 1\n.endnamespace\n    .Trace.TRACK 2 ; .Trace.TRACK\n    .byte \".Trace.TRACK\"\n.endmodule\n.include \"missing.i\"\n",
     );
     let selector = workspace.file(
         "debug/select.i",
-        ".ifdef FEATURE\nTRACK .macro value\n    .byte .value\n.endmacro\n.else\n.include \"noop.i\"\n.endif\n",
+        ".ifdef FEATURE\nTRACK .macro debugValue\n    .byte .debugValue\n.endmacro\n.else\n.include \"noop.i\"\n.endif\n",
     );
     let noop = workspace.file("debug/noop.i", "Track .macro value\n.endmacro\n");
     let mut client = workspace.client();
     let uri = open(&mut client, &main);
     let noop_uri = path_to_file_uri(&noop);
     let selector_uri = path_to_file_uri(&selector);
+    let assert_hover = |client: &mut LspTestClient, position, file, line, declaration| {
+        let hover = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        let markdown = hover["contents"]["value"].as_str().expect("macro hover");
+        for expected in [
+            "Kind: `macro`".to_owned(),
+            format!("File: `{file}`"),
+            format!("Line: `{line}`"),
+            format!("Decl: `{declaration}`"),
+        ] {
+            assert!(markdown.contains(&expected), "{markdown}");
+        }
+    };
 
     for position in [start(3, 7), start(5, 14)] {
         let definitions = client.request(
@@ -292,6 +307,15 @@ fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
         assert_eq!(definitions.as_array().unwrap().len(), 1, "{definitions}");
         assert_eq!(definitions[0]["uri"], noop_uri);
         assert_eq!(definitions[0]["range"]["start"], start(0, 0));
+        assert_hover(&mut client, position, "noop.i", 1, "Track .macro value");
+    }
+
+    for position in [start(5, 27), start(6, 18)] {
+        let hover = client.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        );
+        assert!(hover.is_null(), "{hover}");
     }
 
     open(&mut client, &noop);
@@ -299,7 +323,7 @@ fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
         "textDocument/didChange",
         json!({
             "textDocument": {"uri": noop_uri, "version": 2},
-            "contentChanges": [{"text": "; Unsaved header\nTrack .macro value\n.endmacro\n"}],
+            "contentChanges": [{"text": "; Unsaved header\nTrack .macro edited\n.endmacro\n"}],
         }),
     );
     let definitions = client.request(
@@ -310,6 +334,7 @@ fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
     );
     assert_eq!(definitions[0]["uri"], noop_uri);
     assert_eq!(definitions[0]["range"]["start"], start(1, 0));
+    assert_hover(&mut client, start(3, 7), "noop.i", 2, "Track .macro edited");
 
     client.notify(
         "workspace/didChangeConfiguration",
@@ -326,5 +351,12 @@ fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
     assert_eq!(definitions.as_array().unwrap().len(), 1, "{definitions}");
     assert_eq!(definitions[0]["uri"], selector_uri);
     assert_eq!(definitions[0]["range"]["start"], start(1, 0));
+    assert_hover(
+        &mut client,
+        start(5, 14),
+        "select.i",
+        2,
+        "TRACK .macro debugValue",
+    );
     client.shutdown();
 }

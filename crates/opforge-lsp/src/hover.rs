@@ -7,8 +7,9 @@ use std::fs;
 use crate::lsp::config::LspConfig;
 use crate::lsp::document_state::{DocumentState, SymbolKind, UseImportDecl};
 use crate::lsp::member_context::MemberLookupContext;
+use crate::lsp::session::uri_to_path;
 use crate::lsp::workspace_index::{
-    local_definition_candidates, resolve_module_target, WorkspaceIndex,
+    local_definition_candidates, resolve_module_target, IndexedSymbol, WorkspaceIndex,
 };
 use libopforge::registry::{CapabilitySnapshot, CpuType};
 
@@ -126,6 +127,7 @@ pub fn hover_response(
                         scope_path: &symbol.scope_path,
                         owner_module: symbol.owner_module.as_deref(),
                         line: symbol.line,
+                        file: None,
                         declaration: symbol.declaration.as_str(),
                         value_excerpt: symbol.value_excerpt.as_deref(),
                     }),
@@ -136,21 +138,7 @@ pub fn hover_response(
 
     let imported = workspace.imported_symbols_named(ctx.config, ctx.current_uri, doc, ctx.word);
     if let Some(symbol) = imported.first() {
-        return Some(json!({
-            "contents": {
-                "kind": "markdown",
-                "value": render_symbol_hover(&HoverSymbol {
-                    name: &symbol.name,
-                    kind: symbol.kind.as_str(),
-                    visibility: symbol.visibility.as_str(),
-                    scope_path: &symbol.scope_path,
-                    owner_module: symbol.owner_module.as_deref(),
-                    line: symbol.line,
-                    declaration: symbol.declaration.as_str(),
-                    value_excerpt: symbol.value_excerpt.as_deref(),
-                }),
-            }
-        }));
+        return Some(indexed_symbol_hover(symbol, ctx.current_uri));
     }
 
     let builtin_help = match ctx.word.to_ascii_lowercase().as_str() {
@@ -205,26 +193,35 @@ pub fn hover_response(
         );
     }
 
-    let matches = workspace.symbols_named(ctx.word);
-    if let Some(symbol) = matches.first() {
-        return Some(json!({
-            "contents": {
-                "kind": "markdown",
-                "value": render_symbol_hover(&HoverSymbol {
-                    name: &symbol.name,
-                    kind: symbol.kind.as_str(),
-                    visibility: symbol.visibility.as_str(),
-                    scope_path: &symbol.scope_path,
-                    owner_module: symbol.owner_module.as_deref(),
-                    line: symbol.line,
-                    declaration: symbol.declaration.as_str(),
-                    value_excerpt: symbol.value_excerpt.as_deref(),
-                }),
-            }
-        }));
-    }
+    workspace
+        .symbols_named(ctx.word)
+        .first()
+        .map(|symbol| indexed_symbol_hover(symbol, ctx.current_uri))
+}
 
-    None
+pub(super) fn indexed_symbol_hover(symbol: &IndexedSymbol, current_uri: &str) -> Value {
+    let path = if symbol.uri == current_uri {
+        None
+    } else {
+        uri_to_path(&symbol.uri)
+    };
+    let file = path.as_deref().and_then(std::path::Path::file_name);
+    json!({
+        "contents": {
+            "kind": "markdown",
+            "value": render_symbol_hover(&HoverSymbol {
+                name: &symbol.name,
+                kind: symbol.kind.as_str(),
+                visibility: symbol.visibility.as_str(),
+                scope_path: &symbol.scope_path,
+                owner_module: symbol.owner_module.as_deref(),
+                line: symbol.line,
+                file: file.and_then(|name| name.to_str()),
+                declaration: &symbol.declaration,
+                value_excerpt: symbol.value_excerpt.as_deref(),
+            }),
+        }
+    })
 }
 
 fn find_import_reference<'a>(
@@ -270,6 +267,7 @@ struct HoverSymbol<'a> {
     scope_path: &'a str,
     owner_module: Option<&'a str>,
     line: u32,
+    file: Option<&'a str>,
     declaration: &'a str,
     value_excerpt: Option<&'a str>,
 }
@@ -345,6 +343,9 @@ fn render_symbol_hover(symbol: &HoverSymbol<'_>) -> String {
         format!("Scope: `{scope}`"),
         format!("Line: `{}`", symbol.line),
     ];
+    if let Some(file) = symbol.file {
+        lines.push(format!("File: `{file}`"));
+    }
     if let Some(module) = symbol.owner_module {
         lines.push(format!("Module: `{module}`"));
     }

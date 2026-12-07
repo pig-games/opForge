@@ -19,8 +19,7 @@ use crate::lsp::config::LspConfig;
 use crate::lsp::diagnostics::{dedup_diagnostics, diagnostics_for_uri};
 use crate::lsp::document_state::{DocumentState, UseImportDecl};
 use crate::lsp::document_symbols::document_symbols;
-use crate::lsp::hover::{hover_response, HoverRequestContext};
-use crate::lsp::member_context::{member_completion_context, member_lookup_context};
+use crate::lsp::member_context::member_completion_context;
 use crate::lsp::validation_runner::{run_validation, ValidationDiagnostic};
 use crate::lsp::workspace_index::WorkspaceIndex;
 use libopforge::io::{MemorySourceProvider, SourceProvider};
@@ -398,50 +397,6 @@ impl LspSession {
                 member_ctx: member_ctx.as_ref(),
             },
         ))
-    }
-
-    fn handle_hover(&self, params: &Value) -> Value {
-        let Some(uri) = params
-            .get("textDocument")
-            .and_then(|value| value.get("uri"))
-            .and_then(Value::as_str)
-        else {
-            return Value::Null;
-        };
-        let line = params
-            .get("position")
-            .and_then(|value| value.get("line"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as u32;
-        let character = params
-            .get("position")
-            .and_then(|value| value.get("character"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let doc = self.documents.get(uri);
-        let cpu = self.resolve_cpu_for_request(doc, line + 1);
-        let Some((line_text, cursor)) = doc
-            .and_then(|state| state.lines.get(line as usize))
-            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
-        else {
-            return Value::Null;
-        };
-        let word = token_word_at(line_text, cursor);
-        let member_ctx = member_lookup_context(line_text, cursor);
-        hover_response(
-            self.context.snapshot(),
-            &self.workspace_index,
-            doc,
-            cpu,
-            HoverRequestContext {
-                config: &self.config,
-                current_uri: uri,
-                request_line: line + 1,
-                word: word.as_str(),
-                member_ctx: member_ctx.as_ref(),
-            },
-        )
-        .unwrap_or(Value::Null)
     }
 
     fn handle_document_symbol(&self, params: &Value) -> Value {

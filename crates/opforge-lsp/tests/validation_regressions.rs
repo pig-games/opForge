@@ -1,23 +1,28 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lsp::config::LspConfig;
-use lsp::session::{LspSession, OutboundMessage};
+use lsp::session::{path_to_file_uri, LspSession, OutboundMessage};
 use lsp::validation_runner::run_validation;
 use serde_json::{json, Value};
 
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("lsp-validation-{}-{nonce}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "lsp-validation-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
         Self(path)
     }
 }
@@ -58,7 +63,7 @@ fn debounced_final_edit_is_eventually_validated_without_save_or_another_edit() {
     let path = scratch.0.join("main.asm");
     let text = ".cpu 6502\n.byte 1\n";
     fs::write(&path, text).unwrap();
-    let uri = format!("file://{}", path.display());
+    let uri = path_to_file_uri(&path);
     let mut session = LspSession::new();
     session.handle_message(&json!({"id":1,"method":"initialize","params":{
         "initializationOptions":{"opforgeLsp":{"roots":[scratch.0],

@@ -43,7 +43,9 @@ as soon as a file opens. The file's language mode is shown in the status bar.
 Completion follows the active `.cpu` and includes shared assembler directives
 such as `.byte`, `.match`, and `.splice`. Go to Definition works on dot-prefixed
 macro and segment calls, including a macro passed as an inline captured
-instruction. Rename updates resolvable call sites and import selectors.
+instruction. For definitions in included files, the server follows the active
+preprocessor branches using `opforgeLsp.defines`. Rename updates resolvable call
+sites and import selectors.
 Explicit aliases keep their spelling when the exported declaration is renamed.
 
 Validation checks the latest unsaved text after the configured debounce interval.

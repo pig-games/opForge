@@ -2,13 +2,18 @@
 // Copyright (C) 2026 Erik van der Tier
 
 use std::borrow::Cow;
+use std::fmt;
+use std::io;
 
+use libopforge::opcore::{PreprocessFileLoader, Preprocessor};
 use serde_json::Map;
 
 use super::*;
 use crate::lsp::definition::{definition_locations, macro_definition_locations};
 use crate::lsp::document_state::{SymbolDecl, SymbolKind};
-use crate::lsp::workspace_index::{local_definition_candidates, IndexedSymbol};
+use crate::lsp::workspace_index::{
+    local_definition_candidates, local_template_candidates, IndexedSymbol,
+};
 
 struct SymbolToken<'a> {
     text: &'a str,
@@ -48,6 +53,32 @@ impl IncludeLookup {
     }
 }
 
+impl fmt::Debug for IncludeLookup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IncludeLookup")
+            .field("paths", &self.paths)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreprocessFileLoader for IncludeLookup {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.provider.read_string(path)
+    }
+
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.provider.read_bytes(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.provider.is_file(path).unwrap_or(false)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(path).or_else(|_| self.provider.canonicalize(path))
+    }
+}
+
 impl LspSession {
     pub(super) fn handle_definition(&self, params: &Value) -> Value {
         let Some((doc, line, source, character)) = self.document_position(params) else {
@@ -82,7 +113,14 @@ impl LspSession {
         {
             return json!([symbol_location(&target)]);
         }
-        let templates = self.template_locations(doc, line, source, &token);
+        let templates = self.find_template_locations(doc, line, source, &token, |name| {
+            let locations = self.indexed_template_locations(doc, line, name);
+            if locations.is_empty() {
+                self.included_template_locations(doc, line, name)
+            } else {
+                locations
+            }
+        });
         if !templates.is_empty() {
             return Value::Array(templates);
         }
@@ -381,22 +419,36 @@ impl LspSession {
         source: &str,
         token: &SymbolToken<'_>,
     ) -> Vec<Value> {
+        self.find_template_locations(doc, line, source, token, |name| {
+            self.indexed_template_locations(doc, line, name)
+        })
+    }
+
+    fn indexed_template_locations(&self, doc: &DocumentState, line: u32, name: &str) -> Vec<Value> {
+        macro_definition_locations(
+            &self.config,
+            &self.workspace_index,
+            Some(doc),
+            &doc.uri,
+            line,
+            name,
+        )
+    }
+
+    fn find_template_locations(
+        &self,
+        doc: &DocumentState,
+        line: u32,
+        source: &str,
+        token: &SymbolToken<'_>,
+        lookup: impl Fn(&str) -> Vec<Value>,
+    ) -> Vec<Value> {
         let Some(name) = token.text.strip_prefix('.').filter(|name| !name.is_empty()) else {
             return Vec::new();
         };
         if source[token.bytes.end..].starts_with('@') {
             return Vec::new();
         }
-        let lookup = |name| {
-            macro_definition_locations(
-                &self.config,
-                &self.workspace_index,
-                Some(doc),
-                &doc.uri,
-                line,
-                name,
-            )
-        };
         let Some(opcode) = statement_opcode(source, line) else {
             return Vec::new();
         };
@@ -418,6 +470,88 @@ impl LspSession {
             return lookup(name);
         }
         Vec::new()
+    }
+
+    fn included_template_locations(
+        &self,
+        doc: &DocumentState,
+        request_line: u32,
+        name: &str,
+    ) -> Vec<Value> {
+        let is_directive = self
+            .context
+            .snapshot()
+            .directive_keywords
+            .iter()
+            .any(|keyword| {
+                keyword
+                    .strip_prefix('.')
+                    .is_some_and(|directive| directive.eq_ignore_ascii_case(name))
+            });
+        if is_directive
+            || !doc
+                .lines
+                .iter()
+                .any(|line| parse_include_target_from_source_line(line).is_some())
+        {
+            return Vec::new();
+        }
+        let Some(path) = doc.path.as_ref() else {
+            return Vec::new();
+        };
+        let Some(lookup) = self.include_lookup(doc) else {
+            return Vec::new();
+        };
+
+        // Preserve the active textual include order, scope, and physical locations.
+        let mut preprocessor = Preprocessor::new();
+        if let Some(parent) = path.parent() {
+            preprocessor.add_include_root(parent.to_path_buf());
+        }
+        for root in &lookup.paths {
+            preprocessor.add_include_root(root.clone());
+        }
+        for define in &self.config.defines {
+            let (name, value) = define.split_once('=').unwrap_or((define, "1"));
+            preprocessor.define(name, value);
+        }
+        let file = path.to_string_lossy();
+        // A later missing include in an editing buffer can leave earlier definitions usable.
+        let _ = preprocessor.process_file_with_loader(&file, &lookup);
+        let origins = preprocessor.origins();
+        let Some(expanded_line) = origins.iter().position(|origin| {
+            origin.file.as_deref() == Some(file.as_ref()) && origin.line == request_line
+        }) else {
+            return Vec::new();
+        };
+        let mut expanded = DocumentState::new(
+            doc.uri.clone(),
+            None,
+            doc.version,
+            preprocessor.lines().join("\n"),
+        );
+        expanded.refresh_derived_state(self.context.registry());
+        let mut locations = Vec::new();
+        for symbol in local_template_candidates(&expanded, name, expanded_line as u32 + 1) {
+            let Some(origin) = origins.get(symbol.line as usize - 1) else {
+                continue;
+            };
+            let Some(origin_file) = origin.file.as_deref() else {
+                continue;
+            };
+            let original = Path::new(origin_file);
+            let canonical = lookup
+                .canonicalize(original)
+                .unwrap_or_else(|_| original.to_path_buf());
+            let location = json!({
+                "uri": path_to_file_uri(&canonical),
+                "range": lsp_range(origin.line, symbol.col_start - 1..symbol.col_end - 1),
+            });
+            if !locations.contains(&location) {
+                locations.push(location);
+            }
+        }
+        locations
     }
 
     fn source_import_item_at(

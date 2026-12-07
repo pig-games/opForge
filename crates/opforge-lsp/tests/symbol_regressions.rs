@@ -262,3 +262,69 @@ Toolbar .macro InstructionList children
     );
     client.shutdown();
 }
+
+#[test]
+fn included_macro_definitions_follow_preprocessor_defines_and_open_buffers() {
+    let workspace = Workspace::new();
+    fs::create_dir(workspace.0.join("src")).unwrap();
+    fs::create_dir(workspace.0.join("debug")).unwrap();
+    let main = workspace.file(
+        "src/main.asm",
+        ".module app\n.namespace Trace\n.include \"../debug/select.i\"\n    .TRACK 1\n.endnamespace\n    .Trace.TRACK 2\n.endmodule\n.include \"missing.i\"\n",
+    );
+    let selector = workspace.file(
+        "debug/select.i",
+        ".ifdef FEATURE\nTRACK .macro value\n    .byte .value\n.endmacro\n.else\n.include \"noop.i\"\n.endif\n",
+    );
+    let noop = workspace.file("debug/noop.i", "Track .macro value\n.endmacro\n");
+    let mut client = workspace.client();
+    let uri = open(&mut client, &main);
+    let noop_uri = path_to_file_uri(&noop);
+    let selector_uri = path_to_file_uri(&selector);
+
+    for position in [start(3, 7), start(5, 14)] {
+        let definitions = client.request(
+            "textDocument/definition",
+            json!({
+                "textDocument": {"uri": uri}, "position": position,
+            }),
+        );
+        assert_eq!(definitions.as_array().unwrap().len(), 1, "{definitions}");
+        assert_eq!(definitions[0]["uri"], noop_uri);
+        assert_eq!(definitions[0]["range"]["start"], start(0, 0));
+    }
+
+    open(&mut client, &noop);
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": noop_uri, "version": 2},
+            "contentChanges": [{"text": "; Unsaved header\nTrack .macro value\n.endmacro\n"}],
+        }),
+    );
+    let definitions = client.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri}, "position": start(3, 7),
+        }),
+    );
+    assert_eq!(definitions[0]["uri"], noop_uri);
+    assert_eq!(definitions[0]["range"]["start"], start(1, 0));
+
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({
+            "settings": {"opforgeLsp": {"defines": ["FEATURE"]}},
+        }),
+    );
+    let definitions = client.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri}, "position": start(5, 14),
+        }),
+    );
+    assert_eq!(definitions.as_array().unwrap().len(), 1, "{definitions}");
+    assert_eq!(definitions[0]["uri"], selector_uri);
+    assert_eq!(definitions[0]["range"]["start"], start(1, 0));
+    client.shutdown();
+}

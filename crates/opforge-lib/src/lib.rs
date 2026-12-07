@@ -372,7 +372,7 @@ pub mod opcore {
     /// ```
     pub use ::opcore::expr::EvalError;
     pub use ::opcore::expression::expr_text;
-    pub use ::opcore::macro_processor::{MacroError, MacroProcessor};
+    pub use ::opcore::macro_processor::{split_macro_arguments, MacroError, MacroProcessor};
     pub use ::opcore::parser::{AssignOp, Expr, Label, LineAst, ParseError, UseItem};
     pub use ::opcore::preprocess::{
         parse_incbin_target_from_source_line, parse_include_target_from_source_line,
@@ -381,6 +381,7 @@ pub mod opcore {
     pub use ::opcore::services::{
         parse_expression, parse_expression_tokens, tokenize_line, TokenizedLine,
     };
+    pub use ::opcore::text_utils::split_comment;
     pub use ::opcore::tokenizer::{Span, Token, TokenKind, TokenizeError, Tokenizer};
     pub use ::opcore::{CoreError, CoreErrorKind, LineParseError, ModuleItemError};
 

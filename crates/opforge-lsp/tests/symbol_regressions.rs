@@ -419,3 +419,184 @@ release .block
 
     client.shutdown();
 }
+
+#[test]
+fn completions_replace_dotted_tokens_and_only_the_field_of_a_member_access() {
+    let workspace = Workspace::new();
+    workspace.file("library.asm", ".module library\nLimit = 12\n.endmodule\n");
+    let source = "\
+.cpu 68000
+.use library as lib
+Pair .struct
+Pointer .long ?
+.endstruct
+    move.¦
+    .byte \"🙂\", lib.Li¦
+    move.l Pair.Poi¦XYZ(a0), d0
+";
+    let path = workspace.file("ranges.asm", &source.replace('¦', ""));
+    let mut client = workspace.client();
+    let uri = open(&mut client, &path);
+    for (number, label, old_text) in [
+        (5, "move.l", "move."),
+        (6, "lib.Limit", "lib.Li"),
+        (7, "Pointer", "PoiXYZ"),
+    ] {
+        let line = source.lines().nth(number).unwrap();
+        let (before, _) = line.split_once('¦').unwrap();
+        let line = line.replace('¦', "");
+        let byte_start = line.find(old_text).unwrap();
+        let col = line[..byte_start].encode_utf16().count() as u32;
+        let edit = client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri},
+                "position": start(number as u32, before.encode_utf16().count() as u32)}),
+        );
+        let item = edit
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == label)
+            .unwrap_or_else(|| panic!("missing {label} in {edit}"));
+        assert_eq!(
+            item["textEdit"],
+            json!({
+                "newText":label, "range":{"start":start(number as u32,col),
+                "end":start(number as u32,col + old_text.len() as u32)}
+            })
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
+fn macro_completions_use_active_includes_call_syntax_and_binding_scope() {
+    let workspace = Workspace::new();
+    workspace.file(
+        "library.asm",
+        ".module library\nPublicTemplate .segment value\n    .byte .value\n.ends\n.endmodule\n",
+    );
+    workspace.file(
+        "trace.i",
+        "\
+.ifdef TRACE
+TraceDebug .macro
+.endmacro
+.else
+TraceNoop .macro
+.endmacro
+.endif
+",
+    );
+    let source = "\
+.module completion.app
+.cpu 68000
+.use library as lib
+.use library (PublicTemplate as EmitPublic)
+.include \"trace.i\"
+Button .macro title, handler=2
+.endmacro
+.macro Panel(title=\"a,b;c\", InstructionList children)
+    .var toolbar
+    .let immutable = .children
+    .for child  in   .immutable
+        .assign too¦
+        .assign imm¦
+        .byte .child.t¦
+        .splice .tit¦
+    .endfor
+    .guardlet primary = .toolbar
+        .splice .pri¦
+    .endguard
+    .splice .pri¦
+    .iflet footer = .toolbar
+        .splice .foo¦
+    .endif
+    .splice .foo¦
+.endmacro
+    .Pa¦
+    .Trace¦
+    .lib.Publ¦
+    .EmitP¦
+    .Panel children=.But¦
+    .Button \"x,y\", hand¦
+    .Button handler=1, hand¦
+    .Panel(chi¦
+.endmodule
+.module completion.other
+    .lib.Publ¦
+.endmodule
+";
+    let path = workspace.file("macros.asm", &source.replace('¦', ""));
+    let mut client = workspace.client();
+    let uri = open(&mut client, &path);
+    let probes: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(line, text)| {
+            let (before, _) = text.split_once('¦')?;
+            Some(start(line as u32, before.encode_utf16().count() as u32))
+        })
+        .collect();
+    let request = |client: &mut LspTestClient, position: &Value| {
+        client.request(
+            "textDocument/completion",
+            json!({"textDocument": {"uri": uri}, "position": position}),
+        )
+    };
+    let expectations: &[(&[&str], &[&str])] = &[
+        (&["toolbar"], &[]),
+        (&[], &["immutable"]),
+        (&["text"], &["mnemonic"]),
+        (&[], &[".title"]),
+        (&[], &[".primary", ".priv"]),
+        (&[".primary"], &[".priv"]),
+        (&[".footer"], &[]),
+        (&[], &[".footer"]),
+        (&[".Panel"], &[]),
+        (&[".TraceNoop"], &[".TraceDebug"]),
+        (&[".lib.PublicTemplate"], &[]),
+        (&[".EmitPublic"], &[]),
+        (&[".Button"], &[]),
+        (&["handler="], &["title=", "handler"]),
+        (&[], &["handler=", "handler"]),
+        (&["children="], &[]),
+        (&[], &[".lib.PublicTemplate"]),
+    ];
+    assert_eq!(probes.len(), expectations.len());
+    for (position, (expected, absent)) in probes.iter().zip(expectations) {
+        let items = request(&mut client, position);
+        let labels: Vec<_> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        for label in *expected {
+            assert!(
+                labels.contains(label),
+                "{position} missing {label}: {labels:?}"
+            );
+        }
+        for label in *absent {
+            assert!(
+                !labels.contains(label),
+                "{position} unexpectedly suggested {label}: {labels:?}"
+            );
+        }
+    }
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings":{"opforgeLsp":{"defines":["TRACE"]}}}),
+    );
+    let items = request(&mut client, &probes[9]);
+    let labels: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert!(labels.contains(&".TraceDebug"), "{labels:?}");
+    assert!(!labels.contains(&".TraceNoop"), "{labels:?}");
+    client.shutdown();
+}

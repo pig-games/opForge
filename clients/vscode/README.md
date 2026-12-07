@@ -41,7 +41,11 @@ directives, macros, labels, literals and comments. The grammar works
 as soon as a file opens. The file's language mode is shown in the status bar.
 
 Completion follows the active `.cpu` and includes shared assembler directives
-such as `.byte`, `.match`, and `.splice`. Hover and Go to Definition work on
+such as `.byte`, `.match`, and `.splice`. Completion offers local, imported,
+and active included macros and segments at call sites. In a macro body, it
+offers visible macro parameters and capture bindings, node properties, and
+mutable targets for `.assign`. At a call, it offers unused named arguments.
+Hover and Go to Definition work on
 dot-prefixed macro and segment calls, including a macro passed as an inline
 captured instruction. For included declarations, both follow the active
 preprocessor branches using `opforgeLsp.defines`. Hover shows the declaration

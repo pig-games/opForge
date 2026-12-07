@@ -17,9 +17,9 @@ use crate::lsp::workspace_index::{
     local_definition_candidates, local_template_candidates, IndexedSymbol,
 };
 
-struct SymbolToken<'a> {
-    text: &'a str,
-    bytes: Range<usize>,
+pub(super) struct SymbolToken<'a> {
+    pub(super) text: &'a str,
+    pub(super) bytes: Range<usize>,
 }
 
 impl SymbolToken<'_> {
@@ -538,7 +538,7 @@ impl LspSession {
         Vec::new()
     }
 
-    fn template_symbols(
+    pub(super) fn template_symbols(
         &self,
         doc: &DocumentState,
         line: u32,
@@ -579,11 +579,24 @@ impl LspSession {
                     .strip_prefix('.')
                     .is_some_and(|directive| directive.eq_ignore_ascii_case(name))
             });
-        if is_directive
-            || !doc
-                .lines
-                .iter()
-                .any(|line| parse_include_target_from_source_line(line).is_some())
+        if is_directive {
+            return Vec::new();
+        }
+        self.expanded_symbols(doc, request_line, |expanded, line| {
+            local_template_candidates(expanded, name, line)
+        })
+    }
+
+    pub(super) fn expanded_symbols(
+        &self,
+        doc: &DocumentState,
+        request_line: u32,
+        collect: impl FnOnce(&DocumentState, u32) -> Vec<SymbolDecl>,
+    ) -> Vec<IndexedSymbol> {
+        if !doc
+            .lines
+            .iter()
+            .any(|line| parse_include_target_from_source_line(line).is_some())
         {
             return Vec::new();
         }
@@ -622,7 +635,7 @@ impl LspSession {
             preprocessor.lines().join("\n"),
         );
         expanded.refresh_derived_state(self.context.registry());
-        local_template_candidates(&expanded, name, expanded_line as u32 + 1)
+        collect(&expanded, expanded_line as u32 + 1)
             .into_iter()
             .filter_map(|mut decl| {
                 let origin = origins.get(decl.line as usize - 1)?;
@@ -722,7 +735,7 @@ impl LspSession {
         None
     }
 
-    fn document_for_uri(&self, uri: &str) -> Option<Cow<'_, DocumentState>> {
+    pub(super) fn document_for_uri(&self, uri: &str) -> Option<Cow<'_, DocumentState>> {
         self.load_document(uri, |_| true)
     }
 
@@ -757,7 +770,7 @@ fn is_macro_binding(symbol: &SymbolDecl) -> bool {
             .any(|part| part.starts_with("macro:"))
 }
 
-fn indexed_decl(uri: String, decl: &SymbolDecl) -> IndexedSymbol {
+pub(super) fn indexed_decl(uri: String, decl: &SymbolDecl) -> IndexedSymbol {
     IndexedSymbol {
         name: decl.name.clone(),
         kind: decl.kind.clone(),
@@ -820,7 +833,7 @@ fn symbol_token_at(source: &str, cursor: usize) -> Option<SymbolToken<'_>> {
     })
 }
 
-fn statement_opcode(source: &str, line: u32) -> Option<SymbolToken<'_>> {
+pub(super) fn statement_opcode(source: &str, line: u32) -> Option<SymbolToken<'_>> {
     let mut tokens = symbol_tokens(source);
     let first = tokens.next()?;
     if first.text.starts_with('.') && source[..first.bytes.start].trim().is_empty() {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::lsp::code_actions::quick_fix_actions;
-use crate::lsp::completion::{completion_items, CompletionRequestContext};
+use crate::lsp::completion::{completion_items, dedup_items, CompletionRequestContext};
 use crate::lsp::config::LspConfig;
 use crate::lsp::diagnostics::{dedup_diagnostics, diagnostics_for_uri};
 use crate::lsp::document_state::{DocumentState, UseImportDecl};
@@ -32,6 +32,7 @@ use libopforge::registry::{
     CpuType,
 };
 
+mod completion_requests;
 mod symbol_requests;
 
 static OVERLAY_DIR_SEQUENCE: AtomicUsize = AtomicUsize::new(1);
@@ -374,29 +375,44 @@ impl LspSession {
             return Value::Array(Vec::new());
         };
         let prefix = line_text.map_or("", |text| token_prefix_at_byte(text, cursor));
-        let directive_columns = line_text.filter(|_| prefix.starts_with('.')).map(|text| {
-            let column = text[..cursor].encode_utf16().count();
-            let suffix_len = text[cursor..]
-                .chars()
-                .take_while(|ch| is_symbol_char(*ch))
-                .count();
-            column - prefix.len()..column + suffix_len
+        let columns = line_text.map_or(0..0, |text| {
+            let end = cursor
+                + text[cursor..]
+                    .chars()
+                    .take_while(|ch| is_symbol_char(*ch))
+                    .count();
+            utf16_columns(text, cursor - prefix.len()..end)
         });
         let member_ctx = line_text.and_then(|text| member_completion_context(text, cursor));
-        Value::Array(completion_items(
+        let member_columns = line_text
+            .zip(member_ctx.as_ref())
+            .map(|(text, member)| utf16_columns(text, member.field_bytes.clone()));
+        let context = CompletionRequestContext {
+            config: &self.config,
+            current_uri: uri,
+            cursor_line: line + 1,
+            prefix,
+            columns,
+            member_columns,
+            member_ctx: member_ctx.as_ref(),
+        };
+        let specialized = doc
+            .zip(line_text)
+            .map_or_else(Default::default, |(doc, source)| {
+                self.macro_completion_items(doc, source, cursor, &context)
+            });
+        if specialized.exclusive {
+            return Value::Array(specialized.items);
+        }
+        let mut items = specialized.items;
+        items.extend(completion_items(
             self.context.snapshot(),
             &self.workspace_index,
             doc,
             cpu,
-            CompletionRequestContext {
-                config: &self.config,
-                current_uri: uri,
-                cursor_line: line + 1,
-                prefix,
-                directive_columns,
-                member_ctx: member_ctx.as_ref(),
-            },
-        ))
+            context,
+        ));
+        Value::Array(dedup_items(items))
     }
 
     fn handle_document_symbol(&self, params: &Value) -> Value {
@@ -1452,6 +1468,11 @@ fn byte_index_at_utf16_column(line: &str, mut column: usize) -> usize {
         column -= width;
     }
     line.len()
+}
+
+fn utf16_columns(line: &str, bytes: Range<usize>) -> Range<u32> {
+    let start = line[..bytes.start].encode_utf16().count() as u32;
+    start..start + line[bytes].encode_utf16().count() as u32
 }
 
 fn token_prefix_at_byte(line: &str, cursor: usize) -> &str {

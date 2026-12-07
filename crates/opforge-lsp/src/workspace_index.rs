@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Erik van der Tier
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -312,11 +313,9 @@ impl WorkspaceIndex {
         config: &LspConfig,
         current_uri: &str,
         current_doc: Option<&DocumentState>,
+        request_line: u32,
         prefix: &str,
     ) -> Vec<ImportedCompletionSymbol> {
-        if prefix.is_empty() {
-            return Vec::new();
-        }
         let imports = self.imports_for_context(current_uri, current_doc);
         if imports.is_empty() {
             return Vec::new();
@@ -324,8 +323,15 @@ impl WorkspaceIndex {
         let (qualifier, leaf_prefix) = split_qualified_prefix(prefix);
         let leaf_prefix_lower = leaf_prefix.to_ascii_lowercase();
         let mut out = Vec::new();
+        let scope = current_doc.map_or_else(String::new, |doc| {
+            crate::lsp::document_state::scope_path_at_line(doc, request_line)
+        });
+        let module = scope.split(" / ").find_map(|part| part.strip_prefix("module:"));
 
         for import in imports {
+            if import.owner_module.as_deref() != module {
+                continue;
+            }
             if let Some(qualified) = qualifier {
                 if !import_matches_qualifier(import, qualified) {
                     continue;
@@ -857,7 +863,7 @@ pub fn local_definition_candidates(
     word: &str,
     request_line: u32,
 ) -> Vec<SymbolDecl> {
-    local_candidates(doc, word, request_line, false, |symbol| {
+    local_candidates(doc, word, request_line, false, NameMatch::Exact, |symbol| {
         Some(Cow::Borrowed(symbol.scope_path.as_str()))
     })
 }
@@ -867,9 +873,56 @@ pub(crate) fn local_template_candidates(
     word: &str,
     request_line: u32,
 ) -> Vec<SymbolDecl> {
-    local_candidates(doc, word, request_line, true, |symbol| {
+    local_candidates(doc, word, request_line, true, NameMatch::Exact, |symbol| {
         (symbol.kind == SymbolKind::Macro).then(|| Cow::Owned(template_scope(&symbol.scope_path)))
     })
+}
+
+pub(super) fn local_templates_starting_with(
+    doc: &DocumentState,
+    prefix: &str,
+    request_line: u32,
+) -> Vec<SymbolDecl> {
+    local_candidates(
+        doc,
+        prefix,
+        request_line,
+        true,
+        NameMatch::Prefix,
+        |symbol| {
+            (symbol.kind == SymbolKind::Macro)
+                .then(|| Cow::Owned(template_scope(&symbol.scope_path)))
+        },
+    )
+}
+
+pub(super) fn local_symbols_starting_with(
+    doc: &DocumentState,
+    prefix: &str,
+    request_line: u32,
+) -> Vec<SymbolDecl> {
+    local_candidates(
+        doc,
+        prefix,
+        request_line,
+        false,
+        NameMatch::Prefix,
+        |symbol| Some(Cow::Borrowed(symbol.scope_path.as_str())),
+    )
+}
+
+pub(super) fn scope_contains(scope: &str, enclosing: &str) -> bool {
+    enclosing.is_empty()
+        || scope == enclosing
+        || scope
+            .strip_prefix(enclosing)
+            .is_some_and(|tail| tail.starts_with(" / "))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameMatch {
+    Exact,
+    Prefix,
 }
 
 fn template_scope(path: &str) -> String {
@@ -884,6 +937,7 @@ fn local_candidates(
     word: &str,
     request_line: u32,
     templates: bool,
+    name_match: NameMatch,
     scope_of_symbol: impl Fn(&SymbolDecl) -> Option<Cow<'_, str>>,
 ) -> Vec<SymbolDecl> {
     let request_scope = crate::lsp::document_state::scope_path_at_line(doc, request_line);
@@ -901,15 +955,17 @@ fn local_candidates(
         .map_or((None, word.trim_start_matches('.')), |(qualifier, leaf)| {
             (Some(qualifier), leaf)
         });
+    let prefix = leaf.to_ascii_lowercase();
     let mut out: Vec<_> = doc
         .symbols
         .iter()
         .filter_map(|symbol| {
-            if !symbol
-                .name
-                .trim_start_matches('.')
-                .eq_ignore_ascii_case(leaf)
-            {
+            let name = symbol.name.trim_start_matches('.');
+            let matches = match name_match {
+                NameMatch::Exact => name.eq_ignore_ascii_case(leaf),
+                NameMatch::Prefix => name.to_ascii_lowercase().starts_with(&prefix),
+            };
+            if !matches {
                 return None;
             }
             let scope = scope_of_symbol(symbol)?;
@@ -925,21 +981,21 @@ fn local_candidates(
                         .as_deref()
                         .is_none_or(|module| Some(module) == request_module)
             } else {
-                scope.is_empty()
-                    || request_scope == scope
-                    || request_scope
-                        .strip_prefix(scope.as_ref())
-                        .is_some_and(|tail| tail.starts_with(" / "))
+                scope_contains(&request_scope, &scope)
             };
             visible.then_some((scope.len(), symbol))
         })
         .collect();
     // Lexically nearest scope shadows declarations in outer scopes.
-    if let Some(depth) = out.iter().map(|(depth, _)| *depth).max() {
+    if let Some(depth) = (name_match == NameMatch::Exact)
+        .then(|| out.iter().map(|(depth, _)| *depth).max())
+        .flatten()
+    {
         out.retain(|(candidate, _)| *candidate == depth);
     }
-    out.sort_by_key(|(_, symbol)| {
+    out.sort_by_key(|(depth, symbol)| {
         (
+            Reverse(*depth),
             definition_line_rank(symbol.line, request_line),
             symbol.line,
             symbol.col_start,

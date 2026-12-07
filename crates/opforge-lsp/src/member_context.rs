@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
+use std::ops::Range;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberLookupContext {
     pub base_symbol: String,
@@ -11,6 +13,7 @@ pub struct MemberLookupContext {
 pub struct MemberCompletionContext {
     pub base_symbol: String,
     pub field_prefix: String,
+    pub field_bytes: Range<usize>,
 }
 
 pub fn member_lookup_context(line: &str, character: usize) -> Option<MemberLookupContext> {
@@ -67,9 +70,14 @@ pub fn member_completion_context(line: &str, character: usize) -> Option<MemberC
         return None;
     }
     let base_symbol = parse_base_before_dot(line, dot_idx - 1)?;
+    let mut field_end = cursor;
+    while field_end < bytes.len() && is_member_field_char(bytes[field_end]) {
+        field_end += 1;
+    }
     Some(MemberCompletionContext {
         base_symbol,
         field_prefix,
+        field_bytes: field_start..field_end,
     })
 }
 

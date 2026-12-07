@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 
-use libopforge::opcore::{editor_parse_line, expr_text, AssignOp, Expr, Label, LineAst, UseItem};
+use libopforge::opcore::{
+    editor_parse_line, expr_text, split_comment, split_macro_arguments, AssignOp, Expr, Label,
+    LineAst, UseItem,
+};
 use libopforge::registry::{scan_cpu_transitions, AsmRegistry, CpuType};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,8 +221,14 @@ fn declaration_name_offset(line: &str, name: &str) -> Option<usize> {
     })
 }
 
-fn template_header(line: &str) -> Option<(String, usize, Vec<(String, usize)>)> {
-    let text = line.split(';').next()?.trim();
+pub(super) struct TemplateParameter {
+    pub name: String,
+    pub offset: usize,
+    pub instruction_list: bool,
+}
+
+pub(super) fn template_header(line: &str) -> Option<(String, usize, Vec<TemplateParameter>)> {
+    let text = split_comment(line).0.trim();
     let mut words = text.split_whitespace();
     let first = words.next()?;
     let (name, rest) = if first.eq_ignore_ascii_case(".macro")
@@ -243,32 +252,34 @@ fn template_header(line: &str) -> Option<(String, usize, Vec<(String, usize)>)> 
         (first.trim_end_matches(':'), text.split_once(directive)?.1)
     };
     let offset = name.as_ptr() as usize - line.as_ptr() as usize;
+    let rest = rest.trim();
+    let rest = rest
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(rest);
+    let mut parameter_offset = rest.as_ptr() as usize - line.as_ptr() as usize;
     let mut parameters = Vec::new();
-    for item in rest
-        .trim()
-        .trim_start_matches('(')
-        .trim_end_matches(')')
-        .split(',')
-    {
-        let parameter = item
-            .split('=')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .split_whitespace()
-            .last()
-            .unwrap_or_default();
+    for item in split_macro_arguments(rest) {
+        let lhs = item.split_once('=').map_or(item.as_str(), |(lhs, _)| lhs);
+        let mut words = lhs.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let typed_name = words.next();
+        let parameter = typed_name.unwrap_or(first);
         if !parameter.is_empty()
             && parameter
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
         {
-            let lhs = item.split('=').next().unwrap_or_default();
             if let Some(relative) = lhs.rfind(parameter) {
-                let offset = item.as_ptr() as usize - line.as_ptr() as usize + relative;
-                parameters.push((parameter.to_string(), offset));
+                parameters.push(TemplateParameter {
+                    name: parameter.to_owned(),
+                    offset: parameter_offset + relative,
+                    instruction_list: typed_name.is_some()
+                        && first.eq_ignore_ascii_case("InstructionList"),
+                });
             }
         }
+        parameter_offset += item.len() + 1;
     }
     Some((name.to_string(), offset, parameters))
 }
@@ -329,12 +340,12 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
             ));
             scope.macros.push(name);
             *line_scopes.last_mut().unwrap() = scope.path();
-            for (name, offset) in parameters {
+            for parameter in parameters {
                 symbols.push(build_symbol(
-                    name,
+                    parameter.name,
                     SymbolKind::Assignment,
                     line_num,
-                    offset as u32 + 1,
+                    parameter.offset as u32 + 1,
                     SymbolBuildMeta {
                         scope_path: scope.path(),
                         owner_module: scope.current_module(),

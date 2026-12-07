@@ -6,9 +6,9 @@ use std::ops::Range;
 use serde_json::{json, Value};
 
 use crate::lsp::config::LspConfig;
-use crate::lsp::document_state::DocumentState;
+use crate::lsp::document_state::{scope_path_at_line, DocumentState, SymbolKind};
 use crate::lsp::member_context::MemberCompletionContext;
-use crate::lsp::workspace_index::WorkspaceIndex;
+use crate::lsp::workspace_index::{local_symbols_starting_with, scope_contains, WorkspaceIndex};
 use libopforge::registry::{CapabilitySnapshot, CpuType};
 
 pub struct CompletionRequestContext<'a> {
@@ -16,7 +16,8 @@ pub struct CompletionRequestContext<'a> {
     pub current_uri: &'a str,
     pub cursor_line: u32,
     pub prefix: &'a str,
-    pub directive_columns: Option<Range<usize>>,
+    pub columns: Range<u32>,
+    pub member_columns: Option<Range<u32>>,
     pub member_ctx: Option<&'a MemberCompletionContext>,
 }
 
@@ -44,23 +45,11 @@ pub fn completion_items(
         if !prefix_lower.is_empty() && !directive.starts_with(&prefix_lower) {
             continue;
         }
-        let mut item = json!({
+        items.push(json!({
             "label": directive,
             "kind": 14,
             "detail": "directive",
-        });
-        if let Some(columns) = &ctx.directive_columns {
-            // The editor's default word range can exclude the directive's dot.
-            let line = ctx.cursor_line - 1;
-            item["textEdit"] = json!({
-                "newText": directive,
-                "range": {
-                    "start": {"line": line, "character": columns.start},
-                    "end": {"line": line, "character": columns.end},
-                },
-            });
-        }
-        items.push(item);
+        }));
     }
 
     for alias in &snapshot.cpu_name_aliases {
@@ -112,18 +101,27 @@ pub fn completion_items(
             {
                 continue;
             }
-            items.push(json!({
+            let mut item = json!({
                 "label": field.name,
                 "kind": 5,
                 "detail": format!("field of {}", field.owner_name),
                 "documentation": field.declaration,
-            }));
+            });
+            if let Some(columns) = &ctx.member_columns {
+                set_edit(&mut item, &field.name, ctx.cursor_line, columns.clone());
+            }
+            items.push(item);
         }
     }
 
     if let Some(doc) = doc {
+        let scope = scope_path_at_line(doc, ctx.cursor_line);
         for symbol in &doc.symbols {
-            if symbol.line > ctx.cursor_line {
+            if symbol.line > ctx.cursor_line
+                || (in_macro_scope(&symbol.scope_path)
+                    && (symbol.kind == SymbolKind::Assignment
+                        || !scope_contains(&scope, &symbol.scope_path)))
+            {
                 continue;
             }
             let lower = symbol.name.to_ascii_lowercase();
@@ -142,12 +140,33 @@ pub fn completion_items(
                 "documentation": symbol.declaration,
             }));
         }
+        if let Some((qualifier, _)) = ctx
+            .prefix
+            .rsplit_once('.')
+            .filter(|(head, _)| !head.is_empty())
+        {
+            for symbol in local_symbols_starting_with(doc, ctx.prefix, ctx.cursor_line) {
+                if symbol.kind == SymbolKind::Macro || in_macro_scope(&symbol.scope_path) {
+                    continue;
+                }
+                items.push(json!({
+                    "label": format!("{qualifier}.{}", symbol.name),
+                    "kind": 6,
+                    "detail": symbol.kind.as_str(),
+                    "documentation": symbol.declaration,
+                }));
+            }
+        }
     }
 
     if !ctx.prefix.is_empty() {
-        for imported in
-            workspace.imported_symbols_starting_with(ctx.config, ctx.current_uri, doc, ctx.prefix)
-        {
+        for imported in workspace.imported_symbols_starting_with(
+            ctx.config,
+            ctx.current_uri,
+            doc,
+            ctx.cursor_line,
+            ctx.prefix,
+        ) {
             let symbol = imported.origin;
             items.push(json!({
                 "label": imported.label,
@@ -163,6 +182,9 @@ pub fn completion_items(
         }
 
         for symbol in workspace.symbols_starting_with(ctx.prefix) {
+            if in_macro_scope(&symbol.scope_path) {
+                continue;
+            }
             items.push(json!({
                 "label": symbol.name,
                 "kind": 6,
@@ -177,7 +199,27 @@ pub fn completion_items(
         }
     }
 
-    dedup_items(items)
+    for item in &mut items {
+        if item.get("textEdit").is_none() {
+            let label = item["label"].as_str().unwrap_or_default().to_owned();
+            set_edit(item, &label, ctx.cursor_line, ctx.columns.clone());
+        }
+    }
+    items
+}
+
+pub(super) fn in_macro_scope(scope: &str) -> bool {
+    scope.split(" / ").any(|part| part.starts_with("macro:"))
+}
+
+pub(super) fn set_edit(item: &mut Value, text: &str, line: u32, columns: Range<u32>) {
+    item["textEdit"] = json!({
+        "newText": text,
+        "range": {
+            "start": {"line": line - 1, "character": columns.start},
+            "end": {"line": line - 1, "character": columns.end},
+        },
+    });
 }
 
 fn format_scope_hint(scope_path: &str) -> String {
@@ -188,7 +230,7 @@ fn format_scope_hint(scope_path: &str) -> String {
     }
 }
 
-fn dedup_items(items: Vec<Value>) -> Vec<Value> {
+pub(super) fn dedup_items(items: Vec<Value>) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for item in items {
@@ -221,7 +263,8 @@ mod tests {
                 current_uri: "file:///completion.asm",
                 cursor_line: 2,
                 prefix,
-                directive_columns: prefix.starts_with('.').then_some(4..4 + prefix.len()),
+                columns: 4..4 + prefix.len() as u32,
+                member_columns: None,
                 member_ctx: None,
             },
         )

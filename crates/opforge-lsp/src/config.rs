@@ -49,8 +49,12 @@ impl LspConfig {
         if let Some(defines) = read_string_array(root.get("defines")) {
             self.defines = defines;
         }
-        if let Some(cpu) = read_optional_string(root.get("defaultCpu")) {
-            self.default_cpu = cpu;
+        if let Some(cpu) = root.get("defaultCpu") {
+            self.default_cpu = cpu
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
         }
         if let Some(validation) = root.get("validation") {
             if let Some(ms) = validation.get("debounceMs").and_then(Value::as_u64) {
@@ -71,8 +75,4 @@ fn read_string_array(value: Option<&Value>) -> Option<Vec<String>> {
             .map(ToString::to_string)
             .collect()
     })
-}
-
-fn read_optional_string(value: Option<&Value>) -> Option<Option<String>> {
-    value.map(|v| v.as_str().map(ToString::to_string))
 }

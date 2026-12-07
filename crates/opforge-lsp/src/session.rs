@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -15,7 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::lsp::code_actions::quick_fix_actions;
 use crate::lsp::completion::{completion_items, CompletionRequestContext};
 use crate::lsp::config::LspConfig;
-use crate::lsp::definition::definition_locations;
+use crate::lsp::definition::{definition_locations, macro_definition_locations};
 use crate::lsp::diagnostics::{dedup_diagnostics, diagnostics_for_uri};
 use crate::lsp::document_state::{DocumentState, UseImportDecl};
 use crate::lsp::document_symbols::document_symbols;
@@ -25,7 +26,8 @@ use crate::lsp::validation_runner::{run_validation, ValidationDiagnostic};
 use crate::lsp::workspace_index::{IndexedSymbol, WorkspaceIndex};
 use libopforge::io::{MemorySourceProvider, SourceProvider};
 use libopforge::opcore::{
-    parse_incbin_target_from_source_line, parse_include_target_from_source_line,
+    editor_parse_line, parse_incbin_target_from_source_line, parse_include_target_from_source_line,
+    LineAst, TokenKind, Tokenizer,
 };
 use libopforge::registry::{
     default_asm_registry, default_cpu, resolve_cpu_for_line, AsmRegistry, AsmRegistryContext,
@@ -361,12 +363,22 @@ impl LspSession {
             .unwrap_or(0) as usize;
         let doc = self.documents.get(uri);
         let cpu = self.resolve_cpu_for_request(doc, line + 1);
-        let line_text = doc.and_then(|state| state.lines.get(line as usize));
-        let prefix = line_text
-            .map(|line_value| token_prefix_at(line_value, character))
-            .unwrap_or_default();
-        let member_ctx =
-            line_text.and_then(|line_value| member_completion_context(line_value, character));
+        let line_text = doc
+            .and_then(|state| state.lines.get(line as usize))
+            .map(String::as_str);
+        let Some(cursor) = line_text.map_or(Some(0), |text| code_cursor_at(text, character)) else {
+            return Value::Array(Vec::new());
+        };
+        let prefix = line_text.map_or("", |text| token_prefix_at_byte(text, cursor));
+        let directive_columns = line_text.filter(|_| prefix.starts_with('.')).map(|text| {
+            let column = text[..cursor].encode_utf16().count();
+            let suffix_len = text[cursor..]
+                .chars()
+                .take_while(|ch| is_symbol_char(*ch))
+                .count();
+            column - prefix.len()..column + suffix_len
+        });
+        let member_ctx = line_text.and_then(|text| member_completion_context(text, cursor));
         Value::Array(completion_items(
             self.context.snapshot(),
             &self.workspace_index,
@@ -376,7 +388,8 @@ impl LspSession {
                 config: &self.config,
                 current_uri: uri,
                 cursor_line: line + 1,
-                prefix: prefix.as_str(),
+                prefix,
+                directive_columns,
                 member_ctx: member_ctx.as_ref(),
             },
         ))
@@ -402,12 +415,14 @@ impl LspSession {
             .unwrap_or(0) as usize;
         let doc = self.documents.get(uri);
         let cpu = self.resolve_cpu_for_request(doc, line + 1);
-        let line_text = doc.and_then(|state| state.lines.get(line as usize));
-        let word = line_text
-            .map(|line_value| token_word_at(line_value, character))
-            .unwrap_or_default();
-        let member_ctx =
-            line_text.and_then(|line_value| member_lookup_context(line_value, character));
+        let Some((line_text, cursor)) = doc
+            .and_then(|state| state.lines.get(line as usize))
+            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
+        else {
+            return Value::Null;
+        };
+        let word = token_word_at(line_text, cursor);
+        let member_ctx = member_lookup_context(line_text, cursor);
         hover_response(
             self.context.snapshot(),
             &self.workspace_index,
@@ -443,12 +458,28 @@ impl LspSession {
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize;
         let doc = self.documents.get(uri);
-        let line_text = doc.and_then(|state| state.lines.get(line));
-        let word = line_text
-            .map(|line_value| token_word_at(line_value, character))
-            .unwrap_or_default();
-        let member_ctx =
-            line_text.and_then(|line_value| member_lookup_context(line_value, character));
+        let Some((line_text, cursor)) = doc
+            .and_then(|state| state.lines.get(line))
+            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
+        else {
+            return Value::Array(Vec::new());
+        };
+        let word = token_word_at(line_text, cursor);
+        let request_line = (line + 1) as u32;
+        if let Some(name) = macro_call_name_at(line_text, cursor, &word, request_line) {
+            let locations = macro_definition_locations(
+                &self.config,
+                &self.workspace_index,
+                doc,
+                uri,
+                request_line,
+                name,
+            );
+            if !locations.is_empty() {
+                return Value::Array(locations);
+            }
+        }
+        let member_ctx = member_lookup_context(line_text, cursor);
         Value::Array(definition_locations(
             &self.config,
             &self.workspace_index,
@@ -505,12 +536,14 @@ impl LspSession {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let doc = self.documents.get(uri);
-        let line_text = doc.and_then(|state| state.lines.get(line));
-        let word = line_text
-            .map(|line_value| token_word_at(line_value, character))
-            .unwrap_or_default();
-        let member_ctx =
-            line_text.and_then(|line_value| member_lookup_context(line_value, character));
+        let Some((line_text, cursor)) = doc
+            .and_then(|state| state.lines.get(line))
+            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
+        else {
+            return Value::Array(Vec::new());
+        };
+        let word = token_word_at(line_text, cursor);
+        let member_ctx = member_lookup_context(line_text, cursor);
         if word.is_empty() {
             return Value::Array(Vec::new());
         }
@@ -587,7 +620,8 @@ impl LspSession {
         else {
             return Value::Null;
         };
-        let Some((start_col, end_col, _)) = token_span_at(line_text, character) else {
+        let cursor = byte_index_at_utf16_column(line_text, character);
+        let Some((start_col, end_col, _)) = token_span_at(line_text, cursor) else {
             return Value::Null;
         };
         let (rename_start, rename_end, placeholder) =
@@ -650,11 +684,12 @@ impl LspSession {
     ) -> Option<(IndexedSymbol, String, &str)> {
         let doc = self.documents.get(uri)?;
         let line_text = doc.lines.get(line)?;
-        let word = token_word_at(line_text, character);
+        let cursor = code_cursor_at(line_text, character)?;
+        let word = token_word_at(line_text, cursor);
         if word.is_empty() {
             return None;
         }
-        let member_ctx = member_lookup_context(line_text, character);
+        let member_ctx = member_lookup_context(line_text, cursor);
         let defs = definition_locations(
             &self.config,
             &self.workspace_index,
@@ -1864,15 +1899,88 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-fn token_prefix_at(line: &str, char_index: usize) -> String {
-    let mut idx = char_index.min(line.len());
-    let bytes = line.as_bytes();
-    while idx > 0 && is_symbol_char(bytes[idx - 1] as char) {
-        idx -= 1;
+fn code_cursor_at(line: &str, character: usize) -> Option<usize> {
+    let cursor = byte_index_at_utf16_column(line, character);
+    (!non_code_ranges(line)
+        .iter()
+        .any(|range| range.contains(&cursor)))
+    .then_some(cursor)
+}
+
+fn non_code_ranges(line: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    if !line.bytes().any(|byte| matches!(byte, b'"' | b'\'' | b';')) {
+        return ranges;
     }
-    line.get(idx..char_index.min(line.len()))
-        .unwrap_or_default()
-        .to_string()
+    let mut tokenizer = Tokenizer::new(line, 1);
+    loop {
+        match tokenizer.next_token() {
+            Ok(token) => {
+                let start = token.span.col_start - 1;
+                match token.kind {
+                    TokenKind::String(_) => ranges.push(start..token.span.col_end - 1),
+                    TokenKind::End => {
+                        if start < line.len() {
+                            ranges.push(start..line.len() + 1);
+                        }
+                        return ranges;
+                    }
+                    _ => {}
+                }
+            }
+            Err(error) => {
+                // Incomplete quoted text can extend through the end of the line.
+                ranges.push(error.span.col_start.saturating_sub(1)..line.len() + 1);
+                return ranges;
+            }
+        }
+    }
+}
+
+fn macro_call_name_at<'a>(
+    line: &str,
+    cursor: usize,
+    word: &'a str,
+    line_num: u32,
+) -> Option<&'a str> {
+    let name = word.strip_prefix('.').filter(|name| !name.is_empty())?;
+    let before = line[..cursor - token_prefix_at_byte(line, cursor).len()].trim();
+    if before.is_empty() {
+        return Some(name);
+    }
+
+    // A caller can place an optional label before the invocation.
+    let LineAst::Statement(statement) = editor_parse_line(line, line_num).ok()? else {
+        return None;
+    };
+    let label = statement.label?;
+    let before = before.strip_suffix(':').unwrap_or(before).trim_end();
+    (before.eq_ignore_ascii_case(&label.name)
+        && statement
+            .mnemonic
+            .as_deref()
+            .is_some_and(|mnemonic| mnemonic.eq_ignore_ascii_case(word)))
+    .then_some(name)
+}
+
+fn byte_index_at_utf16_column(line: &str, mut column: usize) -> usize {
+    for (index, ch) in line.char_indices() {
+        let width = ch.len_utf16();
+        if column < width {
+            return index;
+        }
+        column -= width;
+    }
+    line.len()
+}
+
+fn token_prefix_at_byte(line: &str, cursor: usize) -> &str {
+    let mut start = cursor;
+    let bytes = line.as_bytes();
+    while start > 0 && is_symbol_char(bytes[start - 1] as char) {
+        start -= 1;
+    }
+    &line[start..cursor]
 }
 
 fn token_word_at(line: &str, char_index: usize) -> String {
@@ -1922,10 +2030,12 @@ fn qualified_import_includes_symbol(
 
 fn symbol_token_spans(line: &str) -> Vec<(u32, u32, String)> {
     let bytes = line.as_bytes();
+    let non_code = non_code_ranges(line);
     let mut out = Vec::new();
     let mut idx = 0usize;
     while idx < bytes.len() {
-        if !is_symbol_char(bytes[idx] as char) {
+        if !is_symbol_char(bytes[idx] as char) || non_code.iter().any(|range| range.contains(&idx))
+        {
             idx += 1;
             continue;
         }

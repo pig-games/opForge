@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
+use std::ops::Range;
+
 use serde_json::{json, Value};
 
 use crate::lsp::config::LspConfig;
@@ -14,6 +16,7 @@ pub struct CompletionRequestContext<'a> {
     pub current_uri: &'a str,
     pub cursor_line: u32,
     pub prefix: &'a str,
+    pub directive_columns: Option<Range<usize>>,
     pub member_ctx: Option<&'a MemberCompletionContext>,
 }
 
@@ -31,11 +34,23 @@ pub fn completion_items(
         if !prefix_lower.is_empty() && !directive.starts_with(&prefix_lower) {
             continue;
         }
-        items.push(json!({
+        let mut item = json!({
             "label": directive,
             "kind": 14,
             "detail": "directive",
-        }));
+        });
+        if let Some(columns) = &ctx.directive_columns {
+            // The editor's default word range can exclude the directive's dot.
+            let line = ctx.cursor_line - 1;
+            item["textEdit"] = json!({
+                "newText": directive,
+                "range": {
+                    "start": {"line": line, "character": columns.start},
+                    "end": {"line": line, "character": columns.end},
+                },
+            });
+        }
+        items.push(item);
     }
 
     for alias in &snapshot.cpu_name_aliases {

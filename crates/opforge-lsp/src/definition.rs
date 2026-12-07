@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use crate::lsp::config::LspConfig;
-use crate::lsp::document_state::DocumentState;
+use crate::lsp::document_state::{DocumentState, SymbolKind};
 use crate::lsp::member_context::MemberLookupContext;
 use crate::lsp::workspace_index::{
     local_definition_candidates, resolve_module_target, WorkspaceIndex,
@@ -58,34 +58,31 @@ pub fn definition_locations(
 
     if let Some(doc) = doc {
         for symbol in local_definition_candidates(doc, word, request_line) {
-            out.push(json!({
-                "uri": doc.uri,
-                "range": {
-                    "start": {"line": symbol.line.saturating_sub(1), "character": symbol.col_start.saturating_sub(1)},
-                    "end": {"line": symbol.line.saturating_sub(1), "character": symbol.col_end.saturating_sub(1)},
-                }
-            }));
+            out.push(declaration_location(
+                &doc.uri,
+                symbol.line,
+                symbol.col_start,
+                symbol.col_end,
+            ));
         }
     }
 
     for symbol in workspace.imported_symbols_named(config, current_uri, doc, word) {
-        out.push(json!({
-            "uri": symbol.uri,
-            "range": {
-                "start": {"line": symbol.line.saturating_sub(1), "character": symbol.col_start.saturating_sub(1)},
-                "end": {"line": symbol.line.saturating_sub(1), "character": symbol.col_end.saturating_sub(1)},
-            }
-        }));
+        out.push(declaration_location(
+            &symbol.uri,
+            symbol.line,
+            symbol.col_start,
+            symbol.col_end,
+        ));
     }
 
     for symbol in workspace.symbols_named(word) {
-        out.push(json!({
-            "uri": symbol.uri,
-            "range": {
-                "start": {"line": symbol.line.saturating_sub(1), "character": symbol.col_start.saturating_sub(1)},
-                "end": {"line": symbol.line.saturating_sub(1), "character": symbol.col_end.saturating_sub(1)},
-            }
-        }));
+        out.push(declaration_location(
+            &symbol.uri,
+            symbol.line,
+            symbol.col_start,
+            symbol.col_end,
+        ));
     }
 
     for path in workspace.module_document_paths(word) {
@@ -113,6 +110,47 @@ pub fn definition_locations(
     }
 
     dedup_locations(out)
+}
+
+pub fn macro_definition_locations(
+    config: &LspConfig,
+    workspace: &WorkspaceIndex,
+    doc: Option<&DocumentState>,
+    current_uri: &str,
+    request_line: u32,
+    name: &str,
+) -> Vec<Value> {
+    let locals = doc
+        .into_iter()
+        .flat_map(|doc| local_definition_candidates(doc, name, request_line))
+        .filter(|symbol| symbol.kind == SymbolKind::Macro)
+        .map(|symbol| {
+            declaration_location(current_uri, symbol.line, symbol.col_start, symbol.col_end)
+        })
+        .collect::<Vec<_>>();
+    if !locals.is_empty() {
+        return dedup_locations(locals);
+    }
+    dedup_locations(
+        workspace
+            .imported_symbols_named(config, current_uri, doc, name)
+            .into_iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Macro)
+            .map(|symbol| {
+                declaration_location(&symbol.uri, symbol.line, symbol.col_start, symbol.col_end)
+            })
+            .collect(),
+    )
+}
+
+fn declaration_location(uri: &str, line: u32, start: u32, end: u32) -> Value {
+    json!({
+        "uri": uri,
+        "range": {
+            "start": {"line": line.saturating_sub(1), "character": start.saturating_sub(1)},
+            "end": {"line": line.saturating_sub(1), "character": end.saturating_sub(1)},
+        },
+    })
 }
 
 fn is_import_module_path(doc: Option<&DocumentState>, request_line: u32, word: &str) -> bool {

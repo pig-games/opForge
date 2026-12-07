@@ -268,9 +268,14 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                 let operands = &statement.operands;
                 let mnemonic_lower = mnemonic.as_ref().map(|value| value.to_ascii_lowercase());
                 if let Some(label) = label {
+                    let kind = if mnemonic_lower.as_deref() == Some(".macro") {
+                        SymbolKind::Macro
+                    } else {
+                        SymbolKind::Label
+                    };
                     symbols.push(build_symbol(
                         label.name.clone(),
-                        SymbolKind::Label,
+                        kind,
                         label.span.line,
                         label.span.col_start as u32,
                         base_meta.clone(),
@@ -299,7 +304,9 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                     }
                 }
                 if let Some(mnemonic) = mnemonic {
-                    if let Some(kind) = classify_directive_symbol_kind(mnemonic) {
+                    if let Some(kind) = classify_directive_symbol_kind(mnemonic)
+                        .filter(|kind| *kind != SymbolKind::Macro || label.is_none())
+                    {
                         symbols.push(build_symbol(
                             directive_symbol_name(mnemonic, statement_operand_name(&ast)),
                             kind,
@@ -698,11 +705,16 @@ fn apply_scope_transition(ast: &LineAst, scope: &mut ScopeState) {
             scope.namespaces.pop();
         }
         ".macro" => {
-            if let Some(name) = operand_name(&statement.operands) {
+            if let Some(name) = statement
+                .label
+                .as_ref()
+                .map(|label| label.name.clone())
+                .or_else(|| operand_name(&statement.operands))
+            {
                 scope.macros.push(name);
             }
         }
-        ".endmacro" => {
+        ".endmacro" | ".endm" => {
             scope.macros.pop();
         }
         ".section" | ".segment" => {

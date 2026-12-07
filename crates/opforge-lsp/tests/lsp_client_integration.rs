@@ -259,13 +259,13 @@ fn completion_offers_structured_macro_directives() {
                 "uri": uri,
                 "version": 1,
                 "languageId": "opforge",
-                "text": ".cpu 68000\nPane .macro InstructionList children\n    .gua\n    .spl\n.endmacro\n"
+                "text": ".cpu 68000\nPane .macro InstructionList children\n    .gua\n    .splicer\n.endmacro\n"
             }
         }),
     );
-    for (line, character, expected) in [
-        (2, 8, &[".guard", ".guardlet"][..]),
-        (3, 8, &[".splice"][..]),
+    for (line, character, end, expected) in [
+        (2, 8, 8, &[".guard", ".guardlet"][..]),
+        (3, 8, 12, &[".splice"][..]),
     ] {
         let result = client.request(
             "textDocument/completion",
@@ -276,13 +276,60 @@ fn completion_offers_structured_macro_directives() {
         );
         let items = result.as_array().expect("completion array");
         for directive in expected {
-            assert!(
-                items.iter().any(|item| item["label"] == *directive),
-                "missing {directive}: {items:?}"
+            let item = items
+                .iter()
+                .find(|item| item["label"] == *directive)
+                .unwrap_or_else(|| panic!("missing {directive}: {items:?}"));
+            assert_eq!(
+                item["textEdit"],
+                json!({
+                    "newText": directive,
+                    "range": {
+                        "start": {"line": line, "character": 4},
+                        "end": {"line": line, "character": end}
+                    }
+                })
             );
         }
     }
     client.shutdown();
+}
+
+#[test]
+fn blank_default_cpu_allows_source_validation() {
+    for default_cpu in ["", " \t "] {
+        let file = unique_temp_file("source-cpu.asm");
+        let text = ".cpu 68000\n.word lspMissingLabel\n";
+        write_text(&file, text);
+        let uri = path_to_file_uri(&file);
+        let mut client = LspTestClient::spawn().expect("spawn lsp");
+        let _ = client.initialize(json!({"opforgeLsp": {"defaultCpu": default_cpu}}));
+        client.notify("initialized", json!({}));
+        client.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": uri, "version": 1, "languageId": "opforge", "text": text
+                }
+            }),
+        );
+
+        let publish = wait_for_nonempty_publish(&mut client, &uri, Duration::from_secs(5));
+        assert!(
+            publish["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic["range"]["start"]["line"] == 1
+                        && diagnostic["message"].as_str().is_some_and(|message| {
+                            message.to_ascii_lowercase().contains("lspmissinglabel")
+                        })
+                }),
+            "expected missing symbol diagnostic with {default_cpu:?}: {publish}"
+        );
+        client.shutdown();
+    }
 }
 
 #[test]
@@ -1279,6 +1326,99 @@ fn config_change_revalidates_open_documents_without_followup_edit() {
         "config refresh should trigger one rerun"
     );
 
+    client.shutdown();
+}
+
+#[test]
+fn definition_resolves_the_editor_pane_macro_call() {
+    let source = include_str!("../../../examples/structured_ui/editor.asm");
+    let file = unique_temp_file("editor.asm");
+    write_text(&file, source);
+    let uri = path_to_file_uri(&file);
+    let mut client = LspTestClient::spawn().expect("spawn lsp");
+    let _ = client.initialize(json!({}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": uri, "version": 1, "languageId": "opforge", "text": source
+        }}),
+    );
+    let declaration = source
+        .lines()
+        .position(|line| line.starts_with("EditorPane .macro"))
+        .unwrap();
+    let (line, call) = source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.trim_start().starts_with(".EditorPane .title"))
+        .unwrap();
+    let definitions = client.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": call.find(".EditorPane").unwrap() + 3}
+        }),
+    );
+    assert_eq!(
+        definitions,
+        json!([{
+            "uri": uri,
+            "range": {
+                "start": {"line": declaration, "character": 0},
+                "end": {"line": declaration, "character": "EditorPane".len()}
+            }
+        }])
+    );
+    client.shutdown();
+}
+
+#[test]
+fn quoted_names_do_not_resolve_or_participate_in_rename() {
+    let file = unique_temp_file("quoted-symbol.asm");
+    let source = ".cpu 68000\nExample .const 42\n.byte Example\n.byte \"Example\", 'Example' ; Example\n.byte \"Example\n";
+    write_text(&file, source);
+    let uri = path_to_file_uri(&file);
+    let mut client = LspTestClient::spawn().expect("spawn lsp");
+    let _ = client.initialize(json!({}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": uri, "version": 1, "languageId": "opforge", "text": source
+        }}),
+    );
+    for (line, character) in [(3, 10), (3, 20), (4, 10)] {
+        let params = json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}
+        });
+        assert!(client
+            .request("textDocument/hover", params.clone())
+            .is_null());
+        assert_eq!(
+            client.request("textDocument/definition", params.clone()),
+            json!([])
+        );
+        assert!(client
+            .request("textDocument/prepareRename", params)
+            .is_null());
+    }
+    let edit = client.request(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": 2, "character": 8},
+            "newName": "Renamed"
+        }),
+    );
+    let edited_lines: Vec<_> = edit["changes"][&uri]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(edited_lines, [1, 2]);
     client.shutdown();
 }
 

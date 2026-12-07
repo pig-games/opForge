@@ -24,6 +24,8 @@ The extension forwards these settings to the language server:
 - `opforgeLsp.validation.debounceMs`
 - `opforgeLsp.validation.onSave`
 
+A blank or whitespace-only `opforgeLsp.defaultCpu` uses normal per-file CPU selection, including `.cpu` declarations.
+
 The extension itself can be pointed at a specific language-server binary with:
 
 - `opforgeLsp.serverPath`

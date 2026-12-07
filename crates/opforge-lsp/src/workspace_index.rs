@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -428,7 +429,9 @@ impl WorkspaceIndex {
             request_line,
             base_symbol,
         ) {
-            out.extend(self.struct_fields_for_type(current_uri, current_doc, &type_name));
+            let (owner_uri, type_name) = type_name;
+            let owner_doc = current_doc.filter(|doc| doc.uri == owner_uri);
+            out.extend(self.struct_fields_for_type(&owner_uri, owner_doc, &type_name));
         }
         dedup_member_fields(out)
     }
@@ -455,6 +458,9 @@ impl WorkspaceIndex {
             );
         }
 
+        if !out.is_empty() {
+            return out;
+        }
         for imported in self.imported_symbols_named(config, current_uri, current_doc, base_symbol) {
             if let Some(repeats) = self.repetition_structs_by_uri.get(&imported.uri) {
                 if let Some(repeat) =
@@ -463,21 +469,6 @@ impl WorkspaceIndex {
                     collect_member_fields_from_struct(
                         &mut out,
                         imported.uri.as_str(),
-                        &repeat.symbol_name,
-                        &repeat.fields,
-                    );
-                }
-            }
-        }
-
-        for symbol in self.symbols_named(base_symbol) {
-            if let Some(repeats) = self.repetition_structs_by_uri.get(&symbol.uri) {
-                if let Some(repeat) =
-                    find_repetition_struct_in_set(repeats, &symbol.name, request_line)
-                {
-                    collect_member_fields_from_struct(
-                        &mut out,
-                        symbol.uri.as_str(),
                         &repeat.symbol_name,
                         &repeat.fields,
                     );
@@ -495,13 +486,13 @@ impl WorkspaceIndex {
         current_doc: Option<&DocumentState>,
         request_line: u32,
         base_symbol: &str,
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         if let Some(typed) = find_typed_symbol_in_set(
             self.typed_symbols_for_context(current_uri, current_doc),
             base_symbol,
             request_line,
         ) {
-            return Some(typed.type_name.clone());
+            return Some((current_uri.to_string(), typed.type_name.clone()));
         }
 
         for imported in self.imported_symbols_named(config, current_uri, current_doc, base_symbol) {
@@ -514,18 +505,7 @@ impl WorkspaceIndex {
             else {
                 continue;
             };
-            return Some(typed.type_name.clone());
-        }
-
-        for symbol in self.symbols_named(base_symbol) {
-            let Some(typed) = self
-                .typed_symbols_by_uri
-                .get(&symbol.uri)
-                .and_then(|symbols| find_typed_symbol_in_set(symbols, &symbol.name, request_line))
-            else {
-                continue;
-            };
-            return Some(typed.type_name.clone());
+            return Some((imported.uri.clone(), typed.type_name.clone()));
         }
 
         None
@@ -544,20 +524,6 @@ impl WorkspaceIndex {
                 collect_member_fields_from_struct(
                     &mut out,
                     current_uri,
-                    &struct_decl.name,
-                    &struct_decl.fields,
-                );
-            }
-        }
-
-        for (uri, decls) in &self.struct_types_by_uri {
-            for struct_decl in decls {
-                if !struct_decl.name.eq_ignore_ascii_case(type_name) {
-                    continue;
-                }
-                collect_member_fields_from_struct(
-                    &mut out,
-                    uri,
                     &struct_decl.name,
                     &struct_decl.fields,
                 );
@@ -807,7 +773,7 @@ impl WorkspaceIndex {
             .collect()
     }
 
-    fn module_export_symbols_for_request(
+    pub(crate) fn module_export_symbols_for_request(
         &self,
         module_id: &str,
         config: &LspConfig,
@@ -859,19 +825,95 @@ pub fn local_definition_candidates(
     word: &str,
     request_line: u32,
 ) -> Vec<SymbolDecl> {
-    let mut out: Vec<SymbolDecl> = doc
+    local_candidates(doc, word, request_line, false, |symbol| {
+        Some(Cow::Borrowed(symbol.scope_path.as_str()))
+    })
+}
+
+pub(crate) fn local_template_candidates(
+    doc: &DocumentState,
+    word: &str,
+    request_line: u32,
+) -> Vec<SymbolDecl> {
+    local_candidates(doc, word, request_line, true, |symbol| {
+        (symbol.kind == SymbolKind::Macro).then(|| Cow::Owned(template_scope(&symbol.scope_path)))
+    })
+}
+
+fn template_scope(path: &str) -> String {
+    path.split(" / ")
+        .filter(|part| part.starts_with("module:") || part.starts_with("namespace:"))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn local_candidates(
+    doc: &DocumentState,
+    word: &str,
+    request_line: u32,
+    templates: bool,
+    scope_of_symbol: impl Fn(&SymbolDecl) -> Option<Cow<'_, str>>,
+) -> Vec<SymbolDecl> {
+    let request_scope = crate::lsp::document_state::scope_path_at_line(doc, request_line);
+    let request_module = request_scope
+        .split(" / ")
+        .find_map(|part| part.strip_prefix("module:"));
+    let request_scope = if templates {
+        template_scope(&request_scope)
+    } else {
+        request_scope.clone()
+    };
+    let (qualifier, leaf) = word
+        .trim_start_matches('.')
+        .rsplit_once('.')
+        .map_or((None, word.trim_start_matches('.')), |(qualifier, leaf)| {
+            (Some(qualifier), leaf)
+        });
+    let mut out: Vec<_> = doc
         .symbols
         .iter()
-        .filter(|symbol| symbol.name.eq_ignore_ascii_case(word))
-        .cloned()
+        .filter_map(|symbol| {
+            if !symbol
+                .name
+                .trim_start_matches('.')
+                .eq_ignore_ascii_case(leaf)
+            {
+                return None;
+            }
+            let scope = scope_of_symbol(symbol)?;
+            let visible = if let Some(qualifier) = qualifier {
+                let namespaces = scope
+                    .split(" / ")
+                    .filter_map(|part| part.strip_prefix("namespace:"))
+                    .collect::<Vec<_>>()
+                    .join(".");
+                namespaces.eq_ignore_ascii_case(qualifier)
+                    && symbol
+                        .owner_module
+                        .as_deref()
+                        .is_none_or(|module| Some(module) == request_module)
+            } else {
+                scope.is_empty()
+                    || request_scope == scope
+                    || request_scope
+                        .strip_prefix(scope.as_ref())
+                        .is_some_and(|tail| tail.starts_with(" / "))
+            };
+            visible.then_some((scope.len(), symbol))
+        })
         .collect();
-    out.sort_by(|a, b| {
-        definition_line_rank(a.line, request_line)
-            .cmp(&definition_line_rank(b.line, request_line))
-            .then(a.line.cmp(&b.line))
-            .then(a.col_start.cmp(&b.col_start))
+    // Lexically nearest scope shadows declarations in outer scopes.
+    if let Some(depth) = out.iter().map(|(depth, _)| *depth).max() {
+        out.retain(|(candidate, _)| *candidate == depth);
+    }
+    out.sort_by_key(|(_, symbol)| {
+        (
+            definition_line_rank(symbol.line, request_line),
+            symbol.line,
+            symbol.col_start,
+        )
     });
-    out
+    out.into_iter().map(|(_, symbol)| symbol.clone()).collect()
 }
 
 fn definition_line_rank(def_line: u32, request_line: u32) -> (u8, u32) {
@@ -1012,7 +1054,12 @@ fn canonical_module_id(module_id: &str) -> String {
 }
 
 fn is_module_export_symbol(symbol: &IndexedSymbol) -> bool {
-    if symbol.visibility != SymbolVisibility::Public {
+    if symbol.visibility != SymbolVisibility::Public
+        || symbol
+            .scope_path
+            .split(" / ")
+            .any(|part| part.starts_with("macro:") || part.starts_with("namespace:"))
+    {
         return false;
     }
     !matches!(
@@ -1022,7 +1069,12 @@ fn is_module_export_symbol(symbol: &IndexedSymbol) -> bool {
 }
 
 fn is_module_export_symbol_decl(symbol: &SymbolDecl) -> bool {
-    if symbol.visibility != SymbolVisibility::Public {
+    if symbol.visibility != SymbolVisibility::Public
+        || symbol
+            .scope_path
+            .split(" / ")
+            .any(|part| part.starts_with("macro:") || part.starts_with("namespace:"))
+    {
         return false;
     }
     !matches!(
@@ -1148,4 +1200,98 @@ fn dedup_imported_completion(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod symbol_model_regressions {
+    use super::*;
+
+    fn document(uri: &str, text: &str) -> DocumentState {
+        let mut doc = DocumentState::new(uri.to_string(), None, 1, text.to_string());
+        doc.refresh_derived_state(&crate::build_default_asm_registry());
+        doc
+    }
+
+    #[test]
+    fn assignment_and_template_declarations_select_their_names() {
+        let doc = document(
+            "file:///tmp/spans.asm",
+            "value = 42\n.macro Put(value, extra=2)\n    .byte .value\n.endm\n",
+        );
+        let value = local_definition_candidates(&doc, "value", 1);
+        assert_eq!((value[0].col_start, value[0].col_end), (1, 6));
+        let put = local_definition_candidates(&doc, "Put", 5);
+        assert_eq!((put[0].col_start, put[0].col_end), (8, 11));
+        let parameter = local_definition_candidates(&doc, ".value", 3);
+        assert_eq!(parameter.len(), 1);
+        assert_eq!(parameter[0].line, 2);
+        assert_eq!((parameter[0].col_start, parameter[0].col_end), (12, 17));
+    }
+
+    #[test]
+    fn template_locals_and_namespaces_resolve_lexically() {
+        let doc = document("file:///tmp/scopes.asm", ".macro Put(value)\n.endm\n.namespace Palette\nPut .macro value\n    .var child\n    .assign child = .value\n.endmacro\n    .Put 1\n.endnamespace\n    .Put 2\n    .Palette.Put 3\n");
+        assert_eq!(local_definition_candidates(&doc, "Put", 8)[0].line, 4);
+        assert_eq!(local_definition_candidates(&doc, "Put", 10)[0].line, 1);
+        assert_eq!(
+            local_definition_candidates(&doc, "Palette.Put", 11)[0].line,
+            4
+        );
+        assert_eq!(local_definition_candidates(&doc, "child", 6)[0].line, 5);
+        assert!(local_definition_candidates(&doc, "child", 10).is_empty());
+    }
+
+    #[test]
+    fn structured_bindings_follow_body_lifetimes_and_parameter_spans() {
+        let doc = document("file:///tmp/bindings.asm", "Test .macro value=value\n    .let stable = .value\n    .for entry in .value\n        .iflet selected = .entry\n            .splice .selected\n        .endif\n        .splice .entry\n    .endfor\n    .guardlet primary = .stable\n        .error \"missing\"\n    .endguard\n    .splice .primary\n.endmacro\n");
+        let parameter = local_definition_candidates(&doc, ".value", 2);
+        assert_eq!((parameter[0].col_start, parameter[0].col_end), (13, 18));
+        assert!(!local_definition_candidates(&doc, ".selected", 5).is_empty());
+        assert!(local_definition_candidates(&doc, ".selected", 7).is_empty());
+        assert!(!local_definition_candidates(&doc, ".entry", 7).is_empty());
+        assert!(local_definition_candidates(&doc, ".entry", 9).is_empty());
+        assert!(!local_definition_candidates(&doc, ".stable", 12).is_empty());
+        assert!(!local_definition_candidates(&doc, ".primary", 12).is_empty());
+    }
+
+    #[test]
+    fn member_lookup_keeps_local_type_ownership() {
+        let first = document(
+            "file:///tmp/first.asm",
+            "Point .struct\nx .byte ?\n.endstruct\np .var Point\n",
+        );
+        let second = document(
+            "file:///tmp/second.asm",
+            "\nPoint .struct\n\nx .word ?\n.endstruct\np .var Point\n    .word p.x\n",
+        );
+        let mut workspace = WorkspaceIndex::default();
+        workspace.index_document(&first);
+        workspace.index_document(&second);
+        let fields = workspace.member_fields_for_symbol(
+            &LspConfig::default(),
+            &second.uri,
+            Some(&second),
+            7,
+            "p",
+        );
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].uri, second.uri);
+        assert_eq!(fields[0].line, 4);
+    }
+
+    #[test]
+    fn implicit_module_exports_do_not_leak_macro_parameters_or_locals() {
+        let doc = document("file:///tmp/exports.asm", "Public .macro parameter\n    .var child\n.endmacro\n.namespace Nested\nhidden = 1\n.endnamespace\nvalue = 42\n");
+        let exports: Vec<_> = doc
+            .symbols
+            .iter()
+            .filter(|symbol| is_module_export_symbol_decl(symbol))
+            .map(|symbol| symbol.name.as_str())
+            .collect();
+        assert!(exports.contains(&"Public"));
+        assert!(exports.contains(&"value"));
+        assert!(!exports.contains(&"parameter"));
+        assert!(!exports.contains(&"child"));
+        assert!(!exports.contains(&"hidden"));
+    }
 }

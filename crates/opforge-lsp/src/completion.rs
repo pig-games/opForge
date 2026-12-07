@@ -30,7 +30,17 @@ pub fn completion_items(
     let mut items: Vec<Value> = Vec::new();
     let prefix_lower = ctx.prefix.to_ascii_lowercase();
 
+    let cpu_view = snapshot.view_for_cpu(cpu);
     for directive in &snapshot.directive_keywords {
+        let runtime_owned = snapshot
+            .cpu_views
+            .values()
+            .any(|view| view.runtime_directives.contains(directive));
+        if runtime_owned
+            && !cpu_view.is_some_and(|view| view.runtime_directives.contains(directive))
+        {
+            continue;
+        }
         if !prefix_lower.is_empty() && !directive.starts_with(&prefix_lower) {
             continue;
         }
@@ -192,4 +202,103 @@ fn dedup_items(items: Vec<Value>) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn complete(prefix: &str, cpu_name: &str) -> Vec<Value> {
+        let registry = crate::build_default_asm_registry();
+        let snapshot = CapabilitySnapshot::from_registry(&registry);
+        completion_items(
+            &snapshot,
+            &WorkspaceIndex::default(),
+            None,
+            registry.resolve_cpu_name(cpu_name).unwrap(),
+            CompletionRequestContext {
+                config: &LspConfig::default(),
+                current_uri: "file:///completion.asm",
+                cursor_line: 2,
+                prefix,
+                directive_columns: prefix.starts_with('.').then_some(4..4 + prefix.len()),
+                member_ctx: None,
+            },
+        )
+    }
+
+    #[test]
+    fn documented_directives_complete_with_exact_replacement_edits() {
+        let manual = include_str!("../../../documentation/opForge-reference-manual.md");
+        let inventory = manual
+            .split("### 7.1 Directives\n")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .nth(1)
+            .unwrap();
+        for directive in inventory.split_whitespace().chain([
+            ".let",
+            ".assign",
+            ".iflet",
+            ".guardlet",
+            ".splice",
+            ".guard",
+            ".endguard",
+            ".error",
+            ".linklib",
+        ]) {
+            // Target names are user-defined, not literal directive vocabulary.
+            if directive.contains('<') {
+                continue;
+            }
+            let cpu = if directive == ".assume" {
+                "65816"
+            } else {
+                "68000"
+            };
+            let prefix = &directive[..directive.len() - 1];
+            let items = complete(prefix, cpu);
+            let item = items
+                .iter()
+                .find(|item| item["label"] == directive)
+                .unwrap_or_else(|| panic!("missing completion for {directive}"));
+            assert_eq!(
+                item["textEdit"],
+                json!({
+                    "newText": directive,
+                    "range": {
+                        "start": {"line": 1, "character": 4},
+                        "end": {"line": 1, "character": 4 + prefix.len()},
+                    },
+                }),
+                "replacement edit for {directive}"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_directives_and_mnemonics_follow_cpu_context() {
+        assert!(complete(".assum", "65816")
+            .iter()
+            .any(|item| item["label"] == ".assume"));
+        assert!(!complete(".assum", "68000")
+            .iter()
+            .any(|item| item["label"] == ".assume"));
+        assert!(complete(".fp", "68000")
+            .iter()
+            .any(|item| item["label"] == ".fpu"));
+        assert!(!complete(".fp", "65816")
+            .iter()
+            .any(|item| item["label"] == ".fpu"));
+        assert!(complete("moveq", "68000")
+            .iter()
+            .any(|item| item["label"] == "moveq"));
+        assert!(!complete("moveq", "6502")
+            .iter()
+            .any(|item| item["label"] == "moveq"));
+        assert!(complete("lda", "6502")
+            .iter()
+            .any(|item| item["label"] == "lda"));
+    }
 }

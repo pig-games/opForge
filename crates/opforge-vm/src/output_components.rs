@@ -33,6 +33,7 @@ pub struct OutputProvider {
     pub format_id: &'static str,
     pub requirements: fn(&LinkerOutputDirective) -> OutputRequirements,
     pub validate: fn(&LinkerOutputDirective) -> Result<(), ArtifactBuildError>,
+    pub check: fn(&LinkerOutputDirective, OutputView<'_>) -> Result<(), ArtifactBuildError>,
     pub encode: OutputEncoder,
 }
 
@@ -43,6 +44,11 @@ pub struct OutputPlan<'a> {
 }
 
 impl OutputPlan<'_> {
+    /// Check completed output geometry without materializing a filled image.
+    pub fn check(&self, view: OutputView<'_>) -> Result<(), ArtifactBuildError> {
+        (self.provider.check)(self.request, view)
+    }
+
     /// Build the complete payload for the caller's output sink.
     pub fn emit(&self, view: OutputView<'_>) -> Result<Vec<u8>, ArtifactBuildError> {
         (self.provider.encode)(self.request, view)
@@ -120,24 +126,28 @@ pub static BUILTIN_OUTPUTS: OutputRegistry<'static> = OutputRegistry::new(&[
         format_id: "bin",
         requirements: flat_requirements,
         validate: validate_flat,
+        check: check_bin,
         encode: encode_bin,
     },
     OutputProvider {
         format_id: "prg",
         requirements: flat_requirements,
         validate: validate_flat,
+        check: check_prg,
         encode: encode_prg,
     },
     OutputProvider {
         format_id: "hunk",
         requirements: hunk_requirements,
         validate: output_hunk::validate_hunk_options,
+        check: |output, view| output_hunk::encode_hunk(output, view).map(|_| ()),
         encode: output_hunk::encode_hunk,
     },
     OutputProvider {
         format_id: "hunklib",
         requirements: archive_requirements,
         validate: output_hunk::validate_hunk_library_options,
+        check: |output, view| output_hunk::encode_hunk_library(output, view).map(|_| ()),
         encode: output_hunk::encode_hunk_library,
     },
 ]);
@@ -195,6 +205,23 @@ pub(crate) fn build_linker_output_payload_via_registry(
         sections,
         libraries: &[],
     })
+}
+
+fn check_bin(
+    output: &LinkerOutputDirective,
+    view: OutputView<'_>,
+) -> Result<(), ArtifactBuildError> {
+    let ordered = collect_linker_sections(output, view.sections)?;
+    plan_bin_payload(output, &ordered).map(|_| ())
+}
+
+fn check_prg(
+    output: &LinkerOutputDirective,
+    view: OutputView<'_>,
+) -> Result<(), ArtifactBuildError> {
+    let ordered = collect_linker_sections(output, view.sections)?;
+    plan_bin_payload(output, &ordered)?;
+    prg_load_address(output, &ordered).map(|_| ())
 }
 
 fn encode_bin(
@@ -344,10 +371,21 @@ fn parse_image_span(
     Ok(Some((start, end)))
 }
 
-fn build_bin_payload(
+enum FlatPayloadPlan {
+    Image {
+        fill: u8,
+        len: usize,
+        offsets: Vec<usize>,
+    },
+    Concatenated {
+        len: usize,
+    },
+}
+
+fn plan_bin_payload(
     output: &LinkerOutputDirective,
     ordered: &[ResolvedLinkerSection],
-) -> Result<Vec<u8>, ArtifactBuildError> {
+) -> Result<FlatPayloadPlan, ArtifactBuildError> {
     let image_span = parse_image_span(output)?;
     let fill = parse_fill_option(output)?;
     let contiguous = parse_bool_option(output, "contiguous", true)?;
@@ -374,9 +412,10 @@ fn build_bin_payload(
                 Some(output.path.clone()),
             )
         })?;
-        let mut image = vec![fill; image_len];
+        let mut offsets = Vec::with_capacity(ordered.len());
         for section in ordered {
             if section.bytes.is_empty() {
+                offsets.push(0);
                 continue;
             }
             let section_len_u32 = u32::try_from(section.bytes.len()).map_err(|_| {
@@ -416,15 +455,19 @@ fn build_bin_payload(
                     Some(section.name.clone()),
                 )
             })?;
-            if end_offset > image.len() {
+            if end_offset > image_len {
                 return Err(ArtifactBuildError::new(
                     "Section falls outside image span in .output",
                     Some(section.name.clone()),
                 ));
             }
-            image[offset..end_offset].copy_from_slice(&section.bytes);
+            offsets.push(offset);
         }
-        return Ok(image);
+        return Ok(FlatPayloadPlan::Image {
+            fill,
+            len: image_len,
+            offsets,
+        });
     }
 
     if fill.is_some() {
@@ -479,18 +522,35 @@ fn build_bin_payload(
             )
         })
     })?;
-    let mut data = Vec::with_capacity(total_len);
-    for section in ordered {
-        data.extend_from_slice(&section.bytes);
-    }
-    Ok(data)
+    Ok(FlatPayloadPlan::Concatenated { len: total_len })
 }
 
-fn build_prg_payload(
+fn build_bin_payload(
     output: &LinkerOutputDirective,
     ordered: &[ResolvedLinkerSection],
 ) -> Result<Vec<u8>, ArtifactBuildError> {
-    let mut payload = build_bin_payload(output, ordered)?;
+    match plan_bin_payload(output, ordered)? {
+        FlatPayloadPlan::Image { fill, len, offsets } => {
+            let mut image = vec![fill; len];
+            for (section, offset) in ordered.iter().zip(offsets) {
+                image[offset..offset + section.bytes.len()].copy_from_slice(&section.bytes);
+            }
+            Ok(image)
+        }
+        FlatPayloadPlan::Concatenated { len } => {
+            let mut data = Vec::with_capacity(len);
+            for section in ordered {
+                data.extend_from_slice(&section.bytes);
+            }
+            Ok(data)
+        }
+    }
+}
+
+fn prg_load_address(
+    output: &LinkerOutputDirective,
+    ordered: &[ResolvedLinkerSection],
+) -> Result<u16, ArtifactBuildError> {
     let loadaddr32 = parse_u32_option(output, "loadaddr")?.unwrap_or_else(|| {
         ordered
             .iter()
@@ -508,6 +568,15 @@ fn build_prg_payload(
             ));
         }
     };
+    Ok(loadaddr)
+}
+
+fn build_prg_payload(
+    output: &LinkerOutputDirective,
+    ordered: &[ResolvedLinkerSection],
+) -> Result<Vec<u8>, ArtifactBuildError> {
+    let mut payload = build_bin_payload(output, ordered)?;
+    let loadaddr = prg_load_address(output, ordered)?;
     let mut prg = Vec::with_capacity(payload.len() + 2);
     prg.push((loadaddr & 0x00ff) as u8);
     prg.push((loadaddr >> 8) as u8);
@@ -533,6 +602,7 @@ mod tests {
                     ArtifactBuildError::new("count requires sections", None::<String>)
                 })
             },
+            check: |_, _| Ok(()),
             encode: |_, view| Ok(vec![view.sections.len() as u8]),
         }];
         let registry = OutputRegistry::new(&providers);
@@ -558,6 +628,128 @@ mod tests {
             })
             .unwrap();
         assert_eq!(payload, [1]);
+    }
+
+    #[test]
+    fn flat_check_plans_huge_sparse_image_without_materializing_it() {
+        let output = LinkerOutputDirective {
+            path: "huge.bin".into(),
+            format_id: "bin".into(),
+            options: std::collections::BTreeMap::from([
+                (
+                    "sections".into(),
+                    LinkerOutputOptionValue::TextList(vec!["code".into()]),
+                ),
+                (
+                    "image".into(),
+                    LinkerOutputOptionValue::Text("$00000000..$fffffffe".into()),
+                ),
+                ("fill".into(), LinkerOutputOptionValue::Text("$ff".into())),
+            ]),
+            relocation_disposition: Default::default(),
+        };
+        let sections = HashMap::from([(
+            "code".into(),
+            SectionState {
+                base_addr: Some(0x1000),
+                bytes: vec![0xea],
+                ..Default::default()
+            },
+        )]);
+        let ordered = collect_linker_sections(&output, &sections).unwrap();
+        match plan_bin_payload(&output, &ordered).unwrap() {
+            FlatPayloadPlan::Image { len, offsets, .. } => {
+                assert_eq!(len, 0xffff_ffff);
+                assert_eq!(offsets, [0x1000]);
+            }
+            FlatPayloadPlan::Concatenated { .. } => panic!("expected image plan"),
+        }
+        BUILTIN_OUTPUTS
+            .plan(&output)
+            .unwrap()
+            .check(OutputView {
+                sections: &sections,
+                libraries: &[],
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn flat_check_and_emit_share_image_bounds_and_payload_geometry() {
+        let mut output = LinkerOutputDirective {
+            path: "small.bin".into(),
+            format_id: "bin".into(),
+            options: std::collections::BTreeMap::from([
+                (
+                    "sections".into(),
+                    LinkerOutputOptionValue::TextList(vec!["code".into()]),
+                ),
+                (
+                    "image".into(),
+                    LinkerOutputOptionValue::Text("$1000..$1003".into()),
+                ),
+                ("fill".into(), LinkerOutputOptionValue::Text("$ff".into())),
+            ]),
+            relocation_disposition: Default::default(),
+        };
+        let mut sections = HashMap::from([(
+            "code".into(),
+            SectionState {
+                base_addr: Some(0x1001),
+                bytes: vec![0xea],
+                ..Default::default()
+            },
+        )]);
+        let plan = BUILTIN_OUTPUTS.plan(&output).unwrap();
+        plan.check(OutputView {
+            sections: &sections,
+            libraries: &[],
+        })
+        .unwrap();
+        assert_eq!(
+            plan.emit(OutputView {
+                sections: &sections,
+                libraries: &[]
+            })
+            .unwrap(),
+            [0xff, 0xea, 0xff, 0xff]
+        );
+        sections.get_mut("code").unwrap().base_addr = Some(0x1004);
+        let check_error = plan
+            .check(OutputView {
+                sections: &sections,
+                libraries: &[],
+            })
+            .unwrap_err();
+        let emit_error = plan
+            .emit(OutputView {
+                sections: &sections,
+                libraries: &[],
+            })
+            .unwrap_err();
+        assert_eq!(check_error.message(), emit_error.message());
+        output.options.remove("image");
+        output.options.remove("fill");
+        output.format_id = "prg".into();
+        output.options.insert(
+            "loadaddr".into(),
+            LinkerOutputOptionValue::Text("$10000".into()),
+        );
+        let plan = BUILTIN_OUTPUTS.plan(&output).unwrap();
+        assert_eq!(
+            plan.check(OutputView {
+                sections: &sections,
+                libraries: &[]
+            })
+            .unwrap_err()
+            .message(),
+            plan.emit(OutputView {
+                sections: &sections,
+                libraries: &[]
+            })
+            .unwrap_err()
+            .message()
+        );
     }
 
     #[test]

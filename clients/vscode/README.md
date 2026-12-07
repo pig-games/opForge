@@ -33,3 +33,16 @@ The extension itself can be pointed at a specific language-server binary with:
 `opforgeLsp.serverPath` is client-side only. It supports absolute paths, `${workspaceFolder}` expansion, `~/` home expansion, and workspace-relative paths. Updating it restarts the language client so the new server binary is picked up immediately.
 
 `opforgeLsp.opforgePath` is deprecated and ignored. Validation now runs in-process inside `opforge-lsp` rather than shelling out to the CLI.
+
+## Editing assembly
+
+Completion follows the active `.cpu` and includes shared assembler directives
+such as `.byte`, `.match`, and `.splice`. Go to Definition works on dot-prefixed
+macro and segment calls, including a macro passed as an inline captured
+instruction. Rename updates resolvable call sites and import selectors.
+Explicit aliases keep their spelling when the exported declaration is renamed.
+
+Validation checks the latest unsaved text after the configured debounce interval.
+The server also checks source output layout without writing output files. Set
+`opforgeLsp.includePaths` to an enclosing directory when an include crosses the
+source file's directory. Both workspace-relative and absolute paths are accepted.

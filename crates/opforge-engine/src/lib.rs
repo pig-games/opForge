@@ -696,6 +696,23 @@ pub fn emit_linker_outputs(
     emit_linked_outputs(outputs, sections, out_dir, output_sink, &[])
 }
 
+// Materialize a validated output for emission to the caller's sink.
+fn linked_output_payload(
+    output: &asm::output::LinkerOutputDirective,
+    sections: &HashMap<String, SectionState>,
+    archives: &[vm::output_model::HunkLibraryInput],
+) -> Result<Vec<u8>, AsmError> {
+    BUILTIN_OUTPUTS
+        .plan(output)
+        .and_then(|plan| {
+            plan.emit(OutputView {
+                sections,
+                libraries: archives,
+            })
+        })
+        .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))
+}
+
 fn emit_linked_outputs(
     outputs: &[asm::output::LinkerOutputDirective],
     sections: &HashMap<String, SectionState>,
@@ -704,15 +721,7 @@ fn emit_linked_outputs(
     archives: &[vm::output_model::HunkLibraryInput],
 ) -> Result<(), AsmError> {
     for output in outputs {
-        let payload = BUILTIN_OUTPUTS
-            .plan(output)
-            .and_then(|plan| {
-                plan.emit(OutputView {
-                    sections,
-                    libraries: archives,
-                })
-            })
-            .map_err(|err| AsmError::new(AsmErrorKind::Directive, err.message(), err.subject()))?;
+        let payload = linked_output_payload(output, sections, archives)?;
         let output_path = resolve_artifact_output_path(&output.path, out_dir)?;
         if !archives.is_empty() {
             let resolved = output_path
@@ -2323,6 +2332,40 @@ fn run_assembly_with_prepared(
         })?,
     );
 
+    if request.suppress_outputs && !building_archive {
+        let validation = assembler
+            .root_metadata
+            .linker_outputs
+            .iter()
+            .try_for_each(|output| {
+                BUILTIN_OUTPUTS
+                    .plan(output)
+                    .and_then(|plan| {
+                        plan.check(OutputView {
+                            sections: assembler.sections(),
+                            libraries: &assembler.root_metadata.hunk_libraries,
+                        })
+                    })
+                    .map_err(|err| {
+                        AsmError::new(AsmErrorKind::Directive, err.message(), err.subject())
+                    })
+            });
+        validation.map_err(|err| {
+            let mut diagnostics = remap_diags(&mut assembler);
+            let line = report_lines.len().saturating_add(1) as u32;
+            diagnostics.push(
+                Diagnostic::new(line, Severity::Error, err.clone())
+                    .with_file(Some(request.root_path.to_string_lossy().into_owned())),
+            );
+            AsmRunError::new_with_traces(
+                err,
+                diagnostics,
+                report_lines.clone(),
+                assembler.runtime_processing_traces().to_vec(),
+            )
+        })?;
+    }
+
     if !request.suppress_outputs {
         let output_started_at = Instant::now();
         if let Err(err) = emit_linked_outputs(
@@ -2903,41 +2946,110 @@ fn cpu_capability_view(registry: &AsmRegistry, cpu: CpuType) -> Option<CpuCapabi
 }
 
 fn collect_global_directives(cpu_views: &HashMap<String, CpuCapabilityView>) -> Vec<String> {
-    let mut out = vec![
-        ".cpu".to_string(),
-        ".if".to_string(),
-        ".endif".to_string(),
-        ".for".to_string(),
-        ".bfor".to_string(),
-        ".endfor".to_string(),
-        ".while".to_string(),
-        ".bwhile".to_string(),
-        ".endwhile".to_string(),
-        ".struct".to_string(),
-        ".endstruct".to_string(),
-        ".module".to_string(),
-        ".endmodule".to_string(),
-        ".use".to_string(),
-        ".namespace".to_string(),
-        ".endnamespace".to_string(),
-        ".macro".to_string(),
-        ".endmacro".to_string(),
-        ".block".to_string(),
-        ".bend".to_string(),
-        ".endblock".to_string(),
-        ".let".to_string(),
-        ".var".to_string(),
-        ".assign".to_string(),
-        ".iflet".to_string(),
-        ".guard".to_string(),
-        ".guardlet".to_string(),
-        ".endguard".to_string(),
-        ".splice".to_string(),
-        ".error".to_string(),
-        ".section".to_string(),
-        ".endsection".to_string(),
-        ".org".to_string(),
-    ];
+    // Public shared directive vocabulary, including accepted aliases and fixed
+    // metadata paths. CPU-owned directives are supplied by their package views.
+    let mut out: Vec<String> = [
+        ".org",
+        ".align",
+        ".region",
+        ".place",
+        ".pack",
+        ".section",
+        ".endsection",
+        ".cpu",
+        ".end",
+        ".encoding",
+        ".enc",
+        ".encode",
+        ".endencode",
+        ".cdef",
+        ".tdef",
+        ".edef",
+        ".byte",
+        ".db",
+        ".word",
+        ".dw",
+        ".long",
+        ".text",
+        ".null",
+        ".ptext",
+        ".ds",
+        ".emit",
+        ".res",
+        ".fill",
+        ".const",
+        ".var",
+        ".set",
+        ".if",
+        ".elseif",
+        ".else",
+        ".endif",
+        ".match",
+        ".case",
+        ".default",
+        ".endmatch",
+        ".for",
+        ".bfor",
+        ".endfor",
+        ".while",
+        ".bwhile",
+        ".endwhile",
+        ".struct",
+        ".endstruct",
+        ".ifdef",
+        ".ifndef",
+        ".include",
+        ".incbin",
+        ".module",
+        ".endmodule",
+        ".use",
+        ".linklib",
+        ".pub",
+        ".priv",
+        ".block",
+        ".endblock",
+        ".bend",
+        ".namespace",
+        ".endn",
+        ".endnamespace",
+        ".macro",
+        ".endmacro",
+        ".endm",
+        ".segment",
+        ".endsegment",
+        ".ends",
+        ".statement",
+        ".endstatement",
+        ".meta",
+        ".endmeta",
+        ".name",
+        ".version",
+        ".output",
+        ".endoutput",
+        ".list",
+        ".hex",
+        ".bin",
+        ".mapfile",
+        ".exportsections",
+        ".meta.name",
+        ".meta.version",
+        ".meta.output.name",
+        ".meta.output.list",
+        ".meta.output.hex",
+        ".meta.output.bin",
+        ".meta.output.fill",
+        ".let",
+        ".assign",
+        ".iflet",
+        ".guardlet",
+        ".splice",
+        ".guard",
+        ".endguard",
+        ".error",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     for view in cpu_views.values() {
         out.extend(view.runtime_directives.iter().cloned());
     }

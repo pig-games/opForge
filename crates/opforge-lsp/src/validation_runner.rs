@@ -123,12 +123,12 @@ fn map_report_diagnostics(report: &AsmRunReport) -> Vec<ValidationDiagnostic> {
 
 fn rebase_config_path(path: &str, source_root: &Path, overlay_root: &Path) -> String {
     let candidate = Path::new(path);
-    if candidate.is_absolute() {
-        return candidate.to_string_lossy().to_string();
-    }
-
     let normalized_source_root = normalize_path(source_root);
-    let resolved_source_path = normalize_path(&normalized_source_root.join(candidate));
+    let resolved_source_path = if candidate.is_absolute() {
+        normalize_path(candidate)
+    } else {
+        normalize_path(&normalized_source_root.join(candidate))
+    };
     if let Ok(relative) = resolved_source_path.strip_prefix(&normalized_source_root) {
         return overlay_root.join(relative).to_string_lossy().to_string();
     }
@@ -197,11 +197,9 @@ fn map_diagnostic(diagnostic: &Diagnostic) -> ValidationDiagnostic {
             .as_ref()
             .and_then(|parse| parse.location.file.clone())
     });
-    let line = diagnostic
-        .parser_error
-        .as_ref()
-        .map(|parse| parse.location.line)
-        .unwrap_or(diagnostic.line);
+    // The engine maps the primary diagnostic to the physical source line;
+    // parser locations can still refer to the expanded input.
+    let line = diagnostic.line;
     let col_start = diagnostic
         .parser_error
         .as_ref()

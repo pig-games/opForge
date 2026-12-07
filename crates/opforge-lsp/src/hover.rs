@@ -7,7 +7,9 @@ use std::fs;
 use crate::lsp::config::LspConfig;
 use crate::lsp::document_state::{DocumentState, SymbolKind, UseImportDecl};
 use crate::lsp::member_context::MemberLookupContext;
-use crate::lsp::workspace_index::{resolve_module_target, WorkspaceIndex};
+use crate::lsp::workspace_index::{
+    local_definition_candidates, resolve_module_target, WorkspaceIndex,
+};
 use libopforge::registry::{CapabilitySnapshot, CpuType};
 
 pub struct HoverRequestContext<'a> {
@@ -58,6 +60,33 @@ pub fn hover_response(
         }
     }
 
+    if let (Some(doc), Some(member)) = (
+        doc,
+        ctx.member_ctx
+            .cloned()
+            .or_else(|| member_lookup_from_word(ctx.word)),
+    ) {
+        let local = local_definition_candidates(doc, &member.base_symbol, ctx.request_line);
+        if local.first().is_some_and(|symbol| {
+            symbol
+                .declaration
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with(".for ")
+        }) {
+            let description = match member.field_name.to_ascii_lowercase().as_str() {
+                "text" => Some("Source text of the captured instruction, without its comment."),
+                "mnemonic" => Some("Mnemonic of the captured instruction."),
+                _ => None,
+            };
+            if let Some(description) = description {
+                return Some(
+                    json!({"contents": {"kind": "markdown", "value": format!("`{}.{}`\n\n{}", member.base_symbol, member.field_name, description)}}),
+                );
+            }
+        }
+    }
+
     if let Some(doc) = doc {
         if let Some(import) = find_import_reference(doc, ctx.word, ctx.request_line) {
             if let Some(module_hover) =
@@ -72,11 +101,7 @@ pub fn hover_response(
             }
         }
 
-        if let Some(symbol) = doc
-            .symbols
-            .iter()
-            .find(|symbol| symbol.name.eq_ignore_ascii_case(ctx.word))
-        {
+        if let Some(symbol) = local_definition_candidates(doc, ctx.word, ctx.request_line).first() {
             if matches!(symbol.kind, SymbolKind::UseImport) {
                 if let Some(import) = find_import_by_module_id(doc, &symbol.name, symbol.line) {
                     if let Some(module_hover) =
@@ -128,6 +153,14 @@ pub fn hover_response(
         }));
     }
 
+    let builtin_help = match ctx.word.to_ascii_lowercase().as_str() {
+        ".len" => Some("`.len(value)`\n\nReturns the length of a string, list, range, or captured instruction list, or the size of a struct type."),
+        ".split" => Some("`.split(text, separator)`\n\nSplits a string using a nonempty literal separator, preserving empty fields."),
+        _ => None,
+    };
+    if let Some(help) = builtin_help {
+        return Some(json!({"contents": {"kind": "markdown", "value": help}}));
+    }
     if let Some(view) = snapshot.view_for_cpu(cpu) {
         let needle = ctx.word.to_ascii_lowercase();
         if view.mnemonics.iter().any(|mnemonic| mnemonic == &needle) {
@@ -155,6 +188,21 @@ pub fn hover_response(
                 }
             }));
         }
+    }
+
+    if snapshot
+        .directive_keywords
+        .iter()
+        .any(|keyword| keyword.eq_ignore_ascii_case(ctx.word))
+        && !snapshot.cpu_views.values().any(|view| {
+            view.runtime_directives
+                .iter()
+                .any(|keyword| keyword.eq_ignore_ascii_case(ctx.word))
+        })
+    {
+        return Some(
+            json!({"contents": {"kind": "markdown", "value": format!("`{}`\n\nAssembler directive.", ctx.word)}}),
+        );
     }
 
     let matches = workspace.symbols_named(ctx.word);

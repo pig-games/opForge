@@ -11,19 +11,18 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::lsp::code_actions::quick_fix_actions;
 use crate::lsp::completion::{completion_items, CompletionRequestContext};
 use crate::lsp::config::LspConfig;
-use crate::lsp::definition::{definition_locations, macro_definition_locations};
 use crate::lsp::diagnostics::{dedup_diagnostics, diagnostics_for_uri};
 use crate::lsp::document_state::{DocumentState, UseImportDecl};
 use crate::lsp::document_symbols::document_symbols;
 use crate::lsp::hover::{hover_response, HoverRequestContext};
 use crate::lsp::member_context::{member_completion_context, member_lookup_context};
 use crate::lsp::validation_runner::{run_validation, ValidationDiagnostic};
-use crate::lsp::workspace_index::{IndexedSymbol, WorkspaceIndex};
+use crate::lsp::workspace_index::WorkspaceIndex;
 use libopforge::io::{MemorySourceProvider, SourceProvider};
 use libopforge::opcore::{
     editor_parse_line, parse_incbin_target_from_source_line, parse_include_target_from_source_line,
@@ -33,6 +32,8 @@ use libopforge::registry::{
     default_asm_registry, default_cpu, resolve_cpu_for_line, AsmRegistry, AsmRegistryContext,
     CpuType,
 };
+
+mod symbol_requests;
 
 static OVERLAY_DIR_SEQUENCE: AtomicUsize = AtomicUsize::new(1);
 
@@ -439,58 +440,6 @@ impl LspSession {
         .unwrap_or(Value::Null)
     }
 
-    fn handle_definition(&self, params: &Value) -> Value {
-        let Some(uri) = params
-            .get("textDocument")
-            .and_then(|value| value.get("uri"))
-            .and_then(Value::as_str)
-        else {
-            return Value::Array(Vec::new());
-        };
-        let line = params
-            .get("position")
-            .and_then(|value| value.get("line"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let character = params
-            .get("position")
-            .and_then(|value| value.get("character"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let doc = self.documents.get(uri);
-        let Some((line_text, cursor)) = doc
-            .and_then(|state| state.lines.get(line))
-            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
-        else {
-            return Value::Array(Vec::new());
-        };
-        let word = token_word_at(line_text, cursor);
-        let request_line = (line + 1) as u32;
-        if let Some(name) = macro_call_name_at(line_text, cursor, &word, request_line) {
-            let locations = macro_definition_locations(
-                &self.config,
-                &self.workspace_index,
-                doc,
-                uri,
-                request_line,
-                name,
-            );
-            if !locations.is_empty() {
-                return Value::Array(locations);
-            }
-        }
-        let member_ctx = member_lookup_context(line_text, cursor);
-        Value::Array(definition_locations(
-            &self.config,
-            &self.workspace_index,
-            doc,
-            uri,
-            (line + 1) as u32,
-            word.as_str(),
-            member_ctx.as_ref(),
-        ))
-    }
-
     fn handle_document_symbol(&self, params: &Value) -> Value {
         let Some(uri) = params
             .get("textDocument")
@@ -510,61 +459,6 @@ impl LspSession {
             "rootedRebuilds": self.workspace_index_rebuilds,
             "indexedUris": self.workspace_index.document_uris(),
         })
-    }
-
-    fn handle_references(&self, params: &Value) -> Value {
-        let Some(uri) = params
-            .get("textDocument")
-            .and_then(|value| value.get("uri"))
-            .and_then(Value::as_str)
-        else {
-            return Value::Array(Vec::new());
-        };
-        let line = params
-            .get("position")
-            .and_then(|value| value.get("line"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let character = params
-            .get("position")
-            .and_then(|value| value.get("character"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let include_declaration = params
-            .get("context")
-            .and_then(|value| value.get("includeDeclaration"))
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let doc = self.documents.get(uri);
-        let Some((line_text, cursor)) = doc
-            .and_then(|state| state.lines.get(line))
-            .and_then(|text| code_cursor_at(text, character).map(|cursor| (text, cursor)))
-        else {
-            return Value::Array(Vec::new());
-        };
-        let word = token_word_at(line_text, cursor);
-        let member_ctx = member_lookup_context(line_text, cursor);
-        if word.is_empty() {
-            return Value::Array(Vec::new());
-        }
-
-        let defs = definition_locations(
-            &self.config,
-            &self.workspace_index,
-            doc,
-            uri,
-            (line + 1) as u32,
-            word.as_str(),
-            member_ctx.as_ref(),
-        );
-        let Some(target) = defs
-            .first()
-            .and_then(|value| self.symbol_from_location_value(value))
-        else {
-            return Value::Array(Vec::new());
-        };
-
-        Value::Array(self.reference_locations_for_target(&target, include_declaration))
     }
 
     fn handle_workspace_symbol(&self, params: &Value) -> Value {
@@ -596,115 +490,6 @@ impl LspSession {
         )
     }
 
-    fn handle_prepare_rename(&self, params: &Value) -> Value {
-        let Some(uri) = params
-            .get("textDocument")
-            .and_then(|value| value.get("uri"))
-            .and_then(Value::as_str)
-        else {
-            return Value::Null;
-        };
-        let line = params
-            .get("position")
-            .and_then(|value| value.get("line"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let character = params
-            .get("position")
-            .and_then(|value| value.get("character"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-
-        let Some((target, current_word, line_text)) =
-            self.resolve_rename_target(uri, line, character)
-        else {
-            return Value::Null;
-        };
-        let cursor = byte_index_at_utf16_column(line_text, character);
-        let Some((start_col, end_col, _)) = token_span_at(line_text, cursor) else {
-            return Value::Null;
-        };
-        let (rename_start, rename_end, placeholder) =
-            rename_span_for_word(&current_word, start_col, end_col, &target.name);
-        json!({
-            "range": {
-                "start": {"line": line as u32, "character": rename_start.saturating_sub(1)},
-                "end": {"line": line as u32, "character": rename_end.saturating_sub(1)},
-            },
-            "placeholder": placeholder,
-        })
-    }
-
-    fn handle_rename(&self, params: &Value) -> Result<Value, (i64, String)> {
-        let Some(uri) = params
-            .get("textDocument")
-            .and_then(|value| value.get("uri"))
-            .and_then(Value::as_str)
-        else {
-            return Ok(Value::Null);
-        };
-        let Some(new_name) = params.get("newName").and_then(Value::as_str) else {
-            return Err((-32602, "missing rename newName".to_string()));
-        };
-        if !is_valid_rename_identifier(new_name) {
-            return Err((-32602, "invalid rename identifier".to_string()));
-        }
-
-        let line = params
-            .get("position")
-            .and_then(|value| value.get("line"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let character = params
-            .get("position")
-            .and_then(|value| value.get("character"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let Some((target, _, _)) = self.resolve_rename_target(uri, line, character) else {
-            return Ok(Value::Null);
-        };
-
-        let edits_by_uri = self.rename_text_edits_for_target(&target, new_name);
-        if edits_by_uri.is_empty() {
-            return Ok(Value::Null);
-        }
-
-        let mut changes = Map::new();
-        for (edit_uri, edits) in edits_by_uri {
-            changes.insert(edit_uri, Value::Array(edits));
-        }
-        Ok(json!({ "changes": Value::Object(changes) }))
-    }
-
-    fn resolve_rename_target(
-        &self,
-        uri: &str,
-        line: usize,
-        character: usize,
-    ) -> Option<(IndexedSymbol, String, &str)> {
-        let doc = self.documents.get(uri)?;
-        let line_text = doc.lines.get(line)?;
-        let cursor = code_cursor_at(line_text, character)?;
-        let word = token_word_at(line_text, cursor);
-        if word.is_empty() {
-            return None;
-        }
-        let member_ctx = member_lookup_context(line_text, cursor);
-        let defs = definition_locations(
-            &self.config,
-            &self.workspace_index,
-            Some(doc),
-            uri,
-            (line + 1) as u32,
-            word.as_str(),
-            member_ctx.as_ref(),
-        );
-        let target = defs
-            .first()
-            .and_then(|value| self.symbol_from_location_value(value))?;
-        Some((target, word, line_text.as_str()))
-    }
-
     fn resolve_cpu_for_request(&self, doc: Option<&DocumentState>, line: u32) -> CpuType {
         let workspace_default = self
             .config
@@ -718,258 +503,13 @@ impl LspSession {
         }
     }
 
-    fn symbol_from_location_value(&self, location: &Value) -> Option<IndexedSymbol> {
-        let uri = location.get("uri").and_then(Value::as_str)?;
-        let start = location.get("range")?.get("start")?;
-        let line0 = start.get("line").and_then(Value::as_u64)? as u32;
-        let char0 = start.get("character").and_then(Value::as_u64)? as u32;
-        let line = line0.saturating_add(1);
-        let col = char0.saturating_add(1);
-        self.workspace_index
-            .all_symbols_for_uri(uri)
-            .into_iter()
-            .find(|symbol| {
-                symbol.line == line
-                    && col >= symbol.col_start
-                    && col <= symbol.col_end.max(symbol.col_start)
-            })
-    }
-
-    fn reference_locations_for_target(
-        &self,
-        target: &IndexedSymbol,
-        include_declaration: bool,
-    ) -> Vec<Value> {
-        let mut out = Vec::new();
-        let mut seen = HashSet::new();
-        for uri in self.workspace_index.document_uris() {
-            let spellings = self.reference_spellings_for_document(&uri, target);
-            if spellings.is_empty() {
-                continue;
-            }
-            let spelling_set: HashSet<String> = spellings
-                .into_iter()
-                .map(|s| s.to_ascii_lowercase())
-                .collect();
-            let lines = self.lines_for_uri(&uri);
-            for (line_idx, line_text) in lines.iter().enumerate() {
-                for (start_col, end_col, token) in symbol_token_spans(line_text) {
-                    if !spelling_set.contains(&token.to_ascii_lowercase()) {
-                        continue;
-                    }
-                    if !include_declaration
-                        && uri == target.uri
-                        && (line_idx as u32 + 1) == target.line
-                        && start_col == target.col_start
-                    {
-                        continue;
-                    }
-                    let key = (uri.clone(), line_idx as u32, start_col);
-                    if !seen.insert(key) {
-                        continue;
-                    }
-                    out.push(json!({
-                        "uri": uri,
-                        "range": {
-                            "start": {"line": line_idx as u32, "character": start_col.saturating_sub(1)},
-                            "end": {"line": line_idx as u32, "character": end_col.saturating_sub(1)},
-                        }
-                    }));
-                }
-            }
-        }
-        out.sort_by(|a, b| {
-            let a_uri = a.get("uri").and_then(Value::as_str).unwrap_or_default();
-            let b_uri = b.get("uri").and_then(Value::as_str).unwrap_or_default();
-            let a_line = a
-                .get("range")
-                .and_then(|range| range.get("start"))
-                .and_then(|start| start.get("line"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let b_line = b
-                .get("range")
-                .and_then(|range| range.get("start"))
-                .and_then(|start| start.get("line"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let a_char = a
-                .get("range")
-                .and_then(|range| range.get("start"))
-                .and_then(|start| start.get("character"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let b_char = b
-                .get("range")
-                .and_then(|range| range.get("start"))
-                .and_then(|start| start.get("character"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            a_uri
-                .cmp(b_uri)
-                .then(a_line.cmp(&b_line))
-                .then(a_char.cmp(&b_char))
-        });
-        out
-    }
-
-    fn rename_text_edits_for_target(
-        &self,
-        target: &IndexedSymbol,
-        new_name: &str,
-    ) -> Vec<(String, Vec<Value>)> {
-        let mut out: Vec<(String, Vec<Value>)> = Vec::new();
-        for uri in self.workspace_index.document_uris() {
-            let rules = self.rename_rules_for_document(&uri, target, new_name);
-            if rules.is_empty() {
-                continue;
-            }
-            let lines = self.lines_for_uri(&uri);
-            let mut edits = Vec::new();
-            for (line_idx, line_text) in lines.iter().enumerate() {
-                for (start_col, end_col, token) in symbol_token_spans(line_text) {
-                    let lower = token.to_ascii_lowercase();
-                    let Some(replacement) = rules.get(&lower) else {
-                        continue;
-                    };
-                    if token == *replacement {
-                        continue;
-                    }
-                    edits.push(json!({
-                        "range": {
-                            "start": {"line": line_idx as u32, "character": start_col.saturating_sub(1)},
-                            "end": {"line": line_idx as u32, "character": end_col.saturating_sub(1)},
-                        },
-                        "newText": replacement,
-                    }));
-                }
-            }
-            if !edits.is_empty() {
-                out.push((uri, edits));
-            }
-        }
-        out.sort_by(|(left_uri, _), (right_uri, _)| left_uri.cmp(right_uri));
-        out
-    }
-
-    fn rename_rules_for_document(
-        &self,
-        uri: &str,
-        target: &IndexedSymbol,
-        new_name: &str,
-    ) -> HashMap<String, String> {
-        let mut rules = HashMap::new();
-        if uri == target.uri
-            || self.document_matches_owner_module(uri, target.owner_module.as_deref())
-        {
-            rules.insert(target.name.to_ascii_lowercase(), new_name.to_string());
-        }
-
-        if let Some(module_id) = target.owner_module.as_deref() {
-            let module_qualified = format!("{module_id}.{}", target.name);
-            let module_replacement = format!("{module_id}.{new_name}");
-            rules.insert(
-                module_qualified.to_ascii_lowercase(),
-                module_replacement.to_string(),
-            );
-
-            for import in self.imports_for_uri(uri) {
-                if !import.module_id.eq_ignore_ascii_case(module_id) {
-                    continue;
-                }
-                if !qualified_import_includes_symbol(&import, &target.name) {
-                    continue;
-                }
-                if let Some(qualifier) = &import.qualifier {
-                    let old = format!("{qualifier}.{}", target.name);
-                    let new = format!("{qualifier}.{new_name}");
-                    rules.insert(old.to_ascii_lowercase(), new);
-                }
-            }
-        }
-
-        rules
-    }
-
-    fn reference_spellings_for_document(&self, uri: &str, target: &IndexedSymbol) -> Vec<String> {
-        let mut out = HashSet::new();
-        let same_doc = uri == target.uri;
-        if same_doc || self.document_matches_owner_module(uri, target.owner_module.as_deref()) {
-            out.insert(target.name.clone());
-        }
-
-        if let Some(module_id) = target.owner_module.as_deref() {
-            out.insert(format!("{module_id}.{}", target.name));
-            for import in self.imports_for_uri(uri) {
-                if !import.module_id.eq_ignore_ascii_case(module_id) {
-                    continue;
-                }
-                if qualified_import_includes_symbol(&import, &target.name) {
-                    if let Some(qualifier) = &import.qualifier {
-                        out.insert(format!("{qualifier}.{}", target.name));
-                    }
-                }
-                if import.wildcard {
-                    out.insert(target.name.clone());
-                }
-                for item in &import.items {
-                    if item.source_name.eq_ignore_ascii_case(&target.name) {
-                        out.insert(item.local_name.clone());
-                    }
-                }
-            }
-        } else if same_doc {
-            out.insert(target.name.clone());
-        }
-
-        let mut values: Vec<String> = out.into_iter().collect();
-        values.sort_by_key(|item| item.to_ascii_lowercase());
-        values
-    }
-
-    fn imports_for_uri(&self, uri: &str) -> Vec<UseImportDecl> {
-        if let Some(doc) = self.documents.get(uri) {
-            return doc.imports.clone();
-        }
-        self.workspace_index.imports_for_uri(uri)
-    }
-
-    fn document_matches_owner_module(&self, uri: &str, owner_module: Option<&str>) -> bool {
-        let Some(owner_module) = owner_module else {
-            return false;
-        };
-        self.workspace_index
-            .all_symbols_for_uri(uri)
-            .into_iter()
-            .any(|symbol| {
-                matches!(symbol.kind, crate::lsp::document_state::SymbolKind::Module)
-                    && symbol.name.eq_ignore_ascii_case(owner_module)
-            })
-    }
-
-    fn lines_for_uri(&self, uri: &str) -> Vec<String> {
-        if let Some(doc) = self.documents.get(uri) {
-            return doc.lines.clone();
-        }
-        let Some(path) = uri_to_path(uri) else {
-            return Vec::new();
-        };
-        let Ok(text) = fs::read_to_string(path) else {
-            return Vec::new();
-        };
-        let mut lines: Vec<String> = text.split('\n').map(ToString::to_string).collect();
-        if text.ends_with('\n') {
-            lines.push(String::new());
-        }
-        lines
-    }
-
     fn maybe_validate_and_publish(&mut self, uri: &str, force: bool) -> Vec<OutboundMessage> {
         if !force && self.config.validation.debounce_ms > 0 {
             let now = Instant::now();
             if let Some(previous) = self.last_validation_at.get(uri) {
                 let elapsed = now.saturating_duration_since(*previous);
                 if elapsed < Duration::from_millis(self.config.validation.debounce_ms) {
+                    self.pending_validation_uris.insert(uri.to_string());
                     return self.drain_validation_results();
                 }
             }
@@ -977,9 +517,6 @@ impl LspSession {
         if force && !self.config.validation.on_save {
             return self.drain_validation_results();
         }
-        // Record the timestamp so subsequent non-forced events are debounced.
-        self.last_validation_at
-            .insert(uri.to_string(), Instant::now());
         if !self.schedule_validation(uri) {
             self.pending_validation_uris.insert(uri.to_string());
         }
@@ -1003,6 +540,8 @@ impl LspSession {
             return false;
         }
         self.pending_validation_uris.remove(uri);
+        self.last_validation_at
+            .insert(uri.to_string(), Instant::now());
         let generation = self.issue_validation_generation(uri);
         let config = self.config.clone();
         let documents = self.documents.clone();
@@ -1176,6 +715,11 @@ impl LspSession {
         uris.sort();
         for uri in uris {
             if !self.pending_validation_uris.contains(&uri) {
+                continue;
+            }
+            if self.last_validation_at.get(&uri).is_some_and(|previous| {
+                previous.elapsed() < Duration::from_millis(self.config.validation.debounce_ms)
+            }) {
                 continue;
             }
             if !self.schedule_validation(&uri) {
@@ -1937,32 +1481,6 @@ fn non_code_ranges(line: &str) -> Vec<Range<usize>> {
     }
 }
 
-fn macro_call_name_at<'a>(
-    line: &str,
-    cursor: usize,
-    word: &'a str,
-    line_num: u32,
-) -> Option<&'a str> {
-    let name = word.strip_prefix('.').filter(|name| !name.is_empty())?;
-    let before = line[..cursor - token_prefix_at_byte(line, cursor).len()].trim();
-    if before.is_empty() {
-        return Some(name);
-    }
-
-    // A caller can place an optional label before the invocation.
-    let LineAst::Statement(statement) = editor_parse_line(line, line_num).ok()? else {
-        return None;
-    };
-    let label = statement.label?;
-    let before = before.strip_suffix(':').unwrap_or(before).trim_end();
-    (before.eq_ignore_ascii_case(&label.name)
-        && statement
-            .mnemonic
-            .as_deref()
-            .is_some_and(|mnemonic| mnemonic.eq_ignore_ascii_case(word)))
-    .then_some(name)
-}
-
 fn byte_index_at_utf16_column(line: &str, mut column: usize) -> usize {
     for (index, ch) in line.char_indices() {
         let width = ch.len_utf16();
@@ -2015,64 +1533,6 @@ fn is_valid_rename_identifier(name: &str) -> bool {
         return false;
     }
     chars.all(is_symbol_char)
-}
-
-fn qualified_import_includes_symbol(
-    import: &crate::lsp::document_state::UseImportDecl,
-    symbol_name: &str,
-) -> bool {
-    import.selected_roots.is_empty()
-        || import
-            .selected_roots
-            .iter()
-            .any(|root| root.source_name.eq_ignore_ascii_case(symbol_name))
-}
-
-fn symbol_token_spans(line: &str) -> Vec<(u32, u32, String)> {
-    let bytes = line.as_bytes();
-    let non_code = non_code_ranges(line);
-    let mut out = Vec::new();
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        if !is_symbol_char(bytes[idx] as char) || non_code.iter().any(|range| range.contains(&idx))
-        {
-            idx += 1;
-            continue;
-        }
-        let start = idx;
-        while idx < bytes.len() && is_symbol_char(bytes[idx] as char) {
-            idx += 1;
-        }
-        let end = idx;
-        let token = line.get(start..end).unwrap_or_default().to_string();
-        if !token.is_empty() {
-            out.push((start as u32 + 1, end as u32 + 1, token));
-        }
-    }
-    out
-}
-
-fn token_span_at(line: &str, char_index: usize) -> Option<(u32, u32, String)> {
-    let char1 = char_index as u32 + 1;
-    symbol_token_spans(line)
-        .into_iter()
-        .find(|(start, end, _)| char1 >= *start && char1 < *end)
-}
-
-fn rename_span_for_word(
-    current_word: &str,
-    token_start: u32,
-    token_end: u32,
-    target_name: &str,
-) -> (u32, u32, String) {
-    if let Some(dot) = current_word.rfind('.') {
-        let leaf = &current_word[dot + 1..];
-        if leaf.eq_ignore_ascii_case(target_name) {
-            let leaf_start = token_start.saturating_add(dot as u32 + 1);
-            return (leaf_start, token_end, target_name.to_string());
-        }
-    }
-    (token_start, token_end, target_name.to_string())
 }
 
 #[cfg(test)]

@@ -69,6 +69,7 @@ pub struct SymbolDecl {
 pub struct UseImportItemDecl {
     pub source_name: String,
     pub local_name: String,
+    pub explicitly_aliased: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +139,8 @@ pub struct DocumentState {
     pub lines: Vec<String>,
     pub cpu_transitions: Vec<(u32, CpuType)>,
     pub symbols: Vec<SymbolDecl>,
+    /// Lexical scope for each source line, cached during semantic collection.
+    pub line_scopes: Vec<String>,
     pub imports: Vec<UseImportDecl>,
     pub struct_types: Vec<StructTypeDecl>,
     pub typed_symbols: Vec<TypedSymbolDecl>,
@@ -145,6 +148,7 @@ pub struct DocumentState {
 }
 
 struct CollectedSemantics {
+    line_scopes: Vec<String>,
     symbols: Vec<SymbolDecl>,
     imports: Vec<UseImportDecl>,
     struct_types: Vec<StructTypeDecl>,
@@ -162,6 +166,7 @@ impl DocumentState {
             lines: Vec::new(),
             cpu_transitions: Vec::new(),
             symbols: Vec::new(),
+            line_scopes: Vec::new(),
             imports: Vec::new(),
             struct_types: Vec::new(),
             typed_symbols: Vec::new(),
@@ -174,11 +179,98 @@ impl DocumentState {
         self.cpu_transitions = scan_cpu_transitions(&self.lines, registry);
         let semantics = collect_semantics(&self.lines);
         self.symbols = semantics.symbols;
+        self.line_scopes = semantics.line_scopes;
         self.imports = semantics.imports;
         self.struct_types = semantics.struct_types;
         self.typed_symbols = semantics.typed_symbols;
         self.repetition_structs = semantics.repetition_structs;
     }
+}
+
+/// Scope at a source line, shared by navigation and hover.
+pub fn scope_path_at_line(doc: &DocumentState, line: u32) -> String {
+    doc.line_scopes
+        .get(line.saturating_sub(1) as usize)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn normalize_name_columns(lines: &[String], line: u32, name: &str, start: &mut u32, end: &mut u32) {
+    if let Some(text) = lines.get(line.saturating_sub(1) as usize) {
+        if let Some(offset) = declaration_name_offset(text, name) {
+            *start = text[..offset].encode_utf16().count() as u32 + 1;
+            *end = *start + name.encode_utf16().count() as u32;
+        }
+    }
+}
+
+fn declaration_name_offset(line: &str, name: &str) -> Option<usize> {
+    line.match_indices(name).find_map(|(start, _)| {
+        let end = start + name.len();
+        let leading = line.len() - line.trim_start().len();
+        if start == leading + 1 && line.as_bytes().get(leading) == Some(&b'.') {
+            return None;
+        }
+        let ident = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
+        (!line[..start].chars().next_back().is_some_and(ident)
+            && !line[end..].chars().next().is_some_and(ident))
+        .then_some(start)
+    })
+}
+
+fn template_header(line: &str) -> Option<(String, usize, Vec<(String, usize)>)> {
+    let text = line.split(';').next()?.trim();
+    let mut words = text.split_whitespace();
+    let first = words.next()?;
+    let (name, rest) = if first.eq_ignore_ascii_case(".macro")
+        || first.eq_ignore_ascii_case(".segment")
+    {
+        let rest = text[first.len()..].trim_start();
+        let len = rest
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+            .count();
+        if len == 0 {
+            return None;
+        }
+        (&rest[..len], &rest[len..])
+    } else {
+        let directive = words.next()?;
+        if !directive.eq_ignore_ascii_case(".macro") && !directive.eq_ignore_ascii_case(".segment")
+        {
+            return None;
+        }
+        (first.trim_end_matches(':'), text.split_once(directive)?.1)
+    };
+    let offset = name.as_ptr() as usize - line.as_ptr() as usize;
+    let mut parameters = Vec::new();
+    for item in rest
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split(',')
+    {
+        let parameter = item
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .split_whitespace()
+            .last()
+            .unwrap_or_default();
+        if !parameter.is_empty()
+            && parameter
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            let lhs = item.split('=').next().unwrap_or_default();
+            if let Some(relative) = lhs.rfind(parameter) {
+                let offset = item.as_ptr() as usize - line.as_ptr() as usize + relative;
+                parameters.push((parameter.to_string(), offset));
+            }
+        }
+    }
+    Some((name.to_string(), offset, parameters))
 }
 
 fn split_lines(text: &str) -> Vec<String> {
@@ -191,6 +283,7 @@ fn split_lines(text: &str) -> Vec<String> {
 
 fn collect_semantics(lines: &[String]) -> CollectedSemantics {
     let mut symbols = Vec::new();
+    let mut line_scopes = Vec::with_capacity(lines.len());
     let mut imports = Vec::new();
     let mut struct_types = Vec::new();
     let mut typed_symbols = Vec::new();
@@ -200,6 +293,98 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
     let mut scope = ScopeState::default();
     for (idx, line) in lines.iter().enumerate() {
         let line_num = (idx + 1) as u32;
+        let directive = line
+            .trim_start()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !scope.macros.is_empty() {
+            match directive.as_str() {
+                ".endfor" | ".endif" | ".endguard" => {
+                    scope.blocks.pop();
+                }
+                ".else" | ".elseif" => {
+                    if let Some(block) = scope.blocks.last_mut() {
+                        *block = line_num;
+                    }
+                }
+                _ => {}
+            }
+        }
+        line_scopes.push(scope.path());
+        if let Some((name, offset, parameters)) = template_header(line) {
+            let meta = SymbolBuildMeta {
+                scope_path: scope.path(),
+                owner_module: scope.current_module(),
+                declaration: declaration_snippet(line),
+                value_excerpt: None,
+            };
+            symbols.push(build_symbol(
+                name.clone(),
+                SymbolKind::Macro,
+                line_num,
+                offset as u32 + 1,
+                meta,
+            ));
+            scope.macros.push(name);
+            *line_scopes.last_mut().unwrap() = scope.path();
+            for (name, offset) in parameters {
+                symbols.push(build_symbol(
+                    name,
+                    SymbolKind::Assignment,
+                    line_num,
+                    offset as u32 + 1,
+                    SymbolBuildMeta {
+                        scope_path: scope.path(),
+                        owner_module: scope.current_module(),
+                        declaration: declaration_snippet(line),
+                        value_excerpt: None,
+                    },
+                ));
+            }
+            continue;
+        }
+        if !scope.macros.is_empty() {
+            if matches!(directive.as_str(), ".for" | ".iflet" | ".if" | ".guard") {
+                scope.blocks.push(line_num);
+                *line_scopes.last_mut().unwrap() = scope.path();
+            }
+            let trimmed = line.trim_start();
+            let directive = trimmed
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if matches!(
+                directive.as_str(),
+                ".var" | ".let" | ".const" | ".assign" | ".for" | ".iflet" | ".guardlet"
+            ) {
+                let rest = trimmed[directive.len()..].trim_start();
+                let name: String = rest
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .collect();
+                if !name.is_empty() && directive != ".assign" {
+                    let offset = line.len() - rest.len();
+                    symbols.push(build_symbol(
+                        name,
+                        SymbolKind::Assignment,
+                        line_num,
+                        offset as u32 + 1,
+                        SymbolBuildMeta {
+                            scope_path: scope.path(),
+                            owner_module: scope.current_module(),
+                            declaration: declaration_snippet(line),
+                            value_excerpt: None,
+                        },
+                    ));
+                }
+            }
+        }
+        if !scope.macros.is_empty() && directive == ".guardlet" {
+            scope.blocks.push(line_num);
+        }
         let Ok(ast) = editor_parse_line(line, line_num) else {
             continue;
         };
@@ -226,7 +411,7 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                     assignment.label.name.clone(),
                     kind,
                     assignment.span.line,
-                    assignment.span.col_start as u32,
+                    assignment.label.span.col_start as u32,
                     SymbolBuildMeta {
                         value_excerpt: assignment_value_excerpt(line),
                         ..base_meta.clone()
@@ -268,7 +453,7 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                 let operands = &statement.operands;
                 let mnemonic_lower = mnemonic.as_ref().map(|value| value.to_ascii_lowercase());
                 if let Some(label) = label {
-                    let kind = if mnemonic_lower.as_deref() == Some(".macro") {
+                    let kind = if matches!(mnemonic_lower.as_deref(), Some(".macro" | ".segment")) {
                         SymbolKind::Macro
                     } else {
                         SymbolKind::Label
@@ -376,7 +561,49 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
             repetition_structs.push(decl);
         }
     }
+    for symbol in &mut symbols {
+        if let Some(line) = lines.get(symbol.line.saturating_sub(1) as usize) {
+            let parser_start = symbol.col_start.saturating_sub(1) as usize;
+            let start = line
+                .get(parser_start..)
+                .filter(|tail| tail.starts_with(&symbol.name))
+                .map(|_| parser_start)
+                .or_else(|| declaration_name_offset(line, &symbol.name));
+            if let Some(start) = start {
+                symbol.col_start = line[..start].encode_utf16().count() as u32 + 1;
+                symbol.col_end = symbol.col_start + symbol.name.encode_utf16().count() as u32;
+            }
+        }
+    }
+    for decl in &mut struct_types {
+        normalize_name_columns(
+            lines,
+            decl.line,
+            &decl.name,
+            &mut decl.col_start,
+            &mut decl.col_end,
+        );
+        for field in &mut decl.fields {
+            normalize_name_columns(
+                lines,
+                field.line,
+                &field.name,
+                &mut field.col_start,
+                &mut field.col_end,
+            );
+        }
+    }
+    for decl in &mut typed_symbols {
+        normalize_name_columns(
+            lines,
+            decl.line,
+            &decl.name,
+            &mut decl.col_start,
+            &mut decl.col_end,
+        );
+    }
     CollectedSemantics {
+        line_scopes,
         symbols,
         imports,
         struct_types,
@@ -600,6 +827,7 @@ fn build_import_decl(
         .map(|item| UseImportItemDecl {
             source_name: item.name.clone(),
             local_name: item.alias.clone().unwrap_or_else(|| item.name.clone()),
+            explicitly_aliased: item.alias.is_some(),
         })
         .collect();
     let mapped_items = if wildcard || alias.is_some() {
@@ -610,6 +838,7 @@ fn build_import_decl(
             .map(|item| UseImportItemDecl {
                 source_name: item.name.clone(),
                 local_name: item.alias.clone().unwrap_or_else(|| item.name.clone()),
+                explicitly_aliased: item.alias.is_some(),
             })
             .collect()
     };
@@ -636,8 +865,8 @@ fn classify_directive_symbol_kind(mnemonic: &str) -> Option<SymbolKind> {
     match mnemonic.to_ascii_lowercase().as_str() {
         ".module" => Some(SymbolKind::Module),
         ".namespace" => Some(SymbolKind::Namespace),
-        ".macro" => Some(SymbolKind::Macro),
-        ".section" | ".segment" => Some(SymbolKind::Section),
+        ".macro" | ".segment" => Some(SymbolKind::Macro),
+        ".section" => Some(SymbolKind::Section),
         _ => None,
     }
 }
@@ -655,6 +884,7 @@ struct ScopeState {
     namespaces: Vec<String>,
     macros: Vec<String>,
     sections: Vec<String>,
+    blocks: Vec<u32>,
 }
 
 impl ScopeState {
@@ -671,6 +901,9 @@ impl ScopeState {
         }
         for macro_name in &self.macros {
             parts.push(format!("macro:{macro_name}"));
+        }
+        for line in &self.blocks {
+            parts.push(format!("block:{line}"));
         }
         parts.join(" / ")
     }
@@ -714,8 +947,9 @@ fn apply_scope_transition(ast: &LineAst, scope: &mut ScopeState) {
                 scope.macros.push(name);
             }
         }
-        ".endmacro" | ".endm" => {
+        ".endmacro" | ".endm" | ".ends" | ".endsegment" => {
             scope.macros.pop();
+            scope.blocks.clear();
         }
         ".section" | ".segment" => {
             if let Some(name) = operand_name(&statement.operands) {

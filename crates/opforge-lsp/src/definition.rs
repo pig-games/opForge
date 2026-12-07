@@ -7,7 +7,7 @@ use crate::lsp::config::LspConfig;
 use crate::lsp::document_state::{DocumentState, SymbolKind};
 use crate::lsp::member_context::MemberLookupContext;
 use crate::lsp::workspace_index::{
-    local_definition_candidates, resolve_module_target, WorkspaceIndex,
+    local_definition_candidates, local_template_candidates, resolve_module_target, WorkspaceIndex,
 };
 
 pub fn definition_locations(
@@ -58,6 +58,9 @@ pub fn definition_locations(
 
     if let Some(doc) = doc {
         for symbol in local_definition_candidates(doc, word, request_line) {
+            if symbol.kind == SymbolKind::UseImport {
+                continue;
+            }
             out.push(declaration_location(
                 &doc.uri,
                 symbol.line,
@@ -67,6 +70,10 @@ pub fn definition_locations(
         }
     }
 
+    if !out.is_empty() {
+        return dedup_locations(out);
+    }
+
     for symbol in workspace.imported_symbols_named(config, current_uri, doc, word) {
         out.push(declaration_location(
             &symbol.uri,
@@ -74,6 +81,10 @@ pub fn definition_locations(
             symbol.col_start,
             symbol.col_end,
         ));
+    }
+
+    if !out.is_empty() {
+        return dedup_locations(out);
     }
 
     for symbol in workspace.symbols_named(word) {
@@ -122,8 +133,7 @@ pub fn macro_definition_locations(
 ) -> Vec<Value> {
     let locals = doc
         .into_iter()
-        .flat_map(|doc| local_definition_candidates(doc, name, request_line))
-        .filter(|symbol| symbol.kind == SymbolKind::Macro)
+        .flat_map(|doc| local_template_candidates(doc, name, request_line))
         .map(|symbol| {
             declaration_location(current_uri, symbol.line, symbol.col_start, symbol.col_end)
         })

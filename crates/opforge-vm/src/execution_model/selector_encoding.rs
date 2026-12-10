@@ -911,8 +911,22 @@ fn project_expr_path(
         current = match (*step, current) {
             ("i", Expr::Indirect(inner, _)) => inner,
             ("b", Expr::IndirectLong(inner, _)) => inner,
-            ("l", Expr::Binary { left, .. }) => left,
-            ("r", Expr::Binary { right, .. }) => right,
+            (
+                "l",
+                Expr::Binary {
+                    op: BinaryOp::Multiply,
+                    left,
+                    ..
+                },
+            ) => left,
+            (
+                "r",
+                Expr::Binary {
+                    op: BinaryOp::Multiply,
+                    right,
+                    ..
+                },
+            ) => right,
             ("al", Expr::Binary { op: BinaryOp::Add, left, .. }) => left,
             ("ar", Expr::Binary { op: BinaryOp::Add, right, .. }) => right,
             ("sl", Expr::Binary { op: BinaryOp::Subtract, left, .. }) => left,

@@ -852,23 +852,32 @@ impl FamilyHandler for M68KFamilyHandler {
         mnemonic: &str,
         exprs: &[Expr],
     ) -> Result<Vec<Self::FamilyOperand>, FamilyParseError> {
-        if matches!(
-            parse_m68080_mnemonic(mnemonic).map(|parsed| parsed.kind),
-            Some(M68080MnemonicKind::Tex)
-        ) {
-            let [src, dst] = exprs else {
+        if let Some(kind @ (M68080MnemonicKind::Tex | M68080MnemonicKind::Rex)) =
+            parse_m68080_mnemonic(mnemonic).map(|parsed| parsed.kind)
+        {
+            let store = kind == M68080MnemonicKind::Rex;
+            let [left, right] = exprs else {
+                let message = if store {
+                    "REX expects a source data register and a texture destination"
+                } else {
+                    "TEX expects a texture source and a destination data register"
+                };
                 return Err(FamilyParseError::new(
-                    "TEX expects a texture source and a destination data register",
+                    message,
                     exprs.first().map(span_from_expr).unwrap_or_default(),
                 ));
             };
-            return Ok(vec![
-                FamilyOperand::TextureOperand {
-                    expr: src.clone(),
-                    span: span_from_expr(src),
-                },
-                self.parse_single_operand(dst)?,
-            ]);
+            let (address, register) = if store { (right, left) } else { (left, right) };
+            let address = FamilyOperand::TextureOperand {
+                expr: address.clone(),
+                span: span_from_expr(address),
+            };
+            let register = self.parse_single_operand(register)?;
+            return Ok(if store {
+                vec![register, address]
+            } else {
+                vec![address, register]
+            });
         }
 
         if let Some(parsed) = self.parse_deferred_fpu_operands(mnemonic, exprs) {

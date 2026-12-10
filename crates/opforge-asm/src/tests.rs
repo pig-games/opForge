@@ -4572,6 +4572,48 @@ fn m68080_ammx_pair_and_group_slice() {
 }
 
 #[test]
+fn m68080_prm_texture_transfers_and_moveh_store() {
+    let source = [
+        ".cpu 68080",
+        "    TEX (A0,A2,A1*D3),D4",
+        "    REX D4,(A0,A2,A1*D3)",
+        "    TEX (A7,A5,A6*D2),D1",
+        "    REX D7,(A2,A0,A3*D6)",
+        "    MOVEH D3,(A1)+",
+        "    MOVEH A3,-(A4)",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("68080 PRM texture transfers and MOVEH stores should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
+    assert_eq!(
+        bytes,
+        [
+            0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A, 0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A, 0xFE, 0x37,
+            0x21, 0x3E, 0xE0, 0x0D, 0xFE, 0x32, 0x67, 0x3F, 0xB0, 0x08, 0x0E, 0x59, 0x38, 0x13,
+            0x0E, 0x64, 0xB8, 0x13,
+        ]
+    );
+
+    for line in [
+        "    TEX (A0,A2,A1+D3),D4",
+        "    TEX (A0,A2,A1*D3,A3),D4",
+        "    REX D4,(A0,A2,A1/D3)",
+        "    REX D4,(B0,A2,A1*D3)",
+        "    MOVEH D3,D1",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+
+    for line in ["    TEX (A0,A2,A1*D3),D4", "    REX D4,(A0,A2,A1*D3)"] {
+        let (status, message) = assemble_line_status(m68040_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+        assert!(message.unwrap().contains("supported on m68080"));
+    }
+}
+
+#[test]
 fn m68080_ammx_special_memory_slice() {
     let source = [
         ".cpu 68080",

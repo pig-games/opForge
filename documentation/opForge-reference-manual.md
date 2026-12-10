@@ -1701,6 +1701,19 @@ use `(An)` and a data-register pair. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 20 D1`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
 `0E 51 28 D1`. The two encodings follow the November 2026 PRM.
 
+`MOVEH D3,(A1)+` stores the high word of `D3` and emits `0E 59 38 13`.
+`MOVEH` uses word size without a suffix. The package supports both directions
+with data or address registers and indirect, postincrement, or predecrement
+memory operands.
+
+On Apollo Core 12540 and later PRM-compatible cores, `TEX (An,Ax,Ay*Dm),Dn`
+loads a texture byte and `REX Dn,(An,Ax,Ay*Dm)` stores one. `Dm` supplies
+the stride. Use A registers for the base and coordinates and D registers
+for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
+`FE 30 34 3E 90 0A` and `REX D4,(A0,A2,A1*D3)` emits
+`FE 30 34 3F 90 0A`. The legacy `TEX.B` form uses `(An,Ay*Dm,Ax)`
+and its original opcode layout.
+
 The 68080 AMMX masked stores follow the same PRM opcode tables.
 `STOREM D0,D1,(A2)` emits `FE 12 01 05` and uses the selected mask bits.
 `STOREILM D0,D1,(A2)` emits `FE 12 01 25` and uses the inverse mask.

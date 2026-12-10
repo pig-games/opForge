@@ -16,7 +16,7 @@ ADDR    BYTES                    LINE  SOURCE
 1014    FF 29 0C 01 00 04          13          LOAD 4(B1),E4
 101A    FE 32 0D 01 30 00          14          LOAD 0(A2,D3.W),E5
 1020    FF 33 0E 01 40 06          15          LOAD 6(B3,D4.W),E6
-1026    FE 3A 0F 01 00 9E          16          LOAD ammxTarget(PC),E7
+1026    FE 3A 0F 01 00 B6          16          LOAD ammxTarget(PC),E7
 102C    FE 7B 00 01 50 00          17          LOAD 0(PC,D5.W),E8
 1032    FE 78 01 01 12 34          18          LOAD $1234.W,E9
 1038    FE 79 02 01 00 12 34 56    19          LOAD $00123456.L,E10
@@ -51,22 +51,26 @@ ADDR    BYTES                    LINE  SOURCE
 ----                               48
 10B6    FE 3F 9E 00 32 10 AB 78    49          VPERM #$3210AB78,D0,E1,E6
 10BE    FF FF 12 00 76 54 32 10    50          VPERM #$76543210,E8,E9,E10
-----                               51
-----                               52  ammxTarget
-10C6    00                         53          .byte 0
-----                               54
-----                               55          .end
+10C6    FE 30 34 3E 90 0A          51          TEX (A0,A2,A1*D3),D4
+10CC    FE 30 34 3F 90 0A          52          REX D4,(A0,A2,A1*D3)
+10D2    FE 37 21 3E E0 0D          53          TEX (A7,A5,A6*D2),D1
+10D8    FE 32 67 3F B0 08          54          REX D7,(A2,A0,A3*D6)
+----                               55
+----                               56  ammxTarget
+10DE    00                         57          .byte 0
+----                               58
+----                               59          .end
 
-Lines: 55  Errors: 0  Warnings: 0
+Lines: 59  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-_68080_ammx_addressing_matrix.ammxTarget  10C6      prv  lbl
+_68080_ammx_addressing_matrix.ammxTarget  10DE      prv  lbl
 _68080_ammx_addressing_matrix.start  1000      prv  lbl 
 
-Total memory is 199 bytes
+Total memory is 223 bytes
 
 GENERATED OUTPUT
 
@@ -74,7 +78,7 @@ ADDR    BYTES
 ------  -----------------------
 1000    FE 10 08 01 FE 17 0A 01 FF 3C 01 01 12 34 FE 28
 1010    0B 01 00 06 FF 29 0C 01 00 04 FE 32 0D 01 30 00
-1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 9E FE 7B 00 01
+1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 B6 FE 7B 00 01
 1030    50 00 FE 78 01 01 12 34 FE 79 02 01 00 12 34 56
 1040    FF AA 30 04 00 04 FE B0 40 04 10 00 FE B8 50 04
 1050    43 21 FE 08 9A 10 FE 0C DE 11 FF C0 12 12 FF C4
@@ -84,4 +88,5 @@ ADDR    BYTES
 1090    01 25 FE 10 03 26 FE 30 20 3E 98 60 FE 30 21 3E
 10A0    9A 51 FE 30 22 3E 9E 82 FE 30 24 3E 90 30 FE 0A
 10B0    01 07 FF 02 23 07 FE 3F 9E 00 32 10 AB 78 FF FF
-10C0    12 00 76 54 32 10 00
+10C0    12 00 76 54 32 10 FE 30 34 3E 90 0A FE 30 34 3F
+10D0    90 0A FE 37 21 3E E0 0D FE 32 67 3F B0 08 00

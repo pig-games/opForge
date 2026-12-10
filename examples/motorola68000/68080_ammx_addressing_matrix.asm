@@ -48,6 +48,10 @@ start:
 
         VPERM #$3210AB78,D0,E1,E6
         VPERM #$76543210,E8,E9,E10
+        TEX (A0,A2,A1*D3),D4
+        REX D4,(A0,A2,A1*D3)
+        TEX (A7,A5,A6*D2),D1
+        REX D7,(A2,A0,A3*D6)
 
 ammxTarget:
         .byte 0

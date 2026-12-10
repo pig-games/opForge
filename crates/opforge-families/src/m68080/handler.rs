@@ -20,7 +20,8 @@ use crate::families::m68k::Operand;
 
 use super::{
     AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, MOVE2_EXTENSION_OPCODE,
-    MOVE2_STORE_BIT,
+    MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE,
+    TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
 struct EncodedAmmxVea {
@@ -365,8 +366,17 @@ impl M68080CpuHandler {
                 M68080MnemonicKind::Storem3 => {
                     return self.encode_ammx_storem3(parsed.size, operands, ctx);
                 }
+                M68080MnemonicKind::Tex if mnemonic.eq_ignore_ascii_case("TEX") => {
+                    return Self::encode_variable_texture(operands, false);
+                }
                 M68080MnemonicKind::Tex => {
                     return self.encode_tex(mnemonic, parsed.size, operands, ctx);
+                }
+                M68080MnemonicKind::Rex => {
+                    if !mnemonic.eq_ignore_ascii_case("REX") {
+                        return EncodeResult::error("REX does not accept a size suffix on m68080");
+                    }
+                    return Self::encode_variable_texture(operands, true);
                 }
                 M68080MnemonicKind::Pmul88 => {
                     return self.encode_ammx_vea_b_d_fixed("PMUL88", None, operands, ctx, 0x18);
@@ -1698,7 +1708,7 @@ impl M68080CpuHandler {
         Self::emit_word(&mut bytes, 0x0E40 | (ea.bits & 0x3F));
         Self::emit_word(
             &mut bytes,
-            (register_bits << 12) | ((register_to_ea as u16) << 11) | 0x0013,
+            (register_bits << 12) | ((register_to_ea as u16) << 11) | MOVEH_EXTENSION_OPCODE,
         );
         bytes.extend_from_slice(&ea.extension);
         EncodeResult::ok(bytes)
@@ -2329,6 +2339,82 @@ impl M68080CpuHandler {
             &vea.extension,
         );
         EncodeResult::ok(bytes)
+    }
+
+    fn encode_variable_texture(operands: &[Operand], store: bool) -> EncodeResult<Vec<u8>> {
+        let [left, right] = operands else {
+            return EncodeResult::error(
+                "Texture transfer expects a texture address and a data register",
+            );
+        };
+        let (address, register, opcode) = if store {
+            (right, left, TEXTURE_STORE_OPCODE)
+        } else {
+            (left, right, TEXTURE_LOAD_OPCODE)
+        };
+        let [base, x, y, stride] = match Self::variable_texture_address(address) {
+            Ok(fields) => fields.map(u16::from),
+            Err(err) => return err,
+        };
+        let data = match Self::plain_data_register_number(
+            register,
+            "Texture transfer must use a D0-D7 data register",
+        ) {
+            Ok(value) => u16::from(value),
+            Err(err) => return err,
+        };
+
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, TEXTURE_OPCODE_WORD | base);
+        Self::emit_word(&mut bytes, (stride << 12) | (data << 8) | opcode);
+        Self::emit_word(&mut bytes, TEXTURE_COORDINATE_WORD | (y << 12) | x);
+        EncodeResult::ok(bytes)
+    }
+
+    fn variable_texture_address(operand: &Operand) -> Result<[u8; 4], EncodeResult<Vec<u8>>> {
+        let invalid_shape = || {
+            EncodeResult::error_with_span(
+                "Variable-stride texture address must use (An,Ax,Ay*Dm) syntax",
+                operand.span(),
+            )
+        };
+        let Operand::TextureOperand {
+            expr: Expr::Indirect(inner, _),
+            span,
+        } = operand
+        else {
+            return Err(invalid_shape());
+        };
+        let Expr::Tuple(items, _) = inner.as_ref() else {
+            return Err(invalid_shape());
+        };
+        let [base, x, Expr::Binary {
+            op: BinaryOp::Multiply,
+            left: y,
+            right: stride,
+            ..
+        }] = items.as_slice()
+        else {
+            return Err(invalid_shape());
+        };
+        Ok([
+            Self::plain_address_register_number_expr(
+                base,
+                "Texture base must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_address_register_number_expr(
+                x,
+                "Texture X coordinate must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_address_register_number_expr(
+                y,
+                "Texture Y coordinate must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_data_register_number_expr(stride, "Texture stride must be D0-D7", *span)?,
+        ])
     }
 
     fn encode_tex(

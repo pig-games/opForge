@@ -12,7 +12,8 @@ exact FPGA build with each result. See the [impact audit] for the broader list.
 | `MOVS` / `MOVZ`, `.B` and `.W` | Historical Line-A forms | `$0E00` / `$0E40` opcode families | Existing Line-A encoding. Core choice pending. |
 | `PADDUSW` / `PSUBUSW` | Unsigned saturation in slots `$15` / `$17` | Signed word saturation in those slots | Existing unsigned mnemonics. Verify signed and unsigned boundaries on each target. |
 | Direct three-operand FPU | Line-F coprocessor ID 6 | Overlapping 3DNOW format with different subformats | Existing BANK-prefixed and classic FPU paths. Direct forms need core-specific qualification. |
-| `REX`, variable-stride `TEX`, `MOVEH` store | Documented forms | Verify against the selected build | Coverage pending. |
+| `REX` and variable-stride `TEX` | `(An,Ax,Ay*Dm)` forms from Core 12540 | Verify against the selected build | The assembler emits the PRM encodings. Execution on the UniCorn is pending. |
+| `MOVEH` store | Word-sized register-to-memory transfer, with a postincrement example | The decoder lists a direction field | The CPU package accepts indirect, postincrement, and predecrement forms. Hardware execution is pending. |
 | `MOVZ2`, `TOUCH`, historical `MOVEC` counters | PRM lists them and grays out some counters | `MOVZ2` and `TOUCH` marked planned | Existing encodings. Availability depends on core. |
 
 ## Hardware checks

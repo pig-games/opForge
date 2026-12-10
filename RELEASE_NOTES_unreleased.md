@@ -6,6 +6,9 @@
 
 ## Assembly language
 
+- Add the November 2026 PRM variable-stride `TEX` load and `REX` store
+  using `(An,Ax,Ay*Dm)` on 68080. Add `MOVEH` high-word stores for indirect,
+  postincrement, and predecrement operands to the 68080 CPU package.
 - Correct `MOVE2` to use the November 2026 PRM encoding. The 68080 package
   supports address-indirect loads and stores with a data-register pair in
   byte, word, and long sizes. Reassemble affected source and regenerate the

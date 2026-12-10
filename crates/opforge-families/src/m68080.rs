@@ -17,3 +17,10 @@ const AMMX_STOREM3_OPCODE: u16 = 0x26;
 // November 2026 PRM MOVE2 extension word.
 const MOVE2_EXTENSION_OPCODE: u16 = 0x0011;
 const MOVE2_STORE_BIT: u16 = 1 << 11;
+const MOVEH_EXTENSION_OPCODE: u16 = 0x0013;
+
+// November 2026 PRM variable-stride texture transfers, introduced in Core 12540.
+const TEXTURE_OPCODE_WORD: u16 = 0xfe30;
+const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
+const TEXTURE_STORE_OPCODE: u16 = 0x003f;
+const TEXTURE_COORDINATE_WORD: u16 = 0x8008;

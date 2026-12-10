@@ -9,12 +9,13 @@ exact FPGA build with each result. See the [impact audit] for the broader list.
 | --- | --- | --- | --- |
 | `STOREM`, `STOREILM`, `STOREM3` | `$05`, `$25`, `$26` in the second word | Same slots. Calls the latter two `STOREM2` and `STOREM3.W`. | Emits the PRM slots. Verify which lanes each mask selects and what the `STOREM3` mode selects. |
 | `MOVE2.W (A1),.pair(D2,D3)` | `0E51 20D1` | `0E51 2403` for unbanked operands, inferred from the decoder | Emits `0E51 20D1`. The UniCorn hardware passed both directions at all three PRM sizes. |
-| `MOVS` / `MOVZ`, `.B` and `.W` | Historical Line-A forms | `$0E00` / `$0E40` opcode families | Existing Line-A encoding. Core choice pending. |
+| `MOVS` / `MOVZ`, `.B` and `.W` | Historical Line-A forms for Core 10280–10904 | `$0E00` / `$0E40` opcode families | Existing Line-A encoding. Core choice pending. |
 | `PADDUSW` / `PSUBUSW` | Unsigned saturation in slots `$15` / `$17` | Signed word saturation in those slots | Existing unsigned mnemonics. Verify signed and unsigned boundaries on each target. |
-| Direct three-operand FPU | Line-F coprocessor ID 6 | Overlapping 3DNOW format with different subformats | Existing BANK-prefixed and classic FPU paths. Direct forms need core-specific qualification. |
+| Direct three-operand FPU | Line-F coprocessor ID 6 | Overlapping 3DNOW format with different subformats | Direct `FADD`, `FSUB`, `FMUL`, `FDIV`, and `FSQRT` assemble. Existing overlapping BANK spellings keep their encoding. Execution needs core-specific qualification. |
 | `REX` and variable-stride `TEX` | `(An,Ax,Ay*Dm)` forms from Core 12540 | Verify against the selected build | The assembler emits the PRM encodings. Execution on the UniCorn is pending. |
 | `MOVEH` store | Word-sized register-to-memory transfer, with a postincrement example | The decoder lists a direction field | The CPU package accepts indirect, postincrement, and predecrement forms. Hardware execution is pending. |
-| `MOVZ2`, `TOUCH`, historical `MOVEC` counters | PRM lists them and grays out some counters | `MOVZ2` and `TOUCH` marked planned | Existing encodings. Availability depends on core. |
+| `MOVZ2`, `TOUCH`, historical `MOVEC` counters | PRM lists them and grays out some counters | `MOVZ2` and `TOUCH` marked planned | Existing encodings. The complete grayed MOVEC counter list is `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`, and `MWR`. `IEP3` and `STH` still share `$00C`. |
+| `FLOADI` / `FSTOREI` | Grayed in the PRM catalogue | Verify against the selected build | Existing encodings. Availability depends on core. |
 
 ## Hardware checks
 

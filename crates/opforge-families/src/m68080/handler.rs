@@ -19,9 +19,9 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 use crate::families::m68k::Operand;
 
 use super::{
-    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, MOVE2_EXTENSION_OPCODE,
-    MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE,
-    TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES,
+    DIRECT_FPU_SIZES, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
+    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
 struct EncodedAmmxVea {
@@ -624,6 +624,127 @@ impl M68080CpuHandler {
         )
     }
 
+    fn encode_direct_fpu_instruction(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let upper = mnemonic.to_ascii_uppercase();
+        let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
+        let &(_, operation) = DIRECT_FPU_OPCODES.iter().find(|&&(name, _)| name == base)?;
+        let [source, middle, destination] = operands else {
+            return None;
+        };
+
+        let fp_code = |operand: &Operand| match operand {
+            Operand::FpuDataRegister { register, .. } => {
+                let (bank, low) = Self::banked_fpu_register_descriptor(register)?;
+                Some((bank << 3) | low)
+            }
+            _ => None,
+        };
+        let middle_code = fp_code(middle)?;
+        let destination_code = fp_code(destination)?;
+        let banked_address = match source {
+            Operand::AddressIndirect { register, .. }
+            | Operand::AddressPostincrement { register, .. }
+            | Operand::AddressPredecrement { register, .. }
+            | Operand::AddressDisplacement { base: register, .. }
+            | Operand::AddressIndexed { base: register, .. } => {
+                matches!(Self::ammx_address_register_number(register), Some((1, _)))
+            }
+            _ => false,
+        };
+        // Preserve the BANK-prefixed spelling where it already uses E registers.
+        // FSQRT and B-based sources have no competing BANK form.
+        if base != "FSQRT"
+            && !banked_address
+            && (middle_code >= 8
+                || destination_code >= 8
+                || fp_code(source).is_some_and(|code| code >= 8))
+        {
+            return None;
+        }
+
+        let (register_flag, size, vea) = if suffix.is_empty() {
+            (
+                1,
+                0,
+                EncodedAmmxVea {
+                    a_bit: 0,
+                    ea_bits: fp_code(source)?,
+                    extension: Vec::new(),
+                },
+            )
+        } else {
+            let &(_, size) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)?;
+            let vea = match source {
+                Operand::Immediate { expr, .. } => {
+                    let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
+                        Ok(value) => value,
+                        Err(err) => return Some(EncodeResult::error_with_span(err, source.span())),
+                    };
+                    let extension = match size {
+                        0 => match u32::try_from(value)
+                            .or_else(|_| i32::try_from(value).map(|v| v as u32))
+                        {
+                            Ok(value) => value.to_be_bytes().to_vec(),
+                            Err(_) => {
+                                return Some(EncodeResult::error_with_span(
+                                    "FPU long immediate out of 32-bit range",
+                                    source.span(),
+                                ))
+                            }
+                        },
+                        1 => (value as f32).to_be_bytes().to_vec(),
+                        2 => (value as f64).to_be_bytes().to_vec(),
+                        _ => unreachable!("the direct FPU size field has three valid values"),
+                    };
+                    EncodedAmmxVea {
+                        a_bit: 0,
+                        ea_bits: 0x3c,
+                        extension,
+                    }
+                }
+                Operand::FpuDataRegister { register, span } if fp_code(source)? >= 8 => {
+                    let data = Operand::DataRegister {
+                        register: register.clone(),
+                        span: *span,
+                    };
+                    match self.encode_ammx_vea(&data, "FPU source", ctx) {
+                        Ok(vea) => vea,
+                        Err(err) => return Some(err),
+                    }
+                }
+                _ => match self.encode_ammx_vea(source, "FPU source", ctx) {
+                    Ok(vea) => vea,
+                    Err(err) => return Some(err),
+                },
+            };
+            (0, size, vea)
+        };
+
+        let middle_code = if base == "FSQRT" { 0 } else { middle_code };
+        let mut bytes = Vec::with_capacity(4 + vea.extension.len());
+        let second = ((middle_code & 15) << 12)
+            | ((destination_code & 15) << 8)
+            | (register_flag << 7)
+            | (size << 5)
+            | operation;
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            6,
+            vea.a_bit,
+            middle_code >> 4,
+            destination_code >> 4,
+            vea.ea_bits,
+            second,
+            &vea.extension,
+        );
+        Some(EncodeResult::ok(bytes))
+    }
+
     fn encode_68080_fpu_instruction(
         &self,
         mnemonic: &str,
@@ -632,6 +753,10 @@ impl M68080CpuHandler {
         display_name: &str,
         target_name: &str,
     ) -> EncodeResult<Vec<u8>> {
+        if let Some(result) = self.encode_direct_fpu_instruction(mnemonic, operands, ctx) {
+            return result;
+        }
+
         if let Some(result) = self.encode_68080_banked_fpu_three_operand(
             mnemonic,
             operands,

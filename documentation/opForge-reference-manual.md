@@ -1670,9 +1670,9 @@ through `68080`.
 accept the shipped `68020+` full-extension addressing forms. `68040`
 additionally accepts `MOVE16` and rejects `CALLM`, `RTM`, and `MOVEC CAAR`.
 
-The shipped `68080` surface includes the full currently documented integer,
-AMMX, and legacy FPU assembler-visible families, including E/B register
-namespaces and `.fpu 68080`.
+The `68080` surface includes Apollo integer, AMMX, and FPU instructions,
+E/B register namespaces, and `.fpu 68080`. Instruction availability depends
+on the FPGA core build.
 
 ##### 3.11.4.1 FPU and coprocessor selection
 
@@ -1721,6 +1721,27 @@ The 68080 AMMX masked stores follow the same PRM opcode tables.
 Reassemble code that uses `MOVE2` or these masked stores and regenerate the
 68080 CPU support package used by the AmigaOS assembler. See the [68080 compatibility table](reviews/68080-compatibility.md)
 for FPGA core differences and pending hardware checks.
+
+The November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`, `FDIV`,
+and `FSQRT` use the 68080 FPU. Omit the suffix for a floating-point register
+source. Use `.L` (long integer), `.S` (single), or `.D` (double) for a
+vector effective address source. For example, `FADD FP0,FP1,FP2` emits
+`FC 00 12 88` and `FADD.S (A0),FP1,FP2` emits `FC 10 12 28`.
+`FSQRT` validates the middle operand as a floating-point register and
+ignores its value. B-register addressing is available, including with
+E-register floating-point operands. Existing three-operand spellings
+with E registers that overlap the classic FPU syntax continue to use
+the BANK-prefixed encoding. The PC assembler converts integer expressions
+in `.S` and `.D` immediate operands to IEEE-754. On AmigaOS, use `.L` for
+immediates and memory operands for single or double values.
+
+The PRM limits the historical Line-A forms to Core 10280–10904. opForge
+still accepts those spellings for software targeting those builds.
+The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
+and `MWR` are absent on some recent cores. `IEP3` and its historical
+alias `STH` use register code `$00C`. The PRM marks `FLOADI` and `FSTOREI`
+as core-dependent. Check availability on the intended core before using
+these instructions in new code.
 
 Current MMU scope remains intentionally narrow: `PFLUSH` is accepted on
 `68030` and `68040`, and the shipped `68040` MMU-related `MOVEC` register

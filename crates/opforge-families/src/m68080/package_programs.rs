@@ -42,10 +42,12 @@ use crate::families::m68k::package_programs::{
 };
 
 use super::{
-    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, MOVE2_EXTENSION_OPCODE,
-    MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE,
-    TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES,
+    DIRECT_FPU_SIZES, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
+    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
+
+mod direct_fpu;
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
 pub const RECORD_AMMX_VEA: &str = "operand.ammx-vea";
@@ -392,7 +394,8 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
 /// Compile the CPU-owned AMMX group projection into a neutral composite emitter.
 pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
-    Ok(vec![
+    let mut programs = direct_fpu::semantic_programs(&owner)?;
+    programs.extend([
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: ENCODING_AMMX_GROUP.to_string(),
@@ -1001,7 +1004,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                 endian: EncodingEndian::Big,
             }])?,
         },
-    ])
+    ]);
+    Ok(programs)
 }
 
 /// Mnemonics whose 68080-only encodings are fully package selected.
@@ -1108,6 +1112,17 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(suffix, _)| format!("FDB{suffix}.L")),
     );
+    for &(base, _) in DIRECT_FPU_OPCODES {
+        for mnemonic in std::iter::once(base.to_string()).chain(
+            DIRECT_FPU_SIZES
+                .iter()
+                .map(|(suffix, _)| format!("{base}.{suffix}")),
+        ) {
+            if !mnemonics.contains(&mnemonic) {
+                mnemonics.push(mnemonic);
+            }
+        }
+    }
     mnemonics
 }
 
@@ -2388,6 +2403,8 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         unstable_widen: false,
         width_rank: 0,
     });
+
+    selectors.extend(direct_fpu::mode_selectors(&owner));
 
     for &(mnemonic, operation) in FPU_BANKED_THREE_OPERAND_OPS {
         for (priority, (source_class, middle_class, destination_class)) in [0_u16, 4_u16]

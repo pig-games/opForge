@@ -5364,6 +5364,67 @@ fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
 }
 
 #[test]
+fn m68080_prm_direct_fpu_forms_encode() {
+    // Words are derived from the PRM coprocessor 6 fields.
+    let cases: &[(&str, &[u8])] = &[
+        ("    FADD FP0,FP1,FP2", &[0xFC, 0x00, 0x12, 0x88]),
+        ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0x89]),
+        ("    FMUL.L D3,FP4,FP5", &[0xFC, 0x03, 0x45, 0x0B]),
+        ("    FADD.S (A0),FP1,FP2", &[0xFC, 0x10, 0x12, 0x28]),
+        ("    FDIV.D (B3),FP6,E23", &[0xFD, 0x53, 0x6F, 0x4C]),
+        ("    FSQRT E23,E15,E16", &[0xFC, 0x5F, 0x08, 0x8D]),
+        ("    FSQRT.L E7,FP2,FP3", &[0xFC, 0x0F, 0x03, 0x0D]),
+        ("    FSQRT.S E8,FP2,FP3", &[0xFD, 0x00, 0x03, 0x2D]),
+        ("    FSQRT.D E16,FP2,FP3", &[0xFD, 0x08, 0x03, 0x4D]),
+        ("    FADD.L 16(B2),E8,E9", &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10]),
+        ("    FMUL.S (A4)+,FP3,FP2", &[0xFC, 0x1C, 0x32, 0x2B]),
+        ("    FSUB.D -(B4),FP7,FP0", &[0xFD, 0x24, 0x70, 0x49]),
+        ("    FDIV.L 6(A3,D2.W),FP4,FP5", &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06]),
+        ("    FMUL.L -4(B4,A2.L),FP4,FP5", &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC]),
+        ("    FADD.S $1234.W,FP1,FP2", &[0xFC, 0x38, 0x12, 0x28, 0x12, 0x34]),
+        ("    FDIV.D $123456.L,FP6,FP7", &[0xFC, 0x39, 0x67, 0x4C, 0x00, 0x12, 0x34, 0x56]),
+        ("    FADD.L #-7,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x08, 0xFF, 0xFF, 0xFF, 0xF9]),
+        ("    FMUL.S #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x2B, 0x40, 0x00, 0x00, 0x00]),
+        ("    FDIV.D #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x4C, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+        ("    FADD.L pc_target(PC),FP1,FP2", &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x0A]),
+        ("    FADD.L pc_target(PC,D1.W),FP1,FP2", &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x04]),
+    ];
+    let mut source = vec![".cpu 68080", ".org $1000"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    source.push("pc_target:");
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("68080 PRM direct FPU forms should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes = entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>();
+    let mut offset = 0;
+    for (line, expected) in cases {
+        assert_eq!(&bytes[offset..offset + expected.len()], *expected, "{line}");
+        offset += expected.len();
+    }
+    assert_eq!(offset, bytes.len());
+
+    let disabled = [".cpu 68080", ".fpu none", "    FADD FP0,FP1,FP2"];
+    let (_, diagnostics) = assemble_source_entries_with_runtime_mode(&disabled, false)
+        .expect("assembly should complete with an FPU diagnostic");
+    assert!(
+        diagnostics.iter().any(|diag| diag.contains("active .fpu target")),
+        "{diagnostics:?}"
+    );
+
+    for line in [
+        "    FSQRT.B (A0),FP1,FP2",
+        "    FADD (A0),FP1,FP2",
+        "    FMUL.S A0,FP1,FP2",
+        "    FDIV FP1,D0,FP2",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+    let (status, message) = assemble_line_status(m68040_cpu_id, "    FADD FP0,FP1,FP2");
+    assert_eq!(status, LineStatus::Error, "{message:?}");
+}
+
+#[test]
 fn m68080_banked_fpu_three_operand_forms_encode() {
     let source = [
         ".cpu 68080",

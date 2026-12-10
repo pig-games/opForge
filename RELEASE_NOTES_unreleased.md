@@ -6,6 +6,10 @@
 
 ## Assembly language
 
+- Add the November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`,
+  `FDIV`, and `FSQRT` encodings to the 68080 CPU package. Existing
+  overlapping BANK-prefixed FPU forms keep their encoding. Integer conversion
+  for `.S` and `.D` immediate operands is available in the PC assembler.
 - Add the November 2026 PRM variable-stride `TEX` load and `REX` store
   using `(An,Ax,Ay*Dm)` on 68080. Add `MOVEH` high-word stores for indirect,
   postincrement, and predecrement operands to the 68080 CPU package.

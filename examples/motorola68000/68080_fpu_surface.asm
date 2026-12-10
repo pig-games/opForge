@@ -39,4 +39,25 @@ after_fdb:
 
         RTS
 
+direct_fpu:
+        FADD FP0,FP1,FP2
+        FSUB FP7,FP6,FP5
+        FMUL.L D3,FP4,FP5
+        FADD.S (A0),FP1,FP2
+        FDIV.D (B3),FP6,E23
+        FSQRT E23,E15,E16
+        FSQRT.L E7,FP2,FP3
+        FSQRT.S E8,FP2,FP3
+        FSQRT.D E16,FP2,FP3
+        FADD.L 16(B2),E8,E9
+        FMUL.S (A4)+,FP3,FP2
+        FSUB.D -(B4),FP7,FP0
+        FDIV.L 6(A3,D2.W),FP4,FP5
+        FMUL.L -4(B4,A2.L),FP4,FP5
+        FADD.S $1234.W,FP1,FP2
+        FDIV.D $123456.L,FP6,FP7
+        FADD.L #-7,FP1,FP2
+        FADD.L pc_target(PC),FP1,FP2
+        FADD.L pc_target(PC,D1.W),FP1,FP2
+pc_target:
         .end

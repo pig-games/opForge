@@ -1493,7 +1493,9 @@ fn write_candidate(
         "immediate_direct" => 8,
         "register" => 9,
         "direct_direct" => 10,
-        "direct_direct_direct" => 11,
+        // Both forms use the native value-triple envelope. The candidate's
+        // operand projections check the required register classes.
+        "direct_direct_direct" | "direct_register_register" => 11,
         _ if value_triple_immediate.is_some() => 11,
         "register_register_immediate" => 12,
         "direct_direct_immediate" => 13,

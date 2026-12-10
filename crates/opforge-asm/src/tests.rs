@@ -27826,7 +27826,7 @@ fn vm_runtime_motorola68000_expr_corpus_matches_host_for_audited_example_lines()
         (
             "m68080 ammx apollo",
             "examples/motorola68000/68080_ammx_addressing_matrix.asm",
-            39,
+            40,
             vec![".cpu 68080".to_string(), ".apollo on".to_string()],
         ),
         (

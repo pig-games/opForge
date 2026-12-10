@@ -15734,11 +15734,13 @@ fn motorola68020_tokvm_sample_input_is_single_line_for_cli_harness() {
     );
 }
 
+const LISTING_VERSION_HEADER_PREFIX: &str = "opForge Assembler v";
+
 fn normalize_listing_for_reference_compare(text: &str) -> String {
     text.lines()
         .filter(|line| {
             let trimmed = line.trim_start();
-            !(trimmed.starts_with("opForge Assembler v")
+            !(trimmed.starts_with(LISTING_VERSION_HEADER_PREFIX)
                 || trimmed == "opForge Assembler | native | BS53"
                 || trimmed.starts_with("Build profile:")
                 || trimmed.contains("| vm-only |")

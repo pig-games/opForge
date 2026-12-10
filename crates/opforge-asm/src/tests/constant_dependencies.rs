@@ -263,6 +263,16 @@ fn constant_dependencies_forward_count_limit_checked_before_allocation() {
 
 #[test]
 fn constant_dependencies_forward_count_references() {
+    fn listing_body(bytes: &[u8]) -> &str {
+        std::str::from_utf8(bytes)
+            .expect("listing is UTF-8")
+            .strip_prefix(LISTING_VERSION_HEADER_PREFIX)
+            .expect("listing starts with an assembler version header")
+            .split_once('\n')
+            .expect("version header precedes the listing body")
+            .1
+    }
+
     let root = workspace_root();
     let reference = root.join("examples/reference/opcore");
     let output = root
@@ -284,12 +294,17 @@ fn constant_dependencies_forward_count_references() {
         if update {
             fs::write(&path, &data).unwrap();
         }
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            data,
-            "reference {}",
-            path.display()
-        );
+        let expected = fs::read(&path).unwrap();
+        if extension == "lst" {
+            assert_eq!(
+                listing_body(&expected),
+                listing_body(&data),
+                "reference {}",
+                path.display()
+            );
+        } else {
+            assert_eq!(expected, data, "reference {}", path.display());
+        }
     }
     let error =
         assemble_example_error(&root.join("examples/opcore/loop_pass_instability_error.asm"))

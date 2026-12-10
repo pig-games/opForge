@@ -40,14 +40,12 @@ and unresolved compromises. Verify the integrated behavior and, for performance
 work, measure the integrated result. A successful prototype alone is not the final
 maintained implementation.
 
-During a sustained sequence of related changes, pause after a few inspectable
-steps for a brief direction review with Erik. Check whether the work still serves
-the agreed architecture and product goal, whether responsibilities remain in the
-right layer, and whether code, package size, memory or runtime costs are growing
-out of proportion to the capability gained. Choose the next slice from that
-evidence, including whether to consolidate or change direction. Record only the
-decision where it helps ongoing work; this is a discussion point, not a new gate
-or required document for each change.
+During sustained work, share progress at inspectable milestones and check that
+the work still serves the agreed product goal and architecture. Watch for misplaced
+responsibilities and disproportionate growth in code, package size, memory or
+runtime costs. Continue within scope and involve Erik when the goal, architecture,
+tradeoff, authorization or an agreed review point calls for a decision. Record
+decisions where they help ongoing work.
 
 At a meaningful completion boundary, identify affected user and technical docs,
 update descriptions whose truth changed, and validate relevant commands, examples,
@@ -111,6 +109,8 @@ local token efficiency is not grounds to disable useful integration checks.
 Report what ran, what passed and material gaps. Do not repeatedly run an unchanged
 broad suite after successful validation without a reason.
 
+### Build cache cleanup
+
 Keep the repository's `target` build cache only during an active build/test batch.
 When that batch ends, including a failed batch, preserve needed deliverables and
 diagnostic summaries outside `target`, then run the existing `make clean` before
@@ -138,7 +138,7 @@ Use the cheapest capable configured model; escalate when uncertainty erases savi
 Return compact deliverables and evidence, not repeated conversation histories.
 Avoid default reviewer chains or parallel agents with overlapping assignments.
 
-### Delegation with GPT-6.1 Sol and Luna
+### Delegation models
 
 Select the delegate model explicitly rather than inheriting the coordinator's
 model by default. Current project defaults are:
@@ -202,8 +202,3 @@ Do not absorb uncommitted or unrelated work into cleanup.
 Maintain documentation whose truth changes. A historical plan is not an instruction
 for new work merely because it mentions unfinished tasks. The current user request
 and an explicitly selected active artifact determine what is being worked on.
-
-Existing `@opforge-slice` comments in native source are historical provenance,
-not required inputs or active instructions. Their referenced plans are in Git
-history. Remove those comments naturally when the associated source is next
-changed; this cleanup preserves native source bytes.

@@ -12,7 +12,7 @@ The maintained local setup uses the macOS FS-UAE application and requires GUI/pr
 access. Distinguish a host permission or initialization failure from a guest failure;
 request needed execution permissions before interpreting a launch abort as a product bug.
 
-Choose a focused test filter. The known-good invocation for this local setup is:
+Choose a focused test filter. This example uses the maintained macOS setup.
 
 ```sh
 OPFORGE_FS_UAE_SMOKE=1 \
@@ -29,6 +29,11 @@ emulator execution with `--test-threads=1`. The coordinator lock is local to
 one host process: also serialize separate test-binary or runner invocations.
 Concurrent processes can interrupt each other's emulator; interrupted batches
 provide no qualification or timing evidence and must be rerun serially.
+
+The [invocation checker](../../scripts/workflow/check_fsuae_invocation_policy.py)
+checks fenced shell examples and shell scripts for scoped opt-ins and serialized
+Cargo test commands. The native parity contract governs guest completion and the
+evidence that a reduced or diagnostic run can support.
 
 Generated test configurations set `initial_input_grab = 0` and
 `automatic_input_grab = 0`, so launching FS-UAE or clicking its window does not

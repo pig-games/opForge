@@ -49,13 +49,9 @@ historical documents do not activate work or grant authority.
   They are not prerequisites for ordinary implementation or commits.
 - Automate recurring deterministic work. Delegate bounded tasks to the least
   expensive capable model when savings exceed briefing, coordination, verification
-  and rework. Keep small, context-heavy tasks local. The coordinator owns integration.
-  Explicitly select GPT-6 Luna (`gpt-6-luna`) for straightforward bounded tasks
-  and GPT-6.1 Sol (`gpt-6.1-sol`) for implementation, debugging, review and routine
-  coordination. Reserve GPT-6 Astra (`gpt-6-astra`) for genuinely complex problems
-  and high-level architectural design and planning.
-  Follow the workflow guide's delegation guidance; keep tool/model selection
-  configurable and account for availability and demonstrated task performance.
+  and rework. Keep small, context-heavy tasks local. The coordinator owns
+  integration. Follow the [delegation guidance](documentation/workflow/README.md#delegation-models)
+  for model selection and configuration.
 - For experiments, establish a hypothesis, baseline, correctness comparison and
   success/stop conditions. Preserve a working reference path while evaluating a
   replacement. Performance claims require reproducible comparative measurements.
@@ -76,14 +72,7 @@ historical documents do not activate work or grant authority.
   when risk or failures warrant it, independently of commit count.
 - Report the scope and result of validation honestly. A checkpoint is not a
   qualification claim. See the workflow guide for available commands.
-- Keep build cache in the repository's `target` directory only for an active
-  build/test batch. When the batch ends, including a failed batch, preserve needed
-  deliverables and diagnostic summaries outside `target`, then run `make clean`
-  before handing back; keep the empty `target` directory itself. Coordinate with
-  active builds, tests or native runs sharing `target` and defer cleanup until
-  they finish; never delete files underneath them. This
-  user-authorized generated-artifact cleanup needs no recurring approval. Cleaning
-  removes cached build outputs, so the next build or test must recompile.
+- Follow the mandatory [end-of-batch build cleanup](documentation/workflow/README.md#build-cache-cleanup).
 
 ## Communication and artifact lifecycle
 

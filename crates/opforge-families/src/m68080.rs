@@ -13,3 +13,7 @@ pub use handler::M68080CpuHandler;
 const AMMX_STOREM_OPCODE: u16 = 0x05;
 const AMMX_STOREILM_OPCODE: u16 = 0x25;
 const AMMX_STOREM3_OPCODE: u16 = 0x26;
+
+// November 2026 PRM MOVE2 extension word.
+const MOVE2_EXTENSION_OPCODE: u16 = 0x0011;
+const MOVE2_STORE_BIT: u16 = 1 << 11;

@@ -18,7 +18,10 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 
 use crate::families::m68k::Operand;
 
-use super::{AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE};
+use super::{
+    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, MOVE2_EXTENSION_OPCODE,
+    MOVE2_STORE_BIT,
+};
 
 struct EncodedAmmxVea {
     a_bit: u16,
@@ -1794,7 +1797,10 @@ impl M68080CpuHandler {
         let second_word = if mnemonic == "MOVZ2" {
             (left_bits << 12) | (right_bits << 6) | 0x0012
         } else {
-            (left_bits << 12) | ((pair_to_ea as u16) << 11) | (right_bits << 6) | 0x0021
+            (left_bits << 12)
+                | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
+                | (right_bits << 6)
+                | MOVE2_EXTENSION_OPCODE
         };
         Self::emit_word(&mut bytes, second_word);
         bytes.extend_from_slice(&ea.extension);

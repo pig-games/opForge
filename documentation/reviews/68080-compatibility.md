@@ -8,7 +8,7 @@ exact FPGA build with each result. See the [impact audit] for the broader list.
 | Form | November PRM | Core 12895 decoder | opForge status and hardware check |
 | --- | --- | --- | --- |
 | `STOREM`, `STOREILM`, `STOREM3` | `$05`, `$25`, `$26` in the second word | Same slots. Calls the latter two `STOREM2` and `STOREM3.W`. | Emits the PRM slots. Verify which lanes each mask selects and what the `STOREM3` mode selects. |
-| `MOVE2.W (A1),.pair(D2,D3)` | `0E51 20D1` | `0E51 2403` for unbanked operands, inferred from the decoder | Emits `0E51 20E1`. Record the load and store behavior for all three candidate layouts. |
+| `MOVE2.W (A1),.pair(D2,D3)` | `0E51 20D1` | `0E51 2403` for unbanked operands, inferred from the decoder | Emits `0E51 20D1`. The UniCorn hardware passed both directions at all three PRM sizes. |
 | `MOVS` / `MOVZ`, `.B` and `.W` | Historical Line-A forms | `$0E00` / `$0E40` opcode families | Existing Line-A encoding. Core choice pending. |
 | `PADDUSW` / `PSUBUSW` | Unsigned saturation in slots `$15` / `$17` | Signed word saturation in those slots | Existing unsigned mnemonics. Verify signed and unsigned boundaries on each target. |
 | Direct three-operand FPU | Line-F coprocessor ID 6 | Overlapping 3DNOW format with different subformats | Existing BANK-prefixed and classic FPU paths. Direct forms need core-specific qualification. |
@@ -22,10 +22,10 @@ exact FPGA build with each result. See the [impact audit] for the broader list.
 Build the [probe source](68080-probes/move2.asm) with the two instruction words
 from the table. The first word selects the size and `(A1)`. The second selects
 `D2:D3` and the direction. Each row gives the candidate second word for all three
-layouts. The opForge column extends the current handler formula to all six
-cases. The current CLI accepts the audited word load.
+layouts. The earlier opForge column records the previous encoding formula.
+The current CPU package accepts all six November PRM forms shown below.
 
-| Case | First word | opForge handler | November PRM | Core 12895, inferred |
+| Case | First word | Earlier opForge | November PRM | Core 12895, inferred |
 | --- | --- | --- | --- | --- |
 | Load byte | `0E11` | `20E1` | `20D1` | `2403` |
 | Load word | `0E51` | `20E1` | `20D1` | `2403` |
@@ -33,6 +33,12 @@ cases. The current CLI accepts the audited word load.
 | Store byte | `0E11` | `28E1` | `28D1` | `2C03` |
 | Store word | `0E51` | `28E1` | `28D1` | `2C03` |
 | Store long | `0E91` | `28E1` | `28D1` | `2C03` |
+
+A V4-A6000 UniCorn executed all six PRM cases with the expected register
+values and memory writes. The byte and word loads preserved the upper
+register bits. Both non-PRM word-load candidates returned with the register
+sentinels intact. The captures did not record the exact FPGA build. Core
+12895 and other operand combinations need their own hardware qualification.
 
 For example, from the checkout root, build the PRM word-load candidate in a
 scratch directory with the current PC edition. The probe emits one instruction

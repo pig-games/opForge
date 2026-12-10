@@ -1,4 +1,4 @@
-opForge Assembler v0.9.7
+opForge Assembler v1.0.0-beta.1 | full-runtime | bundled
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
 ----                                1  ; Motorola 68080 integer additional forms addressing matrix
@@ -48,9 +48,16 @@ ADDR    BYTES                    LINE  SOURCE
 108E    18 40                      45          MOVE.L D0,B4
 1090    1A 40                      46          MOVEA.L D0,B5
 ----                               47  
-----                               48          .end
+1092    0E 11 20 D1                48          MOVE2.B (A1),.pair(D2,D3)
+1096    0E 51 20 D1                49          MOVE2.W (A1),.pair(D2,D3)
+109A    0E 91 20 D1                50          MOVE2.L (A1),.pair(D2,D3)
+109E    0E 11 28 D1                51          MOVE2.B .pair(D2,D3),(A1)
+10A2    0E 51 28 D1                52          MOVE2.W .pair(D2,D3),(A1)
+10A6    0E 91 28 D1                53          MOVE2.L .pair(D2,D3),(A1)
+----                               54
+----                               55          .end
 
-Lines: 48  Errors: 0  Warnings: 0
+Lines: 55  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
@@ -58,7 +65,7 @@ NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
 _68080_integer_addressing_matrix.start  1000      prv  lbl 
 
-Total memory is 146 bytes
+Total memory is 170 bytes
 
 GENERATED OUTPUT
 
@@ -73,4 +80,5 @@ ADDR    BYTES
 1060    71 0B 4C C0 0A BC 36 3D 81 23 30 BD 01 01 31 FD
 1070    02 02 22 00 33 FD 03 03 00 10 22 00 AA 44 A0 45
 1080    52 08 51 0F C7 82 43 68 00 01 47 CA 12 08 18 40
-1090    1A 40
+1090    1A 40 0E 11 20 D1 0E 51 20 D1 0E 91 20 D1 0E 11
+10A0    28 D1 0E 51 28 D1 0E 91 28 D1

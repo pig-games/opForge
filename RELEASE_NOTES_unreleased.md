@@ -6,6 +6,10 @@
 
 ## Assembly language
 
+- Correct `MOVE2` to use the November 2026 PRM encoding. The 68080 package
+  supports address-indirect loads and stores with a data-register pair in
+  byte, word, and long sizes. Reassemble affected source and regenerate the
+  AmigaOS 68080 CPU support package.
 - Correct the 68080 AMMX opcodes for `STOREM` (`$05`), `STOREILM` (`$25`),
   and `STOREM3` (`$26`) to match the November 2026 PRM bit tables. Reassemble
   affected source and regenerate the AmigaOS 68080 CPU support package.

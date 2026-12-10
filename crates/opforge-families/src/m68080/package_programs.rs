@@ -41,7 +41,10 @@ use crate::families::m68k::package_programs::{
     DIAG_MOVE_UNSUPPORTED_SIZE, DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD, VALUE_IMMEDIATE_WORD,
 };
 
-use super::{AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE};
+use super::{
+    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, MOVE2_EXTENSION_OPCODE,
+    MOVE2_STORE_BIT,
+};
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
 pub const RECORD_AMMX_VEA: &str = "operand.ammx-vea";
@@ -1008,7 +1011,9 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MOVIW.L",
         "MOVEX.L",
         "MOVEH",
+        "MOVE2.B",
         "MOVE2.W",
+        "MOVE2.L",
         "MOVZ2.W",
         "TOUCH",
         "MOV3Q",
@@ -1909,6 +1914,34 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         });
     }
 
+    for (mnemonic, opcode) in [
+        ("MOVE2.B", 0x0e10),
+        ("MOVE2.W", 0x0e50),
+        ("MOVE2.L", 0x0e90),
+    ] {
+        for (ea_operand, pair_operand, direction) in [(0, 1, 0), (1, 0, MOVE2_STORE_BIT)] {
+            let ea = format!("{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}{ea_operand}.class1");
+            let left =
+                format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class0");
+            let right =
+                format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class0");
+            let extension_base = (MOVE2_EXTENSION_OPCODE & !7) | direction;
+            let extension_low = MOVE2_EXTENSION_OPCODE & 7;
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.to_string(),
+                shape_key: "direct_direct".to_string(),
+                mode_key: "semantic".to_string(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode},{ea};encode:{PARAM_FIELDS_12_6_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left},{right},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_low}"
+                ),
+                priority: 0,
+                unstable_widen: false,
+                width_rank: 0,
+            });
+        }
+    }
+
     selectors.extend([
         ModeSelectorDescriptor {
             owner: owner.clone(),
@@ -1944,19 +1977,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             operand_plan: format!(
                 "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1",
                 0xf610_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVE2.W".to_string(),
-            shape_key: "direct_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1;encode:{PARAM_FIELDS_12_6_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg1.class0,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}1",
-                0x0e50_u32, 0x0020_u32
             ),
             priority: 0,
             unstable_widen: false,

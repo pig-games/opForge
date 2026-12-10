@@ -1,0 +1,83 @@
+# Apollo 68080 compatibility
+
+The assembler changes below use the original [November 2026 PRM] as the
+encoding reference. The [Core 12895 decoder] describes a development FPGA
+build. The retail V4 core to qualify is still open. Record the board model and
+exact FPGA build with each result. See the [impact audit] for the broader list.
+
+| Form | November PRM | Core 12895 decoder | opForge status and hardware check |
+| --- | --- | --- | --- |
+| `STOREM`, `STOREILM`, `STOREM3` | `$05`, `$25`, `$26` in the second word | Same slots. Calls the latter two `STOREM2` and `STOREM3.W`. | Emits the PRM slots. Verify which lanes each mask selects and what the `STOREM3` mode selects. |
+| `MOVE2.W (A1),.pair(D2,D3)` | `0E51 20D1` | `0E51 2403` for unbanked operands, inferred from the decoder | Emits `0E51 20E1`. Record the load and store behavior for all three candidate layouts. |
+| `MOVS` / `MOVZ`, `.B` and `.W` | Historical Line-A forms | `$0E00` / `$0E40` opcode families | Existing Line-A encoding. Core choice pending. |
+| `PADDUSW` / `PSUBUSW` | Unsigned saturation in slots `$15` / `$17` | Signed word saturation in those slots | Existing unsigned mnemonics. Verify signed and unsigned boundaries on each target. |
+| Direct three-operand FPU | Line-F coprocessor ID 6 | Overlapping 3DNOW format with different subformats | Existing BANK-prefixed and classic FPU paths. Direct forms need core-specific qualification. |
+| `REX`, variable-stride `TEX`, `MOVEH` store | Documented forms | Verify against the selected build | Coverage pending. |
+| `MOVZ2`, `TOUCH`, historical `MOVEC` counters | PRM lists them and grays out some counters | `MOVZ2` and `TOUCH` marked planned | Existing encodings. Availability depends on core. |
+
+## Hardware checks
+
+### MOVE2
+
+Build the [probe source](68080-probes/move2.asm) with the two instruction words
+from the table. The first word selects the size and `(A1)`. The second selects
+`D2:D3` and the direction. Each row gives the candidate second word for all three
+layouts. The opForge column extends the current handler formula to all six
+cases. The current CLI accepts the audited word load.
+
+| Case | First word | opForge handler | November PRM | Core 12895, inferred |
+| --- | --- | --- | --- | --- |
+| Load byte | `0E11` | `20E1` | `20D1` | `2403` |
+| Load word | `0E51` | `20E1` | `20D1` | `2403` |
+| Load long | `0E91` | `20E1` | `20D1` | `2403` |
+| Store byte | `0E11` | `28E1` | `28D1` | `2C03` |
+| Store word | `0E51` | `28E1` | `28D1` | `2C03` |
+| Store long | `0E91` | `28E1` | `28D1` | `2C03` |
+
+For example, from the checkout root, build the PRM word-load candidate in a
+scratch directory with the current PC edition. The probe emits one instruction
+under test per executable.
+
+```sh
+cargo build -p cli --locked
+opforge_cli="$PWD/target/debug/opforge"
+probe_dir=$(mktemp -d)
+cp documentation/reviews/68080-probes/move2.asm "$probe_dir/"
+(
+    cd "$probe_dir" || exit
+    "$opforge_cli" -i move2.asm -D 'PROBE_OPCODE=$0E51' -D 'PROBE_EXTENSION=$20D1' -l=move2.lst
+    mv move2 move2-prm-load-w
+)
+```
+
+For a control, build with `$4E71` for both words (two NOPs). Run it from an
+AmigaOS shell on the V4. The control prints `D2=7A6B5948`, `D3=C1D2E3F4`, and
+`memory=11223344 [1234FEDC 56789ABC] 55667788`. Run each candidate separately
+under a debugger or on a disposable session. An unsupported instruction can
+fault. Capture the printed values or the exception and PC.
+
+For a load, the first two memory elements are `12 34`, `1234 FEDC`, or
+`1234FEDC 56789ABC` by size. Capture the full registers to see how partial-width
+loads treat the upper bits. For a store, the expected eight buffer bytes are
+`48 F4 FE DC 56 78 9A BC`, `59 48 E3 F4 56 78 9A BC`, or
+`7A 6B 59 48 C1 D2 E3 F4`. Check both guard words as well. Record one row per
+case and layout.
+
+| Board and core | Case | Instruction words | D2 / D3 after | Guards and buffer after | Exception / PC |
+| --- | --- | --- | --- | --- | --- |
+| Pending | | | | | |
+
+### Masked stores
+
+For `D0,D1,(A2)` with `D1=$01`, the PRM gives `FE12 0105` for
+`STOREM` and `FE12 0125` for `STOREILM`. Load the full 64-bit `D0`
+with `11 22 33 44 55 66 77 88` and reset the eight bytes at `A2` to
+`AA` before each instruction. Look for one copied lane for `STOREM`
+and its seven-lane complement for `STOREILM`. Record the actual bytes and
+their ordering. For `STOREM3 D0,#1,(A2)` (`FE12 0126`), use alternating
+zero and nonzero source and destination bytes with complementary zero positions
+to distinguish which operand controls the write on that core.
+
+[November 2026 PRM]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/f6f02178d73a05467c19d24c565039a06ed6054e/sources/official/AC68080PRM.odt
+[Core 12895 decoder]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/093ea508ff65d7ce0b3e9921c5227b00823afb26/sources/official/cpu-decoder/decoder_cpu.ods
+[impact audit]: opforge-68080-prm-impact-audit-2026-12-10.md

@@ -36,6 +36,7 @@ start:
         LSLQ D0,D1,D2
         LSRQ D0,D1,D2
         STOREM D0,D1,(A0)
+        STOREILM D0,D1,(A0)
         STOREM3 D0,#3,(A0)
         TEX8.512 (A0,(A1,A2)),D0
         TEX16.256 (A0,(A1,A2)),D1

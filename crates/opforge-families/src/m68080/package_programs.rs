@@ -41,6 +41,8 @@ use crate::families::m68k::package_programs::{
     DIAG_MOVE_UNSUPPORTED_SIZE, DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD, VALUE_IMMEDIATE_WORD,
 };
 
+use super::{AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE};
+
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
 pub const RECORD_AMMX_VEA: &str = "operand.ammx-vea";
 pub const RECORD_AMMX_PAIR: &str = "operand.ammx-pair";
@@ -2791,9 +2793,10 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             });
         }
     }
-    for (priority, (mnemonic, second_base)) in [("STOREC", 0x0024_u32), ("STOREILM", 0x0005)]
-        .into_iter()
-        .enumerate()
+    for (priority, (mnemonic, second_base)) in
+        [("STOREC", 0x0024), ("STOREILM", AMMX_STOREILM_OPCODE)]
+            .into_iter()
+            .enumerate()
     {
         for first_class in [0_u16, 4_u16] {
             for second_class in [0_u16, 4_u16] {
@@ -3301,7 +3304,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register_direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},reg1.class{second_class},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_INDIRECT_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,reg1.class{second_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}37,reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,reg1.class{second_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},reg1.class{second_class},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_INDIRECT_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,reg1.class{second_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{AMMX_STOREM_OPCODE},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,reg1.class{second_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15"
             ),
             priority: priority as u16,
             unstable_widen: false,
@@ -3341,7 +3344,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 shape_key: shape_key.to_string(),
                 mode_key: "semantic".to_string(),
                 operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},{mode_source},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_INDIRECT_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}37,reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,{mode_source}{diagnostic}"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},{mode_source},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_INDIRECT_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{AMMX_STOREM3_OPCODE},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,{mode_source}{diagnostic}"
                 ),
                 priority: priority as u16,
                 unstable_widen: false,

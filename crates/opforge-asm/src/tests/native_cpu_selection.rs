@@ -2259,12 +2259,12 @@ fn native_m68080_immediate_triples_fs_uae() {
         (
             "storem3",
             "STOREM3 D0,#3,(A0)",
-            Some(&[0xfe, 0x10, 0x03, 0x25]),
+            Some(&[0xfe, 0x10, 0x03, 0x26]),
         ),
         (
             "storem3-banked",
             "STOREM3 E16,#0,(B7)",
-            Some(&[0xff, 0x97, 0x80, 0x25]),
+            Some(&[0xff, 0x97, 0x80, 0x26]),
         ),
         (
             "perm-banked-source",

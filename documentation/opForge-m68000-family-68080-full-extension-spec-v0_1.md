@@ -725,10 +725,10 @@ of register `mask` (d) is **1**.
 
 ```
 15 14 13 12  11 10  9  8  7  6  5  4  3  2  1  0
- b  d(mask)  0  0  1  0  0  1  0  1
+ b  d(mask)  0  0  0  0  0  1  0  1
 ```
 
-Opcode bits 9‑0 = `0x25`.
+The low byte is `0x05` in the November 2026 PRM.
 
 **Note:** `#imm` is not allowed as VEA.  When destination is a register, no
 masking is applied.
@@ -738,7 +738,7 @@ masking is applied.
 * Add `M68080MnemonicKind::Storem` enum variant.
 * Add `"STOREM"` entry in `m68080_base_kind()`.
 * Encoder: emit with M=1 (write to memory form: `b, d, vea`).
-  Use `encode_ammx_b_d_vea_fixed()` with opcode `0x25`.
+  Use `encode_ammx_b_d_vea_fixed()` with opcode `0x05`.
 
 **Operand form:** `(b, mask, vea)` — write-to-memory AMMX form.
 
@@ -748,8 +748,9 @@ masking is applied.
 
 **Syntax:** `STOREM3 b,#mode,<vea>`
 
-**Operation:** Conditional cookie-cut write.  Selection mode determines which
-bytes/words are written based on the *destination memory content*:
+**Operation:** Conditional graphics-masked write. The mode selects eligible
+pixels. The PRM refers to both source and destination content, so verify the
+mask input on the intended core.
 
 | mode | Description |
 |------|-------------|
@@ -771,12 +772,11 @@ D = 0 (fixed).
 
 ```
 15 14 13 12  11 10  9  8  7  6  5  4  3  2  1  0
- b  d(mode)  0  0  1  0  0  1  0  1
+ b  d(mode)  0  0  1  0  0  1  1  0
 ```
 
-Opcode bits 9‑0 = `0x25` (same as STOREM).  The `d` field carries the mode
-value (0‑3), with bits 11‑10 of the `d` register field selecting the gfx
-mode.
+The low byte is `0x26` in the November 2026 PRM. Bits 9–8 carry the
+mode (0–3). Bits 11–10 are ignored.
 
 **Note (vasm compatibility):** vasm syntax requires writing `storem3 d0,d3,(a0)`
 where `d3` stands for `#3`.  opForge should accept both `#mode` and `dN`
@@ -1605,13 +1605,15 @@ and 0x13 (PSUBW).  It must be extended to also handle:
 
 ## Complete Opcode Reference Table
 
-The following table lists all AMMX instruction opcodes (Word 1, bits 9‑0):
+The following table lists AMMX opcode fields. For masked stores, the
+register or mode field occupies bits above the low opcode byte. See the
+[68080 compatibility table](reviews/68080-compatibility.md) for core evidence.
 
 | Hex | Binary (9‑0) | Instruction |
 |-----|--------------|-------------|
 | 0x01 | 00 0000 0001 | LOAD |
 | 0x04 | 00 0000 0100 | STORE |
-| 0x05 | 00 0000 0101 | STOREILM |
+| 0x05 | 00 0000 0101 | STOREM |
 | 0x06 | 00 0000 0110 | PACKUSWB |
 | 0x07 | 00 0000 0111 | PACK3216 |
 | 0x08 | 00 0000 1000 | PAND |
@@ -1638,7 +1640,8 @@ The following table lists all AMMX instruction opcodes (Word 1, bits 9‑0):
 | 0x22 | 00 0010 0010 | PCMPHIB |
 | 0x23 | 00 0010 0011 | PCMPHIW |
 | 0x24 | 00 0010 0100 | STOREC |
-| 0x25 | 00 0010 0101 | STOREM / STOREM3 |
+| 0x25 | 00 0010 0101 | STOREILM |
+| 0x26 | 00 0010 0110 | STOREM3 |
 | 0x29 | 00 0010 1001 | BSEL |
 | 0x2C | 00 0010 1100 | PCMPGEB |
 | 0x2D | 00 0010 1101 | PCMPGEW |

@@ -1,4 +1,4 @@
-opForge Assembler v0.9.7
+opForge Assembler v1.0.0-beta.1 | full-runtime | bundled
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
 ----                                1  ; Motorola 68080 full supported AMMX matrix for the current opForge slice
@@ -16,7 +16,7 @@ ADDR    BYTES                    LINE  SOURCE
 1014    FF 29 0C 01 00 04          13          LOAD 4(B1),E4
 101A    FE 32 0D 01 30 00          14          LOAD 0(A2,D3.W),E5
 1020    FF 33 0E 01 40 06          15          LOAD 6(B3,D4.W),E6
-1026    FE 3A 0F 01 00 9A          16          LOAD ammxTarget(PC),E7
+1026    FE 3A 0F 01 00 9E          16          LOAD ammxTarget(PC),E7
 102C    FE 7B 00 01 50 00          17          LOAD 0(PC,D5.W),E8
 1032    FE 78 01 01 12 34          18          LOAD $1234.W,E9
 1038    FE 79 02 01 00 12 34 56    19          LOAD $00123456.L,E10
@@ -38,34 +38,35 @@ ADDR    BYTES                    LINE  SOURCE
 107E    FE 00 12 37                35          PMAXUW D0,D1,D2
 1082    FE 00 12 38                36          LSLQ D0,D1,D2
 1086    FE 00 12 39                37          LSRQ D0,D1,D2
-108A    FE 10 01 25                38          STOREM D0,D1,(A0)
-108E    FE 10 03 25                39          STOREM3 D0,#3,(A0)
-1092    FE 30 20 3E 98 60          40          TEX8.512 (A0,(A1,A2)),D0
-1098    FE 30 21 3E 9A 51          41          TEX16.256 (A0,(A1,A2)),D1
-109E    FE 30 22 3E 9E 82          42          TEX24.64 (A0,(A1,A2))*D0,D2
-10A4    FE 30 24 3E 90 30          43          TEX.B (A0,A1*D3,A2),D4
-----                               44  
-10AA    FE 0A 01 07                45          PACK3216 D0,D1,E2
-10AE    FF 02 23 07                46          PACK3216 D2,D3,E10
-----                               47  
-10B2    FE 3F 9E 00 32 10 AB 78    48          VPERM #$3210AB78,D0,E1,E6
-10BA    FF FF 12 00 76 54 32 10    49          VPERM #$76543210,E8,E9,E10
-----                               50  
-----                               51  ammxTarget
-10C2    00                         52          .byte 0
-----                               53  
-----                               54          .end
+108A    FE 10 01 05                38          STOREM D0,D1,(A0)
+108E    FE 10 01 25                39          STOREILM D0,D1,(A0)
+1092    FE 10 03 26                40          STOREM3 D0,#3,(A0)
+1096    FE 30 20 3E 98 60          41          TEX8.512 (A0,(A1,A2)),D0
+109C    FE 30 21 3E 9A 51          42          TEX16.256 (A0,(A1,A2)),D1
+10A2    FE 30 22 3E 9E 82          43          TEX24.64 (A0,(A1,A2))*D0,D2
+10A8    FE 30 24 3E 90 30          44          TEX.B (A0,A1*D3,A2),D4
+----                               45
+10AE    FE 0A 01 07                46          PACK3216 D0,D1,E2
+10B2    FF 02 23 07                47          PACK3216 D2,D3,E10
+----                               48
+10B6    FE 3F 9E 00 32 10 AB 78    49          VPERM #$3210AB78,D0,E1,E6
+10BE    FF FF 12 00 76 54 32 10    50          VPERM #$76543210,E8,E9,E10
+----                               51
+----                               52  ammxTarget
+10C6    00                         53          .byte 0
+----                               54
+----                               55          .end
 
-Lines: 54  Errors: 0  Warnings: 0
+Lines: 55  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-_68080_ammx_addressing_matrix.ammxTarget  10C2      prv  lbl 
+_68080_ammx_addressing_matrix.ammxTarget  10C6      prv  lbl
 _68080_ammx_addressing_matrix.start  1000      prv  lbl 
 
-Total memory is 195 bytes
+Total memory is 199 bytes
 
 GENERATED OUTPUT
 
@@ -73,14 +74,14 @@ ADDR    BYTES
 ------  -----------------------
 1000    FE 10 08 01 FE 17 0A 01 FF 3C 01 01 12 34 FE 28
 1010    0B 01 00 06 FF 29 0C 01 00 04 FE 32 0D 01 30 00
-1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 9A FE 7B 00 01
+1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 9E FE 7B 00 01
 1030    50 00 FE 78 01 01 12 34 FE 79 02 01 00 12 34 56
 1040    FF AA 30 04 00 04 FE B0 40 04 10 00 FE B8 50 04
 1050    43 21 FE 08 9A 10 FE 0C DE 11 FF C0 12 12 FF C4
 1060    56 13 FE 00 12 30 FE 00 12 31 FE 00 12 32 FE 00
 1070    12 33 FE 00 12 34 FE 00 12 35 FE 00 12 36 FE 00
-1080    12 37 FE 00 12 38 FE 00 12 39 FE 10 01 25 FE 10
-1090    03 25 FE 30 20 3E 98 60 FE 30 21 3E 9A 51 FE 30
-10A0    22 3E 9E 82 FE 30 24 3E 90 30 FE 0A 01 07 FF 02
-10B0    23 07 FE 3F 9E 00 32 10 AB 78 FF FF 12 00 76 54
-10C0    32 10 00
+1080    12 37 FE 00 12 38 FE 00 12 39 FE 10 01 05 FE 10
+1090    01 25 FE 10 03 26 FE 30 20 3E 98 60 FE 30 21 3E
+10A0    9A 51 FE 30 22 3E 9E 82 FE 30 24 3E 90 30 FE 0A
+10B0    01 07 FF 02 23 07 FE 3F 9E 00 32 10 AB 78 FF FF
+10C0    12 00 76 54 32 10 00

@@ -6,6 +6,9 @@
 
 ## Assembly language
 
+- Correct the 68080 AMMX opcodes for `STOREM` (`$05`), `STOREILM` (`$25`),
+  and `STOREM3` (`$26`) to match the November 2026 PRM bit tables. Reassemble
+  affected source and regenerate the AmigaOS 68080 CPU support package.
 - Rust and Native accept named arguments for `.macro` and `.segment` calls.
   Write `name=value` in any order after any positional arguments.
 - Compile-time strings support `.split`, `.len`, byte indexing, and exact

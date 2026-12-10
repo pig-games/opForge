@@ -1696,6 +1696,14 @@ is accepted as an explicit no-op, and `.apollo off` is rejected
 deterministically because strict compatibility mode is not implemented in this
 full-profile build.
 
+The 68080 AMMX masked stores follow the November 2026 PRM opcode fields.
+`STOREM D0,D1,(A2)` emits `FE 12 01 05` and uses the selected mask bits.
+`STOREILM D0,D1,(A2)` emits `FE 12 01 25` and uses the inverse mask.
+`STOREM3 D0,#1,(A2)` emits `FE 12 01 26` and selects a graphics mask mode.
+Reassemble code that uses these mnemonics and regenerate any CPU support packages
+used by the AmigaOS assembler. See the [68080 compatibility table](reviews/68080-compatibility.md)
+for FPGA core differences and pending hardware checks.
+
 Current MMU scope remains intentionally narrow: `PFLUSH` is accepted on
 `68030` and `68040`, and the shipped `68040` MMU-related `MOVEC` register
 surface remains available. Broader PMMU/MMU instruction families stay out of

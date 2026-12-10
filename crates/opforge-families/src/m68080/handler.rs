@@ -18,6 +18,8 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 
 use crate::families::m68k::Operand;
 
+use super::{AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE};
+
 struct EncodedAmmxVea {
     a_bit: u16,
     ea_bits: u16,
@@ -354,7 +356,7 @@ impl M68080CpuHandler {
                         parsed.size,
                         operands,
                         ctx,
-                        0x25,
+                        AMMX_STOREM_OPCODE,
                     );
                 }
                 M68080MnemonicKind::Storem3 => {
@@ -1182,7 +1184,7 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_b_d_vea_fixed("STOREILM", size, operands, ctx, 0x05)
+        self.encode_ammx_b_d_vea_fixed("STOREILM", size, operands, ctx, AMMX_STOREILM_OPCODE)
     }
 
     fn encode_ammx_load_family(
@@ -2317,7 +2319,7 @@ impl M68080CpuHandler {
             src_high,
             0,
             vea.ea_bits,
-            (src_low << 12) | (u16::from(mode_value) << 8) | 0x25,
+            (src_low << 12) | (u16::from(mode_value) << 8) | AMMX_STOREM3_OPCODE,
             &vea.extension,
         );
         EncodeResult::ok(bytes)

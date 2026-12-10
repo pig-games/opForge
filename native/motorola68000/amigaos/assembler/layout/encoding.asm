@@ -246,6 +246,7 @@ memberOperand
 	movea.l 0(a0, d0.w), a0
 	lea OperandEnd, a1
 	movea.l 0(a1, d0.w), a1
+	bsr.w skipHashPrefix
 	jsr shapes.isMember
 	lsl.w d4, d0
 	or.w d0, MemberMask
@@ -2879,7 +2880,20 @@ bad
 ; A0/A1=bounded member wrapper, A4=package projection. Return the compiled
 ; scalar base in A0/A1 after validating the package's numeric field identity.
 ; D0/CCR=status; clobbers A0/A1/A6. No field spelling or value is interpreted.
+; A0/A1 bound a complete operand. Preserve the hash in the operand record,
+; while structural member checks inspect the expression inside it.
+skipHashPrefix	.block
+	cmpa.l a1, a0
+	bhs.w done
+	cmpi.b #abi.PRVM_TOKEN_KIND_HASH, (a0)
+	bne.w done
+	addq.l #1, a0
+done
+	rts
+	.bend  ; skipHashPrefix
+
 memberBase	.block
+	bsr.w skipHashPrefix
 	jsr shapes.isMember
 	beq.w bad
 	movea.l a1, a6

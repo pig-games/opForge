@@ -10,6 +10,7 @@ pub enum ExpressionPathOperation {
     QualifiedRegister { qualifier: u16, class: u16 },
     Scale,
     Member(u16),
+    // The Native path evaluator splits a product for these two steps.
     BinaryLeft,
     BinaryRight,
     NamedRegister(u16),

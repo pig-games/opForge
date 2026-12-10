@@ -629,7 +629,7 @@ fn motorola68000_expression_parser_parity_cases(
         (
             "examples/motorola68000/68080_ammx_addressing_matrix.asm",
             "m68080",
-            39,
+            40,
             "3",
         ),
         (

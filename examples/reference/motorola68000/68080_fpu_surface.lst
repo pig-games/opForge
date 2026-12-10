@@ -42,9 +42,34 @@ ADDR    BYTES                    LINE  SOURCE
 ----                               39  
 1076    4E 75                      40          RTS
 ----                               41  
-----                               42          .end
+----                               42  direct_fpu
+1078    FC 00 12 88                43          FADD FP0,FP1,FP2
+107C    FC 07 65 89                44          FSUB FP7,FP6,FP5
+1080    FC 03 45 0B                45          FMUL.L D3,FP4,FP5
+1084    FC 10 12 28                46          FADD.S (A0),FP1,FP2
+1088    FD 53 6F 4C                47          FDIV.D (B3),FP6,E23
+108C    FC 5F 08 8D                48          FSQRT E23,E15,E16
+1090    FC 0F 03 0D                49          FSQRT.L E7,FP2,FP3
+1094    FD 00 03 2D                50          FSQRT.S E8,FP2,FP3
+1098    FD 08 03 4D                51          FSQRT.D E16,FP2,FP3
+109C    FD EA 01 08 00 10          52          FADD.L 16(B2),E8,E9
+10A2    FC 1C 32 2B                53          FMUL.S (A4)+,FP3,FP2
+10A6    FD 24 70 49                54          FSUB.D -(B4),FP7,FP0
+10AA    FC 33 45 0C 20 06          55          FDIV.L 6(A3,D2.W),FP4,FP5
+10B0    FD 34 45 0B A8 FC          56          FMUL.L -4(B4,A2.L),FP4,FP5
+10B6    FC 38 12 28 12 34          57          FADD.S $1234.W,FP1,FP2
+10BC    FC 39 67 4C 00 12 34 56    58          FDIV.D $123456.L,FP6,FP7
+10C4    FC 3C 12 08 FF FF FF F9    59          FADD.L #-7,FP1,FP2
+10CC    FC 3C 12 2B 4B 80 00 02    60          FMUL.S #16777219,FP1,FP2
+10D4    FC 3C 12 4C C1 DF FF FF FF C0 00 00    61          FDIV.D #-2147483647,FP1,FP2
+10E0    F2 3C 44 00 3F 80 00 00    62          FMOVE.S #1.s,FP0
+10E8    F2 3C 54 22 3F F0 00 00 00 00 00 00    63          FADD.D #1.d,FP0
+10F4    FC 3A 12 08 00 0A          64          FADD.L pc_target(PC),FP1,FP2
+10FA    FC 3B 12 08 10 04          65          FADD.L pc_target(PC,D1.W),FP1,FP2
+----                               66  pc_target
+----                               67          .end
 
-Lines: 42  Errors: 0  Warnings: 0
+Lines: 67  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
@@ -53,9 +78,11 @@ NAME             VALUE     VIS  KIND
 _68080_fpu_surface.after_fb  1066      prv  lbl 
 _68080_fpu_surface.after_fdb  1072      prv  lbl 
 _68080_fpu_surface.after_fdb_long  106C      prv  lbl 
+_68080_fpu_surface.direct_fpu  1078      prv  lbl
+_68080_fpu_surface.pc_target  1100      prv  lbl
 _68080_fpu_surface.start  1000      prv  lbl 
 
-Total memory is 120 bytes
+Total memory is 256 bytes
 
 GENERATED OUTPUT
 
@@ -68,4 +95,12 @@ ADDR    BYTES
 1040    7D 54 F2 00 11 A5 F2 00 00 8E F2 00 01 31 F2 00
 1050    00 90 F2 00 54 00 F2 01 68 80 F2 00 60 01 F2 01
 1060    70 83 F2 81 00 02 F2 48 00 0E 00 07 F2 48 00 0E
-1070    00 02 F2 43 00 0E 4E 75
+1070    00 02 F2 43 00 0E 4E 75 FC 00 12 88 FC 07 65 89
+1080    FC 03 45 0B FC 10 12 28 FD 53 6F 4C FC 5F 08 8D
+1090    FC 0F 03 0D FD 00 03 2D FD 08 03 4D FD EA 01 08
+10A0    00 10 FC 1C 32 2B FD 24 70 49 FC 33 45 0C 20 06
+10B0    FD 34 45 0B A8 FC FC 38 12 28 12 34 FC 39 67 4C
+10C0    00 12 34 56 FC 3C 12 08 FF FF FF F9 FC 3C 12 2B
+10D0    4B 80 00 02 FC 3C 12 4C C1 DF FF FF FF C0 00 00
+10E0    F2 3C 44 00 3F 80 00 00 F2 3C 54 22 3F F0 00 00
+10F0    00 00 00 00 FC 3A 12 08 00 0A FC 3B 12 08 10 04

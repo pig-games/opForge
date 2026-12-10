@@ -89,6 +89,8 @@ boundary
 	move.w source.Token.Kind-source.TOKEN_BYTES(a1), d0
 	cmpi.w #tokens.KIND_COMMA, d0
 	beq.w fieldName
+	cmpi.w #tokens.KIND_HASH, d0
+	beq.w fieldName
 	cmpi.w #tokens.KIND_OPEN_PAREN, d0
 	beq.w fieldName
 	cmpi.w #tokens.KIND_OPEN_BRACKET, d0

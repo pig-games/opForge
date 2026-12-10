@@ -8,3 +8,80 @@ pub mod package_programs;
 mod handler;
 
 pub use handler::M68080CpuHandler;
+
+// Second-word opcode fields from the Apollo 68080 PRM masked-store tables.
+const AMMX_STOREM_OPCODE: u16 = 0x05;
+const AMMX_STOREILM_OPCODE: u16 = 0x25;
+const AMMX_STOREM3_OPCODE: u16 = 0x26;
+
+// November 2026 PRM MOVE2 extension word.
+const MOVE2_EXTENSION_OPCODE: u16 = 0x0011;
+const MOVE2_STORE_BIT: u16 = 1 << 11;
+const MOVEH_EXTENSION_OPCODE: u16 = 0x0013;
+
+// November 2026 PRM variable-stride texture transfers, introduced in Core 12540.
+const TEXTURE_OPCODE_WORD: u16 = 0xfe30;
+const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
+const TEXTURE_STORE_OPCODE: u16 = 0x003f;
+const TEXTURE_COORDINATE_WORD: u16 = 0x8008;
+
+// November 2026 PRM coprocessor ID 6 floating-point operations.
+const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
+    ("FADD", 0x08),
+    ("FSUB", 0x09),
+    ("FMUL", 0x0b),
+    ("FDIV", 0x0c),
+    ("FSQRT", 0x0d),
+];
+const DIRECT_FPU_SIZES: &[(&str, u16)] = &[("L", 0), ("S", 1), ("D", 2)];
+const DIRECT_FPU_FIRST_WORD: u16 = 0xfc00;
+
+// Development Core 12895 decoder. Keep the two-EA encodings distinct from
+// the classic memory-to-memory MOVE16 spelling.
+struct DevelopmentMove16 {
+    mnemonic: &'static str,
+    first_word: u16,
+    second_word: u16,
+    counted: bool,
+}
+
+const DEVELOPMENT_MOVE16_FORMS: &[DevelopmentMove16] = &[
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.AMMX",
+        first_word: 0x0ec0,
+        second_word: 0x5400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.BM",
+        first_word: 0x0ec0,
+        second_word: 0xc400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.WM",
+        first_word: 0x0ec0,
+        second_word: 0xd400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOV16COUNT",
+        first_word: 0x04c0,
+        second_word: 0x0400,
+        counted: true,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOV16COUNT.WM",
+        first_word: 0x0cc0,
+        second_word: 0x0400,
+        counted: true,
+    },
+];
+const INDIRECT_EA_MODE: u16 = 0x10;
+const MOVE16_COUNT_SHIFT: u8 = 11;
+
+fn development_move16_form(mnemonic: &str) -> Option<&'static DevelopmentMove16> {
+    DEVELOPMENT_MOVE16_FORMS
+        .iter()
+        .find(|form| form.mnemonic.eq_ignore_ascii_case(mnemonic))
+}

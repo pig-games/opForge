@@ -18,6 +18,13 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 
 use crate::families::m68k::Operand;
 
+use super::{
+    development_move16_form, DevelopmentMove16, AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE,
+    AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT,
+    MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD,
+    TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+};
+
 struct EncodedAmmxVea {
     a_bit: u16,
     ea_bits: u16,
@@ -74,7 +81,9 @@ impl M68080CpuHandler {
     }
 
     pub fn supports_m68k_mnemonic(&self, mnemonic: &str) -> bool {
-        parse_m68080_mnemonic(mnemonic).is_some() || self.base.supports_mnemonic(mnemonic)
+        development_move16_form(mnemonic).is_some()
+            || parse_m68080_mnemonic(mnemonic).is_some()
+            || self.base.supports_mnemonic(mnemonic)
     }
 
     pub fn resolve_m68k_operands(
@@ -92,6 +101,10 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
+        if let Some(form) = development_move16_form(mnemonic) {
+            return Self::encode_development_move16(form, operands);
+        }
+
         if let Some(parsed) = parse_fpu_mnemonic(mnemonic) {
             if parsed.has_unknown_size_suffix {
                 return EncodeResult::error(format!(
@@ -354,14 +367,23 @@ impl M68080CpuHandler {
                         parsed.size,
                         operands,
                         ctx,
-                        0x25,
+                        AMMX_STOREM_OPCODE,
                     );
                 }
                 M68080MnemonicKind::Storem3 => {
                     return self.encode_ammx_storem3(parsed.size, operands, ctx);
                 }
+                M68080MnemonicKind::Tex if mnemonic.eq_ignore_ascii_case("TEX") => {
+                    return Self::encode_variable_texture(operands, false);
+                }
                 M68080MnemonicKind::Tex => {
                     return self.encode_tex(mnemonic, parsed.size, operands, ctx);
+                }
+                M68080MnemonicKind::Rex => {
+                    if !mnemonic.eq_ignore_ascii_case("REX") {
+                        return EncodeResult::error("REX does not accept a size suffix on m68080");
+                    }
+                    return Self::encode_variable_texture(operands, true);
                 }
                 M68080MnemonicKind::Pmul88 => {
                     return self.encode_ammx_vea_b_d_fixed("PMUL88", None, operands, ctx, 0x18);
@@ -609,6 +631,127 @@ impl M68080CpuHandler {
         )
     }
 
+    fn encode_direct_fpu_instruction(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let upper = mnemonic.to_ascii_uppercase();
+        let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
+        let &(_, operation) = DIRECT_FPU_OPCODES.iter().find(|&&(name, _)| name == base)?;
+        let [source, middle, destination] = operands else {
+            return None;
+        };
+
+        let fp_code = |operand: &Operand| match operand {
+            Operand::FpuDataRegister { register, .. } => {
+                let (bank, low) = Self::banked_fpu_register_descriptor(register)?;
+                Some((bank << 3) | low)
+            }
+            _ => None,
+        };
+        let middle_code = fp_code(middle)?;
+        let destination_code = fp_code(destination)?;
+        let banked_address = match source {
+            Operand::AddressIndirect { register, .. }
+            | Operand::AddressPostincrement { register, .. }
+            | Operand::AddressPredecrement { register, .. }
+            | Operand::AddressDisplacement { base: register, .. }
+            | Operand::AddressIndexed { base: register, .. } => {
+                matches!(Self::ammx_address_register_number(register), Some((1, _)))
+            }
+            _ => false,
+        };
+        // Preserve the BANK-prefixed spelling where it already uses E registers.
+        // FSQRT and B-based sources have no competing BANK form.
+        if base != "FSQRT"
+            && !banked_address
+            && (middle_code >= 8
+                || destination_code >= 8
+                || fp_code(source).is_some_and(|code| code >= 8))
+        {
+            return None;
+        }
+
+        let (register_flag, size, vea) = if suffix.is_empty() {
+            (
+                1,
+                0,
+                EncodedAmmxVea {
+                    a_bit: 0,
+                    ea_bits: fp_code(source)?,
+                    extension: Vec::new(),
+                },
+            )
+        } else {
+            let &(_, size) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)?;
+            let vea = match source {
+                Operand::Immediate { expr, .. } => {
+                    let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
+                        Ok(value) => value,
+                        Err(err) => return Some(EncodeResult::error_with_span(err, source.span())),
+                    };
+                    let extension = match size {
+                        0 => match u32::try_from(value)
+                            .or_else(|_| i32::try_from(value).map(|v| v as u32))
+                        {
+                            Ok(value) => value.to_be_bytes().to_vec(),
+                            Err(_) => {
+                                return Some(EncodeResult::error_with_span(
+                                    "FPU long immediate out of 32-bit range",
+                                    source.span(),
+                                ))
+                            }
+                        },
+                        1 => (value as f32).to_be_bytes().to_vec(),
+                        2 => (value as f64).to_be_bytes().to_vec(),
+                        _ => unreachable!("the direct FPU size field has three valid values"),
+                    };
+                    EncodedAmmxVea {
+                        a_bit: 0,
+                        ea_bits: 0x3c,
+                        extension,
+                    }
+                }
+                Operand::FpuDataRegister { register, span } if fp_code(source)? >= 8 => {
+                    let data = Operand::DataRegister {
+                        register: register.clone(),
+                        span: *span,
+                    };
+                    match self.encode_ammx_vea(&data, "FPU source", ctx) {
+                        Ok(vea) => vea,
+                        Err(err) => return Some(err),
+                    }
+                }
+                _ => match self.encode_ammx_vea(source, "FPU source", ctx) {
+                    Ok(vea) => vea,
+                    Err(err) => return Some(err),
+                },
+            };
+            (0, size, vea)
+        };
+
+        let middle_code = if base == "FSQRT" { 0 } else { middle_code };
+        let mut bytes = Vec::with_capacity(4 + vea.extension.len());
+        let second = ((middle_code & 15) << 12)
+            | ((destination_code & 15) << 8)
+            | (register_flag << 7)
+            | (size << 5)
+            | operation;
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            6,
+            vea.a_bit,
+            middle_code >> 4,
+            destination_code >> 4,
+            vea.ea_bits,
+            second,
+            &vea.extension,
+        );
+        Some(EncodeResult::ok(bytes))
+    }
+
     fn encode_68080_fpu_instruction(
         &self,
         mnemonic: &str,
@@ -617,6 +760,10 @@ impl M68080CpuHandler {
         display_name: &str,
         target_name: &str,
     ) -> EncodeResult<Vec<u8>> {
+        if let Some(result) = self.encode_direct_fpu_instruction(mnemonic, operands, ctx) {
+            return result;
+        }
+
         if let Some(result) = self.encode_68080_banked_fpu_three_operand(
             mnemonic,
             operands,
@@ -1182,7 +1329,7 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_b_d_vea_fixed("STOREILM", size, operands, ctx, 0x05)
+        self.encode_ammx_b_d_vea_fixed("STOREILM", size, operands, ctx, AMMX_STOREILM_OPCODE)
     }
 
     fn encode_ammx_load_family(
@@ -1634,6 +1781,53 @@ impl M68080CpuHandler {
         EncodeResult::ok(bytes)
     }
 
+    fn encode_development_move16(
+        form: &DevelopmentMove16,
+        operands: &[Operand],
+    ) -> EncodeResult<Vec<u8>> {
+        let (source, destination, count) = match (form.counted, operands) {
+            (false, [source, destination]) => (source, destination, 0),
+            (true, [source, destination, Operand::DataRegister { register, span }]) => {
+                let Some(count) = M68KFamilyHandler::data_register_number(register) else {
+                    return EncodeResult::error_with_span(
+                        "MOV16COUNT count operand must be D0-D7",
+                        *span,
+                    );
+                };
+                (source, destination, u16::from(count))
+            }
+            _ => {
+                let syntax = if form.counted {
+                    "(An),(Am),Dn"
+                } else {
+                    "(An),(Am)"
+                };
+                return EncodeResult::error(format!("{} expects {syntax}", form.mnemonic));
+            }
+        };
+        let address_register = |operand: &Operand| match operand {
+            Operand::AddressIndirect { register, .. } => {
+                M68KFamilyHandler::address_register_number(register).map(u16::from)
+            }
+            _ => None,
+        };
+        let (Some(source), Some(destination)) =
+            (address_register(source), address_register(destination))
+        else {
+            return EncodeResult::error(format!(
+                "{} requires two unbanked address-indirect operands",
+                form.mnemonic
+            ));
+        };
+        let mut bytes = Vec::with_capacity(4);
+        Self::emit_word(&mut bytes, form.first_word | INDIRECT_EA_MODE | source);
+        Self::emit_word(
+            &mut bytes,
+            form.second_word | (count << MOVE16_COUNT_SHIFT) | INDIRECT_EA_MODE | destination,
+        );
+        EncodeResult::ok(bytes)
+    }
+
     fn encode_moveh(
         &self,
         size: Option<crate::families::m68k::OperationSize>,
@@ -1693,7 +1887,7 @@ impl M68080CpuHandler {
         Self::emit_word(&mut bytes, 0x0E40 | (ea.bits & 0x3F));
         Self::emit_word(
             &mut bytes,
-            (register_bits << 12) | ((register_to_ea as u16) << 11) | 0x0013,
+            (register_bits << 12) | ((register_to_ea as u16) << 11) | MOVEH_EXTENSION_OPCODE,
         );
         bytes.extend_from_slice(&ea.extension);
         EncodeResult::ok(bytes)
@@ -1792,7 +1986,10 @@ impl M68080CpuHandler {
         let second_word = if mnemonic == "MOVZ2" {
             (left_bits << 12) | (right_bits << 6) | 0x0012
         } else {
-            (left_bits << 12) | ((pair_to_ea as u16) << 11) | (right_bits << 6) | 0x0021
+            (left_bits << 12)
+                | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
+                | (right_bits << 6)
+                | MOVE2_EXTENSION_OPCODE
         };
         Self::emit_word(&mut bytes, second_word);
         bytes.extend_from_slice(&ea.extension);
@@ -2317,10 +2514,86 @@ impl M68080CpuHandler {
             src_high,
             0,
             vea.ea_bits,
-            (src_low << 12) | (u16::from(mode_value) << 8) | 0x25,
+            (src_low << 12) | (u16::from(mode_value) << 8) | AMMX_STOREM3_OPCODE,
             &vea.extension,
         );
         EncodeResult::ok(bytes)
+    }
+
+    fn encode_variable_texture(operands: &[Operand], store: bool) -> EncodeResult<Vec<u8>> {
+        let [left, right] = operands else {
+            return EncodeResult::error(
+                "Texture transfer expects a texture address and a data register",
+            );
+        };
+        let (address, register, opcode) = if store {
+            (right, left, TEXTURE_STORE_OPCODE)
+        } else {
+            (left, right, TEXTURE_LOAD_OPCODE)
+        };
+        let [base, x, y, stride] = match Self::variable_texture_address(address) {
+            Ok(fields) => fields.map(u16::from),
+            Err(err) => return err,
+        };
+        let data = match Self::plain_data_register_number(
+            register,
+            "Texture transfer must use a D0-D7 data register",
+        ) {
+            Ok(value) => u16::from(value),
+            Err(err) => return err,
+        };
+
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, TEXTURE_OPCODE_WORD | base);
+        Self::emit_word(&mut bytes, (stride << 12) | (data << 8) | opcode);
+        Self::emit_word(&mut bytes, TEXTURE_COORDINATE_WORD | (y << 12) | x);
+        EncodeResult::ok(bytes)
+    }
+
+    fn variable_texture_address(operand: &Operand) -> Result<[u8; 4], EncodeResult<Vec<u8>>> {
+        let invalid_shape = || {
+            EncodeResult::error_with_span(
+                "Variable-stride texture address must use (An,Ax,Ay*Dm) syntax",
+                operand.span(),
+            )
+        };
+        let Operand::TextureOperand {
+            expr: Expr::Indirect(inner, _),
+            span,
+        } = operand
+        else {
+            return Err(invalid_shape());
+        };
+        let Expr::Tuple(items, _) = inner.as_ref() else {
+            return Err(invalid_shape());
+        };
+        let [base, x, Expr::Binary {
+            op: BinaryOp::Multiply,
+            left: y,
+            right: stride,
+            ..
+        }] = items.as_slice()
+        else {
+            return Err(invalid_shape());
+        };
+        Ok([
+            Self::plain_address_register_number_expr(
+                base,
+                "Texture base must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_address_register_number_expr(
+                x,
+                "Texture X coordinate must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_address_register_number_expr(
+                y,
+                "Texture Y coordinate must be A0-A7 or SP",
+                *span,
+            )?,
+            Self::plain_data_register_number_expr(stride, "Texture stride must be D0-D7", *span)?,
+        ])
     }
 
     fn encode_tex(

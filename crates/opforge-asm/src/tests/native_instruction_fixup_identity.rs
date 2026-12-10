@@ -347,13 +347,18 @@ fn prepare(dir: &Path) -> Vec<u8> {
 }
 
 fn build_probe(root: &Path, dir: &Path) -> Vec<u8> {
-    let input = dir.join("fixup_identity_probe.asm");
-    fs::copy(
-        root.join("native/motorola68000/amigaos/tests/assembler/fixup_identity_probe.asm"),
-        &input,
+    build_probe_image(
+        root,
+        dir,
+        "fixup_identity_probe.asm",
+        "instruction-fixup-identity.hunk",
     )
-    .unwrap();
+}
+
+fn build_probe_image(root: &Path, dir: &Path, source: &str, artifact: &str) -> Vec<u8> {
+    let input = dir.join(source);
     let native = root.join("native/motorola68000/amigaos");
+    fs::copy(native.join("tests/assembler").join(source), &input).unwrap();
     let cli = Cli::parse_from([
         "opforge".to_owned(),
         input.to_string_lossy().into_owned(),
@@ -370,15 +375,15 @@ fn build_probe(root: &Path, dir: &Path) -> Vec<u8> {
         match error {
             cli_core::CliRunError::Assembler { error, .. } => {
                 panic!(
-                    "native identity probe: {}\n{:?}",
+                    "native probe {source}: {}\n{:?}",
                     error.summary(),
                     error.diagnostics()
                 );
             }
-            error => panic!("native identity probe: {error:?}"),
+            error => panic!("native probe {source}: {error:?}"),
         }
     }
-    fs::read(dir.join("instruction-fixup-identity.hunk")).unwrap()
+    fs::read(dir.join(artifact)).unwrap()
 }
 
 #[test]
@@ -420,6 +425,41 @@ fn native_instruction_fixup_identity_fs_uae() {
     assert_eq!(
         runs[0].verified_output.as_deref(),
         Some(expected.as_slice())
+    );
+}
+
+#[test]
+#[ignore = "requires FS-UAE; native encoding VM integer-to-IEEE operation"]
+fn native_encoding_ieee_fs_uae() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = scratch();
+    let source = "encoding_ieee_probe.asm";
+    let image = build_probe_image(&root, &dir.0, source, "encoding-ieee.hunk");
+    let source_bytes = fs::read(dir.0.join(source)).unwrap();
+    let case = OpforgeNativeCliParityCase {
+        name: "encoding-ieee-scalar",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(&source_bytes),
+        command_template: Some(""),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &[],
+        proof: OpforgeNativeCliProof::ExactArtifact {
+            relative_path: "Work/output.bin",
+            rust_oracle: b"IEEE754",
+        },
+    };
+    let outcome = run_prebuilt_compact_cli_case_from_env(&root, &case, &image)
+        .expect("fresh native scalar conversion execution");
+    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
+        panic!("real native execution required")
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].protocol_completed && runs[0].success);
+    assert_eq!(runs[0].exit_code, Some(0));
+    assert_eq!(
+        runs[0].verified_output.as_deref(),
+        Some(b"IEEE754".as_slice())
     );
 }
 

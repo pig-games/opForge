@@ -54,6 +54,15 @@ writing each unit. Rust retains i64 inputs; native uses its existing signed
 32-bit scalar transport. This operation does not expand native input transport,
 alter the container layout, or introduce another VM revision.
 
+EncodingVM v1 also includes `INTEGER_TO_IEEE754` (`0x05`), represented by
+`EncodingStep::IntegerToIeee754`. Its instruction uses the same opcode,
+input index, width and endian layout. Width 4 emits binary32 with
+round-to-nearest, ties-to-even. Width 8 emits binary64. Native converts the
+existing signed 32-bit input using integer arithmetic, and each binary64
+result represents that input exactly. Rust also accepts its wider signed
+64-bit inputs. The native writer checks capacity for the entire result
+before emitting either word of a binary64 value.
+
 ## Branch candidate encoding
 
 BranchVM v1 stores an optional opcode override in bit 7 of the candidate's

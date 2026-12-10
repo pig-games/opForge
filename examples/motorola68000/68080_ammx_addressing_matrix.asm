@@ -36,6 +36,7 @@ start:
         LSLQ D0,D1,D2
         LSRQ D0,D1,D2
         STOREM D0,D1,(A0)
+        STOREILM D0,D1,(A0)
         STOREM3 D0,#3,(A0)
         TEX8.512 (A0,(A1,A2)),D0
         TEX16.256 (A0,(A1,A2)),D1
@@ -47,6 +48,17 @@ start:
 
         VPERM #$3210AB78,D0,E1,E6
         VPERM #$76543210,E8,E9,E10
+        TEX (A0,A2,A1*D3),D4
+        REX D4,(A0,A2,A1*D3)
+        TEX (A7,A5,A6*D2),D1
+        REX D7,(A2,A0,A3*D6)
+
+        MOVE16 ($2000).L,(A1)
+        MOVE16.AMMX (A0),(A1)
+        MOVE16.BM (A2),(A3)
+        MOVE16.WM (A4),(A5)
+        MOV16COUNT (A6),(A7),D3
+        MOV16COUNT.WM (A1),(A0),D7
 
 ammxTarget:
         .byte 0

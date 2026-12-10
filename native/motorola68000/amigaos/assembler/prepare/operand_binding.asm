@@ -1258,7 +1258,7 @@ member
 	cmp.w package.Projection.Class(a4), d0
 	bne.w mismatch
 	movea.l a2, a1
-	bra.w scalarExact
+	bra.w scalar
 mask
 	; Candidate names are changed only in this row's private operand copy.
 	; The existing mask parser proves separators, ordering and mapped classes.

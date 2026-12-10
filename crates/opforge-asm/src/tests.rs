@@ -3946,7 +3946,7 @@ fn m68080_integer_slice() {
         bytes,
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
-            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x20, 0xE1, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
+            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x20, 0xD1, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
             0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0xA3, 0x00, 0xA5, 0xD0,
         ]
     );
@@ -4119,7 +4119,7 @@ fn m68080_ammx_full_extension_matrix() {
         bytes,
         vec![
             0xFE, 0x10, 0x08, 0x01, 0xFE, 0x10, 0x11, 0x01, 0xFE, 0x11, 0x00, 0x04, 0xFF, 0x11,
-            0x01, 0x04, 0xFE, 0x12, 0x01, 0x24, 0xFF, 0xD2, 0x01, 0x05, 0xFE, 0x08, 0x9A, 0x10,
+            0x01, 0x04, 0xFE, 0x12, 0x01, 0x24, 0xFF, 0xD2, 0x01, 0x25, 0xFE, 0x08, 0x9A, 0x10,
             0xFF, 0xC0, 0x12, 0x13, 0xFE, 0x00, 0x12, 0x18, 0xFE, 0x00, 0x12, 0x1A, 0xFE, 0x00,
             0x12, 0x1B, 0xFE, 0x00, 0x12, 0x19, 0xFE, 0x00, 0x12, 0x08, 0xFE, 0x00, 0x12, 0x09,
             0xFE, 0x00, 0x12, 0x0A, 0xFE, 0x00, 0x12, 0x0B, 0xFE, 0x00, 0x12, 0x29, 0xFE, 0x00,
@@ -4572,12 +4572,96 @@ fn m68080_ammx_pair_and_group_slice() {
 }
 
 #[test]
+fn m68080_prm_texture_transfers_and_moveh_store() {
+    let source = [
+        ".cpu 68080",
+        "    TEX (A0,A2,A1*D3),D4",
+        "    REX D4,(A0,A2,A1*D3)",
+        "    TEX (A7,A5,A6*D2),D1",
+        "    REX D7,(A2,A0,A3*D6)",
+        "    MOVEH D3,(A1)+",
+        "    MOVEH A3,-(A4)",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("68080 PRM texture transfers and MOVEH stores should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
+    assert_eq!(
+        bytes,
+        [
+            0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A, 0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A, 0xFE, 0x37,
+            0x21, 0x3E, 0xE0, 0x0D, 0xFE, 0x32, 0x67, 0x3F, 0xB0, 0x08, 0x0E, 0x59, 0x38, 0x13,
+            0x0E, 0x64, 0xB8, 0x13,
+        ]
+    );
+
+    for line in [
+        "    TEX (A0,A2,A1+D3),D4",
+        "    TEX (A0,A2,A1*D3,A3),D4",
+        "    REX D4,(A0,A2,A1/D3)",
+        "    REX D4,(B0,A2,A1*D3)",
+        "    MOVEH D3,D1",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+
+    for line in ["    TEX (A0,A2,A1*D3),D4", "    REX D4,(A0,A2,A1*D3)"] {
+        let (status, message) = assemble_line_status(m68040_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+        assert!(message.unwrap().contains("supported on m68080"));
+    }
+}
+
+#[test]
+fn m68080_development_move16_forms() {
+    let source = [
+        ".cpu 68080",
+        "    MOVE16 ($2000).L,(A1)",
+        "    MOVE16.AMMX (A0),(A1)",
+        "    MOVE16.BM (A2),(A3)",
+        "    MOVE16.WM (A4),(A5)",
+        "    MOV16COUNT (A6),(A7),D3",
+        "    MOV16COUNT.WM (A1),(A0),D7",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("classic and development MOVE16 forms should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes = entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>();
+    assert_eq!(
+        bytes,
+        [
+            // Classic MOVE16 followed by the five Core 12895 decoder rows.
+            0xF6, 0x19, 0x00, 0x00, 0x20, 0x00, 0x0E, 0xD0, 0x54, 0x11, 0x0E, 0xD2, 0xC4, 0x13,
+            0x0E, 0xD4, 0xD4, 0x15, 0x04, 0xD6, 0x1C, 0x17, 0x0C, 0xD1, 0x3C, 0x10,
+        ]
+    );
+
+    for line in [
+        "    MOVE16.AMMX (A0)+,(A1)",
+        "    MOVE16.BM (A0),(B1)",
+        "    MOVE16.WM (A0),($2000).L",
+        "    MOV16COUNT (A0),(A1)",
+        "    MOV16COUNT (A0),(A1),A2",
+        "    MOV16COUNT.WM (A0),(A1),E2",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+    for line in &source[2..] {
+        let (status, message) = assemble_line_status(m68040_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+}
+
+#[test]
 fn m68080_ammx_special_memory_slice() {
     let source = [
         ".cpu 68080",
         "    .apollo on",
-        "    STOREM D0,D1,(A0)",
-        "    STOREM3 D0,#3,(A0)",
+        "    STOREM D0,D1,(A2)",
+        "    STOREILM D0,D1,(A2)",
+        "    STOREM3 D0,#1,(A2)",
         "    STOREM3 D0,D2,(A0)",
         "    TEX8.512 (A0,(A1,A2)),D0",
         "    TEX16.256 (A0,(A1,A2)),D1",
@@ -4596,9 +4680,10 @@ fn m68080_ammx_special_memory_slice() {
     assert_eq!(
         bytes,
         vec![
-            0xFE, 0x10, 0x01, 0x25, 0xFE, 0x10, 0x03, 0x25, 0xFE, 0x10, 0x02, 0x25, 0xFE, 0x30,
-            0x20, 0x3E, 0x98, 0x60, 0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51, 0xFE, 0x30, 0x22, 0x3E,
-            0x9E, 0x82, 0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30,
+            // The PRM assigns distinct opcodes even when the operand fields coincide.
+            0xFE, 0x12, 0x01, 0x05, 0xFE, 0x12, 0x01, 0x25, 0xFE, 0x12, 0x01, 0x26, 0xFE, 0x10,
+            0x02, 0x26, 0xFE, 0x30, 0x20, 0x3E, 0x98, 0x60, 0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51,
+            0xFE, 0x30, 0x22, 0x3E, 0x9E, 0x82, 0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30,
         ]
     );
 
@@ -5317,6 +5402,67 @@ fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
             .unwrap_or_else(|| panic!("missing 68080-only gating diagnostic: {diagnostics:?}"));
         assert!(diagnostic.contains("m68080"), "{diagnostic}");
     }
+}
+
+#[test]
+fn m68080_prm_direct_fpu_forms_encode() {
+    // Words are derived from the PRM coprocessor 6 fields.
+    let cases: &[(&str, &[u8])] = &[
+        ("    FADD FP0,FP1,FP2", &[0xFC, 0x00, 0x12, 0x88]),
+        ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0x89]),
+        ("    FMUL.L D3,FP4,FP5", &[0xFC, 0x03, 0x45, 0x0B]),
+        ("    FADD.S (A0),FP1,FP2", &[0xFC, 0x10, 0x12, 0x28]),
+        ("    FDIV.D (B3),FP6,E23", &[0xFD, 0x53, 0x6F, 0x4C]),
+        ("    FSQRT E23,E15,E16", &[0xFC, 0x5F, 0x08, 0x8D]),
+        ("    FSQRT.L E7,FP2,FP3", &[0xFC, 0x0F, 0x03, 0x0D]),
+        ("    FSQRT.S E8,FP2,FP3", &[0xFD, 0x00, 0x03, 0x2D]),
+        ("    FSQRT.D E16,FP2,FP3", &[0xFD, 0x08, 0x03, 0x4D]),
+        ("    FADD.L 16(B2),E8,E9", &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10]),
+        ("    FMUL.S (A4)+,FP3,FP2", &[0xFC, 0x1C, 0x32, 0x2B]),
+        ("    FSUB.D -(B4),FP7,FP0", &[0xFD, 0x24, 0x70, 0x49]),
+        ("    FDIV.L 6(A3,D2.W),FP4,FP5", &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06]),
+        ("    FMUL.L -4(B4,A2.L),FP4,FP5", &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC]),
+        ("    FADD.S $1234.W,FP1,FP2", &[0xFC, 0x38, 0x12, 0x28, 0x12, 0x34]),
+        ("    FDIV.D $123456.L,FP6,FP7", &[0xFC, 0x39, 0x67, 0x4C, 0x00, 0x12, 0x34, 0x56]),
+        ("    FADD.L #-7,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x08, 0xFF, 0xFF, 0xFF, 0xF9]),
+        ("    FMUL.S #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x2B, 0x40, 0x00, 0x00, 0x00]),
+        ("    FDIV.D #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x4C, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+        ("    FADD.L pc_target(PC),FP1,FP2", &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x0A]),
+        ("    FADD.L pc_target(PC,D1.W),FP1,FP2", &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x04]),
+    ];
+    let mut source = vec![".cpu 68080", ".org $1000"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    source.push("pc_target:");
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("68080 PRM direct FPU forms should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes = entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>();
+    let mut offset = 0;
+    for (line, expected) in cases {
+        assert_eq!(&bytes[offset..offset + expected.len()], *expected, "{line}");
+        offset += expected.len();
+    }
+    assert_eq!(offset, bytes.len());
+
+    let disabled = [".cpu 68080", ".fpu none", "    FADD FP0,FP1,FP2"];
+    let (_, diagnostics) = assemble_source_entries_with_runtime_mode(&disabled, false)
+        .expect("assembly should complete with an FPU diagnostic");
+    assert!(
+        diagnostics.iter().any(|diag| diag.contains("active .fpu target")),
+        "{diagnostics:?}"
+    );
+
+    for line in [
+        "    FSQRT.B (A0),FP1,FP2",
+        "    FADD (A0),FP1,FP2",
+        "    FMUL.S A0,FP1,FP2",
+        "    FDIV FP1,D0,FP2",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+    let (status, message) = assemble_line_status(m68040_cpu_id, "    FADD FP0,FP1,FP2");
+    assert_eq!(status, LineStatus::Error, "{message:?}");
 }
 
 #[test]
@@ -7876,6 +8022,12 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    MOVIW.L #$0303,($00102200).L",
                     vec![0x33, 0xFD, 0x03, 0x03, 0x00, 0x10, 0x22, 0x00],
                 ),
+                (415, "    MOVE2.B (A1),.pair(D2,D3)", vec![0x0E, 0x11, 0x20, 0xD1]),
+                (416, "    MOVE2.W (A1),.pair(D2,D3)", vec![0x0E, 0x51, 0x20, 0xD1]),
+                (417, "    MOVE2.L (A1),.pair(D2,D3)", vec![0x0E, 0x91, 0x20, 0xD1]),
+                (418, "    MOVE2.B .pair(D2,D3),(A1)", vec![0x0E, 0x11, 0x28, 0xD1]),
+                (419, "    MOVE2.W .pair(D2,D3),(A1)", vec![0x0E, 0x51, 0x28, 0xD1]),
+                (420, "    MOVE2.L .pair(D2,D3),(A1)", vec![0x0E, 0x91, 0x28, 0xD1]),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x09]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
@@ -7931,16 +8083,16 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    TRANSLO E8-E11,.pair(E12,E13)",
                     vec![0xFF, 0x40, 0x10, 0x03],
                 ),
-                (330, "    STOREM D0,D1,(A0)", vec![0xFE, 0x10, 0x01, 0x25]),
-                (331, "    STOREM E8,E9,(B0)", vec![0xFF, 0xD0, 0x01, 0x25]),
-                (332, "    STOREM3 D0,#3,(A0)", vec![0xFE, 0x10, 0x03, 0x25]),
-                (333, "    STOREM3 D0,D2,(A0)", vec![0xFE, 0x10, 0x02, 0x25]),
+                (330, "    STOREM D0,D1,(A0)", vec![0xFE, 0x10, 0x01, 0x05]),
+                (331, "    STOREM E8,E9,(B0)", vec![0xFF, 0xD0, 0x01, 0x05]),
+                (332, "    STOREM3 D0,#3,(A0)", vec![0xFE, 0x10, 0x03, 0x26]),
+                (333, "    STOREM3 D0,D2,(A0)", vec![0xFE, 0x10, 0x02, 0x26]),
                 (367, "    LOAD (A0),E0", vec![0xFE, 0x10, 0x08, 0x01]),
                 (368, "    LOADI (A0),D1", vec![0xFE, 0x10, 0x11, 0x01]),
                 (369, "    STORE D0,(A1)", vec![0xFE, 0x11, 0x00, 0x04]),
                 (370, "    STOREI D0,(B1)", vec![0xFF, 0x11, 0x01, 0x04]),
                 (371, "    STOREC D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x24]),
-                (372, "    STOREILM E8,E9,(B2)", vec![0xFF, 0xD2, 0x01, 0x05]),
+                (372, "    STOREILM E8,E9,(B2)", vec![0xFF, 0xD2, 0x01, 0x25]),
                 (373, "    PACK3216 D0,D1,E2", vec![0xFE, 0x0A, 0x01, 0x07]),
                 (374, "    PACKUSWB D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x06]),
                 (
@@ -15623,11 +15775,13 @@ fn motorola68020_tokvm_sample_input_is_single_line_for_cli_harness() {
     );
 }
 
+const LISTING_VERSION_HEADER_PREFIX: &str = "opForge Assembler v";
+
 fn normalize_listing_for_reference_compare(text: &str) -> String {
     text.lines()
         .filter(|line| {
             let trimmed = line.trim_start();
-            !(trimmed.starts_with("opForge Assembler v")
+            !(trimmed.starts_with(LISTING_VERSION_HEADER_PREFIX)
                 || trimmed == "opForge Assembler | native | BS53"
                 || trimmed.starts_with("Build profile:")
                 || trimmed.contains("| vm-only |")
@@ -27824,7 +27978,7 @@ fn vm_runtime_motorola68000_expr_corpus_matches_host_for_audited_example_lines()
         (
             "m68080 ammx apollo",
             "examples/motorola68000/68080_ammx_addressing_matrix.asm",
-            39,
+            40,
             vec![".cpu 68080".to_string(), ".apollo on".to_string()],
         ),
         (

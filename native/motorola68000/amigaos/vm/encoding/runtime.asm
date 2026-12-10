@@ -95,6 +95,7 @@ ENCODING_OP_LITERAL = 1
 ENCODING_OP_SCALAR = 2
 ENCODING_OP_BIT_FIELDS = 3
 ENCODING_OP_INPUT_BIT_FIELDS = 4
+ENCODING_OP_INTEGER_TO_IEEE754 = 5
 ENCODING_OP_TRUNCATED_SCALAR = 6
 ENCODING_OP_END = $ff
 FIXUP_TRANSFORM_IDENTITY = 0
@@ -1282,6 +1283,8 @@ encodingLoop
 	beq.w encodingLiteral
 	cmpi.b #ENCODING_OP_SCALAR, d0
 	beq.w encodingScalar
+	cmpi.b #ENCODING_OP_INTEGER_TO_IEEE754, d0
+	beq.w encodingIeee
 	cmpi.b #ENCODING_OP_TRUNCATED_SCALAR, d0
 	beq.w encodingTruncatedScalar
 	cmpi.b #ENCODING_OP_BIT_FIELDS, d0
@@ -1303,6 +1306,49 @@ encodingLiteral
 	bsr.w validateUnit
 	tst.l d3
 	bne.w encodingFail
+	bsr.w emitUnit
+	tst.l d3
+	bne.w encodingFail
+	bra.w encodingLoop
+
+encodingIeee
+	moveq #3, d0
+	bsr.w requireBytes
+	bne.w encodingFail
+	moveq #0, d0
+	move.b (a0)+, d0
+	bsr.w loadInput
+	bne.w encodingFail
+	moveq #0, d2
+	move.b (a0)+, d2
+	cmpi.w #4, d2
+	beq.w encodingIeeeWidthReady
+	cmpi.w #8, d2
+	bne.w encodingFail
+encodingIeeeWidthReady
+	moveq #0, d4
+	move.b (a0)+, d4
+	cmpi.w #1, d4
+	bhi.w encodingFail
+	; Check the whole result before writing either half of a double.
+	move.l a2, d0
+	sub.l Context.Output(a6), d0
+	add.l d2, d0
+	cmp.l Context.Capacity(a6), d0
+	bhi.w encodingFail
+	bsr.w integerToIeee
+	cmpi.w #4, d2
+	beq.w encodingIeeeWord
+	moveq #4, d2
+	tst.b d4
+	beq.w encodingIeeeFirstWord
+	exg d0, d7
+encodingIeeeFirstWord
+	bsr.w emitUnit
+	tst.l d3
+	bne.w encodingFail
+	move.l d7, d0
+encodingIeeeWord
 	bsr.w emitUnit
 	tst.l d3
 	bne.w encodingFail
@@ -1560,6 +1606,65 @@ encodingReturn
 	movem.l (sp)+, d2-d7/a0/a2-a5
 	rts
 	.bend  ; runEncoding
+
+; Convert the native signed 32-bit scalar without an FPU.
+; D3=input, D2.W=4/8 bytes. D0=single or double high word, D7=double low word.
+; Clobbers D3/D5/D6 and CCR.
+integerToIeee	.block
+	moveq #0, d7
+	move.l d3, d0
+	beq.w done
+	bpl.w magnitude
+	neg.l d0  ; INT32_MIN is a valid unsigned magnitude.
+magnitude
+	andi.l #$80000000, d3
+	moveq #31, d6
+normalize
+	tst.l d0
+	bmi.w normalized
+	add.l d0, d0
+	subq.w #1, d6
+	bra.w normalize
+normalized
+	cmpi.w #8, d2
+	beq.w binary64
+
+	; Keep 24 significant bits. Ties round to an even significand.
+	moveq #0, d5
+	move.b d0, d5
+	lsr.l #8, d0
+	cmpi.b #$80, d5
+	bhi.w roundUp
+	blo.w packSingle
+	btst #0, d0
+	beq.w packSingle
+roundUp
+	addq.l #1, d0
+packSingle
+	; The retained leading one adds to the biased exponent. A carry
+	; from rounding increments the exponent again.
+	addi.l #126, d6
+	moveq #23, d5
+	lsl.l d5, d6
+	add.l d6, d0
+	or.l d3, d0
+	bra.w done
+
+binary64
+	; All 32 input bits fit. The leading one is still included in D0.
+	move.l d0, d7
+	moveq #21, d5
+	lsl.l d5, d7
+	moveq #11, d5
+	lsr.l d5, d0
+	addi.l #1022, d6
+	moveq #20, d5
+	lsl.l d5, d6
+	add.l d6, d0
+	or.l d3, d0
+done
+	rts
+	.bend  ; integerToIeee
 
 requireBytes	.block
 	movea.l a0, a1

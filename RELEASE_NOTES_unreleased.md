@@ -6,6 +6,24 @@
 
 ## Assembly language
 
+- Add assembler support for the five Core 12895 development `MOVE16`
+  encodings with unbanked indirect operands. Use `MOVE16.AMMX` for the
+  unmasked development form and `MOV16COUNT[.WM]` for the counted forms.
+  Hardware behavior still needs qualification.
+- Add the November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`,
+  `FDIV`, and `FSQRT` encodings to the 68080 CPU package. Existing
+  overlapping BANK-prefixed FPU forms keep their encoding. Both assemblers
+  convert integer expressions in `.S` and `.D` immediates to IEEE-754.
+- Add the November 2026 PRM variable-stride `TEX` load and `REX` store
+  using `(An,Ax,Ay*Dm)` on 68080. Add `MOVEH` high-word stores for indirect,
+  postincrement, and predecrement operands to the 68080 CPU package.
+- Correct `MOVE2` to use the November 2026 PRM encoding. The 68080 package
+  supports address-indirect loads and stores with a data-register pair in
+  byte, word, and long sizes. Reassemble affected source and regenerate the
+  AmigaOS 68080 CPU support package.
+- Correct the 68080 AMMX opcodes for `STOREM` (`$05`), `STOREILM` (`$25`),
+  and `STOREM3` (`$26`) to match the November 2026 PRM bit tables. Reassemble
+  affected source and regenerate the AmigaOS 68080 CPU support package.
 - Rust and Native accept named arguments for `.macro` and `.segment` calls.
   Write `name=value` in any order after any positional arguments.
 - Compile-time strings support `.split`, `.len`, byte indexing, and exact

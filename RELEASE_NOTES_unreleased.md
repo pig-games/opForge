@@ -3,6 +3,9 @@
 ## Version
 
 - The Rust and Native executables report `1.0.0-beta.1` with `--version`.
+- GitHub release builds package the Native AmigaOS executable with its
+  `cpu-support/` tree and matching `libs/opforge.library`. Verify-only
+  builds provide downloadable Actions artifacts.
 
 ## Assembly language
 

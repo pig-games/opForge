@@ -26,6 +26,12 @@ library in `LIBS:`, for example with `Copy libs/opforge.library LIBS:` from
 the transferred build directory. Pass `--standalone` to the builder for a
 self-contained executable.
 
+The GitHub Release Binaries workflow packages this layout as
+`opforge-<ref>-amigaos-m68k.tar.gz`. Extract the archive and keep its
+`cpu-support/` directory beside `opforge`. Install the included
+`libs/opforge.library` into `LIBS:`. A manual verify-only run makes the
+archive and its checksum available under the run's Actions artifacts.
+
 Each `cpu-support/<family>/` directory contains `common.opn`
 and one `<cpu>.opn` file per canonical CPU. The `.opn` extension identifies
 native CPU support packages. Portable VM packages use `.opasm`, and raw

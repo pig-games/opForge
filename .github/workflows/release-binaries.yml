@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   build-and-upload:
-    name: Build & upload (${{ matrix.os }})
+    name: Build & upload (${{ matrix.artifact_id }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -38,14 +38,19 @@ jobs:
             artifact_id: windows-msvc
             ext: .exe
             ffi_lib: opforge.dll
+          - os: ubuntu-latest
+            artifact_id: amigaos-m68k
 
     steps:
       - name: Validate workflow inputs
         if: github.event_name == 'workflow_dispatch'
         shell: bash
+        env:
+          VERIFY_ONLY: ${{ github.event.inputs.verify_only }}
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event.inputs.verify_only }}" != "true" && -z "${{ github.event.inputs.tag_name }}" ]]; then
+          if [[ "${VERIFY_ONLY}" != "true" && -z "${INPUT_TAG_NAME}" ]]; then
             echo "error: tag_name is required when verify_only is false" >&2
             exit 1
           fi
@@ -58,11 +63,11 @@ jobs:
           VERIFY_ONLY: ${{ github.event.inputs.verify_only }}
           INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
           RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
-          GITHUB_REF_VALUE: ${{ github.ref }}
+          DISPATCH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          checkout_ref="${GITHUB_REF_VALUE}"
+          checkout_ref="${DISPATCH_SHA}"
 
           if [[ "${EVENT_NAME}" == "release" ]]; then
             checkout_ref="refs/tags/${RELEASE_TAG_NAME}"
@@ -100,18 +105,22 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build binaries
+        if: matrix.artifact_id != 'amigaos-m68k'
         run: cargo build --release --locked --bins
 
       - name: Build FFI library
+        if: matrix.artifact_id != 'amigaos-m68k'
         run: cargo build -p ffi --profile release-ffi --locked --lib
 
       - name: Run shipped release-ffi smoke test
+        if: matrix.artifact_id != 'amigaos-m68k'
         env:
           OPFORGE_RELEASE_FFI_SKIP_BUILD: "1"
           OPFORGE_RELEASE_FFI_LIBRARY_PATH: ${{ github.workspace }}/target/release-ffi/${{ matrix.ffi_lib }}
         run: cargo test -p ffi release_profile_loads_and_assembles_smoke --locked
 
       - name: Run shipped release-ffi export coverage test
+        if: matrix.artifact_id != 'amigaos-m68k'
         env:
           OPFORGE_RELEASE_FFI_SKIP_BUILD: "1"
           OPFORGE_RELEASE_FFI_LIBRARY_PATH: ${{ github.workspace }}/target/release-ffi/${{ matrix.ffi_lib }}
@@ -122,9 +131,11 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Run FFI ABI contract test
+        if: matrix.artifact_id != 'amigaos-m68k'
         run: cargo test -p ffi exported_header_matches_rust_abi_contract --locked
 
       - name: Package release artifacts
+        if: matrix.artifact_id != 'amigaos-m68k'
         shell: bash
         env:
           TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
@@ -155,6 +166,7 @@ jobs:
           cp LICENSE "dist/${PKG_DIR}/"
 
       - name: Verify release package layout
+        if: matrix.artifact_id != 'amigaos-m68k'
         shell: bash
         env:
           TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
@@ -178,6 +190,36 @@ jobs:
             fi
           fi
 
+      - name: Build and verify Native AmigaOS package
+        if: matrix.artifact_id == 'amigaos-m68k'
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
+          ARTIFACT_ID: ${{ matrix.artifact_id }}
+        run: |
+          set -euo pipefail
+          native_build="$(mktemp -d "${RUNNER_TEMP}/opforge-native.XXXXXX")/build"
+          cargo run --release --locked -p asm --example build_native_packages -- --out-dir "${native_build}"
+
+          safe_tag_name="${TAG_NAME//\//-}"
+          pkg_dir="dist/opforge-${safe_tag_name}-${ARTIFACT_ID}"
+          mkdir -p "${pkg_dir}/libs"
+          install -m 755 "${native_build}/opforge" "${pkg_dir}/opforge"
+          install -m 644 "${native_build}/libs/opforge.library" "${pkg_dir}/libs/opforge.library"
+          cp -R "${native_build}/cpu-support" "${pkg_dir}/"
+          cp "${native_build}/manifest.json" README.md LICENSE "${pkg_dir}/"
+
+          test -s "${pkg_dir}/opforge"
+          test -s "${pkg_dir}/libs/opforge.library"
+          jq -e '.runtime_library == "libs/opforge.library"' "${pkg_dir}/manifest.json" >/dev/null
+          packages="$(jq -er '[.targets[] | .common_file, .file] | unique | .[]' "${pkg_dir}/manifest.json")"
+          while IFS= read -r package; do
+            if [[ ! -s "${pkg_dir}/${package}" ]]; then
+              echo "error: missing or empty Native CPU package ${package}" >&2
+              exit 1
+            fi
+          done <<< "${packages}"
+
       - name: Archive release artifacts
         shell: bash
         env:
@@ -187,7 +229,7 @@ jobs:
           set -euo pipefail
           SAFE_TAG_NAME="${TAG_NAME//\//-}"
           PKG_DIR="opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}"
-          tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
 
       - name: Generate checksums
         shell: bash
@@ -195,11 +237,12 @@ jobs:
           ARTIFACT_ID: ${{ matrix.artifact_id }}
         run: |
           set -euo pipefail
-          CHECKSUM_FILE="dist/SHA256SUMS-${ARTIFACT_ID}.txt"
+          cd dist
+          CHECKSUM_FILE="SHA256SUMS-${ARTIFACT_ID}.txt"
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum dist/*.tar.gz > "${CHECKSUM_FILE}"
+            sha256sum ./*.tar.gz > "${CHECKSUM_FILE}"
           else
-            shasum -a 256 dist/*.tar.gz > "${CHECKSUM_FILE}"
+            shasum -a 256 ./*.tar.gz > "${CHECKSUM_FILE}"
           fi
 
       - name: Upload assets to release
@@ -210,3 +253,13 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS-*.txt
+
+      - name: Upload verification artifacts
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_only
+        uses: actions/upload-artifact@v4
+        with:
+          name: opforge-verify-${{ matrix.artifact_id }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error

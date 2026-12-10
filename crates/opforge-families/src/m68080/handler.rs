@@ -19,9 +19,10 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 use crate::families::m68k::Operand;
 
 use super::{
-    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES,
-    DIRECT_FPU_SIZES, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
-    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    development_move16_form, DevelopmentMove16, AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE,
+    AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT,
+    MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD,
+    TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
 struct EncodedAmmxVea {
@@ -80,7 +81,9 @@ impl M68080CpuHandler {
     }
 
     pub fn supports_m68k_mnemonic(&self, mnemonic: &str) -> bool {
-        parse_m68080_mnemonic(mnemonic).is_some() || self.base.supports_mnemonic(mnemonic)
+        development_move16_form(mnemonic).is_some()
+            || parse_m68080_mnemonic(mnemonic).is_some()
+            || self.base.supports_mnemonic(mnemonic)
     }
 
     pub fn resolve_m68k_operands(
@@ -98,6 +101,10 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
+        if let Some(form) = development_move16_form(mnemonic) {
+            return Self::encode_development_move16(form, operands);
+        }
+
         if let Some(parsed) = parse_fpu_mnemonic(mnemonic) {
             if parsed.has_unknown_size_suffix {
                 return EncodeResult::error(format!(
@@ -1771,6 +1778,53 @@ impl M68080CpuHandler {
             (register_bits << 12) | ((register_to_ea as u16) << 11) | 0x0010,
         );
         bytes.extend_from_slice(&ea.extension);
+        EncodeResult::ok(bytes)
+    }
+
+    fn encode_development_move16(
+        form: &DevelopmentMove16,
+        operands: &[Operand],
+    ) -> EncodeResult<Vec<u8>> {
+        let (source, destination, count) = match (form.counted, operands) {
+            (false, [source, destination]) => (source, destination, 0),
+            (true, [source, destination, Operand::DataRegister { register, span }]) => {
+                let Some(count) = M68KFamilyHandler::data_register_number(register) else {
+                    return EncodeResult::error_with_span(
+                        "MOV16COUNT count operand must be D0-D7",
+                        *span,
+                    );
+                };
+                (source, destination, u16::from(count))
+            }
+            _ => {
+                let syntax = if form.counted {
+                    "(An),(Am),Dn"
+                } else {
+                    "(An),(Am)"
+                };
+                return EncodeResult::error(format!("{} expects {syntax}", form.mnemonic));
+            }
+        };
+        let address_register = |operand: &Operand| match operand {
+            Operand::AddressIndirect { register, .. } => {
+                M68KFamilyHandler::address_register_number(register).map(u16::from)
+            }
+            _ => None,
+        };
+        let (Some(source), Some(destination)) =
+            (address_register(source), address_register(destination))
+        else {
+            return EncodeResult::error(format!(
+                "{} requires two unbanked address-indirect operands",
+                form.mnemonic
+            ));
+        };
+        let mut bytes = Vec::with_capacity(4);
+        Self::emit_word(&mut bytes, form.first_word | INDIRECT_EA_MODE | source);
+        Self::emit_word(
+            &mut bytes,
+            form.second_word | (count << MOVE16_COUNT_SHIFT) | INDIRECT_EA_MODE | destination,
+        );
         EncodeResult::ok(bytes)
     }
 

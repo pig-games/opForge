@@ -42,9 +42,10 @@ use crate::families::m68k::package_programs::{
 };
 
 use super::{
-    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES,
-    DIRECT_FPU_SIZES, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
-    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE, AMMX_STOREM_OPCODE, DEVELOPMENT_MOVE16_FORMS,
+    DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT,
+    MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD,
+    TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
 mod direct_fpu;
@@ -94,6 +95,7 @@ const PARAM_AMMX_VEA_FIRST: &str = "enc.m68080.ammx-vea-first";
 const PARAM_AMMX_VEA_BASE_FIRST: &str = "enc.m68080.ammx-vea-base-first";
 const PARAM_AMMX_FIXED_EA_FIRST: &str = "enc.m68080.ammx-fixed-ea-first";
 const PARAM_AMMX_VPERM_SECOND: &str = "enc.m68080.ammx-vperm-second";
+const PARAM_MOVE16_COUNT_SECOND: &str = "enc.m68080.move16-count-second";
 const PARAM_TEX_SECOND: &str = "enc.m68080.tex-second";
 const PARAM_TEX_STANDARD: &str = "enc.m68080.tex-standard";
 const PARAM_TEX_BYTE: &str = "enc.m68080.tex-byte";
@@ -396,6 +398,32 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
     programs.extend([
+        SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: PARAM_MOVE16_COUNT_SECOND.to_string(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
+                base_input: 0,
+                width: 2,
+                endian: EncodingEndian::Big,
+                fields: vec![
+                    EncodingFieldSpec {
+                        input: 1,
+                        shift: MOVE16_COUNT_SHIFT,
+                        bits: 5,
+                        min: 0,
+                        max: 31,
+                    },
+                    EncodingFieldSpec {
+                        input: 2,
+                        shift: 0,
+                        bits: 3,
+                        min: 0,
+                        max: 7,
+                    },
+                ],
+            }])?,
+        },
         SemanticProgramDescriptor {
             owner: owner.clone(),
             id: ENCODING_AMMX_GROUP.to_string(),
@@ -1123,6 +1151,11 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             }
         }
     }
+    mnemonics.extend(
+        DEVELOPMENT_MOVE16_FORMS
+            .iter()
+            .map(|form| form.mnemonic.to_string()),
+    );
     mnemonics
 }
 
@@ -1968,6 +2001,34 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 width_rank: 0,
             });
         }
+    }
+
+    let source_ea = format!("{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1");
+    let destination_ea = format!("{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}1.class1");
+    for form in DEVELOPMENT_MOVE16_FORMS {
+        let (shape, count, second_program) = if form.counted {
+            (
+                "direct_direct_register",
+                ",reg2.class0",
+                PARAM_MOVE16_COUNT_SECOND,
+            )
+        } else {
+            ("direct_direct", "", PARAM_FIELD_0)
+        };
+        let first = form.first_word | INDIRECT_EA_MODE;
+        let second = form.second_word | INDIRECT_EA_MODE;
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: form.mnemonic.to_string(),
+            shape_key: shape.to_string(),
+            mode_key: "semantic".to_string(),
+            operand_plan: format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source_ea},{destination_ea}{count};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{source_ea};encode:{second_program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second}{count},{destination_ea}"
+            ),
+            priority: 0,
+            unstable_widen: false,
+            width_rank: 0,
+        });
     }
 
     for (ea_prefix, opcode) in [

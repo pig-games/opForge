@@ -53,6 +53,13 @@ start:
         TEX (A7,A5,A6*D2),D1
         REX D7,(A2,A0,A3*D6)
 
+        MOVE16 ($2000).L,(A1)
+        MOVE16.AMMX (A0),(A1)
+        MOVE16.BM (A2),(A3)
+        MOVE16.WM (A4),(A5)
+        MOV16COUNT (A6),(A7),D3
+        MOV16COUNT.WM (A1),(A0),D7
+
 ammxTarget:
         .byte 0
 

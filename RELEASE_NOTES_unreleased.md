@@ -6,6 +6,10 @@
 
 ## Assembly language
 
+- Add assembler support for the five Core 12895 development `MOVE16`
+  encodings with unbanked indirect operands. Use `MOVE16.AMMX` for the
+  unmasked development form and `MOV16COUNT[.WM]` for the counted forms.
+  Hardware behavior still needs qualification.
 - Add the November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`,
   `FDIV`, and `FSQRT` encodings to the 68080 CPU package. Existing
   overlapping BANK-prefixed FPU forms keep their encoding. Both assemblers

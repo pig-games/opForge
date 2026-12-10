@@ -4614,6 +4614,47 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
 }
 
 #[test]
+fn m68080_development_move16_forms() {
+    let source = [
+        ".cpu 68080",
+        "    MOVE16 ($2000).L,(A1)",
+        "    MOVE16.AMMX (A0),(A1)",
+        "    MOVE16.BM (A2),(A3)",
+        "    MOVE16.WM (A4),(A5)",
+        "    MOV16COUNT (A6),(A7),D3",
+        "    MOV16COUNT.WM (A1),(A0),D7",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
+        .expect("classic and development MOVE16 forms should assemble");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let bytes = entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>();
+    assert_eq!(
+        bytes,
+        [
+            // Classic MOVE16 followed by the five Core 12895 decoder rows.
+            0xF6, 0x19, 0x00, 0x00, 0x20, 0x00, 0x0E, 0xD0, 0x54, 0x11, 0x0E, 0xD2, 0xC4, 0x13,
+            0x0E, 0xD4, 0xD4, 0x15, 0x04, 0xD6, 0x1C, 0x17, 0x0C, 0xD1, 0x3C, 0x10,
+        ]
+    );
+
+    for line in [
+        "    MOVE16.AMMX (A0)+,(A1)",
+        "    MOVE16.BM (A0),(B1)",
+        "    MOVE16.WM (A0),($2000).L",
+        "    MOV16COUNT (A0),(A1)",
+        "    MOV16COUNT (A0),(A1),A2",
+        "    MOV16COUNT.WM (A0),(A1),E2",
+    ] {
+        let (status, message) = assemble_line_status(m68080_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+    for line in &source[2..] {
+        let (status, message) = assemble_line_status(m68040_cpu_id, line);
+        assert_eq!(status, LineStatus::Error, "{line}: {message:?}");
+    }
+}
+
+#[test]
 fn m68080_ammx_special_memory_slice() {
     let source = [
         ".cpu 68080",

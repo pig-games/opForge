@@ -16,7 +16,7 @@ ADDR    BYTES                    LINE  SOURCE
 1014    FF 29 0C 01 00 04          13          LOAD 4(B1),E4
 101A    FE 32 0D 01 30 00          14          LOAD 0(A2,D3.W),E5
 1020    FF 33 0E 01 40 06          15          LOAD 6(B3,D4.W),E6
-1026    FE 3A 0F 01 00 B6          16          LOAD ammxTarget(PC),E7
+1026    FE 3A 0F 01 00 D0          16          LOAD ammxTarget(PC),E7
 102C    FE 7B 00 01 50 00          17          LOAD 0(PC,D5.W),E8
 1032    FE 78 01 01 12 34          18          LOAD $1234.W,E9
 1038    FE 79 02 01 00 12 34 56    19          LOAD $00123456.L,E10
@@ -56,21 +56,28 @@ ADDR    BYTES                    LINE  SOURCE
 10D2    FE 37 21 3E E0 0D          53          TEX (A7,A5,A6*D2),D1
 10D8    FE 32 67 3F B0 08          54          REX D7,(A2,A0,A3*D6)
 ----                               55
-----                               56  ammxTarget
-10DE    00                         57          .byte 0
-----                               58
-----                               59          .end
+10DE    F6 19 00 00 20 00          56          MOVE16 ($2000).L,(A1)
+10E4    0E D0 54 11                57          MOVE16.AMMX (A0),(A1)
+10E8    0E D2 C4 13                58          MOVE16.BM (A2),(A3)
+10EC    0E D4 D4 15                59          MOVE16.WM (A4),(A5)
+10F0    04 D6 1C 17                60          MOV16COUNT (A6),(A7),D3
+10F4    0C D1 3C 10                61          MOV16COUNT.WM (A1),(A0),D7
+----                               62
+----                               63  ammxTarget
+10F8    00                         64          .byte 0
+----                               65
+----                               66          .end
 
-Lines: 59  Errors: 0  Warnings: 0
+Lines: 66  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-_68080_ammx_addressing_matrix.ammxTarget  10DE      prv  lbl
+_68080_ammx_addressing_matrix.ammxTarget  10F8      prv  lbl
 _68080_ammx_addressing_matrix.start  1000      prv  lbl 
 
-Total memory is 223 bytes
+Total memory is 249 bytes
 
 GENERATED OUTPUT
 
@@ -78,7 +85,7 @@ ADDR    BYTES
 ------  -----------------------
 1000    FE 10 08 01 FE 17 0A 01 FF 3C 01 01 12 34 FE 28
 1010    0B 01 00 06 FF 29 0C 01 00 04 FE 32 0D 01 30 00
-1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 B6 FE 7B 00 01
+1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 D0 FE 7B 00 01
 1030    50 00 FE 78 01 01 12 34 FE 79 02 01 00 12 34 56
 1040    FF AA 30 04 00 04 FE B0 40 04 10 00 FE B8 50 04
 1050    43 21 FE 08 9A 10 FE 0C DE 11 FF C0 12 12 FF C4
@@ -89,4 +96,6 @@ ADDR    BYTES
 10A0    9A 51 FE 30 22 3E 9E 82 FE 30 24 3E 90 30 FE 0A
 10B0    01 07 FF 02 23 07 FE 3F 9E 00 32 10 AB 78 FF FF
 10C0    12 00 76 54 32 10 FE 30 34 3E 90 0A FE 30 34 3F
-10D0    90 0A FE 37 21 3E E0 0D FE 32 67 3F B0 08 00
+10D0    90 0A FE 37 21 3E E0 0D FE 32 67 3F B0 08 F6 19
+10E0    00 00 20 00 0E D0 54 11 0E D2 C4 13 0E D4 D4 15
+10F0    04 D6 1C 17 0C D1 3C 10 00

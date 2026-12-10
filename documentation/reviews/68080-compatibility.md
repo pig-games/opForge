@@ -1,9 +1,10 @@
 # Apollo 68080 compatibility
 
-The assembler changes below use the original [November 2026 PRM] as the
-encoding reference. The [Core 12895 decoder] describes a development FPGA
-build. The retail V4 core to qualify is still open. Record the board model and
-exact FPGA build with each result. See the [impact audit] for the broader list.
+The original [November 2026 PRM] is the reference for the PRM forms below.
+The [Core 12895 decoder] describes a development FPGA build and supplies
+the development MOVE16 encodings. The retail V4 core to qualify is still open.
+Record the board model and exact FPGA build with each result. See the
+[impact audit] for the broader list.
 
 | Form | November PRM | Core 12895 decoder | opForge status and hardware check |
 | --- | --- | --- | --- |
@@ -75,6 +76,26 @@ case and layout.
 | --- | --- | --- | --- | --- | --- |
 | Pending | | | | | |
 
+### Development MOVE16
+
+The 68080 assembler accepts the following subset of the [Core 12895
+integer decoder] with both address bank fields zero. `(An)` and
+`(Am)` supply the decoder's `nEA` and `EA-B` fields in that order.
+The spellings are opForge syntax. The decoder does not establish
+operand behavior, the mask source, count units, or core availability
+outside this development build.
+
+| opForge form | Example | Words |
+| --- | --- | --- |
+| `MOVE16.AMMX` | `MOVE16.AMMX (A0),(A1)` | `0ED0 5411` |
+| `MOVE16.BM` | `MOVE16.BM (A2),(A3)` | `0ED2 C413` |
+| `MOVE16.WM` | `MOVE16.WM (A4),(A5)` | `0ED4 D415` |
+| `MOV16COUNT` | `MOV16COUNT (A6),(A7),D3` | `04D6 1C17` |
+| `MOV16COUNT.WM` | `MOV16COUNT.WM (A1),(A0),D7` | `0CD1 3C10` |
+
+Plain `MOVE16 ($2000).L,(A1)` selects the classic `F619 0000 2000`
+encoding.
+
 ### Masked stores
 
 For `D0,D1,(A2)` with `D1=$01`, the PRM gives `FE12 0105` for
@@ -89,3 +110,4 @@ to distinguish which operand controls the write on that core.
 [November 2026 PRM]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/f6f02178d73a05467c19d24c565039a06ed6054e/sources/official/AC68080PRM.odt
 [Core 12895 decoder]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/093ea508ff65d7ce0b3e9921c5227b00823afb26/sources/official/cpu-decoder/decoder_cpu.ods
 [impact audit]: opforge-68080-prm-impact-audit-2026-12-10.md
+[Core 12895 integer decoder]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/093ea508ff65d7ce0b3e9921c5227b00823afb26/core/cpu-68080/decoder/int-0.md

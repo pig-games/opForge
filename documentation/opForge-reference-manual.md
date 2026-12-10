@@ -1701,6 +1701,26 @@ use `(An)` and a data-register pair. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 20 D1`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
 `0E 51 28 D1`. The two encodings follow the November 2026 PRM.
 
+The Core 12895 development decoder gives separate AMMX encodings for
+16-byte memory operations. opForge accepts the following spellings
+under `.cpu 68080`, with plain unbanked indirect addresses in the
+decoder's A and B operand order.
+
+```asm
+MOVE16.AMMX (A0),(A1)
+MOVE16.BM (A0),(A1)
+MOVE16.WM (A0),(A1)
+MOV16COUNT (A0),(A1),D2
+MOV16COUNT.WM (A0),(A1),D2
+```
+
+The suffix `.AMMX` selects the development encoding. Plain `MOVE16`
+uses the classic opcode for supported operand forms. The counted
+forms put the final `D0`–`D7` operand in the decoder's count field.
+The decoder gives no mask operand. Execution, mask selection, and
+count behavior still need qualification on the specified core.
+See the [68080 compatibility table](reviews/68080-compatibility.md).
+
 `MOVEH D3,(A1)+` stores the high word of `D3` and emits `0E 59 38 13`.
 `MOVEH` uses word size without a suffix. The package supports both directions
 with data or address registers and indirect, postincrement, or predecrement

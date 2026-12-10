@@ -35,3 +35,53 @@ const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
 ];
 const DIRECT_FPU_SIZES: &[(&str, u16)] = &[("L", 0), ("S", 1), ("D", 2)];
 const DIRECT_FPU_FIRST_WORD: u16 = 0xfc00;
+
+// Development Core 12895 decoder. Keep the two-EA encodings distinct from
+// the classic memory-to-memory MOVE16 spelling.
+struct DevelopmentMove16 {
+    mnemonic: &'static str,
+    first_word: u16,
+    second_word: u16,
+    counted: bool,
+}
+
+const DEVELOPMENT_MOVE16_FORMS: &[DevelopmentMove16] = &[
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.AMMX",
+        first_word: 0x0ec0,
+        second_word: 0x5400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.BM",
+        first_word: 0x0ec0,
+        second_word: 0xc400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOVE16.WM",
+        first_word: 0x0ec0,
+        second_word: 0xd400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOV16COUNT",
+        first_word: 0x04c0,
+        second_word: 0x0400,
+        counted: true,
+    },
+    DevelopmentMove16 {
+        mnemonic: "MOV16COUNT.WM",
+        first_word: 0x0cc0,
+        second_word: 0x0400,
+        counted: true,
+    },
+];
+const INDIRECT_EA_MODE: u16 = 0x10;
+const MOVE16_COUNT_SHIFT: u8 = 11;
+
+fn development_move16_form(mnemonic: &str) -> Option<&'static DevelopmentMove16> {
+    DEVELOPMENT_MOVE16_FORMS
+        .iter()
+        .find(|form| form.mnemonic.eq_ignore_ascii_case(mnemonic))
+}

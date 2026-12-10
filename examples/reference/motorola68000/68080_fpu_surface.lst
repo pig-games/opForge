@@ -60,12 +60,16 @@ ADDR    BYTES                    LINE  SOURCE
 10B6    FC 38 12 28 12 34          57          FADD.S $1234.W,FP1,FP2
 10BC    FC 39 67 4C 00 12 34 56    58          FDIV.D $123456.L,FP6,FP7
 10C4    FC 3C 12 08 FF FF FF F9    59          FADD.L #-7,FP1,FP2
-10CC    FC 3A 12 08 00 0A          60          FADD.L pc_target(PC),FP1,FP2
-10D2    FC 3B 12 08 10 04          61          FADD.L pc_target(PC,D1.W),FP1,FP2
-----                               62  pc_target
-----                               63          .end
+10CC    FC 3C 12 2B 4B 80 00 02    60          FMUL.S #16777219,FP1,FP2
+10D4    FC 3C 12 4C C1 DF FF FF FF C0 00 00    61          FDIV.D #-2147483647,FP1,FP2
+10E0    F2 3C 44 00 3F 80 00 00    62          FMOVE.S #1.s,FP0
+10E8    F2 3C 54 22 3F F0 00 00 00 00 00 00    63          FADD.D #1.d,FP0
+10F4    FC 3A 12 08 00 0A          64          FADD.L pc_target(PC),FP1,FP2
+10FA    FC 3B 12 08 10 04          65          FADD.L pc_target(PC,D1.W),FP1,FP2
+----                               66  pc_target
+----                               67          .end
 
-Lines: 63  Errors: 0  Warnings: 0
+Lines: 67  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
@@ -75,10 +79,10 @@ _68080_fpu_surface.after_fb  1066      prv  lbl
 _68080_fpu_surface.after_fdb  1072      prv  lbl 
 _68080_fpu_surface.after_fdb_long  106C      prv  lbl 
 _68080_fpu_surface.direct_fpu  1078      prv  lbl
-_68080_fpu_surface.pc_target  10D8      prv  lbl
+_68080_fpu_surface.pc_target  1100      prv  lbl
 _68080_fpu_surface.start  1000      prv  lbl 
 
-Total memory is 216 bytes
+Total memory is 256 bytes
 
 GENERATED OUTPUT
 
@@ -96,5 +100,7 @@ ADDR    BYTES
 1090    FC 0F 03 0D FD 00 03 2D FD 08 03 4D FD EA 01 08
 10A0    00 10 FC 1C 32 2B FD 24 70 49 FC 33 45 0C 20 06
 10B0    FD 34 45 0B A8 FC FC 38 12 28 12 34 FC 39 67 4C
-10C0    00 12 34 56 FC 3C 12 08 FF FF FF F9 FC 3A 12 08
-10D0    00 0A FC 3B 12 08 10 04
+10C0    00 12 34 56 FC 3C 12 08 FF FF FF F9 FC 3C 12 2B
+10D0    4B 80 00 02 FC 3C 12 4C C1 DF FF FF FF C0 00 00
+10E0    F2 3C 44 00 3F 80 00 00 F2 3C 54 22 3F F0 00 00
+10F0    00 00 00 00 FC 3A 12 08 00 0A FC 3B 12 08 10 04

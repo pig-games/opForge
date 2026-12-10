@@ -1753,17 +1753,9 @@ fn sequence_prefix_table(mut bytes: &[u8]) -> bool {
     bytes == [vm::bytecode::OP_EMIT_OPERAND, 0, vm::bytecode::OP_END]
 }
 
-// Native has no IEEE-754 conversion operation. Capability belongs to the
-// operation stream, independently of the one current encoding contract.
 fn native_encoding_program(program: &Program<'_>) -> bool {
     program.kind == SemanticProgramKind::Encoding as u16
-        && decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, program.bytes).is_ok_and(
-            |steps| {
-                !steps
-                    .iter()
-                    .any(|step| matches!(step, EncodingStep::IntegerToIeee754 { .. }))
-            },
-        )
+        && decode_encoding_program(ENCODING_VM_OPCODE_VERSION_V1, program.bytes).is_ok()
 }
 
 fn semantic_emits_opcode(programs: &Programs<'_>, index: u16) -> bool {
@@ -3238,7 +3230,7 @@ mod sequence_wire_tests {
     use super::*;
 
     #[test]
-    fn ieee_conversion_remains_an_ordinary_and_sequence_barrier() {
+    fn ieee_conversion_is_exported_in_valid_ordinary_and_sequence_programs() {
         use package::{compile_encoding_program, EncodingEndian};
         let steps = [
             EncodingStep::Literal {
@@ -3254,7 +3246,11 @@ mod sequence_wire_tests {
         ];
         let ieee = compile_encoding_program(&steps).unwrap();
         let supported = compile_encoding_program(&steps[..1]).unwrap();
-        for (program, expected_recipe) in [(&ieee, 6), (&supported, 4)] {
+        for (program, expected_recipe) in [
+            (ieee.as_slice(), 4),
+            (supported.as_slice(), 4),
+            (&ieee[..ieee.len() - 1], 6),
+        ] {
             let mut programs = Programs::default();
             let id = programs
                 .add(SemanticProgramKind::Encoding as u16, program)

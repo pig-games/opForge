@@ -1731,9 +1731,10 @@ vector effective address source. For example, `FADD FP0,FP1,FP2` emits
 ignores its value. B-register addressing is available, including with
 E-register floating-point operands. Existing three-operand spellings
 with E registers that overlap the classic FPU syntax continue to use
-the BANK-prefixed encoding. The PC assembler converts integer expressions
-in `.S` and `.D` immediate operands to IEEE-754. On AmigaOS, use `.L` for
-immediates and memory operands for single or double values.
+the BANK-prefixed encoding. The PC and AmigaOS assemblers convert integer
+expressions in `.S` and `.D` immediate operands to IEEE-754. For example,
+`FMUL.S #2,FP1,FP2` emits `FC 3C 12 2B 40 00 00 00`. AmigaOS uses
+signed 32-bit integer expressions for this conversion.
 
 The PRM limits the historical Line-A forms to Core 10280–10904. opForge
 still accepts those spellings for software targeting those builds.

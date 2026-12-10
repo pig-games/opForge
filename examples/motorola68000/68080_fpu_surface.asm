@@ -57,6 +57,10 @@ direct_fpu:
         FADD.S $1234.W,FP1,FP2
         FDIV.D $123456.L,FP6,FP7
         FADD.L #-7,FP1,FP2
+        FMUL.S #16777219,FP1,FP2
+        FDIV.D #-2147483647,FP1,FP2
+        FMOVE.S #1.s,FP0
+        FADD.D #1.d,FP0
         FADD.L pc_target(PC),FP1,FP2
         FADD.L pc_target(PC,D1.W),FP1,FP2
 pc_target:

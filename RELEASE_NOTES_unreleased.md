@@ -6,6 +6,8 @@
 - GitHub release builds package the Native AmigaOS executable with its
   `cpu-support/` tree and matching `libs/opforge.library`. Verify-only
   builds provide downloadable Actions artifacts.
+- Desktop and Native release archives include the reference manual in
+  PDF and Markdown under `documentation/`.
 
 ## Assembly language
 

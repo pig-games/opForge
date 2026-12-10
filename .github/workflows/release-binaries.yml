@@ -162,9 +162,6 @@ jobs:
             done
           fi
 
-          cp README.md "dist/${PKG_DIR}/"
-          cp LICENSE "dist/${PKG_DIR}/"
-
       - name: Verify release package layout
         if: matrix.artifact_id != 'amigaos-m68k'
         shell: bash
@@ -207,7 +204,7 @@ jobs:
           install -m 755 "${native_build}/opforge" "${pkg_dir}/opforge"
           install -m 644 "${native_build}/libs/opforge.library" "${pkg_dir}/libs/opforge.library"
           cp -R "${native_build}/cpu-support" "${pkg_dir}/"
-          cp "${native_build}/manifest.json" README.md LICENSE "${pkg_dir}/"
+          cp "${native_build}/manifest.json" "${pkg_dir}/"
 
           test -s "${pkg_dir}/opforge"
           test -s "${pkg_dir}/libs/opforge.library"
@@ -219,6 +216,22 @@ jobs:
               exit 1
             fi
           done <<< "${packages}"
+
+      - name: Include release documentation
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
+          ARTIFACT_ID: ${{ matrix.artifact_id }}
+        run: |
+          set -euo pipefail
+          SAFE_TAG_NAME="${TAG_NAME//\//-}"
+          PKG_DIR="dist/opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}"
+          mkdir "${PKG_DIR}/documentation"
+          cp README.md LICENSE "${PKG_DIR}/"
+          for manual in opForge-reference-manual.md opForge-reference-manual.pdf; do
+            test -s "documentation/${manual}"
+            cp "documentation/${manual}" "${PKG_DIR}/documentation/"
+          done
 
       - name: Archive release artifacts
         shell: bash

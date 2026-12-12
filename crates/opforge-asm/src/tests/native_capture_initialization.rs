@@ -36,29 +36,6 @@ impl Case {
             self.code_end - self.copy_bytes
         }
     }
-    fn recipes(self) -> Vec<u8> {
-        if self.status != 0 || self.source_bytes == 0 {
-            return Vec::new();
-        }
-        // Literal PRVM row covers the complete source, including comment spelling.
-        [
-            13u16.to_be_bytes().to_vec(),
-            0u16.to_be_bytes().to_vec(),
-            [
-                0u32,
-                self.count as u32,
-                0,
-                self.source_bytes as u32,
-                0,
-                0,
-                0,
-            ]
-            .into_iter()
-            .flat_map(u32::to_be_bytes)
-            .collect(),
-        ]
-        .concat()
-    }
 }
 
 fn token_rows(count: usize, lexemes: usize) -> Vec<u8> {
@@ -213,7 +190,7 @@ fn probe_source() -> String {
             copy_bytes,
         } = case;
         let expected = oracle(case);
-        let recipes = case.recipes();
+        let recipes = captured_recipes(case);
         data.push_str(&emit_bytes(&format!("Recipes{index}"), &recipes));
         data.push_str(&emit_bytes(
             &format!("Tokens{index}"),
@@ -256,7 +233,7 @@ fn probe_source() -> String {
  bne.w bad
 "#,
             head_bytes = case.head_bytes(),
-            recipe_count = recipes.len() / 32,
+            recipe_count = recipes.len() / 8,
             copy_start = case.copy_start(),
             bytes = expected.len(),
             handle = expected.len() + 1,
@@ -473,7 +450,15 @@ Spelling .byte "macro x ; hi!"
  .align 4
 MixedFrame .long Arena,0,0,0,0,13,1,1
  .word 1,0
- .long MixedRows,4,Spelling,0,13,13,0,0,0
+ .long MixedFragments,4,Spelling,0,13,13,0,0,0
+MixedFragments .byte 13,0
+ .word 3,0,0
+ .byte 15,0
+ .word 9,4,9
+ .byte 14,0
+ .word 11,7,0
+ .byte 16,0
+ .word 13,0,0
 MixedRows .word 13,0
  .long 0,0,0,3,0,0,0
  .word 15,0
@@ -482,14 +467,14 @@ MixedRows .word 13,0
  .long 0,0,9,11,7,0,0
  .word 16,0
  .long 0,0,11,13,0,0,0
-WideRecipe .word 13,0
- .long 0,2,0,13,65536,0,0
-GapRecipe .word 13,0
- .long 0,2,1,13,0,0,0
-BadName .word 15,0
- .long 0,2,0,13,1,14,0
-InvalidRecipe .word 12,0
- .long 0,2,0,13,0,0,0
+WideRecipe .byte 13,0
+ .word 65535,0,0
+GapRecipe .byte 13,0
+ .word 12,0,0
+BadName .byte 15,0
+ .word 13,1,14
+InvalidRecipe .byte 12,0
+ .word 13,0,0
  .align 4
 InvalidTokens .word 1,$cdef
  .long 1,2,0,4
@@ -538,6 +523,8 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
         source_root.join("tests/assembler/capture_lifetime_probe.asm"),
         source_root.join("debug/capture_lifetime.asm"),
         source_root.join("vm/prvm/abi.asm"),
+        source_root.join("vm/prvm/macro_fragments.asm"),
+        source_root.join("vm/prvm/request.asm"),
         source_root.join("platform/libraries/exec.asm"),
     ];
     let mut staged = std::collections::BTreeSet::new();

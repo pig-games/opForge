@@ -298,9 +298,12 @@ alongside opaque spelling. The BCP3 capture header is 48 bytes and includes the
 authored head extent. Each fragment occupies eight bytes. Kind and packed end
 use one byte each. Spelling end and the first two auxiliary values use one word
 each. A fragment starts where the previous fragment ended, starting at zero.
-Flags, packed start and the last auxiliary value must be zero. Construction
-rejects unrepresentable fields before publishing the record. Reload checks
-kind, full coverage, strictly increasing ends and named-reference bounds.
+Flags, packed start and the last auxiliary value are zero in the fragment VM.
+The VM bounds the source to 1,024 bytes and stages up to 64 rows in 512 bytes.
+It publishes compact rows directly for acquisition and expands the same
+staging area for public VM requests. Both routes check capacity before
+publication. Capture construction and reload check kind, full coverage,
+strictly increasing ends and named-reference bounds.
 
 Body acquisition needs a complete recipe on every nonempty token row. It skips
 the ordinary token candidate and numeric overlap tests there. Listing capture

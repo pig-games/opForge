@@ -6,6 +6,7 @@
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.language.macro_plans as macro_plans
 	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.macro_fragments as fragments
 	.include "../../debug/capture_telemetry.i"
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
@@ -31,16 +32,7 @@ LISTING_NO_COUNT = 1<<LISTING_NO_COUNT_BIT
 CAPTURE_FLAGS = ROOT_FILE+LISTING_NO_COUNT+(1<<LISTING_HIDDEN_INCLUDE_BIT)+(1<<LISTING_INCLUDE_CREDIT_BIT)
 TOKEN_LIMIT = 64
 TOKEN_BYTES = writer.TOKEN_BYTES
-; Unbound PRVM spans partition the spelling. The preceding end supplies
-; each start. The live VM and the final macro plan keep their full row ABI.
-Fragment	.struct
-Kind	.byte ?
-PackedEnd	.byte ?
-SpellingEnd	.word ?
-Aux0	.word ?
-Aux1	.word ?
-	.endstruct
-RECIPE_BYTES = Fragment.Aux1+2
+RECIPE_BYTES = fragments.CAPTURE_BYTES
 LINE_READY = 0
 PLAN_ABSENT = 1
 LINE_ABSENT = PLAN_ABSENT
@@ -56,7 +48,7 @@ Origin	.long ?
 Line	.long ?
 RootFile	.word ?
 Reserved	.word ?
-Recipes	.long ?  ; raw PRVM rows, copied synchronously
+Recipes	.long ?  ; compact PRVM rows, copied synchronously
 RecipeCount	.long ?
 Spelling	.long ?
 CopyStart	.long ?
@@ -123,7 +115,7 @@ create	.block
 	move.l Frame.RecipeCount(a6), d0
 	cmpi.l #macro_plans.MAX_ROWS, d0
 	bhi.w bad
-	lsl.l #3, d0
+	lsl.l #fragments.CAPTURE_SHIFT, d0
 	add.l d0, d6
 	bcs.w bad
 	add.l Frame.CopyBytes(a6), d6
@@ -184,8 +176,8 @@ outcomes
 	adda.l d5, a1
 	movea.l Frame.Recipes(a6), a0
 	move.l Frame.RecipeCount(a6), d0
-	bsr.w packRecipes
-	bne.w bad
+	lsl.l #fragments.CAPTURE_SHIFT, d0
+	bsr.w copyBytes
 	movea.l Frame.Spelling(a6), a0
 	move.l Frame.CopyBytes(a6), d0
 	bsr.w copyBytes
@@ -198,7 +190,7 @@ outcomes
 	sub.l a1, d0
 	bsr.w clearPadding
 	move.l Frame.RecipeCount(a6), d5
-	lsl.l #3, d5
+	lsl.l #fragments.CAPTURE_SHIFT, d5
 	add.l Frame.CopyBytes(a6), d5
 	add.l Frame.HeadBytes(a6), d5
 	.CAPTURE_CONSTRUCTION d4, Frame.Count(a6), Frame.LexemeBytes(a6), d5
@@ -257,78 +249,11 @@ done
 ; A1=validated record,A2=disjoint scratch for MAX_ROWS PRVM rows.
 ; A0=scratch,D0=count. Other registers preserved. Never inspect spelling.
 expandRecipes	.block
-	movem.l d1-d3/a2-a3, -(sp)
 	bsr.w recipeView
-	movea.l a0, a3
-	movea.l a2, a0
-	move.l d0, d3
-	beq.w done
-	moveq #0, d1
-	moveq #0, d2
-next
-	move.b (a3)+, d1
-	move.w d1, (a2)+
-	clr.w (a2)+
-	clr.l (a2)+
-	move.b (a3)+, d1
-	move.l d1, (a2)+
-	move.l d2, (a2)+
-	move.w (a3)+, d2
-	move.l d2, (a2)+
-	move.w (a3)+, d1
-	move.l d1, (a2)+
-	move.w (a3)+, d1
-	move.l d1, (a2)+
-	clr.l (a2)+
-	moveq #0, d1
-	subq.l #1, d3
-	bne.w next
-done
-	movem.l (sp)+, d1-d3/a2-a3
-	rts
+	jmp fragments.expand
 	.bend  ; expandRecipes
 
 	.priv
-; A0=raw rows,A1=private destination,D0=count. Advance both cursors.
-; Reject unrepresentable fields before publication. The normal record
-; validator checks all remaining kind, coverage and named-span constraints.
-packRecipes	.block
-	movem.l d1-d2, -(sp)
-	moveq #0, d2
-	tst.l d0
-	beq.w done
-next
-	cmp.l macro_plans.Row.SpellingStart(a0), d2
-	bne.w bad
-	move.l macro_plans.Row.SpellingEnd(a0), d2
-	move.l macro_plans.Row.Kind(a0), d1
-	andi.l #$ff00ffff, d1
-	or.l macro_plans.Row.PackedStart(a0), d1
-	or.l macro_plans.Row.Aux2(a0), d1
-	bne.w bad
-	cmpi.l #255, macro_plans.Row.PackedEnd(a0)
-	bhi.w bad
-	move.w macro_plans.Row.SpellingEnd(a0), d1
-	or.w macro_plans.Row.Aux0(a0), d1
-	or.w macro_plans.Row.Aux1(a0), d1
-	bne.w bad
-	move.b macro_plans.Row.Kind+1(a0), (a1)+
-	move.b macro_plans.Row.PackedEnd+3(a0), (a1)+
-	move.w d2, (a1)+
-	move.w macro_plans.Row.Aux0+2(a0), (a1)+
-	move.w macro_plans.Row.Aux1+2(a0), (a1)+
-	adda.w #macro_plans.ROW_BYTES, a0
-	subq.l #1, d0
-	bne.w next
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d2
-	tst.l d0
-	rts
-	.bend  ; packRecipes
-
 ; A1=bounded record. A0=compact rows,D0=count. Other registers kept.
 recipeView	.block
 	moveq #0, d0
@@ -348,7 +273,7 @@ recipeView	.block
 ; Other registers preserved; CCR unspecified.
 spellingView	.block
 	bsr.w recipeView
-	lsl.l #3, d0
+	lsl.l #fragments.CAPTURE_SHIFT, d0
 	adda.l d0, a0
 	move.l Record.CopyBytes(a1), d0
 	move.l Record.CopyStart(a1), d1
@@ -390,7 +315,7 @@ validate	.block
 	move.l Record.RecipeCount(a1), d1
 	cmpi.l #macro_plans.MAX_ROWS, d1
 	bhi.w bad
-	lsl.l #3, d1
+	lsl.l #fragments.CAPTURE_SHIFT, d1
 	add.l d1, d0
 	bcs.w bad
 	add.l Record.CopyBytes(a1), d0
@@ -451,24 +376,24 @@ rows
 	tst.l d0
 	beq.w complete
 fragment
-	cmpi.b #abi.PRVM_RESULT_MACRO_LITERAL, Fragment.Kind(a0)
+	cmpi.b #abi.PRVM_RESULT_MACRO_LITERAL, fragments.Fragment.Kind(a0)
 	blo.w bad
-	cmpi.b #abi.PRVM_RESULT_MACRO_SUPPLIED_LIST, Fragment.Kind(a0)
+	cmpi.b #abi.PRVM_RESULT_MACRO_SUPPLIED_LIST, fragments.Fragment.Kind(a0)
 	bhi.w bad
-	cmpi.b #abi.PRVM_RESULT_MACRO_NAMED, Fragment.Kind(a0)
+	cmpi.b #abi.PRVM_RESULT_MACRO_NAMED, fragments.Fragment.Kind(a0)
 	bne.w extent
-	move.w Fragment.Aux0(a0), d1
+	move.w fragments.Fragment.Aux0(a0), d1
 	cmp.w d2, d1
 	blo.w bad
-	cmp.w Fragment.Aux1(a0), d1
+	cmp.w fragments.Fragment.Aux1(a0), d1
 	bhs.w bad
-	move.w Fragment.Aux1(a0), d1
-	cmp.w Fragment.SpellingEnd(a0), d1
+	move.w fragments.Fragment.Aux1(a0), d1
+	cmp.w fragments.Fragment.SpellingEnd(a0), d1
 	bhi.w bad
 extent
-	cmp.w Fragment.SpellingEnd(a0), d2
+	cmp.w fragments.Fragment.SpellingEnd(a0), d2
 	bhs.w bad
-	move.w Fragment.SpellingEnd(a0), d2
+	move.w fragments.Fragment.SpellingEnd(a0), d2
 	addq.l #RECIPE_BYTES, a0
 	subq.l #1, d0
 	bne.w fragment

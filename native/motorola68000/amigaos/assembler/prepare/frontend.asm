@@ -51,6 +51,7 @@
 	.use opforge.vm.tkvm.control as control
 	.use opforge.assembler.prepare.tokenizer_capsule as tokenizer_capsule
 	.use opforge.vm.prvm.macro_runtime as macro_runtime
+	.use opforge.vm.prvm.macro_fragments as fragments
 	.use opforge.vm.prvm.packed_file as file_parser
 	.use opforge.assembler.language.declaration as declaration
 	.use opforge.vm.prvm.packed_declaration as declaration_parser
@@ -1501,25 +1502,31 @@ done
 	.bend  ; captureHeadSpelling
 
 ; A4=capture request,A5=session,A6=scratch. Retain a whole-line candidate.
-; D5=descriptor status,D6=raw recipe count,D7=recipe status;
+; D5=descriptor status,D6=compact recipe count,D7=recipe status;
 ; D0/CCR=allocation/capture status. Other registers preserved.
 captureCandidate	.block
 	movem.l d1-d4/a0-a4, -(sp)
 	moveq #0, d6
 	moveq #0, d7
-	bsr.w physicalLineRecipe
+	; The entire physical line is the root. No packed map or plan root
+	; is consumed until a replay operation asks for the complete plan.
+	move.l d2, d5
+	lea MACRO_FRAME(a6), a0
+	movea.l Frame.Source(a5), a2
+	move.l Frame.SourceBytes(a5), d2
+	lea macro_runtime.capture, a3
+	bsr.w requestFragments
 	bne.w failedRecipes
 	move.l macro_plans.Frame.RecipeCount(a0), d6
 	movea.l macro_plans.Frame.RecipeEvents(a0), a1
 	move.l a1, capture.Frame.Recipes(a4)
+	cmpi.l #FRAGMENT_NUMERIC, d5
+	bne.w candidateReady
+	; Only ordinary numeric candidates inspect the rows at acquisition.
+	lea MACRO_EVENTS(a6), a2
 	movea.l a1, a0
 	move.l d6, d0
-	move.l Frame.SourceBytes(a5), d1
-	jsr macro_plans.validateRecipeRows
-	bne.w failedRecipes
-	cmpi.l #FRAGMENT_NUMERIC, d2
-	bne.w candidateReady
-	move.l d6, d0
+	jsr fragments.expand
 	moveq #0, d1
 	move.l capture.Frame.Count(a4), d2
 	bsr.w numericSuffixOverlap
@@ -3659,8 +3666,24 @@ done
 ; Cache package-selected fragments only for nested calls captured in a template.
 ; A0=initial plan frame,A5=session,A6=scratch. D0/CCR=status; preserves others.
 captureFragments	.block
-	.include "frontend_fragment_req.i"
+	movem.l d1-d2/a1-a3, -(sp)
+	movea.l macro_plans.Frame.Events(a0), a1
+	move.l macro_plans.Row.SpellingStart(a1), d1
+	move.l macro_plans.Row.SpellingEnd(a1), d2
+	sub.l d1, d2
+	movea.l macro_plans.Frame.Source(a0), a2
+	sub.l macro_plans.Frame.SpellingStart(a0), d1
+	adda.l d1, a2
+	lea macro_runtime.run, a3
+	bsr.w requestFragments
+	movem.l (sp)+, d1-d2/a1-a3
+	rts
 	.bend  ; captureFragments
+
+; A2/D2=source span,A3=macro_runtime service. As captureFragments otherwise.
+requestFragments	.block
+	.include "frontend_fragment_req.i"
+	.bend  ; requestFragments
 
 ; A0=session,A1=complete packed call,A2=expanded argument spelling,D1=bytes.
 ; One TKVM pass and the ordinary package macro descriptor program select every

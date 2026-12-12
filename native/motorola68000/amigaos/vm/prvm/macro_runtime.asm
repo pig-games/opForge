@@ -15,6 +15,15 @@
 	.section code, kind=code
 	.pub
 
+; Capture-only entry, same package-selected execution and profiling.
+capture	.block
+	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	jsr fragments.capture
+	.TELEMETRY_VM_LEAVE
+	tst.l d0
+	rts
+	.bend  ; capture
+
 ; Execute package-selected macro and packed grammar entries; each executor owns request/program validation.
 ; Inputs: A0 request frame, D0 available frame bytes.
 ; Outputs: D0 status, D1 record count, D2 error offset, D3 published bytes.

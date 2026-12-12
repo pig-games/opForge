@@ -5,6 +5,8 @@
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.language.macro_plans as macro_plans
+	.use opforge.vm.prvm.abi as abi
+	.use opforge.vm.prvm.macro_fragments as fragments
 	.include "../../debug/capture_telemetry.i"
 	.include "../../debug/hotspot_telemetry.i"
 	.pub
@@ -21,7 +23,7 @@ Arena	.res memory.Block.Used+4
 REGION_BYTES = Region.Arena+memory.Block.Used+4
 BODY_COMPLETE = 1; span can replay without rereading its selected physical root
 CFG_SAFE = 2; static source includes used literal definition-directory winners
-MAGIC = $42435032; BCP2, authored-head capture contract
+MAGIC = $42435033; BCP3, compact PRVM fragments
 ROOT_FILE = 1
 LISTING_NO_COUNT_BIT = 1
 LISTING_HIDDEN_INCLUDE_BIT = 2
@@ -30,7 +32,7 @@ LISTING_NO_COUNT = 1<<LISTING_NO_COUNT_BIT
 CAPTURE_FLAGS = ROOT_FILE+LISTING_NO_COUNT+(1<<LISTING_HIDDEN_INCLUDE_BIT)+(1<<LISTING_INCLUDE_CREDIT_BIT)
 TOKEN_LIMIT = 64
 TOKEN_BYTES = writer.TOKEN_BYTES
-RECIPE_BYTES = 32
+RECIPE_BYTES = fragments.CAPTURE_BYTES
 LINE_READY = 0
 PLAN_ABSENT = 1
 LINE_ABSENT = PLAN_ABSENT
@@ -46,7 +48,7 @@ Origin	.long ?
 Line	.long ?
 RootFile	.word ?
 Reserved	.word ?
-Recipes	.long ?  ; raw PRVM rows, copied synchronously
+Recipes	.long ?  ; compact PRVM rows, copied synchronously
 RecipeCount	.long ?
 Spelling	.long ?
 CopyStart	.long ?
@@ -113,7 +115,7 @@ create	.block
 	move.l Frame.RecipeCount(a6), d0
 	cmpi.l #macro_plans.MAX_ROWS, d0
 	bhi.w bad
-	lsl.l #5, d0
+	lsl.l #fragments.CAPTURE_SHIFT, d0
 	add.l d0, d6
 	bcs.w bad
 	add.l Frame.CopyBytes(a6), d6
@@ -161,10 +163,10 @@ outcomes
 	movea.l Frame.Tokens(a6), a0
 	move.l Frame.Count(a6), d0
 	mulu.w #TOKEN_BYTES, d0
-	bsr.w copy
+	bsr.w copyBytes
 	movea.l Frame.Lexemes(a6), a0
 	move.l Frame.LexemeBytes(a6), d0
-	bsr.w copy
+	bsr.w copyBytes
 	; A1 ends the lexemes; D5 is the aligned recipe offset.
 	move.l a3, d0
 	add.l d5, d0
@@ -174,21 +176,21 @@ outcomes
 	adda.l d5, a1
 	movea.l Frame.Recipes(a6), a0
 	move.l Frame.RecipeCount(a6), d0
-	lsl.l #5, d0
-	bsr.w copy
+	lsl.l #fragments.CAPTURE_SHIFT, d0
+	bsr.w copyBytes
 	movea.l Frame.Spelling(a6), a0
 	move.l Frame.CopyBytes(a6), d0
-	bsr.w copy
+	bsr.w copyBytes
 	movea.l Frame.Head(a6), a0
 	move.l Frame.HeadBytes(a6), d0
-	bsr.w copy
+	bsr.w copyBytes
 	; A1 ends the authored head; D6 is the aligned record extent.
 	move.l a3, d0
 	add.l d6, d0
 	sub.l a1, d0
 	bsr.w clearPadding
 	move.l Frame.RecipeCount(a6), d5
-	lsl.l #5, d5
+	lsl.l #fragments.CAPTURE_SHIFT, d5
 	add.l Frame.CopyBytes(a6), d5
 	add.l Frame.HeadBytes(a6), d5
 	.CAPTURE_CONSTRUCTION d4, Frame.Count(a6), Frame.LexemeBytes(a6), d5
@@ -244,8 +246,15 @@ done
 	rts
 	.bend  ; resolve
 
-; A1=validated record. A0=owned raw PRVM rows, D0=count. Other regs kept.
-; CCR unspecified.
+; A1=validated record,A2=disjoint scratch for MAX_ROWS PRVM rows.
+; A0=scratch,D0=count. Other registers preserved. Never inspect spelling.
+expandRecipes	.block
+	bsr.w recipeView
+	jmp fragments.expand
+	.bend  ; expandRecipes
+
+	.priv
+; A1=bounded record. A0=compact rows,D0=count. Other registers kept.
 recipeView	.block
 	moveq #0, d0
 	move.b Record.Count(a1), d0
@@ -259,11 +268,12 @@ recipeView	.block
 	move.l Record.RecipeCount(a1), d0
 	rts
 	.bend  ; recipeView
+	.pub
 ; A1=validated record. A0=owned spelling, D0=bytes, D1=source start.
 ; Other registers preserved; CCR unspecified.
 spellingView	.block
 	bsr.w recipeView
-	lsl.l #5, d0
+	lsl.l #fragments.CAPTURE_SHIFT, d0
 	adda.l d0, a0
 	move.l Record.CopyBytes(a1), d0
 	move.l Record.CopyStart(a1), d1
@@ -302,11 +312,10 @@ validate	.block
 	addq.l #3, d0
 	bcs.w bad
 	andi.l #$fffffffc, d0
-	move.l d0, d2
 	move.l Record.RecipeCount(a1), d1
 	cmpi.l #macro_plans.MAX_ROWS, d1
 	bhi.w bad
-	lsl.l #5, d1
+	lsl.l #fragments.CAPTURE_SHIFT, d1
 	add.l d1, d0
 	bcs.w bad
 	add.l Record.CopyBytes(a1), d0
@@ -363,8 +372,33 @@ emptySuffix
 	bra.w sourceBounds
 rows
 	bsr.w recipeView
-	move.l Record.SourceBytes(a1), d1
-	jsr macro_plans.validateRecipeRows
+	moveq #0, d2
+	tst.l d0
+	beq.w complete
+fragment
+	cmpi.b #abi.PRVM_RESULT_MACRO_LITERAL, fragments.Fragment.Kind(a0)
+	blo.w bad
+	cmpi.b #abi.PRVM_RESULT_MACRO_SUPPLIED_LIST, fragments.Fragment.Kind(a0)
+	bhi.w bad
+	cmpi.b #abi.PRVM_RESULT_MACRO_NAMED, fragments.Fragment.Kind(a0)
+	bne.w extent
+	move.w fragments.Fragment.Aux0(a0), d1
+	cmp.w d2, d1
+	blo.w bad
+	cmp.w fragments.Fragment.Aux1(a0), d1
+	bhs.w bad
+	move.w fragments.Fragment.Aux1(a0), d1
+	cmp.w fragments.Fragment.SpellingEnd(a0), d1
+	bhi.w bad
+extent
+	cmp.w fragments.Fragment.SpellingEnd(a0), d2
+	bhs.w bad
+	move.w fragments.Fragment.SpellingEnd(a0), d2
+	addq.l #RECIPE_BYTES, a0
+	subq.l #1, d0
+	bne.w fragment
+complete
+	cmp.l Record.SourceBytes(a1), d2
 	bne.w bad
 sourceBounds
 	move.l Record.SourceBytes(a1), d3
@@ -417,8 +451,41 @@ done
 	rts
 	.bend  ; clearPadding
 
-copy	.block
-	.include "../../platform/copy_bytes.i"
-	.bend  ; copy
+	.pub
+; A0=readable bytes,A1=disjoint destination,D0=bounded byte count.
+; Both cursors advance exactly D0 bytes. D0=0, others kept, CCR unspecified.
+; The 68020 supports unaligned lexeme and spelling views.
+copyBytes	.block
+	cmpi.l #16, d0
+	blo.w small
+group
+	move.l (a0)+, (a1)+
+	move.l (a0)+, (a1)+
+	move.l (a0)+, (a1)+
+	move.l (a0)+, (a1)+
+	subi.l #16, d0
+	cmpi.l #16, d0
+	bhs.w group
+small
+	cmpi.l #4, d0
+	blo.w tail
+longs
+	move.l (a0)+, (a1)+
+	subq.l #4, d0
+	cmpi.l #4, d0
+	bhs.w longs
+tail
+	cmpi.l #2, d0
+	blo.w byteTail
+	move.w (a0)+, (a1)+
+	subq.l #2, d0
+byteTail
+	tst.l d0
+	beq.w done
+	move.b (a0)+, (a1)+
+	subq.l #1, d0
+done
+	rts
+	.bend  ; copyBytes
 	.endsection
 	.endmodule

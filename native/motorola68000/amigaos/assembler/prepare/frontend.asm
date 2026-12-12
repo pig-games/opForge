@@ -51,6 +51,7 @@
 	.use opforge.vm.tkvm.control as control
 	.use opforge.assembler.prepare.tokenizer_capsule as tokenizer_capsule
 	.use opforge.vm.prvm.macro_runtime as macro_runtime
+	.use opforge.vm.prvm.macro_fragments as fragments
 	.use opforge.vm.prvm.packed_file as file_parser
 	.use opforge.assembler.language.declaration as declaration
 	.use opforge.vm.prvm.packed_declaration as declaration_parser
@@ -277,7 +278,8 @@ HEAD_RESULTS = HEAD_REQUEST+parser_abi.PRVM_REQUEST_FRAME_SIZE
 HEAD_DIAGNOSTIC = HEAD_RESULTS+3*parser_abi.PRVM_RESULT_RECORD_SIZE
 HEAD_RESUME = HEAD_DIAGNOSTIC+64
 HEAD_EXPR = HEAD_RESUME+512
-HEAD_TOKENS = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
+HEAD_FRAME_BYTES = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
+HEAD_TOKENS = 0
 HEAD_MAP = HEAD_TOKENS+2*parser_abi.PRVM_TOKEN_RECORD_SIZE
 HEAD_WORK_BYTES = HEAD_MAP+8
 CALL_TOKENS = 0
@@ -1273,25 +1275,7 @@ physicalCapture	.block
 ; D0/A0/A1 scratch; CCR unspecified. Copy exactly D0 bytes, including tails.
 copyCaptureBytes	.block
 	.CAPTURE_COPY d0
-	cmpi.l #4, d0
-	blo.w tail
-longs
-	move.l (a0)+, (a1)+
-	subq.l #4, d0
-	cmpi.l #4, d0
-	bhs.w longs
-tail
-	cmpi.l #2, d0
-	blo.w byteTail
-	move.w (a0)+, (a1)+
-	subq.l #2, d0
-byteTail
-	tst.l d0
-	beq.w done
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-done
-	rts
+	jmp capture.copyBytes
 	.bend  ; copyCaptureBytes
 
 ; A4=capture request,A5=session,A6=scratch. Only whole-line fragment
@@ -1307,9 +1291,21 @@ captureCandidates	.block
 	bsr.w captureSpelling
 	bra.w restored
 selected
-	; Acquire raw recipes for the same VM-token predicate used on replay.
+	; Body replay can inspect any nonempty row. Its recipe is unconditional,
+	; so token candidate scans and numeric overlap cannot affect admission.
 	moveq #capture.LINE_ABSENT, d5
 	moveq #0, d6
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	bne.w ordinary
+	tst.l Frame.PreserveSource(a5)
+	bne.w plainBody
+	tst.l capture.Frame.Count(a4)
+	beq.w lineReady
+plainBody
+	moveq #FRAGMENT_NONE, d0
+	bra.w lineSelected
+ordinary
+	; Acquire raw recipes for the same VM-token predicate used on replay.
 	lea TOKENS(a6), a0
 	move.l capture.Frame.Count(a4), d0
 	bsr.w bodyFragmentCandidate
@@ -1321,15 +1317,7 @@ selected
 	move.l capture.Frame.Count(a4), d0
 	bsr.w namedFragmentCandidate
 	tst.l d0
-	bne.w lineSelected
-	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
-	bne.w lineReady
-	tst.l Frame.PreserveSource(a5)
-	bne.w plainBody
-	tst.l capture.Frame.Count(a4)
-	beq.w lineReady  ; blank/comment-only bodies have no matching facets
-plainBody
-	moveq #FRAGMENT_NONE, d0  ; whole-line body without a substitution marker
+	beq.w lineReady
 lineSelected
 	move.l d0, d2  ; candidate role survives until fragment selection
 lineCandidate
@@ -1514,31 +1502,35 @@ done
 	.bend  ; captureHeadSpelling
 
 ; A4=capture request,A5=session,A6=scratch. Retain a whole-line candidate.
-; D5=descriptor status,D6=raw recipe count,D7=recipe status;
+; D5=descriptor status,D6=compact recipe count,D7=recipe status;
 ; D0/CCR=allocation/capture status. Other registers preserved.
 captureCandidate	.block
 	movem.l d1-d4/a0-a4, -(sp)
 	moveq #0, d6
 	moveq #0, d7
-	bsr.w physicalLineRecipe
+	; The entire physical line is the root. No packed map or plan root
+	; is consumed until a replay operation asks for the complete plan.
+	move.l d2, d5
+	lea MACRO_FRAME(a6), a0
+	movea.l Frame.Source(a5), a2
+	move.l Frame.SourceBytes(a5), d2
+	lea macro_runtime.capture, a3
+	bsr.w requestFragments
 	bne.w failedRecipes
 	move.l macro_plans.Frame.RecipeCount(a0), d6
 	movea.l macro_plans.Frame.RecipeEvents(a0), a1
 	move.l a1, capture.Frame.Recipes(a4)
+	cmpi.l #FRAGMENT_NUMERIC, d5
+	bne.w candidateReady
+	; Only ordinary numeric candidates inspect the rows at acquisition.
+	lea MACRO_EVENTS(a6), a2
 	movea.l a1, a0
 	move.l d6, d0
-	move.l Frame.SourceBytes(a5), d1
-	jsr macro_plans.validateRecipeRows
-	bne.w failedRecipes
-	cmpi.l #FRAGMENT_NUMERIC, d2
-	bne.w candidateReady
-	move.l d6, d0
+	jsr fragments.expand
 	moveq #0, d1
 	move.l capture.Frame.Count(a4), d2
 	bsr.w numericSuffixOverlap
 	tst.l d0
-	beq.w candidateReady
-	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
 	beq.w candidateReady
 	moveq #capture.LINE_ABSENT, d5
 	moveq #0, d6
@@ -1933,7 +1925,17 @@ selectHeadPolicy	.block
 	bsr.w logicalTokenView
 	bne.w headBad
 	move.l d1, d5
-headViewReady
+	movea.l Frame.Package(a5), a0
+	move.l package.Header.HeadPolicyBytes(a0), d0
+	adda.l package.Header.HeadPolicy(a0), a0
+	lea HEAD_TOKENS(sp), a1
+	move.l writer.Frame.LexemeBytes(a4), d1
+	move.l d5, d3
+	jsr parser_runtime.headCursor
+	tst.l d0
+	bpl.w selected
+	; Only a different policy needs result, diagnostic and resume storage.
+	suba.w #HEAD_FRAME_BYTES, sp
 	lea HEAD_REQUEST(sp), a0
 	movea.l a0, a1
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
@@ -1947,7 +1949,7 @@ headClear
 	moveq #0, d0
 	move.w writer.Frame.SourceLine(a4), d0
 	move.l d0, parser_abi.PRVM_FRAME_LINE_NUM(a0)
-	lea HEAD_TOKENS(sp), a1
+	lea HEAD_FRAME_BYTES+HEAD_TOKENS(sp), a1
 	move.l a1, parser_abi.PRVM_FRAME_TOKEN_PTR(a0)
 	move.l d5, parser_abi.PRVM_FRAME_TOKEN_COUNT(a0)
 	move.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, parser_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
@@ -1977,6 +1979,8 @@ headClear
 	move.l #16, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr parser_runtime.prvmRun68000
+	adda.w #HEAD_FRAME_BYTES, sp
+selected
 	tst.l d0
 	bne.w headBad
 	cmp.l d5, d2
@@ -2176,7 +2180,9 @@ candidateReady
 	bne.w ordinary
 retainedProof
 	moveq #1, d6  ; selected retained input, independent of recipe count
-	jsr capture.recipeView
+	movea.l a6, a2
+	adda.l #MACRO_RECIPES, a2
+	jsr capture.expandRecipes
 	moveq #0, d1
 	move.l d7, d2
 	bsr.w retainedSuffixOverlap
@@ -3392,7 +3398,9 @@ capturedLineRecipe	.block
 	move.l capture.Record.SourceBytes(a4), macro_plans.Row.SpellingEnd+MACRO_EVENTS(a6)
 	movea.l a0, a3
 	movea.l a4, a1
-	jsr capture.recipeView
+	movea.l a6, a2
+	adda.l #MACRO_RECIPES, a2
+	jsr capture.expandRecipes
 	move.l a0, macro_plans.Frame.RecipeEvents(a3)
 	move.l d0, macro_plans.Frame.RecipeCount(a3)
 	jsr capture.spellingView
@@ -3658,8 +3666,24 @@ done
 ; Cache package-selected fragments only for nested calls captured in a template.
 ; A0=initial plan frame,A5=session,A6=scratch. D0/CCR=status; preserves others.
 captureFragments	.block
-	.include "frontend_fragment_req.i"
+	movem.l d1-d2/a1-a3, -(sp)
+	movea.l macro_plans.Frame.Events(a0), a1
+	move.l macro_plans.Row.SpellingStart(a1), d1
+	move.l macro_plans.Row.SpellingEnd(a1), d2
+	sub.l d1, d2
+	movea.l macro_plans.Frame.Source(a0), a2
+	sub.l macro_plans.Frame.SpellingStart(a0), d1
+	adda.l d1, a2
+	lea macro_runtime.run, a3
+	bsr.w requestFragments
+	movem.l (sp)+, d1-d2/a1-a3
+	rts
 	.bend  ; captureFragments
+
+; A2/D2=source span,A3=macro_runtime service. As captureFragments otherwise.
+requestFragments	.block
+	.include "frontend_fragment_req.i"
+	.bend  ; requestFragments
 
 ; A0=session,A1=complete packed call,A2=expanded argument spelling,D1=bytes.
 ; One TKVM pass and the ordinary package macro descriptor program select every

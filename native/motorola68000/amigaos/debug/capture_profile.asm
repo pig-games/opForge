@@ -274,9 +274,8 @@ done
 
 ; D0=boundary0..2,D1=region count,D2=descriptor stride,D3=arena offset;
 ; D4=published order count,D5=order stride; A0=region table Block,
-; A1=temporary Block,A2=order Block. Order used is logical count*stride
-; because its writer does not publish memory.Block.Used. Boundaries scan
-; descriptors once, never per physical line. Snapshots are latest per stage.
+; A1=temporary Block,A2=order Block. Compute order bytes from the published
+; count and stride. Only the first publication owns the acquisition snapshot.
 ; BlockView names the shared memory.Block ABI without a cyclic owner import.
 ; Descriptors are bounded
 ; by both the published table extent and its capacity before any region read.
@@ -286,6 +285,13 @@ snapshot	.block
 	lea State, a6
 	cmpi.l #2, d0
 	bhi.w invalid
+	; A streamed program can acquire or retire more chunks between publications.
+	; Keep the first view and avoid walking the directory again for every module.
+	tst.l d0
+	bne.w record
+	btst #0, Fields.Mask+3(a6)
+	bne.w done
+record
 	bset d0, Fields.Mask+3(a6)
 	mulu.w #SNAPSHOT_BYTES, d0
 	lea Fields.Snapshots(a6), a5

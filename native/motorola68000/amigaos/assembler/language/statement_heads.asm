@@ -56,6 +56,9 @@ configure	.block
 	clr.l Cache.EndMarkerBytes(a5)
 	movea.l a4, a0
 	adda.l package.Header.StatementHead(a4), a0
+	move.l package.Header.StatementHeadBytes(a4), d0
+	jsr head.validateProgram
+	bne.w invalid
 	move.w abi.HeadProgram.Definition(a0), d6
 	move.w abi.HeadProgram.EndMarker(a0), d7
 	movea.l a4, a0
@@ -152,11 +155,9 @@ classify	.block
 	bls.w bounded
 	moveq #HEAD_LIMIT, d7
 bounded
-	movea.l a6, a0
-	moveq #LOCAL_BYTES/4-1, d0
-clear
-	clr.l (a0)+
-	dbra d0, clear
+	; CLASSIFY reads only TokenView.Kind and the parallel identity. Track
+	; whether either dictionary identity can occur in the checked prefix.
+	moveq #-1, d5
 	movea.l Frame.Package(a5), a4
 	movea.l Frame.Tokens(a5), a3
 	lea VIEWS(a6), a2
@@ -170,14 +171,13 @@ next
 	cmpi.l #abi.RENDER_LAST, d0
 	bhi.w invalid
 	move.b d0, abi.TokenView.Kind(a2)
-	move.l source.Token.Start(a3), abi.TokenView.ColStart(a2)
-	move.l source.Token.End(a3), abi.TokenView.ColEnd(a2)
 	move.w #NO_NAME, (a1)
 	cmpi.l #abi.K_REGISTER, d0
 	bhi.w advance
 	bsr.w identity
 	bne.w done
 	move.w d1, (a1)
+	and.w d1, d5
 advance
 	adda.w #abi.TOKEN_BYTES, a2
 	adda.w #abi.IDENTITY_BYTES, a1
@@ -185,6 +185,14 @@ advance
 	addq.l #1, d6
 	bra.w next
 select
+	; No definition or end marker can match NO_NAME. Only PRVM decides
+	; the role of a prefix containing a possible marker.
+	cmpi.w #NO_NAME, d5
+	bne.w candidate
+	moveq #0, d1
+	moveq #abi.OK, d0
+	bra.w done
+candidate
 	lea REQUEST(a6), a0
 	move.l a4, d0
 	add.l package.Header.StatementHead(a4), d0
@@ -213,7 +221,7 @@ done
 ; NO_NAME. Other registers preserved. Only the two A8 identities are candidates;
 ; matching dictionary spelling is representation lookup, not head grammar.
 identity	.block
-	movem.l d2-d7/a0-a4, -(sp)
+	movem.l d2-d3/a3, -(sp)
 	moveq #-1, d1
 	move.l source.Token.Offset(a3), d2
 	move.l Frame.LexemeBytes(a5), d0
@@ -222,13 +230,19 @@ identity	.block
 	move.l source.Token.Length(a3), d3
 	cmp.l d0, d3
 	bhi.w invalid
+	movea.l Frame.Names(a5), a3
+	cmp.l Cache.DefinitionBytes(a3), d3
+	beq.w spelling
+	cmp.l Cache.EndMarkerBytes(a3), d3
+	bne.w absent
+spelling
+	movem.l d4-d7/a0-a2, -(sp)
 	movea.l Frame.Lexemes(a5), a2
 	adda.l d2, a2
 	movea.l a4, a0
 	adda.l package.Header.StatementHead(a4), a0
 	move.w abi.HeadProgram.Definition(a0), d6
 	move.w abi.HeadProgram.EndMarker(a0), d7
-	movea.l Frame.Names(a5), a3
 	moveq #1, d5
 candidate
 	cmp.l Cache.DefinitionBytes(a3), d3
@@ -252,18 +266,20 @@ compare
 	bne.w compare
 	moveq #0, d1
 	move.w d6, d1
-	bra.w absent
+	bra.w restore
 skip
 	adda.w #Cache.EndMarker, a3
 	move.w d7, d6
 	dbra d5, candidate
+restore
+	movem.l (sp)+, d4-d7/a0-a2
 absent
 	moveq #abi.OK, d0
 	bra.w done
 invalid
 	moveq #abi.INVALID_TOKEN, d0
 done
-	movem.l (sp)+, d2-d7/a0-a4
+	movem.l (sp)+, d2-d3/a3
 	tst.l d0
 	rts
 	.bend  ; identity

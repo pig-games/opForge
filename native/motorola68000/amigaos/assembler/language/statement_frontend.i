@@ -121,6 +121,18 @@ statementInvokeExpanded	.block
 ; D2=inherited-label presence,D3=packed numeric name; common request ownership.
 ; D0/status,D1=action; all other registers preserved.
 invokeStatement	.block
+	; No closed definitions means no callable statements. Session begin
+	; and every completed execution already release the call's borrows.
+	move.l a0, -(sp)
+	movea.l a6, a0
+	adda.l #STATEMENT_STATE, a0
+	tst.w statement_session.State.Definitions+statements.State.Count(a0)
+	movea.l (sp)+, a0
+	bne.w request
+	moveq #statement_execution.ACTION_REGULAR, d1
+	moveq #0, d0
+	rts
+request
 	movem.l d2/a0-a4, -(sp)
 	suba.w #statement_session.FRAME_BYTES+statement_execution.FRAME_BYTES, sp
 	lea statement_session.FRAME_BYTES(sp), a1

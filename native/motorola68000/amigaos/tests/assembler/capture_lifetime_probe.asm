@@ -294,14 +294,14 @@ Packet	.word HEADER_BYTES, Header.Count, Header.Bytes, Header.Lexemes
 	.word Token.Start, Token.End, Token.Offset, Token.Length
 	.align 4
 Narrow	.byte 2, 0, 0, 0
-	.long NarrowEnd-Narrow, 3, 1, 70000, 2, 2
+	.long NarrowEnd-Narrow, 3, 4, 70000, 2, 2
 	.word 255, 65535
 	.long 65535, 0, 65535, 1
 	.word 1, $8000
 	.long 0, 65535, 1, 65535
 	.byte 1, 2, 3
 	.align 4
-	.long 0, 0, 0, 0, 0, 0, 0, 0  ; one raw recipe row, opaque to the observer
+	.long 0, 0, 0, 0, 0, 0, 0, 0  ; four compact recipe rows, opaque to the observer
 	.byte 4, 5, 6, 7  ; copied spelling followed by authored head
 	.align 4
 NarrowEnd

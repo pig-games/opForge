@@ -5,7 +5,6 @@
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.output.numbers as numbers
 	.use opforge.assembler.output.ordinal_sort as ordinalSort
-	.include "../../debug/memory_telemetry.i"
 	.pub
 REGION = 0
 SECTION = 1
@@ -354,7 +353,6 @@ read	.block
 	lea Frame.RowB(a5), a1
 	lea Frame.NameB(a5), a2
 selected
-	.MEMORY_WORK #1, #1
 	clr.l Row.NameBytes(a1)
 	move.l Frame.Group(a5), d0
 	move.l #NAME_BYTES, d2

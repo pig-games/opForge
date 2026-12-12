@@ -74,8 +74,10 @@ capacity, cumulative allocated, cumulative freed, live after preparation, cumula
 freed before assembly, entry free memory, entry largest free block, Exec version,
 live after assembly, live after cleanup, DOS version, retained runtime-prefix bytes,
 packed-record bytes and source bytes. Three further fields count successfully
-compiled expressions, evaluation calls and compiled program bytes; nine fields
-store three DOS DateStamps (days/minutes/50-Hz ticks), taken before preparation,
+compiled expressions, evaluator entries and compiled program bytes. Only the
+expression owner charges these counters. Older measurements also charged
+symbol sweeps, geometry strings and output formatting to evaluator entries.
+Nine fields store three DOS DateStamps (days/minutes/50-Hz ticks), taken before preparation,
 after preparation and after assembly. These clocks include instrumentation cost
 and have 20 ms resolution; use separate release runs for performance claims.
 The stage portion appends the E-clock frequency and error flags (u32 each), seven exclusive
@@ -433,23 +435,21 @@ overlap. Retained releases subtract their actual capacity; repeated zero-capacit
 cleanup cannot double-count. Neither the context nor snapshots retain descriptor
 addresses when the region table moves.
 
-Acquisition is observed at the first semantic replay frontier: after complete
-schedule transfer for closed-graph preparation, or before the first early module
-publication for interleaved resident discovery. The latter does not imply that
-all files have been acquired, and its `CaptureOrder` fields can still be zero.
-Active includes and later discovery can acquire more regions; publication can
-retire earlier ones. The acquisition snapshot remains that initial frontier,
-while the pre-release snapshot reports then-live ownership. Neither snapshot is
-a whole-build heap peak; use MEMD and cumulative retained-capacity accounting.
-Replay records the latest pre-release state on success or the failed replay
-return; release records the
-latest state after all capture owners have been freed. A failure before a
-boundary leaves that snapshot zero and its mask bit clear. Each boundary scans
-only the bounded published region table once. Temporary ownership is the reused
-`CaptureLine` arena; the constructor's transient plan owner has already been
-freed at these boundaries. Table and temporary used extents come from their
-blocks. Order used is its published count times `SPAN_BYTES`, validated against
-capacity, because its writer keeps count separately from `memory.Block.Used`.
+The first ordered source publication observes acquisition before private
+or root replay. Closed graphs already have their complete schedule. With
+interleaved discovery, later regions may still be acquired and the schedule
+can be empty. The observer retains only this first acquisition snapshot,
+even when later publications retire chunks. Replay records the pre-release
+state after successful ordered replay. Release records the latest ownership
+after capture retirement. A failure before a boundary leaves its mask bit
+clear. Use MEMD and cumulative retained capacity to measure peaks.
+
+Each snapshot reads the bounded page directory and the temporary line block.
+The observer borrows the program's schedule directly for the duration of
+the call. It checks the published count times `program.WORK_BYTES` against
+capacity. Program cleanup releases and clears the schedule before the final
+capture release snapshot. Disabled builds emit no schedule copy or snapshot
+storage.
 
 Terminal report emits these 22 rows through `memory_profile.progress`, once
 before memory save, including on failure. Progress `m` retains its usual tracked

@@ -86,7 +86,7 @@ the enclosing source span. The frontend receives that same validated record
 for the synchronous replay call. The caller releases the pin after replay
 and any listing work that uses the record.
 
-Disk capture has a 1 MiB base payload budget, including writer and reader
+Disk capture has a 512 KiB base payload budget, including writer and reader
 buffers. Optional capture growth leaves the existing 8 MiB reserve plus
 room for the three 1 MiB lexical spelling stores in configuration, root
 and private-module preparation. Those stores allocate pages on demand.

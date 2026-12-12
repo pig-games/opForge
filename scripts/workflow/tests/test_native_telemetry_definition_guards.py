@@ -23,6 +23,18 @@ DISABLED_INSTRUCTIONS = {
 
 
 class NativeTelemetryDefinitionGuardsTests(unittest.TestCase):
+    def test_expression_work_is_owned_by_the_expression_evaluator(self):
+        # MEMD work slots are compiled expressions, evaluations and program bytes.
+        # Charging bytes copied or symbols visited makes the call count unusable.
+        assembler = DEBUG.parent / "assembler"
+        owners = {
+            path.relative_to(assembler)
+            for path in assembler.rglob("*")
+            if path.suffix in {".asm", ".i"}
+            and re.search(r"^\s*\.MEMORY_WORK\b", path.read_text(), re.M | re.I)
+        }
+        self.assertEqual(owners, {Path("prepare/expression.asm")})
+
     def test_noop_inventories_preserve_complete_macro_signatures(self):
         for stem in (
             "memory_telemetry", "telemetry_macros", "hotspot_telemetry",
@@ -30,6 +42,11 @@ class NativeTelemetryDefinitionGuardsTests(unittest.TestCase):
         ):
             with self.subTest(stem=stem):
                 source = (DEBUG / f"{stem}.i").read_text()
+                enabled_path = DEBUG / f"{stem}_enabled.i"
+                self.assertLessEqual(len(enabled_path.name), 30)
+                include = f'.include "{enabled_path.name}"'
+                self.assertEqual(source.count(include), 1)
+                source = source.replace(include, enabled_path.read_text())
                 noop_path = DEBUG / f"{stem}_noop.i"
                 enabled = {}
                 for match in MACRO.finditer(source):

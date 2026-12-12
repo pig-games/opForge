@@ -36,29 +36,6 @@ impl Case {
             self.code_end - self.copy_bytes
         }
     }
-    fn recipes(self) -> Vec<u8> {
-        if self.status != 0 || self.source_bytes == 0 {
-            return Vec::new();
-        }
-        // Literal PRVM row covers the complete source, including comment spelling.
-        [
-            13u16.to_be_bytes().to_vec(),
-            0u16.to_be_bytes().to_vec(),
-            [
-                0u32,
-                self.count as u32,
-                0,
-                self.source_bytes as u32,
-                0,
-                0,
-                0,
-            ]
-            .into_iter()
-            .flat_map(u32::to_be_bytes)
-            .collect(),
-        ]
-        .concat()
-    }
 }
 
 fn token_rows(count: usize, lexemes: usize) -> Vec<u8> {
@@ -73,20 +50,27 @@ fn token_rows(count: usize, lexemes: usize) -> Vec<u8> {
     bytes
 }
 
+fn captured_recipes(case: Case) -> Vec<u8> {
+    if case.status != 0 || case.source_bytes == 0 {
+        return Vec::new();
+    }
+    vec![13, case.count as u8, 0, case.source_bytes as u8, 0, 0, 0, 0]
+}
+
 fn oracle(case: Case) -> Vec<u8> {
     // Independent explicit wire oracle; Frame.Reserved is never serialized.
     let tokens = token_rows(case.count, case.lexemes);
-    let recipes = case.recipes();
+    let recipes = captured_recipes(case);
     let recipe_offset = (48 + tokens.len() + case.lexemes + 3) & !3;
     let bytes = (recipe_offset + recipes.len() + case.copy_bytes + case.head_bytes() + 3) & !3;
     let mut result = Vec::new();
     for value in [
-        0x4243_5032, // BCP2 authored-head capture contract.
+        0x4243_5033, // BCP3 compact fragment capture contract.
         bytes as u32,
         case.lexemes as u32,
         case.source_bytes as u32,
         ORIGIN,
-        (recipes.len() / 32) as u32,
+        (recipes.len() / 8) as u32,
         case.copy_start() as u32,
         case.copy_bytes as u32,
         case.code_end as u32,
@@ -206,7 +190,7 @@ fn probe_source() -> String {
             copy_bytes,
         } = case;
         let expected = oracle(case);
-        let recipes = case.recipes();
+        let recipes = captured_recipes(case);
         data.push_str(&emit_bytes(&format!("Recipes{index}"), &recipes));
         data.push_str(&emit_bytes(
             &format!("Tokens{index}"),
@@ -249,7 +233,7 @@ fn probe_source() -> String {
  bne.w bad
 "#,
             head_bytes = case.head_bytes(),
-            recipe_count = recipes.len() / 32,
+            recipe_count = recipes.len() / 8,
             copy_start = case.copy_start(),
             bytes = expected.len(),
             handle = expected.len() + 1,
@@ -270,6 +254,9 @@ fn probe_source() -> String {
         "move.l #InvalidTokens,capture.Frame.Tokens+Frame",
         "move.l #65,capture.Frame.RecipeCount+Frame",
         "move.l #InvalidRecipe,capture.Frame.Recipes+Frame",
+        "move.l #WideRecipe,capture.Frame.Recipes+Frame",
+        "move.l #GapRecipe,capture.Frame.Recipes+Frame",
+        "move.l #BadName,capture.Frame.Recipes+Frame",
         "move.l #3,capture.Frame.LineStatus+Frame",
         "move.l #1,capture.Frame.CopyStart+Frame",
         "move.l #1,capture.Frame.LineStatus+Frame",
@@ -321,7 +308,44 @@ start .block
 .bend
 exercise .block
 {checks}
+ bsr.w recipeRoundtrip
+ bne.w bad
  jsr lifetime_probe.run
+ bne.w bad
+ moveq #0,d0
+ rts
+bad
+ moveq #20,d0
+ rts
+.bend
+; Expand all four fragment kinds and check complete VM rows, including
+; implicit starts and fields that must be zero after a named reference.
+recipeRoundtrip .block
+ bsr.w poison
+ lea MixedFrame,a0
+ jsr capture.create
+ bne.w bad
+ lea Arena,a0
+ jsr capture.resolve
+ bne.w bad
+ lea Expanded,a2
+ jsr capture.expandRecipes
+ cmpi.l #4,d0
+ bne.w bad
+ lea MixedRows,a1
+ moveq #31,d0
+compare
+ move.l (a0)+,d1
+ cmp.l (a1)+,d1
+ bne.w bad
+ dbra d0,compare
+ ; A reloaded name cannot point outside its own spelling span.
+ move.w #12,ArenaBytes+capture.HEADER_BYTES+8+6
+ lea Arena,a0
+ moveq #1,d1
+ jsr capture.resolve
+ beq.w bad
+ move.l a1,d0
  bne.w bad
  moveq #0,d0
  rts
@@ -424,8 +448,33 @@ Frame .long Arena,0,0,LexemeBytes,0,13,${ORIGIN:08x},65535
 LexemeBytes .byte $31,$32,$33,$34,$35,$36,$37
 Spelling .byte "macro x ; hi!"
  .align 4
-InvalidRecipe .word 12,0
- .long 0,2,0,13,0,0,0
+MixedFrame .long Arena,0,0,0,0,13,1,1
+ .word 1,0
+ .long MixedFragments,4,Spelling,0,13,13,0,0,0
+MixedFragments .byte 13,0
+ .word 3,0,0
+ .byte 15,0
+ .word 9,4,9
+ .byte 14,0
+ .word 11,7,0
+ .byte 16,0
+ .word 13,0,0
+MixedRows .word 13,0
+ .long 0,0,0,3,0,0,0
+ .word 15,0
+ .long 0,0,3,9,4,9,0
+ .word 14,0
+ .long 0,0,9,11,7,0,0
+ .word 16,0
+ .long 0,0,11,13,0,0,0
+WideRecipe .byte 13,0
+ .word 65535,0,0
+GapRecipe .byte 13,0
+ .word 12,0,0
+BadName .byte 15,0
+ .word 13,1,14
+InvalidRecipe .byte 12,0
+ .word 13,0,0
  .align 4
 InvalidTokens .word 1,$cdef
  .long 1,2,0,4
@@ -435,6 +484,7 @@ InvalidTokens .word 1,$cdef
 .endsection
 .section bss,kind=bss
 ArenaBytes .res byte,4096
+Expanded .res byte,2048
 Before .res long,13
 After .res long,13
 BeforeStack .res long,1
@@ -473,6 +523,8 @@ fn build_probe(dir: &Path) -> (String, Vec<u8>) {
         source_root.join("tests/assembler/capture_lifetime_probe.asm"),
         source_root.join("debug/capture_lifetime.asm"),
         source_root.join("vm/prvm/abi.asm"),
+        source_root.join("vm/prvm/macro_fragments.asm"),
+        source_root.join("vm/prvm/request.asm"),
         source_root.join("platform/libraries/exec.asm"),
     ];
     let mut staged = std::collections::BTreeSet::new();
@@ -545,7 +597,7 @@ fn native_capture_initialization_rust_oracle_and_actual_probe_host_assembles() {
         let end_lexemes = 48 + case.count * 20 + case.lexemes;
         let recipe_start = (end_lexemes + 3) & !3;
         assert!(expected[end_lexemes..recipe_start].iter().all(|&v| v == 0));
-        let recipes = case.recipes();
+        let recipes = captured_recipes(case);
         assert_eq!(
             &expected[recipe_start..recipe_start + recipes.len()],
             &recipes

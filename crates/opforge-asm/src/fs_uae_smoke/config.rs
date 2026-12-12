@@ -144,7 +144,9 @@ pub(super) fn rewrite_fs_uae_config_work_mount(
         let key = trimmed.split_once('=').map(|(key, _)| key.trim());
         // Test launches must not take the user's mouse, even if the saved
         // template requests grabbing. Emit each override once below.
-        if matches!(key, Some("initial_input_grab" | "automatic_input_grab")) {
+        if matches!(key, Some("initial_input_grab" | "automatic_input_grab"))
+            || (cfg!(target_os = "macos") && key == Some("window_hidden"))
+        {
             continue;
         }
         if trimmed.starts_with("hard_drive_1") {
@@ -201,6 +203,8 @@ pub(super) fn rewrite_fs_uae_config_work_mount(
     }
     lines.push("initial_input_grab = 0".to_string());
     lines.push("automatic_input_grab = 0".to_string());
+    #[cfg(target_os = "macos")]
+    lines.push("window_hidden = 1".to_string());
     let mut rewritten = lines.join("\n");
     rewritten.push('\n');
     rewritten
@@ -244,7 +248,7 @@ mod tests {
 
     #[test]
     fn rewrite_fs_uae_config_work_mount_replaces_hard_drive_1() {
-        let template = "[fs-uae]\nhard_drive_0 = /sys\nhard_drive_1 = /old/work\nzorro_iii_memory = 16384\nsave_disk = 0\ninitial_input_grab = 1\nautomatic_input_grab = 1\n";
+        let template = "[fs-uae]\nhard_drive_0 = /sys\nhard_drive_1 = /old/work\nzorro_iii_memory = 16384\nsave_disk = 0\ninitial_input_grab = 1\nautomatic_input_grab = 1\nwindow_hidden = 0\n";
         let rewritten =
             rewrite_fs_uae_config_work_mount(template, "/new/work", FsUaeMemoryProfile::Existing);
 
@@ -256,6 +260,9 @@ mod tests {
         assert!(rewritten.contains("initial_input_grab = 0\n"));
         assert!(rewritten.contains("automatic_input_grab = 0\n"));
         assert!(!rewritten.contains("input_grab = 1"));
+        assert_eq!(rewritten.matches("window_hidden = ").count(), 1);
+        let hidden = u8::from(cfg!(target_os = "macos"));
+        assert!(rewritten.contains(&format!("window_hidden = {hidden}\n")));
     }
 
     #[test]

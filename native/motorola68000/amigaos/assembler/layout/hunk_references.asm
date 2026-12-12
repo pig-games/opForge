@@ -21,6 +21,12 @@ NO_BASE = $ffffffff
 SECTION_ID_BASE = $10010; canonical section identities occupy +1 through MAX_SECTION_ID
 CURRENT_PC_BASE = $10000; distinct from every encoded 16-bit symbol ID
 	.priv
+Cancellation	.struct
+Count	.long ?
+Target	.long ?
+Base	.long ?
+	.endstruct
+CANCELLATION_BYTES = Cancellation.Base+4
 ; The common pair uses the expression owner's wrapper and symbol-token
 ; geometry. Only the operator tail differs between compact and generic VM.
 ScalarPair	.struct
@@ -328,11 +334,63 @@ typedDone
 compact
 	move.l a6, -(sp)
 	suba.l a6, a6
-	bra.w compactFrame
+	bsr.w walkAffine
+	movea.l (sp)+, a6
+	rts
 compactBound
 	move.l a6, -(sp)
-	movea.w #1, a6
-compactFrame
+	suba.w #CANCELLATION_BYTES, sp
+	movea.l sp, a6
+	clr.l Cancellation.Count(a6)
+	bsr.w walkAffine
+	adda.w #CANCELLATION_BYTES, sp
+	movea.l (sp)+, a6
+	rts
+	.bend  ; affineTarget
+
+; A0/A1=single scalar operand,A2=Context. As scalarDifference, but retain
+; one cancelled pair from the complete affine walk, including absolute terms.
+; Only the private instruction owner may request this proof. A fixed-width
+; data relocation would also have to encode the addend. On any miss restore
+; the cursor and let ordinary strict evaluation decide the expression.
+scalarCancellation	.block
+	move.l a1, d0
+	sub.l a0, d0
+	bcs.w absent
+	cmpi.l #GENERIC_PAIR_BYTES, d0
+	bls.w absent
+	movem.l a0/a6, -(sp)
+	suba.w #CANCELLATION_BYTES, sp
+	movea.l sp, a6
+	clr.l Cancellation.Count(a6)
+	bsr.w walkAffine
+	bne.w restore
+	cmpa.l a1, a0
+	bne.w restore
+	cmpi.l #1, Cancellation.Count(a6)
+	bne.w restore
+	move.l Cancellation.Target(a6), d1
+	cmpi.l #CURRENT_PC_BASE, d1
+	bhs.w restore
+	move.l Cancellation.Base(a6), d2
+	cmpi.l #CURRENT_PC_BASE, d2
+	bhs.w restore
+	adda.w #CANCELLATION_BYTES+4, sp
+	movea.l (sp)+, a6
+	moveq #STATUS_SECTION, d0
+	rts
+restore
+	adda.w #CANCELLATION_BYTES, sp
+	movem.l (sp)+, a0/a6
+absent
+	moveq #STATUS_CLEAR, d0
+	rts
+	.bend  ; scalarCancellation
+
+	.priv
+; A0/A1=bounded expression,A2=Context. A6=zero for a plain walk or a
+; stack-owned Cancellation for canonical binding. Return as affineTarget.
+walkAffine	.block
 	movem.l d2-d7/a1-a5, -(sp)
 	suba.w #runtime.EXPRVM_STACK_CAPACITY*4, sp
 	movea.l sp, a5
@@ -534,6 +592,12 @@ difference
 	bne.w differenceBad
 	cmp.w d1, d2
 	bne.w differenceBad
+	cmpa.w #0, a6
+	beq.w cancelled
+	addq.l #1, Cancellation.Count(a6)
+	move.l d5, Cancellation.Target(a6)
+	move.l d7, Cancellation.Base(a6)
+cancelled
 	move.l (sp)+, d0
 	move.l #NO_BASE, 0(a5, d0.l)
 	bra.w next
@@ -564,11 +628,9 @@ bad
 done
 	adda.w #runtime.EXPRVM_STACK_CAPACITY*4, sp
 	movem.l (sp)+, d2-d7/a1-a5
-	movea.l (sp)+, a6
 	tst.l d0
 	rts
-	.bend  ; affineTarget
-	.priv
+	.bend  ; walkAffine
 ; D1=source symbol,A2=Context. Resolve exact whole-scalar numeric plans;
 ; real member/compound projections keep the authoritative typed section proof.
 ; D0/CCR=status,D1=canonical symbol. Other registers preserved.

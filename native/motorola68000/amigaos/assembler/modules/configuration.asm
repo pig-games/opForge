@@ -111,7 +111,9 @@ done
 	rts
 	.bend  ; indexDerived
 
-; A0=Frame. Index [Cursor,End) capture boundaries without binding body records.
+; A0=Frame,D2=lexical role for the one validated line in [Cursor,End).
+; Recheck the arena extent and record after append. The caller retains no
+; role across records, configuration sweeps or changes of package.
 ; graph.Cursor advances in logical capture bytes; local Cursor addresses Arena.
 ; BindCapture serves module names and the entry-only static priority subset.
 ; Reference origins use the indexed module, with Active restored on return.
@@ -121,18 +123,19 @@ index	.block
 	movea.l a0, a6
 	movea.l Frame.Scope(a6), a0
 	move.w layout.MODULE_STATE+modules.State.Active(a0), -(sp)
+	move.l d2, d3
 	bsr.w clearSyntaxBorrow
-next
 	bsr.w resolveNext
 	bne.w bad
 	tst.l d1
-	beq.w good
+	beq.w bad
 	movea.l a1, a5
 	move.l capture.Record.Bytes(a5), d7
-	movea.l a5, a0
-	bsr.w classify
+	move.l Frame.End(a6), d0
+	sub.l Frame.Cursor(a6), d0
+	cmp.l d7, d0
 	bne.w bad
-	move.l d1, d3
+	move.l d3, d1
 	movea.l a6, a0
 	bsr.w trackTemplateDepth
 	move.l d0, d2
@@ -343,7 +346,6 @@ outsideReady
 stored
 	move.l d6, Frame.IndexModule(a6)
 	add.l d7, Frame.Cursor(a6)
-	bra.w next
 good
 	moveq #0, d0
 	bra.w done

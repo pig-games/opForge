@@ -2882,8 +2882,10 @@ fn fs_uae_launch_command(fs_uae_bin: &str, args: &[String]) -> Command {
             .find(|path| path.extension().and_then(|value| value.to_str()) == Some("app"))
         {
             let mut command = Command::new("/usr/bin/open");
+            // Keep each guest isolated and waitable without activating its
+            // window. SDL must also leave the foreground app alone at startup.
             command
-                .args(["-W", "-n"])
+                .args(["-W", "-n", "-g", "-j", "--env", "SDL_MAC_BACKGROUND_APP=1"])
                 .arg(app_bundle)
                 .arg("--args")
                 .args(args);
@@ -3385,6 +3387,10 @@ mod tests {
             [
                 "-W",
                 "-n",
+                "-g",
+                "-j",
+                "--env",
+                "SDL_MAC_BACKGROUND_APP=1",
                 "/Applications/FS-UAE.app",
                 "--args",
                 "case.fs-uae",

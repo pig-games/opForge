@@ -1,13 +1,6 @@
 ; Shared request construction for explicitly physical or generated spelling.
 	movem.l d1-d7/a0-a4, -(sp)
 	movea.l a0, a4
-	movea.l macro_plans.Frame.Events(a4), a1
-	move.l macro_plans.Row.SpellingStart(a1), d1
-	move.l macro_plans.Row.SpellingEnd(a1), d2
-	sub.l d1, d2
-	movea.l macro_plans.Frame.Source(a4), a2
-	sub.l macro_plans.Frame.SpellingStart(a4), d1
-	adda.l d1, a2
 	lea MACRO_REQUEST(a6), a0
 	movea.l a0, a1
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
@@ -30,7 +23,7 @@ clear
 	move.l #64*parser_abi.PRVM_RESULT_RECORD_SIZE, parser_abi.PRVM_FRAME_RESULT_CAPACITY(a0)
 	move.l #65536, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
-	jsr macro_runtime.run
+	jsr (a3)
 	bne.w done
 	move.l d1, macro_plans.Frame.RecipeCount(a4)
 	movea.l a6, a1

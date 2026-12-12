@@ -271,19 +271,20 @@ shapesReady
 	bhi.w fail
 	adda.l d2, a5
 	movea.l package.Context.Package(a2), a0
+	; The first long of an ordinary row is its exact big-endian key.
+	; Diagnostic rows match only the name and qualifier, irrespective of shape.
+	move.w d6, d5
+	swap d5
+	move.w d7, d5
+	lsl.w #8, d5
+	move.b OperandShape+1, d5
 	jsr candidateRanges.first
 rowLoop
 	tst.l d3
 	beq.w rangeEnd
-	cmp.w package.Row.Name(a5), d6
-	bne.w nextRow
-	cmp.b package.Row.Qualifier(a5), d7
-	bne.w nextRow
 	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
-	beq.w diagnostic
-	moveq #0, d0
-	move.b package.Row.Shape(a5), d0
-	cmp.w OperandShape, d0
+	beq.w refusalRow
+	cmp.l package.Row.Name(a5), d5
 	bne.w nextRow
 	; Guards wrap the nested plan: skip refused candidates before inspecting
 	; their predicates or unsupported recipes. A later candidate may succeed.
@@ -303,30 +304,50 @@ guardReady
 	move.b package.Row.MemberExcluded(a5), d0
 	and.w MemberMask, d0
 	bne.w nextRow  ; a necessary package match predicate is conclusively false
+	; Keep active predicates in their original order and retain their errors.
+	move.l package.Row.Exclusions(a5), d0
+	beq.w formsReady
 	bsr.w excludedName
 	cmpi.l #2, d0
 	beq.w fail
 	tst.l d0
 	bne.w nextRow
+formsReady
+	move.b package.Row.RequiredForms(a5), d0
+	or.b package.Row.RequiredForm2(a5), d0
+	beq.w classesReady
 	bsr.w requiredForms
 	cmpi.l #2, d0
 	beq.w fail
 	tst.l d0
 	bne.w nextRow
+classesReady
+	move.w package.Row.TupleClasses(a5), d0
+	or.b package.Row.TupleClass2(a5), d0
+	tst.w d0
+	beq.w rolesReady
 	bsr.w tupleClasses
 	cmpi.l #2, d0
 	beq.w fail
 	tst.l d0
 	bne.w nextRow
+rolesReady
+	; The name helper also validates the role span. Skip only the empty span.
+	tst.w package.Row.RoleCount(a5)
+	bne.w checkNames
+	tst.l package.Row.RoleInputs(a5)
+	beq.w predicatesReady
+checkNames
 	bsr.w namePredicates
 	cmpi.l #2, d0
 	beq.w fail
 	tst.l d0
 	bne.w nextRow
+predicatesReady
 	.SELECTION_POSITION_CANDIDATE Selection, package.Row.Priority(a5), package.Row.Recipe(a5)
 	cmpi.b #RECIPE_UNSUPPORTED, package.Row.Recipe(a5)
 	beq.w fail
-	movem.l d3/d6-d7/a2/a5, -(sp)
+	movem.l d3/d5-d7/a2/a5, -(sp)
 	clr.w Selected+Result.Vm+encoding.Result.FixupCount
 	clr.w Selected+Result.Vm+encoding.Result.PositionDependent
 	clr.w Selected+Result.Vm+encoding.Result.PositionProofCount
@@ -335,7 +356,7 @@ guardReady
 	move.w #MISSING_PROGRAM, Selected+Result.RecipeProgram
 	move.l #references.NO_BASE, Selected+Result.RecipeIdentity
 	bsr.w tryRow
-	movem.l (sp)+, d3/d6-d7/a2/a5
+	movem.l (sp)+, d3/d5-d7/a2/a5
 	; A candidate that observed an unsettled value cannot authorize source IO,
 	; even if another candidate could provide a provisional instruction width.
 	btst #package.STABLE_SELECTION_POLICY_BIT, package.Context.ExpressionPolicy+1(a2)
@@ -366,8 +387,12 @@ candidateReady
 	tst.l d0
 	bne.w nextRow
 	bra.w success
-diagnostic
-	bsr.w matchDiagnostic
+refusalRow
+	cmp.w package.Row.Name(a5), d6
+	bne.w nextRow
+	cmp.b package.Row.Qualifier(a5), d7
+	bne.w nextRow
+	bsr.w matchRefusal
 nextRow
 	adda.w #ROW_BYTES, a5
 	subq.l #1, d3
@@ -406,7 +431,7 @@ fail
 
 ; Diagnostic-only rows follow ordinary candidates within an owner. Refusal
 ; accumulates while later owners may still provide a valid encoding.
-matchDiagnostic	.block
+matchRefusal	.block
 	tst.l ValueDiagnostic+package.DiagnosticResult.Text
 	bne.w done
 	movem.l d1-d7/a0-a1/a3-a4, -(sp)
@@ -465,13 +490,13 @@ matched
 	moveq #0, d0
 	moveq #0, d1
 	moveq #0, d3
-	bsr.w rememberValueDiagnostic
+	bsr.w rememberValueRefusal
 	bset #7, ValueDiagnostic+package.DiagnosticResult.Prefix
 restored
 	movem.l (sp)+, d1-d7/a0-a1/a3-a4
 done
 	rts
-	.bend  ; matchDiagnostic
+	.bend  ; matchRefusal
 
 ; Preserve the terminal selection's borrowed template for the assembly owner.
 ; A0=destination diagnostic result. D0 and A0 scratch; other registers kept.
@@ -1013,12 +1038,11 @@ no
 	rts
 	.bend  ; findRegisterClass
 
-; D0=1 only when an exact package name disproves this row's match predicate;
-; 0 is unknown/no exclusion, 2 is malformed metadata. Other registers preserved.
+; D0=nonzero exclusion offset on entry. Returns 1 only when an exact package
+; name disproves the row, 0 otherwise, or 2 for malformed metadata.
+; Other registers are preserved.
 excludedName	.block
 	movem.l d1-d4/a0-a1/a3-a4/a6, -(sp)
-	move.l package.Row.Exclusions(a5), d0
-	beq.w no
 	movea.l package.Context.Package(a2), a6
 	move.l d0, d2
 	addq.l #2, d2
@@ -1064,9 +1088,6 @@ next
 	bra.w loop
 complete
 	move.l d4, d0
-	bra.w done
-no
-	moveq #0, d0
 	bra.w done
 malformed
 	moveq #2, d0
@@ -1274,12 +1295,9 @@ done
 
 ; Disprove a row only when a complete packed tuple contains a known register
 ; with a different class. D0=0 unknown/matches, 1 mismatch, 2 bad metadata.
+; The caller supplies a row with nonzero tuple class fields.
 ; All other caller state is preserved; CCR reflects D0.
 tupleClasses	.block
-	move.w package.Row.TupleClasses(a5), d0
-	or.b package.Row.TupleClass2(a5), d0
-	tst.w d0
-	beq.w no
 	movem.l d1-d4/a0-a1/a4, -(sp)
 	lea package.Row.TupleClasses(a5), a4
 	moveq #0, d3
@@ -1316,9 +1334,6 @@ malformed
 done
 	movem.l (sp)+, d1-d4/a0-a1/a4
 	tst.l d0
-	rts
-no
-	moveq #0, d0
 	rts
 	.bend  ; tupleClasses
 
@@ -2356,7 +2371,7 @@ signedHigh
 	beq.w valueConstraint
 	move.l package.Context.High(a2), d1
 	moveq #0, d0
-	bsr.w rememberValueDiagnostic
+	bsr.w rememberValueRefusal
 	bra.w projectionRefused
 valueConstraint
 	move.w package.Projection.ValueProgram(a4), d0
@@ -3407,11 +3422,11 @@ inputs
 	move.l d4, d0
 	moveq #0, d1
 	tst.l d3
-	bpl.w diagnosticValue
+	bpl.w refusedValue
 	moveq #-1, d1
-diagnosticValue
+refusedValue
 	movea.l 32(sp), a2  ; retained package context
-	bsr.w rememberValueDiagnostic
+	bsr.w rememberValueRefusal
 	moveq #2, d0
 	bra.w done
 bad
@@ -3424,7 +3439,7 @@ done
 
 ; D0=constraint kind (0 range or 1 alignment), D1/D3=high/low scalar.
 ; A2/A5=context/row. Retain the first applicable failure while other forms run.
-rememberValueDiagnostic	.block
+rememberValueRefusal	.block
 	tst.l ValueDiagnostic+package.DiagnosticResult.Text
 	bne.w done
 	tst.w package.Row.Diagnostic(a5)
@@ -3457,7 +3472,7 @@ restored
 	movem.l (sp)+, d1-d2/a0-a1
 done
 	rts
-	.bend  ; rememberValueDiagnostic
+	.bend  ; rememberValueRefusal
 
 ; Own the minimal execution state; no service or assembler globals are imported.
 ; A6=context; D2 program kind and all other registers remain live.

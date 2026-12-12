@@ -5,6 +5,17 @@
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.request as request
 	.pub
+; Unbound PRVM spans partition the spelling. The preceding end supplies
+; each start. The live VM and the final macro plan keep their full row ABI.
+Fragment	.struct
+Kind	.byte ?
+PackedEnd	.byte ?
+SpellingEnd	.word ?
+Aux0	.word ?
+Aux1	.word ?
+	.endstruct
+CAPTURE_BYTES = Fragment.Aux1+2
+CAPTURE_SHIFT = 3
 State	.struct
 Budget	.long ?
 Count	.long ?
@@ -17,9 +28,9 @@ Kind	.long ?
 NameStart	.long ?
 NameEnd	.long ?
 Aux	.long ?
-Stage	.res 64*32
+Stage	.res 64*CAPTURE_BYTES
 	.endstruct
-STATE_BYTES = State.Stage+64*32
+STATE_BYTES = State.Stage+64*CAPTURE_BYTES
 	.section code, kind=code
 	.pub
 ; A0 shared request, D0 available frame bytes. Returns D0 status, D1 count,
@@ -27,7 +38,54 @@ STATE_BYTES = State.Stage+64*32
 ; Stack stages at most 64 records; failures never touch caller result memory.
 ; CCR reflects D0. Thin macro_runtime wrapper owns optional profiling.
 run	.block
+	moveq #5, d3
+	bra.w execute
+	.bend  ; run
+
+; Same bounded request and status ABI. Result capacity and D3 are bytes
+; of compact Fragment rows. The caller publishes only on success.
+capture	.block
+	moveq #CAPTURE_SHIFT, d3
+	bra.w execute
+	.bend  ; capture
+
+; A0=compact VM rows,D0=count,A2=disjoint destination for full PRVM rows.
+; A0=expanded rows. All other registers kept, CCR unspecified.
+expand	.block
+	movem.l d1-d3/a2-a3, -(sp)
+	movea.l a0, a3
+	movea.l a2, a0
+	move.l d0, d3
+	beq.w done
+	moveq #0, d1
+	moveq #0, d2
+next
+	move.b (a3)+, d1
+	move.w d1, (a2)+
+	clr.w (a2)+
+	clr.l (a2)+
+	move.b (a3)+, d1
+	move.l d1, (a2)+
+	move.l d2, (a2)+
+	move.w (a3)+, d2
+	move.l d2, (a2)+
+	move.w (a3)+, d1
+	move.l d1, (a2)+
+	move.w (a3)+, d1
+	move.l d1, (a2)+
+	clr.l (a2)+
+	moveq #0, d1
+	subq.l #1, d3
+	bne.w next
+done
+	movem.l (sp)+, d1-d3/a2-a3
+	rts
+	.bend  ; expand
+
+	.priv
+execute	.block
 	movem.l d4-d7/a3-a6, -(sp)
+	move.l d3, -(sp)
 	move.l a0, d1
 	beq.w invalidFrame
 	andi.l #1, d1
@@ -110,7 +168,7 @@ clear
 	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), State.Budget(a3)
 	move.l abi.PRVM_FRAME_RESULT_CAPACITY(a4), d0
 	bmi.w argumentFailure
-	lsr.l #5, d0
+	lsr.l d3, d0
 	cmpi.l #64, d0
 	bls.w capacityReady
 	moveq #64, d0
@@ -119,29 +177,42 @@ capacityReady
 	moveq #10, d0
 	bsr.w tick
 	bne.w failure
+	; Keep the package's two sigils in registers. Ordinary bytes cannot
+	; start a reference, so only a possible marker needs parsing state.
+	move.b 2(a5), d2
+	move.b 3(a5), d3
 scan
 	move.l State.Pos(a3), d4
+	move.l State.Budget(a3), d1
+literalRun
 	cmp.l d7, d4
-	bcc.w finish
-	moveq #1, d0
-	bsr.w tick
-	bne.w failure
-	move.l d4, State.Start(a3)
+	bhs.w endRun
+	subq.l #1, d1
+	bcs.w byteBudget
+	move.b 0(a6, d4.l), d0
+	cmp.b d2, d0
+	beq.w possible
+	cmp.b d3, d0
+	beq.w possible
+advance
+	addq.l #1, d4
+	bra.w literalRun
+byteBudget
+	move.l d4, State.Pos(a3)
+	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
+	bra.w failure
+endRun
+	move.l d1, State.Budget(a3)
+	bra.w finish
+possible
 	move.l d4, d5
 	addq.l #1, d5
-	move.l d5, State.End(a3)
-	clr.l State.Kind(a3)
-	clr.l State.Aux(a3)
-	clr.l State.NameStart(a3)
-	clr.l State.NameEnd(a3)
 	cmp.l d7, d5
-	bcc.w literalByte
-	moveq #0, d0
-	move.b 0(a6, d4.l), d0
-	cmp.b 2(a5), d0
-	beq.w marker
-	cmp.b 3(a5), d0
-	bne.w literalByte
+	bhs.w advance
+	move.l d1, State.Budget(a3)
+	move.l d4, State.Pos(a3)
+	move.l d4, State.Start(a3)
+	move.l d5, State.End(a3)
 marker
 	moveq #0, d1
 	move.b 0(a6, d5.l), d1
@@ -172,23 +243,35 @@ named
 	addq.l #1, d5
 nameBegin
 	move.l d5, State.NameStart(a3)
+	; Names use ASCII digits even when the package narrows positional
+	; placeholders. Charge only accepted name bytes, retaining failure offset.
+	move.l State.Budget(a3), d0
 nameLoop
 	cmp.l d7, d5
-	bcc.w nameReady
-	moveq #0, d1
+	bhs.w nameReady
 	move.b 0(a6, d5.l), d1
-	bsr.w nameByte
-	tst.l d0
-	beq.w nameReady
-	moveq #1, d0
-	bsr.w tick
-	bne.w nameBudgetFailure
+	cmpi.b #'_', d1
+	beq.w nameByte
+	cmpi.b #'0', d1
+	blo.w nameReady
+	cmpi.b #'9', d1
+	bls.w nameByte
+	ori.b #32, d1
+	cmpi.b #'a', d1
+	blo.w nameReady
+	cmpi.b #'z', d1
+	bhi.w nameReady
+nameByte
+	subq.l #1, d0
+	bcs.w nameBudgetFailure
 	addq.l #1, d5
 	bra.w nameLoop
 nameBudgetFailure
+	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
 	move.l d5, State.Pos(a3)
 	bra.w failure
 nameReady
+	move.l d0, State.Budget(a3)
 	cmp.l State.NameStart(a3), d5
 	beq.w literalByte
 	move.l d5, State.NameEnd(a3)
@@ -233,7 +316,8 @@ finish
 	bne.w failure
 publish
 	move.l State.Count(a3), d3
-	lsl.l #5, d3
+	move.l STATE_BYTES(sp), d1
+	lsl.l d1, d3
 	beq.w success
 	move.l abi.PRVM_FRAME_RESULT_PTR(a4), d0
 	beq.w argumentFailure
@@ -245,6 +329,13 @@ publish
 	bcs.w argumentFailure
 	movea.l d0, a1
 	lea State.Stage(a3), a0
+	cmpi.l #CAPTURE_SHIFT, STATE_BYTES(sp)
+	beq.w compactRows
+	move.l State.Count(a3), d0
+	movea.l a1, a2
+	bsr.w expand
+	bra.w success
+compactRows
 	move.l d3, d0
 	lsr.l #2, d0
 	subq.l #1, d0
@@ -265,6 +356,7 @@ failure
 	clr.l d3
 done
 	adda.l #STATE_BYTES, sp
+	addq.l #4, sp
 	movem.l (sp)+, d4-d7/a3-a6
 	tst.l d0
 	rts
@@ -277,10 +369,11 @@ frameFailure
 	clr.l d1
 	clr.l d2
 	clr.l d3
+	addq.l #4, sp
 	movem.l (sp)+, d4-d7/a3-a6
 	tst.l d0
 	rts
-	.bend  ; run
+	.bend  ; execute
 	.priv
 ; D0 charge. Returns status in D0/CCR. Clobbers D1.
 tick	.block
@@ -319,29 +412,6 @@ yes
 	moveq #1, d0
 	rts
 	.bend  ; punctuation
-; D1 ASCII byte, D0 boolean. ASCII alphanumeric/underscore only.
-nameByte	.block
-	cmpi.b #'_', d1
-	beq.w yes
-	cmpi.b #'0', d1
-	bcs.w no
-	cmp.b 5(a5), d1
-	bls.w yes
-	cmpi.b #'A', d1
-	bcs.w no
-	cmpi.b #'Z', d1
-	bls.w yes
-	cmpi.b #'a', d1
-	bcs.w no
-	cmpi.b #'z', d1
-	bls.w yes
-no
-	moveq #0, d0
-	rts
-yes
-	moveq #1, d0
-	rts
-	.bend  ; nameByte
 ; D0 kind, D4/D5 source range. Returns status/CCR; clobbers D1/A0.
 emit	.block
 	move.l d0, -(sp)
@@ -351,27 +421,25 @@ emit	.block
 	move.l State.Count(a3), d1
 	cmp.l State.Capacity(a3), d1
 	bcc.w overflow
-	lsl.l #5, d1
+	; All source positions are bounded by 1024 and all kinds fit a byte.
+	; Raw fragment rows have zero flags, token bounds and third auxiliary.
+	lsl.l #CAPTURE_SHIFT, d1
 	lea State.Stage(a3), a0
 	adda.l d1, a0
-	moveq #7, d1
-clearRecord
-	clr.l (a0)+
-	dbra d1, clearRecord
-	suba.l #32, a0
 	move.l (sp)+, d0
-	move.w d0, (a0)
-	move.l d4, 12(a0)
-	move.l d5, 16(a0)
+	move.b d0, (a0)+
+	clr.b (a0)+
+	move.w d5, (a0)+
+	cmpi.w #abi.PRVM_RESULT_MACRO_NAMED, d0
+	beq.w emitName
+	clr.l (a0)
 	cmpi.w #abi.PRVM_RESULT_MACRO_POSITIONAL, d0
-	bne.w emitName
-	move.l State.Aux(a3), 20(a0)
+	bne.w emitted
+	move.w State.Aux+2(a3), (a0)
 	bra.w emitted
 emitName
-	cmpi.w #abi.PRVM_RESULT_MACRO_NAMED, d0
-	bne.w emitted
-	move.l State.NameStart(a3), 20(a0)
-	move.l State.NameEnd(a3), 24(a0)
+	move.w State.NameStart+2(a3), (a0)+
+	move.w State.NameEnd+2(a3), (a0)
 emitted
 	addq.l #1, State.Count(a3)
 	moveq #0, d0

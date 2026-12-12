@@ -244,15 +244,17 @@ fn quoted_data_and_padding_are_grouped_without_touching_legacy_neighbors() {
     let uri = path_to_file_uri(&main);
     let mut client = client(&scratch.0);
     open(&mut client, &uri, text);
-    let group = actions(&mut client, &uri, range(0, 0, 2, 0));
+    let group = actions(&mut client, &uri, range(0, 0, 5, 0));
     let action = group
         .iter()
         .find(|action| action["kind"] == "refactor.rewrite")
         .unwrap();
-    let rewritten = apply(action, &uri, 1, text, &["DC.B", "EVEN"]);
+    let rewritten = apply(action, &uri, 1, text, &["*", "*", "*", "DC.B", "EVEN"]);
     assert_eq!(
         rewritten,
-        text.replacen("DC.B", ".byte", 1)
+        text.replacen('*', ";", 1)
+            .replace("\n*", "\n;")
+            .replacen("DC.B", ".byte", 1)
             .replacen("EVEN", ".fill byte, $ & 1, 0", 1)
     );
     let bytes = assemble(&main);
@@ -265,7 +267,7 @@ fn quoted_data_and_padding_are_grouped_without_touching_legacy_neighbors() {
         "textDocument/didChange",
         json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": invalid}]}),
     );
-    let blocked = actions(&mut client, &uri, range(0, 0, 2, 0));
+    let blocked = actions(&mut client, &uri, range(0, 0, 5, 0));
     assert!(blocked.iter().any(|a| a["disabled"]["reason"]
         .as_str()
         .is_some_and(|s| s.contains("label"))));

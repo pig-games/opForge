@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import difflib
 from pathlib import Path
@@ -15,6 +16,9 @@ RULES = {key: (replacement, reason) for key, replacement, reason in
          (line.split('\t') for line in RULES_PATH.read_text(encoding='utf-8').splitlines())}
 LABEL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*:)([ \t]*)(.*)', re.ASCII)
 NUMBER = re.compile(r'(?:\$[0-9a-fA-F]+|[0-9]+)', re.ASCII)
+LOCAL = re.compile(r'\.[A-Za-z_][A-Za-z0-9_]*:', re.ASCII)
+BRANCH = re.compile(r'b(?:ra|sr|cc|cs|eq|ne|hi|ls|hs|lo|ge|gt|le|lt|mi|pl|vc|vs)')
+ABSOLUTE = re.compile(r'(?:^|,)\$[0-9a-fA-F]+(?:,|$)')
 INCLUDE = re.compile(r'"([A-Za-z0-9_./-]+)"', re.ASCII)
 
 
@@ -34,7 +38,7 @@ class ConversionError(ValueError):
         super().__init__('\n'.join(map(str, diagnostics)))
 
 
-def _comment(line):
+def _split_unquoted(line, delimiter):
     quote = None
     for index, char in enumerate(line):
         if quote is not None:
@@ -42,9 +46,24 @@ def _comment(line):
                 quote = None
         elif char in "\"'":
             quote = char
-        elif char == ';':
+        elif char == delimiter:
             return line[:index], line[index:]
     return line, ''
+
+
+def _review_reason(key, operand):
+    """Explain common blockers without inferring instruction encodings."""
+    if key in RULES:
+        return RULES[key][1]
+    if LOCAL.fullmatch(key):
+        return RULES['@local'][1]
+    if BRANCH.fullmatch(key):
+        return RULES['@branch'][1]
+    if _split_unquoted(operand, '*')[1]:
+        return RULES['@inline'][1]
+    if key in ('move.w', 'btst') and ABSOLUTE.search(operand):
+        return RULES['@absolute'][1]
+    return RULES['@unsupported'][1]
 
 
 def _valid_bytes(operand):
@@ -109,7 +128,14 @@ def _convert(path, source):
     for number, line in enumerate(text.splitlines(keepends=True), 1):
         body = line.rstrip('\r\n')
         ending = line[len(body):]
-        code, comment = _comment(body)
+        if body.startswith('*'):
+            tail = body[1:]
+            title = tail.strip(' \t')
+            if not title.strip('*') or (tail.startswith((' ', '\t')) and not title.startswith('=')):
+                result.append(RULES['@comment'][0] + tail + ending)
+                started = True
+                continue
+        code, comment = _split_unquoted(body, ';')
         stripped = code.strip(' \t')
         if not stripped:
             result.append(line)
@@ -157,7 +183,7 @@ def _convert(path, source):
             # Recognize the exact padding emitted by a previous pass.
             pass
         else:
-            reason = RULES.get(key, RULES['@unsupported'])[1]
+            reason = _review_reason(key, operand)
         started = True
         if reason:
             errors.append(Diagnostic(path, number, reason))
@@ -183,9 +209,31 @@ def preview(path):
                    line + '\n\\ No newline at end of file\n' for line in diff)
 
 
+def report(paths, errors):
+    """Group each file's diagnostics by reason, retaining physical line numbers."""
+    by_file = {}
+    totals = Counter()
+    for error in errors:
+        by_file.setdefault(error.path, {}).setdefault(error.reason, []).append(error.line)
+        totals[error.reason] += 1
+    for path in paths:
+        reasons = by_file.get(path)
+        if not reasons:
+            print(f'{path} — no scanner blockers')
+            continue
+        print(f'{path} — {sum(map(len, reasons.values()))} blockers')
+        for reason, lines in reasons.items():
+            print(f'  {",".join(map(str, lines))}  {reason}')
+    print(f'{len(by_file)}/{len(paths)} files blocked, {len(errors)} diagnostics')
+    for reason, count in totals.most_common():
+        print(f'  {count}  {reason}')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path, help='source file or directory tree; preview only')
+    parser.add_argument('--report', action='store_true',
+                        help='group blockers by file, line and reason instead of producing a diff')
     args = parser.parse_args(argv)
     if not args.path.exists():
         parser.error('path does not exist')
@@ -200,11 +248,17 @@ def main(argv=None):
             errors.append(Diagnostic(path, 1, RULES['@path'][1]))
             continue
         try:
-            previews.append(preview(path))
+            if args.report:
+                convert_file(path)
+            else:
+                previews.append(preview(path))
         except ConversionError as error:
             errors.extend(error.diagnostics)
         except OSError as error:
             errors.append(Diagnostic(path, 1, str(error)))
+    if args.report:
+        report(paths, errors)
+        return int(bool(errors))
     if errors:
         print('\n'.join(map(str, errors)), file=sys.stderr)
         print('Conversion blocked. No files changed.', file=sys.stderr)

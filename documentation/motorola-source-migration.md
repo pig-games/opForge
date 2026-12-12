@@ -7,6 +7,7 @@ Start with a data file and compare the build after each change. From the reposit
 cargo build --locked --bin opforge --bin opforge-lsp
 target/debug/opforge --no-env --cpu 68000 --syntax mot -i crates/opforge-cli/tests/mot/main.asm -b target/demo.bin --labels target/demo.labels
 python3 -B tools/mot_to_opforge.py crates/opforge-cli/tests/mot/middle.i
+python3 -B tools/mot_to_opforge.py --report crates/opforge-cli/tests/mot
 ```
 
 The [preview](../tools/mot_to_opforge.py) writes a unified diff to stdout. Review it, change
@@ -26,6 +27,12 @@ mode. It preserves UTF-8 comments, whitespace, line endings and the quoted path.
 declines other encodings, symlinks, unsafe string literals and unknown statements. Even an
 instruction that assembles successfully can be outside this small conversion vocabulary.
 
+Use `--report` to group blockers by file, physical line and reason and to see totals
+instead of a diff. Both modes return 1 for a blocked scan. Each line gets one primary
+reason. The scanner can flag code that opForge already assembles. Its purpose is to
+identify what still needs review before converting a file. For direct CLI inputs
+ending in `.s`, pass `--input-asm-ext s`.
+
 ## Selecting the grammar
 
 Highest precedence first, the file's `.syntax mot` or `.syntax opforge` overrides
@@ -37,7 +44,8 @@ It leaves the OS environment, including PATH and developer instrumentation, alon
 `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
 `-D NAME=value` overrides that name in comma-separated `OPFORGE_DEFINES`, ignoring case.
 
-Allow blank lines and semicolon comments before the single optional header. A second,
+Allow blank lines and semicolon comments before the single optional header.
+Put the header before any Motorola-specific spelling, including star banners. A second,
 invalid or late declaration is an error at the physical file and line. **Provisional
 include rule** — every unmarked file starts with the build default. A caller's
 override never leaks into the target or back to its caller. For the reverse migration,
@@ -60,6 +68,7 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 | Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. No whitespace between items. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
 | `msg: DC.B "A,B;C * D",0,'x;*'` | Single or double quotes enclosing nonempty printable ASCII, without backslashes or embedded matching quotes. Spaces, commas, semicolons and stars inside the quotes are data. Preserves the entire operand list. |
 | Indented `EVEN` | No label or operands. Emits one zero byte at an odd address and nothing at an even address. Rewrites to `.fill byte, $ & 1, 0`. |
+| `* Title` or `*****` in column one | Replace only the first star with `;`. Accept a line of stars or a star followed by horizontal whitespace and text. Leave origin-like `* =` and `*=` forms for review. |
 | Blank lines, standalone colon labels and semicolon comments | Preserved. Directive names are case insensitive. |
 | Ordinary opForge source | Continues through existing handlers. The formatter and symbol navigation have no new legacy grammar. |
 
@@ -70,7 +79,7 @@ and `01 00 12 34` with `-devpac`. Decide on padding and label placement explicit
 The [vasm Motorola syntax manual](https://sun.hasenbraten.de/vasm/release/vasm.html#Mot-Syntax-Module)
 also describes column-one labels, operand whitespace and the different meanings of
 `*`. The prototype rejects column-one legacy directives, ambiguous label forms,
-star comments and unquoted stars in legacy data. It does not reinterpret existing opForge expressions.
+indented star comments and unquoted stars in legacy data. It does not reinterpret existing opForge expressions.
 
 The alignment rule uses explicit zero emission. With `--fill ab`, opForge's `.align 2`
 leaves an internal gap filled with `ab` and omits trailing padding from a raw binary.
@@ -87,6 +96,50 @@ refer to the same files as in the original build. Check the original build optio
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
 uses vasm Hunk objects and the GCC linker. Keep that stage for mixed C and assembly.
 The raw binary comparison below establishes no linkable object equivalence.
+
+### ApolloDemo field check
+
+The pinned [ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
+have four top-level `.s` files. Run `python3 -B tools/mot_to_opforge.py --report DIR`
+on a temporary directory containing just those four files. The full-line comment
+rule removes 16 diagnostics from the original 82. The remaining 66 block the
+tree preview. No project sources or binaries are distributed here.
+
+| File | Blocked lines | Findings from the pinned tools |
+|---|---:|---|
+| ApolloWaitVBL.s | 5 | Lines 10 and 12 require explicit long absolute addresses in opForge. The unsized branch at 11 changes length. |
+| ApolloCPUDelay.s | 11 | Review `CNOP`, word data, local label scope and the branch at 15. |
+| ApolloEndianSwap8.s | 23 | External vasm 1.8g rejects `dbra.l` at 23. Verify the project's assembler version before changing the instruction. |
+| ApolloTakeOver.s | 27 | The DevPac include tree was unavailable. Line 11 uses angle brackets, 12–15 use quoted SDK paths, and line 44 has a label without a colon. |
+
+The most frequent primary reason is an inline star (29 lines). Three more occur on
+lines already flagged for width or alignment. In a separate probe, `DC.B 1 * 2`
+emitted `01` with the pinned defaults and `02` with `-spaces`. Keep these manual.
+
+For the first two files, compare raw instruction bodies in a scratch directory.
+Keep the originals unchanged. The external command uses the Makefile's CPU and
+optimization flags. For the comparison only, use flat binary output.
+
+```sh
+vasmm68k_mot -Fbin -m68080 -m68881 -opt-speed -L reference.lst -o reference.bin original.s
+opforge --no-env --cpu 68080 --syntax mot --input-asm-ext s --labels candidate.labels -b candidate.bin candidate.s
+cmp reference.bin candidate.bin
+```
+
+The following edits were manual, specific to these files and their measured layout.
+Omit `XDEF` in the scratch copies only. Keep the star banners.
+
+- For WaitVBL, suffix both absolute addresses with `.l` and select `beq.s`.
+  The result matched all 20 bytes, with entry and loop both at offset 0.
+- For CPUDelay, omit the leading `CNOP 0,4` at offset 0, change the six trailing
+  comment markers to semicolons and use `.word` at offsets 10 and 16. Give the
+  dot-local loop a unique ordinary name at definition and use, then select `bcs.s`.
+  The result matched all 26 bytes, with entry at 0 and loop at 16.
+
+In each case the unsized opForge branch produced two extra bytes. Never infer a
+short displacement from the mnemonic alone. Both originals also assembled with
+`-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks` under external vasm.
+The opForge probes omit export and object alignment metadata and do not test C linkage.
 
 ## Editor and implementation
 

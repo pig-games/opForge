@@ -66,6 +66,20 @@ fn relative_path(operand: &str) -> Option<&str> {
 }
 
 pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, &'static str> {
+    // Limit this to whole-line banners and titles. Never infer a comment
+    // boundary inside the operand field, where whitespace rules vary.
+    if let Some(tail) = line.strip_prefix('*') {
+        let text = tail.trim_matches([' ', '\t']);
+        if text.bytes().all(|c| c == b'*')
+            || (tail.starts_with([' ', '\t']) && !text.starts_with('='))
+        {
+            return Ok(Some(SourceRewrite {
+                token: 0..1,
+                replacement: RULES["@comment"].0,
+                handling: SourceHandling::Lower,
+            }));
+        }
+    }
     let code = split_comment(line).0;
     let text = code.trim_start_matches([' ', '\t']);
     let mut statement = text;
@@ -141,6 +155,11 @@ mod tests {
         let change = scan(line).unwrap().unwrap();
         assert_eq!(&line[change.token], "DC.B");
         assert!(matches!(change.handling, SourceHandling::AsWritten));
+        for banner in ["* text", "****", "*", "*\tDC.B 1"] {
+            let change = scan(banner).unwrap().unwrap();
+            assert_eq!(change.token, 0..1);
+            assert_eq!(change.replacement, ";");
+        }
         let even = scan("    Even ; pad").unwrap().unwrap();
         assert!(matches!(even.handling, SourceHandling::Lower));
         assert_eq!(even.replacement, ".fill byte, $ & 1, 0");
@@ -154,7 +173,9 @@ mod tests {
             " DC.B 256",
             " DC.B 1, 2",
             " DC.B *",
-            "* comment",
+            " * comment",
+            "*=$400",
+            "* = $400",
             "INCLUDE \"a.i\"",
             " include \"SYS:a.i\"",
             " include \"../a.i\"",

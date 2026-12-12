@@ -1,3 +1,6 @@
+*************
+* Byte table
+*************
 msg:  DC.B "A,B;C * D",0,'x;*',",",$ff
       EVEN ; odd address
 base: DC.B 1,2

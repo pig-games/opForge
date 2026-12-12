@@ -62,8 +62,32 @@ class ConverterTests(unittest.TestCase):
             with self.subTest(operand=operand):
                 self.reject(('    DC.B ' + operand + '\n').encode(), 'byte')
 
+    def test_star_banners_preserve_text_and_line_endings(self):
+        source = b"****\r\n* DC.B 9 ; ' quote\r\n*\tname\r\n*\r\n DC.B '*',1"
+        result = self.convert(source)
+        self.assertEqual(result, b".syntax opforge\r\n;***\r\n; DC.B 9 ; ' quote\r\n;\tname\r\n;\r\n .byte '*',1")
+        self.assertEqual(self.convert(result), result)
+
+    def test_report_groups_blockers_with_physical_lines(self):
+        self.path.write_bytes(b"* Title\n XDEF _demo\n.loop:\n btst #5,$10200\n beq .loop\n"
+                              b" move.w #0,$10202\n rts * text\n dc.b '*'\n")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(main(['--report', str(self.root)]), 1)
+        report = output.getvalue()
+        self.assertIn('1/2 files blocked, 6 diagnostics', report)
+        self.assertIn('4,6  Absolute address', report)
+        self.assertIn('5  Unsized branch', report)
+        self.assertIn('3  Dot-prefixed', report)
+        self.assertIn('7  Inline', report)
+        self.assertIn('data.i — no scanner blockers', report)
+        self.assertNotIn('+++', report)
+        for data, reason in [(b" beq.s destination", 'outside'), (b" move.w #0,$10000.l", 'outside'),
+                             (b" move.l 'A*B',d0", 'outside')]:
+            self.reject(data, reason)
+
     def test_ambiguity_and_unknowns(self):
-        for source in (b'DC.B 1\n', b'INCLUDE "data.i"\n', b'* comment\n', b'    DC.B *\n', b'    move.l d0,d1\n', b'no_colon DC.B 1\n'):
+        for source in (b'DC.B 1\n', b'INCLUDE "data.i"\n', b' * comment\n', b'*=$100\n', b'* = $100\n', b'    DC.B *\n', b'    move.l d0,d1\n', b'no_colon DC.B 1\n'):
             with self.subTest(source=source):
                 self.reject(source)
 

@@ -111,6 +111,19 @@ fn strings_and_explicit_even_padding_match_the_binary_reference() {
 }
 
 #[test]
+fn star_comments_require_both_an_opted_in_profile_and_the_active_family() {
+    let source = "* DC.B 9\n***\n    .byte 1\n";
+    assert_eq!(
+        build(&format!(".syntax mot\n{source}"), "", DEFAULT).unwrap(),
+        [1]
+    );
+    assert!(build(&format!(".cpu 6502\n{source}"), "", MOT).is_err());
+    assert!(build("    DC.B 1 * 2\n", "", MOT)
+        .unwrap_err()
+        .contains("ambiguous"));
+}
+
+#[test]
 fn user_statement_expansion_precedes_family_spelling() {
     let source = ".module main\n.region ram, $1000, $10ff\n.statement EVEN\n .byte $23\n.endstatement\n.section code\n .byte 1\n EVEN\n .byte 2\n.endsection\n.place code in ram\n.output \"out.bin\", format=bin, sections=code\n.endmodule\n";
     assert_eq!(build(source, "", &[]).unwrap(), [1, 0x23, 2]);

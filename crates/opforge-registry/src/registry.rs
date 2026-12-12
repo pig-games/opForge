@@ -165,15 +165,31 @@ pub trait CpuValidator: Send + Sync {
     }
 }
 
+/// How an opted-in family spelling enters the existing assembler.
+pub enum SourceHandling<'a> {
+    /// Already understood by the active package.
+    AsWritten,
+    /// Parse the replacement through the normal directive path.
+    Lower,
+    /// Local-only source dependency and the diagnostic if it cannot be verified.
+    LocalInclude(&'a str, &'static str),
+}
+
 /// A verified token edit in the original line. Byte offsets are UTF-8 boundaries.
 pub struct SourceRewrite<'a> {
     pub token: std::ops::Range<usize>,
     pub replacement: &'static str,
-    /// Local-only source dependency and the diagnostic if it cannot be verified.
-    pub local_include: Option<(&'a str, &'static str)>,
+    pub handling: SourceHandling<'a>,
 }
 
-impl SourceRewrite<'_> {
+impl<'a> SourceRewrite<'a> {
+    pub fn local_include(&self) -> Option<(&'a str, &'static str)> {
+        match self.handling {
+            SourceHandling::LocalInclude(path, reason) => Some((path, reason)),
+            _ => None,
+        }
+    }
+
     /// Build a physical-line fix-it after verifying any local dependency.
     pub fn fixit(&self, file: Option<String>, line: u32) -> types::diagnostics::Fixit {
         types::diagnostics::Fixit {

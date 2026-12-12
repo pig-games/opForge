@@ -161,7 +161,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
         } else {
             None
         };
-        let rewritten = structured_condition.or(guard.as_deref());
+        let mut lowered;
+        let mut rewritten = structured_condition.or(guard.as_deref());
         let src = rewritten.unwrap_or(source);
         if source_mode && src.is_empty() && !asm_line.cond_stack.skipping() {
             match asm_line.apply_structured_scope(line_num) {
@@ -280,7 +281,16 @@ fn execute_lines_with_base<C: RepetitionPass>(
             if directive.is_none() && !asm_line.cond_stack.skipping() {
                 if let Some(adapter) = asm_line.source_adapter(line_num) {
                     match adapter(src) {
-                        Ok(Some(edit)) => local_include = edit.local_include,
+                        Ok(Some(edit)) => {
+                            local_include = edit.local_include();
+                            // User-defined statements still expand from the original
+                            // source below. Only lower a line that reaches parsing.
+                            if matches!(edit.handling, registry::registry::SourceHandling::Lower) {
+                                lowered = src.to_owned();
+                                lowered.replace_range(edit.token, edit.replacement);
+                                rewritten = Some(&lowered);
+                            }
+                        }
                         Ok(None) => {}
                         Err(message) => {
                             emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
@@ -400,6 +410,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
             }
         }
 
+        // A prepared parse describes the physical spelling, never a lowered line.
+        let src = rewritten.unwrap_or(source);
         let prepared_line = if rewritten.is_none() {
             prepared_source.and_then(|source| source.get(idx))
         } else {

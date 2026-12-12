@@ -95,6 +95,33 @@ fn shared_language_and_declared_output_survive_opt_in() {
 }
 
 #[test]
+fn strings_and_explicit_even_padding_match_the_binary_reference() {
+    let source = include_str!("mot_strings/main.asm");
+    let options = ["--syntax", "mot", "--fill", "ab", "-b", "out.bin"];
+    assert_eq!(
+        build(source, "", &options).unwrap(),
+        b"A,B;C * D\x00x;*,\xff\x00\x01\x02Z\x00"
+    );
+    assert!(build(source, "", DEFAULT).unwrap_err().contains("EVEN"));
+    let errors = build(" DC.B 1\nmark: EVEN\n DC.B \"a\\nb\"\n", "", MOT).unwrap_err();
+    assert!(
+        errors.contains("label") && errors.contains("escapes"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn user_statement_expansion_precedes_family_spelling() {
+    let source = ".module main\n.region ram, $1000, $10ff\n.statement EVEN\n .byte $23\n.endstatement\n.section code\n .byte 1\n EVEN\n .byte 2\n.endsection\n.place code in ram\n.output \"out.bin\", format=bin, sections=code\n.endmodule\n";
+    assert_eq!(build(source, "", &[]).unwrap(), [1, 0x23, 2]);
+    // opForge expands user-defined statements before the family scanner.
+    assert_eq!(
+        build(source, "", &["--syntax", "mot"]).unwrap(),
+        [1, 0x23, 2]
+    );
+}
+
+#[test]
 fn unsupported_mot_forms_fail_before_instruction_dispatch() {
     let source = "INCLUDE \"leaf.i\"\n DC.B *\n DC.W $1234\n INCLUDE \"SYS:leaf.i\"\n";
     let errors = build(source, "", MOT).unwrap_err();

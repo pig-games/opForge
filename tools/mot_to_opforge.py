@@ -14,7 +14,7 @@ RULES_PATH = Path(__file__).resolve().parents[1] / 'crates/opforge-families/src/
 RULES = {key: (replacement, reason) for key, replacement, reason in
          (line.split('\t') for line in RULES_PATH.read_text(encoding='utf-8').splitlines())}
 LABEL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*:)([ \t]*)(.*)', re.ASCII)
-BYTE = re.compile(r'(?:\$[0-9a-fA-F]+|[0-9]+)(?:,(?:\$[0-9a-fA-F]+|[0-9]+))*', re.ASCII)
+NUMBER = re.compile(r'(?:\$[0-9a-fA-F]+|[0-9]+)', re.ASCII)
 INCLUDE = re.compile(r'"([A-Za-z0-9_./-]+)"', re.ASCII)
 
 
@@ -35,13 +35,44 @@ class ConversionError(ValueError):
 
 
 def _comment(line):
-    quoted = False
+    quote = None
     for index, char in enumerate(line):
-        if char == '"':
-            quoted = not quoted
-        elif char == ';' and not quoted:
+        if quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == ';':
             return line[:index], line[index:]
     return line, ''
+
+
+def _valid_bytes(operand):
+    pos = 0
+    while pos < len(operand):
+        if operand[pos] in "\"'":
+            end = operand.find(operand[pos], pos + 1)
+            if end <= pos + 1 or any(c == '\\' or not ' ' <= c <= '~'
+                                     for c in operand[pos + 1:end]):
+                return False
+            pos = end + 1
+        else:
+            match = NUMBER.match(operand, pos)
+            if not match:
+                return False
+            value = match[0]
+            try:
+                if (int(value[1:], 16) if value.startswith('$') else int(value)) > 255:
+                    return False
+            except ValueError:
+                return False
+            pos = match.end()
+        if pos == len(operand):
+            return True
+        if operand[pos] != ',':
+            return False
+        pos += 1
+    return False
 
 
 def _local_include(path, operand):
@@ -98,7 +129,7 @@ def _convert(path, source):
         mnemonic, spacing, operand, trailing = match.groups()
         key = mnemonic.lower()
         reason = None
-        if '*' in stripped:
+        if statement.startswith('*'):
             reason = RULES['@ambiguous'][1]
         elif key == '.syntax':
             if header_seen:
@@ -117,15 +148,14 @@ def _convert(path, source):
             if has_label or not _local_include(path, operand):
                 reason = RULES['@path'][1]
         elif key in ('dc.b', '.byte'):
-            if not BYTE.fullmatch(operand):
-                reason = RULES['@byte'][1]
-            else:
-                try:
-                    values = (int(v[1:], 16) if v.startswith('$') else int(v) for v in operand.split(','))
-                    if any(v > 255 for v in values):
-                        reason = RULES['@byte'][1]
-                except ValueError:
-                    reason = RULES['@byte'][1]
+            if not _valid_bytes(operand):
+                reason = RULES['dc.b'][1]
+        elif key == 'even':
+            if has_label or operand:
+                reason = RULES['even'][1]
+        elif not has_label and key + ' ' + operand == RULES['even'][0]:
+            # Recognize the exact padding emitted by a previous pass.
+            pass
         else:
             reason = RULES.get(key, RULES['@unsupported'])[1]
         started = True

@@ -1,5 +1,5 @@
 include	.include	Only simple existing relative includes are supported; Amiga assigns and include search paths require manual migration
-dc.b	.byte	Only unsigned decimal or hexadecimal byte literals without internal whitespace are supported
+dc.b	.byte	Expected byte literals (0..255 or $hex) or nonempty printable ASCII strings without escapes, separated by commas without spaces. Unquoted '*' is ambiguous
 ds	-	DS storage and BSS semantics require manual migration
 ds.b	-	DS storage and BSS semantics require manual migration
 ds.w	-	DS storage and BSS semantics require manual migration
@@ -10,7 +10,7 @@ dcb.w	-	DCB repetition and storage semantics require manual migration
 dcb.l	-	DCB repetition and storage semantics require manual migration
 dc.w	-	Word alignment and Devpac -devpac semantics require manual migration
 dc.l	-	Long alignment and Devpac -devpac semantics require manual migration
-even	-	Alignment and Devpac -devpac semantics require manual migration
+even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
 cnop	-	Alignment and Devpac -devpac semantics require manual migration
 section	-	SECTION and Chip memory semantics require manual migration
 chip	-	SECTION and Chip memory semantics require manual migration
@@ -29,6 +29,5 @@ endc	-	Macros and conditionals require manual migration
 endif	-	Macros and conditionals require manual migration
 @ambiguous	-	Column-one statements and '*' syntax are ambiguous; use an explicit colon label or manual migration
 @path	-	Amiga assigns, include search paths, escapes and nonlocal includes require manual migration
-@byte	-	Only unsigned decimal or hexadecimal byte literals in 0..255 without internal whitespace are supported
 @unsupported	-	Statement is outside the safe conversion subset; manual migration required
 @encoding	-	Source is not UTF-8; preserve its encoding and migrate manually

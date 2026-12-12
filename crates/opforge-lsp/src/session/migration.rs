@@ -31,6 +31,23 @@ impl LspSession {
         Value::Array(actions)
     }
 
+    // Statements match opcode prefixes before source adaptation. A selection
+    // can also be an include whose caller supplies a definition. Be conservative
+    // across the indexed workspace, including unsaved edits and import aliases.
+    fn possible_template_call(&self, doc: &DocumentState, token: &str) -> bool {
+        use crate::lsp::document_state::SymbolKind;
+        token.char_indices().any(|(i, c)| {
+            let prefix = &token[..i + c.len_utf8()];
+            self.workspace_index.symbols_named(prefix).iter().any(|s| {
+                s.kind == SymbolKind::Statement || (prefix == token && s.kind == SymbolKind::Macro)
+            }) || doc
+                .imports
+                .iter()
+                .flat_map(|import| &import.items)
+                .any(|item| item.local_name.eq_ignore_ascii_case(prefix))
+        })
+    }
+
     fn migration_actions(&self, doc: &DocumentState, range: &Value, out: &mut Vec<Value>) {
         let position = |pos: &Value| {
             let index = usize::try_from(pos["line"].as_u64()?).ok()?;
@@ -90,7 +107,11 @@ impl LspSession {
                     return;
                 }
             };
-            if let Some((target, reason)) = change.local_include {
+            if self.possible_template_call(doc, &line[change.token.clone()]) {
+                out.push(blocked(index, "Possible user-defined statement, macro or import. Check the definition before converting."));
+                return;
+            }
+            if let Some((target, reason)) = change.local_include() {
                 let Some(mut path) = doc
                     .path
                     .as_deref()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Opt-in Motorola source notation. Original instruction and DC encoding stays
-//! with the package. Only INCLUDE needs acquisition before instruction parsing.
+//! with the package. Explicit alignment lowers to a shared directive.
 use opcore::text_utils::split_comment;
-use registry::registry::SourceRewrite;
+use registry::registry::{SourceHandling, SourceRewrite};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -21,6 +21,38 @@ fn valid_byte(token: &str) -> bool {
         hex.bytes().all(|c| c.is_ascii_hexdigit()) && u8::from_str_radix(hex, 16).is_ok()
     } else {
         token.bytes().all(|c| c.is_ascii_digit()) && token.parse::<u8>().is_ok()
+    }
+}
+
+/// Commas, spaces and comment characters are data inside a quoted item.
+fn valid_bytes(mut list: &str) -> bool {
+    loop {
+        if let Some(quote @ (b'\'' | b'"')) = list.bytes().next() {
+            let Some((text, rest)) = list[1..].split_once(char::from(quote)) else {
+                return false;
+            };
+            if text.is_empty()
+                || !text
+                    .bytes()
+                    .all(|b| (b' '..=b'~').contains(&b) && b != b'\\')
+            {
+                return false;
+            }
+            list = rest;
+        } else {
+            let end = list.find(',').unwrap_or(list.len());
+            if !valid_byte(&list[..end]) {
+                return false;
+            }
+            list = &list[end..];
+        }
+        if list.is_empty() {
+            return true;
+        }
+        let Some(next) = list.strip_prefix(',') else {
+            return false;
+        };
+        list = next;
     }
 }
 
@@ -64,24 +96,24 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, &'static str> {
         }
         return Ok(None);
     };
-    if code == text && label.is_none() || operand.contains('*') {
+    if code == text && label.is_none() {
         return Err(RULES["@ambiguous"].1);
     }
-    let local_include = match key.as_str() {
-        "include" if label.is_none() => Some((
+    let handling = match key.as_str() {
+        "include" if label.is_none() => SourceHandling::LocalInclude(
             relative_path(operand).ok_or(RULES["@path"].1)?,
             RULES["@path"].1,
-        )),
+        ),
         "include" => return Err(RULES["@path"].1),
-        "dc.b" if operand.split(',').all(valid_byte) => None,
-        "dc.b" => return Err(RULES["@byte"].1),
+        "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
+        "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,
         _ => return Err(reason),
     };
     let start = code.len() - statement.len();
     Ok(Some(SourceRewrite {
         token: start..start + token.len(),
         replacement,
-        local_include,
+        handling,
     }))
 }
 
@@ -104,6 +136,17 @@ mod tests {
     }
 
     #[test]
+    fn literal_delimiters_and_alignment_are_token_edits() {
+        let line = r#"msg: DC.B "A,B;C * D",0,'x;*',",",$ff ; keep"#;
+        let change = scan(line).unwrap().unwrap();
+        assert_eq!(&line[change.token], "DC.B");
+        assert!(matches!(change.handling, SourceHandling::AsWritten));
+        let even = scan("    Even ; pad").unwrap().unwrap();
+        assert!(matches!(even.handling, SourceHandling::Lower));
+        assert_eq!(even.replacement, ".fill byte, $ & 1, 0");
+    }
+
+    #[test]
     fn ambiguous_forms_never_produce_fixes() {
         for line in [
             " DC.W $1234",
@@ -115,7 +158,18 @@ mod tests {
             "INCLUDE \"a.i\"",
             " include \"SYS:a.i\"",
             " include \"../a.i\"",
-            " DC.B \"a;b\"",
+            r#" DC.B "a;b"#,
+            r#" DC.B "a;b",*"#,
+            r#" DC.B "a""b""#,
+            r#" DC.B "a\nb""#,
+            r#" DC.B "é""#,
+            " DC.B ''",
+            " DC.B 'X',",
+            " DC.B 'X' 1",
+            " DC.B 'X', 1",
+            "p: EVEN",
+            " EVEN 2",
+            "EVEN",
             "label DC.B 1",
             " DS.B 2",
             " SECTION video,data_c",

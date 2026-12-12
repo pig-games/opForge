@@ -236,6 +236,69 @@ fn mixed_tree_actions_preserve_bytes_and_follow_unsaved_utf16_selection() {
 }
 
 #[test]
+fn quoted_data_and_padding_are_grouped_without_touching_legacy_neighbors() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.asm");
+    let text = include_str!("../../opforge-cli/tests/mot_strings/main.asm");
+    fs::write(&main, text).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, text);
+    let group = actions(&mut client, &uri, range(0, 0, 2, 0));
+    let action = group
+        .iter()
+        .find(|action| action["kind"] == "refactor.rewrite")
+        .unwrap();
+    let rewritten = apply(action, &uri, 1, text, &["DC.B", "EVEN"]);
+    assert_eq!(
+        rewritten,
+        text.replacen("DC.B", ".byte", 1)
+            .replacen("EVEN", ".fill byte, $ & 1, 0", 1)
+    );
+    let bytes = assemble(&main);
+    assert_eq!(bytes, b"A,B;C * D\x00x;*,\xff\x00\x01\x02Z\x00");
+    fs::write(&main, rewritten).unwrap();
+    assert_eq!(assemble(&main), bytes);
+
+    let invalid = text.replacen("      EVEN", "mark: EVEN", 1);
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": invalid}]}),
+    );
+    let blocked = actions(&mut client, &uri, range(0, 0, 2, 0));
+    assert!(blocked.iter().any(|a| a["disabled"]["reason"]
+        .as_str()
+        .is_some_and(|s| s.contains("label"))));
+    assert!(blocked.iter().all(|a| a.get("edit").is_none()));
+    client.shutdown();
+}
+
+#[test]
+fn unsaved_user_statement_blocks_a_lookalike_directive() {
+    let scratch = Scratch::new();
+    let uri = path_to_file_uri(&scratch.0.join("main.asm"));
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, "    EVEN\n");
+    assert!(actions(&mut client, &uri, range(0, 5, 0, 5))
+        .iter()
+        .any(|a| a["kind"] == "quickfix"));
+    let text = ".statement EVEN\n .byte $23\n.endstatement\n    EVEN\n";
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
+    );
+    let blocked = actions(&mut client, &uri, range(3, 0, 3, 8));
+    assert!(
+        blocked.iter().any(|a| a["disabled"]["reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("statement"))),
+        "{blocked:?}"
+    );
+    assert!(blocked.iter().all(|a| a.get("edit").is_none()));
+    client.shutdown();
+}
+
+#[test]
 fn unsupported_selection_is_disabled_and_editor_syntax_defaults_revalidate() {
     let scratch = Scratch::new();
     let main = scratch.0.join("main.asm");

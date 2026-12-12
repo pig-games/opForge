@@ -41,8 +41,24 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(result, b'.syntax opforge\n    .byte 0,255,$ff\n')
         self.assertEqual(self.convert(result), result)
 
+    def test_strings_and_explicit_padding_preserve_text(self):
+        source = b'msg: DC.B "abc","A,B;C * D",0,\'x;*\',",",$ff ; *\r\n\tEVEN ; pad\r\n'
+        result = self.convert(source)
+        expected = b'.syntax opforge\r\n' + source.replace(b'DC.B', b'.byte').replace(b'EVEN', b'.fill byte, $ & 1, 0')
+        self.assertEqual(result, expected)
+        self.assertEqual(self.convert(result), result)
+
+    def test_unsafe_strings_and_alignment(self):
+        for data in ('"unterminated', '"a""b"', '"é"', '""', r'"a\nb"', "'x',", "'x' 1",
+                     '"x", 1', '"x",*', "'x\t'", "'x' + 1"):
+            with self.subTest(data=data):
+                self.reject(f'    DC.B {data}\n'.encode(), 'byte')
+        for line in (b'label: EVEN', b' EVEN 2', b'EVEN', b' CNOP 0,2'):
+            with self.subTest(line=line):
+                self.reject(line)
+
     def test_bytes_rejected(self):
-        for operand in ('256', '-1', '+1', '$100', '1, 2', '1 + 2', '"abc"', '1,,2', '$', ''):
+        for operand in ('256', '-1', '+1', '$100', '1, 2', '1 + 2', '1,,2', '$', ''):
             with self.subTest(operand=operand):
                 self.reject(('    DC.B ' + operand + '\n').encode(), 'byte')
 

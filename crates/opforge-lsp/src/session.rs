@@ -1148,7 +1148,7 @@ fn collect_overlay_include_dependencies(
             let scan = registry.source_adapter(cpu, profile.syntax())?;
             scan(line)
                 .ok()??
-                .local_include
+                .local_include()
                 .map(|(path, _)| path.to_owned())
         });
         if let Some(include_target) = target {

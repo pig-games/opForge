@@ -26,13 +26,22 @@ library in `LIBS:`, for example with `Copy libs/opforge.library LIBS:` from
 the transferred build directory. Pass `--standalone` to the builder for a
 self-contained executable.
 
-The GitHub Release Binaries workflow provides
-`opforge-<ref>-amigaos-m68k.lha` and `opforge-<ref>-amigaos-m68k.tar.gz`.
-On AmigaOS, use `LhA x opforge-<ref>-amigaos-m68k.lha` with the actual
-archive filename. Keep the extracted `cpu-support/` directory beside
-`opforge` and install the included `libs/opforge.library` into `LIBS:`.
-A manual verify-only run makes both archives and their SHA-256 checksums
-available under the run's Actions artifacts.
+The GitHub Release Binaries workflow provides `opforge-<ref>-amigaos-m68k.lha`.
+Extract it with `LhA x opforge-<ref>-amigaos-m68k.lha` using the actual archive
+filename. Open the extracted drawer in Workbench and double-click
+**Install-opForge**. Choose a destination drawer for `opforge`, its
+`cpu-support/` tree and the reference guides. The installer copies the
+matching `opforge.library` into `LIBS:`. To start from the Amiga Shell,
+change to the extracted drawer and run:
+
+```text
+SYS:System/Installer Install-opForge APPNAME opForge MINUSER AVERAGE
+```
+
+If your Installer is stored elsewhere, use its path from the Shell or set
+the icon's Default Tool to that path.
+A manual verify-only run makes the archive and its SHA-256 checksum available
+under the run's Actions artifacts.
 
 Each `cpu-support/<family>/` directory contains `common.opn`
 and one `<cpu>.opn` file per canonical CPU. The `.opn` extension identifies

@@ -8,8 +8,9 @@
   builds provide downloadable Actions artifacts.
 - Desktop and Native release archives include the reference manual in
   PDF and Markdown under `documentation/`.
-- Native AmigaOS builds provide an `.lha` archive alongside the
-  `.tar.gz` archive, with SHA-256 checksums for both.
+- Native AmigaOS builds ship as an `.lha` archive with a SHA-256 checksum.
+  The Workbench installer asks for a destination drawer and installs the
+  matching runtime library in `LIBS:`.
 
 ## Assembly language
 

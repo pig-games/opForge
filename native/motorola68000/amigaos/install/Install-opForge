@@ -1,0 +1,34 @@
+(set install-drawer
+  (askdir
+    (prompt "Choose or create a drawer for opForge and its CPU support files.")
+    (help @askdir-help)
+    (default "SYS:opForge")
+  )
+)
+
+(copyfiles
+  (source @execute-dir)
+  (dest install-drawer)
+  (choices "opforge" "README.md" "LICENSE")
+)
+
+(copyfiles
+  (source (tackon @execute-dir "cpu-support"))
+  (dest (tackon install-drawer "cpu-support"))
+  (all)
+)
+
+(copyfiles
+  (source (tackon @execute-dir "documentation"))
+  (dest (tackon install-drawer "documentation"))
+  (all)
+)
+
+; Install the runtime from this release even if the Exec API version is unchanged.
+(copyfiles
+  (source (tackon @execute-dir "libs/opforge.library"))
+  (dest "LIBS:")
+)
+
+(set @default-dest install-drawer)
+(exit)

@@ -203,6 +203,7 @@ jobs:
           mkdir -p "${pkg_dir}/libs"
           install -m 755 "${native_build}/opforge" "${pkg_dir}/opforge"
           install -m 644 "${native_build}/libs/opforge.library" "${pkg_dir}/libs/opforge.library"
+          install -m 644 native/motorola68000/amigaos/install/Install-opForge{,.info} "${pkg_dir}/"
           cp -R "${native_build}/cpu-support" "${pkg_dir}/"
           cp "${native_build}/manifest.json" "${pkg_dir}/"
 
@@ -234,6 +235,7 @@ jobs:
           done
 
       - name: Archive release artifacts
+        if: matrix.artifact_id != 'amigaos-m68k'
         shell: bash
         env:
           TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
@@ -267,23 +269,26 @@ jobs:
         id: release_files
         shell: bash
         env:
+          TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
           ARTIFACT_ID: ${{ matrix.artifact_id }}
         run: |
           set -euo pipefail
           cd dist
+          SAFE_TAG_NAME="${TAG_NAME//\//-}"
           CHECKSUM_FILE="SHA256SUMS-${ARTIFACT_ID}.txt"
-          archives=(./*.tar.gz)
+          extension=tar.gz
           if [[ "${ARTIFACT_ID}" == "amigaos-m68k" ]]; then
-            archives+=(./*.lha)
+            extension=lha
           fi
+          archive="opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}.${extension}"
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "${archives[@]}" > "${CHECKSUM_FILE}"
+            sha256sum "${archive}" > "${CHECKSUM_FILE}"
           else
-            shasum -a 256 "${archives[@]}" > "${CHECKSUM_FILE}"
+            shasum -a 256 "${archive}" > "${CHECKSUM_FILE}"
           fi
           {
             printf '%s\n' 'paths<<EOF'
-            printf 'dist/%s\n' "${archives[@]#./}" "${CHECKSUM_FILE}"
+            printf 'dist/%s\n' "${archive}" "${CHECKSUM_FILE}"
             printf '%s\n' EOF
           } >> "${GITHUB_OUTPUT}"
 

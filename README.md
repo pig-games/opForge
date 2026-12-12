@@ -106,6 +106,11 @@ make build
 cargo install --path crates/opforge-cli --bin opforge
 ```
 
+For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
+with LhA and double-click **Install-opForge** in the extracted drawer.
+Choose an install drawer for opForge and its CPU support files. The
+installer places the matching runtime library in `LIBS:`.
+
 ## Quick Start
 
 Assemble a single source file to listing + hex output:

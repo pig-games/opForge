@@ -74,8 +74,10 @@ capacity, cumulative allocated, cumulative freed, live after preparation, cumula
 freed before assembly, entry free memory, entry largest free block, Exec version,
 live after assembly, live after cleanup, DOS version, retained runtime-prefix bytes,
 packed-record bytes and source bytes. Three further fields count successfully
-compiled expressions, evaluation calls and compiled program bytes; nine fields
-store three DOS DateStamps (days/minutes/50-Hz ticks), taken before preparation,
+compiled expressions, evaluator entries and compiled program bytes. Only the
+expression owner charges these counters. Older measurements also charged
+symbol sweeps, geometry strings and output formatting to evaluator entries.
+Nine fields store three DOS DateStamps (days/minutes/50-Hz ticks), taken before preparation,
 after preparation and after assembly. These clocks include instrumentation cost
 and have 20 ms resolution; use separate release runs for performance claims.
 The stage portion appends the E-clock frequency and error flags (u32 each), seven exclusive

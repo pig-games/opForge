@@ -4,7 +4,6 @@
 	.cpu 68020
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as source
-	.include "../../debug/memory_telemetry.i"
 	.pub
 Row	.struct
 Offset	.long ?
@@ -71,7 +70,6 @@ append	.block
 	movea.l memory.Block.Pointer(a3), a2
 	adda.l d4, a2
 copy
-	.MEMORY_WORK #1, #1
 	move.b (a1)+, (a2)+
 	subq.l #1, d5
 	bne.w copy
@@ -99,7 +97,6 @@ equal	.block
 	cmp.l d1, d3
 	bne.w different
 next
-	.MEMORY_WORK #1, #1
 	move.b (a0)+, d2
 	cmp.b (a2)+, d2
 	bne.w different

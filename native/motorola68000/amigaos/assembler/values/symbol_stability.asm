@@ -3,7 +3,6 @@
 	.module opforge.assembler.values.symbol_stability
 	.cpu 68020
 	.use opforge.platform.memory as memory
-	.include "../../debug/memory_telemetry.i"
 	.pub
 State	.struct
 Storage	.res memory.Block.Used+4
@@ -34,7 +33,6 @@ configure	.block
 	tst.l d1
 	beq.w good
 clear
-	.MEMORY_WORK #1, #1
 	clr.b (a1)+
 	subq.l #1, d1
 	bne.w clear
@@ -73,7 +71,6 @@ grow	.block
 	sub.l d3, d1
 	beq.w seed
 clear
-	.MEMORY_WORK #1, #1
 	clr.b (a1)+
 	subq.l #1, d1
 	bne.w clear
@@ -132,7 +129,6 @@ next
 	move.l d4, d1
 	bsr.w locate
 	bne.w done
-	.MEMORY_WORK #1, #1
 	btst d2, (a1)
 	beq.w finalized
 	cmp.b 0(a2, d4.l), d5

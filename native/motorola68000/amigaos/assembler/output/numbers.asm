@@ -2,7 +2,6 @@
 ; @opforge-owner: opforge.assembler.output.numbers
 	.module opforge.assembler.output.numbers
 	.cpu 68020
-	.include "../../debug/memory_telemetry.i"
 	.pub
 ADDRESS_BYTES = 8
 DECIMAL_BYTES = 20
@@ -56,7 +55,6 @@ decimal	.block
 	lea 28(sp), a2
 	moveq #0, d7
 nextDigit
-	.MEMORY_WORK #1, #1
 	movea.l a3, a1
 	moveq #0, d4
 	moveq #3, d6

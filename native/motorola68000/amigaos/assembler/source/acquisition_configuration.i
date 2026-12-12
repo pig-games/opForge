@@ -137,6 +137,10 @@ remap
 	lea State.Current+Reader.Path(a6), a1
 	bsr.w copyPath
 	bne.w failed
+	; Restored records have no live acquisition classification.
+	bsr.w capturedRole
+	bne.w failed
+	move.l d1, d7
 	bsr.w appendCaptured
 	bne.w failed
 	bra.w records

@@ -79,6 +79,9 @@ operandReady
 	lea frameTests.FailureText, a1
 	bra.w reportFailure
 frameReady
+	moveq #75, d7
+	bsr.w checkHeadCursors
+	bne.w reportFailure
 	moveq #71, d7
 	bsr.w buildRequestFrame
 	lea RequestFrame(PC), a0
@@ -138,6 +141,57 @@ putStr
 	movea.l a5, a6
 	jsr dos.PUT_STR(a6)
 	rts
+
+; Check cursor-only and full execution against the same independent expectations.
+; The first two smoke tokens are a column-one name and adjacent colon.
+checkHeadCursors	.block
+	movem.l d4-d7/a4-a6, -(sp)
+	lea CursorCases(PC), a4
+next
+	move.l (a4)+, d3
+	bmi.w other
+	move.l (a4)+, d1
+	move.l (a4)+, d6
+	move.l (a4)+, d7
+	lea CursorProgram(PC), a0
+	lea TokenRecord(PC), a1
+	moveq #4, d0
+	jsr runtime.headCursor
+	cmp.l d6, d0
+	bne.w bad
+	cmp.l d7, d2
+	bne.w bad
+	bsr.w buildRequestFrame
+	lea RequestFrame(PC), a0
+	move.l -16(a4), prvm_abi.PRVM_FRAME_TOKEN_COUNT(a0)
+	move.l -12(a4), prvm_abi.PRVM_FRAME_LEXEME_LEN(a0)
+	lea CursorProgram(PC), a1
+	move.l a1, prvm_abi.PRVM_FRAME_PROGRAM_PTR(a0)
+	move.l #4, prvm_abi.PRVM_FRAME_PROGRAM_LEN(a0)
+	moveq #prvm_abi.PRVM_REQUEST_FRAME_SIZE, d0
+	jsr runtime.prvmRun68000
+	cmp.l d6, d0
+	bne.w bad
+	cmp.l d7, d2
+	bne.w bad
+	bra.w next
+other
+	; Same size and leading two instructions, different third opcode.
+	lea ParserProgram(PC), a0
+	moveq #4, d0
+	jsr runtime.headCursor
+	cmpi.l #-1, d0
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	lea CursorFailure(PC), a1
+	moveq #1, d0
+done
+	movem.l (sp)+, d4-d7/a4-a6
+	tst.l d0
+	rts
+	.bend  ; checkHeadCursors
 
 buildRequestFrame
 	lea RequestFrame(PC), a0
@@ -924,6 +978,18 @@ SourceLine
 LexemeBytes
 	.byte "startLDA#42"
 
+CursorFailure
+	.byte "PRVM head cursor mismatch", 10, 0
+	.align 2
+CursorProgram
+	.byte $60, $40, $64, $00
+CursorCases
+	; Token count, accessible spelling bytes, status, cursor.
+	.long 0, 0, 0, 0
+	.long 1, 5, 0, 1
+	.long 2, 5, 0, 2
+	.long 2, 4, prvm_abi.PRVM_STATUS_INVALID_TOKEN, 0
+	.long -1
 ParserProgram
 	.byte $60, $40, $13, $03, $08, $00, $64, $00
 	.byte $14, $03, $0E, $00, $66, $00

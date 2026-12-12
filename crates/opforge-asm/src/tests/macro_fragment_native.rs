@@ -58,6 +58,17 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
         cases.push(exact);
     }
 
+    // Exhaust a run in the middle, at a possible marker, and on publication.
+    // Include a trailing marker without a following byte and a rejected name.
+    for source in ["abcd@", "abcd.", "abcd@1ef", "abcd.{x!"] {
+        for budget in [12, 14, 15, 16, 20] {
+            cases.push(Case {
+                budget,
+                ..case(source)
+            });
+        }
+    }
+
     let mut cap_zero = case("@1");
     cap_zero.capacity = 0;
     cases.push(cap_zero);

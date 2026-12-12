@@ -128,6 +128,11 @@ done
 ; Selection has already run; static children share the same scanner state.
 processCaptured	.block
 	movem.l d1-d7/a0-a5, -(sp)
+	; The static include scanner and configuration index consume the same
+	; immutable token rows. Keep this line's lexical role across both.
+	bsr.w capturedRole
+	bne.w done
+	move.l d1, d7
 	bsr.w staticRecord
 	bne.w done
 	tst.l d1
@@ -142,8 +147,17 @@ done
 	rts
 	.bend  ; processCaptured
 
+; A6=State. D0/CCR=status,D1=role. The line has passed capture validation.
+capturedRole	.block
+	movea.l State.Captures+captures.State.Line+memory.Block.Pointer(a6), a1
+	movea.l State.Settings+Request.Configuration(a6), a0
+	jmp configuration.captureRole
+	.bend  ; capturedRole
+
+; D7=lexical role for configuration records, ignored for body/listing credits.
 appendCaptured	.block
 	movem.l d1-d7/a0-a5, -(sp)
+	move.l d7, d2
 	lea State.Captures+captures.State.Line(a6), a0
 	move.l memory.Block.Used(a0), d7
 	movea.l memory.Block.Pointer(a0), a1
@@ -176,14 +190,9 @@ done
 	rts
 	.bend  ; appendCaptured
 
+; D7=lexical role. D0/CCR=status,D1=one when a static include was queued.
 staticRecord	.block
 	movem.l d2-d7/a0-a5, -(sp)
-	lea State.Captures+captures.State.Line(a6), a0
-	movea.l memory.Block.Pointer(a0), a1
-	movea.l State.Settings+Request.Configuration(a6), a0
-	jsr configuration.captureRole
-	bne.w bad
-	move.l d1, d7
 	cmpi.l #configuration.TEMPLATE_CLOSE, d7
 	beq.w closeTemplate
 	cmpi.l #scopes.KEY_ENDMACRO, d7

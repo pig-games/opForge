@@ -119,29 +119,42 @@ capacityReady
 	moveq #10, d0
 	bsr.w tick
 	bne.w failure
+	; Keep the package's two sigils in registers. Ordinary bytes cannot
+	; start a reference, so only a possible marker needs parsing state.
+	move.b 2(a5), d2
+	move.b 3(a5), d3
 scan
 	move.l State.Pos(a3), d4
+	move.l State.Budget(a3), d1
+literalRun
 	cmp.l d7, d4
-	bcc.w finish
-	moveq #1, d0
-	bsr.w tick
-	bne.w failure
-	move.l d4, State.Start(a3)
+	bhs.w endRun
+	subq.l #1, d1
+	bcs.w byteBudget
+	move.b 0(a6, d4.l), d0
+	cmp.b d2, d0
+	beq.w possible
+	cmp.b d3, d0
+	beq.w possible
+advance
+	addq.l #1, d4
+	bra.w literalRun
+byteBudget
+	move.l d4, State.Pos(a3)
+	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
+	bra.w failure
+endRun
+	move.l d1, State.Budget(a3)
+	bra.w finish
+possible
 	move.l d4, d5
 	addq.l #1, d5
-	move.l d5, State.End(a3)
-	clr.l State.Kind(a3)
-	clr.l State.Aux(a3)
-	clr.l State.NameStart(a3)
-	clr.l State.NameEnd(a3)
 	cmp.l d7, d5
-	bcc.w literalByte
-	moveq #0, d0
-	move.b 0(a6, d4.l), d0
-	cmp.b 2(a5), d0
-	beq.w marker
-	cmp.b 3(a5), d0
-	bne.w literalByte
+	bhs.w advance
+	move.l d1, State.Budget(a3)
+	move.l d4, State.Pos(a3)
+	move.l d4, State.Start(a3)
+	move.l d5, State.End(a3)
 marker
 	moveq #0, d1
 	move.b 0(a6, d5.l), d1

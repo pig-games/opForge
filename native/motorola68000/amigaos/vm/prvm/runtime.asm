@@ -527,45 +527,17 @@ loadInlineDone
 opcodeParseOptionalLabel
 	tst.l d2
 	bne programLoop
-	tst.l d4
+	movea.l abi.PRVM_FRAME_TOKEN_PTR(a4), a1
+	move.l abi.PRVM_FRAME_LEXEME_LEN(a4), d0
+	bsr.w leadingLabel
+	bne invalidTokenAtCursor
+	tst.l d2
 	beq programLoop
-	clr.l d0
-	bsr.w tokenPtrByIndex
-	bne returnWithLocals
-	cmpi.w #abi.PRVM_TOKEN_KIND_IDENTIFIER, 0(a1)
-	beq optionalLabelName
-	cmpi.w #abi.PRVM_TOKEN_KIND_REGISTER, 0(a1)
-	bne programLoop
-optionalLabelName
-	cmpi.l #1, 4(a1)
-	bne programLoop
-	move.l 12(a1), d0
-	move.l 16(a1), d7
-	beq invalidTokenAtCursor
-	move.l d0, d5
-	add.l d7, d5
-	bcs invalidTokenAtCursor
-	cmp.l abi.PRVM_FRAME_LEXEME_LEN(a4), d5
-	bhi invalidTokenAtCursor
 	move.l 4(a1), LOCAL_LABEL_COL_START(a3)
 	move.l 8(a1), LOCAL_LABEL_COL_END(a3)
 	move.l 12(a1), LOCAL_LABEL_LEXEME_OFFSET(a3)
 	move.l 16(a1), LOCAL_LABEL_LEXEME_LEN(a3)
 	move.l #1, LOCAL_LABEL_FLAG(a3)
-	moveq #1, d2
-	cmpi.l #2, d4
-	bcs emitOptionalLabel
-	moveq #1, d0
-	bsr.w tokenPtrByIndex
-	bne returnWithLocals
-	cmpi.w #abi.PRVM_TOKEN_KIND_COLON, 0(a1)
-	bne emitOptionalLabel
-	move.l 4(a1), d0
-	cmp.l LOCAL_LABEL_COL_END(a3), d0
-	bne emitOptionalLabel
-	moveq #2, d2
-
-emitOptionalLabel
 	bsr.w emitLabelText
 	bne returnWithLocals
 	bra programLoop
@@ -801,7 +773,73 @@ invalidArgument
 	rts
 	.bend  ; prvmRun68000
 	
+; Cursor-only execution of BeginStatement, ParseOptionalLeadingLabel,
+; FinishLine, End. The caller supplies a validated package span and a bounded
+; logical prefix. A different program still needs ordinary PRVM execution.
+; A0=program,D0=bytes,A1=tokens,D1=lexeme bytes,D3=token count (0..2).
+; D0/CCR=status (-1 for another program), D2=cursor. Other registers kept.
+HEAD_PROGRAM = (PRVM_OPCODE_BEGIN_STATEMENT<<24)|(PRVM_OPCODE_PARSE_OPTIONAL_LABEL<<16)|(PRVM_OPCODE_FINISH_LINE<<8)|PRVM_OPCODE_END
+headCursor	.block
+	cmpi.l #4, d0
+	bne.w other
+	cmpi.l #HEAD_PROGRAM, (a0)
+	bne.w other
+	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	movem.l d4-d5/d7, -(sp)
+	move.l d3, d4
+	move.l d1, d0
+	bsr.w leadingLabel
+	movem.l (sp)+, d4-d5/d7
+	bne.w done
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+done
+	.TELEMETRY_VM_LEAVE
+	rts
+other
+	moveq #-1, d0
+	rts
+	.bend  ; headCursor
+
 	.priv
+; A1=first token,D4=count,D0=lexeme bytes. D0/CCR=status,D2=cursor.
+; Both callers start at token zero. Clobbers D5/D7, preserves A1.
+leadingLabel	.block
+	moveq #0, d2
+	tst.l d4
+	beq.w good
+	cmpi.w #abi.PRVM_TOKEN_KIND_IDENTIFIER, (a1)
+	beq.w name
+	cmpi.w #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
+	bne.w good
+name
+	cmpi.l #1, 4(a1)
+	bne.w good
+	move.l 12(a1), d5
+	move.l 16(a1), d7
+	beq.w invalid
+	add.l d7, d5
+	bcs.w invalid
+	cmp.l d0, d5
+	bhi.w invalid
+	moveq #1, d2
+	cmpi.l #2, d4
+	blo.w good
+	cmpi.w #abi.PRVM_TOKEN_KIND_COLON, abi.PRVM_TOKEN_RECORD_SIZE(a1)
+	bne.w good
+	move.l abi.PRVM_TOKEN_RECORD_SIZE+4(a1), d0
+	cmp.l 8(a1), d0
+	bne.w good
+	moveq #2, d2
+good
+	moveq #0, d0
+	rts
+invalid
+	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
+	rts
+	.bend  ; leadingLabel
 
 ; Walk one retained operand range without changing the token cursor.
 ; Inputs: local scan next/end, D4 = token count, A3/A4 = state/request.

@@ -277,7 +277,8 @@ HEAD_RESULTS = HEAD_REQUEST+parser_abi.PRVM_REQUEST_FRAME_SIZE
 HEAD_DIAGNOSTIC = HEAD_RESULTS+3*parser_abi.PRVM_RESULT_RECORD_SIZE
 HEAD_RESUME = HEAD_DIAGNOSTIC+64
 HEAD_EXPR = HEAD_RESUME+512
-HEAD_TOKENS = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
+HEAD_FRAME_BYTES = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
+HEAD_TOKENS = 0
 HEAD_MAP = HEAD_TOKENS+2*parser_abi.PRVM_TOKEN_RECORD_SIZE
 HEAD_WORK_BYTES = HEAD_MAP+8
 CALL_TOKENS = 0
@@ -1933,7 +1934,17 @@ selectHeadPolicy	.block
 	bsr.w logicalTokenView
 	bne.w headBad
 	move.l d1, d5
-headViewReady
+	movea.l Frame.Package(a5), a0
+	move.l package.Header.HeadPolicyBytes(a0), d0
+	adda.l package.Header.HeadPolicy(a0), a0
+	lea HEAD_TOKENS(sp), a1
+	move.l writer.Frame.LexemeBytes(a4), d1
+	move.l d5, d3
+	jsr parser_runtime.headCursor
+	tst.l d0
+	bpl.w selected
+	; Only a different policy needs result, diagnostic and resume storage.
+	suba.w #HEAD_FRAME_BYTES, sp
 	lea HEAD_REQUEST(sp), a0
 	movea.l a0, a1
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
@@ -1947,7 +1958,7 @@ headClear
 	moveq #0, d0
 	move.w writer.Frame.SourceLine(a4), d0
 	move.l d0, parser_abi.PRVM_FRAME_LINE_NUM(a0)
-	lea HEAD_TOKENS(sp), a1
+	lea HEAD_FRAME_BYTES+HEAD_TOKENS(sp), a1
 	move.l a1, parser_abi.PRVM_FRAME_TOKEN_PTR(a0)
 	move.l d5, parser_abi.PRVM_FRAME_TOKEN_COUNT(a0)
 	move.w #parser_abi.PRVM_TOKEN_RECORD_SIZE, parser_abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a0)
@@ -1977,6 +1988,8 @@ headClear
 	move.l #16, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr parser_runtime.prvmRun68000
+	adda.w #HEAD_FRAME_BYTES, sp
+selected
 	tst.l d0
 	bne.w headBad
 	cmp.l d5, d2

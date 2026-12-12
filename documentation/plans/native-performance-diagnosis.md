@@ -2097,3 +2097,148 @@ timed out in different modules before a fresh run of the same image
 completed under the same settings. None of the timeouts established
 completion or contributed timings. The differing stop locations do not
 establish a common cause.
+
+## December 12, 2026 • Follow-up on private replay
+
+The starting point is `be2967c0`. Use the [same comparison method](#method)
+and frozen workload above for engine trials. Use the actual source tree of
+each revision for self-builds. The two comparisons answer different questions.
+
+### Release source and measurement
+
+Five debug include files now select their enabled implementations before the
+assembler reads those definitions. Release builds still see the public macro
+signatures and the same branch behavior. This removes repeated source work
+from opForge's own build. It has no effect on the speed of the resulting
+release executable on other inputs. Both `a4b54c6d` and `c045b7b7` produced
+the same 473,220-byte release Hunk as the starting point
+(`fnv1a64:c9b9bace6b543e71`, 536,104 bytes reserved).
+
+The evaluator counter previously charged seven unrelated bookkeeping sites
+in symbol, geometry and output loops. On the frozen workload the two
+instrumented runs reported 2,523,169 and 278,288 calls across the correction.
+Both compiled 127,143 expressions into 514,951 program bytes. The counter
+change measures evaluator entries more accurately. It gives no evidence that
+execution skipped any evaluations.
+
+### Where time remains
+
+Two temporary builds used the existing MEMD detail slots around different
+calls. Each disabled build matched its corresponding release image. The
+first used the starting engine. The second used the corrected page and
+lexical-policy experiment with the counter fix. All frozen inputs, objects
+and configuration rows matched. The calls below may nest. Do not add them
+or subtract one profile from the other.
+
+| Probe | Cold calls | Guest seconds |
+| --- | ---: | ---: |
+| Private module replay callback | 235 | 120.624 |
+| Frontend completion | 235 | 13.537 |
+| Layout traversal | 705 | 32.658 |
+| Configuration parts | 1,297 | 11.785 |
+| Configuration program construction | 235 | 3.497 |
+| Incremental save | 235 | 3.879 |
+| Package dictionary configuration | 237 | 0.607 |
+| Stability setup | 470 | 0.998 |
+
+Warm incremental lookup took 2.450 s across 235 calls. Private replay,
+completion and traversal ran zero times warm. A dictionary redesign or a
+different cache encoding has limited upside on this workload. A larger cold
+gain would require removing repeated work inside replay while preserving
+scope, import and template side effects. Traversal involves separate sizing
+and emission decisions. A signature match on a few modules does not prove
+that a selection is safe to reuse.
+
+### Checking the cache
+
+After checking guest completion, the Rust oracle and identical inputs, run
+the [cache comparator](../../scripts/performance/compare_native_cache.py)
+on the retained directories from each pair.
+
+```sh
+python3 scripts/performance/compare_native_cache.py --expected 235 \
+  "$reference/result/build/ofm" "$candidate/result/build/ofm"
+```
+
+The comparator checks the full object bytes and the configuration row bytes
+inside each OIC3 marker. The keys include build-specific data. This check
+excludes those keys and does not replace the live proof or the wire-format
+tests. The frozen workload has 4,349,188 row bytes. An early page experiment
+overwrote a live root identifier with a page offset. It produced the right
+Hunk and all the right objects while losing every configuration program.
+That run was excluded. The corrected versions retained all the row bytes.
+
+### Frozen workload trials
+
+| Release experiment | Cold seconds | Warm seconds | Linked bytes reserved |
+| --- | ---: | ---: | ---: |
+| Previous two successful controls | 224.82, 221.24 | 10.56, 10.10 | 536,104 |
+| Page batching and borrowed head tokens, corrected | 232.38 | 10.90 | 536,228 |
+| Also classify ordinary rows and copy longwords | 225.32 | 10.70 | 536,308 |
+| Address dense resident semantic entries directly | 224.00 | 10.56 | 536,180 |
+| Also represent short spellings exactly in their key | 224.88 | 10.82 | 536,272 |
+| Skip unused template role query after admission | 225.96 | 10.70 | 536,116 |
+| Fast allocation hits and 16-byte relocation loop | 224.22 | 10.50 | 536,116 |
+
+Every listed trial passed the full comparison and cache checks. These are
+single observations per experiment. None demonstrated a material improvement
+over the two earlier controls. All six changes were removed. Two further
+runs of the original control with identical case specifications timed out
+at 600 s, in the driver after 234 modules and in scopes after 98 modules.
+Neither reached guest completion. Their cause is unresolved. There is no
+fresh paired estimate for the discarded engine variants.
+
+### Self-builds and owned memory
+
+Each release image assembled its own unmodified 380-file export with the
+external packages. The starting source digest was `fnv1a64:3ea637dfc3bcfa30`
+(4,065,314 bytes). The new digest was `fnv1a64:f15bd66c0ef58436`
+(4,034,288 bytes). The first two starting runs are the self-host controls
+above. The third is a fresh repeat of that exact case. The intermediate
+include change alone measured 214.58 s cold and 10.46 s warm.
+
+| Self-build | Starting source | New source |
+| --- | ---: | ---: |
+| Cold release seconds | 222.70, 222.26, 222.68 | 216.02, 205.18, 210.20 |
+| Warm release seconds | 10.40, 10.52, 10.26 | 10.60, 10.28, 10.38 |
+| Configuration rows (bytes) | 4,357,456 | 3,889,272 |
+| Cold peak owned bytes | 4,937,976 | 4,914,216 |
+| Warm peak owned bytes | 2,227,816 | 2,207,216 |
+| Cold cumulative allocation (bytes) | 256,607,144 | 246,655,208 |
+| Warm cumulative allocation (bytes) | 28,468,136 | 28,021,888 |
+
+The median cold time fell from 222.68 s to 210.20 s (5.6%). The spread
+of 205.18–216.02 s on the new source limits precision. Warm medians
+were 10.40 s and 10.38 s, indistinguishable for practical purposes.
+The source change reduced the captured configuration volume by 10.7%.
+Each instrumented build ran separately with no allocation failures and
+zero live bytes after each phase. The cold peak fell by 23,760 bytes and
+cumulative allocation by 9,951,936 bytes. These measurements cover the
+assembler's tracked allocations. They exclude the loader, stack and OS.
+
+Both releases rebuilt 235 objects cold and reused 235 warm. The resulting
+Hunks matched live Rust and the bootstraps. Objects and configuration rows
+matched across repeated runs of each input, including the instrumented run.
+Source positions differ between the two exports, so comparing object bytes
+across those different inputs would be misleading. The numbers describe
+FS-UAE only. The physical A6000 was not measured.
+
+### Qualification limits
+
+The focused FS-UAE checks passed for the capture and hotspot observers,
+snapshot wrapper, lexical names and bridge allocation failure, pager
+components and allocation failure, memory budget, configuration fallback
+and preparation reuse including a spanning include. The first fallback
+attempt used an external-package image without its packages. The rerun
+used the harness's normal embedded 68020 and 6502 image.
+
+The separate [scope exhaustion probe](../../native/motorola68000/amigaos/tests/assembler/scope_identity_growth.asm)
+returned 20 at 8 MiB on both revisions. The probe images were identical.
+At 74 MiB the same image also returned 20. A diagnostic variant of
+`scope_lookup.i` used read-only lookup after exhausting the identity range,
+preserving existing bindings without interning the rejected spelling.
+That variant passed at 74 MiB, consistent with path insertion preceding
+the capacity check in `reserveIdentities`. It still returned 20 at 8 MiB.
+The smaller profile failed much earlier, and the precise cause there
+remains open. The variant is outside the measured changes. Successful
+self-builds do not establish that full identity exhaustion works at 8 MiB.

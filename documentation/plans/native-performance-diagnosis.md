@@ -1862,7 +1862,7 @@ sharing that lookup with preparation.
   timestamp/size freshness, source order, placement and failure ownership remain.
 - One shared pager owns capture/prepared/name/entry storage mechanics. Only names
   have the lexical disk cap; resident Entries replace the former two-page churn.
-  Capture uses a 1 MiB base and can retain live pages in spare Fast RAM.
+  Capture uses a 512 KiB base and can retain live pages in spare Fast RAM.
   Prepared records retain their 128 KiB budget.
 
 ## Numeric sealing capacity (S2)

@@ -96,7 +96,7 @@
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/capture_lifetime.i"
 HEADER_BYTES = package.HEADER_BYTES
-CAPTURE_RESIDENT_BYTES = 1048576
+CAPTURE_RESIDENT_BYTES = 512*1024
 IO_BYTES = 4096
 INCLUDE_DEPTH = 8
 LINE_BYTES = 4096

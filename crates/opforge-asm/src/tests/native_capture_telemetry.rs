@@ -191,7 +191,7 @@ fn native_capture_telemetry_wrappers_preserve_ccr_before_setup_and_balance_frame
  move.b 46(a0),d1
  move.l 8(a0),d2
  move.l 20(a0),d3
- lsl.l #5,d3
+ lsl.l #3,d3
  add.l 28(a0),d3
  add.l 40(a0),d3
  move.l 12(a0),d4

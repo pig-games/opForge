@@ -1978,3 +1978,122 @@ instrumentation. A whole-module signature that included the selected row, PC,
 width and unresolved status matched for six modules. The reuse rate for
 individual instructions still needs measurement. Warm OFM reuse ran zero
 private assembly and instruction-selection calls.
+
+## December 12, 2026 • Native acquisition and private replay
+
+### Comparison workload
+
+The unmodified executable at `a668f243` did not complete its own source in
+the 600 s guest window. This is a failed run, excluded from the timings.
+Two input changes let both executables assemble the same program. Starting
+from the external-package `export_compact_self_host_bundle` at that revision,
+apply these edits **only to a copy of the input tree**.
+
+1. In `src/assembler/prepare/frontend_structured_layout.i`, replace the three
+   occurrences of `StructuredUnsetEnd-StructuredUnset` with
+   `STRUCTURED_UNSET_BYTES`. Immediately after the `StructuredUnsetEnd` label
+   define `STRUCTURED_UNSET_BYTES = StructuredUnsetEnd-StructuredUnset`.
+2. In `src/assembler/source/acquisition_capture.i`, replace the first argument
+   of `.CAPTURE_APPEND` (`State.Captures+captures.State.Line(a6)`) with
+   `0(a4)`. The register already addresses that line.
+
+These 380 source files total 4,055,455 bytes. Live Rust produces the original
+472,696-byte Hunk byte for byte (`fnv1a64:3b70094a14aa4dc5`). The branch
+handles adjusted symbol differences directly in private instructions after
+proving the cancellation and fragment ownership. The shorter macro argument
+keeps the call inside the existing argument limit.
+
+### Method
+
+Use the [full comparison test](../../crates/opforge-asm/src/tests/native_full_selfhost_comparison.rs)
+and a fresh schema 1 case per run. Set `OPFORGE_FULL_COMPARISON_CASE` to its
+JSON path. Use the same frozen inputs, CPU archive, common dictionary and
+Rust oracle for both images. Set `input_command` to `src`, `incremental`
+and `default_capture` to true and `capture_mode` to `disk`. The external
+release images have no bootstrap defines. Run the ignored test serially
+with the [FS-UAE settings](../../agents/rules/fs-uae.md), profile
+`68020-8m` (2 MiB Chip and 6 MiB Fast) and a 65,536-byte guest stack.
+The measurements use the guest CLI's final `Finished` line in each phase.
+They exclude boot, Rust assembly and host-side collection.
+
+Require fresh guest completion, exit zero, byte equality with live Rust,
+235 cold rebuilds, 235 warm reuses and an empty capture scratch directory.
+Compare the stored OFMs individually by filename and contents. Measure
+owned heap separately with `OPFORGE_DEBUG_CONTRACTS`,
+`OPFORGE_MEMORY_TELEMETRY` and `OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT`.
+Peak owned heap excludes the executable, stack and OS. Cumulative allocation
+counts bytes allocated over time, including replacements.
+
+The local A4000 test template reported Kickstart 47.96 and Workbench 47.2.
+With the OS running and the 64 KiB stack selected, the pre-launch guest
+snapshot showed 7,456,576 bytes free, including 5,385,920 bytes of Fast RAM.
+Use the combined free total for a rough budget. Neither loader overhead nor
+fragmentation is tracked and the peak may need Chip RAM.
+
+### Release measurements on the frozen workload
+
+| Image | Cold seconds | Warm seconds | Linked reservation (bytes) |
+| --- | ---: | ---: | ---: |
+| Baseline `a668f243` | 250.12, 248.36 | 10.50, 10.42 | 535,588 |
+| Compact fragment storage `916dabb5` | 229.28 | 10.56 | 536,264 |
+| Direct emitter, 1 MiB base `7004b7b1` | 225.36 | 10.38 | 536,180 |
+| Direct emitter, 512 KiB base `2bcb8e4b` | 226.60, 222.90 | 10.18, 10.20 | 536,180 |
+| Direct schedule observation `5e629339` | 224.82, 221.24 | 10.56, 10.10 | 536,104 |
+
+The average of two cold runs fell from 249.24 to 223.03 s (10.5%). Warm
+time moved from 10.46 to 10.33 s. These small samples do not establish a
+material warm speedup. At the direct emitter checkpoint the 1 MiB timing fell
+within the range of the two 512 KiB runs. The smaller budget may increase
+disk writes on physical storage.
+There is no physical A6000 measurement here.
+
+The new PRVM path stores eight bytes per fragment, down from 32, and expands
+only when a caller needs full rows. Body capture avoids repeated admission
+scans. Statement and instruction selection skip redundant work while retaining
+the package's rules, ordering and diagnostic checks. See
+[raw recipe capture](native-code-review.md#raw-recipe-capture).
+
+| Instrumented measurement | Baseline | Final `5e629339` |
+| --- | ---: | ---: |
+| Cold peak owned bytes | 5,593,336 | 5,069,048 |
+| Warm peak owned bytes | 2,274,848 | 2,228,640 |
+| Cold cumulative allocation (bytes) | 271,539,624 | 256,117,040 |
+| Warm cumulative allocation (bytes) | 28,726,056 | 28,458,304 |
+| Cold binding and raw record preparation (s) | 139.97 | 122.42 |
+
+All four instrumented phases released all owned bytes. Deducting the
+instrumented linked reservation (541,376 bytes) and cold peak from the
+pre-launch free total leaves 1,846,152 bytes before loader and other
+untracked overhead. This is a budget estimate. The base budget
+accounts for the 524,288-byte reduction in cold peak. The earlier compact
+storage trial with the 1 MiB budget still peaked at 5,593,336 bytes.
+A shortcut for head admission produced different objects despite an exact
+linked Hunk and was discarded. Extra import routing state and a separate
+ordinary-line shortcut also failed to justify their costs.
+
+### Self-host and controls
+
+With the schedule copy removed and the first acquisition observation restored
+(`5e629339`), two fresh runs built the branch's **unmodified** 380-file source
+export, digest `fnv1a64:3ea637dfc3bcfa30`. Both rebuilt all 235 objects and
+reused all 235 warm. The objects were identical between runs. Cold and warm
+Hunks matched both the bootstrap and live Rust at 473,220 bytes. Elapsed times
+were 222.70 / 10.40 s and 222.26 / 10.52 s. These use different source from
+the frozen comparison.
+
+Two smaller 68020 controls used a root calling one public routine in a second
+module. For each index `i` from 0 through 1,535 the routine loads
+`(17 * i) % 127` into D0 with `moveq`, then emits `add.l d0,d1`,
+`eor.l d1,d2` and `move.l d2,(a0)+`. It ends with `rts`. The expanded and
+one-macro-call-per-index variants both produced the same 12,372-byte Hunk.
+Comparing `a668f243` with `2bcb8e4b`, cold time moved from 4.18 to 3.42 s
+for expanded source and 3.68 to 3.44 s for macro calls. Each control reused
+its single identical module warm in 0.16 s. These are single-run checks.
+
+Two self-host attempts at `2bcb8e4b` stopped near root linking, one warm and
+one cold. A separate dictionary prototype stopped during private assembly
+and was excluded from the branch. Two instrumented runs of `5e629339` also
+timed out in different modules before a fresh run of the same image
+completed under the same settings. None of the timeouts established
+completion or contributed timings. The differing stop locations do not
+establish a common cause.

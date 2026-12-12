@@ -3,14 +3,14 @@
 This is a source map for the current checkout, not an architectural target.
 Start with a small caller, follow one request through preparation and execution,
 and only then open the implementation behind a VM operation. Rust hosts both
-ordinary Rust processing and package-driven VM processing; “Rust” and “VM” do
+ordinary Rust processing and package-driven VM processing. “Rust” and “VM” do
 not name two interchangeable complete assemblers.
 
 ## First establish the names
 
 The workspace in [Cargo.toml](../../Cargo.toml) has fourteen members. Directory,
 Cargo package and imported Rust crate are different namespaces. `cargo test -p`
-uses the package name; `use` uses the crate name or a dependency alias.
+uses the package name. `use` uses the crate name or a dependency alias.
 All paths below are relative to this page.
 
 | Directory under `crates/` | Cargo package | Rust library / common import | Responsibility |
@@ -32,10 +32,10 @@ All paths below are relative to this page.
 
 For example, CLI's dependency key `api` explicitly selects package `libopforge`.
 The FFI library's `[lib] name = "opforge"` overrides package `ffi`. The default
-CLI binary is `opforge`; its package is still `cli`, not `opforge`.
+CLI binary is `opforge`. Its package is still `cli`, not `opforge`.
 
 These are the direct **workspace production dependencies**, read from each
-member's `Cargo.toml`; external crates and dev-dependencies are omitted.
+member's `Cargo.toml`. External crates and dev-dependencies are omitted.
 
 | Package | Depends on workspace packages |
 |---|---|
@@ -54,10 +54,10 @@ member's `Cargo.toml`; external crates and dev-dependencies are omitted.
 | `lsp` | `families`, `libopforge` |
 | `ffi` | `libopforge` |
 
-This is not a pure abstraction ladder: `vm` also depends on `families`, because
+The construction graph includes a dependency from `vm` to `families`, because
 it builds models from concrete definitions. Distinguish that construction path
 from generic execution. Cargo dev-dependencies also point back up the stack for
-integration tests; they do not establish a production dependency cycle.
+integration tests. They do not establish a production dependency cycle.
 
 ## Start at a front door
 
@@ -71,13 +71,13 @@ Do not begin by reading the whole CLI library.
 
 Next read [public `Assembler`](../../crates/opforge-lib/src/lib.rs), specifically
 `Assembler::assemble`, `Assembler::prepare` and `Assembler::check`.
-There is another `Assembler` in `asm::engine`; qualify the names while reading.
+There is another `Assembler` in `asm::engine`. Qualify the names while reading.
 The public type holds configuration, whereas the internal type owns mutable
 assembly state. The public free `assemble` function is another supported entry.
 
 `check()` normalizes output options before using the assembly workflow. It still
-performs semantic work; its purpose is to suppress artifact emission, including
-metadata-driven outputs. `prepare()` retains reusable expanded state and metadata;
+performs semantic work. Its purpose is to suppress artifact emission, including
+metadata-driven outputs. `prepare()` retains reusable expanded state and metadata.
 it is not a claim that emitted machine code has already been produced.
 
 The [LSP executable](../../crates/opforge-lsp/src/bin/opforge-lsp.rs) instead enters
@@ -95,24 +95,28 @@ Its concrete sequence is:
    with defines, include roots and a provider-backed loader.
 2. `root_module_id_from_lines` chooses the root module identity from processed text
    or derives it from the filename.
-3. `source_graph::load_module_graph_contextual` discovers and loads modules while
+3. `AssemblerSessionConfig::resolve` resolves CPU and registry configuration.
+4. `source_graph::load_module_graph_contextual` discovers and loads modules while
    retaining prepared root text and source origins.
-4. `AssemblerSessionConfig::resolve` resolves CPU and registry configuration.
-5. The returned `PreparedAssemblySession` owns expanded lines, source map,
+5. When module template seeds and an owned binary reader are present, an assembler
+   probe observes acquired module sites. Graph loading repeats until observations
+   stabilize, with a 64-attempt error bound. Deferred missing-module errors are
+   reported after discovery and acquired sites are retained in the source map.
+6. The returned `PreparedAssemblySession` owns expanded lines, source map,
    dependencies, macro seeds and captured module parameters.
 
 [Source graph loading](../../crates/opforge-engine/src/source_graph.rs) is more than
 concatenating files. Read `load_module_graph_contextual`, `build_module_index` and
 `load_module_recursive`. Search roots start with the root module's directory and
-then explicit module roots. Entry modules are graph nodes; rereading the root
+then explicit module roots. Entry modules are graph nodes. Rereading the root
 would lose preprocessing results. Conditional discovery tracks compile-time
-values and uncertainty; reading every textual `.use` as an unconditional import
+values and uncertainty. Reading every textual `.use` as an unconditional import
 would misrepresent this code.
 
 [Engine I/O](../../crates/opforge-engine/src/io.rs) separates `SourceProvider` from
 `OutputSink`, with filesystem and memory implementations. This lets tests and
 embedders supply virtual files without rewriting assembly semantics.
-The loader borrows `&dyn SourceProvider`; the prepared result owns its text and
+The loader borrows `&dyn SourceProvider`. The prepared result owns its text and
 metadata rather than retaining that temporary loader borrow.
 
 Do not substitute flat `expand_source_file()` output for resource-aware preparation.
@@ -145,7 +149,7 @@ That method resolves shared constructs before instruction processing. Follow
 [`process_directive_ast`](../../crates/opforge-asm/src/asmline_directives.rs) for
 a data directive and [`process_instruction_ast`](../../crates/opforge-asm/src/asmline_instruction.rs)
 for an instruction. When directive handling returns `NothingDone`, a name beginning
-with `.` becomes an unknown-directive error; it cannot fall through to encoding.
+with `.` becomes an unknown-directive error. It cannot fall through to encoding.
 
 This is the ownership boundary behind `.byte`, `.word` and `.org`: shared
 assembly processing owns directives. CPU packages own operand interpretation and
@@ -161,7 +165,7 @@ points: `tokenize_line`, `parse_expression_tokens`, `parse_expression` and
 [parser](../../crates/opforge-core/src/parser.rs) and
 [expression evaluation](../../crates/opforge-core/src/expression.rs) as needed.
 Macros, preprocessing, imports and scopes are shared language mechanisms in this
-crate; “core” does not mean a library of CPU-specific encoders.
+crate. “core” does not mean a library of CPU-specific encoders.
 
 [Engine processing](../../crates/opforge-engine/src/processing.rs) routes requests
 with `ExecutionMode`. For a compact example, read
@@ -183,7 +187,7 @@ constructors accept a registry, package bytes or decoded hierarchy chunks.
 [VM builder](../../crates/opforge-vm/src/builder.rs), especially
 `build_hierarchy_package_from_registry`, connects registered definitions to bytes.
 [Package codec](../../crates/opforge-package/src/package.rs) owns descriptors and
-validation; successful decoding is a different responsibility from executing a
+validation. Successful decoding is a different responsibility from executing a
 program. Keep integrity and bounds checks even when execution contracts change.
 
 Package generation is a separate host-tool path: [build_vm_package](../../crates/opforge-cli/src/bin/build_vm_package.rs)
@@ -196,9 +200,9 @@ construction also has [dedicated assembly-crate tooling](../../crates/opforge-as
 The VM crate contains several specialized machines, not one universal interpreter.
 Use [VM exports](../../crates/opforge-vm/src/lib.rs) as an index, then read only the
 operation you are tracing: selector, encoding, fixup, packed statement, macro,
-value, state, or output execution. `vm_opasm` is the assembly-facing bridge;
+value, state, or output execution. `vm_opasm` is the assembly-facing bridge.
 `vm_opcore` exposes shared parsing/expression operations. Specialized executors
-interpret package-provided work; instruction-set decisions belong in definitions.
+interpret package-provided work. Instruction-set decisions belong in definitions.
 
 ## Locate the actual instruction-set owner
 
@@ -215,14 +219,14 @@ code request symbol/address context without owning the whole assembler.
 Concrete definitions live under [families](../../crates/opforge-families/src/lib.rs),
 for example [MOS6502 module](../../crates/opforge-families/src/mos6502/module.rs).
 Follow that module's referenced tables and handlers to explain a particular opcode.
-The registry selects providers; generic orchestration should not grow mnemonic
+The registry selects providers. Generic orchestration should not grow mnemonic
 switches or family-specific operand cases.
 
 ## Recognize the state crossing each boundary
 
 | Representation | Owner and reading purpose |
 |---|---|
-| `Token`, `Span`, `LineAst`, `Expr` | Core syntax; inspect spans as well as values when following diagnostics |
+| `Token`, `Span`, `LineAst`, `Expr` | Core syntax. Inspect spans as well as values when following diagnostics |
 | `AsmValue` | [Shared values](../../crates/opforge-types/src/asm_value.rs): scalar, relocation provenance, nested values, records, ranges, lists and structs |
 | `SymbolTable` | [Symbols](../../crates/opforge-types/src/symbol.rs): definitions, visibility, modules and imports across passes |
 | `SourceMap`, `SourceOrigin` | [Source mapping](../../crates/opforge-types/src/source_map.rs): physical/generated origin and resource context for expanded lines |
@@ -231,14 +235,14 @@ switches or family-specific operand cases.
 | `ImageStore` | [Image backing](../../crates/opforge-types/src/image.rs): temporary-file-backed address/byte entries, not just a dense `Vec<u8>` |
 
 The borrowed public `Assembler<'a>` and `PreparedAssembly<'a>` keep configuration
-references valid for `'a`; their referenced providers/options must outlive use.
+references valid for `'a`. Their referenced providers/options must outlive use.
 The owned `AssemblerSession` and `PreparedAssemblySession` use owned configuration
 for integrations that cannot retain those borrows. Prepared source can be reused,
 but each execution still performs assembly with mutable pass state.
 
 Inside assembly, `Rc<RefCell<...>>` shares caches/resources with dynamically checked
 mutable access on the same thread. Do not mistake that for thread-safe sharing.
-Reports share source lines through `Arc`; default model initialization uses
+Reports share source lines through `Arc`. Default model initialization uses
 `OnceLock`. Read these lifetimes separately: process-level model reuse, retained
 prepared text, per-execution state and per-line borrows are different scopes.
 
@@ -251,7 +255,7 @@ combines that metadata with caller overrides. Its `emit_linker_outputs`,
 `emit_dependency_file` handle artifact orchestration through an `OutputSink`.
 [VM output bridge](../../crates/opforge-vm/src/vm_opasm.rs) exposes payload builders
 for binary, Intel HEX, S-record and linker outputs plus label/dependency rendering.
-Study one requested format through to the sink; listing text and image payloads
+Study one requested format through to the sink. Listing text and image payloads
 follow different paths. A successful parse alone does not prove output correctness.
 
 [Formatter `FormatterEngine`](../../crates/opforge-formatter/src/engine.rs) enters
@@ -260,11 +264,11 @@ planner and renderer preserve formatting concerns without requiring a complete
 assembly to emit machine code. [LSP](../../crates/opforge-lsp/src/lib.rs) adds
 sessions, document state, workspace indexing, completion and navigation over the
 public API. Study its validation runner for assembly-backed diagnostics and its
-surface services for editor requests; not every editor request is a full assembly.
+surface services for editor requests. Not every editor request is a full assembly.
 
 [Stored-module readers and linking](../../crates/opforge-asm/src/stored_module/mod.rs)
 are another distinct Rust responsibility. Their objects contain offsets and local
-identities rather than process pointers; parsing validates structure, while
+identities rather than process pointers. Parsing validates structure, while
 package programs retain semantic ownership. The ordinary source assembler remains
 an independent behavioral oracle for that path.
 
@@ -276,7 +280,7 @@ Use the native guide and real-native proof contract before claiming equivalence.
 ## Small reading and verification exercises
 
 Run searches from the repository root. These narrow a symbol before opening its
-file; they do not require building the workspace.
+file. They do not require building the workspace.
 
 ```sh
 rg -n 'pub fn (assemble|prepare|check)' crates/opforge-lib/src/lib.rs
@@ -297,6 +301,6 @@ Two existing tests provide manageable course anchors:
 
 To run them later, use `cargo test -p libopforge <test-name>`. First predict the
 assertions from the call chain, then compare with the body and result. Run one
-active build batch at a time; after preserving needed diagnostics, follow the
+active build batch at a time. After preserving needed diagnostics, follow the
 repository contract's `make clean` requirement. Neither host test establishes
 fresh real-native completion or parity.

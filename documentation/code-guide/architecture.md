@@ -33,7 +33,10 @@ their responsibilities the same.
 
 [Engine preparation](../../crates/opforge-engine/src/lib.rs), particularly
 `prepare_assembly_session`, expands source with context, discovers modules and
-returns retained lines, origins, dependencies and configuration. The
+returns retained lines, origins, dependencies and configuration. An executed
+include can introduce a new import. When the acquisition probe is enabled,
+preparation can revisit the graph and retain the sites it discovered. This is
+a different reason to repeat work from instruction sizing later in assembly. The
 [source graph](../../crates/opforge-engine/src/source_graph.rs) accounts for
 configuration and conditional discovery. It is not just file concatenation.
 
@@ -61,7 +64,9 @@ needed by layout and relocation, not just bytes.
 
 ```mermaid
 flowchart TD
-    M[main.asm / CLI] --> D[assembler driver]
+    M[main.asm / Shell adapter] --> A[Assembly request and result ABI]
+    A --> E[opforge.library or linked engine]
+    E --> D[assembler driver]
     D --> F[frontend acquisition and preparation]
     F --> C[captured source and packed prepared records]
     C --> U[module compilation and interface publication]
@@ -78,6 +83,13 @@ flowchart TD
 The object branch shows private module compilation. Root/direct work can execute
 without becoming a separate `.ofm`; follow the actual producer/admission route.
 
+Start by identifying the build configuration. The package builder defaults to
+a small Shell client that opens `opforge.library`. Direct assembly of `main.asm`
+without engine defines links the driver from source. An archive-linked form also
+exists. In all three, follow the request and result across the API boundary.
+Runtime linking and external CPU support are independent choices. A standalone
+engine can still read target packages from disk.
+
 Open [native `main.asm`](../../native/motorola68000/amigaos/main.asm) and then
 the [driver](../../native/motorola68000/amigaos/assembler/driver.asm).
 The [native map](native.md) names the owning modules behind these boxes.
@@ -92,6 +104,7 @@ substitution, publication and diagnostic boundaries; do not infer that every
 runtime name lookup or retained string has disappeared.
 
 Native module compilation publishes interfaces and relocatable module objects.
+On the native side, `build/ofm` is the default persistent object directory.
 The normal incremental path can reuse `.ofm` objects and `.ofi` configuration
 information after checking current inputs. Final linking selects retained units
 and applies placement/fixups. An early configuration hit is not by itself final

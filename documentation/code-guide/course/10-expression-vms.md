@@ -56,3 +56,47 @@ You need not reconstruct typed-value internals in this lesson.
 
 **Deliverable:** two labeled boxes (grammar and value VM), plus your stack trace.
 See [the value reference](../rust.md) for deeper typed-value reading later.
+
+## Optional chapter — A typed result is more than an integer
+
+Allow about 10 extra minutes; this is outside the core lesson.
+
+A single evaluation interface can serve several consumers, but those consumers
+need not accept the same value shapes. A data directive may require a scalar;
+an iterable loop needs a collection; a record member lookup needs structure.
+Flattening all of them into integers would lose meaning that later operations
+still need. Even an address and an absolute integer with equal numeric values
+may need different relocation treatment.
+
+In [the expression VM](../../../crates/opforge-core/src/expr_vm.rs), compare
+`PortableExprTypedProgram`, `PortableExprResultMode` and `PortableExprValue`.
+The value enum includes integers, relocatable scalars, records, lists, ranges
+and wrappers such as immediate/indirect values. `result_mode` distinguishes
+scalar projection from shape-preserving evaluation. The typed evaluator executes
+the program first, then applies scalar projection when requested. Projection
+is a semantic policy, not merely removing a Rust enum tag.
+
+Next inspect `PortableExprEvalContext`. Its basic lookup returns an integer,
+while `lookup_symbol_value` can provide a typed value. The default implementation
+wraps a numeric result as `Int`; an implementation needing richer meaning must
+supply that meaning through the typed boundary. The interface also provides
+current-address and finalization queries, because the same program may execute
+under changing assembly context.
+
+Check this against `expr_vm_shape_preserving_programs_evaluate_structural_values`
+in the same file. Cover the first assertion. The test starts from an AST list
+containing 1 and 2. Predict the outer value variant and both elements, then
+compare with the assertion. This isolates compilation and evaluation from the
+source parser. The subsequent `Point` case needs type information from the
+context as well.
+
+**Explore:** why might a context that implements only integer lookup be insufficient
+for a symbol representing a list or section-related value?
+
+<details><summary>Reasoning hint</summary>
+
+The default typed lookup can only produce `Int`. It cannot reconstruct list
+members or relocation provenance from the integer alone. Richer values must be
+preserved by the relevant context and consumed under the correct result policy.
+
+</details>

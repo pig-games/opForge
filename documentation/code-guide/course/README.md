@@ -19,13 +19,27 @@ to change production code, run an emulator or perform a full self-build.
    the last 3 minutes. Keep an unresolved question instead of filling a gap by guessing.
 
 The timebox covers reading and reasoning, **not initial compilation or native
-test execution**. Optional deeper reading can be a separate session. The
-reference pages are lookup maps, not prerequisites to read in full.
+test execution**. Every lesson has an optional chapter after its core exercise.
+Allow about ten extra minutes for that chapter, or skip it without losing
+the thread of the next lesson. Use the reference pages for lookup as needed.
 
 For interactive study, say “Start lesson 1” or name your current lesson. Work
 through its exercise, then ask the agent to challenge your explanation against
 the code before showing the answer. A useful checkpoint is being able to name a
 caller's input, its returned result, and the owner that keeps that result alive.
+
+## Keep one trace across the course
+
+Start a page with the source in lesson 2. Leave space under each instruction
+for its operand shape, value, target bytes and address. Add a column for the
+owner of each decision. In lessons 13–17 add the corresponding native owner
+and mark when a borrowed result expires. In lesson 18 use the same page to
+separate predictions from observations.
+
+The 8085 dispatch test, the mapped worker and the 68000 relocation example
+are separate cases. Each exposes a decision the six-byte example cannot show
+on its own. Write the CPU and input at the top of each sketch so you can tell
+which conclusions transfer.
 
 ## Route and checkpoints
 
@@ -79,10 +93,16 @@ Focused optional checks used by the lessons:
 cargo test -p libopforge --lib public_api_prepares_and_runs_with_in_memory_io
 cargo test -p engine --lib live_assembly_path_records_asm_fallback_and_expr_handoff_for_instruction
 cargo test -p asm --lib mapped_worker_after_root_header_emits_final_address_and_bytes
+cargo test -p asm --lib external_cpu_support_restores_raw_capsules
+cargo test -p vm --lib production_parser_uses_plan_for_pairs_and_preserves_wrapped_children
+cargo test -p opcore --lib expr_vm_shape_preserving_programs_evaluate_structural_values
+cargo test -p asm --lib linker_output_hunk_live_path_emits_reloc32_for_move_immediate_long_symbol
 cargo run -p asm --example inspect_native_module -- crates/opforge-asm/src/stored_module/fixtures/declaration.ofm
 ```
 
-The last command inspects a documented stored fixture; it does not qualify a
+Check that each test filter actually runs a test. The four filters after the
+mapped worker correspond to lessons 8–11. The last filter also selects an
+extra-extension variant. The last command inspects a documented stored fixture; it does not qualify a
 fresh native build. The [native guide](../../../native/README.md) and
 [proof contract](../../../agents/rules/native-rust-parity-porting.md) govern
 optional real-native work. Keep that outside the short lesson timebox.

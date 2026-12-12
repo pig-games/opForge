@@ -9,7 +9,7 @@ name for tokenized source.
 
 1. [Families](../../crates/opforge-families/src/lib.rs) register concrete families,
    CPUs and dialects. Current registration includes Intel 8080, Motorola 6800,
-   Motorola 68000 and MOS 6502 stacks, with their registered variants.
+   Motorola 68000, MOS 6502 and RISC-V 32 stacks, with their registered variants.
 2. [Registry](../../crates/opforge-registry/src/lib.rs) provides resolution and
    processor interfaces. It connects IDs to the active hierarchy and behavior.
 3. [Package descriptors/codecs](../../crates/opforge-package/src/package.rs)
@@ -21,25 +21,36 @@ name for tokenized source.
    [execution model](../../crates/opforge-vm/src/execution_model.rs) uses it to
    resolve and run target pipelines.
 5. [Native package building](../../crates/opforge-asm/src/native_package_build.rs)
-   selects target packages and generates catalog/bootstrap assembly. Its
-   [runtime serializer](../../crates/opforge-asm/src/native_runtime_package.rs)
-   `prepare_package` writes the current BS43 runtime package for a resolved target.
+   uses `build_catalog_capsules` to resolve each CPU and dialect, build a shared
+   name seed and serialize each target through `prepare_package_with_name_seed`.
+   [The serializer](../../crates/opforge-asm/src/native_runtime_package.rs) also
+   exposes `prepare_package` for one self-contained BS53 capsule. Follow the
+   seeded path when studying the shipping catalog.
 
-That last preparation is **source-project independent**. It does not compile
-your program or bind its symbols. A package can be embedded or loaded externally;
-external loading is the native default. A target such as m68020 can use a
-family-named package file: filename spelling is not an opcode or CPU revision.
+### What gets installed on AmigaOS?
 
-Native package generation is a Rust build tool. Running the native assembler is
-not a mandatory extra step to make those runtime package bytes. The generated
-catalog/bootstrap source is assembly that an assembler can subsequently consume.
+The Rust builder produces the CLI, its default runtime engine `opforge.library`
+and a `cpu-support/` tree. On the external path, `external_cpu_support` groups
+capsules by family. [Dictionary compaction](../../crates/opforge-asm/src/native_common_dictionary.rs)
+moves shared entries into the family's `common.opn`. The builder then groups the
+compact capsules by CPU, indexing each dialect within the CPU archive.
+The catalog tells [the loader](../../native/motorola68000/amigaos/packages/loader.asm)
+where to find the selected target. A configured embedded target takes precedence.
+
+For example, selecting `rv32i` uses `riscv32/common.opn` and `riscv32/rv32i.opn`
+under that support root. A later executed `.cpu` can select another target.
+An inactive directive leaves the active selection alone. Source projects share
+these assets regardless of the labels and macros they define. Use the
+[native deployment guide](../../native/README.md) for engine and package setup.
 
 ## The different binary formats
 
 | Representation | Contains | Does not mean |
 |---|---|---|
 | Hierarchy package/container | Family/CPU/dialect descriptors and VM programs; OPCP container machinery lives in `package` | A project's compiled modules |
-| BS43 native runtime package | Resolved tables/programs arranged for the native reader | Source-specific symbol binding or final opcodes for a project |
+| BCM1 family dictionary | Shared entries in `common.opn` | All CPU-specific behavior |
+| BFA2 CPU archive | Dialect index and compact capsules in `<cpu>.opn` | A single plain VM program |
+| BS53 capsule | Tables and programs for one resolved target | A project's label bindings |
 | Captured / packed prepared source | A build's source records, tokens, bindings and plans at successive stages | A finalized link object |
 | `.ofi` | Native incremental metadata and optional unbound configuration program | A fully validated reusable output object by itself |
 | `.ofm` | Native stored module image and published interface, with fragments/fixups | Automatically linked output, or a cache used by the ordinary Rust source path |
@@ -47,8 +58,7 @@ catalog/bootstrap source is assembly that an assembler can subsequently consume.
 Current native stored images use OFMI and their flat interfaces use OFMA.
 Their checked layouts and Rust reader are documented in
 [native stored modules in Rust](../architecture/native-stored-module-rust.md).
-These are internal contracts: BS43 is not an EXVM/PRVM version number, and
-`.ofm` is not a target package.
+BS53 identifies the capsule format. Each VM has its own contract within it.
 
 ## Several small machines, different jobs
 

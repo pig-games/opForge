@@ -57,6 +57,13 @@ they do not allocate an object by themselves. `.macro`, conditionals and loops
 generate source behavior during assembly. `.use` imports a module interface;
 `.include` incorporates another source facet. Neither is Rust's `use` keyword.
 
+When reading a conditional call site, identify the active build defines.
+For example, search for `OPFORGE_LINK_OPFORGE_LIBRARY` in
+[main.asm](../../native/motorola68000/amigaos/main.asm). A1 carries an engine
+entry into the CLI only on linked paths that supply one. At the assembly API
+call, A1 has a new role as the address of the result record. Reusing the
+register is safe once the CLI has saved the entry it needs.
+
 Raw pointers exist while native code runs. Persisted/binary representations use
 IDs and offsets according to their contract; a stored offset becomes an address
 only relative to the correct loaded base. A number that happens to be an address

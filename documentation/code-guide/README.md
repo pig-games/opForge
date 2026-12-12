@@ -5,7 +5,7 @@ for reading, tracing and discussing code, rather than learning assembler syntax
 or proposing a future architecture. Start here when a crate or native module
 feels disconnected from the rest of the product.
 
-The guide was checked against the November 2026 checkout. Source symbols are
+The guide was checked against opForge 1.0.0-beta.1 on local `main` (source revision `a668f243`). Source symbols are
 the reading landmarks; approximate line ranges in lessons are only navigation
 aids. When code moves, search for the symbol before trusting the line number.
 

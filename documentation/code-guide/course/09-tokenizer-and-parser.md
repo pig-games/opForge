@@ -57,3 +57,60 @@ so a statement parser can call another processor instead of being one monolithic
 
 **Deliverable:** a source → token → AST sketch with one unresolved address marked.
 Use [packages and VMs](../packages-and-vms.md) if the VM names blur together.
+
+## Optional chapter — Why normalized tokens still need source detail
+
+Allow about 10 extra minutes; this is outside the core lesson.
+
+Recognizing an instruction can benefit from a normalized identity: different
+accepted spellings can resolve to the same meaning. That does not make the
+original surface representation universally disposable. Diagnostics need to
+point to a source span. Macro substitutions may need exact text rather than a
+pretty-printed reconstruction of its semantic value. These consumers ask
+different questions of the same input.
+
+Inspect `Span`, `TokenKind`, `NumberLiteral` and `StringLiteral` in
+[the core tokenizer](../../../crates/opforge-core/src/tokenizer.rs). Separate
+location information from token payload. Then read `PortableToken` and the
+first cases of `from_core_token` in
+[the portable contract](../../../crates/opforge-vm/src/portable_contract.rs).
+Numbers retain text and base; strings distinguish raw spelling from decoded
+bytes. Converting a token to another representation therefore needs a deliberate
+policy for each piece of information, not just a numeric kind conversion.
+
+For example, two numeric spellings may denote the same integer while carrying
+different source text. A consumer requesting a numeric value can treat them
+alike; a consumer performing textual substitution cannot automatically do so.
+A source span likewise identifies a location, not a permanent ownership right
+to the underlying source buffer. Follow the owner before retaining a view.
+
+**Explore:** could a formatter or textual macro substitution recover every
+original spelling from an integer value and token kind alone?
+
+<details><summary>Reasoning hint</summary>
+
+No. Normalization can discard distinctions in spelling. Raw text, spans and
+semantic values support different consumers. This explains the host contract;
+it does not imply the native representation must retain every source string.
+
+</details>
+
+### Optional second trace — Follow a package rule through the parser
+
+Allow another 5–10 minutes for this 68020 example.
+
+Consider `CAS2.W D0:D1,D2:D3,(A0):(A1)` on 68020. Sketch the operands before
+opening the [parser test](../../../crates/opforge-vm/src/operand_surface_vm/tests.rs)
+`production_parser_uses_plan_for_pairs_and_preserves_wrapped_children`. Read
+only its first loop. Each operand becomes a two-child `.pair` call. Both
+children of the third pair retain their indirect wrappers.
+
+Where did the colon rule come from? In [the family definition](../../../crates/opforge-families/src/m68k/module.rs),
+`operand_source_forms` supplies one row per CAS2 operand. The package carries
+these rows in OSFM. [The runtime model](../../../crates/opforge-vm/src/runtime_model_core.rs)
+validates them in `from_chunks`. In [the execution model](../../../crates/opforge-vm/src/execution_model.rs),
+the opening of `compile_operand_source_route` filters by active owner before
+lowering a PRVM plan. This explains why a generic colon split would be wrong.
+The rule depends on the instruction and operand position, and the parser must
+preserve grouping for later validation. See [the operand contract](../../architecture/operand-source-forms.md)
+for the corresponding native adapter.

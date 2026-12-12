@@ -29,13 +29,12 @@ assertion or run its emulator harness.
 | Debug/localization probe | A narrowed observation useful for finding a fault |
 
 These are evidence categories, not mandatory stages or a universal ranking.
-A focused negative test can pass by receiving the required native rejection;
-that does not mean assembly succeeded. A migrated fixture can validate a reader
+A focused negative test can pass by receiving the required native rejection. That does not mean assembly succeeded. A migrated fixture can validate a reader
 or linker without proving that today's executable freshly produced it.
 
 For a positive artifact comparison, the same run must identify actual CPU,
-source, command and package bytes; carry that case's live Rust oracle; obtain
-fresh identity-bound guest START/DONE responses; report explicit zero exit; and
+source, command and package bytes. Carry that case's live Rust oracle. Obtain
+fresh identity-bound guest START/DONE responses. Report explicit zero exit. And
 compare the required output byte-for-byte. A prior file, launcher success or
 historical green result cannot supply a missing part.
 
@@ -54,8 +53,17 @@ applicable. Keep actual symbols from your lessons next to the arrows.
 
 Use one solid arrow for an observed source call and a dashed arrow for a conceptual
 counterpart. Add owner/borrow annotations at publication and encoding boundaries.
+At the native request boundary include `api.Request → driver.assemble` and
+`api.Result`, then label the chosen source-linked, static-archive or shared-library
+composition. A successful test of one composition supplies evidence for that
+composition and case. Engine identity belongs on the evidence card alongside the
+catalog/package identity.
+
 End with two columns: “supported by reading/tests” and “would require fresh native
-execution.” Write your specific expected bytes or selected blocks, not “parity.”
+execution.” For the 6502 example, predict `A9 03 8D 00 04` for flat output.
+For the module scenario, name which dependency and fragments are selected. Add a
+second-run row distinguishing a schedule hit, early configuration hit and admitted
+object. Identify the observation needed for each claim before marking it supported.
 
 ## Check your reasoning
 
@@ -76,5 +84,43 @@ Deliverable: your one-page cross-language flow plus one evidence card identifyin
 input, expected result, what you checked and what remains unproved.
 
 Return to the [reference map](../README.md) when you need a new reading route.
+
+## Optional chapter — An oracle and an execution witness prove different facts
+
+Allow about 10 extra minutes, outside the 18-minute core lesson.
+
+Consider [`opcore_module_basics_rust_oracle_covers_module_local_symbols`](../../../crates/opforge-asm/src/tests/native_fs_uae_parity.rs).
+The symbol's name describes a Rust oracle even though the enclosing file concerns
+native parity. Test location is not evidence that an emulator executed a case.
+An oracle supplies an independently computed expectation. The execution witness
+must establish what the native product actually did for the corresponding input.
+Neither fact can be inferred merely from the other's presence.
+
+This distinction explains the proof contract's insistence on fresh identity-bound
+START and DONE responses. START establishes that the guest began the intended
+case. DONE and explicit exit status establish completion. A matching output file
+without that chain could be a leftover from a previous invocation. Conversely,
+a completed invocation without the required comparison establishes execution but
+leaves the expected artifact claim unsupported. The evidence becomes useful by
+joining the case identity, completion and observation, rather than collecting
+several individually reassuring files.
+
+Apply this reasoning to a negative case. The expected observation is rejection
+with the required diagnostic and explicit nonzero exit, not the absence of an
+output file. A crash can also produce no output, so absence alone cannot distinguish
+correct rejection from failure to reach the relevant behavior. For your capstone,
+write one precise claim first, then name the observation that could falsify it.
+This keeps a narrow probe useful without accidentally promoting it into proof of
+an entire source-root build or current product qualification.
+
+Further exploration: if the Rust oracle passes and the guest times out after
+START, which part of the claim remains supported?
+
+<details><summary>Hinted answer</summary>
+
+The host expectation remains supported for its case. Native completion and the
+native result remain unproved. The timeout is not a completed negative result.
+
+</details>
 
 [Previous: Memory](17-native-memory.md) · [Course index](README.md)

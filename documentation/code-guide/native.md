@@ -15,29 +15,39 @@ for a user's assembly selects the processor whose instructions it emits. A
 
 ## Start with the composition boundary
 
-`main.start` loads the catalog address into A0 and tail-calls `cli.start`.
-The catalog is included at build time; the product declares its own Hunk output.
-Read these three files in order:
+`main.start` passes the catalog in A0 to `cli.start`. For a linked engine it
+also supplies the assembly entry in A1. Read these boundaries in order:
 
-1. [`main.asm`](../../native/motorola68000/amigaos/main.asm): executable composition.
-2. [`cli/entry.asm`](../../native/motorola68000/amigaos/cli/entry.asm): Shell adapter.
-3. [`assembler/driver.asm`](../../native/motorola68000/amigaos/assembler/driver.asm): assembly orchestration.
+1. [`main.asm`](../../native/motorola68000/amigaos/main.asm): composition and engine selection.
+2. [`cli/entry.asm`](../../native/motorola68000/amigaos/cli/entry.asm): Shell policy and API request construction.
+3. [`assembler/api.asm`](../../native/motorola68000/amigaos/assembler/api.asm): shared `Request`, `Result` and callbacks.
+4. [`assembler/driver.asm`](../../native/motorola68000/amigaos/assembler/driver.asm): `assemble`, then private `assembleRequest` and `executeOnce`.
 
-`cli.start` opens DOS, obtains the argument string and calls `args.parse`,
-`input.resolve` and `target.select`. It fills `driver.Frame`, closes its DOS
-handle and invokes `driver.execute`. Input resolution and initial package
-selection belong here; source preparation does not own command-line policy.
+Direct assembly of `main.asm` with no engine selector source-links
+`driver.assemble`. The [package builder](../../native/README.md) defaults to
+the runtime-linked CLI and ships a separate `opforge.library`. `OPFORGE_LINK_LIBOPFORGE`
+links the static archive entry from
+[`libraries/opforge.asm`](../../native/motorola68000/libraries/opforge.asm).
+`OPFORGE_LINK_OPFORGE_LIBRARY` makes the CLI open the compatible AmigaOS shared
+library and call its ASSEMBLE vector. Its composition is
+[`opforge_library.asm`](../../native/motorola68000/libraries/opforge_library.asm).
+These routes share the synchronous assembler API. The optional Hunk-services
+archive belongs to the source-linked route.
 
-`driver.execute` copies request settings, acquires runtime/package resources,
-prepares sources, configures artifacts, assembles and writes outputs. Its common
-cleanup path retires borrowed publication state before releasing owners.
-The public comment specifies A0=`Frame`, D0=Shell status, with D1–D7/A0–A6
-preserved. Read each callee's own ABI before following registers across a call.
+`cli.start` opens DOS, parses arguments, resolves input and selects the initial
+target. It fills caller-owned `api.Request` and `api.Result`, closes its DOS
+handle and calls the engine with A0=request and A1=result. Request strings and
+callbacks remain borrowed through that call. The engine's `assemble` validates
+the records and enum ranges, rejects overlapping calls with `BUSY`, and preserves
+all registers except D0. Result fields contain status and counts without engine
+pointers. The private execution route acquires its own resources, prepares source,
+assembles, writes outputs and releases borrows before their owners.
 
 ```mermaid
 flowchart TD
     main[main.start + catalog] --> cli[cli.start]
-    cli --> driver[driver.execute]
+    cli --> api[assembler API / source, archive or library entry]
+    api --> driver[driver.assemble / executeOnce]
     driver --> prepare[driver.prepare]
     prepare --> package[packages.loader.acquire]
     prepare --> program[source.program.run]
@@ -81,7 +91,7 @@ A `.include "…"` inserts a file into the current source context. In the native
 implementation this distinction is visible immediately: `driver.asm` imports
 owner modules but includes adapter/private implementation fragments such as
 `modules/private.i` and `source/acquisition_adapter.i`. An `.i` file can therefore
-contain real routines sharing the including module's state; it is not necessarily
+contain real routines sharing the including module's state. It is not necessarily
 just a constants header. Follow includes when a routine cannot be found in the
 main `.asm` file.
 
@@ -116,12 +126,11 @@ owns physical acquisition, paths, readers, origins and capture storage. Its
 form a useful first reading route. The included `acquisition_*.i` files implement
 selection, scanning, configuration and capture details under that owner.
 
-Source `.include` participates in physical acquisition and origin tracking;
-source `.use` participates in module discovery, dependency ordering and imports.
+Source `.include` participates in physical acquisition and origin tracking. Source `.use` participates in module discovery, dependency ordering and imports.
 Read [`acquisition_configuration.i`](../../native/motorola68000/amigaos/assembler/source/acquisition_configuration.i)
 and [`acquisition_lookup.i`](../../native/motorola68000/amigaos/assembler/source/acquisition_lookup.i)
 alongside configuration and graph code to follow their interaction. Include
-lookup and module lookup have separate CLI root lists; the root-file directory
+lookup and module lookup have separate CLI root lists. The root-file directory
 supplies the default search root.
 
 `driver.publishSource` receives a `program.View` valid only during the synchronous
@@ -134,7 +143,7 @@ the source body. Only then can the coordinator acknowledge and retire graph work
 
 | Representation | Owner/source | What remains meaningful |
 |---|---|---|
-| Physical source | acquisition and line readers | File bytes, path and origin; temporary line buffers |
+| Physical source | acquisition and line readers | File bytes, path and origin. Temporary line buffers |
 | Unbound capture | [`capture.asm`](../../native/motorola68000/amigaos/assembler/source/capture.asm), [`captures.asm`](../../native/motorola68000/amigaos/assembler/source/captures.asm) | Owned TKVM lines, opaque spelling, whole-line recipes and relative offsets |
 | Prepared records | [`records.asm`](../../native/motorola68000/amigaos/assembler/source/records.asm), frontend | Bound numeric source records, flags and typed plan trailers |
 | Module object/interface | [`image.asm`](../../native/motorola68000/amigaos/assembler/modules/image.asm), assembly interface | Immutable relocatable fragments, exports/imports and linker metadata |
@@ -160,7 +169,7 @@ the many statement-specific helpers inside the file.
 is the boundary around a configured private compilation attempt. `Session`
 borrows the root frontend, interface/registry owners and persistence callbacks.
 `Attempt` owns its compiler context, replay, declarations and immutable image.
-`begin` configures a session; `compile`, `hydrate`, `publish` and `release`
+`begin` configures a session. `compile`, `hydrate`, `publish` and `release`
 describe the attempt lifecycle.
 
 The request copies its name, span and seed choice. Dependency row/name borrows
@@ -188,20 +197,26 @@ an active frontend. This is a binding service, not the owner of the original
 physical source.
 
 [`semantic_exports.asm`](../../native/motorola68000/amigaos/assembler/modules/semantic_exports.asm)
-owns semantic export construction; [`assembly_interface.asm`](../../native/motorola68000/amigaos/assembler/modules/assembly_interface.asm)
+owns semantic export construction. [`assembly_interface.asm`](../../native/motorola68000/amigaos/assembler/modules/assembly_interface.asm)
 serializes the final OFMI tail. Its `build` borrows finalized rows, names and
-compact arenas only until return; the output is disjoint and failed output
+compact arenas only until return. The output is disjoint and failed output
 must remain unpublished. Serialized offsets are not live RAM pointers.
 
 [`incremental.asm`](../../native/motorola68000/amigaos/assembler/modules/incremental.asm)
 and its included fragments own current cache decisions. A completed `.ofm` is
-the object used for both linking and reuse. Its `.ofi` companion holds timestamps,
+the object used for both linking and reuse. Its `.ofi` companion holds source stamps, dependency generations, integrity digests,
 publication metadata and an optional configuration program. Early configuration
-replay and current input validation precede final object admission; object misses
+replay and current input validation precede final object admission. Object misses
 acquire full bodies. `earlyConfiguration` returns a borrowed view that must be
 retired with `releaseConfiguration`. These are distinct from final `.ofm` reuse.
 Read `incremental_read.i`, `incremental_sources.i`, `incremental_objects.i` and
 `incremental_commit.i` to separate admission from publication.
+The invocation key includes search roots, definitions, tool-byte identity and a
+digest of the validated package. `incremental_tool.i` reads executable bytes for
+that identity. `incremental_read.i` checks the stored payload digest before
+interpreting its tables, then validates dependency generations. `Generation.Changed`
+propagates a rebuild even within one clock tick. These digests serve cache
+identity and corruption checks, rather than a cryptographic trust boundary.
 
 For disk-backed module discovery, `source/program_schedule.i` can retain the
 sealed publication order, names, dependencies and physical origin table in
@@ -218,7 +233,7 @@ admission and can still require body acquisition.
 
 [`memory.Block`](../../native/motorola68000/amigaos/platform/memory.asm)
 is a descriptor containing `Pointer`, `Capacity` and `Used`. `reserve` may move
-the allocation; failure preserves old storage. `release` ends ownership.
+the allocation. Failure preserves old storage. `release` ends ownership.
 Copying this descriptor is not automatically a transfer: inspect the callee's
 contract and the clearing of the old descriptor. Registry `add`, for example,
 consumes the image descriptor on success and leaves ownership with the caller
@@ -228,9 +243,9 @@ on failure.
 provides dense logical bytes with optional scratch backing, leases and retirement.
 A directory row may move during append, so callers retain numeric handles rather
 than row pointers. Resident chunks remain stationary while pinned. Logical used
-length includes tombstones; payload capacity excludes fully retired rows.
+length includes tombstones. Payload capacity excludes fully retired rows.
 
-`acquire`/`acquireBlock` create a view; `commitView` and `releaseView` manage its
+`acquire`/`acquireBlock` create a view. `commitView` and `releaseView` manage its
 lease. `retire` and `cleanup` serve different purposes. The resident payload
 budget excludes directory metadata, so it is not a total-process-memory figure.
 Read [`record_view.asm`](../../native/motorola68000/amigaos/assembler/source/record_view.asm)
@@ -238,19 +253,27 @@ for the prepared-record consumer side of this rule.
 
 The registry separates immutable images from mutable placement/address bindings.
 In disk mode it retains validated offset-only linker metadata and uses an image
-cache for emission; completed objects survive registry release. A metadata
+cache for emission. Completed objects survive registry release. A metadata
 borrow is not permission to retain a payload pointer after the image changes.
 
 [`lexical_store.asm`](../../native/motorola68000/amigaos/assembler/symbols/lexical_store.asm)
-separates an eight-byte resident lookup bridge (`Hash.word`, `Next.word`,
-`Name.long`) from spelling bytes and semantic rows. `State.Names` is scratch-backed
-with a 65,536-byte spelling payload budget. `State.Entries` keeps RAM chunks;
+keeps an eight-byte bridge (`Path.long`, `Spelling.long`) per lexical identity.
+[`name_paths.asm`](../../native/motorola68000/amigaos/assembler/symbols/name_paths.asm)
+owns interned ASCII components, folded shared paths and exact retained source
+spellings. Its `Text` pager supplies bytes, while nodes and buckets describe
+identity. A separate lexical `Index` maps paths to entry ordinals.
 [`binding_records.Entry`](../../native/motorola68000/amigaos/assembler/symbols/binding_records.asm)
-is a 36-byte semantic row. The name budget is not a budget for those rows.
-`readEntry` copies a row into caller storage; `writeEntry` commits copied bytes
-before releasing its mutable view. Bridge bucket links and semantic `Entry.Next`
-serve different chains. This is a concrete example of why an ID, name offset,
-copied semantic row and acquired spelling pointer must not be interchanged.
+is a 36-byte semantic row in resident entry pages.
+
+The normal spelling-text budget starts at 65,536 bytes and the configuration
+session starts at eight pages. Adaptive configuration can retain extra pages
+when Fast RAM permits. Neither figure bounds nodes, buckets, bridge, index,
+semantic rows or total process memory. `retireNames` releases the name-path owner
+and lexical index, retaining canonical lexical IDs, bridge rows and semantic
+entries. The retained bridge's name IDs no longer authorize name access.
+`readEntry` copies a row into caller storage. `writeEntry` commits copied bytes
+before releasing its mutable view. A lexical ID, path ID, spelling ID and acquired
+text pointer therefore require separate annotations in a trace.
 
 ## Package programs and native VM executors
 
@@ -269,7 +292,7 @@ The following selected executors show the main runtime responsibilities.
 | Encoding VM | Executes canonical encoding programs and records fixup evidence | [`encoding/runtime.asm`](../../native/motorola68000/amigaos/vm/encoding/runtime.asm) |
 | Value VM | Runs package value normalization/constraint programs | [`value/runtime.asm`](../../native/motorola68000/amigaos/vm/value/runtime.asm) |
 
-ExprVM's `runtime.asm` owns contracts/math/services; `values_runtime.asm` owns the
+ExprVM's `runtime.asm` owns contracts/math/services. `values_runtime.asm` owns the
 execution loop. EXVM explicitly consumes bound tokens rather than source text.
 These distinctions prevent treating every file named `runtime` as a complete
 standalone interpreter.
@@ -277,7 +300,7 @@ standalone interpreter.
 Host [`native_runtime_package.rs`](../../crates/opforge-asm/src/native_runtime_package.rs)
 and [`native_package_build.rs`](../../crates/opforge-asm/src/native_package_build.rs)
 generate packages/catalogs from the Rust model. Native package loading validates
-the container; native executors run the compiled current contracts. Target CPU
+the container. Native executors run the compiled current contracts. Target CPU
 semantics belong in packages and their specialized boundaries, not in generic
 source acquisition or output code.
 

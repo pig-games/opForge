@@ -58,3 +58,39 @@ the instructions behind each unreferenced label.
 Optional executable check:
 `cargo test -p asm --lib mapped_worker_after_root_header_emits_final_address_and_bytes`.
 The [architecture map](../architecture.md) places this stage in the full flow.
+
+## Optional chapter — Why sizing can need another pass
+
+Allow about 10 extra minutes; this is outside the core lesson.
+
+A forward reference makes instruction sizing interesting. Suppose an instruction
+can use a short or long encoding depending on its target's distance. Choosing
+its size changes the address of following code; those addresses can in turn
+change another instruction's size. Resolving a name once does not necessarily
+settle the layout. This is a feedback problem involving values and geometry,
+not simply a failure to look up a string efficiently.
+
+In [the internal engine](../../../crates/opforge-asm/src/engine.rs), follow the
+stabilization portion of `pass1`, from `finalize_stabilization_symbols` through
+`if !stabilized`. The code captures a layout snapshot, runs another layout pass,
+and compares the next snapshot. It also compares the loop-iteration trace.
+Matching section addresses alone would not establish that the executed source
+structure stayed the same. Notice the fast exit before this loop when the CPU
+and current constants do not require stabilization: retries are conditional.
+
+The retry count is bounded by `MAX_LAYOUT_STABILIZATION_PASSES`. Exhaustion
+produces a diagnostic rather than silently treating the last geometry as correct.
+Reachable-block relayout is another responsibility, entered through
+`finish_reachable_block_layout`; do not merge its purpose with sizing retries
+just because both can revisit layout.
+
+**Explore:** imagine section addresses match the previous snapshot but the loop
+trace differs. Would the shown stabilization check accept that iteration?
+
+<details><summary>Reasoning hint</summary>
+
+No. Acceptance requires both snapshot equality and `trace_stable`. Changing the
+executed loop structure can invalidate an apparently unchanged address picture.
+This is a conceptual case, not a claim that the small 6502 example needs retries.
+
+</details>

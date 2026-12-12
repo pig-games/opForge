@@ -3,6 +3,26 @@
 
 //! Source map support for mapping expanded assembler lines back to origin files.
 
+/// Physical source grammar. Independent of instruction and package selection.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceSyntax {
+    #[default]
+    Opforge,
+    Mot,
+}
+
+impl std::str::FromStr for SourceSyntax {
+    type Err = &'static str;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "opforge" => Ok(Self::Opforge),
+            "mot" => Ok(Self::Mot),
+            _ => Err("expected mot or opforge"),
+        }
+    }
+}
+
 /// Internal source operations for structured macro expansion.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum StructuredScopeAction {
@@ -34,6 +54,7 @@ pub enum StructuredValueRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SourceOrigin {
+    pub syntax: SourceSyntax,
     pub file: Option<String>,
     pub line: u32,
     /// Internal scope scaffolding executes but has no physical listing row.
@@ -47,6 +68,7 @@ pub struct SourceOrigin {
 impl SourceOrigin {
     pub fn new(file: Option<String>, line: u32) -> Self {
         Self {
+            syntax: SourceSyntax::default(),
             file,
             line,
             generated: false,
@@ -104,6 +126,7 @@ pub struct SourceMap {
     /// Owned capability; diagnostic-map equality compares origins, not handles.
     pub binary_reader: Option<std::sync::Arc<dyn crate::binary_resource::BinaryResourceReader>>,
     pub preprocess_defines: Vec<String>,
+    pub default_syntax: SourceSyntax,
     pub source_max_depth: usize,
     pub acquired_graph_sites: Option<std::sync::Arc<Vec<AcquiredGraphSite>>>,
 }
@@ -129,6 +152,7 @@ impl SourceMap {
             root_file: None,
             binary_reader: None,
             preprocess_defines: Vec::new(),
+            default_syntax: SourceSyntax::default(),
             source_max_depth: 64,
             acquired_graph_sites: Default::default(),
         }

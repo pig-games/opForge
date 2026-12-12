@@ -344,6 +344,7 @@ impl AsmLine<'_> {
         &mut self,
         line: u32,
         filename: &str,
+        local_only_reason: Option<&str>,
     ) -> Result<(PathBuf, Arc<RuntimeSource>), SourceAcquisitionError> {
         let resources = self
             .source_resources()
@@ -357,12 +358,18 @@ impl AsmLine<'_> {
             .as_ref()
             .ok_or("INCLUDE source resource context unavailable")?;
         let reader = resources.borrow().include_reader()?;
-        let (max_depth, defines) = resources.borrow().source_config();
+        let (max_depth, defines, syntax) = resources.borrow().source_config();
         let target = Path::new(filename);
         if filename.is_empty() || filename.contains('\0') {
             return Err("INCLUDE requires a nonempty filename without NUL".into());
         }
-        let candidates: Vec<_> = if target.is_absolute() {
+        let candidates: Vec<_> = if let Some(reason) = local_only_reason {
+            let local = context.base_dir.join(target);
+            if !reader.is_file(&local) {
+                return Err(format!("{filename}: {reason}").into());
+            }
+            vec![local]
+        } else if target.is_absolute() {
             vec![target.to_path_buf()]
         } else {
             std::iter::once(context.base_dir.join(target))
@@ -423,6 +430,7 @@ impl AsmLine<'_> {
         let text = String::from_utf8(bytes.as_ref().clone())
             .map_err(|_| format!("INCLUDE source is not UTF-8: {}", path.display()))?;
         let mut pp = Preprocessor::with_max_depth(max_depth);
+        pp.default_syntax = syntax;
         pp.defer_all_includes();
         for root in &context.allowed_roots {
             pp.add_include_root(root.clone());

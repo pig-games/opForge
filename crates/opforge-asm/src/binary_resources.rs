@@ -136,10 +136,26 @@ impl BinaryResources {
             .ok_or_else(|| "INCLUDE source provider has no owned reader".into())
     }
 
-    pub(crate) fn source_config(&self) -> (usize, Vec<String>) {
+    pub(crate) fn same_syntax(&self, other: &SourceMap) -> bool {
+        self.source_map.default_syntax == other.default_syntax
+            && self.source_map.origins()[..self.original_line_count]
+                .iter()
+                .map(|o| o.syntax)
+                .eq(other.origins().iter().map(|o| o.syntax))
+    }
+
+    pub(crate) fn line_syntax(&self, line: u32) -> types::source_map::SourceSyntax {
+        self.source_map
+            .origin_for_line(line)
+            .map(|origin| origin.syntax)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn source_config(&self) -> (usize, Vec<String>, types::source_map::SourceSyntax) {
         (
             self.source_map.source_max_depth,
             self.source_map.preprocess_defines.clone(),
+            self.source_map.default_syntax,
         )
     }
 

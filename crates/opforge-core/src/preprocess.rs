@@ -578,6 +578,8 @@ impl<'a> MacroExpander<'a> {
 
 #[derive(Debug)]
 pub struct Preprocessor {
+    pub default_syntax: types::source_map::SourceSyntax,
+    line_syntax: types::source_map::SourceSyntax,
     macros: HashMap<String, MacroDef>,
     cond_state: ConditionalState,
     lines: Vec<String>,
@@ -600,6 +602,8 @@ impl Preprocessor {
 
     pub fn with_max_depth(max_depth: usize) -> Self {
         Self {
+            default_syntax: Default::default(),
+            line_syntax: Default::default(),
             macros: HashMap::new(),
             cond_state: ConditionalState::default(),
             lines: Vec::new(),
@@ -701,15 +705,23 @@ impl Preprocessor {
             }
         };
         let base_dir = dirname(path_text.as_str());
-        for (index, line) in contents.lines().enumerate() {
+        // Each physical file starts afresh, including files acquired during expansion.
+        let mut profile = crate::source_syntax::FileSyntax::new(self.default_syntax);
+        let result = contents.lines().enumerate().try_for_each(|(index, line)| {
             let line_num = index as u32 + 1;
-            if let Err(err) = self.process_line(line, &base_dir, line_num, &path_text, loader) {
-                self.include_stack.pop();
-                return Err(err);
-            }
-        }
+            let source = profile.consume(line).map_err(|message| {
+                PreprocessError::new(message).with_context(
+                    line_num,
+                    Some(1),
+                    line,
+                    Some(&path_text),
+                )
+            })?;
+            self.line_syntax = profile.syntax();
+            self.process_line(source, &base_dir, line_num, &path_text, loader)
+        });
         self.include_stack.pop();
-        Ok(())
+        result
     }
 
     fn include_identity(&self, path: &Path, loader: &dyn PreprocessFileLoader) -> PathBuf {
@@ -959,6 +971,7 @@ impl Preprocessor {
 
     fn push_source_line(&mut self, line: String, base_dir: &str, line_num: u32, file_path: &str) {
         let mut origin = types::source_map::SourceOrigin::new(Some(file_path.into()), line_num);
+        origin.syntax = self.line_syntax;
         origin.binary_context = Some(types::binary_resource::BinaryResourceContext {
             base_dir: PathBuf::from(base_dir),
             allowed_roots: std::iter::once(PathBuf::from(base_dir))
@@ -1040,21 +1053,7 @@ impl Preprocessor {
 
 impl Default for Preprocessor {
     fn default() -> Self {
-        Self {
-            macros: HashMap::new(),
-            cond_state: ConditionalState::default(),
-            lines: Vec::new(),
-            origins: Vec::new(),
-            in_asm_macro: false,
-            runtime_blocks: Vec::new(),
-            conditional_owners: Vec::new(),
-            defer_all_includes: false,
-            runtime_include_seen: false,
-            include_roots: Vec::new(),
-            seen_files: HashSet::new(),
-            include_stack: Vec::new(),
-            max_depth: 64,
-        }
+        Self::with_max_depth(64)
     }
 }
 
@@ -1176,6 +1175,7 @@ pub(crate) fn normalize_incbin_filename(line: &str) -> Option<String> {
 fn dirname(path: &str) -> String {
     Path::new(path)
         .parent()
+        .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| ".".to_string())
 }

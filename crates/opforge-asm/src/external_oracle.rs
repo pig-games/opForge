@@ -1023,6 +1023,7 @@ fn run_opforge_fixture(
         defines: &[],
         include_paths: &[],
         module_paths: &[],
+        syntax: Default::default(),
         pp_macro_depth: 64,
         cpu_override: Some(fixture.cpu.as_str()),
         default_cpu: default_cpu(),

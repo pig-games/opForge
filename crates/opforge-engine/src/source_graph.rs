@@ -67,6 +67,7 @@ struct ModuleLoadContext<'a> {
     include_roots: &'a [PathBuf],
     dependency_files: &'a mut HashSet<PathBuf>,
     pp_macro_depth: usize,
+    syntax: types::source_map::SourceSyntax,
     source_provider: &'a dyn SourceProvider,
     acquired: &'a asm::engine::AcquiredModuleGraph,
     siblings: &'a HashMap<String, Vec<ModuleUseRef>>,
@@ -1177,6 +1178,7 @@ fn load_module_recursive(
                 ctx.defines,
                 ctx.include_roots,
                 ctx.pp_macro_depth,
+                ctx.syntax,
                 ctx.source_provider,
             )?;
         for path in dependency_files {
@@ -1339,6 +1341,7 @@ pub fn load_module_graph_with_provider(
         include_roots,
         module_roots,
         pp_macro_depth,
+        Default::default(),
         source_provider,
         &asm::engine::AcquiredModuleGraph::default(),
         false,
@@ -1352,6 +1355,7 @@ pub(crate) fn load_module_graph_contextual(
     include_roots: &[PathBuf],
     module_roots: &[PathBuf],
     pp_macro_depth: usize,
+    syntax: types::source_map::SourceSyntax,
     source_provider: &dyn SourceProvider,
     acquired: &asm::engine::AcquiredModuleGraph,
     defer_missing: bool,
@@ -1534,6 +1538,7 @@ pub(crate) fn load_module_graph_contextual(
         include_roots,
         dependency_files: &mut dependency_files,
         pp_macro_depth,
+        syntax,
         source_provider,
         acquired,
         siblings: &siblings,
@@ -1633,9 +1638,9 @@ pub(crate) fn load_module_graph_contextual(
         if expanded
             .iter()
             .any(|line| AsmMacroProcessor::needs_active_source(line))
-            || expanded_origins
-                .iter()
-                .any(|origin| origin.structured_scope().is_some())
+            || expanded_origins.iter().any(|origin| {
+                origin.structured_scope().is_some() || origin.syntax != Default::default()
+            })
         {
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }
@@ -1734,6 +1739,7 @@ pub(crate) fn load_module_graph_contextual(
     source_map.source_files = std::sync::Arc::new(source_files);
     source_map.binary_reader = source_provider.owned_binary_reader();
     source_map.preprocess_defines = defines.to_vec();
+    source_map.default_syntax = syntax;
     source_map.source_max_depth = pp_macro_depth;
     Ok(ModuleGraphResult {
         lines: combined,

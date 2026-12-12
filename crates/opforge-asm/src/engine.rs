@@ -1217,6 +1217,16 @@ qualified_share={:.2}%",
     }
 
     pub fn set_source_resources(&mut self, source_map: types::source_map::SourceMap) {
+        // Prepared lines otherwise compare source text alone. A new profile can
+        // change acquisition even when every physical line remains identical.
+        if self
+            .binary_resources
+            .as_ref()
+            .is_some_and(|old| !old.borrow().same_syntax(&source_map))
+        {
+            self.prepared_source = None;
+            self.runtime_parse_cache.borrow_mut().clear();
+        }
         self.binary_resources = Some(Rc::new(std::cell::RefCell::new(
             crate::binary_resources::BinaryResources::new(source_map),
         )));

@@ -276,6 +276,23 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
             let include_target = opcore::preprocess::parse_include_target_from_source_line(src);
+            let mut local_include = None;
+            if directive.is_none() && !asm_line.cond_stack.skipping() {
+                if let Some(adapter) = asm_line.source_adapter(line_num) {
+                    match adapter(src) {
+                        Ok(Some(edit)) => local_include = edit.local_include,
+                        Ok(None) => {}
+                        Err(message) => {
+                            emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
+                            idx += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let include_target = include_target
+                .as_deref()
+                .or_else(|| local_include.map(|(path, _)| path));
             if include_target.is_some()
                 || opcore::macro_processor::MacroProcessor::is_structured_splice(src)
             {
@@ -311,7 +328,11 @@ fn execute_lines_with_base<C: RepetitionPass>(
             if !asm_line.cond_stack.skipping() {
                 let expanded = if let Some(filename) = include_target {
                     asm_line
-                        .acquire_include(line_num, &filename)
+                        .acquire_include(
+                            line_num,
+                            filename,
+                            local_include.map(|(_, reason)| reason),
+                        )
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line

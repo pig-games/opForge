@@ -66,6 +66,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use types::source_map::SourceMap;
+pub use types::source_map::SourceSyntax;
 use types::symbol::SymbolVisibility;
 
 use crate::asm::{BinOutputSpec, DependencyOutputPolicy, LabelOutputFormat, OutputFormat};
@@ -81,7 +82,7 @@ use crate::lockstep::ExecutionMode;
 pub mod diagnostics {
     pub use ::asm::error::{
         build_context_lines, build_context_lines_with_range, AsmError, AsmErrorKind, AsmRunError,
-        AsmRunReport, Diagnostic, Severity,
+        AsmRunReport, Diagnostic, Fixit, Severity,
     };
 }
 
@@ -381,6 +382,7 @@ pub mod opcore {
     pub use ::opcore::services::{
         parse_expression, parse_expression_tokens, tokenize_line, TokenizedLine,
     };
+    pub use ::opcore::source_syntax::FileSyntax;
     pub use ::opcore::text_utils::split_comment;
     pub use ::opcore::tokenizer::{Span, Token, TokenKind, TokenizeError, Tokenizer};
     pub use ::opcore::{CoreError, CoreErrorKind, LineParseError, ModuleItemError};
@@ -1059,6 +1061,7 @@ pub struct OwnedSourceOptions {
     pub defines: Vec<String>,
     pub include_paths: Vec<PathBuf>,
     pub module_paths: Vec<PathBuf>,
+    pub syntax: SourceSyntax,
     pub pp_macro_depth: usize,
     pub source_provider: Option<Arc<dyn SourceProvider>>,
 }
@@ -1070,6 +1073,7 @@ impl Default for OwnedSourceOptions {
             defines: Vec::new(),
             include_paths: Vec::new(),
             module_paths: Vec::new(),
+            syntax: Default::default(),
             pp_macro_depth: 32,
             source_provider: None,
         }
@@ -1196,6 +1200,7 @@ impl OwnedAssemblerConfig {
             defines: &self.source.defines,
             include_paths: &self.source.include_paths,
             module_paths: &self.source.module_paths,
+            syntax: self.source.syntax,
             pp_macro_depth: self.source.pp_macro_depth,
             cpu_override: self.execution.cpu_override.as_deref(),
             max_loop_iterations: self.execution.max_loop_iterations,
@@ -1794,6 +1799,7 @@ struct PublicPrepareRequest<'a> {
     defines: &'a [String],
     include_paths: &'a [PathBuf],
     module_paths: &'a [PathBuf],
+    syntax: SourceSyntax,
     pp_macro_depth: usize,
     cpu_override: Option<&'a str>,
     max_loop_iterations: u32,
@@ -1855,6 +1861,7 @@ fn prepare_public_assembly<'a>(
         defines: request.defines,
         include_roots: &effective.include_roots,
         module_paths: request.module_paths,
+        syntax: request.syntax,
         pp_macro_depth: request.pp_macro_depth,
         registry: engine::build_default_asm_registry(),
         cpu_override: request.cpu_override,
@@ -2046,6 +2053,7 @@ pub struct PrepareOptions<'a> {
     pub defines: &'a [String],
     pub include_paths: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
+    pub syntax: SourceSyntax,
     pub pp_macro_depth: usize,
     pub cpu_override: Option<&'a str>,
     pub max_loop_iterations: u32,
@@ -2061,6 +2069,7 @@ impl<'a> Default for PrepareOptions<'a> {
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             cpu_override: None,
             max_loop_iterations: 1000,
@@ -2093,6 +2102,7 @@ pub struct AssembleOptions<'a> {
     pub defines: &'a [String],
     pub include_paths: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
+    pub syntax: SourceSyntax,
     pub pp_macro_depth: usize,
     pub cpu_override: Option<&'a str>,
     pub max_loop_iterations: u32,
@@ -2129,6 +2139,7 @@ impl<'a> Default for AssembleOptions<'a> {
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             cpu_override: None,
             max_loop_iterations: 1000,
@@ -2175,6 +2186,7 @@ pub struct SourceOptions<'a> {
     pub defines: &'a [String],
     pub include_paths: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
+    pub syntax: SourceSyntax,
     pub pp_macro_depth: usize,
     pub source_provider: Option<&'a dyn SourceProvider>,
 }
@@ -2186,6 +2198,7 @@ impl<'a> Default for SourceOptions<'a> {
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             source_provider: None,
         }
@@ -2322,6 +2335,7 @@ impl<'a> From<AssembleOptions<'a>> for AssemblerConfig<'a> {
                 defines: options.defines,
                 include_paths: options.include_paths,
                 module_paths: options.module_paths,
+                syntax: options.syntax,
                 pp_macro_depth: options.pp_macro_depth,
                 source_provider: options.source_provider,
             },
@@ -2369,6 +2383,7 @@ impl<'a> From<AssemblerConfig<'a>> for AssembleOptions<'a> {
             defines: config.source.defines,
             include_paths: config.source.include_paths,
             module_paths: config.source.module_paths,
+            syntax: config.source.syntax,
             pp_macro_depth: config.source.pp_macro_depth,
             cpu_override: config.execution.cpu_override,
             max_loop_iterations: config.execution.max_loop_iterations,
@@ -2455,6 +2470,12 @@ impl<'a> AssemblerBuilder<'a> {
     /// Use this when module resolution must follow host-owned search roots.
     pub fn module_paths(mut self, module_paths: &'a [PathBuf]) -> Self {
         SharedBuilderMut::new(&mut self.config).module_paths(module_paths);
+        self
+    }
+
+    /// Sets the default grammar for each physical source file.
+    pub fn source_syntax(mut self, syntax: SourceSyntax) -> Self {
+        self.config.source.syntax = syntax;
         self
     }
 
@@ -2787,6 +2808,12 @@ impl AssemblerSessionBuilder {
     /// Use this when module resolution must follow host-owned search roots.
     pub fn module_paths(mut self, module_paths: impl Into<Vec<PathBuf>>) -> Self {
         SharedBuilderMut::new(&mut self.config).module_paths(module_paths.into());
+        self
+    }
+
+    /// Sets the default grammar for each physical source file.
+    pub fn source_syntax(mut self, syntax: SourceSyntax) -> Self {
+        self.config.source.syntax = syntax;
         self
     }
 
@@ -3264,6 +3291,7 @@ impl<'a> Assembler<'a> {
             defines: self.config.source.defines,
             include_paths: self.config.source.include_paths,
             module_paths: self.config.source.module_paths,
+            syntax: self.config.source.syntax,
             pp_macro_depth: self.config.source.pp_macro_depth,
             cpu_override: self.config.execution.cpu_override,
             max_loop_iterations: self.config.execution.max_loop_iterations,
@@ -3357,6 +3385,7 @@ impl AssemblerSession {
                 defines: borrowed.defines,
                 include_paths: borrowed.include_paths,
                 module_paths: borrowed.module_paths,
+                syntax: borrowed.syntax,
                 pp_macro_depth: borrowed.pp_macro_depth,
                 cpu_override: borrowed.cpu_override,
                 max_loop_iterations: borrowed.max_loop_iterations,
@@ -3563,6 +3592,7 @@ pub fn prepare<'a>(
                 defines: options.defines,
                 include_paths: options.include_paths,
                 module_paths: options.module_paths,
+                syntax: options.syntax,
                 pp_macro_depth: options.pp_macro_depth,
                 source_provider: options.source_provider,
             },
@@ -3591,6 +3621,7 @@ fn assemble_raw(
         defines: options.defines,
         include_paths: options.include_paths,
         module_paths: options.module_paths,
+        syntax: options.syntax,
         pp_macro_depth: options.pp_macro_depth,
         cpu_override: options.cpu_override,
         default_cpu: engine::default_cpu(),

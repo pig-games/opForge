@@ -18,6 +18,7 @@ fn assemble_with_depth(
         defines,
         include_roots: &[PathBuf::from("/virtual")],
         module_paths: &[],
+        syntax: Default::default(),
         pp_macro_depth: depth,
         registry: build_default_asm_registry(),
         cpu_override: None,
@@ -445,4 +446,47 @@ fn active_include_diagnostics_retain_physical_context_from_owned_source() {
         .expect("include diagnostic");
     assert_eq!(diagnostic.line, 3);
     assert_eq!(diagnostic.source.as_deref(), Some(".bogus ; leaf sentinel"));
+}
+
+#[test]
+fn warm_assembler_rejects_reuse_after_only_syntax_changes() {
+    use types::source_map::SourceSyntax::{Mot, Opforge};
+    let files = MemorySourceProvider::default()
+        .with_file("/virtual/main.asm", ".cpu 68000\n    INCLUDE \"leaf.i\"\n")
+        .with_file("/virtual/leaf.i", "    .byte 7\n");
+    let mut assembler = Assembler::new();
+    assembler.root_metadata.root_module_id = Some("main".into());
+    let mut previous = None;
+    for syntax in [Mot, Mot, Opforge, Mot] {
+        let prepared = prepare_assembly_session(AssemblyPreparationRequest {
+            root_path: Path::new("/virtual/main.asm"),
+            defines: &[],
+            include_roots: &[PathBuf::from("/virtual")],
+            module_paths: &[],
+            syntax,
+            pp_macro_depth: 32,
+            registry: build_default_asm_registry(),
+            cpu_override: None,
+            default_cpu: default_cpu(),
+            max_loop_iterations: 1000,
+            source_provider: Some(&files),
+        })
+        .unwrap();
+        let lines = prepared.expanded_lines;
+        if let Some(old) = previous.as_ref() {
+            assert_eq!(old, &lines);
+        }
+        // Each pass-one registers modules anew. Preserve the assembler and
+        // its prepared lines, but start a fresh symbol table for this build.
+        assembler.symbols = types::symbol::SymbolTable::new();
+        assembler.module_template_seeds = prepared.module_template_seeds;
+        assembler.set_source_resources(prepared.source_map);
+        assert_eq!(
+            assembler.pass1(&lines).errors == 0,
+            syntax == Mot,
+            "{:?}",
+            assembler.diagnostics
+        );
+        previous = Some(lines);
+    }
 }

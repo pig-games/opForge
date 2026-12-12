@@ -15,6 +15,7 @@ pub mod parser;
 pub mod preprocess;
 pub mod scope;
 pub mod services;
+pub mod source_syntax;
 pub mod struct_table;
 pub mod text_utils;
 pub mod tokenizer;

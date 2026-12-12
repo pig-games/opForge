@@ -27,6 +27,16 @@ const FAMILY_REGISTER_IDS: &[&str] = &[
 pub struct Motorola68000FamilyModule;
 
 impl FamilyModule for Motorola68000FamilyModule {
+    fn source_adapter(
+        &self,
+        syntax: types::source_map::SourceSyntax,
+    ) -> Option<registry::registry::SourceAdapter> {
+        match syntax {
+            types::source_map::SourceSyntax::Mot => Some(super::mot::scan),
+            _ => None,
+        }
+    }
+
     fn family_id(&self) -> CpuFamily {
         FAMILY_ID
     }

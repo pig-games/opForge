@@ -1,0 +1,34 @@
+include	.include	Only simple existing relative includes are supported; Amiga assigns and include search paths require manual migration
+dc.b	.byte	Only unsigned decimal or hexadecimal byte literals without internal whitespace are supported
+ds	-	DS storage and BSS semantics require manual migration
+ds.b	-	DS storage and BSS semantics require manual migration
+ds.w	-	DS storage and BSS semantics require manual migration
+ds.l	-	DS storage and BSS semantics require manual migration
+dcb	-	DCB repetition and storage semantics require manual migration
+dcb.b	-	DCB repetition and storage semantics require manual migration
+dcb.w	-	DCB repetition and storage semantics require manual migration
+dcb.l	-	DCB repetition and storage semantics require manual migration
+dc.w	-	Word alignment and Devpac -devpac semantics require manual migration
+dc.l	-	Long alignment and Devpac -devpac semantics require manual migration
+even	-	Alignment and Devpac -devpac semantics require manual migration
+cnop	-	Alignment and Devpac -devpac semantics require manual migration
+section	-	SECTION and Chip memory semantics require manual migration
+chip	-	SECTION and Chip memory semantics require manual migration
+bss	-	DS storage and BSS semantics require manual migration
+xdef	-	XDEF symbol export semantics require manual migration
+xref	-	XREF symbol import semantics require manual migration
+macro	-	Macros and conditionals require manual migration
+endm	-	Macros and conditionals require manual migration
+if	-	Macros and conditionals require manual migration
+ifd	-	Macros and conditionals require manual migration
+ifnd	-	Macros and conditionals require manual migration
+ifeq	-	Macros and conditionals require manual migration
+ifne	-	Macros and conditionals require manual migration
+else	-	Macros and conditionals require manual migration
+endc	-	Macros and conditionals require manual migration
+endif	-	Macros and conditionals require manual migration
+@ambiguous	-	Column-one statements and '*' syntax are ambiguous; use an explicit colon label or manual migration
+@path	-	Amiga assigns, include search paths, escapes and nonlocal includes require manual migration
+@byte	-	Only unsigned decimal or hexadecimal byte literals in 0..255 without internal whitespace are supported
+@unsupported	-	Statement is outside the safe conversion subset; manual migration required
+@encoding	-	Source is not UTF-8; preserve its encoding and migrate manually

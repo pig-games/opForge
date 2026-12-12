@@ -352,6 +352,7 @@ pub fn expand_source_file_with_dependencies_with_provider(
         defines,
         include_roots,
         pp_macro_depth,
+        Default::default(),
         source_provider,
     )
     .map(|(lines, files, _)| (lines, files))
@@ -368,9 +369,11 @@ pub(crate) fn expand_source_file_with_context(
     defines: &[String],
     include_roots: &[PathBuf],
     pp_macro_depth: usize,
+    syntax: types::source_map::SourceSyntax,
     source_provider: &dyn SourceProvider,
 ) -> Result<ExpandedSourceFile, AsmRunError> {
     let mut pp = Preprocessor::with_max_depth(pp_macro_depth);
+    pp.default_syntax = syntax;
     if let Some(parent) = path.parent() {
         pp.add_include_root(parent.to_path_buf());
     }
@@ -1089,6 +1092,7 @@ pub struct AssemblyPreparationRequest<'a> {
     pub defines: &'a [String],
     pub include_roots: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
+    pub syntax: types::source_map::SourceSyntax,
     pub pp_macro_depth: usize,
     pub registry: AsmRegistry,
     pub cpu_override: Option<&'a str>,
@@ -1104,6 +1108,7 @@ pub struct AssemblyExecutionRequest<'a> {
     pub defines: &'a [String],
     pub include_paths: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
+    pub syntax: types::source_map::SourceSyntax,
     pub pp_macro_depth: usize,
     pub cpu_override: Option<&'a str>,
     pub default_cpu: CpuType,
@@ -1356,6 +1361,7 @@ pub fn prepare_assembly_session(
         request.defines,
         request.include_roots,
         request.pp_macro_depth,
+        request.syntax,
         source_provider,
     )?;
     phase_profile::record_direct(
@@ -1389,6 +1395,7 @@ pub fn prepare_assembly_session(
             request.include_roots,
             request.module_paths,
             request.pp_macro_depth,
+            request.syntax,
             source_provider,
             acquired,
             true,
@@ -1712,6 +1719,7 @@ fn run_assembly_once(
         defines: request.defines,
         include_roots: &effective_include_paths,
         module_paths: request.module_paths,
+        syntax: request.syntax,
         pp_macro_depth: request.pp_macro_depth,
         registry: build_default_asm_registry(),
         cpu_override: request.cpu_override,
@@ -1762,6 +1770,7 @@ pub fn run_prepared_assembly(
     let output_sink: &dyn OutputSink = request.output_sink.unwrap_or(&fs_output_sink);
     let mut registry_guard = request.registry.lock().expect("prepared registry lock");
     let prepared_registry = std::mem::replace(&mut *registry_guard, AsmRegistry::new());
+    let syntax = request.source_map.default_syntax;
     let result = run_assembly_with_prepared(
         PreparedAssemblyRuntime {
             cpu: request.cpu,
@@ -1783,6 +1792,7 @@ pub fn run_prepared_assembly(
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax,
             pp_macro_depth: 0,
             cpu_override: None,
             default_cpu: request.cpu,
@@ -4023,6 +4033,7 @@ mod tests {
             defines: &[],
             include_roots: &include_roots,
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: None,
@@ -4064,6 +4075,7 @@ mod tests {
             defines: &[],
             include_roots: &include_roots,
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: None,
@@ -4102,6 +4114,7 @@ mod tests {
             defines: &[],
             include_roots: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: Some("m6502"),
@@ -4146,6 +4159,7 @@ mod tests {
                 defines: &[],
                 include_paths: &[],
                 module_paths: &[],
+                syntax: Default::default(),
                 pp_macro_depth: 32,
                 cpu_override: None,
                 default_cpu: CpuType::new("8085"),
@@ -4240,6 +4254,7 @@ mod tests {
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             cpu_override: None,
             default_cpu: CpuType::new("8085"),
@@ -4289,6 +4304,7 @@ mod tests {
             defines: &[],
             include_paths: &[],
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             cpu_override: Some("68000"),
             default_cpu: CpuType::new("8085"),
@@ -4350,6 +4366,7 @@ mod tests {
             defines: &[],
             include_roots: &include_roots,
             module_paths: &[],
+            syntax: Default::default(),
             pp_macro_depth: 32,
             registry,
             cpu_override: None,

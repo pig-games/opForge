@@ -250,6 +250,12 @@ pub struct Cli {
         long_help = "Select initial CPU profile before parsing source directives. In-source .cpu directives can still override later."
     )]
     pub cpu: Option<String>,
+    /// Default physical source syntax. A file header can override it.
+    #[arg(long, value_name = "mot|opforge")]
+    pub syntax: Option<api::SourceSyntax>,
+    /// Ignore opForge configuration environment variables.
+    #[arg(long)]
+    pub no_env: bool,
     #[arg(
         long = "opasm-package",
         value_name = "FILE",
@@ -922,38 +928,61 @@ pub fn validate_cli(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     }
 }
 
+/// Configuration access is disabled before reading or validating any value.
+struct ConfigEnvironment {
+    enabled: bool,
+}
+
+impl ConfigEnvironment {
+    fn read<T: Default>(
+        &self,
+        name: &str,
+        parse: impl FnOnce(&str) -> Result<T, AsmRunError>,
+    ) -> Result<T, AsmRunError> {
+        if self.enabled {
+            parse(name)
+        } else {
+            Ok(T::default())
+        }
+    }
+}
+
 fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
-    let env_cpu = parse_env_string("OPFORGE_CPU")?;
-    let env_include_paths = parse_env_path_list("OPFORGE_INCLUDE_PATHS")?;
-    let env_module_paths = parse_env_path_list("OPFORGE_MODULE_PATHS")?;
-    let env_input_asm_exts = parse_env_csv_list("OPFORGE_INPUT_ASM_EXTS")?;
-    let env_input_inc_exts = parse_env_csv_list("OPFORGE_INPUT_INC_EXTS")?;
-    let env_defines = parse_env_csv_list("OPFORGE_DEFINES")?;
+    let environment = ConfigEnvironment {
+        enabled: !cli.no_env,
+    };
+    let env_cpu = environment.read("OPFORGE_CPU", parse_env_string)?;
+    let env_include_paths = environment.read("OPFORGE_INCLUDE_PATHS", parse_env_path_list)?;
+    let env_module_paths = environment.read("OPFORGE_MODULE_PATHS", parse_env_path_list)?;
+    let env_input_asm_exts = environment.read("OPFORGE_INPUT_ASM_EXTS", parse_env_csv_list)?;
+    let env_input_inc_exts = environment.read("OPFORGE_INPUT_INC_EXTS", parse_env_csv_list)?;
+    let env_defines = environment.read("OPFORGE_DEFINES", parse_env_csv_list)?;
 
-    let env_quiet = parse_env_bool("OPFORGE_QUIET")?;
-    let env_no_warn = parse_env_bool("OPFORGE_NO_WARN")?;
-    let env_warn_all = parse_env_bool("OPFORGE_WALL")?;
-    let env_warn_error = parse_env_bool("OPFORGE_WERROR")?;
+    let env_quiet = environment.read("OPFORGE_QUIET", parse_env_bool)?;
+    let env_no_warn = environment.read("OPFORGE_NO_WARN", parse_env_bool)?;
+    let env_warn_all = environment.read("OPFORGE_WALL", parse_env_bool)?;
+    let env_warn_error = environment.read("OPFORGE_WERROR", parse_env_bool)?;
 
-    let env_error_file = parse_env_path("OPFORGE_ERROR_FILE")?;
-    let env_error_append = parse_env_bool("OPFORGE_ERROR_APPEND")?;
-    let env_no_error = parse_env_bool("OPFORGE_NO_ERROR")?;
+    let env_error_file = environment.read("OPFORGE_ERROR_FILE", parse_env_path)?;
+    let env_error_append = environment.read("OPFORGE_ERROR_APPEND", parse_env_bool)?;
+    let env_no_error = environment.read("OPFORGE_NO_ERROR", parse_env_bool)?;
 
-    let env_dependencies_file = parse_env_path("OPFORGE_DEPENDENCIES_FILE")?;
-    let env_dependencies_append = parse_env_bool("OPFORGE_DEPENDENCIES_APPEND")?;
-    let env_make_phony = parse_env_bool("OPFORGE_MAKE_PHONY")?;
+    let env_dependencies_file = environment.read("OPFORGE_DEPENDENCIES_FILE", parse_env_path)?;
+    let env_dependencies_append =
+        environment.read("OPFORGE_DEPENDENCIES_APPEND", parse_env_bool)?;
+    let env_make_phony = environment.read("OPFORGE_MAKE_PHONY", parse_env_bool)?;
 
-    let env_labels_file = parse_env_path("OPFORGE_LABELS_FILE")?;
-    let env_labels_format = parse_env_string("OPFORGE_LABELS_FORMAT")?;
+    let env_labels_file = environment.read("OPFORGE_LABELS_FILE", parse_env_path)?;
+    let env_labels_format = environment.read("OPFORGE_LABELS_FORMAT", parse_env_string)?;
 
-    let env_tab_size = parse_env_usize("OPFORGE_TAB_SIZE")?;
-    let env_line_numbers = parse_env_bool("OPFORGE_LINE_NUMBERS")?;
-    let env_verbose_list = parse_env_bool("OPFORGE_VERBOSE_LIST")?;
-    let env_cond_debug = parse_env_bool("OPFORGE_COND_DEBUG")?;
+    let env_tab_size = environment.read("OPFORGE_TAB_SIZE", parse_env_usize)?;
+    let env_line_numbers = environment.read("OPFORGE_LINE_NUMBERS", parse_env_bool)?;
+    let env_verbose_list = environment.read("OPFORGE_VERBOSE_LIST", parse_env_bool)?;
+    let env_cond_debug = environment.read("OPFORGE_COND_DEBUG", parse_env_bool)?;
 
-    let env_fill_byte = parse_env_string("OPFORGE_FILL_BYTE")?;
-    let env_pp_macro_depth = parse_env_usize("OPFORGE_PP_MACRO_DEPTH")?;
-    let env_max_loop_iterations = parse_env_u32("OPFORGE_MAX_LOOP_ITERATIONS")?;
+    let env_fill_byte = environment.read("OPFORGE_FILL_BYTE", parse_env_string)?;
+    let env_pp_macro_depth = environment.read("OPFORGE_PP_MACRO_DEPTH", parse_env_usize)?;
+    let env_max_loop_iterations = environment.read("OPFORGE_MAX_LOOP_ITERATIONS", parse_env_u32)?;
 
     let mut effective_asm_exts = env_input_asm_exts;
     effective_asm_exts.extend(cli.input_asm_exts.clone());
@@ -965,14 +994,34 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     let mut effective_module_paths = env_module_paths;
     effective_module_paths.extend(cli.module_paths.clone());
 
-    let mut effective_defines = env_defines;
+    let mut effective_defines: Vec<String> = env_defines
+        .into_iter()
+        .filter(|definition| {
+            let name = definition.split('=').next().unwrap_or(definition);
+            !cli.defines.iter().any(|explicit| {
+                explicit
+                    .split('=')
+                    .next()
+                    .is_some_and(|explicit_name| explicit_name.eq_ignore_ascii_case(name))
+            })
+        })
+        .collect();
     effective_defines.extend(cli.defines.clone());
 
     let effective_cpu = cli.cpu.clone().or(env_cpu);
+    let effective_syntax = match cli.syntax {
+        Some(syntax) => syntax,
+        None => match environment.read("OPFORGE_SYNTAX", parse_env_string)? {
+            Some(value) => value.parse().map_err(|error| {
+                cli_error(format!("Invalid OPFORGE_SYNTAX value: {value}. {error}"))
+            })?,
+            None => api::SourceSyntax::default(),
+        },
+    };
     let effective_opasm_package = match cli.validated_explicit_package_path()? {
         Some(path) => Some(path.to_path_buf()),
         None => {
-            let package = parse_env_path("OPFORGE_OPASM_PACKAGE")?;
+            let package = environment.read("OPFORGE_OPASM_PACKAGE", parse_env_path)?;
             if let Some(path) = &package {
                 validate_package_file(path)?;
             }
@@ -1241,6 +1290,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             labels_file: None,
             label_output_format: LabelOutputFormat::Default,
             dependency_output: None,
+            syntax: effective_syntax,
             pp_macro_depth: effective_pp_macro_depth,
             max_loop_iterations: effective_max_loop_iterations,
             formatter: formatter_mode.map(|mode| FormatterOptions {
@@ -1505,6 +1555,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
                 make_phony: effective_make_phony,
             }
         }),
+        syntax: effective_syntax,
         pp_macro_depth: effective_pp_macro_depth,
         max_loop_iterations: effective_max_loop_iterations,
         formatter: None,
@@ -1514,6 +1565,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
 /// Validated CLI configuration.
 #[derive(Debug)]
 pub struct CliConfig {
+    pub syntax: api::SourceSyntax,
     pub input_paths: Vec<PathBuf>,
     pub input_extensions: InputExtensionPolicy,
     pub cpu_override: Option<String>,
@@ -2440,6 +2492,7 @@ mod tests {
             labels_file: None,
             label_output_format: LabelOutputFormat::default(),
             dependency_output: None,
+            syntax: Default::default(),
             pp_macro_depth: 32,
             max_loop_iterations: 10_000,
             formatter: None,

@@ -165,7 +165,35 @@ pub trait CpuValidator: Send + Sync {
     }
 }
 
+/// A verified token edit in the original line. Byte offsets are UTF-8 boundaries.
+pub struct SourceRewrite<'a> {
+    pub token: std::ops::Range<usize>,
+    pub replacement: &'static str,
+    /// Local-only source dependency and the diagnostic if it cannot be verified.
+    pub local_include: Option<(&'a str, &'static str)>,
+}
+
+impl SourceRewrite<'_> {
+    /// Build a physical-line fix-it after verifying any local dependency.
+    pub fn fixit(&self, file: Option<String>, line: u32) -> types::diagnostics::Fixit {
+        types::diagnostics::Fixit {
+            file,
+            line,
+            col_start: Some(self.token.start + 1),
+            col_end: Some(self.token.end + 1),
+            replacement: self.replacement.into(),
+            applicability: "machine-applicable".into(),
+        }
+    }
+}
+
+pub type SourceAdapter = fn(&str) -> Result<Option<SourceRewrite<'_>>, &'static str>;
+
 pub trait FamilyModule: Send + Sync {
+    /// File notation is separate from the selected instruction dialect.
+    fn source_adapter(&self, _syntax: types::source_map::SourceSyntax) -> Option<SourceAdapter> {
+        None
+    }
     fn family_id(&self) -> CpuFamily;
     fn family_cpu_id(&self) -> Option<CpuType> {
         None
@@ -408,6 +436,16 @@ impl AsmRegistry {
         let mut cpus: Vec<CpuType> = self.cpus.keys().copied().collect();
         cpus.sort_by_key(|cpu| cpu.as_str());
         cpus
+    }
+
+    pub fn source_adapter(
+        &self,
+        cpu: CpuType,
+        syntax: types::source_map::SourceSyntax,
+    ) -> Option<SourceAdapter> {
+        self.families
+            .get(&self.cpu_family_id(cpu)?)?
+            .source_adapter(syntax)
     }
 
     pub fn canonical_dialect_for_family(&self, family: CpuFamily) -> Option<&'static str> {

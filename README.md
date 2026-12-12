@@ -81,6 +81,7 @@ Detailed documentation:
 
 - [Code guide and course](documentation/code-guide/README.md): understand the current Rust and native implementation through source maps and short guided lessons
 - [opForge Reference Manual](documentation/opForge-reference-manual.md): assembler syntax, directives, expressions, formatter behavior, and CLI semantics
+- [AmigaGuide edition](documentation/opForge.guide) for MultiView on AmigaOS
 - [libopforge Developer Guide](documentation/libopforge-developer-guide.md): public Rust embedding surface, workspace layering, preview API boundary, and host integration guidance
 - [Embedding Cookbook](documentation/libopforge-embedding-cookbook.md): embedding recipes for borrowed, owned, in-memory, and prepared-session hosts
 - [Execution Modes and Lockstep Guide](documentation/libopforge-execution-modes-and-lockstep-guide.md): `Rust`, `Vm`, and `Lockstep` execution choices plus parity workflows
@@ -110,6 +111,8 @@ For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
 with LhA and double-click **Install-opForge** in the extracted drawer.
 Choose an install drawer for opForge and its CPU support files. The
 installer places the matching runtime library in `LIBS:`.
+Open `documentation/opForge.guide` in MultiView to browse the reference
+manual by directive, CLI option or CPU family.
 
 ## Quick Start
 

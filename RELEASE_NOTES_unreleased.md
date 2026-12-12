@@ -8,6 +8,9 @@
   builds provide downloadable Actions artifacts.
 - Desktop and Native release archives include the reference manual in
   PDF and Markdown under `documentation/`.
+- The AmigaOS installer also includes `documentation/opForge.guide`.
+  Double-click the book icon to browse the manual and alphabetical index
+  in MultiView.
 - Native AmigaOS builds ship as an `.lha` archive with a SHA-256 checksum.
   The Workbench installer asks for a destination drawer and installs the
   matching runtime library in `LIBS:`. Run `make build-amigaos-package` to

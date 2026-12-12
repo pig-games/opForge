@@ -30,9 +30,15 @@ build-ffi:
 build-ffi-release:
 	cargo build -p ffi --profile release-ffi --locked --lib
 
-.PHONY: build-amigaos-package
-build-amigaos-package:
+.PHONY: build-amigaos-package manual-guide check-manual-guide
+build-amigaos-package: check-manual-guide
 	python3 scripts/workflow/build_amigaos_package.py
+
+manual-guide:
+	python3 scripts/workflow/build_amigaguide.py
+
+check-manual-guide:
+	python3 scripts/workflow/build_amigaguide.py --check
 
 test-ffi-packaging: build-ffi-release
 	@if [ -f target/release-ffi/libopforge.dylib ] || [ -f target/release-ffi/libopforge.so ] || [ -f target/release-ffi/opforge.dll ]; then \

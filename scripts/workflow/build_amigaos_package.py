@@ -18,6 +18,8 @@ DOCUMENTS = (
     "LICENSE",
     "documentation/opForge-reference-manual.md",
     "documentation/opForge-reference-manual.pdf",
+    "documentation/opForge.guide",
+    "documentation/opForge.guide.info",
 )
 
 # Use the same Java archiver as release CI without installing Debian packages.

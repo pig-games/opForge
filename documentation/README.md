@@ -9,6 +9,7 @@
 
 - [Project overview and setup](../README.md)
 - [Language and assembler reference](opForge-reference-manual.md)
+- [AmigaGuide reference manual](opForge.guide) and [Workbench icon](opForge.guide.info) · [Reading and regenerating the guide](../native/README.md#read-the-reference-manual)
 - [Examples](../examples/)
 - [Native implementation and usage](../native/README.md)
 - [Inspect and exercise native stored modules in Rust](architecture/native-stored-module-rust.md)

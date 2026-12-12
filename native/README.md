@@ -15,7 +15,8 @@ same modules by adding their directory as a module root.
 From the repository root, run `make build-amigaos-package`. It builds the
 release executable and matching library, checks the CPU files listed in
 `manifest.json`, and includes the Workbench installer and icon, README,
-license and both reference manuals. It extracts the LHA into a fresh
+license and the reference manual in AmigaGuide, Markdown and PDF.
+It extracts the LHA into a fresh
 directory and compares every file with the staged drawer before writing
 `dist/opforge-local-amigaos-m68k.lha` and `dist/SHA256SUMS-amigaos-m68k.txt`.
 
@@ -67,6 +68,21 @@ If your Installer is stored elsewhere, use its path from the Shell or set
 the icon's Default Tool to that path.
 A manual verify-only workflow run makes the archive and its SHA-256 checksum available
 under the run's Actions artifacts.
+
+## Read the reference manual
+
+In the installed `documentation` drawer, double-click **opForge.guide**.
+The book icon uses `SYS:Utilities/MultiView`. From the install drawer you
+can also run `MultiView documentation/opForge.guide`. Use the start page
+for direct links to installation, CLI options and directives. The Index
+button opens the alphabetical lookup. Repository paths and web addresses
+are shown as text so the manual works offline.
+
+The [AmigaGuide edition](../documentation/opForge.guide) is checked in.
+After editing the [Markdown manual](../documentation/opForge-reference-manual.md),
+run `make manual-guide` with Pandoc installed and commit both files.
+`make check-manual-guide` checks the source digest without Pandoc and runs
+before packaging.
 
 ## CPU support
 

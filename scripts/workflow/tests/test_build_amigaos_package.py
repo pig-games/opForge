@@ -38,6 +38,7 @@ class AmigaPackageTests(unittest.TestCase):
                 "Install-opForge", "Install-opForge.info", "README.md", "LICENSE",
                 "documentation/opForge-reference-manual.md",
                 "documentation/opForge-reference-manual.pdf",
+                "documentation/opForge.guide", "documentation/opForge.guide.info",
             },
         )
 

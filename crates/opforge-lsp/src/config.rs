@@ -25,6 +25,7 @@ pub struct LspConfig {
     pub module_paths: Vec<String>,
     pub defines: Vec<String>,
     pub default_cpu: Option<String>,
+    pub default_syntax: libopforge::SourceSyntax,
     pub validation: ValidationConfig,
 }
 
@@ -48,6 +49,12 @@ impl LspConfig {
         }
         if let Some(defines) = read_string_array(root.get("defines")) {
             self.defines = defines;
+        }
+        if let Some(syntax) = root.get("defaultSyntax") {
+            self.default_syntax = syntax
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
         }
         if let Some(cpu) = root.get("defaultCpu") {
             self.default_cpu = cpu

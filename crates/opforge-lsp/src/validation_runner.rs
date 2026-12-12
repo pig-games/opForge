@@ -58,6 +58,7 @@ pub fn run_validation(
     };
 
     let mut builder = Assembler::builder(root_file)
+        .source_syntax(config.default_syntax)
         .defines(&config.defines)
         .include_paths(&include_paths)
         .module_paths(&module_paths);
@@ -224,15 +225,21 @@ fn map_diagnostic(diagnostic: &Diagnostic) -> ValidationDiagnostic {
         fixits: diagnostic
             .fixits
             .iter()
-            .map(|fixit| ValidationFixit {
-                file: fixit.file.clone(),
-                line: fixit.line,
-                col_start: fixit.col_start.map(|value| value as u32),
-                col_end: fixit.col_end.map(|value| value as u32),
-                replacement: fixit.replacement.clone(),
-                applicability: fixit.applicability.clone(),
-            })
+            .map(ValidationFixit::from)
             .collect(),
+    }
+}
+
+impl From<&libopforge::diagnostics::Fixit> for ValidationFixit {
+    fn from(fixit: &libopforge::diagnostics::Fixit) -> Self {
+        Self {
+            file: fixit.file.clone(),
+            line: fixit.line,
+            col_start: fixit.col_start.map(|value| value as u32),
+            col_end: fixit.col_end.map(|value| value as u32),
+            replacement: fixit.replacement.clone(),
+            applicability: fixit.applicability.clone(),
+        }
     }
 }
 

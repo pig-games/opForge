@@ -72,6 +72,12 @@
           "default": [],
           "description": "Defines passed to opForge validation."
         },
+        "opforgeLsp.defaultSyntax": {
+          "type": "string",
+          "enum": ["opforge", "mot"],
+          "default": "opforge",
+          "description": "Default source syntax for each file, matching the build's --syntax setting."
+        },
         "opforgeLsp.defaultCpu": {
           "type": [
             "string",

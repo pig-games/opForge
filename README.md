@@ -13,6 +13,9 @@ CPU names are case-insensitive. The CLI `--cpu` option and source-level `.cpu`
 directive use the same registered aliases; for example, `6502` and `m6502`
 select the same baseline MOS 6502 pipeline.
 
+For a PC build that mixes legacy Amiga files with opForge source, see the
+[experimental Motorola source migration guide](documentation/motorola-source-migration.md).
+
 Motorola 68000-family support now spans the shipped CPU lineage from `68000`
 through `68080`. `68010` keeps baseline `68000` addressing, `68020`/`68030`/
 `68040` add the shipped `68020+` full-extension addressing surface, and

@@ -609,6 +609,7 @@ impl LspSession {
 
         // Preserve the active textual include order, scope, and physical locations.
         let mut preprocessor = Preprocessor::new();
+        preprocessor.default_syntax = self.config.default_syntax;
         if let Some(parent) = path.parent() {
             preprocessor.add_include_root(parent.to_path_buf());
         }

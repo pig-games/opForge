@@ -33,6 +33,7 @@ use libopforge::registry::{
 };
 
 mod completion_requests;
+mod migration;
 mod symbol_requests;
 
 static OVERLAY_DIR_SEQUENCE: AtomicUsize = AtomicUsize::new(1);
@@ -176,7 +177,7 @@ impl LspSession {
             "textDocument/prepareRename" => Ok(self.handle_prepare_rename(params)),
             "textDocument/rename" => self.handle_rename(params),
             "textDocument/documentSymbol" => Ok(self.handle_document_symbol(params)),
-            "textDocument/codeAction" => Ok(Value::Array(quick_fix_actions(params))),
+            "textDocument/codeAction" => Ok(self.code_actions(params)),
             "workspace/symbol" => Ok(self.handle_workspace_symbol(params)),
             "opforge/internalWorkspaceIndexStats" => {
                 Ok(self.handle_internal_workspace_index_stats())
@@ -225,7 +226,7 @@ impl LspSession {
                 "referencesProvider": true,
                 "renameProvider": { "prepareProvider": true },
                 "documentSymbolProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix"] },
+                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.rewrite"] },
                 "workspaceSymbolProvider": true
             },
             "serverInfo": {
@@ -1019,6 +1020,8 @@ fn collect_overlay_source_files(
             &current_path,
             &include_paths,
             Arc::clone(&source_provider),
+            config,
+            &registry,
         ) {
             enqueue_overlay_path(&candidate, original_root, &mut staged, &mut queued);
         }
@@ -1093,12 +1096,21 @@ fn overlay_dependency_files_for_path(
     path: &Path,
     include_paths: &[PathBuf],
     source_provider: Arc<dyn SourceProvider>,
+    config: &LspConfig,
+    registry: &AsmRegistry,
 ) -> Vec<PathBuf> {
     let mut dependencies = HashSet::new();
     collect_overlay_include_dependencies(
         path,
         include_paths,
         source_provider.as_ref(),
+        config.default_syntax,
+        registry,
+        config
+            .default_cpu
+            .as_deref()
+            .and_then(|name| registry.resolve_cpu_name(name))
+            .unwrap_or_else(default_cpu),
         &mut dependencies,
     );
     let mut dependency_files: Vec<PathBuf> = dependencies.into_iter().collect();
@@ -1110,14 +1122,36 @@ fn collect_overlay_include_dependencies(
     path: &Path,
     include_paths: &[PathBuf],
     source_provider: &dyn SourceProvider,
+    default_syntax: libopforge::SourceSyntax,
+    registry: &AsmRegistry,
+    mut cpu: CpuType,
     dependencies: &mut HashSet<PathBuf>,
 ) {
     let Ok(text) = source_provider.read_string(path) else {
         return;
     };
 
+    let mut profile = libopforge::opcore::FileSyntax::new(default_syntax);
     for line in text.lines() {
-        if let Some(include_target) = parse_include_target_from_source_line(line) {
+        let Ok(line) = profile.consume(line) else {
+            break;
+        };
+        if let Some(selected) = libopforge::registry::parse_cpu_directive_name(line)
+            .and_then(|name| registry.resolve_cpu_name(&name))
+        {
+            cpu = selected;
+        }
+        let target = parse_include_target_from_source_line(line).or_else(|| {
+            if profile.syntax() == Default::default() {
+                return None;
+            }
+            let scan = registry.source_adapter(cpu, profile.syntax())?;
+            scan(line)
+                .ok()??
+                .local_include
+                .map(|(path, _)| path.to_owned())
+        });
+        if let Some(include_target) = target {
             let Some(resolved) = resolve_overlay_include_target(
                 path,
                 &include_target,
@@ -1132,6 +1166,9 @@ fn collect_overlay_include_dependencies(
                     &resolved,
                     include_paths,
                     source_provider,
+                    default_syntax,
+                    registry,
+                    cpu,
                     dependencies,
                 );
             }
@@ -1671,6 +1708,8 @@ mod tests {
             &main,
             &[],
             Arc::from(MemorySourceProvider::new().with_fs_fallback()),
+            &LspConfig::default(),
+            &default_asm_registry(),
         );
 
         assert!(dependencies.iter().any(|path| path.ends_with("shared.inc")));
@@ -1694,6 +1733,8 @@ mod tests {
             &main,
             &[],
             Arc::from(MemorySourceProvider::new().with_fs_fallback()),
+            &LspConfig::default(),
+            &default_asm_registry(),
         );
 
         assert!(dependencies
@@ -1719,6 +1760,8 @@ mod tests {
             &main,
             &[],
             Arc::from(MemorySourceProvider::new().with_fs_fallback()),
+            &LspConfig::default(),
+            &default_asm_registry(),
         );
 
         assert!(dependencies.iter().any(|path| path.ends_with("shared.inc")));

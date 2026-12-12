@@ -21,10 +21,16 @@ The extension forwards these settings to the language server:
 - `opforgeLsp.modulePaths`
 - `opforgeLsp.defines`
 - `opforgeLsp.defaultCpu`
+- `opforgeLsp.defaultSyntax`
 - `opforgeLsp.validation.debounceMs`
 - `opforgeLsp.validation.onSave`
 
 A blank or whitespace-only `opforgeLsp.defaultCpu` uses normal per-file CPU selection, including `.cpu` declarations.
+
+Match `opforgeLsp.defaultSyntax` to the build's `--syntax` value, either `opforge`
+(the default) or `mot`. A file header takes precedence. With `mot` and a 68000-family
+CPU, use **Convert selection to opForge notation** to preview and apply supported
+token edits in the current buffer. See the [migration guide](../../documentation/motorola-source-migration.md).
 
 The extension itself can be pointed at a specific language-server binary with:
 

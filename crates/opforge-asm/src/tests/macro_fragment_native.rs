@@ -44,6 +44,18 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
     // Grammar changes: positional marker %, list marker !, indices 3..5, brackets.
     let alternate = [0x86, 1, b'%', b'!', b'3', b'5', b'[', b']', 0x83, 0];
     cases[8].program = alternate.to_vec();
+    // A package can narrow positional indices without narrowing ASCII names.
+    for source in ["!field9 ![A6_b8] !9 %9", "!a9!", "!A5z", "![a9"] {
+        for budget in [12, 14, 15, 16, 4096] {
+            cases.push(Case {
+                program: alternate.to_vec(),
+                budget,
+                ..case(source)
+            });
+        }
+    }
+    cases.push(case(&"@1".repeat(64)));
+    cases.push(case(&"@1".repeat(65)));
     for source in ["", "x", "@1", ".name", ".{name}"] {
         let mut exact = case(source);
         exact.budget = match source {

@@ -185,23 +185,35 @@ named
 	addq.l #1, d5
 nameBegin
 	move.l d5, State.NameStart(a3)
+	; Names use ASCII digits even when the package narrows positional
+	; placeholders. Charge only accepted name bytes, retaining failure offset.
+	move.l State.Budget(a3), d0
 nameLoop
 	cmp.l d7, d5
-	bcc.w nameReady
-	moveq #0, d1
+	bhs.w nameReady
 	move.b 0(a6, d5.l), d1
-	bsr.w nameByte
-	tst.l d0
-	beq.w nameReady
-	moveq #1, d0
-	bsr.w tick
-	bne.w nameBudgetFailure
+	cmpi.b #'_', d1
+	beq.w nameByte
+	cmpi.b #'0', d1
+	blo.w nameReady
+	cmpi.b #'9', d1
+	bls.w nameByte
+	ori.b #32, d1
+	cmpi.b #'a', d1
+	blo.w nameReady
+	cmpi.b #'z', d1
+	bhi.w nameReady
+nameByte
+	subq.l #1, d0
+	bcs.w nameBudgetFailure
 	addq.l #1, d5
 	bra.w nameLoop
 nameBudgetFailure
+	moveq #abi.PRVM_STATUS_BUDGET_EXCEEDED, d0
 	move.l d5, State.Pos(a3)
 	bra.w failure
 nameReady
+	move.l d0, State.Budget(a3)
 	cmp.l State.NameStart(a3), d5
 	beq.w literalByte
 	move.l d5, State.NameEnd(a3)
@@ -332,29 +344,6 @@ yes
 	moveq #1, d0
 	rts
 	.bend  ; punctuation
-; D1 ASCII byte, D0 boolean. ASCII alphanumeric/underscore only.
-nameByte	.block
-	cmpi.b #'_', d1
-	beq.w yes
-	cmpi.b #'0', d1
-	bcs.w no
-	cmp.b 5(a5), d1
-	bls.w yes
-	cmpi.b #'A', d1
-	bcs.w no
-	cmpi.b #'Z', d1
-	bls.w yes
-	cmpi.b #'a', d1
-	bcs.w no
-	cmpi.b #'z', d1
-	bls.w yes
-no
-	moveq #0, d0
-	rts
-yes
-	moveq #1, d0
-	rts
-	.bend  ; nameByte
 ; D0 kind, D4/D5 source range. Returns status/CCR; clobbers D1/A0.
 emit	.block
 	move.l d0, -(sp)

@@ -244,7 +244,27 @@ jobs:
           PKG_DIR="opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}"
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
 
+      - name: Archive AmigaOS package as LHA
+        if: matrix.artifact_id == 'amigaos-m68k'
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.resolve_release_tag.outputs.tag_name }}
+          ARTIFACT_ID: ${{ matrix.artifact_id }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jlha-utils libarchive-tools
+
+          SAFE_TAG_NAME="${TAG_NAME//\//-}"
+          PKG_DIR="opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}"
+          cd dist
+          jlha ao51 "${PKG_DIR}.lha" "${PKG_DIR}"
+          extracted="$(mktemp -d "${RUNNER_TEMP}/opforge-lha.XXXXXX")"
+          bsdtar -xf "${PKG_DIR}.lha" -C "${extracted}"
+          diff -qr "${PKG_DIR}" "${extracted}/${PKG_DIR}"
+
       - name: Generate checksums
+        id: release_files
         shell: bash
         env:
           ARTIFACT_ID: ${{ matrix.artifact_id }}
@@ -252,27 +272,32 @@ jobs:
           set -euo pipefail
           cd dist
           CHECKSUM_FILE="SHA256SUMS-${ARTIFACT_ID}.txt"
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum ./*.tar.gz > "${CHECKSUM_FILE}"
-          else
-            shasum -a 256 ./*.tar.gz > "${CHECKSUM_FILE}"
+          archives=(./*.tar.gz)
+          if [[ "${ARTIFACT_ID}" == "amigaos-m68k" ]]; then
+            archives+=(./*.lha)
           fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${archives[@]}" > "${CHECKSUM_FILE}"
+          else
+            shasum -a 256 "${archives[@]}" > "${CHECKSUM_FILE}"
+          fi
+          {
+            printf '%s\n' 'paths<<EOF'
+            printf 'dist/%s\n' "${archives[@]#./}" "${CHECKSUM_FILE}"
+            printf '%s\n' EOF
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Upload assets to release
         if: github.event_name == 'release' || github.event.inputs.verify_only != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve_release_tag.outputs.tag_name }}
-          files: |
-            dist/*.tar.gz
-            dist/SHA256SUMS-*.txt
+          files: ${{ steps.release_files.outputs.paths }}
 
       - name: Upload verification artifacts
         if: github.event_name == 'workflow_dispatch' && inputs.verify_only
         uses: actions/upload-artifact@v4
         with:
           name: opforge-verify-${{ matrix.artifact_id }}
-          path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS-*.txt
+          path: ${{ steps.release_files.outputs.paths }}
           if-no-files-found: error

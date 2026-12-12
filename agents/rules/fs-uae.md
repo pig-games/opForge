@@ -37,7 +37,11 @@ evidence that a reduced or diagnostic run can support.
 
 Generated test configurations set `initial_input_grab = 0` and
 `automatic_input_grab = 0`, so launching FS-UAE or clicking its window does not
-capture the host mouse. These overrides leave the saved template unchanged.
+capture the host mouse. On macOS, the smoke harness opens the bundle hidden
+in the background, sets `SDL_MAC_BACKGROUND_APP=1` for that process and
+requests `window_hidden = 1` in the generated configuration. These overrides
+leave the saved template unchanged. Guest completion and artifact checks still
+apply when the window is hidden.
 
 ## Guest stack for native CLI checks
 

@@ -30,6 +30,11 @@ class NativeTelemetryDefinitionGuardsTests(unittest.TestCase):
         ):
             with self.subTest(stem=stem):
                 source = (DEBUG / f"{stem}.i").read_text()
+                enabled_path = DEBUG / f"{stem}_enabled.i"
+                self.assertLessEqual(len(enabled_path.name), 30)
+                include = f'.include "{enabled_path.name}"'
+                self.assertEqual(source.count(include), 1)
+                source = source.replace(include, enabled_path.read_text())
                 noop_path = DEBUG / f"{stem}_noop.i"
                 enabled = {}
                 for match in MACRO.finditer(source):

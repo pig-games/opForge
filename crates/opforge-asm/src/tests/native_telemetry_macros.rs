@@ -1,19 +1,24 @@
 use super::*;
 
-// Preserve the real includes and their relative disabled-definition dependencies.
+// Preserve the real includes and their relative definition dependencies.
 pub(crate) fn telemetry_fixture_files() -> Vec<(&'static str, Vec<u8>)> {
     let debug = workspace_root().join("native/motorola68000/amigaos/debug");
     [
         "memory_telemetry.i",
+        "memory_telemetry_enabled.i",
         "memory_telemetry_noop.i",
         "telemetry_macros.i",
+        "telemetry_macros_enabled.i",
         "telemetry_macros_noop.i",
         "binding_telemetry.i",
+        "binding_telemetry_enabled.i",
         "binding_telemetry_noop.i",
         "capture_telemetry.i",
+        "capture_telemetry_enabled.i",
         "capture_telemetry_noop.i",
         "capture_lifetime.i",
         "hotspot_telemetry.i",
+        "hotspot_telemetry_enabled.i",
         "hotspot_telemetry_noop.i",
     ]
     .into_iter()

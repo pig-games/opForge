@@ -176,8 +176,10 @@ CAP_LINE = acquisition.State.Captures+captures.State.Line
 CAP_SHIFT = pages.ROW_SHIFT
 CAP_ROW = pages.ROW_BYTES
 CAP_STORAGE = pages.Row.Storage
+CAP_ORDER = program.State.Schedule
+CAP_COUNT = program.State.ScheduleCount
 SOURCE_CAPTURE_SNAPSHOT	.macro boundary
-	.CAPTURE_CHUNK_SNAPSHOT .boundary, SourceAcquisition+CAP_DIR, CAP_SHIFT, CAP_ROW, CAP_STORAGE, SourceAcquisition+CAP_LINE, TelemetrySchedule, TelemetryScheduleCount, program.WORK_BYTES
+	.CAPTURE_CHUNK_SNAPSHOT .boundary, SourceAcquisition+CAP_DIR, CAP_SHIFT, CAP_ROW, CAP_STORAGE, SourceAcquisition+CAP_LINE, SourceProgram+CAP_ORDER, SourceProgram+CAP_COUNT, program.WORK_BYTES
 .endmacro
 .endif
 .endif
@@ -1681,22 +1683,11 @@ done
 	rts
 	.bend  ; replayCapturedSpan
 
-; @opforge-owner: opforge.assembler.driver
-; @opforge-role: delegation
-clearScheduleLoan	.block
-	clr.l TelemetrySchedule+memory.Block.Pointer
-	clr.l TelemetrySchedule+memory.Block.Capacity
-	clr.l TelemetrySchedule+memory.Block.Used
-	clr.l TelemetryScheduleCount
-	rts
-	.bend  ; clearScheduleLoan
-
 ; @opforge-owner: opforge.assembler.source.program
 ; @opforge-role: delegation
 releaseScheduledFrontend	.block
 	move.w ccr, -(sp)
 	movem.l d0/a0, -(sp)
-	bsr.w clearScheduleLoan
 	lea SourceProgram, a0
 	jsr program.finish
 	movem.l (sp)+, d0/a0
@@ -1803,13 +1794,7 @@ prepared
 	moveq #1, d0
 	jsr program.checkAcquiredUses
 	bne.w bad
-	move.l SourceProgram+program.State.ScheduleCount, TelemetryScheduleCount
-	lea SourceProgram+program.State.Schedule, a0
-	lea TelemetrySchedule, a1
-	moveq #memory.Block.Used+4, d0
-	bsr.w copy
 	.SOURCE_CAPTURE_SNAPSHOT CAPTURE_REPLAY
-	bsr.w clearScheduleLoan
 	lea SourceProgram, a0
 	jsr program.finish
 	bne.w bad
@@ -1833,6 +1818,8 @@ done
 ; @opforge-owner: opforge.assembler.driver
 ; @opforge-role: facade
 publishSource	.block
+	; The observer retains the first frontier, including streaming discovery.
+	.SOURCE_CAPTURE_SNAPSHOT CAPTURE_ACQUISITION
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l a1, PublicationView
 	clr.l BodyReady
@@ -2049,8 +2036,6 @@ OrderPlan	.res byte, program.PLAN_BYTES
 OrderOptions	.res byte, program.REQUEST_BYTES
 ExplicitPaths	.res byte, memory.Block.Used+4
 ResidualCount	.res long, 1
-TelemetrySchedule	.res byte, memory.Block.Used+4
-TelemetryScheduleCount	.res long, 1
 SourceProgram	.res byte, program.STATE_BYTES
 SourceAcquisition	.res byte, acquisition.STATE_BYTES
 AcquisitionOptions	.res byte, acquisition.REQUEST_BYTES

@@ -368,6 +368,10 @@ fn assert_disk_capture_rows(stdout: &str) -> std::collections::BTreeMap<u32, [u3
         if base == 416 {
             // Disk capture may evict payload while retaining its descriptors.
             // Expanded includes can also append records during later replay.
+            assert!(
+                table_used > 0 && order_used > 0,
+                "sealed acquisition owns its directory and schedule"
+            );
             assert!(used <= composed);
             assert!(regions > 0 || used == 0);
         } else {
@@ -870,7 +874,7 @@ fn snapshot_wrapper_source(mask: usize) -> String {
         }
     }
     format!(
-        ".module snapshot_proof\n.cpu 68020\nCAPTURE_ACQUISITION = 0\nacquisition.State.Captures = 0\ncaptures.State.Store = 0\ncaptures.State.Line = 0\npages.State.Directory = 0\npages.ROW_SHIFT = 5\npages.ROW_BYTES = 32\npages.Row.Storage = 4\nSourceAcquisition = 0\nCaptureOrder = 0\nCaptureOrderCount = 0\nTelemetrySchedule = 0\nTelemetryScheduleCount = 0\nSPAN_BYTES = 12\nCAPTURE_CHUNK_SNAPSHOT .macro boundary,directory,rowShift,rowBytes,storageOffset,temp,order,orderCount,orderStride\n.byte $55,.boundary\n.endmacro\n{wrapper}\n.region ram,0,$ffff\n.section code,kind=code\n.SOURCE_CAPTURE_SNAPSHOT CAPTURE_ACQUISITION\n.byte $2a\n.endsection\n.place code in ram\n.output \"out.bin\",format=bin,sections=code\n.endmodule\n"
+        ".module snapshot_proof\n.cpu 68020\nCAPTURE_ACQUISITION = 0\nacquisition.State.Captures = 0\ncaptures.State.Store = 0\ncaptures.State.Line = 0\npages.State.Directory = 0\npages.ROW_SHIFT = 5\npages.ROW_BYTES = 32\npages.Row.Storage = 4\nSourceAcquisition = 0\nSourceProgram = 0\nprogram.State.Schedule = 0\nprogram.State.ScheduleCount = 0\nprogram.WORK_BYTES = 36\nCAPTURE_CHUNK_SNAPSHOT .macro boundary,directory,rowShift,rowBytes,storageOffset,temp,order,orderCount,orderStride\n.byte $55,.boundary\n.endmacro\n{wrapper}\n.region ram,0,$ffff\n.section code,kind=code\n.SOURCE_CAPTURE_SNAPSHOT CAPTURE_ACQUISITION\n.byte $2a\n.endsection\n.place code in ram\n.output \"out.bin\",format=bin,sections=code\n.endmodule\n"
     )
 }
 

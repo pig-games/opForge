@@ -90,7 +90,7 @@ CAPTURE_APPEND	.macro arena, headerBytes, countOffset, lexemeOffset, recipeOffse
 	move.b .countOffset(a0), d1
 	move.l .lexemeOffset(a0), d2
 	move.l .recipeOffset(a0), d3
-	lsl.l #5, d3
+	lsl.l #3, d3
 	add.l .copyOffset(a0), d3
 	add.l .headOffset(a0), d3
 	move.l .sourceOffset(a0), d4

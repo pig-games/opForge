@@ -1274,25 +1274,7 @@ physicalCapture	.block
 ; D0/A0/A1 scratch; CCR unspecified. Copy exactly D0 bytes, including tails.
 copyCaptureBytes	.block
 	.CAPTURE_COPY d0
-	cmpi.l #4, d0
-	blo.w tail
-longs
-	move.l (a0)+, (a1)+
-	subq.l #4, d0
-	cmpi.l #4, d0
-	bhs.w longs
-tail
-	cmpi.l #2, d0
-	blo.w byteTail
-	move.w (a0)+, (a1)+
-	subq.l #2, d0
-byteTail
-	tst.l d0
-	beq.w done
-	move.b (a0)+, (a1)+
-	subq.l #1, d0
-done
-	rts
+	jmp capture.copyBytes
 	.bend  ; copyCaptureBytes
 
 ; A4=capture request,A5=session,A6=scratch. Only whole-line fragment
@@ -1308,9 +1290,21 @@ captureCandidates	.block
 	bsr.w captureSpelling
 	bra.w restored
 selected
-	; Acquire raw recipes for the same VM-token predicate used on replay.
+	; Body replay can inspect any nonempty row. Its recipe is unconditional,
+	; so token candidate scans and numeric overlap cannot affect admission.
 	moveq #capture.LINE_ABSENT, d5
 	moveq #0, d6
+	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
+	bne.w ordinary
+	tst.l Frame.PreserveSource(a5)
+	bne.w plainBody
+	tst.l capture.Frame.Count(a4)
+	beq.w lineReady
+plainBody
+	moveq #FRAGMENT_NONE, d0
+	bra.w lineSelected
+ordinary
+	; Acquire raw recipes for the same VM-token predicate used on replay.
 	lea TOKENS(a6), a0
 	move.l capture.Frame.Count(a4), d0
 	bsr.w bodyFragmentCandidate
@@ -1322,15 +1316,7 @@ selected
 	move.l capture.Frame.Count(a4), d0
 	bsr.w namedFragmentCandidate
 	tst.l d0
-	bne.w lineSelected
-	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
-	bne.w lineReady
-	tst.l Frame.PreserveSource(a5)
-	bne.w plainBody
-	tst.l capture.Frame.Count(a4)
-	beq.w lineReady  ; blank/comment-only bodies have no matching facets
-plainBody
-	moveq #FRAGMENT_NONE, d0  ; whole-line body without a substitution marker
+	beq.w lineReady
 lineSelected
 	move.l d0, d2  ; candidate role survives until fragment selection
 lineCandidate
@@ -1538,8 +1524,6 @@ captureCandidate	.block
 	move.l capture.Frame.Count(a4), d2
 	bsr.w numericSuffixOverlap
 	tst.l d0
-	beq.w candidateReady
-	cmpi.l #CAPTURE_BODY, Frame.CaptureMode(a5)
 	beq.w candidateReady
 	moveq #capture.LINE_ABSENT, d5
 	moveq #0, d6
@@ -2189,7 +2173,9 @@ candidateReady
 	bne.w ordinary
 retainedProof
 	moveq #1, d6  ; selected retained input, independent of recipe count
-	jsr capture.recipeView
+	movea.l a6, a2
+	adda.l #MACRO_RECIPES, a2
+	jsr capture.expandRecipes
 	moveq #0, d1
 	move.l d7, d2
 	bsr.w retainedSuffixOverlap
@@ -3405,7 +3391,9 @@ capturedLineRecipe	.block
 	move.l capture.Record.SourceBytes(a4), macro_plans.Row.SpellingEnd+MACRO_EVENTS(a6)
 	movea.l a0, a3
 	movea.l a4, a1
-	jsr capture.recipeView
+	movea.l a6, a2
+	adda.l #MACRO_RECIPES, a2
+	jsr capture.expandRecipes
 	move.l a0, macro_plans.Frame.RecipeEvents(a3)
 	move.l d0, macro_plans.Frame.RecipeCount(a3)
 	jsr capture.spellingView

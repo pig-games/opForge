@@ -293,22 +293,29 @@ shared-preparation policy, with automatic admission/allocation fallbacks intact.
 
 ## Raw recipe capture
 
-The intermediate captured MacroPlan is removed. Acquisition keeps the existing
-package-selected PRVM fragment rows in their original whole-source coordinates,
-plus the opaque spelling and READY/ABSENT/INVALID disposition. Replay constructs
-one known whole-line root and creates the final plan through the current packed
-map. Final runtime template plans, their cloning and declaration context remain.
-No new tokenizer pass, fragment rescan, cache, owner or production switch is added.
-Existing descriptor-span fragment processing is unchanged.
+Acquisition retains package-selected PRVM fragments in whole-source coordinates
+alongside opaque spelling. The BCP3 capture header is 48 bytes and includes the
+authored head extent. Each fragment occupies eight bytes. Kind and packed end
+use one byte each. Spelling end and the first two auxiliary values use one word
+each. A fragment starts where the previous fragment ended, starting at zero.
+Flags, packed start and the last auxiliary value must be zero. Construction
+rejects unrepresentable fields before publishing the record. Reload checks
+kind, full coverage, strictly increasing ends and named-reference bounds.
 
-This removes the acquisition plan arena, identity map, captured plan handle and
-wrapper, stack recipe copy, and captured-to-source coordinate conversion. Capture
-has a **44-byte header rather than 48 bytes**. READY retains the full spelling
-once, including comments; descriptors independently use the actual CodeEnd.
-Ordinary numeric lines still undergo overlap selection and retain no whole-line
-recipe when none is needed. Invalid recipes keep their deferred disposition.
-The existing shared recipe validator checks capture publication and final plans;
-borrowed rows cannot survive the synchronous copy into the separate final arena.
+Body acquisition needs a complete recipe on every nonempty token row. It skips
+the ordinary token candidate and numeric overlap tests there. Listing capture
+also preserves blank lines. Ordinary acquisition still selects candidates, and
+invalid fragment plans keep their deferred disposition. Replay reconstructs the
+32-byte VM rows only for a consumer, using the existing frontend recipe scratch.
+Neither the VM result contract nor the final macro plan format changes. No
+fragment rescan or additional tokenization occurs. A cached configuration
+containing older capture rows must be regenerated.
+
+### Historical removal of the intermediate capture plan
+
+The first raw-row implementation removed the acquisition plan arena, identity
+map, captured plan handle and wrapper, stack recipe copy and captured-to-source
+coordinate conversion. Its measurements below predate BCP3.
 
 Across all production native `.asm`/`.i` files, including private facets and
 excluding tests/debug, physical lines fall **115,990→115,831: 159 removed**.

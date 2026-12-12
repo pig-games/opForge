@@ -150,10 +150,13 @@ their judgments into one "safe" flag.
 | Requested versus selected branch width | Preserve the original AUTO/explicit request separately from the VM's selected candidate. Reconstruct the packed opcode/candidate argument at its actual consumer. |
 | Failure versus published output | Failed encoding publishes no result. A later successful candidate must still report the earlier failed candidate's geometry observations. |
 
-`compiler.capturePair` and `hunk_references.scalarDifference` remain. They
-recognize exact symbol pairs before evaluation, temporarily relax the strict
-position policy and then require independent same-fragment/owner proof. No new
-VM result field replaces that exception.
+`compiler.capturePair` first asks `hunk_references.scalarDifference` for an
+exact symbol pair. For a complete instruction operand only, the shared affine
+walk can also identify one cancelling symbol pair with absolute adjustments,
+such as `end-start-1`. No symbol or current-PC base may survive. The compiler
+temporarily relaxes the position policy for evaluation and still requires the
+independent final same-fragment and owner proof. Data relocations retain the
+exact-pair rule. The VM result format is unchanged.
 
 ## Replaced responsibilities
 

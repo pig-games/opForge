@@ -367,15 +367,18 @@ emit	.block
 	lsl.l #5, d1
 	lea State.Stage(a3), a0
 	adda.l d1, a0
-	moveq #7, d1
-clearRecord
-	clr.l (a0)+
-	dbra d1, clearRecord
-	suba.l #32, a0
+	; Assign the complete row once. Literal and supplied-list rows keep
+	; all auxiliaries zero regardless of the previous occupant of Stage.
 	move.l (sp)+, d0
 	move.w d0, (a0)
+	clr.w 2(a0)
+	clr.l 4(a0)
+	clr.l 8(a0)
 	move.l d4, 12(a0)
 	move.l d5, 16(a0)
+	clr.l 20(a0)
+	clr.l 24(a0)
+	clr.l 28(a0)
 	cmpi.w #abi.PRVM_RESULT_MACRO_POSITIONAL, d0
 	bne.w emitName
 	move.l State.Aux(a3), 20(a0)

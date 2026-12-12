@@ -752,8 +752,8 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
- 'opforge.assembler.driver': ('b1cc7ffda0ddec9b4312c7a26bbf2cef5826729895cbf72c8a39a9df2d51c61e', 110, 82, ('code', 'data', 'bss', 'bss', 'data', 'code'), 221),
- 'opforge.assembler.prepare.frontend': ('fe4d838320ff4269ad2de8097312c758d01189e217b0e2e79aff5382c0c6a0a6', 189, 58, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 228),
+ 'opforge.assembler.driver': ('2e32013286cac9991101cc477bfec49be0b14cafcf2dac64409b4e3639d9c6d5', 110, 82, ('code', 'data', 'bss', 'bss', 'data', 'code'), 221),
+ 'opforge.assembler.prepare.frontend': ('6f19a0d0eaad429d170c2191c26a424f6869486fa1e75a505509062969d574e0', 189, 58, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 228),
  'opforge.assembler.prepare.prepare': ('ce8c1b13431f57bd03e41a4d9c8de32105a5d9304db3cd8afe956e09f877996e', 14, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('14dc04f34d78cb956c27b875b36a170369eb274285b09f126289d9f0d444a1d2', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('9467078451c1578ca5f45233dd86fa393e87e16a4c528f0e542809620ffda51c', 31, 14, ('front_code', 'code', 'bss'), 75),
@@ -800,8 +800,8 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.source.record_sink': ('68df042adba3a349cffadb280a28b564ea8b80a9773d88a3abf5ea9b32403b0a', 10, 6, ('front_code', 'code'), 37),
  'opforge.assembler.source.replay': ('295ca3d360d78adab474251e835832fbef1a53657accdc9ff07f30bf2c2dbc21', 63, 17, ('front_code', 'code'), 58),
  'opforge.assembler.modules.producer': ('3c006b6f03f0982762471cc719b3a6c06aa774700a74636d0ff84882c2095287', 23, 27, ('code',), 10),
- 'opforge.assembler.source.acquisition': ('f42ab0da619a1ddd4c9e06b0d929c101f432ddea81cf78c2022fb4e3a72baa3c', 60, 28, ('front_code', 'code', 'data'), 50),
- 'opforge.assembler.source.program': ('6a9ccf48b9bd9b252c64d781b6662eef4cfc3ef9de1530587ec0c6dd356f40c9', 61, 19, ('front_code', 'code'), 32),
+ 'opforge.assembler.source.acquisition': ('3280843616e597f1e167b9f77557357b986da9caedc474a16fde8a3fa1a859fb', 60, 28, ('front_code', 'code', 'data'), 50),
+ 'opforge.assembler.source.program': ('1f584964b9a5efa80759d7b64e11e64947047f7a83324b174beea87081258eda', 61, 19, ('front_code', 'code'), 32),
  'opforge.assembler.modules.template_format': ('9b7341975c7ade5b6a9b166ab8b06605725044f7d9729aba3d6a94967536ef2a', 1, 5, ('code',), 1),
  'opforge.vm.exprvm.values_runtime': ('1245e551a32c03b331450db4220843dfd6e062487b810ee6edaf6b1266d4ea3f', 32, 7, ('code', 'data'), 79),
  'opforge.assembler.modules.configuration': ('66be84932f72592c3e2e35725bee12a3195ce33923e924492ea1513d4c3e35a5', 23, 14, ('code',), 17),

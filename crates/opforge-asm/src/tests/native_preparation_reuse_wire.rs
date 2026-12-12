@@ -50,7 +50,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
         let size = word(cfg, cursor + 4);
         assert!(size >= CAPTURE_HEADER && size % 4 == 0);
         let row = cfg.get(cursor..cursor + size).expect("bounded capture row");
-        assert_eq!(&row[..4], b"BCP2");
+        assert_eq!(&row[..4], b"BCP3");
         assert!((1..=count).contains(&word(row, 16)), "local record origin");
         assert_eq!(row[47], 0, "wire does not retain a prior root-file bit");
         let tokens = usize::from(row[46]);
@@ -113,7 +113,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
             assert!(word(row, 28) > 0, "imports retain their lexical view");
             assert_eq!(
                 row.len(),
-                align(align(lexeme_end) + 32 * word(row, 20) + word(row, 28) + word(row, 40))
+                align(align(lexeme_end) + 8 * word(row, 20) + word(row, 28) + word(row, 40))
             );
         } else {
             assert_eq!(row.len(), align(lexeme_end));

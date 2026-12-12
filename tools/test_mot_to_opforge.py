@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for the deliberately narrow, non-writing migration preview."""
+import contextlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+from mot_to_opforge import ConversionError, convert_file, main, RULES
+
+
+class ConverterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.path = self.root / 'main.s'
+        (self.root / 'data.i').write_bytes(b'    DC.B 1\n')
+
+    def convert(self, data):
+        self.path.write_bytes(data)
+        result = convert_file(self.path)
+        self.assertEqual(self.path.read_bytes(), data)
+        return result
+
+    def reject(self, data, reason=None):
+        with self.assertRaises(ConversionError) as caught:
+            self.convert(data)
+        self.assertEqual(caught.exception.diagnostics[0].line, 1)
+        if reason:
+            self.assertIn(reason, str(caught.exception))
+
+    def test_exact_preservation_and_idempotence(self):
+        source = b'; comment\r\n\tINCLUDE "data.i" ; a\r\nbytes: DC.B $12,34 ; b\r\nlabel:\r\n\r\n'
+        result = self.convert(source)
+        self.assertEqual(result, b'.syntax opforge\r\n; comment\r\n\t.include "data.i" ; a\r\nbytes: .byte $12,34 ; b\r\nlabel:\r\n\r\n')
+        self.assertEqual(self.convert(result), result)
+
+    def test_existing_syntax(self):
+        result = self.convert(b'.syntax mot\n    DC.B 0,255,$ff\n')
+        self.assertEqual(result, b'.syntax opforge\n    .byte 0,255,$ff\n')
+        self.assertEqual(self.convert(result), result)
+
+    def test_bytes_rejected(self):
+        for operand in ('256', '-1', '+1', '$100', '1, 2', '1 + 2', '"abc"', '1,,2', '$', ''):
+            with self.subTest(operand=operand):
+                self.reject(('    DC.B ' + operand + '\n').encode(), 'byte')
+
+    def test_ambiguity_and_unknowns(self):
+        for source in (b'DC.B 1\n', b'INCLUDE "data.i"\n', b'* comment\n', b'    DC.B *\n', b'    move.l d0,d1\n', b'no_colon DC.B 1\n'):
+            with self.subTest(source=source):
+                self.reject(source)
+
+    def test_rule_blockers(self):
+        for key, (replacement, reason) in RULES.items():
+            if key.startswith('@') or replacement != '-':
+                continue
+            with self.subTest(key=key):
+                self.reject(('    ' + key.upper() + ' 1\n').encode(), reason)
+
+    def test_include_paths(self):
+        for name in ('missing.i', '../data.i', './data.i', '/data.i', 'SYS:data.i', 'data\\.i', 'data//x.i'):
+            with self.subTest(name=name):
+                self.reject(('    INCLUDE "' + name + '"\n').encode(), 'include')
+        (self.root / 'alias.i').symlink_to(self.root / 'data.i')
+        self.reject(b'    INCLUDE "alias.i"\n')
+        self.reject(b'label: INCLUDE "data.i"\n')
+
+    def test_encoding_and_line_endings(self):
+        self.reject(b'; \xff\n', 'UTF-8')
+        self.assertEqual(self.convert(b'; caf\xc3\xa9\r    DC.B 1'), b'.syntax opforge\r; caf\xc3\xa9\r    .byte 1')
+
+    def test_collects_errors(self):
+        self.path.write_bytes(b'    DS.B 1\n    DC.W 1\n')
+        with self.assertRaises(ConversionError) as caught:
+            convert_file(self.path)
+        self.assertEqual([d.line for d in caught.exception.diagnostics], [1, 2])
+
+    def test_late_invalid_and_incomplete_final_line(self):
+        self.reject(b'.syntax unknown\n', 'Invalid')
+        for prefix in (b'    DC.B 1\n', b'label:\n'):
+            with self.assertRaises(ConversionError) as caught:
+                self.convert(prefix + b'.syntax mot\n')
+            self.assertEqual(caught.exception.diagnostics[0].line, 2)
+        self.path.write_bytes(b'    DC.B 17')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(main([str(self.path)]), 0)
+        self.assertIn('-    DC.B 17\n\\ No newline at end of file\n+.syntax opforge\n+    .byte 17\n\\ No newline at end of file', output.getvalue())
+
+    def test_duplicate_syntax(self):
+        self.path.write_bytes(b'.syntax mot\n.syntax opforge\n')
+        with self.assertRaises(ConversionError):
+            convert_file(self.path)
+
+    def test_tree_preview_is_deterministic_and_atomic(self):
+        self.path.write_bytes(b'    DC.B 1\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(main([str(self.root)]), 0)
+        again = io.StringIO()
+        with contextlib.redirect_stdout(again):
+            self.assertEqual(main([str(self.root)]), 0)
+        self.assertEqual(output.getvalue(), again.getvalue())
+        self.assertIn('+.syntax opforge', output.getvalue())
+        (self.root / 'bad.asm').write_bytes(b'    DS.B 1\n')
+        output, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+            self.assertEqual(main([str(self.root)]), 1)
+        self.assertEqual(output.getvalue(), '')
+        self.assertIn('bad.asm:1:', error.getvalue())
+        self.assertEqual(self.path.read_bytes(), b'    DC.B 1\n')
+
+
+if __name__ == '__main__':
+    unittest.main()

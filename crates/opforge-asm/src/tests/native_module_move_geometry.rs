@@ -59,6 +59,19 @@ fn scalar_difference_case(
     case
 }
 
+fn adjusted_difference_case(
+    name: &'static str,
+    alignment: &str,
+    accepted_modules: u32,
+) -> PrivateCase {
+    let mut case = scalar_difference_case(name, alignment, accepted_modules);
+    case.files[1].1 = case.files[1].1.replace(
+        "move.l #sizeEnd-sizeStart,d0",
+        "move.l #sizeEnd-sizeStart+1,d0\n cmpi.l #4+5+2+sizeEnd-sizeStart,4(a5)\n moveq #sizeEnd-sizeStart-1,d1",
+    );
+    case
+}
+
 fn declaration_difference_case(
     name: &'static str,
     target: &str,
@@ -76,11 +89,8 @@ fn declaration_difference_case(
     case
 }
 
-fn other_owner_difference_case() -> PrivateCase {
-    let mut case = local_case(
-        "private-move-scalar-difference-other-owner",
-        "move.l #cell.sizeEnd-cell,d0",
-    );
+fn other_owner_difference_case(name: &'static str, instruction: &str) -> PrivateCase {
+    let mut case = local_case(name, instruction);
     case.accepted_modules = 0;
     case.files[1].1 = case.files[1].1.replace(
         ".long $12345678,$9abcdef0\n.bend",
@@ -120,6 +130,12 @@ pub(super) fn cases() -> Vec<PrivateCase> {
             "move.l #$12345678,cell",
         ),
         scalar_difference_case("private-move-scalar-difference-same-fragment", "", 1),
+        adjusted_difference_case("private-move-scalar-difference-adjusted", "", 1),
+        adjusted_difference_case(
+            "private-move-scalar-difference-adjusted-across-align",
+            ".align 8\n",
+            0,
+        ),
         scalar_difference_case(
             "private-move-scalar-difference-across-align",
             ".align 8\n",
@@ -145,7 +161,14 @@ pub(super) fn cases() -> Vec<PrivateCase> {
             0,
         ),
         reopened_data_case(),
-        other_owner_difference_case(),
+        other_owner_difference_case(
+            "private-move-scalar-difference-other-owner",
+            "move.l #cell.sizeEnd-cell,d0",
+        ),
+        other_owner_difference_case(
+            "private-move-scalar-difference-adjusted-other-owner",
+            "move.l #cell.sizeEnd-cell+1,d0",
+        ),
         bare_bss_case(),
         imported_case(),
     ]
@@ -190,9 +213,11 @@ pub(super) fn object_counts(name: &str) -> Option<(usize, usize)> {
         } else if matches!(
             name,
             "private-move-scalar-difference-across-align"
+                | "private-move-scalar-difference-adjusted-across-align"
                 | "private-move-scalar-difference-pc-across-align"
                 | "private-move-scalar-difference-label-across-align"
                 | "private-move-scalar-difference-other-owner"
+                | "private-move-scalar-difference-adjusted-other-owner"
         ) {
             0
         } else {

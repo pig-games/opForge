@@ -892,8 +892,15 @@ recognize
 endianReady
 	move.l d0, DataFrame.Delta+layout.Delta.LittleEndian(a4)
 	jsr references.scalarDifference
-	cmpi.l #references.STATUS_CLEAR, d0
+	tst.l d0
+	bne.w classified
+	tst.w DataFrame.Mode(a4)
 	beq.w unhandled
+	; An instruction can freeze an absolute expression with a single
+	; cancellation only after the same fragment/owner checks as a bare pair.
+	jsr references.scalarCancellation
+	beq.w unhandled
+classified
 	cmpi.l #references.STATUS_SECTION, d0
 	bne.w invalid
 	tst.w DataFrame.Mode(a4)

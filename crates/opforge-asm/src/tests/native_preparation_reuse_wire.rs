@@ -3,6 +3,10 @@ use super::*;
 use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
 
+// OIC3 source entry in configuration_program.Source. Keep the independent
+// wire reader and the guest corruption helper on the same stride.
+const SOURCE_BYTES: usize = 4 + 256 + 16 + 4; // owner, path, file info, content guard
+
 // Inspect the actual native wire output; this does not construct cache entries.
 // The OFI payload order is key, source guards, dependencies, configuration,
 // then origin guards. Configuration origins are local occurrence ordinals.
@@ -21,7 +25,7 @@ fn configuration_program(metadata: &[u8]) -> &[u8] {
     assert_eq!(&metadata[..4], b"OIC3");
     assert_eq!(word(metadata, 4), metadata.len());
     let sources = word(metadata, 16);
-    let start = HEADER + word(metadata, 12) + sources * 276 + word(metadata, 20) * 40;
+    let start = HEADER + word(metadata, 12) + sources * SOURCE_BYTES + word(metadata, 20) * 40;
     let size = word(metadata, 48);
     assert!(size >= 28, "published early configuration is required");
     let cfg = metadata
@@ -166,7 +170,7 @@ entry .block
  cmp.l 4(a4),d4
  bne.w close
  move.l 16(a4),d0
- mulu.l #276,d0
+ mulu.l #SOURCE_BYTES,d0
  add.l 12(a4),d0
  move.l 20(a4),d1
  mulu.l #40,d1
@@ -250,7 +254,11 @@ Buffer .res byte,65536
 
 pub(super) fn patcher(root: &Path, dir: &Path) -> Vec<u8> {
     let input = dir.join("patch-cfg.asm");
-    fs::write(&input, PATCH).unwrap();
+    fs::write(
+        &input,
+        PATCH.replace("SOURCE_BYTES", &SOURCE_BYTES.to_string()),
+    )
+    .unwrap();
     let cli = Cli::parse_from([
         "opforge".to_owned(),
         input.to_string_lossy().into_owned(),

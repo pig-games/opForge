@@ -286,11 +286,11 @@ Imports: `opforge.packages.candidate_ranges`, `opforge.packages.format`, `opforg
 
 Source: `native/motorola68000/amigaos/assembler/layout/encoding.asm`
 
-Entry: `encode`. Static routines: 64. Possible imports: 22. Section declarations: `bss`, `code`.
+Entry: `encode`. Static routines: 65. Possible imports: 22. Section declarations: `bss`, `code`.
 
 Literal include closure (4 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`.
 
-Routines: `encode`, `matchDiagnostic`, `copyFailureDiagnostic`, `configureScalarCapture`, `positionInterval`, `patchPosition`, `patchOutputFixup`, `namePredicates`, `matchNameFacts`, `splitOperands`, `knownRegister`, `findRegisterClass`, `excludedName`, `requiredForms`, `tupleClasses`, `tupleOperandClass`, `skipToken`, `tryRow`, `unstableWiden`, `hasWiderRow`, `sequence`, `geometryUnproven`, `observeOperandGeometry`, `failedProjectionGeometry`, `captureScalar`, `evaluateScalar`, `observeInstability`, `evaluateOperandZero`, `storeWord`, `program`, `programId`, `project`, `projectionConstant`, `projectionTargetExpression`, `projectionAtomicTarget`, `targetOperand`, `projectFixup`, `projectionExpression`, `projectionHashScalar`, `scalarIdentity`, `projectionRegister`, `projectionRegisterIndex`, `projectionNamed`, `memberBase`, `projectionMemberShape`, `projectionMember`, `projectionWrappedRegister`, `projectionTupleItem`, `tupleRegisterLeaf`, `tupleProjectionSpan`, `tupleArity`, `projectionScalarExpression`, `projectionWrappedScalar`, `projectionTupleNamed`, `projectionRegisterMask`, `operandSpan`, `operandIndexSpan`, `exactTarget`, `exactName`, `register`, `lookupRegister`, `valueProgram`, `rememberValueDiagnostic`, `prepareExecution`.
+Routines: `encode`, `matchDiagnostic`, `copyFailureDiagnostic`, `configureScalarCapture`, `positionInterval`, `patchPosition`, `patchOutputFixup`, `namePredicates`, `matchNameFacts`, `splitOperands`, `knownRegister`, `findRegisterClass`, `excludedName`, `requiredForms`, `tupleClasses`, `tupleOperandClass`, `skipToken`, `tryRow`, `unstableWiden`, `hasWiderRow`, `sequence`, `geometryUnproven`, `observeOperandGeometry`, `failedProjectionGeometry`, `captureScalar`, `evaluateScalar`, `observeInstability`, `evaluateOperandZero`, `storeWord`, `program`, `programId`, `project`, `projectionConstant`, `projectionTargetExpression`, `projectionAtomicTarget`, `targetOperand`, `projectFixup`, `projectionExpression`, `projectionHashScalar`, `scalarIdentity`, `projectionRegister`, `projectionRegisterIndex`, `projectionNamed`, `skipHashPrefix`, `memberBase`, `projectionMemberShape`, `projectionMember`, `projectionWrappedRegister`, `projectionTupleItem`, `tupleRegisterLeaf`, `tupleProjectionSpan`, `tupleArity`, `projectionScalarExpression`, `projectionWrappedScalar`, `projectionTupleNamed`, `projectionRegisterMask`, `operandSpan`, `operandIndexSpan`, `exactTarget`, `exactName`, `register`, `lookupRegister`, `valueProgram`, `rememberValueDiagnostic`, `prepareExecution`.
 
 Imports: `opforge.packages.candidate_ranges`, `opforge.packages.format`, `opforge.assembler.layout.state`, `opforge.assembler.source.records`, `opforge.assembler.source.payload_bounds`, `opforge.assembler.prepare.shapes`, `opforge.assembler.prepare.operand_wrappers`, `opforge.assembler.prepare.nested_operands`, `opforge.assembler.prepare.tuples`, `opforge.assembler.prepare.products`, `opforge.assembler.prepare.operand_paths`, `opforge.assembler.layout.dependencies`, `opforge.assembler.symbols.mutable`, `opforge.assembler.layout.hunk_references`, `opforge.assembler.prepare.register_mask`, `opforge.assembler.prepare.expression`, `opforge.vm.exprvm.runtime`, `opforge.vm.prvm.abi`, `opforge.vm.encoding.runtime`, `opforge.vm.value.runtime`, `opforge.debug.runtime_profile`, `opforge.debug.memory_profile`.
 
@@ -478,11 +478,11 @@ Imports: `opforge.vm.tkvm.abi`, `opforge.vm.tkvm.state`, `opforge.vm.tkvm.char_p
 
 Source: `native/motorola68000/amigaos/vm/encoding/runtime.asm`
 
-Entry: `semantic`. Static routines: 24. Possible imports: 2. Section declarations: `data`, `code`.
+Entry: `semantic`. Static routines: 25. Possible imports: 2. Section declarations: `data`, `code`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/vm/encoding/branch_interval.i`.
 
-Routines: `semantic`, `branchProgram`, `runBranch`, `fitsSignedWidth`, `runFixup`, `accumulatePositionProof`, `observeFixupField`, `applyTransform`, `validateAlignment`, `readI64`, `requireI32`, `loadFixupInput`, `recordFixup`, `validateFixupRange`, `runEncoding`, `requireBytes`, `readU32`, `validateUnit`, `emitUnit`, `loadInput`, `table`, `validateBranchInterval`, `branchEmissionPrefix`, `intervalAvailable`.
+Routines: `semantic`, `branchProgram`, `runBranch`, `fitsSignedWidth`, `runFixup`, `accumulatePositionProof`, `observeFixupField`, `applyTransform`, `validateAlignment`, `readI64`, `requireI32`, `loadFixupInput`, `recordFixup`, `validateFixupRange`, `runEncoding`, `integerToIeee`, `requireBytes`, `readU32`, `validateUnit`, `emitUnit`, `loadInput`, `table`, `validateBranchInterval`, `branchEmissionPrefix`, `intervalAvailable`.
 
 Imports: `opforge.packages.format`, `opforge.debug.runtime_profile`.
 

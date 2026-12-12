@@ -10,6 +10,28 @@ Native uses reusable [AmigaOS source modules](motorola68000/amigaos/platform/lib
 for the Exec, DOS and timer interfaces. Other 680x0 projects can import the
 same modules by adding their directory as a module root.
 
+## Build the Workbench installer
+
+From the repository root, run `make build-amigaos-package`. It builds the
+release executable and matching library, checks the CPU files listed in
+`manifest.json`, and includes the Workbench installer and icon, README,
+license and both reference manuals. It extracts the LHA into a fresh
+directory and compares every file with the staged drawer before writing
+`dist/opforge-local-amigaos-m68k.lha` and `dist/SHA256SUMS-amigaos-m68k.txt`.
+
+The target needs Rust, Cargo, Python 3, `bsdtar`, `diff` and either `jlha` or
+Java. On macOS, `brew install openjdk` supplies Java if needed. Without
+`jlha`, the first build uses `curl` to fetch two Ubuntu jLHA packages into
+`build/jlha/`. It verifies their pinned SHA-256 digests on every use and
+runs the JARs without installing them. On Ubuntu, install `jlha-utils` and
+`libarchive-tools` to use the same tools as release CI.
+
+To label the archive and drawer, use `make build-amigaos-package AMIGAOS_REF=test`.
+Each build replaces the checksum file for the latest archive. On the Mac,
+verify it with `(cd dist && shasum -a 256 -c SHA256SUMS-amigaos-m68k.txt)`.
+
+## Build the native files directly
+
 Build the executable and package assets with the maintained package builder. Use
 a fresh absolute output directory whose parent already exists:
 
@@ -26,7 +48,10 @@ library in `LIBS:`, for example with `Copy libs/opforge.library LIBS:` from
 the transferred build directory. Pass `--standalone` to the builder for a
 self-contained executable.
 
-The GitHub Release Binaries workflow provides `opforge-<ref>-amigaos-m68k.lha`.
+## Install on AmigaOS
+
+Local builds and the GitHub Release Binaries workflow both produce
+`opforge-<ref>-amigaos-m68k.lha`.
 Extract it with `LhA x opforge-<ref>-amigaos-m68k.lha` using the actual archive
 filename. Open the extracted drawer in Workbench and double-click
 **Install-opForge**. Choose a destination drawer for `opforge`, its
@@ -40,8 +65,10 @@ SYS:System/Installer Install-opForge APPNAME opForge MINUSER AVERAGE
 
 If your Installer is stored elsewhere, use its path from the Shell or set
 the icon's Default Tool to that path.
-A manual verify-only run makes the archive and its SHA-256 checksum available
+A manual verify-only workflow run makes the archive and its SHA-256 checksum available
 under the run's Actions artifacts.
+
+## CPU support
 
 Each `cpu-support/<family>/` directory contains `common.opn`
 and one `<cpu>.opn` file per canonical CPU. The `.opn` extension identifies

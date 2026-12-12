@@ -10,7 +10,8 @@
   PDF and Markdown under `documentation/`.
 - Native AmigaOS builds ship as an `.lha` archive with a SHA-256 checksum.
   The Workbench installer asks for a destination drawer and installs the
-  matching runtime library in `LIBS:`.
+  matching runtime library in `LIBS:`. Run `make build-amigaos-package` to
+  build and verify the same installer package locally in `dist/`.
 
 ## Assembly language
 

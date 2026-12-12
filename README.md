@@ -194,7 +194,11 @@ make test
 make reference-test
 make test-external-oracle
 make build-ffi-release
+make build-amigaos-package
 ```
+
+The [AmigaOS package build](native/README.md#build-the-workbench-installer)
+writes a verified Workbench installer archive and SHA-256 checksum to `dist/`.
 
 Additional build and test lanes are listed in [`Makefile`](Makefile).
 The external-oracle lane expects a local `vasm` installation plus the

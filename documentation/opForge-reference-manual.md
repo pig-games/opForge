@@ -516,7 +516,11 @@ Use the supplied `compat.mot` statements for signed and symbolic `DC.B/W/L`
 lists, checked alignment and zero-filled `DS.B/W/L` data. Quoted `INCLUDE`
 and `INCBIN` paths resolve beside the caller. The adapter also recognizes
 selected `EQU`, `SET`, local labels, conditionals, repetitions and positional
-macros. Close each supported `SECTION` with an explicit `.endsection` and
+macros. `IFD` and `IFND` test earlier active module-level declarations in the
+current pass. Use `.ifdef` and `.ifndef` for preprocessor defines. The
+[SDK and instruction helpers](motorola-source-migration.md#instruction-and-sdk-helpers)
+include field offsets, bit masks, enumeration values and explicit short
+branch aliases. Close each supported `SECTION` with an explicit `.endsection` and
 specify placement in opForge. See the [Motorola migration guide](motorola-source-migration.md)
 for the accepted operands and limits.
 

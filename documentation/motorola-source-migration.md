@@ -81,8 +81,9 @@ when migrating an imported statement, preview its actual expansion.
 
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
-[ApolloDemo comparison](#apollodemo-field-check), two routines matched vasm
-byte for byte after manual edits. Keep the vasm object stage for projects
+[ApolloDemo comparison](#apollodemo-field-check), all four routine bodies match
+Willem's patched vasm byte for byte with the imports and header changes
+described below. Keep the vasm object stage for projects
 that link assembly with C. This work does not provide linkable Hunk object
 output or [AmigaOS Motorola syntax support](#amigaos-follow-up).
 
@@ -156,7 +157,10 @@ keeps label and macro state for each physical file, module and source profile.
 It translates one row or a complete [macro or repetition](../crates/opforge-families/src/m68k/mot_structure.rs)
 and hands it back to the existing assembly driver with the original line
 numbers. Only active code can acquire files. Ordinary opForge source skips
-this translator.
+this translator. An adapter can query earlier active declarations in the
+current pass. Only sessions that request this during sizing keep that index
+during emission. This lets `IFND` handle a repeated include even when the
+symbol table already contains values from the previous pass.
 
 The assembler defers statement calls in a nondefault syntax until it knows
 the active CPU. The normal statement matcher selects a definition. Before
@@ -164,12 +168,13 @@ substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
 `compat.mot` with its required syntax by module ID, independently of the
-library filename. Before accepting an imported `INCLUDE`, `INCBIN` or data call the adapter also
-requires the imported module block to match the supplied source. The check
+library filename. Before accepting imported file, data, field or instruction helpers, the
+adapter requires the imported module block to match the supplied source. The check
 survives renaming and qualification. A replacement library cannot remove
 the alignment checks by declaring the same module ID.
 
-The module owns the caller-relative include, padding calculations, address checks and data emission.
+The module owns caller-relative includes, padding calculations, address
+checks, data emission, field offsets and selected instruction translations.
 The family adapter checks spelling, operand ranges, labels and bindings.
 For expression lists it also appends range guards to the expanded body.
 The editor receives those guards through the same preview mechanism.
@@ -282,8 +287,8 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies 13 names
-through 16 ordinary opForge `.statement` definitions. Use it when you want to keep
+The optional [compat.mot module](../support/compat/mot.i) supplies 31 names
+through 35 ordinary opForge `.statement` definitions. Use it when you want to keep
 supported legacy calls in a PC build. Add `support/compat` to the module
 search path and import just the names you need in the calling module.
 
@@ -329,6 +334,54 @@ out of the operand field. The pinned vasm reads only the first word of
 comma tight on both sides. Each `DCB` or `DS` count is 1 through 65535. An omitted
 `DCB` value defaults to zero. `DS` emits real zero bytes. Review BSS and
 uninitialized storage separately before choosing this interpretation.
+
+### Instruction and SDK helpers
+
+`move.l d0,a1` and `move.w d4,a2` use bundled `MOVE.L` and `MOVE.W`
+statements. Only compact `Dn,An` operands qualify. Other operand patterns
+continue to the CPU package. To select the specific size choices used in
+ApolloDemo, import only the aliases you need.
+
+```asm
+    .use compat.mot (SHORT_BEQ as BEQ, SHORT_BCS as BCS, RESTORE_A as MOVEM.L)
+```
+
+The branch helpers emit `beq.s` and `bcs.s` for a plain target or a resolved
+dot-local. A zero or out-of-range displacement fails assembly. There is no
+automatic branch relaxation. The restore helper emits `movea.l (sp)+,aN`
+for lowercase `(sp)+,a0` through `(sp)+,a6`. With `a7` the destination is
+also the base register and vasm keeps the original `movem.l`. Leave the
+restore alias out of a module that needs that form.
+
+For selected SDK declarations you can import the following helpers in
+place of the corresponding macro definitions. They define symbols without
+emitting data. Use ordinary dotted directives such as `.word` to emit data.
+
+```asm
+.module main
+    .use compat.mot (STRUCTURE, APTR, WORD, LABEL, BITDEF, ENUM, EITEM)
+    STRUCTURE Entry,0
+    APTR NextEntry
+    WORD Flags
+    LABEL EntrySize
+    BITDEF Entry,Visible,3
+    ENUM 21
+    EITEM Start
+    .byte NextEntry,Flags,EntrySize,EntryB_Visible,EntryF_Visible,Start
+.endmodule
+```
+
+Expect `00 04 06 03 08 15`. Keep the calls indented and unlabelled, with
+plain names and compact comma-separated arguments. Reserve `SOFFSET` and
+`EOFFSET` in the importing module.
+
+| Call | Effect |
+|---|---|
+| `STRUCTURE name,base` | Define `name` as zero and set `SOFFSET` to the unsigned literal or size symbol `base`. |
+| `BYTE`, `UBYTE`, `WORD`, `UWORD`, `LONG`, `ULONG`, `APTR` followed by a field name | Define the field at `SOFFSET` and advance by 1, 2 or 4 bytes. Pointers use 4. No implicit alignment. |
+| `STRUCT field,size` or `LABEL field` | Advance by a literal or symbolic size after defining the field. `LABEL` leaves the offset unchanged. |
+| `BITDEF base,field,bit` | Define `baseB_field` and `baseF_field` as the bit number (0 through 31) and its mask. |
+| `ENUM` or `ENUM base`, then `EITEM name` | Start `EOFFSET` at zero or an unsigned literal. Each item takes that value and increments it. |
 
 ### How initializer lists work
 
@@ -429,14 +482,24 @@ This emits `2a 2a`. The supported forms have these limits.
   name can be the last instruction operand, as in `bne.s .loop` or
   `dbra d0,.loop`. Keep the colon on local definitions. Avoid the generated
   `__mot_local_` prefix. Check branch sizes explicitly.
-- Inline star comments are limited to clear instruction endings such as
-  `nop * wait` or `moveq #1,d0 * flag`. Start the comment text with a
-  letter. Use semicolons elsewhere. Stars in quoted data remain literal.
+- Inline star comments can follow completed instructions such as `nop`,
+  `moveq #1,d0` and `store d1,(a0)+`. Begin the text with a letter.
+  After a dot-local target or a list of unsigned `DC` literals, use at
+  least two words of prose. Use semicolons when in doubt. Stars in quoted
+  data remain literal.
+- `PERM #@0032,d1,d1` takes a 12-bit octal immediate. For `BTST` and
+  `MOVE.B/W/L` from an immediate literal to a dollar-hex absolute address,
+  the adapter selects short addressing only if sign extension preserves
+  the address. It leaves explicit widths intact. Use compact operands.
+  The active package still checks instruction availability.
 - Indent `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDIF` or `ENDC` and nested
   `REPT` / `ENDR`. Use scalar conditions and counts. Keep CPU changes
-  outside repeated blocks. `IFD` and `IFND` test assembler symbols in vasm.
-  opForge's `.ifdef` and `.ifndef` test preprocessor defines, so the adapter
-  reports this difference for manual migration.
+  outside repeated blocks.
+- Use `IFD name` or `IFND name` for a plain module-level assembler symbol
+  outside `REPT` and `MACRO`. Only earlier active declarations count,
+  including labels and zero-valued `EQU` or `SET` symbols. Match the case
+  exactly. A macro name alone does not count. Use `.ifdef` and `.ifndef`
+  for preprocessor defines such as `-D`.
 - Define `name MACRO` or indented `MACRO name` before its use in the
   same physical file. Use positional `\1` through `\9` and an indented,
   unlabelled call with matching case. Expansion uses a segment so body
@@ -482,7 +545,8 @@ This table describes token edits available without executing statements.
 | Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. Spaces or tabs may follow commas. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
 | `msg: DC.B "A,B;C * D",0,'x;*'` | Single or double quotes enclosing nonempty printable ASCII, without backslashes or embedded matching quotes. Spaces, commas, semicolons and stars inside the quotes are data. Preserves the entire operand list. |
 | Indented `EVEN` | No label or operands. Emits one zero byte at an odd address and nothing at an even address. Rewrites to `.fill byte, $ & 1, 0`. |
-| `* Title` or `*****` in column one | Replace only the first star with `;`. Accept a line of stars or a star followed by horizontal whitespace and text. Leave origin-like `* =` and `*=` forms for review. |
+| `MOVE.L D0,A1` or `move.w d4,a2` | Rewrite only the mnemonic to `movea.l` or `movea.w`. Use compact `Dn,An` operands and indentation or a colon label. |
+| `* Title`, `**Header` or `*****` in column one | Replace only the first star with `;`. Accept a line of stars, a double-star prefix or a star followed by horizontal whitespace and text. Leave origin-like `* =` and `*=` forms for review. |
 | Blank lines, standalone colon labels and semicolon comments | Preserved. Directive names are case insensitive. |
 | Ordinary opForge source | Continues through existing handlers. The formatter and symbol navigation have no new legacy grammar. |
 
@@ -513,10 +577,11 @@ The raw binary comparison below establishes no linkable object equivalence.
 
 ### ApolloDemo field check
 
-At Desktop commit `e8281895`, all four [original ApolloDemo assembly files](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
+All four [original ApolloDemo assembly files](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
 assembled as Hunk objects with Willem's assembler. None assembled unchanged
 with opForge. All four declare `XDEF`. The probes below omit linkage in
-temporary copies and measure the remaining differences.
+temporary copies. The four adapted bodies match all **164 bytes** of
+the corresponding flat images. Every instruction line is unchanged.
 
 Use the assembler from [ApolloCrossDev's installer](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/GCC-6.50-Dev-MacOS.sh).
 It builds vasm 2.0g with [both Apollo patches](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Compilers/_archives/vasm).
@@ -525,23 +590,19 @@ The test used CPU backend 2.8d, Motorola syntax 3.19f and
 The older vasm 1.8g used for the small fixtures rejects `DBRA.L`.
 Keep the long counter in this project.
 
-| Routine | Adapted opForge body vs vasm | Changes and remaining issues |
+| Routine | Flat bytes matched | Desktop imports and layout |
 |---|---|---|
-| WaitVBL | **20/20** | Suffix both absolute addresses with `.l` and select `beq.s`. Entry and `wait` are at 0. |
-| CPUDelay | **26/26** | Import `CNOP` and `DC.W`, change the star comments on lines 9, 13 and 15 to semicolons and select `bcs.s`. The original `.WaitLoop` works at offset 16. |
-| EndianSwap8 | **48/50** compared, 4 excluded | Import `CNOP`, review five comments, change octal `#@0032` to `#$1a` and reserve four bytes at `$16` for unsupported `store d1,(a0)+`. Both `DBRA.L` displacements differ. |
-| TakeOver | **62/62** compared, 2 excluded | Import `CNOP` and `DC.B`, bind library offsets, review comments, spell the two moves to address registers as `movea.l` and reserve two bytes at `$1c` for rejected `clr.l a1`. The original colonless `INTName` binds at `$2e`. |
+| WaitVBL | **20/20** | `SHORT_BEQ as BEQ`. Entry and `wait` are at 0. |
+| CPUDelay | **26/26** | `CNOP, DC.W, SHORT_BCS as BCS`. `.WaitLoop` is at `$10`. |
+| EndianSwap8 | **54/54** | `CNOP`. Loop targets are at `$0a` and `$24`, counters at `$1a` and `$2c`. |
+| TakeOver | **64/64** | `CNOP, DC.B, RESTORE_A as MOVEM.L` and two vector headers. `INTName` is at `$2e`. |
 
-The placeholders preserve layout and are excluded from the counts. These
-partial probes cannot run. A separate spelling-only scan with `--report`
-flagged 5, 11, 23 and 27 lines respectively. Those are conversion decisions,
-including lines the assembler already accepts.
-
-**Check `DBRA.L` first.** The EndianSwap8 loop targets agree at `$0a`
-and `$24`. At instruction offsets `$1a` and `$2c`, opForge generated
-`51c8 fff1` and `51c8 fff9`. Apollo vasm generated `51c8 ffef` and
-`51c8 fff7`. A minimal backward branch shows the same two-byte difference
-under both `--syntax opforge` and `--syntax mot`.
+**Branch encodings.** The [68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
+now measures `DBcc.L` from the displacement word (instruction address + 2).
+For `FDBcc.L` the condition word precedes it, so the base is instruction
+address + 4. Both set the low bit after checking the displacement.
+The two EndianSwap8 loops encode as `51c8 ffef` and `51c8 fff7`.
+This smaller example emits `4e71 51c8 fffd` in both assemblers.
 
 ```asm
 loop:
@@ -549,28 +610,34 @@ loop:
     dbra.l d0,loop
 ```
 
-Apollo vasm emits `4e71 51c8 fffd` and Desktop emits `4e71 51c8 ffff`.
-Plain `dbra` gives `4e71 51c8 fffc` in both. The
-[68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
-uses a zero position adjustment for the long-counter fixup. Check its PC
-base against the ordinary displacement before applying the low-bit flag.
-This also warrants separate tests for the floating-point users of that fixup.
-
-**Search and layout matter.** The angle-bracket include reaches
-`exec/types.i`, where `IFND`, double-star prose and more complex macros
-need work. The four quoted SDK paths search beside the caller only.
-The comparison replaces these dependencies with constants from DevPac
-`lvo/lvo.i`. The original Hunk object defines `_LVOCloseWorkBench`
-and leaves `_LVOOpenLibrary`, `_LVOFindTask` and `_LVOSetTaskPri`
-external at offsets `$10`, `$20` and `$28`. The flat vasm probe substitutes
-those three definitions for their `XREF` lines. No C link was tested.
-
-With `-opt-speed`, vasm shortens the two unsized branches in WaitVBL and
-CPUDelay and emits `2c5f` for the single-register `movem.l (sp)+,a6` in
-TakeOver. Desktop emits `4cdf 4000` for that restore, moving `INTName`
-from `$2e` to `$30`. Selecting `movea.l (sp)+,a6` reproduces the short form.
-The CPUDelay and EndianSwap8 Hunk code blocks also carry one trailing
+The encoding fixes, postincrement `STORE` and `CLR.L An` belong to the
+68080 CPU implementation and also work under `--syntax opforge`. The
+[explicit size choices](#instruction-and-sdk-helpers) match the two short
+branches and the `2c5f` restore selected by vasm with `-opt-speed`.
+The Hunk code blocks for CPUDelay and EndianSwap8 each have one extra
 `4e71` padding word beyond the flat image.
+
+**Headers and linking.** The original TakeOver includes `exec/types.i`
+and four quoted SDK paths. The Desktop probe uses `INCLUDE <lvo/exec_lib.i>`
+and `INCLUDE <lvo/intuition_lib.i>` for the required offsets. The original
+Hunk object defines `_LVOCloseWorkBench` and leaves `_LVOOpenLibrary`,
+`_LVOFindTask` and `_LVOSetTaskPri` external at `$10`, `$20` and `$28`.
+The flat vasm probe substitutes the three definitions from `lvo/lvo.i`
+for their `XREF` lines. Keep vasm for the C link.
+
+A separate 30-byte probe takes the contiguous `DateStamp`, `FileInfoBlock`
+and `FIB` bit declarations from `dos/dos.i`, then exercises pointer, field
+and enumeration helpers. opForge imports `compat.mot` while vasm includes
+`exec/types.i`. Both give `ds_SIZEOF=12`, `fib_DateStamp=132`,
+`fib_OwnerUID=224`, `fib_SIZEOF=260` and `FIBF_OTR_READ=$8000`.
+The full DevPac header tree still needs work. In `exec/types.i`, the
+`BITDEF` definition at line 151 uses a `\@` temporary name. Other
+gaps include `IFC`/`IFNC`, calling macros from another physical file and
+the search rules for quoted SDK paths.
+
+A separate spelling-only scan with `--report` flagged 5, 11, 23 and 26
+lines respectively in table order. These are conversion decisions,
+including lines the assembler already accepts.
 
 #### Reproduce the ApolloDemo check
 
@@ -587,9 +654,9 @@ python3 -B tools/check_apollodemo.py \
 The [probe](../tools/check_apollodemo.py) checks the source blob IDs, runs
 the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
 build with the SDK path, and compares `-Fbin` images in temporary directories.
-It exits with status 1 for the two differing bytes at `$1d` and `$2f`.
-It leaves the originals untouched. This checks code bytes only, without
-testing object interchange, linking, execution or hardware behavior.
+It checks the table's symbol offsets and the SDK probe as well. A complete
+match returns 0. Differences fail the check. The original files stay untouched.
+The check does not exercise object interchange, linking, execution or hardware.
 
 ## Editor actions
 
@@ -663,6 +730,9 @@ The preview requires a file-backed document that checks successfully
 as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
+The expansion preview covers the original include, data, storage and
+padding helpers. The new SDK and instruction helpers are outside its
+allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded
 statement the preview includes the entire block. For example, expanding

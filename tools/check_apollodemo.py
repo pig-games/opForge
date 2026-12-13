@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Probe the pinned ApolloDemo with external Apollo vasm and Desktop opForge.
 
-The temporary adapted bodies omit linkage and have gaps for unsupported
-instructions. Exit 1 signals a mismatch in the compared bytes.
+The temporary adapted bodies omit linkage. Compare every emitted byte.
+Exit 1 signals a mismatch in the compared bytes.
 """
 import argparse
 import hashlib
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 
@@ -19,46 +20,51 @@ BLOBS = {
     'EndianSwap8': '0fcc54899dd7b57864ea6a06136198cab14a2af6',
     'TakeOver': 'a4bcda5f3bb0cd7509fde1fa97cac3656975227f',
 }
-COMMENTS = {'WaitVBL': (), 'CPUDelay': (9, 13, 15),
-            'EndianSwap8': (12, 20, 23, 31, 34), 'TakeOver': (21, 27, 30, 34, 35)}
 COMPAT = Path(__file__).resolve().parents[1] / 'support/compat'
 
+# Entry offsets and loop targets from the pinned listing, before Hunk padding.
+LAYOUT = {
+    'WaitVBL': (20, {'wait': 0}),
+    'CPUDelay': (26, {'WaitLoop': 0x10}),
+    'EndianSwap8': (54, {'Loop8Byte': 0x0a, 'Go8ByteLoop': 0x1a,
+                         'Loop2Byte': 0x24, 'Go2ByteLoop': 0x2c}),
+    'TakeOver': (64, {'INTName': 0x2e}),
+}
 
-def adapted(name, source, vectors):
-    rows = source.splitlines()
-    for line in COMMENTS[name]:
-        rows[line - 1] = rows[line - 1].replace('*', ';', 1)
-    body = '\n'.join(row for row in rows if not re.match(r'\s*(XDEF|XREF|INCLUDE)\b', row))
-    imports = ''
-    if name == 'WaitVBL':
-        body = re.sub(r'\$dff[0-9a-f]{3}', r'\g<0>.l', body).replace('beq wait', 'beq.s wait')
-    elif name == 'CPUDelay':
-        imports = 'CNOP, DC.W'
-        body = body.replace('bcs .WaitLoop', 'bcs.s .WaitLoop')
-    elif name == 'EndianSwap8':
-        imports = 'CNOP'
-        body = body.replace('#@0032', '#$1a').replace('store d1,(a0)+', '\n.gap:\n    .fill byte, 4, 0')
-    else:
-        imports = 'CNOP, DC.B'
-        body = (vectors + body.replace('clr.l a1', '\n.gap:\n    .fill byte, 2, 0')
-                .replace('move.l d0,a1', 'movea.l d0,a1')
-                .replace('movem.l (sp)+,a6', 'movea.l (sp)+,a6'))
-    use = f'.use compat.mot ({imports})\n' if imports else ''
-    return f'.module main\n{use}{body}\n.endmodule\n'
+
+def adapted(name, source):
+    # Compare complete bodies, leaving declarations needed only by the C
+    # linker out of the flat target. The two library headers supply all
+    # the symbols used by TakeOver without the OS structure definitions.
+    body = '\n'.join(row for row in source.splitlines()
+                     if not re.match(r'\s*(XDEF|XREF|INCLUDE)\b', row))
+    imports = {
+        'WaitVBL': 'SHORT_BEQ as BEQ',
+        'CPUDelay': 'CNOP, DC.W, SHORT_BCS as BCS',
+        'EndianSwap8': 'CNOP',
+        'TakeOver': 'CNOP, DC.B, RESTORE_A as MOVEM.L',
+    }[name]
+    if name == 'TakeOver':
+        body = '    INCLUDE <lvo/exec_lib.i>\n    INCLUDE <lvo/intuition_lib.i>\n' + body
+    return f'.module main\n.use compat.mot ({imports})\n{body}\n.endmodule\n'
 
 
 def resolve_vectors(src, sdk):
     # For Fbin bind the three external Exec references. Intuition's
     # CloseWorkBench is already defined by the original include.
     lvo = (sdk / 'lvo/lvo.i').read_text(encoding='latin1')
-    vectors = ''
-    for symbol in ['_LVOOpenLibrary', '_LVOFindTask', '_LVOSetTaskPri', '_LVOCloseWorkBench']:
+    for symbol in ['_LVOOpenLibrary', '_LVOFindTask', '_LVOSetTaskPri']:
         value = re.search(rf'^{symbol}\s+EQU\s+(-\d+)', lvo, re.M).group(1)
         definition = f'{symbol} EQU {value}'
-        vectors += definition + '\n'
-        if symbol != '_LVOCloseWorkBench':
-            src = re.sub(rf'^[ \t]*XREF\s+{symbol}\b', definition, src, flags=re.M)
-    return src, vectors
+        src = re.sub(rf'^[ \t]*XREF\s+{symbol}\b', definition, src, flags=re.M)
+    return src
+
+
+def commands(args):
+    assembler = [args.opforge, '--no-env', '--cpu', '68080', '--syntax', 'mot',
+                 '-I', args.sdk, '-M', COMPAT]
+    vasm = [args.vasm, '-m68080', '-m68881', '-opt-speed', f'-I{args.sdk}']
+    return assembler, vasm
 
 
 def compare(name, args, folder):
@@ -69,9 +75,7 @@ def compare(name, args, folder):
         raise ValueError(f'{filename} differs from the pinned project')
     src = data.decode('ascii')
     (folder / filename).write_bytes(data)
-    assembler = [args.opforge, '--no-env', '--cpu', '68080', '--syntax', 'mot',
-                 '-I', args.sdk, '-M', COMPAT]
-    vasm = [args.vasm, '-m68080', '-m68881', '-opt-speed', f'-I{args.sdk}']
+    assembler, vasm = commands(args)
     print(filename, flush=True)
     subprocess.run([*vasm, '-Fhunk', '-linedebug', '-kick1hunks', '-o', 'original.o', filename],
                    cwd=folder, stdout=subprocess.DEVNULL, check=True)
@@ -81,39 +85,82 @@ def compare(name, args, folder):
     if args.verbose:
         print(original.stdout + original.stderr)
 
-    vectors = ''
     if name == 'TakeOver':
-        resolved, vectors = resolve_vectors(src, args.sdk)
+        resolved = resolve_vectors(src, args.sdk)
         filename = 'resolved.s'
         (folder / filename).write_text(resolved)
     subprocess.run([*vasm, '-Fbin', '-o', 'reference.bin', filename], cwd=folder,
                    stdout=subprocess.DEVNULL, check=True)
-    (folder / 'probe.s').write_text(adapted(name, src, vectors))
+    (folder / 'probe.s').write_text(adapted(name, src))
     subprocess.run([*assembler, '-b', 'probe.bin', '--labels', 'probe.labels', 'probe.s'],
                    cwd=folder, check=True)
     expected = (folder / 'reference.bin').read_bytes()
     actual = (folder / 'probe.bin').read_bytes()
     labels = (folder / 'probe.labels').read_text()
-    print('  Probe symbols', ' '.join(labels.splitlines()))
+    print('  Probe symbols', ' '.join(line for line in labels.splitlines()
+                                    if not line.startswith('main._LVO')))
+    length, symbols = LAYOUT[name]
+    if len(expected) != length:
+        raise ValueError(f'{name} reference size changed to {len(expected)}, expected {length}')
+    for symbol, address in {**symbols, f'_Apollo{name}': 0}.items():
+        target = rf'^main\.(?:__mot_local_\d+_\w+_)?{symbol} = \$([0-9A-Fa-f]+)$'
+        match = re.search(target, labels, re.M)
+        if not match or int(match[1], 16) != address:
+            raise ValueError(f'{symbol} should be at ${address:04x}')
     if len(actual) != len(expected):
         print(f'  Sizes differ, opForge {len(actual)}, vasm {len(expected)}')
         return False
 
-    skip = {'EndianSwap8': (0x16, 4), 'TakeOver': (0x1c, 2)}.get(name)
-    excluded = range(0)
-    if skip:
-        offset, size = skip
-        gap = re.search(r'^main\.\S+_gap = \$([0-9A-Fa-f]+)$', labels, re.M)
-        if not gap or int(gap.group(1), 16) != offset or actual[offset:offset+size] != bytes(size):
-            raise ValueError('Placeholder moved, review the probe before comparing')
-        excluded = range(offset, offset + size)
-    differences = [i for i in range(len(actual)) if i not in excluded and actual[i] != expected[i]]
-    compared = len(actual) - len(excluded)
-    print(f'  Adapted body {compared - len(differences)}/{compared} bytes match, '
-          f'{len(excluded)} excluded')
+    differences = [i for i in range(len(actual)) if actual[i] != expected[i]]
+    print(f'  Adapted body {len(actual) - len(differences)}/{len(actual)} bytes match')
     for i in differences:
         print(f'  +0x{i:04X} opForge 0x{actual[i]:02X}, vasm 0x{expected[i]:02X}')
     return not differences
+
+
+def compare_sdk(args, folder):
+    """Use a real contiguous SDK excerpt, without redistributing the header."""
+    dos = (args.sdk / 'dos/dos.i').read_text(encoding='latin1')
+    start = re.search(r'^[ \t]+STRUCTURE\s+DateStamp,0', dos, re.M)
+    end = re.search(r'^[ \t]+BITDEF\s+FIB,DELETE,0\b.*$', dos, re.M)
+    if not start or not end or end.start() <= start.start():
+        raise ValueError('Missing DevPac DateStamp and FileInfoBlock declarations')
+    body = dos[start.start():end.end()] + """
+    DC.W ds_SIZEOF,fib_DateStamp,fib_OwnerUID,fib_SIZEOF,FIBB_READ,FIBF_OTR_READ
+    STRUCTURE Extra,fib_SIZEOF
+    APTR Pointer
+    BYTE Tag
+    UBYTE Flags
+    WORD Count
+    ULONG Value
+    LABEL EndExtra
+    ENUM
+    EITEM First
+    ENUM 21
+    EITEM Next
+    DC.W Pointer,Tag,Flags,Count,Value,EndExtra,First,Next,EOFFSET
+"""
+    imports = ('STRUCTURE, STRUCT, APTR, LABEL, BITDEF, BYTE, UBYTE, WORD, '
+               'UWORD, LONG, ULONG, ENUM, EITEM, DC.W')
+    (folder / 'reference.s').write_text('    INCLUDE "exec/types.i"\n' + body)
+    (folder / 'probe.s').write_text(f'.module main\n.use compat.mot ({imports})\n'
+                                    + body + '.endmodule\n')
+    assembler, vasm = commands(args)
+    subprocess.run([*vasm, '-Fbin', '-o', 'reference.bin', 'reference.s'],
+                   cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([*assembler, '-b', 'probe.bin', 'probe.s'], cwd=folder, check=True)
+    expected = (folder / 'reference.bin').read_bytes()
+    actual = (folder / 'probe.bin').read_bytes()
+    # Compare independently with the documented structure sizes, offsets,
+    # mask and enum values, including the two adjacent byte fields.
+    layout = (12, 132, 224, 260, 3, 0x8000, 260, 264, 265, 266, 268, 272, 0, 21, 22)
+    if expected != struct.pack('>15H', *layout):
+        raise ValueError(f'Unexpected DevPac layout from vasm: {expected.hex()}')
+    if expected != actual:
+        print(f'DevPac fields differ, opForge {actual.hex()}, vasm {expected.hex()}')
+        return False
+    print(f'DevPac fields and bits match ({len(actual)} bytes) {actual.hex()}')
+    return True
 
 
 def main():
@@ -127,6 +174,9 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             if not compare(name, args, Path(temp)):
                 passed = False
+    with tempfile.TemporaryDirectory() as temp:
+        if not compare_sdk(args, Path(temp)):
+            passed = False
     return 0 if passed else 1
 
 

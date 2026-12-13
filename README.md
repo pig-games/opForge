@@ -29,7 +29,10 @@ For a PC build that mixes legacy Amiga files with opForge source, see the
 Its [optional compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
 provides checked `INCLUDE`, `INCBIN`, `EVEN`, `CNOP`, `DC.B/W/L`, `DCB.B/W/L`
 and `DS.B/W/L` statements. A single `DC.W` can emit a table of forward
-references. Preview expansions in VS Code or compare binary images with
+references. The module also supplies selected DevPac field macros and
+explicit short branch and restore aliases. The [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
+covers four adapted 68080 routine bodies and a DevPac layout probe.
+Preview data and padding expansions in VS Code or compare binary images with
 [the Python tool](documentation/motorola-source-migration.md#verify-a-batch-from-python).
 Both PC and AmigaOS support
 [typed data lists](documentation/opForge-reference-manual.md#typed-list-parameters)

@@ -18,6 +18,15 @@
 
 ## Assembly language
 
+- Desktop 68080 `DBcc.L` and `FDBcc.L` now measure from the displacement
+  word. Reassemble existing code using these instructions. Desktop also
+  accepts postincrement `STORE` and `CLR.L An` on the 68080.
+- Desktop `--syntax mot` adds declaration guards, register moves and
+  selected literal address and octal forms. `compat.mot` adds explicit
+  branch and restore aliases, DevPac field offsets, bits and enums.
+  See the [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
+  for bytes, module imports and remaining SDK and linking limits.
+
 - Desktop Motorola syntax adds caller-relative `INCBIN`, checked signed and
   symbolic `DC` lists, zero-filled `DS` and omitted `DCB` values. The family
   adapter supports a subset of local labels, assignments, conditionals,

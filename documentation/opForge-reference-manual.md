@@ -79,7 +79,7 @@ options. For a particular term or directive, try the [index](#alphabetical-index
 - [5.2 Match expressions](#52-match-expressions)
 - [5.3 Repetition and scoped loops](#53-repetition-and-scoped-loops)
 - [5.4 Forward values and layout-dependent decisions](#54-forward-values-and-layout-dependent-decisions)
-- [5.5 Guards and authored errors](#55-guards-and-authored-errors)
+- [5.5 Guards, errors and warnings](#55-guards-errors-and-warnings)
 
 **[6. Extending the language](#6-extending-the-language)**
 
@@ -1301,7 +1301,7 @@ follow the corrected parent extent, but newly count-expanded definitions remain
 restricted. It does not enable general forward compound values or additional
 guard activation chains.
 
-### 5.5 Guards and authored errors
+### 5.5 Guards, errors and warnings
 
 #### `.guard`, `.endguard`
 
@@ -1311,9 +1311,8 @@ If the body completes normally, assembly continues after `.endguard`.
 
 #### `.error`
 
-`.error "message"` reports an assembly diagnostic when reached in active
-source. It is not restricted to a guard body. Neither directive generates a
-runtime check.
+`.error "message"` fails assembly when reached in active source. Use it
+inside or outside a guard. The check runs at assembly time.
 
 Example: the first guard rejects an invalid column count; the second
 conditionally emits a layout marker.
@@ -1337,6 +1336,36 @@ columns .const 40
   the marker. Assembly continues after it, so the output is `01 28`.
 - With `columns = 80`, both bodies are skipped and the output is `50`.
 - With `columns = 0`, assembly fails with `columns must be in 1..255`.
+
+#### `.warning`
+
+On the PC edition, `.warning "message"` reports a warning and continues
+assembly without emitting bytes. It takes one quoted string, just like
+[`.error`](#error). A missing or malformed message is an assembly error.
+
+Use it directly in source or inside a `.statement`, `.macro` or `.segment`.
+Only active expansions on the final pass report warnings. Unused definitions
+and skipped branches stay silent. The diagnostic points to the quoted
+message in the template definition.
+
+Use `--no-warn` to suppress warnings or `--Werror` to return a failure
+status after writing output. See [diagnostic options](#94-diagnostics-and-exit-status).
+
+In this example, `PACK` warns when a row exceeds two bytes. The first
+call supplies three bytes and warns once. The second supplies one byte
+and stays silent. The output is `48 69 00 07`.
+
+```asm
+    .cpu 6502
+.statement PACK List<byte>:values
+    .guard .len({.values}) <= 2
+        .warning "long row"
+    .endguard
+    .byte .values
+.endstatement
+    PACK "Hi",0
+    PACK 7
+```
 
 #### Optional captures with `.guardlet`
 
@@ -3288,7 +3317,7 @@ Placement diagnostics include:
 - **Conditionals and selection:** [`.if`](#if-elseif-else-endif), [`.elseif`](#if-elseif-else-endif), [`.else`](#if-elseif-else-endif), [`.endif`](#if-elseif-else-endif), [`.ifdef`](#ifdef-ifndef),<br>
   [`.ifndef`](#ifdef-ifndef), [`.match`](#match-endmatch), [`.case`](#case-default), [`.default`](#case-default), [`.endmatch`](#match-endmatch)
 - **Repetition:** [`.for`](#for-endfor), [`.endfor`](#for-endfor), [`.bfor`](#bfor), [`.while`](#while-bwhile-endwhile), [`.endwhile`](#while-bwhile-endwhile), [`.bwhile`](#while-bwhile-endwhile)
-- **Validation:** [`.guard`](#guard-endguard), [`.endguard`](#guard-endguard), [`.guardlet`](#optional-captures-with-guardlet), [`.error`](#error)
+- **Validation:** [`.guard`](#guard-endguard), [`.endguard`](#guard-endguard), [`.guardlet`](#optional-captures-with-guardlet), [`.error`](#error), [`.warning`](#warning)
 - **Templates and captured source:** [`.macro`](#macro-endmacro-endm), [`.endmacro`](#macro-endmacro-endm), [`.endm`](#macro-endmacro-endm), [`.segment`](#segment-endsegment-ends),<br>
   [`.endsegment`](#segment-endsegment-ends), [`.ends`](#segment-endsegment-ends), [`.statement`](#statement-endstatement), [`.endstatement`](#statement-endstatement), [`.let`](#let), [`.assign`](#assign), [`.iflet`](#iflet),<br>
   [`.splice`](#replay-captured-source-with-splice)
@@ -4095,7 +4124,7 @@ leading hyphens; directives without their leading dot.
 - [`.assign`](#assign)
 - [assignment](#33-constants-variables-and-assignments)
 - [`.assume`](#assume)
-- [authored errors](#55-guards-and-authored-errors)
+- [authored errors](#55-guards-errors-and-warnings)
 
 ### B
 
@@ -4453,6 +4482,7 @@ leading hyphens; directives without their leading dot.
 
 - [`-w`](#94-diagnostics-and-exit-status)
 - [`--Wall`](#94-diagnostics-and-exit-status)
+- [`.warning`](#warning)
 - [warnings](#94-diagnostics-and-exit-status)
 - [`--Werror`](#94-diagnostics-and-exit-status)
 - [`.while`](#while-bwhile-endwhile)

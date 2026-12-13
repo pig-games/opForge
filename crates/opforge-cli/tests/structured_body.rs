@@ -6,6 +6,10 @@ use std::{
 };
 
 fn run_assembler(source: &str) -> (tempfile::TempDir, Output) {
+    run_with_options(source, &[])
+}
+
+fn run_with_options(source: &str, options: &[&str]) -> (tempfile::TempDir, Output) {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("input.asm"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
@@ -13,6 +17,7 @@ fn run_assembler(source: &str) -> (tempfile::TempDir, Output) {
         .env_remove("OPFORGE_OPASM_PACKAGE")
         .env_remove("OPFORGE_CPU")
         .args(["--cpu", "68000", "-i", "input.asm", "--bin", "output.bin"])
+        .args(options)
         .output()
         .unwrap();
     (directory, output)
@@ -491,5 +496,88 @@ fn data_list_shape_and_element_checks_fail_before_body_emission() {
     ] {
         let (dir, output) = run_assembler(&format!("{source}\n .byte 9\n"));
         assert!(!output.status.success() && !dir.path().join("output.bin").exists(), "{source}");
+    }
+}
+
+#[test]
+fn active_template_warnings_report_definition_lines_and_keep_emitting() {
+    let source = r#".cpu 6502
+.statement PACK List<byte>:values
+    .guard .len({.values}) <= 2
+        .warning "long row"
+    .endguard
+    .byte .values
+.endstatement
+Send .macro
+    .warning "in macro"
+    PACK "Hi",0
+.endmacro
+Trailer .segment
+    .WARNING "in segment"
+    .byte 9
+.endsegment
+    .Send
+    .Trailer
+    .if enabled
+        .warning "inactive"
+    .endif
+enabled .const 0
+    .warning "in file"
+    PACK 7
+Unused .macro
+    .warning "unused"
+.endmacro
+"#;
+    let (dir, output) = run_with_options(
+        source,
+        &["--no-env", "--format", "json", "--list", "out.lst"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let rows = serde_json::Deserializer::from_slice(&output.stderr)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let expected = [
+        (9, 14, "in macro"),
+        (4, 18, "long row"),
+        (13, 14, "in segment"),
+        (22, 14, "in file"),
+    ];
+    assert_eq!(rows.len(), expected.len(), "{rows:?}");
+    for (row, (line, col, message)) in rows.iter().zip(expected) {
+        assert_eq!(row["severity"], "warning");
+        assert_eq!(row["message"], message);
+        assert_eq!(row["file"], "input.asm");
+        assert_eq!(row["line"], line);
+        assert_eq!(row["col_start"], col);
+    }
+    assert_eq!(
+        fs::read(dir.path().join("output.bin")).unwrap(),
+        b"Hi\0\x09\x07"
+    );
+    let listing = fs::read_to_string(dir.path().join("out.lst")).unwrap();
+    assert!(listing.contains("Errors: 0  Warnings: 4"), "{listing}");
+}
+
+#[test]
+fn source_warnings_respect_cli_policy_and_malformed_messages_are_errors() {
+    let source = "Emit .macro\n    .warning \"check layout\"\n    .byte 7\n.endmacro\n    .Emit\n";
+    for (option, success) in [("--no-warn", true), ("--Werror", false)] {
+        let (dir, output) = run_with_options(source, &["--no-env", option]);
+        assert_eq!(output.status.success(), success, "{output:?}");
+        assert_eq!(fs::read(dir.path().join("output.bin")).unwrap(), [7]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.contains("check layout"), !success, "{stderr}");
+    }
+    for operands in ["", "7", "\"a\", \"b\""] {
+        let source =
+            format!(".statement SEND\n .warning {operands}\n.endstatement\n SEND\n .byte 1\n");
+        let (dir, output) = run_with_options(&source, &["--no-env", "--no-warn"]);
+        assert!(!output.status.success() && !dir.path().join("output.bin").exists());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(".warning requires one quoted message"),
+            "{stderr}"
+        );
     }
 }

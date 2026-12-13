@@ -3078,6 +3078,7 @@ fn collect_global_directives(cpu_views: &HashMap<String, CpuCapabilityView>) -> 
         ".guard",
         ".endguard",
         ".error",
+        ".warning",
     ]
     .into_iter()
     .map(str::to_string)

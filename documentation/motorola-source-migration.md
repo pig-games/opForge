@@ -343,6 +343,10 @@ the first case and accepts the second. An address check that fails during
 assembly points to the `.error` in `mot.i`. After expansion it points into
 the calling file.
 
+For an advisory in your own PC template, use [`.warning "message"`](opForge-reference-manual.md#warning).
+It lets assembly continue. Keep `.error` for alignment and other checks
+where emitting bytes could change the program.
+
 For `DC.B`, use a colon label or indent the call. With the supplied
 `DC.B` import, a simple column-one name may also precede one quoted string
 immediately followed by `,0`, as in `INTName dc.b 'intuition.library',0`.

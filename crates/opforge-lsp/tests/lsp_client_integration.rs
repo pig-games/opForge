@@ -3446,3 +3446,30 @@ fn prepare_rename_returns_null_for_non_symbol_position() {
 
     client.shutdown();
 }
+
+#[test]
+fn unsaved_statement_warning_is_published_at_the_message() {
+    let file = unique_temp_file("warnings.asm");
+    write_text(&file, ".byte 0\n");
+    let uri = path_to_file_uri(&file);
+    let mut client = LspTestClient::spawn().expect("spawn lsp");
+    client.initialize(json!({"opforgeLsp": {"validation": {"debounceMs": 0}}}));
+    client.notify("initialized", json!({}));
+    client.notify("textDocument/didOpen", json!({
+        "textDocument": {
+            "uri": uri, "version": 1, "languageId": "opforge",
+            "text": ".cpu 6502\n.statement SEND byte:x\n    .warning \"check layout\"\n    .byte .x\n.endstatement\n    SEND 1\n"
+        }
+    }));
+    let publish = wait_for_nonempty_publish(&mut client, &uri, Duration::from_secs(5));
+    let diagnostics = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{publish}");
+    let warning = &diagnostics[0];
+    assert_eq!(warning["severity"], 2, "{publish}");
+    assert_eq!(warning["message"], "check layout");
+    assert_eq!(
+        warning["range"]["start"],
+        json!({"line": 2, "character": 13})
+    );
+    client.shutdown();
+}

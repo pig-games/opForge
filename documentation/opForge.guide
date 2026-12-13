@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 4098c23fefc5acc035a82aa15223f0df0f437aa54be51c1b7825056d181e0480
+@remark Markdown SHA-256 a47e2eccd95bd1d041b82a535048fe4b05fd153bcb4ae7550e592a1947f0dee8
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -111,7 +111,7 @@ or directive, try the @{"index" link INDEX}.
 - @{"5.2 Match expressions" link 52-match-expressions}
 - @{"5.3 Repetition and scoped loops" link 53-repetition-and-scoped-loops}
 - @{"5.4 Forward values and layout-dependent decisions" link 54-forward-values-and-layout-d}
-- @{"5.5 Guards and authored errors" link 55-guards-and-authored-errors}
+- @{"5.5 Guards, errors and warnings" link 55-guards-errors-and-warnings}
 
 @{"6. Extending the language" link 6-extending-the-language}
 
@@ -1514,7 +1514,7 @@ and the value expression must be literal. The count may be computed.
   @{"5.2 Match expressions" link 52-match-expressions}
   @{"5.3 Repetition and scoped loops" link 53-repetition-and-scoped-loops}
   @{"5.4 Forward values and layout-dependent decisions" link 54-forward-values-and-layout-d}
-  @{"5.5 Guards and authored errors" link 55-guards-and-authored-errors}
+  @{"5.5 Guards, errors and warnings" link 55-guards-errors-and-warnings}
 @endnode
 
 @node 51-conditional-assembly-and-sy "5.1 Conditional assembly and symbol presence"
@@ -1827,7 +1827,7 @@ Notes:
 @node 54-forward-values-and-layout-d "5.4 Forward values and layout-dependent decisions"
 @toc MAIN
 @prev rules-for-repetition
-@next 55-guards-and-authored-errors
+@next 55-guards-errors-and-warnings
 @{b}5.4 Forward values and layout-dependent decisions@{ub}
 @{"Up" link 5-assembly-time-decisions}  @{"Contents" link MAIN}
 
@@ -1901,24 +1901,25 @@ count-expanded definitions remain restricted. It does not enable general
 forward compound values or additional guard activation chains.
 @endnode
 
-@node 55-guards-and-authored-errors "5.5 Guards and authored errors"
+@node 55-guards-errors-and-warnings "5.5 Guards, errors and warnings"
 @toc MAIN
 @prev 54-forward-values-and-layout-d
 @next guard-endguard
-@{b}5.5 Guards and authored errors@{ub}
+@{b}5.5 Guards, errors and warnings@{ub}
 @{"Up" link 5-assembly-time-decisions}  @{"Contents" link MAIN}
 
   @{".guard, .endguard" link guard-endguard}
   @{".error" link error}
+  @{".warning" link warning}
   @{"Optional captures with .guardlet" link optional-captures-with-guardle}
 @endnode
 
 @node guard-endguard ".guard, .endguard"
 @toc MAIN
-@prev 55-guards-and-authored-errors
+@prev 55-guards-errors-and-warnings
 @next error
 @{b}.guard, .endguard@{ub}
-@{"Up" link 55-guards-and-authored-errors}  @{"Contents" link MAIN}
+@{"Up" link 55-guards-errors-and-warnings}  @{"Contents" link MAIN}
 
 .guard condition processes its body only when the assembly-time condition
 is false. It does not return from a macro or stop assembly on its own. If
@@ -1928,13 +1929,12 @@ the body completes normally, assembly continues after .endguard.
 @node error ".error"
 @toc MAIN
 @prev guard-endguard
-@next optional-captures-with-guardle
+@next warning
 @{b}.error@{ub}
-@{"Up" link 55-guards-and-authored-errors}  @{"Contents" link MAIN}
+@{"Up" link 55-guards-errors-and-warnings}  @{"Contents" link MAIN}
 
-.error "message" reports an assembly diagnostic when reached in active
-source. It is not restricted to a guard body. Neither directive generates
-a runtime check.
+.error "message" fails assembly when reached in active source. Use it
+inside or outside a guard. The check runs at assembly time.
 
 Example: the first guard rejects an invalid column count; the second
 conditionally emits a layout marker.
@@ -1958,12 +1958,46 @@ conditionally emits a layout marker.
 - With columns = 0, assembly fails with columns must be in 1..255.
 @endnode
 
-@node optional-captures-with-guardle "Optional captures with .guardlet"
+@node warning ".warning"
 @toc MAIN
 @prev error
+@next optional-captures-with-guardle
+@{b}.warning@{ub}
+@{"Up" link 55-guards-errors-and-warnings}  @{"Contents" link MAIN}
+
+On the PC edition, .warning "message" reports a warning and continues
+assembly without emitting bytes. It takes one quoted string, just like
+@{".error" link error}. A missing or malformed message is an assembly error.
+
+Use it directly in source or inside a .statement, .macro or .segment. Only
+active expansions on the final pass report warnings. Unused definitions
+and skipped branches stay silent. The diagnostic points to the quoted
+message in the template definition.
+
+Use --no-warn to suppress warnings or --Werror to return a failure status
+after writing output. See @{"diagnostic options" link 94-diagnostics-and-exit-status}.
+
+In this example, PACK warns when a row exceeds two bytes. The first call
+supplies three bytes and warns once. The second supplies one byte and
+stays silent. The output is 48 69 00 07.
+
+      .cpu 6502
+  .statement PACK List<byte>:values
+      .guard .len({.values}) <= 2
+          .warning "long row"
+      .endguard
+      .byte .values
+  .endstatement
+      PACK "Hi",0
+      PACK 7
+@endnode
+
+@node optional-captures-with-guardle "Optional captures with .guardlet"
+@toc MAIN
+@prev warning
 @next 6-extending-the-language
 @{b}Optional captures with .guardlet@{ub}
-@{"Up" link 55-guards-and-authored-errors}  @{"Contents" link MAIN}
+@{"Up" link 55-guards-errors-and-warnings}  @{"Contents" link MAIN}
 
 .guardlet name = .capture tests whether a macro capture is set. If it is
 unset, the guard runs its body. If it is present, the guard skips its body
@@ -4506,7 +4540,7 @@ Placement diagnostics include:
   @{".ifdef" link ifdef-ifndef},
   @{".ifndef" link ifdef-ifndef}, @{".match" link match-endmatch}, @{".case" link case-default}, @{".default" link case-default}, @{".endmatch" link match-endmatch}
 - @{b}Repetition:@{ub} @{".for" link for-endfor}, @{".endfor" link for-endfor}, @{".bfor" link bfor}, @{".while" link while-bwhile-endwhile}, @{".endwhile" link while-bwhile-endwhile}, @{".bwhile" link while-bwhile-endwhile}
-- @{b}Validation:@{ub} @{".guard" link guard-endguard}, @{".endguard" link guard-endguard}, @{".guardlet" link optional-captures-with-guardle}, @{".error" link error}
+- @{b}Validation:@{ub} @{".guard" link guard-endguard}, @{".endguard" link guard-endguard}, @{".guardlet" link optional-captures-with-guardle}, @{".error" link error}, @{".warning" link warning}
 - @{b}Templates and captured source:@{ub} @{".macro" link macro-endmacro-endm}, @{".endmacro" link macro-endmacro-endm}, @{".endm" link macro-endmacro-endm},
   @{".segment" link segment-endsegment-ends},
   @{".endsegment" link segment-endsegment-ends}, @{".ends" link segment-endsegment-ends}, @{".statement" link statement-endstatement}, @{".endstatement" link statement-endstatement}, @{".let" link let},
@@ -5679,7 +5713,7 @@ their leading hyphens; directives without their leading dot.
 - @{".assign" link assign}
 - @{"assignment" link 33-constants-variables-and-ass}
 - @{".assume" link assume}
-- @{"authored errors" link 55-guards-and-authored-errors}
+- @{"authored errors" link 55-guards-errors-and-warnings}
 @endnode
 
 @node b "B"
@@ -6155,6 +6189,7 @@ their leading hyphens; directives without their leading dot.
 
 - @{"-w" link 94-diagnostics-and-exit-status}
 - @{"--Wall" link 94-diagnostics-and-exit-status}
+- @{".warning" link warning}
 - @{"warnings" link 94-diagnostics-and-exit-status}
 - @{"--Werror" link 94-diagnostics-and-exit-status}
 - @{".while" link while-bwhile-endwhile}

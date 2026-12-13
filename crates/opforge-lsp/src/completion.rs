@@ -291,6 +291,7 @@ mod tests {
             ".guard",
             ".endguard",
             ".error",
+            ".warning",
             ".linklib",
         ] {
             assert!(

@@ -18,6 +18,9 @@
 
 ## Assembly language
 
+- On the PC edition, `.warning "message"` reports a nonfatal diagnostic in
+  active source, including statement, macro and segment bodies. It respects
+  `--no-warn` and `--Werror` and appears in editor diagnostics.
 - Use `List<Instruction>` for captured macro and segment bodies. This replaces
   the experimental `InstructionList` spelling. The PC edition also accepts
   final `List<byte>`, `List<word>`, `List<long>` and `List<expr>` parameters

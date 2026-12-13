@@ -27,12 +27,13 @@ and does not select a CPU or source syntax.
 For a PC build that mixes legacy Amiga files with opForge source, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 Its [bundled compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
-automatically provides checked `XDEF`, `INCLUDE`, `INCBIN`, `EVEN`, `CNOP`, `DC.B/W/L`, `DCB.B/W/L`
+automatically provides checked `XDEF`, `XREF`, `INCLUDE`, `INCBIN`, `EVEN`, `CNOP`, `DC.B/W/L`, `DCB.B/W/L`
 and `DS.B/W/L` statements. A single `DC.W` can emit a table of forward
 references. The module also supplies selected DevPac field macros and
 explicit short branch and restore aliases. The [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
-covers four adapted 68080 routine bodies, a DevPac layout probe and replacement
-of `ApolloWaitVBL.o` in the original GCC build.
+covers all four original assembly files and their DevPac includes. With
+explicit `--syntax-alias` choices the clean GCC build produces the same
+executable as patched vasm, without edits to the project or its Makefile.
 Preview data and padding expansions in VS Code or compare binary images with
 [the Python tool](documentation/motorola-source-migration.md#verify-a-batch-from-python).
 Both PC and AmigaOS support
@@ -81,7 +82,7 @@ AmigaOS Hunk executable output is available both through in-source
 Use `debug=line` on a Hunk output directive for source-level stepping, or
 `debug=full` to include named labels for debugger breakpoints.
 Desktop also writes [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
-with `--hunk-object routine.o` and `.export` for exact external names.
+with `--hunk-object routine.o`, `.export` and `.extern` for exact external names.
 Rust and Native also write indexed static Amiga link libraries with
 `.output ..., format=hunklib, sections=...`.
 Use `members=sections` to make each section independently linkable.

@@ -20,11 +20,14 @@
 
 - Desktop writes [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
   via `--hunk-object FILE` or `format=hunk-object`. Use `.export` for
-  section-relative definitions. External references remain unsupported.
+  section-relative definitions and `.extern` for absolute 32-bit references
+  and checked 68000 `jsr d16(a6)` library vectors.
 - Desktop `--syntax mot` automatically supplies checked `compat.mot`
-  statements on 68000-family CPUs, including single-name `XDEF`.
-  Standard calls no longer need `.use`. Size-changing aliases stay explicit.
-  Active positional macros work across includes in the same module and profile.
+  statements on 68000-family CPUs, including single-name `XDEF` and `XREF`.
+  Standard calls no longer need `.use`. Select size-changing aliases with
+  `--syntax-alias` or an explicit import. Quoted includes can fall back to
+  one `-I` match. Positional macros work across includes in the same module
+  and profile, with limited support for `\@`, `IFC` and `IFNC`.
 - The `ident:name` statement capture preserves a single name token.
 
 - Desktop 68080 `DBcc.L` and `FDBcc.L` now measure from the displacement
@@ -34,7 +37,7 @@
   selected literal address and octal forms. `compat.mot` adds explicit
   branch and restore aliases, DevPac field offsets, bits and enums.
   See the [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
-  for bytes, module imports and remaining SDK and linking limits.
+  for the unchanged four-file assembly build and linked byte comparison.
 
 - Desktop Motorola syntax adds caller-relative `INCBIN`, checked signed and
   symbolic `DC` lists, zero-filled `DS` and omitted `DCB` values. The family

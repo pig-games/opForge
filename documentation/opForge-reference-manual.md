@@ -514,10 +514,12 @@ package dialect and output format.
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
-zero-filled `DS.B/W/L` data and single-name `XDEF`. Explicit bindings have
-priority. Size-changing aliases require an explicit import.
-`XDEF` uses [`.export`](#standalone-hunk-objects) and requires object output. Quoted `INCLUDE`
-and `INCBIN` paths resolve beside the caller. The adapter also recognizes
+zero-filled `DS.B/W/L` data and single-name `XDEF` and `XREF`. Size-changing
+aliases require an explicit import or `--syntax-alias`. `XDEF` and `XREF`
+use [`.export` and `.extern`](#standalone-hunk-objects) for object output.
+Quoted `INCLUDE` and `INCBIN` paths resolve beside the caller. If the file
+is missing there, the checked `INCLUDE` statement also accepts a unique
+match in the `-I` directories. The adapter also recognizes
 selected `EQU`, `SET`, local labels, conditionals, repetitions and positional
 macros. `IFD` and `IFND` test earlier active module-level declarations in the
 current pass. Use `.ifdef` and `.ifndef` for preprocessor defines. The
@@ -2866,8 +2868,41 @@ Flat sources get one implicit `CODE` section. For explicit sections, use
 desired names in order. Each exported label must belong to at least one
 selected object section. The writer supports up to four-byte alignment,
 any, chip or fast memory, and big-endian absolute 32-bit relocations to
-sections in the unit. This first version rejects external references,
-`.linklib`, slow memory and debug options. It does not write line tables.
+sections in the unit. It rejects `.linklib`, slow memory and debug options.
+It does not write line tables.
+
+Use `.extern name` at module scope to declare one external symbol. Keep
+the exact linker spelling, including any leading underscore. Declare it
+before use. A strict import cannot be defined locally. With `.extern`,
+select only Hunk object outputs. A flat binary or executable cannot carry
+an unresolved reference, even alongside an object output.
+
+```asm
+.cpu 68000
+.extern _External
+.export _Fetch
+_Fetch:
+    move.l #_External+4,d0
+    rts
+.output "fetch.o", format=hunk-object
+```
+
+An absolute 32-bit field such as `.long _External-4` or the immediate above
+produces an `EXT_REF32` record. The field stores the addend. Use `.long`
+for external data in `mot` too. The checked `DC.L` list requires scalar
+range checks. Undeclared names, unresolved conditions and arbitrary scalar
+operations on imports are errors.
+
+The 68000 family also supports `jsr _Vector(a6)` with a signed 16-bit
+addend for absolute library vectors. The field uses `EXT_REF16` (131) as
+verified with Apollo vasm and its linker. PC-relative calls and other base
+registers are outside this subset.
+
+`.extern name, allow_absolute` also permits one later immutable, absolute
+32-bit integer definition in an active object section. This emits `EXT_ABS`
+and resolves local uses. The checked Motorola `XREF name` statement selects
+this policy for SDK declarations followed by `EQU`. A label, mutable
+assignment, earlier definition or duplicate binding is an error.
 See the [ApolloDemo object comparison](motorola-source-migration.md#replace-one-object-in-apollodemo).
 
 #### Static Hunk archives and linking
@@ -3176,6 +3211,11 @@ Other options:
 - `--syntax mot|opforge` (PC) sets the build default for source notation.
   A file's [`.syntax` header](#syntax-experimental-pc) takes priority,
   followed by this option, `OPFORGE_SYNTAX` and the built-in `opforge`.
+- `--syntax-alias HELPER=NAME` (Desktop, repeatable) selects a reviewed
+  statement mapping in the active source profile. The 68000 `mot` choices
+  are `SHORT_BEQ=BEQ`, `SHORT_BCS=BCS` and `RESTORE_A=MOVEM.L`.
+  See [instruction helpers](motorola-source-migration.md#instruction-and-sdk-helpers)
+  for operand limits. The option never enables the profile by itself.
 - `--no-env` (PC) skips opForge configuration variables and their validation.
   It leaves explicit options, source directives and the operating system
   environment intact. Normally `--cpu` overrides `OPFORGE_CPU`, and `-D`
@@ -4325,6 +4365,7 @@ leading hyphens; directives without their leading dot.
 - [Exec runtime library](#exec-runtime-libraries)
 - [exit status](#94-diagnostics-and-exit-status)
 - [`.export`](#standalone-hunk-objects)
+- [`.extern`](#standalone-hunk-objects)
 - [`.exportsections`](#exportsections)
 - [expressions](#34-operators-precedence-and-conditional-expressions)
 

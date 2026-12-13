@@ -3,7 +3,7 @@
 """Probe the pinned ApolloDemo with external Apollo vasm and Desktop opForge.
 
 The temporary adapted bodies omit linkage. Compare every emitted byte.
-With --toolchain also replace a real object in the original Makefile build.
+With --toolchain also compare external addends, object swaps and clean Makefile builds.
 """
 import argparse
 import difflib
@@ -33,7 +33,11 @@ BUILD_FILES = {
     'ApolloWaitVBL.h': 'd54745c71e423a3787975564804f398b81900698',
     'Makefile': 'ab0b474b9ece9119731d1647164094fa1fe32826',
 }
-COMPAT = Path(__file__).resolve().parents[1] / 'support/compat'
+ALIASES = {
+    'WaitVBL': 'SHORT_BEQ=BEQ',
+    'CPUDelay': 'SHORT_BCS=BCS',
+    'TakeOver': 'RESTORE_A=MOVEM.L',
+}
 
 # Entry offsets and loop targets from the pinned listing, before Hunk padding.
 LAYOUT = {
@@ -51,15 +55,9 @@ def adapted(name, source):
     # the symbols used by TakeOver without the OS structure definitions.
     body = ''.join(row for row in source.splitlines(keepends=True)
                      if not re.match(r'\s*(XDEF|XREF|INCLUDE)\b', row))
-    imports = {
-        'WaitVBL': 'SHORT_BEQ as BEQ',
-        'CPUDelay': 'SHORT_BCS as BCS',
-        'EndianSwap8': '',
-        'TakeOver': 'RESTORE_A as MOVEM.L',
-    }[name]
     if name == 'TakeOver':
         body = '    INCLUDE <lvo/exec_lib.i>\n    INCLUDE <lvo/intuition_lib.i>\n' + body
-    return (f'.use compat.mot ({imports})\n' if imports else '') + body
+    return body
 
 
 def resolve_vectors(src, sdk):
@@ -73,11 +71,11 @@ def resolve_vectors(src, sdk):
     return src
 
 
-def commands(args, *, aliases=False):
+def commands(args, routine=None):
     assembler = [args.opforge, '--no-env', '--cpu', '68080', '--syntax', 'mot',
                  '-I', args.sdk]
-    if aliases:
-        assembler.extend(['-M', COMPAT])
+    if routine in ALIASES:
+        assembler.extend(['--syntax-alias', ALIASES[routine]])
     vasm = [args.vasm, '-m68080', '-m68881', '-opt-speed', f'-I{args.sdk}']
     return assembler, vasm
 
@@ -101,28 +99,30 @@ def compare(name, args, folder):
                    cwd=folder, stdout=subprocess.DEVNULL, check=True)
     original = subprocess.run([*assembler, '--hunk-object', 'direct.o', filename], cwd=folder,
                               capture_output=True, text=True)
-    if name == 'TakeOver':
-        if original.returncode != 1 or (folder / 'direct.o').exists() or 'XREF' not in original.stderr:
-            raise ValueError('Expected an unsupported XREF diagnostic for TakeOver')
-        print('  Original Desktop object blocked by XREF and SDK requirements')
-    else:
-        original.check_returncode()
-        reference = routine_code((folder / 'original.o').read_bytes(), name)
-        direct = routine_code((folder / 'direct.o').read_bytes(), name)
-        # Without the explicit speed aliases the two branches use word
-        # displacements. Verify both differences, including Hunk padding.
-        if name == 'WaitVBL':
-            expected = reference[:8] + bytes.fromhex('6700 fff6') + reference[10:] + bytes.fromhex('4e71')
-        elif name == 'CPUDelay':
-            expected = reference[:22] + bytes.fromhex('6500 fff8') + reference[24:26]
-        else:
-            expected = reference
-        if direct != expected:
-            raise ValueError(f'Unexpected direct object code for {name}: {direct.hex()}')
-        print('  Unmodified Desktop source, export at zero, CODE',
-              'matches' if direct == reference else 'differs by branch width and padding')
-    if args.verbose:
+    if args.verbose or original.returncode:
         print(original.stdout + original.stderr)
+    original.check_returncode()
+    reference = routine_code((folder / 'original.o').read_bytes(), name)
+    direct = routine_code((folder / 'direct.o').read_bytes(), name)
+    # Check the three explicit size decisions independently of the link.
+    if name == 'WaitVBL':
+        expected = reference[:8] + bytes.fromhex('6700 fff6') + reference[10:] + bytes.fromhex('4e71')
+    elif name == 'CPUDelay':
+        expected = reference[:22] + bytes.fromhex('6500 fff8') + reference[24:26]
+    elif name == 'TakeOver':
+        # The longer restore moves INTName and its PC-relative displacement by two.
+        expected = (reference[:10] + bytes.fromhex('0026') + reference[12:42]
+                    + bytes.fromhex('4cdf 4000') + reference[44:] + bytes.fromhex('4e71'))
+    else:
+        expected = reference
+    if direct != expected:
+        raise ValueError(f'Unexpected direct object code for {name}: {direct.hex()}')
+    print('  Unmodified Desktop source, export at zero, CODE',
+          'matches' if direct == reference else 'matches expected default width and padding')
+    assembler, _ = commands(args, name)
+    subprocess.run([*assembler, '--hunk-object', 'candidate.o', filename], cwd=folder, check=True)
+    if routine_code((folder / 'candidate.o').read_bytes(), name) != reference:
+        raise ValueError(f'Apollo{name} object differs with size aliases')
 
     if name == 'TakeOver':
         resolved = resolve_vectors(src, args.sdk)
@@ -131,7 +131,6 @@ def compare(name, args, folder):
     subprocess.run([*vasm, '-Fbin', '-o', 'reference.bin', filename], cwd=folder,
                    stdout=subprocess.DEVNULL, check=True)
     filename = f'Apollo{name}.s'
-    assembler, _ = commands(args, aliases=name != 'EndianSwap8')
     body = adapted(name, src)
     if args.verbose:
         print(''.join(difflib.unified_diff(src.splitlines(True), body.splitlines(True),
@@ -205,8 +204,42 @@ def compare_sdk(args, folder):
     return True
 
 
+def compare_sdk_equates(args, folder):
+    """Derive the field names from the external assembler, including macro output."""
+    source = pinned(args.project, 'ApolloTakeOver.s', BLOBS['TakeOver']).decode('ascii')
+    headers = ''.join(row for row in source.splitlines(keepends=True)
+                      if re.match(r'\s*INCLUDE\b', row))
+    probe = folder / 'fields.s'
+    probe.write_text(headers + ' DC.B 42\n')
+    assembler, vasm = commands(args)
+    reference = [*vasm, '-Fbin', '-devpac', '-o', 'fields.bin']
+    subprocess.run([*reference, '-L', 'headers.lst', probe.name],
+                   cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    listing = (folder / 'headers.lst').read_text(encoding='latin1')
+    names = list(dict.fromkeys(re.findall(r"^\s*\d+[:M]\s+([A-Za-z_]\w*)\s+equ\b",
+                                          listing, re.I | re.M | re.ASCII)))
+    collisions = len(names) - len({name.upper() for name in names})
+    if (len(names), collisions) != (2741, 78):
+        raise ValueError(f'Unexpected SDK listing: {len(names)} equates, {collisions} case variants')
+    probe.write_text(headers + ' DC.B 42\n EVEN\n' + ''.join(f' DC.L {name}\n' for name in names))
+    subprocess.run([*reference, probe.name], cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([*assembler, '-b', 'actual.bin', probe.name], cwd=folder, check=True)
+    expected = (folder / 'fields.bin').read_bytes()
+    actual = (folder / 'actual.bin').read_bytes()
+    if len(expected) != 2 + 4 * len(names) or expected[:2] != b'\x2a\x00':
+        raise ValueError('Unexpected DevPac probe size or padding')
+    if actual != expected:
+        for index, name in enumerate(names):
+            start = 2 + index * 4
+            if actual[start:start+4] != expected[start:start+4]:
+                raise ValueError(f'SDK value differs for {name}')
+        raise ValueError('SDK size or padding differs')
+    print(f'DevPac {len(names)} equates including {collisions} case variants, '
+          f'{len(actual)} bytes identical')
+
+
 def routine_code(obj, name):
-    """Check all linker-visible records of one export-only ApolloDemo routine."""
+    """Check all linker-visible records of one ApolloDemo routine."""
     tag, words = struct.unpack_from('>II', obj)
     offset = 8 + words * 4
     header = struct.pack('>II4sI', 1000, 1, b'CODE', 1001)
@@ -215,12 +248,22 @@ def routine_code(obj, name):
     offset += len(header)
     size = 4 * struct.unpack_from('>I', obj, offset)[0]
     offset += 4
-    # No relocation records. One EXT_DEF at zero, then optional symbols/debug.
-    symbol = f'_Apollo{name}'.encode('ascii')
-    words = (len(symbol) + 3) // 4
-    definition = struct.pack(f'>II{words*4}sII', 1007, 0x01000000 | words, symbol, 0, 0)
+    def record(kind, symbol, *values):
+        encoded = symbol.encode('ascii')
+        words = (len(encoded) + 3) // 4
+        return struct.pack(f'>I{words*4}s{len(values)}I', (kind << 24) | words, encoded, *values)
+
+    definition = struct.pack('>I', 1007)  # HUNK_EXT
+    if name == 'TakeOver':
+        for symbol, field in [('_LVOOpenLibrary', 0x10), ('_LVOFindTask', 0x20),
+                              ('_LVOSetTaskPri', 0x28)]:
+            definition += record(131, symbol, 1, field)
+            if obj[offset+field:offset+field+2] != bytes(2):
+                raise ValueError(f'Expected zero addend for {symbol}')
+        definition += record(2, '_LVOCloseWorkBench', 0xffffffb2)
+    definition += record(1, f'_Apollo{name}', 0) + bytes(4)
     if not obj.startswith(definition, offset + size):
-        raise ValueError(f'Expected only {symbol!r} at offset zero')
+        raise ValueError(f'Unexpected external definitions or references in Apollo{name}')
     code = obj[offset:offset+size]
     pos = offset + size + len(definition)
     while obj[pos:] != struct.pack('>I', 1010):
@@ -238,6 +281,38 @@ def routine_code(obj, name):
     return code
 
 
+def compare_addends(args, folder):
+    """Link only. The vector calls exercise relocation fields, not a real library."""
+    assembler, vasm = commands(args)
+    vasm += ['-Fhunk', '-kick1hunks']
+    (folder / 'caller.c').write_text(
+        'extern void *Fetch(void); int External[2];\n'
+        'int main(void) { return Fetch() != &External[1]; }\n')
+    (folder / 'vector.s').write_text(' XDEF _Vector\n_Vector EQU -78\n nop\n')
+    (folder / 'fetch.s').write_text(
+        ' XDEF _Fetch\n XREF _Vector\n XREF _External\n_Fetch:\n'
+        ' jsr _Vector(a6)\n jsr _Vector+4(a6)\n move.l #_External+4,d0\n rts\n')
+    tools = args.toolchain / 'bin'
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'])
+
+    def run(command):
+        subprocess.run(command, cwd=folder, env=env, check=True, stdout=subprocess.DEVNULL)
+
+    run([*vasm, '-o', 'vector.o', 'vector.s'])
+    run([*vasm, '-o', 'reference.o', 'fetch.s'])
+    run([*assembler, '--hunk-object', 'desktop.o', 'fetch.s'])
+    gcc = [tools / 'm68k-amigaos-gcc', '-noixemul', '-O2', '-m68080', '-m68881']
+    run([*gcc, '-c', 'caller.c', '-o', 'caller.o'])
+    for name in ['reference', 'desktop']:
+        run([*gcc, 'caller.o', name + '.o', 'vector.o', '-o', name])
+    reference = (folder / 'reference').read_bytes()
+    if reference != (folder / 'desktop').read_bytes():
+        raise ValueError('Linked external addend probe differs')
+    if reference.count(bytes.fromhex('4eae ffb2 4eae ffb6 203c')) != 1:
+        raise ValueError('Expected absolute vectors -78 and -74 in linked code')
+    print('Identical C link with vector displacements -78 and -74 and pointer _External+4')
+
+
 def compare_link(args, folder):
     project = folder / 'ApolloDemo'
     project.mkdir()
@@ -248,52 +323,86 @@ def compare_link(args, folder):
     binary = project / 'ApolloDemo'
     tools = args.toolchain / 'bin'
     env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'])
-    target = project / 'ApolloWaitVBL.o'
     print('Makefile comparison, vasm SHA-256', hashlib.sha256(args.vasm.read_bytes()).hexdigest(),
           flush=True)
 
-    def build():
+    def build(*, desktop=False):
+        assembler = [f'S_COMPILER={args.vasm}', f'S_INCLUDE={args.sdk}']
+        if desktop:
+            # GNU make expands $@ in the original assembly recipe, which
+            # already supplies -o and the unmodified input path.
+            flags = ['--no-env', '--cpu 68080', '--syntax mot', f'-I{args.sdk}']
+            flags.extend(f'--syntax-alias {choice}' for choice in ALIASES.values())
+            flags.append('--hunk-object $@')
+            assembler = [f'S_COMPILER={args.opforge}', 'S_FLAGS=' + ' '.join(flags)]
         try:
-            subprocess.run(['make', f'PREFIX={args.toolchain}', f'S_COMPILER={args.vasm}',
-                            f'S_INCLUDE={args.sdk}', 'build'], cwd=project, check=True, env=env)
+            subprocess.run(['make', f'PREFIX={args.toolchain}', *assembler, 'build'],
+                           cwd=project, check=True, env=env)
         except subprocess.CalledProcessError:
             log = project / 'ApolloDemo-log.txt'
             if log.exists():
                 print(log.read_text(errors='replace'))
             raise
         symbols = subprocess.check_output([tools / 'm68k-amigaos-nm', binary], text=True)
-        if re.findall(r'^([0-9a-fA-F]+) T _ApolloWaitVBL$', symbols, re.M) != ['00000094']:
-            raise ValueError('Expected one _ApolloWaitVBL at $94 in linked text')
+        for name, address in {'CPUDelay': 0, 'EndianSwap8': 0x1c,
+                              'TakeOver': 0x54, 'WaitVBL': 0x94}.items():
+            matches = re.findall(rf'^([0-9a-fA-F]+) T _Apollo{name}$', symbols, re.M)
+            if [int(m, 16) for m in matches] != [address]:
+                raise ValueError(f'Expected _Apollo{name} at ${address:x} in linked text')
         return binary.read_bytes()
 
     reference = build()
-    baseline = target.read_bytes()
-    others = {p: p.read_bytes() for p in project.glob('*.o') if p != target}
-    if len(others) != 5:
+    baseline = {p.name: p.read_bytes() for p in project.glob('*.o')}
+    if len(baseline) != 6:
         raise ValueError('Expected two C and four assembly objects')
 
-    # Keep both the source and the Makefile wildcard lists unchanged.
-    stage = folder / 'opforge'
-    stage.mkdir()
-    (stage / 'ApolloWaitVBL.s').write_bytes((project / 'ApolloWaitVBL.s').read_bytes())
-    (stage / 'wrapper.s').write_text('.use compat.mot (SHORT_BEQ as BEQ)\n'
-                                     '    INCLUDE "ApolloWaitVBL.s"\n')
-    assembler, _ = commands(args, aliases=True)
-    subprocess.run([*assembler, '--hunk-object', target.name, 'wrapper.s'], cwd=stage, check=True)
-    candidate = (stage / target.name).read_bytes()
-    code = routine_code(baseline, 'WaitVBL')
-    if len(code) != 20 or routine_code(candidate, 'WaitVBL') != code:
-        raise ValueError('ApolloWaitVBL code differs')
-    target.write_bytes(candidate)
-    binary.unlink()  # Force a fresh link even on coarse timestamp filesystems.
-    actual = build()
-    if target.read_bytes() != candidate or any(p.read_bytes() != old for p, old in others.items()):
-        raise ValueError('An object changed during relink')
-    if actual != reference:
-        raise ValueError('Linked ApolloDemo differs')
-    print(f'ApolloWaitVBL.o {len(baseline)} -> {len(candidate)} bytes, CODE 20/20, '
-          'EXT_DEF +0, no relocations, linked at $94, five other objects unchanged')
-    print(f'ApolloDemo identical, {len(actual)} bytes, SHA-256 {hashlib.sha256(actual).hexdigest()}')
+    def replace(objects):
+        expected = {**baseline, **objects}
+        for filename, payload in expected.items():
+            path = project / filename
+            if path.read_bytes() != payload:
+                path.write_bytes(payload)
+        binary.unlink()  # Force a fresh link even on coarse timestamp filesystems.
+        actual = build()
+        if {p.name: p.read_bytes() for p in project.glob('*.o')} != expected:
+            raise ValueError('An object changed during relink')
+        if actual != reference:
+            raise ValueError(f'Linked ApolloDemo differs for {list(objects)}')
+        print('  Identical link with', ', '.join(objects), flush=True)
+
+    replacements = {}
+    for name in BLOBS:
+        stage = folder / name
+        stage.mkdir()
+        source = f'Apollo{name}.s'
+        filename = f'Apollo{name}.o'
+        (stage / source).write_bytes((project / source).read_bytes())
+        assembler, _ = commands(args, name)
+        subprocess.run([*assembler, '--hunk-object', filename, source], cwd=stage, check=True)
+        candidate = (stage / filename).read_bytes()
+        code = routine_code(baseline[filename], name)
+        if len(code) != (LAYOUT[name][0] + 3) // 4 * 4 or routine_code(candidate, name) != code:
+            raise ValueError(f'Apollo{name} code differs')
+        refs = '3 EXT_REF16, 1 EXT_ABS' if name == 'TakeOver' else 'no relocations'
+        print(f'{filename} {len(baseline[filename])} -> {len(candidate)} bytes, '
+              f'CODE {len(code)}/{len(code)}, EXT_DEF +0, {refs}', flush=True)
+        replacements[filename] = candidate
+        replace({filename: candidate})
+        if len(replacements) == 3:
+            replace(replacements)
+    replace(replacements)
+    # Also test the actual source-to-object Makefile rules from scratch.
+    binary.unlink()
+    for filename in baseline:
+        (project / filename).unlink()
+    rebuilt = build(desktop=True)
+    for filename, payload in {**baseline, **replacements}.items():
+        if (project / filename).read_bytes() != payload:
+            raise ValueError(f'Clean Makefile build changed {filename}')
+    if rebuilt != reference:
+        raise ValueError('Clean Makefile build with opForge differs')
+    print('Clean Makefile build with opForge passed (two C files, four assembly files)')
+    print(f'ApolloDemo identical, {len(reference)} bytes, SHA-256 {hashlib.sha256(reference).hexdigest()}')
 
 
 def main():
@@ -312,7 +421,11 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         if not compare_sdk(args, Path(temp)):
             passed = False
+    with tempfile.TemporaryDirectory() as temp:
+        compare_sdk_equates(args, Path(temp))
     if args.toolchain:
+        with tempfile.TemporaryDirectory() as temp:
+            compare_addends(args, Path(temp))
         with tempfile.TemporaryDirectory() as temp:
             compare_link(args, Path(temp))
     return 0 if passed else 1

@@ -14,6 +14,7 @@ declarations and `.statement` definitions in the same project.
 |---|---|---|
 | Build a project with legacy files | `opforge --cpu 68000 --syntax mot main.s` | No |
 | Convert a line or block in an unsaved buffer | An opForge language server quick fix or **Convert selection to opForge notation** | No |
+| Replace an imported statement with its expansion | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
 | Find migration blockers or preview a file or directory as a unified diff | [mot_to_opforge.py](../tools/mot_to_opforge.py) | Yes, standard library only |
 | Check the supplied fixtures at each migration step, optionally against external vasm | [check_mot_project.py](../tools/check_mot_project.py) | Yes, for this development check |
 
@@ -155,6 +156,17 @@ source and the declared keyword, which survives import renaming. The
 `compat.mot` with its required syntax by module ID, independently of the
 library filename. The module supplies the expansions.
 
+An explicit editor preview uses the same matcher and substitution path.
+The [family adapter](../crates/opforge-families/src/m68k/module.rs) lists
+the libraries and names reviewed for inlining. A request-local observer in
+[libopforge](../crates/opforge-lib/src/lib.rs) records the source produced
+for the physical call during a check with output disabled. The editor uses
+the definition's source location to verify the library against the bundled
+copy. This keeps both the statement names and the generated code out of the
+generic editor logic. To extend this list, check the call in the adapter
+and verify that pasting its body into the caller preserves its meaning.
+In particular, avoid definitions that depend on private names or scope.
+
 Another CPU family can implement the same optional hook and keep its spelling
 rules in its own package. A new named syntax would also need to be registered
 as a [source syntax](../crates/opforge-types/src/source_map.rs). The shared
@@ -286,8 +298,9 @@ wildcard import, a renamed item or a qualified name.
 Each call requires both an active 68000-family CPU and `mot` syntax in the
 calling source. A converted include can use the equivalent `.fill` directly.
 When converting a whole file, review each expansion and remove unused imports.
-The editor and Python preview leave `DCB.B` for manual review. There is no
-automatic statement expansion into saved source.
+The Python preview and **Convert selection to opForge notation** leave
+`DCB.B` for review. In VS Code, use [**Expand statement in place**](#expand-statement-in-place)
+while the file still uses `mot` and the import is active.
 
 ## Safe subset
 
@@ -409,6 +422,47 @@ prefixes in the workspace index and local import aliases. This can block a fix w
 definition is out of scope. An unindexed caller can still supply definitions. The
 Python preview works file by file without a symbol index. Check callers for shadowing
 before applying its diff to a shared include.
+
+### Expand statement in place
+
+Open the [module example](#using-the-compatibility-module) as the assembly
+root. Match the CPU and syntax settings above and add the directory containing
+`mot.i` to `opforgeLsp.modulePaths`. With this repository as the workspace
+root, use `["support/compat"]`.
+
+1. Put the cursor on an imported `EVEN` or `DCB.B` call and choose
+   **Refactor… → Expand statement in place**.
+2. Compare the before and after lines. For example, the preview keeps
+   the trailing comment and substitutes the operands from the open buffer.
+
+   ```diff
+   -    DCB.B 3,$7f  ; colour
+   +    .fill byte, 3, $7f  ; colour
+   ```
+
+3. Choose **Apply** to change that call in the editor. Dismiss the dialog
+   to leave the buffer unchanged. The client rechecks the preview before
+   applying it. Saving, changing the syntax header and removing the import
+   are separate decisions.
+
+The expansion of `EVEN` keeps `$ & 1` as an expression. If earlier code
+changes size later, the padding still follows the current address. A bare
+`EVEN` without an import uses the ordinary notation quick fix.
+
+This first version requires a file-backed document that checks successfully
+as a root and imports the supplied library directly. Item aliases, wildcard
+imports and qualified calls are supported. Inactive calls, labels, invalid
+operands, modified libraries and arbitrary user statements produce no edit.
+The library check compares all source lines, including comments, and accepts
+both LF and CRLF. Only one direct call with one output line can be expanded.
+Use a caller-aware build to review includes that depend on an enclosing module.
+
+Other clients can implement the `opforge.previewStatementExpansion` command
+returned by `refactor.inline`. Pass its first argument (a versioned
+`textDocument` and a zero-based `line`) to `opforge/previewStatementExpansion`.
+Show `before` and `after`, or report `disabled.reason`. After explicit
+confirmation, recheck the response and apply only the unchanged versioned
+`edit.documentChanges` using UTF-16 positions.
 
 ## AmigaOS follow-up
 

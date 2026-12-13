@@ -219,8 +219,18 @@ impl SourceIssue {
     }
 }
 
+/// Reviewed, self-contained statement bodies that can be pasted at a call site.
+/// A module name alone cannot establish that an imported body is safe.
+#[derive(Clone, Copy)]
+pub struct InlineLibrary {
+    pub module: &'static str,
+    pub source: &'static str,
+    pub statements: &'static [&'static str],
+}
+
 #[derive(Clone, Copy)]
 pub struct SourceAdapter {
+    pub inline_libraries: &'static [InlineLibrary],
     pub scan: fn(&str) -> Result<Option<SourceRewrite<'_>>, SourceIssue>,
     pub validator: opcore::macro_processor::StatementValidator,
 }

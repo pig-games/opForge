@@ -1,3 +1,4 @@
+import { previewStatementExpansion, ExpansionRequest } from "./statementExpansion";
 import * as path from "path";
 import * as fs from "fs";
 import * as vscode from "vscode";
@@ -18,6 +19,20 @@ export function activate(context: vscode.ExtensionContext): void {
   outputChannel ??= vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   context.subscriptions.push(outputChannel);
   logOutput("activate");
+  context.subscriptions.push(
+    vscode.commands.registerCommand("opforge.previewStatementExpansion", (request: ExpansionRequest) => {
+      const current = client;
+      if (!current) {
+        return vscode.window.showWarningMessage("The opForge language server is not running.");
+      }
+      return previewStatementExpansion(vscode, request, () => {
+        if (client !== current) {
+          throw new Error("Language server restarted. Request a new preview.");
+        }
+        return current.sendRequest("opforge/previewStatementExpansion", request);
+      });
+    }),
+  );
   void startClient(context);
 
   context.subscriptions.push(

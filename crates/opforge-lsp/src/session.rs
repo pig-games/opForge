@@ -33,6 +33,7 @@ use libopforge::registry::{
 };
 
 mod completion_requests;
+mod expansion;
 mod migration;
 mod symbol_requests;
 
@@ -178,6 +179,7 @@ impl LspSession {
             "textDocument/rename" => self.handle_rename(params),
             "textDocument/documentSymbol" => Ok(self.handle_document_symbol(params)),
             "textDocument/codeAction" => Ok(self.code_actions(params)),
+            "opforge/previewStatementExpansion" => Ok(self.preview_statement(params)),
             "workspace/symbol" => Ok(self.handle_workspace_symbol(params)),
             "opforge/internalWorkspaceIndexStats" => {
                 Ok(self.handle_internal_workspace_index_stats())
@@ -226,7 +228,7 @@ impl LspSession {
                 "referencesProvider": true,
                 "renameProvider": { "prepareProvider": true },
                 "documentSymbolProvider": true,
-                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.rewrite"] },
+                "codeActionProvider": { "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.inline"] },
                 "workspaceSymbolProvider": true
             },
             "serverInfo": {

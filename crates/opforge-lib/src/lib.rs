@@ -322,6 +322,7 @@ pub mod registry {
         scan_cpu_transitions, AsmRegistryContext, CapabilitySnapshot, CpuCapabilityView,
         CpuResolutionError,
     };
+    pub use ::registry::registry::InlineLibrary;
     pub use ::registry::{AsmRegistry, CpuFamily, CpuType};
 
     pub fn default_asm_registry() -> AsmRegistry {
@@ -373,7 +374,9 @@ pub mod opcore {
     /// ```
     pub use ::opcore::expr::EvalError;
     pub use ::opcore::expression::expr_text;
-    pub use ::opcore::macro_processor::{split_macro_arguments, MacroError, MacroProcessor};
+    pub use ::opcore::macro_processor::{
+        split_macro_arguments, MacroError, MacroProcessor, SourceStatement,
+    };
     pub use ::opcore::parser::{AssignOp, Expr, Label, LineAst, ParseError, UseItem};
     pub use ::opcore::preprocess::{
         parse_incbin_target_from_source_line, parse_include_target_from_source_line,
@@ -551,6 +554,7 @@ pub mod asm {
         BinOutputSpec, BinRange, DependencyOutputPolicy, LabelOutputFormat, OutputFormat,
     };
     pub use ::engine::{ContinuationHead, ExecutionMode};
+    pub use ::opcore::macro_processor::StatementExpansion;
 
     fn workflow_code(kind: AssemblerWorkflowErrorKind) -> &'static str {
         match kind {
@@ -3493,6 +3497,42 @@ impl<'a> PreparedAssembly<'a> {
             self.config.clone().into(),
         )
         .map_err(map_asm_run_error_to_workflow)
+    }
+
+    /// Observe one direct, single-line statement in the root file (one-based).
+    /// Only a successful check with consistent substitutions can yield a preview.
+    /// Callers must still decide whether the definition is safe to inline.
+    pub fn preview_statement(
+        &self,
+        line: u32,
+    ) -> Result<Option<asm::StatementExpansion>, asm::AssemblerWorkflowError> {
+        let (Some(file), Some(index)) = (&self.source_map.root_file, line.checked_sub(1)) else {
+            return Ok(None);
+        };
+        let Some(source) = self
+            .source_map
+            .source_files
+            .get(file)
+            .and_then(|lines| lines.get(index as usize))
+        else {
+            return Ok(None);
+        };
+        let preview = Arc::new(::opcore::macro_processor::StatementPreview::new(
+            file.clone(),
+            line,
+            source.clone(),
+        ));
+        let mut request = self.clone();
+        for seed in request.module_template_seeds.values_mut() {
+            seed.observe_statement(Arc::clone(&preview));
+        }
+        normalize_output_options_for_check(&mut request.config.output);
+        let report = request.assemble()?;
+        Ok(if report.error_count() == 0 {
+            preview.result()
+        } else {
+            None
+        })
     }
 
     /// Validates the prepared assembly without emitting outputs.

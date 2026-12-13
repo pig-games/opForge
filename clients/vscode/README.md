@@ -43,6 +43,15 @@ The extension itself can be pointed at a specific language-server binary with:
 
 `opforgeLsp.opforgePath` is deprecated and ignored. Validation now runs in-process inside `opforge-lsp` rather than shelling out to the CLI.
 
+## Expanding statements
+
+With a matching server and client, choose **Refactor… → Expand statement in place**
+on an imported `EVEN` or `DCB.B` call. Review the before and after lines
+and choose **Apply** to update the open document. No file is saved.
+The server checks the current buffers and the selected definition on demand.
+See [setup and limits](../../documentation/motorola-source-migration.md#expand-statement-in-place).
+Run `npm test` in this directory to compile and exercise the preview handler.
+
 ## Editing assembly
 
 The opForge language mode provides VS Code syntax highlighting for instructions,

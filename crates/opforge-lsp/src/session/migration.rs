@@ -48,6 +48,14 @@ impl LspSession {
         })
     }
 
+    pub(super) fn source_profile(&self, doc: &DocumentState) -> Option<libopforge::SourceSyntax> {
+        let mut profile = FileSyntax::new(self.config.default_syntax);
+        for line in &doc.lines {
+            profile.consume(line).ok()?;
+        }
+        (profile.syntax() != Default::default()).then_some(profile.syntax())
+    }
+
     fn migration_actions(&self, doc: &DocumentState, range: &Value, out: &mut Vec<Value>) {
         let position = |pos: &Value| {
             let index = usize::try_from(pos["line"].as_u64()?).ok()?;
@@ -67,16 +75,15 @@ impl LspSession {
         } else {
             end.0
         };
-        let mut profile = FileSyntax::new(self.config.default_syntax);
-        for line in &doc.lines {
-            if profile.consume(line).is_err() {
+        let Some(syntax) = self.source_profile(doc) else {
+            return;
+        };
+        if start.0 == last {
+            if let Some(action) = self.expansion_action(doc, start.0, syntax) {
+                out.push(action);
                 return;
             }
         }
-        if profile.syntax() == Default::default() {
-            return;
-        }
-
         let mut edits = Vec::new();
         let mut fixes = Vec::new();
         let blocked = |index: usize, reason: &str| {
@@ -92,11 +99,7 @@ impl LspSession {
             }
             let number = index as u32 + 1;
             let cpu = self.resolve_cpu_for_request(Some(doc), number);
-            let Some(adapter) = self
-                .context
-                .registry()
-                .source_adapter(cpu, profile.syntax())
-            else {
+            let Some(adapter) = self.context.registry().source_adapter(cpu, syntax) else {
                 return;
             };
             let change = match (adapter.scan)(line) {

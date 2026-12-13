@@ -25,8 +25,10 @@ use registry::{cpu::CpuFamily, registry::AsmRegistry};
 
 /// Public statement libraries whose imports require an active source adapter.
 /// Indexed by module identity, independently of the source file's name or path.
-pub const SOURCE_MODULES: &[(&str, types::source_map::SourceSyntax)] =
-    &[("compat.mot", types::source_map::SourceSyntax::Mot)];
+pub const SOURCE_MODULES: &[(&str, types::source_map::SourceSyntax)] = &[(
+    m68k::module::COMPAT_MODULE,
+    types::source_map::SourceSyntax::Mot,
+)];
 
 type BuiltinFamilyStack = (CpuFamily, fn(&mut AsmRegistry));
 

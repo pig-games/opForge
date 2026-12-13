@@ -377,3 +377,176 @@ fn unsupported_selection_is_disabled_and_editor_syntax_defaults_revalidate() {
     }
     client.shutdown();
 }
+
+const LIBRARY: &str = include_str!("../../../support/compat/mot.i");
+const PREVIEW: &str = "opforge/previewStatementExpansion";
+
+fn expansion_request(client: &mut LspTestClient, uri: &str, line: usize) -> Value {
+    let offered = actions(client, uri, range(line, 1, line, 1));
+    let action = offered
+        .iter()
+        .find(|action| action["kind"] == "refactor.inline")
+        .unwrap_or_else(|| panic!("missing inline action: {offered:?}"));
+    assert_eq!(action["title"], "Expand statement in place");
+    assert!(action.get("edit").is_none());
+    assert_eq!(
+        action["command"]["command"],
+        "opforge.previewStatementExpansion"
+    );
+    action["command"]["arguments"][0].clone()
+}
+
+#[test]
+fn preview_live_statement_calls_and_reassemble_edits() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.s");
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let original = ".module main\r\n.use compat.mot (EVEN as PAD, DCB.B)\r\n .byte 1\r\n PAD ; 🦀\r\n\tDCB.B 2,1  ; data\r\n.endmodule\r\n";
+    fs::write(&main, original).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, original);
+    let old = expansion_request(&mut client, &uri, 4);
+    let live = original.replace("2,1", "3,$7f");
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":7},"contentChanges":[{"text":live}]
+        }),
+    );
+    assert!(client.request(PREVIEW, old)["disabled"]["reason"].is_string());
+    let request = expansion_request(&mut client, &uri, 4);
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(preview["before"], "\tDCB.B 3,$7f  ; data", "{preview}");
+    assert_eq!(preview["after"], "\t.fill byte, 3, $7f  ; data");
+    let edited = apply(&preview, &uri, 7, &live, &["DCB.B 3,$7f"]);
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":8},"contentChanges":[{"text":edited}]
+        }),
+    );
+    let request = expansion_request(&mut client, &uri, 3);
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(preview["after"], " .fill byte, $ & 1, 0 ; 🦀", "{preview}");
+    let result = apply(&preview, &uri, 8, &edited, &["PAD"]);
+    assert_eq!(
+        result,
+        live.replace(" PAD ;", " .fill byte, $ & 1, 0 ;")
+            .replace("DCB.B 3,$7f", ".fill byte, 3, $7f")
+    );
+    assert_eq!(fs::read_to_string(&main).unwrap(), original);
+    client.shutdown();
+    for text in [live, edited, result] {
+        fs::write(&main, text).unwrap();
+        assert_eq!(assemble(&main), [1, 0, 127, 127, 127]);
+    }
+}
+
+#[test]
+fn preview_requires_active_reviewed_definition_and_valid_call() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.s");
+    let module = scratch.0.join("mot.i");
+    fs::write(&module, LIBRARY).unwrap();
+    let qualified = ".module main\n.use compat.mot as m\n m.DCB.B 2,42\n.endmodule\n";
+    fs::write(&main, qualified).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, qualified);
+    let params = expansion_request(&mut client, &uri, 2);
+    let preview = client.request(PREVIEW, params.clone());
+    assert_eq!(preview["after"], " .fill byte, 2, 42", "{preview}");
+
+    // Identical module name and signature, different body in the open editor.
+    let module_uri = path_to_file_uri(&module);
+    open(
+        &mut client,
+        &module_uri,
+        &LIBRARY.replace(".count, .value", ".count, 0"),
+    );
+    let rejected = client.request(PREVIEW, params);
+    assert!(
+        rejected["disabled"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("definition"),
+        "{rejected}"
+    );
+    assert!(rejected.get("edit").is_none());
+    client.notify(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":module_uri}}),
+    );
+
+    for (i, (header, imports, body)) in [
+        ("", ".use compat.mot (*)", " DCB.B 2, 1"),
+        ("", ".use compat.mot (*)", "mark: EVEN"),
+        ("", ".use compat.mot (DCB.B as REP)", " REP 0,1"),
+        ("", "", " EVEN"),
+        (
+            "",
+            ".use compat.mot (*)\n.macro helper",
+            " EVEN\n.endmacro\n .helper",
+        ),
+        (".syntax opforge\n", ".use compat.mot (*)", " EVEN"),
+        ("", ".use compat.mot (*)\n .cpu 6502", " EVEN"),
+        ("", ".use compat.mot (*)\n .if 0", " EVEN\n .endif"),
+        ("", ".use compat.mot (*)", " EVEN\n .unknown_directive"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let prefix = format!("{header}.module main\n{imports}\n");
+        let index = prefix.lines().count();
+        let text = format!("{prefix}{body}\n.endmodule\n");
+        let version = i + 2;
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+            }),
+        );
+        let response = client.request(
+            PREVIEW,
+            json!({"textDocument":{"uri":uri,"version":version},"line":index}),
+        );
+        assert!(
+            response["disabled"]["reason"].is_string() && response.get("edit").is_none(),
+            "{text}: {response}"
+        );
+        if !body.contains('\n') && !imports.contains(".if") {
+            assert!(
+                actions(&mut client, &uri, range(index, 1, index, 1))
+                    .iter()
+                    .all(|a| a["kind"] != "refactor.inline"),
+                "{text}"
+            );
+        }
+    }
+    client.shutdown();
+}
+
+#[test]
+fn preview_with_workspace_module_path_and_source_output_writes_nothing() {
+    let scratch = Scratch::new();
+    let library = Scratch::new();
+    fs::write(library.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    let output = scratch.0.join("result.bin");
+    let text = format!(".syntax mot\n.module main\n.use compat.mot (*)\n.region ram, $1000, $10ff\n.section code\n .byte 1\n EVEN\n.endsection\n.place code in ram\n.output \"{}\", format=bin, sections=code\n.endmodule\n",output.display());
+    fs::write(&main, &text).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = LspTestClient::spawn().unwrap();
+    client.initialize(json!({"opforgeLsp":{
+        "roots":[scratch.0], "modulePaths":[library.0],
+        "defaultSyntax":"opforge", "defaultCpu":"68000"
+    }}));
+    client.notify("initialized", json!({}));
+    open(&mut client, &uri, &text);
+    let request = expansion_request(&mut client, &uri, 6);
+    let response = client.request(PREVIEW, request);
+    assert_eq!(response["after"], " .fill byte, $ & 1, 0", "{response}");
+    client.shutdown();
+    assert!(!output.exists());
+}

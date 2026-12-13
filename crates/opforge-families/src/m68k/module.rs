@@ -13,6 +13,7 @@ use registry::registry::{
     DialectModule, FamilyHandlerDyn, FamilyModule, FamilyOperandSet, OperandSet,
 };
 
+pub(crate) const COMPAT_MODULE: &str = "compat.mot";
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";
 pub const FAMILY_ID: CpuFamily = CpuFamily::new("motorola68000");
 const FAMILY_CPU_NAME: &str = "68000";
@@ -33,6 +34,11 @@ impl FamilyModule for Motorola68000FamilyModule {
     ) -> Option<registry::registry::SourceAdapter> {
         match syntax {
             types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
+                inline_libraries: &[registry::registry::InlineLibrary {
+                    module: COMPAT_MODULE,
+                    source: include_str!("../../../../support/compat/mot.i"),
+                    statements: &["EVEN", "DCB.B"],
+                }],
                 scan: super::mot::scan,
                 validator: opcore::macro_processor::StatementValidator {
                     syntax,

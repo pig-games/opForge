@@ -36,6 +36,24 @@ pub struct ValidationRunResult {
     pub diagnostics: Vec<ValidationDiagnostic>,
 }
 
+/// Keep editor validation and explicit statement previews on the same settings.
+pub(crate) fn validation_builder<'a>(
+    config: &'a LspConfig,
+    root_file: &'a Path,
+    include_paths: &'a [PathBuf],
+    module_paths: &'a [PathBuf],
+) -> libopforge::asm::AssemblerBuilder<'a> {
+    let mut builder = Assembler::builder(root_file)
+        .source_syntax(config.default_syntax)
+        .defines(&config.defines)
+        .include_paths(include_paths)
+        .module_paths(module_paths);
+    if let Some(cpu) = &config.default_cpu {
+        builder = builder.cpu_override(cpu);
+    }
+    builder
+}
+
 pub fn run_validation(
     config: &LspConfig,
     root_file: &Path,
@@ -57,15 +75,7 @@ pub fn run_validation(
         rebase_effective_module_roots(effective_module_roots, source_root, working_dir)
     };
 
-    let mut builder = Assembler::builder(root_file)
-        .source_syntax(config.default_syntax)
-        .defines(&config.defines)
-        .include_paths(&include_paths)
-        .module_paths(&module_paths);
-    if let Some(cpu) = &config.default_cpu {
-        builder = builder.cpu_override(cpu);
-    }
-
+    let builder = validation_builder(config, root_file, &include_paths, &module_paths);
     match builder.check() {
         Ok(report) => ValidationRunResult {
             diagnostics: map_report_diagnostics(&report),

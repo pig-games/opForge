@@ -6,6 +6,10 @@
 use crate::parser::StatementSignature;
 use crate::text_utils::to_upper;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+mod preview;
+pub use preview::{StatementExpansion, StatementPreview};
 
 #[path = "macro_processor_args_subst.rs"]
 mod macro_processor_args_subst;
@@ -278,6 +282,7 @@ pub struct MacroProcessor {
     next_structured_local: usize,
     runtime_streaming: bool,
     statement_validator: Option<StatementValidator>,
+    statement_preview: Option<Arc<StatementPreview>>,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
     statement_support: Option<StatementSupport>,
@@ -350,6 +355,7 @@ impl MacroProcessor {
     /// Make existing templates available in source order while execution owns
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {
+        self.statement_preview.clone_from(&seed.statement_preview);
         self.structured_lists.clone_from(&seed.structured_lists);
         self.structured_iterations
             .clone_from(&seed.structured_iterations);
@@ -384,6 +390,7 @@ impl MacroProcessor {
             next_structured_local: 0,
             runtime_streaming: false,
             statement_validator: None,
+            statement_preview: None,
             runtime_tail: false,
             macros: HashMap::new(),
             statement_support: None,
@@ -1122,6 +1129,9 @@ impl MacroProcessor {
                 if let Some(expanded) =
                     (statement_hooks.expand_invocation)(code, line_num, depth, self)?
                 {
+                    if let Some(preview) = &self.statement_preview {
+                        preview.observe(&origin, line, &self.statement_output_origins, &expanded);
+                    }
                     if self.statement_output_origins.len() == expanded.len() {
                         out_origins.extend(std::mem::take(&mut self.statement_output_origins));
                     } else {

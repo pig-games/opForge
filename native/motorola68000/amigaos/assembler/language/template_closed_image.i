@@ -122,7 +122,7 @@ validateClosed	.block
 	beq.w checkBody
 	tst.l d0
 	bne.w bad
-	cmpi.l #LIST_EXPR, Def.DataList(a5)
+	cmpi.l #LIST_IDENT, Def.DataList(a5)
 	bhi.w bad
 	move.w Def.ParamCount(a5), d0
 	beq.w bad

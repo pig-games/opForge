@@ -40,7 +40,11 @@ Preview data and padding expansions in VS Code or compare binary images with
 [the Python tool](documentation/motorola-source-migration.md#verify-a-batch-from-python).
 Both PC and AmigaOS support
 [typed data lists](documentation/opForge-reference-manual.md#typed-list-parameters)
-in your own statements, macros and segments on any CPU. Use
+in your own statements, macros and segments on any CPU. Iterate over
+[`List<ident>`](documentation/opForge-reference-manual.md#iterating-over-names),
+create a label per call with [`.unique()`](documentation/opForge-reference-manual.md#invocation-local-identifiers)
+and check data widths with [`.checked(...)`](documentation/opForge-reference-manual.md#checked-data-fields).
+Use
 [`.callerpath()`](documentation/opForge-reference-manual.md#callerpath)
 to resolve an include beside the template call. Use
 `List<Instruction>` for captured source and

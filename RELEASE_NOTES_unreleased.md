@@ -28,13 +28,13 @@
   `--syntax-alias` or an explicit import. Quoted includes can fall back to
   one `-I` match. Positional macros work across includes in the same module
   and profile, with limited support for `\@`, `IFC` and `IFNC`.
-- Desktop statements, macros and segments support
+- Desktop and AmigaOS statements, macros and segments support
   [`.unique()`](documentation/opForge-reference-manual.md#invocation-local-identifiers)
   and [`List<ident>`](documentation/opForge-reference-manual.md#iterating-over-names).
-  Motorola `\@` no longer consumes a positional argument.
-- Desktop [`.checked(...)`](documentation/opForge-reference-manual.md#checked-data-fields)
-  validates byte, word and long fields before narrowing. The bundled
-  `DC.L` statement accepts relocatable addresses and external addends.
+  In Desktop Motorola mode, `\@` no longer consumes a positional argument.
+- On Desktop and AmigaOS, [`.checked(...)`](documentation/opForge-reference-manual.md#checked-data-fields)
+  validates byte, word and long fields before narrowing. Desktop Motorola
+  `DC.L` also accepts relocatable addresses and external addends.
 
 - Desktop 68080 `DBcc.L` and `FDBcc.L` now measure from the displacement
   word. Reassemble existing code using these instructions. Desktop also

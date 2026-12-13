@@ -369,8 +369,6 @@ lowerList	.block
 	bne.w done
 	cmpi.b #abi.K_REGISTER, 2*abi.TOKEN_BYTES(a1)
 	bhi.w done
-	cmpi.l #4, 2*abi.TOKEN_BYTES+abi.TokenView.LiteralBytes(a1)
-	bne.w done
 	cmpi.b #tokens.PRVM_TOKEN_KIND_OP_GT, 3*abi.TOKEN_BYTES(a1)
 	bne.w done
 	cmpi.b #abi.K_COLON, 4*abi.TOKEN_BYTES(a1)
@@ -380,7 +378,7 @@ lowerList	.block
 	adda.l abi.TokenView.LiteralOffset(a1), a2
 	adda.l 2*abi.TOKEN_BYTES+abi.TokenView.LiteralOffset(a1), a3
 	move.l (a2), d1
-	move.l (a3), d0
+	move.l 2*abi.TOKEN_BYTES+abi.TokenView.LiteralBytes(a1), d0
 	jsr templates.dataListKind
 	beq.w done
 	move.l d0, statements.Frame.DataList(a0)

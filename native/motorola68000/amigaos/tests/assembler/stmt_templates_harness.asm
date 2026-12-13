@@ -586,7 +586,8 @@ NamedRecipes
 	.word abi.PRVM_RESULT_MACRO_NAMED,0
 	.long 0,0,3,8,4,8,0
 NamedQuery
-	.long PlanState,0,0,2,0,0,0,0,0,0,0,0
+	.long PlanState,0,0,2
+	.fill byte,fragments.FRAME_BYTES-16,0
 NamedFormals .byte "Xx"
 NamedSource .byte ".x/.byte"
 .align 4

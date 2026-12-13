@@ -331,7 +331,7 @@ identities
 	bcs.w invalid
 	cmpi.w #templates.PARAM_LIMIT, Row.CaptureCount(a4)
 	bhi.w invalid
-	cmpi.w #templates.LIST_EXPR, Row.DataList(a4)
+	cmpi.w #templates.LIST_IDENT, Row.DataList(a4)
 	bhi.w invalid
 	cmpi.w #1, Row.Visibility(a4)
 	bhi.w invalid
@@ -562,7 +562,7 @@ definition	.block
 	move.l d1, Local.PlanBytes(a4)
 	tst.l Frame.DataList(a5)
 	beq.w signatureReady
-	cmpi.l #templates.LIST_EXPR, Frame.DataList(a5)
+	cmpi.l #templates.LIST_IDENT, Frame.DataList(a5)
 	bhi.w invalid
 	; A list consumes the suffix after scalar, comma pairs only.
 	movea.l Frame.CompileOutput(a5), a0

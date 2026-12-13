@@ -2228,6 +2228,8 @@ directive
 	.ASSEMBLY_FAILURE_STAGE FailureName, d0
 	cmp.w pkg.Header.FillDirective(a3), d0
 	beq.w fillDirective
+	cmpi.w #source.CHECKED_DATA_QUALIFIER, d1
+	beq.w fixedWidthDirective
 	tst.l d1
 	bne.w bad
 	cmp.w pkg.Header.ErrorDirective(a3), d0
@@ -2260,6 +2262,8 @@ fixedWidthDirective
 	moveq #4, d6
 	cmp.w pkg.Header.LongDirective(a3), d0
 	beq.w data
+	tst.l d1
+	bne.w bad
 	; Before placement, data width must depend only on the prepared statement.
 	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
 	beq.w bad
@@ -2533,6 +2537,7 @@ reserveCount
 	bsr.w reserveSectionBytes
 	bra.w done
 data
+	move.w d1, d7  ; zero or CHECKED_DATA_QUALIFIER for the complete list
 	move.l pkg.Context.Pc(a2), DataPc
 dataValueStart
 	clr.l DataStatement.Handled(sp)
@@ -2554,8 +2559,11 @@ dataValueStart
 	blo.w bad
 	movea.l a0, a5
 	adda.l d5, a5  ; source continuation survives encoding buffer ownership
+	lea 2(a0), a4
+	tst.w d7
+	bne.w checkedString
 	movem.l a1-a3, -(sp)
-	lea 2(a0), a1
+	movea.l a4, a1
 	lea TextState, a0
 	jsr stringProvider.encode
 	movea.l a1, a4
@@ -2565,6 +2573,14 @@ dataValueStart
 	beq.w bad
 	cmpi.l #1, d1
 	beq.w dataStringScalar
+	bra.w stringBytes
+checkedString
+	; A checked byte list concatenates decoded bytes before text encoding.
+	cmpi.w #1, d6
+	bne.w bad
+	tst.l d1
+	beq.w bad
+stringBytes
 	move.l d1, d0
 	movea.l a4, a0
 	bsr.w emitBytes
@@ -2602,6 +2618,12 @@ dataExpression
 	tst.l d0
 	bne.w invalidDataOperand
 	movea.l a0, a5
+	tst.w d7
+	beq.w encodeCaptured
+	movea.l a1, a4
+	movem.l (sp)+, a0-a3
+	bra.w checkedString
+encodeCaptured
 	lea TextState, a0
 	jsr stringProvider.encode
 	movea.l a1, a4
@@ -2614,12 +2636,7 @@ dataExpression
 dataSymbolBytes
 	cmpi.l #1, d1
 	beq.w dataStringScalar
-	move.l d1, d0
-	movea.l a4, a0
-	bsr.w emitBytes
-	bne.w bad
-	movea.l a5, a0
-	bra.w dataNext
+	bra.w stringBytes
 invalidDataOperand
 	movem.l (sp)+, a0-a3
 	bra.w bad
@@ -2665,6 +2682,16 @@ dataExpressionEvaluated
 	moveq #0, d1
 	bra.w dataEmitValue
 dataValue
+	tst.w d7
+	beq.w ordinaryDataValue
+	; Only settled values can prove the signed/unsigned field range. Keep
+	; D1 and A5 intact for relocation classification and addend formation.
+	cmpi.w #2, pkg.Context.Pass(a2)
+	bne.w dataRangeOk
+	bsr.w checkDataRange
+	bne.w bad
+	bra.w dataRangeOk
+ordinaryDataValue
 	; Shared data directives narrow to low u32, then to their output width.
 	; Only byte truncation warns; .emit has its separate strict unit checks.
 	cmpi.w #1, d6

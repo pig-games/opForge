@@ -916,7 +916,7 @@ Scalar operands retain their low 32 bits without a truncation warning.
 
 #### Checked data fields
 
-On Desktop, wrap the whole operand list in `.checked(...)` to reject values
+On Desktop and AmigaOS, wrap the whole operand list in `.checked(...)` to reject values
 that would lose bits. It works in ordinary source and template bodies.
 
 ```asm
@@ -934,8 +934,8 @@ form accepts nonempty string literals. It uses their decoded bytes, like
 
 Use `.checked` as the only operand of the data directive. It needs the
 field width and cannot be used as a scalar function. A checked long keeps
-the relocation of each address in the list. For an unresolved external,
-the assembler checks the addend. The linker determines the final address.
+the relocation of each address in the list. For an unresolved external in a
+Desktop Hunk object, the assembler checks the addend. The linker determines the final address.
 Ordinary scalar contexts, unsupported combinations of bases and narrower
 external fields still reject unresolved imports.
 
@@ -1541,7 +1541,7 @@ The expanded name uses ordinary macro scope lookup and import visibility.
 
 #### Invocation-local identifiers
 
-On Desktop, `.unique()` inserts an identifier fragment in a `.statement`,
+On Desktop and AmigaOS, `.unique()` inserts an identifier fragment in a `.statement`,
 `.macro` or `.segment` body. Every occurrence in one invocation uses the
 same fragment. Each nested or subsequent invocation gets its own fragment.
 
@@ -1598,7 +1598,7 @@ use a colon. Type names are case-insensitive.
 | `List<word>` | Unsigned 16-bit literals | PC and AmigaOS |
 | `List<long>` | Unsigned 32-bit literals | PC and AmigaOS |
 | `List<expr>` | Unevaluated expressions | PC and AmigaOS |
-| `List<ident>` | Identifier spellings in source order | Desktop |
+| `List<ident>` | Identifier spellings in source order | PC and AmigaOS |
 | `List<Instruction>` | Captured statements | PC and AmigaOS |
 
 `List<Instruction>` is available only in macros and segments. A data
@@ -1647,6 +1647,25 @@ Use `List<ident>` for a nonempty comma-separated list of names. The
 template keeps the spelling and case of each name, even if a symbol of
 that name already has a value. A number, quoted string, missing item or
 expression such as `item+1` is an error.
+
+This example emits `09 0a 02 0a 01` on both editions. Each call gets its
+own start label. The loop substitutes each name before `.byte` evaluates it.
+
+```asm
+.statement Row List<ident>:names
+.unique()start:
+    .for item in .names
+        .byte .checked(.item)
+    .endfor
+    .byte .checked($-.unique()start)
+.endstatement
+Alpha .const 9
+Beta  .const 10
+    Row Alpha,Beta
+    Row Beta
+```
+
+On Desktop, the same iteration can publish symbols in a Hunk object.
 
 ```asm
 .statement Publish List<ident>:names
@@ -1923,7 +1942,7 @@ Capture types (built-in):
   intact. It rejects numbers, quoted strings and compound expressions.
   For example, `.statement PublishOne ident:name` can use `.export .name`
   in its body. The receiving directive still validates the name and binding.
-  For several names use [`List<ident>`](#iterating-over-names) on Desktop.
+  For several names use [`List<ident>`](#iterating-over-names) on either edition.
 - `byte` matches a single token that is either a numeric literal in `-128..=255`, an
   identifier/register, or a 1-byte quoted string.
 - `word` matches a single token that is either a numeric literal in `-32768..=65535`, an

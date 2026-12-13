@@ -932,14 +932,52 @@ opForge module on 68020 and 6502 targets. The FS-UAE checks cover path
 selection and template expansion. They do not enable the Motorola source
 profile on AmigaOS.
 
-The native edition still needs `.unique()`, `List<ident>` iteration and
-`.checked` fields, as well as family validation and the source profile.
-Reuse `support/compat/mot.i` through the native module and statement processor.
+### What runs from the shared module
+
+Both editions support [`.unique()`](opForge-reference-manual.md#invocation-local-identifiers),
+[`List<ident>` and lexical iteration](opForge-reference-manual.md#iterating-over-names)
+and [checked data fields](opForge-reference-manual.md#checked-data-fields).
+These are general language features. The [FS-UAE comparison](../crates/opforge-asm/src/tests/native_template_fields.rs)
+uses the entire [`mot.i`](../support/compat/mot.i) unchanged on both sides.
+It exercises these calls inside a 68020 module.
+
+```asm
+    .use compat.mot as m
+    m.DC.B "text", $a0, 0
+    m.DC.W -1,2
+    m.DC.L $89abcdef
+```
+
+Both produce `74 65 78 74 a0 00 ff ff 00 02 89 ab cd ef`. Replacing the
+first line of data with `m.DC.B 1` makes the word misaligned. The statement
+reports `DC.W requires an even address`. The native diagnostic can show the
+template line against the entry filename. Search for the message in `mot.i`
+if the line does not match the call.
+
+The same three data lines without the `m.` qualifier also matched Willem’s
+patched vasm 2.0g with `-Fbin -m68020 -devpac`. A separate Hunk executable
+test compares all 96 bytes, including two relocations and a four-byte addend.
+To repeat these checks, follow the [FS-UAE setup](../agents/rules/fs-uae.md)
+with the `native_template_fields_fs_uae` test filter, `--ignored` and the
+64 KiB stack setting above. The test builds the native image by default.
+Run `cargo test --locked -p asm --lib native_template_fields_rust_oracles`
+for the core Desktop cases alone.
+
+Desktop runs the example with `.syntax mot` at the top of the entry file.
+The native test stages `mot.i` beside the entry file and uses ordinary
+opForge syntax. Keep the module qualifier in that test. A selected import
+such as `.use compat.mot (DC.W)` and a wildcard import with a bare `DC.W`
+both failed across physical files on AmigaOS. Native execution exercises
+the checks in the statement bodies only. The Desktop family adapter,
+automatic imports, external declarations and standalone Hunk object
+output remain separate work. Do not rely on ordinary module calls for
+Motorola input validation.
+
+### Remaining native profile work
+
 Preserve the original and imported names, verify the supplied module and run
-the same family checks before substitution. A first native test can run the
-guarded data fixture below and then move a word to an odd address to verify
-rejection. The padding arithmetic and byte order should come from the same
-source statements and ordinary data directives.
+the same family checks before substitution. Keep the statements in `mot.i`
+as the single source of their expansion rules.
 
 Under [native/motorola68000/amigaos](../native/motorola68000/amigaos/), parse flags in
 `cli/arguments.asm` before reading native environment defaults. Merge explicit

@@ -7,6 +7,15 @@
 	.use opforge.assembler.language.macro_plans as plans
 	.include "../../debug/telemetry_macros.i"
 	.pub
+; A lexical binding borrows a name in the plan arena and a current value
+; in the call text. Both are offsets so nested calls may move the arena.
+Iterator	.struct
+NameOffset	.long ?
+NameBytes	.word ?  ; zero between lexical loops
+TextOffset	.word ?
+TextBytes	.word ?
+	.endstruct
+ITERATOR_BYTES = Iterator.TextBytes+2
 Frame	.struct
 Arena	.long ?
 Plan	.long ?
@@ -20,8 +29,13 @@ FullBytes	.long ?
 Output	.long ?
 Capacity	.long ?
 Used	.long ?
+Iterator	.long ?
+Invocation	.long ?
+UniqueText	.res 28  ; prefix, up to 10 unsigned decimal digits and trailing underscore
 	.endstruct
-FRAME_BYTES = Frame.Used+4
+FRAME_BYTES = Frame.UniqueText+28
+; Internal recipe annotations produced only for matching code tokens.
+UNIQUE_MARK = $8000
 Fragment	.struct
 Pointer	.long ?
 Bytes	.long ?
@@ -162,30 +176,8 @@ formal
 	movea.l Frame.Arena(a6), a0
 	movea.l memory.Block.Pointer(a0), a0
 	adda.l d0, a0
-	moveq #0, d7
-compare
-	cmp.l d3, d7
-	bhs.w found
-	moveq #0, d0
-	move.b 0(a0, d7.l), d0
-	moveq #0, d1
-	move.b 0(a3, d7.l), d1
-	cmpi.b #'A', d0
-	blo.w leftReady
-	cmpi.b #'Z', d0
-	bhi.w leftReady
-	addi.b #32, d0
-leftReady
-	cmpi.b #'A', d1
-	blo.w rightReady
-	cmpi.b #'Z', d1
-	bhi.w rightReady
-	addi.b #32, d1
-rightReady
-	cmp.b d0, d1
-	bne.w nextFormal
-	addq.l #1, d7
-	bra.w compare
+	bsr.w compareName
+	beq.w found
 nextFormal
 	btst #LAST_NAMED_BIT, 3(sp)
 	beq.w nextFirst
@@ -214,6 +206,38 @@ done
 	tst.l d0
 	rts
 	.bend  ; resolveName
+
+; A0/A3=two equally sized names,D3=bytes. Z=equal ignoring ASCII case.
+; Clobbers D0-D1,D7. Both header parameters and lexical bindings use this.
+	.priv
+compareName	.block
+	moveq #0, d7
+compare
+	cmp.l d3, d7
+	bhs.w done
+	moveq #0, d0
+	move.b 0(a0, d7.l), d0
+	moveq #0, d1
+	move.b 0(a3, d7.l), d1
+	cmpi.b #'A', d0
+	blo.w leftReady
+	cmpi.b #'Z', d0
+	bhi.w leftReady
+	addi.b #32, d0
+leftReady
+	cmpi.b #'A', d1
+	blo.w rightReady
+	cmpi.b #'Z', d1
+	bhi.w rightReady
+	addi.b #32, d1
+rightReady
+	cmp.b d0, d1
+	bne.w done
+	addq.l #1, d7
+	bra.w compare
+done
+	rts
+	.bend  ; compareName
 	.priv
 Locals	.struct
 Mode	.long ?
@@ -297,6 +321,12 @@ fragment
 	move.l Frame.FullBytes(a6), d3
 	bra.w copy
 literal
+	cmpi.w #UNIQUE_MARK, plans.Row.Flags(a2)
+	bne.w literalReady
+	addq.l #2, d0  ; parentheses following the marked name
+	cmp.l d0, d1
+	blo.w bad
+literalReady
 	move.l d1, d3
 	sub.l d0, d3
 	movea.l Frame.Arena(a6), a0
@@ -326,6 +356,33 @@ first
 	adda.l d0, a3
 	bra.w copy
 named
+	cmpi.w #UNIQUE_MARK, plans.Row.Flags(a2)
+	bne.w ordinaryName
+	tst.l Frame.Invocation(a6)
+	beq.w bad
+	bsr.w invocationName
+	bra.w copy
+ordinaryName
+	; A quoted or commented .unique() remains literal even when a formal
+	; is called unique. Ordinary .unique still selects that formal.
+	move.l d1, d3
+	sub.l d0, d3
+	cmpi.l #7, d3
+	bne.w bindName
+	move.l d6, d3
+	sub.l d1, d3
+	cmpi.l #2, d3
+	blo.w bindName
+	movea.l Frame.Arena(a6), a0
+	movea.l memory.Block.Pointer(a0), a0
+	adda.l d0, a0
+	lea InvocationMarker(pc), a3
+	moveq #9, d3
+	movem.l d0-d1/d7, -(sp)
+	bsr.w compareName
+	movem.l (sp)+, d0-d1/d7
+	beq.w literal
+bindName
 	movea.l a6, a0
 	movea.l a2, a1
 	move.l Locals.Mode(sp), d0
@@ -336,6 +393,42 @@ named
 	bmi.w unresolved
 	bra.w argument
 unresolved
+	; resolveNamed already validated the NAMED recipe bounds. A lexical
+	; loop variable cannot shadow a formal, so only check unmet names.
+	move.l Frame.Iterator(a6), d0
+	beq.w unchanged
+	movea.l d0, a1
+	moveq #0, d3
+	move.w Iterator.NameBytes(a1), d3
+	beq.w unchanged
+	move.l plans.Row.Aux1(a2), d0
+	sub.l plans.Row.Aux0(a2), d0
+	cmp.l d3, d0
+	bne.w unchanged
+	movea.l Frame.Arena(a6), a0
+	move.l Iterator.NameOffset(a1), d0
+	add.l d3, d0
+	bcs.w bad
+	cmp.l memory.Block.Used(a0), d0
+	bhi.w bad
+	movea.l memory.Block.Pointer(a0), a0
+	movea.l a0, a3
+	adda.l plans.Row.Aux0(a2), a3
+	adda.l Iterator.NameOffset(a1), a0
+	move.l d7, -(sp)
+	bsr.w compareName
+	movem.l (sp)+, d7
+	bne.w unchanged
+	moveq #0, d0
+	move.w Iterator.TextOffset(a1), d0
+	move.w Iterator.TextBytes(a1), d3
+	movea.l Frame.Text(a6), a3
+	adda.l d0, a3
+	add.l d3, d0
+	cmp.l Frame.TextBytes(a6), d0
+	bhi.w bad
+	bra.w copy
+unchanged
 	move.l plans.Row.SpellingStart(a2), d0
 	move.l plans.Row.SpellingEnd(a2), d1
 	bra.w literal
@@ -400,5 +493,37 @@ restore
 	tst.l d0
 	rts
 	.bend  ; bind
+
+; A6=Frame with nonzero Invocation. A3=borrowed identifier, D3=byte count.
+; Clobbers D0-D2, A0-A1 and CCR. Repeated occurrences borrow the same bytes,
+; valid through consumption of all fragment descriptors for this line.
+invocationName	.block
+	lea Frame.UniqueText+28(a6), a3
+	move.b #'_', -(a3)
+	move.l Frame.Invocation(a6), d0
+	moveq #10, d2
+digit
+	move.l d0, d1
+	divu.l d2, d0
+	move.l d0, d3
+	mulu.l d2, d3
+	sub.l d3, d1
+	addi.b #'0', d1
+	move.b d1, -(a3)
+	tst.l d0
+	bne.w digit
+	lea UniqueEnd(pc), a0
+	moveq #UniqueEnd-UniquePrefix-1, d0
+prefix
+	move.b -(a0), -(a3)
+	dbra d0, prefix
+	lea Frame.UniqueText+28(a6), a0
+	suba.l a3, a0
+	move.l a0, d3
+	rts
+	.bend  ; invocationName
+InvocationMarker	.byte ".unique()"
+UniquePrefix	.byte "__opforge_unique_"
+UniqueEnd
 	.endsection
 	.endmodule

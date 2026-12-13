@@ -1,12 +1,17 @@
 ; @opforge-owner: opforge.assembler.language.templates
 	.pub
-; D1/D0=two four-byte type names. D0/CCR=element kind or zero.
+; D1=List word, A3/D0=element spelling/bytes. D0/CCR=element kind or zero.
 ; Shared lowercase names are also used by the bound macro header.
 dataListKind	.block
 	movem.l d1-d2/a0, -(sp)
 	ori.l #$20202020, d1
 	cmp.l ListName, d1
 	bne.w missing
+	cmpi.l #5, d0
+	beq.w identifier
+	cmpi.l #4, d0
+	bne.w missing
+	move.l (a3), d0
 	ori.l #$20202020, d0
 	lea DataNames, a0
 	moveq #LIST_BYTE, d2
@@ -16,6 +21,18 @@ next
 	addq.l #1, d2
 	cmpi.l #LIST_EXPR, d2
 	bls.w next
+	bra.w missing
+identifier
+	move.l (a3), d0
+	ori.l #$20202020, d0
+	cmp.l IdentName, d0
+	bne.w missing
+	move.b 4(a3), d0
+	ori.b #$20, d0
+	cmp.b IdentName+4, d0
+	bne.w missing
+	moveq #LIST_IDENT, d2
+	bra.w found
 missing
 	moveq #0, d2
 found
@@ -50,6 +67,8 @@ first
 	adda.w CallFrame.ArgBytes(a4), a1
 	cmpa.l a1, a0
 	bhs.w bad
+	cmpi.l #LIST_IDENT, d7
+	beq.w identifiers
 	cmpi.l #LIST_EXPR, d7
 	beq.w expressions
 	cmpi.l #LIST_LONG, d7
@@ -143,6 +162,31 @@ finish
 	lea TEXT_END0(a4), a0
 	move.w a3, 0(a0, d6.w)
 	bra.w good
+; Every member is a single unqualified name. Keep the original text so
+; the iterator and forwarded list both retain caller capitalization.
+identifiers
+	lea TEXT(a4), a2
+	suba.l a2, a3
+	move.w a3, d0
+	cmp.w TEXT_BYTES(a4), d0
+	bhs.w bad
+	addq.w #1, d0
+	move.w d0, CallFrame.IdentList(a4)
+identifier
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #source.NAME_TOKEN_BYTES, d0
+	blo.w bad
+	cmpi.b #abi.PRVM_TOKEN_KIND_IDENTIFIER, (a0)
+	bne.w bad
+	tst.b source.NameToken.Qualifier(a0)
+	bne.w bad
+	addq.l #source.NAME_TOKEN_BYTES, a0
+	cmpa.l a1, a0
+	beq.w good
+	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, (a0)+
+	bne.w bad
+	bra.w identifier
 expressions
 	movea.l sp, a3
 	lea source.MAX_LINE(sp), a4

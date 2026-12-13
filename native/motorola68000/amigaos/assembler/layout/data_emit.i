@@ -19,6 +19,47 @@ DATA_STAGE_VALUE = 42
 DATA_STAGE_RANGE = 43
 DATA_STAGE_OUTPUT = 44
 
+; D6=field width (1/2/4), Context.High:D1=full signed value, A2=Context.
+; D0/CCR=0 for a signed or unsigned fit. Other registers preserved.
+checkDataRange	.block
+	move.l pkg.Context.High(a2), d0
+	bne.w negative
+	cmpi.w #4, d6
+	beq.w good
+	cmpi.w #2, d6
+	beq.w unsignedWord
+	cmpi.l #$ff, d1
+	bls.w good
+	bra.w bad
+unsignedWord
+	cmpi.l #$ffff, d1
+	bls.w good
+	bra.w bad
+negative
+	cmpi.l #-1, d0
+	bne.w bad
+	cmpi.w #4, d6
+	beq.w signedLong
+	cmpi.w #2, d6
+	beq.w signedWord
+	cmpi.l #$ffffff80, d1
+	bhs.w good
+	bra.w bad
+signedWord
+	cmpi.l #$ffff8000, d1
+	bhs.w good
+	bra.w bad
+signedLong
+	cmpi.l #$80000000, d1
+	blo.w bad
+good
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; checkDataRange
+
 ; A0=data operands,A1=bounded end,A2=Context,A3=package,D0=head ID,D1=proof.
 ; D0/CCR=status; all other registers preserved. Uses bounded stack scratch.
 emitData	.block

@@ -2100,6 +2100,8 @@ noStatePlan
 	rts
 	.bend  ; configureWriter
 
+	.include "frontend_unique.i"
+FRAGMENT_UNIQUE = 4
 FRAGMENT_NONE = 0
 FRAGMENT_NUMERIC = 1
 FRAGMENT_STRING = 2
@@ -2114,6 +2116,13 @@ bodyFragmentCandidate	.block
 candidate
 	tst.l d1
 	beq.w done
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a0)
+	bne.w annotations
+	bsr.w invocationToken
+	beq.w annotations
+	moveq #FRAGMENT_UNIQUE, d2
+	bra.w done
+annotations
 	move.w writer.Token.Reserved(a0), d0
 	andi.w #tokenizer.TOKEN_RECIPE_INVALID, d0
 	bne.w composedCandidate
@@ -2168,6 +2177,32 @@ retainedFragmentBody	.block
 	lea TOKENS(a6), a0
 	move.l d7, d0
 	bsr.w bodyFragmentCandidate
+	cmpi.l #FRAGMENT_UNIQUE, d0
+	bne.w checkSuffix
+	; Even a label or head can be composed from the invocation name.
+	; Retain the complete line before any unexpanded name can be bound.
+	moveq #0, d1
+	bsr.w configureWriter
+	jsr writer.writeLine
+	bne.w bad
+	move.l d7, LINE_FRAME+writer.Frame.Count(a6)
+	lea PACKED_MAP(a6), a1
+	move.l d7, d0
+emptyMap
+	move.w d1, (a1)+
+	dbra d0, emptyMap
+	tst.l CAPTURE_RECORD(a6)
+	beq.w invocationPhysical
+	bsr.w capturedLineRecipe
+	bra.w invocationReady
+invocationPhysical
+	bsr.w physicalLineRecipe
+invocationReady
+	bne.w bad
+	bsr.w markInvocation
+	bne.w bad
+	bra.w createPhysical
+checkSuffix
 	cmpi.l #FRAGMENT_NUMERIC, d0
 	beq.w candidateReady
 	cmpi.l #FRAGMENT_COMPOSED, d0
@@ -2841,6 +2876,8 @@ bindingReady
 	move.l d0, fragment_binding.Frame.FormalCount(a0)
 	lea templates.TEXT(a4), a3
 	move.l a3, fragment_binding.Frame.Text(a0)
+	lea templates.CallFrame.Ident(a4), a3
+	move.l a3, fragment_binding.Frame.Iterator(a0)
 	lea templates.TEXT_END0(a4), a3
 	move.l a3, fragment_binding.Frame.TextEnds(a0)
 	moveq #0, d0
@@ -2851,6 +2888,7 @@ bindingReady
 	moveq #0, d0
 	move.w templates.FULL_BYTES(a4), d0
 	move.l d0, fragment_binding.Frame.FullBytes(a0)
+	move.l templates.CallFrame.Invocation(a4), fragment_binding.Frame.Invocation(a0)
 	tst.w FRAGMENT_SCRATCH+4+FragmentBindingPolicy.SpellingMode(sp)
 	beq.w lexicalFragments
 	movea.l a6, a3
@@ -4531,6 +4569,8 @@ conditionReady
 	.HOTSPOT_CALL #HOTSPOT_DATA_PREPARE, data_prepare.check
 	bne.w failed
 dataPrepared
+	bsr.w unwrapCheckedData
+	bne.w failed
 	movea.l Frame.Output(a5), a0
 	lea PREPARED_LINE(a6), a1
 	movea.l Frame.Package(a5), a2
@@ -4921,7 +4961,9 @@ fileOperand	.block
 	move.b 1+writer.NameToken.Id(a2), d0
 	lsl.w #8, d0
 	move.b 2+writer.NameToken.Id(a2), d0
-	bsr.w callerPathName
+	lea CallerPathSpelling, a0
+	moveq #10, d1
+	bsr.w wrapperName
 	bne.w unchanged
 	cmpi.b #parser_abi.PRVM_TOKEN_KIND_OPEN_PAREN, 1+writer.NAME_TOKEN_BYTES(a2)
 	bne.w bad
@@ -4981,11 +5023,74 @@ done
 	rts
 	.bend  ; fileOperand
 
-; A6=scratch,D0=source name ID. D0/CCR=0 for the exact folded callerpath
-; leaf, nonzero otherwise. Call names retain lexical scope prefixes; only the
-; final component identifies this shared wrapper. No semantic binding occurs.
-callerPathName	.block
-	movem.l d1-d3/a0-a2, -(sp)
+; A5=frontend frame,A6=scratch. D0/CCR=status, other registers preserved.
+; Scoped call keys are still lexical here. Strip only the outer annotation
+; so ordinary list preparation sees each original expression and its bindings.
+unwrapCheckedData	.block
+	movem.l d1-d3/a0-a4, -(sp)
+	movea.l Frame.Output(a5), a0
+	jsr scopes.directiveHead
+	bne.w ordinary
+	movea.l Frame.Package(a5), a1
+	cmp.w package.Header.ByteDirective(a1), d1
+	beq.w data
+	cmp.w package.Header.WordDirective(a1), d1
+	beq.w data
+	cmp.w package.Header.LongDirective(a1), d1
+	bne.w ordinary
+data
+	lea 1+writer.NAME_TOKEN_BYTES(a2), a2
+	moveq #0, d3
+	move.b (a0), d3
+	lea 0(a0, d3.l), a3  ; last token must be the outer close
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #2+writer.NAME_TOKEN_BYTES, d0
+	blo.w ordinary
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, (a2)
+	bne.w ordinary
+	cmpi.b #writer.TOKEN_NAME_MAX, 1(a2)
+	bhi.w ordinary
+	tst.b 1+writer.NameToken.Qualifier(a2)
+	bne.w ordinary
+	moveq #0, d0
+	move.w 1+writer.NameToken.Id(a2), d0
+	lea CheckedSpelling, a0
+	moveq #7, d1
+	bsr.w wrapperName
+	bne.w ordinary
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_OPEN_PAREN, 1+writer.NAME_TOKEN_BYTES(a2)
+	bne.w bad
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_CLOSE_PAREN, (a3)
+	bne.w bad
+	lea 2+writer.NAME_TOKEN_BYTES(a2), a4
+	cmpa.l a3, a4
+	bhs.w bad
+	move.b #writer.CHECKED_DATA_QUALIFIER, -1(a2)
+copy
+	move.b (a4)+, (a2)+
+	cmpa.l a3, a4
+	blo.w copy
+	movea.l Frame.Output(a5), a0
+	subq.b #3+writer.NAME_TOKEN_BYTES, (a0)
+ordinary
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d3/a0-a4
+	tst.l d0
+	rts
+	.bend  ; unwrapCheckedData
+
+; A6=scratch,D0=source name ID,A0/D1=literal spelling/length. D0/CCR=0
+; for the exact folded leaf, other registers preserved. Call keys can retain
+; lexical scope prefixes. Only the final component identifies the wrapper.
+wrapperName	.block
+	movem.l d1-d3/a0-a3, -(sp)
+	movea.l a0, a3
+	move.l d1, d3
 	suba.w #binding_records.ENTRY_BYTES+layout.NAME_BYTES, sp
 	sub.w SCOPE_STATE+layout.State.Base(a6), d0
 	bcs.w bad
@@ -4996,31 +5101,31 @@ callerPathName	.block
 	bne.w bad
 	moveq #0, d1
 	move.w binding_records.Entry.Length(sp), d1
-	cmpi.w #10, d1
+	cmp.w d3, d1
 	blo.w bad
 	move.l binding_records.Entry.Name(sp), d0
 	lea binding_records.ENTRY_BYTES(sp), a1
 	jsr lexical.copyName
 	bne.w bad
 	adda.l d1, a1
-	suba.w #10, a1
-	cmpi.w #10, d1
+	suba.w d3, a1
+	cmp.w d3, d1
 	beq.w leaf
 	cmpi.b #'.', -1(a1)
 	bne.w bad
 leaf
-	lea CallerPathSpelling, a0
-	moveq #10, d0
+	movea.l a3, a0
+	move.l d3, d0
 	bsr.w equal
 	bra.w done
 bad
 	moveq #1, d0
 done
 	adda.w #binding_records.ENTRY_BYTES+layout.NAME_BYTES, sp
-	movem.l (sp)+, d1-d3/a0-a2
+	movem.l (sp)+, d1-d3/a0-a3
 	tst.l d0
 	rts
-	.bend  ; callerPathName
+	.bend  ; wrapperName
 runFilePlan	.block
 	movem.l d2-d7/a2-a4, -(sp)
 	suba.w #writer.MAX_LINE, sp
@@ -6981,6 +7086,7 @@ different
 	.endsection
 	.section data, kind=data
 CallerPathSpelling	.byte "callerpath"
+CheckedSpelling	.byte "checked"
 AsciiSpelling	.byte "ascii"
 PetsciiSpelling	.byte "petscii"
 	.endsection

@@ -286,6 +286,8 @@ NAME_FACTS_TOKEN_BYTES = NameFactsToken.Bytes+1
 BINARY_BYTES_RECORD_BYTES = RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES+BINARY_BYTES_HEADER_BYTES
 ; Accepted shared EXVM field metadata; consumed before canonical preparation.
 QUALIFIED_NAME_QUALIFIER = 1; preparation-only explicit lexical qualification
+; A fixed-width data head retains its checked-list policy after unwrapping.
+CHECKED_DATA_QUALIFIER = $fc
 ; .fill uses one private qualifier after expression preparation. The raw
 ; directive must be unqualified. PackedData receives its original head.
 FILL_LITERAL_QUALIFIER = $fd

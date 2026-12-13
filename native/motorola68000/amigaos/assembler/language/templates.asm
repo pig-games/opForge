@@ -32,6 +32,7 @@ LIST_BYTE = 1
 LIST_WORD = 2
 LIST_LONG = 3
 LIST_EXPR = 4
+LIST_IDENT = 5
 DEPTH_LIMIT = 64
 TOKEN_PLAN = source.MACRO_PLAN
 TOKEN_LINE_PLAN = source.LINE_PLAN
@@ -62,6 +63,7 @@ Depth	.word ?
 CallLabel	.long ?
 CallLabelPresent	.word ?
 Serial	.word ?
+Invocation	.long ?  ; shared by all template kinds, independent of lexical scope
 RawBytes	.word ?
 TextOffset	.word ?
 HeaderParen	.word ?
@@ -135,7 +137,12 @@ IndentStart	.long ?
 IndentEnd	.long ?
 BodyHandle	.long ?  ; replay-owned capture identity, independent of scalar arguments
 LocalBase	.long ?  ; first invocation-owned row in the local arena
+IdentList	.word ?  ; start of the final spelling plus one, zero if absent
+IdentBody	.long ?  ; saved cursor immediately after the lexical opener
+IdentDepth	.word ?  ; nested ordinary .for envelopes
+Ident	.res fragments.ITERATOR_BYTES
 LoopFloor	.word ?  ; macro calls only rebind iterators opened in their body
+Invocation	.long ?  ; stable across nested calls and body rows
 Argument	.byte ?
 	.endstruct
 TEXT_PAREN = CallFrame.Argument+ARG_LIMIT
@@ -313,6 +320,7 @@ begin	.block
 	clr.l State.CallLabel(a0)
 	clr.w State.CallLabelPresent(a0)
 	clr.w State.Serial(a0)
+	clr.l State.Invocation(a0)
 	moveq #0, d0
 	rts
 	.bend  ; begin
@@ -1206,7 +1214,11 @@ nextType
 	addq.l #1, d3
 	cmpi.l #LIST_EXPR, d3
 	bls.w nextType
-	bra.w bad
+	lea IdentName, a2
+	moveq #5, d2
+	bsr.w matchTypeName
+	bne.w bad
+	moveq #LIST_IDENT, d3
 matchedList
 	move.l d3, Def.DataList(a3)
 defaultValue
@@ -1428,6 +1440,7 @@ done
 	.bend  ; line
 
 	.include "templates_data_lists.i"
+	.include "templates_ident.i"
 	.include "templates_named.i"
 	.include "templates_named_call.i"
 	.include "templates_bodies.i"
@@ -1728,10 +1741,14 @@ bodyRecord
 	move.l CallFrame.Cursor(a6), d0
 	cmp.l Def.Last(a4), d0
 	blo.w bodyAvailable
+	tst.w CallFrame.Ident+fragments.Iterator.NameBytes(a6)
+	bne.w bad
 	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
 	beq.w externalExhausted
 	tst.w Def.Kind(a4)
 	bne.w finishMacro
+	tst.w CallFrame.IdentList(a6)
+	bne.w externalExhausted
 	cmp.l Def.First(a4), d0
 	beq.w externalExhausted  ; an empty segment can still declare its call label
 	bra.w exhausted
@@ -1761,6 +1778,14 @@ bodyAvailable
 	move.w source.RecordHeader.Line(a3), NextLocal.Line+2(sp)
 	move.l d7, d0
 	move.l d2, CallFrame.Cursor(a6)
+	tst.w CallFrame.IdentList(a6)
+	beq.w checkLabel
+	movea.l NextLocal.Session(sp), a0
+	bsr.w identIteration
+	bmi.w bad
+	bne.w bodyRecord
+	move.l d7, d0
+checkLabel
 	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
 	bne.w substantive
 	tst.w CallFrame.CallPhase(a6)  ; CALL_PENDING
@@ -1784,6 +1809,8 @@ bodyPlan
 	beq.w tokenBody
 	cmpi.w #source.RECORD_HEADER_BYTES+source.PLAN_TOKEN_BYTES, d5
 	blo.w bad
+	tst.w CallFrame.Ident+fragments.Iterator.NameBytes(a6)
+	bne.w requiredRecipe
 	cmpi.b #TOKEN_OPTIONAL_LINE_PLAN, source.PlanToken.Kind-source.PLAN_TOKEN_BYTES(a2)
 	bne.w requiredRecipe
 	movea.l NextLocal.Session(sp), a0
@@ -2237,18 +2264,7 @@ emitRecord	.block
 	addq.l #2, a3  ; source line is replaced by the invocation line
 	movea.l EmitLocal.Session(sp), a0
 	move.l State.RecordOffset(a0), d0
-	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
-	beq.w pendingLabel
-	cmp.l Def.First(a4), d0
-	bne.w tokens
-	cmpi.w #KIND_MACRO, Def.Kind(a4)
-	beq.w tokens
-	bra.w labelPresence
-pendingLabel
-	tst.w CallFrame.CallPhase(a6)  ; CALL_PENDING
-	bne.w tokens
-labelPresence
-	tst.w CallFrame.CallLabelPresent(a6)
+	bsr.w entryLabelPending
 	beq.w tokens
 	; The first body record cannot already declare an entry label.
 	cmpa.l a2, a3
@@ -2278,8 +2294,6 @@ attachLabel
 	movea.l EmitLocal.Session(sp), a0
 	bsr.w publishInheritedLabel
 	move.b #5, (a5)+
-	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
-	bne.w tokens
 	move.w #CALL_BODY, CallFrame.CallPhase(a6)
 tokens
 	cmpa.l a2, a3
@@ -2776,8 +2790,6 @@ fragmentShifted
 	move.b d4, (a5)
 	addq.l #1, d4
 	move.l d4, d1
-	cmpi.w #KIND_EXTERNAL, Def.Kind(a2)
-	bne.w returned
 	move.w #CALL_BODY, CallFrame.CallPhase(a6)
 	bra.w returned
 bad
@@ -2790,7 +2802,8 @@ returned
 	.bend  ; emitRecipe
 
 ; A4=definition,A6=invocation,D0=body offset. D2/CCR=entry-label pending.
-; Segments attach at the first body row; external carriers track publication.
+; A lexical loop opener is consumed. In such segments, track publication
+; as for statements so the first emitted row inherits the label exactly once.
 entryLabelPending	.block
 	moveq #0, d2
 	tst.w CallFrame.CallLabelPresent(a6)
@@ -2799,6 +2812,8 @@ entryLabelPending	.block
 	beq.w external
 	tst.w Def.Kind(a4)
 	bne.w done
+	tst.w CallFrame.IdentList(a6)
+	bne.w external
 	cmp.l Def.First(a4), d0
 	beq.w pending
 	bra.w done
@@ -3240,6 +3255,8 @@ selected
 ; D0/CCR=status,A4=next frame,
 ; A0=Def,D5=formal count; others preserved. Does not publish invocation depth.
 startCall	.block
+	cmpi.l #-1, State.Invocation(a6)
+	beq.w bad
 	cmpi.w #DEPTH_LIMIT, State.Depth(a6)
 	bhs.w bad
 	moveq #0, d0
@@ -3247,6 +3264,8 @@ startCall	.block
 	mulu.w #FRAME_BYTES, d0
 	lea FRAMES(a6), a4
 	adda.l d0, a4
+	clr.w CallFrame.IdentList(a4)
+	clr.w CallFrame.Ident+fragments.Iterator.NameBytes(a4)
 	move.w d4, CallFrame.Definition(a4)
 	move.w d2, CallFrame.External(a4)
 	move.w d5, CallFrame.CallName(a4)
@@ -3300,6 +3319,8 @@ queueCall	.block
 queued
 	move.w d1, CallFrame.CallLine(a4)
 	move.l State.Origin(a6), CallFrame.CallOrigin(a4)
+	addq.l #1, State.Invocation(a6)
+	move.l State.Invocation(a6), CallFrame.Invocation(a4)
 	addq.w #1, State.Depth(a6)
 	rts
 	.bend  ; queueCall
@@ -3337,6 +3358,8 @@ copyCapturedCall	.block
 	move.l d2, fragments.Frame.FormalCount(a3)
 	lea TEXT(a6), a1
 	move.l a1, fragments.Frame.Text(a3)
+	lea CallFrame.Ident(a6), a1
+	move.l a1, fragments.Frame.Iterator(a3)
 	lea TEXT_END0(a6), a1
 	move.l a1, fragments.Frame.TextEnds(a3)
 	moveq #0, d2
@@ -3347,6 +3370,7 @@ copyCapturedCall	.block
 	moveq #0, d2
 	move.w FULL_BYTES(a6), d2
 	move.l d2, fragments.Frame.FullBytes(a3)
+	move.l CallFrame.Invocation(a6), fragments.Frame.Invocation(a3)
 	movea.l a0, a2
 	adda.l #HEADER_FRAME, a2
 	move.b #TEXT_SCRATCH, (a2)
@@ -3590,6 +3614,7 @@ done
 	.section data, kind=data
 ListName	.byte "list"
 DataNames	.byte "bytewordlongexpr"
+IdentName	.byte "ident"
 InstructionName	.byte "instruction"
 LocalNameExpected	.byte "Expected a local name without a leading dot", 0
 LocalInitializerExpected	.byte ".let requires an initializer", 0

@@ -28,6 +28,7 @@ pub const WORD: u8 = 2;
 pub const LONG: u8 = 3;
 pub const CHAR: u8 = 4;
 pub const STR: u8 = 5;
+pub const IDENT: u8 = 6;
 pub const TOKEN_BYTES: usize = 32;
 pub const TOKEN_KIND: usize = 0;
 pub const TOKEN_NUMERIC_STATUS: usize = 1;

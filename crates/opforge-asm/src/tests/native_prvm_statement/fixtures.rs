@@ -405,6 +405,7 @@ pub(super) fn batch() -> (Vec<u8>, Vec<u8>) {
         "long:x",
         "char:x",
         "str:x",
+        "ident:x",
         "\"[\"[{byte:x}]\"],y\"",
         "char:x[{byte:y}] \",\" char:z[{byte:w}]",
         "\"#\"[{long:x}]\",\"char:y[{byte:z}]",
@@ -429,7 +430,7 @@ pub(super) fn batch() -> (Vec<u8>, Vec<u8>) {
     ] {
         cases.push(compile_case(signature, Some(5)));
     }
-    for signature in ["byte:x", "word:x", "long:x", "char:x", "str:x"] {
+    for signature in ["byte:x", "word:x", "long:x", "char:x", "str:x", "ident:x"] {
         for invocation in [
             "7",
             "255",

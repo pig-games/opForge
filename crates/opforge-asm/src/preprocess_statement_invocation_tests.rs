@@ -38,6 +38,30 @@ fn prvm_statement_source_selection_preserves_prefix_fallback_and_ambiguity() {
 }
 
 #[test]
+fn prvm_statement_ident_preserves_symbol_spelling_and_requires_one_name() {
+    let mut processor = AsmMacroProcessor::new(64);
+    processor
+        .expand(&[
+            ".statement Declare IDENT:name".into(),
+            ".name = 1".into(),
+            ".endstatement".into(),
+        ])
+        .unwrap();
+    assert_eq!(
+        processor.expand(&["    Declare _Example1".into()]).unwrap(),
+        vec!["_Example1 = 1"]
+    );
+    // A nonmatching overload leaves the call for the next processing stage.
+    for operand in ["", "0", "$42", "'x'", "\"text\"", "name+1", "x,y"] {
+        let line = format!("    Declare {operand}");
+        assert_eq!(
+            processor.expand(std::slice::from_ref(&line)).unwrap(),
+            vec![line]
+        );
+    }
+}
+
+#[test]
 fn prvm_statement_source_adapter_matches_reference_token_boundaries() {
     use opcore::tokenizer::{TokenKind, Tokenizer};
     for signature in [

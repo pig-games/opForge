@@ -196,6 +196,10 @@ fn token_matches_capture_type(type_name: &str, token: &Token) -> bool {
         "long" => token_matches_long(token),
         "char" => token_matches_char(token),
         "str" => token_matches_str(token),
+        "ident" => matches!(
+            token.kind,
+            TokenKind::Identifier(_) | TokenKind::Register(_)
+        ),
         _ => matches_any_capture_token(token),
     }
 }
@@ -203,7 +207,7 @@ fn token_matches_capture_type(type_name: &str, token: &Token) -> bool {
 pub(super) fn is_valid_capture_type(type_name: &str) -> bool {
     matches!(
         type_name.to_ascii_lowercase().as_str(),
-        "byte" | "word" | "long" | "char" | "str"
+        "byte" | "word" | "long" | "char" | "str" | "ident"
     )
 }
 

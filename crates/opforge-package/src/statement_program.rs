@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Shared PRVM statement grammar and typed-token matching policy.
-use types::packed_statement::{BYTE, CHAR, LONG, STR, WORD};
+use types::packed_statement::{BYTE, CHAR, IDENT, LONG, STR, WORD};
 
 pub const COMPILE: u8 = 0xa6;
 pub const MATCH: u8 = 0xa7;
@@ -12,7 +12,7 @@ pub const INVOCATION_POLICY: [u8; INVOCATION_POLICY_BYTES] =
 pub const PUBLISH: u8 = 0x83;
 pub const END: u8 = 0;
 pub const TYPE_ROW_BYTES: usize = 24;
-pub const TYPE_COUNT: usize = 5;
+pub const TYPE_COUNT: usize = (IDENT - BYTE + 1) as usize;
 pub const HEAD_SPELLINGS: [&str; 2] = ["statement", "endstatement"];
 /// Canonical literal rendering of shared tokenizer kinds. Source spelling stays
 /// separate: notably a single source '=' token renders as the literal '=='.
@@ -79,6 +79,7 @@ pub fn compile_program() -> Vec<u8> {
         (LONG, "long"),
         (CHAR, "char"),
         (STR, "str"),
+        (IDENT, "ident"),
     ] {
         out.extend([id, name.len() as u8]);
         out.extend(name.as_bytes());
@@ -105,6 +106,7 @@ pub fn match_program() -> Vec<u8> {
         (LONG, 1, 0, 0, -2147483648, 4294967295),
         (CHAR, 2, 1, 1, 1, 0),
         (STR, 0, 0, 255, 1, 0),
+        (IDENT, 1, 0, 0, 1, 0),
     ] {
         out.extend([id, ident, smin, smax]);
         out.extend(min.to_be_bytes());

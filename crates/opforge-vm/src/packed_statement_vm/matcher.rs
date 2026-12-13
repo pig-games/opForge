@@ -145,7 +145,7 @@ impl<'a> ValidPlan<'a> {
             match row[0] {
                 wire::LITERAL if row[1] == 0 && pair == wire::NONE => {}
                 wire::CAPTURE
-                    if (wire::BYTE..=wire::STR).contains(&row[1])
+                    if (wire::BYTE..=wire::IDENT).contains(&row[1])
                         && pair == wire::NONE
                         && len > 0 => {}
                 wire::BOUNDARY_OPEN

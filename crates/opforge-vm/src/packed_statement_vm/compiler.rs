@@ -21,7 +21,7 @@ impl<'a> Grammar<'a> {
             cursor += 2;
             let name = std::str::from_utf8(program.get(cursor..cursor + len).ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;
-            if !(wire::BYTE..=wire::STR).contains(&id)
+            if !(wire::BYTE..=wire::IDENT).contains(&id)
                 || name.is_empty()
                 || types.iter().any(|(other, _)| *other == id)
             {

@@ -16,12 +16,15 @@ fn policy() -> Policy {
 #[test]
 fn current_match_program_requires_complete_invocation_policy() {
     let program = package::statement_program::match_program();
-    assert_eq!(program.len(), 133);
+    let policy =
+        3 + package::statement_program::TYPE_ROW_BYTES * package::statement_program::TYPE_COUNT;
+    assert_eq!(program.len(), policy + 10);
     decode_program(&program, span()).unwrap();
     let mut superseded = program.clone();
-    superseded.drain(123..131);
+    superseded.drain(policy..policy + 8);
     assert!(decode_program(&superseded, span()).is_err());
-    for offset in [123, 124, 125, 127, 129, 131, 132] {
+    for index in [0, 1, 2, 4, 6, 8, 9] {
+        let offset = policy + index;
         let mut malformed = program.clone();
         malformed[offset] = 255;
         assert!(

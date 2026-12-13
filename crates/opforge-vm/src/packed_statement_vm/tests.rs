@@ -166,6 +166,8 @@ fn prvm_statement_matching_matches_independent_core_oracle() {
         vec!["long:x"],
         vec!["char:x"],
         vec!["str:x"],
+        vec!["ident:x"],
+        vec!["ident:x", "long:y"],
         vec!["\"[\"[{byte:x}]\"],y\""],
         vec!["char:x[{byte:y}]"],
         vec!["[{[{char:x}]}] \"!\""],

@@ -5,7 +5,7 @@
 	.cpu 68020
 	.pub
 
-MAGIC = $42533533; BS53
+MAGIC = $42533534; BS54
 TARGET_PRESERVE_WRAPPERS = 1
 TARGET_NESTED_PATHS = 2
 TARGET_ADDITIVE_PATHS = 4
@@ -160,8 +160,9 @@ NameDomain	.long ?
 NameDomainLow	.long ?
 DictionaryCapacity	.long ?
 ErrorDirective	.word ?  ; shared source diagnostic with one decoded literal string
+WarningDirective	.word ?  ; nonfatal final-pass source diagnostic with one literal string
 	.endstruct
-HEADER_BYTES = Header.ErrorDirective+2
+HEADER_BYTES = Header.WarningDirective+2
 
 ; Adjacent preparation-program fields share this bounded offset/extent pair.
 PreparationProgram	.struct

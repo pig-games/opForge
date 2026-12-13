@@ -14,6 +14,7 @@
 	.use opforge.assembler.language.statement_arguments as arguments
 	.use opforge.assembler.language.templates as templates
 	.use opforge.assembler.prepare.tokenizer_capsule as capsule_tokenizer
+	.use opforge.assembler.prepare.syntax_view as syntaxView
 	.use opforge.vm.prvm.statement_abi as abi
 	.pub
 BLOCK_BYTES = memory.Block.Used+4
@@ -29,8 +30,11 @@ Source	.long ?  ; configured session.Frame, whose current writer record is live
 Writer	.long ?  ; exclusive live writer.Frame, restored by argument preparation
 InheritedLabelPresent	.long ?  ; numeric parent label, absent from lexical facets
 InheritedLabel	.long ?
+Spelling	.long ?
+SpellingBytes	.long ?
+SpellingOrigin	.long ?
 	.endstruct
-FRAME_BYTES = Frame.InheritedLabel+4
+FRAME_BYTES = Frame.SpellingOrigin+4
 ACTION_REGULAR = 0
 ACTION_EXPANDED = 2; common frontend expansion queue action
 .ifdef OPFORGE_DEBUG_CONTRACTS
@@ -143,7 +147,9 @@ run	.block
 	bne.w failed
 	; Retain head/key scratch across tail facet reuse in this existing arena.
 	move.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
-	addi.l #WORK_BYTES, d0
+	addi.l #WORK_BYTES+templates.TEXT_LIMIT, d0
+	bcs.w storageFailure
+	add.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
 	bcs.w storageFailure
 	move.l d0, d2
 	lea State.Work(a4), a0
@@ -165,6 +171,11 @@ run	.block
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_TAIL
 	jsr tail.prepare
 	bne.w failed
+	tst.l State.Calls+calls.State.DataList(a4)
+	beq.w select
+	bsr.w listArgument
+	bne.w failed
+select
 	bsr.w selectRequest
 	lea Local.Select(a6), a0
 	moveq #calls.SELECT_FRAME_BYTES, d0
@@ -205,7 +216,8 @@ selectedViews
 	movea.l session.Frame.Templates(a3), a0
 	lea Local.Call(a6), a1
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_QUEUE
-	jsr templates.externalInvoke
+	move.l State.Calls+calls.State.DataList(a4), d0
+	jsr templates.externalInvokeList
 	bne.w storageFailure
 	moveq #ACTION_EXPANDED, d1
 	moveq #abi.OK, d0
@@ -230,6 +242,90 @@ done
 	rts
 	.bend  ; run
 	.priv
+; The selected list keyword is unique. Replace its complete tail with one
+; string facet for the ordinary matcher and argument writer, retaining quotes
+; and delimiters from the bounded spelling (physical, retained or generated).
+; A3=session,A4=state,A5=frame,A6=locals. D0/status; other registers kept.
+listArgument	.block
+	movem.l d1-d7/a0-a3, -(sp)
+	cmpi.l #1, State.Calls+calls.State.Matches(a4)
+	bne.w bad
+	move.l State.Calls+calls.State.ListIndex(a4), d4
+	cmp.l Local.Arguments+session.Snapshot.Count(a6), d4
+	bhs.w bad
+	move.l State.Calls+calls.State.Route+abi.Route.HeadToken(a4), d5
+	mulu.w #abi.TOKEN_BYTES, d5
+	movea.l Local.Source+session.Snapshot.Views(a6), a2
+	adda.l d5, a2
+	move.l abi.TokenView.LiteralBytes(a2), d0
+	cmp.l State.Calls+calls.State.Route+abi.Route.PrefixBytes(a4), d0
+	bne.w bad
+	move.l d4, d0
+	addq.l #1, d0
+	mulu.w #abi.TOKEN_BYTES, d0
+	move.l abi.TokenView.ColStart(a2, d0.l), d0
+	move.l Local.Source+session.Snapshot.Count(a6), d1
+	subq.l #1, d1
+	mulu.w #abi.TOKEN_BYTES, d1
+	movea.l Local.Source+session.Snapshot.Views(a6), a2
+	move.l abi.TokenView.ColEnd(a2, d1.l), d1
+	movea.l Frame.Spelling(a5), a0
+	move.l Frame.SpellingBytes(a5), d2
+	move.l Frame.SpellingOrigin(a5), d3
+	jsr syntaxView.rawSpan
+	bne.w bad
+	cmpi.l #templates.TEXT_LIMIT, d1
+	bhi.w bad
+	move.l Local.Arguments+session.Snapshot.ArenaBytes(a6), d6
+	move.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
+	cmp.l d0, d6
+	bhi.w bad
+	movea.l State.Work+memory.Block.Pointer(a4), a2
+	adda.l #WORK_BYTES, a2
+	adda.l Local.Source+session.Snapshot.ArenaBytes(a6), a2
+	movea.l Local.Arguments+session.Snapshot.Arena(a6), a0
+	move.l a2, Local.Arguments+session.Snapshot.Arena(a6)
+	move.l d6, d0
+prefix
+	tst.l d0
+	beq.w tail
+	move.b (a0)+, (a2)+
+	subq.l #1, d0
+	bra.w prefix
+tail
+	move.l d1, d0
+copy
+	move.b (a1)+, (a2)+
+	subq.l #1, d0
+	bne.w copy
+	add.l d1, Local.Arguments+session.Snapshot.ArenaBytes(a6)
+	movea.l Local.Arguments+session.Snapshot.Views(a6), a0
+	move.l Local.Arguments+session.Snapshot.Count(a6), d0
+	subq.l #1, d0
+	mulu.w #abi.TOKEN_BYTES, d0
+	move.l abi.TokenView.ColEnd(a0, d0.l), d2
+	move.l d4, d0
+	addq.l #1, d0
+	move.l d0, Local.Arguments+session.Snapshot.Count(a6)
+	mulu.w #abi.TOKEN_BYTES, d4
+	adda.l d4, a0
+	move.b #abi.K_STRING, abi.TokenView.Kind(a0)
+	clr.b abi.TokenView.NumericStatus(a0)
+	clr.l abi.TokenView.NumericHigh(a0)
+	clr.l abi.TokenView.NumericLow(a0)
+	move.l d6, abi.TokenView.LiteralOffset(a0)
+	move.l d1, abi.TokenView.LiteralBytes(a0)
+	move.l d1, abi.TokenView.DecodedBytes(a0)
+	move.l d2, abi.TokenView.ColEnd(a0)
+	moveq #abi.OK, d0
+	bra.w done
+bad
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	movem.l (sp)+, d1-d7/a0-a3
+	tst.l d0
+	rts
+	.bend  ; listArgument
 	.include "statement_exec_req.i"
 	.endsection
 	.endmodule

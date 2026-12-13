@@ -3,13 +3,17 @@
 ; arguments enter the packed argument pool.
 	.priv
 ; A0=plan arena bytes,A2=actual,A3=its row,A5=ordinary binder,A6=session.
-; D5=prior named flag,D7=row index. Extend a selected final body through the
+; D5=prior named flag,D7=row index. Extend a selected final list through the
 ; last row, including the original operand commas. D0/status; others kept.
 collectBodyTail	.block
 	movem.l d1-d4/a0-a4, -(sp)
 	movea.l NamedLocal.Definition(a5), a4
 	move.l Def.BodyParameter(a4), d2
+	bne.w selected
+	tst.l Def.DataList(a4)
 	beq.w good
+	move.w Def.ParamCount(a4), d2
+selected
 	subq.l #1, d2
 	tst.w named.Argument.Reserved(a2)
 	bne.w namedBody

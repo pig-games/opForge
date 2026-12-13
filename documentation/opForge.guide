@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 a47e2eccd95bd1d041b82a535048fe4b05fd153bcb4ae7550e592a1947f0dee8
+@remark Markdown SHA-256 e97922ea5fd3e5ab401531c2168b3373a39ecc77b83cbc1c7f019117483524e3
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -1965,7 +1965,7 @@ conditionally emits a layout marker.
 @{b}.warning@{ub}
 @{"Up" link 55-guards-errors-and-warnings}  @{"Contents" link MAIN}
 
-On the PC edition, .warning "message" reports a warning and continues
+On PC and AmigaOS, .warning "message" reports a warning and continues
 assembly without emitting bytes. It takes one quoted string, just like
 @{".error" link error}. A missing or malformed message is an assembly error.
 
@@ -1974,8 +1974,9 @@ active expansions on the final pass report warnings. Unused definitions
 and skipped branches stay silent. The diagnostic points to the quoted
 message in the template definition.
 
-Use --no-warn to suppress warnings or --Werror to return a failure status
-after writing output. See @{"diagnostic options" link 94-diagnostics-and-exit-status}.
+Both editions support --Werror to return a failure status after writing
+output. On PC, use --no-warn to suppress warnings. See
+@{"diagnostic options" link 94-diagnostics-and-exit-status}.
 
 In this example, PACK warns when a row exceeds two bytes. The first call
 supplies three bytes and warns once. The second supplies one byte and
@@ -2207,10 +2208,10 @@ signature use a colon. Type names are case-insensitive.
 
 Parameter type     Contents                  Availability
 -----------------  ------------------------  --------------
-List<byte>         Bytes and quoted strings  PC
-List<word>         Unsigned 16-bit literals  PC
-List<long>         Unsigned 32-bit literals  PC
-List<expr>         Unevaluated expressions   PC
+List<byte>         Bytes and quoted strings  PC and AmigaOS
+List<word>         Unsigned 16-bit literals  PC and AmigaOS
+List<long>         Unsigned 32-bit literals  PC and AmigaOS
+List<expr>         Unevaluated expressions   PC and AmigaOS
 List<Instruction>  Captured statements       PC and AmigaOS
 
 List<Instruction> is available only in macros and segments. A data
@@ -2239,6 +2240,12 @@ The first call emits 09 06 74 65 78 74 A0 00. The string contributes four
 bytes to the count of six. The second emits 03 74 65 78 74 A0 00 because
 it counts three expressions. The third emits 08 08 01 02 41 2C 3B 03 04
 05. The comma and semicolon inside the string are data.
+
+On AmigaOS, all arguments in a call share 192 bytes of packed tokens and
+192 bytes of spelling. The expanded list must fit both limits. For
+example, 32 single-byte values use 160 bytes for the numbers and 31 for
+the commas. A prefix argument leaves less room. Split longer tables across
+calls.
 
 A data list occupies one parameter slot. Use .values to substitute the
 comma-separated items into a directive or another call. Wrap the
@@ -2607,12 +2614,12 @@ Capture types (built-in):
 - Scalar capture matching is single-token only. Multi-token expressions
   such as label+4 or 1<<24 do not match long captures.
 
-On PC, a @{"typed data list" link typed-list-parameters} can occupy the last capture, as in .statement
-Words List<word>:values. Prefix parameters must be scalar captures
-separated by literal "," atoms, including the comma before the list. Use a
-distinct keyword for a list statement. The prototype rejects calls with
-competing overloads. List statements require a complete keyword and
-support no adjacency boundaries.
+On PC and AmigaOS, a @{"typed data list" link typed-list-parameters} can occupy the last capture, as in
+.statement Words List<word>:values. Prefix parameters must be scalar
+captures separated by literal "," atoms, including the comma before the
+list. Use a distinct keyword for a list statement. The prototype rejects
+calls with competing overloads. List statements require a complete keyword
+and support no adjacency boundaries.
 
 Reference example: examples/statement_expansion.asm
 (../examples/opcore/statement_expansion.asm)
@@ -4316,7 +4323,7 @@ invocation:
 
 @{b}AmigaOS.@{ub}
 
-The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS53
+The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS54
 input and -d/--dialect NAME to select a package dialect.
 --reference-modules preserves the shared preparation path. The incremental
 and scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
@@ -5582,7 +5589,7 @@ fallback for low-level library calls; supply an explicit execution model
 for standalone helpers where required.
 
 @{b}AmigaOS.@{ub} Each family's common.opn is a BCM1 dictionary. Each CPU's .opn is
-a BFA2 container with dialect index and BS53 capsules. The loader reads
+a BFA2 container with dialect index and BS54 capsules. The loader reads
 and validates the packages actually reached, reusing the family dictionary
 during preparation and retaining the needed execution slices for layout. A
 target embedded in the executable takes precedence over the external
@@ -5733,7 +5740,7 @@ their leading hyphens; directives without their leading dot.
 - @{"binary output" link 83-output-specifications}
 - @{".block" link block-endblock-bend}
 - @{"booleans" link 32-strings-escapes-and-boolean}
-- @{"BS53" link 92-amigaos-packages-progress-a}
+- @{"BS54" link 92-amigaos-packages-progress-a}
 - @{"BSS" link 81-named-sections}
 - @{".bwhile" link while-bwhile-endwhile}
 - @{".byte" link byte-db-dcb}

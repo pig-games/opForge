@@ -343,7 +343,7 @@ the first case and accepts the second. An address check that fails during
 assembly points to the `.error` in `mot.i`. After expansion it points into
 the calling file.
 
-For an advisory in your own PC template, use [`.warning "message"`](opForge-reference-manual.md#warning).
+For an advisory in your own PC or AmigaOS template, use [`.warning "message"`](opForge-reference-manual.md#warning).
 It lets assembly continue. Keep `.error` for alignment and other checks
 where emitting bytes could change the program.
 
@@ -556,12 +556,20 @@ file and directory input, exact bytes and rejection of ambiguous roots.
 **Motorola source notation and its environment defaults remain PC-only.**
 The `List<Instruction>` spelling for macro and segment bodies uses the
 existing native structured capture path. Focused FS-UAE runs checked 46
-descriptor cases and 12 capture and replay cases. Data-list binding and
-the `compat.mot` module still require native implementation. The next
-step is to bind a variable-length tail as a single checked capture, keeping
-the original call available to the family validator.
+descriptor cases and 12 capture and replay cases.
 
-Reuse `support/compat/mot.i` through the native module and statement processor.
+Both editions now expand [typed data lists](opForge-reference-manual.md#typed-list-parameters)
+in statements, macros and segments. For example, a `List<byte>` parameter
+turns `"text", $a0, 0` into six bytes. A `List<expr>` parameter keeps three
+expressions. Both editions also report [`.warning`](opForge-reference-manual.md#warning)
+in active template bodies. Rebuild the AmigaOS CPU support packages for BS54
+alongside the executable. The [list tests](../crates/opforge-asm/src/tests/native_data_lists.rs)
+and [diagnostic tests](../crates/opforge-asm/src/tests/native_error.rs)
+compare the AmigaOS CLI in FS-UAE with fresh PC runs. These checks used a
+64 KiB guest stack (`OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536`).
+
+The remaining work for `compat.mot` is the native family validation and
+source profile. Reuse `support/compat/mot.i` through the native module and statement processor.
 Preserve the original and imported names, verify the supplied module and run
 the same family checks before substitution. A first native test can run the
 guarded data fixture below and then move a word to an odd address to verify
@@ -582,7 +590,7 @@ Include effective profiles and rule identity in reuse checks for
 `assembler/driver_prepared_store.i` and `assembler/modules/incremental_key.i`.
 Validate dependencies including header changes before object reuse. Exercise
 cold, warm and syntax-only changes with fresh guest completion and byte checks
-before claiming parity. No changes to startup files or native package contracts.
+before claiming parity. Leave startup files unchanged.
 
 ## Reproduce the comparison
 

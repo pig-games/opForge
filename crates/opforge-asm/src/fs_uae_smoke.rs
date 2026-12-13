@@ -4398,6 +4398,8 @@ mod native_struct_name_edges;
 mod native_struct_parameters;
 #[path = "tests/native_struct_vm.rs"]
 mod native_struct_vm;
+#[path = "tests/native_data_lists.rs"]
+mod native_data_lists;
 #[path = "tests/native_structured_ui.rs"]
 mod native_structured_ui;
 #[cfg(test)]

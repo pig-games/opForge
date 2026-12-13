@@ -1326,7 +1326,7 @@ runtimePackage
 	move.l #LinkLibraries, assembly.Frame.LinkLibraries(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
-	move.l #reportByteWarning, assembly.Frame.Warn(a0)
+	move.l #reportWarning, assembly.Frame.Warn(a0)
 	lea Front, a1
 	move.w frontend.Frame.AsciiName(a1), assembly.Frame.AsciiName(a0)
 	move.w frontend.Frame.PetsciiName(a1), assembly.Frame.PetsciiName(a0)
@@ -1968,7 +1968,10 @@ PackageFailure	.byte "package: missing, invalid or incompatible runtime package"
 PackageFailureEnd
 SelectedModuleKeyword	.byte "module"
 SelectedEndmoduleKeyword	.byte "endmodule"
-WarningMessage	.byte "warning: Value truncated to byte [file "
+WarningPrefix	.byte "warning: "
+WarningPrefixEnd
+WarningMessage	.byte "warning: Value truncated to byte"
+WarningLocation	.byte " [file "
 WarningFile	.byte "00000000"
 	.byte ", line "
 WarningLine	.byte "00000000", "]", 10

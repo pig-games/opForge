@@ -47,7 +47,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     let rows = u32::from_be_bytes(valid[16..20].try_into().unwrap()) as usize;
     let count = u32::from_be_bytes(valid[20..24].try_into().unwrap()) as usize;
     assert!(count > 0);
-    assert_eq!(&valid[..4], b"BS53");
+    assert_eq!(&valid[..4], b"BS54");
     assert!(rows + count * crate::native_runtime_package::ROW <= valid.len());
     assert_eq!(&valid[rows + 34..rows + 36], &[0, 0]);
     assert!(valid[rows + 32] <= 11);
@@ -60,6 +60,10 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     invalid_error[crate::native_runtime_package::ERROR_DIRECTIVE
         ..crate::native_runtime_package::ERROR_DIRECTIVE + 2]
         .copy_from_slice(&name_count.to_be_bytes());
+    let mut invalid_warning = valid.clone();
+    invalid_warning[crate::native_runtime_package::WARNING_DIRECTIVE
+        ..crate::native_runtime_package::WARNING_DIRECTIVE + 2]
+        .copy_from_slice(&name_count.to_be_bytes());
     let mut reserved = valid.clone();
     reserved[rows + 35] = 1;
     let mut form = valid.clone();
@@ -68,6 +72,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         ("valid-package", valid.clone(), 0),
         ("invalid-ds-directive-id", invalid_ds, 1),
         ("invalid-error-directive-id", invalid_error, 1),
+        ("invalid-warning-directive-id", invalid_warning, 1),
         ("nonzero-row-reserved", reserved, 1),
         ("invalid-third-form", form, 1),
     ];
@@ -730,6 +735,10 @@ fn compact_package_validation_component_fixture_contract() {
             "invalid-error-directive-id" => {
                 crate::native_runtime_package::ERROR_DIRECTIVE
                     ..crate::native_runtime_package::ERROR_DIRECTIVE + 2
+            }
+            "invalid-warning-directive-id" => {
+                crate::native_runtime_package::WARNING_DIRECTIVE
+                    ..crate::native_runtime_package::WARNING_DIRECTIVE + 2
             }
             "superseded-package" => 0..4,
             name if name.starts_with("operand-source-") => {

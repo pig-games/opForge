@@ -215,6 +215,24 @@ next
 	bra.w bind
 queue
 	move.w d7, CallFrame.ArgCount(a4)
+	move.l Def.DataList(a3), d0
+	beq.w fullList
+	bsr.w normalizeList
+	bne.w bad
+fullList
+	bsr.w buildFullList
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a3
+	tst.l d0
+	rts
+	.bend  ; bindNamedValues
+
+; A4=frame. Clobbers D0/D3/D6/D7/A0/A2. At most 192 bytes + 8 separators.
+buildFullList	.block
 	; The full-list spelling uses formal order, including filled defaults.
 	moveq #0, d7
 	moveq #0, d6
@@ -250,12 +268,5 @@ publish
 	move.l a2, d0
 	sub.l a0, d0
 	move.w d0, FULL_BYTES(a4)
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a3
-	tst.l d0
 	rts
-	.bend  ; bindNamedValues
+	.bend  ; buildFullList

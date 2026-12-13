@@ -652,7 +652,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
             0,
         );
     }
-    let native_version = format!("opForge native {VERSION} | BS53");
+    let native_version = format!("opForge native {VERSION} | BS54");
     for (name, command, text) in [
         (
             "help-success",

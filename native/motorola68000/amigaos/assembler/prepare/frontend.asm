@@ -76,7 +76,7 @@ PROJECTION_BYTES = Projection.Flags+2
 DIAGNOSTIC_SPELLING_BYTES = 64
 Frame	.struct
 ; Group longword inputs/state before word flags to retain aligned field access.
-Package	.long ?  ; active validated immutable full BS53 capsule
+Package	.long ?  ; active validated immutable full BS54 capsule
 SwitchPackage	.long ?  ; optional A0=current package,D0=CPU name ID -> D0/CCR=status,A1=next package
 ; SwitchPackage preserves all other registers and returns a validated immutable capsule.
 Source	.long ?
@@ -426,7 +426,7 @@ done
 	rts
 	.bend  ; scratchSize
 ; Begin a streaming frontend session. A0=Frame borrowing a validated immutable
-; full BS53 capsule until finish; the owner must not truncate it meanwhile.
+; full BS54 capsule until finish; the owner must not truncate it meanwhile.
 ; Scratch is scratchSize bytes of caller-owned aligned, zero-initialized memory
 ; (or a prior session ended with finish). D0=0 success, 1 invalid.
 ; Resets symbols and source-line numbering. Preserves other registers; CCR=D0.

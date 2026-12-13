@@ -147,7 +147,16 @@ request
 	move.l a0, statement_execution.Frame.State(a1)
 	lea LINE_FRAME(a6), a0
 	move.l a0, statement_execution.Frame.Writer(a1)
-	movea.l a1, a0
+	movea.l a1, a4
+	bsr.w rawSourceView
+	beq.w spelling
+	suba.l a0, a0
+	moveq #0, d1
+spelling
+	move.l a0, statement_execution.Frame.Spelling(a4)
+	move.l d1, statement_execution.Frame.SpellingBytes(a4)
+	move.l d2, statement_execution.Frame.SpellingOrigin(a4)
+	movea.l a4, a0
 	jsr statement_execution.run
 	adda.w #statement_session.FRAME_BYTES+statement_execution.FRAME_BYTES, sp
 	tst.l d0

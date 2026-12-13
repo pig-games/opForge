@@ -24,7 +24,7 @@ name for tokenized source.
    uses `build_catalog_capsules` to resolve each CPU and dialect, build a shared
    name seed and serialize each target through `prepare_package_with_name_seed`.
    [The serializer](../../crates/opforge-asm/src/native_runtime_package.rs) also
-   exposes `prepare_package` for one self-contained BS53 capsule. Follow the
+   exposes `prepare_package` for one self-contained BS54 capsule. Follow the
    seeded path when studying the shipping catalog.
 
 ### What gets installed on AmigaOS?
@@ -50,7 +50,7 @@ these assets regardless of the labels and macros they define. Use the
 | Hierarchy package/container | Family/CPU/dialect descriptors and VM programs; OPCP container machinery lives in `package` | A project's compiled modules |
 | BCM1 family dictionary | Shared entries in `common.opn` | All CPU-specific behavior |
 | BFA2 CPU archive | Dialect index and compact capsules in `<cpu>.opn` | A single plain VM program |
-| BS53 capsule | Tables and programs for one resolved target | A project's label bindings |
+| BS54 capsule | Tables and programs for one resolved target | A project's label bindings |
 | Captured / packed prepared source | A build's source records, tokens, bindings and plans at successive stages | A finalized link object |
 | `.ofi` | Native incremental metadata and optional unbound configuration program | A fully validated reusable output object by itself |
 | `.ofm` | Native stored module image and published interface, with fragments/fixups | Automatically linked output, or a cache used by the ordinary Rust source path |
@@ -58,7 +58,7 @@ these assets regardless of the labels and macros they define. Use the
 Current native stored images use OFMI and their flat interfaces use OFMA.
 Their checked layouts and Rust reader are documented in
 [native stored modules in Rust](../architecture/native-stored-module-rust.md).
-BS53 identifies the capsule format. Each VM has its own contract within it.
+BS54 identifies the capsule format. Each VM has its own contract within it.
 
 ## Several small machines, different jobs
 

@@ -45,11 +45,11 @@ class InstrumentationSafetyTests(unittest.TestCase):
             self.assertTrue(validate_text(path, "bsr.w writeFailureDiagnostic"))
             self.assertTrue(validate_text(path, "bsr.w debugPrint"))
 
-    def test_functional_byte_warning_output_exception_is_owner_and_routine_scoped(self):
+    def test_functional_warning_output_exception_is_owner_and_routine_scoped(self):
         owner = "native/motorola68000/amigaos/assembler/driver_diagnostics.i"
-        routine = "reportByteWarning .block\n" + "\n".join(
+        routine = "reportWarning .block\n" + "\n".join(
             ["bsr.w writeDiagnostic"] * 4
-        ) + "\n.bend ; reportByteWarning"
+        ) + "\n.bend ; reportWarning"
         self.assertEqual(validate_text(owner, routine), [])
         self.assertTrue(validate_text(owner, "bsr.w writeDiagnostic"))
         self.assertTrue(validate_text("native/motorola68000/amigaos/other.i", routine))

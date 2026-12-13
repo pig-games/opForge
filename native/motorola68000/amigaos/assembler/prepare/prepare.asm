@@ -258,6 +258,8 @@ ordinaryLoopDirective
 	; Preserve the decoded literal for selected runtime diagnostic validation.
 	cmp.w package.Header.ErrorDirective(a2), d7
 	beq.w copyRest
+	cmp.w package.Header.WarningDirective(a2), d7
+	beq.w copyRest
 	cmp.w package.Header.ForDirective(a2), d7
 	beq.w loopHeader
 	cmp.w package.Header.EndforDirective(a2), d7

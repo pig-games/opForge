@@ -45,6 +45,8 @@ acquire
 	bra.w acquire
 acquired
 	movea.l NamedLocal.Definition(a5), a3
+	tst.l Def.DataList(a3)
+	bne.w mapArguments
 	tst.l Def.BodyParameter(a3)
 	bne.w mapArguments
 	tst.w d5

@@ -9,6 +9,8 @@
 	.use opforge.assembler.language.statement_heads as heads
 	.use opforge.assembler.language.statement_facets as facets
 	.use opforge.vm.prvm.statement_abi as abi
+	.use opforge.vm.prvm.abi as tokens
+	.use opforge.assembler.language.templates as templates
 	.use opforge.vm.prvm.statement_policy as policy
 	.use opforge.vm.tkvm.runtime as tokenizer
 	.pub
@@ -21,7 +23,7 @@ STATE_BYTES = State.Buffers+BLOCK_BYTES
 OWNERSHIP_FAILURE = 36
 Frame	.struct
 State	.long ?
-Package	.long ?  ; borrowed validated immutable full BS53 capsule for this owner
+Package	.long ?  ; borrowed validated immutable full BS54 capsule for this owner
 HeadNames	.long ?
 Templates	.long ?
 Scope	.long ?
@@ -168,6 +170,7 @@ selected
 	moveq #abi.OK, d0
 	bra.w done
 needed
+	move.l d1, d7
 	bsr.w buffers
 	bne.w failed
 	lea Local.Head(a6), a0
@@ -180,6 +183,11 @@ needed
 	bne.w failed
 	bsr.w definitionRequest
 	lea Local.Definition(a6), a0
+	clr.l statements.Frame.DataList(a0)
+	cmpi.l #abi.HEAD_DEFINITION, d7
+	bne.w submit
+	bsr.w lowerList
+submit
 	jsr statements.line
 	bra.w done
 failed
@@ -342,5 +350,53 @@ definitionRequest	.block
 	move.l Local.Budget(a6), statements.Frame.StepBudget(a0)
 	rts
 	.bend  ; definitionRequest
+; A0=session-owned definition packet. Lower the final List<T>:name to
+; str:name before PRVM compilation. Its independently stored kind survives
+; publication and import. No caller source or TKVM lexeme is modified.
+; Clobbers D0-D4/A1-A3. Invalid shapes remain for normal signature rejection.
+lowerList	.block
+	move.l statements.Frame.Count(a0), d0
+	subq.l #6, d0
+	bcs.w done
+	mulu.w #abi.TOKEN_BYTES, d0
+	movea.l statements.Frame.Views(a0), a1
+	adda.l d0, a1
+	cmpi.b #abi.K_IDENTIFIER, (a1)
+	bne.w done
+	cmpi.l #4, abi.TokenView.LiteralBytes(a1)
+	bne.w done
+	cmpi.b #tokens.PRVM_TOKEN_KIND_OP_LT, abi.TOKEN_BYTES(a1)
+	bne.w done
+	cmpi.b #abi.K_REGISTER, 2*abi.TOKEN_BYTES(a1)
+	bhi.w done
+	cmpi.l #4, 2*abi.TOKEN_BYTES+abi.TokenView.LiteralBytes(a1)
+	bne.w done
+	cmpi.b #tokens.PRVM_TOKEN_KIND_OP_GT, 3*abi.TOKEN_BYTES(a1)
+	bne.w done
+	cmpi.b #abi.K_COLON, 4*abi.TOKEN_BYTES(a1)
+	bne.w done
+	movea.l statements.Frame.Arena(a0), a2
+	movea.l a2, a3
+	adda.l abi.TokenView.LiteralOffset(a1), a2
+	adda.l 2*abi.TOKEN_BYTES+abi.TokenView.LiteralOffset(a1), a3
+	move.l (a2), d1
+	move.l (a3), d0
+	jsr templates.dataListKind
+	beq.w done
+	move.l d0, statements.Frame.DataList(a0)
+	move.b #'s', (a2)+
+	move.b #'t', (a2)+
+	move.b #'r', (a2)
+	move.l #3, abi.TokenView.LiteralBytes(a1)
+	lea 4*abi.TOKEN_BYTES(a1), a2
+	adda.w #abi.TOKEN_BYTES, a1
+	moveq #2*abi.TOKEN_BYTES/4-1, d0
+copy
+	move.l (a2)+, (a1)+
+	dbra d0, copy
+	subq.l #3, statements.Frame.Count(a0)
+done
+	rts
+	.bend  ; lowerList
 	.endsection
 	.endmodule

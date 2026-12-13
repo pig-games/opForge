@@ -86,7 +86,7 @@ Sections	.long ?
 AddReloc	.long ?
 Emitted	.long ?
 MemberKeys	.long ?  ; bounded numeric field IDs, indexed by context symbol
-Warn	.long ?  ; optional byte-truncation diagnostic callback
+Warn	.long ?  ; optional final-pass source/data diagnostic callback
 Warnings	.long ?  ; final-pass warning events, without per-event allocation
 AsciiName	.word ?  ; prepared global source-origin encoding IDs
 PetsciiName	.word ?
@@ -433,7 +433,8 @@ return
 ; status and preserves other registers. No text/CPU grammar enters the callback.
 ; Optional SwitchPackage(D0.L=canonical name ID) returns D0/CCR status
 ; and A1=runtime package on success, preserving all other registers.
-; Optional Warn(A0=Frame,D1=low-u32 value) reports final-pass byte truncation;
+; Optional Warn(A0=Frame,D1=low-u32 value,A1=optional literal,D2=literal bytes)
+; reports final-pass source warnings or byte truncation when A1 is null;
 ; D0/CCR=status, other registers preserved. Warnings counts all such events.
 ; Other registers preserved; CCR reflects D0. No text/dictionary pointer enters
 ; this module. General variable-size convergence and discontiguous origins remain
@@ -2231,6 +2232,8 @@ directive
 	bne.w bad
 	cmp.w pkg.Header.ErrorDirective(a3), d0
 	beq.w errorDirective
+	cmp.w pkg.Header.WarningDirective(a3), d0
+	beq.w warningDirective
 	cmp.w pkg.Header.CpuDirective(a3), d0
 	beq.w cpu
 	cmp.w pkg.Header.AlignDirective(a3), d0
@@ -2282,6 +2285,17 @@ stateReady
 	bne.w bad
 	move.w #1, BranchChanged
 	bra.w ok
+warningDirective
+	; Provisional sizing must not diagnose a branch that later becomes inactive.
+	cmpi.w #1, pkg.Context.Pass(a2)
+	beq.w ok
+	movea.l a0, a5  ; precise authored string anchor for listing diagnostics
+	jsr payloads.errorLiteral
+	bne.w bad
+	movea.l a0, a1
+	move.l d1, d2
+	bsr.w warn
+	bra.w done
 errorDirective
 	; Sizing may visit a provisional branch before a forward selector settles.
 	; Report the authored error during the final, strict traversal.
@@ -2960,14 +2974,29 @@ done
 ; D1=low-u32 byte value,A5=compiled operand. Dispatch the final-pass warning
 ; and retain it for the active listing visit. D0/CCR=status; others preserved.
 warnByte	.block
-	movem.l d1/a0-a1, -(sp)
+	movem.l d2/a1, -(sp)
+	suba.l a1, a1
+	moveq #0, d2
+	bsr.w warn
+	movem.l (sp)+, d2/a1
+	tst.l d0
+	rts
+	.bend  ; warnByte
+
+; A1=optional literal,D2=literal bytes,A5=operand anchor. Final-pass event
+; the callback borrows text and the listing owns its copy for publication.
+; D0/CCR=status; other registers preserved.
+; @opforge-owner: opforge.assembler.layout.assembly
+; @opforge-role: delegation
+warn	.block
+	movem.l d1-d2/a0-a1/a4, -(sp)
 	movea.l Session+session.State.Frame, a0
 	addq.l #1, Frame.Warnings(a0)
 	bcs.w bad
-	movea.l Frame.Warn(a0), a1
-	move.l a1, d0
+	movea.l Frame.Warn(a0), a4
+	move.l a4, d0
 	beq.w capture
-	jsr (a1)
+	jsr (a4)
 	tst.l d0
 	bne.w done
 	movea.l Session+session.State.Frame, a0
@@ -2984,10 +3013,10 @@ capture
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1/a0-a1
+	movem.l (sp)+, d1-d2/a0-a1/a4
 	tst.l d0
 	rts
-	.bend  ; warnByte
+	.bend  ; warn
 
 ; Translate package-VM absolute-long output fixups to section-offset Hunk
 ; records. Instruction bytes and their fixup offsets came from the selected

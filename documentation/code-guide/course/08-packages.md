@@ -50,7 +50,7 @@ share a runtime package even though their symbol bindings and emitted bytes diff
 <details><summary>Check your reasoning</summary>
 
 1. Registered family/CPU definitions feed the hierarchy. `common.opn` contains
-   the shared dictionary and `<cpu>.opn` indexes compact BS53 capsules.
+   the shared dictionary and `<cpu>.opn` indexes compact BS54 capsules.
    The project supplies `COUNT` later.
 2. No. Native `.ofm` stores compiled module/interface/link information; CPU support
    packages describe target execution. They have different consumers.

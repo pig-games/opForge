@@ -31,8 +31,12 @@ Route	.res abi.ROUTE_BYTES
 Found	.long ?
 Prepared	.long ?
 Name	.long ?  ; stable selected source identity, independent of borrowed rows
+Matches	.long ?  ; distinct definitions for the longest exposed keyword
+LastHandle	.long ?
+DataList	.long ?
+ListIndex	.long ?  ; number of scalar and comma views preceding the list
 	.endstruct
-STATE_BYTES = State.Name+4
+STATE_BYTES = State.ListIndex+4
 PrepareFrame	.struct
 State	.long ?
 Definitions	.long ?
@@ -237,6 +241,8 @@ select	.block
 	bne.w failed
 	tst.l d1
 	bne.w chosen
+	tst.l State.DataList(a4)
+	bne.w invalid
 	jsr selector.derive
 	bne.w failed
 	bsr.w selectedPass

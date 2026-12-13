@@ -48,7 +48,12 @@ Column	.long ?
 	.endstruct
 ANCHOR_SHIFT = 3
 ANCHOR_BYTES = Anchor.Column+4
-WARNING_BYTES = 4
+Warning	.struct
+Column	.long ?
+Text	.long ?  ; one-based offset in owned WarningText, zero for byte truncation
+TextBytes	.long ?
+	.endstruct
+WARNING_BYTES = Warning.TextBytes+4
 Slice	.struct
 Parent	.long ?
 Site	.long ?
@@ -70,6 +75,7 @@ InactiveStart	.long ?
 Context	.res memory.Block.Used+4
 Anchors	.res memory.Block.Used+4
 Warnings	.res memory.Block.Used+4
+WarningText	.res memory.Block.Used+4
 UnknownExpansion	.long ?
 Slices	.res memory.Block.Used+4
 Acquired	.res memory.Block.Used+4
@@ -702,10 +708,13 @@ done
 	.bend  ; appendAnchor
 
 ; A0=State,D0=prepared record offset,D1=absolute operand byte offset.
-; Save one column in final execution order. Loop flush copies the event
+; A1=optional borrowed literal,D2=literal bytes. Own text in execution order.
+; Loop flush copies the event
 ; extent with the other observations and resets the next visit.
 observeWarning	.block
-	movem.l d1-d4/a0-a3, -(sp)
+	movem.l d1-d6/a0-a3, -(sp)
+	move.l a1, d5
+	move.l d2, d6
 	movea.l a0, a3
 	move.l d0, d4
 	bsr.w anchorColumn
@@ -715,6 +724,30 @@ observeWarning	.block
 	bne.w done
 	tst.l Row.Number(a1)
 	beq.w bad
+	tst.l d5
+	beq.w event
+	lea State.WarningText(a3), a0
+	move.l memory.Block.Used(a0), d4
+	move.l d4, d0
+	add.l d6, d0
+	bcs.w bad
+	jsr memory.reserve
+	bne.w done
+	movea.l d5, a2
+	movea.l memory.Block.Pointer(a0), a0
+	adda.l d4, a0
+	move.l d6, d0
+copyText
+	tst.l d0
+	beq.w textReady
+	move.b (a2)+, (a0)+
+	subq.l #1, d0
+	bra.w copyText
+textReady
+	add.l d6, State.WarningText+memory.Block.Used(a3)
+	move.l d4, d5
+	addq.l #1, d5
+event
 	lea State.Warnings(a3), a0
 	move.l memory.Block.Used(a0), d2
 	move.l Row.WarningEnd(a1), d1
@@ -723,17 +756,19 @@ observeWarning	.block
 	bne.w bad
 reserve
 	move.l d2, d0
-	addq.l #WARNING_BYTES, d0
+	addi.l #WARNING_BYTES, d0
 	bcs.w bad
 	jsr memory.reserve
 	bne.w done
 	movea.l memory.Block.Pointer(a0), a2
-	move.l d3, 0(a2, d2.l)
+	move.l d3, Warning.Column(a2, d2.l)
+	move.l d5, Warning.Text(a2, d2.l)
+	move.l d6, Warning.TextBytes(a2, d2.l)
 	tst.l Row.WarningEnd(a1)
 	bne.w finish
 	move.l d2, Row.WarningStart(a1)
 finish
-	addq.l #WARNING_BYTES, d2
+	addi.l #WARNING_BYTES, d2
 	move.l d2, memory.Block.Used(a0)
 	move.l d2, Row.WarningEnd(a1)
 	moveq #0, d0
@@ -741,7 +776,7 @@ finish
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d4/a0-a3
+	movem.l (sp)+, d1-d6/a0-a3
 	tst.l d0
 	rts
 	.bend  ; observeWarning
@@ -980,6 +1015,10 @@ release	.block
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0
 	lea State.Warnings(a0), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movea.l (sp), a0
+	lea State.WarningText(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	movea.l (sp), a0

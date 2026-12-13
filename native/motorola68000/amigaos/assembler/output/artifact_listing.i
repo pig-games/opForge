@@ -312,8 +312,39 @@ formatContext
 	lea listingText.writeDiagnosticLine, a2
 	bra.w format
 warningMessage
-	addq.l #listing.WARNING_BYTES, ListingView.WarningOffset(a5)
+	movea.l listing.State.Warnings+memory.Block.Pointer(a3), a0
+	move.l ListingView.WarningOffset(a5), d0
+	adda.l d0, a0
+	addi.l #listing.WARNING_BYTES, ListingView.WarningOffset(a5)
 	clr.l ListingView.ContextNext(a5)
+	move.l listing.Warning.Text(a0), d2
+	beq.w byteWarningMessage
+	move.l listing.Warning.TextBytes(a0), d3
+	move.l d3, d1
+	addi.l #ListingWarningPrefixEnd-ListingWarningPrefix+1, d1
+	bcs.w bad
+	cmp.l ListingView.Image+record_output.Frame.Capacity(a5), d1
+	bhi.w bad
+	movea.l ListingView.Image+record_output.Frame.Buffer(a5), a0
+	movea.l a0, a1
+	lea ListingWarningPrefix(pc), a2
+	moveq #ListingWarningPrefixEnd-ListingWarningPrefix-1, d0
+copyWarningPrefix
+	move.b (a2)+, (a1)+
+	dbra d0, copyWarningPrefix
+	subq.l #1, d2
+	movea.l listing.State.WarningText+memory.Block.Pointer(a3), a2
+	adda.l d2, a2
+copyWarningText
+	tst.l d3
+	beq.w warningNewline
+	move.b (a2)+, (a1)+
+	subq.l #1, d3
+	bra.w copyWarningText
+warningNewline
+	move.b #10, (a1)
+	bra.w item
+byteWarningMessage
 	lea ListingByteWarning(pc), a0
 	move.l #ListingByteWarningEnd-ListingByteWarning, d1
 	bra.w item
@@ -402,13 +433,15 @@ done
 	rts
 	.bend  ; listingNext
 
+ListingWarningPrefix	.byte "WARNING: "
+ListingWarningPrefixEnd
 ListingByteWarning	.byte "WARNING: Value truncated to byte", 10
 ListingByteWarningEnd
 ListingUnavailable	.byte "<source unavailable>"
 ListingUnavailableEnd
 ListingEof	.byte "<end of file>"
 ListingEofEnd
-ListingTitle	.byte "opForge Assembler | native | BS53", 10
+ListingTitle	.byte "opForge Assembler | native | BS54", 10
 ListingTitleEnd
 LISTING_TITLE_BYTES = ListingTitleEnd-ListingTitle
 	.align 2

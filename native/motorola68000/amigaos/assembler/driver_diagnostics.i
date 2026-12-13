@@ -287,12 +287,15 @@ digit
 	.bend  ; hexField
 
 ; Assembly warning callback; Work.RecordOffset identifies the emitted record.
-; A0=assembly.Frame. D0/CCR=0 success, 1 diagnostic IO failure.
+; A0=assembly.Frame,A1=optional literal,D2=literal bytes (null means byte
+; truncation). D0/CCR=0 success, 1 diagnostic IO failure.
 ; Other registers and the application's current source identity are preserved.
-reportByteWarning	.block
+reportWarning	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l SourceOrdinal, -(sp)
 	move.l SourceLine, -(sp)
+	move.l a1, d7
+	move.l d2, d6
 	bsr.w locateFailure
 	move.l SourceOrdinal, d0
 	lea WarningFile, a0
@@ -300,8 +303,23 @@ reportByteWarning	.block
 	move.l SourceLine, d0
 	lea WarningLine, a0
 	bsr.w hexField
+	tst.l d7
+	beq.w byteMessage
+	move.l #WarningPrefix, d2
+	moveq #WarningPrefixEnd-WarningPrefix, d3
+	bsr.w writeDiagnostic
+	bne.w done
+	move.l d7, d2
+	move.l d6, d3
+	bsr.w writeDiagnostic
+	bne.w done
+	move.l #WarningLocation, d2
+	move.l #WarningMessageEnd-WarningLocation, d3
+	bra.w message
+byteMessage
 	move.l #WarningMessage, d2
 	move.l #WarningMessageEnd-WarningMessage, d3
+message
 	bsr.w writeDiagnostic
 	bne.w done
 	bsr.w sourceOriginPath
@@ -331,7 +349,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; reportByteWarning
+	.bend  ; reportWarning
 
 ; D2=NUL diagnostic. The optional sink borrows it for the duration of a call.
 reportMessage	.block

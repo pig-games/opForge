@@ -118,6 +118,16 @@ validateClosed	.block
 	cmpi.w #PARAM_LIMIT, Def.ParamCount(a5)
 	bhi.w bad
 	move.l Def.BodyParameter(a5), d0
+	tst.l Def.DataList(a5)
+	beq.w checkBody
+	tst.l d0
+	bne.w bad
+	cmpi.l #LIST_EXPR, Def.DataList(a5)
+	bhi.w bad
+	move.w Def.ParamCount(a5), d0
+	beq.w bad
+checkBody
+	tst.l d0
 	beq.w bodyParameterReady
 	moveq #0, d1
 	move.w Def.ParamCount(a5), d1

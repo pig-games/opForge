@@ -97,7 +97,26 @@ routeKey
 	beq.w order
 	move.l d0, State.Route+abi.Route.PrefixBytes(a4)
 	clr.l State.ImportOrder(a4)
+	clr.l State.Matches(a4)
+	clr.l State.LastHandle(a4)
+	clr.l State.DataList(a4)
 order
+	move.l Local.Handle(a6), d0
+	cmp.l State.LastHandle(a4), d0
+	beq.w precedence
+	move.l d0, State.LastHandle(a4)
+	addq.l #1, State.Matches(a4)
+	movea.l Local.Entry(a6), a0
+	moveq #0, d0
+	move.w store.Row.DataList(a0), d0
+	beq.w precedence
+	move.l d0, State.DataList(a4)
+	moveq #0, d0
+	move.w store.Row.CaptureCount(a0), d0
+	subq.l #1, d0
+	add.l d0, d0
+	move.l d0, State.ListIndex(a4)
+precedence
 	cmp.l State.ImportOrder(a4), d7
 	bls.w expose
 	move.l d7, State.ImportOrder(a4)

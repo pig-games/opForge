@@ -230,7 +230,14 @@ done
 ; strings may supply zero-length packed/spelling spans and NULL pointers. Failure never
 ; increments Depth; next/cursor expand success through the common engine.
 externalInvoke	.block
+	moveq #0, d0
+	bra.w externalInvokeList
+	.bend  ; externalInvoke
+
+; Same ABI as externalInvoke, D0=final data element kind or zero.
+externalInvokeList	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	move.l d0, -(sp)
 	movea.l a0, a6
 	movea.l a1, a3
 	tst.w State.Open(a6)
@@ -323,6 +330,14 @@ spellingDone
 	adda.w #EXTERNAL_ARGUMENT_BYTES, a5
 	bra.w argument
 fullSpelling
+	move.l (sp), d0
+	beq.w absent
+	bsr.w normalizeList
+	bne.w bad
+	bsr.w buildFullList
+	moveq #0, d7
+	move.w CallFrame.ArgCount(a4), d7
+absent
 	; Absent positional placeholders expand to empty text, as in the common
 	; macro cursor. Their cumulative endpoints must never run backwards.
 	cmpi.w #PARAM_LIMIT, d7
@@ -333,8 +348,10 @@ fullSpelling
 	lea TEXT_END0(a4), a0
 	move.w TEXT_BYTES(a4), 0(a0, d0.w)
 	addq.w #1, d7
-	bra.w fullSpelling
+	bra.w absent
 fullReady
+	tst.l (sp)
+	bne.w queue
 	moveq #0, d2
 	move.w ExternalCall.FullBytes(a3), d2
 	cmpi.w #251, d2
@@ -369,7 +386,8 @@ invoke
 bad
 	moveq #STATUS_BAD, d0
 done
+	addq.l #4, sp
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; externalInvoke
+	.bend  ; externalInvokeList

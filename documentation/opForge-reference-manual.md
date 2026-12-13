@@ -1339,7 +1339,7 @@ columns .const 40
 
 #### `.warning`
 
-On the PC edition, `.warning "message"` reports a warning and continues
+On PC and AmigaOS, `.warning "message"` reports a warning and continues
 assembly without emitting bytes. It takes one quoted string, just like
 [`.error`](#error). A missing or malformed message is an assembly error.
 
@@ -1348,8 +1348,8 @@ Only active expansions on the final pass report warnings. Unused definitions
 and skipped branches stay silent. The diagnostic points to the quoted
 message in the template definition.
 
-Use `--no-warn` to suppress warnings or `--Werror` to return a failure
-status after writing output. See [diagnostic options](#94-diagnostics-and-exit-status).
+Both editions support `--Werror` to return a failure status after writing
+output. On PC, use `--no-warn` to suppress warnings. See [diagnostic options](#94-diagnostics-and-exit-status).
 
 In this example, `PACK` warns when a row exceeds two bytes. The first
 call supplies three bytes and warns once. The second supplies one byte
@@ -1529,10 +1529,10 @@ use a colon. Type names are case-insensitive.
 
 | Parameter type | Contents | Availability |
 |---|---|---|
-| `List<byte>` | Bytes and quoted strings | PC |
-| `List<word>` | Unsigned 16-bit literals | PC |
-| `List<long>` | Unsigned 32-bit literals | PC |
-| `List<expr>` | Unevaluated expressions | PC |
+| `List<byte>` | Bytes and quoted strings | PC and AmigaOS |
+| `List<word>` | Unsigned 16-bit literals | PC and AmigaOS |
+| `List<long>` | Unsigned 32-bit literals | PC and AmigaOS |
+| `List<expr>` | Unevaluated expressions | PC and AmigaOS |
 | `List<Instruction>` | Captured statements | PC and AmigaOS |
 
 `List<Instruction>` is available only in macros and segments. A data
@@ -1563,6 +1563,11 @@ The first call emits `09 06 74 65 78 74 A0 00`. The string contributes four
 bytes to the count of six. The second emits `03 74 65 78 74 A0 00` because
 it counts three expressions. The third emits `08 08 01 02 41 2C 3B 03 04 05`.
 The comma and semicolon inside the string are data.
+
+On AmigaOS, all arguments in a call share 192 bytes of packed tokens and
+192 bytes of spelling. The expanded list must fit both limits. For example,
+32 single-byte values use 160 bytes for the numbers and 31 for the commas.
+A prefix argument leaves less room. Split longer tables across calls.
 
 A data list occupies one parameter slot. Use `.values` to substitute the
 comma-separated items into a directive or another call. Wrap the substitution
@@ -1830,7 +1835,7 @@ Capture types (built-in):
 - Scalar capture matching is single-token only. Multi-token expressions such as `label+4` or
   `1<<24` do not match `long` captures.
 
-On PC, a [typed data list](#typed-list-parameters) can occupy the last
+On PC and AmigaOS, a [typed data list](#typed-list-parameters) can occupy the last
 capture, as in `.statement Words List<word>:values`. Prefix parameters must
 be scalar captures separated by literal `","` atoms, including the comma
 before the list. Use a distinct keyword for a list statement. The prototype
@@ -3132,7 +3137,7 @@ The following rules are the ones most likely to affect day-to-day invocation:
 
 **AmigaOS.**
 
-The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS53 input and
+The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS54 input and
 `-d/--dialect NAME` to select a package dialect. `--reference-modules`
 preserves the shared preparation path. The incremental and scratch options
 below are specific to **AmigaOS**. Use the **AmigaOS** executable’s `--help` for supported
@@ -4032,7 +4037,7 @@ model for standalone helpers where required.
 
 **AmigaOS.** Each family's `common.opn` is a BCM1
 dictionary. Each CPU's `.opn` is a BFA2 container with dialect index and
-BS53 capsules. The loader reads and validates the packages actually
+BS54 capsules. The loader reads and validates the packages actually
 reached, reusing the family dictionary during preparation and retaining
 the needed execution slices for layout. A target embedded in the
 executable takes precedence over the external package for that target;
@@ -4138,7 +4143,7 @@ leading hyphens; directives without their leading dot.
 - [binary output](#83-output-specifications)
 - [`.block`](#block-endblock-bend)
 - [booleans](#32-strings-escapes-and-booleans)
-- [BS53](#92-amigaos-packages-progress-and-incremental-builds)
+- [BS54](#92-amigaos-packages-progress-and-incremental-builds)
 - [BSS](#81-named-sections)
 - [`.bwhile`](#while-bwhile-endwhile)
 - [`.byte`](#byte-db-dcb)

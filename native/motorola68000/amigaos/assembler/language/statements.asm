@@ -47,9 +47,9 @@ PlanOffset	.long ?
 PlanBytes	.long ?
 Origin	.long ?
 Line	.word ?
-Reserved	.word ?
+DataList	.word ?
 	.endstruct
-ROW_BYTES = Row.Reserved+2
+ROW_BYTES = Row.DataList+2
 Frame	.struct
 State	.long ?
 Templates	.long ?
@@ -75,8 +75,9 @@ OutputCapacity	.long ?
 CompileWork	.long ?
 WorkCapacity	.long ?
 StepBudget	.long ?
+DataList	.long ?
 	.endstruct
-FRAME_BYTES = Frame.StepBudget+4
+FRAME_BYTES = Frame.DataList+4
 SeedFrame	.struct
 State	.long ?
 Row	.long ?  ; borrowed validated closed source row
@@ -330,6 +331,8 @@ identities
 	bcs.w invalid
 	cmpi.w #templates.PARAM_LIMIT, Row.CaptureCount(a4)
 	bhi.w invalid
+	cmpi.w #templates.LIST_EXPR, Row.DataList(a4)
+	bhi.w invalid
 	cmpi.w #1, Row.Visibility(a4)
 	bhi.w invalid
 	move.l SeedFrame.Plan(a5), d0
@@ -398,7 +401,6 @@ identities
 	move.l SeedFrame.PlanBytes(a5), Row.PlanBytes(a0)
 	move.l d5, Row.KeywordOffset(a0)
 	move.l SeedFrame.KeywordBytes(a5), Row.KeywordBytes(a0)
-	clr.w Row.Reserved(a0)
 	addi.l #ROW_BYTES, d7
 	move.l d7, ROWS+memory.Block.Used(a6)
 	move.l d4, PLANS+memory.Block.Used(a6)
@@ -558,6 +560,33 @@ definition	.block
 	jsr compiler.run
 	bne.w done
 	move.l d1, Local.PlanBytes(a4)
+	tst.l Frame.DataList(a5)
+	beq.w signatureReady
+	cmpi.l #templates.LIST_EXPR, Frame.DataList(a5)
+	bhi.w invalid
+	; A list consumes the suffix after scalar, comma pairs only.
+	movea.l Frame.CompileOutput(a5), a0
+	move.l abi.PlanHeader.RowCount(a0), d0
+	lea abi.PLAN_HEADER_BYTES(a0), a1
+prefix
+	tst.l d0
+	beq.w invalid
+	cmpi.b #abi.ATOM_CAPTURE, abi.AtomRow.Kind(a1)
+	bne.w invalid
+	subq.l #1, d0
+	beq.w signatureReady
+	adda.w #abi.ATOM_ROW_BYTES, a1
+	cmpi.b #abi.ATOM_LITERAL, abi.AtomRow.Kind(a1)
+	bne.w invalid
+	cmpi.l #1, abi.AtomRow.PayloadBytes(a1)
+	bne.w invalid
+	move.l abi.AtomRow.PayloadOffset(a1), d1
+	cmpi.b #',', 0(a0, d1.l)
+	bne.w invalid
+	adda.w #abi.ATOM_ROW_BYTES, a1
+	subq.l #1, d0
+	bra.w prefix
+signatureReady
 	bsr.w formals
 	bne.w done
 	bsr.w keyword
@@ -633,7 +662,7 @@ publish
 	move.l Frame.Origin(a5), Row.Origin(a0)
 	movea.l Frame.RawRecord(a5), a1
 	move.w writer.RecordHeader.Line(a1), Row.Line(a0)
-	clr.w Row.Reserved(a0)
+	move.w Frame.DataList+2(a5), Row.DataList(a0)
 	move.l Local.RowOffset(a4), d0
 	addi.l #ROW_BYTES, d0
 	move.l d0, ROWS+memory.Block.Used(a6)

@@ -1,5 +1,5 @@
 ; @opforge-owner: opforge.packages.validation
-; Shared structural boundary for embedded and external BS53 packages.
+; Shared structural boundary for embedded and external BS54 packages.
 ; Checks identity, regions and table records. Preparation policy validation is
 ; delegated to its shared VM owner; runtime engines retain execution bounds.
 	.module opforge.packages.validation
@@ -40,7 +40,7 @@ DICTIONARY_RANGE_BYTES = DictionaryRange.Offset+4
 DICTIONARY_WORK_BYTES = 2*DICTIONARY_RANGE_BYTES
 	.pub
 	.section code, kind=code
-; A0=BS53 bytes,D0=readable length,A1=optional expected canonical NUL key.
+; A0=BS54 bytes,D0=readable length,A1=optional expected canonical NUL key.
 ; D0/CCR=status. Preserves all other registers; no allocation or mutation.
 ; Readable length is trusted; every package read stays inside that span.
 ; Success admits one immutable full capsule to preparation and tokenizer setup;
@@ -102,6 +102,9 @@ validateWithCommon	.block
 	cmp.w d0, d1
 	beq.w bad
 	move.w package.Header.ErrorDirective(a4), d0
+	cmp.w package.Header.NameCount(a4), d0
+	bhs.w bad
+	move.w package.Header.WarningDirective(a4), d0
 	cmp.w package.Header.NameCount(a4), d0
 	bhs.w bad
 	move.w package.Header.DsDirective(a4), d0

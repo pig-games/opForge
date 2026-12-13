@@ -1921,6 +1921,18 @@ scan
 	move.l #MAX_DEPTH, d5
 	cmpi.l #values.STRING, d4
 	bne.w projectDefault
+	; The sole consumer of an immediate .len({...}) counts cells. A string
+	; stays one cell regardless of its encoded width. Other consumers still
+	; require a scalar projection. The builtin checks its own arity and bounds.
+	move.l a5, d0
+	sub.l a4, d0
+	cmpi.l #2, d0
+	blo.w scalarString
+	cmpi.b #runtime.EXPRVM_OPCODE_CALL_BUILTIN, (a4)
+	bne.w scalarString
+	cmpi.b #LEN_ID, 1(a4)
+	beq.w advance
+scalarString
 	bsr.w project
 	bne.w done
 	bra.w advance

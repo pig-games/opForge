@@ -28,6 +28,10 @@
 ARG_LIMIT = 192
 TEXT_LIMIT = 192
 PARAM_LIMIT = 9
+LIST_BYTE = 1
+LIST_WORD = 2
+LIST_LONG = 3
+LIST_EXPR = 4
 DEPTH_LIMIT = 64
 TOKEN_PLAN = source.MACRO_PLAN
 TOKEN_LINE_PLAN = source.LINE_PLAN
@@ -131,6 +135,7 @@ IndentStart	.long ?
 IndentEnd	.long ?
 BodyHandle	.long ?  ; replay-owned capture identity, independent of scalar arguments
 LocalBase	.long ?  ; first invocation-owned row in the local arena
+LoopFloor	.word ?  ; macro calls only rebind iterators opened in their body
 Argument	.byte ?
 	.endstruct
 TEXT_PAREN = CallFrame.Argument+ARG_LIMIT
@@ -198,8 +203,9 @@ HeaderPlan	.long ?
 Origin	.long ?  ; definition source identity, never a path or pointer
 Flags	.long ?  ; preparation-only body availability, never serialized
 BodyParameter	.long ?  ; final List<Instruction> formal, one-based; zero for scalar templates
+DataList	.long ?  ; data element kind for the final ordinary argument
 	.endstruct
-DEF_BYTES = Def.BodyParameter+4
+DEF_BYTES = Def.DataList+4
 STATE_CORE_BYTES = State.Indents+memory.Block.Used+4
 LISTING_SUFFIX_BYTES = 9
 LISTING_LABEL_BYTES = plans.DISPLAY_NAME_LIMIT+1
@@ -966,6 +972,7 @@ callSyntax
 	bsr.w startCall
 	bne.w bad
 	movea.l (sp), a1  ; explicit caller scope for named formal matching
+	move.w layout.State.LoopDepth(a1), CallFrame.LoopFloor(a4)
 	bsr.w bindCallPlan
 	bne.w bad
 	moveq #0, d1
@@ -1162,8 +1169,7 @@ next
 	subq.l #source.NAME_TOKEN_BYTES, d1
 	cmp.l d1, d0
 	bhi.w bad
-	; Scalar type names keep their ordinary parameter behavior. Only
-	; List<Instruction> has a structured binding on this edition.
+	; Scalar type names keep their ordinary parameter behavior.
 	move.l plans.Row.PackedStart(a4), d1
 	sub.l d0, d1
 	cmpi.l #source.NAME_TOKEN_BYTES, d1
@@ -1177,17 +1183,32 @@ next
 	bsr.w matchTypeName
 	bne.w bad
 	lea source.NAME_TOKEN_BYTES+1(a1), a1
-	lea InstructionName, a2
-	moveq #11, d2
-	bsr.w matchTypeName
-	bne.w bad
 	move.l d6, d0
 	addq.l #1, d0
 	cmp.l d7, d0
 	bne.w bad
 	cmpi.l #-1, plans.Row.Aux1(a4)
 	bne.w bad
-	move.l d0, Def.BodyParameter(a3)
+	lea InstructionName, a2
+	moveq #11, d2
+	bsr.w matchTypeName
+	bne.w dataList
+	move.l d7, Def.BodyParameter(a3)
+	bra.w defaultValue
+dataList
+	lea DataNames, a2
+	moveq #LIST_BYTE, d3
+nextType
+	moveq #4, d2
+	bsr.w matchTypeName
+	beq.w matchedList
+	addq.l #4, a2
+	addq.l #1, d3
+	cmpi.l #LIST_EXPR, d3
+	bls.w nextType
+	bra.w bad
+matchedList
+	move.l d3, Def.DataList(a3)
 defaultValue
 	move.l plans.Row.Aux1(a4), d0
 	cmpi.l #-1, d0
@@ -1318,6 +1339,8 @@ bindCallPlan	.block
 	movea.l d0, a3
 	lea plans.HEADER_BYTES(a3), a3
 	move.l plans.Row.Aux1(a3), d7
+	tst.l Def.DataList(a0)
+	bne.w namedBinding
 	tst.l Def.BodyParameter(a0)
 	bne.w namedBinding
 	cmpi.l #PARAM_LIMIT, d7
@@ -1404,6 +1427,7 @@ done
 
 	.bend  ; line
 
+	.include "templates_data_lists.i"
 	.include "templates_named.i"
 	.include "templates_named_call.i"
 	.include "templates_bodies.i"
@@ -1932,7 +1956,10 @@ head
 	bne.w done
 	move.w source.NameToken.Id(a1), d0
 	cmp.w package.Header.ErrorDirective(a3), d0
+	beq.w retain
+	cmp.w package.Header.WarningDirective(a3), d0
 	bne.w done
+retain
 	; Recover the output base from the complete extent, independent of labels.
 	suba.l d1, a2
 	move.w d2, source.RecordHeader.Line(a2)
@@ -2533,10 +2560,20 @@ copyToken
 	beq.w copyBytes
 	bra.w rebindToken
 rebindToken
-	; Segment body names predate iterator creation. Live iterators win first;
-	; other bare names use ordinary caller binding, without a macro envelope.
+	; Body names predate iterator creation. Segments inherit the caller scope.
+	; A macro gains its own iterators after entry, without capturing a caller's
+	; equally named iterator or rebinding declaration heads.
 	tst.w Def.Kind(a4)
+	beq.w iterator
+	cmpi.w #KIND_MACRO, Def.Kind(a4)
 	bne.w ordinaryRebind
+	tst.w CallFrame.PreviousToken(a6)
+	bmi.w ordinaryRebind
+	movea.l EmitLocal.Scope(sp), a0
+	move.w layout.State.LoopDepth(a0), d0
+	cmp.w CallFrame.LoopFloor(a6), d0
+	bls.w ordinaryRebind
+iterator
 	cmpi.b #1, ValueToken.Kind(a3)
 	bhi.w ordinaryRebind
 	moveq #0, d0
@@ -3531,6 +3568,7 @@ done
 	.endsection
 	.section data, kind=data
 ListName	.byte "list"
+DataNames	.byte "bytewordlongexpr"
 InstructionName	.byte "instruction"
 LocalNameExpected	.byte "Expected a local name without a leading dot", 0
 LocalInitializerExpected	.byte ".let requires an initializer", 0

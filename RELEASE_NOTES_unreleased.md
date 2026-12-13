@@ -18,13 +18,13 @@
 
 ## Assembly language
 
-- On the PC edition, `.warning "message"` reports a nonfatal diagnostic in
-  active source, including statement, macro and segment bodies. It respects
-  `--no-warn` and `--Werror` and appears in editor diagnostics.
+- On PC and AmigaOS, `.warning "message"` reports a nonfatal diagnostic in
+  active source, including statement, macro and segment bodies. Both editions
+  support `--Werror`. The PC edition also supports `--no-warn` and editor diagnostics.
 - Use `List<Instruction>` for captured macro and segment bodies. This replaces
-  the experimental `InstructionList` spelling. The PC edition also accepts
+  the experimental `InstructionList` spelling. Both editions also accept
   final `List<byte>`, `List<word>`, `List<long>` and `List<expr>` parameters
-  in statements, macros and segments. The optional Motorola compatibility
+  in statements, macros and segments. The optional PC Motorola compatibility
   module uses them for variable-length `DC.B`, `DC.W` and `DC.L` rows.
 
 - Add assembler support for the five Core 12895 development `MOVE16`
@@ -49,7 +49,8 @@
   Write `name=value` in any order after any positional arguments.
 - Compile-time strings support `.split`, `.len`, byte indexing, and exact
   equality. `.text` and `.null` accept computed strings.
-- Rebuild Native runtime packages for the BS53 capsule format.
+- Rebuild AmigaOS CPU support packages with the assembler. The BS54 capsule
+  adds the dictionary identity for `.warning`.
 - Borrowed AmigaOS DOS helpers accept named operands such as
   `.dos.write file=d4, buffer=a0, length=d6` using the base already in `A6`.
 

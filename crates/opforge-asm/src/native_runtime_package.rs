@@ -1,4 +1,4 @@
-//! Build BS53 runtime packages for the native assembler from the shared runtime model.
+//! Build BS54 runtime packages for the native assembler from the shared runtime model.
 //! Lower resolved target metadata into numeric dictionaries, candidate records and
 //! VM programs, then serialize an offset-based, big-endian package. CPU semantics
 //! come from the shared package definitions; no project source is consumed here.
@@ -58,7 +58,8 @@ pub(crate) const OPERAND_SOURCE_BYTES: usize = OPERAND_SOURCE_PLAN + 4;
 pub(crate) const NAME_DOMAIN: usize = OPERAND_SOURCE_BYTES + 4;
 pub(crate) const DICTIONARY_CAPACITY: usize = NAME_DOMAIN + 8;
 pub(crate) const ERROR_DIRECTIVE: usize = DICTIONARY_CAPACITY + 4;
-pub(crate) const HEADER: usize = ERROR_DIRECTIVE + 2;
+pub(crate) const WARNING_DIRECTIVE: usize = ERROR_DIRECTIVE + 2;
+pub(crate) const HEADER: usize = WARNING_DIRECTIVE + 2;
 const DICTIONARY_COUNT: usize = 12;
 const DIAGNOSTIC_POOL: usize = 160;
 const BUILTIN_SPLIT_NAME: usize = 174;
@@ -314,14 +315,14 @@ struct DictionaryBinding {
     roles: DictionaryRoleFlags,
 }
 
-/// A BS53 block and its complete acquisition-owned name identities.
+/// A BS54 block and its complete acquisition-owned name identities.
 /// The name index is the existing wire identity; spellings retain interner order.
 pub(crate) struct PreparedPackage {
     pub(crate) bytes: Vec<u8>,
     pub(crate) names: Vec<String>,
 }
 
-/// Prepare a self-contained BS53 block for one resolved package hierarchy.
+/// Prepare a self-contained BS54 block for one resolved package hierarchy.
 /// Offsets and lengths are big-endian and relative to the block start.
 /// Unsupported candidate recipes remain explicit rows, never silent omissions.
 pub fn prepare_package(
@@ -335,7 +336,7 @@ pub fn prepare_package(
 
 /// Retain the package-owned names plus the directive, policy, CPU and builtin
 /// identities appended by acquisition preparation. No identities are recovered
-/// from dictionary witnesses, and exposing them does not change BS53 bytes.
+/// from dictionary witnesses, and exposing them does not change BS54 bytes.
 pub(crate) fn prepare_package_with_names(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
@@ -541,7 +542,8 @@ fn prepare_numeric_package(
     }
     let mut directive_ids = Vec::new();
     for directive in [
-        "cpu", "org", "byte", "word", "long", "end", "align", "res", "for", "endfor", "ds", "error",
+        "cpu", "org", "byte", "word", "long", "end", "align", "res", "for", "endfor", "ds",
+        "error", "warning",
     ] {
         let id = acquire_name(&mut names, directive)?;
         bind(
@@ -848,7 +850,7 @@ fn prepare_numeric_package(
         )
     });
     let mut out = vec![0; PATHS_OFFSET];
-    out[..4].copy_from_slice(b"BS53");
+    out[..4].copy_from_slice(b"BS54");
     set_word(&mut out, 192, builtin_len);
     set_word(&mut out, BUILTIN_SPLIT_NAME, builtin_split);
     set_word(&mut out, 194, fill_id);
@@ -1268,6 +1270,7 @@ fn prepare_numeric_package(
             9 => 98,
             10 => DS_DIRECTIVE,
             11 => ERROR_DIRECTIVE,
+            12 => WARNING_DIRECTIVE,
             _ => unreachable!(),
         };
         set_word(&mut out, offset, *id);
@@ -2834,7 +2837,7 @@ mod dictionary_role_contract_tests {
         assert_eq!(&unsupported[ROLE_COUNT..], &wire[ROLE_COUNT..]);
 
         let prepared = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&prepared[..4], b"BS53");
+        assert_eq!(&prepared[..4], b"BS54");
         let rows = u32::from_be_bytes(prepared[16..20].try_into().unwrap()) as usize;
         let count = u32::from_be_bytes(prepared[20..24].try_into().unwrap()) as usize;
         assert!(

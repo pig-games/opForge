@@ -238,9 +238,8 @@ impl BinaryResources {
         if let Some(path) = self.resolved.get(&request) {
             return Ok((path.clone(), self.cache[path].clone()));
         }
-        let context = self
-            .source_map
-            .origin_for_line(line)
+        let origin = self.source_map.origin_for_line(line);
+        let context = origin
             .and_then(|origin| origin.binary_context.as_ref())
             .ok_or_else(|| {
                 AssetError::Invalid(format!("{directive} source resource context unavailable"))
@@ -251,7 +250,9 @@ impl BinaryResources {
             ))
         })?;
         let path = Path::new(filename);
-        let candidates = if path.is_absolute() {
+        let candidates = if origin.is_some_and(|origin| origin.is_caller_relative()) {
+            vec![context.base_dir.join(path)]
+        } else if path.is_absolute() {
             vec![path.to_path_buf()]
         } else {
             std::iter::once(context.base_dir.join(path))

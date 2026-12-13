@@ -237,8 +237,20 @@ pub struct InlineLibrary {
     pub statements: &'static [&'static str],
 }
 
+/// One physical file's notation state for a module and active CPU family.
+/// A translated span has exactly one row per original row for source mapping.
+pub trait SourceTranslator {
+    fn translate(
+        &mut self,
+        lines: &[String],
+        skipping: bool,
+        continuation: &dyn Fn(usize) -> bool,
+    ) -> Result<Option<Vec<String>>, &'static str>;
+}
+
 #[derive(Clone, Copy)]
 pub struct SourceAdapter {
+    pub translator: fn() -> Box<dyn SourceTranslator>,
     pub inline_libraries: &'static [InlineLibrary],
     pub scan: fn(&str) -> Result<Option<SourceRewrite<'_>>, SourceIssue>,
     pub validator: opcore::macro_processor::StatementValidator,

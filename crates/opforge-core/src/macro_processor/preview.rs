@@ -69,7 +69,12 @@ impl StatementPreview {
                     body.is_generated()
                         || body.is_macro_scope()
                         || body.file.as_ref() != Some(file)
-                        || first.line.checked_add(i as u32) != Some(body.line)
+                        || if i == 0 {
+                            body.is_continuation()
+                        } else {
+                            let increment = u32::from(!body.is_continuation());
+                            definitions[i - 1].line.checked_add(increment) != Some(body.line)
+                        }
                 })
             {
                 return None;

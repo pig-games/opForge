@@ -80,6 +80,16 @@ def main():
                             bytes.fromhex('74657874a000 4e7a 1809 0000 ffff 0010 '
                                           '0001 0002 0003 0004 0005 0006 0007 0008 0009 000a 000b '
                                           '89abcdef 00000001 00000000 02'), {'words': 6, 'after': 50})
+    check_statement_library(command, args.vasm,
+                            'first DC.B -1,after-first\nwords: DC.W -2,after-words\n'
+                            '    DC.L after-first\n    DCB.B 2\n    DS.W 2\nafter: DC.B 3\n',
+                            bytes.fromhex('ff10 fffe 000e 00000010 0000 00000000 03'),
+                            {'first': 0, 'words': 2, 'after': 16})
+    check_statement_library(command, args.vasm,
+                            'emit macro\n    DC.B \\1\n    endm\n    ifeq 2-2\n'
+                            '    rept 2\n    emit 7\n    endr\n    else\n    DC.B 0\n'
+                            '    endc\nfinished: DC.B 9\n',
+                            bytes.fromhex('07 07 09'), {'finished': 2})
     for project, (files, image, labels) in PROJECTS.items():
         print(project, flush=True)
         with tempfile.TemporaryDirectory() as temp:

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::{fs, process::Command};
+
+fn assemble(body: &str, profile: &str, cpu: &str, child: &str) -> Result<Vec<u8>, String> {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.s"),
+        format!(".module main\n{body}\n.endmodule\n"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("child.i"), child).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .args([
+            "--no-env", "--syntax", profile, "--cpu", cpu, "main.s", "-b", "out.bin",
+        ])
+        .output()
+        .unwrap();
+    if output.status.success() {
+        Ok(fs::read(dir.path().join("out.bin")).unwrap())
+    } else {
+        assert!(!dir.path().join("out.bin").exists());
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
+#[test]
+fn conditionals_and_nested_repetition_match_vasm_1_8g() {
+    // Verified with installed vasmm68k_mot -Fbin -m68000.
+    let source = " if 1\n dc.b 1\n else\n dc.b 99\n endc\n ifeq 3-3\n dc.b 2\n endc\n ifne -1\n rept 2\n rept 2\n dc.b 3\n endr\n endr\n endc\n rept 0\n dc.b 99\n endr\n dc.b 4";
+    assert_eq!(
+        assemble(source, "mot", "68000", "").unwrap(),
+        [1, 2, 3, 3, 3, 3, 4]
+    );
+}
+
+#[test]
+fn simple_positional_macros_match_vasm_and_preserve_global_labels() {
+    let source = "emit macro\n dc.b \\1,\\2\n endm\n emit 7,8\n macro once\nmark:\n dc.b 9\n endm\n once\n .byte mark";
+    assert_eq!(assemble(source, "mot", "68000", "").unwrap(), [7, 8, 9, 2]);
+    let duplicate = "emit macro\nmark:\n dc.b 1\n endm\n emit\n emit";
+    assert!(assemble(duplicate, "mot", "68000", "").is_err());
+}
+
+#[test]
+fn repeated_positional_macro_and_include_body() {
+    let source = "emit macro\n rept \\1\n dc.b \\2\n endr\n endm\n emit 3,42\n INCLUDE \"child.i\"";
+    assert_eq!(
+        assemble(
+            source,
+            "mot",
+            "68000",
+            " ifeq 1\n dc.b 99\n else\n dc.b 5\n endc\n"
+        )
+        .unwrap(),
+        [42, 42, 42, 5]
+    );
+}
+
+#[test]
+fn rejects_unverified_conditionals_and_macro_features() {
+    for (body, reason) in [
+        (" ifd flag\n endc", "IFD/IFND"),
+        (" ifnd flag\n endc", "IFD/IFND"),
+        (" ifeq *\n endc", "scalar expression"),
+        ("emit macro named\n endm", "MACRO requires"),
+        ("emit macro\n dc.b \\@\n endm", "positional"),
+        (" rept 2\n .cpu 6502\n .byte 1\n endr", "CPU changes"),
+        ("emit macro\n dc.b \".1\"\n endm", "positional sigils"),
+        ("emit macro\n dc.b \"@1\"\n endm", "positional sigils"),
+        ("emit macro\n dc.b \".@\"\n endm", "positional sigils"),
+        (" endr", "matching"),
+        (" endm", "matching"),
+    ] {
+        let error = assemble(body, "mot", "68000", "").unwrap_err();
+        assert!(
+            error.contains(reason) && error.contains("main.s:"),
+            "{body}: {error}"
+        );
+    }
+}
+
+#[test]
+fn structural_notation_stays_opt_in_and_cpu_bound() {
+    for (profile, cpu) in [("opforge", "68000"), ("mot", "6502")] {
+        assert!(assemble(" rept 2\n .byte 1\n endr", profile, cpu, "").is_err());
+    }
+}
+
+#[test]
+fn legacy_macro_names_keep_vasm_case_sensitivity() {
+    assert!(assemble("emit macro\n dc.b 1\n endm\n EMIT", "mot", "68000", "").is_err());
+}

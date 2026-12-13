@@ -79,15 +79,12 @@ const CALLER_PATH: &str = ".callerpath";
 
 /// Locate the operand of a template include, ignoring quoted filenames and comments.
 pub fn caller_path_wrapper(line: &str) -> Option<std::ops::Range<usize>> {
-    const INCLUDE: &str = "include";
     let directive = line.trim_start().strip_prefix('.')?.trim_start();
-    if !directive
-        .get(..INCLUDE.len())?
-        .eq_ignore_ascii_case(INCLUDE)
-    {
+    let name = directive.split_ascii_whitespace().next()?;
+    if !name.eq_ignore_ascii_case("include") && !name.eq_ignore_ascii_case("incbin") {
         return None;
     }
-    let rest = directive[INCLUDE.len()..].trim_start();
+    let rest = directive[name.len()..].trim_start();
     if !is_caller_path(rest) {
         return None;
     }
@@ -103,7 +100,7 @@ fn is_caller_path(operand: &str) -> bool {
 }
 
 pub const CALLER_PATH_ERROR: &str =
-    ".callerpath() requires one quoted relative filename in a template .include";
+    ".callerpath() requires one quoted relative filename in a template .include or .incbin";
 
 /// Lower only after substitution. Keep malformed calls intact for active traversal
 /// so an unselected conditional branch never triggers source acquisition.
@@ -944,8 +941,14 @@ impl Preprocessor {
         let expanded = expander
             .expand_line(line, 0)
             .map_err(|err| err.with_context(line_num, None, line, Some(file_path)))?;
-        for expanded_line in expanded {
+        for (index, expanded_line) in expanded.into_iter().enumerate() {
             self.push_source_line(expanded_line, base_dir, line_num, file_path);
+            if index != 0 && self.line_syntax != Default::default() {
+                self.origins
+                    .last_mut()
+                    .expect("pushed source")
+                    .mark_continuation();
+            }
         }
         self.in_asm_macro = next_in_asm_macro;
         Ok(())
@@ -1231,6 +1234,9 @@ pub(crate) fn normalize_incbin_filename(line: &str) -> Option<String> {
         return None;
     }
     let start = cursor.pos();
+    if is_caller_path(code[start..].trim_start()) {
+        return None;
+    }
     let target = parse_include_target_operand(&code[start..])?;
     let escaped = target.replace('\\', "\\\\").replace('"', "\\\"");
     Some(format!("{} \"{}\"", &code[..start], escaped))

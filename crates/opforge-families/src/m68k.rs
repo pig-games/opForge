@@ -4,6 +4,8 @@
 
 pub mod module;
 pub mod mot;
+mod mot_source;
+mod mot_structure;
 pub mod package_programs;
 
 mod compatibility;

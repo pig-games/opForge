@@ -265,23 +265,37 @@ fn asm_expand_statement_invocation(
     {
         return Err(error(REQUIRES_ADAPTER));
     }
-    if let Some(validator) = validator {
-        (validator.check)(opcore::macro_processor::SourceStatement {
-            code,
-            keyword: invocation.keyword.clone(),
-            declared_keyword: definition.declared_keyword(),
-            labelled: invocation.label.is_some(),
-            profile_bound: definition.required_syntax().is_some(),
-            reviewed_library: definition.reviewed_library(),
-        })
-        .map_err(error)?;
+    let call = validator.map(|validator| {
+        (
+            validator,
+            opcore::macro_processor::SourceStatement {
+                code,
+                keyword: invocation.keyword.clone(),
+                declared_keyword: definition.declared_keyword(),
+                labelled: invocation.label.is_some(),
+                profile_bound: definition.required_syntax().is_some(),
+                reviewed_library: definition.reviewed_library(),
+            },
+        )
+    });
+    if let Some((validator, call)) = &call {
+        (validator.check)(call.clone()).map_err(error)?;
     }
-    let expanded = substitute_statement(definition, invocation);
-    let nested = processor.expand_nested_statement_lines_with_origins(
-        &expanded,
-        definition.body_origins(),
-        depth + 1,
-    )?;
+    let mut expanded = substitute_statement(definition, invocation);
+    let mut origins = std::borrow::Cow::Borrowed(definition.body_origins());
+    if let Some((validator, call)) = call.filter(|(_, call)| call.reviewed_library) {
+        (validator.rewrite_expansion)(call, &mut expanded);
+        // Additional checks belong to the reviewed row which produced them.
+        // Keep its grammar and file identity through execution and preview.
+        if expanded.len() > origins.len() {
+            if let Some(mut last) = origins.last().cloned() {
+                last.mark_continuation();
+                origins.to_mut().resize(expanded.len(), last);
+            }
+        }
+    }
+    let nested =
+        processor.expand_nested_statement_lines_with_origins(&expanded, &origins, depth + 1)?;
     Ok(Some(nested))
 }
 

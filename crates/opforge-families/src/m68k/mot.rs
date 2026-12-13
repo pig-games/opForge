@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Opt-in Motorola source notation. Original instruction and DC encoding stays
 //! with the package. Explicit alignment lowers to a shared directive.
-use opcore::macro_processor::SourceStatement;
+use opcore::macro_processor::{split_macro_arguments, SourceStatement};
+use opcore::parser::{BinaryOp, Expr, UnaryOp};
+use opcore::services::{parse_expression, tokenize_line};
 use opcore::text_utils::split_comment;
 use registry::registry::{SourceHandling, SourceIssue, SourceRewrite};
 use std::collections::HashMap;
@@ -34,29 +36,6 @@ fn valid_byte(token: &str) -> bool {
     unsigned(token).is_some_and(|n| n <= 255)
 }
 
-/// Validate only the original spelling here. Layout is checked by the
-/// imported statement itself, both before and after in-place expansion.
-fn checked_statement(key: &str, operand: &str) -> Option<bool> {
-    let max = match key {
-        "dc.w" | "dcb.w" => u16::MAX as u32,
-        "dc.l" | "dcb.l" => u32::MAX,
-        "dcb.b" => u8::MAX as u32,
-        "cnop" => return Some(matches!(operand, "0,2" | "0,4")),
-        _ => return None,
-    };
-    let fits = |value| unsigned(value).is_some_and(|n| n <= max);
-    if key.starts_with("dcb.") {
-        return Some(operand.split_once(',').is_some_and(|(count, value)| {
-            matches!(unsigned(count), Some(1..=65535)) && fits(value)
-        }));
-    }
-    Some(
-        operand
-            .split(',')
-            .all(|item| fits(item.trim_start_matches([' ', '\t']))),
-    )
-}
-
 /// Check both the spelling seen by the caller and the exported name. A renamed
 /// or qualified import must not hide a label or broaden the operand grammar.
 pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
@@ -68,9 +47,9 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
     }
-    if declared == "include" {
+    if matches!(declared.as_str(), "include" | "incbin") {
         if !call.profile_bound || !call.reviewed_library {
-            return Err("Use the supplied compat.mot definition for INCLUDE");
+            return Err("Use the supplied compat.mot definition for INCLUDE/INCBIN");
         }
         return (!call.labelled
             && call.keyword.start != 0
@@ -79,21 +58,29 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         .then_some(())
         .ok_or(RULES["@path"].1);
     }
-    if declared == "dc.b" && call.profile_bound {
-        if !call.reviewed_library || !valid_bytes(operand) || !tail.starts_with([' ', '\t']) {
-            return Err(RULES["dc.b"].1);
+    if is_data(&declared) && (declared != "dc.b" || call.profile_bound) {
+        if !call.profile_bound {
+            return Err(RULES[declared.as_str()].1);
+        }
+        if !call.reviewed_library {
+            return Err("Use the supplied compat.mot definition with its alignment checks");
         }
         let prefix = call.code[..call.keyword.start].trim_end();
         let valid_label = prefix.is_empty()
             || prefix.strip_suffix(':').is_some_and(plain_label)
-            || (call.labelled && visible == declared && named_string(prefix, operand));
-        return valid_label.then_some(()).ok_or(RULES["@ambiguous"].1);
+            || (call.labelled
+                && visible == declared
+                && plain_label(prefix)
+                && !RULES.contains_key(prefix.to_ascii_lowercase().as_str()));
+        return (valid_label && tail.starts_with([' ', '\t']) && checked_data(&declared, operand))
+            .then_some(())
+            .ok_or(RULES[declared.as_str()].1);
     }
-    if let Some(valid) = checked_statement(&declared, operand) {
-        if declared != "dcb.b" && call.profile_bound && !call.reviewed_library {
+    if declared == "cnop" {
+        if call.profile_bound && !call.reviewed_library {
             return Err("Use the supplied compat.mot definition with its alignment checks");
         }
-        return (valid
+        return (matches!(operand, "0,2" | "0,4")
             && call.profile_bound
             && !call.labelled
             && call.keyword.start != 0
@@ -110,6 +97,139 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
             scan(call.code).map(|_| ()).map_err(SourceIssue::reason)
         }
         _ => scan(call.code).map(|_| ()).map_err(SourceIssue::reason),
+    }
+}
+
+/// Keep expression capture generic; byte-string decoding and width policy belong
+/// to this family. Guards are generated from the source item count, so forward
+/// values never control source acquisition or loop activity.
+pub fn rewrite_expansion(call: SourceStatement<'_>, expanded: &mut Vec<String>) {
+    let key = call.declared_keyword.to_ascii_lowercase();
+    if !matches!(key.as_str(), "dc.b" | "dc.w" | "dc.l")
+        || !call.profile_bound
+        || !call.reviewed_library
+    {
+        return;
+    }
+    let operand = call.code[call.keyword.end..].trim();
+    let mut values = Vec::new();
+    let (min, max) = match key.as_str() {
+        "dc.b" => (-128_i64, 255_i64),
+        "dc.w" => (-32768, 65535),
+        _ => (-2147483648, 4294967295),
+    };
+    for item in split_macro_arguments(operand) {
+        let item = item.trim();
+        if item.starts_with(['\'', '"']) && valid_bytes(item) {
+            values.extend(
+                item.as_bytes()[1..item.len() - 1]
+                    .iter()
+                    .map(|b| format!("${b:02x}")),
+            );
+        } else {
+            values.push(item.to_owned());
+            let literal = item.strip_prefix(['+', '-']).unwrap_or(item);
+            if unsigned(literal).is_none() {
+                expanded.extend([
+                    format!("        .guard ({item}) >= {min} && ({item}) <= {max}"),
+                    format!(
+                        "            .error \"{} value outside its signed/unsigned range\"",
+                        key.to_ascii_uppercase()
+                    ),
+                    "        .endguard".to_owned(),
+                ]);
+            }
+        }
+    }
+    if key == "dc.b" {
+        for line in expanded.iter_mut() {
+            if let Some((prefix, _)) = line.split_once(".byte ") {
+                *line = format!("{prefix}.byte {}", values.join(", "));
+                break;
+            }
+        }
+    }
+}
+
+pub(super) fn is_data(key: &str) -> bool {
+    matches!(
+        key,
+        "dc.b" | "dc.w" | "dc.l" | "dcb.b" | "dcb.w" | "dcb.l" | "ds.b" | "ds.w" | "ds.l"
+    )
+}
+
+// Keep the verified expression subset independent of opForge's richer grammar.
+// In particular '*' (location counter versus multiplication), local names,
+// escapes, alternate radix spellings and register names require review.
+fn data_expression(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(text, _) => unsigned(text).is_some(),
+        Expr::Identifier(name, _) => plain_label(name),
+        Expr::Unary {
+            op: UnaryOp::Plus | UnaryOp::Minus,
+            expr,
+            ..
+        } => data_expression(expr),
+        Expr::Binary {
+            op: BinaryOp::Add | BinaryOp::Subtract,
+            left,
+            right,
+            ..
+        } => data_expression(left) && data_expression(right),
+        _ => false,
+    }
+}
+
+fn data_item(item: &str, width: u32) -> bool {
+    if item.starts_with(['\'', '"']) {
+        return width == 8 && valid_bytes(item);
+    }
+    if item.is_empty() || item.contains(['\'', '"', '*']) || item.contains(char::is_whitespace) {
+        return false;
+    }
+    let (negative, literal) = if let Some(rest) = item.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, item.strip_prefix('+').unwrap_or(item))
+    };
+    if let Some(value) = unsigned(literal) {
+        let max = if negative {
+            1_u64 << (width - 1)
+        } else {
+            (1_u64 << width) - 1
+        };
+        return u64::from(value) <= max;
+    }
+    tokenize_line(item, 1)
+        .ok()
+        .and_then(|tokens| parse_expression(tokens).ok())
+        .is_some_and(|expr| data_expression(&expr))
+}
+
+fn checked_data(key: &str, operand: &str) -> bool {
+    let width = match key.rsplit_once('.').map(|(_, size)| size) {
+        Some("b") => 8,
+        Some("w") => 16,
+        Some("l") => 32,
+        _ => return false,
+    };
+    if key.starts_with("dc.") {
+        return split_macro_arguments(operand).iter().all(|item| {
+            // Preserve the established conservative comma spacing policy.
+            item.trim_end() == item && data_item(item.trim_start(), width)
+        }) && !operand.is_empty();
+    }
+    let parts: Vec<_> = operand.split(',').collect();
+    let valid_count = |s| matches!(unsigned(s), Some(1..=65535));
+    if key.starts_with("ds.") {
+        return parts.len() == 1 && valid_count(parts[0]);
+    }
+    match parts.as_slice() {
+        [count] => valid_count(count),
+        [count, value] => {
+            valid_count(count) && unsigned(value).is_some_and(|n| u64::from(n) < (1_u64 << width))
+        }
+        _ => false,
     }
 }
 
@@ -152,21 +272,7 @@ fn plain_label(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-// Only a column-one name followed by a quoted, zero-terminated DC.B.
-// Require a checked binding, never infer a label for a migration edit.
-fn named_string(name: &str, operand: &str) -> bool {
-    let Some(quote @ ('\'' | '"')) = operand.chars().next() else {
-        return false;
-    };
-    plain_label(name)
-        && !RULES.contains_key(name.to_ascii_lowercase().as_str())
-        && operand[1..]
-            .split_once(quote)
-            .is_some_and(|(_, rest)| rest == ",0")
-        && valid_bytes(operand)
-}
-
-fn relative_path(operand: &str) -> Option<&str> {
+pub(super) fn relative_path(operand: &str) -> Option<&str> {
     let path = operand.strip_prefix('"')?.strip_suffix('"')?;
     (path
         .bytes()
@@ -212,8 +318,11 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
                 .is_some_and(|s| RULES.contains_key(s.to_ascii_lowercase().as_str()))
         {
             if operand.split_once([' ', '\t']).is_some_and(|(op, args)| {
-                op.eq_ignore_ascii_case("dc.b")
-                    && named_string(token, args.trim_start_matches([' ', '\t']))
+                let op = op.to_ascii_lowercase();
+                is_data(&op)
+                    && plain_label(token)
+                    && !RULES.contains_key(key.as_str())
+                    && checked_data(&op, args.trim_start_matches([' ', '\t']))
             }) {
                 return Err(SourceIssue::RequiresStatement(RULES["@string"].1));
             }
@@ -224,18 +333,21 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     if code == text && label.is_none() {
         return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
+    if is_data(&key) && checked_data(&key, operand) && !(key == "dc.b" && valid_bytes(operand)) {
+        return Err(SourceIssue::RequiresStatement(reason));
+    }
     let handling = match key.as_str() {
-        "include" if label.is_none() => SourceHandling::BundledStatement {
+        "include" | "incbin" if label.is_none() => SourceHandling::BundledStatement {
             library: super::module::COMPAT,
             local_include: Some((
                 relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
                 RULES["@path"].1,
             )),
         },
-        "include" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
+        "include" | "incbin" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,
-        key if label.is_none() && checked_statement(key, operand) == Some(true) => {
+        "cnop" if label.is_none() && matches!(operand, "0,2" | "0,4") => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         _ => return Err(SourceIssue::Invalid(reason)),
@@ -312,6 +424,8 @@ mod tests {
             " DC.L 0,4294967295",
             " DCB.W 65535,$ffff",
             " DCB.L $ff,$ffffffff",
+            " DC.L 1,symbol",
+            "label: DC.W 1",
             " CNOP 0,2",
             " CNOP 0,4",
         ] {
@@ -325,14 +439,12 @@ mod tests {
             " DC.W 1 ,2",
             " DC.W $10000,0",
             " DC.L $100000000",
-            " DC.L 1,symbol",
             " DCB.L 0,3",
             " DCB.W 2,$10000",
             " DCB.L 1,2,3",
             " CNOP 2,4",
             " CNOP 0,8",
             " CNOP 0, 4",
-            "label: DC.W 1",
         ] {
             assert!(matches!(scan(line), Err(SourceIssue::Invalid(_))), "{line}");
         }

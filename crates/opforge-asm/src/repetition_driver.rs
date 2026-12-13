@@ -83,6 +83,7 @@ pub(crate) fn execute_lines<C: RepetitionPass>(
         prepared_source,
         max_loop_iterations,
         1,
+        None,
     )
 }
 
@@ -114,6 +115,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
     prepared_source: Option<&PreparedSource>,
     max_loop_iterations: u32,
     first_line: u32,
+    original_rows: Option<&[String]>,
 ) -> Result<(), C::Error> {
     let source_mode = asm_line.active_sources.configured();
     let mut idx = start_idx;
@@ -122,6 +124,35 @@ fn execute_lines_with_base<C: RepetitionPass>(
             .unwrap_or(u32::MAX.saturating_sub(1))
             .saturating_add(first_line);
         let source = &lines[idx];
+        if source_mode && original_rows.is_none() {
+            match asm_line.translate_source_group(line_num, &lines[idx..end_idx_exclusive]) {
+                Ok(Some(rows)) => {
+                    // Reuse physical origins, bypass prepared parses of the old
+                    // spelling, and never translate this same group twice.
+                    execute_lines_with_base(
+                        ctx,
+                        &rows,
+                        0,
+                        rows.len(),
+                        asm_line,
+                        addr,
+                        unscoped_repeat_kind,
+                        None,
+                        max_loop_iterations,
+                        line_num,
+                        Some(&lines[idx..idx + rows.len()]),
+                    )?;
+                    idx += rows.len();
+                    continue;
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    emit_source_error(ctx, asm_line, line_num, source, message, lines)?;
+                    idx += 1;
+                    continue;
+                }
+            }
+        }
         if source_mode {
             match asm_line.resolve_structured_inspection(line_num, source) {
                 Ok(Some(inspected)) => {
@@ -136,6 +167,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         None,
                         max_loop_iterations,
                         inspected.first_line,
+                        None,
                     )?;
                     idx += 1;
                     continue;
@@ -345,21 +377,32 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
             if !asm_line.cond_stack.skipping() {
+                if matches!(directive.as_deref(), Some("INCLUDE" | "INCBIN"))
+                    && opcore::preprocess::caller_path_wrapper(src).is_some()
+                {
+                    emit_source_error(
+                        ctx,
+                        asm_line,
+                        line_num,
+                        src,
+                        opcore::preprocess::CALLER_PATH_ERROR,
+                        lines,
+                    )?;
+                    idx += 1;
+                    continue;
+                }
                 let expanded = if let Some(filename) = include_target {
-                    if opcore::preprocess::caller_path_wrapper(src).is_some() {
-                        emit_source_error(
-                            ctx,
-                            asm_line,
-                            line_num,
-                            src,
-                            opcore::preprocess::CALLER_PATH_ERROR,
-                            lines,
-                        )?;
-                        idx += 1;
-                        continue;
-                    }
                     asm_line
-                        .acquire_include(line_num, filename)
+                        .acquire_include(
+                            line_num,
+                            filename,
+                            original_rows.is_some_and(|rows| {
+                                opcore::preprocess::parse_include_target_from_source_line(
+                                    &rows[idx],
+                                )
+                                .is_none()
+                            }),
+                        )
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line
@@ -405,6 +448,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             None,
                             max_loop_iterations,
                             source.first_line,
+                            None,
                         );
                         asm_line.active_sources.expansion_depth -= 1;
                         if path.is_some() {
@@ -682,6 +726,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             prepared_source,
                             max_loop_iterations,
                             first_line,
+                            original_rows,
                         )?;
                         if let Some((base_addr, section, scope)) = record_origin {
                             iteration_records.push(asm_line.capture_repeat_record(
@@ -812,6 +857,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             prepared_source,
                             max_loop_iterations,
                             first_line,
+                            original_rows,
                         )?;
 
                         if let Some((base_addr, section, scope)) = record_origin {

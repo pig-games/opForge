@@ -96,7 +96,6 @@ fn repetitions_require_an_import_and_verified_literals() {
         (BOTH, " DCB.B 2,256"),
         (BOTH, " DCB.B 2, 1"),
         (BOTH, " DCB.B3,1"),
-        (BOTH, "here: DCB.B 1,2"),
         (".use compat.mot (DCB.B as REP)", " REP 1,'x'"),
         (".use compat.mot as m", " m.DCB.B 0,1"),
     ] {
@@ -176,11 +175,6 @@ fn layout_and_operand_checks_survive_aliases_and_qualification() {
         (".use compat.mot as m", " m.CNOP 2,4", "CNOP requires"),
         (
             ".use compat.mot (*)",
-            " EVEN\nmark: DC.L 1",
-            "DC.L requires",
-        ),
-        (
-            ".use compat.mot (*)",
             " EVEN\n DCB.W 2, 1",
             "DCB.W requires",
         ),
@@ -256,7 +250,6 @@ fn mixed_and_variable_length_data_lists() {
 fn list_imports_do_not_widen_the_profile() {
     for (imports, call) in [
         ("", "INTName dc.b 'intuition.library',0"),
-        (".use compat.mot (*)", "name DC.B 1"),
         (".use compat.mot (*)", " DC.B \"text\", 0,256"),
         (".use compat.mot (*)", " DC.B 1 ,2"),
         (".use compat.mot (*)", " EVEN\n DC.W 1,2,"),
@@ -302,4 +295,83 @@ fn include_uses_checked_statement_for_direct_renamed_and_qualified_calls() {
             "{imports} {call}"
         );
     }
+}
+
+#[test]
+fn signed_and_forward_data_expressions_match_vasm_binary() {
+    // Installed vasm 1.8g -Fbin -m68000, identical with -devpac.
+    let body = "first DC.B -128,-1,+1,last-first\n EVEN\nwords: DC.W -32768,-1,last-first\n DC.L -2147483648,-1,last+2\nlast DC.B 3";
+    let (bytes, labels) = build("mot", ".use compat.mot (*)", body, "").unwrap();
+    assert_eq!(
+        bytes,
+        [
+            1, 128, 255, 1, 23, 0, 128, 0, 255, 255, 0, 23, 128, 0, 0, 0, 255, 255, 255, 255, 0, 0,
+            0, 26, 3, 2
+        ]
+    );
+    assert!(labels.contains("main.first = $0001"), "{labels}");
+    assert!(labels.contains("main.words = $0006"), "{labels}");
+    assert!(labels.contains("main.last = $0018"), "{labels}");
+}
+
+#[test]
+fn labelled_data_and_binary_zero_storage_match_vasm() {
+    // DCB omitted values and DS emit zeroes, including trailing DS storage.
+    for body in [
+        "bytes: DCB.B 3\n EVEN\nwords DS.W 2\nlongs: DS.L 2",
+        "bytes DS.B 3\n EVEN\nwords: DCB.W 2\nlongs DCB.L 2",
+    ] {
+        let (bytes, labels) = build("mot", ".use compat.mot (*)", body, "").unwrap();
+        let mut expected = vec![1];
+        expected.extend([0; 15]);
+        expected.push(2);
+        assert_eq!(bytes, expected);
+        assert!(labels.contains("main.bytes = $0001"), "{labels}");
+        assert!(labels.contains("main.words = $0004"), "{labels}");
+        assert!(labels.contains("main.longs = $0008"), "{labels}");
+    }
+    let (bytes, labels) = build(
+        "mot",
+        ".use compat.mot (*)",
+        "named DC.B 1\n EVEN\nmark: DC.L 1\nhere: DCB.B 1,2",
+        "",
+    )
+    .unwrap();
+    assert_eq!(bytes, [1, 1, 0, 0, 0, 1, 2, 2]);
+    assert!(labels.contains("main.named = $0001"), "{labels}");
+    assert!(labels.contains("main.mark = $0002"), "{labels}");
+}
+
+#[test]
+fn storage_alignment_and_expression_ranges_are_checked() {
+    for body in [
+        " DS.W 1",
+        " DS.L 1",
+        " DS.B 0",
+        " DS.B count",
+        " DC.B -129",
+        " DC.B 255+1",
+        " DC.B -+255",
+        " DC.B target\n DS.B 300\ntarget: DC.B 0",
+        " EVEN\n DC.W 65535+1",
+        " EVEN\n DC.L 4294967295+1",
+    ] {
+        assert!(
+            build("mot", ".use compat.mot (*)", body, "").is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn data_aliases_keep_strings_guards_and_forward_references() {
+    let (bytes, _) = build(
+        "mot",
+        ".use compat.mot (DC.B as BYTES, DC.W as WORDS, DC.L as LONGS)",
+        "tag: BYTES \"A,B\",next-tag\n EVEN\n WORDS next-tag\n LONGS next+2\nnext: BYTES 0",
+        "",
+    )
+    .unwrap();
+    assert_eq!(bytes, [1, 65, 44, 66, 11, 0, 0, 11, 0, 0, 0, 14, 0, 2]);
+    assert!(build("mot", ".use compat.mot (DC.B as BYTES)", " BYTES 255+1", "").is_err());
 }

@@ -143,6 +143,7 @@ pub enum StatementDirectiveKind {
 }
 
 /// A selected statement still has its original spelling, before substitution.
+#[derive(Clone)]
 pub struct SourceStatement<'a> {
     pub code: &'a str,
     pub keyword: std::ops::Range<usize>,
@@ -157,6 +158,9 @@ pub struct SourceStatement<'a> {
 pub struct StatementValidator {
     pub syntax: types::source_map::SourceSyntax,
     pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
+    /// Family-owned normalization after a successful check and substitution.
+    /// Both assembly and editor previews use this same expansion boundary.
+    pub rewrite_expansion: fn(SourceStatement<'_>, &mut Vec<String>),
 }
 
 pub type StatementDefinitionParser =

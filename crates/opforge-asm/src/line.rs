@@ -954,6 +954,17 @@ impl<'a> AsmLine<'a> {
         self.pass
     }
 
+    pub(crate) fn source_translation(
+        &self,
+        syntax: types::source_map::SourceSyntax,
+    ) -> Option<(CpuFamily, registry::registry::SourceAdapter)> {
+        if syntax == Default::default() {
+            return None;
+        }
+        let adapter = self.registry.source_adapter(self.cpu, syntax)?;
+        Some((self.registry.cpu_family_id(self.cpu)?, adapter))
+    }
+
     pub(crate) fn source_adapter(
         &mut self,
         line: u32,

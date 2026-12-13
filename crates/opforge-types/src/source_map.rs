@@ -61,6 +61,7 @@ pub struct SourceOrigin {
     generated: bool,
     macro_scope: bool,
     caller_relative: bool,
+    continuation: bool,
     structured_scope: Option<StructuredScopeAction>,
     /// Definition-site authority retained through include/macro expansion.
     pub binary_context: Option<crate::binary_resource::BinaryResourceContext>,
@@ -75,6 +76,7 @@ impl SourceOrigin {
             generated: false,
             macro_scope: false,
             caller_relative: false,
+            continuation: false,
             structured_scope: None,
             binary_context: None,
         }
@@ -98,6 +100,15 @@ impl SourceOrigin {
         self.file = caller.file.clone();
         self.line = caller.line;
         self.caller_relative = true;
+    }
+
+    /// A following fragment of the same physical line, including an adapter's generated checks.
+    pub fn mark_continuation(&mut self) {
+        self.continuation = true;
+    }
+
+    pub fn is_continuation(&self) -> bool {
+        self.continuation
     }
 
     pub fn is_caller_relative(&self) -> bool {

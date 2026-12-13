@@ -8,6 +8,10 @@
         .include .callerpath(".path")
     .endstatement
 
+    .statement INCBIN str:path
+        .incbin .callerpath(".path")
+    .endstatement
+
     .statement EVEN
         .fill byte, $ & 1, 0
     .endstatement
@@ -24,18 +28,18 @@
         .fill byte, (.offset - $) & (.boundary - 1), 0
     .endstatement
 
-    .statement DC.B List<byte>:values
+    .statement DC.B List<expr>:values
         .byte .values
     .endstatement
 
-    .statement DC.W List<word>:values
+    .statement DC.W List<expr>:values
         .if $ & 1
             .error "DC.W requires an even address"
         .endif
         .word .values
     .endstatement
 
-    .statement DC.L List<long>:values
+    .statement DC.L List<expr>:values
         .if $ & 1
             .error "DC.L requires an even address"
         .endif
@@ -54,5 +58,41 @@
             .error "DCB.L requires an even address"
         .endif
         .fill long, .count, .value
+    .endstatement
+
+    .statement DCB.B word:count
+        .fill byte, .count, 0
+    .endstatement
+
+    .statement DS.B word:count
+        .fill byte, .count, 0
+    .endstatement
+
+    .statement DCB.W word:count
+        .if $ & 1
+            .error "DCB.W requires an even address"
+        .endif
+        .fill word, .count, 0
+    .endstatement
+
+    .statement DS.W word:count
+        .if $ & 1
+            .error "DS.W requires an even address"
+        .endif
+        .fill word, .count, 0
+    .endstatement
+
+    .statement DCB.L word:count
+        .if $ & 1
+            .error "DCB.L requires an even address"
+        .endif
+        .fill long, .count, 0
+    .endstatement
+
+    .statement DS.L word:count
+        .if $ & 1
+            .error "DS.L requires an even address"
+        .endif
+        .fill long, .count, 0
     .endstatement
 .endmodule

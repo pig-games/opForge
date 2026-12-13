@@ -35,8 +35,16 @@ impl From<&str> for SourceAcquisitionError {
     }
 }
 
+type TranslationScope = (
+    String,
+    Option<String>,
+    registry::cpu::CpuFamily,
+    types::source_map::SourceSyntax,
+);
+
 #[derive(Default)]
 pub(crate) struct ActiveSources {
+    translators: HashMap<TranslationScope, Box<dyn registry::registry::SourceTranslator>>,
     processors: HashMap<String, AsmMacroProcessor>,
     // Bundled defaults are scoped to a single adapter dispatch. Never inject
     // them into a module that can later change CPU or source grammar.
@@ -343,10 +351,59 @@ impl AsmLine<'_> {
         )
     }
 
+    /// Discover a source group only after the active CPU and physical profile
+    /// are known. State cannot leak to an include, another module or family.
+    pub(crate) fn translate_source_group(
+        &mut self,
+        line: u32,
+        lines: &[String],
+    ) -> Result<Option<Vec<String>>, &'static str> {
+        let Some(resources) = self.source_resources() else {
+            return Ok(None);
+        };
+        let physical = resources.borrow();
+        let Some((family, adapter)) = self.source_translation(physical.line_syntax(line)) else {
+            return Ok(None);
+        };
+        let Some(origin) = physical.origin(line) else {
+            return Ok(None);
+        };
+        let key = (
+            self.active_sources.current_module.clone(),
+            origin.file.clone(),
+            family,
+            origin.syntax,
+        );
+        let translated = self
+            .active_sources
+            .translators
+            .entry(key)
+            .or_insert_with(adapter.translator)
+            .translate(lines, self.cond_stack.skipping(), &|index| {
+                physical
+                    .origin(line + index as u32)
+                    .is_some_and(|origin| origin.is_continuation())
+            })?;
+        if let Some(rows) = &translated {
+            if rows.is_empty() || rows.len() > lines.len() {
+                return Err("Invalid source translation span");
+            }
+            if (1..rows.len() as u32).any(|i| {
+                physical
+                    .origin(line + i)
+                    .is_none_or(|next| next.file != origin.file || next.syntax != origin.syntax)
+            }) {
+                return Err("A source translation cannot span physical files or syntax profiles");
+            }
+        }
+        Ok(translated)
+    }
+
     pub(crate) fn acquire_include(
         &mut self,
         line: u32,
         filename: &str,
+        require_unique: bool,
     ) -> Result<(PathBuf, Arc<RuntimeSource>), SourceAcquisitionError> {
         let resources = self
             .source_resources()
@@ -374,33 +431,37 @@ impl AsmLine<'_> {
                 .chain(context.allowed_roots.iter().map(|root| root.join(target)))
                 .collect()
         };
-        let path = candidates
-            .iter()
-            .find_map(|candidate| {
-                if !reader.is_file(candidate) {
-                    return None;
-                }
-                let canonical = reader.canonicalize(candidate).ok()?;
-                context
-                    .allowed_roots
+        let mut matches = candidates.iter().filter_map(|candidate| {
+            if !reader.is_file(candidate) {
+                return None;
+            }
+            let canonical = reader.canonicalize(candidate).ok()?;
+            context
+                .allowed_roots
+                .iter()
+                .any(|root| {
+                    reader
+                        .canonicalize(root)
+                        .is_ok_and(|root| canonical.starts_with(root))
+                })
+                .then_some(canonical)
+        });
+        let path = matches.next().ok_or_else(|| {
+            format!(
+                "INCLUDE file not found: {filename} (searched: {})",
+                candidates
                     .iter()
-                    .any(|root| {
-                        reader
-                            .canonicalize(root)
-                            .is_ok_and(|root| canonical.starts_with(root))
-                    })
-                    .then_some(canonical)
-            })
-            .ok_or_else(|| {
-                format!(
-                    "INCLUDE file not found: {filename} (searched: {})",
-                    candidates
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        // A family-translated search must not guess between two owners.
+        if require_unique && matches.any(|candidate| candidate != path) {
+            return Err(
+                format!("Ambiguous INCLUDE search for {filename}: multiple files match").into(),
+            );
+        }
         let root = origin
             .file
             .as_deref()

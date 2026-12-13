@@ -26,8 +26,6 @@ use types::symbol::SymbolVisibility;
 
 use crate::{FsSourceProvider, SourceProvider};
 
-const DEFAULT_MODULE_EXTENSIONS: &[&str] = &["asm", "inc"];
-
 #[derive(Debug, Clone)]
 struct ModuleFileInfo {
     path: PathBuf,
@@ -989,7 +987,6 @@ fn collect_use_directives_with_items_from_processing(
 
 fn collect_source_files(
     root: &Path,
-    extensions: &[&str],
     source_provider: &dyn SourceProvider,
 ) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
@@ -1003,8 +1000,7 @@ fn collect_source_files(
                 continue;
             }
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if extensions
-                .iter()
+            if crate::default_module_extensions()
                 .any(|candidate| candidate.eq_ignore_ascii_case(ext))
             {
                 files.push(path);
@@ -1022,14 +1018,13 @@ fn build_module_index(
 ) -> Result<ModuleIndex, AsmRunError> {
     let mut index = ModuleIndex::default();
     for root in roots {
-        let files = collect_source_files(root, DEFAULT_MODULE_EXTENSIONS, source_provider)
-            .map_err(|err| {
-                AsmRunError::new(
-                    AsmError::new(AsmErrorKind::Io, "Error reading module roots", None),
-                    vec![],
-                    vec![err.to_string()],
-                )
-            })?;
+        let files = collect_source_files(root, source_provider).map_err(|err| {
+            AsmRunError::new(
+                AsmError::new(AsmErrorKind::Io, "Error reading module roots", None),
+                vec![],
+                vec![err.to_string()],
+            )
+        })?;
 
         for path in files {
             let lines = if path == entry_path {

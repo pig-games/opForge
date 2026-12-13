@@ -75,7 +75,10 @@ fn unsupported_extension_reports_the_accepted_extension() {
     fs::write(&input, "nop\n").expect("write input");
     let output = opforge(&["--infile".to_string(), arg(&input)]);
     let rendered = assert_failed_with_output(&output);
-    assert!(rendered.contains("source extensions: .asm"), "{rendered}");
+    assert!(
+        rendered.contains("source extensions: .asm, .s"),
+        "{rendered}"
+    );
 }
 
 #[test]

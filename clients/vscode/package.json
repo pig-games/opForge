@@ -25,6 +25,8 @@
           "opforge"
         ],
         "extensions": [
+          ".s",
+          ".i",
           ".asm",
           ".inc"
         ]

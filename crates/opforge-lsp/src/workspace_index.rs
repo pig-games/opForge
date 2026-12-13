@@ -326,7 +326,9 @@ impl WorkspaceIndex {
         let scope = current_doc.map_or_else(String::new, |doc| {
             crate::lsp::document_state::scope_path_at_line(doc, request_line)
         });
-        let module = scope.split(" / ").find_map(|part| part.strip_prefix("module:"));
+        let module = scope
+            .split(" / ")
+            .find_map(|part| part.strip_prefix("module:"));
 
         for import in imports {
             if import.owner_module.as_deref() != module {
@@ -680,9 +682,8 @@ fn is_source_file(path: &Path) -> bool {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    matches!(ext.as_str(), "asm" | "inc")
+        .unwrap_or_default();
+    libopforge::io::default_module_extensions().any(|candidate| candidate.eq_ignore_ascii_case(ext))
 }
 
 fn should_skip_workspace_dir(name: &str) -> bool {
@@ -1018,13 +1019,11 @@ pub fn resolve_module_target(word: &str, config: &LspConfig, current_uri: &str) 
     let registry = default_asm_registry();
 
     for base in &candidates {
-        let asm = base.join(format!("{word}.asm"));
-        let inc = base.join(format!("{word}.inc"));
-        if asm.exists() {
-            results.push(asm);
-        }
-        if inc.exists() {
-            results.push(inc);
+        for extension in libopforge::io::default_module_extensions() {
+            let path = base.join(format!("{word}.{extension}"));
+            if path.is_file() {
+                results.push(path);
+            }
         }
     }
 

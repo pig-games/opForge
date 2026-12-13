@@ -61,6 +61,18 @@ use vm::vm_opasm::{
     HierarchyExecutionModel, ListingWriter,
 };
 
+/// CLI entry defaults. Explicit extension lists replace the corresponding default.
+pub const DEFAULT_ASM_EXTENSIONS: &[&str] = &["asm", "s"];
+pub const DEFAULT_INC_EXTENSIONS: &[&str] = &["inc", "i"];
+
+/// Module discovery uses both sets independently of CLI entry restrictions.
+pub fn default_module_extensions() -> impl Iterator<Item = &'static str> {
+    DEFAULT_ASM_EXTENSIONS
+        .iter()
+        .chain(DEFAULT_INC_EXTENSIONS)
+        .copied()
+}
+
 pub use io::{
     FsOutputSink, FsSourceProvider, MemoryOutputSink, MemorySourceProvider, OutputSink,
     SourceProvider,

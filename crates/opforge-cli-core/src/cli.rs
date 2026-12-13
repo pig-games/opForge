@@ -416,7 +416,7 @@ pub struct Cli {
         long = "infile",
         value_name = "FILE|FOLDER",
         action = ArgAction::Append,
-        long_help = "Input assembly file or folder (repeatable). Files must end with .asm. Folder inputs must contain exactly one main.* root module. Use . for the current folder; omitted input defaults to ."
+        long_help = "Input assembly file or folder (repeatable). By default, files end in .s or .asm and folders contain exactly one main.s, main.asm, main.i or main.inc. Omitted input selects the current folder."
     )]
     pub infiles: Vec<PathBuf>,
     #[arg(
@@ -459,14 +459,14 @@ pub struct Cli {
         long = "input-asm-ext",
         value_name = "EXT",
         action = ArgAction::Append,
-        long_help = "Additional accepted source-file extension for direct file inputs (repeatable). Defaults to asm."
+        long_help = "Set accepted assembly extensions (repeatable). Replaces the defaults asm and s."
     )]
     pub input_asm_exts: Vec<String>,
     #[arg(
         long = "input-inc-ext",
         value_name = "EXT",
         action = ArgAction::Append,
-        long_help = "Additional accepted root-module extension for folder inputs (repeatable). Defaults to inc."
+        long_help = "Set accepted include extensions for folder inputs (repeatable). Replaces the defaults inc and i."
     )]
     pub input_inc_exts: Vec<String>,
 }
@@ -1180,8 +1180,16 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     };
 
     let input_extensions = InputExtensionPolicy {
-        asm_exts: normalize_extension_list(&effective_asm_exts, &["asm"], "--input-asm-ext")?,
-        inc_exts: normalize_extension_list(&effective_inc_exts, &["inc"], "--input-inc-ext")?,
+        asm_exts: normalize_extension_list(
+            &effective_asm_exts,
+            engine::DEFAULT_ASM_EXTENSIONS,
+            "--input-asm-ext",
+        )?,
+        inc_exts: normalize_extension_list(
+            &effective_inc_exts,
+            engine::DEFAULT_INC_EXTENSIONS,
+            "--input-inc-ext",
+        )?,
     };
 
     let input_paths = if !cli.infiles.is_empty() {
@@ -1616,8 +1624,14 @@ mod tests {
 
     fn default_input_extensions() -> InputExtensionPolicy {
         InputExtensionPolicy {
-            asm_exts: vec!["asm".to_string()],
-            inc_exts: vec!["inc".to_string()],
+            asm_exts: engine::DEFAULT_ASM_EXTENSIONS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            inc_exts: engine::DEFAULT_INC_EXTENSIONS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         }
     }
 
@@ -2317,7 +2331,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "Input file must use one of these source extensions: .asm"
+            "Input file must use one of these source extensions: .asm, .s"
         );
     }
 
@@ -2432,6 +2446,21 @@ mod tests {
             input_base_from_path(&dir, &ext_policy).expect("resolve custom root module");
         assert_eq!(PathBuf::from(asm_name), main_path);
         assert_eq!(base, dir.file_name().unwrap().to_string_lossy());
+    }
+
+    #[test]
+    fn formatter_discovers_short_module_and_include_extensions() {
+        let dir = create_temp_dir("short-formatter");
+        let root = dir.join("main.s");
+        let module = dir.join("math.i");
+        fs::write(&root, ".module main\n.use math\n.endmodule\n").unwrap();
+        fs::write(&module, ".module math\n.endmodule\n").unwrap();
+        let config = formatter_test_cli_config(vec![dir.clone()], dir);
+        let files = resolve_formatter_project_paths(&config).unwrap();
+        assert!(
+            files.contains(&root) && files.contains(&module),
+            "{files:?}"
+        );
     }
 
     #[test]

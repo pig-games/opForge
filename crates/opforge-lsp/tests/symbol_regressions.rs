@@ -85,6 +85,31 @@ fn starts_and_text(edits: &Value) -> Vec<(Value, &str)> {
 }
 
 #[test]
+fn short_extension_modules_are_indexed_without_opening_them() {
+    let workspace = Workspace::new();
+    let main = workspace.file(
+        "main.s",
+        ".module main\n.use math (value)\n.use tables (count)\n.byte value,count\n.endmodule\n",
+    );
+    let math = workspace.file("math.i", ".module math\n.pub\nvalue = 42\n.endmodule\n");
+    let tables = workspace.file("tables.S", ".module tables\n.pub\ncount = 3\n.endmodule\n");
+    let mut client = workspace.client();
+    let uri = open(&mut client, &main);
+    for (column, target) in [(7, math), (13, tables)] {
+        let definitions = client.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri}, "position": start(3, column)}),
+        );
+        assert_eq!(
+            definitions[0]["uri"],
+            path_to_file_uri(&target),
+            "{definitions}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
 fn nested_template_definitions_references_and_rename_share_call_resolution() {
     let workspace = Workspace::new();
     let path = workspace.file(

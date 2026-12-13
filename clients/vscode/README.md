@@ -2,6 +2,9 @@
 
 This folder contains a reference VS Code client for the `opforge-lsp` server.
 
+The client recognizes `.s` and `.asm` sources and `.i` and `.inc` includes.
+Use `opforgeLsp.defaultSyntax` to match the build regardless of extension.
+
 ## Development
 
 1. Build the server:

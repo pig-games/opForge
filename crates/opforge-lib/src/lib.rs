@@ -93,8 +93,8 @@ pub mod diagnostics {
 /// or assembly execution semantics.
 pub mod io {
     pub use ::engine::{
-        FsOutputSink, FsSourceProvider, MemoryOutputSink, MemorySourceProvider, OutputSink,
-        SourceProvider,
+        default_module_extensions, FsOutputSink, FsSourceProvider, MemoryOutputSink,
+        MemorySourceProvider, OutputSink, SourceProvider,
     };
 }
 

@@ -8,6 +8,7 @@ import {
   TransportKind,
 } from "vscode-languageclient/node";
 
+const SOURCE_GLOB = "**/*.{s,i,asm,inc,S,I,ASM,INC}";
 const OUTPUT_CHANNEL_NAME = "opforge-lsp-debug";
 
 let client: LanguageClient | undefined;
@@ -94,17 +95,15 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
     documentSelector: [
       { scheme: "file", language: "opforge" },
       { scheme: "file", language: "asm" },
-      { scheme: "file", pattern: "**/*.asm" },
-      { scheme: "file", pattern: "**/*.inc" },
+      { scheme: "file", pattern: SOURCE_GLOB },
       { scheme: "untitled", language: "opforge" },
       { scheme: "untitled", language: "asm" },
-      { scheme: "untitled", pattern: "**/*.asm" },
-      { scheme: "untitled", pattern: "**/*.inc" },
+      { scheme: "untitled", pattern: SOURCE_GLOB },
     ],
     initializationOptions,
     synchronize: {
       configurationSection: "opforgeLsp",
-      fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{asm,inc}"),
+      fileEvents: vscode.workspace.createFileSystemWatcher(SOURCE_GLOB),
     },
     outputChannel,
     traceOutputChannel: outputChannel,
@@ -269,5 +268,5 @@ function logDocumentEvent(
 
 function isTrackedDocument(document: vscode.TextDocument): boolean {
   const pathLower = document.uri.fsPath.toLowerCase();
-  return pathLower.endsWith(".asm") || pathLower.endsWith(".inc");
+  return [".s", ".i", ".asm", ".inc"].includes(path.extname(pathLower));
 }

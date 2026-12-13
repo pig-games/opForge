@@ -48,8 +48,11 @@ if [[ ! -f "${config_path}" ]]; then
   exit 1
 fi
 
+# This tree has generated .i tables and partial source fragments. Keep the
+# project's established include scope and format the private routines below.
 args=(
   --cpu 68020
+  --input-inc-ext inc
   -M native/motorola68000/amigaos
   -I native/motorola68000/amigaos
   -I native/motorola68000/amigaos/debug
@@ -68,10 +71,7 @@ args=(
 printf '==> Run native Motorola 68000 formatter gate (%s)\n' "${mode#--fmt-}"
 cargo run -p cli --bin opforge -- "${args[@]}"
 
-# The project's normal formatter discovery selects .asm module sources. Keep
-# private symbol routines covered as explicit .i inputs, without
-# changing the source-extension policy for module discovery.
-scope_args=(--cpu 68020 --input-asm-ext i "${mode}" --fmt-config "${config_path}")
+scope_args=(--cpu 68020 --input-asm-ext i --input-inc-ext inc "${mode}" --fmt-config "${config_path}")
 for facet in native/motorola68000/amigaos/assembler/symbols/scope_*.i \
              native/motorola68000/amigaos/assembler/symbols/import_routes.i; do
   scope_args+=(-i "${facet}")

@@ -14,12 +14,12 @@ fn set_word(bytes: &mut [u8], offset: usize, value: u16) {
 
 // One dependency/import, scalar ID0, fragment address ID1, typed list ID2,
 // member ID5, binding ID1 and public empty macro ID7. Names276..286,
-// value arena288..312, data312..552. OFMC header+definition is240 bytes;
-// its body/default/text/plan/root regions are empty at capsule offset240.
+// value arena288..312, data312..560. OFMC header+definition is248 bytes;
+// its body/default/text/plan/root regions are empty at capsule offset248.
 fn fixture() -> Vec<u8> {
     let mut bytes = words(&[
         0x4f464d41,
-        552,
+        560,
         1,
         92,
         1,
@@ -40,7 +40,7 @@ fn fixture() -> Vec<u8> {
         288,
         24,
         312,
-        240,
+        248,
         276,
         5,
         0,
@@ -81,7 +81,7 @@ fn fixture() -> Vec<u8> {
         0,
         0,
         0,
-        240,
+        248,
         1,
         0,
         0,
@@ -91,22 +91,22 @@ fn fixture() -> Vec<u8> {
     bytes.extend(b"a.ofmSALMT\0\0");
     bytes.extend(words(&[3, 1, 9, 0, 0, 0]));
     bytes.extend(words(&[
-        0x4f464d43, 240, 52, 240, 0, 240, 0, 240, 0, 240, 0, 240, 0,
+        0x4f464d43, 248, 52, 248, 0, 248, 0, 248, 0, 248, 0, 248, 0,
     ]));
-    let mut definition = vec![0; 188];
+    let mut definition = vec![0; 196];
     set_word(&mut definition, 0, 1);
     set_word(&mut definition, 172, 1);
     bytes.extend(definition);
-    assert_eq!(bytes.len(), 552);
+    assert_eq!(bytes.len(), 560);
     bytes
 }
 
 // OFMK header28, row36, opaque plan16, keyword1, pad1. No PRVM validity claimed.
 fn statement_fixture() -> Vec<u8> {
     let mut bytes = fixture();
-    set(&mut bytes, 4, 634);
-    set(&mut bytes, 88, 322);
-    set(&mut bytes, 260, 240);
+    set(&mut bytes, 4, 642);
+    set(&mut bytes, 88, 330);
+    set(&mut bytes, 260, 248);
     set(&mut bytes, 264, 82);
     set_word(&mut bytes, 536, 2);
     let mut statement = words(&[0x4f464d4b, 82, 28, 64, 16, 80, 1]);
@@ -118,7 +118,7 @@ fn statement_fixture() -> Vec<u8> {
     statement.extend(words(&[16, 0, 0, 0]));
     statement.extend(b"K\0");
     bytes.extend(statement);
-    assert_eq!(bytes.len(), 634);
+    assert_eq!(bytes.len(), 642);
     bytes
 }
 
@@ -169,7 +169,7 @@ fn one_flat_directory_preserves_value_template_and_namespace_domains() {
         (template.name, template.entity, template.visibility),
         (1, 7, 1)
     );
-    assert_eq!(template.capsule, &bytes[312..552]);
+    assert_eq!(template.capsule, &bytes[312..560]);
     assert!(template.statement.is_none());
     // Public template/value origins share the same dependency directory.
     let mut forwarded = bytes.clone();
@@ -328,17 +328,19 @@ fn binding_names_identity_facets_and_dependency_origins_reject() {
 fn template_rows_and_closed_capsule_envelopes_reject() {
     reject_fields(&[
         (248, 1),
-        (252, 239),
+        (252, 247),
         (256, 2),
         (260, 1),
         (268, 65536),
         (272, 2),
         (312, 0),
         (320, 0),
-        (324, 239),
+        (324, 247),
         (328, 1),
         (360, u32::MAX),
         (548, 1),
+        (552, 1),
+        (556, 1),
     ]);
     let mut bytes = fixture();
     set_word(&mut bytes, 538, 10);
@@ -360,7 +362,7 @@ fn optional_statement_region_is_bounded_without_executing_its_plan() {
             .len(),
         82
     );
-    for (offset, value) in [(552, 0), (568, u32::MAX), (576, u32::MAX), (600, 1)] {
+    for (offset, value) in [(560, 0), (576, u32::MAX), (584, u32::MAX), (608, 1)] {
         let mut bytes = statement_fixture();
         set(&mut bytes, offset, value);
         assert!(
@@ -369,7 +371,7 @@ fn optional_statement_region_is_bounded_without_executing_its_plan() {
         );
     }
     let mut bytes = statement_fixture();
-    bytes[633] = 1;
+    bytes[641] = 1;
     assert!(Interface::read(&bytes).is_err());
 }
 
@@ -389,4 +391,29 @@ fn old_nested_container_prefixes_are_not_decoded() {
         0,
     ]);
     assert!(Interface::read(&old).is_err());
+}
+
+#[test]
+fn template_list_metadata_requires_a_final_parameter_and_one_kind() {
+    let mut bytes = fixture();
+    set_word(&mut bytes, 538, 2);
+    set(&mut bytes, 552, 2);
+    assert!(Interface::read(&bytes).is_ok());
+    set(&mut bytes, 552, 1);
+    assert!(Interface::read(&bytes).is_err());
+    set(&mut bytes, 556, 1);
+    set(&mut bytes, 552, 2);
+    assert!(Interface::read(&bytes).is_err());
+    set(&mut bytes, 552, 0);
+    assert!(Interface::read(&bytes).is_ok());
+    set(&mut bytes, 556, 5);
+    assert!(Interface::read(&bytes).is_err());
+
+    let mut bytes = statement_fixture();
+    set_word(&mut bytes, 588 + 34, 4);
+    assert!(Interface::read(&bytes).is_err());
+    set_word(&mut bytes, 588 + 6, 1);
+    assert!(Interface::read(&bytes).is_ok());
+    set_word(&mut bytes, 588 + 34, 5);
+    assert!(Interface::read(&bytes).is_err());
 }

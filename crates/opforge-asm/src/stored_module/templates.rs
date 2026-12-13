@@ -203,7 +203,7 @@ fn word(bytes: &[u8], offset: usize) -> Result<u32, Error> {
 // Structural OFMC envelope only: plans and packed tokens remain uninterpreted.
 fn closed_template(bytes: &[u8]) -> Result<(u32, u32), Error> {
     const HEADER: usize = 52;
-    const DEFINITION: usize = 188;
+    const DEFINITION: usize = 196;
     region(bytes, 0, HEADER + DEFINITION)?;
     if read_u32(bytes, 0)? != 0x4f464d43
         || read_u32(bytes, 4)? as usize != bytes.len()
@@ -214,8 +214,13 @@ fn closed_template(bytes: &[u8]) -> Result<(u32, u32), Error> {
     let definition = region(bytes, HEADER, DEFINITION)?;
     let kind = word(definition, 172)?;
     let count = word(definition, 174)? as usize;
+    let body = read_u32(definition, 188)? as usize;
+    let data = read_u32(definition, 192)?;
     if kind > 2
         || count > 9
+        || (body != 0 && body != count)
+        || data > 4
+        || (data != 0 && (body != 0 || count == 0))
         || read_u32(definition, 184)? != 0
         || read_u32(definition, 164)? != 0
         || read_u32(definition, 168)? != read_u32(bytes, 16)?
@@ -297,7 +302,8 @@ fn statement_envelope(bytes: &[u8]) -> Result<(), Error> {
         || read_u32(row, 16)? as usize != keyword_bytes
         || read_u32(row, 20)? != 0
         || read_u32(row, 12)? != 0
-        || word(row, 34)? != 0
+        || word(row, 34)? > 4
+        || (word(row, 34)? != 0 && word(row, 6)? == 0)
         || word(row, 10)? > 1
         || word(row, 6)? > 9
         || word(row, 4)? == 0

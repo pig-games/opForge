@@ -53,11 +53,59 @@ fn absolute_32_bit_references_preserve_exact_names_addends_and_offsets() {
     ));
     let mot = src.replace(".extern", " XREF");
     assert_eq!(build(&mot, "mot", OBJECT).unwrap(), unit);
-    // Checked data lists need a scalar for the range guard. An unresolved
-    // external must never get through the guard with a placeholder value.
-    assert!(build(&mot.replace(".long", "DC.L"), "mot", OBJECT).is_err());
+    assert_eq!(
+        build(&mot.replace(".long", "DC.L"), "mot", OBJECT).unwrap(),
+        unit
+    );
+    let alias = format!(
+        ".use compat.mot (DC.L as PTR)\n{}",
+        mot.replace(".long", "PTR")
+    );
+    assert_eq!(build(&alias, "mot", OBJECT).unwrap(), unit);
     let output = format!("{src}.output \"unit.o\",format=hunk-object\n");
     assert_eq!(build(&output, "opforge", &[]).unwrap(), unit);
+}
+
+#[test]
+fn checked_data_keeps_each_relocation_and_rejects_bad_addends() {
+    let source = ".extern _Ptr\nstart: .long _Ptr+4,4+_Ptr,_Ptr-4,end,start,$ffffffff\nend: rts\n";
+    let fields = "_Ptr+4,4+_Ptr,_Ptr-4,end,start,$ffffffff";
+    let expected = build(source, "opforge", OBJECT).unwrap();
+    let checked = source.replace(fields, &format!(".checked({fields})"));
+    assert_eq!(build(&checked, "opforge", OBJECT).unwrap(), expected);
+    let template = format!(
+        ".statement PTRS List<expr>:items\n .long .checked(.items)\n.endstatement\n{}",
+        source.replace(".long", "PTRS")
+    );
+    assert_eq!(build(&template, "opforge", OBJECT).unwrap(), expected);
+    for invalid in [
+        ".long .checked(_Ptr+4294967296)",
+        ".long .checked(_Ptr-2147483649)",
+        ".long .checked(_Ptr+_Ptr)",
+        ".long .checked(-_Ptr)",
+        ".long .checked(42,_Ptr*2)",
+        ".long .checked(_Typo)",
+        ".word .checked(_Ptr)",
+        ".byte .checked(_Ptr)",
+        ".if .checked(_Ptr)\n nop\n .endif",
+        ".long .checked(1),2",
+        ".long .checked()",
+        ".long .checked(\"abc\")",
+    ] {
+        let input = format!(".extern _Ptr\n {invalid}\n rts\n");
+        assert!(build(&input, "opforge", OBJECT).is_err(), "{invalid}");
+    }
+    for invalid in [
+        "DC.L _Ptr+4294967295+1",
+        "DC.L _Ptr-2147483648-1",
+        "DC.W _Ptr",
+        "DC.B _Ptr",
+        "DC.L _Ptr+_Ptr",
+        "DC.L _Ptr,missing",
+    ] {
+        let input = format!(" XREF _Ptr\n {invalid}\n rts\n");
+        assert!(build(&input, "mot", OBJECT).is_err(), "{invalid}");
+    }
 }
 
 #[test]
@@ -147,7 +195,17 @@ fn imports_never_escape_into_final_artifacts_or_scalar_uses() {
 fn xref_and_alias_require_valid_names_and_bindings() {
     for statement in [
         " XREF 1",
-        " XREF _A,_B",
+        " XREF _A,,_B",
+        " XREF _A,",
+        " XREF _A,_a",
+        " XREF _A _B",
+        " XREF _A,_B+1",
+        " XREF _A,_B.foo",
+        " XDEF _A,_A",
+        " XDEF _A,_B+1",
+        ".use compat.mot (XREF as Ref)\n Ref _A,1",
+        ".use compat.mot (XREF as Ref)\n Ref _A,_B.foo",
+        ".use compat.mot (XDEF as Def)\n Def _A,_A",
         " XREF _A+1",
         "here: XREF _A",
         "_A EQU 1\n XREF _A",
@@ -163,5 +221,24 @@ fn xref_and_alias_require_valid_names_and_bindings() {
             build(&format!("{statement}\n .byte 0\n"), "mot", OBJECT).is_err(),
             "{statement}"
         );
+    }
+}
+
+#[test]
+fn linkage_lists_match_individual_declarations_and_preserve_alias_checks() {
+    // Apollo vasm 2.0g -m68080 -m68881 -opt-speed -Fhunk -kick1hunks -nosym
+    // emits all names, including when blanks or tabs surround commas.
+    let code = "_First:\n .long _Ext1\n_Second:\n .long _Ext2\n_Third:\n .long _Ext3\n";
+    let single = format!(
+        " .export _First\n .export _Second\n .export _Third\n .extern _Ext1\n .extern _Ext2\n .extern _Ext3\n{code}"
+    );
+    let expected = build(&single, "opforge", OBJECT).unwrap();
+    for (imports, export, import) in [
+        ("", "XDEF", "XREF"),
+        (".use compat.mot (XDEF as EX, XREF as Ref)", "EX", "Ref"),
+        (".use compat.mot as m", "m.XDEF", "m.XREF"),
+    ] {
+        let source = format!("{imports}\n {export} _First , _Second,\t_Third ; public\n {import} _Ext1,_Ext2, _Ext3\n{code}");
+        assert_eq!(build(&source, "mot", OBJECT).unwrap(), expected, "{source}");
     }
 }

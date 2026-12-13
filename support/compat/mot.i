@@ -4,12 +4,16 @@
 .syntax opforge
 .module compat.mot
     .pub
-    .statement XREF ident:name
-        .extern .name, allow_absolute
+    .statement XREF List<ident>:names
+        .for name in .names
+            .extern .name, allow_absolute
+        .endfor
     .endstatement
 
-    .statement XDEF ident:name
-        .export .name
+    .statement XDEF List<ident>:names
+        .for name in .names
+            .export .name
+        .endfor
     .endstatement
 
     .statement INCLUDE str:path
@@ -128,21 +132,21 @@ SOFFSET := SOFFSET+.amount
     .endstatement
 
     .statement DC.B List<expr>:values
-        .byte .values
+        .byte .checked(.values)
     .endstatement
 
     .statement DC.W List<expr>:values
         .if $ & 1
             .error "DC.W requires an even address"
         .endif
-        .word .values
+        .word .checked(.values)
     .endstatement
 
     .statement DC.L List<expr>:values
         .if $ & 1
             .error "DC.L requires an even address"
         .endif
-        .long .values
+        .long .checked(.values)
     .endstatement
 
     .statement DCB.W word:count "," word:value

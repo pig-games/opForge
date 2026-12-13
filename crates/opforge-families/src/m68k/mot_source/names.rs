@@ -119,7 +119,10 @@ impl Equates {
                     continue;
                 }
                 let key = name.to_ascii_uppercase();
-                if !allowed && (key.starts_with("__MOT_EQU_") || key.starts_with("__MOT_CALL_")) {
+                if !allowed
+                    && (key.starts_with("__MOT_EQU_")
+                        || opcore::macro_processor::TemplateInvocation::contains_identifier(&key))
+                {
                     return Err("Generated names are private to the Motorola source adapter");
                 }
                 self.used

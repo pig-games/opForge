@@ -186,7 +186,7 @@ fn implicit_guarded_forms_keep_alignment_and_label_checks() {
         (" .byte 1\n DS.L 3\n", "even address"),
         (" DCB.B 1,256\n", "DCB.B requires"),
         (" XDEF 42\n", "XDEF requires"),
-        (" XDEF X,Y\n", "XDEF requires"),
+        (" XDEF X,,Y\n", "XDEF requires"),
         ("label: XDEF Test\n", "XDEF requires"),
     ] {
         let message = build(source, "", MOT).unwrap_err();

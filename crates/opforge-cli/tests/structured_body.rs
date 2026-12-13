@@ -581,3 +581,94 @@ fn source_warnings_respect_cli_policy_and_malformed_messages_are_errors() {
         );
     }
 }
+
+#[test]
+fn identifier_lists_bind_names_for_statements_macros_and_segments() {
+    let source = r#"
+.statement ROW byte:tag "," List<ident>:names
+    .byte .tag
+    .for entry in .names
+        .byte .entry, .tag
+    .endfor
+.endstatement
+Emit .segment List<ident> names
+    .for key in .names ; preserve spelling before values exist
+        .byte ".key",0
+    .endfor
+.endsegment
+Send .macro List<ident> fields
+    ROW 7, .fields
+    .for field in .fields
+        .byte .field
+    .endfor
+.endmacro
+    .Send Left, MixedCase, Right
+    .Emit names=Left, MixedCase, Right
+Left .const 1
+MixedCase .const 3
+Right .const 4
+"#;
+    assert_eq!(
+        assemble(source),
+        b"\x07\x01\x07\x03\x07\x04\x07\x01\x03\x04Left\0MixedCase\0Right\0"
+    );
+}
+
+#[test]
+fn identifier_lists_reject_non_identifiers_and_ambiguous_loops() {
+    for values in [
+        "", "42", "X,Y+2", "X,,Y", "X,", "X,\"Y\"", "X,(Y)", "{X,Y}", "X Y",
+    ] {
+        for template in [
+            ".statement SEND List<ident>:names\n .byte 1\n.endstatement\n SEND",
+            "Send .macro List<ident> names\n .byte 1\n.endmacro\n .Send",
+            "Send .segment List<ident> names\n .byte 1\n.endsegment\n .Send",
+        ] {
+            let (_, result) = run_assembler(&format!("{template} {values}\n"));
+            assert!(!result.status.success(), "{template} {values}");
+        }
+    }
+    for body in [
+        " .for names in .names\n .byte 1\n .endfor",
+        " .for id in .names\n .byte 1\n .endfor extra",
+        " .for id in .names\n .byte 1",
+        " .for id in .names\n .for child in .names\n .byte 1\n .endfor\n .endfor",
+    ] {
+        let (_, result) = run_assembler(&format!(
+            "Send .macro List<ident> names\n{body}\n.endmacro\n .Send One,Two\n"
+        ));
+        assert!(!result.status.success(), "{body}");
+    }
+}
+
+#[test]
+fn identifier_lists_keep_definition_sites_and_ordinary_numeric_loops() {
+    let source = r#".statement REPORT List<ident>:names
+    .for entry in .names
+        .warning ".entry"
+        .for 2
+            .byte .entry
+        .endfor
+    .endfor ; still the lexical loop
+    .warning "done"
+.endstatement
+    REPORT Foo, Bar
+Foo .const 3
+Bar .const 4
+"#;
+    let (dir, output) = run_with_options(source, &["--no-env", "--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    let rows = serde_json::Deserializer::from_slice(&output.stderr)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for (row, (line, name)) in rows.iter().zip([(3, "Foo"), (3, "Bar"), (8, "done")]) {
+        assert_eq!(row["line"], line);
+        assert_eq!(row["message"], name);
+    }
+    assert_eq!(
+        fs::read(dir.path().join("output.bin")).unwrap(),
+        [3, 3, 4, 4]
+    );
+}

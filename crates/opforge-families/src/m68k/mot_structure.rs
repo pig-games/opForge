@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 const OPERAND: &str = "MOT structural directives require an unlabelled scalar expression using decimal/$hex literals, plain symbols, parentheses and + or -";
-const MACRO: &str = "MOT MACRO requires a plain name, no named parameters, and only positional \\1 through \\9 substitutions; advanced macro syntax requires manual migration";
+const MACRO: &str = "MOT MACRO requires a plain name, no named parameters, positional \\1 through \\9 and \\@ in identifiers; advanced macro syntax requires manual migration";
 
 #[derive(Clone, Copy)]
 enum Group {
@@ -16,39 +16,11 @@ pub(super) struct Structure {
     groups: Vec<Group>,
     // vasm macro names are case-sensitive, even though directives are not.
     macros: Arc<HashMap<String, String>>,
-    unique: Arc<std::collections::HashSet<String>>,
-    sequence: u64,
 }
 
 impl Structure {
     pub(super) fn capturing(&self) -> bool {
         !self.groups.is_empty()
-    }
-
-    /// Reserve a hidden positional parameter only on segments that need a
-    /// per-invocation identifier. Their original spelling cannot invoke the
-    /// implementation directly and accidentally shift an argument.
-    pub(super) fn finish_group(&mut self, rows: &mut [String]) -> Result<(), &'static str> {
-        if !rows.iter().any(|row| row.contains("\\@")) {
-            return Ok(());
-        }
-        let name = rows[0]
-            .strip_prefix("__mot_macro_")
-            .and_then(|s| s.strip_suffix(" .segment"))
-            .ok_or(MACRO)?
-            .to_owned();
-        Arc::make_mut(&mut self.unique).insert(name.clone());
-        rows[0] = format!("__mot_unique_{name} .segment");
-        for row in &mut rows[1..] {
-            if row.contains(".9") {
-                return Err("A macro using \\@ accepts at most eight positional arguments");
-            }
-            for n in (1..=8).rev() {
-                *row = row.replace(&format!(".{n}"), &format!(".{}", n + 1));
-            }
-            *row = row.replace("\\@", ".1");
-        }
-        Ok(())
     }
 
     pub(super) fn translate(&mut self, line: &str) -> Result<Option<String>, &'static str> {
@@ -201,22 +173,7 @@ impl Structure {
                 {
                     return Err(MACRO);
                 }
-                if self.unique.contains(first) {
-                    if opcore::macro_processor::split_macro_arguments(rest).len() > 8 {
-                        return Err(MACRO);
-                    }
-                    if self.capturing() {
-                        return Err("A macro using \\@ cannot be bound once for a repeated body");
-                    }
-                    self.sequence += 1;
-                    let comma = if rest.is_empty() { "" } else { "," };
-                    format!(
-                        ".__mot_unique_{first} __mot_call_{}_{comma}{rest}",
-                        self.sequence
-                    )
-                } else {
-                    format!(".__mot_macro_{first} {rest}")
-                }
+                format!(".__mot_macro_{first} {rest}")
             }
             _ => return Ok(substituted),
         };
@@ -381,7 +338,7 @@ fn positional(line: &str) -> Result<Option<String>, &'static str> {
                             .peek()
                             .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')) =>
             {
-                out.push_str("\\@");
+                out.push_str(".unique()");
             }
             // Only unsuffixed macro calls are recognized by this profile.
             Some('0')

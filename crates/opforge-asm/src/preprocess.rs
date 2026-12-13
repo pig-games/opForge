@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use opcore::macro_processor::{
-    substitute_macro_line_with_named_args, CompileTimeVisibility, MacroError, MacroExports,
-    MacroProcessor, NativeStatementExport, StatementSupportHooks,
+    CompileTimeVisibility, MacroError, MacroExports, MacroProcessor, NativeStatementExport,
+    StatementSupportHooks, TemplateInvocation,
 };
 use opcore::parser::{StatementCaptureText, StatementSignature};
 use opcore::text_utils::to_upper;
@@ -71,12 +71,12 @@ impl AsmMacroProcessor {
     }
 
     pub(crate) fn expand_output_prepare(
-        &self,
+        &mut self,
         source: &str,
         line: u32,
         origin: types::source_map::SourceOrigin,
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
-        crate::output_prepare::expand(source, line, origin, &self.inner)
+        crate::output_prepare::expand(source, line, origin, &mut self.inner)
     }
 
     pub(crate) fn for_source_execution(max_depth: usize) -> Self {
@@ -182,9 +182,15 @@ impl AsmMacroProcessor {
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
         validator: Option<opcore::macro_processor::StatementValidator>,
+        caller: Option<&mut Self>,
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), AsmMacroError> {
         clear_preprocess_runtime_processing_traces();
-        let result = self.inner.expand_active_lines(lines, origins, validator);
+        let result = self.inner.expand_active_lines(
+            lines,
+            origins,
+            validator,
+            caller.map(|owner| &mut owner.inner),
+        );
         self.runtime_processing_traces
             .extend(take_preprocess_runtime_processing_traces());
         result
@@ -276,42 +282,25 @@ fn asm_expand_statement_invocation(
     {
         return Err(error(REQUIRES_ADAPTER));
     }
-    let call = validator.map(|validator| {
-        (
-            validator,
-            opcore::macro_processor::SourceStatement {
-                code,
-                keyword: invocation.keyword.clone(),
-                declared_keyword: definition.declared_keyword(),
-                labelled: invocation.label.is_some(),
-                profile_bound: definition.required_syntax().is_some(),
-                reviewed_library: definition.reviewed_library(),
-            },
-        )
-    });
-    if let Some((validator, call)) = &call {
-        (validator.check)(call.clone()).map_err(error)?;
+    if let Some(validator) = validator {
+        (validator.check)(opcore::macro_processor::SourceStatement {
+            code,
+            keyword: invocation.keyword.clone(),
+            declared_keyword: definition.declared_keyword(),
+            labelled: invocation.label.is_some(),
+            profile_bound: definition.required_syntax().is_some(),
+            reviewed_library: definition.reviewed_library(),
+        })
+        .map_err(error)?;
     }
-    let mut expanded = substitute_statement(definition, invocation);
-    let mut origins = std::borrow::Cow::Borrowed(definition.body_origins());
-    if let Some((validator, call)) = call.filter(|(_, call)| call.reviewed_library) {
-        let checked_source = call.profile_bound;
-        (validator.rewrite_expansion)(call, &mut expanded);
-        if checked_source {
-            for (index, row) in expanded.iter().enumerate() {
-                if opcore::preprocess::caller_path_wrapper(row).is_some() {
-                    if let Some(origin) = origins.to_mut().get_mut(index) {
-                        origin.allow_include_fallback = true;
-                    }
+    let (expanded, mut origins) =
+        substitute_statement(definition, invocation, processor.next_invocation())?;
+    if definition.reviewed_library() && definition.required_syntax().is_some() {
+        for (index, row) in expanded.iter().enumerate() {
+            if opcore::preprocess::caller_path_wrapper(row).is_some() {
+                if let Some(origin) = origins.to_mut().get_mut(index) {
+                    origin.allow_include_fallback = true;
                 }
-            }
-        }
-        // Additional checks belong to the reviewed row which produced them.
-        // Keep its grammar and file identity through execution and preview.
-        if expanded.len() > origins.len() {
-            if let Some(mut last) = origins.last().cloned() {
-                last.mark_continuation();
-                origins.to_mut().resize(expanded.len(), last);
             }
         }
     }
@@ -340,25 +329,18 @@ fn select_statement(
 fn substitute_statement(
     definition: &NativeStatementExport,
     invocation: vm::statement_invocation_source::Invocation,
-) -> Vec<String> {
+    id: TemplateInvocation,
+) -> Result<opcore::macro_processor::TemplateBody<'_>, MacroError> {
     let captures = invocation.captures;
     let label = invocation.label;
     let (positional, named, full_list) = build_statement_args(&captures);
-    let mut expanded = Vec::new();
-    for line in definition.body() {
-        expanded.push(substitute_macro_line_with_named_args(
-            line,
-            &positional,
-            &named,
-            &full_list,
-        ));
-    }
+    let (mut expanded, origins) = id.substitute_body(definition, positional, named, full_list)?;
 
     if let Some(label) = &label {
         attach_label_to_expansion(label, &mut expanded);
     }
 
-    expanded
+    Ok((expanded, origins))
 }
 
 fn build_statement_args(

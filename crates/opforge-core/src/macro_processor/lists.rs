@@ -4,6 +4,7 @@
 use super::{macro_processor_args_subst::is_valid_ident, split_macro_arguments, MacroError};
 use crate::parser::{Expr, SignatureAtom, StatementSignature};
 use crate::services::{parse_expression, tokenize_line};
+use crate::tokenizer::{Token, TokenKind};
 use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub enum DataList {
     Word,
     Long,
     Expr,
+    Ident,
 }
 
 impl DataList {
@@ -40,6 +42,8 @@ impl DataList {
             Some(Self::Long)
         } else if name.eq_ignore_ascii_case("List<expr>") {
             Some(Self::Expr)
+        } else if name.eq_ignore_ascii_case("List<ident>") {
+            Some(Self::Ident)
         } else {
             None
         }
@@ -53,6 +57,17 @@ impl DataList {
             let item = item.trim();
             let error = |why: &str| format!("list item {}: {why}", index + 1);
             let tokens = tokenize_line(item, line).map_err(|e| error(&e.message))?;
+            if self == Self::Ident {
+                if !matches!(tokens.tokens.as_slice(),
+                    [Token { kind: TokenKind::Identifier(name), .. }] if name == item
+                ) {
+                    return Err(error("expected a single identifier"));
+                }
+                // Keep the original spelling, including case. Never resolve a
+                // capture to the value or address of a symbol with that name.
+                values.push(item.to_owned());
+                continue;
+            }
             let expr = parse_expression(tokens).map_err(|e| error(&e.message))?;
             if self == Self::Expr {
                 values.push(item.to_owned());
@@ -81,7 +96,7 @@ impl DataList {
                     Self::Byte => u8::MAX as i64,
                     Self::Word => u16::MAX as i64,
                     Self::Long => u32::MAX as i64,
-                    Self::Expr => unreachable!(),
+                    Self::Expr | Self::Ident => unreachable!(),
                 };
                 if !crate::expr::parse_number(text).is_some_and(|n| (0..=max).contains(&n)) {
                     return Err("literal outside the unsigned element range");
@@ -129,4 +144,111 @@ pub(super) fn check_prefix(signature: &StatementSignature, line: u32) -> Result<
         ));
     }
     Ok(())
+}
+
+impl super::MacroDef {
+    pub(super) fn ident_list_parameter(&self) -> Option<&str> {
+        self.params
+            .last()
+            .filter(|param| param.list == Some(ListType::Data(DataList::Ident)))
+            .and_then(|param| param.name.as_deref())
+    }
+}
+
+/// A direct '.for item in .names' over a List<ident> binds a lexical
+/// template parameter. Ordinary numeric loops remain in the active stream.
+/// Emit each row with its original index so diagnostic locations, syntax
+/// and caller-relative paths always belong to the correct template row.
+pub(super) fn visit_rows(
+    body: &[String],
+    parameter: Option<&str>,
+    args: &mut super::MacroArgs,
+    invocation: super::TemplateInvocation,
+    mut emit: impl FnMut(usize, String),
+) -> Result<(), MacroError> {
+    use super::substitute_line;
+    let Some(parameter) = parameter else {
+        for (index, line) in body.iter().enumerate() {
+            emit(index, substitute_line(line, args, Some(invocation)));
+        }
+        return Ok(());
+    };
+    let error = |message| MacroError::new(message, None, None);
+    let values = args
+        .named
+        .get(&parameter.to_ascii_uppercase())
+        .ok_or_else(|| error("Missing List<ident> parameter"))?
+        .clone();
+    let mut index = 0;
+    while index < body.len() {
+        let line = &body[index];
+        let Some(variable) = ident_loop(line, parameter) else {
+            emit(index, substitute_line(line, args, Some(invocation)));
+            index += 1;
+            continue;
+        };
+        let key = variable.to_ascii_uppercase();
+        if !variable.is_ascii() || !is_valid_ident(variable) || args.named.contains_key(&key) {
+            return Err(error(
+                "Expected a fresh identifier for the List<ident> loop variable",
+            ));
+        }
+        let start = index + 1;
+        let mut depth = 1;
+        let mut end = start;
+        while end < body.len() {
+            match crate::preprocess::parse_asm_directive_name(&body[end]).as_deref() {
+                Some("FOR") if ident_loop(&body[end], parameter).is_some() => {
+                    return Err(error("Nested List<ident> iteration is not supported"))
+                }
+                Some("FOR" | "BFOR") => depth += 1,
+                Some("ENDFOR") => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+            end += 1;
+        }
+        if end == body.len() {
+            return Err(error("Missing .endfor for List<ident> iteration"));
+        }
+        if !crate::text_utils::split_comment(&body[end])
+            .0
+            .trim()
+            .eq_ignore_ascii_case(".endfor")
+        {
+            return Err(error(
+                "Expected .endfor without a label or operands for List<ident> iteration",
+            ));
+        }
+        for item in values.split(',') {
+            args.named.insert(key.clone(), item.trim().to_owned());
+            for (offset, line) in body[start..end].iter().enumerate() {
+                emit(
+                    start + offset,
+                    substitute_line(line, args, Some(invocation)),
+                );
+            }
+        }
+        args.named.remove(&key);
+        index = end + 1;
+    }
+    Ok(())
+}
+
+fn ident_loop<'a>(line: &'a str, parameter: &str) -> Option<&'a str> {
+    let mut words = crate::text_utils::split_comment(line)
+        .0
+        .split_ascii_whitespace();
+    let head = words.next()?;
+    let variable = words.next()?;
+    (head.eq_ignore_ascii_case(".for")
+        && words.next()?.eq_ignore_ascii_case("in")
+        && words
+            .next()?
+            .strip_prefix('.')?
+            .eq_ignore_ascii_case(parameter)
+        && words.next().is_none())
+    .then_some(variable)
 }

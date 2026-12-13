@@ -158,9 +158,6 @@ pub struct SourceStatement<'a> {
 pub struct StatementValidator {
     pub syntax: types::source_map::SourceSyntax,
     pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
-    /// Family-owned normalization after a successful check and substitution.
-    /// Both assembly and editor previews use this same expansion boundary.
-    pub rewrite_expansion: fn(SourceStatement<'_>, &mut Vec<String>),
 }
 
 pub type StatementDefinitionParser =
@@ -205,6 +202,21 @@ struct MacroArgs {
     full_list: String,
 }
 
+/// One identifier for the entire template invocation, including all of its
+/// source rows. Numbers are local to the expanding processor, never global.
+#[derive(Clone, Copy, Debug)]
+pub struct TemplateInvocation(u64);
+
+#[derive(Clone, Debug, Default)]
+struct InvocationSequence(u64);
+
+impl InvocationSequence {
+    fn next(&mut self) -> TemplateInvocation {
+        self.0 += 1;
+        TemplateInvocation(self.0)
+    }
+}
+
 pub fn substitute_macro_line_with_named_args(
     line: &str,
     positional: &[String],
@@ -218,8 +230,67 @@ pub fn substitute_macro_line_with_named_args(
             named: named.clone(),
             full_list: full_list.to_string(),
         },
+        None,
     )
 }
+
+impl TemplateInvocation {
+    const PREFIX: &'static str = "__opforge_unique_";
+
+    pub fn contains_identifier(text: &str) -> bool {
+        text.as_bytes()
+            .windows(Self::PREFIX.len())
+            .any(|token| token.eq_ignore_ascii_case(Self::PREFIX.as_bytes()))
+    }
+
+    pub fn substitute_body<'a>(
+        self,
+        definition: &'a NativeStatementExport,
+        positional: Vec<String>,
+        named: HashMap<String, String>,
+        full_list: String,
+    ) -> Result<TemplateBody<'a>, MacroError> {
+        let mut args = MacroArgs {
+            positional,
+            named,
+            full_list,
+        };
+        let parameter = match (
+            definition.data_list(),
+            definition.signature().atoms().last(),
+        ) {
+            (Some(DataList::Ident), Some(crate::parser::SignatureAtom::Capture { name, .. })) => {
+                Some(name.as_str())
+            }
+            _ => None,
+        };
+        let mut rows = Vec::with_capacity(definition.body().len());
+        let mut origins = Vec::new();
+        lists::visit_rows(
+            definition.body(),
+            parameter,
+            &mut args,
+            self,
+            |index, line| {
+                rows.push(line);
+                if parameter.is_some() {
+                    origins.extend(definition.body_origins().get(index).cloned());
+                }
+            },
+        )?;
+        let sites = if parameter.is_some() {
+            std::borrow::Cow::Owned(origins)
+        } else {
+            std::borrow::Cow::Borrowed(definition.body_origins())
+        };
+        Ok((rows, sites))
+    }
+}
+
+pub type TemplateBody<'a> = (
+    Vec<String>,
+    std::borrow::Cow<'a, [types::source_map::SourceOrigin]>,
+);
 
 /// Opaque collection of macro/segment/statement definitions exported by a module.
 #[derive(Debug, Clone, Default)]
@@ -295,6 +366,7 @@ impl NativeStatementExport {
 
 #[derive(Debug, Clone)]
 pub struct MacroProcessor {
+    invocations: InvocationSequence,
     structured_lists: Vec<CapturedInstructions>,
     structured_iterations: Vec<macro_processor_structured::StructuredIteration>,
     next_structured_local: usize,
@@ -322,7 +394,7 @@ impl MacroProcessor {
     /// Substitute a segment selected by a source directive. The caller schedules
     /// its body through ordinary active source traversal.
     pub fn expand_named_segment(
-        &self,
+        &mut self,
         name: &str,
         explicit: HashMap<String, String>,
         context_args: &[(&str, String)],
@@ -364,19 +436,27 @@ impl MacroProcessor {
             args,
             indent: String::new(),
         };
-        let args = build_macro_args(def, &invocation);
-        Ok((
-            def.body
-                .iter()
-                .map(|line| substitute_line(line, &args))
-                .collect(),
-            def.origins.clone(),
-        ))
+        let mut args = build_macro_args(def, &invocation);
+        let id = self.invocations.next();
+        let mut rows = Vec::new();
+        let mut origins = Vec::new();
+        lists::visit_rows(
+            &def.body,
+            def.ident_list_parameter(),
+            &mut args,
+            id,
+            |index, line| {
+                rows.push(line);
+                origins.extend(def.origins.get(index).cloned());
+            },
+        )?;
+        Ok((rows, origins))
     }
 
     /// Make existing templates available in source order while execution owns
     /// the current lexical scope and newly acquired definitions.
     pub fn seed_templates_from(&mut self, seed: &Self) {
+        self.invocations.0 = self.invocations.0.max(seed.invocations.0);
         self.statement_preview.clone_from(&seed.statement_preview);
         self.structured_lists.clone_from(&seed.structured_lists);
         self.structured_iterations
@@ -405,8 +485,13 @@ impl MacroProcessor {
             }
         }
     }
+    pub fn next_invocation(&mut self) -> TemplateInvocation {
+        self.invocations.next()
+    }
+
     pub fn new() -> Self {
         Self {
+            invocations: InvocationSequence::default(),
             structured_lists: Vec::new(),
             structured_iterations: Vec::new(),
             next_structured_local: 0,
@@ -786,11 +871,20 @@ impl MacroProcessor {
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
         validator: Option<StatementValidator>,
+        caller: Option<&mut Self>,
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
         debug_assert!(self.runtime_streaming);
+        // A bundled definition uses a separate processor for isolation, but
+        // generated names are still bound in the calling module's scope.
+        if let Some(owner) = caller.as_ref() {
+            self.invocations.clone_from(&owner.invocations);
+        }
         self.statement_validator = validator;
         let result = self.expand_with_origins(lines, origins);
         self.statement_validator = None;
+        if let Some(owner) = caller {
+            owner.invocations.clone_from(&self.invocations);
+        }
         result
     }
 
@@ -1102,7 +1196,8 @@ impl MacroProcessor {
                     }
                     inv.args[slot] = handle;
                 }
-                let args = build_macro_args(&def, &inv);
+                let mut args = build_macro_args(&def, &inv);
+                let id = self.invocations.next();
                 let mut expanded = Vec::new();
                 let mut expanded_origins = Vec::new();
                 if let Some(handle) = structured_capture {
@@ -1115,19 +1210,24 @@ impl MacroProcessor {
                     expanded.push(format_macro_block_start(&inv));
                     expanded_origins.push(origin.clone().with_macro_scope());
                 }
-                for (index, body_line) in def.body.iter().enumerate() {
-                    let mut body = substitute_line(body_line, &args);
-                    let mut site = def
-                        .origins
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_else(|| origin.clone());
-                    if crate::preprocess::bind_caller_path(&mut body) {
-                        site.use_caller_path(&origin);
-                    }
-                    expanded.push(body);
-                    expanded_origins.push(site);
-                }
+                lists::visit_rows(
+                    &def.body,
+                    def.ident_list_parameter(),
+                    &mut args,
+                    id,
+                    |index, mut body| {
+                        let mut site = def
+                            .origins
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_else(|| origin.clone());
+                        if crate::preprocess::bind_caller_path(&mut body) {
+                            site.use_caller_path(&origin);
+                        }
+                        expanded.push(body);
+                        expanded_origins.push(site);
+                    },
+                )?;
                 if def.wrap_scope {
                     expanded.push(format!("{}{}", inv.indent, ".endblock"));
                     expanded_origins.push(origin.clone());

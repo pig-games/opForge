@@ -53,6 +53,16 @@ pub(super) fn address_move(op: &str, operand: &str) -> Option<&'static str> {
     .then_some(replacement)
 }
 
+// Apollo vasm tolerates text after a name and may ignore the rest of
+// the list. Require a comma between every pair and reject case collisions.
+fn linkage_names(operand: &str) -> bool {
+    let mut names = std::collections::HashSet::new();
+    operand.split(',').all(|part| {
+        let name = part.trim_matches([' ', '\t']);
+        plain_label(name) && names.insert(name.to_ascii_uppercase())
+    })
+}
+
 /// Check both the spelling seen by the caller and the exported name. A renamed
 /// or qualified import must not hide a label or broaden the operand grammar.
 pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
@@ -85,7 +95,7 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
             && !call.labelled
             && call.keyword.start != 0
             && tail.starts_with([' ', '\t'])
-            && plain_label(operand)
+            && linkage_names(operand)
             && !super::mot_source::instruction(&visible))
         .then_some(())
         .ok_or(RULES[declared.as_str()].1);
@@ -140,57 +150,6 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
             scan(call.code).map(|_| ()).map_err(SourceIssue::reason)
         }
         _ => scan(call.code).map(|_| ()).map_err(SourceIssue::reason),
-    }
-}
-
-/// Keep expression capture generic; byte-string decoding and width policy belong
-/// to this family. Guards are generated from the source item count, so forward
-/// values never control source acquisition or loop activity.
-pub fn rewrite_expansion(call: SourceStatement<'_>, expanded: &mut Vec<String>) {
-    let key = call.declared_keyword.to_ascii_lowercase();
-    if !matches!(key.as_str(), "dc.b" | "dc.w" | "dc.l")
-        || !call.profile_bound
-        || !call.reviewed_library
-    {
-        return;
-    }
-    let operand = call.code[call.keyword.end..].trim();
-    let mut values = Vec::new();
-    let (min, max) = match key.as_str() {
-        "dc.b" => (-128_i64, 255_i64),
-        "dc.w" => (-32768, 65535),
-        _ => (-2147483648, 4294967295),
-    };
-    for item in split_macro_arguments(operand) {
-        let item = item.trim();
-        if item.starts_with(['\'', '"']) && valid_bytes(item) {
-            values.extend(
-                item.as_bytes()[1..item.len() - 1]
-                    .iter()
-                    .map(|b| format!("${b:02x}")),
-            );
-        } else {
-            values.push(item.to_owned());
-            let literal = item.strip_prefix(['+', '-']).unwrap_or(item);
-            if unsigned(literal).is_none() {
-                expanded.extend([
-                    format!("        .guard ({item}) >= {min} && ({item}) <= {max}"),
-                    format!(
-                        "            .error \"{} value outside its signed/unsigned range\"",
-                        key.to_ascii_uppercase()
-                    ),
-                    "        .endguard".to_owned(),
-                ]);
-            }
-        }
-    }
-    if key == "dc.b" {
-        for line in expanded.iter_mut() {
-            if let Some((prefix, _)) = line.split_once(".byte ") {
-                *line = format!("{prefix}.byte {}", values.join(", "));
-                break;
-            }
-        }
     }
 }
 
@@ -448,7 +407,7 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         "include" | "incbin" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if !labelled && operand.is_empty() => SourceHandling::AsWritten,
-        "xdef" | "xref" if !labelled && plain_label(operand) => {
+        "xdef" | "xref" if !labelled && linkage_names(operand) => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         "cnop" if !labelled && matches!(operand, "0,2" | "0,4") => {

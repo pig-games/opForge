@@ -64,7 +64,9 @@ impl StatementPreview {
                 || origin.is_macro_scope()
                 || source != self.source
                 || lines.len() != definitions.len()
-                || lines.iter().any(|line| line.contains(['\n', '\r']))
+                // Freezing an invocation-local identifier into source would
+                // collide when the next call is renumbered after the edit.
+                || lines.iter().any(|line| line.contains(['\n', '\r']) || super::TemplateInvocation::contains_identifier(line))
                 || definitions.iter().enumerate().any(|(i, body)| {
                     body.is_generated()
                         || body.is_macro_scope()
@@ -120,6 +122,15 @@ mod tests {
         preview.observe(&call, " EMIT", &body, &[" .byte 2".into()]);
         preview.observe(&call, " EMIT", &body, &first);
         assert!(preview.result().is_none());
+
+        let generated = request();
+        generated.observe(
+            &call,
+            " EMIT",
+            &body,
+            &["__opforge_unique_7_key = 1".into()],
+        );
+        assert!(generated.result().is_none());
 
         let multiline = request();
         multiline.observe(&call, " EMIT", &body, &[" .byte 1\n .byte 2".into()]);

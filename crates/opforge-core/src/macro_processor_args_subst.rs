@@ -55,7 +55,7 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
                 .is_some_and(|t| !is_valid_ident(t) || t.eq_ignore_ascii_case("InstructionList"))
         {
             return Err(MacroError::new(
-                "Invalid macro parameter type. Use List<Instruction>, List<byte>, List<word>, List<long> or List<expr>",
+                "Invalid macro parameter type. Use List<Instruction>, List<byte>, List<word>, List<long>, List<expr> or List<ident>",
                 Some(line_num), None,
             ));
         }
@@ -212,7 +212,33 @@ pub(super) fn extract_paren_list(
     ))
 }
 
-pub(super) fn substitute_line(line: &str, args: &MacroArgs) -> String {
+// Ordinary macro arguments retain their established interpolation rules.
+// Only the identifier primitive is code-only. Check its position in the
+// template itself: text inserted by an argument is never rescanned.
+fn in_code(prefix: &str) -> bool {
+    let mut quote = None;
+    let mut chars = prefix.bytes();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, b';') => return false,
+            (None, b'\'' | b'"') => quote = Some(c),
+            (Some(end), _) if c == end => quote = None,
+            (Some(_), b'\\') => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+    quote.is_none()
+}
+
+pub(super) fn substitute_line(
+    line: &str,
+    args: &MacroArgs,
+    invocation: Option<super::TemplateInvocation>,
+) -> String {
+    const UNIQUE: &[u8] = b".unique()";
+    use std::fmt::Write;
     let mut out = String::new();
     // Substitution scanning is ASCII-oriented by contract; macro sigils and
     // identifier checks are byte-based and mirror tokenizer identifier rules.
@@ -221,6 +247,18 @@ pub(super) fn substitute_line(line: &str, args: &MacroArgs) -> String {
     while i < bytes.len() {
         let c = bytes[i] as char;
         match c {
+            '.' if bytes[i..]
+                .get(..UNIQUE.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(UNIQUE)) =>
+            {
+                if let Some(id) = invocation.filter(|_| in_code(&line[..i])) {
+                    write!(&mut out, "{}{}_", super::TemplateInvocation::PREFIX, id.0).unwrap();
+                } else {
+                    out.push_str(&line[i..i + UNIQUE.len()]);
+                }
+                i += UNIQUE.len();
+                continue;
+            }
             '.' => {
                 if i + 1 >= bytes.len() {
                     out.push(c);
@@ -281,8 +319,13 @@ pub(super) fn substitute_line(line: &str, args: &MacroArgs) -> String {
             }
             _ => {}
         }
+        let c = if c.is_ascii() {
+            c
+        } else {
+            line[i..].chars().next().unwrap()
+        };
         out.push(c);
-        i += 1;
+        i += c.len_utf8();
     }
     out
 }
@@ -328,4 +371,52 @@ pub(super) fn is_valid_ident(text: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| is_ident_char(c as u8))
+}
+
+#[cfg(test)]
+mod invocation_tests {
+    use super::super::MacroProcessor;
+
+    #[test]
+    fn only_template_code_is_interpolated() {
+        let mut processor = MacroProcessor::new();
+        let line = r#" .byte '.unique()', "é;\".unique()", .unique(), .1 ; .unique()"#;
+        let args = super::MacroArgs {
+            positional: vec![".unique()".into()],
+            named: Default::default(),
+            full_list: String::new(),
+        };
+        let expanded = super::substitute_line(line, &args, Some(processor.next_invocation()));
+        assert_eq!(
+            expanded,
+            r#" .byte '.unique()', "é;\".unique()", __opforge_unique_1_, .unique() ; .unique()"#
+        );
+    }
+
+    #[test]
+    fn implicit_statement_borrows_callers_sequence() {
+        let mut caller = MacroProcessor::new()
+            .with_statement_support()
+            .with_runtime_streaming();
+        let mut library = MacroProcessor::new()
+            .with_statement_support()
+            .with_runtime_streaming();
+        let template = [
+            ".statement PUT".into(),
+            ".unique()key = 1".into(),
+            ".endstatement".into(),
+        ];
+        caller.expand(&template).unwrap();
+        library.expand(&template).unwrap();
+        let call = [" PUT".to_string()];
+        let first = caller.expand(&call).unwrap();
+        let second = library
+            .expand_active_lines(&call, &[], None, Some(&mut caller))
+            .unwrap()
+            .0;
+        let third = caller.expand(&call).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_ne!(third, first);
+    }
 }

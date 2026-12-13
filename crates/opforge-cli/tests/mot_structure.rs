@@ -253,15 +253,31 @@ fn macro_unique_identifiers_are_fresh_across_include_boundaries() {
         assemble(&source, "mot", "68000", " Emit 3\n").unwrap(),
         [2, 3, 4]
     );
+    let scoped = format!("{definition}\n .bfor 2\n Emit 5\n .endfor");
+    assert_eq!(assemble(&scoped, "mot", "68000", "").unwrap(), [5, 5]);
+    let unscoped = format!("{definition}\n REPT 2\n Emit 1\n ENDR");
+    assert!(assemble(&unscoped, "mot", "68000", "")
+        .unwrap_err()
+        .contains("not allowed inside .for"));
     for bad in [
-        format!("{definition}\n REPT 2\n Emit 1\n ENDR"),
-        "ifc 'a','b'\n endc".into(),
-        " IFC 'a',b\n endc".into(),
-        " IFNC 'a','b','c'\n endc".into(),
-        "emit macro\n DC.B '\\@Here'\n endm".into(),
-        "emit macro\n DC.B \\0\n endm".into(),
-        "BEQ MACRO\n DC.B 1\n ENDM\n BEQ".into(),
+        "ifc 'a','b'\n endc",
+        " IFC 'a',b\n endc",
+        " IFNC 'a','b','c'\n endc",
+        "emit macro\n DC.B '\\@Here'\n endm",
+        "emit macro\n DC.B \\0\n endm",
+        "BEQ MACRO\n DC.B 1\n ENDM\n BEQ",
     ] {
-        assert!(assemble(&bad, "mot", "68000", "").is_err(), "{bad}");
+        assert!(assemble(bad, "mot", "68000", "").is_err(), "{bad}");
     }
+}
+
+#[test]
+fn invocation_symbols_do_not_consume_a_positional_slot() {
+    let source = r#"Last MACRO
+Temp\@ EQU \9
+ DC.B \1,Temp\@
+ ENDM
+ Last 1,2,3,4,5,6,7,8,9
+ Last 2,3,4,5,6,7,8,9,10"#;
+    assert_eq!(assemble(source, "mot", "68000", "").unwrap(), [1, 9, 2, 10]);
 }

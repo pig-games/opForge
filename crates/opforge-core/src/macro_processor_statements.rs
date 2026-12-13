@@ -107,8 +107,9 @@ pub(super) fn expand_statement_invocation(
 
     let args = build_statement_args(&statement_match);
     let mut expanded = Vec::new();
+    let id = processor.invocations.next();
     for line in &defs[idx].body {
-        expanded.push(substitute_line(line, &args));
+        expanded.push(substitute_line(line, &args, Some(id)));
     }
 
     if let Some(label) = &label {

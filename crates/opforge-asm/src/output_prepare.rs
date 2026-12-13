@@ -32,7 +32,7 @@ pub(crate) fn expand(
     source: &str,
     line: u32,
     origin: SourceOrigin,
-    processor: &MacroProcessor,
+    processor: &mut MacroProcessor,
 ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
     let error = |message| MacroError::new(message, Some(line), Some(1));
     let mut operands = split_macro_arguments(output_operands(source).expect("prepare output"));

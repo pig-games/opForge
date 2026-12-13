@@ -590,7 +590,7 @@ impl AsmLine<'_> {
             .processors
             .entry(module)
             .or_insert_with(|| AsmMacroProcessor::for_source_execution(max_depth));
-        let (processor, implicit) = match selection {
+        let (processor, caller) = match selection {
             Some((_, _, _, aliases, name)) if processor.has_statement(name) => {
                 if aliases
                     .iter()
@@ -600,7 +600,7 @@ impl AsmLine<'_> {
                         "--syntax-alias conflicts with a visible definition of '{name}'"
                     ));
                 }
-                (processor, false)
+                (processor, None)
             }
             Some((library, family, syntax, aliases, _)) => {
                 let key = (library.module, family, syntax);
@@ -610,12 +610,13 @@ impl AsmLine<'_> {
                         AsmMacroProcessor::bundled_statements(library, syntax, aliases, max_depth)?,
                     ),
                 };
-                (fallback, true)
+                (fallback, Some(processor))
             }
-            None => (processor, false),
+            None => (processor, None),
         };
+        let implicit = caller.is_some();
         let (expanded, mut sites) = processor
-            .expand_active_lines(lines, origins, adapter.map(|a| a.validator))
+            .expand_active_lines(lines, origins, adapter.map(|a| a.validator), caller)
             .map_err(|err| err.message().to_string())?;
         if implicit {
             // Embedded definitions have no physical file. Use the call's
@@ -747,7 +748,10 @@ impl AsmLine<'_> {
                 return Err("Output preparation depends on unresolved symbols".into());
             }
             self.begin_source_execution();
-            self.active_sources.processors[&self.active_sources.current_module]
+            self.active_sources
+                .processors
+                .get_mut(&self.active_sources.current_module)
+                .unwrap()
                 .expand_output_prepare(source, line, origin)
                 .map_err(|err| err.message().to_string())?
         } else {

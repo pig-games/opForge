@@ -99,6 +99,10 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(result, b".syntax opforge\r\n;***\r\n; DC.B 9 ; ' quote\r\n;\tname\r\n;\r\n .byte '*',1")
         self.assertEqual(self.convert(result), result)
 
+    def test_linkage_lists_still_require_a_manual_object_decision(self):
+        self.reject(b" XDEF _Left, _Right\n", "object output")
+        self.reject(b" XREF _Left,_Right\n", "linker semantics")
+
     def test_report_groups_blockers_with_physical_lines(self):
         self.path.write_bytes(b"* Title\n XDEF _demo\n.loop:\n btst #5,$10200\n beq .loop\n"
                               b" move.w #0,$10202\n rts * text\n dc.b '*'\n")

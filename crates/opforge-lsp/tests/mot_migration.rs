@@ -608,10 +608,10 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
     for (offset, (call, result)) in [
         ("DCB.L 2,$fedcba98", ".fill long, 2, $fedcba98 ; 🦀"),
         ("DCB.W 2,$abcd", ".fill word, 2, $abcd"),
-        ("DC.L $89abcdef,1", ".long $89abcdef, 1"),
+        ("DC.L $89abcdef,1", ".long .checked($89abcdef, 1)"),
         (
             "DC.W $4e7a,$1809, 3,4,5,6,7,8,9,10",
-            ".word $4e7a, $1809, 3, 4, 5, 6, 7, 8, 9, 10",
+            ".word .checked($4e7a, $1809, 3, 4, 5, 6, 7, 8, 9, 10)",
         ),
         ("CNOP 0,4", ".fill byte, (0 - $) & (4 - 1), 0"),
     ]
@@ -679,7 +679,7 @@ fn byte_list_preview_uses_the_live_statement_and_retains_the_label() {
     let request = expansion_request(&mut client, &uri, 2);
     let preview = client.request(PREVIEW, request);
     assert_eq!(
-        preview["after"], "msg: .byte $74, $65, $78, $74, $a0, 0 ; 🦀",
+        preview["after"], "msg: .byte .checked(\"text\", $a0, 0) ; 🦀",
         "{preview}"
     );
     let edited = apply(&preview, &uri, 1, text, &["DC.B \"text\", $a0, 0"]);
@@ -833,8 +833,9 @@ fn expand_labelled_expression_rows_keeps_each_label_once_and_checks_ranges() {
     assert_eq!(preview["binaryComparison"]["bytes"], 5);
     assert_eq!(after.matches("bytes:").count(), 1);
     assert_eq!(after.matches("words ").count(), 1);
-    assert_eq!(after.matches(".guard ").count(), 2);
-    assert!(after.contains(".byte $61, end-bytes"));
+    assert_eq!(after.matches(".checked(").count(), 3);
+    assert!(after.contains(".byte .checked(\"a\", end-bytes)"));
+    assert!(after.contains(".word .checked(end-words)"));
     client.shutdown();
     fs::write(&main, after).unwrap();
     assert_eq!(assemble(&main), [97, 4, 0, 2, 7]);

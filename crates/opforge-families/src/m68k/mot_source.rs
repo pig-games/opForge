@@ -94,7 +94,6 @@ impl SourceTranslator for Module {
             output.resize(end, String::new());
         }
         if !skipping {
-            state.finish_group(&mut output)?;
             // Captured macro bodies are visited after positional expansion.
             // Conditions and repetition bodies are already executable rows.
             if output[0].starts_with(" .if ") || output[0].starts_with(" .for ") {

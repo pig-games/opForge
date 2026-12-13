@@ -46,7 +46,7 @@ The extension itself can be pointed at a specific language-server binary with:
 ## Expanding statements
 
 With a matching server and client, choose **Refactor… → Expand statement in place**
-on an imported `EVEN` or `DCB.B` call. Review the before and after lines
+on a supported `compat.mot` call. Review the full expansion, including any alignment checks,
 and choose **Apply** to update the open document. No file is saved.
 The server checks the current buffers and the selected definition on demand.
 See [setup and limits](../../documentation/motorola-source-migration.md#expand-statement-in-place).

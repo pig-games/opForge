@@ -17,12 +17,12 @@ static RULES: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
         .collect()
 });
 
-fn unsigned(token: &str) -> Option<u16> {
+fn unsigned(token: &str) -> Option<u32> {
     if let Some(hex) = token.strip_prefix('$') {
         if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
-        u16::from_str_radix(hex, 16).ok()
+        u32::from_str_radix(hex, 16).ok()
     } else if token.bytes().all(|c| c.is_ascii_digit()) {
         token.parse().ok()
     } else {
@@ -34,10 +34,23 @@ fn valid_byte(token: &str) -> bool {
     unsigned(token).is_some_and(|n| n <= 255)
 }
 
-fn valid_repeat(operand: &str) -> bool {
-    operand
-        .split_once(',')
-        .is_some_and(|(count, byte)| unsigned(count).is_some_and(|n| n > 0) && valid_byte(byte))
+/// Validate only the original spelling here. Layout is checked by the
+/// imported statement itself, both before and after in-place expansion.
+fn checked_statement(key: &str, operand: &str) -> Option<bool> {
+    let max = match key {
+        "dc.w" | "dcb.w" => u16::MAX as u32,
+        "dc.l" | "dcb.l" => u32::MAX,
+        "dcb.b" => u8::MAX as u32,
+        "cnop" => return Some(matches!(operand, "0,2" | "0,4")),
+        _ => return None,
+    };
+    let fits = |value| unsigned(value).is_some_and(|n| n <= max);
+    let repeat = key.starts_with("dcb.");
+    Some(match operand.split_once(',') {
+        Some((count, value)) if repeat => matches!(unsigned(count), Some(1..=65535)) && fits(value),
+        Some((first, second)) => fits(first) && fits(second),
+        None => !repeat && fits(operand),
+    })
 }
 
 /// Check both the spelling seen by the caller and the exported name. A renamed
@@ -46,21 +59,24 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
     let tail = &call.code[call.keyword.end..];
     let operand = tail.trim_matches([' ', '\t']);
     let declared = call.declared_keyword.to_ascii_lowercase();
-    let visible = call.code[call.keyword].to_ascii_lowercase();
+    let visible = call.code[call.keyword.clone()].to_ascii_lowercase();
     if visible != declared && RULES.contains_key(visible.as_str()) {
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
     }
-    match declared.as_str() {
-        "dcb.b"
-            if call.profile_bound
-                && !call.labelled
-                && tail.starts_with([' ', '\t'])
-                && valid_repeat(operand) =>
-        {
-            Ok(())
+    if let Some(valid) = checked_statement(&declared, operand) {
+        if declared != "dcb.b" && call.profile_bound && !call.reviewed_library {
+            return Err("Use the supplied compat.mot definition with its alignment checks");
         }
-        "dcb.b" => Err(RULES["dcb.b"].1),
+        return (valid
+            && call.profile_bound
+            && !call.labelled
+            && call.keyword.start != 0
+            && tail.starts_with([' ', '\t']))
+        .then_some(())
+        .ok_or(RULES[declared.as_str()].1);
+    }
+    match declared.as_str() {
         "even" if call.labelled || !operand.is_empty() => Err(RULES["even"].1),
         // Validate the declaration as well as the visible call, even when the
         // alias hides a blocked operation such as a word alignment decision.
@@ -169,7 +185,7 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         "include" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,
-        "dcb.b" if label.is_none() && valid_repeat(operand) => {
+        key if label.is_none() && checked_statement(key, operand) == Some(true) => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         _ => return Err(SourceIssue::Invalid(reason)),
@@ -235,6 +251,39 @@ mod tests {
                 ),
                 "{args}"
             );
+        }
+    }
+
+    #[test]
+    fn guarded_data_is_import_only_and_width_checked() {
+        for line in [
+            " DC.W $4e7a,$1809",
+            " DC.L 0,4294967295",
+            " DCB.W 65535,$ffff",
+            " DCB.L $ff,$ffffffff",
+            " CNOP 0,2",
+            " CNOP 0,4",
+        ] {
+            assert!(
+                matches!(scan(line), Err(SourceIssue::RequiresStatement(_))),
+                "{line}"
+            );
+        }
+        for line in [
+            " DC.W 1,2,3",
+            " DC.W 1, 2",
+            " DC.W $10000,0",
+            " DC.L $100000000",
+            " DC.L 1,symbol",
+            " DCB.L 0,3",
+            " DCB.W 2,$10000",
+            " DCB.L 1,2,3",
+            " CNOP 2,4",
+            " CNOP 0,8",
+            " CNOP 0, 4",
+            "label: DC.W 1",
+        ] {
+            assert!(matches!(scan(line), Err(SourceIssue::Invalid(_))), "{line}");
         }
     }
 

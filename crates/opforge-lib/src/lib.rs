@@ -3499,7 +3499,8 @@ impl<'a> PreparedAssembly<'a> {
         .map_err(map_asm_run_error_to_workflow)
     }
 
-    /// Observe one direct, single-line statement in the root file (one-based).
+    /// Observe one direct statement call in the root file (one-based).
+    /// A multi-line body is returned with LF separators and definition indentation.
     /// Only a successful check with consistent substitutions can yield a preview.
     /// Callers must still decide whether the definition is safe to inline.
     pub fn preview_statement(

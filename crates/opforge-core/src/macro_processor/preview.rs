@@ -56,22 +56,30 @@ impl StatementPreview {
             return;
         }
         let mut result = self.result.lock().unwrap();
-        let candidate = match (definitions, lines) {
-            ([body], [line])
-                if !origin.is_generated()
-                    && !origin.is_macro_scope()
-                    && source == self.source
-                    && !body.is_generated()
-                    && !line.contains(['\n', '\r']) =>
-            {
-                body.file.as_ref().map(|file| StatementExpansion {
-                    definition_file: file.clone(),
-                    body_line: body.line,
-                    replacement: line.clone(),
+        // A preview can contain multiple body lines, but they must belong
+        // to one contiguous definition. Never splice in a second origin.
+        let candidate = definitions.first().and_then(|first| {
+            let file = first.file.as_ref()?;
+            if origin.is_generated()
+                || origin.is_macro_scope()
+                || source != self.source
+                || lines.len() != definitions.len()
+                || lines.iter().any(|line| line.contains(['\n', '\r']))
+                || definitions.iter().enumerate().any(|(i, body)| {
+                    body.is_generated()
+                        || body.is_macro_scope()
+                        || body.file.as_ref() != Some(file)
+                        || first.line.checked_add(i as u32) != Some(body.line)
                 })
+            {
+                return None;
             }
-            _ => None,
-        };
+            Some(StatementExpansion {
+                definition_file: file.clone(),
+                body_line: first.line,
+                replacement: lines.join("\n"),
+            })
+        });
         match (&*result, candidate) {
             (Observation::Unseen, Some(value)) => *result = Observation::Single(value),
             (Observation::Single(previous), Some(value)) if *previous == value => {}
@@ -111,6 +119,18 @@ mod tests {
         let multiline = request();
         multiline.observe(&call, " EMIT", &body, &[" .byte 1\n .byte 2".into()]);
         assert!(multiline.result().is_none());
+        let block = request();
+        let mut origins = [
+            body[0].clone(),
+            SourceOrigin::new(Some("library.i".into()), 5),
+        ];
+        let lines = [" .byte 1".into(), " .byte 2".into()];
+        block.observe(&call, " EMIT", &origins, &lines);
+        assert_eq!(block.result().unwrap().replacement, " .byte 1\n .byte 2");
+        origins[1].file = Some("different.i".into());
+        block.observe(&call, " EMIT", &origins, &lines);
+        assert!(block.result().is_none());
+
         let substituted = request();
         substituted.observe(&call, " OTHER", &body, &first);
         assert!(substituted.result().is_none());

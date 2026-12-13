@@ -1640,11 +1640,16 @@ pub(crate) fn load_module_graph_contextual(
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }
         let mut exports = mp.take_native_exports();
-        if let Some((_, syntax)) = families::SOURCE_MODULES
+        if let Some((library, syntax)) = families::SOURCE_MODULES
             .iter()
-            .find(|(id, _)| *id == canonical)
+            .find(|(library, _)| library.module == canonical)
         {
-            exports.require_statement_syntax(*syntax);
+            // Bind once to the actual input block. Import aliases retain this
+            // evidence, so guards cannot be removed by shadowing a library.
+            let expected: Vec<_> = library.source.lines().map(str::to_owned).collect();
+            let reviewed =
+                extract_module_block(&expected, library.module).as_ref() == Some(module_lines);
+            exports.require_statement_syntax(*syntax, reviewed);
         }
         module_exports.insert(canonical, exports);
         expanded_deps.push((

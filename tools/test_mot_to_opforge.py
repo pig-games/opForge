@@ -92,7 +92,10 @@ class ConverterTests(unittest.TestCase):
                 self.reject(source)
 
     def test_import_only_repetition_is_not_a_source_rewrite(self):
-        self.reject(b'    DCB.B 3,$7f\n', RULES['dcb.b'][1])
+        for op, args in [('dcb.b', '3,$7f'), ('dcb.w', '2,$1234'), ('dcb.l', '2,$89abcdef'),
+                         ('dc.w', '$1234'), ('dc.l', '123456'), ('cnop', '0,4')]:
+            with self.subTest(op=op):
+                self.reject(f'    {op.upper()} {args}\n'.encode(), RULES[op][1])
 
     def test_rule_blockers(self):
         for key, (replacement, reason) in RULES.items():

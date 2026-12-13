@@ -137,3 +137,99 @@ fn imported_statements_require_the_current_cpu_and_file_profile() {
     .unwrap();
     assert_eq!(bytes, [1, 7, 1, 1, 2]);
 }
+
+#[test]
+fn guarded_statements_match_the_even_address_oracle_in_an_include() {
+    let (bytes, labels) = build("mot", ".use compat.mot (*)", " INCLUDE \"child.i\"",
+        " CNOP 0,2\n .byte 3\n CNOP 0,4\n CNOP 0,4\n DC.W $1234\n DC.L $89abcdef\n DCB.W 2,$abcd\n DCB.L 2,$fedcba98\n").unwrap();
+    assert_eq!(
+        bytes,
+        [
+            1, 0, 3, 0, 0x12, 0x34, 0x89, 0xab, 0xcd, 0xef, 0xab, 0xcd, 0xab, 0xcd, 0xfe, 0xdc,
+            0xba, 0x98, 0xfe, 0xdc, 0xba, 0x98, 2,
+        ]
+    );
+    assert!(labels.contains("main.after = $0016"), "{labels}");
+
+    let (bytes, _) = build(
+        "mot",
+        ".use compat.mot (DC.W as ITEM, DCB.L as RUN)",
+        " EVEN\n ITEM 65535\n RUN $02,4294967295",
+        "",
+    )
+    .unwrap();
+    assert_eq!(
+        bytes,
+        [1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2]
+    );
+}
+
+#[test]
+fn layout_and_operand_checks_survive_aliases_and_qualification() {
+    for (imports, body, reason) in [
+        (".use compat.mot (*)", " DC.W 1", "even address"),
+        (".use compat.mot as m", " m.DC.L $23456789", "even address"),
+        (".use compat.mot (DCB.W as RUN)", " RUN 1,5", "even address"),
+        (".use compat.mot (*)", " DCB.L 1,5", "even address"),
+        (".use compat.mot (CNOP as PAD)", " PAD 0,4", "-devpac"),
+        (".use compat.mot (*)", " EVEN\n CNOP 0,4", "-devpac"),
+        (".use compat.mot as m", " m.CNOP 2,4", "CNOP requires"),
+        (
+            ".use compat.mot (*)",
+            " EVEN\nmark: DC.L 1",
+            "DC.L requires",
+        ),
+        (
+            ".use compat.mot (*)",
+            " EVEN\n DCB.W 2, 1",
+            "DCB.W requires",
+        ),
+        (
+            ".use compat.mot (*)",
+            " EVEN\n DC.W $10000",
+            "DC.W requires",
+        ),
+        (
+            ".use compat.mot (*)",
+            " EVEN\n DC.L $100000000",
+            "DC.L requires",
+        ),
+        ("", " EVEN\n DC.L 1", "DC.L requires"),
+    ] {
+        let err = build("mot", imports, body, "").unwrap_err();
+        let location = if reason == "even address" || reason == "-devpac" {
+            "mot.i:"
+        } else {
+            "main.s:"
+        };
+        assert!(
+            err.contains(reason) && err.contains(location),
+            "{body}: {err}"
+        );
+    }
+}
+
+#[test]
+fn same_name_module_cannot_remove_an_alignment_guard() {
+    let other = ".module compat.mot\n.pub\n.statement DC.W word:value\n .word .value\n.endstatement\n.endmodule";
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mock.i"), other).unwrap();
+    fs::write(
+        dir.path().join("main.s"),
+        ".module main\n.use compat.mot (DC.W as ITEM)\n .byte 1\n ITEM 7\n.endmodule\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+        .current_dir(dir.path())
+        .args([
+            "--no-env", "--cpu", "68000", "--syntax", "mot", "main.s", "-b", "out.bin",
+        ])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && !dir.path().join("out.bin").exists());
+    assert!(
+        err.contains("main.s:4") && err.contains("supplied compat.mot definition"),
+        "{err}"
+    );
+}

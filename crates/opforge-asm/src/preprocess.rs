@@ -20,9 +20,13 @@ pub struct AsmMacroExports {
 }
 
 impl AsmMacroExports {
-    pub fn require_statement_syntax(&mut self, syntax: types::source_map::SourceSyntax) {
+    pub fn require_statement_syntax(
+        &mut self,
+        syntax: types::source_map::SourceSyntax,
+        reviewed: bool,
+    ) {
         for statement in &mut self.statements {
-            statement.require_syntax(syntax);
+            statement.require_syntax(syntax, reviewed);
         }
     }
 
@@ -247,6 +251,7 @@ fn asm_expand_statement_invocation(
             declared_keyword: definition.declared_keyword(),
             labelled: invocation.label.is_some(),
             profile_bound: definition.required_syntax().is_some(),
+            reviewed_library: definition.reviewed_library(),
         })
         .map_err(error)?;
     }

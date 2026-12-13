@@ -27,7 +27,7 @@ and does not select a CPU or source syntax.
 For a PC build that mixes legacy Amiga files with opForge source, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 Its [optional compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
-provides checked `EVEN` and literal `DCB.B` statements.
+provides checked `EVEN`, `CNOP`, `DC.W/L` and `DCB.B/W/L` statements.
 
 Motorola 68000-family support now spans the shipped CPU lineage from `68000`
 through `68080`. `68010` keeps baseline `68000` addressing, `68020`/`68030`/

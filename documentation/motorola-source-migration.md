@@ -74,7 +74,9 @@ symbol addresses after each change.
 The [safe subset](#safe-subset) covers local quoted includes,
 byte literals and simple strings, unlabelled `EVEN` and certain star comments.
 The optional [compatibility module](#using-the-compatibility-module) adds
-literal `DCB.B` repetitions.
+literal word and long data, byte, word and long repetitions, and a checked
+subset of `CNOP`. Use the same module to keep the original spelling or to
+expand each call in the editor.
 
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
@@ -145,7 +147,7 @@ processing. Switching back to `.cpu 68000` makes it available again.
 | `    INCLUDE "palette.i"` | Asks the existing include reader to open the local file with its own header state. |
 | `color: DC.B $12` | Checks the operand and passes the original spelling to the existing package. A migration edit can still suggest `.byte`. |
 | `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
-| `    DC.W $1234` | Reports the alignment decision for review before emitting data. |
+| `    DC.W $1234` | With the import, checks for an even address and emits a word. Otherwise reports a migration diagnostic. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
 
 The assembler defers statement calls in a nondefault syntax until it knows
@@ -154,7 +156,16 @@ substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
 `compat.mot` with its required syntax by module ID, independently of the
-library filename. The module supplies the expansions.
+library filename. Before accepting a layout-sensitive call the adapter also
+requires the imported module block to match the supplied source. The check
+survives renaming and qualification. A replacement library cannot remove
+the alignment checks by declaring the same module ID.
+
+The module owns the padding calculations, address checks and data emission.
+The family adapter checks spelling, operand ranges, labels and bindings.
+Keeping the address checks in ordinary opForge source lets the editor
+preserve them when it expands a call and gives a future AmigaOS adapter
+the same definitions to execute.
 
 An explicit editor preview uses the same matcher and substitution path.
 The [family adapter](../crates/opforge-families/src/m68k/module.rs) lists
@@ -259,7 +270,7 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies two
+The optional [compat.mot module](../support/compat/mot.i) supplies seven
 ordinary opForge `.statement` definitions. Use it when you want to keep
 supported legacy calls in a PC build. Add `support/compat` to the module
 search path and import just the names you need in the calling module.
@@ -285,21 +296,36 @@ target/debug/opforge --no-env --cpu 68000 --syntax mot -M support/compat main.s 
 The first `EVEN` adds a zero. The second emits nothing. The three copies of
 `$7f` put `after` at offset 5. The result is `01 00 7f 7f 7f 02`.
 
-| Call | Expansion | Conditions |
+| Call | Emission after checks | Conditions |
 |---|---|---|
 | `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
-| `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Import required. Use a count from 1 through 65535 and a byte from 0 through 255. Use unsigned decimal or dollar-hex literals without spaces around the comma. |
+| `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
+| `DC.W $4e7a,$1809` | `.word $4e7a, $1809` | One or two unsigned 16-bit literals, even address. |
+| `DC.L $89abcdef` | `.long $89abcdef` | One or two unsigned 32-bit literals, even address. |
+| `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
+| `DCB.W 2,$abcd` | `.fill word, 2, $abcd` | Unsigned 16-bit value, even address. |
+| `DCB.L 2,$fedcba98` | `.fill long, 2, $fedcba98` | Unsigned 32-bit value, even address. |
 
-Indent both calls and keep labels on separate lines. For example, at offset
+Use unsigned decimal or dollar-hex literals for data and counts. Keep commas
+free of surrounding spaces. Each `DCB` takes a count from 1 through 65535 and
+an explicit value. Only `EVEN` also works without importing the module.
+
+At offset 2, `CNOP 0,4` produces `4e 71` with the pinned vasm defaults and
+`00 00` with `-devpac`. At offset 3 both emit one zero. The statement rejects
+the first case and accepts the second. An address check that fails during
+assembly points to the `.error` in `mot.i`. After expansion it points into
+the calling file.
+
+Indent calls and keep labels on separate lines. For example, at offset
 1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
 `.fill` would bind it to 1. The adapter rejects the call even through a
 wildcard import, a renamed item or a qualified name.
 
 Each call requires both an active 68000-family CPU and `mot` syntax in the
-calling source. A converted include can use the equivalent `.fill` directly.
+calling source. A converted include can keep the expanded directives directly.
 When converting a whole file, review each expansion and remove unused imports.
 The Python preview and **Convert selection to opForge notation** leave
-`DCB.B` for review. In VS Code, use [**Expand statement in place**](#expand-statement-in-place)
+import-dependent forms for review. In VS Code, use [**Expand statement in place**](#expand-statement-in-place)
 while the file still uses `mot` and the import is active.
 
 ## Safe subset
@@ -315,7 +341,7 @@ while the file still uses `mot` and the import is active.
 | Ordinary opForge source | Continues through existing handlers. The formatter and symbol navigation have no new legacy grammar. |
 
 The default 68000 path already accepts undotted `DC.B/W/L`. The adapter adds no
-duplicate data encoders. In `mot`, word and long forms deliberately require review.
+duplicate data encoders. In `mot`, word and long data require the checked module or manual conversion.
 A byte of 1 followed by `DC.W $1234` produced `01 12 34` with the pinned vasm defaults
 and `01 00 12 34` with `-devpac`. Decide on padding and label placement explicitly.
 The [vasm Motorola syntax manual](https://sun.hasenbraten.de/vasm/release/vasm.html#Mot-Syntax-Module)
@@ -332,7 +358,7 @@ before `EVEN` binds before the padding in both tools. Escape handling also diffe
 For `DC.B "A\n",0` the external assembler emitted `41 5c 6e 00` and an opForge
 `.byte` substitution emitted `41 0a 00`. Review escapes, encodings and custom character maps.
 
-Review DS, other DCB forms, BSS, implicit alignment, CNOP, legacy macros and conditionals, SECTION/Chip RAM,
+Review DS, other DCB forms, BSS, implicit alignment, other CNOP forms, legacy macros and conditionals, SECTION/Chip RAM,
 XDEF/XREF, Amiga assigns and include search order by hand. Verify that local paths
 refer to the same files as in the original build. Check the original build options.
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
@@ -373,9 +399,12 @@ Omit `XDEF` in the scratch copies only. Keep the star banners.
 
 - For WaitVBL, suffix both absolute addresses with `.l` and select `beq.s`.
   The result matched all 20 bytes, with entry and loop both at offset 0.
-- For CPUDelay, omit the leading `CNOP 0,4` at offset 0, change the six trailing
-  comment markers to semicolons and use `.word` at offsets 10 and 16. Give the
-  dot-local loop a unique ordinary name at definition and use, then select `bcs.s`.
+- For [CPUDelay](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/ApolloCPUDelay.s),
+  wrap the scratch body in `.module main` and `.endmodule`, add
+  `.use compat.mot (CNOP, DC.W)` and pass `-M support/compat` to opForge.
+  Keep the original `CNOP 0,4` and both pairs of `dc.w` operands. Change the
+  six trailing comment markers to semicolons, give the dot-local loop a
+  unique ordinary name at definition and use, then select `bcs.s`.
   The result matched all 26 bytes, with entry at 0 and loop at 16.
 
 In each case the unsized opForge branch produced two extra bytes. Never infer a
@@ -430,7 +459,7 @@ root. Match the CPU and syntax settings above and add the directory containing
 `mot.i` to `opforgeLsp.modulePaths`. With this repository as the workspace
 root, use `["support/compat"]`.
 
-1. Put the cursor on an imported `EVEN` or `DCB.B` call and choose
+1. Put the cursor on a supported imported call and choose
    **Refactor… → Expand statement in place**.
 2. Compare the before and after lines. For example, the preview keeps
    the trailing comment and substitutes the operands from the open buffer.
@@ -454,7 +483,19 @@ as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The library check compares all source lines, including comments, and accepts
-both LF and CRLF. Only one direct call with one output line can be expanded.
+both LF and CRLF. Each action replaces one direct call. For a guarded
+statement the preview includes the entire block. For example, expanding
+`DC.W $4e7a,$1809` gives the following source.
+
+```asm
+    .if $ & 1
+        .error "DC.W requires an even address"
+    .endif
+    .word $4e7a, $1809
+```
+
+The check stays in place if earlier data changes size. The editor keeps
+the original indentation and puts a trailing comment on the final line.
 Use a caller-aware build to review includes that depend on an enclosing module.
 
 Other clients can implement the `opforge.previewStatementExpansion` command
@@ -471,6 +512,13 @@ The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
 file and directory input, exact bytes and rejection of ambiguous roots.
 **Motorola source notation and its environment defaults remain PC-only.**
 The following is the proposed native implementation.
+
+Reuse `support/compat/mot.i` through the native module and statement processor.
+Preserve the original and imported names, verify the supplied module and run
+the same family checks before substitution. A first native test can run the
+guarded data fixture below and then move a word to an odd address to verify
+rejection. The padding arithmetic and byte order should come from the same
+source statements and ordinary data directives.
 
 Under [native/motorola68000/amigaos](../native/motorola68000/amigaos/), parse flags in
 `cli/arguments.asm` before reading native environment defaults. Merge explicit
@@ -504,6 +552,9 @@ using `-Fbin -m68000 -o FILE -L LIST main.asm` with and without `-devpac` in tem
 fixture copies. The opForge builds use `--no-env --cpu 68000 --fill ab`.
 The checker also runs the [module example](#using-the-compatibility-module)
 against the same body without opForge module declarations in vasm.
+The guarded data fixture emits `01 00 03 00 12 34 89 ab cd ef ab cd ab cd
+fe dc ba 98 fe dc ba 98 02` with `table=4`, `copies=10` and `after=22`.
+A paired word and long fixture checks `after=12` and the two-value overloads.
 
 The [fixture](../crates/opforge-cli/tests/mot/main.asm) contributes two initial
 bytes, one middle byte, one leaf byte and two final bytes. Expect

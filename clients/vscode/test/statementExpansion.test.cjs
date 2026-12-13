@@ -13,9 +13,9 @@ const preview = {
   edit: { documentChanges: [{ textDocument, edits: [{ range, newText }] }] },
 };
 
-async function run(choice, refreshed = preview) {
+async function run(choice, refreshed = preview, initial = preview) {
   const events = [];
-  const document = { ...textDocument, lineAt: () => ({ text: preview.before }) };
+  const document = { ...textDocument, lineAt: () => ({ text: initial.before }) };
   const editor = {
     document,
     edit: async callback => {
@@ -35,9 +35,9 @@ async function run(choice, refreshed = preview) {
     },
   };
   let reads = 0;
-  await previewStatementExpansion(api, request, async () => ++reads === 1 ? preview : refreshed);
+  await previewStatementExpansion(api, request, async () => ++reads === 1 ? initial : refreshed);
   assert.deepEqual(events.shift(), [
-    { modal: true, detail: "Before\n" + preview.before + "\n\nAfter\n" + preview.after },
+    { modal: true, detail: "Before\n" + initial.before + "\n\nAfter\n" + initial.after },
     "Apply",
   ]);
   return { reads, events };
@@ -59,4 +59,16 @@ test("an edit while the dialog is open invalidates the preview", async () => {
 test("a changed dependency prevents application", async () => {
   const response = await run(() => "Apply", { disabled: { reason: "Changed module" } });
   assert.deepEqual(response, { reads: 2, events: ["warning"] });
+});
+
+test("Apply keeps a guarded block together as one undoable edit", async () => {
+  const block = '.if $ & 1\r\n     .error "alignment"\r\n .endif\r\n .word 7';
+  const edit = { range: { start: range.start, end: { line: 2, character: 7 } }, newText: block };
+  const proposal = {
+    before: " DC.W 7 ; 🦀",
+    after: " " + block + " ; 🦀",
+    edit: { documentChanges: [{ textDocument, edits: [edit] }] },
+  };
+  const result = await run(() => "Apply", proposal, proposal);
+  assert.deepEqual(result, { reads: 2, events: [[[2, 1, 2, 7], block]] });
 });

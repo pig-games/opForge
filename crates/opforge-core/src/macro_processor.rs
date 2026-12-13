@@ -88,6 +88,7 @@ struct MacroDef {
 struct StatementDef {
     keyword: String,
     required_syntax: Option<types::source_map::SourceSyntax>,
+    reviewed_library: bool,
     signature: StatementSignature,
     body: Vec<String>,
     origins: Vec<types::source_map::SourceOrigin>,
@@ -146,6 +147,8 @@ pub struct SourceStatement<'a> {
     pub declared_keyword: &'a str,
     pub labelled: bool,
     pub profile_bound: bool,
+    /// The imported module block matches the registered source, including its guards.
+    pub reviewed_library: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -246,7 +249,12 @@ impl NativeStatementExport {
         &self.definition.keyword
     }
 
-    pub fn require_syntax(&mut self, syntax: types::source_map::SourceSyntax) {
+    pub fn reviewed_library(&self) -> bool {
+        self.definition.reviewed_library
+    }
+
+    pub fn require_syntax(&mut self, syntax: types::source_map::SourceSyntax, reviewed: bool) {
+        self.definition.reviewed_library = reviewed;
         self.definition.required_syntax = Some(syntax);
     }
 
@@ -963,6 +971,7 @@ impl MacroProcessor {
                                     current_statement = Some(StatementDef {
                                         keyword,
                                         required_syntax: None,
+                                        reviewed_library: false,
                                         signature,
                                         body: Vec::new(),
                                         origins: Vec::new(),

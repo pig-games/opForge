@@ -21,6 +21,21 @@ fn imports(import: &UseImportDecl, declared: &str, visible: &str) -> bool {
             .is_some_and(|q| visible.eq_ignore_ascii_case(&format!("{q}.{declared}")))
 }
 
+// Replace only the original invocation. The prefix already indents row one,
+// and the unmodified suffix (including any comment) follows the last row.
+fn reindent_body(body: &str, indent: &str, eol: &str) -> Option<String> {
+    let mut lines = body.split('\n');
+    let first = lines.next()?;
+    let base = &first[..first.len() - first.trim_start().len()];
+    let mut replacement = first.trim().to_owned();
+    for line in lines {
+        replacement.push_str(eol);
+        replacement.push_str(indent);
+        replacement.push_str(line.strip_prefix(base)?.trim_end());
+    }
+    Some(replacement)
+}
+
 impl LspSession {
     fn inline_candidate(
         &self,
@@ -50,6 +65,7 @@ impl LspSession {
                         declared_keyword: name,
                         labelled: false,
                         profile_bound: true,
+                        reviewed_library: true,
                     })
                     .ok()?;
                     return Some((*library, start..code.trim_end().len()));
@@ -122,7 +138,15 @@ impl LspSession {
         }
 
         let cols = utf16_columns(line, span.clone());
-        let replacement = expansion.replacement.trim();
+        let eol = if doc.lines[index].ends_with('\r')
+            || (index + 1 == doc.lines.len() && index > 0 && doc.lines[index - 1].ends_with('\r'))
+        {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let replacement =
+            reindent_body(&expansion.replacement, &line[..span.start], eol).ok_or(UNSAFE)?;
         let after = format!(
             "{}{}{}",
             &line[..span.start],

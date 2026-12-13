@@ -481,6 +481,8 @@ fn preview_requires_active_reviewed_definition_and_valid_call() {
 
     for (i, (header, imports, body)) in [
         ("", ".use compat.mot (*)", " DCB.B 2, 1"),
+        ("", ".use compat.mot (*)\n .byte 1", " DC.W 2\n"),
+        ("", ".use compat.mot (*)\n .byte 1,2", " CNOP 0,4\n"),
         ("", ".use compat.mot (*)", "mark: EVEN"),
         ("", ".use compat.mot (DCB.B as REP)", " REP 0,1"),
         ("", "", " EVEN"),
@@ -549,4 +551,71 @@ fn preview_with_workspace_module_path_and_source_output_writes_nothing() {
     assert_eq!(response["after"], " .fill byte, $ & 1, 0", "{response}");
     client.shutdown();
     assert!(!output.exists());
+}
+
+#[test]
+fn multiline_preview_preserves_guards_indentation_and_comments() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    let mut text = ".module main\r\n.use compat.mot (*)\r\n .byte 1,2,3\r\n\tCNOP 0,4\r\n\tDC.W $4e7a,$1809\r\n\tDC.L $89abcdef,1\r\n\tDCB.W 2,$abcd\r\n\tDCB.L 2,$fedcba98 ; 🦀\r\n.endmodule\r\n".to_string();
+    fs::write(&main, &text).unwrap();
+    let expected = assemble(&main);
+    open(&mut client, &uri, &text);
+    // Expand bottom-up to keep the original physical line indices.
+    for (offset, (call, result)) in [
+        ("DCB.L 2,$fedcba98", ".fill long, 2, $fedcba98 ; 🦀"),
+        ("DCB.W 2,$abcd", ".fill word, 2, $abcd"),
+        ("DC.L $89abcdef,1", ".long $89abcdef, 1"),
+        ("DC.W $4e7a,$1809", ".word $4e7a, $1809"),
+        ("CNOP 0,4", ".fill byte, (0 - $) & (4 - 1), 0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = expansion_request(&mut client, &uri, 7 - offset);
+        let preview = client.request(PREVIEW, request);
+        let block = preview["after"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{preview}"));
+        assert!(
+            block.starts_with("\t.if ")
+                && block.contains("\r\n\t    .error ")
+                && block.ends_with(&format!("\r\n\t.endif\r\n\t{result}")),
+            "{block:?}"
+        );
+        text = apply(&preview, &uri, offset as i64 + 1, &text, &[call]);
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":offset+2},"contentChanges":[{"text":text}]
+            }),
+        );
+    }
+    client.shutdown();
+    assert!(!text.replace("\r\n", "").contains('\n'));
+    fs::write(&main, &text).unwrap();
+    assert_eq!(assemble(&main), expected);
+    // After conversion no adapter or import is needed. Earlier edits must
+    // still trigger both checks even when assembling as ordinary opForge.
+    let native = text.replace(
+        ".module main\r\n.use compat.mot (*)",
+        ".syntax opforge\r\n.module main",
+    );
+    fs::write(&main, &native).unwrap();
+    assert_eq!(assemble(&main), expected);
+    for (shifted, message) in [
+        (native.replace("1,2,3", "1,2"), "CNOP padding differs"),
+        (
+            native.replacen("\t.if $ & 1", "\t.byte 0\r\n\t.if $ & 1", 1),
+            "DC.W requires an even address",
+        ),
+    ] {
+        fs::write(&main, shifted).unwrap();
+        let err = Assembler::builder(&main).cpu_override("68000").check();
+        let diagnostics = format!("{:?}", err.map(|r| r.diagnostics().to_vec()));
+        assert!(diagnostics.contains(message), "{diagnostics}");
+    }
 }

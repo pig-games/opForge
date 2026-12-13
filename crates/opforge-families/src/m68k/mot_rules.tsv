@@ -6,12 +6,12 @@ ds.w	-	DS storage and BSS semantics require manual migration
 ds.l	-	DS storage and BSS semantics require manual migration
 dcb	-	DCB repetition and storage semantics require manual migration
 dcb.b	-	DCB.B requires .use compat.mot (DCB.B) and unlabelled count,byte literals (1..65535,0..255) without spaces. Review conversion manually
-dcb.w	-	DCB repetition and storage semantics require manual migration
-dcb.l	-	DCB repetition and storage semantics require manual migration
-dc.w	-	Word alignment and Devpac -devpac semantics require manual migration
-dc.l	-	Long alignment and Devpac -devpac semantics require manual migration
+dcb.w	-	DCB.W requires .use compat.mot (DCB.W), no label, count (1..65535) and unsigned 16-bit literal without spaces around the comma and an even address. Check -devpac alignment
+dcb.l	-	DCB.L requires .use compat.mot (DCB.L), no label, count (1..65535) and unsigned 32-bit literal without spaces around the comma and an even address. Check -devpac alignment
+dc.w	-	DC.W requires .use compat.mot (DC.W), no label, one or two unsigned 16-bit literals without spaces around the comma and an even address. Check -devpac alignment
+dc.l	-	DC.L requires .use compat.mot (DC.L), no label, one or two unsigned 32-bit literals without spaces around the comma and an even address. Check -devpac alignment
 even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
-cnop	-	Alignment and Devpac -devpac semantics require manual migration
+cnop	-	CNOP requires .use compat.mot (CNOP), no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
 section	-	SECTION and Chip memory semantics require manual migration
 chip	-	SECTION and Chip memory semantics require manual migration
 bss	-	DS storage and BSS semantics require manual migration

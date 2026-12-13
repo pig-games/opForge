@@ -34,11 +34,8 @@ def verify(directory, name, args, image, expected_labels, *, vasm=False):
     print(f'{name}: {data.hex()} {symbols}', flush=True)
 
 
-def check_statement_library(command, vasm):
-    # This fixture intentionally contains a statement that the converter blocks.
-    body = '    DC.B 1\n    EVEN\n    EVEN\n    DCB.B 3,$7f\nafter: DC.B 2\n'
-    image = bytes.fromhex('01 00 7f 7f 7f 02')
-    labels = {'after': 5}
+def check_statement_library(command, vasm, body, image, labels):
+    # The scanner cannot prove these bindings. Check the real imported module.
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / 'main.asm'
@@ -47,7 +44,7 @@ def check_statement_library(command, vasm):
             external = [vasm.resolve(), '-Fbin', '-m68000']
             verify(root, 'vasm', external, image, labels, vasm=True)
             verify(root, 'devpac', [*external, '-devpac'], image, labels, vasm=True)
-        source.write_text('.module main\n.use compat.mot (EVEN, DCB.B)\n' + body + '.endmodule\n',
+        source.write_text('.module main\n.use compat.mot (*)\n' + body + '.endmodule\n',
                           encoding='ascii')
         support = Path(__file__).resolve().parents[1] / 'support/compat'
         verify(root, 'compat.mot', [*command, '--syntax', 'mot', '-M', support], image, labels)
@@ -61,7 +58,18 @@ def main():
     command = [args.opforge.resolve(), '--no-env', '--cpu', '68000', '--fill', 'ab']
     if args.vasm and hashlib.sha256(args.vasm.read_bytes()).hexdigest() != VASM_SHA256:
         parser.error('unexpected vasm binary SHA-256')
-    check_statement_library(command, args.vasm)
+    check_statement_library(command, args.vasm,
+                            '    DC.B 1\n    EVEN\n    EVEN\n    DCB.B 3,$7f\nafter: DC.B 2\n',
+                            bytes.fromhex('01 00 7f 7f 7f 02'), {'after': 5})
+    check_statement_library(command, args.vasm,
+                            '    DC.B 1\n    CNOP 0,2\n    DC.B 3\n    CNOP 0,4\n    CNOP 0,4\n'
+                            'table:\n    DC.W $1234\n    DC.L $89abcdef\n'
+                            'copies:\n    DCB.W 2,$abcd\n    DCB.L 2,$fedcba98\nafter: DC.B 2\n',
+                            bytes.fromhex('01 00 03 00 1234 89abcdef abcd abcd fedcba98 fedcba98 02'),
+                            {'table': 4, 'copies': 10, 'after': 22})
+    check_statement_library(command, args.vasm,
+                            '    CNOP 0,4\n    DC.W $4e7a,$1809\n    DC.L $89abcdef,1\nafter: DC.B 2\n',
+                            bytes.fromhex('4e7a 1809 89abcdef 00000001 02'), {'after': 12})
     for project, (files, image, labels) in PROJECTS.items():
         print(project, flush=True)
         with tempfile.TemporaryDirectory() as temp:

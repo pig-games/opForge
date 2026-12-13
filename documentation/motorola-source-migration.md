@@ -513,62 +513,83 @@ The raw binary comparison below establishes no linkable object equivalence.
 
 ### ApolloDemo field check
 
-These observations record the earlier field check. The new assembler cases
-above have separate fixtures. They have not been qualified against the full
-ApolloDemo SDK or linked C project.
+At Desktop commit `e8281895`, all four [original ApolloDemo assembly files](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
+assembled as Hunk objects with Willem's assembler. None assembled unchanged
+with opForge. All four declare `XDEF`. The probes below omit linkage in
+temporary copies and measure the remaining differences.
 
-The pinned [ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
-have four top-level `.s` files. Run `python3 -B tools/mot_to_opforge.py --report DIR`
-on a temporary directory containing just those four files. The full-line comment
-rule removes 16 diagnostics from the original 82. The remaining 66 block the
-tree preview. No project sources or binaries are distributed here.
+Use the assembler from [ApolloCrossDev's installer](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/GCC-6.50-Dev-MacOS.sh).
+It builds vasm 2.0g with [both Apollo patches](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Compilers/_archives/vasm).
+The test used CPU backend 2.8d, Motorola syntax 3.19f and
+[DevPac headers at 979237c](https://github.com/WDrijver/DevPac/tree/979237caa1a6adf78a4a62df80012503b04a38c9/Include).
+The older vasm 1.8g used for the small fixtures rejects `DBRA.L`.
+Keep the long counter in this project.
 
-| File | Blocked lines | Findings from the pinned tools |
-|---|---:|---|
-| ApolloWaitVBL.s | 5 | Lines 10 and 12 require explicit long absolute addresses in opForge. The unsized branch at 11 changes length. |
-| ApolloCPUDelay.s | 11 | Review `CNOP`, word data, local label scope and the branch at 15. |
-| ApolloEndianSwap8.s | 23 | External vasm 1.8g rejects `dbra.l` at 23. Verify the project's assembler version before changing the instruction. |
-| ApolloTakeOver.s | 27 | The DevPac include tree was unavailable. Line 11 uses angle brackets, 12–15 use quoted SDK paths, and line 44 has a label without a colon. |
+| Routine | Adapted opForge body vs vasm | Changes and remaining issues |
+|---|---|---|
+| WaitVBL | **20/20** | Suffix both absolute addresses with `.l` and select `beq.s`. Entry and `wait` are at 0. |
+| CPUDelay | **26/26** | Import `CNOP` and `DC.W`, change the star comments on lines 9, 13 and 15 to semicolons and select `bcs.s`. The original `.WaitLoop` works at offset 16. |
+| EndianSwap8 | **48/50** compared, 4 excluded | Import `CNOP`, review five comments, change octal `#@0032` to `#$1a` and reserve four bytes at `$16` for unsupported `store d1,(a0)+`. Both `DBRA.L` displacements differ. |
+| TakeOver | **62/62** compared, 2 excluded | Import `CNOP` and `DC.B`, bind library offsets, review comments, spell the two moves to address registers as `movea.l` and reserve two bytes at `$1c` for rejected `clr.l a1`. The original colonless `INTName` binds at `$2e`. |
 
-The most frequent primary reason is an inline star (29 lines). Three more occur on
-lines already flagged for width or alignment. In a separate probe, `DC.B 1 * 2`
-emitted `01` with the pinned defaults and `02` with `-spaces`. Keep these manual.
+The placeholders preserve layout and are excluded from the counts. These
+partial probes cannot run. A separate spelling-only scan with `--report`
+flagged 5, 11, 23 and 27 lines respectively. Those are conversion decisions,
+including lines the assembler already accepts.
 
-For the first two files, compare raw instruction bodies in a scratch directory.
-Keep the originals unchanged. The external command uses the Makefile's CPU and
-optimization flags. For the comparison only, use flat binary output.
+**Check `DBRA.L` first.** The EndianSwap8 loop targets agree at `$0a`
+and `$24`. At instruction offsets `$1a` and `$2c`, opForge generated
+`51c8 fff1` and `51c8 fff9`. Apollo vasm generated `51c8 ffef` and
+`51c8 fff7`. A minimal backward branch shows the same two-byte difference
+under both `--syntax opforge` and `--syntax mot`.
 
-```sh
-vasmm68k_mot -Fbin -m68080 -m68881 -opt-speed -L reference.lst -o reference.bin original.s
-opforge --no-env --cpu 68080 --syntax mot --labels candidate.labels -b candidate.bin candidate.s
-cmp reference.bin candidate.bin
+```asm
+loop:
+    nop
+    dbra.l d0,loop
 ```
 
-The following edits were manual, specific to these files and their measured layout.
-Omit `XDEF` in the scratch copies only. Keep the star banners.
+Apollo vasm emits `4e71 51c8 fffd` and Desktop emits `4e71 51c8 ffff`.
+Plain `dbra` gives `4e71 51c8 fffc` in both. The
+[68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
+uses a zero position adjustment for the long-counter fixup. Check its PC
+base against the ordinary displacement before applying the low-bit flag.
+This also warrants separate tests for the floating-point users of that fixup.
 
-- For WaitVBL, suffix both absolute addresses with `.l` and select `beq.s`.
-  The result matched all 20 bytes, with entry and loop both at offset 0.
-- For [CPUDelay](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/ApolloCPUDelay.s),
-  wrap the scratch body in `.module main` and `.endmodule`, add
-  `.use compat.mot (CNOP, DC.W)` and pass `-M support/compat` to opForge.
-  Keep the original `CNOP 0,4` and both pairs of `dc.w` operands. Change the
-  six trailing comment markers to semicolons, give the dot-local loop a
-  unique ordinary name at definition and use, then select `bcs.s`.
-  The result matched all 26 bytes, with entry at 0 and loop at 16.
+**Search and layout matter.** The angle-bracket include reaches
+`exec/types.i`, where `IFND`, double-star prose and more complex macros
+need work. The four quoted SDK paths search beside the caller only.
+The comparison replaces these dependencies with constants from DevPac
+`lvo/lvo.i`. The original Hunk object defines `_LVOCloseWorkBench`
+and leaves `_LVOOpenLibrary`, `_LVOFindTask` and `_LVOSetTaskPri`
+external at offsets `$10`, `$20` and `$28`. The flat vasm probe substitutes
+those three definitions for their `XREF` lines. No C link was tested.
 
-The [TakeOver source](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/ApolloTakeOver.s#L44)
-also supplies the named string above. In isolation, a leading byte puts
-`INTName` at 1 and the next label at 19 with either assembler. The remaining
-SDK includes need the original search rules. The `INCLUDE` statement
-handles local quoted paths only. After expansion the ordinary source reader
-opens the child and checks its header. `XDEF` and `XREF` require linkable symbol records, which a
-source statement cannot provide.
+With `-opt-speed`, vasm shortens the two unsized branches in WaitVBL and
+CPUDelay and emits `2c5f` for the single-register `movem.l (sp)+,a6` in
+TakeOver. Desktop emits `4cdf 4000` for that restore, moving `INTName`
+from `$2e` to `$30`. Selecting `movea.l (sp)+,a6` reproduces the short form.
+The CPUDelay and EndianSwap8 Hunk code blocks also carry one trailing
+`4e71` padding word beyond the flat image.
 
-In each case the unsized opForge branch produced two extra bytes. Never infer a
-short displacement from the mnemonic alone. Both originals also assembled with
-`-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks` under external vasm.
-The opForge probes omit export and object alignment metadata and do not test C linkage.
+#### Reproduce the ApolloDemo check
+
+Set `APOLLO` to the pinned ApolloCrossDev checkout, `VASM` to the external
+patched assembler and `SDK` to the DevPac `Include` directory.
+
+```sh
+cargo build --locked --profile test -p cli
+python3 -B tools/check_apollodemo.py \
+  --project "$APOLLO/Projects/ApolloDemo" --opforge target/debug/opforge \
+  --vasm "$VASM" --sdk "$SDK" --verbose
+```
+
+The [probe](../tools/check_apollodemo.py) checks the source blob IDs, runs
+the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
+build with the SDK path, and compares `-Fbin` images in temporary directories.
+It exits with status 1 for the two differing bytes at `$1d` and `$2f`.
+It leaves the originals untouched. This checks code bytes only, without
+testing object interchange, linking, execution or hardware behavior.
 
 ## Editor actions
 

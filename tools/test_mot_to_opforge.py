@@ -36,6 +36,16 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(result, b'.syntax opforge\r\n; comment\r\n\t.include "data.i" ; a\r\nbytes: .byte $12,34 ; b\r\nlabel:\r\n\r\n')
         self.assertEqual(self.convert(result), result)
 
+    def test_local_binary_path_preserves_bytes_and_spelling(self):
+        blob = self.root / 'pixels.bin'
+        blob.write_bytes(b'\x00\xff')
+        result = self.convert(b'    INCBIN "pixels.bin" ; raw\r\n')
+        self.assertEqual(result, b'.syntax opforge\r\n    .incbin "pixels.bin" ; raw\r\n')
+        self.assertEqual(self.convert(result), result)
+        self.assertEqual(blob.read_bytes(), b'\x00\xff')
+        self.reject(b'    INCBIN "missing.bin"')
+        self.reject(b'    INCBIN "pixels.bin",1,2')
+
     def test_existing_syntax(self):
         result = self.convert(b'.syntax mot\n    DC.B 0,255,$ff\n')
         self.assertEqual(result, b'.syntax opforge\n    .byte 0,255,$ff\n')

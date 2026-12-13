@@ -72,3 +72,28 @@ test("Apply keeps a guarded block together as one undoable edit", async () => {
   const result = await run(() => "Apply", proposal, proposal);
   assert.deepEqual(result, { reads: 2, events: [[[2, 1, 2, 7], block]] });
 });
+
+test("batch preview applies all checked edits in one transaction", async () => {
+  const before = " EVEN ; 🦀\r\n DCB.B 2,1";
+  const edits = [
+    { range: { start: { line: 0, character: 1 }, end: { line: 0, character: 5 } }, newText },
+    { range: { start: { line: 1, character: 1 }, end: { line: 1, character: 10 } }, newText: ".fill byte, 2, 1" },
+  ];
+  const after = " " + newText + " ; 🦀\r\n .fill byte, 2, 1";
+  const proposal = { before, after, edit: { documentChanges: [{ textDocument, edits }] } };
+  const lines = before.split("\r\n");
+  const events = [];
+  let transactions = 0;
+  const document = { ...textDocument, lineCount: 2, getText: () => before,
+    lineAt: n => ({ text: lines[n] }), offsetAt: p => p.line === 0 ? p.character : lines[0].length + 2 + p.character };
+  const editor = { document, edit: async callback => {
+    transactions++; callback({ replace: (range, value) => events.push([range.positions, value]) }); return true;
+  }};
+  const api = { Position: class { constructor(line, character) { Object.assign(this, { line, character }); } },
+    Range: class { constructor(...positions) { this.positions = positions; } },
+    window: { activeTextEditor: editor, showInformationMessage: async () => "Apply",
+      showWarningMessage: message => { throw new Error(message); } }};
+  await previewStatementExpansion(api, { textDocument, wholeFile: true }, async () => proposal);
+  assert.equal(transactions, 1);
+  assert.deepEqual(events, [[[0,1,0,5], newText], [[1,1,1,10], ".fill byte, 2, 1"]]);
+});

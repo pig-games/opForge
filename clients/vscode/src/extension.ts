@@ -20,17 +20,38 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(outputChannel);
   logOutput("activate");
   context.subscriptions.push(
-    vscode.commands.registerCommand("opforge.previewStatementExpansion", (request: ExpansionRequest) => {
+    vscode.commands.registerCommand("opforge.previewStatementExpansion", (request?: ExpansionRequest) => {
+      const editor = vscode.window.activeTextEditor;
+      if (!request && editor) {
+        const { start, end } = editor.selection;
+        request = {
+          textDocument: { uri: editor.document.uri.toString(), version: editor.document.version },
+          range: {
+            start: { line: start.line, character: start.character },
+            end: { line: end.line, character: end.character },
+          },
+        };
+      }
+      if (!request) { return; }
+      const expansion = request;
       const current = client;
       if (!current) {
         return vscode.window.showWarningMessage("The opForge language server is not running.");
       }
-      return previewStatementExpansion(vscode, request, () => {
+      return previewStatementExpansion(vscode, expansion, () => {
         if (client !== current) {
           throw new Error("Language server restarted. Request a new preview.");
         }
-        return current.sendRequest("opforge/previewStatementExpansion", request);
+        return current.sendRequest("opforge/previewStatementExpansion", expansion);
       });
+    }),
+    vscode.commands.registerCommand("opforge.expandFileStatements", () => {
+      const doc = vscode.window.activeTextEditor?.document;
+      if (doc) {
+        return vscode.commands.executeCommand("opforge.previewStatementExpansion", {
+          textDocument: { uri: doc.uri.toString(), version: doc.version }, wholeFile: true,
+        });
+      }
     }),
   );
   void startClient(context);

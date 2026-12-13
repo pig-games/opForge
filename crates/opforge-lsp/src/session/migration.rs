@@ -78,11 +78,14 @@ impl LspSession {
         let Some(syntax) = self.source_profile(doc) else {
             return;
         };
-        if start.0 == last {
-            if let Some(action) = self.expansion_action(doc, start.0, syntax) {
-                out.push(action);
-                return;
-            }
+        let expansion = if start.0 == last {
+            self.expansion_action(doc, start.0, syntax)
+        } else {
+            self.expansion_selection_action(doc, start.0, last, syntax)
+        };
+        if let Some(action) = expansion {
+            out.push(action);
+            return;
         }
         let mut edits = Vec::new();
         let mut fixes = Vec::new();

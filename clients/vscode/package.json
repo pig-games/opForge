@@ -76,7 +76,10 @@
         },
         "opforgeLsp.defaultSyntax": {
           "type": "string",
-          "enum": ["opforge", "mot"],
+          "enum": [
+            "opforge",
+            "mot"
+          ],
           "default": "opforge",
           "description": "Default source syntax for each file, matching the build's --syntax setting."
         },
@@ -116,7 +119,17 @@
           "description": "Run full validation whenever a file is saved."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "opforge.previewStatementExpansion",
+        "title": "opForge: Expand Selected Statements in Place"
+      },
+      {
+        "command": "opforge.expandFileStatements",
+        "title": "opForge: Expand All Statements in File"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p .",

@@ -37,7 +37,7 @@ fn reindent_body(body: &str, indent: &str, eol: &str) -> Option<String> {
 }
 
 impl LspSession {
-    fn inline_candidate(
+    fn inline_invocation(
         &self,
         doc: &DocumentState,
         index: usize,
@@ -57,25 +57,67 @@ impl LspSession {
                     import.module_id.eq_ignore_ascii_case(library.module)
                         && imports(import, name, token)
                 }) {
-                    let scope =
-                        crate::lsp::document_state::scope_path_at_line(doc, index as u32 + 1);
-                    if scope.split(" / ").any(|part| part.starts_with("macro:")) {
-                        return None;
-                    }
-                    (adapter.validator.check)(SourceStatement {
-                        code,
-                        keyword: start..start + token.len(),
-                        declared_keyword: name,
-                        labelled,
-                        profile_bound: true,
-                        reviewed_library: true,
-                    })
-                    .ok()?;
                     return Some((*library, start..code.trim_end().len()));
                 }
             }
         }
         None
+    }
+
+    fn inline_candidate(
+        &self,
+        doc: &DocumentState,
+        index: usize,
+        syntax: SourceSyntax,
+    ) -> Option<(InlineLibrary, Range<usize>)> {
+        let (library, span) = self.inline_invocation(doc, index, syntax)?;
+        let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
+        let adapter = self.context.registry().source_adapter(cpu, syntax)?;
+        let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
+        let token = code[span.clone()].split_whitespace().next()?;
+        let name = library.statements.iter().find(|name| {
+            doc.imports.iter().any(|import| {
+                import.module_id.eq_ignore_ascii_case(library.module)
+                    && imports(import, name, token)
+            })
+        })?;
+        let scope = crate::lsp::document_state::scope_path_at_line(doc, index as u32 + 1);
+        if scope.split(" / ").any(|part| part.starts_with("macro:")) {
+            return None;
+        }
+        (adapter.validator.check)(SourceStatement {
+            code,
+            keyword: span.start..span.start + token.len(),
+            declared_keyword: name,
+            labelled: !code[..span.start].trim().is_empty(),
+            profile_bound: true,
+            reviewed_library: true,
+        })
+        .ok()?;
+        Some((library, span))
+    }
+
+    pub(super) fn expansion_selection_action(
+        &self,
+        doc: &DocumentState,
+        first: usize,
+        last: usize,
+        syntax: SourceSyntax,
+    ) -> Option<Value> {
+        doc.path.as_ref()?;
+        if !(first..=last).any(|line| self.inline_invocation(doc, line, syntax).is_some()) {
+            return None;
+        }
+        let title = if first == last {
+            TITLE
+        } else {
+            "Expand selected statements in place"
+        };
+        Some(json!({"title":title,"kind":"refactor.inline",
+            "command":{"title":title,"command":"opforge.previewStatementExpansion",
+                "arguments":[{"textDocument":{"uri":doc.uri,"version":doc.version},
+                    "range":{"start":{"line":first,"character":0},
+                        "end":{"line":last,"character":doc.lines[last].trim_end_matches('\r').encode_utf16().count()}}}]}}))
     }
 
     pub(super) fn expansion_action(
@@ -101,7 +143,8 @@ impl LspSession {
     fn checked_expansion(&self, params: &Value) -> Result<Value, &'static str> {
         const STALE: &str = "Document changed. Request a new preview.";
         const UNSAFE: &str = "No verified, active statement at this line.";
-        const INVALID: &str = "Check the document and its module paths before expanding.";
+        const INVALID: &str =
+            "Check the document, module paths and statement definitions before expanding.";
         let target = &params["textDocument"];
         let doc = self
             .documents
@@ -111,10 +154,53 @@ impl LspSession {
             return Err(STALE);
         }
         let path = doc.path.as_deref().ok_or(UNSAFE)?;
-        let index = usize::try_from(params["line"].as_u64().ok_or(UNSAFE)?).map_err(|_| UNSAFE)?;
-        let line = doc.lines.get(index).ok_or(UNSAFE)?.trim_end_matches('\r');
         let syntax = self.source_profile(doc).ok_or(UNSAFE)?;
-        let (library, span) = self.inline_candidate(doc, index, syntax).ok_or(UNSAFE)?;
+        let batch = params["wholeFile"] == true || params.get("range").is_some();
+        let (first, last) = if params["wholeFile"] == true {
+            (0, doc.lines.len().saturating_sub(1))
+        } else if let Some(range) = params.get("range") {
+            let position = |pos: &Value| -> Result<(usize, usize), &'static str> {
+                let line =
+                    usize::try_from(pos["line"].as_u64().ok_or(UNSAFE)?).map_err(|_| UNSAFE)?;
+                let column = usize::try_from(pos["character"].as_u64().ok_or(UNSAFE)?)
+                    .map_err(|_| UNSAFE)?;
+                let text = doc.lines.get(line).ok_or(UNSAFE)?.trim_end_matches('\r');
+                let byte = byte_index_at_utf16_column(text, column);
+                if text[..byte].encode_utf16().count() != column {
+                    return Err(UNSAFE);
+                }
+                Ok((line, column))
+            };
+            let start = position(&range["start"])?;
+            let end = position(&range["end"])?;
+            if end < start {
+                return Err(UNSAFE);
+            }
+            (
+                start.0,
+                if end.0 > start.0 && end.1 == 0 {
+                    end.0 - 1
+                } else {
+                    end.0
+                },
+            )
+        } else {
+            let index =
+                usize::try_from(params["line"].as_u64().ok_or(UNSAFE)?).map_err(|_| UNSAFE)?;
+            doc.lines.get(index).ok_or(UNSAFE)?;
+            (index, index)
+        };
+        let indices: Vec<_> = (first..=last)
+            .filter(|&line| !batch || self.inline_invocation(doc, line, syntax).is_some())
+            .collect();
+        if indices.is_empty() {
+            return Err(UNSAFE);
+        }
+        // Validate every selected invocation before returning any edits.
+        let candidates: Vec<_> = indices
+            .iter()
+            .map(|&line| self.inline_candidate(doc, line, syntax).ok_or(UNSAFE))
+            .collect::<Result<_, _>>()?;
         let root = overlay_root_for_active_file(&self.config, path);
         let includes = resolved_overlay_search_paths(
             &include_paths_for_source_root(&self.config, &root),
@@ -127,53 +213,123 @@ impl LspSession {
             .source_provider(provider.as_ref())
             .prepare()
             .map_err(|_| INVALID)?;
-        let expansion = prepared
-            .preview_statement(index as u32 + 1)
-            .map_err(|_| INVALID)?
-            .ok_or(UNSAFE)?;
-        let source = prepared
-            .source_map()
-            .source_files
-            .get(&expansion.definition_file)
-            .ok_or(UNSAFE)?;
-        if !source.iter().map(String::as_str).eq(library.source.lines()) {
-            return Err("The selected definition differs from the reviewed statement library.");
-        }
+        let mut edits = Vec::new();
+        let mut replacements = Vec::new();
+        for (index, (library, span)) in indices.into_iter().zip(candidates) {
+            let line = doc.lines[index].trim_end_matches('\r');
+            let expansion = prepared
+                .preview_statement(index as u32 + 1)
+                .map_err(|_| INVALID)?
+                .ok_or(UNSAFE)?;
+            let source = prepared
+                .source_map()
+                .source_files
+                .get(&expansion.definition_file)
+                .ok_or(UNSAFE)?;
+            if !source.iter().map(String::as_str).eq(library.source.lines()) {
+                return Err("The selected definition differs from the reviewed statement library.");
+            }
 
-        let cols = utf16_columns(line, span.clone());
-        let eol = if doc.lines[index].ends_with('\r')
-            || (index + 1 == doc.lines.len() && index > 0 && doc.lines[index - 1].ends_with('\r'))
-        {
-            "\r\n"
+            let cols = utf16_columns(line, span.clone());
+            let eol = if doc.lines[index].ends_with('\r')
+                || (index + 1 == doc.lines.len()
+                    && index > 0
+                    && doc.lines[index - 1].ends_with('\r'))
+            {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            // The assembler attaches a label to the first row. Keep the physical
+            // label (including its colon and spacing) outside the edit instead.
+            let prefix = &line[..span.start];
+            let body = if prefix.trim().is_empty() {
+                expansion.replacement.as_str()
+            } else {
+                expansion
+                    .replacement
+                    .strip_prefix(prefix.trim_end().trim_end_matches(':'))
+                    .and_then(|s| s.strip_prefix(' '))
+                    .ok_or(UNSAFE)?
+            };
+            // The edit starts after any label. Subsequent lines must contain
+            // indentation only, never another copy of that label.
+            let indent = if prefix.trim().is_empty() {
+                prefix.to_owned()
+            } else {
+                " ".repeat(prefix.chars().count())
+            };
+            let replacement = reindent_body(body, &indent, eol).ok_or(UNSAFE)?;
+            let after = format!(
+                "{}{}{}",
+                &line[..span.start],
+                replacement,
+                &line[span.end..]
+            );
+            edits.push(
+                json!({"range":{"start":{"line":index,"character":cols.start},
+            "end":{"line":index,"character":cols.end}},"newText":replacement}),
+            );
+            replacements.push((index, after));
+        }
+        let (before, after) = if batch {
+            let mut lines: Vec<_> = doc.text.split('\n').map(str::to_owned).collect();
+            for (index, text) in &replacements {
+                lines[*index] = format!(
+                    "{}{}",
+                    text,
+                    if doc.lines[*index].ends_with('\r') {
+                        "\r"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            (doc.text.clone(), lines.join("\n"))
         } else {
-            "\n"
+            let (index, after) = replacements.pop().ok_or(UNSAFE)?;
+            (doc.lines[index].trim_end_matches('\r').to_string(), after)
         };
-        // The assembler attaches a label to the first row. Keep the physical
-        // label (including its colon and spacing) outside the edit instead.
-        let prefix = &line[..span.start];
-        let body = if prefix.trim().is_empty() {
-            expansion.replacement.as_str()
-        } else {
-            expansion
-                .replacement
-                .strip_prefix(prefix.trim_end().trim_end_matches(':'))
-                .and_then(|s| s.strip_prefix(' '))
-                .ok_or(UNSAFE)?
-        };
-        let replacement = reindent_body(body, prefix, eol).ok_or(UNSAFE)?;
-        let after = format!(
-            "{}{}{}",
-            &line[..span.start],
-            replacement,
-            &line[span.end..]
-        );
-        Ok(json!({
-            "before": line, "after": after,
-            "edit": {"documentChanges": [{
-                "textDocument": {"uri":doc.uri, "version":doc.version},
-                "edits": [{"range":{"start":{"line":index,"character":cols.start},
-                    "end":{"line":index,"character":cols.end}}, "newText":replacement}]
-            }]}
-        }))
+        let mut result = json!({"before":before,"after":after,
+            "edit":{"documentChanges":[{"textDocument":{"uri":doc.uri,"version":doc.version},"edits":edits}]}});
+        if params["verifyBinary"] == true {
+            if !batch {
+                return Err("Binary comparison requires a selection or whole-file preview.");
+            }
+            // Capture every requested output in memory, including source .output
+            // paths. No source-selected output can escape to the filesystem.
+            let capture = |text: &str| -> Result<Vec<u8>, &'static str> {
+                let mut documents = self.documents.clone();
+                let mut active = doc.clone();
+                active.text = text.to_owned();
+                documents.insert(doc.uri.clone(), active.clone());
+                let provider = overlay_source_provider(&active, &documents);
+                let sink = libopforge::io::MemoryOutputSink::new();
+                let name = "/virtual/opforge-expansion-proof.bin";
+                let specs = [libopforge::asm::BinOutputSpec {
+                    name: Some(name.into()),
+                    range: None,
+                }];
+                let report = validation_builder(&self.config, path, &includes, &modules)
+                    .source_provider(provider.as_ref())
+                    .output_sink(&sink)
+                    .bin_specs(&specs)
+                    .default_outputs(false)
+                    .assemble()
+                    .map_err(|_| INVALID)?;
+                if report.error_count() != 0 {
+                    return Err(INVALID);
+                }
+                sink.bytes(name)
+                    .ok_or("Binary comparison did not produce an image.")
+            };
+            let original = capture(&before)?;
+            let expanded = capture(&after)?;
+            if original != expanded {
+                return Err("Expanded source differs from the original binary image.");
+            }
+            result["binaryComparison"] = json!({"equal":true,"bytes":original.len()});
+        }
+        Ok(result)
     }
 }

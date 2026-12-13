@@ -546,9 +546,23 @@ fn preview_with_workspace_module_path_and_source_output_writes_nothing() {
     }}));
     client.notify("initialized", json!({}));
     open(&mut client, &uri, &text);
-    let request = expansion_request(&mut client, &uri, 6);
+    let mut request = expansion_request(&mut client, &uri, 6);
+    request.as_object_mut().unwrap().remove("line");
+    request["wholeFile"] = json!(true);
+    request["verifyBinary"] = json!(true);
     let response = client.request(PREVIEW, request);
-    assert_eq!(response["after"], " .fill byte, $ & 1, 0", "{response}");
+    assert!(
+        response["after"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(" .fill byte, $ & 1, 0"),
+        "{response}"
+    );
+    assert_eq!(
+        response["binaryComparison"],
+        json!({"equal":true,"bytes":2}),
+        "{response}"
+    );
     client.shutdown();
     assert!(!output.exists());
 }
@@ -586,7 +600,8 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
         assert!(
             block.starts_with("\t.if ")
                 && block.contains("\r\n\t    .error ")
-                && block.ends_with(&format!("\r\n\t.endif\r\n\t{result}")),
+                && block.contains("\r\n\t.endif\r\n")
+                && block.ends_with(&format!("\r\n\t{result}")),
             "{block:?}"
         );
         text = apply(&preview, &uri, offset as i64 + 1, &text, &[call]);
@@ -668,4 +683,133 @@ fn include_preview_keeps_the_callers_relative_path() {
     client.shutdown();
     fs::write(&main, edited).unwrap();
     assert_eq!(assemble(&main), expected);
+}
+
+#[test]
+fn batch_preview_is_atomic_live_and_byte_identical() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.s");
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let disk = ".syntax mot\r\n.module main\r\n.use compat.mot (*)\r\n .byte 1\r\n EVEN ; 🦀\r\n DCB.B 2,7\r\n DC.W $1234\r\n.endmodule\r\n";
+    fs::write(&main, disk).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, disk);
+    let live = disk.replace("2,7", "4,9");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},
+        "contentChanges":[{"text":live}]}),
+    );
+    let offered = actions(&mut client, &uri, range(4, 0, 7, 0));
+    let request = offered
+        .iter()
+        .find(|action| action["kind"] == "refactor.inline")
+        .expect("batch action")["command"]["arguments"][0]
+        .clone();
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(preview["before"], live);
+    let edited = apply(
+        &preview,
+        &uri,
+        2,
+        &live,
+        &["EVEN", "DCB.B 4,9", "DC.W $1234"],
+    );
+    assert_eq!(preview["after"], edited);
+    assert!(edited.starts_with(".syntax mot\r\n.module main\r\n.use compat.mot (*)\r\n"));
+    let whole = client.request(
+        PREVIEW,
+        json!({"textDocument":{"uri":uri,"version":2},"wholeFile":true}),
+    );
+    assert_eq!(whole, preview);
+    assert_eq!(fs::read_to_string(&main).unwrap(), disk);
+    assert!(client.request(
+        PREVIEW,
+        json!({"textDocument":{"uri":uri,"version":1},"wholeFile":true})
+    )["disabled"]
+        .is_object());
+    // A selected inactive call blocks the complete edit; no partial expansion.
+    let inactive = live.replace(" DCB.B 4,9", " .if 0\r\n DCB.B 4,9\r\n .endif");
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":3},
+        "contentChanges":[{"text":inactive}]}),
+    );
+    let blocked = client.request(
+        PREVIEW,
+        json!({"textDocument":{"uri":uri,"version":3},"wholeFile":true}),
+    );
+    assert!(
+        blocked["disabled"].is_object() && blocked.get("edit").is_none(),
+        "{blocked}"
+    );
+    client.shutdown();
+    fs::write(&main, &live).unwrap();
+    let expected = assemble(&main);
+    fs::write(&main, edited).unwrap();
+    assert_eq!(assemble(&main), expected);
+}
+
+#[test]
+fn batch_preview_rejects_bad_headers_and_utf16_boundaries() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    let uri = path_to_file_uri(&main);
+    let text = ".module main\n.use compat.mot (*)\n EVEN ; 🦀\n.endmodule";
+    fs::write(&main, text).unwrap();
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, text);
+    let params = json!({"textDocument":{"uri":uri,"version":1},"range":range(2, 0, 2, 9)});
+    assert!(client.request(PREVIEW, params)["disabled"].is_object());
+    for (index, bad) in [
+        format!(".syntax mot\n.syntax mot\n{text}"),
+        format!("{text}\n.syntax mot"),
+        text.replace(" EVEN", " EVEN extra"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":uri,"version":index+2},"contentChanges":[{"text":bad}]}),
+        );
+        let response = client.request(
+            PREVIEW,
+            json!({"textDocument":{"uri":uri,"version":index+2},"wholeFile":true}),
+        );
+        assert!(
+            response["disabled"].is_object() && response.get("edit").is_none(),
+            "{response}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
+fn expand_labelled_expression_rows_keeps_each_label_once_and_checks_ranges() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    let text = ".module main\n.use compat.mot (*)\nbytes: DC.B \"a\",end-bytes\nwords DC.W end-words\nend: DC.B 7\n.endmodule\n";
+    fs::write(&main, text).unwrap();
+    open(&mut client, &uri, text);
+    let preview = client.request(
+        PREVIEW,
+        json!({"textDocument":{"uri":uri,"version":1},"wholeFile":true,"verifyBinary":true}),
+    );
+    let after = preview["after"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{preview}"));
+    assert_eq!(preview["binaryComparison"]["bytes"], 5);
+    assert_eq!(after.matches("bytes:").count(), 1);
+    assert_eq!(after.matches("words ").count(), 1);
+    assert_eq!(after.matches(".guard ").count(), 2);
+    assert!(after.contains(".byte $61, end-bytes"));
+    client.shutdown();
+    fs::write(&main, after).unwrap();
+    assert_eq!(assemble(&main), [97, 4, 0, 2, 7]);
 }

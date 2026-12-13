@@ -172,7 +172,7 @@ def _convert(path, source):
                 continue
         elif not prefix and not key.startswith('.'):
             reason = RULES['@ambiguous'][1]
-        elif key in ('include', '.include'):
+        elif key in ('include', '.include', 'incbin', '.incbin'):
             if has_label or not _local_include(path, operand):
                 reason = RULES['@path'][1]
         elif key in ('dc.b', '.byte'):
@@ -199,9 +199,9 @@ def _convert(path, source):
     return ''.join(result).encode('utf-8')
 
 
-def preview(path):
+def preview(path, expand=None):
     before = path.read_bytes()
-    after = _convert(path, before)
+    after = expand(path) if expand else _convert(path, before)
     diff = difflib.unified_diff(
         before.decode('utf-8').splitlines(keepends=True),
         after.decode('utf-8').splitlines(keepends=True),
@@ -236,7 +236,23 @@ def main(argv=None):
     parser.add_argument('path', type=Path, help='source file or directory tree; preview only')
     parser.add_argument('--report', action='store_true',
                         help='group blockers by file, line and reason instead of producing a diff')
+    parser.add_argument('--expand-statements', action='store_true',
+                        help='opt in to assembler-backed whole-file statement expansion; keeps syntax and imports')
+    parser.add_argument('--lsp-path', type=Path, help='opforge-lsp executable (required for expansion)')
+    parser.add_argument('--module-path', action='append', type=Path, default=[])
+    parser.add_argument('--include-path', action='append', type=Path, default=[])
+    parser.add_argument('--verify-binary', action='store_true',
+                        help='compare fresh original and expanded binary images in memory (requires --expand-statements)')
+    parser.add_argument('--cpu', default='68000', help='CPU for assembler-backed expansion')
     args = parser.parse_args(argv)
+    if args.expand_statements and (not args.lsp_path or args.report):
+        parser.error('--expand-statements requires --lsp-path and cannot be combined with --report')
+    if args.verify_binary and not args.expand_statements:
+        parser.error('--verify-binary requires --expand-statements')
+    expand = None
+    if args.expand_statements:
+        from statement_expansion import expand_file
+        expand = lambda path: expand_file(path, args.lsp_path.resolve(), args.module_path, args.include_path, args.cpu, verify_binary=args.verify_binary)
     if not args.path.exists():
         parser.error('path does not exist')
     paths = [args.path]
@@ -253,10 +269,10 @@ def main(argv=None):
             if args.report:
                 convert_file(path)
             else:
-                previews.append(preview(path))
+                previews.append(preview(path, expand))
         except ConversionError as error:
             errors.extend(error.diagnostics)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             errors.append(Diagnostic(path, 1, str(error)))
     if args.report:
         report(paths, errors)

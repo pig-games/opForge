@@ -5,14 +5,16 @@ import type { TextEdit, VersionedTextDocumentIdentifier } from "vscode-languagec
 
 export interface ExpansionRequest {
   textDocument: VersionedTextDocumentIdentifier;
-  line: number;
+  line?: number;
+  range?: { start: { line: number; character: number }; end: { line: number; character: number } };
+  wholeFile?: boolean;
 }
 
 interface Preview {
   before: string;
   after: string;
   edit: {
-    documentChanges: [{ textDocument: VersionedTextDocumentIdentifier; edits: [TextEdit] }];
+    documentChanges: [{ textDocument: VersionedTextDocumentIdentifier; edits: TextEdit[] }];
   };
 }
 
@@ -43,21 +45,32 @@ export async function previewStatementExpansion(
       throw new Error(preview.disabled.reason);
     }
     const [change] = preview.edit.documentChanges;
-    const [{ range: { start, end }, newText }] = change.edits;
-    const line = request.line;
-    const updated = preview.before.slice(0, start.character) + newText + preview.before.slice(end.character);
-    if (
-      !current() ||
-      preview.edit.documentChanges.length !== 1 || change.edits.length !== 1 ||
-      change.textDocument.uri !== uri || change.textDocument.version !== version ||
-      start.line !== line || end.line !== line ||
-      start.character < 0 || end.character < start.character || end.character > preview.before.length ||
-      doc.lineAt(line).text !== preview.before || updated !== preview.after
-    ) {
-      throw new Error(stale);
+    const batch = request.wholeFile === true || request.range !== undefined;
+    const before = batch ? doc.getText() : doc.lineAt(request.line!).text;
+    const offset = (position: { line: number; character: number }) => {
+      if (!Number.isInteger(position.line) || !Number.isInteger(position.character) ||
+          position.character < 0 || position.line < 0 || position.line >= doc.lineCount ||
+          position.character > doc.lineAt(position.line).text.length) {
+        throw new Error(stale);
+      }
+      if (!batch && position.line !== request.line) { throw new Error(stale); }
+      return batch ? doc.offsetAt(new api.Position(position.line, position.character)) : position.character;
+    };
+    const edits = change.edits.map(edit => ({
+      ...edit, start: offset(edit.range.start), end: offset(edit.range.end),
+    })).sort((a, b) => a.start - b.start);
+    let updated = before;
+    for (let index = edits.length - 1; index >= 0; index--) {
+      const edit = edits[index];
+      if (edit.end < edit.start || edit.end > before.length ||
+          (index > 0 && edits[index - 1].end > edit.start)) { throw new Error(stale); }
+      updated = updated.slice(0, edit.start) + edit.newText + updated.slice(edit.end);
     }
+    if (!current() || preview.edit.documentChanges.length !== 1 || edits.length === 0 ||
+        change.textDocument.uri !== uri || change.textDocument.version !== version ||
+        before !== preview.before || updated !== preview.after) { throw new Error(stale); }
     const choice = await api.window.showInformationMessage(
-      "Expand statement in place?",
+      batch ? "Expand statements in place?" : "Expand statement in place?",
       { modal: true, detail: "Before\n" + preview.before + "\n\nAfter\n" + preview.after },
       "Apply",
     );
@@ -72,8 +85,12 @@ export async function previewStatementExpansion(
     if (!current() || !isDeepStrictEqual(preview, refreshed)) {
       throw new Error(stale);
     }
-    const range = new api.Range(line, start.character, line, end.character);
-    if (!await editor.edit(builder => builder.replace(range, newText))) {
+    if (!await editor.edit(builder => {
+      for (const edit of edits) {
+        const { start, end } = edit.range;
+        builder.replace(new api.Range(start.line, start.character, end.line, end.character), edit.newText);
+      }
+    })) {
       throw new Error(stale);
     }
   } catch (error) {

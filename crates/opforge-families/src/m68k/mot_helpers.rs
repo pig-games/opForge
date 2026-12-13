@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Verify explicitly imported helper signatures before any source expansion.
+//! Verify implicit and explicit helper signatures before any source expansion.
 use super::{mot::unsigned, mot_structure::ident};
 use opcore::macro_processor::SourceStatement;
+
+const FIELDS: &[&str] = &[
+    "aptr", "label", "byte", "ubyte", "word", "uword", "long", "ulong", "eitem",
+];
+
+pub(super) fn field_op(op: &str) -> bool {
+    FIELDS.contains(&op) || matches!(op, "structure" | "struct" | "bitdef" | "enum")
+}
 
 pub(super) fn validate(
     declared: &str,
@@ -9,11 +17,6 @@ pub(super) fn validate(
     args: &str,
     call: &SourceStatement<'_>,
 ) -> Option<Result<(), &'static str>> {
-    const FIELDS: &[&str] = &[
-        "aptr", "label", "byte", "ubyte", "word", "uword", "long", "ulong", "eitem",
-    ];
-    let field_op =
-        |op: &str| FIELDS.contains(&op) || matches!(op, "structure" | "struct" | "bitdef" | "enum");
     if declared != visible && field_op(visible) {
         return Some(Err("An alias cannot replace a different field operation"));
     }

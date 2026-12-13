@@ -136,9 +136,70 @@ fn valid_user_statement_keeps_its_own_expansion() {
 
 #[test]
 fn unsupported_mot_forms_fail_before_instruction_dispatch() {
-    let source = "INCLUDE \"leaf.i\"\n DC.B *\n DC.W $1234\n INCLUDE \"SYS:leaf.i\"\n";
+    let source = "INCLUDE \"leaf.i\"\n DC.B *\n DC.W $10000\n INCLUDE \"SYS:leaf.i\"\n";
     let errors = build(source, "", MOT).unwrap_err();
     for reason in ["ambiguous", "-devpac", "Amiga assigns"] {
         assert!(errors.contains(reason), "{errors}");
     }
+}
+
+#[test]
+fn implicit_library_works_without_module_or_search_path_and_stays_scoped() {
+    let source = " CNOP 0,4\n DC.W $1234\n INCLUDE \"child.i\"\n DS.B 1\n EVEN\n DC.L 3\n";
+    assert_eq!(
+        build(source, ".syntax opforge\n.byte 5\n", MOT).unwrap(),
+        [0x12, 0x34, 5, 0, 0, 0, 0, 3]
+    );
+    let call = " DCB.B 2,7\n";
+    assert!(build(call, "", DEFAULT).is_err());
+    assert!(build(source, &format!(".syntax opforge\n{call}"), MOT).is_err());
+    assert!(build(&format!(".cpu 6502\n{call}"), "", MOT).is_err());
+    assert_eq!(
+        build(&format!(".cpu 6502\n.byte 1\n.cpu 68000\n{call}"), "", MOT).unwrap(),
+        [1, 7, 7]
+    );
+    // Both size-changing translations require an explicit alias.
+    assert_eq!(
+        build(" movem.l (sp)+,a6\n", "", MOT).unwrap(),
+        [0x4c, 0xdf, 0x40, 0]
+    );
+    assert!(build(" RESTORE_A (sp)+,a6\n", "", MOT).is_err());
+    assert!(build(" SHORT_BEQ there\n nop\nthere:\n nop\n", "", MOT).is_err());
+}
+
+#[test]
+fn original_sdk_macro_and_explicit_statement_win_over_field_defaults() {
+    let default = " STRUCTURE T,5\n APTR Field\n LABEL Size\n .byte Field,Size\n";
+    assert_eq!(build(default, "", MOT).unwrap(), [5, 9]);
+    let custom = "APTR MACRO\n DC.B \\1\n ENDM\n APTR 42\n";
+    assert_eq!(build(custom, "", MOT).unwrap(), [42]);
+    let custom = ".statement APTR byte:x\n .byte .x\n.endstatement\n APTR 23\n";
+    assert_eq!(build(custom, "", MOT).unwrap(), [23]);
+}
+
+#[test]
+fn implicit_guarded_forms_keep_alignment_and_label_checks() {
+    for (source, reason) in [
+        (" .byte 1\n DC.W 2\n", "even address"),
+        (" .byte 1\n CNOP 0,4\n", "-devpac"),
+        ("label: CNOP 0,4\n", "CNOP requires"),
+        (" .byte 1\n DS.L 3\n", "even address"),
+        (" DCB.B 1,256\n", "DCB.B requires"),
+        (" XDEF 42\n", "XDEF requires"),
+        (" XDEF X,Y\n", "XDEF requires"),
+        ("label: XDEF Test\n", "XDEF requires"),
+    ] {
+        let message = build(source, "", MOT).unwrap_err();
+        let row = source.lines().count();
+        assert!(
+            message.contains(reason) && message.contains(&format!("main.asm:{row}:")),
+            "{source}: {message}"
+        );
+    }
+}
+
+#[test]
+fn private_legacy_macros_do_not_shadow_another_modules_defaults() {
+    let source = ".module main\n.use helpers (*)\n STRUCTURE T,5\n APTR Field\n LABEL Size\n .byte Field,Size\n.endmodule\n.module helpers\nAPTR MACRO\n\\1 EQU 42\n ENDM\n.endmodule\n";
+    assert_eq!(build(source, "", MOT).unwrap(), [5, 9]);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Opt-in Motorola source notation. Original instruction and DC encoding stays
 //! with the package. Explicit alignment lowers to a shared directive.
+use super::mot_structure::ident as plain_label;
 use opcore::macro_processor::{split_macro_arguments, SourceStatement};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::services::{parse_expression, tokenize_line};
@@ -77,6 +78,17 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
             && (visible == declared || !super::mot_source::instruction(&visible)))
         .then_some(())
         .ok_or("Use the checked compat.mot MOVE alias with D0..D7, A0..A7");
+    }
+    if declared == "xdef" {
+        return (call.profile_bound
+            && call.reviewed_library
+            && !call.labelled
+            && call.keyword.start != 0
+            && tail.starts_with([' ', '\t'])
+            && plain_label(operand)
+            && !super::mot_source::instruction(&visible))
+        .then_some(())
+        .ok_or(RULES["xdef"].1);
     }
     if matches!(declared.as_str(), "include" | "incbin") {
         if !call.profile_bound || !call.reviewed_library {
@@ -296,13 +308,6 @@ fn valid_bytes(mut list: &str) -> bool {
     }
 }
 
-fn plain_label(name: &str) -> bool {
-    name.as_bytes()
-        .first()
-        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
 pub(super) fn relative_path(operand: &str) -> Option<&str> {
     let path = operand.strip_prefix('"')?.strip_suffix('"')?;
     (path
@@ -310,6 +315,53 @@ pub(super) fn relative_path(operand: &str) -> Option<&str> {
         .all(|c| c.is_ascii_alphanumeric() || b"_./-".contains(&c))
         && path.split('/').all(|part| !matches!(part, "" | "." | "..")))
     .then_some(path)
+}
+
+/// The spelling scanner and fallback lookup must agree on column-one labels.
+struct StatementHead<'a> {
+    start: usize,
+    labelled: bool,
+    token: &'a str,
+    operand: &'a str,
+}
+
+fn statement_head(line: &str) -> StatementHead<'_> {
+    let code = split_comment(line).0;
+    let text = code.trim_start_matches([' ', '\t']);
+    let label = text.split_once(':').filter(|(name, _)| plain_label(name));
+    let statement = label.map_or(text, |(_, rest)| rest.trim_start_matches([' ', '\t']));
+    let (token, rest) = statement.split_once([' ', '\t']).unwrap_or((statement, ""));
+    StatementHead {
+        start: code.len() - statement.len(),
+        labelled: label.is_some(),
+        token,
+        operand: rest.trim_matches([' ', '\t']),
+    }
+}
+
+/// Select defaults independently of spelling edits. In particular a checked
+/// multi-line expansion need not be safe as a one-token migration fix.
+pub(super) fn implicit_statement(line: &str) -> Option<&str> {
+    let StatementHead {
+        start,
+        token,
+        operand,
+        ..
+    } = statement_head(line);
+    if start == 0 {
+        // Only the scanner's checked data forms allow a colonless label.
+        let op = operand.split_ascii_whitespace().next()?;
+        return (plain_label(token) && is_data(&op.to_ascii_lowercase())).then_some(op);
+    }
+    let key = token.to_ascii_lowercase();
+    (is_data(&key)
+        || matches!(
+            key.as_str(),
+            "include" | "incbin" | "even" | "cnop" | "xdef"
+        )
+        || super::mot_helpers::field_op(&key)
+        || address_move(token, operand).is_some())
+    .then_some(token)
 }
 
 pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
@@ -328,35 +380,27 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
             }));
         }
     }
-    let code = split_comment(line).0;
-    let text = code.trim_start_matches([' ', '\t']);
-    let mut statement = text;
-    let label = text.split_once(':').filter(|(name, _)| plain_label(name));
-    if let Some((_, rest)) = label {
-        statement = rest.trim_start_matches([' ', '\t']);
-    }
-    if statement.starts_with('*') {
+    let StatementHead {
+        start,
+        labelled,
+        token,
+        operand,
+    } = statement_head(line);
+    if token.starts_with('*') {
         return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
-    let (token, rest) = statement.split_once([' ', '\t']).unwrap_or((statement, ""));
-    let operand = rest.trim_matches([' ', '\t']);
     let key = token.to_ascii_lowercase();
     if let Some(replacement) = address_move(token, operand) {
-        let start = code.len() - statement.len();
         if start != 0 {
             return Ok(Some(SourceRewrite {
                 token: start..start + token.len(),
                 replacement,
-                handling: SourceHandling::BundledStatement {
-                    library: super::module::COMPAT,
-                    local_include: None,
-                },
+                handling: SourceHandling::AsWritten,
             }));
         }
     }
     let Some(&(replacement, reason)) = RULES.get(key.as_str()) else {
-        if code == text
-            && label.is_none()
+        if start == 0
             && operand
                 .split_ascii_whitespace()
                 .next()
@@ -375,29 +419,28 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         }
         return Ok(None);
     };
-    if code == text && label.is_none() {
+    if start == 0 {
         return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
     if is_data(&key) && checked_data(&key, operand) && !(key == "dc.b" && valid_bytes(operand)) {
         return Err(SourceIssue::RequiresStatement(reason));
     }
     let handling = match key.as_str() {
-        "include" | "incbin" if label.is_none() => SourceHandling::BundledStatement {
-            library: super::module::COMPAT,
-            local_include: Some((
-                relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
-                RULES["@path"].1,
-            )),
-        },
+        "include" | "incbin" if !labelled => SourceHandling::LocalFile(
+            relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
+            RULES["@path"].1,
+        ),
         "include" | "incbin" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
-        "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,
-        "cnop" if label.is_none() && matches!(operand, "0,2" | "0,4") => {
+        "even" if !labelled && operand.is_empty() => SourceHandling::AsWritten,
+        "xdef" if !labelled && plain_label(operand) => {
+            return Err(SourceIssue::RequiresStatement(reason));
+        }
+        "cnop" if !labelled && matches!(operand, "0,2" | "0,4") => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         _ => return Err(SourceIssue::Invalid(reason)),
     };
-    let start = code.len() - statement.len();
     Ok(Some(SourceRewrite {
         token: start..start + token.len(),
         replacement,
@@ -435,7 +478,7 @@ mod tests {
             assert_eq!(change.replacement, ";");
         }
         let even = scan("    Even ; pad").unwrap().unwrap();
-        assert!(matches!(even.handling, SourceHandling::Lower));
+        assert!(matches!(even.handling, SourceHandling::AsWritten));
         assert_eq!(even.replacement, ".fill byte, $ & 1, 0");
     }
 
@@ -462,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn guarded_data_is_import_only_and_width_checked() {
+    fn guarded_data_requires_statement_expansion_and_width_checks() {
         for line in [
             " DC.W $4e7a,$1809",
             " DC.W 1, 2,3",

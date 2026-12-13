@@ -37,7 +37,6 @@ impl From<&str> for SourceAcquisitionError {
 
 type TranslationScope = (
     String,
-    Option<String>,
     registry::cpu::CpuFamily,
     types::source_map::SourceSyntax,
 );
@@ -353,7 +352,8 @@ impl AsmLine<'_> {
     }
 
     /// Discover a source group only after the active CPU and physical profile
-    /// are known. State cannot leak to an include, another module or family.
+    /// are known. The adapter scopes declarations to a module and can use
+    /// the physical file identity for file-local state.
     pub(crate) fn translate_source_group(
         &mut self,
         line: u32,
@@ -371,7 +371,6 @@ impl AsmLine<'_> {
         };
         let key = (
             self.active_sources.current_module.clone(),
-            origin.file.clone(),
             family,
             origin.syntax,
         );
@@ -382,6 +381,7 @@ impl AsmLine<'_> {
             .or_insert_with(adapter.translator)
             .translate(
                 lines,
+                origin.file.clone(),
                 self.cond_stack.skipping(),
                 &|index| {
                     physical
@@ -559,8 +559,7 @@ impl AsmLine<'_> {
         &mut self,
         lines: &[String],
         origins: &[SourceOrigin],
-        validator: Option<opcore::macro_processor::StatementValidator>,
-        implicit: Option<(registry::registry::InlineLibrary, &str)>,
+        adapter: Option<registry::registry::SourceAdapter>,
     ) -> Result<(Vec<String>, Vec<SourceOrigin>), String> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
@@ -572,24 +571,37 @@ impl AsmLine<'_> {
             .processors
             .entry(module)
             .or_insert_with(|| AsmMacroProcessor::for_source_execution(max_depth));
-        let processor = match (implicit, validator) {
-            (Some((library, name)), Some(check)) if !processor.has_statement(name) => {
-                match self
-                    .active_sources
-                    .implicit
-                    .entry((library.module, check.syntax))
-                {
+        let implicit = adapter.and_then(|a| {
+            a.implicit_libraries.iter().find_map(|candidate| {
+                (candidate.select)(&lines[0])
+                    .filter(|name| !processor.has_statement(name))
+                    .map(|_| (candidate.library, a.validator.syntax))
+            })
+        });
+        let processor = match implicit {
+            Some((library, syntax)) => {
+                match self.active_sources.implicit.entry((library.module, syntax)) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
-                        AsmMacroProcessor::bundled_statements(library, check.syntax, max_depth)?,
+                        AsmMacroProcessor::bundled_statements(library, syntax, max_depth)?,
                     ),
                 }
             }
             _ => processor,
         };
-        processor
-            .expand_active_lines(lines, origins, validator)
-            .map_err(|err| err.message().to_string())
+        let (expanded, mut sites) = processor
+            .expand_active_lines(lines, origins, adapter.map(|a| a.validator))
+            .map_err(|err| err.message().to_string())?;
+        if implicit.is_some() {
+            // Embedded definitions have no physical file. Use the call's
+            // diagnostic location without changing the definition's syntax
+            // or granting any additional resource lookup authority.
+            for site in sites.iter_mut().filter(|site| site.file.is_none()) {
+                site.file.clone_from(&origins[0].file);
+                site.line = origins[0].line;
+            }
+        }
+        Ok((expanded, sites))
     }
 
     pub(crate) fn begin_source_execution(&mut self) {
@@ -632,8 +644,7 @@ impl AsmLine<'_> {
         &mut self,
         line: u32,
         call: &[String],
-        validator: Option<opcore::macro_processor::StatementValidator>,
-        implicit: Option<(registry::registry::InlineLibrary, &str)>,
+        adapter: Option<registry::registry::SourceAdapter>,
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
         let source = call[0].as_str();
         if self.active_sources.seeds.is_empty() && self.active_sources.processors.is_empty() {
@@ -725,7 +736,7 @@ impl AsmLine<'_> {
                 );
             }
             drop(resources);
-            self.expand_acquired_lines(call, &origins, validator, implicit)?
+            self.expand_acquired_lines(call, &origins, adapter)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
@@ -757,7 +768,7 @@ impl AsmLine<'_> {
                     .unwrap_or_else(|| SourceOrigin::new(None, first_line + index as u32))
             })
             .collect();
-        self.expand_acquired_lines(lines, &origins, None, None)?;
+        self.expand_acquired_lines(lines, &origins, None)?;
         Ok(())
     }
 }

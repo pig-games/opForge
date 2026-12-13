@@ -44,6 +44,17 @@ fn simple_positional_macros_match_vasm_and_preserve_global_labels() {
 }
 
 #[test]
+fn included_macro_does_not_claim_a_column_one_data_label() {
+    for label in ["INTName", "INTNAME"] {
+        let src = format!(" INCLUDE \"child.i\"\n{label} dc.b 7\n INTNAME");
+        assert_eq!(
+            assemble(&src, "mot", "68000", "INTNAME MACRO\n dc.b 99\n ENDM\n").unwrap(),
+            [7, 99]
+        );
+    }
+}
+
+#[test]
 fn repeated_positional_macro_and_include_body() {
     let source = "emit macro\n rept \\1\n dc.b \\2\n endr\n endm\n emit 3,42\n INCLUDE \"child.i\"";
     assert_eq!(
@@ -119,4 +130,30 @@ fn declaration_tests_observe_execution_order_across_passes_and_includes() {
         ""
     )
     .is_err());
+}
+
+#[test]
+fn guarded_header_macros_override_implicit_statements_across_files() {
+    // vasm 1.8g -Fbin -m68000 emits 2a05. The APTR fallback would emit 0509.
+    let header = " IFND MACROS_I\nMACROS_I SET 1\nAPTR MACRO\n\\1 EQU 42\n ENDM\n ENDC\n";
+    let source = " INCLUDE \"child.i\"\n INCLUDE \"child.i\"\nSOFFSET SET 5\n APTR Field\n DC.B Field,SOFFSET";
+    assert_eq!(assemble(source, "mot", "68000", header).unwrap(), [42, 5]);
+    assert!(
+        assemble(&source.replace("APTR", "aptr"), "mot", "68000", header)
+            .unwrap_err()
+            .contains("differs in case")
+    );
+    let skipped =
+        " IF 0\n INCLUDE \"child.i\"\n ENDC\nSOFFSET SET 5\n APTR Field\n DC.B Field,SOFFSET";
+    assert_eq!(assemble(skipped, "mot", "68000", header).unwrap(), [5, 9]);
+}
+
+#[test]
+fn caller_macros_work_inside_includes_and_dot_labels_remain_file_local() {
+    let source = "emit MACRO\n DC.B \\1\n ENDM\nOuter:\n.loop:\n INCLUDE \"child.i\"\n bra.s .loop";
+    let header = "Inner:\n.loop:\n emit 42\n emit 7\n bra.s .loop\n";
+    assert_eq!(
+        assemble(source, "mot", "68000", header).unwrap(),
+        [42, 7, 0x60, 0xfc, 0x60, 0xfa]
+    );
 }

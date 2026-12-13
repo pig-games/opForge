@@ -9,14 +9,14 @@ dcb	-	DCB repetition and storage semantics require manual migration
 dcb.b	-	DCB.B requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address
 dcb.w	-	DCB.W requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address
 dcb.l	-	DCB.L requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address
-dc.w	-	DC.W requires .use compat.mot (DC.W), checked word values and an even address. Check -devpac alignment
-dc.l	-	DC.L requires .use compat.mot (DC.L), checked long values and an even address. Check -devpac alignment
+dc.w	-	DC.W requires checked word values and an even address. Check -devpac alignment
+dc.l	-	DC.L requires checked long values and an even address. Check -devpac alignment
 even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
-cnop	-	CNOP requires .use compat.mot (CNOP), no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
+cnop	-	CNOP requires no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
 section	-	SECTION and Chip memory semantics require manual migration
 chip	-	SECTION and Chip memory semantics require manual migration
 bss	-	DS storage and BSS semantics require manual migration
-xdef	-	XDEF symbol export semantics require manual migration
+xdef	-	XDEF requires one plain export name and no label. Check object output when migrating
 xref	-	XREF symbol import semantics require manual migration
 macro	-	Macros and conditionals require manual migration
 endm	-	Macros and conditionals require manual migration

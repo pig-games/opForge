@@ -172,16 +172,12 @@ pub trait CpuValidator: Send + Sync {
 
 /// How an opted-in family spelling enters the existing assembler.
 pub enum SourceHandling<'a> {
-    /// Already understood by the active package.
+    /// Keep the source spelling for ordinary statement or CPU resolution.
     AsWritten,
     /// Parse the replacement through the normal directive path.
     Lower,
-    /// Expand through the reviewed library if no explicit statement is bound.
-    /// The editor must verify any local dependency before offering an edit.
-    BundledStatement {
-        library: InlineLibrary,
-        local_include: Option<(&'a str, &'static str)>,
-    },
+    /// Verify a caller-relative dependency before offering an editor rewrite.
+    LocalFile(&'a str, &'static str),
 }
 
 /// A verified token edit in the original line. Byte offsets are UTF-8 boundaries.
@@ -194,7 +190,7 @@ pub struct SourceRewrite<'a> {
 impl<'a> SourceRewrite<'a> {
     pub fn local_include(&self) -> Option<(&'a str, &'static str)> {
         match self.handling {
-            SourceHandling::BundledStatement { local_include, .. } => local_include,
+            SourceHandling::LocalFile(path, reason) => Some((path, reason)),
             _ => None,
         }
     }
@@ -237,7 +233,7 @@ pub struct InlineLibrary {
     pub statements: &'static [&'static str],
 }
 
-/// One physical file's notation state for a module and active CPU family.
+/// Notation state for one module, source profile and active CPU family.
 /// A translated span has exactly one row per original row for source mapping.
 pub trait SourceTranslator {
     /// Query active declarations so far in this pass. A symbol with only a
@@ -245,14 +241,25 @@ pub trait SourceTranslator {
     fn translate(
         &mut self,
         lines: &[String],
+        file: Option<String>,
         skipping: bool,
         continuation: &dyn Fn(usize) -> bool,
         declared: &dyn Fn(&str) -> Result<bool, &'static str>,
     ) -> Result<Option<Vec<String>>, &'static str>;
 }
 
+/// Family-selected fallback for a single call, never a module-wide import.
+/// The selector returns the exact source keyword, so explicitly visible
+/// statements retain precedence and ordinary instructions keep their grammar.
+#[derive(Clone, Copy)]
+pub struct ImplicitLibrary {
+    pub library: InlineLibrary,
+    pub select: fn(&str) -> Option<&str>,
+}
+
 #[derive(Clone, Copy)]
 pub struct SourceAdapter {
+    pub implicit_libraries: &'static [ImplicitLibrary],
     pub translator: fn() -> Box<dyn SourceTranslator>,
     pub inline_libraries: &'static [InlineLibrary],
     pub scan: fn(&str) -> Result<Option<SourceRewrite<'_>>, SourceIssue>,

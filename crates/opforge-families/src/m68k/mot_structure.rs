@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Conservative structural lowering for the opt-in Motorola source profile.
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 const OPERAND: &str = "MOT structural directives require an unlabelled scalar expression using decimal/$hex literals, plain symbols, parentheses and + or -";
 const MACRO: &str = "MOT MACRO requires a plain name, no named parameters, and only positional \\1 through \\9 substitutions; advanced macro syntax requires manual migration";
@@ -15,7 +15,7 @@ enum Group {
 pub(super) struct Structure {
     groups: Vec<Group>,
     // vasm macro names are case-sensitive, even though directives are not.
-    macros: Arc<HashSet<String>>,
+    macros: Arc<HashMap<String, String>>,
 }
 
 impl Structure {
@@ -59,7 +59,7 @@ impl Structure {
             if in_macro || !ident(name) || !params.is_empty() {
                 return Err(MACRO);
             }
-            Arc::make_mut(&mut self.macros).insert(name.to_string());
+            Arc::make_mut(&mut self.macros).insert(name.to_ascii_lowercase(), name.to_string());
             self.groups.push(Group::Macro);
             // Legacy macros don't introduce lexical scopes. A segment preserves
             // that behavior while reusing the shared positional expansion.
@@ -98,71 +98,80 @@ impl Structure {
         if structural && !indented {
             return Err("MOT structural directives require indentation and no label");
         }
-        let replacement =
-            match key.as_str() {
-                "ifd" | "ifnd" => return Err(
+        let replacement = match key.as_str() {
+            "ifd" | "ifnd" => {
+                return Err(
                     "IFD/IFND requires an unlabelled module-level condition outside MACRO and REPT",
-                ),
-                "if" | "ifeq" | "ifne" | "rept" => {
-                    if !scalar(rest) {
-                        return Err(OPERAND);
-                    }
-                    match key.as_str() {
-                        "if" => format!(".if {rest}"),
-                        "ifeq" => format!(".if ({rest}) == 0"),
-                        "ifne" => format!(".if ({rest}) != 0"),
-                        _ => {
-                            self.groups.push(Group::Repeat);
-                            format!(".for {rest}")
-                        }
+                )
+            }
+            "if" | "ifeq" | "ifne" | "rept" => {
+                if !scalar(rest) {
+                    return Err(OPERAND);
+                }
+                match key.as_str() {
+                    "if" => format!(".if {rest}"),
+                    "ifeq" => format!(".if ({rest}) == 0"),
+                    "ifne" => format!(".if ({rest}) != 0"),
+                    _ => {
+                        self.groups.push(Group::Repeat);
+                        format!(".for {rest}")
                     }
                 }
-                "else" | "endc" | "endif" => {
-                    if !rest.is_empty() {
-                        return Err("MOT ELSE/ENDC/ENDIF do not accept operands or labels");
-                    }
-                    if key == "else" {
-                        ".else".into()
-                    } else {
-                        ".endif".into()
-                    }
+            }
+            "else" | "endc" | "endif" => {
+                if !rest.is_empty() {
+                    return Err("MOT ELSE/ENDC/ENDIF do not accept operands or labels");
                 }
-                "endr" | "endm" => {
-                    if !rest.is_empty() {
-                        return Err("MOT ENDR/ENDM do not accept operands or labels");
-                    }
-                    let expected = if key == "endr" {
-                        Group::Repeat
-                    } else {
-                        Group::Macro
-                    };
-                    if !matches!(
-                        (self.groups.last(), expected),
-                        (Some(Group::Repeat), Group::Repeat) | (Some(Group::Macro), Group::Macro)
-                    ) {
-                        return Err("MOT ENDR/ENDM has no matching REPT/MACRO in this file");
-                    }
-                    self.groups.pop();
-                    if key == "endr" {
-                        ".endfor".into()
-                    } else {
-                        ".endsegment".into()
-                    }
+                if key == "else" {
+                    ".else".into()
+                } else {
+                    ".endif".into()
                 }
-                "macro" => return Err(MACRO),
-                _ if self.macros.contains(first) => {
-                    if !indented {
-                        return Err("MOT macro invocations require indentation and no label");
-                    }
-                    // Parenthesized and named argument lists mean something else
-                    // to the shared macro engine. Retain only plain legacy calls.
-                    if rest.starts_with('(') || rest.contains('=') || rest.contains(['<', '>']) {
-                        return Err(MACRO);
-                    }
-                    format!(".{first} {rest}")
+            }
+            "endr" | "endm" => {
+                if !rest.is_empty() {
+                    return Err("MOT ENDR/ENDM do not accept operands or labels");
                 }
-                _ => return Ok(substituted),
-            };
+                let expected = if key == "endr" {
+                    Group::Repeat
+                } else {
+                    Group::Macro
+                };
+                if !matches!(
+                    (self.groups.last(), expected),
+                    (Some(Group::Repeat), Group::Repeat) | (Some(Group::Macro), Group::Macro)
+                ) {
+                    return Err("MOT ENDR/ENDM has no matching REPT/MACRO in this file");
+                }
+                self.groups.pop();
+                if key == "endr" {
+                    ".endfor".into()
+                } else {
+                    ".endsegment".into()
+                }
+            }
+            "macro" => return Err(MACRO),
+            // Column one is the label field. An included macro can have
+            // the same name as a data label (e.g. INTNAME in the SDK).
+            _ if !indented && ident(first) && super::mot::is_data(&second.to_ascii_lowercase()) => {
+                return Ok(substituted);
+            }
+            _ if self.macros.contains_key(&key) => {
+                if self.macros[&key] != first {
+                    return Err("MOT macro invocation differs in case from the definition");
+                }
+                if !indented {
+                    return Err("MOT macro invocations require indentation and no label");
+                }
+                // Parenthesized and named argument lists mean something else
+                // to the shared macro engine. Retain only plain legacy calls.
+                if rest.starts_with('(') || rest.contains('=') || rest.contains(['<', '>']) {
+                    return Err(MACRO);
+                }
+                format!(".{first} {rest}")
+            }
+            _ => return Ok(substituted),
+        };
         Ok(Some(format!(" {replacement}")))
     }
 }

@@ -1,9 +1,13 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
-; Import only the helpers you need, e.g. .use compat.mot (EVEN, DC.W, DCB.L).
+; Standard forms are implicit in the 68000 mot profile. Import aliases explicitly.
 ; The 68000 mot adapter checks the call before these statements expand.
 .syntax opforge
 .module compat.mot
     .pub
+    .statement XDEF ident:name
+        .export .name
+    .endstatement
+
     .statement INCLUDE str:path
         .include .callerpath(".path")
     .endstatement
@@ -23,11 +27,11 @@
 
     ; Select these explicitly, e.g. .use compat.mot (SHORT_BEQ as BEQ).
     ; The normal branch encoder still checks the displacement.
-    .statement SHORT_BEQ long:target
+    .statement SHORT_BEQ ident:target
         beq.s .target
     .endstatement
 
-    .statement SHORT_BCS long:target
+    .statement SHORT_BCS ident:target
         bcs.s .target
     .endstatement
 
@@ -36,42 +40,42 @@
     .endstatement
 
     ; Field offsets live in the importing module. These emit no bytes.
-    .statement STRUCTURE long:name "," long:base
+    .statement STRUCTURE ident:name "," long:base
 .name = 0
 SOFFSET := .base
     .endstatement
 
-    .statement APTR long:field
+    .statement APTR ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+4
     .endstatement
 
-    .statement BYTE long:field
+    .statement BYTE ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+1
     .endstatement
 
-    .statement UBYTE long:field
+    .statement UBYTE ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+1
     .endstatement
 
-    .statement WORD long:field
+    .statement WORD ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+2
     .endstatement
 
-    .statement UWORD long:field
+    .statement UWORD ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+2
     .endstatement
 
-    .statement LONG long:field
+    .statement LONG ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+4
     .endstatement
 
-    .statement ULONG long:field
+    .statement ULONG ident:field
 .field = SOFFSET
 SOFFSET := SOFFSET+4
     .endstatement
@@ -84,21 +88,21 @@ EOFFSET := 0
 EOFFSET := .base
     .endstatement
 
-    .statement EITEM long:item
+    .statement EITEM ident:item
 .item = EOFFSET
 EOFFSET := EOFFSET+1
     .endstatement
 
-    .statement STRUCT long:field "," long:amount
+    .statement STRUCT ident:field "," long:amount
 .field = SOFFSET
 SOFFSET := SOFFSET+.amount
     .endstatement
 
-    .statement LABEL long:field
+    .statement LABEL ident:field
 .field = SOFFSET
     .endstatement
 
-    .statement BITDEF long:base "," long:field "," byte:bit
+    .statement BITDEF ident:base "," ident:field "," byte:bit
 .{base}B_.{field} = .bit
 .{base}F_.{field} = 1<<.bit
     .endstatement

@@ -5,19 +5,27 @@ use super::table;
 use registry::registry::SourceTranslator;
 
 #[derive(Default)]
+struct Module {
+    // Includes share active macro declarations, while each physical file
+    // resumes its own dot-local label owner after returning from an include.
+    structure: super::mot_structure::Structure,
+    files: std::collections::HashMap<Option<String>, File>,
+}
+
+#[derive(Default)]
 struct File {
     global: Option<String>,
-    structure: super::mot_structure::Structure,
 }
 
 pub(super) fn translator() -> Box<dyn SourceTranslator> {
-    Box::<File>::default()
+    Box::<Module>::default()
 }
 
-impl SourceTranslator for File {
+impl SourceTranslator for Module {
     fn translate(
         &mut self,
         lines: &[String],
+        file: Option<String>,
         skipping: bool,
         continuation: &dyn Fn(usize) -> bool,
         declared: &dyn Fn(&str) -> Result<bool, &'static str>,
@@ -43,7 +51,7 @@ impl SourceTranslator for File {
             if skipping {
                 return Ok(None);
             }
-            let row = self.ordinary(code)?;
+            let row = self.files.entry(file).or_default().ordinary(code)?;
             return Ok(row
                 .or_else(|| (code.len() != first.len()).then(|| code.to_owned()))
                 .map(|line| vec![line]));

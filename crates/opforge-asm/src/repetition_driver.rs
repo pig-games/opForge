@@ -309,7 +309,6 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
             let include_target = opcore::preprocess::parse_include_target_from_source_line(src);
-            let mut implicit_statement = None;
             let adapter = if directive.is_none() && !asm_line.cond_stack.skipping() {
                 asm_line.source_adapter(line_num)
             } else {
@@ -319,13 +318,6 @@ fn execute_lines_with_base<C: RepetitionPass>(
             if let Some(adapter) = adapter {
                 match (adapter.scan)(src) {
                     Ok(Some(edit)) => {
-                        if let registry::registry::SourceHandling::BundledStatement {
-                            library,
-                            ..
-                        } = edit.handling
-                        {
-                            implicit_statement = Some((library, &src[edit.token.clone()]));
-                        }
                         if matches!(edit.handling, registry::registry::SourceHandling::Lower) {
                             lowered = src.to_owned();
                             lowered.replace_range(edit.token, edit.replacement);
@@ -406,12 +398,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line
-                        .expand_active_invocation(
-                            line_num,
-                            &lines[idx..idx + call_len],
-                            adapter.map(|a| a.validator),
-                            implicit_statement,
-                        )
+                        .expand_active_invocation(line_num, &lines[idx..idx + call_len], adapter)
                         .map(|source| (None, source))
                         .map_err(SourceAcquisitionError::from)
                 };

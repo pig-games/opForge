@@ -214,3 +214,57 @@ fn invalid_or_unbound_export_names_never_generate_units() {
         assert!(!root.join("bad.o").exists());
     }
 }
+
+#[test]
+fn local_address_in_instruction_keeps_the_addend_and_section_relocation() {
+    // Compared with Apollo vasm 2.0g -Fhunk -m68080 -m68881 -opt-speed -kick1hunks.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.s"),
+        concat!(
+            "    XDEF _Fetch\n_Fetch:\n    move.l #bytes_here+2,d0\n    rts\n",
+            "bytes_here:\n    dc.b 1,2,3,4\n"
+        ),
+    )
+    .unwrap();
+    let output = run(
+        root,
+        &[
+            "--cpu",
+            "68080",
+            "--syntax",
+            "mot",
+            "--hunk-object",
+            "relocate.o",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let unit = fs::read(root.join("relocate.o")).unwrap();
+    // HUNK_CODE, HUNK_RELOC32 at offset 2 targeting CODE, EXT_DEF and END.
+    let records = [
+        1001u32,
+        3,
+        0x203c_0000,
+        0x000a_4e75,
+        0x0102_0304,
+        1004,
+        1,
+        0,
+        2,
+        0,
+        1007,
+        0x0100_0002,
+        0x5f46_6574,
+        0x6368_0000,
+        0,
+        0,
+        1010,
+    ];
+    assert!(unit.ends_with(
+        &records
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<_>>()
+    ));
+}

@@ -89,9 +89,13 @@ fn imported_calls_keep_the_physical_label_check() {
 }
 
 #[test]
-fn repetitions_require_an_import_and_verified_literals() {
+fn repetitions_use_checked_literals_with_or_without_an_import() {
+    assert_eq!(
+        build("mot", "", " DCB.B 3,7", "").unwrap().0,
+        [1, 7, 7, 7, 2]
+    );
     for (imports, call) in [
-        ("", " DCB.B 3,7"),
+        ("", " DCB.B 3,256"),
         (BOTH, " DCB.B 0,1"),
         (BOTH, " DCB.B 2,256"),
         (BOTH, " DCB.B 2, 1"),
@@ -188,7 +192,7 @@ fn layout_and_operand_checks_survive_aliases_and_qualification() {
             " EVEN\n DC.L $100000000",
             "DC.L requires",
         ),
-        ("", " EVEN\n DC.L 1", "DC.L requires"),
+        ("", " EVEN\n DC.L $100000000", "DC.L requires"),
     ] {
         let err = build("mot", imports, body, "").unwrap_err();
         let location = if reason == "even address" || reason == "-devpac" {
@@ -237,6 +241,7 @@ fn mixed_and_variable_length_data_lists() {
     }
     let body = "INTName dc.b 'intuition.library',0\n EVEN\n DC.W 1, 2,3,4,5,6,7,8,9,10,11\n DC.L 1,2,$ffffffff";
     let (bytes, labels) = build("mot", ".use compat.mot (*)", body, "").unwrap();
+    assert_eq!(build("mot", "", body, "").unwrap().0, bytes);
     let mut expected = b"\x01intuition.library\0\0".to_vec();
     expected.extend((1_u16..=11).flat_map(u16::to_be_bytes));
     expected.extend([1, 2, u32::MAX].into_iter().flat_map(u32::to_be_bytes));
@@ -249,7 +254,7 @@ fn mixed_and_variable_length_data_lists() {
 #[test]
 fn list_imports_do_not_widen_the_profile() {
     for (imports, call) in [
-        ("", "INTName dc.b 'intuition.library',0"),
+        ("", "INTName dc.b 'intuition.library',256"),
         (".use compat.mot (*)", " DC.B \"text\", 0,256"),
         (".use compat.mot (*)", " DC.B 1 ,2"),
         (".use compat.mot (*)", " EVEN\n DC.W 1,2,"),
@@ -481,4 +486,59 @@ fn trailing_data_comments_need_unambiguous_prose() {
         build("mot", imports, body, "").unwrap().0,
         [1, 0, 0x4e, 0x7a, 0x18, 9, 0x20, 0xc1, 2]
     );
+}
+
+#[test]
+fn export_aliases_do_not_bypass_the_profile_or_identifier_checks() {
+    fn object(imports: &str, call: &str) -> Result<Vec<u8>, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../support/compat");
+        fs::write(
+            base.join("sample.s"),
+            format!("{imports}\n{call}\n_Compute:\n .byte $4e,$75\n"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
+            .current_dir(base)
+            .args(["--no-env", "--cpu", "68000", "--syntax", "mot", "-M"])
+            .arg(modules)
+            .args(["--hunk-object", "sample.o", "sample.s"])
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            assert!(!base.join("sample.o").exists());
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        Ok(fs::read(base.join("sample.o")).unwrap())
+    }
+
+    let expected = object("", " .export _Compute").unwrap();
+    assert!(expected.windows(8).any(|s| s == b"_Compute"));
+    let alias = ".use compat.mot (XDEF as EX)";
+    for (imports, call) in [
+        ("", " XDEF _Compute"),
+        (alias, " EX _Compute"),
+        (".use compat.mot as m", " m.XDEF _Compute"),
+    ] {
+        assert_eq!(object(imports, call).unwrap(), expected, "{imports} {call}");
+    }
+    for (imports, call) in [
+        (alias, " EX_Compute"),
+        (alias, "mark: EX _Compute"),
+        (alias, " EX 1"),
+        (alias, " .cpu 6502\n EX _Compute"),
+        (
+            ".syntax opforge\n.use compat.mot (XDEF as EX)",
+            " EX _Compute",
+        ),
+        (".use compat.mot as m", " m.XDEF _Compute+2"),
+        (".use compat.mot (XDEF as ADD.L)", " ADD.L _Compute"),
+        (
+            ".statement XDEF ident:name\n .byte 7\n.endstatement",
+            " XDEF _Compute",
+        ),
+    ] {
+        assert!(object(imports, call).is_err(), "{imports} {call}");
+    }
 }

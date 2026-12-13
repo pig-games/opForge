@@ -86,10 +86,16 @@ pub(super) fn check_exports(
     assembler: &Assembler,
 ) -> Result<(), AsmError> {
     let metadata = &assembler.root_metadata;
-    if !metadata.object_exports.is_empty() {
+    if !metadata.object_exports.is_empty() || !metadata.object_imports.is_empty() {
         // Several object outputs can deliberately partition the sections.
         // Each declaration must reach at least one of them after mapping.
-        let mut missing: std::collections::BTreeSet<_> = metadata.object_exports.keys().collect();
+        let mut missing: std::collections::BTreeSet<_> =
+            metadata.object_exports.keys().map(String::as_str).collect();
+        for (qualified, binding) in &metadata.object_imports {
+            if *binding == vm::output_model::ObjectImport::DefinedAbsolute {
+                missing.insert(qualified.rsplit('.').next().unwrap_or(qualified));
+            }
+        }
         let implicit = [vm::output_model::IMPLICIT_HUNK_CODE_SECTION_NAME.to_owned()];
         let selected = metadata
             .linker_outputs
@@ -103,13 +109,17 @@ pub(super) fn check_exports(
                     .map(|_| &implicit[0]),
             );
         for name in selected {
-            if let Some(exports) = assembler
-                .sections()
-                .get(name)
-                .and_then(|s| s.object_exports.as_ref())
-            {
-                for symbol in exports.keys() {
-                    missing.remove(symbol);
+            if let Some(section) = assembler.sections().get(name) {
+                for exports in [
+                    section.object_exports.as_ref(),
+                    section.object_absolute_exports.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    for symbol in exports.keys() {
+                        missing.remove(symbol.as_str());
+                    }
                 }
             }
         }

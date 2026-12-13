@@ -16,11 +16,39 @@ pub(super) struct Structure {
     groups: Vec<Group>,
     // vasm macro names are case-sensitive, even though directives are not.
     macros: Arc<HashMap<String, String>>,
+    unique: Arc<std::collections::HashSet<String>>,
+    sequence: u64,
 }
 
 impl Structure {
     pub(super) fn capturing(&self) -> bool {
         !self.groups.is_empty()
+    }
+
+    /// Reserve a hidden positional parameter only on segments that need a
+    /// per-invocation identifier. Their original spelling cannot invoke the
+    /// implementation directly and accidentally shift an argument.
+    pub(super) fn finish_group(&mut self, rows: &mut [String]) -> Result<(), &'static str> {
+        if !rows.iter().any(|row| row.contains("\\@")) {
+            return Ok(());
+        }
+        let name = rows[0]
+            .strip_prefix("__mot_macro_")
+            .and_then(|s| s.strip_suffix(" .segment"))
+            .ok_or(MACRO)?
+            .to_owned();
+        Arc::make_mut(&mut self.unique).insert(name.clone());
+        rows[0] = format!("__mot_unique_{name} .segment");
+        for row in &mut rows[1..] {
+            if row.contains(".9") {
+                return Err("A macro using \\@ accepts at most eight positional arguments");
+            }
+            for n in (1..=8).rev() {
+                *row = row.replace(&format!(".{n}"), &format!(".{}", n + 1));
+            }
+            *row = row.replace("\\@", ".1");
+        }
+        Ok(())
     }
 
     pub(super) fn translate(&mut self, line: &str) -> Result<Option<String>, &'static str> {
@@ -56,49 +84,49 @@ impl Structure {
             None
         };
         if let Some((name, params)) = header {
-            if in_macro || !ident(name) || !params.is_empty() {
+            if self.capturing() || !ident(name) || (!params.is_empty() && !params.starts_with('*'))
+            {
                 return Err(MACRO);
+            }
+            if super::mot_source::instruction(name) {
+                return Err("A Motorola macro cannot replace an instruction mnemonic");
             }
             Arc::make_mut(&mut self.macros).insert(name.to_ascii_lowercase(), name.to_string());
             self.groups.push(Group::Macro);
             // Legacy macros don't introduce lexical scopes. A segment preserves
             // that behavior while reusing the shared positional expansion.
-            return Ok(Some(format!("{name} .segment")));
+            return Ok(Some(format!("__mot_macro_{name} .segment")));
         }
-        if matches!(
-            second.to_ascii_lowercase().as_str(),
-            "if" | "ifeq"
-                | "ifne"
-                | "ifd"
-                | "ifnd"
-                | "else"
-                | "endc"
-                | "endif"
-                | "rept"
-                | "endr"
-                | "endm"
-        ) {
-            return Err("MOT structural directives require indentation and no label");
-        }
+        let structural = |op: &str| {
+            matches!(
+                op,
+                "if" | "ifeq"
+                    | "ifne"
+                    | "ifd"
+                    | "ifnd"
+                    | "ifc"
+                    | "ifnc"
+                    | "else"
+                    | "endc"
+                    | "endif"
+                    | "rept"
+                    | "endr"
+                    | "endm"
+                    | "macro"
+            )
+        };
         let key = first.to_ascii_lowercase();
-        let structural = matches!(
-            key.as_str(),
-            "if" | "ifeq"
-                | "ifne"
-                | "ifd"
-                | "ifnd"
-                | "else"
-                | "endc"
-                | "endif"
-                | "rept"
-                | "endr"
-                | "endm"
-                | "macro"
-        );
-        if structural && !indented {
+        if structural(&second.to_ascii_lowercase()) || (structural(&key) && !indented) {
             return Err("MOT structural directives require indentation and no label");
         }
         let replacement = match key.as_str() {
+            // Compare after substitution. A macro can call a second macro
+            // defined later in the header, so defer those calls as well.
+            "ifc" | "ifnc" if !in_macro => {
+                let (left, right) = rest.split_once(',').ok_or(COMPARE)?;
+                let equal = quoted(left).ok_or(COMPARE)? == quoted(right).ok_or(COMPARE)?;
+                format!(".if {}", u8::from(equal == (key == "ifc")))
+            }
             "ifd" | "ifnd" => {
                 return Err(
                     "IFD/IFND requires an unlabelled module-level condition outside MACRO and REPT",
@@ -119,7 +147,7 @@ impl Structure {
                 }
             }
             "else" | "endc" | "endif" => {
-                if !rest.is_empty() {
+                if !rest.is_empty() && !rest.starts_with('*') {
                     return Err("MOT ELSE/ENDC/ENDIF do not accept operands or labels");
                 }
                 if key == "else" {
@@ -156,7 +184,7 @@ impl Structure {
             _ if !indented && ident(first) && super::mot::is_data(&second.to_ascii_lowercase()) => {
                 return Ok(substituted);
             }
-            _ if self.macros.contains_key(&key) => {
+            _ if !in_macro && self.macros.contains_key(&key) => {
                 if self.macros[&key] != first {
                     return Err("MOT macro invocation differs in case from the definition");
                 }
@@ -165,14 +193,55 @@ impl Structure {
                 }
                 // Parenthesized and named argument lists mean something else
                 // to the shared macro engine. Retain only plain legacy calls.
-                if rest.starts_with('(') || rest.contains('=') || rest.contains(['<', '>']) {
+                let rest = macro_operands(rest);
+                let rest = rest.strip_suffix(',').unwrap_or(rest);
+                if rest.starts_with('(')
+                    || rest.contains('=')
+                    || rest.replace("<<", "").contains(['<', '>'])
+                {
                     return Err(MACRO);
                 }
-                format!(".{first} {rest}")
+                if self.unique.contains(first) {
+                    if opcore::macro_processor::split_macro_arguments(rest).len() > 8 {
+                        return Err(MACRO);
+                    }
+                    if self.capturing() {
+                        return Err("A macro using \\@ cannot be bound once for a repeated body");
+                    }
+                    self.sequence += 1;
+                    let comma = if rest.is_empty() { "" } else { "," };
+                    format!(
+                        ".__mot_unique_{first} __mot_call_{}_{comma}{rest}",
+                        self.sequence
+                    )
+                } else {
+                    format!(".__mot_macro_{first} {rest}")
+                }
             }
             _ => return Ok(substituted),
         };
         Ok(Some(format!(" {replacement}")))
+    }
+}
+
+const COMPARE: &str = "IFC/IFNC require two simple quoted strings";
+
+fn quoted(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let quote @ ('\'' | '"') = text.chars().next()? else {
+        return None;
+    };
+    text[1..]
+        .strip_suffix(quote)
+        .filter(|s| s.is_ascii() && !s.contains([quote, '\\']))
+}
+
+fn macro_operands(rest: &str) -> &str {
+    let (operands, comment) = word(rest);
+    if comment.starts_with('*') && !operands.contains(['"', '\'']) {
+        operands
+    } else {
+        rest
     }
 }
 
@@ -191,21 +260,71 @@ pub(super) fn ident(text: &str) -> bool {
 /// Restrict the common numeric grammar rather than assuming two assemblers'
 /// operators, current-address notation, strings and local names agree.
 pub(super) fn scalar(text: &str) -> bool {
+    expression(text, false)
+}
+
+pub(super) fn assignment(text: &str) -> Option<String> {
+    let (value, tail) = word(text);
+    if !tail.is_empty() {
+        // With vasm's default whitespace rules this is a comment field.
+        // Keep single-space arithmetic-looking tails out of the verified subset.
+        let gap = &text[value.len()..text.len() - tail.len()];
+        if !(gap.contains('\t') || gap.len() >= 2) || !tail.starts_with('*') {
+            return None;
+        }
+    }
+    (expression(value, true) && !value.contains('.')).then(|| value.replace('!', "|"))
+}
+
+fn expression(text: &str, assignment: bool) -> bool {
     let bytes = text.as_bytes();
-    let (mut i, mut depth, mut operand) = (0, 0usize, true);
+    // Vasm binds e.g. 1+2<<3 as 1+(2<<3), unlike opForge. Require
+    // parentheses when bitwise and arithmetic operations are combined.
+    let mut groups = Vec::new();
+    let mut operator = None;
+    let (mut i, mut operand) = (0, true);
     while i < bytes.len() {
+        if assignment && !operand && matches!(bytes[i], b'+' | b'-' | b'*' | b'!' | b'&' | b'<') {
+            let kind = match bytes[i] {
+                b'+' | b'-' | b'*' => b'+',
+                other => other,
+            };
+            if operator.replace(kind).is_some_and(|prev| prev != kind) {
+                return false;
+            }
+        }
         match bytes[i] {
             b' ' | b'\t' => return false,
             b'+' | b'-' => {
                 operand = true;
                 i += 1;
             }
-            b'(' if operand => {
-                depth += 1;
+            b'*' | b'!' | b'&' if assignment && !operand => {
+                operand = true;
                 i += 1;
             }
-            b')' if !operand && depth > 0 => {
-                depth -= 1;
+            b'<' if assignment && !operand && bytes.get(i + 1) == Some(&b'<') => {
+                operand = true;
+                i += 2;
+            }
+            b'~' if assignment && operand => {
+                i += 1;
+            }
+            b'\''
+                if assignment
+                    && operand
+                    && bytes.get(i + 1).is_some_and(u8::is_ascii_alphanumeric)
+                    && bytes.get(i + 2) == Some(&b'\'') =>
+            {
+                operand = false;
+                i += 3;
+            }
+            b'(' if operand => {
+                groups.push(operator.take());
+                i += 1;
+            }
+            b')' if !operand && !groups.is_empty() => {
+                operator = groups.pop().unwrap();
                 i += 1;
             }
             _ if operand => {
@@ -240,7 +359,7 @@ pub(super) fn scalar(text: &str) -> bool {
             _ => return false,
         }
     }
-    !operand && depth == 0
+    !operand && groups.is_empty()
 }
 
 fn positional(line: &str) -> Result<Option<String>, &'static str> {
@@ -255,6 +374,22 @@ fn positional(line: &str) -> Result<Option<String>, &'static str> {
             continue;
         }
         match chars.next() {
+            Some('@')
+                if !line.contains(['"', '\''])
+                    && (out.ends_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                        || chars
+                            .peek()
+                            .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')) =>
+            {
+                out.push_str("\\@");
+            }
+            // Only unsuffixed macro calls are recognized by this profile.
+            Some('0')
+                if word(line.trim()).1 == "'\\0',''"
+                    && matches!(
+                        word(line.trim()).0.to_ascii_lowercase().as_str(),
+                        "ifc" | "ifnc"
+                    ) => {}
             Some(n @ '1'..='9') if !chars.peek().is_some_and(char::is_ascii_digit) => {
                 out.push('.');
                 out.push(n);
@@ -274,7 +409,7 @@ mod tests {
         let mut state = Structure::default();
         assert_eq!(
             state.translate("emit macro").unwrap().as_deref(),
-            Some("emit .segment")
+            Some("__mot_macro_emit .segment")
         );
         assert!(state.capturing());
         assert_eq!(
@@ -297,9 +432,9 @@ mod tests {
         assert!(!state.capturing());
         assert_eq!(
             state.translate(" emit 2,7").unwrap().as_deref(),
-            Some(" .emit 2,7")
+            Some(" .__mot_macro_emit 2,7")
         );
-        assert!(state.translate(" EMIT 2,7").unwrap().is_none());
+        assert!(state.translate(" EMIT 2,7").is_err());
     }
 
     #[test]

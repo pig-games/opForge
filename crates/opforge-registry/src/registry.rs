@@ -248,13 +248,25 @@ pub trait SourceTranslator {
     ) -> Result<Option<Vec<String>>, &'static str>;
 }
 
+/// A reviewed, opt-in spelling for a bundled statement. Only the owning
+/// family, source grammar and library may see a selected binding.
+#[derive(Clone, Copy)]
+pub struct SyntaxAlias {
+    pub syntax: types::source_map::SourceSyntax,
+    pub module: &'static str,
+    pub statement: &'static str,
+    pub spelling: &'static str,
+}
+
+type AliasScope = (CpuFamily, types::source_map::SourceSyntax, &'static str);
+
 /// Family-selected fallback for a single call, never a module-wide import.
 /// The selector returns the exact source keyword, so explicitly visible
 /// statements retain precedence and ordinary instructions keep their grammar.
 #[derive(Clone, Copy)]
 pub struct ImplicitLibrary {
     pub library: InlineLibrary,
-    pub select: fn(&str) -> Option<&str>,
+    pub select: for<'a> fn(&'a str, &[SyntaxAlias]) -> Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -267,6 +279,21 @@ pub struct SourceAdapter {
 }
 
 pub trait FamilyModule: Send + Sync {
+    /// Recognize a family-proven external displacement in the final encoding.
+    /// Return the expression and byte offset of the signed big-endian field.
+    fn external_displacement16<'a>(
+        &self,
+        _mnemonic: &str,
+        _operands: &'a [Expr],
+        _bytes: &[u8],
+    ) -> Option<(&'a Expr, u32)> {
+        None
+    }
+
+    fn syntax_aliases(&self) -> &'static [SyntaxAlias] {
+        &[]
+    }
+
     /// File notation is separate from the selected instruction dialect.
     fn source_adapter(&self, _syntax: types::source_map::SourceSyntax) -> Option<SourceAdapter> {
         None
@@ -420,6 +447,7 @@ pub struct AsmRegistry {
     cpus: HashMap<CpuType, Box<dyn CpuModule>>,
     dialects: HashMap<(CpuFamily, String), Box<dyn DialectModule>>,
     cpu_names: HashMap<String, CpuType>,
+    syntax_aliases: HashMap<AliasScope, Vec<SyntaxAlias>>,
 }
 
 impl Default for AsmRegistry {
@@ -435,6 +463,7 @@ impl AsmRegistry {
             cpus: HashMap::new(),
             dialects: HashMap::new(),
             cpu_names: HashMap::new(),
+            syntax_aliases: HashMap::new(),
         }
     }
 
@@ -513,6 +542,67 @@ impl AsmRegistry {
         let mut cpus: Vec<CpuType> = self.cpus.keys().copied().collect();
         cpus.sort_by_key(|cpu| cpu.as_str());
         cpus
+    }
+
+    /// Resolve choices once per build, including for files which opt into a
+    /// different grammar or CPU than the root. Never modify package dialects.
+    pub fn set_syntax_aliases(&mut self, choices: &[String]) -> Result<(), String> {
+        let mut selected: HashMap<AliasScope, Vec<SyntaxAlias>> = HashMap::new();
+        for choice in choices {
+            let Some((statement, spelling)) = choice.split_once('=') else {
+                return Err(format!(
+                    "Expected --syntax-alias STATEMENT=KEYWORD, got '{choice}'"
+                ));
+            };
+            let mut candidates = self.families.values().flat_map(|family| {
+                family.syntax_aliases().iter().filter_map(move |alias| {
+                    (alias.statement.eq_ignore_ascii_case(statement)
+                        && alias.spelling.eq_ignore_ascii_case(spelling))
+                    .then_some((family.family_id(), *alias))
+                })
+            });
+            let Some((family, alias)) = candidates.next() else {
+                return Err(format!("Unsupported --syntax-alias '{choice}'"));
+            };
+            if candidates.next().is_some() {
+                return Err(format!("Ambiguous --syntax-alias '{choice}'"));
+            }
+            let bindings = selected
+                .entry((family, alias.syntax, alias.module))
+                .or_default();
+            if bindings
+                .iter()
+                .any(|other| other.spelling.eq_ignore_ascii_case(spelling))
+            {
+                return Err(format!("Duplicate --syntax-alias for '{spelling}'"));
+            }
+            bindings.push(alias);
+        }
+        self.syntax_aliases = selected;
+        Ok(())
+    }
+
+    pub fn selected_syntax_aliases(
+        &self,
+        family: CpuFamily,
+        syntax: types::source_map::SourceSyntax,
+        module: &'static str,
+    ) -> &[SyntaxAlias] {
+        self.syntax_aliases
+            .get(&(family, syntax, module))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn external_displacement16<'a>(
+        &self,
+        cpu: CpuType,
+        mnemonic: &str,
+        operands: &'a [Expr],
+        bytes: &[u8],
+    ) -> Option<(&'a Expr, u32)> {
+        self.families
+            .get(&self.cpu_family_id(cpu)?)?
+            .external_displacement16(mnemonic, operands, bytes)
     }
 
     pub fn source_adapter(

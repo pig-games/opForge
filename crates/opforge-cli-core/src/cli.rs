@@ -253,6 +253,9 @@ pub struct Cli {
     /// Default physical source syntax. A file header can override it.
     #[arg(long, value_name = "mot|opforge")]
     pub syntax: Option<api::SourceSyntax>,
+    /// Select a family-approved statement alias in matching source files. Repeatable.
+    #[arg(long = "syntax-alias", value_name = "STATEMENT=KEYWORD")]
+    pub syntax_aliases: Vec<String>,
     /// Ignore opForge configuration environment variables.
     #[arg(long)]
     pub no_env: bool,
@@ -1246,6 +1249,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             || cli.srec_name.is_some()
             || cli.hunk_name.is_some()
             || cli.hunk_object_name.is_some()
+            || !cli.syntax_aliases.is_empty()
             || !cli.bin_outputs.is_empty()
             || cli.go_addr.is_some()
             || cli.outfile.is_some()
@@ -1309,6 +1313,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             label_output_format: LabelOutputFormat::Default,
             dependency_output: None,
             syntax: effective_syntax,
+            syntax_aliases: cli.syntax_aliases.clone(),
             pp_macro_depth: effective_pp_macro_depth,
             max_loop_iterations: effective_max_loop_iterations,
             formatter: formatter_mode.map(|mode| FormatterOptions {
@@ -1578,6 +1583,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             }
         }),
         syntax: effective_syntax,
+        syntax_aliases: cli.syntax_aliases.clone(),
         pp_macro_depth: effective_pp_macro_depth,
         max_loop_iterations: effective_max_loop_iterations,
         formatter: None,
@@ -1588,6 +1594,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
 #[derive(Debug)]
 pub struct CliConfig {
     pub syntax: api::SourceSyntax,
+    pub syntax_aliases: Vec<String>,
     pub input_paths: Vec<PathBuf>,
     pub input_extensions: InputExtensionPolicy,
     pub cpu_override: Option<String>,
@@ -2538,6 +2545,7 @@ mod tests {
             label_output_format: LabelOutputFormat::default(),
             dependency_output: None,
             syntax: Default::default(),
+            syntax_aliases: Vec::new(),
             pp_macro_depth: 32,
             max_loop_iterations: 10_000,
             formatter: None,

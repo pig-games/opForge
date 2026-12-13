@@ -53,9 +53,7 @@ use opcore::parser::{BinaryOp, UnaryOp};
 use opcore::struct_table::StructTable;
 use opcore::tokenizer::{ConditionalKind, Span};
 use package::EncodingEndian;
-#[cfg(not(feature = "vm-runtime-only"))]
-use registry::cpu::CpuFamily;
-use registry::cpu::CpuType;
+use registry::cpu::{CpuFamily, CpuType};
 use registry::family::AssemblerContext;
 #[cfg(not(feature = "vm-runtime-only"))]
 use registry::registry::{FamilyOperandSet, OperandSet, ResolvedPipeline};
@@ -976,6 +974,19 @@ impl<'a> AsmLine<'a> {
         // Profiled calls were deferred even when this CPU has no adapter.
         self.begin_source_execution();
         self.registry.source_adapter(self.cpu, profile)
+    }
+
+    pub(crate) fn source_aliases(
+        &self,
+        syntax: types::source_map::SourceSyntax,
+        module: &'static str,
+    ) -> Option<(CpuFamily, &'a [registry::registry::SyntaxAlias])> {
+        let family = self.registry.cpu_family_id(self.cpu)?;
+        Some((
+            family,
+            self.registry
+                .selected_syntax_aliases(family, syntax, module),
+        ))
     }
 
     pub(crate) fn source_resources(
@@ -3255,7 +3266,18 @@ impl<'a> AsmLine<'a> {
                     }
                 };
                 let is_rw = op != AssignOp::Const;
-                let (full_name, scalar_val) = match self.bind_declared_value(label, &value, is_rw) {
+                let binding = if self
+                    .output_state
+                    .root_metadata
+                    .object_imports
+                    .contains_key(&full_name)
+                {
+                    self.define_optional_import(&full_name, label, op, expr, &value)
+                        .map(|val| (full_name, val))
+                } else {
+                    self.bind_declared_value(label, &value, is_rw)
+                };
+                let (full_name, scalar_val) = match binding {
                     Ok(binding) => binding,
                     Err(status) => return status,
                 };

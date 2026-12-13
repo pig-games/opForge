@@ -48,7 +48,14 @@ pub(crate) struct ActiveSources {
     processors: HashMap<String, AsmMacroProcessor>,
     // Bundled defaults are scoped to a single adapter dispatch. Never inject
     // them into a module that can later change CPU or source grammar.
-    implicit: HashMap<(&'static str, types::source_map::SourceSyntax), AsmMacroProcessor>,
+    implicit: HashMap<
+        (
+            &'static str,
+            registry::cpu::CpuFamily,
+            types::source_map::SourceSyntax,
+        ),
+        AsmMacroProcessor,
+    >,
     seeds: HashMap<String, opcore::macro_processor::MacroProcessor>,
     current_module: String,
     started: std::collections::HashSet<String>,
@@ -451,7 +458,10 @@ impl AsmLine<'_> {
         if filename.is_empty() || filename.contains('\0') {
             return Err("INCLUDE requires a nonempty filename without NUL".into());
         }
-        let candidates: Vec<_> = if origin.is_caller_relative() {
+        let fallback = origin.is_caller_relative()
+            && origin.allow_include_fallback
+            && !reader.is_file(&context.base_dir.join(target));
+        let candidates: Vec<_> = if origin.is_caller_relative() && !fallback {
             vec![context.base_dir.join(target)]
         } else if target.is_absolute() {
             vec![target.to_path_buf()]
@@ -486,7 +496,7 @@ impl AsmLine<'_> {
             )
         })?;
         // A family-translated search must not guess between two owners.
-        if require_unique && matches.any(|candidate| candidate != path) {
+        if (require_unique || fallback) && matches.any(|candidate| candidate != path) {
             return Err(
                 format!("Ambiguous INCLUDE search for {filename}: multiple files match").into(),
             );
@@ -566,33 +576,48 @@ impl AsmLine<'_> {
             .source_resources()
             .map(|resources| resources.borrow().source_config().0)
             .unwrap_or(64);
+        let selection = adapter.and_then(|a| {
+            a.implicit_libraries.iter().find_map(|candidate| {
+                let syntax = a.validator.syntax;
+                let library = candidate.library;
+                let (family, aliases) = self.source_aliases(syntax, library.module)?;
+                let name = (candidate.select)(&lines[0], aliases)?;
+                Some((library, family, syntax, aliases, name))
+            })
+        });
         let processor = self
             .active_sources
             .processors
             .entry(module)
             .or_insert_with(|| AsmMacroProcessor::for_source_execution(max_depth));
-        let implicit = adapter.and_then(|a| {
-            a.implicit_libraries.iter().find_map(|candidate| {
-                (candidate.select)(&lines[0])
-                    .filter(|name| !processor.has_statement(name))
-                    .map(|_| (candidate.library, a.validator.syntax))
-            })
-        });
-        let processor = match implicit {
-            Some((library, syntax)) => {
-                match self.active_sources.implicit.entry((library.module, syntax)) {
+        let (processor, implicit) = match selection {
+            Some((_, _, _, aliases, name)) if processor.has_statement(name) => {
+                if aliases
+                    .iter()
+                    .any(|a| a.spelling.eq_ignore_ascii_case(name))
+                {
+                    return Err(format!(
+                        "--syntax-alias conflicts with a visible definition of '{name}'"
+                    ));
+                }
+                (processor, false)
+            }
+            Some((library, family, syntax, aliases, _)) => {
+                let key = (library.module, family, syntax);
+                let fallback = match self.active_sources.implicit.entry(key) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
-                        AsmMacroProcessor::bundled_statements(library, syntax, max_depth)?,
+                        AsmMacroProcessor::bundled_statements(library, syntax, aliases, max_depth)?,
                     ),
-                }
+                };
+                (fallback, true)
             }
-            _ => processor,
+            None => (processor, false),
         };
         let (expanded, mut sites) = processor
             .expand_active_lines(lines, origins, adapter.map(|a| a.validator))
             .map_err(|err| err.message().to_string())?;
-        if implicit.is_some() {
+        if implicit {
             // Embedded definitions have no physical file. Use the call's
             // diagnostic location without changing the definition's syntax
             // or granting any additional resource lookup authority.

@@ -14,6 +14,8 @@ fn build(root: &str, body: &str, flags: &[&str]) -> Result<Vec<u8>, String> {
     fs::write(base.join("sdk/both.i"), ".byte 3\n").unwrap();
     fs::write(base.join("gfx/both.i"), ".byte 6\n").unwrap();
     fs::write(base.join("sdk/fallback.bin"), [99]).unwrap();
+    fs::write(base.join("sdk/dup.i"), ".byte 8\n").unwrap();
+    fs::write(base.join("lib/dup.i"), ".byte 9\n").unwrap();
     fs::write(base.join("sdk/start.i"), ".syntax opforge\n.byte 5\n").unwrap();
     fs::write(
         base.join("lib/template.i"),
@@ -69,7 +71,14 @@ const MOT: &[&str] = &["--syntax", "mot"];
 fn assignments_and_location_counter() {
     let body = "WIDTH EQU 10\nV SET 3\nV SET V+2\n .byte WIDTH,V\nhere EQU *\nnext EQU *+1\n .byte here,next\n";
     assert_eq!(build(body, "", MOT).unwrap(), [10, 5, 2, 3]);
-    for bad in ["A EQU 1 + 2", "A SET *2", "A EQU 2*3"] {
+    for bad in [
+        "A EQU 1 + 2",
+        "A SET *2",
+        "A EQU 2**3",
+        "A EQU 1 * 2",
+        "A EQU 1+2<<3",
+        "A EQU 1!2+1",
+    ] {
         assert!(build(&format!("{bad}\n .byte A\n"), "", MOT).is_err());
     }
 }
@@ -95,7 +104,26 @@ fn sdk_paths_require_unique_candidates() {
     assert!(build(root, " INCLUDE <both.i>\n", MOT)
         .unwrap_err()
         .contains("Ambiguous"));
-    for path in ["<SDK:start.i>", "<../sdk/start.i>", "\"start.i\""] {
+    for path in ["\"start.i\"", "'start.i'"] {
+        assert_eq!(
+            build(root, &format!(" INCLUDE {path}\n"), MOT).unwrap(),
+            [5]
+        );
+    }
+    assert_eq!(build(root, " INCLUDE \"both.i\"\n", MOT).unwrap(), [6]);
+    assert!(build(
+        root,
+        " INCLUDE \"dup.i\"\n",
+        &["--syntax", "mot", "-I", "lib"]
+    )
+    .unwrap_err()
+    .contains("Ambiguous"));
+    for path in [
+        "<SDK:start.i>",
+        "<../sdk/start.i>",
+        "'../sdk/start.i'",
+        "'SDK:start.i'",
+    ] {
         assert!(build(root, &format!(" INCLUDE {path}\n"), MOT).is_err());
     }
 }
@@ -106,4 +134,16 @@ fn explicit_section_placement_and_memory() {
     assert_eq!(build(body, "", MOT).unwrap(), [1, 2, 0x4e, 0x71]);
     assert!(build(" SECTION bad,DATA_X\n.endsection\n", "", MOT).is_err());
     assert!(build(" SECTION bad,DATA\n DC.B 1\n", "", MOT).is_err());
+}
+
+#[test]
+fn only_checked_source_templates_can_use_the_include_fallback() {
+    let source = ".use compat.mot (INCLUDE as READ)\n READ \"start.i\"\n";
+    assert_eq!(build(source, "", MOT).unwrap(), [5]);
+    let custom = "READ .macro\n .include .callerpath(\"start.i\")\n.endmacro\n .READ\n";
+    for profile in [MOT, &[]] {
+        assert!(build(custom, "", profile)
+            .unwrap_err()
+            .contains("file not found"));
+    }
 }

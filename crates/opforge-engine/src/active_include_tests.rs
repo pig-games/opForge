@@ -19,6 +19,7 @@ fn assemble_with_depth(
         include_roots: &[PathBuf::from("/virtual")],
         module_paths: &[],
         syntax: Default::default(),
+        syntax_aliases: &[],
         pp_macro_depth: depth,
         registry: build_default_asm_registry(),
         cpu_override: None,
@@ -464,6 +465,7 @@ fn warm_assembler_rejects_reuse_after_only_syntax_changes() {
             include_roots: &[PathBuf::from("/virtual")],
             module_paths: &[],
             syntax,
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: None,
@@ -488,5 +490,32 @@ fn warm_assembler_rejects_reuse_after_only_syntax_changes() {
             assembler.diagnostics
         );
         previous = Some(lines);
+    }
+}
+
+#[test]
+fn warm_assembler_reselects_syntax_aliases_without_source_changes() {
+    let source = ".syntax mot\n.cpu 68000\nstart:\n beq start\n";
+    let provider = MemorySourceProvider::default().with_file("/virtual/main.asm", source);
+    let (mut assembler, lines, _) = assemble(&provider, &[]);
+    for (choices, bytes) in [
+        (vec!["SHORT_BEQ=BEQ".to_string()], vec![0x67, 0xfe]),
+        (vec![], vec![0x67, 0, 0xff, 0xfe]),
+        (vec!["SHORT_BEQ=BEQ".to_string()], vec![0x67, 0xfe]),
+    ] {
+        assembler.registry.set_syntax_aliases(&choices).unwrap();
+        assembler.symbols = types::symbol::SymbolTable::new();
+        assert_eq!(assembler.pass1(&lines).errors, 0);
+        let mut listing = Vec::new();
+        let mut writer = asm::listing::ListingWriter::new(&mut listing, false);
+        assert_eq!(assembler.pass2(&lines, &mut writer).unwrap().errors, 0);
+        let actual: Vec<_> = assembler
+            .image()
+            .entries()
+            .unwrap()
+            .into_iter()
+            .map(|(_, byte)| byte)
+            .collect();
+        assert_eq!(actual, bytes);
     }
 }

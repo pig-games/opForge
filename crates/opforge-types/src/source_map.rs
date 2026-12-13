@@ -61,6 +61,8 @@ pub struct SourceOrigin {
     generated: bool,
     macro_scope: bool,
     caller_relative: bool,
+    /// Checked source templates may search declared include roots after the caller.
+    pub allow_include_fallback: bool,
     continuation: bool,
     structured_scope: Option<StructuredScopeAction>,
     /// Definition-site authority retained through include/macro expansion.
@@ -76,6 +78,7 @@ impl SourceOrigin {
             generated: false,
             macro_scope: false,
             caller_relative: false,
+            allow_include_fallback: false,
             continuation: false,
             structured_scope: None,
             binary_context: None,

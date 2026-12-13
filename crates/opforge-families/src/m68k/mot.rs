@@ -79,7 +79,7 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         .then_some(())
         .ok_or("Use the checked compat.mot MOVE alias with D0..D7, A0..A7");
     }
-    if declared == "xdef" {
+    if matches!(declared.as_str(), "xdef" | "xref") {
         return (call.profile_bound
             && call.reviewed_library
             && !call.labelled
@@ -88,7 +88,7 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
             && plain_label(operand)
             && !super::mot_source::instruction(&visible))
         .then_some(())
-        .ok_or(RULES["xdef"].1);
+        .ok_or(RULES[declared.as_str()].1);
     }
     if matches!(declared.as_str(), "include" | "incbin") {
         if !call.profile_bound || !call.reviewed_library {
@@ -341,26 +341,39 @@ fn statement_head(line: &str) -> StatementHead<'_> {
 
 /// Select defaults independently of spelling edits. In particular a checked
 /// multi-line expansion need not be safe as a one-token migration fix.
-pub(super) fn implicit_statement(line: &str) -> Option<&str> {
+pub(super) fn implicit_statement<'a>(
+    line: &'a str,
+    aliases: &[registry::registry::SyntaxAlias],
+) -> Option<&'a str> {
     let StatementHead {
         start,
         token,
         operand,
         ..
     } = statement_head(line);
+    let selected = |op| {
+        aliases
+            .iter()
+            .any(|alias| alias.spelling.eq_ignore_ascii_case(op))
+    };
     if start == 0 {
-        // Only the scanner's checked data forms allow a colonless label.
+        // A selected instruction can follow a plain column-one label.
+        // Do not reinterpret a mnemonic itself as a label.
         let op = operand.split_ascii_whitespace().next()?;
-        return (plain_label(token) && is_data(&op.to_ascii_lowercase())).then_some(op);
+        return (plain_label(token)
+            && (is_data(&op.to_ascii_lowercase())
+                || (selected(op) && !super::mot_source::instruction(token))))
+        .then_some(op);
     }
     let key = token.to_ascii_lowercase();
     (is_data(&key)
         || matches!(
             key.as_str(),
-            "include" | "incbin" | "even" | "cnop" | "xdef"
+            "include" | "incbin" | "even" | "cnop" | "xdef" | "xref"
         )
         || super::mot_helpers::field_op(&key)
-        || address_move(token, operand).is_some())
+        || address_move(token, operand).is_some()
+        || selected(token))
     .then_some(token)
 }
 
@@ -370,6 +383,8 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     if let Some(tail) = line.strip_prefix('*') {
         let text = tail.trim_matches([' ', '\t']);
         if tail.starts_with('*')
+            || tail.starts_with("------")
+            || (tail.starts_with([' ', '\t']) && text.starts_with("==="))
             || text.bytes().all(|c| c == b'*')
             || (tail.starts_with([' ', '\t']) && !text.starts_with('='))
         {
@@ -433,7 +448,7 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         "include" | "incbin" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if !labelled && operand.is_empty() => SourceHandling::AsWritten,
-        "xdef" if !labelled && plain_label(operand) => {
+        "xdef" | "xref" if !labelled && plain_label(operand) => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         "cnop" if !labelled && matches!(operand, "0,2" | "0,4") => {
@@ -472,7 +487,14 @@ mod tests {
         let change = scan(line).unwrap().unwrap();
         assert_eq!(&line[change.token], "DC.B");
         assert!(matches!(change.handling, SourceHandling::AsWritten));
-        for banner in ["* text", "****", "*", "*\tDC.B 1"] {
+        for banner in [
+            "* text",
+            "****",
+            "*",
+            "*\tDC.B 1",
+            "*------ heading",
+            "* === Title",
+        ] {
             let change = scan(banner).unwrap().unwrap();
             assert_eq!(change.token, 0..1);
             assert_eq!(change.replacement, ";");

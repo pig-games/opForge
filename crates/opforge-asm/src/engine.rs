@@ -615,7 +615,8 @@ qualified_share={:.2}%",
             asm_line.clear_scopes();
             if pass_num > 1 {
                 asm_line.output_state.hunk_imports_seen =
-                    !self.root_metadata.hunk_libraries.is_empty();
+                    !self.root_metadata.hunk_libraries.is_empty()
+                        || !self.root_metadata.object_imports.is_empty();
                 asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
                 asm_line.layout.absolute_constant_symbols = self.absolute_constant_symbols.clone();
                 asm_line.layout.symbol_relocations = self.symbol_relocations.clone();
@@ -931,6 +932,21 @@ qualified_share={:.2}%",
             self.symbol_relocations = asm_line.layout.symbol_relocations.clone();
             self.typed_value_observations = asm_line.executed_typed_value_observations();
             self.scalar_value_symbols = std::mem::take(&mut asm_line.scalar_value_symbols);
+            // Imported symbols seed later traversals. Never emit an object
+            // against a different set of bindings than the sizing pass saw.
+            if pass_num > 1
+                && counts.errors == 0
+                && self.root_metadata.object_imports
+                    != asm_line.output_state.root_metadata.object_imports
+            {
+                let err = AsmError::new(
+                    AsmErrorKind::Directive,
+                    ".extern bindings changed between assembly passes",
+                    None,
+                );
+                diagnostics.push(Diagnostic::new(line_num, Severity::Error, err));
+                counts.errors += 1;
+            }
             self.root_metadata = asm_line.take_root_metadata();
             self.sections = asm_line.take_sections();
             self.regions = asm_line.take_regions();
@@ -1985,7 +2001,8 @@ qualified_share={:.2}%",
             .iter()
             .map(|(external, (label, line))| (label.clone(), (external.clone(), *line)))
             .collect();
-        asm_line.output_state.hunk_imports_seen = !self.root_metadata.hunk_libraries.is_empty();
+        asm_line.output_state.hunk_imports_seen = !self.root_metadata.hunk_libraries.is_empty()
+            || !self.root_metadata.object_imports.is_empty();
         asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
         asm_line.layout.concrete_section_declarations = self.concrete_section_declarations.clone();
         asm_line.layout.absolute_constant_symbols = self.absolute_constant_symbols.clone();
@@ -2014,6 +2031,7 @@ qualified_share={:.2}%",
             section.hunk_debug = None;
             section.hunk_exports = None;
             section.object_exports = None;
+            section.object_absolute_exports = None;
             section.emitted = false;
         }
         if uses_implicit_hunk_code_section {
@@ -2515,6 +2533,7 @@ qualified_share={:.2}%",
             let debug = source_section.hunk_debug.clone();
             let exports = source_section.hunk_exports.clone();
             let object_exports = source_section.object_exports.clone();
+            let absolute_exports = source_section.object_absolute_exports.clone();
             let relocation_free = source_section.relocation_free_certified;
             let hunk_compatible = source_section.hunk_relocation_compatible;
             let hunk_error = source_section.hunk_fixup_error.clone();
@@ -2597,6 +2616,12 @@ qualified_share={:.2}%",
                         .into_iter()
                         .map(|(name, offset)| (name, offset + base_offset)),
                 );
+            }
+            if let Some(exports) = absolute_exports {
+                target_section
+                    .object_absolute_exports
+                    .get_or_insert_with(Default::default)
+                    .extend(*exports);
             }
             if let Some(exports) = object_exports {
                 target_section

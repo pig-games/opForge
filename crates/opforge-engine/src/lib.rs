@@ -1112,6 +1112,7 @@ pub struct AssemblyPreparationRequest<'a> {
     pub include_roots: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
     pub syntax: types::source_map::SourceSyntax,
+    pub syntax_aliases: &'a [String],
     pub pp_macro_depth: usize,
     pub registry: AsmRegistry,
     pub cpu_override: Option<&'a str>,
@@ -1128,6 +1129,7 @@ pub struct AssemblyExecutionRequest<'a> {
     pub include_paths: &'a [PathBuf],
     pub module_paths: &'a [PathBuf],
     pub syntax: types::source_map::SourceSyntax,
+    pub syntax_aliases: &'a [String],
     pub pp_macro_depth: usize,
     pub cpu_override: Option<&'a str>,
     pub default_cpu: CpuType,
@@ -1370,8 +1372,20 @@ fn mapfile_targets(
 }
 
 pub fn prepare_assembly_session(
-    request: AssemblyPreparationRequest<'_>,
+    mut request: AssemblyPreparationRequest<'_>,
 ) -> Result<PreparedAssemblySession, AsmRunError> {
+    if !request.syntax_aliases.is_empty() {
+        request
+            .registry
+            .set_syntax_aliases(request.syntax_aliases)
+            .map_err(|message| {
+                AsmRunError::new(
+                    AsmError::new(AsmErrorKind::Cli, &message, None),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            })?;
+    }
     let fs_source_provider = FsSourceProvider;
     let source_provider: &dyn SourceProvider =
         request.source_provider.unwrap_or(&fs_source_provider);
@@ -1765,6 +1779,7 @@ fn run_assembly_once(
         include_roots: &effective_include_paths,
         module_paths: request.module_paths,
         syntax: request.syntax,
+        syntax_aliases: request.syntax_aliases,
         pp_macro_depth: request.pp_macro_depth,
         registry: build_default_asm_registry(),
         cpu_override: request.cpu_override,
@@ -1838,6 +1853,7 @@ pub fn run_prepared_assembly(
             include_paths: &[],
             module_paths: &[],
             syntax,
+            syntax_aliases: &[], // The prepared registry already owns the resolved choices.
             pp_macro_depth: 0,
             cpu_override: None,
             default_cpu: request.cpu,
@@ -2031,6 +2047,24 @@ fn run_assembly_with_prepared(
         || requested_outputs
             .iter()
             .any(|output| output.format() == Some(LinkerOutputFormat::HunkObject));
+    if !assembler.root_metadata.object_imports.is_empty()
+        && (!has_object
+            || has_flat_output
+            || request.hunk_name_override.is_some()
+            || requested_outputs
+                .iter()
+                .any(|out| out.format() != Some(LinkerOutputFormat::HunkObject)))
+    {
+        return Err(AsmRunError::new(
+            AsmError::new(
+                AsmErrorKind::Directive,
+                ".extern requires exclusively Hunk object output",
+                None,
+            ),
+            remap_diags(&mut assembler),
+            report_lines.clone(),
+        ));
+    }
     if !assembler.root_metadata.object_exports.is_empty()
         && !has_object
         && !request.suppress_outputs
@@ -4132,6 +4166,7 @@ mod tests {
             include_roots: &include_roots,
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: None,
@@ -4174,6 +4209,7 @@ mod tests {
             include_roots: &include_roots,
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: None,
@@ -4213,6 +4249,7 @@ mod tests {
             include_roots: &[],
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             registry: build_default_asm_registry(),
             cpu_override: Some("m6502"),
@@ -4258,6 +4295,7 @@ mod tests {
                 include_paths: &[],
                 module_paths: &[],
                 syntax: Default::default(),
+                syntax_aliases: &[],
                 pp_macro_depth: 32,
                 cpu_override: None,
                 default_cpu: CpuType::new("8085"),
@@ -4354,6 +4392,7 @@ mod tests {
             include_paths: &[],
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             cpu_override: None,
             default_cpu: CpuType::new("8085"),
@@ -4405,6 +4444,7 @@ mod tests {
             include_paths: &[],
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             cpu_override: Some("68000"),
             default_cpu: CpuType::new("8085"),
@@ -4468,6 +4508,7 @@ mod tests {
             include_roots: &include_roots,
             module_paths: &[],
             syntax: Default::default(),
+            syntax_aliases: &[],
             pp_macro_depth: 32,
             registry,
             cpu_override: None,

@@ -35,6 +35,33 @@ const FAMILY_REGISTER_IDS: &[&str] = &[
 pub struct Motorola68000FamilyModule;
 
 impl FamilyModule for Motorola68000FamilyModule {
+    fn external_displacement16<'a>(
+        &self,
+        mnemonic: &str,
+        operands: &'a [Expr],
+        bytes: &[u8],
+    ) -> Option<(&'a Expr, u32)> {
+        // Only the verified address-register library-vector form. PC-relative
+        // operands have different arithmetic even when the record tag matches.
+        if !mnemonic.eq_ignore_ascii_case("jsr") || !matches!(bytes, [0x4e, 0xae, _, _]) {
+            return None;
+        }
+        let [Expr::Indirect(inner, _)] = operands else {
+            return None;
+        };
+        let Expr::Tuple(fields, _) = inner.as_ref() else {
+            return None;
+        };
+        let [displacement, Expr::Register(base, _)] = fields.as_slice() else {
+            return None;
+        };
+        base.eq_ignore_ascii_case("a6").then_some((displacement, 2))
+    }
+
+    fn syntax_aliases(&self) -> &'static [registry::registry::SyntaxAlias] {
+        super::mot_helpers::BUILD_ALIASES
+    }
+
     fn source_adapter(
         &self,
         syntax: types::source_map::SourceSyntax,

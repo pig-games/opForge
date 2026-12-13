@@ -88,6 +88,11 @@ class ConverterTests(unittest.TestCase):
             with self.subTest(operand=operand):
                 self.reject(('    DC.B ' + operand + '\n').encode(), 'byte')
 
+    def test_sdk_rules_are_comments_but_location_assignments_are_not(self):
+        self.assertEqual(self.convert(b"*------ heading\n* === Title\n"),
+                         b".syntax opforge\n;------ heading\n; === Title\n")
+        self.reject(b"* = $200\n")
+
     def test_star_banners_preserve_text_and_line_endings(self):
         source = b"****\r\n* DC.B 9 ; ' quote\r\n*\tname\r\n*\r\n DC.B '*',1"
         result = self.convert(source)

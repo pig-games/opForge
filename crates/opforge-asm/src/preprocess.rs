@@ -91,6 +91,7 @@ impl AsmMacroProcessor {
     pub(crate) fn bundled_statements(
         library: registry::registry::InlineLibrary,
         syntax: types::source_map::SourceSyntax,
+        aliases: &[registry::registry::SyntaxAlias],
         depth: usize,
     ) -> Result<Self, String> {
         let mut definitions = Self::new(depth);
@@ -102,6 +103,16 @@ impl AsmMacroProcessor {
         exports.require_statement_syntax(syntax, true);
         let mut processor = Self::for_source_execution(depth);
         processor.inject_all(&exports);
+        for alias in aliases {
+            processor.inner.inject_statement_defs_from(
+                &exports.statements,
+                &[alias.statement.to_owned()],
+                &[alias.spelling.to_owned()],
+            );
+            if !processor.has_statement(alias.spelling) {
+                return Err(format!("Missing bundled statement '{}'", alias.statement));
+            }
+        }
         Ok(processor)
     }
 
@@ -284,7 +295,17 @@ fn asm_expand_statement_invocation(
     let mut expanded = substitute_statement(definition, invocation);
     let mut origins = std::borrow::Cow::Borrowed(definition.body_origins());
     if let Some((validator, call)) = call.filter(|(_, call)| call.reviewed_library) {
+        let checked_source = call.profile_bound;
         (validator.rewrite_expansion)(call, &mut expanded);
+        if checked_source {
+            for (index, row) in expanded.iter().enumerate() {
+                if opcore::preprocess::caller_path_wrapper(row).is_some() {
+                    if let Some(origin) = origins.to_mut().get_mut(index) {
+                        origin.allow_include_fallback = true;
+                    }
+                }
+            }
+        }
         // Additional checks belong to the reviewed row which produced them.
         // Keep its grammar and file identity through execution and preview.
         if expanded.len() > origins.len() {

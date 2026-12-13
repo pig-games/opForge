@@ -138,6 +138,7 @@ fn run_one(
         .include_paths(&config.include_paths)
         .module_paths(&config.module_paths)
         .source_syntax(config.syntax)
+        .syntax_aliases(&config.syntax_aliases)
         .pp_macro_depth(config.pp_macro_depth)
         .max_loop_iterations(config.max_loop_iterations)
         .output_format(output_format)

@@ -157,3 +157,111 @@ fn caller_macros_work_inside_includes_and_dot_labels_remain_file_local() {
         [42, 7, 0x60, 0xfc, 0x60, 0xfa]
     );
 }
+
+#[test]
+fn nested_sdk_macros_and_default_arguments_match_patched_vasm() {
+    // vasm 2.0g -Fbin -m68080 -devpac. The nested helper is defined
+    // after its caller. The user macro BYTE must not shadow .byte.
+    let header = r#"*------ Counter and masks
+* The \1 placeholder is an argument only in a live macro
+UMASK MACRO
+    PIECE \1,\2,B_,\3
+\@Temp SET 1<<\3
+    PIECE \1,\2,F_,\@Temp
+    ENDM
+PIECE MACRO
+\1\3\2 EQU \4
+    ENDM
+StartAt MACRO
+    IFC '\1',''
+COUNT SET 10
+    ENDC
+    IFNC '\1',''
+COUNT SET \1
+    ENDC
+    ENDM
+BYTE MACRO
+\1 EQU COUNT
+COUNT SET COUNT+1
+    ENDM
+    UMASK X,FLAG,3
+    UMASK Y,EVENT,5
+    StartAt
+    BYTE First,
+    StartAt 17
+    BYTE Second * active declaration
+    DC.B XB_FLAG,XF_FLAG,YB_EVENT,YF_EVENT,First,Second
+    DC.B 'OK'
+"#;
+    let source = " INCLUDE \"child.i\"\n .byte 9";
+    assert_eq!(
+        assemble(source, "mot", "68080", header).unwrap(),
+        [3, 8, 5, 32, 10, 17, b'O', b'K', 9]
+    );
+}
+
+#[test]
+fn exact_equates_and_compact_constants_match_patched_vasm() {
+    let source = r#"Level EQU 2
+level EQU 0
+    IFND LEVEL
+LEVEL EQU Level
+    ENDC
+    DC.B Level,level,LEVEL
+    DC.B 'level'  ; LEVEL
+A EQU 2*3
+B EQU ('D'<<24)!('O'<<16)!('S'<<8)!(3)
+C EQU ~0
+D EQU 1<<15
+E EQU (3+1)&$fffffffe
+    DC.L A,B,C,D,E
+"#;
+    assert_eq!(
+        assemble(source, "mot", "68080", "").unwrap(),
+        [
+            2, 0, 2, b'l', b'e', b'v', b'e', b'l', 0, 0, 0, 6, 0x44, 0x4f, 0x53, 3, 255, 255, 255,
+            255, 0, 0, 0x80, 0, 0, 0, 0, 4
+        ]
+    );
+}
+
+#[test]
+fn distinct_equates_are_local_and_never_implicitly_exported() {
+    let first = "Limit EQU 15\n";
+    let header = "limit EQU 3\n";
+    let source = format!("{first} INCLUDE \"child.i\"\n DC.B Limit,limit\n");
+    assert_eq!(assemble(&source, "mot", "68000", header).unwrap(), [15, 3]);
+    for bad in [
+        " DC.B LIMIT",
+        " XDEF limit",
+        " .export limit",
+        " DC.B limIT+1",
+        " ifne LIMIT\n endc",
+    ] {
+        let copy = format!("{source}{bad}");
+        assert!(assemble(&copy, "mot", "68000", header).is_err(), "{bad}");
+    }
+    let prior = format!("{first} DC.B limit\n{header}");
+    assert!(assemble(&prior, "mot", "68000", "").is_err());
+}
+
+#[test]
+fn macro_unique_identifiers_are_fresh_across_include_boundaries() {
+    let definition = "Emit MACRO\n\\@Here EQU \\1\n DC.B \\@Here\n ENDM";
+    let source = format!("{definition}\n Emit 2\n INCLUDE \"child.i\"\n Emit 4\n");
+    assert_eq!(
+        assemble(&source, "mot", "68000", " Emit 3\n").unwrap(),
+        [2, 3, 4]
+    );
+    for bad in [
+        format!("{definition}\n REPT 2\n Emit 1\n ENDR"),
+        "ifc 'a','b'\n endc".into(),
+        " IFC 'a',b\n endc".into(),
+        " IFNC 'a','b','c'\n endc".into(),
+        "emit macro\n DC.B '\\@Here'\n endm".into(),
+        "emit macro\n DC.B \\0\n endm".into(),
+        "BEQ MACRO\n DC.B 1\n ENDM\n BEQ".into(),
+    ] {
+        assert!(assemble(&bad, "mot", "68000", "").is_err(), "{bad}");
+    }
+}

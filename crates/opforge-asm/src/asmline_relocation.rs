@@ -8,6 +8,35 @@ use super::*;
 use crate::state::SymbolRelocation;
 
 impl AsmLine<'_> {
+    pub(super) fn external_displacement_fixup(
+        &self,
+        mnemonic: &str,
+        operands: &[Expr],
+        bytes: &[u8],
+        instruction_offset: u32,
+    ) -> Option<OutputFixupRecord> {
+        use vm::output_model::{external_relocation_symbol, OutputFixupKind, OutputFixupTarget};
+        let (expr, field) = self
+            .registry
+            .external_displacement16(self.cpu, mnemonic, operands, bytes)?;
+        let base = self.hunk_abs32_target_section_for_expr(expr)?;
+        let symbol = external_relocation_symbol(&base)?;
+        let value = i16::try_from(self.eval_expr_for_relocatable_field(expr).ok()?).ok()?;
+        if bytes.get(field as usize..)?.get(..2)? != value.to_be_bytes() {
+            return None;
+        }
+        Some(OutputFixupRecord {
+            source_section: self.layout.current_section.clone()?,
+            source: OutputFixupSource::Instruction,
+            offset: instruction_offset.checked_add(field)?,
+            kind: OutputFixupKind::ExternalDisplacement16,
+            target: OutputFixupTarget::External(symbol.to_owned()),
+            encoded_addend: u32::from(value as u16),
+            endian: EncodingEndian::Big,
+            compatibility: Default::default(),
+        })
+    }
+
     pub(super) fn hunk_relocation_base_address(&self, target: &str) -> Option<u32> {
         if vm::output_model::external_relocation_symbol(target).is_some() {
             return Some(0);

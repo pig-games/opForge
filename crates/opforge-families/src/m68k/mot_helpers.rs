@@ -3,6 +3,23 @@
 use super::{mot::unsigned, mot_structure::ident};
 use opcore::macro_processor::SourceStatement;
 
+const fn alias(statement: &'static str, spelling: &'static str) -> registry::registry::SyntaxAlias {
+    registry::registry::SyntaxAlias {
+        syntax: types::source_map::SourceSyntax::Mot,
+        module: super::module::COMPAT.module,
+        statement,
+        spelling,
+    }
+}
+
+// These change instruction sizes. Their narrower signatures and normal
+// operand checks still apply after the build explicitly selects a spelling.
+pub(super) const BUILD_ALIASES: &[registry::registry::SyntaxAlias] = &[
+    alias("SHORT_BEQ", "BEQ"),
+    alias("SHORT_BCS", "BCS"),
+    alias("RESTORE_A", "MOVEM.L"),
+];
+
 const FIELDS: &[&str] = &[
     "aptr", "label", "byte", "ubyte", "word", "uword", "long", "ulong", "eitem",
 ];

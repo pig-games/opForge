@@ -133,7 +133,8 @@ def _convert(path, source):
         if body.startswith('*'):
             tail = body[1:]
             title = tail.strip(' \t')
-            if (tail.startswith('*') or not title.strip('*')
+            if (tail.startswith(('*', '------')) or not title.strip('*')
+                    or (tail.startswith((' ', '\t')) and title.startswith('==='))
                     or (tail.startswith((' ', '\t')) and not title.startswith('='))):
                 result.append(RULES['@comment'][0] + tail + ending)
                 started = True

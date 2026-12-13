@@ -242,6 +242,7 @@ impl<'a> AsmLine<'a> {
                 Some(LineStatus::NothingDone)
             }
             "MAPFILE" => Some(self.mapfile_directive_ast(operands)),
+            "EXTERN" => Some(self.extern_directive_ast(operands)),
             "EXPORT" => Some(self.export_directive_ast(operands)),
             "LINKLIB" => Some(self.linklib_directive_ast(operands)),
             "EXPORTSECTIONS" => Some(self.exportsections_directive_ast(operands)),
@@ -418,6 +419,146 @@ impl<'a> AsmLine<'a> {
             .is_some_and(|(root, active)| !active.eq_ignore_ascii_case(root))
     }
 
+    fn extern_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
+        use vm::output_model::ObjectImport;
+        if let Some(status) = self.validate_metadata_module_scope(".extern") {
+            return status;
+        }
+        let Some((Expr::Identifier(name, span), options)) = operands.split_first() else {
+            return self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".extern requires one symbol identifier",
+                None,
+            );
+        };
+        let policy = match options {
+            [] => ObjectImport::Strict,
+            [Expr::Identifier(mode, _)] if mode.eq_ignore_ascii_case("allow_absolute") => {
+                ObjectImport::AllowAbsolute
+            }
+            _ => {
+                return self.failure(
+                    LineStatus::Error,
+                    AsmErrorKind::Directive,
+                    "Expected .extern name or .extern name, allow_absolute",
+                    None,
+                )
+            }
+        };
+        if !linkage_identifier(name) {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".extern requires an unqualified identifier",
+                Some(name),
+                *span,
+            );
+        }
+        let full = self.scoped_define_name(name);
+        if self
+            .output_state
+            .root_metadata
+            .object_imports
+            .insert(full.clone(), policy)
+            .is_some()
+        {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                "Duplicate .extern declaration",
+                Some(name),
+                *span,
+            );
+        }
+        if matches!(self.profile_phase, AsmProfilePhase::Pass1)
+            && self.symbols.entry(&full).is_some()
+        {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Symbol,
+                ".extern conflicts with a local definition",
+                Some(name),
+                *span,
+            );
+        }
+        // A previous sizing traversal may already have resolved the optional
+        // definition. Do not overwrite that value before its defining line.
+        if policy == ObjectImport::AllowAbsolute
+            && self.layout.absolute_constant_symbols.contains(&full)
+        {
+            return LineStatus::Ok;
+        }
+        if let Err(status) = self.bind_external_symbol(name.clone(), name, *span) {
+            return status;
+        }
+        self.output_state.hunk_imports_seen = true;
+        LineStatus::Ok
+    }
+
+    /// The optional declaration accepts exactly one later immutable, absolute
+    /// integer. Keep the existing symbol slot and its lexical owner.
+    pub(super) fn define_optional_import(
+        &mut self,
+        full: &str,
+        label: &Label,
+        op: AssignOp,
+        expr: &Expr,
+        value: &AsmValue,
+    ) -> Result<u32, LineStatus> {
+        use vm::output_model::ObjectImport;
+        let Some(scalar) = value.as_scalar().filter(|n| {
+            (-2147483648..=4294967295).contains(n)
+                && op == AssignOp::Const
+                && self.expr_is_absolute_constant_symbol_expr(expr)
+                && self.output_state.root_metadata.object_imports.get(full)
+                    == Some(&ObjectImport::AllowAbsolute)
+        }) else {
+            return Err(self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Symbol,
+                ".extern conflicts with this definition",
+                Some(&label.name),
+                label.span,
+            ));
+        };
+        let Some(section) = self
+            .layout
+            .current_section
+            .as_ref()
+            .and_then(|name| self.layout.sections.get_mut(name))
+        else {
+            return Err(self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                "An absolute external definition requires an active object section",
+                Some(&label.name),
+                label.span,
+            ));
+        };
+        let bits = scalar as u32;
+        section
+            .object_absolute_exports
+            .get_or_insert_with(Default::default)
+            .insert(label.name.clone(), bits);
+        let Some(entry) = self.symbols.entry_mut(full) else {
+            return Err(self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Symbol,
+                "Missing earlier .extern binding",
+                Some(&label.name),
+                label.span,
+            ));
+        };
+        entry.val = bits;
+        entry.updated = true;
+        self.output_state
+            .root_metadata
+            .object_imports
+            .insert(full.to_owned(), ObjectImport::DefinedAbsolute);
+        Ok(bits)
+    }
+
     fn export_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
         if let Some(status) = self.validate_metadata_module_scope(".export") {
             return status;
@@ -544,7 +685,7 @@ impl<'a> AsmLine<'a> {
                     span,
                 );
             };
-            if let Err(status) = self.bind_linklib_symbol(name, external, span) {
+            if let Err(status) = self.bind_external_symbol(name, external, span) {
                 return status;
             }
         }
@@ -600,12 +741,12 @@ impl<'a> AsmLine<'a> {
                 .symbol_scope
                 .scope_stack
                 .qualify(&format!("{alias}.{suffix}"));
-            self.bind_linklib_symbol(name, export, span)?;
+            self.bind_external_symbol(name, export, span)?;
         }
         Ok(())
     }
 
-    fn bind_linklib_symbol(
+    fn bind_external_symbol(
         &mut self,
         name: String,
         external: &str,

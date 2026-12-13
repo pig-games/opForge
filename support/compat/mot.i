@@ -4,6 +4,10 @@
 .syntax opforge
 .module compat.mot
     .pub
+    .statement XREF ident:name
+        .extern .name, allow_absolute
+    .endstatement
+
     .statement XDEF ident:name
         .export .name
     .endstatement

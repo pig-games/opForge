@@ -346,7 +346,13 @@ impl<'a> AsmLine<'a> {
                         ))
                     }
                 };
-                self.record_instruction_relocation_proof(mnemonic, operands, &effects);
+                self.record_instruction_relocation_proof(
+                    mnemonic,
+                    operands,
+                    &effects,
+                    &bytes,
+                    instruction_offset,
+                );
                 for fixup in effects.output_fixups {
                     if fixup.width != 4
                         || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute
@@ -2141,7 +2147,13 @@ impl<'a> AsmLine<'a> {
                         ))
                     }
                 };
-                self.record_instruction_relocation_proof(mnemonic, operands, &effects);
+                self.record_instruction_relocation_proof(
+                    mnemonic,
+                    operands,
+                    &effects,
+                    &bytes,
+                    instruction_offset,
+                );
                 for fixup in effects.output_fixups {
                     if fixup.width != 4
                         || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute
@@ -2213,7 +2225,20 @@ impl<'a> AsmLine<'a> {
         mnemonic: &str,
         operands: &[Expr],
         effects: &vm::runtime_model_types::VmInstructionEffects,
+        bytes: &[u8],
+        instruction_offset: u32,
     ) {
+        if !self.output_state.root_metadata.object_imports.is_empty()
+            && effects.output_fixups.is_empty()
+        {
+            if let Some(record) =
+                self.external_displacement_fixup(mnemonic, operands, bytes, instruction_offset)
+            {
+                self.mark_current_section_hunk_relocatable();
+                self.pending_output_fixups.push(record);
+                return;
+            }
+        }
         if self.in_section()
             && (effects.unrepresented_relocation
                 || (!effects.relocation_free
@@ -2392,7 +2417,13 @@ impl<'a> AsmLine<'a> {
                         ))
                     }
                 };
-                self.record_instruction_relocation_proof(mnemonic, runtime_expr_operands, &effects);
+                self.record_instruction_relocation_proof(
+                    mnemonic,
+                    runtime_expr_operands,
+                    &effects,
+                    &bytes,
+                    instruction_offset,
+                );
                 for fixup in effects.output_fixups {
                     if fixup.width != 4
                         || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute

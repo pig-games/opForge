@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Physical source translations that need more context than a spelling edit.
-use super::mot_structure::{ident, scalar};
+use super::mot_structure::{assignment, ident, scalar};
 use super::table;
 use registry::registry::SourceTranslator;
+
+mod names;
 
 #[derive(Default)]
 struct Module {
@@ -10,6 +12,7 @@ struct Module {
     // resumes its own dot-local label owner after returning from an include.
     structure: super::mot_structure::Structure,
     files: std::collections::HashMap<Option<String>, File>,
+    names: names::Equates,
 }
 
 #[derive(Default)]
@@ -32,6 +35,15 @@ impl SourceTranslator for Module {
     ) -> Result<Option<Vec<String>>, &'static str> {
         let first = opcore::text_utils::split_comment(&lines[0]).0;
         let mut state = self.structure.clone();
+        if first.starts_with('*')
+            && (skipping || continuation(1))
+            && matches!(super::mot::scan(first), Ok(Some(_)))
+        {
+            // Physical comment text may contain legacy positional sigils.
+            // Suppress fragments created at unquoted backslashes as well.
+            let count = (1..lines.len()).take_while(|i| continuation(*i)).count();
+            return Ok(Some(vec![String::new(); count + 1]));
+        }
         if first.trim().is_empty() || first.starts_with('*') {
             return Ok(None);
         }
@@ -42,7 +54,8 @@ impl SourceTranslator for Module {
                 if !ident(name) {
                     return Err("IFD/IFND expects a plain assembler symbol");
                 }
-                let selected = !skipping && (declared(name)? != negated);
+                let selected =
+                    !skipping && (self.names.declared(name, lines, declared)? != negated);
                 return Ok(Some(vec![format!(" .if {}", u8::from(selected))]));
             }
         }
@@ -51,8 +64,14 @@ impl SourceTranslator for Module {
             if skipping {
                 return Ok(None);
             }
-            let row = self.files.entry(file).or_default().ordinary(code)?;
+            let mapped = self.names.rewrite(code)?;
+            let row = self
+                .files
+                .entry(file)
+                .or_default()
+                .ordinary(mapped.as_deref().unwrap_or(code))?;
             return Ok(row
+                .or(mapped)
                 .or_else(|| (code.len() != first.len()).then(|| code.to_owned()))
                 .map(|line| vec![line]));
         };
@@ -75,6 +94,16 @@ impl SourceTranslator for Module {
             output.resize(end, String::new());
         }
         if !skipping {
+            state.finish_group(&mut output)?;
+            // Captured macro bodies are visited after positional expansion.
+            // Conditions and repetition bodies are already executable rows.
+            if output[0].starts_with(" .if ") || output[0].starts_with(" .for ") {
+                for row in &mut output {
+                    if let Some(mapped) = self.names.rewrite(row)? {
+                        *row = mapped;
+                    }
+                }
+            }
             self.structure = state;
         }
         Ok(Some(output))
@@ -174,15 +203,19 @@ impl File {
         if indented && head.eq_ignore_ascii_case("section") {
             return section(rest).map(Some);
         }
-        if indented && head.eq_ignore_ascii_case("include") && rest.starts_with('<') {
-            let path = rest
-                .strip_prefix('<')
-                .and_then(|s| s.strip_suffix('>'))
-                .ok_or("Expected INCLUDE <relative/path.i>")?;
+        if indented && head.eq_ignore_ascii_case("include") && rest.starts_with(['\'', '<']) {
+            let (keyword, end) = if rest.starts_with('<') {
+                (".include", '>')
+            } else {
+                ("INCLUDE", '\'')
+            };
+            let path = rest[1..]
+                .strip_suffix(end)
+                .ok_or("Expected a complete SDK include path")?;
             let quoted = format!("\"{path}\"");
             super::mot::relative_path(&quoted)
                 .ok_or("SDK includes require a relative path without assigns or traversal")?;
-            return Ok(Some(format!(" .include {quoted}")));
+            return Ok(Some(format!(" {keyword} {quoted}")));
         }
         let (second, tail) = fields(rest);
         if !indented
@@ -199,10 +232,8 @@ impl File {
                     return Err("Ambiguous '*' in EQU or SET");
                 }
                 ["$", offset].concat()
-            } else if scalar(tail) && !tail.contains('.') {
-                tail.to_owned()
             } else {
-                return Err("EQU/SET requires a compact expression of symbols, literals, + and -");
+                assignment(tail).ok_or("EQU/SET requires a supported compact expression")?
             };
             return Ok(Some(format!("{head} {op} {value}")));
         }

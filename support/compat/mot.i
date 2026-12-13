@@ -12,6 +12,97 @@
         .incbin .callerpath(".path")
     .endstatement
 
+    ; The adapter checks both register classes and normalizes their case.
+    .statement MOVE.L "d"[{byte:src}] "," "a"[{byte:dst}]
+        movea.l d.src,a.dst
+    .endstatement
+
+    .statement MOVE.W "d"[{byte:src}] "," "a"[{byte:dst}]
+        movea.w d.src,a.dst
+    .endstatement
+
+    ; Select these explicitly, e.g. .use compat.mot (SHORT_BEQ as BEQ).
+    ; The normal branch encoder still checks the displacement.
+    .statement SHORT_BEQ long:target
+        beq.s .target
+    .endstatement
+
+    .statement SHORT_BCS long:target
+        bcs.s .target
+    .endstatement
+
+    .statement RESTORE_A "(sp)+" "," "a"[{byte:dst}]
+        movea.l (sp)+,a.dst
+    .endstatement
+
+    ; Field offsets live in the importing module. These emit no bytes.
+    .statement STRUCTURE long:name "," long:base
+.name = 0
+SOFFSET := .base
+    .endstatement
+
+    .statement APTR long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+4
+    .endstatement
+
+    .statement BYTE long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+1
+    .endstatement
+
+    .statement UBYTE long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+1
+    .endstatement
+
+    .statement WORD long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+2
+    .endstatement
+
+    .statement UWORD long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+2
+    .endstatement
+
+    .statement LONG long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+4
+    .endstatement
+
+    .statement ULONG long:field
+.field = SOFFSET
+SOFFSET := SOFFSET+4
+    .endstatement
+
+    .statement ENUM
+EOFFSET := 0
+    .endstatement
+
+    .statement ENUM long:base
+EOFFSET := .base
+    .endstatement
+
+    .statement EITEM long:item
+.item = EOFFSET
+EOFFSET := EOFFSET+1
+    .endstatement
+
+    .statement STRUCT long:field "," long:amount
+.field = SOFFSET
+SOFFSET := SOFFSET+.amount
+    .endstatement
+
+    .statement LABEL long:field
+.field = SOFFSET
+    .endstatement
+
+    .statement BITDEF long:base "," long:field "," byte:bit
+.{base}B_.{field} = .bit
+.{base}F_.{field} = 1<<.bit
+    .endstatement
+
     .statement EVEN
         .fill byte, $ & 1, 0
     .endstatement

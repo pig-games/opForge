@@ -20,11 +20,23 @@ impl SourceTranslator for File {
         lines: &[String],
         skipping: bool,
         continuation: &dyn Fn(usize) -> bool,
+        declared: &dyn Fn(&str) -> Result<bool, &'static str>,
     ) -> Result<Option<Vec<String>>, &'static str> {
         let first = opcore::text_utils::split_comment(&lines[0]).0;
         let mut state = self.structure.clone();
         if first.trim().is_empty() || first.starts_with('*') {
             return Ok(None);
+        }
+        if first.starts_with([' ', '\t']) {
+            let (op, name) = fields(first);
+            let negated = op.eq_ignore_ascii_case("ifnd");
+            if negated || op.eq_ignore_ascii_case("ifd") {
+                if !ident(name) {
+                    return Err("IFD/IFND expects a plain assembler symbol");
+                }
+                let selected = !skipping && (declared(name)? != negated);
+                return Ok(Some(vec![format!(" .if {}", u8::from(selected))]));
+            }
         }
         let code = instruction_code(first);
         let Some(row) = state.translate(code)? else {
@@ -67,7 +79,7 @@ fn fields(code: &str) -> (&str, &str) {
     (&line[..end], line[end..].trim_start())
 }
 
-fn instruction(name: &str) -> bool {
+pub(super) fn instruction(name: &str) -> bool {
     table::has_mnemonic(name)
         || table::has_m68010_mnemonic(name)
         || table::has_m68020_mnemonic(name)
@@ -75,8 +87,8 @@ fn instruction(name: &str) -> bool {
         || table::has_fpu_mnemonic(name)
 }
 
-// Only a completed register operand or an operand-free instruction rules out
-// multiplication. Never split inside quoted text, data, or immediate values.
+// Accept trailing prose after complete operands only. Expressions and quoted
+// text must never be split on an arithmetic or literal star.
 fn instruction_code(line: &str) -> &str {
     if !line.contains('*') || line.contains(['"', '\'']) {
         return line;
@@ -87,14 +99,32 @@ fn instruction_code(line: &str) -> &str {
     } else {
         (head, rest)
     };
-    if !instruction(op) {
-        return line;
-    }
     let Some((before, comment)) = args.split_once('*') else {
         return line;
     };
     // Leave arithmetic-looking tails for the operand parser to diagnose.
     if !comment.trim_start().starts_with(char::is_alphabetic) {
+        return line;
+    }
+    let end = line[..line.trim_end().len() - args.len() + before.len()].trim_end();
+    let separated = before.ends_with([' ', '\t']);
+    let prose = comment
+        .split_whitespace()
+        .take(2)
+        .filter(|word| word.starts_with(char::is_alphabetic))
+        .count()
+        == 2;
+    if matches!(op.to_ascii_lowercase().as_str(), "dc.b" | "dc.w" | "dc.l")
+        && separated
+        && prose
+        && before
+            .trim_end()
+            .split(',')
+            .all(|v| super::mot::unsigned(v.trim_start()).is_some())
+    {
+        return end;
+    }
+    if !instruction(op) {
         return line;
     }
     let register = before
@@ -108,11 +138,23 @@ fn instruction_code(line: &str) -> &str {
             op.to_ascii_lowercase().as_str(),
             "nop" | "rts" | "rte" | "rtr" | "reset" | "illegal" | "trapv"
         );
+    let address = register.strip_suffix('+').unwrap_or(&register);
+    let memory = address
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once('('))
+        .is_some_and(|(prefix, base)| {
+            (matches!(base.as_bytes(), [b'a', b'0'..=b'7']) || base == "sp")
+                && (prefix.is_empty() || prefix == "-" || ident(prefix))
+        });
+    let local = register.strip_prefix('.').is_some_and(ident) && prose;
     if implied
-        || (before.ends_with([' ', '\t'])
-            && (matches!(register.as_bytes(), [b'a' | b'd', b'0'..=b'7']) || register == "sp"))
+        || (separated
+            && (matches!(register.as_bytes(), [b'a' | b'd', b'0'..=b'7'])
+                || register == "sp"
+                || memory
+                || local))
     {
-        return line[..line.trim_end().len() - args.len() + before.len()].trim_end();
+        return end;
     }
     line
 }
@@ -180,6 +222,26 @@ impl File {
         } else {
             (head, rest)
         };
+        let with_label = |body: String| -> Result<String, &'static str> {
+            if !labelled {
+                Ok(format!(" {body}"))
+            } else if let Some(local) = local {
+                Ok(format!("{}: {body}", self.local(local)?))
+            } else {
+                Ok(format!("{head} {body}"))
+            }
+        };
+        if super::mot::address_move(op, args).is_some()
+            && args.bytes().any(|b| b.is_ascii_uppercase())
+        {
+            return Ok(Some(with_label(format!(
+                "{op} {}",
+                args.to_ascii_lowercase()
+            ))?));
+        }
+        if let Some(body) = super::mot_operands::translate(op, args)? {
+            return Ok(Some(with_label(body)?));
+        }
         if args.contains('.') && instruction(op) {
             let prefix = args
                 .rsplit_once(',')
@@ -189,16 +251,7 @@ impl File {
                 .strip_prefix('.')
                 .filter(|text| ident(text))
             {
-                let start = if labelled {
-                    if let Some(local) = local {
-                        format!("{}: ", self.local(local)?)
-                    } else {
-                        format!("{head} ")
-                    }
-                } else {
-                    " ".into()
-                };
-                replacement = Some(format!("{start}{op} {prefix}{}", self.local(target)?));
+                replacement = Some(with_label(format!("{op} {prefix}{}", self.local(target)?))?);
             }
         }
         Ok(replacement)

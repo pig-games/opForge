@@ -8,6 +8,10 @@ use super::*;
 impl AsmLine<'_> {
     pub(super) fn track_declaration_block_owner(&mut self, name: &str) {
         if matches!(self.profile_phase, AsmProfilePhase::Pass2) {
+            if self.active_sources.needs_declaration_order {
+                self.declaration_block_owners
+                    .insert(name.to_ascii_uppercase(), None);
+            }
             return;
         }
         let owner = self.block_unit_stack.iter().rev().find_map(|(index, _)| {

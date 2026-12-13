@@ -240,11 +240,14 @@ pub struct InlineLibrary {
 /// One physical file's notation state for a module and active CPU family.
 /// A translated span has exactly one row per original row for source mapping.
 pub trait SourceTranslator {
+    /// Query active declarations so far in this pass. A symbol with only a
+    /// prior pass value does not count. The adapter decides when to ask.
     fn translate(
         &mut self,
         lines: &[String],
         skipping: bool,
         continuation: &dyn Fn(usize) -> bool,
+        declared: &dyn Fn(&str) -> Result<bool, &'static str>,
     ) -> Result<Option<Vec<String>>, &'static str>;
 }
 

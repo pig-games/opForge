@@ -28,6 +28,8 @@ ifne	-	Macros and conditionals require manual migration
 else	-	Macros and conditionals require manual migration
 endc	-	Macros and conditionals require manual migration
 endif	-	Macros and conditionals require manual migration
+@move.l	movea.l	MOVE.L alias requires D0..D7,A0..A7
+@move.w	movea.w	MOVE.W alias requires D0..D7,A0..A7
 @comment	;	Only standalone column-one star comments are supported
 @branch	-	Unsized branch may change instruction length. Compare offsets with the original build before selecting a width
 @absolute	-	Absolute address without a width. Check whether the original encoding needs an explicit .w or .l

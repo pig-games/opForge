@@ -46,6 +46,16 @@ class ConverterTests(unittest.TestCase):
         self.reject(b'    INCBIN "missing.bin"')
         self.reject(b'    INCBIN "pixels.bin",1,2')
 
+    def test_address_moves_and_sdk_banner(self):
+        source = b"**Header\r\nstart: MOVE.L D0,A1 ; save\r\n\tmove.w d4,A2\n"
+        result = self.convert(source)
+        self.assertEqual(result, b".syntax opforge\r\n;*Header\r\nstart: movea.l D0,A1 ; save\r\n\tmovea.w d4,A2\n")
+        self.assertEqual(self.convert(result), result)
+        with self.assertRaisesRegex(ConversionError, 'Late .syntax'):
+            self.convert(b" MOVEA.L D0,A1\n.syntax mot\n")
+        for operand in (b'd8,a0', b'd1,a9', b'd1, a0', b'd1,d0', b'd1,a0 * text'):
+            self.reject(b" move.l " + operand)
+
     def test_existing_syntax(self):
         result = self.convert(b'.syntax mot\n    DC.B 0,255,$ff\n')
         self.assertEqual(result, b'.syntax opforge\n    .byte 0,255,$ff\n')

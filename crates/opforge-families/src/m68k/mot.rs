@@ -19,7 +19,7 @@ static RULES: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
         .collect()
 });
 
-fn unsigned(token: &str) -> Option<u32> {
+pub(super) fn unsigned(token: &str) -> Option<u32> {
     if let Some(hex) = token.strip_prefix('$') {
         if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
             return None;
@@ -36,6 +36,22 @@ fn valid_byte(token: &str) -> bool {
     unsigned(token).is_some_and(|n| n <= 255)
 }
 
+/// Only D0..D7 to A0..A7 has been checked for this MOVE alias.
+pub(super) fn address_move(op: &str, operand: &str) -> Option<&'static str> {
+    let replacement = if op.eq_ignore_ascii_case("move.l") {
+        RULES["@move.l"].0
+    } else if op.eq_ignore_ascii_case("move.w") {
+        RULES["@move.w"].0
+    } else {
+        return None;
+    };
+    matches!(
+        operand.as_bytes(),
+        [b'd' | b'D', b'0'..=b'7', b',', b'a' | b'A', b'0'..=b'7']
+    )
+    .then_some(replacement)
+}
+
 /// Check both the spelling seen by the caller and the exported name. A renamed
 /// or qualified import must not hide a label or broaden the operand grammar.
 pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
@@ -46,6 +62,21 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
     if visible != declared && RULES.contains_key(visible.as_str()) {
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
+    }
+    if call.profile_bound {
+        if let Some(result) = super::mot_helpers::validate(&declared, &visible, operand, &call) {
+            return result;
+        }
+    }
+    if (matches!(declared.as_str(), "move.l" | "move.w") && call.profile_bound)
+        || address_move(&visible, operand).is_some()
+    {
+        return (call.profile_bound
+            && call.reviewed_library
+            && address_move(&declared, operand).is_some()
+            && (visible == declared || !super::mot_source::instruction(&visible)))
+        .then_some(())
+        .ok_or("Use the checked compat.mot MOVE alias with D0..D7, A0..A7");
     }
     if matches!(declared.as_str(), "include" | "incbin") {
         if !call.profile_bound || !call.reviewed_library {
@@ -286,7 +317,8 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     // boundary inside the operand field, where whitespace rules vary.
     if let Some(tail) = line.strip_prefix('*') {
         let text = tail.trim_matches([' ', '\t']);
-        if text.bytes().all(|c| c == b'*')
+        if tail.starts_with('*')
+            || text.bytes().all(|c| c == b'*')
             || (tail.starts_with([' ', '\t']) && !text.starts_with('='))
         {
             return Ok(Some(SourceRewrite {
@@ -309,6 +341,19 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     let (token, rest) = statement.split_once([' ', '\t']).unwrap_or((statement, ""));
     let operand = rest.trim_matches([' ', '\t']);
     let key = token.to_ascii_lowercase();
+    if let Some(replacement) = address_move(token, operand) {
+        let start = code.len() - statement.len();
+        if start != 0 {
+            return Ok(Some(SourceRewrite {
+                token: start..start + token.len(),
+                replacement,
+                handling: SourceHandling::BundledStatement {
+                    library: super::module::COMPAT,
+                    local_include: None,
+                },
+            }));
+        }
+    }
     let Some(&(replacement, reason)) = RULES.get(key.as_str()) else {
         if code == text
             && label.is_none()

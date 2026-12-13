@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Verify explicitly imported helper signatures before any source expansion.
+use super::{mot::unsigned, mot_structure::ident};
+use opcore::macro_processor::SourceStatement;
+
+pub(super) fn validate(
+    declared: &str,
+    visible: &str,
+    args: &str,
+    call: &SourceStatement<'_>,
+) -> Option<Result<(), &'static str>> {
+    const FIELDS: &[&str] = &[
+        "aptr", "label", "byte", "ubyte", "word", "uword", "long", "ulong", "eitem",
+    ];
+    let field_op =
+        |op: &str| FIELDS.contains(&op) || matches!(op, "structure" | "struct" | "bitdef" | "enum");
+    if declared != visible && field_op(visible) {
+        return Some(Err("An alias cannot replace a different field operation"));
+    }
+    let (valid, usage) = match declared {
+        "short_beq" | "short_bcs" => {
+            let branch = declared.strip_prefix("short_")?;
+            (
+                (visible == branch || !super::mot_source::instruction(visible)) && ident(args),
+                "Use a plain branch target and the matching short branch alias",
+            )
+        }
+        // When A7 is also the destination, MOVEM updates the base
+        // register differently. Apollo vasm retains the original MOVEM.
+        "restore_a" => (
+            (visible == "movem.l" || !super::mot_source::instruction(visible))
+                && matches!(
+                    args.as_bytes(),
+                    [b'(', b's', b'p', b')', b'+', b',', b'a', b'0'..=b'6']
+                ),
+            "RESTORE_A expects (sp)+,a0 through (sp)+,a6",
+        ),
+        op if field_op(op) => {
+            let field = |s: &str| {
+                ident(s) && !s.eq_ignore_ascii_case("SOFFSET") && !s.eq_ignore_ascii_case("EOFFSET")
+            };
+            let parts: Vec<_> = args.split(',').collect();
+            let valid = match (declared, parts.as_slice()) {
+                ("structure" | "struct", [name, size]) => {
+                    field(name) && (unsigned(size).is_some() || field(size))
+                }
+                ("enum", [base]) => base.is_empty() || unsigned(base).is_some(),
+                (op, [name]) if FIELDS.contains(&op) => field(name),
+                ("bitdef", [base, name, bit]) => {
+                    ident(base) && ident(name) && matches!(unsigned(bit), Some(0..=31))
+                }
+                _ => false,
+            };
+            (valid && !call.labelled && !super::mot_source::instruction(visible),
+             "Use unlabelled field helpers with plain names, literal or symbolic offsets and bit numbers 0..31")
+        }
+        _ => return None,
+    };
+    Some(if !call.reviewed_library {
+        Err("Use the supplied compat.mot statement definition")
+    } else if valid && call.keyword.start != 0 {
+        Ok(())
+    } else {
+        Err(usage)
+    })
+}

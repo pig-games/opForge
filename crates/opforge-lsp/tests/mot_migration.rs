@@ -147,6 +147,32 @@ fn assemble(root: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn address_register_move_edits_preserve_the_encoding() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.s");
+    let original = "entry: MOVE.L D0,A1 ; save\n move.w d4,A2\n move.l d1,d0\n";
+    fs::write(&main, original).unwrap();
+    let baseline = assemble(&main);
+    assert_eq!(baseline, [0x22, 0x40, 0x34, 0x44, 0x20, 0x01]);
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, original);
+    let selection = actions(&mut client, &uri, range(0, 0, 2, 0));
+    let action = selection
+        .iter()
+        .find(|a| a["title"] == "Convert selection to opForge notation")
+        .expect("address register conversion");
+    let converted = apply(action, &uri, 1, original, &["MOVE.L", "move.w"]);
+    assert_eq!(
+        converted,
+        "entry: movea.l D0,A1 ; save\n movea.w d4,A2\n move.l d1,d0\n"
+    );
+    fs::write(&main, converted).unwrap();
+    assert_eq!(assemble(&main), baseline);
+    client.shutdown();
+}
+
+#[test]
 fn mixed_tree_actions_preserve_bytes_and_follow_unsaved_utf16_selection() {
     let scratch = Scratch::new();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../opforge-cli/tests/mot");

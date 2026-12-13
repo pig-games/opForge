@@ -44,6 +44,7 @@ type TranslationScope = (
 
 #[derive(Default)]
 pub(crate) struct ActiveSources {
+    pub(crate) needs_declaration_order: bool,
     translators: HashMap<TranslationScope, Box<dyn registry::registry::SourceTranslator>>,
     processors: HashMap<String, AsmMacroProcessor>,
     // Bundled defaults are scoped to a single adapter dispatch. Never inject
@@ -379,11 +380,39 @@ impl AsmLine<'_> {
             .translators
             .entry(key)
             .or_insert_with(adapter.translator)
-            .translate(lines, self.cond_stack.skipping(), &|index| {
-                physical
-                    .origin(line + index as u32)
-                    .is_some_and(|origin| origin.is_continuation())
-            })?;
+            .translate(
+                lines,
+                self.cond_stack.skipping(),
+                &|index| {
+                    physical
+                        .origin(line + index as u32)
+                        .is_some_and(|origin| origin.is_continuation())
+                },
+                &|name| {
+                    physical.needs_declaration_order.set(true);
+                    let scope = &self.symbol_scope;
+                    if scope.scope_stack.depth() != scope.module_scope_depth {
+                        return Err("Declaration tests require a module-level symbol");
+                    }
+                    // Prior-pass symbol values are visible to expressions but
+                    // cannot make a later declaration visible at this point.
+                    let full = scope.scope_stack.qualify(name);
+                    if !self
+                        .declaration_block_owners
+                        .contains_key(&full.to_ascii_uppercase())
+                    {
+                        return Ok(false);
+                    }
+                    if self
+                        .symbols
+                        .entry(&full)
+                        .is_some_and(|entry| entry.name != full)
+                    {
+                        return Err("Declaration test differs in case from the original name");
+                    }
+                    Ok(true)
+                },
+            )?;
         if let Some(rows) = &translated {
             if rows.is_empty() || rows.len() > lines.len() {
                 return Err("Invalid source translation span");

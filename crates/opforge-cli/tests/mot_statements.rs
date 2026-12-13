@@ -375,3 +375,110 @@ fn data_aliases_keep_strings_guards_and_forward_references() {
     assert_eq!(bytes, [1, 65, 44, 66, 11, 0, 0, 11, 0, 0, 0, 14, 0, 2]);
     assert!(build("mot", ".use compat.mot (DC.B as BYTES)", " BYTES 255+1", "").is_err());
 }
+
+#[test]
+fn opt_in_branch_and_restore_helpers_preserve_other_forms() {
+    // Patched Apollo vasm 2.0g -m68080 -m68881 -opt-speed, starting at an even PC.
+    let imports = ".use compat.mot (RESTORE_A as MOVEM.L, SHORT_BEQ as BEQ, SHORT_BCS as BCS)";
+    let body = " .byte 0\nglobal:\n.loop:\n movem.l a6,-(sp) * Save on stack\n movem.l (sp)+,a6 * Restore from stack\n beq global\n bcs .loop * repeat this loop";
+    let (bytes, _) = build("mot", imports, body, "").unwrap();
+    assert_eq!(
+        bytes,
+        [1, 0, 0x48, 0xe7, 0, 2, 0x2c, 0x5f, 0x67, 0xf8, 0x65, 0xf6, 2]
+    );
+    for body in [
+        " beq next\nnext:\n nop",
+        " beq far\n .fill byte, 130, 0\nfar:\n nop",
+        " movem.l (sp)+,a7",
+        " movem.l (sp)+,a8",
+    ] {
+        assert!(build("mot", imports, body, "").is_err(), "{body}");
+    }
+    assert!(build(
+        "mot",
+        ".use compat.mot (SHORT_BEQ as BCS)",
+        "start:\n bcs start",
+        ""
+    )
+    .is_err());
+}
+
+#[test]
+fn move_to_address_register_only_matches_the_reviewed_form() {
+    for imports in ["", ".use compat.mot (*)"] {
+        let body = " MOVE.L D0,A1\n move.w d4,A2\n move.l d1,d0\n move.w (a1),d2";
+        assert_eq!(
+            build("mot", imports, body, "").unwrap().0,
+            [1, 0x22, 0x40, 0x34, 0x44, 0x20, 0x01, 0x34, 0x11, 2]
+        );
+    }
+    assert!(build(
+        "mot",
+        ".use compat.mot (MOVE.L as MOVE.W)",
+        " move.w d0,a1",
+        ""
+    )
+    .is_err());
+    assert!(build(
+        "mot",
+        ".use compat.mot (MOVE.L as ADD.L)",
+        " ADD.L d0,a1",
+        ""
+    )
+    .is_err());
+    assert!(build("mot", ".use compat.mot (MOVE.L as COPY)", " COPY d0,a8", "").is_err());
+    assert!(build(
+        "mot",
+        ".statement MOVE.L long:x \",\" long:y\n .byte 9\n.endstatement",
+        " move.l d0,a1",
+        ""
+    )
+    .is_err());
+}
+
+#[test]
+fn devpac_fields_and_bits_match_real_exec_types() {
+    // Patched Apollo vasm plus DevPac 979237c Include/exec/types.i.
+    let imports = ".use compat.mot (STRUCTURE, APTR, STRUCT, LABEL, BITDEF, WORD, ENUM, EITEM)";
+    let body = " STRUCTURE Menu,10\n APTR Ptr1\n APTR Ptr2\n STRUCT Field,3\n LABEL SizeMenu\n BITDEF Test,Flag,3\n .byte Menu,Ptr1,Ptr2,Field,SizeMenu,SOFFSET,TestB_Flag,TestF_Flag";
+    let (bytes, _) = build("mot", imports, body, "").unwrap();
+    assert_eq!(bytes, [1, 0, 10, 14, 18, 21, 21, 3, 8, 2]);
+    let body = " STRUCTURE Header,20\n BYTE H\n LABEL HeaderSize\n STRUCTURE T,HeaderSize\n BYTE F0\n UBYTE F1\n WORD F2\n UWORD F3\n LONG F4\n ULONG F5\n LABEL Total\n ENUM\n EITEM First\n EITEM Second\n ENUM 21\n EITEM Third\n .byte F0,F1,F2,F3,F4,F5,Total,SOFFSET,First,Second,Third,EOFFSET";
+    assert_eq!(
+        build("mot", ".use compat.mot (*)", body, "").unwrap().0,
+        [1, 21, 22, 23, 25, 27, 31, 35, 35, 0, 1, 21, 22, 2]
+    );
+    for bad in [
+        " STRUCTURE 42,10",
+        " APTR SOFFSET",
+        " EITEM EOFFSET",
+        " ENUM -2",
+        " WORD 3",
+        " BITDEF T,F,32",
+        " BITDEF T,1,1",
+        " STRUCTURE T,0\n STRUCT N,-1",
+    ] {
+        assert!(build("mot", imports, bad, "").is_err(), "{bad}");
+    }
+    assert!(build(
+        "mot",
+        ".use compat.mot (WORD as LONG)",
+        " STRUCTURE T,0\n LONG N",
+        ""
+    )
+    .is_err());
+    assert!(build("mot", ".use compat.mot (BITDEF as BIT)", " BIT T,F,32", "").is_err());
+}
+
+#[test]
+fn trailing_data_comments_need_unambiguous_prose() {
+    let imports = ".use compat.mot (DC.W)";
+    for bad in [" DC.W 1 * 2", " DC.W 1 * factor", " DC.W 1 * factor + 2"] {
+        assert!(build("mot", imports, &format!(" EVEN\nfactor EQU 2\n{bad}"), "").is_err());
+    }
+    let body = "** Header text\n EVEN\n DC.W $4e7a,$1809 * Get current counter\n move.l d1,(a0)+ * Store data";
+    assert_eq!(
+        build("mot", imports, body, "").unwrap().0,
+        [1, 0, 0x4e, 0x7a, 0x18, 9, 0x20, 0xc1, 2]
+    );
+}

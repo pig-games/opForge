@@ -996,6 +996,9 @@ impl<'a> AsmLine<'a> {
         &mut self,
         resources: Option<Rc<std::cell::RefCell<crate::binary_resources::BinaryResources>>>,
     ) {
+        self.active_sources.needs_declaration_order = resources
+            .as_ref()
+            .is_some_and(|r| r.borrow().needs_declaration_order.get());
         self.binary_resources = resources;
     }
 

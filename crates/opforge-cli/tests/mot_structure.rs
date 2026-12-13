@@ -61,8 +61,8 @@ fn repeated_positional_macro_and_include_body() {
 #[test]
 fn rejects_unverified_conditionals_and_macro_features() {
     for (body, reason) in [
-        (" ifd flag\n endc", "IFD/IFND"),
-        (" ifnd flag\n endc", "IFD/IFND"),
+        (" ifd flag+1\n endc", "IFD/IFND"),
+        (" ifnd 1\n endc", "IFD/IFND"),
         (" ifeq *\n endc", "scalar expression"),
         ("emit macro named\n endm", "MACRO requires"),
         ("emit macro\n dc.b \\@\n endm", "positional"),
@@ -91,4 +91,32 @@ fn structural_notation_stays_opt_in_and_cpu_bound() {
 #[test]
 fn legacy_macro_names_keep_vasm_case_sensitivity() {
     assert!(assemble("emit macro\n dc.b 1\n endm\n EMIT", "mot", "68000", "").is_err());
+}
+
+#[test]
+fn declaration_tests_observe_execution_order_across_passes_and_includes() {
+    // Verified against patched Apollo vasm 2.0g, including EQU zero,
+    // a forward reference, a label, and the same guarded file twice.
+    let source = " ifd later\n dc.b 99\n endc\n ifnd later\n dc.b 1\n endc\nlater EQU 0\n ifd later\n dc.b 2\n endc\nhere:\n ifd here\n dc.b 3\n endc\n include \"child.i\"\n include \"child.i\"\n ifd MARK_I\n dc.b 5\n endc\n";
+    let header = " ifnd MARK_I\nMARK_I SET 1\n dc.b 4\n endc\n";
+    assert_eq!(
+        assemble(source, "mot", "68000", header).unwrap(),
+        [1, 2, 3, 4, 5]
+    );
+    let mixed = " include \"child.i\"\n ifd FromChild\n dc.b 6\n endc\n";
+    assert_eq!(
+        assemble(mixed, "mot", "68000", ".syntax opforge\nFromChild = 0\n").unwrap(),
+        [6]
+    );
+    let macro_name = "emit MACRO\n DC.B 1\n ENDM\n IFD emit\n DC.B 2\n ELSE\n DC.B 3\n ENDC";
+    assert_eq!(assemble(macro_name, "mot", "68000", "").unwrap(), [3]);
+    let inactive = " if 0\nignored EQU 1\n endc\n ifnd ignored\n dc.b 7\n endc\n";
+    assert_eq!(assemble(inactive, "mot", "68000", "").unwrap(), [7]);
+    assert!(assemble(
+        "Flag EQU 1\n ifd FLAG\n dc.b 1\n endc\n",
+        "mot",
+        "68000",
+        ""
+    )
+    .is_err());
 }

@@ -98,53 +98,71 @@ impl Structure {
         if structural && !indented {
             return Err("MOT structural directives require indentation and no label");
         }
-        let replacement = match key.as_str() {
-            "ifd" | "ifnd" => return Err("MOT IFD/IFND test assembler symbols; opForge .ifdef/.ifndef test preprocessor defines. Migrate this condition manually"),
-            "if" | "ifeq" | "ifne" | "rept" => {
-                if !scalar(rest) {
-                    return Err(OPERAND);
-                }
-                match key.as_str() {
-                    "if" => format!(".if {rest}"),
-                    "ifeq" => format!(".if ({rest}) == 0"),
-                    "ifne" => format!(".if ({rest}) != 0"),
-                    _ => {
-                        self.groups.push(Group::Repeat);
-                        format!(".for {rest}")
+        let replacement =
+            match key.as_str() {
+                "ifd" | "ifnd" => return Err(
+                    "IFD/IFND requires an unlabelled module-level condition outside MACRO and REPT",
+                ),
+                "if" | "ifeq" | "ifne" | "rept" => {
+                    if !scalar(rest) {
+                        return Err(OPERAND);
+                    }
+                    match key.as_str() {
+                        "if" => format!(".if {rest}"),
+                        "ifeq" => format!(".if ({rest}) == 0"),
+                        "ifne" => format!(".if ({rest}) != 0"),
+                        _ => {
+                            self.groups.push(Group::Repeat);
+                            format!(".for {rest}")
+                        }
                     }
                 }
-            }
-            "else" | "endc" | "endif" => {
-                if !rest.is_empty() {
-                    return Err("MOT ELSE/ENDC/ENDIF do not accept operands or labels");
+                "else" | "endc" | "endif" => {
+                    if !rest.is_empty() {
+                        return Err("MOT ELSE/ENDC/ENDIF do not accept operands or labels");
+                    }
+                    if key == "else" {
+                        ".else".into()
+                    } else {
+                        ".endif".into()
+                    }
                 }
-                if key == "else" { ".else".into() } else { ".endif".into() }
-            }
-            "endr" | "endm" => {
-                if !rest.is_empty() {
-                    return Err("MOT ENDR/ENDM do not accept operands or labels");
+                "endr" | "endm" => {
+                    if !rest.is_empty() {
+                        return Err("MOT ENDR/ENDM do not accept operands or labels");
+                    }
+                    let expected = if key == "endr" {
+                        Group::Repeat
+                    } else {
+                        Group::Macro
+                    };
+                    if !matches!(
+                        (self.groups.last(), expected),
+                        (Some(Group::Repeat), Group::Repeat) | (Some(Group::Macro), Group::Macro)
+                    ) {
+                        return Err("MOT ENDR/ENDM has no matching REPT/MACRO in this file");
+                    }
+                    self.groups.pop();
+                    if key == "endr" {
+                        ".endfor".into()
+                    } else {
+                        ".endsegment".into()
+                    }
                 }
-                let expected = if key == "endr" { Group::Repeat } else { Group::Macro };
-                if !matches!((self.groups.last(), expected), (Some(Group::Repeat), Group::Repeat) | (Some(Group::Macro), Group::Macro)) {
-                    return Err("MOT ENDR/ENDM has no matching REPT/MACRO in this file");
+                "macro" => return Err(MACRO),
+                _ if self.macros.contains(first) => {
+                    if !indented {
+                        return Err("MOT macro invocations require indentation and no label");
+                    }
+                    // Parenthesized and named argument lists mean something else
+                    // to the shared macro engine. Retain only plain legacy calls.
+                    if rest.starts_with('(') || rest.contains('=') || rest.contains(['<', '>']) {
+                        return Err(MACRO);
+                    }
+                    format!(".{first} {rest}")
                 }
-                self.groups.pop();
-                if key == "endr" { ".endfor".into() } else { ".endsegment".into() }
-            }
-            "macro" => return Err(MACRO),
-            _ if self.macros.contains(first) => {
-                if !indented {
-                    return Err("MOT macro invocations require indentation and no label");
-                }
-                // Parenthesized and named argument lists mean something else
-                // to the shared macro engine. Retain only plain legacy calls.
-                if rest.starts_with('(') || rest.contains('=') || rest.contains(['<', '>']) {
-                    return Err(MACRO);
-                }
-                format!(".{first} {rest}")
-            }
-            _ => return Ok(substituted),
-        };
+                _ => return Ok(substituted),
+            };
         Ok(Some(format!(" {replacement}")))
     }
 }

@@ -33,6 +33,9 @@ impl AssetError {
 
 pub(crate) struct BinaryResources {
     source_map: SourceMap,
+    // Source adapters can request declaration order during sizing. Only
+    // such sessions need the declaration index during the emitting pass.
+    pub(crate) needs_declaration_order: std::cell::Cell<bool>,
     original_line_count: usize,
     cache: HashMap<PathBuf, Arc<Vec<u8>>>,
     hunk_exports: HashMap<PathBuf, Arc<Vec<String>>>,
@@ -48,6 +51,7 @@ impl BinaryResources {
         let original_line_count = source_map.origins().len();
         Self {
             source_map,
+            needs_declaration_order: std::cell::Cell::new(false),
             original_line_count,
             cache: HashMap::new(),
             hunk_exports: HashMap::new(),

@@ -133,7 +133,8 @@ def _convert(path, source):
         if body.startswith('*'):
             tail = body[1:]
             title = tail.strip(' \t')
-            if not title.strip('*') or (tail.startswith((' ', '\t')) and not title.startswith('=')):
+            if (tail.startswith('*') or not title.strip('*')
+                    or (tail.startswith((' ', '\t')) and not title.startswith('='))):
                 result.append(RULES['@comment'][0] + tail + ending)
                 started = True
                 continue
@@ -178,6 +179,9 @@ def _convert(path, source):
         elif key in ('dc.b', '.byte'):
             if not _valid_bytes(operand):
                 reason = RULES['dc.b'][1]
+        elif (key in ('move.l', 'move.w', 'movea.l', 'movea.w')
+              and re.fullmatch(r'[Dd][0-7],[Aa][0-7]', operand)):
+            key = '@' + key if key.startswith('move.') else mnemonic
         elif key == 'even':
             if has_label or operand:
                 reason = RULES['even'][1]

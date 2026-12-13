@@ -281,6 +281,45 @@ def routine_code(obj, name):
     return code
 
 
+def compare_templates(args, folder):
+    """One source exercises local macro names, name lists and relocated DC.L."""
+    source = r"""    XREF _A,_B
+    XDEF _Fetch,_Next
+pair MACRO
+\@Here:
+    DC.L \1+4,\2-4,\@Here
+    ENDM
+_Fetch:
+    pair _A,_B
+_Next:
+    pair _B,_A
+    rts
+"""
+    (folder / 'templates.s').write_text(source, encoding='ascii')
+    assembler, vasm = commands(args)
+    subprocess.run([*vasm, '-Fhunk', '-kick1hunks', '-nosym', '-o', 'reference.o', 'templates.s'],
+                   cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([*assembler, '--hunk-object', 'templates.o', 'templates.s'],
+                   cwd=folder, check=True)
+
+    def sections(name):
+        data = (folder / name).read_bytes()
+        tag, words = struct.unpack_from('>II', data)
+        if tag != 999 or not 0 < words < len(data) // 4:
+            raise ValueError(f'Invalid template HUNK_UNIT in {name}')
+        return data[8 + 4 * words:]  # Only the source and output unit names differ.
+
+    # Two 12-byte rows, then RTS and NOP padding. The two macro-local
+    # pointers target offsets 0 and 12 and must each be relocated at load.
+    fields = struct.pack('>II4sII6IHH5I', 1000, 1, b'CODE', 1001, 7,
+                         4, 0xfffffffc, 0, 4, 0xfffffffc, 12, 0x4e75, 0x4e71,
+                         1004, 2, 0, 8, 20)
+    reference = sections('reference.o')
+    if not reference.startswith(fields) or sections('templates.o') != reference:
+        raise ValueError('Template probe differs in code, relocations or external records')
+    print('Template probe matched 28 CODE bytes, 2 local relocations, 4 external references and 2 exports')
+
+
 def compare_addends(args, folder):
     """Link only. The vector calls exercise relocation fields, not a real library."""
     assembler, vasm = commands(args)
@@ -290,8 +329,9 @@ def compare_addends(args, folder):
         'int main(void) { return Fetch() != &External[1]; }\n')
     (folder / 'vector.s').write_text(' XDEF _Vector\n_Vector EQU -78\n nop\n')
     (folder / 'fetch.s').write_text(
-        ' XDEF _Fetch\n XREF _Vector\n XREF _External\n_Fetch:\n'
-        ' jsr _Vector(a6)\n jsr _Vector+4(a6)\n move.l #_External+4,d0\n rts\n')
+        ' XDEF _Fetch,_Pointers\n XREF _Vector,_External\n_Fetch:\n'
+        ' jsr _Vector(a6)\n jsr _Vector+4(a6)\n move.l #_External+4,d0\n rts\n'
+        '_Pointers:\n DC.L _External,_External+4,_External-4\n')
     tools = args.toolchain / 'bin'
     env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'])
 
@@ -308,9 +348,14 @@ def compare_addends(args, folder):
     reference = (folder / 'reference').read_bytes()
     if reference != (folder / 'desktop').read_bytes():
         raise ValueError('Linked external addend probe differs')
-    if reference.count(bytes.fromhex('4eae ffb2 4eae ffb6 203c')) != 1:
+    calls = bytes.fromhex('4eae ffb2 4eae ffb6 203c')
+    if reference.count(calls) != 1:
         raise ValueError('Expected absolute vectors -78 and -74 in linked code')
-    print('Identical C link with vector displacements -78 and -74 and pointer _External+4')
+    offset = reference.index(calls) + len(calls)
+    immediate, rts, base, plus, minus = struct.unpack_from('>IHIII', reference, offset)
+    if rts != 0x4e75 or (immediate, plus, minus) != (base + 4, base + 4, base - 4):
+        raise ValueError('Linked instruction and data addends disagree')
+    print('Identical C link with vectors -78 and -74, immediate +4 and DC.L addends 0, +4, -4')
 
 
 def compare_link(args, folder):
@@ -421,6 +466,8 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         if not compare_sdk(args, Path(temp)):
             passed = False
+    with tempfile.TemporaryDirectory() as temp:
+        compare_templates(args, Path(temp))
     with tempfile.TemporaryDirectory() as temp:
         compare_sdk_equates(args, Path(temp))
     if args.toolchain:

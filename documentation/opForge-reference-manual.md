@@ -514,7 +514,7 @@ package dialect and output format.
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
-zero-filled `DS.B/W/L` data and single-name `XDEF` and `XREF`. Size-changing
+zero-filled `DS.B/W/L` data and name lists for `XDEF` and `XREF`. Size-changing
 aliases require an explicit import or `--syntax-alias`. `XDEF` and `XREF`
 use [`.export` and `.extern`](#standalone-hunk-objects) for object output.
 Quoted `INCLUDE` and `INCBIN` paths resolve beside the caller. If the file
@@ -877,7 +877,7 @@ Both directives apply to the current emission target, global or section-local.
 
 ### 4.2 Numeric data and byte order
 
-Scalar `.byte`, `.word`, and `.long` operands first retain their low 32 bits.
+By default, scalar `.byte`, `.word` and `.long` operands retain their low 32 bits.
 Multi-byte scalar data uses the byte order of the active target.
 `--Werror` treats warnings as a failure after writing the requested outputs.
 
@@ -913,6 +913,31 @@ dc.l expr[, expr...]         ; 68000 dialect spelling
 ```
 
 Scalar operands retain their low 32 bits without a truncation warning.
+
+#### Checked data fields
+
+On Desktop, wrap the whole operand list in `.checked(...)` to reject values
+that would lose bits. It works in ordinary source and template bodies.
+
+```asm
+    .byte .checked("Hi", -1, 255)
+    .word .checked(-32768, 65535)
+    .long .checked(-2147483648, $ffffffff)
+```
+
+The accepted ranges are −128 through 255, −32768 through 65535 and
+−2147483648 through 4294967295. Each field is checked before narrowing.
+Forward expressions are checked when their values settle. A valid negative
+byte emits its low eight bits without a truncation warning. Only the byte
+form accepts nonempty string literals. It uses their decoded bytes, like
+`List<byte>`, independently of the active text encoding.
+
+Use `.checked` as the only operand of the data directive. It needs the
+field width and cannot be used as a scalar function. A checked long keeps
+the relocation of each address in the list. For an unresolved external,
+the assembler checks the addend. The linker determines the final address.
+Ordinary scalar contexts, unsupported combinations of bases and narrower
+external fields still reject unresolved imports.
 
 #### `.emit`
 
@@ -1514,6 +1539,30 @@ OUTER .macro suffix,value
 
 The expanded name uses ordinary macro scope lookup and import visibility.
 
+#### Invocation-local identifiers
+
+On Desktop, `.unique()` inserts an identifier fragment in a `.statement`,
+`.macro` or `.segment` body. Every occurrence in one invocation uses the
+same fragment. Each nested or subsequent invocation gets its own fragment.
+
+```asm
+.statement Pair byte:value
+.unique()first = .value
+    .byte .checked(.unique()first, .unique()first+1)
+.endstatement
+    Pair 10
+    Pair 20
+```
+
+This emits `0a 0b 14 15`. You can also use `tail.unique()` or `.unique()`
+alone. Quoted strings and comments keep the literal spelling. Substituted
+arguments are not rescanned for markers. Generated names belong to the
+calling module and may appear in label listings. Avoid the reserved
+`__opforge_unique_` prefix and never rely on the numbering across edits.
+The editor declines to inline expansions containing generated identifiers.
+The marker gives a name to an invocation. It does not create a scope or
+relax loop restrictions on declarations. Use `.bfor` for scoped repetition.
+
 #### Arguments at the call site
 
 A macro or segment call binds its arguments to the parameters declared in
@@ -1549,6 +1598,7 @@ use a colon. Type names are case-insensitive.
 | `List<word>` | Unsigned 16-bit literals | PC and AmigaOS |
 | `List<long>` | Unsigned 32-bit literals | PC and AmigaOS |
 | `List<expr>` | Unevaluated expressions | PC and AmigaOS |
+| `List<ident>` | Identifier spellings in source order | Desktop |
 | `List<Instruction>` | Captured statements | PC and AmigaOS |
 
 `List<Instruction>` is available only in macros and segments. A data
@@ -1590,6 +1640,34 @@ comma-separated items into a directive or another call. Wrap the substitution
 in braces to form a list expression for `.len({.values})`, `{.values}[0]`
 or `.for item in {.values}`. A captured instruction list already represents
 a structured value. Use `.len(.children)` and `.splice .children` directly.
+
+#### Iterating over names
+
+Use `List<ident>` for a nonempty comma-separated list of names. The
+template keeps the spelling and case of each name, even if a symbol of
+that name already has a value. A number, quoted string, missing item or
+expression such as `item+1` is an error.
+
+```asm
+.statement Publish List<ident>:names
+    .for name in .names
+        .export .name
+    .endfor
+.endstatement
+    Publish _First,_Second
+_First:  .byte 1
+_Second: .byte 2
+.output "names.o",format=hunk-object
+```
+
+The direct `.for name in .names` form substitutes `.name` into the body
+once per spelling during expansion. Use a fresh loop variable. Braces
+would form an expression list and ask the assembler to evaluate the
+names instead. Each receiving directive applies its usual checks. The
+same rule applies to `List<ident> names` in a macro or segment.
+A template can iterate over its names more than once. A numeric loop may
+appear inside the body. Nested identifier loops are unsupported. To obtain
+a different `.unique()` name per item, call another template in the loop.
 
 ### 6.3 Structured macro bodies
 
@@ -1843,8 +1921,9 @@ Capture types (built-in):
 - `byte`, `word`, `long`, `char`, `str`, `ident`
 - `ident:name` captures one identifier or register token with its spelling
   intact. It rejects numbers, quoted strings and compound expressions.
-  For example, `.statement XDEF ident:name` can use `.export .name` in its
-  body. The receiving directive still validates the name and its binding.
+  For example, `.statement PublishOne ident:name` can use `.export .name`
+  in its body. The receiving directive still validates the name and binding.
+  For several names use [`List<ident>`](#iterating-over-names) on Desktop.
 - `byte` matches a single token that is either a numeric literal in `-128..=255`, an
   identifier/register, or a 1-byte quoted string.
 - `word` matches a single token that is either a numeric literal in `-32768..=65535`, an
@@ -2888,9 +2967,10 @@ _Fetch:
 ```
 
 An absolute 32-bit field such as `.long _External-4` or the immediate above
-produces an `EXT_REF32` record. The field stores the addend. Use `.long`
-for external data in `mot` too. The checked `DC.L` list requires scalar
-range checks. Undeclared names, unresolved conditions and arbitrary scalar
+produces an `EXT_REF32` record. The field stores the addend.
+`.long .checked(_External-4)` and the Motorola statement `DC.L _External-4`
+produce the same field with [range checking](#checked-data-fields).
+Undeclared names, unresolved conditions and arbitrary scalar
 operations on imports are errors.
 
 The 68000 family also supports `jsr _Vector(a6)` with a signed 16-bit
@@ -2900,8 +2980,8 @@ registers are outside this subset.
 
 `.extern name, allow_absolute` also permits one later immutable, absolute
 32-bit integer definition in an active object section. This emits `EXT_ABS`
-and resolves local uses. The checked Motorola `XREF name` statement selects
-this policy for SDK declarations followed by `EQU`. A label, mutable
+and resolves local uses. The checked Motorola `XREF` statement selects
+this policy for each name in its list for SDK declarations followed by `EQU`. A label, mutable
 assignment, earlier definition or duplicate binding is an error.
 See the [ApolloDemo object comparison](motorola-source-migration.md#replace-one-object-in-apollodemo).
 

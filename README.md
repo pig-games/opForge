@@ -28,8 +28,10 @@ For a PC build that mixes legacy Amiga files with opForge source, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 Its [bundled compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
 automatically provides checked `XDEF`, `XREF`, `INCLUDE`, `INCBIN`, `EVEN`, `CNOP`, `DC.B/W/L`, `DCB.B/W/L`
-and `DS.B/W/L` statements. A single `DC.W` can emit a table of forward
-references. The module also supplies selected DevPac field macros and
+and `DS.B/W/L` statements. `XDEF` and `XREF` accept
+[lists of names](documentation/opForge-reference-manual.md#iterating-over-names).
+A single `DC.W` can emit a table of forward references and `DC.L` preserves
+relocations for external addresses. The module also supplies selected DevPac field macros and
 explicit short branch and restore aliases. The [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
 covers all four original assembly files and their DevPac includes. With
 explicit `--syntax-alias` choices the clean GCC build produces the same

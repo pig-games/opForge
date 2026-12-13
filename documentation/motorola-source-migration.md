@@ -183,11 +183,12 @@ the alignment checks by declaring the same module ID.
 The module owns caller-relative includes, padding calculations, address
 checks, data emission, field offsets and selected instruction translations.
 The family adapter checks spelling, operand ranges, labels and bindings.
-For expression lists it also appends range guards to the expanded body.
-The editor receives those guards through the same preview mechanism.
-Keeping the address checks in ordinary opForge source lets the editor
-preserve them when it expands a call and gives a future AmigaOS adapter
-the same definitions to execute.
+The [shared template processor](../crates/opforge-core/src/macro_processor.rs)
+supplies invocation-local identifiers and iteration over unevaluated names.
+The module asks for `.checked` data emission. The shared assembler checks
+each field before narrowing and records its relocation, so no adapter has
+to generate extra range comparisons. Expansion previews preserve the
+address and width checks written in the statement itself.
 
 An explicit editor preview uses the same matcher and substitution path.
 The [family adapter](../crates/opforge-families/src/m68k/module.rs) lists
@@ -325,15 +326,15 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
-| `XDEF _Answer` | `.export _Answer` | One unqualified label. Preserve the exact case and select Hunk object output. |
+| `XDEF _First,_Next` | One `.export` per name | Unqualified labels. Preserve exact case and select Hunk object output. |
 | `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Local double-quoted path. No offsets or slices. |
-| `XREF _Vector` | `.extern _Vector, allow_absolute` | One unqualified name. Requires [object output](opForge-reference-manual.md#standalone-hunk-objects). |
+| `XREF _Left,_Right` | One `.extern` per name with `allow_absolute` | Unqualified names. Requires [object output](opForge-reference-manual.md#standalone-hunk-objects). |
 | `INCLUDE "gfx/data.i"` | Searches beside the invocation first | One single- or double-quoted path. If missing locally, one unambiguous `-I` match is allowed. Indent the call and omit labels. |
 | `EVEN` | `.fill byte, $ & 1, 0` | No operands. |
 | `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
-| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Byte expressions and printable ASCII strings. |
-| `DC.W $4e7a, $1809, 0` | `.word $4e7a, $1809, 0` | One or more 16-bit expressions, even address. |
-| `DC.L $89abcdef` | `.long $89abcdef` | One or more 32-bit expressions, even address. |
+| `DC.B "text", $a0, 0` | `.byte .checked("text", $a0, 0)` | Byte expressions and printable ASCII strings. |
+| `DC.W $4e7a, $1809, 0` | `.word .checked($4e7a, $1809, 0)` | One or more 16-bit expressions, even address. |
+| `DC.L _Left+4,_Right` | `.long .checked(_Left+4, _Right)` | One or more 32-bit fields, even address. Object output preserves relocations. |
 | `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
 | `DCB.W 2,$abcd` | `.fill word, 2, $abcd` | Unsigned 16-bit value, even address. |
 | `DCB.L 2,$fedcba98` | `.fill long, 2, $fedcba98` | Unsigned 32-bit value, even address. |
@@ -346,6 +347,39 @@ out of the operand field. The pinned vasm reads only the first word of
 comma tight on both sides. Each `DCB` or `DS` count is 1 through 65535. An omitted
 `DCB` value defaults to zero. `DS` emits real zero bytes. Review BSS and
 uninitialized storage separately before choosing this interpretation.
+
+### Linkage lists
+
+The [compatibility module](../support/compat/mot.i) expands a list of
+names without reading the values of those symbols. For example, the
+following statement works even when the linker supplies both addresses.
+
+```asm
+    .statement XREF List<ident>:names
+        .for name in .names
+            .extern .name, allow_absolute
+        .endfor
+    .endstatement
+```
+
+`XDEF` uses the same loop with `.export .name`. Both accept one or more
+names with spaces or tabs around commas. The adapter rejects duplicate
+names, case collisions, expressions, missing commas and empty entries,
+including through aliases. The scanner still flags linkage for review.
+
+For a pointer table in a Hunk object you can now write this directly.
+
+```asm
+    XREF _Left,_Right
+    XDEF _Table
+_Table:
+    DC.L _Left+4,_Right-4,_Left
+```
+
+The three long fields hold addends 4, −4 and 0. `_Left` has references
+at offsets 0 and 8, `_Right` at 4. Keep each external expression to a
+single address base with an absolute addend. An unresolved address in
+`DC.B`, `DC.W` or a scalar condition still fails.
 
 ### Instruction and SDK helpers
 
@@ -412,21 +446,23 @@ The module checks the address once at the beginning of a word or long row.
 
 ```asm
     .statement DC.B List<expr>:values
-        .byte .values
+        .byte .checked(.values)
     .endstatement
 ```
 
-For `DC.B "text", $a0, 0`, the adapter flattens the four bytes of
-`"text"` with two single bytes. This produces `74 65 78 74 a0 00`. Only the
-explicit zero terminates the string. **Expand statement in place** shows
-the flattened bytes. A spelling-only conversion to `.byte` keeps the
-quoted string and spacing. General opForge templates can concatenate
-braced lists too. The Motorola adapter accepts decimal and dollar-hex literals,
-plain symbols, parentheses and compact `+` or `-` expressions such as
+For `DC.B "text", $a0, 0`, the four bytes of `"text"` and two single
+bytes produce `74 65 78 74 a0 00`. Only the explicit zero terminates the
+string. **Expand statement in place** keeps the string in
+`.byte .checked("text", $a0, 0)`. The spelling-only conversion to
+`.byte` uses ordinary text encoding. Review custom encodings separately.
+
+The Motorola adapter accepts decimal and dollar-hex literals, plain
+symbols, parentheses and compact `+` or `-` expressions such as
 `tableEnd-table`. Each item must fit the signed or unsigned width, for
-example −128 through 255 for bytes. An emitted `.guard` checks unresolved
-expressions after layout, including forward references. Braces, escapes,
-internal whitespace, `*` and strings in word or long lists require review.
+example −128 through 255 for bytes. [Checked fields](opForge-reference-manual.md#checked-data-fields)
+validate forward values when layout settles and preserve supported
+relocations. Braces, escapes, internal whitespace, `*` and strings in
+word or long lists require review.
 
 ### Layout and labels
 
@@ -529,10 +565,12 @@ This emits `2a 2a`. The supported forms have these limits.
 - Define `name MACRO` or indented `MACRO name` before its use in the
   same module and profile, including an earlier active include. Use positional `\1` through `\9` and an indented,
   unlabelled call with matching case. Expansion uses a segment so body
-  labels remain global. A macro using `\@` for a temporary identifier has
-  room for eight positional arguments. Its generated `__mot_call_` names
-  can appear in `--labels`. Direct repetition of such calls in `REPT`,
-  nested macro definitions and named parameters are outside the subset.
+  labels remain global. In a macro identifier `\@` uses
+  [`.unique()`](opForge-reference-manual.md#invocation-local-identifiers).
+  All nine positional arguments remain available. Temporary names can
+  appear in `--labels`. Unscoped `REPT` still forbids label definitions
+  and assignments. Use `.bfor` for scoped repetition in converted code.
+  Nested macro definitions and named parameters are outside this subset.
 - `IFC` and `IFNC` compare two simple quoted ASCII strings after substitution.
   Escapes and embedded matching quotes are unsupported.
 - Quoted `INCLUDE` prefers a local file, then searches `-I` directories.
@@ -712,11 +750,17 @@ python3 -B tools/check_apollodemo.py \
 The [probe](../tools/check_apollodemo.py) checks the source blob IDs, runs
 the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
 build with the SDK path, and compares `-Fbin` images in temporary directories.
-It also checks symbol offsets and the SDK probes. Append
-`--toolchain "$PREFIX"` for the C build using Apollo GCC 6.5.0b, libnix and
-the NDK. A link-only fixture combines a pointer to a C global plus four
-with two references to an absolute vector. It checks the linked fields
-for −78 and −74 and compares every byte with the patched vasm build.
+It also checks symbol offsets and the SDK probes. A separate two-call macro
+fixture combines `\@` labels, `XDEF` and `XREF` lists and relocated `DC.L`
+rows. It compares all Hunk records after the unit name with `-nosym`,
+including 28 code bytes, two local pointers, four external references
+and two exports.
+
+Append `--toolchain "$PREFIX"` for the C build using Apollo GCC 6.5.0b,
+libnix and the NDK. A link-only fixture combines references to an absolute
+vector with a `DC.L` table of pointers to a C global. It checks vector
+displacements −78 and −74, data addends 0, +4 and −4, and the matching
++4 immediate. It compares every linked byte with the patched vasm build.
 
 The project comparison verifies the pinned C files, headers and Makefile, builds a
 fresh reference and replaces each object separately, then the first three
@@ -811,7 +855,7 @@ statement the preview includes the entire block. For example, expanding
     .if $ & 1
         .error "DC.W requires an even address"
     .endif
-    .word $4e7a, $1809
+    .word .checked($4e7a, $1809)
 ```
 
 The check stays in place if earlier data changes size. The editor keeps
@@ -888,8 +932,9 @@ opForge module on 68020 and 6502 targets. The FS-UAE checks cover path
 selection and template expansion. They do not enable the Motorola source
 profile on AmigaOS.
 
-The remaining work for `compat.mot` is the native family validation and
-source profile. Reuse `support/compat/mot.i` through the native module and statement processor.
+The native edition still needs `.unique()`, `List<ident>` iteration and
+`.checked` fields, as well as family validation and the source profile.
+Reuse `support/compat/mot.i` through the native module and statement processor.
 Preserve the original and imported names, verify the supplied module and run
 the same family checks before substitution. A first native test can run the
 guarded data fixture below and then move a word to an odd address to verify

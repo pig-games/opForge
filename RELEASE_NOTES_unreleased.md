@@ -23,12 +23,18 @@
   section-relative definitions and `.extern` for absolute 32-bit references
   and checked 68000 `jsr d16(a6)` library vectors.
 - Desktop `--syntax mot` automatically supplies checked `compat.mot`
-  statements on 68000-family CPUs, including single-name `XDEF` and `XREF`.
+  statements on 68000-family CPUs, including `XDEF` and `XREF` name lists.
   Standard calls no longer need `.use`. Select size-changing aliases with
   `--syntax-alias` or an explicit import. Quoted includes can fall back to
   one `-I` match. Positional macros work across includes in the same module
   and profile, with limited support for `\@`, `IFC` and `IFNC`.
-- The `ident:name` statement capture preserves a single name token.
+- Desktop statements, macros and segments support
+  [`.unique()`](documentation/opForge-reference-manual.md#invocation-local-identifiers)
+  and [`List<ident>`](documentation/opForge-reference-manual.md#iterating-over-names).
+  Motorola `\@` no longer consumes a positional argument.
+- Desktop [`.checked(...)`](documentation/opForge-reference-manual.md#checked-data-fields)
+  validates byte, word and long fields before narrowing. The bundled
+  `DC.L` statement accepts relocatable addresses and external addends.
 
 - Desktop 68080 `DBcc.L` and `FDBcc.L` now measure from the displacement
   word. Reassemble existing code using these instructions. Desktop also

@@ -311,8 +311,7 @@ const ROW: &str = r#".statement Row List<ident>:names
 .endstatement
 "#;
 
-// The profile enables the Desktop adapter. Native executes the identical
-// module and calls through its ordinary qualified statement machinery.
+// Both adapters validate the same qualified calls into the shared provider.
 fn shared_mot_module(root: &Path, image: &[u8]) {
     let inputs = [
         (
@@ -323,13 +322,12 @@ fn shared_mot_module(root: &Path, image: &[u8]) {
         ("mot-odd", " m.DC.B 1\n m.DC.W 2", None),
     ];
     for (name, body, expected) in inputs {
-        let entry = format!(".module app\n.cpu 68020\n.use compat.mot as m\n{body}\n.endmodule\n");
+        let entry = format!(
+            ".syntax mot\n.module app\n.cpu 68020\n.use compat.mot as m\n{body}\n.endmodule\n"
+        );
         let desktop = oracle_result(
             &scratch().0,
-            &[
-                ("entry.asm", format!(".syntax mot\n{entry}")),
-                ("mot.i", MOT.into()),
-            ],
+            &[("entry.asm", entry.clone()), ("mot.i", MOT.into())],
         );
         assert_eq!(desktop.as_deref().ok(), expected, "{name}: {desktop:?}");
         let files = [

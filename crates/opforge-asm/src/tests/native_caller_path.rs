@@ -42,6 +42,19 @@ fn cases() -> Vec<Case> {
             });
         }
     }
+    // The ordinary binary path stays beside the definition. Only the wrapped
+    // path uses the callsite, even when both targets have the same name.
+    cases.push(Case {
+        name: "caller-binary".into(),
+        cpu: "68020".into(),
+        files: vec![
+            ("entry.asm", ".cpu 68020\n.include \"lib/defs.i\"\n.LOAD\n".into()),
+            ("lib/defs.i", "LOAD .macro\n .incbin \"data.bin\"\n .incbin .callerpath(\"data.bin\")\n.endmacro\n".into()),
+            ("lib/data.bin", "a".into()),
+            ("data.bin", "b".into()),
+        ],
+        expected: Some(b"ab".to_vec()),
+    });
     cases.push(Case {
         name: "caller-no-root-fallback".into(), cpu: "68020".into(),
         files: vec![

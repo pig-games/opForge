@@ -76,7 +76,7 @@ OutputDefault	.word ?  ; output filename was omitted
 WarningsAsErrors	.word ?
 CaptureDirectory	.long ?  ; optional disk-backed capture scratch directory
 ReferenceModules	.word ?
-Reserved	.word ?
+Syntax	.word ?  ; source profile ID, zero selects the built-in notation
 IncrementalDirectory	.long ?
 Rebuild	.word ?
 ReservedOutput	.word ?

@@ -11,6 +11,18 @@ pub(crate) struct Case {
     pub(crate) expected: Option<Vec<u8>>,
 }
 
+pub(super) fn profile_guest_image() -> (PathBuf, Vec<u8>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = scratch();
+    let image = std::env::var_os("OPFORGE_MACRO_IMAGE")
+        .map(|path| fs::read(path).unwrap())
+        .unwrap_or_else(|| super::native_iterable_loops::build_image(&root, &dir.0));
+    (root, image)
+}
+
 fn write_tree(dir: &Path, files: &[(&str, String)]) {
     for (relative, contents) in files {
         let path = dir.join(relative);
@@ -23,6 +35,7 @@ struct SourceInputs<'a> {
     batch_size: usize,
     packages: &'a [OpforgeNativeCliGuestFile<'a>],
     command: &'a str,
+    case_args: &'a [&'a [&'a str]],
     module_roots: &'a [&'a str],
     source_rejections: bool,
     diagnostics: &'a [Option<(u32, &'a str)>],
@@ -36,6 +49,7 @@ impl<'a> SourceInputs<'a> {
             packages: &[],
             command: "Work:entry.asm --bin Work:out.bin",
             module_roots: &[],
+            case_args: &[],
             source_rejections: false,
             diagnostics: &[],
             artifact_export: None,
@@ -192,11 +206,53 @@ pub(crate) fn run_discovery_batch_command_with_packages(
     );
 }
 
+/// Run the same simple, whitespace-free command arguments on both platforms.
+pub(super) fn run_with_args(
+    root: &Path,
+    image: &[u8],
+    cases: &[Case],
+    case_args: &[&[&str]],
+    diagnostics: &[Option<(u32, &str)>],
+) {
+    assert_eq!(cases.len(), case_args.len());
+    assert_eq!(cases.len(), diagnostics.len());
+    assert!(case_args
+        .iter()
+        .flat_map(|args| args.iter())
+        .all(|arg| !arg.contains(char::is_whitespace)));
+    run_with_inputs(
+        root,
+        image,
+        cases,
+        SourceInputs {
+            case_args,
+            diagnostics,
+            source_rejections: true,
+            ..SourceInputs::plain(48)
+        },
+    );
+}
+
+pub(super) fn checked_oracle_with_args(case: &Case, args: &[&str]) -> Option<Vec<u8>> {
+    let dir = scratch();
+    write_tree(&dir.0, &case.files);
+    let result =
+        super::native_iterable_loops::oracle_with_args(&dir.0, &case.files[0].1, &[], args);
+    assert_eq!(
+        result.as_ref().ok(),
+        case.expected.as_ref(),
+        "live Rust oracle for {}: {result:?}",
+        case.name
+    );
+    result.ok()
+}
+
 fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInputs<'_>) {
     let SourceInputs {
         batch_size,
         packages,
         command,
+        case_args,
         module_roots,
         source_rejections,
         diagnostics,
@@ -228,7 +284,15 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
     }
 
     let mut oracles = Vec::with_capacity(cases.len());
-    for case in cases {
+    let commands = case_args
+        .iter()
+        .map(|args| format!("{command} {}", args.join(" ")))
+        .collect::<Vec<_>>();
+    for (index, case) in cases.iter().enumerate() {
+        if let Some(args) = case_args.get(index) {
+            oracles.push(checked_oracle_with_args(case, args));
+            continue;
+        }
         let dir = scratch();
         let live = match &case.expected {
             Some(expected) => {
@@ -283,23 +347,26 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         .iter()
         .zip(&oracles)
         .zip(&guest_files)
-        .map(|((case, oracle), files)| OpforgeNativeCliParityCase {
-            name: &case.name,
-            // The guest executable runs on 68020; source `.cpu` selects target.
-            cpu_override: "68020",
-            extra_assembly_defines: &[],
-            source_override: Some(case.files[0].1.as_bytes()),
-            command_template: Some(command),
-            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
-            extra_guest_files: files,
-            proof: match oracle {
-                Some(rust_oracle) => OpforgeNativeCliProof::ExactArtifact {
-                    relative_path: "Work/out.bin",
-                    rust_oracle,
+        .enumerate()
+        .map(
+            |(index, ((case, oracle), files))| OpforgeNativeCliParityCase {
+                name: &case.name,
+                // The guest executable runs on 68020; source `.cpu` selects target.
+                cpu_override: "68020",
+                extra_assembly_defines: &[],
+                source_override: Some(case.files[0].1.as_bytes()),
+                command_template: Some(commands.get(index).map_or(command, String::as_str)),
+                package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+                extra_guest_files: files,
+                proof: match oracle {
+                    Some(rust_oracle) => OpforgeNativeCliProof::ExactArtifact {
+                        relative_path: "Work/out.bin",
+                        rust_oracle,
+                    },
+                    None => OpforgeNativeCliProof::ExpectedFailureWithDiagnostic,
                 },
-                None => OpforgeNativeCliProof::ExpectedFailureWithDiagnostic,
             },
-        })
+        )
         .collect::<Vec<_>>();
 
     let results = run_prebuilt_compact_cli_breadth_from_env(root, &parity_cases, image, batch_size)

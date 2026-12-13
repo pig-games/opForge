@@ -3,8 +3,9 @@
 ## Introduction
 
 You can assemble a mixed Motorola and opForge project and edit it in VS Code
-**without Python**. The experimental PC edition reads the supported Motorola
-forms directly. You decide which files to convert and when. A file can keep
+**without Python**. Desktop reads the supported Motorola forms directly.
+AmigaOS also reads a [smaller subset](#amigaos-follow-up) with the same
+`mot.i` file. You decide which files to convert and when. A file can keep
 Motorola notation while you use opForge modules, sections, placement, output
 declarations and `.statement` definitions in the same project.
 
@@ -225,7 +226,7 @@ when its configuration changes.
 
 Rust callers can set `.source_syntax(SourceSyntax::Mot)` on the builder.
 Full source option and engine request literals need the `syntax` field.
-See the [AmigaOS follow-up](#amigaos-follow-up) for the proposed native path.
+See the [AmigaOS follow-up](#amigaos-follow-up) for the native implementation and limits.
 
 ## Try a mixed build
 
@@ -910,7 +911,46 @@ relocations or Hunk objects. Use a project build to verify those separately.
 The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
 [FS-UAE cases](../crates/opforge-asm/src/tests/compact_cli_input.rs) checked
 file and directory input, exact bytes and rejection of ambiguous roots.
-**Motorola source notation and its environment defaults remain PC-only.**
+For Motorola data and includes, put the unchanged [`mot.i`](../support/compat/mot.i)
+beside the entry file or in a module directory available with `-M`. Select a
+68000-family CPU and either pass `--syntax mot` or start the file with
+`.syntax mot`. No `.use` or Python step is needed. The executable checks
+the module contents, so use the file from the same revision as the executable.
+
+```asm
+.syntax mot
+.cpu 68020
+    DC.B "ab",$a0
+    EVEN
+    DC.W -1,2
+    DC.L $89abcdef
+```
+
+Both editions emit `61 62 a0 00 ff ff 00 02 89 ab cd ef`. The four data
+and alignment lines also matched Willem’s patched vasm 2.0g with
+`-Fbin -m68020 -devpac`. With the header in `entry.asm`, use
+`opforge entry.asm --bin out.bin`. If the build specifies
+`--syntax mot`, start each converted file with `.syntax opforge`. An unmarked
+include takes the build default. The caller resumes its own syntax on return.
+A macro uses the syntax of its definition. A second, invalid or late header
+produces a diagnostic at the physical source line.
+
+### Native subset
+
+| Bare statements | Limits |
+|---|---|
+| `DC.B`, `DC.W`, `DC.L` | Comma-separated decimal and dollar-hex literals, simple names and sums or differences. Use colons on labels. Only bytes accept nonempty printable ASCII strings without escapes. |
+| `DCB.B/W/L`, `DS.B/W/L` | Unsigned literal counts from 1 through 65535. `DCB` takes an optional unsigned value. Keep commas tight. Omitted values and `DS` give zero bytes in initialized storage. |
+| `EVEN`, `CNOP` | No label. `EVEN` takes no operand. `CNOP` takes `0,2` or `0,4` and rejects more than one byte of padding. |
+| `INCLUDE`, `INCBIN` | Indent the call and use a double-quoted simple path relative to the caller. No assigns, absolute paths or `..` components. |
+
+Place word and long data at even addresses. The shared statements diagnose
+misalignment. The adapter checks both the visible name and selected declaration
+before expansion, including renamed and qualified imports. Automatic imports
+leave normal instruction names and optional helpers alone.
+
+### Shared template features
+
 The `List<Instruction>` spelling for macro and segment bodies uses the
 existing native structured capture path. Focused FS-UAE runs checked 46
 descriptor cases and 12 capture and replay cases.
@@ -963,37 +1003,42 @@ with the `native_template_fields_fs_uae` test filter, `--ignored` and the
 Run `cargo test --locked -p asm --lib native_template_fields_rust_oracles`
 for the core Desktop cases alone.
 
-Desktop runs the example with `.syntax mot` at the top of the entry file.
-The native test stages `mot.i` beside the entry file and uses ordinary
-opForge syntax. Keep the module qualifier in that test. A selected import
-such as `.use compat.mot (DC.W)` and a wildcard import with a bare `DC.W`
-both failed across physical files on AmigaOS. Native execution exercises
-the checks in the statement bodies only. The Desktop family adapter,
-automatic imports, external declarations and standalone Hunk object
-output remain separate work. Do not rely on ordinary module calls for
-Motorola input validation.
+Both editions run that example with `.syntax mot` at the top. A selected
+`.use compat.mot (DC.W)`, an alias or a wildcard can also expose a dotted
+statement from another physical file. Dot directives such as `.byte` stay
+distinct from bare statement names.
+
+### How the native adapter runs
+
+The [reader](../native/motorola68000/amigaos/assembler/source/acquisition_reader.i)
+stores the physical profile with captured lines. The template store carries
+the definition profile into replay. A [package adapter](../native/motorola68000/amigaos/packages/source_import.asm)
+requests a named import through ordinary module discovery and checks the
+active capsule and selected overload. It uses the native incremental digest
+to detect changes in the supplied module from `.module` through EOF,
+normalizing line endings. This check detects drift between revisions.
+The resolved build profile is part of the incremental key and the physical
+source files remain dependencies. In the warm-cache test the first `mot`
+build creates the imported object and the second reuses it. Switching only
+the default to `opforge` rejects the unmarked dependency at its Motorola
+banner and leaves no output.
+
+With the [FS-UAE setup](../agents/rules/fs-uae.md) and 64 KiB stack, run
+`cargo test --locked -p asm --lib native_source_profile -- --ignored --test-threads=1`
+and `cargo test --locked -p asm --lib native_syntax_cli -- --ignored --test-threads=1`.
+The [provider and adapter cases](../crates/opforge-asm/src/tests/native_source_profile.rs)
+and [CLI cases](../crates/opforge-asm/src/tests/native_syntax_cli.rs) compare
+fresh guest output and rejections against Desktop. Omit `--ignored` to run
+the Desktop checks alone.
 
 ### Remaining native profile work
 
-Preserve the original and imported names, verify the supplied module and run
-the same family checks before substitution. Keep the statements in `mot.i`
-as the single source of their expansion rules.
-
-Under [native/motorola68000/amigaos](../native/motorola68000/amigaos/), parse flags in
-`cli/arguments.asm` before reading native environment defaults. Merge explicit
-arguments in `cli/entry.asm` and carry the resolved profile separately from the
-package dialect through `assembler/api.asm` and `assembler/driver.asm`. Use native
-DOS environment lookup for syntax, CPU and defines, honoring `--no-env` first.
-
-Give each reader in `assembler/source/acquisition.asm` a fresh header state.
-Keep declaration scanning and selected-line capture consistent. Retain the
-profile on template origins through replay. Generate the small family table from
-the same rules for the active package before `assembler/prepare/frontend.asm`.
-Include effective profiles and rule identity in reuse checks for
-`assembler/driver_prepared_store.i` and `assembler/modules/incremental_key.i`.
-Validate dependencies including header changes before object reuse. Exercise
-cold, warm and syntax-only changes with fresh guest completion and byte checks
-before claiming parity. Leave startup files unchanged.
+Use Desktop for the ApolloDemo object workflow, linkage directives, DevPac
+SDK helpers, instruction adaptations and `--syntax-alias`. The native
+adapter covers the table above. It does not reproduce vasm's assembler
+options, BSS or Hunk object semantics. Native configuration via
+`OPFORGE_SYNTAX` and `--no-env` remains future work. Use explicit options
+or headers on AmigaOS.
 
 ## Reproduce the comparison
 

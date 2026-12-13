@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.cli.arguments
 	.module opforge.cli.arguments
 	.cpu 68020
+	.use opforge.packages.source_profiles as profiles
 	.pub
 PATH_BYTES = 256
 TOKEN_BYTES = 512
@@ -34,6 +35,8 @@ WarningsAsErrors	.word ?
 ReferenceModules	.word ?
 Rebuild	.word ?
 Quiet	.word ?
+Syntax	.word ?
+SyntaxSet	.word ?
 ModuleCount	.long ?
 IncludeCount	.long ?
 Input	.res PATH_BYTES
@@ -75,6 +78,7 @@ K_REBUILD = 15
 K_QUIET = 16
 K_LIST = 17
 K_DEFINE = 18
+K_SYNTAX = 19
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -200,6 +204,8 @@ selected
 	beq.w referenceModules
 	cmpi.w #K_REBUILD, d2
 	beq.w rebuild
+	cmpi.w #K_SYNTAX, d2
+	beq.w syntax
 	cmpi.w #K_QUIET, d2
 	beq.w quiet
 	movea.l a4, a6
@@ -208,6 +214,24 @@ selected
 	bne.w rejectDuplicate
 	bsr.w required
 	bne.w done
+	bra.w next
+syntax
+	tst.w State.SyntaxSet(a4)
+	bne.w rejectDuplicate
+	bsr.w requiredValue
+	bne.w done
+	movea.l a2, a0
+	moveq #0, d0
+syntaxLength
+	tst.b 0(a0, d0.l)
+	beq.w syntaxLookup
+	addq.l #1, d0
+	bra.w syntaxLength
+syntaxLookup
+	jsr profiles.lookup
+	bne.w rejectMalformed
+	move.w d1, State.Syntax(a4)
+	move.w #1, State.SyntaxSet(a4)
 	bra.w next
 quiet
 	move.l a2, d0
@@ -785,6 +809,8 @@ Options
 	.long Name54
 	.word 0, K_REBUILD, 0, 0
 	.long Name55
+	.word 0, K_SYNTAX, 0, 0
+	.long NameSyntax
 	.word 0, 0, 0, 0
 	.long 0
 Name0	.byte "infile", 0
@@ -843,6 +869,7 @@ Name52	.byte "capture-dir", 0
 Name53	.byte "reference-modules", 0
 Name54	.byte "incremental-dir", 0
 Name55	.byte "rebuild", 0
+NameSyntax	.byte "syntax", 0
 DefaultIncrementalDirectory	.byte "build/ofm", 0
 DefaultCaptureDirectory	.byte "build/scratch", 0
 	.endsection

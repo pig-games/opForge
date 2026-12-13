@@ -120,6 +120,8 @@ descriptor
 	subq.l #1, d0
 	mulu.w #DEF_BYTES, d0
 	adda.l d0, a4
+	cmpi.l #PROVIDER, Def.Syntax(a4)
+	bhi.w failed
 	tst.l Def.Flags(a4)
 	bne.w failed
 	cmpi.w #PARAM_LIMIT, Def.ParamCount(a4)

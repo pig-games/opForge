@@ -33,11 +33,12 @@ Selection	.struct
 Name	.word ?
 Alias	.word ?
 Next	.word ?
+StatementOnly	.word ?  ; dots are literal in a statement keyword, never a value path
 .endstruct
 ITEM_BYTES = Item.MapRows+2
 EXPLICIT_QUALIFIER = 1
 EXPLICIT_QUALIFIER_BIT = 0
-SELECTION_BYTES = Selection.Next+2
+SELECTION_BYTES = Selection.StatementOnly+2
 COUNT = 0
 RECORD_LIMIT = 65535; word links are index+1; zero remains the empty link
 HEADS = 2
@@ -65,6 +66,7 @@ PROXY = 8
 PARAMETER_CLAIMED = $40; import-owned complete incoming parameter-set claim
 	.priv
 UseLocal	.struct
+StatementOnly	.word ?
 Flags	.long ?
 Sections	.long ?
 MapRows	.long ?
@@ -699,8 +701,11 @@ selectedName
 	sub.l a3, d0
 	cmpi.l #4, d0
 	blo.w bad
-	tst.b 3(a3)
-	bne.w bad  ; this bounded form selects unqualified names
+	; tokenName returns the complete spelling for a qualified token.
+	; Limit this extra syntax to the independent statement namespace.
+	moveq #0, d0
+	move.b source.NameToken.Qualifier(a3), d0
+	move.w d0, UseLocal.StatementOnly(sp)
 	movea.l a3, a0
 	lea ImportsLocal.NameA+LINE_SAVED_BYTES+USE_LOCAL_BYTES(sp), a1
 	bsr.w tokenName
@@ -807,6 +812,7 @@ appendName
 	move.w d3, Selection.Name(a0)
 	move.w d5, Selection.Alias(a0)
 	move.w d4, Selection.Next(a0)
+	move.w UseLocal.StatementOnly(sp), Selection.StatementOnly(a0)
 	move.l d2, d4
 	addq.w #1, d4
 	move.l d4, d0
@@ -1397,6 +1403,8 @@ selected
 	adda.l d0, a1
 	moveq #0, d2
 	move.w Selection.Next(a1), d2
+	tst.w Selection.StatementOnly(a1)
+	bne.w nextSelected
 	moveq #0, d3
 	move.w Selection.Name(a1), d3
 	moveq #0, d0
@@ -1714,8 +1722,11 @@ templateSelection
 	mulu.w #SELECTION_BYTES, d0
 	movea.l SELECTIONS_POINTER(a4), a1
 	adda.l d0, a1
+	tst.w Selection.StatementOnly(a1)
+	bne.w nextSelection
 	cmp.w Selection.Name(a1), d2
 	beq.w templateOk
+nextSelection
 	moveq #0, d5
 	move.w Selection.Next(a1), d5
 	bra.w templateSelection
@@ -1836,6 +1847,14 @@ selected
 	bhs.w bad
 	move.l d0, d1
 	.IMPORT_ENTRY a6, d0, a0, ImportsLocal.EntryA+VALIDATE_SAVED_BYTES, ImportsLocal.IndexA+VALIDATE_SAVED_BYTES, bad
+	tst.w Selection.StatementOnly(a1)
+	beq.w allFacets
+	move.w Item.Target(a3), d1
+	addq.w #1, d1
+	cmp.w records.Entry.StatementModule(a0), d1
+	bne.w bad
+	bra.w selectedStatement
+allFacets
 	btst #records.DECLARED_BIT, records.Entry.Flags+1(a0)
 	beq.w selectedTemplate
 	andi.l #$ffff, d1
@@ -3787,6 +3806,7 @@ done
 	rts
 	.bend  ; fold
 	.include "imports_template_collisions.i"
+	.include "import_statements.i"
 	.include "import_routes.i"
 	.include "../language/template_exposure.i"
 	.priv

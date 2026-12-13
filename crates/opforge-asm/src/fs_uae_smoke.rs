@@ -4410,6 +4410,10 @@ mod native_caller_path;
 mod native_data_lists;
 #[path = "tests/native_template_fields.rs"]
 mod native_template_fields;
+#[path = "tests/native_source_profile.rs"]
+mod native_source_profile;
+#[path = "tests/native_syntax_cli.rs"]
+mod native_syntax_cli;
 #[path = "tests/native_structured_ui.rs"]
 mod native_structured_ui;
 #[cfg(test)]

@@ -24,7 +24,12 @@ and does not select a CPU or source syntax.
 - Both editions discover modules with all four extensions. Avoid giving two
   files the same module name, even if they have different extensions.
 
-For a PC build that mixes legacy Amiga files with opForge source, see the
+For a mixed source build on AmigaOS, use `--syntax mot` with a 68000-family
+CPU and put [`mot.i`](support/compat/mot.i) beside the entry file or in a
+module directory selected by `-M`. The [native subset](documentation/motorola-source-migration.md#native-subset)
+includes data, alignment and caller-relative file statements.
+
+For the wider Desktop feature set, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 Its [bundled compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
 automatically provides checked `XDEF`, `XREF`, `INCLUDE`, `INCBIN`, `EVEN`, `CNOP`, `DC.B/W/L`, `DCB.B/W/L`

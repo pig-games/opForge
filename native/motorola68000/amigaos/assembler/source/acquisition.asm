@@ -21,8 +21,12 @@
 	.use opforge.assembler.language.conditionals as conditionals
 	.use opforge.assembler.source.defines as defines
 	.use opforge.assembler.symbols.scopes as scopes
+	.use opforge.assembler.symbols.imports as imports
+	.use opforge.packages.source_import as profileImport
+	.use opforge.vm.tkvm.abi as token
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.packages.format as package
+	.use opforge.packages.source_profiles as profiles
 	.use opforge.vm.prvm.abi as abi
 	.use opforge.vm.prvm.macro_runtime as parser
 	.use amigaos.dos.interface as dos
@@ -59,8 +63,10 @@ JournalContext	.long ?
 PreserveSource	.long ?  ; retain exact physical spelling for listing replay
 CaptureHeadroom	.long ?  ; extra Fast RAM left for higher-priority payloads
 ArchivePending	.long ?  ; optional coordinator-owned missing archive dependency
+Syntax	.word ?  ; resolved build default for every physical source
 	.endstruct
-REQUEST_BYTES = Request.ArchivePending+4
+; Preserve alignment of following memory owners.
+REQUEST_BYTES = (Request.Syntax+2+3)&$fffffffc
 FileSpec	.struct
 Path	.long ?
 Owner	.long ?  ; emitting/root file ordinal, independent of physical origin
@@ -84,6 +90,9 @@ Listing	.long ?
 ListingSlice	.long ?
 ActiveOrigin	.long ?  ; semantic ancestor for cycles; separate from saved Path
 DefineDepth	.long ?  ; source-authored template nesting for definition expansion
+Syntax	.word ?  ; effective for this physical extent only
+HeaderState	.word ?
+Review	.res 12  ; provider review phase and fingerprint
 RootFile	.word ?
 Policy	.word ?
 Path	.res PATH_BYTES
@@ -111,6 +120,7 @@ ListingIncludeSeen	.word ?
 SCANNER_BYTES = Scanner.ListingIncludeSeen+2
 Result	.struct
 Status	.long ?
+SyntaxDiagnostic	.long ?  ; static header failure text, zero for other results
 Start	.long ?
 End	.long ?
 Owner	.long ?
@@ -154,6 +164,7 @@ ParseRequest	.res abi.PRVM_REQUEST_FRAME_SIZE
 ParseResult	.res abi.PRVM_RESULT_RECORD_SIZE
 Author	.res PATH_BYTES  ; immutable definition path used during relative resolution
 Result	.res RESULT_BYTES
+AutoImported	.long ?  ; shared by the module's static include subtree
 Configured	.long ?
 	.endstruct
 STATE_BYTES = State.Configured+4
@@ -176,6 +187,8 @@ configure	.block
 copySettings
 	move.b (a1)+, (a0)+
 	dbra d0, copySettings
+	cmpi.w #profiles.COUNT, State.Settings+Request.Syntax(a6)
+	bhs.w invalidInput
 	tst.l State.Settings+Request.Dos(a6)
 	beq.w invalidInput
 	move.l State.Settings+Request.RootCount(a6), d0
@@ -272,6 +285,7 @@ readSelected	.block
 	clr.l State.LineOrigin(a6)
 	clr.l State.LineNumber(a6)
 	clr.l State.LineUsed(a6)
+	clr.l State.Result+Result.SyntaxDiagnostic(a6)
 	move.l FileSpec.SelectedBytes(a4), d0
 	cmpi.l #PATH_BYTES-1, d0
 	bhi.w invalidInput
@@ -284,6 +298,7 @@ selectorReady
 	move.l FileSpec.SelectedName(a4), State.SelectionName(a6)
 	move.l FileSpec.Derived(a4), State.SelectionDerived(a6)
 	clr.l State.SelectionState(a6)
+	clr.l State.AutoImported(a6)
 	move.l State.Captures+captures.State.Bytes(a6), State.Result+Result.Start(a6)
 	bsr.w constructReader
 	bne.w failed
@@ -640,6 +655,7 @@ clear
 	.priv
 	.include "acquisition_reader.i"
 	.include "acquisition_lookup.i"
+	.include "acquisition_import.i"
 	.include "acquisition_capture.i"
 	.include "acquisition_selection.i"
 	.endsection

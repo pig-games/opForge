@@ -25,6 +25,13 @@ located
 	; the invocation cursor. The packet survives frontend scratch cleanup.
 	tst.l InAssembly
 	bne.w failureLocationReady
+	move.l SourceAcquisition+acquisition.State.Result+acquisition.Result.SyntaxDiagnostic, d0
+	beq.w frontendDiagnostic
+	move.l d0, Front+frontend.Frame.PreparationDiagnostic
+	move.l #-1, Front+frontend.Frame.PreparationTextBytes
+	move.l SourceAcquisition+acquisition.State.Result+acquisition.Result.Origin, Front+frontend.Frame.PreparationDiagnosticOrigin
+	move.l SourceAcquisition+acquisition.State.Result+acquisition.Result.Line, Front+frontend.Frame.PreparationDiagnosticLine
+frontendDiagnostic
 	tst.l Front+frontend.Frame.PreparationDiagnostic
 	beq.w failureLocationReady
 	move.l Front+frontend.Frame.PreparationDiagnosticOrigin, d0

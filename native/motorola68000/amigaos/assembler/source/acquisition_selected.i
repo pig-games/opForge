@@ -79,6 +79,9 @@ materialize	.block
 	move.l replay.State.Listing(a0), State.Current+Reader.Listing(a6)
 	move.l d1, State.Current+Reader.ListingSlice(a6)
 readChild
+	; A selected child executes after physical acquisition. Its caller's
+	; imports live in the active scope, independent of the last reader.
+	clr.l State.AutoImported(a6)
 	move.l State.Depth(a6), d6
 	bsr.w readPhysical
 	bne.w acquiredFailure
@@ -143,7 +146,7 @@ done
 	.bend  ; materialize
 
 ; replay.Binary ABI: A0=actual Front,A1=PRVM-selected plan,A2=Acquisition State.
-; D0/CCR=status; others kept. Author is Front.Origin, emitter/callsite come from
+; D0/CCR=status; others kept. Author is the selected operand origin. Emit through
 ; that Front's actual replay context. Own/close the asset handle on every path.
 binary	.block
 	movem.l d1-d7/a0-a6, -(sp)
@@ -169,7 +172,8 @@ binary	.block
 	move.l #abi.FILE_ACTION_BINARY, State.Lookup+Lookup.Kind(a6)
 	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
 	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
-	move.l frontend.Frame.Origin(a5), State.Lookup+Lookup.Author(a6)
+	move.l frontend.Frame.FileOrigin(a5), State.Lookup+Lookup.Author(a6)
+	move.l frontend.Frame.FileLocalOnly(a5), State.Lookup+Lookup.LocalOnly(a6)
 	lea State.Name(a6), a0
 	move.l a0, State.Lookup+Lookup.Name(a6)
 	bsr.w find

@@ -135,6 +135,7 @@ externalBegin	.block
 	move.w ExternalDefinition.ParamCount(a3), Def.ParamCount(a0)
 	move.l ExternalDefinition.HeaderPlan(a3), Def.HeaderPlan(a0)
 	move.l ExternalDefinition.Origin(a3), Def.Origin(a0)
+	move.l State.Syntax(a6), Def.Syntax(a0)
 	move.w #KIND_EXTERNAL, Def.Kind(a0)
 	move.l State.Used(a6), Def.First(a0)
 	move.l State.Used(a6), Def.Last(a0)

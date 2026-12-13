@@ -69,7 +69,7 @@ OutputKind	.word ?
 StartSet	.word ?
 Start	.long ?
 Rebuild	.word ?
-Reserved	.word ?
+Syntax	.word ?
 Cpu	.long ?
 Dialect	.long ?
 RootPackage	.long ?

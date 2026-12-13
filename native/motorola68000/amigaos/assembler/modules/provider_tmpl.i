@@ -34,7 +34,7 @@ findTemplateName	.block
 binding
 	cmp.l State.Reader+reader.State.Directory+templates.Header.BindingCount(a6), d5
 	bhs.w selected
-	.HOTSPOT_COUNT HOTSPOT_TEMPLATE_NAME_ROWS,#1
+	.HOTSPOT_COUNT HOTSPOT_TEMPLATE_NAME_ROWS, #1
 	move.l d5, d2
 	mulu.l #names.ROW_BYTES, d2
 	add.l State.Reader+reader.State.Directory+templates.Header.Bindings(a6), d2
@@ -477,8 +477,8 @@ done
 
 	.priv
 ; A0/D0=exact canonical spelling,D1=target lexical module index+1,A2=State.
-; D0/CCR=OK (public ordinary template), NOT_FOUND or INVALID. Other registers
-; kept. Read the immutable name and directory rows only; never admit a body.
+; D2=0 ordinary template,1 statement. D0/CCR=OK, NOT_FOUND or INVALID. Others
+; kept. Read immutable name and directory rows only; never admit a body.
 probeTemplateExport	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a2, a6
@@ -521,6 +521,9 @@ row
 	cmpi.l #1, templates.Row.Visibility(a1)
 	bne.w nextRow
 	tst.l templates.Row.StatementBytes(a1)
+	sne d0
+	andi.l #1, d0
+	cmp.l d2, d0
 	beq.w found
 nextRow
 	addq.l #1, d4

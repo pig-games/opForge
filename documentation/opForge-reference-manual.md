@@ -499,7 +499,7 @@ expression grammar. See [B. Intel 8080, 8085, and Z80](#b-intel-8080-8085-and-z8
 
 ### 2.6 Target selection and end of source
 
-#### `.syntax` (experimental, PC)
+#### `.syntax` (experimental)
 
 Use `.syntax mot` or `.syntax opforge` once before the first statement of
 a physical source file. Blank lines and comments may precede the header.
@@ -511,6 +511,12 @@ The Motorola adapter runs only with a 68000-family CPU and `mot` notation.
 It accepts a checked subset of vasm source alongside opForge modules,
 sections and output declarations. Source notation is independent of CPU,
 package dialect and output format.
+
+On AmigaOS, make the matching [`mot.i`](../support/compat/mot.i) available
+beside the entry source or through `-M`. The [native subset](motorola-source-migration.md#native-subset)
+automatically imports `INCLUDE`, `INCBIN`, `EVEN`, `CNOP` and the byte,
+word and long forms of `DC`, `DCB` and `DS`. Use simple caller-relative
+paths. Only Desktop provides the additional syntax and linkage options below.
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
@@ -2127,11 +2133,10 @@ A `str` capture substitutes the contents of the string, so the statement
 supplies the quotes. Ordinary macro and segment arguments retain the quotes
 from the call. After substitution the wrapper accepts exactly one nonempty
 quoted relative filename. Use the wrapper as the operand of a template's
-`.include`. On Desktop it also works with `.incbin`, for example
+`.include` or `.incbin` on either edition, for example
 `.incbin .callerpath("tiles.bin")`. This reads the binary beside the call
 without searching include directories. Ordinary `.incbin` in a template
-still starts beside the definition. AmigaOS supports the wrapper for
-`.include` only.
+still starts beside the definition.
 
 For example, if `lib/helpers.i` defines both templates and `gfx/draw.s`
 calls them, the examples read `gfx/parts/a.i` and `gfx/parts/b.i`. A plain
@@ -3307,9 +3312,9 @@ Other options:
   root source-file inputs include linked module files.
 - `--fmt-stdout`: format exactly one input file and write the result to stdout.
 - `--fmt-config <FILE>`: formatter config file path (requires a formatter mode flag).
-- `--syntax mot|opforge` (PC) sets the build default for source notation.
-  A file's [`.syntax` header](#syntax-experimental-pc) takes priority,
-  followed by this option, `OPFORGE_SYNTAX` and the built-in `opforge`.
+- `--syntax mot|opforge` sets the build default for source notation.
+  A file's [`.syntax` header](#syntax-experimental) takes priority,
+  followed by this option, `OPFORGE_SYNTAX` (Desktop only) and the built-in `opforge`.
 - `--syntax-alias HELPER=NAME` (Desktop, repeatable) selects a reviewed
   statement mapping in the active source profile. The 68000 `mot` choices
   are `SHORT_BEQ=BEQ`, `SHORT_BCS=BCS` and `RESTORE_A=MOVEM.L`.
@@ -3540,7 +3545,7 @@ Placement diagnostics include:
 ### A.1 Directives
 
 - **Scopes and targets:** [`.block`](#block-endblock-bend), [`.endblock`](#block-endblock-bend), [`.bend`](#block-endblock-bend), [`.namespace`](#namespace-endnamespace-endn),<br>
-  [`.endnamespace`](#namespace-endnamespace-endn), [`.endn`](#namespace-endnamespace-endn), [`.cpu`](#cpu), [`.syntax`](#syntax-experimental-pc), [`.end`](#end)
+  [`.endnamespace`](#namespace-endnamespace-endn), [`.endn`](#namespace-endnamespace-endn), [`.cpu`](#cpu), [`.syntax`](#syntax-experimental), [`.end`](#end)
 - **Symbols and types:** [`.const`](#const-var-set), [`.var`](#const-var-set), [`.set`](#const-var-set), [`.struct`](#struct-endstruct), [`.endstruct`](#struct-endstruct)
 - **Address and data:** [`.org`](#org), [`.align`](#align), [`.byte`](#byte-db-dcb), [`.db`](#byte-db-dcb), [`dc.b`](#byte-db-dcb), [`.word`](#word-dw-dcw), [`.dw`](#word-dw-dcw), [`dc.w`](#word-dw-dcw),<br>
   [`.long`](#long-dcl), [`dc.l`](#long-dcl), [`.emit`](#emit)
@@ -4685,7 +4690,7 @@ leading hyphens; directives without their leading dot.
 - [structs](#36-struct-definitions-and-size-queries)
 - [structured bodies](#63-structured-macro-bodies)
 - [substitution](#62-parameters-substitution-and-name-lookup)
-- [`.syntax`](#syntax-experimental-pc)
+- [`.syntax`](#syntax-experimental)
 - [`--syntax`](#91-command-line-options)
 
 ### T

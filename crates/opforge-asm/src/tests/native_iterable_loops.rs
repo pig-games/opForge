@@ -235,6 +235,15 @@ pub(super) fn oracle_with_module_roots(
     source: &str,
     roots: &[&str],
 ) -> Result<Vec<u8>, String> {
+    oracle_with_args(dir, source, roots, &[])
+}
+
+pub(super) fn oracle_with_args(
+    dir: &Path,
+    source: &str,
+    roots: &[&str],
+    extra: &[&str],
+) -> Result<Vec<u8>, String> {
     let input = dir.join("entry.asm");
     let output = dir.join("out.bin");
     fs::write(&input, source).unwrap();
@@ -250,6 +259,7 @@ pub(super) fn oracle_with_module_roots(
             dir.join(root).to_string_lossy().into_owned(),
         ]);
     }
+    args.extend(extra.iter().map(|arg| (*arg).to_owned()));
     let cli = Cli::parse_from(args);
     let mut config = validate_cli(&cli).map_err(|error| format!("{error:?}"))?;
     config.out_dir = Some(dir.to_path_buf());

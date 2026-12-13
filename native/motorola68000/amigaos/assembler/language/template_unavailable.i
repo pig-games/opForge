@@ -108,11 +108,11 @@ seedDone
 	.bend  ; seedUnavailable
 
 ; A0=template State,D0=external one-based carrier selected by statement PRVM.
-; D0/CCR=STATUS_OK only for a present, available external body; others kept.
+; D0/CCR=STATUS_OK only for a present, available external body. D1=definition syntax; others kept.
 ; Call immediately after selection, before argument preparation. Internal
 ; template calls apply the same availability rule after their normal selection.
 requireBody	.block
-	movem.l d1/a0-a1, -(sp)
+	movem.l a0-a1, -(sp)
 	tst.l d0
 	beq.w notAvailable
 	cmpi.l #65535, d0
@@ -127,12 +127,13 @@ requireBody	.block
 	bne.w notAvailable
 	tst.l Def.Flags(a1)
 	bne.w notAvailable
+	move.l Def.Syntax(a1), d1
 	moveq #STATUS_OK, d0
 	bra.w bodyDone
 notAvailable
 	moveq #STATUS_BAD, d0
 bodyDone
-	movem.l (sp)+, d1/a0-a1
+	movem.l (sp)+, a0-a1
 	tst.l d0
 	rts
 	.bend  ; requireBody

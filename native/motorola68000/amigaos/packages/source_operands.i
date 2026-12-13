@@ -1,0 +1,270 @@
+; A2/A3=bounded operand cursor/end. No scanning through a quoted comment.
+skip	.block
+next
+	cmpa.l a3, a2
+	bhs.w done
+	cmpi.b #9, (a2)
+	beq.w more
+	cmpi.b #' ', (a2)
+	bne.w done
+more
+	addq.l #1, a2
+	bra.w next
+done
+	rts
+	.bend  ; skip
+
+endOfCall	.block
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w good
+	cmpi.b #';', (a2)
+	bne.w reject
+good
+	moveq #0, d0
+	rts
+	.bend  ; endOfCall
+reject	.block
+	moveq #1, d0
+	rts
+	.bend  ; reject
+
+alignCall	.block
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #3, d0
+	blo.w reject
+	cmpi.b #'0', (a2)+
+	bne.w reject
+	cmpi.b #',', (a2)+
+	bne.w reject
+	move.b (a2)+, d0
+	cmpi.b #'2', d0
+	beq.w endOfCall
+	cmpi.b #'4', d0
+	beq.w endOfCall
+	bra.w reject
+	.bend  ; alignCall
+
+path	.block
+	cmpa.l a3, a2
+	bhs.w reject
+	cmpi.b #'"', (a2)+
+	bne.w reject
+part
+	movea.l a2, a1
+scan
+	cmpa.l a3, a2
+	bhs.w reject
+	move.b (a2)+, d0
+	cmpi.b #'"', d0
+	beq.w component
+	cmpi.b #'/', d0
+	beq.w component
+	cmpi.b #'.', d0
+	beq.w scan
+	cmpi.b #'-', d0
+	beq.w scan
+	bsr.w nameChar
+	beq.w scan
+	bra.w reject
+component
+	move.l a2, d1
+	sub.l a1, d1
+	subq.l #1, d1
+	beq.w reject
+	cmpi.l #2, d1
+	bhi.w accepted
+	cmpi.b #'.', (a1)
+	bne.w accepted
+	cmpi.l #1, d1
+	beq.w reject
+	cmpi.b #'.', 1(a1)
+	beq.w reject
+accepted
+	cmpi.b #'/', d0
+	beq.w part
+	bra.w endOfCall
+	.bend  ; path
+
+; D0.b ASCII in, Z iff alphanumeric or underscore. D1 scratch.
+nameChar	.block
+	cmpi.b #'_', d0
+	beq.w done
+	cmpi.b #'0', d0
+	blo.w no
+	cmpi.b #'9', d0
+	bls.w yes
+	move.b d0, d1
+	ori.b #32, d1
+	cmpi.b #'a', d1
+	blo.w no
+	cmpi.b #'z', d1
+	bhi.w no
+yes
+	moveq #0, d1
+	rts
+no
+	moveq #1, d1
+done
+	rts
+	.bend  ; nameChar
+
+; Unsigned decimal or dollar hex, checked before each multiply. D4=result.
+literal	.block
+	moveq #0, d4
+	moveq #10, d3
+	cmpa.l a3, a2
+	bhs.w reject
+	cmpi.b #'$', (a2)
+	bne.w start
+	addq.l #1, a2
+	moveq #16, d3
+start
+	movea.l a2, a1
+digit
+	cmpa.l a3, a2
+	bhs.w done
+	moveq #0, d0
+	move.b (a2), d0
+	subi.b #'0', d0
+	cmpi.b #9, d0
+	bls.w addDigit
+	cmpi.b #16, d3
+	bne.w done
+	move.b (a2), d0
+	ori.b #32, d0
+	subi.b #'a', d0
+	cmpi.b #5, d0
+	bhi.w done
+	addi.b #10, d0
+addDigit
+	cmpi.b #16, d3
+	beq.w hex
+	cmpi.l #429496729, d4
+	bhi.w reject
+	bra.w accumulate
+hex
+	cmpi.l #$0fffffff, d4
+	bhi.w reject
+accumulate
+	mulu.l d3, d4
+	add.l d0, d4
+	bcs.w reject
+	addq.l #1, a2
+	bra.w digit
+done
+	cmpa.l a1, a2
+	beq.w reject
+	moveq #0, d0
+	rts
+	.bend  ; literal
+
+repeat	.block
+	bsr.w literal
+	bne.w reject
+	tst.l d4
+	beq.w reject
+	cmpi.l #65535, d4
+	bhi.w reject
+	cmpi.l #10, d5
+	beq.w endOfCall
+	cmpa.l a3, a2
+	bhs.w endOfCall
+	cmpi.b #',', (a2)
+	bne.w endOfCall
+	addq.l #1, a2
+	bsr.w literal
+	bne.w reject
+	cmpi.l #7, d5
+	bne.w wordSize
+	cmpi.l #255, d4
+	bhi.w reject
+wordSize
+	cmpi.l #8, d5
+	bne.w endOfCall
+	cmpi.l #65535, d4
+	bhi.w reject
+	bra.w endOfCall
+	.bend  ; repeat
+
+; DC accepts checked expressions with plain names, literals and +/-.
+; Width, final range and address parity belong to .checked and mot.i.
+values	.block
+item
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w reject
+	move.b (a2), d2
+	cmpi.b #34, d2
+	beq.w quoted
+	cmpi.b #39, d2
+	beq.w quoted
+term
+	cmpa.l a3, a2
+	bhs.w reject
+	cmpi.b #'+', (a2)
+	beq.w sign
+	cmpi.b #'-', (a2)
+	bne.w atom
+sign
+	addq.l #1, a2
+atom
+	cmpa.l a3, a2
+	bhs.w reject
+	move.b (a2), d0
+	cmpi.b #'$', d0
+	beq.w number
+	cmpi.b #'9', d0
+	bls.w number
+	bsr.w nameChar
+	bne.w reject
+name
+	addq.l #1, a2
+	cmpa.l a3, a2
+	bhs.w endOfCall
+	move.b (a2), d0
+	bsr.w nameChar
+	beq.w name
+	bra.w operator
+number
+	bsr.w literal
+	bne.w reject
+operator
+	cmpa.l a3, a2
+	bhs.w endOfCall
+	cmpi.b #'+', (a2)
+	beq.w term
+	cmpi.b #'-', (a2)
+	beq.w term
+	bra.w separator
+quoted
+	cmpi.l #4, d5
+	bne.w reject
+	addq.l #1, a2
+	movea.l a2, a1
+text
+	cmpa.l a3, a2
+	bhs.w reject
+	move.b (a2)+, d0
+	cmp.b d2, d0
+	beq.w closeQuote
+	cmpi.b #32, d0
+	blo.w reject
+	cmpi.b #126, d0
+	bhi.w reject
+	cmpi.b #92, d0
+	beq.w reject
+	bra.w text
+closeQuote
+	addq.l #1, a1
+	cmpa.l a1, a2
+	beq.w reject
+separator
+	cmpa.l a3, a2
+	bhs.w endOfCall
+	cmpi.b #',', (a2)
+	bne.w endOfCall
+	addq.l #1, a2
+	bra.w item
+	.bend  ; values

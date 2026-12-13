@@ -129,7 +129,7 @@ remap
 	move.w capture.Record.Line(a1), d0
 	move.l d0, State.Current+Reader.Line(a6)
 	move.w State.Current+Reader.RootFile(a6), d0
-	move.b d0, capture.Record.SourceFlags(a1)
+	or.b d0, capture.Record.SourceFlags(a1)  ; validated image retains only source syntax
 	movea.l a6, a0
 	bsr.w origin
 	bne.w failed

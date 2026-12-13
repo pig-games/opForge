@@ -41,6 +41,9 @@ identity
 	clr.l State.Current+Reader.Listing(a6)
 	clr.l State.Current+Reader.ListingSlice(a6)
 	clr.l State.Current+Reader.DefineDepth(a6)
+	move.w State.Settings+Request.Syntax(a6), State.Current+Reader.Syntax(a6)
+	clr.w State.Current+Reader.HeaderState(a6)
+	clr.l State.Current+Reader.Review(a6)
 	move.l #1, State.Current+Reader.Line(a6)
 	move.l FileSpec.Derived(a4), State.Current+Reader.Derived(a6)
 	move.w FileSpec.RootFile(a4), State.Current+Reader.RootFile(a6)
@@ -145,6 +148,14 @@ identityReady
 	tst.l d0
 	bne.w bad
 line
+	tst.l State.Current+Reader.Review(a6)
+	beq.w header
+	movea.l State.Line(a6), a0
+	bsr.w verifyProvider
+	bne.w done
+header
+	bsr.w readSyntaxHeader
+	bne.w done
 	bsr.w captureOne
 	bne.w done
 	addq.l #1, State.Current+Reader.Line(a6)
@@ -159,6 +170,12 @@ line
 eof
 	tst.l d1
 	bne.w line
+	tst.l State.Current+Reader.Review(a6)
+	beq.w closeFile
+	suba.l a0, a0
+	bsr.w verifyProvider
+	bne.w done
+closeFile
 	bsr.w closeCurrent
 	bne.w done
 	cmp.l State.Depth(a6), d6
@@ -174,6 +191,67 @@ bad
 done
 	rts
 	.bend  ; readPhysical
+
+; A6=State, A0=physical line or null at EOF. D0/CCR=status.
+; The package advances its optional review cursor. Clobbers A0/A1.
+verifyProvider	.block
+	lea State.Current+Reader.Review(a6), a1
+	move.l State.LineUsed(a6), d0
+	jsr profileImport.review
+	bne.w bad
+	moveq #OK, d0
+	rts
+bad
+	lea profileImport.Unverified, a0
+	move.l a0, State.Result+Result.SyntaxDiagnostic(a6)
+	moveq #INVALID, d0
+	rts
+	.bend  ; verifyProvider
+
+; A6=State. D0/CCR=status. D1/A0 clobbered. Physical headers precede
+; source selection, capture and definition expansion. Saving Reader across
+; an include preserves both the caller's syntax and its declaration state.
+HEADER_DECLARED = 1
+HEADER_STARTED = 2
+readSyntaxHeader	.block
+	movea.l State.Line(a6), a0
+	move.l State.LineUsed(a6), d0
+	move.w State.Current+Reader.Syntax(a6), d1
+	jsr profiles.classify
+	beq.w code
+	cmpi.l #profiles.TRIVIA, d0
+	beq.w good
+	cmpi.l #profiles.TITLE, d0
+	beq.w consume
+	lea profiles.DuplicateHeader, a0
+	cmpi.w #HEADER_DECLARED, State.Current+Reader.HeaderState(a6)
+	beq.w bad
+	lea profiles.LateHeader, a0
+	cmpi.w #HEADER_STARTED, State.Current+Reader.HeaderState(a6)
+	beq.w bad
+	lea profiles.InvalidHeader, a0
+	cmpi.l #profiles.DECLARATION, d0
+	bne.w bad
+	move.w d1, State.Current+Reader.Syntax(a6)
+	move.w #HEADER_DECLARED, State.Current+Reader.HeaderState(a6)
+	tst.w d1
+	bne.w consume
+	move.l #1, State.Current+Reader.Review(a6)
+consume
+	clr.l State.LineUsed(a6)  ; blank capture retains the original line number
+	bra.w good
+code
+	tst.w State.Current+Reader.HeaderState(a6)
+	bne.w good
+	move.w #HEADER_STARTED, State.Current+Reader.HeaderState(a6)
+good
+	moveq #OK, d0
+	rts
+bad
+	move.l a0, State.Result+Result.SyntaxDiagnostic(a6)
+	moveq #INVALID, d0
+	rts
+	.bend  ; readSyntaxHeader
 
 ; A6=State,D3=semantic caller origin. Save only the physical reader/context.
 pushReader	.block

@@ -6,6 +6,7 @@
 	.include "../../debug/memory_telemetry.i"
 	.use opforge.platform.memory as memory
 	.use opforge.packages.format as package
+	.use opforge.packages.source_import as profileImport
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.language.statements as definitions
 	.use opforge.assembler.language.statement_session as session
@@ -191,6 +192,14 @@ select
 	move.l abi.Selection.TemplateId(a2), d0
 	jsr templates.requireBody
 	bne.w failed
+	cmpi.l #templates.PROVIDER, d1
+	beq.w validateCall
+	tst.l templates.State.Syntax(a0)
+	beq.w accepted
+validateCall
+	bsr.w validateProfile
+	bne.w failed
+accepted
 	move.l Local.Arguments+session.Snapshot.Views(a6), Local.Views(a6)
 	move.l Local.Arguments+session.Snapshot.Count(a6), Local.ViewCount(a6)
 	tst.l abi.Selection.FallbackUsed(a2)
@@ -326,6 +335,31 @@ done
 	tst.l d0
 	rts
 	.bend  ; listArgument
+
+; A0=templates, D1=selected definition role. Borrow the exact declaration,
+; never the caller-visible alias. No profile work on ordinary invocations.
+validateProfile	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	move.l templates.State.Syntax(a0), d6
+	move.l d1, d7
+	movea.l session.Frame.Package(a3), a4
+	movea.l session.Frame.State(a3), a0
+	adda.l #session.State.Definitions, a0
+	movea.l Frame.State(a5), a1
+	move.l State.Calls+calls.State.LastHandle(a1), d1
+	jsr definitions.view
+	bne.w done
+	movea.l Frame.Spelling(a5), a0
+	move.l Frame.SpellingBytes(a5), d0
+	move.l Frame.InheritedLabelPresent(a5), d2
+	jsr profileImport.validate
+	beq.w done
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; validateProfile
 	.include "statement_exec_req.i"
 	.endsection
 	.endmodule

@@ -33,6 +33,8 @@ selected
 	movea.l SELECTIONS_POINTER(a4), a1
 	adda.l d0, a1
 	move.w Selection.Next(a1), d7
+	tst.w Selection.StatementOnly(a1)
+	bne.w selected
 	moveq #0, d0
 	move.w Selection.Name(a1), d0
 	subq.l #1, d0
@@ -237,6 +239,7 @@ stored
 	movea.l a3, a0
 	move.l d3, d0
 	move.l d4, d1
+	moveq #0, d2  ; ordinary templates only
 	movea.l layout.State.DependencyContext(a6), a2
 	jsr (a1)
 	bra.w done

@@ -50,6 +50,7 @@
 	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.source.archive_build as archiveBuild
 	.use opforge.assembler.modules.incremental as moduleIncremental
+	.use opforge.packages.source_profiles as profiles
 	.use opforge.assembler.modules.configuration_program as configProgram
 	.use opforge.assembler.modules.configuration as configuration
 	.use opforge.platform.memory as memory
@@ -212,6 +213,8 @@ assemble	.block
 	bne.w invalidRequest
 	cmpi.w #api.MODE_DISCOVERY, api.Request.Mode(a0)
 	bhi.w invalidRequest
+	cmpi.w #profiles.COUNT, api.Request.Syntax(a0)
+	bhs.w invalidRequest
 	cmpi.w #api.OUTPUT_SREC, api.Request.OutputKind(a0)
 	bhi.w invalidRequest
 	movea.l a0, a2
@@ -374,6 +377,8 @@ sharedModulePolicy
 incrementalPolicy
 	move.l api.Request.IncrementalDirectory(a0), CacheSettings+moduleIncremental.Settings.Directory
 	move.w api.Request.Rebuild(a0), CacheSettings+moduleIncremental.Settings.Rebuild
+	move.w api.Request.Syntax(a0), CacheSettings+moduleIncremental.Settings.Syntax
+	move.w api.Request.Syntax(a0), AcquisitionOptions+acquisition.Request.Syntax
 	move.w api.Request.OutputKind(a0), CliOutputKind
 	lea ArtifactState+artifacts.State.Options, a1
 	move.w api.Request.StartSet(a0), artifacts.Request.StartSet(a1)

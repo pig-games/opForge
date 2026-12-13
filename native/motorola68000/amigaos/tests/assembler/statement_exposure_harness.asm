@@ -467,21 +467,21 @@ NameToken	.byte 0, 0, 104, 0
 ; Row descriptors deliberately use owner fields, not another source parser.
 Scenarios
 ; default qualified: only full module key
-.word 2, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 2, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; explicit same leaf alias: full + bar key
-.word 2, 1, 1, 0, 2, 0, 0, 0, imports.EXPLICIT_QUALIFIER, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 2, 1, 1, 0, 2, 0, 0, 0, imports.EXPLICIT_QUALIFIER, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; wildcard
-.word 2, 1, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 2, 1, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; selected X, unqualified
-.word 2, 1, 1, 0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 2, 1, 1, 0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; selected original keyword, explicit bar qualifier
-.word 2, 1, 1, 0, 2, 1, 0, 0, imports.EXPLICIT_QUALIFIER, 0, 0, 0, 0, 0, 0, 5, 0, 0
+.word 2, 1, 1, 0, 2, 1, 0, 0, imports.EXPLICIT_QUALIFIER, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0
 ; local private overload ignores unrelated lexical Current
-.word 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; private overload imported nowhere (aggregate public is insufficient)
-.word 2, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0
+.word 2, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 4, 0, 0
 ; two import ordinal descriptors; replacement belongs to A9 grouping owner
-.word 2, 1, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 0, 0, 5, 4, 0
+.word 2, 1, 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 4, 0, 0
 .align 4
 Frame	.long ScopeState, 104, Keyword, 4, Cursor, KeyArena, 256, 0, Row, imports.EXPOSURE_ROW_BYTES, 1
 EdgeKeyFrame	.long ScopeState, 104, LongKeyword, 247, EdgeKeyCursor, EdgeKeyArena, 256, 0, EdgeKeyRow, imports.EXPOSURE_ROW_BYTES, 1

@@ -256,6 +256,7 @@ chosen
 	movem.l d1-d3, -(sp)
 	move.l Local.Selector+selector.State.BestPlan(a6), d1
 	addq.l #1, d1
+	move.l d1, State.LastHandle(a4)  ; exact selected row survives borrow expiry
 	movea.l State.Definitions(a4), a0
 	jsr store.view
 	bne.w chosenFailed

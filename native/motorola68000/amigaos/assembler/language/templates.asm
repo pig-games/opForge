@@ -21,6 +21,7 @@
 	.use opforge.assembler.language.template_index as index
 	.use opforge.assembler.language.named_arguments as named
 	.use opforge.assembler.source.records as source
+	.use opforge.assembler.source.capture as sourceCapture
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.prepare.expression as closedExpression
 	.use opforge.vm.exprvm.runtime as closedVm
@@ -28,6 +29,7 @@
 ARG_LIMIT = 192
 TEXT_LIMIT = 192
 PARAM_LIMIT = 9
+PROVIDER = sourceCapture.PROVIDER
 LIST_BYTE = 1
 LIST_WORD = 2
 LIST_LONG = 3
@@ -80,6 +82,7 @@ RecordOffset	.long ?  ; numeric body offset, never a pointer
 ListingSlice	.long ?
 ListingKey	.long ?
 Origin	.long ?  ; opaque application source identity
+Syntax	.long ?  ; source profile or provider role of the current row
 ExternalCount	.word ?  ; private carriers, independent of the macro index
 ExternalOpen	.word ?
 NeedLexical	.word ?  ; caller requests lexical facets for generated body lines
@@ -123,6 +126,7 @@ ArgEnd7	.word ?
 ArgEnd8	.word ?
 CallLine	.word ?
 CallOrigin	.long ?
+CallSyntax	.long ?  ; restored when returning to the enclosing invocation
 CallLabel	.long ?
 CallLabelPresent	.word ?
 CallPhase	.word ?
@@ -208,6 +212,7 @@ Kind	.word ?
 ParamCount	.word ?
 HeaderPlan	.long ?
 Origin	.long ?  ; definition source identity, never a path or pointer
+Syntax	.long ?  ; copied into and validated in closed template images
 Flags	.long ?  ; preparation-only body availability, never serialized
 BodyParameter	.long ?  ; final List<Instruction> formal, one-based; zero for scalar templates
 DataList	.long ?  ; data element kind for the final ordinary argument
@@ -313,6 +318,7 @@ begin	.block
 	clr.w State.AuthoredLine(a0)
 	clr.l State.RecordOffset(a0)
 	clr.l State.Origin(a0)
+	clr.l State.Syntax(a0)
 	clr.l DEFAULT_USED(a0)
 	clr.l DEFAULT_TEXT_USED(a0)
 	clr.l DEFS+memory.Block.Used(a0)
@@ -1726,6 +1732,7 @@ nextFrame
 	movea.l a2, a4
 	move.l CallFrame.Slice(a6), State.ListingSlice(a0)
 	move.l Def.Origin(a4), State.Origin(a0)
+	move.l Def.Syntax(a4), State.Syntax(a0)
 	cmpi.w #KIND_MACRO, Def.Kind(a4)
 	bne.w bodyRecord
 	cmpi.w #CALL_OPEN, CallFrame.CallPhase(a6)
@@ -1923,6 +1930,7 @@ exhausted
 	beq.w popFrame
 	move.l CallFrame.IndentStart(a6), State.Indents+memory.Block.Used(a0)
 popFrame
+	move.l CallFrame.CallSyntax(a6), State.Syntax(a0)
 	move.l CallFrame.LocalBase(a6), State.Locals+memory.Block.Used(a0)
 	subq.w #1, State.Depth(a0)
 	bne.w nextFrame
@@ -3171,6 +3179,7 @@ publishDefinition	.block
 	bne.w bad
 declared
 	move.l State.Origin(a6), Def.Origin(a2)
+	move.l State.Syntax(a6), Def.Syntax(a2)
 	move.w d5, Def.Name(a2)
 	move.l State.Used(a6), Def.First(a2)
 	move.l State.Used(a6), Def.Last(a2)
@@ -3319,6 +3328,7 @@ queueCall	.block
 queued
 	move.w d1, CallFrame.CallLine(a4)
 	move.l State.Origin(a6), CallFrame.CallOrigin(a4)
+	move.l State.Syntax(a6), CallFrame.CallSyntax(a4)
 	addq.l #1, State.Invocation(a6)
 	move.l State.Invocation(a6), CallFrame.Invocation(a4)
 	addq.w #1, State.Depth(a6)

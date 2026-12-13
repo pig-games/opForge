@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use amigaos.dos.interface as dos
 	.use opforge.cli.arguments as args
+	.use opforge.packages.source_profiles as profiles
 	.use opforge.assembler.source.line_input as lines
 	.use opforge.vm.tkvm.runtime as tokenizer
 	.use opforge.vm.tkvm.state as tkstate
@@ -69,6 +70,7 @@ clearRequest
 	move.l #1, Request+abi.PRVM_FRAME_RESULT_CAPACITY
 	move.l #256, Request+abi.PRVM_FRAME_STEP_BUDGET
 	clr.l ConditionalDepth
+	move.w args.State.Syntax(a4), PreambleSyntax
 	move.l #PREAMBLE_LINES, d5
 nextLine
 	subq.l #1, d5
@@ -94,8 +96,21 @@ tokenize
 	bne.w lineReady
 	subq.l #1, d1
 lineReady
+	; A source profile is independent of CPU selection. Leave malformed
+	; headers to physical acquisition for the original path and line.
+	move.l d1, -(sp)
 	move.l d1, d0
+	move.w PreambleSyntax, d1
 	lea LineBuffer, a0
+	jsr profiles.classify
+	cmpi.l #profiles.DECLARATION, d0
+	bne.w headerReady
+	move.w d1, PreambleSyntax
+headerReady
+	move.l (sp)+, d1
+	tst.l d0
+	bne.w nextLine
+	move.l d1, d0
 	lea Tokens, a1
 	moveq #64, d1
 	lea Lexemes, a2
@@ -207,6 +222,7 @@ SavedCount	.res long, 1
 SavedStart	.res word, 1
 SavedFailure	.res word, 1
 SavedOperand	.res word, 1
+PreambleSyntax	.res word, 1
 	.align 4
 LineState	.res byte, lines.SCRATCH_BYTES
 Request	.res byte, abi.PRVM_REQUEST_FRAME_SIZE

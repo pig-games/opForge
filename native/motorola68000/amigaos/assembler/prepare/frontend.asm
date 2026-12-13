@@ -89,7 +89,7 @@ Scratch	.long ?
 FileInclude	.long ?  ; optional preparation callback, A0=Frame,A1=PRVM file plan
 Origin	.long ?  ; opaque application source identity for file callbacks
 FileOrigin	.long ?  ; selected file operand base; defaults to Origin
-FileLocalOnly	.long ?  ; explicit caller-relative source lookup excludes search roots
+FileLocalOnly	.long ?  ; explicit caller-relative file lookup excludes search roots
 Metadata	.long ?  ; optional metadata.Config, retained outside execution records
 SourceControl	.long ?  ; optional normalized active-record source-control callback
 SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
@@ -992,6 +992,7 @@ authoredCall	.block
 	move.l Frame.Origin(a5), templates.State.Origin(a0)
 	tst.l d7
 	bne.w generatedSeed
+	bsr.w selectSourceSyntax
 	bsr.w initialPlan
 	bne.w restore
 	clr.l CAPTURE_RECORD(a6)
@@ -1587,11 +1588,32 @@ done
 	rts
 	.bend  ; tokenizeLine
 
+; A6=scratch. Set the current physical profile from the resolved record.
+; Direct lines start in the built-in notation. Generated rows use the
+; definition profile selected by templates.next instead. Registers preserved.
+selectSourceSyntax	.block
+	movem.l d0/a0, -(sp)
+	move.l CAPTURE_RECORD(a6), d0
+	beq.w selected
+	movea.l d0, a0
+	moveq #0, d0
+	move.b capture.Record.SourceFlags(a0), d0
+	andi.w #capture.SYNTAX_MASK, d0
+	lsr.w #capture.SYNTAX_BIT, d0
+selected
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	move.l d0, templates.State.Syntax(a0)
+	movem.l (sp)+, d0/a0
+	rts
+	.bend  ; selectSourceSyntax
+
 ; A5=session,A6=scratch,D1=token count,D3=lexeme bytes. Bind only now.
 ; D0/CCR=status; other registers preserved.
 lowerTokens	.block
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_WRITER
 	movem.l d1-d7/a0-a6, -(sp)
+	bsr.w selectSourceSyntax
 	bsr.w noteGeneratedGroup
 	.MEMORY_STAGE #3
 	lea SCOPE_STATE(a6), a0
@@ -4926,7 +4948,7 @@ done
 	.priv
 ; A5=frontend,A6=scratch,A0=writer,A1=temporary writer.MAX_LINE bytes.
 ; D0/CCR=status,A0=FilePlan input,D2=path offset adjustment. Other registers
-; preserved. Keep authored records immutable; only the selected source operand
+; preserved. Keep authored records immutable; only the selected file operand
 ; is unwrapped, and its normal FilePlan still validates the resulting string.
 fileOperand	.block
 	movem.l d1/d3-d7/a1-a4, -(sp)
@@ -4941,7 +4963,10 @@ fileOperand	.block
 	movea.l a5, a0
 	bsr.w selectFileIdentity
 	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d0
+	beq.w fileAction
+	cmpi.l #parser_abi.FILE_ACTION_BINARY, d0
 	bne.w unchanged
+fileAction
 	lea 1+writer.NAME_TOKEN_BYTES(a2), a2
 	moveq #0, d7
 	move.b (a3), d7
@@ -6625,6 +6650,15 @@ admitHead
 	bne.w headAdmitted
 	tst.w statements.State.Skipping(a4)
 	bne.w headAdmitted
+	cmpi.l #2, d5
+	beq.w templateHead
+	lea SCOPE_STATE(a6), a0
+	movea.l a2, a1
+	move.l d6, d0
+	moveq #1, d1
+	jsr imports.admitWildcardHead
+	bne.w bad
+templateHead
 	movem.l d1-d2/a3, -(sp)
 	bsr.w templateIdentity
 	movem.l (sp)+, d1-d2/a3
@@ -6995,6 +7029,22 @@ templateIdentity	.block
 	beq.w knownTemplateIdentity
 	tst.w SCOPE_STATE+layout.State.PreviewBinding(a6)
 	bne.w knownTemplateIdentity
+	; Named selections have already demanded their targets. For a direct
+	; dot call, probe wildcard macros/segments without loading statements.
+	cmpi.l #2, d5
+	bne.w resolve
+	tst.b d2
+	bne.w resolve
+	lea SCOPE_STATE(a6), a0
+	movea.l a2, a1
+	move.l d6, d0
+	moveq #0, d1
+	jsr imports.admitWildcardHead
+	move.l d7, SCOPE_STATE+layout.State.FirstBound(a6)
+	tst.l d0
+	bne.w bad
+	bra.w knownTemplateIdentity
+resolve
 	lea 5(sp), a0
 	lea SCOPE_STATE(a6), a1
 	jsr scopes.resolveTemplate

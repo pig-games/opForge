@@ -25,6 +25,17 @@ trimmed
 	; Fresh CONFIG and BODY reads retain complete recipes for later replay.
 	move.l #frontend.CAPTURE_BODY, frontend.Frame.CaptureMode(a0)
 	move.l State.Settings+Request.PreserveSource(a6), frontend.Frame.PreserveSource(a0)
+	tst.w State.Current+Reader.Syntax(a6)
+	beq.w physical
+	tst.l State.AutoImported(a6)
+	bne.w retainSpelling
+	bsr.w automaticImport
+	bne.w done
+retainSpelling
+	; Retain the complete authored line without changing the later replay
+	; policy, in particular on returning from a dynamically acquired child.
+	move.l #1, frontend.Frame.PreserveSource(a0)
+physical
 	movea.l a0, a1
 	lea State.Captures(a6), a0
 	jsr captures.tokenize
@@ -37,6 +48,18 @@ sourceFlags
 	movea.l State.Captures+captures.State.Line+memory.Block.Pointer(a6), a1
 	move.l State.Current+Reader.ListingFlags(a6), d0
 	or.b d0, capture.Record.SourceFlags(a1)
+	tst.w State.Current+Reader.Syntax(a6)
+	beq.w provider
+	movea.l State.Current+Reader.Front(a6), a0
+	move.l State.Settings+Request.PreserveSource(a6), frontend.Frame.PreserveSource(a0)
+	bset #capture.SYNTAX_BIT, capture.Record.SourceFlags(a1)
+	bsr.w observeProfileImport
+	bra.w captured
+provider
+	tst.l State.Current+Reader.Review(a6)
+	beq.w captured
+	bset #capture.PROVIDER_BIT, capture.Record.SourceFlags(a1)
+captured
 	cmpi.w #BODY, State.Current+Reader.Policy(a6)
 	beq.w append
 	bsr.w processCaptured

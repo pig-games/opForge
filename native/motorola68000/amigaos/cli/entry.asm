@@ -133,6 +133,7 @@ execute
 	lea args.State.IncrementalDirectory(a2), a1
 	move.l a1, api.Request.IncrementalDirectory(a0)
 	move.w args.State.Rebuild(a2), api.Request.Rebuild(a0)
+	move.w args.State.Syntax(a2), api.Request.Syntax(a0)
 	move.l #progress.emitText, api.Request.Diagnostic(a0)
 	tst.w args.State.Quiet(a2)
 	bne.w callAssembler
@@ -227,6 +228,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -D, --define NAME[=VALUE] Preprocessor definition (repeatable)", 10
 	.byte "  -P, --package-path DIR Package directory", 10
 	.byte "  -d, --dialect NAME    Package dialect", 10
+	.byte "      --syntax NAME     Default source notation (overridden by .syntax)", 10
 	.byte "  -q, --quiet          Suppress module progress and build summaries", 10
 	.byte "      --Werror         Return failure if warnings occurred", 10
 	.byte "  -h, --help           This help", 10

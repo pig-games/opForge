@@ -113,6 +113,8 @@ validateClosed	.block
 	cmpi.l #CLOSED_HEADER_BYTES, ClosedHeader.Definition(a6)
 	bne.w bad
 	lea CLOSED_HEADER_BYTES(a6), a5
+	cmpi.l #PROVIDER, Def.Syntax(a5)
+	bhi.w bad
 	cmpi.w #KIND_EXTERNAL, Def.Kind(a5)
 	bhi.w bad
 	cmpi.w #PARAM_LIMIT, Def.ParamCount(a5)

@@ -22,6 +22,12 @@
   via `--hunk-object FILE` or `format=hunk-object`. Use `.export` for
   section-relative definitions and `.extern` for absolute 32-bit references
   and checked 68000 `jsr d16(a6)` library vectors.
+- AmigaOS accepts `--syntax mot|opforge` and file-local `.syntax` headers.
+  With the shared `mot.i` on the module path, the [native adapter](documentation/motorola-source-migration.md#native-subset)
+  automatically imports checked data, alignment and file statements on
+  68000-family targets. Selected, renamed and wildcard imports now resolve
+  dotted statement names across source files. Templates can use
+  `.incbin .callerpath("tiles.bin")` on either edition.
 - Desktop `--syntax mot` automatically supplies checked `compat.mot`
   statements on 68000-family CPUs, including `XDEF` and `XREF` name lists.
   Standard calls no longer need `.use`. Select size-changing aliases with

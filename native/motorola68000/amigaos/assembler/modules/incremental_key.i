@@ -93,6 +93,12 @@ build
 	movea.l Session.Config+Settings.Cpu(a6), a0
 	bsr.w _keyString
 	bne.w done
+	; Store the resolved profile ID. Physical overrides participate through
+	; the source dependency records, including selected child files.
+	lea Session.Config+Settings.Syntax(a6), a0
+	moveq #2, d0
+	bsr.w _keyAppend
+	bne.w done
 	movea.l Session.Config+Settings.Dialect(a6), a0
 	bsr.w _keyString
 	bne.w done

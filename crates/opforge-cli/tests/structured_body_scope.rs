@@ -23,7 +23,7 @@ fn assemble(source: &str) -> Vec<u8> {
 
 #[test]
 fn splice_resolves_shadowed_symbols_and_defines_labels_in_caller_scope() {
-    let source = "EMIT .macro InstructionList content
+    let source = "EMIT .macro List<Instruction> content
 VALUE .const 99
  .byte VALUE
  .splice .content
@@ -43,11 +43,11 @@ captured_label:
 
 #[test]
 fn nested_spliced_macro_captures_the_original_caller_scope() {
-    let source = "OUTER .macro InstructionList content
+    let source = "OUTER .macro List<Instruction> content
 VALUE .const 99
  .splice .content
 .endmacro
-CHILD .macro first, second, InstructionList content
+CHILD .macro first, second, List<Instruction> content
 VALUE .const 88
  .byte .first,.second
  .splice .content
@@ -64,7 +64,7 @@ VALUE .const 7
 
 #[test]
 fn caller_context_is_restored_across_individual_node_splices() {
-    let source = "EMIT .macro InstructionList content
+    let source = "EMIT .macro List<Instruction> content
 VALUE .const 99
  .for item in .content
   .splice .item
@@ -84,11 +84,11 @@ VALUE .const 7
 
 #[test]
 fn forwarding_a_list_retains_its_original_capture_scope() {
-    let source = "FORWARD .macro InstructionList content
+    let source = "FORWARD .macro List<Instruction> content
 VALUE .const 99
  .EMIT .content
 .endmacro
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 88
  .splice .content
 .endmacro

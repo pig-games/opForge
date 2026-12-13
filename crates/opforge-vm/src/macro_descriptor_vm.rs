@@ -286,9 +286,19 @@ impl Machine<'_> {
             }
             let mut spans = Vec::new();
             let mut pos = s;
+            let typed = words.len() == 2;
             for w in words {
                 pos += self.source[pos..e].find(w).unwrap();
-                if self.ident(pos) != Some(pos + w.len()) {
+                let mut end = self.ident(pos);
+                if let Some(open) = end.filter(|&i| {
+                    typed && spans.is_empty() && self.source.as_bytes().get(i) == Some(&b'<')
+                }) {
+                    end = self
+                        .ident(open + 1)
+                        .filter(|&i| self.source.as_bytes().get(i) == Some(&b'>'))
+                        .map(|i| i + 1);
+                }
+                if end != Some(pos + w.len()) {
                     return Err(err(pos, "Invalid macro parameter identity"));
                 }
                 spans.push((pos, pos + w.len()));
@@ -581,6 +591,9 @@ mod tests {
             r[r[2].aux[1] as usize].source_end
         );
         assert!(run("m .macro(p)", true).is_err());
+        let list = run("m .macro List<Instruction> body", true).unwrap();
+        assert_ne!(list[1].aux[0], NONE);
+        assert!(run("m .macro List<Instruction body", true).is_err());
         assert!(run("  m: .segment p=7", true).is_ok());
     }
     #[test]

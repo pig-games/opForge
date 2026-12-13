@@ -6,8 +6,10 @@ use super::{MacroError, MacroProcessor};
 use std::collections::HashMap;
 use types::source_map::{SourceOrigin, StructuredScopeAction, StructuredValueRef};
 
+type ExpandedSource = (Vec<String>, Vec<SourceOrigin>);
+
 #[derive(Debug, Clone)]
-pub(super) struct InstructionList {
+pub(super) struct CapturedInstructions {
     nodes: Vec<InstructionNode>,
 }
 
@@ -93,14 +95,14 @@ impl MacroProcessor {
             });
         }
         let token = list_token(self.structured_lists.len());
-        self.structured_lists.push(InstructionList { nodes });
+        self.structured_lists.push(CapturedInstructions { nodes });
         Ok(token)
     }
 
     pub(super) fn splice_instruction_list(
         &self,
         code: &str,
-    ) -> Result<Option<(Vec<String>, Vec<SourceOrigin>)>, MacroError> {
+    ) -> Result<Option<ExpandedSource>, MacroError> {
         let trimmed = code.trim();
         let Some((head, value)) = trimmed.split_once(char::is_whitespace) else {
             return Ok(None);
@@ -329,7 +331,7 @@ impl MacroProcessor {
         &mut self,
         body: usize,
         handle: &str,
-    ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
         let iteration = self
             .structured_iterations
             .get(body)
@@ -372,7 +374,7 @@ impl MacroProcessor {
         lines: &[String],
         origins: &[SourceOrigin],
         parameters: &HashMap<String, String>,
-    ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
         self.lower_structured_body(lines, origins, parameters, &mut vec![HashMap::new()])
     }
 
@@ -382,7 +384,7 @@ impl MacroProcessor {
         origins: &[SourceOrigin],
         parameters: &HashMap<String, String>,
         scopes: &mut Vec<LocalBindings>,
-    ) -> Result<(Vec<String>, Vec<SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
         let base_depth = scopes.len();
         let mut guard_bindings: Vec<(usize, String, LocalBinding)> = Vec::new();
         let mut out = Vec::new();
@@ -728,11 +730,7 @@ fn local_value<'a>(reference: &str, scopes: &'a [LocalBindings]) -> Option<&'a s
 
 fn statement_code(code: &str) -> &str {
     let (label, offset, indent) = parse_label(code);
-    let first = code
-        .trim_start()
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
+    let first = code.split_whitespace().next().unwrap_or_default();
     if label.is_some() && (indent.is_empty() || first.ends_with(':')) {
         code[offset..].trim_start()
     } else {
@@ -744,7 +742,7 @@ fn scope_splice(
     key: String,
     mut lines: Vec<String>,
     mut origins: Vec<SourceOrigin>,
-) -> (Vec<String>, Vec<SourceOrigin>) {
+) -> ExpandedSource {
     let origin = origins
         .first()
         .cloned()

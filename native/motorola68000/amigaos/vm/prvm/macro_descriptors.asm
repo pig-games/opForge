@@ -843,7 +843,7 @@ formalRow	.block
 	rts
 	.bend  ; formalRow
 
-; Formals contain one or two name tokens before the first standalone Eq token.
+; Optional type before a formal is a name or adjacent name<name> tokens.
 formals	.block
 	move.l STAGE_CHILD_COUNT(a3), State.FormalCount(a3)
 	move.l #1, State.FormalIndex(a3)
@@ -884,6 +884,8 @@ names
 	move.l State.End(a3), d3
 	sub.l State.Start(a3), d3
 	beq formatFailure
+	cmpi.l #5, d3
+	beq parameterized
 	cmpi.l #2, d3
 	bhi formatFailure
 	move.l State.Start(a3), d0
@@ -893,14 +895,48 @@ names
 	bne formal
 	move.l State.Start(a3), d0
 	bsr token
+	bra separator
+parameterized
+	move.l State.Start(a3), d0
+	bsr name
+	bne return
+	move.l State.Start(a3), d0
+	bsr token
 	move.l d2, d4
 	move.l State.Start(a3), d0
 	addq.l #1, d0
 	bsr token
+	cmpi.l #abi.PRVM_TOKEN_KIND_OP_LT, d7
+	bne formatFailure
+	cmp.l d4, d1
+	bne formatFailure
+	move.l d2, d4
+	move.l State.Start(a3), d0
+	addq.l #2, d0
+	bsr name
+	bne return
+	move.l State.Start(a3), d0
+	addq.l #2, d0
+	bsr token
+	cmp.l d4, d1
+	bne formatFailure
+	move.l d2, d4
+	move.l State.Start(a3), d0
+	addq.l #3, d0
+	bsr token
+	cmpi.l #abi.PRVM_TOKEN_KIND_OP_GT, d7
+	bne formatFailure
+	cmp.l d4, d1
+	bne formatFailure
+separator
+	move.l d2, d4
+	move.l State.End(a3), d0
+	subq.l #1, d0
+	bsr token
 	cmp.l d4, d1
 	beq formatFailure
-	move.l State.Start(a3), d0
-	addq.l #1, d0
+	move.l State.End(a3), d0
+	subq.l #1, d0
 	bsr name
 	bne return
 formal
@@ -912,8 +948,8 @@ formal
 	moveq #abi.PRVM_RESULT_MACRO_FORMAL, d0
 	bsr record
 	bne return
-	cmpi.l #2, d3
-	bne noType
+	cmpi.l #1, d3
+	beq noType
 	move.l State.Start(a3), RECORD_AUX0(a3)
 noType
 	tst.l State.HasDefault(a3)

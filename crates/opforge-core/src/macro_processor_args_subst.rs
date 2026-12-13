@@ -49,14 +49,15 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
                 ));
             }
         };
-        if let Some(t) = type_name {
-            if !is_valid_ident(t) {
-                return Err(MacroError::new(
-                    "Invalid macro parameter type",
-                    Some(line_num),
-                    None,
-                ));
-            }
+        let list = type_name.and_then(super::lists::ListType::parse);
+        if list.is_none()
+            && type_name
+                .is_some_and(|t| !is_valid_ident(t) || t.eq_ignore_ascii_case("InstructionList"))
+        {
+            return Err(MacroError::new(
+                "Invalid macro parameter type. Use List<Instruction>, List<byte>, List<word>, List<long> or List<expr>",
+                Some(line_num), None,
+            ));
         }
         if !is_valid_ident(param_name) {
             return Err(MacroError::new(
@@ -68,18 +69,13 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
         params.push(MacroParam {
             name: Some(param_name.to_string()),
             default,
-            type_name: type_name.map(|value| value.to_string()),
+            list,
         });
     }
     for (index, param) in params.iter().enumerate() {
-        if param
-            .type_name
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case("InstructionList"))
-            && (index + 1 != params.len() || param.default.is_some())
-        {
+        if param.list.is_some() && (index + 1 != params.len() || param.default.is_some()) {
             return Err(MacroError::new(
-                "InstructionList must be the final macro parameter and cannot have a default",
+                "A list must be the final macro parameter and cannot have a default",
                 Some(line_num),
                 None,
             ));

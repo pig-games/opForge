@@ -29,7 +29,7 @@ fn assemble(source: &str) -> Vec<u8> {
     fs::read(directory.path().join("output.bin")).unwrap()
 }
 
-const ITERATE: &str = "ITERATE .macro InstructionList content\n    .byte .len(.content)\n    .for instruction in .content\n        .splice .instruction\n    .endfor\n.endmacro\n";
+const ITERATE: &str = "ITERATE .macro List<Instruction> content\n    .byte .len(.content)\n    .for instruction in .content\n        .splice .instruction\n    .endfor\n.endmacro\n";
 
 #[test]
 fn empty_inline_and_block_bodies_have_ordered_list_semantics() {
@@ -74,7 +74,7 @@ fn scalar_macros_and_standalone_block_scopes_still_work() {
 #[test]
 fn a_spliced_instruction_reports_its_caller_source_line() {
     let directory = tempfile::tempdir().unwrap();
-    let source = "EMIT .macro InstructionList content\n .splice .content\n.endmacro\n\n .EMIT content=.block\n .byte missing_caller_symbol\n .bend\n";
+    let source = "EMIT .macro List<Instruction> content\n .splice .content\n.endmacro\n\n .EMIT content=.block\n .byte missing_caller_symbol\n .bend\n";
     fs::write(directory.path().join("input.asm"), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_opforge"))
         .current_dir(directory.path())
@@ -140,20 +140,20 @@ fn included_source_captures_a_nested_child_block() {
 
 #[test]
 fn conditional_splice_skips_a_recursive_child_without_expanding_it() {
-    let source = "RECURSE .macro first, second, InstructionList content\n .RECURSE .first, .second, .content\n.endmacro\nSELECT .macro InstructionList content\n .for child in .content\n  .if .child.mnemonic == \"move.l\"\n   .splice .child\n  .endif\n .endfor\n.endmacro\n .SELECT content=.block\n  .RECURSE 3, 7, move.l d0,d1\n  move.l d0,d1\n .bend\n";
+    let source = "RECURSE .macro first, second, List<Instruction> content\n .RECURSE .first, .second, .content\n.endmacro\nSELECT .macro List<Instruction> content\n .for child in .content\n  .if .child.mnemonic == \"move.l\"\n   .splice .child\n  .endif\n .endfor\n.endmacro\n .SELECT content=.block\n  .RECURSE 3, 7, move.l d0,d1\n  move.l d0,d1\n .bend\n";
     assert_eq!(assemble(source), [0x22, 0x00]);
 }
 
 #[test]
 fn forwarding_a_list_retains_the_original_caller_scope() {
-    let source = "EMIT .macro InstructionList content\nVALUE .const 23\n .splice .content\n.endmacro\nFORWARD .macro InstructionList content\nVALUE .const 19\n .EMIT .content\n .for child in .content\n  .splice .child\n .endfor\n.endmacro\nCALLER .block\nVALUE .const 42\n .FORWARD content=.block\n  .byte VALUE\n .bend\n .byte VALUE\n.bend\n";
+    let source = "EMIT .macro List<Instruction> content\nVALUE .const 23\n .splice .content\n.endmacro\nFORWARD .macro List<Instruction> content\nVALUE .const 19\n .EMIT .content\n .for child in .content\n  .splice .child\n .endfor\n.endmacro\nCALLER .block\nVALUE .const 42\n .FORWARD content=.block\n  .byte VALUE\n .bend\n .byte VALUE\n.bend\n";
     assert_eq!(assemble(source), [42, 42, 42]);
 }
 
 #[test]
 fn let_binds_lists_and_nodes_without_changing_caller_scope() {
     let source = r#"
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 99
     .let pending = .content
     .byte .len(.pending)
@@ -168,7 +168,7 @@ VALUE .const 99
     .endfor
 .endmacro
 
-FORWARD .macro InstructionList content
+FORWARD .macro List<Instruction> content
 VALUE .const 88
     .let copy = .content
     .let forwarded = .copy
@@ -190,7 +190,7 @@ VALUE .const 7
 #[test]
 fn let_bindings_are_local_to_each_macro_call_and_conditional_branch() {
     let source = r#"
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .let splice = .content
     .for child in .content
         .if 0
@@ -227,7 +227,7 @@ fn let_rejects_scalar_values_and_parameter_name_collisions() {
         ),
     ] {
         let (_, output) = run_assembler(&format!(
-            "EMIT .macro InstructionList content\n {declaration}\n.endmacro\n .EMIT .byte 1\n"
+            "EMIT .macro List<Instruction> content\n {declaration}\n.endmacro\n .EMIT .byte 1\n"
         ));
         assert!(!output.status.success());
         let diagnostics = format!(
@@ -246,7 +246,7 @@ Toolbar .macro value
     .byte .value
 .endmacro
 
-PROBE .macro InstructionList children
+PROBE .macro List<Instruction> children
 VALUE .const 99
     .var toolbar
     .for child in .children
@@ -278,7 +278,7 @@ VALUE .const 7
 #[test]
 fn iflet_can_distinguish_an_empty_capture_from_an_unset_slot() {
     let source = r#"
-PROBE .macro InstructionList children
+PROBE .macro List<Instruction> children
     .var missing
     .iflet items = .children
         .byte .len(.items)
@@ -302,7 +302,7 @@ Toolbar .macro value
     .byte .value
 .endmacro
 
-REQUIRE .macro InstructionList children
+REQUIRE .macro List<Instruction> children
     .var toolbar
     .for child in .children
         .if .child.mnemonic == "Toolbar"
@@ -329,7 +329,7 @@ fn presence_guard_and_guardlet_skip_errors_and_bind_in_the_surrounding_scope() {
     assert_eq!(assemble(&source), [7]);
 
     let source = r#"
-REQUIRE .macro InstructionList children
+REQUIRE .macro List<Instruction> children
     .guardlet items = .children
         .error "missing children"
     .endguard
@@ -385,7 +385,7 @@ flag .const 1
 #[test]
 fn initialized_macro_vars_and_label_first_assembler_vars_coexist() {
     let source = r#"
-EMIT .macro InstructionList children
+EMIT .macro List<Instruction> children
 toolbar .var 6
     .var toolbar = .children
 toolbar .set 7
@@ -429,7 +429,7 @@ fn string_match_does_not_require_unused_case_operands_before_an_include() {
 fn assign_rejects_immutable_let_bindings() {
     for initializer in [".children", ".current"] {
         let source = format!(
-            "EMIT .macro InstructionList children\n\
+            "EMIT .macro List<Instruction> children\n\
              .var current = .children\n\
              .let saved = {initializer}\n\
              .assign saved = .children\n\
@@ -444,5 +444,52 @@ fn assign_rejects_immutable_let_bindings() {
             diagnostics.contains("Cannot assign to an immutable structured macro local"),
             "{diagnostics}"
         );
+    }
+}
+
+#[test]
+fn data_lists_bind_across_templates_without_a_syntax_or_cpu_dependency() {
+    let source = r#"
+.cpu 6502
+.statement PACK byte:tag "," List<byte>:values
+    .byte .tag, .len({.values}), .values
+.endstatement
+.macro Send(tag, List<byte> data)
+    PACK .tag, .data
+.endmacro
+Count .segment List<expr> items
+    .byte .len({.items}), .items
+.endsegment
+    .Send tag=9, data="text", $a0, 0
+    .Count "text", $a0, 0
+    .Send 8, {1,2}, {"A,;",{3,4}}, 5
+    .Count 1+2, {7,8}[1]
+"#;
+    assert_eq!(
+        assemble(source),
+        b"\x09\x06text\xa0\0\x03text\xa0\0\x08\x08\x01\x02A,;\x03\x04\x05\x02\x03\x08"
+    );
+}
+
+#[test]
+fn data_list_shape_and_element_checks_fail_before_body_emission() {
+    for source in [
+        "M .macro List<byte> a, b\n.endmacro\n .M 1,2",
+        "M .segment List<byte> a=3\n.endsegment\n .M",
+        "M .macro List<bad> a\n.endmacro\n .M 1",
+        "M .macro InstructionList a\n.endmacro\n .M 1",
+        "M .macro List<byte> a\n.endmacro\n .M 1,{2,256}",
+        "M .macro List<expr> a\n.endmacro\n .M 1,2+",
+        "M .segment List<word> a\n.endsegment\n .M 1,2,65536",
+        "M .macro x,List<byte> a\n.endmacro\n .M 1",
+        ".statement SEND List<byte>:a\n.endstatement\n SEND 1,,3",
+        ".statement SEND List<byte>:a\n.endstatement\n SEND {}",
+        ".statement SEND List<byte>:a byte:b\n.endstatement\n SEND 1,2",
+        ".statement SEND List<Instruction>:a\n.endstatement\n SEND 1",
+        ".statement SEND List<byte>:a\n.endstatement\n.statement SEND byte:a\n.endstatement\n SEND 1",
+        ".statement SEND List<word>:a\n.endstatement\n SEND 1,\"x\"",
+    ] {
+        let (dir, output) = run_assembler(&format!("{source}\n .byte 9\n"));
+        assert!(!output.status.success() && !dir.path().join("output.bin").exists(), "{source}");
     }
 }

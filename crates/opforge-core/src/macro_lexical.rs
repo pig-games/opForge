@@ -209,18 +209,34 @@ impl Grammar<'_> {
                 }
             }
             let e = eq.unwrap_or(z);
-            if !(1..=2).contains(&(e - a)) {
-                return Err(self.syntax(a, "Invalid macro parameter format"));
+            // The type starts at aux[0] and ends just before the formal.
+            // Element names belong to the template binder, not this grammar.
+            match e - a {
+                1 | 2 => {
+                    for i in a..e {
+                        self.name(i)?;
+                    }
+                }
+                5 if matches!(
+                    self.kind(a + 1),
+                    Some(TokenKind::Operator(OperatorKind::Lt))
+                ) && matches!(
+                    self.kind(a + 3),
+                    Some(TokenKind::Operator(OperatorKind::Gt))
+                ) && (a..a + 3).all(|i| self.spans[i].end == self.start(i + 1)) =>
+                {
+                    self.name(a)?;
+                    self.name(a + 2)?;
+                    self.name(a + 4)?;
+                }
+                _ => return Err(self.syntax(a, "Invalid macro parameter format")),
             }
-            for i in a..e {
-                self.name(i)?;
-            }
-            if e - a == 2 && self.spans[a].end == self.start(a + 1) {
+            if e - a > 1 && self.spans[e - 2].end == self.start(e - 1) {
                 return Err(self.syntax(a, "Invalid macro parameter format"));
             }
             let n = e - 1;
             let mut formal = self.record(FORMAL, n, e, self.start(n), self.spans[n].end)?;
-            if e - a == 2 {
+            if e - a > 1 {
                 formal.aux[0] = a as u32;
             }
             if let Some(eq) = eq {

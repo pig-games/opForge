@@ -8,6 +8,8 @@ use crate::text_utils::to_upper;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod lists;
+pub use lists::DataList;
 mod preview;
 pub use preview::{StatementExpansion, StatementPreview};
 
@@ -17,7 +19,7 @@ mod macro_processor_args_subst;
 mod macro_processor_definitions;
 #[path = "macro_processor_structured.rs"]
 mod macro_processor_structured;
-use macro_processor_structured::InstructionList;
+use macro_processor_structured::CapturedInstructions;
 #[path = "macro_processor_directives.rs"]
 mod macro_processor_directives;
 #[cfg(test)]
@@ -71,8 +73,7 @@ impl MacroError {
 struct MacroParam {
     name: Option<String>,
     default: Option<String>,
-    #[allow(dead_code)]
-    type_name: Option<String>,
+    list: Option<lists::ListType>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +91,7 @@ struct StatementDef {
     required_syntax: Option<types::source_map::SourceSyntax>,
     reviewed_library: bool,
     signature: StatementSignature,
+    list: Option<DataList>,
     body: Vec<String>,
     origins: Vec<types::source_map::SourceOrigin>,
     visibility: CompileTimeVisibility,
@@ -266,6 +268,10 @@ impl NativeStatementExport {
         &self.keyword
     }
 
+    pub fn data_list(&self) -> Option<DataList> {
+        self.definition.list
+    }
+
     pub fn signature(&self) -> &StatementSignature {
         &self.definition.signature
     }
@@ -285,7 +291,7 @@ impl NativeStatementExport {
 
 #[derive(Debug, Clone)]
 pub struct MacroProcessor {
-    structured_lists: Vec<InstructionList>,
+    structured_lists: Vec<CapturedInstructions>,
     structured_iterations: Vec<macro_processor_structured::StructuredIteration>,
     next_structured_local: usize,
     runtime_streaming: bool,
@@ -336,7 +342,11 @@ impl MacroProcessor {
                 .or_else(|| explicit.remove(&to_upper(param_name)))
                 .or_else(|| param.default.clone())
                 .ok_or_else(|| error(format!("Missing prepare argument '{param_name}'")))?;
-            args.push(value);
+            if let Some(lists::ListType::Data(kind)) = param.list {
+                args.push(kind.bind(&value, line).map_err(error)?);
+            } else {
+                args.push(value);
+            }
         }
         if let Some(key) = explicit.keys().min() {
             return Err(error(format!(
@@ -966,9 +976,14 @@ impl MacroProcessor {
                                     Some(1),
                                 ));
                             }
-                            match (statement_hooks.parse_definition)(code, line_num) {
+                            let (declaration, list) = lists::lower_statement(code);
+                            match (statement_hooks.parse_definition)(&declaration, line_num) {
                                 Ok((keyword, signature)) => {
+                                    if list.is_some() {
+                                        lists::check_prefix(&signature, line_num)?;
+                                    }
                                     current_statement = Some(StatementDef {
+                                        list,
                                         keyword,
                                         required_syntax: None,
                                         reviewed_library: false,
@@ -1216,7 +1231,7 @@ impl MacroProcessor {
             }
         }
         Err(MacroError::new(
-            "Missing .bend for captured InstructionList block",
+            "Missing .bend for captured List<Instruction> block",
             Some(line_num),
             Some(1),
         ))
@@ -1231,7 +1246,7 @@ mod tests {
     fn captured_block_symbols_do_not_open_nested_blocks() {
         let mut mp = MacroProcessor::new();
         mp.expand(&[
-            "CAP .macro InstructionList content".into(),
+            "CAP .macro List<Instruction> content".into(),
             ".endmacro".into(),
             "SCALAR .macro value".into(),
             ".endmacro".into(),

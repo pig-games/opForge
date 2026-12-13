@@ -90,6 +90,8 @@ PRVM_TOKEN_KIND_OP_PLUS = 18
 PRVM_TOKEN_KIND_OP_MINUS = 19
 PRVM_TOKEN_KIND_OP_MULTIPLY = 20
 PRVM_TOKEN_KIND_OP_EQ = 34
+PRVM_TOKEN_KIND_OP_GT = 37
+PRVM_TOKEN_KIND_OP_LT = 39
 ; Current private compact-source envelope consumed by shared packed grammars.
 PackedRecord	.struct
 Length	.byte ?

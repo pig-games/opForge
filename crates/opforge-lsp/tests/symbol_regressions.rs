@@ -118,7 +118,7 @@ fn nested_template_definitions_references_and_rename_share_call_resolution() {
 Button .macro title
     .byte .title
 .endmacro
-Toolbar .macro InstructionList children
+Toolbar .macro List<Instruction> children
     .splice .children
 .endmacro
     .Toolbar children=.Button 7
@@ -252,7 +252,7 @@ fn scoped_capture_members_and_named_arguments_rename_their_bindings() {
 Button .macro title
     .byte .title
 .endmacro
-Toolbar .macro InstructionList children
+Toolbar .macro List<Instruction> children
     .for child in .children
         .byte .child.mnemonic
     .endfor
@@ -521,7 +521,7 @@ TraceNoop .macro
 .include \"trace.i\"
 Button .macro title, handler=2
 .endmacro
-.macro Panel(title=\"a,b;c\", InstructionList children)
+.macro Panel(title=\"a,b;c\", List<Instruction> children)
     .var toolbar
     .let immutable = .children
     .for child  in   .immutable

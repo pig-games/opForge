@@ -1,5 +1,5 @@
 ; @opforge-owner: opforge.assembler.language.templates
-; Read-only recognition of a selected InstructionList grouped actual.
+; Read-only recognition of a selected List<Instruction> grouped actual.
 	.priv
 GroupedLocal	.struct
 Scope	.long ?

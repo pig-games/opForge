@@ -1,11 +1,11 @@
 ; This child is syntactically valid but would fail if expanded. Merely walking
 ; the captured list must neither expand the invocation nor emit its instruction.
-NEVER .macro first, second, InstructionList content
+NEVER .macro first, second, List<Instruction> content
     .byte this_symbol_must_remain_undefined
     .splice .content
 .endmacro
 
-INSPECT .macro InstructionList content
+INSPECT .macro List<Instruction> content
     .byte .len(.content)
     .for instruction in .content
         .if .instruction.mnemonic == "NEVER"

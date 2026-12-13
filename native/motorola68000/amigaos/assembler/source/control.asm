@@ -37,7 +37,7 @@ Remaining	.long ?
 Index	.long ?
 Variable	.long ?
 Descriptor	.long ?
-Structured	.long ?  ; captured InstructionList handle, zero for scalar loops
+Structured	.long ?  ; captured List<Instruction> handle, zero for scalar loops
 Choices	.long ?  ; remaining immutable candidate cursor for a layout slot
 Snapshot	.long ?  ; private execution identity, zero for a source-known loop
 Envelope	.word ?  ; generated runtime selection currently surrounds the body

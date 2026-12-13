@@ -11,7 +11,7 @@ const IMMUTABLE_ASSIGNMENT: &str = "Cannot assign to an immutable structured mac
 
 const INLINE_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .byte .len(.content),0
     .splice .content
 .endmacro
@@ -21,7 +21,7 @@ EMIT .macro InstructionList content
 
 const CALLER_SCOPE_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 99
     .splice .content
 .endmacro
@@ -36,7 +36,7 @@ VALUE .const 7
 
 const EMPTY_INLINE_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .byte 1
     .splice .content
     .byte 2
@@ -47,7 +47,7 @@ EMIT .macro InstructionList content
 
 const EMPTY_BLOCK_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .byte 1
     .splice .content
     .byte 2
@@ -59,7 +59,7 @@ EMIT .macro InstructionList content
 
 const BLOCK_INSTRUCTION_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .byte .len(.content),0
     .splice .content
 .endmacro
@@ -71,7 +71,7 @@ EMIT .macro InstructionList content
 
 const REPEATED_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 99
     .splice .content
     .byte VALUE
@@ -88,7 +88,7 @@ VALUE .const 7
 
 const CALLER_LABEL_SPLICE: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 99
     .byte VALUE
     .splice .content
@@ -107,11 +107,11 @@ captured_label:
 
 const FORWARDED_SPLICE: &str = r#".cpu 68000
 .org 0
-FORWARD .macro InstructionList content
+FORWARD .macro List<Instruction> content
 VALUE .const 99
     .EMIT .content
 .endmacro
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 88
     .splice .content
 .endmacro
@@ -127,11 +127,11 @@ VALUE .const 7
 
 const NESTED_BLOCK_SPLICE: &str = r#".cpu 68000
 .org 0
-OUTER .macro InstructionList content
+OUTER .macro List<Instruction> content
 VALUE .const 99
     .splice .content
 .endmacro
-CHILD .macro first, second, InstructionList content
+CHILD .macro first, second, List<Instruction> content
 VALUE .const 88
     .byte .first,.second
     .splice .content
@@ -154,7 +154,7 @@ const UNSPLICED_NESTED_CALL: &str = r#".cpu 68000
 FAIL .macro
     .error "capture executed a nested macro"
 .endmacro
-IGNORE .macro InstructionList content
+IGNORE .macro List<Instruction> content
     .byte 9
 .endmacro
     .IGNORE content=.block
@@ -165,7 +165,7 @@ IGNORE .macro InstructionList content
 
 const ASSIGN_TO_LET: &str = r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .let saved = .content
     .assign saved = .content
 .endmacro
@@ -186,7 +186,7 @@ fn capture_fixtures() -> Vec<Case> {
     vec![
         fixture(
             "structured-bare-splice-rejection",
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .let saved = .content\n    .splice saved\n.endmacro\n    .EMIT .byte 7\n.end\n",
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n    .let saved = .content\n    .splice saved\n.endmacro\n    .EMIT .byte 7\n.end\n",
             None,
         ),
         fixture(
@@ -213,7 +213,7 @@ fn capture_fixtures() -> Vec<Case> {
             "structured-mixed-raw-assembly",
             r#".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
 VALUE .const 99
     .byte .len(.content),0
     .for item in .content
@@ -274,7 +274,7 @@ done:   rts
 fn generated_capture_fixtures() -> Vec<Case> {
     let source = |wrapper: &str, callee: &str, calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\nVALUE .const 99\n{callee}.endmacro\nMAKE .macro value\nVALUE .const 33\n{wrapper}.endmacro\nCALLER .block\nVALUE .const 7\n{calls}    .byte VALUE\n.bend\n.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\nVALUE .const 99\n{callee}.endmacro\nMAKE .macro value\nVALUE .const 33\n{wrapper}.endmacro\nCALLER .block\nVALUE .const 7\n{calls}    .byte VALUE\n.bend\n.end\n"
         )
     };
     vec![
@@ -325,7 +325,7 @@ fn generated_capture_fixtures() -> Vec<Case> {
         ),
         fixture(
             "structured-generated-block-nested",
-            ".cpu 68000\n.org 0\nLEAF .macro InstructionList content\nVALUE .const 88\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nEMIT .macro InstructionList content\nVALUE .const 99\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nMAKE .macro value\nVALUE .const 33\n    .EMIT content=.block\n        .LEAF content=.block\n            .byte .value,VALUE\n        .bend\n        .byte VALUE+1\n    .bend\n    .byte VALUE\n.endmacro\nCALLER .block\nVALUE .const 7\n    .MAKE 5\n    .byte VALUE\n.bend\n.end\n",
+            ".cpu 68000\n.org 0\nLEAF .macro List<Instruction> content\nVALUE .const 88\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nEMIT .macro List<Instruction> content\nVALUE .const 99\n    .byte .len(.content)\n    .splice .content\n    .byte VALUE\n.endmacro\nMAKE .macro value\nVALUE .const 33\n    .EMIT content=.block\n        .LEAF content=.block\n            .byte .value,VALUE\n        .bend\n        .byte VALUE+1\n    .bend\n    .byte VALUE\n.endmacro\nCALLER .block\nVALUE .const 7\n    .MAKE 5\n    .byte VALUE\n.bend\n.end\n",
             Some(vec![2, 1, 5, 33, 88, 34, 99, 33, 7]),
         ),
     ]
@@ -334,7 +334,7 @@ fn generated_capture_fixtures() -> Vec<Case> {
 fn local_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n{body}.endmacro\n{calls}.end\n"
         )
     };
     vec![
@@ -445,7 +445,7 @@ fn local_fixtures() -> Vec<Case> {
         ),
         fixture(
             "structured-local-forwarded-alias",
-            ".cpu 68000\n.org 0\nFORWARD .macro InstructionList content\nVALUE .const 99\n    .let saved = .content\n    .CHILD .saved\n.endmacro\nCHILD .macro InstructionList content\nVALUE .const 88\n    .var pending = .content\n    .splice .pending\n.endmacro\nCALLER .block\nVALUE .const 7\n    .FORWARD content=.block\n        .byte VALUE\n    .bend\n.bend\n.end\n",
+            ".cpu 68000\n.org 0\nFORWARD .macro List<Instruction> content\nVALUE .const 99\n    .let saved = .content\n    .CHILD .saved\n.endmacro\nCHILD .macro List<Instruction> content\nVALUE .const 88\n    .var pending = .content\n    .splice .pending\n.endmacro\nCALLER .block\nVALUE .const 7\n    .FORWARD content=.block\n        .byte VALUE\n    .bend\n.bend\n.end\n",
             Some(vec![7]),
         ),
     ]
@@ -456,7 +456,7 @@ fn local_fixtures() -> Vec<Case> {
 fn inspection_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n{body}.endmacro\nButton .macro value\n    .byte .value\n.endmacro\nStatus .macro value\n    .byte .value\n.endmacro\nFAIL .macro\n    .error \"inspection eagerly consumed a child\"\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> children\n{body}.endmacro\nButton .macro value\n    .byte .value\n.endmacro\nStatus .macro value\n    .byte .value\n.endmacro\nFAIL .macro\n    .error \"inspection eagerly consumed a child\"\n.endmacro\n{calls}.end\n"
         )
     };
     let replay = "    .byte .len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n";
@@ -528,7 +528,7 @@ fn inspection_fixtures() -> Vec<Case> {
             "structured-inspection-nested-toolbar-replay",
             source(
                 replay,
-                "Toolbar .macro InstructionList children\nVALUE .const 88\n    .byte 240,.len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n    .byte 241\n.endmacro\nCALLER .block\nVALUE .const 7\n    .EMIT children=.block\n        .Toolbar children=.block\n            .Button VALUE\n            .Status VALUE+1\n        .bend\n        .Toolbar children=.Button VALUE+2\n        .Status VALUE+3\n    .bend\n.bend\n",
+                "Toolbar .macro List<Instruction> children\nVALUE .const 88\n    .byte 240,.len(.children)\n    .for child in .children\n        .splice .child\n    .endfor\n    .byte 241\n.endmacro\nCALLER .block\nVALUE .const 7\n    .EMIT children=.block\n        .Toolbar children=.block\n            .Button VALUE\n            .Status VALUE+1\n        .bend\n        .Toolbar children=.Button VALUE+2\n        .Status VALUE+3\n    .bend\n.bend\n",
             ),
             Some(vec![3, 240, 2, 7, 8, 241, 240, 1, 9, 241, 10]),
         ),
@@ -538,7 +538,7 @@ fn inspection_fixtures() -> Vec<Case> {
 fn text_inspection_fixtures() -> Vec<Case> {
     let source = |calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .for child in .children\n        .byte .child.text,0\n    .endfor\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> children\n    .for child in .children\n        .byte .child.text,0\n    .endfor\n.endmacro\n{calls}.end\n"
         )
     };
     let terminated = |text: &str| {
@@ -564,7 +564,7 @@ fn text_inspection_fixtures() -> Vec<Case> {
         ),
         fixture(
             "structured-text-nested-first-row",
-            source("NEST .macro InstructionList children\n    .error \"inspection expanded the nested call\"\n.endmacro\n    .EMIT children=.block\n        .NEST children=.block ; only this row is inspected\n            .byte 7\n        .bend\n    .bend\n"),
+            source("NEST .macro List<Instruction> children\n    .error \"inspection expanded the nested call\"\n.endmacro\n    .EMIT children=.block\n        .NEST children=.block ; only this row is inspected\n            .byte 7\n        .bend\n    .bend\n"),
             terminated(".NEST children=.block"),
         ),
         fixture(
@@ -576,7 +576,7 @@ fn text_inspection_fixtures() -> Vec<Case> {
             "structured-text-match",
             r#".cpu 68000
 .org 0
-EMIT .macro InstructionList children
+EMIT .macro List<Instruction> children
     .for child in .children
         .match .child.text
         .case "move.l  d0, d1"
@@ -594,7 +594,7 @@ EMIT .macro InstructionList children
         ),
         fixture(
             "structured-text-layout-selected",
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .var selected\n    .if LATER\n        .assign selected = .children\n    .endif\n    .for child in .selected\n        .let saved = .child\n        .byte .saved.text,0\n    .endfor\n.endmacro\n    .EMIT children=.block\n        .MISSING 1 ; lazy first node\n        .MISSING 2\n    .bend\nLATER .const 1\n.end\n",
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> children\n    .var selected\n    .if LATER\n        .assign selected = .children\n    .endif\n    .for child in .selected\n        .let saved = .child\n        .byte .saved.text,0\n    .endfor\n.endmacro\n    .EMIT children=.block\n        .MISSING 1 ; lazy first node\n        .MISSING 2\n    .bend\nLATER .const 1\n.end\n",
             terminated(".MISSING 1\0.MISSING 2"),
         ),
     ]
@@ -605,7 +605,7 @@ fn layout_text_fixtures() -> Vec<Case> {
         format!(
             r#".cpu 68000
 .org 0
-EMIT .macro enabled, InstructionList children
+EMIT .macro enabled, List<Instruction> children
     .var selected
     .for child in .children
         .match .child.mnemonic
@@ -674,7 +674,7 @@ LATER .const {flag}
         ),
         fixture(
             "structured-layout-text-unset",
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList children\n    .var selected\n    .for child in .children\n        .if LATER\n            .assign selected = .child\n        .endif\n    .endfor\n    .byte .selected.text,0\n.endmacro\n    .EMIT children=.Short 1\nLATER .const 0\n.end\n",
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> children\n    .var selected\n    .for child in .children\n        .if LATER\n            .assign selected = .child\n        .endif\n    .endfor\n    .byte .selected.text,0\n.endmacro\n    .EMIT children=.Short 1\nLATER .const 0\n.end\n",
             None,
         ),
     ]
@@ -686,7 +686,7 @@ fn long_layout_text_fixtures() -> Vec<Case> {
             r#".module main
 .cpu 68000
 .org 0
-{declarations}EMIT .macro enabled, InstructionList children
+{declarations}EMIT .macro enabled, List<Instruction> children
     .var selected
     .for child in .children
         .match .child.mnemonic
@@ -785,7 +785,7 @@ LATER .const {flag}
 
 fn optional_binding_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
-        format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
+        format!(".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n{body}.endmacro\n{calls}.end\n")
     };
     vec![
         fixture("structured-iflet-present-empty", source(
@@ -829,7 +829,7 @@ fn optional_binding_fixtures() -> Vec<Case> {
 
 fn isset_guard_fixtures() -> Vec<Case> {
     let source = |body: &str, calls: &str| {
-        format!(".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n{body}.endmacro\n{calls}.end\n")
+        format!(".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n{body}.endmacro\n{calls}.end\n")
     };
     let empty_body = "    .var toolbar = .content\n    .guard .isset(toolbar)\n        .error \"empty local must be present\"\n    .endguard\n    .guard .isset(.content)\n        .error \"empty formal must be present\"\n    .endguard\n    .guard .isset(content)\n        .error \"empty named formal must be present\"\n    .endguard\n    .byte 1\n    .splice .toolbar\n";
     vec![
@@ -873,12 +873,12 @@ fn isset_guard_fixtures() -> Vec<Case> {
 fn deferred_binding_fixtures() -> Vec<Case> {
     let source = |calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected\n    .if .enabled\n        .assign selected = .content\n    .endif\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro enabled, List<Instruction> content\nVALUE .const 99\n    .var selected\n    .if .enabled\n        .assign selected = .content\n    .endif\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
         )
     };
     let candidate_source = |calls: &str| {
         format!(
-            ".cpu 68000\n.org 0\nNode .macro value\n    .byte .value\n.endmacro\nEMIT .macro enabled, InstructionList content\nVALUE .const 99\n    .var selected = .content\n    .for child in .content\n        .if .enabled\n            .assign selected = .child\n        .else\n            .assign selected = .content\n        .endif\n    .endfor\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
+            ".cpu 68000\n.org 0\nNode .macro value\n    .byte .value\n.endmacro\nEMIT .macro enabled, List<Instruction> content\nVALUE .const 99\n    .var selected = .content\n    .for child in .content\n        .if .enabled\n            .assign selected = .child\n        .else\n            .assign selected = .content\n        .endif\n    .endfor\n    .guardlet saved = .selected\n        .error \"forward flag requires a capture\"\n    .endguard\n    .splice .saved\n    .byte VALUE\n.endmacro\n{calls}.end\n"
         )
     };
     vec![
@@ -926,7 +926,7 @@ fn deferred_binding_fixtures() -> Vec<Case> {
         ),
         fixture(
             "structured-deferred-assign-unset-source",
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .var selected\n    .var missing\n    .if LATER\n        .assign selected = .missing\n    .endif\n    .byte 1\n.endmacro\n    .EMIT .byte 7\nLATER .const 1\n.end\n",
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n    .var selected\n    .var missing\n    .if LATER\n        .assign selected = .missing\n    .endif\n    .byte 1\n.endmacro\n    .EMIT .byte 7\nLATER .const 1\n.end\n",
             None,
         ),
         fixture(
@@ -961,7 +961,7 @@ Status .macro value
 FAIL .macro
     .error "unselected child was expanded"
 .endmacro
-EMIT .macro enabled, InstructionList content
+EMIT .macro enabled, List<Instruction> content
 VALUE .const 99
     .var selected
     .if .enabled
@@ -992,7 +992,7 @@ VALUE .const 99
             "structured-layout-inspection-length-only",
             ".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .var selected
     .if LATER
         .assign selected = .content
@@ -1012,7 +1012,7 @@ LATER .const 1
             "structured-layout-inspection-loop-only",
             ".cpu 68000
 .org 0
-EMIT .macro InstructionList content
+EMIT .macro List<Instruction> content
     .var selected
     .if LATER
         .assign selected = .content
@@ -1379,7 +1379,7 @@ fn structured_unset_locals_still_fail_after_sizing() {
         ),
     ] {
         let source = format!(
-            ".cpu 68000\n.org 0\nEMIT .macro InstructionList content\n    .var absent\n    .var target\n    {operation}\n.endmacro\n    .EMIT .byte 7\n.end\n"
+            ".cpu 68000\n.org 0\nEMIT .macro List<Instruction> content\n    .var absent\n    .var target\n    {operation}\n.endmacro\n    .EMIT .byte 7\n.end\n"
         );
         let actual = oracle(&dir.0, &source)
             .err()

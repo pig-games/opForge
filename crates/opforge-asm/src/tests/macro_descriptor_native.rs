@@ -138,6 +138,22 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
     let mut primed = case(".emit af', bc' ; comment", SelectedRole::Call);
     primed.cpu = "z80";
     cases.push(primed);
+    cases.push(case(
+        "emit .macro List<Instruction> body",
+        SelectedRole::Macro,
+    ));
+    cases.push(case(
+        ".segment emit(x,List<byte> bytes)",
+        SelectedRole::Segment,
+    ));
+    cases.push(case(
+        "emit .macro List<Instruction > body",
+        SelectedRole::Macro,
+    ));
+    cases.push(case(
+        "emit .macro List<Instruction>body",
+        SelectedRole::Macro,
+    ));
     let mut limited = case(".emit a,b", SelectedRole::Call);
     limited.capacity = 2;
     cases.push(limited);
@@ -323,13 +339,17 @@ fn macro_descriptor_live_token_oracle() {
         }
     }
     // Mixed-case raw spelling, owned suffix extent, and Z80 primed registers.
-    for index in [12, 20, 21] {
+    for index in [12, 20, 21, 22, 23] {
         let record = &oracle[index * (16 + RESULT_BYTES)..];
         assert_eq!(
             u32::from_be_bytes(record[..4].try_into().unwrap()),
             0,
             "case {index}"
         );
+    }
+    for index in [24, 25] {
+        let record = &oracle[index * (16 + RESULT_BYTES)..];
+        assert_ne!(u32::from_be_bytes(record[..4].try_into().unwrap()), 0);
     }
     assert!(
         success_count >= 12,

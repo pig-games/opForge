@@ -144,13 +144,25 @@ pub(super) fn parse_macro_invocation(
         ));
     }
 
-    let args = parse_invocation_args(&macros[&resolved_key], &full_list, line_num)?;
-    let (args, full_list) = if args.iter().any(|arg| named_argument(arg).is_some()) {
-        let args = bind_named_invocation(&macros[&resolved_key], args, line_num)?;
-        let full_list = args.join(", ");
-        (args, full_list)
+    let def = &macros[&resolved_key];
+    let mut args = parse_invocation_args(def, &full_list, line_num)?;
+    let named = args.iter().any(|arg| named_argument(arg).is_some());
+    if named {
+        args = bind_named_invocation(def, args, line_num)?;
+    }
+    let list = def.params.last().and_then(|param| param.list);
+    if let Some(super::lists::ListType::Data(kind)) = list {
+        let tail = args
+            .get_mut(def.params.len() - 1)
+            .ok_or_else(|| MacroError::new("Missing list argument", Some(line_num), None))?;
+        *tail = kind
+            .bind(tail, line_num)
+            .map_err(|e| MacroError::new(e, Some(line_num), None))?;
+    }
+    let full_list = if named || matches!(list, Some(super::lists::ListType::Data(_))) {
+        args.join(", ")
     } else {
-        (args, full_list)
+        full_list
     };
     Ok(Some(MacroInvocation {
         label,
@@ -164,12 +176,10 @@ pub(super) fn parse_macro_invocation(
 /// A captured source list is deliberately the final formal: its inline source
 /// owns the remainder of the invocation, including instruction operand commas.
 pub(super) fn instruction_list_param(def: &MacroDef) -> Option<usize> {
-    def.params.iter().position(|param| {
-        param
-            .type_name
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case("InstructionList"))
-    })
+    def.params
+        .last()
+        .filter(|p| p.list == Some(super::lists::ListType::Instructions))
+        .map(|_| def.params.len() - 1)
 }
 
 fn parse_invocation_args(
@@ -177,7 +187,12 @@ fn parse_invocation_args(
     source: &str,
     line_num: u32,
 ) -> Result<Vec<String>, MacroError> {
-    let Some(body_slot) = instruction_list_param(def) else {
+    let Some(body_slot) = def
+        .params
+        .last()
+        .and_then(|p| p.list)
+        .map(|_| def.params.len() - 1)
+    else {
         return parse_macro_args(source, line_num);
     };
     if source.trim().is_empty() {
@@ -340,7 +355,7 @@ mod structured_argument_tests {
             params: vec![MacroParam {
                 name: Some("content".into()),
                 default: None,
-                type_name: Some("InstructionList".into()),
+                list: Some(crate::macro_processor::lists::ListType::Instructions),
             }],
             body: Vec::new(),
             origins: Vec::new(),

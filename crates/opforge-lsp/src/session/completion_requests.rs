@@ -179,18 +179,34 @@ impl LspSession {
                 }
             }
         }
-        if !prefix.is_empty()
-            && starts_with("InstructionList", prefix)
-            && template_header(source).is_some_and(|(name, offset, _)| offset + name.len() < start)
+        let statement = head.eq_ignore_ascii_case(".statement")
+            && source[..start].split_whitespace().nth(1).is_some();
+        if starts_with("List", prefix)
+            && !prefix.is_empty()
+            && (statement
+                || template_header(source)
+                    .is_some_and(|(name, offset, _)| offset + name.len() < start))
         {
-            result.items.push(item(
-                "InstructionList",
-                25,
-                "Capture a list of instructions",
-                "InstructionList",
-                line,
-                columns,
-            ));
+            if !statement {
+                result.items.push(item(
+                    "List<Instruction>",
+                    25,
+                    "Capture instructions for .splice",
+                    "List<Instruction>",
+                    line,
+                    columns,
+                ));
+            }
+            for (name, detail) in [
+                ("List<byte>", "Concatenate bytes and strings"),
+                ("List<word>", "Capture unsigned 16-bit literals"),
+                ("List<long>", "Capture unsigned 32-bit literals"),
+                ("List<expr>", "Capture expressions as written"),
+            ] {
+                result
+                    .items
+                    .push(item(name, 25, detail, name, line, columns));
+            }
         }
         result
     }

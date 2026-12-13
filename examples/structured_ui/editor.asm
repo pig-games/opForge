@@ -15,7 +15,7 @@ version .byte ?
 uiHeader .const UiFileHeader { magic: $4f465549, version: '1' } ; ASCII "OFUI1"
 demoText .const .split("opForge IDE|Ready", "|")
 
-EditorPane .macro title, InstructionList children
+EditorPane .macro title, List<Instruction> children
     .guard .len(.children) > 0
         .error "EditorPane requires children"
     .endguard
@@ -45,7 +45,7 @@ EditorPane .macro title, InstructionList children
     .byte UiTag.closeNode
 .endmacro
 
-Toolbar .macro InstructionList children
+Toolbar .macro List<Instruction> children
     .byte UiTag.openNode, "Toolbar", 0, 0, 0
     .for child in .children
         .splice .child
@@ -64,7 +64,7 @@ Status .macro message
 .endmacro
 
 ; Inspect the captured instruction without emitting it into the UI data.
-CheckMoveInstruction .macro InstructionList instructions
+CheckMoveInstruction .macro List<Instruction> instructions
     .guard .len(.instructions) == 1
         .error "Expected one captured instruction"
     .endguard

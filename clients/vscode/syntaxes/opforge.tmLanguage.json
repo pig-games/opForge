@@ -92,7 +92,7 @@
           "name": "keyword.control.opforge"
         },
         {
-          "match": "(?i)\\G\\.(?:org|align|region|place|pack|section|endsection|cpu|end|fpu|apollo|assume|al|as|databank|dbank|dpage|xl|xs|encoding|enc|encode|endencode|cdef|tdef|edef|byte|db|word|dw|long|text|null|ptext|ds|emit|res|fill|const|var|set|struct|endstruct|include|incbin|module|endmodule|use|linklib|pub|priv|block|endblock|bend|namespace|endn|endnamespace|macro|endmacro|endm|segment|endsegment|ends|statement|endstatement|meta\\.(?:name|version|output(?:\\.[A-Za-z_][A-Za-z0-9_]*)?\\.(?:name|list|hex|bin|fill))|meta|endmeta|name|version|output|endoutput|list|hex|bin|mapfile|exportsections)(?![A-Za-z0-9_.$])",
+          "match": "(?i)\\G\\.(?:org|align|region|place|pack|section|endsection|cpu|syntax|end|fpu|apollo|assume|al|as|databank|dbank|dpage|xl|xs|encoding|enc|encode|endencode|cdef|tdef|edef|byte|db|word|dw|long|text|null|ptext|ds|emit|res|fill|const|var|set|struct|endstruct|include|incbin|module|endmodule|use|linklib|pub|priv|block|endblock|bend|namespace|endn|endnamespace|macro|endmacro|endm|segment|endsegment|ends|statement|endstatement|meta\\.(?:name|version|output(?:\\.[A-Za-z_][A-Za-z0-9_]*)?\\.(?:name|list|hex|bin|fill))|meta|endmeta|name|version|output|endoutput|list|hex|bin|mapfile|exportsections)(?![A-Za-z0-9_.$])",
           "name": "keyword.other.directive.opforge"
         }
       ]
@@ -133,7 +133,7 @@
           "name": "support.function.builtin.opforge"
         },
         {
-          "match": "(?i)(?<![A-Za-z0-9_.$])InstructionList\\b",
+          "match": "(?i)(?<![A-Za-z0-9_.$])List<(?:Instruction|byte|word|long|expr)>",
           "name": "support.type.opforge"
         },
         {

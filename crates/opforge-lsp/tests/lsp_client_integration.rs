@@ -259,13 +259,27 @@ fn completion_offers_structured_macro_directives() {
                 "uri": uri,
                 "version": 1,
                 "languageId": "opforge",
-                "text": ".cpu 68000\nPane .macro InstructionList children\n    .gua\n    .splicer\n.endmacro\n"
+                "text": ".cpu 68000\nPane .macro List<Instruction> children\n    .gua\n    .splicer\n.endmacro\nBox .macro Lis\n.endmacro\n.statement Row Lis\n"
             }
         }),
     );
-    for (line, character, end, expected) in [
-        (2, 8, 8, &[".guard", ".guardlet"][..]),
-        (3, 8, 12, &[".splice"][..]),
+    for (line, start, character, end, expected) in [
+        (2, 4, 8, 8, &[".guard", ".guardlet"][..]),
+        (3, 4, 8, 12, &[".splice"][..]),
+        (7, 15, 18, 18, &["List<byte>", "List<expr>"][..]),
+        (
+            5,
+            11,
+            14,
+            14,
+            &[
+                "List<Instruction>",
+                "List<byte>",
+                "List<word>",
+                "List<long>",
+                "List<expr>",
+            ][..],
+        ),
     ] {
         let result = client.request(
             "textDocument/completion",
@@ -285,7 +299,7 @@ fn completion_offers_structured_macro_directives() {
                 json!({
                     "newText": directive,
                     "range": {
-                        "start": {"line": line, "character": 4},
+                        "start": {"line": line, "character": start},
                         "end": {"line": line, "character": end}
                     }
                 })

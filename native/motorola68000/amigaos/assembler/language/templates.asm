@@ -197,7 +197,7 @@ ParamCount	.word ?
 HeaderPlan	.long ?
 Origin	.long ?  ; definition source identity, never a path or pointer
 Flags	.long ?  ; preparation-only body availability, never serialized
-BodyParameter	.long ?  ; final InstructionList formal, one-based; zero for scalar templates
+BodyParameter	.long ?  ; final List<Instruction> formal, one-based; zero for scalar templates
 	.endstruct
 DEF_BYTES = Def.BodyParameter+4
 STATE_CORE_BYTES = State.Indents+memory.Block.Used+4
@@ -1162,12 +1162,25 @@ next
 	subq.l #source.NAME_TOKEN_BYTES, d1
 	cmp.l d1, d0
 	bhi.w bad
+	; Scalar type names keep their ordinary parameter behavior. Only
+	; List<Instruction> has a structured binding on this edition.
+	move.l plans.Row.PackedStart(a4), d1
+	sub.l d0, d1
+	cmpi.l #source.NAME_TOKEN_BYTES, d1
+	beq.w defaultValue
+	cmpi.l #2*source.NAME_TOKEN_BYTES+2, d1
+	bne.w bad
 	lea 0(a5, d0.l), a1
 	movea.l (sp), a0
-	bsr.w instructionListType
+	lea ListName, a2
+	moveq #4, d2
+	bsr.w matchTypeName
 	bne.w bad
-	tst.l d1
-	beq.w defaultValue
+	lea source.NAME_TOKEN_BYTES+1(a1), a1
+	lea InstructionName, a2
+	moveq #11, d2
+	bsr.w matchTypeName
+	bne.w bad
 	move.l d6, d0
 	addq.l #1, d0
 	cmp.l d7, d0
@@ -1229,22 +1242,23 @@ done
 	rts
 	.bend  ; bindHeaderPlan
 
-; A0=scope,A1=bound type token. D0/CCR=status,D1=InstructionList boolean.
-; Inspect the retained lexical leaf without publishing a value binding.
-; Scratch is consumed before returning; all other registers are preserved.
-instructionListType	.block
-	movem.l d2-d5/a0-a4, -(sp)
+; A0=scope,A1=bound type token,A2=lowercase name,D2=length.
+; D0/CCR=zero on an exact leaf match. Other registers preserved.
+matchTypeName	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	move.l a2, d6
+	move.l d2, d7
 	movea.l a0, a3
 	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a1)
 	bhi.w bad
 	tst.b source.NameToken.Qualifier(a1)
-	bne.w ordinary
+	bne.w bad
 	moveq #0, d0
 	move.w source.NameToken.Id(a1), d0
 	sub.w layout.State.Base(a3), d0
-	bcs.w ordinary
+	bcs.w bad
 	cmp.w layout.State.Count(a3), d0
-	bhs.w ordinary
+	bhs.w bad
 	lea layout.LEXICAL_STATE(a3), a0
 	lea LexicalEntry, a1
 	jsr lexical.readEntry
@@ -1273,32 +1287,27 @@ next
 	bra.w leaf
 compare
 	sub.l d4, d3
-	cmpi.l #15, d3
-	bne.w ordinary
+	cmp.l d7, d3
+	bne.w bad
 	adda.l d4, a1
-	lea InstructionListName, a2
-	moveq #15-1, d2
+	movea.l d6, a2
+	move.l d7, d2
+	subq.l #1, d2
 character
 	move.b (a1)+, d3
 	ori.b #$20, d3
 	cmp.b (a2)+, d3
-	bne.w ordinary
+	bne.w bad
 	dbra d2, character
-	moveq #1, d1
-	bra.w good
-ordinary
-	moveq #0, d1
-good
 	moveq #0, d0
 	bra.w done
 bad
-	moveq #0, d1
 	moveq #1, d0
 done
-	movem.l (sp)+, d2-d5/a0-a4
+	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	rts
-	.bend  ; instructionListType
+	.bend  ; matchTypeName
 
 ; A0=definition,A1=scope,A4=invocation frame,A5=record,A6=state.
 ; D0=status; others preserved. Named calls share the explicit named transport.
@@ -3521,7 +3530,8 @@ done
 	.bend  ; replayIterator
 	.endsection
 	.section data, kind=data
-InstructionListName	.byte "instructionlist"
+ListName	.byte "list"
+InstructionName	.byte "instruction"
 LocalNameExpected	.byte "Expected a local name without a leading dot", 0
 LocalInitializerExpected	.byte ".let requires an initializer", 0
 LocalSyntax	.byte "Expected a structured local declaration or assignment", 0

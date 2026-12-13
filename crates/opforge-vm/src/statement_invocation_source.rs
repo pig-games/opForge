@@ -68,10 +68,22 @@ pub fn select_source(
     let head = &heads[routing.head_token as usize];
     let spelling = &head_arena
         [head.literal_offset as usize..(head.literal_offset + head.literal_bytes) as usize];
+    let mut list_definition = None;
+    let mut matches = 0;
     for definition in definitions {
         let key = definition.keyword().as_bytes();
         if prefix_match(&policy, spelling, key, diagnostic)? {
-            routing.prefix_bytes = routing.prefix_bytes.max(key.len() as u32);
+            if key.len() > routing.prefix_bytes as usize {
+                routing.prefix_bytes = key.len() as u32;
+                matches = 0;
+                list_definition = None;
+            }
+            if key.len() == routing.prefix_bytes as usize {
+                matches += 1;
+                if let Some(kind) = definition.data_list() {
+                    list_definition = Some((definition, kind));
+                }
+            }
         }
     }
     if routing.prefix_bytes == 0 {
@@ -91,18 +103,63 @@ pub fn select_source(
     // its input historically began at the residual keyword's first byte.
     let origin =
         head_tokens[routing.head_token as usize].span.col_start + routing.prefix_bytes as usize - 1;
-    loop {
-        let mut next = token(&mut lexer).map_err(|mut error| {
-            error.span.col_start = error.span.col_start.saturating_sub(origin);
-            error.span.col_end = error.span.col_end.saturating_sub(origin);
-            error
-        })?;
-        if matches!(next.kind, TokenKind::End) {
-            break;
+    if let Some((definition, kind)) = list_definition {
+        let error = |message: String| ParseError {
+            message,
+            span: head_tokens[routing.head_token as usize].span,
+        };
+        if matches != 1 {
+            return Err(error(
+                "A list statement cannot share an overloaded keyword".into(),
+            ));
         }
-        next.span.col_start -= origin;
-        next.span.col_end -= origin;
-        arguments.push(next);
+        if !residual.is_empty() {
+            return Ok(None);
+        }
+        // Each validated prefix pair consumes one scalar token and one comma.
+        let mut start = origin;
+        for _ in 1..definition.signature().atoms().len() {
+            let mut next = token(&mut lexer)?;
+            if next.kind == TokenKind::End {
+                return Err(error("Missing list argument".into()));
+            }
+            start = next.span.col_end - 1;
+            next.span.col_start -= origin;
+            next.span.col_end -= origin;
+            arguments.push(next);
+        }
+        let tail = opcore::text_utils::split_comment(&source[start..]).0;
+        let raw = kind.bind(tail, line).map_err(|why| {
+            error(format!(
+                "{} requires a valid list: {why}",
+                definition.declared_keyword()
+            ))
+        })?;
+        arguments.push(Token {
+            span: Span {
+                line,
+                col_start: start - origin + 1,
+                col_end: start - origin + tail.len() + 1,
+            },
+            kind: TokenKind::String(opcore::tokenizer::StringLiteral {
+                bytes: raw.as_bytes().to_vec(),
+                raw,
+            }),
+        });
+    } else {
+        loop {
+            let mut next = token(&mut lexer).map_err(|mut error| {
+                error.span.col_start = error.span.col_start.saturating_sub(origin);
+                error.span.col_end = error.span.col_end.saturating_sub(origin);
+                error
+            })?;
+            if matches!(next.kind, TokenKind::End) {
+                break;
+            }
+            next.span.col_start -= origin;
+            next.span.col_end -= origin;
+            arguments.push(next);
+        }
     }
     let (views, arena) = prepare_tokens(&arguments);
     let span = arguments.first().map_or(
@@ -131,7 +188,7 @@ pub fn select_source(
         accumulator.finish()
     };
     let mut selected = run_pass(&views)?;
-    let fallback = if selected.is_none() {
+    let fallback = if selected.is_none() && list_definition.is_none() {
         let fallback = fallback_views(&policy, &views, &arena, span)?;
         selected = run_pass(&fallback)?.map(|mut selected| {
             selected.used_fallback = true;
@@ -142,6 +199,12 @@ pub fn select_source(
         Vec::new()
     };
     let Some(selected) = selected else {
+        if list_definition.is_some() {
+            return Err(ParseError {
+                message: "Invalid list statement arguments".into(),
+                span: diagnostic,
+            });
+        }
         return Ok(None);
     };
     let selected_views = if selected.used_fallback {

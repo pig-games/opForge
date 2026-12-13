@@ -275,7 +275,7 @@ pub(super) fn template_header(line: &str) -> Option<(String, usize, Vec<Template
                     name: parameter.to_owned(),
                     offset: parameter_offset + relative,
                     instruction_list: typed_name.is_some()
-                        && first.eq_ignore_ascii_case("InstructionList"),
+                        && first.eq_ignore_ascii_case("List<Instruction>"),
                 });
             }
         }
@@ -305,7 +305,6 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
     for (idx, line) in lines.iter().enumerate() {
         let line_num = (idx + 1) as u32;
         let directive = line
-            .trim_start()
             .split_whitespace()
             .next()
             .unwrap_or_default()

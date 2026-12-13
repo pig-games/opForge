@@ -48,7 +48,12 @@ The extension itself can be pointed at a specific language-server binary with:
 With a matching server and client, choose **Refactor… → Expand statement in place**
 on a supported `compat.mot` call. Review the full expansion, including any alignment checks,
 and choose **Apply** to update the open document. No file is saved.
-The server checks the current buffers and the selected definition on demand.
+For several calls, use **opForge: Expand Selected Statements in Place** or
+**opForge: Expand All Statements in File** in the Command Palette. The file
+must assemble as a root. The server checks the current buffers and the
+selected definitions on demand. Review the complete change and apply it
+as one edit. A blocked candidate prevents the batch from being applied.
+The syntax header and imports stay in place.
 See [setup and limits](../../documentation/motorola-source-migration.md#expand-statement-in-place).
 Run `npm test` in this directory to compile and exercise the preview handler.
 

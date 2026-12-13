@@ -18,6 +18,15 @@
 
 ## Assembly language
 
+- Desktop Motorola syntax adds caller-relative `INCBIN`, checked signed and
+  symbolic `DC` lists, zero-filled `DS` and omitted `DCB` values. The family
+  adapter supports a subset of local labels, assignments, conditionals,
+  repetitions, positional macros, SDK includes and explicit sections.
+  See the [migration guide](documentation/motorola-source-migration.md#desktop-source-forms).
+- Preview multiple imported statements in VS Code or use
+  `tools/mot_to_opforge.py --expand-statements --verify-binary` to compare
+  the two binary images before showing a diff.
+
 - On PC and AmigaOS, `.include .callerpath("file.i")` in a statement, macro
   or segment resolves the file beside the invocation. Plain includes still
   start beside the definition. PC Motorola syntax uses the `compat.mot`

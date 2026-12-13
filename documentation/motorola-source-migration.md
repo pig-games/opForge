@@ -14,8 +14,9 @@ declarations and `.statement` definitions in the same project.
 |---|---|---|
 | Build a project with legacy files | `opforge --cpu 68000 --syntax mot main.s` | No |
 | Convert a line or block in an unsaved buffer | An opForge language server quick fix or **Convert selection to opForge notation** | No |
-| Replace an imported statement with its expansion | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
+| Expand one imported call, a selection or a file | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
 | Find migration blockers or preview a file or directory as a unified diff | [mot_to_opforge.py](../tools/mot_to_opforge.py) | Yes, standard library only |
+| Preview imported statements and compare original and expanded binary images | [Assembler-backed diff](#verify-a-batch-from-python) | Yes, plus the Desktop language server |
 | Check the supplied fixtures at each migration step, optionally against external vasm | [check_mot_project.py](../tools/check_mot_project.py) | Yes, for this development check |
 
 ### Move one file at a time
@@ -71,12 +72,12 @@ symbol addresses after each change.
 
 ### What compatibility covers
 
-The [safe subset](#safe-subset) covers local quoted includes,
-byte literals and simple strings, unlabelled `EVEN` and certain star comments.
-The optional [compatibility module](#using-the-compatibility-module) adds
-literal word and long data, byte, word and long repetitions, and a checked
-subset of `CNOP`. Use the same module to keep the original spelling or to
-expand each call in the editor.
+The Desktop assembler handles [selected source forms](#desktop-source-forms)
+such as `EQU`, local branches and positional macros directly. The optional
+[compatibility module](#using-the-compatibility-module) adds checked data
+tables, repetitions and explicit padding. The [safe subset](#safe-subset)
+for spelling changes is smaller. To keep alignment checks and range guards
+when migrating an imported statement, preview its actual expansion.
 
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
@@ -150,19 +151,28 @@ processing. Switching back to `.cpu 68000` makes it available again.
 | `    DC.W $1234` | With the import, checks for an even address and emits a word. Otherwise reports a migration diagnostic. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
 
+For constructs that span lines, the 68000 [source translator](../crates/opforge-families/src/m68k/mot_source.rs)
+keeps label and macro state for each physical file, module and source profile.
+It translates one row or a complete [macro or repetition](../crates/opforge-families/src/m68k/mot_structure.rs)
+and hands it back to the existing assembly driver with the original line
+numbers. Only active code can acquire files. Ordinary opForge source skips
+this translator.
+
 The assembler defers statement calls in a nondefault syntax until it knows
 the active CPU. The normal statement matcher selects a definition. Before
 substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
 `compat.mot` with its required syntax by module ID, independently of the
-library filename. Before accepting an imported `INCLUDE` or a layout-sensitive call the adapter also
+library filename. Before accepting an imported `INCLUDE`, `INCBIN` or data call the adapter also
 requires the imported module block to match the supplied source. The check
 survives renaming and qualification. A replacement library cannot remove
 the alignment checks by declaring the same module ID.
 
 The module owns the caller-relative include, padding calculations, address checks and data emission.
 The family adapter checks spelling, operand ranges, labels and bindings.
+For expression lists it also appends range guards to the expanded body.
+The editor receives those guards through the same preview mechanism.
 Keeping the address checks in ordinary opForge source lets the editor
 preserve them when it expands a call and gives a future AmigaOS adapter
 the same definitions to execute.
@@ -188,7 +198,9 @@ parser, instruction encoders and output writers need no Motorola keyword lists.
 The language server calls the Rust scanner directly on the unsaved buffer.
 The Python tool reads the same [replacements and diagnostic messages](../crates/opforge-families/src/m68k/mot_rules.tsv)
 and tokenizes files independently. It can therefore preview a directory
-without running the assembler. Neither building nor editing starts Python.
+without running the assembler. With `--expand-statements` the Python tool
+instead requests the same preview from the language server as the editor.
+Neither building nor editing starts Python.
 
 When the adapter changes a token for assembly, the parser skips any prepared
 parse of the original spelling. The PC assembler uses source origins in the
@@ -270,8 +282,8 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies nine
-ordinary opForge `.statement` definitions. Use it when you want to keep
+The optional [compat.mot module](../support/compat/mot.i) supplies 13 names
+through 16 ordinary opForge `.statement` definitions. Use it when you want to keep
 supported legacy calls in a PC build. Add `support/compat` to the module
 search path and import just the names you need in the calling module.
 
@@ -298,22 +310,25 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
+| `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Same restrictions as quoted `INCLUDE`. No offsets or slices. |
 | `INCLUDE "gfx/data.i"` | Reads the file relative to the invocation | One local double-quoted path. Indent the call and omit labels. Also available without the import. |
 | `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
 | `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
-| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Unsigned bytes and printable ASCII strings. Also available without the import, subject to the label rules below. |
-| `DC.W $4e7a, $1809, 0` | `.word $4e7a, $1809, 0` | One or more unsigned 16-bit literals, even address. |
-| `DC.L $89abcdef` | `.long $89abcdef` | One or more unsigned 32-bit literals, even address. |
+| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Byte expressions and printable ASCII strings. Simple unsigned bytes and strings also work without the import. |
+| `DC.W $4e7a, $1809, 0` | `.word $4e7a, $1809, 0` | One or more 16-bit expressions, even address. |
+| `DC.L $89abcdef` | `.long $89abcdef` | One or more 32-bit expressions, even address. |
 | `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
 | `DCB.W 2,$abcd` | `.fill word, 2, $abcd` | Unsigned 16-bit value, even address. |
 | `DCB.L 2,$fedcba98` | `.fill long, 2, $fedcba98` | Unsigned 32-bit value, even address. |
+| `DS.B 3`, `DS.W 2`, `DS.L 1` | Zero-filled bytes, words or longs | Raw binary data. Word and long rows require an even address. |
 
-Use unsigned decimal or dollar-hex literals for data and counts. In `DC`
-lists, spaces and tabs may follow a comma. Keep whitespace **before** commas
+Use unsigned decimal or dollar-hex literals for counts and explicit `DCB`
+values. In `DC` lists, spaces and tabs may follow a comma. Keep whitespace **before** commas
 out of the operand field. The pinned vasm reads only the first word of
 `DC.W 1 ,2,3` by default and all three with `-spaces`. For `DCB`, keep the
-comma tight on both sides. Each `DCB` takes a count from 1 through 65535 and
-an explicit value.
+comma tight on both sides. Each `DCB` or `DS` count is 1 through 65535. An omitted
+`DCB` value defaults to zero. `DS` emits real zero bytes. Review BSS and
+uninitialized storage separately before choosing this interpretation.
 
 ### How initializer lists work
 
@@ -323,18 +338,22 @@ single word. The 68000 adapter checks the original operands before expansion.
 The module checks the address once at the beginning of a word or long row.
 
 ```asm
-    .statement DC.B List<byte>:values
+    .statement DC.B List<expr>:values
         .byte .values
     .endstatement
 ```
 
-For `DC.B "text", $a0, 0`, the binder concatenates the four bytes of
+For `DC.B "text", $a0, 0`, the adapter flattens the four bytes of
 `"text"` with two single bytes. This produces `74 65 78 74 a0 00`. Only the
 explicit zero terminates the string. **Expand statement in place** shows
 the flattened bytes. A spelling-only conversion to `.byte` keeps the
 quoted string and spacing. General opForge templates can concatenate
-braced lists too. The Motorola adapter still rejects braces, arithmetic,
-escapes, symbols and width overflow in these rows.
+braced lists too. The Motorola adapter accepts decimal and dollar-hex literals,
+plain symbols, parentheses and compact `+` or `-` expressions such as
+`tableEnd-table`. Each item must fit the signed or unsigned width, for
+example −128 through 255 for bytes. An emitted `.guard` checks unresolved
+expressions after layout, including forward references. Braces, escapes,
+internal whitespace, `*` and strings in word or long lists require review.
 
 ### Layout and labels
 
@@ -364,11 +383,11 @@ beside the physical caller. A plain `.include` in this definition would start
 beside `mot.i`. The child still selects its own syntax. The assembler resumes
 the caller's syntax when the child ends.
 
-For `DC.B`, use a colon label or indent the call. With the supplied
-`DC.B` import, a simple column-one name may also precede one quoted string
-immediately followed by `,0`, as in `INTName dc.b 'intuition.library',0`.
-The Python scanner leaves colonless labels for review. Keep labels on
-separate lines for the remaining statements. For example, at offset
+Use `name:` for a data label. Imported `DC`, `DCB` and `DS` also allow a
+plain column-one label with an unrenamed directive, as in
+`INTName dc.b 'intuition.library',0`. Keep a colon with aliases. The
+standalone scanner leaves colonless labels for review. Keep labels on
+separate lines for file and alignment statements. For example, at offset
 1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
 `.fill` would bind it to 1. The adapter rejects the call even through a
 wildcard import, a renamed item or a qualified name.
@@ -376,14 +395,89 @@ wildcard import, a renamed item or a qualified name.
 Each call requires both an active 68000-family CPU and `mot` syntax in the
 calling source. A converted include can keep the expanded directives directly.
 When converting a whole file, review each expansion and remove unused imports.
-The Python preview and **Convert selection to opForge notation** leave
+The default Python preview and **Convert selection to opForge notation** leave
 import-dependent forms for review. In VS Code, use [**Expand statement in place**](#expand-statement-in-place)
 while the file still uses `mot` and the import is active.
 
+## Desktop source forms
+
+The following forms require both `mot` and an active 68000-family CPU.
+They use the family adapter directly. Indent operations and put bare labels
+in column one. Retain opForge's normal dotted directives for converted code.
+
+```asm
+WIDTH EQU 2
+emit MACRO
+    REPT \1
+    DC.B \2
+    ENDR
+    ENDM
+    IFNE WIDTH
+    emit WIDTH,42
+    ELSE
+    DC.B 0
+    ENDC
+```
+
+This emits `2a 2a`. The supported forms have these limits.
+
+- `name EQU value` defines a constant and `name SET value` allows reassignment.
+  Use compact scalar expressions with decimal or dollar-hex numbers, plain
+  symbols, parentheses and `+` or `-`. For the current address use `here EQU *`
+  or a compact offset such as `next EQU *+1`.
+- Define `.loop:` after a global label in the same file. A simple local
+  name can be the last instruction operand, as in `bne.s .loop` or
+  `dbra d0,.loop`. Keep the colon on local definitions. Avoid the generated
+  `__mot_local_` prefix. Check branch sizes explicitly.
+- Inline star comments are limited to clear instruction endings such as
+  `nop * wait` or `moveq #1,d0 * flag`. Start the comment text with a
+  letter. Use semicolons elsewhere. Stars in quoted data remain literal.
+- Indent `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDIF` or `ENDC` and nested
+  `REPT` / `ENDR`. Use scalar conditions and counts. Keep CPU changes
+  outside repeated blocks. `IFD` and `IFND` test assembler symbols in vasm.
+  opForge's `.ifdef` and `.ifndef` test preprocessor defines, so the adapter
+  reports this difference for manual migration.
+- Define `name MACRO` or indented `MACRO name` before its use in the
+  same physical file. Use positional `\1` through `\9` and an indented,
+  unlabelled call with matching case. Expansion uses a segment so body
+  labels remain global. Named parameters, nested macro definitions,
+  generated identifiers and SDK macro imports need manual work.
+- Use `INCLUDE <exec/types.i>` for a search beside the physical source and
+  in configured `-I` directories. Two distinct matching files are an error.
+  This syntax uses the family search rule separately from the local quoted
+  `INCLUDE` statement. Neither form implements Amiga assigns. Check the
+  original working directory and search order before switching paths.
+
+### Explicit section placement
+
+`SECTION name,CODE`, `DATA` or `BSS` selects the matching section kind.
+The suffixes `_C` and `_F` request Chip or Fast RAM. Omit the suffix
+for any memory. End each section explicitly and choose placement and
+output in opForge. For example, this writes `01 02 4e 71`.
+
+```asm
+.region ram,0,$ff
+    SECTION gfx,DATA_C
+    DC.B 1,2
+.endsection
+    SECTION text,CODE_F
+    nop
+.endsection
+.place gfx in ram
+.place text in ram
+.output "out.bin",format=bin,sections=gfx,text
+```
+
+There is no automatic switching between open sections. A raw binary
+checks the bytes only. It cannot establish loader placement or BSS size.
+
 ## Safe subset
+
+This table describes token edits available without executing statements.
 
 | Input | Treatment |
 |---|---|
+| Indented `INCBIN "gfx/map.bin"` | Rewrites to `.incbin`. Same local path restrictions as `INCLUDE`. |
 | Indented `INCLUDE "gfx/data.i"` | Local to the physical source directory. Use ASCII letters, digits, dot, underscore, hyphen and slash. No empty, `.` or `..` components, escapes, assigns or search-path fallback. Rewrites to `.include`. |
 | Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. Spaces or tabs may follow commas. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
 | `msg: DC.B "A,B;C * D",0,'x;*'` | Single or double quotes enclosing nonempty printable ASCII, without backslashes or embedded matching quotes. Spaces, commas, semicolons and stars inside the quotes are data. Preserves the entire operand list. |
@@ -410,7 +504,7 @@ before `EVEN` binds before the padding in both tools. Escape handling also diffe
 For `DC.B "A\n",0` the external assembler emitted `41 5c 6e 00` and an opForge
 `.byte` substitution emitted `41 0a 00`. Review escapes, encodings and custom character maps.
 
-Review DS, other DCB forms, BSS, implicit alignment, other CNOP forms, legacy macros and conditionals, SECTION/Chip RAM,
+For a spelling-only conversion, review DS, DCB, BSS, implicit alignment, CNOP, macros, conditionals, SECTION/Chip RAM,
 XDEF/XREF, Amiga assigns and include search order by hand. Verify that local paths
 refer to the same files as in the original build. Check the original build options.
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
@@ -418,6 +512,10 @@ uses vasm Hunk objects and the GCC linker. Keep that stage for mixed C and assem
 The raw binary comparison below establishes no linkable object equivalence.
 
 ### ApolloDemo field check
+
+These observations record the earlier field check. The new assembler cases
+above have separate fixtures. They have not been qualified against the full
+ApolloDemo SDK or linked C project.
 
 The pinned [ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
 have four top-level `.s` files. Run `python3 -B tools/mot_to_opforge.py --report DIR`
@@ -537,15 +635,15 @@ root, use `["support/compat"]`.
 The expansion of `EVEN` keeps `$ & 1` as an expression. If earlier code
 changes size later, the padding still follows the current address. For an imported
 `INCLUDE "palette.i"`, the preview writes `.include "palette.i"` directly
-at the call site. Bare `EVEN` and `INCLUDE` without imports use the ordinary
+at the call site. Bare `EVEN`, `INCLUDE` and `INCBIN` without imports use the ordinary
 notation quick fix.
 
-This first version requires a file-backed document that checks successfully
+The preview requires a file-backed document that checks successfully
 as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The library check compares all source lines, including comments, and accepts
-both LF and CRLF. Each action replaces one direct call. For a guarded
+both LF and CRLF. For a guarded
 statement the preview includes the entire block. For example, expanding
 `DC.W $4e7a,$1809` gives the following source.
 
@@ -560,12 +658,48 @@ The check stays in place if earlier data changes size. The editor keeps
 the original indentation and puts a trailing comment on the final line.
 Use a caller-aware build to review includes that depend on an enclosing module.
 
+For a batch, choose **opForge: Expand Selected Statements in Place** or
+**opForge: Expand All Statements in File** in the Command Palette.
+Review the full document before applying one grouped edit. A selection
+ending at column zero excludes that last line. An unsafe candidate
+blocks the batch. Unrelated source, imports and the syntax header stay
+in place. A file with remaining legacy forms still needs `mot`.
+
 Other clients can implement the `opforge.previewStatementExpansion` command
 returned by `refactor.inline`. Pass its first argument (a versioned
 `textDocument` and a zero-based `line`) to `opforge/previewStatementExpansion`.
 Show `before` and `after`, or report `disabled.reason`. After explicit
 confirmation, recheck the response and apply only the unchanged versioned
 `edit.documentChanges` using UTF-16 positions.
+
+For a batch, replace `line` with a UTF-16 `range` or `wholeFile: true`.
+The response gives the entire document in `before` and `after`. Request
+`verifyBinary: true` for a fresh in-memory assembly of both versions.
+A match returns `binaryComparison` with `equal` and `bytes`. Failure or
+different bytes disable the request.
+
+### Verify a batch from Python
+
+Save the [module example](#using-the-compatibility-module) as `main.s`.
+From the repository root, run these commands.
+
+```sh
+cargo build --locked -p lsp
+python3 -B tools/mot_to_opforge.py main.s --expand-statements \
+  --verify-binary --lsp-path target/debug/opforge-lsp \
+  --module-path support/compat --cpu 68000
+```
+
+The tool assumes `mot` for unmarked files and prints a unified diff
+without writing files. It checks the
+versioned edits against the server's preview. Repeat `--include-path`
+or `--module-path` to match the build. With a directory, each source
+file must work as its own assembly root and have an eligible call. If one fails, the tool withholds
+the entire diff. Prefer a single root for includes that depend on a caller.
+
+Verification compares the full binary image for each root, including
+gaps. It does not compare individual output declarations, symbols,
+relocations or Hunk objects. Use a project build to verify those separately.
 
 ## AmigaOS follow-up
 
@@ -626,6 +760,7 @@ This experimental work started from main at `632b4d8e0b1e1518d4656fc06ec7ed97100
 python3 -B tools/check_mot_project.py target/debug/opforge
 python3 -B tools/check_mot_project.py target/debug/opforge --vasm "$(command -v vasmm68k_mot)"
 python3 -B -m unittest discover -s tools -p 'test_mot*.py'
+python3 -B -m unittest discover -s tools -p 'test_statement_expansion.py'
 ```
 
 The second command is optional. It checks an external vasm 1.8g, Motorola syntax
@@ -639,7 +774,11 @@ fe dc ba 98 fe dc ba 98 02` with `table=4`, `copies=10` and `after=22`.
 A paired word and long fixture checks `after=12`. The longer list fixture
 starts with the six-byte string example, then sixteen words at `words=6`
 and three longs, giving `after=50`. The named string check verifies
-`INTName=1` and `after=19`.
+`INTName=1` and `after=19`. The signed and forward-reference fixture
+combines omitted `DCB.B` values with `DS.W` and emits
+`ff 10 ff fe 00 0e 00 00 00 10 00 00 00 00 00 00 03` with `first=0`,
+`words=2` and `after=16`. A positional macro inside `IFEQ` and `REPT`
+emits `07 07 09` with `finished=2`.
 
 The [fixture](../crates/opforge-cli/tests/mot/main.asm) contributes two initial
 bytes, one middle byte, one leaf byte and two final bytes. Expect

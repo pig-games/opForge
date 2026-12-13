@@ -510,8 +510,15 @@ keeps the notation of its definition.
 The Motorola adapter runs only with a 68000-family CPU and `mot` notation.
 It accepts a checked subset of vasm source alongside opForge modules,
 sections and output declarations. Source notation is independent of CPU,
-package dialect and output format. For checked data lists and alignment,
-see the [Motorola migration guide](motorola-source-migration.md).
+package dialect and output format.
+
+Use the supplied `compat.mot` statements for signed and symbolic `DC.B/W/L`
+lists, checked alignment and zero-filled `DS.B/W/L` data. Quoted `INCLUDE`
+and `INCBIN` paths resolve beside the caller. The adapter also recognizes
+selected `EQU`, `SET`, local labels, conditionals, repetitions and positional
+macros. Close each supported `SECTION` with an explicit `.endsection` and
+specify placement in opForge. See the [Motorola migration guide](motorola-source-migration.md)
+for the accepted operands and limits.
 
 #### `.cpu`
 
@@ -2008,8 +2015,12 @@ Fetch .macro file
 A `str` capture substitutes the contents of the string, so the statement
 supplies the quotes. Ordinary macro and segment arguments retain the quotes
 from the call. After substitution the wrapper accepts exactly one nonempty
-quoted relative filename. Use it only as the operand of a template's
-`.include`. It cannot build strings or select a binary asset for `.incbin`.
+quoted relative filename. Use the wrapper as the operand of a template's
+`.include`. On Desktop it also works with `.incbin`, for example
+`.incbin .callerpath("tiles.bin")`. This reads the binary beside the call
+without searching include directories. Ordinary `.incbin` in a template
+still starts beside the definition. AmigaOS supports the wrapper for
+`.include` only.
 
 For example, if `lib/helpers.i` defines both templates and `gfx/draw.s`
 calls them, the examples read `gfx/parts/a.i` and `gfx/parts/b.i`. A plain

@@ -7,7 +7,7 @@ use crate::output_components::OutputView;
 use crate::output_model::{
     HunkDebugMode, HunkLibraryInput, HunkMemoryType, HunkOutputInput, HunkSegmentInput,
     HunkSourceLines, LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition,
-    OutputFixupKind, SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
+    OutputFixupKind, OutputFixupRecord, SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
 
 #[path = "output_hunk_object.rs"]
@@ -297,7 +297,18 @@ pub(crate) fn validate_translation_unit<'a>(
 
 pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, ArtifactBuildError> {
     match input.relocation_disposition {
-        LinkerOutputRelocationDisposition::ProvenRelocationFree => {}
+        LinkerOutputRelocationDisposition::ProvenRelocationFree => {
+            if input
+                .segments
+                .iter()
+                .any(|segment| !segment.fixups.is_empty())
+            {
+                return Err(ArtifactBuildError::new(
+                    "format=hunk relocation-free disposition conflicts with fixup records",
+                    None::<String>,
+                ));
+            }
+        }
         LinkerOutputRelocationDisposition::RelocationRecordsPresent => {}
         LinkerOutputRelocationDisposition::Unknown => {
             return Err(ArtifactBuildError::new(
@@ -476,6 +487,16 @@ pub(crate) fn group_relocations(
     segment: &HunkSegmentInput,
     all_segments: &[HunkSegmentInput],
 ) -> Result<BTreeMap<usize, Vec<u32>>, ArtifactBuildError> {
+    group_section_relocations(segment, all_segments, &segment.fixups)
+}
+
+/// Executables and archives must account for every fixup as a section
+/// relocation. A standalone unit can split external references into HUNK_EXT.
+fn group_section_relocations<'a>(
+    segment: &HunkSegmentInput,
+    all_segments: &[HunkSegmentInput],
+    fixups: impl IntoIterator<Item = &'a OutputFixupRecord>,
+) -> Result<BTreeMap<usize, Vec<u32>>, ArtifactBuildError> {
     let mut groups = BTreeMap::<usize, Vec<u32>>::new();
     if segment.fixups.is_empty() {
         return Ok(groups);
@@ -488,7 +509,7 @@ pub(crate) fn group_relocations(
         )
     })?;
 
-    for fixup in &segment.fixups {
+    for fixup in fixups {
         if !fixup.source_section.eq_ignore_ascii_case(&segment.name) {
             return Err(ArtifactBuildError::new(
                 "format=hunk fixup source section does not match emitted segment",

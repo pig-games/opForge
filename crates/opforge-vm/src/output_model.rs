@@ -55,6 +55,7 @@ pub struct SectionState {
     pub output_fixups: Vec<OutputFixupRecord>,
     pub hunk_debug: Option<Box<HunkDebugInfo>>,
     pub object_exports: Option<Box<BTreeMap<String, u32>>>,
+    pub object_absolute_exports: Option<Box<BTreeMap<String, u32>>>,
     pub hunk_exports: Option<Box<BTreeMap<String, u32>>>,
 }
 
@@ -79,6 +80,7 @@ impl Default for SectionState {
             output_fixups: Vec::new(),
             hunk_debug: None,
             object_exports: None,
+            object_absolute_exports: None,
             hunk_exports: None,
         }
     }
@@ -196,8 +198,17 @@ impl OutputConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectImport {
+    Strict,
+    AllowAbsolute,
+    DefinedAbsolute,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct RootMetadata {
+    /// Qualified names retain the external spelling of their final component.
+    pub object_imports: BTreeMap<String, ObjectImport>,
     pub root_module_id: Option<String>,
     pub name: Option<String>,
     pub version: Option<String>,
@@ -369,6 +380,7 @@ impl HunkMemoryType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFixupKind {
     Abs32,
+    ExternalDisplacement16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,7 +466,7 @@ impl OutputFixupRecord {
 
     #[must_use]
     pub fn supports_hunk_reloc32(&self) -> bool {
-        self.compatibility.hunk_reloc32
+        self.kind == OutputFixupKind::Abs32 && self.compatibility.hunk_reloc32
     }
 
     #[must_use]

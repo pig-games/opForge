@@ -9300,7 +9300,13 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
         execute("fix.m68080.long-counter", 0x1008)
             .expect("aligned long-counter")
             .bytes,
-        [0, 9]
+        [0, 7]
+    );
+    assert_eq!(
+        execute("fix.m68080.fpu-long-counter", 0x1008)
+            .expect("aligned floating point long-counter")
+            .bytes,
+        [0, 5]
     );
     let deferred = model
         .execute_fixup_program(

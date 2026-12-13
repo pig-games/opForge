@@ -1243,7 +1243,8 @@ displacement is otherwise impossible and is repurposed as this signal.
 **Implementation:**
 
 * When the programmer writes `DBcc.L`, the encoder must:
-  1. Compute the 16-bit displacement normally.
+  1. Subtract the displacement word address (instruction address + 2)
+     from the target. Check for an even signed 16-bit result.
   2. Set bit 0 of the displacement word to 1 (OR with 1).
 * This is a **size suffix** differentiation: `.W` (default/standard) → normal
   displacement; `.L` → displacement | 1.
@@ -1449,7 +1450,9 @@ Word 2 (displacement):
 **Long-counter signal:** Same as integer DBcc.L — displacement bit 0 = 1
 signals the long-counter variant.
 
-Word 0 = `0xF249 | Dn`.
+Word 0 = `0xF248 | Dn`. Subtract the displacement word address
+(instruction address + 4) from the target and check for an even signed
+16-bit result before setting the low bit.
 
 **Implementation:**
 

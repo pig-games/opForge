@@ -18,6 +18,12 @@
 
 ## Assembly language
 
+- Use `List<Instruction>` for captured macro and segment bodies. This replaces
+  the experimental `InstructionList` spelling. The PC edition also accepts
+  final `List<byte>`, `List<word>`, `List<long>` and `List<expr>` parameters
+  in statements, macros and segments. The optional Motorola compatibility
+  module uses them for variable-length `DC.B`, `DC.W` and `DC.L` rows.
+
 - Add assembler support for the five Core 12895 development `MOVE16`
   encodings with unbanked indirect operands. Use `MOVE16.AMMX` for the
   unmasked development form and `MOV16COUNT[.WM]` for the counted forms.

@@ -499,6 +499,20 @@ expression grammar. See [B. Intel 8080, 8085, and Z80](#b-intel-8080-8085-and-z8
 
 ### 2.6 Target selection and end of source
 
+#### `.syntax` (experimental, PC)
+
+Use `.syntax mot` or `.syntax opforge` once before the first statement of
+a physical source file. Blank lines and comments may precede the header.
+Unmarked files use the build default, including files reached through an
+include. Returning to the caller restores its notation. A template body
+keeps the notation of its definition.
+
+The Motorola adapter runs only with a 68000-family CPU and `mot` notation.
+It accepts a checked subset of vasm source alongside opForge modules,
+sections and output declarations. Source notation is independent of CPU,
+package dialect and output format. For checked data lists and alignment,
+see the [Motorola migration guide](motorola-source-migration.md).
+
 #### `.cpu`
 
 The `.cpu` directive selects the active instruction set, operand rules, and any
@@ -1336,7 +1350,7 @@ Example: the macro binds and replays the last statement of a nonempty body.
 ```asm
     .cpu 6502
     .org 0
-EmitLast .macro InstructionList body
+EmitLast .macro List<Instruction> body
     .var last
     .for line in .body
         .assign last = .line
@@ -1463,7 +1477,7 @@ positional followed by named. Argument names are case-insensitive; named
 arguments may appear in any order. Each parameter can be supplied once.
 Omitted parameters with defaults take their declared values. Use `==` for
 equality in an argument expression. See [structured bodies](#63-structured-macro-bodies)
-for `InstructionList` capture.
+for `List<Instruction>` capture.
 
 ```
 EMIT .macro value, count=1, marker=0
@@ -1477,18 +1491,68 @@ EMIT .macro value, count=1, marker=0
 Both calls bind `value=42`, `count=1`, and `marker=7`, and emit the bytes
 `2A 01 07`.
 
+#### Typed list parameters
+
+Use one final `List<T>` parameter to accept a variable number of items.
+Write the type without spaces and omit the default. In a macro or segment,
+separate the type and parameter name with a space. In a statement signature
+use a colon. Type names are case-insensitive.
+
+| Parameter type | Contents | Availability |
+|---|---|---|
+| `List<byte>` | Bytes and quoted strings | PC |
+| `List<word>` | Unsigned 16-bit literals | PC |
+| `List<long>` | Unsigned 32-bit literals | PC |
+| `List<expr>` | Unevaluated expressions | PC |
+| `List<Instruction>` | Captured statements | PC and AmigaOS |
+
+`List<Instruction>` is available only in macros and segments. A data
+parameter consumes the remaining comma-separated arguments. Put a
+named list argument last. An empty item, a missing list or a list that
+contributes no elements is an error. For numeric types, compatible list
+literals in braces concatenate in order. Only `List<byte>` converts strings.
+It takes the decoded bytes without adding a terminator. Use `List<expr>`
+for symbols, arithmetic or strings that should remain individual expressions.
+
+```asm
+.statement PACK byte:tag "," List<byte>:values
+    .byte .tag, .len({.values}), .values
+.endstatement
+.macro Send(tag, List<byte> data)
+    PACK .tag, .data
+.endmacro
+Count .segment List<expr> items
+    .byte .len({.items}), .items
+.endsegment
+
+    .Send tag=9, data="text", $a0, 0
+    .Count "text", $a0, 0
+    .Send 8, {1,2}, {"A,;",{3,4}}, 5
+```
+
+The first call emits `09 06 74 65 78 74 A0 00`. The string contributes four
+bytes to the count of six. The second emits `03 74 65 78 74 A0 00` because
+it counts three expressions. The third emits `08 08 01 02 41 2C 3B 03 04 05`.
+The comma and semicolon inside the string are data.
+
+A data list occupies one parameter slot. Use `.values` to substitute the
+comma-separated items into a directive or another call. Wrap the substitution
+in braces to form a list expression for `.len({.values})`, `{.values}[0]`
+or `.for item in {.values}`. A captured instruction list already represents
+a structured value. Use `.len(.children)` and `.splice .children` directly.
+
 ### 6.3 Structured macro bodies
 
 An ordinary macro body is the source in the definition that expands when
 the macro is called. A **structured body** is separate source passed at the
-call site as an `InstructionList` argument. It is captured as an ordered list
+call site as a `List<Instruction>` argument. It is captured as an ordered list
 of statement nodes, not immediately expanded or emitted. The macro can
 inspect or iterate the list and use `.splice` to replay captured statements.
 
 #### Capture a body
 
 Declare the capture as a final parameter, for example
-`InstructionList children`, without a default. It takes the rest of the
+`List<Instruction> children`, without a default. It takes the rest of the
 call, after any scalar arguments. One inline instruction forms a
 one-element list and keeps its operand commas. A named argument such as
 `children=.block`, closed by `.bend`, captures zero or more statements.
@@ -1498,7 +1562,7 @@ Blank and comment-only lines do not count as elements.
 ```asm
 .cpu 68000
 .org 0
-EMIT .macro InstructionList children
+EMIT .macro List<Instruction> children
     .let pending = .children
     .word .len(.pending)
     .for child in .pending
@@ -1595,7 +1659,7 @@ Toolbar .macro value
     .byte .value
 .endmacro
 
-Pane .macro InstructionList children
+Pane .macro List<Instruction> children
     .var toolbar
     .for child in .children
         .match .child.mnemonic
@@ -1631,7 +1695,7 @@ distinguish an empty list from a nonempty one. A [length condition](#len) in
 ```asm
     .cpu 6502
     .org 0
-EmitNonempty .macro InstructionList body
+EmitNonempty .macro List<Instruction> body
     .guard .len(.body) > 0
         .error "EmitNonempty requires a nonempty body"
     .endguard
@@ -1734,8 +1798,15 @@ Capture types (built-in):
 - `long` matches a single token that is either a numeric literal in
   `-2147483648..=4294967295` or an identifier/register. Quoted strings do not match
   `long`.
-- Capture matching is single-token only. Multi-token expressions such as `label+4` or
+- Scalar capture matching is single-token only. Multi-token expressions such as `label+4` or
   `1<<24` do not match `long` captures.
+
+On PC, a [typed data list](#typed-list-parameters) can occupy the last
+capture, as in `.statement Words List<word>:values`. Prefix parameters must
+be scalar captures separated by literal `","` atoms, including the comma
+before the list. Use a distinct keyword for a list statement. The prototype
+rejects calls with competing overloads. List statements require a complete
+keyword and support no adjacency boundaries.
 
 Reference example: [examples/statement_expansion.asm](../examples/opcore/statement_expansion.asm)
 
@@ -2106,7 +2177,7 @@ literal packing has narrower limits than the **PC edition**.
   from [`-M` and the CLI configuration](#91-command-line-options). The
   same roots apply to transitive imports. Duplicate roots are scanned once.
 - Each search root is scanned recursively for module source files.
-- Extensions: fixed to `.asm` and `.inc`.
+- Both editions scan `.s`, `.i`, `.asm` and `.inc` for modules.
 - Module id matching is **case-insensitive**.
 - Explicit `.module` declarations define module identity; the filename stem is
   used only when a file contains no explicit module declaration.
@@ -2925,15 +2996,15 @@ Inputs:
   Do not mix the two forms. Omitted input or `.` selects the current
   folder. A file input uses its stem as the default output base; a folder
   input uses the folder name.
-    - **PC edition**: `-i` is repeatable. A direct file input defaults to
-      `.asm`; a folder must contain exactly one eligible `main.asm` or
-      `main.inc` at its top level by default. Names and extensions are
-      matched case-insensitively.
-    - **AmigaOS**: accepts one input. An explicit file must have an `.asm`
-      extension; a folder selects `main.asm`.
+    - Both editions accept `.s` and `.asm` and select a single `main.s` or
+      `main.asm` in a folder. Matching is case-insensitive. Try `.s` and
+      `.i` for new projects on systems with short filenames.
+    - On PC, `-i` is repeatable. A folder also accepts `main.i` and
+      `main.inc`. Keep exactly one eligible entry at the top level.
+    - AmigaOS accepts one input.
 - `--input-asm-ext <EXT>`, `--input-inc-ext <EXT>` (**PC edition**):
   set the accepted assembly and include extension lists, respectively.
-  The options are repeatable; defaults are `asm` and `inc` when the
+  The options are repeatable. Defaults are `s, asm` and `i, inc` when the
   respective list is not set. A direct file uses the assembly list;
   folder entry selection accepts either list. These options do not
   change which extensions are scanned for modules.
@@ -2979,6 +3050,13 @@ Other options:
   root source-file inputs include linked module files.
 - `--fmt-stdout`: format exactly one input file and write the result to stdout.
 - `--fmt-config <FILE>`: formatter config file path (requires a formatter mode flag).
+- `--syntax mot|opforge` (PC) sets the build default for source notation.
+  A file's [`.syntax` header](#syntax-experimental-pc) takes priority,
+  followed by this option, `OPFORGE_SYNTAX` and the built-in `opforge`.
+- `--no-env` (PC) skips opForge configuration variables and their validation.
+  It leaves explicit options, source directives and the operating system
+  environment intact. Normally `--cpu` overrides `OPFORGE_CPU`, and `-D`
+  overrides matching names in comma-separated `OPFORGE_DEFINES`.
 - `--cpu <ID>`: select the initial CPU before source parsing (`.cpu` in source
   can still override later). It uses the same case-insensitive canonical names
   and registered aliases as `.cpu`; for example, `6502` resolves to `m6502`.
@@ -3200,7 +3278,7 @@ Placement diagnostics include:
 ### A.1 Directives
 
 - **Scopes and targets:** [`.block`](#block-endblock-bend), [`.endblock`](#block-endblock-bend), [`.bend`](#block-endblock-bend), [`.namespace`](#namespace-endnamespace-endn),<br>
-  [`.endnamespace`](#namespace-endnamespace-endn), [`.endn`](#namespace-endnamespace-endn), [`.cpu`](#cpu), [`.end`](#end)
+  [`.endnamespace`](#namespace-endnamespace-endn), [`.endn`](#namespace-endnamespace-endn), [`.cpu`](#cpu), [`.syntax`](#syntax-experimental-pc), [`.end`](#end)
 - **Symbols and types:** [`.const`](#const-var-set), [`.var`](#const-var-set), [`.set`](#const-var-set), [`.struct`](#struct-endstruct), [`.endstruct`](#struct-endstruct)
 - **Address and data:** [`.org`](#org), [`.align`](#align), [`.byte`](#byte-db-dcb), [`.db`](#byte-db-dcb), [`dc.b`](#byte-db-dcb), [`.word`](#word-dw-dcw), [`.dw`](#word-dw-dcw), [`dc.w`](#word-dw-dcw),<br>
   [`.long`](#long-dcl), [`dc.l`](#long-dcl), [`.emit`](#emit)
@@ -4190,7 +4268,6 @@ leading hyphens; directives without their leading dot.
 - [`--infile`](#91-command-line-options)
 - [`--input-asm-ext`](#91-command-line-options)
 - [`--input-inc-ext`](#91-command-line-options)
-- [InstructionList](#63-structured-macro-bodies)
 - [integer literals](#31-integer-literals-and-bases)
 - [Intel HEX](#84-flat-images-load-addresses-maps-and-listings)
 - [`.isset`](#isset)
@@ -4213,6 +4290,8 @@ leading hyphens; directives without their leading dot.
 - [link subcommand](#static-hunk-archives-and-linking)
 - [`.linklib`](#linklib)
 - [`--list`](#91-command-line-options)
+- [`List<T>` parameters](#typed-list-parameters)
+- [`List<Instruction>`](#63-structured-macro-bodies)
 - [`.list (metadata)`](#list-metaoutputlist)
 - [listing](#84-flat-images-load-addresses-maps-and-listings)
 - [lists](#35-ranges-lists-and-compile-time-builtins)
@@ -4252,6 +4331,7 @@ leading hyphens; directives without their leading dot.
 
 - [`.name`](#name-metaname-metaoutputname)
 - [`.namespace`](#namespace-endnamespace-endn)
+- [`--no-env`](#91-command-line-options)
 - [`--no-error`](#94-diagnostics-and-exit-status)
 - [`--no-warn`](#94-diagnostics-and-exit-status)
 - [`.null`](#null)
@@ -4339,6 +4419,8 @@ leading hyphens; directives without their leading dot.
 - [structs](#36-struct-definitions-and-size-queries)
 - [structured bodies](#63-structured-macro-bodies)
 - [substitution](#62-parameters-substitution-and-name-lookup)
+- [`.syntax`](#syntax-experimental-pc)
+- [`--syntax`](#91-command-line-options)
 
 ### T
 

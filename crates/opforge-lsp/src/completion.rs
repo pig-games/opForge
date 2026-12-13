@@ -273,14 +273,16 @@ mod tests {
     #[test]
     fn documented_directives_complete_with_exact_replacement_edits() {
         let manual = include_str!("../../../documentation/opForge-reference-manual.md");
-        let inventory = manual
-            .split("### 7.1 Directives\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .nth(1)
-            .unwrap();
-        for directive in inventory.split_whitespace().chain([
+        let (_, appendix) = manual.split_once("### A.1 Directives\n").unwrap();
+        let (inventory, _) = appendix.split_once("### A.2 ").unwrap();
+        let directives = inventory
+            .split("[`")
+            .skip(1)
+            .map(|link| link.split_once("`](#").unwrap().0)
+            .collect::<Vec<_>>();
+        for required in [
+            ".syntax",
+            ".statement",
             ".let",
             ".assign",
             ".iflet",
@@ -290,15 +292,19 @@ mod tests {
             ".endguard",
             ".error",
             ".linklib",
-        ]) {
-            // Target names are user-defined, not literal directive vocabulary.
-            if directive.contains('<') {
-                continue;
-            }
-            let cpu = if directive == ".assume" {
-                "65816"
-            } else {
-                "68000"
+        ] {
+            assert!(
+                directives.contains(&required),
+                "missing directive in manual: {required}"
+            );
+        }
+        for directive in directives {
+            let cpu = match directive {
+                ".assume" | ".al" | ".as" | ".xl" | ".xs" | ".databank" | ".dbank" | ".dpage" => {
+                    "65816"
+                }
+                ".apollo" => "68080",
+                _ => "68000",
             };
             let prefix = &directive[..directive.len() - 1];
             let items = complete(prefix, cpu);
@@ -322,6 +328,9 @@ mod tests {
 
     #[test]
     fn runtime_directives_and_mnemonics_follow_cpu_context() {
+        assert!(!complete("dc.", "6502")
+            .iter()
+            .any(|item| item["label"] == "dc.b"));
         assert!(complete(".assum", "65816")
             .iter()
             .any(|item| item["label"] == ".assume"));

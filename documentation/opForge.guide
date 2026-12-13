@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 2c44abdd2c42b14b35a5d105dc074d3051c63239b0bac760075727d7afe2c4a0
+@remark Markdown SHA-256 4098c23fefc5acc035a82aa15223f0df0f437aa54be51c1b7825056d181e0480
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -689,17 +689,38 @@ expression grammar. See @{"B. Intel 8080, 8085, and Z80" link b-intel-8080-8085-
 @node 26-target-selection-and-end-of "2.6 Target selection and end of source"
 @toc MAIN
 @prev 25-operand-notation
-@next cpu
+@next syntax-experimental-pc
 @{b}2.6 Target selection and end of source@{ub}
 @{"Up" link 2-reading-and-writing-source}  @{"Contents" link MAIN}
 
+  @{".syntax (experimental, PC)" link syntax-experimental-pc}
   @{".cpu" link cpu}
   @{".end" link end}
 @endnode
 
-@node cpu ".cpu"
+@node syntax-experimental-pc ".syntax (experimental, PC)"
 @toc MAIN
 @prev 26-target-selection-and-end-of
+@next cpu
+@{b}.syntax (experimental, PC)@{ub}
+@{"Up" link 26-target-selection-and-end-of}  @{"Contents" link MAIN}
+
+Use .syntax mot or .syntax opforge once before the first statement of a
+physical source file. Blank lines and comments may precede the header.
+Unmarked files use the build default, including files reached through an
+include. Returning to the caller restores its notation. A template body
+keeps the notation of its definition.
+
+The Motorola adapter runs only with a 68000-family CPU and mot notation.
+It accepts a checked subset of vasm source alongside opForge modules,
+sections and output declarations. Source notation is independent of CPU,
+package dialect and output format. For checked data lists and alignment,
+see the Motorola migration guide (motorola-source-migration.md).
+@endnode
+
+@node cpu ".cpu"
+@toc MAIN
+@prev syntax-experimental-pc
 @next end
 @{b}.cpu@{ub}
 @{"Up" link 26-target-selection-and-end-of}  @{"Contents" link MAIN}
@@ -1954,7 +1975,7 @@ body.
 
       .cpu 6502
       .org 0
-  EmitLast .macro InstructionList body
+  EmitLast .macro List<Instruction> body
       .var last
       .for line in .body
           .assign last = .line
@@ -2073,6 +2094,7 @@ Equivalent directive-first definition (.ends is an alias for .endsegment):
 
   @{"Parameter references in the body" link parameter-references-in-the-bo}
   @{"Arguments at the call site" link arguments-at-the-call-site}
+  @{"Typed list parameters" link typed-list-parameters}
 @endnode
 
 @node parameter-references-in-the-bo "Parameter references in the body"
@@ -2114,7 +2136,7 @@ The expanded name uses ordinary macro scope lookup and import visibility.
 @node arguments-at-the-call-site "Arguments at the call site"
 @toc MAIN
 @prev parameter-references-in-the-bo
-@next 63-structured-macro-bodies
+@next typed-list-parameters
 @{b}Arguments at the call site@{ub}
 @{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
 
@@ -2124,7 +2146,7 @@ positional followed by named. Argument names are case-insensitive; named
 arguments may appear in any order. Each parameter can be supplied once.
 Omitted parameters with defaults take their declared values. Use == for
 equality in an argument expression. See @{"structured bodies" link 63-structured-macro-bodies} for
-InstructionList capture.
+List<Instruction> capture.
 
   EMIT .macro value, count=1, marker=0
       .byte .value, .count, .marker
@@ -2137,16 +2159,71 @@ Both calls bind value=42, count=1, and marker=7, and emit the bytes 2A 01
 07.
 @endnode
 
-@node 63-structured-macro-bodies "6.3 Structured macro bodies"
+@node typed-list-parameters "Typed list parameters"
 @toc MAIN
 @prev arguments-at-the-call-site
+@next 63-structured-macro-bodies
+@{b}Typed list parameters@{ub}
+@{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
+
+Use one final List<T> parameter to accept a variable number of items.
+Write the type without spaces and omit the default. In a macro or segment,
+separate the type and parameter name with a space. In a statement
+signature use a colon. Type names are case-insensitive.
+
+Parameter type     Contents                  Availability
+-----------------  ------------------------  --------------
+List<byte>         Bytes and quoted strings  PC
+List<word>         Unsigned 16-bit literals  PC
+List<long>         Unsigned 32-bit literals  PC
+List<expr>         Unevaluated expressions   PC
+List<Instruction>  Captured statements       PC and AmigaOS
+
+List<Instruction> is available only in macros and segments. A data
+parameter consumes the remaining comma-separated arguments. Put a named
+list argument last. An empty item, a missing list or a list that
+contributes no elements is an error. For numeric types, compatible list
+literals in braces concatenate in order. Only List<byte> converts strings.
+It takes the decoded bytes without adding a terminator. Use List<expr> for
+symbols, arithmetic or strings that should remain individual expressions.
+
+  .statement PACK byte:tag "," List<byte>:values
+      .byte .tag, .len({.values}), .values
+  .endstatement
+  .macro Send(tag, List<byte> data)
+      PACK .tag, .data
+  .endmacro
+  Count .segment List<expr> items
+      .byte .len({.items}), .items
+  .endsegment
+
+      .Send tag=9, data="text", $a0, 0
+      .Count "text", $a0, 0
+      .Send 8, {1,2}, {"A,;",{3,4}}, 5
+
+The first call emits 09 06 74 65 78 74 A0 00. The string contributes four
+bytes to the count of six. The second emits 03 74 65 78 74 A0 00 because
+it counts three expressions. The third emits 08 08 01 02 41 2C 3B 03 04
+05. The comma and semicolon inside the string are data.
+
+A data list occupies one parameter slot. Use .values to substitute the
+comma-separated items into a directive or another call. Wrap the
+substitution in braces to form a list expression for .len({.values}),
+{.values}[0] or .for item in {.values}. A captured instruction list
+already represents a structured value. Use .len(.children) and .splice
+.children directly.
+@endnode
+
+@node 63-structured-macro-bodies "6.3 Structured macro bodies"
+@toc MAIN
+@prev typed-list-parameters
 @next capture-a-body
 @{b}6.3 Structured macro bodies@{ub}
 @{"Up" link 6-extending-the-language}  @{"Contents" link MAIN}
 
 An ordinary macro body is the source in the definition that expands when
 the macro is called. A @{b}structured body@{ub} is separate source passed at the
-call site as an InstructionList argument. It is captured as an ordered
+call site as a List<Instruction> argument. It is captured as an ordered
 list of statement nodes, not immediately expanded or emitted. The macro
 can inspect or iterate the list and use .splice to replay captured
 statements.
@@ -2163,7 +2240,7 @@ statements.
 @{b}Capture a body@{ub}
 @{"Up" link 63-structured-macro-bodies}  @{"Contents" link MAIN}
 
-Declare the capture as a final parameter, for example InstructionList
+Declare the capture as a final parameter, for example List<Instruction>
 children, without a default. It takes the rest of the call, after any
 scalar arguments. One inline instruction forms a one-element list and
 keeps its operand commas. A named argument such as children=.block, closed
@@ -2173,7 +2250,7 @@ lines do not count as elements.
 
   .cpu 68000
   .org 0
-  EMIT .macro InstructionList children
+  EMIT .macro List<Instruction> children
       .let pending = .children
       .word .len(.pending)
       .for child in .pending
@@ -2324,7 +2401,7 @@ binding replays the original capture in caller scope.
       .byte .value
   .endmacro
 
-  Pane .macro InstructionList children
+  Pane .macro List<Instruction> children
       .var toolbar
       .for child in .children
           .match .child.mnemonic
@@ -2364,7 +2441,7 @@ not distinguish an empty list from a nonempty one. A @{"length condition" link l
 
       .cpu 6502
       .org 0
-  EmitNonempty .macro InstructionList body
+  EmitNonempty .macro List<Instruction> body
       .guard .len(.body) > 0
           .error "EmitNonempty requires a nonempty body"
       .endguard
@@ -2493,8 +2570,15 @@ Capture types (built-in):
 - long matches a single token that is either a numeric literal in
   -2147483648..=4294967295 or an identifier/register. Quoted strings do
   not match long.
-- Capture matching is single-token only. Multi-token expressions such as
-  label+4 or 1<<24 do not match long captures.
+- Scalar capture matching is single-token only. Multi-token expressions
+  such as label+4 or 1<<24 do not match long captures.
+
+On PC, a @{"typed data list" link typed-list-parameters} can occupy the last capture, as in .statement
+Words List<word>:values. Prefix parameters must be scalar captures
+separated by literal "," atoms, including the comma before the list. Use a
+distinct keyword for a list statement. The prototype rejects calls with
+competing overloads. List statements require a complete keyword and
+support no adjacency boundaries.
 
 Reference example: examples/statement_expansion.asm
 (../examples/opcore/statement_expansion.asm)
@@ -3022,7 +3106,7 @@ packing has narrower limits than the @{b}PC edition@{ub}.
   from @{"-M and the CLI configuration" link 91-command-line-options}. The same roots apply to transitive
   imports. Duplicate roots are scanned once.
 - Each search root is scanned recursively for module source files.
-- Extensions: fixed to .asm and .inc.
+- Both editions scan .s, .i, .asm and .inc for modules.
 - Module id matching is @{b}case-insensitive@{ub}.
 - Explicit .module declarations define module identity; the filename stem
   is used only when a file contains no explicit module declaration.
@@ -4070,16 +4154,16 @@ Inputs:
   not mix the two forms. Omitted input or . selects the current folder. A
   file input uses its stem as the default output base; a folder input uses
   the folder name.
-  - @{b}PC edition@{ub}: -i is repeatable. A direct file input defaults to .asm; a
-    folder must contain exactly one eligible main.asm or main.inc at its
-    top level by default. Names and extensions are matched
-    case-insensitively.
-  - @{b}AmigaOS@{ub}: accepts one input. An explicit file must have an .asm
-    extension; a folder selects main.asm.
+  - Both editions accept .s and .asm and select a single main.s or
+    main.asm in a folder. Matching is case-insensitive. Try .s and .i for
+    new projects on systems with short filenames.
+  - On PC, -i is repeatable. A folder also accepts main.i and main.inc.
+    Keep exactly one eligible entry at the top level.
+  - AmigaOS accepts one input.
 - --input-asm-ext <EXT>, --input-inc-ext <EXT> (@{b}PC edition@{ub}): set the
   accepted assembly and include extension lists, respectively. The options
-  are repeatable; defaults are asm and inc when the respective list is not
-  set. A direct file uses the assembly list; folder entry selection
+  are repeatable. Defaults are s, asm and i, inc when the respective list
+  is not set. A direct file uses the assembly list; folder entry selection
   accepts either list. These options do not change which extensions are
   scanned for modules.
 - -I, --include-path <DIR>: adds an include search root (repeatable). See
@@ -4132,6 +4216,14 @@ Other options:
   stdout.
 - --fmt-config <FILE>: formatter config file path (requires a formatter
   mode flag).
+- --syntax mot|opforge (PC) sets the build default for source notation. A
+  file's @{".syntax header" link syntax-experimental-pc} takes priority, followed by this option,
+  OPFORGE_SYNTAX and the built-in opforge.
+- --no-env (PC) skips opForge configuration variables and their
+  validation. It leaves explicit options, source directives and the
+  operating system environment intact. Normally --cpu overrides
+  OPFORGE_CPU, and -D overrides matching names in comma-separated
+  OPFORGE_DEFINES.
 - --cpu <ID>: select the initial CPU before source parsing (.cpu in source
   can still override later). It uses the same case-insensitive canonical
   names and registered aliases as .cpu; for example, 6502 resolves to
@@ -4401,7 +4493,7 @@ Placement diagnostics include:
 @{"Up" link a-quick-reference}  @{"Contents" link MAIN}
 
 - @{b}Scopes and targets:@{ub} @{".block" link block-endblock-bend}, @{".endblock" link block-endblock-bend}, @{".bend" link block-endblock-bend}, @{".namespace" link namespace-endnamespace-endn},
-  @{".endnamespace" link namespace-endnamespace-endn}, @{".endn" link namespace-endnamespace-endn}, @{".cpu" link cpu}, @{".end" link end}
+  @{".endnamespace" link namespace-endnamespace-endn}, @{".endn" link namespace-endnamespace-endn}, @{".cpu" link cpu}, @{".syntax" link syntax-experimental-pc}, @{".end" link end}
 - @{b}Symbols and types:@{ub} @{".const" link const-var-set}, @{".var" link const-var-set}, @{".set" link const-var-set}, @{".struct" link struct-endstruct}, @{".endstruct" link struct-endstruct}
 - @{b}Address and data:@{ub} @{".org" link org}, @{".align" link align}, @{".byte" link byte-db-dcb}, @{".db" link byte-db-dcb}, @{"dc.b" link byte-db-dcb}, @{".word" link word-dw-dcw},
   @{".dw" link word-dw-dcw}, @{"dc.w" link word-dw-dcw},
@@ -5807,7 +5899,6 @@ their leading hyphens; directives without their leading dot.
 - @{"--infile" link 91-command-line-options}
 - @{"--input-asm-ext" link 91-command-line-options}
 - @{"--input-inc-ext" link 91-command-line-options}
-- @{"InstructionList" link 63-structured-macro-bodies}
 - @{"integer literals" link 31-integer-literals-and-bases}
 - @{"Intel HEX" link 84-flat-images-load-addresses-}
 - @{".isset" link isset}
@@ -5835,6 +5926,8 @@ their leading hyphens; directives without their leading dot.
 - @{"link subcommand" link static-hunk-archives-and-linki}
 - @{".linklib" link linklib}
 - @{"--list" link 91-command-line-options}
+- @{"List<T> parameters" link typed-list-parameters}
+- @{"List<Instruction>" link 63-structured-macro-bodies}
 - @{".list (metadata)" link list-metaoutputlist}
 - @{"listing" link 84-flat-images-load-addresses-}
 - @{"lists" link 35-ranges-lists-and-compile-ti}
@@ -5886,6 +5979,7 @@ their leading hyphens; directives without their leading dot.
 
 - @{".name" link name-metaname-metaoutputname}
 - @{".namespace" link namespace-endnamespace-endn}
+- @{"--no-env" link 91-command-line-options}
 - @{"--no-error" link 94-diagnostics-and-exit-status}
 - @{"--no-warn" link 94-diagnostics-and-exit-status}
 - @{".null" link null}
@@ -6003,6 +6097,8 @@ their leading hyphens; directives without their leading dot.
 - @{"structs" link 36-struct-definitions-and-size}
 - @{"structured bodies" link 63-structured-macro-bodies}
 - @{"substitution" link 62-parameters-substitution-and}
+- @{".syntax" link syntax-experimental-pc}
+- @{"--syntax" link 91-command-line-options}
 @endnode
 
 @node t "T"

@@ -270,7 +270,7 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies seven
+The optional [compat.mot module](../support/compat/mot.i) supplies eight
 ordinary opForge `.statement` definitions. Use it when you want to keep
 supported legacy calls in a PC build. Add `support/compat` to the module
 search path and import just the names you need in the calling module.
@@ -300,15 +300,42 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 |---|---|---|
 | `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
 | `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
-| `DC.W $4e7a,$1809` | `.word $4e7a, $1809` | One or two unsigned 16-bit literals, even address. |
-| `DC.L $89abcdef` | `.long $89abcdef` | One or two unsigned 32-bit literals, even address. |
+| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Unsigned bytes and printable ASCII strings. Also available without the import, subject to the label rules below. |
+| `DC.W $4e7a, $1809, 0` | `.word $4e7a, $1809, 0` | One or more unsigned 16-bit literals, even address. |
+| `DC.L $89abcdef` | `.long $89abcdef` | One or more unsigned 32-bit literals, even address. |
 | `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
 | `DCB.W 2,$abcd` | `.fill word, 2, $abcd` | Unsigned 16-bit value, even address. |
 | `DCB.L 2,$fedcba98` | `.fill long, 2, $fedcba98` | Unsigned 32-bit value, even address. |
 
-Use unsigned decimal or dollar-hex literals for data and counts. Keep commas
-free of surrounding spaces. Each `DCB` takes a count from 1 through 65535 and
-an explicit value. Only `EVEN` also works without importing the module.
+Use unsigned decimal or dollar-hex literals for data and counts. In `DC`
+lists, spaces and tabs may follow a comma. Keep whitespace **before** commas
+out of the operand field. The pinned vasm reads only the first word of
+`DC.W 1 ,2,3` by default and all three with `-spaces`. For `DCB`, keep the
+comma tight on both sides. Each `DCB` takes a count from 1 through 65535 and
+an explicit value.
+
+### How initializer lists work
+
+The PC module uses one [typed list parameter](opForge-reference-manual.md#typed-list-parameters)
+per data statement. A table with sixteen words uses the same definition as a
+single word. The 68000 adapter checks the original operands before expansion.
+The module checks the address once at the beginning of a word or long row.
+
+```asm
+    .statement DC.B List<byte>:values
+        .byte .values
+    .endstatement
+```
+
+For `DC.B "text", $a0, 0`, the binder concatenates the four bytes of
+`"text"` with two single bytes. This produces `74 65 78 74 a0 00`. Only the
+explicit zero terminates the string. **Expand statement in place** shows
+the flattened bytes. A spelling-only conversion to `.byte` keeps the
+quoted string and spacing. General opForge templates can concatenate
+braced lists too. The Motorola adapter still rejects braces, arithmetic,
+escapes, symbols and width overflow in these rows.
+
+### Layout and labels
 
 At offset 2, `CNOP 0,4` produces `4e 71` with the pinned vasm defaults and
 `00 00` with `-devpac`. At offset 3 both emit one zero. The statement rejects
@@ -316,7 +343,11 @@ the first case and accepts the second. An address check that fails during
 assembly points to the `.error` in `mot.i`. After expansion it points into
 the calling file.
 
-Indent calls and keep labels on separate lines. For example, at offset
+For `DC.B`, use a colon label or indent the call. With the supplied
+`DC.B` import, a simple column-one name may also precede one quoted string
+immediately followed by `,0`, as in `INTName dc.b 'intuition.library',0`.
+The Python scanner leaves colonless labels for review. Keep labels on
+separate lines for the remaining statements. For example, at offset
 1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
 `.fill` would bind it to 1. The adapter rejects the call even through a
 wildcard import, a renamed item or a qualified name.
@@ -333,7 +364,7 @@ while the file still uses `mot` and the import is active.
 | Input | Treatment |
 |---|---|
 | Indented `INCLUDE "gfx/data.i"` | Local to the physical source directory. Use ASCII letters, digits, dot, underscore, hyphen and slash. No empty, `.` or `..` components, escapes, assigns or search-path fallback. Rewrites to `.include`. |
-| Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. No whitespace between items. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
+| Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. Spaces or tabs may follow commas. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
 | `msg: DC.B "A,B;C * D",0,'x;*'` | Single or double quotes enclosing nonempty printable ASCII, without backslashes or embedded matching quotes. Spaces, commas, semicolons and stars inside the quotes are data. Preserves the entire operand list. |
 | Indented `EVEN` | No label or operands. Emits one zero byte at an odd address and nothing at an even address. Rewrites to `.fill byte, $ & 1, 0`. |
 | `* Title` or `*****` in column one | Replace only the first star with `;`. Accept a line of stars or a star followed by horizontal whitespace and text. Leave origin-like `* =` and `*=` forms for review. |
@@ -406,6 +437,14 @@ Omit `XDEF` in the scratch copies only. Keep the star banners.
   six trailing comment markers to semicolons, give the dot-local loop a
   unique ordinary name at definition and use, then select `bcs.s`.
   The result matched all 26 bytes, with entry at 0 and loop at 16.
+
+The [TakeOver source](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/ApolloTakeOver.s#L44)
+also supplies the named string above. In isolation, a leading byte puts
+`INTName` at 1 and the next label at 19 with either assembler. The remaining
+directives need other stages. `INCLUDE` must resolve a physical source and
+its header before statement expansion. The SDK paths need the original
+search rules. `XDEF` and `XREF` require linkable symbol records, which a
+source statement cannot provide.
 
 In each case the unsized opForge branch produced two extra bytes. Never infer a
 short displacement from the mnemonic alone. Both originals also assembled with
@@ -480,7 +519,7 @@ changes size later, the padding still follows the current address. A bare
 
 This first version requires a file-backed document that checks successfully
 as a root and imports the supplied library directly. Item aliases, wildcard
-imports and qualified calls are supported. Inactive calls, labels, invalid
+imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. Each action replaces one direct call. For a guarded
@@ -511,7 +550,12 @@ The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
 [FS-UAE cases](../crates/opforge-asm/src/tests/compact_cli_input.rs) checked
 file and directory input, exact bytes and rejection of ambiguous roots.
 **Motorola source notation and its environment defaults remain PC-only.**
-The following is the proposed native implementation.
+The `List<Instruction>` spelling for macro and segment bodies uses the
+existing native structured capture path. Focused FS-UAE runs checked 46
+descriptor cases and 12 capture and replay cases. Data-list binding and
+the `compat.mot` module still require native implementation. The next
+step is to bind a variable-length tail as a single checked capture, keeping
+the original call available to the family validator.
 
 Reuse `support/compat/mot.i` through the native module and statement processor.
 Preserve the original and imported names, verify the supplied module and run
@@ -554,7 +598,10 @@ The checker also runs the [module example](#using-the-compatibility-module)
 against the same body without opForge module declarations in vasm.
 The guarded data fixture emits `01 00 03 00 12 34 89 ab cd ef ab cd ab cd
 fe dc ba 98 fe dc ba 98 02` with `table=4`, `copies=10` and `after=22`.
-A paired word and long fixture checks `after=12` and the two-value overloads.
+A paired word and long fixture checks `after=12`. The longer list fixture
+starts with the six-byte string example, then sixteen words at `words=6`
+and three longs, giving `after=50`. The named string check verifies
+`INTName=1` and `after=19`.
 
 The [fixture](../crates/opforge-cli/tests/mot/main.asm) contributes two initial
 bytes, one middle byte, one leaf byte and two final bytes. Expect

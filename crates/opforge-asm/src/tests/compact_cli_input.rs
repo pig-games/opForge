@@ -19,6 +19,12 @@ const SEARCH_TREE: Tree = &[
     ("includes space/root.inc", b".byte $fe\n"),
     ("includes space/explicit.inc", b".byte $33\n"),
 ];
+const SHORT_TREE: Tree = &[
+    ("short/main.s", b".module main\n.cpu 68020\n.use first\n.use second\n.include \"data.i\"\n.byte first.A,second.B\n.endmodule\n"),
+    ("short/first.S", b".module first\n.cpu 68020\n.pub\nA = 17\n.endmodule\n"),
+    ("short/second.I", b".module second\n.cpu 68020\n.pub\nB = 34\n.endmodule\n"),
+    ("short/data.i", b".byte 5\n"),
+];
 const MODULE_TREE: Tree = &[
     ("entry.asm", b".module main\n.cpu 68020\n.use remote as r\n.org $1000\n moveq #r.value,d0\n rts\n.endmodule\n.end\n"),
     ("modules/remote.asm", b".module remote\n.cpu 68020\n.pub\nvalue = 42\n.endmodule\n"),
@@ -54,6 +60,32 @@ struct InputCase {
 }
 
 const INPUT_CASES: &[InputCase] = &[
+    InputCase {
+        name: "short-source-file",
+        tree: SHORT_TREE,
+        entry: "short/main.s",
+        include_roots: &[],
+        module_roots: &[],
+        command: "--cpu 68020 Work:short/main.s --bin",
+        hunk: false,
+        binary_bytes: Some(&[5, 17, 34]),
+        expected_path: "Work/main.bin",
+        omitted_filename: true,
+        output_name: None,
+    },
+    InputCase {
+        name: "short-source-folder",
+        tree: SHORT_TREE,
+        entry: "short",
+        include_roots: &[],
+        module_roots: &[],
+        command: "--cpu 68020 Work:short --bin",
+        hunk: false,
+        binary_bytes: Some(&[5, 17, 34]),
+        expected_path: "Work/short.bin",
+        omitted_filename: true,
+        output_name: None,
+    },
     InputCase {
         name: "directory-default-roots-only",
         tree: ROOT_DEFAULT_TREE,
@@ -698,6 +730,19 @@ fn compact_cli_input_defaults_and_argument_integration() {
         OpforgeNativeCliProof::ExpectedFailureContaining(
             "opforge: initial target requires --cpu or --runtime-package",
         ),
+        20,
+    );
+    let ambiguous =
+        ["collision/main.asm", "collision/main.s"].map(|relative_path| OpforgeNativeCliGuestFile {
+            relative_path,
+            bytes: CURRENT_TREE[0].1,
+        });
+    run(
+        "ambiguous-source-folder",
+        CURRENT_TREE[0].1,
+        "--cpu 68020 Work:collision --bin Work:output.bin",
+        &ambiguous,
+        OpforgeNativeCliProof::ExpectedFailureContaining("opforge: invalid input"),
         20,
     );
     let invalid_files = [OpforgeNativeCliGuestFile {

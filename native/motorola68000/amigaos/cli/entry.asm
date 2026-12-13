@@ -210,7 +210,7 @@ DosName
 EmptyArgs	.byte 0
 DefaultRoot	.byte "PROGDIR:cpu-support", 0
 UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
-	.byte "  -i, --infile FILE     Input (directory selects main.asm; default .)", 10
+	.byte "  -i, --infile FILE     Input (directory selects main.s or main.asm)", 10
 	.byte "      --cpu CPU         Optional initial target; otherwise root .cpu or default", 10
 	.byte "      --runtime-package FILE  Explicit BS53 runtime package", 10
 	.byte "      --incremental-dir DIR  Module cache directory (default build/ofm)", 10
@@ -236,7 +236,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
 VersionText	.byte "opForge native 1.0.0-beta.1 | BS53", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
-InputError	.byte "opforge: invalid input; expected readable .asm file or directory with main.asm (bounded paths)", 10, 0
+InputError	.byte "opforge: invalid input; expected .s or .asm file or directory with exactly one main.s or main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0
 .ifdef OPFORGE_LINK_OPFORGE_LIBRARY
 EngineError	.byte "opforge: cannot open a compatible opforge.library in LIBS:", 10, 0

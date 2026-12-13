@@ -668,11 +668,22 @@ length
 	bhi.w no
 	bra.w length
 end
+	cmpi.w #2, d0
+	bls.w no
+	; A1 is just beyond the terminator.
+	cmpi.b #'.', -3(a1)
+	bne.w longName
+	move.b -2(a1), d1
+	bsr.w foldAscii
+	cmpi.b #'s', d1
+	beq.w yes
+	cmpi.b #'i', d1
+	beq.w yes
+	bra.w no
+longName
 	cmpi.w #4, d0
 	blo.w no
-	movea.l a0, a1
-	adda.w d0, a1
-	suba.w #4, a1
+	subq.l #5, a1
 	cmpi.b #'.', (a1)+
 	bne.w no
 	moveq #0, d1

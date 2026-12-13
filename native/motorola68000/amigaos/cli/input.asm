@@ -12,11 +12,15 @@ CAPACITY = 2
 	.pub
 ; Resolve State.Input in place. A0=args.State, A6=dos.library.
 ; A1=256-byte root directory buffer, also inserted before explicit include roots.
-; Directory input selects main.asm. D0/CCR=status; other registers preserved.
+; Directory input requires one main.s or main.asm. D0/CCR=status; other registers preserved.
 ; Owns one temporary lock and FIB; all return paths release them.
 resolve	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	suba.w #dos.FIB_BYTES, sp
+	suba.w #dos.FIB_BYTES+dos.FIB_ALIGNMENT, sp
+	move.l sp, d0
+	addq.l #dos.FIB_ALIGNMENT-1, d0
+	andi.l #-dos.FIB_ALIGNMENT, d0
+	movea.l d0, a3  ; aligned FIB for either incoming stack residue
 	movea.l a0, a4
 	movea.l a1, a5
 	lea args.State.Input(a4), a0
@@ -26,7 +30,7 @@ resolve	.block
 named
 	bsr.w inspect
 	bne.w done
-	move.l dos.Fib.EntryType(sp), d5
+	move.l dos.Fib.EntryType(a3), d5
 	bgt.w inputDirectory
 	lea args.State.Input(a4), a0
 	bsr.w sourceName
@@ -34,7 +38,7 @@ named
 inputDirectory
 	bsr.w outputName
 	bne.w done
-	tst.l dos.Fib.EntryType(sp)
+	tst.l dos.Fib.EntryType(a3)
 	ble.w file
 	lea args.State.Input(a4), a0
 	movea.l a0, a1
@@ -56,14 +60,36 @@ append
 	beq.w suffix
 	move.b #'/', (a1)+
 suffix
-	lea MainName, a2
+	; Probe both names, refusing to choose between two source files.
+	move.l a1, d3
+	moveq #0, d4
+	lea MainNames, a2
+candidate
+	move.l a2, d5
+	movea.l d3, a1
 copyMain
 	move.b (a2)+, (a1)+
 	bne.w copyMain
+	move.l a2, -(sp)
+	lea args.State.Input(a4), a0
 	bsr.w inspect
-	bne.w done
-	tst.l dos.Fib.EntryType(sp)
-	bgt.w failMissing
+	movea.l (sp)+, a2
+	bne.w next
+	tst.l dos.Fib.EntryType(a3)
+	bgt.w next
+	tst.l d4
+	bne.w failMissing
+	move.l d5, d4
+next
+	tst.b (a2)
+	bne.w candidate
+	tst.l d4
+	beq.w failMissing
+	movea.l d4, a2
+	movea.l d3, a1
+selected
+	move.b (a2)+, (a1)+
+	bne.w selected
 file
 	lea args.State.Input(a4), a0
 	movea.l a0, a1
@@ -114,13 +140,13 @@ failMissing
 failCapacity
 	moveq #CAPACITY, d0
 done
-	adda.w #dos.FIB_BYTES, sp
+	adda.w #dos.FIB_BYTES+dos.FIB_ALIGNMENT, sp
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a5
 	rts
 	.bend  ; resolve
 	.priv
-; A0=NUL path. D0/CCR=OK iff the final component has an .asm extension.
+; A0=NUL path. D0/CCR=OK iff the final component has a stem and .s or .asm extension.
 ; Case-insensitive, clobbers D1/A0. Folder classification happens before this.
 sourceName	.block
 	moveq #0, d1
@@ -131,16 +157,24 @@ scan
 	bra.w scan
 extension
 	subq.l #1, a0
+	cmpi.w #2, d1
+	bls.w bad
+	move.w -2(a0), d0
+	ori.w #$0020, d0
+	cmpi.w #$2e73, d0  ; .s
+	beq.w shortName
 	cmpi.w #4, d1
 	bls.w bad
-	cmpi.b #'/', -5(a0)
-	beq.w bad
-	cmpi.b #':', -5(a0)
-	beq.w bad
 	move.l -4(a0), d0
-	ori.l #$20202020, d0
+	ori.l #$00202020, d0
 	cmpi.l #$2e61736d, d0  ; .asm
 	bne.w bad
+	subq.l #2, a0
+shortName
+	cmpi.b #'/', -3(a0)
+	beq.w bad
+	cmpi.b #':', -3(a0)
+	beq.w bad
 	moveq #OK, d0
 	rts
 bad
@@ -235,7 +269,7 @@ outputBase	.block
 	lea args.State.Input(a4), a0
 	tst.l d5
 	ble.s outputBasePath
-	lea dos.Fib.Name+8(sp), a0  ; outputName plus this helper each add a return address
+	lea dos.Fib.Name(a3), a0
 outputBasePath
 	movea.l a0, a2
 outputBaseFind
@@ -289,7 +323,7 @@ outputBaseBad
 	moveq #CAPACITY, d0
 	rts
 	.bend  ; outputBase
-; A0=path. The caller's FIB is above our return address on the stack.
+; A0=path, A3=aligned caller-owned FIB.
 ; D0/CCR=status, clobbers D1/D2/A2; OS calls may destroy scratch registers.
 inspect	.block
 	move.l a0, d1
@@ -299,8 +333,7 @@ inspect	.block
 	beq.w fail
 	move.l d0, d7
 	move.l d0, d1
-	lea 4(sp), a2
-	.dos.examine infoBlock=a2
+	.dos.examine infoBlock=a3
 	move.l d0, d6
 	.dos.unLock lock=d7
 	tst.l d6
@@ -313,7 +346,7 @@ fail
 	.bend  ; inspect
 	.endsection
 	.section data, kind=data
-MainName	.byte "main.asm", 0
+MainNames	.byte "main.s", 0, "main.asm", 0, 0
 BinExtension	.byte ".bin", 0
 HunkExtension	.byte ".hunk", 0
 HexExtension	.byte ".hex", 0

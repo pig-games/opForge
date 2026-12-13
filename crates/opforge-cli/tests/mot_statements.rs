@@ -348,6 +348,33 @@ fn labelled_data_and_binary_zero_storage_match_vasm() {
 }
 
 #[test]
+fn checked_lists_are_ordinary_data_directives_and_wait_for_forward_values() {
+    let body = "start: .byte .checked(\"A\",-128,255,end-start)\n .word .checked(-32768,65535)\n .long .checked(-2147483648,4294967295)\nend:";
+    let (bytes, _) = build("opforge", "", body, "").unwrap();
+    assert_eq!(
+        bytes,
+        [1, 65, 128, 255, 16, 128, 0, 255, 255, 128, 0, 0, 0, 255, 255, 255, 255, 2]
+    );
+    for body in [
+        " .byte .checked(1,256)",
+        " .byte .checked(-129)",
+        " .word .checked(-32769)",
+        " .word .checked(65536)",
+        " .long .checked(-2147483649)",
+        " .long .checked(4294967296)",
+        " .byte .checked(end-start)\nstart: .fill byte,256,0\nend:",
+    ] {
+        let err = build("opforge", "", body, "").unwrap_err();
+        assert!(err.contains("outside the signed/unsigned"), "{body}: {err}");
+    }
+    // Ordinary data keeps its previous truncation behaviour.
+    assert_eq!(
+        build("opforge", "", " .word 65536", "").unwrap().0,
+        [1, 0, 0, 2]
+    );
+}
+
+#[test]
 fn storage_alignment_and_expression_ranges_are_checked() {
     for body in [
         " DS.W 1",

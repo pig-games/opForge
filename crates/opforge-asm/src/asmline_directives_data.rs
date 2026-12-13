@@ -39,6 +39,51 @@ impl<'a> AsmLine<'a> {
         }
     }
 
+    /// Keep the full signed value until validation. For an external reference
+    /// the encoded field holds the addend, never the unknown linked address.
+    pub(super) fn data_field_value(
+        &self,
+        expr: &Expr,
+        size: usize,
+        checked: bool,
+    ) -> Result<(u32, Option<String>), AstEvalError> {
+        let relocation = (size == 4)
+            .then(|| self.hunk_abs32_target_section_for_data_expr(expr))
+            .flatten()
+            .and_then(|target| {
+                self.hunk_relocation_base_address(&target)
+                    .map(|base| (target, base))
+            });
+        let value = if relocation.is_some() {
+            self.eval_expr_for_relocatable_field(expr)?
+        } else {
+            self.eval_expr_for_signed_scalar_context(expr)?
+        };
+        if checked {
+            let bits = size * 8;
+            let range = -(1_i64 << (bits - 1))..=(1_i64 << bits) - 1;
+            if !(range.contains(&value)
+                || self.should_defer_unstable_symbols()
+                    && registry::family::expr_has_unstable_symbols(expr, self))
+            {
+                return Err(AstEvalError::expression(
+                    format!("Value {value} outside the signed/unsigned {bits}-bit range"),
+                    expr_span(expr),
+                ));
+            }
+        }
+        let Some((target, base)) = relocation else {
+            return Ok((value as u32, None));
+        };
+        let adjusted = (value as u32).checked_sub(base).ok_or_else(|| {
+            AstEvalError::directive(
+                "section relocation value underflows the target section base",
+                expr_span(expr),
+            )
+        })?;
+        Ok((adjusted, Some(target)))
+    }
+
     fn incbin_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
         let [Expr::String(path, span)] = operands else {
             return self.failure(

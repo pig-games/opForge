@@ -1878,26 +1878,6 @@ impl<'a> AsmLine<'a> {
         section.map(|name| self.hunk_output_section(&name))
     }
 
-    fn eval_hunk_abs32_data_relocation_value(
-        &self,
-        expr: &Expr,
-    ) -> Result<Option<(u32, String)>, AstEvalError> {
-        let Some(target_section) = self.hunk_abs32_target_section_for_data_expr(expr) else {
-            return Ok(None);
-        };
-        let value = self.eval_expr_for_relocatable_field(expr)? as u32;
-        let Some(base_addr) = self.hunk_relocation_base_address(&target_section) else {
-            return Ok(None);
-        };
-        let adjusted = value.checked_sub(base_addr).ok_or_else(|| {
-            AstEvalError::directive(
-                "section relocation value underflows the target section base",
-                expr_span(expr),
-            )
-        })?;
-        Ok(Some((adjusted, target_section)))
-    }
-
     #[cfg(feature = "vm-runtime-only")]
     fn eval_hunk_abs32_relocation_value(
         &self,
@@ -4301,6 +4281,14 @@ impl<'a> AsmLine<'a> {
             );
             return self.failure(LineStatus::Error, AsmErrorKind::Directive, &msg, None);
         }
+        // A checked list is a field annotation, never a scalar function:
+        // unwrap here so each original expression keeps its relocation identity.
+        let (operands, checked) = match operands {
+            [Expr::Call { name, args, .. }] if name.eq_ignore_ascii_case(".checked") => {
+                (args.as_slice(), true)
+            }
+            _ => (operands, false),
+        };
         if operands.is_empty() {
             return self.failure(
                 LineStatus::Error,
@@ -4317,24 +4305,40 @@ impl<'a> AsmLine<'a> {
         let mut unsupported_hunk_fixup = false;
         for expr in operands {
             if let Expr::String(raw_bytes, span) = expr {
-                let encoded_bytes = match self.encode_text_bytes(
-                    raw_bytes,
-                    *span,
-                    directive_name,
-                    AsmErrorKind::Directive,
-                ) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        return self.failure_at_span(
-                            LineStatus::Error,
-                            ast_eval_error_kind_to_asm(err.error.kind()),
-                            err.error.message(),
-                            None,
-                            err.span,
-                        );
-                    }
+                if checked && (size != 1 || raw_bytes.is_empty()) {
+                    return self.failure_at_span(
+                        LineStatus::Error,
+                        AsmErrorKind::Directive,
+                        "Only .byte .checked accepts nonempty byte strings",
+                        None,
+                        *span,
+                    );
+                }
+                let encoded;
+                let encoded_bytes = if checked {
+                    // Same raw string-to-bytes coercion as List<byte>.
+                    raw_bytes.as_slice()
+                } else {
+                    encoded = match self.encode_text_bytes(
+                        raw_bytes,
+                        *span,
+                        directive_name,
+                        AsmErrorKind::Directive,
+                    ) {
+                        Ok(bytes) => bytes,
+                        Err(err) => {
+                            return self.failure_at_span(
+                                LineStatus::Error,
+                                ast_eval_error_kind_to_asm(err.error.kind()),
+                                err.error.message(),
+                                None,
+                                err.span,
+                            );
+                        }
+                    };
+                    encoded.as_slice()
                 };
-                if encoded_bytes.len() > 1 {
+                if checked || encoded_bytes.len() > 1 {
                     let string_len = match u32::try_from(encoded_bytes.len()) {
                         Ok(len) => len,
                         Err(_) => {
@@ -4373,7 +4377,7 @@ impl<'a> AsmLine<'a> {
                             err.span,
                         );
                     }
-                    self.bytes.extend_from_slice(&encoded_bytes);
+                    self.bytes.extend_from_slice(encoded_bytes);
                     continue;
                 }
                 if encoded_bytes.is_empty() {
@@ -4411,44 +4415,24 @@ impl<'a> AsmLine<'a> {
                     err.span,
                 );
             }
-            let relocation = if size == 4 {
-                match self.eval_hunk_abs32_data_relocation_value(expr) {
-                    Ok(value) => value,
-                    Err(err) => {
-                        return self.failure_at_span(
-                            LineStatus::Error,
-                            ast_eval_error_kind_to_asm(err.error.kind()),
-                            err.error.message(),
-                            None,
-                            err.span,
-                        )
-                    }
+            let (val, target_section) = match self.data_field_value(expr, size, checked) {
+                Ok(field) => field,
+                Err(err) => {
+                    return self.failure_at_span(
+                        LineStatus::Error,
+                        ast_eval_error_kind_to_asm(err.error.kind()),
+                        err.error.message(),
+                        None,
+                        err.span,
+                    )
                 }
-            } else {
-                None
             };
-            let (val, target_section) = if let Some((value, target_section)) = relocation {
+            if target_section.is_some() {
                 saw_supported_relocation = true;
-                (value, Some(target_section))
-            } else {
-                let value = match self.eval_expr_for_data_directive(expr) {
-                    Ok(value) => value,
-                    Err(err) => {
-                        return self.failure_at_span(
-                            LineStatus::Error,
-                            ast_eval_error_kind_to_asm(err.error.kind()),
-                            err.error.message(),
-                            None,
-                            err.span,
-                        )
-                    }
-                };
-                if self.hunk_data_expression_requires_unsupported_fixup(expr) {
-                    unsupported_hunk_fixup = true;
-                    unsupported_nonfree = true;
-                }
-                (value, None)
-            };
+            } else if self.hunk_data_expression_requires_unsupported_fixup(expr) {
+                unsupported_hunk_fixup = true;
+                unsupported_nonfree = true;
+            }
             let relocation_offset = match u32::try_from(self.bytes.len()) {
                 Ok(offset) => offset,
                 Err(_) => {
@@ -4464,7 +4448,8 @@ impl<'a> AsmLine<'a> {
                 // An unresolved forward expression may temporarily underflow
                 // (for example end - start). It still occupies one byte during
                 // layout; range diagnostics belong to the resolved value.
-                if val > 0xff
+                if !checked
+                    && val > 0xff
                     && !(self.should_defer_unstable_symbols()
                         && registry::family::expr_has_unstable_symbols(expr, self))
                 {

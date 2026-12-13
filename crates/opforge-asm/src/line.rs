@@ -954,11 +954,16 @@ impl<'a> AsmLine<'a> {
         self.pass
     }
 
-    pub(crate) fn source_adapter(&self, line: u32) -> Option<registry::registry::SourceAdapter> {
+    pub(crate) fn source_adapter(
+        &mut self,
+        line: u32,
+    ) -> Option<registry::registry::SourceAdapter> {
         let profile = self.binary_resources.as_ref()?.borrow().line_syntax(line);
         if profile == Default::default() {
             return None;
         }
+        // Profiled calls were deferred even when this CPU has no adapter.
+        self.begin_source_execution();
         self.registry.source_adapter(self.cpu, profile)
     }
 

@@ -92,18 +92,18 @@ impl LspSession {
             }
             let number = index as u32 + 1;
             let cpu = self.resolve_cpu_for_request(Some(doc), number);
-            let Some(scan) = self
+            let Some(adapter) = self
                 .context
                 .registry()
                 .source_adapter(cpu, profile.syntax())
             else {
                 return;
             };
-            let change = match scan(line) {
+            let change = match (adapter.scan)(line) {
                 Ok(Some(change)) => change,
                 Ok(None) => continue,
-                Err(reason) => {
-                    out.push(blocked(index, reason));
+                Err(issue) => {
+                    out.push(blocked(index, issue.reason()));
                     return;
                 }
             };

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Opt-in Motorola source notation. Original instruction and DC encoding stays
 //! with the package. Explicit alignment lowers to a shared directive.
+use opcore::macro_processor::SourceStatement;
 use opcore::text_utils::split_comment;
-use registry::registry::{SourceHandling, SourceRewrite};
+use registry::registry::{SourceHandling, SourceIssue, SourceRewrite};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -16,11 +17,58 @@ static RULES: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
         .collect()
 });
 
-fn valid_byte(token: &str) -> bool {
+fn unsigned(token: &str) -> Option<u16> {
     if let Some(hex) = token.strip_prefix('$') {
-        hex.bytes().all(|c| c.is_ascii_hexdigit()) && u8::from_str_radix(hex, 16).is_ok()
+        if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u16::from_str_radix(hex, 16).ok()
+    } else if token.bytes().all(|c| c.is_ascii_digit()) {
+        token.parse().ok()
     } else {
-        token.bytes().all(|c| c.is_ascii_digit()) && token.parse::<u8>().is_ok()
+        None
+    }
+}
+
+fn valid_byte(token: &str) -> bool {
+    unsigned(token).is_some_and(|n| n <= 255)
+}
+
+fn valid_repeat(operand: &str) -> bool {
+    operand
+        .split_once(',')
+        .is_some_and(|(count, byte)| unsigned(count).is_some_and(|n| n > 0) && valid_byte(byte))
+}
+
+/// Check both the spelling seen by the caller and the exported name. A renamed
+/// or qualified import must not hide a label or broaden the operand grammar.
+pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
+    let tail = &call.code[call.keyword.end..];
+    let operand = tail.trim_matches([' ', '\t']);
+    let declared = call.declared_keyword.to_ascii_lowercase();
+    let visible = call.code[call.keyword].to_ascii_lowercase();
+    if visible != declared && RULES.contains_key(visible.as_str()) {
+        // An alias must not make one legacy operation look like another.
+        return Err(RULES["@ambiguous"].1);
+    }
+    match declared.as_str() {
+        "dcb.b"
+            if call.profile_bound
+                && !call.labelled
+                && tail.starts_with([' ', '\t'])
+                && valid_repeat(operand) =>
+        {
+            Ok(())
+        }
+        "dcb.b" => Err(RULES["dcb.b"].1),
+        "even" if call.labelled || !operand.is_empty() => Err(RULES["even"].1),
+        // Validate the declaration as well as the visible call, even when the
+        // alias hides a blocked operation such as a word alignment decision.
+        key if visible != declared && RULES.contains_key(key) => {
+            scan(&format!(" {declared}{tail}")).map_err(SourceIssue::reason)?;
+            scan(call.code).map(|_| ()).map_err(SourceIssue::reason)
+        }
+        _ => scan(call.code).map(|_| ()).map_err(SourceIssue::reason),
     }
 }
 
@@ -65,7 +113,7 @@ fn relative_path(operand: &str) -> Option<&str> {
     .then_some(path)
 }
 
-pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, &'static str> {
+pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     // Limit this to whole-line banners and titles. Never infer a comment
     // boundary inside the operand field, where whitespace rules vary.
     if let Some(tail) = line.strip_prefix('*') {
@@ -93,7 +141,7 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, &'static str> {
         statement = rest.trim_start_matches([' ', '\t']);
     }
     if statement.starts_with('*') {
-        return Err(RULES["@ambiguous"].1);
+        return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
     let (token, rest) = statement.split_once([' ', '\t']).unwrap_or((statement, ""));
     let operand = rest.trim_matches([' ', '\t']);
@@ -106,22 +154,25 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, &'static str> {
                 .next()
                 .is_some_and(|s| RULES.contains_key(s.to_ascii_lowercase().as_str()))
         {
-            return Err(RULES["@ambiguous"].1);
+            return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
         }
         return Ok(None);
     };
     if code == text && label.is_none() {
-        return Err(RULES["@ambiguous"].1);
+        return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
     let handling = match key.as_str() {
         "include" if label.is_none() => SourceHandling::LocalInclude(
-            relative_path(operand).ok_or(RULES["@path"].1)?,
+            relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
             RULES["@path"].1,
         ),
-        "include" => return Err(RULES["@path"].1),
+        "include" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,
-        _ => return Err(reason),
+        "dcb.b" if label.is_none() && valid_repeat(operand) => {
+            return Err(SourceIssue::RequiresStatement(reason));
+        }
+        _ => return Err(SourceIssue::Invalid(reason)),
     };
     let start = code.len() - statement.len();
     Ok(Some(SourceRewrite {
@@ -163,6 +214,28 @@ mod tests {
         let even = scan("    Even ; pad").unwrap().unwrap();
         assert!(matches!(even.handling, SourceHandling::Lower));
         assert_eq!(even.replacement, ".fill byte, $ & 1, 0");
+    }
+
+    #[test]
+    fn repeat_is_reserved_for_checked_statements_and_never_a_token_fix() {
+        for args in ["1,0", "$03,255", "65535,$ff"] {
+            assert!(matches!(
+                scan(&format!(" DCB.B {args}")),
+                Err(SourceIssue::RequiresStatement(_))
+            ));
+        }
+        for args in [
+            "0,1", "65536,1", "-1,1", "$10000,1", "1,256", "1,$100", "1,-1", "1, 2", "1,2,3",
+            "n,0", "1,byte", "1,'A'", "1,1+2", "1,*",
+        ] {
+            assert!(
+                matches!(
+                    scan(&format!(" DCB.B {args}")),
+                    Err(SourceIssue::Invalid(_))
+                ),
+                "{args}"
+            );
+        }
     }
 
     #[test]

@@ -1639,7 +1639,14 @@ pub(crate) fn load_module_graph_contextual(
         {
             module_template_seeds.insert(canonical.clone(), mp.source_execution_seed());
         }
-        module_exports.insert(canonical, mp.take_native_exports());
+        let mut exports = mp.take_native_exports();
+        if let Some((_, syntax)) = families::SOURCE_MODULES
+            .iter()
+            .find(|(id, _)| *id == canonical)
+        {
+            exports.require_statement_syntax(*syntax);
+        }
+        module_exports.insert(canonical, exports);
         expanded_deps.push((
             module_id.clone(),
             ModuleSource {

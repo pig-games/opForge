@@ -304,7 +304,7 @@ fn unsaved_user_statement_blocks_a_lookalike_directive() {
 fn unsupported_selection_is_disabled_and_editor_syntax_defaults_revalidate() {
     let scratch = Scratch::new();
     let main = scratch.0.join("main.asm");
-    let text = "    INCLUDE \"leaf.i\"\n    DS.B 2\n";
+    let text = "    INCLUDE \"leaf.i\"\n    DS.B 2\n    DCB.B 3,$7f\n";
     fs::write(&main, text).unwrap();
     fs::write(scratch.0.join("leaf.i"), "    DC.B $12\n").unwrap();
     let uri = path_to_file_uri(&main);
@@ -327,6 +327,13 @@ fn unsupported_selection_is_disabled_and_editor_syntax_defaults_revalidate() {
         action.get("edit").is_none(),
         "blocked selection cannot contain edits"
     );
+
+    // A module may implement the call. A spelling alone cannot authorize an edit.
+    let repeat = actions(&mut client, &uri, range(2, 0, 2, 14));
+    assert!(repeat.iter().all(|a| a.get("edit").is_none()));
+    assert!(repeat.iter().any(|a| a["disabled"]["reason"]
+        .as_str()
+        .is_some_and(|s| s.contains("DCB.B"))));
 
     // Use a supported tree to isolate configuration validation from DS.B support.
     let supported = "    INCLUDE \"leaf.i\"\n";

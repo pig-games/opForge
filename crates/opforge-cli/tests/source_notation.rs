@@ -124,10 +124,10 @@ fn star_comments_require_both_an_opted_in_profile_and_the_active_family() {
 }
 
 #[test]
-fn user_statement_expansion_precedes_family_spelling() {
+fn valid_user_statement_keeps_its_own_expansion() {
     let source = ".module main\n.region ram, $1000, $10ff\n.statement EVEN\n .byte $23\n.endstatement\n.section code\n .byte 1\n EVEN\n .byte 2\n.endsection\n.place code in ram\n.output \"out.bin\", format=bin, sections=code\n.endmodule\n";
     assert_eq!(build(source, "", &[]).unwrap(), [1, 0x23, 2]);
-    // opForge expands user-defined statements before the family scanner.
+    // The adapter checks the call but leaves its matched body in charge.
     assert_eq!(
         build(source, "", &["--syntax", "mot"]).unwrap(),
         [1, 0x23, 2]

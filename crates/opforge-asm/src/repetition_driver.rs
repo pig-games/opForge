@@ -278,25 +278,30 @@ fn execute_lines_with_base<C: RepetitionPass>(
             }
             let include_target = opcore::preprocess::parse_include_target_from_source_line(src);
             let mut local_include = None;
-            if directive.is_none() && !asm_line.cond_stack.skipping() {
-                if let Some(adapter) = asm_line.source_adapter(line_num) {
-                    match adapter(src) {
-                        Ok(Some(edit)) => {
-                            local_include = edit.local_include();
-                            // User-defined statements still expand from the original
-                            // source below. Only lower a line that reaches parsing.
-                            if matches!(edit.handling, registry::registry::SourceHandling::Lower) {
-                                lowered = src.to_owned();
-                                lowered.replace_range(edit.token, edit.replacement);
-                                rewritten = Some(&lowered);
-                            }
+            let adapter = if directive.is_none() && !asm_line.cond_stack.skipping() {
+                asm_line.source_adapter(line_num)
+            } else {
+                None
+            };
+            let mut missing_statement = None;
+            if let Some(adapter) = adapter {
+                match (adapter.scan)(src) {
+                    Ok(Some(edit)) => {
+                        local_include = edit.local_include();
+                        if matches!(edit.handling, registry::registry::SourceHandling::Lower) {
+                            lowered = src.to_owned();
+                            lowered.replace_range(edit.token, edit.replacement);
+                            rewritten = Some(&lowered);
                         }
-                        Ok(None) => {}
-                        Err(message) => {
-                            emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
-                            idx += 1;
-                            continue;
-                        }
+                    }
+                    Ok(None) => {}
+                    Err(registry::registry::SourceIssue::RequiresStatement(reason)) => {
+                        missing_statement = Some(reason);
+                    }
+                    Err(registry::registry::SourceIssue::Invalid(message)) => {
+                        emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
+                        idx += 1;
+                        continue;
                     }
                 }
             }
@@ -346,7 +351,11 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line
-                        .expand_active_invocation(line_num, &lines[idx..idx + call_len])
+                        .expand_active_invocation(
+                            line_num,
+                            &lines[idx..idx + call_len],
+                            adapter.map(|a| a.validator),
+                        )
                         .map(|source| (None, source))
                         .map_err(SourceAcquisitionError::from)
                 };
@@ -405,7 +414,13 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         idx += call_len;
                         continue;
                     }
-                    Ok((_, None)) => {}
+                    Ok((_, None)) => {
+                        if let Some(message) = missing_statement {
+                            emit_source_error(ctx, asm_line, line_num, src, message, lines)?;
+                            idx += call_len;
+                            continue;
+                        }
+                    }
                 }
             }
         }

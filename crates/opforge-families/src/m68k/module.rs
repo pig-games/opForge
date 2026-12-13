@@ -32,7 +32,13 @@ impl FamilyModule for Motorola68000FamilyModule {
         syntax: types::source_map::SourceSyntax,
     ) -> Option<registry::registry::SourceAdapter> {
         match syntax {
-            types::source_map::SourceSyntax::Mot => Some(super::mot::scan),
+            types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
+                scan: super::mot::scan,
+                validator: opcore::macro_processor::StatementValidator {
+                    syntax,
+                    check: super::mot::validate_statement,
+                },
+            }),
             _ => None,
         }
     }

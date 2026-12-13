@@ -12,6 +12,8 @@ use types::packed_statement::NONE;
 
 pub struct Invocation {
     pub definition: usize,
+    /// Byte range of the matched keyword, excluding any residual operand.
+    pub keyword: std::ops::Range<usize>,
     pub label: Option<String>,
     pub captures: Vec<StatementCaptureText>,
 }
@@ -175,6 +177,7 @@ pub fn select_source(
         .then(|| head_tokens[routing.label_token as usize].to_literal_text());
     Ok(Some(Invocation {
         definition: selected.template_id as usize,
+        keyword: origin - routing.prefix_bytes as usize..origin,
         label,
         captures,
     }))

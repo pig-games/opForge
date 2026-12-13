@@ -1145,8 +1145,8 @@ fn collect_overlay_include_dependencies(
             if profile.syntax() == Default::default() {
                 return None;
             }
-            let scan = registry.source_adapter(cpu, profile.syntax())?;
-            scan(line)
+            let adapter = registry.source_adapter(cpu, profile.syntax())?;
+            (adapter.scan)(line)
                 .ok()??
                 .local_include()
                 .map(|(path, _)| path.to_owned())

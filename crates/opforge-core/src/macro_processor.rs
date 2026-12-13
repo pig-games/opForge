@@ -83,6 +83,7 @@ struct MacroDef {
 #[derive(Debug, Clone)]
 struct StatementDef {
     keyword: String,
+    required_syntax: Option<types::source_map::SourceSyntax>,
     signature: StatementSignature,
     body: Vec<String>,
     origins: Vec<types::source_map::SourceOrigin>,
@@ -132,6 +133,21 @@ impl CompileTimeVisibility {
 pub enum StatementDirectiveKind {
     Def,
     End,
+}
+
+/// A selected statement still has its original spelling, before substitution.
+pub struct SourceStatement<'a> {
+    pub code: &'a str,
+    pub keyword: std::ops::Range<usize>,
+    pub declared_keyword: &'a str,
+    pub labelled: bool,
+    pub profile_bound: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StatementValidator {
+    pub syntax: types::source_map::SourceSyntax,
+    pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
 }
 
 pub type StatementDefinitionParser =
@@ -217,31 +233,41 @@ impl MacroExports {
 #[derive(Debug, Clone)]
 pub struct NativeStatementExport {
     keyword: String,
-    signature: StatementSignature,
-    body: Vec<String>,
-    origins: Vec<types::source_map::SourceOrigin>,
-    visibility: CompileTimeVisibility,
+    definition: StatementDef,
 }
 
 impl NativeStatementExport {
+    /// The original definition name, even for qualified or renamed imports.
+    pub fn declared_keyword(&self) -> &str {
+        &self.definition.keyword
+    }
+
+    pub fn require_syntax(&mut self, syntax: types::source_map::SourceSyntax) {
+        self.definition.required_syntax = Some(syntax);
+    }
+
+    pub fn required_syntax(&self) -> Option<types::source_map::SourceSyntax> {
+        self.definition.required_syntax
+    }
+
     pub fn keyword(&self) -> &str {
         &self.keyword
     }
 
     pub fn signature(&self) -> &StatementSignature {
-        &self.signature
+        &self.definition.signature
     }
 
     pub fn body(&self) -> &[String] {
-        &self.body
+        &self.definition.body
     }
 
     pub fn body_origins(&self) -> &[types::source_map::SourceOrigin] {
-        &self.origins
+        &self.definition.origins
     }
 
     pub fn visibility(&self) -> CompileTimeVisibility {
-        self.visibility
+        self.definition.visibility
     }
 }
 
@@ -251,6 +277,7 @@ pub struct MacroProcessor {
     structured_iterations: Vec<macro_processor_structured::StructuredIteration>,
     next_structured_local: usize,
     runtime_streaming: bool,
+    statement_validator: Option<StatementValidator>,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
     statement_support: Option<StatementSupport>,
@@ -339,6 +366,8 @@ impl MacroProcessor {
                     let current = target.defs.entry(name.clone()).or_default();
                     if !current.iter().any(|existing| {
                         existing.signature == def.signature
+                            && existing.keyword == def.keyword
+                            && existing.required_syntax == def.required_syntax
                             && existing.body == def.body
                             && existing.origins == def.origins
                     }) {
@@ -354,6 +383,7 @@ impl MacroProcessor {
             structured_iterations: Vec::new(),
             next_structured_local: 0,
             runtime_streaming: false,
+            statement_validator: None,
             runtime_tail: false,
             macros: HashMap::new(),
             statement_support: None,
@@ -466,14 +496,8 @@ impl MacroProcessor {
             let imported = imported_name.to_ascii_uppercase();
             let public_defs: Vec<StatementDef> = exports
                 .iter()
-                .filter(|def| def.keyword == upper && def.visibility.is_public())
-                .map(|def| StatementDef {
-                    keyword: imported.clone(),
-                    signature: def.signature.clone(),
-                    body: def.body.clone(),
-                    origins: def.origins.clone(),
-                    visibility: def.visibility,
-                })
+                .filter(|def| def.keyword == upper && def.visibility().is_public())
+                .map(|def| def.definition.clone())
                 .collect();
             if !public_defs.is_empty() {
                 self.injected_names.insert(imported.clone());
@@ -489,19 +513,13 @@ impl MacroProcessor {
     pub fn inject_all_statement_defs(&mut self, exports: &[NativeStatementExport]) {
         let mut defs_by_name: HashMap<String, Vec<StatementDef>> = HashMap::new();
         for def in exports {
-            if !def.visibility.is_public() {
+            if !def.visibility().is_public() {
                 continue;
             }
             defs_by_name
                 .entry(def.keyword.clone())
                 .or_default()
-                .push(StatementDef {
-                    keyword: def.keyword.clone(),
-                    signature: def.signature.clone(),
-                    body: def.body.clone(),
-                    origins: def.origins.clone(),
-                    visibility: def.visibility,
-                });
+                .push(def.definition.clone());
         }
         for (name, defs) in defs_by_name {
             self.injected_names.insert(name.clone());
@@ -520,20 +538,14 @@ impl MacroProcessor {
     ) {
         let mut defs_by_name: HashMap<String, Vec<StatementDef>> = HashMap::new();
         for def in exports {
-            if !def.visibility.is_public() {
+            if !def.visibility().is_public() {
                 continue;
             }
             let qualified = to_upper(&format!("{qualifier}.{}", def.keyword));
             defs_by_name
                 .entry(qualified)
                 .or_default()
-                .push(StatementDef {
-                    keyword: def.keyword.clone(),
-                    signature: def.signature.clone(),
-                    body: def.body.clone(),
-                    origins: def.origins.clone(),
-                    visibility: def.visibility,
-                });
+                .push(def.definition.clone());
         }
         for (name, defs) in defs_by_name {
             self.injected_names.insert(name.clone());
@@ -559,11 +571,8 @@ impl MacroProcessor {
             }
             for def in defs {
                 exports.push(NativeStatementExport {
-                    keyword: def.keyword,
-                    signature: def.signature,
-                    body: def.body,
-                    origins: def.origins,
-                    visibility: def.visibility,
+                    keyword: def.keyword.clone(),
+                    definition: def,
                 });
             }
         }
@@ -583,10 +592,7 @@ impl MacroProcessor {
                             // qualified name or an import alias. Declaration export
                             // retains its original identity in take_native_statement_defs.
                             keyword: keyword.clone(),
-                            signature: def.signature.clone(),
-                            body: def.body.clone(),
-                            origins: def.origins.clone(),
-                            visibility: def.visibility,
+                            definition: def.clone(),
                         })
                     })
                     .collect()
@@ -738,6 +744,25 @@ impl MacroProcessor {
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
         self.expand_contextual(lines, origins, 0)
     }
+    /// The caller resolves the CPU and syntax for this active invocation.
+    /// Never retain its validator across includes, CPU switches or replay.
+    pub fn expand_active_lines(
+        &mut self,
+        lines: &[String],
+        origins: &[types::source_map::SourceOrigin],
+        validator: Option<StatementValidator>,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+        debug_assert!(self.runtime_streaming);
+        self.statement_validator = validator;
+        let result = self.expand_with_origins(lines, origins);
+        self.statement_validator = None;
+        result
+    }
+
+    pub fn statement_validator(&self) -> Option<StatementValidator> {
+        self.statement_validator
+    }
+
     pub fn is_structured_condition(source: &str) -> bool {
         matches!(source, ".iflet" | ".guard" | ".guardlet")
     }
@@ -930,6 +955,7 @@ impl MacroProcessor {
                                 Ok((keyword, signature)) => {
                                     current_statement = Some(StatementDef {
                                         keyword,
+                                        required_syntax: None,
                                         signature,
                                         body: Vec::new(),
                                         origins: Vec::new(),
@@ -1088,7 +1114,11 @@ impl MacroProcessor {
                 continue;
             }
 
-            if let Some(statement_hooks) = statement_hooks {
+            // A nondefault profile may validate the original invocation with
+            // the active CPU. Keep its label and raw operands until traversal.
+            if let Some(statement_hooks) = statement_hooks
+                .filter(|_| self.runtime_streaming || origin.syntax == Default::default())
+            {
                 if let Some(expanded) =
                     (statement_hooks.expand_invocation)(code, line_num, depth, self)?
                 {

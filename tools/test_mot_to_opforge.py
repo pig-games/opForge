@@ -91,6 +91,9 @@ class ConverterTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.reject(source)
 
+    def test_import_only_repetition_is_not_a_source_rewrite(self):
+        self.reject(b'    DCB.B 3,$7f\n', RULES['dcb.b'][1])
+
     def test_rule_blockers(self):
         for key, (replacement, reason) in RULES.items():
             if key.startswith('@') or replacement != '-':

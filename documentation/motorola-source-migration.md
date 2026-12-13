@@ -72,6 +72,8 @@ symbol addresses after each change.
 
 The [safe subset](#safe-subset) covers local quoted includes,
 byte literals and simple strings, unlabelled `EVEN` and certain star comments.
+The optional [compatibility module](#using-the-compatibility-module) adds
+literal `DCB.B` repetitions.
 
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
@@ -144,6 +146,14 @@ processing. Switching back to `.cpu 68000` makes it available again.
 | `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
 | `    DC.W $1234` | Reports the alignment decision for review before emitting data. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
+
+The assembler defers statement calls in a nondefault syntax until it knows
+the active CPU. The normal statement matcher selects a definition. Before
+substitution or label attachment, the family adapter checks the original
+source and the declared keyword, which survives import renaming. The
+[family registration](../crates/opforge-families/src/lib.rs) associates
+`compat.mot` with its required syntax by module ID, independently of the
+library filename. The module supplies the expansions.
 
 Another CPU family can implement the same optional hook and keep its spelling
 rules in its own package. A new named syntax would also need to be registered
@@ -235,6 +245,50 @@ including `.module`, `.section`, `.output`, `.statement` and dotted directives,
 remain available. Existing package rules still determine instructions and operands.
 The AmigaOS package option `--dialect` selects that separate instruction dialect.
 
+## Using the compatibility module
+
+The optional [compat.mot module](../support/compat/mot.i) supplies two
+ordinary opForge `.statement` definitions. Use it when you want to keep
+supported legacy calls in a PC build. Add `support/compat` to the module
+search path and import just the names you need in the calling module.
+
+```asm
+.module main
+    .use compat.mot (EVEN, DCB.B)
+    DC.B 1
+    EVEN
+    EVEN
+    DCB.B 3,$7f
+after: DC.B 2
+.endmodule
+```
+
+With this example saved as `main.s`, run the following command from the
+repository root.
+
+```sh
+target/debug/opforge --no-env --cpu 68000 --syntax mot -M support/compat main.s -b demo.bin --labels demo.labels
+```
+
+The first `EVEN` adds a zero. The second emits nothing. The three copies of
+`$7f` put `after` at offset 5. The result is `01 00 7f 7f 7f 02`.
+
+| Call | Expansion | Conditions |
+|---|---|---|
+| `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
+| `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Import required. Use a count from 1 through 65535 and a byte from 0 through 255. Use unsigned decimal or dollar-hex literals without spaces around the comma. |
+
+Indent both calls and keep labels on separate lines. For example, at offset
+1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
+`.fill` would bind it to 1. The adapter rejects the call even through a
+wildcard import, a renamed item or a qualified name.
+
+Each call requires both an active 68000-family CPU and `mot` syntax in the
+calling source. A converted include can use the equivalent `.fill` directly.
+When converting a whole file, review each expansion and remove unused imports.
+The editor and Python preview leave `DCB.B` for manual review. There is no
+automatic statement expansion into saved source.
+
 ## Safe subset
 
 | Input | Treatment |
@@ -265,7 +319,7 @@ before `EVEN` binds before the padding in both tools. Escape handling also diffe
 For `DC.B "A\n",0` the external assembler emitted `41 5c 6e 00` and an opForge
 `.byte` substitution emitted `41 0a 00`. Review escapes, encodings and custom character maps.
 
-Review DS/DCB, BSS, implicit alignment, CNOP, legacy macros and conditionals, SECTION/Chip RAM,
+Review DS, other DCB forms, BSS, implicit alignment, CNOP, legacy macros and conditionals, SECTION/Chip RAM,
 XDEF/XREF, Amiga assigns and include search order by hand. Verify that local paths
 refer to the same files as in the original build. Check the original build options.
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
@@ -349,7 +403,7 @@ at column zero. It sends one UTF-16 token edit per rewrite in one versioned docu
 change. A blocked form disables the group. All supported replacements coexist with
 legacy source, so the action never changes the header. Saving never converts source.
 
-An existing `.statement EVEN` can expand before the family scanner sees an invocation.
+A valid user-defined `.statement EVEN` can supply its own expansion.
 The action conservatively declines possible template collisions, including statement
 prefixes in the workspace index and local import aliases. This can block a fix when a
 definition is out of scope. An unindexed caller can still supply definitions. The
@@ -394,6 +448,9 @@ The second command is optional. It checks an external vasm 1.8g, Motorola syntax
 3.13, SHA-256 `f9b30ed3c4bb7e0714da67bb3900e6536a5aec0fa1d8c45bd610e56db9b4fb32`,
 using `-Fbin -m68000 -o FILE -L LIST main.asm` with and without `-devpac` in temporary
 fixture copies. The opForge builds use `--no-env --cpu 68000 --fill ab`.
+The checker also runs the [module example](#using-the-compatibility-module)
+against the same body without opForge module declarations in vasm.
+
 The [fixture](../crates/opforge-cli/tests/mot/main.asm) contributes two initial
 bytes, one middle byte, one leaf byte and two final bytes. Expect
 `12 34 56 78 9a bc` and offsets `start=0`, `middle=2`, `leaf=3`, `last=4`.

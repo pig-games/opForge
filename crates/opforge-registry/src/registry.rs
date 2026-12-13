@@ -203,7 +203,27 @@ impl<'a> SourceRewrite<'a> {
     }
 }
 
-pub type SourceAdapter = fn(&str) -> Result<Option<SourceRewrite<'_>>, &'static str>;
+/// Most scanner errors are final. Only a verified statement-only form can
+/// wait for a matching definition. Neither case provides a migration edit.
+#[derive(Clone, Copy, Debug)]
+pub enum SourceIssue {
+    Invalid(&'static str),
+    RequiresStatement(&'static str),
+}
+
+impl SourceIssue {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Invalid(reason) | Self::RequiresStatement(reason) => reason,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SourceAdapter {
+    pub scan: fn(&str) -> Result<Option<SourceRewrite<'_>>, SourceIssue>,
+    pub validator: opcore::macro_processor::StatementValidator,
+}
 
 pub trait FamilyModule: Send + Sync {
     /// File notation is separate from the selected instruction dialect.

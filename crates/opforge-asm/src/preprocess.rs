@@ -20,6 +20,12 @@ pub struct AsmMacroExports {
 }
 
 impl AsmMacroExports {
+    pub fn require_statement_syntax(&mut self, syntax: types::source_map::SourceSyntax) {
+        for statement in &mut self.statements {
+            statement.require_syntax(syntax);
+        }
+    }
+
     pub fn names(&self) -> HashSet<String> {
         let mut names = self.core.names();
         names.extend(self.statements.iter().map(|def| def.keyword().to_string()));
@@ -135,6 +141,19 @@ impl AsmMacroProcessor {
         result
     }
 
+    pub(crate) fn expand_active_lines(
+        &mut self,
+        lines: &[String],
+        origins: &[types::source_map::SourceOrigin],
+        validator: Option<opcore::macro_processor::StatementValidator>,
+    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), AsmMacroError> {
+        clear_preprocess_runtime_processing_traces();
+        let result = self.inner.expand_active_lines(lines, origins, validator);
+        self.runtime_processing_traces
+            .extend(take_preprocess_runtime_processing_traces());
+        result
+    }
+
     pub fn inject_from(
         &mut self,
         exports: &AsmMacroExports,
@@ -197,6 +216,9 @@ fn asm_parse_statement_definition(
     Ok((def.keyword, def.signature))
 }
 
+const REQUIRES_ADAPTER: &str =
+    "Imported statement requires its source syntax and a compatible active CPU";
+
 fn asm_expand_statement_invocation(
     code: &str,
     line_num: u32,
@@ -205,21 +227,59 @@ fn asm_expand_statement_invocation(
 ) -> Result<Option<Vec<String>>, AsmMacroError> {
     record_preprocess_runtime_trace(line_num, "preprocess.statement_invocation");
     let defs = processor.statement_defs();
-    if defs.is_empty() {
-        return Ok(None);
-    }
-
-    let Some(invocation) = vm::statement_invocation_source::select_source(
-        &package::statement_program::match_program(),
-        code,
-        line_num,
-        &defs,
-    )
-    .map_err(|err| MacroError::new(err.message, Some(line_num), Some(err.span.col_start)))?
-    else {
+    let Some(invocation) = select_statement(code, line_num, &defs)? else {
         return Ok(None);
     };
     let definition = &defs[invocation.definition];
+    let validator = processor.statement_validator();
+    let error =
+        |message| MacroError::new(message, Some(line_num), Some(invocation.keyword.start + 1));
+    if definition
+        .required_syntax()
+        .is_some_and(|s| Some(s) != validator.map(|v| v.syntax))
+    {
+        return Err(error(REQUIRES_ADAPTER));
+    }
+    if let Some(validator) = validator {
+        (validator.check)(opcore::macro_processor::SourceStatement {
+            code,
+            keyword: invocation.keyword.clone(),
+            declared_keyword: definition.declared_keyword(),
+            labelled: invocation.label.is_some(),
+            profile_bound: definition.required_syntax().is_some(),
+        })
+        .map_err(error)?;
+    }
+    let expanded = substitute_statement(definition, invocation);
+    let nested = processor.expand_nested_statement_lines_with_origins(
+        &expanded,
+        definition.body_origins(),
+        depth + 1,
+    )?;
+    Ok(Some(nested))
+}
+
+fn select_statement(
+    code: &str,
+    line_num: u32,
+    defs: &[NativeStatementExport],
+) -> Result<Option<vm::statement_invocation_source::Invocation>, MacroError> {
+    if defs.is_empty() {
+        return Ok(None);
+    }
+    vm::statement_invocation_source::select_source(
+        &package::statement_program::match_program(),
+        code,
+        line_num,
+        defs,
+    )
+    .map_err(|err| MacroError::new(err.message, Some(line_num), Some(err.span.col_start)))
+}
+
+fn substitute_statement(
+    definition: &NativeStatementExport,
+    invocation: vm::statement_invocation_source::Invocation,
+) -> Vec<String> {
     let captures = invocation.captures;
     let label = invocation.label;
     let (positional, named, full_list) = build_statement_args(&captures);
@@ -237,12 +297,7 @@ fn asm_expand_statement_invocation(
         attach_label_to_expansion(label, &mut expanded);
     }
 
-    let nested = processor.expand_nested_statement_lines_with_origins(
-        &expanded,
-        definition.body_origins(),
-        depth + 1,
-    )?;
-    Ok(Some(nested))
+    expanded
 }
 
 fn build_statement_args(

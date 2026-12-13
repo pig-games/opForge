@@ -471,6 +471,7 @@ impl AsmLine<'_> {
         &mut self,
         lines: &[String],
         origins: &[SourceOrigin],
+        validator: Option<opcore::macro_processor::StatementValidator>,
     ) -> Result<(Vec<String>, Vec<SourceOrigin>), String> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
@@ -483,7 +484,7 @@ impl AsmLine<'_> {
             .entry(module)
             .or_insert_with(|| AsmMacroProcessor::for_source_execution(max_depth));
         processor
-            .expand_with_origins(lines, origins)
+            .expand_active_lines(lines, origins, validator)
             .map_err(|err| err.message().to_string())
     }
 
@@ -527,6 +528,7 @@ impl AsmLine<'_> {
         &mut self,
         line: u32,
         call: &[String],
+        validator: Option<opcore::macro_processor::StatementValidator>,
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
         let source = call[0].as_str();
         if self.active_sources.seeds.is_empty() && self.active_sources.processors.is_empty() {
@@ -618,7 +620,7 @@ impl AsmLine<'_> {
                 );
             }
             drop(resources);
-            self.expand_acquired_lines(call, &origins)?
+            self.expand_acquired_lines(call, &origins, validator)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
@@ -650,7 +652,7 @@ impl AsmLine<'_> {
                     .unwrap_or_else(|| SourceOrigin::new(None, first_line + index as u32))
             })
             .collect();
-        self.expand_acquired_lines(lines, &origins)?;
+        self.expand_acquired_lines(lines, &origins, None)?;
         Ok(())
     }
 }

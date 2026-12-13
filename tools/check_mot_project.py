@@ -34,6 +34,25 @@ def verify(directory, name, args, image, expected_labels, *, vasm=False):
     print(f'{name}: {data.hex()} {symbols}', flush=True)
 
 
+def check_statement_library(command, vasm):
+    # This fixture intentionally contains a statement that the converter blocks.
+    body = '    DC.B 1\n    EVEN\n    EVEN\n    DCB.B 3,$7f\nafter: DC.B 2\n'
+    image = bytes.fromhex('01 00 7f 7f 7f 02')
+    labels = {'after': 5}
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / 'main.asm'
+        if vasm:
+            source.write_text(body, encoding='ascii')
+            external = [vasm.resolve(), '-Fbin', '-m68000']
+            verify(root, 'vasm', external, image, labels, vasm=True)
+            verify(root, 'devpac', [*external, '-devpac'], image, labels, vasm=True)
+        source.write_text('.module main\n.use compat.mot (EVEN, DCB.B)\n' + body + '.endmodule\n',
+                          encoding='ascii')
+        support = Path(__file__).resolve().parents[1] / 'support/compat'
+        verify(root, 'compat.mot', [*command, '--syntax', 'mot', '-M', support], image, labels)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('opforge', type=Path)
@@ -42,6 +61,7 @@ def main():
     command = [args.opforge.resolve(), '--no-env', '--cpu', '68000', '--fill', 'ab']
     if args.vasm and hashlib.sha256(args.vasm.read_bytes()).hexdigest() != VASM_SHA256:
         parser.error('unexpected vasm binary SHA-256')
+    check_statement_library(command, args.vasm)
     for project, (files, image, labels) in PROJECTS.items():
         print(project, flush=True)
         with tempfile.TemporaryDirectory() as temp:

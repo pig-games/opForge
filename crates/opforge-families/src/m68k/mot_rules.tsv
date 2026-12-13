@@ -5,7 +5,7 @@ ds.b	-	DS storage and BSS semantics require manual migration
 ds.w	-	DS storage and BSS semantics require manual migration
 ds.l	-	DS storage and BSS semantics require manual migration
 dcb	-	DCB repetition and storage semantics require manual migration
-dcb.b	-	DCB repetition and storage semantics require manual migration
+dcb.b	-	DCB.B requires .use compat.mot (DCB.B) and unlabelled count,byte literals (1..65535,0..255) without spaces. Review conversion manually
 dcb.w	-	DCB repetition and storage semantics require manual migration
 dcb.l	-	DCB repetition and storage semantics require manual migration
 dc.w	-	Word alignment and Devpac -devpac semantics require manual migration

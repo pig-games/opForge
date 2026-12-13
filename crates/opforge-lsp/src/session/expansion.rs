@@ -46,8 +46,11 @@ impl LspSession {
         let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
         let adapter = self.context.registry().source_adapter(cpu, syntax)?;
         let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
-        let token = code.split_whitespace().next()?;
-        let start = code.len() - code.trim_start().len();
+        let mut words = code.split_whitespace();
+        let first = words.next()?;
+        let labelled = code.starts_with(first);
+        let token = if labelled { words.next()? } else { first };
+        let start = token.as_ptr() as usize - code.as_ptr() as usize;
         for library in adapter.inline_libraries {
             for name in library.statements {
                 if doc.imports.iter().any(|import| {
@@ -63,7 +66,7 @@ impl LspSession {
                         code,
                         keyword: start..start + token.len(),
                         declared_keyword: name,
-                        labelled: false,
+                        labelled,
                         profile_bound: true,
                         reviewed_library: true,
                     })
@@ -145,8 +148,19 @@ impl LspSession {
         } else {
             "\n"
         };
-        let replacement =
-            reindent_body(&expansion.replacement, &line[..span.start], eol).ok_or(UNSAFE)?;
+        // The assembler attaches a label to the first row. Keep the physical
+        // label (including its colon and spacing) outside the edit instead.
+        let prefix = &line[..span.start];
+        let body = if prefix.trim().is_empty() {
+            expansion.replacement.as_str()
+        } else {
+            expansion
+                .replacement
+                .strip_prefix(prefix.trim_end().trim_end_matches(':'))
+                .and_then(|s| s.strip_prefix(' '))
+                .ok_or(UNSAFE)?
+        };
+        let replacement = reindent_body(body, prefix, eol).ok_or(UNSAFE)?;
         let after = format!(
             "{}{}{}",
             &line[..span.start],

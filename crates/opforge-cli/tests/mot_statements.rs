@@ -233,3 +233,38 @@ fn same_name_module_cannot_remove_an_alignment_guard() {
         "{err}"
     );
 }
+
+#[test]
+fn mixed_and_variable_length_data_lists() {
+    let literal = " DC.B \"text\", $a0, 0";
+    for imports in ["", ".use compat.mot (*)"] {
+        let (bytes, _) = build("mot", imports, literal, "").unwrap();
+        assert_eq!(bytes, b"\x01text\xa0\0\x02");
+    }
+    let body = "INTName dc.b 'intuition.library',0\n EVEN\n DC.W 1, 2,3,4,5,6,7,8,9,10,11\n DC.L 1,2,$ffffffff";
+    let (bytes, labels) = build("mot", ".use compat.mot (*)", body, "").unwrap();
+    let mut expected = b"\x01intuition.library\0\0".to_vec();
+    expected.extend((1_u16..=11).flat_map(u16::to_be_bytes));
+    expected.extend([1, 2, u32::MAX].into_iter().flat_map(u32::to_be_bytes));
+    expected.push(2);
+    assert_eq!(bytes, expected);
+    assert!(labels.contains("main.INTName = $0001"), "{labels}");
+    assert!(labels.contains("main.after = $0036"), "{labels}");
+}
+
+#[test]
+fn list_imports_do_not_widen_the_profile() {
+    for (imports, call) in [
+        ("", "INTName dc.b 'intuition.library',0"),
+        (".use compat.mot (*)", "name DC.B 1"),
+        (".use compat.mot (*)", " DC.B \"text\", 0,256"),
+        (".use compat.mot (*)", " DC.B 1 ,2"),
+        (".use compat.mot (*)", " EVEN\n DC.W 1,2,"),
+        (".use compat.mot (DC.W as WORDS)", " EVEN\n WORDS 1,2,0xF"),
+        (".use compat.mot as m", " m.DC.B \"a\\nb\",0"),
+        (".use compat.mot (*)", " EVEN\n DC.L 1,2,$100000000"),
+    ] {
+        let err = build("mot", imports, call, "").unwrap_err();
+        assert!(err.contains("main.s:"), "{call}: {err}");
+    }
+}

@@ -20,32 +20,22 @@
         .fill byte, (.offset - $) & (.boundary - 1), 0
     .endstatement
 
-    .statement DC.W word:value
+    .statement DC.B List<byte>:values
+        .byte .values
+    .endstatement
+
+    .statement DC.W List<word>:values
         .if $ & 1
             .error "DC.W requires an even address"
         .endif
-        .word .value
+        .word .values
     .endstatement
 
-    .statement DC.W word:first "," word:second
-        .if $ & 1
-            .error "DC.W requires an even address"
-        .endif
-        .word .first, .second
-    .endstatement
-
-    .statement DC.L long:value
+    .statement DC.L List<long>:values
         .if $ & 1
             .error "DC.L requires an even address"
         .endif
-        .long .value
-    .endstatement
-
-    .statement DC.L long:first "," long:second
-        .if $ & 1
-            .error "DC.L requires an even address"
-        .endif
-        .long .first, .second
+        .long .values
     .endstatement
 
     .statement DCB.W word:count "," word:value

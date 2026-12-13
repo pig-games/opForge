@@ -1,5 +1,5 @@
 include	.include	Only simple existing relative includes are supported; Amiga assigns and include search paths require manual migration
-dc.b	.byte	Expected byte literals (0..255 or $hex) or nonempty printable ASCII strings without escapes, separated by commas without spaces. Unquoted '*' is ambiguous
+dc.b	.byte	Expected byte literals (0..255 or $hex) or nonempty printable ASCII strings without escapes, no whitespace before commas. Unquoted '*' is ambiguous
 ds	-	DS storage and BSS semantics require manual migration
 ds.b	-	DS storage and BSS semantics require manual migration
 ds.w	-	DS storage and BSS semantics require manual migration
@@ -8,8 +8,8 @@ dcb	-	DCB repetition and storage semantics require manual migration
 dcb.b	-	DCB.B requires .use compat.mot (DCB.B) and unlabelled count,byte literals (1..65535,0..255) without spaces. Review conversion manually
 dcb.w	-	DCB.W requires .use compat.mot (DCB.W), no label, count (1..65535) and unsigned 16-bit literal without spaces around the comma and an even address. Check -devpac alignment
 dcb.l	-	DCB.L requires .use compat.mot (DCB.L), no label, count (1..65535) and unsigned 32-bit literal without spaces around the comma and an even address. Check -devpac alignment
-dc.w	-	DC.W requires .use compat.mot (DC.W), no label, one or two unsigned 16-bit literals without spaces around the comma and an even address. Check -devpac alignment
-dc.l	-	DC.L requires .use compat.mot (DC.L), no label, one or two unsigned 32-bit literals without spaces around the comma and an even address. Check -devpac alignment
+dc.w	-	DC.W requires .use compat.mot (DC.W), no label, one or more unsigned 16-bit literals without spaces before commas and an even address. Check -devpac alignment
+dc.l	-	DC.L requires .use compat.mot (DC.L), no label, one or more unsigned 32-bit literals without spaces before commas and an even address. Check -devpac alignment
 even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
 cnop	-	CNOP requires .use compat.mot (CNOP), no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
 section	-	SECTION and Chip memory semantics require manual migration
@@ -32,6 +32,7 @@ endif	-	Macros and conditionals require manual migration
 @absolute	-	Absolute address without a width. Check whether the original encoding needs an explicit .w or .l
 @inline	-	Inline '*' may start a comment, multiply or denote the current address. Check the original assembler options
 @local	-	Dot-prefixed local label needs a scope and reference review
+@string	-	Use .use compat.mot (DC.B) for a named, zero-terminated string or add a colon to the label
 @ambiguous	-	Column-one statements and '*' syntax are ambiguous; use an explicit colon label or manual migration
 @path	-	Amiga assigns, include search paths, escapes and nonlocal includes require manual migration
 @unsupported	-	Statement is outside the safe conversion subset; manual migration required

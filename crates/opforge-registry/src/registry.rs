@@ -128,6 +128,11 @@ pub trait DialectModule: Send + Sync {
     }
 
     fn dialect_id(&self) -> &'static str;
+    /// Source spellings of existing directives for editor discovery. These
+    /// aliases have no instruction forms or encoders in the package.
+    fn directive_aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
     fn family_id(&self) -> CpuFamily;
     fn form_mnemonics(&self) -> Vec<String> {
         Vec::new()

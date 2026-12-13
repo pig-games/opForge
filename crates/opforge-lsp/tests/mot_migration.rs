@@ -560,7 +560,7 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
     let main = scratch.0.join("main.s");
     let uri = path_to_file_uri(&main);
     let mut client = client(&scratch.0);
-    let mut text = ".module main\r\n.use compat.mot (*)\r\n .byte 1,2,3\r\n\tCNOP 0,4\r\n\tDC.W $4e7a,$1809\r\n\tDC.L $89abcdef,1\r\n\tDCB.W 2,$abcd\r\n\tDCB.L 2,$fedcba98 ; 🦀\r\n.endmodule\r\n".to_string();
+    let mut text = ".module main\r\n.use compat.mot (*)\r\n .byte 1,2,3\r\n\tCNOP 0,4\r\n\tDC.W $4e7a,$1809, 3,4,5,6,7,8,9,10\r\n\tDC.L $89abcdef,1\r\n\tDCB.W 2,$abcd\r\n\tDCB.L 2,$fedcba98 ; 🦀\r\n.endmodule\r\n".to_string();
     fs::write(&main, &text).unwrap();
     let expected = assemble(&main);
     open(&mut client, &uri, &text);
@@ -569,7 +569,10 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
         ("DCB.L 2,$fedcba98", ".fill long, 2, $fedcba98 ; 🦀"),
         ("DCB.W 2,$abcd", ".fill word, 2, $abcd"),
         ("DC.L $89abcdef,1", ".long $89abcdef, 1"),
-        ("DC.W $4e7a,$1809", ".word $4e7a, $1809"),
+        (
+            "DC.W $4e7a,$1809, 3,4,5,6,7,8,9,10",
+            ".word $4e7a, $1809, 3, 4, 5, 6, 7, 8, 9, 10",
+        ),
         ("CNOP 0,4", ".fill byte, (0 - $) & (4 - 1), 0"),
     ]
     .into_iter()
@@ -618,4 +621,28 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
         let diagnostics = format!("{:?}", err.map(|r| r.diagnostics().to_vec()));
         assert!(diagnostics.contains(message), "{diagnostics}");
     }
+}
+
+#[test]
+fn byte_list_preview_uses_the_live_statement_and_retains_the_label() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    let text =
+        ".module main\n.use compat.mot (DC.B)\nmsg: DC.B \"text\", $a0, 0 ; 🦀\n.endmodule\n";
+    fs::write(&main, text).unwrap();
+    let expected = assemble(&main);
+    open(&mut client, &uri, text);
+    let request = expansion_request(&mut client, &uri, 2);
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(
+        preview["after"], "msg: .byte $74, $65, $78, $74, $a0, 0 ; 🦀",
+        "{preview}"
+    );
+    let edited = apply(&preview, &uri, 1, text, &["DC.B \"text\", $a0, 0"]);
+    client.shutdown();
+    fs::write(&main, edited).unwrap();
+    assert_eq!(assemble(&main), expected);
 }

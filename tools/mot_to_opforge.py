@@ -91,6 +91,8 @@ def _valid_bytes(operand):
         if operand[pos] != ',':
             return False
         pos += 1
+        while pos < len(operand) and operand[pos] in ' \t':
+            pos += 1
     return False
 
 

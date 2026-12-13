@@ -1403,12 +1403,14 @@ pub fn prepare_assembly_session(
         source_graph::load_module_graph_contextual(
             request.root_path,
             root_source.clone(),
-            request.defines,
-            request.include_roots,
-            request.module_paths,
-            request.pp_macro_depth,
-            request.syntax,
-            source_provider,
+            source_graph::ModuleSourceOptions {
+                defines: request.defines,
+                include_roots: request.include_roots,
+                module_roots: request.module_paths,
+                pp_macro_depth: request.pp_macro_depth,
+                syntax: request.syntax,
+                source_provider,
+            },
             acquired,
             true,
         )
@@ -2953,6 +2955,13 @@ fn cpu_capability_view(registry: &AsmRegistry, cpu: CpuType) -> Option<CpuCapabi
         .cpu_runtime_directive_ids(cpu)
         .into_iter()
         .map(|name| format!(".{}", name.to_ascii_lowercase()))
+        .chain(
+            pipeline
+                .dialect
+                .directive_aliases()
+                .iter()
+                .map(|name| name.to_ascii_lowercase()),
+        )
         .collect();
     runtime_directives.sort();
     runtime_directives.dedup();
@@ -2979,6 +2988,7 @@ fn collect_global_directives(cpu_views: &HashMap<String, CpuCapabilityView>) -> 
         ".section",
         ".endsection",
         ".cpu",
+        ".syntax",
         ".end",
         ".encoding",
         ".enc",

@@ -45,12 +45,16 @@ fn checked_statement(key: &str, operand: &str) -> Option<bool> {
         _ => return None,
     };
     let fits = |value| unsigned(value).is_some_and(|n| n <= max);
-    let repeat = key.starts_with("dcb.");
-    Some(match operand.split_once(',') {
-        Some((count, value)) if repeat => matches!(unsigned(count), Some(1..=65535)) && fits(value),
-        Some((first, second)) => fits(first) && fits(second),
-        None => !repeat && fits(operand),
-    })
+    if key.starts_with("dcb.") {
+        return Some(operand.split_once(',').is_some_and(|(count, value)| {
+            matches!(unsigned(count), Some(1..=65535)) && fits(value)
+        }));
+    }
+    Some(
+        operand
+            .split(',')
+            .all(|item| fits(item.trim_start_matches([' ', '\t']))),
+    )
 }
 
 /// Check both the spelling seen by the caller and the exported name. A renamed
@@ -63,6 +67,16 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
     if visible != declared && RULES.contains_key(visible.as_str()) {
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
+    }
+    if declared == "dc.b" && call.profile_bound {
+        if !call.reviewed_library || !valid_bytes(operand) || !tail.starts_with([' ', '\t']) {
+            return Err(RULES["dc.b"].1);
+        }
+        let prefix = call.code[..call.keyword.start].trim_end();
+        let valid_label = prefix.is_empty()
+            || prefix.strip_suffix(':').is_some_and(plain_label)
+            || (call.labelled && visible == declared && named_string(prefix, operand));
+        return valid_label.then_some(()).ok_or(RULES["@ambiguous"].1);
     }
     if let Some(valid) = checked_statement(&declared, operand) {
         if declared != "dcb.b" && call.profile_bound && !call.reviewed_library {
@@ -116,8 +130,29 @@ fn valid_bytes(mut list: &str) -> bool {
         let Some(next) = list.strip_prefix(',') else {
             return false;
         };
-        list = next;
+        list = next.trim_start_matches([' ', '\t']);
     }
+}
+
+fn plain_label(name: &str) -> bool {
+    name.as_bytes()
+        .first()
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+// Only a column-one name followed by a quoted, zero-terminated DC.B.
+// Require a checked binding, never infer a label for a migration edit.
+fn named_string(name: &str, operand: &str) -> bool {
+    let Some(quote @ ('\'' | '"')) = operand.chars().next() else {
+        return false;
+    };
+    plain_label(name)
+        && !RULES.contains_key(name.to_ascii_lowercase().as_str())
+        && operand[1..]
+            .split_once(quote)
+            .is_some_and(|(_, rest)| rest == ",0")
+        && valid_bytes(operand)
 }
 
 fn relative_path(operand: &str) -> Option<&str> {
@@ -147,12 +182,7 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
     let code = split_comment(line).0;
     let text = code.trim_start_matches([' ', '\t']);
     let mut statement = text;
-    let label = text.split_once(':').filter(|(name, _)| {
-        name.as_bytes()
-            .first()
-            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-    });
+    let label = text.split_once(':').filter(|(name, _)| plain_label(name));
     if let Some((_, rest)) = label {
         statement = rest.trim_start_matches([' ', '\t']);
     }
@@ -170,6 +200,12 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
                 .next()
                 .is_some_and(|s| RULES.contains_key(s.to_ascii_lowercase().as_str()))
         {
+            if operand.split_once([' ', '\t']).is_some_and(|(op, args)| {
+                op.eq_ignore_ascii_case("dc.b")
+                    && named_string(token, args.trim_start_matches([' ', '\t']))
+            }) {
+                return Err(SourceIssue::RequiresStatement(RULES["@string"].1));
+            }
             return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
         }
         return Ok(None);
@@ -258,6 +294,7 @@ mod tests {
     fn guarded_data_is_import_only_and_width_checked() {
         for line in [
             " DC.W $4e7a,$1809",
+            " DC.W 1, 2,3",
             " DC.L 0,4294967295",
             " DCB.W 65535,$ffff",
             " DCB.L $ff,$ffffffff",
@@ -270,8 +307,8 @@ mod tests {
             );
         }
         for line in [
-            " DC.W 1,2,3",
-            " DC.W 1, 2",
+            " DC.W 1,,3",
+            " DC.W 1 ,2",
             " DC.W $10000,0",
             " DC.L $100000000",
             " DC.L 1,symbol",
@@ -293,7 +330,7 @@ mod tests {
             " DC.W $1234",
             " DC.L 5",
             " DC.B 256",
-            " DC.B 1, 2",
+            " DC.B 1 ,2",
             " DC.B *",
             " * comment",
             "*=$400",
@@ -309,7 +346,7 @@ mod tests {
             " DC.B ''",
             " DC.B 'X',",
             " DC.B 'X' 1",
-            " DC.B 'X', 1",
+            " DC.B 'X' ,1",
             "p: EVEN",
             " EVEN 2",
             "EVEN",

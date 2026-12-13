@@ -16,7 +16,9 @@ use registry::registry::{
 pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry::InlineLibrary {
     module: "compat.mot",
     source: include_str!("../../../../support/compat/mot.i"),
-    statements: &["EVEN", "CNOP", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L"],
+    statements: &[
+        "EVEN", "CNOP", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L",
+    ],
 };
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";
 pub const FAMILY_ID: CpuFamily = CpuFamily::new("motorola68000");
@@ -180,6 +182,10 @@ impl OperandSet for M68KOperands {
 struct CanonicalDialect;
 
 impl DialectModule for CanonicalDialect {
+    fn directive_aliases(&self) -> &'static [&'static str] {
+        &["dc.b", "dc.w", "dc.l"]
+    }
+
     fn dialect_id(&self) -> &'static str {
         DIALECT_MOTOROLA68K
     }

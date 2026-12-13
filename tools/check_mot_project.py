@@ -70,6 +70,16 @@ def main():
     check_statement_library(command, args.vasm,
                             '    CNOP 0,4\n    DC.W $4e7a,$1809\n    DC.L $89abcdef,1\nafter: DC.B 2\n',
                             bytes.fromhex('4e7a 1809 89abcdef 00000001 02'), {'after': 12})
+    check_statement_library(command, args.vasm,
+                            "    DC.B 1\nINTName dc.b 'intuition.library',0\nafter: DC.B 2\n",
+                            b'\x01intuition.library\x00\x02', {'INTName': 1, 'after': 19})
+    check_statement_library(command, args.vasm,
+                            '    DC.B "text", $a0, 0\nwords:\n'
+                            '    DC.W $4e7a,$1809,0,65535,$10,1,2,3,4,5,6,7,8,9,10,11\n'
+                            '    DC.L $89abcdef, 1, 0\nafter: DC.B 2\n',
+                            bytes.fromhex('74657874a000 4e7a 1809 0000 ffff 0010 '
+                                          '0001 0002 0003 0004 0005 0006 0007 0008 0009 000a 000b '
+                                          '89abcdef 00000001 00000000 02'), {'words': 6, 'after': 50})
     for project, (files, image, labels) in PROJECTS.items():
         print(project, flush=True)
         with tempfile.TemporaryDirectory() as temp:

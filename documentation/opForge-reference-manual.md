@@ -512,8 +512,11 @@ It accepts a checked subset of vasm source alongside opForge modules,
 sections and output declarations. Source notation is independent of CPU,
 package dialect and output format.
 
-Use the supplied `compat.mot` statements for signed and symbolic `DC.B/W/L`
-lists, checked alignment and zero-filled `DS.B/W/L` data. Quoted `INCLUDE`
+The Desktop adapter automatically provides the standard `compat.mot`
+statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
+zero-filled `DS.B/W/L` data and single-name `XDEF`. Explicit bindings have
+priority. Size-changing aliases require an explicit import.
+`XDEF` uses [`.export`](#standalone-hunk-objects) and requires object output. Quoted `INCLUDE`
 and `INCBIN` paths resolve beside the caller. The adapter also recognizes
 selected `EQU`, `SET`, local labels, conditionals, repetitions and positional
 macros. `IFD` and `IFND` test earlier active module-level declarations in the
@@ -1835,7 +1838,11 @@ Rules:
 - Boundary spans `[{ ... }]` enforce adjacency rules within the span.
 
 Capture types (built-in):
-- `byte`, `word`, `long`, `char`, `str`
+- `byte`, `word`, `long`, `char`, `str`, `ident`
+- `ident:name` captures one identifier or register token with its spelling
+  intact. It rejects numbers, quoted strings and compound expressions.
+  For example, `.statement XDEF ident:name` can use `.export .name` in its
+  body. The receiving directive still validates the name and its binding.
 - `byte` matches a single token that is either a numeric literal in `-128..=255`, an
   identifier/register, or a 1-byte quoted string.
 - `word` matches a single token that is either a numeric literal in `-32768..=65535`, an
@@ -2713,6 +2720,8 @@ Supported `format=` values:
 - `bin` — raw binary image
 - `prg` — Commodore PRG (2-byte little-endian load address prefix)
 - `hunk` — **AmigaOS** executable Hunk format
+- `hunk-object` — standalone Amiga linkable unit (Desktop)
+- `hunklib` — indexed Amiga static link library
 - `srec` — Motorola S-record
 
 The format chooses the container; the options around it control how strictly
@@ -2827,6 +2836,39 @@ Hunk-selected sections.
 ### 8.5 Hunk executables and libraries
 
 Hunk executables are relocated by the **AmigaOS** loader. See [the Hunk appendix](#g-amigaos-hunk-symbolic-operands-and-relocations) for symbolic operands and [output specifications](#83-output-specifications) for section selection.
+
+#### Standalone Hunk objects
+
+On Desktop, generate a relocatable Amiga `HUNK_UNIT` with a source declaration
+or use `opforge --cpu 68000 --hunk-object answer.o answer.s` for a flat
+source without a `.output` declaration. The CLI requires a filename and
+preserves its extension. Use only one of `--hunk` and `--hunk-object` on
+the command line. A separate source output can coexist at a different path.
+
+```asm
+.cpu 68000
+.export _Answer
+_Answer:
+    moveq #42,d0
+    rts
+.output "answer.o", format=hunk-object
+```
+
+Declare one unqualified label per `.export` at module scope, before or
+after its definition. The external name preserves the exact case and
+leading underscore. The writer emits a section-relative `EXT_DEF` without
+a module prefix. Duplicate exports, constants, missing labels and spelling
+mismatches are errors. `.pub` still controls module visibility and archive
+exports. It does not publish labels in a standalone object.
+
+Flat sources get one implicit `CODE` section. For explicit sections, use
+`.output "unit.o", format=hunk-object, sections=code,data,bss` with the
+desired names in order. Each exported label must belong to at least one
+selected object section. The writer supports up to four-byte alignment,
+any, chip or fast memory, and big-endian absolute 32-bit relocations to
+sections in the unit. This first version rejects external references,
+`.linklib`, slow memory and debug options. It does not write line tables.
+See the [ApolloDemo object comparison](motorola-source-migration.md#replace-one-object-in-apollodemo).
 
 #### Static Hunk archives and linking
 
@@ -2975,8 +3017,7 @@ records require a linker that supports them. For example, a vasm caller assemble
 with `-Fhunk` can also link with `vlink -bamigahunk -Bstatic`.
 
 An **opForge** build can also use a library module’s source through `.use` to produce
-an integrated executable. Standalone `format=hunk-object` and
-`format=c64os-library` output remain reserved.
+an integrated executable. The `format=c64os-library` output remains reserved.
 
 #### Exec runtime libraries
 
@@ -3102,6 +3143,7 @@ Outputs:
 - `-x, --hex [FILE]`: Intel HEX output (optional filename).
 - `-s, --srec [FILE]`: Motorola S-record output (optional filename).
 - `--hunk [FILE]`: **AmigaOS** Hunk executable output (optional filename).
+- `--hunk-object FILE` writes a [standalone Hunk object](#standalone-hunk-objects) on Desktop.
 - `-b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]`: binary image with optional range(s),
   repeatable (`ssss`/`eeee` are 4-8 hex digits).
 - `--dependencies <FILE>`: write Makefile-compatible dependency rules.
@@ -4282,6 +4324,7 @@ leading hyphens; directives without their leading dot.
 - [escape sequences](#32-strings-escapes-and-booleans)
 - [Exec runtime library](#exec-runtime-libraries)
 - [exit status](#94-diagnostics-and-exit-status)
+- [`.export`](#standalone-hunk-objects)
 - [`.exportsections`](#exportsections)
 - [expressions](#34-operators-precedence-and-conditional-expressions)
 
@@ -4325,6 +4368,7 @@ leading hyphens; directives without their leading dot.
 - [`.hex (metadata)`](#hex-metaoutputhex)
 - [hexadecimal](#31-integer-literals-and-bases)
 - [`--hunk`](#91-command-line-options)
+- [`--hunk-object`](#standalone-hunk-objects)
 - [Hunk executables](#85-hunk-executables-and-libraries)
 - [Hunk memory attributes](#81-named-sections)
 - [Hunk relocation limits](#g-amigaos-hunk-symbolic-operands-and-relocations)

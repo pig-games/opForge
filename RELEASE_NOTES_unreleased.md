@@ -18,6 +18,15 @@
 
 ## Assembly language
 
+- Desktop writes [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
+  via `--hunk-object FILE` or `format=hunk-object`. Use `.export` for
+  section-relative definitions. External references remain unsupported.
+- Desktop `--syntax mot` automatically supplies checked `compat.mot`
+  statements on 68000-family CPUs, including single-name `XDEF`.
+  Standard calls no longer need `.use`. Size-changing aliases stay explicit.
+  Active positional macros work across includes in the same module and profile.
+- The `ident:name` statement capture preserves a single name token.
+
 - Desktop 68080 `DBcc.L` and `FDBcc.L` now measure from the displacement
   word. Reassemble existing code using these instructions. Desktop also
   accepts postincrement `STORE` and `CLR.L An` on the 68080.
@@ -47,7 +56,7 @@
 - Use `List<Instruction>` for captured macro and segment bodies. This replaces
   the experimental `InstructionList` spelling. Both editions also accept
   final `List<byte>`, `List<word>`, `List<long>` and `List<expr>` parameters
-  in statements, macros and segments. The optional PC Motorola compatibility
+  in statements, macros and segments. The bundled PC Motorola compatibility
   module uses them for variable-length `DC.B`, `DC.W` and `DC.L` rows.
 
 - Add assembler support for the five Core 12895 development `MOVE16`

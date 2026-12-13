@@ -12,6 +12,7 @@ declarations and `.statement` definitions in the same project.
 
 | Goal | Tool | Python required? |
 |---|---|---|
+| Produce a linkable unit from an export-only routine | `opforge --cpu 68000 --syntax mot --hunk-object routine.o routine.s` | No |
 | Build a project with legacy files | `opforge --cpu 68000 --syntax mot main.s` | No |
 | Convert a line or block in an unsaved buffer | An opForge language server quick fix or **Convert selection to opForge notation** | No |
 | Expand one imported call, a selection or a file | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
@@ -73,7 +74,7 @@ symbol addresses after each change.
 ### What compatibility covers
 
 The Desktop assembler handles [selected source forms](#desktop-source-forms)
-such as `EQU`, local branches and positional macros directly. The optional
+such as `EQU`, local branches and positional macros directly. The bundled
 [compatibility module](#using-the-compatibility-module) adds checked data
 tables, repetitions and explicit padding. The [safe subset](#safe-subset)
 for spelling changes is smaller. To keep alignment checks and range guards
@@ -82,10 +83,12 @@ when migrating an imported statement, preview its actual expansion.
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
 [ApolloDemo comparison](#apollodemo-field-check), all four routine bodies match
-Willem's patched vasm byte for byte with the imports and header changes
-described below. Keep the vasm object stage for projects
-that link assembly with C. This work does not provide linkable Hunk object
-output or [AmigaOS Motorola syntax support](#amigaos-follow-up).
+Willem's patched vasm byte for byte in a flat comparison. Desktop also
+writes standalone Hunk objects with section-relative exports. You can
+[replace one object in a C build](#replace-one-object-in-apollodemo)
+without editing the original source or Makefile. Keep vasm for files that
+need external references or unsupported SDK macros. See the separate
+[AmigaOS status](#amigaos-follow-up).
 
 ## How this fits into the architecture
 
@@ -147,13 +150,14 @@ processing. Switching back to `.cpu 68000` makes it available again.
 | Source in a `mot` file with a 68000 CPU | What the assembler does |
 |---|---|
 | `    INCLUDE "palette.i"` | Checks the path and expands the bundled `compat.mot` statement. The child reads its own syntax header. |
-| `color: DC.B $12` | Checks the operand and passes the original spelling to the existing package. A migration edit can still suggest `.byte`. |
+| `color: DC.B $12` | Checks the operand and emits a byte through the bundled data statement. A migration edit can still suggest `.byte`. |
 | `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
-| `    DC.W $1234` | With the import, checks for an even address and emits a word. Otherwise reports a migration diagnostic. |
+| `    DC.W $1234` | Checks for an even address and emits a word. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
 
 For constructs that span lines, the 68000 [source translator](../crates/opforge-families/src/m68k/mot_source.rs)
-keeps label and macro state for each physical file, module and source profile.
+keeps dot-local label owners per physical file. Active macros are shared across
+includes within the same module, family and syntax.
 It translates one row or a complete [macro or repetition](../crates/opforge-families/src/m68k/mot_structure.rs)
 and hands it back to the existing assembly driver with the original line
 numbers. Only active code can acquire files. Ordinary opForge source skips
@@ -163,7 +167,10 @@ during emission. This lets `IFND` handle a repeated include even when the
 symbol table already contains values from the previous pass.
 
 The assembler defers statement calls in a nondefault syntax until it knows
-the active CPU. The normal statement matcher selects a definition. Before
+the active CPU. Each family adapter can supply a fallback library and a
+selector for calls in its profile. Explicit bindings and active legacy macros
+take precedence. The assembler loads bundled definitions on demand without
+inserting a `.use` into the caller. The normal statement matcher selects a definition. Before
 substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
@@ -287,14 +294,17 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies 31 names
-through 35 ordinary opForge `.statement` definitions. Use it when you want to keep
-supported legacy calls in a PC build. Add `support/compat` to the module
-search path and import just the names you need in the calling module.
+The [compat.mot module](../support/compat/mot.i) supplies 33 names through
+37 ordinary `.statement` definitions. On Desktop the checked standard forms
+are available automatically while a 68000-family CPU and `mot` are both
+active. Neither `.use` nor a module search path is needed for these calls.
+A converted `.syntax opforge` child does not inherit these defaults.
+For an explicit alias, add `-M support/compat` and import the desired name.
+The three size-changing [instruction aliases](#instruction-and-sdk-helpers)
+always require explicit selection.
 
 ```asm
 .module main
-    .use compat.mot (EVEN, DCB.B)
     DC.B 1
     EVEN
     EVEN
@@ -307,7 +317,7 @@ With this example saved as `main.s`, run the following command from the
 repository root.
 
 ```sh
-target/debug/opforge --no-env --cpu 68000 --syntax mot -M support/compat main.s -b demo.bin --labels demo.labels
+target/debug/opforge --no-env --cpu 68000 --syntax mot main.s -b demo.bin --labels demo.labels
 ```
 
 The first `EVEN` adds a zero. The second emits nothing. The three copies of
@@ -315,11 +325,12 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
+| `XDEF _Answer` | `.export _Answer` | One unqualified label. Preserve the exact case and select Hunk object output. |
 | `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Same restrictions as quoted `INCLUDE`. No offsets or slices. |
-| `INCLUDE "gfx/data.i"` | Reads the file relative to the invocation | One local double-quoted path. Indent the call and omit labels. Also available without the import. |
-| `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
+| `INCLUDE "gfx/data.i"` | Reads the file relative to the invocation | One local double-quoted path. Indent the call and omit labels. |
+| `EVEN` | `.fill byte, $ & 1, 0` | No operands. |
 | `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
-| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Byte expressions and printable ASCII strings. Simple unsigned bytes and strings also work without the import. |
+| `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Byte expressions and printable ASCII strings. |
 | `DC.W $4e7a, $1809, 0` | `.word $4e7a, $1809, 0` | One or more 16-bit expressions, even address. |
 | `DC.L $89abcdef` | `.long $89abcdef` | One or more 32-bit expressions, even address. |
 | `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
@@ -353,13 +364,12 @@ for lowercase `(sp)+,a0` through `(sp)+,a6`. With `a7` the destination is
 also the base register and vasm keeps the original `movem.l`. Leave the
 restore alias out of a module that needs that form.
 
-For selected SDK declarations you can import the following helpers in
+For selected SDK declarations you can use the following helpers in
 place of the corresponding macro definitions. They define symbols without
 emitting data. Use ordinary dotted directives such as `.word` to emit data.
 
 ```asm
 .module main
-    .use compat.mot (STRUCTURE, APTR, WORD, LABEL, BITDEF, ENUM, EITEM)
     STRUCTURE Entry,0
     APTR NextEntry
     WORD Flags
@@ -373,7 +383,7 @@ emitting data. Use ordinary dotted directives such as `.word` to emit data.
 
 Expect `00 04 06 03 08 15`. Keep the calls indented and unlabelled, with
 plain names and compact comma-separated arguments. Reserve `SOFFSET` and
-`EOFFSET` in the importing module.
+`EOFFSET` in the calling module.
 
 | Call | Effect |
 |---|---|
@@ -436,7 +446,7 @@ beside the physical caller. A plain `.include` in this definition would start
 beside `mot.i`. The child still selects its own syntax. The assembler resumes
 the caller's syntax when the child ends.
 
-Use `name:` for a data label. Imported `DC`, `DCB` and `DS` also allow a
+Use `name:` for a data label. The bundled `DC`, `DCB` and `DS` also allow a
 plain column-one label with an unrenamed directive, as in
 `INTName dc.b 'intuition.library',0`. Keep a colon with aliases. The
 standalone scanner leaves colonless labels for review. Keep labels on
@@ -501,10 +511,10 @@ This emits `2a 2a`. The supported forms have these limits.
   exactly. A macro name alone does not count. Use `.ifdef` and `.ifndef`
   for preprocessor defines such as `-D`.
 - Define `name MACRO` or indented `MACRO name` before its use in the
-  same physical file. Use positional `\1` through `\9` and an indented,
+  same module and profile, including an earlier active include. Use positional `\1` through `\9` and an indented,
   unlabelled call with matching case. Expansion uses a segment so body
   labels remain global. Named parameters, nested macro definitions,
-  generated identifiers and SDK macro imports need manual work.
+  generated identifiers and more complex SDK macros need manual work.
 - Use `INCLUDE <exec/types.i>` for a search beside the physical source and
   in configured `-I` directories. Two distinct matching files are an error.
   This syntax uses the family search rule separately from the local quoted
@@ -572,16 +582,22 @@ For a spelling-only conversion, review DS, DCB, BSS, implicit alignment, CNOP, m
 XDEF/XREF, Amiga assigns and include search order by hand. Verify that local paths
 refer to the same files as in the original build. Check the original build options.
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
-uses vasm Hunk objects and the GCC linker. Keep that stage for mixed C and assembly.
+uses Hunk objects and the GCC linker. Retain the linker and change one object at a time.
 The raw binary comparison below establishes no linkable object equivalence.
 
 ### ApolloDemo field check
 
 All four [original ApolloDemo assembly files](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
-assembled as Hunk objects with Willem's assembler. None assembled unchanged
-with opForge. All four declare `XDEF`. The probes below omit linkage in
-temporary copies. The four adapted bodies match all **164 bytes** of
-the corresponding flat images. Every instruction line is unchanged.
+assembled as Hunk objects with Willem's assembler. On Desktop, `--cpu 68080
+--syntax mot --hunk-object file.o` accepts the original WaitVBL, CPUDelay
+and EndianSwap8 sources including `XDEF`, without a wrapper. EndianSwap8
+matches the padded code exactly. The other two use word displacements by
+default. TakeOver still needs vasm.
+
+For the separate flat comparison, temporary copies omit linkage, select
+the size aliases below and narrow the TakeOver includes. The probes keep
+the original filenames and implicit modules. All **164 bytes** and the
+listed symbol offsets match. Every instruction line is unchanged.
 
 Use the assembler from [ApolloCrossDev's installer](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/GCC-6.50-Dev-MacOS.sh).
 It builds vasm 2.0g with [both Apollo patches](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Compilers/_archives/vasm).
@@ -593,9 +609,9 @@ Keep the long counter in this project.
 | Routine | Flat bytes matched | Desktop imports and layout |
 |---|---|---|
 | WaitVBL | **20/20** | `SHORT_BEQ as BEQ`. Entry and `wait` are at 0. |
-| CPUDelay | **26/26** | `CNOP, DC.W, SHORT_BCS as BCS`. `.WaitLoop` is at `$10`. |
-| EndianSwap8 | **54/54** | `CNOP`. Loop targets are at `$0a` and `$24`, counters at `$1a` and `$2c`. |
-| TakeOver | **64/64** | `CNOP, DC.B, RESTORE_A as MOVEM.L` and two vector headers. `INTName` is at `$2e`. |
+| CPUDelay | **26/26** | `SHORT_BCS as BCS`. `.WaitLoop` is at `$10`. |
+| EndianSwap8 | **54/54** | No imports. Loop targets are at `$0a` and `$24`, counters at `$1a` and `$2c`. |
+| TakeOver | **64/64** | `RESTORE_A as MOVEM.L` and two vector headers. `INTName` is at `$2e`. |
 
 **Branch encodings.** The [68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
 now measures `DBcc.L` from the displacement word (instruction address + 2).
@@ -623,21 +639,46 @@ and `INCLUDE <lvo/intuition_lib.i>` for the required offsets. The original
 Hunk object defines `_LVOCloseWorkBench` and leaves `_LVOOpenLibrary`,
 `_LVOFindTask` and `_LVOSetTaskPri` external at `$10`, `$20` and `$28`.
 The flat vasm probe substitutes the three definitions from `lvo/lvo.i`
-for their `XREF` lines. Keep vasm for the C link.
+for their `XREF` lines. This substitution applies only to the flat comparison.
 
 A separate 30-byte probe takes the contiguous `DateStamp`, `FileInfoBlock`
 and `FIB` bit declarations from `dos/dos.i`, then exercises pointer, field
-and enumeration helpers. opForge imports `compat.mot` while vasm includes
+and enumeration helpers. opForge uses the bundled statements while vasm includes
 `exec/types.i`. Both give `ds_SIZEOF=12`, `fib_DateStamp=132`,
 `fib_OwnerUID=224`, `fib_SIZEOF=260` and `FIBF_OTR_READ=$8000`.
 The full DevPac header tree still needs work. In `exec/types.i`, the
 `BITDEF` definition at line 151 uses a `\@` temporary name. Other
-gaps include `IFC`/`IFNC`, calling macros from another physical file and
+gaps include `IFC`/`IFNC` and
 the search rules for quoted SDK paths.
 
 A separate spelling-only scan with `--report` flagged 5, 11, 23 and 26
 lines respectively in table order. These are conversion decisions,
 including lines the assembler already accepts.
+
+#### Replace one object in ApolloDemo
+
+The [checker](../tools/check_apollodemo.py) writes this temporary `wrapper.s`
+beside a byte-for-byte copy of `ApolloWaitVBL.s`. The alias selects the
+short branch that matches Willem's `-opt-speed`. With the default word branch,
+the instruction is two bytes longer.
+
+```asm
+.use compat.mot (SHORT_BEQ as BEQ)
+    INCLUDE "ApolloWaitVBL.s"
+```
+
+```sh
+opforge --no-env --cpu 68080 --syntax mot -M "$OPFORGE/support/compat" \
+  --hunk-object ApolloWaitVBL.o wrapper.s
+```
+
+Set `OPFORGE` to the repository root. The wrapper is an ordinary source
+file, so this assembly step requires no Python. `XDEF _ApolloWaitVBL` in the
+original file uses the checked `ident:name` statement and emits an exact
+`EXT_DEF` at offset zero. The two objects have the same 20 code bytes and
+no relocations. Their unit names and optional debug and local-symbol records
+differ. The original C sources, headers, assembly files and Makefile stay
+unchanged.
 
 #### Reproduce the ApolloDemo check
 
@@ -656,7 +697,16 @@ the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
 build with the SDK path, and compares `-Fbin` images in temporary directories.
 It checks the table's symbol offsets and the SDK probe as well. A complete
 match returns 0. Differences fail the check. The original files stay untouched.
-The check does not exercise object interchange, linking, execution or hardware.
+For the link check, append `--toolchain "$APOLLO/Compilers/GCC-6.50-Dev"`
+or supply an equivalent installed prefix with the Apollo GCC 6.5.0b tools,
+libnix and NDK headers. Use paths without spaces as required by the Makefile.
+The checker verifies the pinned C files, headers and Makefile, builds all
+six objects with `make build` in a fresh directory, substitutes only
+`ApolloWaitVBL.o`, removes the temporary executable and relinks. It checks
+the code, export, linked symbol at `$94`, the other five objects and every
+byte of the executable. Debug paths can change the size and digest between
+runs. Compare both links within one run. This checks linking only. It
+does not execute the program on AmigaOS or Apollo hardware.
 
 ## Editor actions
 
@@ -701,7 +751,8 @@ before applying its diff to a shared include.
 ### Expand statement in place
 
 Open the [module example](#using-the-compatibility-module) as the assembly
-root. Match the CPU and syntax settings above and add the directory containing
+root. For expansion previews add `.use compat.mot (EVEN, DCB.B)` after
+`.module main`. Match the CPU and syntax settings above and add the directory containing
 `mot.i` to `opforgeLsp.modulePaths`. With this repository as the workspace
 root, use `["support/compat"]`.
 
@@ -731,7 +782,7 @@ as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the original include, data, storage and
-padding helpers. The new SDK and instruction helpers are outside its
+padding helpers. The SDK helpers, `XDEF` and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded

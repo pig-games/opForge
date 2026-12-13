@@ -30,7 +30,10 @@ LISTING_HIDDEN_INCLUDE_BIT = 2
 LISTING_INCLUDE_CREDIT_BIT = 3
 SYNTAX_BIT = 4
 PROVIDER_BIT = 5
+PRIOR_BIT = 6; guard asks for an earlier declaration in this source sweep
+UNIQUE_BIT = 7; translated include requires an unambiguous owner
 SYNTAX_MASK = (1<<SYNTAX_BIT)+(1<<PROVIDER_BIT)
+PROFILE_FLAGS = SYNTAX_MASK+(1<<PRIOR_BIT)+(1<<UNIQUE_BIT)
 PROVIDER = 2
 LISTING_NO_COUNT = 1<<LISTING_NO_COUNT_BIT
 CAPTURE_FLAGS = ROOT_FILE+LISTING_NO_COUNT+(1<<LISTING_HIDDEN_INCLUDE_BIT)+(1<<LISTING_INCLUDE_CREDIT_BIT)+(1<<PROVIDER_BIT)
@@ -331,7 +334,9 @@ validate	.block
 	andi.l #$fffffffc, d0
 	cmp.l d5, d0
 	bne.w bad
-	cmpi.b #CAPTURE_FLAGS, Record.SourceFlags(a1)
+	move.b Record.SourceFlags(a1), d0
+	andi.b #$ff-(1<<PRIOR_BIT)-(1<<UNIQUE_BIT), d0
+	cmpi.b #CAPTURE_FLAGS, d0
 	bhi.w bad
 	move.l Record.HeadBytes(a1), d0
 	cmpi.l #writer.MAX_LINE-1, d0

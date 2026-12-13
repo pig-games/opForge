@@ -474,7 +474,9 @@ ignored
 	rts
 firstDeclaration
 	clr.b 3(a0)
-	ori.w #DECLARED, records.Entry.Flags(a3)
+	move.w layout.State.DeclarationFlags+2(a6), d0
+	ori.w #DECLARED, d0
+	or.w d0, records.Entry.Flags(a3)
 	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, 4(a0)
 	bne.w declarationKind
 	tst.w layout.State.Deferred(a6)

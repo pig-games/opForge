@@ -1152,13 +1152,14 @@ definedOperand	.block
 	bhi.w invalid
 	cmpi.b #1, 12(a5)
 	bhi.w invalid
-	jsr defines.enabled
-	beq.w good
 	move.w State.AuthoredDefine(a4), d1
+	bmi.w invalid
 	beq.w boundName
 	subq.l #1, d1
 	bra.w good
 boundName
+	jsr defines.enabled
+	beq.w good
 	moveq #0, d0
 	move.w branches.Record.Operand+abi.PackedName.Id(a5), d0
 	cmp.w layout.State.Base(a6), d0
@@ -1205,6 +1206,59 @@ done
 	tst.l d0
 	rts
 	.bend  ; definedOperand
+
+	.pub
+; A0=bound one-name guard, A1=scope, A3/D1=authored spelling/bytes.
+; Return AuthoredDefine in D0/CCR: absent=1, declared=2, invalid=-1.
+; Read lexical declaration state, never previous-pass values or CLI defines.
+priorDeclaration	.block
+	movem.l d1-d3/a0-a1/a3, -(sp)
+	move.l d1, d3
+	beq.w invalid
+	moveq #0, d0
+	move.w branches.Record.Operand+abi.PackedName.Id(a0), d0
+	sub.w layout.State.Base(a1), d0
+	bcs.w absent
+	cmp.w layout.State.Count(a1), d0
+	bhs.w invalid
+	lea layout.LEXICAL_STATE(a1), a0
+	lea LexicalEntry, a1
+	jsr lexical.readEntry
+	bne.w invalid
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
+	beq.w absent
+	; Respect the definition's spelling policy across mixed-profile includes.
+	btst #records.EXACT_LEAF_BIT, records.Entry.Flags+1(a1)
+	beq.w declared
+	move.l records.Entry.Name(a1), d0
+	moveq #0, d1
+	move.w records.Entry.Length(a1), d1
+	moveq #0, d2
+	move.w records.Entry.Leaf(a1), d2
+	lea LexicalName, a1
+	jsr lexical.copyName
+	bne.w invalid
+	sub.l d2, d1
+	cmp.l d3, d1
+	bne.w invalid
+	adda.l d2, a1
+compare
+	cmpm.b (a3)+, (a1)+
+	bne.w invalid
+	subq.l #1, d3
+	bne.w compare
+declared
+	moveq #2, d0
+	bra.w done
+absent
+	moveq #1, d0
+	bra.w done
+invalid
+	moveq #-1, d0
+done
+	movem.l (sp)+, d1-d3/a0-a1/a3
+	rts
+	.bend  ; priorDeclaration
 	.endsection
 	.section bss, kind=bss
 ; Accessor scratch is consumed before any callback; no Entry view escapes.

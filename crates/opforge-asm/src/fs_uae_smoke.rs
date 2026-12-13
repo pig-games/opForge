@@ -4339,6 +4339,8 @@ mod native_compact_reservation;
 mod native_composed_include_binding;
 #[path = "tests/native_data_narrowing.rs"]
 mod native_data_narrowing;
+#[path = "tests/native_devpac.rs"]
+mod native_devpac;
 #[cfg(test)]
 #[path = "tests/native_error.rs"]
 mod native_error;
@@ -4370,6 +4372,12 @@ mod native_match_controls;
 #[cfg(test)]
 #[path = "tests/native_member_owner_controls.rs"]
 mod native_member_owner_controls;
+#[path = "tests/native_mot_conditions.rs"]
+mod native_mot_conditions;
+#[path = "tests/native_mot_operands.rs"]
+mod native_mot_operands;
+#[path = "tests/native_mot_sdk.rs"]
+mod native_mot_sdk;
 #[cfg(test)]
 #[path = "tests/native_numeric_namespace.rs"]
 mod native_numeric_namespace;

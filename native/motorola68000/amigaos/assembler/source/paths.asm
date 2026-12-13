@@ -4,6 +4,9 @@
 	.cpu 68020
 	.pub
 CAPACITY = 256
+SEARCH_LOCAL = 1; exclude configured roots
+SEARCH_UNIQUE = 2; exactly one distinct owner across local and roots
+SEARCH_FALLBACK = 3; prefer local, otherwise require one distinct root
 State	.struct
 Scratch	.res CAPACITY
 	.endstruct

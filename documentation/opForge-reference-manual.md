@@ -515,8 +515,11 @@ package dialect and output format.
 On AmigaOS, make the matching [`mot.i`](../support/compat/mot.i) available
 beside the entry source or through `-M`. The [native subset](motorola-source-migration.md#native-subset)
 automatically imports `INCLUDE`, `INCBIN`, `EVEN`, `CNOP` and the byte,
-word and long forms of `DC`, `DCB` and `DS`. Use simple caller-relative
-paths. Only Desktop provides the additional syntax and linkage options below.
+word and long forms of `DC`, `DCB` and `DS`. Both editions support selected
+DevPac macros, conditionals, repetitions, SDK helpers, section declarations,
+`INCLUDE` lookup through `-I` and explicit `--syntax-alias` choices. On AmigaOS
+use `--syntax mot` or a file header. Keep equate names distinct under case
+folding. Use Desktop for `XDEF`, `XREF` and standalone Hunk object output.
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,

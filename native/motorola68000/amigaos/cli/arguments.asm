@@ -37,6 +37,8 @@ Rebuild	.word ?
 Quiet	.word ?
 Syntax	.word ?
 SyntaxSet	.word ?
+Aliases	.word ?
+ReservedProfile	.word ?
 ModuleCount	.long ?
 IncludeCount	.long ?
 Input	.res PATH_BYTES
@@ -79,6 +81,7 @@ K_QUIET = 16
 K_LIST = 17
 K_DEFINE = 18
 K_SYNTAX = 19
+K_ALIAS = 20
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -206,6 +209,8 @@ selected
 	beq.w rebuild
 	cmpi.w #K_SYNTAX, d2
 	beq.w syntax
+	cmpi.w #K_ALIAS, d2
+	beq.w syntaxValue
 	cmpi.w #K_QUIET, d2
 	beq.w quiet
 	movea.l a4, a6
@@ -218,6 +223,7 @@ selected
 syntax
 	tst.w State.SyntaxSet(a4)
 	bne.w rejectDuplicate
+syntaxValue
 	bsr.w requiredValue
 	bne.w done
 	movea.l a2, a0
@@ -228,6 +234,13 @@ syntaxLength
 	addq.l #1, d0
 	bra.w syntaxLength
 syntaxLookup
+	cmpi.w #K_ALIAS, Record.Kind(a5)
+	bne.w profile
+	jsr profiles.aliasMask
+	bne.w rejectMalformed
+	or.w d1, State.Aliases(a4)
+	bra.w next
+profile
 	jsr profiles.lookup
 	bne.w rejectMalformed
 	move.w d1, State.Syntax(a4)
@@ -811,6 +824,8 @@ Options
 	.long Name55
 	.word 0, K_SYNTAX, 0, 0
 	.long NameSyntax
+	.word 0, K_ALIAS, 0, 0
+	.long NameAlias
 	.word 0, 0, 0, 0
 	.long 0
 Name0	.byte "infile", 0
@@ -869,6 +884,7 @@ Name52	.byte "capture-dir", 0
 Name53	.byte "reference-modules", 0
 Name54	.byte "incremental-dir", 0
 Name55	.byte "rebuild", 0
+NameAlias	.byte "syntax-alias", 0
 NameSyntax	.byte "syntax", 0
 DefaultIncrementalDirectory	.byte "build/ofm", 0
 DefaultCaptureDirectory	.byte "build/scratch", 0

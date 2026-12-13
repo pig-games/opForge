@@ -23,6 +23,7 @@
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.symbols.imports as imports
 	.use opforge.packages.source_import as profileImport
+	.use opforge.packages.source_translation as translation
 	.use opforge.vm.tkvm.abi as token
 	.use opforge.assembler.symbols.scope_layout as layout
 	.use opforge.packages.format as package
@@ -64,9 +65,10 @@ PreserveSource	.long ?  ; retain exact physical spelling for listing replay
 CaptureHeadroom	.long ?  ; extra Fast RAM left for higher-priority payloads
 ArchivePending	.long ?  ; optional coordinator-owned missing archive dependency
 Syntax	.word ?  ; resolved build default for every physical source
+Aliases	.word ?
 	.endstruct
 ; Preserve alignment of following memory owners.
-REQUEST_BYTES = (Request.Syntax+2+3)&$fffffffc
+REQUEST_BYTES = (Request.Aliases+2+3)&$fffffffc
 FileSpec	.struct
 Path	.long ?
 Owner	.long ?  ; emitting/root file ordinal, independent of physical origin
@@ -92,6 +94,7 @@ ActiveOrigin	.long ?  ; semantic ancestor for cycles; separate from saved Path
 DefineDepth	.long ?  ; source-authored template nesting for definition expansion
 Syntax	.word ?  ; effective for this physical extent only
 HeaderState	.word ?
+Profile	.res translation.STATE_BYTES
 Review	.res 12  ; provider review phase and fingerprint
 RootFile	.word ?
 Policy	.word ?
@@ -106,9 +109,9 @@ Active	.long ?  ; active captured callsite for source cycles
 Name	.long ?
 Fallback	.long ?  ; selected outside the definition directory
 Candidates	.long ?  ; optional missing archive path collection
-LocalOnly	.long ?  ; one selected source request excludes configured search roots
+Search	.long ?  ; search policy for this request, consumed by find
 	.endstruct
-LOOKUP_BYTES = Lookup.LocalOnly+4
+LOOKUP_BYTES = Lookup.Search+4
 Scanner	.struct
 Conditions	.res conditionals.SCRATCH_BYTES
 TemplateDepth	.word ?
@@ -165,6 +168,7 @@ ParseResult	.res abi.PRVM_RESULT_RECORD_SIZE
 Author	.res PATH_BYTES  ; immutable definition path used during relative resolution
 Result	.res RESULT_BYTES
 AutoImported	.long ?  ; shared by the module's static include subtree
+ProfileWork	.res memory.Block.Used+4
 Configured	.long ?
 	.endstruct
 STATE_BYTES = State.Configured+4
@@ -632,6 +636,8 @@ finish	.block
 	bsr.w closeReaders
 	lea State.Captures(a6), a0
 	jsr captures.cleanup
+	lea State.ProfileWork(a6), a0
+	jsr memory.release
 	lea State.Io(a6), a0
 	jsr memory.release
 	lea State.Roots(a6), a0

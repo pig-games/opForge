@@ -70,6 +70,8 @@ StartSet	.word ?
 Start	.long ?
 Rebuild	.word ?
 Syntax	.word ?
+Aliases	.word ?
+ReservedProfile	.word ?
 Cpu	.long ?
 Dialect	.long ?
 RootPackage	.long ?

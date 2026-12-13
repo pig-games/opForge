@@ -22,6 +22,7 @@ Ended	.word ?
 ArenaUsed	.long ?  ; logical spelling bytes, excluding terminators
 FirstBound	.word ?
 FirstExplicit	.word ?
+DeclarationFlags	.long ?  ; spelling policy captured at first declaration
 EndDirective	.word ?
 Changed	.word ?
 FileContent	.word ?

@@ -274,11 +274,15 @@ fn root() -> PathBuf {
         .unwrap()
 }
 pub(super) fn build_image(root: &Path, dir: &Path) -> Vec<u8> {
+    build_targets(root, dir, &["68020", "6502"])
+}
+
+pub(super) fn build_targets(root: &Path, dir: &Path, targets: &[&str]) -> Vec<u8> {
     let build = build_native_packages(
         &engine::build_default_asm_registry(),
         &dir.join("native"),
         &root.join("native/motorola68000/amigaos/main.asm"),
-        &EmbedSelection::Targets(vec!["68020".into(), "6502".into()]),
+        &EmbedSelection::Targets(targets.iter().map(|name| (*name).into()).collect()),
     )
     .unwrap();
     if std::env::var("OPFORGE_ITERABLE_MEMORY").as_deref() == Ok("1") {

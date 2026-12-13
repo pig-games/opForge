@@ -43,6 +43,11 @@ identity
 	clr.l State.Current+Reader.DefineDepth(a6)
 	move.w State.Settings+Request.Syntax(a6), State.Current+Reader.Syntax(a6)
 	clr.w State.Current+Reader.HeaderState(a6)
+	lea State.Current+Reader.Profile(a6), a0
+	move.w #translation.STATE_BYTES/4-1, d0
+clearProfile
+	clr.l (a0)+
+	dbra d0, clearProfile
 	clr.l State.Current+Reader.Review(a6)
 	move.l #1, State.Current+Reader.Line(a6)
 	move.l FileSpec.Derived(a4), State.Current+Reader.Derived(a6)
@@ -170,6 +175,8 @@ header
 eof
 	tst.l d1
 	bne.w line
+	tst.l State.Current+Reader.Profile+translation.OPEN_GROUPS(a6)
+	bne.w bad
 	tst.l State.Current+Reader.Review(a6)
 	beq.w closeFile
 	suba.l a0, a0

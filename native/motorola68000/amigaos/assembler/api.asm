@@ -79,7 +79,7 @@ ReferenceModules	.word ?
 Syntax	.word ?  ; source profile ID, zero selects the built-in notation
 IncrementalDirectory	.long ?
 Rebuild	.word ?
-ReservedOutput	.word ?
+Aliases	.word ?  ; explicitly enabled profile aliases
 ListPath	.long ?  ; optional name; an empty string selects the default
 Defines	.long ?  ; borrowed NUL-terminated argument vector
 DefineBytes	.long ?

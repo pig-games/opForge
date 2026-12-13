@@ -1,11 +1,11 @@
 ; @opforge-owner: opforge.assembler.source.acquisition
 ; A6=State, State.Lookup is an explicit request. D0/CCR=0 selected and owned
 ; OpenHandle,1 missing/denied,-1 invalid. Others preserved. No source reader is
-; entered here. Try the author directory, then configured search roots unless LocalOnly.
+; entered here. Try the author directory, then configured search roots unless restricted.
 find	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	move.l State.Lookup+Lookup.LocalOnly(a6), d6
-	clr.l State.Lookup+Lookup.LocalOnly(a6)
+	move.l State.Lookup+Lookup.Search(a6), d6
+	clr.l State.Lookup+Lookup.Search(a6)
 	movea.l State.Lookup+Lookup.Name(a6), a0
 	lea State.Name(a6), a1
 	bsr.w copyPath
@@ -23,32 +23,78 @@ find	.block
 	jsr paths.parent
 	bne.w invalidInput
 	clr.l State.Lookup+Lookup.Fallback(a6)
+	moveq #0, d4  ; first retained handle, only for unique searches
+	moveq #-1, d7  ; local directory, then zero-based root index
+candidate
 	bsr.w tryPath
-	beq.w done
-	bmi.w done
-	tst.l d6
-	bne.w missing
+	bmi.w invalidSearch
+	bne.w advance
+	cmpi.l #paths.SEARCH_UNIQUE, d6
+	blo.w done
+	tst.l d7
+	bpl.w unique
+	cmpi.l #paths.SEARCH_FALLBACK, d6
+	beq.w localWinner
+unique
+	tst.l d4
+	bne.w compare
+	; Reserve scratch only while one candidate is awaiting verification.
+	suba.l #PATH_BYTES, sp
+	move.l State.OpenHandle(a6), d4
+	clr.l State.OpenHandle(a6)
+	move.l State.Lookup+Lookup.Fallback(a6), d5
+	lea State.Selected(a6), a0
+	movea.l sp, a1
+	bsr.w copyPath
+	bne.w invalidSearch
+	bra.w advance
+compare
+	bsr.w closePending
+	lea State.Selected(a6), a0
+	movea.l sp, a1
+	jsr paths.same
+	bne.w invalidSearch
+advance
+	tst.l d7
+	bpl.w nextRoot
+	cmpi.l #paths.SEARCH_LOCAL, d6
+	beq.w missing
 	move.l #1, State.Lookup+Lookup.Fallback(a6)
 	bsr.w unsafeConfiguration
-	moveq #0, d7
-root
+nextRoot
+	addq.l #1, d7
 	cmp.l State.Settings+Request.RootCount(a6), d7
-	bhs.w missing
+	bhs.w exhausted
 	move.l d7, d0
 	lsl.l #8, d0
 	movea.l State.Roots+memory.Block.Pointer(a6), a0
 	adda.l d0, a0
 	lea State.Selected(a6), a1
 	jsr paths.base
-	bne.w invalidInput
-	bsr.w tryPath
-	beq.w done
-	bmi.w done
-	addq.l #1, d7
-	bra.w root
+	bne.w invalidSearch
+	bra.w candidate
+exhausted
+	tst.l d4
+	beq.w missing
+	movea.l sp, a0
+	lea State.Selected(a6), a1
+	bsr.w copyPath
+	bne.w invalidSearch
+	adda.l #PATH_BYTES, sp
+	move.l d5, State.Lookup+Lookup.Fallback(a6)
+	move.l d4, State.OpenHandle(a6)
+localWinner
+	moveq #0, d0
+	bra.w done
 missing
 	moveq #1, d0
 	bra.w done
+invalidSearch
+	tst.l d4
+	beq.w invalidInput
+	adda.l #PATH_BYTES, sp
+	move.l d4, State.OpenHandle(a6)
+	bsr.w closePending
 invalidInput
 	moveq #-1, d0
 done

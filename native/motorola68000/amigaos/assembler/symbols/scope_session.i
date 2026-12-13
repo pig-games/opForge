@@ -54,6 +54,7 @@ begin	.block
 	clr.l INDEX+memory.Block.Capacity(a0)
 	clr.l INDEX+memory.Block.Used(a0)
 	movea.l a0, a1
+	clr.l layout.State.DeclarationFlags(a0)
 	clr.w layout.State.BindingNamespace(a0)
 	clr.w layout.State.PreviewBinding(a0)
 	clr.w layout.State.FirstBound(a0)

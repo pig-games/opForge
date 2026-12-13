@@ -379,6 +379,8 @@ incrementalPolicy
 	move.w api.Request.Rebuild(a0), CacheSettings+moduleIncremental.Settings.Rebuild
 	move.w api.Request.Syntax(a0), CacheSettings+moduleIncremental.Settings.Syntax
 	move.w api.Request.Syntax(a0), AcquisitionOptions+acquisition.Request.Syntax
+	move.w api.Request.Aliases(a0), CacheSettings+moduleIncremental.Settings.Aliases
+	move.w api.Request.Aliases(a0), AcquisitionOptions+acquisition.Request.Aliases
 	move.w api.Request.OutputKind(a0), CliOutputKind
 	lea ArtifactState+artifacts.State.Options, a1
 	move.w api.Request.StartSet(a0), artifacts.Request.StartSet(a1)

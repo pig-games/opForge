@@ -10,6 +10,9 @@ TRUNCATE_LOW_BITS = $09
 EXTRACT_BITS = $0a
 REQUIRE_ALIGNMENT = $0b
 SCALAR_BITS = 32
+; D6.b tracks a loaded value. This extra bit distinguishes u32 magnitudes
+; above INT32_MAX from negative signed cells with the same low bits.
+MAGNITUDE_BIT = 8
 EXTRACT_OPERAND_BYTES = 2
 ALIGNMENT_OPERAND_BYTES = 1
 MAX_TRUNCATION_BITS = 31
@@ -22,6 +25,19 @@ MAX_TRUNCATION_BITS = 31
 ; On constraint failure D4 is zero for range and one for alignment.
 ; Clobbers D1-D2/D4-D7/A0; preserves A1-A6. CCR reflects D0.
 execute	.block
+	moveq #0, d6
+	bra.w executeCells
+	.bend  ; execute
+
+; Same ABI as execute. The caller has proved input zero is an unsigned
+; 32-bit magnitude. Literal and contextual inputs retain their signed domain.
+executeUnsigned	.block
+	move.l #1<<MAGNITUDE_BIT, d6
+	bra.w executeCells
+	.bend  ; executeUnsigned
+
+	.priv
+executeCells	.block
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_VALUE
 	move.l a3, -(sp)
 	cmpi.l #255, d2
@@ -29,7 +45,6 @@ execute	.block
 	movea.l d2, a3
 	movea.l a1, a0
 	move.w d1, d7
-	moveq #0, d6
 loop
 	tst.w d7
 	beq.w fail
@@ -86,6 +101,12 @@ pushInput
 	bsr.w readInput
 	bne.w fail
 	move.l d4, d3
+	bpl.w signedCell
+	tst.b -1(a0)  ; ordinal consumed by readInput
+	bne.w signedCell
+	move.b #1, d6
+	bra.w loop
+signedCell
 	moveq #1, d6
 	bra.w loop
 normalize
@@ -100,8 +121,12 @@ normalize
 	beq.w fail
 	cmpi.b #64, d2
 	bhi.w fail
-	cmpi.b #32, d2
-	bhs.w loop
+	cmpi.b #SCALAR_BITS, d2
+	bhi.w loop
+	blo.w normalizeNarrow
+	moveq #1, d6  ; two's-complement normalization consumes the magnitude
+	bra.w loop
+normalizeNarrow
 	moveq #1, d4
 	subq.b #1, d2
 	lsl.l d2, d4
@@ -131,8 +156,12 @@ requireSignedBits
 	beq.w fail
 	cmpi.b #64, d2
 	bhi.w fail
-	cmpi.b #32, d2
-	bhs.w loop
+	cmpi.b #SCALAR_BITS, d2
+	bhi.w loop
+	btst #MAGNITUDE_BIT, d6
+	bne.w constraintFail
+	cmpi.b #SCALAR_BITS, d2
+	beq.w loop
 	moveq #1, d4
 	subq.b #1, d2
 	lsl.l d2, d4
@@ -158,7 +187,13 @@ requireUnsignedBits
 	cmpi.b #64, d2
 	bhi.w fail
 	tst.l d3
-	bmi.w constraintFail
+	bpl.w unsignedLow
+	btst #MAGNITUDE_BIT, d6
+	beq.w constraintFail
+	cmpi.b #SCALAR_BITS, d2
+	blo.w constraintFail
+	bra.w loop
+unsignedLow
 	cmpi.b #31, d2
 	bhs.w loop
 	moveq #1, d4
@@ -187,9 +222,10 @@ requireRange
 	bcs.w fail
 
 rangeBoundsReady
-	; The native expression transport is one signed 32-bit scalar.  Compare its
-	; sign-extended high/low pair against the package's signed i64 bounds.
+	; Restore the original high word for signed i64 bounds.
 	moveq #0, d2
+	btst #MAGNITUDE_BIT, d6
+	bne.s rangeHighReady
 	tst.l d3
 	bpl.s rangeHighReady
 	moveq #-1, d2
@@ -221,6 +257,17 @@ encodeUpperBoundAsZero
 	beq.w fail
 	cmpi.b #62, d2
 	bhi.w fail
+	btst #MAGNITUDE_BIT, d6
+	beq.w packedLow
+	cmpi.b #31, d2
+	bhi.w loop
+	blo.w constraintFail
+	cmpi.l #$80000000, d3
+	bne.w constraintFail
+	moveq #1, d6
+	moveq #0, d3
+	bra.w loop
+packedLow
 	tst.l d3
 	ble.w constraintFail
 	cmpi.b #31, d2
@@ -317,6 +364,7 @@ subtractWrappedField
 	lsl.l d2, d4
 	sub.l d4, d3
 wrapValue
+	moveq #1, d6
 	moveq #1, d0
 	lsl.l d5, d0
 	subq.l #1, d0
@@ -345,7 +393,7 @@ return
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
 	rts
-	.bend  ; execute
+	.bend  ; executeCells
 
 ; A0/D7=remaining program bytes,A2/A3=input cells/count.
 ; Consume one input ordinal and return its immutable scalar in D4.

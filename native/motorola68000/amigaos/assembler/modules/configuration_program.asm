@@ -281,10 +281,10 @@ row
 	beq.w bad
 	cmp.l Header.OriginCount(a6), d0
 	bhi.w bad
-	; Only the definition-site source role survives transport. Root and
+	; Retain the source role and declaration-guard semantics. Root and
 	; listing flags are local to the current acquisition.
 	move.b capture.Record.SourceFlags(a4), d0
-	andi.b #$ff-capture.SYNTAX_MASK, d0
+	andi.b #$ff-capture.PROFILE_FLAGS, d0
 	bne.w bad
 	adda.l d4, a4
 	sub.l d4, d7
@@ -492,7 +492,7 @@ padded
 	clr.l capture.Record.HeadBytes(a3)
 	move.l #capture.LINE_ABSENT, capture.Record.LineStatus(a3)
 provenance
-	andi.b #capture.SYNTAX_MASK, capture.Record.SourceFlags(a3)
+	andi.b #capture.PROFILE_FLAGS, capture.Record.SourceFlags(a3)
 	move.l d6, memory.Block.Used(a5)
 	move.l d6, Header.Bytes(a2)
 	add.l d7, Header.RecordBytes(a2)

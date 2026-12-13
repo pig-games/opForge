@@ -30,7 +30,7 @@ materialize	.block
 	move.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
 	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
 	move.l replay.State.PendingOrigin(a0), State.Lookup+Lookup.Author(a6)
-	move.l replay.State.PendingLocalOnly(a0), State.Lookup+Lookup.LocalOnly(a6)
+	move.l replay.State.PendingSearch(a0), State.Lookup+Lookup.Search(a6)
 	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
 	lea replay.State.PendingName(a0), a1
 	move.l a1, State.Lookup+Lookup.Name(a6)
@@ -173,7 +173,7 @@ binary	.block
 	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
 	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
 	move.l frontend.Frame.FileOrigin(a5), State.Lookup+Lookup.Author(a6)
-	move.l frontend.Frame.FileLocalOnly(a5), State.Lookup+Lookup.LocalOnly(a6)
+	move.l frontend.Frame.FileSearch(a5), State.Lookup+Lookup.Search(a6)
 	lea State.Name(a6), a0
 	move.l a0, State.Lookup+Lookup.Name(a6)
 	bsr.w find
@@ -339,6 +339,11 @@ enterStatic	.block
 	move.l State.Current+Reader.Owner(a6), State.Lookup+Lookup.Owner(a6)
 	move.l State.PendingAuthor(a6), State.Lookup+Lookup.Author(a6)
 	move.l State.Current+Reader.Origin(a6), State.Lookup+Lookup.Active(a6)
+	movea.l State.Captures+captures.State.Line+memory.Block.Pointer(a6), a0
+	btst #capture.UNIQUE_BIT, capture.Record.SourceFlags(a0)
+	beq.w request
+	move.l #paths.SEARCH_UNIQUE, State.Lookup+Lookup.Search(a6)
+request
 	lea State.PendingName(a6), a0
 	move.l a0, State.Lookup+Lookup.Name(a6)
 	bsr.w find

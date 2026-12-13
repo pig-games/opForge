@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! DevPac control rows and prior declarations, evaluated by the same source
+//! on Desktop and AmigaOS. The byte expectations mirror the vasm controls.
+use super::native_source_cases::{self, Case};
+
+fn probe(name: &str, body: &str, include: &str, expected: Option<&[u8]>) -> Case {
+    Case {
+        name: format!("conditions-{name}"),
+        cpu: "68020".into(),
+        files: vec![
+            (
+                "entry.asm",
+                format!(".syntax mot\n.module main\n.cpu 68020\n{body}\n.endmodule\n"),
+            ),
+            ("child.i", include.into()),
+            (
+                "mot.i",
+                include_str!("../../../../support/compat/mot.i").into(),
+            ),
+        ],
+        expected: expected.map(Vec::from),
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases = vec![
+        probe("sections", ".region ram,0,$ff\n SECTION gfx,DATA\n DC.B 1,2\n.endsection\n SECTION text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram","",Some(&[1,2,0x4e,0x71])),
+        probe("bss",".region ram,0,$ff\n.region rom,$100,$1ff\n SECTION vars,BSS\nstart:\n .ds 4\nfinish:\n.endsection\n SECTION image,DATA\n .byte finish-start\n.endsection\n.place vars in ram\n.place image in rom","",Some(&[4])),
+        probe("nested",
+            " if 1\n dc.b 1\n else\n dc.b 99\n endc\n ifeq 3-3\n dc.b 2\n endc\n ifne -1\n rept 2\n rept 2\n dc.b 3\n endr\n endr\n endc\n rept 0\n dc.b 99\n endr\n dc.b 4",
+            "",Some(&[1,2,3,3,3,3,4])),
+        probe("assignment",
+            "Limit EQU 3\nValue SET 1\nValue SET Value+Limit\n dc.b Value,Limit\nOrigin EQU *\n dc.b Origin",
+            "",Some(&[4,3,2])),
+        probe("compact", "A EQU 2*3\nB EQU ('D'<<24)!('O'<<16)!('S'<<8)!(3)\nC EQU ~0\nD EQU 1<<15\nE EQU (3+1)&$fffffffe\n DC.L A,B,C,D,E",
+            "",Some(&[0,0,0,6,0x44,0x4f,0x53,3,255,255,255,255,0,0,0x80,0,0,0,0,4])),
+        probe("prior", " ifd later\n dc.b 99\n endc\n ifnd later\n dc.b 1\n endc\nlater EQU 0\n ifd later\n dc.b 2\n endc\nhere:\n ifd here\n dc.b 3\n endc",
+            "",Some(&[1,2,3])),
+        probe("twice", " INCLUDE \"child.i\"\n INCLUDE \"child.i\"\n ifd MARK_I\n dc.b 5\n endc", ".syntax mot\n ifnd MARK_I\nMARK_I SET 1\n dc.b 4\n endc\n",Some(&[4,5])),
+        probe("mixed"," INCLUDE \"child.i\"\n ifd FromChild\n dc.b 6\n endc", ".syntax opforge\nFromChild = 0\n",Some(&[6])),
+        probe("inactive", " if 0\nignored EQU 1\n endc\n ifnd ignored\n dc.b 7\n endc", "",Some(&[7])),
+        probe("preprocessor", "Flag EQU 1\n .ifdef Flag\n dc.b 99\n .endif\n ifd Flag\n dc.b 3\n endc", "",Some(&[3])),
+        probe("quoted", " IFC 'abc','abc'\n dc.b 1\n ENDC\n IFNC 'AB','ab'\n dc.b 2\n ENDC", "",Some(&[1,2])),
+        probe("repeated-macro", "emit macro\n rept \\1\n dc.b \\2\n endr\n endm\n emit 3,42", "",Some(&[42,42,42])),
+        probe("argument", "StartAt MACRO\n IFC '\\1',''\nCOUNT SET 10\n ENDC\n IFNC '\\1',''\nCOUNT SET \\1\n ENDC\n ENDM\n StartAt\n dc.b COUNT\n StartAt 17\n dc.b COUNT", "",Some(&[10,17])),
+        probe("macro-name","emit MACRO\n DC.B 1\n ENDM\n IFD emit\n DC.B 2\n ELSE\n DC.B 3\n ENDC", "",Some(&[3])),
+    ];
+    for (name, body) in [
+        ("memory-class", " SECTION video,DATA_X\n.endsection"),
+        ("open-section", " SECTION gfx,DATA\n DC.B 1"),
+        ("guard-expression", " ifd flag+1\n endc"),
+        ("guard-number", " ifnd 1\n endc"),
+        ("guard-case", "Flag EQU 1\n ifd FLAG\n dc.b 1\n endc"),
+        ("ambiguous", " ifeq *\n endc"),
+        ("unquoted", " IFC 'a',b\n endc"),
+        ("extra", " IFNC 'a','b','c'\n endc"),
+        ("column-one", "ifc 'a','b'\n endc"),
+        ("unmatched", " endr"),
+        ("precedence", "Bad EQU 1+2<<3"),
+        ("guard-in-macro", "emit MACRO\n IFD flag\n ENDC\n ENDM"),
+        ("guard-in-loop", " REPT 1\n IFND flag\n ENDC\n ENDR"),
+        ("cpu-in-loop", " REPT 2\n .cpu 6502\n .byte 1\n ENDR"),
+    ] {
+        cases.push(probe(name, body, "", None));
+    }
+    cases
+}
+
+#[test]
+fn mot_conditions_desktop() {
+    for case in cases() {
+        native_source_cases::checked_oracle_with_args(&case, &[]);
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn mot_conditions_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_source_language_batch(&root, &image, &cases(), 48);
+}

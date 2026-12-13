@@ -40,6 +40,7 @@ REFERENCED_BIT = 1
 EXPLICIT_BIT = 2
 REFERENCED = 1<<REFERENCED_BIT
 OPTIONAL_REFERENCED = 512
+EXACT_LEAF_BIT = 4; guard compares the authored declaration spelling
 IMPORT_PROXY_BIT = 3
 IMPORT_PROXY = 1<<IMPORT_PROXY_BIT; preparation-only imported/qualified occurrence
 CONDITIONAL_VALUE_BIT = 11

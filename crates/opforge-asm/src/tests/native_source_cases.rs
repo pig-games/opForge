@@ -19,7 +19,9 @@ pub(super) fn profile_guest_image() -> (PathBuf, Vec<u8>) {
     let dir = scratch();
     let image = std::env::var_os("OPFORGE_MACRO_IMAGE")
         .map(|path| fs::read(path).unwrap())
-        .unwrap_or_else(|| super::native_iterable_loops::build_image(&root, &dir.0));
+        .unwrap_or_else(|| {
+            super::native_iterable_loops::build_targets(&root, &dir.0, &["68020", "68080", "6502"])
+        });
     (root, image)
 }
 
@@ -236,8 +238,19 @@ pub(super) fn run_with_args(
 pub(super) fn checked_oracle_with_args(case: &Case, args: &[&str]) -> Option<Vec<u8>> {
     let dir = scratch();
     write_tree(&dir.0, &case.files);
+    // Work: is the freshly staged case directory. Translate only include roots,
+    // leaving profile flags and every other argument identical to the guest.
+    let mut host_args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    for (index, pair) in args.windows(2).enumerate() {
+        if pair[0] == "-I" {
+            if let Some(root) = pair[1].strip_prefix("Work:") {
+                host_args[index + 1] = dir.0.join(root).to_string_lossy().into_owned();
+            }
+        }
+    }
+    let host_args = host_args.iter().map(String::as_str).collect::<Vec<_>>();
     let result =
-        super::native_iterable_loops::oracle_with_args(&dir.0, &case.files[0].1, &[], args);
+        super::native_iterable_loops::oracle_with_args(&dir.0, &case.files[0].1, &[], &host_args);
     assert_eq!(
         result.as_ref().ok(),
         case.expected.as_ref(),
@@ -530,4 +543,17 @@ pub(super) fn run_rejection(root: &Path, image: &[u8], cpu: &str, name: &str, so
         "SOURCE_TREE_CAPABILITY {cpu}/{name} rejected fresh {:.6}s",
         started.elapsed().as_secs_f64()
     );
+}
+
+#[test]
+#[ignore = "build a fresh reusable CLI for multiple serial guest groups"]
+fn native_profile_host_assembles() {
+    assert!(std::env::var_os("OPFORGE_MACRO_IMAGE").is_none());
+    let (_, image) = profile_guest_image();
+    assert!(!image.is_empty());
+    fs::write(
+        std::env::var_os("OPFORGE_ITERABLE_SAVE_IMAGE").unwrap(),
+        image,
+    )
+    .unwrap();
 }

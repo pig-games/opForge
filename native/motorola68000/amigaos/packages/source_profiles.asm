@@ -54,6 +54,44 @@ Names	.byte 7, "opforge", 3, "mot", 0
 Header	.byte ".syntax"
 	.align 2
 
+	.include "source_aliases.i"
+
+; A0/D0=nonempty keyword/length,A1=table of byte ID, length and lowercase
+; spelling, terminated by zero ID. D0/CCR=matched ID or zero,A1=matching
+; spelling if found. D1-D4 scratch. Preserve A0/A2-A6/D5-D7.
+findByTable	.block
+row
+	moveq #0, d2
+	move.b (a1)+, d2
+	beq.w absent
+	moveq #0, d1
+	move.b (a1)+, d1
+	cmp.l d1, d0
+	bne.w next
+	moveq #0, d3
+letter
+	move.b 0(a0, d3.l), d4
+	cmpi.b #'A', d4
+	blo.w compare
+	cmpi.b #'Z', d4
+	bhi.w compare
+	ori.b #$20, d4
+compare
+	cmp.b 0(a1, d3.l), d4
+	bne.w next
+	addq.l #1, d3
+	cmp.l d1, d3
+	blo.w letter
+	move.l d2, d0
+	rts
+next
+	adda.l d1, a1
+	bra.w row
+absent
+	moveq #0, d0
+	rts
+	.bend  ; findByTable
+
 ; A0=physical line, D0=byte count (optional trailing CR), D1.w=profile.
 ; D0/CCR=kind, D1=ID for DECLARATION. Others preserved. No token grammar or
 ; package state is required before the CLI has selected the initial CPU.

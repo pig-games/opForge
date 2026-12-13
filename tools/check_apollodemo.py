@@ -4,6 +4,7 @@
 
 The temporary adapted bodies omit linkage. Compare every emitted byte.
 With --toolchain also compare external addends, object swaps and clean Makefile builds.
+With --fs-uae also compare all five flat probes on AmigaOS.
 """
 import argparse
 import difflib
@@ -159,6 +160,8 @@ def compare(name, args, folder):
     print(f'  Adapted body {len(actual) - len(differences)}/{len(actual)} bytes match')
     for i in differences:
         print(f'  +0x{i:04X} opForge 0x{actual[i]:02X}, vasm 0x{expected[i]:02X}')
+    if not differences and args.native_probes:
+        save_probe(args.native_probes, name, body, expected)
     return not differences
 
 
@@ -200,6 +203,8 @@ def compare_sdk(args, folder):
     if expected != actual:
         print(f'DevPac fields differ, opForge {actual.hex()}, vasm {expected.hex()}')
         return False
+    if args.native_probes:
+        save_probe(args.native_probes, 'Fields', body, expected)
     print(f'DevPac fields and bits match ({len(actual)} bytes) {actual.hex()}')
     return True
 
@@ -450,6 +455,26 @@ def compare_link(args, folder):
     print(f'ApolloDemo identical, {len(reference)} bytes, SHA-256 {hashlib.sha256(reference).hexdigest()}')
 
 
+def save_probe(directory, name, body, expected):
+    (directory / f'{name}.s').write_text(body)
+    (directory / f'{name}.bin').write_bytes(expected)
+    (directory / f'{name}.alias').write_text(ALIASES.get(name, ''))
+
+
+def verify_guest(args):
+    # Stage only live external inputs, never a stored golden or a vendored SDK.
+    for header in ['exec_lib.i', 'intuition_lib.i']:
+        (args.native_probes / header).write_bytes((args.sdk / 'lvo' / header).read_bytes())
+    subprocess.run(['cargo', 'test', '--locked', '-p', 'asm', '--lib',
+                    'native_apollodemo_fs_uae', '--', '--ignored', '--nocapture',
+                    '--test-threads=1'], cwd=Path(__file__).resolve().parents[1],
+                   env={**os.environ, 'OPFORGE_APOLLO_PROBES': str(args.native_probes)},
+                   check=True)
+    # Cargo also succeeds when the test filter matches nothing.
+    if not (args.native_probes / 'guest-complete').is_file():
+        raise RuntimeError('No completed AmigaOS comparison in this run')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['project', 'opforge', 'vasm', 'sdk']:
@@ -457,7 +482,15 @@ def main():
     parser.add_argument('--verbose', action='store_true', help='show original diagnostics and flat source diffs')
     parser.add_argument('--toolchain', type=lambda s: Path(s).resolve(),
                         help='Apollo GCC-6.50-Dev prefix for the optional Makefile link comparison')
+    parser.add_argument('--fs-uae', action='store_true',
+                        help='also compare the flat probes in a configured FS-UAE guest')
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        args.native_probes = Path(temp) if args.fs_uae else None
+        return run_checks(args)
+
+
+def run_checks(args):
     passed = True
     for name in BLOBS:
         with tempfile.TemporaryDirectory() as temp:
@@ -475,6 +508,8 @@ def main():
             compare_addends(args, Path(temp))
         with tempfile.TemporaryDirectory() as temp:
             compare_link(args, Path(temp))
+    if args.fs_uae and passed:
+        verify_guest(args)
     return 0 if passed else 1
 
 

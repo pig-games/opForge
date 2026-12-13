@@ -939,15 +939,28 @@ produces a diagnostic at the physical source line.
 
 | Bare statements | Limits |
 |---|---|
-| `DC.B`, `DC.W`, `DC.L` | Comma-separated decimal and dollar-hex literals, simple names and sums or differences. Use colons on labels. Only bytes accept nonempty printable ASCII strings without escapes. |
+| `DC.B`, `DC.W`, `DC.L` | Comma-separated decimal and dollar-hex literals, simple names and sums or differences. A column-one identifier before `DC.B/W/L` may omit the colon. Use a colon on other data labels. Only bytes accept nonempty printable ASCII strings without escapes. |
 | `DCB.B/W/L`, `DS.B/W/L` | Unsigned literal counts from 1 through 65535. `DCB` takes an optional unsigned value. Keep commas tight. Omitted values and `DS` give zero bytes in initialized storage. |
 | `EVEN`, `CNOP` | No label. `EVEN` takes no operand. `CNOP` takes `0,2` or `0,4` and rejects more than one byte of padding. |
-| `INCLUDE`, `INCBIN` | Indent the call and use a double-quoted simple path relative to the caller. No assigns, absolute paths or `..` components. |
+| `INCLUDE`, `INCBIN` | Indent the call. A quoted `INCLUDE` tries the caller directory first, then a unique `-I` match. Angle brackets require a unique match. `INCBIN` stays caller-relative. No assigns, absolute paths or `..` components. |
+| `STRUCTURE`, `STRUCT`, `LABEL`, `APTR`, `BYTE`, `UBYTE`, `WORD`, `UWORD`, `LONG`, `ULONG` | The shared statements calculate field offsets with `SOFFSET`. Use literal offsets or simple names. |
+| `ENUM`, `EITEM`, `BITDEF` | Use an optional nonnegative base for `ENUM` and a bit index from 0 to 31 for `BITDEF`. |
+| `EQU`, `SET`, `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDC`, `ENDIF`, `REPT`, `ENDR` | Use compact scalar expressions and balance groups in the same file. Keep CPU changes outside repetitions. |
+| `SECTION name,CODE`, `DATA` or `BSS` | Close with `.endsection` and place explicitly with `.place`. Use `.ds` for BSS reservations. Native sections cannot represent `_C` or `_F` memory classes. |
+| `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
+| `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
+| `MACRO`, `ENDM` | Positional parameters `\1` to `\9` and `\@` in identifiers. Indent calls and match the definition’s case. |
 
 Place word and long data at even addresses. The shared statements diagnose
 misalignment. The adapter checks both the visible name and selected declaration
 before expansion, including renamed and qualified imports. Automatic imports
-leave normal instruction names and optional helpers alone.
+leave normal instruction names alone. The 68k adapter handles the checked
+address-register moves, explicit absolute operand widths, dot-local names,
+octal `PERM` immediates and trailing `*` comments after recognized complete
+operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
+`--syntax-alias SHORT_BCS=BCS` or `--syntax-alias RESTORE_A=MOVEM.L` explicitly.
+These choices enter the incremental key. The adapter preserves the width of
+unsigned literals such as `$ffff7fff` in long immediates.
 
 ### Shared template features
 
@@ -1012,7 +1025,12 @@ distinct from bare statement names.
 
 The [reader](../native/motorola68000/amigaos/assembler/source/acquisition_reader.i)
 stores the physical profile with captured lines. The template store carries
-the definition profile into replay. A [package adapter](../native/motorola68000/amigaos/packages/source_import.asm)
+the definition profile into replay. The [translation step](../native/motorola68000/amigaos/packages/source_translation.asm)
+runs on a physical line before tokenization. Its scratch buffer is allocated
+on demand. A legacy macro becomes a segment so that its labels keep their
+caller-visible meaning. A bare call binds during replay after active includes
+have supplied their definitions. The captured record stays immutable.
+A [package adapter](../native/motorola68000/amigaos/packages/source_import.asm)
 requests a named import through ordinary module discovery and checks the
 active capsule and selected overload. It uses the native incremental digest
 to detect changes in the supplied module from `.module` through EOF,
@@ -1026,19 +1044,39 @@ banner and leaves no output.
 With the [FS-UAE setup](../agents/rules/fs-uae.md) and 64 KiB stack, run
 `cargo test --locked -p asm --lib native_source_profile -- --ignored --test-threads=1`
 and `cargo test --locked -p asm --lib native_syntax_cli -- --ignored --test-threads=1`.
+For the macro, conditional, SDK and operand cases run
+`cargo test --locked -p asm --lib -- native_devpac_fs_uae native_mot_ --ignored --test-threads=1`.
 The [provider and adapter cases](../crates/opforge-asm/src/tests/native_source_profile.rs)
 and [CLI cases](../crates/opforge-asm/src/tests/native_syntax_cli.rs) compare
 fresh guest output and rejections against Desktop. Omit `--ignored` to run
 the Desktop checks alone.
 
+### Reproduce the AmigaOS comparison
+
+Follow the [FS-UAE setup](../agents/rules/fs-uae.md) with a 64 KiB stack.
+Use the external paths from the [ApolloDemo check](#apollodemo-field-check).
+
+```sh
+cargo build --locked --profile test -p cli
+python3 -B tools/check_apollodemo.py \
+  --project "$APOLLO/Projects/ApolloDemo" --opforge target/debug/opforge \
+  --vasm "$VASM" --sdk "$SDK" --fs-uae
+```
+
+The [guest test](../crates/opforge-asm/src/tests/native_devpac.rs) compares
+fresh output with Desktop and the patched vasm reference. The flat copies
+omit `XDEF` and `XREF`. `TakeOver` uses two SDK vector headers instead of
+the original include graph. The guest matched `WaitVBL` (20 bytes),
+`CPUDelay` (26), `EndianSwap8` (54), `TakeOver` (64) and the separate
+30-byte SDK layout. This checks assembly output. It does not execute those
+routines, run the full SDK equate probe on AmigaOS or link guest objects.
+
 ### Remaining native profile work
 
-Use Desktop for the ApolloDemo object workflow, linkage directives, DevPac
-SDK helpers, instruction adaptations and `--syntax-alias`. The native
-adapter covers the table above. It does not reproduce vasm's assembler
-options, BSS or Hunk object semantics. Native configuration via
-`OPFORGE_SYNTAX` and `--no-env` remains future work. Use explicit options
-or headers on AmigaOS.
+Use Desktop for the ApolloDemo object workflow and linkage directives.
+The native assembler has no standalone Hunk object output. Keep equate
+names distinct under case folding. Use explicit options or headers on
+AmigaOS. Native `OPFORGE_SYNTAX` and `--no-env` remain future work.
 
 ## Reproduce the comparison
 

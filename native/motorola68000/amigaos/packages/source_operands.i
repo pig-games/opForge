@@ -1,4 +1,6 @@
-; A2/A3=bounded operand cursor/end. No scanning through a quoted comment.
+	.pub
+; A2/A3=bounded operand cursor/end. Advance A2 over horizontal whitespace.
+; Other registers preserved, CCR scratch.
 skip	.block
 next
 	cmpa.l a3, a2
@@ -14,6 +16,7 @@ done
 	rts
 	.bend  ; skip
 
+	.priv
 endOfCall	.block
 	bsr.w skip
 	cmpa.l a3, a2
@@ -24,11 +27,14 @@ good
 	moveq #0, d0
 	rts
 	.bend  ; endOfCall
+	.pub
+; Return D0/CCR=1 for invalid syntax, all other registers preserved.
 reject	.block
 	moveq #1, d0
 	rts
 	.bend  ; reject
 
+	.priv
 alignCall	.block
 	move.l a3, d0
 	sub.l a2, d0
@@ -46,18 +52,85 @@ alignCall	.block
 	bra.w reject
 	.bend  ; alignCall
 
+	.pub
+; A0/D0=writable active-profile line/bytes, optional trailing CR. Normalize
+; complete indented INCLUDE <...> to .include "..." and INCLUDE '...' to
+; INCLUDE "...". D0/CCR=status, D1=1 for angle search, else zero. Preserve others and length.
+normalizePath	.block
+	movem.l d2-d6/a0-a5, -(sp)
+	moveq #0, d6
+	movea.l a0, a2
+	movea.l a0, a4
+	lea 0(a0, d0.l), a3
+	tst.l d0
+	beq.w good
+	cmpi.b #13, -1(a3)
+	bne.w head
+	subq.l #1, a3
+head
+	bsr.w nextWord
+	cmpi.l #7, d0
+	bne.w good
+	cmpa.l a4, a0
+	beq.w good
+	movea.l a0, a4
+	bsr.w find
+	cmpi.l #3, d0
+	bne.w good
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w good
+	movea.l a2, a5
+	moveq #39, d3
+	cmp.b (a2), d3
+	beq.w check
+	cmpi.b #'<', (a2)
+	bne.w good
+	moveq #'>', d3
+check
+	addq.l #1, a2
+	bsr.w readPath
+	bne.w done
+	movea.l a2, a1
+	bsr.w endOfCall
+	bne.w done
+	move.b #34, (a5)
+	move.b #34, -1(a1)
+	cmpi.b #'>', d3
+	bne.w good
+	move.b #'.', -1(a4)
+	moveq #1, d6
+good
+	moveq #0, d0
+done
+	move.l d6, d1
+	movem.l (sp)+, d2-d6/a0-a5
+	tst.l d0
+	rts
+	.bend  ; normalizePath
+
+	.priv
 path	.block
 	cmpa.l a3, a2
 	bhs.w reject
 	cmpi.b #'"', (a2)+
 	bne.w reject
+	moveq #34, d3
+	bsr.w readPath
+	bne.w reject
+	bra.w endOfCall
+	.bend  ; path
+
+; A2/A3=bounded cursor/end,D3.b=closing delimiter. D0/CCR=status.
+; A2 advances past the closing delimiter. Clobbers A1/D1 only.
+readPath	.block
 part
 	movea.l a2, a1
 scan
 	cmpa.l a3, a2
 	bhs.w reject
 	move.b (a2)+, d0
-	cmpi.b #'"', d0
+	cmp.b d3, d0
 	beq.w component
 	cmpi.b #'/', d0
 	beq.w component
@@ -84,9 +157,11 @@ component
 accepted
 	cmpi.b #'/', d0
 	beq.w part
-	bra.w endOfCall
-	.bend  ; path
+	moveq #0, d0
+	rts
+	.bend  ; readPath
 
+	.pub
 ; D0.b ASCII in, Z iff alphanumeric or underscore. D1 scratch.
 nameChar	.block
 	cmpi.b #'_', d0
@@ -110,7 +185,8 @@ done
 	rts
 	.bend  ; nameChar
 
-; Unsigned decimal or dollar hex, checked before each multiply. D4=result.
+; A2/A3=cursor/end. Consume unsigned decimal or dollar hex. D0/CCR=status,
+; D4=result, A2 advanced, D1/D3/A1 scratch. Other registers preserved.
 literal	.block
 	moveq #0, d4
 	moveq #10, d3
@@ -160,6 +236,7 @@ done
 	rts
 	.bend  ; literal
 
+	.priv
 repeat	.block
 	bsr.w literal
 	bne.w reject

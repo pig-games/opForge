@@ -14,6 +14,8 @@
 	.include "../../debug/memory_telemetry.i"
 	.include "../../debug/capture_telemetry.i"
 	.use opforge.packages.format as package
+	.use opforge.packages.source_import as profileImport
+	.use opforge.packages.source_translation as translation
 	.use opforge.packages.names as names
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.source.payload_bounds as payloads
@@ -34,6 +36,7 @@
 	.use opforge.assembler.source.defines as defines
 	.use opforge.assembler.language.templates as templates
 	.use opforge.assembler.source.capture as capture
+	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.language.macro_plans as macro_plans
 	.use opforge.assembler.language.statement_heads as statement_heads
 	.use opforge.assembler.language.statement_session as statement_session
@@ -89,7 +92,7 @@ Scratch	.long ?
 FileInclude	.long ?  ; optional preparation callback, A0=Frame,A1=PRVM file plan
 Origin	.long ?  ; opaque application source identity for file callbacks
 FileOrigin	.long ?  ; selected file operand base; defaults to Origin
-FileLocalOnly	.long ?  ; explicit caller-relative file lookup excludes search roots
+FileSearch	.long ?  ; selected file-operand search policy
 Metadata	.long ?  ; optional metadata.Config, retained outside execution records
 SourceControl	.long ?  ; optional normalized active-record source-control callback
 SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
@@ -216,7 +219,8 @@ DICTIONARY_COUNT = 12
 LINE_NUMBER = DICTIONARY_COUNT+4
 DICTIONARY_CAPACITY = LINE_NUMBER+4
 CAPTURE_RECORD = DICTIONARY_CAPACITY+4
-CODE_END = CAPTURE_RECORD+4
+BOUND_FLAGS = CAPTURE_RECORD+4; scalar flags survive releasing the capture borrow
+CODE_END = BOUND_FLAGS+4
 LINE_FRAME = CODE_END+4
 TOKENS = LINE_FRAME+writer.FRAME_BYTES
 TOKEN_CAPACITY = 64
@@ -367,20 +371,28 @@ selectConditional	.block
 	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, writer.RECORD_HEADER_BYTES(a0)
 	bne.w numeric
 	movem.l a0-a4, -(sp)
-	jsr defines.enabled
-	beq.w restore
 	movea.l Frame.Scratch(a3), a4
 	cmpi.l #3, LINE_FRAME+writer.Frame.Count(a4)
 	bne.w restore
-	lea TOKENS+2*writer.TOKEN_BYTES(a4), a0
-	cmpi.w #writer.TOKEN_NAME_MAX, writer.Token.Kind(a0)
+	lea TOKENS+2*writer.TOKEN_BYTES(a4), a3
+	cmpi.w #writer.TOKEN_NAME_MAX, writer.Token.Kind(a3)
 	bhi.w restore
-	move.l writer.Token.Length(a0), d0
-	move.l writer.Token.Offset(a0), d1
-	lea LEXEMES(a4), a0
-	adda.l d1, a0
+	move.l writer.Token.Length(a3), d1
+	move.l writer.Token.Offset(a3), d0
+	lea LEXEMES(a4), a3
+	adda.l d0, a3
+	btst #capture.PRIOR_BIT, BOUND_FLAGS(a4)
+	beq.w normalDefine
+	jsr conditionals.priorDeclaration
+	bra.w selected
+normalDefine
+	jsr defines.enabled
+	beq.w restore
+	move.l d1, d0
+	movea.l a3, a0
 	jsr defines.lookup
 	addq.w #1, d0
+selected
 	move.w d0, conditionals.State.AuthoredDefine(a2)
 restore
 	movem.l (sp)+, a0-a4
@@ -1179,6 +1191,7 @@ bindCapture	.block
 	move.l capture.Record.Origin(a4), Frame.Origin(a5)
 	moveq #0, d1
 	move.b capture.Record.SourceFlags(a4), d1
+	move.b d1, BOUND_FLAGS(a6)
 	andi.w #capture.ROOT_FILE, d1
 	move.w d1, Frame.RootFile(a5)
 	moveq #0, d0
@@ -1598,15 +1611,17 @@ selectSourceSyntax	.block
 	movea.l d0, a0
 	moveq #0, d0
 	move.b capture.Record.SourceFlags(a0), d0
+selected
+	move.b d0, BOUND_FLAGS(a6)
 	andi.w #capture.SYNTAX_MASK, d0
 	lsr.w #capture.SYNTAX_BIT, d0
-selected
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	move.l d0, templates.State.Syntax(a0)
 	movem.l (sp)+, d0/a0
 	rts
 	.bend  ; selectSourceSyntax
+	.include "frontend_profile.i"
 
 ; A5=session,A6=scratch,D1=token count,D3=lexeme bytes. Bind only now.
 ; D0/CCR=status; other registers preserved.
@@ -1614,6 +1629,12 @@ lowerTokens	.block
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_WRITER
 	movem.l d1-d7/a0-a6, -(sp)
 	bsr.w selectSourceSyntax
+	clr.l SCOPE_STATE+layout.State.DeclarationFlags(a6)
+	btst #capture.SYNTAX_BIT, BOUND_FLAGS(a6)
+	beq.w ordinaryLine
+	bsr.w profileCall
+	bne.w failed
+ordinaryLine
 	bsr.w noteGeneratedGroup
 	.MEMORY_STAGE #3
 	lea SCOPE_STATE(a6), a0
@@ -4953,7 +4974,7 @@ done
 fileOperand	.block
 	movem.l d1/d3-d7/a1-a4, -(sp)
 	move.l Frame.Origin(a5), Frame.FileOrigin(a5)
-	clr.l Frame.FileLocalOnly(a5)
+	clr.l Frame.FileSearch(a5)
 	moveq #0, d2
 	movea.l a0, a3
 	movea.l a1, a4
@@ -4962,10 +4983,16 @@ fileOperand	.block
 	move.l d1, d0
 	movea.l a5, a0
 	bsr.w selectFileIdentity
+	move.l d0, d5
 	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d0
-	beq.w fileAction
+	beq.w sourceFile
 	cmpi.l #parser_abi.FILE_ACTION_BINARY, d0
 	bne.w unchanged
+	bra.w fileAction
+sourceFile
+	btst #capture.UNIQUE_BIT, BOUND_FLAGS(a6)
+	beq.w fileAction
+	move.l #paths.SEARCH_UNIQUE, Frame.FileSearch(a5)
 fileAction
 	lea 1+writer.NAME_TOKEN_BYTES(a2), a2
 	moveq #0, d7
@@ -5012,7 +5039,17 @@ fileAction
 	jsr templates.callerOrigin
 	beq.w bad
 	move.l d0, Frame.FileOrigin(a5)
-	move.l #1, Frame.FileLocalOnly(a5)
+	move.l #paths.SEARCH_LOCAL, Frame.FileSearch(a5)
+	; Only an admitted source-provider template can opt into fallback.
+	; User templates and binary assets stay strictly caller-relative.
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	cmpi.l #capture.PROVIDER, templates.State.Syntax(a0)
+	bne.w unwrap
+	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d5
+	bne.w unwrap
+	move.l #paths.SEARCH_FALLBACK, Frame.FileSearch(a5)
+unwrap
 	movea.l a3, a0
 	movea.l a4, a1
 	move.l a2, d3
@@ -5113,6 +5150,23 @@ done
 ; for the exact folded leaf, other registers preserved. Call keys can retain
 ; lexical scope prefixes. Only the final component identifies the wrapper.
 wrapperName	.block
+	move.l d4, -(sp)
+	moveq #0, d4
+	bsr.w leafName
+	movem.l (sp)+, d4
+	rts
+	.bend  ; wrapperName
+
+; Same inputs. Return -1 on a folded match with different case.
+exactTemplateName	.block
+	move.l d4, -(sp)
+	moveq #1, d4
+	bsr.w leafName
+	movem.l (sp)+, d4
+	rts
+	.bend  ; exactTemplateName
+
+leafName	.block
 	movem.l d1-d3/a0-a3, -(sp)
 	movea.l a0, a3
 	move.l d1, d3
@@ -5142,6 +5196,18 @@ leaf
 	movea.l a3, a0
 	move.l d3, d0
 	bsr.w equal
+	bne.w done
+	tst.l d4
+	beq.w done
+exact
+	move.b -(a0), d1
+	cmp.b -(a1), d1
+	bne.w mismatch
+	subq.l #1, d3
+	bne.w exact
+	bra.w done
+mismatch
+	moveq #-1, d0
 	bra.w done
 bad
 	moveq #1, d0
@@ -5150,7 +5216,7 @@ done
 	movem.l (sp)+, d1-d3/a0-a3
 	tst.l d0
 	rts
-	.bend  ; wrapperName
+	.bend  ; leafName
 runFilePlan	.block
 	movem.l d2-d7/a2-a4, -(sp)
 	suba.w #writer.MAX_LINE, sp

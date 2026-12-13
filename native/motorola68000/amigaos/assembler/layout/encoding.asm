@@ -99,6 +99,7 @@ RECIPE_SEMANTIC_TABLE = 7
 RECIPE_SEMANTIC_SEQUENCE = 9
 
 PROJECTION_EXPRESSION = 0
+PROJECTION_MEMBER = 2
 PROJECTION_TARGET_MEMBER = 16
 PROJECTION_MEMBER_SHAPE = 19
 PROJECTION_WRAPPED_SCALAR = 20
@@ -2176,7 +2177,7 @@ recordReady
 	beq.w expressionValue
 	cmpi.b #1, d0
 	beq.w registerValue
-	cmpi.b #2, d0
+	cmpi.b #PROJECTION_MEMBER, d0
 	beq.w memberValue
 	cmpi.b #package.PROJECTION_CONSTANT, d0
 	beq.w constantValue
@@ -3412,10 +3413,27 @@ inputs
 	movea.l a6, a1
 	adda.l package.Program.Offset(a0), a1
 	move.l package.Program.Bytes(a0), d1
+	movea.l 32(sp), a0  ; expression context saved at entry
 	move.l d4, -(sp)
 	move.l d3, -(sp)
 	movea.l sp, a2
+	; A bounded member expression retains its evaluator high word. Do not
+	; reinterpret a genuine negative as an unsigned literal or infer the
+	; domain of unrelated register/constant projections from stale state.
+	tst.l d3
+	bpl.w signedInput
+	cmpi.b #PROJECTION_MEMBER, package.Projection.Kind(a4)
+	beq.w memberInput
+	cmpi.b #PROJECTION_TARGET_MEMBER, package.Projection.Kind(a4)
+	bne.w signedInput
+memberInput
+	tst.l package.Context.High(a0)
+	bne.w signedInput
+	jsr value.executeUnsigned
+	bra.w evaluated
+signedInput
 	jsr value.execute
+evaluated
 	addq.l #8, sp
 	cmpi.l #2, d0
 	bne.w done

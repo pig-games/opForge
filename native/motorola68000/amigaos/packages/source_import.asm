@@ -8,6 +8,17 @@
 	.use opforge.platform.digest as digest
 	.pub
 MODULE_BYTES = 10
+	.priv
+RESERVED_OP = 12
+SDK_FIELD = 13
+SDK_STRUCTURE = 14
+SDK_ENUM = 15
+SDK_BITDEF = 16
+ADDRESS_MOVE = 17
+SHORT_EQ = 18
+SHORT_CS = 19
+RESTORE = 20
+	.pub
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -38,10 +49,12 @@ required	.block
 	tst.l d0
 	beq.w none
 found
-	cmpi.l #12, d0
+	cmpi.l #RESERVED_OP, d0
 	beq.w none
+	cmpi.l #ADDRESS_MOVE, d0
+	bhs.w none
 	lea ImportText(pc), a0
-	moveq #ImportEnd-ImportText, d1
+	move.l #ImportEnd-ImportText, d1
 	bra.w done
 none
 	suba.l a0, a0
@@ -56,6 +69,7 @@ ModuleName	.byte "compat.mot", 0
 ; other exported helpers require an authored selection.
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
+	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF"
 IMPORT_NAMES_BYTES = $-ImportNames
 	.byte ")"
 ImportEnd
@@ -65,7 +79,9 @@ ImportEnd
 	.include "source_validation.i"
 	.priv
 	.include "source_operands.i"
-; A2/A3=cursor/end. A0/D0=bounded word/bytes, A2 advanced.
+	.include "source_helpers.i"
+	.pub
+; A2/A3=cursor/end. A0/D0=bounded word/bytes, A2 advanced. CCR reflects D0.
 nextWord	.block
 skip
 	cmpa.l a3, a2
@@ -91,35 +107,29 @@ done
 	rts
 	.bend  ; nextWord
 
+	.pub
 ; A0/D0=keyword/length. Return rule ID or zero. Preserve A2/A3.
 find	.block
 	lea Rules(pc), a1
-row
-	moveq #0, d2
-	move.b (a1)+, d2
-	beq.w absent
-	moveq #0, d1
-	move.b (a1)+, d1
-	cmp.l d1, d0
-	bne.w next
-	moveq #0, d3
-letter
-	move.b 0(a0, d3.l), d4
-	ori.b #$20, d4
-	cmp.b 0(a1, d3.l), d4
-	bne.w next
-	addq.l #1, d3
-	cmp.l d1, d3
-	blo.w letter
-	move.l d2, d0
-	rts
-next
-	adda.l d1, a1
-	bra.w row
-absent
-	moveq #0, d0
-	rts
+	bra.w findByTable
 	.bend  ; find
+
+	.pub
+; A0/D0=keyword/length. Return a nonzero operation identity for each
+; reserved spelling, even when two operations share an operand rule.
+; D0/CCR=identity or zero, A1/D1-D4 scratch. Other registers preserved.
+operationIdentity	.block
+	bsr.w find
+	beq.w done
+	move.l a1, d0
+	lea Rules(pc), a1
+	sub.l a1, d0
+done
+	rts
+	.bend  ; operationIdentity
+
+findByTable	jmp profiles.findByTable
+	.priv
 Rules
 	.byte 1, 4, "even"
 	.byte 2, 4, "cnop"
@@ -139,24 +149,45 @@ Rules
 	.byte 11, 8, ".segment"
 	.byte 11, 4, ".for"
 	.byte 11, 3, ".if"
+	.byte 11, 6, ".ifdef"
+	.byte 11, 7, ".ifndef"
+	.byte SDK_FIELD, 4, "aptr"
+	.byte SDK_FIELD, 5, "label"
+	.byte SDK_FIELD, 4, "byte"
+	.byte SDK_FIELD, 5, "ubyte"
+	.byte SDK_FIELD, 4, "word"
+	.byte SDK_FIELD, 5, "uword"
+	.byte SDK_FIELD, 4, "long"
+	.byte SDK_FIELD, 5, "ulong"
+	.byte SDK_FIELD, 5, "eitem"
+	.byte SDK_STRUCTURE, 9, "structure"
+	.byte SDK_STRUCTURE, 6, "struct"
+	.byte SDK_ENUM, 4, "enum"
+	.byte SDK_BITDEF, 6, "bitdef"
+; These instruction helpers require explicit selection.
+	.byte ADDRESS_MOVE, 6, "move.l"
+	.byte ADDRESS_MOVE, 6, "move.w"
+	.byte SHORT_EQ, 9, "short_beq"
+	.byte SHORT_CS, 9, "short_bcs"
+	.byte RESTORE, 9, "restore_a"
 ; Reserved spellings cannot serve as aliases for different operations.
-	.byte 12, 2, "ds"
-	.byte 12, 3, "dcb"
-	.byte 12, 7, "section"
-	.byte 12, 4, "chip"
-	.byte 12, 3, "bss"
-	.byte 12, 4, "xdef"
-	.byte 12, 4, "xref"
-	.byte 12, 5, "macro"
-	.byte 12, 4, "endm"
-	.byte 12, 2, "if"
-	.byte 12, 3, "ifd"
-	.byte 12, 4, "ifnd"
-	.byte 12, 4, "ifeq"
-	.byte 12, 4, "ifne"
-	.byte 12, 4, "else"
-	.byte 12, 4, "endc"
-	.byte 12, 5, "endif"
+	.byte RESERVED_OP, 2, "ds"
+	.byte RESERVED_OP, 3, "dcb"
+	.byte RESERVED_OP, 7, "section"
+	.byte RESERVED_OP, 4, "chip"
+	.byte RESERVED_OP, 3, "bss"
+	.byte RESERVED_OP, 4, "xdef"
+	.byte RESERVED_OP, 4, "xref"
+	.byte RESERVED_OP, 5, "macro"
+	.byte RESERVED_OP, 4, "endm"
+	.byte RESERVED_OP, 2, "if"
+	.byte RESERVED_OP, 3, "ifd"
+	.byte RESERVED_OP, 4, "ifnd"
+	.byte RESERVED_OP, 4, "ifeq"
+	.byte RESERVED_OP, 4, "ifne"
+	.byte RESERVED_OP, 4, "else"
+	.byte RESERVED_OP, 4, "endc"
+	.byte RESERVED_OP, 5, "endif"
 	.byte 0
 	.align 2
 	.endsection

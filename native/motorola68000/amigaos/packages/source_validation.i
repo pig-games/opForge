@@ -22,16 +22,16 @@ active
 	lea 0(a2, d5.l), a3
 	bsr.w find
 	move.l d0, d5
-	movea.l a1, a4  ; unique spelling within the rule table
 	tst.l d5
 	beq.w ordinary
 	cmpi.l #2, d7
 	bne.w bad
+	tst.l d6
+	bne.w bad
+	move.l a1, d6  ; unique spelling within the rule table
 	move.l a2, d7
 	bsr.w nextWord
 	beq.w bad
-	tst.l d6
-	bne.w bad
 	cmpi.b #':', -1(a2)
 	beq.w labelled
 	cmpa.l d7, a0
@@ -42,15 +42,24 @@ active
 labelled
 	cmpi.l #4, d5
 	blo.w bad
+	cmpi.l #10, d5
+	bhi.w bad
 	bsr.w nextWord
 	beq.w bad
 keyword
+	move.l d0, d7
 	bsr.w find
 	tst.l d0
 	beq.w alias
-	cmpa.l a4, a1
+	cmpa.l d6, a1
 	bne.w bad
+	bra.w operands
 alias
+	cmpi.l #SDK_FIELD, d5
+	blo.w operands
+	bsr.w helperAlias
+	bne.w bad
+operands
 	bsr.w skip
 	cmpi.l #1, d5
 	beq.w endOfCall
@@ -61,8 +70,8 @@ alias
 	cmpi.l #6, d5
 	bls.w values
 	cmpi.l #10, d5
-	bhi.w bad
-	bra.w repeat
+	bls.w repeat
+	bra.w helperOperands
 ordinary
 	cmpi.l #2, d7
 	beq.w bad

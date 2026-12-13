@@ -19,6 +19,11 @@ captureOne	.block
 	subq.l #1, d0
 trimmed
 	move.l d0, frontend.Frame.SourceBytes(a0)
+	tst.w State.Current+Reader.Syntax(a6)
+	beq.w ready
+	bsr.w adaptLine
+	bne.w done
+ready
 	move.l State.Current+Reader.Line(a6), d0
 	jsr frontend.setLine
 	bne.w done
@@ -53,6 +58,14 @@ sourceFlags
 	movea.l State.Current+Reader.Front(a6), a0
 	move.l State.Settings+Request.PreserveSource(a6), frontend.Frame.PreserveSource(a0)
 	bset #capture.SYNTAX_BIT, capture.Record.SourceFlags(a1)
+	tst.l State.Current+Reader.Profile+translation.UNIQUE(a6)
+	beq.w prior
+	bset #capture.UNIQUE_BIT, capture.Record.SourceFlags(a1)
+prior
+	tst.w State.Current+Reader.Profile+translation.PRIOR(a6)
+	beq.w observed
+	bset #capture.PRIOR_BIT, capture.Record.SourceFlags(a1)
+observed
 	bsr.w observeProfileImport
 	bra.w captured
 provider
@@ -89,6 +102,35 @@ done
 	tst.l d0
 	rts
 	.bend  ; captureOne
+
+; Only a selected profile needs a separate destination. The input belongs
+; to the current physical reader and is never the saved parent line.
+adaptLine	.block
+	lea State.ProfileWork(a6), a0
+	tst.l memory.Block.Pointer(a0)
+	bne.w ready
+	move.l #LINE_BYTES, d0
+	jsr memory.reserveExact
+	bne.w done
+ready
+	movea.l State.ProfileWork+memory.Block.Pointer(a6), a1
+	movea.l State.Current+Reader.Front(a6), a4
+	movea.l frontend.Frame.Source(a4), a0
+	move.l frontend.Frame.SourceBytes(a4), d0
+	move.l #LINE_BYTES, d1
+	moveq #0, d2
+	move.w State.Settings+Request.Aliases(a6), d2
+	lea State.Current+Reader.Profile(a6), a2
+	movea.l frontend.Frame.Package(a4), a3
+	jsr translation.translate
+	bne.w done
+	movea.l a4, a0
+	move.l d1, frontend.Frame.SourceBytes(a0)
+	move.l d1, State.LineUsed(a6)
+done
+	tst.l d0
+	rts
+	.bend  ; adaptLine
 
 ; Reuse the configuration classifier for authored template boundaries and
 ; preprocessor directives. Re-tokenize only lines with actual replacement.

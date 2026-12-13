@@ -84,6 +84,27 @@ impl AsmMacroProcessor {
         processor.inner = processor.inner.with_runtime_streaming();
         processor
     }
+    pub(crate) fn has_statement(&self, name: &str) -> bool {
+        self.inner.has_statement(name)
+    }
+
+    pub(crate) fn bundled_statements(
+        library: registry::registry::InlineLibrary,
+        syntax: types::source_map::SourceSyntax,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let mut definitions = Self::new(depth);
+        let source: Vec<_> = library.source.lines().map(String::from).collect();
+        definitions
+            .expand(&source)
+            .map_err(|err| err.message().to_owned())?;
+        let mut exports = definitions.take_native_exports();
+        exports.require_statement_syntax(syntax, true);
+        let mut processor = Self::for_source_execution(depth);
+        processor.inject_all(&exports);
+        Ok(processor)
+    }
+
     pub fn source_execution_seed(&self) -> MacroProcessor {
         self.inner.clone()
     }

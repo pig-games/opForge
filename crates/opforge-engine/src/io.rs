@@ -206,9 +206,54 @@ impl MemoryFsOverlaySourceProvider {
     }
 }
 
+// Include authorization compares canonical roots and children. The editor can
+// address an open document via a directory alias while its sibling is on disk.
+// Preserve unsaved bytes at the canonical identity used by the resource cache.
+#[derive(Debug)]
+struct OverlayReader(MemoryFsOverlaySourceProvider);
+
+impl types::binary_resource::BinaryResourceReader for OverlayReader {
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.0.read_bytes(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.0.is_file(path).unwrap_or(false)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if self.0.memory_contains_path(path)? {
+            Ok(overlay_identity(path))
+        } else {
+            self.0.fallback.canonicalize(path)
+        }
+    }
+}
+
+fn overlay_identity(path: &Path) -> PathBuf {
+    for parent in path.ancestors() {
+        if let Ok(base) = fs::canonicalize(parent) {
+            return if path == parent {
+                base
+            } else {
+                base.join(path.strip_prefix(parent).expect("ancestor"))
+            };
+        }
+    }
+    normalize_path(path)
+}
+
 impl SourceProvider for MemoryFsOverlaySourceProvider {
     fn owned_binary_reader(&self) -> Option<Arc<dyn types::binary_resource::BinaryResourceReader>> {
-        Some(Arc::new(OwnedBinaryReader(self.clone())))
+        let mut overlay = self.clone();
+        for (path, text) in &self.memory.files {
+            overlay
+                .memory
+                .files
+                .entry(overlay_identity(path))
+                .or_insert_with(|| text.clone());
+        }
+        Some(Arc::new(OverlayReader(overlay)))
     }
 
     fn read_string(&self, path: &Path) -> io::Result<String> {
@@ -519,6 +564,34 @@ mod tests {
             .read_string(Path::new("../inc.asm"))
             .expect("parent-relative path should still resolve");
         assert!(content.contains("FROM_PARENT"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_reader_keeps_unsaved_files_and_disk_children_under_one_canonical_root() {
+        let root = make_temp_dir("overlay-alias");
+        let alias = root.join("alias");
+        let real = root.join("real");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &alias).unwrap();
+        fs::write(real.join("main.s"), "disk").unwrap();
+        fs::write(real.join("child.i"), "sibling").unwrap();
+        let provider = MemorySourceProvider::new()
+            .with_file(alias.join("main.s"), "edited")
+            .with_file(alias.join("new.i"), "new")
+            .with_fs_fallback();
+        let reader = provider.owned_binary_reader().unwrap();
+        let base = reader.canonicalize(&alias).unwrap();
+        for (name, value) in [
+            ("main.s", "edited"),
+            ("new.i", "new"),
+            ("child.i", "sibling"),
+        ] {
+            let path = reader.canonicalize(&alias.join(name)).unwrap();
+            assert_eq!(path, base.join(name));
+            assert_eq!(reader.read_bytes(&path).unwrap(), value.as_bytes());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

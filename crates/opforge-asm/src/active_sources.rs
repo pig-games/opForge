@@ -38,6 +38,9 @@ impl From<&str> for SourceAcquisitionError {
 #[derive(Default)]
 pub(crate) struct ActiveSources {
     processors: HashMap<String, AsmMacroProcessor>,
+    // Bundled defaults are scoped to a single adapter dispatch. Never inject
+    // them into a module that can later change CPU or source grammar.
+    implicit: HashMap<(&'static str, types::source_map::SourceSyntax), AsmMacroProcessor>,
     seeds: HashMap<String, opcore::macro_processor::MacroProcessor>,
     current_module: String,
     started: std::collections::HashSet<String>,
@@ -344,7 +347,6 @@ impl AsmLine<'_> {
         &mut self,
         line: u32,
         filename: &str,
-        local_only_reason: Option<&str>,
     ) -> Result<(PathBuf, Arc<RuntimeSource>), SourceAcquisitionError> {
         let resources = self
             .source_resources()
@@ -363,12 +365,8 @@ impl AsmLine<'_> {
         if filename.is_empty() || filename.contains('\0') {
             return Err("INCLUDE requires a nonempty filename without NUL".into());
         }
-        let candidates: Vec<_> = if let Some(reason) = local_only_reason {
-            let local = context.base_dir.join(target);
-            if !reader.is_file(&local) {
-                return Err(format!("{filename}: {reason}").into());
-            }
-            vec![local]
+        let candidates: Vec<_> = if origin.is_caller_relative() {
+            vec![context.base_dir.join(target)]
         } else if target.is_absolute() {
             vec![target.to_path_buf()]
         } else {
@@ -472,6 +470,7 @@ impl AsmLine<'_> {
         lines: &[String],
         origins: &[SourceOrigin],
         validator: Option<opcore::macro_processor::StatementValidator>,
+        implicit: Option<(registry::registry::InlineLibrary, &str)>,
     ) -> Result<(Vec<String>, Vec<SourceOrigin>), String> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
@@ -483,6 +482,21 @@ impl AsmLine<'_> {
             .processors
             .entry(module)
             .or_insert_with(|| AsmMacroProcessor::for_source_execution(max_depth));
+        let processor = match (implicit, validator) {
+            (Some((library, name)), Some(check)) if !processor.has_statement(name) => {
+                match self
+                    .active_sources
+                    .implicit
+                    .entry((library.module, check.syntax))
+                {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                        AsmMacroProcessor::bundled_statements(library, check.syntax, max_depth)?,
+                    ),
+                }
+            }
+            _ => processor,
+        };
         processor
             .expand_active_lines(lines, origins, validator)
             .map_err(|err| err.message().to_string())
@@ -529,6 +543,7 @@ impl AsmLine<'_> {
         line: u32,
         call: &[String],
         validator: Option<opcore::macro_processor::StatementValidator>,
+        implicit: Option<(registry::registry::InlineLibrary, &str)>,
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
         let source = call[0].as_str();
         if self.active_sources.seeds.is_empty() && self.active_sources.processors.is_empty() {
@@ -620,7 +635,7 @@ impl AsmLine<'_> {
                 );
             }
             drop(resources);
-            self.expand_acquired_lines(call, &origins, validator)?
+            self.expand_acquired_lines(call, &origins, validator, implicit)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
@@ -652,7 +667,7 @@ impl AsmLine<'_> {
                     .unwrap_or_else(|| SourceOrigin::new(None, first_line + index as u32))
             })
             .collect();
-        self.expand_acquired_lines(lines, &origins, None)?;
+        self.expand_acquired_lines(lines, &origins, None, None)?;
         Ok(())
     }
 }

@@ -27,10 +27,12 @@ and does not select a CPU or source syntax.
 For a PC build that mixes legacy Amiga files with opForge source, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 Its [optional compatibility module](documentation/motorola-source-migration.md#using-the-compatibility-module)
-provides checked `EVEN`, `CNOP`, `DC.B/W/L` and `DCB.B/W/L` statements.
+provides checked `INCLUDE`, `EVEN`, `CNOP`, `DC.B/W/L` and `DCB.B/W/L` statements.
 A single `DC.W` can emit a whole table. Both PC and AmigaOS support
 [typed data lists](documentation/opForge-reference-manual.md#typed-list-parameters)
 in your own statements, macros and segments on any CPU. Use
+[`.callerpath()`](documentation/opForge-reference-manual.md#callerpath)
+to resolve an include beside the template call. Use
 `List<Instruction>` for captured source and
 [`.warning`](documentation/opForge-reference-manual.md#warning) for nonfatal diagnostics.
 

@@ -75,6 +75,67 @@ impl fmt::Display for PreprocessError {
 
 impl std::error::Error for PreprocessError {}
 
+const CALLER_PATH: &str = ".callerpath";
+
+/// Locate the operand of a template include, ignoring quoted filenames and comments.
+pub fn caller_path_wrapper(line: &str) -> Option<std::ops::Range<usize>> {
+    const INCLUDE: &str = "include";
+    let directive = line.trim_start().strip_prefix('.')?.trim_start();
+    if !directive
+        .get(..INCLUDE.len())?
+        .eq_ignore_ascii_case(INCLUDE)
+    {
+        return None;
+    }
+    let rest = directive[INCLUDE.len()..].trim_start();
+    if !is_caller_path(rest) {
+        return None;
+    }
+    let start = line.len() - rest.len();
+    Some(start..start + split_comment(rest).0.trim_end().len())
+}
+
+fn is_caller_path(operand: &str) -> bool {
+    operand
+        .get(..CALLER_PATH.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(CALLER_PATH))
+        && operand[CALLER_PATH.len()..].trim_start().starts_with('(')
+}
+
+pub const CALLER_PATH_ERROR: &str =
+    ".callerpath() requires one quoted relative filename in a template .include";
+
+/// Lower only after substitution. Keep malformed calls intact for active traversal
+/// so an unselected conditional branch never triggers source acquisition.
+pub(crate) fn bind_caller_path(line: &mut String) -> bool {
+    let Some(wrapper) = caller_path_wrapper(line) else {
+        return false;
+    };
+    let Some(argument) = line[wrapper.clone()][CALLER_PATH.len()..]
+        .trim_start()
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    let Some(quote @ ('"' | '\'')) = argument.chars().next() else {
+        return false;
+    };
+    let Some(path) = argument[1..].strip_suffix(quote) else {
+        return false;
+    };
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains([quote, ':', '\\', '\0', '\n', '\r'])
+    {
+        return false;
+    }
+    let argument = argument.to_owned();
+    line.replace_range(wrapper, &argument);
+    true
+}
+
 pub fn parse_include_target_from_source_line(line: &str) -> Option<String> {
     parse_directive_target_from_source_line(line, "INCLUDE")
 }
@@ -950,6 +1011,9 @@ impl Preprocessor {
     ) -> Result<(), PreprocessError> {
         if !self.is_active() {
             return Ok(());
+        }
+        if is_caller_path(rest.trim_start()) {
+            return Err(PreprocessError::new(CALLER_PATH_ERROR));
         }
         let Some(r) = parse_include_target_operand(rest) else {
             return Err(PreprocessError::new("INCLUDE missing file"));

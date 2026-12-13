@@ -3,7 +3,7 @@ use super::*;
 
 const ROOT_ORIGINS: &str = ".module main\n.cpu 68020\n.use provider (LOAD,PUT)\n.section code,kind=code\n.LOAD\n PUT 4\n.endsection\n.section data,kind=data\n.byte 0\n.endsection\n.region ram,0,$ffff\n.place code in ram\n.place data in ram\n.output \"build/module.bin\",format=bin,sections=code,data\n.output \"build/module.hunk\",format=hunk,sections=code,data\n.endmodule\n";
 const PROVIDER: &str = ".module provider\n.cpu 68020\n.include \"templates.i\"\n.endmodule\n";
-const TEMPLATES: &str = ".pub\nLOAD .macro\n.include \"parts/payload.i\"\n.endmacro\n.statement PUT byte:v\n.include \"parts/payload.i\"\n.byte .v\n.endstatement\n";
+const TEMPLATES: &str = ".pub\nLOAD .macro\n.include \"parts/payload.i\"\n.include .callerpath(\"parts/payload.i\")\n.endmacro\n.statement PUT byte:v\n.include \"parts/payload.i\"\n.include .callerpath(\"parts/payload.i\")\n.byte .v\n.endstatement\n";
 const TREE: &[(&str, &str)] = &[
     ("library/provider.asm", PROVIDER),
     ("library/templates.i", TEMPLATES),
@@ -32,7 +32,7 @@ fn origin_oracle(root: &str) -> Vec<u8> {
 #[test]
 fn incremental_template_origins_live_rust_oracles() {
     let original = origin_oracle(ROOT_ORIGINS);
-    assert_eq!(original, [7, 7, 4, 0]);
+    assert_eq!(original, [7, 99, 7, 99, 4, 0]);
     assert_eq!(origin_oracle(&changed_root()), original);
 }
 
@@ -46,7 +46,7 @@ fn native_incremental_template_origin_ids() {
         .unwrap_or_else(|| build_image(&root, &dir.0));
     let expected = origin_oracle(ROOT_ORIGINS);
     let changed = changed_root();
-    assert_eq!(expected, [7, 7, 4, 0]);
+    assert_eq!(expected, [7, 99, 7, 99, 4, 0]);
     assert_eq!(origin_oracle(&changed), expected);
     let files: Vec<_> = TREE
         .iter()

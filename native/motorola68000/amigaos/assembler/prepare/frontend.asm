@@ -88,6 +88,8 @@ NameCount	.long ?
 Scratch	.long ?
 FileInclude	.long ?  ; optional preparation callback, A0=Frame,A1=PRVM file plan
 Origin	.long ?  ; opaque application source identity for file callbacks
+FileOrigin	.long ?  ; selected file operand base; defaults to Origin
+FileLocalOnly	.long ?  ; explicit caller-relative source lookup excludes search roots
 Metadata	.long ?  ; optional metadata.Config, retained outside execution records
 SourceControl	.long ?  ; optional normalized active-record source-control callback
 SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
@@ -4882,7 +4884,152 @@ done
 	rts
 	.bend  ; authoredInclude
 	.priv
+; A5=frontend,A6=scratch,A0=writer,A1=temporary writer.MAX_LINE bytes.
+; D0/CCR=status,A0=FilePlan input,D2=path offset adjustment. Other registers
+; preserved. Keep authored records immutable; only the selected source operand
+; is unwrapped, and its normal FilePlan still validates the resulting string.
+fileOperand	.block
+	movem.l d1/d3-d7/a1-a4, -(sp)
+	move.l Frame.Origin(a5), Frame.FileOrigin(a5)
+	clr.l Frame.FileLocalOnly(a5)
+	moveq #0, d2
+	movea.l a0, a3
+	movea.l a1, a4
+	jsr scopes.directiveHead
+	bne.w unchanged
+	move.l d1, d0
+	movea.l a5, a0
+	bsr.w selectFileIdentity
+	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d0
+	bne.w unchanged
+	lea 1+writer.NAME_TOKEN_BYTES(a2), a2
+	moveq #0, d7
+	move.b (a3), d7
+	addq.l #1, d7
+	lea 0(a3, d7.l), a1
+	move.l a1, d0
+	sub.l a2, d0
+	cmpi.l #1+writer.NAME_TOKEN_BYTES+1+2+1, d0
+	blo.w unchanged
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_DOT, (a2)
+	bne.w unchanged
+	cmpi.b #writer.TOKEN_NAME_MAX, 1(a2)
+	bhi.w unchanged
+	tst.b 1+writer.NameToken.Qualifier(a2)
+	bne.w unchanged
+	moveq #0, d0
+	move.b 1+writer.NameToken.Id(a2), d0
+	lsl.w #8, d0
+	move.b 2+writer.NameToken.Id(a2), d0
+	bsr.w callerPathName
+	bne.w unchanged
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_OPEN_PAREN, 1+writer.NAME_TOKEN_BYTES(a2)
+	bne.w bad
+	lea 2+writer.NAME_TOKEN_BYTES(a2), a0
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_STRING, (a0)
+	bne.w bad
+	moveq #0, d3
+	move.b 1(a0), d3
+	beq.w bad
+	addq.l #2, d3
+	lea 0(a0, d3.l), a1
+	move.l a1, d0
+	sub.l a3, d0
+	addq.l #1, d0
+	cmp.l d7, d0
+	bne.w bad
+	cmpi.b #parser_abi.PRVM_TOKEN_KIND_CLOSE_PAREN, (a1)
+	bne.w bad
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.callerOrigin
+	beq.w bad
+	move.l d0, Frame.FileOrigin(a5)
+	move.l #1, Frame.FileLocalOnly(a5)
+	movea.l a3, a0
+	movea.l a4, a1
+	move.l a2, d3
+	sub.l a3, d3
+prefix
+	move.b (a0)+, (a1)+
+	subq.l #1, d3
+	bne.w prefix
+	addq.l #2+writer.NAME_TOKEN_BYTES, a0
+	moveq #0, d3
+	move.b 1(a0), d3
+	addq.l #2, d3
+string
+	move.b (a0)+, (a1)+
+	subq.l #1, d3
+	bne.w string
+	subq.l #2+writer.NAME_TOKEN_BYTES+1, d7
+	subq.l #1, d7
+	move.b d7, (a4)
+	movea.l a4, a0
+	moveq #2+writer.NAME_TOKEN_BYTES, d2
+	moveq #0, d0
+	bra.w done
+unchanged
+	movea.l a3, a0
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/d3-d7/a1-a4
+	tst.l d0
+	rts
+	.bend  ; fileOperand
+
+; A6=scratch,D0=source name ID. D0/CCR=0 for the exact folded callerpath
+; leaf, nonzero otherwise. Call names retain lexical scope prefixes; only the
+; final component identifies this shared wrapper. No semantic binding occurs.
+callerPathName	.block
+	movem.l d1-d3/a0-a2, -(sp)
+	suba.w #binding_records.ENTRY_BYTES+layout.NAME_BYTES, sp
+	sub.w SCOPE_STATE+layout.State.Base(a6), d0
+	bcs.w bad
+	andi.l #$ffff, d0
+	lea SCOPE_STATE+layout.LEXICAL_STATE(a6), a0
+	movea.l sp, a1
+	jsr lexical.readEntry
+	bne.w bad
+	moveq #0, d1
+	move.w binding_records.Entry.Length(sp), d1
+	cmpi.w #10, d1
+	blo.w bad
+	move.l binding_records.Entry.Name(sp), d0
+	lea binding_records.ENTRY_BYTES(sp), a1
+	jsr lexical.copyName
+	bne.w bad
+	adda.l d1, a1
+	suba.w #10, a1
+	cmpi.w #10, d1
+	beq.w leaf
+	cmpi.b #'.', -1(a1)
+	bne.w bad
+leaf
+	lea CallerPathSpelling, a0
+	moveq #10, d0
+	bsr.w equal
+	bra.w done
+bad
+	moveq #1, d0
+done
+	adda.w #binding_records.ENTRY_BYTES+layout.NAME_BYTES, sp
+	movem.l (sp)+, d1-d3/a0-a2
+	tst.l d0
+	rts
+	.bend  ; callerPathName
 runFilePlan	.block
+	movem.l d2-d7/a2-a4, -(sp)
+	suba.w #writer.MAX_LINE, sp
+	movea.l Frame.Output(a5), a0
+	movea.l sp, a1
+	bsr.w fileOperand
+	bne.w done
+	movea.l a0, a4
+	move.l d2, d4
 	lea MACRO_REQUEST(a6), a0
 	movea.l a0, a1
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE/4-1, d0
@@ -4893,8 +5040,8 @@ clear
 	move.l #parser_abi.PRVM_MAGIC_OPRP, parser_abi.PRVM_FRAME_MAGIC(a0)
 	move.w #parser_abi.PRVM_REQUEST_FRAME_SIZE, parser_abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #parser_abi.PRVM_ENTRY_KIND_PACKED_FILE, parser_abi.PRVM_FRAME_ENTRY_KIND(a0)
-	move.l Frame.Output(a5), parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
-	movea.l Frame.Output(a5), a1
+	move.l a4, parser_abi.PRVM_FRAME_SOURCE_PTR(a0)
+	movea.l a4, a1
 	moveq #0, d0
 	move.b (a1), d0
 	addq.l #1, d0
@@ -4910,6 +5057,14 @@ clear
 	move.l #1024, parser_abi.PRVM_FRAME_STEP_BUDGET(a0)
 	moveq #parser_abi.PRVM_REQUEST_FRAME_SIZE, d0
 	jsr macro_runtime.run
+	bne.w done
+	tst.l d1
+	beq.w done
+	add.l d4, MACRO_EVENTS+parser_abi.PRVM_FILE_PATH_OFFSET(a6)
+done
+	adda.w #writer.MAX_LINE, sp
+	movem.l (sp)+, d2-d7/a2-a4
+	tst.l d0
 	rts
 	.bend  ; runFilePlan
 	.priv
@@ -6825,6 +6980,7 @@ different
 	.include "../language/statement_frontend.i"
 	.endsection
 	.section data, kind=data
+CallerPathSpelling	.byte "callerpath"
 AsciiSpelling	.byte "ascii"
 PetsciiSpelling	.byte "petscii"
 	.endsection

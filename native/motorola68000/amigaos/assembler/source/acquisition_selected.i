@@ -30,6 +30,7 @@ materialize	.block
 	move.l #abi.FILE_ACTION_SOURCE, State.Lookup+Lookup.Kind(a6)
 	move.l replay.State.File(a0), State.Lookup+Lookup.Owner(a6)
 	move.l replay.State.PendingOrigin(a0), State.Lookup+Lookup.Author(a6)
+	move.l replay.State.PendingLocalOnly(a0), State.Lookup+Lookup.LocalOnly(a6)
 	move.l replay.State.Origin(a0), State.Lookup+Lookup.Active(a6)
 	lea replay.State.PendingName(a0), a1
 	move.l a1, State.Lookup+Lookup.Name(a6)

@@ -4,6 +4,10 @@
 .syntax opforge
 .module compat.mot
     .pub
+    .statement INCLUDE str:path
+        .include .callerpath(".path")
+    .endstatement
+
     .statement EVEN
         .fill byte, $ & 1, 0
     .endstatement

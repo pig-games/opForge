@@ -277,7 +277,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
             let include_target = opcore::preprocess::parse_include_target_from_source_line(src);
-            let mut local_include = None;
+            let mut implicit_statement = None;
             let adapter = if directive.is_none() && !asm_line.cond_stack.skipping() {
                 asm_line.source_adapter(line_num)
             } else {
@@ -287,7 +287,13 @@ fn execute_lines_with_base<C: RepetitionPass>(
             if let Some(adapter) = adapter {
                 match (adapter.scan)(src) {
                     Ok(Some(edit)) => {
-                        local_include = edit.local_include();
+                        if let registry::registry::SourceHandling::BundledStatement {
+                            library,
+                            ..
+                        } = edit.handling
+                        {
+                            implicit_statement = Some((library, &src[edit.token.clone()]));
+                        }
                         if matches!(edit.handling, registry::registry::SourceHandling::Lower) {
                             lowered = src.to_owned();
                             lowered.replace_range(edit.token, edit.replacement);
@@ -305,9 +311,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     }
                 }
             }
-            let include_target = include_target
-                .as_deref()
-                .or_else(|| local_include.map(|(path, _)| path));
+            let include_target = include_target.as_deref();
             if include_target.is_some()
                 || opcore::macro_processor::MacroProcessor::is_structured_splice(src)
             {
@@ -342,12 +346,20 @@ fn execute_lines_with_base<C: RepetitionPass>(
             }
             if !asm_line.cond_stack.skipping() {
                 let expanded = if let Some(filename) = include_target {
-                    asm_line
-                        .acquire_include(
+                    if opcore::preprocess::caller_path_wrapper(src).is_some() {
+                        emit_source_error(
+                            ctx,
+                            asm_line,
                             line_num,
-                            filename,
-                            local_include.map(|(_, reason)| reason),
-                        )
+                            src,
+                            opcore::preprocess::CALLER_PATH_ERROR,
+                            lines,
+                        )?;
+                        idx += 1;
+                        continue;
+                    }
+                    asm_line
+                        .acquire_include(line_num, filename)
                         .map(|(path, source)| (Some(path), Some(source)))
                 } else {
                     asm_line
@@ -355,6 +367,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             line_num,
                             &lines[idx..idx + call_len],
                             adapter.map(|a| a.validator),
+                            implicit_statement,
                         )
                         .map(|source| (None, source))
                         .map_err(SourceAcquisitionError::from)

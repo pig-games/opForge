@@ -1921,8 +1921,8 @@ Notes:
   exist. Constants and definitions from the included file are available to
   subsequent lines. In a macro, segment, or statement body, **opForge** substitutes
   any parameters or captures in the filename before looking up the file.
-  For a relative filename, the search starts in the definition's source-file
-  directory, not the call site's.
+  By default a relative filename starts in the directory containing the
+  definition. Use [`.callerpath()`](#callerpath) to select the invocation instead.
 - A complete `.module` and `.endmodule` block discovered in an executed
   include is scheduled as a sibling. After the block, the remaining included
   lines execute in the caller's module. A selected `.use` in those lines
@@ -1985,6 +1985,38 @@ Notes:
   prove the instruction width without relying on placement.
 
 Use [`.incbin`](#44-binary-inclusion-reservations-and-fill) for binary assets and [`.use`](#72-modules-and-root-input) for module dependencies.
+
+#### `.callerpath()`
+
+On PC and AmigaOS, a `.statement`, `.macro` or `.segment` can use
+`.include .callerpath("file")` to read a file relative to the source line
+that invoked it. Only this include changes its starting directory.
+
+```asm
+.statement LOAD str:path
+    .include .callerpath(".path")
+.endstatement
+
+Fetch .macro file
+    .include .callerpath(.file)
+.endmacro
+
+    LOAD "parts/a.i"
+    .Fetch "parts/b.i"
+```
+
+A `str` capture substitutes the contents of the string, so the statement
+supplies the quotes. Ordinary macro and segment arguments retain the quotes
+from the call. After substitution the wrapper accepts exactly one nonempty
+quoted relative filename. Use it only as the operand of a template's
+`.include`. It cannot build strings or select a binary asset for `.incbin`.
+
+For example, if `lib/helpers.i` defines both templates and `gfx/draw.s`
+calls them, the examples read `gfx/parts/a.i` and `gfx/parts/b.i`. A plain
+`.include "parts/a.i"` in either body starts in `lib/`. If one template
+invokes another, the inner template uses the file containing that immediate
+call. The wrapper never falls back to include search paths. Normal access
+and cycle checks still apply. Each child file resolves its own includes.
 
 ### 7.2 Modules and root input
 
@@ -4152,6 +4184,7 @@ leading hyphens; directives without their leading dot.
 ### C
 
 - [`-c`](#91-command-line-options)
+- [`.callerpath()`](#callerpath)
 - [capture validation](#64-macro-local-bindings-and-capture-validation)
 - [`--capture-dir`](#92-amigaos-packages-progress-and-incremental-builds)
 - [captured source](#63-structured-macro-bodies)

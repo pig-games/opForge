@@ -68,6 +68,17 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
     }
+    if declared == "include" {
+        if !call.profile_bound || !call.reviewed_library {
+            return Err("Use the supplied compat.mot definition for INCLUDE");
+        }
+        return (!call.labelled
+            && call.keyword.start != 0
+            && tail.starts_with([' ', '\t'])
+            && relative_path(operand).is_some())
+        .then_some(())
+        .ok_or(RULES["@path"].1);
+    }
     if declared == "dc.b" && call.profile_bound {
         if !call.reviewed_library || !valid_bytes(operand) || !tail.starts_with([' ', '\t']) {
             return Err(RULES["dc.b"].1);
@@ -214,10 +225,13 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         return Err(SourceIssue::Invalid(RULES["@ambiguous"].1));
     }
     let handling = match key.as_str() {
-        "include" if label.is_none() => SourceHandling::LocalInclude(
-            relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
-            RULES["@path"].1,
-        ),
+        "include" if label.is_none() => SourceHandling::BundledStatement {
+            library: super::module::COMPAT,
+            local_include: Some((
+                relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
+                RULES["@path"].1,
+            )),
+        },
         "include" => return Err(SourceIssue::Invalid(RULES["@path"].1)),
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if label.is_none() && operand.is_empty() => SourceHandling::Lower,

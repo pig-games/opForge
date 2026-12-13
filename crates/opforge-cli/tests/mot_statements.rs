@@ -268,3 +268,38 @@ fn list_imports_do_not_widen_the_profile() {
         assert!(err.contains("main.s:"), "{call}: {err}");
     }
 }
+
+#[test]
+fn include_uses_checked_statement_for_direct_renamed_and_qualified_calls() {
+    for (imports, name) in [
+        ("", "include"),
+        (".use compat.mot (INCLUDE)", "INCLUDE"),
+        (".use compat.mot (INCLUDE as LOAD)", "LOAD"),
+        (".use compat.mot as m", "m.INCLUDE"),
+        (".use compat.mot (*)", "Include"),
+    ] {
+        let call = format!(" {name} \"child.i\" ; from caller");
+        let (bytes, _) = build("mot", imports, &call, ".syntax opforge\n.byte 42\n").unwrap();
+        assert_eq!(bytes, [1, 42, 2]);
+    }
+    for (imports, call) in [
+        (".use compat.mot (INCLUDE as LOAD)", " LOAD \"SYS:child.i\""),
+        (".use compat.mot as m", " m.INCLUDE \"./child.i\""),
+        (".use compat.mot (INCLUDE as LOAD)", "tag: LOAD \"child.i\""),
+        (".use compat.mot (INCLUDE as LOAD)", " LOAD 'child.i'"),
+        (".use compat.mot (EVEN as INCLUDE)", " INCLUDE \"child.i\""),
+        (
+            ".use compat.mot (INCLUDE as LOAD)",
+            " .cpu 6502\n LOAD \"child.i\"",
+        ),
+        (
+            ".statement INCLUDE str:file\n .byte 9\n.endstatement",
+            " INCLUDE \"child.i\"",
+        ),
+    ] {
+        assert!(
+            build("mot", imports, call, ".byte 42\n").is_err(),
+            "{imports} {call}"
+        );
+    }
+}

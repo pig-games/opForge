@@ -604,6 +604,12 @@ impl MacroProcessor {
         exports
     }
 
+    pub fn has_statement(&self, name: &str) -> bool {
+        self.statement_support
+            .as_ref()
+            .is_some_and(|support| support.defs.contains_key(&to_upper(name)))
+    }
+
     pub fn statement_defs(&self) -> Vec<NativeStatementExport> {
         self.statement_support
             .as_ref()
@@ -1106,13 +1112,17 @@ impl MacroProcessor {
                     expanded_origins.push(origin.clone().with_macro_scope());
                 }
                 for (index, body_line) in def.body.iter().enumerate() {
-                    expanded.push(substitute_line(body_line, &args));
-                    expanded_origins.push(
-                        def.origins
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(|| origin.clone()),
-                    );
+                    let mut body = substitute_line(body_line, &args);
+                    let mut site = def
+                        .origins
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| origin.clone());
+                    if crate::preprocess::bind_caller_path(&mut body) {
+                        site.use_caller_path(&origin);
+                    }
+                    expanded.push(body);
+                    expanded_origins.push(site);
                 }
                 if def.wrap_scope {
                     expanded.push(format!("{}{}", inv.indent, ".endblock"));
@@ -1150,17 +1160,27 @@ impl MacroProcessor {
             if let Some(statement_hooks) = statement_hooks
                 .filter(|_| self.runtime_streaming || origin.syntax == Default::default())
             {
-                if let Some(expanded) =
+                if let Some(mut expanded) =
                     (statement_hooks.expand_invocation)(code, line_num, depth, self)?
                 {
-                    if let Some(preview) = &self.statement_preview {
-                        preview.observe(&origin, line, &self.statement_output_origins, &expanded);
+                    let mut sites = std::mem::take(&mut self.statement_output_origins);
+                    // The preview verifies the definition, even when acquisition
+                    // uses the invocation's directory and diagnostic location.
+                    let definitions = self.statement_preview.as_ref().map(|_| sites.clone());
+                    if sites.len() != expanded.len() {
+                        sites = vec![origin.clone(); expanded.len()];
                     }
-                    if self.statement_output_origins.len() == expanded.len() {
-                        out_origins.extend(std::mem::take(&mut self.statement_output_origins));
-                    } else {
-                        out_origins.extend(std::iter::repeat_n(origin.clone(), expanded.len()));
+                    for (body, site) in expanded.iter_mut().zip(&mut sites) {
+                        if crate::preprocess::bind_caller_path(body) {
+                            site.use_caller_path(&origin);
+                        }
                     }
+                    if let (Some(preview), Some(definitions)) =
+                        (&self.statement_preview, definitions)
+                    {
+                        preview.observe(&origin, line, &definitions, &expanded);
+                    }
+                    out_origins.extend(sites);
                     out.extend(expanded);
                     continue;
                 }

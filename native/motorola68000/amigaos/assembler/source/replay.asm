@@ -55,6 +55,7 @@ Line	.long ?
 Floor	.long ?
 Peek	.res PATH_BYTES
 PendingOrigin	.long ?
+PendingLocalOnly	.long ?
 PendingName	.res PATH_BYTES
 Materialize	.long ?  ; A0=State,A1=Context; status; selected child only
 Binary	.long ?  ; A0=Frontend,A1=file plan,A2=Context; status; binary only
@@ -448,7 +449,8 @@ fileAction	.block
 	beq.w bad
 	tst.w frontend.Frame.SourcePending(a0)
 	bne.w bad
-	move.l frontend.Frame.Origin(a0), State.PendingOrigin(a6)
+	move.l frontend.Frame.FileLocalOnly(a0), State.PendingLocalOnly(a6)
+	move.l frontend.Frame.FileOrigin(a0), State.PendingOrigin(a6)
 	beq.w bad
 	move.l abi.PRVM_FILE_PATH_BYTES(a1), d0
 	beq.w bad

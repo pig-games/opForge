@@ -97,8 +97,9 @@ Active	.long ?  ; active captured callsite for source cycles
 Name	.long ?
 Fallback	.long ?  ; selected outside the definition directory
 Candidates	.long ?  ; optional missing archive path collection
+LocalOnly	.long ?  ; one selected source request excludes configured search roots
 	.endstruct
-LOOKUP_BYTES = Lookup.Candidates+4
+LOOKUP_BYTES = Lookup.LocalOnly+4
 Scanner	.struct
 Conditions	.res conditionals.SCRATCH_BYTES
 TemplateDepth	.word ?

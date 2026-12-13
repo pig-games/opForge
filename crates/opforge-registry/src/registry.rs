@@ -176,8 +176,12 @@ pub enum SourceHandling<'a> {
     AsWritten,
     /// Parse the replacement through the normal directive path.
     Lower,
-    /// Local-only source dependency and the diagnostic if it cannot be verified.
-    LocalInclude(&'a str, &'static str),
+    /// Expand through the reviewed library if no explicit statement is bound.
+    /// The editor must verify any local dependency before offering an edit.
+    BundledStatement {
+        library: InlineLibrary,
+        local_include: Option<(&'a str, &'static str)>,
+    },
 }
 
 /// A verified token edit in the original line. Byte offsets are UTF-8 boundaries.
@@ -190,7 +194,7 @@ pub struct SourceRewrite<'a> {
 impl<'a> SourceRewrite<'a> {
     pub fn local_include(&self) -> Option<(&'a str, &'static str)> {
         match self.handling {
-            SourceHandling::LocalInclude(path, reason) => Some((path, reason)),
+            SourceHandling::BundledStatement { local_include, .. } => local_include,
             _ => None,
         }
     }

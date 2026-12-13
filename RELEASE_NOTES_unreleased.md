@@ -18,6 +18,11 @@
 
 ## Assembly language
 
+- On PC and AmigaOS, `.include .callerpath("file.i")` in a statement, macro
+  or segment resolves the file beside the invocation. Plain includes still
+  start beside the definition. PC Motorola syntax uses the `compat.mot`
+  statement for bare `INCLUDE` with or without an explicit import.
+
 - On PC and AmigaOS, `.warning "message"` reports a nonfatal diagnostic in
   active source, including statement, macro and segment bodies. Both editions
   support `--Werror`. The PC edition also supports `--no-warn` and editor diagnostics.

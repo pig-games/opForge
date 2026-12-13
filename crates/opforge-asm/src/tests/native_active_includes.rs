@@ -1067,7 +1067,7 @@ fn native_active_includes_pc_bounded_while_rust_oracle() {
     }
 }
 
-fn oracle_result(dir: &Path, files: &[(&str, String)]) -> Result<Vec<u8>, String> {
+pub(super) fn oracle_result(dir: &Path, files: &[(&str, String)]) -> Result<Vec<u8>, String> {
     for (path, text) in files {
         let path = dir.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

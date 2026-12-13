@@ -60,6 +60,7 @@ pub struct SourceOrigin {
     /// Internal scope scaffolding executes but has no physical listing row.
     generated: bool,
     macro_scope: bool,
+    caller_relative: bool,
     structured_scope: Option<StructuredScopeAction>,
     /// Definition-site authority retained through include/macro expansion.
     pub binary_context: Option<crate::binary_resource::BinaryResourceContext>,
@@ -73,6 +74,7 @@ impl SourceOrigin {
             line,
             generated: false,
             macro_scope: false,
+            caller_relative: false,
             structured_scope: None,
             binary_context: None,
         }
@@ -87,6 +89,19 @@ impl SourceOrigin {
 
     pub fn is_generated(&self) -> bool {
         self.generated
+    }
+
+    /// Only the generated include takes the invocation's resource authority.
+    /// The template's grammar and the caller's surrounding scope stay intact.
+    pub fn use_caller_path(&mut self, caller: &Self) {
+        self.binary_context = caller.binary_context.clone();
+        self.file = caller.file.clone();
+        self.line = caller.line;
+        self.caller_relative = true;
+    }
+
+    pub fn is_caller_relative(&self) -> bool {
+        self.caller_relative
     }
 
     pub fn with_macro_scope(mut self) -> Self {

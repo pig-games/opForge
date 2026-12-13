@@ -646,3 +646,26 @@ fn byte_list_preview_uses_the_live_statement_and_retains_the_label() {
     fs::write(&main, edited).unwrap();
     assert_eq!(assemble(&main), expected);
 }
+
+#[test]
+fn include_preview_keeps_the_callers_relative_path() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("main.s");
+    fs::write(scratch.0.join("child.i"), ".syntax opforge\n.byte 42\n").unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    let text =
+        ".module main\n.use compat.mot (INCLUDE as LOAD)\n LOAD \"child.i\" ; β\n.endmodule\n";
+    fs::write(&main, text).unwrap();
+    let expected = assemble(&main);
+    assert_eq!(expected, [42]);
+    open(&mut client, &uri, text);
+    let request = expansion_request(&mut client, &uri, 2);
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(preview["after"], " .include \"child.i\" ; β", "{preview}");
+    let edited = apply(&preview, &uri, 1, text, &["LOAD \"child.i\""]);
+    client.shutdown();
+    fs::write(&main, edited).unwrap();
+    assert_eq!(assemble(&main), expected);
+}

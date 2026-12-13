@@ -1969,6 +1969,27 @@ done
 	rts
 	.bend  ; retainErrorOrigin
 	.pub
+; A0=template state. D0/CCR=physical origin of this record's immediate
+; invocation, or zero outside a live template. Other registers preserved.
+callerOrigin	.block
+	movem.l d1/a1, -(sp)
+	moveq #0, d0
+	moveq #0, d1
+	move.w State.Depth(a0), d1
+	cmp.w State.Floor(a0), d1
+	bls.w done
+	cmp.w State.RecordDepth(a0), d1
+	bne.w done
+	subq.w #1, d1
+	mulu.w #FRAME_BYTES, d1
+	lea FRAMES(a0), a1
+	adda.l d1, a1
+	move.l CallFrame.CallOrigin(a1), d0
+done
+	movem.l (sp)+, d1/a1
+	tst.l d0
+	rts
+	.bend  ; callerOrigin
 
 ; A0=template state. D0/status, A1=current frame, D1=stable definition
 ; identity in separate internal/external namespaces. Other registers kept.

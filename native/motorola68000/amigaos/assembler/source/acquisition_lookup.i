@@ -1,9 +1,11 @@
 ; @opforge-owner: opforge.assembler.source.acquisition
 ; A6=State, State.Lookup is an explicit request. D0/CCR=0 selected and owned
 ; OpenHandle,1 missing/denied,-1 invalid. Others preserved. No source reader is
-; entered here. Try the definition directory, then configured search roots.
+; entered here. Try the author directory, then configured search roots unless LocalOnly.
 find	.block
 	movem.l d1-d7/a0-a5, -(sp)
+	move.l State.Lookup+Lookup.LocalOnly(a6), d6
+	clr.l State.Lookup+Lookup.LocalOnly(a6)
 	movea.l State.Lookup+Lookup.Name(a6), a0
 	lea State.Name(a6), a1
 	bsr.w copyPath
@@ -24,6 +26,8 @@ find	.block
 	bsr.w tryPath
 	beq.w done
 	bmi.w done
+	tst.l d6
+	bne.w missing
 	move.l #1, State.Lookup+Lookup.Fallback(a6)
 	bsr.w unsafeConfiguration
 	moveq #0, d7

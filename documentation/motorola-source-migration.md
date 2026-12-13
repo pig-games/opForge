@@ -144,7 +144,7 @@ processing. Switching back to `.cpu 68000` makes it available again.
 
 | Source in a `mot` file with a 68000 CPU | What the assembler does |
 |---|---|
-| `    INCLUDE "palette.i"` | Asks the existing include reader to open the local file with its own header state. |
+| `    INCLUDE "palette.i"` | Checks the path and expands the bundled `compat.mot` statement. The child reads its own syntax header. |
 | `color: DC.B $12` | Checks the operand and passes the original spelling to the existing package. A migration edit can still suggest `.byte`. |
 | `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
 | `    DC.W $1234` | With the import, checks for an even address and emits a word. Otherwise reports a migration diagnostic. |
@@ -156,12 +156,12 @@ substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
 `compat.mot` with its required syntax by module ID, independently of the
-library filename. Before accepting a layout-sensitive call the adapter also
+library filename. Before accepting an imported `INCLUDE` or a layout-sensitive call the adapter also
 requires the imported module block to match the supplied source. The check
 survives renaming and qualification. A replacement library cannot remove
 the alignment checks by declaring the same module ID.
 
-The module owns the padding calculations, address checks and data emission.
+The module owns the caller-relative include, padding calculations, address checks and data emission.
 The family adapter checks spelling, operand ranges, labels and bindings.
 Keeping the address checks in ordinary opForge source lets the editor
 preserve them when it expands a call and gives a future AmigaOS adapter
@@ -270,7 +270,7 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The optional [compat.mot module](../support/compat/mot.i) supplies eight
+The optional [compat.mot module](../support/compat/mot.i) supplies nine
 ordinary opForge `.statement` definitions. Use it when you want to keep
 supported legacy calls in a PC build. Add `support/compat` to the module
 search path and import just the names you need in the calling module.
@@ -298,6 +298,7 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
+| `INCLUDE "gfx/data.i"` | Reads the file relative to the invocation | One local double-quoted path. Indent the call and omit labels. Also available without the import. |
 | `EVEN` | `.fill byte, $ & 1, 0` | No operands. Also available without the import. |
 | `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
 | `DC.B "text", $a0, 0` | `.byte $74, $65, $78, $74, $a0, 0` | Unsigned bytes and printable ASCII strings. Also available without the import, subject to the label rules below. |
@@ -346,6 +347,22 @@ the calling file.
 For an advisory in your own PC or AmigaOS template, use [`.warning "message"`](opForge-reference-manual.md#warning).
 It lets assembly continue. Keep `.error` for alignment and other checks
 where emitting bytes could change the program.
+
+A bare `INCLUDE` in a 68000-family `mot` file uses the following bundled
+definition automatically. You can also import it with
+`.use compat.mot (INCLUDE as LOAD)`. The adapter checks both spellings
+against the same [local path rules](#safe-subset) before expansion.
+
+```asm
+    .statement INCLUDE str:path
+        .include .callerpath(".path")
+    .endstatement
+```
+
+[`.callerpath()`](opForge-reference-manual.md#callerpath) resolves the filename
+beside the physical caller. A plain `.include` in this definition would start
+beside `mot.i`. The child still selects its own syntax. The assembler resumes
+the caller's syntax when the child ends.
 
 For `DC.B`, use a colon label or indent the call. With the supplied
 `DC.B` import, a simple column-one name may also precede one quoted string
@@ -445,9 +462,9 @@ Omit `XDEF` in the scratch copies only. Keep the star banners.
 The [TakeOver source](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/ApolloTakeOver.s#L44)
 also supplies the named string above. In isolation, a leading byte puts
 `INTName` at 1 and the next label at 19 with either assembler. The remaining
-directives need other stages. `INCLUDE` must resolve a physical source and
-its header before statement expansion. The SDK paths need the original
-search rules. `XDEF` and `XREF` require linkable symbol records, which a
+SDK includes need the original search rules. The `INCLUDE` statement
+handles local quoted paths only. After expansion the ordinary source reader
+opens the child and checks its header. `XDEF` and `XREF` require linkable symbol records, which a
 source statement cannot provide.
 
 In each case the unsized opForge branch produced two extra bytes. Never infer a
@@ -518,8 +535,10 @@ root, use `["support/compat"]`.
    are separate decisions.
 
 The expansion of `EVEN` keeps `$ & 1` as an expression. If earlier code
-changes size later, the padding still follows the current address. A bare
-`EVEN` without an import uses the ordinary notation quick fix.
+changes size later, the padding still follows the current address. For an imported
+`INCLUDE "palette.i"`, the preview writes `.include "palette.i"` directly
+at the call site. Bare `EVEN` and `INCLUDE` without imports use the ordinary
+notation quick fix.
 
 This first version requires a file-backed document that checks successfully
 as a root and imports the supplied library directly. Item aliases, wildcard
@@ -567,6 +586,13 @@ alongside the executable. The [list tests](../crates/opforge-asm/src/tests/nativ
 and [diagnostic tests](../crates/opforge-asm/src/tests/native_error.rs)
 compare the AmigaOS CLI in FS-UAE with fresh PC runs. These checks used a
 64 KiB guest stack (`OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536`).
+
+Both editions support caller-relative template includes. The
+[caller path tests](../crates/opforge-asm/src/tests/native_caller_path.rs)
+exercise the exact `INCLUDE` definition from `compat.mot` in an ordinary
+opForge module on 68020 and 6502 targets. The FS-UAE checks cover path
+selection and template expansion. They do not enable the Motorola source
+profile on AmigaOS.
 
 The remaining work for `compat.mot` is the native family validation and
 source profile. Reuse `support/compat/mot.i` through the native module and statement processor.

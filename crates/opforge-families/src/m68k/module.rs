@@ -17,7 +17,7 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
     module: "compat.mot",
     source: include_str!("../../../../support/compat/mot.i"),
     statements: &[
-        "EVEN", "CNOP", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L",
+        "INCLUDE", "EVEN", "CNOP", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L",
     ],
 };
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";

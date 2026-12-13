@@ -13,6 +13,17 @@ CPU names are case-insensitive. The CLI `--cpu` option and source-level `.cpu`
 directive use the same registered aliases; for example, `6502` and `m6502`
 select the same baseline MOS 6502 pipeline.
 
+For new projects, we recommend **`.s` for assembly and `.i` for includes**.
+Each saves two characters on systems with short filenames. Existing `.asm`
+and `.inc` files work alongside them. Extension matching is case-insensitive
+and does not select a CPU or source syntax.
+
+- Pass a `.s` or `.asm` file directly, for example `opforge main.s`.
+- For a directory, keep exactly one `main.s` or `main.asm`. On PC, `main.i`
+  and `main.inc` also count as possible roots.
+- Both editions discover modules with all four extensions. Avoid giving two
+  files the same module name, even if they have different extensions.
+
 For a PC build that mixes legacy Amiga files with opForge source, see the
 [experimental Motorola source migration guide](documentation/motorola-source-migration.md).
 

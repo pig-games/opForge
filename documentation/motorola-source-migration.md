@@ -1,11 +1,187 @@
 # Migrating Motorola source one file at a time
 
-Experimental PC edition slice, based on main at `632b4d8e0b1e1518d4656fc06ec7ed97100761b3`.
-Start with a data file and compare the build after each change. From the repository root run
+## Introduction
+
+You can assemble a mixed Motorola and opForge project and edit it in VS Code
+**without Python**. The experimental PC edition reads the supported Motorola
+forms directly. You decide which files to convert and when. A file can keep
+Motorola notation while you use opForge modules, sections, placement, output
+declarations and `.statement` definitions in the same project.
+
+### Choose a workflow
+
+| Goal | Tool | Python required? |
+|---|---|---|
+| Build a project with legacy files | `opforge --cpu 68000 --syntax mot main.s` | No |
+| Convert a line or block in an unsaved buffer | An opForge language server quick fix or **Convert selection to opForge notation** | No |
+| Find migration blockers or preview a file or directory as a unified diff | [mot_to_opforge.py](../tools/mot_to_opforge.py) | Yes, standard library only |
+| Check the supplied fixtures at each migration step, optionally against external vasm | [check_mot_project.py](../tools/check_mot_project.py) | Yes, for this development check |
+
+### Move one file at a time
+
+For new projects, try `.s` for assembly and `.i` for includes. They save two
+characters per filename on systems with short name limits. Existing `.asm` and
+`.inc` files work alongside them. **The filename does not select a syntax.**
+
+Suppose `main.s` includes `graphics.i`, which in turn includes `palette.i`.
+Start with `--syntax mot` and keep that build command throughout the migration.
+After converting just the middle file, the project looks like this.
+
+```text
+main.s             mot       build default
+└── graphics.i     opforge   file header
+    └── palette.i  mot       build default
+```
+
+**`main.s`**
+
+```asm
+start: DC.B $12,$34
+       INCLUDE "graphics.i"
+last:  DC.B $9a,$bc
+```
+
+**`graphics.i`**
+
+```asm
+.syntax opforge
+middle: .byte $56
+        .include "palette.i"
+```
+
+**`palette.i`**
+
+```asm
+leaf: DC.B $78
+```
+
+Running `opforge --cpu 68000 --syntax mot main.s -b demo.bin` emits
+`12 34 56 78 9a bc`. The unmarked leaf still uses the build default. After each
+include, assembly resumes in the caller's notation. A macro body keeps the notation of its
+definition. See [Selecting the grammar](#selecting-the-grammar) for environment
+defaults, CLI overrides and the reverse migration.
+
+The [editor action](#editor-actions) changes only the supported
+tokens in the selected lines. It leaves the file header alone and never runs
+on save. Once the whole file is ready, add `.syntax opforge` at the top.
+The optional Python preview includes that header in the proposed diff and
+leaves the originals untouched. Reassemble and compare the bytes and important
+symbol addresses after each change.
+
+### What compatibility covers
+
+The [safe subset](#safe-subset) covers local quoted includes,
+byte literals and simple strings, unlabelled `EVEN` and certain star comments.
+
+A scanner warning means the converter needs a human decision. An instruction
+may already assemble, yet have a different size or encoding. In the
+[ApolloDemo comparison](#apollodemo-field-check), two routines matched vasm
+byte for byte after manual edits. Keep the vasm object stage for projects
+that link assembly with C. This work does not provide linkable Hunk object
+output or [AmigaOS Motorola syntax support](#amigaos-follow-up).
+
+## How this fits into the architecture
+
+The assembler selects a source adapter using the file's syntax and the active
+CPU family. Both paths lead back to the same opForge processing.
+
+```text
+                   Source file
+                        │
+                Source syntax profile
+                        │
+                  Active CPU family
+                        │
+            Optional family source adapter
+                   │           │
+             No adapter     68000 + mot
+                   │           │
+                   │     Motorola rules
+                   │           │
+                   └─────┬─────┘
+                         │
+              Normal opForge processing
+                         │
+             Existing CPU package / VM
+                         │
+                  Output generation
+```
+
+### Relationship with dialects
+
+Consider `opforge --cpu 68000 --syntax mot main.s`. Each part of the command
+answers a different question.
+
+| Choice | What it controls |
+|---|---|
+| `main.s` | Which source to open. Changing the extension to `.asm` leaves the grammar unchanged. |
+| `--syntax mot` or a file's `.syntax` header | How to read source notation such as bare `INCLUDE`. |
+| `--cpu 68000` or `.cpu` | Which CPU is active at this point in the program. |
+| Package dialect, selected with `--dialect` on AmigaOS | Which instruction and operand rules the package provides for that CPU. |
+| `.output` or an output option | Which artifacts to emit. Source notation cannot turn a flat binary into a linkable object. |
+
+This separation lets a family add a source notation without duplicating
+the package dialect for each spelling convention.
+
+### Where the Motorola rules run
+
+The [file reader](../crates/opforge-core/src/source_syntax.rs) handles the
+header once per physical file. It records the effective syntax alongside the
+filename and line number. This lets a macro body keep its definition's syntax
+even when expanded from another file.
+
+For ordinary opForge syntax the assembler skips adapter lookup. For an active
+line eligible for adaptation, the [registry](../crates/opforge-registry/src/registry.rs)
+asks the current CPU family whether it handles the selected syntax. Only the
+68000 family registers the [Motorola scanner](../crates/opforge-families/src/m68k/mot.rs),
+and only for `mot`. Switching to `.cpu 6502` in the same file stops Motorola
+processing. Switching back to `.cpu 68000` makes it available again.
+
+| Source in a `mot` file with a 68000 CPU | What the assembler does |
+|---|---|
+| `    INCLUDE "palette.i"` | Asks the existing include reader to open the local file with its own header state. |
+| `color: DC.B $12` | Checks the operand and passes the original spelling to the existing package. A migration edit can still suggest `.byte`. |
+| `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
+| `    DC.W $1234` | Reports the alignment decision for review before emitting data. |
+| `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
+
+Another CPU family can implement the same optional hook and keep its spelling
+rules in its own package. A new named syntax would also need to be registered
+as a [source syntax](../crates/opforge-types/src/source_map.rs). The shared
+parser, instruction encoders and output writers need no Motorola keyword lists.
+
+### What the tools share
+
+The language server calls the Rust scanner directly on the unsaved buffer.
+The Python tool reads the same [replacements and diagnostic messages](../crates/opforge-families/src/m68k/mot_rules.tsv)
+and tokenizes files independently. It can therefore preview a directory
+without running the assembler. Neither building nor editing starts Python.
+
+When the adapter changes a token for assembly, the parser skips any prepared
+parse of the original spelling. The PC assembler uses source origins in the
+cache key for acquired source. If a new source map changes the default or a
+line's syntax, the assembler discards prepared lines and cached parses.
+Setting the same syntax on the command line instead of in the environment
+leaves the effective syntax unchanged. The editor revalidates open buffers
+when its configuration changes.
+
+Rust callers can set `.source_syntax(SourceSyntax::Mot)` on the builder.
+Full source option and engine request literals need the `syntax` field.
+See the [AmigaOS follow-up](#amigaos-follow-up) for the proposed native path.
+
+## Try a mixed build
+
+Start with the included data fixture. Run these commands from the repository root.
 
 ```sh
 cargo build --locked --bin opforge --bin opforge-lsp
 target/debug/opforge --no-env --cpu 68000 --syntax mot -i crates/opforge-cli/tests/mot/main.asm -b target/demo.bin --labels target/demo.labels
+```
+
+This builds the original fixture. To see the proposed change to `middle.i` and
+the project-wide report, optionally run
+
+```sh
 python3 -B tools/mot_to_opforge.py crates/opforge-cli/tests/mot/middle.i
 python3 -B tools/mot_to_opforge.py --report crates/opforge-cli/tests/mot
 ```
@@ -30,8 +206,7 @@ instruction that assembles successfully can be outside this small conversion voc
 Use `--report` to group blockers by file, physical line and reason and to see totals
 instead of a diff. Both modes return 1 for a blocked scan. Each line gets one primary
 reason. The scanner can flag code that opForge already assembles. Its purpose is to
-identify what still needs review before converting a file. For direct CLI inputs
-ending in `.s`, pass `--input-asm-ext s`.
+identify what still needs review before converting a file.
 
 ## Selecting the grammar
 
@@ -122,7 +297,7 @@ optimization flags. For the comparison only, use flat binary output.
 
 ```sh
 vasmm68k_mot -Fbin -m68080 -m68881 -opt-speed -L reference.lst -o reference.bin original.s
-opforge --no-env --cpu 68080 --syntax mot --input-asm-ext s --labels candidate.labels -b candidate.bin candidate.s
+opforge --no-env --cpu 68080 --syntax mot --labels candidate.labels -b candidate.bin candidate.s
 cmp reference.bin candidate.bin
 ```
 
@@ -141,12 +316,34 @@ short displacement from the mnemonic alone. Both originals also assembled with
 `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks` under external vasm.
 The opForge probes omit export and object alignment metadata and do not test C linkage.
 
-## Editor and implementation
+## Editor actions
 
-Set `opforgeLsp.defaultSyntax` to `mot` and `opforgeLsp.defaultCpu` to `68000` to
-match the example. Set include paths and defines to match the build. The in-process
-server uses explicit client configuration independently of the shell. Request a
-quick fix on a supported line or **Convert selection to opForge notation** on a range.
+For the example above, put these settings in your VS Code workspace.
+
+```json
+{
+    "opforgeLsp.defaultCpu": "68000",
+    "opforgeLsp.defaultSyntax": "mot"
+}
+```
+
+Set include paths and defines to match the build. The language server reads
+the client settings independently of the shell. Request a quick fix on a
+supported line or **Convert selection to opForge notation** on a range.
+For example, converting these four lines leaves any surrounding Motorola
+source in place.
+
+```diff
+-* Graphics data
+-        DC.B "Hello",0
+-        EVEN
+-        INCLUDE "palette.i"
++; Graphics data
++        .byte "Hello",0
++        .fill byte, $ & 1, 0
++        .include "palette.i"
+```
+
 The action works on touched lines in the current buffer, excluding an ending line
 at column zero. It sends one UTF-16 token edit per rewrite in one versioned document
 change. A blocked form disables the group. All supported replacements coexist with
@@ -159,24 +356,15 @@ definition is out of scope. An unindexed caller can still supply definitions. Th
 Python preview works file by file without a symbol index. Check callers for shadowing
 before applying its diff to a shared include.
 
-The physical file reader tracks the header and records the profile on source origins.
-The registry's optional family hook supplies the [68000 adapter](../crates/opforge-families/src/m68k/mot.rs).
-It runs before active include acquisition, with the current CPU, after macro expansion.
-An adapter can leave a supported spelling for the package, request a local include,
-or supply a token replacement to the ordinary parser. A translated line skips the
-prepared parse of its original spelling. All Motorola-specific choices stay in the family.
-The editor uses the same scanner and the Python preview reads the same
-[spelling and diagnostic table](../crates/opforge-families/src/m68k/mot_rules.tsv).
-The scanners tokenize independently. Rust builders accept `.source_syntax(SourceSyntax::Mot)`.
-Code constructing full Rust source option or engine request literals must supply the
-new `syntax` field. Defaults stay unchanged. Acquired-source keys include origins.
-Replacing a source map invalidates prepared lines and runtime parsing on a default
-or per-line profile change. Configuration changes revalidate open editor buffers.
+## AmigaOS follow-up
 
-### AmigaOS follow-up
+The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
+[FS-UAE cases](../crates/opforge-asm/src/tests/compact_cli_input.rs) checked
+file and directory input, exact bytes and rejection of ambiguous roots.
+**Motorola source notation and its environment defaults remain PC-only.**
+The following is the proposed native implementation.
 
-Design only. No native implementation or emulator result in this slice. Under
-[native/motorola68000/amigaos](../native/motorola68000/amigaos/), parse flags in
+Under [native/motorola68000/amigaos](../native/motorola68000/amigaos/), parse flags in
 `cli/arguments.asm` before reading native environment defaults. Merge explicit
 arguments in `cli/entry.asm` and carry the resolved profile separately from the
 package dialect through `assembler/api.asm` and `assembler/driver.asm`. Use native
@@ -193,6 +381,8 @@ cold, warm and syntax-only changes with fresh guest completion and byte checks
 before claiming parity. No changes to startup files or native package contracts.
 
 ## Reproduce the comparison
+
+This experimental work started from main at `632b4d8e0b1e1518d4656fc06ec7ed97100761b3`.
 
 ```sh
 python3 -B tools/check_mot_project.py target/debug/opforge

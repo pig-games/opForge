@@ -32,11 +32,13 @@ fn native_item38_import_budget_counts_retained_include_requests() {
         &imports,
         ".use dependency as first\n.use dependency as second\n",
     );
+    // Give the include a distinct stem so it is not also an implicit
+    // candidate for the explicit dependency module.
     write_file(
         &root.join("dependency.asm"),
-        ".module dependency\n.include \"dependency.i\"\n.endmodule\n",
+        ".module dependency\n.include \"dep_uses.i\"\n.endmodule\n",
     );
-    write_file(&root.join("dependency.i"), ".use leaf\n");
+    write_file(&root.join("dep_uses.i"), ".use leaf\n");
     write_file(&root.join("leaf.asm"), ".module leaf\n.endmodule\n");
     // An indexed but unreachable module must not consume product import rows,
     // even if its requests would exceed the table or fail module resolution.

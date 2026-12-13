@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_components::OutputView;
 use crate::output_model::{
-    HunkDebugMode, HunkLibraryInput, HunkOutputInput, HunkSegmentInput, HunkSourceLines,
-    LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition, OutputFixupKind,
-    SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
+    HunkDebugMode, HunkLibraryInput, HunkMemoryType, HunkOutputInput, HunkSegmentInput,
+    HunkSourceLines, LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition,
+    OutputFixupKind, SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
+
+#[path = "output_hunk_object.rs"]
+mod object;
+pub(crate) use object::{encode_hunk_object, validate_hunk_object_options};
 
 const HUNK_HEADER: u32 = 0x0000_03f3;
 const HUNK_CODE: u32 = 0x0000_03e9;
@@ -175,6 +179,7 @@ fn collect_hunk_output_input(
 
     let debug_mode = output.hunk_debug_mode();
     let library = output.format() == Some(LinkerOutputFormat::HunkLibrary);
+    let object = output.format() == Some(LinkerOutputFormat::HunkObject);
     let mut segments = Vec::new();
     for section_name in section_names {
         let Some(section) = sections.get(section_name) else {
@@ -189,13 +194,16 @@ fn collect_hunk_output_input(
                 Some(section_name.clone()),
             ));
         }
-        if library && section.align > 4 {
+        if (library || object) && section.align > 4 {
             return Err(ArtifactBuildError::new(
-                "format=hunklib supports section alignment through four bytes",
+                format!(
+                    "format={} supports section alignment through four bytes",
+                    output.format_id
+                ),
                 Some(section_name.clone()),
             ));
         }
-        if !library && section.kind != SectionKind::Bss && section.bytes.is_empty() {
+        if !library && !object && section.kind != SectionKind::Bss && section.bytes.is_empty() {
             continue;
         }
         let allocation_size_bytes = section.max_pc.max(section.bytes.len() as u32);
@@ -211,7 +219,9 @@ fn collect_hunk_output_input(
             memory_type: section.hunk_memory_type,
             fixups: section.output_fixups.clone(),
             source_lines: debug.map(|info| info.lines.clone()),
-            symbols: if library {
+            symbols: if object {
+                section.object_exports.as_deref().cloned()
+            } else if library {
                 section.hunk_exports.as_deref().cloned()
             } else if debug_mode == Some(HunkDebugMode::Full) {
                 debug.and_then(|info| info.symbols.clone())
@@ -225,6 +235,64 @@ fn collect_hunk_output_input(
         segments,
         relocation_disposition: output.relocation_disposition,
     })
+}
+
+/// Object files and indexed archives both carry relocatable units. Check
+/// their shared invariants before imposing any archive index limits.
+pub(crate) fn validate_translation_unit<'a>(
+    input: &'a HunkOutputInput,
+    unit_name: &str,
+    format: LinkerOutputFormat,
+) -> Result<Option<&'a str>, ArtifactBuildError> {
+    let invalid = |message: &str| {
+        ArtifactBuildError::new(
+            format!("format={} {message}", format.format_id()),
+            None::<String>,
+        )
+    };
+    if input.segments.is_empty() || unit_name.is_empty() {
+        return Err(invalid("requires a named, nonempty translation unit"));
+    }
+    if input.relocation_disposition == LinkerOutputRelocationDisposition::Unknown {
+        return Err(invalid("requires known relocation disposition"));
+    }
+    let mut names = BTreeSet::new();
+    let mut exports = BTreeSet::new();
+    for segment in &input.segments {
+        if !names.insert(segment.name.to_ascii_lowercase()) {
+            return Err(invalid("requires unique section names"));
+        }
+        if segment.source_lines.is_some() || segment.memory_type == HunkMemoryType::Slow {
+            return Err(invalid("does not support debug lines or slow memory"));
+        }
+        let payload_size = u32::try_from(segment.initialized_bytes.len())
+            .map_err(|_| invalid("payload exceeds supported size"))?;
+        if (segment.kind == SectionKind::Bss && payload_size != 0)
+            || (segment.kind != SectionKind::Bss && segment.allocation_size_bytes != payload_size)
+        {
+            return Err(invalid(
+                "cannot preserve this initialized/allocation size combination",
+            ));
+        }
+        if input.relocation_disposition == LinkerOutputRelocationDisposition::ProvenRelocationFree
+            && !segment.fixups.is_empty()
+        {
+            return Err(invalid(
+                "relocation-free disposition conflicts with fixup records",
+            ));
+        }
+        if let Some(symbols) = &segment.symbols {
+            for (name, offset) in symbols {
+                if name.is_empty() || !exports.insert(name.as_str()) {
+                    return Err(invalid("requires nonempty unique export names"));
+                }
+                if *offset > segment.allocation_size_bytes {
+                    return Err(invalid("export offset exceeds section"));
+                }
+            }
+        }
+    }
+    Ok(exports.first().copied())
 }
 
 pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, ArtifactBuildError> {
@@ -274,7 +342,7 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
     }
 
     for segment in &input.segments {
-        append_segment_body(&mut bytes, segment, false)?;
+        append_segment_body(&mut bytes, segment, LinkerOutputFormat::Hunk)?;
         if input.relocation_disposition
             == LinkerOutputRelocationDisposition::RelocationRecordsPresent
         {
@@ -286,7 +354,7 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
                 for (name, offset) in symbols {
                     let name_words = debug_name_words(name)?;
                     push_be_u32(&mut bytes, name_words);
-                    append_debug_name(&mut bytes, name, name_words);
+                    append_padded_name(&mut bytes, name, name_words);
                     push_be_u32(&mut bytes, *offset);
                 }
                 push_be_u32(&mut bytes, 0);
@@ -304,12 +372,12 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
 pub(crate) fn append_segment_body(
     bytes: &mut Vec<u8>,
     segment: &HunkSegmentInput,
-    object_memory_bits: bool,
+    format: LinkerOutputFormat,
 ) -> Result<(), ArtifactBuildError> {
     push_be_u32(
         bytes,
         hunk_kind_word(segment.kind)
-            | if object_memory_bits {
+            | if format != LinkerOutputFormat::Hunk {
                 segment.memory_type.segment_bits()
             } else {
                 0
@@ -329,10 +397,17 @@ pub(crate) fn append_segment_body(
     if segment.kind != SectionKind::Bss {
         bytes.extend_from_slice(&segment.initialized_bytes);
         let padded_len = padded_byte_len(segment.initialized_bytes.len())?;
-        bytes.resize(
-            bytes.len() + (padded_len - segment.initialized_bytes.len()),
-            0,
-        );
+        let padding = padded_len - segment.initialized_bytes.len();
+        if format == LinkerOutputFormat::HunkObject
+            && segment.kind == SectionKind::Code
+            && padding == 2
+        {
+            // The Amiga object convention uses a complete padding word only
+            // when the code ends on a word boundary. Odd tails are zero-filled.
+            bytes.extend_from_slice(&[0x4e, 0x71]);
+        } else {
+            bytes.resize(bytes.len() + padding, 0);
+        }
     }
     Ok(())
 }
@@ -361,7 +436,7 @@ fn append_line_debug_hunks(
         push_be_u32(bytes, 0); // Offsets are relative to the start of this hunk.
         bytes.extend_from_slice(b"LINE");
         push_be_u32(bytes, name_words);
-        append_debug_name(bytes, file, name_words);
+        append_padded_name(bytes, file, name_words);
         for line in lines {
             push_be_u32(bytes, line.line);
             push_be_u32(bytes, line.offset);
@@ -383,7 +458,7 @@ fn debug_name_words(name: &str) -> Result<u32, ArtifactBuildError> {
     longword_count(bytes)
 }
 
-fn append_debug_name(bytes: &mut Vec<u8>, name: &str, words: u32) {
+fn append_padded_name(bytes: &mut Vec<u8>, name: &str, words: u32) {
     bytes.extend_from_slice(name.as_bytes());
     bytes.resize(bytes.len() + (words as usize * 4 - name.len()), 0);
 }

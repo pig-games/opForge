@@ -1147,6 +1147,8 @@ pub struct OwnedOutputOptions {
     pub hex_name_override: Option<String>,
     pub srec_name_override: Option<String>,
     pub hunk_name_override: Option<String>,
+    /// Explicit filename for linkable AmigaOS Hunk object output.
+    pub hunk_object_name_override: Option<String>,
     pub header_title: String,
     pub output_sink: Option<Arc<dyn OutputSink>>,
     pub no_outputs: bool,
@@ -1170,6 +1172,7 @@ impl Default for OwnedOutputOptions {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             header_title: "libopforge".to_string(),
             output_sink: None,
             no_outputs: false,
@@ -1227,6 +1230,7 @@ impl OwnedAssemblerConfig {
             hex_name_override: self.output.hex_name_override.as_deref(),
             srec_name_override: self.output.srec_name_override.as_deref(),
             hunk_name_override: self.output.hunk_name_override.as_deref(),
+            hunk_object_name_override: self.output.hunk_object_name_override.as_deref(),
             header_title: self.output.header_title.as_str(),
             source_provider: self.source.source_provider.as_deref(),
             output_sink: self.output.output_sink.as_deref(),
@@ -1287,6 +1291,7 @@ trait SharedBuilderOutputConfig {
     fn set_hex_name_override(&mut self, hex_name_override: Self::HexNameOverride);
     fn set_srec_name_override(&mut self, srec_name_override: Self::SrecNameOverride);
     fn set_hunk_name_override(&mut self, hunk_name_override: Self::HunkNameOverride);
+    fn set_hunk_object_name_override(&mut self, hunk_object_name_override: Self::HunkNameOverride);
     fn set_label_output_format(&mut self, label_output_format: LabelOutputFormat);
     fn set_header_title(&mut self, header_title: Self::HeaderTitle);
     fn set_default_outputs(&mut self, default_outputs: bool);
@@ -1476,6 +1481,10 @@ impl<'a> SharedBuilderOutputConfig for AssemblerConfig<'a> {
         self.output.hunk_name_override = Some(hunk_name_override);
     }
 
+    fn set_hunk_object_name_override(&mut self, hunk_object_name_override: Self::HunkNameOverride) {
+        self.output.hunk_object_name_override = Some(hunk_object_name_override);
+    }
+
     fn set_label_output_format(&mut self, label_output_format: LabelOutputFormat) {
         self.output.label_output_format = label_output_format;
     }
@@ -1558,6 +1567,10 @@ impl SharedBuilderOutputConfig for OwnedAssemblerConfig {
 
     fn set_hunk_name_override(&mut self, hunk_name_override: Self::HunkNameOverride) {
         self.output.hunk_name_override = Some(hunk_name_override);
+    }
+
+    fn set_hunk_object_name_override(&mut self, hunk_object_name_override: Self::HunkNameOverride) {
+        self.output.hunk_object_name_override = Some(hunk_object_name_override);
     }
 
     fn set_label_output_format(&mut self, label_output_format: LabelOutputFormat) {
@@ -1718,6 +1731,11 @@ where
         self.config.set_hunk_name_override(hunk_name_override);
     }
 
+    fn hunk_object_name_override(&mut self, hunk_object_name_override: C::HunkNameOverride) {
+        self.config
+            .set_hunk_object_name_override(hunk_object_name_override);
+    }
+
     fn label_output_format(&mut self, label_output_format: LabelOutputFormat) {
         self.config.set_label_output_format(label_output_format);
     }
@@ -1762,6 +1780,7 @@ fn normalize_output_options_for_check(output: &mut OutputOptions<'_>) {
     output.hex_name_override = None;
     output.srec_name_override = None;
     output.hunk_name_override = None;
+    // Keep an object request for implicit section and export validation.
     output.bin_specs = &[];
     output.no_outputs = true;
 }
@@ -1776,6 +1795,7 @@ fn normalize_owned_config_for_check(config: &mut OwnedAssemblerConfig) {
     config.output.hex_name_override = None;
     config.output.srec_name_override = None;
     config.output.hunk_name_override = None;
+    // Keep an object request for implicit section and export validation.
     config.output.bin_specs.clear();
     config.output.no_outputs = true;
 }
@@ -1935,6 +1955,7 @@ fn run_public_prepared_assembly(
         hex_name_override: options.hex_name_override,
         srec_name_override: options.srec_name_override,
         hunk_name_override: options.hunk_name_override,
+        hunk_object_name_override: options.hunk_object_name_override,
         header_title: options.header_title,
         output_sink: options.output_sink,
         execution_mode: options.execution_mode,
@@ -2128,6 +2149,8 @@ pub struct AssembleOptions<'a> {
     pub hex_name_override: Option<&'a str>,
     pub srec_name_override: Option<&'a str>,
     pub hunk_name_override: Option<&'a str>,
+    /// Explicit filename for linkable AmigaOS Hunk object output.
+    pub hunk_object_name_override: Option<&'a str>,
     pub header_title: &'a str,
     pub source_provider: Option<&'a dyn SourceProvider>,
     pub output_sink: Option<&'a dyn OutputSink>,
@@ -2165,6 +2188,7 @@ impl<'a> Default for AssembleOptions<'a> {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             header_title: "libopforge",
             source_provider: None,
             output_sink: None,
@@ -2268,6 +2292,8 @@ pub struct OutputOptions<'a> {
     pub hex_name_override: Option<&'a str>,
     pub srec_name_override: Option<&'a str>,
     pub hunk_name_override: Option<&'a str>,
+    /// Explicit filename for linkable AmigaOS Hunk object output.
+    pub hunk_object_name_override: Option<&'a str>,
     pub header_title: &'a str,
     pub output_sink: Option<&'a dyn OutputSink>,
     pub no_outputs: bool,
@@ -2291,6 +2317,7 @@ impl<'a> Default for OutputOptions<'a> {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             header_title: "libopforge",
             output_sink: None,
             no_outputs: false,
@@ -2366,6 +2393,7 @@ impl<'a> From<AssembleOptions<'a>> for AssemblerConfig<'a> {
                 hex_name_override: options.hex_name_override,
                 srec_name_override: options.srec_name_override,
                 hunk_name_override: options.hunk_name_override,
+                hunk_object_name_override: options.hunk_object_name_override,
                 header_title: options.header_title,
                 output_sink: options.output_sink,
                 no_outputs: options.no_outputs,
@@ -2409,6 +2437,7 @@ impl<'a> From<AssemblerConfig<'a>> for AssembleOptions<'a> {
             hex_name_override: config.output.hex_name_override,
             srec_name_override: config.output.srec_name_override,
             hunk_name_override: config.output.hunk_name_override,
+            hunk_object_name_override: config.output.hunk_object_name_override,
             header_title: config.output.header_title,
             source_provider: config.source.source_provider,
             output_sink: config.output.output_sink,
@@ -2654,6 +2683,13 @@ impl<'a> AssemblerBuilder<'a> {
     /// derived output base.
     pub fn hunk_name_override(mut self, hunk_name_override: &'a str) -> Self {
         SharedBuilderMut::new(&mut self.config).hunk_name_override(hunk_name_override);
+        self
+    }
+
+    /// Requests a linkable AmigaOS Hunk object with the supplied filename.
+    pub fn hunk_object_name_override(mut self, hunk_object_name_override: &'a str) -> Self {
+        SharedBuilderMut::new(&mut self.config)
+            .hunk_object_name_override(hunk_object_name_override);
         self
     }
 
@@ -2980,6 +3016,16 @@ impl AssemblerSessionBuilder {
     /// derived output base.
     pub fn hunk_name_override(mut self, hunk_name_override: impl Into<String>) -> Self {
         SharedBuilderMut::new(&mut self.config).hunk_name_override(hunk_name_override.into());
+        self
+    }
+
+    /// Requests a linkable AmigaOS Hunk object with the supplied filename.
+    pub fn hunk_object_name_override(
+        mut self,
+        hunk_object_name_override: impl Into<String>,
+    ) -> Self {
+        SharedBuilderMut::new(&mut self.config)
+            .hunk_object_name_override(hunk_object_name_override.into());
         self
     }
 
@@ -3686,6 +3732,7 @@ fn assemble_raw(
         hex_name_override: options.hex_name_override,
         srec_name_override: options.srec_name_override,
         hunk_name_override: options.hunk_name_override,
+        hunk_object_name_override: options.hunk_object_name_override,
         header_title: options.header_title,
         output_sink: options.output_sink,
         source_provider: options.source_provider,
@@ -4200,6 +4247,39 @@ mod tests {
             PrepareOptions::default().execution_mode,
             lockstep::ExecutionMode::Vm
         ));
+    }
+
+    #[test]
+    fn hunk_object_check_validates_implicit_code_and_assembly_respects_out_dir() {
+        let root = "/virtual/main.s";
+        let sources = io::MemorySourceProvider::new()
+            .with_file(root, ".cpu 68020\n.export _Answer\n_Answer:\n rts\n");
+        let outputs = io::MemoryOutputSink::new();
+
+        let session = AssemblerSession::builder(root)
+            .source_provider(sources.clone())
+            .output_sink(outputs.clone())
+            .default_outputs(false)
+            .out_dir("/virtual/out")
+            .hunk_object_name_override("nested/test.o")
+            .build();
+        session.check().expect("check an implicit CODE section");
+        assert!(outputs.files().is_empty());
+        session.assemble().expect("emit the object");
+        assert_eq!(outputs.files().len(), 1);
+        assert!(outputs
+            .bytes("/virtual/out/nested/test.o")
+            .unwrap()
+            .starts_with(&999u32.to_be_bytes()));
+
+        let builder = Assembler::builder(Path::new(root))
+            .source_provider(&sources)
+            .output_sink(&outputs)
+            .default_outputs(false)
+            .out_dir(Path::new("/virtual/out"))
+            .hunk_object_name_override("../escape.o");
+        assert!(builder.assemble().is_err());
+        assert_eq!(outputs.files().len(), 1);
     }
 
     #[test]

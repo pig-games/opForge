@@ -193,6 +193,8 @@ pub struct AsmOutputState {
     pub in_output_block: bool,
     pub output_cpu_block: Option<String>,
     pub hunk_imports_seen: bool,
+    /// Inverse of the declaration map, consumed at label definition during emission.
+    pub pending_exports: std::collections::BTreeMap<String, (String, u32)>,
 }
 
 impl AsmOutputState {
@@ -204,6 +206,7 @@ impl AsmOutputState {
             in_output_block: false,
             output_cpu_block: None,
             hunk_imports_seen: false,
+            pending_exports: Default::default(),
         }
     }
 }

@@ -306,6 +306,14 @@ pub struct Cli {
     )]
     pub hunk_name: Option<String>,
     #[arg(
+        long = "hunk-object",
+        value_name = "FILE",
+        value_parser = clap::builder::NonEmptyStringValueParser::new(),
+        conflicts_with = "hunk_name",
+        help = "Emit a linkable AmigaOS Hunk object to FILE"
+    )]
+    pub hunk_object_name: Option<String>,
+    #[arg(
         short = 'o',
         long = "outfile",
         value_name = "BASE",
@@ -1237,6 +1245,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             || cli.hex_name.is_some()
             || cli.srec_name.is_some()
             || cli.hunk_name.is_some()
+            || cli.hunk_object_name.is_some()
             || !cli.bin_outputs.is_empty()
             || cli.go_addr.is_some()
             || cli.outfile.is_some()
@@ -1265,6 +1274,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             bin_specs: Vec::new(),
             srec_name: None,
             hunk_name: None,
+            hunk_object_name: None,
             fill_byte: 0xff,
             fill_byte_set: false,
             out_dir: None,
@@ -1347,6 +1357,9 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
                     Vec::new(),
                 ));
             }
+        }
+        if cli.hunk_object_name.is_some() {
+            return Err(cli_error("--hunk-object requires exactly one input"));
         }
         if let Some(hunk_name) = cli.hunk_name.as_deref() {
             if !hunk_name.is_empty() {
@@ -1523,6 +1536,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
         bin_specs,
         srec_name: cli.srec_name.clone(),
         hunk_name: cli.hunk_name.clone(),
+        hunk_object_name: cli.hunk_object_name.clone(),
         fill_byte,
         fill_byte_set,
         out_dir,
@@ -1583,6 +1597,7 @@ pub struct CliConfig {
     pub bin_specs: Vec<BinOutputSpec>,
     pub srec_name: Option<String>,
     pub hunk_name: Option<String>,
+    pub hunk_object_name: Option<String>,
     pub fill_byte: u8,
     pub fill_byte_set: bool,
     pub out_dir: Option<PathBuf>,
@@ -2501,6 +2516,7 @@ mod tests {
             bin_specs: Vec::new(),
             srec_name: None,
             hunk_name: None,
+            hunk_object_name: None,
             fill_byte: 0,
             fill_byte_set: false,
             out_dir: None,

@@ -242,6 +242,7 @@ impl<'a> AsmLine<'a> {
                 Some(LineStatus::NothingDone)
             }
             "MAPFILE" => Some(self.mapfile_directive_ast(operands)),
+            "EXPORT" => Some(self.export_directive_ast(operands)),
             "LINKLIB" => Some(self.linklib_directive_ast(operands)),
             "EXPORTSECTIONS" => Some(self.exportsections_directive_ast(operands)),
             _ if self.output_state.in_meta_block && directive.starts_with("OUTPUT.") => {
@@ -417,6 +418,42 @@ impl<'a> AsmLine<'a> {
             .is_some_and(|(root, active)| !active.eq_ignore_ascii_case(root))
     }
 
+    fn export_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
+        if let Some(status) = self.validate_metadata_module_scope(".export") {
+            return status;
+        }
+        let [Expr::Identifier(name, span) | Expr::Register(name, span)] = operands else {
+            return self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".export requires one label identifier",
+                None,
+            );
+        };
+        if !linkage_identifier(name) {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                ".export requires an unqualified label identifier",
+                Some(name),
+                *span,
+            );
+        }
+        let qualified = self.scoped_define_name(name);
+        let exports = &mut self.output_state.root_metadata.object_exports;
+        if exports.contains_key(name) {
+            return self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                "Duplicate .export name",
+                Some(name),
+                *span,
+            );
+        }
+        exports.insert(name.clone(), (qualified, self.current_line_num));
+        LineStatus::Ok
+    }
+
     fn linklib_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
         if let Some(status) = self.validate_metadata_module_scope(".linklib") {
             return status;
@@ -527,7 +564,7 @@ impl<'a> AsmLine<'a> {
         path: &std::path::Path,
         bytes: &[u8],
     ) -> Result<(), LineStatus> {
-        if !linklib_identifier(alias) {
+        if !linkage_identifier(alias) {
             return Err(self.failure_at_span(
                 LineStatus::Error,
                 AsmErrorKind::Directive,
@@ -556,7 +593,7 @@ impl<'a> AsmLine<'a> {
                 .split_once('.')
                 .filter(|(prefix, _)| prefix.eq_ignore_ascii_case(stem))
                 .map_or(export.as_str(), |(_, suffix)| suffix);
-            if !suffix.split('.').all(linklib_identifier) {
+            if !suffix.split('.').all(linkage_identifier) {
                 continue; // Internal section-base aliases are not source identifiers.
             }
             let name = self
@@ -1488,7 +1525,7 @@ impl<'a> AsmLine<'a> {
     }
 }
 
-fn linklib_identifier(name: &str) -> bool {
+fn linkage_identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()

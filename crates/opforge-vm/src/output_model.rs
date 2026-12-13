@@ -54,6 +54,7 @@ pub struct SectionState {
     pub hunk_fixup_error: Option<String>,
     pub output_fixups: Vec<OutputFixupRecord>,
     pub hunk_debug: Option<Box<HunkDebugInfo>>,
+    pub object_exports: Option<Box<BTreeMap<String, u32>>>,
     pub hunk_exports: Option<Box<BTreeMap<String, u32>>>,
 }
 
@@ -77,6 +78,7 @@ impl Default for SectionState {
             hunk_fixup_error: None,
             output_fixups: Vec::new(),
             hunk_debug: None,
+            object_exports: None,
             hunk_exports: None,
         }
     }
@@ -202,6 +204,8 @@ pub struct RootMetadata {
     pub output_default: OutputConfig,
     pub output_by_target: HashMap<String, OutputConfig>,
     pub linker_outputs: Vec<LinkerOutputDirective>,
+    /// Exact external spelling mapped to the module-qualified label and declaration line.
+    pub object_exports: BTreeMap<String, (String, u32)>,
     pub hunk_libraries: Vec<HunkLibraryInput>,
     pub mapfiles: Vec<MapFileDirective>,
     pub export_sections: Vec<ExportSectionsDirective>,
@@ -295,6 +299,7 @@ pub enum LinkerOutputFormat {
     Prg,
     Hunk,
     HunkLibrary,
+    HunkObject,
 }
 
 impl LinkerOutputFormat {
@@ -305,6 +310,7 @@ impl LinkerOutputFormat {
             Self::Prg => "prg",
             Self::Hunk => "hunk",
             Self::HunkLibrary => "hunklib",
+            Self::HunkObject => "hunk-object",
         }
     }
 
@@ -318,6 +324,8 @@ impl LinkerOutputFormat {
             Some(Self::Hunk)
         } else if format_id.eq_ignore_ascii_case("hunklib") {
             Some(Self::HunkLibrary)
+        } else if format_id.eq_ignore_ascii_case("hunk-object") {
+            Some(Self::HunkObject)
         } else {
             None
         }
@@ -325,7 +333,7 @@ impl LinkerOutputFormat {
 
     #[must_use]
     pub fn is_hunk_family(self) -> bool {
-        matches!(self, Self::Hunk | Self::HunkLibrary)
+        matches!(self, Self::Hunk | Self::HunkLibrary | Self::HunkObject)
     }
 }
 

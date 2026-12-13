@@ -6,6 +6,7 @@
 mod active_include_tests;
 mod archive_build;
 mod io;
+mod object_outputs;
 mod processing;
 mod source_graph;
 #[cfg(test)]
@@ -774,10 +775,14 @@ fn emit_linked_outputs(
     Ok(())
 }
 
-fn synthetic_hunk_output(path: &str, assembler: &Assembler) -> LinkerOutputDirective {
+fn synthetic_hunk_output(
+    path: &str,
+    format: LinkerOutputFormat,
+    assembler: &Assembler,
+) -> LinkerOutputDirective {
     let mut output = LinkerOutputDirective {
         path: path.to_string(),
-        format_id: LinkerOutputFormat::Hunk.format_id().to_string(),
+        format_id: format.format_id().to_string(),
         options: Default::default(),
         relocation_disposition: Default::default(),
     };
@@ -979,6 +984,7 @@ pub struct PreparedAssemblyExecutionRequest<'a> {
     pub hex_name_override: Option<&'a str>,
     pub srec_name_override: Option<&'a str>,
     pub hunk_name_override: Option<&'a str>,
+    pub hunk_object_name_override: Option<&'a str>,
     pub header_title: &'a str,
     pub output_sink: Option<&'a dyn OutputSink>,
     pub execution_mode: ExecutionMode,
@@ -1059,6 +1065,7 @@ pub struct OutputPlanningRequest<'a> {
     pub hex_name_override: Option<&'a str>,
     pub srec_name_override: Option<&'a str>,
     pub hunk_name_override: Option<&'a str>,
+    pub hunk_object_name_override: Option<&'a str>,
     pub bin_specs_override: &'a [BinOutputSpec],
     pub fill_byte: u8,
     pub fill_byte_set: bool,
@@ -1073,7 +1080,7 @@ pub struct ResolvedOutputPlan {
     list_path: Option<String>,
     hex_path: Option<String>,
     srec_path: Option<String>,
-    hunk_path: Option<String>,
+    hunk_path: Option<(String, LinkerOutputFormat)>,
     effective_bin_specs: Vec<BinOutputSpec>,
     effective_fill_byte: u8,
 }
@@ -1143,6 +1150,7 @@ pub struct AssemblyExecutionRequest<'a> {
     pub hex_name_override: Option<&'a str>,
     pub srec_name_override: Option<&'a str>,
     pub hunk_name_override: Option<&'a str>,
+    pub hunk_object_name_override: Option<&'a str>,
     pub header_title: &'a str,
     pub output_sink: Option<&'a dyn OutputSink>,
     pub source_provider: Option<&'a dyn SourceProvider>,
@@ -1267,7 +1275,7 @@ impl ResolvedOutputPlan {
     }
 
     pub fn hunk_path(&self) -> Option<&str> {
-        self.hunk_path.as_deref()
+        self.hunk_path.as_ref().map(|(path, _)| path.as_str())
     }
 
     pub fn effective_fill_byte(&self) -> u8 {
@@ -1285,7 +1293,7 @@ impl ResolvedOutputPlan {
         if let Some(path) = &self.srec_path {
             targets.push(path.clone());
         }
-        if let Some(path) = &self.hunk_path {
+        if let Some((path, _)) = &self.hunk_path {
             targets.push(path.clone());
         }
         targets
@@ -1622,18 +1630,41 @@ pub fn resolve_output_plan(
             )
         })?
         .flatten();
-    let hunk_path = request
-        .hunk_name_override
-        .map(|name| resolve_output_path_checked(&out_base, Some(name.to_string()), "hunk"))
-        .transpose()
-        .map_err(|err| {
-            AsmRunError::new(
-                AsmError::new(AsmErrorKind::Cli, &err, None),
-                Vec::new(),
-                request.source_lines.to_vec(),
-            )
-        })?
-        .flatten();
+    let hunk_path = match (
+        request.hunk_name_override,
+        request.hunk_object_name_override,
+    ) {
+        (Some(_), Some(_)) => Err("Choose either --hunk or --hunk-object".to_string()),
+        (Some(name), None) => {
+            resolve_output_path_checked(&out_base, Some(name.to_string()), "hunk")
+                .map(|path| path.map(|path| (path, LinkerOutputFormat::Hunk)))
+        }
+        (None, Some(name)) => {
+            let path = Path::new(name);
+            if name.trim().is_empty() || path.file_name().is_none() {
+                Err("--hunk-object requires an explicit filename".to_string())
+            } else if request.out_dir.is_some() && path.is_absolute() {
+                Err("Output path escapes resolved output root".to_string())
+            } else {
+                // Keep the requested filename verbatim, including an absent extension.
+                let root = Path::new(&out_base).parent().unwrap_or(Path::new("."));
+                anchor_relative_output_path(root, path).map(|path| {
+                    Some((
+                        path.to_string_lossy().into_owned(),
+                        LinkerOutputFormat::HunkObject,
+                    ))
+                })
+            }
+        }
+        (None, None) => Ok(None),
+    }
+    .map_err(|err| {
+        AsmRunError::new(
+            AsmError::new(AsmErrorKind::Cli, &err, None),
+            Vec::new(),
+            request.source_lines.to_vec(),
+        )
+    })?;
     if request.pass1_errors == 0
         && request.go_addr.is_some()
         && hex_path.is_none()
@@ -1829,6 +1860,7 @@ pub fn run_prepared_assembly(
             hex_name_override: request.hex_name_override,
             srec_name_override: request.srec_name_override,
             hunk_name_override: request.hunk_name_override,
+            hunk_object_name_override: request.hunk_object_name_override,
             header_title: request.header_title,
             output_sink: request.output_sink,
             source_provider: None,
@@ -1927,7 +1959,9 @@ fn run_assembly_with_prepared(
     assembler.module_macro_names = module_macro_names;
     assembler.module_template_seeds = module_template_seeds;
     assembler.module_parameters = module_parameters;
-    assembler.set_implicit_hunk_output_requested(request.hunk_name_override.is_some());
+    let cli_object = request.hunk_object_name_override.is_some();
+    assembler
+        .set_implicit_hunk_output_requested(request.hunk_name_override.is_some() || cli_object);
     let remap_diags = |assembler: &mut Assembler| {
         let mut diagnostics = assembler.take_diagnostics();
         if let Some(map) = assembler.acquired_source_map() {
@@ -1975,6 +2009,7 @@ fn run_assembly_with_prepared(
         hex_name_override: request.hex_name_override,
         srec_name_override: request.srec_name_override,
         hunk_name_override: request.hunk_name_override,
+        hunk_object_name_override: request.hunk_object_name_override,
         bin_specs_override: request.bin_specs,
         fill_byte: request.fill_byte,
         fill_byte_set: request.fill_byte_set,
@@ -1987,29 +2022,55 @@ fn run_assembly_with_prepared(
     let building_archive = archive
         .as_ref()
         .is_some_and(|attempt| attempt.producer.is_some());
-    if !assembler.root_metadata.hunk_libraries.is_empty()
-        && (!request.suppress_outputs || building_archive)
+    let requested_outputs = &assembler.root_metadata.linker_outputs;
+    let has_flat_output = output_plan.hex_path().is_some()
+        || output_plan.srec_path().is_some()
+        || !output_plan.effective_bin_specs.is_empty()
+        || !assembler.root_metadata.export_sections.is_empty();
+    let has_object = cli_object
+        || requested_outputs
+            .iter()
+            .any(|output| output.format() == Some(LinkerOutputFormat::HunkObject));
+    if !assembler.root_metadata.object_exports.is_empty()
+        && !has_object
+        && !request.suppress_outputs
+        && (has_flat_output || output_plan.hunk_path().is_some() || !requested_outputs.is_empty())
     {
-        let requested_outputs = &assembler.root_metadata.linker_outputs;
-        if output_plan.hex_path().is_some()
-            || output_plan.srec_path().is_some()
-            || !output_plan.effective_bin_specs.is_empty()
-            || !assembler.root_metadata.export_sections.is_empty()
+        return Err(AsmRunError::new(
+            AsmError::new(
+                AsmErrorKind::Directive,
+                ".export requires Hunk object output (--hunk-object FILE or format=hunk-object)",
+                None,
+            ),
+            remap_diags(&mut assembler),
+            report_lines.clone(),
+        ));
+    }
+    if !assembler.root_metadata.hunk_libraries.is_empty()
+        && (!request.suppress_outputs || building_archive || cli_object)
+        && (has_flat_output
+            || cli_object
             || requested_outputs
                 .iter()
                 .any(|output| !BUILTIN_OUTPUTS.requirements(output).external_libraries)
-            || (requested_outputs.is_empty() && output_plan.hunk_path().is_none())
-        {
-            return Err(AsmRunError::new(
-                AsmError::new(
-                    AsmErrorKind::Directive,
-                    ".linklib requires Hunk executable output",
-                    None,
-                ),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-            ));
-        }
+            || (requested_outputs.is_empty() && output_plan.hunk_path().is_none()))
+    {
+        return Err(AsmRunError::new(
+            AsmError::new(
+                AsmErrorKind::Directive,
+                ".linklib requires Hunk executable output",
+                None,
+            ),
+            remap_diags(&mut assembler),
+            report_lines.clone(),
+        ));
+    }
+
+    if has_object && !request.suppress_outputs {
+        object_outputs::check_destinations(&request, &output_plan, &assembler, &dependency_files)
+            .map_err(|err| {
+                AsmRunError::new(err, remap_diags(&mut assembler), report_lines.clone())
+            })?;
     }
 
     let listing_requested = output_plan.list_path().is_some();
@@ -2129,6 +2190,12 @@ fn run_assembly_with_prepared(
             report_lines.clone(),
             traces,
         ));
+    }
+
+    if has_object {
+        object_outputs::check_exports(&request, &assembler).map_err(|err| {
+            AsmRunError::new(err, remap_diags(&mut assembler), report_lines.clone())
+        })?;
     }
 
     if let Some(dependency) = archive.and_then(|attempt| attempt.producer) {
@@ -2357,10 +2424,14 @@ fn run_assembly_with_prepared(
     );
 
     if request.suppress_outputs && !building_archive {
+        let object = request
+            .hunk_object_name_override
+            .map(|path| synthetic_hunk_output(path, LinkerOutputFormat::HunkObject, &assembler));
         let validation = assembler
             .root_metadata
             .linker_outputs
             .iter()
+            .chain(object.iter())
             .try_for_each(|output| {
                 BUILTIN_OUTPUTS
                     .plan(output)
@@ -2407,8 +2478,8 @@ fn run_assembly_with_prepared(
                 traces,
             ));
         }
-        if let Some(hunk_path) = output_plan.hunk_path() {
-            let output = synthetic_hunk_output(hunk_path, &assembler);
+        if let Some((path, format)) = &output_plan.hunk_path {
+            let output = synthetic_hunk_output(path, *format, &assembler);
             if let Err(err) = emit_linked_outputs(
                 std::slice::from_ref(&output),
                 assembler.sections(),
@@ -3300,6 +3371,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             bin_specs_override: &[],
             fill_byte: 0,
             fill_byte_set: false,
@@ -3337,6 +3409,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             bin_specs_override: &[],
             fill_byte: 0,
             fill_byte_set: false,
@@ -3366,6 +3439,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             bin_specs_override: &[],
             fill_byte: 0,
             fill_byte_set: false,
@@ -3397,6 +3471,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             bin_specs_override: &[BinOutputSpec {
                 name: Some("../escape".to_string()),
                 range: None,
@@ -4205,6 +4280,7 @@ mod tests {
                 hex_name_override: None,
                 srec_name_override: Some(""),
                 hunk_name_override: None,
+                hunk_object_name_override: None,
                 header_title: "test",
                 output_sink: Some(sink),
                 source_provider: Some(&source_provider),
@@ -4300,6 +4376,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             header_title: "test",
             output_sink: Some(&output_sink),
             source_provider: Some(&source_provider),
@@ -4350,6 +4427,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: Some("/virtual/main.hunk"),
+            hunk_object_name_override: None,
             header_title: "test",
             output_sink: Some(&output_sink),
             source_provider: Some(&source_provider),
@@ -4440,6 +4518,7 @@ mod tests {
             hex_name_override: None,
             srec_name_override: None,
             hunk_name_override: None,
+            hunk_object_name_override: None,
             header_title: "test",
             output_sink: None,
             execution_mode: ExecutionMode::Rust,

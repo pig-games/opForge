@@ -87,7 +87,7 @@ fn build_error(message: &str, path: &Path) -> AsmRunError {
 
 // Missing directory components can be created, with the existing prefix
 // canonicalized so a symlink cannot send an output outside its search roots.
-fn canonical_destination(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn canonical_destination(path: &Path) -> io::Result<PathBuf> {
     let path = if path.as_os_str().is_empty() {
         Path::new(".")
     } else {

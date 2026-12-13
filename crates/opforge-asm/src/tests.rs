@@ -2312,6 +2312,7 @@ fn assemble_example_with_base_and_defines_in_mode(
         hex_name_override: if use_srec { None } else { Some("") },
         srec_name_override: if use_srec { Some("") } else { None },
         hunk_name_override: hunk_name_override.as_deref(),
+        hunk_object_name_override: None,
         header_title: &header_title,
         output_sink: None,
         source_provider: None,
@@ -2667,6 +2668,7 @@ fn assemble_example_error_in_mode(
         hex_name_override: Some(""),
         srec_name_override: None,
         hunk_name_override: None,
+        hunk_object_name_override: None,
         header_title: &header_title,
         output_sink: None,
         source_provider: None,
@@ -13527,6 +13529,7 @@ fn motorola68020_opforge_native_cli_first_run_artifact_contract_locks_rust_outpu
         hex_name_override: Some("6502-first-run.hex"),
         srec_name_override: None,
         hunk_name_override: None,
+        hunk_object_name_override: None,
         header_title: &header_title,
         output_sink: None,
         source_provider: None,
@@ -22570,7 +22573,7 @@ fn linker_output_unknown_format_rejects_at_registry_boundary() {
 }
 
 #[test]
-fn linker_output_rejects_unsupported_library_object_policies() {
+fn linker_output_supports_hunk_object_but_rejects_unimplemented_library_policies() {
     for format_id in ["hunk-object", "c64os-library"] {
         let assembler = run_passes(&[
             ".module main",
@@ -22587,8 +22590,12 @@ fn linker_output_rejects_unsupported_library_object_policies() {
             .linker_outputs
             .first()
             .expect("output directive");
-        let err = build_linker_output_payload(output, assembler.sections())
-            .expect_err("unsupported library/object policy should fail");
+        let result = build_linker_output_payload(output, assembler.sections());
+        if format_id == "hunk-object" {
+            assert!(result.unwrap().starts_with(&999u32.to_be_bytes()));
+            continue;
+        }
+        let err = result.expect_err("unsupported library policy should fail");
 
         assert_eq!(err.kind(), AsmErrorKind::Directive);
         assert!(

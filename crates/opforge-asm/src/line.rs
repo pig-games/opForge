@@ -1938,6 +1938,12 @@ impl<'a> AsmLine<'a> {
                 {
                     symbols.insert(full_name.to_string(), section.pc);
                 }
+                if let Some((external, _)) = self.output_state.pending_exports.remove(full_name) {
+                    section
+                        .object_exports
+                        .get_or_insert_with(Default::default)
+                        .insert(external, section.pc);
+                }
                 if let Some(exports) = &mut section.hunk_exports {
                     if self.symbol_scope.visibility_stack.last() == Some(&SymbolVisibility::Public)
                     {

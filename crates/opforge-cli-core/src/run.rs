@@ -184,6 +184,9 @@ fn run_one(
     if let Some(hunk_name_override) = config.hunk_name.as_deref() {
         builder = builder.hunk_name_override(hunk_name_override);
     }
+    if let Some(name) = config.hunk_object_name.as_deref() {
+        builder = builder.hunk_object_name_override(name);
+    }
     if let Some(tab_size) = config.tab_size {
         builder = builder.tab_size(tab_size);
     }

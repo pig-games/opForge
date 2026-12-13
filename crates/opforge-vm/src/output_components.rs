@@ -7,7 +7,7 @@ use crate::output_hunk;
 use crate::output_model::{HunkDebugMode, HunkLibraryInput, LinkerOutputDirective, SectionState};
 use types::artifacts::format_addr;
 
-const UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS: &[&str] = &["hunk-object", "c64os-library"];
+const UNSUPPORTED_LIBRARY_OUTPUT_FORMAT_IDS: &[&str] = &["c64os-library"];
 
 /// Assembly information a provider needs before its output can be emitted.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +142,16 @@ pub static BUILTIN_OUTPUTS: OutputRegistry<'static> = OutputRegistry::new(&[
         validate: output_hunk::validate_hunk_options,
         check: |output, view| output_hunk::encode_hunk(output, view).map(|_| ()),
         encode: output_hunk::encode_hunk,
+    },
+    OutputProvider {
+        format_id: "hunk-object",
+        requirements: |_| OutputRequirements {
+            relocations: true,
+            ..OutputRequirements::default()
+        },
+        validate: output_hunk::validate_hunk_object_options,
+        check: |output, view| output_hunk::encode_hunk_object(output, view).map(|_| ()),
+        encode: output_hunk::encode_hunk_object,
     },
     OutputProvider {
         format_id: "hunklib",
@@ -757,6 +767,6 @@ mod tests {
         let err = BUILTIN_OUTPUTS.unknown_format("elf");
         assert!(err
             .message()
-            .contains("supported formats: bin, prg, hunk, hunklib"));
+            .contains("supported formats: bin, prg, hunk, hunk-object, hunklib"));
     }
 }

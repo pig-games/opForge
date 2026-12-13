@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_hunk::{
     append_relocation_groups, append_segment_body, group_relocations, hunk_kind_word,
-    longword_count, padded_byte_len, push_be_u32,
+    longword_count, padded_byte_len, push_be_u32, validate_translation_unit,
 };
-use crate::output_model::{
-    HunkMemoryType, HunkOutputInput, LinkerOutputRelocationDisposition, SectionKind,
-};
+use crate::output_model::{HunkOutputInput, LinkerOutputFormat};
 
 fn invalid(message: &str) -> ArtifactBuildError {
     ArtifactBuildError::new(format!("format=hunklib {message}"), None::<String>)
@@ -54,56 +52,8 @@ pub(crate) fn build_hunk_library_payload(
     unit_name: &str,
     split: bool,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
-    if input.segments.is_empty() || unit_name.is_empty() {
-        return Err(invalid("requires a named, nonempty translation unit"));
-    }
-    if input.relocation_disposition == LinkerOutputRelocationDisposition::Unknown {
-        return Err(invalid("requires known relocation disposition"));
-    }
     let count = word(input.segments.len())?;
-    let mut names = BTreeSet::new();
-    let mut exports = BTreeSet::new();
-    for segment in &input.segments {
-        if !names.insert(segment.name.to_ascii_lowercase()) {
-            return Err(invalid("requires unique section names"));
-        }
-        if segment.source_lines.is_some() || segment.memory_type == HunkMemoryType::Slow {
-            return Err(invalid("does not support debug lines or slow memory"));
-        }
-        let payload_size = u32::try_from(segment.initialized_bytes.len())
-            .map_err(|_| invalid("payload exceeds supported size"))?;
-        if (segment.kind == SectionKind::Bss && payload_size != 0)
-            || (segment.kind != SectionKind::Bss && segment.allocation_size_bytes != payload_size)
-        {
-            return Err(invalid(
-                "cannot preserve this initialized/allocation size combination",
-            ));
-        }
-        let size = longword_count(segment.allocation_size_bytes)?;
-        u16::try_from(size).map_err(|_| invalid("section size exceeds 16-bit longword range"))?;
-        if input.relocation_disposition == LinkerOutputRelocationDisposition::ProvenRelocationFree
-            && !segment.fixups.is_empty()
-        {
-            return Err(invalid(
-                "relocation-free disposition conflicts with fixup records",
-            ));
-        }
-        if let Some(symbols) = &segment.symbols {
-            word(symbols.len())?;
-            for (name, offset) in symbols {
-                if name.is_empty() || !exports.insert(name.clone()) {
-                    return Err(invalid("requires nonempty unique export names"));
-                }
-                if *offset > segment.allocation_size_bytes || *offset > u32::from(u16::MAX) {
-                    return Err(invalid(
-                        "export offset exceeds section or 16-bit index range",
-                    ));
-                }
-            }
-        }
-    }
-    let anchor = exports
-        .first()
+    let anchor = validate_translation_unit(input, unit_name, LinkerOutputFormat::HunkLibrary)?
         .ok_or_else(|| invalid("requires at least one export"))?;
     let aliases = if split {
         input
@@ -130,12 +80,13 @@ pub(crate) fn build_hunk_library_payload(
             push_word(&mut records, word(body.len() / 4)?);
             push_word(&mut records, 1);
         }
-        append_segment_body(&mut body, segment, true)?;
+        append_segment_body(&mut body, segment, LinkerOutputFormat::HunkLibrary)?;
         let mut groups = group_relocations(segment, &input.segments)?;
         push_word(&mut records, section_offset);
         push_word(
             &mut records,
-            longword_count(segment.allocation_size_bytes)? as u16,
+            u16::try_from(longword_count(segment.allocation_size_bytes)?)
+                .map_err(|_| invalid("section size exceeds 16-bit longword range"))?,
         );
         push_word(
             &mut records,
@@ -177,7 +128,11 @@ pub(crate) fn build_hunk_library_payload(
         if let Some(symbols) = &segment.symbols {
             for (name, value) in symbols {
                 push_word(&mut records, intern(&mut strings, &mut offsets, name)?);
-                push_word(&mut records, *value as u16);
+                push_word(
+                    &mut records,
+                    u16::try_from(*value)
+                        .map_err(|_| invalid("export offset exceeds 16-bit index range"))?,
+                );
                 push_word(&mut records, 1); // EXT_DEF: section-relative definition.
             }
         }
@@ -218,7 +173,9 @@ pub(crate) fn build_hunk_library_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output_model::HunkSegmentInput;
+    use crate::output_model::{
+        HunkMemoryType, HunkSegmentInput, LinkerOutputRelocationDisposition, SectionKind,
+    };
 
     fn input() -> HunkOutputInput {
         HunkOutputInput {

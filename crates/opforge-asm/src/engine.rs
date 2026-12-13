@@ -1007,6 +1007,11 @@ qualified_share={:.2}%",
         self.record_reachability_edges();
         self.record_hunk_entry_references();
         self.record_hunk_library_roots();
+        if let Some(root) = self.root_metadata.root_module_id.as_deref() {
+            for (name, _) in self.root_metadata.object_exports.values() {
+                self.symbols.record_output_root_reference(root, name);
+            }
+        }
         let qualified_reachability = QualifiedReachabilityIndexes::build(
             &self.symbols,
             &mut self.qualified_reachability_profile,
@@ -1972,6 +1977,14 @@ qualified_share={:.2}%",
         }
         asm_line.clear_conditionals();
         asm_line.clear_scopes();
+        // Bind before or after a declaration at the point where its section
+        // offset is known, independently of placement and public visibility.
+        asm_line.output_state.pending_exports = self
+            .root_metadata
+            .object_exports
+            .iter()
+            .map(|(external, (label, line))| (label.clone(), (external.clone(), *line)))
+            .collect();
         asm_line.output_state.hunk_imports_seen = !self.root_metadata.hunk_libraries.is_empty();
         asm_line.layout.section_symbol_sections = self.section_symbol_sections.clone();
         asm_line.layout.concrete_section_declarations = self.concrete_section_declarations.clone();
@@ -2000,6 +2013,7 @@ qualified_share={:.2}%",
             section.output_fixups.clear();
             section.hunk_debug = None;
             section.hunk_exports = None;
+            section.object_exports = None;
             section.emitted = false;
         }
         if uses_implicit_hunk_code_section {
@@ -2228,6 +2242,17 @@ qualified_share={:.2}%",
             counts.errors += 1;
         }
 
+        for (name, line) in asm_line.output_state.pending_exports.values() {
+            let error = AsmError::new(
+                AsmErrorKind::Directive,
+                ".export requires a defined section label with matching case",
+                Some(name),
+            );
+            let diag = Diagnostic::new(*line, Severity::Error, error);
+            listing.write_diagnostic_with_annotations(&diag, lines)?;
+            diagnostics.push(diag);
+            counts.errors += 1;
+        }
         let sections = asm_line.take_sections();
         let mut deferred_sections: Vec<_> = sections
             .iter()
@@ -2320,7 +2345,9 @@ qualified_share={:.2}%",
                 has_explicit_section = true;
             }
             if trimmed.starts_with(".output")
-                && (compact.contains("format=hunk") || compact.contains("format=\"hunk\""))
+                && (compact.contains("format=hunk")
+                    || compact.contains("format=\"hunk\"")
+                    || compact.contains("format=\"hunk-object\""))
                 && !compact.contains("sections=")
             {
                 has_hunk_output_without_sections = true;
@@ -2487,6 +2514,7 @@ qualified_share={:.2}%",
             let fixups = source_section.output_fixups.clone();
             let debug = source_section.hunk_debug.clone();
             let exports = source_section.hunk_exports.clone();
+            let object_exports = source_section.object_exports.clone();
             let relocation_free = source_section.relocation_free_certified;
             let hunk_compatible = source_section.hunk_relocation_compatible;
             let hunk_error = source_section.hunk_fixup_error.clone();
@@ -2569,6 +2597,16 @@ qualified_share={:.2}%",
                         .into_iter()
                         .map(|(name, offset)| (name, offset + base_offset)),
                 );
+            }
+            if let Some(exports) = object_exports {
+                target_section
+                    .object_exports
+                    .get_or_insert_with(Default::default)
+                    .extend(
+                        exports
+                            .into_iter()
+                            .map(|(name, offset)| (name, offset + base_offset)),
+                    );
             }
             target_section.relocation_free_certified &= relocation_free;
             target_section.hunk_relocation_compatible &= hunk_compatible;

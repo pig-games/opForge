@@ -4938,6 +4938,41 @@ fn m68080_generated_bank_prefix_cases() {
 }
 
 #[test]
+fn m68080_long_counter_uses_displacement_word_pc() {
+    // Apollo vasm 2.0g, -Fbin -m68080 -m68881 -opt-speed, both directions.
+    for (branch, expected) in [
+        ("DBRA.L", "4e7151c8fffd51c800054e714e75"),
+        ("FDBNE.L", "4e71f248000efffbf248000e00054e714e75"),
+        ("DBRA", "4e7151c8fffc51c800044e714e75"),
+    ] {
+        let backward = format!("    {branch} d0,loop");
+        let forward = format!("    {branch} d0,last");
+        let source = [
+            ".cpu 68080",
+            ".fpu 68080",
+            ".org $1000",
+            "loop:",
+            "    nop",
+            &backward,
+            &forward,
+            "    nop",
+            "last:",
+            "    rts",
+        ];
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, false).unwrap();
+        assert!(diagnostics.is_empty(), "{branch}: {diagnostics:?}");
+        let bytes: Vec<_> = entries.iter().map(|(_, byte)| *byte).collect();
+        let wanted: Vec<_> = expected
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        assert_eq!(bytes, wanted, "{branch}");
+    }
+}
+
+#[test]
 fn m68080_branch_extension_slice() {
     let source = [
         ".cpu 68080",
@@ -4954,7 +4989,7 @@ fn m68080_branch_extension_slice() {
     );
 
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0x51, 0xC9, 0x00, 0x07, 0x4E, 0x71]);
+    assert_eq!(bytes, vec![0x51, 0xC9, 0x00, 0x05, 0x4E, 0x71]);
 
     assert_eq!(
         assemble_bytes(m68080_cpu_id, "    BRA.S+ $0082"),
@@ -5256,7 +5291,7 @@ fn m68080_fdbcc_long_counter_slice() {
         "unexpected diagnostics for 68080 FDBcc.L slice: {diagnostics:?}"
     );
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x07]);
+    assert_eq!(bytes, vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x03]);
 
     let disabled_source = [
         ".cpu 68040",
@@ -8030,7 +8065,7 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (418, "    MOVE2.B .pair(D2,D3),(A1)", vec![0x0E, 0x11, 0x28, 0xD1]),
                 (419, "    MOVE2.W .pair(D2,D3),(A1)", vec![0x0E, 0x51, 0x28, 0xD1]),
                 (420, "    MOVE2.L .pair(D2,D3),(A1)", vec![0x0E, 0x91, 0x28, 0xD1]),
-                (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x09]),
+                (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
                 (286, "    PAND D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x08]),
@@ -8192,7 +8227,7 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     352,
                     "    FDBNE.L D0,$+6",
-                    vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x07],
+                    vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x03],
                 ),
                 (
                     390,

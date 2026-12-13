@@ -100,6 +100,7 @@ const PARAM_TEX_SECOND: &str = "enc.m68080.tex-second";
 const PARAM_TEX_STANDARD: &str = "enc.m68080.tex-standard";
 const PARAM_TEX_BYTE: &str = "enc.m68080.tex-byte";
 const FIXUP_LONG_COUNTER: &str = "fix.m68080.long-counter";
+const FIXUP_FPU_LONG_COUNTER: &str = "fix.m68080.fpu-long-counter";
 const FIXUP_EXTENDED_SHORT: &str = "fix.m68080.extended-short";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
 const VALUE_MOV3Q_MINUS_ONE: &str = "scalar.mov3q-minus-one";
@@ -397,6 +398,31 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
 pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
+    // The PC base is the address of the displacement word. FDBcc
+    // has an extra condition word before it. Bit zero selects a long counter.
+    for (id, adjustment) in [(FIXUP_LONG_COUNTER, 2), (FIXUP_FPU_LONG_COUNTER, 4)] {
+        programs.push(SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: id.to_string(),
+            kind: SemanticProgramKind::Fixup,
+            program: compile_fixup_program(&[FixupEncodingStep {
+                input: 0,
+                width: 2,
+                endian: EncodingEndian::Big,
+                base: FixupBase::Position {
+                    adjustment,
+                    target_references_only: true,
+                },
+                range: FixupRange::Signed,
+                unresolved: UnresolvedValuePolicy::Placeholder(1),
+                relocation: PortableRelocationKind::None,
+                transform: Some(FixupTransform::AlignedBitOr {
+                    alignment: 2,
+                    mask: 1,
+                }),
+            }])?,
+        });
+    }
     programs.extend([
         SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -957,27 +983,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                         max: 7,
                     },
                 ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: FIXUP_LONG_COUNTER.to_string(),
-            kind: SemanticProgramKind::Fixup,
-            program: compile_fixup_program(&[FixupEncodingStep {
-                input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                base: FixupBase::Position {
-                    adjustment: 0,
-                    target_references_only: true,
-                },
-                range: FixupRange::Signed,
-                unresolved: UnresolvedValuePolicy::Placeholder(1),
-                relocation: PortableRelocationKind::None,
-                transform: Some(FixupTransform::AlignedBitOr {
-                    alignment: 2,
-                    mask: 1,
-                }),
             }])?,
         },
         SemanticProgramDescriptor {
@@ -2353,7 +2358,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{condition};fixup:{FIXUP_LONG_COUNTER}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_LONG_COUNTER_DISPLACEMENT}",
+                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{condition};fixup:{FIXUP_FPU_LONG_COUNTER}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_LONG_COUNTER_DISPLACEMENT}",
                 0xf248_u32
             ),
             priority: 0,
@@ -2866,6 +2871,21 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             format!("reg0.class{register_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
         for address_class in [1_u16, 5_u16] {
             let address_high = u16::from(address_class == 5);
+            let postincrement = format!(
+                "{MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX}1.class{address_class}"
+            );
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: "STORE".to_string(),
+                shape_key: "register_direct".to_string(),
+                mode_key: "semantic".to_string(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{register_class},{postincrement};encode:{PARAM_AMMX_VEA_BASE_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},{register_high},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}3,{postincrement};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}4,{register_low},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0"
+                ),
+                priority: 16 + address_high + u16::from(register_class == 4) * 2,
+                unstable_widen: false,
+                width_rank: 0,
+            });
             let displacement = format!(
                 "{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0"
             );
@@ -3535,6 +3555,21 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     });
 
     selectors.extend([
+        // Apollo permits CLR.L on address registers. Keep the family's
+        // invalid-destination diagnostic for earlier CPUs.
+        ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: "CLR.L".to_string(),
+            shape_key: "register".to_string(),
+            mode_key: "semantic".to_string(),
+            operand_plan: format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class1",
+                0x4288_u32
+            ),
+            priority: 0,
+            unstable_widen: false,
+            width_rank: 0,
+        },
         ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: "CLR.Q".to_string(),

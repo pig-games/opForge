@@ -994,11 +994,7 @@ impl M68KFamilyHandler {
                     return EncodeResult::error_with_span(err, target.span());
                 }
             };
-            if long_counter {
-                target_value - ctx.current_address() as i64
-            } else {
-                target_value - (ctx.current_address() as i64 + 2)
-            }
+            target_value - (ctx.current_address() as i64 + 2)
         };
         if long_counter && !unresolved && (offset & 1) != 0 {
             return EncodeResult::error_with_span(

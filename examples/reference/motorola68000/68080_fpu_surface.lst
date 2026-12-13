@@ -34,7 +34,7 @@ ADDR    BYTES                    LINE  SOURCE
 ----                               31  
 1062    F2 81 00 02                32          FBEQ after_fb
 ----                               33  after_fb
-1066    F2 48 00 0E 00 07          34          FDBNE.L D0,after_fdb_long
+1066    F2 48 00 0E 00 03          34          FDBNE.L D0,after_fdb_long
 ----                               35  after_fdb_long
 106C    F2 48 00 0E 00 02          36          FDBNE D0,after_fdb
 ----                               37  after_fdb
@@ -94,7 +94,7 @@ ADDR    BYTES
 1030    F2 00 50 A2 7D 54 F2 04 51 B8 7D 54 F2 00 11 A6
 1040    7D 54 F2 00 11 A5 F2 00 00 8E F2 00 01 31 F2 00
 1050    00 90 F2 00 54 00 F2 01 68 80 F2 00 60 01 F2 01
-1060    70 83 F2 81 00 02 F2 48 00 0E 00 07 F2 48 00 0E
+1060    70 83 F2 81 00 02 F2 48 00 0E 00 03 F2 48 00 0E
 1070    00 02 F2 43 00 0E 4E 75 FC 00 12 88 FC 07 65 89
 1080    FC 03 45 0B FC 10 12 28 FD 53 6F 4C FC 5F 08 8D
 1090    FC 0F 03 0D FD 00 03 2D FD 08 03 4D FD EA 01 08

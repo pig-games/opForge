@@ -19,7 +19,7 @@ ADDR    BYTES                    LINE  SOURCE
 101C    4E 7B 10 0E                16          MOVEC D1,MWR
 1020    71 05 40 C0                17          MOVE SR,E0
 1024    F6 19 00 00 12 34          18          MOVE16 ($1234).L,(A1)
-102A    51 C9 00 87                19          DBRA.L D1,branchExtLoop
+102A    51 C9 00 85                19          DBRA.L D1,branchExtLoop
 102E    60 03                      20          BRA.S+ branchExtBra
 1030    61 03                      21          BSR.S+ branchExtBsr
 1032    66 03                      22          BNE.S+ branchExtBcc
@@ -74,7 +74,7 @@ ADDR    BYTES
 ------  -----------------------
 1000    70 01 AE 02 06 C0 10 20 4E 10 11 22 71 0A 4B C0
 1010    4D C1 71 01 4C C0 1A BC 4E 7A 08 08 4E 7B 10 0E
-1020    71 05 40 C0 F6 19 00 00 12 34 51 C9 00 87 60 03
+1020    71 05 40 C0 F6 19 00 00 12 34 51 C9 00 85 60 03
 1030    61 03 66 03
 10B0    4E 71 4E 71 4E 75 4E 71 32 3D 55 66 AE 42 FE 10
 10C0    08 01 FE 08 9A 10 FE 00 12 10 FE 00 12 14 FF C0

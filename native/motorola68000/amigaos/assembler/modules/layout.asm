@@ -190,7 +190,7 @@ emitted	.block
 	movea.l a1, a5
 	bsr.w current
 	bne.w bad
-	cmpi.l #image.KIND_BSS, image.Input.Kind(a4)
+	cmpi.b #image.KIND_BSS, image.Input.Kind(a4)
 	beq.w bad
 	tst.l Row.Bytes(a3)
 	bne.w existing
@@ -224,7 +224,7 @@ reserved	.block
 	movea.l a1, a5
 	bsr.w current
 	bne.w bad
-	cmpi.l #image.KIND_BSS, image.Input.Kind(a4)
+	cmpi.b #image.KIND_BSS, image.Input.Kind(a4)
 	bne.w bad
 	add.l d3, image.Input.Extent(a4)
 	bcs.w bad
@@ -240,11 +240,13 @@ done
 	rts
 	.bend  ; reserved
 
-; D1=PC before padding,D2=alignment,D3=original padding. Called even at zero.
+; D1=PC before padding,D2=boundary,D3=original padding,D4=offset,D5.W=fill.
+; D0/CCR=status, other registers preserved. Called even at zero padding.
 ; The shared engine suppresses emitted/reserved callbacks for that padding.
 ; Starts a constraint fragment; labels on either side retain record identity.
 aligned	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d1-d3/d6-d7/a0-a6, -(sp)
+	movem.l d4-d5, -(sp)
 	movea.l a0, a6
 	movea.l a1, a5
 	tst.l d2
@@ -262,12 +264,16 @@ aligned	.block
 	bsr.w appendFragment
 	bne.w bad
 	move.l d7, image.Input.Alignment(a4)
+	movem.l (sp), d4-d5
+	move.l d4, image.Input.AlignmentOffset(a4)
+	move.w d5, image.Input.Fill(a4)
 	moveq #OK, d0
 	bra.w done
 bad
 	moveq #INVALID, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d4-d5
+	movem.l (sp)+, d1-d3/d6-d7/a0-a6
 	tst.l d0
 	rts
 	.bend  ; aligned
@@ -1171,7 +1177,7 @@ current	.block
 	bne.w close
 	cmp.l Row.Section(a3), d5
 	bne.w close
-	cmp.l image.Input.Kind(a4), d6
+	cmp.b image.Input.Kind(a4), d6
 	bne.w bad
 	cmp.l Row.NextPc(a3), d1
 	bne.w close
@@ -1217,8 +1223,10 @@ appendFragment	.block
 	clr.l image.Input.Data(a4)
 	clr.l image.Input.Bytes(a4)
 	move.l d4, image.Input.Owner(a4)
-	move.l d5, image.Input.Section(a4)
-	move.l d6, image.Input.Kind(a4)
+	clr.l image.Input.AlignmentOffset(a4)
+	clr.w image.Input.Fill(a4)
+	move.b d5, image.Input.Section(a4)
+	move.b d6, image.Input.Kind(a4)
 	move.l #1, image.Input.Alignment(a4)
 	clr.l image.Input.Extent(a4)
 	; A declared section alignment constrains its first fragment only. Later
@@ -1229,7 +1237,7 @@ appendFragment	.block
 priorSection
 	tst.l d7
 	beq.w firstSection
-	cmp.l image.Input.Section(a0), d5
+	cmp.b image.Input.Section(a0), d5
 	beq.w alignmentReady
 	adda.w #image.INPUT_BYTES, a0
 	subq.l #1, d7

@@ -46,6 +46,36 @@ fn set(bytes: &mut [u8], offset: usize, word: u32) {
 }
 
 #[test]
+fn alignment_is_a_constraint_on_the_placed_fragment() {
+    let mut bytes = object(ABSOLUTE, 4, 0, 0);
+    set(&mut bytes, HEADER_BYTES + 24, 8);
+    set(&mut bytes, HEADER_BYTES + 16, 2);
+    for fill in [0, 0xa5, 255] {
+        set(&mut bytes, HEADER_BYTES + 20, 0x0100_0001 | (fill << 16));
+        let image = Image::read(&bytes).unwrap();
+        let block = image.block(BlockId(1)).unwrap();
+        assert_eq!(block.alignment_fill, Some(fill as u8));
+        assert_eq!(block.alignment_offset, 2);
+        let link = |base| {
+            fragment(
+                &image,
+                block.id,
+                address(base),
+                |_| Ok(address(base)),
+                unsupported_patch,
+            )
+        };
+        assert!(link(8).is_err());
+        assert_eq!(link(10).unwrap(), 10_u32.to_be_bytes());
+    }
+    set(&mut bytes, HEADER_BYTES + 16, 8);
+    assert!(Image::read(&bytes).is_err());
+    set(&mut bytes, HEADER_BYTES + 16, 2);
+    set(&mut bytes, HEADER_BYTES + 20, 1);
+    assert!(Image::read(&bytes).is_err());
+}
+
+#[test]
 fn library_relocation_requires_a_bounded_declaration() {
     const RELOC: usize = HEADER_BYTES + BLOCK_BYTES;
     const PAYLOAD: usize = RELOC + RELOC_BYTES;
@@ -154,8 +184,11 @@ fn truncations_bad_tables_and_overlapping_patches_reject() {
         (40, SECTION_LIMIT as u32 + 1),
         (44, 2),
         (block + 8, u32::MAX),
-        (block + 16, 1), // fragment refers past the one declared section
-        (block + 20, 2), // data fragment in a code section
+        (block + 16, 1),           // nonzero offset without explicit fill
+        (block + 20, 0x101),       // fragment refers past the one declared section
+        (block + 20, 0x0200_0001), // invalid fill tag
+        (block + 20, 0x00ff_0001), // untagged fill byte
+        (block + 20, 2),           // data fragment in a code section
         (block + 24, 3),
         (reloc + 8, 0xffff_ffff),
     ] {

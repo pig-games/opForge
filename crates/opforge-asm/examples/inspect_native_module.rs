@@ -40,6 +40,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 "initialized_bytes":block.bytes, "allocation_extent":block.extent,
                 "lexical_owner":block.owner,"local_section":block.section,
                 "kind":block.kind,"alignment":block.alignment,
+                "alignment_offset":block.alignment_offset,"alignment_fill":block.alignment_fill,
             })
         })
         .collect();

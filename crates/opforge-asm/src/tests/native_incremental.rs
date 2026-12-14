@@ -839,6 +839,9 @@ entry .block
 #[path = "native_incremental_origins.rs"]
 mod origins;
 
+#[path = "native_incremental_alignment.rs"]
+mod alignment;
+
 #[path = "native_incremental_inputs.rs"]
 mod inputs;
 

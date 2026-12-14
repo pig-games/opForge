@@ -355,6 +355,23 @@ compileImage	.block
 	tst.l d0
 	beq.w bad
 	move.l d7, image.HEADER_BYTES+image.Block.Offset(a2)
+	; Reject an unknown fill tag and a remainder equal to the boundary.
+	move.w #$200, image.HEADER_BYTES+image.Block.Fill(a2)
+	move.l #IMAGE_BYTES, d0
+	jsr image.validate
+	tst.l d0
+	beq.w bad
+	move.w #image.FILL_PRESENT, image.HEADER_BYTES+image.Block.Fill(a2)
+	move.l #1, image.HEADER_BYTES+image.Block.AlignmentOffset(a2)
+	move.l #IMAGE_BYTES, d0
+	jsr image.validate
+	tst.l d0
+	beq.w bad
+	clr.l image.HEADER_BYTES+image.Block.AlignmentOffset(a2)
+	move.l #IMAGE_BYTES, d0
+	jsr image.validate
+	bne.w bad
+	clr.w image.HEADER_BYTES+image.Block.Fill(a2)
 	; Transfer ownership to the caller only after successful checks.
 	move.l MovedOwner+memory.Block.Pointer, memory.Block.Pointer(a5)
 	move.l MovedOwner+memory.Block.Capacity, memory.Block.Capacity(a5)
@@ -896,6 +913,7 @@ InterfaceBuild
 	.long 0  ; Frame.SourceSymbols: use serialized symbol rows
 InterfaceImageBuild
 	.long SymbolInput, 1, 0, 0, InterfaceImageBuffer, 512, 0, InterfaceBuild, 0, 0, 0, 0
+	.long 0, 0  ; image.Frame.Libraries and LibraryBytes
 SymbolInput
 	.long 3, SymbolPayload, 4, 99, 0, image.KIND_CODE, 1, 4
 SymbolPayload	.long 0
@@ -908,7 +926,7 @@ ProbeObjectName	.byte "provider-0000.ofm"
 ProbeObjectNameEnd
 	.align 4
 Inputs
-	; Id,Data,Bytes,Owner,Section,Kind,Alignment,Extent (image.Input).
+	; Id,Data,Bytes,Owner,AlignmentOffset,Fill/Section/Kind,Alignment,Extent (image.Input).
 	.long 1, 0, FIRST_BYTES, 1, 0, image.KIND_CODE, 1, FIRST_BYTES
 	.long 2, 0, SECOND_BYTES, 2, 0, image.KIND_CODE, 1, SECOND_BYTES
 	.long 3, 0, 1, 3, 0, image.KIND_CODE, 1, 1
@@ -916,6 +934,7 @@ Fixup
 	.long 1, 2, 17, 4, 4, image.PROGRAM_ABSOLUTE, 0
 Build
 	.long Inputs, 3, Fixup, 1, 0, 0, 0, 0, 0, 0, 0, 0
+	.long 0, 0  ; image.Frame.Libraries and LibraryBytes
 Link
 	.long 0, IMAGE_BYTES, 1, 0, 0, FIRST_BYTES, 0, resolve, 0, 0
 RegistryLink

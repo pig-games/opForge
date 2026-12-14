@@ -141,6 +141,10 @@ includeReady
 	bsr.w _keyField
 	bne.w done
 definitionsReady
+	; An old descriptor must miss even when source and package bytes agree.
+	move.l #moduleImage.FRAGMENT_LAYOUT, d0
+	bsr.w _keyNumber
+	bne.w done
 	lea Session.ToolInfo(a6), a0
 	moveq #8, d0
 	bsr.w _keyAppend

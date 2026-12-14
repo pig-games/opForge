@@ -931,8 +931,11 @@ With one operand, `.align` advances the location counter. An internal gap in a
 flat binary takes the output fill setting, and a trailing gap can disappear.
 With an explicit fill byte (0 through 255), the assembler emits initialized
 bytes, including at the end of the output. Use the one-operand form in BSS.
-Use a literal fill byte for relocatable Hunk output. The AmigaOS compiled
-module image format only records one-operand alignment constraints.
+Use a literal fill byte for relocatable Hunk output.
+
+AmigaOS also supports all three forms in compiled modules. Use operands
+that remain constant when the module moves. The linker recalculates the
+padding at the final address, even when the original address needed none.
 
 ```asm
 .org $1000
@@ -3587,7 +3590,10 @@ Final linking reads those same objects: there is no second per-build object
 directory. An unchanged module leaves its `.ofm` untouched, while a stale module
 replaces its existing object. Replacement writes and closes a temporary file
 before publishing the complete object, then publishes its `.ofi` validity metadata.
-These options belong to the **AmigaOS** CLI, not the PC CLI.
+A cached module retains each alignment boundary, offset and optional fill
+byte. Changing the selection of earlier blocks can change the padding without
+requiring the module to be recompiled. Older cache entries that lack this
+layout are rebuilt automatically. These options belong to the **AmigaOS** CLI.
 
 **AmigaOS** CLI builds use bounded temporary storage in `build/scratch` by default;
 `--capture-dir DIR` overrides it. Both scratch and object directories are relative

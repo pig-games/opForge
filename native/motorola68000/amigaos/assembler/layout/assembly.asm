@@ -44,6 +44,7 @@
 	.use opforge.assembler.modules.records as moduleRecords
 	.use opforge.assembler.modules.registry as moduleRegistry
 	.use opforge.assembler.modules.image as moduleImage
+	.use opforge.assembler.modules.geometry as moduleGeometry
 	.use opforge.assembler.modules.interface_store as moduleInterfaceStore
 	.include "../../debug/memory_telemetry.i"
 	.pub
@@ -2518,20 +2519,9 @@ evaluateAlignment
 gapAlignment
 	tst.w d7
 	bne.w bad
-	move.l pkg.Context.Pc(a2), d3
-	move.l d3, d0
-	add.l d6, d0
-	bcs.w bad
-	not.l d6
-	and.l d0, d6
-	sub.l d3, d6
-	move.l d1, -(sp)
-	move.l d6, d1
-	moveq #listing.RESERVE, d0
-	bsr.w listNumeric
-	movem.l (sp)+, d1
-	bne.w done
-	move.l d6, d0
+	moveq #0, d4
+	moveq #0, d5
+	moveq #1, d0  ; list the source reservation
 	bsr.w emitAlignment
 	bra.w done
 reserveByteCount

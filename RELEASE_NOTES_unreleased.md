@@ -20,7 +20,9 @@
 
 - Desktop and AmigaOS accept `.align boundary, fill[, offset]` to emit
   padding bytes up to a chosen address remainder. One-operand `.align`
-  keeps its gap behaviour. The Motorola library and migration tools now
+  keeps its gap behaviour. AmigaOS recalculates padding when cached modules
+  move and automatically rebuilds older cache entries.
+  The Motorola library and migration tools now
   use explicit zero padding for `EVEN` and retain the DevPac guard for
   `CNOP`. Upgrade the tools together because older Desktop builds could
   ignore the extra operands.

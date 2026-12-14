@@ -52,6 +52,9 @@ pub struct Block {
     pub section: u32,
     pub kind: u32,
     pub alignment: u32,
+    pub alignment_offset: u32,
+    /// None leaves a gap. Some(0) requests initialized zero padding.
+    pub alignment_fill: Option<u8>,
     pub extent: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,8 +146,15 @@ impl<'a> Image<'a> {
         };
         let mut cursor = payload;
         let mut previous = None;
-        for block in result.blocks() {
+        for (index, block) in result.blocks().enumerate() {
+            let row = block_offset + index * BLOCK_BYTES;
+            match bytes[row + 20] {
+                0 if bytes[row + 21] == 0 && block.alignment_offset == 0 => {}
+                1 if block.kind != 3 => {}
+                _ => return Err(invalid("invalid alignment fill or offset")),
+            }
             if !(1..=3).contains(&block.kind)
+                || block.alignment_offset >= block.alignment
                 || !block.alignment.is_power_of_two()
                 || (block.kind == 3 && block.bytes != 0)
                 || (block.kind != 3 && block.bytes != block.extent)
@@ -272,8 +282,10 @@ impl<'a> Image<'a> {
                 offset: word(1),
                 bytes: word(2),
                 owner: word(3),
-                section: word(4),
-                kind: word(5),
+                alignment_offset: word(4),
+                alignment_fill: (row[20] == 1).then_some(row[21]),
+                section: u32::from(row[22]),
+                kind: u32::from(row[23]),
                 alignment: word(6),
                 extent: word(7),
             }

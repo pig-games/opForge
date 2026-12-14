@@ -455,7 +455,7 @@ ValueExports
 	.long 12, 0, 0, values.LIST, memory.LIMIT, 0, 0
 	.long 13, 0, 0, semantics.FORWARDED_ENTITY, 0, 0, 0
 	.long 14, 0, 0, values.LIST, ValueOversize-ValueArena, 0, 0
-	.long 15, 0, 0, values.SCALAR, 0, 0, 9
+	.long 15, 0, 0, values.SCALAR, 0, 0, values.MAX_SECTION_ID+1
 ValueSymbols
 	.long ValueNames-ValueInterface, 12, interface.SYMBOL_PRIVATE, 9, interface.SYMBOL_ABSOLUTE, $ffffffff, 0
 	.long ValueNames+12-ValueInterface, 11, interface.SYMBOL_PUBLIC, 9, interface.SYMBOL_ABSOLUTE, 7, 0

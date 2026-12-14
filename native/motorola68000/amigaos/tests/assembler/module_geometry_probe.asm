@@ -199,7 +199,7 @@ done
 	.bend  ; moveImage
 
 ; Compare source ownership and numeric geometry before placing every fragment.
-; Root data is unconditional; nested block 2 belongs to outer whole block 1.
+; Root data is unconditional. Nested labels share their outer block owner.
 placeFragments	.block
 	movea.l Moved+memory.Block.Pointer, a4
 	adda.l image.Header.Blocks(a4), a4
@@ -214,10 +214,10 @@ next
 	cmp.l image.Block.Owner(a4), d0
 	bne.w bad
 	move.l Expectation.Section(a5), d6
-	cmp.l image.Block.Section(a4), d6
+	cmp.b image.Block.Section(a4), d6
 	bne.w bad
 	move.l Expectation.Kind(a5), d0
-	cmp.l image.Block.Kind(a4), d0
+	cmp.b image.Block.Kind(a4), d0
 	bne.w bad
 	move.l Expectation.Alignment(a5), d0
 	cmp.l image.Block.Alignment(a4), d0
@@ -225,7 +225,7 @@ next
 	move.l Expectation.Extent(a5), d3
 	cmp.l image.Block.Extent(a4), d3
 	bne.w bad
-	cmpi.l #image.KIND_BSS, image.Block.Kind(a4)
+	cmpi.b #image.KIND_BSS, image.Block.Kind(a4)
 	beq.w bss
 	cmp.l image.Block.Bytes(a4), d3
 	bne.w bad
@@ -239,6 +239,7 @@ place
 	lea Cursors, a0
 	move.l 0(a0, d0.l), d1
 	move.l image.Block.Alignment(a4), d2
+	move.l image.Block.AlignmentOffset(a4), d4
 	jsr geometry.place
 	bne.w bad
 	move.l d6, d0
@@ -279,9 +280,10 @@ next
 	move.l d1, image.LinkFrame.Base(a0)
 	move.l image.Block.Bytes(a4), image.LinkFrame.Capacity(a0)
 	clr.l image.LinkFrame.Output(a0)
-	cmpi.l #image.KIND_BSS, image.Block.Kind(a4)
+	cmpi.b #image.KIND_BSS, image.Block.Kind(a4)
 	beq.w replayFragment
-	move.l image.Block.Section(a4), d0
+	moveq #0, d0
+	move.b image.Block.Section(a4), d0
 	lsl.l #2, d0
 	lea InitialCursors, a1
 	sub.l 0(a1, d0.l), d1
@@ -338,6 +340,21 @@ patch	.block
 
 ; Placement must reject invalid alignment and both alignment/allocation wrap.
 arithmetic	.block
+	moveq #3, d1
+	moveq #4, d2
+	moveq #1, d3
+	moveq #2, d4
+	jsr geometry.place
+	bne.w bad
+	cmpi.l #6, d1
+	bne.w bad
+	cmpi.l #7, d2
+	bne.w bad
+	moveq #4, d2
+	moveq #4, d4
+	jsr geometry.place
+	beq.w bad
+	moveq #0, d4
 	move.l #$ffffffff, d1
 	moveq #2, d2
 	moveq #0, d3
@@ -425,7 +442,7 @@ registryLifecycle	.block
 	move.l #REGISTRY_FRAGMENT, d2
 	jsr registry.locate
 	bne.w bad
-	cmpi.l #REGISTRY_KIND, image.Block.Kind(a2)
+	cmpi.b #REGISTRY_KIND, image.Block.Kind(a2)
 	bne.w bad
 	cmpi.l #REGISTRY_EXTENT, image.Block.Extent(a2)
 	bne.w bad

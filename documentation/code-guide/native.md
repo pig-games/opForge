@@ -202,6 +202,16 @@ serializes the final OFMI tail. Its `build` borrows finalized rows, names and
 compact arenas only until return. The output is disjoint and failed output
 must remain unpublished. Serialized offsets are not live RAM pointers.
 
+[`image.asm`](../../native/motorola68000/amigaos/assembler/modules/image.asm)
+stores alignment as a constraint at the start of an OFMI fragment, including
+when the initial padding is zero. In each 32-byte row, bytes 16–19 hold the
+target remainder, bytes 20–21 hold zero for a gap or `$100 | byte` for a fill,
+and bytes 22 and 23 hold the section index and kind. The boundary and extent
+remain at bytes 24–27 and 28–31. Padding belongs to neither the payload nor
+the extent. Source assembly and cached placement both use `geometry.place`
+to compute the first matching address. Keep the Desktop stored-module reader
+in sync and change `FRAGMENT_LAYOUT` in the cache key for incompatible layouts.
+
 [`incremental.asm`](../../native/motorola68000/amigaos/assembler/modules/incremental.asm)
 and its included fragments own current cache decisions. A completed `.ofm` is
 the object used for both linking and reuse. Its `.ofi` companion holds source stamps, dependency generations, integrity digests,

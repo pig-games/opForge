@@ -32,8 +32,12 @@ done
 ; A0/A1=bounded scalar,A2=Context. Advance A0, D1=unsigned value.
 ; D0/CCR=status. Clobbers D2/D4. Growing sections need stable geometry.
 alignmentScalar	.block
+	; Captured constraints must stay valid if the whole fragment moves.
+	btst #pkg.POSITION_OBSERVATION_POLICY_BIT, pkg.Context.ExpressionPolicy+1(a2)
+	bne.w stable
 	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
 	bne.w ordinary
+stable
 	move.l a0, -(sp)
 	jsr hunkrefs.geometryExpression
 	movea.l (sp)+, a0
@@ -61,10 +65,6 @@ bad
 ; A0/A1=fill and optional offset,A2=Context,D6=boundary mask,D7=qualifier.
 ; D0/CCR=status. Statement owns D1-D7/A0-A6. Explicit bytes include tail padding.
 filledAlignment	.block
-	; Compiled module images only represent unfilled alignment constraints.
-	movea.l Session+session.State.Frame, a4
-	tst.l Frame.Aligned(a4)
-	bne.w bad
 	cmpi.w #sections.KIND_BSS, SectionState+sections.State.ActiveKind
 	beq.w bad
 	tst.w pkg.Context.Relocatable(a2)
@@ -89,15 +89,32 @@ fill
 	cmp.l d6, d1
 	bhi.w bad
 pad
-	sub.l pkg.Context.Pc(a2), d1
-	and.l d1, d6
+	move.l d1, d4
+	ori.w #moduleImage.FILL_PRESENT, d5
+	move.l d6, d1
+	addq.l #1, d1
+	moveq #0, d0
+	bra.w emitAlignment
+operand
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #dataabi.PRVM_TOKEN_KIND_COMMA, (a0)+
+	beq.w alignmentScalar
+bad
+	moveq #1, d0
+	rts
+	.bend  ; filledAlignment
+
+; D0=count,D5.B=fill,A2=Context. D0/CCR=status. Clobbers D1/D6/A0.
+emitPaddingBytes	.block
+	tst.l d0
 	beq.w good
-	move.l d6, d0
 	suba.l a0, a0
 	tst.b d5
 	beq.w emitBytes
 	cmpi.w #1, pkg.Context.Pass(a2)
 	beq.w emitBytes
+	move.l d0, d6
 	; Bound temporary storage even for large page boundaries.
 	suba.w #64, sp
 	movea.l sp, a0
@@ -123,17 +140,10 @@ restore
 good
 	moveq #0, d0
 	rts
-operand
-	cmpa.l a1, a0
-	bhs.w bad
-	cmpi.b #dataabi.PRVM_TOKEN_KIND_COMMA, (a0)+
-	beq.w alignmentScalar
-bad
-	moveq #1, d0
-	rts
-	.bend  ; filledAlignment
+	.bend  ; emitPaddingBytes
 
-; D0=padding,D1=alignment,A2=Context. D0/CCR=status; others preserved.
+; D0=list reservation,D1=boundary,D4=offset,D5.W=tagged fill,A2=Context.
+; D0/CCR=status; others preserved. Recompute at the current section PC.
 ; Alignment consumers receive the constraint even when the original PC already
 ; satisfies it. Its original padding advances assembly but is not payload/extent
 ; reported a second time to that consumer. Normal output remains unchanged.
@@ -141,9 +151,22 @@ emitAlignment	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l d0, d7
 	move.l d1, d6
+	move.l d1, d2
+	move.l pkg.Context.Pc(a2), d1
+	moveq #0, d3
+	jsr moduleGeometry.place
+	bne.w done
+	sub.l pkg.Context.Pc(a2), d1
+	tst.l d7
+	beq.w capture
+	moveq #listing.RESERVE, d0
+	bsr.w listNumeric
+	bne.w done
+capture
+	move.l d1, d7
 	movea.l Session+session.State.Frame, a5
-	move.l Frame.Emitted(a5), d4
-	move.l Frame.CaptureReserved(a5), d5
+	movea.l Frame.Emitted(a5), a3
+	movea.l Frame.CaptureReserved(a5), a4
 	movea.l Frame.Aligned(a5), a1
 	cmpa.w #0, a1
 	beq.w padding
@@ -162,6 +185,11 @@ suppress
 	clr.l Frame.CaptureReserved(a5)
 padding
 	move.l d7, d0
+	tst.w d5
+	beq.w gap
+	bsr.w emitPaddingBytes
+	bra.w restore
+gap
 	lea SectionState, a0
 	cmpi.w #sections.KIND_BSS, sections.State.ActiveKind(a0)
 	bne.w initialized
@@ -171,8 +199,8 @@ padding
 initialized
 	bsr.w emitGap
 restore
-	move.l d4, Frame.Emitted(a5)
-	move.l d5, Frame.CaptureReserved(a5)
+	move.l a3, Frame.Emitted(a5)
+	move.l a4, Frame.CaptureReserved(a5)
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -275,17 +303,15 @@ selected
 	tst.w SectionState+sections.State.FlatRequested
 	beq.w advance
 retained
+	; D4/D5 retain section and owner across this boundary.
+	movem.l d4-d5, -(sp)
 	move.l moduleImage.Block.Alignment(a4), d1
-	move.l d1, d0
-	subq.l #1, d0
-	move.l d0, d3
-	add.l pkg.Context.Pc(a6), d0
-	bcs.w bad
-	not.l d3
-	and.l d3, d0
-	sub.l pkg.Context.Pc(a6), d0
+	move.l moduleImage.Block.AlignmentOffset(a4), d4
+	move.w moduleImage.Block.Fill(a4), d5
 	movea.l a6, a2
+	moveq #0, d0
 	bsr.w emitAlignment
+	movem.l (sp)+, d4-d5
 	bne.w bad
 	movea.l a5, a0
 	move.l d7, d1

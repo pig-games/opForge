@@ -36,7 +36,7 @@ pub fn fragment(
     mut patch: impl FnMut(Patch) -> Result<Vec<u8>, Error>,
 ) -> Result<Vec<u8>, Error> {
     let block = image.block(id).ok_or_else(|| invalid("fragment absent"))?;
-    if !placement.value.is_multiple_of(block.alignment) {
+    if placement.value % block.alignment != block.alignment_offset {
         return Err(invalid("fragment placement violates alignment"));
     }
     placement

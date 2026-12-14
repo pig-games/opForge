@@ -445,8 +445,10 @@ section	.block
 	move.l d4, d1
 	jsr image.descriptorValidated
 	bne.w done
-	move.l image.Block.Kind(a1), d2
-	move.l image.Block.Section(a1), d4
+	moveq #0, d2
+	move.b image.Block.Kind(a1), d2
+	moveq #0, d4
+	move.b image.Block.Section(a1), d4
 	cmp.l image.Header.SectionCount(a0), d4
 	bhs.w bad
 	move.l d4, d1

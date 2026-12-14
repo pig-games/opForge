@@ -32,13 +32,19 @@ Reset	.long ?  ; exact package CPU reset admitted by the private compiler
 	.endstruct
 HEADER_BYTES = Header.Reset+4
 MAGIC = $4f464d49; OFMI: integrity tag, not executor version dispatch
+; Fragment section slots (0..31) and kinds fit in bytes. Keep the 32-byte
+; row and use an explicit tag so zero fill is distinct from a gap.
+FILL_PRESENT = $100
+FRAGMENT_LAYOUT = $414c4e31; ALN1, included in the incremental invariant
 Block	.struct
 Id	.long ?
 Offset	.long ?
 Bytes	.long ?  ; initialized payload only
 Owner	.long ?  ; whole lexical block; zero is unconditional module content
-Section	.long ?  ; numeric section identity, independent of target CPU
-Kind	.long ?
+AlignmentOffset	.long ?
+Fill	.word ?  ; zero for a gap, FILL_PRESENT plus one byte otherwise
+Section	.byte ?
+Kind	.byte ?
 Alignment	.long ?  ; placement constraint, never frozen payload padding
 Extent	.long ?  ; allocation extent; BSS has no initialized payload
 	.endstruct
@@ -48,8 +54,10 @@ Id	.long ?
 Data	.long ?
 Bytes	.long ?
 Owner	.long ?
-Section	.long ?
-Kind	.long ?
+AlignmentOffset	.long ?
+Fill	.word ?  ; zero for a gap, FILL_PRESENT plus one byte otherwise
+Section	.byte ?
+Kind	.byte ?
 Alignment	.long ?
 Extent	.long ?
 	.endstruct
@@ -180,12 +188,14 @@ checkBlock
 	bne.w bad
 	tst.l Frame.SectionCount(a6)
 	beq.w declarationReady
-	move.l Input.Section(a2), d0
+	moveq #0, d0
+	move.b Input.Section(a2), d0
 	cmp.l Frame.SectionCount(a6), d0
 	bhs.w bad
 	mulu.l #SECTION_BYTES, d0
 	movea.l Frame.Sections(a6), a0
-	move.l Input.Kind(a2), d1
+	moveq #0, d1
+	move.b Input.Kind(a2), d1
 	adda.l d0, a0
 	cmp.l Section.Kind(a0), d1
 	bne.w bad
@@ -366,8 +376,10 @@ writeBlock
 	move.l d1, Block.Offset(a3)
 	move.l Input.Bytes(a2), Block.Bytes(a3)
 	move.l Input.Owner(a2), Block.Owner(a3)
-	move.l Input.Section(a2), Block.Section(a3)
-	move.l Input.Kind(a2), Block.Kind(a3)
+	move.l Input.AlignmentOffset(a2), Block.AlignmentOffset(a3)
+	move.w Input.Fill(a2), Block.Fill(a3)
+	move.b Input.Section(a2), Block.Section(a3)
+	move.b Input.Kind(a2), Block.Kind(a3)
 	move.l Input.Alignment(a2), Block.Alignment(a3)
 	move.l Input.Extent(a2), Block.Extent(a3)
 	movea.l Input.Data(a2), a0
@@ -488,12 +500,14 @@ nextBlock
 	bne.w bad
 	tst.l Header.SectionCount(a6)
 	beq.w declarationReady
-	move.l Block.Section(a2), d0
+	moveq #0, d0
+	move.b Block.Section(a2), d0
 	cmp.l Header.SectionCount(a6), d0
 	bhs.w bad
 	mulu.l #SECTION_BYTES, d0
 	lea HEADER_BYTES(a6), a0
-	move.l Block.Kind(a2), d1
+	moveq #0, d1
+	move.b Block.Kind(a2), d1
 	adda.l d0, a0
 	cmp.l Section.Kind(a0), d1
 	bne.w bad
@@ -796,6 +810,7 @@ linkValidated	.block
 	move.l Block.Alignment(a1), d2
 	subq.l #1, d2
 	and.l d0, d2
+	cmp.l Block.AlignmentOffset(a1), d2
 	bne.w bad
 	add.l Block.Extent(a1), d0
 	bcs.w bad
@@ -1112,31 +1127,45 @@ done
 ; A2=input/serialized row. Their numeric geometry shares explicit offsets.
 ; D0/CCR=status; D1-D2 clobbered. No pointers or payload bytes are read.
 checkInputGeometry	.block
-	move.l Input.Kind(a2), d0
+	moveq #0, d0
+	move.b Input.Kind(a2), d0
 	move.l Input.Alignment(a2), d1
 	move.l Input.Extent(a2), d2
 	bra.w checkGeometry
 	.bend  ; checkInputGeometry
 checkBlockGeometry	.block
-	move.l Block.Kind(a2), d0
+	moveq #0, d0
+	move.b Block.Kind(a2), d0
 	move.l Block.Alignment(a2), d1
 	move.l Block.Extent(a2), d2
 	bra.w checkGeometry
 	.bend  ; checkBlockGeometry
-; Both row layouts intentionally share Bytes, Kind, Alignment and Extent.
+; Both row layouts intentionally share the same geometry fields.
 checkGeometry	.block
 	cmpi.l #KIND_CODE, d0
 	blo.w bad
 	cmpi.l #KIND_BSS, d0
 	bhi.w bad
-	tst.l d1
-	beq.w bad
+	cmp.l Input.AlignmentOffset(a2), d1
+	bls.w bad
 	move.l d1, -(sp)
 	subq.l #1, d1
 	and.l (sp)+, d1
 	bne.w bad
+	move.w Input.Fill(a2), d1
+	beq.w gap
+	lsr.w #8, d1
+	cmpi.w #1, d1
+	bne.w bad
+	cmpi.l #KIND_BSS, d0
+	beq.w bad
+	bra.w initialized
+gap
+	tst.l Input.AlignmentOffset(a2)
+	bne.w bad
 	cmpi.l #KIND_BSS, d0
 	beq.w bss
+initialized
 	cmp.l Input.Bytes(a2), d2
 	bne.w bad
 	bra.w good

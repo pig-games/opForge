@@ -13,7 +13,7 @@ dc.w	-	DC.W requires checked word values and an even address. Check -devpac alig
 dc.l	-	DC.L requires checked long values and an even address. Check -devpac alignment
 even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
 cnop	-	CNOP requires no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
-section	-	SECTION and Chip memory semantics require manual migration
+section	-	SECTION requires name,CODE|DATA|BSS with optional _C or _F and a checked compat.mot statement. Review section boundaries and memory before migration
 chip	-	SECTION and Chip memory semantics require manual migration
 bss	-	DS storage and BSS semantics require manual migration
 xdef	-	XDEF requires distinct comma-separated plain export names and no label. Check object output when migrating

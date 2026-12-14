@@ -269,11 +269,13 @@ fn asm_expand_statement_invocation(
 ) -> Result<Option<Vec<String>>, AsmMacroError> {
     record_preprocess_runtime_trace(line_num, "preprocess.statement_invocation");
     let defs = processor.statement_defs();
-    let Some(invocation) = select_statement(code, line_num, &defs)? else {
+    let validator = processor.statement_validator();
+    let spelling = validator.and_then(|v| (v.match_spelling)(code, &defs));
+    let Some(invocation) = select_statement(spelling.as_deref().unwrap_or(code), line_num, &defs)?
+    else {
         return Ok(None);
     };
     let definition = &defs[invocation.definition];
-    let validator = processor.statement_validator();
     let error =
         |message| MacroError::new(message, Some(line_num), Some(invocation.keyword.start + 1));
     if definition
@@ -296,12 +298,8 @@ fn asm_expand_statement_invocation(
     let (expanded, mut origins) =
         substitute_statement(definition, invocation, processor.next_invocation())?;
     if definition.reviewed_library() && definition.required_syntax().is_some() {
-        for (index, row) in expanded.iter().enumerate() {
-            if opcore::preprocess::caller_path_wrapper(row).is_some() {
-                if let Some(origin) = origins.to_mut().get_mut(index) {
-                    origin.allow_include_fallback = true;
-                }
-            }
+        for origin in origins.to_mut() {
+            origin.reviewed_statement = true;
         }
     }
     let nested =

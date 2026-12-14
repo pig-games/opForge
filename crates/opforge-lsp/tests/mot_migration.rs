@@ -470,6 +470,37 @@ fn preview_live_statement_calls_and_reassemble_edits() {
 }
 
 #[test]
+fn preview_section_keeps_switching_in_the_selected_profile() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("main.s");
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let original = ".syntax mot\n.module main\n.use compat.mot (SECTION as Switch)\n.region ram,0,$ff\n Switch gfx,DaTa ; pixels\n .byte $23,0\n Switch text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram\n.output \"result.bin\",format=bin,sections=gfx,text\n.endmodule\n";
+    fs::write(&main, original).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    open(&mut client, &uri, original);
+    let mut request = expansion_request(&mut client, &uri, 4);
+    request["range"] = json!({"start":{"line":4,"character":0},"end":{"line":5,"character":0}});
+    request["verifyBinary"] = json!(true);
+    let preview = client.request(PREVIEW, request);
+    assert_eq!(
+        preview["after"],
+        original.replace(
+            "Switch gfx,DaTa",
+            ".section gfx,kind=data,memory=any,autoclose"
+        ),
+        "{preview}"
+    );
+    assert_eq!(
+        preview["binaryComparison"],
+        json!({"equal":true,"bytes":4}),
+        "{preview}"
+    );
+    client.shutdown();
+    assert!(!scratch.0.join("result.bin").exists());
+}
+
+#[test]
 fn preview_requires_active_reviewed_definition_and_valid_call() {
     let scratch = Scratch::new();
     let main = scratch.0.join("main.s");

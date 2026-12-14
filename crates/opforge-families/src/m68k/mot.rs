@@ -63,6 +63,49 @@ fn linkage_names(operand: &str) -> bool {
     })
 }
 
+fn section_spec(operand: &str) -> bool {
+    let Some((name, flags)) = operand.split_once(',') else {
+        return false;
+    };
+    let flags = flags.to_ascii_lowercase();
+    let kind = match flags.split_once('_') {
+        Some((kind, "c" | "f")) => kind,
+        None => &flags,
+        _ => return false,
+    };
+    plain_label(name) && matches!(kind, "code" | "data" | "bss")
+}
+
+/// Fold only the flag literal of a reviewed statement, including aliases.
+/// The matcher must retain the original spelling of the section name.
+pub(super) fn match_spelling(
+    code: &str,
+    defs: &[opcore::macro_processor::NativeStatementExport],
+) -> Option<String> {
+    let (prefix, flags) = code.split_once(',')?;
+    // Only the compact literal can match, never a list or quoted operand.
+    let flags = flags.split([' ', '\t', ';']).next()?;
+    if !(3..=6).contains(&flags.len()) || !flags.bytes().any(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    let head = statement_head(code);
+    if head.labelled
+        || head.start == 0
+        || !section_spec(head.operand)
+        || !defs.iter().any(|def| {
+            def.reviewed_library()
+                && def.declared_keyword().eq_ignore_ascii_case("section")
+                && def.keyword().eq_ignore_ascii_case(head.token)
+        })
+    {
+        return None;
+    }
+    let mut matched = code.to_owned();
+    let start = prefix.len() + 1;
+    matched[start..start + flags.len()].make_ascii_lowercase();
+    Some(matched)
+}
+
 /// Check both the spelling seen by the caller and the exported name. A renamed
 /// or qualified import must not hide a label or broaden the operand grammar.
 pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
@@ -89,13 +132,18 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         .then_some(())
         .ok_or("Use the checked compat.mot MOVE alias with D0..D7, A0..A7");
     }
-    if matches!(declared.as_str(), "xdef" | "xref") {
+    if matches!(declared.as_str(), "xdef" | "xref" | "section") {
+        let valid = if declared == "section" {
+            section_spec(operand)
+        } else {
+            linkage_names(operand)
+        };
         return (call.profile_bound
             && call.reviewed_library
             && !call.labelled
             && call.keyword.start != 0
             && tail.starts_with([' ', '\t'])
-            && linkage_names(operand)
+            && valid
             && !super::mot_source::instruction(&visible))
         .then_some(())
         .ok_or(RULES[declared.as_str()].1);
@@ -328,7 +376,7 @@ pub(super) fn implicit_statement<'a>(
     (is_data(&key)
         || matches!(
             key.as_str(),
-            "include" | "incbin" | "even" | "cnop" | "xdef" | "xref"
+            "include" | "incbin" | "even" | "cnop" | "xdef" | "xref" | "section"
         )
         || super::mot_helpers::field_op(&key)
         || address_move(token, operand).is_some()
@@ -408,6 +456,9 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         "dc.b" if valid_bytes(operand) => SourceHandling::AsWritten,
         "even" if !labelled && operand.is_empty() => SourceHandling::AsWritten,
         "xdef" | "xref" if !labelled && linkage_names(operand) => {
+            return Err(SourceIssue::RequiresStatement(reason));
+        }
+        "section" if !labelled && section_spec(operand) => {
             return Err(SourceIssue::RequiresStatement(reason));
         }
         "cnop" if !labelled && matches!(operand, "0,2" | "0,4") => {

@@ -165,6 +165,8 @@ Extra	.byte 1, 4, "endc", 2, 4, "bptr", 3, 6, "struct", 0
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,
 ; spelling construction and alignment remain in the reviewed statements.
 helperOperands	.block
+	cmpi.l #SECTION_OP, d5
+	beq.w sectionOperands
 	cmpi.l #SDK_EXPORT, d5
 	blo.w standard
 exportName
@@ -246,6 +248,39 @@ branch
 done
 	rts
 	.bend  ; helperOperands
+
+; Reject whitespace around the comma and extra fields even under aliases.
+; The reviewed statement literals select the section kind and memory class.
+sectionOperands	.block
+	bsr.w identifier
+	bne.w reject
+	cmpa.l a3, a2
+	bhs.w reject
+	cmpi.b #',', (a2)+
+	bne.w reject
+	bsr.w identifier
+	bne.w reject
+	movea.l a1, a0
+	cmpi.l #5, d0
+	blo.w kind
+	cmpi.b #'_', -2(a2)
+	bne.w reject
+	move.b -1(a2), d1
+	ori.b #32, d1
+	cmpi.b #'c', d1
+	beq.w suffix
+	cmpi.b #'f', d1
+	bne.w reject
+suffix
+	subq.l #2, d0
+kind
+	lea Kinds(pc), a1
+	bsr.w findByTable
+	beq.w reject
+	bra.w endOfCall
+Kinds	.byte 1, 4, "code", 1, 4, "data", 1, 3, "bss", 0
+	.align 2
+	.bend  ; sectionOperands
 
 ; A2/A3=operand cursor/end. Consume one identifier, return A1/D0=span;
 ; CCR Z for success. D1 scratch.

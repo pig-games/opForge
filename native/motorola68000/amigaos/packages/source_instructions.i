@@ -32,6 +32,7 @@ OP_MOVEM = 9
 OP_OTHER = 10
 OP_USE = 11
 OP_DECLARATION = 12
+OP_STATEMENT = 13
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
@@ -122,6 +123,17 @@ operation
 	tst.l d5
 	beq.w finish
 operands
+	cmpi.l #OP_STATEMENT, d5
+	bne.w import
+	; An exact provider literal could otherwise hide a conflicting local
+	; overload before the selected definition reaches validation.
+	bsr.w nextWord
+	beq.w finish
+	jsr profileImport.find
+	cmpi.l #profileImport.SECTION_OP, d0
+	beq.w failedLabel
+	bra.w finish
+import
 	cmpi.l #OP_USE, d5
 	bne.w ordinary
 	bsr.w checkInsnAliases
@@ -227,6 +239,7 @@ done
 	rts
 	.bend  ; operationKind
 Operations	.byte OP_USE, 4, ".use"
+	.byte OP_STATEMENT, 10, ".statement"
 	.byte OP_DECLARATION, 3, "equ", OP_DECLARATION, 3, "set"
 	.byte OP_DECLARATION, 5, "macro"
 	.byte OP_DATA, 4, "dc.b", OP_DATA, 4, "dc.w", OP_DATA, 4, "dc.l"

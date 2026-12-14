@@ -18,7 +18,7 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
     source: include_str!("../../../../support/compat/mot.i"),
     statements: &[
         "INCLUDE", "INCBIN", "EVEN", "CNOP", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L",
-        "DS.B", "DS.W", "DS.L",
+        "DS.B", "DS.W", "DS.L", "SECTION",
     ],
 };
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";
@@ -77,6 +77,7 @@ impl FamilyModule for Motorola68000FamilyModule {
                 translator: super::mot_source::translator,
                 validator: opcore::macro_processor::StatementValidator {
                     syntax,
+                    match_spelling: super::mot::match_spelling,
                     check: super::mot::validate_statement,
                 },
             }),

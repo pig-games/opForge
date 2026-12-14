@@ -199,9 +199,6 @@ impl File {
     fn ordinary(&mut self, code: &str) -> Result<Option<String>, &'static str> {
         let (head, rest) = fields(code);
         let indented = code.starts_with([' ', '\t']);
-        if indented && head.eq_ignore_ascii_case("section") {
-            return section(rest).map(Some);
-        }
         if indented && head.eq_ignore_ascii_case("include") && rest.starts_with(['\'', '<']) {
             let (keyword, end) = if rest.starts_with('<') {
                 (".include", '>')
@@ -302,22 +299,4 @@ impl File {
             .ok_or("Dot-local label needs a preceding global label in the same file")?;
         Ok(format!("__mot_local_{}_{owner}_{name}", owner.len()))
     }
-}
-
-fn section(spec: &str) -> Result<String, &'static str> {
-    const ERROR: &str = "SECTION requires name,CODE|DATA|BSS with optional _C or _F";
-    let (name, flags) = spec.split_once(',').ok_or(ERROR)?;
-    let flags = flags.to_ascii_lowercase();
-    let (kind, memory) = match flags.split_once('_') {
-        Some((kind, "c")) => (kind, "chip"),
-        Some((kind, "f")) => (kind, "fast"),
-        None => (flags.as_str(), "any"),
-        _ => return Err(ERROR),
-    };
-    if !ident(name) || !matches!(kind, "code" | "data" | "bss") {
-        return Err(ERROR);
-    }
-    Ok(format!(
-        " .section {name}, kind={kind}, memory={memory}, autoclose"
-    ))
 }

@@ -336,7 +336,7 @@ _V EQU -78
         probe(
             "quoted",
             &simple.replace("hunk-object", "\"hunk-object\""),
-            data,
+            data.clone(),
         ),
         probe("mixed", body, mixed.clone()),
         probe("mot", &mot, mixed.clone()),
@@ -398,6 +398,47 @@ _V EQU -78
             name,
             &simple.replace("kind=data", &format!("kind=data,{spec}")),
             None,
+        ));
+    }
+    // Each literal overload must produce the Hunk type and memory bits,
+    // with padding in code, zeroes in data and no stored bytes in BSS.
+    for (kind, tag, body, payload) in [
+        ("CoDe", 1001, " nop", Some(0x4e714e71)),
+        ("DaTa", 1002, " .byte $23", Some(0x23000000)),
+        ("BsS", 1003, " .res byte,1", None),
+    ] {
+        for (suffix, flags) in [("", 0), ("_c", 1 << 30), ("_F", 1 << 31)] {
+            let spec = format!("{kind}{suffix}");
+            let mut words = vec![1000, 1, 0x67667800, flags | tag, 1];
+            words.extend(payload);
+            words.push(1010);
+            cases.push(probe(
+                &spec,
+                &automatic
+                    .replace("SECTION gfx,DATA", &format!("SeCtIoN gfx,{spec} ; header"))
+                    .replace(" DC.B $23", body),
+                object(&words),
+            ));
+        }
+    }
+    for (name, header, valid) in [
+        ("alias", " .use compat.mot (SECTION as Switch)\n Switch gfx,DaTa", true),
+        ("qualified", " .use compat.mot as m\n m.SECTION gfx,DATA", true),
+        ("alias-space", " .use compat.mot (SECTION as Switch)\n Switch gfx, DATA", false),
+        ("qualified-label", " .use compat.mot as m\nL: m.SECTION gfx,DATA", false),
+        ("extra-field", " SECTION gfx,DATA,CHIP", false),
+        ("no-kind", " SECTION gfx", false),
+        ("bad-name", " SECTION gfx.foo,DATA", false),
+        ("bad-flag", " SECTION gfx,DATA_X", false),
+        ("column-one", "SECTION gfx,DATA", false),
+        ("labelled", "L: SECTION gfx,DATA", false),
+        ("wrong-op", " .use compat.mot (SECTION as XDEF)\n XDEF gfx,DATA", false),
+        ("shadow", ".statement SECTION ident:n \",\" ident:k\n .section .n,kind=data,autoclose\n.endstatement\n SECTION gfx,DATA", false),
+    ] {
+        cases.push(probe(
+            &format!("switch-{name}"),
+            &automatic.replace(" SECTION gfx,DATA", header).replace(" DC.B $23", " .byte $23"),
+            if valid { data.clone() } else { None },
         ));
     }
     let example = include_str!("../../../../tools/fixtures/mot/sections.s");

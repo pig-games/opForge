@@ -157,6 +157,9 @@ pub struct SourceStatement<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct StatementValidator {
     pub syntax: types::source_map::SourceSyntax,
+    /// Optional spelling for literal matching. Preserve byte offsets and captures.
+    /// The selected statement is always checked against the original call.
+    pub match_spelling: fn(&str, &[NativeStatementExport]) -> Option<String>,
     pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
 }
 

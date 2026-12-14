@@ -152,6 +152,7 @@ processing. Switching back to `.cpu 68000` makes it available again.
 |---|---|
 | `    INCLUDE "palette.i"` | Checks the path and expands the bundled `compat.mot` statement. The child reads its own syntax header. |
 | `color: DC.B $12` | Checks the operand and emits a byte through the bundled data statement. A migration edit can still suggest `.byte`. |
+| `    SECTION gfx,DATA_C` | The shared `SECTION` statement selects Chip RAM and DATA. The section remains open after the statement returns. |
 | `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
 | `    DC.W $1234` | Checks for an even address and emits a word. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
@@ -171,18 +172,26 @@ The assembler defers statement calls in a nondefault syntax until it knows
 the active CPU. Each family adapter can supply a fallback library and a
 selector for calls in its profile. Explicit bindings and active legacy macros
 take precedence. The assembler loads bundled definitions on demand without
-inserting a `.use` into the caller. The normal statement matcher selects a definition. Before
+inserting a `.use` into the caller. On Desktop the adapter can normalize
+a literal for statement matching while preserving byte offsets and captures.
+For `SECTION` it folds only the kind and suffix. The AmigaOS matcher already
+receives folded identifier tokens. The normal statement matcher selects a
+definition. Before
 substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
 `compat.mot` with its required syntax by module ID, independently of the
-library filename. Before accepting imported file, data, field or instruction helpers, the
+library filename. Before accepting imported file, section, data, field or
+instruction helpers, the
 adapter requires the imported module block to match the supplied source. The check
 survives renaming and qualification. A replacement library cannot remove
 the alignment checks by declaring the same module ID.
 
-The module owns caller-relative includes, padding calculations, address
-checks, data emission, field offsets and selected instruction translations.
+The module owns caller-relative includes, the section kind and memory
+mappings, padding calculations, address checks, data emission, field offsets
+and selected instruction translations. The assembler keeps the active section
+and its closing policy together. This gives explicit closes, include returns
+and module boundaries one consistent view of the current section.
 The family adapter checks spelling, operand ranges, labels and bindings.
 The [shared template processor](../crates/opforge-core/src/macro_processor.rs)
 supplies invocation-local identifiers and iteration over unevaluated names.
@@ -296,8 +305,8 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The [compat.mot module](../support/compat/mot.i) supplies 33 names through
-37 ordinary `.statement` definitions. On Desktop the checked standard forms
+The [compat.mot module](../support/compat/mot.i) supplies 34 names through
+46 ordinary `.statement` definitions. On Desktop the checked standard forms
 are available automatically while a 68000-family CPU and `mot` are both
 active. Neither `.use` nor a module search path is needed for these calls.
 A converted `.syntax opforge` child does not inherit these defaults.
@@ -327,6 +336,7 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
+| `SECTION gfx,DATA_C` | `.section gfx,kind=data,memory=chip,autoclose` | Indent the call. Use a plain name and a [supported kind](#explicit-section-placement) with no spaces around the comma. |
 | `XDEF _First,_Next` | One `.export` per name | Unqualified labels. Preserve exact case and select Hunk object output. |
 | `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Local double-quoted path. No offsets or slices. |
 | `XREF _Left,_Right` | One `.extern` per name with `allow_absolute` | Unqualified names. Requires [object output](opForge-reference-manual.md#standalone-hunk-objects). |
@@ -587,9 +597,26 @@ This emits `2a 2a`. The supported forms have these limits.
 
 ### Explicit section placement
 
-`SECTION name,CODE`, `DATA` or `BSS` selects the matching section kind.
-The suffixes `_C` and `_F` request Chip or Fast RAM. Omit the suffix
-for any memory. On both editions the next active Motorola `SECTION` closes
+Both editions use the same nine `SECTION` overloads in
+[`mot.i`](../support/compat/mot.i). Choose `CODE`, `DATA` or `BSS`.
+Append `_C` for Chip RAM or `_F` for Fast RAM. Omit the suffix for any
+memory. For example, `SECTION gfx,DaTa_c` selects this definition.
+
+```asm
+    .statement SECTION ident:part "," "data_c"
+        .section .part,kind=data,memory=chip,autoclose
+    .endstatement
+```
+
+The 68000 adapter checks the original call, including renamed and
+qualified imports. Indent it, omit labels and use a plain identifier
+followed immediately by a comma and the kind. The adapter accepts mixed
+case in the kind and suffix. It rejects extra fields, unknown flags
+and attempts to substitute an unchecked definition.
+
+The assembler tracks the active section across statement expansions.
+The `autoclose` option is available to an active source profile and its
+checked statements. The next active Motorola `SECTION` closes
 the previous one. The final section closes at the end of the module or
 root source. Returning from an include restores the caller's syntax and
 leaves the selected section active. Reopening a section appends to it.
@@ -856,8 +883,16 @@ The preview requires a file-backed document that checks successfully
 as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
-The expansion preview covers the original include, data, storage and
-padding helpers. The SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
+The expansion preview covers the include, data, storage, padding and
+`SECTION` helpers. Expanding `SECTION` keeps `autoclose` so the next
+Motorola call can still switch sections. Before changing the file to
+`.syntax opforge`, remove `autoclose` and insert explicit `.endsection`
+directives at the actual boundaries, including any in other files.
+Keep conditional switches as Motorola calls if their guards can change.
+Desktop processes dotted `.section` and `.endsection` as scope boundaries
+even in an inactive branch. An inactive Motorola call never expands.
+
+The SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded
@@ -1219,7 +1254,7 @@ each individual replacement and with all four guest objects together.
 | `ApolloTakeOver.s` | 252 | 64 | `$54` |
 
 The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
-check 48 implicit CODE cases and 32 named section cases against
+check 48 implicit CODE cases and 53 named section cases against
 hand-derived records and expected rejections. To run both suites, use
 
 ```sh

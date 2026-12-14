@@ -24,7 +24,6 @@ C_IFNC = 11
 C_EQU = 12
 C_SET = 13
 C_CPU = 14
-C_SECTION = 15
 ControlNames
 	.byte C_IF, 2, "if"
 	.byte C_EQ, 4, "ifeq"
@@ -41,15 +40,6 @@ ControlNames
 	.byte C_EQU, 3, "equ"
 	.byte C_SET, 3, "set"
 	.byte C_CPU, 4, ".cpu"
-	.byte C_SECTION, 7, "section"
-	.byte 0
-SectionText	.byte " .section ", 0
-KindText	.byte ",kind=", 0
-SwitchText	.byte ",autoclose", 0
-AnyText	.byte ",memory=any", 0
-ChipText	.byte ",memory=chip", 0
-FastText	.byte ",memory=fast", 0
-Kinds	.byte 1, 4, "code", 2, 4, "data", 3, 3, "bss"
 	.byte 0
 IfText	.byte " .if ", 0
 EqText	.byte ") == 0", 0
@@ -96,8 +86,6 @@ conditionLine	.block
 control
 	cmpa.l d6, a0
 	beq.w bad
-	cmpi.l #C_SECTION, d5
-	beq.w sectionHeader
 	cmpi.l #C_EQU, d5
 	bhs.w bad
 	bra.w translate
@@ -112,66 +100,8 @@ second
 	beq.w good
 	cmpi.l #C_CPU, d5
 	beq.w good
-	cmpi.l #C_SECTION, d5
-	beq.w bad
 	cmpi.l #C_EQU, d5
 	blo.w bad
-	bra.w translate
-sectionHeader
-	; Translate only the documented suffixes. The shared section owner
-	; owns active switches, including conditionals and includes.
-	cmpi.l #34, d7
-	blt.w bad
-	bsr.w skip
-	lea SectionText(pc), a0
-	bsr.w controlText
-	bsr.w controlName
-	bne.w bad
-	cmpa.l a3, a2
-	bhs.w bad
-	cmpi.b #',', (a2)+
-	bne.w bad
-	cmpa.l a3, a2
-	bhs.w bad
-	cmpi.b #' ', (a2)
-	bls.w bad
-	bsr.w nextWord
-	beq.w bad
-	move.l d0, d6
-	moveq #0, d5
-	cmpi.l #5, d6
-	blo.w sectionKind
-	cmpi.b #'_', -2(a2)
-	bne.w bad
-	move.b -1(a2), d5
-	ori.b #32, d5
-	subq.l #2, d6
-	move.l d6, d0
-sectionKind
-	lea Kinds(pc), a1
-	bsr.w findByTable
-	beq.w bad
-	lea KindText(pc), a0
-	bsr.w controlText
-kind
-	move.b (a1)+, (a6)+
-	subq.l #1, d6
-	bne.w kind
-	lea AnyText(pc), a0
-	tst.b d5
-	beq.w memory
-	lea ChipText(pc), a0
-	cmpi.b #'c', d5
-	beq.w memory
-	lea FastText(pc), a0
-	cmpi.b #'f', d5
-	bne.w bad
-memory
-	bsr.w controlText
-	lea SwitchText(pc), a0
-	bsr.w controlText
-	moveq #0, d5
-	bra.w finish
 translate
 	; No translation emits more than the input plus the .if (...) == 0
 	; wrapper. Reserve that fixed margin before writing any operand.

@@ -8,6 +8,7 @@
 	.use opforge.platform.digest as digest
 	.pub
 MODULE_BYTES = 10
+SECTION_OP = 23
 	.priv
 RESERVED_OP = 12
 SDK_FIELD = 13
@@ -74,7 +75,7 @@ ModuleName	.byte "compat.mot", 0
 ; other exported helpers require an authored selection.
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
-	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF,XREF"
+	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF,XREF,SECTION"
 IMPORT_NAMES_BYTES = $-ImportNames
 	.byte ")"
 ImportEnd
@@ -200,7 +201,7 @@ Rules
 ; Reserved spellings cannot serve as aliases for different operations.
 	.byte RESERVED_OP, 2, "ds"
 	.byte RESERVED_OP, 3, "dcb"
-	.byte RESERVED_OP, 7, "section"
+	.byte SECTION_OP, 7, "section"
 	.byte RESERVED_OP, 4, "chip"
 	.byte RESERVED_OP, 3, "bss"
 	.byte SDK_EXPORT, 4, "xdef"

@@ -459,7 +459,7 @@ impl AsmLine<'_> {
             return Err("INCLUDE requires a nonempty filename without NUL".into());
         }
         let fallback = origin.is_caller_relative()
-            && origin.allow_include_fallback
+            && origin.reviewed_statement
             && !reader.is_file(&context.base_dir.join(target));
         let candidates: Vec<_> = if origin.is_caller_relative() && !fallback {
             vec![context.base_dir.join(target)]

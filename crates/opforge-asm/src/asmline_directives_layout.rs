@@ -228,10 +228,16 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         };
-        // Only a selected family adapter can request switching semantics.
+        // A selected adapter or its checked provider can request switching.
         let switch = matches!(operands.last(), Some(Expr::Identifier(s, _)) if s.eq_ignore_ascii_case("autoclose"))
             && operands.len() > 1
-            && self.source_adapter(self.current_line_num).is_some();
+            && (self.source_adapter(self.current_line_num).is_some()
+                || self.source_resources().is_some_and(|resources| {
+                    resources
+                        .borrow()
+                        .origin(self.current_line_num)
+                        .is_some_and(|origin| origin.reviewed_statement)
+                }));
         if (switch && self.in_section() && !self.layout.auto_close_section)
             || (!switch && self.layout.auto_close_section)
         {

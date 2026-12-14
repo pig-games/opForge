@@ -28,7 +28,8 @@ For a mixed source build on AmigaOS, use `--syntax mot` with a 68000-family
 CPU and put [`mot.i`](support/compat/mot.i) beside the entry file or in a
 module directory selected by `-M`. The [native subset](documentation/motorola-source-migration.md#native-subset)
 includes data, alignment and caller-relative file statements. On both
-editions, Motorola `SECTION` switches sections automatically. `DS.B/W/L`
+editions, nine `SECTION` statements in `mot.i` select the section kind and
+memory class. The assembler switches sections automatically. `DS.B/W/L`
 reserves space in BSS and emits zeros elsewhere. See the [three-section
 example](tools/fixtures/mot/sections.s).
 

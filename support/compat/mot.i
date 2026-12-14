@@ -16,6 +16,43 @@
         .endfor
     .endstatement
 
+    ; The adapter checks the compact header. The section owner handles switches.
+    .statement SECTION ident:part "," "code"
+        .section .part,kind=code,memory=any,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "code_c"
+        .section .part,kind=code,memory=chip,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "code_f"
+        .section .part,kind=code,memory=fast,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "data"
+        .section .part,kind=data,memory=any,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "data_c"
+        .section .part,kind=data,memory=chip,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "data_f"
+        .section .part,kind=data,memory=fast,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "bss"
+        .section .part,kind=bss,memory=any,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "bss_c"
+        .section .part,kind=bss,memory=chip,autoclose
+    .endstatement
+
+    .statement SECTION ident:part "," "bss_f"
+        .section .part,kind=bss,memory=fast,autoclose
+    .endstatement
+
     .statement INCLUDE str:path
         .include .callerpath(".path")
     .endstatement

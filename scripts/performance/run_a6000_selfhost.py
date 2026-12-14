@@ -51,6 +51,9 @@ BUILTIN_SPLIT_NAME_OFFSET = 174
 BUILTIN_LEN_NAME_OFFSET = 192
 BRANCH_PLAN_OFFSET = 204
 BRANCH_PLAN_BYTES_OFFSET = 208
+# Mirrors packed_branch_program in opforge-package, including guard/endguard.
+BRANCH_EXPRESSION_FLAGS = (1, 1, 0, 0, 1, 1, 0, 0, 1, 0)
+BRANCH_PLAN_BYTES = 2 + 4 * len(BRANCH_EXPRESSION_FLAGS) + 2
 TEXT_PLAN_OFFSET = 212
 TEXT_PLAN_BYTES_OFFSET = 216
 TEXT_PLAN_BYTES = 34
@@ -431,17 +434,16 @@ def load_bundle(bundle):
         package[BRANCH_PLAN_BYTES_OFFSET:BRANCH_PLAN_BYTES_OFFSET + 4], "big"
     )
     if (branch_offset < PACKAGE_HEADER_BYTES or branch_offset % 2
-            or branch_size != 36 or branch_offset + branch_size > runtime_bytes):
+            or branch_size != BRANCH_PLAN_BYTES or branch_offset + branch_size > runtime_bytes):
         raise ValueError("Invalid branch-plan program region")
     branch = package[branch_offset:branch_offset + branch_size]
     name_count = int.from_bytes(package[62:64], "big")
-    if branch[:2] != b"\x9a\x08" or branch[34:] != b"\x83\0":
+    if branch[:2] != bytes((0x9A, len(BRANCH_EXPRESSION_FLAGS))) or branch[-2:] != b"\x83\0":
         raise ValueError("Invalid branch-plan program")
-    expression_flags = (1, 1, 0, 0, 1, 1, 0, 0)
-    for index in range(8):
+    for index, flag in enumerate(BRANCH_EXPRESSION_FLAGS):
         row = branch[2 + index * 4:6 + index * 4]
         if (int.from_bytes(row[:2], "big") >= name_count
-                or row[2] != index + 1 or row[3] != expression_flags[index]):
+                or row[2] != index + 1 or row[3] != flag):
             raise ValueError("Invalid branch-plan program")
     text_offset = int.from_bytes(
         package[TEXT_PLAN_OFFSET:TEXT_PLAN_OFFSET + 4], "big"

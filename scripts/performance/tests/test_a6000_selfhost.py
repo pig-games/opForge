@@ -364,10 +364,10 @@ class HardwareCompletionTests(unittest.TestCase):
         loop_offset = append_aligned(b"\x99\0\0\0\1\0\0\0\2\0\3\0\3\0\4\x83\0")
         package[196:200] = loop_offset.to_bytes(4, "big")
         package[200:204] = (17).to_bytes(4, "big")
-        branch_plan = bytearray((0x9A, 8))
-        for index in range(8):
+        branch_plan = bytearray((0x9A, 10))
+        for index in range(10):
             branch_plan.extend((index).to_bytes(2, "big"))
-            branch_plan.extend((index + 1, int(index in (0, 1, 4, 5))))
+            branch_plan.extend((index + 1, int(index in (0, 1, 4, 5, 8))))
         branch_plan.extend((0x83, 0))
         branch_offset = append_aligned(branch_plan)
         package[runner.BRANCH_PLAN_OFFSET:runner.BRANCH_PLAN_OFFSET + 4] = branch_offset.to_bytes(4, "big")
@@ -911,6 +911,7 @@ class HardwareCompletionTests(unittest.TestCase):
             (runner.BRANCH_PLAN_OFFSET, 4, 0xFFFFFFFF, "branch-plan program"),
             (runner.BRANCH_PLAN_BYTES_OFFSET, 4, 0, "branch-plan program"),
             (runner.BRANCH_PLAN_BYTES_OFFSET, 4, 20, "branch-plan program"),
+            (runner.BRANCH_PLAN_BYTES_OFFSET, 4, 36, "branch-plan program"),
             (runner.BRANCH_PLAN_BYTES_OFFSET, 4, 0xFFFFFFFF, "branch-plan program"),
             (runner.TEXT_PLAN_OFFSET, 4, 228, "text-plan program"),
             (runner.TEXT_PLAN_OFFSET, 4, 0xFFFFFFFF, "text-plan program"),
@@ -938,7 +939,8 @@ class HardwareCompletionTests(unittest.TestCase):
             ])
             valid_offset = int.from_bytes(self.package()[header_offset:header_offset + 4], "big")
             mutations.append((header_offset, 4, valid_offset + 1, f"{label} program"))
-        for offset, value in ((0, 0xFF), (1, 0xFF), (3, 0xFF), (4, 0xFF), (5, 0xFF), (35, 0xFF)):
+        for offset, value in ((0, 0xFF), (1, 0xFF), (3, 0xFF), (4, 0xFF), (5, 0xFF), (35, 0xFF),
+                              (37, 0), (40, 9), (41, 1), (42, 0), (43, 0xFF)):
             mutations.append((
                 int.from_bytes(self.package()[runner.BRANCH_PLAN_OFFSET:runner.BRANCH_PLAN_OFFSET + 4], "big") + offset,
                 1,

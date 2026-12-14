@@ -98,11 +98,75 @@ InstructionAliases
 	.byte 0
 	.align 2
 
+	.pub
+; A0/D0=physical line. Return D0=code length. A single field name
+; cannot be multiplied. For STRUCT accept only a complete literal size
+; followed by a tab or a double space. Never scan inside arbitrary text.
+fieldEnd	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	move.l d0, d7
+	movea.l a0, a4
+	movea.l a0, a2
+	lea 0(a0, d0.l), a3
+	bsr.w nextWord
+	beq.w retain
+	cmpa.l a4, a0
+	beq.w retain
+	move.l d0, d6
+	bsr.w find
+	cmpi.l #SDK_FIELD, d0
+	beq.w field
+	move.l d6, d0
+	lea Extra(pc), a1
+	bsr.w findByTable
+	beq.w retain
+	cmpi.l #1, d0
+	beq.w comment
+	cmpi.l #2, d0
+	beq.w field
+	bsr.w skip
+	bsr.w identifier
+	bne.w retain
+	bsr.w comma
+	bne.w retain
+	bsr.w literal
+	bne.w retain
+	lea 2(a2), a1
+	cmpa.l a3, a1
+	bhs.w retain
+	cmpi.b #9, (a2)
+	beq.w comment
+	cmpi.w #$2020, (a2)
+	bne.w retain
+	bra.w comment
+field
+	bsr.w skip
+	bsr.w identifier
+	bne.w retain
+comment
+	movea.l a2, a1
+	bsr.w skip
+	cmpa.l a1, a2
+	beq.w retain
+	cmpa.l a3, a2
+	bhs.w retain
+	cmpi.b #'*', (a2)
+	bne.w retain
+	move.l a1, d7
+	sub.l a4, d7
+retain
+	move.l d7, d0
+	movem.l (sp)+, d1-d7/a0-a4
+	rts
+Extra	.byte 1, 4, "endc", 2, 4, "bptr", 3, 6, "struct", 0
+	.align 2
+	.bend  ; fieldEnd
+	.priv
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,
 ; spelling construction and alignment remain in the reviewed statements.
 helperOperands	.block
 	cmpi.l #SDK_EXPORT, d5
-	bne.w standard
+	blo.w standard
 exportName
 	bsr.w identifier
 	bne.w reject

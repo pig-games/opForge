@@ -62,7 +62,7 @@ REQUEST_BYTES = Request.ArchiveBuild+4
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
 Options	.res REQUEST_BYTES
-ExportIds	.res memory.Block.Used+4
+UnitNames	.res memory.Block.Used+4
 UnitPrefix	.res output_io.PATH_BYTES+20
 HunkRelocs	.res memory.Block.Used+4
 HunkDebugRows	.res memory.Block.Used+4
@@ -174,7 +174,7 @@ finish	.block
 	movea.l a0, a6
 	lea State.GeometryNames(a6), a0
 	jsr geometryNames.releaseSnapshot
-	lea State.ExportIds(a6), a0
+	lea State.UnitNames(a6), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	lea State.TextBuffer(a6), a0

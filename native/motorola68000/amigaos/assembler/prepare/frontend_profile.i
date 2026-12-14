@@ -95,6 +95,22 @@ selected
 	adda.l d2, a0
 	jsr translation.callOperands
 	bne.w bad
+	; A selected legacy macro can omit its last actual argument.
+	; The shared statement binder still sees all commas on ordinary calls.
+	cmpi.l #3, d7
+	blo.w head
+	move.l d7, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	lea 0(a3, d0.l), a0
+	cmpi.w #tokens.KIND_COMMA, -writer.TOKEN_BYTES+writer.Token.Kind(a0)
+	bne.w head
+	subq.l #1, d7
+	tst.l Frame.SourceBytes(a5)
+	beq.w head
+	move.l -writer.TOKEN_BYTES+writer.Token.Start(a0), d0
+	subq.l #1, d0
+	move.l d0, CODE_END(a6)
+head
 	move.l d5, d1
 	cmpi.l #TOKEN_CAPACITY, d7
 	bhs.w bad

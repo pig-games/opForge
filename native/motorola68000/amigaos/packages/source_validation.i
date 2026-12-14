@@ -91,19 +91,30 @@ bad
 ; Resolve the selected capsule, independent of the command's initial CPU.
 ; A0=package, D0/CCR=0 for a matching family. Preserves A2-A6/D2-D7.
 family	.block
-	moveq #0, d0
-	move.w package.Header.CpuName(a0), d0
-	jsr names.spelling
-	bne.w bad
-	cmpi.l #6, d1
-	bne.w bare
+	; The validated target key (cpu--dialect) survives dictionary retirement.
+	; Inspect only its CPU component, both at acquisition and at emission.
+	move.l package.Header.TargetOffset(a0), d0
+	lea 0(a0, d0.l), a1
+	moveq #0, d1
+	move.w package.Header.TargetBytes(a0), d1
+	add.l d1, d0
+	bcs.w bad
+	cmp.l package.Header.RuntimeBytes(a0), d0
+	bhi.w bad
+	cmpi.l #8, d1
+	blo.w bad
+	cmpi.b #'6', (a1)
+	beq.w bare
+	cmpi.l #9, d1
+	blo.w bad
 	move.b (a1)+, d0
 	ori.b #32, d0
 	cmpi.b #'m', d0
 	bne.w bad
-	subq.l #1, d1
 bare
-	cmpi.l #5, d1
+	cmpi.b #'-', 5(a1)
+	bne.w bad
+	cmpi.b #'-', 6(a1)
 	bne.w bad
 	cmpi.b #'6', (a1)+
 	bne.w bad

@@ -5966,6 +5966,8 @@ done
 ; @opforge-owner: opforge.assembler.prepare.frontend
 ; @opforge-role: delegation
 requiresLexicalView	.block
+	cmpi.l #scopes.KEY_EXTERN, d0
+	beq.w required
 	cmpi.l #scopes.KEY_EXPORT, d0
 	beq.w required
 	cmpi.l #scopes.KEY_LINKLIB, d0

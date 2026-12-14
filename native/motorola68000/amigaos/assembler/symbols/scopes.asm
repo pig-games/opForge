@@ -110,6 +110,7 @@ KEY_ENDGUARD = 44
 KEY_GUARD = 45
 KEY_ISSET = 46
 KEY_EXPORT = 47
+KEY_EXTERN = 48
 SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
@@ -268,6 +269,7 @@ Words
 	.byte KEY_EXPORT_SECTIONS, 14, "exportsections"
 	.byte KEY_LINKLIB, 7, "linklib"
 	.byte KEY_EXPORT, 6, "export"
+	.byte KEY_EXTERN, 6, "extern"
 	.byte KEY_SEGMENT, 7, "segment"
 	.byte KEY_ENDSEGMENT, 10, "endsegment"
 	.byte KEY_ENDSEGMENT, 4, "ends"

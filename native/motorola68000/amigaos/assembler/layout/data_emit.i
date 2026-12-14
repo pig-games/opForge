@@ -186,7 +186,7 @@ widthReady
 	bne.w bad
 	movea.l DataCall.Cursor(a6), a0
 	movea.l DataCall.End(a6), a1
-	jsr expr.evaluate
+	bsr.w layoutScalar
 	bne.w bad
 	tst.l d2
 	bne.w bad  ; count sizes the current traversal

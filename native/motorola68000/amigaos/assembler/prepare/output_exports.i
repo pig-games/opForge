@@ -1,17 +1,47 @@
 ; @opforge-owner: opforge.assembler.prepare.output_metadata
 ; A0=selected Lexical, A1=owned block, D0=local ID. Keep the requested
 ; external spelling independent of first-use case and module visibility.
-; Rows are [id.w, bytes.w, exact spelling, even pad], sorted as unsigned
-; bytes. Reject duplicates before publication. D0/CCR=status.
+; D1=selection policy. Compare as unsigned bytes, reject duplicates.
 	.pub
-addExport	.block
+addUnitName	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l d0, d7
+	swap d7
+	move.w d1, d7
+	swap d7
 	movea.l a1, a6
 	cmpa.w #0, a0
 	beq.w bad
+	cmpi.l #source.UNIT_ALLOW_ABSOLUTE, d1
+	bne.w single
+	cmpi.l #5, Lexical.TokenCount(a0)
+	bne.w bad
+	movea.l Lexical.Tokens(a0), a1
+	lea 4*source.TOKEN_BYTES(a1), a1
+	cmpi.w #tokens.KIND_COMMA, -source.TOKEN_BYTES+source.Token.Kind(a1)
+	bne.w bad
+	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a1)
+	bne.w bad
+	cmpi.l #14, source.Token.Length(a1)
+	bne.w bad
+	movea.l Lexical.Lexemes(a0), a2
+	adda.l source.Token.Offset(a1), a2
+	lea Policy(pc), a3
+	moveq #13, d2
+policyByte
+	move.b (a2)+, d0
+	cmpi.b #'_', d0
+	beq.w compareByte
+	ori.b #32, d0
+compareByte
+	cmp.b (a3)+, d0
+	bne.w bad
+	dbra d2, policyByte
+	bra.w name
+single
 	cmpi.l #3, Lexical.TokenCount(a0)
 	bne.w bad
+name
 	movea.l Lexical.Tokens(a0), a1
 	lea 2*source.TOKEN_BYTES(a1), a1
 	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a1)
@@ -29,7 +59,7 @@ addExport	.block
 	cmpi.l #255, d6
 	bhi.w bad
 	move.l d6, d5
-	addq.l #5, d5
+	addi.l #source.UnitName.Text+1, d5
 	bclr #0, d5
 	movea.l a6, a0
 	move.l memory.Block.Used(a6), d0
@@ -43,7 +73,7 @@ next
 	beq.w insert
 	cmp.w (a4), d7
 	beq.w bad
-	lea 4(a4), a1
+	lea source.UnitName.Text(a4), a1
 	movea.l a5, a0
 	moveq #0, d3
 	move.w 2(a4), d3
@@ -66,7 +96,7 @@ shorter
 advance
 	moveq #0, d0
 	move.w 2(a4), d0
-	addq.l #5, d0
+	addi.l #source.UnitName.Text+1, d0
 	bclr #0, d0
 	adda.l d0, a4
 	sub.l d0, d4
@@ -84,6 +114,9 @@ save
 	clr.w -2(a4, d5.l)
 	move.w d7, (a4)+
 	move.w d6, (a4)+
+	swap d7
+	move.w d7, (a4)+
+	clr.w (a4)+
 copy
 	move.b (a5)+, (a4)+
 	subq.l #1, d6
@@ -97,5 +130,48 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; addExport
+Policy	.byte "allow_absolute"
+	.bend  ; addUnitName
+
+; A0=declaration token, A1=unit names. A permissive import admits
+; only a subsequent immutable declaration. D1=1 when replacing an import.
+unitDefinition	.block
+	movem.l d2-d3/a1, -(sp)
+	move.l memory.Block.Used(a1), d3
+	movea.l memory.Block.Pointer(a1), a1
+	move.w source.NameToken.Id(a0), d1
+next
+	tst.l d3
+	beq.w good
+	cmp.w source.UnitName.Id(a1), d1
+	beq.w found
+	moveq #0, d2
+	move.w source.UnitName.Length(a1), d2
+	addi.l #source.UnitName.Text+1, d2
+	bclr #0, d2
+	adda.l d2, a1
+	sub.l d2, d3
+	bra.w next
+found
+	tst.w source.UnitName.Mode(a1)
+	beq.w good
+	cmpi.w #source.UNIT_ALLOW_ABSOLUTE, source.UnitName.Mode(a1)
+	bne.w bad
+	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, source.DECLARATION_MARKER(a0)
+	bne.w bad
+	move.w #source.UNIT_ABSOLUTE, source.UnitName.Mode(a1)
+	moveq #1, d1
+	bra.w ready
+good
+	moveq #0, d1
+ready
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2-d3/a1
+	tst.l d0
+	rts
+	.bend  ; unitDefinition
 	.priv

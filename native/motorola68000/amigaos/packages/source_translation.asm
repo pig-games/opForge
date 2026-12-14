@@ -42,8 +42,10 @@ translate	.block
 	jsr profileImport.family
 	bne.w ready
 	movea.l a4, a0
-	movea.l a5, a1
 	move.l d6, d0
+	jsr profileImport.fieldEnd
+	move.l d0, d6
+	movea.l a5, a1
 	move.l d7, d1
 	lea CONDITION_BYTES(a2), a2
 	move.l d2, InstructionState.Aliases(a2)

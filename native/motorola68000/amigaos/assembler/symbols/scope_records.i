@@ -117,6 +117,22 @@ declaration
 	addq.l #5, a0
 	bra.w statement
 ordinaryDeclaration
+	tst.l SECTION_STATE+sections.UNIT_NAMES+memory.Block.Used(a6)
+	beq.w ordinaryBinding
+	lea SECTION_STATE+sections.UNIT_NAMES(a6), a1
+	jsr outputMetadata.unitDefinition
+	bne.w bad
+	tst.w d1
+	beq.w ordinaryBinding
+	; Replace the provisional external binding with the checked constant.
+	moveq #0, d0
+	move.w source.NameToken.Id(a0), d0
+	sub.w layout.State.Base(a6), d0
+	bcs.w bad
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	andi.w #$ffff-DECLARED, records.Entry.Flags(a3)
+	.VIEW_WRITE a6, a3, bad
+ordinaryBinding
 	bsr.w declare
 	bne.w bad
 	cmpi.b #source.TOKEN_STRUCT_DECLARATION, 4(a0)
@@ -261,6 +277,8 @@ ordinaryDirective
 	beq.w metadataOutputControl
 	cmpi.l #KEY_OUTPUT, d0
 	beq.w outputControl
+	cmpi.l #KEY_EXTERN, d0
+	beq.w importName
 	cmpi.l #KEY_EXPORT, d0
 	beq.w exportName
 	cmpi.l #KEY_LINKLIB, d0
@@ -387,16 +405,26 @@ outputControl
 	jsr sections.output
 	bne.w bad
 	bra.w ok
+importName
+	moveq #source.UNIT_IMPORT, d1
+	bra.w unitName
 exportName
-	; .export takes one module-level name. Keep the lexical ID separate
-	; from ordinary module visibility. Only a final address label can match.
+	moveq #source.UNIT_EXPORT, d1
+unitName
+	; Linkage selection is independent of ordinary module visibility.
 	tst.l d7
 	bpl.w bad
 	move.w layout.State.Current(a6), d0
 	cmp.w MODULE_STATE+modules.State.Active(a6), d0
 	bne.w bad
 	cmpi.l #4+5+source.NAME_TOKEN_BYTES, d6
+	beq.w oneName
+	tst.w d1
+	beq.w bad
+	cmpi.l #4+5+source.NAME_TOKEN_BYTES*2+1, d6
 	bne.w bad
+	moveq #source.UNIT_ALLOW_ABSOLUTE, d1
+oneName
 	addq.l #5, a0
 	tst.b source.NameToken.Kind(a0)
 	bne.w bad
@@ -404,10 +432,22 @@ exportName
 	move.w source.NameToken.Id(a0), d2
 	cmp.w layout.State.Base(a6), d2
 	blo.w bad
-	movea.l SECTION_STATE+sections.State.OutputLexical(a6), a0
-	lea SECTION_STATE+sections.EXPORT_IDS(a6), a1
+	tst.w d1
+	beq.w selected
 	move.l d2, d0
-	jsr outputMetadata.addExport
+	sub.w layout.State.Base(a6), d0
+	cmp.w layout.State.Count(a6), d0
+	bhs.w bad
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
+	bne.w bad
+	ori.w #DECLARED, records.Entry.Flags(a3)
+	.VIEW_WRITE a6, a3, bad
+selected
+	movea.l SECTION_STATE+sections.State.OutputLexical(a6), a0
+	lea SECTION_STATE+sections.UNIT_NAMES(a6), a1
+	move.l d2, d0
+	jsr outputMetadata.addUnitName
 	bne.w bad
 	bra.w empty
 libraryControl

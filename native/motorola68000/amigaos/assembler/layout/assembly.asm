@@ -6,6 +6,7 @@
 	.cpu 68020
 	.use opforge.packages.candidate_ranges as candidateRanges
 	.use opforge.packages.format as pkg
+	.use opforge.packages.object_fields as objectFields
 	.use opforge.assembler.layout.session as session
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.symbols.parameters as parameters
@@ -115,6 +116,7 @@ InstructionDiagnostic	.res pkg.DIAGNOSTIC_RESULT_BYTES
 InstructionFailurePackage	.long ?  ; borrowed until failure reporting completes
 AddressedFlat	.long ?  ; retain payload for a requested addressed flat image
 LinkLibraries	.long ?  ; optional linklib.State, rebuilt each sweep
+UnitNames	.long ?  ; borrowed module-level declarations for standalone output
 	.endstruct
 
 OutputReloc	.struct
@@ -126,7 +128,8 @@ Offset	.long ?
 OUTPUT_RELOC_BYTES = OutputReloc.Offset+4
 OUTPUT_RELOC_LITTLE_BIT = 0
 OUTPUT_RELOC_FLAT_ONLY_BIT = 1
-FRAME_BYTES = Frame.LinkLibraries+4
+OUTPUT_RELOC_WORD_BIT = 2
+FRAME_BYTES = Frame.UnitNames+4
 UNIT_CODE = 2
 DECLARATION_BEGIN_SWEEP = 0
 DECLARATION_LABEL = 1
@@ -179,6 +182,7 @@ BranchChanged
 SourceTracking
 	.res word, 1
 	.align 4
+OperandBase	.res long, 1
 DataPc	.res long, 1
 PendingFlatGap	.res long, 1
 DataBytes
@@ -892,6 +896,18 @@ clearSymbols
 	beq.w incomingReady
 	move.l values.Owner.Arena+memory.Block.Used(a0), pkg.Context.RetainedValues(a6)
 incomingReady
+	move.l Frame.LinkLibraries(a5), d0
+	beq.w linkLibrariesReady
+	movea.l d0, a0
+	clr.l linklib.State.Records+memory.Block.Used(a0)
+	clr.l linklib.State.Count(a0)
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	bne.w linkLibrariesReady
+	movea.l Frame.UnitNames(a5), a1
+	movea.l a6, a2
+	jsr linklib.seedImports
+	bne.w bad
+linkLibrariesReady
 	movea.l Frame.Records(a5), a0
 	move.l Frame.RecordBytes(a5), d0
 	movea.l a6, a2
@@ -989,12 +1005,6 @@ validateMapping
 	jsr mapping.validate
 	bne.w bad
 outputReady
-	move.l Frame.LinkLibraries(a5), d0
-	beq.w linkLibrariesReady
-	movea.l d0, a0
-	clr.l linklib.State.Records+memory.Block.Used(a0)
-	clr.l linklib.State.Count(a0)
-linkLibrariesReady
 	lea RepeatState+repetition.State.Guard, a0
 	movea.l Frame.Records(a5), a1
 	move.l Frame.RecordBytes(a5), d0
@@ -1039,6 +1049,18 @@ branchPass
 	lea RepeatState, a1
 	movea.l Frame.Records(a5), a2
 	jsr branches.beginPass
+	; An import placeholder is a relocation addend, never a branch value.
+	; Permit location-based guards such as alignment tests in the same unit.
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	bne.w branchReady
+	movea.l Frame.LinkLibraries(a5), a1
+	cmpa.w #0, a1
+	beq.w branchReady
+	tst.l linklib.State.Count(a1)
+	beq.w branchReady
+	move.l #hunkrefs.importFree, branches.State.Proof(a0)
+	move.w #1, RepeatState+repetition.State.OpenImports
+branchReady
 	movem.l (sp)+, a0-a2
 	move.w d7, pkg.Context.Pass(a6)
 	clr.l pkg.Context.Pc(a6)
@@ -1465,6 +1487,8 @@ outputRecordDone
 	bne.w bad
 	bra.w scopeRecordDone
 libraryDescriptor
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	beq.w bad
 	movem.l a0-a3, -(sp)
 	movea.l a4, a0
 	movea.l a4, a1
@@ -2070,7 +2094,8 @@ dispatch
 	move.l d0, d5
 	movea.l a0, a5
 	move.w d1, -(sp)  ; retain the mnemonic qualifier across reference counting
-	jsr hunkrefs.tokens
+	jsr hunkrefs.operandBase
+	move.l d2, OperandBase
 	moveq #0, d2
 	move.w d1, d2
 	swap d2
@@ -2411,7 +2436,7 @@ origin
 	tst.w sections.State.Active(a4)
 	bne.w bad
 	movea.l a2, a6
-	jsr expr.evaluate
+	bsr.w layoutScalar
 	movea.l a6, a2
 	tst.l d0
 	bne.w bad
@@ -2470,7 +2495,7 @@ alignmentOwned
 	bne.w bad
 	bra.w alignmentValue
 evaluateAlignment
-	jsr expr.evaluate
+	bsr.w layoutScalar
 alignmentValue
 	movea.l a6, a2
 	tst.l d0
@@ -2509,7 +2534,7 @@ alignmentValue
 	bra.w done
 reserveByteCount
 	movea.l a2, a6
-	jsr expr.evaluate
+	bsr.w layoutScalar
 	movea.l a6, a2
 	tst.l d0
 	bne.w bad
@@ -2545,7 +2570,7 @@ reserveCount
 	cmpi.b #4, (a0)+
 	bne.w bad
 	movea.l a2, a6
-	jsr expr.evaluate
+	bsr.w layoutScalar
 	movea.l a6, a2
 	tst.l d0
 	bne.w bad
@@ -3074,6 +3099,20 @@ done
 	rts
 	.bend  ; warn
 
+; A0/A1=bounded count or geometry expression,A2=Context. Same ABI as
+; expr.evaluate. An unresolved link target cannot set the layout size.
+; @opforge-owner: opforge.assembler.layout.assembly
+; @opforge-role: delegation
+layoutScalar	.block
+	tst.w RepeatState+repetition.State.OpenImports
+	beq.w evaluate
+	jsr hunkrefs.importFree
+	beq.w evaluate
+	rts
+evaluate
+	jmp expr.evaluate
+	.bend  ; layoutScalar
+
 ; Translate package-VM absolute-long output fixups to section-offset Hunk
 ; records. Instruction bytes and their fixup offsets came from the selected
 ; package program; no opcode or operand spelling is interpreted here.
@@ -3122,7 +3161,39 @@ markInstructionRelocs	.block
 	bra.w countReady
 absoluteOnly
 	tst.l d6
-	beq.w bad  ; fail closed without a package-proven instruction fixup
+	bne.w countReady
+	; A package may describe one signed external field whose displacement
+	; has already been range-checked and emitted by the selected recipe.
+	movea.l Session+session.State.Frame, a0
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a0)
+	bne.w bad
+	cmpi.w #1, encoding.Result.SourceCount(a6)
+	bne.w bad
+	move.l OperandBase, d1
+	jsr hunkrefs.baseSection
+	bne.w bad
+	subq.l #1, d1
+	cmpi.l #source.LINKLIB_FIRST_TARGET, d1
+	blo.w bad
+	movea.l pkg.Context.Package(a2), a0
+	move.l d5, d0
+	jsr objectFields.externalWord
+	bne.w bad
+	add.l pkg.Context.Pc(a2), d2
+	bcs.w bad
+	moveq #0, d0
+	move.w sections.State.HunkCurrent(a4), d0
+	movea.l Session+session.State.Frame, a0
+	movea.l Frame.AddReloc(a0), a1
+	cmpa.w #0, a1
+	beq.w bad
+	move.l d5, -(sp)
+	moveq #1<<OUTPUT_RELOC_WORD_BIT, d5
+	jsr (a1)
+	move.l (sp)+, d5
+	tst.l d0
+	bne.w bad
+	bra.w instructionReady
 countReady
 	moveq #0, d7
 nextFixup

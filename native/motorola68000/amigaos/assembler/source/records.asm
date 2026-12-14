@@ -153,6 +153,18 @@ CAPTURE_LOCAL_BYTES = CaptureLocal.Length+4
 CAPTURE_TEXT_PREFIX_BYTES = CaptureLocal.Length
 CAPTURE_TEXT_CHUNK_BYTES = MAX_LINE-CAPTURE_TEXT_PREFIX_BYTES
 CAPTURE_TEXT_CELL = 2
+; Owned, sorted module-level object declarations. Text has even padding.
+UnitName	.struct
+Id	.word ?
+Length	.word ?
+Mode	.word ?
+Target	.word ?
+Text	.byte ?
+	.endstruct
+UNIT_EXPORT = 0
+UNIT_IMPORT = 1
+UNIT_ALLOW_ABSOLUTE = 2
+UNIT_ABSOLUTE = 3
 LINKLIB_FIRST_TARGET = 128
 LINKLIB_TARGET_LIMIT = 255
 ; Input freshness authority for static archive acquisition.

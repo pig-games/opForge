@@ -4,7 +4,10 @@
 	.cpu 68020
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.layout.dependency_layout as dependencies
+	.use opforge.assembler.layout.dependencies as resolution
 	.use opforge.packages.format as pkg
+	.use opforge.assembler.values.values as values
+	.use opforge.vm.exprvm.runtime as exprvm
 	.use opforge.platform.memory as memory
 	.pub
 STATUS_OK = 0
@@ -16,6 +19,99 @@ Count	.long ?
 	.endstruct
 STATE_BYTES = State.Count+4
 	.section code, kind=code
+; A0=final Context,D1=constant ID. Require an absolute plain signed or
+; unsigned 32-bit value. Reject section aliases and non-scalar cells.
+absoluteValue	.block
+	movem.l d1-d4/a0-a3, -(sp)
+	cmp.l pkg.Context.Count(a0), d1
+	bhs.w bad
+	movea.l pkg.Context.SectionIds(a0), a1
+	tst.b 0(a1, d1.l)
+	bne.w bad
+	movea.l pkg.Context.Values(a0), a1
+	move.l d1, d3
+	lsl.l #3, d3
+	move.l exprvm.Value.High(a1, d3.l), d2
+	beq.w kind
+	cmpi.l #-1, d2
+	bne.w bad
+	tst.l exprvm.Value.Low(a1, d3.l)
+	bpl.w bad
+kind
+	movea.l pkg.Context.Owner(a0), a0
+	cmpa.w #0, a0
+	beq.w good
+	jsr values.getKind
+	bne.w bad
+	tst.l d2
+	bne.w bad
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/a0-a3
+	tst.l d0
+	rts
+	.bend  ; absoluteValue
+
+; A0=cleared link state, A1=unit names, A2=Context after parameter load.
+; Reuse external target identities, without creating archive dependencies.
+; Absolute overrides remain ordinary declarations and receive no target.
+; D0/CCR=status, other registers preserved.
+seedImports	.block
+	movem.l d1-d5/a1-a5, -(sp)
+	move.l memory.Block.Used(a1), d5
+	movea.l memory.Block.Pointer(a1), a1
+	movea.l pkg.Context.Defined(a2), a3
+	movea.l pkg.Context.SectionIds(a2), a4
+	moveq #0, d4
+next
+	tst.l d5
+	beq.w good
+	cmpi.l #source.UnitName.Text, d5
+	blo.w bad
+	moveq #0, d2
+	move.w source.UnitName.Length(a1), d2
+	addi.l #source.UnitName.Text+1, d2
+	bclr #0, d2
+	sub.l d2, d5
+	bcs.w bad
+	tst.w source.UnitName.Mode(a1)
+	beq.w advance
+	moveq #0, d1
+	move.w source.UnitName.Id(a1), d1
+	cmp.l pkg.Context.Count(a2), d1
+	bhs.w bad
+	tst.b 0(a3, d1.l)
+	bne.w bad
+	cmpi.w #source.UNIT_ABSOLUTE, source.UnitName.Mode(a1)
+	beq.w advance
+	cmpi.l #source.LINKLIB_TARGET_LIMIT-source.LINKLIB_FIRST_TARGET, d4
+	bhs.w bad
+	move.l d4, d3
+	addi.l #source.LINKLIB_FIRST_TARGET, d3
+	move.w d3, source.UnitName.Target(a1)
+	addq.l #1, d3
+	move.b #resolution.RETAINED_ADDRESS, 0(a3, d1.l)
+	move.b d3, 0(a4, d1.l)
+	addq.l #1, d4
+advance
+	adda.l d2, a1
+	bra.w next
+good
+	move.l d4, State.Count(a0)
+	moveq #STATUS_OK, d0
+	bra.w done
+bad
+	moveq #STATUS_INVALID, d0
+done
+	movem.l (sp)+, d1-d5/a1-a5
+	tst.l d0
+	rts
+	.bend  ; seedImports
+
 ; A0=exact prepared record,A1=exclusive end,A2=package Context,A3=State.
 ; Validate before copying the active record and publishing alias label cells.
 ; D0/CCR=status; all other registers preserved. Failure publishes no aliases.

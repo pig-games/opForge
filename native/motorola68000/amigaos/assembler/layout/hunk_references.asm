@@ -21,6 +21,7 @@ NO_BASE = $ffffffff
 SECTION_ID_BASE = $10010; canonical section identities occupy +1 through MAX_SECTION_ID
 CURRENT_PC_BASE = $10000; distinct from every encoded 16-bit symbol ID
 	.priv
+SCAN_IMPORTS = 2
 Cancellation	.struct
 Count	.long ?
 Target	.long ?
@@ -191,6 +192,21 @@ compact
 	tst.l d0
 	rts
 	.bend  ; targets
+
+; A0/A1=guard operand, A2=Context. Reject unresolved unit imports before
+; their zero addends can choose a branch. Compact guards may inspect local
+; addresses. Typed guards require an independent value. Preserve all but D0.
+importFree	.block
+	jsr expr.requiresTyped
+	tst.l d0
+	bne.w proveIndependent
+	movem.l d1/d7/a0, -(sp)
+	moveq #SCAN_IMPORTS, d7
+	bsr.w scanExpression
+	movem.l (sp)+, d1/d7/a0
+	tst.l d0
+	rts
+	.bend  ; importFree
 
 ; Placement independence is stricter than relocation identity: two labels in
 ; one section may belong to moving fragments. Never cancel their observations.
@@ -836,6 +852,8 @@ next
 	beq.w byte
 	bra.w bad
 current
+	cmpi.w #SCAN_IMPORTS, d7
+	beq.w next
 	moveq #STATUS_SECTION, d5
 	bsr.w countReference
 	bra.w next
@@ -888,10 +906,21 @@ done
 ; The same statuses as targets are returned; D1.W is target count, capped at two.
 ; A0 advances to the end. Other registers are preserved.
 tokens	.block
-	movem.l d2-d7/a1-a6, -(sp)
+	move.l d2, -(sp)
+	bsr.w operandBase
+	move.l (sp)+, d2
+	tst.l d0
+	rts
+	.bend  ; tokens
+
+; As tokens, additionally return D2=the affine base for a single
+; surviving symbolic operand. Never infer identity from encoded bytes.
+operandBase	.block
+	movem.l d3-d7/a1-a6, -(sp)
+	move.l #NO_BASE, -(sp)
 	moveq #0, d3
 	bra.w tokenScan
-	.bend  ; tokens
+	.bend  ; operandBase
 
 ; Strict placement proof over prepared operands; same ABI as tokens. Wrapped
 ; expressions retain every address observation instead of affine cancellation.
@@ -960,6 +989,10 @@ relocation
 	bra.w next
 wrappedReferences
 	movea.l (sp)+, a0
+	cmpi.l #STATUS_SECTION, d0
+	bne.w countWrapped
+	move.l d1, (sp)
+countWrapped
 	jsr targets
 classified
 	cmpi.l #STATUS_BAD, d0
@@ -987,8 +1020,14 @@ name
 	movea.l pkg.Context.Package(a2), a3
 	cmp.w pkg.Header.NameCount(a3), d1
 	blo.w next
+	move.w d6, d2
 	bsr.w sectionId
 	bne.w bad
+	tst.l d3
+	bne.w next
+	cmp.w d6, d2
+	beq.w next
+	move.l d1, (sp)
 	bra.w next
 number
 	moveq #source.NUMBER_BYTES-1, d1
@@ -1045,6 +1084,8 @@ bad
 sectionId	.block
 	cmp.l pkg.Context.Count(a2), d1
 	bhs.w bad
+	cmpi.w #SCAN_IMPORTS, d7
+	beq.w section
 	tst.w d7
 	beq.w section
 	movea.l pkg.Context.Defined(a2), a3
@@ -1064,6 +1105,12 @@ section
 	movea.l pkg.Context.SectionIds(a2), a3
 	move.l a3, d0
 	beq.w bad
+	cmpi.w #SCAN_IMPORTS, d7
+	bne.w anySection
+	cmpi.b #source.LINKLIB_FIRST_TARGET+1, 0(a3, d1.l)
+	blo.w clear
+	bra.w found
+anySection
 	tst.b 0(a3, d1.l)
 	beq.w clear
 found

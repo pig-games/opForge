@@ -62,7 +62,7 @@ Depth	.word ?
 Deferred	.word ?  ; unresolved while observations cannot prove nonexecution
 ConditionPc	.long ?
 ConditionSection	.word ?
-Padding	.word ?
+OpenImports	.word ?  ; layout guards must not observe external addends
 SourceBase	.long ?  ; transient borrowed view refreshed between records
 SourceBytes	.long ?
 Sweep	.long ?
@@ -304,6 +304,11 @@ opening
 	tst.l d0
 	bne.w invalid
 countedValue
+	tst.w State.OpenImports(a3)
+	beq.w countReady
+	jsr references.importFree
+	bne.w invalid
+countReady
 	jsr expression.evaluate
 	bne.w invalid
 	cmpa.l a4, a0
@@ -933,6 +938,7 @@ loopRole	.block
 
 ; A0=state,D0=assembly pass. D0/CCR=status; other registers preserved.
 beginPass	.block
+	clr.w State.OpenImports(a0)
 	clr.l State.ConditionPc(a0)
 	clr.w State.ConditionSection(a0)
 	movem.l d1/a0, -(sp)
@@ -1165,6 +1171,12 @@ done
 ; Both callers evaluate at the previous regular statement's start PC.
 ; D0/CCR=status,D1=truth,D2 scratch; other registers preserved.
 guardValue	.block
+	tst.w State.OpenImports(a3)
+	beq.w guardReady
+	jsr references.importFree
+	beq.w guardReady
+	rts
+guardReady
 	movem.l d4/d7, -(sp)
 	move.l a0, -(sp)
 	move.l d2, d7

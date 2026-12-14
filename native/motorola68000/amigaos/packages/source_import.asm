@@ -15,6 +15,7 @@ SDK_STRUCTURE = 14
 SDK_ENUM = 15
 SDK_BITDEF = 16
 SDK_EXPORT = 21
+SDK_IMPORT = 22
 ADDRESS_MOVE = 17
 SHORT_EQ = 18
 SHORT_CS = 19
@@ -53,7 +54,7 @@ found
 	cmpi.l #RESERVED_OP, d0
 	beq.w none
 	cmpi.l #SDK_EXPORT, d0
-	beq.w admitted
+	bhs.w admitted
 	cmpi.l #ADDRESS_MOVE, d0
 	bhs.w none
 admitted
@@ -73,7 +74,7 @@ ModuleName	.byte "compat.mot", 0
 ; other exported helpers require an authored selection.
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
-	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF"
+	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF,XREF"
 IMPORT_NAMES_BYTES = $-ImportNames
 	.byte ")"
 ImportEnd
@@ -203,7 +204,7 @@ Rules
 	.byte RESERVED_OP, 4, "chip"
 	.byte RESERVED_OP, 3, "bss"
 	.byte SDK_EXPORT, 4, "xdef"
-	.byte RESERVED_OP, 4, "xref"
+	.byte SDK_IMPORT, 4, "xref"
 	.byte RESERVED_OP, 5, "macro"
 	.byte RESERVED_OP, 4, "endm"
 	.byte RESERVED_OP, 2, "if"

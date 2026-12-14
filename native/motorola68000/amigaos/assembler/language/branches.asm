@@ -38,7 +38,7 @@ Policy	.word ?
 Deferred	.word ?
 Loops	.long ?
 Records	.long ?
-Proof	.long ?  ; optional preparation provenance veto; zero during normal execution
+Proof	.long ?  ; optional preparation or object provenance veto
 OperandOffset	.word ?  ; original record operand, supplied by packed PRVM
 Trace	.res trace.STATE_BYTES
 Slots	.res LIMIT*SLOT_BYTES
@@ -524,7 +524,7 @@ evaluate	.block
 	movem.l a0-a1, -(sp)
 	.MEMORY_COUNTER_INC Evaluations
 	; A proof callback receives the bounded operand before EXVM reads values.
-	; D0/CCR=zero certified; all other registers preserved. Runtime leaves it zero.
+	; D0/CCR=zero certified; all other registers preserved.
 	move.l State.Proof(a6), d0
 	beq.w evaluateOperand
 	move.l a3, -(sp)

@@ -1076,14 +1076,14 @@ parametersSaved
 	move.w #source.HUNK_DEBUG_FULL, RequestedHunkDebug
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
 checkListingSymbols
-	lea sectionPrepare.EXPORT_IDS(a0), a1
+	lea sectionPrepare.UNIT_NAMES(a0), a1
 	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
 	beq.w unit
 	tst.l memory.Block.Used(a1)
 	bne.w completionBad
 	bra.w listingSymbols
 unit
-	lea ArtifactState+artifacts.State.ExportIds, a2
+	lea ArtifactState+artifacts.State.UnitNames, a2
 	move.l memory.Block.Pointer(a1), memory.Block.Pointer(a2)
 	move.l memory.Block.Capacity(a1), memory.Block.Capacity(a2)
 	move.l memory.Block.Used(a1), memory.Block.Used(a2)
@@ -1353,6 +1353,7 @@ runtimePackage
 	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
 	bne.w outputModeReady
 	move.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
+	move.l #ArtifactState+artifacts.State.UnitNames, assembly.Frame.UnitNames(a0)
 outputModeReady
 	move.l #reportWarning, assembly.Frame.Warn(a0)
 	lea Front, a1

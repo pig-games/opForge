@@ -519,8 +519,8 @@ word and long forms of `DC`, `DCB` and `DS`. Both editions support selected
 DevPac macros, conditionals, repetitions, SDK helpers, section declarations,
 `INCLUDE` lookup through `-I` and explicit `--syntax-alias` choices. On AmigaOS
 use `--syntax mot` or a file header. Declare [case-distinct SDK equates](motorola-source-migration.md#case-sensitive-sdk-names-on-amigaos)
-before use and match their spelling exactly. `XDEF` works with
-[standalone CODE objects](#standalone-hunk-objects). Use Desktop for `XREF`.
+before use and match their spelling exactly. `XDEF` and `XREF` work with
+[standalone CODE objects](#standalone-hunk-objects).
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
@@ -2952,10 +2952,14 @@ On AmigaOS, use `opforge answer.s --cpu 68020 --hunk-object answer.o`
 with one implicit CODE section. Omit the `.output` line from the example
 below. The native CLI accepts an optional output filename and defaults to
 `.o`. It supports module-level `.export` of address labels, local 32-bit
-relocations and resolved same-section branches. The 68k Motorola profile
-also supports `XDEF` via the shared `compat.mot` statements. See the
+relocations and resolved same-section branches. Use `.extern` for absolute
+long references or 68k `jsr _Vector(a6)` calls. With `allow_absolute`, a
+later absolute integer definition produces `EXT_ABS`. The 68k Motorola
+profile supplies `XDEF` and `XREF` through the shared `compat.mot` statements.
+Unresolved externals cannot choose a conditional branch. Compact guards
+can still inspect the local address for alignment. See the
 [native object limits and example](motorola-source-migration.md#standalone-code-objects-on-amigaos).
-The section lists, external references and source output declarations
+The section lists and source output declarations
 below apply to Desktop.
 
 On Desktop, generate a relocatable Amiga `HUNK_UNIT` with a source declaration

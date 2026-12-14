@@ -950,7 +950,8 @@ produces a diagnostic at the physical source line.
 | `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
 | `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
 | `XDEF _First,_Next` | With `--hunk-object`, export exact module-level label names in one CODE section. Keep commas tight. |
-| `MACRO`, `ENDM` | Positional parameters `\1` to `\9` and `\@` in identifiers. Indent calls and match the definition’s case. |
+| `XREF _Vector,_Other` | Declare external names before use in a standalone object. The shared statement allows a later absolute `EQU`. |
+| `MACRO`, `ENDM` | Positional parameters `\1` to `\9` and `\@` in identifiers. Indent calls and match the definition’s case. A trailing comma can omit a final argument on a selected legacy macro call. |
 
 Place word and long data at even addresses. The shared statements diagnose
 misalignment. The adapter checks both the visible name and selected declaration
@@ -962,6 +963,11 @@ operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
 `--syntax-alias SHORT_BCS=BCS` or `--syntax-alias RESTORE_A=MOVEM.L` explicitly.
 These choices enter the incremental key. The adapter preserves the width of
 unsigned literals such as `$ffff7fff` in long immediates.
+SDK field declarations such as `LONG id_UnitNumber * unit number` allow
+a trailing star comment after a complete field name. In `STRUCT` the comment
+must follow a literal size and a tab or at least two spaces, as in
+`STRUCT ci_nxtlist,0   * UNION`. Keep arithmetic expressions compact.
+This rule leaves the location counter inside expressions unchanged.
 
 ### Case-sensitive SDK names on AmigaOS
 
@@ -999,7 +1005,15 @@ opforge ApolloWaitVBL.s --cpu 68080 --syntax mot --syntax-alias SHORT_BEQ=BEQ --
 
 The explicit alias selects the short branch used by the reference build.
 Use `SHORT_BCS=BCS` for `ApolloCPUDelay.s`. `ApolloEndianSwap8.s` needs no
-alias. None of these files needs a module wrapper or an explicit import.
+alias. For the takeover routine, supply the SDK include directory and
+select the register restore used by the reference build. For example, with
+the headers in `Work:Include` run
+
+```sh
+opforge ApolloTakeOver.s --cpu 68080 --syntax mot --syntax-alias RESTORE_A=MOVEM.L -I Work:Include --hunk-object ApolloTakeOver.o
+```
+
+None of these files needs a module wrapper or an explicit import.
 `XDEF` comes from the same `mot.i` on both editions. It expands to one
 `.export` per name. In ordinary opForge notation you can use `.export`
 directly without enabling a compatibility profile.
@@ -1011,7 +1025,26 @@ addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
 holds sorted `EXT_DEF` records with exact label spelling and byte offsets.
 A trailing half-longword gets `4e 71` padding. Odd byte lengths use zeros.
 `.pub` visibility alone does not publish a linker symbol. Missing, duplicate,
-wrong-case and absolute exports are errors.
+wrong-case and absolute label exports are errors.
+
+Use `.extern _Vector` for a strict import. The shared `XREF` statement
+expands to `.extern _Vector, allow_absolute` for each name. This permits
+a later immutable integer definition such as `_Vector EQU -78`. It resolves
+local uses and produces an `EXT_ABS` definition. Earlier definitions, labels
+and mutable assignments conflict with that declaration. Names still external
+at emission use `EXT_REF32` for 32-bit absolute fields and `EXT_REF16` for
+the verified 68k `jsr _Vector(a6)` displacement. A single name can have
+both kinds of reference. The field stores its addend. Do not apply a
+PC-relative adjustment to the Apollo library vector.
+
+An open import supplies a relocation target. It cannot determine a branch
+condition, loop count, fill size, reservation or alignment boundary. Local
+address tests used by `CNOP` and the data statements still work.
+
+In `ApolloTakeOver.o`, the absolute definition is `_LVOCloseWorkBench`
+(`$FFFFFFB2`). The three type-131 references are `_LVOOpenLibrary` at
+`$10`, `_LVOFindTask` at `$20` and `_LVOSetTaskPri` at `$28`. Use the
+external Apollo linker to resolve the three calls.
 
 Use the CLI option for a flat source without other output declarations.
 Omitting the path after `--hunk-object` on AmigaOS selects the `.o` suffix.
@@ -1123,22 +1156,23 @@ The [guest tests](../crates/opforge-asm/src/tests/native_devpac.rs) require
 fresh FS-UAE completion and compare each complete object against Desktop.
 With the external toolchain, the checker compares code and exported offsets
 with the patched vasm objects, then substitutes each captured object alone
-and all three together in the C build. Every other input object stays
+and all four together in the C build. Every other input object stays
 byte-identical. Debug records and padding can differ between assemblers.
 The acceptance checks compare the complete linked executable and its four
 routine addresses within the same build. Omit `--toolchain "$PREFIX"` to
 skip relinking.
 
-The three FS-UAE objects matched Desktop byte for byte. Each exported its
-`_Apollo…` entry at offset zero. The padded CODE matched vasm in all three
-cases. The original C build produced the same 60,460 bytes after each
-individual replacement and with all three guest objects together.
+All four FS-UAE objects matched Desktop byte for byte. Each exported its
+entry at offset zero. The padded CODE and linker-visible records matched
+patched vasm. The original C build produced the same 60,460 bytes after
+each individual replacement and with all four guest objects together.
 
 | Original source | Guest object bytes | CODE bytes including padding | Linked text offset |
 |---|---:|---:|---:|
 | `ApolloWaitVBL.s` | 100 | 20 | `$94` |
 | `ApolloCPUDelay.s` | 108 | 28 | `$00` |
 | `ApolloEndianSwap8.s` | 144 | 56 | `$1C` |
+| `ApolloTakeOver.s` | 252 | 64 | `$54` |
 
 The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
 use hand-derived records and rejection cases. Run them with
@@ -1150,15 +1184,17 @@ headers instead of the original include graph. The guest matched `WaitVBL`
 separate 30-byte SDK layout. The checker extracts 78 pairs of real spellings
 from the SDK listing and assigns 156 distinct test values. All 312 bytes
 must agree with Desktop, vasm and the expected big-endian sequence. The
-full 2,741-equate probe runs on Desktop and vasm. These checks do not
-execute the linked program.
+full SDK probe uses the 30 live headers selected by the vasm listing. Its
+2,741 equates and alignment bytes matched on all three assemblers (10,966
+bytes). This check and the original `ApolloTakeOver.s` object comparison
+both use the complete include graph. The linked program is not executed.
 
 ### Remaining native profile work
 
-Keep `ApolloTakeOver.o` on Desktop or vasm. Native object output does not
-yet support `XREF`, `.extern`, absolute exports, external references in
-16-bit displacements, explicit sections, memory classes or debug records.
-The complete SDK include graph remains unverified on AmigaOS. Native
+AmigaOS object output currently covers a single implicit CODE section.
+Use Desktop for explicit object sections, memory classes and object output
+declarations. Keep the Apollo linker for external references. The 16-bit
+case is limited to the verified address-register library call. Native
 `OPFORGE_SYNTAX` and `--no-env` remain future work.
 
 ## Reproduce the comparison

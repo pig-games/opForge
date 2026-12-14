@@ -43,6 +43,185 @@ pub fn has_adjacent_label_colon(tokens: &[Token]) -> bool {
     }
 }
 
+/// A bare name needs column one. An explicit colon, assignment operator
+/// or declaration directive disambiguates a name at any indentation.
+pub fn leading_label_and_cursor(tokens: &[Token]) -> (Option<Label>, usize) {
+    let Some(first) = tokens.first() else {
+        return (None, 0);
+    };
+    let (TokenKind::Identifier(name) | TokenKind::Register(name)) = &first.kind else {
+        return (None, 0);
+    };
+    let colon = has_adjacent_label_colon(tokens);
+    if first.span.col_start != 1 && !colon && match_assignment_op_at(tokens, 1).is_none() {
+        let declaration = matches!(tokens.get(1).map(|token| &token.kind), Some(TokenKind::Dot))
+            && matches!(tokens.get(2).map(|token| &token.kind), Some(TokenKind::Identifier(word)) if is_named_declaration(word));
+        if !declaration {
+            return (None, 0);
+        }
+    }
+    (
+        Some(Label {
+            name: name.clone(),
+            span: first.span,
+        }),
+        if colon { 2 } else { 1 },
+    )
+}
+
+pub fn is_named_declaration(name: &str) -> bool {
+    ["const", "var", "set", "macro", "segment"]
+        .iter()
+        .any(|key| name.eq_ignore_ascii_case(key))
+}
+
+pub fn match_assignment_op_at(tokens: &[Token], idx: usize) -> Option<(AssignOp, Span, usize)> {
+    let token = tokens.get(idx)?;
+    let next = tokens.get(idx.saturating_add(1));
+    let next2 = tokens.get(idx.saturating_add(2));
+    match &token.kind {
+        TokenKind::Operator(OperatorKind::Eq) => Some((AssignOp::Const, token.span, 1)),
+        TokenKind::Colon => {
+            if matches!(
+                next,
+                Some(Token {
+                    kind: TokenKind::Question,
+                    ..
+                })
+            ) && matches!(
+                next2,
+                Some(Token {
+                    kind: TokenKind::Operator(OperatorKind::Eq),
+                    ..
+                })
+            ) {
+                Some((AssignOp::VarIfUndef, token.span, 3))
+            } else if matches!(
+                next,
+                Some(Token {
+                    kind: TokenKind::Operator(OperatorKind::Eq),
+                    ..
+                })
+            ) {
+                Some((AssignOp::Var, token.span, 2))
+            } else {
+                None
+            }
+        }
+        TokenKind::Operator(kind) => {
+            if *kind == OperatorKind::RangeInclusive {
+                return Some((AssignOp::Concat, token.span, 1));
+            }
+            let op = match kind {
+                OperatorKind::Plus => AssignOp::Add,
+                OperatorKind::Minus => AssignOp::Sub,
+                OperatorKind::Multiply => AssignOp::Mul,
+                OperatorKind::Divide => AssignOp::Div,
+                OperatorKind::Mod => AssignOp::Mod,
+                OperatorKind::Power => AssignOp::Pow,
+                OperatorKind::BitOr => AssignOp::BitOr,
+                OperatorKind::BitXor => AssignOp::BitXor,
+                OperatorKind::BitAnd => AssignOp::BitAnd,
+                OperatorKind::LogicOr => AssignOp::LogicOr,
+                OperatorKind::LogicAnd => AssignOp::LogicAnd,
+                OperatorKind::Shl => AssignOp::Shl,
+                OperatorKind::Shr => AssignOp::Shr,
+                OperatorKind::Lt => {
+                    if matches!(
+                        next,
+                        Some(Token {
+                            kind: TokenKind::Question,
+                            ..
+                        })
+                    ) && matches!(
+                        next2,
+                        Some(Token {
+                            kind: TokenKind::Operator(OperatorKind::Eq),
+                            ..
+                        })
+                    ) {
+                        return Some((AssignOp::Min, token.span, 3));
+                    }
+                    return None;
+                }
+                OperatorKind::Gt => {
+                    if matches!(
+                        next,
+                        Some(Token {
+                            kind: TokenKind::Question,
+                            ..
+                        })
+                    ) && matches!(
+                        next2,
+                        Some(Token {
+                            kind: TokenKind::Operator(OperatorKind::Eq),
+                            ..
+                        })
+                    ) {
+                        return Some((AssignOp::Max, token.span, 3));
+                    }
+                    return None;
+                }
+                _ => return None,
+            };
+            if matches!(
+                next,
+                Some(Token {
+                    kind: TokenKind::Operator(OperatorKind::Eq),
+                    ..
+                })
+            ) {
+                Some((op, token.span, 2))
+            } else {
+                None
+            }
+        }
+        TokenKind::Dot => {
+            if matches!(
+                next,
+                Some(Token {
+                    kind: TokenKind::Dot,
+                    ..
+                })
+            ) && matches!(
+                next2,
+                Some(Token {
+                    kind: TokenKind::Operator(OperatorKind::Eq),
+                    ..
+                })
+            ) {
+                Some((AssignOp::Concat, token.span, 3))
+            } else if matches!(
+                next,
+                Some(Token {
+                    kind: TokenKind::Operator(OperatorKind::Eq),
+                    ..
+                })
+            ) {
+                Some((AssignOp::Member, token.span, 2))
+            } else {
+                None
+            }
+        }
+        TokenKind::Identifier(name) => {
+            if name.eq_ignore_ascii_case("x")
+                && matches!(
+                    next,
+                    Some(Token {
+                        kind: TokenKind::Operator(OperatorKind::Eq),
+                        ..
+                    })
+                )
+            {
+                Some((AssignOp::Repeat, token.span, 2))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParseError {
     pub message: String,
@@ -504,153 +683,6 @@ impl Parser {
             mnemonic,
             operands,
         }))
-    }
-
-    fn match_assignment_op(&self) -> Option<(AssignOp, Span, usize)> {
-        let token = self.tokens.get(self.index)?;
-        let next = self.tokens.get(self.index + 1);
-        let next2 = self.tokens.get(self.index + 2);
-        match &token.kind {
-            TokenKind::Operator(OperatorKind::Eq) => Some((AssignOp::Const, token.span, 1)),
-            TokenKind::Colon => {
-                if matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Question,
-                        ..
-                    })
-                ) && matches!(
-                    next2,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                ) {
-                    Some((AssignOp::VarIfUndef, token.span, 3))
-                } else if matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                ) {
-                    Some((AssignOp::Var, token.span, 2))
-                } else {
-                    None
-                }
-            }
-            TokenKind::Operator(kind) => {
-                if *kind == OperatorKind::RangeInclusive {
-                    return Some((AssignOp::Concat, token.span, 1));
-                }
-                let op = match kind {
-                    OperatorKind::Plus => AssignOp::Add,
-                    OperatorKind::Minus => AssignOp::Sub,
-                    OperatorKind::Multiply => AssignOp::Mul,
-                    OperatorKind::Divide => AssignOp::Div,
-                    OperatorKind::Mod => AssignOp::Mod,
-                    OperatorKind::Power => AssignOp::Pow,
-                    OperatorKind::BitOr => AssignOp::BitOr,
-                    OperatorKind::BitXor => AssignOp::BitXor,
-                    OperatorKind::BitAnd => AssignOp::BitAnd,
-                    OperatorKind::LogicOr => AssignOp::LogicOr,
-                    OperatorKind::LogicAnd => AssignOp::LogicAnd,
-                    OperatorKind::Shl => AssignOp::Shl,
-                    OperatorKind::Shr => AssignOp::Shr,
-                    OperatorKind::Lt => {
-                        if matches!(
-                            next,
-                            Some(Token {
-                                kind: TokenKind::Question,
-                                ..
-                            })
-                        ) && matches!(
-                            next2,
-                            Some(Token {
-                                kind: TokenKind::Operator(OperatorKind::Eq),
-                                ..
-                            })
-                        ) {
-                            return Some((AssignOp::Min, token.span, 3));
-                        }
-                        return None;
-                    }
-                    OperatorKind::Gt => {
-                        if matches!(
-                            next,
-                            Some(Token {
-                                kind: TokenKind::Question,
-                                ..
-                            })
-                        ) && matches!(
-                            next2,
-                            Some(Token {
-                                kind: TokenKind::Operator(OperatorKind::Eq),
-                                ..
-                            })
-                        ) {
-                            return Some((AssignOp::Max, token.span, 3));
-                        }
-                        return None;
-                    }
-                    _ => return None,
-                };
-                if matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                ) {
-                    Some((op, token.span, 2))
-                } else {
-                    None
-                }
-            }
-            TokenKind::Dot => {
-                if matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Dot,
-                        ..
-                    })
-                ) && matches!(
-                    next2,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                ) {
-                    Some((AssignOp::Concat, token.span, 3))
-                } else if matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                ) {
-                    Some((AssignOp::Member, token.span, 2))
-                } else {
-                    None
-                }
-            }
-            TokenKind::Identifier(name) => {
-                if name.eq_ignore_ascii_case("x")
-                    && matches!(
-                        next,
-                        Some(Token {
-                            kind: TokenKind::Operator(OperatorKind::Eq),
-                            ..
-                        })
-                    )
-                {
-                    Some((AssignOp::Repeat, token.span, 2))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
     }
 
     fn peek_kind(&self, kind: TokenKind) -> bool {

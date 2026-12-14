@@ -79,6 +79,8 @@ Next
         case("arithmetic", "68020", " moveq #1,d0 * 2", None),
         case("data-star", "68020", " DC.W 1 * factor", None),
         case("overflow", "68020", " btst #5,$100000000", None),
+        case("mixed-moves", "68020", " DC.B 1,2\n MOVE.L D0,A1\n move.l d1,d0\n move.w d4,A2\n move.w (a1),d2\n DC.W 3", Some("01 02 22 40 20 01 34 44 34 11 00 03")),
+        case("move-label", "68020", "first: MOVE.L D0,A1\n move.w d4,A2\n .byte first", Some("22 40 34 44 00")),
         case("move-alias", "68020", ".use compat.mot (MOVE.L as MOVE.W)\n move.w d0,a1", None),
     ];
     let mut nested = case(
@@ -212,6 +214,7 @@ fn speed() -> Vec<Case> {
             "start:\n nop\n beq start+2",
             Some("4e 71 67 00 ff fe"),
         ),
+        case("repeated-alias", "68020", "start:\n nop\n beq start\n beq start\n movem.l a6,-(sp)\n movem.l (sp)+,a6\n bcs start", Some("4e 71 67 fc 67 fa 48 e7 00 02 2c 5f 65 f2")),
         case("restore-stack", "68020", " movem.l (sp)+,a7", None),
         case(
             "short-range",

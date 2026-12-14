@@ -84,13 +84,13 @@ pub fn extract_head(
     }
     let mut head = 0;
     let mut label = NONE;
-    if policy.flags & COLUMN_ONE_LABEL != 0 && first.col_start == 1 {
+    let explicit = views
+        .get(1)
+        .is_some_and(|v| v.kind == 5 && v.col_start == first.col_end);
+    if policy.flags & COLUMN_ONE_LABEL != 0 && (first.col_start == 1 || explicit) {
         label = 0;
         head = 1;
-        if views
-            .get(head)
-            .is_some_and(|v| v.kind == 5 && v.col_start == first.col_end)
-        {
+        if explicit {
             head += 1;
         }
     }

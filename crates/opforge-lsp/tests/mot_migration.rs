@@ -487,11 +487,11 @@ fn preview_section_keeps_switching_in_the_selected_profile() {
         preview["after"],
         original.replace(
             " Switch gfx,DaTa",
-            "__mot_section_open :?= 0\n        .if __mot_section_open\n            .endsection\n        .endif\n__mot_section_open := 1\n        .section gfx,kind=data,memory=any,autoclose"
+            " __mot_section_open :?= 0\n .if (__mot_section_open)\n     .endsection\n .endif\n __mot_section_open := 1\n .section gfx,kind=data,memory=any,autoclose"
         ),
         "{preview}"
     );
-    let edited = apply(&preview, &uri, 1, original, &[" Switch gfx,DaTa"]);
+    let edited = apply(&preview, &uri, 1, original, &["Switch gfx,DaTa"]);
     assert_eq!(edited, preview["after"]);
     assert_eq!(
         preview["binaryComparison"],
@@ -696,7 +696,7 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
     for (shifted, message) in [
         (native.replace("1,2,3", "1,2"), "CNOP padding differs"),
         (
-            native.replacen("\t.if $ & 1", "\t.byte 0\r\n\t.if $ & 1", 1),
+            native.replacen("\t.if ($ & 1)", "\t.byte 0\r\n\t.if ($ & 1)", 1),
             "DC.W requires an even address",
         ),
     ] {

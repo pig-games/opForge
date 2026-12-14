@@ -1041,6 +1041,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn indented_definitions_keep_source_columns() {
+        let mut state = DocumentState::new(
+            "file:///tmp/layout.asm".into(),
+            None,
+            1,
+            ".cpu 6502\n    count:=3\n  mark: .byte count\n    value .const 2\n".into(),
+        );
+        state.refresh_derived_state(&crate::build_default_asm_registry());
+        for (name, column) in [("count", 5), ("mark", 3), ("value", 5)] {
+            assert!(
+                state
+                    .symbols
+                    .iter()
+                    .any(|s| s.name == name && s.col_start == column),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn document_state_collects_cpu_transitions_and_symbols() {
         let registry = crate::build_default_asm_registry();
         let mut state = DocumentState::new(

@@ -19,12 +19,23 @@
     .priv
     ; One flag in the caller's module, shared across includes and overloads.
     ; The profile initializes it once per pass. Only the final close is implicit.
-MotSwitchSection .segment
-__mot_section_open :?= 0
-        .if __mot_section_open
+    MotSwitchSection .segment
+        __mot_section_open :?= 0
+        .if (__mot_section_open)
             .endsection
         .endif
-__mot_section_open := 1
+        __mot_section_open := 1
+    .endsegment
+
+    MotField .segment field, amount
+        .field = SOFFSET
+        SOFFSET += .amount
+    .endsegment
+
+    MotRequireEven .segment operation
+        .if ($ & 1)
+            .error ".operation requires an even address"
+        .endif
     .endsegment
 
     .pub
@@ -106,70 +117,62 @@ __mot_section_open := 1
 
     ; Field offsets live in the importing module. These emit no bytes.
     .statement STRUCTURE ident:name "," long:base
-.name = 0
-SOFFSET := .base
+        .name = 0
+        SOFFSET := .base
     .endstatement
 
     .statement APTR ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+4
+        .MotField .field, 4
     .endstatement
 
     .statement BYTE ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+1
+        .MotField .field, 1
     .endstatement
 
     .statement UBYTE ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+1
+        .MotField .field, 1
     .endstatement
 
     .statement WORD ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+2
+        .MotField .field, 2
     .endstatement
 
     .statement UWORD ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+2
+        .MotField .field, 2
     .endstatement
 
     .statement LONG ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+4
+        .MotField .field, 4
     .endstatement
 
     .statement ULONG ident:field
-.field = SOFFSET
-SOFFSET := SOFFSET+4
+        .MotField .field, 4
     .endstatement
 
     .statement ENUM
-EOFFSET := 0
+        EOFFSET := 0
     .endstatement
 
     .statement ENUM long:base
-EOFFSET := .base
+        EOFFSET := .base
     .endstatement
 
     .statement EITEM ident:item
-.item = EOFFSET
-EOFFSET := EOFFSET+1
+        .item = EOFFSET
+        EOFFSET += 1
     .endstatement
 
     .statement STRUCT ident:field "," long:amount
-.field = SOFFSET
-SOFFSET := SOFFSET+.amount
+        .MotField .field, .amount
     .endstatement
 
     .statement LABEL ident:field
-.field = SOFFSET
+        .field = SOFFSET
     .endstatement
 
     .statement BITDEF ident:base "," ident:field "," byte:bit
-.{base}B_.{field} = .bit
-.{base}F_.{field} = 1<<.bit
+        .{base}B_.{field} = .bit
+        .{base}F_.{field} = 1<<.bit
     .endstatement
 
     .statement EVEN
@@ -193,30 +196,22 @@ SOFFSET := SOFFSET+.amount
     .endstatement
 
     .statement DC.W List<expr>:values
-        .if $ & 1
-            .error "DC.W requires an even address"
-        .endif
+        .MotRequireEven DC.W
         .word .checked(.values)
     .endstatement
 
     .statement DC.L List<expr>:values
-        .if $ & 1
-            .error "DC.L requires an even address"
-        .endif
+        .MotRequireEven DC.L
         .long .checked(.values)
     .endstatement
 
     .statement DCB.W word:count "," word:value
-        .if $ & 1
-            .error "DCB.W requires an even address"
-        .endif
+        .MotRequireEven DCB.W
         .fill word, .count, .value
     .endstatement
 
     .statement DCB.L word:count "," long:value
-        .if $ & 1
-            .error "DCB.L requires an even address"
-        .endif
+        .MotRequireEven DCB.L
         .fill long, .count, .value
     .endstatement
 
@@ -229,30 +224,22 @@ SOFFSET := SOFFSET+.amount
     .endstatement
 
     .statement DCB.W word:count
-        .if $ & 1
-            .error "DCB.W requires an even address"
-        .endif
+        .MotRequireEven DCB.W
         .fill word, .count, 0
     .endstatement
 
     .statement DS.W word:count
-        .if $ & 1
-            .error "DS.W requires an even address"
-        .endif
+        .MotRequireEven DS.W
         .res word, .count, 0
     .endstatement
 
     .statement DCB.L word:count
-        .if $ & 1
-            .error "DCB.L requires an even address"
-        .endif
+        .MotRequireEven DCB.L
         .fill long, .count, 0
     .endstatement
 
     .statement DS.L word:count
-        .if $ & 1
-            .error "DS.L requires an even address"
-        .endif
+        .MotRequireEven DS.L
         .res long, .count, 0
     .endstatement
 .endmodule

@@ -2069,6 +2069,15 @@ selected
 	add.w d2, d2
 	lea HEAD_MAP(sp), a1
 	move.w 0(a1, d2.w), d2
+	bne.w publish
+	; A named declaration has an unambiguous directive after the name.
+	cmpi.l #3, writer.Frame.Count(a4)
+	blo.w publish
+	movea.l writer.Frame.Tokens(a4), a1
+	cmpi.w #tokens.KIND_DOT, writer.TOKEN_BYTES+writer.Token.Kind(a1)
+	bne.w publish
+	bsr.w namedDeclaration
+publish
 	move.w d2, writer.Frame.HeadToken(a4)
 	moveq #0, d0
 	bra.w headDone
@@ -2081,6 +2090,52 @@ headDone
 	tst.l d0
 	rts
 	.bend  ; selectHeadPolicy
+
+; A4=validated writer frame, A1=first of at least three tokens, D2=0.
+; Return D2=1 for a name-first declaration. D0-D1/A0-A2 and CCR scratch.
+namedDeclaration	.block
+	cmpi.w #tokens.KIND_REGISTER, writer.Token.Kind(a1)
+	bhi.w done
+	adda.w #2*writer.TOKEN_BYTES, a1
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a1)
+	bne.w done
+	move.l writer.Token.Offset(a1), d0
+	move.l writer.Frame.LexemeBytes(a4), d1
+	sub.l d0, d1
+	bcs.w done
+	cmp.l writer.Token.Length(a1), d1
+	blo.w done
+	movea.l writer.Frame.Lexemes(a4), a0
+	adda.l d0, a0
+	move.l writer.Token.Length(a1), d0
+	lea Headers(pc), a1
+next
+	moveq #0, d1
+	move.b (a1)+, d1
+	beq.w done
+	cmp.l d0, d1
+	bne.w advance
+	movea.l a0, a2
+compare
+	move.b (a2)+, d2
+	ori.b #32, d2
+	cmp.b (a1)+, d2
+	bne.w mismatch
+	subq.l #1, d1
+	bne.w compare
+	moveq #1, d2
+	rts
+mismatch
+	moveq #0, d2
+	subq.l #1, d1
+advance
+	adda.l d1, a1
+	bra.w next
+done
+	rts
+Headers	.byte 5, "const", 3, "var", 3, "set", 5, "macro", 7, "segment", 0
+	.align 2
+	.bend  ; namedDeclaration
 
 ; A5=session,A6=scratch,D1=count,D3=lexeme bytes. Write current lexical
 ; rows with current binder; no semantic processing or source parsing.

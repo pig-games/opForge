@@ -1967,7 +1967,7 @@ pub fn packed_loop_program(
 }
 
 /// Shared PRVM prefix policy for binding an inline statement head.
-/// The returned cursor is after a column-one label and optional adjacent colon.
+/// The cursor skips a column-one label or an indented label with an adjacent colon.
 /// FinishLine deliberately accepts trailing tokens; the writer handles their roles.
 pub fn inline_head_policy_program() -> Vec<u8> {
     vec![

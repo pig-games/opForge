@@ -469,6 +469,20 @@ capacityReady
 	beq.w flagsReady
 	cmpi.l #1, Token.Start(a2)
 	bls.w flagsReady
+	; The selected statement head follows an explicit label or a named
+	; declaration. Keep the physical columns on the lexical tokens.
+	tst.w Frame.HeadToken(a5)
+	beq.w indented
+	cmp.w Frame.HeadToken(a5), d7
+	bne.w flagsReady
+	cmpi.l #2, d7
+	bne.w indented
+	cmpi.w #abi.PRVM_TOKEN_KIND_COLON, TOKEN_BYTES+Token.Kind(a2)
+	bne.w indented
+	move.l Token.End(a2), d1
+	cmp.l TOKEN_BYTES+Token.Start(a2), d1
+	beq.w flagsReady
+indented
 	moveq #1, d0
 flagsReady
 	move.b d0, (a3)+

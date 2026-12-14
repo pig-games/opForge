@@ -43,7 +43,13 @@ labelled
 	cmpi.l #4, d5
 	blo.w bad
 	cmpi.l #10, d5
+	bls.w readOperation
+	; Address moves and size-selected instructions keep a lexical label.
+	cmpi.l #ADDRESS_MOVE, d5
+	blo.w bad
+	cmpi.l #RESTORE, d5
 	bhi.w bad
+readOperation
 	bsr.w nextWord
 	beq.w bad
 keyword

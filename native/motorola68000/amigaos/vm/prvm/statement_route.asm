@@ -45,7 +45,15 @@ extract	.block
 	btst #1, abi.InvocationPolicy.Flags(a6)
 	beq.w head
 	cmpi.l #1, abi.TokenView.ColStart(a3)
+	beq.w label
+	cmpi.l #2, abi.InvocationInput.TokenCount(a5)
+	blo.w head
+	cmpi.b #abi.K_COLON, abi.TOKEN_BYTES(a3)
 	bne.w head
+	move.l abi.TokenView.ColEnd(a3), d4
+	cmp.l abi.TOKEN_BYTES+abi.TokenView.ColStart(a3), d4
+	bne.w head
+label
 	moveq #0, d2
 	moveq #1, d3
 	cmpi.l #1, abi.InvocationInput.TokenCount(a5)

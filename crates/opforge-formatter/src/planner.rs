@@ -151,8 +151,14 @@ fn normalize_line(
     let mut label_token = None;
     let mut code = String::new();
     if let Some(label) = parsed.label.as_deref() {
-        indent.clear();
         let current_label_token = format_label_token(label, parsed, config, context, line_index);
+        if !current_label_token.ends_with(':')
+            && !raw_head
+                .strip_prefix('.')
+                .is_some_and(opcore::parser::is_named_declaration)
+        {
+            indent.clear();
+        }
         code.push_str(&current_label_token);
         code.push_str(&spacing_after_label(&current_label_token, config));
         label_token = Some(current_label_token);
@@ -262,11 +268,7 @@ fn normalize_assignment_line(
         return line.clone();
     };
 
-    let indent = if line.indent.is_empty() {
-        String::new()
-    } else {
-        indent_fill(config)
-    };
+    let indent = line.indent.clone();
     let raw_code = parsed.raw_code.trim_end_matches([' ', '\t']);
     let search_start = parsed.label.as_deref().map(str::len).unwrap_or(0);
     let Some(relative_operator_index) = raw_code[search_start..].find(operator) else {
@@ -327,7 +329,11 @@ fn normalize_label_only_line(
         code.push(':');
     }
     SurfaceLine {
-        indent: line.indent.clone(),
+        indent: if code.ends_with(':') {
+            line.indent.clone()
+        } else {
+            String::new()
+        },
         code,
         comment: line.comment.clone(),
         line_ending: line.line_ending,
@@ -1005,6 +1011,30 @@ mod tests {
         let plan = plan_document(&doc, &parsed, &FormatterConfig::default());
         assert_eq!(plan.render(), source);
         assert_eq!(plan.changed_line_count(), 0);
+    }
+
+    #[test]
+    fn indented_declarations_keep_their_role() {
+        let doc = tokenize_source("    Start:\n    Mark: .byte 1\n    count:=3\n    limit:?=2\n    count += 1\n    val .const 4\n");
+        let parsed = parse_document(&doc);
+        let render = |style| {
+            plan_document(
+                &doc,
+                &parsed,
+                &FormatterConfig {
+                    label_colon_style: style,
+                    ..FormatterConfig::default()
+                },
+            )
+            .render()
+        };
+        let keep = render(LabelColonStyle::Keep);
+        assert!(keep.starts_with("    Start:\n    Mark:"), "{keep}");
+        assert!(
+            keep.contains("    count:=3\n    limit:?=2\n    count += 1\n    val "),
+            "{keep}"
+        );
+        assert!(render(LabelColonStyle::Without).starts_with("Start\nMark "));
     }
 
     #[test]

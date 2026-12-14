@@ -32,7 +32,12 @@ ready
 	move.l State.Settings+Request.PreserveSource(a6), frontend.Frame.PreserveSource(a0)
 	tst.w State.Current+Reader.Syntax(a6)
 	beq.w physical
-	tst.l State.AutoImported(a6)
+	move.l State.Current+Reader.Profile+translation.SELECTION(a6), d2
+	move.l d2, d1
+	bne.w selected
+	moveq #profileImport.STANDARD_GROUP, d1
+selected
+	and.l State.AutoImported(a6), d1
 	bne.w retainSpelling
 	bsr.w automaticImport
 	bne.w done

@@ -9,42 +9,7 @@ pub(super) fn process_opcore_statement_request(
         return ProcessingOutcome::Done(LineAst::Empty);
     }
 
-    let mut label = None;
-    let mut idx = 0usize;
-    if let Some(first) = parser.tokens.first() {
-        let label_name = match &first.kind {
-            TokenKind::Identifier(name) => Some(name.clone()),
-            TokenKind::Register(name) => Some(name.clone()),
-            _ => None,
-        };
-        if let Some(name) = label_name {
-            if first.span.col_start == 1 {
-                if parser.tokens.get(1).is_some() {
-                    if has_adjacent_label_colon(&parser.tokens) {
-                        label = Some(Label {
-                            name: name.clone(),
-                            span: first.span,
-                        });
-                        idx = 2;
-                    }
-                    if label.is_none() {
-                        label = Some(Label {
-                            name,
-                            span: first.span,
-                        });
-                        idx = 1;
-                    }
-                } else {
-                    label = Some(Label {
-                        name,
-                        span: first.span,
-                    });
-                    idx = 1;
-                }
-            }
-        }
-    }
-
+    let (label, idx) = leading_label_and_cursor(&parser.tokens);
     parser.index = idx;
     if parser.index >= parser.tokens.len() {
         return asm_statement_request();
@@ -69,7 +34,7 @@ pub(super) fn process_opcore_statement_request(
     }
 
     if let Some(label) = &label {
-        if let Some((op, span, consumed)) = parser.match_assignment_op() {
+        if let Some((op, span, consumed)) = match_assignment_op_at(&parser.tokens, parser.index) {
             parser.index = parser.index.saturating_add(consumed);
             let expr = match parser.parse_expr() {
                 Ok(expr) => expr,

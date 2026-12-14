@@ -71,7 +71,7 @@ fn binary_namespaces_mixed_oracle() {
 
 // True marks valid Rust forms deliberately outside the native subset.
 const REJECTIONS: &[(&str, &str, bool)] = &[
-    ("indented_label", " label: .byte 1", false),
+    ("separated_colon", " label : .byte 1", false),
     ("indented_unknown", " label", false),
     ("reserved_label", "nop\n.byte 1", true),
     ("missing", ".namespace", false),

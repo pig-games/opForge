@@ -1,7 +1,7 @@
 ; @opforge-owner: opforge.assembler.source.acquisition
-; A6=State,A0=physical Front with its line and origin already selected.
-; D0/CCR=status, other registers preserved. A profile can request a static
-; import before the first call. Both discovery and replay receive the same
+; A6=State,A0=physical Front with line and origin selected,D2=profile selection.
+; D0/CCR=status, other registers preserved. A profile can request each
+; static selection once before its first call. Both discovery and replay receive the same
 ; ordinary .use record. The synthetic line never re-enters source selection.
 automaticImport	.block
 	movem.l d1-d7/a0-a5, -(sp)
@@ -28,6 +28,7 @@ candidate
 	beq.w good
 	movea.l a0, a4
 	move.l d1, d4
+	move.l d2, d7
 	cmpi.w #BODY, State.Current+Reader.Policy(a6)
 	bne.w inject
 	tst.l State.Depth(a6)
@@ -38,8 +39,9 @@ candidate
 	jsr frontend.scopeState
 	lea profileImport.ModuleName, a0
 	move.l #profileImport.MODULE_BYTES, d0
-	lea profileImport.ImportNames, a2
-	move.l #profileImport.IMPORT_NAMES_BYTES, d2
+	lea profileImport.PREFIX_BYTES(a4), a2
+	move.l d4, d2
+	subi.l #profileImport.PREFIX_BYTES+1, d2
 	jsr imports.hasSelection
 	bne.w done
 	tst.l d1
@@ -68,7 +70,7 @@ restore
 	tst.l d0
 	bne.w done
 imported
-	move.l #1, State.AutoImported(a6)
+	or.l d7, State.AutoImported(a6)
 good
 	moveq #OK, d0
 done
@@ -138,7 +140,7 @@ next
 	bne.w done
 	subq.l #1, d2
 	bne.w next
-	move.l #1, State.AutoImported(a6)
+	move.l #-1, State.AutoImported(a6)
 done
 	movem.l (sp)+, d0-d3/a0-a4
 	rts

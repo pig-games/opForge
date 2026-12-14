@@ -406,7 +406,7 @@ single address base with an absolute addend. An unresolved address in
 `move.l d0,a1` and `move.w d4,a2` use bundled `MOVE.L` and `MOVE.W`
 statements. Only compact `Dn,An` operands qualify. Other operand patterns
 continue to the CPU package. To select the specific size choices used in
-ApolloDemo, pass one or more of these options to Desktop.
+ApolloDemo, pass one or more of these options to either edition.
 
 ```sh
 --syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L
@@ -427,6 +427,13 @@ automatic branch relaxation. The restore helper emits `movea.l (sp)+,aN`
 for lowercase `(sp)+,a0` through `(sp)+,a6`. With `a7` the destination is
 also the base register and vasm keeps the original `movem.l`. Leave the
 restore alias out of a module that needs that form.
+
+Two private segments share work across the public statements.
+`MotRequireEven` checks the current address before word and long forms
+of `DC`, `DCB` and `DS`. It reports the original operation and never inserts
+padding. `MotField` binds a field at `SOFFSET` and advances the offset
+by the requested size. Both resolve in `compat.mot` even when the caller
+defines a template with the same name.
 
 For selected SDK declarations you can use the following helpers in
 place of the corresponding macro definitions. They define symbols without
@@ -609,12 +616,12 @@ below. It calls the same private segment as the other eight overloads.
 
 ```asm
     .priv
-MotSwitchSection .segment
-__mot_section_open :?= 0
-        .if __mot_section_open
+    MotSwitchSection .segment
+        __mot_section_open :?= 0
+        .if (__mot_section_open)
             .endsection
         .endif
-__mot_section_open := 1
+        __mot_section_open := 1
     .endsegment
 
     .pub
@@ -935,8 +942,9 @@ imports and qualified calls are supported. Inactive calls, unsupported labels, i
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the include, data, storage, padding and
 `SECTION` helpers. The preview inlines the private segment so the pasted
-code needs no access to its name. It preserves the flag assignments in
-column one, the conditional close and the final `autoclose` option.
+code needs no access to its name. The flag assignments and conditional
+close follow the call's indentation. The final `autoclose` option stays
+on the new section.
 The result still needs Motorola mode and can coexist with unexpanded
 calls. When migrating to explicit blocks, convert the whole sequence,
 remove the flag assignments, conditional closes and `autoclose`, and
@@ -954,7 +962,7 @@ statement the preview includes the entire block. For example, expanding
 `DC.W $4e7a,$1809` gives the following source.
 
 ```asm
-    .if $ & 1
+    .if ($ & 1)
         .error "DC.W requires an even address"
     .endif
     .word .checked($4e7a, $1809)
@@ -1012,7 +1020,8 @@ relocations or Hunk objects. Use a project build to verify those separately.
 The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
 [FS-UAE cases](../crates/opforge-asm/src/tests/compact_cli_input.rs) checked
 file and directory input, exact bytes and rejection of ambiguous roots.
-For Motorola data and includes, put the unchanged [`mot.i`](../support/compat/mot.i)
+For Motorola statements, including register moves and short branch aliases,
+put the unchanged [`mot.i`](../support/compat/mot.i)
 beside the entry file or in a module directory available with `-M`. Select a
 68000-family CPU and either pass `--syntax mot` or start the file with
 `.syntax mot`. No `.use` or Python step is needed. The executable checks
@@ -1056,9 +1065,12 @@ produces a diagnostic at the physical source line.
 
 Place word and long data at even addresses. The shared statements diagnose
 misalignment. The adapter checks both the visible name and selected declaration
-before expansion, including renamed and qualified imports. Automatic imports
-leave normal instruction names alone. The 68k adapter handles the checked
-address-register moves, explicit absolute operand widths, dot-local names,
+before expansion, including renamed and qualified imports. For compact `MOVE.W` and `MOVE.L` from a data register to an address
+register the 68k adapter normalizes register case and requests the shared
+statements. For selected short branches and single-register restores it
+requests the corresponding helper only on a matching operand. Other
+forms still use the CPU encoder. The adapter handles explicit absolute
+operand widths, dot-local names,
 octal `PERM` immediates and trailing `*` comments after recognized complete
 operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
 `--syntax-alias SHORT_BCS=BCS` or `--syntax-alias RESTORE_A=MOVEM.L` explicitly.

@@ -5,8 +5,8 @@ use super::surface_tokenizer::{SurfaceDocument, SurfaceLine};
 use opcore::text_utils::{is_ident_char, is_ident_start};
 
 const ASSIGNMENT_OPERATORS: &[&str] = &[
-    ":?=", "||=", "&&=", "<<=", ">>=", "**=", "+=", "-=", "*=", "/=", "%=", "|=", "^=", "&=", ".=",
-    "<?=", ">?=", ":=", "=",
+    ":?=", "..=", "x=", "X=", "||=", "&&=", "<<=", ">>=", "**=", "+=", "-=", "*=", "/=", "%=",
+    "|=", "^=", "&=", ".=", "<?=", ">?=", ":=", "=",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,30 +66,26 @@ pub fn parse_line(line: &SurfaceLine) -> SurfaceParsedLine {
     let mut cursor = 0usize;
     let mut label = None;
 
-    if line.indent.is_empty() {
-        if let Some((name, len)) = take_ident_at(code, 0) {
-            if code.get(len..).is_some_and(|rest| rest.starts_with(':')) {
-                label = Some(name);
-                cursor = len + 1;
-            } else if len == code.len() {
-                return SurfaceParsedLine {
-                    kind: SurfaceLineKind::LabelOnly,
-                    label: Some(name),
-                    head: None,
-                    tail: String::new(),
-                    raw_code,
-                };
-            } else {
-                let next = skip_spaces_tabs(code, len);
-                let assign_at_split = has_assignment_prefix(code, len);
-                let assign_after_spaces = has_assignment_prefix(code, next);
-                let looks_like_label_prefix = next < code.len()
-                    && (code.as_bytes()[next] == b'.' || is_ident_start(code.as_bytes()[next]));
-                if assign_at_split || assign_after_spaces || looks_like_label_prefix {
-                    label = Some(name);
-                    cursor = next;
-                }
-            }
+    if let Some((name, len)) = take_ident_at(code, 0) {
+        let next = skip_spaces_tabs(code, len);
+        let rest = &code[next..];
+        let declaration = rest
+            .strip_prefix('.')
+            .and_then(|tail| take_ident_at(tail, 0))
+            .is_some_and(|(key, _)| opcore::parser::is_named_declaration(&key));
+        let implicit_label = line.indent.is_empty()
+            && (next == code.len()
+                || code.as_bytes()[next] == b'.'
+                || is_ident_start(code.as_bytes()[next]));
+        if has_assignment_prefix(code, next) || declaration {
+            label = Some(name);
+            cursor = next;
+        } else if code.as_bytes().get(len) == Some(&b':') {
+            label = Some(name);
+            cursor = len + 1;
+        } else if implicit_label {
+            label = Some(name);
+            cursor = next;
         }
     }
 

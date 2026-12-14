@@ -8,7 +8,9 @@ use crate::vm_opasm::{
 };
 use crate::vm_opasm_parse::ParserVmExecContext;
 use crate::vm_opcore::parse_expr_with_vm_contract;
-use opcore::parser::{has_adjacent_label_colon, AssignOp, Expr, Label, LineAst, ParseError};
+use opcore::parser::{
+    leading_label_and_cursor, match_assignment_op_at, Expr, Label, LineAst, ParseError,
+};
 #[cfg(test)]
 use opcore::tokenizer::{NumberLiteral, StringLiteral};
 use opcore::tokenizer::{OperatorKind, Span, Token, TokenKind};
@@ -549,29 +551,12 @@ impl ParserVmState<'_, '_> {
         if self.cursor != 0 {
             return Ok(());
         }
-        let Some(first) = self.tokens.first() else {
+        let (label, cursor) = leading_label_and_cursor(&self.tokens);
+        let Some(label) = label else {
             return Ok(());
-        };
-        let label_name = match &first.kind {
-            TokenKind::Identifier(name) | TokenKind::Register(name) => Some(name.clone()),
-            _ => None,
-        };
-        let Some(name) = label_name else {
-            return Ok(());
-        };
-        if first.span.col_start != 1 {
-            return Ok(());
-        }
-        let label = Label {
-            name,
-            span: first.span,
         };
         self.builder.label = Some(label.clone());
-        self.cursor = if has_adjacent_label_colon(&self.tokens) {
-            2
-        } else {
-            1
-        };
+        self.cursor = cursor;
         self.push_value(ParserVmValue::Label(label))
     }
 
@@ -780,25 +765,7 @@ fn enforce_entry_boundary(
 }
 
 fn reject_misrouted_opcore_directive(tokens: &[Token], end_span: Span) -> Result<(), ParseError> {
-    let directive_idx = match tokens.first() {
-        Some(Token {
-            kind: TokenKind::Identifier(_) | TokenKind::Register(_),
-            span,
-        }) if span.col_start == 1 => {
-            if matches!(
-                tokens.get(1),
-                Some(Token {
-                    kind: TokenKind::Colon,
-                    ..
-                })
-            ) {
-                2
-            } else {
-                1
-            }
-        }
-        _ => 0,
-    };
+    let (_, directive_idx) = leading_label_and_cursor(tokens);
     let Some(Token {
         kind: TokenKind::Dot,
         ..
@@ -942,32 +909,6 @@ fn is_data_directive_name(name: &str) -> bool {
     )
 }
 
-fn leading_label_and_cursor(tokens: &[Token]) -> (Option<Label>, usize) {
-    let Some(first) = tokens.first() else {
-        return (None, 0);
-    };
-    let label_name = match &first.kind {
-        TokenKind::Identifier(name) | TokenKind::Register(name) => Some(name.clone()),
-        _ => None,
-    };
-    let Some(name) = label_name else {
-        return (None, 0);
-    };
-    if first.span.col_start != 1 {
-        return (None, 0);
-    }
-    let label = Label {
-        name,
-        span: first.span,
-    };
-    let cursor = if has_adjacent_label_colon(tokens) {
-        2
-    } else {
-        1
-    };
-    (Some(label), cursor)
-}
-
 fn is_star_org_assignment(tokens: &[Token], idx: usize) -> bool {
     matches!(
         tokens.get(idx),
@@ -982,153 +923,6 @@ fn is_star_org_assignment(tokens: &[Token], idx: usize) -> bool {
             ..
         })
     )
-}
-
-fn match_assignment_op_at(tokens: &[Token], idx: usize) -> Option<(AssignOp, Span, usize)> {
-    let token = tokens.get(idx)?;
-    let next = tokens.get(idx.saturating_add(1));
-    let next2 = tokens.get(idx.saturating_add(2));
-    match &token.kind {
-        TokenKind::Operator(OperatorKind::Eq) => Some((AssignOp::Const, token.span, 1)),
-        TokenKind::Colon => {
-            if matches!(
-                next,
-                Some(Token {
-                    kind: TokenKind::Question,
-                    ..
-                })
-            ) && matches!(
-                next2,
-                Some(Token {
-                    kind: TokenKind::Operator(OperatorKind::Eq),
-                    ..
-                })
-            ) {
-                Some((AssignOp::VarIfUndef, token.span, 3))
-            } else if matches!(
-                next,
-                Some(Token {
-                    kind: TokenKind::Operator(OperatorKind::Eq),
-                    ..
-                })
-            ) {
-                Some((AssignOp::Var, token.span, 2))
-            } else {
-                None
-            }
-        }
-        TokenKind::Operator(kind) => {
-            if *kind == OperatorKind::RangeInclusive {
-                return Some((AssignOp::Concat, token.span, 1));
-            }
-            let op = match kind {
-                OperatorKind::Plus => AssignOp::Add,
-                OperatorKind::Minus => AssignOp::Sub,
-                OperatorKind::Multiply => AssignOp::Mul,
-                OperatorKind::Divide => AssignOp::Div,
-                OperatorKind::Mod => AssignOp::Mod,
-                OperatorKind::Power => AssignOp::Pow,
-                OperatorKind::BitOr => AssignOp::BitOr,
-                OperatorKind::BitXor => AssignOp::BitXor,
-                OperatorKind::BitAnd => AssignOp::BitAnd,
-                OperatorKind::LogicOr => AssignOp::LogicOr,
-                OperatorKind::LogicAnd => AssignOp::LogicAnd,
-                OperatorKind::Shl => AssignOp::Shl,
-                OperatorKind::Shr => AssignOp::Shr,
-                OperatorKind::Lt => {
-                    if matches!(
-                        next,
-                        Some(Token {
-                            kind: TokenKind::Question,
-                            ..
-                        })
-                    ) && matches!(
-                        next2,
-                        Some(Token {
-                            kind: TokenKind::Operator(OperatorKind::Eq),
-                            ..
-                        })
-                    ) {
-                        return Some((AssignOp::Min, token.span, 3));
-                    }
-                    return None;
-                }
-                OperatorKind::Gt => {
-                    if matches!(
-                        next,
-                        Some(Token {
-                            kind: TokenKind::Question,
-                            ..
-                        })
-                    ) && matches!(
-                        next2,
-                        Some(Token {
-                            kind: TokenKind::Operator(OperatorKind::Eq),
-                            ..
-                        })
-                    ) {
-                        return Some((AssignOp::Max, token.span, 3));
-                    }
-                    return None;
-                }
-                _ => return None,
-            };
-            if matches!(
-                next,
-                Some(Token {
-                    kind: TokenKind::Operator(OperatorKind::Eq),
-                    ..
-                })
-            ) {
-                Some((op, token.span, 2))
-            } else {
-                None
-            }
-        }
-        TokenKind::Dot => {
-            if matches!(
-                next,
-                Some(Token {
-                    kind: TokenKind::Dot,
-                    ..
-                })
-            ) && matches!(
-                next2,
-                Some(Token {
-                    kind: TokenKind::Operator(OperatorKind::Eq),
-                    ..
-                })
-            ) {
-                Some((AssignOp::Concat, token.span, 3))
-            } else if matches!(
-                next,
-                Some(Token {
-                    kind: TokenKind::Operator(OperatorKind::Eq),
-                    ..
-                })
-            ) {
-                Some((AssignOp::Member, token.span, 2))
-            } else {
-                None
-            }
-        }
-        TokenKind::Identifier(name) => {
-            if name.eq_ignore_ascii_case("x")
-                && matches!(
-                    next,
-                    Some(Token {
-                        kind: TokenKind::Operator(OperatorKind::Eq),
-                        ..
-                    })
-                )
-            {
-                Some((AssignOp::Repeat, token.span, 2))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
 }
 
 fn token_text(token: &Token) -> String {
@@ -1165,6 +959,7 @@ mod tests {
     };
     use crate::vm_opcore::HierarchyExecutionModel;
     use families::{register_intel8080_family_stack, register_mos6502_family_stack};
+    use opcore::parser::AssignOp;
     use registry::registry::ModuleRegistry;
     use std::cell::RefCell;
     use std::rc::Rc;

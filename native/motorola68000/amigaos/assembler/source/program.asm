@@ -841,17 +841,26 @@ next
 	move.l d7, State.SelectedFile(a6)
 	bsr.w pathForFile
 	bne.w bad
-	bsr.w stem
-	beq.w bad
-	movea.l State.Index+memory.Block.Pointer(a6), a0
-	move.l d7, d1
-	jsr declarations.fileDerived
-	bne.w bad
+	cmpi.l #declarations.LIMIT, d7
+	bhi.w bad
 	movea.l State.Settings+Request.Acquisition(a6), a0
 	lea State.File(a6), a1
 	movea.l State.Index+memory.Block.Pointer(a6), a2
 	jsr acquisition.scanDeclarations
 	bne.w bad
+	; An explicit module suppresses the basename. Avoid spending a
+	; second index row and arena space on an unreachable fallback.
+	movea.l State.Index+memory.Block.Pointer(a6), a0
+	move.l d7, d0
+	jsr declarations.explicitFile
+	tst.l d0
+	bne.w advance
+	bsr.w stem
+	beq.w bad
+	move.l d7, d1
+	jsr declarations.fileDerived
+	bne.w bad
+advance
 	addq.l #1, d7
 	bra.w next
 good

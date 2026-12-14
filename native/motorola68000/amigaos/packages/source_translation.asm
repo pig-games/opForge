@@ -23,6 +23,7 @@ literal	jmp profileImport.literal
 	.include "source_macros.i"
 	.include "source_equates.i"
 	.pub
+SELECTION = CONDITION_BYTES+InstructionState.Selection
 OPEN_GROUPS = Condition.Depth
 PRIOR = Condition.Prior
 UNIQUE = CONDITION_BYTES+INSTRUCTION_STATE_BYTES
@@ -34,6 +35,7 @@ STATE_BYTES = UNIQUE+4
 translate	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	clr.l UNIQUE(a2)
+	clr.l SELECTION(a2)
 	move.l d0, d6
 	move.l d1, d7
 	movea.l a0, a4

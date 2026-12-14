@@ -115,6 +115,17 @@ fn mot() -> Vec<Case> {
         ),
         mot_case("unaligned", " DC.B 1\n DC.W 2", None),
         mot_case(
+            "private-guards",
+            "MotRequireEven .segment operation\n .error \"caller helper\"\n.endsegment\nstart: DC.W 1\n DC.L 2\n DCB.W 1\n DCB.L 1\n DS.W 1\n DS.L 1\n DC.B start",
+            Some(&[0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+        mot_case(
+            "private-fields",
+            "MotField .segment field, amount\n .error \"caller helper\"\n.endsegment\n STRUCTURE base,1\n UBYTE first\n WORD second\n APTR third\n STRUCT last,3\n LABEL total\n DC.B first,second,third,last,total",
+            Some(&[1, 2, 4, 8, 11]),
+        ),
+        mot_case("hidden-field", " EVEN\n .MotField hidden,4", None),
+        mot_case(
             "coexist",
             " .use compat.mot (EVEN)\n DC.B 1\n EVEN\n move.l d0,d1",
             Some(&[1, 0, 0x22, 0]),

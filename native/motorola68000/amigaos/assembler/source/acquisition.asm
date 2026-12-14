@@ -167,7 +167,7 @@ ParseRequest	.res abi.PRVM_REQUEST_FRAME_SIZE
 ParseResult	.res abi.PRVM_RESULT_RECORD_SIZE
 Author	.res PATH_BYTES  ; immutable definition path used during relative resolution
 Result	.res RESULT_BYTES
-AutoImported	.long ?  ; shared by the module's static include subtree
+AutoImported	.long ?  ; selection mask shared by the module and its static includes
 ProfileWork	.res memory.Block.Used+4
 Configured	.long ?
 	.endstruct

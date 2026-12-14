@@ -340,7 +340,10 @@ A symbol is a name bound to a value. An address label names the current location
 reference a label before or after its definition where the expression can
 be resolved during assembly. A label's scope determines where it is visible.
 In idiomatic **opForge** source, write labels without a trailing colon. A
-trailing colon is also accepted: `start` and `start:` define the same label.
+bare label needs column one. An adjacent colon also identifies a label
+after indentation. For example, `    start: .byte 1` and `start .byte 1`
+define the same label. Keep the colon attached to the name. An indented
+bare word still occupies the instruction position.
 
 ### 2.3 Local scopes
 
@@ -633,6 +636,11 @@ Any other escape sequence inserts the escaped character as-is.
 Logical operators treat non-zero as true. Logical operators return `0` or `1`.
 
 ### 3.3 Constants, variables, and assignments
+
+An assignment can be indented, including a compound assignment. The
+operator identifies the name on the left. Both `count:=3` and `count := 3`
+assign a variable. The same indentation rule applies to name-first
+`.const`, `.var`, `.set`, `.macro` and `.segment` declarations.
 
 ```
 WIDTH = 40          ; read-only constant
@@ -1102,7 +1110,20 @@ earlier branch wins, are not evaluated. Syntax and branch structure remain
 checked: `.else` or `.elseif` after `.else` is invalid even when its expression
 would otherwise be skipped.
 
-Example: `.if $ffffffff+1` selects its branch.
+Parentheses group an expression and `!` inverts its truth value.
+For example, `.if $ffffffff+1` selects its branch, as does `.if !(0)`.
+
+```asm
+    count := 2
+    .if (count - 1)
+        .byte 1
+    .endif
+    .if !(count - 2)
+        .byte 2
+    .endif
+```
+
+Both conditions are true, so the example emits `01 02`.
 
 A label on `.if`, `.elseif`, `.else` or `.endif` names the current address
 before that control is evaluated. Its visibility follows the enclosing branch:

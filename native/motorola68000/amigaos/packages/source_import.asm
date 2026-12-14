@@ -8,6 +8,11 @@
 	.use opforge.platform.digest as digest
 	.pub
 MODULE_BYTES = 10
+STANDARD_GROUP = 1
+MOVE_GROUP = 2
+EQUAL_GROUP = 4
+CARRY_GROUP = 8
+RESTORE_GROUP = 16
 SECTION_OP = 23
 	.priv
 RESERVED_OP = 12
@@ -27,10 +32,11 @@ RESTORE = 20
 .else
 	.section code, kind=code
 .endif
-; A0/D0=physical source/bytes,D1=effective profile,A1=package. A0/D1=optional
-; import and its length. Preserve all other registers; D0/CCR=status.
+; A0/D0=physical source/bytes,D1=profile,A1=package,D2=adapter selection.
+; A0/D1=optional import and length, D2=group bit. D0/CCR=status.
+; Preserve all other registers. All selections are direct, without aliases.
 required	.block
-	movem.l d2-d6/a1-a5, -(sp)
+	movem.l d3-d6/a1-a5, -(sp)
 	cmpi.w #profiles.MOT, d1
 	bne.w none
 	movea.l a0, a2
@@ -38,6 +44,8 @@ required	.block
 	movea.l a1, a0
 	bsr.w family
 	bne.w none
+	tst.l d2
+	bne.w instruction
 	bsr.w nextWord
 	beq.w none
 	movea.l a0, a5
@@ -59,24 +67,49 @@ found
 	cmpi.l #ADDRESS_MOVE, d0
 	bhs.w none
 admitted
+	moveq #STANDARD_GROUP, d2
 	lea ImportText(pc), a0
 	move.l #ImportEnd-ImportText, d1
 	bra.w done
+instruction
+	lea MoveImport(pc), a0
+	moveq #MoveEnd-MoveImport, d1
+	cmpi.l #MOVE_GROUP, d2
+	beq.w done
+	lea EqualImport(pc), a0
+	moveq #EqualEnd-EqualImport, d1
+	cmpi.l #EQUAL_GROUP, d2
+	beq.w done
+	lea CarryImport(pc), a0
+	moveq #CarryEnd-CarryImport, d1
+	cmpi.l #CARRY_GROUP, d2
+	beq.w done
+	lea RestoreImport(pc), a0
+	moveq #RestoreEnd-RestoreImport, d1
+	cmpi.l #RESTORE_GROUP, d2
+	beq.w done
 none
 	suba.l a0, a0
 	moveq #0, d1
 done
-	movem.l (sp)+, d2-d6/a1-a5
+	movem.l (sp)+, d3-d6/a1-a5
 	moveq #0, d0
 	rts
 	.bend  ; required
 ModuleName	.byte "compat.mot", 0
-; Import only admitted standard forms. Instruction overrides, aliases and
-; other exported helpers require an authored selection.
+; The adapter requests each instruction group only on a checked match.
+MoveImport	.byte ".use compat.mot (MOVE.L,MOVE.W)"
+MoveEnd
+EqualImport	.byte ".use compat.mot (SHORT_BEQ)"
+EqualEnd
+CarryImport	.byte ".use compat.mot (SHORT_BCS)"
+CarryEnd
+RestoreImport	.byte ".use compat.mot (RESTORE_A)"
+RestoreEnd
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
 	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF,XREF,SECTION"
-IMPORT_NAMES_BYTES = $-ImportNames
+PREFIX_BYTES = ImportNames-ImportText
 	.byte ")"
 ImportEnd
 	.byte 0

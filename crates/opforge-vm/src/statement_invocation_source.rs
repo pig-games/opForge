@@ -44,7 +44,9 @@ pub fn select_source(
         return Ok(None);
     }
     let mut head_tokens = vec![first];
-    if head_tokens[0].span.col_start == 1 {
+    if head_tokens[0].span.col_start == 1
+        || source.as_bytes().get(head_tokens[0].span.col_end - 1) == Some(&b':')
+    {
         let next = token(&mut lexer)?;
         let colon = matches!(next.kind, TokenKind::Colon)
             && next.span.col_start == head_tokens[0].span.col_end;

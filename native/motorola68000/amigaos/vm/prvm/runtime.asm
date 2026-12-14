@@ -816,7 +816,16 @@ leadingLabel	.block
 	bne.w good
 name
 	cmpi.l #1, 4(a1)
+	beq.w spelling
+	; An adjacent colon disambiguates a label even in indented code.
+	cmpi.l #2, d4
+	blo.w good
+	cmpi.w #abi.PRVM_TOKEN_KIND_COLON, abi.PRVM_TOKEN_RECORD_SIZE(a1)
 	bne.w good
+	move.l abi.PRVM_TOKEN_RECORD_SIZE+4(a1), d5
+	cmp.l 8(a1), d5
+	bne.w good
+spelling
 	move.l 12(a1), d5
 	move.l 16(a1), d7
 	beq.w invalid

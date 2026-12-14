@@ -2,6 +2,7 @@
 	.pub
 InstructionState	.struct
 Aliases	.long ?
+Selection	.long ?  ; optional reviewed import for this line
 OwnerBytes	.long ?
 Owner	.byte ?
 .endstruct
@@ -583,7 +584,9 @@ adaptOperand	.block
 	subi.b #'0', d0
 	cmpi.b #6, d0
 	bhi.w reject
-	bra.w moveLong
+	lea RestoreName(pc), a1
+	moveq #profileImport.RESTORE_GROUP, d7
+	bra.w selectHelper
 moveOp
 	cmpi.b #'#', (a2)
 	beq.w absoluteWidth
@@ -601,21 +604,23 @@ moveOp
 	bsr.w registerKind
 	cmpi.l #REG_ADDRESS, d0
 	bne.w local
-	cmpi.l #OP_MOVE_W, d5
-	bne.w moveLong
-	lea MoveWordText(pc), a1
-	bra.w changeMove
-moveLong
-	lea MoveLongText(pc), a1
-changeMove
-	movea.l Insn.Op(a6), a0
+	; Only normalize register case for the two checked compact forms.
+	; The selected statement supplies the instruction and its width.
+	movea.l Insn.State(a6), a0
+	move.l #profileImport.MOVE_GROUP, InstructionState.Selection(a0)
+	movea.l a2, a0
 	bsr.w copyUntil
 	bne.w done
-	move.l Insn.OpBytes(a6), d0
-	add.l d0, Insn.Pending(a6)
-	movea.l a1, a0
-	moveq #7, d0
-	bra.w insnCopy
+	movea.l a5, a1
+	movea.l a2, a0
+	moveq #5, d0
+	bsr.w insnCopy
+	bne.w done
+	addq.l #5, Insn.Pending(a6)
+	ori.b #32, (a1)
+	ori.b #32, 3(a1)
+	moveq #0, d0
+	rts
 shortEq
 	andi.l #profiles.SHORT_EQUAL, d7
 	bra.w branch
@@ -634,12 +639,24 @@ branch
 target
 	bsr.w insnIdent
 	bne.w local  ; the checked short helper has a plain-name signature
+	lea EqualName(pc), a1
+	moveq #profileImport.EQUAL_GROUP, d7
+	cmpi.l #OP_BEQ, d5
+	beq.w selectHelper
+	lea CarryName(pc), a1
+	moveq #profileImport.CARRY_GROUP, d7
+selectHelper
+	; The CLI selected this alias. Route only matching calls to the
+	; original statement key and leave every other operand on the CPU path.
+	movea.l Insn.State(a6), a0
+	move.l d7, InstructionState.Selection(a0)
 	movea.l Insn.Op(a6), a0
-	adda.l Insn.OpBytes(a6), a0
 	bsr.w copyUntil
 	bne.w done
-	lea SizeShort(pc), a0
-	moveq #2, d0
+	move.l Insn.OpBytes(a6), d0
+	add.l d0, Insn.Pending(a6)
+	movea.l a1, a0
+	moveq #9, d0
 	bsr.w insnCopy
 	bne.w done
 local
@@ -667,9 +684,9 @@ keep
 	moveq #0, d0
 	rts
 	.bend  ; localOperand
-MoveWordText	.byte "movea.w"
-MoveLongText	.byte "movea.l"
-SizeShort	.byte ".s"
+EqualName	.byte "SHORT_BEQ"
+CarryName	.byte "SHORT_BCS"
+RestoreName	.byte "RESTORE_A"
 SizeWord	.byte ".w"
 SizeLong	.byte ".l"
 	.align 2

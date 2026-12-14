@@ -76,36 +76,6 @@ fn section_spec(operand: &str) -> bool {
     plain_label(name) && matches!(kind, "code" | "data" | "bss")
 }
 
-/// Fold only the flag literal of a reviewed statement, including aliases.
-/// The matcher must retain the original spelling of the section name.
-pub(super) fn match_spelling(
-    code: &str,
-    defs: &[opcore::macro_processor::NativeStatementExport],
-) -> Option<String> {
-    let (prefix, flags) = code.split_once(',')?;
-    // Only the compact literal can match, never a list or quoted operand.
-    let flags = flags.split([' ', '\t', ';']).next()?;
-    if !(3..=6).contains(&flags.len()) || !flags.bytes().any(|b| b.is_ascii_uppercase()) {
-        return None;
-    }
-    let head = statement_head(code);
-    if head.labelled
-        || head.start == 0
-        || !section_spec(head.operand)
-        || !defs.iter().any(|def| {
-            def.reviewed_library()
-                && def.declared_keyword().eq_ignore_ascii_case("section")
-                && def.keyword().eq_ignore_ascii_case(head.token)
-        })
-    {
-        return None;
-    }
-    let mut matched = code.to_owned();
-    let start = prefix.len() + 1;
-    matched[start..start + flags.len()].make_ascii_lowercase();
-    Some(matched)
-}
-
 /// Check both the spelling seen by the caller and the exported name. A renamed
 /// or qualified import must not hide a label or broaden the operand grammar.
 pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str> {
@@ -113,6 +83,18 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
     let operand = tail.trim_matches([' ', '\t']);
     let declared = call.declared_keyword.to_ascii_lowercase();
     let visible = call.code[call.keyword.clone()].to_ascii_lowercase();
+    if matches!(declared.as_str(), "equ" | "set") || matches!(visible.as_str(), "equ" | "set") {
+        // Only canonical calls went through the compact-expression checks
+        // and the assignment name mapper. An alias cannot skip either.
+        return (visible == declared
+            && call.profile_bound
+            && call.reviewed_library
+            && call.labelled
+            && plain_label(call.code[..call.keyword.start].trim_end())
+            && tail.starts_with([' ', '\t']))
+        .then_some(())
+        .ok_or("EQU/SET requires a column-one name and the canonical compat.mot statement");
+    }
     if visible != declared && RULES.contains_key(visible.as_str()) {
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
@@ -368,7 +350,8 @@ pub(super) fn implicit_statement<'a>(
         // Do not reinterpret a mnemonic itself as a label.
         let op = operand.split_ascii_whitespace().next()?;
         return (plain_label(token)
-            && (is_data(&op.to_ascii_lowercase())
+            && (matches!(op.to_ascii_lowercase().as_str(), "equ" | "set")
+                || is_data(&op.to_ascii_lowercase())
                 || (selected(op) && !super::mot_source::instruction(token))))
         .then_some(op);
     }

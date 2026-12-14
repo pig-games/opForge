@@ -34,6 +34,7 @@ OP_OTHER = 10
 OP_USE = 11
 OP_DECLARATION = 12
 OP_STATEMENT = 13
+OP_LINKAGE = 14
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
@@ -124,6 +125,13 @@ operation
 	tst.l d5
 	beq.w finish
 operands
+	cmpi.l #OP_LINKAGE, d5
+	bne.w statement
+	; Keep the automatic selection within the bounded token record.
+	movea.l Insn.State(a6), a0
+	move.l #profileImport.LINKAGE_GROUP, InstructionState.Selection(a0)
+	bra.w finish
+statement
 	cmpi.l #OP_STATEMENT, d5
 	bne.w import
 	; An exact provider literal could otherwise hide a conflicting local
@@ -132,7 +140,7 @@ operands
 	beq.w finish
 	jsr profileImport.find
 	cmpi.l #profileImport.SECTION_OP, d0
-	beq.w failedLabel
+	bhs.w failedLabel
 	bra.w finish
 import
 	cmpi.l #OP_USE, d5
@@ -240,6 +248,7 @@ done
 	rts
 	.bend  ; operationKind
 Operations	.byte OP_USE, 4, ".use"
+	.byte OP_LINKAGE, 4, "xdef", OP_LINKAGE, 4, "xref"
 	.byte OP_STATEMENT, 10, ".statement"
 	.byte OP_DECLARATION, 3, "equ", OP_DECLARATION, 3, "set"
 	.byte OP_DECLARATION, 5, "macro"
@@ -604,21 +613,9 @@ moveOp
 	bsr.w registerKind
 	cmpi.l #REG_ADDRESS, d0
 	bne.w local
-	; Only normalize register case for the two checked compact forms.
-	; The selected statement supplies the instruction and its width.
+	; Register spelling and width belong to the checked statement.
 	movea.l Insn.State(a6), a0
 	move.l #profileImport.MOVE_GROUP, InstructionState.Selection(a0)
-	movea.l a2, a0
-	bsr.w copyUntil
-	bne.w done
-	movea.l a5, a1
-	movea.l a2, a0
-	moveq #5, d0
-	bsr.w insnCopy
-	bne.w done
-	addq.l #5, Insn.Pending(a6)
-	ori.b #32, (a1)
-	ori.b #32, 3(a1)
 	moveq #0, d0
 	rts
 shortEq

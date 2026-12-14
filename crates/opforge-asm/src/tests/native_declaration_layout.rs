@@ -56,8 +56,86 @@ fn cases() -> Vec<Case> {
             " .if (0)\n .byte 0\n .elseif (256)\n .byte 1\n .endif\n .if !(0)\n .byte 2\n .endif\n .if !(-1)\n .byte 3\n .endif\n .if ($ffffffff+1)\n .byte 4\n .endif",
             Some(&[1, 2, 4]),
         );
+        add(
+            "literal",
+            " .statement TESTK i\"kind\" \",\" ident:name\n .byte .name\n .endstatement\nMixed = 7\n TESTK KiNd,Mixed",
+            Some(&[7]),
+        );
+        add(
+            "literal-exact",
+            " .statement TESTK \"kind\"\n .byte 1\n .endstatement\n TESTK KiNd",
+            None,
+        );
+        add(
+            "literal-tie",
+            " .statement TESTK i\"kind\"\n .byte 1\n .endstatement\n .statement TESTK \"kind\"\n .byte 2\n .endstatement\n TESTK kind",
+            None,
+        );
+        add(
+            "literal-separated",
+            " .statement TESTK i \"kind\"\n .byte 1\n .endstatement\n TESTK kind",
+            None,
+        );
+        add(
+            "label-expr",
+            " .statement BIND label:key expr:value\n   .key = .value\n .endstatement\nfirst BIND 2 + 3 * 4\n   second: BIND (first - 2)\n .byte first,second",
+            Some(&[14, 12]),
+        );
+        add(
+            "label-only",
+            " .statement FLAG label:key\n   .key = 7\n .endstatement\nitem: FLAG\n .byte item",
+            Some(&[7]),
+        );
+        add(
+            "expr",
+            " .statement SHOW expr:value\n .byte .value\n .endstatement\n SHOW 7+2",
+            Some(&[9]),
+        );
+        add(
+            "no-label",
+            " .statement FLAG label:key\n .byte 1\n .endstatement\n FLAG",
+            None,
+        );
+        add(
+            "expr-list",
+            " .statement SHOW expr:value\n .byte 1\n .endstatement\n SHOW 7,2",
+            None,
+        );
+        add(
+            "expr-broken",
+            " .statement SHOW expr:value\n .byte 1\n .endstatement\n SHOW 7+",
+            None,
+        );
+        add(
+            "expr-string",
+            " .statement SHOW expr:value\n .byte 1\n .endstatement\n SHOW \"abc\"",
+            None,
+        );
+        add(
+            "literal-uppercase",
+            " .statement TESTK \"KiNd\"\n .byte 5\n .endstatement\n TESTK KiNd",
+            Some(&[5]),
+        );
+        add("declared", " .if .declared(Zero)\n .byte 9\n .endif\nZero = 0\n .if (.declared(Zero) + .declared(Missing)) == 1\n .byte 1\n .endif\n .if 0\nignored = 1\n .endif\n .if !(.declared(ignored))\n .byte 2\n .endif\nhere:\n .if 0\n .byte 9\n .elseif .declared(here)\n .byte 3\n .endif", Some(&[1,2,3]));
+        add("declared-template", " .statement TEST ident:key\n .if .declared(.key)\n .byte 7\n .endif\n .endstatement\n TEST item\nitem = 0\n TEST item", Some(&[7]));
+        add(
+            "declared-arg",
+            " .if .declared(1+2)\n .byte 1\n .endif",
+            None,
+        );
+        add("declared-segment", "check .segment key\n .if .declared(.key)\n .byte 5\n .endif\n .endsegment\n .check item\nitem := 0\n .check item", Some(&[5]));
+        add("declared-macro", "check .macro key\n .if .declared(.key)\n .byte 6\n .endif\n .endmacro\n .check item\nitem := 0\n .check item", Some(&[6]));
         add("bare", "    unknown", None);
         add("constant", "    item = 1\n    item := 2", None);
+        cases.push(Case {
+            name: format!("declaration-import-{cpu}"),
+            cpu: cpu.into(),
+            files: vec![
+                ("entry.asm", format!(".module main\n.cpu {cpu}\n.use helper(BIND as PUT)\nitem PUT 2+3\n .byte item\n.endmodule\n")),
+                ("helper.s", ".pub\n .statement BIND label:key expr:value\n .key = .value\n .endstatement\n".into()),
+            ],
+            expected: Some(vec![5]),
+        });
     }
     cases
 }
@@ -73,7 +151,7 @@ fn declaration_layout_desktop() {
 #[ignore = "requires FS-UAE"]
 fn declaration_layout_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
-    native_source_cases::run_source_language_batch(&root, &image, &cases(), 32);
+    native_source_cases::run_source_language_batch(&root, &image, &cases(), 56);
 }
 
 // 512 useful rows fit the bounded declaration index. Explicit modules

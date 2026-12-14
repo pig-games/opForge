@@ -74,10 +74,11 @@ symbol addresses after each change.
 
 ### What compatibility covers
 
-The Desktop assembler handles [selected source forms](#desktop-source-forms)
-such as `EQU`, local branches and positional macros directly. The bundled
-[compatibility module](#using-the-compatibility-module) adds checked data
-tables, repetitions and explicit padding. The [safe subset](#safe-subset)
+The family adapter handles [selected source forms](#desktop-source-forms)
+such as local branches and positional macros. On both editions the shared
+[compatibility module](#using-the-compatibility-module) implements `EQU`,
+`SET`, section switching, checked data tables, repetitions and explicit
+padding. The [safe subset](#safe-subset)
 for spelling changes is smaller. To keep alignment checks and range guards
 when migrating an imported statement, preview its actual expansion.
 
@@ -172,11 +173,9 @@ The assembler defers statement calls in a nondefault syntax until it knows
 the active CPU. Each family adapter can supply a fallback library and a
 selector for calls in its profile. Explicit bindings and active legacy macros
 take precedence. The assembler loads bundled definitions on demand without
-inserting a `.use` into the caller. On Desktop the adapter can normalize
-a literal for statement matching while preserving byte offsets and captures.
-For `SECTION` it folds only the kind and suffix. The AmigaOS matcher already
-receives folded identifier tokens. The normal statement matcher selects a
-definition. Before
+inserting a `.use` into the caller. On both editions `mot.i` uses `i"..."` for the
+`SECTION` kind and the register prefixes in `MOVE.W` and `MOVE.L`. The
+statement matcher ignores ASCII case only in those literals. Before
 substitution or label attachment, the family adapter checks the original
 source and the declared keyword, which survives import renaming. The
 [family registration](../crates/opforge-families/src/lib.rs) associates
@@ -625,7 +624,7 @@ below. It calls the same private segment as the other eight overloads.
     .endsegment
 
     .pub
-    .statement SECTION ident:part "," "data_c"
+    .statement SECTION ident:part "," i"data_c"
         .MotSwitchSection
         .section .part,kind=data,memory=chip,autoclose
     .endstatement
@@ -954,7 +953,7 @@ On both editions, an inactive conditional branch skips the original
 `.endsection` cannot close an active section. When converting to explicit
 blocks, check that each selected path closes the sections it opens.
 
-The SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
+Assignments, SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded
@@ -1066,7 +1065,7 @@ produces a diagnostic at the physical source line.
 Place word and long data at even addresses. The shared statements diagnose
 misalignment. The adapter checks both the visible name and selected declaration
 before expansion, including renamed and qualified imports. For compact `MOVE.W` and `MOVE.L` from a data register to an address
-register the 68k adapter normalizes register case and requests the shared
+register the 68k adapter requests the shared
 statements. For selected short branches and single-register restores it
 requests the corresponding helper only on a matching operand. Other
 forms still use the CPU encoder. The adapter handles explicit absolute
@@ -1081,6 +1080,54 @@ a trailing star comment after a complete field name. In `STRUCT` the comment
 must follow a literal size and a tab or at least two spaces, as in
 `STRUCT ci_nxtlist,0   * UNION`. Keep arithmetic expressions compact.
 This rule leaves the location counter inside expressions unchanged.
+
+### Assignments and declaration tests
+
+The shared [compatibility module](../support/compat/mot.i) uses the invocation
+label as the name to define. For example, `Limit EQU 3` defines a constant
+and `Count SET Limit+1` sets a variable. Neither defines an address label.
+
+```asm
+    .statement EQU label:name expr:value
+        .name = .value
+    .endstatement
+
+    .statement SET label:name expr:value
+        .name := .value
+    .endstatement
+```
+
+Keep Motorola assignment names in column one, without a colon. Use canonical
+`EQU` and `SET` spellings, in any letter case. Renamed calls cannot perform
+the adapter's expression and case checks. Use compact expressions, parenthesize
+mixed arithmetic and shifts, and use semicolons for comments. The family
+adapter still handles the location counter `*`, operator spelling and SDK
+name collisions before the shared statements run. Expand these assignments
+by hand only after checking those differences.
+
+For new opForge conditions, [`.declared(name)`](opForge-reference-manual.md#declaredname)
+lets a template test an earlier assembler declaration. Motorola `IFD` and
+`IFND` retain their stricter spelling and scope checks.
+
+#### Proposed paired statements for control blocks
+
+`IF` and `REPT` boundaries remain in the family adapters. An ordinary
+statement cannot safely emit an unmatched `.if` because a skipped branch
+would never invoke the statement that emits its `.endif`.
+
+A future paired signature would register an opener, an optional alternative
+and one or more matching terminators together. The scanner could then match
+nested groups even in inactive branches, without evaluating their operands.
+The template would receive the active opener's captures and each body as
+a separate `List<Instruction>` with its source locations and definition-site
+syntax. It could select one body or iterate over it. A repetition must
+evaluate the count once, including zero, and retain the existing iteration
+limits. A skipped group must perform no includes, declarations or mutations.
+
+Before enabling this, check nested `IF` inside `REPT` and the reverse,
+duplicate `ELSE`, mismatched or missing terminators, and inactive groups
+containing invalid operands. A preview should cover a whole matched group.
+This is a design proposal. No new block syntax is accepted.
 
 ### Case-sensitive SDK names on AmigaOS
 

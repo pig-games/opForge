@@ -52,8 +52,8 @@ DefinedText	.byte " .ifdef ", 0
 AbsentText	.byte " .ifndef ", 0
 SameText	.byte " == ", 0
 DifferentText	.byte " != ", 0
-AssignText	.byte " = ", 0
-UpdateText	.byte " := ", 0
+AssignText	.byte " EQU ", 0
+UpdateText	.byte " SET ", 0
 InvocationText	.byte ".unique()"
 	.align 2
 

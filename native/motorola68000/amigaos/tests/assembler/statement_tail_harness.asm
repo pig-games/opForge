@@ -194,7 +194,7 @@ OutputName .byte "Work:stmt-tail-results.bin",0
 .align 4
 Fixture .incbin "stmt-tail-fixture.bin"
 FixtureEnd
-Request .long Source,Route,0,Names,Output
+Request .long Source,Route,0,Names,Output,0
 Route .long abi.NONE,0,0
 .endsection
 .section bss,kind=bss

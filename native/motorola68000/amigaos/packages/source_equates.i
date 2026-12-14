@@ -199,7 +199,7 @@ done
 	.bend  ; equate
 
 ; A1=table block, A0/D0=next physical spelling. A translated direct alias
-; is exactly "New = Old". The two names must differ only in case.
+; is either "New = Old" or "New EQU Old". The two names must differ only in case.
 checkAlias	.block
 	movem.l d1-d5/a0-a4, -(sp)
 	tst.l memory.Block.Used(a1)
@@ -225,9 +225,17 @@ first
 	bne.w first
 	bsr.w nextWord
 	cmpi.l #1, d0
-	bne.w bad
+	bne.w keyword
 	cmpi.b #'=', (a0)
 	bne.w bad
+	bra.w rhs
+keyword
+	move.l d4, -(sp)
+	jsr profileImport.find
+	move.l (sp)+, d4
+	cmpi.l #profileImport.EQU_OP, d0
+	bne.w bad
+rhs
 	bsr.w nextWord
 	cmp.l d4, d0
 	bne.w bad

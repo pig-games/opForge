@@ -296,7 +296,9 @@ rowReady
 	bne.w bad
 	tst.l statements.Row.KeywordOffset(a4)
 	bne.w bad
-	cmpi.w #templates.LIST_IDENT, statements.Row.DataList(a4)
+	cmpi.b #1, statements.Row.CaptureLabel(a4)
+	bhi.w bad
+	cmpi.b #templates.SCALAR_EXPR, statements.Row.DataList(a4)
 	bhi.w bad
 	cmpi.w #1, statements.Row.Visibility(a4)
 	bhi.w bad

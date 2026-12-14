@@ -143,7 +143,7 @@ impl<'a> ValidPlan<'a> {
                 }
             }
             match row[0] {
-                wire::LITERAL if row[1] == 0 && pair == wire::NONE => {}
+                wire::LITERAL if row[1] <= 1 && pair == wire::NONE => {}
                 wire::CAPTURE
                     if (wire::BYTE..=wire::IDENT).contains(&row[1])
                         && pair == wire::NONE
@@ -241,7 +241,10 @@ pub fn execute_match(
                 }
                 let text = &arena[token.literal_offset as usize
                     ..(token.literal_offset + token.literal_bytes) as usize];
-                if !literal[consumed..].starts_with(text) {
+                let Some(part) = literal[consumed..].get(..text.len()) else {
+                    return Ok(None);
+                };
+                if !(part == text || row[1] == 1 && part.eq_ignore_ascii_case(text)) {
                     return Ok(None);
                 }
                 consumed += text.len();

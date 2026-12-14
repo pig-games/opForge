@@ -1035,6 +1035,12 @@ fn parse_statement_signature(
         let token = expect_next(parser, || {
             "Unexpected end of statement signature".to_string()
         })?;
+        if let Some(atom) = SignatureAtom::prefixed_literal(&token, parser.tokens.get(parser.index))
+        {
+            parser.index += 1;
+            atoms.push(atom);
+            continue;
+        }
         match token.kind {
             TokenKind::String(lit) => {
                 atoms.push(SignatureAtom::Literal(lit.bytes, token.span));

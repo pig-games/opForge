@@ -70,7 +70,8 @@ pub fn select_source(
     let head = &heads[routing.head_token as usize];
     let spelling = &head_arena
         [head.literal_offset as usize..(head.literal_offset + head.literal_bytes) as usize];
-    let mut list_definition = None;
+    let mut tail_definition = None;
+    let mut capture_label = false;
     let mut matches = 0;
     for definition in definitions {
         let key = definition.keyword().as_bytes();
@@ -78,12 +79,14 @@ pub fn select_source(
             if key.len() > routing.prefix_bytes as usize {
                 routing.prefix_bytes = key.len() as u32;
                 matches = 0;
-                list_definition = None;
+                tail_definition = None;
+                capture_label = false;
             }
             if key.len() == routing.prefix_bytes as usize {
                 matches += 1;
-                if let Some(kind) = definition.data_list() {
-                    list_definition = Some((definition, kind));
+                capture_label |= definition.captures_label();
+                if let Some(kind) = definition.tail() {
+                    tail_definition = Some((definition, kind));
                 }
             }
         }
@@ -91,9 +94,21 @@ pub fn select_source(
     if routing.prefix_bytes == 0 {
         return Ok(None);
     }
+    if capture_label && (routing.label_token == NONE || matches != 1) {
+        return Err(ParseError {
+            message: "Expected a unique statement with an invocation label".into(),
+            span: diagnostic,
+        });
+    }
     let residual = &spelling[routing.prefix_bytes as usize..];
     let mut suffix = Tokenizer::new(std::str::from_utf8(residual).unwrap(), line);
     let mut arguments = Vec::new();
+    if capture_label {
+        if !residual.is_empty() {
+            return Ok(None);
+        }
+        arguments.push(head_tokens[routing.label_token as usize].clone());
+    }
     loop {
         let next = token(&mut suffix)?;
         if matches!(next.kind, TokenKind::End) {
@@ -105,14 +120,15 @@ pub fn select_source(
     // its input historically began at the residual keyword's first byte.
     let origin =
         head_tokens[routing.head_token as usize].span.col_start + routing.prefix_bytes as usize - 1;
-    if let Some((definition, kind)) = list_definition {
+    if let Some((definition, kind)) = tail_definition {
         let error = |message: String| ParseError {
             message,
             span: head_tokens[routing.head_token as usize].span,
         };
         if matches != 1 {
             return Err(error(
-                "A list statement cannot share an overloaded keyword".into(),
+                "A statement with a list or expression tail cannot share an overloaded keyword"
+                    .into(),
             ));
         }
         if !residual.is_empty() {
@@ -120,10 +136,10 @@ pub fn select_source(
         }
         // Each validated prefix pair consumes one scalar token and one comma.
         let mut start = origin;
-        for _ in 1..definition.signature().atoms().len() {
+        for _ in (1 + usize::from(capture_label))..definition.signature().atoms().len() {
             let mut next = token(&mut lexer)?;
             if next.kind == TokenKind::End {
-                return Err(error("Missing list argument".into()));
+                return Err(error("Missing statement argument".into()));
             }
             start = next.span.col_end - 1;
             next.span.col_start -= origin;
@@ -132,8 +148,12 @@ pub fn select_source(
         }
         let tail = opcore::text_utils::split_comment(&source[start..]).0;
         let raw = kind.bind(tail, line).map_err(|why| {
+            let expected = match kind {
+                opcore::macro_processor::StatementTail::Expr => "a scalar expression",
+                _ => "a valid list",
+            };
             error(format!(
-                "{} requires a valid list: {why}",
+                "{} requires {expected}: {why}",
                 definition.declared_keyword()
             ))
         })?;
@@ -190,7 +210,7 @@ pub fn select_source(
         accumulator.finish()
     };
     let mut selected = run_pass(&views)?;
-    let fallback = if selected.is_none() && list_definition.is_none() {
+    let fallback = if selected.is_none() && tail_definition.is_none() {
         let fallback = fallback_views(&policy, &views, &arena, span)?;
         selected = run_pass(&fallback)?.map(|mut selected| {
             selected.used_fallback = true;
@@ -201,9 +221,9 @@ pub fn select_source(
         Vec::new()
     };
     let Some(selected) = selected else {
-        if list_definition.is_some() {
+        if tail_definition.is_some() || capture_label {
             return Err(ParseError {
-                message: "Invalid list statement arguments".into(),
+                message: "Invalid statement arguments".into(),
                 span: diagnostic,
             });
         }

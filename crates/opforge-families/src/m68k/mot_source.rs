@@ -218,11 +218,6 @@ impl File {
             && ident(head)
             && (second.eq_ignore_ascii_case("equ") || second.eq_ignore_ascii_case("set"))
         {
-            let op = if second.eq_ignore_ascii_case("equ") {
-                "="
-            } else {
-                ":="
-            };
             let value = if let Some(offset) = tail.strip_prefix('*') {
                 if !(offset.is_empty() || offset.starts_with(['+', '-']) && scalar(offset)) {
                     return Err("Ambiguous '*' in EQU or SET");
@@ -231,7 +226,7 @@ impl File {
             } else {
                 assignment(tail).ok_or("EQU/SET requires a supported compact expression")?
             };
-            return Ok(Some(format!("{head} {op} {value}")));
+            return Ok(Some(format!("{head} {second} {value}")));
         }
 
         // Do not steal a dot-prefixed directive or macro invocation. A local
@@ -266,14 +261,6 @@ impl File {
                 Ok(format!("{head} {body}"))
             }
         };
-        if super::mot::address_move(op, args).is_some()
-            && args.bytes().any(|b| b.is_ascii_uppercase())
-        {
-            return Ok(Some(with_label(format!(
-                "{op} {}",
-                args.to_ascii_lowercase()
-            ))?));
-        }
         if let Some(body) = super::mot_operands::translate(op, args)? {
             return Ok(Some(with_label(body)?));
         }

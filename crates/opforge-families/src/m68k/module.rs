@@ -78,7 +78,6 @@ impl FamilyModule for Motorola68000FamilyModule {
                 translator: super::mot_source::translator,
                 validator: opcore::macro_processor::StatementValidator {
                     syntax,
-                    match_spelling: super::mot::match_spelling,
                     check: super::mot::validate_statement,
                 },
             }),

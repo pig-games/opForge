@@ -166,6 +166,14 @@ run	.block
 	bne.w failed
 	tst.l d1
 	beq.w ordinary
+	tst.l State.Calls+calls.State.CaptureLabel(a4)
+	beq.w tailRequestReady
+	cmpi.l #1, State.Calls+calls.State.Matches(a4)
+	bne.w invalidCapture
+	tst.l Frame.InheritedLabelPresent(a5)
+	bne.w invalidCapture
+tailRequestReady
+	bsr.w argumentCase
 	bsr.w tailRequest
 	lea Local.Tail(a6), a0
 	lea State.Tail(a4), a1
@@ -236,6 +244,9 @@ ordinary
 failed
 	moveq #ACTION_REGULAR, d1
 	bra.w done
+invalidCapture
+	moveq #abi.INVALID_ARGUMENT, d0
+	bra.w failed
 storageFailure
 	moveq #definitions.TEMPLATE_FAILURE, d0
 	bra.w failed
@@ -270,8 +281,21 @@ listArgument	.block
 	cmp.l State.Calls+calls.State.Route+abi.Route.PrefixBytes(a4), d0
 	bne.w bad
 	move.l d4, d0
+	sub.l State.Calls+calls.State.CaptureLabel(a4), d0
+	bcs.w bad
 	addq.l #1, d0
 	mulu.w #abi.TOKEN_BYTES, d0
+	cmpi.l #templates.SCALAR_EXPR, State.Calls+calls.State.DataList(a4)
+	bne.w span
+	cmpi.b #abi.K_STRING, abi.TokenView.Kind(a2, d0.l)
+	bne.w span
+	cmpi.l #1, abi.TokenView.DecodedBytes(a2, d0.l)
+	beq.w span
+	move.l Local.Arguments+session.Snapshot.Count(a6), d1
+	subq.l #1, d1
+	cmp.l d4, d1
+	beq.w bad
+span
 	move.l abi.TokenView.ColStart(a2, d0.l), d0
 	move.l Local.Source+session.Snapshot.Count(a6), d1
 	subq.l #1, d1

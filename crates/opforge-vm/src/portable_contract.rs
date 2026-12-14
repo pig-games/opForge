@@ -658,6 +658,7 @@ impl PortableAstUseSectionMap {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortableAstSignatureAtom {
     Literal(Vec<u8>, PortableSpan),
+    AsciiInsensitive(Vec<u8>, PortableSpan),
     Capture {
         type_name: String,
         name: String,
@@ -673,6 +674,9 @@ impl PortableAstSignatureAtom {
     pub fn from_core_atom(atom: &SignatureAtom) -> Self {
         match atom {
             SignatureAtom::Literal(bytes, span) => Self::Literal(bytes.clone(), (*span).into()),
+            SignatureAtom::AsciiInsensitive(bytes, span) => {
+                Self::AsciiInsensitive(bytes.clone(), (*span).into())
+            }
             SignatureAtom::Capture {
                 type_name,
                 name,
@@ -692,6 +696,9 @@ impl PortableAstSignatureAtom {
     pub fn to_core_atom(&self) -> SignatureAtom {
         match self {
             Self::Literal(bytes, span) => SignatureAtom::Literal(bytes.clone(), (*span).into()),
+            Self::AsciiInsensitive(bytes, span) => {
+                SignatureAtom::AsciiInsensitive(bytes.clone(), (*span).into())
+            }
             Self::Capture {
                 type_name,
                 name,

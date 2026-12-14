@@ -33,6 +33,7 @@ Prepared	.long ?
 Name	.long ?  ; stable selected source identity, independent of borrowed rows
 Matches	.long ?  ; distinct definitions for the longest exposed keyword
 LastHandle	.long ?
+CaptureLabel	.long ?
 DataList	.long ?
 ListIndex	.long ?  ; number of scalar and comma views preceding the list
 	.endstruct

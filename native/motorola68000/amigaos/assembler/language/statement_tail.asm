@@ -25,8 +25,9 @@ Route	.long ?  ; verified abi.Route
 Package	.long ?  ; borrowed validated immutable full BS54 capsule for this owner
 HeadNames	.long ?
 Output	.long ?  ; session.Snapshot, published only after complete success
+CaptureLabel	.long ?  ; prepend the lexical label as the first view
 .endstruct
-FRAME_BYTES = Frame.Output+4
+FRAME_BYTES = Frame.CaptureLabel+4
 .priv
 RAW_TOKEN_BYTES = TOKEN_LIMIT*tokenizer.TOKEN_RECORD_SIZE
 NUMERIC_META_BYTES = 12
@@ -184,6 +185,17 @@ request	.block
 	move.l abi.TokenView.LiteralBytes(a0), d0
 	sub.l d1, d0
 	move.l d0, Local.ResidualBytes(a6)
+	tst.l Frame.CaptureLabel(a5)
+	beq.w argument
+	cmpi.l #1, Frame.CaptureLabel(a5)
+	bne.w invalid
+	tst.l d0
+	bne.w invalid
+	tst.l abi.Route.LabelToken(a2)
+	bne.w invalid
+	tst.l Local.HeadIndex(a6)
+	beq.w invalid
+argument
 	add.l abi.TokenView.LiteralOffset(a0), d1
 	bcs.w invalid
 	add.l session.Snapshot.Arena(a3), d1
@@ -277,6 +289,7 @@ overflow
 mergeViews	.block
 	move.l Local.Suffix+session.Snapshot.Count(a6), d0
 	add.l Local.TailCount(a6), d0
+	add.l Frame.CaptureLabel(a5), d0
 	cmpi.l #TOKEN_LIMIT, d0
 	bhi.w overflow
 	move.l d0, Local.Total(a6)
@@ -305,6 +318,12 @@ mergeViews	.block
 	move.l Local.Suffix+session.Snapshot.ArenaBytes(a6), d0
 	bsr.w copyBytes
 	movea.l Local.Views(a6), a2
+	tst.l Frame.CaptureLabel(a5)
+	beq.w suffix
+	movea.l session.Snapshot.Views(a3), a0
+	moveq #abi.TOKEN_BYTES, d0
+	bsr.w copyBytes
+suffix
 	movea.l Local.Suffix+session.Snapshot.Views(a6), a0
 	move.l Local.Suffix+session.Snapshot.Count(a6), d6
 suffixRows

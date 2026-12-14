@@ -178,9 +178,10 @@ fn lower_signature_with_types(signature: &StatementSignature, types: &[(u8, &str
     fn rows(atoms: &[SignatureAtom], out: &mut Vec<Row>, types: &[(u8, &str)]) {
         for atom in atoms {
             match atom {
-                SignatureAtom::Literal(bytes, span) => out.push(Row {
+                SignatureAtom::Literal(bytes, span)
+                | SignatureAtom::AsciiInsensitive(bytes, span) => out.push(Row {
                     kind: wire::LITERAL,
-                    ty: 0,
+                    ty: u8::from(matches!(atom, SignatureAtom::AsciiInsensitive(..))),
                     payload: String::from_utf8_lossy(bytes).into_owned().into_bytes(),
                     pair: wire::NONE,
                     span: *span,
@@ -232,7 +233,12 @@ fn lower_signature_with_types(signature: &StatementSignature, types: &[(u8, &str
         signature
             .atoms()
             .iter()
-            .filter(|a| matches!(a, SignatureAtom::Literal(..)))
+            .filter(|a| {
+                matches!(
+                    a,
+                    SignatureAtom::Literal(..) | SignatureAtom::AsciiInsensitive(..)
+                )
+            })
             .count() as u32,
     );
     put_u32(&mut bytes, wire::ATOM_SCORE, signature.atoms().len() as u32);

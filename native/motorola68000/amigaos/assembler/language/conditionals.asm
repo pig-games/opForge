@@ -1208,6 +1208,34 @@ done
 	.bend  ; definedOperand
 
 	.pub
+; D0=bound identifier, A1=scope. Return D0/CCR=status, D1=0/1.
+; Like a guard, this observes the lexical declaration bit, never its value.
+declared	.block
+	movem.l a0-a1, -(sp)
+	moveq #0, d1
+	sub.w layout.State.Base(a1), d0
+	bcs.w good
+	cmp.w layout.State.Count(a1), d0
+	bhs.w invalid
+	lea layout.LEXICAL_STATE(a1), a0
+	lea LexicalEntry, a1
+	jsr lexical.readEntry
+	bne.w invalid
+	moveq #0, d1
+	btst #records.DECLARED_BIT, records.Entry.Flags+1(a1)
+	beq.w good
+	moveq #1, d1
+good
+	moveq #0, d0
+	bra.w done
+invalid
+	moveq #1, d0
+done
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	rts
+	.bend  ; declared
+
 ; A0=bound one-name guard, A1=scope, A3/D1=authored spelling/bytes.
 ; Return AuthoredDefine in D0/CCR: absent=1, declared=2, invalid=-1.
 ; Read lexical declaration state, never previous-pass values or CLI defines.

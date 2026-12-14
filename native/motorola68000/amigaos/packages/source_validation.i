@@ -32,6 +32,21 @@ active
 	move.l a2, d7
 	bsr.w nextWord
 	beq.w bad
+	; The profile has checked the assignment expression and emitted a
+	; canonical operation. A renamed import cannot bypass that step.
+	cmpi.l #EQU_OP, d5
+	blo.w regular
+	cmpa.l d7, a0
+	bne.w bad
+	cmpi.b #':', -1(a2)
+	beq.w bad
+	bsr.w nextWord
+	beq.w bad
+	bsr.w find
+	cmp.l d5, d0
+	bne.w bad
+	bra.w good
+regular
 	cmpi.b #':', -1(a2)
 	beq.w labelled
 	cmpa.l d7, a0

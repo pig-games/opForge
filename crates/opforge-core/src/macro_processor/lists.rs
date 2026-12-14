@@ -109,25 +109,93 @@ impl DataList {
     }
 }
 
-/// A final list is transported as one text capture in the existing matcher.
-/// Retain the source type separately from its prepared scalar signature.
-pub(super) fn lower_statement(code: &str) -> (Cow<'_, str>, Option<DataList>) {
-    let Some((prefix, last)) = code.trim_end().rsplit_once(char::is_whitespace) else {
-        return (Cow::Borrowed(code), None);
-    };
-    let Some((ty, name)) = last.split_once(':') else {
-        return (Cow::Borrowed(code), None);
-    };
-    match DataList::parse(ty).filter(|_| is_valid_ident(name)) {
-        Some(kind) => (Cow::Owned(format!("{prefix} str:{name}")), Some(kind)),
-        None => (Cow::Borrowed(code), None),
+/// A complete final argument is transported as a single string capture.
+/// The original type remains part of the exported statement definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatementTail {
+    List(DataList),
+    Expr,
+}
+
+impl StatementTail {
+    pub fn bind(self, source: &str, line: u32) -> Result<String, String> {
+        if let Self::List(list) = self {
+            return list.bind(source, line);
+        }
+        let source = source.trim();
+        if split_macro_arguments(source).len() != 1 {
+            return Err("expected one expression".into());
+        }
+        let tokens = tokenize_line(source, line).map_err(|e| e.message)?;
+        let expr = parse_expression(tokens).map_err(|e| e.message)?;
+        if matches!(
+            expr,
+            Expr::List(..) | Expr::Tuple(..) | Expr::StructLiteral { .. } | Expr::Error(..)
+        ) || matches!(&expr, Expr::String(bytes, _) if bytes.len() != 1)
+        {
+            return Err("expected a scalar expression".into());
+        }
+        Ok(source.to_owned())
     }
 }
 
-pub(super) fn check_prefix(signature: &StatementSignature, line: u32) -> Result<(), MacroError> {
-    let Some((SignatureAtom::Capture { .. }, prefix)) = signature.atoms().split_last() else {
+/// A label is the first capture, supplied by the invocation head. Lower it
+/// to an identifier without moving the following source columns.
+pub(super) fn lower_statement(code: &str) -> (Cow<'_, str>, bool, Option<StatementTail>) {
+    let mut result = Cow::Borrowed(code);
+    let mut label = false;
+    let mut words = code.split_whitespace();
+    if words
+        .next()
+        .is_some_and(|s| s.eq_ignore_ascii_case(".statement"))
+    {
+        words.next();
+        if let Some(first) = words.next() {
+            if let Some((ty, name)) = first.split_once(':') {
+                if ty.eq_ignore_ascii_case("label") && is_valid_ident(name) {
+                    let start = code
+                        .find(first)
+                        .expect("signature word comes from this line");
+                    result
+                        .to_mut()
+                        .replace_range(start..start + ty.len(), "ident");
+                    label = true;
+                }
+            }
+        }
+    }
+    let Some((prefix, last)) = result.trim_end().rsplit_once(char::is_whitespace) else {
+        return (result, label, None);
+    };
+    let Some((ty, name)) = last
+        .split_once(':')
+        .filter(|(_, name)| is_valid_ident(name))
+    else {
+        return (result, label, None);
+    };
+    let tail = if ty.eq_ignore_ascii_case("expr") {
+        Some(StatementTail::Expr)
+    } else {
+        DataList::parse(ty).map(StatementTail::List)
+    };
+    if tail.is_some() {
+        result = Cow::Owned(format!("{prefix} str:{name}"));
+    }
+    (result, label, tail)
+}
+
+pub(super) fn check_prefix(
+    signature: &StatementSignature,
+    label: bool,
+    line: u32,
+) -> Result<(), MacroError> {
+    let Some((SignatureAtom::Capture { .. }, prefix)) = signature
+        .atoms()
+        .get(usize::from(label)..)
+        .and_then(|atoms| atoms.split_last())
+    else {
         return Err(MacroError::new(
-            "Expected a final list capture",
+            "Expected a final capture",
             Some(line),
             None,
         ));
@@ -138,7 +206,7 @@ pub(super) fn check_prefix(signature: &StatementSignature, line: u32) -> Result<
         )
     }) {
         return Err(MacroError::new(
-            "Expected comma-separated scalar captures before the list",
+            "Expected comma-separated scalar captures before the final argument",
             Some(line),
             None,
         ));

@@ -162,6 +162,30 @@ dot
 	beq.w literal
 	cmpi.l #abi.K_REGISTER, d0
 	bhi.w invalidToken
+	; An adjacent i prefix changes one quoted atom, never its captures.
+	cmpi.l #1, abi.TokenView.LiteralBytes(a3)
+	bne.w capture
+	movea.l abi.CompileFrame.ArenaPtr(a4), a0
+	adda.l abi.TokenView.LiteralOffset(a3), a0
+	move.b (a0), d1
+	ori.b #32, d1
+	cmpi.b #'i', d1
+	bne.w capture
+	move.l d7, d1
+	addq.l #1, d1
+	cmp.l abi.CompileFrame.TokenCount(a4), d1
+	bhs.w invalidToken
+	cmpi.b #abi.K_STRING, abi.TOKEN_BYTES+abi.TokenView.Kind(a3)
+	bne.w invalidToken
+	move.l abi.TokenView.ColEnd(a3), d1
+	cmp.l abi.TOKEN_BYTES+abi.TokenView.ColStart(a3), d1
+	bne.w invalidToken
+	move.l abi.TokenView.ColStart(a3), d1
+	adda.w #abi.TOKEN_BYTES, a3
+	addq.l #1, d7
+	moveq #abi.LITERAL_FOLD_ASCII, d4
+	bra.w emitLiteral
+capture
 	bsr.w captureType
 	tst.l d0
 	beq.w invalidToken
@@ -188,13 +212,14 @@ dot
 	addq.l #3, d7
 	bra.w next
 literal
+	moveq #0, d4
+	move.l abi.TokenView.ColStart(a3), d1
+emitLiteral
 	movea.l abi.CompileFrame.ArenaPtr(a4), a0
 	adda.l abi.TokenView.LiteralOffset(a3), a0
 	move.l abi.TokenView.LiteralBytes(a3), d0
-	move.l abi.TokenView.ColStart(a3), d1
 	move.l abi.TokenView.ColEnd(a3), d2
 	moveq #abi.ATOM_LITERAL, d3
-	moveq #0, d4
 	move.l #abi.NONE, d6
 	bsr.w emit
 	bne.w finish

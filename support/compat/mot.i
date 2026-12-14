@@ -4,6 +4,14 @@
 .syntax opforge
 .module compat.mot
     .pub
+    .statement EQU label:name expr:value
+        .name = .value
+    .endstatement
+
+    .statement SET label:name expr:value
+        .name := .value
+    .endstatement
+
     .statement XREF List<ident>:names
         .for name in .names
             .extern .name, allow_absolute
@@ -39,47 +47,47 @@
     .endsegment
 
     .pub
-    .statement SECTION ident:part "," "code"
+    .statement SECTION ident:part "," i"code"
         .MotSwitchSection
         .section .part,kind=code,memory=any,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "code_c"
+    .statement SECTION ident:part "," i"code_c"
         .MotSwitchSection
         .section .part,kind=code,memory=chip,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "code_f"
+    .statement SECTION ident:part "," i"code_f"
         .MotSwitchSection
         .section .part,kind=code,memory=fast,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "data"
+    .statement SECTION ident:part "," i"data"
         .MotSwitchSection
         .section .part,kind=data,memory=any,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "data_c"
+    .statement SECTION ident:part "," i"data_c"
         .MotSwitchSection
         .section .part,kind=data,memory=chip,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "data_f"
+    .statement SECTION ident:part "," i"data_f"
         .MotSwitchSection
         .section .part,kind=data,memory=fast,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "bss"
+    .statement SECTION ident:part "," i"bss"
         .MotSwitchSection
         .section .part,kind=bss,memory=any,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "bss_c"
+    .statement SECTION ident:part "," i"bss_c"
         .MotSwitchSection
         .section .part,kind=bss,memory=chip,autoclose
     .endstatement
 
-    .statement SECTION ident:part "," "bss_f"
+    .statement SECTION ident:part "," i"bss_f"
         .MotSwitchSection
         .section .part,kind=bss,memory=fast,autoclose
     .endstatement
@@ -92,12 +100,12 @@
         .incbin .callerpath(".path")
     .endstatement
 
-    ; The adapter checks both register classes and normalizes their case.
-    .statement MOVE.L "d"[{byte:src}] "," "a"[{byte:dst}]
+    ; The adapter checks register classes. Only the register prefixes fold.
+    .statement MOVE.L i"d"[{byte:src}] "," i"a"[{byte:dst}]
         movea.l d.src,a.dst
     .endstatement
 
-    .statement MOVE.W "d"[{byte:src}] "," "a"[{byte:dst}]
+    .statement MOVE.W i"d"[{byte:src}] "," i"a"[{byte:dst}]
         movea.w d.src,a.dst
     .endstatement
 

@@ -23,6 +23,7 @@ K_COMMA = 4
 K_COLON = 5
 K_DOT = 7
 ATOM_LITERAL = 1
+LITERAL_FOLD_ASCII = 1; AtomRow.CaptureType for literal rows only
 ATOM_CAPTURE = 2
 ATOM_OPEN = 3
 ATOM_CLOSE = 4

@@ -71,6 +71,8 @@ first
 	beq.w identifiers
 	cmpi.l #LIST_EXPR, d7
 	beq.w expressions
+	cmpi.l #SCALAR_EXPR, d7
+	beq.w expressions
 	cmpi.l #LIST_LONG, d7
 	bhi.w bad
 	movea.l a0, a2
@@ -195,6 +197,8 @@ expressions
 	cmpa.l a1, a0
 	beq.w good
 	bhi.w bad
+	cmpi.l #SCALAR_EXPR, d7
+	beq.w bad
 	cmpi.b #abi.PRVM_TOKEN_KIND_COMMA, (a0)+
 	bne.w bad
 	cmpa.l a1, a0

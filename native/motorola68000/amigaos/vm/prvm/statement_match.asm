@@ -187,7 +187,20 @@ literalByte
 	bne.w finish
 	move.b (a0)+, d0
 	cmp.b (a1)+, d0
+	beq.w byteMatched
+	tst.b abi.AtomRow.CaptureType(a5)
+	beq.w mismatch
+	; Restrict bit folding to ASCII letters, excluding punctuation.
+	ori.b #32, d0
+	cmpi.b #'a', d0
+	blo.w mismatch
+	cmpi.b #'z', d0
+	bhi.w mismatch
+	move.b -1(a1), d1
+	ori.b #32, d1
+	cmp.b d1, d0
 	bne.w mismatch
+byteMatched
 	subq.l #1, d2
 	bra.w literalByte
 literalCopied

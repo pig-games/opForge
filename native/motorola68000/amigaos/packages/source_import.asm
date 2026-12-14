@@ -13,7 +13,10 @@ MOVE_GROUP = 2
 EQUAL_GROUP = 4
 CARRY_GROUP = 8
 RESTORE_GROUP = 16
+LINKAGE_GROUP = 32
 SECTION_OP = 23
+EQU_OP = 24
+SET_OP = 25
 	.priv
 RESERVED_OP = 12
 SDK_FIELD = 13
@@ -72,6 +75,10 @@ admitted
 	move.l #ImportEnd-ImportText, d1
 	bra.w done
 instruction
+	lea LinkageImport(pc), a0
+	moveq #LinkageEnd-LinkageImport, d1
+	cmpi.l #LINKAGE_GROUP, d2
+	beq.w done
 	lea MoveImport(pc), a0
 	moveq #MoveEnd-MoveImport, d1
 	cmpi.l #MOVE_GROUP, d2
@@ -98,6 +105,8 @@ done
 	.bend  ; required
 ModuleName	.byte "compat.mot", 0
 ; The adapter requests each instruction group only on a checked match.
+LinkageImport	.byte ".use compat.mot (XDEF,XREF)"
+LinkageEnd
 MoveImport	.byte ".use compat.mot (MOVE.L,MOVE.W)"
 MoveEnd
 EqualImport	.byte ".use compat.mot (SHORT_BEQ)"
@@ -108,7 +117,7 @@ RestoreImport	.byte ".use compat.mot (RESTORE_A)"
 RestoreEnd
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
-	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF,XREF,SECTION"
+	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,EQU,SET,SECTION"
 PREFIX_BYTES = ImportNames-ImportText
 	.byte ")"
 ImportEnd
@@ -235,6 +244,8 @@ Rules
 	.byte RESERVED_OP, 2, "ds"
 	.byte RESERVED_OP, 3, "dcb"
 	.byte SECTION_OP, 7, "section"
+	.byte EQU_OP, 3, "equ"
+	.byte SET_OP, 3, "set"
 	.byte RESERVED_OP, 4, "chip"
 	.byte RESERVED_OP, 3, "bss"
 	.byte SDK_EXPORT, 4, "xdef"

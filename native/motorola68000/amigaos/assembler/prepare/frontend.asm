@@ -2517,6 +2517,8 @@ substantive
 	bne.w requiredLexical
 	bsr.w structuredStateHead
 	beq.w requiredLexical
+	bsr.w declarationGuard
+	beq.w requiredLexical
 	lea TOKENS(a6), a0
 	move.l LINE_FRAME+writer.Frame.Count(a6), d0
 	bsr.w bodyFragmentCandidate

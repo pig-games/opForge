@@ -186,7 +186,7 @@ needed
 	clr.l statements.Frame.DataList(a0)
 	cmpi.l #abi.HEAD_DEFINITION, d7
 	bne.w submit
-	bsr.w lowerList
+	bsr.w lowerTail
 submit
 	jsr statements.line
 	bra.w done
@@ -350,15 +350,33 @@ definitionRequest	.block
 	move.l Local.Budget(a6), statements.Frame.StepBudget(a0)
 	rts
 	.bend  ; definitionRequest
-; A0=session-owned definition packet. Lower the final List<T>:name to
+; A0=session-owned definition packet. Lower final expr:name or List<T>:name to
 ; str:name before PRVM compilation. Its independently stored kind survives
 ; publication and import. No caller source or TKVM lexeme is modified.
 ; Clobbers D0-D4/A1-A3. Invalid shapes remain for normal signature rejection.
-lowerList	.block
+lowerTail	.block
 	move.l statements.Frame.Count(a0), d0
 	subq.l #6, d0
 	bcs.w done
 	mulu.w #abi.TOKEN_BYTES, d0
+	movea.l statements.Frame.Views(a0), a1
+	adda.l d0, a1
+	adda.w #3*abi.TOKEN_BYTES, a1
+	cmpi.b #abi.K_IDENTIFIER, (a1)
+	bne.w list
+	cmpi.b #abi.K_COLON, abi.TOKEN_BYTES(a1)
+	bne.w list
+	cmpi.l #4, abi.TokenView.LiteralBytes(a1)
+	bne.w list
+	movea.l statements.Frame.Arena(a0), a2
+	adda.l abi.TokenView.LiteralOffset(a1), a2
+	move.l (a2), d1
+	ori.l #$20202020, d1
+	cmpi.l #$65787072, d1  ; expr
+	bne.w list
+	move.l #templates.SCALAR_EXPR, statements.Frame.DataList(a0)
+	bra.w lower
+list
 	movea.l statements.Frame.Views(a0), a1
 	adda.l d0, a1
 	cmpi.b #abi.K_IDENTIFIER, (a1)
@@ -382,10 +400,13 @@ lowerList	.block
 	jsr templates.dataListKind
 	beq.w done
 	move.l d0, statements.Frame.DataList(a0)
+lower
 	move.b #'s', (a2)+
 	move.b #'t', (a2)+
 	move.b #'r', (a2)
 	move.l #3, abi.TokenView.LiteralBytes(a1)
+	cmpi.l #templates.SCALAR_EXPR, statements.Frame.DataList(a0)
+	beq.w done
 	lea 4*abi.TOKEN_BYTES(a1), a2
 	adda.w #abi.TOKEN_BYTES, a1
 	moveq #2*abi.TOKEN_BYTES/4-1, d0
@@ -395,6 +416,6 @@ copy
 	subq.l #3, statements.Frame.Count(a0)
 done
 	rts
-	.bend  ; lowerList
+	.bend  ; lowerTail
 	.endsection
 	.endmodule

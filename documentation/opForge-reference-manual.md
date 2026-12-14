@@ -1145,6 +1145,44 @@ which is the address assigned to `closing`.
 
 #### Preprocessor definitions and symbol presence
 
+##### `.declared(name)`
+
+In an `.if` or `.elseif` expression, `.declared(name)` tests whether a
+plain assembler name has already been declared in the current pass. It
+returns 1 or 0. A label or a constant with value zero counts. Skipped
+definitions and values left over from an earlier pass do not count.
+The argument is a name, so a forward query does not read an undefined
+value. Use a single unqualified name. Inside a statement, macro or segment
+the query checks the caller’s module, even when the macro creates its own
+local block. Use `.ifdef` for command-line and preprocessor definitions.
+
+```asm
+    .if !(.declared(Zero))
+        .byte 1
+    .endif
+Zero = 0
+    .if (.declared(Zero) + .declared(Missing)) == 1
+        .byte 2
+    .endif
+```
+
+Both conditions are true. This example emits `01 02` on every pass.
+
+```asm
+    .statement TEST ident:key
+        .if .declared(.key)
+            .byte 7
+        .endif
+    .endstatement
+    TEST item
+item = 0
+    TEST item
+```
+
+Only the second invocation emits a byte. On both editions use this query
+in `.if` and `.elseif` conditions. Other expression contexts are outside
+the portable subset.
+
 ##### `.ifdef`, `.ifndef`
 
 Preprocessor directives are dot-prefixed:
@@ -1992,6 +2030,9 @@ source register in bits 2–0 of the instruction word.
 Rules:
 - Typed captures use the explicit `type:name` form (e.g. `byte:val`, `char:reg`).
 - Literal commas must be quoted as `","` inside signatures.
+- `"code"` requires the exact spelling. Use `i"code"` to ignore ASCII letter
+  case in this literal only. Keep the `i` adjacent to the quote. Both forms
+  have equal specificity. If both win, the call is ambiguous.
 - Statement labels may include dots (e.g. `move.b`, `move.l`).
 - Boundary spans `[{ ... }]` enforce adjacency rules within the span.
 
@@ -2009,8 +2050,23 @@ Capture types (built-in):
 - `long` matches a single token that is either a numeric literal in
   `-2147483648..=4294967295` or an identifier/register. Quoted strings do not match
   `long`.
-- Scalar capture matching is single-token only. Multi-token expressions such as `label+4` or
-  `1<<24` do not match `long` captures.
+- Numeric captures match single tokens. For expressions such as `label+4` or
+  `1<<24`, use a final `expr:value`. It accepts a scalar expression and
+  substitutes its source text. A single byte such as `'A'` counts as a
+  character value. A standalone multi-byte string is invalid. Parenthesize `(.value)` in a larger expression.
+  Separate preceding scalar operands with literal commas as for a data list.
+- A leading `label:name` requires an explicit invocation label and consumes
+  it without binding the current address. No comma separates it from the
+  first operand. A keyword using `label` or `expr` must have one definition.
+
+```asm
+    .statement BIND label:key expr:value
+        .key = .value
+    .endstatement
+first BIND 2 + 3 * 4
+    second: BIND (first - 2)
+    .byte first,second          ; 14, 12
+```
 
 On PC and AmigaOS, a [typed data list](#typed-list-parameters) can occupy the last
 capture, as in `.statement Words List<word>:values`. Prefix parameters must

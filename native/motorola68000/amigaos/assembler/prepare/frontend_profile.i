@@ -187,7 +187,18 @@ profileNames	.block
 	blo.w good
 	moveq #0, d5
 	cmpi.w #tokens.KIND_OP_EQ, writer.TOKEN_BYTES+writer.Token.Kind(a3)
+	beq.w definition
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.TOKEN_BYTES+writer.Token.Kind(a3)
 	bne.w keyword
+	lea LEXEMES(a6), a0
+	adda.l writer.TOKEN_BYTES+writer.Token.Offset(a3), a0
+	move.l writer.TOKEN_BYTES+writer.Token.Length(a3), d0
+	move.l d3, -(sp)
+	jsr profileImport.find
+	move.l (sp)+, d3
+	cmpi.l #profileImport.EQU_OP, d0
+	bne.w keyword
+definition
 	moveq #1, d5
 	bra.w next
 keyword

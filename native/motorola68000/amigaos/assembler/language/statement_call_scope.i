@@ -104,6 +104,7 @@ routeKey
 	clr.l State.ImportOrder(a4)
 	clr.l State.Matches(a4)
 	clr.l State.LastHandle(a4)
+	clr.l State.CaptureLabel(a4)
 	clr.l State.DataList(a4)
 order
 	move.l Local.Handle(a6), d0
@@ -113,13 +114,17 @@ order
 	addq.l #1, State.Matches(a4)
 	movea.l Local.Entry(a6), a0
 	moveq #0, d0
-	move.w store.Row.DataList(a0), d0
+	move.b store.Row.CaptureLabel(a0), d0
+	or.l d0, State.CaptureLabel(a4)
+	move.b store.Row.DataList(a0), d0
 	beq.w precedence
 	move.l d0, State.DataList(a4)
 	moveq #0, d0
 	move.w store.Row.CaptureCount(a0), d0
 	subq.l #1, d0
 	add.l d0, d0
+	; The label consumes one view without a comma before the first operand.
+	sub.l State.CaptureLabel(a4), d0
 	move.l d0, State.ListIndex(a4)
 precedence
 	cmp.l State.ImportOrder(a4), d7

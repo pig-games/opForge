@@ -91,7 +91,10 @@ impl SignatureScore {
 fn signature_score(signature: &StatementSignature) -> SignatureScore {
     let mut literal_atoms = 0usize;
     for atom in &signature.atoms {
-        if matches!(atom, SignatureAtom::Literal(_, _)) {
+        if matches!(
+            atom,
+            SignatureAtom::Literal(..) | SignatureAtom::AsciiInsensitive(..)
+        ) {
             literal_atoms += 1;
         }
     }
@@ -105,7 +108,12 @@ fn token_text(token: &Token) -> String {
     token.to_literal_text()
 }
 
-fn matches_literal(tokens: &[Token], start: usize, literal: &str) -> Option<(usize, Span)> {
+fn matches_literal(
+    tokens: &[Token],
+    start: usize,
+    literal: &str,
+    folded: bool,
+) -> Option<(usize, Span)> {
     let mut acc = String::new();
     let mut idx = start;
     let mut last_span: Option<Span> = None;
@@ -118,10 +126,11 @@ fn matches_literal(tokens: &[Token], start: usize, literal: &str) -> Option<(usi
         }
         acc.push_str(&token_text(token));
         last_span = Some(token.span);
-        if !literal.starts_with(&acc) {
+        let prefix = literal.get(..acc.len())?;
+        if !(prefix == acc || folded && prefix.eq_ignore_ascii_case(&acc)) {
             return None;
         }
-        if acc == literal {
+        if acc.len() == literal.len() {
             return Some((idx + 1, token.span));
         }
         idx += 1;
@@ -141,9 +150,14 @@ fn match_signature_atoms(
     let mut last_span = prev_span;
     for atom in atoms {
         match atom {
-            SignatureAtom::Literal(bytes, _) => {
+            SignatureAtom::Literal(bytes, _) | SignatureAtom::AsciiInsensitive(bytes, _) => {
                 let literal = String::from_utf8_lossy(bytes).to_string();
-                let (next_idx, span) = matches_literal(tokens, idx, &literal)?;
+                let (next_idx, span) = matches_literal(
+                    tokens,
+                    idx,
+                    &literal,
+                    matches!(atom, SignatureAtom::AsciiInsensitive(..)),
+                )?;
                 if require_adjacent {
                     if let Some(prev) = last_span {
                         let first_span = tokens[idx].span;

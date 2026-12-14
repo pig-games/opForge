@@ -338,6 +338,36 @@ impl<'a> AsmLine<'a> {
                 }
             }
             Expr::Call { name, args, span } => {
+                if name.eq_ignore_ascii_case(".declared") {
+                    let [Expr::Identifier(symbol, _) | Expr::Register(symbol, _)] = args.as_slice()
+                    else {
+                        return Err(AstEvalError::expression(
+                            ".declared() expects one plain name",
+                            *span,
+                        ));
+                    };
+                    if symbol.contains('.') {
+                        return Err(AstEvalError::expression(
+                            ".declared() expects a module-local name",
+                            *span,
+                        ));
+                    }
+                    // Previous-pass values must never make a forward definition visible.
+                    if let Some(resources) = self.source_resources() {
+                        resources.borrow().needs_declaration_order.set(true);
+                    }
+                    let scope = &self.symbol_scope;
+                    let prefix = scope.scope_stack.prefix(scope.module_scope_depth);
+                    let full = if prefix.is_empty() {
+                        symbol.clone()
+                    } else {
+                        format!("{prefix}.{symbol}")
+                    };
+                    let found = self
+                        .declaration_block_owners
+                        .contains_key(&full.to_ascii_uppercase());
+                    return Ok(AsmValue::Scalar(i64::from(found)));
+                }
                 if name.eq_ignore_ascii_case(".split") {
                     return self.eval_split(args, *span);
                 }

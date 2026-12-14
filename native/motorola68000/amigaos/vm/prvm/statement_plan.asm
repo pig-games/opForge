@@ -90,8 +90,8 @@ kind
 	beq.w close
 	bra.w invalid
 literal
-	tst.b abi.AtomRow.CaptureType(a5)
-	bne.w invalid
+	cmpi.b #abi.LITERAL_FOLD_ASCII, abi.AtomRow.CaptureType(a5)
+	bhi.w invalid
 	bra.w noPair
 capture
 	cmpi.b #abi.TYPE_FIRST, abi.AtomRow.CaptureType(a5)

@@ -11,7 +11,7 @@ use std::sync::Arc;
 mod dependencies;
 use dependencies::PrivateTemplates;
 mod lists;
-pub use lists::DataList;
+pub use lists::{DataList, StatementTail};
 mod preview;
 pub use preview::{StatementExpansion, StatementPreview};
 
@@ -93,7 +93,8 @@ struct StatementDef {
     required_syntax: Option<types::source_map::SourceSyntax>,
     reviewed_library: bool,
     signature: StatementSignature,
-    list: Option<DataList>,
+    tail: Option<StatementTail>,
+    capture_label: bool,
     body: Vec<String>,
     origins: Vec<types::source_map::SourceOrigin>,
     visibility: CompileTimeVisibility,
@@ -159,9 +160,6 @@ pub struct SourceStatement<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct StatementValidator {
     pub syntax: types::source_map::SourceSyntax,
-    /// Optional spelling for literal matching. Preserve byte offsets and captures.
-    /// The selected statement is always checked against the original call.
-    pub match_spelling: fn(&str, &[NativeStatementExport]) -> Option<String>,
     pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
 }
 
@@ -266,13 +264,11 @@ impl TemplateInvocation {
             named,
             full_list,
         };
-        let parameter = match (
-            definition.data_list(),
-            definition.signature().atoms().last(),
-        ) {
-            (Some(DataList::Ident), Some(crate::parser::SignatureAtom::Capture { name, .. })) => {
-                Some(name.as_str())
-            }
+        let parameter = match (definition.tail(), definition.signature().atoms().last()) {
+            (
+                Some(StatementTail::List(DataList::Ident)),
+                Some(crate::parser::SignatureAtom::Capture { name, .. }),
+            ) => Some(name.as_str()),
             _ => None,
         };
         let mut rows = Vec::with_capacity(definition.body().len());
@@ -355,8 +351,12 @@ impl NativeStatementExport {
         &self.keyword
     }
 
-    pub fn data_list(&self) -> Option<DataList> {
-        self.definition.list
+    pub fn tail(&self) -> Option<StatementTail> {
+        self.definition.tail
+    }
+
+    pub fn captures_label(&self) -> bool {
+        self.definition.capture_label
     }
 
     pub fn signature(&self) -> &StatementSignature {
@@ -1122,14 +1122,15 @@ impl MacroProcessor {
                                     Some(1),
                                 ));
                             }
-                            let (declaration, list) = lists::lower_statement(code);
+                            let (declaration, capture_label, tail) = lists::lower_statement(code);
                             match (statement_hooks.parse_definition)(&declaration, line_num) {
                                 Ok((keyword, signature)) => {
-                                    if list.is_some() {
-                                        lists::check_prefix(&signature, line_num)?;
+                                    if tail.is_some() {
+                                        lists::check_prefix(&signature, capture_label, line_num)?;
                                     }
                                     current_statement = Some(StatementDef {
-                                        list,
+                                        tail,
+                                        capture_label,
                                         keyword,
                                         required_syntax: None,
                                         reviewed_library: false,

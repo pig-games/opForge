@@ -47,9 +47,10 @@ PlanOffset	.long ?
 PlanBytes	.long ?
 Origin	.long ?
 Line	.word ?
-DataList	.word ?
+CaptureLabel	.byte ?
+DataList	.byte ?
 	.endstruct
-ROW_BYTES = Row.DataList+2
+ROW_BYTES = Row.DataList+1
 Frame	.struct
 State	.long ?
 Templates	.long ?
@@ -107,6 +108,7 @@ MacroBefore	.long ?
 MacroHandle	.long ?
 Name	.word ?
 Scope	.word ?
+CaptureLabel	.long ?
 NameToken	.res writer.NAME_TOKEN_BYTES
 Head	.res abi.HEAD_FRAME_BYTES
 Compile	.res abi.COMPILE_FRAME_BYTES
@@ -331,7 +333,9 @@ identities
 	bcs.w invalid
 	cmpi.w #templates.PARAM_LIMIT, Row.CaptureCount(a4)
 	bhi.w invalid
-	cmpi.w #templates.LIST_IDENT, Row.DataList(a4)
+	cmpi.b #1, Row.CaptureLabel(a4)
+	bhi.w invalid
+	cmpi.b #templates.SCALAR_EXPR, Row.DataList(a4)
 	bhi.w invalid
 	cmpi.w #1, Row.Visibility(a4)
 	bhi.w invalid
@@ -548,6 +552,38 @@ definition	.block
 	movea.l Frame.Views(a5), a0
 	adda.l d0, a0
 	move.l a0, abi.CompileFrame.TokenPtr(a2)
+	; The required first label capture is supplied by the invocation head.
+	; Compile it as ident in the session-owned arena, retaining the role
+	; separately from the operand plan in the published statement row.
+	clr.b Local.CaptureLabel(a4)
+	cmpi.l #3, d1
+	blo.w compile
+	cmpi.b #abi.K_IDENTIFIER, (a0)
+	bne.w compile
+	cmpi.b #abi.K_COLON, abi.TOKEN_BYTES(a0)
+	bne.w compile
+	cmpi.l #5, abi.TokenView.LiteralBytes(a0)
+	bne.w compile
+	move.l abi.TokenView.LiteralOffset(a0), d0
+	move.l Frame.ArenaBytes(a5), d1
+	sub.l d0, d1
+	bcs.w invalid
+	cmpi.l #5, d1
+	blo.w invalid
+	movea.l Frame.Arena(a5), a1
+	adda.l d0, a1
+	move.l (a1), d0
+	ori.l #$20202020, d0
+	cmpi.l #$6c616265, d0  ; labe
+	bne.w compile
+	move.b 4(a1), d0
+	ori.b #32, d0
+	cmpi.b #'l', d0
+	bne.w compile
+	move.l #$6964656e, (a1)  ; iden
+	move.b #'t', 4(a1)
+	move.b #1, Local.CaptureLabel(a4)
+compile
 	move.l Frame.Arena(a5), abi.CompileFrame.ArenaPtr(a2)
 	move.l Frame.ArenaBytes(a5), abi.CompileFrame.ArenaBytes(a2)
 	move.l Frame.CompileOutput(a5), abi.CompileFrame.OutputPtr(a2)
@@ -562,12 +598,17 @@ definition	.block
 	move.l d1, Local.PlanBytes(a4)
 	tst.l Frame.DataList(a5)
 	beq.w signatureReady
-	cmpi.l #templates.LIST_IDENT, Frame.DataList(a5)
+	cmpi.l #templates.SCALAR_EXPR, Frame.DataList(a5)
 	bhi.w invalid
 	; A list consumes the suffix after scalar, comma pairs only.
 	movea.l Frame.CompileOutput(a5), a0
 	move.l abi.PlanHeader.RowCount(a0), d0
 	lea abi.PLAN_HEADER_BYTES(a0), a1
+	tst.b Local.CaptureLabel(a4)
+	beq.w prefix
+	subq.l #1, d0
+	bls.w invalid
+	adda.w #abi.ATOM_ROW_BYTES, a1
 prefix
 	tst.l d0
 	beq.w invalid
@@ -662,7 +703,8 @@ publish
 	move.l Frame.Origin(a5), Row.Origin(a0)
 	movea.l Frame.RawRecord(a5), a1
 	move.w writer.RecordHeader.Line(a1), Row.Line(a0)
-	move.w Frame.DataList+2(a5), Row.DataList(a0)
+	move.b Local.CaptureLabel(a4), Row.CaptureLabel(a0)
+	move.b Frame.DataList+3(a5), Row.DataList(a0)
 	move.l Local.RowOffset(a4), d0
 	addi.l #ROW_BYTES, d0
 	move.l d0, ROWS+memory.Block.Used(a6)

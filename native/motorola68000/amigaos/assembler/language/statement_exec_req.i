@@ -28,6 +28,66 @@ prepareRequest	.block
 	rts
 	.bend  ; prepareRequest
 
+; Recover original spelling only for folded names. Session owns this arena.
+; Keep generated identifiers and non-name lexemes unchanged.
+argumentCase	.block
+	movem.l d0-d6/a0-a3, -(sp)
+	tst.l Frame.SpellingBytes(a5)
+	beq.w done
+	movea.l Local.Source+session.Snapshot.Views(a6), a2
+	move.l Local.Source+session.Snapshot.Count(a6), d6
+	move.l State.Calls+calls.State.Route+abi.Route.HeadToken(a4), d0
+	mulu.w #abi.TOKEN_BYTES, d0
+	lea 0(a2, d0.l), a3
+token
+	tst.l d6
+	beq.w done
+	cmpa.l a3, a2
+	beq.w next
+	cmpi.b #abi.K_REGISTER, abi.TokenView.Kind(a2)
+	bhi.w next
+	move.l abi.TokenView.ColStart(a2), d0
+	move.l abi.TokenView.ColEnd(a2), d1
+	movea.l Frame.Spelling(a5), a0
+	move.l Frame.SpellingBytes(a5), d2
+	move.l Frame.SpellingOrigin(a5), d3
+	jsr syntaxView.rawSpan
+	bne.w next
+	cmp.l abi.TokenView.LiteralBytes(a2), d1
+	bne.w next
+	movea.l Local.Source+session.Snapshot.Arena(a6), a0
+	adda.l abi.TokenView.LiteralOffset(a2), a0
+	moveq #0, d4
+compare
+	move.b 0(a1, d4.l), d0
+	move.b 0(a0, d4.l), d5
+	cmp.b d5, d0
+	beq.w matched
+	ori.b #32, d0
+	ori.b #32, d5
+	cmp.b d5, d0
+	bne.w next
+	cmpi.b #'a', d0
+	blo.w next
+	cmpi.b #'z', d0
+	bhi.w next
+matched
+	addq.l #1, d4
+	cmp.l d1, d4
+	blo.w compare
+copy
+	move.b (a1)+, (a0)+
+	subq.l #1, d1
+	bne.w copy
+next
+	adda.w #abi.TOKEN_BYTES, a2
+	subq.l #1, d6
+	bra.w token
+done
+	movem.l (sp)+, d0-d6/a0-a3
+	rts
+	.bend  ; argumentCase
+
 tailRequest	.block
 	move.l a0, -(sp)
 	lea Local.Source(a6), a0
@@ -38,6 +98,7 @@ tailRequest	.block
 	move.l session.Frame.HeadNames(a3), Local.Tail+tail.Frame.HeadNames(a6)
 	lea Local.Arguments(a6), a0
 	move.l a0, Local.Tail+tail.Frame.Output(a6)
+	move.l State.Calls+calls.State.CaptureLabel(a4), Local.Tail+tail.Frame.CaptureLabel(a6)
 	movea.l (sp)+, a0
 	rts
 	.bend  ; tailRequest
@@ -134,6 +195,8 @@ callRequest	.block
 	move.l Frame.InheritedLabel(a5), Local.Call+templates.ExternalCall.Label(a6)
 	bra.w labelReady
 lexicalLabel
+	tst.l State.Calls+calls.State.CaptureLabel(a4)
+	bne.w labelReady
 	cmpi.l #abi.NONE, State.Calls+calls.State.Route+abi.Route.LabelToken(a4)
 	beq.w labelReady
 	cmpi.l #writer.RECORD_HEADER_BYTES+writer.NAME_TOKEN_BYTES, session.Frame.RecordBytes(a3)

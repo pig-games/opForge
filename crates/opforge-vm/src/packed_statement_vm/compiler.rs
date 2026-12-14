@@ -124,7 +124,10 @@ fn parse(
         }
         let token = &tokens[*cursor];
         *cursor += 1;
-        if kind(token) == k[0] {
+        if let Some(atom) = SignatureAtom::prefixed_literal(token, tokens.get(*cursor)) {
+            *cursor += 1;
+            atoms.push(atom);
+        } else if kind(token) == k[0] {
             let bytes = match &token.kind {
                 TokenKind::String(lit) => lit.bytes.clone(),
                 _ => token.to_literal_text().into_bytes(),

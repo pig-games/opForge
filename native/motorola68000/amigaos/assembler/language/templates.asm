@@ -35,6 +35,7 @@ LIST_WORD = 2
 LIST_LONG = 3
 LIST_EXPR = 4
 LIST_IDENT = 5
+SCALAR_EXPR = 6; final statement operand, validated without evaluation
 DEPTH_LIMIT = 64
 TOKEN_PLAN = source.MACRO_PLAN
 TOKEN_LINE_PLAN = source.LINE_PLAN

@@ -366,6 +366,7 @@ impl PartialEq for StatementSignature {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SignatureAtom {
     Literal(Vec<u8>, Span),
+    AsciiInsensitive(Vec<u8>, Span),
     Capture {
         type_name: String,
         name: String,
@@ -375,6 +376,28 @@ pub enum SignatureAtom {
         atoms: Vec<SignatureAtom>,
         span: Span,
     },
+}
+
+impl SignatureAtom {
+    /// An adjacent i prefix belongs to the quoted signature literal only.
+    pub fn prefixed_literal(prefix: &Token, next: Option<&Token>) -> Option<Self> {
+        let next = next?;
+        let (TokenKind::Identifier(name) | TokenKind::Register(name)) = &prefix.kind else {
+            return None;
+        };
+        let TokenKind::String(value) = &next.kind else {
+            return None;
+        };
+        (name.eq_ignore_ascii_case("i") && prefix.span.col_end == next.span.col_start).then(|| {
+            Self::AsciiInsensitive(
+                value.bytes.clone(),
+                Span {
+                    col_end: next.span.col_end,
+                    ..prefix.span
+                },
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone)]

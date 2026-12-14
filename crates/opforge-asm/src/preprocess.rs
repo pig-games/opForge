@@ -281,9 +281,7 @@ fn asm_expand_statement_invocation(
     record_preprocess_runtime_trace(line_num, "preprocess.statement_invocation");
     let defs = processor.statement_defs_for(origin);
     let validator = processor.statement_validator();
-    let spelling = validator.and_then(|v| (v.match_spelling)(code, &defs));
-    let Some(invocation) = select_statement(spelling.as_deref().unwrap_or(code), line_num, &defs)?
-    else {
+    let Some(invocation) = select_statement(code, line_num, &defs)? else {
         return Ok(None);
     };
     let definition = &defs[invocation.definition];
@@ -341,7 +339,7 @@ fn substitute_statement(
     id: TemplateInvocation,
 ) -> Result<opcore::macro_processor::TemplateBody<'_>, MacroError> {
     let captures = invocation.captures;
-    let label = invocation.label;
+    let label = invocation.label.filter(|_| !definition.captures_label());
     let (positional, named, full_list) = build_statement_args(&captures);
     let (mut expanded, origins) = id.substitute_body(definition, positional, named, full_list)?;
 

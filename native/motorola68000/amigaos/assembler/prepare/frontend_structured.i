@@ -56,6 +56,25 @@ INSPECT_LAYOUT_CELL = 4
 inspectStructuredOperands	.block
 	movem.l d1-d7/a0-a4, -(sp)
 	clr.w CONDITION_STATE+conditionals.State.InspectedOperand(a6)
+	; A consumed template definition leaves an empty writer record while
+	; its authored tokens still describe the definition, not an invocation.
+	movea.l Frame.Output(a5), a0
+	cmpi.b #writer.RECORD_HEADER_BYTES-1, writer.RecordHeader.Length(a0)
+	beq.w ordinary
+	; Only guard expressions can contain a declaration query here. Preserve
+	; the lexical map so a second query sees the corrected packed offsets.
+	cmpa.w #0, a3
+	bne.w authored
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	tst.w templates.State.LexicalReady(a0)
+	beq.w body
+authored
+	bsr.w declarationGuard
+	bne.w body
+	bsr.w inspectDeclared
+	bne.w done
+body
 	cmpa.w #0, a3
 	bne.w ordinary
 	tst.l Frame.QueryBody(a5)
@@ -262,6 +281,114 @@ done
 	tst.l d0
 	rts
 	.bend  ; queueTextRead
+
+; D0/CCR=0 for a condition containing .declared. Keep the lexical
+; recipe when a template substitutes an identifier into the query.
+declarationGuard	.block
+	movem.l d1/a0-a1, -(sp)
+	move.l LINE_FRAME+writer.Frame.Count(a6), d1
+	subq.l #7, d1
+	bcs.w absent
+	cmpi.w #tokens.KIND_DOT, TOKENS+writer.Token.Kind(a6)
+	bne.w absent
+	lea TOKENS+TOK(a6), a0
+	lea IfKeyword, a1
+	bsr.w inspectKeyword
+	beq.w guard
+	lea ElseIfKeyword, a1
+	bsr.w inspectKeyword
+	bne.w absent
+guard
+	lea TOKENS+3*TOK(a6), a0
+	lea DeclaredKeyword, a1
+scan
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind-TOK(a0)
+	bne.w advance
+	bsr.w inspectKeyword
+	beq.w done
+advance
+	adda.w #TOK, a0
+	dbra d1, scan
+absent
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; declarationGuard
+
+; A5=frontend, A6=scratch. Inspect names in a bound condition before
+; expression compilation. D0/CCR=status. Other registers preserved.
+inspectDeclared	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	movea.l Frame.Output(a5), a4
+	move.l LINE_FRAME+writer.Frame.Count(a6), d6
+	subq.l #5, d6
+	moveq #2, d7
+	lea TOKENS+2*TOK(a6), a3
+scan
+	cmp.l d6, d7
+	bhi.w good
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a3)
+	bne.w advance
+	lea TOK(a3), a0
+	lea DeclaredKeyword, a1
+	bsr.w inspectKeyword
+	bne.w advance
+	cmpi.w #tokens.KIND_OPEN_PAREN, writer.Token.Kind+2*TOK(a3)
+	bne.w bad
+	cmpi.w #tokens.KIND_REGISTER, writer.Token.Kind+3*TOK(a3)
+	bhi.w bad
+	cmpi.w #tokens.KIND_CLOSE_PAREN, writer.Token.Kind+4*TOK(a3)
+	bne.w bad
+	; A macro opens an implicit lexical block. Query the caller's module
+	; by spelling, not the operand's as-yet undeclared block-local ID.
+	move.l writer.Token.Length+3*TOK(a3), d0
+	beq.w bad
+	lea LEXEMES(a6), a0
+	adda.l writer.Token.Offset+3*TOK(a3), a0
+	move.l d0, d2
+plain
+	subq.l #1, d2
+	cmpi.b #'.', 0(a0, d2.l)
+	beq.w bad
+	tst.l d2
+	bne.w plain
+	lea SCOPE_STATE(a6), a1
+	move.w layout.State.Current(a1), -(sp)
+	move.w layout.MODULE_STATE+modules.State.Active(a1), layout.State.Current(a1)
+	jsr scopes.bindCanonicalOrigin
+	lea SCOPE_STATE(a6), a1
+	move.w (sp)+, layout.State.Current(a1)
+	tst.l d0
+	bne.w done
+	move.l d1, d0
+	jsr conditionals.declared
+	bne.w done
+	moveq #5, d5
+	moveq #BODY_COUNT, d4
+	bsr.w replaceInspection
+	bne.w done
+	addq.l #4, d7
+	adda.w #4*TOK, a3
+advance
+	addq.l #1, d7
+	adda.w #TOK, a3
+	bra.w scan
+bad
+	moveq #1, d0
+	bra.w done
+good
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; inspectDeclared
+IfKeyword	.byte "if", 0
+ElseIfKeyword	.byte "elseif", 0
+DeclaredKeyword	.byte "declared", 0
+	.align 2
 
 ; A0=TKVM name row,A1=keyword. D0/CCR=0 equal. Other registers preserved.
 inspectKeyword	.block

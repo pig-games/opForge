@@ -197,8 +197,10 @@ fn absolute_workspace_include_root_uses_overlay_contents() {
     fs::write(overlay.join("debug/bits.i"), ".byte 1\n").unwrap();
     let main = overlay.join("nested/main.asm");
     fs::write(&main, ".include \"../debug/bits.i\"\n").unwrap();
-    let mut config = LspConfig::default();
-    config.include_paths = vec![source.to_string_lossy().to_string()];
+    let config = LspConfig {
+        include_paths: vec![source.to_string_lossy().to_string()],
+        ..LspConfig::default()
+    };
     let result = run_validation(&config, &main, &overlay, &source, &[]);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
 }

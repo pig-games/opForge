@@ -74,6 +74,18 @@
           "default": [],
           "description": "Defines passed to opForge validation."
         },
+        "opforgeLsp.outputFormat": {
+          "type": "string",
+          "enum": ["default", "hunk-object"],
+          "default": "default",
+          "description": "Use hunk-object for projects built with --hunk-object. The server validates object linkage without writing files."
+        },
+        "opforgeLsp.syntaxAliases": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Project statement aliases, one STATEMENT=KEYWORD entry per --syntax-alias option."
+        },
         "opforgeLsp.defaultSyntax": {
           "type": "string",
           "enum": [

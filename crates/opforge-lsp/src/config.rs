@@ -26,6 +26,8 @@ pub struct LspConfig {
     pub defines: Vec<String>,
     pub default_cpu: Option<String>,
     pub default_syntax: libopforge::SourceSyntax,
+    pub syntax_aliases: Vec<String>,
+    pub hunk_object: bool,
     pub validation: ValidationConfig,
 }
 
@@ -49,6 +51,12 @@ impl LspConfig {
         }
         if let Some(defines) = read_string_array(root.get("defines")) {
             self.defines = defines;
+        }
+        if let Some(aliases) = read_string_array(root.get("syntaxAliases")) {
+            self.syntax_aliases = aliases;
+        }
+        if let Some(format) = root.get("outputFormat") {
+            self.hunk_object = format.as_str() == Some("hunk-object");
         }
         if let Some(syntax) = root.get("defaultSyntax") {
             self.default_syntax = syntax

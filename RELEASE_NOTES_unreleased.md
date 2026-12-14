@@ -56,6 +56,9 @@
   adapter supports a subset of local labels, assignments, conditionals,
   repetitions, positional macros, SDK includes and explicit sections.
   See the [migration guide](documentation/motorola-source-migration.md#desktop-source-forms).
+- VS Code and the language server use `opforgeLsp.outputFormat` and
+  `opforgeLsp.syntaxAliases` for validation and statement previews. Selecting
+  `hunk-object` lets exports resolve against the implicit CODE section.
 - Preview multiple imported statements in VS Code or use
   `tools/mot_to_opforge.py --expand-statements --verify-binary` to compare
   the two binary images before showing a diff.

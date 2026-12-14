@@ -2,7 +2,7 @@
 //! Discovery only suggests a command. An explicit request checks the live
 //! source graph and returns one versioned edit for the client to preview.
 use super::*;
-use crate::lsp::validation_runner::validation_builder;
+use crate::lsp::validation_runner::{validation_builder, OBJECT_NAME};
 use libopforge::opcore::{split_comment, SourceStatement};
 use libopforge::registry::InlineLibrary;
 use libopforge::SourceSyntax;
@@ -314,7 +314,13 @@ impl LspSession {
                 documents.insert(doc.uri.clone(), active.clone());
                 let provider = overlay_source_provider(&active, &documents);
                 let sink = libopforge::io::MemoryOutputSink::new();
-                let name = "/virtual/opforge-expansion-proof.bin";
+                // Relocations and exports matter for object projects. Compare the
+                // entire object instead of requesting a second flat output.
+                let name = if self.config.hunk_object {
+                    OBJECT_NAME
+                } else {
+                    "/virtual/opforge-expansion-proof.bin"
+                };
                 let specs = [libopforge::asm::BinOutputSpec {
                     name: Some(name.into()),
                     range: None,
@@ -322,7 +328,7 @@ impl LspSession {
                 let report = validation_builder(&self.config, path, &includes, &modules)
                     .source_provider(provider.as_ref())
                     .output_sink(&sink)
-                    .bin_specs(&specs)
+                    .bin_specs(if self.config.hunk_object { &[] } else { &specs })
                     .default_outputs(false)
                     .assemble()
                     .map_err(|_| INVALID)?;

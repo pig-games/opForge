@@ -883,3 +883,100 @@ fn expand_labelled_expression_rows_keeps_each_label_once_and_checks_ranges() {
     fs::write(&main, after).unwrap();
     assert_eq!(assemble(&main), [97, 4, 0, 2, 7]);
 }
+
+#[test]
+fn object_project_revalidates_unsaved_exports_and_aliases_on_settings_changes() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("routine.s");
+    fs::write(&main, "    rts\n").unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = LspTestClient::spawn().unwrap();
+    client.initialize(json!({"opforgeLsp":{
+        "roots":[scratch.0], "defaultCpu":"68080", "defaultSyntax":"mot",
+        "outputFormat":"hunk-object", "syntaxAliases":["SHORT_BEQ=BEQ"]
+    }}));
+    client.notify("initialized", json!({}));
+    let text = "    XDEF _Entry\n_Entry:\n    beq target\n    DCB.B 140,0\ntarget:\n    rts\n";
+    open(&mut client, &uri, text);
+    let diagnostics = |client: &mut LspTestClient| {
+        client
+            .wait_for_publish_diagnostics(&uri, Duration::from_secs(30))
+            .expect("project diagnostics")["diagnostics"]
+            .clone()
+    };
+    let config = |client: &mut LspTestClient, settings: Value| {
+        client.notify(
+            "workspace/didChangeConfiguration",
+            json!({"settings":{"opforgeLsp":settings}}),
+        );
+    };
+
+    // The branch fits the ordinary encoding, but not the selected short form.
+    let errors = diagnostics(&mut client);
+    assert!(
+        errors
+            .to_string()
+            .contains("BEQ.S branch displacement out of range"),
+        "{errors}"
+    );
+    config(&mut client, json!({"syntaxAliases":[]}));
+    assert_eq!(diagnostics(&mut client), json!([]));
+    config(&mut client, json!({"outputFormat":"default"}));
+    assert!(diagnostics(&mut client)
+        .to_string()
+        .contains("defined section label"));
+    config(&mut client, json!({"outputFormat":"hunk-object"}));
+    assert_eq!(diagnostics(&mut client), json!([]));
+
+    // An actual case mismatch must still fail with the implicit code section.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":2},
+            "contentChanges":[{"text":text.replace("_Entry:", "_entry:")}]
+        }),
+    );
+    assert!(diagnostics(&mut client)
+        .to_string()
+        .contains("matching case"));
+    config(&mut client, json!({"syntaxAliases":["BAD=BEQ"]}));
+    let errors = diagnostics(&mut client);
+    assert!(
+        errors.to_string().contains("Unsupported --syntax-alias"),
+        "{errors}"
+    );
+    client.shutdown();
+    assert_eq!(fs::read_to_string(main).unwrap(), "    rts\n");
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 1);
+}
+
+#[test]
+fn object_project_previews_compare_the_object_in_memory() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("routine.s");
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let original = ".module main\n.use compat.mot (EVEN)\n    XDEF _Entry\n_Entry:\n    .byte 1\n    EVEN\n    rts\n.endmodule\n";
+    fs::write(&main, original).unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings":{"opforgeLsp":{"outputFormat":"hunk-object"}}}),
+    );
+    open(&mut client, &uri, original);
+    let preview = client.request(
+        PREVIEW,
+        json!({
+            "textDocument":{"uri":uri,"version":1},
+            "range":range(5,0,6,0), "verifyBinary":true
+        }),
+    );
+    assert_eq!(preview["binaryComparison"]["equal"], true, "{preview}");
+    assert!(preview["binaryComparison"]["bytes"].as_u64().unwrap() > 4);
+    assert_eq!(
+        preview["after"],
+        original.replace("    EVEN", "    .fill byte, $ & 1, 0")
+    );
+    client.shutdown();
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
+}

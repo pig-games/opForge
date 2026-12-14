@@ -49,6 +49,9 @@ explicit short branch and restore aliases. The [ApolloDemo comparison](documenta
 covers all four original assembly files and their DevPac includes. With
 explicit `--syntax-alias` choices the clean GCC build produces the same
 executable as patched vasm, without edits to the project or its Makefile.
+Match `--hunk-object` and `--syntax-alias` in the
+[VS Code workspace settings](documentation/motorola-source-migration.md#editor-actions)
+to validate exports and instruction widths while editing.
 Preview data and padding expansions in VS Code or compare binary images with
 [the Python tool](documentation/motorola-source-migration.md#verify-a-batch-from-python).
 Both PC and AmigaOS support

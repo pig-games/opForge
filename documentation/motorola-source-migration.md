@@ -868,14 +868,29 @@ linking only. It does not execute the program on AmigaOS or Apollo hardware.
 
 ## Editor actions
 
-For the example above, put these settings in your VS Code workspace.
+For ApolloDemo, put these settings in the VS Code workspace alongside
+the SDK include path. They match the Make overrides above.
 
 ```json
 {
-    "opforgeLsp.defaultCpu": "68000",
-    "opforgeLsp.defaultSyntax": "mot"
+    "opforgeLsp.defaultCpu": "68080",
+    "opforgeLsp.defaultSyntax": "mot",
+    "opforgeLsp.outputFormat": "hunk-object",
+    "opforgeLsp.syntaxAliases": [
+        "SHORT_BEQ=BEQ",
+        "SHORT_BCS=BCS",
+        "RESTORE_A=MOVEM.L"
+    ]
 }
 ```
+
+The client sends these settings on startup and when they change. The
+server does not parse the Makefile. For `--hunk-object`, use `hunk-object`
+so that an `XDEF` can bind to a label in the implicit CODE section.
+A missing or differently cased label still fails. Use `default` for builds
+without that CLI option, including projects that declare their outputs in
+source. List only aliases selected by the build. Use `[]` to clear them.
+Validation and previews share these settings and write no object files.
 
 Set include paths and defines to match the build. The language server reads
 the client settings independently of the shell. Request a quick fix on a
@@ -988,8 +1003,10 @@ confirmation, recheck the response and apply only the unchanged versioned
 For a batch, replace `line` with a UTF-16 `range` or `wholeFile: true`.
 The response gives the entire document in `before` and `after`. Request
 `verifyBinary: true` for a fresh in-memory assembly of both versions.
-A match returns `binaryComparison` with `equal` and `bytes`. Failure or
-different bytes disable the request.
+A match returns `binaryComparison` with `equal` and `bytes`. In a
+`hunk-object` workspace this compares the complete object in memory,
+including exports and relocations. The default compares flat binary
+images. Failure or different bytes disable the request.
 
 ### Verify a batch from Python
 

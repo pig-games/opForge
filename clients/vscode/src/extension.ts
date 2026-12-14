@@ -220,6 +220,8 @@ function buildInitializationOptions(): { opforgeLsp: Record<string, unknown> } {
       modulePaths: config.get<string[]>("modulePaths", []),
       defines: config.get<string[]>("defines", []),
       defaultSyntax: config.get<string>("defaultSyntax", "opforge"),
+      syntaxAliases: config.get<string[]>("syntaxAliases", []),
+      outputFormat: config.get<string>("outputFormat", "default"),
       defaultCpu: config.get<string | null>("defaultCpu", null),
       validation: {
         debounceMs: config.get<number>("validation.debounceMs", 500),

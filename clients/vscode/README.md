@@ -25,8 +25,19 @@ The extension forwards these settings to the language server:
 - `opforgeLsp.defines`
 - `opforgeLsp.defaultCpu`
 - `opforgeLsp.defaultSyntax`
+- `opforgeLsp.outputFormat` (defaults to `default`)
+- `opforgeLsp.syntaxAliases` (defaults to `[]`)
 - `opforgeLsp.validation.debounceMs`
 - `opforgeLsp.validation.onSave`
+
+For a build using `--hunk-object`, set `opforgeLsp.outputFormat` to
+`hunk-object`. This enables the same implicit CODE section and export
+checks during validation and statement previews. No files are emitted.
+Supply each `--syntax-alias` argument as one string in
+`opforgeLsp.syntaxAliases`. For example, use `["SHORT_BEQ=BEQ"]` only if
+the build selects that short branch. The assembler validates each choice.
+Settings changes revalidate open buffers. To clear these overrides, use
+`"default"` and `[]`. Source output directives still apply.
 
 A blank or whitespace-only `opforgeLsp.defaultCpu` uses normal per-file CPU selection, including `.cpu` declarations.
 

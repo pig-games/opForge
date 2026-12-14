@@ -36,6 +36,9 @@ pub struct ValidationRunResult {
     pub diagnostics: Vec<ValidationDiagnostic>,
 }
 
+// Only used by check() or a memory sink. No workspace output path is needed.
+pub(crate) const OBJECT_NAME: &str = "/virtual/opforge-expansion-proof.o";
+
 /// Keep editor validation and explicit statement previews on the same settings.
 pub(crate) fn validation_builder<'a>(
     config: &'a LspConfig,
@@ -45,9 +48,13 @@ pub(crate) fn validation_builder<'a>(
 ) -> libopforge::asm::AssemblerBuilder<'a> {
     let mut builder = Assembler::builder(root_file)
         .source_syntax(config.default_syntax)
+        .syntax_aliases(&config.syntax_aliases)
         .defines(&config.defines)
         .include_paths(include_paths)
         .module_paths(module_paths);
+    if config.hunk_object {
+        builder = builder.hunk_object_name_override(OBJECT_NAME);
+    }
     if let Some(cpu) = &config.default_cpu {
         builder = builder.cpu_override(cpu);
     }

@@ -261,7 +261,77 @@ _V EQU -78
         "kind=data",
         "kind=data,memory=chip\n .byte $42\n.endsection\n.section gfx,kind=data",
     );
+    // No implicit switch in the inactive arm. The returning include
+    // leaves gfx active, and reopening text appends to its prior bytes.
+    let switches = r#".syntax mot
+.cpu 68020
+ SECTION text,CODE
+ nop
+ IF 0
+ SECTION unused,BSS
+ ENDC
+ DS.W 1
+ INCLUDE "child.i"
+ DC.B $23
+ SECTION text,CODE
+ rts
+.output "out.bin",format=hunk-object,sections=text,gfx
+"#;
+    let mut included = probe(
+        "switch-include",
+        switches,
+        object(&[
+            1000, 1, 0x74657874, 1001, 2, 0x4e710000, 0x4e754e71, 1010, 1000, 1, 0x67667800, 1002,
+            2, 0, 0x00002300, 1010,
+        ]),
+    );
+    included.files.push((
+        "child.i",
+        ".syntax mot\n SECTION gfx,DATA\n DS.B 2\n DS.L 1\n".into(),
+    ));
+    let automatic = ".syntax mot\n.cpu 68020\n SECTION gfx,DATA\n DC.B $23\n.output \"out.bin\",format=hunk-object,sections=gfx\n";
     let mut cases = vec![
+        included,
+        probe("automatic", automatic, data.clone()),
+        probe(
+            "module-end",
+            &format!(
+                ".syntax mot\n.module main\n{}.endmodule\n",
+                automatic.strip_prefix(".syntax mot\n").unwrap()
+            ),
+            data.clone(),
+        ),
+        probe(
+            "no-profile-switch",
+            &simple.replace("kind=data", "kind=data,autoclose"),
+            None,
+        ),
+        probe("strict-open", &simple.replace(".endsection\n", ""), None),
+        probe(
+            "strict-profile",
+            &automatic.replace(" SECTION gfx,DATA", ".section gfx,kind=data"),
+            None,
+        ),
+        probe(
+            "mixed-open",
+            &automatic.replace(" SECTION gfx,DATA", ".section text\n SECTION gfx,DATA"),
+            None,
+        ),
+        probe(
+            "duplicate-close",
+            &automatic.replace(" DC.B $23", " DC.B $23\n.endsection\n.endsection"),
+            None,
+        ),
+        probe(
+            "nonzero-fallback",
+            &reservation.replace("byte,5", "byte,5,1"),
+            None,
+        ),
+        probe(
+            "strict-res",
+            &simple.replace(".byte $23", ".res byte,1"),
+            None,
+        ),
         probe("data", simple, data.clone()),
         probe(
             "quoted",
@@ -329,6 +399,14 @@ _V EQU -78
             &simple.replace("kind=data", &format!("kind=data,{spec}")),
             None,
         ));
+    }
+    let example = include_str!("../../../../tools/fixtures/mot/sections.s");
+    for (name, invalid) in [
+        ("odd-reservation", "DS.B 1"),
+        ("initialized-repeat", "DCB.B 2"),
+        ("zero-count", "DS.B 0"),
+    ] {
+        cases.push(probe(name, &example.replace("DS.B 2", invalid), None));
     }
     cases.push(probe(
         "missing-export",

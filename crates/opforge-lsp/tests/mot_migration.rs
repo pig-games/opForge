@@ -600,12 +600,13 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
     let main = scratch.0.join("main.s");
     let uri = path_to_file_uri(&main);
     let mut client = client(&scratch.0);
-    let mut text = ".module main\r\n.use compat.mot (*)\r\n .byte 1,2,3\r\n\tCNOP 0,4\r\n\tDC.W $4e7a,$1809, 3,4,5,6,7,8,9,10\r\n\tDC.L $89abcdef,1\r\n\tDCB.W 2,$abcd\r\n\tDCB.L 2,$fedcba98 ; 🦀\r\n.endmodule\r\n".to_string();
+    let mut text = ".module main\r\n.use compat.mot (*)\r\n .byte 1,2,3\r\n\tCNOP 0,4\r\n\tDC.W $4e7a,$1809, 3,4,5,6,7,8,9,10\r\n\tDC.L $89abcdef,1\r\n\tDCB.W 2,$abcd\r\n\tDCB.L 2,$fedcba98 ; 🦀\r\n\tDS.W 2\r\n.endmodule\r\n".to_string();
     fs::write(&main, &text).unwrap();
     let expected = assemble(&main);
     open(&mut client, &uri, &text);
     // Expand bottom-up to keep the original physical line indices.
     for (offset, (call, result)) in [
+        ("DS.W 2", ".res word, 2, 0"),
         ("DCB.L 2,$fedcba98", ".fill long, 2, $fedcba98 ; 🦀"),
         ("DCB.W 2,$abcd", ".fill word, 2, $abcd"),
         ("DC.L $89abcdef,1", ".long .checked($89abcdef, 1)"),
@@ -618,7 +619,7 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
     .into_iter()
     .enumerate()
     {
-        let request = expansion_request(&mut client, &uri, 7 - offset);
+        let request = expansion_request(&mut client, &uri, 8 - offset);
         let preview = client.request(PREVIEW, request);
         let block = preview["after"]
             .as_str()

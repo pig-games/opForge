@@ -686,7 +686,23 @@ endFileDerived	.block
 	moveq #occurrences.SCOPE_EXIT, d5
 	bsr.w derivedOccurrence
 good
+	; The last unmarked module boundary is published by replay, never
+	; by a child include or the end of a capture batch.
+	lea SCOPE_STATE+scopes.SECTION_STATE(a6), a1
+	tst.w sections.State.AutoClose(a1)
+	beq.w success
+	move.l Frame.Capacity(a5), d0
+	cmpi.l #5, d0
+	blo.w invalid
+	movea.l Frame.Output(a5), a0
+	move.w LINE_NUMBER+2(a6), writer.RecordHeader.Line(a0)
+	jsr sections.closeAutomatic
+	move.l d0, Frame.Used(a5)
+success
 	moveq #0, d0
+	bra.w done
+invalid
+	moveq #1, d0
 done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
@@ -1642,6 +1658,7 @@ lowerTokens	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	bsr.w selectSourceSyntax
 	clr.l SCOPE_STATE+layout.State.DeclarationFlags(a6)
+	clr.w SCOPE_STATE+scopes.SECTION_STATE+sections.State.Profile(a6)
 	btst #capture.SYNTAX_BIT, BOUND_FLAGS(a6)
 	beq.w ordinaryLine
 	move.l d3, -(sp)

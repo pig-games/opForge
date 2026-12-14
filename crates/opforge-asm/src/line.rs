@@ -1044,6 +1044,7 @@ impl<'a> AsmLine<'a> {
         self.layout.absolute_constant_symbols.clear();
         self.layout.symbol_relocations.clear();
         self.layout.section_stack.clear();
+        self.layout.auto_close_section = false;
         self.layout.current_section = None;
         self.symbol_scope.saw_explicit_module = false;
         self.symbol_scope.top_level_content_seen = false;
@@ -4087,6 +4088,17 @@ impl<'a> AsmLine<'a> {
     }
 
     fn res_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
+        // An explicit zero fallback materializes even leading/trailing flat
+        // storage. Plain .res remains a strict BSS-only reservation.
+        let operands = match operands {
+            [_, _, Expr::Number(value, _)] if opcore::expr::parse_number(value) == Some(0) => {
+                if !self.section_kind_requires_bss() {
+                    return self.fill_directive_ast(operands);
+                }
+                &operands[..2]
+            }
+            _ => operands,
+        };
         if !self.section_kind_requires_bss()
             && !Self::operands_are_relocation_free_literals(operands)
         {

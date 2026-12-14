@@ -2586,8 +2586,21 @@ reserveCount
 	bne.w bad
 	tst.l pkg.Context.High(a2)
 	bne.w bad
+	moveq #0, d5
 	cmpa.l a1, a0
+	beq.w reserveSize
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1+source.NUMBER_BYTES, d0
 	bne.w bad
+	cmpi.b #4, (a0)+
+	bne.w bad
+	cmpi.b #2, (a0)
+	bne.w bad
+	tst.l source.NumberToken.Value(a0)
+	bne.w bad
+	moveq #1, d5
+reserveSize
 	move.l d1, d0
 	mulu.l d6, d0
 	bvs.w bad
@@ -2596,6 +2609,15 @@ reserveCount
 	bsr.w listNumeric
 	bne.w done
 	move.l d1, d0
+	tst.l d5
+	beq.w bssReserve
+	cmpi.w #sections.KIND_BSS, SectionState+sections.State.ActiveKind
+	beq.w bssReserve
+	; Unlike an address gap, the zero fallback owns its flat edges too.
+	suba.l a0, a0
+	bsr.w emitBytes
+	bra.w done
+bssReserve
 	bsr.w reserveSectionBytes
 	bra.w done
 data

@@ -168,7 +168,7 @@ SOFFSET := SOFFSET+.amount
     .endstatement
 
     .statement DS.B word:count
-        .fill byte, .count, 0
+        .res byte, .count, 0
     .endstatement
 
     .statement DCB.W word:count
@@ -182,7 +182,7 @@ SOFFSET := SOFFSET+.amount
         .if $ & 1
             .error "DS.W requires an even address"
         .endif
-        .fill word, .count, 0
+        .res word, .count, 0
     .endstatement
 
     .statement DCB.L word:count
@@ -196,6 +196,6 @@ SOFFSET := SOFFSET+.amount
         .if $ & 1
             .error "DS.L requires an even address"
         .endif
-        .fill long, .count, 0
+        .res long, .count, 0
     .endstatement
 .endmodule

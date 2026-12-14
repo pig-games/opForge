@@ -506,6 +506,19 @@ reserveComma
 	bsr.w compile
 	bne.w bad
 	cmpa.l a1, a0
+	beq.w complete
+	; Optional initialized-storage fallback is exactly a literal zero.
+	move.l a1, d6
+	sub.l a0, d6
+	cmpi.l #1+source.NUMBER_BYTES, d6
+	bne.w bad
+	cmpi.b #4, (a0)
+	bne.w bad
+	cmpi.b #2, 1(a0)
+	bne.w bad
+	tst.l 1+source.NumberToken.Value(a0)
+	bne.w bad
+	bsr.w copy
 	bne.w bad
 	bra.w complete
 scalarTail

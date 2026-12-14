@@ -524,7 +524,7 @@ before use and match their spelling exactly. `XDEF` and `XREF` work with
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
-zero-filled `DS.B/W/L` data and name lists for `XDEF` and `XREF`. Size-changing
+`DS.B/W/L` storage and name lists for `XDEF` and `XREF`. Size-changing
 aliases require an explicit import or `--syntax-alias`. `XDEF` and `XREF`
 use [`.export` and `.extern`](#standalone-hunk-objects) for object output.
 Quoted `INCLUDE` and `INCBIN` paths resolve beside the caller. If the file
@@ -535,8 +535,15 @@ macros. `IFD` and `IFND` test earlier active module-level declarations in the
 current pass. Use `.ifdef` and `.ifndef` for preprocessor defines. The
 [SDK and instruction helpers](motorola-source-migration.md#instruction-and-sdk-helpers)
 include field offsets, bit masks, enumeration values and explicit short
-branch aliases. Close each supported `SECTION` with an explicit `.endsection` and
-specify placement in opForge. See the [Motorola migration guide](motorola-source-migration.md)
+branch aliases.
+
+On both editions a Motorola `SECTION` closes the previous Motorola
+section. The last one closes at module end or root EOF. An include can
+switch the active section. An inactive branch cannot. Close explicitly
+with `.endsection` before `.place`, `.pack` or a dotted `.section`.
+Ordinary `.section` blocks always require `.endsection`. `DS.B/W/L`
+reserves uninitialized space in BSS and writes zeros elsewhere. `DCB`
+always initializes data. See the [Motorola migration guide](motorola-source-migration.md#explicit-section-placement)
 for the accepted operands and limits.
 
 #### `.cpu`
@@ -1041,6 +1048,10 @@ of both `.byte` and `.text` use the active encoding.
 #### `.res`
 
 `.res unit, count` reserves uninitialized storage in a `kind=bss` section.
+The two-operand form is an error outside BSS. Add a literal zero as the
+third operand to allow initialized storage too. For example, `.res word, 3, 0`
+reserves three words in BSS and emits three zero words in CODE, DATA or
+flat output. Other fallback values and expressions are invalid.
 For `word`, the unit size follows the current CPU word size. See
 [section kinds](#81-named-sections).
 
@@ -2963,7 +2974,7 @@ can still inspect the local address for alignment. See the
 For explicit sections on AmigaOS, omit `--hunk-object` and use one
 `.output "unit.o", format=hunk-object, sections=code,data,bss` with up to
 16 concrete sections in output order. Only `format` and `sections` are
-supported on this declaration. Close each section with `.endsection`.
+supported on this declaration. Close each dotted `.section` with `.endsection`.
 Specify `memory=any`, `memory=chip` or `memory=fast` at most once per
 `.section`. Use `.res byte,n` for BSS. See the [three-section example](motorola-source-migration.md#named-sections-on-amigaos).
 Logical mappings and additional output declarations are unsupported on

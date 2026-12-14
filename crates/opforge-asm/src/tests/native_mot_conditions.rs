@@ -24,6 +24,7 @@ fn probe(name: &str, body: &str, include: &str, expected: Option<&[u8]>) -> Case
 
 fn cases() -> Vec<Case> {
     let mut cases = vec![
+        probe("flat-edges", " DS.B 2\n DC.B 7\n DS.B 1", "", Some(&[0,0,7,0])),
         probe("sections", ".region ram,0,$ff\n SECTION gfx,DATA\n DC.B 1,2\n.endsection\n SECTION text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram","",Some(&[1,2,0x4e,0x71])),
         probe("bss",".region ram,0,$ff\n.region rom,$100,$1ff\n SECTION vars,BSS\nstart:\n .ds 4\nfinish:\n.endsection\n SECTION image,DATA\n .byte finish-start\n.endsection\n.place vars in ram\n.place image in rom","",Some(&[4])),
         probe("nested",
@@ -47,7 +48,8 @@ fn cases() -> Vec<Case> {
     ];
     for (name, body) in [
         ("memory-class", " SECTION video,DATA_X\n.endsection"),
-        ("open-section", " SECTION gfx,DATA\n DC.B 1"),
+        ("other-family", ".cpu 6502\n.region ram,0,$ff\n.section gfx,kind=data,autoclose\n .byte 1\n.endsection\n.place gfx in ram"),
+        ("open-explicit-section", ".section gfx,kind=data\n DC.B 1"),
         ("guard-expression", " ifd flag+1\n endc"),
         ("guard-number", " ifnd 1\n endc"),
         ("guard-case", "Flag EQU 1\n ifd FLAG\n dc.b 1\n endc"),

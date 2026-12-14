@@ -305,8 +305,7 @@ impl File {
 }
 
 fn section(spec: &str) -> Result<String, &'static str> {
-    const ERROR: &str =
-        "SECTION requires name,CODE|DATA|BSS with optional _C or _F and an explicit .endsection";
+    const ERROR: &str = "SECTION requires name,CODE|DATA|BSS with optional _C or _F";
     let (name, flags) = spec.split_once(',').ok_or(ERROR)?;
     let flags = flags.to_ascii_lowercase();
     let (kind, memory) = match flags.split_once('_') {
@@ -318,5 +317,7 @@ fn section(spec: &str) -> Result<String, &'static str> {
     if !ident(name) || !matches!(kind, "code" | "data" | "bss") {
         return Err(ERROR);
     }
-    Ok(format!(" .section {name}, kind={kind}, memory={memory}"))
+    Ok(format!(
+        " .section {name}, kind={kind}, memory={memory}, autoclose"
+    ))
 }

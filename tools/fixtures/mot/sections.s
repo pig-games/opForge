@@ -8,19 +8,17 @@
 _C:
     DC.L _D+4,_E
     rts
-.endsection
 
     SECTION gfx,DATA_C
     DC.L _B
 _D:
     DC.L _E-4,_C
     DC.B $23
-.endsection
 
     SECTION work,BSS
-    .res byte,6
+    DS.B 2
+    DS.L 1
 _B:
-    .res byte,2
-.endsection
+    DS.W 1
 
 .output "out.bin",format=hunk-object,sections=text,gfx,work

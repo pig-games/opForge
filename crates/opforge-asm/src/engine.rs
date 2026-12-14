@@ -813,6 +813,7 @@ qualified_share={:.2}%",
                 counts.errors += 1;
             }
 
+            asm_line.close_automatic_section();
             if asm_line.in_user_section() {
                 let err = AsmError::new(
                     AsmErrorKind::Directive,
@@ -2209,6 +2210,7 @@ qualified_share={:.2}%",
             counts.errors += 1;
         }
 
+        asm_line.close_automatic_section();
         if asm_line.in_user_section() {
             let err = AsmError::new(
                 AsmErrorKind::Directive,

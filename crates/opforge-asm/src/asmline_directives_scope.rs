@@ -279,6 +279,7 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         }
+        self.close_automatic_section();
         if self.in_user_section() {
             return self.failure(
                 LineStatus::Error,

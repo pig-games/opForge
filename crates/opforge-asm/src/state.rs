@@ -60,6 +60,8 @@ pub struct AsmLayoutState {
     pub absolute_constant_symbols: HashSet<String>,
     pub(crate) symbol_relocations: HashMap<String, SymbolRelocation>,
     pub section_stack: Vec<Option<String>>,
+    // Belongs to this opening, never to the named section on reopen.
+    pub(crate) auto_close_section: bool,
     pub current_section: Option<String>,
 }
 
@@ -158,6 +160,7 @@ impl AsmLayoutState {
             absolute_constant_symbols: HashSet::new(),
             symbol_relocations: HashMap::new(),
             section_stack: Vec::new(),
+            auto_close_section: false,
             current_section: None,
         }
     }

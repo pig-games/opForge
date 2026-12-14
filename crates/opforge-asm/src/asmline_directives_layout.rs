@@ -228,7 +228,30 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         };
-        let options = match self.parse_section_options(&operands[1..]) {
+        // Only a selected family adapter can request switching semantics.
+        let switch = matches!(operands.last(), Some(Expr::Identifier(s, _)) if s.eq_ignore_ascii_case("autoclose"))
+            && operands.len() > 1
+            && self.source_adapter(self.current_line_num).is_some();
+        if (switch && self.in_section() && !self.layout.auto_close_section)
+            || (!switch && self.layout.auto_close_section)
+        {
+            return self.failure(
+                LineStatus::Error,
+                AsmErrorKind::Directive,
+                "Close the active section with .endsection before mixing section styles",
+                None,
+            );
+        }
+        let end = operands.len() - usize::from(switch);
+        let options = match self.parse_section_options(&operands[1..end]) {
+            Ok(options) if switch && options.logical => {
+                return self.failure(
+                    LineStatus::Error,
+                    AsmErrorKind::Directive,
+                    "Automatic section switching requires a concrete section",
+                    None,
+                );
+            }
             Ok(options) => options,
             Err(status) => return status,
         };
@@ -340,11 +363,21 @@ impl<'a> AsmLine<'a> {
                 crate::engine::Assembler::concrete_section_declaration_key(module, &name),
             );
         }
+        if switch {
+            self.close_automatic_section();
+        }
+        self.layout.auto_close_section = switch;
         self.layout
             .section_stack
             .push(self.layout.current_section.take());
         self.layout.current_section = Some(name);
         LineStatus::Ok
+    }
+
+    pub(crate) fn close_automatic_section(&mut self) {
+        if self.layout.auto_close_section {
+            self.endsection_directive_ast(&[]);
+        }
     }
 
     pub fn endsection_directive_ast(&mut self, operands: &[Expr]) -> LineStatus {
@@ -365,6 +398,7 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         }
+        self.layout.auto_close_section = false;
         self.layout.current_section = self.layout.section_stack.pop().unwrap_or(None);
         LineStatus::Ok
     }

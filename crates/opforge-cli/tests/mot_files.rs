@@ -133,7 +133,17 @@ fn explicit_section_placement_and_memory() {
     let body=".region ram,0,$ff\n SECTION gfx,DATA_C\n DC.B 1,2\n.endsection\n SECTION text,CODE_F\n nop\n.endsection\n.place gfx in ram\n.place text in ram\n.output \"out.bin\",format=bin,sections=gfx,text\n";
     assert_eq!(build(body, "", MOT).unwrap(), [1, 2, 0x4e, 0x71]);
     assert!(build(" SECTION bad,DATA_X\n.endsection\n", "", MOT).is_err());
-    assert!(build(" SECTION bad,DATA\n DC.B 1\n", "", MOT).is_err());
+    let switched = body.replacen(".endsection\n", "", 1);
+    assert_eq!(build(&switched, "", MOT).unwrap(), [1, 2, 0x4e, 0x71]);
+    assert!(build(
+        &body
+            .replace(" SECTION gfx,DATA_C", ".section gfx,kind=data")
+            .replacen(".endsection\n", "", 1),
+        "",
+        MOT
+    )
+    .is_err());
+    assert!(build(".section bad,kind=data\n .byte 1\n", "", MOT).is_err());
 }
 
 #[test]

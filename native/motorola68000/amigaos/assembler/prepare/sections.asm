@@ -44,6 +44,8 @@ RegionDeclared	.word ?
 RegionReferenced	.word ?
 GeometryRequests	.word ?  ; name and symbol views requested by published metadata outputs
 LookupOnly	.word ?  ; a preview may borrow existing name rows without extending them
+AutoClose	.word ?  ; active opening belongs to a switching profile
+Profile	.word ?  ; selected adapter on this source record
 ActiveSlot	.word ?  ; one-based slot when Active is nonzero
 MemorySeen	.long ?  ; slot masks retained with the output geometry
 ChipSlots	.long ?
@@ -95,6 +97,8 @@ begin	.block
 	clr.b PENDING_BOUNDARY(a0)
 	clr.l UNIT_NAMES+memory.Block.Used(a0)
 	clr.w State.Active(a0)
+	clr.w State.AutoClose(a0)
+	clr.w State.Profile(a0)
 	clr.w State.MapCount(a0)
 	clr.w State.SlotCount(a0)
 	clr.l State.Declared(a0)
@@ -273,8 +277,6 @@ directive
 	beq.w pack
 	bra.w bad
 section
-	tst.w State.Active(a4)
-	bne.w bad
 	move.l #1, State.PendingAlign(a4)
 	bsr.w name
 	bne.w bad
@@ -292,6 +294,19 @@ sectionOption
 	bne.w bad
 	bsr.w name
 	bne.w bad
+	lea SwitchWord(pc), a0
+	moveq #9, d0
+	bsr.w matches
+	bne.w logicalOption
+	tst.w State.Profile(a4)
+	beq.w bad
+	cmpa.l a3, a2  ; adapter suffix must be last
+	bne.w bad
+	cmpi.w #2, d5
+	bne.w bad
+	bset #6, d2
+	bra.w sectionName
+logicalOption
 	lea LogicalWord(pc), a0
 	moveq #7, d0
 	bsr.w matches
@@ -413,6 +428,29 @@ compareMemory
 	cmp.b d0, d1
 	bne.w bad
 memoryReady
+	; Publish an ordinary end followed by an ordinary open. Only an
+	; active switch can replace another switch. Explicit blocks stay strict.
+	btst #6, d2
+	beq.w blockOpen
+	tst.b PENDING_BOUNDARY(a4)
+	bne.w bad
+	tst.w State.Active(a4)
+	beq.w switchOpen
+	tst.w State.AutoClose(a4)
+	beq.w bad
+	movea.l a5, a0
+	movea.l a4, a1
+	bsr.w closeAutomatic
+	move.w source.RecordHeader.Line(a5), d0
+	lea PENDING_BOUNDARY(a4), a5
+	move.w d0, source.RecordHeader.Line(a5)
+switchOpen
+	move.w #1, State.AutoClose(a4)
+	bra.w selected
+blockOpen
+	tst.w State.Active(a4)
+	bne.w bad
+selected
 	move.w d7, State.ActiveSlot(a4)
 	addq.w #1, State.ActiveSlot(a4)
 	move.w d5, State.Active(a4)
@@ -443,6 +481,7 @@ endsection
 	tst.w State.Active(a4)
 	beq.w bad
 	clr.w State.Active(a4)
+	clr.w State.AutoClose(a4)
 	moveq #3, d5
 	bra.w control
 region
@@ -468,6 +507,22 @@ done
 	tst.l d0
 	rts
 	.bend  ; line
+
+; A0=destination with line number set and space for five bytes, A1=State.
+; Close only a profile-owned opening. D0=bytes written, others preserved.
+closeAutomatic	.block
+	moveq #0, d0
+	tst.w State.AutoClose(a1)
+	beq.w done
+	clr.w State.AutoClose(a1)
+	clr.w State.Active(a1)
+	move.b #4, source.RecordHeader.Length(a0)
+	move.b #source.FLAG_LAYOUT, source.RecordHeader.Flags(a0)
+	move.b #source.LAYOUT_SECTION_END, source.LayoutRecord.Opcode(a0)
+	moveq #5, d0
+done
+	rts
+	.bend  ; closeAutomatic
 
 ; D6=source section ID,D5=logical(1)/concrete(2),D4=kind. A4=section
 ; state,A5=reserved numeric record,A6=scope. Resolve against complete maps.
@@ -1301,6 +1356,7 @@ done
 
 	.include "placement.i"
 
+SwitchWord	.byte "autoclose"
 LogicalWord	.byte "logical"
 MemoryWord	.byte "memory"
 AnyWord	.byte "any"

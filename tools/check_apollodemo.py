@@ -332,10 +332,9 @@ def compare_sections(args, folder):
     """Use the same object fixture as the native guest and Desktop checks."""
     source = (Path(__file__).parent / 'fixtures/mot/sections.s').read_text(encoding='ascii')
     (folder / 'sections.s').write_text(source, encoding='ascii')
-    # vasm closes a section at the next SECTION or EOF. Only the two BSS
-    # reservations need a different directive. Leave all symbol expressions intact.
-    reference = '\n'.join(line.replace('.res byte,', 'DS.B ') for line in source.splitlines()
-                          if not line.startswith(('.syntax ', '.cpu ', '.endsection', '.output ')))
+    # Both assemblers now consume the same section bodies, including DS.
+    reference = '\n'.join(line for line in source.splitlines()
+                          if not line.startswith(('.syntax ', '.cpu ', '.output ')))
     (folder / 'reference.s').write_text(reference + '\n', encoding='ascii')
     assembler, vasm = commands(args)
     subprocess.run([*vasm, '-Fhunk', '-kick1hunks', '-nosym', '-o', 'reference.o', 'reference.s'],

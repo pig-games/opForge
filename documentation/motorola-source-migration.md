@@ -339,15 +339,20 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 | `DCB.B 3,$7f` | `.fill byte, 3, $7f` | Unsigned byte value. |
 | `DCB.W 2,$abcd` | `.fill word, 2, $abcd` | Unsigned 16-bit value, even address. |
 | `DCB.L 2,$fedcba98` | `.fill long, 2, $fedcba98` | Unsigned 32-bit value, even address. |
-| `DS.B 3`, `DS.W 2`, `DS.L 1` | Zero-filled bytes, words or longs | Raw binary data. Word and long rows require an even address. |
+| `DS.B 3`, `DS.W 2`, `DS.L 1` | Reserve bytes, words or longs in BSS and emit zeros elsewhere | Word and long rows require an even address. |
 
 Use unsigned decimal or dollar-hex literals for counts and explicit `DCB`
 values. In `DC` lists, spaces and tabs may follow a comma. Keep whitespace **before** commas
 out of the operand field. The pinned vasm reads only the first word of
 `DC.W 1 ,2,3` by default and all three with `-spaces`. For `DCB`, keep the
 comma tight on both sides. Each `DCB` or `DS` count is 1 through 65535. An omitted
-`DCB` value defaults to zero. `DS` emits real zero bytes. Review BSS and
-uninitialized storage separately before choosing this interpretation.
+`DCB` value defaults to zero. `DCB` always emits data and is invalid in BSS.
+The shared `DS` statements expand to [`.res unit,count,0`](opForge-reference-manual.md#res).
+In BSS the assembler increases the section size without writing a payload.
+In CODE, DATA and flat binaries it emits zeros, including at the beginning
+and end of the image. A word or long at an odd address remains an error.
+The spelling-only converter flags these calls for review because it does
+not execute the source or track the active section.
 
 ### Linkage lists
 
@@ -584,14 +589,20 @@ This emits `2a 2a`. The supported forms have these limits.
 
 `SECTION name,CODE`, `DATA` or `BSS` selects the matching section kind.
 The suffixes `_C` and `_F` request Chip or Fast RAM. Omit the suffix
-for any memory. End each section explicitly and choose placement and
-output in opForge. For example, this writes `01 02 4e 71`.
+for any memory. On both editions the next active Motorola `SECTION` closes
+the previous one. The final section closes at the end of the module or
+root source. Returning from an include restores the caller's syntax and
+leaves the selected section active. Reopening a section appends to it.
+
+Use `.endsection` to close a section early, including before placement or
+switching to a dotted `.section`. Dotted sections still require their own
+`.endsection`, even in a Motorola file. This Desktop example writes
+`01 02 4e 71`.
 
 ```asm
 .region ram,0,$ff
     SECTION gfx,DATA_C
     DC.B 1,2
-.endsection
     SECTION text,CODE_F
     nop
 .endsection
@@ -600,8 +611,9 @@ output in opForge. For example, this writes `01 02 4e 71`.
 .output "out.bin",format=bin,sections=gfx,text
 ```
 
-There is no automatic switching between open sections. A raw binary
-checks the bytes only. It cannot establish loader placement or BSS size.
+A raw binary checks the bytes only. It cannot establish loader placement
+or BSS size. On AmigaOS omit memory suffixes for a raw binary. To preserve
+the requested memory classes use a [named Hunk object](#named-sections-on-amigaos).
 
 ## Safe subset
 
@@ -940,13 +952,13 @@ produces a diagnostic at the physical source line.
 | Bare statements | Limits |
 |---|---|
 | `DC.B`, `DC.W`, `DC.L` | Comma-separated decimal and dollar-hex literals, simple names and sums or differences. A column-one identifier before `DC.B/W/L` may omit the colon. Use a colon on other data labels. Only bytes accept nonempty printable ASCII strings without escapes. |
-| `DCB.B/W/L`, `DS.B/W/L` | Unsigned literal counts from 1 through 65535. `DCB` takes an optional unsigned value. Keep commas tight. Omitted values and `DS` give zero bytes in initialized storage. |
+| `DCB.B/W/L`, `DS.B/W/L` | Unsigned literal counts from 1 through 65535. `DCB` takes an optional unsigned value. Keep commas tight. Omitted values and `DS` give zero bytes in initialized storage. Only `DS` reserves space in BSS. |
 | `EVEN`, `CNOP` | No label. `EVEN` takes no operand. `CNOP` takes `0,2` or `0,4` and rejects more than one byte of padding. |
 | `INCLUDE`, `INCBIN` | Indent the call. A quoted `INCLUDE` tries the caller directory first, then a unique `-I` match. Angle brackets require a unique match. `INCBIN` stays caller-relative. No assigns, absolute paths or `..` components. |
 | `STRUCTURE`, `STRUCT`, `LABEL`, `APTR`, `BYTE`, `UBYTE`, `WORD`, `UWORD`, `LONG`, `ULONG` | The shared statements calculate field offsets with `SOFFSET`. Use literal offsets or simple names. |
 | `ENUM`, `EITEM`, `BITDEF` | Use an optional nonnegative base for `ENUM` and a bit index from 0 to 31 for `BITDEF`. |
 | `EQU`, `SET`, `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDC`, `ENDIF`, `REPT`, `ENDR` | Use compact scalar expressions and balance groups in the same file. Keep CPU changes outside repetitions. |
-| `SECTION name,CODE`, `DATA` or `BSS` | Close with `.endsection`. For [object output](#named-sections-on-amigaos), append `_C` for chip or `_F` for fast memory. Use `.res byte,n` in BSS. For a placed binary use `.place` and omit memory suffixes. |
+| `SECTION name,CODE`, `DATA` or `BSS` | Switch on the next active `SECTION` or close at module end. For [object output](#named-sections-on-amigaos), append `_C` for chip or `_F` for fast memory. For a placed binary use `.place` and omit memory suffixes. |
 | `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
 | `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
 | `XDEF _First,_Next` | Export exact module-level label names in selected object sections. Keep commas tight. |
@@ -1073,13 +1085,13 @@ Use `routine.o` for a linker input. The sections appear in the listed order.
 Both initialized sections reference `_E`. The data reference carries an
 addend of −4. The linker resolves it. In ordinary notation, use
 `.section gfx,kind=data,memory=chip`. Specify memory once and keep it
-consistent when reopening a section. Always close with `.endsection`.
-In BSS use `.res byte,6` to reserve six bytes. The shared `DS.B` statement
-emits initialized zeros, which are invalid in BSS.
+consistent when reopening a section. The example reserves two bytes
+with `DS.B 2`, four with `DS.L 1` and two with `DS.W 1`. The exported
+`_B` label sits between the long and the word.
 
-The [comparison script](../tools/check_apollodemo.py) removes opForge's
-header, CPU, section endings and output declaration for the vasm run and
-spells the two reservations `DS.B`. It compares all 244 bytes following
+The [comparison script](../tools/check_apollodemo.py) removes only the
+opForge syntax, CPU and output declarations for vasm. Both assemblers
+read the same section bodies. It compares all 244 bytes following
 the variable-length `HUNK_UNIT` name. Desktop and AmigaOS also check the
 full 260 bytes against the same hand-derived records.
 
@@ -1207,7 +1219,7 @@ each individual replacement and with all four guest objects together.
 | `ApolloTakeOver.s` | 252 | 64 | `$54` |
 
 The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
-check 48 implicit CODE cases and 19 explicit section cases against
+check 48 implicit CODE cases and 32 named section cases against
 hand-derived records and expected rejections. To run both suites, use
 
 ```sh

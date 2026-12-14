@@ -2,9 +2,9 @@ include	.include	Only simple existing relative includes are supported; Amiga ass
 incbin	.incbin	INCBIN requires the checked compat.mot statement and a simple existing relative binary path
 dc.b	.byte	DC.B expects byte literals or nonempty printable ASCII without escapes. Use compat.mot for signed values and simple expressions. Unquoted * is ambiguous
 ds	-	DS storage and BSS semantics require manual migration
-ds.b	-	DS.B requires checked compat.mot binary zero storage: count 1..65535; word/long storage requires an even address; BSS sections require manual migration
-ds.w	-	DS.W requires checked compat.mot binary zero storage: count 1..65535; word/long storage requires an even address; BSS sections require manual migration
-ds.l	-	DS.L requires checked compat.mot binary zero storage: count 1..65535; word/long storage requires an even address; BSS sections require manual migration
+ds.b	-	DS.B requires a checked compat.mot count of 1..65535 and even word/long storage. Review the section before rewriting zero fill or BSS reservations
+ds.w	-	DS.W requires a checked compat.mot count of 1..65535 and even word/long storage. Review the section before rewriting zero fill or BSS reservations
+ds.l	-	DS.L requires a checked compat.mot count of 1..65535 and even word/long storage. Review the section before rewriting zero fill or BSS reservations
 dcb	-	DCB repetition and storage semantics require manual migration
 dcb.b	-	DCB.B requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address
 dcb.w	-	DCB.W requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address

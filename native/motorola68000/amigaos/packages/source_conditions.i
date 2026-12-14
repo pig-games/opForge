@@ -45,6 +45,7 @@ ControlNames
 	.byte 0
 SectionText	.byte " .section ", 0
 KindText	.byte ",kind=", 0
+SwitchText	.byte ",autoclose", 0
 AnyText	.byte ",memory=any", 0
 ChipText	.byte ",memory=chip", 0
 FastText	.byte ",memory=fast", 0
@@ -118,8 +119,8 @@ second
 	bra.w translate
 sectionHeader
 	; Translate only the documented suffixes. The shared section owner
-	; enforces memory policy and requires explicit closure.
-	cmpi.l #24, d7
+	; owns active switches, including conditionals and includes.
+	cmpi.l #34, d7
 	blt.w bad
 	bsr.w skip
 	lea SectionText(pc), a0
@@ -166,6 +167,8 @@ kind
 	cmpi.b #'f', d5
 	bne.w bad
 memory
+	bsr.w controlText
+	lea SwitchText(pc), a0
 	bsr.w controlText
 	moveq #0, d5
 	bra.w finish

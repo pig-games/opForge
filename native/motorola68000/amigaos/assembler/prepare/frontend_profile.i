@@ -10,6 +10,7 @@ profileCall	.block
 	movea.l Frame.Package(a5), a0
 	jsr profileImport.family
 	bne.w good
+	move.w #1, SCOPE_STATE+scopes.SECTION_STATE+sections.State.Profile(a6)
 	move.l #1<<binding_records.EXACT_LEAF_BIT, SCOPE_STATE+layout.State.DeclarationFlags(a6)
 	move.l d3, -(sp)
 	bsr.w profileNames

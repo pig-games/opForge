@@ -505,6 +505,11 @@ endModule
 	jsr modules.close
 	bne.w bad
 	clr.w layout.State.Current(a6)
+closeSection
+	lea SECTION_STATE(a6), a1
+	lea sections.PENDING_BOUNDARY(a1), a0
+	move.w source.RecordHeader.Line(a5), source.RecordHeader.Line(a0)
+	jsr sections.closeAutomatic
 	bra.w retainedLabel
 public
 	moveq #1, d1
@@ -604,7 +609,7 @@ end
 	clr.w modules.State.FileDerived(a0)
 endSyntax
 	move.w #1, layout.State.Ended(a6)
-	bra.w retainedLabel  ; EOF continues with the next explicit source
+	bra.w closeSection  ; EOF continues with the next explicit source
 references
 	cmpa.l a4, a0
 	beq.w ok

@@ -428,28 +428,14 @@ compareMemory
 	cmp.b d0, d1
 	bne.w bad
 memoryReady
-	; Publish an ordinary end followed by an ordinary open. Only an
-	; active switch can replace another switch. Explicit blocks stay strict.
+	; An automatic final close never replaces a live section.
+	tst.w State.Active(a4)
+	bne.w bad
 	btst #6, d2
-	beq.w blockOpen
+	beq.w selected
 	tst.b PENDING_BOUNDARY(a4)
 	bne.w bad
-	tst.w State.Active(a4)
-	beq.w switchOpen
-	tst.w State.AutoClose(a4)
-	beq.w bad
-	movea.l a5, a0
-	movea.l a4, a1
-	bsr.w closeAutomatic
-	move.w source.RecordHeader.Line(a5), d0
-	lea PENDING_BOUNDARY(a4), a5
-	move.w d0, source.RecordHeader.Line(a5)
-switchOpen
 	move.w #1, State.AutoClose(a4)
-	bra.w selected
-blockOpen
-	tst.w State.Active(a4)
-	bne.w bad
 selected
 	move.w d7, State.ActiveSlot(a4)
 	addq.w #1, State.ActiveSlot(a4)

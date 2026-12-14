@@ -299,7 +299,7 @@ fn asm_expand_statement_invocation(
         substitute_statement(definition, invocation, processor.next_invocation())?;
     if definition.reviewed_library() && definition.required_syntax().is_some() {
         for origin in origins.to_mut() {
-            origin.reviewed_statement = true;
+            origin.reviewed_statement = definition.required_syntax();
         }
     }
     let nested =

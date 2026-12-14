@@ -25,8 +25,8 @@ fn probe(name: &str, body: &str, include: &str, expected: Option<&[u8]>) -> Case
 fn cases() -> Vec<Case> {
     let mut cases = vec![
         probe("flat-edges", " DS.B 2\n DC.B 7\n DS.B 1", "", Some(&[0,0,7,0])),
-        probe("sections", ".region ram,0,$ff\n SECTION gfx,DATA\n DC.B 1,2\n.endsection\n SECTION text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram","",Some(&[1,2,0x4e,0x71])),
-        probe("bss",".region ram,0,$ff\n.region rom,$100,$1ff\n SECTION vars,BSS\nstart:\n .ds 4\nfinish:\n.endsection\n SECTION image,DATA\n .byte finish-start\n.endsection\n.place vars in ram\n.place image in rom","",Some(&[4])),
+        probe("sections", ".region ram,0,$ff\n SECTION gfx,DATA\n DC.B 1,2\n SECTION text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram","",Some(&[1,2,0x4e,0x71])),
+        probe("bss",".region ram,0,$ff\n.region rom,$100,$1ff\n SECTION vars,BSS\nstart:\n .ds 4\nfinish:\n SECTION image,DATA\n .byte finish-start\n.endsection\n.place vars in ram\n.place image in rom","",Some(&[4])),
         probe("nested",
             " if 1\n dc.b 1\n else\n dc.b 99\n endc\n ifeq 3-3\n dc.b 2\n endc\n ifne -1\n rept 2\n rept 2\n dc.b 3\n endr\n endr\n endc\n rept 0\n dc.b 99\n endr\n dc.b 4",
             "",Some(&[1,2,3,3,3,3,4])),

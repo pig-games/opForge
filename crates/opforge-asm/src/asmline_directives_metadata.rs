@@ -760,7 +760,8 @@ impl<'a> AsmLine<'a> {
             value: 0,
             provenance: provenance.clone(),
         };
-        let (full_name, _) = self.bind_declared_value(&label, &value, false)?;
+        let (full_name, _) =
+            self.bind_declared_value(&label, &value, false, self.current_visibility())?;
         self.sync_value_symbol(&full_name, &value);
         self.layout.symbol_relocations.insert(full_name, provenance);
         Ok(())

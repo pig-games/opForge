@@ -28,8 +28,9 @@ For a mixed source build on AmigaOS, use `--syntax mot` with a 68000-family
 CPU and put [`mot.i`](support/compat/mot.i) beside the entry file or in a
 module directory selected by `-M`. The [native subset](documentation/motorola-source-migration.md#native-subset)
 includes data, alignment and caller-relative file statements. On both
-editions, nine `SECTION` statements in `mot.i` select the section kind and
-memory class. The assembler switches sections automatically. Mixing Motorola
+editions, the nine `SECTION` forms in `mot.i` share a variable and close the
+previous section before selecting the next kind and memory class. The
+assembler closes the last section at module end or root EOF. Mixing Motorola
 `SECTION` with manual `.endsection` is unsupported. For explicit placement,
 use [paired opForge section blocks](documentation/motorola-source-migration.md#explicit-section-placement).
 

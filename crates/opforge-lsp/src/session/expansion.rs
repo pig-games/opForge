@@ -230,7 +230,6 @@ impl LspSession {
                 return Err("The selected definition differs from the reviewed statement library.");
             }
 
-            let cols = utf16_columns(line, span.clone());
             let eol = if doc.lines[index].ends_with('\r')
                 || (index + 1 == doc.lines.len()
                     && index > 0
@@ -259,7 +258,17 @@ impl LspSession {
             } else {
                 " ".repeat(prefix.chars().count())
             };
-            let replacement = reindent_body(body, &indent, eol).ok_or(UNSAFE)?;
+            // Some templates declare symbols in column one. Preserve their
+            // original layout and replace the call's indentation as well.
+            let (span, replacement) = if prefix.trim().is_empty()
+                && body.starts_with(|c: char| !c.is_whitespace())
+                && body.contains('\n')
+            {
+                (0..span.end, body.replace('\n', eol))
+            } else {
+                (span, reindent_body(body, &indent, eol).ok_or(UNSAFE)?)
+            };
+            let cols = utf16_columns(line, span.clone());
             let after = format!(
                 "{}{}{}",
                 &line[..span.start],

@@ -228,6 +228,7 @@ _B:
         )
         .replace(".section gfx,kind=data,memory=chip", " SECTION gfx,DATA_C")
         .replace(".section work,kind=bss", " SECTION work,BSS")
+        .replace(".endsection\n", "")
     );
     // Offsets: _C=2, _D=4 and _B=6. Both initialized hunks reference
     // _E. The data relocations group by target index, not by field offset.
@@ -246,11 +247,9 @@ _B:
  XREF _V
  SECTION text,CODE
  rts
-.endsection
  SECTION gfx,DATA
 _V EQU -78
  DC.L _V
-.endsection
 .output "out.bin",format=hunk-object,sections=gfx,text
 "#;
     let reversed = object(&[
@@ -296,6 +295,56 @@ _V EQU -78
     let mut cases = vec![
         included,
         probe("automatic", automatic, data.clone()),
+        probe(
+            "private-flag",
+            r#".syntax mot
+.module main
+.cpu 68020
+.use helper (*)
+ SECTION text,CODE
+ .word Value
+.output "out.bin",format=hunk-object,sections=text,gfx
+.endmodule
+.module helper
+.cpu 68020
+.pub
+ SECTION gfx,DATA
+Value = 42
+ DC.B $23
+.endmodule
+"#,
+            object(&[
+                1000, 1, 0x74657874, 1001, 1, 0x002a4e71, 1010,
+                1000, 1, 0x67667800, 1002, 1, 0x23000000, 1010,
+            ]),
+        ),
+        // One pasted expansion followed by an unexpanded alias must share state.
+        probe(
+            "pasted-switch",
+            &automatic.replace(
+                " SECTION gfx,DATA",
+                ".use compat.mot (SECTION as Switch)\n__mot_section_open :?= 0\n .if __mot_section_open\n  .endsection\n .endif\n__mot_section_open := 1\n .section gfx,kind=data,memory=any,autoclose\n Switch gfx,DATA",
+            ),
+            data.clone(),
+        ),
+        // Only the statement can switch. The assembler may close the last
+        // section at EOF, but a second raw open must fail even for the same name.
+        probe(
+            "raw-open-twice",
+            &automatic.replace(
+                " SECTION gfx,DATA",
+                ".section gfx,kind=data,autoclose\n.section gfx,kind=data,autoclose",
+            ),
+            None,
+        ),
+        probe(
+            "first-active",
+            &automatic.replace(
+                " SECTION gfx,DATA",
+                " IF 0\n SECTION ignored,BSS\n ENDC\n SECTION gfx,DATA",
+            ),
+            data.clone(),
+        ),
         probe(
             "module-end",
             &format!(

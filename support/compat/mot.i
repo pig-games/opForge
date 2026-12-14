@@ -16,40 +16,86 @@
         .endfor
     .endstatement
 
-    ; The adapter checks the compact header. The section owner handles switches.
+    ; One flag in the caller's module, shared across includes and overloads.
+    ; The profile initializes it once per pass. Only the final close is implicit.
     .statement SECTION ident:part "," "code"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=code,memory=any,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "code_c"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=code,memory=chip,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "code_f"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=code,memory=fast,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "data"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=data,memory=any,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "data_c"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=data,memory=chip,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "data_f"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=data,memory=fast,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "bss"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=bss,memory=any,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "bss_c"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=bss,memory=chip,autoclose
     .endstatement
 
     .statement SECTION ident:part "," "bss_f"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=bss,memory=fast,autoclose
     .endstatement
 

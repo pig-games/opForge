@@ -3091,6 +3091,7 @@ impl<'a> AsmLine<'a> {
         label: &Label,
         value: &AsmValue,
         is_rw: bool,
+        visibility: SymbolVisibility,
     ) -> Result<(String, u32), LineStatus> {
         let full_name = self.scoped_define_name(&label.name);
         let scalar_val = self.scalar_shadow_for_value_symbol(value);
@@ -3117,7 +3118,7 @@ impl<'a> AsmLine<'a> {
                 &full_name,
                 scalar_val,
                 is_rw,
-                self.current_visibility(),
+                visibility,
                 self.symbol_scope.module_active.as_deref(),
             )
         } else {
@@ -3132,7 +3133,7 @@ impl<'a> AsmLine<'a> {
                     &full_name,
                     scalar_val,
                     is_rw,
-                    self.current_visibility(),
+                    visibility,
                     self.symbol_scope.module_active.as_deref(),
                 ),
             }
@@ -3177,10 +3178,11 @@ impl<'a> AsmLine<'a> {
                     col_end: 1,
                 },
             };
-            let (full_name, _) = match self.bind_declared_value(&label, &value, false) {
-                Ok(binding) => binding,
-                Err(status) => return status,
-            };
+            let (full_name, _) =
+                match self.bind_declared_value(&label, &value, false, self.current_visibility()) {
+                    Ok(binding) => binding,
+                    Err(status) => return status,
+                };
             self.sync_value_symbol(&full_name, &value);
             self.layout.symbol_relocations.remove(&full_name);
             if matches!(
@@ -3196,6 +3198,27 @@ impl<'a> AsmLine<'a> {
             }
         }
         LineStatus::Ok
+    }
+
+    /// A profile's private state must start fresh on each replay. A reviewed
+    /// expansion and its pasted source use the same caller policy, without
+    /// changing the grammar used to parse the definition itself.
+    fn initializes_profile_variable(&self, name: &str, full: &str) -> bool {
+        let Some(resources) = &self.binary_resources else {
+            return false;
+        };
+        let physical = resources.borrow();
+        let syntax = physical.line_profile(self.current_line_num);
+        let Some((_, adapter)) = self.source_translation(syntax) else {
+            return false;
+        };
+        if !adapter.pass_local_variables.contains(&name) {
+            return false;
+        }
+        physical.needs_declaration_order.set(true);
+        !self
+            .declaration_block_owners
+            .contains_key(&full.to_ascii_uppercase())
     }
 
     fn process_assignment_ast(
@@ -3228,7 +3251,9 @@ impl<'a> AsmLine<'a> {
                     }
                     self.record_expr_references(expr);
                 }
-                if op == AssignOp::VarIfUndef {
+                let profile_initializer = op == AssignOp::VarIfUndef
+                    && self.initializes_profile_variable(&label.name, &full_name);
+                if op == AssignOp::VarIfUndef && !profile_initializer {
                     if let Some(entry) = self.symbols.entry(&full_name) {
                         self.aux_value = entry.val;
                         return LineStatus::DirEqu;
@@ -3256,7 +3281,14 @@ impl<'a> AsmLine<'a> {
                     self.define_optional_import(&full_name, label, op, expr, &value)
                         .map(|val| (full_name, val))
                 } else {
-                    self.bind_declared_value(label, &value, is_rw)
+                    // A provider's private state must not leak via .use (*)
+                    // when the surrounding source is publishing declarations.
+                    let visibility = if profile_initializer {
+                        SymbolVisibility::Private
+                    } else {
+                        self.current_visibility()
+                    };
+                    self.bind_declared_value(label, &value, is_rw, visibility)
                 };
                 let (full_name, scalar_val) = match binding {
                     Ok(binding) => binding,

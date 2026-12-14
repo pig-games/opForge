@@ -486,11 +486,13 @@ fn preview_section_keeps_switching_in_the_selected_profile() {
     assert_eq!(
         preview["after"],
         original.replace(
-            "Switch gfx,DaTa",
-            ".section gfx,kind=data,memory=any,autoclose"
+            " Switch gfx,DaTa",
+            "__mot_section_open :?= 0\n        .if __mot_section_open\n            .endsection\n        .endif\n__mot_section_open := 1\n        .section gfx,kind=data,memory=any,autoclose"
         ),
         "{preview}"
     );
+    let edited = apply(&preview, &uri, 1, original, &[" Switch gfx,DaTa"]);
+    assert_eq!(edited, preview["after"]);
     assert_eq!(
         preview["binaryComparison"],
         json!({"equal":true,"bytes":4}),

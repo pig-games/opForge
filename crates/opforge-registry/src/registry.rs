@@ -271,6 +271,8 @@ pub struct ImplicitLibrary {
 
 #[derive(Clone, Copy)]
 pub struct SourceAdapter {
+    /// Private module variables whose :?= tests this pass's declarations.
+    pub pass_local_variables: &'static [&'static str],
     pub implicit_libraries: &'static [ImplicitLibrary],
     pub translator: fn() -> Box<dyn SourceTranslator>,
     pub inline_libraries: &'static [InlineLibrary],

@@ -68,6 +68,7 @@ impl FamilyModule for Motorola68000FamilyModule {
     ) -> Option<registry::registry::SourceAdapter> {
         match syntax {
             types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
+                pass_local_variables: &["__mot_section_open"],
                 implicit_libraries: &[registry::registry::ImplicitLibrary {
                     library: COMPAT,
                     select: super::mot::implicit_statement,

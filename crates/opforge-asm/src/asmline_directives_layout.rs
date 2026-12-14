@@ -228,33 +228,28 @@ impl<'a> AsmLine<'a> {
                 None,
             );
         };
-        // A selected adapter or its checked provider can request switching.
-        let switch = matches!(operands.last(), Some(Expr::Identifier(s, _)) if s.eq_ignore_ascii_case("autoclose"))
+        // A selected adapter or its checked provider can request a final close.
+        let auto_close = matches!(operands.last(), Some(Expr::Identifier(s, _)) if s.eq_ignore_ascii_case("autoclose"))
             && operands.len() > 1
-            && (self.source_adapter(self.current_line_num).is_some()
-                || self.source_resources().is_some_and(|resources| {
-                    resources
-                        .borrow()
-                        .origin(self.current_line_num)
-                        .is_some_and(|origin| origin.reviewed_statement)
-                }));
-        if (switch && self.in_section() && !self.layout.auto_close_section)
-            || (!switch && self.layout.auto_close_section)
-        {
+            && self.source_resources().is_some_and(|resources| {
+                let profile = resources.borrow().line_profile(self.current_line_num);
+                self.source_translation(profile).is_some()
+            });
+        if (auto_close && self.in_section()) || self.layout.auto_close_section {
             return self.failure(
                 LineStatus::Error,
                 AsmErrorKind::Directive,
-                "Close the active section with .endsection before mixing section styles",
+                "Close the active section with .endsection before opening another section",
                 None,
             );
         }
-        let end = operands.len() - usize::from(switch);
+        let end = operands.len() - usize::from(auto_close);
         let options = match self.parse_section_options(&operands[1..end]) {
-            Ok(options) if switch && options.logical => {
+            Ok(options) if auto_close && options.logical => {
                 return self.failure(
                     LineStatus::Error,
                     AsmErrorKind::Directive,
-                    "Automatic section switching requires a concrete section",
+                    "Automatic final close requires a concrete section",
                     None,
                 );
             }
@@ -369,10 +364,7 @@ impl<'a> AsmLine<'a> {
                 crate::engine::Assembler::concrete_section_declaration_key(module, &name),
             );
         }
-        if switch {
-            self.close_automatic_section();
-        }
-        self.layout.auto_close_section = switch;
+        self.layout.auto_close_section = auto_close;
         self.layout
             .section_stack
             .push(self.layout.current_section.take());

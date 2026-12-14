@@ -187,15 +187,15 @@ adapter requires the imported module block to match the supplied source. The che
 survives renaming and qualification. A replacement library cannot remove
 the alignment checks by declaring the same module ID.
 
-The module owns caller-relative includes, the section kind and memory
-mappings, padding calculations, address checks, data emission, field offsets
-and selected instruction translations. The assembler keeps the active section
-and its closing policy together. The final close belongs to the module or
-root source. A reader that closed at every physical EOF would interrupt a
-section selected in an include. [Desktop](../crates/opforge-asm/src/asmline_directives_layout.rs)
+The module owns caller-relative includes, section switching, section kind
+and memory mappings, padding calculations, address checks, data emission,
+field offsets and selected instruction translations. Its `SECTION` statements
+share a flag in the calling module. They emit an ordinary `.endsection`
+before each subsequent active open. [Desktop](../crates/opforge-asm/src/asmline_directives_layout.rs)
 and [AmigaOS](../native/motorola68000/amigaos/assembler/prepare/sections.asm)
-both check the active section’s `autoclose` flag at the boundary. The
-family adapter needs no symbol lookup or synthetic source line.
+honor `autoclose` at module end or root EOF. Closing at each physical EOF
+would interrupt a section selected in an include.
+
 The family adapter checks spelling, operand ranges, labels and bindings.
 The [shared template processor](../crates/opforge-core/src/macro_processor.rs)
 supplies invocation-local identifiers and iteration over unevaluated names.
@@ -340,7 +340,7 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 
 | Call | Emission after checks | Conditions |
 |---|---|---|
-| `SECTION gfx,DATA_C` | `.section gfx,kind=data,memory=chip,autoclose` | Indent the call. Use a plain name and a [supported kind](#explicit-section-placement) with no spaces around the comma. |
+| `SECTION gfx,DATA_C` | [Switch to Chip RAM data](#explicit-section-placement) | Indent the call. Use a plain name and a [supported kind](#explicit-section-placement) with no spaces around the comma. |
 | `XDEF _First,_Next` | One `.export` per name | Unqualified labels. Preserve exact case and select Hunk object output. |
 | `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Local double-quoted path. No offsets or slices. |
 | `XREF _Left,_Right` | One `.extern` per name with `allow_absolute` | Unqualified names. Requires [object output](opForge-reference-manual.md#standalone-hunk-objects). |
@@ -608,6 +608,11 @@ memory. For example, `SECTION gfx,DaTa_c` selects this definition.
 
 ```asm
     .statement SECTION ident:part "," "data_c"
+__mot_section_open :?= 0
+        .if __mot_section_open
+            .endsection
+        .endif
+__mot_section_open := 1
         .section .part,kind=data,memory=chip,autoclose
     .endstatement
 ```
@@ -618,12 +623,22 @@ followed immediately by a comma and the kind. The adapter accepts mixed
 case in the kind and suffix. It rejects extra fields, unknown flags
 and attempts to substitute an unchecked definition.
 
-The assembler tracks the active section across statement expansions.
+The first active call initializes `__mot_section_open` to zero and skips
+the close. It sets the flag to one and opens the requested section.
+All nine forms share this variable. Each later call closes the current
+section before opening the next one. Reopening a section appends to it.
+An inactive call leaves the flag and current section unchanged.
+
+Reserve `__mot_section_open` for the compatibility library. The 68k
+Motorola profile gives this variable a fresh initial value on each
+assembly pass. An ordinary `:?=` can see the value from a previous pass.
+The flag belongs to the calling module. Returning from an include restores
+the caller's syntax and leaves the selected section active.
+
 The `autoclose` option is available to an active source profile and its
-checked statements. The next active Motorola `SECTION` closes
-the previous one. The final section closes at the end of the module or
-root source. Returning from an include restores the caller's syntax and
-leaves the selected section active. Reopening a section appends to it.
+checked statements. It closes the last section at module end or root EOF.
+Two consecutive `.section` opens with `autoclose` still require an
+intervening `.endsection`.
 
 **Do not mix Motorola `SECTION` with manual `.endsection` directives.**
 This combination is unsupported, even if a particular build assembles
@@ -909,10 +924,11 @@ as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the include, data, storage, padding and
-`SECTION` helpers. Expanding `SECTION` keeps `autoclose` so the next
-Motorola call can still switch sections. Treat this expansion as an
-automatic switch. Do not add a manual `.endsection` to it. When migrating
-to explicit blocks, convert all related switches, remove `autoclose` and
+`SECTION` helpers. Expanding `SECTION` preserves the flag assignments in
+column one, the conditional close and the final `autoclose` option.
+The result still needs Motorola mode and can coexist with unexpanded
+calls. When migrating to explicit blocks, convert the whole sequence,
+remove the flag assignments, conditional closes and `autoclose`, and
 insert matching `.endsection` directives, including any in other files.
 On both editions, an inactive conditional branch skips the original
 `SECTION` call and its expanded `.section` form alike. A skipped

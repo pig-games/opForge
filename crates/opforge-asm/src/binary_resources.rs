@@ -148,6 +148,14 @@ impl BinaryResources {
                 .eq(other.origins().iter().map(|o| o.syntax))
     }
 
+    /// Profile that authorized this row, including reviewed template bodies.
+    pub(crate) fn line_profile(&self, line: u32) -> types::source_map::SourceSyntax {
+        self.source_map
+            .origin_for_line(line)
+            .map(|origin| origin.reviewed_statement.unwrap_or(origin.syntax))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn line_syntax(&self, line: u32) -> types::source_map::SourceSyntax {
         self.source_map
             .origin_for_line(line)

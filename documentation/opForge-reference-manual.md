@@ -540,12 +540,18 @@ branch aliases.
 On both editions the shared [`mot.i`](../support/compat/mot.i) statements
 translate `SECTION name,CODE`, `DATA` or `BSS` with optional `_C` (Chip)
 or `_F` (Fast) suffixes. Indent the call and leave no spaces around the
-comma. For example, `SECTION gfx,DATA_C` expands to
-`.section gfx,kind=data,memory=chip,autoclose`. The `autoclose` option
-requires an active source adapter or its checked statement expansion.
-A Motorola `SECTION` closes the previous Motorola
-section. The last one closes at module end or root EOF. An include can
-switch the active section. An inactive branch cannot.
+comma. Each active call checks `__mot_section_open` and emits
+`.endsection` if the previous Motorola section is open. It sets the flag
+and opens the next section. For `SECTION gfx,DATA_C` the opening line is
+`.section gfx,kind=data,memory=chip,autoclose`.
+
+Reserve `__mot_section_open` for `mot.i`. Its `:?=` initializer runs once
+per module per pass in this profile, including in an expanded statement.
+An include can switch sections. An inactive branch leaves the flag and
+section unchanged. The `autoclose` option requires an active source adapter
+or its checked statement expansion. It closes the last section at module
+end or root EOF. It does not close a section on the next open.
+
 **Mixing Motorola `SECTION` and manual `.endsection` is unsupported.**
 This includes switches expanded with `autoclose`. A successful assembly
 does not guarantee correct placement for mixed boundaries. If you need

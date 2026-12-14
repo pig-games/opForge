@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.packages.source_translation
 	.module opforge.packages.source_translation
 	.cpu 68020
+	.use opforge.platform.memory as memory
 	.use opforge.packages.source_import as profileImport
 	.use opforge.packages.source_profiles as profiles
 .ifdef OPFORGE_BUILD_LIBOPFORGE
@@ -20,6 +21,7 @@ literal	jmp profileImport.literal
 	.include "source_instructions.i"
 	.include "source_conditions.i"
 	.include "source_macros.i"
+	.include "source_equates.i"
 	.pub
 OPEN_GROUPS = Condition.Depth
 PRIOR = Condition.Prior

@@ -101,6 +101,30 @@ InstructionAliases
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,
 ; spelling construction and alignment remain in the reviewed statements.
 helperOperands	.block
+	cmpi.l #SDK_EXPORT, d5
+	bne.w standard
+exportName
+	bsr.w identifier
+	bne.w reject
+	movea.l a1, a0
+	cmpi.l #10, d0
+	blo.w spelling
+	move.l d0, -(sp)
+	moveq #10, d0
+	lea PrivatePrefix(pc), a1
+	bsr.w findByTable
+	movem.l (sp)+, d0
+	bne.w reject
+spelling
+	lea Cursors(pc), a1
+	bsr.w findByTable
+	bne.w reject
+	bsr.w endOfCall
+	beq.w done
+	bsr.w comma
+	bne.w reject
+	bra.w exportName
+standard
 	cmpi.l #SDK_FIELD, d5
 	beq.w field
 	cmpi.l #SDK_STRUCTURE, d5
@@ -192,6 +216,7 @@ fieldName	.block
 	tst.l d0
 	rts
 	.bend  ; fieldName
+PrivatePrefix	.byte 1, 10, "__mot_equ_", 0
 Cursors	.byte 1, 7, "soffset", 1, 7, "eoffset", 0
 	.align 2
 

@@ -237,6 +237,9 @@ extension
 	bhi.w bad
 	tst.w d3
 	beq.w bad
+	lea ObjectExtension, a0
+	cmpi.w #6, args.State.OutputKind(a4)
+	beq.w addExtension
 	lea BinExtension, a0
 	cmpi.w #2, args.State.OutputKind(a4)
 	beq.w useHunkSuffix
@@ -348,6 +351,7 @@ fail
 	.section data, kind=data
 MainNames	.byte "main.s", 0, "main.asm", 0, 0
 BinExtension	.byte ".bin", 0
+ObjectExtension	.byte ".o", 0
 HunkExtension	.byte ".hunk", 0
 HexExtension	.byte ".hex", 0
 SrecExtension	.byte ".srec", 0

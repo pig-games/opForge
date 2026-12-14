@@ -261,6 +261,8 @@ ordinaryDirective
 	beq.w metadataOutputControl
 	cmpi.l #KEY_OUTPUT, d0
 	beq.w outputControl
+	cmpi.l #KEY_EXPORT, d0
+	beq.w exportName
 	cmpi.l #KEY_LINKLIB, d0
 	beq.w libraryControl
 	; Other directives retain their existing generic preparation/assembly route.
@@ -385,6 +387,29 @@ outputControl
 	jsr sections.output
 	bne.w bad
 	bra.w ok
+exportName
+	; .export takes one module-level name. Keep the lexical ID separate
+	; from ordinary module visibility. Only a final address label can match.
+	tst.l d7
+	bpl.w bad
+	move.w layout.State.Current(a6), d0
+	cmp.w MODULE_STATE+modules.State.Active(a6), d0
+	bne.w bad
+	cmpi.l #4+5+source.NAME_TOKEN_BYTES, d6
+	bne.w bad
+	addq.l #5, a0
+	tst.b source.NameToken.Kind(a0)
+	bne.w bad
+	moveq #0, d2
+	move.w source.NameToken.Id(a0), d2
+	cmp.w layout.State.Base(a6), d2
+	blo.w bad
+	movea.l SECTION_STATE+sections.State.OutputLexical(a6), a0
+	lea SECTION_STATE+sections.EXPORT_IDS(a6), a1
+	move.l d2, d0
+	jsr outputMetadata.addExport
+	bne.w bad
+	bra.w empty
 libraryControl
 	tst.l d7
 	bpl.w bad

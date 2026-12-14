@@ -60,7 +60,8 @@ SNAPSHOT_BYTES = NAME_BLOCK
 ; A labeled boundary publishes an ordinary label before its existing layout
 ; record. The frontend clears this per-line result before each dispatch.
 PENDING_BOUNDARY = NAME_BLOCK+memory.Block.Used+4
-SCRATCH_BYTES = (PENDING_BOUNDARY+source.LOGICAL_SECTION_BYTES+3)&$fffffffc
+EXPORT_IDS = (PENDING_BOUNDARY+source.LOGICAL_SECTION_BYTES+3)&$fffffffc
+SCRATCH_BYTES = EXPORT_IDS+memory.Block.Used+4
 GEOMETRY_NAMES = providers.GEOMETRY_NAMES
 MAP_SYMBOLS_BIT = providers.MAP_SYMBOLS_BIT
 HUNK_LINES_BIT = providers.SOURCE_LINES_BIT
@@ -87,6 +88,7 @@ begin	.block
 	clr.l State.NameBinder(a0)
 	clr.l State.OutputLexical(a0)
 	clr.b PENDING_BOUNDARY(a0)
+	clr.l EXPORT_IDS+memory.Block.Used(a0)
 	clr.w State.Active(a0)
 	clr.w State.MapCount(a0)
 	clr.w State.SlotCount(a0)
@@ -125,6 +127,10 @@ clearMaps
 release	.block
 	move.w ccr, -(sp)
 	movem.l d0/a0, -(sp)
+	move.l a0, -(sp)
+	lea EXPORT_IDS(a0), a0
+	jsr memory.release
+	movea.l (sp)+, a0
 	lea NAME_BLOCK(a0), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)

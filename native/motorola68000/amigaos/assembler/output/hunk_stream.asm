@@ -20,8 +20,9 @@ Expected	.long ?
 LibraryIndex	.long ?  ; zero selects executable streaming
 LibraryBytes	.long ?
 LibraryBodyBytes	.long ?
+Unit	.long ?  ; caller provides HUNK_UNIT and HUNK_NAME prefix
 	.endstruct
-FRAME_BYTES = Frame.LibraryBodyBytes+4
+FRAME_BYTES = Frame.Unit+4
 MIN_CAPACITY = 64
 ITEM = provider.ITEM
 END = provider.END
@@ -69,6 +70,7 @@ next
 ; Buffer must not alias either frame, the parts, fixups, debug blocks or payloads. All input
 ; fields and borrowed bytes remain stable until END; frame state is private.
 begin	.block
+	clr.l Frame.Unit(a0)
 	clr.l Frame.LibraryIndex(a0)
 	bra.w beginCommon
 	.bend  ; begin
@@ -77,6 +79,7 @@ begin	.block
 ; D1=byte count. Other registers preserved; D0/CCR=0 or ERROR.
 ; Index contents are caller-validated and remain stable until END.
 beginLibrary	.block
+	clr.l Frame.Unit(a0)
 	cmpa.l #0, a1
 	beq.w invalidIndex
 	move.l a1, Frame.LibraryIndex(a0)
@@ -282,6 +285,13 @@ padding
 	andi.l #3, d1
 	beq.w dispatch
 	lea Zeros, a0
+	tst.l Frame.Unit(a4)
+	beq.w yieldItem
+	cmpi.w #1, hunk.Part.Kind(a6)
+	bne.w yieldItem
+	cmpi.l #2, d1
+	bne.w yieldItem
+	lea CodePad, a0
 	bra.w yieldItem
 relocations
 	tst.l hunk.Part.FixupCount(a6)
@@ -421,6 +431,34 @@ done
 	.section data, kind=data
 .endif
 Zeros	.long 0
+CodePad	.word $4e71
+	.endsection
+.endif
+.ifndef OPFORGE_BUILD_HUNK_LIBRARY
+	.section code, kind=code
+	.pub
+; Validate one section with the ordinary payload/fixup checks. The caller
+; supplies the unit and section names instead of the executable load table.
+beginUnit	.block
+	bsr.w begin
+	bne.w done
+	move.l a1, -(sp)
+	movea.l Frame.Source(a0), a1
+	cmpi.l #1, hunk.Frame.Count(a1)
+	movea.l (sp)+, a1
+	bne.w bad
+	subi.l #24, Frame.Expected(a0)  ; five header words and one size word
+	bcs.w bad
+	move.l #STATE_SEGMENT, Frame.State(a0)
+	move.l #1, Frame.Unit(a0)
+	moveq #0, d0
+done
+	rts
+bad
+	move.l #STATE_FAILED, Frame.State(a0)
+	moveq #ERROR, d0
+	rts
+	.bend  ; beginUnit
 	.endsection
 .endif
 	.endmodule

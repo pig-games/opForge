@@ -12,6 +12,7 @@ HUNK_KIND = 2
 SOURCE_ONLY_KIND = 3
 HEX_KIND = 4
 SREC_KIND = 5
+OBJECT_KIND = 6
 BIN_ITEM = 0
 BIN_END = 1
 BIN_INVALID = 2
@@ -68,7 +69,7 @@ selectBase
 	moveq #1, d6
 baseReady
 	move.w Frame.CliKind(a4), d7
-	cmpi.w #SREC_KIND, d7
+	cmpi.w #OBJECT_KIND, d7
 	bhi.w failure
 	cmpi.w #SOURCE_ONLY_KIND, d7
 	beq.w resolveHex
@@ -339,6 +340,9 @@ indexSuffix	.block
 
 ; D7=CLI kind; return A2=suffix.
 selectCliSuffix	.block
+	lea ObjectSuffix, a2
+	cmpi.w #OBJECT_KIND, d7
+	beq.w done
 	cmpi.w #BIN_KIND, d7
 	beq.w chooseBin
 	cmpi.w #HUNK_KIND, d7
@@ -355,6 +359,7 @@ chooseHunk
 	rts
 chooseHex
 	lea HexSuffix, a2
+done
 	rts
 	.bend  ; selectCliSuffix
 
@@ -730,6 +735,7 @@ pathDone
 EmptyPath	.byte 0
 DashSuffix	.byte "-", 0
 BinSuffix	.byte ".bin", 0
+ObjectSuffix	.byte ".o", 0
 HunkSuffix	.byte ".hunk", 0
 HexSuffix	.byte ".hex", 0
 ListSuffix	.byte ".lst", 0

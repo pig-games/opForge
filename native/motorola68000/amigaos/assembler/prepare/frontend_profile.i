@@ -4,12 +4,18 @@
 ; candidate, replay a skipped declaration, or modify the capture record.
 profileCall	.block
 	movem.l d2/d4-d7/a0-a4, -(sp)
+	move.l d3, PROFILE_END(a6)
 	move.l d1, d7
 	beq.w good
 	movea.l Frame.Package(a5), a0
 	jsr profileImport.family
 	bne.w good
 	move.l #1<<binding_records.EXACT_LEAF_BIT, SCOPE_STATE+layout.State.DeclarationFlags(a6)
+	move.l d3, -(sp)
+	bsr.w profileNames
+	movem.l (sp)+, d4
+	bne.w bad
+	move.l d3, PROFILE_END(a6)
 	lea TOKENS(a6), a3
 	btst #capture.PRIOR_BIT, BOUND_FLAGS(a6)
 	beq.w ordinary
@@ -30,9 +36,11 @@ ordinary
 	bne.w good
 	bra.w spelling
 original
+	cmp.l writer.Token.Offset(a3), d4
+	bls.w good
 	; TKVM folds identifier lexemes. A definition or a prior-name
 	; operand needs the original spelling, even with no templates yet.
-	bsr.w physicalName
+	bsr.w profilePhysicalName
 	bne.w bad
 	lea LEXEMES(a6), a1
 	adda.l writer.Token.Offset(a3), a1
@@ -43,26 +51,8 @@ copy
 	subq.l #1, d2
 	bne.w copy
 	bra.w good
-physicalName
-	movea.l CAPTURE_RECORD(a6), a1
-	jsr capture.spellingView
-	move.l writer.Token.Start(a3), d2
-	subq.l #1, d2
-	sub.l d1, d2
-	bcs.w unavailable
-	sub.l d2, d0
-	bcs.w unavailable
-	adda.l d2, a0
-	move.l writer.Token.Length(a3), d2
-	cmp.l d2, d0
-	blo.w unavailable
-	moveq #0, d0
-	rts
-unavailable
-	moveq #1, d0
-	rts
 spelling
-	bsr.w physicalName
+	bsr.w profilePhysicalName
 	bne.w bad
 	move.l d2, d0
 	lea LEXEMES+1(a6), a2
@@ -136,3 +126,202 @@ done
 	tst.l d0
 	rts
 	.bend  ; profileCall
+
+profilePhysicalName	.block
+	movea.l CAPTURE_RECORD(a6), a1
+	jsr capture.spellingView
+	move.l writer.Token.Start(a3), d2
+	subq.l #1, d2
+	sub.l d1, d2
+	bcs.w unavailable
+	sub.l d2, d0
+	bcs.w unavailable
+	adda.l d2, a0
+	move.l writer.Token.Length(a3), d2
+	cmp.l d2, d0
+	blo.w unavailable
+	moveq #0, d0
+	rts
+unavailable
+	moveq #1, d0
+	rts
+	.bend  ; profilePhysicalName
+
+; Apply the family spelling policy before binding private replay tokens.
+; A capture may be reused, so append replacements only to the lexeme scratch.
+profileNames	.block
+	movem.l d1-d2/d4-d7/a0-a4, -(sp)
+	movea.l a6, a4
+	adda.l #CONDITION_STATE, a4
+	tst.w conditionals.State.Active(a4)
+	beq.w good
+	movea.l a6, a4
+	adda.l #TEMPLATE_STATE, a4
+	tst.w templates.State.Open(a4)
+	bne.w good
+	movea.l CAPTURE_RECORD(a6), a1
+	jsr capture.spellingView
+	lea PROFILE_NAMES(a6), a1
+	jsr translation.checkAlias
+	bne.w bad
+	lea TOKENS(a6), a3
+	move.l d7, d6
+	cmpi.l #2, d6
+	blo.w good
+	moveq #0, d5
+	cmpi.w #tokens.KIND_OP_EQ, writer.TOKEN_BYTES+writer.Token.Kind(a3)
+	bne.w keyword
+	moveq #1, d5
+	bra.w next
+keyword
+	cmpi.w #tokens.KIND_DOT, writer.Token.Kind(a3)
+	beq.w skipDot
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a3)
+	bne.w good
+	lea LEXEMES(a6), a0
+	adda.l writer.Token.Offset(a3), a0
+	move.l writer.Token.Length(a3), d0
+	jsr profileImport.definesOperand
+	move.l d0, d5
+	bra.w operand
+skipDot
+	btst #capture.PRIOR_BIT, BOUND_FLAGS(a6)
+	beq.w directive
+	lea LEXEMES(a6), a0
+	adda.l writer.TOKEN_BYTES+writer.Token.Offset(a3), a0
+	move.l writer.TOKEN_BYTES+writer.Token.Length(a3), d0
+	jsr profileImport.priorOperand
+	move.l d0, d5
+directive
+	lea writer.TOKEN_BYTES(a3), a3
+	subq.l #1, d6
+operand
+	lea writer.TOKEN_BYTES(a3), a3
+	subq.l #1, d6
+	beq.w good
+next
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a3)
+	bne.w advance
+	bsr.w profilePhysicalName
+	bne.w bad
+	move.l d2, d0
+	moveq #0, d1
+	move.w SCOPE_STATE+layout.MODULE_STATE+modules.State.Active(a6), d1
+	move.l d5, d2
+	lea PROFILE_NAMES(a6), a1
+	lea LEXEMES(a6), a2
+	adda.l d3, a2
+	cmpi.l #LEXEME_BYTES-translation.CASE_NAME_BYTES, d3
+	bhi.w bad
+	jsr translation.equate
+	bne.w bad
+	tst.l d1
+	beq.w advance
+	move.l d3, writer.Token.Offset(a3)
+	move.l d1, writer.Token.Length(a3)
+	add.l d1, d3
+advance
+	moveq #0, d5
+	lea writer.TOKEN_BYTES(a3), a3
+	subq.l #1, d6
+	bne.w next
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d2/d4-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; profileNames
+
+; A rewritten statement argument must reach the lexical template consumer
+; with the same spelling as the bound token. Project only changed rows into
+; session scratch. Preserve all separators, quotes and comment bytes.
+; D0=first appended lexeme offset,D1=token count,D3=used lexeme bytes.
+projectProfileLine	.block
+	movem.l d1-d7/a0-a4, -(sp)
+	; Appended call heads follow the mapped operands in lexeme scratch.
+	cmp.l PROFILE_END(a6), d0
+	beq.w good
+	move.l d0, d7
+	move.l d1, d6
+	movea.l CAPTURE_RECORD(a6), a1
+	jsr capture.spellingView
+	tst.l d1
+	bne.w bad
+	movea.l a0, a4
+	move.l d0, d5
+	add.l d3, d0
+	lea PROFILE_LINE(a6), a0
+	jsr memory.reserve
+	bne.w bad
+	movea.l memory.Block.Pointer(a0), a2
+	move.l a2, Frame.Source(a5)
+	lea TOKENS(a6), a3
+	moveq #0, d4
+	moveq #0, d2
+next
+	move.l writer.Token.Start(a3), d0
+	subq.l #1, d0
+	add.l d2, writer.Token.Start(a3)
+	cmp.l writer.Token.Offset(a3), d7
+	bhi.w unchanged
+	cmpi.w #tokens.KIND_IDENTIFIER, writer.Token.Kind(a3)
+	bne.w unchanged
+	move.l writer.Token.Offset(a3), d1
+	cmp.l PROFILE_END(a6), d1
+	bhs.w unchanged
+	cmp.l d5, d0
+	bhi.w bad
+	move.l d0, d1
+	sub.l d4, d1
+	bcs.w bad
+	beq.w replace
+copy
+	move.b 0(a4, d4.l), (a2)+
+	addq.l #1, d4
+	subq.l #1, d1
+	bne.w copy
+replace
+	move.l writer.Token.End(a3), d4
+	subq.l #1, d4
+	cmp.l d5, d4
+	bhi.w bad
+	sub.l d4, d0
+	add.l d0, d2
+	move.l writer.Token.Length(a3), d1
+	add.l d1, d2
+	lea LEXEMES(a6), a0
+	adda.l writer.Token.Offset(a3), a0
+nameCopy
+	move.b (a0)+, (a2)+
+	subq.l #1, d1
+	bne.w nameCopy
+unchanged
+	add.l d2, writer.Token.End(a3)
+	lea writer.TOKEN_BYTES(a3), a3
+	subq.l #1, d6
+	bne.w next
+tail
+	cmp.l d5, d4
+	bhs.w ready
+	move.b 0(a4, d4.l), (a2)+
+	addq.l #1, d4
+	bra.w tail
+ready
+	add.l d2, d5
+	move.l d5, Frame.SourceBytes(a5)
+	add.l d2, CODE_END(a6)
+	clr.l CAPTURE_RECORD(a6)
+good
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a4
+	tst.l d0
+	rts
+	.bend  ; projectProfileLine

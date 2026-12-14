@@ -745,10 +745,10 @@ fixupRecordReady
 	move.w (sp)+, d5
 	tst.l d3
 	bne.w fixupFrameFail
-	; Retain the existing relocation-free symbolic cancellation proof.
-	; Position dependence itself is a separate functional result above.
-	cmpi.w #FIXUP_OP_PROJECT, d7
-	bne.w fixupProofReady
+	; A validated transform consumes the already projected displacement.
+	; Moving source and target together leaves that input unchanged, so
+	; cancellation still holds. This does not authorize field replay.
+	; applyTransform independently invalidates non-affine replay below.
 	cmpi.w #FIXUP_BASE_TARGET_POSITION, FixupStep.Base(sp)
 	bne.w fixupProofReady
 	tst.w FixupStep.Relocation(sp)

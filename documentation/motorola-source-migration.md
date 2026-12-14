@@ -949,6 +949,7 @@ produces a diagnostic at the physical source line.
 | `SECTION name,CODE`, `DATA` or `BSS` | Close with `.endsection` and place explicitly with `.place`. Use `.ds` for BSS reservations. Native sections cannot represent `_C` or `_F` memory classes. |
 | `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
 | `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
+| `XDEF _First,_Next` | With `--hunk-object`, export exact module-level label names in one CODE section. Keep commas tight. |
 | `MACRO`, `ENDM` | Positional parameters `\1` to `\9` and `\@` in identifiers. Indent calls and match the definition’s case. |
 
 Place word and long data at even addresses. The shared statements diagnose
@@ -961,6 +962,61 @@ operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
 `--syntax-alias SHORT_BCS=BCS` or `--syntax-alias RESTORE_A=MOVEM.L` explicitly.
 These choices enter the incremental key. The adapter preserves the width of
 unsigned literals such as `$ffff7fff` in long immediates.
+
+### Case-sensitive SDK names on AmigaOS
+
+Under `mot` on a 68k target, declare each case-distinct `EQU` spelling before
+use. For example, these names refer to two different constants.
+
+```asm
+DRI_VERSION EQU 2
+dri_Version EQU 4
+    DC.W DRI_VERSION,dri_Version
+```
+
+Both editions emit `00 02 00 04`. Names from an included file are available
+in the same module. This also covers a field defined by an SDK macro such
+as `UWORD`. The first spelling keeps its ordinary binding. The
+[family adapter](../native/motorola68000/amigaos/packages/source_equates.i)
+keeps secondary spellings private to the module and projects the selected
+name into instruction operands and template arguments. Avoid the reserved
+`__mot_equ_` prefix. This does not change ordinary opForge lookup.
+
+An unknown spelling after a collision is an error. So is introducing a
+second spelling after an earlier ambiguous use. A guarded case alias can
+use `IFND NewName` immediately followed by `NewName EQU newname` when
+`newname` was already declared. Changing just the case of a guard does
+not let an unrelated definition through.
+
+### Standalone CODE objects on AmigaOS
+
+Put [`mot.i`](../support/compat/mot.i) beside the source or on the module
+path. With Willem’s original file, run this command in the project directory.
+
+```sh
+opforge ApolloWaitVBL.s --cpu 68080 --syntax mot --syntax-alias SHORT_BEQ=BEQ --hunk-object ApolloWaitVBL.o
+```
+
+The explicit alias selects the short branch used by the reference build.
+Use `SHORT_BCS=BCS` for `ApolloCPUDelay.s`. `ApolloEndianSwap8.s` needs no
+alias. None of these files needs a module wrapper or an explicit import.
+`XDEF` comes from the same `mot.i` on both editions. It expands to one
+`.export` per name. In ordinary opForge notation you can use `.export`
+directly without enabling a compatibility profile.
+
+The [object writer](../native/motorola68000/amigaos/assembler/output/artifact_object.i)
+uses the output basename as the `HUNK_UNIT` name and emits a single named
+`CODE` hunk. Local 32-bit addresses use `HUNK_RELOC32` with section-relative
+addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
+holds sorted `EXT_DEF` records with exact label spelling and byte offsets.
+A trailing half-longword gets `4e 71` padding. Odd byte lengths use zeros.
+`.pub` visibility alone does not publish a linker symbol. Missing, duplicate,
+wrong-case and absolute exports are errors.
+
+Use the CLI option for a flat source without other output declarations.
+Omitting the path after `--hunk-object` on AmigaOS selects the `.o` suffix.
+Desktop also supports the [source output declaration](opForge-reference-manual.md#standalone-hunk-objects)
+and more section and linkage options.
 
 ### Shared template features
 
@@ -1060,23 +1116,50 @@ Use the external paths from the [ApolloDemo check](#apollodemo-field-check).
 cargo build --locked --profile test -p cli
 python3 -B tools/check_apollodemo.py \
   --project "$APOLLO/Projects/ApolloDemo" --opforge target/debug/opforge \
-  --vasm "$VASM" --sdk "$SDK" --fs-uae
+  --vasm "$VASM" --sdk "$SDK" --toolchain "$PREFIX" --fs-uae
 ```
 
-The [guest test](../crates/opforge-asm/src/tests/native_devpac.rs) compares
-fresh output with Desktop and the patched vasm reference. The flat copies
-omit `XDEF` and `XREF`. `TakeOver` uses two SDK vector headers instead of
-the original include graph. The guest matched `WaitVBL` (20 bytes),
-`CPUDelay` (26), `EndianSwap8` (54), `TakeOver` (64) and the separate
-30-byte SDK layout. This checks assembly output. It does not execute those
-routines, run the full SDK equate probe on AmigaOS or link guest objects.
+The [guest tests](../crates/opforge-asm/src/tests/native_devpac.rs) require
+fresh FS-UAE completion and compare each complete object against Desktop.
+With the external toolchain, the checker compares code and exported offsets
+with the patched vasm objects, then substitutes each captured object alone
+and all three together in the C build. Every other input object stays
+byte-identical. Debug records and padding can differ between assemblers.
+The acceptance checks compare the complete linked executable and its four
+routine addresses within the same build. Omit `--toolchain "$PREFIX"` to
+skip relinking.
+
+The three FS-UAE objects matched Desktop byte for byte. Each exported its
+`_Apollo…` entry at offset zero. The padded CODE matched vasm in all three
+cases. The original C build produced the same 60,460 bytes after each
+individual replacement and with all three guest objects together.
+
+| Original source | Guest object bytes | CODE bytes including padding | Linked text offset |
+|---|---:|---:|---:|
+| `ApolloWaitVBL.s` | 100 | 20 | `$94` |
+| `ApolloCPUDelay.s` | 108 | 28 | `$00` |
+| `ApolloEndianSwap8.s` | 144 | 56 | `$1C` |
+
+The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
+use hand-derived records and rejection cases. Run them with
+`cargo test --locked -p asm --lib native_units_fs_uae -- --ignored --test-threads=1`.
+
+The flat copies omit `XDEF` and `XREF`. `TakeOver` uses two SDK vector
+headers instead of the original include graph. The guest matched `WaitVBL`
+(20 bytes), `CPUDelay` (26), `EndianSwap8` (54), `TakeOver` (64) and the
+separate 30-byte SDK layout. The checker extracts 78 pairs of real spellings
+from the SDK listing and assigns 156 distinct test values. All 312 bytes
+must agree with Desktop, vasm and the expected big-endian sequence. The
+full 2,741-equate probe runs on Desktop and vasm. These checks do not
+execute the linked program.
 
 ### Remaining native profile work
 
-Use Desktop for the ApolloDemo object workflow and linkage directives.
-The native assembler has no standalone Hunk object output. Keep equate
-names distinct under case folding. Use explicit options or headers on
-AmigaOS. Native `OPFORGE_SYNTAX` and `--no-env` remain future work.
+Keep `ApolloTakeOver.o` on Desktop or vasm. Native object output does not
+yet support `XREF`, `.extern`, absolute exports, external references in
+16-bit displacements, explicit sections, memory classes or debug records.
+The complete SDK include graph remains unverified on AmigaOS. Native
+`OPFORGE_SYNTAX` and `--no-env` remain future work.
 
 ## Reproduce the comparison
 

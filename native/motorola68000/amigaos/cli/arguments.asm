@@ -25,7 +25,7 @@ CONFLICT = 12
 State	.struct
 InputStyle	.word ?  ; 1 positional, 2 explicit -i/--infile
 BinRequested	.word ?
-OutputKind	.word ?  ; 0 none, 1 binary, 2 Hunk, 4 Hex, 5 S-record
+OutputKind	.word ?  ; 0 none, 1 binary, 2 Hunk, 4 Hex, 5 S-record, 6 Hunk unit
 OutputDefault	.word ?  ; CLI requested output with no explicit filename
 Status	.word ?
 Help	.word ?
@@ -82,6 +82,7 @@ K_LIST = 17
 K_DEFINE = 18
 K_SYNTAX = 19
 K_ALIAS = 20
+K_OBJECT = 21
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -190,6 +191,8 @@ selected
 	cmpi.w #K_BIN, d2
 	beq.w output
 	cmpi.w #K_HUNK, d2
+	beq.w output
+	cmpi.w #K_OBJECT, d2
 	beq.w output
 	cmpi.w #K_HEX, d2
 	beq.w output
@@ -361,6 +364,9 @@ output
 	beq.w outputKind
 	moveq #2, d5
 	cmpi.w #K_HUNK, d2
+	beq.w outputKind
+	moveq #6, d5
+	cmpi.w #K_OBJECT, d2
 	beq.w outputKind
 	moveq #4, d5
 	cmpi.w #K_HEX, d2
@@ -722,6 +728,8 @@ Options
 	.long Name4
 	.word 0, K_HUNK, 0, 0
 	.long Name5
+	.word 0, K_OBJECT, 0, 0
+	.long NameObject
 	.word 'h', K_HELP, 0, 0
 	.long Name6
 	.word 'V', K_VERSION, 0, 0
@@ -834,6 +842,7 @@ Name2	.byte "include-path", 0
 Name3	.byte "module-path", 0
 Name4	.byte "bin", 0
 Name5	.byte "hunk", 0
+NameObject	.byte "hunk-object", 0
 Name6	.byte "help", 0
 Name7	.byte "version", 0
 Name8	.byte "runtime-package", 0

@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.assembler.prepare.output_metadata
 	.module opforge.assembler.prepare.output_metadata
 	.cpu 68020
+	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.output.providers as providers
 	.use opforge.assembler.language.expression_text as projection
@@ -463,6 +464,7 @@ done
 	rts
 	.bend  ; prepareMode
 
+	.include "output_exports.i"
 	.include "output_prepare.i"
 
 	.pub

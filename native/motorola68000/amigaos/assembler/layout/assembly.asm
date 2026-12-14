@@ -127,6 +127,7 @@ OUTPUT_RELOC_BYTES = OutputReloc.Offset+4
 OUTPUT_RELOC_LITTLE_BIT = 0
 OUTPUT_RELOC_FLAT_ONLY_BIT = 1
 FRAME_BYTES = Frame.LinkLibraries+4
+UNIT_CODE = 2
 DECLARATION_BEGIN_SWEEP = 0
 DECLARATION_LABEL = 1
 DATA_UNHANDLED = 0
@@ -935,6 +936,22 @@ finalSectionScan
 	jsr sections.scan
 sectionScanReady
 	bne.w bad
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	bne.w geometry
+	; An implicit code unit has one ordinary relocatable section. Keep
+	; the same positional proofs and fixup routing as explicit sections.
+	lea SectionState, a0
+	tst.w sections.State.Mode(a0)
+	bne.w bad
+	tst.w sections.State.FlatRequested(a0)
+	bne.w bad
+	move.w #sections.SECTION_MODE, sections.State.Mode(a0)
+	move.w #1, sections.State.OrderCount(a0)
+	clr.b sections.ORDER(a0)
+	move.w #1, sections.SLOTS+sections.SectionSlot.Seen(a0)
+	move.w #1, sections.SLOTS+sections.SectionSlot.Kind(a0)
+	move.l #1, sections.SLOTS+sections.SectionSlot.Align(a0)
+geometry
 	lea SectionState+placement.BASES, a0
 	move.l a0, pkg.Context.SectionBases(a6)
 	lea SectionState, a1
@@ -1030,6 +1047,12 @@ branchPass
 	lea SectionState, a0
 	movea.l a6, a1
 	jsr sections.beginPass
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	bne.w passReady
+	lea UnitOpen, a2
+	jsr sections.control
+	bne.w bad
+passReady
 	moveq #0, d5  ; one source-order traversal per assembly pass
 good
 	moveq #0, d0
@@ -1553,6 +1576,12 @@ finishPass	.block
 	bne.w bad
 	lea SectionState, a0
 	movea.l a6, a1
+	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
+	bne.w finishSections
+	lea UnitClose, a2
+	jsr sections.control
+	bne.w bad
+finishSections
 	jsr sections.finishPass
 	bne.w bad
 	lea SectionState, a0
@@ -3468,5 +3497,10 @@ done
 	.include "capture_locals.i"
 	.include "data_strings.i"
 	.include "data_emit.i"
+UnitOpen	.byte source.CONCRETE_SECTION_BYTES-1, source.FLAG_LAYOUT, 0, 0, sections.CONTROL_SECTION, 1, 0
+	.word 0
+	.long 1
+UnitClose	.byte 4, source.FLAG_LAYOUT, 0, 0, sections.CONTROL_END_SECTION
+	.align 2
 	.endsection
 	.endmodule

@@ -4352,6 +4352,9 @@ mod native_guard_reuse;
 #[path = "tests/native_guarded_iterables.rs"]
 mod native_guarded_iterables;
 #[cfg(test)]
+#[path = "tests/native_hunk_unit.rs"]
+mod native_hunk_unit;
+#[cfg(test)]
 #[path = "tests/native_include_collections.rs"]
 mod native_include_collections;
 #[cfg(test)]

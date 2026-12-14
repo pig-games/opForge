@@ -79,3 +79,33 @@ fn mot_conditions_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
     native_source_cases::run_source_language_batch(&root, &image, &cases(), 48);
 }
+
+fn case_spellings() -> Vec<Case> {
+    vec![
+        probe("case-two", "ALPHA EQU 2\nAlpha EQU 7\n DC.B ALPHA,Alpha", "", Some(&[2,7])),
+        probe("case-three", "AREA EQU 1\nArea EQU AREA+1\narea EQU Area+1\n DC.B area,Area,AREA", "", Some(&[3,2,1])),
+        probe("case-include", " INCLUDE \"child.i\"\nField EQU field\n DC.W Field,field", ".syntax mot\nfield EQU 42\n", Some(&[0,42,0,42])),
+        probe("case-field", "UWORD MACRO\n\\1 EQU SOFFSET\nSOFFSET SET SOFFSET+2\n ENDM\nDRI_VERSION EQU 2\nSOFFSET SET 4\n UWORD dri_Version\n DC.W DRI_VERSION,dri_Version", "", Some(&[0,2,0,4])),
+        probe("case-insn", "Flag EQU 1\nFLAG EQU 2\n moveq #FLAG,d0\n moveq #Flag,d1", "", Some(&[0x70,2,0x72,1])),
+        probe("case-wrong", "ALPHA EQU 2\nAlpha EQU 7\n DC.B alpha", "", None),
+        probe("case-late", "ALPHA EQU 2\n DC.B alpha\nAlpha EQU 7", "", None),
+        probe("case-repeat", "ALPHA EQU 2\nAlpha EQU 7\nAlpha EQU 9", "", None),
+        probe("case-guard-unknown", "Flag EQU 1\n IFND FLAG\n DC.B 1\n ENDC", "", None),
+        probe("case-guard-value", "Flag EQU 1\n IFND FLAG\nFLAG EQU 12\n ENDC", "", None),
+        probe("case-guard", "testname EQU 3\n IFND TestName\nTestName EQU testname\n ENDC\n DC.B TestName,testname", "", Some(&[3,3])),
+    ]
+}
+
+#[test]
+fn spelling_desktop() {
+    for case in case_spellings() {
+        native_source_cases::checked_oracle_with_args(&case, &[]);
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn spelling_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_source_language_batch(&root, &image, &case_spellings(), 48);
+}

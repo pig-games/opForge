@@ -4,7 +4,7 @@
 
 The temporary adapted bodies omit linkage. Compare every emitted byte.
 With --toolchain also compare external addends, object swaps and clean Makefile builds.
-With --fs-uae also compare all five flat probes on AmigaOS.
+With --fs-uae compare the flat probes, SDK spelling collisions and native objects.
 """
 import argparse
 import difflib
@@ -23,6 +23,7 @@ BLOBS = {
     'EndianSwap8': '0fcc54899dd7b57864ea6a06136198cab14a2af6',
     'TakeOver': 'a4bcda5f3bb0cd7509fde1fa97cac3656975227f',
 }
+EXPORT_ONLY = ('WaitVBL', 'CPUDelay', 'EndianSwap8')
 BUILD_FILES = {
     'Apollo.c': '8ae31248951a229299fae5bc9bfba4d0d406a4b9',
     'Apollo.h': '807483ef538e2acd9cf4d7e62768fcae55670f8b',
@@ -125,6 +126,11 @@ def compare(name, args, folder):
     if routine_code((folder / 'candidate.o').read_bytes(), name) != reference:
         raise ValueError(f'Apollo{name} object differs with size aliases')
 
+    if args.native_probes and name in EXPORT_ONLY:
+        # The unit name comes from the object basename on both editions.
+        (args.native_probes / filename).write_bytes(data)
+        subprocess.run([*assembler, '--hunk-object', f'Apollo{name}.o', filename],
+                       cwd=args.native_probes, check=True)
     if name == 'TakeOver':
         resolved = resolve_vectors(src, args.sdk)
         filename = 'resolved.s'
@@ -239,6 +245,26 @@ def compare_sdk_equates(args, folder):
             if actual[start:start+4] != expected[start:start+4]:
                 raise ValueError(f'SDK value differs for {name}')
         raise ValueError('SDK size or padding differs')
+    if args.native_probes:
+        # Keep the actual spelling pairs from this listing. Give every name a
+        # distinct value so an alias cannot conceal a folded read. This isolates
+        # resolution from unsupported constructs in the rest of the SDK.
+        groups = {}
+        for name in names:
+            groups.setdefault(name.upper(), []).append(name)
+        pairs = [group for group in groups.values() if len(group) > 1]
+        if len(pairs) != 78 or any(len(group) != 2 for group in pairs):
+            raise ValueError('SDK spelling pair inventory changed')
+        spellings = [name for pair in pairs for name in pair]
+        body = ''.join(f'{name} EQU {i}\n' for i, name in enumerate(spellings, 1))
+        body += ''.join(f' DC.W {a},{b}\n' for a, b in pairs)
+        probe.write_text(body)
+        subprocess.run([*reference, probe.name], cwd=folder, stdout=subprocess.DEVNULL, check=True)
+        reference_bytes = (folder / 'fields.bin').read_bytes()
+        if reference_bytes != struct.pack('>156H', *range(1, 157)):
+            raise ValueError('Unexpected SDK spelling probe values')
+        save_probe(args.native_probes, 'Spellings', body, reference_bytes)
+        print(f'SDK spelling probe, {len(pairs)} pairs, {len(reference_bytes)} bytes')
     print(f'DevPac {len(names)} equates including {collisions} case variants, '
           f'{len(actual)} bytes identical')
 
@@ -420,6 +446,20 @@ def compare_link(args, folder):
             raise ValueError(f'Linked ApolloDemo differs for {list(objects)}')
         print('  Identical link with', ', '.join(objects), flush=True)
 
+    if args.native_probes:
+        native = {}
+        print('  Swapping FS-UAE objects into the original C build', flush=True)
+        for name in EXPORT_ONLY:
+            filename = f'Apollo{name}.o'
+            guest = (args.native_probes / f'guest-{name}.o').read_bytes()
+            if routine_code(guest, name) != routine_code(baseline[filename], name):
+                raise ValueError(f'Native {filename} differs from the original vasm code or export')
+            print(f'  {filename} matches vasm code and export, '
+                  f'guest SHA-256 {hashlib.sha256(guest).hexdigest()}')
+            native[filename] = guest
+            replace({filename: guest})
+        replace(native)
+
     replacements = {}
     for name in BLOBS:
         stage = folder / name
@@ -466,12 +506,13 @@ def verify_guest(args):
     for header in ['exec_lib.i', 'intuition_lib.i']:
         (args.native_probes / header).write_bytes((args.sdk / 'lvo' / header).read_bytes())
     subprocess.run(['cargo', 'test', '--locked', '-p', 'asm', '--lib',
-                    'native_apollodemo_fs_uae', '--', '--ignored', '--nocapture',
+                    '--', 'native_apollodemo_fs_uae', 'apollo_object_fs_uae', '--ignored', '--nocapture',
                     '--test-threads=1'], cwd=Path(__file__).resolve().parents[1],
                    env={**os.environ, 'OPFORGE_APOLLO_PROBES': str(args.native_probes)},
                    check=True)
     # Cargo also succeeds when the test filter matches nothing.
-    if not (args.native_probes / 'guest-complete').is_file():
+    required = ['guest-complete', *(f'guest-{name}.o' for name in EXPORT_ONLY)]
+    if not all((args.native_probes / f).is_file() for f in required):
         raise RuntimeError('No completed AmigaOS comparison in this run')
 
 
@@ -483,7 +524,7 @@ def main():
     parser.add_argument('--toolchain', type=lambda s: Path(s).resolve(),
                         help='Apollo GCC-6.50-Dev prefix for the optional Makefile link comparison')
     parser.add_argument('--fs-uae', action='store_true',
-                        help='also compare the flat probes in a configured FS-UAE guest')
+                        help='compare flat probes and standalone CODE objects in FS-UAE')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         args.native_probes = Path(temp) if args.fs_uae else None
@@ -503,13 +544,13 @@ def run_checks(args):
         compare_templates(args, Path(temp))
     with tempfile.TemporaryDirectory() as temp:
         compare_sdk_equates(args, Path(temp))
-    if args.toolchain:
+    if args.fs_uae and passed:
+        verify_guest(args)
+    if args.toolchain and passed:
         with tempfile.TemporaryDirectory() as temp:
             compare_addends(args, Path(temp))
         with tempfile.TemporaryDirectory() as temp:
             compare_link(args, Path(temp))
-    if args.fs_uae and passed:
-        verify_guest(args)
     return 0 if passed else 1
 
 

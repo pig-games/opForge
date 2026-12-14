@@ -14,6 +14,7 @@ SDK_FIELD = 13
 SDK_STRUCTURE = 14
 SDK_ENUM = 15
 SDK_BITDEF = 16
+SDK_EXPORT = 21
 ADDRESS_MOVE = 17
 SHORT_EQ = 18
 SHORT_CS = 19
@@ -51,8 +52,11 @@ required	.block
 found
 	cmpi.l #RESERVED_OP, d0
 	beq.w none
+	cmpi.l #SDK_EXPORT, d0
+	beq.w admitted
 	cmpi.l #ADDRESS_MOVE, d0
 	bhs.w none
+admitted
 	lea ImportText(pc), a0
 	move.l #ImportEnd-ImportText, d1
 	bra.w done
@@ -69,7 +73,7 @@ ModuleName	.byte "compat.mot", 0
 ; other exported helpers require an authored selection.
 ImportText	.byte ".use compat.mot ("
 ImportNames	.byte "INCLUDE,INCBIN,EVEN,CNOP,DC.B,DC.W,DC.L,DCB.B,DCB.W,DCB.L,DS.B,DS.W,DS.L"
-	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF"
+	.byte ",STRUCTURE,APTR,BYTE,UBYTE,WORD,UWORD,LONG,ULONG,ENUM,EITEM,STRUCT,LABEL,BITDEF,XDEF"
 IMPORT_NAMES_BYTES = $-ImportNames
 	.byte ")"
 ImportEnd
@@ -128,6 +132,28 @@ done
 	rts
 	.bend  ; operationIdentity
 
+; A0/D0=statement head. Return one for a field declaration.
+definesOperand	.block
+	move.l d3, -(sp)
+	bsr.w find
+	move.l (sp)+, d3
+	cmpi.l #SDK_FIELD, d0
+	seq d0
+	andi.l #1, d0
+	rts
+	.bend  ; definesOperand
+; A0/D0=translated prior-name directive (without dot). Only the
+; negative guard can introduce an SDK alias. D0=-1 for it, zero otherwise.
+priorOperand	.block
+	move.l d3, -(sp)
+	lea AliasGuard(pc), a1
+	bsr.w findByTable
+	move.l (sp)+, d3
+	neg.l d0
+	rts
+AliasGuard	.byte 1, 6, "ifndef", 0
+	.align 2
+	.bend  ; priorOperand
 findByTable	jmp profiles.findByTable
 	.priv
 Rules
@@ -176,7 +202,7 @@ Rules
 	.byte RESERVED_OP, 7, "section"
 	.byte RESERVED_OP, 4, "chip"
 	.byte RESERVED_OP, 3, "bss"
-	.byte RESERVED_OP, 4, "xdef"
+	.byte SDK_EXPORT, 4, "xdef"
 	.byte RESERVED_OP, 4, "xref"
 	.byte RESERVED_OP, 5, "macro"
 	.byte RESERVED_OP, 4, "endm"

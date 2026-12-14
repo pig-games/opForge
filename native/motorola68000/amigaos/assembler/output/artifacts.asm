@@ -3,6 +3,7 @@
 ; @opforge-evidence: level=D; role=permanent-contract; authority=focused-contract; lifecycle=permanent
 	.module opforge.assembler.output.artifacts
 	.cpu 68020
+	.use opforge.assembler.api as api
 	.use opforge.assembler.layout.assembly as assembly
 	.use opforge.assembler.layout.sections as sections
 	.use opforge.assembler.source.records as source
@@ -61,6 +62,8 @@ REQUEST_BYTES = Request.ArchiveBuild+4
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
 Options	.res REQUEST_BYTES
+ExportIds	.res memory.Block.Used+4
+UnitPrefix	.res output_io.PATH_BYTES+20
 HunkRelocs	.res memory.Block.Used+4
 HunkDebugRows	.res memory.Block.Used+4
 HunkDebugBytes	.res memory.Block.Used+4
@@ -171,6 +174,9 @@ finish	.block
 	movea.l a0, a6
 	lea State.GeometryNames(a6), a0
 	jsr geometryNames.releaseSnapshot
+	lea State.ExportIds(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
 	lea State.TextBuffer(a6), a0
 	jsr memory.release
 	lea State.ResolvedOutputs(a6), a0
@@ -218,6 +224,8 @@ writeAll	.block
 	bsr.w writeListing
 	bne.w bad
 ordinary
+	cmpi.w #api.OUTPUT_OBJECT, State.Options+Request.Kind(a6)
+	beq.w writeObject
 	tst.w State.Options+Request.Kind(a6)
 	beq.w explicit
 	cmpi.w #3, State.Options+Request.Kind(a6)
@@ -398,6 +406,7 @@ recordView	.block
 
 	.include "artifact_listing.i"
 	.include "artifact_hunk.i"
+	.include "artifact_object.i"
 
 	.endsection
 	.endmodule

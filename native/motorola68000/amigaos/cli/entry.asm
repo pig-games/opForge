@@ -221,6 +221,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "      --capture-dir DIR  Disk scratch directory (default: build/scratch)", 10
 	.byte "  -b, --bin [FILE]      Flat binary output", 10
 	.byte "      --hunk [FILE]     Source-configured Hunk output", 10
+	.byte "      --hunk-object [FILE]  Linkable Hunk unit (implicit CODE)", 10
 	.byte "  -x, --hex [FILE]      Intel HEX output", 10
 	.byte "  -s, --srec [FILE]     Motorola S-record output", 10
 	.byte "  -g, --go ADDRESS      Record start address (4-8 hex digits)", 10

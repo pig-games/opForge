@@ -220,7 +220,10 @@ LINE_NUMBER = DICTIONARY_COUNT+4
 DICTIONARY_CAPACITY = LINE_NUMBER+4
 CAPTURE_RECORD = DICTIONARY_CAPACITY+4
 BOUND_FLAGS = CAPTURE_RECORD+4; scalar flags survive releasing the capture borrow
-CODE_END = BOUND_FLAGS+4
+PROFILE_NAMES = BOUND_FLAGS+4
+PROFILE_LINE = PROFILE_NAMES+memory.Block.Used+4
+PROFILE_END = PROFILE_LINE+memory.Block.Used+4
+CODE_END = PROFILE_END+4
 LINE_FRAME = CODE_END+4
 TOKENS = LINE_FRAME+writer.FRAME_BYTES
 TOKEN_CAPACITY = 64
@@ -1209,6 +1212,15 @@ bindCapture	.block
 	clr.l Frame.SourceBytes(a5)
 	moveq #0, d1
 	move.b capture.Record.Count(a4), d1
+	btst #capture.SYNTAX_BIT, BOUND_FLAGS(a6)
+	beq.w write
+	move.l CAPTURE_RECORD(a6), -(sp)
+	move.l a4, CAPTURE_RECORD(a6)
+	bsr.w profileCall
+	move.l (sp)+, CAPTURE_RECORD(a6)
+	tst.l d0
+	bne.w written
+write
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_WRITER
 	bsr.w writeTokens
 	.ASSEMBLY_FAILURE_STAGE PreparationInput+PreparationPosition.Status, d0
@@ -1632,7 +1644,14 @@ lowerTokens	.block
 	clr.l SCOPE_STATE+layout.State.DeclarationFlags(a6)
 	btst #capture.SYNTAX_BIT, BOUND_FLAGS(a6)
 	beq.w ordinaryLine
+	move.l d3, -(sp)
 	bsr.w profileCall
+	beq.w project
+	addq.l #4, sp
+	bra.w failed
+project
+	move.l (sp)+, d0
+	bsr.w projectProfileLine
 	bne.w failed
 ordinaryLine
 	bsr.w noteGeneratedGroup
@@ -5581,6 +5600,11 @@ finish	.block
 	jsr macro_plans.finish
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.release
+	lea PROFILE_NAMES(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea PROFILE_LINE(a6), a0
+	jsr memory.release
 	clr.l PROGRAM(a6)
 	clr.l PROGRAM_BYTES(a6)
 	clr.l PACKAGE_BASE(a6)
@@ -5942,6 +5966,8 @@ done
 ; @opforge-owner: opforge.assembler.prepare.frontend
 ; @opforge-role: delegation
 requiresLexicalView	.block
+	cmpi.l #scopes.KEY_EXPORT, d0
+	beq.w required
 	cmpi.l #scopes.KEY_LINKLIB, d0
 	beq.w required
 	cmpi.l #scopes.KEY_OUTPUT, d0

@@ -518,8 +518,9 @@ automatically imports `INCLUDE`, `INCBIN`, `EVEN`, `CNOP` and the byte,
 word and long forms of `DC`, `DCB` and `DS`. Both editions support selected
 DevPac macros, conditionals, repetitions, SDK helpers, section declarations,
 `INCLUDE` lookup through `-I` and explicit `--syntax-alias` choices. On AmigaOS
-use `--syntax mot` or a file header. Keep equate names distinct under case
-folding. Use Desktop for `XDEF`, `XREF` and standalone Hunk object output.
+use `--syntax mot` or a file header. Declare [case-distinct SDK equates](motorola-source-migration.md#case-sensitive-sdk-names-on-amigaos)
+before use and match their spelling exactly. `XDEF` works with
+[standalone CODE objects](#standalone-hunk-objects). Use Desktop for `XREF`.
 
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
@@ -2946,6 +2947,16 @@ Hunk-selected sections.
 Hunk executables are relocated by the **AmigaOS** loader. See [the Hunk appendix](#g-amigaos-hunk-symbolic-operands-and-relocations) for symbolic operands and [output specifications](#83-output-specifications) for section selection.
 
 #### Standalone Hunk objects
+
+On AmigaOS, use `opforge answer.s --cpu 68020 --hunk-object answer.o`
+with one implicit CODE section. Omit the `.output` line from the example
+below. The native CLI accepts an optional output filename and defaults to
+`.o`. It supports module-level `.export` of address labels, local 32-bit
+relocations and resolved same-section branches. The 68k Motorola profile
+also supports `XDEF` via the shared `compat.mot` statements. See the
+[native object limits and example](motorola-source-migration.md#standalone-code-objects-on-amigaos).
+The section lists, external references and source output declarations
+below apply to Desktop.
 
 On Desktop, generate a relocatable Amiga `HUNK_UNIT` with a source declaration
 or use `opforge --cpu 68000 --hunk-object answer.o answer.s` for a flat

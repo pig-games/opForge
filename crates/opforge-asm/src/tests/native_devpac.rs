@@ -77,6 +77,7 @@ fn native_apollodemo_fs_uae() {
         ("EndianSwap8", 54),
         ("TakeOver", 64),
         ("Fields", 30),
+        ("Spellings", 312),
     ] {
         let expected = std::fs::read(dir.join(format!("{name}.bin"))).unwrap();
         assert_eq!(expected.len(), length);
@@ -118,4 +119,71 @@ fn native_apollodemo_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
     native_source_cases::run_with_args(&root, &image, &cases, &borrowed, &vec![None; cases.len()]);
     std::fs::write(dir.join("guest-complete"), b"ok\n").unwrap();
+}
+
+#[test]
+#[ignore = "use tools/check_apollodemo.py --fs-uae with the external sources"]
+fn apollo_object_fs_uae() {
+    use super::*;
+    let (root, image) = native_source_cases::profile_guest_image();
+    let dir = std::path::PathBuf::from(std::env::var_os("OPFORGE_APOLLO_PROBES").unwrap());
+    for name in ["WaitVBL", "CPUDelay", "EndianSwap8"] {
+        let asm = format!("Apollo{name}.s");
+        let object = format!("Apollo{name}.o");
+        let path = format!("Work/{object}");
+        let alias = std::fs::read_to_string(dir.join(format!("{name}.alias"))).unwrap();
+        let option = if alias.is_empty() {
+            String::new()
+        } else {
+            format!(" --syntax-alias {alias}")
+        };
+        let cmd =
+            format!("Work:{asm} --cpu 68080 --syntax mot{option} --hunk-object Work:{object}");
+        let source = std::fs::read(dir.join(&asm)).unwrap();
+        let expected = std::fs::read(dir.join(&object)).unwrap();
+        let files = [
+            OpforgeNativeCliGuestFile {
+                relative_path: "mot.i",
+                bytes: include_bytes!("../../../../support/compat/mot.i"),
+            },
+            OpforgeNativeCliGuestFile {
+                relative_path: &asm,
+                bytes: &source,
+            },
+        ];
+        let artifacts = [OpforgeNativeCliExpectedArtifact {
+            relative_path: &path,
+            rust_oracle: &expected,
+        }];
+        let case = OpforgeNativeCliParityCase {
+            name,
+            // The guest CLI runs on a 68020 and assembles for the 68080.
+            cpu_override: "68020",
+            extra_assembly_defines: &[],
+            source_override: Some(&source),
+            command_template: Some(&cmd),
+            package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+            extra_guest_files: &files,
+            proof: OpforgeNativeCliProof::ExactArtifacts(&artifacts),
+        };
+        let FsUaeSmokeOutcome::Completed { runs } =
+            run_prebuilt_compact_cli_case_from_env(&root, &case, &image).unwrap()
+        else {
+            panic!("fresh guest required");
+        };
+        let [run] = runs.as_slice() else {
+            panic!("one guest required");
+        };
+        assert!(
+            run.success && run.protocol_completed,
+            "{:?} {} {}",
+            run.exit_code,
+            run.stdout,
+            run.stderr
+        );
+        let bytes = &run.captured_artifacts[std::path::Path::new(&path)];
+        assert_eq!(bytes, &expected);
+        std::fs::write(dir.join(format!("guest-{name}.o")), bytes).unwrap();
+        eprintln!("Verified native {object} ({} bytes)", bytes.len());
+    }
 }

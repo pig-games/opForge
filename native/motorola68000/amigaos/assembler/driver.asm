@@ -215,7 +215,7 @@ assemble	.block
 	bhi.w invalidRequest
 	cmpi.w #profiles.COUNT, api.Request.Syntax(a0)
 	bhs.w invalidRequest
-	cmpi.w #api.OUTPUT_SREC, api.Request.OutputKind(a0)
+	cmpi.w #api.OUTPUT_OBJECT, api.Request.OutputKind(a0)
 	bhi.w invalidRequest
 	movea.l a0, a2
 	.exec.forbid
@@ -1076,6 +1076,22 @@ parametersSaved
 	move.w #source.HUNK_DEBUG_FULL, RequestedHunkDebug
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
 checkListingSymbols
+	lea sectionPrepare.EXPORT_IDS(a0), a1
+	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
+	beq.w unit
+	tst.l memory.Block.Used(a1)
+	bne.w completionBad
+	bra.w listingSymbols
+unit
+	lea ArtifactState+artifacts.State.ExportIds, a2
+	move.l memory.Block.Pointer(a1), memory.Block.Pointer(a2)
+	move.l memory.Block.Capacity(a1), memory.Block.Capacity(a2)
+	move.l memory.Block.Used(a1), memory.Block.Used(a2)
+	clr.l memory.Block.Pointer(a1)
+	clr.l memory.Block.Capacity(a1)
+	clr.l memory.Block.Used(a1)
+	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
+listingSymbols
 	tst.w CollectListing
 	beq.w outputViews
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
@@ -1333,6 +1349,11 @@ runtimePackage
 	move.l #LinkLibraries, assembly.Frame.LinkLibraries(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
+	clr.w assembly.Frame.ObjectSections(a0)
+	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
+	bne.w outputModeReady
+	move.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
+outputModeReady
 	move.l #reportWarning, assembly.Frame.Warn(a0)
 	lea Front, a1
 	move.w frontend.Frame.AsciiName(a1), assembly.Frame.AsciiName(a0)

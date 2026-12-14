@@ -20,9 +20,14 @@ Expected	.long ?
 LibraryIndex	.long ?  ; zero selects executable streaming
 LibraryBytes	.long ?
 LibraryBodyBytes	.long ?
-Unit	.long ?  ; caller provides HUNK_UNIT and HUNK_NAME prefix
+Unit	.long ?  ; cursor over immutable Name rows, zero outside object output
 	.endstruct
 FRAME_BYTES = Frame.Unit+4
+Name	.struct
+Text	.long ?
+Length	.long ?
+	.endstruct
+NAME_BYTES = Name.Length+4
 MIN_CAPACITY = 64
 ITEM = provider.ITEM
 END = provider.END
@@ -45,6 +50,7 @@ STATE_LIBRARY_INDEX = 13
 .ifdef OPFORGE_LINK_HUNK_SERVICES
 	.priv
 	.linklib "../../opforge-hunk.lib", beginFromArchive=opforge.assembler.output.hunk_stream.begin
+	.linklib "../../opforge-hunk.lib", beginUnitFromArchive=opforge.assembler.output.hunk_stream.beginUnit
 	.linklib "../../opforge-hunk.lib", beginLibraryFromArchive=opforge.assembler.output.hunk_stream.beginLibrary
 	.linklib "../../opforge-hunk.lib", nextFromArchive=opforge.assembler.output.hunk_stream.next
 	.section code, kind=code
@@ -54,6 +60,8 @@ begin
 	jmp beginFromArchive
 beginLibrary
 	jmp beginLibraryFromArchive
+beginUnit
+	jmp beginUnitFromArchive
 next
 	jmp nextFromArchive
 	.endsection
@@ -90,6 +98,19 @@ invalidIndex
 	moveq #ERROR, d0
 	rts
 	.bend  ; beginLibrary
+
+; A0=Frame, A1=one borrowed name per part. The caller emits HUNK_UNIT.
+; All names, payloads and EXT blocks remain stable until END.
+beginUnit	.block
+	clr.l Frame.LibraryIndex(a0)
+	move.l a1, Frame.Unit(a0)
+	beq.w invalidUnit
+	bra.w beginCommon
+invalidUnit
+	move.l #STATE_FAILED, Frame.State(a0)
+	moveq #ERROR, d0
+	rts
+	.bend  ; beginUnit
 	.priv
 beginCommon	.block
 	movem.l d1-d7/a0-a6, -(sp)
@@ -113,6 +134,8 @@ beginCommon	.block
 	btst #0, d0
 	bne.w bad
 	movea.l d0, a0
+	tst.l Frame.Unit(a4)
+	bne.w object
 	tst.l Frame.LibraryIndex(a4)
 	beq.w executable
 	move.l Frame.LibraryIndex(a4), d0
@@ -158,11 +181,39 @@ headerCapacity
 	addi.l #20, d0
 	cmp.l Frame.Capacity(a4), d0
 	bhi.w bad
+	bra.w expected
+object
+	jsr hunk.validateUnit
+	bne.w bad
+	move.l hunk.Frame.Used(a0), d1
+	move.l hunk.Frame.Count(a0), d2
+	movea.l Frame.Unit(a4), a1
+checkName
+	tst.l Name.Text(a1)
+	beq.w bad
+	move.l Name.Length(a1), d0
+	beq.w bad
+	cmpi.l #255, d0
+	bhi.w bad
+	addi.l #11, d0
+	andi.l #$fffffffc, d0
+	add.l d0, d1
+	bcs.w bad
+	addq.l #8, d0  ; kind and length share the same metadata chunk
+	cmp.l Frame.Capacity(a4), d0
+	bhi.w bad
+	adda.w #NAME_BYTES, a1
+	subq.l #1, d2
+	bne.w checkName
 expected
 	move.l d1, Frame.Expected(a4)
 	move.l hunk.Frame.Segments(a0), Frame.Segment(a4)
 	clr.l Frame.Index(a4)
 	move.l #STATE_HEADER, Frame.State(a4)
+	tst.l Frame.Unit(a4)
+	beq.w ready
+	move.l #STATE_SEGMENT, Frame.State(a4)
+ready
 	moveq #0, d0
 	bra.w done
 bad
@@ -246,9 +297,35 @@ table
 	move.l #STATE_SEGMENT, Frame.State(a4)
 	bra.w metadata
 segment
+	tst.l Frame.Unit(a4)
+	beq.w segmentKind
+	movea.l Frame.Unit(a4), a1
+	movea.l Name.Text(a1), a0
+	move.l Name.Length(a1), d1
+	addq.l #NAME_BYTES, Frame.Unit(a4)
+	move.l #1000, (a3)+  ; HUNK_NAME
+	move.l d1, d2
+	addq.l #3, d2
+	lsr.l #2, d2
+	move.l d2, (a3)+
+	lsl.l #2, d2
+	clr.l -4(a3, d2.l)
+nameByte
+	move.b (a0)+, (a3)+
+	subq.l #1, d2
+	subq.l #1, d1
+	bne.w nameByte
+	adda.l d2, a3
+segmentKind
 	moveq #0, d0
 	move.w hunk.Part.Kind(a6), d0
 	addi.l #hunk.HUNK_CODE-1, d0
+	tst.l Frame.Unit(a4)
+	beq.w kindReady
+	swap d0
+	move.w hunk.Part.Reserved(a6), d0
+	swap d0
+kindReady
 	move.l d0, (a3)+
 	move.l #STATE_RELOCATIONS, Frame.State(a4)
 	move.l hunk.Part.Size(a6), d0
@@ -432,33 +509,6 @@ done
 .endif
 Zeros	.long 0
 CodePad	.word $4e71
-	.endsection
-.endif
-.ifndef OPFORGE_BUILD_HUNK_LIBRARY
-	.section code, kind=code
-	.pub
-; Validate one section with the ordinary payload/fixup checks. The caller
-; supplies the unit and section names instead of the executable load table.
-beginUnit	.block
-	bsr.w begin
-	bne.w done
-	move.l a1, -(sp)
-	movea.l Frame.Source(a0), a1
-	cmpi.l #1, hunk.Frame.Count(a1)
-	movea.l (sp)+, a1
-	bne.w bad
-	subi.l #24, Frame.Expected(a0)  ; five header words and one size word
-	bcs.w bad
-	move.l #STATE_SEGMENT, Frame.State(a0)
-	move.l #1, Frame.Unit(a0)
-	moveq #0, d0
-done
-	rts
-bad
-	move.l #STATE_FAILED, Frame.State(a0)
-	moveq #ERROR, d0
-	rts
-	.bend  ; beginUnit
 	.endsection
 .endif
 	.endmodule

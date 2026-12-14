@@ -1,7 +1,7 @@
 ; @opforge-owner: opforge.assembler.output.artifacts
 ; Visit relocation groups in first-use order. A target can own separate
 ; groups for each field width. The high byte of its unit target word is
-; private writer scratch, reset when the layout owner assigns the slot.
+; private writer scratch, cleared between parts by objectDefinitions.
 ; D0=bytes of local relocation rows already handled, A6=State.
 objectReferences	.block
 	move.l d0, d6
@@ -13,8 +13,9 @@ next
 	beq.w complete
 	cmpi.l #assembly.OUTPUT_RELOC_BYTES, d7
 	blo.w bad
-	tst.b assembly.OutputReloc.Source(a4)
-	bne.w bad
+	move.l State.UnitSlot(a6), d0
+	cmp.b assembly.OutputReloc.Source(a4), d0
+	bne.w advance
 	cmpi.b #source.LINKLIB_FIRST_TARGET, assembly.OutputReloc.Target(a4)
 	bhs.w external
 	subi.l #assembly.OUTPUT_RELOC_BYTES, d6
@@ -32,7 +33,8 @@ external
 bounds
 	add.l assembly.OutputReloc.Offset(a4), d0
 	bcs.w bad
-	cmp.l State.HunkParts+hunk.Part.Used(a6), d0
+	movea.l State.UnitPart(a6), a0
+	cmp.l hunk.Part.Used(a0), d0
 	bhi.w bad
 	movea.l State.UnitNames+memory.Block.Pointer(a6), a5
 	move.l State.UnitNames+memory.Block.Used(a6), d0

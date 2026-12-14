@@ -2959,8 +2959,15 @@ profile supplies `XDEF` and `XREF` through the shared `compat.mot` statements.
 Unresolved externals cannot choose a conditional branch. Compact guards
 can still inspect the local address for alignment. See the
 [native object limits and example](motorola-source-migration.md#standalone-code-objects-on-amigaos).
-The section lists and source output declarations
-below apply to Desktop.
+
+For explicit sections on AmigaOS, omit `--hunk-object` and use one
+`.output "unit.o", format=hunk-object, sections=code,data,bss` with up to
+16 concrete sections in output order. Only `format` and `sections` are
+supported on this declaration. Close each section with `.endsection`.
+Specify `memory=any`, `memory=chip` or `memory=fast` at most once per
+`.section`. Use `.res byte,n` for BSS. See the [three-section example](motorola-source-migration.md#named-sections-on-amigaos).
+Logical mappings and additional output declarations are unsupported on
+this native object path.
 
 On Desktop, generate a relocatable Amiga `HUNK_UNIT` with a source declaration
 or use `opforge --cpu 68000 --hunk-object answer.o answer.s` for a flat
@@ -2984,10 +2991,10 @@ a module prefix. Duplicate exports, constants, missing labels and spelling
 mismatches are errors. `.pub` still controls module visibility and archive
 exports. It does not publish labels in a standalone object.
 
-Flat sources get one implicit `CODE` section. For explicit sections, use
-`.output "unit.o", format=hunk-object, sections=code,data,bss` with the
-desired names in order. Each exported label must belong to at least one
-selected object section. The writer supports up to four-byte alignment,
+Flat sources get one implicit `CODE` section. On both editions, the
+`sections=` list controls the order of explicit sections. Each exported
+label must belong to at least one selected object section.
+The writer supports up to four-byte alignment,
 any, chip or fast memory, and big-endian absolute 32-bit relocations to
 sections in the unit. It rejects `.linklib`, slow memory and debug options.
 It does not write line tables.

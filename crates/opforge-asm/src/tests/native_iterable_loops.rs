@@ -244,7 +244,7 @@ pub(super) fn oracle_with_args(
     roots: &[&str],
     extra: &[&str],
 ) -> Result<Vec<u8>, String> {
-    artifact_oracle(dir, source, roots, extra, "--bin")
+    artifact_oracle(dir, source, roots, extra, Some("--bin"))
 }
 
 pub(super) fn artifact_oracle(
@@ -252,21 +252,20 @@ pub(super) fn artifact_oracle(
     source: &str,
     roots: &[&str],
     extra: &[&str],
-    flag: &str,
+    flag: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let input = dir.join("entry.asm");
     let output = dir.join("out.bin");
     fs::write(&input, source).unwrap();
-    let mut args = vec![
-        "opForge".to_owned(),
-        input.to_string_lossy().into_owned(),
-        flag.to_owned(),
-        if flag == "--hunk-object" {
+    let mut args = vec!["opForge".to_owned(), input.to_string_lossy().into_owned()];
+    if let Some(flag) = flag {
+        args.push(flag.to_owned());
+        args.push(if flag == "--hunk-object" {
             "out.bin".into()
         } else {
             output.to_string_lossy().into_owned()
-        },
-    ];
+        });
+    }
     for root in roots {
         args.extend([
             "-M".to_owned(),

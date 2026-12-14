@@ -133,10 +133,12 @@ done
 Policy	.byte "allow_absolute"
 	.bend  ; addUnitName
 
-; A0=declaration token, A1=unit names. A permissive import admits
+; A0=declaration token, A1=unit names, D2=active one-based slot or zero.
+; A permissive import admits
 ; only a subsequent immutable declaration. D1=1 when replacing an import.
 unitDefinition	.block
-	movem.l d2-d3/a1, -(sp)
+	movem.l d2-d4/a1, -(sp)
+	move.w d2, d4
 	move.l memory.Block.Used(a1), d3
 	movea.l memory.Block.Pointer(a1), a1
 	move.w source.NameToken.Id(a0), d1
@@ -160,6 +162,7 @@ found
 	cmpi.b #source.TOKEN_CONSTANT_DECLARATION, source.DECLARATION_MARKER(a0)
 	bne.w bad
 	move.w #source.UNIT_ABSOLUTE, source.UnitName.Mode(a1)
+	move.w d4, source.UnitName.Target(a1)
 	moveq #1, d1
 	bra.w ready
 good
@@ -170,7 +173,7 @@ ready
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d2-d3/a1
+	movem.l (sp)+, d2-d4/a1
 	tst.l d0
 	rts
 	.bend  ; unitDefinition

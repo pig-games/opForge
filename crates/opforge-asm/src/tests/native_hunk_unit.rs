@@ -2,16 +2,8 @@
 //! Standalone Hunk units. The output basename is an exact part of the proof.
 use super::native_source_cases::{self, Case};
 
-fn cases() -> Vec<Case> {
-    fn unit(body: &[u32]) -> Vec<u8> {
-        [999u32, 2, 0x6f75742e, 0x62696e00, 1000, 1, 0x434f4445, 1001]
-            .iter()
-            .chain(body)
-            .chain([&1010])
-            .flat_map(|x| x.to_be_bytes())
-            .collect()
-    }
-    let probe = |name: &str, source: &str, expected: Option<Vec<u8>>| Case {
+fn probe(name: &str, source: &str, expected: Option<Vec<u8>>) -> Case {
+    Case {
         name: format!("unit-{name}"),
         cpu: "68020".into(),
         files: vec![
@@ -22,7 +14,18 @@ fn cases() -> Vec<Case> {
             ),
         ],
         expected,
-    };
+    }
+}
+
+fn cases() -> Vec<Case> {
+    fn unit(body: &[u32]) -> Vec<u8> {
+        [999u32, 2, 0x6f75742e, 0x62696e00, 1000, 1, 0x434f4445, 1001]
+            .iter()
+            .chain(body)
+            .chain([&1010])
+            .flat_map(|x| x.to_be_bytes())
+            .collect()
+    }
     let mut cases = vec![
         probe(
             "explicit",
@@ -181,4 +184,170 @@ fn desktop_object_controls() {
 fn native_units_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
     native_source_cases::run_objects(&root, &image, &cases());
+}
+
+fn section_cases() -> Vec<Case> {
+    fn object(words: &[u32]) -> Option<Vec<u8>> {
+        Some(
+            [999u32, 2, 0x6f75742e, 0x62696e00]
+                .iter()
+                .chain(words)
+                .flat_map(|x| x.to_be_bytes())
+                .collect(),
+        )
+    }
+    let body = r#".cpu 68020
+.export _C
+.export _D
+.export _B
+.extern _E
+.section text,kind=code,memory=fast
+ nop
+_C:
+ .long _D+4,_E
+ rts
+.endsection
+.section gfx,kind=data,memory=chip
+ .long _B
+_D:
+ .long _E-4,_C
+ .byte $23
+.endsection
+.section work,kind=bss
+ .res byte, 6
+_B:
+ .res byte, 2
+.endsection
+.output "out.bin",format=hunk-object,sections=text,gfx,work
+"#;
+    let mot = format!(
+        ".syntax mot\n{}",
+        body.replace(
+            ".section text,kind=code,memory=fast",
+            " SECTION text,CODE_F"
+        )
+        .replace(".section gfx,kind=data,memory=chip", " SECTION gfx,DATA_C")
+        .replace(".section work,kind=bss", " SECTION work,BSS")
+    );
+    // Offsets: _C=2, _D=4 and _B=6. Both initialized hunks reference
+    // _E. The data relocations group by target index, not by field offset.
+    let mixed = object(&[
+        1000, 1, 0x74657874, 0x800003e9, 3, 0x4e710000, 0x00080000, 0x00004e75, 1004, 1, 1, 2, 0,
+        1007, 0x81000001, 0x5f450000, 1, 6, 0x01000001, 0x5f430000, 2, 0, 1010, 1000, 1,
+        0x67667800, 0x400003ea, 4, 6, 0xfffffffc, 2, 0x23000000, 1004, 1, 0, 8, 1, 2, 0, 0, 1007,
+        0x81000001, 0x5f450000, 1, 4, 0x01000001, 0x5f440000, 4, 0, 1010, 1000, 1, 0x776f726b,
+        1003, 2, 1007, 0x01000001, 0x5f420000, 6, 0, 1010,
+    ]);
+    let simple = ".cpu 68020\n.section gfx,kind=data\n .byte $23\n.endsection\n.output \"out.bin\",format=hunk-object,sections=gfx\n";
+    let data = object(&[1000, 1, 0x67667800, 1002, 1, 0x23000000, 1010]);
+    let reservation = ".cpu 68020\n.section ram,kind=bss,memory=chip\n .res byte,5\n.endsection\n.output \"out.bin\",format=hunk-object,sections=ram\n";
+    let absolute = r#".syntax mot
+.cpu 68020
+ XREF _V
+ SECTION text,CODE
+ rts
+.endsection
+ SECTION gfx,DATA
+_V EQU -78
+ DC.L _V
+.endsection
+.output "out.bin",format=hunk-object,sections=gfx,text
+"#;
+    let reversed = object(&[
+        1000, 1, 0x67667800, 1002, 1, 0xffffffb2, 1007, 0x02000001, 0x5f560000, 0xffffffb2, 0,
+        1010, 1000, 1, 0x74657874, 1001, 1, 0x4e754e71, 1010,
+    ]);
+    let reopened = simple.replace(
+        "kind=data",
+        "kind=data,memory=chip\n .byte $42\n.endsection\n.section gfx,kind=data",
+    );
+    let mut cases = vec![
+        probe("data", simple, data.clone()),
+        probe(
+            "quoted",
+            &simple.replace("hunk-object", "\"hunk-object\""),
+            data,
+        ),
+        probe("mixed", body, mixed.clone()),
+        probe("mot", &mot, mixed.clone()),
+        probe(
+            "mot-statements",
+            include_str!("../../../../tools/fixtures/mot/sections.s"),
+            mixed,
+        ),
+        probe(
+            "bss",
+            reservation,
+            object(&[1000, 1, 0x72616d00, 0x400003eb, 2, 1010]),
+        ),
+        probe("reordered-absolute", absolute, reversed),
+        probe(
+            "reopen",
+            &reopened,
+            object(&[1000, 1, 0x67667800, 0x400003ea, 1, 0x42230000, 1010]),
+        ),
+        probe(
+            "empty",
+            &simple.replace(" .byte $23\n", ""),
+            object(&[1000, 1, 0x67667800, 1002, 0, 1010]),
+        ),
+        probe(
+            "unowned",
+            &absolute
+                .replace("_V EQU -78\n", "")
+                .replace(" XREF _V", " XREF _V\n_V EQU -78"),
+            None,
+        ),
+        probe(
+            "initialized-bss",
+            &reservation.replace(".res byte,5", ".byte 5"),
+            None,
+        ),
+        probe("bad-suffix", &mot.replace("DATA_C", "DATA_S"), None),
+        probe(
+            "unknown-section",
+            &simple.replace("sections=gfx", "sections=other"),
+            None,
+        ),
+        probe(
+            "debug",
+            &simple.replace("sections=gfx", "sections=gfx,debug=line"),
+            None,
+        ),
+    ];
+    for (name, spec) in [
+        ("slow", "memory=slow"),
+        ("bad-memory", "memory=other"),
+        ("bad-align", "align=8"),
+        (
+            "reopen-conflict",
+            "memory=chip\n.endsection\n.section gfx,kind=data,memory=fast",
+        ),
+    ] {
+        cases.push(probe(
+            name,
+            &simple.replace("kind=data", &format!("kind=data,{spec}")),
+            None,
+        ));
+    }
+    cases.push(probe(
+        "missing-export",
+        &body.replace("sections=text,gfx,work", "sections=text,gfx"),
+        None,
+    ));
+    cases
+}
+
+#[test]
+fn desktop_unit_sections() {
+    for case in section_cases() {
+        native_source_cases::declared_oracle(&case);
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn unit_sections_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_declared(&root, &image, &section_cases());
 }

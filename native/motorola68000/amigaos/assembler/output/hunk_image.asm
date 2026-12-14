@@ -40,6 +40,7 @@ STATUS_BAD = 1
 .ifdef OPFORGE_LINK_HUNK_SERVICES
 	.priv
 	.linklib "../../opforge-hunk.lib", validateFromArchive=opforge.assembler.output.hunk_image.validate
+	.linklib "../../opforge-hunk.lib", validateUnitFromArchive=opforge.assembler.output.hunk_image.validateUnit
 	.linklib "../../opforge-hunk.lib", validateLibraryFromArchive=opforge.assembler.output.hunk_image.validateLibrary
 	.section code, kind=code
 	.pub
@@ -48,6 +49,8 @@ validate
 	jmp validateFromArchive
 validateLibrary
 	jmp validateLibraryFromArchive
+validateUnit
+	jmp validateUnitFromArchive
 	.endsection
 .else
 .ifdef OPFORGE_BUILD_HUNK_LIBRARY
@@ -78,9 +81,20 @@ done
 ; Same status/preservation contract as validate; indexed sizes are 16-bit longs.
 validateLibrary	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	movea.l #1, a3
+	bra.w body
+	.bend  ; validateLibrary
+
+; A0=Frame. Units have no executable header or 16-bit library index.
+validateUnit	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	movea.l #2, a3
+	bra.w body
+	.bend  ; validateUnit
+	.priv
+body	.block
 	movea.l a0, a4
 	clr.l Frame.Used(a4)
-	movea.l #1, a3
 	bsr.w measure
 	bne.w done
 	move.l d1, Frame.Used(a4)
@@ -88,7 +102,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; validateLibrary
+	.bend  ; body
 	.priv
 
 ; Validate the complete input and measure with checked 32-bit arithmetic.
@@ -126,8 +140,8 @@ segment
 	lsr.l #2, d3
 	cmpi.l #$3fffffff, d3
 	bhi.w bad
-	cmpa.l #0, a3
-	beq.w sizeValid
+	cmpa.l #1, a3
+	bne.w sizeValid
 	cmpi.l #$ffff, d3
 	bhi.w bad
 sizeValid

@@ -45,6 +45,9 @@ ControlNames
 	.byte 0
 SectionText	.byte " .section ", 0
 KindText	.byte ",kind=", 0
+AnyText	.byte ",memory=any", 0
+ChipText	.byte ",memory=chip", 0
+FastText	.byte ",memory=fast", 0
 Kinds	.byte 1, 4, "code", 2, 4, "data", 3, 3, "bss"
 	.byte 0
 IfText	.byte " .if ", 0
@@ -114,9 +117,9 @@ second
 	blo.w bad
 	bra.w translate
 sectionHeader
-	; The native section record has no memory-class field. Never drop
-	; a Chip/Fast qualifier. Shared layout still requires explicit closure.
-	cmpi.l #16, d7
+	; Translate only the documented suffixes. The shared section owner
+	; enforces memory policy and requires explicit closure.
+	cmpi.l #24, d7
 	blt.w bad
 	bsr.w skip
 	lea SectionText(pc), a0
@@ -134,6 +137,16 @@ sectionHeader
 	bsr.w nextWord
 	beq.w bad
 	move.l d0, d6
+	moveq #0, d5
+	cmpi.l #5, d6
+	blo.w sectionKind
+	cmpi.b #'_', -2(a2)
+	bne.w bad
+	move.b -1(a2), d5
+	ori.b #32, d5
+	subq.l #2, d6
+	move.l d6, d0
+sectionKind
 	lea Kinds(pc), a1
 	bsr.w findByTable
 	beq.w bad
@@ -143,6 +156,17 @@ kind
 	move.b (a1)+, (a6)+
 	subq.l #1, d6
 	bne.w kind
+	lea AnyText(pc), a0
+	tst.b d5
+	beq.w memory
+	lea ChipText(pc), a0
+	cmpi.b #'c', d5
+	beq.w memory
+	lea FastText(pc), a0
+	cmpi.b #'f', d5
+	bne.w bad
+memory
+	bsr.w controlText
 	moveq #0, d5
 	bra.w finish
 translate

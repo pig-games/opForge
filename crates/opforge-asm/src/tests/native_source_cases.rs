@@ -33,6 +33,8 @@ fn write_tree(dir: &Path, files: &[(&str, String)]) {
     }
 }
 
+type ObjectOracle = fn(&Case) -> Option<Vec<u8>>;
+
 struct SourceInputs<'a> {
     batch_size: usize,
     packages: &'a [OpforgeNativeCliGuestFile<'a>],
@@ -40,7 +42,7 @@ struct SourceInputs<'a> {
     case_args: &'a [&'a [&'a str]],
     module_roots: &'a [&'a str],
     source_rejections: bool,
-    object: bool,
+    object: Option<ObjectOracle>,
     diagnostics: &'a [Option<(u32, &'a str)>],
     artifact_export: Option<(&'a str, &'a Path)>,
 }
@@ -54,7 +56,7 @@ impl<'a> SourceInputs<'a> {
             module_roots: &[],
             case_args: &[],
             source_rejections: false,
-            object: false,
+            object: None,
             diagnostics: &[],
             artifact_export: None,
         }
@@ -263,15 +265,32 @@ pub(super) fn checked_oracle_with_args(case: &Case, args: &[&str]) -> Option<Vec
 }
 
 pub(super) fn object_oracle(case: &Case) -> Option<Vec<u8>> {
+    check_object(case, Some("--hunk-object"))
+}
+
+pub(super) fn declared_oracle(case: &Case) -> Option<Vec<u8>> {
+    check_object(case, None)
+}
+
+pub(super) fn run_declared(root: &Path, image: &[u8], cases: &[Case]) {
+    run_with_inputs(
+        root,
+        image,
+        cases,
+        SourceInputs {
+            command: "Work:entry.asm",
+            object: Some(declared_oracle),
+            source_rejections: true,
+            ..SourceInputs::plain(32)
+        },
+    );
+}
+
+fn check_object(case: &Case, flag: Option<&str>) -> Option<Vec<u8>> {
     let dir = scratch();
     write_tree(&dir.0, &case.files);
-    let result = super::native_iterable_loops::artifact_oracle(
-        &dir.0,
-        &case.files[0].1,
-        &[],
-        &[],
-        "--hunk-object",
-    );
+    let result =
+        super::native_iterable_loops::artifact_oracle(&dir.0, &case.files[0].1, &[], &[], flag);
     assert_eq!(
         result.as_ref().ok(),
         case.expected.as_ref(),
@@ -288,7 +307,7 @@ pub(super) fn run_objects(root: &Path, image: &[u8], cases: &[Case]) {
         cases,
         SourceInputs {
             command: "Work:entry.asm --hunk-object Work:out.bin",
-            object: true,
+            object: Some(object_oracle),
             source_rejections: true,
             ..SourceInputs::plain(32)
         },
@@ -338,8 +357,8 @@ fn run_with_inputs(root: &Path, image: &[u8], cases: &[Case], inputs: SourceInpu
         .map(|args| format!("{command} {}", args.join(" ")))
         .collect::<Vec<_>>();
     for (index, case) in cases.iter().enumerate() {
-        if object {
-            oracles.push(object_oracle(case));
+        if let Some(oracle) = object {
+            oracles.push(oracle(case));
             continue;
         }
         if let Some(args) = case_args.get(index) {

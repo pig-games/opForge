@@ -946,10 +946,10 @@ produces a diagnostic at the physical source line.
 | `STRUCTURE`, `STRUCT`, `LABEL`, `APTR`, `BYTE`, `UBYTE`, `WORD`, `UWORD`, `LONG`, `ULONG` | The shared statements calculate field offsets with `SOFFSET`. Use literal offsets or simple names. |
 | `ENUM`, `EITEM`, `BITDEF` | Use an optional nonnegative base for `ENUM` and a bit index from 0 to 31 for `BITDEF`. |
 | `EQU`, `SET`, `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDC`, `ENDIF`, `REPT`, `ENDR` | Use compact scalar expressions and balance groups in the same file. Keep CPU changes outside repetitions. |
-| `SECTION name,CODE`, `DATA` or `BSS` | Close with `.endsection` and place explicitly with `.place`. Use `.ds` for BSS reservations. Native sections cannot represent `_C` or `_F` memory classes. |
+| `SECTION name,CODE`, `DATA` or `BSS` | Close with `.endsection`. For [object output](#named-sections-on-amigaos), append `_C` for chip or `_F` for fast memory. Use `.res byte,n` in BSS. For a placed binary use `.place` and omit memory suffixes. |
 | `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
 | `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
-| `XDEF _First,_Next` | With `--hunk-object`, export exact module-level label names in one CODE section. Keep commas tight. |
+| `XDEF _First,_Next` | Export exact module-level label names in selected object sections. Keep commas tight. |
 | `XREF _Vector,_Other` | Declare external names before use in a standalone object. The shared statement allows a later absolute `EQU`. |
 | `MACRO`, `ENDM` | Positional parameters `\1` to `\9` and `\@` in identifiers. Indent calls and match the definition’s case. A trailing comma can omit a final argument on a selected legacy macro call. |
 
@@ -1019,9 +1019,9 @@ None of these files needs a module wrapper or an explicit import.
 directly without enabling a compatibility profile.
 
 The [object writer](../native/motorola68000/amigaos/assembler/output/artifact_object.i)
-uses the output basename as the `HUNK_UNIT` name and emits a single named
-`CODE` hunk. Local 32-bit addresses use `HUNK_RELOC32` with section-relative
-addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
+uses the output basename as the `HUNK_UNIT` name. With `--hunk-object` it
+emits a single named `CODE` hunk. Local 32-bit addresses use `HUNK_RELOC32`
+with section-relative addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
 holds sorted `EXT_DEF` records with exact label spelling and byte offsets.
 A trailing half-longword gets `4e 71` padding. Odd byte lengths use zeros.
 `.pub` visibility alone does not publish a linker symbol. Missing, duplicate,
@@ -1048,8 +1048,40 @@ external Apollo linker to resolve the three calls.
 
 Use the CLI option for a flat source without other output declarations.
 Omitting the path after `--hunk-object` on AmigaOS selects the `.o` suffix.
-Desktop also supports the [source output declaration](opForge-reference-manual.md#standalone-hunk-objects)
-and more section and linkage options.
+
+### Named sections on AmigaOS
+
+To put code, initialized data and uninitialized storage in one relocatable
+object, use a [source output declaration](opForge-reference-manual.md#standalone-hunk-objects)
+on either edition. Run `opforge sections.s` with the
+[example](../tools/fixtures/mot/sections.s) and `mot.i` in the same directory.
+It ends with this declaration.
+
+```asm
+.output "out.bin",format=hunk-object,sections=text,gfx,work
+```
+
+The filename is arbitrary. The example uses `out.bin` for byte comparisons.
+Use `routine.o` for a linker input. The sections appear in the listed order.
+
+| Source | Object contents | Export offset |
+|---|---|---|
+| `SECTION text,CODE_F` | 12 bytes of fast-memory code with a relocation to `gfx` | `_C` at 2 |
+| `SECTION gfx,DATA_C` | 13 data bytes padded to 16 in chip memory, with relocations to `work` and `text` | `_D` at 4 |
+| `SECTION work,BSS` | Eight bytes reserved in any memory, no payload | `_B` at 6 |
+
+Both initialized sections reference `_E`. The data reference carries an
+addend of −4. The linker resolves it. In ordinary notation, use
+`.section gfx,kind=data,memory=chip`. Specify memory once and keep it
+consistent when reopening a section. Always close with `.endsection`.
+In BSS use `.res byte,6` to reserve six bytes. The shared `DS.B` statement
+emits initialized zeros, which are invalid in BSS.
+
+The [comparison script](../tools/check_apollodemo.py) removes opForge's
+header, CPU, section endings and output declaration for the vasm run and
+spells the two reservations `DS.B`. It compares all 244 bytes following
+the variable-length `HUNK_UNIT` name. Desktop and AmigaOS also check the
+full 260 bytes against the same hand-derived records.
 
 ### Shared template features
 
@@ -1175,8 +1207,12 @@ each individual replacement and with all four guest objects together.
 | `ApolloTakeOver.s` | 252 | 64 | `$54` |
 
 The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
-use hand-derived records and rejection cases. Run them with
-`cargo test --locked -p asm --lib native_units_fs_uae -- --ignored --test-threads=1`.
+check 48 implicit CODE cases and 19 explicit section cases against
+hand-derived records and expected rejections. To run both suites, use
+
+```sh
+cargo test --locked -p asm --lib -- native_units_fs_uae unit_sections_fs_uae --ignored --test-threads=1
+```
 
 The flat copies omit `XDEF` and `XREF`. `TakeOver` uses two SDK vector
 headers instead of the original include graph. The guest matched `WaitVBL`
@@ -1191,9 +1227,10 @@ both use the complete include graph. The linked program is not executed.
 
 ### Remaining native profile work
 
-AmigaOS object output currently covers a single implicit CODE section.
-Use Desktop for explicit object sections, memory classes and object output
-declarations. Keep the Apollo linker for external references. The 16-bit
+On AmigaOS choose one object output per assembly. Use either the flat
+CLI form or an explicit list of up to 16 concrete sections in source.
+Do not mix them or add debug options, logical mappings or `.linklib`.
+Keep the Apollo linker for external references. The 16-bit
 case is limited to the verified address-register library call. Native
 `OPFORGE_SYNTAX` and `--no-env` remain future work.
 

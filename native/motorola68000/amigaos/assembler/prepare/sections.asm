@@ -44,6 +44,10 @@ RegionDeclared	.word ?
 RegionReferenced	.word ?
 GeometryRequests	.word ?  ; name and symbol views requested by published metadata outputs
 LookupOnly	.word ?  ; a preview may borrow existing name rows without extending them
+ActiveSlot	.word ?  ; one-based slot when Active is nonzero
+MemorySeen	.long ?  ; slot masks retained with the output geometry
+ChipSlots	.long ?
+FastSlots	.long ?
 PendingAlign	.long ?
 	.endstruct
 MAPS = State.PendingAlign+4
@@ -64,6 +68,7 @@ UNIT_NAMES = (PENDING_BOUNDARY+source.LOGICAL_SECTION_BYTES+3)&$fffffffc
 SCRATCH_BYTES = UNIT_NAMES+memory.Block.Used+4
 GEOMETRY_NAMES = providers.GEOMETRY_NAMES
 MAP_SYMBOLS_BIT = providers.MAP_SYMBOLS_BIT
+OBJECT_BIT = providers.OBJECT_BIT
 HUNK_LINES_BIT = providers.SOURCE_LINES_BIT
 HUNK_SYMBOLS_BIT = providers.SYMBOLS_BIT
 HUNK_LIBRARY_ROOTS_BIT = providers.EXPORT_ROOTS_BIT
@@ -100,6 +105,9 @@ begin	.block
 	clr.w State.OutputCount(a0)
 	clr.w State.OutputSeen(a0)
 	clr.w State.GeometryRequests(a0)
+	clr.l State.MemorySeen(a0)
+	clr.l State.ChipSlots(a0)
+	clr.l State.FastSlots(a0)
 	clr.w State.LookupOnly(a0)
 	clr.l State.Selected(a0)
 	clr.w State.Seeded(a0)
@@ -297,13 +305,44 @@ kindOption
 	lea AlignWord(pc), a0
 	moveq #5, d0
 	bsr.w matches
-	bne.w sectionKindOption
+	bne.w memoryOption
 	btst #2, d2
 	bne.w bad
 	bset #2, d2
 	bsr.w alignmentValue
 	bne.w bad
 	move.l d1, State.PendingAlign(a4)
+	bra.w sectionOption
+memoryOption
+	lea MemoryWord(pc), a0
+	moveq #6, d0
+	bsr.w matches
+	bne.w sectionKindOption
+	btst #3, d2
+	bne.w bad
+	bset #3, d2
+	cmpa.l a3, a2
+	beq.w bad
+	cmpi.b #34, (a2)+
+	bne.w bad
+	bsr.w name
+	bne.w bad
+	lea AnyWord(pc), a0
+	moveq #3, d0
+	bsr.w matches
+	beq.w sectionOption
+	lea ChipWord(pc), a0
+	moveq #4, d0
+	bsr.w matches
+	bne.w fast
+	bset #4, d2
+	bra.w sectionOption
+fast
+	lea FastWord(pc), a0
+	moveq #4, d0
+	bsr.w matches
+	bne.w bad
+	bset #5, d2
 	bra.w sectionOption
 sectionKindOption
 	lea KindWord(pc), a0
@@ -339,6 +378,43 @@ bssKind
 sectionName
 	cmpa.l a3, a2
 	bne.w bad
+	; Every reopening must agree. Keep the memory policy out of code layout.
+	move.l State.MemorySeen(a4), d0
+	bset d7, d0
+	bne.w compareMemory
+	move.l d0, State.MemorySeen(a4)
+	btst #4, d2
+	beq.w storeFast
+	move.l State.ChipSlots(a4), d0
+	bset d7, d0
+	move.l d0, State.ChipSlots(a4)
+storeFast
+	btst #5, d2
+	beq.w memoryReady
+	move.l State.FastSlots(a4), d0
+	bset d7, d0
+	move.l d0, State.FastSlots(a4)
+	bra.w memoryReady
+compareMemory
+	btst #3, d2  ; omitting memory retains the initial class
+	beq.w memoryReady
+	move.l State.ChipSlots(a4), d0
+	btst d7, d0
+	sne d0
+	btst #4, d2
+	sne d1
+	cmp.b d0, d1
+	bne.w bad
+	move.l State.FastSlots(a4), d0
+	btst d7, d0
+	sne d0
+	btst #5, d2
+	sne d1
+	cmp.b d0, d1
+	bne.w bad
+memoryReady
+	move.w d7, State.ActiveSlot(a4)
+	addq.w #1, State.ActiveSlot(a4)
 	move.w d5, State.Active(a4)
 	cmpi.w #1, d5
 	beq.w logicalRecipe
@@ -567,6 +643,8 @@ flatSyntax
 prepared
 	tst.l d0
 	bne.w bad
+	cmpi.w #source.HUNK_OBJECT_FORMAT, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
+	beq.w writeDraft
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, SNAPSHOT_BYTES+outputMetadata.Draft.Mode(sp)
 	blo.w writeDraft
 	movea.l d6, a0
@@ -1224,6 +1302,10 @@ done
 	.include "placement.i"
 
 LogicalWord	.byte "logical"
+MemoryWord	.byte "memory"
+AnyWord	.byte "any"
+ChipWord	.byte "chip"
+FastWord	.byte "fast"
 AlignWord	.byte "align"
 KindWord	.byte "kind"
 CodeWord	.byte "code"

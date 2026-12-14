@@ -92,8 +92,10 @@ AmigaOS Hunk executable output is available both through in-source
 `--cpu 68000 --hunk ...` for flat 68000-family sources.
 Use `debug=line` on a Hunk output directive for source-level stepping, or
 `debug=full` to include named labels for debugger breakpoints.
-Desktop also writes [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
-with `--hunk-object routine.o`, `.export` and `.extern` for exact external names.
+Desktop and AmigaOS write [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
+with `--hunk-object routine.o` for flat sources or
+`.output "routine.o", format=hunk-object, sections=text,gfx,work` for
+named sections. Use `.export` and `.extern` for exact external names.
 Rust and Native also write indexed static Amiga link libraries with
 `.output ..., format=hunklib, sections=...`.
 Use `members=sections` to make each section independently linkable.

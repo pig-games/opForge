@@ -25,13 +25,15 @@ SOURCE_LINES_BIT = 2
 SYMBOLS_BIT = 3
 EXPORT_ROOTS_BIT = 4
 ALL_SYMBOL_ROWS_BIT = 5
+OBJECT_BIT = 6
 
 	.section code, kind=code
 	.pub
 ; Case-insensitive format keys consumed by the ordinary directive parser.
 FormatWords
 	.byte BIN, 3, "bin", PRG, 3, "prg"
-	.byte HUNK, 4, "hunk", HUNK_LIBRARY, 7, "hunklib", 0
+	.byte HUNK, 4, "hunk", HUNK_LIBRARY, 7, "hunklib"
+	.byte source.HUNK_OBJECT_FORMAT, 11, "hunk-object", 0
 	.align 2
 
 ; D0=format ID, D1.w=mode, D2.w=flat flags, D3=seen key mask,
@@ -39,6 +41,16 @@ FormatWords
 ; D0/CCR=status, D1.w=packed mode and D2.w=packed format on success.
 ; D3-D7 and address registers preserved.
 plan	.block
+	cmpi.w #source.HUNK_OBJECT_FORMAT, d0
+	bne.w other
+	cmpi.l #2, d4  ; format and sections only
+	bne.w bad
+	btst #2, d3  ; sections
+	beq.w bad
+	move.w d0, d1
+	moveq #HUNK, d0
+	bra.w ready
+other
 	cmpi.w #HUNK_LIBRARY, d0
 	beq.w library
 	btst #KEY_MEMBERS, d3
@@ -93,6 +105,11 @@ bad
 
 ; D0.w=packed mode. Return D0.l=metadata requirements; other registers preserved.
 requirements	.block
+	cmpi.w #source.HUNK_OBJECT_FORMAT, d0
+	bne.w other
+	moveq #GEOMETRY_NAMES+(1<<MAP_SYMBOLS_BIT)+(1<<OBJECT_BIT), d0
+	rts
+other
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, d0
 	bhs.w exports
 	cmpi.w #source.HUNK_DEBUG_LINE, d0

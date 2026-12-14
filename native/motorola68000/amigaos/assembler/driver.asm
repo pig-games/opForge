@@ -1077,13 +1077,35 @@ parametersSaved
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
 checkListingSymbols
 	lea sectionPrepare.UNIT_NAMES(a0), a1
+	clr.w Work+assembly.Frame.ObjectSections
+	clr.l Work+assembly.Frame.UnitNames
+	btst #sectionPrepare.OBJECT_BIT, d0
+	beq.w noObjectDeclaration
+	move.w #assembly.UNIT_SECTIONS, Work+assembly.Frame.ObjectSections
+	cmpi.w #api.OUTPUT_SOURCE, CliOutputKind
+	bne.w completionBad
+	tst.l sectionPrepare.State.LogicalDeclared(a0)
+	bne.w completionBad
+	move.l sectionPrepare.State.ChipSlots(a0), ArtifactState+artifacts.State.ChipSlots
+	move.l sectionPrepare.State.FastSlots(a0), ArtifactState+artifacts.State.FastSlots
+	bra.w unit
+noObjectDeclaration
+	; No other native output owns the new source memory attributes.
+	move.l sectionPrepare.State.ChipSlots(a0), d1
+	or.l sectionPrepare.State.FastSlots(a0), d1
+	bne.w completionBad
 	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
-	beq.w unit
+	bne.w ordinaryOutput
+	move.w #assembly.UNIT_CODE, Work+assembly.Frame.ObjectSections
+	bra.w unit
+ordinaryOutput
 	tst.l memory.Block.Used(a1)
 	bne.w completionBad
 	bra.w listingSymbols
 unit
+	; Publish the chosen mode and its declarations together, once per root.
 	lea ArtifactState+artifacts.State.UnitNames, a2
+	move.l a2, Work+assembly.Frame.UnitNames
 	move.l memory.Block.Pointer(a1), memory.Block.Pointer(a2)
 	move.l memory.Block.Capacity(a1), memory.Block.Capacity(a2)
 	move.l memory.Block.Used(a1), memory.Block.Used(a2)
@@ -1349,12 +1371,6 @@ runtimePackage
 	move.l #LinkLibraries, assembly.Frame.LinkLibraries(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
-	clr.w assembly.Frame.ObjectSections(a0)
-	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
-	bne.w outputModeReady
-	move.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
-	move.l #ArtifactState+artifacts.State.UnitNames, assembly.Frame.UnitNames(a0)
-outputModeReady
 	move.l #reportWarning, assembly.Frame.Warn(a0)
 	lea Front, a1
 	move.w frontend.Frame.AsciiName(a1), assembly.Frame.AsciiName(a0)

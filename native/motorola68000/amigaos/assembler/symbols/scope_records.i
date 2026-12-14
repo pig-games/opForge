@@ -120,7 +120,15 @@ ordinaryDeclaration
 	tst.l SECTION_STATE+sections.UNIT_NAMES+memory.Block.Used(a6)
 	beq.w ordinaryBinding
 	lea SECTION_STATE+sections.UNIT_NAMES(a6), a1
+	move.l d2, -(sp)
+	moveq #0, d2
+	tst.w SECTION_STATE+sections.State.Active(a6)
+	beq.w definitionSlot
+	move.w SECTION_STATE+sections.State.ActiveSlot(a6), d2
+definitionSlot
 	jsr outputMetadata.unitDefinition
+	move.l (sp)+, d2
+	tst.l d0
 	bne.w bad
 	tst.w d1
 	beq.w ordinaryBinding

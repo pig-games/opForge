@@ -328,6 +328,33 @@ def routine_code(obj, name):
     return code
 
 
+def compare_sections(args, folder):
+    """Use the same object fixture as the native guest and Desktop checks."""
+    source = (Path(__file__).parent / 'fixtures/mot/sections.s').read_text(encoding='ascii')
+    (folder / 'sections.s').write_text(source, encoding='ascii')
+    # vasm closes a section at the next SECTION or EOF. Only the two BSS
+    # reservations need a different directive. Leave all symbol expressions intact.
+    reference = '\n'.join(line.replace('.res byte,', 'DS.B ') for line in source.splitlines()
+                          if not line.startswith(('.syntax ', '.cpu ', '.endsection', '.output ')))
+    (folder / 'reference.s').write_text(reference + '\n', encoding='ascii')
+    assembler, vasm = commands(args)
+    subprocess.run([*vasm, '-Fhunk', '-kick1hunks', '-nosym', '-o', 'reference.o', 'reference.s'],
+                   cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([*assembler, 'sections.s'], cwd=folder, check=True)
+    actual = (folder / 'out.bin').read_bytes()
+    if len(actual) != 260 or unit_body(actual) != unit_body((folder / 'reference.o').read_bytes()):
+        raise ValueError('Section fixture differs in names, memory, payloads, relocations or exports')
+    print('Section fixture matched 244 bytes after HUNK_UNIT (fast CODE, chip DATA, BSS)')
+
+
+def unit_body(data):
+    """Skip only the basename. vasm uses the input, opForge uses the output."""
+    tag, words = struct.unpack_from('>II', data)
+    if tag != 999 or not 0 < words < (len(data) - 8) // 4:
+        raise ValueError('Invalid HUNK_UNIT name')
+    return data[8 + 4 * words:]
+
+
 def compare_templates(args, folder):
     """One source exercises local macro names, name lists and relocated DC.L."""
     source = r"""    XREF _A,_B
@@ -350,11 +377,7 @@ _Next:
                    cwd=folder, check=True)
 
     def sections(name):
-        data = (folder / name).read_bytes()
-        tag, words = struct.unpack_from('>II', data)
-        if tag != 999 or not 0 < words < len(data) // 4:
-            raise ValueError(f'Invalid template HUNK_UNIT in {name}')
-        return data[8 + 4 * words:]  # Only the source and output unit names differ.
+        return unit_body((folder / name).read_bytes())
 
     # Two 12-byte rows, then RTS and NOP padding. The two macro-local
     # pointers target offsets 0 and 12 and must each be relocated at load.
@@ -567,6 +590,8 @@ def run_checks(args):
             passed = False
     with tempfile.TemporaryDirectory() as temp:
         compare_templates(args, Path(temp))
+    with tempfile.TemporaryDirectory() as temp:
+        compare_sections(args, Path(temp))
     with tempfile.TemporaryDirectory() as temp:
         compare_sdk_equates(args, Path(temp))
     if args.fs_uae and passed:

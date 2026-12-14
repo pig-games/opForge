@@ -125,6 +125,7 @@ HUNK_DEBUG_FULL = $22
 HUNK_LIBRARY_FORMAT = $32
 HUNK_LIBRARY_SECTIONS = $42
 HUNK_LIBRARY_FIRST_EXPORTS = $52
+HUNK_OBJECT_FORMAT = $62
 LAYOUT_FLAT_OUTPUT = 21
 LAYOUT_OUTPUT_EXPRESSION = 27
 LAYOUT_LABELED_OUTPUT = 28
@@ -158,7 +159,7 @@ UnitName	.struct
 Id	.word ?
 Length	.word ?
 Mode	.word ?
-Target	.word ?
+Target	.word ?  ; unresolved target or one-based absolute definition slot
 Text	.byte ?
 	.endstruct
 UNIT_EXPORT = 0

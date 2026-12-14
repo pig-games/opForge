@@ -64,6 +64,11 @@ State	.struct
 Options	.res REQUEST_BYTES
 UnitNames	.res memory.Block.Used+4
 UnitPrefix	.res output_io.PATH_BYTES+20
+ChipSlots	.long ?
+FastSlots	.long ?
+PartNames	.res hunk.MAX_SEGMENTS*hunk_stream.NAME_BYTES
+UnitPart	.long ?  ; current hunk.Part during object metadata construction
+UnitSlot	.long ?
 HunkRelocs	.res memory.Block.Used+4
 HunkDebugRows	.res memory.Block.Used+4
 HunkDebugBytes	.res memory.Block.Used+4
@@ -224,8 +229,9 @@ writeAll	.block
 	bsr.w writeListing
 	bne.w bad
 ordinary
-	cmpi.w #api.OUTPUT_OBJECT, State.Options+Request.Kind(a6)
-	beq.w writeObject
+	movea.l State.Options+Request.Assembly(a6), a0
+	cmpi.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
+	bhs.w writeObject
 	tst.w State.Options+Request.Kind(a6)
 	beq.w explicit
 	cmpi.w #3, State.Options+Request.Kind(a6)

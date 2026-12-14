@@ -131,6 +131,7 @@ OUTPUT_RELOC_FLAT_ONLY_BIT = 1
 OUTPUT_RELOC_WORD_BIT = 2
 FRAME_BYTES = Frame.UnitNames+4
 UNIT_CODE = 2
+UNIT_SECTIONS = 3
 DECLARATION_BEGIN_SWEEP = 0
 DECLARATION_LABEL = 1
 DATA_UNHANDLED = 0
@@ -902,7 +903,7 @@ incomingReady
 	clr.l linklib.State.Records+memory.Block.Used(a0)
 	clr.l linklib.State.Count(a0)
 	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
-	bne.w linkLibrariesReady
+	blo.w linkLibrariesReady
 	movea.l Frame.UnitNames(a5), a1
 	movea.l a6, a2
 	jsr linklib.seedImports
@@ -1002,6 +1003,13 @@ relocatable
 	clr.w sections.State.ScalarFlat(a0)
 	move.w #1, pkg.Context.Relocatable(a6)
 validateMapping
+	cmpi.w #UNIT_SECTIONS, Frame.ObjectSections(a5)
+	bne.w mapped
+	tst.w sections.State.OutputSeen(a0)
+	beq.w bad
+	tst.w sections.State.FlatRequested(a0)
+	bne.w bad
+mapped
 	jsr mapping.validate
 	bne.w bad
 outputReady
@@ -1052,7 +1060,7 @@ branchPass
 	; An import placeholder is a relocation addend, never a branch value.
 	; Permit location-based guards such as alignment tests in the same unit.
 	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
-	bne.w branchReady
+	blo.w branchReady
 	movea.l Frame.LinkLibraries(a5), a1
 	cmpa.w #0, a1
 	beq.w branchReady
@@ -1488,7 +1496,7 @@ outputRecordDone
 	bra.w scopeRecordDone
 libraryDescriptor
 	cmpi.w #UNIT_CODE, Frame.ObjectSections(a5)
-	beq.w bad
+	bhs.w bad
 	movem.l a0-a3, -(sp)
 	movea.l a4, a0
 	movea.l a4, a1
@@ -3166,7 +3174,7 @@ absoluteOnly
 	; has already been range-checked and emitted by the selected recipe.
 	movea.l Session+session.State.Frame, a0
 	cmpi.w #UNIT_CODE, Frame.ObjectSections(a0)
-	bne.w bad
+	blo.w bad
 	cmpi.w #1, encoding.Result.SourceCount(a6)
 	bne.w bad
 	move.l OperandBase, d1

@@ -6,8 +6,22 @@ use std::sync::{Arc, Mutex};
 use types::source_map::SourceOrigin;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatementDefinition {
+    File(String),
+    /// The actual embedded source selected by the assembler, never a path
+    /// synthesized from the file or a module name supplied by the editor.
+    Bundled(&'static str),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Observer {
+    pub(super) request: Arc<StatementPreview>,
+    bundled_source: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatementExpansion {
-    pub definition_file: String,
+    pub definition: StatementDefinition,
     pub body_line: u32,
     pub replacement: String,
 }
@@ -35,7 +49,7 @@ impl MacroProcessor {
     // can contribute to the edit the client reviews.
     fn preview_body(
         &self,
-        file: &str,
+        file: Option<&str>,
         definitions: &[SourceOrigin],
         lines: &[String],
     ) -> Option<String> {
@@ -57,7 +71,7 @@ impl MacroProcessor {
             || body.is_empty()
             || body.len() != sites.len()
             || sites.iter().any(|site| {
-                site.file.as_deref() != Some(file)
+                site.file.as_deref() != file
                     || site.template_owner.is_some()
                     || site.is_generated()
                     || site.is_macro_scope()
@@ -70,7 +84,19 @@ impl MacroProcessor {
     }
 
     pub fn observe_statement(&mut self, preview: Arc<StatementPreview>) {
-        self.statement_preview = Some(preview);
+        self.statement_preview = Some(Observer {
+            request: preview,
+            bundled_source: None,
+        });
+    }
+
+    /// The fallback processor is shared between modules. Refresh its observer
+    /// from the active caller, including when that caller has no request.
+    pub fn observe_bundled_from(&mut self, caller: &Self, source: &'static str) {
+        self.statement_preview = caller.statement_preview.as_ref().map(|observer| Observer {
+            request: Arc::clone(&observer.request),
+            bundled_source: Some(source),
+        });
     }
 }
 
@@ -103,7 +129,27 @@ impl StatementPreview {
         // A preview can contain multiple body lines, but they must belong
         // to one contiguous definition. Never splice in a second origin.
         let candidate = definitions.first().and_then(|first| {
-            let file = first.file.as_ref()?;
+            let file = first.file.as_deref();
+            let definition = match processor
+                .statement_preview
+                .as_ref()
+                .and_then(|o| o.bundled_source)
+            {
+                Some(source)
+                    if file.is_none()
+                        && definitions
+                            .iter()
+                            .all(|site| site.reviewed_statement == Some(origin.syntax)) =>
+                {
+                    StatementDefinition::Bundled(source)
+                }
+                Some(_) => return None,
+                None => StatementDefinition::File(file?.to_owned()),
+            };
+            // A reviewed single-row List<ident> loop emits the same source
+            // row once per item. No other discontinuity is permitted.
+            let repeated = first.reviewed_statement == Some(origin.syntax)
+                && definitions.iter().all(|site| site == first);
             if origin.is_generated()
                 || origin.is_macro_scope()
                 || source != self.source
@@ -114,11 +160,11 @@ impl StatementPreview {
                 || definitions.iter().enumerate().any(|(i, body)| {
                     body.is_generated()
                         || body.is_macro_scope()
-                        || body.file.as_ref() != Some(file)
+                        || body.file.as_deref() != file
                         || if i == 0 {
                             body.is_continuation()
                         } else {
-                            let increment = u32::from(!body.is_continuation());
+                            let increment = u32::from(!body.is_continuation() && !repeated);
                             definitions[i - 1].line.checked_add(increment) != Some(body.line)
                         }
                 })
@@ -126,7 +172,7 @@ impl StatementPreview {
                 return None;
             }
             Some(StatementExpansion {
-                definition_file: file.clone(),
+                definition,
                 body_line: first.line,
                 replacement: processor.preview_body(file, definitions, lines)?,
             })

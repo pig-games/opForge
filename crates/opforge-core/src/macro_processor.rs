@@ -13,7 +13,7 @@ use dependencies::PrivateTemplates;
 mod lists;
 pub use lists::{DataList, StatementTail};
 mod preview;
-pub use preview::{StatementExpansion, StatementPreview};
+pub use preview::{StatementDefinition, StatementExpansion, StatementPreview};
 
 #[path = "macro_processor_args_subst.rs"]
 mod macro_processor_args_subst;
@@ -384,7 +384,7 @@ pub struct MacroProcessor {
     next_structured_local: usize,
     runtime_streaming: bool,
     statement_validator: Option<StatementValidator>,
-    statement_preview: Option<Arc<StatementPreview>>,
+    statement_preview: Option<preview::Observer>,
     private: HashMap<Arc<str>, Arc<PrivateTemplates>>,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
@@ -1327,7 +1327,9 @@ impl MacroProcessor {
                     if let (Some(preview), Some(definitions)) =
                         (&self.statement_preview, definitions)
                     {
-                        preview.observe(self, &origin, line, &definitions, &expanded);
+                        preview
+                            .request
+                            .observe(self, &origin, line, &definitions, &expanded);
                     }
                     out_origins.extend(sites);
                     out.extend(expanded);

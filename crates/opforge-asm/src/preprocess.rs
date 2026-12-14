@@ -187,6 +187,10 @@ impl AsmMacroProcessor {
         result
     }
 
+    pub(crate) fn observe_bundled_from(&mut self, caller: &Self, source: &'static str) {
+        self.inner.observe_bundled_from(&caller.inner, source);
+    }
+
     pub(crate) fn expand_active_lines(
         &mut self,
         lines: &[String],

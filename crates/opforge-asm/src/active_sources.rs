@@ -612,6 +612,7 @@ impl AsmLine<'_> {
                         AsmMacroProcessor::bundled_statements(library, syntax, aliases, max_depth)?,
                     ),
                 };
+                fallback.observe_bundled_from(processor, library.source);
                 (fallback, Some(processor))
             }
             None => (processor, None),

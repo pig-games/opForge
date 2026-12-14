@@ -3,6 +3,7 @@
 //! source graph and returns one versioned edit for the client to preview.
 use super::*;
 use crate::lsp::validation_runner::{validation_builder, OBJECT_NAME};
+use libopforge::asm::StatementDefinition;
 use libopforge::opcore::{split_comment, SourceStatement};
 use libopforge::registry::InlineLibrary;
 use libopforge::SourceSyntax;
@@ -36,13 +37,20 @@ fn reindent_body(body: &str, indent: &str, eol: &str) -> Option<String> {
     Some(replacement)
 }
 
+struct InlineCall {
+    library: InlineLibrary,
+    name: &'static str,
+    span: Range<usize>,
+    implicit: bool,
+}
+
 impl LspSession {
     fn inline_invocation(
         &self,
         doc: &DocumentState,
         index: usize,
         syntax: SourceSyntax,
-    ) -> Option<(InlineLibrary, Range<usize>)> {
+    ) -> Option<InlineCall> {
         let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
         let adapter = self.context.registry().source_adapter(cpu, syntax)?;
         let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
@@ -57,7 +65,31 @@ impl LspSession {
                     import.module_id.eq_ignore_ascii_case(library.module)
                         && imports(import, name, token)
                 }) {
-                    return Some((*library, start..code.trim_end().len()));
+                    return Some(InlineCall {
+                        library: *library,
+                        name,
+                        span: start..code.trim_end().len(),
+                        implicit: false,
+                    });
+                }
+            }
+        }
+        // Discovery only. A visible statement may still shadow the fallback.
+        // Never infer an embedded definition from the spelling alone.
+        for implicit in adapter.implicit_libraries {
+            let library = implicit.library;
+            if let Some(name) = library
+                .statements
+                .iter()
+                .find(|name| token.eq_ignore_ascii_case(name))
+            {
+                if (implicit.select)(code, &[]).is_some_and(|op| op.eq_ignore_ascii_case(token)) {
+                    return Some(InlineCall {
+                        library,
+                        name,
+                        span: start..code.trim_end().len(),
+                        implicit: true,
+                    });
                 }
             }
         }
@@ -69,18 +101,13 @@ impl LspSession {
         doc: &DocumentState,
         index: usize,
         syntax: SourceSyntax,
-    ) -> Option<(InlineLibrary, Range<usize>)> {
-        let (library, span) = self.inline_invocation(doc, index, syntax)?;
+    ) -> Option<InlineCall> {
+        let call = self.inline_invocation(doc, index, syntax)?;
+        let span = &call.span;
         let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
         let adapter = self.context.registry().source_adapter(cpu, syntax)?;
         let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
         let token = code[span.clone()].split_whitespace().next()?;
-        let name = library.statements.iter().find(|name| {
-            doc.imports.iter().any(|import| {
-                import.module_id.eq_ignore_ascii_case(library.module)
-                    && imports(import, name, token)
-            })
-        })?;
         let scope = crate::lsp::document_state::scope_path_at_line(doc, index as u32 + 1);
         if scope.split(" / ").any(|part| part.starts_with("macro:")) {
             return None;
@@ -88,13 +115,13 @@ impl LspSession {
         (adapter.validator.check)(SourceStatement {
             code,
             keyword: span.start..span.start + token.len(),
-            declared_keyword: name,
+            declared_keyword: call.name,
             labelled: !code[..span.start].trim().is_empty(),
             profile_bound: true,
             reviewed_library: true,
         })
         .ok()?;
-        Some((library, span))
+        Some(call)
     }
 
     pub(super) fn expansion_selection_action(
@@ -215,18 +242,33 @@ impl LspSession {
             .map_err(|_| INVALID)?;
         let mut edits = Vec::new();
         let mut replacements = Vec::new();
-        for (index, (library, span)) in indices.into_iter().zip(candidates) {
+        for (
+            index,
+            InlineCall {
+                library,
+                span,
+                implicit,
+                ..
+            },
+        ) in indices.into_iter().zip(candidates)
+        {
             let line = doc.lines[index].trim_end_matches('\r');
             let expansion = prepared
                 .preview_statement(index as u32 + 1)
                 .map_err(|_| INVALID)?
                 .ok_or(UNSAFE)?;
-            let source = prepared
-                .source_map()
-                .source_files
-                .get(&expansion.definition_file)
-                .ok_or(UNSAFE)?;
-            if !source.iter().map(String::as_str).eq(library.source.lines()) {
+            let reviewed = match (&expansion.definition, implicit) {
+                (StatementDefinition::File(file), false) => prepared
+                    .source_map()
+                    .source_files
+                    .get(file)
+                    .is_some_and(|lines| {
+                        lines.iter().map(String::as_str).eq(library.source.lines())
+                    }),
+                (StatementDefinition::Bundled(source), true) => *source == library.source,
+                _ => false,
+            };
+            if !reviewed {
                 return Err("The selected definition differs from the reviewed statement library.");
             }
 

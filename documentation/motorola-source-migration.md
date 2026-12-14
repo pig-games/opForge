@@ -16,7 +16,7 @@ declarations and `.statement` definitions in the same project.
 | Produce a linkable unit with supported imports and exports | `opforge --cpu 68000 --syntax mot --hunk-object routine.o routine.s` | No |
 | Build a project with legacy files | `opforge --cpu 68000 --syntax mot main.s` | No |
 | Convert a line or block in an unsaved buffer | An opForge language server quick fix or **Convert selection to opForge notation** | No |
-| Expand one imported call, a selection or a file | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
+| Expand a supported call, a selection or a file | [**Expand statement in place**](#expand-statement-in-place) in VS Code | No |
 | Find migration blockers or preview a file or directory as a unified diff | [mot_to_opforge.py](../tools/mot_to_opforge.py) | Yes, standard library only |
 | Preview imported statements and compare original and expanded binary images | [Assembler-backed diff](#verify-a-batch-from-python) | Yes, plus the Desktop language server |
 | Check the supplied fixtures at each migration step, optionally against external vasm | [check_mot_project.py](../tools/check_mot_project.py) | Yes, for this development check |
@@ -923,8 +923,32 @@ before applying its diff to a shared include.
 
 ### Expand statement in place
 
-Open the [module example](#using-the-compatibility-module) as the assembly
-root. For expansion previews add `.use compat.mot (EVEN, DCB.B)` after
+In a 680x0 file using `mot`, the editor can expand automatically imported
+`XDEF` and `CNOP` calls. No `.use`, module wrapper or local copy of `mot.i`
+is needed. Match the [workspace settings](#editor-actions) to your build.
+For ApolloDemo, use `hunk-object`, the SDK include directory and the three
+instruction aliases. Open `ApolloEndianSwap8.s`, select lines 8–9 and run
+**opForge: Expand Selected Statements in Place**. Review the diff before
+choosing **Apply**.
+
+```diff
+-    XDEF _ApolloEndianSwap8
+-    CNOP 0,4
++    .export _ApolloEndianSwap8
++    .if ((0 - $) & (4 - 1)) > 1
++        .error "CNOP padding differs with -devpac"
++    .endif
++    .fill byte, (0 - $) & (4 - 1), 0
+```
+
+Each name in an `XDEF` list gets its own case-sensitive export. Keep the
+`CNOP` check even when no padding is needed today. If earlier code changes
+size, two or more bytes of padding could differ from DevPac. This action
+uses the definition the assembler selected from the bundled library.
+A shadowing declaration cannot authorize a bundled expansion.
+
+For other helpers, open the [module example](#using-the-compatibility-module)
+as the assembly root. Add `.use compat.mot (EVEN, DCB.B)` after
 `.module main`. Match the CPU and syntax settings above and add the directory containing
 `mot.i` to `opforgeLsp.modulePaths`. With this repository as the workspace
 root, use `["support/compat"]`.
@@ -951,7 +975,7 @@ at the call site. Bare `EVEN`, `INCLUDE` and `INCBIN` without imports use the or
 notation quick fix.
 
 The preview requires a file-backed document that checks successfully
-as a root and imports the supplied library directly. Item aliases, wildcard
+as a root. For direct imports of the supplied library, item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the include, data, storage, padding and
@@ -968,7 +992,7 @@ On both editions, an inactive conditional branch skips the original
 `.endsection` cannot close an active section. When converting to explicit
 blocks, check that each selected path closes the sections it opens.
 
-Assignments, SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
+Assignments, SDK helpers, `XREF` and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded

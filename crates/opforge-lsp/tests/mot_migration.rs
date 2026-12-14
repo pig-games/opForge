@@ -980,3 +980,96 @@ fn object_project_previews_compare_the_object_in_memory() {
     client.shutdown();
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
 }
+
+#[test]
+fn automatic_exports_and_alignment_preview_real_definitions_without_a_library_file() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("routine.s");
+    fs::write(&main, "    rts\n").unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings":{"opforgeLsp":{"defaultCpu":"68080","outputFormat":"hunk-object"}}}),
+    );
+    let live = "* entry points\r\n\txDeF _First,_Second ; 🦀\r\n\tCNOP 0,4 ; keep\r\n_First:\r\n    nop\r\n_Second:\r\n    rts\r\n";
+    open(&mut client, &uri, live);
+    let request = expansion_request(&mut client, &uri, 1);
+    let export = client.request(PREVIEW, request);
+    assert_eq!(
+        export["after"], "\t.export _First\r\n\t.export _Second ; 🦀",
+        "{export}"
+    );
+    let request = expansion_request(&mut client, &uri, 2);
+    let align = client.request(PREVIEW, request);
+    let guard = "\t.if ((0 - $) & (4 - 1)) > 1\r\n\t    .error \"CNOP padding differs with -devpac\"\r\n\t.endif\r\n\t.fill byte, (0 - $) & (4 - 1), 0 ; keep";
+    assert_eq!(align["after"], guard, "{align}");
+    let selection = actions(&mut client, &uri, range(1, 0, 3, 0));
+    let mut params = selection
+        .iter()
+        .find(|action| action["kind"] == "refactor.inline")
+        .unwrap()["command"]["arguments"][0]
+        .clone();
+    params["verifyBinary"] = json!(true);
+    let preview = client.request(PREVIEW, params);
+    assert_eq!(preview["binaryComparison"]["equal"], true, "{preview}");
+    let after = apply(
+        &preview,
+        &uri,
+        1,
+        live,
+        &["xDeF _First,_Second", "CNOP 0,4"],
+    );
+    assert_eq!(preview["after"], after);
+    assert_eq!(
+        after,
+        live.replace("xDeF _First,_Second", ".export _First\r\n\t.export _Second")
+            .replace("\tCNOP 0,4 ; keep", guard)
+    );
+    assert_eq!(fs::read_to_string(main).unwrap(), "    rts\n");
+    client.shutdown();
+}
+
+#[test]
+fn automatic_expansion_declines_unsafe_or_shadowed_calls() {
+    let scratch = Scratch::new();
+    fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
+    let main = scratch.0.join("blocked.s");
+    fs::write(&main, "    rts\n").unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings":{"opforgeLsp":{"outputFormat":"hunk-object"}}}),
+    );
+    open(&mut client, &uri, "    rts\n");
+    let cases = [
+        (".module main\n.use compat.mot (XREF as XDEF)\n    XDEF _External\n    rts\n.endmodule\n", 2),
+        ("    XDEF _Missing\n    rts\n", 0),
+        ("    XDEF _A,_A\n_A:\n    rts\n", 0),
+        ("    XDEF _A\n    CNOP 1,4\n_A:\n    rts\n", 1),
+        ("    .byte 1,2\n    CNOP 0,4\n", 1),
+        ("    .if 0\n    CNOP 0,2\n    .endif\n    rts\n", 1),
+        ("    .statement CNOP byte:a \",\" byte:b\n    .byte 99\n    .endstatement\n    CNOP 0,2\n", 3),
+        ("    .macro M\n    CNOP 0,2\n    .endmacro\n    .M\n", 1),
+        (".syntax opforge\n    CNOP 0,4\n", 1),
+        ("    .cpu 6502\n    CNOP 0,4\n", 1),
+    ];
+    for (i, (text, line)) in cases.into_iter().enumerate() {
+        let version = i + 2;
+        client.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+            }),
+        );
+        for target in [json!({"line":line}), json!({"wholeFile":true})] {
+            let mut params = target;
+            params["textDocument"] = json!({"uri":uri,"version":version});
+            let result = client.request(PREVIEW, params);
+            assert!(result["disabled"]["reason"].is_string(), "{text}: {result}");
+            assert!(result.get("edit").is_none(), "{text}: {result}");
+        }
+    }
+    client.shutdown();
+}

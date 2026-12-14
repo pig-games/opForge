@@ -17,8 +17,8 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
     module: "compat.mot",
     source: include_str!("../../../../support/compat/mot.i"),
     statements: &[
-        "INCLUDE", "INCBIN", "EVEN", "CNOP", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W", "DCB.L",
-        "DS.B", "DS.W", "DS.L", "SECTION",
+        "INCLUDE", "INCBIN", "EVEN", "CNOP", "XDEF", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W",
+        "DCB.L", "DS.B", "DS.W", "DS.L", "SECTION",
     ],
 };
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";
@@ -70,7 +70,12 @@ impl FamilyModule for Motorola68000FamilyModule {
             types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
                 pass_local_variables: &["__mot_section_open"],
                 implicit_libraries: &[registry::registry::ImplicitLibrary {
-                    library: COMPAT,
+                    // Automatic previews are opt-in per spelling. Keep the
+                    // existing token conversions for data and padding.
+                    library: registry::registry::InlineLibrary {
+                        statements: &["XDEF", "CNOP"],
+                        ..COMPAT
+                    },
                     select: super::mot::implicit_statement,
                 }],
                 inline_libraries: &[COMPAT],

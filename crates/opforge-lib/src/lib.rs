@@ -554,7 +554,7 @@ pub mod asm {
         BinOutputSpec, BinRange, DependencyOutputPolicy, LabelOutputFormat, OutputFormat,
     };
     pub use ::engine::{ContinuationHead, ExecutionMode};
-    pub use ::opcore::macro_processor::StatementExpansion;
+    pub use ::opcore::macro_processor::{StatementDefinition, StatementExpansion};
 
     fn workflow_code(kind: AssemblerWorkflowErrorKind) -> &'static str {
         match kind {

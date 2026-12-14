@@ -915,7 +915,38 @@ Both directives apply to the current emission target, global or section-local.
 
 #### `.align`
 
-`.align` pads the current emission target to a boundary.
+```asm
+.align boundary
+.align boundary, fill
+.align boundary, fill, offset
+```
+
+Advance to the first address at or after the current address whose remainder
+on division by `boundary` equals `offset`. The boundary must be a positive
+power of two. The offset defaults to zero and must be in `0..boundary`
+(exclusive of the boundary). An address that already satisfies the request
+needs no padding. The assembler still checks every operand.
+
+With one operand, `.align` advances the location counter. An internal gap in a
+flat binary takes the output fill setting, and a trailing gap can disappear.
+With an explicit fill byte (0 through 255), the assembler emits initialized
+bytes, including at the end of the output. Use the one-operand form in BSS.
+Use a literal fill byte for relocatable Hunk output. The AmigaOS compiled
+module image format only records one-operand alignment constraints.
+
+```asm
+.org $1000
+.byte $11
+.align 2, 0          ; emit 00 at $1001
+.align 4, $ff, 2     ; already at $1002
+.byte $22
+.align 4, $ff, 2     ; emit FF FF FF to reach $1006
+```
+
+The example emits `11 00 22 FF FF FF` independently of `--fill`.
+Put a label on its own line **after** the directive to name the aligned
+address. When upgrading, use matching assembler and editor builds. Older
+Desktop builds could ignore extra operands on `.align`.
 
 ### 4.2 Numeric data and byte order
 

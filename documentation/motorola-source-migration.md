@@ -154,7 +154,7 @@ processing. Switching back to `.cpu 68000` makes it available again.
 | `    INCLUDE "palette.i"` | Checks the path and expands the bundled `compat.mot` statement. The child reads its own syntax header. |
 | `color: DC.B $12` | Checks the operand and emits a byte through the bundled data statement. A migration edit can still suggest `.byte`. |
 | `    SECTION gfx,DATA_C` | The shared `SECTION` statement selects Chip RAM and DATA. The section remains open after the statement returns. |
-| `    EVEN` | Passes `.fill byte, $ & 1, 0` to the shared directive handler. No source file is modified. |
+| `    EVEN` | Passes `.align 2, 0` to the shared directive handler. No source file is modified. |
 | `    DC.W $1234` | Checks for an even address and emits a word. |
 | `.section`, `.output` or `.statement` | Uses the ordinary opForge handlers. |
 
@@ -344,8 +344,8 @@ The first `EVEN` adds a zero. The second emits nothing. The three copies of
 | `INCBIN "gfx/map.bin"` | Reads the complete binary beside the invocation | Local double-quoted path. No offsets or slices. |
 | `XREF _Left,_Right` | One `.extern` per name with `allow_absolute` | Unqualified names. Requires [object output](opForge-reference-manual.md#standalone-hunk-objects). |
 | `INCLUDE "gfx/data.i"` | Searches beside the invocation first | One single- or double-quoted path. If missing locally, one unambiguous `-I` match is allowed. Indent the call and omit labels. |
-| `EVEN` | `.fill byte, $ & 1, 0` | No operands. |
-| `CNOP 0,2` or `CNOP 0,4` | Up to one zero byte to reach the boundary | Exact operands shown. Stops if two or three padding bytes would be needed. |
+| `EVEN` | `.align 2, 0` | No operands. |
+| `CNOP 0,2` or `CNOP 0,4` | Checked `.align 2, 0, 0` or `.align 4, 0, 0` | Exact operands shown. Stops if two or three padding bytes would be needed. |
 | `DC.B "text", $a0, 0` | `.byte .checked("text", $a0, 0)` | Byte expressions and printable ASCII strings. |
 | `DC.W $4e7a, $1809, 0` | `.word .checked($4e7a, $1809, 0)` | One or more 16-bit expressions, even address. |
 | `DC.L _Left+4,_Right` | `.long .checked(_Left+4, _Right)` | One or more 32-bit fields, even address. Object output preserves relocations. |
@@ -524,7 +524,7 @@ plain column-one label with an unrenamed directive, as in
 standalone scanner leaves colonless labels for review. Keep labels on
 separate lines for file and alignment statements. For example, at offset
 1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
-`.fill` would bind it to 1. The adapter rejects the call even through a
+`.align` would bind it to 1. The adapter rejects the call even through a
 wildcard import, a renamed item or a qualified name.
 
 Each call requires both an active 68000-family CPU and `mot` syntax in the
@@ -708,7 +708,7 @@ This table describes token edits available without executing statements.
 | Indented `INCLUDE "gfx/data.i"` | Local to the physical source directory. Use ASCII letters, digits, dot, underscore, hyphen and slash. No empty, `.` or `..` components, escapes, assigns or search-path fallback. Rewrites to `.include`. |
 | Indented `DC.B $12,34` or `tag: DC.B $12,34` | Unsigned decimal or dollar-hex bytes, optionally mixed with strings. Spaces or tabs may follow commas. Rewrites to `.byte`. Use ASCII identifiers and explicit colons for labels. |
 | `msg: DC.B "A,B;C * D",0,'x;*'` | Single or double quotes enclosing nonempty printable ASCII, without backslashes or embedded matching quotes. Spaces, commas, semicolons and stars inside the quotes are data. Preserves the entire operand list. |
-| Indented `EVEN` | No label or operands. Emits one zero byte at an odd address and nothing at an even address. Rewrites to `.fill byte, $ & 1, 0`. |
+| Indented `EVEN` | No label or operands. Emits one zero byte at an odd address and nothing at an even address. Rewrites to `.align 2, 0`. |
 | `MOVE.L D0,A1` or `move.w d4,a2` | Rewrite only the mnemonic to `movea.l` or `movea.w`. Use compact `Dn,An` operands and indentation or a colon label. |
 | `* Title`, `**Header` or `*****` in column one | Replace only the first star with `;`. Accept a line of stars, a double-star prefix or a star followed by horizontal whitespace and text. SDK banners starting with `*------` or `* ===` also qualify. Leave origin-like `* =` and `*=` forms for review. |
 | Blank lines, standalone colon labels and semicolon comments | Preserved. Directive names are case insensitive. |
@@ -723,7 +723,10 @@ also describes column-one labels, operand whitespace and the different meanings 
 `*`. The prototype rejects column-one legacy directives, ambiguous label forms,
 indented star comments and unquoted stars in legacy data. It does not reinterpret existing opForge expressions.
 
-The alignment rule uses explicit zero emission. With `--fill ab`, opForge's `.align 2`
+Use a matching assembler, language server, scanner and `mot.i`. Older Desktop
+builds could ignore the fill and offset operands. The
+[explicit fill](opForge-reference-manual.md#align) in `.align 2, 0` emits the
+zero byte even at the end of a binary. With `--fill ab`, opForge's `.align 2`
 leaves an internal gap filled with `ab` and omits trailing padding from a raw binary.
 The pinned vasm emits `00` in both positions. At offset 1, `mark: EVEN` places
 `mark` at 2 in vasm while a label on the replacement would bind at 1. Put a label on
@@ -905,7 +908,7 @@ source in place.
 -        INCLUDE "palette.i"
 +; Graphics data
 +        .byte "Hello",0
-+        .fill byte, $ & 1, 0
++        .align 2, 0
 +        .include "palette.i"
 ```
 
@@ -940,7 +943,7 @@ choosing **Apply**.
 +    .if ((0 - $) & (4 - 1)) > 1
 +        .error "CNOP padding differs with -devpac"
 +    .endif
-+    .fill byte, (0 - $) & (4 - 1), 0
++    .align 4, 0, 0
 ```
 
 Each name in an `XDEF` list gets its own case-sensitive export. Keep the
@@ -986,8 +989,8 @@ root, use `["support/compat"]`.
    applying it. Saving, changing the syntax header and removing the import
    are separate decisions.
 
-The expansion of `EVEN` keeps `$ & 1` as an expression. If earlier code
-changes size later, the padding still follows the current address. For an imported
+The expansion of `EVEN` uses `.align 2, 0`. The padding follows the current
+address if earlier code changes size. For an imported
 `INCLUDE "palette.i"`, the preview writes `.include "palette.i"` directly
 at the call site. A safe token-only notation fix can also appear alongside
 the expansion action. Angle-bracket SDK search is handled by the adapter

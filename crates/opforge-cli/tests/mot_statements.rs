@@ -569,3 +569,17 @@ fn export_aliases_do_not_bypass_the_profile_or_identifier_checks() {
         assert!(object(imports, call).is_err(), "{imports} {call}");
     }
 }
+
+#[test]
+fn align_distinguishes_explicit_bytes_from_output_gaps() {
+    let (bytes, labels) = build(
+        "opforge",
+        "",
+        " .align 4\n .byte $55\n .align 4, $ee, 3",
+        "",
+    )
+    .unwrap();
+    // The test driver sets --fill ab. Only the first alignment leaves a gap.
+    assert_eq!(bytes, [1, 0xab, 0xab, 0xab, 0x55, 0xee, 0xee, 2]);
+    assert!(labels.contains("main.after = $0007"), "{labels}");
+}

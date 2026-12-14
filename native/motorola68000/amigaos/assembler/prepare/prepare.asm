@@ -267,7 +267,7 @@ ordinaryLoopDirective
 	cmp.w package.Header.OrgDirective(a2), d7
 	beq.w scalar
 	cmp.w package.Header.AlignDirective(a2), d7
-	beq.w oneScalar
+	beq.w alignment
 	cmp.w package.Header.DsDirective(a2), d7
 	beq.w oneScalar
 	cmp.w package.Header.ResDirective(a2), d7
@@ -394,6 +394,30 @@ matchScalar
 	bne.w oneScalar
 	jsr expression.compileValueUnfolded
 	bra.w oneScalarReady
+alignment
+	; Only the explicit fill byte contributes authored payload to a Hunk.
+	tst.b -1(a0)
+	bne.w bad
+	move.l a3, d2
+	bsr.w compile
+	bne.w bad
+	cmpa.l a1, a0
+	beq.w complete
+	bsr.w alignmentComma
+	bne.w bad
+	jsr expression.isLiteral
+	bne.w alignmentFill
+	move.l a0, -(sp)
+	movea.l d2, a0
+	move.b #source.FILL_LITERAL_QUALIFIER, -1(a0)
+	movea.l (sp)+, a0
+alignmentFill
+	bsr.w compile
+	bne.w bad
+	cmpa.l a1, a0
+	beq.w complete
+	bsr.w alignmentComma
+	bne.w bad
 oneScalar
 	bsr.w compile
 oneScalarReady
@@ -860,6 +884,19 @@ done
 	movem.l (sp)+, d1-d2/a4
 	rts
 	.bend  ; observeScalar
+
+; Check and copy one comma with the bounds and register contract of copy.
+alignmentComma	.block
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #loop_abi.PRVM_TOKEN_KIND_COMMA, (a0)
+	bne.w bad
+	moveq #1, d6
+	bra.w copy
+bad
+	moveq #1, d0
+	rts
+	.bend  ; alignmentComma
 
 ; Copy D6 bounded input bytes; advances A0/A3, clobbers D0/D6. CCR=status.
 copy	.block

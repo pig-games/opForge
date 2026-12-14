@@ -6,7 +6,7 @@ const { previewStatementExpansion } = require("../out/statementExpansion");
 const textDocument = { uri: "file:///main.s", version: 3 };
 const request = { textDocument, line: 2 };
 const range = { start: { line: 2, character: 1 }, end: { line: 2, character: 5 } };
-const newText = ".fill byte, $ & 1, 0";
+const newText = ".align 2, 0";
 const preview = {
   before: " EVEN ; 🦀",
   after: " " + newText + " ; 🦀",

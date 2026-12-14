@@ -24,6 +24,11 @@ and does not select a CPU or source syntax.
 - Both editions discover modules with all four extensions. Avoid giving two
   files the same module name, even if they have different extensions.
 
+Both editions support [explicit alignment padding](documentation/opForge-reference-manual.md#align).
+Use `.align 2, 0` to emit a zero byte at an odd address, or `.align 4, $ff, 2`
+to fill with `FF` until the address is two bytes past a multiple of four.
+The one-operand form keeps its existing gap behaviour.
+
 For a mixed source build on AmigaOS, use `--syntax mot` with a 68000-family
 CPU and put [`mot.i`](support/compat/mot.i) beside the entry file or in a
 module directory selected by `-M`. The [native subset](documentation/motorola-source-migration.md#native-subset)

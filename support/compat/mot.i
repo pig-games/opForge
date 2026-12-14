@@ -184,7 +184,7 @@
     .endstatement
 
     .statement EVEN
-        .fill byte, $ & 1, 0
+        .align 2, 0
     .endstatement
 
     .statement DCB.B word:count "," byte:value
@@ -196,7 +196,7 @@
         .if ((.offset - $) & (.boundary - 1)) > 1
             .error "CNOP padding differs with -devpac"
         .endif
-        .fill byte, (.offset - $) & (.boundary - 1), 0
+        .align .boundary, 0, .offset
     .endstatement
 
     .statement DC.B List<expr>:values

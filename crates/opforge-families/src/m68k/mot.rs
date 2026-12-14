@@ -497,7 +497,7 @@ mod tests {
         }
         let even = scan("    Even ; pad").unwrap().unwrap();
         assert!(matches!(even.handling, SourceHandling::AsWritten));
-        assert_eq!(even.replacement, ".fill byte, $ & 1, 0");
+        assert_eq!(even.replacement, ".align 2, 0");
     }
 
     #[test]

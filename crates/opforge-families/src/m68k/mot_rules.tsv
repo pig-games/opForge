@@ -11,7 +11,7 @@ dcb.w	-	DCB.W requires checked compat.mot data: count 1..65535 and optional unsi
 dcb.l	-	DCB.L requires checked compat.mot data: count 1..65535 and optional unsigned value; word/long data requires an even address
 dc.w	-	DC.W requires checked word values and an even address. Check -devpac alignment
 dc.l	-	DC.L requires checked long values and an even address. Check -devpac alignment
-even	.fill byte, $ & 1, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
+even	.align 2, 0	EVEN requires no operands or label. A label may bind on the other side of the padding
 cnop	-	CNOP requires no label and 0,2 or 0,4. Padding of two or more bytes differs with -devpac
 section	-	SECTION requires name,CODE|DATA|BSS with optional _C or _F and a checked compat.mot statement. Review section boundaries and memory before migration
 chip	-	SECTION and Chip memory semantics require manual migration

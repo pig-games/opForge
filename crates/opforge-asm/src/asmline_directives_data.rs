@@ -203,48 +203,72 @@ impl<'a> AsmLine<'a> {
                 )
             }
         };
-        let val = match self.eval_expr_for_non_negative_directive(expr, ".align boundary") {
-            Ok(value) => value,
-            Err(err) => {
-                return self.failure_at_span(
-                    LineStatus::Error,
-                    ast_eval_error_kind_to_asm(err.error.kind()),
-                    err.error.message(),
-                    None,
-                    err.span,
-                )
-            }
-        };
-        let align = val;
-        if align == 0 {
-            return self.failure(
-                LineStatus::Error,
-                AsmErrorKind::Directive,
-                "Alignment must be greater than zero",
-                None,
-            );
-        }
-        if !align.is_power_of_two() {
-            return self.failure(
-                LineStatus::Error,
-                AsmErrorKind::Directive,
-                "Alignment must be a power of two",
-                None,
-            );
-        }
-        let addr = self.start_addr;
-        let pad = (align - (addr % align)) % align;
-        if let Err(err) = self.validate_program_span(pad, ".align", expr_span(expr)) {
-            return self.failure_at_span(
+        match self.align_data(expr, &operands[1..]) {
+            Ok(status) => status,
+            Err(err) => self.failure_at_span(
                 LineStatus::Error,
                 ast_eval_error_kind_to_asm(err.error.kind()),
                 err.error.message(),
                 None,
                 err.span,
-            );
+            ),
         }
-        self.aux_value = pad;
-        LineStatus::DirDs
+    }
+
+    fn align_data(&mut self, expr: &Expr, options: &[Expr]) -> Result<LineStatus, AstEvalError> {
+        if let Some(extra) = options.get(2) {
+            return Err(AstEvalError::directive(
+                "Expected .align boundary[, fill[, offset]]",
+                expr_span(extra),
+            ));
+        }
+        let boundary = self.eval_expr_for_non_negative_directive(expr, ".align boundary")?;
+        if boundary == 0 {
+            return Err(AstEvalError::directive(
+                "Alignment must be greater than zero",
+                expr_span(expr),
+            ));
+        }
+        if !boundary.is_power_of_two() {
+            return Err(AstEvalError::directive(
+                "Alignment must be a power of two",
+                expr_span(expr),
+            ));
+        }
+        let offset = if let Some(target) = options.get(1) {
+            let value = self.eval_expr_for_non_negative_directive(target, ".align offset")?;
+            if value >= boundary {
+                return Err(AstEvalError::directive(
+                    ".align offset must be less than the boundary",
+                    expr_span(target),
+                ));
+            }
+            value
+        } else {
+            0
+        };
+        // Modulo a power of two, including a target earlier in the next period.
+        let pad = offset.wrapping_sub(self.start_addr) & (boundary - 1);
+        self.validate_program_span(pad, ".align", expr_span(expr))?;
+        let Some(fill) = options.first() else {
+            self.aux_value = pad;
+            return Ok(LineStatus::DirDs);
+        };
+        if !self.section_kind_allows_data() {
+            return Err(AstEvalError::directive(
+                ".align with fill is not allowed in kind=bss section",
+                expr_span(fill),
+            ));
+        }
+        let value = self.eval_expr_for_non_negative_directive(fill, ".align fill")?;
+        let byte = u8::try_from(value).map_err(|_| {
+            AstEvalError::directive(".align fill must fit in one byte", expr_span(fill))
+        })?;
+        if !Self::expr_is_relocation_free_literal(fill) {
+            self.mark_current_section_not_relocation_free();
+        }
+        self.bytes.resize(self.bytes.len() + pad as usize, byte);
+        Ok(LineStatus::Ok)
     }
 
     pub fn const_var_set_directive_ast(

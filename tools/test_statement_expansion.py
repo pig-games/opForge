@@ -9,10 +9,10 @@ class ExpansionTests(unittest.TestCase):
     def proposal(self):
         source = '; 🦀\r\n EVEN'
         target = {'uri': 'file:///main.s', 'version': 1}
-        return source, {'before': source, 'after': '; 🦀\r\n .fill byte, $ & 1, 0',
+        return source, {'before': source, 'after': '; 🦀\r\n .align 2, 0',
             'edit': {'documentChanges': [{'textDocument': target, 'edits': [{
                 'range': {'start': {'line': 1, 'character': 1}, 'end': {'line': 1, 'character': 5}},
-                'newText': '.fill byte, $ & 1, 0'}]}]}}
+                'newText': '.align 2, 0'}]}]}}
 
     def test_checked_edits_preserve_crlf_unicode_and_missing_final_newline(self):
         source, proposal = self.proposal()
@@ -46,7 +46,7 @@ class ExpansionTests(unittest.TestCase):
             path.write_bytes(before)
             after = expand_file(path, server, [root], verify_binary=True)
             self.assertEqual(path.read_bytes(), before)
-            self.assertEqual(after, before.replace(b'EVEN', b'.fill byte, $ & 1, 0').replace(b'DCB.B 2,7', b'.fill byte, 2, 7'))
+            self.assertEqual(after, before.replace(b'EVEN', b'.align 2, 0').replace(b'DCB.B 2,7', b'.fill byte, 2, 7'))
 
 
 if __name__ == '__main__':

@@ -40,9 +40,9 @@ eof
 	cmpi.l #2, (a1)
 	bne.w good
 	; Synced with support/compat/mot.i by the source profile test.
-	cmpi.l #$cbeeb341, 4(a1)
+	cmpi.l #$40c189c5, 4(a1)
 	bne.w bad
-	cmpi.l #$33f81327, 8(a1)
+	cmpi.l #$9686e124, 8(a1)
 	bne.w bad
 good
 	moveq #0, d0

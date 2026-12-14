@@ -616,3 +616,70 @@ fn native_profile_host_assembles() {
     )
     .unwrap();
 }
+
+fn filled_alignment_cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for cpu in ["6502", "68020"] {
+        for (name, body, expected) in [
+            (
+                "offset",
+                concat!(
+                    ".byte 1\n.align 4,$a0+5,2\n.byte 2\n.align 4,$bb,2\n",
+                    "after: .byte after\n.align 4,$ff\n.align 4,0",
+                ),
+                Some(vec![1, 0xa5, 2, 0xbb, 0xbb, 0xbb, 6, 0xff]),
+            ),
+            (
+                "leading",
+                ".align 8, $ff, 2\n.byte 3\n.align 4, 0",
+                Some(vec![255, 255, 3, 0]),
+            ),
+            (
+                "large",
+                ".byte 1\n.align 256, $ff",
+                Some([vec![1], vec![255; 255]].concat()),
+            ),
+            ("fill", ".align 4, 256", None),
+            ("negative", ".align 4, -1", None),
+            ("offset-range", ".align 4, 0, 4", None),
+            ("negative-offset", ".align 4, 0, -1", None),
+            ("extra", ".align 4, 0, 0, 0", None),
+            (
+                "bss",
+                ".section storage,kind=bss\n.align 4,0\n.endsection",
+                None,
+            ),
+        ] {
+            cases.push(Case {
+                name: format!("align-{cpu}-{name}"),
+                cpu: cpu.into(),
+                files: vec![(
+                    "entry.asm",
+                    format!(".module app\n.cpu {cpu}\n{body}\n.endmodule\n"),
+                )],
+                expected,
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn filled_alignment_desktop() {
+    for case in filled_alignment_cases() {
+        let output = super::native_active_includes::oracle_result(&scratch().0, &case.files);
+        assert_eq!(
+            output.as_ref().ok(),
+            case.expected.as_ref(),
+            "{}: {output:?}",
+            case.name
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn filled_alignment_fs_uae() {
+    let (root, image) = profile_guest_image();
+    run_source_language_batch(&root, &image, &filled_alignment_cases(), 24);
+}

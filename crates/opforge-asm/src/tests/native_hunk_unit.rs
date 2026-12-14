@@ -28,6 +28,11 @@ fn cases() -> Vec<Case> {
     }
     let mut cases = vec![
         probe(
+            "filled-align",
+            ".cpu 68020\n .byte $12\n .align 4,$a5,3\n .byte $34\n .align 8,$fe\n",
+            Some(unit(&[2, 0x12a5a534, 0xfefefefe])),
+        ),
+        probe(
             "explicit",
             ".cpu 68020\n.export _Answer\n nop\n_Answer: moveq #42,d0\n rts\n",
             Some(unit(&[
@@ -144,6 +149,8 @@ fn cases() -> Vec<Case> {
         ("import-fill", ".extern _Vec\n .fill byte, _Vec+2, 0"),
         ("import-reserve", ".extern _Vec\n .res byte, _Vec+2"),
         ("import-align", ".extern _Vec\n .align _Vec+4"),
+        ("import-pad", ".extern _Vec\n .align 4, _Vec"),
+        ("import-offset", ".extern _Vec\n .align 4, 0, _Vec"),
         ("import-count", ".extern _Vec\n .for _Vec+1\n nop\n .endfor"),
         (
             "import-while",

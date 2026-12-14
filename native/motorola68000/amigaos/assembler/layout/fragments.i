@@ -29,6 +29,110 @@ done
 	rts
 	.bend  ; reserveSectionBytes
 
+; A0/A1=bounded scalar,A2=Context. Advance A0, D1=unsigned value.
+; D0/CCR=status. Clobbers D2/D4. Growing sections need stable geometry.
+alignmentScalar	.block
+	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
+	bne.w ordinary
+	move.l a0, -(sp)
+	jsr hunkrefs.geometryExpression
+	movea.l (sp)+, a0
+	bne.w bad
+	jsr expr.evaluateWithObservations
+	bne.w bad
+	tst.l d4
+	bne.w bad
+	bra.w check
+ordinary
+	bsr.w layoutScalar
+	bne.w bad
+check
+	tst.l d2
+	bne.w bad
+	tst.l pkg.Context.High(a2)
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; alignmentScalar
+
+; A0/A1=fill and optional offset,A2=Context,D6=boundary mask,D7=qualifier.
+; D0/CCR=status. Statement owns D1-D7/A0-A6. Explicit bytes include tail padding.
+filledAlignment	.block
+	; Compiled module images only represent unfilled alignment constraints.
+	movea.l Session+session.State.Frame, a4
+	tst.l Frame.Aligned(a4)
+	bne.w bad
+	cmpi.w #sections.KIND_BSS, SectionState+sections.State.ActiveKind
+	beq.w bad
+	tst.w pkg.Context.Relocatable(a2)
+	beq.w fill
+	tst.w SectionState+sections.State.HunkSelected
+	beq.w fill
+	cmpi.w #source.FILL_LITERAL_QUALIFIER, d7
+	bne.w bad
+fill
+	bsr.w operand
+	bne.w bad
+	cmpi.l #255, d1
+	bhi.w bad
+	move.l d1, d5
+	moveq #0, d1
+	cmpa.l a1, a0
+	beq.w pad
+	bsr.w operand
+	bne.w bad
+	cmpa.l a1, a0
+	bne.w bad
+	cmp.l d6, d1
+	bhi.w bad
+pad
+	sub.l pkg.Context.Pc(a2), d1
+	and.l d1, d6
+	beq.w good
+	move.l d6, d0
+	suba.l a0, a0
+	tst.b d5
+	beq.w emitBytes
+	cmpi.w #1, pkg.Context.Pass(a2)
+	beq.w emitBytes
+	; Bound temporary storage even for large page boundaries.
+	suba.w #64, sp
+	movea.l sp, a0
+	moveq #63, d1
+initialize
+	move.b d5, (a0)+
+	dbra d1, initialize
+next
+	movea.l sp, a0
+	moveq #64, d0
+	cmp.l d0, d6
+	bhs.w emit
+	move.l d6, d0
+emit
+	sub.l d0, d6
+	bsr.w emitBytes
+	bne.w restore
+	tst.l d6
+	bne.w next
+restore
+	adda.w #64, sp
+	rts
+good
+	moveq #0, d0
+	rts
+operand
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #dataabi.PRVM_TOKEN_KIND_COMMA, (a0)+
+	beq.w alignmentScalar
+bad
+	moveq #1, d0
+	rts
+	.bend  ; filledAlignment
+
 ; D0=padding,D1=alignment,A2=Context. D0/CCR=status; others preserved.
 ; Alignment consumers receive the constraint even when the original PC already
 ; satisfies it. Its original padding advances assembly but is not payload/extent

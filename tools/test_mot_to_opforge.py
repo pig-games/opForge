@@ -64,7 +64,7 @@ class ConverterTests(unittest.TestCase):
     def test_strings_and_explicit_padding_preserve_text(self):
         source = b'msg: DC.B "abc","A,B;C * D",0,\'x;*\',",",$ff ; *\r\n\tEVEN ; pad\r\n'
         result = self.convert(source)
-        expected = b'.syntax opforge\r\n' + source.replace(b'DC.B', b'.byte').replace(b'EVEN', b'.fill byte, $ & 1, 0')
+        expected = b'.syntax opforge\r\n' + source.replace(b'DC.B', b'.byte').replace(b'EVEN', b'.align 2, 0')
         self.assertEqual(result, expected)
         self.assertEqual(self.convert(result), result)
 

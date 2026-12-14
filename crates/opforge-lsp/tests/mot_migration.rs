@@ -283,7 +283,7 @@ fn quoted_data_and_padding_are_grouped_without_touching_legacy_neighbors() {
         text.replacen('*', ";", 1)
             .replace("\n*", "\n;")
             .replacen("DC.B", ".byte", 1)
-            .replacen("EVEN", ".fill byte, $ & 1, 0", 1)
+            .replacen("EVEN", ".align 2, 0", 1)
     );
     let bytes = assemble(&main);
     assert_eq!(bytes, b"A,B;C * D\x00x;*,\xff\x00\x01\x02Z\x00");
@@ -456,11 +456,11 @@ fn preview_live_statement_calls_and_reassemble_edits() {
     );
     let request = expansion_request(&mut client, &uri, 3);
     let preview = client.request(PREVIEW, request);
-    assert_eq!(preview["after"], " .fill byte, $ & 1, 0 ; 🦀", "{preview}");
+    assert_eq!(preview["after"], " .align 2, 0 ; 🦀", "{preview}");
     let result = apply(&preview, &uri, 8, &edited, &["PAD"]);
     assert_eq!(
         result,
-        live.replace(" PAD ;", " .fill byte, $ & 1, 0 ;")
+        live.replace(" PAD ;", " .align 2, 0 ;")
             .replace("DCB.B 3,$7f", ".fill byte, 3, $7f")
     );
     assert_eq!(fs::read_to_string(&main).unwrap(), original);
@@ -625,7 +625,7 @@ fn preview_with_workspace_module_path_and_source_output_writes_nothing() {
         response["after"]
             .as_str()
             .unwrap_or_default()
-            .contains(" .fill byte, $ & 1, 0"),
+            .contains(" .align 2, 0"),
         "{response}"
     );
     assert_eq!(
@@ -658,7 +658,7 @@ fn multiline_preview_preserves_guards_indentation_and_comments() {
             "DC.W $4e7a,$1809, 3,4,5,6,7,8,9,10",
             ".word .checked($4e7a, $1809, 3, 4, 5, 6, 7, 8, 9, 10)",
         ),
-        ("CNOP 0,4", ".fill byte, (0 - $) & (4 - 1), 0"),
+        ("CNOP 0,4", ".align 4, 0, 0"),
     ]
     .into_iter()
     .enumerate()
@@ -977,7 +977,7 @@ fn object_project_previews_compare_the_object_in_memory() {
     assert!(preview["binaryComparison"]["bytes"].as_u64().unwrap() > 4);
     assert_eq!(
         preview["after"],
-        original.replace("    EVEN", "    .fill byte, $ & 1, 0")
+        original.replace("    EVEN", "    .align 2, 0")
     );
     client.shutdown();
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
@@ -1004,7 +1004,7 @@ fn automatic_exports_and_alignment_preview_real_definitions_without_a_library_fi
     );
     let request = expansion_request(&mut client, &uri, 2);
     let align = client.request(PREVIEW, request);
-    let guard = "\t.if ((0 - $) & (4 - 1)) > 1\r\n\t    .error \"CNOP padding differs with -devpac\"\r\n\t.endif\r\n\t.fill byte, (0 - $) & (4 - 1), 0 ; keep";
+    let guard = "\t.if ((0 - $) & (4 - 1)) > 1\r\n\t    .error \"CNOP padding differs with -devpac\"\r\n\t.endif\r\n\t.align 4, 0, 0 ; keep";
     assert_eq!(align["after"], guard, "{align}");
     let selection = actions(&mut client, &uri, range(1, 0, 3, 0));
     let mut params = selection

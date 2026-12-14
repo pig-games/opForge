@@ -2290,6 +2290,8 @@ directive
 	.ASSEMBLY_FAILURE_STAGE FailureName, d0
 	cmp.w pkg.Header.FillDirective(a3), d0
 	beq.w fillDirective
+	cmp.w pkg.Header.AlignDirective(a3), d0
+	beq.w align
 	cmpi.w #source.CHECKED_DATA_QUALIFIER, d1
 	beq.w fixedWidthDirective
 	tst.l d1
@@ -2300,8 +2302,6 @@ directive
 	beq.w warningDirective
 	cmp.w pkg.Header.CpuDirective(a3), d0
 	beq.w cpu
-	cmp.w pkg.Header.AlignDirective(a3), d0
-	beq.w align
 	cmpi.w #session.GROWING_SECTION, Session+session.State.Growing
 	beq.w fixedWidthDirective
 	cmp.w pkg.Header.OrgDirective(a3), d0
@@ -2473,6 +2473,11 @@ end
 	moveq #2, d0
 	bra.w done
 align
+	move.w d1, d7
+	beq.w alignmentHead
+	cmpi.w #source.FILL_LITERAL_QUALIFIER, d7
+	bne.w bad
+alignmentHead
 	; An image consumer must own the alignment constraint, never frozen padding.
 	movea.l Session+session.State.Frame, a6
 	tst.l Frame.Aligned(a6)
@@ -2493,26 +2498,8 @@ alignmentOwned
 	jsr hunkrefs.sectionBase
 	bne.w bad
 	move.l d1, d5
-	move.l a0, -(sp)
-	jsr hunkrefs.geometryExpression
-	movea.l (sp)+, a0
-	bne.w bad
-	jsr expr.evaluateWithObservations
-	bne.w bad
-	tst.l d4
-	bne.w bad
-	bra.w alignmentValue
 evaluateAlignment
-	bsr.w layoutScalar
-alignmentValue
-	movea.l a6, a2
-	tst.l d0
-	bne.w bad
-	tst.l d2
-	bne.w bad
-	tst.l pkg.Context.High(a2)
-	bne.w bad
-	cmpa.l a1, a0
+	bsr.w alignmentScalar
 	bne.w bad
 	tst.l d1
 	ble.w bad
@@ -2523,6 +2510,13 @@ alignmentValue
 	bne.w bad
 	move.l d5, d0
 	and.l d6, d0
+	bne.w bad
+	cmpa.l a1, a0
+	beq.w gapAlignment
+	bsr.w filledAlignment
+	bra.w done
+gapAlignment
+	tst.w d7
 	bne.w bad
 	move.l pkg.Context.Pc(a2), d3
 	move.l d3, d0

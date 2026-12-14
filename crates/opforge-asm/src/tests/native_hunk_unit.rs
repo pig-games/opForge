@@ -261,14 +261,17 @@ _V EQU -78
         "kind=data",
         "kind=data,memory=chip\n .byte $42\n.endsection\n.section gfx,kind=data",
     );
-    // No implicit switch in the inactive arm. The returning include
-    // leaves gfx active, and reopening text appends to its prior bytes.
+    // Neither the legacy switch nor an explicit close or expanded switch
+    // in the inactive arm can change text. The include leaves gfx active,
+    // and reopening text appends to its prior bytes.
     let switches = r#".syntax mot
 .cpu 68020
  SECTION text,CODE
  nop
  IF 0
  SECTION unused,BSS
+.endsection
+.section unused,kind=bss,memory=any,autoclose
  ENDC
  DS.W 1
  INCLUDE "child.i"

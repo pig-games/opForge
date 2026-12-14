@@ -4337,6 +4337,9 @@ mod native_compact_reservation;
 #[cfg(test)]
 #[path = "tests/native_composed_include_binding.rs"]
 mod native_composed_include_binding;
+#[cfg(test)]
+#[path = "tests/native_conditional_sections.rs"]
+mod native_conditional_sections;
 #[path = "tests/native_data_narrowing.rs"]
 mod native_data_narrowing;
 #[path = "tests/native_devpac.rs"]

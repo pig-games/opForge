@@ -190,8 +190,12 @@ the alignment checks by declaring the same module ID.
 The module owns caller-relative includes, the section kind and memory
 mappings, padding calculations, address checks, data emission, field offsets
 and selected instruction translations. The assembler keeps the active section
-and its closing policy together. This gives explicit closes, include returns
-and module boundaries one consistent view of the current section.
+and its closing policy together. The final close belongs to the module or
+root source. A reader that closed at every physical EOF would interrupt a
+section selected in an include. [Desktop](../crates/opforge-asm/src/asmline_directives_layout.rs)
+and [AmigaOS](../native/motorola68000/amigaos/assembler/prepare/sections.asm)
+both check the active section’s `autoclose` flag at the boundary. The
+family adapter needs no symbol lookup or synthetic source line.
 The family adapter checks spelling, operand ranges, labels and bindings.
 The [shared template processor](../crates/opforge-core/src/macro_processor.rs)
 supplies invocation-local identifiers and iteration over unevaluated names.
@@ -621,16 +625,37 @@ the previous one. The final section closes at the end of the module or
 root source. Returning from an include restores the caller's syntax and
 leaves the selected section active. Reopening a section appends to it.
 
-Use `.endsection` to close a section early, including before placement or
-switching to a dotted `.section`. Dotted sections still require their own
-`.endsection`, even in a Motorola file. This Desktop example writes
-`01 02 4e 71`.
+**Do not mix Motorola `SECTION` with manual `.endsection` directives.**
+This combination is unsupported, even if a particular build assembles
+without a diagnostic. The rule applies across includes and statement
+expansions. Changing a file's syntax header does not close an open section.
+
+For automatic switching, let the next `SECTION` or the module boundary
+close the current section. This example writes a relocatable Hunk object.
 
 ```asm
-.region ram,0,$ff
+.syntax mot
+.cpu 68020
     SECTION gfx,DATA_C
     DC.B 1,2
     SECTION text,CODE_F
+    nop
+.output "example.o",format=hunk-object,sections=gfx,text
+```
+
+For explicit placement, convert the related section boundaries together.
+Pair each ordinary `.section` with its own `.endsection` before using
+`.place` or `.pack`. You can still use Motorola data statements inside
+those blocks. This example writes `01 02 4e 71`.
+
+```asm
+.syntax mot
+.cpu 68020
+.region ram,0,$ff
+.section gfx,kind=data
+    DC.B 1,2
+.endsection
+.section text,kind=code
     nop
 .endsection
 .place gfx in ram
@@ -885,12 +910,14 @@ imports and qualified calls are supported. Inactive calls, unsupported labels, i
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the include, data, storage, padding and
 `SECTION` helpers. Expanding `SECTION` keeps `autoclose` so the next
-Motorola call can still switch sections. Before changing the file to
-`.syntax opforge`, remove `autoclose` and insert explicit `.endsection`
-directives at the actual boundaries, including any in other files.
-Keep conditional switches as Motorola calls if their guards can change.
-Desktop processes dotted `.section` and `.endsection` as scope boundaries
-even in an inactive branch. An inactive Motorola call never expands.
+Motorola call can still switch sections. Treat this expansion as an
+automatic switch. Do not add a manual `.endsection` to it. When migrating
+to explicit blocks, convert all related switches, remove `autoclose` and
+insert matching `.endsection` directives, including any in other files.
+On both editions, an inactive conditional branch skips the original
+`SECTION` call and its expanded `.section` form alike. A skipped
+`.endsection` cannot close an active section. When converting to explicit
+blocks, check that each selected path closes the sections it opens.
 
 The SDK helpers, `XDEF`, `XREF` and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
@@ -993,7 +1020,7 @@ produces a diagnostic at the physical source line.
 | `STRUCTURE`, `STRUCT`, `LABEL`, `APTR`, `BYTE`, `UBYTE`, `WORD`, `UWORD`, `LONG`, `ULONG` | The shared statements calculate field offsets with `SOFFSET`. Use literal offsets or simple names. |
 | `ENUM`, `EITEM`, `BITDEF` | Use an optional nonnegative base for `ENUM` and a bit index from 0 to 31 for `BITDEF`. |
 | `EQU`, `SET`, `IF`, `IFEQ`, `IFNE`, `ELSE`, `ENDC`, `ENDIF`, `REPT`, `ENDR` | Use compact scalar expressions and balance groups in the same file. Keep CPU changes outside repetitions. |
-| `SECTION name,CODE`, `DATA` or `BSS` | Switch on the next active `SECTION` or close at module end. For [object output](#named-sections-on-amigaos), append `_C` for chip or `_F` for fast memory. For a placed binary use `.place` and omit memory suffixes. |
+| `SECTION name,CODE`, `DATA` or `BSS` | Switch on the next active `SECTION` or close at module end. For [object output](#named-sections-on-amigaos), append `_C` for chip or `_F` for fast memory. For a placed binary use [explicit section blocks](#explicit-section-placement). |
 | `IFD`, `IFND` | Test an earlier active declaration at module level with its original spelling. Use `.ifdef` or `.ifndef` for preprocessor defines. |
 | `IFC`, `IFNC` | Compare two simple quoted ASCII strings. |
 | `XDEF _First,_Next` | Export exact module-level label names in selected object sections. Keep commas tight. |

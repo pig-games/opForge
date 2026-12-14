@@ -2980,7 +2980,7 @@ impl<'a> AsmLine<'a> {
                         }
                     }
                     if let Some(name) = mnemonic.as_deref() {
-                        if is_scope_directive(name) {
+                        if runs_in_inactive_branch(name) {
                             return self.process_directive_ast(name, &operands);
                         }
                     }
@@ -4576,7 +4576,9 @@ fn directive_handles_label_lifecycle(mnemonic: &str) -> bool {
     )
 }
 
-fn is_scope_directive(mnemonic: &str) -> bool {
+// Retain the enclosing source scopes while skipping. Section boundaries
+// change the emission target and belong only to the selected branch.
+fn runs_in_inactive_branch(mnemonic: &str) -> bool {
     matches!(
         mnemonic.to_ascii_uppercase().as_str(),
         ".BLOCK"
@@ -4589,8 +4591,6 @@ fn is_scope_directive(mnemonic: &str) -> bool {
             | ".ENDMODULE"
             | ".META"
             | ".ENDMETA"
-            | ".SECTION"
-            | ".ENDSECTION"
     )
 }
 

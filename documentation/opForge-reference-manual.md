@@ -545,11 +545,15 @@ comma. For example, `SECTION gfx,DATA_C` expands to
 requires an active source adapter or its checked statement expansion.
 A Motorola `SECTION` closes the previous Motorola
 section. The last one closes at module end or root EOF. An include can
-switch the active section. An inactive branch cannot. Close explicitly
-with `.endsection` before `.place`, `.pack` or a dotted `.section`.
-Ordinary `.section` blocks always require `.endsection`. `DS.B/W/L`
-reserves uninitialized space in BSS and writes zeros elsewhere. `DCB`
-always initializes data. See the [Motorola migration guide](motorola-source-migration.md#explicit-section-placement)
+switch the active section. An inactive branch cannot.
+**Mixing Motorola `SECTION` and manual `.endsection` is unsupported.**
+This includes switches expanded with `autoclose`. A successful assembly
+does not guarantee correct placement for mixed boundaries. If you need
+explicit closes, use matching `.section` and `.endsection` blocks throughout
+the sequence and in any included files.
+
+`DS.B/W/L` reserves uninitialized space in BSS and writes zeros elsewhere.
+`DCB` always initializes data. See the [Motorola migration guide](motorola-source-migration.md#explicit-section-placement)
 for the accepted operands and limits.
 
 #### `.cpu`
@@ -2711,6 +2715,11 @@ The main rules are:
   enclosing namespaces do not prefix section names. Both editions
   support these dotted names. Grammar keywords remain bare (`kind=data`, not
   `kind=left.data`).
+- Only the selected conditional branch can open or close a section. A skipped
+  `.section` does not declare a name or set its attributes. A skipped
+  `.endsection` leaves the current emission target unchanged. This also applies
+  inside a statement, macro or segment. Match each active opening with an
+  active close on every path through the source.
 - `.section` supports `kind=code|data|bss`, `align=<n>`, `region=<name>`, and
   `memory=any|chip|fast|slow`.
 

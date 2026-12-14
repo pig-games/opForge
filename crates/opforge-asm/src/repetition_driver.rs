@@ -355,15 +355,16 @@ fn execute_lines_with_base<C: RepetitionPass>(
                 continue;
             }
 
-            let call_len = match asm_line.active_invocation_len(&lines[idx..end_idx_exclusive]) {
-                Ok(len) => len,
-                Err(message) if !asm_line.cond_stack.skipping() => {
-                    emit_source_error(ctx, asm_line, line_num, src, &message, lines)?;
-                    idx += 1;
-                    continue;
-                }
-                Err(_) => 1,
-            };
+            let call_len =
+                match asm_line.active_invocation_len(line_num, &lines[idx..end_idx_exclusive]) {
+                    Ok(len) => len,
+                    Err(message) if !asm_line.cond_stack.skipping() => {
+                        emit_source_error(ctx, asm_line, line_num, src, &message, lines)?;
+                        idx += 1;
+                        continue;
+                    }
+                    Err(_) => 1,
+                };
             if call_len > 1 && asm_line.cond_stack.skipping() {
                 idx += call_len;
                 continue;

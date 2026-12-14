@@ -109,6 +109,13 @@ impl BinaryResources {
             .map(Vec::as_slice)
     }
 
+    pub(crate) fn template_owner(&self, line: u32) -> Option<std::sync::Arc<str>> {
+        self.source_map
+            .origin_for_line(line)?
+            .template_owner
+            .clone()
+    }
+
     pub(crate) fn origin(&self, line: u32) -> Option<types::source_map::SourceOrigin> {
         self.source_map.origin_for_line(line).cloned()
     }

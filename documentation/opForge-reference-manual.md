@@ -540,7 +540,8 @@ branch aliases.
 On both editions the shared [`mot.i`](../support/compat/mot.i) statements
 translate `SECTION name,CODE`, `DATA` or `BSS` with optional `_C` (Chip)
 or `_F` (Fast) suffixes. Indent the call and leave no spaces around the
-comma. Each active call checks `__mot_section_open` and emits
+comma. Each overload calls the private `MotSwitchSection` segment.
+That segment checks `__mot_section_open` and emits
 `.endsection` if the previous Motorola section is open. It sets the flag
 and opens the next section. For `SECTION gfx,DATA_C` the opening line is
 `.section gfx,kind=data,memory=chip,autoclose`.
@@ -2196,6 +2197,38 @@ definitions private. This applies to labels, constants, variables, macros,
 segments, and statements. Only public definitions form the interface
 available to [`.use`](#use). An import qualifier does not expose a
 private definition.
+
+A literal call in the body of an imported `.macro`, `.segment` or
+`.statement` can use a private template from its defining module.
+This lookup takes precedence over a same-named template in the caller.
+It also applies to nested private calls. The helper keeps its normal
+execution scope. A `.segment` can update caller variables and a `.macro`
+still opens a local block.
+
+```asm
+.module parts
+    .priv
+EmitByte .macro value
+    .byte .value
+.endmacro
+    .pub
+Outer .macro
+    .EmitByte $34
+.endmacro
+.endmodule
+
+.module main
+    .use parts (Outer as chosen)
+EmitByte .macro
+    .byte $ff
+.endmacro
+    .chosen
+    .EmitByte
+.endmodule
+```
+
+This emits `$34, $ff`. Only `Outer` is imported. Removing the caller's
+`EmitByte` makes the last call an error.
 
 #### Module lookup
 

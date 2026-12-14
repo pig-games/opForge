@@ -474,15 +474,15 @@ fn preview_section_keeps_switching_in_the_selected_profile() {
     let scratch = Scratch::new();
     let main = scratch.0.join("main.s");
     fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
-    let original = ".syntax mot\n.module main\n.use compat.mot (SECTION as Switch)\n.region ram,0,$ff\n Switch gfx,DaTa ; pixels\n .byte $23,0\n Switch text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram\n.output \"result.bin\",format=bin,sections=gfx,text\n.endmodule\n";
+    let original = ".syntax mot\n.module main\n.use compat.mot (SECTION as Switch)\n.region ram,0,$ff\nMotSwitchSection .segment\n .error \"caller helper\"\n.endsegment\n Switch gfx,DaTa ; pixels\n .byte $23,0\n Switch text,CODE\n nop\n.endsection\n.place gfx in ram\n.place text in ram\n.output \"result.bin\",format=bin,sections=gfx,text\n.endmodule\n";
     fs::write(&main, original).unwrap();
     let uri = path_to_file_uri(&main);
     let mut client = client(&scratch.0);
     open(&mut client, &uri, original);
-    let mut request = expansion_request(&mut client, &uri, 4);
-    request["range"] = json!({"start":{"line":4,"character":0},"end":{"line":5,"character":0}});
+    let mut request = expansion_request(&mut client, &uri, 7);
+    request["range"] = json!({"start":{"line":7,"character":0},"end":{"line":8,"character":0}});
     request["verifyBinary"] = json!(true);
-    let preview = client.request(PREVIEW, request);
+    let preview = client.request(PREVIEW, request.clone());
     assert_eq!(
         preview["after"],
         original.replace(
@@ -498,6 +498,15 @@ fn preview_section_keeps_switching_in_the_selected_profile() {
         json!({"equal":true,"bytes":4}),
         "{preview}"
     );
+    // A changed private body invalidates the reviewed expansion too.
+    open(
+        &mut client,
+        &path_to_file_uri(&scratch.0.join("mot.i")),
+        &LIBRARY.replace("__mot_section_open := 1", "__mot_section_open := 0"),
+    );
+    let rejected = client.request(PREVIEW, request);
+    assert!(rejected.get("edit").is_none(), "{rejected}");
+    assert!(rejected["disabled"]["reason"].is_string(), "{rejected}");
     client.shutdown();
     assert!(!scratch.0.join("result.bin").exists());
 }

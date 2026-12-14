@@ -45,6 +45,7 @@ DependencyBinder	.long ?  ; real binder for immutable dependency admission at re
 DependencyFailed	.word ?  ; sticky failed demand; partial publication cannot be replayed
 AcquiredUse	.long ?  ; one-shot callback after ordinary .use binding
 SeededUse	.word ?  ; configuration already owns this acquired import's values
+TemplateOwner	.word ?  ; defining module during generated template lookup only
 Active	.word ?  ; scope has begun and owns its preparation tables
 .endstruct
 ITERATOR_STATE = State.LoopDepth

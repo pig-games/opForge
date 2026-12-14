@@ -4288,6 +4288,9 @@ generatedLoop
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_TEMPLATE
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
+	lea SCOPE_STATE(a6), a1
+	jsr templates.bodyOwner
+	bne.w failed
 	move.l templates.State.Origin(a0), Frame.Origin(a5)
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.startLine
@@ -4353,6 +4356,7 @@ nestedCall
 	add.l d0, Frame.ListingCallCredits(a5)
 	bvs.w failed
 nextGenerated
+	clr.w SCOPE_STATE+layout.State.TemplateOwner(a6)
 	.ASSEMBLY_FAILURE_STAGE PreparationStage, #PREP_TEMPLATE
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
@@ -4366,6 +4370,7 @@ nextGenerated
 	moveq #0, d0
 	rts
 prepareGenerated
+	clr.w SCOPE_STATE+layout.State.TemplateOwner(a6)
 	suba.l a3, a3
 	bsr.w processRecord
 	bne.w failed
@@ -4389,6 +4394,7 @@ prepared
 	moveq #0, d0  ; return status flags after testing the published byte count
 	rts
 failed
+	clr.w SCOPE_STATE+layout.State.TemplateOwner(a6)
 	moveq #1, d0
 	rts
 sourceSuspended

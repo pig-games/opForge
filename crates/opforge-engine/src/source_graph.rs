@@ -1665,6 +1665,7 @@ pub(crate) fn load_module_graph_contextual(
                 extract_module_block(&expected, library.module).as_ref() == Some(module_lines);
             exports.require_statement_syntax(*syntax, reviewed);
         }
+        exports.bind_private_templates(&canonical);
         module_exports.insert(canonical, exports);
         expanded_deps.push((
             module_id.clone(),

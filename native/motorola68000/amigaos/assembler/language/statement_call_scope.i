@@ -4,6 +4,11 @@ selectedPass	.block
 	move.l #PHASE_IMPORTS, Local.Phase(a6)
 	bsr.w scanDefinitions
 	bne.w done
+	cmpi.l #imports.PRIVATE_ORDER, State.ImportOrder(a4)
+	bne.w locals
+	moveq #abi.OK, d0
+	bra.w done
+locals
 	move.l #PHASE_LOCALS, Local.Phase(a6)
 	bsr.w scanDefinitions
 done

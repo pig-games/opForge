@@ -2,6 +2,7 @@
 ; retained definition spelling are read; invocation grammar remains shared PRVM.
 ; Included by binary_imports, reusing its canonical name and import ownership.
 .pub
+PRIVATE_ORDER = 65536
 TemplateExposureFrame	.struct
 Scope	.long ?
 DefinitionId	.long ?
@@ -106,6 +107,20 @@ cursorCopy
 	move.l #EXPOSURE_IMPORTS, ExposureLocal.Cursor+ExposureCursor.Phase(a4)
 	bsr.w exposureImportHead
 	bne.w failed
+	tst.l TemplateExposureFrame.Visibility(a5)
+	bne.w ordinary
+	move.w layout.State.TemplateOwner(a6), d0
+	beq.w ordinary
+	movea.l ExposureLocal.Definition(a4), a0
+	cmp.w records.Entry.StatementModule(a0), d0
+	bne.w ordinary
+	; A private dependency outranks any 16-bit import ordinal.
+	clr.l ExposureLocal.PrefixBytes(a4)
+	move.l TemplateExposureFrame.OriginalKey(a5), ExposureLocal.Key(a4)
+	move.l TemplateExposureFrame.OriginalKeyBytes(a5), ExposureLocal.KeyBytes(a4)
+	move.l #PRIVATE_ORDER, ExposureLocal.ImportOrder(a4)
+	bra.w publish
+ordinary
 	bsr.w exposureLocalModule
 	bne.w imports
 	clr.l ExposureLocal.PrefixBytes(a4)

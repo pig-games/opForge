@@ -3,9 +3,10 @@
 	.pub
 ; A0=template State,A1=scope,D0=canonical destination name ID,D1=KIND_*.
 ; D0/CCR=STATUS_OK/STATUS_BAD,D1=one-based carrier or zero; others kept.
-; Caller first publishes the canonical public template/statement facet and its
+; Caller first publishes the canonical declared template/statement facet and its
 ; module ownership through scopes. Internal kinds require TEMPLATE_* facets;
 ; EXTERNAL requires STATEMENT_* facets and remains outside the macro index.
+; Private closure members retain private visibility during selection.
 ; Seeds are closed and own no body/default/formal/spelling bytes. Install only
 ; at an idle session boundary; release the private session after any failure.
 ; Internal and external handles address their independent normal owner pools.
@@ -41,10 +42,10 @@ seedUnavailable	.block
 	move.w records.Entry.Flags(sp), d0
 	andi.w #records.IMPORT_PROXY|records.TEMPLATE_PROXY|records.BINDING_PROXY, d0
 	bne.w notSeeded
-	moveq #records.TEMPLATE_DECLARED|records.TEMPLATE_PUBLIC, d3
+	moveq #records.TEMPLATE_DECLARED, d3
 	cmpi.l #KIND_EXTERNAL, d2
 	bne.w facet
-	moveq #records.STATEMENT_DECLARED|records.STATEMENT_PUBLIC, d3
+	moveq #records.STATEMENT_DECLARED, d3
 facet
 	move.w records.Entry.TemplateFlags(sp), d0
 	and.w d3, d0

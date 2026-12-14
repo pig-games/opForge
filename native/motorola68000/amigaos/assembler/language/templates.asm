@@ -254,6 +254,7 @@ CALL_DONE = 4; invocation has no remaining record
 	.section code, kind=code
 .endif
 	.include "template_external.i"
+	.include "template_dependencies.i"
 	.include "template_unavailable.i"
 	.priv
 	.include "template_line_recipe.i"
@@ -770,6 +771,13 @@ qualifiedCall
 	beq.w ordinary
 	.MEMORY_TEMPLATE_WORK #4, #1
 	move.w 2(a2), d5
+	tst.w layout.State.TemplateOwner(a4)
+	beq.w ordinaryLookup
+	tst.b 4(a2)
+	bne.w ordinaryLookup
+	bsr.w privateHelper
+	beq.w call
+ordinaryLookup
 	moveq #0, d4
 	moveq #-1, d3
 	moveq #0, d2  ; read-only candidate before mutable import lookup

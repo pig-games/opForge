@@ -576,15 +576,17 @@ impl AsmLine<'_> {
             .source_resources()
             .map(|resources| resources.borrow().source_config().0)
             .unwrap_or(64);
-        let selection = adapter.and_then(|a| {
-            a.implicit_libraries.iter().find_map(|candidate| {
-                let syntax = a.validator.syntax;
-                let library = candidate.library;
-                let (family, aliases) = self.source_aliases(syntax, library.module)?;
-                let name = (candidate.select)(&lines[0], aliases)?;
-                Some((library, family, syntax, aliases, name))
-            })
-        });
+        let selection = adapter
+            .filter(|_| origins[0].template_owner.is_none())
+            .and_then(|a| {
+                a.implicit_libraries.iter().find_map(|candidate| {
+                    let syntax = a.validator.syntax;
+                    let library = candidate.library;
+                    let (family, aliases) = self.source_aliases(syntax, library.module)?;
+                    let name = (candidate.select)(&lines[0], aliases)?;
+                    Some((library, family, syntax, aliases, name))
+                })
+            });
         let processor = self
             .active_sources
             .processors
@@ -653,14 +655,20 @@ impl AsmLine<'_> {
         }
     }
 
-    pub(crate) fn active_invocation_len(&self, lines: &[String]) -> Result<usize, String> {
+    pub(crate) fn active_invocation_len(
+        &self,
+        line: u32,
+        lines: &[String],
+    ) -> Result<usize, String> {
         match self
             .active_sources
             .processors
             .get(&self.active_sources.current_module)
         {
             Some(processor) => processor
-                .instruction_list_call_len(lines)
+                .instruction_list_call_len(lines, || {
+                    self.source_resources()?.borrow().template_owner(line)
+                })
                 .map_err(|err| err.message().to_string()),
             None => Ok(1),
         }

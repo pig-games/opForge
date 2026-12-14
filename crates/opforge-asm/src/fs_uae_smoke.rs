@@ -4422,6 +4422,8 @@ mod native_struct_vm;
 mod native_caller_path;
 #[path = "tests/native_data_lists.rs"]
 mod native_data_lists;
+#[path = "tests/native_template_dependencies.rs"]
+mod native_template_dependencies;
 #[path = "tests/native_template_fields.rs"]
 mod native_template_fields;
 #[path = "tests/native_source_profile.rs"]

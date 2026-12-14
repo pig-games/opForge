@@ -8,6 +8,8 @@ use crate::text_utils::to_upper;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod dependencies;
+use dependencies::PrivateTemplates;
 mod lists;
 pub use lists::DataList;
 mod preview;
@@ -165,8 +167,13 @@ pub struct StatementValidator {
 
 pub type StatementDefinitionParser =
     fn(&str, u32) -> Result<(String, StatementSignature), MacroError>;
-pub type StatementInvocationExpander =
-    fn(&str, u32, usize, &mut MacroProcessor) -> Result<Option<Vec<String>>, MacroError>;
+pub type StatementInvocationExpander = fn(
+    &str,
+    u32,
+    usize,
+    &mut MacroProcessor,
+    &types::source_map::SourceOrigin,
+) -> Result<Option<Vec<String>>, MacroError>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct StatementSupportHooks {
@@ -194,6 +201,7 @@ pub fn expand_statement_support_invocation(
     line_num: u32,
     depth: usize,
     processor: &mut MacroProcessor,
+    _origin: &types::source_map::SourceOrigin,
 ) -> Result<Option<Vec<String>>, MacroError> {
     expand_statement_invocation(code, line_num, depth, processor)
 }
@@ -298,6 +306,7 @@ pub type TemplateBody<'a> = (
 /// Opaque collection of macro/segment/statement definitions exported by a module.
 #[derive(Debug, Clone, Default)]
 pub struct MacroExports {
+    private: Option<(Arc<str>, Arc<PrivateTemplates>)>,
     macros: HashMap<String, MacroDef>,
 }
 
@@ -376,6 +385,7 @@ pub struct MacroProcessor {
     runtime_streaming: bool,
     statement_validator: Option<StatementValidator>,
     statement_preview: Option<Arc<StatementPreview>>,
+    private: HashMap<Arc<str>, Arc<PrivateTemplates>>,
     runtime_tail: bool,
     macros: HashMap<String, MacroDef>,
     statement_support: Option<StatementSupport>,
@@ -461,6 +471,7 @@ impl MacroProcessor {
     pub fn seed_templates_from(&mut self, seed: &Self) {
         self.invocations.0 = self.invocations.0.max(seed.invocations.0);
         self.statement_preview.clone_from(&seed.statement_preview);
+        self.private.extend(seed.private.clone());
         self.structured_lists.clone_from(&seed.structured_lists);
         self.structured_iterations
             .clone_from(&seed.structured_iterations);
@@ -501,6 +512,7 @@ impl MacroProcessor {
             runtime_streaming: false,
             statement_validator: None,
             statement_preview: None,
+            private: HashMap::new(),
             runtime_tail: false,
             macros: HashMap::new(),
             statement_support: None,
@@ -558,6 +570,7 @@ impl MacroProcessor {
         names: &[String],
         imported_names: &[String],
     ) {
+        self.import_dependencies(exports);
         for (name, imported_name) in names.iter().zip(imported_names) {
             let upper = name.to_ascii_uppercase();
             if let Some(def) = exports.macros.get(&upper) {
@@ -572,6 +585,7 @@ impl MacroProcessor {
 
     /// Inject all exports (for wildcard `.use` without an items list).
     pub fn inject_all(&mut self, exports: &MacroExports) {
+        self.import_dependencies(exports);
         for (name, def) in &exports.macros {
             if def.visibility.is_public() {
                 self.injected_names.insert(name.clone());
@@ -582,6 +596,7 @@ impl MacroProcessor {
 
     /// Inject all exports under a qualifier (for bare `.use module` and aliases).
     pub fn inject_qualified(&mut self, exports: &MacroExports, qualifier: &str) {
+        self.import_dependencies(exports);
         for (name, def) in &exports.macros {
             if def.visibility.is_public() {
                 let qualified = to_upper(&format!("{qualifier}.{name}"));
@@ -599,7 +614,10 @@ impl MacroProcessor {
             .into_iter()
             .filter(|(name, _)| !injected.contains(name))
             .collect();
-        MacroExports { macros }
+        MacroExports {
+            macros,
+            private: None,
+        }
     }
 
     pub fn inject_statement_defs_from(
@@ -887,6 +905,13 @@ impl MacroProcessor {
         self.statement_validator = None;
         if let Some(owner) = caller {
             owner.invocations.clone_from(&self.invocations);
+            // The caller traverses the generated lines on the next step.
+            for (key, defs) in &self.private {
+                owner
+                    .private
+                    .entry(key.clone())
+                    .or_insert_with(|| defs.clone());
+            }
         }
         result
     }
@@ -908,15 +933,29 @@ impl MacroProcessor {
 
     /// Number of source lines occupied by a typed list invocation.
     pub fn instruction_list_call_len(&self, lines: &[String]) -> Result<usize, MacroError> {
+        self.instruction_list_call_len_at(lines, || None)
+    }
+
+    /// Use the same definition for block acquisition and actual substitution.
+    pub fn instruction_list_call_len_at(
+        &self,
+        lines: &[String],
+        owner: impl FnOnce() -> Option<Arc<str>>,
+    ) -> Result<usize, MacroError> {
         let Some(line) = lines.first() else {
             return Ok(0);
         };
         let (code, _) = crate::text_utils::split_comment(line);
-        let Some(inv) = parse_macro_invocation(code, &self.macros, &self.namespace_stack, 1)?
-        else {
+        let owner = if self.private.is_empty() {
+            None
+        } else {
+            owner()
+        };
+        let (macros, namespaces) = self.macro_scope_for(owner.as_deref(), 1)?;
+        let Some(inv) = parse_macro_invocation(code, macros, namespaces, 1)? else {
             return Ok(1);
         };
-        let def = &self.macros[&inv.resolved_key];
+        let def = &macros[&inv.resolved_key];
         if instruction_list_param(def)
             .and_then(|slot| inv.args.get(slot))
             .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
@@ -1162,11 +1201,10 @@ impl MacroProcessor {
                 }
             }
 
-            if let Some(mut inv) =
-                parse_macro_invocation(code, &self.macros, &self.namespace_stack, line_num)?
-            {
-                let def = self
-                    .macros
+            let (macros, namespaces) =
+                self.macro_scope_for(origin.template_owner.as_deref(), line_num)?;
+            if let Some(mut inv) = parse_macro_invocation(code, macros, namespaces, line_num)? {
+                let def = macros
                     .get(&inv.resolved_key)
                     .cloned()
                     .ok_or_else(|| MacroError::new("Unknown macro", Some(line_num), Some(1)))?;
@@ -1224,6 +1262,9 @@ impl MacroProcessor {
                             .get(index)
                             .cloned()
                             .unwrap_or_else(|| origin.clone());
+                        if origin.template_owner.is_some() {
+                            site.reviewed_statement = origin.reviewed_statement;
+                        }
                         if crate::preprocess::bind_caller_path(&mut body) {
                             site.use_caller_path(&origin);
                         }
@@ -1268,7 +1309,7 @@ impl MacroProcessor {
                 .filter(|_| self.runtime_streaming || origin.syntax == Default::default())
             {
                 if let Some(mut expanded) =
-                    (statement_hooks.expand_invocation)(code, line_num, depth, self)?
+                    (statement_hooks.expand_invocation)(code, line_num, depth, self, &origin)?
                 {
                     let mut sites = std::mem::take(&mut self.statement_output_origins);
                     // The preview verifies the definition, even when acquisition
@@ -1285,7 +1326,7 @@ impl MacroProcessor {
                     if let (Some(preview), Some(definitions)) =
                         (&self.statement_preview, definitions)
                     {
-                        preview.observe(&origin, line, &definitions, &expanded);
+                        preview.observe(self, &origin, line, &definitions, &expanded);
                     }
                     out_origins.extend(sites);
                     out.extend(expanded);

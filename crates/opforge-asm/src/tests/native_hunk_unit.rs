@@ -296,6 +296,19 @@ _V EQU -78
         included,
         probe("automatic", automatic, data.clone()),
         probe(
+            "private-switch",
+            &automatic.replace(
+                " SECTION gfx,DATA",
+                "MotSwitchSection .segment\n .error \"caller helper\"\n.endsegment\n SECTION gfx,DATA\n SECTION gfx,DATA",
+            ),
+            data.clone(),
+        ),
+        probe(
+            "hidden-switch",
+            &automatic.replace(" DC.B $23", " .MotSwitchSection\n DC.B $23"),
+            None,
+        ),
+        probe(
             "private-flag",
             r#".syntax mot
 .module main

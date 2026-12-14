@@ -30,9 +30,52 @@ pub struct StatementPreview {
 }
 
 impl MacroProcessor {
+    // Inline bound calls with the ordinary expander, isolated from caller
+    // names and invocation counters. Only rows from this definition file
+    // can contribute to the edit the client reviews.
+    fn preview_body(
+        &self,
+        file: &str,
+        definitions: &[SourceOrigin],
+        lines: &[String],
+    ) -> Option<String> {
+        if definitions.iter().all(|site| site.template_owner.is_none()) {
+            return Some(lines.join("\n"));
+        }
+        let mut isolated = Self::new()
+            .with_max_depth(self.max_depth)
+            .with_statement_support_hooks(self.statement_support.as_ref()?.hooks);
+        for site in definitions {
+            if let Some(owner) = &site.template_owner {
+                isolated
+                    .private
+                    .insert(owner.clone(), self.private.get(owner)?.clone());
+            }
+        }
+        let (body, sites) = isolated.expand_contextual(lines, definitions, 1).ok()?;
+        if isolated.runtime_tail
+            || body.is_empty()
+            || body.len() != sites.len()
+            || sites.iter().any(|site| {
+                site.file.as_deref() != Some(file)
+                    || site.template_owner.is_some()
+                    || site.is_generated()
+                    || site.is_macro_scope()
+            })
+            || body.iter().any(|line| unsafe_line(line))
+        {
+            return None;
+        }
+        Some(body.join("\n"))
+    }
+
     pub fn observe_statement(&mut self, preview: Arc<StatementPreview>) {
         self.statement_preview = Some(preview);
     }
+}
+
+fn unsafe_line(line: &str) -> bool {
+    line.contains(['\n', '\r']) || super::TemplateInvocation::contains_identifier(line)
 }
 
 impl StatementPreview {
@@ -47,6 +90,7 @@ impl StatementPreview {
 
     pub(super) fn observe(
         &self,
+        processor: &MacroProcessor,
         origin: &SourceOrigin,
         source: &str,
         definitions: &[SourceOrigin],
@@ -66,7 +110,7 @@ impl StatementPreview {
                 || lines.len() != definitions.len()
                 // Freezing an invocation-local identifier into source would
                 // collide when the next call is renumbered after the edit.
-                || lines.iter().any(|line| line.contains(['\n', '\r']) || super::TemplateInvocation::contains_identifier(line))
+                || lines.iter().any(|line| unsafe_line(line))
                 || definitions.iter().enumerate().any(|(i, body)| {
                     body.is_generated()
                         || body.is_macro_scope()
@@ -84,7 +128,7 @@ impl StatementPreview {
             Some(StatementExpansion {
                 definition_file: file.clone(),
                 body_line: first.line,
-                replacement: lines.join("\n"),
+                replacement: processor.preview_body(file, definitions, lines)?,
             })
         });
         match (&*result, candidate) {
@@ -108,23 +152,25 @@ mod tests {
 
     #[test]
     fn statement_preview_requires_one_consistent_physical_expansion() {
+        let processor = MacroProcessor::new();
         let call = SourceOrigin::new(Some("main.s".into()), 8);
         let body = [SourceOrigin::new(Some("library.i".into()), 4)];
         let request = || StatementPreview::new("main.s".into(), 8, " EMIT".into());
         let preview = request();
         let first = [String::from(" .byte 1")];
-        preview.observe(&body[0], " EMIT", &body, &first);
+        preview.observe(&processor, &body[0], " EMIT", &body, &first);
         assert!(preview.result().is_none());
         for _ in 0..2 {
-            preview.observe(&call, " EMIT", &body, &first);
+            preview.observe(&processor, &call, " EMIT", &body, &first);
             assert_eq!(preview.result().unwrap().replacement, first[0]);
         }
-        preview.observe(&call, " EMIT", &body, &[" .byte 2".into()]);
-        preview.observe(&call, " EMIT", &body, &first);
+        preview.observe(&processor, &call, " EMIT", &body, &[" .byte 2".into()]);
+        preview.observe(&processor, &call, " EMIT", &body, &first);
         assert!(preview.result().is_none());
 
         let generated = request();
         generated.observe(
+            &processor,
             &call,
             " EMIT",
             &body,
@@ -133,7 +179,13 @@ mod tests {
         assert!(generated.result().is_none());
 
         let multiline = request();
-        multiline.observe(&call, " EMIT", &body, &[" .byte 1\n .byte 2".into()]);
+        multiline.observe(
+            &processor,
+            &call,
+            " EMIT",
+            &body,
+            &[" .byte 1\n .byte 2".into()],
+        );
         assert!(multiline.result().is_none());
         let block = request();
         let mut origins = [
@@ -141,14 +193,14 @@ mod tests {
             SourceOrigin::new(Some("library.i".into()), 5),
         ];
         let lines = [" .byte 1".into(), " .byte 2".into()];
-        block.observe(&call, " EMIT", &origins, &lines);
+        block.observe(&processor, &call, " EMIT", &origins, &lines);
         assert_eq!(block.result().unwrap().replacement, " .byte 1\n .byte 2");
         origins[1].file = Some("different.i".into());
-        block.observe(&call, " EMIT", &origins, &lines);
+        block.observe(&processor, &call, " EMIT", &origins, &lines);
         assert!(block.result().is_none());
 
         let substituted = request();
-        substituted.observe(&call, " OTHER", &body, &first);
+        substituted.observe(&processor, &call, " OTHER", &body, &first);
         assert!(substituted.result().is_none());
     }
 }

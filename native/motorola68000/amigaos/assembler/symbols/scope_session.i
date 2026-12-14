@@ -20,6 +20,7 @@ begin	.block
 	move.w d0, layout.State.Base(a0)
 	move.w d1, layout.State.EndDirective(a0)
 	clr.w layout.State.Changed(a0)
+	clr.w layout.State.TemplateOwner(a0)
 	clr.w layout.State.FileContent(a0)
 	clr.w layout.State.MaterializedLoops(a0)
 	clr.w layout.State.LoopDepth(a0)

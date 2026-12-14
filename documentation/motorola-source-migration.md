@@ -604,15 +604,22 @@ This emits `2a 2a`. The supported forms have these limits.
 Both editions use the same nine `SECTION` overloads in
 [`mot.i`](../support/compat/mot.i). Choose `CODE`, `DATA` or `BSS`.
 Append `_C` for Chip RAM or `_F` for Fast RAM. Omit the suffix for any
-memory. For example, `SECTION gfx,DaTa_c` selects this definition.
+memory. For example, `SECTION gfx,DaTa_c` selects the public overload
+below. It calls the same private segment as the other eight overloads.
 
 ```asm
-    .statement SECTION ident:part "," "data_c"
+    .priv
+MotSwitchSection .segment
 __mot_section_open :?= 0
         .if __mot_section_open
             .endsection
         .endif
 __mot_section_open := 1
+    .endsegment
+
+    .pub
+    .statement SECTION ident:part "," "data_c"
+        .MotSwitchSection
         .section .part,kind=data,memory=chip,autoclose
     .endstatement
 ```
@@ -625,6 +632,9 @@ and attempts to substitute an unchecked definition.
 
 The first active call initializes `__mot_section_open` to zero and skips
 the close. It sets the flag to one and opens the requested section.
+The helper is a `.segment` so it updates the calling module's variable.
+The call to `.MotSwitchSection` resolves in `compat.mot` even when the
+caller defines a template with the same name. The helper stays private.
 All nine forms share this variable. Each later call closes the current
 section before opening the next one. Reopening a section appends to it.
 An inactive call leaves the flag and current section unchanged.
@@ -924,7 +934,8 @@ as a root and imports the supplied library directly. Item aliases, wildcard
 imports and qualified calls are supported. Inactive calls, unsupported labels, invalid
 operands, modified libraries and arbitrary user statements produce no edit.
 The expansion preview covers the include, data, storage, padding and
-`SECTION` helpers. Expanding `SECTION` preserves the flag assignments in
+`SECTION` helpers. The preview inlines the private segment so the pasted
+code needs no access to its name. It preserves the flag assignments in
 column one, the conditional close and the final `autoclose` option.
 The result still needs Motorola mode and can coexist with unexpanded
 calls. When migrating to explicit blocks, convert the whole sequence,

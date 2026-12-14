@@ -20,6 +20,11 @@ pub struct AsmMacroExports {
 }
 
 impl AsmMacroExports {
+    pub fn bind_private_templates(&mut self, module: &str) {
+        self.core
+            .bind_private_templates(module, &mut self.statements);
+    }
+
     pub fn require_statement_syntax(
         &mut self,
         syntax: types::source_map::SourceSyntax,
@@ -101,6 +106,7 @@ impl AsmMacroProcessor {
             .map_err(|err| err.message().to_owned())?;
         let mut exports = definitions.take_native_exports();
         exports.require_statement_syntax(syntax, true);
+        exports.bind_private_templates(&format!("bundled:{}", library.module));
         let mut processor = Self::for_source_execution(depth);
         processor.inject_all(&exports);
         for alias in aliases {
@@ -135,8 +141,12 @@ impl AsmMacroProcessor {
         }
     }
 
-    pub(crate) fn instruction_list_call_len(&self, lines: &[String]) -> Result<usize, MacroError> {
-        self.inner.instruction_list_call_len(lines)
+    pub(crate) fn instruction_list_call_len(
+        &self,
+        lines: &[String],
+        owner: impl FnOnce() -> Option<std::sync::Arc<str>>,
+    ) -> Result<usize, MacroError> {
+        self.inner.instruction_list_call_len_at(lines, owner)
     }
 
     pub(crate) fn inspect_runtime_structured_line(
@@ -266,9 +276,10 @@ fn asm_expand_statement_invocation(
     line_num: u32,
     depth: usize,
     processor: &mut MacroProcessor,
+    origin: &types::source_map::SourceOrigin,
 ) -> Result<Option<Vec<String>>, AsmMacroError> {
     record_preprocess_runtime_trace(line_num, "preprocess.statement_invocation");
-    let defs = processor.statement_defs();
+    let defs = processor.statement_defs_for(origin);
     let validator = processor.statement_validator();
     let spelling = validator.and_then(|v| (v.match_spelling)(code, &defs));
     let Some(invocation) = select_statement(spelling.as_deref().unwrap_or(code), line_num, &defs)?

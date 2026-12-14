@@ -1031,6 +1031,58 @@ fn automatic_exports_and_alignment_preview_real_definitions_without_a_library_fi
 }
 
 #[test]
+fn continuous_linkage_selection_expands_each_call_and_preserves_object_records() {
+    let scratch = Scratch::new();
+    let main = scratch.0.join("linkage.s");
+    fs::write(&main, "    rts\n").unwrap();
+    let uri = path_to_file_uri(&main);
+    let mut client = client(&scratch.0);
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings":{"opforgeLsp":{"outputFormat":"hunk-object"}}}),
+    );
+    let live = concat!(
+        "\tXDEF _First\n\tXDEF _Second ; 🦀\n",
+        "\tXREF _Left,_Right\n\txref _Vector\n",
+        "\tCNOP 0,4\n_Vector EQU -78\n",
+        "_First:\n\tdc.l _Left,_Right\n_Second:\n\trts\n",
+    );
+    open(&mut client, &uri, live);
+    let selection = actions(&mut client, &uri, range(0, 1, 4, 0));
+    let mut params = selection
+        .iter()
+        .find(|a| a["kind"] == "refactor.inline")
+        .expect("expand selection")["command"]["arguments"][0]
+        .clone();
+    params["verifyBinary"] = json!(true);
+    let preview = client.request(PREVIEW, params);
+    assert_eq!(preview["binaryComparison"]["equal"], true, "{preview}");
+    let after = apply(
+        &preview,
+        &uri,
+        1,
+        live,
+        &[
+            "XDEF _First",
+            "XDEF _Second",
+            "XREF _Left,_Right",
+            "xref _Vector",
+        ],
+    );
+    assert_eq!(preview["after"], after);
+    assert_eq!(
+        after,
+        live.replace("XDEF ", ".export ")
+            .replace(
+                "XREF _Left,_Right",
+                ".extern _Left, allow_absolute\n\t.extern _Right, allow_absolute"
+            )
+            .replace("xref _Vector", ".extern _Vector, allow_absolute")
+    );
+    client.shutdown();
+}
+
+#[test]
 fn automatic_expansion_declines_unsafe_or_shadowed_calls() {
     let scratch = Scratch::new();
     fs::write(scratch.0.join("mot.i"), LIBRARY).unwrap();
@@ -1045,6 +1097,7 @@ fn automatic_expansion_declines_unsafe_or_shadowed_calls() {
     open(&mut client, &uri, "    rts\n");
     let cases = [
         (".module main\n.use compat.mot (XREF as XDEF)\n    XDEF _External\n    rts\n.endmodule\n", 2),
+        ("    XDEF _A\n    XREF _E,_E\n_A:\n    rts\n", 1),
         ("    XDEF _Missing\n    rts\n", 0),
         ("    XDEF _A,_A\n_A:\n    rts\n", 0),
         ("    XDEF _A\n    CNOP 1,4\n_A:\n    rts\n", 1),

@@ -924,7 +924,7 @@ before applying its diff to a shared include.
 ### Expand statement in place
 
 In a 680x0 file using `mot`, the editor can expand automatically imported
-`XDEF` and `CNOP` calls. No `.use`, module wrapper or local copy of `mot.i`
+`XDEF`, `XREF` and `CNOP` calls. No `.use`, module wrapper or local copy of `mot.i`
 is needed. Match the [workspace settings](#editor-actions) to your build.
 For ApolloDemo, use `hunk-object`, the SDK include directory and the three
 instruction aliases. Open `ApolloEndianSwap8.s`, select lines 8–9 and run
@@ -946,6 +946,14 @@ Each name in an `XDEF` list gets its own case-sensitive export. Keep the
 size, two or more bytes of padding could differ from DevPac. This action
 uses the definition the assembler selected from the bundled library.
 A shadowing declaration cannot authorize a bundled expansion.
+
+For a block of exports and imports, select lines 5–9 in the original
+`ApolloTakeOver.s`. Run the same command and check that all five declarations
+appear in the preview. The first line exports `_ApolloTakeOver`. The four
+`XREF` lines each expand to an `.extern` with `allow_absolute`. Keep that
+option so the SDK can define `_LVOCloseWorkBench` later as an absolute
+value. The other three names remain external references. You can also
+select just the remaining imports after expanding the export.
 
 For other helpers, open the [module example](#using-the-compatibility-module)
 as the assembly root. Add `.use compat.mot (EVEN, DCB.B)` after
@@ -992,7 +1000,7 @@ On both editions, an inactive conditional branch skips the original
 `.endsection` cannot close an active section. When converting to explicit
 blocks, check that each selected path closes the sections it opens.
 
-Assignments, SDK helpers, `XREF` and instruction helpers are outside its
+Assignments, SDK helpers and instruction helpers are outside its
 allowlist. Use the notation action for a supported register move.
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded

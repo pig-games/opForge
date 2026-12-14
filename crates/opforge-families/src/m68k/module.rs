@@ -73,7 +73,7 @@ impl FamilyModule for Motorola68000FamilyModule {
                     // Automatic previews are opt-in per spelling. Keep the
                     // existing token conversions for data and padding.
                     library: registry::registry::InlineLibrary {
-                        statements: &["XDEF", "CNOP"],
+                        statements: &["XDEF", "XREF", "CNOP"],
                         ..COMPAT
                     },
                     select: super::mot::implicit_statement,

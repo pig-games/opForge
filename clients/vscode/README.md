@@ -66,10 +66,12 @@ selected definitions on demand. Review the complete change and apply it
 as one edit. A blocked candidate prevents the batch from being applied.
 The syntax header and imports stay in place.
 
-In a 680x0 file using `mot`, `XDEF` and `CNOP` work without an explicit
+In a 680x0 file using `mot`, `XDEF`, `XREF` and `CNOP` work without an explicit
 `.use`. For ApolloDemo, open the configured Hunk object workspace and select
 both calls in `ApolloEndianSwap8.s`. The preview emits an `.export` for each
 name and keeps the DevPac padding check around the alignment calculation.
+In `ApolloTakeOver.s`, select lines 5–9 to expand the export and all four
+imports in one edit. Keep `allow_absolute` so SDK equates still resolve.
 Other expansion helpers still require a direct import.
 See [setup and limits](../../documentation/motorola-source-migration.md#expand-statement-in-place).
 Run `npm test` in this directory to compile and exercise the preview handler.

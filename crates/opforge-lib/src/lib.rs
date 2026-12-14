@@ -3580,30 +3580,46 @@ impl<'a> PreparedAssembly<'a> {
         &self,
         line: u32,
     ) -> Result<Option<asm::StatementExpansion>, asm::AssemblerWorkflowError> {
-        let (Some(file), Some(index)) = (&self.source_map.root_file, line.checked_sub(1)) else {
+        Ok(self
+            .preview_statements(&[line])?
+            .and_then(|mut items| items.pop()))
+    }
+
+    /// Check all requested one-based root lines in one assembly. Return
+    /// expansions in request order only when every observation was stable.
+    pub fn preview_statements(
+        &self,
+        lines: &[u32],
+    ) -> Result<Option<Vec<asm::StatementExpansion>>, asm::AssemblerWorkflowError> {
+        let Some(file) = &self.source_map.root_file else {
             return Ok(None);
         };
-        let Some(source) = self
-            .source_map
-            .source_files
-            .get(file)
-            .and_then(|lines| lines.get(index as usize))
-        else {
+        let Some(sources) = self.source_map.source_files.get(file) else {
             return Ok(None);
         };
-        let preview = Arc::new(::opcore::macro_processor::StatementPreview::new(
-            file.clone(),
-            line,
-            source.clone(),
-        ));
+        let mut previews = std::collections::HashMap::new();
+        for &line in lines {
+            let Some(source) = line.checked_sub(1).and_then(|i| sources.get(i as usize)) else {
+                return Ok(None);
+            };
+            previews.insert(
+                line,
+                Arc::new(::opcore::macro_processor::StatementPreview::new(
+                    file.clone(),
+                    line,
+                    source.clone(),
+                )),
+            );
+        }
+        let previews = Arc::new(previews);
         let mut request = self.clone();
         for seed in request.module_template_seeds.values_mut() {
-            seed.observe_statement(Arc::clone(&preview));
+            seed.observe_statements(Arc::clone(&previews));
         }
         normalize_output_options_for_check(&mut request.config.output);
         let report = request.assemble()?;
         Ok(if report.error_count() == 0 {
-            preview.result()
+            lines.iter().map(|line| previews[line].result()).collect()
         } else {
             None
         })

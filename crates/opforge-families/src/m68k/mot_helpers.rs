@@ -41,7 +41,8 @@ pub(super) fn validate(
         "short_beq" | "short_bcs" => {
             let branch = declared.strip_prefix("short_")?;
             (
-                (visible == branch || !super::mot_source::instruction(visible)) && ident(args),
+                (visible == branch || !super::mot_source::instruction(visible))
+                    && ident(args.strip_prefix('.').unwrap_or(args)),
                 "Use a plain branch target and the matching short branch alias",
             )
         }

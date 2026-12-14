@@ -85,7 +85,7 @@ impl LspSession {
         };
         if let Some(action) = expansion {
             out.push(action);
-            return;
+            // A checked expansion and a token-only notation fix can coexist.
         }
         let mut edits = Vec::new();
         let mut fixes = Vec::new();

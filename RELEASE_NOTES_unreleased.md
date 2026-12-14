@@ -59,9 +59,12 @@
 - VS Code and the language server use `opforgeLsp.outputFormat` and
   `opforgeLsp.syntaxAliases` for validation and statement previews. Selecting
   `hunk-object` lets exports resolve against the implicit CODE section.
-- **Expand statement in place** previews automatically imported `XDEF`,
-  `XREF` and `CNOP` on 680x0 in Motorola mode. Mixed selections preserve
-  exports, imports with `allow_absolute` and the alignment check.
+- **Expand statement in place** covers all public `mot.i` statements,
+  including explicitly selected instruction aliases. Small changes show
+  the affected lines. Larger changes open a scrollable VS Code diff.
+  **Go to Definition** follows `.extern` uses to exact-case exported labels,
+  included absolute definitions or their import declarations.
+- Rust hosts can request multiple expansions with `preview_statements`.
   Rust preview consumers now match `StatementExpansion.definition` on
   `StatementDefinition::File` or
   `StatementDefinition::Bundled` in place of reading `definition_file`.

@@ -664,6 +664,14 @@ impl LspSession {
     }
 
     fn rebuild_workspace_index(&mut self) {
+        // Validation reports invalid settings. Never keep stale preview bindings.
+        if self
+            .context
+            .set_syntax_aliases(&self.config.syntax_aliases)
+            .is_err()
+        {
+            let _ = self.context.set_syntax_aliases(&[]);
+        }
         self.context.rebuild_snapshot();
         self.workspace_index
             .rebuild(self.context.registry(), &self.config, &self.documents);
@@ -1054,14 +1062,15 @@ fn overlay_source_provider(
     open_docs: &HashMap<String, DocumentState>,
 ) -> Arc<dyn SourceProvider> {
     let mut source_provider = MemorySourceProvider::new();
-    if let Some(path) = active_doc.path.as_ref() {
-        source_provider.insert_file(path.clone(), active_doc.text.clone());
-    }
     for doc in open_docs.values() {
         let Some(path) = doc.path.as_ref() else {
             continue;
         };
         source_provider.insert_file(path.clone(), doc.text.clone());
+    }
+    // A proposed edit takes precedence over the live version of the same URI.
+    if let Some(path) = active_doc.path.as_ref() {
+        source_provider.insert_file(path.clone(), active_doc.text.clone());
     }
     Arc::from(source_provider.with_fs_fallback())
 }
@@ -1148,10 +1157,7 @@ fn collect_overlay_include_dependencies(
                 return None;
             }
             let adapter = registry.source_adapter(cpu, profile.syntax())?;
-            (adapter.scan)(line)
-                .ok()??
-                .local_include()
-                .map(|(path, _)| path.to_owned())
+            (adapter.include_target)(line)
         });
         if let Some(include_target) = target {
             let Some(resolved) = resolve_overlay_include_target(

@@ -137,7 +137,10 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         return (!call.labelled
             && call.keyword.start != 0
             && tail.starts_with([' ', '\t'])
-            && relative_path(operand).is_some())
+            && (relative_path(operand).is_some()
+                || (declared == "include"
+                    && operand.starts_with('\'')
+                    && super::mot_source::include_target(call.code).is_some())))
         .then_some(())
         .ok_or(RULES["@path"].1);
     }

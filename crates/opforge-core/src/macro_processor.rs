@@ -160,6 +160,8 @@ pub struct SourceStatement<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct StatementValidator {
     pub syntax: types::source_map::SourceSyntax,
+    /// Project an adapter-normalized call back to physical source, or decline it.
+    pub project_preview: fn(&str, &str, &mut String) -> bool,
     pub check: fn(SourceStatement<'_>) -> Result<(), &'static str>,
 }
 
@@ -1327,9 +1329,9 @@ impl MacroProcessor {
                     if let (Some(preview), Some(definitions)) =
                         (&self.statement_preview, definitions)
                     {
-                        preview
-                            .request
-                            .observe(self, &origin, line, &definitions, &expanded);
+                        if let Some(request) = preview.requests.get(&origin.line) {
+                            request.observe(self, &origin, line, &definitions, &expanded);
+                        }
                     }
                     out_origins.extend(sites);
                     out.extend(expanded);

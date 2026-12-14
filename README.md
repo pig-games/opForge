@@ -52,7 +52,7 @@ executable as patched vasm, without edits to the project or its Makefile.
 Match `--hunk-object` and `--syntax-alias` in the
 [VS Code workspace settings](documentation/motorola-source-migration.md#editor-actions)
 to validate exports and instruction widths while editing.
-[Expand `XDEF`, `XREF` and `CNOP` in VS Code](documentation/motorola-source-migration.md#expand-statement-in-place)
+[Expand the `mot.i` statements in VS Code](documentation/motorola-source-migration.md#expand-statement-in-place)
 without adding `.use compat.mot`. Preview data and padding expansions or compare binary images with
 [the Python tool](documentation/motorola-source-migration.md#verify-a-batch-from-python).
 Both PC and AmigaOS support

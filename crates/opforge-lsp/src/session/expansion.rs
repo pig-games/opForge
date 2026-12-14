@@ -53,7 +53,8 @@ impl LspSession {
     ) -> Option<InlineCall> {
         let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
         let adapter = self.context.registry().source_adapter(cpu, syntax)?;
-        let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
+        let code =
+            (adapter.editor_code)(split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0);
         let mut words = code.split_whitespace();
         let first = words.next()?;
         let labelled = code.starts_with(first);
@@ -76,21 +77,44 @@ impl LspSession {
         }
         // Discovery only. A visible statement may still shadow the fallback.
         // Never infer an embedded definition from the spelling alone.
+        let registry = self.context.registry();
+        let family = registry.cpu_family_id(cpu)?;
         for implicit in adapter.implicit_libraries {
             let library = implicit.library;
+            let aliases = registry.selected_syntax_aliases(family, syntax, library.module);
+            if !(implicit.select)(code, aliases).is_some_and(|op| op.eq_ignore_ascii_case(token)) {
+                continue;
+            }
+            let alias = aliases
+                .iter()
+                .find(|a| a.spelling.eq_ignore_ascii_case(token));
+            let declared = alias.map_or(token, |a| a.statement);
             if let Some(name) = library
                 .statements
                 .iter()
-                .find(|name| token.eq_ignore_ascii_case(name))
+                .find(|name| declared.eq_ignore_ascii_case(name))
             {
-                if (implicit.select)(code, &[]).is_some_and(|op| op.eq_ignore_ascii_case(token)) {
-                    return Some(InlineCall {
-                        library,
-                        name,
-                        span: start..code.trim_end().len(),
-                        implicit: true,
-                    });
+                // Instruction aliases may cover just one operand pattern.
+                // Leave unrelated encodings for the ordinary assembler.
+                if alias.is_some()
+                    && (adapter.validator.check)(SourceStatement {
+                        code,
+                        keyword: start..start + token.len(),
+                        declared_keyword: name,
+                        labelled,
+                        profile_bound: true,
+                        reviewed_library: true,
+                    })
+                    .is_err()
+                {
+                    continue;
                 }
+                return Some(InlineCall {
+                    library,
+                    name,
+                    span: start..code.trim_end().len(),
+                    implicit: true,
+                });
             }
         }
         None
@@ -106,7 +130,8 @@ impl LspSession {
         let span = &call.span;
         let cpu = self.resolve_cpu_for_request(Some(doc), index as u32 + 1);
         let adapter = self.context.registry().source_adapter(cpu, syntax)?;
-        let code = split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0;
+        let code =
+            (adapter.editor_code)(split_comment(doc.lines.get(index)?.trim_end_matches('\r')).0);
         let token = code[span.clone()].split_whitespace().next()?;
         let scope = crate::lsp::document_state::scope_path_at_line(doc, index as u32 + 1);
         if scope.split(" / ").any(|part| part.starts_with("macro:")) {
@@ -242,21 +267,19 @@ impl LspSession {
             .map_err(|_| INVALID)?;
         let mut edits = Vec::new();
         let mut replacements = Vec::new();
-        for (
-            index,
-            InlineCall {
+        let numbers: Vec<_> = indices.iter().map(|&line| line as u32 + 1).collect();
+        let expansions = prepared
+            .preview_statements(&numbers)
+            .map_err(|_| INVALID)?
+            .ok_or(UNSAFE)?;
+        for ((index, call), expansion) in indices.into_iter().zip(candidates).zip(expansions) {
+            let InlineCall {
                 library,
                 span,
                 implicit,
                 ..
-            },
-        ) in indices.into_iter().zip(candidates)
-        {
+            } = call;
             let line = doc.lines[index].trim_end_matches('\r');
-            let expansion = prepared
-                .preview_statement(index as u32 + 1)
-                .map_err(|_| INVALID)?
-                .ok_or(UNSAFE)?;
             let reviewed = match (&expansion.definition, implicit) {
                 (StatementDefinition::File(file), false) => prepared
                     .source_map()
@@ -281,14 +304,14 @@ impl LspSession {
             } else {
                 "\n"
             };
-            // The assembler attaches a label to the first row. Keep the physical
-            // label (including its colon and spacing) outside the edit instead.
+            // The assembler attaches a label to the first row. Keep its original spelling.
             let prefix = &line[..span.start];
             let body = if prefix.trim().is_empty() {
                 expansion.replacement.as_str()
             } else {
                 expansion
                     .replacement
+                    .trim_start()
                     .strip_prefix(prefix.trim_end().trim_end_matches(':'))
                     .and_then(|s| s.strip_prefix(' '))
                     .ok_or(UNSAFE)?
@@ -302,7 +325,7 @@ impl LspSession {
             };
             // Some templates declare symbols in column one. Preserve their
             // original layout and replace the call's indentation as well.
-            let (span, replacement) = if prefix.trim().is_empty()
+            let (mut span, mut replacement) = if prefix.trim().is_empty()
                 && body.starts_with(|c: char| !c.is_whitespace())
                 && body.contains('\n')
             {
@@ -310,6 +333,23 @@ impl LspSession {
             } else {
                 (span, reindent_body(body, &indent, eol).ok_or(UNSAFE)?)
             };
+            // An unmarked label followed by a native directive can be
+            // mistaken for a macro invocation. Assignments consume the
+            // label as their name and must stay unpunctuated.
+            let label = prefix.trim_end();
+            if !label.is_empty() && !label.ends_with(':') && replacement.starts_with('.') {
+                span.start = label.len();
+                replacement = format!(":{}{}", &prefix[label.len()..], replacement);
+            }
+            // Keep the spacing and prose of a profile-specific trailing
+            // comment, using the native comment marker.
+            let tail = &split_comment(line).0[span.end..];
+            if !tail.trim().is_empty() {
+                let gap = tail.len() - tail.trim_start().len();
+                replacement.push_str(&tail[..gap]);
+                replacement.push(';');
+                span.end += gap + tail[gap..].chars().next().ok_or(UNSAFE)?.len_utf8();
+            }
             let cols = utf16_columns(line, span.clone());
             let after = format!(
                 "{}{}{}",
@@ -323,23 +363,21 @@ impl LspSession {
             );
             replacements.push((index, after));
         }
+        let mut lines: Vec<_> = doc.text.split('\n').map(str::to_owned).collect();
+        for (index, text) in &replacements {
+            let cr = if doc.lines[*index].ends_with('\r') {
+                "\r"
+            } else {
+                ""
+            };
+            lines[*index] = format!("{text}{cr}");
+        }
+        let updated = lines.join("\n");
         let (before, after) = if batch {
-            let mut lines: Vec<_> = doc.text.split('\n').map(str::to_owned).collect();
-            for (index, text) in &replacements {
-                lines[*index] = format!(
-                    "{}{}",
-                    text,
-                    if doc.lines[*index].ends_with('\r') {
-                        "\r"
-                    } else {
-                        ""
-                    }
-                );
-            }
-            (doc.text.clone(), lines.join("\n"))
+            (doc.text.as_str(), updated.as_str())
         } else {
-            let (index, after) = replacements.pop().ok_or(UNSAFE)?;
-            (doc.lines[index].trim_end_matches('\r').to_string(), after)
+            let (index, after) = replacements.first().ok_or(UNSAFE)?;
+            (doc.lines[*index].trim_end_matches('\r'), after.as_str())
         };
         let mut result = json!({"before":before,"after":after,
             "edit":{"documentChanges":[{"textDocument":{"uri":doc.uri,"version":doc.version},"edits":edits}]}});
@@ -350,11 +388,9 @@ impl LspSession {
             // Capture every requested output in memory, including source .output
             // paths. No source-selected output can escape to the filesystem.
             let capture = |text: &str| -> Result<Vec<u8>, &'static str> {
-                let mut documents = self.documents.clone();
                 let mut active = doc.clone();
                 active.text = text.to_owned();
-                documents.insert(doc.uri.clone(), active.clone());
-                let provider = overlay_source_provider(&active, &documents);
+                let provider = overlay_source_provider(&active, &self.documents);
                 let sink = libopforge::io::MemoryOutputSink::new();
                 // Relocations and exports matter for object projects. Compare the
                 // entire object instead of requesting a second flat output.
@@ -380,12 +416,25 @@ impl LspSession {
                 sink.bytes(name)
                     .ok_or("Binary comparison did not produce an image.")
             };
-            let original = capture(&before)?;
-            let expanded = capture(&after)?;
+            let original = capture(before)?;
+            let expanded = capture(after)?;
             if original != expanded {
                 return Err("Expanded source differs from the original binary image.");
             }
             result["binaryComparison"] = json!({"equal":true,"bytes":original.len()});
+        } else {
+            // Validate the pasted text in the caller's scope too. It may
+            // resolve differently from the original definition-site body.
+            let mut active = doc.clone();
+            active.text = updated;
+            let provider = overlay_source_provider(&active, &self.documents);
+            let report = validation_builder(&self.config, path, &includes, &modules)
+                .source_provider(provider.as_ref())
+                .check()
+                .map_err(|_| INVALID)?;
+            if report.error_count() != 0 {
+                return Err("The expanded source does not assemble in this scope.");
+            }
         }
         Ok(result)
     }

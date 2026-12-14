@@ -15,7 +15,7 @@ pub enum StatementDefinition {
 
 #[derive(Clone, Debug)]
 pub(super) struct Observer {
-    pub(super) request: Arc<StatementPreview>,
+    pub(super) requests: Arc<std::collections::HashMap<u32, Arc<StatementPreview>>>,
     bundled_source: Option<&'static str>,
 }
 
@@ -84,8 +84,18 @@ impl MacroProcessor {
     }
 
     pub fn observe_statement(&mut self, preview: Arc<StatementPreview>) {
+        self.observe_statements(Arc::new(std::collections::HashMap::from([(
+            preview.line,
+            preview,
+        )])));
+    }
+
+    pub fn observe_statements(
+        &mut self,
+        requests: Arc<std::collections::HashMap<u32, Arc<StatementPreview>>>,
+    ) {
         self.statement_preview = Some(Observer {
-            request: preview,
+            requests,
             bundled_source: None,
         });
     }
@@ -94,7 +104,7 @@ impl MacroProcessor {
     /// from the active caller, including when that caller has no request.
     pub fn observe_bundled_from(&mut self, caller: &Self, source: &'static str) {
         self.statement_preview = caller.statement_preview.as_ref().map(|observer| Observer {
-            request: Arc::clone(&observer.request),
+            requests: Arc::clone(&observer.requests),
             bundled_source: Some(source),
         });
     }
@@ -152,7 +162,6 @@ impl StatementPreview {
                 && definitions.iter().all(|site| site == first);
             if origin.is_generated()
                 || origin.is_macro_scope()
-                || source != self.source
                 || lines.len() != definitions.len()
                 // Freezing an invocation-local identifier into source would
                 // collide when the next call is renumbered after the edit.
@@ -171,10 +180,19 @@ impl StatementPreview {
             {
                 return None;
             }
+            let mut replacement = processor.preview_body(file, definitions, lines)?;
+            if source != self.source {
+                let validator = processor.statement_validator?;
+                if validator.syntax != origin.syntax
+                    || !(validator.project_preview)(&self.source, source, &mut replacement)
+                {
+                    return None;
+                }
+            }
             Some(StatementExpansion {
                 definition,
                 body_line: first.line,
-                replacement: processor.preview_body(file, definitions, lines)?,
+                replacement,
             })
         });
         match (&*result, candidate) {

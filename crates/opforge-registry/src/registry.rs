@@ -275,6 +275,9 @@ pub struct SourceAdapter {
     pub pass_local_variables: &'static [&'static str],
     pub implicit_libraries: &'static [ImplicitLibrary],
     pub translator: fn() -> Box<dyn SourceTranslator>,
+    /// Physical code before a profile-specific trailing comment.
+    pub editor_code: fn(&str) -> &str,
+    pub include_target: fn(&str) -> Option<String>,
     pub inline_libraries: &'static [InlineLibrary],
     pub scan: fn(&str) -> Result<Option<SourceRewrite<'_>>, SourceIssue>,
     pub validator: opcore::macro_processor::StatementValidator,

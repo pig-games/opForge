@@ -10,7 +10,7 @@ use serde_json::Map;
 
 use super::*;
 use crate::lsp::definition::definition_locations;
-use crate::lsp::document_state::{SymbolDecl, SymbolKind};
+use crate::lsp::document_state::{scope_path_at_line, Linkage, SymbolDecl, SymbolKind};
 use crate::lsp::hover::{hover_response, indexed_symbol_hover, HoverRequestContext};
 use crate::lsp::member_context::member_lookup_context;
 use crate::lsp::workspace_index::{
@@ -38,6 +38,7 @@ impl SymbolToken<'_> {
 }
 
 struct IncludeLookup {
+    open_paths: HashMap<PathBuf, PathBuf>,
     paths: Vec<PathBuf>,
     allowed_roots: Vec<PathBuf>,
     provider: Arc<dyn SourceProvider>,
@@ -45,13 +46,21 @@ struct IncludeLookup {
 
 impl IncludeLookup {
     fn resolve(&self, from: &Path, target: &str) -> Option<PathBuf> {
-        resolve_overlay_include_target(from, target, &self.paths, self.provider.as_ref(), |path| {
-            let canonical = fs::canonicalize(path).ok();
-            let candidate = canonical.as_deref().unwrap_or(path);
-            self.allowed_roots
-                .iter()
-                .any(|root| candidate.starts_with(root))
-        })
+        let resolved = resolve_overlay_include_target(
+            from,
+            target,
+            &self.paths,
+            self.provider.as_ref(),
+            |path| {
+                let canonical = fs::canonicalize(path).ok();
+                let candidate = canonical.as_deref().unwrap_or(path);
+                self.allowed_roots
+                    .iter()
+                    .any(|root| candidate.starts_with(root))
+            },
+        )?;
+        // Authorize by canonical identity, navigate by the editor's URI.
+        Some(self.open_paths.get(&resolved).cloned().unwrap_or(resolved))
     }
 }
 
@@ -137,7 +146,7 @@ impl LspSession {
             return json!([]);
         };
         let cursor = byte_index_at_utf16_column(source, character);
-        if let Some(target) = parse_include_target_from_source_line(source) {
+        if let Some(target) = self.include_target(doc, line, source, self.source_profile(doc)) {
             let on_filename = non_code_ranges(source).first().is_some_and(|range| {
                 range.contains(&cursor)
                     && matches!(source.as_bytes().get(range.start), Some(b'"' | b'\''))
@@ -184,6 +193,11 @@ impl LspSession {
         } else {
             (token.text, member_lookup_context(source, cursor))
         };
+        if member.is_none() {
+            if let Some(locations) = self.external_locations(doc, line, word) {
+                return locations;
+            }
+        }
         let definitions = definition_locations(
             &self.config,
             &self.workspace_index,
@@ -697,14 +711,102 @@ impl LspSession {
                     .ok()
             })
             .collect();
+        let open_paths = self
+            .documents
+            .values()
+            .filter_map(|doc| {
+                let path = doc.path.as_ref()?;
+                Some((provider.canonicalize(path).ok()?, path.clone()))
+            })
+            .collect();
         Some(IncludeLookup {
+            open_paths,
             paths,
             allowed_roots,
             provider,
         })
     }
 
+    fn external_locations(&self, doc: &DocumentState, line: u32, word: &str) -> Option<Value> {
+        if doc.bindings.is_empty() {
+            return None;
+        }
+        let scope = scope_path_at_line(doc, line);
+        let module = scope.split(" / ").find_map(|s| s.strip_prefix("module:"));
+        let mut candidates = doc.bindings.iter().filter(|b| {
+            b.module.as_deref() == module && matches!(b.kind, Linkage::External { .. })
+        });
+        let Some(binding) = candidates.clone().find(|b| b.name == word) else {
+            // Do not fall through to case-folded workspace lookup for a
+            // misspelled external name.
+            return candidates
+                .any(|b| b.name.eq_ignore_ascii_case(word))
+                .then(|| json!([]));
+        };
+        if let Linkage::External {
+            allow_absolute: true,
+        } = binding.kind
+        {
+            if let Some(local) = local_definition_candidates(doc, word, line)
+                .into_iter()
+                .find(|s| s.name == word && s.kind == SymbolKind::Assignment)
+            {
+                return Some(json!([symbol_location(&indexed_decl(
+                    doc.uri.clone(),
+                    &local
+                ))]));
+            }
+            if let Some(target) = self.find_included_symbol(doc, word, true) {
+                return Some(json!([symbol_location(&target)]));
+            }
+        }
+        // A matching private label in an unrelated file is not a provider.
+        let mut targets = Vec::new();
+        for symbol in self.workspace_index.symbols_named(word) {
+            if symbol.kind != SymbolKind::Label || symbol.name != word || symbol.uri == doc.uri {
+                continue;
+            }
+            if self.document_for_uri(&symbol.uri).is_some_and(|provider| {
+                provider.bindings.iter().any(|b| {
+                    b.kind == Linkage::Export && b.name == word && b.module == symbol.owner_module
+                })
+            }) {
+                targets.push(symbol_location(&symbol));
+            }
+        }
+        if targets.is_empty() && line != binding.line {
+            let start = binding.column;
+            let end = start + word.encode_utf16().count() as u32;
+            targets.push(json!({"uri":doc.uri,"range":lsp_range(binding.line,start..end)}));
+        }
+        Some(Value::Array(targets))
+    }
+
+    fn include_target(
+        &self,
+        doc: &DocumentState,
+        line: u32,
+        source: &str,
+        syntax: Option<libopforge::SourceSyntax>,
+    ) -> Option<String> {
+        parse_include_target_from_source_line(source).or_else(|| {
+            let syntax = syntax?;
+            let cpu = self.resolve_cpu_for_request(Some(doc), line);
+            let adapter = self.context.registry().source_adapter(cpu, syntax)?;
+            (adapter.include_target)(source)
+        })
+    }
+
     fn included_symbol(&self, doc: &DocumentState, word: &str) -> Option<IndexedSymbol> {
+        self.find_included_symbol(doc, word, false)
+    }
+
+    fn find_included_symbol(
+        &self,
+        doc: &DocumentState,
+        word: &str,
+        exact: bool,
+    ) -> Option<IndexedSymbol> {
         if word.starts_with('.') {
             return None;
         }
@@ -713,10 +815,11 @@ impl LspSession {
         let mut queue = vec![Cow::Borrowed(doc)];
         while let Some(including) = queue.pop() {
             let including_path = including.path.as_ref()?;
-            for target in including
-                .lines
-                .iter()
-                .filter_map(|line| parse_include_target_from_source_line(line))
+            let syntax = self.source_profile(&including);
+            for target in
+                including.lines.iter().enumerate().filter_map(|(i, line)| {
+                    self.include_target(&including, i as u32 + 1, line, syntax)
+                })
             {
                 let Some(path) = lookup.resolve(including_path, &target) else {
                     continue;
@@ -727,7 +830,14 @@ impl LspSession {
                 let Some(included) = self.document_for_uri(&path_to_file_uri(&path)) else {
                     continue;
                 };
-                if let Some(decl) = local_definition_candidates(&included, word, u32::MAX).first() {
+                if let Some(decl) = local_definition_candidates(&included, word, u32::MAX)
+                    .iter()
+                    .find(|s| {
+                        !exact
+                            || s.name == word
+                                && matches!(s.kind, SymbolKind::Label | SymbolKind::Assignment)
+                    })
+                {
                     return Some(indexed_decl(included.uri.clone(), decl));
                 }
                 queue.push(included);

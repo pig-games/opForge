@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#[path = "mot_migration/automatic.rs"]
+mod automatic;
 mod common;
 
 use std::fs;
@@ -553,7 +555,7 @@ fn preview_requires_active_reviewed_definition_and_valid_call() {
         ("", ".use compat.mot (*)\n .byte 1,2", " CNOP 0,4\n"),
         ("", ".use compat.mot (*)", "mark: EVEN"),
         ("", ".use compat.mot (DCB.B as REP)", " REP 0,1"),
-        ("", "", " EVEN"),
+        ("", "", " EVEN extra"),
         (
             "",
             ".use compat.mot (*)\n.macro helper",
@@ -875,7 +877,7 @@ fn expand_labelled_expression_rows_keeps_each_label_once_and_checks_ranges() {
         .unwrap_or_else(|| panic!("{preview}"));
     assert_eq!(preview["binaryComparison"]["bytes"], 5);
     assert_eq!(after.matches("bytes:").count(), 1);
-    assert_eq!(after.matches("words ").count(), 1);
+    assert_eq!(after.matches("words: ").count(), 1);
     assert_eq!(after.matches(".checked(").count(), 3);
     assert!(after.contains(".byte .checked(\"a\", end-bytes)"));
     assert!(after.contains(".word .checked(end-words)"));

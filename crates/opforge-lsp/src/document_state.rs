@@ -133,6 +133,23 @@ pub struct RepetitionStructDecl {
     pub fields: Vec<StructFieldDecl>,
 }
 
+// Object bindings are case-sensitive and separate from module imports.
+// They must not participate in ordinary workspace renames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Linkage {
+    Export,
+    External { allow_absolute: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct ObjectBinding {
+    pub name: String,
+    pub module: Option<String>,
+    pub kind: Linkage,
+    pub line: u32,
+    pub column: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct DocumentState {
     pub uri: String,
@@ -145,6 +162,7 @@ pub struct DocumentState {
     /// Lexical scope for each source line, cached during semantic collection.
     pub line_scopes: Vec<String>,
     pub imports: Vec<UseImportDecl>,
+    pub bindings: Vec<ObjectBinding>,
     pub struct_types: Vec<StructTypeDecl>,
     pub typed_symbols: Vec<TypedSymbolDecl>,
     pub repetition_structs: Vec<RepetitionStructDecl>,
@@ -154,6 +172,7 @@ struct CollectedSemantics {
     line_scopes: Vec<String>,
     symbols: Vec<SymbolDecl>,
     imports: Vec<UseImportDecl>,
+    bindings: Vec<ObjectBinding>,
     struct_types: Vec<StructTypeDecl>,
     typed_symbols: Vec<TypedSymbolDecl>,
     repetition_structs: Vec<RepetitionStructDecl>,
@@ -171,6 +190,7 @@ impl DocumentState {
             symbols: Vec::new(),
             line_scopes: Vec::new(),
             imports: Vec::new(),
+            bindings: Vec::new(),
             struct_types: Vec::new(),
             typed_symbols: Vec::new(),
             repetition_structs: Vec::new(),
@@ -184,6 +204,7 @@ impl DocumentState {
         self.symbols = semantics.symbols;
         self.line_scopes = semantics.line_scopes;
         self.imports = semantics.imports;
+        self.bindings = semantics.bindings;
         self.struct_types = semantics.struct_types;
         self.typed_symbols = semantics.typed_symbols;
         self.repetition_structs = semantics.repetition_structs;
@@ -292,10 +313,46 @@ fn split_lines(text: &str) -> Vec<String> {
     out
 }
 
+fn object_binding(
+    mnemonic: Option<&str>,
+    operands: &[Expr],
+    scope: &ScopeState,
+    line: u32,
+) -> Option<ObjectBinding> {
+    let kind = match (mnemonic, operands) {
+        (Some(".export"), [_]) => Linkage::Export,
+        (Some(".extern"), [_]) => Linkage::External {
+            allow_absolute: false,
+        },
+        (Some(".extern"), [_, Expr::Identifier(option, _)])
+            if option.eq_ignore_ascii_case("allow_absolute") =>
+        {
+            Linkage::External {
+                allow_absolute: true,
+            }
+        }
+        _ => return None,
+    };
+    if !scope.macros.is_empty() || !scope.blocks.is_empty() || !scope.namespaces.is_empty() {
+        return None;
+    }
+    let Expr::Identifier(name, span) = operands.first()? else {
+        return None;
+    };
+    Some(ObjectBinding {
+        name: name.clone(),
+        module: scope.current_module(),
+        kind,
+        line,
+        column: span.col_start as u32 - 1,
+    })
+}
+
 fn collect_semantics(lines: &[String]) -> CollectedSemantics {
     let mut symbols = Vec::new();
     let mut line_scopes = Vec::with_capacity(lines.len());
     let mut imports = Vec::new();
+    let mut bindings = Vec::new();
     let mut struct_types = Vec::new();
     let mut typed_symbols = Vec::new();
     let mut repetition_structs = Vec::new();
@@ -462,6 +519,13 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
                 let mnemonic = &statement.mnemonic;
                 let operands = &statement.operands;
                 let mnemonic_lower = mnemonic.as_ref().map(|value| value.to_ascii_lowercase());
+                if label.is_none() {
+                    if let Some(binding) =
+                        object_binding(mnemonic_lower.as_deref(), operands, &scope, line_num)
+                    {
+                        bindings.push(binding);
+                    }
+                }
                 if let Some(label) = label {
                     let kind = match mnemonic_lower.as_deref() {
                         Some(".macro" | ".segment") => SymbolKind::Macro,
@@ -622,6 +686,7 @@ fn collect_semantics(lines: &[String]) -> CollectedSemantics {
         line_scopes,
         symbols,
         imports,
+        bindings,
         struct_types,
         typed_symbols,
         repetition_structs,

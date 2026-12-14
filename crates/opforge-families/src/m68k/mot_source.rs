@@ -125,6 +125,73 @@ pub(super) fn instruction(name: &str) -> bool {
 
 // Accept trailing prose after complete operands only. Expressions and quoted
 // text must never be split on an arithmetic or literal star.
+pub(super) fn editor_code(line: &str) -> &str {
+    let line = instruction_code(line);
+    let (op, args) = fields(line);
+    // Angle includes use SDK lookup directly, bypassing the statement.
+    if op.eq_ignore_ascii_case("include") && args.starts_with('<') {
+        return "";
+    }
+    if !line.starts_with([' ', '\t']) {
+        let (_, rest) = fields(line);
+        let (op, args) = fields(rest);
+        if matches!(op.to_ascii_lowercase().as_str(), "equ" | "set") && assignment(args).is_some() {
+            let value = fields(args).0;
+            return &line[..line.trim_end().len() - args.len() + value.len()];
+        }
+    }
+    line
+}
+
+pub(super) fn include_target(line: &str) -> Option<String> {
+    let (op, arg) = fields(opcore::text_utils::split_comment(line).0);
+    if !line.starts_with([' ', '\t']) || !op.eq_ignore_ascii_case("include") {
+        return None;
+    }
+    let quoted = if let Some(path) = arg
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .or_else(|| arg.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+    {
+        format!("\"{path}\"")
+    } else {
+        arg.to_owned()
+    };
+    super::mot::relative_path(&quoted).map(str::to_owned)
+}
+
+// Only accept transformations we can reproduce from this physical call.
+// In particular, never paste private SDK name mappings into the user's file.
+pub(super) fn project_preview(original: &str, actual: &str, body: &mut String) -> bool {
+    let code = instruction_code(opcore::text_utils::split_comment(original).0);
+    if code == actual {
+        return true;
+    }
+    let mut file = File::default();
+    let (op, args) = fields(code);
+    if let Some(local) = args.strip_prefix('.').filter(|name| ident(name)) {
+        let (_, mapped) = fields(actual);
+        let Some((length, rest)) = mapped
+            .strip_prefix("__mot_local_")
+            .and_then(|s| s.split_once('_'))
+        else {
+            return false;
+        };
+        let Some(owner) = rest.strip_suffix(&format!("_{local}")) else {
+            return false;
+        };
+        if !ident(owner) || length.parse::<usize>().ok() != Some(owner.len()) || !instruction(op) {
+            return false;
+        }
+        file.global = Some(owner.to_owned());
+        let Some(prefix) = body.strip_suffix(mapped) else {
+            return false;
+        };
+        *body = format!("{prefix}{args}");
+    }
+    file.ordinary(code).ok().flatten().as_deref() == Some(actual)
+}
+
 fn instruction_code(line: &str) -> &str {
     if !line.contains('*') || line.contains(['"', '\'']) {
         return line;

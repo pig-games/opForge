@@ -17,8 +17,42 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
     module: "compat.mot",
     source: include_str!("../../../../support/compat/mot.i"),
     statements: &[
-        "INCLUDE", "INCBIN", "EVEN", "CNOP", "XDEF", "DC.B", "DC.W", "DC.L", "DCB.B", "DCB.W",
-        "DCB.L", "DS.B", "DS.W", "DS.L", "SECTION",
+        "EQU",
+        "SET",
+        "XREF",
+        "XDEF",
+        "SECTION",
+        "INCLUDE",
+        "INCBIN",
+        "MOVE.L",
+        "MOVE.W",
+        "SHORT_BEQ",
+        "SHORT_BCS",
+        "RESTORE_A",
+        "STRUCTURE",
+        "APTR",
+        "BYTE",
+        "UBYTE",
+        "WORD",
+        "UWORD",
+        "LONG",
+        "ULONG",
+        "ENUM",
+        "EITEM",
+        "STRUCT",
+        "LABEL",
+        "BITDEF",
+        "EVEN",
+        "CNOP",
+        "DC.B",
+        "DC.W",
+        "DC.L",
+        "DCB.B",
+        "DCB.W",
+        "DCB.L",
+        "DS.B",
+        "DS.W",
+        "DS.L",
     ],
 };
 pub const DIALECT_MOTOROLA68K: &str = "motorola68k";
@@ -70,20 +104,18 @@ impl FamilyModule for Motorola68000FamilyModule {
             types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
                 pass_local_variables: &["__mot_section_open"],
                 implicit_libraries: &[registry::registry::ImplicitLibrary {
-                    // Automatic previews are opt-in per spelling. Keep the
-                    // existing token conversions for data and padding.
-                    library: registry::registry::InlineLibrary {
-                        statements: &["XDEF", "XREF", "CNOP"],
-                        ..COMPAT
-                    },
+                    library: COMPAT,
                     select: super::mot::implicit_statement,
                 }],
                 inline_libraries: &[COMPAT],
+                editor_code: super::mot_source::editor_code,
+                include_target: super::mot_source::include_target,
                 scan: super::mot::scan,
                 translator: super::mot_source::translator,
                 validator: opcore::macro_processor::StatementValidator {
                     syntax,
                     check: super::mot::validate_statement,
+                    project_preview: super::mot_source::project_preview,
                 },
             }),
             _ => None,
@@ -286,4 +318,21 @@ impl FamilyHandlerDyn for M68KFamilyHandler {
     fn is_condition(&self, name: &str) -> bool {
         <Self as FamilyHandler>::is_condition(self, name)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_list_tracks_the_public_compatibility_statements() {
+    use std::collections::BTreeSet;
+    let names = COMPAT
+        .source
+        .lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix(".statement ")?
+                .split_whitespace()
+                .next()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(names, COMPAT.statements.iter().copied().collect());
 }

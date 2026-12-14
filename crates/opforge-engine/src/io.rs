@@ -156,7 +156,20 @@ impl MemorySourceProvider {
         self.files.insert(path, content.into());
     }
 
-    pub fn with_fs_fallback(self) -> Box<dyn SourceProvider> {
+    pub fn with_fs_fallback(mut self) -> Box<dyn SourceProvider> {
+        // Both preprocessing and execution must see the editor's bytes
+        // after resolving a symlinked root, including for new files.
+        let aliases: Vec<_> = self
+            .files
+            .iter()
+            .filter_map(|(path, text)| {
+                let identity = overlay_identity(path);
+                (identity != *path).then(|| (identity, text.clone()))
+            })
+            .collect();
+        for (path, text) in aliases {
+            self.files.entry(path).or_insert(text);
+        }
         Box::new(MemoryFsOverlaySourceProvider {
             memory: self,
             fallback: FsSourceProvider,
@@ -206,30 +219,6 @@ impl MemoryFsOverlaySourceProvider {
     }
 }
 
-// Include authorization compares canonical roots and children. The editor can
-// address an open document via a directory alias while its sibling is on disk.
-// Preserve unsaved bytes at the canonical identity used by the resource cache.
-#[derive(Debug)]
-struct OverlayReader(MemoryFsOverlaySourceProvider);
-
-impl types::binary_resource::BinaryResourceReader for OverlayReader {
-    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.0.read_bytes(path)
-    }
-
-    fn is_file(&self, path: &Path) -> bool {
-        self.0.is_file(path).unwrap_or(false)
-    }
-
-    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        if self.0.memory_contains_path(path)? {
-            Ok(overlay_identity(path))
-        } else {
-            self.0.fallback.canonicalize(path)
-        }
-    }
-}
-
 fn overlay_identity(path: &Path) -> PathBuf {
     for parent in path.ancestors() {
         if let Ok(base) = fs::canonicalize(parent) {
@@ -245,15 +234,7 @@ fn overlay_identity(path: &Path) -> PathBuf {
 
 impl SourceProvider for MemoryFsOverlaySourceProvider {
     fn owned_binary_reader(&self) -> Option<Arc<dyn types::binary_resource::BinaryResourceReader>> {
-        let mut overlay = self.clone();
-        for (path, text) in &self.memory.files {
-            overlay
-                .memory
-                .files
-                .entry(overlay_identity(path))
-                .or_insert_with(|| text.clone());
-        }
-        Some(Arc::new(OverlayReader(overlay)))
+        Some(Arc::new(OwnedBinaryReader(self.clone())))
     }
 
     fn read_string(&self, path: &Path) -> io::Result<String> {
@@ -304,7 +285,7 @@ impl SourceProvider for MemoryFsOverlaySourceProvider {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         if self.memory_contains_path(path)? {
-            self.memory.canonicalize(path)
+            Ok(overlay_identity(path))
         } else {
             self.fallback.canonicalize(path)
         }
@@ -589,6 +570,8 @@ mod tests {
         ] {
             let path = reader.canonicalize(&alias.join(name)).unwrap();
             assert_eq!(path, base.join(name));
+            assert_eq!(provider.canonicalize(&alias.join(name)).unwrap(), path);
+            assert_eq!(provider.read_string(&path).unwrap(), value);
             assert_eq!(reader.read_bytes(&path).unwrap(), value.as_bytes());
         }
         fs::remove_dir_all(root).unwrap();

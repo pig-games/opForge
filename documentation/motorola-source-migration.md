@@ -207,9 +207,9 @@ An explicit editor preview uses the same matcher and substitution path.
 The [family adapter](../crates/opforge-families/src/m68k/module.rs) lists
 the libraries and names reviewed for inlining. A request-local observer in
 [libopforge](../crates/opforge-lib/src/lib.rs) records the source produced
-for the physical call during a check with output disabled. The editor uses
-the definition's source location to verify the library against the bundled
-copy. This keeps both the statement names and the generated code out of the
+for all selected physical calls in one check with output disabled.
+The editor checks the selected embedded source or the imported file against
+the reviewed library. It also checks the proposed source in the caller's scope. This keeps both the statement names and the generated code out of the
 generic editor logic. To extend this list, check the call in the adapter
 and verify that pasting its body into the caller preserves its meaning.
 In particular, avoid definitions that depend on private names or scope.
@@ -923,9 +923,11 @@ before applying its diff to a shared include.
 
 ### Expand statement in place
 
-In a 680x0 file using `mot`, the editor can expand automatically imported
-`XDEF`, `XREF` and `CNOP` calls. No `.use`, module wrapper or local copy of `mot.i`
-is needed. Match the [workspace settings](#editor-actions) to your build.
+In a 680x0 file using `mot`, the editor can expand all 36 public statement
+names in [mot.i](../support/compat/mot.i) when the assembler selects their
+reviewed definitions. Standard calls need no `.use`, module wrapper or
+local copy of the library. Size-changing instruction aliases must be enabled
+in the project or imported explicitly. Match the [workspace settings](#editor-actions) to your build.
 For ApolloDemo, use `hunk-object`, the SDK include directory and the three
 instruction aliases. Open `ApolloEndianSwap8.s`, select lines 8–9 and run
 **opForge: Expand Selected Statements in Place**. Review the diff before
@@ -955,7 +957,15 @@ option so the SDK can define `_LVOCloseWorkBench` later as an absolute
 value. The other three names remain external references. You can also
 select just the remaining imports after expanding the export.
 
-For other helpers, open the [module example](#using-the-compatibility-module)
+**Go to Definition** on a use of an external name looks for a matching
+`.export` and section label in the workspace, using the exact spelling.
+For `allow_absolute` it first looks for a local or included definition.
+In ApolloDemo, F12 on `_LVOCloseWorkBench` reaches the equate in
+`lvo/intuition_lib.i`. The three calls resolved only at link time take
+you to their `.extern` declarations. There is no further source location
+when the provider exists only in an object or library.
+
+To try explicit imports, open the [module example](#using-the-compatibility-module)
 as the assembly root. Add `.use compat.mot (EVEN, DCB.B)` after
 `.module main`. Match the CPU and syntax settings above and add the directory containing
 `mot.i` to `opforgeLsp.modulePaths`. With this repository as the workspace
@@ -979,8 +989,9 @@ root, use `["support/compat"]`.
 The expansion of `EVEN` keeps `$ & 1` as an expression. If earlier code
 changes size later, the padding still follows the current address. For an imported
 `INCLUDE "palette.i"`, the preview writes `.include "palette.i"` directly
-at the call site. Bare `EVEN`, `INCLUDE` and `INCBIN` without imports use the ordinary
-notation quick fix.
+at the call site. A safe token-only notation fix can also appear alongside
+the expansion action. Angle-bracket SDK search is handled by the adapter
+and remains in the source.
 
 The preview requires a file-backed document that checks successfully
 as a root. For direct imports of the supplied library, item aliases, wildcard
@@ -1000,8 +1011,15 @@ On both editions, an inactive conditional branch skips the original
 `.endsection` cannot close an active section. When converting to explicit
 blocks, check that each selected path closes the sections it opens.
 
-Assignments, SDK helpers and instruction helpers are outside its
-allowlist. Use the notation action for a supported register move.
+`EQU` and `SET` become assignments. SDK field, enumeration and bit helpers
+retain their offset and constant expressions. Register moves use the
+checked `MOVE.W` and `MOVE.L` patterns. With the ApolloDemo aliases enabled,
+eligible branches become `beq.s` or `bcs.s`, and the selected address-register
+restore becomes `movea.l`. A local target keeps its source name. A data
+label can gain a colon to disambiguate it from an included macro. A
+recognized trailing star comment becomes a semicolon comment. The action
+declines substitutions that would expose private generated names.
+
 The library check compares all source lines, including comments, and accepts
 both LF and CRLF. For a guarded
 statement the preview includes the entire block. For example, expanding
@@ -1020,7 +1038,10 @@ Use a caller-aware build to review includes that depend on an enclosing module.
 
 For a batch, choose **opForge: Expand Selected Statements in Place** or
 **opForge: Expand All Statements in File** in the Command Palette.
-Review the full document before applying one grouped edit. A selection
+Small previews show the affected lines in a compact dialog. Larger or
+wider previews open in a scrollable, read-only VS Code diff. Use **Apply**
+or **Cancel** in the notification. Closing the diff cancels the edit.
+One Undo reverses the batch. A selection
 ending at column zero excludes that last line. An unsafe candidate
 blocks the batch. Unrelated source, imports and the syntax header stay
 in place. A file with remaining legacy forms still needs `mot`.

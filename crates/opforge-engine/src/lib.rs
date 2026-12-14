@@ -1184,6 +1184,10 @@ impl AsmRegistryContext {
         &self.snapshot
     }
 
+    pub fn set_syntax_aliases(&mut self, choices: &[String]) -> Result<(), String> {
+        self.registry.set_syntax_aliases(choices)
+    }
+
     pub fn rebuild_snapshot(&mut self) {
         self.snapshot = CapabilitySnapshot::from_registry(&self.registry);
     }

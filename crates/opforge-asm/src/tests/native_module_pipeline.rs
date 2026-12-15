@@ -595,6 +595,11 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
         | "private-publication-unowned-text-fallback" => {
             publication_cases::check(case.name, &binary)
         }
+        "private-real-source-profiles" => {
+            assert_eq!(segments.len(), 2);
+            assert!(segments[0].relocations.len() >= 2);
+            assert!(binary.windows(7).any(|bytes| bytes == b".syntax"));
+        }
         "private-real-memory" => {
             assert!(binary.len() > 8, "root pointers and reachable module code");
             assert_eq!(segments.len(), 2);

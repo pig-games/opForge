@@ -93,6 +93,7 @@ fn module_private_real_memory_live_rust_oracle() {
     private_oracle(&memory_case());
     private_oracle(&macro_scope_case());
     private_oracle(&layout_case());
+    private_oracle(&source_profiles_case());
 }
 
 #[test]
@@ -111,4 +112,37 @@ fn native_module_private_lexical_macro_progress() {
 #[ignore = "requires instrumented compact CLI; current binding ABI has no payload"]
 fn native_module_private_real_binding_layout_progress() {
     private_pipeline_native_cases(true, true, vec![layout_case()]);
+}
+
+// The first provider on the source-profile dependency chain must stay private.
+// A silent fallback here forces every transitive consumer into shared replay.
+fn source_profiles_case() -> PrivateCase {
+    PrivateCase {
+        name: "private-real-source-profiles",
+        accepted_modules: 1,
+        files: vec![
+            (
+                "entry.asm",
+                format!(
+                    ".module main\n.cpu 68020\n.use opforge.packages.source_profiles as profiles\n\
+                     .section code,kind=code\n.long profiles.classify,profiles.lookup\n.endsection\n\
+                     .section data,kind=data\n.word profiles.MOT\n.endsection\n{PRIVATE_OUTPUTS}"
+                ),
+            ),
+            (
+                "library/source_profiles.asm",
+                include_str!("../../../../native/motorola68000/amigaos/packages/source_profiles.asm").into(),
+            ),
+            (
+                "library/source_aliases.i",
+                include_str!("../../../../native/motorola68000/amigaos/packages/source_aliases.i").into(),
+            ),
+        ],
+    }
+}
+
+#[test]
+#[ignore = "requires instrumented compact CLI and fresh FS-UAE private and reference builds"]
+fn native_module_private_real_source_profiles_progress() {
+    private_pipeline_native_cases(true, true, vec![source_profiles_case()]);
 }

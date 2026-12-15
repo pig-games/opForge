@@ -65,12 +65,21 @@ section. Values truncate to the output width. The existing Reloc row is reused
 with a dedicated shared-program sentinel and endian; final link recomputes low
 bits. The representation uses neither raw-value identity nor CPU-specific logic.
 
-A signed-relative field is cancellable only when it is the sole untransformed,
-resolved, canonical-target field and its fixup VM supplies offset, width, endian,
-and PC bias. The field must have signed range semantics, `GeometryState` must be
-clear, and the movement interval must fit without crossing a gap or alignment
-boundary. Final source and target must remain in the same section and satisfy the
-range. The Reloc row stays unchanged; package lowering owns all encoding meaning.
+A fixed signed PC-relative field can be replayed when it is the sole
+untransformed, resolved, canonical-target field and its fixup VM supplies
+offset, width, endian and PC bias. The field must have signed range semantics
+and a clear `GeometryState`. Both anchors must stay in the same section.
+
+The private compiler proves the displacement range before publishing a module.
+For each intervening alignment of size `A`, check the original gap against the
+alignment and offset. If the gap was `p` bytes, the span can shrink by `p` or
+grow by `A - 1 - p`. Add the removable extents of prunable owners to the
+possible shrinkage. Reverse the effects for backward references. Both extremes
+must fit the signed field after applying its PC bias. Final placement recomputes
+the displacement and checks the actual range using the existing relocation.
+Unexplained gaps, overflow and unproved ranges require shared replay. Automatic
+branch selection still requires a separate width proof and cannot use this
+alignment rule.
 
 Dependency publication preserves original source order, including repeated
 targets under aliases, for resident and disk storage. Each declared edge is

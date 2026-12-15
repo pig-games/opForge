@@ -81,6 +81,7 @@ DATA_DELTA = 3
 SCALAR_CANCELLATION = 4; proof-only row; never serialized
 POSITION_FIELD = 5
 MovementFrame	.struct
+Growth	.long ?  ; possible additional padding between anchors
 Forward	.word ?
 	.endstruct
 MOVEMENT_FRAME_BYTES = MovementFrame.Forward+2
@@ -856,12 +857,14 @@ bad
 ; The caller MUST retain the target recipe/dependency: source selection then
 ; guarantees both endpoint owners survive. Owner0 is mandatory. Conservatively
 ; permit every other owner's extent to disappear, bounding all pruning subsets.
-; Section excursions, gaps or later alignment reject; the first row's alignment
-; precedes both anchors. Exact label identity, rather than the addended numeric
-; address, determines which endpoint moves when an intermediate owner disappears.
+; The first row's padding precedes both anchors. For later aligned rows,
+; only a fixed signed field may span the changing padding. Each gap can shrink
+; to zero or grow to alignment-1, independently of pruning. Use the actual
+; label identities even when a numeric addend would cross a fragment boundary.
 movementBounds	.block
 	movem.l d3-d7/a0-a4, -(sp)
 	suba.w #MOVEMENT_FRAME_BYTES, sp
+	clr.l MovementFrame.Growth(sp)
 	clr.w MovementFrame.Forward(sp)
 	tst.l d1
 	beq.w bad
@@ -887,7 +890,7 @@ movementBounds	.block
 backward
 	exg d6, d7
 first
-	moveq #0, d2  ; total extent whose whole owner may be omitted
+	moveq #0, d2  ; maximum shrink from omitted owners and old padding
 	move.l d6, d0
 	bsr.w geometry
 	bra.w checkRow
@@ -895,9 +898,29 @@ next
 	move.l d6, d0
 	bsr.w geometry
 	cmpi.l #1, image.Input.Alignment(a4)
-	bne.w bad
+	bne.w alignedRow
 	cmp.l Row.StartPc(a3), d1
 	bne.w bad
+	bra.w checkRow
+alignedRow
+	cmpi.l #POSITION_FIELD, PendingRow.Position(a2)
+	bne.w bad
+	; Aligned rows are created only by aligned, with a power-of-two
+	; boundary. Reject gaps not fully explained by that constraint.
+	move.l image.Input.Alignment(a4), d0
+	subq.l #1, d0
+	movea.l d1, a0
+	neg.l d1
+	add.l image.Input.AlignmentOffset(a4), d1
+	and.l d0, d1
+	adda.l d1, a0
+	cmpa.l Row.StartPc(a3), a0
+	bne.w bad
+	add.l d1, d2
+	bvs.w bad
+	sub.l d1, d0
+	add.l d0, MovementFrame.Growth(sp)
+	bvs.w bad
 checkRow
 	cmp.l Row.Section(a3), d4
 	bne.w bad
@@ -932,9 +955,13 @@ bounds
 	sub.l d2, d1
 	bvs.w bad
 	move.l d0, d2
+	add.l MovementFrame.Growth(sp), d2
+	bvs.w bad
 	bra.w good
 backwardBounds
 	add.l d1, d2
+	bvs.w bad
+	sub.l MovementFrame.Growth(sp), d1
 	bvs.w bad
 good
 	moveq #OK, d0

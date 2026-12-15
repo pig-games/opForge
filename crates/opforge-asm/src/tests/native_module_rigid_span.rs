@@ -84,6 +84,20 @@ pub(super) fn cases() -> Vec<PrivateCase> {
         // This original AUTO long candidate can become word-sized when the
         // gap is omitted. Fixed-span replay must not silently retain that width.
         large_prunable,
+        // A two-byte predecessor shifts the worker. Zero private padding
+        // becomes six bytes and both signed displacements must be replayed.
+        case(
+            "private-rigid-span-signed-fields",
+            "entry .block\n lea helper(pc),a0\n .align 8,$a5,4\nhelper\n .word $2468\n lea entry(pc),a1\n rts\n.bend\n",
+            2,
+        ),
+        // Actual displacement is 32767, but a seventh padding byte could
+        // require 32768. Keep shared replay for this placement-sensitive field.
+        case(
+            "private-rigid-span-signed-limit",
+            "entry .block\n lea helper+32759(pc),a0\n .align 8,$a5,4\nhelper\n .word $2468\n rts\n.bend\n",
+            1,
+        ),
         // The first alignment has no padding at the private origin; preceding
         // content changes it nonetheless. Both alignment controls must reject.
         case(
@@ -121,6 +135,14 @@ pub(super) fn check(name: &str, binary: &[u8]) {
             "helper remains live"
         );
     }
+    if name == "private-rigid-span-signed-fields" {
+        assert_eq!(&binary[2..6], &[0x41, 0xfa, 0, 8]);
+        assert_eq!(&binary[6..12], &[0xa5; 6]);
+        assert_eq!(&binary[14..18], &[0x43, 0xfa, 0xff, 0xf2]);
+    }
+    if name == "private-rigid-span-signed-limit" {
+        assert_eq!(&binary[2..6], &[0x41, 0xfa, 0x7f, 0xff]);
+    }
     if name.ends_with("prunable-gap") {
         assert!(
             !binary.windows(2).any(|bytes| bytes == [0xde, 0xad]),
@@ -142,6 +164,7 @@ pub(super) fn object_counts(name: &str) -> Option<(usize, usize)> {
         match name {
             "private-rigid-span-forward"
             | "private-rigid-span-backward"
+            | "private-rigid-span-signed-fields"
             | "private-rigid-span-two-owners"
             | "private-rigid-span-prunable-gap"
             | "private-rigid-span-backward-prunable-gap"

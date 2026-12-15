@@ -79,7 +79,22 @@ const CALLER_PATH: &str = ".callerpath";
 
 /// Locate the operand of a template include, ignoring quoted filenames and comments.
 pub fn caller_path_wrapper(line: &str) -> Option<std::ops::Range<usize>> {
-    let directive = line.trim_start().strip_prefix('.')?.trim_start();
+    let text = line.trim_start();
+    // A template expansion can inherit the invocation label. Bind only the
+    // path operand, leaving that label at the start of the included data.
+    let directive = if text.starts_with('.') {
+        text
+    } else {
+        let (label, rest) = text.split_once(char::is_whitespace)?;
+        let name = label.strip_suffix(':').unwrap_or(label);
+        if !name.bytes().next().is_some_and(is_ident_start)
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        rest.trim_start()
+    };
+    let directive = directive.strip_prefix('.')?.trim_start();
     let name = directive.split_ascii_whitespace().next()?;
     if !name.eq_ignore_ascii_case("include") && !name.eq_ignore_ascii_case("incbin") {
         return None;
@@ -755,8 +770,13 @@ impl Preprocessor {
         let path_text = path.to_string_lossy().to_string();
         let contents = match loader.read_to_string(path) {
             Ok(contents) => contents,
-            Err(_) => {
+            Err(error) => {
                 self.include_stack.pop();
+                if error.kind() == io::ErrorKind::InvalidData {
+                    return Err(PreprocessError::new(format!(
+                        "Invalid source encoding (expected UTF-8): {path_text}"
+                    )));
+                }
                 return Err(PreprocessError::new(format!(
                     "Error opening file: {path_text}"
                 )));
@@ -942,7 +962,13 @@ impl Preprocessor {
             .expand_line(line, 0)
             .map_err(|err| err.with_context(line_num, None, line, Some(file_path)))?;
         for (index, expanded_line) in expanded.into_iter().enumerate() {
+            let original =
+                (index == 0 && self.line_syntax != Default::default() && expanded_line != line)
+                    .then(|| std::sync::Arc::from(line));
             self.push_source_line(expanded_line, base_dir, line_num, file_path);
+            if let Some(original) = original {
+                self.origins.last_mut().expect("pushed source").unexpanded = Some(original);
+            }
             if index != 0 && self.line_syntax != Default::default() {
                 self.origins
                     .last_mut()

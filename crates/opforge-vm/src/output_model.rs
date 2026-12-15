@@ -37,6 +37,8 @@ pub enum HunkDebugMode {
 
 #[derive(Debug, Clone)]
 pub struct SectionState {
+    /// First source declaration, used when a relocatable output selects all sections.
+    pub declaration_order: usize,
     pub start_pc: u32,
     pub pc: u32,
     pub max_pc: u32,
@@ -62,6 +64,7 @@ pub struct SectionState {
 impl Default for SectionState {
     fn default() -> Self {
         Self {
+            declaration_order: usize::MAX,
             start_pc: 0,
             pc: 0,
             max_pc: 0,
@@ -103,6 +106,21 @@ impl SectionState {
     pub fn flat_bytes(&self, sections: &HashMap<String, Self>) -> Cow<'_, [u8]> {
         resolve_flat_bytes(&self.bytes, &self.output_fixups, sections)
     }
+}
+
+/// Omitted Hunk section lists select concrete sections in source declaration order.
+/// The synthetic code section marks that implicit output selection was requested.
+#[must_use]
+pub fn implicit_hunk_section_names(sections: &HashMap<String, SectionState>) -> Vec<String> {
+    if !sections.contains_key(IMPLICIT_HUNK_CODE_SECTION_NAME) {
+        return Vec::new();
+    }
+    let mut names: Vec<_> = sections
+        .iter()
+        .filter(|(_, section)| !section.logical)
+        .collect();
+    names.sort_by_key(|(name, section)| (section.declaration_order, *name));
+    names.into_iter().map(|(name, _)| name.clone()).collect()
 }
 
 pub fn resolve_flat_bytes<'a, 'fixup>(

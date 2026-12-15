@@ -235,7 +235,7 @@ impl<'a> AsmLine<'a> {
                 let profile = resources.borrow().line_profile(self.current_line_num);
                 self.source_translation(profile).is_some()
             });
-        if (auto_close && self.in_section()) || self.layout.auto_close_section {
+        if (auto_close && self.in_user_section()) || self.layout.auto_close_section {
             return self.failure(
                 LineStatus::Error,
                 AsmErrorKind::Directive,
@@ -312,6 +312,7 @@ impl<'a> AsmLine<'a> {
             }
         } else {
             let mut section = SectionState {
+                declaration_order: self.layout.sections.len(),
                 align: 1,
                 ..SectionState::default()
             };

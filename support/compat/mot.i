@@ -115,6 +115,52 @@
         storem3.raw d.src,d.mask,(a.base)+
     .endstatement
 
+    ; The Desktop speed preset supplies checked immediates and destinations.
+    ; Encoding and range checks still belong to ordinary CPU instructions.
+    .statement SPEED_MOVEQ long:value "," ident:dst
+        moveq #.value,.dst
+    .endstatement
+
+    .statement SPEED_TSTW ident:dst
+        tst.w .dst
+    .endstatement
+
+    .statement SPEED_ADDIW word:pattern "," ident:dst
+        addiw.l #.pattern,.dst
+    .endstatement
+
+    .statement SPEED_CMPIW word:pattern "," ident:dst
+        cmpiw.l #.pattern,.dst
+    .endstatement
+
+    .statement SPEED_CMPIW word:pattern "," word:offset "," ident:base
+        cmpiw.l #.pattern,.offset(.base)
+    .endstatement
+
+    .statement SPEED_ADDB byte:value "," expr:dst
+        addq.b #.value,.dst
+    .endstatement
+
+    .statement SPEED_ADDW byte:value "," expr:dst
+        addq.w #.value,.dst
+    .endstatement
+
+    .statement SPEED_ADDL byte:value "," expr:dst
+        addq.l #.value,.dst
+    .endstatement
+
+    .statement SPEED_SUBB byte:value "," expr:dst
+        subq.b #.value,.dst
+    .endstatement
+
+    .statement SPEED_SUBW byte:value "," expr:dst
+        subq.w #.value,.dst
+    .endstatement
+
+    .statement SPEED_SUBL byte:value "," expr:dst
+        subq.l #.value,.dst
+    .endstatement
+
     ; Select these explicitly, e.g. .use compat.mot (SHORT_BEQ as BEQ).
     ; The normal branch encoder still checks the displacement.
     .statement SHORT_BEQ ident:target
@@ -237,7 +283,7 @@
         .fill byte, .count, 0
     .endstatement
 
-    .statement DS.B word:count
+    .statement DS.B expr:count
         .res byte, .count, 0
     .endstatement
 
@@ -246,7 +292,7 @@
         .fill word, .count, 0
     .endstatement
 
-    .statement DS.W word:count
+    .statement DS.W expr:count
         .MotRequireEven DS.W
         .res word, .count, 0
     .endstatement
@@ -256,7 +302,7 @@
         .fill long, .count, 0
     .endstatement
 
-    .statement DS.L word:count
+    .statement DS.L expr:count
         .MotRequireEven DS.L
         .res long, .count, 0
     .endstatement

@@ -69,6 +69,7 @@ mod effective_address;
 mod later_family;
 mod move_control_flow;
 mod operand_parsing;
+mod speed_selection;
 
 pub(crate) use effective_address::EffectiveAddressKind;
 

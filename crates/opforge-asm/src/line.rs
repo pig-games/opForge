@@ -240,7 +240,7 @@ pub mod repetition;
 /// Per-line assembler state.
 pub struct AsmLine<'a> {
     pub symbols: &'a mut SymbolTable,
-    registry: &'a ModuleRegistry,
+    pub(crate) registry: &'a ModuleRegistry,
     pub cond_stack: ConditionalStack,
     pub(crate) guard_observations: Vec<crate::engine::repetition_trace::GuardObservation>,
     pub(crate) guard_stack: Vec<Option<usize>>,
@@ -283,6 +283,9 @@ pub struct AsmLine<'a> {
     pub(crate) current_unit_symbol: Option<String>,
     seeded_schema_names: HashSet<String>,
     pub(crate) layout_retry_requested: Cell<bool>,
+    // Per executed optional family choice; ordinary instructions allocate nothing.
+    pub(crate) previous_instruction_choice_sizes: Vec<usize>,
+    pub(crate) instruction_choice_sizes: Vec<usize>,
     pub(crate) schema_replay_uses: Vec<SchemaReplayUse>,
     // Provisional bindings are unavailable values, never executed ownership or
     // immutable replay certificates. Both sets belong to this layout traversal.
@@ -513,6 +516,8 @@ impl<'a> AsmLine<'a> {
             current_unit_symbol: None,
             seeded_schema_names: HashSet::new(),
             layout_retry_requested: Cell::new(false),
+            previous_instruction_choice_sizes: Vec::new(),
+            instruction_choice_sizes: Vec::new(),
             schema_replay_uses: Vec::new(),
             deferred_value_names: HashSet::new(),
             deferred_declaration_names: HashSet::new(),

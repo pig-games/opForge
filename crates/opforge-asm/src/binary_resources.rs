@@ -269,7 +269,9 @@ impl BinaryResources {
             ))
         })?;
         let path = Path::new(filename);
-        let candidates = if origin.is_some_and(|origin| origin.is_caller_relative()) {
+        let fallback = origin.is_some_and(|o| o.is_caller_relative() && o.search_binary_roots)
+            && !reader.is_file(&context.base_dir.join(path));
+        let candidates = if origin.is_some_and(|origin| origin.is_caller_relative()) && !fallback {
             vec![context.base_dir.join(path)]
         } else if path.is_absolute() {
             vec![path.to_path_buf()]
@@ -278,6 +280,7 @@ impl BinaryResources {
                 .chain(context.allowed_roots.iter().map(|root| root.join(path)))
                 .collect()
         };
+        let mut found = None;
         for candidate in &candidates {
             if !reader.is_file(candidate) {
                 continue;
@@ -297,6 +300,17 @@ impl BinaryResources {
             }) {
                 continue;
             }
+            if found.as_ref().is_some_and(|first| first != &canonical) {
+                return Err(AssetError::Invalid(format!(
+                    "Ambiguous {directive} search for {filename}: multiple files match"
+                )));
+            }
+            found = Some(canonical);
+            if !fallback {
+                break;
+            }
+        }
+        if let Some(canonical) = found {
             let bytes = match self.cache.get(&canonical) {
                 Some(bytes) => bytes.clone(),
                 None => {

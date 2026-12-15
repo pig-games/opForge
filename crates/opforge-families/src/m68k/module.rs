@@ -31,6 +31,16 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
         "RESTORE_A",
         "WORD_FMUL",
         "MOT_MASK3",
+        "SPEED_MOVEQ",
+        "SPEED_TSTW",
+        "SPEED_ADDIW",
+        "SPEED_CMPIW",
+        "SPEED_ADDB",
+        "SPEED_ADDW",
+        "SPEED_ADDL",
+        "SPEED_SUBB",
+        "SPEED_SUBW",
+        "SPEED_SUBL",
         "STRUCTURE",
         "APTR",
         "BYTE",
@@ -94,6 +104,10 @@ impl FamilyModule for Motorola68000FamilyModule {
         base.eq_ignore_ascii_case("a6").then_some((displacement, 2))
     }
 
+    fn source_decoder(&self) -> Option<registry::registry::SourceDecoder> {
+        Some(super::mot_source::decode)
+    }
+
     fn syntax_aliases(&self) -> &'static [registry::registry::SyntaxAlias] {
         super::mot_helpers::VASM_SPEED
     }
@@ -112,6 +126,14 @@ impl FamilyModule for Motorola68000FamilyModule {
     ) -> Option<registry::registry::SourceAdapter> {
         match syntax {
             types::source_map::SourceSyntax::Mot => Some(registry::registry::SourceAdapter {
+                select_instruction: Some(|mnemonic, operands, previous_size, ctx| {
+                    M68KFamilyHandler::new().select_speed_instruction(
+                        mnemonic,
+                        operands,
+                        previous_size,
+                        ctx,
+                    )
+                }),
                 pass_local_variables: &["__mot_section_open"],
                 implicit_libraries: &[registry::registry::ImplicitLibrary {
                     library: COMPAT,

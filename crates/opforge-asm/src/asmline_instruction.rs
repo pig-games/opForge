@@ -65,6 +65,38 @@ impl<'a> AsmLine<'a> {
 
         #[cfg(not(feature = "vm-runtime-only"))]
         {
+            if let Some(select) = self
+                .registry
+                .syntax_preset()
+                .and_then(|_| self.source_adapter(self.current_line_num))
+                .and_then(|adapter| adapter.select_instruction)
+            {
+                let choice_index = self.instruction_choice_sizes.len();
+                let previous_size = self
+                    .previous_instruction_choice_sizes
+                    .get(choice_index)
+                    .copied();
+                match select(mnemonic, operands, previous_size, self) {
+                    Ok(Some((selected, selected_operands))) => {
+                        let start = self.bytes.len();
+                        // Reserve this occurrence before encoding the ordinary form.
+                        self.instruction_choice_sizes.push(0);
+                        let status =
+                            self.process_instruction_ast(&selected, &selected_operands, None);
+                        self.instruction_choice_sizes[choice_index] = self.bytes.len() - start;
+                        return status;
+                    }
+                    Ok(None) => {}
+                    Err(message) => {
+                        return self.failure(
+                            LineStatus::Error,
+                            AsmErrorKind::Instruction,
+                            &message,
+                            None,
+                        )
+                    }
+                }
+            }
             if let Some(status) =
                 self.try_encode_instruction_via_package_before_family_callbacks(mnemonic, operands)
             {

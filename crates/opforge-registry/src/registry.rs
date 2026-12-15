@@ -233,16 +233,34 @@ pub struct InlineLibrary {
     pub statements: &'static [&'static str],
 }
 
+/// Physical call information for an active family source adapter.
+pub struct TranslationSite<'a> {
+    pub file: Option<String>,
+    pub skipping: bool,
+    pub cpu: CpuType,
+    pub optimizations: Option<&'a str>,
+    pub visible: &'a dyn Fn(&str) -> bool,
+    pub has_search_roots: bool,
+    pub unexpanded: Option<&'a str>,
+}
+
+/// Fallback for non-UTF-8 sources only. The family verifies the physical header.
+pub type SourceDecoder = fn(types::source_map::SourceSyntax, &[u8]) -> Option<String>;
+
 /// Notation state for one module, source profile and active CPU family.
 /// A translated span has exactly one row per original row for source mapping.
 pub trait SourceTranslator {
+    /// May a reviewed caller-relative binary fall back to explicit search roots?
+    fn search_binary_roots(&self, _file: &Option<String>) -> bool {
+        false
+    }
+
     /// Query active declarations so far in this pass. A symbol with only a
     /// prior pass value does not count. The adapter decides when to ask.
     fn translate(
         &mut self,
         lines: &[String],
-        file: Option<String>,
-        skipping: bool,
+        site: TranslationSite<'_>,
         continuation: &dyn Fn(usize) -> bool,
         declared: &dyn Fn(&str) -> Result<bool, &'static str>,
     ) -> Result<Option<Vec<String>>, &'static str>;
@@ -269,8 +287,18 @@ pub struct ImplicitLibrary {
     pub select: for<'a> fn(&'a str, &[SyntaxAlias]) -> Option<&'a str>,
 }
 
+/// Layout-dependent selection for an opt-in preset. The selected instruction
+/// still traverses ordinary validation and package encoding.
+pub type InstructionSelector = fn(
+    &str,
+    &[Expr],
+    Option<usize>,
+    &dyn AssemblerContext,
+) -> Result<Option<(String, Vec<Expr>)>, String>;
+
 #[derive(Clone, Copy)]
 pub struct SourceAdapter {
+    pub select_instruction: Option<InstructionSelector>,
     /// Private module variables whose :?= tests this pass's declarations.
     pub pass_local_variables: &'static [&'static str],
     pub implicit_libraries: &'static [ImplicitLibrary],
@@ -292,6 +320,10 @@ pub trait FamilyModule: Send + Sync {
         _operands: &'a [Expr],
         _bytes: &[u8],
     ) -> Option<(&'a Expr, u32)> {
+        None
+    }
+
+    fn source_decoder(&self) -> Option<SourceDecoder> {
         None
     }
 
@@ -459,6 +491,7 @@ pub struct AsmRegistry {
     dialects: HashMap<(CpuFamily, String), Box<dyn DialectModule>>,
     cpu_names: HashMap<String, CpuType>,
     syntax_aliases: HashMap<AliasScope, Vec<SyntaxAlias>>,
+    syntax_preset: Option<String>,
 }
 
 impl Default for AsmRegistry {
@@ -475,6 +508,7 @@ impl AsmRegistry {
             dialects: HashMap::new(),
             cpu_names: HashMap::new(),
             syntax_aliases: HashMap::new(),
+            syntax_preset: None,
         }
     }
 
@@ -555,6 +589,23 @@ impl AsmRegistry {
         cpus
     }
 
+    pub fn source_decoder(&self, cpu: CpuType) -> Option<SourceDecoder> {
+        self.families
+            .get(&self.cpu_family_id(cpu)?)?
+            .source_decoder()
+    }
+
+    pub fn syntax_preset(&self) -> Option<&str> {
+        self.syntax_preset.as_deref()
+    }
+
+    /// Keep a named preset distinct from its fixed bindings in cache keys.
+    /// The family may also choose forms which depend on layout.
+    pub fn syntax_preset_choice(&self, name: &str) -> Result<Vec<String>, String> {
+        self.syntax_optimization_aliases(name)?;
+        Ok(vec![format!("@{}", name.to_ascii_lowercase())])
+    }
+
     /// Expand a family-owned preset before constructing the build request.
     /// The ordinary alias resolver still validates and scopes every binding.
     pub fn syntax_optimization_aliases(&self, name: &str) -> Result<Vec<String>, String> {
@@ -577,6 +628,14 @@ impl AsmRegistry {
     /// Resolve choices once per build, including for files which opt into a
     /// different grammar or CPU than the root. Never modify package dialects.
     pub fn set_syntax_aliases(&mut self, choices: &[String]) -> Result<(), String> {
+        let preset = match choices {
+            [choice] => choice.strip_prefix('@'),
+            _ => None,
+        };
+        let expanded = preset
+            .map(|name| self.syntax_optimization_aliases(name))
+            .transpose()?;
+        let choices = expanded.as_deref().unwrap_or(choices);
         let mut selected: HashMap<AliasScope, Vec<SyntaxAlias>> = HashMap::new();
         for choice in choices {
             let Some((statement, spelling)) = choice.split_once('=') else {
@@ -608,6 +667,7 @@ impl AsmRegistry {
             }
             bindings.push(alias);
         }
+        self.syntax_preset = preset.map(str::to_ascii_lowercase);
         self.syntax_aliases = selected;
         Ok(())
     }

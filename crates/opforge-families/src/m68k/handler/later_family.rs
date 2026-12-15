@@ -160,7 +160,7 @@ impl M68KFamilyHandler {
         EncodeResult::ok(bytes)
     }
 
-    fn encode_m68080_extended_short_displacement(offset: i64) -> Option<u8> {
+    pub(super) fn encode_m68080_extended_short_displacement(offset: i64) -> Option<u8> {
         if (offset & 1) != 0 {
             return None;
         }

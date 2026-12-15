@@ -49,6 +49,9 @@ use super::{
 };
 
 mod ammx_memory;
+mod brief_index;
+mod immediate_alu;
+mod pc_relative;
 mod direct_fpu;
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
@@ -399,6 +402,9 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
 pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
+    for bits in [0, 0x800, 0x8000, 0x8800] {
+        programs.push(brief_index::program(&owner, bits)?);
+    }
     // The PC base is the address of the displacement word. FDBcc
     // has an extra condition word before it. Bit zero selects a long counter.
     for (id, adjustment) in [(FIXUP_LONG_COUNTER, 2), (FIXUP_FPU_LONG_COUNTER, 4)] {
@@ -1615,7 +1621,9 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
 /// Select the first package-owned 68080 integer-extension slice.
 pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
-    let mut selectors = Vec::new();
+    let mut selectors = brief_index::selectors(&owner);
+    selectors.extend(immediate_alu::selectors(&owner));
+    selectors.extend(pc_relative::selectors());
 
     for (priority, (mnemonic, base)) in [("ADDQ.L", 0x5008_u32), ("SUBQ.L", 0x5108_u32)]
         .into_iter()

@@ -40,12 +40,52 @@ pub(super) fn word_fmul(args: &str) -> bool {
         && matches!(register.as_bytes(), [b'f' | b'F', b'p' | b'P', b'0'..=b'7'])
 }
 
+pub(super) fn speed_instruction(helper: &str) -> Option<&'static str> {
+    Some(match helper {
+        "speed_addiw" => "add.l",
+        "speed_cmpiw" => "cmp.l",
+        "speed_tstw" => "cmp.w",
+        "speed_moveq" => "move.l",
+        "speed_addb" => "add.b",
+        "speed_addw" => "add.w",
+        "speed_addl" => "add.l",
+        "speed_subb" => "sub.b",
+        "speed_subw" => "sub.w",
+        "speed_subl" => "sub.l",
+        _ => return None,
+    })
+}
+
 pub(super) fn validate(
     declared: &str,
     visible: &str,
     args: &str,
     call: &SourceStatement<'_>,
 ) -> Option<Result<(), &'static str>> {
+    if let Some(op) = speed_instruction(declared) {
+        let valid = match (declared, args.split(',').collect::<Vec<_>>().as_slice()) {
+            ("speed_tstw", [dest]) => super::mot_operands::register(dest, b'd'),
+            ("speed_addiw" | "speed_cmpiw", [word, dest]) => {
+                matches!(unsigned(word), Some(0..=65535))
+                    && super::mot_operands::register(dest, b'd')
+            }
+            ("speed_cmpiw", [word, offset, base]) => {
+                matches!(unsigned(word), Some(0..=65535))
+                    && matches!(unsigned(offset), Some(0..=32767))
+                    && super::mot_operands::register(base, b'a')
+            }
+            _ => super::mot_operands::speed(op, &format!("#{args}")).is_some_and(|body| {
+                body.split_whitespace()
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(declared))
+            }),
+        };
+        return Some(
+            (visible == declared && call.reviewed_library && call.keyword.start != 0 && valid)
+                .then_some(())
+                .ok_or("Use a checked speed helper with a matching destination and immediate"),
+        );
+    }
     if declared != visible && field_op(visible) {
         return Some(Err("An alias cannot replace a different field operation"));
     }

@@ -308,8 +308,8 @@ The AmigaOS package option `--dialect` selects that separate instruction dialect
 
 ## Using the compatibility module
 
-The [compat.mot module](../support/compat/mot.i) supplies 34 names through
-46 ordinary `.statement` definitions. On Desktop the checked standard forms
+The [compat.mot module](../support/compat/mot.i) supplies ordinary
+`.statement` definitions. On Desktop the checked standard forms
 are available automatically while a 68000-family CPU and `mot` are both
 active. Neither `.use` nor a module search path is needed for these calls.
 A converted `.syntax opforge` child does not inherit these defaults.
@@ -358,7 +358,11 @@ Use unsigned decimal or dollar-hex literals for counts and explicit `DCB`
 values. In `DC` lists, spaces and tabs may follow a comma. Keep whitespace **before** commas
 out of the operand field. The pinned vasm reads only the first word of
 `DC.W 1 ,2,3` by default and all three with `-spaces`. For `DCB`, keep the
-comma tight on both sides. Each `DCB` or `DS` count is 1 through 65535. An omitted
+comma tight on both sides. Use counts from 1 through 65535 for portable `DCB` and
+`DS` calls. Desktop also accepts larger `DS` counts and compact products
+of positive literal factors, such as `DS.L 1024*128`, up to 2,147,483,647
+bytes. Prefer BSS for large reservations. Desktop `DC.W` and `DC.L` lists
+also accept compact multiplication and division. An omitted
 `DCB` value defaults to zero. `DCB` always emits data and is invalid in BSS.
 The shared `DS` statements expand to [`.res unit,count,0`](opForge-reference-manual.md#res).
 In BSS the assembler increases the section size without writing a payload.
@@ -413,8 +417,9 @@ together with the `vasm-speed` preset. For example, run
 opforge --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -b demo.bin demo.s
 ```
 
-The preset covers only the following choices from vasm's `-opt-speed`.
-For a subset, replace the preset with one or more of these flags.
+Both editions support the following fixed choices from vasm's `-opt-speed`.
+To request individual translations, replace the preset with one or more
+of these flags.
 
 ```sh
 --syntax-alias SHORT_BEQ=BEQ
@@ -427,8 +432,9 @@ Use the preset once. Combining it with `--syntax-alias` is an error.
 Neither option selects a CPU, source grammar or package dialect. Each
 mapping applies only while a 68000-family CPU and `mot` are active.
 A file with `.syntax opforge` keeps its normal instruction encodings.
-The preset and the equivalent four aliases share the same operand checks
-and incremental cache key. For the multiply, see the
+Desktop keeps the preset separate from the four fixed aliases in cache keys.
+On the 68080 it makes additional choices as addresses become known.
+For the multiply, see the
 [immediate value limits](#moving-classic-instructions-on-the-68080).
 
 You can instead scope the choice to a module
@@ -439,13 +445,31 @@ with a source import. Avoid binding the same name both ways.
 ```
 
 The branch helpers emit `beq.s` and `bcs.s` for a plain target or a resolved
-dot-local. A zero or out-of-range displacement fails assembly. There is no
-automatic branch relaxation. The restore helper emits `movea.l (sp)+,aN`
+dot-local. The fixed aliases reject zero and out-of-range displacements. The restore helper emits `movea.l (sp)+,aN`
 for lowercase `(sp)+,a0` through `(sp)+,a6`. With `a7` the destination is
 also the base register and vasm keeps the original `movem.l`. Leave the
 restore alias out of a module that needs that form.
 
-Two private segments share work across the public statements.
+On Desktop with `--cpu 68080 --syntax mot --syntax-optimizations vasm-speed`,
+the adapter asks the assembler to stabilize instruction sizes. The family
+selects short, Apollo extended-short, word or long forms for unsized branches.
+Explicit `.B` and `.S` must fit a two-byte form. Explicit `.W` and `.L` remain
+fixed. Selected same-section jumps can become branches. Nearby symbols can
+use signed PC-relative displacements on `LEA`, moves, selected ALU reads and
+unary operations. Cross-section pointers keep their relocations.
+
+Checked `mot.i` statements emit literal shortcuts including `MOVEQ`,
+`ADDQ`, `SUBQ`, `ADDIW.L`, `CMPIW.L` and `TST.W`. For example,
+`move.l #72,d3` emits `7648`. Decisions that need symbol values, provenance
+or displacement ranges stay in the family. The shared assembler tracks
+chosen widths across bounded layout passes. An unstable layout fails.
+The supported choices cover the [ApolloInvaders check](#apolloinvaders-field-check).
+They do not emulate every vasm optimization. In particular, opForge retains
+jumps to the next label and zero arithmetic. It keeps `suba.w #$8000,a0`
+because subtracting the sign-extended word adds 32768. Replacing it with
+`lea -32768(a0),a0` would change the result.
+
+Private segments share work across the public statements.
 `MotRequireEven` checks the current address before word and long forms
 of `DC`, `DCB` and `DS`. It reports the original operation and never inserts
 padding. `MotField` binds a field at `SOFFSET` and advances the offset
@@ -539,8 +563,8 @@ the caller's syntax when the child ends.
 Use `name:` for a data label. The bundled `DC`, `DCB` and `DS` also allow a
 plain column-one label with an unrenamed directive, as in
 `INTName dc.b 'intuition.library',0`. Keep a colon with aliases. The
-standalone scanner leaves colonless labels for review. Keep labels on
-separate lines for file and alignment statements. For example, at offset
+standalone scanner leaves colonless labels for review. Desktop allows a plain label on a canonical `INCBIN` call.
+Keep labels on separate lines for `INCLUDE` and alignment statements. For example, at offset
 1 vasm binds `mark: EVEN` to 2. Attaching that label to the generated
 `.align` would bind it to 1. The adapter rejects the call even through a
 wildcard import, a renamed item or a qualified name.
@@ -586,13 +610,17 @@ This emits `2a 2a`. The supported forms have these limits.
   `--labels`. They cannot be exported.
 - Define `.loop:` after a global label in the same file. A simple local
   name can be the last instruction operand, as in `bne.s .loop` or
-  `dbra d0,.loop`. Keep the colon on local definitions. Avoid the generated
+  `dbra d0,.loop`. Desktop also accepts column-one colonless local labels
+  after a global and distinguishes `.start` from `.Start`. Indent dotted
+  calls and use colons for names that could be directives. Avoid the generated
   `__mot_local_` prefix. Check branch sizes explicitly.
 - Inline star comments can follow completed instructions such as `nop`,
   `moveq #1,d0` and `store d1,(a0)+`. Begin the text with a letter.
-  After a dot-local target or a list of unsigned `DC` literals, use at
-  least two words of prose. Use semicolons when in doubt. Stars in quoted
-  data remain literal.
+  A tab can separate an operand field from a star comment. Keep products
+  compact and use semicolons when in doubt. Stars in quoted data remain
+  literal. Desktop accepts Latin-1 comment bytes in a Motorola file with
+  a 68k build CPU. Non-UTF-8 code or string data still fails. Convert the
+  encoding before using the UTF-8 migration tools.
 - `PERM #@0032,d1,d1` takes a 12-bit octal immediate. For `BTST` and
   `MOVE.B/W/L` from an immediate literal to a dollar-hex absolute address,
   the adapter selects short addressing only if sign extension preserves
@@ -604,8 +632,9 @@ This emits `2a 2a`. The supported forms have these limits.
 - Use `IFD name` or `IFND name` for a plain module-level assembler symbol
   outside `REPT` and `MACRO`. Only earlier active declarations count,
   including labels and zero-valued `EQU` or `SET` symbols. Match the case
-  exactly. A macro name alone does not count. Use `.ifdef` and `.ifndef`
-  for preprocessor defines such as `-D`.
+  exactly. A macro name alone does not count. On Desktop a preprocessor
+  substitution of a plain name also counts as defined, even with `-DNAME=0`.
+  Use `.ifdef` and `.ifndef` for portable preprocessor tests.
 - Define `name MACRO` or indented `MACRO name` before its use in the
   same module and profile, including an earlier active include. Use positional `\1` through `\9` and an indented,
   unlabelled call with matching case. Expansion uses a segment so body
@@ -622,6 +651,12 @@ This emits `2a 2a`. The supported forms have these limits.
   matches at the same priority are an error. This fallback is specific to
   the reviewed compatibility include. A general `.callerpath()` remains
   caller-relative. Neither form implements Amiga assigns.
+- Desktop accepts a single active `INCDIR "Volume:Dir/"` per physical
+  Motorola file when the build supplies explicit `-I` roots. The assign
+  grants no host access. Supply the actual asset directory yourself.
+  A subsequent checked `INCBIN` first tries the caller directory, then
+  requires a unique match in those roots. Without `INCDIR` it remains
+  caller-only. Traversal, absolute paths and assigns in filenames fail.
 
 ### Explicit section placement
 
@@ -691,6 +726,14 @@ close the current section. This example writes a relocatable Hunk object.
     nop
 .output "example.o",format=hunk-object,sections=gfx,text
 ```
+
+Desktop Hunk executable output also supports initial instructions before the
+first `SECTION`. With `--hunk` or `.output "game",format=hunk` and no
+`sections=` list, it emits the implicit CODE and subsequent concrete sections
+in first-declaration order. Reopening a section appends to it. FAST/CHIP flags
+and BSS allocation sizes remain attached to each section. An explicit
+`sections=` list still controls selection and order. Executable tails use zero padding. Vasm can instead emit a NOP
+for a final word of CODE padding. AmigaOS parity for this combined shorthand is pending.
 
 For explicit placement, convert the related section boundaries together.
 Pair each ordinary `.section` with its own `.endsection` before using
@@ -824,6 +867,40 @@ refer to the same files as in the original build. Check the original build optio
 [ApolloDemo's pinned Makefile](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo/Makefile#L52-L107)
 uses Hunk objects and the GCC linker. Retain the linker and change one object at a time.
 The raw binary comparison below establishes no linkable object equivalence.
+
+### ApolloInvaders field check
+
+Run Desktop opForge from [ApolloInvaders at 81d8bd0e](https://github.com/WDrijver/ApolloInvaders/tree/81d8bd0e6a8eb63d185ffa37adc837ca6917249e).
+The source, relative filenames and all 330 assets can stay unchanged.
+Use a separate output name to preserve Willem's build.
+
+```sh
+mkdir -p build
+opforge --no-env --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -Iassets --hunk build/Invaders.opforge src/ApolloInvaders.s
+```
+
+Add `-DPERFMETER=1` or `-DBENCH=1` for the other configurations. Use
+`--labels build/Invaders.lbl` for a separate symbol file. Expect seven
+warnings about raw `STOREM3` mask fields. Keep them visible. `--Werror`
+rejects these spellings. The four explicit ApolloDemo aliases in the
+editor settings do not enable the additional Desktop optimizations.
+
+To compare from the opForge checkout, point the [checker](../tools/check_apolloinvaders.py)
+at the project and external ApolloCrossDev assembler. Python is only
+needed for this verification. Use `--variant release` to check one build.
+
+```sh
+python3 tools/check_apolloinvaders.py --project "$INVADERS" --opforge target/release/opforge --vasm "$PREFIX/bin/vasmm68k_mot"
+```
+
+The checker assembles release, debug, meter and bench into temporary files.
+It compares section order, sizes, memory flags, padded CODE and DATA,
+BSS and every relocation including addends. Vasm writes compact relocation
+records. Desktop writes full-width records, so hashes differ even when
+the loaded images agree. The debug check compares loadable content and
+requires a separate opForge label file. It excludes embedded vasm symbols
+and line records. This check covers assembly only. The AmigaOS assembler
+has the [smaller native subset](#native-subset).
 
 ### ApolloDemo field check
 

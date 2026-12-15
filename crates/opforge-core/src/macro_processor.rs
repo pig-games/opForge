@@ -716,6 +716,10 @@ impl MacroProcessor {
         exports
     }
 
+    pub fn has_template(&self, name: &str) -> bool {
+        self.has_statement(name) || self.macros.contains_key(&to_upper(name.trim_start_matches('.')))
+    }
+
     pub fn has_statement(&self, name: &str) -> bool {
         self.statement_support
             .as_ref()

@@ -1034,8 +1034,11 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
     };
     let syntax_aliases = match cli.syntax_optimizations.as_deref() {
         Some(name) => api::registry::default_asm_registry()
-            .syntax_optimization_aliases(name)
+            .syntax_preset_choice(name)
             .map_err(cli_error)?,
+        None if cli.syntax_aliases.iter().any(|a| a.starts_with('@')) => {
+            return Err(cli_error("Expected --syntax-alias STATEMENT=KEYWORD"));
+        }
         None => cli.syntax_aliases.clone(),
     };
     let effective_opasm_package = match cli.validated_explicit_package_path()? {

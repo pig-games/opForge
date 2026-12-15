@@ -26,7 +26,10 @@ pub use vm::vm_opasm::{
 
 use crate::error::{AsmError, AsmErrorKind};
 
-pub(crate) struct HunkListingSections<'a>(HashSet<&'a str>);
+pub(crate) struct HunkListingSections<'a> {
+    sections: HashSet<&'a str>,
+    all_sections: bool,
+}
 
 impl<'a> HunkListingSections<'a> {
     pub(crate) fn from_outputs(
@@ -41,6 +44,7 @@ impl<'a> HunkListingSections<'a> {
             return None;
         }
         let mut sections = HashSet::new();
+        let mut all_sections = implicit;
         if implicit {
             sections.insert(IMPLICIT_HUNK_CODE_SECTION_NAME);
         }
@@ -48,14 +52,19 @@ impl<'a> HunkListingSections<'a> {
             if let Some(names) = output.option_text_list("sections") {
                 sections.extend(names.iter().map(String::as_str));
             } else {
-                sections.insert(IMPLICIT_HUNK_CODE_SECTION_NAME);
+                all_sections = true;
             }
         }
-        Some(Self(sections))
+        Some(Self {
+            sections,
+            all_sections,
+        })
     }
 
     pub(crate) fn keeps_addend(&self, fixup: &OutputFixupRecord, source: &str) -> bool {
-        fixup.source == OutputFixupSource::Data || self.0.contains(source)
+        fixup.source == OutputFixupSource::Data
+            || self.all_sections
+            || self.sections.contains(source)
     }
 }
 

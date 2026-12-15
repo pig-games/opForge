@@ -168,7 +168,7 @@ fn collect_hunk_output_input(
     let section_names = if let Some(section_names) = output.option_text_list("sections") {
         section_names
     } else if sections.contains_key(IMPLICIT_HUNK_CODE_SECTION_NAME) {
-        implicit_section_names = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
+        implicit_section_names = crate::output_model::implicit_hunk_section_names(sections);
         &implicit_section_names
     } else {
         return Err(ArtifactBuildError::new(

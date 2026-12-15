@@ -542,3 +542,75 @@ fn unit_sections_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
     native_source_cases::run_declared(&root, &image, &section_cases());
 }
+
+#[test]
+fn desktop_implicit_hunk_statement_sections_in_source_order() {
+    // Pinned vasm -Fhunkexe: reopening DATA appends, BSS has no payload.
+    let source = r#".syntax mot
+.cpu 68020
+ rts
+ SECTION data,DATA_F
+ dc.b 1
+ SECTION text,CODE
+ rts
+ SECTION reserve,BSS_F
+ ds.b 3
+ SECTION data,DATA_F
+ dc.b 2
+.output "out.bin",format=hunk
+"#;
+    let expected = [
+        1011u32, 0, 4, 0, 3, 1, 0x80000001, 1, 0x80000001, 1001, 1, 0x4e750000, 1010, 1002, 1,
+        0x01020000, 1010, 1001, 1, 0x4e750000, 1010, 1003, 1, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    desktop_executable_oracle(source, expected);
+}
+
+#[test]
+fn desktop_implicit_hunk_reopened_sections_relocate_to_declaration_indices() {
+    // Same fields/addends as pinned vasm; vasm uses compact RELOC32SHORT.
+    let source = r#".syntax mot
+.cpu 68020
+ lea payload,a0
+ dc.l reserved
+ SECTION data,DATA_F
+payload: dc.l start
+ SECTION reserve,BSS_F
+reserved: ds.b 3
+ SECTION text,CODE
+start: rts
+ SECTION data,DATA_F
+ dc.l reserved+1
+.output "out.bin",format=hunk
+"#;
+    let expected = [
+        1011u32, 0, 4, 0, 3, 3, 0x80000002, 0x80000001, 1, 1001, 3, 0x41f90000, 0, 0x00000000,
+        1004, 1, 1, 2, 1, 2, 6, 0, 1010, 1002, 2, 0, 1, 1004, 1, 2, 4, 1, 3, 0, 0, 1010, 1003, 1,
+        1010, 1001, 1, 0x4e750000, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    desktop_executable_oracle(source, expected);
+}
+
+fn desktop_executable_oracle(source: &str, expected: Vec<u8>) {
+    let dir = super::native_iterable_loops::scratch();
+    std::fs::write(
+        dir.0.join("mot.i"),
+        include_str!("../../../../support/compat/mot.i"),
+    )
+    .unwrap();
+    let actual = super::native_iterable_loops::artifact_oracle(
+        &dir.0,
+        source,
+        &[],
+        &["--cpu", "68020"],
+        None,
+    )
+    .expect("Desktop Hunk executable");
+    assert_eq!(actual, expected);
+}

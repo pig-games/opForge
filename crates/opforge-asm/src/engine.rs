@@ -113,6 +113,7 @@ pub struct Assembler {
     pub runtime_lockstep_report: LockstepReport,
     implicit_hunk_output_requested: bool,
     constant_layout_changed: bool,
+    instruction_choice_sizes: Vec<usize>,
     input_symbol_names: HashSet<String>,
     loop_replay: LoopReplayState,
     qualified_reachability_profile: QualifiedReachabilityProfile,
@@ -129,6 +130,7 @@ const MAX_LAYOUT_STABILIZATION_PASSES: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::type_complexity)]
 struct LayoutStabilitySnapshot {
+    instruction_choice_sizes: Vec<usize>,
     symbols: Vec<(String, u32, Option<i64>, bool, bool, Option<String>)>,
     sections: Vec<(
         String,
@@ -522,6 +524,7 @@ qualified_share={:.2}%",
         regions.sort_by(|left, right| left.0.cmp(&right.0));
 
         LayoutStabilitySnapshot {
+            instruction_choice_sizes: self.instruction_choice_sizes.clone(),
             symbols,
             sections,
             regions,
@@ -597,6 +600,7 @@ qualified_share={:.2}%",
                 asm_line.set_runtime_family_models(models.clone());
             }
             asm_line.set_binary_resources(self.binary_resources.clone());
+            asm_line.previous_instruction_choice_sizes = self.instruction_choice_sizes.clone();
             asm_line
                 .active_sources
                 .set_seeds(self.module_template_seeds.clone());
@@ -712,6 +716,7 @@ qualified_share={:.2}%",
             }
 
             self.constant_layout_changed |= asm_line.layout_retry_requested.get();
+            self.instruction_choice_sizes = std::mem::take(&mut asm_line.instruction_choice_sizes);
             self.loop_replay.resolve_loop_observations(
                 &mut asm_line,
                 pass_num,
@@ -1207,6 +1212,7 @@ qualified_share={:.2}%",
             runtime_lockstep_report: LockstepReport::default(),
             implicit_hunk_output_requested: false,
             constant_layout_changed: false,
+            instruction_choice_sizes: Vec::new(),
             input_symbol_names: HashSet::new(),
             loop_replay: LoopReplayState::default(),
             qualified_reachability_profile: QualifiedReachabilityProfile::default(),
@@ -1430,6 +1436,7 @@ qualified_share={:.2}%",
             self.prepared_source = Some(PreparedSource::from_lines(lines));
         }
         self.constant_layout_changed = false;
+        self.instruction_choice_sizes.clear();
         self.input_symbol_names = self
             .symbols
             .entries()
@@ -1977,6 +1984,7 @@ qualified_share={:.2}%",
             asm_line.set_runtime_family_models(models.clone());
         }
         asm_line.set_binary_resources(self.binary_resources.clone());
+        asm_line.previous_instruction_choice_sizes = self.instruction_choice_sizes.clone();
         asm_line
             .active_sources
             .set_seeds(self.module_template_seeds.clone());
@@ -2386,6 +2394,7 @@ qualified_share={:.2}%",
             .or_insert_with(|| SectionState {
                 align: 1,
                 kind: vm::output_model::SectionKind::Code,
+                declaration_order: 0,
                 ..Default::default()
             });
         asm_line.layout.current_section = Some(IMPLICIT_HUNK_CODE_SECTION_NAME.to_string());
@@ -2660,7 +2669,7 @@ qualified_share={:.2}%",
         relayout: Option<&ReachableBlockRelayout>,
         sections: &mut HashMap<String, SectionState>,
     ) {
-        let implicit = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
+        let implicit = vm::output_model::implicit_hunk_section_names(sections);
         for output in outputs {
             let requirements = BUILTIN_OUTPUTS.requirements(output);
             if !requirements.source_lines && !requirements.export_roots {
@@ -2702,7 +2711,7 @@ qualified_share={:.2}%",
         let section_names = if let Some(section_names) = output.option_text_list("sections") {
             section_names
         } else if sections.contains_key(IMPLICIT_HUNK_CODE_SECTION_NAME) {
-            implicit_section_names = [IMPLICIT_HUNK_CODE_SECTION_NAME.to_string()];
+            implicit_section_names = vm::output_model::implicit_hunk_section_names(sections);
             &implicit_section_names
         } else {
             return vm::output_model::LinkerOutputRelocationDisposition::Unknown;

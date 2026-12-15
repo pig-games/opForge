@@ -381,6 +381,14 @@ impl AsmLine<'_> {
             family,
             origin.syntax,
         );
+        let processor = self
+            .active_sources
+            .processors
+            .get(&self.active_sources.current_module);
+        let seed = self
+            .active_sources
+            .seeds
+            .get(&self.active_sources.current_module);
         let translated = self
             .active_sources
             .translators
@@ -388,8 +396,21 @@ impl AsmLine<'_> {
             .or_insert_with(adapter.translator)
             .translate(
                 lines,
-                origin.file.clone(),
-                self.cond_stack.skipping(),
+                registry::registry::TranslationSite {
+                    file: origin.file.clone(),
+                    skipping: self.cond_stack.skipping(),
+                    cpu: self.cpu,
+                    optimizations: self.registry.syntax_preset(),
+                    visible: &|name| {
+                        processor.is_some_and(|p| p.has_template(name))
+                            || seed.is_some_and(|p| p.has_template(name))
+                    },
+                    has_search_roots: origin
+                        .binary_context
+                        .as_ref()
+                        .is_some_and(|c| c.allowed_roots.iter().any(|r| r != &c.base_dir)),
+                    unexpanded: origin.unexpanded.as_deref(),
+                },
                 &|index| {
                     physical
                         .origin(line + index as u32)
@@ -525,8 +546,12 @@ impl AsmLine<'_> {
             return Err(format!("INCLUDE nesting exceeded maximum depth ({max_depth})").into());
         }
         let bytes = resources.borrow_mut().include_bytes(&path)?;
-        let text = String::from_utf8(bytes.as_ref().clone())
-            .map_err(|_| format!("INCLUDE source is not UTF-8: {}", path.display()))?;
+        let text = String::from_utf8(bytes.as_ref().clone()).or_else(|error| {
+            self.registry
+                .source_decoder(self.cpu)
+                .and_then(|decode| decode(syntax, error.as_bytes()))
+                .ok_or_else(|| format!("INCLUDE source is not UTF-8: {}", path.display()))
+        })?;
         let mut pp = Preprocessor::with_max_depth(max_depth);
         pp.default_syntax = syntax;
         pp.defer_all_includes();
@@ -629,6 +654,20 @@ impl AsmLine<'_> {
             for site in sites.iter_mut().filter(|site| site.file.is_none()) {
                 site.file.clone_from(&origins[0].file);
                 site.line = origins[0].line;
+            }
+        }
+        // Preserve the expanded call's search policy as part of the interned
+        // origin. An ordinary template with .callerpath() remains caller-only.
+        for site in sites.iter_mut().filter(|s| s.is_caller_relative()) {
+            if let Some(syntax) = site.reviewed_statement {
+                if let Some(family) = self.registry.cpu_family_id(self.cpu) {
+                    let key = (self.active_sources.current_module.clone(), family, syntax);
+                    site.search_binary_roots = self
+                        .active_sources
+                        .translators
+                        .get(&key)
+                        .is_some_and(|adapter| adapter.search_binary_roots(&origins[0].file));
+                }
             }
         }
         Ok((expanded, sites))

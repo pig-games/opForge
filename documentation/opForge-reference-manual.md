@@ -533,10 +533,15 @@ aliases require an explicit import, `--syntax-alias` or the
 use [`.export` and `.extern`](#standalone-hunk-objects) for object output.
 Quoted `INCLUDE` and `INCBIN` paths resolve beside the caller. If the file
 is missing there, the checked `INCLUDE` statement also accepts a unique
-match in the `-I` directories. The adapter also recognizes
+match in the `-I` directories. On Desktop an active
+[`INCDIR` with explicit search roots](motorola-source-migration.md#desktop-source-forms)
+enables the same fallback for checked `INCBIN` calls in that file. Desktop
+also accepts positive literal products for `DS` counts and Latin-1 bytes
+in Motorola comments with a 68k build CPU. The adapter also recognizes
 selected `EQU`, `SET`, local labels, conditionals, repetitions and positional
 macros. `IFD` and `IFND` test earlier active module-level declarations in the
-current pass. Use `.ifdef` and `.ifndef` for preprocessor defines. The
+current pass. Desktop also detects preprocessor substitutions of a simple
+name. Use `.ifdef` and `.ifndef` for portable preprocessor tests. The
 [SDK and instruction helpers](motorola-source-migration.md#instruction-and-sdk-helpers)
 include field offsets, bit masks, enumeration values and explicit short
 branch aliases.
@@ -3520,6 +3525,9 @@ Other options:
 - `--syntax-optimizations vasm-speed` (Desktop and AmigaOS) selects all
   four 68000-family `mot` mappings listed below. They implement a subset
   of vasm's `-opt-speed` and can change instruction sizes and addresses.
+  On Desktop the 68080 preset also selects
+  [range-dependent branches, PC-relative addresses and shorter immediate forms](motorola-source-migration.md#instruction-and-sdk-helpers).
+  Manual aliases remain fixed.
   The preset is off by default. It leaves CPU, source notation and
   package dialect unchanged. Repeating it or combining it with
   `--syntax-alias` is an error.

@@ -17,6 +17,37 @@ fn selector(mnemonic: &str, shape: &str, plan: String, priority: u16) -> ModeSel
 }
 
 pub(super) fn append_absolute_destinations(selectors: &mut Vec<ModeSelectorDescriptor>) {
+    for (mnemonic, size_base) in [("MOVE.B", 0x1000), ("MOVE.W", 0x3000), ("MOVE.L", 0x2000)] {
+        for (src_field, src_mode) in [("W", 0x38), ("L", 0x39), ("", 0x39)] {
+            for (dst_field, dst_mode) in [("W", 0x1c0), ("L", 0x3c0), ("", 0x3c0)] {
+                // The unqualified long/long pair is owned below. Explicit
+                // sizes preserve each independent absolute-word range or long fixup.
+                if src_field.is_empty() && dst_field.is_empty() {
+                    continue;
+                }
+                let mut matches = Vec::new();
+                let mut extensions = Vec::new();
+                for (operand, field) in [(0, src_field), (1, dst_field)] {
+                    let value = if field.is_empty() {
+                        format!("expr{operand}")
+                    } else {
+                        format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{operand}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}")
+                    };
+                    if field == "W" {
+                        matches.push(format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{operand}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}"));
+                        extensions.push(format!("encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:{value}"));
+                    } else if field == "L" {
+                        matches.push(format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{operand}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"));
+                        extensions.push(format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{value}"));
+                    } else {
+                        matches.push(format!("target:{value}"));
+                        extensions.push(format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{value}"));
+                    }
+                }
+                selectors.push(selector(mnemonic, "direct_direct", format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{};{}", matches.join(","),size_base+src_mode+dst_mode,extensions.join(";")),93));
+            }
+        }
+    }
     for (mnemonic, size_base) in [
         ("MOVE.B", 0x1000u32),
         ("MOVE.W", 0x3000),
@@ -67,6 +98,17 @@ pub(super) fn append_absolute_destinations(selectors: &mut Vec<ModeSelectorDescr
 }
 
 pub(super) fn append_immediate_and_absolute_sources(selectors: &mut Vec<ModeSelectorDescriptor>) {
+    for (field, destination_bits) in [("W", 0x1c0), ("L", 0x3c0)] {
+        let destination = format!(
+            "{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}"
+        );
+        let extension = if field == "W" {
+            format!("encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:{destination}")
+        } else {
+            format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{destination}")
+        };
+        selectors.push(selector("MOVE.L", "immediate_direct", format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{};fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0;{extension}", 0x203c + destination_bits),107));
+    }
     for (mnemonic, _, immediate_base, _, _, _) in MOVE_IMMEDIATE_PROGRAMS.iter().copied().take(3) {
         let immediate_program = match mnemonic {
             "MOVE.B" => PARAM_IMMEDIATE_BYTE_FIELD_9,

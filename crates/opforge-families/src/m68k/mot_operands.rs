@@ -95,6 +95,9 @@ pub(super) fn translate(op: &str, args: &str) -> Result<Option<String>, &'static
             return Ok(Some(format!("{op} {indexed}")));
         }
     }
+    if let Some(row) = classic(op, args)? {
+        return Ok(Some(row));
+    }
     if op.eq_ignore_ascii_case("storem3") && raw_mask(args) {
         return Ok(Some(format!("MOT_MASK3 {args}")));
     }
@@ -163,4 +166,357 @@ pub(super) fn translate(op: &str, args: &str) -> Result<Option<String>, &'static
         'l'
     };
     Ok(Some(format!("{op} {args}.{width}")))
+}
+
+pub(super) fn register(text: &str, kind: u8) -> bool {
+    matches!(text.as_bytes(), [prefix, b'0'..=b'7'] if prefix.to_ascii_lowercase() == kind)
+        || (kind == b'a' && text.eq_ignore_ascii_case("sp"))
+}
+
+fn signed_literal(text: &str) -> Option<i64> {
+    text.strip_prefix('-')
+        .and_then(super::mot::unsigned)
+        .map(|n| -i64::from(n))
+        .or_else(|| super::mot::unsigned(text).map(i64::from))
+}
+
+/// The preset chooses a checked library statement; the ordinary encoder still
+/// validates the generated instruction. Numeric choices use only source-local
+/// constant expressions.
+pub(super) fn speed(op: &str, args: &str) -> Option<String> {
+    if op.eq_ignore_ascii_case("clr.l") && register(args, b'd') {
+        return Some(format!("SPEED_MOVEQ 0,{args}"));
+    }
+    let operands = opcore::macro_processor::split_macro_arguments(args);
+    let [source, dest] = operands.as_slice() else {
+        return None;
+    };
+    let op = op.to_ascii_lowercase();
+    if op == "lea" && register(dest, b'a') {
+        let (offset, base) = source.split_once('(')?;
+        if base.strip_suffix(')')?.eq_ignore_ascii_case(dest) {
+            let n = signed_literal(offset)?;
+            if (-8..=-1).contains(&n) {
+                return Some(format!("SPEED_SUBL {},{dest}", -n));
+            }
+            if (1..=8).contains(&n) {
+                return Some(format!("SPEED_ADDL {n},{dest}"));
+            }
+        }
+        return None;
+    }
+    let value = constant_expression(source.strip_prefix('#')?)?;
+    if op == "cmp.w" && value == 0 && register(dest, b'd') {
+        return Some(format!("SPEED_TSTW {dest}"));
+    }
+    if i16::try_from(value).is_ok() {
+        let pattern = value as u16;
+        if op == "add.l" && register(dest, b'd') && !(1..=8).contains(&value) {
+            return Some(format!("SPEED_ADDIW {pattern},{dest}"));
+        }
+        if op == "cmp.l" && value != 0 {
+            if register(dest, b'd') {
+                return Some(format!("SPEED_CMPIW {pattern},{dest}"));
+            }
+            let (disp, base) = dest.split_once('(')?;
+            let base = base.strip_suffix(')')?;
+            let disp = super::mot::unsigned(disp)?;
+            if register(base, b'a') && disp <= 32767 {
+                return Some(format!("SPEED_CMPIW {pattern},{disp},{base}"));
+            }
+        }
+    }
+    let move_value = if (0..=u32::MAX as i64).contains(&value) {
+        i64::from(value as u32 as i32)
+    } else {
+        value
+    };
+    if op == "move.l" && register(dest, b'd') && (-128..=127).contains(&move_value) {
+        // Unsigned spelling keeps the scalar capture out of the operand
+        // parser's predecrement grammar. MOVEQ validates the wrapped i32 value.
+        let captured = if move_value < 0 {
+            i64::from(move_value as u32)
+        } else {
+            move_value
+        };
+        return Some(format!("SPEED_MOVEQ {captured},{dest}"));
+    }
+    let (base, size) = op.split_once('.').unwrap_or((&op, "w"));
+    if matches!(base, "add" | "sub")
+        && matches!(size, "b" | "w" | "l")
+        && (1..=8).contains(&value)
+        && (register(dest, b'd') || register(dest, b'a') && size != "b" || memory_destination(dest))
+    {
+        // The shared scalar capture grammar cannot represent d16(An).
+        // Its canonical quick instruction still goes through CPU EA checks.
+        if dest
+            .split_once('(')
+            .is_some_and(|(prefix, _)| !prefix.is_empty() && prefix != "-")
+        {
+            return Some(format!("{base}q.{size} #{value},{dest}"));
+        }
+        return Some(format!(
+            "SPEED_{}{} {value},{dest}",
+            base.to_ascii_uppercase(),
+            size.to_ascii_uppercase()
+        ));
+    }
+    None
+}
+
+fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
+    let key = op.to_ascii_lowercase();
+    let (base, suffix) = key.split_once('.').unwrap_or((&key, ""));
+    if !matches!(
+        base,
+        "move"
+            | "movea"
+            | "moveq"
+            | "add"
+            | "adda"
+            | "addi"
+            | "addq"
+            | "sub"
+            | "suba"
+            | "subi"
+            | "subq"
+            | "cmp"
+            | "cmpa"
+            | "cmpi"
+            | "clr"
+            | "tst"
+            | "lsr"
+            | "lsl"
+            | "asr"
+            | "asl"
+            | "and"
+            | "andi"
+            | "or"
+            | "ori"
+            | "eor"
+            | "eori"
+            | "btst"
+            | "bset"
+            | "bclr"
+            | "lea"
+            | "jsr"
+            | "jmp"
+    ) {
+        return Ok(None);
+    }
+    let mut mnemonic = key.clone();
+    if suffix.is_empty()
+        && !matches!(
+            base,
+            "moveq" | "btst" | "bset" | "bclr" | "lea" | "jsr" | "jmp"
+        )
+    {
+        mnemonic.push_str(".w");
+    }
+    if base == "moveq" && suffix == "l" {
+        mnemonic = "moveq".to_owned();
+    }
+    let mut operands = opcore::macro_processor::split_macro_arguments(args);
+    // Preserve the established diagnostic for whitespace in literal absolute
+    // immediate forms rather than changing a previously rejected signature.
+    if args.starts_with('#') && args.contains(", $") {
+        return Ok(None);
+    }
+    if operands.len() == 2 {
+        let dest = operands[1].trim();
+        let size = mnemonic.rsplit_once('.').map(|(_, s)| s).unwrap_or("w");
+        if matches!(base, "add" | "sub" | "cmp" | "move") && register(dest, b'a') {
+            mnemonic = format!("{base}a.{size}");
+        } else if operands[0].starts_with('#')
+            && (base == "eor"
+                || !register(dest, b'd') && matches!(base, "add" | "sub" | "cmp" | "and" | "or"))
+        {
+            mnemonic = format!("{base}i.{size}");
+        }
+        let character = operands[0].strip_prefix('#').and_then(|text| {
+            let quote = text.chars().next()?;
+            matches!(quote, '\'' | '"')
+                .then(|| text.strip_prefix(quote)?.strip_suffix(quote))
+                .flatten()
+        });
+        if let Some(text) = character {
+            if !text.is_empty() && text.len() <= 4 && text.is_ascii() {
+                let value = text
+                    .bytes()
+                    .fold(0u32, |value, byte| value * 256 + u32::from(byte));
+                operands[0] = format!("#${value:x}");
+            }
+        }
+    }
+    for operand in &mut operands {
+        if let Some(folded) = numeric_groups(operand) {
+            *operand = folded;
+        }
+        if let Some(bits) = operand.strip_prefix("#%") {
+            if !bits.is_empty()
+                && bits.len() <= 32
+                && bits.bytes().all(|bit| matches!(bit, b'0' | b'1'))
+            {
+                *operand = format!("#${:x}", u32::from_str_radix(bits, 2).unwrap());
+            }
+        }
+        if let Some(normalized) = index_operand(operand) {
+            *operand = normalized;
+        } else if let Some(value) = constant_expression(operand) {
+            if !(-2147483648..=4294967295).contains(&value) {
+                return Err("Absolute address exceeds 32 bits");
+            }
+            let address = value as u32;
+            let width = if address == (address as i16 as i32 as u32) {
+                'w'
+            } else {
+                'l'
+            };
+            *operand = format!("${address:x}.{width}");
+        }
+    }
+    let normalized = operands.join(",");
+    if mnemonic != key || normalized != args {
+        Ok(Some(format!("{mnemonic} {normalized}")))
+    } else {
+        Ok(None)
+    }
+}
+
+fn index_operand(operand: &str) -> Option<String> {
+    let (displacement, tuple) = operand.split_once('(')?;
+    let tuple = tuple.strip_suffix(')')?;
+    let items: Vec<_> = tuple.split(',').map(str::trim).collect();
+    let (disp, base, index) = match items.as_slice() {
+        [base, index] if register(base, b'a') || base.eq_ignore_ascii_case("pc") => (
+            if displacement.is_empty() {
+                "0"
+            } else {
+                displacement
+            },
+            *base,
+            *index,
+        ),
+        [disp, base, index] if displacement.is_empty() => (*disp, *base, *index),
+        _ => return None,
+    };
+    if !register(base, b'a') && !base.eq_ignore_ascii_case("pc") {
+        return None;
+    }
+    let (reg, scale) = index.split_once('*').unwrap_or((index, "1"));
+    if !matches!(scale, "1" | "2" | "4" | "8") {
+        return None;
+    }
+    let (reg, width) = reg.split_once('.').unwrap_or((reg, "w"));
+    if (!register(reg, b'd') && !register(reg, b'a'))
+        || !matches!(width.to_ascii_lowercase().as_str(), "w" | "l")
+    {
+        return None;
+    }
+    let scale = if scale == "1" {
+        String::new()
+    } else {
+        format!("*{scale}")
+    };
+    Some(format!("({disp},{base},{reg}.{width}{scale})"))
+}
+
+fn memory_destination(text: &str) -> bool {
+    if signed_literal(text).is_some()
+        || super::mot_structure::ident(text) && !crate::m68k::is_register(text)
+    {
+        return true;
+    }
+    let indirect = text.strip_prefix('-').unwrap_or(text);
+    let indirect = indirect.strip_suffix('+').unwrap_or(indirect);
+    if let Some(base) = indirect.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if register(base, b'a') {
+            return true;
+        }
+    }
+    if let Some((_, base)) = text
+        .split_once('(')
+        .and_then(|(disp, tail)| tail.strip_suffix(')').map(|base| (disp, base)))
+    {
+        if register(base, b'a') {
+            return true;
+        }
+    }
+    index_operand(text).is_some() && !text.to_ascii_lowercase().contains("pc")
+}
+
+// Evaluate only source-local integer arithmetic. Symbol values and position
+// dependence belong to instruction selection, never to the syntax adapter.
+pub(super) fn constant_expression(text: &str) -> Option<i64> {
+    use opcore::parser::{BinaryOp, Expr, UnaryOp};
+    fn value(expr: &Expr) -> Option<i64> {
+        match expr {
+            Expr::Number(text, _) => signed_literal(text),
+            Expr::Indirect(inner, _) => value(inner),
+            Expr::Unary { op, expr, .. } => match op {
+                UnaryOp::Plus => value(expr),
+                UnaryOp::Minus => value(expr)?.checked_neg(),
+                _ => None,
+            },
+            Expr::Binary {
+                op, left, right, ..
+            } => {
+                let a = value(left)?;
+                let b = value(right)?;
+                match op {
+                    BinaryOp::Add => a.checked_add(b),
+                    BinaryOp::Subtract => a.checked_sub(b),
+                    BinaryOp::Multiply => a.checked_mul(b),
+                    BinaryOp::Divide => a.checked_div(b),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    let tokens = opcore::services::tokenize_line(text, 1).ok()?;
+    value(&opcore::services::parse_expression(tokens).ok()?)
+}
+
+// Motorola uses parentheses for both arithmetic grouping and effective
+// addresses. Fold only wholly numeric groups before the EA parser sees them.
+fn numeric_groups(text: &str) -> Option<String> {
+    if text.contains(['\'', '"']) {
+        return None;
+    }
+    if !text.contains('(') {
+        return None;
+    }
+    let mut result = text.to_owned();
+    let mut changed = false;
+    loop {
+        let mut openings = Vec::new();
+        let mut replacement = None;
+        for (i, byte) in result.bytes().enumerate() {
+            if byte == b'(' {
+                openings.push(i);
+            }
+            if byte == b')' {
+                let start = openings.pop()?;
+                // A displacement and an address tuple are distinct tokens.
+                // Never concatenate digits around an invalid group.
+                if (start > 0 && !result[..start].ends_with(['#', '+', '-', '*', '/', '(']))
+                    || (i + 1 < result.len()
+                        && !result[i + 1..].starts_with(['+', '-', '*', '/', ')']))
+                {
+                    continue;
+                }
+                if let Some(value) = constant_expression(&result[start + 1..i]) {
+                    replacement = Some((start..i + 1, value.to_string()));
+                    break;
+                }
+            }
+        }
+        let Some((range, value)) = replacement else {
+            break;
+        };
+        result.replace_range(range, &value);
+        changed = true;
+    }
+    changed.then_some(result)
 }

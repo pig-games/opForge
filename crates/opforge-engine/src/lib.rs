@@ -1393,6 +1393,17 @@ pub fn prepare_assembly_session(
     let fs_source_provider = FsSourceProvider;
     let source_provider: &dyn SourceProvider =
         request.source_provider.unwrap_or(&fs_source_provider);
+    let profile = resolve_target_cpu(&request.registry, request.cpu_override, request.default_cpu)
+        .ok()
+        .and_then(|cpu| request.registry.source_decoder(cpu))
+        .map(|decode| crate::io::ProfileSource {
+            provider: source_provider,
+            syntax: request.syntax,
+            decode,
+        });
+    let source_provider = profile
+        .as_ref()
+        .map_or(source_provider, |source| source as &dyn SourceProvider);
     let source_load_started_at = Instant::now();
     let (root_lines, root_dependency_files, root_origins) = expand_source_file_with_context(
         request.root_path,

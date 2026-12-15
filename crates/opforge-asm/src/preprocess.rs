@@ -89,6 +89,10 @@ impl AsmMacroProcessor {
         processor.inner = processor.inner.with_runtime_streaming();
         processor
     }
+    pub(crate) fn has_template(&self, name: &str) -> bool {
+        self.inner.has_template(name)
+    }
+
     pub(crate) fn has_statement(&self, name: &str) -> bool {
         self.inner.has_statement(name)
     }

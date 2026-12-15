@@ -35,6 +35,44 @@ pub trait OutputSink: Send + Sync {
     fn write_bytes(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 }
 
+/// Preserve the provider's access rules. Only a text decoding failure may
+/// request raw bytes, and only the selected source profile may decode them.
+pub(crate) struct ProfileSource<'a> {
+    pub provider: &'a dyn SourceProvider,
+    pub syntax: types::source_map::SourceSyntax,
+    pub decode: registry::registry::SourceDecoder,
+}
+
+impl SourceProvider for ProfileSource<'_> {
+    fn read_string(&self, path: &Path) -> io::Result<String> {
+        match self.provider.read_string(path) {
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                (self.decode)(self.syntax, &self.provider.read_bytes(path)?).ok_or(err)
+            }
+            result => result,
+        }
+    }
+
+    fn owned_binary_reader(&self) -> Option<Arc<dyn types::binary_resource::BinaryResourceReader>> {
+        self.provider.owned_binary_reader()
+    }
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.provider.read_bytes(path)
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        self.provider.read_dir(path)
+    }
+    fn is_dir(&self, path: &Path) -> io::Result<bool> {
+        self.provider.is_dir(path)
+    }
+    fn is_file(&self, path: &Path) -> io::Result<bool> {
+        self.provider.is_file(path)
+    }
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.provider.canonicalize(path)
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FsSourceProvider;
 

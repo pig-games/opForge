@@ -54,7 +54,11 @@ explicit short branch and restore aliases. The [ApolloDemo comparison](documenta
 covers all four original assembly files and their DevPac includes. With
 explicit `--syntax-alias` choices the clean GCC build produces the same
 executable as patched vasm, without edits to the project or its Makefile.
-Match `--hunk-object` and `--syntax-alias` in the
+For a full assembly-only Hunk project see the
+[ApolloInvaders build and comparison](documentation/motorola-source-migration.md#apolloinvaders-field-check)
+with the Desktop 68080 `--syntax-optimizations vasm-speed` preset.
+
+For ApolloDemo, match `--hunk-object` and `--syntax-alias` in the
 [VS Code workspace settings](documentation/motorola-source-migration.md#editor-actions)
 to validate exports and instruction widths while editing.
 [Expand the `mot.i` statements in VS Code](documentation/motorola-source-migration.md#expand-statement-in-place)

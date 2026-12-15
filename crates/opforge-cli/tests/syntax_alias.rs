@@ -37,7 +37,7 @@ const SPEED: &[&str] = &[
 const PRESET: &[&str] = &["--syntax", "mot", "--syntax-optimizations", "vasm-speed"];
 
 #[test]
-fn syntax_optimizations_select_only_the_reviewed_aliases() {
+fn syntax_optimizations_include_the_four_fixed_aliases() {
     let source = "start:\n fmul.s #2,fp1\n movem.l (sp)+,a6\n beq start\n bcs start\n";
     let bytes = build(source, "", PRESET).unwrap();
     assert_eq!(bytes, build(source, "", SPEED).unwrap());
@@ -176,4 +176,23 @@ fn syntax_alias_diagnoses_a_conflicting_import() {
         errors.contains("main.s:3") && errors.contains("--syntax-alias conflicts"),
         "{errors}"
     );
+}
+
+#[test]
+fn preset_and_four_aliases_are_distinct_on_the_same_source() {
+    // All four fixed aliases leave an ordinary numeric MOVE.L untouched.
+    // The preset additionally enables checked, CPU-specific speed choices.
+    let source = " move.l #72,d3\n";
+    assert_eq!(build(source, "", SPEED).unwrap(), [0x26, 0x3c, 0, 0, 0, 72]);
+    assert_eq!(build(source, "", PRESET).unwrap(), [0x76, 72]);
+    assert_eq!(
+        build(".syntax opforge\n move.l #72,d3\n", "", PRESET).unwrap(),
+        [0x26, 0x3c, 0, 0, 0, 72]
+    );
+    assert!(build(
+        source,
+        "",
+        &["--syntax", "mot", "--syntax-alias", "@vasm-speed"]
+    )
+    .is_err());
 }

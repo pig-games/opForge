@@ -20,6 +20,10 @@ static RULES: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
         .collect()
 });
 
+pub(super) fn is_keyword(name: &str) -> bool {
+    RULES.contains_key(name.to_ascii_lowercase().as_str())
+}
+
 pub(super) fn unsigned(token: &str) -> Option<u32> {
     if let Some(hex) = token.strip_prefix('$') {
         if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -99,6 +103,12 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
     }
+    if (super::mot_helpers::speed_instruction(&declared).is_some()
+        || super::mot_helpers::speed_instruction(&visible).is_some())
+        && (!call.profile_bound || declared != visible)
+    {
+        return Err("Use the checked compat.mot quick helper without an alias");
+    }
     if (declared == "mot_mask3" || visible == "mot_mask3")
         && (!call.profile_bound || declared != visible)
     {
@@ -139,7 +149,13 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         if !call.profile_bound || !call.reviewed_library {
             return Err("Use the supplied compat.mot definition for INCLUDE/INCBIN");
         }
-        return (!call.labelled
+        let labelled_asset = declared == "incbin"
+            && visible == declared
+            && call.code[..call.keyword.start]
+                .trim_end()
+                .strip_suffix(':')
+                .is_some_and(plain_label);
+        return ((!call.labelled || labelled_asset)
             && call.keyword.start != 0
             && tail.starts_with([' ', '\t'])
             && (relative_path(operand).is_some()
@@ -199,7 +215,7 @@ pub(super) fn is_data(key: &str) -> bool {
 }
 
 // Keep the verified expression subset independent of opForge's richer grammar.
-// In particular '*' (location counter versus multiplication), local names,
+// A binary product has two complete operands. A bare location counter, local names,
 // escapes, alternate radix spellings and register names require review.
 fn data_expression(expr: &Expr) -> bool {
     match expr {
@@ -211,7 +227,7 @@ fn data_expression(expr: &Expr) -> bool {
             ..
         } => data_expression(expr),
         Expr::Binary {
-            op: BinaryOp::Add | BinaryOp::Subtract,
+            op: BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply | BinaryOp::Divide,
             left,
             right,
             ..
@@ -224,7 +240,11 @@ fn data_item(item: &str, width: u32) -> bool {
     if item.starts_with(['\'', '"']) {
         return width == 8 && valid_bytes(item);
     }
-    if item.is_empty() || item.contains(['\'', '"', '*']) || item.contains(char::is_whitespace) {
+    if item.is_empty()
+        || (width == 8 && item.contains(['*', '/']))
+        || item.contains(['\'', '"'])
+        || item.contains(char::is_whitespace)
+    {
         return false;
     }
     let (negative, literal) = if let Some(rest) = item.strip_prefix('-') {
@@ -262,7 +282,12 @@ fn checked_data(key: &str, operand: &str) -> bool {
     let parts: Vec<_> = operand.split(',').collect();
     let valid_count = |s| matches!(unsigned(s), Some(1..=65535));
     if key.starts_with("ds.") {
-        return parts.len() == 1 && valid_count(parts[0]);
+        // Count factors must be positive constants, never unresolved names,
+        // zero counts or expressions that can wrap the address space.
+        return operand
+            .split('*')
+            .try_fold(width / 8, |n, factor| n.checked_mul(unsigned(factor)?))
+            .is_some_and(|bytes| bytes > 0 && bytes <= i32::MAX as u32);
     }
     match parts.as_slice() {
         [count] => valid_count(count),
@@ -375,6 +400,7 @@ pub(super) fn implicit_statement<'a>(
         )
         || super::mot_helpers::field_op(&key)
         || key == "mot_mask3"
+        || super::mot_helpers::speed_instruction(&key).is_some()
         || address_move(token, operand).is_some()
         || selected(token, operand))
     .then_some(token)
@@ -444,6 +470,9 @@ pub fn scan(line: &str) -> Result<Option<SourceRewrite<'_>>, SourceIssue> {
         return Err(SourceIssue::RequiresStatement(reason));
     }
     let handling = match key.as_str() {
+        "incbin" if labelled && relative_path(operand).is_some() => {
+            return Err(SourceIssue::RequiresStatement(RULES["@path"].1));
+        }
         "include" | "incbin" if !labelled => SourceHandling::LocalFile(
             relative_path(operand).ok_or(SourceIssue::Invalid(RULES["@path"].1))?,
             RULES["@path"].1,

@@ -96,7 +96,7 @@ pub(super) fn check_exports(
                 missing.insert(qualified.rsplit('.').next().unwrap_or(qualified));
             }
         }
-        let implicit = [vm::output_model::IMPLICIT_HUNK_CODE_SECTION_NAME.to_owned()];
+        let implicit = vm::output_model::implicit_hunk_section_names(assembler.sections());
         let selected = metadata
             .linker_outputs
             .iter()
@@ -106,7 +106,7 @@ pub(super) fn check_exports(
                 request
                     .hunk_object_name_override
                     .iter()
-                    .map(|_| &implicit[0]),
+                    .flat_map(|_| implicit.iter()),
             );
         for name in selected {
             if let Some(section) = assembler.sections().get(name) {

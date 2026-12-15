@@ -2227,6 +2227,10 @@ recordReady
 	beq.w nameUniqueValue
 	cmpi.b #PROJECTION_PATH, d0
 	beq.w pathValue
+	cmpi.b #package.PROJECTION_CALL_INDEX, d0
+	beq.w callIndexValue
+	cmpi.b #package.PROJECTION_BOUNDED_REGISTER, d0
+	beq.w boundedValue
 	cmpi.b #package.PROJECTION_REGISTER_INDEX, d0
 	beq.w registerIndexValue
 	bra.w bad
@@ -2263,6 +2267,12 @@ registerMask
 	bra.w valueReady
 registerValue
 	bsr.w projectionRegister
+	bra.w valueReady
+callIndexValue
+	bsr.w projectionCallIndex
+	bra.w valueReady
+boundedValue
+	bsr.w projectionBoundedRegister
 	bra.w valueReady
 registerIndexValue
 	bsr.w projectionRegisterIndex
@@ -2821,6 +2831,8 @@ projectionRegister	.block
 return
 	rts
 	.bend  ; projectionRegister
+
+	.include "register_constraints.i"
 
 ; Package register-index projection, with an optional second lookup.
 ; The result is the unsigned index (or XOR), shifted then masked.

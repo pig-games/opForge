@@ -109,6 +109,12 @@
         movea.w d.src,a.dst
     .endstatement
 
+    ; vasm stores the register number verbatim. The PRM uses only bits 9..8.
+    .statement MOT_MASK3 i"d"[{byte:src}] "," i"d"[{byte:mask}] "," i"(a"[{byte:base}] ")+"
+        .warning "STOREM3 preserves the raw register field. Only its low two bits select the mask."
+        storem3.raw d.src,d.mask,(a.base)+
+    .endstatement
+
     ; Select these explicitly, e.g. .use compat.mot (SHORT_BEQ as BEQ).
     ; The normal branch encoder still checks the displacement.
     .statement SHORT_BEQ ident:target

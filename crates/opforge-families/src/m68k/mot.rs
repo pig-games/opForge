@@ -99,6 +99,11 @@ pub fn validate_statement(call: SourceStatement<'_>) -> Result<(), &'static str>
         // An alias must not make one legacy operation look like another.
         return Err(RULES["@ambiguous"].1);
     }
+    if (declared == "mot_mask3" || visible == "mot_mask3")
+        && (!call.profile_bound || declared != visible)
+    {
+        return Err("Use the checked compat.mot mask helper without an alias");
+    }
     if call.profile_bound {
         if let Some(result) = super::mot_helpers::validate(&declared, &visible, operand, &call) {
             return result;
@@ -365,6 +370,7 @@ pub(super) fn implicit_statement<'a>(
             "include" | "incbin" | "even" | "cnop" | "xdef" | "xref" | "section"
         )
         || super::mot_helpers::field_op(&key)
+        || key == "mot_mask3"
         || address_move(token, operand).is_some()
         || selected(token))
     .then_some(token)

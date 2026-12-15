@@ -1,7 +1,8 @@
 //! Numeric package view used by the experimental binary-source frontend.
 
 use crate::selector_encoding_utils::{
-    parse_register_index, parse_register_index_xor, RegisterIndexTransform,
+    parse_register_index, parse_register_index_projection, parse_register_index_xor,
+    RegisterIndexTransform,
 };
 use package::SemanticProgramKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,6 +258,21 @@ pub enum Projection {
         operand: u8,
         argument: u8,
         class: u16,
+    },
+    BoundedRegister {
+        operand: u8,
+        class: u16,
+        min: u16,
+        max: u16,
+    },
+    CallRegisterIndex {
+        operand: u8,
+        class: u16,
+        argument: u8,
+        // An aligned pair requires arguments 0 and 1 of a specific binary call.
+        pair: Option<(u8, u16)>,
+        shift: u8,
+        mask: u16,
     },
     CallArgumentRegister {
         operand: u8,
@@ -726,6 +742,32 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
         | Projection::SignedScalar(source) = projection
         {
             projection = *source;
+        }
+        // Binding needs the underlying register spans. Layout rechecks the
+        // numeric relation before using a projected value.
+        if let Projection::BoundedRegister { operand, class, .. } = projection {
+            projection = Projection::Register { operand, class };
+        }
+        if let Projection::CallRegisterIndex {
+            operand,
+            class,
+            argument,
+            pair,
+            ..
+        } = projection
+        {
+            let last = if pair.is_some() { 1 } else { argument };
+            for argument in argument..=last {
+                let role = Projection::CallArgumentRegister {
+                    operand,
+                    class,
+                    argument,
+                };
+                if !result.contains(&role) {
+                    result.push(role);
+                }
+            }
+            continue;
         }
         if let Projection::RegisterIndex {
             operand,
@@ -1437,6 +1479,54 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             name: names.id(name),
         });
     }
+    if let Some(spec) = value.strip_prefix(package::MODE_SELECTOR_PLAN_BOUNDED_REGISTER_PREFIX) {
+        let (operand, rest) = spec.split_once(".class")?;
+        let (class, rest) = rest.split_once(".min")?;
+        let (min, max) = rest.split_once(".max")?;
+        let (operand, class, min, max) = (
+            operand.parse().ok()?,
+            class.parse().ok()?,
+            min.parse().ok()?,
+            max.parse().ok()?,
+        );
+        return (operand <= 2 && class != u16::MAX && min <= max).then_some(
+            Projection::BoundedRegister {
+                operand,
+                class,
+                min,
+                max,
+            },
+        );
+    }
+    if let Some(spec) =
+        value.strip_prefix(package::MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX)
+    {
+        let (operand, rest) = spec.split_once(".arg0.arg1.class")?;
+        let (class, alignment) = rest.split_once(".align")?;
+        let (alignment, callee) = alignment.split_once(".callee=")?;
+        if callee.is_empty()
+            || !callee
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return None;
+        }
+        let (operand, class, alignment) = (
+            operand.parse().ok()?,
+            class.parse().ok()?,
+            alignment.parse::<u8>().ok()?,
+        );
+        return (operand <= 2 && class != u16::MAX && alignment.is_power_of_two()).then_some(
+            Projection::CallRegisterIndex {
+                operand,
+                class,
+                argument: 0,
+                pair: Some((alignment, names.id(callee))),
+                shift: 0,
+                mask: u16::MAX,
+            },
+        );
+    }
     for (prefix, indirect) in [
         ("call_arg_register", false),
         ("call_arg_indirect_register", true),
@@ -1446,9 +1536,19 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             let (argument, class) = rest.split_once(".class")?;
             let operand = operand.parse::<u8>().ok()?;
             let argument = argument.parse::<u8>().ok()?;
-            let class = class.parse::<u16>().ok()?;
+            let (class, transform) = parse_register_index_projection(class, value).ok()?;
             if operand > 2 || argument > 1 || class == u16::MAX {
                 return None;
+            }
+            if transform != RegisterIndexTransform::IDENTITY {
+                return (!indirect).then_some(Projection::CallRegisterIndex {
+                    operand,
+                    argument,
+                    class,
+                    pair: None,
+                    shift: transform.shift,
+                    mask: transform.mask,
+                });
             }
             return Some(if indirect {
                 Projection::CallArgumentIndirectRegister {
@@ -2073,9 +2173,39 @@ mod tests {
             "call_arg_register1.arg1.class65535",
             "call_arg_register1.arg1.class2.extra",
             "call_arg_register_sequence1.arg0.arg1.class2.align2",
+            "call_arg_register_sequence1.arg0.arg1.class2.align0.callee=group",
+            "call_arg_register_sequence1.arg0.arg1.class2.align3.callee=group",
+            "call_arg_register_sequence1.arg0.arg2.class2.align2.callee=group",
+            "call_arg_register1.arg0.class2.shr16",
+            "bounded_reg1.class0.min3.max2",
         ] {
             assert_eq!(parse_projection(invalid, &mut names), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn register_constraints_retain_both_call_arguments_and_the_bounded_register() {
+        let mut names = NameTable::default();
+        let roles = role_projections("semv.sequence.v1:match:_@call_arg_register_sequence1.arg0.arg1.class2.align2.callee=group,bounded_reg0.class3.min0.max7;encode:word@call_arg_register1.arg0.class2.shr4,call_arg_register1.arg0.class2.and15", &mut names);
+        assert_eq!(
+            roles,
+            [
+                Projection::CallArgumentRegister {
+                    operand: 1,
+                    argument: 0,
+                    class: 2
+                },
+                Projection::CallArgumentRegister {
+                    operand: 1,
+                    argument: 1,
+                    class: 2
+                },
+                Projection::Register {
+                    operand: 0,
+                    class: 3
+                },
+            ]
+        );
     }
 
     #[test]

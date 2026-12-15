@@ -370,8 +370,13 @@ impl M68080CpuHandler {
                         AMMX_STOREM_OPCODE,
                     );
                 }
-                M68080MnemonicKind::Storem3 => {
-                    return self.encode_ammx_storem3(parsed.size, operands, ctx);
+                M68080MnemonicKind::Storem3 | M68080MnemonicKind::Storem3Raw => {
+                    return self.encode_ammx_storem3(
+                        parsed.size,
+                        operands,
+                        ctx,
+                        matches!(parsed.kind, M68080MnemonicKind::Storem3Raw),
+                    );
                 }
                 M68080MnemonicKind::Tex if mnemonic.eq_ignore_ascii_case("TEX") => {
                     return Self::encode_variable_texture(operands, false);
@@ -2484,6 +2489,7 @@ impl M68080CpuHandler {
         size: Option<crate::families::m68k::OperationSize>,
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
+        raw: bool,
     ) -> EncodeResult<Vec<u8>> {
         if size.is_some() {
             return EncodeResult::error("STOREM3 does not accept a size suffix on m68080");
@@ -2496,7 +2502,7 @@ impl M68080CpuHandler {
             Ok(value) => value,
             Err(err) => return err,
         };
-        let mode_value = match Self::storem3_mode(mode_operand, ctx) {
+        let mode_value = match Self::storem3_mode(mode_operand, ctx, raw) {
             Ok(value) => value,
             Err(err) => return err,
         };
@@ -2872,9 +2878,10 @@ impl M68080CpuHandler {
     fn storem3_mode(
         operand: &Operand,
         ctx: &dyn AssemblerContext,
+        raw: bool,
     ) -> Result<u8, EncodeResult<Vec<u8>>> {
         match operand {
-            Operand::Immediate { expr, .. } => {
+            Operand::Immediate { expr, .. } if !raw => {
                 let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
                     Ok(value) => value,
                     Err(err) => return Err(EncodeResult::error_with_span(err, operand.span())),
@@ -2895,7 +2902,7 @@ impl M68080CpuHandler {
                         operand.span(),
                     ));
                 };
-                if value > 3 {
+                if !raw && value > 3 {
                     return Err(EncodeResult::error_with_span(
                         "STOREM3 mode must be in range 0-3",
                         operand.span(),

@@ -2084,6 +2084,21 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
                 width_rank: 0,
             },
         ]);
+    } else if cpu_id == "m68020" {
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: "PFLUSH".to_string(),
+            shape_key: "immediate_direct".to_string(),
+            mode_key: "semantic".to_string(),
+            operand_plan: format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_PFLUSH_M68020}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,{MODE_SELECTOR_PLAN_IMMEDIATE_PREFIX}1"
+            ),
+            priority: 1300,
+            unstable_widen: false,
+            width_rank: 0,
+        });
+    }
+    if matches!(cpu_id, "m68040" | "m68080") {
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: "MOVE16".to_string(),
@@ -2152,19 +2167,6 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
                 width_rank: 0,
             });
         }
-    } else if cpu_id == "m68020" {
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "PFLUSH".to_string(),
-            shape_key: "immediate_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_PFLUSH_M68020}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,{MODE_SELECTOR_PLAN_IMMEDIATE_PREFIX}1"
-            ),
-            priority: 1300,
-            unstable_widen: false,
-            width_rank: 0,
-        });
     }
     let active_targets = match cpu_id {
         "m68020" | "m68030" => "1+2",

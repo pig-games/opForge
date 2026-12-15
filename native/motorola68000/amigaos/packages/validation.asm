@@ -597,8 +597,15 @@ sharedRange
 	sub.l d1, DictionaryRange.Remaining(a2)
 	add.l d1, DictionaryRange.Offset(a2)
 validateEntry
+	cmpi.b #package.DICTIONARY_OPERAND_CALL, package.DictionaryEntry.Roles(a3)
+	bne.w ordinaryRoles
+	tst.b package.DictionaryEntry.Qualifier(a3)
+	bne.w bad
+	bra.w dictionaryName
+ordinaryRoles
 	cmpi.b #package.DICTIONARY_ROLE_ALLOWED, package.DictionaryEntry.Roles(a3)
 	bhi.w bad
+dictionaryName
 	move.w package.DictionaryEntry.Name(a3), d0
 	cmp.w package.Header.NameCount(a4), d0
 	bhs.w bad

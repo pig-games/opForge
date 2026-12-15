@@ -6917,6 +6917,14 @@ regularFacet
 	bne.w advance
 	bra.w entryFound
 callFacet
+	; Explicit calls and package-generated call envelopes must agree on
+	; callee identity. Keep the same spelling available as a user symbol.
+	cmpi.b #package.DICTIONARY_OPERAND_CALL, package.DictionaryEntry.Roles(a3)
+	bne.w builtinCall
+	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
+	beq.w entryFound
+	bra.w advance
+builtinCall
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
 	bne.w statePackageEntry
 	btst #package.DICTIONARY_BUILTIN_BIT, package.DictionaryEntry.Roles(a3)

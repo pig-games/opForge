@@ -501,6 +501,21 @@ impl CpuModule for M68080CpuModule {
         Ok(programs)
     }
 
+    fn operand_source_forms(
+        &self,
+    ) -> Result<Vec<package::OperandSourceFormDescriptor>, package::OpcpuCodecError> {
+        Ok(vec![package::OperandSourceFormDescriptor {
+            owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+            mnemonic: "unpack1632".into(),
+            qualifier: package::OperandSourceQualifier::Any,
+            operand: 1,
+            form: package::OperandSourceForm::OuterSeparatedCall {
+                separator: 5,
+                callee: ".pair".into(),
+            },
+        }])
+    }
+
     fn mode_selectors(
         &self,
     ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {

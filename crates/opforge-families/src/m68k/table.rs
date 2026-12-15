@@ -206,6 +206,7 @@ pub enum M68080MnemonicKind {
     Translo,
     Storem,
     Storem3,
+    Storem3Raw,
     Tex,
     Rex,
     Pmul88,
@@ -882,6 +883,14 @@ pub fn has_m68020_mnemonic(mnemonic: &str) -> bool {
 }
 
 pub fn parse_m68080_mnemonic(mnemonic: &str) -> Option<ParsedM68080Mnemonic> {
+    if mnemonic.eq_ignore_ascii_case("STOREM3.RAW") {
+        return Some(ParsedM68080Mnemonic {
+            kind: M68080MnemonicKind::Storem3Raw,
+            display_name: "STOREM3.RAW".to_string(),
+            size: None,
+            has_unknown_size_suffix: false,
+        });
+    }
     if mnemonic.eq_ignore_ascii_case("CLR.Q") {
         return Some(ParsedM68080Mnemonic {
             kind: M68080MnemonicKind::Clrq,

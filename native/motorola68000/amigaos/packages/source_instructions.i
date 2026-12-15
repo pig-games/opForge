@@ -35,6 +35,7 @@ OP_USE = 11
 OP_DECLARATION = 12
 OP_STATEMENT = 13
 OP_LINKAGE = 14
+OP_STOREM3 = 15
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
@@ -259,6 +260,7 @@ Operations	.byte OP_USE, 4, ".use"
 	.byte OP_MOVE_W, 6, "move.w", OP_MOVE_L, 6, "move.l"
 	.byte OP_ABSOLUTE, 6, "move.b", OP_ABSOLUTE, 4, "btst"
 	.byte OP_PERM, 4, "perm", OP_BEQ, 3, "beq", OP_BCS, 3, "bcs"
+	.byte OP_STOREM3, 7, "storem3"
 	.byte OP_MOVEM, 7, "movem.l", 0
 	.align 2
 
@@ -575,6 +577,14 @@ adaptOperand	.block
 	beq.w shortEq
 	cmpi.l #OP_BCS, d5
 	beq.w shortCs
+	cmpi.l #OP_STOREM3, d5
+	bne.w movemOp
+	jsr profileImport.rawMask
+	bne.w local
+	lea MaskName(pc), a1
+	moveq #profileImport.MASK_GROUP, d7
+	bra.w selectHelper
+movemOp
 	cmpi.l #OP_MOVEM, d5
 	bne.w local
 	andi.l #profiles.RESTORE_ADDRESS, d7
@@ -683,6 +693,7 @@ keep
 	.bend  ; localOperand
 EqualName	.byte "SHORT_BEQ"
 CarryName	.byte "SHORT_BCS"
+MaskName	.byte "MOT_MASK3"
 RestoreName	.byte "RESTORE_A"
 SizeWord	.byte ".w"
 SizeLong	.byte ".l"

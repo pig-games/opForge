@@ -29,6 +29,7 @@ pub(crate) const COMPAT: registry::registry::InlineLibrary = registry::registry:
         "SHORT_BEQ",
         "SHORT_BCS",
         "RESTORE_A",
+        "MOT_MASK3",
         "STRUCTURE",
         "APTR",
         "BYTE",

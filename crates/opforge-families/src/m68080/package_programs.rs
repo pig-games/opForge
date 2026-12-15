@@ -48,6 +48,7 @@ use super::{
     TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
+mod ammx_memory;
 mod direct_fpu;
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
@@ -1073,6 +1074,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MINTERM",
         "STOREM",
         "STOREM3",
+        "STOREM3.RAW",
         "LOAD",
         "LOAD.W",
         "LOADI",
@@ -1211,6 +1213,7 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
             "MINTERM",
             "STOREM",
             "STOREM3",
+            "STOREM3.RAW",
             "LOAD",
             "LOAD.W",
             "LOADI",
@@ -3075,7 +3078,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 shape_key: "register_direct".to_string(),
                 mode_key: "semantic".to_string(),
                 operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX}1.arg0.arg1.class{pair_class}.align2;encode:{PARAM_AMMX_THREE_REGISTER_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15;encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}30,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class{pair_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX}1.arg0.arg1.class{pair_class}.align2.callee=pair;encode:{PARAM_AMMX_THREE_REGISTER_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class{pair_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15;encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}30,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class{pair_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15"
                 ),
                 priority: 0,
                 unstable_widen: false,
@@ -3094,7 +3097,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
                 mnemonic: "UNPACK1632".to_string(),
-                shape_key: "register_direct".to_string(),
+                shape_key: "register_direct|direct_direct".to_string(),
                 mode_key: "semantic".to_string(),
                 operand_plan: format!(
                     "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX}1.arg0.arg1.class{pair_class}.align2.violation-{violation}"
@@ -3500,47 +3503,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         });
     }
-    for (priority, (source_class, address_class)) in [0_u16, 4_u16]
-        .into_iter()
-        .flat_map(|source| {
-            [1_u16, 5_u16]
-                .into_iter()
-                .map(move |address| (source, address))
-        })
-        .enumerate()
-    {
-        let address_high = u16::from(address_class == 5);
-        for (shape_key, mode_source) in [
-            (
-                "register_immediate_direct",
-                format!(
-                    "{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_STOREM3_MODE}:expr1"
-                ),
-            ),
-            (
-                "register_register_direct",
-                format!("{MODE_SELECTOR_PLAN_BOUNDED_REGISTER_PREFIX}1.class0.min0.max3"),
-            ),
-        ] {
-            let diagnostic = if shape_key == "register_immediate_direct" {
-                format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_STOREM3_MODE}")
-            } else {
-                String::new()
-            };
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: "STOREM3".to_string(),
-                shape_key: shape_key.to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},{mode_source},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_INDIRECT_FIRST}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{address_high},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}2.class{address_class};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{AMMX_STOREM3_OPCODE},reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,{mode_source}{diagnostic}"
-                ),
-                priority: priority as u16,
-                unstable_widen: false,
-                width_rank: 0,
-            });
-        }
-    }
+    selectors.extend(ammx_memory::selectors(&owner));
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "STOREM3".to_string(),
@@ -3677,19 +3640,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             mode_key: "semantic".to_string(),
             operand_plan: format!(
                 "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_SR_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class4"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVE16".to_string(),
-            shape_key: "direct_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}member_shape0.fieldL,{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}1.class1;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}1.class1;encode:{PARAM_SCALAR_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}member0.fieldL",
-                0xf618_u32
             ),
             priority: 0,
             unstable_widen: false,

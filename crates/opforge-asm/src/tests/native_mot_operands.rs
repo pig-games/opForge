@@ -131,7 +131,75 @@ fn widths() -> Vec<Case> {
 }
 
 fn apollo() -> Vec<Case> {
+    let explicit = |name, body, expected| {
+        let mut probe = case(name, "68080", body, expected);
+        probe.files[0].1 = probe.files[0].1.replace(".syntax mot", ".syntax opforge");
+        probe
+    };
     vec![
+        // Independent instruction words from Apollo vasm 2.0g -m68080.
+        case(
+            "vector-memory",
+            "68080",
+            "start:
+ move16 (A0)+,(A1)+
+ load (a0)+,d2
+ pmula (a0)+,d2,d2
+ pmula (a0)+,d3,d3
+ pmula (a0)+,d6,d6
+ pmula (a0)+,d7,d7
+ pack3216 d2,d3,(a1)+
+ pack3216 d6,d7,(a1)+
+ unpack1632 (a0)+,d2:d3
+ unpack1632 (a1),d2:d3
+ unpack1632 (a1),d6:d7
+ storem3 d2,d2,(a1)+",
+            Some("f6 20 90 00 fe 18 02 01 fe 18 22 19 fe 18 33 19 fe 18 66 19 fe 18 77 19
+                  fe 19 23 07 fe 19 67 07 fe 18 02 1e fe 11 02 1e fe 11 06 1e fe 19 22 26"),
+        ),
+        case(
+            "raw-mask",
+            "68080",
+            "start:
+ storem3 d2,d4,(a1)+
+ STOREM3 D3,D4,(A1)+
+ storem3 d2,#0,(a1)+
+ storem3 d7,d7,(a3)+",
+            Some("fe 19 24 26 fe 19 34 26 fe 19 20 26 fe 1b 77 26"),
+        ),
+        case(
+            "vector-fields",
+            "68080",
+            "start:
+ pmula (a1),d2,d7
+ pack3216 d2,d4,(a3)
+ unpack1632 (a0)+,e10:e11
+ load (a2)+,e15",
+            Some("fe 11 27 19 fe 13 24 07 fe 58 02 1e fe 5a 07 01"),
+        ),
+        explicit("banked-register", " unpack1632 d0,.pair(e10,e11)", Some("fe 40 02 1e")),
+        explicit("banked-colon", " unpack1632 d0,e10:e11", Some("fe 40 02 1e")),
+        explicit("memory-pair", " unpack1632 (a0)+,.pair(d2,d3)", Some("fe 18 02 1e")),
+        explicit("register-pair", " unpack1632 d0,.pair(d2,d3)", Some("fe 00 02 1e")),
+        explicit("register-colon", " unpack1632 d0,d2:d3", Some("fe 00 02 1e")),
+        explicit(
+            "banked-vector-fields",
+            "start:
+ unpack1632 (a0)+,d2:d3
+ pmula (b2)+,e10,e12
+ pack3216 e10,e12,(b2)+
+ storem3 e12,d3,(b0)+
+ storem3.raw d2,d4,(a1)+",
+            Some("fe 18 02 1e ff da 24 19 ff da 24 07 ff 98 43 26 fe 19 24 26"),
+        ),
+        explicit("bad-raw-mode", " storem3 d2,d4,(a1)+", None),
+        explicit("raw-immediate", " storem3.raw d2,#4,(a1)+", None),
+        explicit("wrong-call", " unpack1632 (a0)+,.bad(d2,d3)", None),
+        explicit("wrong-arity", " unpack1632 (a0)+,.pair(d2,d3,d4)", None),
+        case("bad-pair-start", "68080", " unpack1632 (a1),d1:d2", None),
+        case("bad-pair-end", "68080", " unpack1632 (a1)+,d2:d4", None),
+        case("bad-mode", "68080", " storem3 d2,#4,(a1)+", None),
+        case("bad-base", "68080", " storem3 d2,d4,(d1)+", None),
         case(
             "wait",
             "68080",

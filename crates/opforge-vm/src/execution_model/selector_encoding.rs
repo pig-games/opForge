@@ -1581,6 +1581,9 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 .map_or((alignment, None), |(alignment, violation)| {
                     (alignment, Some(violation))
                 });
+            let (alignment, callee) = alignment
+                .split_once(".callee=")
+                .map_or((alignment, None), |(n, name)| (n, Some(name)));
             let alignment = alignment.parse::<u16>().map_err(|_| {
                 format!(
                     "semantic call-argument register-sequence source '{source}' has an invalid alignment"
@@ -1591,9 +1594,18 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic call-argument register-sequence source '{source}' has zero alignment"
                 ));
             }
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { name, args, .. }) = exprs.get(index).copied().flatten() else {
                 return Ok(None);
             };
+            if let Some(expected) = callee {
+                if args.len() != 2
+                    || !name
+                        .strip_prefix('.')
+                        .is_some_and(|s| s.eq_ignore_ascii_case(expected))
+                {
+                    return Ok(None);
+                }
+            }
             let resolve_arg = |arg: usize| {
                 let arg_expr = args.get(arg)?;
                 let register_id = match arg_expr {

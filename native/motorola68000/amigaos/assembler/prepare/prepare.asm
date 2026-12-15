@@ -886,6 +886,8 @@ done
 	.bend  ; observeScalar
 
 ; Check and copy one comma with the bounds and register contract of copy.
+; @opforge-owner: opforge.assembler.prepare.prepare
+; @opforge-role: delegation
 alignmentComma	.block
 	cmpa.l a1, a0
 	bhs.w bad

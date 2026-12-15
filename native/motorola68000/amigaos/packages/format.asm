@@ -19,6 +19,7 @@ DICTIONARY_BUILTIN = 8
 DICTIONARY_ASSIGNMENT_WORD = 16
 DICTIONARY_CPU_ARGUMENT = 32
 DICTIONARY_LEXICAL_NAMED = 64
+DICTIONARY_OPERAND_CALL = 128; exclusive, never a builtin or ordinary name
 DICTIONARY_ROLE_ALLOWED = DICTIONARY_REGISTER_OR_NAMED+DICTIONARY_MEMBER+DICTIONARY_STATE_ARGUMENT+DICTIONARY_BUILTIN+DICTIONARY_ASSIGNMENT_WORD+DICTIONARY_CPU_ARGUMENT+DICTIONARY_LEXICAL_NAMED
 DICTIONARY_REGISTER_OR_NAMED_BIT = 0
 DICTIONARY_MEMBER_BIT = 1
@@ -306,6 +307,8 @@ PROJECTION_REGISTER_INDEX = 29
 PROJECTION_WHOLE_REGISTER_LIST = 30
 PROJECTION_DEFAULT_SCALAR = 31
 PROJECTION_BARE_REGISTER_UPDATE = 32
+PROJECTION_CALL_INDEX = 33
+PROJECTION_BOUNDED_REGISTER = 34
 SCALAR_EXACT_SIGNED_BIT = 1
 
 Projection	.struct
@@ -316,6 +319,27 @@ Literal	.long ?
 ValueProgram	.word ?
 Reserved	.word ?
 .endstruct
+
+CallIndexProjection	.struct
+Kind	.byte ?
+Operand	.byte ?
+Class	.word ?
+Alignment	.byte ?  ; zero selects a single argument
+Shift	.byte ?
+Mask	.word ?
+ValueProgram	.word ?
+Selector	.word ?  ; argument index or exact callee ID for an aligned pair
+	.endstruct
+
+BoundedRegisterProjection	.struct
+Kind	.byte ?
+Operand	.byte ?
+Class	.word ?
+Minimum	.word ?
+Maximum	.word ?
+ValueProgram	.word ?
+Reserved	.word ?
+	.endstruct
 
 ; Projection kind 29 carries the optional second exact register requirement
 ; and an unsigned right shift and mask. FF/FFFF denotes a unary projection.

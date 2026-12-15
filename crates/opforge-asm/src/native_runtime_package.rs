@@ -72,6 +72,8 @@ const BRANCH_PLAN_BYTES: usize = 208;
 pub(crate) const ROW: usize = 44;
 const PROJECTION_DEFAULT_SCALAR: u8 = 31;
 const PROJECTION_BARE_REGISTER_UPDATE: u8 = 32;
+const PROJECTION_CALL_INDEX: u8 = 33;
+const PROJECTION_BOUNDED_REGISTER: u8 = 34;
 const SCALAR_EXACT_SIGNED: u16 = 2;
 const ROLE_COUNT: usize = 36;
 const ROLE_RESERVED: usize = 38;
@@ -306,6 +308,9 @@ impl DictionaryRoleFlags {
     const CPU_ARGUMENT: Self = Self(32);
     // A named role without a register row binds lexically until its consumer proves it.
     const LEXICAL_NAMED: Self = Self(64);
+    // Operand callees bind only between a dot and an argument list. Unlike
+    // core builtins they do not grant any expression evaluator operation.
+    const OPERAND_CALL: Self = Self(128);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1691,9 +1696,13 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
         has_register(1) && has_register(2)
     } else {
         has_register(0)
-            && inputs
-                .iter()
-                .any(|input| matches!(input, Projection::IndirectRegister { operand: 2, .. }))
+            && inputs.iter().any(|input| {
+                matches!(
+                    input,
+                    Projection::IndirectRegister { operand: 2, .. }
+                        | Projection::UpdatedIndirectRegister { operand: 2, .. }
+                )
+            })
     };
     (scalar_slot && registers).then_some(operand)
 }
@@ -2362,6 +2371,35 @@ fn write_projection(
         }
         projection => (projection, MISSING),
     };
+    if let Projection::CallRegisterIndex {
+        operand,
+        argument,
+        class,
+        pair,
+        shift,
+        mask,
+    } = projection
+    {
+        if *operand > 2 || *argument > 1 || *class == MISSING || *shift >= 16 {
+            return Ok(false);
+        }
+        let (alignment, selector) = match *pair {
+            Some((alignment, callee))
+                if alignment.is_power_of_two() && *argument == 0 && callee != MISSING =>
+            {
+                (alignment, callee)
+            }
+            Some(_) => return Ok(false),
+            None => (0, u16::from(*argument)),
+        };
+        out.extend_from_slice(&[PROJECTION_CALL_INDEX, *operand]);
+        push_word(out, *class);
+        out.extend_from_slice(&[alignment, *shift]);
+        push_word(out, *mask);
+        push_word(out, value_program);
+        push_word(out, selector);
+        return Ok(true);
+    }
     if let Projection::CallArgumentRegister {
         operand,
         argument,
@@ -2535,6 +2573,22 @@ fn write_projection(
             };
             (13, *operand, *class, (1 << 16) | i32::from(*qualifier))
         }
+        Projection::BoundedRegister {
+            operand,
+            class,
+            min,
+            max,
+        } => {
+            if *class == MISSING || min > max {
+                return Ok(false);
+            }
+            (
+                PROJECTION_BOUNDED_REGISTER,
+                *operand,
+                *class,
+                (i32::from(*min) << 16) | i32::from(*max),
+            )
+        }
         Projection::NamedRegister { operand, name } => (4, *operand, *name, 0),
         Projection::BareRegisterUpdate { operand, name, mode } => {
             (PROJECTION_BARE_REGISTER_UPDATE, *operand, *name, i32::from(*mode))
@@ -2552,6 +2606,7 @@ fn write_projection(
         | Projection::SignedScalar(_)
         | Projection::RegisterListMask(_)
         | Projection::RegisterMask { .. }
+        | Projection::CallRegisterIndex { .. }
         | Projection::CallArgumentRegister { .. }
         | Projection::CallArgumentIndirectRegister { .. } => unreachable!(),
     };
@@ -2628,6 +2683,16 @@ fn bind_member(
             }
             Ok(())
         }
+        Projection::CallRegisterIndex {
+            pair: Some((_, callee)),
+            ..
+        } => bind(
+            dictionary,
+            name(names, *callee)?.into(),
+            *callee,
+            0,
+            DictionaryRoleFlags::OPERAND_CALL,
+        ),
         Projection::NamedRegister { name, .. }
         | Projection::TupleNamedRegister { name, .. }
         | Projection::BareRegisterUpdate { name, .. } => {
@@ -2665,6 +2730,11 @@ fn bind(
     if let Some(previous) = dictionary.get_mut(&spelling) {
         if (previous.id, previous.qualifier) != (id, qualifier) {
             return Err(format!("conflicting binary lexical binding for {spelling}"));
+        }
+        if (previous.roles == DictionaryRoleFlags::OPERAND_CALL)
+            != (roles == DictionaryRoleFlags::OPERAND_CALL)
+        {
+            return Err(format!("conflicting operand call binding for {spelling}"));
         }
         previous.roles.0 |= roles.0;
     } else {
@@ -3149,6 +3219,31 @@ mod dictionary_role_contract_tests {
         assert_eq!(dictionary.len(), 1);
         assert_eq!(dictionary["width"].id, 0);
         assert_eq!(dictionary["width"].roles, DictionaryRoleFlags::MEMBER);
+    }
+
+    #[test]
+    fn operand_calls_use_the_declared_callee_identity_exclusively() {
+        let names = vec!["group".to_string()];
+        let mut dictionary = BTreeMap::new();
+        let projection = Projection::CallRegisterIndex {
+            operand: 1,
+            class: 2,
+            argument: 0,
+            pair: Some((2, 0)),
+            shift: 0,
+            mask: u16::MAX,
+        };
+        bind_member(&projection, &names, &mut dictionary).unwrap();
+        assert_eq!(dictionary["group"].id, 0);
+        assert_eq!(dictionary["group"].roles, DictionaryRoleFlags::OPERAND_CALL);
+        assert!(bind(
+            &mut dictionary,
+            "group".into(),
+            0,
+            0,
+            DictionaryRoleFlags::BUILTIN
+        )
+        .is_err());
     }
 
     #[test]
@@ -3957,6 +4052,35 @@ mod sequence_wire_tests {
             ),
             0x02000000
         );
+    }
+
+    #[test]
+    fn constrained_register_wire_preserves_bounds_and_call_identity() {
+        let programs = Programs::default();
+        let mut wire = Vec::new();
+        let pair = |alignment, callee| Projection::CallRegisterIndex {
+            operand: 1,
+            class: 4,
+            argument: 0,
+            pair: Some((alignment, callee)),
+            shift: 0,
+            mask: u16::MAX,
+        };
+        let bounded = |min, max| Projection::BoundedRegister {
+            operand: 2,
+            class: 0,
+            min,
+            max,
+        };
+        for invalid in [pair(3, 10), pair(2, MISSING), bounded(7, 6)] {
+            assert!(!write_projection(&mut wire, &invalid, &programs).unwrap());
+            assert!(wire.is_empty());
+        }
+        assert!(write_projection(&mut wire, &pair(2, 0x1234), &programs).unwrap());
+        assert_eq!(wire, [33, 1, 0, 4, 2, 0, 255, 255, 255, 255, 18, 52]);
+        wire.clear();
+        assert!(write_projection(&mut wire, &bounded(1, 3), &programs).unwrap());
+        assert_eq!(wire, [34, 2, 0, 0, 0, 1, 0, 3, 255, 255, 0, 0]);
     }
 
     #[test]

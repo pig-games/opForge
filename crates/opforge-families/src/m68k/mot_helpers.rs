@@ -38,6 +38,10 @@ pub(super) fn validate(
         return Some(Err("An alias cannot replace a different field operation"));
     }
     let (valid, usage) = match declared {
+        "mot_mask3" => (
+            visible == declared && super::mot_operands::raw_mask(args),
+            "MOT_MASK3 requires Dn,D4..D7,(An)+",
+        ),
         "short_beq" | "short_bcs" => {
             let branch = declared.strip_prefix("short_")?;
             (

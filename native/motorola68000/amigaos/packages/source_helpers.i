@@ -162,6 +162,49 @@ Extra	.byte 1, 4, "endc", 2, 4, "bptr", 3, 6, "struct", 0
 	.align 2
 	.bend  ; fieldEnd
 	.priv
+	.pub
+; A2/A3=bounded arguments. D0/CCR=0 for Dn,D4..D7,(An)+. Others preserved.
+; Shared by automatic selection and validation of the reviewed statement.
+rawMask	.block
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #11, d0
+	bne.w bad
+	.for digit in {1,4,8}
+	move.b digit(a2), d0
+	subi.b #'0', d0
+	cmpi.b #7, d0
+	bhi.w bad
+	.endfor
+	.for dataReg in {0,3}
+	move.b dataReg(a2), d0
+	ori.b #32, d0
+	cmpi.b #'d', d0
+	bne.w bad
+	.endfor
+	move.b 7(a2), d0
+	ori.b #32, d0
+	cmpi.b #'a', d0
+	bne.w bad
+	cmpi.b #'4', 4(a2)
+	blo.w bad
+	cmpi.b #',', 2(a2)
+	bne.w bad
+	cmpi.b #',', 5(a2)
+	bne.w bad
+	cmpi.b #'(', 6(a2)
+	bne.w bad
+	cmpi.b #')', 9(a2)
+	bne.w bad
+	cmpi.b #'+', 10(a2)
+	bne.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; rawMask
+	.priv
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,
 ; spelling construction and alignment remain in the reviewed statements.
 helperOperands	.block
@@ -205,6 +248,8 @@ standard
 	beq.w branch
 	cmpi.l #SHORT_CS, d5
 	beq.w branch
+	cmpi.l #RAW_MASK, d5
+	beq.w rawMask
 	cmpi.l #RESTORE, d5
 	beq.w restoreAddress
 	bra.w reject

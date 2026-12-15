@@ -62,7 +62,7 @@ labelled
 	; Address moves and size-selected instructions keep a lexical label.
 	cmpi.l #ADDRESS_MOVE, d5
 	blo.w bad
-	cmpi.l #RESTORE, d5
+	cmpi.l #RAW_MASK, d5
 	bhi.w bad
 readOperation
 	bsr.w nextWord
@@ -76,6 +76,8 @@ keyword
 	bne.w bad
 	bra.w operands
 alias
+	cmpi.l #RAW_MASK, d5
+	beq.w bad
 	cmpi.l #SDK_FIELD, d5
 	blo.w operands
 	bsr.w helperAlias

@@ -40,7 +40,11 @@ fn remap_projection(projection: &mut Projection, map: &impl Fn(u16) -> u16) {
                 }
             }
         }
-        Projection::TupleNamedRegister { name, .. }
+        Projection::CallRegisterIndex {
+            pair: Some((_, name)),
+            ..
+        }
+        | Projection::TupleNamedRegister { name, .. }
         | Projection::NamedRegister { name, .. }
         | Projection::BareRegisterUpdate { name, .. }
         | Projection::TargetMember {

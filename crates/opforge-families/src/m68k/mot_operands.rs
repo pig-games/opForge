@@ -2,7 +2,31 @@
 //! Normalize complete Motorola operands. Instruction availability, register
 //! classes, addressing limits and encoding stay with the active CPU package.
 
+// Only the noncanonical register spelling needs the compatibility helper.
+// Leave all other operands on the CPU path, including invalid immediates.
+pub(super) fn raw_mask(args: &str) -> bool {
+    matches!(
+        args.as_bytes(),
+        [
+            b'd' | b'D',
+            b'0'..=b'7',
+            b',',
+            b'd' | b'D',
+            b'4'..=b'7',
+            b',',
+            b'(',
+            b'a' | b'A',
+            b'0'..=b'7',
+            b')',
+            b'+'
+        ]
+    )
+}
+
 pub(super) fn translate(op: &str, args: &str) -> Result<Option<String>, &'static str> {
+    if op.eq_ignore_ascii_case("storem3") && raw_mask(args) {
+        return Ok(Some(format!("MOT_MASK3 {args}")));
+    }
     let Some(immediate) = args.strip_prefix('#') else {
         return Ok(None);
     };

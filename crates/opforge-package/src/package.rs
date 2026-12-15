@@ -1503,6 +1503,7 @@ pub const MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX: &str = "call_arg_register
 /// Structural source that validates two call arguments as a same-class,
 /// consecutive register sequence and projects the first opaque index.
 /// Syntax: `call_arg_register_sequenceN.argA.argB.classC.alignK`.
+/// An optional `.callee=name` requires that dotted binary call and exact arity.
 pub const MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX: &str = "call_arg_register_sequence";
 pub const MODE_SELECTOR_PLAN_CALL_ARG_VALUE_PREFIX: &str = "call_arg_value";
 pub const MODE_SELECTOR_PLAN_CALL_ARG_MEMBER_PREFIX: &str = "call_arg_member";

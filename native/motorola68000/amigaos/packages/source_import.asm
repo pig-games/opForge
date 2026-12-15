@@ -14,17 +14,19 @@ EQUAL_GROUP = 4
 CARRY_GROUP = 8
 RESTORE_GROUP = 16
 LINKAGE_GROUP = 32
-SECTION_OP = 23
-EQU_OP = 24
-SET_OP = 25
+MASK_GROUP = 64
+SECTION_OP = 24
+EQU_OP = 25
+SET_OP = 26
 	.priv
 RESERVED_OP = 12
 SDK_FIELD = 13
 SDK_STRUCTURE = 14
 SDK_ENUM = 15
 SDK_BITDEF = 16
-SDK_EXPORT = 21
-SDK_IMPORT = 22
+RAW_MASK = 21
+SDK_EXPORT = 22
+SDK_IMPORT = 23
 ADDRESS_MOVE = 17
 SHORT_EQ = 18
 SHORT_CS = 19
@@ -79,6 +81,10 @@ instruction
 	moveq #LinkageEnd-LinkageImport, d1
 	cmpi.l #LINKAGE_GROUP, d2
 	beq.w done
+	lea MaskImport(pc), a0
+	moveq #MaskEnd-MaskImport, d1
+	cmpi.l #MASK_GROUP, d2
+	beq.w done
 	lea MoveImport(pc), a0
 	moveq #MoveEnd-MoveImport, d1
 	cmpi.l #MOVE_GROUP, d2
@@ -107,6 +113,8 @@ ModuleName	.byte "compat.mot", 0
 ; The adapter requests each instruction group only on a checked match.
 LinkageImport	.byte ".use compat.mot (XDEF,XREF)"
 LinkageEnd
+MaskImport	.byte ".use compat.mot (MOT_MASK3)"
+MaskEnd
 MoveImport	.byte ".use compat.mot (MOVE.L,MOVE.W)"
 MoveEnd
 EqualImport	.byte ".use compat.mot (SHORT_BEQ)"
@@ -240,6 +248,7 @@ Rules
 	.byte SHORT_EQ, 9, "short_beq"
 	.byte SHORT_CS, 9, "short_bcs"
 	.byte RESTORE, 9, "restore_a"
+	.byte RAW_MASK, 9, "mot_mask3"
 ; Reserved spellings cannot serve as aliases for different operations.
 	.byte RESERVED_OP, 2, "ds"
 	.byte RESERVED_OP, 3, "dcb"

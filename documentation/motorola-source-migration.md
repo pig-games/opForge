@@ -899,7 +899,16 @@ process, including asset reads and the fresh output write. Checkout setup
 and Hunk comparison are outside that interval. Run a release build with
 `OPFORGE_PROFILE_PHASES=1` to see where Desktop spends time, then repeat
 without profiling for comparison.
-It compares section order, sizes, memory flags, padded CODE and DATA,
+
+In the Desktop phase report, compare `prepare.source_module_loading` and
+`pass1.layout_stabilization_retries` separately. A one-shot filesystem
+build can discover imports during its first layout. If an active include
+or template introduces a module dependency, the assembler restarts with
+full discovery before writing output. Prepared sessions and custom source
+providers keep eager discovery. All layouts still check operand values
+and branch ranges against the current symbols.
+
+The checker compares section order, sizes, memory flags, padded CODE and DATA,
 BSS and every relocation including addends. Vasm writes compact relocation
 records. Desktop writes full-width records, so hashes differ even when
 the loaded images agree. The debug check compares loadable content and
@@ -1671,6 +1680,13 @@ It checks the complete release executable against a fresh Desktop assembly.
 The separate START-to-DONE time measures the guest command as observed
 by the host. It excludes boot, staging and the Desktop comparison.
 
+For a clean comparison, run the emulator alone, keep its CPU and memory
+profile fixed and use fresh build and scratch directories. Compare the
+same source and flags on both revisions. Check the full Hunk before
+comparing times. For a self-build, record the cold rebuilt count and
+confirm zero reused objects. Report a warm run separately. A Desktop
+cross-build and an AmigaOS self-build measure different work.
+
 Run each case separately with a fresh guest workspace. The optional
 second case needs your own converted release source with an explicit
 `.output "out.bin", format=hunk, sections=...` naming the actual sections
@@ -1683,9 +1699,9 @@ all of those decisions or preserves other build variants.
 
 ```sh
 export OPFORGE_INVADERS_PROJECT="$INVADERS"
-cargo test --locked -p asm --lib native_invaders_project_fs_uae -- --ignored --nocapture
+cargo test --locked -p asm --lib native_invaders_project_fs_uae -- --ignored --nocapture --test-threads=1
 export OPFORGE_INVADERS_CONVERTED="$CONVERTED_RELEASE"
-cargo test --locked -p asm --lib native_invaders_converted_fs_uae -- --ignored --nocapture
+cargo test --locked -p asm --lib native_invaders_converted_fs_uae -- --ignored --nocapture --test-threads=1
 ```
 
 ### Remaining native profile work

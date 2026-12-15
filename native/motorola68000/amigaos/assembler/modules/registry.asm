@@ -5,7 +5,6 @@
 	.module opforge.assembler.modules.registry
 	.cpu 68020
 	.include "../../debug/memory_telemetry.i"
-	.include "../../debug/capture_telemetry.i"
 	.use opforge.assembler.modules.object_store as io
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.modules.image as image
@@ -921,16 +920,12 @@ retainMetadata	.block
 	bhi.w prefix
 	cmpi.l #INTERFACE_BUDGET, d1
 	bhi.w fast
-	.CAPTURE_GROW_BEGIN
 	jsr memory.tryOptional
-	.CAPTURE_GROW_END
 	bra.w allocated
 fast
 	move.l d1, -(sp)
 	moveq #0, d1
-	.CAPTURE_GROW_BEGIN
 	jsr memory.tryOptionalFast
-	.CAPTURE_GROW_END
 	move.l (sp)+, d1
 	tst.l d0
 allocated

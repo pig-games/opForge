@@ -115,6 +115,7 @@ const SITES: &str = r#"
  .CAPTURE_RESTORE Temp
  .CAPTURE_COPY d6
  .CAPTURE_GROW d5, 4(a4), d7
+ .CAPTURE_GROW #0, #0, d2
  .CAPTURE_RETAINED_RELEASE 4(a4)
  .CAPTURE_SNAPSHOT CAPTURE_REPLAY, Table, d7, Temp, Order, 48, 20, d6, 8
  .CAPTURE_REPORT a6
@@ -215,8 +216,16 @@ fn native_capture_telemetry_wrappers_preserve_ccr_before_setup_and_balance_frame
  move.w ccr,-(sp)
  movem.l d1-d3,-(sp)
  move.l d5,d1
- move.l 4(a4),d2
  move.l d7,d3
+ move.l 4(a4),d2
+ jsr capture_profile.grow
+ movem.l (sp)+,d1-d3
+ move.w (sp)+,ccr
+ move.w ccr,-(sp)
+ movem.l d1-d3,-(sp)
+ move.l #0,d1
+ move.l d2,d3
+ move.l #0,d2
  jsr capture_profile.grow
  movem.l (sp)+,d1-d3
  move.w (sp)+,ccr
@@ -643,6 +652,7 @@ fn observer_probe_source() -> String {
     // Compare against the expected D4 while retaining all other canaries.
     calls.extend([
         ("", ".CAPTURE_RESTORE Temp".into(), None),
+        ("move.l #512,d2", ".CAPTURE_GROW #0, #0, d2".into(), None),
         ("", ".CAPTURE_CONSTRUCTION_CLEAR_BEGIN d4".into(), Some(0)),
         (
             "moveq #3,d5",

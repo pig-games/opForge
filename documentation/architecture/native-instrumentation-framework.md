@@ -428,7 +428,10 @@ Those are work counts rather than unique records or successful semantics.
 
 Generic `memory.grow` counters cover every successful allocation and its
 actual `Used` copy across this execute, including unrelated owners. Retained
-arena reserves bracket a separate attribution context. On successful growth,
+capture page reserves bracket a separate attribution context. Optional registry
+interfaces contribute to global allocation totals only. When the allocator
+supplies a new capacity in D2, the growth wrapper copies that value to D3
+before replacing D2 with the old capacity. On successful growth,
 the observer considers current retained capacity plus the new allocation before
 subtracting old capacity, so its retained peak includes allocate-before-free
 overlap. Retained releases subtract their actual capacity; repeated zero-capacity
@@ -476,8 +479,9 @@ Snapshot bases are 416 acquisition, 424 replay and 432 release. At each base:
 | 4 | order slack | zero | zero |
 
 Cumulative counters saturate at `ffffffff` and set error bit 1. Bit 2 marks an
-invalid owner extent or snapshot layout; bit 4 marks retained-capacity accounting
-underflow. The boundary mask uses bits 1, 2 and 4 for acquisition, replay and
+invalid owner extent or snapshot layout. Bit 4 marks retained-capacity accounting
+underflow. Bit 8 means the terminal report still sees a nonzero charge after
+store cleanup. The boundary mask uses bits 1, 2 and 4 for acquisition, replay and
 release. Any error makes the accounting unsuitable for numerical conclusions.
 The snapshots describe capture ownership, not total preparation ownership or
 release timing. Existing completion and fresh-run parity evidence remains

@@ -103,8 +103,10 @@ CAPTURE_GROW	.macro used, oldCapacity, newCapacity
 	move.w ccr, -(sp)
 	movem.l d1-d3, -(sp)
 	move.l .used, d1
-	move.l .oldCapacity, d2
+	; Optional allocation supplies the granted capacity in D2. Read it before
+	; setting the old capacity (zero for a new allocation).
 	move.l .newCapacity, d3
+	move.l .oldCapacity, d2
 	jsr capture_profile.grow
 	movem.l (sp)+, d1-d3
 	move.w (sp)+, ccr

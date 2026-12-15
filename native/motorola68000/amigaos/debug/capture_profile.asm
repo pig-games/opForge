@@ -66,6 +66,7 @@ STATE_BYTES = Fields.Snapshots+3*SNAPSHOT_BYTES
 OVERFLOW = 1
 INVALID_EXTENT = 2
 OWNER_UNDERFLOW = 4
+OWNER_REMAINING = 8
 ; These local macros only serve the fully preserving observer routines.
 ADD_FIELD	.macro field, amount
 	move.l .amount, d0
@@ -389,6 +390,12 @@ report	.block
 	move.l #SCHEMA_PHASE, d0
 	moveq #1, d1
 	move.l Fields.Errors(a6), d2
+	; All stores have retired by the terminal report. Catch an unmatched
+	; charge even when it did not cause an underflow on an earlier release.
+	tst.l Fields.RetainedLive(a6)
+	beq.w balanced
+	ori.l #OWNER_REMAINING, d2
+balanced
 	move.l Fields.Mask(a6), d3
 	jsr memory_profile.progress
 	lea Fields.Records(a6), a5

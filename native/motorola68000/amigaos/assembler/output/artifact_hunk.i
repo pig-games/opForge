@@ -1,7 +1,7 @@
 ; @opforge-owner: opforge.assembler.output.artifacts
 ; Hunk section selection, relocation adaptation and bounded file output.
-; Stream validated Hunk parts through the shared transport. Metadata uses one
-; reusable 4 KiB buffer; payloads borrow the completed assembly output directly.
+; Stream validated Hunk parts through the shared transport. Resident payloads
+; are borrowed directly. Paged payloads reuse the metadata buffer for replay.
 ; D0/CCR=status. No section, fixup or transport ownership is transferred.
 writeHunk	.block
 	bsr.w reserveStream

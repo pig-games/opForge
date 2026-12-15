@@ -37,7 +37,17 @@ hunkOutput
 	tst.l linklib.State.Records+memory.Block.Used(a0)
 	bne.w bad
 prepare
-	; Before output starts the transport buffer doubles as initialized zeros.
+	; A full page lets replay send a sequential span in one DOS write.
+	; Keep room for the measured payload above the Fast RAM reserve.
+	; reserveStream retains a larger allocation or supplies the 4 KiB fallback.
+	lea State.TextBuffer(a6), a0
+	tst.l memory.Block.Pointer(a0)
+	bne.w buffer
+	move.l #pages.PAGE_BYTES, d0
+	move.l d7, d1
+	jsr memory.tryOptionalFast
+buffer
+	; Only the first STREAM_BYTES are used as zeros during paged appends.
 	bsr.w reserveStream
 	bne.w bad
 	movea.l memory.Block.Pointer(a0), a1
@@ -178,6 +188,9 @@ bindHunkBacking	.block
 	lea State.Backing(a6), a0
 	tst.l pages.State.Configured(a0)
 	beq.w done
+	; Keep header validation independent of available RAM. Only replay
+	; may use the extra space, after begin has checked the normal limit.
+	move.l State.TextBuffer+memory.Block.Capacity(a6), State.HunkStream+hunk_stream.Frame.Capacity(a6)
 	move.l #readPayload, State.HunkStream+hunk_stream.Frame.ReadPayload(a6)
 	move.l a0, State.HunkStream+hunk_stream.Frame.ReadContext(a6)
 done

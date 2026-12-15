@@ -1663,9 +1663,11 @@ leaving room for a similarly sized output and 8 MiB of headroom. If a
 block cannot be allocated, it moves the bytes already read to scratch
 and continues there. An 8 MiB machine uses disk from the start.
 Initialized Hunk payloads larger than 1 MiB use paged storage, which
-can also fall back to disk. Large outputs currently exclude
-listings, simultaneous flat output and archive linking. Prepared source
-records still have a 3 MiB limit.
+can also fall back to disk. When the measured payload and an extra
+32 KiB fit above the reserve, the writer can send up to one page per
+write. Otherwise it keeps the 4 KiB buffer. Large outputs currently
+exclude listings, simultaneous flat output and archive linking.
+Prepared source records still have a 3 MiB limit.
 
 In Motorola mode a quoted directory assign such as
 `INCDIR "Drive:Project/"` enables lookup in explicit `-I` roots for that

@@ -13,7 +13,7 @@ SOURCE = Path("documentation/opForge-reference-manual.md")
 GUIDE = SOURCE.with_name("opForge.guide")
 WIDTH = 74
 ASCII = str.maketrans({
-    "’": "'", "“": '"', "”": '"', "–": "-", "—": " -- ", "…": "...",
+    "’": "'", "“": '"', "”": '"', "–": "-", "−": "-", "—": " -- ", "…": "...",
     "✓": "[yes]", "✗": "[no]", "§": "section ", "·": "/",
 })
 

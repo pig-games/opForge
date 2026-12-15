@@ -4058,10 +4058,31 @@ for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
 `FE 30 34 3F 90 0A`. The legacy `TEX.B` form uses `(An,Ay*Dm,Ax)`
 and its original opcode layout.
 
+On the 68080, classic `MOVE16 (A0)+,(A1)+` emits `F6 20 90 00`.
+AMMX `LOAD`, `PMULA` and `UNPACK1632` accept indirect and postincrement
+sources. `PACK3216` and `STOREM3` accept those destinations.
+
+```asm
+    load (a1),d6
+    pmula (a0)+,d6,d6
+    pack3216 d6,d7,(a1)+
+    unpack1632 (a0)+,d2:d3
+```
+
+The unpack destination is a consecutive pair in one register bank
+starting at an even register. `D2:D3` and `.pair(D2,D3)` are equivalent.
+
 The 68080 AMMX masked stores follow the same PRM opcode tables.
 `STOREM D0,D1,(A2)` emits `FE 12 01 05` and uses the selected mask bits.
 `STOREILM D0,D1,(A2)` emits `FE 12 01 25` and uses the inverse mask.
 `STOREM3 D0,#1,(A2)` emits `FE 12 01 26` and selects a graphics mask mode.
+Use `#0` through `#3` or `D0` through `D3` for the four modes.
+For a byte-exact import, `STOREM3.RAW D2,D4,(A1)+` writes `FE 19 24 26`.
+The middle operand of `STOREM3.RAW` is a register spelling `D0` through
+`D7`. Only bits 9 and 8 select the mode. Bit 10 is retained in the output.
+In Motorola syntax the compact spelling `STOREM3 D2,D4,(A1)+` produces the
+same bytes with a warning.
+
 Reassemble code that uses `MOVE2` or these masked stores and regenerate the
 68080 CPU support package used by the **AmigaOS** assembler. See the [68080 compatibility table](reviews/68080-compatibility.md)
 for FPGA core differences and pending hardware checks.

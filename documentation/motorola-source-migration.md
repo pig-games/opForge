@@ -698,6 +698,30 @@ A raw binary checks the bytes only. It cannot establish loader placement
 or BSS size. On AmigaOS omit memory suffixes for a raw binary. To preserve
 the requested memory classes use a [named Hunk object](#named-sections-on-amigaos).
 
+### Moving 68080 vector code
+
+Keep `MOVE16 (A0)+,(A1)+` and the indirect or postincrement forms of
+`LOAD`, `PMULA`, `PACK3216`, `UNPACK1632` and `STOREM3` when switching
+grammars. The CPU package handles them. Both grammars accept a pair such
+as `D2:D3` for `UNPACK1632`. The first register must be even.
+
+Review each mask warning before changing the file header. In the compact
+form `STOREM3 Dn,D4..D7,(An)+`, vasm writes the middle register number
+into the instruction. The low two bits select one of four modes. The
+Motorola adapter checks the registers and calls `MOT_MASK3` in `mot.i` to
+warn and preserve the original field.
+
+| Source | Instruction words | Effective mode |
+|---|---|---|
+| Motorola `storem3 d2,d4,(a1)+` | `FE19 2426` | 0 |
+| Explicit opForge `storem3.raw d2,d4,(a1)+` | `FE19 2426` | 0 |
+| Canonical opForge `storem3 d2,#0,(a1)+` | `FE19 2026` | 0 |
+
+Use the explicit form for byte comparisons. Check the intended pixel mask
+before choosing a canonical mode. The converter leaves this decision to you.
+The immediate `#4` remains invalid. Regenerate the AmigaOS CPU package
+and use the matching assembler and `mot.i` together.
+
 ## Safe subset
 
 This table describes token edits available without executing statements.

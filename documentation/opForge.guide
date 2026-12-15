@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 3c517a82efb4e45ccde865a1e92856a4db3b54333f8e6d491db850046b827a38
+@remark Markdown SHA-256 4e999dd3e15c5143f23f2700bceef85f6050fa6dde732c9990f41eb81ae17abe
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -469,8 +469,11 @@ A symbol is a name bound to a value. An address label names the current
 location. Instructions and data can reference a label before or after its
 definition where the expression can be resolved during assembly. A label's
 scope determines where it is visible. In idiomatic @{b}opForge@{ub} source, write
-labels without a trailing colon. A trailing colon is also accepted: start
-and start: define the same label.
+labels without a trailing colon. A bare label needs column one. An
+adjacent colon also identifies a label after indentation. For example,
+start: .byte 1 and start .byte 1 define the same label. Keep the colon
+attached to the name. An indented bare word still occupies the instruction
+position.
 @endnode
 
 @node 23-local-scopes "2.3 Local scopes"
@@ -689,20 +692,20 @@ expression grammar. See @{"B. Intel 8080, 8085, and Z80" link b-intel-8080-8085-
 @node 26-target-selection-and-end-of "2.6 Target selection and end of source"
 @toc MAIN
 @prev 25-operand-notation
-@next syntax-experimental-pc
+@next syntax-experimental
 @{b}2.6 Target selection and end of source@{ub}
 @{"Up" link 2-reading-and-writing-source}  @{"Contents" link MAIN}
 
-  @{".syntax (experimental, PC)" link syntax-experimental-pc}
+  @{".syntax (experimental)" link syntax-experimental}
   @{".cpu" link cpu}
   @{".end" link end}
 @endnode
 
-@node syntax-experimental-pc ".syntax (experimental, PC)"
+@node syntax-experimental ".syntax (experimental)"
 @toc MAIN
 @prev 26-target-selection-and-end-of
 @next cpu
-@{b}.syntax (experimental, PC)@{ub}
+@{b}.syntax (experimental)@{ub}
 @{"Up" link 26-target-selection-and-end-of}  @{"Contents" link MAIN}
 
 Use .syntax mot or .syntax opforge once before the first statement of a
@@ -716,18 +719,63 @@ It accepts a checked subset of vasm source alongside opForge modules,
 sections and output declarations. Source notation is independent of CPU,
 package dialect and output format.
 
-Use the supplied compat.mot statements for signed and symbolic DC.B/W/L
-lists, checked alignment and zero-filled DS.B/W/L data. Quoted INCLUDE and
-INCBIN paths resolve beside the caller. The adapter also recognizes
-selected EQU, SET, local labels, conditionals, repetitions and positional
-macros. Close each supported SECTION with an explicit .endsection and
-specify placement in opForge. See the Motorola migration guide
-(motorola-source-migration.md) for the accepted operands and limits.
+On AmigaOS, make the matching mot.i (../support/compat/mot.i) available
+beside the entry source or through -M. The native subset
+(motorola-source-migration.md#native-subset) automatically imports
+INCLUDE, INCBIN, EVEN, CNOP and the byte, word and long forms of DC, DCB
+and DS. Both editions support selected DevPac macros, conditionals,
+repetitions, SDK helpers, section declarations, INCLUDE lookup through -I
+and explicit --syntax-alias choices. On AmigaOS use --syntax mot or a file
+header. Declare case-distinct SDK equates
+(motorola-source-migration.md#case-sensitive-sdk-names-on-amigaos) before
+use and match their spelling exactly. XDEF and XREF work with
+@{"standalone CODE objects" link standalone-hunk-objects}.
+
+The Desktop adapter automatically provides the standard compat.mot
+statements for signed and symbolic DC.B/W/L lists, checked alignment,
+DS.B/W/L storage and name lists for XDEF and XREF. Size-changing aliases
+require an explicit import or --syntax-alias. XDEF and XREF use
+@{".export and .extern" link standalone-hunk-objects} for object output. Quoted INCLUDE and INCBIN paths
+resolve beside the caller. If the file is missing there, the checked
+INCLUDE statement also accepts a unique match in the -I directories. The
+adapter also recognizes selected EQU, SET, local labels, conditionals,
+repetitions and positional macros. IFD and IFND test earlier active
+module-level declarations in the current pass. Use .ifdef and .ifndef for
+preprocessor defines. The SDK and instruction helpers
+(motorola-source-migration.md#instruction-and-sdk-helpers) include field
+offsets, bit masks, enumeration values and explicit short branch aliases.
+
+On both editions the shared mot.i (../support/compat/mot.i) statements
+translate SECTION name,CODE, DATA or BSS with optional _C (Chip) or _F
+(Fast) suffixes. Indent the call and leave no spaces around the comma.
+Each overload calls the private MotSwitchSection segment. That segment
+checks __mot_section_open and emits .endsection if the previous Motorola
+section is open. It sets the flag and opens the next section. For SECTION
+gfx,DATA_C the opening line is .section
+gfx,kind=data,memory=chip,autoclose.
+
+Reserve __mot_section_open for mot.i. Its :?= initializer runs once per
+module per pass in this profile, including in an expanded statement. An
+include can switch sections. An inactive branch leaves the flag and
+section unchanged. The autoclose option requires an active source adapter
+or its checked statement expansion. It closes the last section at module
+end or root EOF. It does not close a section on the next open.
+
+@{b}Mixing Motorola SECTION and manual .endsection is unsupported.@{ub} This
+includes switches expanded with autoclose. A successful assembly does not
+guarantee correct placement for mixed boundaries. If you need explicit
+closes, use matching .section and .endsection blocks throughout the
+sequence and in any included files.
+
+DS.B/W/L reserves uninitialized space in BSS and writes zeros elsewhere.
+DCB always initializes data. See the Motorola migration guide
+(motorola-source-migration.md#explicit-section-placement) for the accepted
+operands and limits.
 @endnode
 
 @node cpu ".cpu"
 @toc MAIN
-@prev syntax-experimental-pc
+@prev syntax-experimental
 @next end
 @{b}.cpu@{ub}
 @{"Up" link 26-target-selection-and-end-of}  @{"Contents" link MAIN}
@@ -842,6 +890,11 @@ Logical operators treat non-zero as true. Logical operators return 0 or 1.
 @next const-var-set
 @{b}3.3 Constants, variables, and assignments@{ub}
 @{"Up" link 3-values-symbols-and-expressio}  @{"Contents" link MAIN}
+
+An assignment can be indented, including a compound assignment. The
+operator identifies the name on the left. Both count:=3 and count := 3
+assign a variable. The same indentation rule applies to name-first .const,
+.var, .set, .macro and .segment declarations.
 
   WIDTH = 40          ; read-only constant
   var1  := 1          ; read/write variable
@@ -1239,7 +1292,37 @@ section-local.
 @{b}.align@{ub}
 @{"Up" link 41-program-counter-and-alignme}  @{"Contents" link MAIN}
 
-.align pads the current emission target to a boundary.
+  .align boundary
+  .align boundary, fill
+  .align boundary, fill, offset
+
+Advance to the first address at or after the current address whose
+remainder on division by boundary equals offset. The boundary must be a
+positive power of two. The offset defaults to zero and must be in
+0..boundary (exclusive of the boundary). An address that already satisfies
+the request needs no padding. The assembler still checks every operand.
+
+With one operand, .align advances the location counter. An internal gap in
+a flat binary takes the output fill setting, and a trailing gap can
+disappear. With an explicit fill byte (0 through 255), the assembler emits
+initialized bytes, including at the end of the output. Use the one-operand
+form in BSS. Use a literal fill byte for relocatable Hunk output.
+
+AmigaOS also supports all three forms in compiled modules. Use operands
+that remain constant when the module moves. The linker recalculates the
+padding at the final address, even when the original address needed none.
+
+  .org $1000
+  .byte $11
+  .align 2, 0          ; emit 00 at $1001
+  .align 4, $ff, 2     ; already at $1002
+  .byte $22
+  .align 4, $ff, 2     ; emit FF FF FF to reach $1006
+
+The example emits 11 00 22 FF FF FF independently of --fill. Put a label
+on its own line @{b}after@{ub} the directive to name the aligned address. When
+upgrading, use matching assembler and editor builds. Older Desktop builds
+could ignore extra operands on .align.
 @endnode
 
 @node 42-numeric-data-and-byte-order "4.2 Numeric data and byte order"
@@ -1249,13 +1332,14 @@ section-local.
 @{b}4.2 Numeric data and byte order@{ub}
 @{"Up" link 4-emitting-bytes}  @{"Contents" link MAIN}
 
-Scalar .byte, .word, and .long operands first retain their low 32 bits.
-Multi-byte scalar data uses the byte order of the active target. --Werror
-treats warnings as a failure after writing the requested outputs.
+By default, scalar .byte, .word and .long operands retain their low 32
+bits. Multi-byte scalar data uses the byte order of the active target.
+--Werror treats warnings as a failure after writing the requested outputs.
 
   @{".byte, .db, dc.b" link byte-db-dcb}
   @{".word, .dw, dc.w" link word-dw-dcw}
   @{".long, dc.l" link long-dcl}
+  @{"Checked data fields" link checked-data-fields}
   @{".emit" link emit}
 @endnode
 
@@ -1294,7 +1378,7 @@ Scalar operands retain their low 16 bits without a truncation warning.
 @node long-dcl ".long, dc.l"
 @toc MAIN
 @prev word-dw-dcw
-@next emit
+@next checked-data-fields
 @{b}.long, dc.l@{ub}
 @{"Up" link 42-numeric-data-and-byte-order}  @{"Contents" link MAIN}
 
@@ -1304,9 +1388,40 @@ Scalar operands retain their low 16 bits without a truncation warning.
 Scalar operands retain their low 32 bits without a truncation warning.
 @endnode
 
-@node emit ".emit"
+@node checked-data-fields "Checked data fields"
 @toc MAIN
 @prev long-dcl
+@next emit
+@{b}Checked data fields@{ub}
+@{"Up" link 42-numeric-data-and-byte-order}  @{"Contents" link MAIN}
+
+On Desktop and AmigaOS, wrap the whole operand list in .checked(...) to
+reject values that would lose bits. It works in ordinary source and
+template bodies.
+
+      .byte .checked("Hi", -1, 255)
+      .word .checked(-32768, 65535)
+      .long .checked(-2147483648, $ffffffff)
+
+The accepted ranges are -128 through 255, -32768 through 65535 and
+-2147483648 through 4294967295. Each field is checked before narrowing.
+Forward expressions are checked when their values settle. A valid negative
+byte emits its low eight bits without a truncation warning. Only the byte
+form accepts nonempty string literals. It uses their decoded bytes, like
+List<byte>, independently of the active text encoding.
+
+Use .checked as the only operand of the data directive. It needs the field
+width and cannot be used as a scalar function. A checked long keeps the
+relocation of each address in the list. For an unresolved external in a
+Desktop Hunk object, the assembler checks the addend. The linker
+determines the final address. Ordinary scalar contexts, unsupported
+combinations of bases and narrower external fields still reject unresolved
+imports.
+@endnode
+
+@node emit ".emit"
+@toc MAIN
+@prev checked-data-fields
 @next 43-strings-and-text-encoding
 @{b}.emit@{ub}
 @{"Up" link 42-numeric-data-and-byte-order}  @{"Contents" link MAIN}
@@ -1490,9 +1605,12 @@ counter.
 @{b}.res@{ub}
 @{"Up" link 44-binary-inclusion-reservatio}  @{"Contents" link MAIN}
 
-.res unit, count reserves uninitialized storage in a kind=bss section. For
-word, the unit size follows the current CPU word size. See
-@{"section kinds" link 81-named-sections}.
+.res unit, count reserves uninitialized storage in a kind=bss section. The
+two-operand form is an error outside BSS. Add a literal zero as the third
+operand to allow initialized storage too. For example, .res word, 3, 0
+reserves three words in BSS and emits three zero words in CODE, DATA or
+flat output. Other fallback values and expressions are invalid. For word,
+the unit size follows the current CPU word size. See @{"section kinds" link 81-named-sections}.
 @endnode
 
 @node fill-data ".fill (data)"
@@ -1554,7 +1672,18 @@ earlier branch wins, are not evaluated. Syntax and branch structure remain
 checked: .else or .elseif after .else is invalid even when its expression
 would otherwise be skipped.
 
-Example: .if $ffffffff+1 selects its branch.
+Parentheses group an expression and ! inverts its truth value. For
+example, .if $ffffffff+1 selects its branch, as does .if !(0).
+
+      count := 2
+      .if (count - 1)
+          .byte 1
+      .endif
+      .if !(count - 2)
+          .byte 2
+      .endif
+
+Both conditions are true, so the example emits 01 02.
 
 A label on .if, .elseif, .else or .endif names the current address before
 that control is evaluated. Its visibility follows the enclosing branch: an
@@ -1576,16 +1705,57 @@ address assigned to closing.
 @node preprocessor-definitions-and-s "Preprocessor definitions and symbol presence"
 @toc MAIN
 @prev if-elseif-else-endif
-@next ifdef-ifndef
+@next declaredname
 @{b}Preprocessor definitions and symbol presence@{ub}
 @{"Up" link 51-conditional-assembly-and-sy}  @{"Contents" link MAIN}
 
+  @{".declared(name)" link declaredname}
   @{".ifdef, .ifndef" link ifdef-ifndef}
+@endnode
+
+@node declaredname ".declared(name)"
+@toc MAIN
+@prev preprocessor-definitions-and-s
+@next ifdef-ifndef
+@{b}.declared(name)@{ub}
+@{"Up" link preprocessor-definitions-and-s}  @{"Contents" link MAIN}
+
+In an .if or .elseif expression, .declared(name) tests whether a plain
+assembler name has already been declared in the current pass. It returns 1
+or 0. A label or a constant with value zero counts. Skipped definitions
+and values left over from an earlier pass do not count. The argument is a
+name, so a forward query does not read an undefined value. Use a single
+unqualified name. Inside a statement, macro or segment the query checks
+the caller's module, even when the macro creates its own local block. Use
+.ifdef for command-line and preprocessor definitions.
+
+      .if !(.declared(Zero))
+          .byte 1
+      .endif
+  Zero = 0
+      .if (.declared(Zero) + .declared(Missing)) == 1
+          .byte 2
+      .endif
+
+Both conditions are true. This example emits 01 02 on every pass.
+
+      .statement TEST ident:key
+          .if .declared(.key)
+              .byte 7
+          .endif
+      .endstatement
+      TEST item
+  item = 0
+      TEST item
+
+Only the second invocation emits a byte. On both editions use this query
+in .if and .elseif conditions. Other expression contexts are outside the
+portable subset.
 @endnode
 
 @node ifdef-ifndef ".ifdef, .ifndef"
 @toc MAIN
-@prev preprocessor-definitions-and-s
+@prev declaredname
 @next 52-match-expressions
 @{b}.ifdef, .ifndef@{ub}
 @{"Up" link preprocessor-definitions-and-s}  @{"Contents" link MAIN}
@@ -2135,14 +2305,16 @@ Equivalent directive-first definition (.ends is an alias for .endsegment):
 @{"Up" link 6-extending-the-language}  @{"Contents" link MAIN}
 
   @{"Parameter references in the body" link parameter-references-in-the-bo}
+  @{"Invocation-local identifiers" link invocation-local-identifiers}
   @{"Arguments at the call site" link arguments-at-the-call-site}
   @{"Typed list parameters" link typed-list-parameters}
+  @{"Iterating over names" link iterating-over-names}
 @endnode
 
 @node parameter-references-in-the-bo "Parameter references in the body"
 @toc MAIN
 @prev 62-parameters-substitution-and
-@next arguments-at-the-call-site
+@next invocation-local-identifiers
 @{b}Parameter references in the body@{ub}
 @{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
 
@@ -2175,9 +2347,38 @@ Text parameters can compose a nested call's name. For example, this emits
 The expanded name uses ordinary macro scope lookup and import visibility.
 @endnode
 
-@node arguments-at-the-call-site "Arguments at the call site"
+@node invocation-local-identifiers "Invocation-local identifiers"
 @toc MAIN
 @prev parameter-references-in-the-bo
+@next arguments-at-the-call-site
+@{b}Invocation-local identifiers@{ub}
+@{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
+
+On Desktop and AmigaOS, .unique() inserts an identifier fragment in a
+.statement, .macro or .segment body. Every occurrence in one invocation
+uses the same fragment. Each nested or subsequent invocation gets its own
+fragment.
+
+  .statement Pair byte:value
+  .unique()first = .value
+      .byte .checked(.unique()first, .unique()first+1)
+  .endstatement
+      Pair 10
+      Pair 20
+
+This emits 0a 0b 14 15. You can also use tail.unique() or .unique() alone.
+Quoted strings and comments keep the literal spelling. Substituted
+arguments are not rescanned for markers. Generated names belong to the
+calling module and may appear in label listings. Avoid the reserved
+__opforge_unique_ prefix and never rely on the numbering across edits. The
+editor declines to inline expansions containing generated identifiers. The
+marker gives a name to an invocation. It does not create a scope or relax
+loop restrictions on declarations. Use .bfor for scoped repetition.
+@endnode
+
+@node arguments-at-the-call-site "Arguments at the call site"
+@toc MAIN
+@prev invocation-local-identifiers
 @next typed-list-parameters
 @{b}Arguments at the call site@{ub}
 @{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
@@ -2204,7 +2405,7 @@ Both calls bind value=42, count=1, and marker=7, and emit the bytes 2A 01
 @node typed-list-parameters "Typed list parameters"
 @toc MAIN
 @prev arguments-at-the-call-site
-@next 63-structured-macro-bodies
+@next iterating-over-names
 @{b}Typed list parameters@{ub}
 @{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
 
@@ -2213,13 +2414,14 @@ Write the type without spaces and omit the default. In a macro or segment,
 separate the type and parameter name with a space. In a statement
 signature use a colon. Type names are case-insensitive.
 
-Parameter type     Contents                  Availability
------------------  ------------------------  --------------
-List<byte>         Bytes and quoted strings  PC and AmigaOS
-List<word>         Unsigned 16-bit literals  PC and AmigaOS
-List<long>         Unsigned 32-bit literals  PC and AmigaOS
-List<expr>         Unevaluated expressions   PC and AmigaOS
-List<Instruction>  Captured statements       PC and AmigaOS
+Parameter type     Contents                              Availability
+-----------------  ------------------------------------  --------------
+List<byte>         Bytes and quoted strings              PC and AmigaOS
+List<word>         Unsigned 16-bit literals              PC and AmigaOS
+List<long>         Unsigned 32-bit literals              PC and AmigaOS
+List<expr>         Unevaluated expressions               PC and AmigaOS
+List<ident>        Identifier spellings in source order  PC and AmigaOS
+List<Instruction>  Captured statements                   PC and AmigaOS
 
 List<Instruction> is available only in macros and segments. A data
 parameter consumes the remaining comma-separated arguments. Put a named
@@ -2262,9 +2464,58 @@ already represents a structured value. Use .len(.children) and .splice
 .children directly.
 @endnode
 
-@node 63-structured-macro-bodies "6.3 Structured macro bodies"
+@node iterating-over-names "Iterating over names"
 @toc MAIN
 @prev typed-list-parameters
+@next 63-structured-macro-bodies
+@{b}Iterating over names@{ub}
+@{"Up" link 62-parameters-substitution-and}  @{"Contents" link MAIN}
+
+Use List<ident> for a nonempty comma-separated list of names. The template
+keeps the spelling and case of each name, even if a symbol of that name
+already has a value. A number, quoted string, missing item or expression
+such as item+1 is an error.
+
+This example emits 09 0a 02 0a 01 on both editions. Each call gets its own
+start label. The loop substitutes each name before .byte evaluates it.
+
+  .statement Row List<ident>:names
+  .unique()start:
+      .for item in .names
+          .byte .checked(.item)
+      .endfor
+      .byte .checked($-.unique()start)
+  .endstatement
+  Alpha .const 9
+  Beta  .const 10
+      Row Alpha,Beta
+      Row Beta
+
+On Desktop, the same iteration can publish symbols in a Hunk object.
+
+  .statement Publish List<ident>:names
+      .for name in .names
+          .export .name
+      .endfor
+  .endstatement
+      Publish _First,_Second
+  _First:  .byte 1
+  _Second: .byte 2
+  .output "names.o",format=hunk-object
+
+The direct .for name in .names form substitutes .name into the body once
+per spelling during expansion. Use a fresh loop variable. Braces would
+form an expression list and ask the assembler to evaluate the names
+instead. Each receiving directive applies its usual checks. The same rule
+applies to List<ident> names in a macro or segment. A template can iterate
+over its names more than once. A numeric loop may appear inside the body.
+Nested identifier loops are unsupported. To obtain a different .unique()
+name per item, call another template in the loop.
+@endnode
+
+@node 63-structured-macro-bodies "6.3 Structured macro bodies"
+@toc MAIN
+@prev iterating-over-names
 @next capture-a-body
 @{b}6.3 Structured macro bodies@{ub}
 @{"Up" link 6-extending-the-language}  @{"Contents" link MAIN}
@@ -2605,12 +2856,20 @@ Rules:
 - Typed captures use the explicit type:name form (e.g. byte:val,
   char:reg).
 - Literal commas must be quoted as "," inside signatures.
+- "code" requires the exact spelling. Use i"code" to ignore ASCII letter
+  case in this literal only. Keep the i adjacent to the quote. Both forms
+  have equal specificity. If both win, the call is ambiguous.
 - Statement labels may include dots (e.g. move.b, move.l).
 - Boundary spans [{ ... }] enforce adjacency rules within the span.
 
 Capture types (built-in):
 
-- byte, word, long, char, str
+- byte, word, long, char, str, ident
+- ident:name captures one identifier or register token with its spelling
+  intact. It rejects numbers, quoted strings and compound expressions. For
+  example, .statement PublishOne ident:name can use .export .name in its
+  body. The receiving directive still validates the name and binding. For
+  several names use @{"List<ident>" link iterating-over-names} on either edition.
 - byte matches a single token that is either a numeric literal in
   -128..=255, an identifier/register, or a 1-byte quoted string.
 - word matches a single token that is either a numeric literal in
@@ -2618,8 +2877,22 @@ Capture types (built-in):
 - long matches a single token that is either a numeric literal in
   -2147483648..=4294967295 or an identifier/register. Quoted strings do
   not match long.
-- Scalar capture matching is single-token only. Multi-token expressions
-  such as label+4 or 1<<24 do not match long captures.
+- Numeric captures match single tokens. For expressions such as label+4 or
+  1<<24, use a final expr:value. It accepts a scalar expression and
+  substitutes its source text. A single byte such as 'A' counts as a
+  character value. A standalone multi-byte string is invalid. Parenthesize
+  (.value) in a larger expression. Separate preceding scalar operands with
+  literal commas as for a data list.
+- A leading label:name requires an explicit invocation label and consumes
+  it without binding the current address. No comma separates it from the
+  first operand. A keyword using label or expr must have one definition.
+
+      .statement BIND label:key expr:value
+          .key = .value
+      .endstatement
+  first BIND 2 + 3 * 4
+      second: BIND (first - 2)
+      .byte first,second          ; 14, 12
 
 On PC and AmigaOS, a @{"typed data list" link typed-list-parameters} can occupy the last capture, as in
 .statement Words List<word>:values. Prefix parameters must be scalar
@@ -2845,11 +3118,10 @@ A str capture substitutes the contents of the string, so the statement
 supplies the quotes. Ordinary macro and segment arguments retain the
 quotes from the call. After substitution the wrapper accepts exactly one
 nonempty quoted relative filename. Use the wrapper as the operand of a
-template's .include. On Desktop it also works with .incbin, for example
-.incbin .callerpath("tiles.bin"). This reads the binary beside the call
-without searching include directories. Ordinary .incbin in a template
-still starts beside the definition. AmigaOS supports the wrapper for
-.include only.
+template's .include or .incbin on either edition, for example .incbin
+.callerpath("tiles.bin"). This reads the binary beside the call without
+searching include directories. Ordinary .incbin in a template still starts
+beside the definition.
 
 For example, if lib/helpers.i defines both templates and gfx/draw.s calls
 them, the examples read gfx/parts/a.i and gfx/parts/b.i. A plain .include
@@ -2900,6 +3172,36 @@ definitions private. This applies to labels, constants, variables, macros,
 segments, and statements. Only public definitions form the interface
 available to @{".use" link use}. An import qualifier does not expose a private
 definition.
+
+A literal call in the body of an imported .macro, .segment or .statement
+can use a private template from its defining module. This lookup takes
+precedence over a same-named template in the caller. It also applies to
+nested private calls. The helper keeps its normal execution scope. A
+.segment can update caller variables and a .macro still opens a local
+block.
+
+  .module parts
+      .priv
+  EmitByte .macro value
+      .byte .value
+  .endmacro
+      .pub
+  Outer .macro
+      .EmitByte $34
+  .endmacro
+  .endmodule
+
+  .module main
+      .use parts (Outer as chosen)
+  EmitByte .macro
+      .byte $ff
+  .endmacro
+      .chosen
+      .EmitByte
+  .endmodule
+
+This emits $34, $ff. Only Outer is imported. Removing the caller's
+EmitByte makes the last call an error.
 @endnode
 
 @node module-lookup "Module lookup"
@@ -3634,6 +3936,11 @@ The main rules are:
   lists; enclosing namespaces do not prefix section names. Both editions
   support these dotted names. Grammar keywords remain bare (kind=data, not
   kind=left.data).
+- Only the selected conditional branch can open or close a section. A
+  skipped .section does not declare a name or set its attributes. A
+  skipped .endsection leaves the current emission target unchanged. This
+  also applies inside a statement, macro or segment. Match each active
+  opening with an active close on every path through the source.
 - .section supports kind=code|data|bss, align=<n>, region=<name>, and
   memory=any|chip|fast|slow.
 
@@ -3802,6 +4109,8 @@ Supported format= values:
 - bin -- raw binary image
 - prg -- Commodore PRG (2-byte little-endian load address prefix)
 - hunk -- @{b}AmigaOS@{ub} executable Hunk format
+- hunk-object -- standalone Amiga linkable unit (Desktop)
+- hunklib -- indexed Amiga static link library
 - srec -- Motorola S-record
 
 The format chooses the container; the options around it control how
@@ -3952,7 +4261,7 @@ Hunk-selected sections.
 @node 85-hunk-executables-and-librar "8.5 Hunk executables and libraries"
 @toc MAIN
 @prev listing-output
-@next static-hunk-archives-and-linki
+@next standalone-hunk-objects
 @{b}8.5 Hunk executables and libraries@{ub}
 @{"Up" link 8-placing-linking-and-writing-}  @{"Contents" link MAIN}
 
@@ -3960,14 +4269,107 @@ Hunk executables are relocated by the @{b}AmigaOS@{ub} loader. See
 @{"the Hunk appendix" link g-amigaos-hunk-symbolic-operan} for symbolic operands and @{"output specifications" link 83-output-specifications} for
 section selection.
 
+  @{"Standalone Hunk objects" link standalone-hunk-objects}
   @{"Static Hunk archives and linking" link static-hunk-archives-and-linki}
   @{"Exec runtime libraries" link exec-runtime-libraries}
   @{"Source-level debugger information" link source-level-debugger-informat}
 @endnode
 
-@node static-hunk-archives-and-linki "Static Hunk archives and linking"
+@node standalone-hunk-objects "Standalone Hunk objects"
 @toc MAIN
 @prev 85-hunk-executables-and-librar
+@next static-hunk-archives-and-linki
+@{b}Standalone Hunk objects@{ub}
+@{"Up" link 85-hunk-executables-and-librar}  @{"Contents" link MAIN}
+
+On AmigaOS, use opforge answer.s --cpu 68020 --hunk-object answer.o with
+one implicit CODE section. Omit the .output line from the example below.
+The native CLI accepts an optional output filename and defaults to .o. It
+supports module-level .export of address labels, local 32-bit relocations
+and resolved same-section branches. Use .extern for absolute long
+references or 68k jsr _Vector(a6) calls. With allow_absolute, a later
+absolute integer definition produces EXT_ABS. The 68k Motorola profile
+supplies XDEF and XREF through the shared compat.mot statements.
+Unresolved externals cannot choose a conditional branch. Compact guards
+can still inspect the local address for alignment. See the native object
+limits and example
+(motorola-source-migration.md#standalone-code-objects-on-amigaos).
+
+For explicit sections on AmigaOS, omit --hunk-object and use one .output
+"unit.o", format=hunk-object, sections=code,data,bss with up to 16
+concrete sections in output order. Only format and sections are supported
+on this declaration. Close each dotted .section with .endsection. Specify
+memory=any, memory=chip or memory=fast at most once per .section. Use .res
+byte,n for BSS. See the three-section example
+(motorola-source-migration.md#named-sections-on-amigaos). Logical mappings
+and additional output declarations are unsupported on this native object
+path.
+
+On Desktop, generate a relocatable Amiga HUNK_UNIT with a source
+declaration or use opforge --cpu 68000 --hunk-object answer.o answer.s for
+a flat source without a .output declaration. The CLI requires a filename
+and preserves its extension. Use only one of --hunk and --hunk-object on
+the command line. A separate source output can coexist at a different
+path.
+
+  .cpu 68000
+  .export _Answer
+  _Answer:
+      moveq #42,d0
+      rts
+  .output "answer.o", format=hunk-object
+
+Declare one unqualified label per .export at module scope, before or after
+its definition. The external name preserves the exact case and leading
+underscore. The writer emits a section-relative EXT_DEF without a module
+prefix. Duplicate exports, constants, missing labels and spelling
+mismatches are errors. .pub still controls module visibility and archive
+exports. It does not publish labels in a standalone object.
+
+Flat sources get one implicit CODE section. On both editions, the
+sections= list controls the order of explicit sections. Each exported
+label must belong to at least one selected object section. The writer
+supports up to four-byte alignment, any, chip or fast memory, and
+big-endian absolute 32-bit relocations to sections in the unit. It rejects
+.linklib, slow memory and debug options. It does not write line tables.
+
+Use .extern name at module scope to declare one external symbol. Keep the
+exact linker spelling, including any leading underscore. Declare it before
+use. A strict import cannot be defined locally. With .extern, select only
+Hunk object outputs. A flat binary or executable cannot carry an
+unresolved reference, even alongside an object output.
+
+  .cpu 68000
+  .extern _External
+  .export _Fetch
+  _Fetch:
+      move.l #_External+4,d0
+      rts
+  .output "fetch.o", format=hunk-object
+
+An absolute 32-bit field such as .long _External-4 or the immediate above
+produces an EXT_REF32 record. The field stores the addend. .long
+.checked(_External-4) and the Motorola statement DC.L _External-4 produce
+the same field with @{"range checking" link checked-data-fields}. Undeclared names, unresolved
+conditions and arbitrary scalar operations on imports are errors.
+
+The 68000 family also supports jsr _Vector(a6) with a signed 16-bit addend
+for absolute library vectors. The field uses EXT_REF16 (131) as verified
+with Apollo vasm and its linker. PC-relative calls and other base
+registers are outside this subset.
+
+.extern name, allow_absolute also permits one later immutable, absolute
+32-bit integer definition in an active object section. This emits EXT_ABS
+and resolves local uses. The checked Motorola XREF statement selects this
+policy for each name in its list for SDK declarations followed by EQU. A
+label, mutable assignment, earlier definition or duplicate binding is an
+error. See the ApolloDemo object comparison
+(motorola-source-migration.md#replace-one-object-in-apollodemo).
+@endnode
+
+@node static-hunk-archives-and-linki "Static Hunk archives and linking"
+@toc MAIN
+@prev standalone-hunk-objects
 @next linklib
 @{b}Static Hunk archives and linking@{ub}
 @{"Up" link 85-hunk-executables-and-librar}  @{"Contents" link MAIN}
@@ -4113,8 +4515,8 @@ them. For example, a vasm caller assembled with -Fhunk can also link with
 vlink -bamigahunk -Bstatic.
 
 An @{b}opForge@{ub} build can also use a library module's source through .use to
-produce an integrated executable. Standalone format=hunk-object and
-format=c64os-library output remain reserved.
+produce an integrated executable. The format=c64os-library output remains
+reserved.
 @endnode
 
 @node exec-runtime-libraries "Exec runtime libraries"
@@ -4270,6 +4672,7 @@ Outputs:
 - -x, --hex [FILE]: Intel HEX output (optional filename).
 - -s, --srec [FILE]: Motorola S-record output (optional filename).
 - --hunk [FILE]: @{b}AmigaOS@{ub} Hunk executable output (optional filename).
+- --hunk-object FILE writes a @{"standalone Hunk object" link standalone-hunk-objects} on Desktop.
 - -b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]: binary image with optional
   range(s), repeatable (ssss/eeee are 4-8 hex digits).
 - --dependencies <FILE>: write Makefile-compatible dependency rules.
@@ -4306,9 +4709,14 @@ Other options:
   stdout.
 - --fmt-config <FILE>: formatter config file path (requires a formatter
   mode flag).
-- --syntax mot|opforge (PC) sets the build default for source notation. A
-  file's @{".syntax header" link syntax-experimental-pc} takes priority, followed by this option,
-  OPFORGE_SYNTAX and the built-in opforge.
+- --syntax mot|opforge sets the build default for source notation. A
+  file's @{".syntax header" link syntax-experimental} takes priority, followed by this option,
+  OPFORGE_SYNTAX (Desktop only) and the built-in opforge.
+- --syntax-alias HELPER=NAME (Desktop, repeatable) selects a reviewed
+  statement mapping in the active source profile. The 68000 mot choices
+  are SHORT_BEQ=BEQ, SHORT_BCS=BCS and RESTORE_A=MOVEM.L. See instruction
+  helpers (motorola-source-migration.md#instruction-and-sdk-helpers) for
+  operand limits. The option never enables the profile by itself.
 - --no-env (PC) skips opForge configuration variables and their
   validation. It leaves explicit options, source directives and the
   operating system environment intact. Normally --cpu overrides
@@ -4392,8 +4800,11 @@ linking reads those same objects: there is no second per-build object
 directory. An unchanged module leaves its .ofm untouched, while a stale
 module replaces its existing object. Replacement writes and closes a
 temporary file before publishing the complete object, then publishes its
-.ofi validity metadata. These options belong to the @{b}AmigaOS@{ub} CLI, not the
-PC CLI.
+.ofi validity metadata. A cached module retains each alignment boundary,
+offset and optional fill byte. Changing the selection of earlier blocks
+can change the padding without requiring the module to be recompiled.
+Older cache entries that lack this layout are rebuilt automatically. These
+options belong to the @{b}AmigaOS@{ub} CLI.
 
 @{b}AmigaOS@{ub} CLI builds use bounded temporary storage in build/scratch by
 default; --capture-dir DIR overrides it. Both scratch and object
@@ -4583,7 +4994,7 @@ Placement diagnostics include:
 @{"Up" link a-quick-reference}  @{"Contents" link MAIN}
 
 - @{b}Scopes and targets:@{ub} @{".block" link block-endblock-bend}, @{".endblock" link block-endblock-bend}, @{".bend" link block-endblock-bend}, @{".namespace" link namespace-endnamespace-endn},
-  @{".endnamespace" link namespace-endnamespace-endn}, @{".endn" link namespace-endnamespace-endn}, @{".cpu" link cpu}, @{".syntax" link syntax-experimental-pc}, @{".end" link end}
+  @{".endnamespace" link namespace-endnamespace-endn}, @{".endn" link namespace-endnamespace-endn}, @{".cpu" link cpu}, @{".syntax" link syntax-experimental}, @{".end" link end}
 - @{b}Symbols and types:@{ub} @{".const" link const-var-set}, @{".var" link const-var-set}, @{".set" link const-var-set}, @{".struct" link struct-endstruct}, @{".endstruct" link struct-endstruct}
 - @{b}Address and data:@{ub} @{".org" link org}, @{".align" link align}, @{".byte" link byte-db-dcb}, @{".db" link byte-db-dcb}, @{"dc.b" link byte-db-dcb}, @{".word" link word-dw-dcw},
   @{".dw" link word-dw-dcw}, @{"dc.w" link word-dw-dcw},
@@ -5072,14 +5483,32 @@ the stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE 30 34 3E
 90 0A and REX D4,(A0,A2,A1*D3) emits FE 30 34 3F 90 0A. The legacy TEX.B
 form uses (An,Ay*Dm,Ax) and its original opcode layout.
 
+On the 68080, classic MOVE16 (A0)+,(A1)+ emits F6 20 90 00. AMMX LOAD,
+PMULA and UNPACK1632 accept indirect and postincrement sources. PACK3216
+and STOREM3 accept those destinations.
+
+      load (a1),d6
+      pmula (a0)+,d6,d6
+      pack3216 d6,d7,(a1)+
+      unpack1632 (a0)+,d2:d3
+
+The unpack destination is a consecutive pair in one register bank starting
+at an even register. D2:D3 and .pair(D2,D3) are equivalent.
+
 The 68080 AMMX masked stores follow the same PRM opcode tables. STOREM
 D0,D1,(A2) emits FE 12 01 05 and uses the selected mask bits. STOREILM
 D0,D1,(A2) emits FE 12 01 25 and uses the inverse mask. STOREM3 D0,#1,(A2)
-emits FE 12 01 26 and selects a graphics mask mode. Reassemble code that
-uses MOVE2 or these masked stores and regenerate the 68080 CPU support
-package used by the @{b}AmigaOS@{ub} assembler. See the 68080 compatibility table
-(reviews/68080-compatibility.md) for FPGA core differences and pending
-hardware checks.
+emits FE 12 01 26 and selects a graphics mask mode. Use #0 through #3 or
+D0 through D3 for the four modes. For a byte-exact import, STOREM3.RAW
+D2,D4,(A1)+ writes FE 19 24 26. The middle operand of STOREM3.RAW is a
+register spelling D0 through D7. Only bits 9 and 8 select the mode. Bit 10
+is retained in the output. In Motorola syntax the compact spelling STOREM3
+D2,D4,(A1)+ produces the same bytes with a warning.
+
+Reassemble code that uses MOVE2 or these masked stores and regenerate the
+68080 CPU support package used by the @{b}AmigaOS@{ub} assembler. See the 68080
+compatibility table (reviews/68080-compatibility.md) for FPGA core
+differences and pending hardware checks.
 
 The November 2026 PRM direct three-operand FADD, FSUB, FMUL, FDIV, and
 FSQRT use the 68080 FPU. Omit the suffix for a floating-point register
@@ -5898,6 +6327,8 @@ their leading hyphens; directives without their leading dot.
 - @{"escape sequences" link 32-strings-escapes-and-boolean}
 - @{"Exec runtime library" link exec-runtime-libraries}
 - @{"exit status" link 94-diagnostics-and-exit-status}
+- @{".export" link standalone-hunk-objects}
+- @{".extern" link standalone-hunk-objects}
 - @{".exportsections" link exportsections}
 - @{"expressions" link 34-operators-precedence-and-co}
 @endnode
@@ -5959,6 +6390,7 @@ their leading hyphens; directives without their leading dot.
 - @{".hex (metadata)" link hex-metaoutputhex}
 - @{"hexadecimal" link 31-integer-literals-and-bases}
 - @{"--hunk" link 91-command-line-options}
+- @{"--hunk-object" link standalone-hunk-objects}
 - @{"Hunk executables" link 85-hunk-executables-and-librar}
 - @{"Hunk memory attributes" link 81-named-sections}
 - @{"Hunk relocation limits" link g-amigaos-hunk-symbolic-operan}
@@ -6188,7 +6620,7 @@ their leading hyphens; directives without their leading dot.
 - @{"structs" link 36-struct-definitions-and-size}
 - @{"structured bodies" link 63-structured-macro-bodies}
 - @{"substitution" link 62-parameters-substitution-and}
-- @{".syntax" link syntax-experimental-pc}
+- @{".syntax" link syntax-experimental}
 - @{"--syntax" link 91-command-line-options}
 @endnode
 

@@ -40,7 +40,7 @@ done
 	rts
 	.bend  ; reserveDataBytes
 
-ASSET_CHUNK = 4096
+ASSET_CHUNK = 16384
 ASSET_BLOCK = memory.Block.Used+4
 ; A0=validated extent, D1=logical byte count, A2=Context. D0/CCR=status.
 ; The sizing pass needs only geometry. Final output borrows one bounded

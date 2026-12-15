@@ -9,6 +9,7 @@ Dos	.long ?
 File	.long ?
 Owned	.long ?
 End	.long ?
+Cursor	.long ?  ; exact next offset on this private handle, or -1 if unknown
 Path	.res 512
 .endstruct
 CONTEXT_BYTES = Context.Path+512
@@ -65,6 +66,7 @@ owned
 	.dos.open name=a3, accessMode=#dos.MODE_NEW_FILE
 	move.l d0, Context.File(a5)
 	beq.w bad
+	move.l #-1, Context.Cursor(a5)
 	moveq #0, d0
 	bra.w done
 bad
@@ -110,6 +112,9 @@ transfer	.block
 	move.l d1, d2
 	move.l Context.File(a5), d1
 	beq.w bad
+	; Only transfer advances this handle. Sequential chunks need no Seek.
+	cmp.l Context.Cursor(a5), d2
+	beq.w loop
 	moveq #-1, d3
 	.dos.seek
 	tst.l d0
@@ -122,6 +127,7 @@ transfer	.block
 	sub.l d6, d5
 	cmp.l d5, d0
 	bne.w bad
+	add.l d6, d5
 loop
 	move.l Context.File(a5), d1
 	move.l d4, d2
@@ -136,9 +142,11 @@ loop
 	add.l d0, d4
 	sub.l d0, d6
 	bne.w loop
+	move.l d5, Context.Cursor(a5)
 	moveq #0, d0
 	bra.w done
 bad
+	move.l #-1, Context.Cursor(a5)
 	moveq #1, d0
 done
 	tst.l d0
@@ -153,6 +161,7 @@ cleanup	.block
 	movea.l Context.Dos(a2), a6
 	move.l Context.File(a2), d1
 	beq.w directory
+	clr.l Context.Cursor(a2)
 	clr.l Context.File(a2)
 	.dos.close
 directory

@@ -28,7 +28,7 @@ Directory	.long ?  ; borrowed existing directory when Spool is nonzero
 Spool	.long ?  ; optional, owned by acquisition through output
 	.endstruct
 FRAME_BYTES = Frame.Spool+4
-IO_BYTES = 4096
+IO_BYTES = 16384
 	.priv
 State	.struct
 Prefix	.res 12  ; nine possible header/label bytes; keep stack storage aligned

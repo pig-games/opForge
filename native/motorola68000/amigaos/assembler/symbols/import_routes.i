@@ -12,9 +12,25 @@ row
 	clr.w (a1)
 	adda.w #ROUTE_ROW_BYTES, a1
 	dbra d0, row
+	lea FILTERS+LeafFilter.Head(a0), a1
+	moveq #FILTER_ROWS-1, d0
+filter
+	clr.w (a1)
+	adda.w #FILTER_BYTES, a1
+	dbra d0, filter
 	movem.l (sp)+, d0/a0-a1
 	rts
 	.bend  ; clearRoutes
+
+; A4=import scratch, D6=immutable selection head. A0=filter, D0/CCR scratch.
+locateFilter	.block
+	move.l d6, d0
+	andi.l #FILTER_ROWS-1, d0
+	mulu.w #FILTER_BYTES, d0
+	lea FILTERS(a4), a0
+	adda.l d0, a0
+	rts
+	.bend  ; locateFilter
 
 ; A3=original proxy,A4=imports. A0=direct-mapped row; D1-D4 scratch.
 ; Called only with a nonzero Owner. Immutable name handles may be zero.

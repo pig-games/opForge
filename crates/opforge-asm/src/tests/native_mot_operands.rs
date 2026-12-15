@@ -404,6 +404,24 @@ fn speed_probes() -> Vec<(Case, &'static [&'static str])> {
         probe.name = format!("preset-{}", probe.name);
         probes.push((probe, PRESET));
     }
+    probes.push((
+        case(
+            "selection-same-hash",
+            "68080",
+            ".use dep (blue as rose, green as ruby)\nrock = 9\n .byte rock,rose,rock,ruby\n .byte rose,ruby\n.endmodule\n.module dep\n.pub\nblue = 1\ngreen = 2",
+            Some("09 01 09 02 01 02"),
+        ),
+        PRESET,
+    ));
+    probes.push((
+        case(
+            "route-scope-alias",
+            "68080",
+            ".use dep (blue, EMITVALUE as nop)\n nop\n nop\n .byte blue\n.endmodule\n.module dep\n.cpu 68080\n.pub\nblue = 1\n.pub\n .statement EMITVALUE\n .byte 2\n .endstatement\n nop\n nop",
+            Some("4e 71 4e 71 02 02 01"),
+        ),
+        PRESET,
+    ));
     let mut extended = case(
         "preset-explicit-extended",
         "68080",

@@ -60,8 +60,17 @@ Alias	.word ?  ; Item ordinal+1; zero means completed no-alias route
 ROUTE_ROWS = 256
 ROUTE_ROW_BYTES = RouteRow.Alias+2
 ROUTES = PROXIES+256*2
+; Each append-only selection chain has a unique nonzero head. A collision
+; in the table or in the mask only requires another complete lookup.
+LeafFilter	.struct
+Head	.word ?
+Mask	.long ?
+	.endstruct
+FILTER_BYTES = LeafFilter.Mask+4
+FILTER_ROWS = 16
+FILTERS = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
 	.pub
-SCRATCH_BYTES = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
+SCRATCH_BYTES = FILTERS+FILTER_ROWS*FILTER_BYTES
 PROXY = 8
 PARAMETER_CLAIMED = $40; import-owned complete incoming parameter-set claim
 	.priv
@@ -1393,9 +1402,20 @@ scan
 namedSelection
 	moveq #0, d6
 	move.w Item.Selected(a3), d6
+	beq.w next
+	bsr.w locateFilter
+	cmp.w LeafFilter.Head(a0), d6
+	bne.w learn
+	move.l LeafFilter.Mask(a0), d7
+	move.l d5, d1
+	add.b (a2), d1
+	btst d1, d7
+	beq.w next
+learn
+	moveq #0, d7
 selected
 	tst.w d6
-	beq.w next
+	beq.w publish
 	move.l d6, d0
 	subq.w #1, d0
 	mulu.w #SELECTION_BYTES, d0
@@ -1420,6 +1440,11 @@ compareLeaf
 	lea ImportsLocal.NameB+SELECTED_SAVED_BYTES(sp), a1
 	bsr.w entryLeaf
 	bne.w bad
+	; Hash the exposed leaf, including aliases. A register bit number
+	; uses the low five bits, so ASCII case cannot hide a match.
+	move.l d0, d1
+	add.b (a0), d1
+	bset d1, d7
 	cmp.w d5, d0
 	bne.w nextSelected
 	bsr.w prefixEqual
@@ -1437,6 +1462,11 @@ takeSelected
 nextSelected
 	move.l d2, d6
 	bra.w selected
+publish
+	move.w Item.Selected(a3), d6
+	bsr.w locateFilter
+	move.l d7, LeafFilter.Mask(a0)
+	move.w d6, LeafFilter.Head(a0)
 next
 	moveq #0, d7
 	move.w Item.Next(a3), d7

@@ -32,6 +32,7 @@ Active	.word ?
 ActiveKind	.word ?
 OrderCount	.word ?
 OutputSeen	.word ?
+OpeningCode	.word ?  ; opening CODE remains active outside a named section
 UnmappedLogicalMask	.long ?  ; indexed slots, checked only against final Hunk selection
 HunkCurrent	.word ?
 HunkSelected	.word ?
@@ -76,12 +77,14 @@ SCRATCH_BYTES = PLACEMENT_SCRATCH+PLACEMENT_BYTES
 SECTION_MODE = 1
 RETAIN_LISTING = 1
 RETAIN_FLAT = 2
+OPENING_CODE = 4
+OPENING_SLOT = SLOT_COUNT-1; source slots grow from zero
 ; Every sectioned source uses indexed fragment geometry; mode zero is raw PC.
 	.section code, kind=code
 	.pub
 
 ; A0=packed records,D0=byte count,A1=State,D1=package maximum address.
-; D3.w contains RETAIN_LISTING/RETAIN_FLAT for addressed payload consumers.
+; D3.w contains RETAIN_LISTING/RETAIN_FLAT and OPENING_CODE selection flags.
 ; Discover indexed declarations and output order before either assembly pass.
 ; Numeric source controls were validated during preparation. D0/CCR=status; others preserved.
 scan	.block
@@ -182,6 +185,10 @@ scanWithSelection	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a1, a6
 	move.w d2, State.PendingSourceSelection(a6)
+	move.w d3, d4
+	andi.w #OPENING_CODE, d4
+	move.w d4, State.OpeningCode(a6)
+	andi.w #RETAIN_LISTING+RETAIN_FLAT, d3
 	move.w d3, State.RetainPayload(a6)
 	move.l d0, d5
 	clr.w State.Mode(a6)
@@ -206,6 +213,19 @@ scanWithSelection	.block
 clearSlots
 	clr.w (a5)+
 	dbra d0, clearSlots
+	; The reserved slot is first in file order. Let the usual first-open
+	; scan append named sections, regardless of the output directive's line.
+	tst.w State.OpeningCode(a6)
+	beq.w records
+	move.w #SECTION_MODE, State.Mode(a6)
+	clr.w State.ScalarFlat(a6)
+	move.w #1, State.OrderCount(a6)
+	move.b #OPENING_SLOT, ORDER(a6)
+	lea SLOTS+OPENING_SLOT*SLOT_BYTES(a6), a5
+	move.w #1, SectionSlot.Seen(a5)
+	move.w #1, SectionSlot.Kind(a5)
+	move.l #1, SectionSlot.Align(a5)
+records
 	move.l a0, d7
 	add.l d5, d7
 	bcs.w bad
@@ -310,6 +330,10 @@ complete
 	tst.w State.Mode(a6)
 	beq.w ok
 selectedOrder
+	tst.w State.OpeningCode(a6)
+	beq.w validateOrder
+	move.w #1, State.OutputSeen(a6)
+validateOrder
 	move.w State.OrderCount(a6), d3
 	beq.w bad
 	lea ORDER(a6), a4
@@ -525,6 +549,11 @@ concrete
 section
 	cmpi.w #SLOT_COUNT, d2
 	bhs.w bad
+	tst.w State.OpeningCode(a6)
+	beq.w kind
+	cmpi.w #OPENING_SLOT, d2
+	beq.w bad
+kind
 	moveq #0, d3
 	move.b source.ConcreteSection.Kind(a0), d3
 	cmpi.w #1, d3
@@ -576,9 +605,16 @@ output
 	cmpi.w #8, d0
 	blo.w bad
 	moveq #0, d2
-	move.b 5(a0), d2
+	move.b source.OutputPrefix.Count(a0), d2
+	tst.w State.OpeningCode(a6)
+	beq.w explicit
+	tst.w d2
+	beq.w ok
+	bra.w bad
+explicit
+	tst.w d2
 	beq.w bad
-	cmpi.w #source.HUNK_OUTPUT_CAPACITY, d2
+	cmpi.w #SLOT_COUNT, d2
 	bhi.w bad
 	move.l d2, d3
 	add.l d3, d3
@@ -662,8 +698,9 @@ clearHunkPass
 nextHunkPass
 	adda.w #SLOT_BYTES, a1
 	dbra d1, clearHunkPass
-	moveq #0, d0
 	movem.l (sp)+, d1-d2/a1
+	bsr.w restoreOpening
+	moveq #0, d0
 	rts
 	.bend  ; beginPass
 
@@ -699,7 +736,12 @@ fragmentSlot
 	move.b source.ConcreteSection.Slot(a2), d3
 hunkOpen
 	tst.w State.Active(a0)
+	beq.w open
+	tst.w State.OpeningCode(a0)
+	beq.w bad
+	cmpi.w #OPENING_SLOT, State.HunkFragment(a0)
 	bne.w bad
+open
 	move.w d3, State.HunkFragment(a0)
 	move.w d3, State.HunkCurrent(a0)
 	move.l pkg.Context.Pc(a1), State.OutsidePc(a0)
@@ -755,7 +797,7 @@ hunkClose
 	clr.w pkg.Context.CurrentSection(a1)
 	clr.w State.Active(a0)
 	clr.w State.ActiveKind(a0)
-	bra.w ok
+	bsr.w restoreOpening
 ok
 	moveq #0, d0
 	bra.w done
@@ -768,6 +810,21 @@ done
 	.bend  ; control
 
 	.priv
+; A0=State,A1=Context. Named opens save the opening PC in OutsidePc.
+; Restore its ordinary source/target identities after each close.
+restoreOpening	.block
+	tst.w State.OpeningCode(a0)
+	beq.w done
+	move.w #1, State.Active(a0)
+	move.w #1, State.ActiveKind(a0)
+	move.w #1, State.HunkSelected(a0)
+	move.w #OPENING_SLOT, State.HunkFragment(a0)
+	move.w #OPENING_SLOT, State.HunkCurrent(a0)
+	move.w #OPENING_SLOT+1, pkg.Context.CurrentSection(a1)
+done
+	rts
+	.bend  ; restoreOpening
+
 ; Seal pass-one extents and output-order payload offsets; pass two must match.
 ; A0=State,A1=Context. D0/CCR=status,D1=selected initialized bytes.
 ; Other registers preserved. No symbols or source records are visited.
@@ -1021,7 +1078,16 @@ finishPass	.block
 	tst.w State.Mode(a0)
 	beq.w ok
 	tst.w State.Active(a0)
+	beq.w seal
+	tst.w State.OpeningCode(a0)
+	beq.w bad
+	cmpi.w #OPENING_SLOT, State.HunkFragment(a0)
 	bne.w bad
+	move.l pkg.Context.Pc(a1), SLOTS+OPENING_SLOT*SLOT_BYTES+SectionSlot.Size(a0)
+	clr.w State.Active(a0)
+	clr.w State.ActiveKind(a0)
+	clr.w pkg.Context.CurrentSection(a1)
+seal
 	bra.w finishHunk
 ok
 	moveq #0, d0

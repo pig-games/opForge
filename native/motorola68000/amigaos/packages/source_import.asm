@@ -16,9 +16,20 @@ RESTORE_GROUP = 16
 LINKAGE_GROUP = 32
 MASK_GROUP = 64
 MULTIPLY_GROUP = 128
+SPEED_GROUP = 256
 SECTION_OP = 25
 EQU_OP = 26
 SET_OP = 27
+SPEED_SMALL_VALUE = 28
+SPEED_ZERO_CHECK = 29
+SPEED_WORD_PLUS = 30
+SPEED_WORD_COMPARE = 31
+SPEED_PLUS_BYTE = 32
+SPEED_PLUS_WORD = 33
+SPEED_PLUS_LONG = 34
+SPEED_MINUS_BYTE = 35
+SPEED_MINUS_WORD = 36
+SPEED_MINUS_LONG = 37
 	.priv
 RESERVED_OP = 12
 SDK_FIELD = 13
@@ -67,6 +78,8 @@ required	.block
 	tst.l d0
 	beq.w none
 found
+	cmpi.l #SPEED_SMALL_VALUE, d0
+	bhs.w none
 	cmpi.l #RESERVED_OP, d0
 	beq.w none
 	cmpi.l #SDK_EXPORT, d0
@@ -79,6 +92,10 @@ admitted
 	move.l #ImportEnd-ImportText, d1
 	bra.w done
 instruction
+	lea SpeedImport(pc), a0
+	move.l #SpeedEnd-SpeedImport, d1
+	cmpi.l #SPEED_GROUP, d2
+	beq.w done
 	lea LinkageImport(pc), a0
 	moveq #LinkageEnd-LinkageImport, d1
 	cmpi.l #LINKAGE_GROUP, d2
@@ -117,6 +134,9 @@ done
 	.bend  ; required
 ModuleName	.byte "compat.mot", 0
 ; The adapter requests each instruction group only on a checked match.
+SpeedImport	.byte ".use compat.mot (SPEED_MOVEQ,SPEED_TSTW,SPEED_ADDIW,SPEED_CMPIW"
+	.byte ",SPEED_ADDB,SPEED_ADDW,SPEED_ADDL,SPEED_SUBB,SPEED_SUBW,SPEED_SUBL)"
+SpeedEnd
 LinkageImport	.byte ".use compat.mot (XDEF,XREF)"
 LinkageEnd
 MaskImport	.byte ".use compat.mot (MOT_MASK3)"
@@ -220,7 +240,8 @@ Rules
 	.byte 1, 4, "even"
 	.byte 2, 4, "cnop"
 	.byte 3, 7, "include"
-	.byte 3, 6, "incbin"
+	.byte 3, 6
+BinaryKeyword	.byte "incbin"
 	.byte 4, 4, "dc.b"
 	.byte 5, 4, "dc.w"
 	.byte 6, 4, "dc.l"
@@ -258,6 +279,17 @@ Rules
 	.byte RESTORE, 9, "restore_a"
 	.byte WORD_MULTIPLY, 9, "word_fmul"
 	.byte RAW_MASK, 9, "mot_mask3"
+SpeedRules
+	.byte SPEED_SMALL_VALUE, 11, "speed_moveq"
+	.byte SPEED_ZERO_CHECK, 10, "speed_tstw"
+	.byte SPEED_WORD_PLUS, 11, "speed_addiw"
+	.byte SPEED_WORD_COMPARE, 11, "speed_cmpiw"
+	.byte SPEED_PLUS_BYTE, 10, "speed_addb"
+	.byte SPEED_PLUS_WORD, 10, "speed_addw"
+	.byte SPEED_PLUS_LONG, 10, "speed_addl"
+	.byte SPEED_MINUS_BYTE, 10, "speed_subb"
+	.byte SPEED_MINUS_WORD, 10, "speed_subw"
+	.byte SPEED_MINUS_LONG, 10, "speed_subl"
 ; Reserved spellings cannot serve as aliases for different operations.
 	.byte RESERVED_OP, 2, "ds"
 	.byte RESERVED_OP, 3, "dcb"
@@ -269,6 +301,7 @@ Rules
 	.byte SDK_EXPORT, 4, "xdef"
 	.byte SDK_IMPORT, 4, "xref"
 	.byte RESERVED_OP, 5, "macro"
+	.byte RESERVED_OP, 6, "incdir"
 	.byte RESERVED_OP, 4, "endm"
 	.byte RESERVED_OP, 2, "if"
 	.byte RESERVED_OP, 3, "ifd"

@@ -93,6 +93,7 @@ FileInclude	.long ?  ; optional preparation callback, A0=Frame,A1=PRVM file plan
 Origin	.long ?  ; opaque application source identity for file callbacks
 FileOrigin	.long ?  ; selected file operand base; defaults to Origin
 FileSearch	.long ?  ; selected file-operand search policy
+AssetSearch	.long ?  ; optional per-origin search authorization callback
 Metadata	.long ?  ; optional metadata.Config, retained outside execution records
 SourceControl	.long ?  ; optional normalized active-record source-control callback
 SourceCursor	.long ?  ; caller-owned captured cursor view/seek callback
@@ -221,7 +222,8 @@ DICTIONARY_CAPACITY = LINE_NUMBER+4
 CAPTURE_RECORD = DICTIONARY_CAPACITY+4
 BOUND_FLAGS = CAPTURE_RECORD+4; scalar flags survive releasing the capture borrow
 PROFILE_NAMES = BOUND_FLAGS+4
-PROFILE_LINE = PROFILE_NAMES+memory.Block.Used+4
+PROFILE_SEARCH = PROFILE_NAMES+memory.Block.Used+4
+PROFILE_LINE = PROFILE_SEARCH+memory.Block.Used+4
 PROFILE_END = PROFILE_LINE+memory.Block.Used+4
 CODE_END = PROFILE_END+4
 LINE_FRAME = CODE_END+4
@@ -386,6 +388,17 @@ selectConditional	.block
 	adda.l d0, a3
 	btst #capture.PRIOR_BIT, BOUND_FLAGS(a4)
 	beq.w normalDefine
+	; A command-line definition also satisfies a prior-name guard,
+	; even when its replacement is zero. Keep .declared lexical.
+	movem.l d1/a0-a1, -(sp)
+	move.l d1, d0
+	movea.l a3, a0
+	jsr defines.lookup
+	movem.l (sp)+, d1/a0-a1
+	beq.w lexicalGuard
+	moveq #2, d0
+	bra.w selected
+lexicalGuard
 	jsr conditionals.priorDeclaration
 	bra.w selected
 normalDefine
@@ -1661,6 +1674,9 @@ lowerTokens	.block
 	clr.w SCOPE_STATE+scopes.SECTION_STATE+sections.State.Profile(a6)
 	btst #capture.SYNTAX_BIT, BOUND_FLAGS(a6)
 	beq.w ordinaryLine
+	bsr.w profileSearch
+	bmi.w failed
+	bne.w emptyPrepared
 	move.l d3, -(sp)
 	bsr.w profileCall
 	beq.w project
@@ -5139,14 +5155,19 @@ fileAction
 	beq.w bad
 	move.l d0, Frame.FileOrigin(a5)
 	move.l #paths.SEARCH_LOCAL, Frame.FileSearch(a5)
-	; Only an admitted source-provider template can opt into fallback.
-	; User templates and binary assets stay strictly caller-relative.
+	; Only an admitted provider can opt into fallback. Binary callers
+	; also need a declaration in the caller's own physical file.
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	cmpi.l #capture.PROVIDER, templates.State.Syntax(a0)
 	bne.w unwrap
 	cmpi.l #parser_abi.FILE_ACTION_SOURCE, d5
+	beq.w fallback
+	moveq #0, d0
+	move.l Frame.FileOrigin(a5), d1
+	bsr.w assetSearch
 	bne.w unwrap
+fallback
 	move.l #paths.SEARCH_FALLBACK, Frame.FileSearch(a5)
 unwrap
 	movea.l a3, a0
@@ -5681,6 +5702,9 @@ finish	.block
 	lea SCOPE_STATE(a6), a0
 	jsr scopes.release
 	lea PROFILE_NAMES(a6), a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	lea PROFILE_SEARCH(a6), a0
 	jsr memory.release
 	clr.l memory.Block.Used(a0)
 	lea PROFILE_LINE(a6), a0
@@ -6861,6 +6885,11 @@ headAdmitted
 	move.w LINE_FRAME+writer.Frame.HeadToken(a6), d0
 	cmp.l LINE_FRAME+writer.Frame.Count(a6), d0
 	beq.w packageName
+	; A leading assignment destination is a declaration even when the
+	; body of a template indents it. Package vocabulary such as NAME
+	; or VERSION must not turn it into a statement head.
+	cmpi.l #tokens.KIND_OP_EQ, LINE_FRAME+writer.Frame.NextKind(a6)
+	beq.w findSymbol
 	; Column-one names are declarations even when their spelling also occurs
 	; in the package dictionary (for example, an `end` branch label).
 	movea.l LINE_FRAME+writer.Frame.Output(a6), a4

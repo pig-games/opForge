@@ -54,6 +54,7 @@ plan
 	lea State.PartNames(a6), a1
 	jsr hunk_stream.beginUnit
 	bne.w bad
+	bsr.w bindHunkBacking
 	lea State.OutputWrite(a6), a0
 	move.l #hunk_stream.next, output_io.Frame.Generator(a0)
 	lea State.HunkStream(a6), a2
@@ -125,22 +126,15 @@ part
 	moveq #0, d0
 	move.b (a3)+, d0
 	move.l d0, State.UnitSlot(a6)
-	cmpi.w #api.OUTPUT_SOURCE, State.Options+Request.Kind(a6)
+	cmpi.w #sections.OPENING_SLOT, d0
+	bne.w named
+	movea.l State.Options+Request.Assembly(a6), a0
+	tst.l assembly.Frame.OpeningHunk(a0)
 	beq.w named
 	lea ImplicitName(pc), a0
 	moveq #4, d1
 	bra.w store
 named
-	move.l State.ChipSlots(a6), d1
-	btst d0, d1
-	beq.w fast
-	move.w #$4000, hunk.Part.Reserved(a4)
-fast
-	move.l State.FastSlots(a6), d1
-	btst d0, d1
-	beq.w view
-	move.w #$8000, hunk.Part.Reserved(a4)
-view
 	cmp.w State.GeometryNames+geometryNames.Snapshot.SlotCount(a6), d0
 	bhs.w bad
 	mulu.w #geometryNames.ROW_BYTES, d0
@@ -275,10 +269,13 @@ find
 	move.l symbolRows.Row.Value(a1), d3
 	tst.w (sp)
 	beq.w label
-	cmpi.w #api.OUTPUT_SOURCE, State.Options+Request.Kind(a6)
-	bne.w absolute
 	moveq #0, d0
 	move.w source.UnitName.Target(a4), d0
+	bne.w owner
+	movea.l State.Options+Request.Assembly(a6), a0
+	tst.l assembly.Frame.OpeningHunk(a0)
+	beq.w bad
+	moveq #sections.OPENING_SLOT+1, d0
 	bra.w owner
 label
 	cmp.l symbolRows.Row.AnchorId(a1), d5

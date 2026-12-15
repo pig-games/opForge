@@ -21,6 +21,7 @@ literal	jmp profileImport.literal
 	.include "source_instructions.i"
 	.include "source_conditions.i"
 	.include "source_macros.i"
+	.include "source_assets.i"
 	.include "source_equates.i"
 	.pub
 SELECTION = CONDITION_BYTES+InstructionState.Selection

@@ -19,7 +19,7 @@ Origin	.long ?
 HeaderPlan	.long ?  ; optional plans handle, supplies formal spelling facets
 	.endstruct
 ExternalArgument	.struct
-Packed	.long ?
+Packed	.long ?  ; NULL with nonempty spelling means text-only
 PackedBytes	.word ?
 Spelling	.long ?
 SpellingBytes	.word ?
@@ -294,9 +294,15 @@ argument
 	movea.l ExternalArgument.Packed(a5), a1
 	moveq #0, d0
 	move.w ExternalArgument.PackedBytes(a5), d0
-	beq.w packedReady
 	move.l a1, d1
-	beq.w bad
+	bne.w packedReady
+	tst.w d0
+	bne.w bad
+	tst.w ExternalArgument.SpellingBytes(a5)
+	beq.w packedReady
+	move.w CallFrame.TextOnly(a4), d1
+	bset d7, d1
+	move.w d1, CallFrame.TextOnly(a4)
 packedReady
 	movea.l a1, a0
 	adda.l d0, a0

@@ -7,6 +7,7 @@
 	.use opforge.vm.prvm.statement_abi as abi
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.language.templates as templates
+	.use opforge.vm.tkvm.abi as tokenizerAbi
 	.use opforge.vm.tkvm.runtime as tokenizer
 	.pub
 Frame	.struct
@@ -61,9 +62,10 @@ LOCAL_BYTES = Local.Record+writer.MAX_LINE
 ; overlap. Scratch outputs
 ; are meaningful only on success. The caller then
 ; publishes ExternalCall atomically through the existing template owner.
-; Every capture is retokenized, including strings: str "1+2" substitutes the
-; decoded expression 1+2, not the original string token. Duplicate formal names
-; retain distinct positional captures; named-last precedence belongs to templates.
+; Retokenize captures so str "1+2" substitutes the decoded expression 1+2.
+; A decoded string with a nonnumeric number token still has a spelling for
+; quoted substitutions. It has no packed representation for value consumers.
+; Duplicate names retain distinct positional captures; templates resolve names.
 run	.block
 	movem.l d3-d7/a0-a6, -(sp)
 	suba.w #LOCAL_BYTES, sp
@@ -152,6 +154,7 @@ next
 	mulu.l #abi.TOKEN_BYTES, d0
 	movea.l Frame.Views(a5), a0
 	adda.l d0, a0
+	move.b abi.TokenView.Kind(a0), d7
 	move.l abi.TokenView.LiteralOffset(a0), d0
 	cmp.l Frame.ArenaBytes(a5), d0
 	bhi.w invalid
@@ -180,6 +183,32 @@ next
 	move.l Frame.ProgramBytes(a5), d3
 	jsr tokenizer.tkvmRun68000
 	bne.w lexicalFailure
+	; A digit-led word in text can be malformed or overflow as a number.
+	; Defer that error to value substitution. Never mask a tokenizer,
+	; binding, storage or framing failure.
+	moveq #0, d6
+	cmpi.b #abi.K_STRING, d7
+	bne.w write
+	movea.l Frame.Tokens(a5), a0
+	move.l d1, d0
+scan
+	tst.l d0
+	beq.w write
+	cmpi.w #tokenizerAbi.KIND_NUMBER, writer.Token.Kind(a0)
+	bne.w advance
+	cmpi.w #tokenizer.NUMBER_MALFORMED, writer.Token.Reserved(a0)
+	beq.w textOnly
+	cmpi.w #tokenizer.NUMBER_OVERFLOW, writer.Token.Reserved(a0)
+	beq.w textOnly
+advance
+	adda.w #tokenizer.TOKEN_RECORD_SIZE, a0
+	subq.l #1, d0
+	bra.w scan
+textOnly
+	moveq #1, d6
+	moveq #0, d3
+	bra.w publish
+write
 	movea.l Frame.Writer(a5), a4
 	move.l Frame.Tokens(a5), writer.Frame.Tokens(a4)
 	move.l Frame.TokenCapacity(a5), d0
@@ -201,6 +230,7 @@ next
 	move.b Local.Record+writer.RecordHeader.Length(a6), d3
 	addq.l #1, d3
 	subq.l #writer.RECORD_HEADER_BYTES, d3
+publish
 	move.l Local.PackedUsed(a6), d0
 	add.l d3, d0
 	cmpi.l #templates.ARG_LIMIT, d0
@@ -213,6 +243,10 @@ next
 	adda.l d1, a0
 	movea.l Frame.Packed(a5), a1
 	adda.l Local.PackedUsed(a6), a1
+	tst.l d6
+	beq.w havePacked
+	suba.l a1, a1
+havePacked
 	move.l a1, templates.ExternalArgument.Packed(a0)
 	move.w d3, templates.ExternalArgument.PackedBytes(a0)
 	move.l Local.Spelling(a6), templates.ExternalArgument.Spelling(a0)

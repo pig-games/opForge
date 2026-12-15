@@ -37,6 +37,7 @@ Rebuild	.word ?
 Quiet	.word ?
 Syntax	.word ?
 SyntaxSet	.word ?
+NoEnv	.word ?
 Aliases	.word ?
 OptimizationsSet	.word ?
 ModuleCount	.long ?
@@ -74,16 +75,13 @@ K_UNSUPPORTED = 9
 K_HEX = 10
 K_SREC = 11
 K_GO = 12
-K_WERROR = 13
-K_REFERENCE_MODULES = 14
-K_REBUILD = 15
-K_QUIET = 16
-K_LIST = 17
-K_DEFINE = 18
-K_SYNTAX = 19
-K_ALIAS = 20
-K_OBJECT = 21
-K_OPTIMIZATIONS = 22
+K_FLAG = 13
+K_LIST = 14
+K_DEFINE = 15
+K_SYNTAX = 16
+K_ALIAS = 17
+K_OBJECT = 18
+K_OPTIMIZATIONS = 19
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -205,22 +203,16 @@ selected
 	beq.w define
 	cmpi.w #K_GO, d2
 	beq.w go
-	cmpi.w #K_WERROR, d2
-	beq.w werror
-	cmpi.w #K_REFERENCE_MODULES, d2
-	beq.w referenceModules
-	cmpi.w #K_REBUILD, d2
-	beq.w rebuild
 	cmpi.w #K_SYNTAX, d2
 	beq.w syntax
 	cmpi.w #K_ALIAS, d2
 	beq.w syntaxValue
 	cmpi.w #K_OPTIMIZATIONS, d2
 	beq.w syntaxValue
-	cmpi.w #K_QUIET, d2
-	beq.w quiet
 	movea.l a4, a6
 	adda.w Record.Dest(a5), a6
+	cmpi.w #K_FLAG, d2
+	beq.w flag
 	tst.b (a6)
 	bne.w rejectDuplicate
 	bsr.w required
@@ -264,33 +256,12 @@ profile
 	move.w d1, State.Syntax(a4)
 	move.w #1, State.SyntaxSet(a4)
 	bra.w next
-quiet
+flag
 	move.l a2, d0
 	bne.w rejectMalformed
-	tst.w State.Quiet(a4)
+	tst.w (a6)
 	bne.w rejectDuplicate
-	move.w #1, State.Quiet(a4)
-	bra.w next
-rebuild
-	move.l a2, d0
-	bne.w rejectMalformed
-	tst.w State.Rebuild(a4)
-	bne.w rejectDuplicate
-	move.w #1, State.Rebuild(a4)
-	bra.w next
-referenceModules
-	move.l a2, d0
-	bne.w rejectMalformed
-	tst.w State.ReferenceModules(a4)
-	bne.w rejectDuplicate
-	move.w #1, State.ReferenceModules(a4)
-	bra.w next
-werror
-	move.l a2, d0
-	bne.w rejectMalformed
-	tst.w State.WarningsAsErrors(a4)
-	bne.w rejectDuplicate
-	move.w #1, State.WarningsAsErrors(a4)
+	move.w #1, (a6)
 	bra.w next
 infile
 	cmpi.w #1, State.InputStyle(a4)
@@ -513,7 +484,54 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
 	.bend  ; parse
+
+; A1=parsed State. D0=raw environment bytes in State.Token (possibly
+; truncated at the last byte reserved for NUL). D0/CCR=OK or MALFORMED.
+; Trim ASCII whitespace only. A blank value leaves the default unchanged.
+; The caller skips the OS lookup for explicit syntax and --no-env.
+environmentSyntax	.block
+	movem.l d1-d2/a0-a1, -(sp)
+	cmpi.l #TOKEN_BYTES-1, d0
+	bhs.w invalid
+	lea State.Token(a1), a0
+leading
+	tst.l d0
+	beq.w good
+	move.b (a0), d2
+	bsr.w whitespace
+	bhi.w trailing
+	addq.l #1, a0
+	subq.l #1, d0
+	bra.w leading
+trailing
+	move.b -1(a0, d0.l), d2
+	bsr.w whitespace
+	bhi.w lookup
+	subq.l #1, d0
+	bra.w trailing
+lookup
+	jsr profiles.lookup
+	bne.w invalid
+	move.w d1, State.Syntax(a1)
+good
+	moveq #OK, d0
+	bra.w done
+invalid
+	moveq #MALFORMED, d0
+done
+	movem.l (sp)+, d1-d2/a0-a1
+	rts
+	.bend  ; environmentSyntax
 	.priv
+; D2.b=byte. Return LS for space or TAB..CR, HI otherwise.
+whitespace	.block
+	cmpi.b #' ', d2
+	beq.w done
+	subi.b #9, d2
+	cmpi.b #4, d2
+done
+	rts
+	.bend  ; whitespace
 
 ; A2=attached value or null, A3=tail, A6=path destination, A4=state.
 ; D0/CCR=status. Advances A2/A3/A6; clobbers D1/D3/D4/A1.
@@ -765,7 +783,7 @@ Options
 	.long Name14
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name15
-	.word 'q', K_QUIET, 0, 0
+	.word 'q', K_FLAG, State.Quiet, 0
 	.long Name16
 	.word 'E', K_UNSUPPORTED, 0, 0
 	.long Name17
@@ -777,7 +795,7 @@ Options
 	.long Name20
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name21
-	.word 0, K_WERROR, 0, 0
+	.word 0, K_FLAG, State.WarningsAsErrors, 0
 	.long Name22
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name23
@@ -839,12 +857,14 @@ Options
 	.long Name51
 	.word 0, K_VALUE, State.CaptureDirectory, 0
 	.long Name52
-	.word 0, K_REFERENCE_MODULES, 0, 0
+	.word 0, K_FLAG, State.ReferenceModules, 0
 	.long Name53
 	.word 0, K_VALUE, State.IncrementalDirectory, 0
 	.long Name54
-	.word 0, K_REBUILD, 0, 0
+	.word 0, K_FLAG, State.Rebuild, 0
 	.long Name55
+	.word 0, K_FLAG, State.NoEnv, 0
+	.long NameNoEnv
 	.word 0, K_SYNTAX, 0, 0
 	.long NameSyntax
 	.word 0, K_ALIAS, 0, 0
@@ -910,6 +930,7 @@ Name52	.byte "capture-dir", 0
 Name53	.byte "reference-modules", 0
 Name54	.byte "incremental-dir", 0
 Name55	.byte "rebuild", 0
+NameNoEnv	.byte "no-env", 0
 NameAlias	.byte "syntax-alias", 0
 NameOptimizations	.byte "syntax-optimizations", 0
 NameSyntax	.byte "syntax", 0

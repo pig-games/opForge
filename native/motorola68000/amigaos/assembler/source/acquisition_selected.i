@@ -163,6 +163,15 @@ binary	.block
 	clr.w filedata.Frame.Reserved(a4)
 	move.l #appendData, filedata.Frame.Callback(a4)
 	move.l a5, filedata.Frame.Context(a4)
+	clr.l filedata.Frame.Spool(a4)
+	; A private module can outlive this run. Keep its bytes self-contained.
+	cmpa.l State.Settings+Request.AssetFront(a6), a5
+	bne.w ready
+	move.l State.Settings+Request.AssetBacking(a6), filedata.Frame.Directory(a4)
+	beq.w ready
+	lea State.Assets(a6), a0
+	move.l a0, filedata.Frame.Spool(a4)
+ready
 	movea.l a5, a0
 	bsr.w nameFromPlan
 	bne.w done

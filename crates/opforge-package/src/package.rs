@@ -1406,6 +1406,20 @@ pub const MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX: &str = "semv.inputs.v1:";
 /// Runs a candidate-width semantic branch program from package-owned opcode,
 /// target-expression, explicit/automatic candidate, and automatic-class data.
 pub const MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX: &str = "semv.branch.v1:";
+/// Parse the target slot shared by selector validation and both branch binders.
+/// Only a mandatory scalar check on the original expression may wrap the target.
+pub fn branch_target_value_program(source: &str) -> Result<Option<&str>, &'static str> {
+    if source == "expr0" {
+        return Ok(None);
+    }
+    source
+        .strip_prefix(MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX)
+        .and_then(|spec| spec.split_once(MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR))
+        .filter(|(program, expression)| !program.is_empty() && *expression == "expr0")
+        .map(|(program, _)| Some(program))
+        .ok_or("semantic branch requires expr0 or a required value program on expr0")
+}
+
 /// Versioned CPU-neutral composition of ordered encoding and fixup programs.
 pub const MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX: &str = "semv.sequence.v1:";
 /// Versioned CPU-neutral structural rejection. The package supplies the

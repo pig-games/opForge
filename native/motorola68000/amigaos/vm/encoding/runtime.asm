@@ -144,8 +144,7 @@ fixup
 	bsr.w runFixup
 	rts
 branch
-	bsr.w runBranch
-	rts
+	bra.w branchProgram
 encoding
 	bsr.w runEncoding
 	rts
@@ -160,8 +159,8 @@ malformed
 ; by its interpreter. A6=Context,A1/D1=program. D0=status,D1=length,A1=bytes
 ; or diagnostic; preserves D2-D7/A0/A2-A6. CCR unspecified.
 branchProgram	.block
-	bsr.w runBranch
-	rts
+	moveq #0, d0
+	bra.w layoutBranch
 	.bend  ; branchProgram
 	.include "branch_interval.i"
 	.priv
@@ -171,11 +170,14 @@ branchProgram	.block
 ; auto), and automatic class. Candidate opcode overrides, widths, suffixes, endian, position
 ; adjustment, unresolved placeholder, and reserved values remain package data.
 ; Inputs: A1/D1 = program; four scalar records in Context.Input.
-; Outputs: D0 status; D1 total output length in Context.Output.
-runBranch	.block
+; D0.W is the previous width of this exact label reference, zero without
+; history. Outputs and preservation match branchProgram, CCR unspecified.
+	.pub
+layoutBranch	.block
 	movem.l d2-d7/a0/a2-a6, -(sp)
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_BRANCH
 	lea -72(sp), sp
+	move.w d0, 62(sp)
 	clr.w 60(sp)  ; package allows provisional projection during sizing
 	clr.l 64(sp)  ; fallback candidate, if allowed by the automatic class
 	movea.l a1, a0
@@ -249,17 +251,25 @@ branchUnresolvedReady
 	moveq #0, d7
 	move.b (a0)+, d7
 	btst #BRANCH_PROJECT_PROVISIONAL_BIT, d7
-	beq.w branchCount
+	beq.w noHistory
 	bclr #BRANCH_PROJECT_PROVISIONAL_BIT, d7
-	cmpi.w #1, Context.Pass(a6)
-	bne.w branchCount
 	cmpi.l #REQUEST_AUTO, 20(sp)
+	bne.w noHistory
+	move.l 16(sp), d0
+	cmp.l 24(sp), d0
+	bhi.w checkPass
+	clr.w 62(sp)
+checkPass
+	cmpi.w #1, Context.Pass(a6)
 	bne.w branchCount
 	move.w #1, 60(sp)
 	clr.w 34(sp)
 	tst.b Context.TargetEpochUnstable(a6)
 	beq.w branchCount
 	move.w #1, 34(sp)
+	bra.w branchCount
+noHistory
+	clr.w 62(sp)
 branchCount
 	tst.w d7
 	beq.w branchFail
@@ -293,6 +303,9 @@ branchWidthReady
 	move.b (a0)+, d6
 	cmpi.w #1, d6
 	bhi.w branchFail
+	move.l d4, d6
+	add.l d5, d6
+	addq.l #1, d6  ; opcode, suffix, and displacement
 	bsr.w readU32
 	bne.w branchFail
 	move.l d0, 44(sp)
@@ -358,6 +371,14 @@ branchProjectCandidateValue
 	bvs.w branchProjectionOverflow
 	move.l 16(sp), d3
 	sub.l d0, d3
+	bvs.w branchProjectionOverflow
+	tst.w 62(sp)
+	beq.w branchValidateCandidateValue
+	; A forward label moves with the candidate's own width. Test all
+	; ranges and reserved values against that projected displacement.
+	sub.w 62(sp), d6
+	ext.l d6
+	add.l d6, d3
 	bvs.w branchProjectionOverflow
 branchValidateCandidateValue
 	move.l d3, 52(sp)
@@ -557,7 +578,8 @@ branchReturn
 	.TELEMETRY_SERVICE_LEAVE
 	movem.l (sp)+, d2-d7/a0/a2-a6
 	rts
-	.bend  ; runBranch
+	.bend  ; layoutBranch
+	.priv
 ; Inputs: D0 signed value, D2.W width (1/2/4). Output D0=0 fits, 1 fails.
 fitsSignedWidth	.block
 	cmpi.w #1, d2

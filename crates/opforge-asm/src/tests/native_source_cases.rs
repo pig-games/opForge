@@ -289,10 +289,14 @@ pub(super) fn run_declared(root: &Path, image: &[u8], cases: &[Case]) {
 }
 
 fn check_object(case: &Case, flag: Option<&str>) -> Option<Vec<u8>> {
+    check_artifact(case, flag, &[])
+}
+
+fn check_artifact(case: &Case, flag: Option<&str>, args: &[&str]) -> Option<Vec<u8>> {
     let dir = scratch();
     write_tree(&dir.0, &case.files);
     let result =
-        super::native_iterable_loops::artifact_oracle(&dir.0, &case.files[0].1, &[], &[], flag);
+        super::native_iterable_loops::artifact_oracle(&dir.0, &case.files[0].1, &[], args, flag);
     assert_eq!(
         result.as_ref().ok(),
         case.expected.as_ref(),
@@ -300,6 +304,40 @@ fn check_object(case: &Case, flag: Option<&str>) -> Option<Vec<u8>> {
         case.name
     );
     result.ok()
+}
+
+pub(super) fn hunk_oracle(case: &Case) -> Option<Vec<u8>> {
+    check_object(case, Some("--hunk"))
+}
+
+pub(super) fn speed_hunk_oracle(case: &Case) -> Option<Vec<u8>> {
+    check_artifact(
+        case,
+        Some("--hunk"),
+        &["--cpu", "68080", "--syntax-optimizations", "vasm-speed"],
+    )
+}
+
+pub(super) fn run_speed_hunks(root: &Path, image: &[u8], cases: &[Case]) {
+    run_with_inputs(root, image, cases, SourceInputs {
+        command: "Work:entry.asm --hunk Work:out.bin --capture-dir Work:scratch --cpu 68080 --syntax-optimizations vasm-speed",
+        object: Some(speed_hunk_oracle),
+        ..SourceInputs::plain(32)
+    });
+}
+
+pub(super) fn run_hunks(root: &Path, image: &[u8], cases: &[Case]) {
+    run_with_inputs(
+        root,
+        image,
+        cases,
+        SourceInputs {
+            command: "Work:entry.asm --hunk Work:out.bin --capture-dir Work:scratch",
+            object: Some(hunk_oracle),
+            source_rejections: true,
+            ..SourceInputs::plain(32)
+        },
+    );
 }
 
 pub(super) fn run_objects(root: &Path, image: &[u8], cases: &[Case]) {

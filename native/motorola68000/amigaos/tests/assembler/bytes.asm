@@ -79,6 +79,29 @@ cases	.block
 	bne.w bad
 	cmpi.l #source.BINARY_BYTES_HEADER_BYTES+5, d2
 	bne.w bad
+	lea Extent, a0
+	lea ExtentEnd, a1
+	jsr payloads.binary
+	bne.w bad
+	cmpi.l #8193, d1
+	bne.w bad
+	cmpi.l #source.BINARY_EXTENT_BYTES, d2
+	bne.w bad
+	subq.l #1, a1
+	jsr payloads.binary
+	beq.w bad
+	addq.l #2, a1
+	jsr payloads.binary
+	beq.w bad
+	subq.l #1, a1
+	clr.l source.BinaryExtent.Size(a0)
+	jsr payloads.binary
+	beq.w bad
+	move.l #$7fffffff, source.BinaryExtent.Size(a0)
+	jsr payloads.binary
+	beq.w bad
+	or.l d1, d2
+	bne.w bad
 	lea Short, a0
 	lea ShortEnd, a1
 	jsr payloads.binary
@@ -154,6 +177,9 @@ Raw
 	.byte 0, $ff, $ff, 0, 6
 RawEnd
 RecordEnd
+Extent	.byte source.TOKEN_BINARY_BYTES, 0
+	.long 4096, 8193
+ExtentEnd
 Short	.byte source.TOKEN_BINARY_BYTES
 ShortEnd
 Long	.byte source.TOKEN_BINARY_BYTES, 255, 0

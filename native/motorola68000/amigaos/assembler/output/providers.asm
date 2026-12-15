@@ -43,11 +43,14 @@ FormatWords
 plan	.block
 	cmpi.w #source.HUNK_OBJECT_FORMAT, d0
 	bne.w other
-	cmpi.l #2, d4  ; format and sections only
+	moveq #1, d0  ; format, optionally sections
+	btst #2, d3
+	beq.w objectKeys
+	addq.l #1, d0
+objectKeys
+	cmp.l d4, d0
 	bne.w bad
-	btst #2, d3  ; sections
-	beq.w bad
-	move.w d0, d1
+	move.w #source.HUNK_OBJECT_FORMAT, d1
 	moveq #HUNK, d0
 	bra.w ready
 other

@@ -543,8 +543,7 @@ fn unit_sections_fs_uae() {
     native_source_cases::run_declared(&root, &image, &section_cases());
 }
 
-#[test]
-fn desktop_implicit_hunk_statement_sections_in_source_order() {
+fn implicit_order() -> Case {
     // Pinned vasm -Fhunkexe: reopening DATA appends, BSS has no payload.
     let source = r#".syntax mot
 .cpu 68020
@@ -566,11 +565,10 @@ fn desktop_implicit_hunk_statement_sections_in_source_order() {
     .into_iter()
     .flat_map(u32::to_be_bytes)
     .collect();
-    desktop_executable_oracle(source, expected);
+    probe("implicit-order", source, Some(expected))
 }
 
-#[test]
-fn desktop_implicit_hunk_reopened_sections_relocate_to_declaration_indices() {
+fn implicit_relocations() -> Case {
     // Same fields/addends as pinned vasm; vasm uses compact RELOC32SHORT.
     let source = r#".syntax mot
 .cpu 68020
@@ -594,23 +592,200 @@ start: rts
     .into_iter()
     .flat_map(u32::to_be_bytes)
     .collect();
-    desktop_executable_oracle(source, expected);
+    probe("implicit-relocations", source, Some(expected))
 }
 
-fn desktop_executable_oracle(source: &str, expected: Vec<u8>) {
-    let dir = super::native_iterable_loops::scratch();
-    std::fs::write(
-        dir.0.join("mot.i"),
-        include_str!("../../../../support/compat/mot.i"),
+fn implicit_cli_cases() -> Vec<Case> {
+    let mut cases = vec![implicit_order(), implicit_relocations()];
+    for case in &mut cases {
+        case.name.push_str("-cli");
+        let body = &mut case.files[0].1;
+        *body = body
+            .strip_suffix(".output \"out.bin\",format=hunk\n")
+            .unwrap()
+            .into();
+    }
+    cases
+}
+
+fn implicit_unit() -> Case {
+    let source = r#".syntax mot
+.cpu 68020
+entry: dc.l payload
+ SECTION gfx,DATA_C
+payload: dc.l entry+2
+"#;
+    let expected = [
+        999u32, 2, 0x6f75742e, 0x62696e00, 1000, 1, 0x434f4445, 1001, 1, 0, 1004, 1, 1, 0, 0, 1010,
+        1000, 1, 0x67667800, 0x400003ea, 1, 2, 1004, 1, 0, 0, 0, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    probe("implicit-unit", source, Some(expected))
+}
+
+fn implicit_capacity() -> Case {
+    // All 32 slots in use. The implicit slot is first on disk, the last
+    // declared DATA slot has emitted index 31. Check both directions.
+    let mut source = String::from(".syntax mot\n.cpu 68020\nfirst: dc.l last\n");
+    let mut words = vec![1011u32, 0, 32, 0, 31, 1];
+    words.extend([0x80000001; 31]);
+    words.extend([1001, 1, 0, 1004, 1, 31, 0, 0, 1010]);
+    for part in 1..31 {
+        source.push_str(&format!(" SECTION part{part},DATA_F\n dc.l {part}\n"));
+        words.extend([1002, 1, part, 1010]);
+    }
+    source.push_str(" SECTION tail,DATA_F\nlast: dc.l first\n.output \"out.bin\",format=hunk\n");
+    words.extend([1002, 1, 0, 1004, 1, 0, 0, 0, 1010]);
+    probe(
+        "implicit-capacity",
+        &source,
+        Some(words.into_iter().flat_map(u32::to_be_bytes).collect()),
     )
-    .unwrap();
-    let actual = super::native_iterable_loops::artifact_oracle(
-        &dir.0,
-        source,
-        &[],
-        &["--cpu", "68020"],
-        None,
-    )
-    .expect("Desktop Hunk executable");
-    assert_eq!(actual, expected);
+}
+
+fn implicit_declared_cases() -> Vec<Case> {
+    let mut unit = implicit_unit();
+    unit.name.push_str("-declared");
+    unit.files[0]
+        .1
+        .push_str(".output \"out.bin\",format=hunk-object\n");
+    let early = probe(
+        "implicit-early",
+        ".syntax mot\n.cpu 68020\n.output \"out.bin\",format=hunk\n SECTION text,CODE_C\n rts\n",
+        Some(
+            [1011u32, 0, 1, 0, 0, 0x40000001, 1001, 1, 0x4e750000, 1010]
+                .into_iter()
+                .flat_map(u32::to_be_bytes)
+                .collect(),
+        ),
+    );
+    vec![
+        implicit_order(),
+        implicit_relocations(),
+        early,
+        unit,
+        implicit_capacity(),
+    ]
+}
+
+#[test]
+fn desktop_implicit_hunk_statement_sections_in_source_order() {
+    native_source_cases::declared_oracle(&implicit_order());
+}
+
+#[test]
+fn desktop_implicit_hunk_reopened_sections_relocate_to_declaration_indices() {
+    native_source_cases::declared_oracle(&implicit_relocations());
+}
+
+#[test]
+fn desktop_implicit_hunk_cli_and_unit() {
+    for case in implicit_cli_cases() {
+        native_source_cases::hunk_oracle(&case);
+    }
+    native_source_cases::object_oracle(&implicit_unit());
+    for case in implicit_declared_cases().iter().skip(2) {
+        native_source_cases::declared_oracle(case);
+    }
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn implicit_hunk_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_declared(&root, &image, &implicit_declared_cases());
+    native_source_cases::run_hunks(&root, &image, &implicit_cli_cases());
+    native_source_cases::run_objects(&root, &image, &[implicit_unit()]);
+}
+
+fn disk_hunk() -> Case {
+    // The small tail is emitted before gfx reopens. Its file offset is
+    // above the entire 8 MiB guest memory budget, so pass two must seek back across resident-page eviction.
+    let source = r#".syntax mot
+.cpu 68020
+entry: dc.l payload
+ SECTION gfx,DATA_F
+ dc.l $f00d
+ SECTION tail,DATA_C
+ dc.l entry+2
+ SECTION gfx,DATA_F
+payload: incbin "large.bin"
+ incbin "end.bin"
+ .align 8
+"#;
+    let asset: String = (0..8 * 1024 * 1024 + 1)
+        .map(|index| char::from((index % 127) as u8))
+        .collect();
+    let mut expected = [
+        1011u32, 0, 3, 0, 2, 1, 0x80200002, 0x40000001, 1001, 1, 4, 1004, 1, 1, 0, 0, 1010, 1002,
+        0x200002, 0xf00d,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect::<Vec<_>>();
+    expected.extend_from_slice(asset.as_bytes());
+    expected.extend_from_slice(b"OK\0");
+    expected.extend(
+        [1010u32, 1002, 1, 2, 1004, 1, 0, 0, 0, 1010]
+            .into_iter()
+            .flat_map(u32::to_be_bytes),
+    );
+    let mut case = probe("disk-hunk", source, Some(expected));
+    case.files.push(("large.bin", asset));
+    case.files.push(("end.bin", "OK".into()));
+    case
+}
+
+#[test]
+fn desktop_disk_hunk() {
+    native_source_cases::hunk_oracle(&disk_hunk());
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn disk_hunk_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_hunks(&root, &image, &[disk_hunk()]);
+}
+
+fn position_hunk() -> Case {
+    // The source is in CODE. Only the two references to saved in DATA
+    // need load-time relocation, at offsets 8 and 22 in CODE.
+    let source = r#".syntax mot
+.cpu 68080
+ move.l value,a0
+ move.w value,saved
+ move.l value,$DFF1EC
+ lea saved,a1
+ rts
+value:
+ dc.l $aabbccdd
+ SECTION data,DATA
+saved:
+ dc.l 0
+"#;
+    let expected = [
+        1011u32, 0, 2, 0, 1, 8, 1, 1001, 8, 0x207a001a, 0x33fa0016, 0, 0x23fa000e, 0x00dff1ec,
+        0x43f90000, 0x00004e75, 0xaabbccdd, 1004, 2, 1, 8, 22, 0, 1010, 1002, 1, 0, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    let mut case = probe("position", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+#[test]
+fn desktop_position_hunk() {
+    native_source_cases::speed_hunk_oracle(&position_hunk()).unwrap();
+}
+
+#[test]
+#[ignore = "requires FS-UAE"]
+fn position_hunk_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    native_source_cases::run_speed_hunks(&root, &image, &[position_hunk()]);
 }

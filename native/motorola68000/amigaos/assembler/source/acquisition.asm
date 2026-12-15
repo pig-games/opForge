@@ -57,6 +57,8 @@ Roots	.long ?  ; borrowed RootCount consecutive PATH_BYTES rows
 RootCount	.long ?
 OriginSeed	.long ?  ; reserve candidate root IDs; dynamic IDs start above it
 Backing	.long ?  ; optional existing capture backing directory
+AssetBacking	.long ?  ; optional directory for the root's private binary spool
+AssetFront	.long ?  ; only this root frontend may publish run-local extents
 CaptureBudget	.long ?
 RetireChildren	.long ?  ; ownership policy, only after successful replay/reader ack
 Acquired	.long ?  ; A0=journal context,A1=bounded path,D1=owner; no result/retention
@@ -169,6 +171,7 @@ Author	.res PATH_BYTES  ; immutable definition path used during relative resolut
 Result	.res RESULT_BYTES
 AutoImported	.long ?  ; selection mask shared by the module and its static includes
 ProfileWork	.res memory.Block.Used+4
+Assets	.res filedata.SPOOL_BYTES  ; owned through final output, beyond reader retirement
 Configured	.long ?
 	.endstruct
 STATE_BYTES = State.Configured+4
@@ -610,6 +613,8 @@ retireReaders	.block
 	clr.l State.SelectionName(a0)
 	clr.l State.SelectionBytes(a0)
 	clr.l State.Lookup+Lookup.Name(a0)
+	clr.l State.Settings+Request.AssetFront(a0)
+	clr.l State.Settings+Request.AssetBacking(a0)
 	lea State.ResolveRequest(a0), a1
 	move.w #paths.REQUEST_BYTES-1, d1
 resolver
@@ -626,6 +631,16 @@ done
 	rts
 	.bend  ; retireReaders
 
+; A0=State, A1=buffer, D1=absolute offset, D2=positive byte count.
+; D0/CCR=status; preserve others. Valid after retireReaders until finish.
+readAsset	.block
+	move.l a0, -(sp)
+	lea State.Assets(a0), a0
+	jsr filedata.read
+	movea.l (sp)+, a0
+	rts
+	.bend  ; readAsset
+
 ; A0=State. Close all owned source/asset handles, release buffers/paths/captures,
 ; then clear retained text and borrowed request views. All registers and original
 ; CCR/status preserved. Safe after partial configure/read and repeated calls.
@@ -634,6 +649,8 @@ finish	.block
 	movem.l d0-d7/a0-a6, -(sp)
 	movea.l a0, a6
 	bsr.w closeReaders
+	lea State.Assets(a6), a0
+	jsr filedata.finish
 	lea State.Captures(a6), a0
 	jsr captures.cleanup
 	lea State.ProfileWork(a6), a0

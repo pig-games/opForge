@@ -1,4 +1,85 @@
 ; @opforge-owner: opforge.assembler.source.acquisition
+	.pub
+; A0=actual Front, A1=its session-local Block of authorized origins,
+; D1=origin, D0=1 register or 0 query. D0/CCR=0 enabled, 1 denied.
+; Other registers kept. Reopening the same physical file may allocate
+; a fresh origin, so compare paths too. Never retain origin row pointers.
+assetSearch	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l d0, d7
+	move.l d1, d6
+	movea.l a1, a5
+	movea.l frontend.Frame.SourceContext(a0), a0
+	cmpa.l #0, a0
+	beq.w denied
+	movea.l replay.State.Context(a0), a6
+	movea.l a6, a0
+	bsr.w origin
+	bne.w denied
+	movea.l a1, a4
+	movea.l memory.Block.Pointer(a5), a3
+	move.l memory.Block.Used(a5), d5
+next
+	tst.l d5
+	beq.w absent
+	move.l (a3)+, d1
+	cmp.l d6, d1
+	beq.w found
+	movea.l a6, a0
+	bsr.w origin
+	bne.w denied
+	movea.l a4, a0
+	jsr paths.same
+	beq.w found
+	subq.l #4, d5
+	bra.w next
+found
+	; A second declaration is an error, a repeated lookup is fine.
+	move.l d7, d0
+	bra.w done
+absent
+	tst.l d7
+	beq.w denied
+	; The author directory alone does not grant fallback access.
+	movea.l a4, a0
+	lea State.Author(a6), a1
+	jsr paths.parent
+	bne.w denied
+	movea.l a1, a0
+	jsr paths.normalize
+	bne.w denied
+	lea State.Resolver(a6), a0
+	movea.l State.Roots+memory.Block.Pointer(a6), a2
+	move.l State.Settings+Request.RootCount(a6), d5
+root
+	tst.l d5
+	beq.w denied
+	jsr paths.sameNormalized
+	bne.w enable
+	adda.w #PATH_BYTES, a2
+	subq.l #1, d5
+	bra.w root
+enable
+	movea.l a5, a0
+	move.l memory.Block.Used(a5), d5
+	move.l d5, d0
+	addq.l #4, d0
+	jsr memory.reserve
+	bne.w denied
+	movea.l memory.Block.Pointer(a5), a0
+	move.l d6, 0(a0, d5.l)
+	addq.l #4, memory.Block.Used(a5)
+	moveq #OK, d0
+	bra.w done
+denied
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+	.bend  ; assetSearch
+
+	.priv
 ; A6=State, State.Lookup is an explicit request. D0/CCR=0 selected and owned
 ; OpenHandle,1 missing/denied,-1 invalid. Others preserved. No source reader is
 ; entered here. Try the author directory, then configured search roots unless restricted.

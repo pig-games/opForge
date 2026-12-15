@@ -116,6 +116,7 @@ External	.word ?  ; zero internal Def/index, one private carrier
 Cursor	.long ?
 ArgBytes	.word ?
 ArgCount	.word ?  ; supplied arguments, excluding omitted defaults
+TextOnly	.word ?  ; bit per capture lacking an unquoted token representation
 ArgEnd0	.word ?
 ArgEnd1	.word ?
 ArgEnd2	.word ?
@@ -2481,6 +2482,9 @@ widePositionalParameter
 	cmpi.l #PARAM_LIMIT, d7
 	bhs.w copyToken
 substituteParameter
+	move.w CallFrame.TextOnly(a6), d0
+	btst d7, d0
+	bne.w bad
 	move.l d7, d0
 	addq.l #1, d0
 	cmp.l Def.BodyParameter(a4), d0
@@ -2526,6 +2530,8 @@ advanceArgument
 	bra.w tokens
 allArguments
 	; Recreate only the supplied list. Defaults are absent from Rust's .@.
+	tst.w CallFrame.TextOnly(a6)
+	bne.w bad
 	moveq #0, d7
 	moveq #0, d6
 allArgumentNext
@@ -3302,6 +3308,7 @@ startCall	.block
 	move.w Def.ParamCount(a0), d5
 	clr.w CallFrame.ArgBytes(a4)
 	clr.w CallFrame.ArgCount(a4)
+	clr.w CallFrame.TextOnly(a4)
 	clr.l CallFrame.BodyHandle(a4)
 	move.l State.Locals+memory.Block.Used(a6), CallFrame.LocalBase(a4)
 	clr.w TEXT_PAREN(a4)

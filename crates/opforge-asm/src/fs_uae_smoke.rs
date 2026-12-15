@@ -4382,6 +4382,9 @@ mod native_match_controls;
 mod native_member_owner_controls;
 #[path = "tests/native_mot_conditions.rs"]
 mod native_mot_conditions;
+#[path = "tests/native_invaders_project.rs"]
+mod native_invaders_project;
+#[cfg(test)]
 #[path = "tests/native_mot_operands.rs"]
 mod native_mot_operands;
 #[path = "tests/native_mot_sdk.rs"]

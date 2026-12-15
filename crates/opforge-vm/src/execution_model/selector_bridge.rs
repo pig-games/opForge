@@ -425,9 +425,27 @@ impl HierarchyExecutionModel {
             // Within one owner, later diagnostic bands are more specific.
             let mut owner_candidate_error: Option<(u16, String)> = None;
 
-            let has_wider = selectors.iter().any(|entry| {
-                entry.width_rank > 1
-                    && self.mode_exists_for_owner(entry, owner_tag, owner_id, mnemonic_id)
+            let has_wider_than = |rank| {
+                selectors.iter().any(|entry| {
+                    entry.width_rank > rank
+                        && self.mode_exists_for_owner(entry, owner_tag, owner_id, mnemonic_id)
+                })
+            };
+            let has_wider = has_wider_than(1);
+            let checked_branch = |plan: &str| {
+                plan.strip_prefix(package::MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX)
+                    .and_then(|spec| spec.split_once(package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR))
+                    .and_then(|(_, inputs)| inputs.split(',').nth(1))
+                    .is_some_and(|target| {
+                        matches!(package::branch_target_value_program(target), Ok(Some(_)))
+                    })
+            };
+            // Only checked branches with a supported higher-ranked row
+            // in this owner and operand shape can substitute for an address.
+            let branch_fallback = selectors.iter().any(|row| {
+                row.unstable_widen
+                    && checked_branch(&row.operand_plan)
+                    && has_wider_than(row.width_rank)
             });
 
             for selector in selectors {
@@ -447,7 +465,25 @@ impl HierarchyExecutionModel {
                         selectors_scanned,
                     ));
                 }
-                if unstable_expr && selector.unstable_widen && has_wider {
+                if selector.unstable_widen && branch_fallback {
+                    // Keep the widest row available during discovery.
+                    if has_wider_than(selector.width_rank) {
+                        let Some(expr @ Expr::Identifier(_, _)) = input.expr0 else {
+                            continue;
+                        };
+                        if ctx.pass() == 1
+                            || unstable_expr
+                            || ctx.expression_is_absolute_constant(expr)
+                            || !ctx.expression_supports_position_projection(expr)
+                            || ctx
+                                .absolute_relocation(expr)
+                                .map_err(RuntimeBridgeError::Resolve)?
+                                .is_none()
+                        {
+                            continue;
+                        }
+                    }
+                } else if unstable_expr && selector.unstable_widen && has_wider {
                     continue;
                 }
                 types::vm_work::event("selection.candidate_attempts", 1);

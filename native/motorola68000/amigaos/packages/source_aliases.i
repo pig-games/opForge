@@ -3,6 +3,7 @@ SHORT_EQUAL = 1
 SHORT_CARRY = 2
 RESTORE_ADDRESS = 4
 WORD_MULTIPLY = 8
+LITERAL_SPEED = 16
 
 ; A0/D0=bounded CLI spelling. D0/CCR=0 for a supported alias or preset,
 ; D1=effective alias mask. Preserve all remaining registers.
@@ -27,7 +28,7 @@ resolveMask	.block
 	movem.l (sp)+, d2-d4/a1
 	rts
 	.bend  ; resolveMask
-VASM_SPEED = SHORT_EQUAL|SHORT_CARRY|RESTORE_ADDRESS|WORD_MULTIPLY
+VASM_SPEED = SHORT_EQUAL|SHORT_CARRY|RESTORE_ADDRESS|WORD_MULTIPLY|LITERAL_SPEED
 OptimizationNames	.byte VASM_SPEED, 10, "vasm-speed", 0
 AliasNames	.byte SHORT_EQUAL, 13, "short_beq=beq"
 	.byte SHORT_CARRY, 13, "short_bcs=bcs"

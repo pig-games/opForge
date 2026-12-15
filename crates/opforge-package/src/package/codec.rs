@@ -2083,7 +2083,7 @@ fn validate_mode_selector_operand_plan(plan: &str) -> Result<(), OpcpuCodecError
         if program_id.is_empty()
             || inputs.len() != 4
             || inputs.iter().any(|input| input.is_empty())
-            || inputs[1] != "expr0"
+            || branch_target_value_program(inputs[1]).is_err()
             || (inputs[2] != "auto" && inputs[2].parse::<u8>().is_err())
             || inputs[0].parse::<u8>().is_err()
             || inputs[3].parse::<u8>().is_err()

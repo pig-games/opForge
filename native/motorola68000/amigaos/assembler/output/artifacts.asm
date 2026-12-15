@@ -58,7 +58,7 @@ Libraries	.long ?  ; optional final active linklib.State
 ArchiveBuild	.long ?  ; optional missing archive path set
 	.endstruct
 REQUEST_BYTES = Request.ArchiveBuild+4
-; Output-owned cursors/frames, path/prefix/range selection and two allocations.
+; Output-owned cursors, selections, temporary allocations and optional payload store.
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
 Options	.res REQUEST_BYTES
@@ -79,6 +79,7 @@ HunkSymbolsReady	.word ?
 SelectedHunkMode	.word ?
 HunkFrame	.res hunk.Frame.Used+4
 HunkStream	.res hunk_stream.FRAME_BYTES
+Backing	.res pages.STATE_BYTES
 HunkParts	.res hunk.MAX_SEGMENTS*hunk.SEGMENT_BYTES
 SlotToPart	.res sections.SLOT_COUNT
 PartSlots	.res hunk.MAX_SEGMENTS
@@ -171,12 +172,14 @@ write	.block
 	rts
 	.bend  ; write
 
-; Release only owned transport and adapted Hunk relocation allocations.
+; Release owned buffers and close the optional scratch file for Hunk payloads.
 ; Inputs: A0=State. Outputs: none; all registers preserved; CCR unspecified.
 ; Safe after configure/write failure and repeated calls. Borrowed views untouched.
 finish	.block
 	movem.l d0-d2/a0-a2/a6, -(sp)
 	movea.l a0, a6
+	lea State.Backing(a6), a0
+	jsr pages.cleanup
 	lea State.GeometryNames(a6), a0
 	jsr geometryNames.releaseSnapshot
 	lea State.UnitNames(a6), a0
@@ -222,6 +225,15 @@ transport	.block
 ; Execute requested artifacts after one completed assembly. The harness retains
 ; its explicit capture path; Shell invocations additionally honor source paths.
 writeAll	.block
+	lea State.Backing(a6), a0
+	tst.l pages.State.Configured(a0)
+	beq.w sourceMode
+	move.l pages.State.LogicalUsed(a0), d0
+	cmp.l pages.State.Limit(a0), d0
+	bne.w bad
+	jsr pages.seal
+	bne.w bad
+sourceMode
 	tst.l State.Options+Request.ArchiveBuild(a6)
 	bne.w writeLibraryOutput
 	tst.b State.MetadataOutput+metadata_output.Frame.ResolvedList(a6)
@@ -411,6 +423,7 @@ recordView	.block
 	.bend  ; recordView
 
 	.include "artifact_listing.i"
+	.include "artifact_backing.i"
 	.include "artifact_hunk.i"
 	.include "artifact_object.i"
 

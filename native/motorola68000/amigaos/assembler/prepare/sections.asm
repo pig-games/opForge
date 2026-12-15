@@ -45,6 +45,7 @@ RegionReferenced	.word ?
 GeometryRequests	.word ?  ; name and symbol views requested by published metadata outputs
 LookupOnly	.word ?  ; a preview may borrow existing name rows without extending them
 AutoClose	.word ?  ; active opening belongs to a switching profile
+ExplicitSection	.word ?  ; ordinary source sections require an explicit Hunk selection
 Profile	.word ?  ; selected adapter on this source record
 ActiveSlot	.word ?  ; one-based slot when Active is nonzero
 MemorySeen	.long ?  ; slot masks retained with the output geometry
@@ -98,6 +99,7 @@ begin	.block
 	clr.l UNIT_NAMES+memory.Block.Used(a0)
 	clr.w State.Active(a0)
 	clr.w State.AutoClose(a0)
+	clr.w State.ExplicitSection(a0)
 	clr.w State.Profile(a0)
 	clr.w State.MapCount(a0)
 	clr.w State.SlotCount(a0)
@@ -432,7 +434,10 @@ memoryReady
 	tst.w State.Active(a4)
 	bne.w bad
 	btst #6, d2
-	beq.w selected
+	bne.w automatic
+	move.w #1, State.ExplicitSection(a4)
+	bra.w selected
+automatic
 	tst.b PENDING_BOUNDARY(a4)
 	bne.w bad
 	move.w #1, State.AutoClose(a4)

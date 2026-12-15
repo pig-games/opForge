@@ -7,6 +7,7 @@
 	.include "../../debug/memory_telemetry.i"
 	.use opforge.packages.candidate_ranges as candidateRanges
 	.use opforge.packages.format as package
+	.use opforge.platform.memory as memory
 	.use opforge.assembler.layout.state as state
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
@@ -164,6 +165,10 @@ ProjectedTarget	.res word, 1
 ProjectedIdentity	.res long, 1
 ScalarTarget	.res word, 1
 ScalarOriginalIdentity	.res long, 1
+CheckedBranch	.res word, 1
+BranchOwner	.res long, 1
+BranchCursor	.res long, 1
+BranchWidths	.res byte, memory.Block.Used+4
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
 .ifdef OPFORGE_PREPARATION_PROGRESS
@@ -1463,6 +1468,7 @@ bad
 	.bend  ; skipToken
 
 tryRow	.block
+	clr.w CheckedBranch
 	clr.w Unresolved
 	clr.w UnstableZero
 	clr.w StabilityOperand
@@ -1625,6 +1631,19 @@ semantic
 	bsr.w project
 	tst.l d0
 	bne.w return
+	; A checked branch competing with a wider form must prove that
+	; its positional reference cancels an actual same-section address.
+	tst.w CheckedBranch
+	beq.w ordinaryWiden
+	tst.b package.Row.Unstable(a5)
+	beq.w resolvedInputs
+	bsr.w hasWiderRow
+	tst.l d0
+	beq.w resolvedInputs
+	bsr.w branchEligibility
+	bne.w bad
+	bra.w resolvedInputs
+ordinaryWiden
 	; Package metadata widens an unstable first operand independently of
 	; numeric availability. Retained forward values are not execution proof.
 	bsr.w unstableWiden
@@ -1647,6 +1666,15 @@ branchStateReady
 	move.l #Records, encoding.Context.Input(a6)
 	move.w package.Row.InputCount(a5), encoding.Context.InputCount(a6)
 	move.w #4, encoding.Context.FirstInputLen(a6)
+	tst.w CheckedBranch
+	beq.w ordinary
+	; A checked target retains the position proof, but replaying a
+	; bare fixup recipe would bypass validation of the final address.
+	bsr.w sizedBranch
+	tst.l d0
+	bne.w bad
+	bra.w recipeReady
+ordinary
 	jsr encoding.semantic
 	tst.l d0
 	bne.w bad
@@ -1700,6 +1728,33 @@ sequenceCandidate
 	bsr.w sequence
 	tst.l d0
 	bne.w return
+	; A width-selecting position fixup must cancel its source section
+	; before it can win. A cross-section reference tries the wider row.
+	tst.b package.Row.Unstable(a5)
+	beq.w ordinaryWidth
+	tst.w Selected+Result.Vm+encoding.Result.PositionProofCount
+	beq.w pendingWidth
+	; A narrow numeric field cannot account for an address, even in
+	; a flat image. Try the next candidate that retains its identity.
+	cmpi.w #encoding.POSITION_PROOF_SINGLE, Selected+Result.Vm+encoding.Result.PositionProofCount
+	bne.w bad
+	tst.w package.Context.Relocatable(a2)
+	beq.w replayWidth
+	move.w Selected+Result.Vm+encoding.Result.PositionProofTarget, d0
+	cmp.w package.Context.CurrentSection(a2), d0
+	bne.w bad
+	bra.w replayWidth
+pendingWidth
+	tst.w Unresolved
+	beq.w ordinaryWidth
+replayWidth
+	cmpi.w #1, package.Context.Pass(a2)
+	bne.w fixedWidth
+	bset #encoding.POSITION_SIZING_BIT, Selected+Result.Vm+encoding.Result.PositionDependent+1
+fixedWidth
+	moveq #0, d0
+	rts
+ordinaryWidth
 	; Sequence restored the original row and output borrow. Its temporary row
 	; rewrites never own width policy; all VM writes remain candidate-private.
 	bsr.w unstableWiden
@@ -2388,6 +2443,21 @@ valueConstraint
 	move.w package.Projection.ValueProgram(a4), d0
 	cmpi.w #MISSING_PROGRAM, d0
 	beq.w store
+	cmpi.b #RECIPE_SEMANTIC_BRANCH, package.Row.Recipe(a5)
+	bne.w ordinaryValue
+	; Keep label identity only for a check that preserved its input.
+	move.l d3, -(sp)
+	bsr.w valueProgram
+	move.l (sp)+, d1
+	tst.l d0
+	bne.w bad
+	move.w #1, CheckedBranch
+	cmp.l d1, d3
+	bne.w store
+	bsr.w scalarIdentity
+	bne.w bad
+	bra.w store
+ordinaryValue
 	bsr.w valueProgram
 	tst.l d0
 	bne.w bad
@@ -2634,6 +2704,27 @@ targetName
 	cmpi.b #expression.COMPILED_TAG, (a0)
 	bne.w targetReady
 affineIdentity
+	; Flat output erases address provenance in ordinary arithmetic. When
+	; choosing a width, retain a single label through an absolute addend
+	; just as for exact names. Only the first scalar operand drives width.
+	tst.w package.Context.Relocatable(a2)
+	bne.w ordinaryAffine
+	tst.b package.Row.Unstable(a5)
+	beq.w ordinaryAffine
+	tst.b package.Projection.Operand(a4)
+	bne.w ordinaryAffine
+	cmpi.b #PROJECTION_EXPRESSION, package.Projection.Kind(a4)
+	bne.w ordinaryAffine
+	jsr references.proveTranslation
+	cmpi.l #references.STATUS_CLEAR, d0
+	beq.w targetReady
+	cmpi.l #references.STATUS_SECTION, d0
+	bne.w bad
+	; A typed section or the current PC cannot name a flat symbol.
+	cmp.l package.Context.Count(a2), d1
+	bhs.w bad
+	bra.w bindTarget
+ordinaryAffine
 	jsr references.affineTarget
 	cmpi.l #references.STATUS_BAD, d0
 	beq.w bad
@@ -2832,6 +2923,7 @@ return
 	rts
 	.bend  ; projectionRegister
 
+	.include "branch_sizing.i"
 	.include "register_constraints.i"
 
 ; Package register-index projection, with an optional second lookup.

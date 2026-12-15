@@ -32,6 +32,8 @@ executable
 	movea.l d0, a1
 	tst.l linklib.State.Records+memory.Block.Used(a1)
 	beq.w beginExecutable
+	tst.l State.Backing+pages.State.Configured(a6)
+	bne.w bad  ; the archive linker requires direct payload pointers
 	lea State.HunkLink(a6), a0
 	lea State.HunkFrame(a6), a2
 	movea.l State.Options+Request.Relocs(a6), a3
@@ -45,6 +47,7 @@ beginExecutable
 	jsr hunk_stream.begin
 started
 	bne.w bad
+	bsr.w bindHunkBacking
 	lea State.OutputWrite(a6), a0
 	move.l State.SelectedOutputPath(a6), output_io.Frame.Path(a0)
 	clr.l output_io.Frame.PrefixBytes(a0)
@@ -116,7 +119,18 @@ keepPart
 	lea State.PartSlots(a6), a1
 	move.b d4, 0(a1, d7.w)
 	move.w d1, hunk.Part.Kind(a4)
+	; Executables carry memory flags in the size table, units in the type.
 	clr.w hunk.Part.Reserved(a4)
+	move.l State.ChipSlots(a6), d0
+	btst d4, d0
+	beq.w fast
+	move.w #$4000, hunk.Part.Reserved(a4)
+fast
+	move.l State.FastSlots(a6), d0
+	btst d4, d0
+	beq.w payload
+	move.w #$8000, hunk.Part.Reserved(a4)
+payload
 	clr.l hunk.Part.Data(a4)
 	move.l d2, hunk.Part.Used(a4)
 	move.l sections.SectionSlot.Allocation(a2), hunk.Part.Size(a4)
@@ -130,6 +144,13 @@ keepPart
 	bcs.w badSelect
 	cmp.l d5, d0
 	bhi.w badSelect
+	tst.l State.Backing+pages.State.Configured(a6)
+	beq.w resident
+	; The reader borrows this immutable start offset through the last chunk.
+	pea sections.SectionSlot.Start(a2)
+	move.l (sp)+, hunk.Part.Data(a4)
+	bra.w partReady
+resident
 	move.l memory.Block.Pointer(a0), d0
 	add.l sections.SectionSlot.Start(a2), d0
 	bcs.w badSelect
@@ -405,13 +426,12 @@ done
 ; D0/CCR=status; other registers preserved.
 collectLibraryIndex	.block
 	movem.l d1-d7/a0-a5, -(sp)
-	lea -hunk.MAX_SEGMENTS*8(sp), sp
 	clr.l State.HunkLibraryRows+memory.Block.Used(a6)
 	clr.l State.HunkLibraryIndex+memory.Block.Used(a6)
 	moveq #1, d0
 	bsr.w appendHunkSymbols
 	bne.w done
-	movea.l sp, a4
+	lea State.PartNames(a6), a4
 	lea State.PartSlots(a6), a5
 	move.l State.HunkFrame+hunk.Frame.Count(a6), d7
 	beq.w bad
@@ -449,7 +469,7 @@ extent
 	lea State.HunkLibraryIndex(a6), a0
 	lea State.HunkFrame(a6), a1
 	lea State.HunkLibraryRows(a6), a2
-	movea.l sp, a3
+	lea State.PartNames(a6), a3
 	moveq #0, d2
 	cmpi.w #source.HUNK_LIBRARY_SECTIONS, State.SelectedHunkMode(a6)
 	bne.w indexMode
@@ -461,7 +481,6 @@ indexMode
 bad
 	moveq #1, d0
 done
-	lea hunk.MAX_SEGMENTS*8(sp), sp
 	movem.l (sp)+, d1-d7/a0-a5
 	tst.l d0
 	rts

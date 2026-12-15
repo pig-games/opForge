@@ -72,6 +72,20 @@ destination
 	bsr.w copyUntil
 	bne.w done
 	move.l a2, Insn.Pending(a6)
+	bsr.w writeLong
+	bne.w done
+	lea BitsField(pc), a0
+	moveq #5, d0
+	bra.w insnCopy
+done
+	rts
+	.bend  ; singleOperand
+BitsField	.byte ".bits"
+	.align 2
+
+; D2=32-bit value. Emit the full unsigned spelling. D0/CCR=status,
+; D1/A0 scratch. Shared with the checked speed statement captures.
+writeLong	.block
 	move.l a4, d1
 	sub.l a5, d1
 	cmpi.l #9, d1
@@ -86,14 +100,9 @@ emit
 	move.b 0(a0, d0.l), (a5)+
 	subq.l #4, d1
 	bpl.w emit
-	lea BitsField(pc), a0
-	moveq #5, d0
-	bra.w insnCopy
-done
+	moveq #0, d0
 	rts
-	.bend  ; singleOperand
-BitsField	.byte ".bits"
-	.align 2
+	.bend  ; writeLong
 
 ; Exact D5/D7 (unsigned, at most nine digits) and sign bit D2.
 ; Return normal binary32 or signed zero in D2. D0/D3-D7 scratch.

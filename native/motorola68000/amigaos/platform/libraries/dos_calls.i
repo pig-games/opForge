@@ -265,6 +265,29 @@ getArgStr	.segment base=default
 	jsr amigaos.dos.GET_ARG_STR(a6)
 	.endsegment
 
+; D0=variable length (V36) or bytes copied (V37+), -1 on failure.
+; Inputs: D1=name, D2=buffer, D3=length, D4=flags.
+getVar	.segment name=d1, buffer=d2, length=d3, flags=d4, base=default
+	.if ".{name}" != "d1"
+	move.l .name, d1
+	.endif
+	.if ".{buffer}" != "d2"
+	move.l .buffer, d2
+	.endif
+	.if ".{length}" != "d3"
+	move.l .length, d3
+	.endif
+	.if ".{flags}" != "d4"
+	move.l .flags, d4
+	.endif
+	.if ".{base}" == "default"
+	movea.l amigaos.dos.BaseSlot, a6
+	.elseif ".{base}" != "a6"
+	movea.l .base, a6
+	.endif
+	jsr amigaos.dos.GET_VAR(a6)
+	.endsegment
+
 ; D0=success boolean; writes at most length bytes to buffer (V36+).
 ; Inputs: D1=lock, D2=buffer, D3=length.
 nameFromLock	.segment lock=d1, buffer=d2, length=d3, base=default

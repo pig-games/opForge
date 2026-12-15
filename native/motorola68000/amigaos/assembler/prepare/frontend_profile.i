@@ -1,4 +1,64 @@
 ; @opforge-owner: opforge.assembler.prepare.frontend
+; Only semantic replay may enable search, never capture, preview or
+; template definition. D0/CCR=0 ordinary, 1 consumed, -1 rejected.
+profileSearch	.block
+	movem.l d1/a0-a1, -(sp)
+	tst.l d1
+	beq.w ordinary
+	cmpi.w #tokens.KIND_IDENTIFIER, TOKENS+writer.Token.Kind(a6)
+	bne.w ordinary
+	cmpi.l #1, TOKENS+writer.Token.Start(a6)
+	beq.w ordinary
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	tst.w templates.State.Open(a0)
+	bne.w ordinary
+	movea.l CAPTURE_RECORD(a6), a1
+	jsr capture.spellingView
+	tst.l d1
+	bne.w ordinary
+	movea.l a6, a1
+	adda.l #CONDITION_STATE, a1
+	move.w conditionals.State.Active(a1), d1
+	movea.l Frame.Package(a5), a1
+	jsr translation.searchDirective
+	cmpi.l #1, d0
+	bne.w done
+	move.l Frame.Origin(a5), d1
+	bsr.w assetSearch
+	bne.w bad
+	moveq #1, d0
+	bra.w done
+bad
+	moveq #-1, d0
+	bra.w done
+ordinary
+	moveq #0, d0
+done
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; profileSearch
+
+; D0=1 register or 0 query, D1=physical origin, A5/A6=front/scratch.
+; D0/CCR=0 authorized, 1 rejected or absent. Preserve all other registers.
+assetSearch	.block
+	movem.l a0-a2, -(sp)
+	movea.l Frame.AssetSearch(a5), a2
+	cmpa.l #0, a2
+	beq.w missing
+	movea.l a5, a0
+	lea PROFILE_SEARCH(a6), a1
+	jsr (a2)
+	bra.w done
+missing
+	moveq #1, d0
+done
+	movem.l (sp)+, a0-a2
+	tst.l d0
+	rts
+	.bend  ; assetSearch
+
 ; Select an already-defined profile template before ordinary statement
 ; dispatch. Work only on the private replay rows. Never intern a failed
 ; candidate, replay a skipped declaration, or modify the capture record.

@@ -54,6 +54,8 @@ tail
 	beq.w version
 	tst.l d0
 	bne.w badArguments
+	bsr.w syntaxDefault
+	bne.w badEnvironment
 	; Preserve whether the CLI requested a derived output name before the
 	; resolver fills State.Output from the input basename.
 	tst.w args.State.OutputKind(a1)
@@ -177,6 +179,9 @@ information
 badArguments
 	move.l #ArgumentError, d1
 	bra.w error
+badEnvironment
+	move.l #EnvironmentError, d1
+	bra.w error
 badInput
 	move.l #InputError, d1
 	bra.w error
@@ -198,6 +203,47 @@ done
 	rts
 	.bend  ; start
 	.priv
+; A1=parsed args.State, A6=DOS. Apply the default before preamble selection,
+; so the same effective syntax also reaches the engine and its cache keys.
+; D0/CCR=0 success, other registers preserved. Reuses the parsed token area.
+syntaxDefault	.block
+	movem.l d1-d4/a0-a3/a6, -(sp)
+	tst.w args.State.NoEnv(a1)
+	bne.w absent
+	tst.w args.State.SyntaxSet(a1)
+	bne.w absent
+	movea.l a1, a2
+	; A Shell may have local variables without any ENV: assignment.
+	; Suppress volume requests only for this lookup, then restore the process.
+	.exec.findTask name=#0
+	movea.l d0, a3
+	movea.l DosBase, a6
+	move.l dos.PROCESS_WINDOW_PTR(a3), -(sp)
+	move.l #-1, dos.PROCESS_WINDOW_PTR(a3)
+	lea args.State.Token(a2), a0
+	.dos.getVar name=#SyntaxVariable, buffer=a0, length=#args.TOKEN_BYTES, flags=#dos.GVF_BINARY_VAR
+	move.l (sp)+, dos.PROCESS_WINDOW_PTR(a3)
+	tst.l d0
+	bmi.w missing
+	movea.l a2, a1
+	jsr args.environmentSyntax
+	bra.w done
+missing
+	.dos.ioErr
+	cmpi.l #dos.OBJECT_NOT_FOUND, d0
+	beq.w absent
+	cmpi.l #dos.DEVICE_NOT_MOUNTED, d0
+	beq.w absent
+	moveq #1, d0
+	bra.w done
+absent
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d4/a0-a3/a6
+	tst.l d0
+	rts
+	.bend  ; syntaxDefault
+
 closeDos	.block
 	.exec.closeLibrary library=DosBase
 	rts
@@ -211,6 +257,7 @@ DosName
 	.dos.libraryName
 EmptyArgs	.byte 0
 DefaultRoot	.byte "PROGDIR:cpu-support", 0
+SyntaxVariable	.byte "OPFORGE_SYNTAX", 0
 UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -i, --infile FILE     Input (directory selects main.s or main.asm)", 10
 	.byte "      --cpu CPU         Optional initial target; otherwise root .cpu or default", 10
@@ -230,7 +277,8 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -D, --define NAME[=VALUE] Preprocessor definition (repeatable)", 10
 	.byte "  -P, --package-path DIR Package directory", 10
 	.byte "  -d, --dialect NAME    Package dialect", 10
-	.byte "      --syntax NAME     Default source notation (overridden by .syntax)", 10
+	.byte "      --syntax NAME     Override OPFORGE_SYNTAX (file .syntax wins)", 10
+	.byte "      --no-env          Ignore environment defaults", 10
 	.byte "      --syntax-alias A=B  Enable one source profile alias (repeatable)", 10
 	.byte "      --syntax-optimizations NAME  Select a preset instead of aliases", 10
 	.byte "  -q, --quiet          Suppress module progress and build summaries", 10
@@ -242,6 +290,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
 VersionText	.byte "opForge native 1.0.0-beta.1 | BS54", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
+EnvironmentError	.byte "opforge: invalid or unreadable OPFORGE_SYNTAX value", 10, 0
 InputError	.byte "opforge: invalid input; expected .s or .asm file or directory with exactly one main.s or main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0
 .ifdef OPFORGE_LINK_OPFORGE_LIBRARY

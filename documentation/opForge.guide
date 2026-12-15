@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 2d0975415130952653ab60c2f7c30045d81efd9b0bac06fc7ecc84b9e5035c14
+@remark Markdown SHA-256 0eda43433c4e4534f3d970b7059c209163f684f6798f1671461f78be57378da8
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4302,7 +4302,7 @@ limits and example
 (motorola-source-migration.md#standalone-code-objects-on-amigaos).
 
 For explicit sections on AmigaOS, omit --hunk-object and use one .output
-"unit.o", format=hunk-object, sections=code,data,bss with up to 16
+"unit.o", format=hunk-object, sections=code,data,bss with up to 32
 concrete sections in output order. Only format and sections are supported
 on this declaration. Close each dotted .section with .endsection. Specify
 memory=any, memory=chip or memory=fast at most once per .section. Use .res
@@ -4717,16 +4717,18 @@ Other options:
   mode flag).
 - --syntax mot|opforge sets the build default for source notation. A
   file's @{".syntax header" link syntax-experimental} takes priority, followed by this option,
-  OPFORGE_SYNTAX (Desktop only) and the built-in opforge.
+  OPFORGE_SYNTAX and the built-in opforge.
 - --syntax-optimizations vasm-speed (Desktop and AmigaOS) selects all four
   68000-family mot mappings listed below. They implement a subset of
   vasm's -opt-speed and can change instruction sizes and addresses. On
   Desktop the 68080 preset also selects range-dependent branches,
   PC-relative addresses and shorter immediate forms
-  (motorola-source-migration.md#instruction-and-sdk-helpers). Manual
-  aliases remain fixed. The preset is off by default. It leaves CPU,
-  source notation and package dialect unchanged. Repeating it or combining
-  it with --syntax-alias is an error.
+  (motorola-source-migration.md#instruction-and-sdk-helpers). AmigaOS
+  implements a tested subset of these choices
+  (motorola-source-migration.md#native-asset-and-instruction-checks).
+  Manual aliases remain fixed. The preset is off by default. It leaves
+  CPU, source notation and package dialect unchanged. Repeating it or
+  combining it with --syntax-alias is an error.
 - --syntax-alias HELPER=NAME (repeatable) selects a reviewed statement
   mapping in the active source profile. The 68000 mot choices are
   SHORT_BEQ=BEQ, SHORT_BCS=BCS, RESTORE_A=MOVEM.L and WORD_FMUL=FMUL.S
@@ -4734,11 +4736,11 @@ Other options:
   See instruction helpers
   (motorola-source-migration.md#instruction-and-sdk-helpers) for operand
   limits. The option never enables the profile by itself.
-- --no-env (PC) skips opForge configuration variables and their
-  validation. It leaves explicit options, source directives and the
-  operating system environment intact. Normally --cpu overrides
-  OPFORGE_CPU, and -D overrides matching names in comma-separated
-  OPFORGE_DEFINES.
+- --no-env skips opForge configuration variables and their validation.
+  AmigaOS reads only OPFORGE_SYNTAX. It leaves explicit options, source
+  directives and the operating system environment intact. Normally --cpu
+  overrides OPFORGE_CPU, and -D overrides matching names in
+  comma-separated OPFORGE_DEFINES.
 - --cpu <ID>: select the initial CPU before source parsing (.cpu in source
   can still override later). It uses the same case-insensitive canonical
   names and registered aliases as .cpu; for example, 6502 resolves to
@@ -5731,7 +5733,7 @@ each target group, including for mapped material. Placement order is
 independent of output order. Hunk reservation size retains the maximum
 extent seen during layout, which can exceed the final initialized payload.
 The @{b}AmigaOS@{ub} assembler supports up to 32 source section slots, 16 regions,
-16 placements and 16 segments in a Hunk image. .pack uses the same
+16 placements and 32 segments in a Hunk image. .pack uses the same
 placement rules as .place. Layout rejects when it exceeds the replay
 limit. Flat placement checks its supported alignment rules separately. On
 @{b}AmigaOS@{ub}, mapped Hunk output appends reachable imported blocks after

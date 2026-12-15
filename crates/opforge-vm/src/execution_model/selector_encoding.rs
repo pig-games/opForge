@@ -148,11 +148,12 @@ pub(super) fn selector_to_candidate(
             return Err("semantic branch operand plan is missing its input list".to_string());
         };
         let inputs = input_plan.split(',').collect::<Vec<_>>();
-        if inputs.len() != 4 || inputs[1] != "expr0" {
+        if inputs.len() != 4 {
             return Err(
                 "semantic branch operand plan requires opcode,expr0,candidate,class".to_string(),
             );
         }
+        let target_program = package::branch_target_value_program(inputs[1])?;
         let opcode = inputs[0]
             .parse::<u8>()
             .map_err(|_| "semantic branch opcode is invalid".to_string())?;
@@ -209,7 +210,15 @@ pub(super) fn selector_to_candidate(
             && expr_ctx.assembler_ctx.pass() == 1
             && package::branch_projects_provisional_target(program);
         let numeric_target = if !defer_unstable || provisional {
-            expr_ctx.eval_expr(target_expr)?
+            let value = expr_ctx.eval_expr(target_expr)?;
+            if let Some(program_id) = target_program {
+                expr_ctx
+                    .model
+                    .execute_value_program(expr_ctx.resolved, program_id, &[value])
+                    .map_err(|error| error.to_string())?
+            } else {
+                value
+            }
         } else {
             0
         };

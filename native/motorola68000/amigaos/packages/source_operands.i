@@ -55,7 +55,9 @@ alignCall	.block
 	.pub
 ; A0/D0=writable active-profile line/bytes, optional trailing CR. Normalize
 ; complete indented INCLUDE <...> to .include "..." and INCLUDE '...' to
-; INCLUDE "...". D0/CCR=status, D1=1 for angle search, else zero. Preserve others and length.
+; INCLUDE "...". Recognize INCBIN comments after a complete path,
+; including a single attached star. D0/CCR=status, D1=1 for angle search, else
+; zero. Preserve others and length.
 normalizePath	.block
 	movem.l d2-d6/a0-a5, -(sp)
 	moveq #0, d6
@@ -69,8 +71,14 @@ normalizePath	.block
 	subq.l #1, a3
 head
 	bsr.w nextWord
+	beq.w good
+	cmpi.b #':', -1(a2)
+	bne.w unlabelled
+	bsr.w nextWord
+	bra.w asset
+unlabelled
 	cmpi.l #7, d0
-	bne.w good
+	bne.w asset
 	cmpa.l a4, a0
 	beq.w good
 	movea.l a0, a4
@@ -100,6 +108,51 @@ check
 	bne.w good
 	move.b #'.', -1(a4)
 	moveq #1, d6
+	bra.w good
+asset
+	cmpi.l #6, d0
+	bne.w good
+	bsr.w find
+	lea BinaryKeyword(pc), a0
+	cmpa.l a0, a1
+	bne.w good
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w good
+	cmpi.b #34, (a2)+
+	bne.w good
+	moveq #34, d3
+	bsr.w readPath
+	bne.w good
+	movea.l a2, a1
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w good
+	cmpi.b #'*', (a2)
+	bne.w good
+	cmpa.l a1, a2
+	beq.w attached
+	movea.l a2, a5
+	addq.l #1, a2
+	cmpa.l a3, a2
+	bhs.w marker
+	cmpi.b #' ', (a2)
+	bne.w marker
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w marker
+	move.b (a2), d0
+	subi.b #'0', d0
+	cmpi.b #9, d0
+	bls.w good
+	bra.w marker
+attached
+	movea.l a2, a5
+	addq.l #1, a2
+	cmpa.l a3, a2
+	bne.w good
+marker
+	move.b #';', (a5)
 good
 	moveq #0, d0
 done
@@ -237,6 +290,34 @@ done
 	.bend  ; literal
 
 	.priv
+; D6 points at the reviewed lowercase DS.* spelling. Check the entire
+; byte count before .res expands. DCB retains its word-sized count.
+reserveCount	.block
+	movea.l d6, a0
+	moveq #1, d2
+	cmpi.b #'b', 3(a0)
+	beq.w factor
+	moveq #2, d2
+	cmpi.b #'w', 3(a0)
+	beq.w factor
+	moveq #4, d2
+factor
+	bsr.w literal
+	bne.w reject
+	tst.l d4
+	beq.w reject
+	mulu.l d4, d2
+	bvs.w reject
+	tst.l d2
+	bmi.w reject
+	cmpa.l a3, a2
+	bhs.w endOfCall
+	cmpi.b #'*', (a2)
+	bne.w endOfCall
+	addq.l #1, a2
+	bra.w factor
+	.bend  ; reserveCount
+
 repeat	.block
 	bsr.w literal
 	bne.w reject
@@ -244,8 +325,6 @@ repeat	.block
 	beq.w reject
 	cmpi.l #65535, d4
 	bhi.w reject
-	cmpi.l #10, d5
-	beq.w endOfCall
 	cmpa.l a3, a2
 	bhs.w endOfCall
 	cmpi.b #',', (a2)
@@ -265,10 +344,13 @@ wordSize
 	bra.w endOfCall
 	.bend  ; repeat
 
-; DC accepts checked expressions with plain names, literals and +/-.
+; DC accepts grouped +/- expressions, plus products and quotients for W/L.
+; D6 tracks open groups within one compact item. The shared expression
+; parser owns evaluation and precedence, including forward references.
 ; Width, final range and address parity belong to .checked and mot.i.
 values	.block
 item
+	moveq #0, d6
 	bsr.w skip
 	cmpa.l a3, a2
 	bhs.w reject
@@ -290,6 +372,12 @@ atom
 	cmpa.l a3, a2
 	bhs.w reject
 	move.b (a2), d0
+	cmpi.b #'(', d0
+	bne.w leaf
+	addq.l #1, d6
+	addq.l #1, a2
+	bra.w term
+leaf
 	cmpi.b #'$', d0
 	beq.w number
 	cmpi.b #'9', d0
@@ -299,7 +387,7 @@ atom
 name
 	addq.l #1, a2
 	cmpa.l a3, a2
-	bhs.w endOfCall
+	bhs.w separator
 	move.b (a2), d0
 	bsr.w nameChar
 	beq.w name
@@ -309,12 +397,27 @@ number
 	bne.w reject
 operator
 	cmpa.l a3, a2
-	bhs.w endOfCall
+	bhs.w separator
+	cmpi.b #')', (a2)
+	bne.w arithmetic
+	subq.l #1, d6
+	bcs.w reject
+	addq.l #1, a2
+	bra.w operator
+arithmetic
 	cmpi.b #'+', (a2)
 	beq.w term
 	cmpi.b #'-', (a2)
 	beq.w term
-	bra.w separator
+	cmpi.l #4, d5
+	beq.w separator
+	cmpi.b #'*', (a2)
+	beq.w binary
+	cmpi.b #'/', (a2)
+	bne.w separator
+binary
+	addq.l #1, a2
+	bra.w term
 quoted
 	cmpi.l #4, d5
 	bne.w reject
@@ -338,6 +441,8 @@ closeQuote
 	cmpa.l a1, a2
 	beq.w reject
 separator
+	tst.l d6
+	bne.w reject
 	cmpa.l a3, a2
 	bhs.w endOfCall
 	cmpi.b #',', (a2)

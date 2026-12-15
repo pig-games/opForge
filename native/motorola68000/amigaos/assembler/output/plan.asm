@@ -78,8 +78,11 @@ descriptor
 	cmpi.w #9, d4
 	blo.w bad
 	moveq #0, d2
-	move.b 5(a4), d2
-	beq.w bad
+	move.b source.OutputPrefix.Count(a4), d2
+	bne.w explicit
+	cmpi.b #source.LAYOUT_HUNK_OUTPUT, source.LayoutRecord.Opcode(a4)
+	bne.w bad
+explicit
 	cmpi.w #sections.SLOT_COUNT, d2
 	bhi.w bad
 	move.l d2, d0
@@ -91,6 +94,7 @@ descriptor
 	movea.l a1, a5
 	moveq #0, d5
 	move.l d2, d0
+	beq.w format
 slots
 	moveq #0, d1
 	move.w (a5)+, d1
@@ -101,6 +105,7 @@ slots
 	bset d1, d5
 	subq.w #1, d0
 	bne.w slots
+format
 	moveq #0, d1
 	move.b (a5)+, d1
 	cmpi.b #20, 4(a4)
@@ -113,6 +118,8 @@ slots
 	beq.w withSourceInfo
 	cmpi.w #source.HUNK_OBJECT_FORMAT, d1
 	beq.w withSourceInfo
+	tst.w d2
+	beq.w bad
 	cmpi.w #source.HUNK_LIBRARY_FORMAT, d1
 	beq.w withSourceInfo
 	cmpi.w #source.HUNK_LIBRARY_SECTIONS, d1

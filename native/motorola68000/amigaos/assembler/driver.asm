@@ -1076,6 +1076,26 @@ parametersSaved
 	move.w #source.HUNK_DEBUG_FULL, RequestedHunkDebug
 	bset #sectionPrepare.MAP_SYMBOLS_BIT, d0
 checkListingSymbols
+	; A missing Hunk selection keeps the original CODE context underneath
+	; switching sections. An explicit selection keeps its own order.
+	clr.l Work+assembly.Frame.OpeningHunk
+	move.l sectionPrepare.State.ChipSlots(a0), ArtifactState+artifacts.State.ChipSlots
+	move.l sectionPrepare.State.FastSlots(a0), ArtifactState+artifacts.State.FastSlots
+	tst.w sectionPrepare.State.OutputCount(a0)
+	bne.w outputPolicy
+	tst.w sectionPrepare.State.OutputSeen(a0)
+	bne.w openingHunk
+	cmpi.w #api.OUTPUT_HUNK, CliOutputKind
+	beq.w openingHunk
+	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
+	bne.w outputPolicy
+openingHunk
+	tst.w sectionPrepare.State.ExplicitSection(a0)
+	bne.w completionBad
+	cmpi.w #source.SECTION_CAPACITY, sectionPrepare.State.SlotCount(a0)
+	bhs.w completionBad
+	move.l #1, Work+assembly.Frame.OpeningHunk
+outputPolicy
 	lea sectionPrepare.UNIT_NAMES(a0), a1
 	clr.w Work+assembly.Frame.ObjectSections
 	clr.l Work+assembly.Frame.UnitNames
@@ -1086,16 +1106,12 @@ checkListingSymbols
 	bne.w completionBad
 	tst.l sectionPrepare.State.LogicalDeclared(a0)
 	bne.w completionBad
-	move.l sectionPrepare.State.ChipSlots(a0), ArtifactState+artifacts.State.ChipSlots
-	move.l sectionPrepare.State.FastSlots(a0), ArtifactState+artifacts.State.FastSlots
 	bra.w unit
 noObjectDeclaration
-	; No other native output owns the new source memory attributes.
-	move.l sectionPrepare.State.ChipSlots(a0), d1
-	or.l sectionPrepare.State.FastSlots(a0), d1
-	bne.w completionBad
 	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
 	bne.w ordinaryOutput
+	tst.l Work+assembly.Frame.OpeningHunk
+	beq.w completionBad
 	move.w #assembly.UNIT_CODE, Work+assembly.Frame.ObjectSections
 	bra.w unit
 ordinaryOutput
@@ -1358,6 +1374,7 @@ run	.block
 runtimePackage
 	move.l d0, package.Context.Package(a0)
 	lea Work, a0
+	clr.l assembly.Frame.Store(a0)
 	lea Records, a1
 	move.l memory.Block.Pointer(a1), assembly.Frame.Records(a0)
 	move.l memory.Block.Used(a1), assembly.Frame.RecordBytes(a0)
@@ -1370,6 +1387,8 @@ runtimePackage
 	move.l #ArtifactState+artifacts.State.ResolvedOutputs, assembly.Frame.OutputRecords(a0)
 	move.l #LinkLibraries, assembly.Frame.LinkLibraries(a0)
 	move.l #allocateOutput, assembly.Frame.Allocate(a0)
+	move.l #acquisition.readAsset, assembly.Frame.AssetRead(a0)
+	move.l #SourceAcquisition, assembly.Frame.AssetContext(a0)
 	move.l #appendReloc, assembly.Frame.AddReloc(a0)
 	move.l #reportWarning, assembly.Frame.Warn(a0)
 	lea Front, a1
@@ -1572,10 +1591,18 @@ done
 	.bend  ; appendEmission
 
 ; Assembly sizing-pass callback. D0=needed bytes,A0=Frame; other registers preserved.
-; The completed size needs no geometric growth slack in the live output buffer.
+; Reserve the exact resident size or attach a scratch store for large Hunk output.
+; D0/CCR=status on return.
 allocateOutput	.block
 	movem.l d1-d2/a0-a2, -(sp)
 	movea.l a0, a2
+	cmpi.l #memory.LIMIT, d0
+	bls.w resident
+	movea.l CaptureDirectory, a1
+	lea ArtifactState, a0
+	jsr artifacts.configureBacking
+	bra.w done
+resident
 	lea Output, a0
 	jsr memory.reserveExact
 	bne.w done

@@ -1572,11 +1572,21 @@ fn write_candidate(
             // target. Bind optional affine address identity alongside that scalar;
             // the branch VM owns the successful positional proof.
             if recipe == 5 && index == 1 {
-                if !matches!(projection, Projection::Expression(0)) {
-                    recipe = 6;
-                    break;
+                match projection {
+                    Projection::Expression(0) => {
+                        set_word(&mut projections, descriptor + 10, SCALAR_ADDRESS_IDENTITY);
+                    }
+                    // Replay must not bypass a mandatory check on the final address.
+                    Projection::RequiredValueProgram {
+                        source,
+                        context: None,
+                        ..
+                    } if matches!(source.as_ref(), Projection::Expression(0)) => {}
+                    _ => {
+                        recipe = 6;
+                        break;
+                    }
                 }
-                set_word(&mut projections, descriptor + 10, SCALAR_ADDRESS_IDENTITY);
             }
         }
     }

@@ -49,10 +49,11 @@ use super::{
 };
 
 mod ammx_memory;
+mod branches;
 mod brief_index;
+mod direct_fpu;
 mod immediate_alu;
 mod pc_relative;
-mod direct_fpu;
 
 pub const RECORD_AMMX_DATA_REGISTER: &str = "operand.ammx-data-register";
 pub const RECORD_AMMX_VEA: &str = "operand.ammx-vea";
@@ -402,6 +403,8 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
 pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
+    programs.push(branches::program(&owner)?);
+    programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {
         programs.push(brief_index::program(&owner, bits)?);
     }
@@ -1105,6 +1108,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
     .into_iter()
     .map(str::to_string)
     .collect::<Vec<_>>();
+    mnemonics.extend(branches::forms());
     mnemonics.extend(
         EXTENDED_SHORT_BRANCHES
             .iter()
@@ -1170,6 +1174,11 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|form| form.mnemonic.to_string()),
     );
+    for row in pc_relative::automatic() {
+        if !mnemonics.contains(&row.mnemonic) {
+            mnemonics.push(row.mnemonic);
+        }
+    }
     mnemonics
 }
 
@@ -1579,6 +1588,7 @@ pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescript
 pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     Ok(vec![
+        branches::alignment(&owner)?,
         ValueProgramDescriptor {
             owner: owner.clone(),
             id: VALUE_MOV3Q_MINUS_ONE.to_string(),
@@ -1622,8 +1632,10 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
 pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut selectors = brief_index::selectors(&owner);
+    selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());
+    selectors.extend(pc_relative::automatic());
 
     for (priority, (mnemonic, base)) in [("ADDQ.L", 0x5008_u32), ("SUBQ.L", 0x5108_u32)]
         .into_iter()

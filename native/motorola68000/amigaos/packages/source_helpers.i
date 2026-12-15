@@ -111,6 +111,20 @@ fieldEnd	.block
 	lea 0(a0, d0.l), a3
 	bsr.w nextWord
 	beq.w retain
+	; An initial star also starts a compact comment, including opaque
+	; legacy title bytes. Do not consume a location assignment.
+	cmpi.b #'*', (a0)
+	bne.w operation
+	lea 1(a0), a2
+	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w empty
+	cmpi.b #'=', (a2)
+	beq.w retain
+empty
+	moveq #0, d7
+	bra.w retain
+operation
 	cmpa.l a4, a0
 	beq.w retain
 	move.l d0, d6
@@ -159,7 +173,7 @@ retain
 	move.l d7, d0
 	movem.l (sp)+, d1-d7/a0-a4
 	rts
-Extra	.byte 1, 4, "endc", 2, 4, "bptr", 3, 6, "struct", 0
+Extra	.byte 1, 4, "even", 1, 4, "endc", 2, 4, "bptr", 3, 6, "struct", 0
 	.align 2
 	.bend  ; fieldEnd
 	.priv

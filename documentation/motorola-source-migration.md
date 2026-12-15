@@ -283,11 +283,11 @@ identify what still needs review before converting a file.
 
 Highest precedence first, the file's `.syntax mot` or `.syntax opforge` overrides
 `--syntax mot|opforge`, then `OPFORGE_SYNTAX`, then the built-in `opforge` default.
-The PC CLI validates the build default before loading files. A blank environment
+The CLI validates the build default before loading files. A blank environment
 value counts as absent. An explicit option supersedes even an invalid syntax variable.
 Use `--no-env` to skip reading and validating all CLI configuration variables.
 It leaves the OS environment, including PATH and developer instrumentation, alone.
-`--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
+On Desktop, `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
 `-D NAME=value` overrides that name in comma-separated `OPFORGE_DEFINES`, ignoring case.
 
 Allow blank lines and semicolon comments before the single optional header.
@@ -894,6 +894,11 @@ python3 tools/check_apolloinvaders.py --project "$INVADERS" --opforge target/rel
 ```
 
 The checker assembles release, debug, meter and bench into temporary files.
+For each variant, `assembly_seconds` measures wall time around each assembler
+process, including asset reads and the fresh output write. Checkout setup
+and Hunk comparison are outside that interval. Run a release build with
+`OPFORGE_PROFILE_PHASES=1` to see where Desktop spends time, then repeat
+without profiling for comparison.
 It compares section order, sizes, memory flags, padded CODE and DATA,
 BSS and every relocation including addends. Vasm writes compact relocation
 records. Desktop writes full-width records, so hashes differ even when
@@ -1625,14 +1630,52 @@ full SDK probe uses the 30 live headers selected by the vasm listing. Its
 bytes). This check and the original `ApolloTakeOver.s` object comparison
 both use the complete include graph. The linked program is not executed.
 
+### Native asset and instruction checks
+
+AmigaOS reads `OPFORGE_SYNTAX` through AmigaDOS. Pass `--no-env` to skip
+the lookup. Supply CPU and definitions explicitly on AmigaOS. The same
+`mot.i` serves both editions. Keep it beside the root source or use `-M`.
+
+For a large Hunk executable, give `--capture-dir` an existing writable
+directory on a disk with room for the input assets, the staged image and
+the final file. Avoid a RAM disk on a memory-constrained machine.
+The root assembly stores binary inputs in scratch space and replays
+their offsets and lengths. An initialized Hunk payload larger than
+1 MiB uses paged scratch storage too. Large outputs currently exclude
+listings, simultaneous flat output and archive linking. Prepared source
+records still have a 3 MiB limit.
+
+In Motorola mode a quoted directory assign such as
+`INCDIR "Drive:Project/"` enables lookup in explicit `-I` roots for that
+file. Supply the actual asset directory. Use one declaration and keep
+each requested path unambiguous. The assign itself is never executed.
+
+With `--cpu 68080 --syntax mot --syntax-optimizations vasm-speed`, the
+[operand probes](../crates/opforge-asm/src/tests/native_mot_operands.rs)
+cover short and extended branches, checked immediate choices and local
+labels. The [Hunk probes](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
+check section order, memory flags, relocation addends and a paged output
+larger than 8 MiB. The [external project test](../crates/opforge-asm/src/tests/native_invaders_project.rs)
+requires `OPFORGE_INVADERS_PROJECT` pointing to the project root and the
+FS-UAE settings in [the comparison instructions](#reproduce-the-amigaos-comparison).
+It checks the complete release executable against a fresh Desktop assembly.
+The separate START-to-DONE time measures the guest command as observed
+by the host. It excludes boot, staging and the Desktop comparison. A passing small fixture covers only that fixture.
+
 ### Remaining native profile work
 
-On AmigaOS choose one object output per assembly. Use either the flat
-CLI form or an explicit list of up to 16 concrete sections in source.
-Do not mix them or add debug options, logical mappings or `.linklib`.
-Keep the Apollo linker for external references. The 16-bit
-case is limited to the verified address-register library call. Native
-`OPFORGE_SYNTAX` and `--no-env` remain future work.
+Choose one object output per assembly. With Motorola `SECTION` switching,
+an unqualified Hunk selection keeps the opening CODE and appends concrete
+sections in declaration order. The opening CODE uses one of 32 slots.
+For an explicit selection list up to 32 concrete sections in source.
+Keep debug options, logical mappings and `.linklib` off the object path.
+Keep the Apollo linker for external references. The 16-bit case is
+limited to the verified address-register library call.
+
+Use explicit labels with colons and indent zero-argument dot-template
+calls to distinguish them from column-one local labels. AmigaOS retains
+up to 64 distinct referenced boundary spellings per global label. Keep
+CPU switches outside conditional groups when selecting speed forms.
 
 ## Reproduce the comparison
 

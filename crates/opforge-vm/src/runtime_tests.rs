@@ -9353,6 +9353,54 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
 }
 
 #[test]
+fn serialized_branch_checks_run_before_candidate_selection() {
+    let mut registry = ModuleRegistry::new();
+    register_motorola68000_family_stack(&mut registry);
+    let bytes = build_hierarchy_package_from_registry(&registry).unwrap();
+    let model = HierarchyExecutionModel::from_package_bytes(&bytes).unwrap();
+    let mut ctx = TestAssemblerContext::new();
+    ctx.addr = 0x1000;
+    let encode = |name, displacement: i32| {
+        let target = Expr::Number((0x1002 + displacement).to_string(), Span::default());
+        model.encode_instruction_from_exprs("m68080", None, name, &[target], &ctx)
+    };
+    for (displacement, expected) in [
+        (-256, &[0x67, 0x81][..]),
+        (-132, &[0x67, 0xfd][..]),
+        (-130, &[0x67, 0, 0xff, 0x7e][..]),
+        (-128, &[0x67, 0x80][..]),
+        (0, &[0x67, 0, 0, 0][..]),
+        (126, &[0x67, 0x7e][..]),
+        (128, &[0x67, 1][..]),
+        (254, &[0x67, 0x7f][..]),
+        (256, &[0x67, 0, 1, 0][..]),
+        (32768, &[0x67, 0xff, 0, 0, 0x80, 0][..]),
+    ] {
+        assert_eq!(encode("BEQ.MOTA", displacement).unwrap().unwrap(), expected);
+        if expected.len() == 2 {
+            assert_eq!(encode("BEQ.MOTS", displacement).unwrap().unwrap(), expected);
+        } else {
+            assert!(encode("BEQ.MOTS", displacement).is_err());
+        }
+    }
+    for odd in [-255, -1, 1, 127, 255, 257] {
+        assert!(encode("BEQ.MOTA", odd).is_err());
+        assert!(encode("BEQ.MOTS", odd).is_err());
+    }
+    assert_eq!(encode("BEQ", 126).unwrap().unwrap(), [0x67, 0, 0, 126]);
+    ctx.values.insert("flat".into(), 0x1004);
+    ctx.finalized.insert("flat".into(), true);
+    for (name, opcode) in [("JSR.MOTJ", 0xb9), ("JMP.MOTJ", 0xf9)] {
+        let target = Expr::Identifier("flat".into(), Span::default());
+        let encoded = model
+            .encode_instruction_from_exprs("m68080", None, name, &[target], &ctx)
+            .unwrap()
+            .unwrap();
+        assert_eq!(encoded, [0x4e, opcode, 0, 0, 0x10, 4]);
+    }
+}
+
+#[test]
 fn serialized_branch_programs_match_width_convergence_and_cross_family_oracles() {
     let span = Span {
         line: 1,

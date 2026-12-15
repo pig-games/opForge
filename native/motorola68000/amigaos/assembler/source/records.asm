@@ -23,7 +23,6 @@ SECTION_CAPACITY = values.MAX_SECTION_ID
 REGION_CAPACITY = 16
 PLACEMENT_CAPACITY = 16
 MAP_CAPACITY = 16
-HUNK_OUTPUT_CAPACITY = 16
 ; Complete prepared streams can exceed an ordinary scratch allocation. Current
 ; embedded self-builds exceed 2 MiB; bounded growth clamps at this stream ceiling.
 RECORD_LIMIT = 3*memory.LIMIT
@@ -209,6 +208,8 @@ Path	.byte ?
 	.endstruct
 EXPORT_SECTIONS_OUTPUT_PREFIX_BYTES = ExportSectionsOutput.Path
 ; Output records share a variable u16 slot vector. Tails follow that vector.
+; Zero slots for a Hunk executable or object select implicit CODE and all
+; concrete sections in declaration order.
 OutputPrefix	.struct
 Header	.res RECORD_HEADER_BYTES
 Opcode	.byte ?
@@ -274,7 +275,9 @@ Low	.long ?
 TOKEN_ITERATOR_BINDING = $84
 ; Preparation-owned nominal type declaration: BE32 retained schema offset.
 TOKEN_STRUCT_DECLARATION = $85
-; Prepared binary assets: u8 length followed by opaque bytes, never decoded text.
+; Prepared binary assets: a positive length precedes opaque inline bytes.
+; Zero selects a terminal extent in the current acquisition's scratch file.
+; Empty files publish no binary token. Extents never enter module images.
 TOKEN_BINARY_BYTES = $87
 BinaryBytesToken	.struct
 Kind	.byte ?
@@ -282,6 +285,12 @@ Length	.byte ?
 Payload	.byte ?
 	.endstruct
 BINARY_BYTES_HEADER_BYTES = BinaryBytesToken.Payload
+BinaryExtent	.struct
+Prefix	.res BINARY_BYTES_HEADER_BYTES
+Offset	.long ?
+Size	.long ?
+	.endstruct
+BINARY_EXTENT_BYTES = BinaryExtent.Size+4
 ; Instruction-only facts are opaque to expression/value and identity owners.
 TOKEN_NAME_FACTS = $88
 NameFacts	.struct

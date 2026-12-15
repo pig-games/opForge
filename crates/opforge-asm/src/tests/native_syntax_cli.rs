@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Physical-file defaults and template definition sites under explicit CLI syntax.
+//! Physical-file defaults, shell configuration and template definition sites.
 use super::native_source_cases::{self, Case};
 use super::*;
 
@@ -47,6 +47,20 @@ fn probes() -> Vec<Probe> {
             ".cpu 68020\n* banner\n DCB.B 3,$42\n EVEN\n",
             "",
             Some(&[66, 66, 66, 0]),
+        ),
+        probe(
+            "local-end",
+            "mot",
+            ".cpu 68020\nFirst\n beq.b .end\n nop\n.end\n rts\nSecond\n bra.b .use\n nop\n.use\n rts\n",
+            "",
+            Some(&[0x67, 2, 0x4e, 0x71, 0x4e, 0x75, 0x60, 2, 0x4e, 0x71, 0x4e, 0x75]),
+        ),
+        probe(
+            "local-owner",
+            "mot",
+            ".cpu 68020\nFirst\n bra.b .endif\n nop\n.endif\n .if 1\n nop\n.ENDIF\nSecond\n .if 1\n rts\n.endif\n",
+            "",
+            Some(&[0x60, 2, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x75]),
         ),
         probe(
             "opforge",
@@ -136,6 +150,105 @@ fn syntax_cli_desktop() {
 #[ignore = "requires FS-UAE"]
 fn syntax_cli_fs_uae() {
     guest(probes());
+}
+
+// Set affects this transient Amiga Shell only. Keep the same module cache for
+// explicit and environment syntax, including the switch back to native defaults.
+#[test]
+#[ignore = "requires FS-UAE"]
+fn syntax_cli_environment_fs_uae() {
+    let (root, image) = native_source_cases::profile_guest_image();
+    let bytes = warm_oracle();
+    let files = [
+        ("entry.asm", ENTRY.as_bytes()),
+        ("row.asm", ROW.as_bytes()),
+        ("plain.s", b".cpu 68020\n .byte $42\n"),
+        ("scratch/.keep", b""),
+    ]
+    .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
+        relative_path,
+        bytes,
+    });
+    let build = "Work:build/opforge --incremental-dir Work:cache --capture-dir Work:scratch";
+    let command = format!(
+        r#"--version >NIL:
+Set OPFORGE_SYNTAX " mot "
+{build} Work:entry.asm --bin Work:env.bin >Work:env.txt
+Echo $RC >Work:env.rc
+Set OPFORGE_SYNTAX invalid
+{build} Work:plain.s >Work:invalid.txt
+Echo $RC >Work:invalid.rc
+{build} Work:entry.asm --syntax mot --bin Work:explicit.bin >Work:explicit.txt
+Echo $RC >Work:explicit.rc
+{build} Work:plain.s --no-env --bin Work:plain.bin >NIL:
+Echo $RC >Work:plain.rc
+{build} --no-env --syntax mot Work:entry.asm --bin Work:both.bin >NIL:
+Echo $RC >Work:both.rc
+{build} --no-env --no-env Work:plain.s >NIL:
+Echo $RC >Work:duplicate.rc
+{build} --no-env=yes Work:plain.s >NIL:
+Echo $RC >Work:attached.rc
+Set OPFORGE_SYNTAX mot
+{build} Work:entry.asm --no-env >Work:disabled.txt
+Echo $RC >Work:disabled.rc
+Set OPFORGE_SYNTAX " "
+{build} Work:plain.s --bin Work:blank.bin >NIL:
+Echo $RC >Work:blank.rc
+Unset OPFORGE_SYNTAX
+C:Type Work:invalid.txt"#
+    );
+    let expected = [
+        ("Work/env.rc", b"0\n".as_slice()),
+        ("Work/env.bin", &bytes),
+        ("Work/disabled.rc", b"20\n"),
+        ("Work/invalid.rc", b"20\n"),
+        ("Work/explicit.rc", b"0\n"),
+        ("Work/explicit.bin", &bytes),
+        ("Work/plain.rc", b"0\n"),
+        ("Work/plain.bin", &bytes),
+        ("Work/both.rc", b"0\n"),
+        ("Work/both.bin", &bytes),
+        ("Work/duplicate.rc", b"20\n"),
+        ("Work/attached.rc", b"20\n"),
+        ("Work/blank.rc", b"0\n"),
+        ("Work/blank.bin", &bytes),
+    ]
+    .map(
+        |(relative_path, rust_oracle)| OpforgeNativeCliExpectedArtifact {
+            relative_path,
+            rust_oracle,
+        },
+    );
+    let case = OpforgeNativeCliParityCase {
+        name: "environment-syntax",
+        cpu_override: "68020",
+        extra_assembly_defines: &[],
+        source_override: Some(ENTRY.as_bytes()),
+        command_template: Some(&command),
+        package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
+        extra_guest_files: &files,
+        proof: OpforgeNativeCliProof::ExactArtifacts(&expected),
+    };
+    let FsUaeSmokeOutcome::Completed { runs } =
+        run_prebuilt_compact_cli_case_from_env(&root, &case, &image).unwrap()
+    else {
+        panic!("fresh guest required");
+    };
+    let [run] = runs.as_slice() else {
+        panic!("expected one fresh guest run");
+    };
+    assert!(run.success && run.protocol_completed);
+    assert!(run.stdout.contains("OPFORGE_SYNTAX"), "{}", run.stdout);
+    let log = |name: &str| std::str::from_utf8(&run.captured_artifacts[Path::new(name)]).unwrap();
+    assert!(log("Work/disabled.txt").contains("row.asm"));
+    assert_eq!(
+        super::native_incremental::counters(log("Work/env.txt")),
+        (0, 1)
+    );
+    assert_eq!(
+        super::native_incremental::counters(log("Work/explicit.txt")),
+        (1, 0)
+    );
 }
 
 // Only the imported object has profile-sensitive input. The root, module graph,

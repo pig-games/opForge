@@ -210,8 +210,9 @@ done
 	rts
 	.bend  ; nameFactMasks
 
-; A0=binary token,A1=bounded record end. D0/CCR=status,D1=payload bytes,
-; D2=complete token bytes. Other registers preserved; failed views publish zero.
+; A0=binary token,A1=bounded record end. D0/CCR=status,D1=logical bytes,
+; D2=complete token bytes. A terminal extent must fit signed DOS offsets.
+; Other registers preserved; failed views publish zero.
 binary	.block
 	move.l a1, d0
 	sub.l a0, d0
@@ -222,10 +223,23 @@ binary	.block
 	bne.w bad
 	moveq #0, d1
 	move.b source.BinaryBytesToken.Length(a0), d1
+	beq.w extent
 	move.l d1, d2
 	addi.l #source.BINARY_BYTES_HEADER_BYTES, d2
 	cmp.l d2, d0
 	blo.w bad
+	moveq #0, d0
+	rts
+extent
+	cmpi.l #source.BINARY_EXTENT_BYTES, d0
+	bne.w bad
+	move.l source.BinaryExtent.Size(a0), d1
+	ble.w bad
+	move.l source.BinaryExtent.Offset(a0), d0
+	bmi.w bad
+	add.l d1, d0
+	bvs.w bad
+	moveq #source.BINARY_EXTENT_BYTES, d2
 	moveq #0, d0
 	rts
 bad

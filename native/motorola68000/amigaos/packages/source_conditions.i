@@ -6,7 +6,9 @@ Condition	.struct
 Depth	.word ?
 Macro	.word ?
 Prior	.word ?
-Reserved	.word ?
+Guards	.word ?
+Cpu	.word ?
+Reserved	.word ?  ; the reader copies and clears profile state in longwords
 	.endstruct
 CONDITION_BYTES = Condition.Reserved+2
 	.priv
@@ -24,6 +26,8 @@ C_IFNC = 11
 C_EQU = 12
 C_SET = 13
 C_CPU = 14
+C_GUARD = 15
+C_CLOSE = 16
 ControlNames
 	.byte C_IF, 2, "if"
 	.byte C_EQ, 4, "ifeq"
@@ -40,7 +44,12 @@ ControlNames
 	.byte C_EQU, 3, "equ"
 	.byte C_SET, 3, "set"
 	.byte C_CPU, 4, ".cpu"
-	.byte 0
+	.byte C_GUARD, 3, ".if", C_GUARD, 6, ".ifdef", C_GUARD, 7, ".ifndef"
+	.byte C_GUARD, 4, ".for", C_GUARD, 6, ".while", C_GUARD, 6, ".macro"
+	.byte C_GUARD, 8, ".segment", C_CLOSE, 6, ".endif", C_CLOSE, 7, ".endfor"
+	.byte C_CLOSE, 9, ".endwhile", C_CLOSE, 9, ".endmacro", C_CLOSE, 5, ".endm"
+	.byte C_CLOSE, 11, ".endsegment", 0
+ApolloNames	.byte 1, 5, "68080", 1, 6, "m68080", 0
 IfText	.byte " .if ", 0
 EqText	.byte ") == 0", 0
 NeText	.byte ") != 0", 0
@@ -79,15 +88,51 @@ conditionLine	.block
 	move.l d0, d5
 	beq.w second
 	cmpi.l #C_CPU, d5
-	bne.w control
+	blo.w control
+	bne.w wrapper
 	tst.w Condition.Depth(a4)
 	bne.w bad
+	; Capture precedes CPU replay. Remember only unconditional choices
+	; in this reader. The shared frontend still validates each directive.
+	tst.w Condition.Macro(a4)
+	bne.w good
+	tst.w Condition.Guards(a4)
+	bne.w good
+	bsr.w nextWord
+	beq.w good
+	lea ApolloNames(pc), a1
+	bsr.w findByTable
+	move.w #2, Condition.Cpu(a4)
+	tst.l d0
+	beq.w good
+	move.w #1, Condition.Cpu(a4)
 	bra.w good
+wrapper
+	cmpi.l #C_CLOSE, d5
+	beq.w closeGuard
+	bra.w openGuard
 control
 	cmpa.l d6, a0
 	beq.w bad
 	cmpi.l #C_EQU, d5
 	bhs.w bad
+	cmpi.l #C_END, d5
+	beq.w closeGuard
+	cmpi.l #C_NE, d5
+	bls.w openGuard
+	cmpi.l #C_IFD, d5
+	blo.w translate
+openGuard
+	addq.w #1, Condition.Guards(a4)
+	beq.w bad
+	bra.w guardReady
+closeGuard
+	tst.w Condition.Guards(a4)
+	beq.w guardReady
+	subq.w #1, Condition.Guards(a4)
+guardReady
+	cmpi.l #C_GUARD, d5
+	bhs.w good
 	bra.w translate
 second
 	cmpa.l d6, a0
@@ -99,7 +144,7 @@ second
 	move.l d0, d5
 	beq.w good
 	cmpi.l #C_CPU, d5
-	beq.w good
+	bhs.w good
 	cmpi.l #C_EQU, d5
 	blo.w bad
 translate
@@ -255,6 +300,19 @@ done
 	.bend  ; conditionLine
 
 	.priv
+; A6=Insn. Return Z for a direct 68080 selection or the current package
+; when no unconditional .cpu has been read in this file. D0-D1/A0-A1 scratch.
+activeSpeedCpu	.block
+	movea.l Insn.State(a6), a0
+	move.w Condition.Cpu-CONDITION_BYTES(a0), d0
+	beq.w current
+	cmpi.w #1, d0
+	rts
+current
+	movea.l Insn.Package(a6), a0
+	jmp profileImport.speedCpu
+	.bend  ; activeSpeedCpu
+
 ; A0=constant, A6=bounded output cursor. Advance both.
 controlText	.block
 next

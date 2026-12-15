@@ -72,13 +72,12 @@ formatReady
 	beq.w noSelection
 	cmpi.w #source.OUTPUT_FORMAT_EXPORT_SECTIONS, d5
 	beq.w noSelection
+	cmpi.w #providers.HUNK, d5
+	beq.w selectedCount
 	tst.w d7
 	beq.w bad
+selectedCount
 	cmpi.w #source.SECTION_CAPACITY, d7
-	bhi.w bad
-	cmpi.w #2, d5
-	bne.w pathSize
-	cmpi.w #source.HUNK_OUTPUT_CAPACITY, d7
 	bhi.w bad
 	bra.w pathSize
 noSelection
@@ -161,6 +160,8 @@ selectStart
 	or.w d0, State.GeometryRequests(a4)
 	moveq #0, d6
 	moveq #0, d4
+	tst.w d7
+	beq.w hunkOrder
 selectSection
 	move.l d4, d0
 	add.l d0, d0
@@ -188,11 +189,14 @@ storeSection
 	blo.w selectSection
 	cmpi.w #2, d5
 	bne.w build
+hunkOrder
 	lea OUTPUT_SLOTS(a4), a1
 	tst.w State.OutputSeen(a4)
 	beq.w firstHunk
 	cmp.w State.OutputCount(a4), d7
 	bne.w bad
+	tst.w d7
+	beq.w build
 	moveq #0, d4
 sameOrder
 	move.l d4, d0
@@ -209,6 +213,8 @@ firstHunk
 	move.w d7, State.OutputCount(a4)
 	move.w #1, State.OutputSeen(a4)
 	move.l d6, State.Selected(a4)
+	tst.w d7
+	beq.w build
 	moveq #0, d4
 storeOrder
 	move.l d4, d0

@@ -435,7 +435,12 @@ ordinaryRequirements
 	tst.l Work.PrepareArgument(a6)
 	bne.w hasSelection
 	tst.w Draft.SectionCount(a5)
-	beq.w bad
+	bne.w hasSelection
+	; An omitted executable or unit list selects concrete declarations at layout.
+	cmpi.w #providers.HUNK, Draft.Format(a5)
+	beq.w hasSelection
+	cmpi.w #source.HUNK_OBJECT_FORMAT, Draft.Format(a5)
+	bne.w bad
 hasSelection
 	move.w Draft.Format(a5), d0
 	move.w Draft.Mode(a5), d1

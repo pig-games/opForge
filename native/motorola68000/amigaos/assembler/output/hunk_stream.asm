@@ -21,8 +21,10 @@ LibraryIndex	.long ?  ; zero selects executable streaming
 LibraryBytes	.long ?
 LibraryBodyBytes	.long ?
 Unit	.long ?  ; cursor over immutable Name rows, zero outside object output
+ReadPayload	.long ?  ; optional chunk reader installed after begin
+ReadContext	.long ?
 	.endstruct
-FRAME_BYTES = Frame.Unit+4
+FRAME_BYTES = Frame.ReadContext+4
 Name	.struct
 Text	.long ?
 Length	.long ?
@@ -76,7 +78,11 @@ next
 ; Validate and measure the complete source before resetting iteration.
 ; Caller owns the frame/buffer and all source records and payloads until END.
 ; Buffer must not alias either frame, the parts, fixups, debug blocks or payloads. All input
-; fields and borrowed bytes remain stable until END; frame state is private.
+; fields and borrowed bytes remain stable until END. Each begin clears the reader.
+; Before the first next, the caller may set ReadPayload and ReadContext.
+; Reader inputs are A1=Buffer, A2=opaque Part.Data, A3=ReadContext,
+; D1=part-relative offset and D2=maximum bytes. Return D0/CCR=status
+; and D1=1..D2 bytes on success. Preserve D2-D7 and A1-A6.
 begin	.block
 	clr.l Frame.Unit(a0)
 	clr.l Frame.LibraryIndex(a0)
@@ -118,6 +124,8 @@ beginCommon	.block
 	move.l #STATE_FAILED, Frame.State(a4)
 	clr.l Frame.Emitted(a4)
 	clr.l Frame.Expected(a4)
+	clr.l Frame.ReadPayload(a4)
+	clr.l Frame.ReadContext(a4)
 	move.l Frame.Buffer(a4), d0
 	beq.w bad
 	btst #0, d0
@@ -321,7 +329,10 @@ segmentKind
 	move.w hunk.Part.Kind(a6), d0
 	addi.l #hunk.HUNK_CODE-1, d0
 	tst.l Frame.Unit(a4)
+	bne.w withMemory
+	tst.l Frame.LibraryIndex(a4)
 	beq.w kindReady
+withMemory
 	swap d0
 	move.w hunk.Part.Reserved(a6), d0
 	swap d0
@@ -343,6 +354,30 @@ segmentSize
 payload
 	tst.l Frame.Remaining(a4)
 	beq.w padding
+	move.l Frame.ReadPayload(a4), d0
+	beq.w resident
+	; A reader treats Part.Data as opaque. It fills Buffer and returns
+	; 1..min(remaining,capacity) bytes, preserving D2-D7 and A1-A6.
+	movea.l d0, a0
+	movea.l Frame.Buffer(a4), a1
+	movea.l hunk.Part.Data(a6), a2
+	move.l hunk.Part.Used(a6), d1
+	sub.l Frame.Remaining(a4), d1
+	move.l Frame.Remaining(a4), d2
+	cmp.l Frame.Capacity(a4), d2
+	bls.w read
+	move.l Frame.Capacity(a4), d2
+read
+	movea.l Frame.ReadContext(a4), a3
+	jsr (a0)
+	bne.w bad
+	tst.l d1
+	ble.w bad
+	cmp.l d2, d1
+	bhi.w bad
+	movea.l a1, a0
+	bra.w consume
+resident
 	movea.l Frame.Cursor(a4), a0
 	move.l Frame.Remaining(a4), d1
 	cmpi.l #$7ffffffc, d1
@@ -351,6 +386,7 @@ payload
 payloadChunk
 	add.l d1, Frame.Cursor(a4)
 	bcs.w bad
+consume
 	sub.l d1, Frame.Remaining(a4)
 	bne.w yieldItem
 	move.l #STATE_PADDING, Frame.State(a4)

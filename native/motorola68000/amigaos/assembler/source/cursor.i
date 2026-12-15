@@ -20,6 +20,7 @@ provenance
 	lea SourceReplay, a0
 	move.l a1, replay.State.Sink(a0)
 	move.l #Front, replay.State.Front(a0)
+	move.l #acquisition.assetSearch, Front+frontend.Frame.AssetSearch
 	move.l #SourceAcquisition+acquisition.State.Captures, replay.State.Captures(a0)
 	move.l #SourceAcquisition+acquisition.State.Origins, replay.State.Origins(a0)
 	move.l #acquisition.materialize, replay.State.Materialize(a0)

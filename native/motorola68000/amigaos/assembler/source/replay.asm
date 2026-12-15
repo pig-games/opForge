@@ -146,6 +146,7 @@ finish	.block
 	clr.l frontend.Frame.SourceCursor(a0)
 	clr.l frontend.Frame.SourcePeek(a0)
 	clr.l frontend.Frame.FileInclude(a0)
+	clr.l frontend.Frame.AssetSearch(a0)
 	clr.l frontend.Frame.ResolveLibrary(a0)
 	clr.l frontend.Frame.VisitLibraryNamespace(a0)
 	clr.l frontend.Frame.CaptureBody(a0)

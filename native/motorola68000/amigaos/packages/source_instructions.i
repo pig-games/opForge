@@ -1,8 +1,11 @@
 ; @opforge-owner: opforge.packages.source_translation
 	.pub
+BOUNDARY_LIMIT = 64  ; distinct case-sensitive references per global owner
 InstructionState	.struct
 Aliases	.long ?
 Selection	.long ?  ; optional reviewed import for this line
+ReferenceCount	.long ?
+References	.res BOUNDARY_LIMIT*4
 OwnerBytes	.long ?
 Owner	.byte ?
 .endstruct
@@ -25,7 +28,6 @@ OP_DATA = 1
 OP_IMPLIED = 2
 OP_MOVE_W = 3
 OP_MOVE_L = 4
-OP_ABSOLUTE = 5
 OP_PERM = 6
 OP_BEQ = 7
 OP_BCS = 8
@@ -37,8 +39,8 @@ OP_STATEMENT = 13
 OP_LINKAGE = 14
 OP_STOREM3 = 15
 OP_SINGLE = 16
-OP_MOVEA_L = 17
 OP_FMUL = 18
+OP_SPEED = 19
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
@@ -64,6 +66,8 @@ instructionLine	.block
 	beq.w colon
 	cmpa.l Insn.Input(a6), a0
 	bne.w operation
+	cmpi.b #'.', (a0)
+	beq.w dotHead
 	; Column-one plain labels can omit the colon. Do not steal an
 	; assignment, directive or known instruction as a new local owner.
 	bsr.w insnIdent
@@ -82,11 +86,15 @@ remember
 	bsr.w setOwner
 	bne.w failed
 	move.l Insn.Op(a6), d1
-	beq.w unchanged
-	cmpi.l #OP_DATA, d5
-	bne.w operands
-	; The statement binder only admits an explicit label. This position
-	; is unambiguous after a column-one identifier and a known data head.
+	beq.w finish
+	; A generated statement still needs the source label, including on
+	; an ordinary instruction selected for a shorter encoding.
+	cmpi.l #OP_USE, d5
+	beq.w operands
+	cmpi.l #OP_STATEMENT, d5
+	beq.w operands
+	cmpi.l #OP_LINKAGE, d5
+	beq.w operands
 	movea.l Insn.Input(a6), a0
 	move.l d6, d0
 	jsr profileImport.operationIdentity
@@ -97,6 +105,43 @@ remember
 	cmpa.l a4, a5
 	bhs.w failedLabel
 	move.b #':', (a5)+
+	bra.w operands
+dotHead
+	; A column-one local can stand alone or own an instruction.
+	; Dotted core directives are still handled by the shared parser.
+	movea.l Insn.State(a6), a1
+	tst.l InstructionState.OwnerBytes(a1)
+	beq.w operation
+	addq.l #1, a0
+	subq.l #1, d0
+	bsr.w insnIdent
+	bne.w unchanged
+	move.l a2, d6
+	bsr.w nextWord
+	beq.w lone
+	bsr.w operationKind
+	tst.l d5
+	beq.w unchanged
+	bra.w qualify
+lone
+	movea.l Insn.Input(a6), a0
+	move.l d6, d0
+	sub.l a0, d0
+	moveq #0, d1
+	bsr.w localBoundary
+	bne.w unchanged
+qualify
+	movea.l Insn.Input(a6), a0
+	bsr.w insertOwner
+	bne.w failed
+	movea.l d6, a0
+	bsr.w copyUntil
+	bne.w failed
+	cmpa.l a4, a5
+	bhs.w failedLabel
+	move.b #':', (a5)+
+	tst.l Insn.Op(a6)
+	beq.w finish
 	bra.w operands
 failedLabel
 	moveq #1, d0
@@ -129,6 +174,12 @@ operation
 	tst.l d5
 	beq.w finish
 operands
+	cmpi.l #OP_SPEED, d5
+	bne.w linkage
+	movea.l Insn.State(a6), a0
+	move.l #profileImport.SPEED_GROUP, InstructionState.Selection(a0)
+	bra.w finish
+linkage
 	cmpi.l #OP_LINKAGE, d5
 	bne.w statement
 	; Keep the automatic selection within the bounded token record.
@@ -156,6 +207,8 @@ ordinary
 	bsr.w skip
 	move.l a2, Insn.Args(a6)
 	tst.l Insn.Star(a6)
+	beq.w adapt
+	cmpa.l Insn.Star(a6), a3
 	beq.w adapt
 	bsr.w commentEnd
 adapt
@@ -190,16 +243,31 @@ failed
 	.bend  ; instructionLine
 
 	.priv
-; A2/A3=input/end. End at the first semicolon. Quoted rows do not
-; participate in trailing-star recognition. D0-D1/A0 scratch.
+; A2/A3=input/end. D0-D2/A0-A1 scratch. A compact product does
+; not hide a later star in a tab-separated comment field.
 codeBounds	.block
 	clr.l Insn.Star(a6)
 	clr.l Insn.Op(a6)
 	movea.l a2, a0
+	moveq #0, d1
 scan
 	cmpa.l a3, a0
 	bhs.w trim
 	move.b (a0)+, d0
+	tst.b d1
+	beq.w outside
+	cmp.b d1, d0
+	beq.w close
+	cmpi.b #92, d0
+	bne.w scan
+	cmpa.l a3, a0
+	bhs.w trim
+	addq.l #1, a0
+	bra.w scan
+close
+	moveq #0, d1
+	bra.w scan
+outside
 	cmpi.b #';', d0
 	beq.w comment
 	cmpi.b #34, d0
@@ -208,13 +276,63 @@ scan
 	beq.w quoted
 	cmpi.b #'*', d0
 	bne.w scan
-	tst.l Insn.Star(a6)
-	bne.w scan
+	lea -1(a0), a1
+gap
+	cmpa.l a2, a1
+	bls.w scan
+	cmpi.b #9, -1(a1)
+	beq.w field
+	cmpi.b #' ', -1(a1)
+	bne.w space
+	subq.l #1, a1
+	bra.w gap
+space
+	lea 1(a1), a1
+	cmpa.l a0, a1
+	beq.w scan
 	move.l a0, Insn.Star(a6)
-	bra.w scan
-quoted
-	clr.l Insn.Star(a6)
+	bra.w trim
+field
+	; A bare location counter and an operand following a comma
+	; are never comments, even after a tab.
+	move.l a3, d2
+	movea.l a1, a3
+back
+	cmpa.l a2, a3
+	bls.w retain
+	cmpi.b #' ', -1(a3)
+	bhi.w boundary
+	subq.l #1, a3
+	bra.w back
+boundary
+	cmpi.b #',', -1(a3)
+	beq.w retain
+	cmpi.b #'=', -1(a3)
+	beq.w retain
+	movea.l a2, a1
+	bsr.w nextWord
+	cmpa.l a3, a2
+	blo.w accepted
+	cmpa.l a1, a0
+	beq.w accepted
+	move.l d2, d6
+	lea Operations(pc), a1
+	bsr.w findByTable
+	move.l d6, d2
+	cmpi.l #OP_IMPLIED, d0
+	bne.w restore
+accepted
+	movea.l Insn.Input(a6), a2
+	move.l a3, Insn.Star(a6)
 	rts
+restore
+	movea.l Insn.Input(a6), a2
+retain
+	movea.l d2, a3
+	rts
+quoted
+	move.b d0, d1
+	bra.w scan
 comment
 	lea -1(a0), a3
 trim
@@ -246,26 +364,68 @@ lookup
 	beq.w done
 	move.l Insn.OpBytes(a6), d0
 	bsr.w mnemonic
-	bne.w done
+	beq.w ordinary
+	; Unsized and noncanonical spellings need not be package mnemonics.
+	bsr.w branchKind
+	bne.w ordinary
+	movea.l Insn.Op(a6), a0
+	move.l Insn.OpBytes(a6), d0
+	move.l d6, -(sp)
+	bsr.w classicName
+	movem.l (sp)+, d6
+	bne.w ordinary
+	move.l Insn.OpBytes(a6), d0
+	cmpi.l #10, d0
+	blo.w done
+	jsr profileImport.find
+	cmpi.l #profileImport.SPEED_SMALL_VALUE, d0
+	blo.w done
+	moveq #OP_SPEED, d5
+	rts
+ordinary
 	moveq #OP_OTHER, d5
 done
 	rts
 	.bend  ; operationKind
+Boundaries
+	.byte 1, 4, ".end"
+	.byte 1, 6, ".endif"
+	.byte 1, 5, ".else"
+	.byte 1, 11, ".endsection"
+	.byte 1, 10, ".endmodule"
+	.byte 1, 13, ".endnamespace"
+	.byte 1, 9, ".endmacro"
+	.byte 1, 5, ".endm"
+	.byte 1, 11, ".endsegment"
+	.byte 1, 5, ".ends"
+	.byte 1, 13, ".endstatement"
+	.byte 1, 5, ".bend"
+	.byte 1, 9, ".endblock"
+	.byte 1, 7, ".endfor"
+	.byte 1, 9, ".endwhile"
+	.byte 1, 10, ".endswitch"
+	.byte 1, 9, ".endmatch"
+	.byte 1, 4, ".pub"
+	.byte 1, 5, ".priv"
+	.byte 1, 6, ".break"
+	.byte 1, 8, ".default"
+	.byte 1, 6, ".block"
+	.byte 0
 Operations	.byte OP_USE, 4, ".use"
 	.byte OP_LINKAGE, 4, "xdef", OP_LINKAGE, 4, "xref"
 	.byte OP_STATEMENT, 10, ".statement"
 	.byte OP_DECLARATION, 3, "equ", OP_DECLARATION, 3, "set"
 	.byte OP_DECLARATION, 5, "macro"
+	.byte OP_DATA, 6, "incbin"
+	.byte OP_DATA, 4, "ds.b", OP_DATA, 4, "ds.w", OP_DATA, 4, "ds.l"
 	.byte OP_DATA, 4, "dc.b", OP_DATA, 4, "dc.w", OP_DATA, 4, "dc.l"
 	.byte OP_IMPLIED, 3, "nop", OP_IMPLIED, 3, "rts", OP_IMPLIED, 3, "rte"
 	.byte OP_IMPLIED, 3, "rtr", OP_IMPLIED, 5, "reset", OP_IMPLIED, 7, "illegal"
 	.byte OP_IMPLIED, 5, "trapv"
 	.byte OP_MOVE_W, 6, "move.w", OP_MOVE_L, 6, "move.l"
-	.byte OP_ABSOLUTE, 6, "move.b", OP_ABSOLUTE, 4, "btst"
 	.byte OP_PERM, 4, "perm", OP_BEQ, 3, "beq", OP_BCS, 3, "bcs"
 	.byte OP_STOREM3, 7, "storem3"
 	.byte OP_SINGLE, 7, "fmove.s", OP_FMUL, 6, "fmul.s", OP_SINGLE, 6, "fsub.s"
-	.byte OP_MOVEA_L, 7, "movea.l"
 	.byte OP_MOVEM, 7, "movem.l", 0
 	.align 2
 
@@ -297,6 +457,7 @@ setOwner	.block
 	cmpi.l #OWNER_CAPACITY, d0
 	bhi.w reject
 	movea.l Insn.State(a6), a1
+	clr.l InstructionState.ReferenceCount(a1)
 	move.l d0, InstructionState.OwnerBytes(a1)
 	lea InstructionState.Owner(a1), a1
 copy
@@ -305,6 +466,59 @@ copy
 	bne.w copy
 	rts
 	.bend  ; setOwner
+
+; A0/D0=dot-name, D1=1 to note an operand, 0 to test a bare label.
+; D0/CCR=0 for unambiguous or referenced locals. Reject overflow and
+; preserve unreferenced boundaries for the shared directive parser.
+; Keep only ambiguous names in the physical reader. The matched table
+; offset and case bits distinguish every spelling without owning text.
+localBoundary	.block
+	movem.l d1-d4/d7/a0-a1, -(sp)
+	move.l d1, d7
+	lea Boundaries(pc), a1
+	bsr.w findByTable
+	beq.w good
+	cmpi.l #16, d1
+	bhi.w unavailable
+	move.l a0, d3
+	lea Boundaries(pc), a0
+	move.l a1, d2
+	sub.l a0, d2
+	swap d2
+	movea.l d3, a0
+letter
+	add.w d2, d2
+	cmpm.b (a0)+, (a1)+
+	beq.w next
+	addq.w #1, d2
+next
+	subq.l #1, d1
+	bne.w letter
+	movea.l Insn.State(a6), a0
+	lea InstructionState.References(a0), a1
+	move.l InstructionState.ReferenceCount(a0), d1
+	beq.w absent
+scan
+	cmp.l (a1)+, d2
+	beq.w good
+	subq.l #1, d1
+	bne.w scan
+absent
+	tst.l d7
+	beq.w unavailable
+	cmpi.l #BOUNDARY_LIMIT, InstructionState.ReferenceCount(a0)
+	bhs.w unavailable
+	move.l d2, (a1)
+	addq.l #1, InstructionState.ReferenceCount(a0)
+good
+	moveq #0, d0
+	bra.w done
+unavailable
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d4/d7/a0-a1
+	rts
+	.bend  ; localBoundary
 
 ; A0=period. Replace only this period, using a decimal owner length so
 ; a_b + c and a + b_c remain distinct. A2/A3 and D5-D7 preserved.
@@ -349,6 +563,26 @@ ones
 	bne.w done
 	cmpa.l a4, a5
 	bhs.w reject
+	move.b #'_', (a5)+
+	; Match the Desktop case mask before interning in the folded table.
+	movea.l Insn.Pending(a6), a0
+mask
+	cmpa.l a4, a5
+	bhs.w reject
+	cmpa.l a3, a0
+	bhs.w suffix
+	move.b (a0)+, d0
+	bsr.w nameChar
+	bne.w suffix
+	move.b -1(a0), d0
+	subi.b #'A', d0
+	cmpi.b #'Z'-'A', d0
+	sls d0
+	andi.b #1, d0
+	addi.b #'0', d0
+	move.b d0, (a5)+
+	bra.w mask
+suffix
 	move.b #'_', (a5)+
 	moveq #0, d0
 done
@@ -515,16 +749,29 @@ named
 	beq.w accepted
 	bra.w retain
 data
-	cmpi.l #2, d6
-	bne.w retain
+	; On a complete list a single alphabetic word suffices for a
+	; comment. A single scalar still needs two words. Leave numeric
+	; multiplication, missing elements and incomplete signs untouched.
 constant
 	bsr.w skip
+	cmpa.l a3, a2
+	bhs.w retain
+	cmpi.b #'-', (a2)
+	bne.w number
+	addq.l #1, a2
+number
 	bsr.w literal
 	bne.w retain
+	bsr.w skip
 	cmpa.l a3, a2
-	beq.w accepted
+	beq.w complete
 	cmpi.b #',', (a2)+
-	beq.w constant
+	bne.w retain
+	moveq #2, d6
+	bra.w constant
+complete
+	cmpi.l #2, d6
+	beq.w accepted
 retain
 	movea.l (sp), a3
 	clr.l Insn.Star(a6)
@@ -533,43 +780,24 @@ accepted
 	rts
 	.bend  ; commentEnd
 
-REG_DATA = 1
-REG_ADDRESS = 2
-REG_STACK = 3
-; A0 points to two bytes. D0=register class or 0, D1 scratch.
-registerKind	.block
-	move.b (a0), d1
-	ori.b #32, d1
-	moveq #REG_DATA, d0
-	cmpi.b #'d', d1
-	beq.w number
-	moveq #REG_ADDRESS, d0
-	cmpi.b #'a', d1
-	beq.w number
-	cmpi.b #'s', d1
-	bne.w no
-	move.b 1(a0), d1
-	ori.b #32, d1
-	cmpi.b #'p', d1
-	bne.w no
-	moveq #REG_STACK, d0
-	rts
-number
-	move.b 1(a0), d1
-	subi.b #'0', d1
-	cmpi.b #7, d1
-	bls.w done
-no
-	moveq #0, d0
-done
-	rts
-	.bend  ; registerKind
+REG_DATA = profileImport.REG_DATA
+REG_ADDRESS = profileImport.REG_ADDRESS
+REG_STACK = profileImport.REG_STACK
+registerKind	jmp profileImport.registerKind
 
 ; A2/A3=complete operand span. Only final plain dot-name references
 ; acquire a local prefix. Leave widths, field access and .1 intact.
 adaptOperand	.block
+	movem.l d5-d7/a2, -(sp)
+	bsr.w classicOperand
+	movem.l (sp)+, d5-d7/a2
+	tst.l d0
+	bpl.w done
 	movea.l Insn.State(a6), a0
 	move.l InstructionState.Aliases(a0), d7
+	bsr.w speedBranch
+	tst.l d0
+	bpl.w done
 	cmpi.l #OP_FMUL, d5
 	bne.w otherSingle
 	andi.l #profiles.WORD_MULTIPLY, d7
@@ -582,14 +810,10 @@ adaptOperand	.block
 otherSingle
 	cmpi.l #OP_SINGLE, d5
 	beq.w singleOperand
-	cmpi.l #OP_MOVEA_L, d5
-	beq.w scaledMove
 	cmpi.l #OP_MOVE_W, d5
 	beq.w moveOp
 	cmpi.l #OP_MOVE_L, d5
 	beq.w moveOp
-	cmpi.l #OP_ABSOLUTE, d5
-	beq.w absoluteWidth
 	cmpi.l #OP_PERM, d5
 	beq.w octal
 	cmpi.l #OP_BEQ, d5
@@ -626,13 +850,6 @@ movemOp
 	moveq #profileImport.RESTORE_GROUP, d7
 	bra.w selectHelper
 moveOp
-	cmpi.l #OP_MOVE_L, d5
-	bne.w width
-	cmpi.b #'(', (a2)
-	beq.w scaledMove
-width
-	cmpi.b #'#', (a2)
-	beq.w absoluteWidth
 	move.l a3, d0
 	sub.l a2, d0
 	cmpi.l #5, d0
@@ -710,6 +927,10 @@ localOperand	.block
 	bsr.w insnIdent
 	bne.w keep
 	movea.l a2, a0
+	addq.l #1, d0
+	moveq #1, d1
+	bsr.w localBoundary
+	bne.w reject
 	bra.w insertOwner
 keep
 	moveq #0, d0
@@ -725,99 +946,9 @@ SizeLong	.byte ".l"
 	.align 2
 
 	.include "source_single.i"
-
-; A2/A3=operands. Supply the implicit .W only for (An,Dn*scale),An.
-; Leave the checked scale and extension encoding to the CPU package.
-scaledMove	.block
-	move.l a3, d0
-	sub.l a2, d0
-	cmpi.l #12, d0
-	blo.w localOperand
-	cmpi.b #'(', (a2)
-	bne.w localOperand
-	cmpi.b #',', 3(a2)
-	bne.w localOperand
-	cmpi.b #'*', 6(a2)
-	bne.w localOperand
-	cmpi.b #')', 8(a2)
-	bne.w localOperand
-	cmpi.b #',', 9(a2)
-	bne.w localOperand
-	lea 1(a2), a0
-	bsr.w registerKind
-	cmpi.l #REG_ADDRESS, d0
-	bne.w localOperand
-	lea 4(a2), a0
-	bsr.w registerKind
-	cmpi.l #REG_DATA, d0
-	bne.w localOperand
-	lea 10(a2), a0
-	bsr.w registerKind
-	cmpi.l #REG_ADDRESS, d0
-	bne.w localOperand
-	lea 12(a2), a0
-	cmpa.l a3, a0
-	beq.w insert
-	cmpi.b #' ', (a0)
-	bhi.w localOperand
-tail
-	addq.l #1, a0
-	cmpa.l a3, a0
-	bhs.w localOperand
-	cmpi.b #' ', (a0)
-	bls.w tail
-	cmpi.b #'*', (a0)+
-	bne.w localOperand
-	cmpa.l a3, a0
-	bne.w localOperand
-	lea 12(a2), a3
-insert
-	lea 6(a2), a0
-	bsr.w copyUntil
-	bne.w done
-	lea SizeWord(pc), a0
-	moveq #2, d0
-	bra.w insnCopy
-done
-	rts
-	.bend  ; scaledMove
-
-; Compact #literal,$hex only. Short absolute addresses sign-extend their
-; low word. In particular $8000 and $ffff8000 select different widths.
-absoluteWidth	.block
-	cmpi.b #'#', (a2)+
-	bne.w keep
-	bsr.w literal
-	bne.w keep
-	cmpa.l a3, a2
-	bhs.w keep
-	cmpi.b #',', (a2)+
-	bne.w keep
-	cmpa.l a3, a2
-	bhs.w keep
-	cmpi.b #'$', (a2)
-	bne.w keep
-	bsr.w literal
-	bne.w reject
-	cmpa.l a3, a2
-	bne.w keep
-	movea.l a3, a0
-	bsr.w copyUntil
-	bne.w done
-	move.l d4, d0
-	ext.l d0
-	lea SizeLong(pc), a0
-	cmp.l d4, d0
-	bne.w append
-	lea SizeWord(pc), a0
-append
-	moveq #2, d0
-	bra.w insnCopy
-keep
-	bra.w localOperand
-done
-	rts
-	.bend  ; absoluteWidth
+	.include "source_speed.i"
+	.include "source_branches.i"
+	.include "source_classic.i"
 
 ; PERM #@octal,... accepts a 12-bit immediate. Convert the checked value
 ; to hexadecimal and retain the original comma and register operands.
@@ -899,6 +1030,8 @@ scan
 	bsr.w aliasToken
 	; An implicit selection could otherwise conceal a conflicting explicit
 	; alias. Compare provider operation identities before resolution.
+	cmpi.l #ALIAS_SPEED, d0
+	bhs.w checked
 	cmpi.l #ALIAS_COMPAT, d7
 	bne.w instruction
 	cmpi.l #ALIAS_OPERATION, d0
@@ -932,6 +1065,7 @@ ALIAS_AS = 21
 ALIAS_OTHER = 22
 ALIAS_SOURCE = 32
 ALIAS_OPERATION = 64
+ALIAS_SPEED = 1024
 aliasToken	.block
 separator
 	bsr.w skip
@@ -967,6 +1101,14 @@ token
 	bsr.w findByTable
 	tst.l d0
 	bne.w done
+	move.l a2, d0
+	sub.l a0, d0
+	jsr profileImport.find
+	cmpi.l #profileImport.SPEED_SMALL_VALUE, d0
+	blo.w regular
+	addi.l #ALIAS_SPEED, d0
+	rts
+regular
 	move.l a2, d0
 	sub.l a0, d0
 	jsr profileImport.operationIdentity

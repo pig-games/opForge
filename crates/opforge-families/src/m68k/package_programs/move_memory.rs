@@ -38,7 +38,7 @@ pub(super) fn append_absolute_destinations(selectors: &mut Vec<ModeSelectorDescr
                         extensions.push(format!("encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:{value}"));
                     } else if field == "L" {
                         matches.push(format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{operand}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"));
-                        extensions.push(format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{value}"));
+                        extensions.push(format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{value}"));
                     } else {
                         matches.push(format!("target:{value}"));
                         extensions.push(format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{value}"));

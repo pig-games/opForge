@@ -10,8 +10,8 @@ Used	.long ?
 	.endstruct
 Part	.struct
 Kind	.word ?  ; 1=code, 2=data, 3=bss
-Reserved	.word ?
-Data	.long ?
+Reserved	.word ?  ; memory flags in the high word of a Hunk size or type
+Data	.long ?  ; borrowed bytes or reader handle for a streamed payload
 Used	.long ?
 Size	.long ?
 Fixups	.long ?
@@ -25,7 +25,7 @@ Offset	.long ?  ; byte offset of an initialized absolute longword
 	.endstruct
 SEGMENT_BYTES = Part.DebugBytes+4
 FIXUP_BYTES = Reloc.Offset+4
-MAX_SEGMENTS = 16
+MAX_SEGMENTS = 32
 HUNK_LIB = $3fa
 HUNK_INDEX = $3fb
 HUNK_HEADER = $3f3

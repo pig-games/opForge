@@ -223,6 +223,7 @@ shapeGood
 	tst.l hunk.Part.DebugBytes(a4)
 	bne.w bad
 	addi.w #$3e8, d0
+	or.w hunk.Part.Reserved(a4), d0
 	move.w d0, (a5)+
 	move.l a5, Context.Refs(a6)
 	clr.w (a5)+

@@ -10,6 +10,7 @@ const CASES: &[(&str, &str, &[u8])] = &[
     ("statement-empty-string", ".statement LOAD str:x\n.byte 9\n.endstatement\n LOAD \"\"\n", &[9]),
     ("statement-duplicate-capture", ".statement LOAD byte:x byte:x\n.byte .x\n.byte @1,@2\n.endstatement\n LOAD 7 8\n", &[8,7,8]),
     ("statement-text-substitution", ".statement LOAD str:x\n.byte \".x:@1\"\n.endstatement\n LOAD \"Hi\"\n", b"Hi:Hi"),
+    ("statement-digit-text", ".statement LOAD str:x\n.byte \".x:@1\"\n.endstatement\n.statement CALC str:x\n.byte .x\n.endstatement\n LOAD \"12Tiles\"\n CALC \"1+2\"\n", b"12Tiles:12Tiles\x03"),
     ("statement-decoded-expression", ".statement LOAD str:x\n.byte .x\n.endstatement\n LOAD \"1+2\"\n", &[3]),
     ("statement-numeric-fallback", ".statement LOAD char:x byte:y\n.byte .y\n.endstatement\n LOAD d0\n", &[0]),
     ("statement-numeric-suffix", ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD7\n", &[7]),
@@ -32,6 +33,11 @@ const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
 // Complete same-source graphs exercise source acquisition and .use processing,
 // beyond the direct statement exposure metadata controls. None means rejection.
 const GRAPH_CASES: &[(&str, &str, Option<&[u8]>)] = &[
+    (
+        "statement-invalid-number-in-expression",
+        ".statement LOAD str:x\n.byte 1+.x+2\n.endstatement\n LOAD \"12Tiles\"\n",
+        None,
+    ),
     (
         "statement-import-qualified-alias",
         ".use foo.bar as q\n q.LOAD 1\n",

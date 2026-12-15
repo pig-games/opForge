@@ -1266,7 +1266,7 @@ fn parse_semantic(
     if branch
         && (parts.len() != 4
             || parts[0].parse::<u8>().is_err()
-            || parts[1] != "expr0"
+            || package::branch_target_value_program(parts[1]).is_err()
             || (parts[2] != "auto" && parts[2].parse::<u8>().is_err())
             || parts[3].parse::<u8>().is_err())
     {

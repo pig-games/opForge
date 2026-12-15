@@ -95,7 +95,15 @@ impl FamilyModule for Motorola68000FamilyModule {
     }
 
     fn syntax_aliases(&self) -> &'static [registry::registry::SyntaxAlias] {
-        super::mot_helpers::BUILD_ALIASES
+        super::mot_helpers::VASM_SPEED
+    }
+
+    fn syntax_optimization_aliases(
+        &self,
+        name: &str,
+    ) -> Option<&'static [registry::registry::SyntaxAlias]> {
+        name.eq_ignore_ascii_case("vasm-speed")
+            .then_some(super::mot_helpers::VASM_SPEED)
     }
 
     fn source_adapter(

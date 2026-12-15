@@ -314,7 +314,7 @@ are available automatically while a 68000-family CPU and `mot` are both
 active. Neither `.use` nor a module search path is needed for these calls.
 A converted `.syntax opforge` child does not inherit these defaults.
 For an explicit source import, add `-M support/compat` and use `.use`.
-The three size-changing [instruction aliases](#instruction-and-sdk-helpers)
+The four size-changing [instruction aliases](#instruction-and-sdk-helpers)
 always require explicit selection.
 
 ```asm
@@ -404,16 +404,34 @@ single address base with an absolute addend. An unresolved address in
 
 `move.l d0,a1` and `move.w d4,a2` use bundled `MOVE.L` and `MOVE.W`
 statements. Only compact `Dn,An` operands qualify. Other operand patterns
-continue to the CPU package. To select the specific size choices used in
-ApolloDemo, pass one or more of these options to either edition.
+continue to the CPU package.
+
+On Desktop and AmigaOS, select four size-changing `mot.i` translations
+together with the `vasm-speed` preset. For example, run
 
 ```sh
---syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L
+opforge --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -b demo.bin demo.s
 ```
 
-Each choice applies only while a 68000-family CPU and `mot` are active.
-The CLI checks these mappings against the family registry. The setting
-participates in cache validity. You can instead scope the choice to a module
+The preset covers only the following choices from vasm's `-opt-speed`.
+For a subset, replace the preset with one or more of these flags.
+
+```sh
+--syntax-alias SHORT_BEQ=BEQ
+--syntax-alias SHORT_BCS=BCS
+--syntax-alias RESTORE_A=MOVEM.L
+--syntax-alias WORD_FMUL=FMUL.S
+```
+
+Use the preset once. Combining it with `--syntax-alias` is an error.
+Neither option selects a CPU, source grammar or package dialect. Each
+mapping applies only while a 68000-family CPU and `mot` are active.
+A file with `.syntax opforge` keeps its normal instruction encodings.
+The preset and the equivalent four aliases share the same operand checks
+and incremental cache key. For the multiply, see the
+[immediate value limits](#moving-classic-instructions-on-the-68080).
+
+You can instead scope the choice to a module
 with a source import. Avoid binding the same name both ways.
 
 ```asm
@@ -732,12 +750,12 @@ form supplies the 32 bits directly. Keep the original calculation in a
 comment if you expect to edit it later.
 
 To match ApolloCrossDev vasm 2.0g's `-opt-speed` choice for the multiply,
-add `--syntax-alias WORD_FMUL=FMUL.S` to a `--syntax mot` build.
+use `--syntax-optimizations vasm-speed` or select just the multiply with
+`--syntax-alias WORD_FMUL=FMUL.S` in a `--syntax mot` build.
 The adapter selects this `mot.i` statement only for compact
 `#n,FP0` through `#n,FP7` with an unsigned decimal integer from 0 to 32767.
 In a converted file write `fmul.w #2,FP1` to retain `F23C 50A3 0002`.
-The two-byte size difference shifts following labels. This option models
-only this choice from vasm's optimizer.
+The two-byte size difference shifts following labels.
 
 ### Moving 68080 vector code
 
@@ -811,8 +829,8 @@ The raw binary comparison below establishes no linkable object equivalence.
 
 Desktop assembles the four [original ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
 with their original filenames and implicit modules. No wrapper, `.use`,
-source conversion or Python step is required. The three explicit aliases
-below reproduce specific `-opt-speed` choices. The rest of the C build,
+source conversion or Python step is required. The `vasm-speed` preset covers
+the three `-opt-speed` choices used here. The rest of the C build,
 including the linker, still uses Willem's toolchain.
 
 Use the assembler from [ApolloCrossDev's installer](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/GCC-6.50-Dev-MacOS.sh).
@@ -893,7 +911,7 @@ copy of the project. Make does not track changes to the assembler command.
 ```sh
 export PATH="$PREFIX/bin:$PATH"
 make PREFIX="$PREFIX" S_COMPILER="$OPFORGE" \
-  S_FLAGS="--no-env --cpu 68080 --syntax mot --syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L -I$SDK --hunk-object \$@" build
+  S_FLAGS="--no-env --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -I$SDK --hunk-object \$@" build
 ```
 
 The shell preserves `$@` for GNU Make to expand to each object filename.
@@ -914,7 +932,9 @@ python3 -B tools/check_apollodemo.py \
 The [probe](../tools/check_apollodemo.py) checks the source blob IDs, runs
 the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
 build with the SDK path, and compares `-Fbin` images in temporary directories.
-It also checks symbol offsets and the SDK probes. A separate two-call macro
+For each routine it compares the complete opForge object built with the
+preset to one built with the individual aliases. It also checks symbol
+offsets and the SDK probes. A separate two-call macro
 fixture combines `\@` labels, `XDEF` and `XREF` lists and relocated `DC.L`
 rows. It compares all Hunk records after the unit name with `-nosym`,
 including 28 code bytes, two local pointers, four external references
@@ -947,12 +967,15 @@ the SDK include path. They match the Make overrides above.
     "opforgeLsp.syntaxAliases": [
         "SHORT_BEQ=BEQ",
         "SHORT_BCS=BCS",
-        "RESTORE_A=MOVEM.L"
+        "RESTORE_A=MOVEM.L",
+        "WORD_FMUL=FMUL.S"
     ]
 }
 ```
 
-The client sends these settings on startup and when they change. The
+The four entries in `opforgeLsp.syntaxAliases` match the CLI preset
+`--syntax-optimizations vasm-speed`. The client sends these settings on
+startup and when they change. The
 server does not parse the Makefile. For `--hunk-object`, use `hunk-object`
 so that an `XDEF` can bind to a label in the implicit CODE section.
 A missing or differently cased label still fails. Use `default` for builds
@@ -1209,7 +1232,8 @@ requests the corresponding helper only on a matching operand. Other
 forms still use the CPU encoder. The adapter handles explicit absolute
 operand widths, dot-local names,
 octal `PERM` immediates and trailing `*` comments after recognized complete
-operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
+operands. Use `--syntax-optimizations vasm-speed` for the whole group
+or select `--syntax-alias SHORT_BEQ=BEQ`,
 `--syntax-alias SHORT_BCS=BCS`, `--syntax-alias RESTORE_A=MOVEM.L` or
 [`--syntax-alias WORD_FMUL=FMUL.S`](#moving-classic-instructions-on-the-68080) explicitly.
 These choices enter the incremental key. The adapter preserves the width of
@@ -1299,17 +1323,17 @@ Put [`mot.i`](../support/compat/mot.i) beside the source or on the module
 path. With Willem’s original file, run this command in the project directory.
 
 ```sh
-opforge ApolloWaitVBL.s --cpu 68080 --syntax mot --syntax-alias SHORT_BEQ=BEQ --hunk-object ApolloWaitVBL.o
+opforge ApolloWaitVBL.s --cpu 68080 --syntax mot --syntax-optimizations vasm-speed --hunk-object ApolloWaitVBL.o
 ```
 
-The explicit alias selects the short branch used by the reference build.
-Use `SHORT_BCS=BCS` for `ApolloCPUDelay.s`. `ApolloEndianSwap8.s` needs no
-alias. For the takeover routine, supply the SDK include directory and
-select the register restore used by the reference build. For example, with
-the headers in `Work:Include` run
+Use the same preset for all four routines. It shortens the branches in
+`ApolloWaitVBL.s` and `ApolloCPUDelay.s`, leaves `ApolloEndianSwap8.s`
+unchanged and selects the register restore in `ApolloTakeOver.s`.
+For the takeover routine, also supply the SDK include directory. For
+example, with the headers in `Work:Include` run
 
 ```sh
-opforge ApolloTakeOver.s --cpu 68080 --syntax mot --syntax-alias RESTORE_A=MOVEM.L -I Work:Include --hunk-object ApolloTakeOver.o
+opforge ApolloTakeOver.s --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -I Work:Include --hunk-object ApolloTakeOver.o
 ```
 
 None of these files needs a module wrapper or an explicit import.

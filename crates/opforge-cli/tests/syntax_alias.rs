@@ -30,7 +30,46 @@ const SPEED: &[&str] = &[
     "short_bcs=bcs",
     "--syntax-alias",
     "RESTORE_A=MOVEM.L",
+    "--syntax-alias",
+    "WORD_FMUL=FMUL.S",
 ];
+
+const PRESET: &[&str] = &["--syntax", "mot", "--syntax-optimizations", "vasm-speed"];
+
+#[test]
+fn syntax_optimizations_select_only_the_reviewed_aliases() {
+    let source = "start:\n fmul.s #2,fp1\n movem.l (sp)+,a6\n beq start\n bcs start\n";
+    let bytes = build(source, "", PRESET).unwrap();
+    assert_eq!(bytes, build(source, "", SPEED).unwrap());
+    assert_eq!(
+        bytes,
+        [0xf2, 0x3c, 0x50, 0xa3, 0, 2, 0x2c, 0x5f, 0x67, 0xf6, 0x65, 0xf4]
+    );
+    let opforge = build(source, "", &[]).unwrap();
+    assert_eq!(opforge.len(), 20);
+    assert_eq!(build(source, "", &PRESET[2..]).unwrap(), opforge);
+    assert_eq!(build(source, "", &["--syntax", "mot"]).unwrap(), opforge);
+}
+
+#[test]
+fn syntax_optimizations_reject_unknown_duplicate_or_combined_selections() {
+    let preset = &PRESET[2..];
+    let alias = &["--syntax-alias", "SHORT_BEQ=BEQ"][..];
+    for options in [
+        vec!["--syntax-optimizations", "other"],
+        vec!["--syntax-optimizations", "SHORT_BEQ=BEQ"],
+        vec!["--syntax-optimizations"],
+        [preset, preset].concat(),
+        [preset, alias].concat(),
+        [alias, preset].concat(),
+    ] {
+        let errors = build(" nop\n", "", &options).unwrap_err();
+        assert!(
+            errors.contains("--syntax-optimizations"),
+            "{options:?}: {errors}"
+        );
+    }
+}
 
 #[test]
 fn syntax_alias_selects_bundled_helpers_without_wrappers() {
@@ -56,16 +95,20 @@ fn syntax_alias_selects_bundled_helpers_without_wrappers() {
 fn syntax_alias_respects_physical_files_and_cpu_transitions() {
     let body = "first:\n beq first\n.include \"child.i\"\n.cpu 6502\nsecond:\n beq second\n.cpu 68080\nlast:\n beq last\n";
     let child = ".syntax opforge\nnative:\n beq native\n";
-    assert_eq!(
-        build(body, child, SPEED).unwrap(),
-        [0x67, 0xfe, 0x67, 0, 0xff, 0xfe, 0xf0, 0xfe, 0x67, 0xfe]
-    );
+    for options in [SPEED, PRESET] {
+        assert_eq!(
+            build(body, child, options).unwrap(),
+            [0x67, 0xfe, 0x67, 0, 0xff, 0xfe, 0xf0, 0xfe, 0x67, 0xfe]
+        );
+    }
     let root = ".include \"child.i\"\nroot:\n beq root\n";
     let child = ".syntax mot\nlegacy:\n beq legacy\n";
-    assert_eq!(
-        build(root, child, &["--syntax-alias", "SHORT_BEQ=BEQ"]).unwrap(),
-        [0x67, 0xfe, 0x67, 0, 0xff, 0xfe]
-    );
+    for options in [&["--syntax-alias", "SHORT_BEQ=BEQ"][..], &PRESET[2..]] {
+        assert_eq!(
+            build(root, child, options).unwrap(),
+            [0x67, 0xfe, 0x67, 0, 0xff, 0xfe]
+        );
+    }
 }
 
 #[test]

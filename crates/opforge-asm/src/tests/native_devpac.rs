@@ -148,11 +148,12 @@ fn check_guest_object(name: &str, with_headers: bool) {
     let asm = format!("Apollo{name}.s");
     let object = format!("Apollo{name}.o");
     let path = format!("Work/{object}");
-    let alias = std::fs::read_to_string(dir.join(format!("{name}.alias"))).unwrap();
-    let option = if alias.is_empty() {
-        String::new()
+    // Flat probes above exercise the individual aliases. Assemble the
+    // unmodified project objects with the project-wide preset.
+    let option = if name == "Equates" {
+        ""
     } else {
-        format!(" --syntax-alias {alias}")
+        " --syntax-optimizations vasm-speed"
     };
     let mut headers = Vec::new();
     let search = if with_headers {

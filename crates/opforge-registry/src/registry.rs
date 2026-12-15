@@ -299,6 +299,12 @@ pub trait FamilyModule: Send + Sync {
         &[]
     }
 
+    /// Named groups of reviewed aliases. Resolving a group does not enable
+    /// its source grammar or change the active CPU.
+    fn syntax_optimization_aliases(&self, _name: &str) -> Option<&'static [SyntaxAlias]> {
+        None
+    }
+
     /// File notation is separate from the selected instruction dialect.
     fn source_adapter(&self, _syntax: types::source_map::SourceSyntax) -> Option<SourceAdapter> {
         None
@@ -547,6 +553,25 @@ impl AsmRegistry {
         let mut cpus: Vec<CpuType> = self.cpus.keys().copied().collect();
         cpus.sort_by_key(|cpu| cpu.as_str());
         cpus
+    }
+
+    /// Expand a family-owned preset before constructing the build request.
+    /// The ordinary alias resolver still validates and scopes every binding.
+    pub fn syntax_optimization_aliases(&self, name: &str) -> Result<Vec<String>, String> {
+        let mut groups = self
+            .families
+            .values()
+            .filter_map(|family| family.syntax_optimization_aliases(name));
+        let Some(aliases) = groups.next() else {
+            return Err(format!("Unsupported --syntax-optimizations '{name}'"));
+        };
+        if groups.next().is_some() {
+            return Err(format!("Ambiguous --syntax-optimizations '{name}'"));
+        }
+        Ok(aliases
+            .iter()
+            .map(|alias| format!("{}={}", alias.statement, alias.spelling))
+            .collect())
     }
 
     /// Resolve choices once per build, including for files which opt into a

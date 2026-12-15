@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 3099c99ec7f1f6299560acf19158e541f4e451aa469e09667b6e5165ebbfc6ad
+@remark Markdown SHA-256 b944b4017d8fa8ba8cdac8ab179c2743c0ae50a21a3d79c8cd3571981d00d661
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -725,7 +725,7 @@ beside the entry source or through -M. The native subset
 INCLUDE, INCBIN, EVEN, CNOP and the byte, word and long forms of DC, DCB
 and DS. Both editions support selected DevPac macros, conditionals,
 repetitions, SDK helpers, section declarations, INCLUDE lookup through -I
-and explicit --syntax-alias choices. On AmigaOS use --syntax mot or a file
+and explicit instruction aliases. On AmigaOS use --syntax mot or a file
 header. Declare case-distinct SDK equates
 (motorola-source-migration.md#case-sensitive-sdk-names-on-amigaos) before
 use and match their spelling exactly. XDEF and XREF work with
@@ -734,14 +734,15 @@ use and match their spelling exactly. XDEF and XREF work with
 The Desktop adapter automatically provides the standard compat.mot
 statements for signed and symbolic DC.B/W/L lists, checked alignment,
 DS.B/W/L storage and name lists for XDEF and XREF. Size-changing aliases
-require an explicit import or --syntax-alias. XDEF and XREF use
-@{".export and .extern" link standalone-hunk-objects} for object output. Quoted INCLUDE and INCBIN paths
-resolve beside the caller. If the file is missing there, the checked
-INCLUDE statement also accepts a unique match in the -I directories. The
-adapter also recognizes selected EQU, SET, local labels, conditionals,
-repetitions and positional macros. IFD and IFND test earlier active
-module-level declarations in the current pass. Use .ifdef and .ifndef for
-preprocessor defines. The SDK and instruction helpers
+require an explicit import, --syntax-alias or the --syntax-optimizations
+vasm-speed preset. XDEF and XREF use @{".export and .extern" link standalone-hunk-objects} for object
+output. Quoted INCLUDE and INCBIN paths resolve beside the caller. If the
+file is missing there, the checked INCLUDE statement also accepts a unique
+match in the -I directories. The adapter also recognizes selected EQU,
+SET, local labels, conditionals, repetitions and positional macros. IFD
+and IFND test earlier active module-level declarations in the current
+pass. Use .ifdef and .ifndef for preprocessor defines. The SDK and
+instruction helpers
 (motorola-source-migration.md#instruction-and-sdk-helpers) include field
 offsets, bit masks, enumeration values and explicit short branch aliases.
 
@@ -4712,6 +4713,12 @@ Other options:
 - --syntax mot|opforge sets the build default for source notation. A
   file's @{".syntax header" link syntax-experimental} takes priority, followed by this option,
   OPFORGE_SYNTAX (Desktop only) and the built-in opforge.
+- --syntax-optimizations vasm-speed (Desktop and AmigaOS) selects all four
+  68000-family mot mappings listed below. They implement a subset of
+  vasm's -opt-speed and can change instruction sizes and addresses. The
+  preset is off by default. It leaves CPU, source notation and package
+  dialect unchanged. Repeating it or combining it with --syntax-alias is
+  an error.
 - --syntax-alias HELPER=NAME (repeatable) selects a reviewed statement
   mapping in the active source profile. The 68000 mot choices are
   SHORT_BEQ=BEQ, SHORT_BCS=BCS, RESTORE_A=MOVEM.L and WORD_FMUL=FMUL.S

@@ -330,6 +330,7 @@ fn apollo() -> Vec<Case> {
     ]
 }
 
+const PRESET: &[&str] = &["--syntax-optimizations", "vasm-speed"];
 const SPEED: &[&str] = &[
     "--syntax-alias",
     "SHORT_BEQ=BEQ",
@@ -341,8 +342,22 @@ const SPEED: &[&str] = &[
     "WORD_FMUL=FMUL.S",
 ];
 
+// Apollo vasm 2.0g -m68080 -m68881 -Fbin -opt-speed / -no-opt.
+// Shortening both earlier operations changes both branch displacements.
+const ALL_FOUR: &str = "start:
+ movem.l a6,-(sp)
+ fmul.s #2,fp1
+ movem.l (sp)+,a6
+ beq start
+ bcs start
+ rts";
+const NORMAL: &str =
+    "48 e7 00 02 f2 3c 44 a3 40 00 00 00 4c df 40 00 67 00 ff ee 65 00 ff ea 4e 75";
+const OPTIMIZED: &str = "48 e7 00 02 f2 3c 50 a3 00 02 2c 5f 67 f2 65 f0 4e 75";
+
 fn speed() -> Vec<Case> {
     vec![
+        case("all-four", "68080", ALL_FOUR, Some(OPTIMIZED)),
         case(
             "classic-speed",
             "68080",
@@ -383,13 +398,36 @@ fn speed() -> Vec<Case> {
     ]
 }
 
+fn speed_probes() -> Vec<(Case, &'static [&'static str])> {
+    let mut probes: Vec<_> = speed().into_iter().map(|case| (case, SPEED)).collect();
+    for mut probe in speed() {
+        probe.name = format!("preset-{}", probe.name);
+        probes.push((probe, PRESET));
+    }
+    let mut control = case("preset-opforge", "68080", ALL_FOUR, Some(NORMAL));
+    control.files[0].1 = control.files[0].1.replace(".syntax mot", ".syntax opforge");
+    probes.push((control, PRESET));
+    probes.push((case("unchanged", "68080", ALL_FOUR, Some(NORMAL)), &[]));
+    let mut unmarked = case("preset-cli", "68080", ALL_FOUR, Some(OPTIMIZED));
+    unmarked.files[0].1 = unmarked.files[0].1.replace(".syntax mot\n", "");
+    probes.push((
+        unmarked,
+        &["--syntax", "mot", "--syntax-optimizations", "VASM-SPEED"],
+    ));
+    probes.push((
+        case("bad-preset", "68080", " nop", None),
+        &["--syntax-optimizations", "unknown"],
+    ));
+    probes
+}
+
 #[test]
 fn mot_operands_desktop_oracles() {
     for case in operands().into_iter().chain(apollo()) {
         native_source_cases::checked_oracle_with_args(&case, &[]);
     }
-    for case in speed() {
-        native_source_cases::checked_oracle_with_args(&case, SPEED);
+    for (case, args) in speed_probes() {
+        native_source_cases::checked_oracle_with_args(&case, args);
     }
 }
 
@@ -411,12 +449,6 @@ fn native_apollo_operands_fs_uae() {
 #[ignore = "requires FS-UAE"]
 fn native_mot_speed_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
-    let cases = speed();
-    native_source_cases::run_with_args(
-        &root,
-        &image,
-        &cases,
-        &vec![SPEED; cases.len()],
-        &vec![None; cases.len()],
-    );
+    let (cases, args): (Vec<_>, Vec<_>) = speed_probes().into_iter().unzip();
+    native_source_cases::run_with_args(&root, &image, &cases, &args, &vec![None; cases.len()]);
 }

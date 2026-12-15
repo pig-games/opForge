@@ -256,6 +256,9 @@ pub struct Cli {
     /// Select a family-approved statement alias in matching source files. Repeatable.
     #[arg(long = "syntax-alias", value_name = "STATEMENT=KEYWORD")]
     pub syntax_aliases: Vec<String>,
+    /// Select a family-defined group of size-changing aliases instead of --syntax-alias.
+    #[arg(long, value_name = "NAME", conflicts_with = "syntax_aliases")]
+    pub syntax_optimizations: Option<String>,
     /// Ignore opForge configuration environment variables.
     #[arg(long)]
     pub no_env: bool,
@@ -1029,6 +1032,12 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             None => api::SourceSyntax::default(),
         },
     };
+    let syntax_aliases = match cli.syntax_optimizations.as_deref() {
+        Some(name) => api::registry::default_asm_registry()
+            .syntax_optimization_aliases(name)
+            .map_err(cli_error)?,
+        None => cli.syntax_aliases.clone(),
+    };
     let effective_opasm_package = match cli.validated_explicit_package_path()? {
         Some(path) => Some(path.to_path_buf()),
         None => {
@@ -1249,7 +1258,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             || cli.srec_name.is_some()
             || cli.hunk_name.is_some()
             || cli.hunk_object_name.is_some()
-            || !cli.syntax_aliases.is_empty()
+            || !syntax_aliases.is_empty()
             || !cli.bin_outputs.is_empty()
             || cli.go_addr.is_some()
             || cli.outfile.is_some()
@@ -1313,7 +1322,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             label_output_format: LabelOutputFormat::Default,
             dependency_output: None,
             syntax: effective_syntax,
-            syntax_aliases: cli.syntax_aliases.clone(),
+            syntax_aliases,
             pp_macro_depth: effective_pp_macro_depth,
             max_loop_iterations: effective_max_loop_iterations,
             formatter: formatter_mode.map(|mode| FormatterOptions {
@@ -1583,7 +1592,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
             }
         }),
         syntax: effective_syntax,
-        syntax_aliases: cli.syntax_aliases.clone(),
+        syntax_aliases,
         pp_macro_depth: effective_pp_macro_depth,
         max_loop_iterations: effective_max_loop_iterations,
         formatter: None,

@@ -125,10 +125,21 @@ def compare(name, args, folder):
     if routine_code((folder / 'candidate.o').read_bytes(), name) != reference:
         raise ValueError(f'Apollo{name} object differs with size aliases')
 
+    # Compare complete objects with the same unit name. The preset applies
+    # to the whole project, including files that need no size override.
+    candidate = (folder / 'candidate.o').read_bytes()
+    (folder / 'candidate.o').unlink()
+    base, _ = commands(args)
+    preset = [*base, '--syntax-optimizations', 'vasm-speed']
+    subprocess.run([*preset, '--hunk-object', 'candidate.o', filename], cwd=folder, check=True)
+    if (folder / 'candidate.o').read_bytes() != candidate:
+        raise ValueError(f'Apollo{name} preset differs from the individual size choices')
+    print('  vasm-speed matches the complete Desktop object with individual choices')
+
     if args.native_probes:
         # The unit name comes from the object basename on both editions.
         (args.native_probes / filename).write_bytes(data)
-        subprocess.run([*assembler, '--hunk-object', f'Apollo{name}.o', filename],
+        subprocess.run([*preset, '--hunk-object', f'Apollo{name}.o', filename],
                        cwd=args.native_probes, check=True)
     if name == 'TakeOver':
         resolved = resolve_vectors(src, args.sdk)
@@ -258,7 +269,6 @@ def compare_sdk_equates(args, folder):
             dst.write_bytes((args.sdk / path).read_bytes())
         (stage / 'headers.txt').write_text('\n'.join(paths) + '\n')
         (stage / 'ApolloEquates.s').write_bytes(probe.read_bytes())
-        (stage / 'Equates.alias').write_text('')
         (stage / 'Equates.bin').write_bytes(expected)
         subprocess.run([*assembler, '--hunk-object', 'ApolloEquates.o', 'ApolloEquates.s'],
                        cwd=stage, check=True)
@@ -446,7 +456,7 @@ def compare_link(args, folder):
             # GNU make expands $@ in the original assembly recipe, which
             # already supplies -o and the unmodified input path.
             flags = ['--no-env', '--cpu 68080', '--syntax mot', f'-I{args.sdk}']
-            flags.extend(f'--syntax-alias {choice}' for choice in ALIASES.values())
+            flags.append('--syntax-optimizations vasm-speed')
             flags.append('--hunk-object $@')
             assembler = [f'S_COMPILER={args.opforge}', 'S_FLAGS=' + ' '.join(flags)]
         try:

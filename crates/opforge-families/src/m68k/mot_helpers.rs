@@ -14,7 +14,7 @@ const fn alias(statement: &'static str, spelling: &'static str) -> registry::reg
 
 // These change instruction sizes. Their narrower signatures and normal
 // operand checks still apply after the build explicitly selects a spelling.
-pub(super) const BUILD_ALIASES: &[registry::registry::SyntaxAlias] = &[
+pub(super) const VASM_SPEED: &[registry::registry::SyntaxAlias] = &[
     alias("SHORT_BEQ", "BEQ"),
     alias("SHORT_BCS", "BCS"),
     alias("RESTORE_A", "MOVEM.L"),

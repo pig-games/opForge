@@ -498,7 +498,13 @@ fn warm_assembler_reselects_syntax_aliases_without_source_changes() {
     let source = ".syntax mot\n.cpu 68000\nstart:\n beq start\n";
     let provider = MemorySourceProvider::default().with_file("/virtual/main.asm", source);
     let (mut assembler, lines, _) = assemble(&provider, &[]);
+    let preset = assembler
+        .registry
+        .syntax_optimization_aliases("vasm-speed")
+        .unwrap();
     for (choices, bytes) in [
+        (preset, vec![0x67, 0xfe]),
+        (vec![], vec![0x67, 0, 0xff, 0xfe]),
         (vec!["SHORT_BEQ=BEQ".to_string()], vec![0x67, 0xfe]),
         (vec![], vec![0x67, 0, 0xff, 0xfe]),
         (vec!["SHORT_BEQ=BEQ".to_string()], vec![0x67, 0xfe]),

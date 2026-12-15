@@ -520,7 +520,7 @@ beside the entry source or through `-M`. The [native subset](motorola-source-mig
 automatically imports `INCLUDE`, `INCBIN`, `EVEN`, `CNOP` and the byte,
 word and long forms of `DC`, `DCB` and `DS`. Both editions support selected
 DevPac macros, conditionals, repetitions, SDK helpers, section declarations,
-`INCLUDE` lookup through `-I` and explicit `--syntax-alias` choices. On AmigaOS
+`INCLUDE` lookup through `-I` and explicit instruction aliases. On AmigaOS
 use `--syntax mot` or a file header. Declare [case-distinct SDK equates](motorola-source-migration.md#case-sensitive-sdk-names-on-amigaos)
 before use and match their spelling exactly. `XDEF` and `XREF` work with
 [standalone CODE objects](#standalone-hunk-objects).
@@ -528,7 +528,8 @@ before use and match their spelling exactly. `XDEF` and `XREF` work with
 The Desktop adapter automatically provides the standard `compat.mot`
 statements for signed and symbolic `DC.B/W/L` lists, checked alignment,
 `DS.B/W/L` storage and name lists for `XDEF` and `XREF`. Size-changing
-aliases require an explicit import or `--syntax-alias`. `XDEF` and `XREF`
+aliases require an explicit import, `--syntax-alias` or the
+`--syntax-optimizations vasm-speed` preset. `XDEF` and `XREF`
 use [`.export` and `.extern`](#standalone-hunk-objects) for object output.
 Quoted `INCLUDE` and `INCBIN` paths resolve beside the caller. If the file
 is missing there, the checked `INCLUDE` statement also accepts a unique
@@ -3516,6 +3517,12 @@ Other options:
 - `--syntax mot|opforge` sets the build default for source notation.
   A file's [`.syntax` header](#syntax-experimental) takes priority,
   followed by this option, `OPFORGE_SYNTAX` (Desktop only) and the built-in `opforge`.
+- `--syntax-optimizations vasm-speed` (Desktop and AmigaOS) selects all
+  four 68000-family `mot` mappings listed below. They implement a subset
+  of vasm's `-opt-speed` and can change instruction sizes and addresses.
+  The preset is off by default. It leaves CPU, source notation and
+  package dialect unchanged. Repeating it or combining it with
+  `--syntax-alias` is an error.
 - `--syntax-alias HELPER=NAME` (repeatable) selects a reviewed
   statement mapping in the active source profile. The 68000 `mot` choices
   are `SHORT_BEQ=BEQ`, `SHORT_BCS=BCS`, `RESTORE_A=MOVEM.L` and

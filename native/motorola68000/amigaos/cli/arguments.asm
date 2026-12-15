@@ -38,7 +38,7 @@ Quiet	.word ?
 Syntax	.word ?
 SyntaxSet	.word ?
 Aliases	.word ?
-ReservedProfile	.word ?
+OptimizationsSet	.word ?
 ModuleCount	.long ?
 IncludeCount	.long ?
 Input	.res PATH_BYTES
@@ -83,6 +83,7 @@ K_DEFINE = 18
 K_SYNTAX = 19
 K_ALIAS = 20
 K_OBJECT = 21
+K_OPTIMIZATIONS = 22
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -214,6 +215,8 @@ selected
 	beq.w syntax
 	cmpi.w #K_ALIAS, d2
 	beq.w syntaxValue
+	cmpi.w #K_OPTIMIZATIONS, d2
+	beq.w syntaxValue
 	cmpi.w #K_QUIET, d2
 	beq.w quiet
 	movea.l a4, a6
@@ -237,10 +240,22 @@ syntaxLength
 	addq.l #1, d0
 	bra.w syntaxLength
 syntaxLookup
+	cmpi.w #K_SYNTAX, Record.Kind(a5)
+	beq.w profile
+	tst.w State.OptimizationsSet(a4)
+	bne.w rejectDuplicate
 	cmpi.w #K_ALIAS, Record.Kind(a5)
-	bne.w profile
+	beq.w alias
+	tst.w State.Aliases(a4)
+	bne.w rejectDuplicate
+	jsr profiles.optimizationMask
+	bne.w rejectMalformed
+	move.w #1, State.OptimizationsSet(a4)
+	bra.w mergeAliases
+alias
 	jsr profiles.aliasMask
 	bne.w rejectMalformed
+mergeAliases
 	or.w d1, State.Aliases(a4)
 	bra.w next
 profile
@@ -834,6 +849,8 @@ Options
 	.long NameSyntax
 	.word 0, K_ALIAS, 0, 0
 	.long NameAlias
+	.word 0, K_OPTIMIZATIONS, 0, 0
+	.long NameOptimizations
 	.word 0, 0, 0, 0
 	.long 0
 Name0	.byte "infile", 0
@@ -894,6 +911,7 @@ Name53	.byte "reference-modules", 0
 Name54	.byte "incremental-dir", 0
 Name55	.byte "rebuild", 0
 NameAlias	.byte "syntax-alias", 0
+NameOptimizations	.byte "syntax-optimizations", 0
 NameSyntax	.byte "syntax", 0
 DefaultIncrementalDirectory	.byte "build/ofm", 0
 DefaultCaptureDirectory	.byte "build/scratch", 0

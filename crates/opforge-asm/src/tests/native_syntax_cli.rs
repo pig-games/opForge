@@ -155,6 +155,10 @@ fn warm_oracle() -> Vec<u8> {
         &case,
         &["--syntax", "mot", "--syntax-alias", "SHORT_BEQ=BEQ"],
     );
+    native_source_cases::checked_oracle_with_args(
+        &case,
+        &["--syntax", "mot", "--syntax-optimizations", "vasm-speed"],
+    );
     case.expected = None;
     native_source_cases::checked_oracle_with_args(&case, &["--syntax", "opforge"]);
     bytes
@@ -188,10 +192,24 @@ Work:build/opforge {args} mot --syntax-alias SHORT_BEQ=BEQ >Work:alias.txt
 Echo $RC >Work:alias.rc
 C:Copy Work:out.bin Work:alias.bin
 C:Delete Work:out.bin QUIET
+Work:build/opforge {args} mot --syntax-optimizations vasm-speed >Work:preset.txt
+Echo $RC >Work:preset.rc
+C:Copy Work:out.bin Work:preset.bin
+C:Delete Work:out.bin QUIET
+Work:build/opforge {args} mot --syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L --syntax-alias WORD_FMUL=FMUL.S >Work:equivalent.txt
+Echo $RC >Work:equivalent.rc
+C:Copy Work:out.bin Work:equivalent.bin
+C:Delete Work:out.bin QUIET
 Work:build/opforge {args} mot >Work:restored.txt
 Echo $RC >Work:restored.rc
 C:Copy Work:out.bin Work:restored.bin
 C:Delete Work:out.bin QUIET
+Work:build/opforge {args} mot --syntax-alias SHORT_BEQ=BEQ --syntax-optimizations vasm-speed >Work:mix.txt
+Echo $RC >Work:mix.rc
+Work:build/opforge {args} mot --syntax-optimizations vasm-speed --syntax-alias SHORT_BEQ=BEQ >Work:reverse.txt
+Echo $RC >Work:reverse.rc
+Work:build/opforge {args} mot --syntax-optimizations vasm-speed --syntax-optimizations vasm-speed >Work:duplicate.txt
+Echo $RC >Work:duplicate.rc
 Work:build/opforge {args} opforge >Work:changed.txt
 Echo $RC >Work:changed.rc
 If EXISTS Work:out.bin
@@ -209,6 +227,13 @@ C:Type Work:changed.txt"#
         ("Work/warm.bin", &bytes),
         ("Work/alias.rc", b"0\n"),
         ("Work/alias.bin", &bytes),
+        ("Work/preset.rc", b"0\n"),
+        ("Work/preset.bin", &bytes),
+        ("Work/equivalent.rc", b"0\n"),
+        ("Work/equivalent.bin", &bytes),
+        ("Work/mix.rc", b"20\n"),
+        ("Work/reverse.rc", b"20\n"),
+        ("Work/duplicate.rc", b"20\n"),
         ("Work/restored.rc", b"0\n"),
         ("Work/restored.bin", &bytes),
         ("Work/changed-output.txt", b"absent\n"),
@@ -246,6 +271,8 @@ C:Type Work:changed.txt"#
     assert_eq!(counters("Work/cold.txt"), (0, 1));
     assert_eq!(counters("Work/warm.txt"), (1, 0));
     assert_eq!(counters("Work/alias.txt"), (0, 1));
+    assert_eq!(counters("Work/preset.txt"), (0, 1));
+    assert_eq!(counters("Work/equivalent.txt"), (1, 0));
     assert_eq!(counters("Work/restored.txt"), (0, 1));
     assert_eq!(counters("Work/changed.txt").0, 0);
     assert!(run.stdout.contains("row.asm"), "{}", run.stdout);

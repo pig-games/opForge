@@ -232,6 +232,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -d, --dialect NAME    Package dialect", 10
 	.byte "      --syntax NAME     Default source notation (overridden by .syntax)", 10
 	.byte "      --syntax-alias A=B  Enable one source profile alias (repeatable)", 10
+	.byte "      --syntax-optimizations NAME  Select a preset instead of aliases", 10
 	.byte "  -q, --quiet          Suppress module progress and build summaries", 10
 	.byte "      --Werror         Return failure if warnings occurred", 10
 	.byte "  -h, --help           This help", 10

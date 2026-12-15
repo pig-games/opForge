@@ -876,3 +876,41 @@ entry .block
         "wrong worker entry label: {exported_labels}"
     );
 }
+
+#[test]
+fn root_section_references_reach_imports_without_per_label_edges() {
+    let assembler = run_passes(&[
+        ".module dep",
+        ".cpu 68000",
+        ".pub",
+        ".section code, kind=code, logical",
+        "entry .block",
+        "    rts",
+        "    .bend",
+        "unused .block",
+        "    nop",
+        "    .bend",
+        ".endsection",
+        ".endmodule",
+        ".module main",
+        ".cpu 68000",
+        ".section app_code, kind=code",
+        ".endsection",
+        ".use dep (entry) as d map { code -> app_code }",
+        ".section refs, kind=data",
+        "first: .word 0",
+        "second: .word 0",
+        "third: .word 0",
+        "    .word d.entry, first, second, third",
+        ".endsection",
+        ".endmodule",
+    ]);
+    assert_eq!(assembler.sections()["app_code"].bytes, [0x4e, 0x75]);
+    let root = assembler.symbols.module("main").unwrap();
+    assert!(root.unowned_references.values().any(|refs| refs.len() >= 4));
+    assert!(
+        root.symbol_references.is_empty(),
+        "{:?}",
+        root.symbol_references
+    );
+}

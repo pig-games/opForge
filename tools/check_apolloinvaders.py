@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -99,14 +100,23 @@ def build(project, opforge, vasm, variant, dest):
     candidate = dest / "candidate.hunk"
     labels = dest / "candidate.lbl"
     print(f"Building {variant}", file=sys.stderr, flush=True)
+    start = time.perf_counter()
     subprocess.run([vasm, "-quiet", "-Fhunkexe", "-m68080", "-m68881", "-opt-speed",
                     "-Iassets", "-wfail", "-linedebug" if debug else "-nosym", *flags,
                     "-o", reference, source], cwd=project, check=True, stdout=sys.stderr)
+    after_vasm = time.perf_counter()
     subprocess.run([opforge, "--no-env", "--cpu", "68080", "--syntax", "mot",
                     "--syntax-optimizations", "vasm-speed", "-Iassets", *flags,
                     *(["--labels", labels] if debug else []), "--hunk", candidate, source],
                    cwd=project, check=True, stdout=sys.stderr)
+    after_opforge = time.perf_counter()
     report = compare(reference, candidate)
+    # Wall time for each assembler, including reading assets and writing
+    # a new executable. Exclude checkout preparation and Hunk comparison.
+    report["assembly_seconds"] = {
+        "vasm": round(after_vasm - start, 6),
+        "desktop": round(after_opforge - after_vasm, 6),
+    }
     if debug:
         if not labels.stat().st_size:
             raise ValueError("empty opForge label file")

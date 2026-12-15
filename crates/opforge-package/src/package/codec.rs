@@ -2529,26 +2529,20 @@ fn compact_msel_with_plan(
     };
     let split_inputs = compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7;
 
-    let mut strings = Vec::<String>::new();
+    // The encoded dictionary is lexicographically ordered. Collect borrowed
+    // parts once and use that same order for lookup instead of scanning the
+    // entire dictionary for every selector field.
+    let mut strings = Vec::new();
     for selector in selectors {
-        for value in [&selector.mnemonic, &selector.shape_key, &selector.mode_key] {
-            if !strings.contains(value) {
-                strings.push(value.clone());
-            }
-        }
-        let mut plan_parts = Vec::new();
-        compact_selector_plan_strings(
-            plan(&selector.operand_plan),
-            split_inputs,
-            &mut plan_parts,
-        );
-        for value in plan_parts {
-            if !strings.iter().any(|entry| entry == value) {
-                strings.push(value.to_string());
-            }
-        }
+        strings.extend([
+            selector.mnemonic.as_str(),
+            selector.shape_key.as_str(),
+            selector.mode_key.as_str(),
+        ]);
+        compact_selector_plan_strings(plan(&selector.operand_plan), split_inputs, &mut strings);
     }
-    strings.sort();
+    strings.sort_unstable();
+    strings.dedup();
     let string_count =
         u16::try_from(strings.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
             context: "CMSE string count exceeds u16".to_string(),
@@ -2589,8 +2583,7 @@ fn compact_msel_with_plan(
         }
         let string_index = |value: &str| -> u16 {
             let index = strings
-                .iter()
-                .position(|entry| entry == value)
+                .binary_search(&value)
                 .expect("CMSE string table is built from selectors");
             u16::try_from(index).expect("CMSE string index fits its u16 count")
         };

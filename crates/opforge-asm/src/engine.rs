@@ -1026,7 +1026,8 @@ qualified_share={:.2}%",
                 }
             }
         }
-        self.record_reachability_edges();
+        let imported_modules = self.imported_module_keys();
+        self.record_reachability_edges(&imported_modules);
         self.record_hunk_entry_references();
         self.record_hunk_library_roots();
         if let Some(root) = self.root_metadata.root_module_id.as_deref() {
@@ -1039,7 +1040,6 @@ qualified_share={:.2}%",
             &mut self.qualified_reachability_profile,
         );
         let validation_started_at = Instant::now();
-        let imported_modules = self.imported_module_keys();
         for module in self.symbols.modules() {
             let allow_same_name_default =
                 !imported_modules.contains(&module.name.to_ascii_uppercase());
@@ -1632,7 +1632,7 @@ qualified_share={:.2}%",
         }
     }
 
-    fn record_reachability_edges(&mut self) {
+    fn record_reachability_edges(&mut self, imported_modules: &HashSet<String>) {
         let declared_edges: Vec<_> = self
             .declaration_block_owners
             .iter()
@@ -1667,6 +1667,13 @@ qualified_share={:.2}%",
         for (inside, owner) in ownership_edges {
             self.symbols.record_symbol_reference(&inside, &owner);
         }
+        // A root module's unowned references are already roots of the
+        // traversal. Copying them onto every label in the section creates
+        // a quadratic number of redundant edges on each layout pass.
+        // Imported sections still need edges from their reached symbols.
+        if imported_modules.is_empty() {
+            return;
+        }
         let mut symbols_by_module_section: HashMap<(String, String), Vec<String>> = HashMap::new();
         for (symbol, section) in &self.section_symbol_sections {
             if let Some(module) = self
@@ -1674,8 +1681,12 @@ qualified_share={:.2}%",
                 .entry(symbol)
                 .and_then(|entry| entry.module_id.as_deref())
             {
+                let module = module.to_ascii_uppercase();
+                if !imported_modules.contains(&module) {
+                    continue;
+                }
                 symbols_by_module_section
-                    .entry((module.to_ascii_uppercase(), section.to_ascii_uppercase()))
+                    .entry((module, section.to_ascii_uppercase()))
                     .or_default()
                     .push(symbol.clone());
             }

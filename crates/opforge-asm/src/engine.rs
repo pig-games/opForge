@@ -228,6 +228,10 @@ impl QualifiedReachabilityIndexes {
 
 pub use crate::binary_resources::ArchiveBuildRequest;
 
+fn qualified_prefixes(name: &str) -> impl Iterator<Item = &str> {
+    name.match_indices('.').map(|(index, _)| &name[..index])
+}
+
 impl Assembler {
     fn module_timing_profile_enabled() -> bool {
         static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -1648,24 +1652,33 @@ qualified_share={:.2}%",
         }
         // A qualified reference to any symbol inside a block retains the block,
         // including its fall-through code and the block's outgoing dependencies.
-        let declared_owners = &self.declaration_block_owners;
-        let ownership_edges: Vec<_> = self
-            .reachable_blocks
-            .iter()
-            .flat_map(|block| {
-                let prefix = format!("{}.", block.symbol.to_ascii_uppercase());
-                self.symbols
-                    .entries()
-                    .iter()
-                    .filter(move |entry| {
-                        !declared_owners.contains_key(&entry.name.to_ascii_uppercase())
-                            && entry.name.to_ascii_uppercase().starts_with(&prefix)
-                    })
-                    .map(move |entry| (entry.name.clone(), block.symbol.clone()))
-            })
-            .collect();
+        // A symbol can belong to several nested blocks. Index the blocks
+        // once and probe only the complete dotted prefixes of each name.
+        let mut blocks_by_name = HashMap::<_, Vec<_>>::new();
+        for block in &self.reachable_blocks {
+            blocks_by_name
+                .entry(block.symbol.to_ascii_uppercase())
+                .or_default()
+                .push(&block.symbol);
+        }
+        let mut ownership_edges = Vec::new();
+        if !blocks_by_name.is_empty() {
+            for entry in self.symbols.entries() {
+                let name = entry.name.to_ascii_uppercase();
+                if self.declaration_block_owners.contains_key(&name) {
+                    continue;
+                }
+                for prefix in qualified_prefixes(&name) {
+                    if let Some(owners) = blocks_by_name.get(prefix) {
+                        for &owner in owners {
+                            ownership_edges.push((entry.name.clone(), owner));
+                        }
+                    }
+                }
+            }
+        }
         for (inside, owner) in ownership_edges {
-            self.symbols.record_symbol_reference(&inside, &owner);
+            self.symbols.record_symbol_reference(&inside, owner);
         }
         // A root module's unowned references are already roots of the
         // traversal. Copying them onto every label in the section creates
@@ -1828,10 +1841,16 @@ qualified_share={:.2}%",
                 }
             }
         }
-        let reachable: HashSet<_> = reachable_units
-            .into_iter()
-            .map(|unit| unit.full_name.to_ascii_uppercase())
-            .collect();
+        // Expand only original reachable names. A declared owner takes
+        // precedence over the fallback inferred from dotted spelling.
+        let mut reachable = HashSet::new();
+        for unit in reachable_units {
+            let name = unit.full_name.to_ascii_uppercase();
+            if !self.declaration_block_owners.contains_key(&name) {
+                reachable.extend(qualified_prefixes(&name).map(str::to_owned));
+            }
+            reachable.insert(name);
+        }
         let imported_modules: HashSet<_> = self
             .symbols
             .modules()
@@ -1852,12 +1871,7 @@ qualified_share={:.2}%",
                 continue;
             }
             let symbol = block.symbol.to_ascii_uppercase();
-            let prefix = format!("{symbol}.");
-            if reachable.contains(&symbol)
-                || reachable.iter().any(|name| {
-                    !self.declaration_block_owners.contains_key(name) && name.starts_with(&prefix)
-                })
-            {
+            if reachable.contains(&symbol) {
                 continue;
             }
             plan.skipped_lines

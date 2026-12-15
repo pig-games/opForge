@@ -47,6 +47,9 @@ classicOperand	.block
 	bsr.w speedOperand
 	movem.l (sp)+, d5-d6
 	tst.l d0
+	bpl.w done
+	bsr.w resolvedImmediate
+	tst.l d0
 	bmi.w classicHead
 done
 	rts

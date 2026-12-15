@@ -5,7 +5,7 @@
 ; displacement, and chooses the absolute encoding for another section.
 positionOperand	.block
 	cmpi.b #'#', (a2)
-	beq.w immediate
+	beq.w noChoice
 	movea.l Insn.Op(a6), a0
 	move.l Insn.OpBytes(a6), d0
 	tst.b d6
@@ -112,7 +112,17 @@ fields
 	addq.l #1, d3
 	move.l d3, Insn.Args(a6)
 	bra.w classicFields
-immediate
+done
+	rts
+	.bend  ; positionOperand
+
+; After literal speed selection, let the package decide whether an
+; immediate is a signed byte or requires a longword and relocation.
+; The expression remains intact until section identities are known.
+resolvedImmediate	.block
+	movea.l Insn.Args(a6), a2
+	cmpi.b #'#', (a2)
+	bne.w noChoice
 	cmpi.l #C_MOVE, d5
 	bne.w noChoice
 	cmpi.b #'l', d6
@@ -127,12 +137,17 @@ immediate
 	bsr.w registerKind
 	cmpi.l #REG_DATA, d0
 	bne.w noChoice
+	; Quoted bytes require the ordinary source field conversion.
 	lea 1(a2), a0
-	move.l a3, d0
-	sub.l a0, d0
-	subq.l #3, d0
-	bsr.w insnIdent
-	bne.w noChoice
+	lea -3(a3), a1
+scan
+	move.b (a0)+, d0
+	cmpi.b #34, d0
+	beq.w noChoice
+	cmpi.b #39, d0
+	beq.w noChoice
+	cmpa.l a1, a0
+	blo.w scan
 	movea.l Insn.Op(a6), a0
 	addq.l #4, a0
 	bsr.w copyUntil
@@ -141,11 +156,11 @@ immediate
 	lea ImmediateQualifier(pc), a0
 	moveq #5, d0
 	bra.w insnCopy
-ImmediateQualifier	.byte ".mimm"
-	.align 2
 done
 	rts
-	.bend  ; positionOperand
+ImmediateQualifier	.byte ".mimm"
+	.align 2
+	.bend  ; resolvedImmediate
 PositionQualifier	.byte ".mpc"
 PositionNames	.byte 2, 3, "lea", 1, 4, "move", 1, 5, "movea"
 	.byte 1, 3, "add", 1, 3, "sub", 1, 3, "cmp", 1, 3, "and"

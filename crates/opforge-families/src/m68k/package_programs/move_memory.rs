@@ -98,30 +98,29 @@ pub(super) fn append_absolute_destinations(selectors: &mut Vec<ModeSelectorDescr
 }
 
 pub(super) fn append_immediate_and_absolute_sources(selectors: &mut Vec<ModeSelectorDescriptor>) {
-    for (field, destination_bits) in [("W", 0x1c0), ("L", 0x3c0)] {
+    // A long immediate may carry a relocation even when its destination
+    // is a literal. Project both extension fields independently.
+    for (field, opcode, priority) in [("W", 0x21fc, 107), ("L", 0x23fc, 99)] {
         let destination = format!(
             "{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}"
         );
         let extension = if field == "W" {
             format!("encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:{destination}")
         } else {
-            format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{destination}")
+            format!("fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{destination}")
         };
-        selectors.push(selector("MOVE.L", "immediate_direct", format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{};fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0;{extension}", 0x203c + destination_bits),107));
+        selectors.push(selector(
+            "MOVE.L",
+            "immediate_direct",
+            format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode};fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0;{extension}"
+            ),
+            priority,
+        ));
     }
-    for (mnemonic, _, immediate_base, _, _, _) in MOVE_IMMEDIATE_PROGRAMS.iter().copied().take(3) {
-        let immediate_program = match mnemonic {
-            "MOVE.B" => PARAM_IMMEDIATE_BYTE_FIELD_9,
-            "MOVE.W" => PARAM_IMMEDIATE_WORD_FIELD_9,
-            "MOVE.L" => PARAM_IMMEDIATE_LONG_FIELD_9,
-            _ => unreachable!("declared MOVE immediate width"),
-        };
-        let value_program = match mnemonic {
-            "MOVE.B" => VALUE_IMMEDIATE_BYTE,
-            "MOVE.W" => VALUE_IMMEDIATE_WORD,
-            "MOVE.L" => VALUE_IMMEDIATE_LONG,
-            _ => unreachable!("declared MOVE immediate width"),
-        };
+    for (mnemonic, immediate_base, immediate_program, value_program) in
+        MOVE_IMMEDIATE_PROGRAMS.iter().copied().take(3)
+    {
         let immediate_value_plan = format!(
             "{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{value_program}{MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR}expr0"
         );

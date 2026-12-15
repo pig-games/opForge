@@ -778,14 +778,94 @@ saved:
     case
 }
 
+fn far_guard_label_hunk() -> Case {
+    // The data statement places its label on a guard. A sizing pass must
+    // retain it when a forward d16(PC) candidate widens to abs.l.
+    let source = ".syntax mot\n.cpu 68080\n move.l table,a6\nresume:\n rts\n .fill byte,38000,0\ntable: dc.l 0\n";
+    let mut expected = [
+        1011u32, 0, 1, 0, 0, 9503, 1001, 9503, 0x2c790000, 0x94784e75,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect::<Vec<_>>();
+    expected.resize(32 + 38012, 0);
+    expected.extend(
+        [1004u32, 1, 0, 2, 0, 1010]
+            .into_iter()
+            .flat_map(u32::to_be_bytes),
+    );
+    let mut case = probe("far-guard-label", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+fn immediate_hunk() -> Case {
+    // The addresses at CODE+2 and CODE+40 relocate. The length is a
+    // scalar difference within DATA. Only the signed byte fits MOVEQ.
+    let source = r#".syntax mot
+.cpu 68080
+ move.l #track+64,$DFF400
+ move.l #(track_e-track-64)/8,$DFF404
+ move.w #$FFFF,$DFF408
+ move.w #80,$DFF40C
+ move.l #(track_e-track)/2,d0
+ move.l #track+4,d1
+ move.l #(track_e-track),d2
+ move.l #640*360*4/16,d3
+ rts
+ SECTION assets,DATA_F
+track: .fill byte,128,0
+track_e:
+"#;
+    let mut expected = [
+        1011u32, 0, 2, 0, 1, 15, 0x80000020, 1001, 15, 0x23fc0000, 0x004000df, 0xf40023fc, 8,
+        0xdff404, 0x33fcffff, 0xdff408, 0x33fc0050, 0xdff40c, 0x7040223c, 4, 0x243c0000,
+        0x0080263c, 0x0000e100, 0x4e750000, 1004, 2, 1, 2, 40, 0, 1010, 1002, 32,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect::<Vec<_>>();
+    expected.resize(expected.len() + 128, 0);
+    expected.extend(1010u32.to_be_bytes());
+    let mut case = probe("address-immediate", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+fn indexed_hunk() -> Case {
+    // Scale products contain register tokens, no address relocations.
+    let source = ".syntax mot\n.cpu 68080\n move.l (A0,D0*4),A0\n move.w (a0,d0*2),d1\n lea (a1,d0),a2\n move.l (a0,d2*4),-(a7)\n rts\n";
+    let expected = [
+        1011u32, 0, 1, 0, 0, 5, 1001, 5, 0x20700400, 0x32300200, 0x45f10000, 0x2f302400,
+        0x4e750000, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    let mut case = probe("scaled-index", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+fn position_hunks() -> [Case; 4] {
+    [
+        position_hunk(),
+        far_guard_label_hunk(),
+        immediate_hunk(),
+        indexed_hunk(),
+    ]
+}
+
 #[test]
 fn desktop_position_hunk() {
-    native_source_cases::speed_hunk_oracle(&position_hunk()).unwrap();
+    for case in position_hunks() {
+        native_source_cases::speed_hunk_oracle(&case).unwrap();
+    }
 }
 
 #[test]
 #[ignore = "requires FS-UAE"]
 fn position_hunk_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
-    native_source_cases::run_speed_hunks(&root, &image, &[position_hunk()]);
+    native_source_cases::run_speed_hunks(&root, &image, &position_hunks());
 }

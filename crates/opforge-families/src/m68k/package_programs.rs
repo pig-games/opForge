@@ -268,36 +268,18 @@ const CONTROL_PC_INDEXED_PROGRAMS: &[(&str, &str, u32)] = &[
     ("JMP", "enc.jmp.pc-indexed-word", 0x4efb),
     ("JSR", "enc.jsr.pc-indexed-word", 0x4ebb),
 ];
-const MOVE_ABSOLUTE_WORD_SOURCE_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVE.B", "enc.move.b.absolute-word-to-data", 0x1038),
-    ("MOVE.W", "enc.move.w.absolute-word-to-data", 0x3038),
-    ("MOVE.L", "enc.move.l.absolute-word-to-data", 0x2038),
-];
-const MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVE.B", "enc.move.b.absolute-long-to-data", 0x1039),
-    ("MOVE.W", "enc.move.w.absolute-long-to-data", 0x3039),
-    ("MOVE.L", "enc.move.l.absolute-long-to-data", 0x2039),
-];
-const MOVE_ABSOLUTE_WORD_DESTINATION_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVE.B", "enc.move.b.data-to-absolute-word", 0x11c0),
-    ("MOVE.W", "enc.move.w.data-to-absolute-word", 0x31c0),
-    ("MOVE.L", "enc.move.l.data-to-absolute-word", 0x21c0),
-];
-const MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVE.B", "enc.move.b.data-to-absolute-long", 0x13c0),
-    ("MOVE.W", "enc.move.w.data-to-absolute-long", 0x33c0),
-    ("MOVE.L", "enc.move.l.data-to-absolute-long", 0x23c0),
-];
-const REGISTER_ABSOLUTE_WORD_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVEA.W", "enc.movea.w.absolute-word", 0x3078),
-    ("MOVEA.L", "enc.movea.l.absolute-word", 0x2078),
-    ("LEA", "enc.lea.absolute-word", 0x41f8),
-];
-const REGISTER_ABSOLUTE_LONG_PROGRAMS: &[(&str, &str, u32)] = &[
-    ("MOVEA.W", "enc.movea.w.absolute-long", 0x3079),
-    ("MOVEA.L", "enc.movea.l.absolute-long", 0x2079),
-    ("LEA", "enc.lea.absolute-long", 0x41f9),
-];
+const MOVE_ABSOLUTE_WORD_SOURCE_PROGRAMS: &[(&str, u32)] =
+    &[("MOVE.B", 0x1038), ("MOVE.W", 0x3038), ("MOVE.L", 0x2038)];
+const MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS: &[(&str, u32)] =
+    &[("MOVE.B", 0x1039), ("MOVE.W", 0x3039), ("MOVE.L", 0x2039)];
+const MOVE_ABSOLUTE_WORD_DESTINATION_PROGRAMS: &[(&str, u32)] =
+    &[("MOVE.B", 0x11c0), ("MOVE.W", 0x31c0), ("MOVE.L", 0x21c0)];
+const MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS: &[(&str, u32)] =
+    &[("MOVE.B", 0x13c0), ("MOVE.W", 0x33c0), ("MOVE.L", 0x23c0)];
+const REGISTER_ABSOLUTE_WORD_PROGRAMS: &[(&str, u32)] =
+    &[("MOVEA.W", 0x3078), ("MOVEA.L", 0x2078), ("LEA", 0x41f8)];
+const REGISTER_ABSOLUTE_LONG_PROGRAMS: &[(&str, u32)] =
+    &[("MOVEA.W", 0x3079), ("MOVEA.L", 0x2079), ("LEA", 0x41f9)];
 const CONTROL_ABSOLUTE_WORD_PROGRAMS: &[(&str, &str, u32)] = &[
     ("PEA", "enc.pea.absolute-word", 0x4878),
     ("JMP", "enc.jmp.absolute-word", 0x4ef8),
@@ -308,46 +290,38 @@ const CONTROL_ABSOLUTE_LONG_PROGRAMS: &[(&str, &str, u32)] = &[
     ("JMP", "enc.jmp.absolute-long", 0x4ef9),
     ("JSR", "enc.jsr.absolute-long", 0x4eb9),
 ];
-const MOVE_IMMEDIATE_PROGRAMS: &[(&str, &str, u32, u8, i64, i64)] = &[
+// Use the shared register/extension templates for literal operands.
+// Relocatable longwords retain their independent fixup selectors.
+const MOVE_IMMEDIATE_PROGRAMS: &[(&str, u32, &str, &str)] = &[
     (
         "MOVE.B",
-        "enc.move.b.immediate-to-data",
         0x103c,
-        2,
-        -128,
-        255,
+        PARAM_IMMEDIATE_BYTE_FIELD_9,
+        VALUE_IMMEDIATE_BYTE,
     ),
     (
         "MOVE.W",
-        "enc.move.w.immediate-to-data",
         0x303c,
-        2,
-        -32_768,
-        65_535,
+        PARAM_IMMEDIATE_WORD_FIELD_9,
+        VALUE_IMMEDIATE_WORD,
     ),
     (
         "MOVE.L",
-        "enc.move.l.immediate-to-data",
         0x203c,
-        4,
-        -2_147_483_648,
-        4_294_967_295,
+        PARAM_IMMEDIATE_LONG_FIELD_9,
+        VALUE_IMMEDIATE_LONG,
     ),
     (
         "MOVEA.W",
-        "enc.movea.w.immediate",
         0x307c,
-        2,
-        -32_768,
-        65_535,
+        PARAM_IMMEDIATE_WORD_FIELD_9,
+        VALUE_IMMEDIATE_WORD,
     ),
     (
         "MOVEA.L",
-        "enc.movea.l.immediate",
         0x207c,
-        4,
-        -2_147_483_648,
-        4_294_967_295,
+        PARAM_IMMEDIATE_LONG_FIELD_9,
+        VALUE_IMMEDIATE_LONG,
     ),
 ];
 const MOVE_REGISTER_PROGRAMS: &[(&str, &str, u32, u16, u16)] = &[
@@ -1924,18 +1898,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     });
     selectors.push(ModeSelectorDescriptor {
         owner: ScopedOwner::Family("motorola68000".to_string()),
-        mnemonic: "MOVE.L".to_string(),
-        shape_key: "immediate_direct".to_string(),
-        mode_key: "semantic".to_string(),
-        operand_plan: format!(
-            "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L;encode:{PARAM_FIXED_EXTENSION_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}9212,expr0;fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"
-        ),
-        priority: 99,
-        unstable_widen: false,
-        width_rank: 0,
-    });
-    selectors.push(ModeSelectorDescriptor {
-        owner: ScopedOwner::Family("motorola68000".to_string()),
         mnemonic: "STOP".to_string(),
         shape_key: "immediate".to_string(),
         mode_key: "semantic".to_string(),
@@ -2379,24 +2341,14 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("W", MOVE_ABSOLUTE_WORD_SOURCE_PROGRAMS, 64_u16),
         ("L", MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS, 72_u16),
     ] {
-        for (priority, (mnemonic, program, base)) in programs.iter().copied().enumerate() {
-            let value_source = if field == "W" {
-                MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX
-            } else {
-                MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX
-            };
-            let diagnostic = if field == "W" {
-                format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}")
-            } else {
-                String::new()
-            };
+        for (priority, (mnemonic, base)) in programs.iter().copied().enumerate() {
             let operand_plan = if field == "L" {
                 format!(
                     "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L,reg1.class0;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}1,reg1.class0;fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{MODE_SELECTOR_PLAN_MEMBER_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"
                 )
             } else {
                 format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{value_source}scalar.absolute-{field}:member0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg1.class0{diagnostic}"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_IMMEDIATE_WORD_FIELD_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:member0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg1.class0{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}"
                 )
             };
             selectors.push(ModeSelectorDescriptor {
@@ -2411,7 +2363,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             });
         }
     }
-    for (priority, (mnemonic, _, base)) in MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS
+    for (priority, (mnemonic, base)) in MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS
         .iter()
         .copied()
         .enumerate()
@@ -2450,23 +2402,17 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         });
     }
-    for (priority, (mnemonic, program, _, width, min, max)) in
+    for (priority, (mnemonic, base, program, value_program)) in
         MOVE_IMMEDIATE_PROGRAMS.iter().copied().enumerate()
     {
         let destination_class = u16::from(mnemonic.starts_with("MOVEA"));
-        let value_program = match (width, min, max) {
-            (2, -128, 255) => VALUE_IMMEDIATE_BYTE,
-            (2, -32_768, 65_535) => VALUE_IMMEDIATE_WORD,
-            (4, -2_147_483_648, 4_294_967_295) => VALUE_IMMEDIATE_LONG,
-            _ => unreachable!("declared MOVE immediate range"),
-        };
         selectors.push(ModeSelectorDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
             mnemonic: mnemonic.to_string(),
             shape_key: "immediate_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{value_program}{MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR}expr0,reg1.class{destination_class}"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{value_program}{MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR}expr0,reg1.class{destination_class}"
             ),
             priority: 80 + priority as u16,
             unstable_widen: false,
@@ -3815,24 +3761,14 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("W", MOVE_ABSOLUTE_WORD_DESTINATION_PROGRAMS, 64_u16),
         ("L", MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS, 72_u16),
     ] {
-        for (priority, (mnemonic, program, base)) in programs.iter().copied().enumerate() {
-            let value_source = if field == "W" {
-                MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX
-            } else {
-                MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX
-            };
-            let diagnostic = if field == "W" {
-                format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}")
-            } else {
-                String::new()
-            };
+        for (priority, (mnemonic, base)) in programs.iter().copied().enumerate() {
             let operand_plan = if field == "L" {
                 format!(
                     "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},reg0.class0;fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"
                 )
             } else {
                 format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{value_source}scalar.absolute-{field}:member1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg0.class0{diagnostic}"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_IMMEDIATE_WORD_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:member1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg0.class0{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}"
                 )
             };
             selectors.push(ModeSelectorDescriptor {
@@ -3847,7 +3783,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             });
         }
     }
-    for (priority, (mnemonic, _, base)) in MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS
+    for (priority, (mnemonic, base)) in MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS
         .iter()
         .copied()
         .enumerate()
@@ -3984,34 +3920,22 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     ] {
         // A word or long MOVE to an address register is MOVEA. Reuse its
         // width checks and encoding without adding a second program.
-        let aliases = programs.iter().filter_map(|&(name, program, base)| {
+        let aliases = programs.iter().filter_map(|&(name, base)| {
             let name = match name {
                 "MOVEA.W" => "MOVE.W",
                 "MOVEA.L" => "MOVE.L",
                 _ => return None,
             };
-            Some((name, program, base))
+            Some((name, base))
         });
-        for (priority, (mnemonic, program, base)) in
-            programs.iter().copied().chain(aliases).enumerate()
-        {
-            let value_source = if field == "W" {
-                MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX
-            } else {
-                MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX
-            };
-            let diagnostic = if field == "W" {
-                format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}")
-            } else {
-                String::new()
-            };
+        for (priority, (mnemonic, base)) in programs.iter().copied().chain(aliases).enumerate() {
             let operand_plan = if field == "L" {
                 format!(
                     "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L,reg1.class1;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}1,reg1.class1;fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{MODE_SELECTOR_PLAN_MEMBER_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"
                 )
             } else {
                 format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{value_source}scalar.absolute-{field}:member0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg1.class1{diagnostic}"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_IMMEDIATE_WORD_FIELD_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:member0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field},reg1.class1{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_ABSOLUTE_WORD_RANGE}"
                 )
             };
             selectors.push(ModeSelectorDescriptor {
@@ -4026,8 +3950,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             });
         }
     }
-    for (priority, (mnemonic, _, base)) in
-        REGISTER_ABSOLUTE_LONG_PROGRAMS.iter().copied().enumerate()
+    for (priority, (mnemonic, base)) in REGISTER_ABSOLUTE_LONG_PROGRAMS.iter().copied().enumerate()
     {
         selectors.push(ModeSelectorDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
@@ -4745,40 +4668,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
             ])?,
         })
     };
-    let register_extension = |id: &str,
-                              opcode: u32,
-                              register_shift: u8,
-                              extension_width: u8,
-                              min: i64,
-                              max: i64|
-     -> Result<SemanticProgramDescriptor, OpcpuCodecError> {
-        Ok(SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: id.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[
-                EncodingStep::Fields {
-                    base: opcode,
-                    width: 2,
-                    endian: EncodingEndian::Big,
-                    fields: vec![EncodingFieldSpec {
-                        input: 1,
-                        shift: register_shift,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    }],
-                },
-                EncodingStep::Scalar {
-                    input: 0,
-                    width: extension_width,
-                    endian: EncodingEndian::Big,
-                    min,
-                    max,
-                },
-            ])?,
-        })
-    };
     let fixed_extension = |id: &str,
                            opcode: u32,
                            extension_width: u8,
@@ -5358,53 +5247,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
             .map(|(_, id, base)| one_register_indexed(id, *base))
             .collect::<Result<Vec<_>, _>>()?,
     );
-    for (specs, register_shift, width, min, max) in [
-        (
-            MOVE_ABSOLUTE_WORD_SOURCE_PROGRAMS,
-            9_u8,
-            2_u8,
-            -32_768_i64,
-            65_535_i64,
-        ),
-        (
-            MOVE_ABSOLUTE_LONG_SOURCE_PROGRAMS,
-            9,
-            4,
-            i32::MIN as i64,
-            u32::MAX as i64,
-        ),
-        (
-            MOVE_ABSOLUTE_WORD_DESTINATION_PROGRAMS,
-            0,
-            2,
-            -32_768,
-            65_535,
-        ),
-        (
-            MOVE_ABSOLUTE_LONG_DESTINATION_PROGRAMS,
-            0,
-            4,
-            i32::MIN as i64,
-            u32::MAX as i64,
-        ),
-        (REGISTER_ABSOLUTE_WORD_PROGRAMS, 9, 2, -32_768, 65_535),
-        (
-            REGISTER_ABSOLUTE_LONG_PROGRAMS,
-            9,
-            4,
-            i32::MIN as i64,
-            u32::MAX as i64,
-        ),
-    ] {
-        programs.extend(
-            specs
-                .iter()
-                .map(|(_, id, opcode)| {
-                    register_extension(id, *opcode, register_shift, width, min, max)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-    }
     for (specs, width, min, max) in [
         (
             CONTROL_ABSOLUTE_WORD_PROGRAMS,
@@ -5426,14 +5268,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                 .collect::<Result<Vec<_>, _>>()?,
         );
     }
-    programs.extend(
-        MOVE_IMMEDIATE_PROGRAMS
-            .iter()
-            .map(|(_, id, opcode, width, min, max)| {
-                register_extension(id, *opcode, 9, *width, *min, *max)
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    );
     programs.extend([
         SemanticProgramDescriptor {
             owner: owner.clone(),

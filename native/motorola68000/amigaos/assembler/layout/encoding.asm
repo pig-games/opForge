@@ -1731,7 +1731,15 @@ sequenceCandidate
 	; A width-selecting position fixup must cancel its source section
 	; before it can win. A cross-section reference tries the wider row.
 	tst.b package.Row.Unstable(a5)
+	bne.w checkedWidth
+	; A narrow range may have rejected an unavailable value. Keep
+	; the fallback during discovery, then reselect before allocation.
+	tst.b package.Row.WidthRank(a5)
 	beq.w ordinaryWidth
+	tst.w Unresolved
+	bne.w replayWidth
+	bra.w ordinaryWidth
+checkedWidth
 	tst.w Selected+Result.Vm+encoding.Result.PositionProofCount
 	beq.w pendingWidth
 	; A narrow numeric field cannot account for an address, even in
@@ -1746,7 +1754,17 @@ sequenceCandidate
 	bra.w replayWidth
 pendingWidth
 	tst.w Unresolved
+	bne.w replayWidth
+	; A resolved forward expression can still read the previous epoch.
+	; When the fixup VM proved a scalar (no section or relocation),
+	; replay the range choice along with other position-dependent widths.
+	; Stable acquisition still rejects this observation in candidateReady.
+	tst.w UnstableZero
 	beq.w ordinaryWidth
+	tst.w package.Context.Relocatable(a2)
+	beq.w ordinaryWidth
+	tst.w Selected+Result.Vm+encoding.Result.FixupCount
+	bne.w ordinaryWidth
 replayWidth
 	cmpi.w #1, package.Context.Pass(a2)
 	bne.w fixedWidth

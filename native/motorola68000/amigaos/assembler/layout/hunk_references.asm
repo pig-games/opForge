@@ -5,6 +5,7 @@
 	.cpu 68020
 	.use opforge.vm.exprvm.runtime as runtime
 	.use opforge.assembler.prepare.expression as expr
+	.use opforge.assembler.prepare.products as products
 	.use opforge.packages.format as pkg
 	.use opforge.assembler.layout.dependencies as dependencies
 	.use opforge.assembler.symbols.mutable as mutable
@@ -942,6 +943,8 @@ next
 	bhi.w bad
 	moveq #0, d1
 	move.b (a0)+, d1
+	cmpi.b #products.BINARY_TAG, d1
+	beq.w product
 	cmpi.b #WRAPPER, d1
 	beq.w wrapped
 	cmpi.b #expr.VALUE_TAG, d1
@@ -962,6 +965,24 @@ next
 	blo.w bad
 	cmpi.b #40, d1
 	bhi.w bad
+	bra.w next
+product
+	; Validate both leaves within the declared product. Resume at the
+	; left leaf so the ordinary scan visits both operands, including
+	; references in a scale expression. Never skip a relocatable factor.
+	cmpa.l a1, a0
+	bhs.w bad
+	moveq #0, d1
+	move.b (a0), d1
+	lea 1(a0, d1.l), a5
+	cmpa.l a1, a5
+	bhi.w bad
+	subq.l #1, a0
+	move.l a1, -(sp)
+	movea.l a5, a1
+	jsr products.split
+	movea.l (sp)+, a1
+	bne.w bad
 	bra.w next
 nameFacts
 	subq.l #1, a0

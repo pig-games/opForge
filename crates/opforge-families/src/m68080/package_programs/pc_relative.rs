@@ -90,12 +90,14 @@ pub(super) fn automatic() -> Vec<ModeSelectorDescriptor> {
     let mut result = Vec::new();
     // A compact literal is safe only when the fixup has no address
     // dependency. A label keeps the full longword and its relocation.
+    // The fixup evaluates both literals and symbolic expressions, so
+    // the match stage must not require a symbol in the immediate.
     for (rank, opcode, fixup) in [
         (0, format!("{QUICK_HIGH}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg1.class0"), ABS_BYTE),
         (1, format!("{FIELD_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}8252,reg1.class0"), FIXUP_ABSOLUTE_LONG),
     ] {
         let mut row = selector("MOVE.MIMM", "immediate_register", format!(
-            "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr0,reg1.class0;encode:{opcode};fixup:{fixup}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0"
+            "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg1.class0;encode:{opcode};fixup:{fixup}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0"
         ));
         row.priority += rank;
         row.width_rank = rank as u8;

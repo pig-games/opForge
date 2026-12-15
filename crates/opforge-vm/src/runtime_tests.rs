@@ -10319,7 +10319,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 36);
+    assert_eq!(chunks.value_programs.len(), 37);
     assert!(chunks
         .value_programs
         .iter()
@@ -10334,8 +10334,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        19,
-        "CPU packages own the 68020+ widths, 68080 integer and AMMX constraints, and the 65816 contextual address projections"
+        20,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, integer and AMMX constraints, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10349,6 +10349,19 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     let m68k = model
         .resolve_pipeline("m68020", None)
         .expect("resolve m68020 package hierarchy");
+    let apollo = model.resolve_pipeline("m68080", None).unwrap();
+    assert_eq!(
+        model
+            .execute_value_program(&apollo, "scalar.branch-aligned", &[42])
+            .unwrap(),
+        42
+    );
+    assert!(matches!(
+        model.execute_value_program(&apollo, "scalar.branch-aligned", &[43]),
+        Err(RuntimeBridgeError::ValueVm(
+            crate::value_vm::ValueVmError::ConstraintViolation { .. }
+        ))
+    ));
     let mos = model
         .resolve_pipeline("m6502", None)
         .expect("resolve m6502 package hierarchy");

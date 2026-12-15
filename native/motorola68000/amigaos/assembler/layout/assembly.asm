@@ -1251,12 +1251,20 @@ decisionsReady
 	; The shared statement owner publishes the prepared lexical identity at PC
 	; before the guard, including controls whose own arm will be unselected.
 	movem.l d1-d7/a0-a6, -(sp)
+	; An active label on a guard bypasses controlsReady. Retain the same
+	; scalar observation as a standalone label across sizing passes.
+	movea.l a1, a2
+	movea.l a4, a1
+	lea ScalarObservations, a0
+	jsr scalarObservations.mark
+	bne.w prefixDone
 	lea source.RECORD_HEADER_BYTES(a4), a0
 	movea.l a0, a1
 	adda.l d1, a1
 	movea.l a6, a2
 	moveq #0, d0
 	bsr.w statement
+prefixDone
 	movem.l (sp)+, d1-d7/a0-a6
 	bne.w bad
 branchPrefixReady

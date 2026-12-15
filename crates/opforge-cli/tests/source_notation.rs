@@ -199,6 +199,15 @@ fn implicit_guarded_forms_keep_alignment_and_label_checks() {
 }
 
 #[test]
+fn embedded_private_helper_reports_the_invocation_inside_an_include() {
+    let source = " INCLUDE \"child.i\"\n";
+    let child = " DC.W 1\n DC.B 2\n; unaligned here\n DC.W 3\n";
+    let error = build(source, child, MOT).unwrap_err();
+    assert!(error.contains("DC.W requires an even address"), "{error}");
+    assert!(error.contains("child.i:4:"), "{error}");
+}
+
+#[test]
 fn private_legacy_macros_do_not_shadow_another_modules_defaults() {
     let source = ".module main\n.use helpers (*)\n STRUCTURE T,5\n APTR Field\n LABEL Size\n .byte Field,Size\n.endmodule\n.module helpers\nAPTR MACRO\n\\1 EQU 42\n ENDM\n.endmodule\n";
     assert_eq!(build(source, "", MOT).unwrap(), [5, 9]);

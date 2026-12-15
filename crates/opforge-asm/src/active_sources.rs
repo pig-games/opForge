@@ -621,10 +621,11 @@ impl AsmLine<'_> {
         let (expanded, mut sites) = processor
             .expand_active_lines(lines, origins, adapter.map(|a| a.validator), caller)
             .map_err(|err| err.message().to_string())?;
-        if implicit {
-            // Embedded definitions have no physical file. Use the call's
-            // diagnostic location without changing the definition's syntax
-            // or granting any additional resource lookup authority.
+        if implicit || origins[0].reviewed_statement.is_some() {
+            // A private dependency of a bundled statement can expand in a
+            // later pass through the caller's processor. Its fileless rows
+            // need the same call site as the initial expansion. Preserve
+            // physical definitions, syntax and resource lookup authority.
             for site in sites.iter_mut().filter(|site| site.file.is_none()) {
                 site.file.clone_from(&origins[0].file);
                 site.line = origins[0].line;

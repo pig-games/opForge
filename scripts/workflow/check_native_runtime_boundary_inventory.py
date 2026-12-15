@@ -770,7 +770,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.layout.dependencies': ('b6572bf5abc7f4ef67e6587440cd14c45e47bb40d7cc442822dd89309e9f85e3', 17, 17, ('bss', 'code'), 17),
  'opforge.assembler.layout.sections': ('05baaa06f92a0041b5a4d4493f9d4cd71d7cb633507559e3e997534c8d870a44', 18, 6, ('code',), 10),
  'opforge.assembler.source.control': ('210cd3560bc1e21ec9a26221347cb9bdddc768e1bd8b01ea3cb2d4c8cceb32a5', 27, 15, ('front_code', 'code'), 14),
- 'opforge.assembler.language.statement_execution': ('5ceb983a01c17e292bbb58c1269c63fe9ccb519901f07eef3788ef55a3f65c85', 11, 14, ('bss', 'front_code', 'code'), 19),
+ 'opforge.assembler.language.statement_execution': ('f092e5537a89c00c63b69b3302185cc989b046ebf2cba8cae57aedbf548c4885', 11, 14, ('bss', 'front_code', 'code'), 19),
  'opforge.assembler.modules.provider': ('b4126f24256507dedf496a8dd11267d03119303520860f8f8489fe4fb6e4e497', 32, 18, ('code',), 23),
  'opforge.assembler.output.plan': ('7a48c48825a75d694308d1886149b79387b472f1d2b08473dfe776b638e89a1a', 3, 5, ('code',), 5),
  'opforge.assembler.output.hunk_image': ('1256749b9f1246960896cbb85c9cc4825e3c8032bc80d338374a9f5b6de52d91', 6, 0, ('code', 'hunk_image_code', 'code'), 12),

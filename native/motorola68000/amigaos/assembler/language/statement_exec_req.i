@@ -5,6 +5,8 @@ prepareRequest	.block
 	movem.l a0-a1, -(sp)
 	lea Local.Prepare(a6), a0
 	move.l a4, calls.PrepareFrame.State(a0)
+	lea State.Index(a4), a1
+	move.l a1, calls.PrepareFrame.Index(a0)
 	move.l session.Frame.State(a3), calls.PrepareFrame.Definitions(a0)
 	move.l session.Frame.Scope(a3), calls.PrepareFrame.CallerScope(a0)
 	movea.l session.Frame.Package(a3), a1

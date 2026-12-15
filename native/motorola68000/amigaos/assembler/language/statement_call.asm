@@ -4,6 +4,8 @@
 	.cpu 68020
 	.use opforge.assembler.language.statements as store
 	.use opforge.assembler.symbols.scopes as scopes
+	.use opforge.assembler.symbols.scope_layout as layout
+	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.symbols.imports as imports
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.vm.prvm.statement_abi as abi
@@ -38,6 +40,23 @@ DataList	.long ?
 ListIndex	.long ?  ; number of scalar and comma views preceding the list
 	.endstruct
 STATE_BYTES = State.ListIndex+4
+	.priv
+HEAD_LIMIT = 12
+ROUTE_SLOTS = 64
+Miss	.struct
+Length	.word ?
+Definitions	.word ?
+Imports	.word ?
+Module	.word ?
+Owner	.word ?
+Base	.word ?
+Policy	.res abi.INVOCATION_POLICY_BYTES
+Cost	.long ?
+Head	.res HEAD_LIMIT
+	.endstruct
+MISS_BYTES = Miss.Head+HEAD_LIMIT
+	.pub
+INDEX_BYTES = ROUTE_SLOTS*MISS_BYTES
 PrepareFrame	.struct
 State	.long ?
 Definitions	.long ?
@@ -53,8 +72,9 @@ Key	.long ?
 KeyCapacity	.long ?
 Head	.long ?
 HeadCapacity	.long ?
+Index	.long ?  ; live session-owned INDEX_BYTES, cleared on begin
 	.endstruct
-PREPARE_FRAME_BYTES = PrepareFrame.HeadCapacity+4
+PREPARE_FRAME_BYTES = PrepareFrame.Index+4
 SelectFrame	.struct
 State	.long ?
 Views	.long ?
@@ -179,7 +199,7 @@ scan
 	jsr store.count
 	move.l d0, State.ClosedCount(a4)
 	clr.l Local.Phase(a6)
-	bsr.w scanDefinitions
+	bsr.w routeHead
 	bne.w failed
 	tst.l State.Route+abi.Route.PrefixBytes(a4)
 	beq.w prepared
@@ -303,6 +323,7 @@ done
 	rts
 	.bend  ; select
 	.priv
+	.include "statement_call_index.i"
 	.include "statement_call_scope.i"
 	.include "statement_call_check.i"
 	.endsection

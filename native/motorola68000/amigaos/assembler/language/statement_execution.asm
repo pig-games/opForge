@@ -23,8 +23,9 @@ State	.struct
 Calls	.res calls.STATE_BYTES
 Tail	.res tail.STATE_BYTES
 Work	.res BLOCK_BYTES
+Index	.res calls.INDEX_BYTES
 	.endstruct
-STATE_BYTES = State.Work+BLOCK_BYTES
+STATE_BYTES = State.Index+calls.INDEX_BYTES
 Frame	.struct
 State	.long ?
 Source	.long ?  ; configured session.Frame, whose current writer record is live
@@ -100,6 +101,14 @@ LOCAL_BYTES = (Local.Label+4+3)&$fffffffc
 ; A0=zeroed State or prior completed session. D0/CCR=zero; others preserved.
 begin	.block
 	bsr.w finish
+	movem.l d1/a0, -(sp)
+	lea State.Index(a0), a0
+	move.w #calls.INDEX_BYTES/4-1, d1
+clear
+	clr.l (a0)+
+	dbra d1, clear
+	movem.l (sp)+, d1/a0
+	tst.l d0
 	rts
 	.bend  ; begin
 ; A0=State. Release invocation scratch; definitions/templates remain external.

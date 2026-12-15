@@ -404,6 +404,17 @@ fn speed_probes() -> Vec<(Case, &'static [&'static str])> {
         probe.name = format!("preset-{}", probe.name);
         probes.push((probe, PRESET));
     }
+    let mut extended = case(
+        "preset-explicit-extended",
+        "68080",
+        " bsr.s+ distant\n .fill byte, 130, 0\ndistant:\n rts",
+        None,
+    );
+    let mut encoded = vec![0x61, 3];
+    encoded.resize(132, 0);
+    encoded.extend([0x4e, 0x75]);
+    extended.expected = Some(encoded);
+    probes.push((extended, PRESET));
     let mut control = case("preset-opforge", "68080", ALL_FOUR, Some(NORMAL));
     control.files[0].1 = control.files[0].1.replace(".syntax mot", ".syntax opforge");
     probes.push((control, PRESET));

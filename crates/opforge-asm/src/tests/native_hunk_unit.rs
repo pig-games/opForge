@@ -700,7 +700,7 @@ fn implicit_hunk_fs_uae() {
     native_source_cases::run_objects(&root, &image, &[implicit_unit()]);
 }
 
-fn disk_hunk() -> Case {
+fn disk_hunks() -> [Case; 2] {
     // The small tail is emitted before gfx reopens. Its file offset is
     // above the entire 8 MiB guest memory budget, so pass two must seek back across resident-page eviction.
     let source = r#".syntax mot
@@ -733,21 +733,38 @@ payload: incbin "large.bin"
             .flat_map(u32::to_be_bytes),
     );
     let mut case = probe("disk-hunk", source, Some(expected));
+    // Identical payload, but the second asset starts one byte before a
+    // 64 KiB boundary. A spill during that asset must retain both the
+    // committed prefix and the bytes acquired since the last publication.
+    let mut split = probe(
+        "split-hunk",
+        &source.replace(
+            "incbin \"large.bin\"",
+            "incbin \"first.bin\"\n incbin \"rest.bin\"",
+        ),
+        case.expected.clone(),
+    );
+    let (first, rest) = asset.split_at(65535);
+    split.files.push(("first.bin", first.to_owned()));
+    split.files.push(("rest.bin", rest.to_owned()));
+    split.files.push(("end.bin", "OK".into()));
     case.files.push(("large.bin", asset));
     case.files.push(("end.bin", "OK".into()));
-    case
+    [case, split]
 }
 
 #[test]
 fn desktop_disk_hunk() {
-    native_source_cases::hunk_oracle(&disk_hunk());
+    for case in disk_hunks() {
+        native_source_cases::hunk_oracle(&case);
+    }
 }
 
 #[test]
 #[ignore = "requires FS-UAE"]
 fn disk_hunk_fs_uae() {
     let (root, image) = native_source_cases::profile_guest_image();
-    native_source_cases::run_hunks(&root, &image, &[disk_hunk()]);
+    native_source_cases::run_hunks(&root, &image, &disk_hunks());
 }
 
 fn position_hunk() -> Case {

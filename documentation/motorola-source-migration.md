@@ -1657,9 +1657,13 @@ the lookup. Supply CPU and definitions explicitly on AmigaOS. The same
 For a large Hunk executable, give `--capture-dir` an existing writable
 directory on a disk with room for the input assets, the staged image and
 the final file. Avoid a RAM disk on a memory-constrained machine.
-The root assembly stores binary inputs in scratch space and replays
-their offsets and lengths. An initialized Hunk payload larger than
-1 MiB uses paged scratch storage too. Large outputs currently exclude
+The root assembly reads each binary input once and replays its offset and
+length. Where Fast RAM permits, it keeps the bytes in 64 KiB blocks,
+leaving room for a similarly sized output and 8 MiB of headroom. If a
+block cannot be allocated, it moves the bytes already read to scratch
+and continues there. An 8 MiB machine uses disk from the start.
+Initialized Hunk payloads larger than 1 MiB use paged storage, which
+can also fall back to disk. Large outputs currently exclude
 listings, simultaneous flat output and archive linking. Prepared source
 records still have a 3 MiB limit.
 

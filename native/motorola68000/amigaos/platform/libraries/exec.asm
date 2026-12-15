@@ -5,6 +5,7 @@
 ALLOC_MEM = -198
 FREE_MEM = -210
 AVAIL_MEM = -216
+COPY_MEM = -624
 OPEN_LIBRARY = -552
 CLOSE_LIBRARY = -414
 OPEN_DEVICE = -444
@@ -75,6 +76,16 @@ availMem	.segment flags=d1, base=default
 	movea.l .base, a6
 	.endif
 	jsr amigaos.exec.AVAIL_MEM(a6)
+	.endsegment
+
+; A0=source, A1=disjoint destination, D0=byte count. No result.
+copyMem	.segment base=default
+	.if ".{base}" == "default"
+	movea.l amigaos.exec.BASE_ADDRESS.w, a6
+	.elseif ".{base}" != "a6"
+	movea.l .base, a6
+	.endif
+	jsr amigaos.exec.COPY_MEM(a6)
 	.endsegment
 
 ; Omitted lib/version use A1/D0. Returns D0=library base or zero.

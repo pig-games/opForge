@@ -1,10 +1,11 @@
-; Stream a binary asset into packed data records or a run-owned scratch file.
+; Stream a binary asset into packed records or an immutable run-owned snapshot.
 ; No source handle, path, scratch pointer or source text enters the records.
 ; @opforge-owner: opforge.assembler.source.file_data
 
 	.module opforge.assembler.source.file_data
 	.cpu 68020
 	.use amigaos.dos.interface as dos
+	.use amigaos.exec as exec
 	.use opforge.assembler.source.records as source
 	.use opforge.platform.memory as memory
 	.use opforge.platform.scratch_file as scratch
@@ -12,6 +13,7 @@
 	.pub
 Spool	.struct
 Io	.res scratch.CONTEXT_BYTES
+Blocks	.res memory.Block.Used+4  ; dense directory of optional Fast RAM blocks
 Used	.long ?  ; committed bytes, contiguous and immutable
 	.endstruct
 SPOOL_BYTES = Spool.Used+4
@@ -37,6 +39,8 @@ Buffer	.res IO_BYTES
 	.endstruct
 STATE_BYTES = State.Buffer+IO_BYTES
 BLOCK_BYTES = memory.Block.Used+4
+; The high word selects a block, the low word a byte.
+CHUNK_BYTES = 65536
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -55,6 +59,8 @@ read	.block
 	bvs.w bad
 	cmp.l Spool.Used(a0), d0
 	bhi.w bad
+	tst.l Spool.Blocks+memory.Block.Used(a0)
+	bne.w readResident
 	move.l a0, -(sp)
 	lea Spool.Io(a0), a0
 	jsr scratch.read
@@ -65,10 +71,11 @@ bad
 	rts
 	.bend  ; read
 
-; A0=Spool. Release only this run's scratch file. All registers kept;
+; A0=Spool. Release this run's snapshot. All registers kept;
 ; CCR unspecified. Safe with no file or a failed acquisition.
 finish	.block
 	clr.l Spool.Used(a0)
+	bsr.w releaseBlocks
 	move.l a0, -(sp)
 	lea Spool.Io(a0), a0
 	jsr scratch.cleanup
@@ -109,26 +116,42 @@ copyPrefix
 	bne.w copyPrefix
 	moveq #0, d6  ; spooled byte count or nonempty inline marker
 readBlock
+	lea State.Buffer(a5), a4
+	move.l #IO_BYTES, d3
+	movea.l Frame.Spool(a6), a3
+	cmpa.w #0, a3
+	beq.w readReady
+	tst.l Spool.Io+scratch.Context.File(a3)
+	bne.w readReady
+	bsr.w prepareRead
+	bne.w bad
+readReady
 	movea.l Frame.Dos(a6), a0
 	move.l a6, -(sp)
 	movea.l a0, a6
 	movea.l (sp), a0
 	move.l Frame.Handle(a0), d1
-	lea State.Buffer(a5), a0
-	move.l a0, d2
-	move.l #IO_BYTES, d3
+	move.l a4, d2
 	.MEMORY_INPUT_READ
 	.dos.read
 	movea.l (sp)+, a6
 	tst.l d0
 	bmi.w bad
 	beq.w eof
-	cmpi.l #IO_BYTES, d0
+	cmp.l d3, d0
 	bhi.w bad
 	move.l d0, d5
-	lea State.Buffer(a5), a4
 	tst.l Frame.Spool(a6)
 	beq.w inline
+	tst.l Spool.Blocks+memory.Block.Used(a3)
+	beq.w disk
+	add.l d5, d6
+	bvs.w bad
+	move.l Spool.Used(a3), d0
+	add.l d6, d0
+	bvs.w bad
+	bra.w readBlock
+disk
 	bsr.w appendExtent
 	bne.w bad
 	bra.w readBlock
@@ -201,17 +224,138 @@ done
 	rts
 	.bend  ; stream
 	.priv
-; A6=Frame, A4/D5=input, D6=uncommitted bytes in this asset.
-; Commit only after EOF and successful publication. D0/CCR=status.
-; D6 advances on success, D1-D2/A0-A3 scratch.
+; A3=Spool, D6=uncommitted bytes. Read directly into optional Fast RAM.
+; Leave room for an equally large output above the shared allocator reserve.
+; A miss at a block boundary moves the prefix to disk exactly once. The
+; original A4/D3 buffer and count remain valid for the bounded disk path.
+; D0/CCR=status, A0-A2/D1-D2 scratch.
+prepareRead	.block
+	move.l Spool.Used(a3), d1
+	add.l d6, d1
+	move.l d1, d2
+	swap d2
+	mulu.w #BLOCK_BYTES, d2
+	lea Spool.Blocks(a3), a2
+	cmp.l memory.Block.Used(a2), d2
+	blo.w resident
+	jsr memory.optionalFastBytes
+	cmpi.l #2*CHUNK_BYTES, d0
+	blo.w spill
+	movea.l a2, a0
+	move.l d2, d0
+	addi.l #BLOCK_BYTES, d0
+	jsr memory.reserve
+	bne.w spill
+	movea.l memory.Block.Pointer(a2), a0
+	adda.l d2, a0
+	move.l #CHUNK_BYTES, d0
+	add.l d0, d1
+	jsr memory.tryOptionalFast
+	bne.w spill
+	addi.l #BLOCK_BYTES, memory.Block.Used(a2)
+	moveq #0, d1
+resident
+	movea.l memory.Block.Pointer(a2), a0
+	movea.l memory.Block.Pointer(a0, d2.l), a4
+	andi.l #CHUNK_BYTES-1, d1
+	adda.l d1, a4
+	move.l #CHUNK_BYTES, d3
+	sub.l d1, d3
+	moveq #0, d0
+	rts
+spill
+	tst.l d2
+	beq.w empty
+	bsr.w openScratch
+	bne.w done
+	movea.l Spool.Blocks+memory.Block.Pointer(a3), a2
+	moveq #0, d1
+	move.l #CHUNK_BYTES, d2
+next
+	movea.l memory.Block.Pointer(a2), a1
+	jsr scratch.write
+	bne.w done
+	adda.w #BLOCK_BYTES, a2
+	add.l d2, d1
+	move.l Spool.Used(a3), d0
+	add.l d6, d0
+	cmp.l d0, d1
+	blo.w next
+	movea.l a3, a0
+	bsr.w releaseBlocks
+empty
+	moveq #0, d0
+done
+	rts
+	.bend  ; prepareRead
+
+; As read, after validating the complete range. A request may span blocks.
+readResident	.block
+	movem.l d1-d4/a0-a3/a6, -(sp)
+	movea.l Spool.Blocks+memory.Block.Pointer(a0), a2
+	movea.l a1, a3
+	move.l d1, d3
+	swap d1
+	mulu.w #BLOCK_BYTES, d1
+	adda.l d1, a2
+	andi.l #CHUNK_BYTES-1, d3
+next
+	movea.l memory.Block.Pointer(a2), a0
+	adda.l d3, a0
+	movea.l a3, a1
+	move.l #CHUNK_BYTES, d4
+	sub.l d3, d4
+	cmp.l d2, d4
+	bls.w copy
+	move.l d2, d4
+copy
+	move.l d4, d0
+	.exec.copyMem
+	moveq #0, d3
+	adda.w #BLOCK_BYTES, a2
+	adda.l d4, a3
+	sub.l d4, d2
+	bne.w next
+	movem.l (sp)+, d1-d4/a0-a3/a6
+	moveq #0, d0
+	rts
+	.bend  ; readResident
+
+; A0=Spool. All registers preserved. Repeated cleanup is harmless.
+releaseBlocks	.block
+	movem.l d0/a0-a1, -(sp)
+	lea Spool.Blocks(a0), a1
+	move.l memory.Block.Used(a1), d0
+	beq.w directory
+	movea.l memory.Block.Pointer(a1), a0
+next
+	jsr memory.release
+	adda.w #BLOCK_BYTES, a0
+	subi.l #BLOCK_BYTES, d0
+	bne.w next
+directory
+	movea.l a1, a0
+	jsr memory.release
+	clr.l memory.Block.Used(a0)
+	movem.l (sp)+, d0/a0-a1
+	rts
+	.bend  ; releaseBlocks
+
+; A3=Spool, A6=Frame. A0=scratch context, D0/CCR=status. A1-A2 scratch.
+openScratch	.block
+	lea Spool.Io(a3), a0
+	movea.l Frame.Dos(a6), a1
+	movea.l Frame.Directory(a6), a2
+	jmp scratch.configure
+	.bend  ; openScratch
+
+; A6=Frame, A3=Spool, A4/D5=input, D6=uncommitted bytes in this asset.
+; D6 advances on success, D1-D2/A0-A2 scratch. D0/CCR=status.
 appendExtent	.block
-	movea.l Frame.Spool(a6), a3
 	lea Spool.Io(a3), a0
 	tst.l scratch.Context.File(a0)
 	bne.w ready
-	movea.l Frame.Dos(a6), a1
-	movea.l Frame.Directory(a6), a2
-	jsr scratch.configure
+	bsr.w openScratch
 	bne.w done
 ready
 	move.l Spool.Used(a3), d1

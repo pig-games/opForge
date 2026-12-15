@@ -19,9 +19,8 @@ use opcore::expr_vm::PortableExprBudgets;
 use opcore::parser::{Expr, ParseError};
 use opcore::tokenizer::{Span, Token};
 use package::{
-    HierarchyChunks, ModeSelectorDescriptor, DIAG_OPTHREAD_FORCE_UNSUPPORTED_6502,
-    DIAG_OPTHREAD_FORCE_UNSUPPORTED_65C02, DIAG_OPTHREAD_INVALID_FORCE_OVERRIDE,
-    DIAG_OPTHREAD_MISSING_VM_PROGRAM,
+    HierarchyChunks, DIAG_OPTHREAD_FORCE_UNSUPPORTED_6502, DIAG_OPTHREAD_FORCE_UNSUPPORTED_65C02,
+    DIAG_OPTHREAD_INVALID_FORCE_OVERRIDE, DIAG_OPTHREAD_MISSING_VM_PROGRAM,
 };
 use registry::family::AssemblerContext;
 use registry::registry::{ModuleRegistry, OperandSet, VmEncodeCandidate};
@@ -391,6 +390,8 @@ impl PortableInstructionAdapter for OperandSetInstructionAdapter<'_> {
 #[derive(Debug)]
 pub struct HierarchyExecutionModel {
     core: RuntimeModelCore,
+    selector_widths:
+        HashMap<crate::runtime_model_core::ModeSelectorKey, selector_bridge::SelectorWidths>,
     expr_resolvers: HashMap<String, ExprResolverEntry>,
     operand_surface_parsers: HashMap<String, OperandSurfaceExprParserFn>,
     parser_vm_route_cache: Mutex<HashMap<ParserVmRouteCacheKey, Arc<ResolvedParserVmRoute>>>,
@@ -401,6 +402,7 @@ pub struct HierarchyExecutionModel {
 impl HierarchyExecutionModel {
     pub(crate) fn from_runtime_model_core(core: RuntimeModelCore) -> Self {
         Self {
+            selector_widths: selector_bridge::selector_widths(&core),
             core,
             expr_resolvers: default_expr_resolvers(),
             operand_surface_parsers: default_operand_surface_parsers(),
@@ -944,21 +946,6 @@ impl HierarchyExecutionModel {
 
     pub fn has_declared_diagnostic_code(&self, code: &str) -> bool {
         self.core.has_declared_diagnostic_code(code)
-    }
-
-    fn mode_exists_for_owner(
-        &self,
-        selector: &ModeSelectorDescriptor,
-        owner_tag: u8,
-        owner_id: u32,
-        mnemonic_id: u32,
-    ) -> bool {
-        let mode_key = selector.mode_key.to_ascii_lowercase();
-        let Some(mode_id) = self.interned_id(&mode_key) else {
-            return false;
-        };
-        let key = (owner_tag, owner_id, mnemonic_id, mode_id);
-        self.core.vm_programs.contains_key(&key)
     }
 
     fn diag_message(&self, code: &str, fallback: &str, args: &[(&str, &str)]) -> String {

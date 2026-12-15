@@ -110,8 +110,9 @@ pub(super) fn selector_to_candidate(
     let mut relocation_free = false;
     let mut unrepresented_relocation = false;
     let mut output_fixups = Vec::new();
-    let mode_key = selector.mode_key.to_ascii_lowercase();
-    let Some(mode_operand_size) = mode_key_operand_size(mode_key.as_str()) else {
+    let Some(mode_operand_size) = mode_key_operand_size(&selector.mode_key)
+        .or_else(|| mode_key_operand_size(&selector.mode_key.to_ascii_lowercase()))
+    else {
         return Ok(None);
     };
     let mut operand_bytes = if let Some(reject_spec) = selector
@@ -475,7 +476,9 @@ pub(super) fn selector_to_candidate(
                 };
                 vec![encode_expr_rel8(expr0, expr_ctx, 2)?]
             }
-            plan if plan == "rel16" || plan.starts_with(MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX) => {
+            plan if plan == "rel16"
+                || plan.starts_with(MODE_SELECTOR_PLAN_RELATIVE_WORD_FIXUP_PREFIX) =>
+            {
                 let Some(expr0) = input.expr0 else {
                     return Ok(None);
                 };
@@ -552,7 +555,7 @@ pub(super) fn selector_to_candidate(
         )?);
     }
     Ok(Some(VmEncodeCandidate {
-        mode_key,
+        mode_key: selector.mode_key.to_ascii_lowercase(),
         operand_bytes,
     }))
 }
@@ -806,9 +809,6 @@ fn semantic_reject_plan_inputs(
     input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
 ) -> Result<Option<Vec<(&'static str, String)>>, String> {
-    let exprs = (0..input.expr_count())
-        .map(|index| input.expr(index))
-        .collect::<Vec<_>>();
     let mut ordinary_sources = Vec::new();
     let mut captures = Vec::new();
     for source in plan.split(',') {
@@ -832,7 +832,7 @@ fn semantic_reject_plan_inputs(
             let max = max.parse::<i64>().map_err(|_| {
                 format!("semantic out-of-range source '{source}' has an invalid maximum")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let value = expr_ctx.eval_expr(expr)?;
@@ -849,7 +849,7 @@ fn semantic_reject_plan_inputs(
         let index = index.parse::<usize>().map_err(|_| {
             format!("semantic duplicate-register source '{source}' has an invalid expression")
         })?;
-        let Some(expr) = exprs.get(index).copied().flatten() else {
+        let Some(expr) = input.expr(index) else {
             return Ok(None);
         };
         let Some(duplicate) = semantic_duplicate_register(expr) else {
@@ -900,7 +900,7 @@ enum ExprPathScalar<'a> {
 fn project_expr_path(
     spec: &str,
     scalar: ExprPathScalar<'_>,
-    exprs: &[Option<&Expr>],
+    input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
 ) -> Result<Option<i64>, String> {
     let mut steps = spec.split('/');
@@ -909,15 +909,14 @@ fn project_expr_path(
         .ok_or_else(|| "expression path is missing its operand index".to_string())?
         .parse::<usize>()
         .map_err(|_| format!("expression path '{spec}' has an invalid operand index"))?;
-    let Some(mut current) = exprs.get(operand).copied().flatten() else {
+    let Some(mut current) = input.expr(operand) else {
         return Ok(None);
     };
-    let steps = steps.collect::<Vec<_>>();
-    let Some((terminal, containers)) = steps.split_last() else {
+    let Some(ref terminal) = steps.next_back() else {
         return Err(format!("expression path '{spec}' is missing a terminal"));
     };
-    for step in containers {
-        current = match (*step, current) {
+    for step in steps {
+        current = match (step, current) {
             ("i", Expr::Indirect(inner, _)) => inner,
             ("b", Expr::IndirectLong(inner, _)) => inner,
             (
@@ -936,10 +935,38 @@ fn project_expr_path(
                     ..
                 },
             ) => right,
-            ("al", Expr::Binary { op: BinaryOp::Add, left, .. }) => left,
-            ("ar", Expr::Binary { op: BinaryOp::Add, right, .. }) => right,
-            ("sl", Expr::Binary { op: BinaryOp::Subtract, left, .. }) => left,
-            ("sr", Expr::Binary { op: BinaryOp::Subtract, right, .. }) => right,
+            (
+                "al",
+                Expr::Binary {
+                    op: BinaryOp::Add,
+                    left,
+                    ..
+                },
+            ) => left,
+            (
+                "ar",
+                Expr::Binary {
+                    op: BinaryOp::Add,
+                    right,
+                    ..
+                },
+            ) => right,
+            (
+                "sl",
+                Expr::Binary {
+                    op: BinaryOp::Subtract,
+                    left,
+                    ..
+                },
+            ) => left,
+            (
+                "sr",
+                Expr::Binary {
+                    op: BinaryOp::Subtract,
+                    right,
+                    ..
+                },
+            ) => right,
             (step, Expr::Tuple(items, _) | Expr::List(items, _)) if step.starts_with('t') => {
                 let index = step[1..].parse::<usize>().map_err(|_| {
                     format!("expression path '{spec}' has an invalid tuple step '{step}'")
@@ -953,11 +980,15 @@ fn project_expr_path(
         };
     }
 
-    if let Some((negate, width)) = terminal.strip_prefix('w')
+    if let Some((negate, width)) = terminal
+        .strip_prefix('w')
         .map(|width| (false, width))
         .or_else(|| terminal.strip_prefix('v').map(|width| (true, width)))
     {
-        let bits = width.parse::<u32>().ok().filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))
+        let bits = width
+            .parse::<u32>()
+            .ok()
+            .filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))
             .ok_or_else(|| format!("expression path '{spec}' has an invalid signed width"))?;
         if !matches!(scalar, ExprPathScalar::Wrapping) {
             if !plain_scalar_projection(current) {
@@ -1114,7 +1145,10 @@ fn project_expr_path(
 fn indirect_scalar_projection(expr: &Expr, bracketed: bool) -> Option<&Expr> {
     match (bracketed, expr) {
         (false, Expr::Indirect(inner, _)) | (true, Expr::IndirectLong(inner, _))
-            if plain_scalar_projection(inner) => Some(inner),
+            if plain_scalar_projection(inner) =>
+        {
+            Some(inner)
+        }
         _ => None,
     }
 }
@@ -1254,9 +1288,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
     if plan.is_empty() {
         return Err("semantic inputs operand plan has no inputs".to_string());
     }
-    let exprs = (0..input.expr_count())
-        .map(|index| input.expr(index))
-        .collect::<Vec<_>>();
     let mut values = Vec::new();
     for source in plan.split(',') {
         let signed_source = source.strip_prefix(package::MODE_SELECTOR_PLAN_SIGNED_SCALAR_PREFIX);
@@ -1280,7 +1311,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let arg = arg.parse::<usize>().map_err(|_| {
                 format!("semantic target source '{source}' has an invalid argument")
             })?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(arg_expr) = args.get(arg) else {
@@ -1309,7 +1340,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let arg = arg.parse::<usize>().map_err(|_| {
                 format!("semantic target source '{source}' has an invalid argument")
             })?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(Expr::Member { base, field, .. }) = args.get(arg) else {
@@ -1337,7 +1368,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic target member source '{source}' has an empty field"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if !expression_is_member_relocation_target(expr, expected_field) {
@@ -1352,7 +1383,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             } else {
                 ExprPathScalar::Wrapping
             };
-            let Some(value) = project_expr_path(spec, scalar, exprs.as_slice(), expr_ctx)? else {
+            let Some(value) = project_expr_path(spec, scalar, input, expr_ctx)? else {
                 return Ok(None);
             };
             values.push(value);
@@ -1362,7 +1393,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic atomic target source '{source}' has an invalid expression")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if !expression_is_atomic_relocation_target(expr) {
@@ -1375,7 +1406,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic target source '{source}' has an invalid expression")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if !expression_can_be_relocation_target(expr) {
@@ -1388,7 +1419,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic distinct-register source '{source}' has an invalid expression")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if semantic_duplicate_register(expr).is_some() {
@@ -1433,7 +1464,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic register-sequence source '{source}' requires nonzero count and alignment"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let endpoints = match expr {
@@ -1526,7 +1557,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic bounded-register source '{source}' has an inverted range"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let register_id = match expr {
@@ -1603,7 +1634,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic call-argument register-sequence source '{source}' has zero alignment"
                 ));
             }
-            let Some(Expr::Call { name, args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { name, args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             if let Some(expected) = callee {
@@ -1678,7 +1709,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 format!("semantic call-argument source '{source}' has an invalid argument")
             })?;
             let (class, projection) = parse_register_index_projection(class, source)?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(arg_expr) = args.get(arg) else {
@@ -1741,7 +1772,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let class = class.parse::<u16>().map_err(|_| {
                 format!("semantic call-tuple source '{source}' has an invalid class")
             })?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(Expr::Indirect(inner, _)) = args.get(arg) else {
@@ -1781,7 +1812,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let arg = arg.parse::<usize>().map_err(|_| {
                 format!("semantic call-value source '{source}' has an invalid argument")
             })?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(arg_expr) = args.get(arg) else {
@@ -1807,7 +1838,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let arg = arg.parse::<usize>().map_err(|_| {
                 format!("semantic call-member source '{source}' has an invalid argument")
             })?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(Expr::Member { base, field, .. }) = args.get(arg) else {
@@ -1843,10 +1874,8 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let index = position.parse::<usize>().map_err(|_| {
                     format!("semantic named-register-range-count source '{source}' has an invalid expression")
                 })?;
-                if exprs
-                    .get(index)
-                    .copied()
-                    .flatten()
+                if input
+                    .expr(index)
                     .and_then(|expr| named_register_range_value(expr, prefix, minimum, maximum))
                     .is_some()
                 {
@@ -1885,7 +1914,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     )
                 })?;
             let (prefix, minimum, maximum) = parse_named_register_range(pattern, source)?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if let Some(register) = semantic_resolved_register(expr, expr_ctx) {
@@ -1912,10 +1941,8 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 format!("semantic named-register-range source '{source}' has an invalid expression")
             })?;
             let (prefix, minimum, maximum) = parse_named_register_range(pattern, source)?;
-            let Some(value) = exprs
-                .get(index)
-                .copied()
-                .flatten()
+            let Some(value) = input
+                .expr(index)
                 .and_then(|expr| named_register_range_value(expr, prefix, minimum, maximum))
             else {
                 return Ok(None);
@@ -1935,7 +1962,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             if expected.is_empty() {
                 return Err(format!("empty tuple register name in '{source}'"));
             }
-            let Some(Expr::Indirect(inner, _)) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Indirect(inner, _)) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Tuple(items, _) = inner.as_ref() else {
@@ -1954,11 +1981,13 @@ fn semantic_plan_inputs_with_value_diagnostic(
             continue;
         }
         if source == package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0 {
-            let Some(first) = exprs.first() else {
+            if input.expr_count() == 0 {
                 return Ok(None);
-            };
-            let value = match first {
-                Some(expr) if plain_scalar_projection(expr) => scalar_encoding_input(expr, expr_ctx)?,
+            }
+            let value = match input.expr0 {
+                Some(expr) if plain_scalar_projection(expr) => {
+                    scalar_encoding_input(expr, expr_ctx)?
+                }
                 Some(_) => return Ok(None),
                 None => 0,
             };
@@ -1972,7 +2001,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index
                 .parse::<usize>()
                 .map_err(|_| format!("invalid scalar source '{source}'"))?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if !plain_scalar_projection(expr) {
@@ -1984,7 +2013,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
         if let Some((operand, index_class)) =
             crate::binary_source_package::absolute_value_source(source)
         {
-            let Some(Expr::Indirect(inner, _)) = exprs.get(usize::from(operand)).copied().flatten()
+            let Some(Expr::Indirect(inner, _)) = input.expr(usize::from(operand))
             else {
                 return Ok(None);
             };
@@ -2018,7 +2047,8 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index
                 .parse::<usize>()
                 .map_err(|_| format!("invalid indirect scalar source '{source}'"))?;
-            let Some(inner) = exprs.get(index).copied().flatten()
+            let Some(inner) = input
+                .expr(index)
                 .and_then(|expr| indirect_scalar_projection(expr, bracketed))
             else {
                 return Ok(None);
@@ -2039,8 +2069,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic named-register source '{source}' has an invalid expression")
             })?;
-            let Some(Expr::Register(actual, _) | Expr::Identifier(actual, _)) =
-                exprs.get(index).copied().flatten()
+            let Some(Expr::Register(actual, _) | Expr::Identifier(actual, _)) = input.expr(index)
             else {
                 return Ok(None);
             };
@@ -2054,7 +2083,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic immediate source '{source}' has an invalid expression")
             })?;
-            let Some(Expr::Immediate(inner, _)) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Immediate(inner, _)) = input.expr(index) else {
                 return Ok(None);
             };
             values.push(scalar_encoding_input(inner, expr_ctx)?);
@@ -2063,11 +2092,11 @@ fn semantic_plan_inputs_with_value_diagnostic(
         if source.starts_with("register_list_mask.") {
             let mappings = crate::binary_source_package::parse_register_list_mask(source)
                 .ok_or("invalid register-list mask mapping")?;
-            if exprs.is_empty() {
+            if input.expr_count() == 0 {
                 return Ok(None);
             }
             let mut result = 0;
-            for expr in &exprs {
+            for expr in (0..input.expr_count()).map(|i| input.expr(i)) {
                 let Some(Expr::Register(name, _) | Expr::Identifier(name, _)) = expr else {
                     return Ok(None);
                 };
@@ -2114,7 +2143,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(mut mask) = semantic_register_mask(expr, mappings.as_slice(), expr_ctx)?
@@ -2170,7 +2199,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let index = index.parse::<usize>().map_err(|_| {
                     format!("semantic value-program source '{source}' has an invalid expression")
                 })?;
-                let Some(expr) = exprs.get(index).copied().flatten() else {
+                let Some(expr) = input.expr(index) else {
                     return Ok(None);
                 };
                 project_value(expr)?
@@ -2180,7 +2209,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let index = index
                     .parse::<usize>()
                     .map_err(|_| format!("invalid scalar value-program source '{source}'"))?;
-                let Some(expr) = exprs.get(index).copied().flatten() else {
+                let Some(expr) = input.expr(index) else {
                     return Ok(None);
                 };
                 if !plain_scalar_projection(expr) {
@@ -2200,7 +2229,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 } else {
                     ExprPathScalar::Exact
                 };
-                let Some(value) = project_expr_path(spec, scalar, exprs.as_slice(), expr_ctx)? else {
+                let Some(value) = project_expr_path(spec, scalar, input, expr_ctx)? else {
                     return Ok(None);
                 };
                 Some(value)
@@ -2208,7 +2237,8 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let index = index
                     .parse::<usize>()
                     .map_err(|_| format!("invalid indirect value-program source '{source}'"))?;
-                let Some(inner) = exprs.get(index).copied().flatten()
+                let Some(inner) = input
+                    .expr(index)
                     .and_then(|expr| indirect_scalar_projection(expr, bracketed))
                 else {
                     return Ok(None);
@@ -2227,7 +2257,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let index = index.parse::<usize>().map_err(|_| {
                     format!("semantic value-program source '{source}' has an invalid member")
                 })?;
-                let Some(expr) = exprs.get(index).copied().flatten() else {
+                let Some(expr) = input.expr(index) else {
                     return Ok(None);
                 };
                 match expr {
@@ -2264,7 +2294,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 let item = item.parse::<usize>().map_err(|_| {
                     format!("semantic value-program source '{source}' has an invalid tuple item")
                 })?;
-                let Some(Expr::Indirect(inner, _)) = exprs.get(index).copied().flatten() else {
+                let Some(Expr::Indirect(inner, _)) = input.expr(index) else {
                     return Ok(None);
                 };
                 let Expr::Tuple(items, _) = inner.as_ref() else {
@@ -2298,10 +2328,17 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 Ok(_) if !projected_in_range => return Ok(None),
                 Ok(value) => values.push(value),
                 Err(RuntimeBridgeError::ValueVm(ValueVmError::ConstraintViolation { .. }))
-                    if !required => return Ok(None),
-                Err(err @ RuntimeBridgeError::ValueVm(ValueVmError::ConstraintViolation {
-                    value, kind, ..
-                })) => {
+                    if !required =>
+                {
+                    return Ok(None)
+                }
+                Err(
+                    err @ RuntimeBridgeError::ValueVm(ValueVmError::ConstraintViolation {
+                        value,
+                        kind,
+                        ..
+                    }),
+                ) => {
                     let code = diagnostic.and_then(|diagnostic| match kind {
                         ValueConstraintKind::Range => Some(diagnostic.range),
                         ValueConstraintKind::Alignment => diagnostic.alignment,
@@ -2311,7 +2348,10 @@ fn semantic_plan_inputs_with_value_diagnostic(
                         (Some(diagnostic), Some(code)) => expr_ctx.model.diag_message(
                             code,
                             &fallback,
-                            &[("mnemonic", &diagnostic.mnemonic), ("value", &value.to_string())],
+                            &[
+                                ("mnemonic", &diagnostic.mnemonic),
+                                ("value", &value.to_string()),
+                            ],
                         ),
                         _ => fallback,
                     });
@@ -2341,7 +2381,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let expected = expected.parse::<usize>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid tuple arity '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2372,7 +2412,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let item = item.parse::<usize>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid tuple item '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2413,7 +2453,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid tuple source '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             fn find_scale(expr: &Expr, expr_ctx: &SelectorExprContext<'_>) -> Option<i64> {
@@ -2479,7 +2519,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let item = item.parse::<usize>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid tuple item '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2533,7 +2573,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic indirect tuple qualified-register source '{source}' has an empty qualifier"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2617,7 +2657,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let class = class.parse::<u16>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid register class '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2674,7 +2714,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let class = class.parse::<u16>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid register class '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Indirect(inner, _) = expr else {
@@ -2724,7 +2764,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let class = class.parse::<u16>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid register class '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Unary {
@@ -2768,7 +2808,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic member-shape source '{source}' has an invalid expression")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let matches = match expr {
@@ -2800,7 +2840,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic member-indirect source '{source}' has an empty field"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Member { base, field, .. } = expr else {
@@ -2831,7 +2871,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     "semantic member source '{source}' has an empty field"
                 ));
             }
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             match expr {
@@ -2858,7 +2898,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic inputs operand plan has invalid expression source '{source}'")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             if matches!(expr, Expr::Member { .. } | Expr::Placeholder(_)) {
@@ -2874,10 +2914,10 @@ fn semantic_plan_inputs_with_value_diagnostic(
         if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX) {
             let ((left_index, left_class), (right_index, right_class), projection) =
                 parse_register_index_xor(spec, source)?;
-            let Some(left_expr) = exprs.get(left_index).copied().flatten() else {
+            let Some(left_expr) = input.expr(left_index) else {
                 return Ok(None);
             };
-            let Some(right_expr) = exprs.get(right_index).copied().flatten() else {
+            let Some(right_expr) = input.expr(right_index) else {
                 return Ok(None);
             };
             let Some(left_register) = semantic_resolved_register(left_expr, expr_ctx) else {
@@ -2902,7 +2942,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             ));
         };
         let ((index, class), projection) = parse_register_index(register_spec, source)?;
-        let Some(expr) = exprs.get(index).copied().flatten() else {
+        let Some(expr) = input.expr(index) else {
             return Ok(None);
         };
         let register_id = match expr {
@@ -2991,9 +3031,8 @@ fn semantic_fixup_plan_inputs(
     input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
 ) -> Result<Option<SemanticFixupInputs>, String> {
-    let exprs = (0..input.expr_count())
-        .map(|index| input.expr(index))
-        .collect::<Vec<_>>();
+    use std::borrow::Cow;
+
     let mut values = Vec::new();
     let mut absolute_constants = Vec::new();
     let mut position_proofs = Vec::new();
@@ -3005,7 +3044,7 @@ fn semantic_fixup_plan_inputs(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic fixup plan has invalid expression source '{source}'")
             })?;
-            exprs.get(index).copied().flatten().cloned()
+            input.expr(index).map(Cow::Borrowed)
         } else if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_PREFIX) {
             let Some((index, expected_field)) =
                 member_spec.split_once(MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR)
@@ -3017,7 +3056,7 @@ fn semantic_fixup_plan_inputs(
             let index = index.parse::<usize>().map_err(|_| {
                 format!("semantic fixup member source '{source}' has an invalid expression")
             })?;
-            let Some(expr) = exprs.get(index).copied().flatten() else {
+            let Some(expr) = input.expr(index) else {
                 return Ok(None);
             };
             match expr {
@@ -3025,7 +3064,7 @@ fn semantic_fixup_plan_inputs(
                     if !field.eq_ignore_ascii_case(expected_field) {
                         return Ok(None);
                     }
-                    Some(base.as_ref().clone())
+                    Some(Cow::Borrowed(base.as_ref()))
                 }
                 Expr::Identifier(qualified, span) => {
                     let Some((base, field)) = qualified.rsplit_once('.') else {
@@ -3034,7 +3073,7 @@ fn semantic_fixup_plan_inputs(
                     if !field.eq_ignore_ascii_case(expected_field) {
                         return Ok(None);
                     }
-                    Some(Expr::Identifier(base.to_string(), *span))
+                    Some(Cow::Owned(Expr::Identifier(base.to_string(), *span)))
                 }
                 _ => return Ok(None),
             }
@@ -3050,10 +3089,10 @@ fn semantic_fixup_plan_inputs(
             let arg = arg
                 .parse::<usize>()
                 .map_err(|_| format!("semantic fixup source '{source}' has an invalid argument"))?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
-            args.get(arg).cloned()
+            args.get(arg).map(Cow::Borrowed)
         } else if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_MEMBER_PREFIX) {
             let Some((index, arg_and_field)) = spec.split_once(".arg") else {
                 return Err(format!(
@@ -3071,7 +3110,7 @@ fn semantic_fixup_plan_inputs(
             let arg = arg
                 .parse::<usize>()
                 .map_err(|_| format!("semantic fixup source '{source}' has an invalid argument"))?;
-            let Some(Expr::Call { args, .. }) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
                 return Ok(None);
             };
             let Some(Expr::Member { base, field, .. }) = args.get(arg) else {
@@ -3080,7 +3119,7 @@ fn semantic_fixup_plan_inputs(
             if !field.eq_ignore_ascii_case(expected_field) {
                 return Ok(None);
             }
-            Some(base.as_ref().clone())
+            Some(Cow::Borrowed(base.as_ref()))
         } else if let Some(tuple_spec) =
             source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX)
         {
@@ -3097,23 +3136,24 @@ fn semantic_fixup_plan_inputs(
             let item = item
                 .parse::<usize>()
                 .map_err(|_| format!("semantic fixup plan has invalid tuple item '{source}'"))?;
-            let Some(Expr::Indirect(inner, _)) = exprs.get(index).copied().flatten() else {
+            let Some(Expr::Indirect(inner, _)) = input.expr(index) else {
                 return Ok(None);
             };
             let Expr::Tuple(items, _) = inner.as_ref() else {
                 return Ok(None);
             };
-            items.get(item).cloned()
+            items.get(item).map(Cow::Borrowed)
         } else {
             None
         };
         if let Some(expr) = source_expr {
-            let relocation =
-                if forced_target || expression_is_target_reference(&expr, expr_ctx.assembler_ctx) {
-                    expr_ctx.assembler_ctx.absolute_relocation(&expr)?
-                } else {
-                    None
-                };
+            let target_reference =
+                forced_target || expression_is_target_reference(&expr, expr_ctx.assembler_ctx);
+            let relocation = if target_reference {
+                expr_ctx.assembler_ctx.absolute_relocation(&expr)?
+            } else {
+                None
+            };
             let absolute_constant = expr_ctx
                 .assembler_ctx
                 .expression_is_absolute_constant(&expr);
@@ -3135,8 +3175,7 @@ fn semantic_fixup_plan_inputs(
             );
             values.push(crate::fixup_vm::PortableFixupInput {
                 value,
-                target_reference: forced_target
-                    || expression_is_target_reference(&expr, expr_ctx.assembler_ctx),
+                target_reference,
                 relocation_addend: relocation.as_ref().map(|relocation| relocation.addend),
                 relocation_target: relocation.map(|relocation| relocation.target),
             });

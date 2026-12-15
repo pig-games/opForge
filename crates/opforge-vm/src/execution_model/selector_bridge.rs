@@ -63,6 +63,56 @@ impl FamilyExprResolver for Intel8080ExprResolver {
     }
 }
 
+/// Static widening policy belongs to one owner, mnemonic and operand shape.
+/// Symbol stability and relocation eligibility still depend on the current pass.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct SelectorWidths {
+    widest: u8,
+    checked_branch: bool,
+}
+
+pub(super) fn selector_widths(
+    core: &crate::runtime_model_core::RuntimeModelCore,
+) -> std::collections::HashMap<crate::runtime_model_core::ModeSelectorKey, SelectorWidths> {
+    let mut result = std::collections::HashMap::new();
+    for (&key, rows) in &core.mode_selectors {
+        if !rows.iter().any(|row| row.unstable_widen) {
+            continue;
+        }
+        let (tag, owner, mnemonic, _) = key;
+        let widest = rows
+            .iter()
+            .filter_map(|row| {
+                let mode = core.interned_id(&row.mode_key.to_ascii_lowercase())?;
+                core.vm_programs
+                    .contains_key(&(tag, owner, mnemonic, mode))
+                    .then_some(row.width_rank)
+            })
+            .max()
+            .unwrap_or_default();
+        let checked_branch = rows.iter().any(|row| {
+            row.unstable_widen
+                && widest > row.width_rank
+                && row
+                    .operand_plan
+                    .strip_prefix(package::MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX)
+                    .and_then(|spec| spec.split_once(package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR))
+                    .and_then(|(_, inputs)| inputs.split(',').nth(1))
+                    .is_some_and(|target| {
+                        matches!(package::branch_target_value_program(target), Ok(Some(_)))
+                    })
+        });
+        result.insert(
+            key,
+            SelectorWidths {
+                widest,
+                checked_branch,
+            },
+        );
+    }
+    result
+}
+
 pub(super) struct SelectorInput<'a> {
     pub(super) shape_key: String,
     pub(super) expr0: Option<&'a Expr>,
@@ -425,29 +475,7 @@ impl HierarchyExecutionModel {
             // Within one owner, later diagnostic bands are more specific.
             let mut owner_candidate_error: Option<(u16, String)> = None;
 
-            let has_wider_than = |rank| {
-                selectors.iter().any(|entry| {
-                    entry.width_rank > rank
-                        && self.mode_exists_for_owner(entry, owner_tag, owner_id, mnemonic_id)
-                })
-            };
-            let has_wider = has_wider_than(1);
-            let checked_branch = |plan: &str| {
-                plan.strip_prefix(package::MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX)
-                    .and_then(|spec| spec.split_once(package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR))
-                    .and_then(|(_, inputs)| inputs.split(',').nth(1))
-                    .is_some_and(|target| {
-                        matches!(package::branch_target_value_program(target), Ok(Some(_)))
-                    })
-            };
-            // Only checked branches with a supported higher-ranked row
-            // in this owner and operand shape can substitute for an address.
-            let branch_fallback = selectors.iter().any(|row| {
-                row.unstable_widen
-                    && checked_branch(&row.operand_plan)
-                    && has_wider_than(row.width_rank)
-            });
-
+            let widths = self.selector_widths.get(&key).copied().unwrap_or_default();
             for selector in selectors {
                 types::vm_work::event("selection.selectors_scanned", 1);
                 selectors_scanned += 1;
@@ -465,9 +493,9 @@ impl HierarchyExecutionModel {
                         selectors_scanned,
                     ));
                 }
-                if selector.unstable_widen && branch_fallback {
+                if selector.unstable_widen && widths.checked_branch {
                     // Keep the widest row available during discovery.
-                    if has_wider_than(selector.width_rank) {
+                    if widths.widest > selector.width_rank {
                         let Some(expr @ Expr::Identifier(_, _)) = input.expr0 else {
                             continue;
                         };
@@ -483,7 +511,7 @@ impl HierarchyExecutionModel {
                             continue;
                         }
                     }
-                } else if unstable_expr && selector.unstable_widen && has_wider {
+                } else if unstable_expr && selector.unstable_widen && widths.widest > 1 {
                     continue;
                 }
                 types::vm_work::event("selection.candidate_attempts", 1);

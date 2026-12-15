@@ -993,6 +993,7 @@ pub struct PreparedAssemblyExecutionRequest<'a> {
 }
 
 struct PreparedAssemblyRuntime {
+    discover_during_layout: bool,
     cpu: CpuType,
     registry: AsmRegistry,
     max_loop_iterations: u32,
@@ -1376,8 +1377,15 @@ fn mapfile_targets(
 }
 
 pub fn prepare_assembly_session(
-    mut request: AssemblyPreparationRequest<'_>,
+    request: AssemblyPreparationRequest<'_>,
 ) -> Result<PreparedAssemblySession, AsmRunError> {
+    prepare_session(request, false).map(|(prepared, _)| prepared)
+}
+
+fn prepare_session(
+    mut request: AssemblyPreparationRequest<'_>,
+    allow_deferred_discovery: bool,
+) -> Result<(PreparedAssemblySession, bool), AsmRunError> {
     if !request.syntax_aliases.is_empty() {
         request
             .registry
@@ -1455,7 +1463,13 @@ pub fn prepare_assembly_session(
     let mut acquired = asm::engine::AcquiredModuleGraph::default();
     let mut graph = load_graph(&acquired)?;
     const MAX_GRAPH_DISCOVERY_PASSES: usize = 64;
-    if !graph.module_template_seeds.is_empty() && graph.source_map.binary_reader.is_some() {
+    // A one-shot build can observe generated imports during its first real
+    // layout. Prepared sessions must have a complete graph before handoff.
+    let may_acquire =
+        !graph.module_template_seeds.is_empty() && graph.source_map.binary_reader.is_some();
+    let discover_during_layout =
+        allow_deferred_discovery && may_acquire && graph.deferred_missing.is_none();
+    if may_acquire && !discover_during_layout {
         for attempt in 0..MAX_GRAPH_DISCOVERY_PASSES {
             let registry = std::mem::take(&mut session.registry);
             let mut probe = Assembler::with_cpu_and_registry(session.cpu, registry);
@@ -1500,16 +1514,19 @@ pub fn prepare_assembly_session(
     let mut dependency_files: Vec<PathBuf> = dependency_files.into_iter().collect();
     dependency_files.sort();
 
-    Ok(PreparedAssemblySession {
-        session,
-        root_module_id,
-        expanded_lines: graph.lines,
-        source_map: graph.source_map,
-        dependency_files,
-        module_macro_names: graph.module_macro_names,
-        module_template_seeds: graph.module_template_seeds,
-        module_parameters: graph.module_parameters,
-    })
+    Ok((
+        PreparedAssemblySession {
+            session,
+            root_module_id,
+            expanded_lines: graph.lines,
+            source_map: graph.source_map,
+            dependency_files,
+            module_macro_names: graph.module_macro_names,
+            module_template_seeds: graph.module_template_seeds,
+            module_parameters: graph.module_parameters,
+        },
+        discover_during_layout,
+    ))
 }
 
 pub fn effective_include_paths_for_root(
@@ -1784,24 +1801,36 @@ fn run_assembly_once(
     request: AssemblyExecutionRequest<'_>,
     archive: Option<&mut archive_build::Attempt<'_>>,
 ) -> Result<AsmRunReport, AsmRunError> {
+    // A caller-supplied provider may be stateful. Preserve its read sequence.
+    run_assembly_attempt(request, archive, request.source_provider.is_none())
+}
+
+fn run_assembly_attempt(
+    request: AssemblyExecutionRequest<'_>,
+    archive: Option<&mut archive_build::Attempt<'_>>,
+    allow_deferred_discovery: bool,
+) -> Result<AsmRunReport, AsmRunError> {
     let fs_output_sink = FsOutputSink;
     let output_sink: &dyn OutputSink = request.output_sink.unwrap_or(&fs_output_sink);
     let effective_include_paths =
         effective_include_paths_for_root(request.root_path, request.include_paths);
-    let prepared = prepare_assembly_session(AssemblyPreparationRequest {
-        root_path: request.root_path,
-        defines: request.defines,
-        include_roots: &effective_include_paths,
-        module_paths: request.module_paths,
-        syntax: request.syntax,
-        syntax_aliases: request.syntax_aliases,
-        pp_macro_depth: request.pp_macro_depth,
-        registry: build_default_asm_registry(),
-        cpu_override: request.cpu_override,
-        default_cpu: request.default_cpu,
-        max_loop_iterations: request.max_loop_iterations,
-        source_provider: request.source_provider,
-    })?;
+    let (prepared, discover_during_layout) = prepare_session(
+        AssemblyPreparationRequest {
+            root_path: request.root_path,
+            defines: request.defines,
+            include_roots: &effective_include_paths,
+            module_paths: request.module_paths,
+            syntax: request.syntax,
+            syntax_aliases: request.syntax_aliases,
+            pp_macro_depth: request.pp_macro_depth,
+            registry: build_default_asm_registry(),
+            cpu_override: request.cpu_override,
+            default_cpu: request.default_cpu,
+            max_loop_iterations: request.max_loop_iterations,
+            source_provider: request.source_provider,
+        },
+        allow_deferred_discovery,
+    )?;
     let (
         session,
         root_module_id,
@@ -1816,6 +1845,7 @@ fn run_assembly_once(
     let (cpu, registry, max_loop_iterations) = session.into_parts();
     run_assembly_with_prepared(
         PreparedAssemblyRuntime {
+            discover_during_layout,
             cpu,
             registry,
             max_loop_iterations,
@@ -1848,6 +1878,7 @@ pub fn run_prepared_assembly(
     let syntax = request.source_map.default_syntax;
     let result = run_assembly_with_prepared(
         PreparedAssemblyRuntime {
+            discover_during_layout: false,
             cpu: request.cpu,
             registry: prepared_registry,
             max_loop_iterations: request.max_loop_iterations,
@@ -1934,6 +1965,7 @@ fn run_assembly_with_prepared(
     mut archive: Option<&mut archive_build::Attempt<'_>>,
 ) -> Result<AsmRunReport, AsmRunError> {
     let PreparedAssemblyRuntime {
+        discover_during_layout,
         cpu,
         registry,
         max_loop_iterations,
@@ -2005,7 +2037,11 @@ fn run_assembly_with_prepared(
 
     assembler.clear_diagnostics();
     assembler.set_source_resources(source_map.clone());
-    let pass1 = assembler.pass1(&expanded_lines);
+    let pass1 = if discover_during_layout {
+        assembler.pass1_if_graph_closed(&expanded_lines)
+    } else {
+        Some(assembler.pass1(&expanded_lines))
+    };
     // Refusals remain fatal even if candidate selection or parser recovery consumed
     // the immediate error. Check before opening any output files.
     types::target_callbacks::check().map_err(|message| {
@@ -2015,6 +2051,11 @@ fn run_assembly_with_prepared(
             report_lines.clone(),
         )
     })?;
+    let Some(pass1) = pass1 else {
+        // No output has been opened. Only this first attempt can defer.
+        drop(assembler);
+        return run_assembly_attempt(request, archive, false);
+    };
     if let Some(attempt) = archive.as_deref_mut() {
         if let Some(missing) = assembler.take_archive_build_request() {
             attempt.missing = Some(missing);

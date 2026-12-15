@@ -25,6 +25,19 @@ const DEFAULT: &[&str] = &["-b", "out.bin"];
 const BARE: &str = "    INCLUDE \"leaf.i\"\n";
 
 #[test]
+fn first_layout_discovers_imports_only_in_active_includes() {
+    let source = ".module main\n.if 1\n.include \"child.i\"\n.endif\n    .byte value\n.endmodule\n.module dep\n.pub\nvalue = 42\n.endmodule\n";
+    assert_eq!(build(source, ".use dep (value)\n", DEFAULT).unwrap(), [42]);
+    let inactive = source
+        .replace(".if 1", ".if 0")
+        .replace(".byte value", ".byte 7");
+    assert_eq!(
+        build(&inactive, ".use missing (value)\n", DEFAULT).unwrap(),
+        [7]
+    );
+}
+
+#[test]
 fn build_default_is_reapplied_to_unmarked_includes_and_callers_resume() {
     // The unmarked child must not inherit its explicitly converted caller.
     let converted = "; header\n\n.syntax opforge ; local\n.include \"child.i\"\n.byte 7\n";

@@ -1427,6 +1427,18 @@ qualified_share={:.2}%",
     }
 
     pub fn pass1(&mut self, lines: &[String]) -> PassCounts {
+        self.run_first_pass(lines, false)
+            .expect("pre-discovered layout cannot request discovery")
+    }
+
+    /// Try the first layout with an empty module graph. An active generated
+    /// import or module requires a fresh assembler and full graph discovery.
+    /// Later sizing passes must still agree with the empty plan.
+    pub fn pass1_if_graph_closed(&mut self, lines: &[String]) -> Option<PassCounts> {
+        self.run_first_pass(lines, true)
+    }
+
+    fn run_first_pass(&mut self, lines: &[String], discover: bool) -> Option<PassCounts> {
         self.initial_cpu = self.cpu;
         let pass1_started_at = Instant::now();
         self.qualified_reachability_profile = QualifiedReachabilityProfile::default();
@@ -1456,7 +1468,18 @@ qualified_share={:.2}%",
         self.runtime_lockstep_report = LockstepReport::default();
         let mut pass1_loop_trace = Vec::new();
         let initial_layout_started_at = Instant::now();
+        if discover {
+            self.acquired_graph_probe = Some(AcquiredModuleGraph::default());
+        }
         let mut counts = self.run_layout_pass(lines, 1, true, true, &mut pass1_loop_trace);
+        if discover
+            && self
+                .acquired_graph_probe
+                .take()
+                .is_some_and(|graph| !graph.sites.is_empty())
+        {
+            return None;
+        }
         phase_profile::record_direct(
             PhaseBucket::Pass1InitialLayoutPass,
             initial_layout_started_at.elapsed(),
@@ -1476,7 +1499,7 @@ qualified_share={:.2}%",
             );
             self.emit_qualified_reachability_profile();
             self.emit_rust_symbol_profile();
-            return self.finish_reachable_block_layout(lines, counts);
+            return Some(self.finish_reachable_block_layout(lines, counts));
         }
         if !self.cpu_requires_layout_stabilization() && !self.constant_layout_changed {
             self.qualified_reachability_profile.pass1_total_time = pass1_started_at.elapsed();
@@ -1490,7 +1513,7 @@ qualified_share={:.2}%",
                 PhaseBucket::Pass1DiagnosticsDedup,
                 dedup_started_at.elapsed(),
             );
-            return self.finish_reachable_block_layout(lines, counts);
+            return Some(self.finish_reachable_block_layout(lines, counts));
         }
 
         self.finalize_stabilization_symbols();
@@ -1528,7 +1551,7 @@ qualified_share={:.2}%",
                 );
                 self.emit_qualified_reachability_profile();
                 self.emit_rust_symbol_profile();
-                return counts;
+                return Some(counts);
             }
 
             let next_snapshot = self.capture_layout_snapshot();
@@ -1573,7 +1596,7 @@ qualified_share={:.2}%",
             self.emit_rust_symbol_profile();
             self.emit_module_timing_profile();
         }
-        self.finish_reachable_block_layout(lines, counts)
+        Some(self.finish_reachable_block_layout(lines, counts))
     }
 
     fn record_hunk_entry_references(&mut self) {

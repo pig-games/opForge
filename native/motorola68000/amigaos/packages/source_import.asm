@@ -15,18 +15,20 @@ CARRY_GROUP = 8
 RESTORE_GROUP = 16
 LINKAGE_GROUP = 32
 MASK_GROUP = 64
-SECTION_OP = 24
-EQU_OP = 25
-SET_OP = 26
+MULTIPLY_GROUP = 128
+SECTION_OP = 25
+EQU_OP = 26
+SET_OP = 27
 	.priv
 RESERVED_OP = 12
 SDK_FIELD = 13
 SDK_STRUCTURE = 14
 SDK_ENUM = 15
 SDK_BITDEF = 16
-RAW_MASK = 21
-SDK_EXPORT = 22
-SDK_IMPORT = 23
+WORD_MULTIPLY = 21
+RAW_MASK = 22
+SDK_EXPORT = 23
+SDK_IMPORT = 24
 ADDRESS_MOVE = 17
 SHORT_EQ = 18
 SHORT_CS = 19
@@ -97,6 +99,10 @@ instruction
 	moveq #CarryEnd-CarryImport, d1
 	cmpi.l #CARRY_GROUP, d2
 	beq.w done
+	lea MultiplyImport(pc), a0
+	moveq #MultiplyEnd-MultiplyImport, d1
+	cmpi.l #MULTIPLY_GROUP, d2
+	beq.w done
 	lea RestoreImport(pc), a0
 	moveq #RestoreEnd-RestoreImport, d1
 	cmpi.l #RESTORE_GROUP, d2
@@ -121,6 +127,8 @@ EqualImport	.byte ".use compat.mot (SHORT_BEQ)"
 EqualEnd
 CarryImport	.byte ".use compat.mot (SHORT_BCS)"
 CarryEnd
+MultiplyImport	.byte ".use compat.mot (WORD_FMUL)"
+MultiplyEnd
 RestoreImport	.byte ".use compat.mot (RESTORE_A)"
 RestoreEnd
 ImportText	.byte ".use compat.mot ("
@@ -248,6 +256,7 @@ Rules
 	.byte SHORT_EQ, 9, "short_beq"
 	.byte SHORT_CS, 9, "short_bcs"
 	.byte RESTORE, 9, "restore_a"
+	.byte WORD_MULTIPLY, 9, "word_fmul"
 	.byte RAW_MASK, 9, "mot_mask3"
 ; Reserved spellings cannot serve as aliases for different operations.
 	.byte RESERVED_OP, 2, "ds"

@@ -18,6 +18,7 @@ pub(super) const BUILD_ALIASES: &[registry::registry::SyntaxAlias] = &[
     alias("SHORT_BEQ", "BEQ"),
     alias("SHORT_BCS", "BCS"),
     alias("RESTORE_A", "MOVEM.L"),
+    alias("WORD_FMUL", "FMUL.S"),
 ];
 
 const FIELDS: &[&str] = &[
@@ -26,6 +27,17 @@ const FIELDS: &[&str] = &[
 
 pub(super) fn field_op(op: &str) -> bool {
     FIELDS.contains(&op) || matches!(op, "structure" | "struct" | "bitdef" | "enum")
+}
+
+// Only shorten exact, nonnegative decimal integers that fit a signed
+// Motorola word. Other immediates still use the ordinary .S selector.
+pub(super) fn word_fmul(args: &str) -> bool {
+    let Some((number, register)) = args.strip_prefix('#').and_then(|s| s.split_once(',')) else {
+        return false;
+    };
+    number.bytes().all(|b| b.is_ascii_digit())
+        && number.parse::<i16>().is_ok()
+        && matches!(register.as_bytes(), [b'f' | b'F', b'p' | b'P', b'0'..=b'7'])
 }
 
 pub(super) fn validate(
@@ -38,6 +50,10 @@ pub(super) fn validate(
         return Some(Err("An alias cannot replace a different field operation"));
     }
     let (valid, usage) = match declared {
+        "word_fmul" => (
+            (visible == "fmul.s" || !super::mot_source::instruction(visible)) && word_fmul(args),
+            "WORD_FMUL expects #0..32767,FP0..FP7 in decimal",
+        ),
         "mot_mask3" => (
             visible == declared && super::mot_operands::raw_mask(args),
             "MOT_MASK3 requires Dn,D4..D7,(An)+",

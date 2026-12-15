@@ -698,6 +698,47 @@ A raw binary checks the bytes only. It cannot establish loader placement
 or BSS size. On AmigaOS omit memory suffixes for a raw binary. To preserve
 the requested memory classes use a [named Hunk object](#named-sections-on-amigaos).
 
+### Moving classic instructions on the 68080
+
+Both editions accept the following Motorola forms. Use the same CPU package
+revision on each machine and put the matching `mot.i` on the module path
+on AmigaOS. The table shows how to keep the default bytes when changing a
+file to `.syntax opforge`. These are manual edits. The Python converter
+leaves instruction arithmetic and precision choices to you.
+
+| Motorola source | Explicit opForge source | Instruction words |
+|---|---|---|
+| `move.l $4.w,A6` | unchanged | `2C78 0004` |
+| `fmove.s #6.29*5,FP0` | `fmove.s #$41fb999a.bits,FP0` | `F23C 4400 41FB 999A` |
+| `fmul.s #2,FP1` | unchanged | `F23C 44A3 4000 0000` |
+| `fmove.w FP1,(A0)+` | unchanged | `F218 7080` |
+| `fsub.s #0.1,FP0` | `fsub.s #$3dcccccd.bits,FP0` | `F23C 4428 3DCC CCCD` |
+| `move.l (A0,D0*4),A0` | `move.l (A0,D0.w*4),A0` | `2070 0400` |
+| `divu.l #18200,D3` | unchanged | `4C7C 3003 0000 4718` |
+
+For a compact scaled index the adapter supplies the default word width
+in `MOVE.L` and `MOVEA.L` with an address register destination.
+An empty `*` comment separated by whitespace after that complete form
+is accepted. Use `;` when converting. The earlier `*` is multiplication.
+
+For `FMOVE.S`, `FMUL.S` and `FSUB.S`, the compact Motorola immediate
+accepts `#[-]digits.digits` optionally followed by `*digits`. Keep both
+sides of the point. The digits on both sides together, the unsigned
+multiplier and the integer product with the point removed must each fit
+in nine decimal digits. The adapter rounds the exact product once to the
+nearest binary32 value, with ties to even. Scientific notation and general
+floating-point expressions are outside this subset. The explicit `.bits`
+form supplies the 32 bits directly. Keep the original calculation in a
+comment if you expect to edit it later.
+
+To match ApolloCrossDev vasm 2.0g's `-opt-speed` choice for the multiply,
+add `--syntax-alias WORD_FMUL=FMUL.S` to a `--syntax mot` build.
+The adapter selects this `mot.i` statement only for compact
+`#n,FP0` through `#n,FP7` with an unsigned decimal integer from 0 to 32767.
+In a converted file write `fmul.w #2,FP1` to retain `F23C 50A3 0002`.
+The two-byte size difference shifts following labels. This option models
+only this choice from vasm's optimizer.
+
 ### Moving 68080 vector code
 
 Keep `MOVE16 (A0)+,(A1)+` and the indirect or postincrement forms of
@@ -1163,13 +1204,14 @@ Place word and long data at even addresses. The shared statements diagnose
 misalignment. The adapter checks both the visible name and selected declaration
 before expansion, including renamed and qualified imports. For compact `MOVE.W` and `MOVE.L` from a data register to an address
 register the 68k adapter requests the shared
-statements. For selected short branches and single-register restores it
+statements. For selected short branches, word multiplies and single-register restores it
 requests the corresponding helper only on a matching operand. Other
 forms still use the CPU encoder. The adapter handles explicit absolute
 operand widths, dot-local names,
 octal `PERM` immediates and trailing `*` comments after recognized complete
 operands. For size-sensitive builds select `--syntax-alias SHORT_BEQ=BEQ`,
-`--syntax-alias SHORT_BCS=BCS` or `--syntax-alias RESTORE_A=MOVEM.L` explicitly.
+`--syntax-alias SHORT_BCS=BCS`, `--syntax-alias RESTORE_A=MOVEM.L` or
+[`--syntax-alias WORD_FMUL=FMUL.S`](#moving-classic-instructions-on-the-68080) explicitly.
 These choices enter the incremental key. The adapter preserves the width of
 unsigned literals such as `$ffff7fff` in long immediates.
 SDK field declarations such as `LONG id_UnitNumber * unit number` allow

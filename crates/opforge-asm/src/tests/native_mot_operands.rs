@@ -130,6 +130,15 @@ fn widths() -> Vec<Case> {
     .collect()
 }
 
+const CLASSIC: &str = "start:
+ move.l $4.w,A6
+ fmove.s #6.29*5,FP0
+ fmul.s #2,FP1
+ fmove.w FP1,(A0)+
+ fsub.s #0.1,FP0
+ move.l (A0,D0*4),A0\t\t\t*
+ divu.l #18200,D3";
+
 fn apollo() -> Vec<Case> {
     let explicit = |name, body, expected| {
         let mut probe = case(name, "68080", body, expected);
@@ -138,6 +147,68 @@ fn apollo() -> Vec<Case> {
     };
     vec![
         // Independent instruction words from Apollo vasm 2.0g -m68080.
+        // The default keeps the .S source precision and matches -no-opt.
+        case(
+            "classic",
+            "68080",
+            CLASSIC,
+            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 44 a3 40 00 00 00
+                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
+        ),
+        explicit(
+            "classic-explicit",
+            " move.l $4.w,a6
+ fmove.s #$41fb999a.bits,fp0
+ fmul.w #2,fp1
+ fmove.w fp1,(a0)+
+ fsub.s #$3dcccccd.bits,fp0
+ move.l (a0,d0.w*4),a0
+ divu.l #18200,d3",
+            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 50 a3 00 02
+                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
+        ),
+        case(
+            "classic-fields",
+            "68080",
+            " move.w $1234.w,a3
+ move.l $123456.l,a1
+ movea.l (a4,d3.l*8),a2
+ move.l (a1,d7*2),a6
+ divs.l #-7,d5
+ fmove.w fp7,(a4)+
+ fmul.w #2,fp1",
+            Some("36 78 12 34 22 79 00 12 34 56 24 74 3e 00 2c 71 72 00 4c 7c 58 05
+                  ff ff ff f9 f2 1c 73 80 f2 3c 50 a3 00 02"),
+        ),
+        case(
+            "single-rounding",
+            "68080",
+            " fmove.s #-0.125,fp3
+ fsub.s #0.01*3,fp2
+ fmul.s #1677721.5,fp7
+ fmove.s #16777217.0,fp2
+ fmove.s #16777219.0,fp2",
+            Some("f2 3c 45 80 be 00 00 00 f2 3c 45 28 3c f5 c2 8f f2 3c 47 a3 49 cc cc cc
+                  f2 3c 45 00 4b 80 00 00 f2 3c 45 00 4b 80 00 02"),
+        ),
+        case(
+            "classic-020",
+            "68020",
+            " .fpu 68881\n move.l (a0,d0*4),a0\n divu.l #18200,d3\n fmove.w fp1,(a0)+",
+            Some("20 70 04 00 4c 7c 30 03 00 00 47 18 f2 18 70 80"),
+        ),
+        case("bad-word-alias", "68080", " .use compat.mot (WORD_FMUL as Product)\n Product #32768,FP1", None),
+        case("no-single-fpu", "68080", " .fpu none\n fmove.s #6.29*5,fp0", None),
+        case("bad-scale", "68080", " move.l (a0,d0.w*3),a0", None),
+        case("early-move", "68000", " move.l $4.w,a6", Some("2c 78 00 04")),
+        case("early-scale", "68000", " move.l (a0,d0*4),a0", None),
+        case("early-div", "68000", " divu.l #18200,d3", None),
+        case("bad-index-arity", "68080", " move.l (a3,d0.w*2,d1),a0", None),
+        case("bad-decimal", "68080", " fsub.s #1.000000000,fp0", None),
+        case("bad-factor", "68080", " fmul.s #0.1*2+1,fp0", None),
+        case("bad-product", "68080", " fmove.s #50000.0*10000,fp0", None),
+        case("bad-fp", "68080", " fmove.w fp1,(d0)+", None),
+        case("bad-div", "68080", " divu.l #18200,a3", None),
         case(
             "vector-memory",
             "68080",
@@ -266,10 +337,29 @@ const SPEED: &[&str] = &[
     "SHORT_BCS=BCS",
     "--syntax-alias",
     "RESTORE_A=MOVEM.L",
+    "--syntax-alias",
+    "WORD_FMUL=FMUL.S",
 ];
 
 fn speed() -> Vec<Case> {
     vec![
+        case(
+            "classic-speed",
+            "68080",
+            CLASSIC,
+            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 50 a3 00 02
+                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
+        ),
+        case(
+            "word-fmul",
+            "68080",
+            " fmul.s #2,FP1
+ fmul.s #32767,fp0
+ fmul.s #32768,fp0
+ fmul.s #0.1,fp0",
+            Some("f2 3c 50 a3 00 02 f2 3c 50 23 7f ff f2 3c 44 23 47 00 00 00
+                  f2 3c 44 23 3d cc cc cd"),
+        ),
         case(
             "aliases",
             "68020",
@@ -313,7 +403,7 @@ fn native_mot_operands_fs_uae() {
 #[test]
 #[ignore = "requires FS-UAE with 68080 package"]
 fn native_apollo_operands_fs_uae() {
-    let (root, image) = native_source_cases::profile_guest_image();
+    let (root, image) = native_source_cases::guest_image_for(&["68020", "68080", "68000"]);
     native_source_cases::run_source_language_batch(&root, &image, &apollo(), 32);
 }
 

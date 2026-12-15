@@ -1,7 +1,7 @@
 ; @opforge-owner: opforge.packages.source_import
 ; A0/D7=unrecognized visible spelling, A4=active capsule, D5=declared
 ; operation. The only approved instruction aliases are matching short
-; branches and RESTORE_A as MOVEM.L. Keep A2/A3 and D5 for the operand pass.
+; branches, WORD_FMUL and RESTORE_A. Keep A2/A3 and D5 for the operand pass.
 helperAlias	.block
 	move.l d7, d0
 	lea InstructionAliases(pc), a1
@@ -95,6 +95,7 @@ InstructionAliases
 	.byte SHORT_EQ, 3, "beq"
 	.byte SHORT_CS, 3, "bcs"
 	.byte RESTORE, 7, "movem.l"
+	.byte WORD_MULTIPLY, 6, "fmul.s"
 	.byte 0
 	.align 2
 
@@ -204,6 +205,47 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; rawMask
+	.pub
+; A2/A3=operands. D0/CCR=0 for a nonnegative decimal signed-word
+; immediate and FP0..FP7. Preserve A2/A3/D5-D7, scratch D1/D3-D4/A1.
+wordMultiply	.block
+	move.l a2, -(sp)
+	cmpa.l a3, a2
+	bhs.w bad
+	cmpi.b #'#', (a2)+
+	bne.w bad
+	bsr.w literal
+	bne.w bad
+	cmpi.l #10, d3
+	bne.w bad
+	cmpi.l #32767, d4
+	bhi.w bad
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #4, d0
+	blo.w bad
+	cmpi.b #',', (a2)+
+	bne.w bad
+	move.b (a2)+, d0
+	ori.b #32, d0
+	cmpi.b #'f', d0
+	bne.w bad
+	move.b (a2)+, d0
+	ori.b #32, d0
+	cmpi.b #'p', d0
+	bne.w bad
+	move.b (a2)+, d0
+	subi.b #'0', d0
+	cmpi.b #7, d0
+	bhi.w bad
+	bsr.w endOfCall
+	movea.l (sp)+, a2
+	rts
+bad
+	movea.l (sp)+, a2
+	bra.w reject
+	.bend  ; wordMultiply
+
 	.priv
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,
 ; spelling construction and alignment remain in the reviewed statements.
@@ -250,6 +292,8 @@ standard
 	beq.w branch
 	cmpi.l #RAW_MASK, d5
 	beq.w rawMask
+	cmpi.l #WORD_MULTIPLY, d5
+	beq.w wordMultiply
 	cmpi.l #RESTORE, d5
 	beq.w restoreAddress
 	bra.w reject

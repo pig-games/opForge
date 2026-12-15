@@ -603,6 +603,28 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
             });
         }
     }
+    // Brief extension, no displacement. The scale projection checks 1/2/4/8
+    // and returns the two-bit exponent. The full-extension field packer
+    // also covers brief words when bit 8 of the base is clear.
+    let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1");
+    let scale = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/s");
+    for mnemonic in ["MOVE.L", "MOVEA.L"] {
+        for (width, bits) in [("W", 0), ("L", 0x0800)] {
+            let index = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/q{width}.c0");
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.to_string(),
+                shape_key: "direct_register".to_string(),
+                mode_key: "semantic".to_string(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2,{base},{index},{scale},reg1.class1;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}8304,{base},reg1.class1;encode:{PARAM_FULL_EXTENSION}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{bits},{index},{scale}"
+                ),
+                priority: 10,
+                unstable_widen: false,
+                width_rank: 0,
+            });
+        }
+    }
     let full_base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/r1");
     let full_index = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t2/qL.c0");
     let full_scale = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t2/s");
@@ -1139,6 +1161,18 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: mnemonic.to_string(),
+            shape_key: "immediate_register".to_string(),
+            mode_key: "semantic".to_string(),
+            operand_plan: format!(
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}19580;encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},reg1.class0,reg1.class0;encode:{PARAM_SCALAR_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_IMMEDIATE_LONG}{MODE_SELECTOR_PLAN_VALUE_PROGRAM_SEPARATOR}expr0"
+            ),
+            priority: 10 + priority as u16,
+            unstable_widen: false,
+            width_rank: 0,
+        });
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: mnemonic.to_string(),
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
@@ -1662,6 +1696,11 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
             (
                 0xF220,
                 format!("{MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX}1.class1"),
+                None,
+            ),
+            (
+                0xF218,
+                format!("{MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX}1.class1"),
                 None,
             ),
         ]

@@ -348,7 +348,10 @@ pub(super) fn implicit_statement<'a>(
         operand,
         ..
     } = statement_head(line);
-    let selected = |op| {
+    let selected = |op: &str, args: &str| {
+        if op.eq_ignore_ascii_case("fmul.s") && !super::mot_helpers::word_fmul(args) {
+            return false;
+        }
         aliases
             .iter()
             .any(|alias| alias.spelling.eq_ignore_ascii_case(op))
@@ -360,7 +363,8 @@ pub(super) fn implicit_statement<'a>(
         return (plain_label(token)
             && (matches!(op.to_ascii_lowercase().as_str(), "equ" | "set")
                 || is_data(&op.to_ascii_lowercase())
-                || (selected(op) && !super::mot_source::instruction(token))))
+                || (selected(op, operand[op.len()..].trim_start())
+                    && !super::mot_source::instruction(token))))
         .then_some(op);
     }
     let key = token.to_ascii_lowercase();
@@ -372,7 +376,7 @@ pub(super) fn implicit_statement<'a>(
         || super::mot_helpers::field_op(&key)
         || key == "mot_mask3"
         || address_move(token, operand).is_some()
-        || selected(token))
+        || selected(token, operand))
     .then_some(token)
 }
 

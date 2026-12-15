@@ -36,6 +36,9 @@ OP_DECLARATION = 12
 OP_STATEMENT = 13
 OP_LINKAGE = 14
 OP_STOREM3 = 15
+OP_SINGLE = 16
+OP_MOVEA_L = 17
+OP_FMUL = 18
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
@@ -261,6 +264,8 @@ Operations	.byte OP_USE, 4, ".use"
 	.byte OP_ABSOLUTE, 6, "move.b", OP_ABSOLUTE, 4, "btst"
 	.byte OP_PERM, 4, "perm", OP_BEQ, 3, "beq", OP_BCS, 3, "bcs"
 	.byte OP_STOREM3, 7, "storem3"
+	.byte OP_SINGLE, 7, "fmove.s", OP_FMUL, 6, "fmul.s", OP_SINGLE, 6, "fsub.s"
+	.byte OP_MOVEA_L, 7, "movea.l"
 	.byte OP_MOVEM, 7, "movem.l", 0
 	.align 2
 
@@ -565,6 +570,20 @@ done
 adaptOperand	.block
 	movea.l Insn.State(a6), a0
 	move.l InstructionState.Aliases(a0), d7
+	cmpi.l #OP_FMUL, d5
+	bne.w otherSingle
+	andi.l #profiles.WORD_MULTIPLY, d7
+	beq.w singleOperand
+	jsr profileImport.wordMultiply
+	bne.w singleOperand
+	lea MultiplyName(pc), a1
+	move.l #profileImport.MULTIPLY_GROUP, d7
+	bra.w selectHelper
+otherSingle
+	cmpi.l #OP_SINGLE, d5
+	beq.w singleOperand
+	cmpi.l #OP_MOVEA_L, d5
+	beq.w scaledMove
 	cmpi.l #OP_MOVE_W, d5
 	beq.w moveOp
 	cmpi.l #OP_MOVE_L, d5
@@ -607,6 +626,11 @@ movemOp
 	moveq #profileImport.RESTORE_GROUP, d7
 	bra.w selectHelper
 moveOp
+	cmpi.l #OP_MOVE_L, d5
+	bne.w width
+	cmpi.b #'(', (a2)
+	beq.w scaledMove
+width
 	cmpi.b #'#', (a2)
 	beq.w absoluteWidth
 	move.l a3, d0
@@ -693,11 +717,70 @@ keep
 	.bend  ; localOperand
 EqualName	.byte "SHORT_BEQ"
 CarryName	.byte "SHORT_BCS"
+MultiplyName	.byte "WORD_FMUL"
 MaskName	.byte "MOT_MASK3"
 RestoreName	.byte "RESTORE_A"
 SizeWord	.byte ".w"
 SizeLong	.byte ".l"
 	.align 2
+
+	.include "source_single.i"
+
+; A2/A3=operands. Supply the implicit .W only for (An,Dn*scale),An.
+; Leave the checked scale and extension encoding to the CPU package.
+scaledMove	.block
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #12, d0
+	blo.w localOperand
+	cmpi.b #'(', (a2)
+	bne.w localOperand
+	cmpi.b #',', 3(a2)
+	bne.w localOperand
+	cmpi.b #'*', 6(a2)
+	bne.w localOperand
+	cmpi.b #')', 8(a2)
+	bne.w localOperand
+	cmpi.b #',', 9(a2)
+	bne.w localOperand
+	lea 1(a2), a0
+	bsr.w registerKind
+	cmpi.l #REG_ADDRESS, d0
+	bne.w localOperand
+	lea 4(a2), a0
+	bsr.w registerKind
+	cmpi.l #REG_DATA, d0
+	bne.w localOperand
+	lea 10(a2), a0
+	bsr.w registerKind
+	cmpi.l #REG_ADDRESS, d0
+	bne.w localOperand
+	lea 12(a2), a0
+	cmpa.l a3, a0
+	beq.w insert
+	cmpi.b #' ', (a0)
+	bhi.w localOperand
+tail
+	addq.l #1, a0
+	cmpa.l a3, a0
+	bhs.w localOperand
+	cmpi.b #' ', (a0)
+	bls.w tail
+	cmpi.b #'*', (a0)+
+	bne.w localOperand
+	cmpa.l a3, a0
+	bne.w localOperand
+	lea 12(a2), a3
+insert
+	lea 6(a2), a0
+	bsr.w copyUntil
+	bne.w done
+	lea SizeWord(pc), a0
+	moveq #2, d0
+	bra.w insnCopy
+done
+	rts
+	.bend  ; scaledMove
 
 ; Compact #literal,$hex only. Short absolute addresses sign-extend their
 ; low word. In particular $8000 and $ffff8000 select different widths.
@@ -825,10 +908,13 @@ instruction
 	beq.w checked
 	cmpi.l #OP_MOVE_L, d0
 	beq.w checked
+	cmpi.l #OP_FMUL, d0
+	beq.w sizeAlias
 	cmpi.l #OP_BEQ, d0
 	blo.w next
 	cmpi.l #OP_MOVEM, d0
 	bhi.w next
+sizeAlias
 	addi.l #ALIAS_SOURCE, d0
 checked
 	cmpi.l #ALIAS_COMPAT, d7
@@ -899,5 +985,6 @@ AliasKeywords	.byte ALIAS_COMPAT, 10, "compat.mot", ALIAS_AS, 2, "as"
 	.byte OP_MOVE_W, 6, "move.w", OP_MOVE_L, 6, "move.l"
 	.byte OP_BEQ, 3, "beq", OP_BCS, 3, "bcs", OP_MOVEM, 7, "movem.l"
 	.byte ALIAS_SOURCE+OP_BEQ, 9, "short_beq", ALIAS_SOURCE+OP_BCS, 9, "short_bcs"
+	.byte OP_FMUL, 6, "fmul.s", ALIAS_SOURCE+OP_FMUL, 9, "word_fmul"
 	.byte ALIAS_SOURCE+OP_MOVEM, 9, "restore_a", 0
 	.align 2

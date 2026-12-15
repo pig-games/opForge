@@ -3982,7 +3982,19 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("W", REGISTER_ABSOLUTE_WORD_PROGRAMS, 64_u16),
         ("L", REGISTER_ABSOLUTE_LONG_PROGRAMS, 72_u16),
     ] {
-        for (priority, (mnemonic, program, base)) in programs.iter().copied().enumerate() {
+        // A word or long MOVE to an address register is MOVEA. Reuse its
+        // width checks and encoding without adding a second program.
+        let aliases = programs.iter().filter_map(|&(name, program, base)| {
+            let name = match name {
+                "MOVEA.W" => "MOVE.W",
+                "MOVEA.L" => "MOVE.L",
+                _ => return None,
+            };
+            Some((name, program, base))
+        });
+        for (priority, (mnemonic, program, base)) in
+            programs.iter().copied().chain(aliases).enumerate()
+        {
             let value_source = if field == "W" {
                 MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX
             } else {

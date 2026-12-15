@@ -1045,6 +1045,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
 /// Mnemonics whose 68080-only encodings are fully package selected.
 pub fn instruction_form_mnemonics() -> Vec<String> {
     let mut mnemonics = [
+        "FMUL.W",
         "ADDIW.L",
         "CMPIW.L",
         "MOVIW.L",
@@ -2428,22 +2429,37 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         });
     }
-    for (priority, (mnemonic, operation, suffix, format_field, numeric_program)) in [
-        ("FADD.D", 0x22_u16, "D", 5_u16, PARAM_INTEGER_IEEE_DOUBLE),
-        ("FMOVE.S", 0x00, "S", 1, PARAM_INTEGER_IEEE_SINGLE),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    // Classic two-operand F-line operations. A .BITS member is an explicit
+    // binary32 payload, whereas an integer immediate needs numeric conversion.
+    for (mnemonic, operation, format_field, suffix, numeric_program, priority) in [
+        ("FMOVE.S", 0x00, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+        ("FMOVE.S", 0x00, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
+        ("FMUL.S", 0x23, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+        ("FMUL.S", 0x23, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
+        ("FSUB.S", 0x28, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+        ("FSUB.S", 0x28, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
+        ("FMUL.W", 0x23, 4, None, PARAM_SCALAR_WORD, 2),
+        ("FADD.D", 0x22, 5, Some("D"), PARAM_INTEGER_IEEE_DOUBLE, 0),
+        ("FMOVE.S", 0x00, 1, Some("S"), PARAM_INTEGER_IEEE_SINGLE, 1),
+    ] {
+        let (guard, source) = if let Some(field) = suffix {
+            let member = format!("0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}");
+            (
+                format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{member},"),
+                format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{member}"),
+            )
+        } else {
+            (String::new(), "expr0".to_string())
+        };
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: mnemonic.to_string(),
             shape_key: "immediate_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{suffix},reg1.class2;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}62012;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation};encode:{numeric_program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{suffix}"
+                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{guard}reg1.class2;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}62012;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation};encode:{numeric_program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source}"
             ),
-            priority: priority as u16,
+            priority,
             unstable_widen: false,
             width_rank: 0,
         });

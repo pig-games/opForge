@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 4e999dd3e15c5143f23f2700bceef85f6050fa6dde732c9990f41eb81ae17abe
+@remark Markdown SHA-256 3099c99ec7f1f6299560acf19158e541f4e451aa469e09667b6e5165ebbfc6ad
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4712,11 +4712,13 @@ Other options:
 - --syntax mot|opforge sets the build default for source notation. A
   file's @{".syntax header" link syntax-experimental} takes priority, followed by this option,
   OPFORGE_SYNTAX (Desktop only) and the built-in opforge.
-- --syntax-alias HELPER=NAME (Desktop, repeatable) selects a reviewed
-  statement mapping in the active source profile. The 68000 mot choices
-  are SHORT_BEQ=BEQ, SHORT_BCS=BCS and RESTORE_A=MOVEM.L. See instruction
-  helpers (motorola-source-migration.md#instruction-and-sdk-helpers) for
-  operand limits. The option never enables the profile by itself.
+- --syntax-alias HELPER=NAME (repeatable) selects a reviewed statement
+  mapping in the active source profile. The 68000 mot choices are
+  SHORT_BEQ=BEQ, SHORT_BCS=BCS, RESTORE_A=MOVEM.L and WORD_FMUL=FMUL.S
+  (motorola-source-migration.md#moving-classic-instructions-on-the-68080).
+  See instruction helpers
+  (motorola-source-migration.md#instruction-and-sdk-helpers) for operand
+  limits. The option never enables the profile by itself.
 - --no-env (PC) skips opForge configuration variables and their
   validation. It leaves explicit options, source directives and the
   operating system environment intact. Normally --cpu overrides
@@ -5509,6 +5511,22 @@ Reassemble code that uses MOVE2 or these masked stores and regenerate the
 68080 CPU support package used by the @{b}AmigaOS@{ub} assembler. See the 68080
 compatibility table (reviews/68080-compatibility.md) for FPGA core
 differences and pending hardware checks.
+
+For classic addressing, MOVE.W and MOVE.L from explicit absolute .w or .l
+addresses to An select MOVEA. With a 68020 or later package, move.l
+(a0,d0.w*4),a0 uses a brief index extension. Use .w or .l on the data
+index and a scale of 1, 2, 4 or 8. The same form accepts MOVEA.L.
+Single-destination DIVU.L #value,Dn and DIVS.L #value,Dn encode the
+destination in both register fields.
+
+With the 68080 FPU active, fmove.w fp1,(a0)+ stores a word and advances
+the address. The two-operand instructions FMOVE.S, FMUL.S and FSUB.S
+convert integer immediates to binary32. Use #$3dcccccd.bits to supply a
+raw binary32 value such as the nearest representation of 0.1. fmul.s
+#2,fp1 emits eight bytes. fmul.w #2,fp1 uses a signed word source and
+emits six. See the Motorola migration examples
+(motorola-source-migration.md#moving-classic-instructions-on-the-68080)
+for the optional size choice and the limits on decimal input.
 
 The November 2026 PRM direct three-operand FADD, FSUB, FMUL, FDIV, and
 FSQRT use the 68080 FPU. Omit the suffix for a floating-point register

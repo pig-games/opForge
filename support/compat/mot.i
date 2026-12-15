@@ -125,6 +125,10 @@
         bcs.s .target
     .endstatement
 
+    .statement WORD_FMUL "#"[{word:value}] "," ident:dst
+        fmul.w #.value,.dst
+    .endstatement
+
     .statement RESTORE_A "(sp)+" "," "a"[{byte:dst}]
         movea.l (sp)+,a.dst
     .endstatement

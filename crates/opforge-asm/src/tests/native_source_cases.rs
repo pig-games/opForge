@@ -12,6 +12,10 @@ pub(crate) struct Case {
 }
 
 pub(super) fn profile_guest_image() -> (PathBuf, Vec<u8>) {
+    guest_image_for(&["68020", "68080", "6502"])
+}
+
+pub(super) fn guest_image_for(targets: &[&str]) -> (PathBuf, Vec<u8>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -19,9 +23,7 @@ pub(super) fn profile_guest_image() -> (PathBuf, Vec<u8>) {
     let dir = scratch();
     let image = std::env::var_os("OPFORGE_MACRO_IMAGE")
         .map(|path| fs::read(path).unwrap())
-        .unwrap_or_else(|| {
-            super::native_iterable_loops::build_targets(&root, &dir.0, &["68020", "68080", "6502"])
-        });
+        .unwrap_or_else(|| super::native_iterable_loops::build_targets(&root, &dir.0, targets));
     (root, image)
 }
 

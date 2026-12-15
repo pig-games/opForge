@@ -48,8 +48,23 @@ clear
 	lea State.Backing(a6), a0
 	jsr pages.cleanup
 	movea.l State.Options+Request.DosBase(a6), a1
+	; Payload replay scans the entire image. A partial cache can evict
+	; the next read before it is used. Only defer writes if the measured
+	; payload fits above the allocator's Fast RAM reserve. The page owner
+	; still checks each allocation and can spill under memory pressure.
+	jsr memory.optionalFastBytes
+	cmp.l d7, d0
+	blo.w stream
+	move.l #pages.PAGE_BYTES, d0
+	move.l #pages.RESIDENT_LIMIT, d1
+	moveq #0, d2
+	jsr pages.configureAdaptive
+	bra.w configured
+stream
 	move.l #pages.PAGE_BYTES, d0
 	jsr pages.configure
+configured
+	tst.l d0
 	bne.w bad
 	move.l d7, pages.State.Limit(a0)
 	move.l d7, assembly.Frame.Capacity(a5)

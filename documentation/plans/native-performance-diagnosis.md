@@ -2242,3 +2242,50 @@ the capacity check in `reserveIdentities`. It still returned 20 at 8 MiB.
 The smaller profile failed much earlier, and the precise cause there
 remains open. The variant is outside the measured changes. Successful
 self-builds do not establish that full identity exhaustion works at 8 MiB.
+
+## Full self-build with aligned signed fields
+
+The 15 December 2026 run compared `2d16bda3` (native image identical to
+`9834e112`) with `d55e3cf1`. Both exports have 404 source files and use
+the same external 68020 package (`fnv1a64:e4837f7a7d1e8d0c`). The 8 MiB
+target used 2 MiB chip and 4 + 2 MiB fast. The diagnostic profile used
+2 MiB chip, 8 MiB fast and 64 MiB Zorro III. FS-UAE 3.1.66 ran an unrestricted
+68020, installed Workbench 47.2 with a plain background, a 65,536-byte
+guest stack, private modules and disk scratch. Each fresh guest ran
+`opforge src --rebuild` then `opforge src` with the same bootstrap.
+
+The previous release deferred `opforge.packages.source_profiles` and 31
+dependents. At 8 MiB the build stopped during source acquisition. At
+74 MiB the warm run stopped in `frontend.asm` after reusing 22 objects
+and rebuilding 131. The [signed-field bounds](native-fragment-preparation.md)
+let this module compile privately across alignment changes. The compiler
+still defers cases where the entire displacement range cannot be proved.
+
+| Fixed release and input | Cold seconds | Warm seconds |
+| --- | ---: | ---: |
+| 8 MiB, current | 226.24 | 10.96 |
+| 8 MiB, previous | 224.60 | 10.82 |
+| 74 MiB, current | 185.20 | 7.58 |
+| 74 MiB, previous | 185.96 | 7.52 |
+
+Each cold build produced 240 objects and each warm build reused all 240.
+Both phases returned zero and matched the live Desktop output exactly.
+On current input the 500,956-byte Hunk also matched the bootstrap. The
+release and instrumented runs matched on all 240 objects and 4,012,768
+configuration bytes for current input and 4,014,468 for previous input.
+
+On current input at 8 MiB the separate instrumented build had 6,716,384
+bytes free after guest stack setup and 6,132,104 at allocator entry. The
+tracked peak was 5,105,712 bytes cold and 2,293,832 warm. Subtracting the
+cold peak from entry availability leaves an estimated 1,026,392 bytes.
+This estimate includes the cost of the running OS, stack and loaded image.
+Fragmentation and additional OS allocations can reduce usable headroom.
+Both phases recorded zero allocation failures, zero live bytes at exit and
+clean [capture accounting](../architecture/native-instrumentation-framework.md).
+
+For a separate matched comparison, each release ran `opforge src` once
+in a fresh 74 MiB guest on the previous tree with empty caches. The old
+release took 195.24 s and the fixed release 193.26 s. Both produced the
+same 500,880-byte executable. A single pair cannot establish a speedup.
+The old release provided no successful 8 MiB or warm time. These results
+cover the external-package configuration under emulation only.

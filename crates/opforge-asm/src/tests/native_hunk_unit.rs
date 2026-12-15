@@ -847,12 +847,30 @@ fn indexed_hunk() -> Case {
     case
 }
 
-fn position_hunks() -> [Case; 4] {
+fn extended_short_hunk() -> Case {
+    // An explicit extended short form transforms the already projected
+    // displacement 232 to 105. The same-section target needs no relocation.
+    let source =
+        ".syntax opforge\n.cpu 68080\n bsr.s+ forward\n .fill byte,232,0\nforward:\n rts\n";
+    let mut expected = [1011u32, 0, 1, 0, 0, 59, 1001, 59]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect::<Vec<_>>();
+    expected.extend([0x61, 0x69]);
+    expected.resize(32 + 234, 0);
+    expected.extend([0x4e, 0x75, 0, 0, 3, 0xf2]);
+    let mut case = probe("explicit-extended-short", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+fn position_hunks() -> [Case; 5] {
     [
         position_hunk(),
         far_guard_label_hunk(),
         immediate_hunk(),
         indexed_hunk(),
+        extended_short_hunk(),
     ]
 }
 

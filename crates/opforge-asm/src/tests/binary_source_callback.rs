@@ -174,40 +174,55 @@ fn compact_callback_package_sequence_inventory() {
             && wire[row + 3] == 8
         {
             let priority = u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap());
-            if [99, 120, 121].contains(&priority) {
+            if [99, 107, 120, 121].contains(&priority) {
                 assert_eq!(wire[row + 5], 9, "member candidate must execute");
-                assert_eq!(
-                    u16::from_be_bytes(wire[row + 10..row + 12].try_into().unwrap()),
-                    3
-                );
+                let immediate_fixup = matches!(priority, 99 | 107);
+                let short = matches!(priority, 107 | 120);
+                let count = u16::from_be_bytes(wire[row + 10..row + 12].try_into().unwrap());
+                assert_eq!(count, if immediate_fixup { 4 } else { 3 });
                 let stages =
                     u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
+                let inputs_at = |index: usize| {
+                    let pos = stages + 12 * index + 8;
+                    u32::from_be_bytes(wire[pos..pos + 4].try_into().unwrap()) as usize
+                };
+                let last = usize::from(count - 1);
                 assert_eq!(
-                    [wire[stages], wire[stages + 12], wire[stages + 24]],
-                    [0, 1, if priority == 120 { 1 } else { 2 }]
+                    [wire[stages], wire[stages + 12], wire[stages + 12 * last]],
+                    [0, 1, if short { 1 } else { 2 }]
                 );
-                let inputs =
-                    u32::from_be_bytes(wire[stages + 8..stages + 12].try_into().unwrap()) as usize;
+                let inputs = inputs_at(0);
                 assert_eq!(&wire[inputs..inputs + 2], &[19, 1]);
-                assert_eq!(&wire[inputs + 12..inputs + 16], &[0, 0, 0, 0]);
-                let field_name = if priority == 120 { "w" } else { "l" };
+                let expression = if immediate_fixup {
+                    assert_eq!(wire[stages + 24], 2, "relocatable immediate");
+                    let opcode = inputs_at(1);
+                    assert_eq!(&wire[opcode..opcode + 4], &[3, 0, 0, 0]);
+                    assert_eq!(
+                        &wire[opcode + 4..opcode + 8],
+                        &[0, 0, if short { 0x21 } else { 0x23 }, 0xfc]
+                    );
+                    inputs_at(2)
+                } else {
+                    inputs + 12
+                };
+                assert_eq!(&wire[expression..expression + 4], &[0, 0, 0, 0]);
+                let field_name = if short { "w" } else { "l" };
                 let field = numeric
                     .names
                     .iter()
                     .position(|name| name == field_name)
                     .unwrap() as u16;
                 assert_eq!(&wire[inputs + 2..inputs + 4], &field.to_be_bytes());
-                let last_inputs =
-                    u32::from_be_bytes(wire[stages + 32..stages + 36].try_into().unwrap()) as usize;
+                let last_inputs = inputs_at(last);
                 assert_eq!(
                     &wire[last_inputs..last_inputs + 2],
-                    &[if priority == 120 { 2 } else { 16 }, 1]
+                    &[if short { 2 } else { 16 }, 1]
                 );
                 assert_eq!(
                     &wire[last_inputs + 2..last_inputs + 4],
                     &field.to_be_bytes()
                 );
-                if priority == 120 {
+                if short {
                     assert_ne!(&wire[last_inputs + 8..last_inputs + 10], &[255, 255]);
                 }
             }

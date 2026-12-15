@@ -321,6 +321,7 @@ impl File {
             || head.ends_with(':')
             || (!indented
                 && ident(head)
+                && !super::mot::is_keyword(head)
                 && (rest.is_empty()
                     || instruction(second)
                     || second.eq_ignore_ascii_case("incbin")
@@ -332,7 +333,7 @@ impl File {
             } else if ident(name) && !instruction(name) {
                 self.global = Some(name.to_string());
                 self.references.clear();
-                if !head.ends_with(':') && (!rest.is_empty() || !super::mot::is_keyword(head)) {
+                if !head.ends_with(':') {
                     replacement = Some(format!("{name}: {rest}"));
                 }
             }

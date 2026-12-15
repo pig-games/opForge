@@ -299,6 +299,8 @@ fn shared_rule_vocabulary() {
     let rules = include_str!("../../../opforge-families/src/m68k/mot_rules.tsv");
     let native =
         include_str!("../../../../native/motorola68000/amigaos/packages/source_import.asm");
+    // The binary operand scanner addresses the spelling inside this rule directly.
+    let native = native.replace("\nBinaryKeyword\t.byte ", ", ");
     for name in rules
         .lines()
         .filter_map(|line| line.split_once('\t').map(|pair| pair.0))

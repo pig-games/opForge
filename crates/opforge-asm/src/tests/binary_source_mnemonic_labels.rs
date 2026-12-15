@@ -327,7 +327,7 @@ fn compact_mnemonic_member_package_projection() {
     let word = |offset| u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap());
     let rows = u32::from_be_bytes(wire[16..20].try_into().unwrap()) as usize;
     let count = u32::from_be_bytes(wire[20..24].try_into().unwrap()) as usize;
-    let mut projections = 0;
+    let mut projections = [0; 2];
     for (candidate_index, candidate) in numeric.candidates.iter().enumerate() {
         if numeric.names[candidate.mnemonic as usize] != "move"
             || numeric.names[candidate.shape as usize] != "direct_register"
@@ -394,17 +394,19 @@ fn compact_mnemonic_member_package_projection() {
         assert_eq!(wire[row + 5], 9, "canonical member sequence");
         assert_eq!(word(row + 10), 2);
         assert_eq!(stages[0].program, None);
+        let (class, opcode) = match inputs[0] {
+            Projection::Constant(0x3038) => (0, 0x38),
+            Projection::Constant(0x3078) => (1, 0x78),
+            ref input => panic!("unexpected MOVE.W member opcode {input:?}"),
+        };
         assert_eq!(
             stages[0].inputs,
-            [Projection::Register {
-                operand: 1,
-                class: 0
-            }]
+            [Projection::Register { operand: 1, class }]
         );
         let sequence = u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
         assert_eq!([wire[sequence], wire[sequence + 12]], [0, 1]);
         assert_eq!(word(sequence + 4), 1);
-        assert_eq!(word(sequence + 12 + 4), 2);
+        assert_eq!(word(sequence + 12 + 4), 3);
         assert_ne!(
             word(sequence + 12 + 2),
             u16::MAX,
@@ -412,10 +414,12 @@ fn compact_mnemonic_member_package_projection() {
         );
         let guard =
             u32::from_be_bytes(wire[sequence + 8..sequence + 12].try_into().unwrap()) as usize;
-        assert_eq!(&wire[guard..guard + 4], &[1, 1, 0, 0]);
+        assert_eq!(&wire[guard..guard + 4], &[1, 1, 0, class as u8]);
         let offset =
             u32::from_be_bytes(wire[sequence + 20..sequence + 24].try_into().unwrap()) as usize;
-        let Projection::RequiredValueProgram { source, .. } = &inputs[0] else {
+        assert_eq!(&wire[offset..offset + 8], &[3, 0, 0, 0, 0, 0, 0x30, opcode]);
+        let offset = offset + 12;
+        let Projection::RequiredValueProgram { source, .. } = &inputs[1] else {
             unreachable!()
         };
         let Projection::Member { operand, qualifier } = source.as_ref() else {
@@ -424,11 +428,11 @@ fn compact_mnemonic_member_package_projection() {
         assert_eq!(&wire[offset..offset + 2], &[2, *operand]);
         assert_eq!(word(offset + 2), *qualifier);
         assert_ne!(word(offset + 8), u16::MAX, "required member value program");
-        assert_eq!(&wire[offset + 12..offset + 16], &[1, 1, 0, 0]);
-        projections += 1;
+        assert_eq!(&wire[offset + 12..offset + 16], &[1, 1, 0, class as u8]);
+        projections[class as usize] += 1;
     }
     assert!(
-        projections > 0,
-        "fixture must exercise the canonical member-value projection"
+        projections.iter().all(|count| *count > 0),
+        "fixture must exercise both data and address register member projections"
     );
 }

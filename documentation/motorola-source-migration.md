@@ -904,8 +904,17 @@ BSS and every relocation including addends. Vasm writes compact relocation
 records. Desktop writes full-width records, so hashes differ even when
 the loaded images agree. The debug check compares loadable content and
 requires a separate opForge label file. It excludes embedded vasm symbols
-and line records. This check covers assembly only. The AmigaOS assembler
-has the [smaller native subset](#native-subset).
+and line records. This check covers assembly only.
+
+The [AmigaOS release check](#native-asset-and-instruction-checks) assembled
+the same unmodified source and 330 assets under FS-UAE with 2 MiB Chip
+and 6 MiB Fast RAM. The complete 147,704,096-byte executable matched
+Desktop exactly. The other three configurations were checked on Desktop.
+Use the pinned ApolloCrossDev assembler as the reference. The separately
+distributed AmigaOS vasm 2.0g ran out of memory at 8 MiB. With 256 MiB
+of additional Zorro III RAM it produced the same DATA and BSS but a
+different CODE section and relocation set. See the [native subset](#native-subset)
+for other projects.
 
 ### ApolloDemo field check
 
@@ -1660,7 +1669,24 @@ requires `OPFORGE_INVADERS_PROJECT` pointing to the project root and the
 FS-UAE settings in [the comparison instructions](#reproduce-the-amigaos-comparison).
 It checks the complete release executable against a fresh Desktop assembly.
 The separate START-to-DONE time measures the guest command as observed
-by the host. It excludes boot, staging and the Desktop comparison. A passing small fixture covers only that fixture.
+by the host. It excludes boot, staging and the Desktop comparison.
+
+Run each case separately with a fresh guest workspace. The optional
+second case needs your own converted release source with an explicit
+`.output "out.bin", format=hunk, sections=...` naming the actual sections
+in order. Use paths relative to the assets include root. It assembles the
+translation in opForge syntax on both editions and checks both files
+against the original Desktop Motorola build. The release timing experiment
+resolved active conditions and made branch widths and PC-relative
+operands explicit. It does not imply that the migration script handles
+all of those decisions or preserves other build variants.
+
+```sh
+export OPFORGE_INVADERS_PROJECT="$INVADERS"
+cargo test --locked -p asm --lib native_invaders_project_fs_uae -- --ignored --nocapture
+export OPFORGE_INVADERS_CONVERTED="$CONVERTED_RELEASE"
+cargo test --locked -p asm --lib native_invaders_converted_fs_uae -- --ignored --nocapture
+```
 
 ### Remaining native profile work
 

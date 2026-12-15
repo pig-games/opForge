@@ -2381,10 +2381,10 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         });
     }
-    for (priority, (mnemonic, program)) in [
-        ("MOVE.B", "enc.move.b.absolute-word-to-data"),
-        ("MOVE.W", "enc.move.w.absolute-word-to-data"),
-        ("MOVE.L", "enc.move.l.absolute-long-to-data"),
+    for (priority, (mnemonic, base, program)) in [
+        ("MOVE.B", 0x1038, PARAM_IMMEDIATE_WORD_FIELD_9),
+        ("MOVE.W", 0x3038, PARAM_IMMEDIATE_WORD_FIELD_9),
+        ("MOVE.L", 0x2039, PARAM_IMMEDIATE_LONG_FIELD_9),
     ]
     .into_iter()
     .enumerate()
@@ -2395,7 +2395,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,reg1.class0"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},expr0,reg1.class0"
             ),
             priority: 80 + priority as u16,
             unstable_widen: false,

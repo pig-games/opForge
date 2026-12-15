@@ -771,8 +771,11 @@ fixupRecordReady
 	; Moving source and target together leaves that input unchanged, so
 	; cancellation still holds. This does not authorize field replay.
 	; applyTransform independently invalidates non-affine replay below.
-	cmpi.w #FIXUP_BASE_TARGET_POSITION, FixupStep.Base(sp)
-	bne.w fixupProofReady
+	; Both position bases subtract PC for an identified target.
+	; Only value-based fields omit the subtraction. Keep the stricter
+	; single-field replay requirements in observeFixupField.
+	tst.w FixupStep.Base(sp)
+	beq.w fixupProofReady
 	tst.w FixupStep.Relocation(sp)
 	bne.w fixupProofReady
 	btst #FIXUP_INPUT_TARGET_REFERENCE_BIT, d6

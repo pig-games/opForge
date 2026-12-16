@@ -29,6 +29,7 @@ Key	.long ?
 KeyCapacity	.long ?
 ClosedCount	.long ?
 ImportOrder	.long ?
+RouteSlot	.long ?  ; borrowed only between prepare and select
 Route	.res abi.ROUTE_BYTES
 Found	.long ?
 Prepared	.long ?
@@ -43,6 +44,14 @@ STATE_BYTES = State.ListIndex+4
 	.priv
 HEAD_LIMIT = 12
 ROUTE_SLOTS = 64
+; Bounded selection replay. Retain the winning exposure order, never operands
+; or a chosen overload. Larger groups continue to use both full scans.
+OFFER_LIMIT = 3
+OfferRow	.struct
+Cost	.long ?  ; traversal steps since the preceding selector call
+Handle	.word ?  ; one-based closed definition
+	.endstruct
+OFFER_BYTES = OfferRow.Handle+2
 Slot	.struct
 Length	.word ?
 Definitions	.word ?
@@ -60,8 +69,11 @@ PrefixBytes	.long ?
 Matches	.word ?  ; bounded by the closed definition count
 CaptureLabel	.byte ?
 DataList	.byte ?
+TailCost	.long ?
+OfferCount	.word ?  ; zero until the entire selection walk succeeded
+Offers	.res OFFER_LIMIT*OFFER_BYTES
 	.endstruct
-SLOT_BYTES = Slot.DataList+1
+SLOT_BYTES = Slot.Offers+OFFER_LIMIT*OFFER_BYTES
 	.pub
 INDEX_BYTES = ROUTE_SLOTS*SLOT_BYTES
 PrepareFrame	.struct
@@ -103,6 +115,8 @@ PHASE_LOCALS = 2
 Local	.struct
 Handle	.long ?
 Phase	.long ?
+PriorBudget	.long ?
+Offers	.long ?
 Entry	.long ?
 Plan	.long ?
 PlanBytes	.long ?

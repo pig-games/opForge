@@ -1,19 +1,108 @@
 ; Source-owned exposure scans. A4=State,A5=caller frame,A6=Local.
 ; Imports choose exposure/precedence; shared PRVM compares and selects signatures.
 selectedPass	.block
+	clr.l Local.Offers(a6)
+	move.l State.RouteSlot(a4), d0
+	beq.w scan
+	movea.l d0, a0
+	tst.w Slot.OfferCount(a0)
+	bne.w replay
+	move.l State.RemainingBudget(a4), Local.PriorBudget(a6)
+scan
 	move.l #PHASE_IMPORTS, Local.Phase(a6)
 	bsr.w scanDefinitions
 	bne.w done
 	cmpi.l #imports.PRIVATE_ORDER, State.ImportOrder(a4)
-	bne.w locals
-	moveq #abi.OK, d0
-	bra.w done
-locals
+	beq.w publish
 	move.l #PHASE_LOCALS, Local.Phase(a6)
 	bsr.w scanDefinitions
+	bne.w done
+publish
+	move.l State.RouteSlot(a4), d0
+	beq.w success
+	movea.l d0, a0
+	move.l Local.PriorBudget(a6), d0
+	sub.l State.RemainingBudget(a4), d0
+	move.l d0, Slot.TailCost(a0)
+	move.w Local.Offers+2(a6), Slot.OfferCount(a0)
+success
+	moveq #abi.OK, d0
 done
 	rts
+replay
+	bra.w replayOffers
 	.bend  ; selectedPass
+
+; Record the cost of successful exposure work only. The selector runs live
+; on both normal and decimal-fallback views and charges its own steps.
+recordOffer	.block
+	move.l State.RouteSlot(a4), d0
+	beq.w submit
+	movea.l d0, a0
+	move.l Local.Offers(a6), d0
+	cmpi.l #OFFER_LIMIT, d0
+	bhs.w full
+	mulu.w #OFFER_BYTES, d0
+	lea Slot.Offers(a0, d0.l), a0
+	move.l Local.PriorBudget(a6), d0
+	sub.l State.RemainingBudget(a4), d0
+	move.l d0, OfferRow.Cost(a0)
+	move.w Local.Handle+2(a6), OfferRow.Handle(a0)
+	addq.l #1, Local.Offers(a6)
+	bra.w submit
+full
+	; Never publish a partial group, even when the first row matched.
+	clr.l State.RouteSlot(a4)
+submit
+	bsr.w offer
+	move.l State.RemainingBudget(a4), Local.PriorBudget(a6)
+	tst.l d0
+	rts
+	.bend  ; recordOffer
+
+; A0=complete route slot. Re-borrow each plan from the live store in its
+; original order. Only successful single-step traversals are compressed.
+; D0/status/CCR. Scratch D1-D7/A0-A3, A4-A6 retain query/frame/locals.
+replayOffers	.block
+	moveq #0, d7
+	move.w Slot.OfferCount(a0), d7
+	.TELEMETRY_COMPACT runtime_profile.compactProgramRows, d7
+	lea Slot.Offers(a0), a0
+next
+	move.l OfferRow.Cost(a0), d0
+	sub.l d0, State.RemainingBudget(a4)
+	bcs.w exhausted
+	moveq #0, d1
+	move.w OfferRow.Handle(a0), d1
+	move.l d1, Local.Handle(a6)
+	move.l a0, -(sp)
+	movea.l State.Definitions(a4), a0
+	jsr store.view
+	movea.l (sp)+, a0
+	bne.w done
+	move.l a1, Local.Entry(a6)
+	move.l a2, Local.Plan(a6)
+	move.l d2, Local.PlanBytes(a6)
+	move.l a0, -(sp)
+	bsr.w offer
+	movea.l (sp)+, a0
+	bne.w done
+	adda.w #OFFER_BYTES, a0
+	subq.l #1, d7
+	bne.w next
+	movea.l State.RouteSlot(a4), a0
+	move.l Slot.TailCost(a0), d0
+	sub.l d0, State.RemainingBudget(a4)
+	bcs.w exhausted
+	moveq #abi.OK, d0
+done
+	rts
+exhausted
+	clr.l State.RemainingBudget(a4)
+	moveq #abi.BUDGET_EXCEEDED, d0
+	rts
+	.bend  ; replayOffers
+
 ; Scan every closed descriptor before matching begins. Store/allocator ownership
 ; proves disjoint live owner pools; validate even unselected plan spans here.
 scanDefinitions	.block
@@ -77,15 +166,7 @@ selectedKey
 	bne.w done
 	tst.l d1
 	beq.w unmatched
-	lea Local.Selector(a6), a0
-	movea.l Local.Plan(a6), a1
-	move.l Local.PlanBytes(a6), d1
-	move.l Local.Handle(a6), d2
-	subq.l #1, d2
-	movea.l Local.Entry(a6), a2
-	moveq #0, d3
-	move.w store.Row.Template(a2), d3
-	jsr selector.offer
+	bsr.w recordOffer
 	bne.w done
 	bra.w advance  ; one offer per definition, regardless of spelling duplicates
 unmatched
@@ -183,3 +264,15 @@ tick	.block
 	movea.l (sp)+, a0
 	rts
 	.bend  ; tick
+; A6=locals with a live store view. D0/status/CCR, D1-D3/A0-A2 scratch.
+offer	.block
+	lea Local.Selector(a6), a0
+	movea.l Local.Plan(a6), a1
+	move.l Local.PlanBytes(a6), d1
+	move.l Local.Handle(a6), d2
+	subq.l #1, d2
+	movea.l Local.Entry(a6), a2
+	moveq #0, d3
+	move.w store.Row.Template(a2), d3
+	jmp selector.offer
+	.bend  ; offer

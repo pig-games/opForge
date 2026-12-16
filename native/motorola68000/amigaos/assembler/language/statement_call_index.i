@@ -80,6 +80,7 @@ compare
 	move.b Slot.CaptureLabel(a3), State.CaptureLabel+3(a4)
 	move.b Slot.DataList(a3), State.DataList+3(a4)
 hit
+	move.l a3, State.RouteSlot(a4)
 	moveq #abi.OK, d0
 	bra.w done
 learn
@@ -88,6 +89,7 @@ learn
 	movem.l (sp)+, d6-d7/a2-a3
 	tst.l d0
 	bne.w done
+	clr.w Slot.OfferCount(a3)
 	move.l State.Route+abi.Route.PrefixBytes(a4), Slot.PrefixBytes(a3)
 	move.l State.ImportOrder(a4), Slot.ImportOrder(a3)
 	move.l State.ListIndex(a4), Slot.ListIndex(a3)
@@ -115,7 +117,7 @@ save
 	move.b (a0)+, (a1)+
 	subq.l #1, d7
 	bne.w save
-	bra.w done
+	bra.w hit
 scan
 	bsr.w scanDefinitions
 done

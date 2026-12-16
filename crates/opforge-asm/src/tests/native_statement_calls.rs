@@ -30,6 +30,21 @@ const CASES: &[(&str, &str, &[u8])] = &[
         ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD 4\n.statement LOAD str:x\n.byte 7\n.endstatement\n LOAD \"hello\"\n LOAD 6\n",
         &[4, 7, 6],
     ),
+    (
+        "statement-replay-multiple",
+        ".statement LOAD byte:x\n.byte .x\n.endstatement\n.statement LOAD str:x\n.byte 9\n.endstatement\n LOAD 7\n LOAD \"test\"\n LOAD 3\n",
+        &[7, 9, 3],
+    ),
+    (
+        "statement-replay-fallback",
+        ".statement LOAD char:x byte:y\n.byte .y\n.endstatement\n LOAD d0\n LOAD d1\n",
+        &[0, 1],
+    ),
+    (
+        "statement-replay-four",
+        ".statement LOAD \"a\"\n.byte 0\n.endstatement\n.statement LOAD \"b\"\n.byte 1\n.endstatement\n.statement LOAD \"c\"\n.byte 2\n.endstatement\n.statement LOAD \"d\"\n.byte 3\n.endstatement\n LOAD a\n LOAD d\n LOAD b\n",
+        &[0, 3, 1],
+    ),
 ];
 // Definitions may be captured before their callee exists; replay must retain
 // lexical facets and resolve through the same caller-visible definition exposures.
@@ -97,6 +112,11 @@ const GRAPH_CASES: &[(&str, &str, Option<&[u8]>)] = &[
         "statement-warm-ambiguity",
         ".statement LOAD byte:x\n.byte 7\n.endstatement\n LOAD 1\n.statement LOAD byte:y\n.byte 8\n.endstatement\n LOAD 2\n",
         None,
+    ),
+    (
+        "statement-repeat-import-local",
+        ".use foo.bar(*)\n.use other(*)\n.priv\n.statement LOAD str:x\n.byte 8\n.endstatement\n LOAD 1\n LOAD \"xx\"\n LOAD 2\n LOAD \"yy\"\n",
+        Some(&[9, 8, 9, 8]),
     ),
 ];
 fn source(body: &str) -> String {

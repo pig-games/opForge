@@ -43,7 +43,7 @@ STATE_BYTES = State.ListIndex+4
 	.priv
 HEAD_LIMIT = 12
 ROUTE_SLOTS = 64
-Miss	.struct
+Slot	.struct
 Length	.word ?
 Definitions	.word ?
 Imports	.word ?
@@ -53,10 +53,17 @@ Base	.word ?
 Policy	.res abi.INVOCATION_POLICY_BYTES
 Cost	.long ?
 Head	.res HEAD_LIMIT
+; Store only immutable routing results. Label/head positions are per call.
+ImportOrder	.long ?
+ListIndex	.long ?
+PrefixBytes	.long ?
+Matches	.word ?  ; bounded by the closed definition count
+CaptureLabel	.byte ?
+DataList	.byte ?
 	.endstruct
-MISS_BYTES = Miss.Head+HEAD_LIMIT
+SLOT_BYTES = Slot.DataList+1
 	.pub
-INDEX_BYTES = ROUTE_SLOTS*MISS_BYTES
+INDEX_BYTES = ROUTE_SLOTS*SLOT_BYTES
 PrepareFrame	.struct
 State	.long ?
 Definitions	.long ?

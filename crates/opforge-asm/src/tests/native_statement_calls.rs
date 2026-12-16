@@ -15,6 +15,21 @@ const CASES: &[(&str, &str, &[u8])] = &[
     ("statement-numeric-fallback", ".statement LOAD char:x byte:y\n.byte .y\n.endstatement\n LOAD d0\n", &[0]),
     ("statement-numeric-suffix", ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD7\n", &[7]),
     ("statement-macro-coexist", ".statement LOAD byte:x\n.byte 1\n.endstatement\nLOAD .macro x\n.byte 2\n.endmacro\n LOAD 7\n.LOAD 8\n", &[1,2]),
+    (
+        "statement-repeat-label",
+        ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD 4\nentry LOAD 9\n.word entry\n",
+        &[4, 9, 0, 1],
+    ),
+    (
+        "statement-repeat-suffix",
+        ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD7\n LOAD7\n LOAD8\n",
+        &[7, 7, 8],
+    ),
+    (
+        "statement-add-overload",
+        ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD 4\n.statement LOAD str:x\n.byte 7\n.endstatement\n LOAD \"hello\"\n LOAD 6\n",
+        &[4, 7, 6],
+    ),
 ];
 // Definitions may be captured before their callee exists; replay must retain
 // lexical facets and resolve through the same caller-visible definition exposures.
@@ -76,6 +91,11 @@ const GRAPH_CASES: &[(&str, &str, Option<&[u8]>)] = &[
     (
         "statement-sibling-block-ambiguity",
         "a .block\n.statement T byte:x\n.byte 1\n.endstatement\n.bend\nb .block\n.statement T byte:y\n.byte 2\n.endstatement\n T 1\n.bend\n",
+        None,
+    ),
+    (
+        "statement-warm-ambiguity",
+        ".statement LOAD byte:x\n.byte 7\n.endstatement\n LOAD 1\n.statement LOAD byte:y\n.byte 8\n.endstatement\n LOAD 2\n",
         None,
     ),
 ];

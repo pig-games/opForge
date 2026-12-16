@@ -17,6 +17,7 @@ done
 ; Scan every closed descriptor before matching begins. Store/allocator ownership
 ; proves disjoint live owner pools; validate even unselected plan spans here.
 scanDefinitions	.block
+	.TELEMETRY_COMPACT runtime_profile.compactTableRows, State.ClosedCount(a4)
 	move.l #1, Local.Handle(a6)
 row
 	move.l Local.Handle(a6), d1

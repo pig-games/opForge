@@ -1673,9 +1673,13 @@ leaving room for a similarly sized output and 8 MiB of headroom. If a
 block cannot be allocated, it moves the bytes already read to scratch
 and continues there. An 8 MiB machine uses disk from the start.
 Initialized Hunk payloads larger than 1 MiB use paged storage, which
-can also fall back to disk. When the measured payload and an extra
-32 KiB fit above the reserve, the writer can send up to one page per
-write. Otherwise it keeps the 4 KiB buffer. Large outputs currently
+can also fall back to disk. With 64 KiB of extra Fast RAM above the
+payload and reserve, the executable writer uses two 32 KiB pages.
+One supplies Hunk fragments. The other combines headers, payloads,
+padding and relocations into consecutive 32 KiB writes starting at file
+offset zero, followed by any remaining bytes. This leaves the file
+contents unchanged. With less memory the writer tries one 32 KiB page,
+then falls back to a 4 KiB buffer. Large outputs currently
 exclude listings, simultaneous flat output and archive linking.
 Prepared source records still have a 3 MiB limit.
 

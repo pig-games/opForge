@@ -37,14 +37,16 @@ hunkOutput
 	tst.l linklib.State.Records+memory.Block.Used(a0)
 	bne.w bad
 prepare
-	; A full page lets replay send a sequential span in one DOS write.
-	; Keep room for the measured payload above the Fast RAM reserve.
-	; reserveStream retains a larger allocation or supplies the 4 KiB fallback.
+	; Prefer separate generator and file pages. Keep the payload above
+	; the Fast RAM reserve and retain the one-page and 4 KiB fallbacks.
 	lea State.TextBuffer(a6), a0
 	tst.l memory.Block.Pointer(a0)
 	bne.w buffer
-	move.l #pages.PAGE_BYTES, d0
+	move.l #2*pages.PAGE_BYTES, d0
 	move.l d7, d1
+	jsr memory.tryOptionalFast
+	beq.w buffer
+	move.l #pages.PAGE_BYTES, d0
 	jsr memory.tryOptionalFast
 buffer
 	; Only the first STREAM_BYTES are used as zeros during paged appends.

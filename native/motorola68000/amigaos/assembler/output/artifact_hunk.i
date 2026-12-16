@@ -54,6 +54,15 @@ started
 	move.l #hunk_stream.next, output_io.Frame.Generator(a0)
 	lea State.HunkStream(a6), a2
 	move.l a2, output_io.Frame.Context(a0)
+	tst.l State.Backing+pages.State.Configured(a6)
+	beq.w ready
+	cmpi.l #2*pages.PAGE_BYTES, State.TextBuffer+memory.Block.Capacity(a6)
+	blo.w ready
+	move.l #pages.PAGE_BYTES, hunk_stream.Frame.Capacity(a2)
+	clr.l State.PendingBytes(a6)
+	move.l #packedNext, output_io.Frame.Generator(a0)
+	move.l a6, output_io.Frame.Context(a0)
+ready
 	tst.l State.Options+Request.ArchiveBuild(a6)
 	bne.w publishNew
 	bsr.w transport
@@ -69,6 +78,56 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; writeHunk
+
+; A0=State. Same generator ABI as hunk_stream.next. The first page is
+; generator scratch. Pack fragments in the second page so short headers,
+; relocations and padding never displace subsequent full DOS writes.
+packedNext	.block
+	movem.l d2-d5/a1-a3/a6, -(sp)
+	movea.l a0, a6
+	movea.l State.TextBuffer+memory.Block.Pointer(a6), a2
+	adda.l #pages.PAGE_BYTES, a2
+	movea.l a2, a1
+	move.l #pages.PAGE_BYTES, d5
+	move.l State.PendingBytes(a6), d1
+	beq.w next
+	movea.l State.PendingData(a6), a3
+	bra.w take
+next
+	lea State.HunkStream(a6), a0
+	jsr hunk_stream.next
+	beq.w item
+	cmpi.l #hunk_stream.END, d0
+	bne.w done
+	; The provider allows repeated END. Return the tail exactly once.
+	cmpi.l #pages.PAGE_BYTES, d5
+	beq.w done
+	bra.w emit
+item
+	movea.l a0, a3
+take
+	move.l d1, d0
+	cmp.l d5, d0
+	bls.w copy
+	move.l d5, d0
+copy
+	sub.l d0, d1
+	sub.l d0, d5
+	bsr.w copySpan
+	tst.l d5
+	bne.w next
+	move.l a3, State.PendingData(a6)
+emit
+	move.l d1, State.PendingBytes(a6)
+	movea.l a2, a0
+	move.l #pages.PAGE_BYTES, d1
+	sub.l d5, d1
+	moveq #hunk_stream.ITEM, d0
+done
+	movem.l (sp)+, d2-d5/a1-a3/a6
+	tst.l d0
+	rts
+	.bend  ; packedNext
 
 ; Plan native Hunk parts from completed numeric section and relocation views.
 ; A6=State, D0/CCR=status; all other registers preserved.

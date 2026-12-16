@@ -79,6 +79,8 @@ HunkSymbolsReady	.word ?
 SelectedHunkMode	.word ?
 HunkFrame	.res hunk.Frame.Used+4
 HunkStream	.res hunk_stream.FRAME_BYTES
+PendingData	.long ?  ; borrowed until the next hunk_stream.next
+PendingBytes	.long ?
 Backing	.res pages.STATE_BYTES
 HunkParts	.res hunk.MAX_SEGMENTS*hunk.SEGMENT_BYTES
 SlotToPart	.res sections.SLOT_COUNT

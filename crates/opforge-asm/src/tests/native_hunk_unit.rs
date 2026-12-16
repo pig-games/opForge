@@ -700,7 +700,26 @@ fn implicit_hunk_fs_uae() {
     native_source_cases::run_objects(&root, &image, &[implicit_unit()]);
 }
 
-fn disk_hunks() -> [Case; 2] {
+// HUNK_HEADER and a single HUNK_CODE take 32 bytes before the payload.
+// The trailing HUNK_END adds four. Check both the exact end of a packed
+// write and a final longword after an odd payload and three padding bytes.
+fn boundary_hunk(name: &str, bytes: usize) -> Case {
+    let source = ".cpu 68020\n .incbin \"payload.bin\"\n";
+    let asset: String = (0..bytes).map(|i| char::from((i % 127) as u8)).collect();
+    let words = bytes.div_ceil(4) as u32;
+    let mut expected = [1011, 0, 1, 0, 0, words, 1001, words]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect::<Vec<_>>();
+    expected.extend_from_slice(asset.as_bytes());
+    expected.resize(32 + words as usize * 4, 0);
+    expected.extend_from_slice(&1010u32.to_be_bytes());
+    let mut case = probe(name, source, Some(expected));
+    case.files.push(("payload.bin", asset));
+    case
+}
+
+fn disk_hunks() -> [Case; 4] {
     // The small tail is emitted before gfx reopens. Its file offset is
     // above the entire 8 MiB guest memory budget, so pass two must seek back across resident-page eviction.
     let source = r#".syntax mot
@@ -750,7 +769,12 @@ payload: incbin "large.bin"
     split.files.push(("end.bin", "OK".into()));
     case.files.push(("large.bin", asset));
     case.files.push(("end.bin", "OK".into()));
-    [case, split]
+    [
+        case,
+        split,
+        boundary_hunk("whole-pages", 33 * 32768 - 36),
+        boundary_hunk("final-long", 33 * 32768 - 35),
+    ]
 }
 
 #[test]

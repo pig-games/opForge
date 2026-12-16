@@ -56,9 +56,8 @@ started
 	move.l a2, output_io.Frame.Context(a0)
 	tst.l State.Backing+pages.State.Configured(a6)
 	beq.w ready
-	cmpi.l #2*pages.PAGE_BYTES, State.TextBuffer+memory.Block.Capacity(a6)
+	cmpi.l #pages.PAGE_BYTES+STREAM_BYTES, State.TextBuffer+memory.Block.Capacity(a6)
 	blo.w ready
-	move.l #pages.PAGE_BYTES, hunk_stream.Frame.Capacity(a2)
 	clr.l State.PendingBytes(a6)
 	move.l #packedNext, output_io.Frame.Generator(a0)
 	move.l a6, output_io.Frame.Context(a0)
@@ -79,14 +78,14 @@ bad
 	rts
 	.bend  ; writeHunk
 
-; A0=State. Same generator ABI as hunk_stream.next. The first page is
-; generator scratch. Pack fragments in the second page so short headers,
-; relocations and padding never displace subsequent full DOS writes.
+; A0=State. Same generator ABI as hunk_stream.next. Generate directly
+; into the file page when an even destination and the validated minimum
+; are available. Scratch and borrowed spans can cross a write boundary.
 packedNext	.block
 	movem.l d2-d5/a1-a3/a6, -(sp)
 	movea.l a0, a6
 	movea.l State.TextBuffer+memory.Block.Pointer(a6), a2
-	adda.l #pages.PAGE_BYTES, a2
+	adda.l #STREAM_BYTES, a2
 	movea.l a2, a1
 	move.l #pages.PAGE_BYTES, d5
 	move.l State.PendingBytes(a6), d1
@@ -95,6 +94,17 @@ packedNext	.block
 	bra.w take
 next
 	lea State.HunkStream(a6), a0
+	cmpi.l #STREAM_BYTES, d5
+	blo.w scratch
+	btst #0, d5  ; page is even, so odd space means an odd address
+	bne.w scratch
+	move.l a1, hunk_stream.Frame.Buffer(a0)
+	move.l d5, hunk_stream.Frame.Capacity(a0)
+	bra.w generate
+scratch
+	move.l State.TextBuffer+memory.Block.Pointer(a6), hunk_stream.Frame.Buffer(a0)
+	move.l #STREAM_BYTES, hunk_stream.Frame.Capacity(a0)
+generate
 	jsr hunk_stream.next
 	beq.w item
 	cmpi.l #hunk_stream.END, d0
@@ -105,6 +115,14 @@ next
 	bra.w emit
 item
 	movea.l a0, a3
+	cmpa.l a1, a3
+	bne.w take
+	; Already in place. The generator is bounded by the space we gave it.
+	adda.l d1, a1
+	sub.l d1, d5
+	bne.w next
+	moveq #0, d1
+	bra.w emit
 take
 	move.l d1, d0
 	cmp.l d5, d0

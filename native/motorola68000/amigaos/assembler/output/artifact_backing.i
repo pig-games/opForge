@@ -37,12 +37,12 @@ hunkOutput
 	tst.l linklib.State.Records+memory.Block.Used(a0)
 	bne.w bad
 prepare
-	; Prefer separate generator and file pages. Keep the payload above
+	; Prefer a file page alongside generator scratch. Keep the payload above
 	; the Fast RAM reserve and retain the one-page and 4 KiB fallbacks.
 	lea State.TextBuffer(a6), a0
 	tst.l memory.Block.Pointer(a0)
 	bne.w buffer
-	move.l #2*pages.PAGE_BYTES, d0
+	move.l #pages.PAGE_BYTES+STREAM_BYTES, d0
 	move.l d7, d1
 	jsr memory.tryOptionalFast
 	beq.w buffer

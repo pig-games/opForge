@@ -80,6 +80,8 @@ next
 ; Buffer must not alias either frame, the parts, fixups, debug blocks or payloads. All input
 ; fields and borrowed bytes remain stable until END. Each begin clears the reader.
 ; Before the first next, the caller may set ReadPayload and ReadContext.
+; Between items, the caller can redirect Buffer to another even range.
+; Keep Capacity at least as large as the size validated by begin.
 ; Reader inputs are A1=Buffer, A2=opaque Part.Data, A3=ReadContext,
 ; D1=part-relative offset and D2=maximum bytes. Return D0/CCR=status
 ; and D1=1..D2 bytes on success. Preserve D2-D7 and A1-A6.

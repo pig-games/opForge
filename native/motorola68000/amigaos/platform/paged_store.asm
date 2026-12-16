@@ -286,8 +286,21 @@ copyRecord
 	.HOTSPOT_ENTER #HOTSPOT_CAPTURE_APPEND
 	movea.l Row.Storage+memory.Block.Pointer(a3), a1
 	adda.l Row.Storage+memory.Block.Used(a3), a1
+	; Keep the record length in D5 for the live-byte and cursor updates.
+	; Group longwords on full spans without reading past a short tail.
+	move.l d5, d2
+	lsr.l #5, d2
+	beq.w remainder
+groups
+	.for 8
+	move.l (a5)+, (a1)+
+	.endfor
+	subq.l #1, d2
+	bne.w groups
+remainder
 	move.l d5, d2
 	lsr.l #2, d2
+	andi.l #7, d2
 	beq.w tail
 copyLong
 	move.l (a5)+, (a1)+

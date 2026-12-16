@@ -235,6 +235,18 @@ done
 
 ; Copy D0 bytes from A3 to A1, advancing both. Scratch D4.
 copySpan	.block
+	; Bulk copies dominate full-page replay. Branch once per 32 bytes.
+	move.l d0, d4
+	lsr.l #5, d4
+	beq.w remainder
+groups
+	.for 8
+	move.l (a3)+, (a1)+
+	.endfor
+	subq.l #1, d4
+	bne.w groups
+remainder
+	andi.l #31, d0
 	move.l d0, d4
 	lsr.l #2, d4
 	beq.w tail

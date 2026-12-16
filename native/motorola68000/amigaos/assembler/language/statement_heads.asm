@@ -25,8 +25,12 @@ Definition	.long ?  ; capsule-relative spelling, never a memory pointer
 DefinitionBytes	.long ?
 EndMarker	.long ?
 EndMarkerBytes	.long ?
+; Lazy render policy for the same immutable capsule. No borrowed pointers.
+RenderOffset	.long ?  ; zero until the first successful compile
+RenderWidth	.long ?
+RenderCost	.long ?
 	.endstruct
-CACHE_BYTES = Cache.EndMarkerBytes+4
+CACHE_BYTES = Cache.RenderCost+4
 	.priv
 ; A8 examines a possible label/colon, dot/name and definition keyword only.
 ; A bounded prefix is sufficient in CLASSIFY mode; no operand interpretation.
@@ -50,6 +54,8 @@ configure	.block
 	movem.l d1-d7/a0-a5, -(sp)
 	movea.l a0, a4
 	movea.l a1, a5
+	; Reconfiguration also covers a new CPU package loaded at the same address.
+	clr.l Cache.RenderOffset(a5)
 	clr.l Cache.Definition(a5)
 	clr.l Cache.DefinitionBytes(a5)
 	clr.l Cache.EndMarker(a5)

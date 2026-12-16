@@ -812,3 +812,60 @@ Earlier approximately 40-minute self-host captures ended in exit 20 (for example
 2,380.911178041 seconds in `/tmp/opforge-selfhost-index-full-20261013.log`). Their
 time to failure is not the duration of a complete assembly and cannot establish
 a 40-to-60-minute full-build regression.
+
+### Native statement render policy reuse
+
+On AmigaOS, sizing the statement workspace and preparing token views both
+need the package's render policy. Previously each step validated the same
+program on every line that reached statement preparation, including ordinary
+instructions when imported statements were in scope.
+
+The [statement session](../../native/motorola68000/amigaos/assembler/language/statement_session.asm)
+now shares a successful validation across both steps and subsequent lines.
+The frontend stores a package-relative row offset, maximum punctuation width
+and validation cost in 12 bytes alongside its statement names. Every package
+configuration invalidates the offset, including a reload at the same address.
+The [token adapter](../../native/motorola68000/amigaos/assembler/language/statement_facets.asm)
+still checks each request and charges the same VM work. A short budget goes
+through normal validation so exhaustion occurs at the same step. No operand,
+overload selection or family-specific decision is cached.
+
+The 96-case `native_statement_facets_fs_uae` test checks cached and uncached
+status and remaining work against one another, compares published results
+with Rust and checks invalidation on reconfiguration. In a release build
+the change adds 100 bytes to the executable. It requires no new allocation.
+
+A paired FS-UAE run on 2026-12-16 used a 68020 guest with 520 MiB, the
+release assembler with 68020, 68080 and 6502 embedded, and ApolloInvaders
+at `81d8bd0e` with 330 assets. Each command used a separate empty scratch
+directory in the same boot. Times in seconds include assembly and output.
+Each of the eight 147,704,096-byte Hunks matched the Rust reference by
+SHA-256. These are single guest-clock samples per condition.
+
+| Source, target 68080 | Before (`8cc7dbf4`) | With reuse |
+|---|---:|---:|
+| Converted, opForge syntax | 17.22 | 16.98 |
+| Converted, unused import of `EQU` | 23.26 | 20.16 |
+| Converted, 29 unused imports from `compat.mot` | 27.20 | 24.22 |
+| Original, `--syntax mot --syntax-optimizations vasm-speed` | 57.22 | 53.78 |
+
+For the original, preparation fell from 39.00 to 35.58 seconds while linking
+took 12.52 and 12.54 seconds. The paired controls isolate a saving when
+statements are visible. They do not establish a general speedup for plain
+source or a hardware result.
+
+Separate FS-UAE checks compared both game forms against live Rust, including
+the disk-backed 8 MiB path. Original game times fell from 55.56 to 52.78 s
+at 520 MiB and from 57.62 to 54.04 s at 8 MiB. The latter pair ran in reverse
+order. Each full native self-build rebuilt all 240 objects and then reused
+all 240 on a warm run. Cold and warm images matched each revision's Rust
+output byte for byte. Cold times were 197.14 to 194.48 s at 520 MiB and
+224.24 to 222.98 s at 8 MiB. An earlier 8 MiB baseline took 215.80 s, so
+the self-build differences are within observed run-to-run variation.
+
+To repeat, use the [ApolloInvaders field check](../motorola-source-migration.md#apolloinvaders-field-check)
+with the two ignored `native_invaders_project` tests. Set
+`OPFORGE_INVADERS_PROJECT` to the project root and
+`OPFORGE_INVADERS_CONVERTED` to its converted release entry. Run each
+revision's `native_full_selfhost_comparison_fs_uae` with its own compact
+self-host export. Keep the emulator runs serial.

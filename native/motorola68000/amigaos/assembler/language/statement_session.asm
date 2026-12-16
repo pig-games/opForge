@@ -4,14 +4,12 @@
 	.module opforge.assembler.language.statement_session
 	.cpu 68020
 	.use opforge.platform.memory as memory
-	.use opforge.packages.format as package
 	.use opforge.assembler.language.statements as statements
 	.use opforge.assembler.language.statement_heads as heads
 	.use opforge.assembler.language.statement_facets as facets
 	.use opforge.vm.prvm.statement_abi as abi
 	.use opforge.vm.prvm.abi as tokens
 	.use opforge.assembler.language.templates as templates
-	.use opforge.vm.prvm.statement_policy as policy
 	.use opforge.vm.tkvm.runtime as tokenizer
 	.pub
 BLOCK_BYTES = memory.Block.Used+4
@@ -122,9 +120,7 @@ prepare	.block
 	movea.l Local.Ids(a6), a1
 	jsr heads.identities
 	bne.w done
-	bsr.w facetRequest
-	lea Local.Facets(a6), a0
-	jsr facets.prepare
+	bsr.w prepareFacets
 	bne.w done
 	movea.l LOCAL_BYTES(sp), a0
 	move.l Local.Views(a6), Snapshot.Views(a0)
@@ -177,9 +173,7 @@ needed
 	movea.l Local.Ids(a6), a1
 	jsr heads.identities
 	bne.w failed
-	bsr.w facetRequest
-	lea Local.Facets(a6), a0
-	jsr facets.prepare
+	bsr.w prepareFacets
 	bne.w failed
 	bsr.w definitionRequest
 	lea Local.Definition(a6), a0
@@ -226,25 +220,10 @@ buffers	.block
 	move.l #100000, Local.Budget(a6)
 	lea Local.Budget(a6), a2
 	movea.l Frame.Package(a5), a0
-	move.l package.Header.StatementCompileBytes(a0), d0
-	adda.l package.Header.StatementCompile(a0), a0
-	jsr policy.compile
+	movea.l Frame.HeadNames(a5), a1
+	jsr facets.renderPolicy
 	bne.w done
-	moveq #0, d4
-render
-	tst.l d2
-	beq.w renderBound
-	moveq #0, d0
-	move.b abi.RenderText.TextBytes(a1), d0
-	cmp.l d4, d0
-	bls.w nextRender
-	move.l d0, d4
-nextRender
-	adda.w #abi.RENDER_HEADER_BYTES, a1
-	adda.l d0, a1
-	subq.l #1, d2
-	bra.w render
-renderBound
+	move.l d1, d4
 	move.l Frame.LexemeBytes(a5), d1
 	move.l d1, d0
 	add.l d0, d1
@@ -295,8 +274,9 @@ done
 	rts
 	.bend  ; buffers
 ; A5=Frame,A6=locals. Populate the bounded neutral facet adapter packet.
-; Clobbers D0/A0; CCR unspecified. All IDs come from package head lookup only.
-facetRequest	.block
+; D0/CCR=status. All IDs come from package head lookup only.
+prepareFacets	.block
+	movem.l a0-a1, -(sp)
 	lea Local.Facets(a6), a0
 	move.l Frame.Package(a5), facets.Frame.Package(a0)
 	move.l Frame.Tokens(a5), facets.Frame.Tokens(a0)
@@ -318,8 +298,12 @@ facetRequest	.block
 	move.l Local.FacetCapacity(a6), facets.Frame.WorkspaceBytes(a0)
 	lea Local.Budget(a6), a0
 	move.l a0, Local.Facets+facets.Frame.Budget(a6)
+	lea Local.Facets(a6), a0
+	movea.l Frame.HeadNames(a5), a1
+	jsr facets.prepareCached
+	movem.l (sp)+, a0-a1
 	rts
-	.bend  ; facetRequest
+	.bend  ; prepareFacets
 ; A5=Frame,A6=locals. Route immutable facets, caller binding and shared output
 ; capacity to the storage owner. Clobbers A0; CCR unspecified.
 definitionRequest	.block

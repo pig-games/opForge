@@ -925,6 +925,10 @@ of additional Zorro III RAM it produced the same DATA and BSS but a
 different CODE section and relocation set. See the [native subset](#native-subset)
 for other projects.
 
+The [native performance comparison](performance/vm-efficiency.md#native-statement-render-policy-reuse)
+measures the cost of making compatibility statements visible, even when the
+source never calls them. It includes both original and converted builds.
+
 ### ApolloDemo field check
 
 Desktop assembles the four [original ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)

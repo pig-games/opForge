@@ -4,6 +4,7 @@
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
 	.use opforge.assembler.language.statement_facets as adapter
+	.use opforge.assembler.language.statement_heads as heads
 	.use opforge.vm.prvm.statement_abi as abi
 	.priv
 CaseHeader	.struct
@@ -87,6 +88,9 @@ cases	.block
 	bsr.w padded
 	bne.w fail
 	move.l a0, PackagePtr
+	lea Cache, a1
+	jsr heads.configure
+	bne.w fail
 	bsr.w checksum
 	move.l d0, InputChecksum
 next
@@ -185,6 +189,15 @@ guarded
 	subq.l #1, d7
 	bra.w next
 exhausted
+	; Even reconfiguring the same capsule must forget the prior render table.
+	lea Cache, a1
+	tst.l heads.Cache.RenderOffset(a1)
+	beq.w fail
+	movea.l PackagePtr, a0
+	jsr heads.configure
+	bne.w fail
+	tst.l heads.Cache.RenderOffset(a1)
+	bne.w fail
 	; The immutable fixture is checked once after all cases, avoiding repeated
 	; scans of the generated capsule. Every output tail is checked per case.
 	bsr.w checksum
@@ -246,7 +259,34 @@ frameFault
 	bne.w ready
 	move.l #Request, adapter.Frame.Views(a0)
 ready
+	; Require identical status and work charge even for short budgets and
+	; rejected packets. The live Rust oracle checks the cached output below.
 	jsr adapter.prepare
+	move.l d0, -(sp)
+	move.l Budget, -(sp)
+	lea Views, a0
+	move.l #VIEW_BYTES+NAME_BYTES+ARENA_BYTES, d0
+	bsr.w fill
+	lea Request, a0
+	move.l CaseHeader.Budget(a4), Budget
+	move.l #SENTINEL, adapter.Frame.ViewCount(a0)
+	move.l #SENTINEL, adapter.Frame.ArenaUsed(a0)
+	move.l a1, -(sp)
+	lea Cache, a1
+	jsr adapter.prepareCached
+	movea.l (sp)+, a1
+	cmp.l 4(sp), d0
+	bne.w mismatch
+	move.l Budget, d0
+	cmp.l (sp), d0
+	bne.w mismatch
+	addq.l #4, sp
+	move.l (sp)+, d0
+	movem.l (sp)+, a0
+	rts
+mismatch
+	addq.l #8, sp
+	moveq #-1, d0
 	movem.l (sp)+, a0
 	rts
 	.bend  ; invoke
@@ -381,6 +421,7 @@ LexemePtr	.res long, 1
 IdsPtr	.res long, 1
 InputChecksum	.res long, 1
 Budget	.res long, 1
+Cache	.res byte, heads.CACHE_BYTES
 Request	.res byte, adapter.FRAME_BYTES
 ResultData	.res byte, RESULT_BYTES
 Views	.res byte, VIEW_BYTES

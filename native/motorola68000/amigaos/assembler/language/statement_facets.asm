@@ -4,6 +4,8 @@
 ; @opforge-owner: opforge.assembler.language.statement_facets
 	.module opforge.assembler.language.statement_facets
 	.cpu 68020
+	.include "../../debug/telemetry_macros.i"
+	.use opforge.assembler.language.statement_heads as heads
 	.use opforge.assembler.source.records as writer
 	.use opforge.packages.format as package
 	.use opforge.vm.tkvm.runtime as tokenizer
@@ -87,14 +89,23 @@ NUMBER_VALUE_BYTES = NumberValue.Low+4
 ; readable spans and each other. Workspace requirement is computed, not a
 ; language text limit. Source columns retain their existing 1-based spans.
 prepare	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	suba.w #LOCAL_BYTES, sp
-	movea.l a0, a5
-	movea.l sp, a6
-	clr.l Local.SpanCount(a6)
-	bsr.w request
-	bne.w done
-	movea.l Frame.Package(a5), a0
+	moveq #0, d0
+	bra.w build
+	.bend  ; prepare
+
+; As prepare, with A1=the session's exclusive heads.Cache for Frame.Package.
+prepareCached	.block
+	move.l a1, d0
+	bra.w build
+	.bend  ; prepareCached
+
+; A0=validated immutable capsule, A1=configured heads.Cache or null,
+; A2=valid budget. D0/status/CCR, A1=render rows, D1=maximum width on success.
+; Both sizing and facet construction still pay their full PRVM step cost.
+renderPolicy	.block
+	movem.l d2-d6/a0/a3-a5, -(sp)
+	movea.l a0, a3
+	movea.l a1, a4
 	move.l package.Header.StatementCompile(a0), d0
 	cmpi.l #package.HEADER_BYTES, d0
 	blo.w invalidProgram
@@ -107,8 +118,70 @@ prepare	.block
 	bhi.w invalidProgram
 	adda.l d0, a0
 	move.l d2, d0
-	movea.l Frame.Budget(a5), a2
+	move.l (a2), d5
+	move.l a4, d3
+	beq.w compile
+	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
+	move.l heads.Cache.RenderOffset(a4), d3
+	beq.w compile
+	; A short budget must still fail at the original validation step.
+	move.l heads.Cache.RenderCost(a4), d4
+	cmp.l d5, d4
+	bhi.w compile
+	sub.l d4, (a2)
+	lea 0(a3, d3.l), a1
+	move.l heads.Cache.RenderWidth(a4), d1
+	moveq #abi.OK, d0
+	bra.w done
+compile
+	.TELEMETRY_COMPACT runtime_profile.compactPrepare, #1
 	jsr policy.compile
+	bne.w done
+	movea.l a1, a5
+	moveq #0, d1
+row
+	moveq #0, d3
+	move.b abi.RenderText.TextBytes(a5), d3
+	cmp.l d1, d3
+	bls.w next
+	move.l d3, d1
+next
+	adda.w #abi.RENDER_HEADER_BYTES, a5
+	adda.l d3, a5
+	subq.l #1, d2
+	bne.w row
+	move.l a4, d3
+	beq.w valid
+	sub.l (a2), d5
+	move.l d5, heads.Cache.RenderCost(a4)
+	move.l d1, heads.Cache.RenderWidth(a4)
+	move.l a1, d3
+	sub.l a3, d3
+	move.l d3, heads.Cache.RenderOffset(a4)
+valid
+	moveq #abi.OK, d0
+	bra.w done
+invalidProgram
+	moveq #abi.INVALID_PROGRAM, d0
+done
+	movem.l (sp)+, d2-d6/a0/a3-a5
+	tst.l d0
+	rts
+	.bend  ; renderPolicy
+	.priv
+build	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	move.l d0, d7
+	suba.w #LOCAL_BYTES, sp
+	movea.l a0, a5
+	movea.l sp, a6
+	clr.l Local.SpanCount(a6)
+	bsr.w request
+	bne.w done
+	movea.l Frame.Package(a5), a0
+	movea.l Frame.Budget(a5), a2
+	movea.l d7, a1
+	bsr.w renderPolicy
 	bne.w done
 	move.l a1, Local.RenderRows(a6)
 	move.l Frame.Workspace(a5), Local.Views(a6)
@@ -164,15 +237,12 @@ validated
 	move.l Local.Used(a6), Frame.ArenaUsed(a5)
 	moveq #abi.OK, d0
 	bra.w done
-invalidProgram
-	moveq #abi.INVALID_PROGRAM, d0
 done
 	adda.w #LOCAL_BYTES, sp
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
-	.bend  ; prepare
-	.priv
+	.bend  ; build
 ; A5=Frame,A6=locals. Validate every input/capacity and disjoint writable span.
 ; D0/status/CCR; other registers preserved. Only local bounds are written.
 request	.block

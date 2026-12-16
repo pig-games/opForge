@@ -317,6 +317,12 @@ For an explicit source import, add `-M support/compat` and use `.use`.
 The four size-changing [instruction aliases](#instruction-and-sdk-helpers)
 always require explicit selection.
 
+For portable results, put explicit imports before the first call that uses
+them. If two wildcard imports expose the same statement and a call falls
+between the imports, the editions can disagree. In that case Desktop can
+select the second import even for the earlier call. AmigaOS uses the first
+import until it reaches the second `.use`.
+
 ```asm
 .module main
     DC.B 1

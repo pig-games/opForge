@@ -869,3 +869,69 @@ with the two ignored `native_invaders_project` tests. Set
 `OPFORGE_INVADERS_CONVERTED` to its converted release entry. Run each
 revision's `native_full_selfhost_comparison_fs_uae` with its own compact
 self-host export. Keep the emulator runs serial.
+
+### Native statement lookup and instruction table searches
+
+Three changes follow the render policy measurement. They keep the statement
+bodies in [mot.i](../../support/compat/mot.i) and do not depend on the target
+CPU, source profile or program under test.
+
+1. [Statement lookup](../../native/motorola68000/amigaos/assembler/language/statement_call_index.i)
+   reuses the longest visible prefix, import order and capture requirements
+   for matching heads up to 12 bytes. A hit requires identical head bytes,
+   invocation policy, definition and import counts, active module, private
+   template owner and scope base. The stores only append within a session.
+   A collision or insufficient work budget falls back to the full scan.
+   Every call extracts its own label and checks its tokens.
+2. [Overload selection](../../native/motorola68000/amigaos/assembler/language/statement_call_scope.i)
+   remembers up to three eligible definition handles in exposure order.
+   It records traversal work before each offer and at the end of a complete
+   walk. The matcher still reads each plan from the live store and evaluates
+   the current arguments, including decimal fallback and ambiguity checks.
+   Larger groups keep the full walk. The 64 statement slots grow by 40 bytes
+   each across these two changes, plus one four-byte session pointer.
+3. [Instruction candidate ranges](../../native/motorola68000/amigaos/packages/candidate_ranges.asm)
+   remember row ordinals and counts for the numeric mnemonic, qualifier and
+   starting owner. The 64 entries occupy 768 bytes. Binding a package clears
+   the entries even when the new table has the same address. Unordered tables
+   retain the linear path. Layout still repeats until stable and evaluates
+   operand predicates, priorities, widths and relocation constraints afresh.
+
+The same serial FS-UAE checks as above produced these **seconds** for each
+revision on 2026-12-16. The baseline uses the preceding live Rust comparison
+series. All columns use the assembler's internal completion time. Each game
+build started with an empty scratch directory. The self-build columns cover
+all 240 objects, first rebuilding every object and then reusing every object.
+
+| Revision | MiB | Original | Converted | Cold self-build | Warm self-build |
+|---|---:|---:|---:|---:|---:|
+| Baseline `a35fa0b9` | 520 | 52.78 | 16.56 | 194.48 | 7.74 |
+| Statement lookup `57b8f1a7` | 520 | 47.80 | 16.82 | 197.16 | 7.98 |
+| Overload lists `41296880` | 520 | 41.02 | 16.90 | 199.08 | 8.02 |
+| Candidate ranges `31944b25` | 520 | 39.92 | 16.56 | 193.34 | 7.82 |
+| Baseline `a35fa0b9` | 8 | 54.04 | 17.78 | 222.98 | 11.18 |
+| Statement lookup `57b8f1a7` | 8 | 50.34 | 18.08 | 229.38 | 11.30 |
+| Overload lists `41296880` | 8 | 42.34 | 17.94 | 227.64 | 11.40 |
+| Candidate ranges `31944b25` | 8 | 42.16 | 17.86 | 228.86 | 11.38 |
+
+All game outputs matched the Rust Hunk. Both game forms used disk-backed
+capture at 8 MiB. Every cold and warm self-build matched its revision's
+Rust image byte for byte. Original game preparation at 520 MiB took 35.24,
+30.10, 23.28 and 22.78 seconds in order. The first two changes account for
+most of the improvement. The converted source showed little change.
+
+A second 520 MiB boot ran clean original game builds in reverse revision
+order. A guest clock around each command measured 40.40, 40.48, 46.78 and
+51.98 seconds. Converted builds took 16.36 s at baseline and 16.26 s at
+the end. Every Hunk matched the same Rust hash. Candidate range reuse
+reduced linking by 0.34 s in this check and 0.50 s in the first 520 MiB
+series. Its overall effect is small compared with timing variation.
+
+The 8 MiB cold self-build was 5.88 s slower than the first baseline.
+A fresh export of the baseline reproduced its source, bootstrap and Rust
+reference exactly. On that same source, the baseline and final assemblers
+took 222.54 and 223.70 s cold, then 10.94 and 10.92 s warm. Both matched
+the original Rust reference. The 0.5% difference with inputs held fixed
+does not explain the full change. These single samples establish neither
+a consistent self-build speedup nor the cause of the slower run. They
+measure FS-UAE only.

@@ -3,14 +3,27 @@
 	.module opforge.packages.candidate_ranges
 	.cpu 68020
 	.use opforge.packages.format as pkg
+	.include "../debug/telemetry_macros.i"
 	.priv
 ; Each distinct byte-sized owner needs one exclusive end row ordinal.
 OWNER_LIMIT = 256
+; The numeric row range is immutable for one lease. Cache neither a selected
+; instruction nor any observation about operands, placement or branch width.
+SLOTS = 64
+Span	.struct
+Key	.long ?
+Owner	.word ?
+Resume	.word ?  ; exclusive next owner, zero means uninitialized
+First	.word ?
+Count	.word ?
+	.endstruct
+SPAN_BYTES = Span.Count+2
 	.section bss, kind=bss
 BoundPackage	.res long, 1
 OwnerEnds	.res word, OWNER_LIMIT
 OwnerCount	.res word, 1
 Cursor	.res word, 1
+Ranges	.res byte, SLOTS*SPAN_BYTES
 	.endsection
 	.section code, kind=code
 	.pub
@@ -70,6 +83,13 @@ sameOwner
 	blo.w row
 	move.w d3, (a2)
 	addq.w #1, OwnerCount
+	; Rebinding at the same address invalidates both hits and empty ranges.
+	lea Ranges, a2
+	moveq #SLOTS-1, d1
+clear
+	clr.w Span.Resume(a2)
+	adda.w #SPAN_BYTES, a2
+	dbra d1, clear
 	move.l a0, BoundPackage
 done
 	movem.l (sp)+, d0-d4/d6/a0-a2
@@ -104,6 +124,33 @@ next	.block
 	move.b d7, d2
 	movea.l a0, a1
 	adda.l pkg.Header.Rows(a0), a1
+	; Include the starting owner so next cannot replay an earlier span.
+	move.l d2, d0
+	lsr.l #8, d0
+	eor.l d2, d0
+	eor.l d5, d0
+	andi.l #SLOTS-1, d0
+	mulu.w #SPAN_BYTES, d0
+	lea Ranges, a3
+	adda.l d0, a3
+	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
+	tst.w Span.Resume(a3)
+	beq.w search
+	cmp.w Span.Owner(a3), d5
+	bne.w search
+	cmp.l Span.Key(a3), d2
+	bne.w search
+	move.w Span.Resume(a3), Cursor
+	move.w Span.Count(a3), d3
+	beq.w done
+	move.w Span.First(a3), d0
+	mulu.w #pkg.ROW_BYTES, d0
+	lea 0(a1, d0.l), a5
+	bra.w done
+search
+	.TELEMETRY_COMPACT runtime_profile.compactPrepare, #1
+	move.l d2, Span.Key(a3)
+	move.w d5, Span.Owner(a3)
 	lea OwnerEnds, a2
 	move.l d5, d0
 	add.l d0, d0
@@ -129,6 +176,7 @@ owner
 	move.l d4, d0
 	addq.l #1, d2
 	bsr.w lowerBound
+	move.w d4, Span.First(a3)
 	sub.l d4, d0
 	move.l d0, d3
 	bra.w publish
@@ -138,6 +186,8 @@ advance
 	blo.w owner
 	moveq #0, d3
 publish
+	move.w d3, Span.Count(a3)
+	move.w d5, Span.Resume(a3)
 	move.w d5, Cursor
 done
 	movem.l (sp)+, d0-d2/d4-d7/a0-a4

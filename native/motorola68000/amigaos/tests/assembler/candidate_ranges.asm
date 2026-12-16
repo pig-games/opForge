@@ -104,6 +104,22 @@ cases	.block
 	jsr ranges.next
 	tst.l d3
 	bne.w bad
+	; Replay both spans through the same key with distinct owner cursors.
+	bsr.w first
+	lea Table+pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #2, d3
+	bne.w bad
+	jsr ranges.next
+	lea Table+4*pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #2, d3
+	bne.w bad
+	jsr ranges.next
+	tst.l d3
+	bne.w bad
 	; Missing qualifier and a gap between numeric name IDs.
 	moveq #1, d7
 	bsr.w first
@@ -111,6 +127,25 @@ cases	.block
 	bne.w bad
 	moveq #1, d6
 	moveq #0, d7
+	bsr.w first
+	tst.l d3
+	bne.w bad
+	; Repeat the miss and then reuse the same package storage with a new key.
+	bsr.w first
+	tst.l d3
+	bne.w bad
+	move.w #1, Table+pkg.ROW_BYTES+pkg.Row.Name
+	lea Package, a0
+	jsr ranges.prepare
+	bsr.w first
+	cmpi.l #1, d3
+	bne.w bad
+	lea Table+pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	move.w #10, Table+pkg.ROW_BYTES+pkg.Row.Name
+	lea Package, a0
+	jsr ranges.prepare
 	bsr.w first
 	tst.l d3
 	bne.w bad

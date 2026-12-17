@@ -71,6 +71,8 @@ const CASES: &[(&str, &str, &[u8])] = &[
 // Definitions may be captured before their callee exists; replay must retain
 // lexical facets and resolve through the same caller-visible definition exposures.
 const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
+    ("statement-expanded-dot-and-bare", "WRAP .segment x\n .if 1\n .byte .x\n .endif\n LOAD .x\n.endsegment\n.statement LOAD byte:x\n .byte .x+1\n.endstatement\n .WRAP 6\n .WRAP 9\n", &[6,7,9,10]),
+    ("statement-expanded-inherited-label-dot", ".statement CELL byte:x\n .byte .x\n.endstatement\nentry CELL 7\n CELL 8\n .byte $-entry\n", &[7,8,2]),
     ("statement-expanded-macro-forward-formal", "WRAP .macro x\n LOAD .x\n.endmacro\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 7\n", &[7]),
     ("statement-expanded-segment-forward-formal", "WRAP .segment x\n LOAD .x\n.endsegment\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 8\n", &[8]),
     ("statement-expanded-statement-forward-formal", ".statement OUT byte:x\n LOAD .x\n.endstatement\n.statement LOAD byte:x\n.byte .x\n.endstatement\n OUT 9\n", &[9]),

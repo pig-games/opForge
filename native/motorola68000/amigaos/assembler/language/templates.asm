@@ -40,6 +40,7 @@ DEPTH_LIMIT = 64
 TOKEN_PLAN = source.MACRO_PLAN
 TOKEN_LINE_PLAN = source.LINE_PLAN
 TOKEN_OPTIONAL_LINE_PLAN = source.OPTIONAL_LINE_PLAN; owned recipe used only for lexical consumers
+LEXICAL_FOR_STATEMENTS = 2; only a potential statement invocation needs facets
 LINE_PLAN_BIT = source.LINE_PLAN_BIT
 LINE_PLAN_FLAG = source.LINE_PLAN_FLAG
 TEXT_SCRATCH = 42; private placeholder-consumer scratch, never a writer record
@@ -1832,7 +1833,41 @@ bodyPlan
 	bne.w requiredRecipe
 	movea.l NextLocal.Session(sp), a0
 	tst.w State.NeedLexical(a0)
+	beq.w optionalListing
+	cmpi.w #LEXICAL_FOR_STATEMENTS, State.NeedLexical(a0)
 	bne.w requiredRecipe
+	; An optional numeric record with a fixed package dot head cannot
+	; invoke a statement. Use the existing packed expansion, including
+	; ordinary operand substitution. Dynamic heads still need the recipe.
+	tst.l State.ListingLine(a0)
+	bne.w requiredRecipe
+	tst.w CallFrame.CallLabelPresent(a6)
+	bne.w requiredRecipe
+	cmpi.w #source.RECORD_HEADER_BYTES+abi.PRVM_PACKED_DOT_BYTES+source.PLAN_TOKEN_BYTES, d5
+	blo.w requiredRecipe
+	lea source.RECORD_HEADER_BYTES(a3), a1
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, (a1)
+	bne.w requiredRecipe
+	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, 1(a1)
+	bhi.w requiredRecipe
+	tst.b 4(a1)
+	bne.w requiredRecipe
+	moveq #0, d0
+	move.w 2(a1), d0
+	movea.l NextLocal.Scope(sp), a1
+	cmp.w layout.State.Base(a1), d0
+	bhs.w requiredRecipe
+	; A formal can replace even a package name. Query it in exactly
+	; the same scope as emitRecord before taking the numeric path.
+	move.l a6, -(sp)
+	movea.l a0, a6
+	movea.l a1, a0
+	movea.l (sp), a1
+	bsr.w hasFormal
+	movea.l (sp)+, a6
+	bne.w requiredRecipe
+	movea.l NextLocal.Session(sp), a0
+optionalListing
 	tst.l State.ListingLine(a0)
 	beq.w optionalRecipe
 	move.l d7, d0

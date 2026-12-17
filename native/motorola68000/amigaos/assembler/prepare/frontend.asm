@@ -4346,6 +4346,10 @@ nextTemplate	.block
 	adda.l #STATEMENT_STATE, a1
 	tst.w statements.State.Count(a1)
 	beq.w lexicalModeReady
+	tst.l Frame.PreserveSource(a5)
+	bne.w needLexical
+	move.w #templates.LEXICAL_FOR_STATEMENTS, templates.State.NeedLexical(a0)
+	bra.w lexicalModeReady
 needLexical
 	move.w #1, templates.State.NeedLexical(a0)
 lexicalModeReady

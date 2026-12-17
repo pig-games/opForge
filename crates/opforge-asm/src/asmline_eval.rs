@@ -932,6 +932,14 @@ impl<'a> AssemblerContext for AsmLine<'a> {
         self.start_addr
     }
 
+    fn previous_instruction_address(&self) -> Option<u32> {
+        if self.profile_phase != AsmProfilePhase::LayoutStabilization {
+            return None;
+        }
+        self.previous_instruction_choice()
+            .map(|choice| choice.address)
+    }
+
     fn pass(&self) -> u8 {
         if self.require_defined_symbols {
             2

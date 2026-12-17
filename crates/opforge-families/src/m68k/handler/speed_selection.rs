@@ -215,7 +215,18 @@ impl M68KFamilyHandler {
             && !ctx.expression_is_absolute_constant(expr)
             && target > i64::from(ctx.current_address())
         {
-            offset + size as i64 - previous_size.unwrap_or(size) as i64
+            // Project the previous target from its own layout during sizing.
+            // Emission must use the live address even for a forward operand.
+            let origin = if expr_has_unstable_symbols(expr, ctx)
+                && ctx.expression_supports_position_projection(expr)
+            {
+                ctx.previous_instruction_address()
+                    .filter(|pc| target > i64::from(*pc))
+                    .unwrap_or_else(|| ctx.current_address())
+            } else {
+                ctx.current_address()
+            };
+            target - (i64::from(origin) + 2) + size as i64 - previous_size.unwrap_or(size) as i64
         } else {
             offset
         }

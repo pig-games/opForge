@@ -1,6 +1,6 @@
 ; @opforge-owner: opforge.assembler.layout.encoding
 ; Scalar observations retain previous symbol values but not the widths
-; that placed them. Keep one bounded row per checked branch occurrence.
+; or positions that placed them. Keep one row per checked branch occurrence.
 ; A different record, target, program or section invalidates the hint.
 BranchWidth	.struct
 Operand	.long ?
@@ -8,8 +8,9 @@ Target	.word ?
 Program	.word ?
 Section	.word ?
 Bytes	.word ?
+Position	.long ?
 	.endstruct
-BRANCH_WIDTH_BYTES = BranchWidth.Bytes+2
+BRANCH_WIDTH_BYTES = BranchWidth.Position+4
 	.pub
 ; A0=assembly context. Begin an ordered pass, discarding unused tail rows.
 ; Preserves all registers, CCR unspecified. Discovery starts with no rows.
@@ -54,6 +55,16 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; branchEligibility
+
+; D3=projected branch target, decoded from the little-endian VM input.
+; Other registers preserved, CCR unspecified.
+branchTarget	.block
+	move.l Records+ReplayInput.Target+encoding.ScalarInput.Value, d3
+	ror.w #8, d3
+	swap d3
+	ror.w #8, d3
+	rts
+	.bend  ; branchTarget
 
 ; Same ABI as encoding.semantic, with A2=assembly context, A5=selected row.
 ; Retain only exact labels. No assumptions about constants, addends, or
@@ -104,18 +115,48 @@ previous
 	beq.w bind
 	move.w BranchWidth.Bytes(a3), d0
 	cmpi.w #BRANCH_SUBSTITUTION, CheckedBranch
+	beq.w substitution
+	; A previous width can move the target itself. Earlier instructions
+	; can also move this branch. For a retained forward label, compare
+	; both addresses in the same completed layout until strict emission.
+	cmpi.w #1, package.Context.Pass(a2)
 	bne.w bind
+	tst.w UnstableZero
+	beq.w bind
+	tst.w Unresolved
+	bne.w bind
+	tst.w package.Context.Relocatable(a2)
+	beq.w automatic  ; flat ScalarTarget is a symbol ID, not a section
+	move.w package.Context.CurrentSection(a2), d3
+	cmp.w ScalarTarget, d3
+	bne.w bind
+automatic
+	cmpi.l #encoding.REQUEST_AUTO, Records+ReplayInput.Candidate+encoding.ScalarInput.Value
+	bne.w bind
+	move.l BranchWidth.Position(a3), d4
+	cmpi.l #-1, d4
+	beq.w bind
+	cmp.l package.Context.Pc(a2), d4
+	beq.w bind
+	bsr.w branchTarget
+	cmp.l d4, d3
+	bls.w bind
+	cmp.l package.Context.Pc(a2), d3
+	bls.w bind
+	; Only the branch VM's scratch context changes. Section advancement
+	; and all other instructions use the current pass's actual position.
+	move.l d4, encoding.Context.Pc(a6)
+	bra.w bind
+substitution
 	; Test substitutions against current layout, except at the immediate
 	; successor where shrinking can move the target to a reserved offset.
-	move.l Records+ReplayInput.Target+encoding.ScalarInput.Value, d3
-	ror.w #8, d3
-	swap d3
-	ror.w #8, d3
+	bsr.w branchTarget
 	sub.l package.Context.Pc(a2), d3
 	cmp.l d0, d3
 	beq.w bind
 	moveq #0, d0
 bind
+	move.l #-1, BranchWidth.Position(a3)  ; no position from a failed candidate
 	move.w d1, BranchWidth.Target(a3)
 	move.w package.Row.Program(a5), BranchWidth.Program(a3)
 	move.w package.Context.CurrentSection(a2), BranchWidth.Section(a3)
@@ -130,6 +171,7 @@ bind
 	clr.b encoding.Context.TargetEpochUnstable(a6)
 execute
 	jsr encoding.layoutBranch
+	move.l package.Context.Pc(a2), encoding.Context.Pc(a6)
 	tst.l d0
 	bne.w done
 	cmpi.w #BRANCH_SUBSTITUTION, CheckedBranch
@@ -147,6 +189,7 @@ refused
 	moveq #1, d0
 	bra.w done
 retain
+	move.l package.Context.Pc(a2), BranchWidth.Position(a4)
 	move.w d1, BranchWidth.Bytes(a4)
 done
 	addq.l #2, sp

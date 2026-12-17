@@ -71,19 +71,21 @@ impl<'a> AsmLine<'a> {
                 .and_then(|_| self.source_adapter(self.current_line_num))
                 .and_then(|adapter| adapter.select_instruction)
             {
-                let choice_index = self.instruction_choice_sizes.len();
-                let previous_size = self
-                    .previous_instruction_choice_sizes
-                    .get(choice_index)
-                    .copied();
+                let choice_index = self.instruction_choices.len();
+                let previous_size = self.previous_instruction_choice().map(|choice| choice.size);
                 match select(mnemonic, operands, previous_size, self) {
                     Ok(Some((selected, selected_operands))) => {
                         let start = self.bytes.len();
                         // Reserve this occurrence before encoding the ordinary form.
-                        self.instruction_choice_sizes.push(0);
+                        self.instruction_choices.push(InstructionChoice {
+                            cpu: self.cpu,
+                            line: self.current_line_num,
+                            address: self.start_addr,
+                            size: 0,
+                        });
                         let status =
                             self.process_instruction_ast(&selected, &selected_operands, None);
-                        self.instruction_choice_sizes[choice_index] = self.bytes.len() - start;
+                        self.instruction_choices[choice_index].size = self.bytes.len() - start;
                         return status;
                     }
                     Ok(None) => {}

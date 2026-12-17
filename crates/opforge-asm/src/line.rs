@@ -237,6 +237,15 @@ mod asmline_instruction;
 #[path = "repetition.rs"]
 pub mod repetition;
 
+/// Source adapter choice in execution order, including repeated invocations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InstructionChoice {
+    cpu: CpuType,
+    line: u32,
+    address: u32,
+    size: usize,
+}
+
 /// Per-line assembler state.
 pub struct AsmLine<'a> {
     pub symbols: &'a mut SymbolTable,
@@ -284,8 +293,8 @@ pub struct AsmLine<'a> {
     seeded_schema_names: HashSet<String>,
     pub(crate) layout_retry_requested: Cell<bool>,
     // Per executed optional family choice; ordinary instructions allocate nothing.
-    pub(crate) previous_instruction_choice_sizes: Vec<usize>,
-    pub(crate) instruction_choice_sizes: Vec<usize>,
+    pub(crate) previous_instruction_choices: Vec<InstructionChoice>,
+    pub(crate) instruction_choices: Vec<InstructionChoice>,
     pub(crate) schema_replay_uses: Vec<SchemaReplayUse>,
     // Provisional bindings are unavailable values, never executed ownership or
     // immutable replay certificates. Both sets belong to this layout traversal.
@@ -516,8 +525,8 @@ impl<'a> AsmLine<'a> {
             current_unit_symbol: None,
             seeded_schema_names: HashSet::new(),
             layout_retry_requested: Cell::new(false),
-            previous_instruction_choice_sizes: Vec::new(),
-            instruction_choice_sizes: Vec::new(),
+            previous_instruction_choices: Vec::new(),
+            instruction_choices: Vec::new(),
             schema_replay_uses: Vec::new(),
             deferred_value_names: HashSet::new(),
             deferred_declaration_names: HashSet::new(),
@@ -1446,6 +1455,12 @@ impl<'a> AsmLine<'a> {
             .rev()
             .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
             .map(|(_, value)| *value)
+    }
+
+    fn previous_instruction_choice(&self) -> Option<&InstructionChoice> {
+        self.previous_instruction_choices
+            .get(self.instruction_choices.len())
+            .filter(|choice| choice.line == self.current_line_num && choice.cpu == self.cpu)
     }
 
     pub fn current_section_name(&self) -> Option<&str> {

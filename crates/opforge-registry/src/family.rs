@@ -183,6 +183,11 @@ pub trait AssemblerContext {
         Ok(None)
     }
     fn current_address(&self) -> u32;
+    /// During layout retries only, the prior address of this source adapter
+    /// choice. Only a target from that same layout may use this origin.
+    fn previous_instruction_address(&self) -> Option<u32> {
+        None
+    }
     /// Typed address for shared expression evaluation and relocation propagation.
     fn current_address_value(&self) -> AsmValue {
         AsmValue::Scalar(i64::from(self.current_address()))

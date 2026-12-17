@@ -782,6 +782,38 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
         ]);
         list.push((c, flags));
     }
+    // Each branch is just within the extended short range. Using this pass's
+    // PC with last pass's target makes the shrink propagate one site per pass.
+    let mut chain = String::from(" .fill byte,256,0\n");
+    let mut bytes = vec![0; 256];
+    for index in 0..8 {
+        chain.push_str(&format!(
+            " beq.auto next{index}\n .fill byte,254,0\nnext{index}:\n"
+        ));
+        bytes.extend([0x67, 0x7f]);
+        bytes.resize(bytes.len() + 254, 0);
+    }
+    chain.push_str(" rts");
+    bytes.extend([0x4e, 0x75]);
+    let mut cascade = case("forward-cascade", "68080", &chain, None);
+    cascade.expected = Some(bytes);
+    list.push((cascade, PRESET));
+
+    // The second branch affects the first branch's span. Both displacements
+    // must be recomputed at their actual addresses during emission.
+    let mut crossing = case(
+        "crossing-branches",
+        "68080",
+        " .fill byte,256,0\n beq.auto left\n beq.auto right\n .fill byte,252,0\nleft: nop\nright: rts",
+        None,
+    );
+    let mut bytes = vec![0; 256];
+    bytes.extend([0x67, 0x7f, 0x67, 0x7f]);
+    bytes.resize(512, 0);
+    bytes.extend([0x4e, 0x71, 0x4e, 0x75]);
+    crossing.expected = Some(bytes);
+    list.push((crossing, PRESET));
+
     // The same prepared branch has different widths at its two PCs. The
     // register-only neighbor can reuse its size without freezing the branch.
     let mut repeated = case(

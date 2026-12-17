@@ -43,7 +43,7 @@ ListIndex	.long ?  ; number of scalar and comma views preceding the list
 STATE_BYTES = State.ListIndex+4
 	.priv
 HEAD_LIMIT = 12
-ROUTE_SETS = 16
+ROUTE_SETS = 32
 ROUTE_WAYS = 4
 ; Bounded selection replay. Retain the winning exposure order, never operands
 ; or a chosen overload. Larger groups continue to use both full scans.

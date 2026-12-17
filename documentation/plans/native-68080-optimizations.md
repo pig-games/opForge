@@ -141,6 +141,75 @@ applies across host CPUs and can be measured independently of the 68080
 profile. Reusing a selected recipe between passes has a larger semantic
 surface because layout, operand values, fixups and package state can change.
 
+### Ordinary 68020 code on an Apollo host, 17 December 2026
+
+The [December PRM, page 103][dec-fuse] lists exact adjacent sequences the
+68080 can combine into one operation. This can benefit the **default**
+68020 host executable. Leave instruction order in assembled user programs
+alone. Keep 68080-only forms behind the separate host build selection.
+
+A source scan at `7d9edde5` covered 227 assembly files under `assembler`,
+`vm` and `platform`, excluding filenames containing `68080`. It found
+1,523 adjacent zero-and-load shapes (`moveq #0,Dn` followed by a byte or
+word move into that register), 352 register copy and ALU/shift shapes,
+41 immediate left shifts followed by indexed uses, and 521 pointer loads
+followed by use of that address. These are static candidates. The scan
+didn't expand macros, resolve conditional assembly or count executions.
+
+**Keep existing pairs together.** Examples include the word result in
+`encoding.findRegisterClass`, the register copy and shift in
+`assembly.moduleEntries`, and the two long clears in
+`assembly.initialize`. The unrolled 32-byte blocks in
+`platform.paged_store` already put eight longword moves together.
+[Independent issue][dec-issue] has different requirements from fusion.
+Schedule unrelated register work between a pointer load and its use,
+without splitting a documented pair or breaking a flag dependency.
+No padding instructions are needed.
+
+Test these changes individually, in order of likely reach.
+
+1. **Disjoint growth copies.** In [memory.grow][generic-memory], both
+   allocations are alive when the default byte loop runs. Try two adjacent
+   `move.l (a0)+,(a1)+` per eight occupied bytes with a bounded byte tail.
+   The 68020 accepts unaligned longword accesses. Preserve zero-length and
+   failure handling. Keep a full-width group count or chunk it, since
+   growth can exceed 65,536 groups. Test every remainder and compare
+   aggregate copied bytes with time in growth. Do not extend the loop
+   to overlap-sensitive copies. A [fused copy][dec-overlap] can fetch both
+   longwords before either store.
+2. **Hide address dependencies in [ExprVM][generic-values].** In
+   `scalarValues`, try moving the load of `Frame.Values` into A2 and
+   the shift of D6 before the call to `push`. The intervening depth checks
+   and stack address calculation currently preserve both registers.
+   Keep the cell loads after successful admission. Recheck that contract
+   and the error path when testing. This separates the index producer from
+   its first use, a documented [pipeline hazard][dec-bubble]. In this
+   checkout the Desktop 68020 probe accepts `move.l (a1,d1.l*4),a3` but
+   rejects the same form into D3. Verify both assemblers before considering
+   scaled indexing in those loads.
+3. **Bounded loop closure.** [Assembly initialization][generic-assembly]
+   already rejects symbol counts outside 1 through 65,536. Try one
+   `subq.l #1,d0` before `clearSymbols`, then `dbra d0,clearSymbols`.
+   [DBRA][dec-loop] uses the low word on the 68020. The exit counter and
+   flags differ, so check that neither is consumed. The original loop ends
+   with `bne.w`. The PRM lists short branch forms for decrement fusion.
+   Check 0, 1, 65,535, 65,536 and rejection above the limit. The current
+   and proposed isolated kernels both assemble to 16 bytes including RTS.
+   The proposal removes one instruction per iteration after the first.
+
+Use clean, reverse-order A6000 game and self-build comparisons to assess
+speed. Use FS-UAE to verify equivalent results and the 8 MiB path. Neither
+the source counts nor emulator timings establish actual fusion on hardware.
+
+[generic-memory]: ../../native/motorola68000/amigaos/platform/memory.asm
+[generic-values]: ../../native/motorola68000/amigaos/vm/exprvm/values_runtime.asm
+[generic-assembly]: ../../native/motorola68000/amigaos/assembler/layout/assembly.asm
+[dec-fuse]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/5e513a4399fb0e47927a4904584ae28a0d6ba838/core/cpu-68080/prm/instruction-fusing.md
+[dec-issue]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/5e513a4399fb0e47927a4904584ae28a0d6ba838/core/cpu-68080/superscalar-issue.md
+[dec-overlap]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/5e513a4399fb0e47927a4904584ae28a0d6ba838/core/pitfalls/fused-copy-overlap.md
+[dec-bubble]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/5e513a4399fb0e47927a4904584ae28a0d6ba838/core/pitfalls/alu-to-ea-bubble.md
+[dec-loop]: https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/5e513a4399fb0e47927a4904584ae28a0d6ba838/core/best-practices/close-loops-with-dbra.md
+
 ## Optimization candidates
 
 1. **Bulk copy and fill.** Start at `platform.memory.reserve*`, whose private

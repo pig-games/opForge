@@ -541,10 +541,12 @@ scalarDefined
 	tst.b 0(a2, d6.l)
 	bmi.w malformed
 scalarValues
-	bsr.w push
-	bne.w depth
+	; Form the index after the last ID check. push preserves A2/D6 and
+	; provides independent work before either is used for addressing.
 	movea.l Frame.Values(a6), a2
 	lsl.l #3, d6
+	bsr.w push
+	bne.w depth
 	move.l runtime.Value.Low(a2, d6.l), Cell.Low(a1)
 	move.l runtime.Value.High(a2, d6.l), Cell.High(a1)
 	bra.w next

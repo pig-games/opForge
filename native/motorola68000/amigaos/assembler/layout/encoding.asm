@@ -141,8 +141,6 @@ ValueDiagnostic	.res byte, package.DIAGNOSTIC_RESULT_BYTES
 OperandStart	.res long, MAX_OPERANDS
 OperandEnd	.res long, MAX_OPERANDS
 OperandCount	.res word, 1
-CandidateStart	.res long, 1
-CandidateCount	.res long, 1
 OperandNameFacts	.res byte, source.NAME_FACTS_BYTES
 OperandShape	.res word, 1
 MemberMask	.res word, 1
@@ -287,10 +285,6 @@ shapesReady
 	lsl.w #8, d5
 	move.b OperandShape+1, d5
 	jsr candidateRanges.first
-rangeReady
-	; Preserve the entire span for width queries, including earlier rows.
-	move.l a5, CandidateStart
-	move.l d3, CandidateCount
 rowLoop
 	tst.l d3
 	beq.w rangeEnd
@@ -413,7 +407,7 @@ rangeEnd
 	movea.l package.Context.Package(a2), a0
 	jsr candidateRanges.next
 	tst.l d3
-	bne.w rangeReady
+	bne.w rowLoop
 	bra.w fail
 success
 	move.w Unresolved, Selected+Result.Unresolved
@@ -1593,18 +1587,24 @@ stable
 	rts
 	.bend  ; unstableWiden
 
-; One span includes every row for this owner, mnemonic and qualifier.
-; Unindexed packages expose the whole table. Check the complete key and
-; owner in either case without advancing the selection cursor.
+; Conservative metadata scan; no register spellings or target widths.
 hasWiderRow	.block
-	movem.l d1-d2/a1, -(sp)
-	move.l CandidateCount, d1
-	movea.l CandidateStart, a1
+	movem.l d1-d4/a0-a1, -(sp)
+	movea.l package.Context.Package(a2), a0
+	move.l package.Header.RowCount(a0), d1
+	movea.l a0, a1
+	adda.l package.Header.Rows(a0), a1
 next
 	tst.l d1
 	beq.w no
-	move.l package.Row.Name(a5), d2
-	cmp.l package.Row.Name(a1), d2
+	move.w package.Row.Name(a5), d2
+	cmp.w package.Row.Name(a1), d2
+	bne.w advance
+	move.b package.Row.Qualifier(a5), d2
+	cmp.b package.Row.Qualifier(a1), d2
+	bne.w advance
+	move.b package.Row.Shape(a5), d2
+	cmp.b package.Row.Shape(a1), d2
 	bne.w advance
 	move.b package.Row.Owner(a5), d2
 	cmp.b package.Row.Owner(a1), d2
@@ -1623,7 +1623,7 @@ advance
 no
 	moveq #0, d0
 done
-	movem.l (sp)+, d1-d2/a1
+	movem.l (sp)+, d1-d4/a0-a1
 	rts
 	.bend
 

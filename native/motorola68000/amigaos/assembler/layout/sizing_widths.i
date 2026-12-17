@@ -73,10 +73,12 @@ sizingInstruction	.block
 	moveq #-1, d0
 	bra.w done
 miss
+	st encoding.SizingIndependent
 	jsr encoding.encode
+	tst.b encoding.SizingIndependent
+	sf encoding.SizingIndependent
+	beq.w done
 	tst.l d0
-	bne.w done
-	tst.b encoding.SizingDependent
 	bne.w done
 	tst.w encoding.Result.Unresolved(a0)
 	bne.w done

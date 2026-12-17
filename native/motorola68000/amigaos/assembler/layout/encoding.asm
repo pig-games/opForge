@@ -170,9 +170,9 @@ BranchOwner	.res long, 1
 BranchCursor	.res long, 1
 BranchWidths	.res byte, memory.Block.Used+4
 	.pub
-; Sticky over the entire selection, including candidates that lose. Only
-; fixed table and sequence encodings using structural operands are reusable.
-SizingDependent	.res word, 1
+; Set only by the sizing caller. Any dependency clears this proof for
+; the whole selection, including candidates that lose.
+SizingIndependent	.res word, 1
 	.priv
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
@@ -196,7 +196,6 @@ Selection	.res byte, SelectionPosition.Projection+4
 ; D2-D7/A2-A6 are preserved; CCR reflects D0. No source spelling is consulted.
 encode	.block
 	.SELECTION_POSITION_CLEAR Selection
-	clr.b SizingDependent
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_SELECTION
 	movem.l d2-d7/a2-a6, -(sp)
 	clr.l ValueDiagnostic+package.DiagnosticResult.Text
@@ -304,7 +303,7 @@ rowLoop
 	move.w package.Row.StateGuard(a5), d0
 	beq.w guardReady
 	movem.l a2, -(sp)
-	st SizingDependent
+	sf SizingIndependent
 	movea.l package.Context.Package(a2), a2
 	jsr state.check
 	movem.l (sp)+, a2
@@ -1487,18 +1486,18 @@ tryRow	.block
 	beq.w tableNone
 	cmpi.b #RECIPE_SEMANTIC_SEQUENCE, d0
 	beq.w sequenceCandidate
-	st SizingDependent
+	cmpi.b #RECIPE_SEMANTIC_INPUTS, d0
+	beq.w semantic
+	cmpi.b #RECIPE_SEMANTIC_TABLE, d0
+	beq.w semantic
+	sf SizingIndependent
 	cmpi.b #RECIPE_U8, d0
 	beq.w tableU8
 	cmpi.b #RECIPE_U16, d0
 	beq.w tableU16
 	cmpi.b #RECIPE_REL8, d0
 	beq.w tableRel8
-	cmpi.b #RECIPE_SEMANTIC_INPUTS, d0
-	beq.w semantic
 	cmpi.b #RECIPE_SEMANTIC_BRANCH, d0
-	beq.w semantic
-	cmpi.b #RECIPE_SEMANTIC_TABLE, d0
 	beq.w semantic
 	bra.w bad
 tableU8
@@ -1683,6 +1682,12 @@ branchStateReady
 	bne.w bad
 	bra.w recipeReady
 ordinary
+	; Only a plain encoding VM is restricted to its projected inputs.
+	; Branch and fixup VMs may read PC even on a failed alternative.
+	cmpi.w #package.PROGRAM_ENCODING, d2
+	beq.w executeSemantic
+	sf SizingIndependent
+executeSemantic
 	jsr encoding.semantic
 	tst.l d0
 	bne.w bad
@@ -1883,7 +1888,7 @@ projected
 	beq.w next
 	bra.w encodeStage
 fixupProjection
-	st SizingDependent
+	sf SizingIndependent
 	bset #GEOMETRY_FIXUP_BIT, Selected+Result.Geometry+1
 	bsr.w projectFixup
 	bclr #GEOMETRY_FIXUP_BIT, Selected+Result.Geometry+1
@@ -2068,7 +2073,13 @@ unhandled
 ; A0/A1=expression, A2=package.Context. Expression ABI and registers retained.
 ; D0/CCR=status; reject values outside signed-i32/unsigned-u32 representation.
 evaluateScalar	.block
-	st SizingDependent
+	tst.b SizingIndependent
+	beq.w scalarReady
+	; A compiled numeric leaf cannot observe symbols, the PC or loop state.
+	jsr expression.literalCapsule
+	beq.w scalarReady
+	sf SizingIndependent
+scalarReady
 	move.l d4, -(sp)
 	; Fixed VM programs have static emitted geometry. Their candidate ranges,
 	; value programs and opcode inputs must not observe movable addresses unless
@@ -2410,7 +2421,7 @@ nameUniqueValue
 	moveq #0, d3
 	bra.w valueReady
 pathValue
-	st SizingDependent
+	sf SizingIndependent
 	bsr.w operandSpan
 	bne.w valueReady
 	move.l d4, -(sp)
@@ -2603,7 +2614,7 @@ return
 
 ; A0/A1=target operand after its optional hash. D0/CCR=status.
 targetOperand	.block
-	st SizingDependent
+	sf SizingIndependent
 	bsr.w operandSpan
 	bne.w done
 	cmpa.l a1, a0
@@ -3149,7 +3160,7 @@ bad
 ; Tuple fields retain exact arity and item index from the package selector.
 ; Shared bounds expose scalar/name leaves; classes and qualifiers remain package data.
 projectionTupleItem	.block
-	st SizingDependent
+	sf SizingIndependent
 	cmpi.b #14, package.Projection.Kind(a4)
 	beq.w arity
 	bsr.w tupleProjectionSpan
@@ -3359,7 +3370,7 @@ done
 ; Project a package-mapped register mask through the reusable bounded list
 ; parser. The map and reversal reside in this row's projection metadata.
 projectionRegisterMask	.block
-	st SizingDependent
+	sf SizingIndependent
 	bsr.w operandSpan
 	tst.l d0
 	bne.w return
@@ -3521,7 +3532,7 @@ valueProgram	.block
 	moveq #0, d4
 	move.w package.Program.Context(a0), d0
 	beq.w inputs
-	st SizingDependent
+	sf SizingIndependent
 	cmpi.w #package.PROGRAM_CONTEXT_PC, d0
 	beq.w position
 	cmpi.w #package.PROGRAM_CONTEXT_SYMBOL, d0

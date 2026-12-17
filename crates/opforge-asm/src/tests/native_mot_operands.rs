@@ -829,6 +829,17 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
     bytes.extend([0x4e, 0x75]);
     repeated.expected = Some(bytes);
     list.push((repeated, PRESET));
+
+    // Re-enter one prepared instruction with a different value in the same cell.
+    list.push((
+        case(
+            "repeated-mutable-immediate",
+            "68080",
+            " .for counter in {$1001,$1002}\n move.l #counter,d0\n .endfor\n rts",
+            Some("20 3c 00 00 10 01 20 3c 00 00 10 02 4e 75"),
+        ),
+        PRESET,
+    ));
     for (spelling, gap, prefix) in [
         ("beq.auto", 126, &[0x67, 0x7e][..]),
         ("beq.b", 128, &[0x67, 1][..]),

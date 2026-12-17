@@ -5,6 +5,7 @@
 	.use amigaos.dos.interface as dos
 	.use opforge.vm.prvm.statement_abi as abi
 	.use opforge.vm.prvm.statement_compile as compile
+	.use opforge.vm.prvm.statement_request as request
 	.use opforge.vm.prvm.statement_match as matcher
 	.use opforge.vm.prvm.statement_head as head
 	.use opforge.vm.prvm.statement_text as text
@@ -64,9 +65,79 @@ done
 	.endsection
 	.priv
 	.section code, kind=code
+; Exercise trusted table ordering independently of the current production
+; tables. Reads can alias each other, even after a write moves a read row.
+; D0/CCR=zero on success. Clobbers D0-D3/A0-A2.
+checkRanges	.block
+	lea CompileRequest, a0
+	move.l #OutputBuffer, abi.CompileFrame.ProgramPtr(a0)
+	move.l #8, abi.CompileFrame.ProgramBytes(a0)
+	move.l #OutputBuffer+8, abi.CompileFrame.OutputPtr(a0)
+	move.l #8, abi.CompileFrame.OutputCapacity(a0)
+	move.l #OutputBuffer+2, abi.CompileFrame.ArenaPtr(a0)
+	move.l #6, abi.CompileFrame.ArenaBytes(a0)
+	move.l #OutputBuffer+16, abi.CompileFrame.WorkspacePtr(a0)
+	move.l #8, abi.CompileFrame.WorkspaceCapacity(a0)
+	clr.l abi.CompileFrame.StepBudget(a0)
+	lea TextBudget, a2
+	move.l #17, (a2)
+	bsr.w validate
+	bne.w fail
+	; A later reader overlaps a write by one byte.
+	addq.l #1, abi.CompileFrame.ArenaBytes(a0)
+	bsr.w reject
+	bne.w fail
+	clr.l abi.CompileFrame.ArenaBytes(a0)
+	; Empty inputs inside a write are valid.
+	move.l #OutputBuffer+10, abi.CompileFrame.ArenaPtr(a0)
+	bsr.w validate
+	bne.w fail
+	; Reject a second write into the first write, the original frame
+	; displaced by it, or a read outside the writable prefix.
+	move.l #OutputBuffer+14, abi.CompileFrame.WorkspacePtr(a0)
+	bsr.w reject
+	bne.w fail
+	move.l a0, abi.CompileFrame.WorkspacePtr(a0)
+	bsr.w reject
+	bne.w fail
+	move.l #OutputBuffer, abi.CompileFrame.WorkspacePtr(a0)
+	bsr.w reject
+	bne.w fail
+	move.l a2, abi.CompileFrame.WorkspacePtr(a0)
+	bsr.w reject
+	bne.w fail
+	clr.l abi.CompileFrame.WorkspaceCapacity(a0)
+	move.l a2, abi.CompileFrame.ProgramPtr(a0)
+	bsr.w reject
+	bne.w fail
+	cmpi.l #17, (a2)
+	bne.w fail
+	suba.l a2, a2
+	bsr.w validate
+	bne.w fail
+	moveq #0, d0
+	rts
+fail
+	moveq #1, d0
+	rts
+reject
+	bsr.w validate
+	cmpi.l #abi.INVALID_ARGUMENT, d0
+	rts
+validate
+	lea RangeChecks, a1
+	moveq #abi.COMPILE_FRAME_BYTES, d0
+	moveq #4, d1
+	moveq #abi.COMPILE_FRAME_BYTES, d2
+	moveq #abi.CompileFrame.StepBudget, d3
+	jmp request.validateBudget
+	.bend  ; checkRanges
+
 ; Execute every counted fixture, checking exact exhaustion and atomic publication.
 ; D0=guest return code; clobbers D1-D7/A0-A6/CCR.
 cases	.block
+	bsr.w checkRanges
+	bne.w fail
 	move.l #Fixture, Cursor
 	moveq #4, d0
 	bsr.w take
@@ -450,6 +521,11 @@ DosName
 	.dos.libraryName
 OutputName	.byte "Work:statement-results.bin", 0
 	.align 2
+RangeChecks
+	.word abi.CompileFrame.ProgramPtr, abi.CompileFrame.ProgramBytes, 0, 0, 0
+	.word abi.CompileFrame.OutputPtr, abi.CompileFrame.OutputCapacity, 0, 1, 1
+	.word abi.CompileFrame.ArenaPtr, abi.CompileFrame.ArenaBytes, 0, 0, 0
+	.word abi.CompileFrame.WorkspacePtr, abi.CompileFrame.WorkspaceCapacity, 0, 1, 1
 Fixture	.incbin "statement-cases.bin"
 FixtureEnd
 	.endsection

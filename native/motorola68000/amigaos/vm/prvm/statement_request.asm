@@ -17,9 +17,8 @@ CHECK_BYTES = Check.Mutable+2
 Bound	.struct
 Start	.long ?
 End	.long ?
-Mutable	.long ?
 	.endstruct
-BOUND_BYTES = Bound.Mutable+4
+BOUND_BYTES = Bound.End+4
 BOUND_CAPACITY = 12
 	.pub
 	.section code, kind=code
@@ -95,14 +94,12 @@ validateBudget	.block
 	bne.w done
 	tst.l 0(a4, d3.l)
 	bmi.w invalid
-	move.l a4, (a6)  ; Bound.Start (zero offset)
-	move.l a4, d0
-	add.l d2, d0
-	move.l d0, Bound.End(a6)
-	clr.l Bound.Mutable(a6)
-	lea BOUND_BYTES(a6), a5
+	; Keep writable bounds first. Reads only have to check that prefix.
+	; A5 points to the next free slot, D6 counts writable bounds.
+	movea.l a6, a5
+	moveq #0, d6
 	move.l a2, d0
-	beq.w next
+	beq.w frame
 	cmpi.l #BOUND_CAPACITY-2, d7
 	bhi.w invalid
 	movea.l a2, a0
@@ -114,12 +111,19 @@ validateBudget	.block
 	move.l d2, d1
 	jsr inputs.separate
 	bne.w done
-	move.l a2, (a5)  ; Bound.Start (zero offset)
+	move.l a2, (a5)+
 	move.l a2, d0
 	addq.l #4, d0
-	move.l d0, Bound.End(a5)
-	move.l #1, Bound.Mutable(a5)
-	adda.w #BOUND_BYTES, a5
+	move.l d0, (a5)+
+	moveq #1, d6
+frame
+	movea.l a5, a2  ; first readable slot
+	move.l a4, (a5)+
+	move.l a4, d0
+	add.l d2, d0
+	move.l d0, (a5)+
+	move.l d6, d5
+	addq.l #1, d5  ; total nonempty bounds including the frame
 next
 	moveq #0, d0
 	move.w Check.Pointer(a3), d0
@@ -146,35 +150,42 @@ addressReady
 	move.l d4, d0
 	jsr inputs.span
 	bne.w done
-	move.l a0, (a5)  ; Bound.Start (zero offset)
-	move.l a0, d0
-	add.l d4, d0
-	move.l d0, Bound.End(a5)
-	moveq #0, d6
-	move.w Check.Mutable(a3), d6
-	move.l d6, Bound.Mutable(a5)
 	tst.l d4
 	beq.w advance
+	move.l a0, d2
+	add.l d2, d4  ; exclusive end, wrap checked by inputs.span
+	move.l d6, d3
+	tst.w Check.Mutable(a3)
+	beq.w compare
+	move.l d5, d3  ; writes must be disjoint from every prior range
+compare
 	movea.l a6, a1
+	bra.w remaining
 prior
-	cmpa.l a5, a1
-	beq.w advance
-	move.l Bound.Mutable(a1), d0
-	or.l d6, d0
-	beq.w priorNext
-	move.l (a1), d0  ; Bound.Start (zero offset)
-	cmp.l Bound.End(a1), d0
-	beq.w priorNext
-	cmp.l Bound.End(a5), d0
+	cmp.l Bound.End(a1), d2
 	bhs.w priorNext
-	move.l (a5), d0  ; Bound.Start (zero offset)
-	cmp.l Bound.End(a1), d0
-	blo.w invalid
+	cmp.l Bound.Start(a1), d4
+	bhi.w invalid
 priorNext
 	adda.w #BOUND_BYTES, a1
-	bra.w prior
+remaining
+	dbra d3, prior
+	tst.w Check.Mutable(a3)
+	beq.w append
+	; The frame guarantees a readable row at the prefix boundary.
+	; Move it to the free slot, then insert the new write in its place.
+	move.l (a2), (a5)+
+	move.l Bound.End(a2), (a5)+
+	move.l d2, (a2)+
+	move.l d4, (a2)+
+	addq.l #1, d6
+	bra.w stored
+append
+	move.l d2, (a5)+
+	move.l d4, (a5)+
+stored
+	addq.l #1, d5
 advance
-	adda.w #BOUND_BYTES, a5
 	adda.w #CHECK_BYTES, a3
 	subq.l #1, d7
 	bne.w next

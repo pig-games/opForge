@@ -1073,3 +1073,67 @@ through `"option7"`) that emit a single byte each. In the same A, B, B, A
 order at 520 MiB, mean completion fell from 4.72 to 4.70 seconds for one
 overload and from 5.95 to 5.59 for eight. All outputs matched the expected
 8,192 bytes. This isolates the benefit when many signatures share a name.
+
+### Named imports and optional template records on AmigaOS
+
+The native assembler filters unqualified names against each immutable
+selection list before walking the list. Each of the 16 slots now has
+one byte for each of the 32 possible low five bits of an initial. A
+bit in that byte records a possible length modulo eight. This adds
+448 bytes to import scratch. ASCII case cannot hide a match. A set bit
+still requires the full comparison, including the alias spelling and
+duplicate checks. A colliding list invalidates its slot before filling it.
+
+An ordinary scalar macro or segment may already own a packed numeric
+record as well as an optional recipe for reconstructing its spelling.
+When statement lookup is the sole reason to request spelling, a fixed
+package dot head cannot start a statement invocation. Reuse that record
+with normal numeric substitution. Keep recipes for possible formal
+heads, external statement bodies, typed lists, labels, listings,
+package changes, captured bodies and mandatory lexical substitutions.
+A trial that also bypassed statement bodies failed the data-list loop
+regression. Only the corrected version reached the board.
+
+Separate instrumented FS-UAE runs on the original game counted 223,300
+individual named-import leaf comparisons before the filter and 98,273
+after it. Packed replay reduced line reconstructions from 5,257 to 3,321
+and full invocation preparations from 18,600 to 17,607. The same 1,556
+statement calls were queued. No Motorola rules moved out of `mot.i`.
+
+The following release checks used the clean field and self-build methods
+above. All times are guest seconds. Hardware uses the assembler's
+`Finished` line and the fixed self-build sources. Each FS-UAE revision
+assembles its own source tree, with cold / warm self-build times.
+`008b2055` has the same installed native binary as the earlier
+`058adcf8` run. Both baseline readings are included to show variation.
+
+| Machine and build | Motorola | Converted | Self-build |
+|---|---:|---:|---:|
+| A6000 earlier baseline | 78.80 | 56.36 | 288.14 |
+| A6000 fresh baseline | 78.42 | 52.88 | 291.42 |
+| A6000 import filter `c368cddd` | 78.00 | 52.98 | 288.52 |
+| A6000 filter and packed replay `363bc45b` | 78.08 | 53.36 | 292.76 |
+| FS-UAE 8 MiB baseline | 37.86 | 16.60 | 224 / 11 |
+| FS-UAE 8 MiB filter | 36.02 | 16.10 | 227 / 12 |
+| FS-UAE 8 MiB both | 36.12 | 16.48 | 228 / 12 |
+| FS-UAE 520 MiB baseline | 36.00 | 15.22 | 198 / 8 |
+| FS-UAE 520 MiB filter | 34.32 | 14.80 | 196 / 8 |
+| FS-UAE 520 MiB both | 33.96 | 14.88 | 196 / 8 |
+
+Every game Hunk matched the 147,704,096-byte Rust reference. Cold
+self-builds rebuilt 240 objects and matched their respective Rust images.
+Warm emulator runs reused 240 objects. A repeat on the A6000 took 78.44 seconds for
+the original game. Preparation fell from 38.36 to 37.06 and 37.36 seconds
+in the two final runs. Linking rose from 32.94 to 33.76 seconds in both.
+In forward and reverse order within separate FS-UAE boots, Motorola
+preparation fell by 1.44 and 1.48 seconds at 520 MiB. Linking varied
+from 10.68 to 14.94 seconds for the same final executable. The evidence
+supports less preparation work. Overall game and self-build times remain
+within the variation seen across runs.
+
+Two other changes were withdrawn. A second head probe avoided 7,775
+invocation preparations but moved hardware preparation time from 38.36
+to 38.38 seconds. A register index required 512 bytes and took 79.06
+seconds for the Motorola game and 290.40 for the hardware self-build.
+Neither justified its extra work. Sizing still runs the complete
+convergence and validation passes.

@@ -7,14 +7,15 @@
 	.use opforge.tests.assembler.prepared_store_probe as prepared
 	.use opforge.tests.assembler.lexical_store_probe as lexical
 	.use opforge.tests.assembler.lexical_names_probe as names
+	.use opforge.tests.assembler.memory_growth_probe as growth
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
 	.priv
-RESULT_BYTES = 20
+RESULT_BYTES = 24
 	.pub
 	.section entry, kind=code
 ; D0/CCR=0 only after all zero statuses are written/closed; otherwise first failed
-; probe ordinal (1..5) or IO error20. Callee-saved registers kept.
+; probe ordinal (1..6) or IO error20. Callee-saved registers kept.
 ; Each probe owns its cleanup, including on failure. Host checks every status.
 start	.block
 	movem.l d2-d7/a2-a6, -(sp)
@@ -29,6 +30,8 @@ start	.block
 	jsr lexical.run
 	move.l d0, (a3)+
 	jsr names.run
+	move.l d0, (a3)+
+	jsr growth.run
 	move.l d0, (a3)+
 	lea DosName, a1
 	moveq #36, d0

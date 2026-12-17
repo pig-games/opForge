@@ -99,7 +99,7 @@ fn native_run(fault: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = scratch();
     let (image, source) = build_probe(&dir.0, fault);
-    let expected = if fault { vec![0x5a] } else { vec![0; 20] };
+    let expected = if fault { vec![0x5a] } else { vec![0; 24] };
     let path = if fault {
         "Work/paged-store-fault.bin"
     } else {

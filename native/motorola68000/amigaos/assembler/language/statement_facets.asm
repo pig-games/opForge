@@ -331,7 +331,7 @@ done
 ; A0/D0=span,D1=mutable flag,D2=even alignment flag,A6=locals.
 ; D0/status/CCR; other registers preserved. Read spans may overlap each other.
 recordSpan	.block
-	movem.l d1-d7/a0-a2, -(sp)
+	movem.l d3-d5/a1, -(sp)
 	move.l d0, d4
 	move.l a0, d3
 	tst.l d2
@@ -346,27 +346,26 @@ aligned
 	cmpi.l #BOUND_LIMIT, d5
 	bhs.w invalid
 	lea BOUNDS(a6), a1
-	moveq #0, d6
+	; Most pairs are disjoint. Check the two half-open bounds before
+	; considering empty spans or overlapping read-only inputs.
+	bra.w remaining
 scan
-	cmp.l d5, d6
-	bhs.w publish
+	cmp.l Bound.End(a1), d3
+	bhs.w next
+	cmp.l Bound.Start(a1), d4
+	bls.w next
 	cmp.l d3, d4
 	beq.w next
 	move.l Bound.Start(a1), d0
 	cmp.l Bound.End(a1), d0
 	beq.w next
-	move.l Bound.Mutable(a1), d7
-	or.l d1, d7
-	beq.w next
-	cmp.l Bound.Start(a1), d4
-	bls.w next
-	cmp.l Bound.End(a1), d3
-	blo.w invalid
+	move.l Bound.Mutable(a1), d0
+	or.l d1, d0
+	bne.w invalid
 next
 	adda.w #BOUND_BYTES, a1
-	addq.l #1, d6
-	bra.w scan
-publish
+remaining
+	dbra d5, scan
 	move.l d3, Bound.Start(a1)
 	move.l d4, Bound.End(a1)
 	move.l d1, Bound.Mutable(a1)
@@ -376,7 +375,7 @@ publish
 invalid
 	moveq #abi.INVALID_ARGUMENT, d0
 done
-	movem.l (sp)+, d1-d7/a0-a2
+	movem.l (sp)+, d3-d5/a1
 	tst.l d0
 	rts
 	.bend  ; recordSpan

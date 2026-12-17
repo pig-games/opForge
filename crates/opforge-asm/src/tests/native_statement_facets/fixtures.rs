@@ -265,11 +265,25 @@ pub(super) fn batch() -> (Vec<u8>, Vec<u8>) {
         }
         cases.push(case.rejected(7));
     }
-    for fault in 1..=5 {
+    for fault in 1..=6 {
         let mut case = baseline.clone();
         case.fault = fault;
         cases.push(case.rejected(4));
     }
+    // The two read-only spans share the first two bytes of "alpha".
+    let mut shared = baseline.clone();
+    shared.fault = 7;
+    shared.ids[0] = u16::from_be_bytes(*b"al");
+    cases.push(shared);
+    // Empty spans inside a writable range are valid in either scan order.
+    let mut empty_input = Case::new(tokenize("="), None);
+    assert!(empty_input.lexemes.is_empty());
+    empty_input.fault = 8;
+    cases.push(empty_input);
+    let mut empty_output = Case::new(vec![], None);
+    empty_output.names = 0;
+    empty_output.fault = 9;
+    cases.push(empty_output);
     for budget in [0, 1] {
         let mut case = baseline.clone();
         case.budget = budget;

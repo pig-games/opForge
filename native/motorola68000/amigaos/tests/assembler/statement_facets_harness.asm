@@ -37,6 +37,10 @@ FAULT_ARENA_INPUT = 2
 FAULT_ODD_VIEW = 3
 FAULT_NAME_VIEW = 4
 FAULT_FRAME_VIEW = 5
+FAULT_PARTIAL_OVERLAP = 6
+SHARED_IDS = 7
+EMPTY_LEXEMES = 8
+EMPTY_NAMES = 9
 	.pub
 	.section entry, kind=code
 start	.block
@@ -256,8 +260,24 @@ nameFault
 	move.l #Views, adapter.Frame.Names(a0)
 frameFault
 	cmpi.l #FAULT_FRAME_VIEW, CaseHeader.Fault(a4)
-	bne.w ready
+	bne.w partial
 	move.l #Request, adapter.Frame.Views(a0)
+partial
+	cmpi.l #FAULT_PARTIAL_OVERLAP, CaseHeader.Fault(a4)
+	bne.w sharedIds
+	subq.l #2, adapter.Frame.Names(a0)
+sharedIds
+	cmpi.l #SHARED_IDS, CaseHeader.Fault(a4)
+	bne.w emptyLexemes
+	move.l LexemePtr, adapter.Frame.Ids(a0)
+emptyLexemes
+	cmpi.l #EMPTY_LEXEMES, CaseHeader.Fault(a4)
+	bne.w emptyNames
+	move.l #Views+2, adapter.Frame.Lexemes(a0)
+emptyNames
+	cmpi.l #EMPTY_NAMES, CaseHeader.Fault(a4)
+	bne.w ready
+	move.l #Views+2, adapter.Frame.Names(a0)
 ready
 	; Require identical status and work charge even for short budgets and
 	; rejected packets. The live Rust oracle checks the cached output below.

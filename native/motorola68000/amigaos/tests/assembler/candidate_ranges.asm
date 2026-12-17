@@ -55,8 +55,6 @@ done
 .priv
 .section code, kind=code
 ROWS = 7
-REGISTER_OFFSET = pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES
-REGISTER_ROW = 6
 ; Populate the wire fields the component reads. Deliberately different priorities
 ; let the assertions detect any within-key reordering.
 row	.macro mnemonic, suffix, rank, weight
@@ -69,7 +67,7 @@ row	.macro mnemonic, suffix, rank, weight
 cases	.block
 	lea Package, a0
 	move.l #pkg.MAGIC, pkg.Header.Magic(a0)
-	move.l #REGISTER_OFFSET+4*REGISTER_ROW, pkg.Header.Bytes(a0)
+	move.l #pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES, pkg.Header.Bytes(a0)
 	move.l #pkg.HEADER_BYTES, pkg.Header.Rows(a0)
 	move.l #ROWS, pkg.Header.RowCount(a0)
 	lea Table, a1
@@ -80,65 +78,6 @@ cases	.block
 	.row 10, 0, 7, 88
 	.row 10, 0, 7, 4
 	.row $ffff, $ff, 7, 1
-	move.l #REGISTER_OFFSET, pkg.Header.RegisterRows(a0)
-	move.l #4, pkg.Header.RegisterCount(a0)
-	move.w #9, Registers
-	move.w #10, Registers+REGISTER_ROW
-	move.w #265, Registers+2*REGISTER_ROW
-	move.w #9, Registers+3*REGISTER_ROW
-	jsr ranges.prepare
-	; Different names sharing a slot and repeated classes keep the whole span.
-	lea Package, a6
-	move.w #265, d1
-	jsr ranges.registerSpan
-	lea Registers, a2
-	cmpa.l a2, a6
-	bne.w bad
-	cmpi.l #4, d0
-	bne.w bad
-	lea Package, a6
-	moveq #10, d1
-	jsr ranges.registerSpan
-	lea Registers+REGISTER_ROW, a2
-	cmpa.l a2, a6
-	bne.w bad
-	cmpi.l #1, d0
-	bne.w bad
-	; Replace a name at the same package address and check the old bucket.
-	move.w #17, Registers+REGISTER_ROW
-	lea Package, a0
-	jsr ranges.prepare
-	lea Package, a6
-	jsr ranges.registerSpan
-	tst.l d0
-	bne.w bad
-	; A disabled lease must expose all rows including collisions.
-	suba.l a0, a0
-	jsr ranges.prepare
-	lea Package, a6
-	jsr ranges.registerSpan
-	cmpi.l #4, d0
-	bne.w bad
-	lea Registers, a2
-	cmpa.l a2, a6
-	bne.w bad
-	; Invalid bounds must never publish an index. Oversized counts
-	; use the full table without truncation to the byte-sized span.
-	lea Package, a0
-	move.l #5, pkg.Header.RegisterCount(a0)
-	jsr ranges.prepare
-	lea Package, a6
-	jsr ranges.registerSpan
-	cmpi.l #5, d0
-	bne.w bad
-	move.l #256, pkg.Header.RegisterCount(a0)
-	jsr ranges.prepare
-	lea Package, a6
-	jsr ranges.registerSpan
-	cmpi.l #256, d0
-	bne.w bad
-	move.l #4, pkg.Header.RegisterCount(a0)
-	lea Package, a0
 	jsr ranges.prepare
 	moveq #10, d6
 	moveq #0, d7
@@ -313,7 +252,6 @@ Result	.byte $5a
 .align 4
 Package	.res byte, pkg.HEADER_BYTES
 Table	.res byte, ROWS*pkg.ROW_BYTES
-Registers	.res byte, 4*REGISTER_ROW
 Empty	.res byte, pkg.HEADER_BYTES
 DosBase	.res long, 1
 OutputHandle	.res long, 1

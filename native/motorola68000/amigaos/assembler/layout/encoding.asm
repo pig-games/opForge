@@ -147,6 +147,7 @@ MemberMask	.res word, 1
 Unresolved	.res word, 1
 UnstableZero	.res word, 1
 ScalarObservation	.res word, 1
+SelectionRead	.res byte, expression.SELECTION_READ_BYTES
 StabilityOperand	.res word, 1
 Records	.res byte, 128
 ; Adjacent BSS labels preserve both the suffix layout and relocatable identities.
@@ -195,6 +196,7 @@ Selection	.res byte, SelectionPosition.Projection+4
 ; failure returns D0=1,A0/A1=null,D1=0. The next attempt invalidates the borrow.
 ; D2-D7/A2-A6 are preserved; CCR reflects D0. No source spelling is consulted.
 encode	.block
+	clr.l SelectionRead+expression.SelectionRead.End
 	.SELECTION_POSITION_CLEAR Selection
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_SELECTION
 	movem.l d2-d7/a2-a6, -(sp)
@@ -2115,7 +2117,8 @@ fixupScalar
 	cmpi.l #SCALAR_HANDLED, d0
 	beq.w captured
 evaluate
-	jsr expression.evaluateWithObservations
+	move.l #SelectionRead, d0
+	jsr expression.evaluateForSelection
 	move.w d4, ScalarObservation
 	lsr.l #1, d4
 	bra.w evaluated
@@ -2553,7 +2556,8 @@ projectionTargetExpression	.block
 	bsr.w targetOperand
 	bne.w done
 	movea.l a0, a6
-	jsr expression.evaluateWithObservations
+	move.l #SelectionRead, d0
+	jsr expression.evaluateForSelection
 	tst.l d0
 	beq.w evaluated
 	movea.l a6, a0

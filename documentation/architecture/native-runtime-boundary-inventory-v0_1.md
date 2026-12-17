@@ -226,11 +226,11 @@ Imports: `opforge.packages.format`, `opforge.assembler.symbols.scopes`, `opforge
 
 Source: `native/motorola68000/amigaos/assembler/prepare/expression.asm`
 
-Entry: `configure`. Static routines: 31. Possible imports: 14. Section declarations: `front_code`, `code`, `bss`.
+Entry: `configure`. Static routines: 32. Possible imports: 14. Section declarations: `bss`, `front_code`, `code`, `bss`.
 
 Literal include closure (9 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`, `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry_enabled.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_noop.i`, `native/motorola68000/amigaos/debug/hotspot_telemetry_enabled.i`.
 
-Routines: `configure`, `deferCompile`, `configureBuiltins`, `isBuiltin`, `capsuleSpan`, `literalCapsule`, `normalizeSyntax`, `validateSyntax`, `bindFields`, `rawTokenEnd`, `compile`, `compileUnfolded`, `observeSyntax`, `observeAnchor`, `isLiteral`, `compileValue`, `compileValueUnfolded`, `configureRequest`, `compileMode`, `requiresTyped`, `compoundSymbols`, `bareTypeScalar`, `leafStability`, `evaluate`, `evaluateWithSymbols`, `evaluateWithObservations`, `evaluateWithStability`, `evaluateWithSectionOffsets`, `testAvailability`, `evaluateTransient`, `evaluateValue`.
+Routines: `configure`, `deferCompile`, `configureBuiltins`, `isBuiltin`, `capsuleSpan`, `literalCapsule`, `normalizeSyntax`, `validateSyntax`, `bindFields`, `rawTokenEnd`, `compile`, `compileUnfolded`, `observeSyntax`, `observeAnchor`, `isLiteral`, `compileValue`, `compileValueUnfolded`, `configureRequest`, `compileMode`, `requiresTyped`, `compoundSymbols`, `bareTypeScalar`, `leafStability`, `evaluate`, `evaluateWithSymbols`, `evaluateWithObservations`, `evaluateForSelection`, `evaluateWithStability`, `evaluateWithSectionOffsets`, `testAvailability`, `evaluateTransient`, `evaluateValue`.
 
 Imports: `opforge.vm.prvm.abi`, `opforge.vm.exprvm.runtime`, `opforge.assembler.prepare.fold`, `opforge.vm.exvm.runtime`, `opforge.vm.exprvm.values_runtime`, `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.assembler.source.records`, `opforge.debug.runtime_profile`, `opforge.debug.memory_profile`, `opforge.debug.hotspot_profile`.
 

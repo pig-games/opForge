@@ -191,16 +191,19 @@ Test these changes individually, in order of likely reach.
    already rejects symbol counts outside 1 through 65,536. Try one
    `subq.l #1,d0` before `clearSymbols`, then `dbra d0,clearSymbols`.
    [DBRA][dec-loop] uses the low word on the 68020. The exit counter and
-   flags differ, so check that neither is consumed. The original loop ends
-   with `bne.w`. The PRM lists short branch forms for decrement fusion.
-   Check 0, 1, 65,535, 65,536 and rejection above the limit. The current
-   and proposed isolated kernels both assemble to 16 bytes including RTS.
-   The proposal removes one instruction per iteration after the first.
+   flags differ. The next call, [parameters.load][generic-parameters],
+   takes A0 alone and returns status in D0 and CCR. The original loop
+   ends with `bne.w`. The PRM lists short branch forms for decrement
+   fusion. Both isolated kernels assembled to 16 bytes including RTS.
+   Counter arithmetic matched all 65,536 admitted counts. The proposed
+   loop removes one instruction per iteration after the first. Verify
+   the existing rejection of zero and oversized counts in a native trial.
 
 Use clean, reverse-order A6000 game and self-build comparisons to assess
 speed. Use FS-UAE to verify equivalent results and the 8 MiB path. Neither
 the source counts nor emulator timings establish actual fusion on hardware.
 
+[generic-parameters]: ../../native/motorola68000/amigaos/assembler/symbols/parameters.asm
 [generic-memory]: ../../native/motorola68000/amigaos/platform/memory.asm
 [generic-values]: ../../native/motorola68000/amigaos/vm/exprvm/values_runtime.asm
 [generic-assembly]: ../../native/motorola68000/amigaos/assembler/layout/assembly.asm

@@ -378,6 +378,16 @@ fn compact_cases() -> Vec<CompactCase> {
         cases.push(case(name, COMPACT_SELECTOR, code, expected, 0, 0));
     }
 
+    // A symbol prefix is not a complete program. Even on error its read
+    // must be reported, and no provisional word may leak into the result.
+    for (name, code, status) in [
+        ("missing symbol end", vec![0x12, 0, 0], 51),
+        ("trailing symbol bytes", vec![0x12, 0, 0, 0, 0], 56),
+        ("extra stack cell", vec![0x11, 0x12, 0, 0, 0], 56),
+    ] {
+        cases.push(case(name, COMPACT_SELECTOR, code, Err(status), -7, 1));
+    }
+
     // Provisional scalar cells keep their numeric binding while reporting an
     // unresolved dependency. Typed-unavailable compact cells remain rejected.
     for selector in [CANONICAL_PROVISIONAL_SELECTOR, COMPACT_PROVISIONAL_SELECTOR] {
@@ -395,6 +405,11 @@ fn compact_cases() -> Vec<CompactCase> {
                 1,
             );
             provisional.unresolved = 1;
+            cases.push(CompactCase {
+                name: "provisional scalar alone",
+                code: vec![0x12, 0, 0, 0],
+                ..provisional
+            });
             cases.push(provisional);
         }
     }

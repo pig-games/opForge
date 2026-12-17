@@ -541,10 +541,29 @@ scalarDefined
 	tst.b 0(a2, d6.l)
 	bmi.w malformed
 scalarValues
-	bsr.w push
-	bne.w depth
 	movea.l Frame.Values(a6), a2
 	lsl.l #3, d6
+	; A bare scalar reference needs only its live cell. Identity, epoch,
+	; provisional status and compact availability were checked above.
+	; Fuse End only for a complete one-symbol program with an empty stack.
+	cmpi.l #1, State.Steps(a3)
+	bne.w stacked
+	move.l a5, d0
+	sub.l a4, d0
+	cmpi.l #1, d0
+	bne.w stacked
+	cmpi.b #runtime.EXPRVM_OPCODE_END, (a4)
+	bne.w stacked
+	addq.l #1, a4
+	addq.l #1, State.Steps(a3)
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXPRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_EVALUATOR
+	move.l runtime.Value.Low(a2, d6.l), d1
+	move.l runtime.Value.High(a2, d6.l), Frame.High(a6)
+	moveq #0, d3
+	bra.w publish
+stacked
+	bsr.w push
+	bne.w depth
 	move.l runtime.Value.Low(a2, d6.l), Cell.Low(a1)
 	move.l runtime.Value.High(a2, d6.l), Cell.High(a1)
 	bra.w next
@@ -1196,6 +1215,11 @@ splitBuiltin
 finish
 	bsr.w complete
 	bne.w failed
+publish
+	move.l State.Unresolved(a3), d2
+	bsr.w observations
+	movea.l a4, a0
+	moveq #STATUS_OK, d0
 	bra.w done
 missingEnd
 	moveq #STATUS_MISSING_END, d0
@@ -1408,8 +1432,8 @@ done
 	.bend  ; splitStrings
 
 ; A3=active Work,A4/A5=cursor/end,A6=Frame,D7=depth. Validate End and publish
-; one result: D0/CCR=status,D1=low,D2=unresolved,D3=kind,D4=symbol presence,
-; A0=after End; Frame.High/Provenance updated on success. Clobbers A0-A2.
+; one result: D0/CCR=status,D1=low,D3=kind. Clobbers A0-A2 and D2/D4.
+; Frame.High/Provenance updated on success. The caller publishes observations.
 ; Scalar results rewind transient descriptors; compound results retain offsets.
 complete	.block
 	cmpa.l a5, a4
@@ -1455,9 +1479,6 @@ availableResult
 retained
 	clr.l Frame.High(a6)
 result
-	move.l State.Unresolved(a3), d2
-	bsr.w observations
-	movea.l a4, a0
 	moveq #STATUS_OK, d0
 	rts
 endStack

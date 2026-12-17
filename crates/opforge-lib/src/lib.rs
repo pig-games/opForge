@@ -4867,11 +4867,12 @@ mod tests {
         .expect("prepare should resolve module-item graph through engine");
 
         assert_eq!(prepared.root_module_id(), "main");
+        let dependency = Path::new("/virtual/modules/dep.asm");
         assert!(
             prepared
                 .dependency_files()
                 .iter()
-                .any(|path| path == &PathBuf::from("/virtual/modules/dep.asm")),
+                .any(|path| path == dependency),
             "dependencies: {:?}",
             prepared.dependency_files()
         );
@@ -4881,7 +4882,7 @@ mod tests {
                 .origins()
                 .iter()
                 .filter_map(|origin| origin.file.as_deref())
-                .any(|file| file == "/virtual/modules/dep.asm"),
+                .any(|file| Path::new(file) == dependency),
             "source origins: {:?}",
             prepared.source_map().origins()
         );

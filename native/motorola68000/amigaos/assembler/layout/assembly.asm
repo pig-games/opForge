@@ -890,13 +890,14 @@ scalarOwner
 	movea.l pkg.Context.Values(a6), a0
 	movea.l pkg.Context.Defined(a6), a1
 	movea.l pkg.Context.SectionIds(a6), a2
+	; Count is 1..65536. The largest count starts DBRA at $ffff.
+	subq.l #1, d0
 clearSymbols
 	clr.l (a0)+
 	clr.l (a0)+
 	clr.b (a1)+
 	clr.b (a2)+
-	subq.l #1, d0
-	bne.w clearSymbols
+	dbra d0, clearSymbols
 	movea.l a6, a0
 	jsr parameters.load
 	bne.w bad

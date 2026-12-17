@@ -1021,3 +1021,55 @@ change and 35.77 → 35.64 for the loop. The latter reduced emulator
 preparation from 19.80 to 19.68 seconds, while A6000 preparation stayed
 at 38.72 seconds. The hardware measurements are single samples. They do
 not establish a repeatable speedup for either change.
+
+### Reusing validation during native overload selection
+
+The [selector](../../native/motorola68000/amigaos/vm/prvm/statement_select.asm)
+validates the match policy and prepared arguments once at the beginning
+of a selection. It remembers the invocation policy pointer and the work
+consumed, adding eight bytes to the temporary selector state. This relies
+on the existing contract that all input spans remain immutable until
+selection ends. Nothing is reused across calls.
+
+The [matcher](../../native/motorola68000/amigaos/vm/prvm/statement_match.asm)
+and [decimal fallback](../../native/motorola68000/amigaos/vm/prvm/statement_fallback.asm)
+have internal entries for that trusted selector state. Standalone callers
+must use the fully validating entries. Each candidate still checks its
+request, memory ranges, plan and available work. Charging the saved count
+uses up any short budget before returning the same exhaustion error.
+Fallback copies can reuse the count. If a split creates new token rows,
+the first derived offer validates them and measures their cost again.
+
+The native budget harness compares both matcher paths with one step short,
+exact validation work and ample work. The invocation harness repeats
+fallback with full validation using exactly the work spent by selection.
+
+Clean builds compared `41983498` with `058adcf8` using the field check and
+self-build procedure above. Times are guest seconds. The A6000 candidate
+ran converted first, then repeated in baseline order. FS-UAE self-build
+times show cold / warm.
+
+| Run | Motorola | Converted | Self-build |
+|---|---:|---:|---:|
+| A6000 baseline | 79.64 | 52.54 | 286.68 |
+| A6000 reuse | 78.80 | 56.36 | 288.14 |
+| A6000 reuse repeat | 78.84 | 53.92 | — |
+| FS-UAE 8 MiB baseline | 37.70 | 15.82 | 221 / 10 |
+| FS-UAE 8 MiB reuse | 36.34 | 16.18 | 222 / 11 |
+| FS-UAE 520 MiB baseline | 34.68 | 14.48 | 189 / 7 |
+| FS-UAE 520 MiB reuse | 34.46 | 14.56 | 192 / 8 |
+
+Every game output matched the Rust reference. All cold self-builds rebuilt
+240 objects, all warm builds reused 240, and the images matched Rust.
+The assembler grew by 120 bytes. In a separate A, B, B, A comparison
+inside one 520 MiB boot, mean Motorola totals were 34.87 → 34.91 seconds.
+The game measurements do not show a consistent speedup across platforms.
+
+To isolate selection, assemble 2,048 calls to `PICK option0,i,17,33,65`
+with `i` cycling through 0–255. The first overload matches the literal
+`"option0"` and four comma-separated byte captures, then emits those
+four bytes. Add seven overloads differing in the literal (`"option1"`
+through `"option7"`) that emit a single byte each. In the same A, B, B, A
+order at 520 MiB, mean completion fell from 4.72 to 4.70 seconds for one
+overload and from 5.95 to 5.59 for eight. All outputs matched the expected
+8,192 bytes. This isolates the benefit when many signatures share a name.

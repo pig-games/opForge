@@ -10,7 +10,6 @@
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.language.statements as definitions
 	.use opforge.assembler.language.statement_session as session
-	.use opforge.assembler.language.statement_facets as facets
 	.use opforge.assembler.language.statement_call as calls
 	.use opforge.assembler.language.statement_tail as tail
 	.use opforge.assembler.language.statement_arguments as arguments
@@ -42,14 +41,11 @@ ACTION_REGULAR = 0
 ACTION_EXPANDED = 2; common frontend expansion queue action
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
-	.section bss, kind=bss
-RouteVisits	.res long, 1
-RouteProbes	.res long, 1
-RouteFull	.res long, 1
 .ifdef OPFORGE_PREPARATION_PROGRESS
+	.section bss, kind=bss
 FailureStep	.res long, 1
-.endif
 	.endsection
+.endif
 .endif
 .endif
 	.priv
@@ -154,20 +150,6 @@ run	.block
 	bne.w ordinary
 	tst.w templates.State.Skipping(a0)
 	bne.w ordinary
-	.MEMORY_COUNTER_INC RouteVisits
-	bsr.w prepareScope
-	; A cached negative route is useful before materializing the call.
-	; Uncertain shapes, unseen heads and positive routes take the full path.
-	movea.l Frame.Writer(a5), a0
-	movea.l session.Frame.HeadNames(a3), a1
-	jsr facets.plainHead
-	beq.w full
-	lea Local.Prepare(a6), a0
-	.MEMORY_COUNTER_INC RouteProbes
-	jsr calls.knownMiss
-	bne.w ordinary
-full
-	.MEMORY_COUNTER_INC RouteFull
 	movea.l a3, a0
 	lea Local.Source(a6), a1
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_FACETS

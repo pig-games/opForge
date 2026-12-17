@@ -1,7 +1,7 @@
 ; Borrowed request wiring only. A3=source Frame,A4=State,A6=locals.
 ; Helpers preserve other registers unless documented otherwise. prepareRequest
 ; clobbers D0; the other request builders preserve all registers.
-prepareScope	.block
+prepareRequest	.block
 	movem.l a0-a1, -(sp)
 	lea Local.Prepare(a6), a0
 	move.l a4, calls.PrepareFrame.State(a0)
@@ -14,18 +14,11 @@ prepareScope	.block
 	add.l a1, d0
 	move.l d0, calls.PrepareFrame.Program(a0)
 	move.l package.Header.StatementMatchBytes(a1), calls.PrepareFrame.ProgramBytes(a0)
-	move.l #STEP_BUDGET, calls.PrepareFrame.StepBudget(a0)
-	movem.l (sp)+, a0-a1
-	rts
-	.bend  ; prepareScope
-
-prepareRequest	.block
-	movem.l a0-a1, -(sp)
-	lea Local.Prepare(a6), a0
 	move.l Local.Source+session.Snapshot.Views(a6), calls.PrepareFrame.HeadViews(a0)
 	move.l Local.Source+session.Snapshot.Count(a6), calls.PrepareFrame.HeadCount(a0)
 	move.l Local.Source+session.Snapshot.Arena(a6), calls.PrepareFrame.HeadArena(a0)
 	move.l Local.Source+session.Snapshot.ArenaBytes(a6), calls.PrepareFrame.HeadArenaBytes(a0)
+	move.l #STEP_BUDGET, calls.PrepareFrame.StepBudget(a0)
 	movea.l State.Work+memory.Block.Pointer(a4), a1
 	adda.l #KEY_OFFSET, a1
 	move.l a1, calls.PrepareFrame.Key(a0)

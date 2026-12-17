@@ -147,7 +147,6 @@ PROGRESS_SCOPED_ROOTS = 310
 PROGRESS_SCOPED_SIZING = 311
 PROGRESS_SCOPED_ITERABLE = 312
 PROGRESS_SCALAR_OBSERVATIONS = 313
-PROGRESS_STATEMENT_ROUTES = 314
 STEP_INDEX = 4
 STEP_SELECT = 5
 STEP_PARAMETERS = 6
@@ -398,9 +397,6 @@ incrementalPolicy
 	.CAPTURE_CLEAR
 	.CAPTURE_STORE_CLEAR pages.diskReads, pages.diskReadBytes, pages.diskWrites, pages.diskWriteBytes, pages.faults, pages.evictions, pages.peakPayload
 	.HOTSPOT_CLEAR
-	.MEMORY_COUNTER_CLEAR statement_execution.RouteVisits
-	.MEMORY_COUNTER_CLEAR statement_execution.RouteProbes
-	.MEMORY_COUNTER_CLEAR statement_execution.RouteFull
 	.MEMORY_COUNTER_CLEAR output_spans.Events
 	.MEMORY_COUNTER_CLEAR activation.Selections
 	.MEMORY_COUNTER_CLEAR activation.Roots
@@ -1472,7 +1468,6 @@ appendSymbols
 rootSymbolsReady
 	moveq #0, d0
 assembled
-	.MEMORY_PROGRESS DosBase, #PROGRESS_STATEMENT_ROUTES, statement_execution.RouteVisits, statement_execution.RouteProbes, statement_execution.RouteFull
 	.MEMORY_PROGRESS DosBase, #PROGRESS_ASSEMBLY_WORK, assembly.TraversalPasses, assembly.TraversalRecords, PrivatePublishedCount
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_ROOTS, activation.Selections, activation.Roots, activation.GlobalSelections
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_SIZING, assembly.SizingPasses, branches.DeferredEvaluations, #0

@@ -11,7 +11,6 @@
 	.use opforge.vm.prvm.statement_abi as abi
 	.use opforge.vm.prvm.statement_inputs as inputs
 	.use opforge.vm.prvm.statement_route as route
-	.use opforge.vm.prvm.statement_policy as policy
 	.use opforge.vm.prvm.statement_select as selector
 	.include "../../debug/telemetry_macros.i"
 	.pub
@@ -141,51 +140,6 @@ LOCAL_BYTES = Local.Selector+selector.STATE_BYTES
 .else
 	.section code, kind=code
 .endif
-; A0=internal PrepareFrame with session, scope, program, budget and index,
-; A1/D0=plain lexical head/length. D1 bounds the cost of the skipped views.
-; D0/CCR=1 only for a proved cached miss. Other registers preserved. As for
-; prepare, the caller owns the query and releases borrowed fields with finish.
-knownMiss	.block
-	movem.l d1-d7/a0-a5, -(sp)
-	movea.l a0, a5
-	move.l d0, d7
-	beq.w unknown
-	cmpi.l #HEAD_LIMIT, d7
-	bhi.w unknown
-	movea.l PrepareFrame.State(a5), a4
-	move.l a1, State.Head(a4)
-	move.l PrepareFrame.CallerScope(a5), State.CallerScope(a4)
-	move.l PrepareFrame.StepBudget(a5), d2
-	sub.l d1, d2
-	bcs.w unknown
-	sub.l d7, d2
-	bcs.w unknown
-	move.l d2, State.RemainingBudget(a4)
-	movea.l PrepareFrame.Program(a5), a0
-	move.l PrepareFrame.ProgramBytes(a5), d0
-	lea State.RemainingBudget(a4), a2
-	jsr policy.match
-	bne.w unknown
-	move.l a1, State.Policy(a4)
-	movea.l PrepareFrame.Definitions(a5), a0
-	jsr store.count
-	move.l d0, State.ClosedCount(a4)
-	bsr.w probeHead
-	beq.w unknown
-	tst.l Slot.PrefixBytes(a3)
-	bne.w unknown
-	move.l State.RemainingBudget(a4), d0
-	cmp.l Slot.Cost(a3), d0
-	blo.w unknown
-	moveq #1, d0
-	bra.w done
-unknown
-	moveq #0, d0
-done
-	movem.l (sp)+, d1-d7/a0-a5
-	rts
-	.bend  ; knownMiss
-
 ; A0=State. Clear only borrowed query state; execution owns all scratch.
 ; D0/CCR=zero; others preserved. Name/Route are numeric result handles only.
 begin	.block

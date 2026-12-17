@@ -9,9 +9,70 @@ routeHead	.block
 	beq.w scan
 	cmpi.l #HEAD_LIMIT, d7
 	bhi.w scan
+	movea.l State.Head(a4), a0
+	move.l d7, d0
+	move.l d7, d1
+hash
+	rol.l #5, d0
+	moveq #0, d2
+	move.b (a0)+, d2
+	eor.l d2, d0
+	subq.l #1, d1
+	bne.w hash
+	; Mix high bytes too, so different prefixes with a common suffix compete less.
+	move.l d0, d1
+	swap d1
+	eor.l d1, d0
+	move.l d0, d1
+	lsr.l #8, d1
+	eor.l d1, d0
+	andi.l #ROUTE_SETS-1, d0
+	mulu.w #SET_BYTES, d0
+	movea.l PrepareFrame.Index(a5), a3
+	adda.l d0, a3
+
+	; During this session the closed definition and import stores only
+	; append. Module and private-template visibility may change at any line.
+	movea.l State.CallerScope(a4), a2
 	move.l State.RemainingBudget(a4), d6
-	bsr.w probeHead
-	beq.w missing
+	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
+	moveq #ROUTE_WAYS-1, d5
+probe
+	; Entries are never removed, so the first empty slot ends the search.
+	tst.w Slot.Length(a3)
+	beq.w learn
+	cmp.w Slot.Length(a3), d7
+	bne.w more
+	move.l State.ClosedCount(a4), d0
+	cmp.w Slot.Definitions(a3), d0
+	bne.w more
+	move.w layout.IMPORT_STATE+imports.COUNT(a2), d0
+	cmp.w Slot.Imports(a3), d0
+	bne.w more
+	move.w layout.MODULE_STATE+modules.State.Active(a2), d0
+	cmp.w Slot.Module(a3), d0
+	bne.w more
+	move.w layout.State.TemplateOwner(a2), d0
+	cmp.w Slot.Owner(a3), d0
+	bne.w more
+	move.w layout.State.Base(a2), d0
+	cmp.w Slot.Base(a3), d0
+	bne.w more
+	movea.l State.Policy(a4), a0
+	lea Slot.Policy(a3), a1
+	moveq #abi.INVOCATION_POLICY_BYTES-1, d0
+policy
+	cmpm.b (a0)+, (a1)+
+	bne.w more
+	dbra d0, policy
+	movea.l State.Head(a4), a0
+	lea Slot.Head(a3), a1
+	move.l d7, d0
+compare
+	cmpm.b (a0)+, (a1)+
+	bne.w more
+	subq.l #1, d0
+	bne.w compare
 	sub.l Slot.Cost(a3), d6
 	bcs.w scan
 	move.l d6, State.RemainingBudget(a4)
@@ -27,9 +88,9 @@ hit
 	move.l a3, State.RouteSlot(a4)
 	moveq #abi.OK, d0
 	bra.w done
-missing
-	tst.w d5
-	bpl.w learn
+more
+	adda.w #SLOT_BYTES, a3
+	dbra d5, probe
 	; All slots occupied. A3 points at this set's replacement counter.
 	move.w (a3), d0
 	addq.w #1, (a3)
@@ -79,80 +140,3 @@ done
 	tst.l d0
 	rts
 	.bend  ; routeHead
-
-; A4=query, A5=prepare frame, D7=bounded head length. D0/CCR=hit.
-; A2=scope, A3=matched or first free slot (D5.W negative if full).
-; Clobbers D1-D2/D5/A0-A1. Probing alone never learns or evicts a route.
-probeHead	.block
-	movea.l State.Head(a4), a0
-	move.l d7, d0
-	move.l d7, d1
-hash
-	rol.l #5, d0
-	moveq #0, d2
-	move.b (a0)+, d2
-	eor.l d2, d0
-	subq.l #1, d1
-	bne.w hash
-	; Mix high bytes too, so different prefixes with a common suffix compete less.
-	move.l d0, d1
-	swap d1
-	eor.l d1, d0
-	move.l d0, d1
-	lsr.l #8, d1
-	eor.l d1, d0
-	andi.l #ROUTE_SETS-1, d0
-	mulu.w #SET_BYTES, d0
-	movea.l PrepareFrame.Index(a5), a3
-	adda.l d0, a3
-
-	; During this session the closed definition and import stores only
-	; append. Module and private-template visibility may change at any line.
-	movea.l State.CallerScope(a4), a2
-	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
-	moveq #ROUTE_WAYS-1, d5
-probe
-	; Entries are never removed, so the first empty slot ends the search.
-	tst.w Slot.Length(a3)
-	beq.w learn
-	cmp.w Slot.Length(a3), d7
-	bne.w more
-	move.l State.ClosedCount(a4), d0
-	cmp.w Slot.Definitions(a3), d0
-	bne.w more
-	move.w layout.IMPORT_STATE+imports.COUNT(a2), d0
-	cmp.w Slot.Imports(a3), d0
-	bne.w more
-	move.w layout.MODULE_STATE+modules.State.Active(a2), d0
-	cmp.w Slot.Module(a3), d0
-	bne.w more
-	move.w layout.State.TemplateOwner(a2), d0
-	cmp.w Slot.Owner(a3), d0
-	bne.w more
-	move.w layout.State.Base(a2), d0
-	cmp.w Slot.Base(a3), d0
-	bne.w more
-	movea.l State.Policy(a4), a0
-	lea Slot.Policy(a3), a1
-	moveq #abi.INVOCATION_POLICY_BYTES-1, d0
-policy
-	cmpm.b (a0)+, (a1)+
-	bne.w more
-	dbra d0, policy
-	movea.l State.Head(a4), a0
-	lea Slot.Head(a3), a1
-	move.l d7, d0
-compare
-	cmpm.b (a0)+, (a1)+
-	bne.w more
-	subq.l #1, d0
-	bne.w compare
-	moveq #1, d0
-	rts
-more
-	adda.w #SLOT_BYTES, a3
-	dbra d5, probe
-learn
-	moveq #0, d0
-	rts
-	.bend  ; probeHead

@@ -18,7 +18,9 @@ SPEC = importlib.util.spec_from_file_location(
 )
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
-LEGACY_INSTRUMENTATION_DEFINES = runner.INSTRUMENTATION_DEFINES - {"OPFORGE_HOTSPOT_TELEMETRY"}
+LEGACY_INSTRUMENTATION_DEFINES = runner.INSTRUMENTATION_DEFINES - {
+    "OPFORGE_HOTSPOT_TELEMETRY", "OPFORGE_GROWTH_TELEMETRY",
+}
 from test_hotspot_telemetry import profile_rows, profile_text
 
 
@@ -147,6 +149,23 @@ class HardwareCompletionTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 runner.main(["--copy-only", "--dry-run"])
             self.assertEqual(run.call_count, 1)
+
+    def test_growth_requires_its_own_instrumented_bundle(self):
+        required = ["OPFORGE_DEBUG_CONTRACTS", "OPFORGE_MEMORY_TELEMETRY",
+                    "OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT", "OPFORGE_GROWTH_TELEMETRY"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.bundle(root, True)
+            path = root / "manifest.json"
+            manifest = json.loads(path.read_text())
+            manifest["bootstrap_defines"] = required
+            path.write_text(json.dumps(manifest))
+            runner.load_bundle(root)
+            for extra in ("OPFORGE_HOTSPOT_TELEMETRY", "OPFORGE_BINDING_DETAIL_TELEMETRY"):
+                manifest["bootstrap_defines"] = [*required, extra]
+                path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, "isolated memory profile"):
+                    runner.load_bundle(root)
 
     def test_hotspot_numeric_parameters_are_narrow_and_require_gate(self):
         flag = "OPFORGE_HOTSPOT_TELEMETRY"

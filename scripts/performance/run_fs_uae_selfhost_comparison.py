@@ -215,6 +215,11 @@ def add_incremental_telemetry(result, root, manifest, *, record_header_bytes=Non
                 result["capture_store_phases"][phase] = runner.decode_capture_store_telemetry(stdout)
                 result["ordered_records_phases"][phase] = runner.decode_ordered_record_telemetry(stdout)
                 result["record_growth_phases"][phase] = runner.decode_record_growth_telemetry(stdout)
+            if "OPFORGE_GROWTH_TELEMETRY" in defines:
+                growth = runner.decode_growth_telemetry(
+                    (root / f"{phase}.stdout").read_text(),
+                    terminal_complete=result["assembly_success"], memory=memory)
+                result.setdefault("growth_summary_phases", {})[phase] = growth
             if "OPFORGE_HOTSPOT_TELEMETRY" in defines:
                 _, config = runner.hotspot_configuration(defines)
                 hotspot = runner.decode_hotspot_telemetry(

@@ -53,6 +53,10 @@ MEMORY_LAYOUT	.macro runtime_bytes, record_bytes, source_bytes
 .endmacro
 MEMORY_STAGE	.macro index
 .endmacro
+MEMORY_GROWTH_BEGIN	.macro index, amount
+.endmacro
+MEMORY_GROWTH_END	.macro index
+.endmacro
 MEMORY_DETAIL_BEGIN	.macro index
 .endmacro
 MEMORY_DETAIL_END	.macro index

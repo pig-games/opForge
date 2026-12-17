@@ -153,8 +153,13 @@ fn assemble_release(converted: Option<PathBuf>) {
         run.captured_artifacts.get(&PathBuf::from("Work/out.bin")) == Some(&oracle),
         "fresh release Hunk differs from Desktop"
     );
+    // Terminal telemetry uses DOS Output, separate from the assembly timings.
+    // Only expose observations after the fresh Hunk has matched Desktop.
+    if !run.stdout.is_empty() {
+        eprintln!("Guest stdout\n{}", run.stdout);
+    }
     eprintln!(
-        "release START to DONE seconds={:?}",
+        "guest START to DONE seconds={:?}",
         run.start_to_done_host_seconds
     );
 }

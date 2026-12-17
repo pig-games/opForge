@@ -56,7 +56,20 @@ InputReads	.long ?
 	.endstruct
 RECORD_BYTES = Fields.InputReads+4
 RECORD_MAGIC = $4d454d44
+.ifdef OPFORGE_GROWTH_TELEMETRY
+.ifdef OPFORGE_BINDING_DETAIL_TELEMETRY
+	.error "growth and binding detail need separate measurement runs"
+.endif
+GROWTH_COUNT = 4
+PROGRESS_ENABLED = 1
+.else
 .ifdef OPFORGE_PREPARATION_PROGRESS
+PROGRESS_ENABLED = 1
+.else
+PROGRESS_ENABLED = 0
+.endif
+.endif
+.if PROGRESS_ENABLED
 PROGRESS_BYTES = 64; five fixed eight-digit fields and a newline
 .endif
 	.section data, kind=data
@@ -68,7 +81,7 @@ Path	.byte "Work:memory.bin", 0
 .endif
 TimerName
 	.timer.deviceName
-.ifdef OPFORGE_PREPARATION_PROGRESS
+.if PROGRESS_ENABLED
 ProgressLine	.byte "progress p="
 ProgressPhase	.byte "00000000"
 	.byte " f="
@@ -97,6 +110,11 @@ ScopeStamp	.res long, 4
 DetailActive	.res long, 1
 DetailIndex	.res long, 1
 DetailStamp	.res long, 2
+.ifdef OPFORGE_GROWTH_TELEMETRY
+GrowthEntries	.res long, GROWTH_COUNT
+GrowthBytes	.res long, GROWTH_COUNT
+GrowthElapsed	.res long, GROWTH_COUNT*2
+.endif
 BindingSampleActive	.res long, 1
 BindingSampleStamp	.res long, 2
 InputActive	.res long, 1
@@ -169,7 +187,7 @@ failure	.block
 	move.w (sp)+, ccr
 	rts
 	.bend  ; failure
-.ifdef OPFORGE_PREPARATION_PROGRESS
+.if PROGRESS_ENABLED
 ; A0=dos.library, D0=phase, D1=source ordinal, D2=line, D3=packed bytes.
 ; Gated progress is diagnostic only; all registers and CCR are preserved.
 progress	.block
@@ -256,6 +274,12 @@ save	.block
 	moveq #0, d0
 	move.w exec.LIB_VERSION(a6), d0
 	move.l d0, Fields.DosVersion(a0)
+.ifdef OPFORGE_GROWTH_TELEMETRY
+	bsr.w reportGrowth
+.ifdef OPFORGE_GROWTH_LOG_ONLY
+	bra.w done
+.endif
+.endif
 	.dos.open name=#Path, accessMode=#dos.MODE_NEW_FILE
 	tst.l d0
 	beq.w done
@@ -267,6 +291,40 @@ done
 	move.w (sp)+, ccr
 	rts
 	.bend  ; save
+.ifdef OPFORGE_GROWTH_TELEMETRY
+	.priv
+; A6=DOS base inside save. Emit metadata, four elapsed tick pairs and byte
+; totals through the existing terminal progress format, outside timed scopes.
+reportGrowth	.block
+	movea.l a6, a0
+	move.l #$47520000, d0
+	move.l Record+Fields.Frequency, d1
+	move.l Record+Fields.Error, d2
+	move.l Record+Fields.Failures, d3
+	bsr.w progress
+	moveq #0, d4
+	lea GrowthEntries, a4
+	lea GrowthElapsed, a5
+next
+	movea.l a6, a0
+	move.l #$47520001, d0
+	add.l d4, d0
+	move.l (a4)+, d1
+	move.l (a5)+, d2
+	move.l (a5)+, d3
+	bsr.w progress
+	addq.l #1, d4
+	cmpi.l #GROWTH_COUNT, d4
+	blo.s next
+	movea.l a6, a0
+	move.l #$47520005, d0
+	move.l GrowthBytes+4, d1
+	move.l GrowthBytes+8, d2
+	move.l GrowthBytes+12, d3
+	bra.w progress
+	.bend  ; reportGrowth
+	.pub
+.endif
 ; D0=runtime prefix bytes,D1=packed bytes,D2=source bytes. Passive ABI.
 layout	.block
 	move.w ccr, -(sp)
@@ -410,10 +468,30 @@ done
 ; Seven bounded, non-nesting preparation scopes. They complement the exclusive
 ; stages without changing the stage clock or running on release builds.
 ; D0=scope 0..6 on entry/exit. All registers and CCR preserved.
+; The separate growth build shares the clock and nesting checks but uses
+; private counters for the entire timer lifetime. D1=amount, zero skips
+; the interval. Slots are empty control, allocate, copy and old release.
 	.pub
 detailBegin	.block
 	move.w ccr, -(sp)
 	movem.l d0-d7/a0-a6, -(sp)
+.ifdef OPFORGE_GROWTH_TELEMETRY
+	tst.l Timer
+	beq.w done
+	lea Record, a2
+	cmpi.l #GROWTH_COUNT-1, d0
+	bhi.w invalid
+	tst.l DetailActive
+	bne.w mismatch
+	tst.l d1
+	beq.w done
+	move.l d0, d2
+	lsl.l #2, d2
+	lea GrowthBytes, a0
+	adda.l d2, a0
+	add.l d1, (a0)
+	bcs.w overflow
+.else
 	tst.l Active
 	beq.w done
 	lea Record, a2
@@ -421,6 +499,7 @@ detailBegin	.block
 	bhi.w invalid
 	tst.l DetailActive
 	bne.w mismatch
+.endif
 	move.l d0, DetailIndex
 	movea.l Timer, a6
 	lea DetailStamp, a0
@@ -430,7 +509,11 @@ detailBegin	.block
 	move.l #1, DetailActive
 	move.l DetailIndex, d0
 	lsl.l #2, d0
+.ifdef OPFORGE_GROWTH_TELEMETRY
+	lea GrowthEntries, a0
+.else
 	lea Fields.DetailEntries(a2), a0
+.endif
 	addq.l #1, 0(a0, d0.l)
 	bcs.w overflow
 	bra.w done
@@ -474,7 +557,11 @@ detailEnd	.block
 	bcs.w overflow
 	move.l DetailIndex, d0
 	lsl.l #3, d0
+.ifdef OPFORGE_GROWTH_TELEMETRY
+	lea GrowthElapsed, a0
+.else
 	lea Fields.DetailElapsed(a2), a0
+.endif
 	adda.l d0, a0
 	add.l d3, 4(a0)
 	move.l (a0), d4
@@ -839,7 +926,7 @@ done
 	rts
 	.bend  ; tokenScopeClose
 	.priv
-.ifdef OPFORGE_PREPARATION_PROGRESS
+.if PROGRESS_ENABLED
 ; A0=eight-byte destination, D0=value; clobbers D0-D2/A0.
 progressHex	.block
 	moveq #7, d2

@@ -24,6 +24,7 @@ from memory_telemetry import decode_memory_telemetry
 from capture_telemetry import (capture_record_header_bytes, decode_capture_telemetry,
                                decode_capture_store_telemetry, decode_ordered_record_telemetry,
                                decode_record_growth_telemetry)
+from growth_telemetry import decode_growth_telemetry
 from hotspot_telemetry import decode_hotspot_telemetry
 
 INSTRUMENTATION_DEFINES = {
@@ -32,7 +33,7 @@ INSTRUMENTATION_DEFINES = {
     "OPFORGE_BINDING_DETAIL_TELEMETRY", "OPFORGE_TEMPLATE_WORK_TELEMETRY",
     "OPFORGE_INPUT_TELEMETRY", "OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT",
     "OPFORGE_CAPTURE_TELEMETRY",
-    "OPFORGE_HOTSPOT_TELEMETRY",
+    "OPFORGE_HOTSPOT_TELEMETRY", "OPFORGE_GROWTH_TELEMETRY",
 }
 DENSE_TELEMETRY_DEFINES = {
     "OPFORGE_TOKEN_DETAIL_TELEMETRY", "OPFORGE_BINDING_DETAIL_TELEMETRY",
@@ -281,6 +282,8 @@ def load_bundle(bundle):
                     "OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT"}
         if not required <= defines or not defines <= INSTRUMENTATION_DEFINES:
             raise ValueError("Unsupported bootstrap instrumentation defines")
+        if "OPFORGE_GROWTH_TELEMETRY" in defines and defines != required | {"OPFORGE_GROWTH_TELEMETRY"}:
+            raise ValueError("Growth timing requires an isolated memory profile")
         if "OPFORGE_CAPTURE_TELEMETRY" in defines and "OPFORGE_PREPARATION_PROGRESS" not in defines:
             raise ValueError("Capture accounting requires preparation progress for its report")
         if "OPFORGE_HOTSPOT_TELEMETRY" in defines:
@@ -743,6 +746,13 @@ def add_telemetry(result, root, manifest, files=None, *, record_header_bytes=Non
                 (root / "assembly.stdout").read_text())
         except (OSError, ValueError) as error:
             result["capture_ownership"] = None
+            diagnostics.append(str(error))
+    if "OPFORGE_GROWTH_TELEMETRY" in defines:
+        try:
+            result["growth_summary"] = decode_growth_telemetry(
+                (root / "assembly.stdout").read_text(),
+                terminal_complete=result["assembly_success"], memory=memory)
+        except (OSError, ValueError) as error:
             diagnostics.append(str(error))
     if "OPFORGE_HOTSPOT_TELEMETRY" in defines:
         try:

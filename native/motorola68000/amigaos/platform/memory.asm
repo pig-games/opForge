@@ -222,7 +222,11 @@ done
 ; Allocate before releasing old storage so failure preserves all block state.
 grow	.block
 	.HOTSPOT_ENTER #HOTSPOT_BLOCK_GROW
+	.MEMORY_GROWTH_BEGIN #0, #1
+	.MEMORY_GROWTH_END #0
+	.MEMORY_GROWTH_BEGIN #1, d4
 	.exec.allocMem bytes=d4, flags=#(exec.MEMF_CLEAR|exec.MEMF_PUBLIC)
+	.MEMORY_GROWTH_END #1
 	tst.l d0
 	beq.w bad
 	movea.l d0, a5
@@ -231,6 +235,7 @@ grow	.block
 	.CAPTURE_GROW Block.Used(a4), Block.Capacity(a4), d4
 	movea.l Block.Pointer(a4), a0
 	movea.l a5, a1
+	.MEMORY_GROWTH_BEGIN #2, Block.Used(a4)
 	move.l Block.Used(a4), d2
 	beq.w copied
 	; The two live allocations are disjoint. Keep the longword pair
@@ -250,8 +255,11 @@ tail
 	subq.l #1, d2
 	bne.s tail
 copied
+	.MEMORY_GROWTH_END #2
 	movea.l a4, a0
+	.MEMORY_GROWTH_BEGIN #3, Block.Capacity(a4)
 	bsr.w release
+	.MEMORY_GROWTH_END #3
 	move.l a5, Block.Pointer(a4)
 	move.l d4, Block.Capacity(a4)
 	moveq #0, d0

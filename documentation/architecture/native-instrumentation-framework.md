@@ -560,6 +560,43 @@ exact Rust output remain separate requirements. See the
 [capture lifetime contract](../plans/native-lazy-preparation.md#capture-acquisition-and-retirement)
 for current scope and lifetime caveats; historical overhead measurements are in Git.
 
+## Timing native block growth
+
+Enable `OPFORGE_DEBUG_CONTRACTS`, `OPFORGE_MEMORY_TELEMETRY` and
+`OPFORGE_GROWTH_TELEMETRY` together for [memory.grow](../../native/motorola68000/amigaos/platform/memory.asm).
+For a self-host export also set `OPFORGE_MEMORY_TELEMETRY_LOCAL_EXPORT`
+so the runner can verify each phase's unchanged MEMD record. For an
+executable used with log-only jobs, add `OPFORGE_GROWTH_LOG_ONLY` instead.
+It skips the memory file. Use a separate run for binding detail since the
+two measurements share a non-nesting timer.
+
+Each growth attempt times an empty control with the same wrapper and
+the allocation with Exec clearing enabled. The copy window includes
+the used-length check and the byte tail. The release window includes
+the old block's release helper and its accounting. Zero-byte copies
+and releases of empty blocks skip the timer. The observer covers the
+open E-clock lifetime, including assembly. Direct asset I/O, other
+copy sites and final teardown frees are outside these scopes.
+
+The growth profile reserves 64 bytes for private accumulators. It uses
+the existing terminal progress format and preserves all registers,
+CCR and stack depth. The macros emit no code in ordinary builds.
+
+| Hex phase | f | l | r |
+|---|---|---|---|
+| 47520000 | E-clock Hz | error bits | allocation failures |
+| 47520001–47520004 | calls | high ticks | low ticks |
+| 47520005 | requested bytes | copied bytes | old capacity released |
+
+The four timed rows are control, allocation, copy and release in that
+order. The [decoder](../../scripts/performance/growth_telemetry.py)
+requires a complete verified run, exact row order, a zero live balance,
+consistent byte and call counts and a valid clock. Self-host runs also
+check the frequency against MEMD. Keep raw times alongside the estimate
+obtained by subtracting mean control ticks times each operation's call
+count. Near-zero or negative differences cannot resolve the operation's
+cost. Use clean release builds to compare total performance.
+
 ## Sampled native routine hotspots
 
 `debug/hotspot_telemetry.i` owns the reusable `HOTSPOT_CLEAR`,

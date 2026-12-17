@@ -221,6 +221,8 @@ tokenScopeClose .block
     .MEMORY_WORK #1, d0
     .MEMORY_CLOCK a1, #2
     .MEMORY_STAGE #2
+    .MEMORY_GROWTH_BEGIN #2, d4
+    .MEMORY_GROWTH_END #2
     .MEMORY_DETAIL_BEGIN #0
     .MEMORY_BIND_SAMPLE_BEGIN
     .MEMORY_BIND_SAMPLE_END
@@ -362,6 +364,15 @@ fn native_memory_telemetry_macros_are_byte_transparent_without_both_gates() {
         vec![],
         vec!["OPFORGE_DEBUG_CONTRACTS".to_string()],
         vec!["OPFORGE_MEMORY_TELEMETRY".to_string()],
+        vec!["OPFORGE_GROWTH_TELEMETRY".to_string()],
+        vec![
+            "OPFORGE_GROWTH_TELEMETRY".to_string(),
+            "OPFORGE_DEBUG_CONTRACTS".to_string(),
+        ],
+        vec![
+            "OPFORGE_GROWTH_TELEMETRY".to_string(),
+            "OPFORGE_MEMORY_TELEMETRY".to_string(),
+        ],
         vec!["OPFORGE_BINDING_DETAIL_TELEMETRY".to_string()],
         vec!["OPFORGE_TEMPLATE_WORK_TELEMETRY".to_string()],
     ] {
@@ -438,6 +449,40 @@ fn native_binding_detail_macros_are_independently_gated() {
         ],
     );
     assert!(detailed.len() > coarse.len());
+}
+
+#[test]
+fn native_growth_telemetry_requires_its_own_gate() {
+    let source = memory_telemetry_source(true, true);
+    let omitted = source.replace(
+        "    .MEMORY_GROWTH_BEGIN #2, d4\n    .MEMORY_GROWTH_END #2\n",
+        "",
+    );
+    let mut gates = vec![
+        "OPFORGE_DEBUG_CONTRACTS".to_string(),
+        "OPFORGE_MEMORY_TELEMETRY".to_string(),
+    ];
+    assert_ne!(source, omitted);
+    let coarse = assemble_memory_telemetry_case("growth-coarse", &source, &gates);
+    assert_eq!(
+        coarse,
+        assemble_memory_telemetry_case("growth-omitted", &omitted, &gates)
+    );
+    gates.push("OPFORGE_GROWTH_TELEMETRY".to_string());
+    let expected = omitted.replace(
+        "    .MEMORY_DETAIL_BEGIN #0",
+        concat!(
+            "    move.w ccr,-(sp)\n    movem.l d0-d1,-(sp)\n    moveq #2,d0\n",
+            "    move.l d4,d1\n    jsr memory_profile.detailBegin\n    movem.l (sp)+,d0-d1\n",
+            "    move.w (sp)+,ccr\n    move.w ccr,-(sp)\n    move.l d0,-(sp)\n",
+            "    moveq #2,d0\n    jsr memory_profile.detailEnd\n    move.l (sp)+,d0\n",
+            "    move.w (sp)+,ccr\n    .MEMORY_DETAIL_BEGIN #0"
+        ),
+    );
+    assert_eq!(
+        assemble_memory_telemetry_case("growth-enabled", &source, &gates),
+        assemble_memory_telemetry_case("growth-preserved", &expected, &gates)
+    );
 }
 
 #[test]

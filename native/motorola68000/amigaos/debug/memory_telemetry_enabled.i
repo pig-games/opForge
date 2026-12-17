@@ -497,6 +497,31 @@ MEMORY_STAGE	.macro index
 	move.w (sp)+, ccr
 .endmacro
 
+; Non-nesting growth scopes. Amount must be independent of SP and D0.
+.ifdef OPFORGE_GROWTH_TELEMETRY
+MEMORY_GROWTH_BEGIN	.macro index, amount
+	move.w ccr, -(sp)
+	movem.l d0-d1, -(sp)
+	moveq .index, d0
+	move.l .amount, d1
+	jsr memory_profile.detailBegin
+	movem.l (sp)+, d0-d1
+	move.w (sp)+, ccr
+.endmacro
+MEMORY_GROWTH_END	.macro index
+	move.w ccr, -(sp)
+	move.l d0, -(sp)
+	moveq .index, d0
+	jsr memory_profile.detailEnd
+	move.l (sp)+, d0
+	move.w (sp)+, ccr
+.endmacro
+.else
+MEMORY_GROWTH_BEGIN	.macro index, amount
+.endmacro
+MEMORY_GROWTH_END	.macro index
+.endmacro
+.endif
 ; Bounded packed-source scopes. Ordinary and phase-only builds emit no calls.
 .ifdef OPFORGE_BINDING_DETAIL_TELEMETRY
 MEMORY_DETAIL_BEGIN	.macro index

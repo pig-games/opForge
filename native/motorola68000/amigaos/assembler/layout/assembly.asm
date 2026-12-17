@@ -183,6 +183,7 @@ SizingReplay
 	.res word, 1
 SizingRounds
 	.res word, 1
+SizingWidths	.res byte, memory.Block.Used+4
 BranchChanged
 	.res word, 1
 SourceTracking
@@ -215,6 +216,9 @@ TraversalRecords
 	.res long, 1
 SizingPasses
 	.res long, 1
+WidthQueries	.res long, 1
+WidthStores	.res long, 1
+WidthHits	.res long, 1
 	.priv
 .endif
 .endif
@@ -843,6 +847,9 @@ initialize	.block
 	.MEMORY_COUNTER_CLEAR TraversalPasses
 	.MEMORY_COUNTER_CLEAR TraversalRecords
 	.MEMORY_COUNTER_CLEAR SizingPasses
+	.MEMORY_COUNTER_CLEAR WidthQueries
+	.MEMORY_COUNTER_CLEAR WidthStores
+	.MEMORY_COUNTER_CLEAR WidthHits
 	.MEMORY_COUNTER_CLEAR branches.DeferredEvaluations
 	.MEMORY_COUNTER_CLEAR repetition.IterableScopes
 	.MEMORY_COUNTER_CLEAR repetition.IterableBindings
@@ -1676,6 +1683,7 @@ finishedLayout
 	bne.w bad
 	lea ScalarObservations, a0
 	jsr scalarObservations.restore
+	bsr.w beginSizingWidths
 	bra.w replay
 emittedPass
 	tst.w BranchChanged
@@ -1687,6 +1695,7 @@ emittedPass
 	bne.w bad
 	bra.w complete
 allocateOutput
+	bsr.w releaseSizingWidths
 	.ASSEMBLY_FAILURE_STAGE FailureStage, #18
 	movea.l Frame.Allocate(a5), a1
 	cmpa.w #0, a1
@@ -1712,6 +1721,7 @@ bad
 ; A6=captured Context,D0=original status. Retire session semantic owners,
 ; preserving D0/CCR. Caller buffers and diagnostic fields remain caller-owned.
 retire	.block
+	bsr.w releaseSizingWidths
 	move.l Session+session.State.InitialPackage, pkg.Context.Package(a6)
 	suba.l a0, a0
 	jsr candidateRanges.prepare
@@ -1953,6 +1963,7 @@ restoreInitialPackage	.block
 	beq.w done
 	move.l a0, pkg.Context.Package(a6)
 	move.l a0, Session+session.State.ActivePackage
+	bsr.w releaseSizingWidths
 	jsr candidateRanges.prepare
 done
 	movea.l (sp)+, a0
@@ -2132,6 +2143,17 @@ restoreInstructionHead
 	moveq #0, d0
 	move.w d6, d0
 ordinaryInstruction
+	tst.l SizingWidths+memory.Block.Pointer
+	beq.w fullEncoding
+	bsr.w sizingInstruction
+	cmpi.l #-1, d0
+	bne.w checkOrdinaryEncoding
+	; Sizing consumes only the extent. Keep normal section and PC checks.
+	move.l d1, d0
+	suba.l a0, a0
+	bsr.w emitBytes
+	bra.w done
+fullEncoding
 	jsr encoding.encode
 checkOrdinaryEncoding
 	tst.l d0
@@ -2421,6 +2443,7 @@ switchCpu
 	movea.l a1, a3
 	move.l a3, pkg.Context.Package(a2)
 	move.l a3, Session+session.State.ActivePackage
+	bsr.w releaseSizingWidths
 	movea.l a3, a0
 	jsr candidateRanges.prepare
 resetCpu
@@ -3436,6 +3459,7 @@ fail
 	.bend  ; name
 
 	.include "data_reserve.i"
+	.include "sizing_widths.i"
 	.include "fragments.i"
 	.include "object_link.i"
 

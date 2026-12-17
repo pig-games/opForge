@@ -169,6 +169,11 @@ CheckedBranch	.res word, 1
 BranchOwner	.res long, 1
 BranchCursor	.res long, 1
 BranchWidths	.res byte, memory.Block.Used+4
+	.pub
+; Sticky over the entire selection, including candidates that lose. Only
+; fixed table and sequence encodings using structural operands are reusable.
+SizingDependent	.res word, 1
+	.priv
 .ifdef OPFORGE_DEBUG_CONTRACTS
 .ifdef OPFORGE_MEMORY_TELEMETRY
 .ifdef OPFORGE_PREPARATION_PROGRESS
@@ -191,6 +196,7 @@ Selection	.res byte, SelectionPosition.Projection+4
 ; D2-D7/A2-A6 are preserved; CCR reflects D0. No source spelling is consulted.
 encode	.block
 	.SELECTION_POSITION_CLEAR Selection
+	clr.b SizingDependent
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_SELECTION
 	movem.l d2-d7/a2-a6, -(sp)
 	clr.l ValueDiagnostic+package.DiagnosticResult.Text
@@ -298,6 +304,7 @@ rowLoop
 	move.w package.Row.StateGuard(a5), d0
 	beq.w guardReady
 	movem.l a2, -(sp)
+	st SizingDependent
 	movea.l package.Context.Package(a2), a2
 	jsr state.check
 	movem.l (sp)+, a2
@@ -1478,6 +1485,9 @@ tryRow	.block
 	move.b package.Row.Recipe(a5), d0
 	cmpi.b #RECIPE_NONE, d0
 	beq.w tableNone
+	cmpi.b #RECIPE_SEMANTIC_SEQUENCE, d0
+	beq.w sequenceCandidate
+	st SizingDependent
 	cmpi.b #RECIPE_U8, d0
 	beq.w tableU8
 	cmpi.b #RECIPE_U16, d0
@@ -1490,8 +1500,6 @@ tryRow	.block
 	beq.w semantic
 	cmpi.b #RECIPE_SEMANTIC_TABLE, d0
 	beq.w semantic
-	cmpi.b #RECIPE_SEMANTIC_SEQUENCE, d0
-	beq.w sequenceCandidate
 	bra.w bad
 tableU8
 	bsr.w evaluateOperandZero
@@ -1875,6 +1883,7 @@ projected
 	beq.w next
 	bra.w encodeStage
 fixupProjection
+	st SizingDependent
 	bset #GEOMETRY_FIXUP_BIT, Selected+Result.Geometry+1
 	bsr.w projectFixup
 	bclr #GEOMETRY_FIXUP_BIT, Selected+Result.Geometry+1
@@ -2059,6 +2068,7 @@ unhandled
 ; A0/A1=expression, A2=package.Context. Expression ABI and registers retained.
 ; D0/CCR=status; reject values outside signed-i32/unsigned-u32 representation.
 evaluateScalar	.block
+	st SizingDependent
 	move.l d4, -(sp)
 	; Fixed VM programs have static emitted geometry. Their candidate ranges,
 	; value programs and opcode inputs must not observe movable addresses unless
@@ -2400,6 +2410,7 @@ nameUniqueValue
 	moveq #0, d3
 	bra.w valueReady
 pathValue
+	st SizingDependent
 	bsr.w operandSpan
 	bne.w valueReady
 	move.l d4, -(sp)
@@ -2592,6 +2603,7 @@ return
 
 ; A0/A1=target operand after its optional hash. D0/CCR=status.
 targetOperand	.block
+	st SizingDependent
 	bsr.w operandSpan
 	bne.w done
 	cmpa.l a1, a0
@@ -3137,6 +3149,7 @@ bad
 ; Tuple fields retain exact arity and item index from the package selector.
 ; Shared bounds expose scalar/name leaves; classes and qualifiers remain package data.
 projectionTupleItem	.block
+	st SizingDependent
 	cmpi.b #14, package.Projection.Kind(a4)
 	beq.w arity
 	bsr.w tupleProjectionSpan
@@ -3346,6 +3359,7 @@ done
 ; Project a package-mapped register mask through the reusable bounded list
 ; parser. The map and reversal reside in this row's projection metadata.
 projectionRegisterMask	.block
+	st SizingDependent
 	bsr.w operandSpan
 	tst.l d0
 	bne.w return
@@ -3507,6 +3521,7 @@ valueProgram	.block
 	moveq #0, d4
 	move.w package.Program.Context(a0), d0
 	beq.w inputs
+	st SizingDependent
 	cmpi.w #package.PROGRAM_CONTEXT_PC, d0
 	beq.w position
 	cmpi.w #package.PROGRAM_CONTEXT_SYMBOL, d0

@@ -147,6 +147,7 @@ PROGRESS_SCOPED_ROOTS = 310
 PROGRESS_SCOPED_SIZING = 311
 PROGRESS_SCOPED_ITERABLE = 312
 PROGRESS_SCALAR_OBSERVATIONS = 313
+PROGRESS_WIDTH_REUSE = 314
 STEP_INDEX = 4
 STEP_SELECT = 5
 STEP_PARAMETERS = 6
@@ -1468,6 +1469,7 @@ appendSymbols
 rootSymbolsReady
 	moveq #0, d0
 assembled
+	.MEMORY_PROGRESS DosBase, #PROGRESS_WIDTH_REUSE, assembly.WidthQueries, assembly.WidthStores, assembly.WidthHits
 	.MEMORY_PROGRESS DosBase, #PROGRESS_ASSEMBLY_WORK, assembly.TraversalPasses, assembly.TraversalRecords, PrivatePublishedCount
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_ROOTS, activation.Selections, activation.Roots, activation.GlobalSelections
 	.MEMORY_PROGRESS DosBase, #PROGRESS_SCOPED_SIZING, assembly.SizingPasses, branches.DeferredEvaluations, #0

@@ -754,7 +754,7 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
- 'opforge.assembler.driver': ('6fd5a7dbf33282a7ac7011719797367aeef0e76762a3245638a351d828e20df5', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
+ 'opforge.assembler.driver': ('08e0be98f47e7964337706127506a34009843aa6dad7bc9906b3831ec5b70a4a', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
  'opforge.assembler.prepare.frontend': ('9470893860e409cde94fc084a88a6ff4b79d06ca70f0bb7564fbf154c10e2694', 207, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
  'opforge.assembler.prepare.prepare': ('4a611f9e0d18dc670904fa73e88bc82ca7c3846e813911c90b706fbac8951962', 15, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('a238dab6f73ff681a008e36ef125035787658dfbcefc4aa95bfd9f506283f3ab', 31, 10, ('code',), 78),
@@ -765,8 +765,8 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
                                     8,
                                     ('front_code', 'code', 'bss'),
                                     1),
- 'opforge.assembler.layout.assembly': ('e058b68bfcad6b8c2047cc9ebf2a7f1c2b407b11d828bbb559f7fa7bf30a15f1', 74, 43, ('bss', 'code'), 102),
- 'opforge.assembler.layout.encoding': ('f6819065a3e0323f96e8e2359c351ce7b97d9cb9f2065a895c3b69a3c250b4d8', 71, 23, ('bss', 'code'), 82),
+ 'opforge.assembler.layout.assembly': ('00b70fa5181efc51edbe36ef71cfb1c1cfb72adeabe063a7af66466ac160717f', 77, 43, ('bss', 'code'), 102),
+ 'opforge.assembler.layout.encoding': ('e499c0950e5e3d875e3da0e806820264f7f7deddc566253c25272fa5dcc65550', 71, 23, ('bss', 'code'), 82),
  'opforge.assembler.layout.dependencies': ('b6572bf5abc7f4ef67e6587440cd14c45e47bb40d7cc442822dd89309e9f85e3', 17, 17, ('bss', 'code'), 17),
  'opforge.assembler.layout.sections': ('05baaa06f92a0041b5a4d4493f9d4cd71d7cb633507559e3e997534c8d870a44', 18, 6, ('code',), 10),
  'opforge.assembler.source.control': ('210cd3560bc1e21ec9a26221347cb9bdddc768e1bd8b01ea3cb2d4c8cceb32a5', 27, 15, ('front_code', 'code'), 14),

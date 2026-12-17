@@ -1023,9 +1023,8 @@ done
 ; 1 for an unknown name. The package is admitted; clobbers D4/A6.
 findRegisterClass	.block
 	movea.l package.Context.Package(a2), a6
-	move.l package.Header.RegisterRows(a6), d0
-	move.l package.Header.RegisterCount(a6), d4
-	adda.l d0, a6
+	jsr candidateRanges.registerSpan
+	move.l d0, d4
 loop
 	tst.l d4
 	beq.w no
@@ -3466,9 +3465,8 @@ lookup
 
 lookupRegister	.block
 	movea.l package.Context.Package(a2), a6
-	move.l package.Header.RegisterRows(a6), d0
-	move.l package.Header.RegisterCount(a6), d2
-	adda.l d0, a6
+	jsr candidateRanges.registerSpan
+	move.l d0, d2
 loop
 	tst.l d2
 	beq.w bad

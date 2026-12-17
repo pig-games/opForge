@@ -86,7 +86,6 @@ observeUse	.block
 	movea.l a1, a5
 	movea.l a2, a4
 	move.l d1, d7
-	tst.l d7
 	beq.w bad
 	cmpi.l #records.NAME_BYTES, d7
 	bhs.w bad

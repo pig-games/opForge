@@ -18,30 +18,35 @@ validate	.block
 	movea.l a4, a0
 	jsr inputs.budget
 	bne.w done
-loop
 	tst.l d7
-	beq.w valid
-	movea.l a4, a0
-	jsr inputs.tick
-	bne.w done
-	; Charge one step before inspecting each scalar, including ASCII.
+	beq.s valid
+loop
+	; Inline inputs.tick in this per-scalar loop. Charge before inspecting
+	; the lead byte, even when it starts an invalid UTF-8 sequence.
+	tst.l (a4)
+	beq.s exhausted
+	subq.l #1, (a4)
 	tst.b (a3)
-	bmi.w multibyte
+	bmi.s multibyte
 	addq.l #1, a3
 	subq.l #1, d7
-	bra.w loop
+	bne.s loop
+valid
+	moveq #abi.OK, d0
+	bra.s done
 multibyte
 	movea.l a3, a0
 	move.l d7, d1
 	bsr.w next
 	tst.l d0
-	beq.w invalid
+	beq.s invalid
 	adda.l d0, a3
 	sub.l d0, d7
-	bra.w loop
-valid
-	moveq #abi.OK, d0
-	bra.w done
+	bne.s loop
+	bra.s valid
+exhausted
+	moveq #abi.BUDGET_EXCEEDED, d0
+	bra.s done
 invalid
 	moveq #abi.INVALID_TOKEN, d0
 done

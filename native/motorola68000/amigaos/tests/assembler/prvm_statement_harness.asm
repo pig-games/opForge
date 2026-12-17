@@ -65,6 +65,56 @@ done
 	.endsection
 	.priv
 	.section code, kind=code
+; Check status and remaining budget at ASCII and UTF-8 boundaries.
+; D0/CCR=zero on success. Clobbers D0/A0-A1.
+checkText	.block
+	lea MixedText, a0
+	lea TextBudget, a1
+	clr.l (a1)
+	moveq #0, d0
+	jsr text.validate
+	bne.w fail
+	move.l #3, (a1)
+	moveq #3, d0
+	jsr text.validate
+	bne.w fail
+	tst.l (a1)
+	bne.w fail
+	move.l #2, (a1)
+	moveq #3, d0
+	jsr text.validate
+	cmpi.l #abi.BUDGET_EXCEEDED, d0
+	bne.w fail
+	tst.l (a1)
+	bne.w fail
+	move.l #4, (a1)
+	moveq #5, d0
+	jsr text.validate
+	bne.w fail
+	tst.l (a1)
+	bne.w fail
+	; The bad lead byte is reported only if its step was available.
+	move.l #4, (a1)
+	moveq #6, d0
+	jsr text.validate
+	cmpi.l #abi.BUDGET_EXCEEDED, d0
+	bne.w fail
+	tst.l (a1)
+	bne.w fail
+	move.l #6, (a1)
+	moveq #6, d0
+	jsr text.validate
+	cmpi.l #abi.INVALID_TOKEN, d0
+	bne.w fail
+	cmpi.l #1, (a1)
+	bne.w fail
+	moveq #0, d0
+	rts
+fail
+	moveq #1, d0
+	rts
+	.bend  ; checkText
+
 ; Exercise trusted table ordering independently of the current production
 ; tables. Reads can alias each other, even after a write moves a read row.
 ; D0/CCR=zero on success. Clobbers D0-D3/A0-A2.
@@ -136,6 +186,8 @@ validate
 ; Execute every counted fixture, checking exact exhaustion and atomic publication.
 ; D0=guest return code; clobbers D1-D7/A0-A6/CCR.
 cases	.block
+	bsr.w checkText
+	bne.w fail
 	bsr.w checkRanges
 	bne.w fail
 	move.l #Fixture, Cursor
@@ -521,6 +573,7 @@ DosName
 	.dos.libraryName
 OutputName	.byte "Work:statement-results.bin", 0
 	.align 2
+MixedText	.byte "abc", $c3, $a9, $ff
 RangeChecks
 	.word abi.CompileFrame.ProgramPtr, abi.CompileFrame.ProgramBytes, 0, 0, 0
 	.word abi.CompileFrame.OutputPtr, abi.CompileFrame.OutputCapacity, 0, 1, 1

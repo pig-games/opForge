@@ -57,22 +57,6 @@ Provenance	.long ?
 	.endstruct
 FRAME_BYTES = Frame.Provenance+4
 EXPRESSION_POLICY = Frame.Reserved
-SelectionRead	.struct
-End	.long ?
-Low	.long ?
-High	.long ?
-Observations	.long ?
-	.endstruct
-SELECTION_READ_BYTES = SelectionRead.Observations+4
-.ifdef OPFORGE_DEBUG_CONTRACTS
-.ifdef OPFORGE_MEMORY_TELEMETRY
-	.section bss, kind=bss
-ReadQueries	.res long, 1
-ReadStores	.res long, 1
-ReadHits	.res long, 1
-	.endsection
-.endif
-.endif
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -1001,9 +985,6 @@ done
 EVALUATE	.macro saved, compound=0, stability=0
 	movem.l .saved, -(sp)
 	.MEMORY_WORK #1, #1
-	.if .stability == 2
-	movea.l d0, a3
-	.endif
 	move.l a1, d0
 	sub.l a0, d0
 	bcs.w malformed
@@ -1027,32 +1008,6 @@ EVALUATE	.macro saved, compound=0, stability=0
 	bne.w malformed
 	movea.l a2, a5
 	clr.l Frame.Provenance(a5)
-	.if .stability == 2
-	; Within one instruction the bounded operand bytes, live cells and
-	; epoch are fixed. End uniquely identifies a four-byte symbol program.
-	cmpa.l #0, a3
-	beq.w ordinaryRead
-	tst.w EXPRESSION_POLICY(a5)
-	bne.w uncached
-	cmpi.l #SymbolLeaf.End+1, d3
-	bne.w uncached
-	cmpi.b #runtime.EXPRVM_OPCODE_PUSH_SYMBOL, (a0)
-	bne.w uncached
-	.MEMORY_COUNTER_INC ReadQueries
-	cmpa.l SelectionRead.End(a3), a4
-	bne.w ordinaryRead
-	.MEMORY_COUNTER_INC ReadHits
-	move.l SelectionRead.Low(a3), d1
-	move.l SelectionRead.High(a3), Frame.High(a5)
-	move.l SelectionRead.Observations(a3), d4
-	moveq #0, d2
-	movea.l a4, a0
-	moveq #STATUS_OK, d0
-	bra.w done
-uncached
-	suba.l a3, a3
-ordinaryRead
-	.endif
 	btst #typed.POSITION_OBSERVATION_POLICY_BIT, EXPRESSION_POLICY+1(a5)
 	bne.w compactEvaluate
 	.if .compound == 0
@@ -1230,20 +1185,6 @@ compactNumeric
 	movea.l sp, a1
 	.if .stability == 2
 	jsr typed.evaluateScalarCompactObservations
-	; Only the resolved, numeric VM entry can publish. Its provenance
-	; is zero. Typed, bound and provisional paths never seed the slot.
-	cmpa.l #0, a3
-	beq.w readDone
-	tst.l d0
-	bne.w readDone
-	tst.l d2
-	bne.w readDone
-	.MEMORY_COUNTER_INC ReadStores
-	move.l a4, SelectionRead.End(a3)
-	move.l d1, SelectionRead.Low(a3)
-	move.l Frame.High(a5), SelectionRead.High(a3)
-	move.l d4, SelectionRead.Observations(a3)
-readDone
 	.else
 	.if .stability
 	jsr typed.evaluateScalarCompactStability
@@ -1369,15 +1310,8 @@ evaluateWithSymbols	.block
 ; Selection predicate variant: D4 bit0=presence, bit1=instability.
 ; Both facts come from the same evaluation and preserve reference consumption.
 evaluateWithObservations	.block
-	moveq #0, d0
-	bra.w evaluateForSelection
-	.bend  ; evaluateWithObservations
-
-; Same ABI plus D0=zero or address of one SelectionRead. Clear End before
-; every instruction. Never share between selections, even on the same line.
-evaluateForSelection	.block
 	.EVALUATE d3/d5-d7/a1-a6, 0, 2
-	.bend  ; evaluateForSelection
+	.bend  ; evaluateWithObservations
 
 ; Selection variant: D4=unavailable or not finalized in the active epoch.
 ; The caller applies package widening policy; ordinary presence is unchanged.

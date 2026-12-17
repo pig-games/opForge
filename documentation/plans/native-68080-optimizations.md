@@ -202,12 +202,12 @@ hardware. Use repeated comparisons on the same core before claiming a gain.
 
 ## Optimization candidates
 
-1. **Bulk copy and fill.** Before further changes to the paired loop in
-   `platform.memory.grow`, measure copy time separately from allocation
-   and free. Prepared-record copying and capture
-   copying are follow-up sites if their measured byte counts justify a variant
-   of the owning module. Use the symbol store's `storage.grow` tail clear for
-   the initial fill trial and preserve its transactional publication boundary.
+1. **Bulk copy and fill.** The [growth measurements](../performance/vm-efficiency.md#cost-of-growing-native-blocks-18-december-2026)
+   found just 20 ms of raw copy intervals in a 77-second A6000 game build.
+   Keep the shared paired loop. Measure prepared-record and capture copies
+   separately before considering a variant of either owning module.
+   Use the symbol store's `storage.grow` tail clear for the initial fill
+   trial and preserve its transactional publication boundary.
    Compare the shared loop with AMMX `LOAD`/`STORE` in eight-byte chunks
    only if that cost warrants a host-specific implementation. Any trial
    using word `DBRA` needs an outer loop for counts above 65,536 groups.

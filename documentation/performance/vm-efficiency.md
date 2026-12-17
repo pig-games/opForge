@@ -1481,3 +1481,51 @@ no repeatable hardware gain. The shared loop removes a duplicate
 provider. The schedule and bounded loop are separate commits so they
 can be evaluated independently. Before changing more copy sites, measure
 the bytes and time spent copying separately from allocation and free.
+
+## Cost of growing native blocks, 18 December 2026
+
+The [growth profiler](../architecture/native-instrumentation-framework.md#timing-native-block-growth)
+in `f4ca8cf0` timed each allocation with clearing, each nonempty copy
+and the release of each previously allocated block inside `memory.grow`.
+These figures exclude other copies, asset reads, Hunk writes and independent
+cleanup frees. The E-clock reported 709,379 Hz on the A6000. The table
+shows **raw / adjusted milliseconds**. The adjustment subtracts the mean
+cost of one empty timing window per call.
+
+| A6000 workload | Allocation | Copy | Old release | Copy calls | Bytes copied |
+|---|---:|---:|---:|---:|---:|
+| ApolloInvaders Motorola | 89.00 / 48.45 | 20.27 / 9.04 | 18.14 / 6.21 | 663 | 2,388,302 |
+| ApolloInvaders converted | 49.10 / 34.06 | 5.57 / 3.63 | 3.43 / 1.29 | 115 | 974,691 |
+| Self-build | 1,559.57 / 890.78 | 490.90 / 154.04 | 583.55 / 228.73 | 19,571 | 42,448,746 |
+
+For example, the Motorola run took 28,764 ticks for 2,394 empty windows.
+The 663 copies took 14,378 ticks, including about 7,966 ticks of estimated
+observer cost. Such small differences have limited precision. Even the
+raw copy intervals total less than 0.03% of a clean Motorola build.
+These measurements give little reason to specialize this loop for AMMX.
+
+Each cell below shows the first clean build, the measured build and a
+second clean build in seconds. Both release images matched their respective
+`d0888496` baselines byte for byte. The A6000 used the same fixed input
+bundle for each self-build. FS-UAE used the original export first and
+the updated sources for the measured and final builds. Host activity
+can affect emulator timing. Changes between the clean runs represent
+variation and, for emulator self-builds, changes in source inputs.
+
+| Host | Motorola | Converted | Self-build |
+|---|---:|---:|---:|
+| A6000 | 77.08 / 79.78 / 76.46 | 54.30 / 56.28 / 54.40 | 289.14 / 317.04 / 288.22 |
+| FS-UAE 8 MiB | 32.76 / 32.92 / 33.14 | 15.58 / 15.66 / 15.88 | 222 / 223 / 215 |
+| FS-UAE 520 MiB | 30.84 / 30.84 / 30.18 | 14.16 / 14.36 / 13.94 | 194 / 188 / 189 |
+
+The instrumented A6000 self-build took 28.36 seconds longer than the
+mean clean time. This includes the wider memory telemetry and code layout
+effects. The empty control only estimates overhead inside each window.
+
+Each game run used all 330 assets and matched the 147,704,096-byte
+reference. All self-builds rebuilt 240 objects and matched Rust. Every
+emulator warm check reused 240. The measured self-build copied 42,583,693
+bytes on both emulator profiles. Adjusted copy time was 193 ms with
+8 MiB and 192 ms with 520 MiB. Cumulative allocation requests were
+262,949,304 and 199,203,584 bytes respectively. These totals count
+repeated allocations over the build lifetime.

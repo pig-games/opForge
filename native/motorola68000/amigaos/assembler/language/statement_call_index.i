@@ -26,8 +26,8 @@ hash
 	move.l d0, d1
 	lsr.l #8, d1
 	eor.l d1, d0
-	andi.l #ROUTE_SLOTS-1, d0
-	mulu.w #SLOT_BYTES, d0
+	andi.l #ROUTE_SETS-1, d0
+	mulu.w #SET_BYTES, d0
 	movea.l PrepareFrame.Index(a5), a3
 	adda.l d0, a3
 
@@ -36,36 +36,41 @@ hash
 	movea.l State.CallerScope(a4), a2
 	move.l State.RemainingBudget(a4), d6
 	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
+	moveq #ROUTE_WAYS-1, d5
+probe
+	; Entries are never removed, so the first empty slot ends the search.
+	tst.w Slot.Length(a3)
+	beq.w learn
 	cmp.w Slot.Length(a3), d7
-	bne.w learn
+	bne.w more
 	move.l State.ClosedCount(a4), d0
 	cmp.w Slot.Definitions(a3), d0
-	bne.w learn
+	bne.w more
 	move.w layout.IMPORT_STATE+imports.COUNT(a2), d0
 	cmp.w Slot.Imports(a3), d0
-	bne.w learn
+	bne.w more
 	move.w layout.MODULE_STATE+modules.State.Active(a2), d0
 	cmp.w Slot.Module(a3), d0
-	bne.w learn
+	bne.w more
 	move.w layout.State.TemplateOwner(a2), d0
 	cmp.w Slot.Owner(a3), d0
-	bne.w learn
+	bne.w more
 	move.w layout.State.Base(a2), d0
 	cmp.w Slot.Base(a3), d0
-	bne.w learn
+	bne.w more
 	movea.l State.Policy(a4), a0
 	lea Slot.Policy(a3), a1
 	moveq #abi.INVOCATION_POLICY_BYTES-1, d0
 policy
 	cmpm.b (a0)+, (a1)+
-	bne.w learn
+	bne.w more
 	dbra d0, policy
 	movea.l State.Head(a4), a0
 	lea Slot.Head(a3), a1
 	move.l d7, d0
 compare
 	cmpm.b (a0)+, (a1)+
-	bne.w learn
+	bne.w more
 	subq.l #1, d0
 	bne.w compare
 	sub.l Slot.Cost(a3), d6
@@ -83,6 +88,16 @@ hit
 	move.l a3, State.RouteSlot(a4)
 	moveq #abi.OK, d0
 	bra.w done
+more
+	adda.w #SLOT_BYTES, a3
+	dbra d5, probe
+	; All slots occupied. A3 points at this set's replacement counter.
+	move.w (a3), d0
+	addq.w #1, (a3)
+	andi.w #ROUTE_WAYS-1, d0
+	mulu.w #SLOT_BYTES, d0
+	suba.w #SET_NEXT, a3
+	adda.w d0, a3
 learn
 	movem.l d6-d7/a2-a3, -(sp)
 	bsr.w scanDefinitions

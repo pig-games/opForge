@@ -43,7 +43,8 @@ ListIndex	.long ?  ; number of scalar and comma views preceding the list
 STATE_BYTES = State.ListIndex+4
 	.priv
 HEAD_LIMIT = 12
-ROUTE_SLOTS = 64
+ROUTE_SETS = 16
+ROUTE_WAYS = 4
 ; Bounded selection replay. Retain the winning exposure order, never operands
 ; or a chosen overload. Larger groups continue to use both full scans.
 OFFER_LIMIT = 3
@@ -74,8 +75,11 @@ OfferCount	.word ?  ; zero until the entire selection walk succeeded
 Offers	.res OFFER_LIMIT*OFFER_BYTES
 	.endstruct
 SLOT_BYTES = Slot.Offers+OFFER_LIMIT*OFFER_BYTES
+; Each set has one round-robin replacement counter after its slots.
+SET_NEXT = ROUTE_WAYS*SLOT_BYTES
+SET_BYTES = SET_NEXT+2
 	.pub
-INDEX_BYTES = ROUTE_SLOTS*SLOT_BYTES
+INDEX_BYTES = ROUTE_SETS*SET_BYTES
 PrepareFrame	.struct
 State	.long ?
 Definitions	.long ?

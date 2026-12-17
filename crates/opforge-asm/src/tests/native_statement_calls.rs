@@ -73,6 +73,8 @@ const CASES: &[(&str, &str, &[u8])] = &[
 const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
     ("statement-expanded-dot-and-bare", "WRAP .segment x\n .if 1\n .byte .x\n .endif\n LOAD .x\n.endsegment\n.statement LOAD byte:x\n .byte .x+1\n.endstatement\n .WRAP 6\n .WRAP 9\n", &[6,7,9,10]),
     ("statement-expanded-inherited-label-dot", ".statement CELL byte:x\n .byte .x\n.endstatement\nentry CELL 7\n CELL 8\n .byte $-entry\n", &[7,8,2]),
+    ("statement-expanded-scalar-loop", ".statement CELL byte:x\n .byte .x\n.endstatement\nEmit .macro\n .for item in {1,2,3}\n .byte item\n .endfor\n.endmacro\n .Emit\n CELL 4\n", &[1,2,3,4]),
+    ("statement-expanded-list-loop", ".statement CELL byte:x\n .byte .x\n.endstatement\nEmit .segment List<byte> data\n .for item in {.data}\n .byte item\n .endfor\n.endsegment\n .Emit 1,2,3\n CELL 4\n", &[1,2,3,4]),
     ("statement-expanded-macro-forward-formal", "WRAP .macro x\n LOAD .x\n.endmacro\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 7\n", &[7]),
     ("statement-expanded-segment-forward-formal", "WRAP .segment x\n LOAD .x\n.endsegment\n.statement LOAD byte:x\n.byte .x\n.endstatement\n .WRAP 8\n", &[8]),
     ("statement-expanded-statement-forward-formal", ".statement OUT byte:x\n LOAD .x\n.endstatement\n.statement LOAD byte:x\n.byte .x\n.endstatement\n OUT 9\n", &[9]),

@@ -1836,6 +1836,15 @@ bodyPlan
 	beq.w optionalListing
 	cmpi.w #LEXICAL_FOR_STATEMENTS, State.NeedLexical(a0)
 	bne.w requiredRecipe
+	; Only ordinary macros and segments already support numeric replay
+	; without statements. Statement captures and list iterators may
+	; need lexical expansion even with a literal directive head.
+	cmpi.w #KIND_EXTERNAL, Def.Kind(a4)
+	beq.w requiredRecipe
+	tst.l Def.DataList(a4)
+	bne.w requiredRecipe
+	tst.l Def.BodyParameter(a4)
+	bne.w requiredRecipe
 	; An optional numeric record with a fixed package dot head cannot
 	; invoke a statement. Use the existing packed expansion, including
 	; ordinary operand substitution. Dynamic heads still need the recipe.

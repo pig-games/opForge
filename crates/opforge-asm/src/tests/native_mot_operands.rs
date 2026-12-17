@@ -782,6 +782,21 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
         ]);
         list.push((c, flags));
     }
+    // The same prepared branch has different widths at its two PCs. The
+    // register-only neighbor can reuse its size without freezing the branch.
+    let mut repeated = case(
+        "repeated-sizing",
+        "68080",
+        " .for 2\n beq.auto done\n move.l d0,d1\n .fill byte,126,0\n .endfor\ndone: rts",
+        None,
+    );
+    let mut bytes = vec![0x67, 0, 1, 4, 0x22, 0];
+    bytes.resize(132, 0);
+    bytes.extend([0x67, 1, 0x22, 0]);
+    bytes.resize(262, 0);
+    bytes.extend([0x4e, 0x75]);
+    repeated.expected = Some(bytes);
+    list.push((repeated, PRESET));
     for (spelling, gap, prefix) in [
         ("beq.auto", 126, &[0x67, 0x7e][..]),
         ("beq.b", 128, &[0x67, 1][..]),

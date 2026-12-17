@@ -60,49 +60,33 @@ Header	.byte ".syntax"
 ; spelling, terminated by zero ID. D0/CCR=matched ID or zero,A1=matching
 ; spelling if found. D1-D4 scratch. Preserve A0/A2-A6/D5-D7.
 findByTable	.block
-	; Most words miss. Fold the initial ASCII letter once, then only
-	; compare suffixes of rows with the same length and initial byte.
-	tst.l d0
-	beq.s absent
-	move.b (a0), d2
-	cmpi.b #'A', d2
-	blo.s ready
-	cmpi.b #'Z', d2
-	bhi.s ready
-	ori.b #$20, d2
-ready
-	moveq #0, d1
 row
-	tst.b (a1)+
-	beq.s absent
+	moveq #0, d2
+	move.b (a1)+, d2
+	beq.w absent
+	moveq #0, d1
 	move.b (a1)+, d1
 	cmp.l d1, d0
-	bne.s next
-	cmp.b (a1), d2
-	bne.s next
-	moveq #1, d3
-	cmp.l d1, d3
-	bhs.s found
+	bne.w next
+	moveq #0, d3
 letter
 	move.b 0(a0, d3.l), d4
 	cmpi.b #'A', d4
-	blo.s compare
+	blo.w compare
 	cmpi.b #'Z', d4
-	bhi.s compare
+	bhi.w compare
 	ori.b #$20, d4
 compare
 	cmp.b 0(a1, d3.l), d4
-	bne.s next
+	bne.w next
 	addq.l #1, d3
 	cmp.l d1, d3
-	blo.s letter
-found
-	moveq #0, d0
-	move.b -2(a1), d0
+	blo.w letter
+	move.l d2, d0
 	rts
 next
 	adda.l d1, a1
-	bra.s row
+	bra.w row
 absent
 	moveq #0, d0
 	rts

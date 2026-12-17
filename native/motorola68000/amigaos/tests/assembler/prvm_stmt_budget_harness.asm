@@ -5,9 +5,21 @@
 	.use opforge.vm.prvm.statement_abi as abi
 	.use opforge.vm.prvm.statement_route as route
 	.use opforge.vm.prvm.statement_select as selector
+	.use opforge.vm.prvm.statement_match as matcher
 	.pub
 ROUTE = 6
 SELECT = 8
+	.priv
+BudgetSample	.struct
+Budget	.long ?
+Status	.long ?
+Matched	.long ?
+Captures	.long ?
+Remaining	.long ?
+Initial	.long ?
+	.endstruct
+PROBE_BYTES = BudgetSample.Initial+4
+	.pub
 	.section code, kind=code
 ; A0=successful current InvocationInput/SelectFrame,D0=frame bytes,D1=kind above.
 ; D0/status (zero pass,4 invariant failure); others preserved. Controls never
@@ -102,6 +114,8 @@ offer	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	movea.l a0, a4
 	movea.l a1, a5
+	bsr.w selectedBudget
+	bne.w restore
 	move.l selector.State.Budget(a4), -(sp)
 	move.l (a5), -(sp)
 	move.l a5, selector.State.Budget(a4)
@@ -120,10 +134,76 @@ failed
 done
 	addq.l #4, sp
 	move.l (sp)+, selector.State.Budget(a4)
+restore
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a6
 	rts
 	.bend  ; offer
+
+; Compare the staged frame through both matcher paths using a private budget.
+; A4=selected state. Preserve the published selection and shared budget.
+selectedBudget	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea -PROBE_BYTES(sp), sp
+	movea.l sp, a6
+	lea selector.State.ValidationSteps(a4), a5
+	move.l (a5), d6
+	ble.w failed
+	moveq #0, d7
+probeBudget
+	move.l d6, d0
+	tst.l d7
+	bne.w exact
+	subq.l #1, d0
+	bra.w seed
+exact
+	cmpi.l #1, d7
+	beq.w seed
+	addi.l #1000000, d0
+seed
+	move.l d0, BudgetSample.Initial(a6)
+	move.l d0, (a6)  ; BudgetSample.Budget (zero offset)
+	lea selector.State.Match(a4), a0
+	moveq #abi.MATCH_FRAME_BYTES, d0
+	movea.l a6, a1
+	jsr matcher.runBudget
+	movem.l d0-d2, BudgetSample.Status(a6)
+	move.l (a6), BudgetSample.Remaining(a6)
+	move.l BudgetSample.Initial(a6), (a6)
+	move.l a5, d1
+	lea selector.State.Match(a4), a0
+	moveq #abi.MATCH_FRAME_BYTES, d0
+	movea.l a6, a1
+	jsr matcher.runSelected
+	cmp.l BudgetSample.Status(a6), d0
+	bne.w failed
+	cmp.l BudgetSample.Matched(a6), d1
+	bne.w failed
+	cmp.l BudgetSample.Captures(a6), d2
+	bne.w failed
+	move.l (a6), d0
+	cmp.l BudgetSample.Remaining(a6), d0
+	bne.w failed
+	tst.l d7
+	bne.w advance
+	cmpi.l #abi.BUDGET_EXCEEDED, BudgetSample.Status(a6)
+	bne.w failed
+	tst.l (a6)
+	bne.w failed
+advance
+	addq.l #1, d7
+	cmpi.l #3, d7
+	blo.w probeBudget
+	moveq #abi.OK, d0
+	bra.w done
+failed
+	moveq #abi.INVALID_ARGUMENT, d0
+done
+	lea PROBE_BYTES(sp), sp
+	tst.l d0
+	movem.l (sp)+, d1-d7/a0-a6
+	rts
+	.bend  ; selectedBudget
 ; A0/D0=four-byte head,A1/D1=four-byte key,A2=validated policy,A3=live budget.
 ; D0/status/CCR (zero pass); others preserved. Probe each immutable input as a
 ; budget cell, requiring INVALID_ARGUMENT and unchanged complete input bytes.

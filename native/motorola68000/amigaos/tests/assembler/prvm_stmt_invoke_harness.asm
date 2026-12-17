@@ -186,13 +186,28 @@ selectCase
 	tst.l d1
 	bne.w selected
 	lea STATE_OFFSET(a6), a0
+	move.l SHARED_BUDGET_OFFSET(a6), d6
 	jsr selector.derive
 	bne.w failed
+	sub.l SHARED_BUDGET_OFFSET(a6), d6
 	bsr.w offerPass
 	bne.w failed
 	lea STATE_OFFSET(a6), a0
 	jsr selector.finish
 	bne.w failed
+	; After publication, the derived scratch rows are disposable. Repeat
+	; the same derivation with full validation and exactly the steps used.
+	movem.l d0-d3, -(sp)
+	move.l d6, -(sp)
+	movea.l sp, a1
+	lea STATE_OFFSET+selector.State.Fallback(a6), a0
+	moveq #abi.FALLBACK_FRAME_BYTES, d0
+	jsr fallback.stage
+	or.l (sp)+, d0
+	movem.l (sp)+, d0-d3
+	beq.w selected
+	moveq #abi.INVALID_ARGUMENT, d0
+	bra.w failed
 selected
 	bsr.w controls
 	bra.w done

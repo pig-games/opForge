@@ -14,6 +14,8 @@
 State	.struct
 Frame	.long ?
 Budget	.long ?
+ValidationSteps	.long ?
+InvocationPolicy	.long ?
 Views	.long ?
 ViewCount	.long ?
 BestBuffer	.long ?
@@ -52,11 +54,15 @@ begin	.block
 	beq.w invalid
 	cmpi.l #STATE_BYTES, abi.SelectFrame.StateBytes(a4)
 	blo.w invalid
+	; Policy and facet validation consume consecutive ticks. Remember
+	; their combined cost only after both succeed for this selection.
+	move.l (a5), d6
 	movea.l abi.SelectFrame.ProgramPtr(a4), a0
 	move.l abi.SelectFrame.ProgramBytes(a4), d0
 	movea.l a5, a2
 	jsr policy.match
 	bne.w done
+	movea.l a1, a3
 	movea.l abi.SelectFrame.TokenPtr(a4), a0
 	move.l abi.SelectFrame.TokenCount(a4), d0
 	movea.l abi.SelectFrame.ArenaPtr(a4), a1
@@ -78,6 +84,9 @@ clear
 	dbra d0, clear
 	move.l a4, (a6)  ; State.Frame
 	move.l a5, State.Budget(a6)
+	sub.l (a5), d6
+	move.l d6, State.ValidationSteps(a6)
+	move.l a3, State.InvocationPolicy(a6)
 	move.l abi.SelectFrame.TokenPtr(a4), State.Views(a6)
 	move.l d7, State.ViewCount(a6)
 	movea.l abi.SelectFrame.WorkspacePtr(a4), a0
@@ -169,7 +178,9 @@ offer	.block
 	moveq #abi.MATCH_FRAME_BYTES, d0
 	movea.l State.Budget(a6), a1
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	jsr matcher.runBudget
+	lea State.ValidationSteps(a6), a2
+	move.l a2, d1
+	jsr matcher.runSelected
 	bne.w done
 	tst.l d1
 	beq.w done
@@ -244,8 +255,16 @@ derive	.block
 	moveq #abi.FALLBACK_FRAME_BYTES, d0
 	movea.l State.Budget(a6), a1
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	jsr fallback.stage
+	move.l State.ValidationSteps(a6), d1
+	move.l State.InvocationPolicy(a6), d2
+	jsr fallback.stageSelected
 	bne.w done
+	; Without a split the views are exact copies. Otherwise let the
+	; first offer validate the new rows at the usual point in matching.
+	cmp.l State.ViewCount(a6), d1
+	beq.w derived
+	clr.l State.ValidationSteps(a6)
+derived
 	move.l State.DerivedPtr(a6), State.Views(a6)
 	move.l d1, State.ViewCount(a6)
 	move.l d1, State.FallbackCount(a6)

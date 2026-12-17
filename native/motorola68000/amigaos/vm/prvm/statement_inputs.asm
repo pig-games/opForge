@@ -39,6 +39,20 @@ exhausted
 	rts
 	.bend  ; tick
 
+; A0=validated budget cell, D1=work from a successful immutable pass.
+; D0=status/CCR, others preserved. Equivalent to D1 consecutive ticks.
+charge	.block
+	cmp.l (a0), d1
+	bhi.s exhausted
+	sub.l d1, (a0)
+	moveq #abi.OK, d0
+	rts
+exhausted
+	clr.l (a0)
+	moveq #abi.BUDGET_EXCEEDED, d0
+	rts
+	.bend  ; charge
+
 ; A0=budget cell. D0=status/CCR, others preserved.
 budget	.block
 	movem.l d1, -(sp)

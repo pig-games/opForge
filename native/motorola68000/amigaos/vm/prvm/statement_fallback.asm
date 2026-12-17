@@ -13,7 +13,6 @@
 Local	.struct
 Budget	.long ?
 BudgetPtr	.long ?
-Policy	.long ?
 Count	.long ?
 Bytes	.long ?
 	.endstruct
@@ -53,6 +52,12 @@ done
 ; Writes only WorkspacePtr, never OutputPtr; callers publish only a winning pass.
 ; Shared cells are validated caller-owned storage disjoint from all frame spans.
 stage	.block
+	moveq #0, d1
+	bra.w stageSelected
+	.bend  ; stage
+; Internal selector entry. D1=validation steps, D2=invocation policy
+; from begin for these immutable inputs. Zero steps force full validation.
+stageSelected	.block
 	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
 	movem.l d3-d7/a0-a6, -(sp)
 	lea -LOCAL_BYTES(sp), sp
@@ -70,19 +75,26 @@ budget
 	movea.l Local.BudgetPtr(a6), a0
 	jsr inputs.budget
 	bne.w finish
+	tst.l d1
+	beq.w validateInputs
+	jsr inputs.charge
+	bne.w finish
+	movea.l d2, a5
+	bra.w validated
+validateInputs
 	movea.l abi.FallbackFrame.ProgramPtr(a4), a0
 	move.l abi.FallbackFrame.ProgramBytes(a4), d0
 	movea.l Local.BudgetPtr(a6), a2
 	jsr policy.match
 	bne.w finish
 	movea.l a1, a5
-	move.l a5, Local.Policy(a6)
 	movea.l abi.FallbackFrame.TokenPtr(a4), a0
 	move.l abi.FallbackFrame.TokenCount(a4), d0
 	movea.l abi.FallbackFrame.ArenaPtr(a4), a1
 	move.l abi.FallbackFrame.ArenaBytes(a4), d1
 	jsr facets.validate
 	bne.w finish
+validated
 	move.l abi.FallbackFrame.TokenCount(a4), Local.Count(a6)
 	move.l abi.FallbackFrame.TokenCount(a4), d7
 	movea.l abi.FallbackFrame.TokenPtr(a4), a3
@@ -177,7 +189,7 @@ done
 	tst.l d0
 	movem.l (sp)+, d3-d7/a0-a6
 	rts
-	.bend
+	.bend  ; stageSelected
 	.priv
 ; A3=view,A4=frame,A5=A9,A6=locals. D0=status,D1=split; others preserved.
 eligible	.block

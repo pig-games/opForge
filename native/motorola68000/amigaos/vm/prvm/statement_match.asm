@@ -62,6 +62,13 @@ run	.block
 ; The cell is caller-owned, validated, and disjoint from all frame spans. A null
 ; cell is reserved for run's wrapper and selects its validated frame budget.
 runBudget	.block
+	moveq #0, d1
+	bra.w runSelected
+	.bend  ; runBudget
+; Internal selector entry. D1 points to the cost for the current immutable
+; policy and token views. Only runBudget passes null (always validate).
+; A zero cost means a new set of derived views has yet to be checked.
+runSelected	.block
 	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
 	movem.l d3-d7/a0-a6, -(sp)
 	lea -LOCAL_BYTES(sp), sp
@@ -82,15 +89,30 @@ sharedBudget
 	bne.w finish
 	clr.l Local.CaptureCount(a6)
 	clr.l Local.CaptureBytes(a6)
+	movea.l a0, a2  ; plan.validate also needs the shared budget
+	movea.l d1, a5
+	tst.l d1
+	beq.w validateInputs
+	move.l (a5), d1
+	beq.w validateInputs
+	jsr inputs.charge
+	bne.w finish
+	bra.w validatePlan
+validateInputs
+	move.l (a2), d7
 	bsr.w policy
 	bne.w finish
 	movea.l abi.MatchFrame.TokenPtr(a4), a0
 	move.l abi.MatchFrame.TokenCount(a4), d0
 	movea.l abi.MatchFrame.ArenaPtr(a4), a1
 	move.l abi.MatchFrame.ArenaBytes(a4), d1
-	movea.l Local.BudgetPtr(a6), a2
 	jsr facets.validate
 	bne.w finish
+	move.l a5, d0
+	beq.w validatePlan
+	sub.l (a2), d7
+	move.l d7, (a5)
+validatePlan
 	movea.l abi.MatchFrame.PlanPtr(a4), a0
 	move.l abi.MatchFrame.PlanBytes(a4), d0
 	movea.l abi.MatchFrame.WorkspacePtr(a4), a1
@@ -256,7 +278,7 @@ done
 	tst.l d0
 	movem.l (sp)+, d3-d7/a0-a6
 	rts
-	.bend  ; runBudget
+	.bend  ; runSelected
 	.priv
 ; Validate the package-selected current adjacency/type table; no VM version state.
 ; D0=status/CCR. Other registers preserved, local budget consumed.

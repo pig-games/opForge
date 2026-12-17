@@ -172,6 +172,11 @@ drawer for the assembler and its CPU support files. The installer copies
 the matching runtime library to `LIBS:`. Open `documentation/opForge.guide`
 in MultiView to browse the manual and its alphabetical index.
 
+The installer also keeps `support/compat/mot.i` and the
+[Motorola migration guide](motorola-source-migration.md) in the chosen
+drawer. For a Motorola source project outside that drawer, add the
+installed compatibility directory with `-M`. See [`.syntax`](#syntax-experimental).
+
 For a manual installation, transfer the matching executable, runtime library, and **whole**
 `cpu-support/` tree together. The deployable part of the default
 [**AmigaOS** build](../native/README.md) has this shape:
@@ -538,8 +543,11 @@ It accepts a checked subset of vasm source alongside opForge modules,
 sections and output declarations. Source notation is independent of CPU,
 package dialect and output format.
 
-On AmigaOS, make the matching [`mot.i`](../support/compat/mot.i) available
-beside the entry source or through `-M`. The [native subset](motorola-source-migration.md#native-subset)
+On **AmigaOS**, use the matching [`mot.i`](../support/compat/mot.i) from the
+installer. If you chose the default install drawer, pass
+`-M "SYS:opForge/support/compat"`; substitute your actual drawer if you
+chose another. A project can also keep the matching file beside its entry
+source. The [AmigaOS subset](motorola-source-migration.md#native-subset)
 automatically imports `INCLUDE`, `INCBIN`, `EVEN`, `CNOP` and the byte,
 word and long forms of `DC`, `DCB` and `DS`. Both editions support selected
 DevPac macros, conditionals, repetitions, SDK helpers, section declarations,

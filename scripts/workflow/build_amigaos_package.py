@@ -13,11 +13,13 @@ import tempfile
 INSTALLER = Path("native/motorola68000/amigaos/install")
 LIBRARY = "libs/opforge.library"
 DIST = Path("dist")
+MOTOROLA_MODULE = "support/compat/mot.i"
 DOCUMENTS = (
     "README.md",
     "LICENSE",
     "documentation/opForge-reference-manual.md",
     "documentation/opForge-reference-manual.pdf",
+    "documentation/motorola-source-migration.md",
     "documentation/opForge.guide",
     "documentation/opForge.guide.info",
 )
@@ -86,6 +88,7 @@ def stage(native, drawer):
             files[str(name)] = native / name
     for name in ("Install-opForge", "Install-opForge.info"):
         files[name] = INSTALLER / name
+    files[MOTOROLA_MODULE] = Path(MOTOROLA_MODULE)
     for name in DOCUMENTS:
         files[name] = Path(name)
 

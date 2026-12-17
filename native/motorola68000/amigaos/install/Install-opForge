@@ -19,6 +19,12 @@
 )
 
 (copyfiles
+  (source (tackon @execute-dir "support"))
+  (dest (tackon install-drawer "support"))
+  (all)
+)
+
+(copyfiles
   (source (tackon @execute-dir "documentation"))
   (dest (tackon install-drawer "documentation"))
   (all)

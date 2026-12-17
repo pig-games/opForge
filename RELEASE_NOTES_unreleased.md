@@ -15,6 +15,9 @@
   The Workbench installer asks for a destination drawer and installs the
   matching runtime library in `LIBS:`. Run `make build-amigaos-package` to
   build and verify the same installer package locally in `dist/`.
+  The installer includes the matching Motorola compatibility module in
+  `support/compat` and the migration guide in `documentation/`. Use the
+  installed `support/compat` directory with `-M` for Motorola source.
 
 ## Assembly language
 

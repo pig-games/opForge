@@ -39,8 +39,26 @@ class AmigaPackageTests(unittest.TestCase):
                 "documentation/opForge-reference-manual.md",
                 "documentation/opForge-reference-manual.pdf",
                 "documentation/opForge.guide", "documentation/opForge.guide.info",
+                "documentation/motorola-source-migration.md", "support/compat/mot.i",
             },
         )
+
+    def test_motorola_files_keep_installed_relative_paths_and_bytes(self):
+        self.stage()
+        module = "support/compat/mot.i"
+        guide = "documentation/motorola-source-migration.md"
+        for name in (module, guide):
+            with self.subTest(name=name):
+                self.assertEqual((self.drawer / name).read_bytes(), Path(name).read_bytes())
+        self.assertIn(b"../support/compat/mot.i", (self.drawer / guide).read_bytes())
+        installer = (self.drawer / "Install-opForge").read_text()
+        for directory in ("support", "documentation"):
+            with self.subTest(directory=directory):
+                self.assertIn(
+                    f'(copyfiles\n  (source (tackon @execute-dir "{directory}"))\n'
+                    f'  (dest (tackon install-drawer "{directory}"))\n  (all)\n)',
+                    installer,
+                )
 
     def test_rejects_mismatched_runtime_or_empty_catalog(self):
         for key, value in (("runtime_library", "other.library"), ("targets", [])):

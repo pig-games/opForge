@@ -1290,12 +1290,13 @@ relocations or Hunk objects. Use a project build to verify those separately.
 The AmigaOS CLI accepts `.s` inputs and finds `.s` and `.i` modules. The
 [FS-UAE cases](../crates/opforge-asm/src/tests/compact_cli_input.rs) checked
 file and directory input, exact bytes and rejection of ambiguous roots.
-For Motorola statements, including register moves and short branch aliases,
-put the unchanged [`mot.i`](../support/compat/mot.i)
-beside the entry file or in a module directory available with `-M`. Select a
+The AmigaOS installer includes [`mot.i`](../support/compat/mot.i) under
+`support/compat`. Pass that directory with `-M` as shown below. In a source
+checkout, or when keeping the module beside a project's entry file, use
+the unchanged file from the same revision as the executable. Select a
 68000-family CPU and either pass `--syntax mot` or start the file with
 `.syntax mot`. No `.use` or Python step is needed. The executable checks
-the module contents, so use the file from the same revision as the executable.
+the module contents.
 
 ```asm
 .syntax mot
@@ -1308,8 +1309,16 @@ the module contents, so use the file from the same revision as the executable.
 
 Both editions emit `61 62 a0 00 ff ff 00 02 89 ab cd ef`. The four data
 and alignment lines also matched Willem’s patched vasm 2.0g with
-`-Fbin -m68020 -devpac`. With the header in `entry.asm`, use
-`opforge entry.asm --bin out.bin`. If the build specifies
+`-Fbin -m68020 -devpac`. Save the example as `entry.asm` in a fresh
+project drawer and run this from that drawer with the default installation:
+
+```text
+SYS:opForge/opforge entry.asm --no-env --bin out.bin -M "SYS:opForge/support/compat"
+```
+
+If you installed elsewhere, change both paths to match the chosen drawer.
+For this check, do not put another copy of `mot.i` beside `entry.asm`: the
+example should use only the installed module. If the build specifies
 `--syntax mot`, start each converted file with `.syntax opforge`. An unmarked
 include takes the build default. The caller resumes its own syntax on return.
 A macro uses the syntax of its definition. A second, invalid or late header

@@ -9,7 +9,7 @@
 ; A0/D0=input bytes,A1=budget cell. D0=status/CCR; others preserved.
 ; Validate canonical text facets/program names; no decoding or source parsing.
 validate	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d1-d2/d7/a0/a3-a4, -(sp)
 	movea.l a0, a3
 	movea.l a1, a4
 	move.l d0, d7
@@ -24,6 +24,13 @@ loop
 	movea.l a4, a0
 	jsr inputs.tick
 	bne.w done
+	; Charge one step before inspecting each scalar, including ASCII.
+	tst.b (a3)
+	bmi.w multibyte
+	addq.l #1, a3
+	subq.l #1, d7
+	bra.w loop
+multibyte
 	movea.l a3, a0
 	move.l d7, d1
 	bsr.w next
@@ -39,7 +46,7 @@ invalid
 	moveq #abi.INVALID_TOKEN, d0
 done
 	tst.l d0
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d1-d2/d7/a0/a3-a4
 	rts
 	.bend  ; validate
 

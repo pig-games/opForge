@@ -235,6 +235,7 @@ pub(super) fn batch() -> (Vec<u8>, Vec<u8>) {
         &b""[..],
         &b"ascii"[..],
         "é😀".as_bytes(),
+        "starté中😀end".as_bytes(),
         &[0xff],
         &[0xe2, 0x82],
         &[0xe2, 0x28, 0xa1],
@@ -298,6 +299,9 @@ pub(super) fn batch() -> (Vec<u8>, Vec<u8>) {
     let mut invalid_name = baseline.clone();
     invalid_name.lexemes[0] = 0xff;
     cases.push(invalid_name.rejected(5));
+    let mut truncated = baseline.clone();
+    truncated.lexemes[4] = 0xc2;
+    cases.push(truncated.rejected(5));
     cases.push(Case::new(
         vec![token(TokenKind::Identifier("x".into())); 64],
         None,

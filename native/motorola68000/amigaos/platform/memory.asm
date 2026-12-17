@@ -3,19 +3,6 @@
 	.module opforge.platform.memory
 	.cpu 68020
 	.use amigaos.exec as exec
-.ifdef OPFORGE_NATIVE_68080
-	.use opforge.platform.copy_68080 as bulk
-COPY_GROWTH	.macro
-	jsr bulk.disjoint
-.endmacro
-.else
-COPY_GROWTH	.macro
-copy
-	move.b (a0)+, (a1)+
-	subq.l #1, d2
-	bne.w copy
-.endmacro
-.endif
 	.include "../debug/memory_telemetry.i"
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/capture_lifetime.i"
@@ -246,7 +233,22 @@ grow	.block
 	movea.l a5, a1
 	move.l Block.Used(a4), d2
 	beq.w copied
-	.COPY_GROWTH
+	; The two live allocations are disjoint. Keep the longword pair
+	; adjacent for hosts that fuse it. Large blocks need a 32-bit count.
+	move.l d2, d1
+	lsr.l #3, d1
+	beq.s tail
+pairs
+	move.l (a0)+, (a1)+
+	move.l (a0)+, (a1)+
+	subq.l #1, d1
+	bne.s pairs
+	andi.l #7, d2
+	beq.s copied
+tail
+	move.b (a0)+, (a1)+
+	subq.l #1, d2
+	bne.s tail
 copied
 	movea.l a4, a0
 	bsr.w release

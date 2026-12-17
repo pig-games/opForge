@@ -49,6 +49,27 @@ disjoint .block
 .endmodule
 "#;
 
+// Keep the host selector exercise independent of the shared production
+// copy loop. Only the selected provider uses a 68080 instruction.
+const APOLLO: &str = r#"
+.module opforge.platform.copy_68080
+.cpu 68080
+.section code, kind=code
+.pub
+disjoint .block
+    tst.l d2
+    beq.w done
+    subq.l #1,d2
+next
+    move.b (a0)+,(a1)+
+    dbra.l d2,next
+done
+    rts
+    .bend
+.endsection
+.endmodule
+"#;
+
 #[test]
 #[ignore = "requires standard generic and 68080 package builds and fresh 68020 FS-UAE"]
 fn native_68080_profile_selection_fs_uae() {
@@ -61,9 +82,6 @@ fn native_68080_profile_selection_fs_uae() {
     let common = fs::read(generic.join(COMMON)).unwrap();
     let cpu_020 = fs::read(generic.join(CPU_020)).unwrap();
     let cpu_080 = fs::read(generic.join(CPU_080)).unwrap();
-    let copy_68080 =
-        fs::read(workspace.join("native/motorola68000/amigaos/platform/copy_68080.asm")).unwrap();
-
     let mut previous = None;
     for (name, provider_path, provider, defines, command) in [
         (
@@ -76,7 +94,7 @@ fn native_68080_profile_selection_fs_uae() {
         (
             "68080-copy-import",
             "copy_68080.asm",
-            copy_68080.as_slice(),
+            APOLLO.as_bytes(),
             &[PROFILE][..],
             "main.asm -D OPFORGE_NATIVE_68080 --package-path Work:cpu-support",
         ),

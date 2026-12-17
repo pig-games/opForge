@@ -115,17 +115,15 @@ prepare	.block
 	movea.l sp, a6
 	bsr.w buffers
 	bne.w done
-	lea Local.Head(a6), a0
-	bsr.w headRequest
-	movea.l Local.Ids(a6), a1
-	jsr heads.identities
-	bne.w done
-	bsr.w prepareFacets
+	; Definition-marker identities are not part of a call snapshot.
+	; The adapter still checks every token and lexeme, including the tail.
+	bsr.w facetRequest
+	jsr facets.borrowInvocation
 	bne.w done
 	movea.l LOCAL_BYTES(sp), a0
-	move.l Local.Views(a6), Snapshot.Views(a0)
+	move.l Local.Facets+facets.Frame.Views(a6), Snapshot.Views(a0)
 	move.l Frame.Count(a5), Snapshot.Count(a0)
-	move.l Local.Arena(a6), Snapshot.Arena(a0)
+	move.l Local.Facets+facets.Frame.Arena(a6), Snapshot.Arena(a0)
 	move.l Local.Facets+facets.Frame.ArenaUsed(a6), Snapshot.ArenaBytes(a0)
 done
 	adda.w #LOCAL_BYTES+4, sp
@@ -173,7 +171,8 @@ needed
 	movea.l Local.Ids(a6), a1
 	jsr heads.identities
 	bne.w failed
-	bsr.w prepareFacets
+	bsr.w facetRequest
+	jsr facets.prepareCached
 	bne.w failed
 	bsr.w definitionRequest
 	lea Local.Definition(a6), a0
@@ -274,9 +273,9 @@ done
 	rts
 	.bend  ; buffers
 ; A5=Frame,A6=locals. Populate the bounded neutral facet adapter packet.
-; D0/CCR=status. All IDs come from package head lookup only.
-prepareFacets	.block
-	movem.l a0-a1, -(sp)
+; A0=adapter frame, A1=render cache. Clobbers D0. Only definition
+; processing fills the reserved IDs from the package head lookup.
+facetRequest	.block
 	lea Local.Facets(a6), a0
 	move.l Frame.Package(a5), facets.Frame.Package(a0)
 	move.l Frame.Tokens(a5), facets.Frame.Tokens(a0)
@@ -300,10 +299,8 @@ prepareFacets	.block
 	move.l a0, Local.Facets+facets.Frame.Budget(a6)
 	lea Local.Facets(a6), a0
 	movea.l Frame.HeadNames(a5), a1
-	jsr facets.prepareCached
-	movem.l (sp)+, a0-a1
 	rts
-	.bend  ; prepareFacets
+	.bend  ; facetRequest
 ; A5=Frame,A6=locals. Route immutable facets, caller binding and shared output
 ; capacity to the storage owner. Clobbers A0; CCR unspecified.
 definitionRequest	.block

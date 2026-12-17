@@ -49,6 +49,7 @@ Views	.long ?
 Names	.long ?
 Arena	.long ?
 Required	.long ?
+Borrow	.long ?  ; publish invocation spans in the checked workspace
 SpanCount	.long ?
 	.endstruct
 Bound	.struct
@@ -89,15 +90,27 @@ NUMBER_VALUE_BYTES = NumberValue.Low+4
 ; readable spans and each other. Workspace requirement is computed, not a
 ; language text limit. Source columns retain their existing 1-based spans.
 prepare	.block
-	moveq #0, d0
-	bra.w build
+	move.l a1, -(sp)
+	suba.l a1, a1
+	bsr.w prepareCached
+	movea.l (sp)+, a1
+	rts
 	.bend  ; prepare
 
 ; As prepare, with A1=the session's exclusive heads.Cache for Frame.Package.
 prepareCached	.block
-	move.l a1, d0
+	moveq #0, d0
 	bra.w build
 	.bend  ; prepareCached
+
+; Same checked frame and budget as prepareCached. Invocation consumes only
+; views and literals, so the reserved ID/name spans need no initialization.
+; On success Frame.Views and Frame.Arena borrow Workspace until its next use.
+; No destination or publication field changes on failure.
+borrowInvocation	.block
+	moveq #1, d0
+	bra.w build
+	.bend  ; borrowInvocation
 
 ; A0=validated immutable capsule, A1=configured heads.Cache or null,
 ; A2=valid budget. D0/status/CCR, A1=render rows, D1=maximum width on success.
@@ -171,16 +184,15 @@ done
 	.priv
 build	.block
 	movem.l d1-d7/a0-a6, -(sp)
-	move.l d0, d7
 	suba.w #LOCAL_BYTES, sp
 	movea.l a0, a5
 	movea.l sp, a6
+	move.l d0, Local.Borrow(a6)
 	clr.l Local.SpanCount(a6)
 	bsr.w request
 	bne.w done
 	movea.l Frame.Package(a5), a0
 	movea.l Frame.Budget(a5), a2
-	movea.l d7, a1
 	bsr.w renderPolicy
 	bne.w done
 	move.l a1, Local.RenderRows(a6)
@@ -218,7 +230,13 @@ validated
 	movea.l Frame.Budget(a5), a2
 	jsr facets.validate
 	bne.w done
-	; No operation after this point can fail: publish the complete staged result.
+	; Both paths publish only after validating the complete staged result.
+	tst.l Local.Borrow(a6)
+	beq.w copyResult
+	move.l Local.Views(a6), Frame.Views(a5)
+	move.l Local.Arena(a6), Frame.Arena(a5)
+	bra.w counts
+copyResult
 	movea.l Local.Views(a6), a0
 	movea.l Frame.Views(a5), a1
 	move.l Frame.Count(a5), d0
@@ -233,6 +251,7 @@ validated
 	movea.l Frame.Arena(a5), a1
 	move.l Local.Used(a6), d0
 	bsr.w copy
+counts
 	move.l Frame.Count(a5), Frame.ViewCount(a5)
 	move.l Local.Used(a6), Frame.ArenaUsed(a5)
 	moveq #abi.OK, d0
@@ -401,6 +420,8 @@ clear
 	move.l d0, abi.TokenView.ColStart(a3)
 	move.l writer.Token.End(a4), abi.TokenView.ColEnd(a3)
 	move.l Local.Used(a6), abi.TokenView.LiteralOffset(a3)
+	tst.l Local.Borrow(a6)
+	bne.w lexeme
 	move.l Local.Index(a6), d2
 	add.l d2, d2
 	movea.l Local.Names(a6), a1

@@ -300,6 +300,9 @@ ready
 	move.l Budget, d0
 	cmp.l (sp), d0
 	bne.w mismatch
+	move.l 4(sp), d0
+	bsr.w checkBorrow
+	bne.w mismatch
 	addq.l #4, sp
 	move.l (sp)+, d0
 	movem.l (sp)+, a0
@@ -310,6 +313,73 @@ mismatch
 	movem.l (sp)+, a0
 	rts
 	.bend  ; invoke
+
+; A0=Request, A4=case header, D0=expected status. Repeat every fixture with
+; borrowed invocation spans. Compare status, work charge, atomicity and bytes
+; against the published path before handing its output to the Rust oracle.
+; D0/CCR=zero on agreement. Other registers preserved.
+checkBorrow	.block
+	movem.l d1-d6/a0-a2, -(sp)
+	move.l d0, d6
+	move.l Budget, d5
+	move.l adapter.Frame.Views(a0), d1
+	move.l adapter.Frame.Arena(a0), d2
+	move.l adapter.Frame.ViewCount(a0), d3
+	move.l adapter.Frame.ArenaUsed(a0), d4
+	; Do not let the copied run supply valid scratch bytes or counts.
+	lea Workspace, a0
+	move.l #WORKSPACE_BYTES, d0
+	bsr.w fill
+	lea Request, a0
+	move.l #SENTINEL, adapter.Frame.ViewCount(a0)
+	move.l #SENTINEL, adapter.Frame.ArenaUsed(a0)
+	move.l CaseHeader.Budget(a4), Budget
+	lea Cache, a1
+	jsr adapter.borrowInvocation
+	cmp.l d6, d0
+	bne.w fail
+	cmp.l Budget, d5
+	bne.w fail
+	cmp.l adapter.Frame.ViewCount(a0), d3
+	bne.w fail
+	cmp.l adapter.Frame.ArenaUsed(a0), d4
+	bne.w fail
+	tst.l d6
+	beq.w accepted
+	cmp.l adapter.Frame.Views(a0), d1
+	bne.w fail
+	cmp.l adapter.Frame.Arena(a0), d2
+	bne.w fail
+	bra.w valid
+accepted
+	movea.l adapter.Frame.Views(a0), a1
+	cmpa.l #Workspace, a1
+	bne.w fail
+	lea Views, a2
+	lsl.l #5, d3
+	bra.w checkViews
+view
+	cmpm.b (a1)+, (a2)+
+	bne.w fail
+checkViews
+	dbra d3, view
+	movea.l adapter.Frame.Arena(a0), a1
+	lea Arena, a2
+	bra.w checkArena
+literal
+	cmpm.b (a1)+, (a2)+
+	bne.w fail
+checkArena
+	dbra d4, literal
+valid
+	moveq #0, d0
+	bra.w done
+fail
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d6/a0-a2
+	rts
+	.bend  ; checkBorrow
 
 ; A0/D0=buffer/bytes. Clobbers A0/D0/CCR.
 fill	.block

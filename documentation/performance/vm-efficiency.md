@@ -935,3 +935,46 @@ the original Rust reference. The 0.5% difference with inputs held fixed
 does not explain the full change. These single samples establish neither
 a consistent self-build speedup nor the cause of the slower run. They
 measure FS-UAE only.
+
+### Borrowing native statement arguments
+
+When statements are in scope, ordinary instruction lines can also reach
+statement lookup. Previously the native assembler looked up definition
+markers for each argument token and copied the validated token views and
+literal bytes into a second buffer. The caller only needed those views
+and literals while matching and expanding the invocation.
+
+The [session](../../native/motorola68000/amigaos/assembler/language/statement_session.asm)
+now borrows both spans from its own workspace until the next line, prepare
+or finish operation. Suffix preparation has a separate session. Definition
+capture still resolves marker identities and retains its own copies.
+The [adapter](../../native/motorola68000/amigaos/assembler/language/statement_facets.asm)
+checks the same buffer bounds, token contents and VM budget before publishing
+either span. Workspace reservations and the 8 MiB disk fallback are unchanged.
+
+The `native_statement_facets_fs_uae` test compares borrowed and copied
+results across 102 cases. It resets the workspace and counts between calls,
+checks status and remaining budget even on failure, and compares successful
+views and literal bytes against the copied result checked by Rust.
+
+Using the ApolloInvaders field check above, the following clean builds
+compared `c10b191b` with borrowed arguments. Times are guest seconds
+through output completion, excluding separate hardware verification.
+
+| Guest | Motorola before → after | Converted before → after |
+|---|---:|---:|
+| A6000, AmigaOS 3.2.3 | 79.80 → 78.28 | 52.22 → 52.06 |
+| FS-UAE, 8 MiB | 38.48 → 36.64 | 16.38 → 15.96 |
+| FS-UAE, 520 MiB | 34.88 → 34.48 | 14.70 → 14.62 |
+
+On the A6000 the baseline ran Motorola first and the candidate ran converted
+first. Motorola preparation took 39.16 and 38.64 seconds. Linking accounted
+for another 0.98 seconds of the difference, so the total overstates the
+observed preparation gain. At 520 MiB, preparation took 19.52 and 19.28
+seconds. Repeating in reverse revision order gave 19.66 and 19.38 seconds
+respectively, with totals of 35.10 and 34.66. Every Hunk matched Rust.
+
+Each revision's full FS-UAE self-build matched its Rust image. Cold runs
+rebuilt all 240 objects and took 228 → 222 seconds at 8 MiB and 194 → 191
+at 520 MiB. Warm runs reused all 240 in 11 and 8 seconds respectively on
+both revisions. These single pairs do not establish a self-build speedup.

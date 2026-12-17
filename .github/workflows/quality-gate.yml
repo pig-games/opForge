@@ -35,13 +35,15 @@ jobs:
           fetch-depth: 0
       - name: Check changed release notes
         env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           COMPARISON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         shell: bash
         run: |
           set -euo pipefail
           base="$COMPARISON_BASE"
           if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
-            base="$(git hash-object -t tree /dev/null)"
+            # A first push has no prior tip. Check only changes since the branch forked.
+            base="$(git merge-base HEAD "refs/remotes/origin/$DEFAULT_BRANCH")"
           fi
           python3 scripts/workflow/check_release_notes_policy.py --base "$base"
 

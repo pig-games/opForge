@@ -20,8 +20,12 @@ Entries	.res pager.STATE_BYTES  ; dense semantic rows retain the pager's RAM pol
 Count	.long ?
 Failure	.long ?  ; sticky: lookup absence must not swallow storage errors
 NamesRetired	.long ?
+; Last non-root owner used by the scope binder. No borrowed entry or page.
+PrefixOwner	.word ?  ; entry ordinal plus one, zero when empty
+PrefixLength	.word ?
+PrefixPath	.long ?
 	.endstruct
-STATE_BYTES = State.NamesRetired+4
+STATE_BYTES = State.PrefixPath+4
 LIMIT = 65535
 NAME_LIMIT = paths.TEXT_LIMIT
 NAME_RESIDENT_BYTES = paths.RESIDENT_BYTES
@@ -528,6 +532,7 @@ retireNames	.block
 	jsr paths.release
 	lea State.Index(a1), a0
 	jsr memory.release
+	clr.w State.PrefixOwner(a1)
 	move.l #1, State.NamesRetired(a1)
 	movem.l (sp)+, d0/a0-a1
 	rts

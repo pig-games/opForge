@@ -212,6 +212,27 @@ lengthOrigin .block
     move.l d1, d5
     subi.l #SOURCE_ID_BASE-1, d5
     move.w d5, Scope+layout.State.Current
+    ; A two-byte leaf fits exactly under either owner. Reuse its identity
+    ; only under that owner, then reject the longer canonical spelling.
+    lea Item, a0
+    moveq #2, d0
+    lea Scope, a1
+    jsr scopes.bindCanonicalOrigin
+    bne.w done
+    move.l d1, d6
+    bsr.w readItem
+    bne.w done
+    cmp.w Entry+records.Entry.Owner, d5
+    bne.w bad
+    cmpi.w #255, Entry+records.Entry.Length
+    bne.w bad
+    lea Item, a0
+    moveq #2, d0
+    lea Scope, a1
+    jsr scopes.bindCanonicalOrigin
+    bne.w done
+    cmp.l d6, d1
+    bne.w bad
     .for originMode in {0, 1}
     lea Item, a0
     moveq #4, d0

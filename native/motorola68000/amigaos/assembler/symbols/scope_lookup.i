@@ -62,25 +62,40 @@ prepareName	.block
 	bne.w ready
 	tst.w d3
 	beq.w ready
+	; Published owner spellings are immutable until lexical retirement.
+	; Reuse only the prefix. Resolve each suffix against live bindings.
+	lea layout.LEXICAL_STATE(a6), a0
+	cmp.w lexical.State.PrefixOwner(a0), d3
+	bne.w readOwner
+	move.w lexical.State.PrefixLength(a0), d7
+	move.l lexical.State.PrefixPath(a0), d4
+	bra.w checkLength
+readOwner
 	move.l d3, d0
 	subq.w #1, d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
 	move.w records.Entry.Length(a3), d7
 	addq.w #1, d7
+checkLength
 	move.l d6, d0
 	add.l d7, d0
 	cmpi.l #layout.NAME_BYTES-1, d0
 	bhi.w overflow
-	lea layout.LEXICAL_STATE(a6), a0
+	tst.l d4
+	bne.w ready
 	move.l records.Entry.Name(a3), d0
 	jsr lexical.namePath
 	bne.w bad
 	move.l d1, d4
+	move.w d3, lexical.State.PrefixOwner(a0)
+	move.w d7, lexical.State.PrefixLength(a0)
+	move.l d4, lexical.State.PrefixPath(a0)
 ready
 	moveq #0, d0
 done
 	rts
 overflow
+	moveq #0, d4
 	moveq #0, d7
 	moveq #COMPOSE_OVERFLOW, d0
 	rts

@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 0eda43433c4e4534f3d970b7059c209163f684f6798f1671461f78be57378da8
+@remark Markdown SHA-256 49bca5e728946976b0142677ff1f1a3a4ab992df25a2dbc02cc13d62205ece25
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -217,9 +217,15 @@ the build instructions (../README.md).
 @{b}Install on AmigaOS@{ub}
 @{"Up" link install-and-assemble-one-file}  @{"Contents" link MAIN}
 
-Transfer the matching executable, runtime library, and @{b}whole@{ub} cpu-support/
-tree together. The deployable part of the default AmigaOS build
-(../native/README.md) has this shape:
+Extract the opforge-<ref>-amigaos-m68k.lha release archive with LhA and
+double-click @{b}Install-opForge@{ub} in the extracted drawer. Choose an install
+drawer for the assembler and its CPU support files. The installer copies
+the matching runtime library to LIBS:. Open documentation/opForge.guide in
+MultiView to browse the manual and its alphabetical index.
+
+For a manual installation, transfer the matching executable, runtime
+library, and @{b}whole@{ub} cpu-support/ tree together. The deployable part of the
+default AmigaOS build (../native/README.md) has this shape:
 
   opforge-amigaos/
       opforge
@@ -320,6 +326,24 @@ directories to validate, and set opforgeLsp.includePaths,
 opforgeLsp.modulePaths, opforgeLsp.defines, and opforgeLsp.defaultCpu as
 needed to match the build. There is no separate assembler executable
 setting to configure: the server validates in process.
+
+For a Motorola project, set opforgeLsp.defaultSyntax to match --syntax; a
+file's .syntax header still wins. Set opforgeLsp.outputFormat to
+hunk-object for builds that request --hunk-object, and list any selected
+HELPER=NAME mappings in opforgeLsp.syntaxAliases. This gives validation
+and statement previews the same implicit CODE section and aliases as the
+build, without writing outputs.
+
+Use @{b}Convert selection to opForge notation@{ub} for supported source edits. For
+a supported statement call, use @{b}Expand statement in place@{ub} to review the
+expansion before applying it to the open buffer. The command palette also
+offers expansion for a selection or the whole file. A blocked candidate
+prevents the batch from applying; applying does not save the file or
+change its syntax header or imports. With Hunk objects, @{b}Go to Definition@{ub}
+on an external reference follows the matching exact-case export, an
+allowed absolute definition, or the .extern declaration if the linker
+resolves it. See the VS Code client guide
+(../clients/vscode/README.md#expanding-statements).
 @endnode
 
 @node 1-using-the-cli "1. Using the CLI"
@@ -404,8 +428,11 @@ or macro, use the location, not just the entry file. See
 @{b}1.5 Coming from another assembler?@{ub}
 @{"Up" link 1-using-the-cli}  @{"Contents" link MAIN}
 
-- @{b}The target is a source choice.@{ub} .cpu selects the instruction and operand
-  notation for what follows. See @{"target selection" link 26-target-selection-and-end-of}.
+- @{b}Choose the target and the source notation separately.@{ub} .cpu selects the
+  instruction set and its operands. For a supported 68k project, --syntax
+  mot makes Motorola notation the build default. Put .syntax opforge at
+  the top of a file you have converted. See
+  @{"source notation and target selection" link 26-target-selection-and-end-of}.
 - @{b}Names have scope.@{ub} Bare labels are idiomatic; use .block for local names
   and .namespace for explicitly qualified names. See @{"labels" link 22-labels-and-references}, @{"blocks" link 23-local-scopes},
   and @{"namespaces" link 24-namespaces-and-name-lookup}.
@@ -750,6 +777,30 @@ name. Use .ifdef and .ifndef for portable preprocessor tests. The SDK and
 instruction helpers
 (motorola-source-migration.md#instruction-and-sdk-helpers) include field
 offsets, bit masks, enumeration values and explicit short branch aliases.
+
+To migrate one file at a time, keep --syntax mot as the build default and
+mark converted files with .syntax opforge. For example, on the @{b}PC edition@{ub},
+put these lines in main.s:
+
+  .syntax opforge
+  .include "legacy.i"
+  .byte $07
+
+Leave legacy.i unmarked and give it a Motorola INCLUDE:
+
+      INCLUDE "data.i"
+
+Put .byte $23 in data.i, in the same directory. With opforge --no-env
+--cpu 68000 --syntax mot --bin out.bin main.s, the result is 23 07. The
+unmarked include uses the build default, and the converted entry retains
+opforge when control returns.
+
+The Python migration tool
+(motorola-source-migration.md#verify-a-batch-from-python) can preview
+checked statement expansions. With --verify-binary, it prints a diff only
+when the original and expanded versions produce the same flat binary,
+including gaps. It does not write the file or compare Hunk relocations and
+symbols.
 
 On both editions the shared mot.i (../support/compat/mot.i) statements
 translate SECTION name,CODE, DATA or BSS with optional _C (Chip) or _F
@@ -3925,10 +3976,10 @@ A typical flow looks like this:
 
   .region ram, $1000, $10ff, align=16
   .section data, kind=data, align=2, region=ram
+  .endsection
   .section chipdata, kind=data, memory=chip
   .endsection
   .place data in ram
-  .pack in ram : code, data
 
 The main rules are:
 
@@ -3982,6 +4033,37 @@ line. A preceding .cpu switch can change which bounds are valid.
 @{b}.place, .pack@{ub}
 @{"Up" link 82-regions-placement-and-secti}  @{"Contents" link MAIN}
 
+Use .place section in region to place @{b}one section@{ub}. Separate directives let
+you choose a region and an optional align= for each section.
+
+Use .pack in region : section1, section2 to place @{b}an ordered list@{ub} in one
+region. It is equivalent to one .place per section in the order listed.
+Both forms honor alignment, so .pack can still leave gaps.
+
+Start with these sections. Note that payload is declared first:
+
+  .cpu 6502
+  .region rom, $1000, $10ff
+  .section payload, kind=data, align=4
+      .byte $b1
+  .endsection
+  .section header, kind=data
+      .byte $a1, $a2
+  .endsection
+
+Append either these two directives:
+
+  .place header in rom
+  .place payload in rom
+
+Or replace both with this one:
+
+  .pack in rom : header, payload
+
+Either way, header starts at $1000 and payload at $1004, leaving two bytes
+between them. To start payload on an eight-byte boundary here, use .place
+payload in rom, align=8 in the first version; it lands at $1008.
+
 - .place and .pack assign final section base addresses via regions.
   Placement reserves the completed section size, including later additions
   when the section is reopened or receives mapped module contents. Final
@@ -3991,7 +4073,6 @@ line. A preceding .cpu switch can change which bounds are valid.
   ordinary explicitly placed code/data sections follows address order even
   when declarations and .place directives use different orders. Gaps
   between regions use the configured fill byte.
-- .dsection is not supported and emits an error.
 - Sections referenced by non-Hunk .output directives must be explicitly
   placed.
 - memory= is used by @{b}AmigaOS@{ub} Hunk output. chip and fast set the Hunk
@@ -4115,7 +4196,8 @@ Supported format= values:
 - bin -- raw binary image
 - prg -- Commodore PRG (2-byte little-endian load address prefix)
 - hunk -- @{b}AmigaOS@{ub} executable Hunk format
-- hunk-object -- standalone Amiga linkable unit (Desktop)
+- hunk-object -- standalone Amiga linkable unit on both editions; see
+  @{"object limits by edition" link standalone-hunk-objects}
 - hunklib -- indexed Amiga static link library
 - srec -- Motorola S-record
 
@@ -4678,7 +4760,10 @@ Outputs:
 - -x, --hex [FILE]: Intel HEX output (optional filename).
 - -s, --srec [FILE]: Motorola S-record output (optional filename).
 - --hunk [FILE]: @{b}AmigaOS@{ub} Hunk executable output (optional filename).
-- --hunk-object FILE writes a @{"standalone Hunk object" link standalone-hunk-objects} on Desktop.
+- --hunk-object FILE writes a @{"standalone Hunk object" link standalone-hunk-objects} on the @{b}PC edition@{ub}.
+  On @{b}AmigaOS@{ub}, --hunk-object [FILE] writes an implicit CODE object and
+  defaults to .o when the filename is omitted. Use a source output
+  declaration for an @{b}AmigaOS@{ub} object with named sections.
 - -b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]: binary image with optional
   range(s), repeatable (ssss/eeee are 4-8 hex digits).
 - --dependencies <FILE>: write Makefile-compatible dependency rules.
@@ -4988,7 +5073,6 @@ PC diagnostic options:
 
 Placement diagnostics include:
 
-- Unsupported .dsection: use .place or .pack with .output.
 - Section referenced by .output must be explicitly placed
 - contiguous output requires adjacent sections (gap diagnostic includes
   range)
@@ -5501,6 +5585,14 @@ stride. Use A registers for the base and coordinates and D registers for
 the stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE 30 34 3E
 90 0A and REX D4,(A0,A2,A1*D3) emits FE 30 34 3F 90 0A. The legacy TEX.B
 form uses (An,Ay*Dm,Ax) and its original opcode layout.
+
+On the @{b}PC edition@{ub}, the 68080 long-counter branches DBcc.L and FDBcc.L use
+the displacement word as the base: instruction address + 2 for DBcc.L, + 4
+for FDBcc.L (after the condition word). The encoder checks the
+displacement before setting its low bit. For example, loop: nop followed
+by dbra.l d0,loop emits 4E 71 51 C8 FF FD. The 68080 forms STORE D1,(A0)+
+and CLR.L A1 emit FE 18 10 04 and 42 89 respectively. These instruction
+forms do not require mot notation.
 
 On the 68080, classic MOVE16 (A0)+,(A1)+ emits F6 20 90 00. AMMX LOAD,
 PMULA and UNPACK1632 accept indirect and postincrement sources. PACK3216

@@ -376,9 +376,9 @@ bad
 	rts
 	.bend  ; checkFoldBytes
 
- ; Optional path observations use the same pending scalar read, and container
+	; Optional path observations use the same pending scalar read, and container
 ; mismatch must never evaluate the scalar hidden behind that failed step.
-checkPathStability .block
+checkPathStability	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l Context+package.Context.Package, -(sp)
 	move.w Context+package.Context.ExpressionPolicy, -(sp)
@@ -450,7 +450,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend ; checkPathStability
+	.bend  ; checkPathStability
 
 ; Observe pending execution without changing ordinary symbol presence, value,
 ; cursor, high word, or the existing record default projection semantics.
@@ -638,7 +638,8 @@ Cases	.long Alias, AliasEnd, Index, IndexEnd, Member, MemberEnd
 	.long CompactAdd, CompactAddEnd, UnsafeDifference, UnsafeDifferenceEnd
 	.long LoadSymbol6, LoadSymbol6End, CompactLoadSymbol7, CompactLoadSymbol7End
 	.long CompactLoadSymbol7AddOne, CompactLoadSymbol7AddOneEnd
-CASE_COUNT = 17
+	.long ExternalAddress, ExternalAddressEnd, ExternalDifference, ExternalDifferenceEnd
+CASE_COUNT = 19
 EQUALITY_CASE_COUNT = 5
 SCALAR_CASE_COUNT = 4
 SELECT_CASE_COUNT = 8
@@ -746,11 +747,25 @@ CompactAdd	.byte expression.COMPILED_TAG, CompactAddEnd-CompactAdd-2
 	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 0, 0
 	.byte runtime.COMPACT_I8, 5, runtime.COMPACT_ADD, runtime.EXPRVM_OPCODE_END
 CompactAddEnd
+; Adding two addresses produces unsafe provenance (-1 in a long).
+; The unsigned section byte $ff is a real external target, not that sentinel.
 UnsafeDifference	.byte expression.VALUE_TAG, UnsafeDifferenceEnd-UnsafeDifference-2
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 2, 0
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 0, 0
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_ADD
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 2, 0
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 0, 0
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_ADD
+	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_SUBTRACT, runtime.EXPRVM_OPCODE_END
+UnsafeDifferenceEnd
+ExternalAddress	.byte expression.VALUE_TAG, ExternalAddressEnd-ExternalAddress-2
+	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 4, 0, runtime.EXPRVM_OPCODE_END
+ExternalAddressEnd
+ExternalDifference	.byte expression.VALUE_TAG, ExternalDifferenceEnd-ExternalDifference-2
 	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 4, 0
 	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, 4, 0
 	.byte runtime.EXPRVM_OPCODE_APPLY_BINARY, runtime.EXPRVM_BINARY_SUBTRACT, runtime.EXPRVM_OPCODE_END
-UnsafeDifferenceEnd
+ExternalDifferenceEnd
 ; Missing symbols resolve through their installed full-ID numeric plans.
 LoadSymbol6	.byte expression.VALUE_TAG, LoadSymbol6End-LoadSymbol6-2
 	.byte runtime.EXPRVM_OPCODE_PUSH_SYMBOL, VALUE_BINDING, 0, runtime.EXPRVM_OPCODE_END
@@ -807,8 +822,8 @@ ResultBuffer	.res byte, OUTPUT_BYTES
 	.align 4
 Owner	.res byte, values.OWNER_BYTES
 Context	.res byte, package.CONTEXT_BYTES
-PathPackage .res byte, PATH_PACKAGE_BYTES
-PathProjection .res byte, 12
+PathPackage	.res byte, PATH_PACKAGE_BYTES
+PathProjection	.res byte, 12
 ScalarFrame	.res byte, typed.FRAME_BYTES
 ScalarScratch	.res byte, typed.SCALAR_WORK_BYTES
 EqualityRootA	.res long, 1

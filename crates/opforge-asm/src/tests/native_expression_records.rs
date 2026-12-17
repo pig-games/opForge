@@ -23,7 +23,7 @@ impl opcore::expr_vm::PortableExprEvalContext for Context {
 }
 
 fn oracle() -> Vec<u8> {
-    let cases: [[u32; 6]; 17] = [
+    let cases: [[u32; 6]; 19] = [
         [0, 0, 0, 4, 0, 0],          // retained compact record alias
         [0, 0, 0, 4, 0, 0],          // typed list index retains record
         [0, 7, 0, 0, 0, 0],          // numeric member identity
@@ -41,6 +41,8 @@ fn oracle() -> Vec<u8> {
         [0, 7, 0, 0, 0, 0],          // canonical undefined symbol numeric binding
         [0, 44, 0, 0, 2, 0],         // compact undefined symbol numeric binding
         [0, 45, 0, 0, 2, 0],         // compact numeric binding plus absolute
+        [0, 0, 0, 0, 255, 0],        // highest unsigned external target
+        [0, 0, 0, 0, 0, 0],          // the same external target cancels
     ];
     cases
         .into_iter()
@@ -222,7 +224,7 @@ fn assemble(root: &Path) -> (Scratch, Vec<u8>, String) {
 
 #[test]
 fn native_expression_records_host_assembles() {
-    assert_eq!(oracle().len(), 17 * 24 + 36 + 5 * 4 + 12 + 4 * 12 + 9 * 24);
+    assert_eq!(oracle().len(), 19 * 24 + 36 + 5 * 4 + 12 + 4 * 12 + 9 * 24);
     assert!(!assemble(&workspace_root()).1.is_empty());
 }
 

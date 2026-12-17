@@ -219,20 +219,16 @@ validated
 	jsr facets.validate
 	bne.w done
 	; No operation after this point can fail: publish the complete staged result.
-	; request proved these arrays are disjoint and Count <= TOKEN_LIMIT.
 	movea.l Local.Views(a6), a0
 	movea.l Frame.Views(a5), a1
-	movea.l Local.Names(a6), a2
-	movea.l Frame.Names(a5), a3
 	move.l Frame.Count(a5), d0
-	bra.w remaining
-publishRow
-	.for abi.TOKEN_BYTES / 4
-	move.l (a0)+, (a1)+
-	.endfor
-	move.w (a2)+, (a3)+
-remaining
-	dbra d0, publishRow
+	lsl.l #5, d0
+	bsr.w copy
+	movea.l Local.Names(a6), a0
+	movea.l Frame.Names(a5), a1
+	move.l Frame.Count(a5), d0
+	add.l d0, d0
+	bsr.w copy
 	movea.l Local.Arena(a6), a0
 	movea.l Frame.Arena(a5), a1
 	move.l Local.Used(a6), d0
@@ -390,9 +386,10 @@ done
 token	.block
 	movem.l d1-d7/a0-a2, -(sp)
 	movea.l a3, a1
-	.for abi.TOKEN_BYTES / 4
+	moveq #abi.TOKEN_BYTES/4-1, d1
+clear
 	clr.l (a1)+
-	.endfor
+	dbra d1, clear
 	moveq #0, d7
 	move.w writer.Token.Kind(a4), d7
 	cmpi.l #abi.RENDER_LAST, d7

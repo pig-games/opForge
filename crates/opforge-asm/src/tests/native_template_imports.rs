@@ -24,6 +24,17 @@ fn positive(cpu: &str) -> String {
     .replacen(".pub\n", ".pub\nforeign = 11\n", 1)
 }
 
+// All three names start with the same letter. The two aliases have
+// lengths 7 and 15, and share a filter bit with the local name. A miss
+// must leave the local intact, and a hit still needs exact comparison.
+fn colliding_leaves(cpu: &str) -> String {
+    format!(
+        ".module provider\n.cpu {cpu}\n.pub\nalpha = 11\nbeta = 3\n.endmodule\n\
+         .module app\n.cpu {cpu}\n.use provider (alpha as renamed, beta as renamedLongName)\n\
+         redwood = 7\n.byte renamed, RENAMEDLONGNAME, redwood, ReNaMeD\n.endmodule\n"
+    )
+}
+
 fn negatives(cpu: &str) -> Vec<(&'static str, String)> {
     vec![
         (
@@ -73,6 +84,10 @@ fn native_template_imports_rust_oracles() {
             oracle(&dir.0, &positive(cpu)).unwrap(),
             [11, 3, 7, 4, 9, 5, 6, 42, 11]
         );
+        assert_eq!(
+            oracle(&dir.0, &colliding_leaves(cpu)).unwrap(),
+            [11, 3, 7, 11]
+        );
         for (name, source) in negatives(cpu) {
             assert!(
                 oracle(&dir.0, &source).is_err(),
@@ -96,6 +111,14 @@ fn native_template_imports_fs_uae() {
     let filter = std::env::var("OPFORGE_TEMPLATE_CASES").unwrap_or_else(|_| "all".into());
     let mut selected = Vec::new();
     for cpu in ["68020", "6502"] {
+        if filter == "all" || filter.split(',').any(|item| item == "colliding-leaves") {
+            selected.push(native_source_cases::Case {
+                name: "colliding-leaves".into(),
+                cpu: cpu.into(),
+                files: vec![("entry.asm", colliding_leaves(cpu))],
+                expected: Some(vec![11, 3, 7, 11]),
+            });
+        }
         let cases = std::iter::once(("lexical-template-aliases", positive(cpu), false)).chain(
             negatives(cpu)
                 .into_iter()

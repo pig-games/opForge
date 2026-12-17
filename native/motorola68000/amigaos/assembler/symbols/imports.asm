@@ -62,11 +62,15 @@ ROUTE_ROW_BYTES = RouteRow.Alias+2
 ROUTES = PROXIES+256*2
 ; Each append-only selection chain has a unique nonzero head. A collision
 ; in the table or in the mask only requires another complete lookup.
+; Each low five-bit initial has a byte of possible lengths modulo eight.
+; ASCII case changes neither coordinate. Both dimensions can collide, so
+; a set bit always leaves exact name and ambiguity checks to the scan.
+FILTER_INITIALS = 32
 LeafFilter	.struct
 Head	.word ?
-Mask	.long ?
+Mask	.res FILTER_INITIALS
 	.endstruct
-FILTER_BYTES = LeafFilter.Mask+4
+FILTER_BYTES = LeafFilter.Mask+FILTER_INITIALS
 FILTER_ROWS = 16
 FILTERS = ROUTES+ROUTE_ROWS*ROUTE_ROW_BYTES
 	.pub
@@ -1405,13 +1409,23 @@ namedSelection
 	bsr.w locateFilter
 	cmp.w LeafFilter.Head(a0), d6
 	bne.w learn
-	move.l LeafFilter.Mask(a0), d7
-	move.l d5, d1
-	add.b (a2), d1
-	btst d1, d7
+	moveq #0, d1
+	move.b (a2), d1
+	andi.w #FILTER_INITIALS-1, d1
+	btst d5, LeafFilter.Mask(a0, d1.w)
 	beq.w next
+	bra.w scanList
 learn
-	moveq #0, d7
+	; Invalidate a colliding row before filling it. Only a complete
+	; traversal may publish the new selection head.
+	clr.w LeafFilter.Head(a0)
+	lea LeafFilter.Mask(a0), a1
+	moveq #FILTER_INITIALS/4-1, d0
+clearMask
+	clr.l (a1)+
+	dbra d0, clearMask
+scanList
+	move.l a0, d7
 selected
 	tst.w d6
 	beq.w publish
@@ -1439,11 +1453,13 @@ compareLeaf
 	lea ImportsLocal.NameB+SELECTED_SAVED_BYTES(sp), a1
 	bsr.w entryLeaf
 	bne.w bad
-	; Hash the exposed leaf, including aliases. A register bit number
-	; uses the low five bits, so ASCII case cannot hide a match.
-	move.l d0, d1
-	add.b (a0), d1
-	bset d1, d7
+	; Index the exposed spelling, including aliases. Memory bit
+	; operations select the low three length bits.
+	movea.l d7, a1
+	moveq #0, d1
+	move.b (a0), d1
+	andi.w #FILTER_INITIALS-1, d1
+	bset d0, LeafFilter.Mask(a1, d1.w)
 	cmp.w d5, d0
 	bne.w nextSelected
 	bsr.w prefixEqual
@@ -1462,10 +1478,8 @@ nextSelected
 	move.l d2, d6
 	bra.w selected
 publish
-	move.w Item.Selected(a3), d6
-	bsr.w locateFilter
-	move.l d7, LeafFilter.Mask(a0)
-	move.w d6, LeafFilter.Head(a0)
+	movea.l d7, a0
+	move.w Item.Selected(a3), LeafFilter.Head(a0)
 next
 	moveq #0, d7
 	move.w Item.Next(a3), d7

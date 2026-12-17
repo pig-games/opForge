@@ -1351,3 +1351,80 @@ eligible. Widths settled earlier, but the next sweep still changed
 1,501 scalar observations. Before attempting to remove another sweep,
 trace which consumers actually need those changed values. A stable
 branch width alone is insufficient to skip verification.
+
+## Selective scalar reevaluation, 17 December 2026
+
+At `7d9edde5` the Motorola game needed five sweeps over 15,766 records.
+The three sizing retries changed 1,564, 1,501 and finally zero scalar
+observations. In a separate diagnostic build we marked direct symbol
+reads by ID in ExprVM and their order relative to a declaration refresh.
+Both memory profiles gave the same distribution on the middle retry.
+
+| Observation | Distinct changed IDs |
+|---|---:|
+| Section-bearing value already available on entry | 1,501 |
+| Direct ExprVM read | 1,313 |
+| Read before refresh | 1,088 |
+| Read after refresh | 236 |
+| Read on both sides | 11 |
+| No direct read observed | 188 |
+
+Of the 1,313 observed IDs, 1,303 were read during instruction encoding
+and 525 were checked branch targets. Only 225 IDs were read exclusively
+after refresh. The 188 unobserved IDs may still affect bindings, geometry
+or other consumers. Reading an old value also doesn't prove that a new
+value changes the instruction width. A worklist would need to track the
+actual decision, all its inputs and their source order. The simpler
+experiment kept the convergence checks and all five sweeps.
+
+We measured two independent changes. `76ee492b` completed exact
+single-symbol expressions directly after the VM's live-cell checks.
+`6bd69eb7` instead reused the last resolved numeric read within a
+single instruction selection. Each invocation started empty, including
+a loop iteration using the same prepared instruction. The regression
+reads two different immediate values from the same iterator.
+
+Times in seconds. A6000 self-builds used the same fixed source bundle
+for every assembler. FS-UAE rebuilt each revision's own source and
+checked against its live Desktop output. All cold builds rebuilt 240
+objects. The second emulator figure is a separate 240-object reuse
+check. Each game run started without reused objects, read 330 assets and
+matched the 147,704,096-byte reference. A6000 times end at the assembler's
+`Finished` marker, before independent output verification.
+
+| System | Revision | Motorola | Converted | Self-build |
+|---|---|---:|---:|---:|
+| A6000 | Baseline | 76.52 | 53.96 | 288.00 |
+| FS-UAE 8 MiB | Baseline | 33.74 | 16.02 | 231 / 11 |
+| FS-UAE 520 MiB | Baseline | 32.24 | 14.88 | 197 / 8 |
+| A6000 | ExprVM | 76.56 | 54.06 | 289.50 |
+| FS-UAE 8 MiB | ExprVM | 33.38 | 15.84 | 221 / 11 |
+| FS-UAE 520 MiB | ExprVM | 35.18 | 14.38 | 192 / 8 |
+| A6000 | Selection | 76.66 | 54.14 | 291.00 |
+| FS-UAE 8 MiB | Selection | 33.96 | 15.90 | 221 / 11 |
+| FS-UAE 520 MiB | Selection | 31.72 | 15.04 | 191 / 8 |
+
+On the A6000 we also repeated the Motorola build in reverse order.
+Each row uses the two baseline measurements surrounding that trial.
+The middle baseline (76.34 seconds) belongs to both comparisons.
+
+| Trial | Baseline runs | Trial runs | Mean saving |
+|---|---|---|---:|
+| ExprVM | 76.52, 76.34 | 76.56, 76.20 | 0.05 s |
+| Selection | 76.34, 76.80 | 76.66, 75.58 | 0.45 s |
+
+The selection slot served 30,512 of 65,716 eligible requests in Motorola
+mode and 1,215 of 13,344 on converted source. Both Motorola memory
+profiles had the same counts. With 8 MiB the separate width cache stayed
+off. Peak tracked allocation was 2,605,248 bytes with zero live at exit.
+The slot itself cost 16 static bytes. The mean A6000 `Linked` interval
+fell from 32.49 to 31.62 seconds, while preparation rose from 36.70 to
+37.03 seconds. Across both orders the 520 MiB Motorola runs averaged
+31.83 seconds for both baseline and selection.
+
+Neither trial won both full hardware game comparisons. The small mean
+differences and the single slower hardware self-builds do not establish
+a general benefit. We removed both shortcuts and kept the tests.
+For the next layout experiment, count changes to the chosen encoding,
+fixup or branch decision at the 1,088 early reads. That would give a
+better bound on useful work than counting changed symbol values alone.

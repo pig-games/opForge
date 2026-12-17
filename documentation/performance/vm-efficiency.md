@@ -1428,3 +1428,56 @@ a general benefit. We removed both shortcuts and kept the tests.
 For the next layout experiment, count changes to the chosen encoding,
 fixup or branch decision at the 1,088 early reads. That would give a
 better bound on useful work than counting changed symbol values alone.
+
+## Ordinary 68020 host instructions, 17 December 2026
+
+We tested three cumulative changes in the [shared AmigaOS host code](../plans/native-68080-optimizations.md#tested-on-both-hosts).
+The host profile was left at its 68020 default throughout. The growth
+copy in `5c263e7a` puts two longword moves together, adding 20 bytes to
+the release executable. Scheduling the scalar index earlier in
+`d81c48cc` and using word DBRA for bounded symbol initialization in
+`45060d12` changed no further sizes. The growth group count stays 32
+bits. The new probe in `94394b38` includes a copy of 524,297 bytes.
+
+The first sweep used `538c109a` as its baseline. All times are seconds.
+Game runs reused no objects and matched the 147,704,096-byte Desktop
+reference with all 330 assets. Each clean self-build rebuilt 240 objects.
+The A6000 assembled a fixed bundle with each installed executable. FS-UAE
+assembled each revision's own sources against a fresh Rust reference.
+The second emulator time checks reuse of all 240 objects. Hardware
+times end at the assembler's `Finished` marker, before output verification.
+
+| System | Revision | Motorola | Converted | Self-build |
+|---|---|---:|---:|---:|
+| A6000 | Baseline | 76.36 | 53.48 | 288.20 |
+| FS-UAE 8 MiB | Baseline | 33.28 | 15.62 | 220 / 11 |
+| FS-UAE 520 MiB | Baseline | 32.66 | 15.02 | 196 / 8 |
+| A6000 | Paired copy | 76.90 | 54.18 | 287.82 |
+| FS-UAE 8 MiB | Paired copy | 32.80 | 15.52 | 224 / 11 |
+| FS-UAE 520 MiB | Paired copy | 32.66 | 14.92 | 190 / 8 |
+| A6000 | + Index scheduling | 77.32 | 54.24 | 287.72 |
+| FS-UAE 8 MiB | + Index scheduling | 33.98 | 16.00 | 227 / 11 |
+| FS-UAE 520 MiB | + Index scheduling | 32.04 | 14.76 | 193 / 8 |
+| A6000 | + DBRA | 77.04 | 54.40 | 287.86 |
+| FS-UAE 8 MiB | + DBRA | 32.94 | 15.50 | 213 / 11 |
+| FS-UAE 520 MiB | + DBRA | 30.94 | 14.30 | 188 / 8 |
+
+The first 8 MiB DBRA self-build failed with guest exit 20 before an
+object was completed. Host sleep and wake overlapped the run. The cause
+remains unknown. Two fresh runs on unchanged inputs passed at 214 / 11
+and 213 / 11 seconds. The table shows the second confirmation.
+
+We repeated the two endpoints in reverse order on the A6000. Positive
+differences mean longer builds.
+
+| Workload | Baseline | All three changes | Baseline mean | Changed mean | Difference | Relative |
+|---|---|---|---:|---:|---:|---:|
+| Motorola | 76.36, 76.94 | 77.04, 76.64 | 76.65 | 76.84 | +0.19 | +0.25% |
+| Converted | 53.48, 54.42 | 54.40, 54.28 | 53.95 | 54.34 | +0.39 | +0.72% |
+| Full self-build | 288.20, 288.14 | 287.86, 290.88 | 288.17 | 289.37 | +1.20 | +0.42% |
+
+Each comparison changed direction. The two samples per endpoint show
+no repeatable hardware gain. The shared loop removes a duplicate
+provider. The schedule and bounded loop are separate commits so they
+can be evaluated independently. Before changing more copy sites, measure
+the bytes and time spent copying separately from allocation and free.

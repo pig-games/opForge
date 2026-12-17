@@ -1,20 +1,18 @@
 # Native opForge 68080 optimization proposal
 
-Select optimized implementation modules with conditional `.use` at their import
-sites. Each arm binds the same alias and ABI, so existing calls stay direct. The
-standard CLI define `-D OPFORGE_NATIVE_68080` selects the 68080 implementation modules. With the symbol undefined, the 68080
-instruction work should leave the generic executable byte for byte identical
-to a baseline with the same shared native features. Adaptive storage is a
-separate change for all supported AmigaOS hosts. It uses available memory to
-avoid scratch I/O and repeated module reads.
+Keep instructions available on the 68020 in shared code, including
+sequences that an Apollo host can fuse. Use conditional `.use` only for
+implementations requiring 68080 instructions. Both arms bind the same
+alias and ABI. The host choice is independent of the assembly target.
+Adaptive storage remains shared across AmigaOS hosts.
 
 ## CLI defines and conditional imports
 
 Use repeatable `-D NAME[=VAL]` (`--define`) for build selection. The standard
 Rust and Native CLIs accept it. The native package builder forwards the
 option to the standard Rust assembler configuration and records it in
-`manifest.json` as `assembly_defines`. `OPFORGE_NATIVE_68080` selects the host instruction
-implementations. Project `.cpu`, `--cpu`, and the selected BS52 package
+`manifest.json` as `assembly_defines`. `OPFORGE_NATIVE_68080` selects the host
+profile. Project `.cpu`, `--cpu`, and the selected target package
 continue to control the assembled program.
 [Standard CLI options](../../crates/opforge-cli-core/src/cli.rs)
 · [Native package builder](../../crates/opforge-asm/examples/build_native_packages.rs)
@@ -22,7 +20,7 @@ continue to control the assembled program.
 | Build define | Executable | Implementation selection |
 | --- | --- | --- |
 | `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
-| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Selects the measured implementation for each optimized operation. |
+| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Enables the 68080 startup check. The current growth copy is shared. |
 
 The host build and on-device self-host command use the same define.
 
@@ -96,20 +94,22 @@ honor the full register contract, and keep extended values out of OS and
 callback boundaries. Scope any change to task state to the optimized build.
 [CPU detection][detect] · [Apollo bit and task context][apollo-bit]
 
-## First implementation checkpoint
+## Host selection and shared growth copies
 
-The baseline is `a8245c41`. It includes numeric binding, adaptive capture,
-the capture replay changes and the lexical Fast RAM reserve. The first
-opt-in kernel copies disjoint block growth with paired longword moves after
-aligning the destination. The caller still owns allocation, publication and
-freeing. Generic growth expands its original byte loop in place. The
-generic Hunk matches the baseline byte for byte at 430,612 bytes. The
-68080 Hunk is 430,744 bytes and checks the Exec CPU flag at launch. Its
-copy uses a 32-bit subtract and branch. On 68020 FS-UAE, the unchanged
-generic assembler built each import selection with the other provider
-absent. Both results matched fresh Rust Hunks. The 68080 executable returned
-exit 20 with the CPU diagnostic on the same emulator. Physical copy
-correctness, crossover and elapsed-time measurements are pending.
+[Shared memory growth][generic-memory] copies disjoint live allocations
+in adjacent longword pairs and handles the final zero to seven bytes
+individually. Both builds use the same loop. The original host-specific
+copy used only ordinary instructions, so its separate module was removed.
+The caller still owns allocation, publication and freeing.
+
+The [host selector test](../../crates/opforge-asm/src/tests/native_68080_profile.rs)
+supplies a test-only provider with `dbra.l` to exercise a real 68080 form.
+On a 68020 FS-UAE guest the generic assembler built both import choices
+with the other provider absent. Both matched the Rust reference. The
+68080 executable returned exit 20 with the CPU diagnostic on that guest.
+The [growth probe](../../native/motorola68000/amigaos/tests/assembler/memory_growth_probe.asm)
+checks exact prefixes and zeroed spare storage across 19 counts, including
+a copy of more than 65,536 eight-byte groups.
 
 The initial AMMX trial exposed missing support for the tested postincrement
 `LOAD` and `STORE` forms and SR instructions used to manage Apollo task
@@ -166,42 +166,29 @@ Schedule unrelated register work between a pointer load and its use,
 without splitting a documented pair or breaking a flag dependency.
 No padding instructions are needed.
 
-Test these changes individually, in order of likely reach.
+### Tested on both hosts
 
-1. **Disjoint growth copies.** In [memory.grow][generic-memory], both
-   allocations are alive when the default byte loop runs. Try two adjacent
-   `move.l (a0)+,(a1)+` per eight occupied bytes with a bounded byte tail.
-   The 68020 accepts unaligned longword accesses. Preserve zero-length and
-   failure handling. Keep a full-width group count or chunk it, since
-   growth can exceed 65,536 groups. Test every remainder and compare
-   aggregate copied bytes with time in growth. Do not extend the loop
-   to overlap-sensitive copies. A [fused copy][dec-overlap] can fetch both
-   longwords before either store.
-2. **Hide address dependencies in [ExprVM][generic-values].** In
-   `scalarValues`, try moving the load of `Frame.Values` into A2 and
-   the shift of D6 before the call to `push`. The intervening depth checks
-   and stack address calculation currently preserve both registers.
-   Keep the cell loads after successful admission. Recheck that contract
-   and the error path when testing. This separates the index producer from
-   its first use, a documented [pipeline hazard][dec-bubble]. In this
-   checkout the Desktop 68020 probe accepts `move.l (a1,d1.l*4),a3` but
-   rejects the same form into D3. Verify both assemblers before considering
-   scaled indexing in those loads.
+The [measurements](../performance/vm-efficiency.md#ordinary-68020-host-instructions-17-december-2026)
+cover three cumulative changes to the common executable.
+
+1. **Disjoint growth copies.** [Memory growth][generic-memory] uses
+   paired moves only between separate live allocations. A [fused
+   copy][dec-overlap] can fetch both longwords before either store.
+   Keep the group count 32 bits because a block can exceed 65,536 groups.
+2. **Address scheduling.** In [ExprVM][generic-values], `scalarValues`
+   loads the base and shifts the index before calling `push`. The
+   intervening depth checks and stack address calculation preserve A2
+   and D6. The actual loads still require a successful push. This separates
+   index production and address use, a documented [pipeline hazard][dec-bubble].
 3. **Bounded loop closure.** [Assembly initialization][generic-assembly]
-   already rejects symbol counts outside 1 through 65,536. Try one
-   `subq.l #1,d0` before `clearSymbols`, then `dbra d0,clearSymbols`.
-   [DBRA][dec-loop] uses the low word on the 68020. The exit counter and
-   flags differ. The next call, [parameters.load][generic-parameters],
-   takes A0 alone and returns status in D0 and CCR. The original loop
-   ends with `bne.w`. The PRM lists short branch forms for decrement
-   fusion. Both isolated kernels assembled to 16 bytes including RTS.
-   Counter arithmetic matched all 65,536 admitted counts. The proposed
-   loop removes one instruction per iteration after the first. Verify
-   the existing rejection of zero and oversized counts in a native trial.
+   rejects symbol counts outside 1 through 65,536. Subtracting one before
+   `clearSymbols` lets [DBRA][dec-loop] count down the low word, even at
+   the maximum. The next call, [parameters.load][generic-parameters],
+   takes A0 alone and returns status in D0 and CCR. The loop removes one
+   instruction per iteration after the first. Its encoded size is unchanged.
 
-Use clean, reverse-order A6000 game and self-build comparisons to assess
-speed. Use FS-UAE to verify equivalent results and the 8 MiB path. Neither
-the source counts nor emulator timings establish actual fusion on hardware.
+Neither instruction counts nor emulator timings establish actual fusion on
+hardware. Use repeated comparisons on the same core before claiming a gain.
 
 [generic-parameters]: ../../native/motorola68000/amigaos/assembler/symbols/parameters.asm
 [generic-memory]: ../../native/motorola68000/amigaos/platform/memory.asm
@@ -215,16 +202,16 @@ the source counts nor emulator timings establish actual fusion on hardware.
 
 ## Optimization candidates
 
-1. **Bulk copy and fill.** Start at `platform.memory.reserve*`, whose private
-   `grow` copies occupied bytes into a disjoint new allocation. Measure that
-   separately from allocation and free. Prepared-record copying and capture
+1. **Bulk copy and fill.** Before further changes to the paired loop in
+   `platform.memory.grow`, measure copy time separately from allocation
+   and free. Prepared-record copying and capture
    copying are follow-up sites if their measured byte counts justify a variant
    of the owning module. Use the symbol store's `storage.grow` tail clear for
    the initial fill trial and preserve its transactional publication boundary.
-   Compare the current loop, a scalar `DBRA` loop with adjacent longword moves,
-   and AMMX `LOAD`/`STORE` in
-   eight-byte chunks. For clears and uniform fills, initialize a full 64-bit
-   register and reuse it with `STORE`. Peel to an eight-byte-aligned destination,
+   Compare the shared loop with AMMX `LOAD`/`STORE` in eight-byte chunks
+   only if that cost warrants a host-specific implementation. Any trial
+   using word `DBRA` needs an outer loop for counts above 65,536 groups.
+   For clears and uniform fills, initialize a full 64-bit register and reuse it with `STORE`. Peel to an eight-byte-aligned destination,
    use exact scalar tails and retain a short-span scalar path within the 68080
    implementation. Test source alignment separately. Use the disjoint path
    only where ownership proves it. Keep allocation failure, publication and

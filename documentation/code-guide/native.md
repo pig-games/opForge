@@ -334,6 +334,7 @@ Use a narrow probe as a reading companion, not as evidence of the entire product
 - [`graph_publication_probe.asm`](../../native/motorola68000/amigaos/tests/assembler/graph_publication_probe.asm): graph/publication boundary.
 - [`producer_probe.asm`](../../native/motorola68000/amigaos/tests/assembler/producer_probe.asm): private production.
 - [`provider_resolution_probe.asm`](../../native/motorola68000/amigaos/tests/assembler/provider_resolution_probe.asm): dependency bindings.
+- [`memory_growth_probe.asm`](../../native/motorola68000/amigaos/tests/assembler/memory_growth_probe.asm): exact growth copies, tails and large counts.
 - [`pager_components_harness.asm`](../../native/motorola68000/amigaos/tests/assembler/pager_components_harness.asm): leases/backing components.
 - [`output_spans_harness.asm`](../../native/motorola68000/amigaos/tests/assembler/output_spans_harness.asm): output geometry.
 

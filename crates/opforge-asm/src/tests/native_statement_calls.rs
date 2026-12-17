@@ -25,6 +25,16 @@ const CASES: &[(&str, &str, &[u8])] = &[
         ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD7\n LOAD7\n LOAD8\n",
         &[7, 7, 8],
     ),
+    (
+        "statement-miss-then-definition",
+        ".statement CELL byte:x\n.byte .x\n.endstatement\n NOP\n NOP\n.statement NOP\n.byte 5\n.endstatement\n NOP\n CELL 6\n",
+        &[0x4e, 0x71, 0x4e, 0x71, 5, 6],
+    ),
+    (
+        "statement-miss-then-label",
+        ".statement CELL byte:x\n.byte .x\n.endstatement\n NOP\n NOP\n NOP: CELL 6\n",
+        &[0x4e, 0x71, 0x4e, 0x71, 6],
+    ),
     // Equal-length names in the same route set. Revisit hits and evicted
     // names with fresh operands, including a different overload on reuse.
     (
@@ -75,6 +85,11 @@ const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
 // Complete same-source graphs exercise source acquisition and .use processing,
 // beyond the direct statement exposure metadata controls. None means rejection.
 const GRAPH_CASES: &[(&str, &str, Option<&[u8]>)] = &[
+    (
+        "statement-miss-invalid-operands",
+        ".statement CELL byte:x\n.byte .x\n.endstatement\n MOVEQ #1,D0\n MOVEQ #2,D1\n MOVEQ #3,A0\n",
+        None,
+    ),
     (
         "statement-invalid-number-in-expression",
         ".statement LOAD str:x\n.byte 1+.x+2\n.endstatement\n LOAD \"12Tiles\"\n",

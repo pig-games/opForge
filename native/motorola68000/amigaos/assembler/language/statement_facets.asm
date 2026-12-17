@@ -112,6 +112,101 @@ borrowInvocation	.block
 	bra.w build
 	.bend  ; borrowInvocation
 
+; A0=live frontend writer with owned TKVM rows, A1=bound head cache.
+; A1/D0=unambiguous first literal/length, D1=conservative view cost.
+; D0/CCR=0 defers to the full adapter. Other registers preserved.
+; A9 can only move off an indented identifier for an adjacent colon.
+; Check every row before bypassing conversion. Strings, non-ASCII text and
+; any uncertain metadata still get normal rendering and diagnostics.
+plainHead	.block
+	movem.l d2-d7/a0/a2-a4, -(sp)
+	move.l writer.Frame.Count(a0), d7
+	beq.w defer
+	cmpi.l #TOKEN_LIMIT, d7
+	bhi.w defer
+	move.l d7, d0
+	mulu.w #writer.TOKEN_BYTES, d0
+	cmp.l writer.Frame.TokenBytes(a0), d0
+	bhi.w defer
+	movea.l writer.Frame.Tokens(a0), a2
+	cmpi.w #abi.K_IDENTIFIER, writer.Token.Kind(a2)
+	bne.w defer
+	cmpi.l #1, writer.Token.Start(a2)
+	bls.w defer
+	cmpi.l #1, d7
+	beq.w render
+	cmpi.w #abi.K_COLON, writer.TOKEN_BYTES+writer.Token.Kind(a2)
+	beq.w defer
+render
+	tst.l heads.Cache.RenderOffset(a1)
+	beq.w defer
+	move.l writer.Frame.LexemeBytes(a0), d6
+	cmpi.l #1024, d6
+	bhi.w defer
+	; Each view costs a row and at most one tick per literal byte.
+	; The renderer has a byte width and the tokenizer supplies literals.
+	move.l heads.Cache.RenderWidth(a1), d1
+	addq.l #1, d1
+	add.l d6, d1
+	mulu.w d7, d1
+	move.l heads.Cache.RenderCost(a1), d0
+	add.l d0, d0
+	add.l d7, d0
+	add.l d1, d0
+	cmpi.l #100000, d0
+	bhi.w defer
+	movea.l writer.Frame.Lexemes(a0), a3
+	movea.l a2, a4
+	subq.w #1, d7
+row
+	move.l writer.Token.Start(a4), d0
+	beq.w defer
+	cmp.l writer.Token.End(a4), d0
+	bhi.w defer
+	move.l writer.Token.Offset(a4), d2
+	move.l d6, d3
+	sub.l d2, d3
+	bcs.w defer
+	move.l writer.Token.Length(a4), d4
+	sub.l d4, d3
+	bcs.w defer
+	move.w writer.Token.Kind(a4), d5
+	cmpi.w #abi.RENDER_LAST, d5
+	bhi.w defer
+	cmpi.w #abi.K_STRING, d5
+	bhi.w next
+	beq.w defer
+	tst.l d4
+	beq.w defer
+	cmpi.w #abi.K_NUMBER, d5
+	bne.w literal
+	move.w writer.Token.Reserved(a4), d5
+	andi.w #tokenizer.TOKEN_RECIPE_LOW_MASK, d5
+	cmpi.w #tokenizer.NUMBER_VALID, d5
+	bne.w defer
+	cmpi.l #NUMBER_VALUE_BYTES, d3
+	blo.w defer
+literal
+	lea 0(a3, d2.l), a1
+	subq.w #1, d4
+ascii
+	tst.b (a1)+
+	bmi.w defer
+	dbra d4, ascii
+next
+	adda.w #writer.TOKEN_BYTES, a4
+	dbra d7, row
+	movea.l a3, a1
+	adda.l writer.Token.Offset(a2), a1
+	move.l writer.Token.Length(a2), d0
+	bra.w done
+defer
+	moveq #0, d0
+done
+	movem.l (sp)+, d2-d7/a0/a2-a4
+	rts
+	.bend  ; plainHead
+
 ; A0=validated immutable capsule, A1=configured heads.Cache or null,
 ; A2=valid budget. D0/status/CCR, A1=render rows, D1=maximum width on success.
 ; Both sizing and facet construction still pay their full PRVM step cost.

@@ -754,7 +754,7 @@ TARGETS = {
 # Each digest covers the ordered repository-relative file names and full texts.
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
- 'opforge.assembler.driver': ('6fd5a7dbf33282a7ac7011719797367aeef0e76762a3245638a351d828e20df5', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
+ 'opforge.assembler.driver': ('68c4dd2a7f16d91004ff7b4e7be3af29bb45c968c6eef64931ae3024cf39d11b', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
  'opforge.assembler.prepare.frontend': ('d9ac1f4452715ffdf8bce7c025154ed0569acb9c51a87fecc5c6278dc1485321', 207, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
  'opforge.assembler.prepare.prepare': ('4a611f9e0d18dc670904fa73e88bc82ca7c3846e813911c90b706fbac8951962', 15, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('a238dab6f73ff681a008e36ef125035787658dfbcefc4aa95bfd9f506283f3ab', 31, 10, ('code',), 78),
@@ -770,7 +770,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.layout.dependencies': ('b6572bf5abc7f4ef67e6587440cd14c45e47bb40d7cc442822dd89309e9f85e3', 17, 17, ('bss', 'code'), 17),
  'opforge.assembler.layout.sections': ('05baaa06f92a0041b5a4d4493f9d4cd71d7cb633507559e3e997534c8d870a44', 18, 6, ('code',), 10),
  'opforge.assembler.source.control': ('210cd3560bc1e21ec9a26221347cb9bdddc768e1bd8b01ea3cb2d4c8cceb32a5', 27, 15, ('front_code', 'code'), 14),
- 'opforge.assembler.language.statement_execution': ('f092e5537a89c00c63b69b3302185cc989b046ebf2cba8cae57aedbf548c4885', 11, 14, ('bss', 'front_code', 'code'), 19),
+ 'opforge.assembler.language.statement_execution': ('85cd129ec274f0cd02e9925ed48d5488b29d7a6122187e34f149bb258fbee2ed', 12, 15, ('bss', 'front_code', 'code'), 19),
  'opforge.assembler.modules.provider': ('3b596a6b4335c5c9cfded0cec7d8f93a3808915c60a6922b08f91c016ef519ee', 32, 18, ('code',), 23),
  'opforge.assembler.output.plan': ('7a48c48825a75d694308d1886149b79387b472f1d2b08473dfe776b638e89a1a', 3, 5, ('code',), 5),
  'opforge.assembler.output.hunk_image': ('1256749b9f1246960896cbb85c9cc4825e3c8032bc80d338374a9f5b6de52d91', 6, 0, ('code', 'hunk_image_code', 'code'), 12),

@@ -334,13 +334,13 @@ Imports: `opforge.assembler.symbols.preparation_values`, `opforge.assembler.prep
 
 Source: `native/motorola68000/amigaos/assembler/language/statement_execution.asm`
 
-Entry: `begin`. Static routines: 11. Possible imports: 14. Section declarations: `bss`, `front_code`, `code`.
+Entry: `begin`. Static routines: 12. Possible imports: 15. Section declarations: `bss`, `front_code`, `code`.
 
 Literal include closure (4 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry_enabled.i`, `native/motorola68000/amigaos/assembler/language/statement_exec_req.i`.
 
-Routines: `begin`, `finish`, `run`, `listArgument`, `validateProfile`, `prepareRequest`, `argumentCase`, `tailRequest`, `selectRequest`, `packRequest`, `callRequest`.
+Routines: `begin`, `finish`, `run`, `listArgument`, `validateProfile`, `prepareScope`, `prepareRequest`, `argumentCase`, `tailRequest`, `selectRequest`, `packRequest`, `callRequest`.
 
-Imports: `opforge.platform.memory`, `opforge.packages.format`, `opforge.packages.source_import`, `opforge.assembler.source.records`, `opforge.assembler.language.statements`, `opforge.assembler.language.statement_session`, `opforge.assembler.language.statement_call`, `opforge.assembler.language.statement_tail`, `opforge.assembler.language.statement_arguments`, `opforge.assembler.language.templates`, `opforge.assembler.prepare.tokenizer_capsule`, `opforge.assembler.prepare.syntax_view`, `opforge.vm.prvm.statement_abi`, `opforge.debug.memory_profile`.
+Imports: `opforge.platform.memory`, `opforge.packages.format`, `opforge.packages.source_import`, `opforge.assembler.source.records`, `opforge.assembler.language.statements`, `opforge.assembler.language.statement_session`, `opforge.assembler.language.statement_facets`, `opforge.assembler.language.statement_call`, `opforge.assembler.language.statement_tail`, `opforge.assembler.language.statement_arguments`, `opforge.assembler.language.templates`, `opforge.assembler.prepare.tokenizer_capsule`, `opforge.assembler.prepare.syntax_view`, `opforge.vm.prvm.statement_abi`, `opforge.debug.memory_profile`.
 
 ## `opforge.assembler.modules.provider`
 

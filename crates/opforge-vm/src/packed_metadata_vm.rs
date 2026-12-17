@@ -91,7 +91,7 @@ pub fn validate_program(program: &[u8]) -> Result<(), DescriptorError> {
     let rows = &program[METADATA_PROGRAM_ROWS..publish];
     let mut previous = None;
     let mut contexts = 0;
-    for row in rows.chunks_exact(METADATA_ROW_BYTES) {
+    for row in rows.as_chunks::<METADATA_ROW_BYTES>().0 {
         let head = u16::from_be_bytes(row[..2].try_into().unwrap());
         if previous.is_some_and(|previous| previous > head) {
             return Err(error(6, 0, "Unordered metadata heads"));

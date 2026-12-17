@@ -247,8 +247,8 @@ fn closed_template(bytes: &[u8]) -> Result<(u32, u32), Error> {
         return Err(invalid("OFMC roots geometry"));
     }
     let mut previous = 0;
-    for root in region(bytes, roots, roots_bytes)?.chunks_exact(4) {
-        let id = u32::from_be_bytes(root.try_into().unwrap());
+    for &root in region(bytes, roots, roots_bytes)?.as_chunks::<4>().0 {
+        let id = u32::from_be_bytes(root);
         if id <= previous {
             return Err(invalid("OFMC root identity ordering"));
         }

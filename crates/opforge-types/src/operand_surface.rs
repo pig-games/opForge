@@ -59,7 +59,7 @@ pub fn validate_plan(
         return fail(end);
     }
     let mut rows: Vec<NumericOperandSourceForm> = Vec::with_capacity(count);
-    for (i, b) in bytes[4..end].chunks_exact(ROW_BYTES).enumerate() {
+    for (i, b) in bytes[4..end].as_chunks::<ROW_BYTES>().0.iter().enumerate() {
         let offset = 4 + i * ROW_BYTES;
         let row = NumericOperandSourceForm {
             mnemonic: u16::from_be_bytes([b[0], b[1]]),

@@ -61,7 +61,9 @@ pub fn execute(
         return Ok(vec![]);
     }
     let update = program[PACKED_DECLARATION_RECIPES..program.len() - 2]
-        .chunks_exact(PACKED_DECLARATION_RECIPE_BYTES)
+        .as_chunks::<PACKED_DECLARATION_RECIPE_BYTES>()
+        .0
+        .iter()
         .find(|row| {
             source.get(8..8 + usize::from(row[1])) == Some(&row[2..2 + usize::from(row[1])])
         });
@@ -94,7 +96,9 @@ pub fn execute(
             return Ok(vec![]);
         }
         let Some(role) = program[2..11]
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .find_map(|row| (source[head + 2..head + 4] == row[..2]).then_some(row[2]))
         else {
             return Ok(vec![]);

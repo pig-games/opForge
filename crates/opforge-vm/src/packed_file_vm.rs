@@ -46,14 +46,13 @@ pub fn execute(
     {
         return Err(error(6, 0, "Invalid packed file program"));
     }
-    let rows = &program[FILE_PROGRAM_ROWS..FILE_PROGRAM_ROWS + count * FILE_PROGRAM_ROW_BYTES];
-    for (index, row) in rows.chunks_exact(FILE_PROGRAM_ROW_BYTES).enumerate() {
+    let (rows, _) = program[FILE_PROGRAM_ROWS..FILE_PROGRAM_ROWS + count * FILE_PROGRAM_ROW_BYTES]
+        .as_chunks::<FILE_PROGRAM_ROW_BYTES>();
+    for (index, row) in rows.iter().enumerate() {
         if !matches!(
             row[FILE_ROW_ACTION],
             FILE_ACTION_BINARY | FILE_ACTION_SOURCE
-        ) || rows[..index * FILE_PROGRAM_ROW_BYTES]
-            .chunks_exact(FILE_PROGRAM_ROW_BYTES)
-            .any(|prior| prior[..2] == row[..2])
+        ) || rows[..index].iter().any(|prior| prior[..2] == row[..2])
         {
             return Err(error(6, 0, "Invalid packed file action table"));
         }
@@ -91,7 +90,7 @@ pub fn execute(
         return Ok(Vec::new());
     }
     let Some(selected) = rows
-        .chunks_exact(FILE_PROGRAM_ROW_BYTES)
+        .iter()
         .find(|row| row[..2] == source[head + 2..head + 4])
     else {
         return Ok(Vec::new());

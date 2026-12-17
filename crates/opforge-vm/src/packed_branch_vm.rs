@@ -56,15 +56,15 @@ pub fn classify(program: &[u8], record: &[u8]) -> Classification {
     if program.len() != PROGRAM_BYTES
         || program[..2] != [PACKED_BRANCH_OPCODE, PACKED_BRANCH_HEAD_COUNT as u8]
         || program[ROWS_END..] != [0x83, 0]
-        || program[2..ROWS_END]
-            .chunks_exact(4)
-            .enumerate()
-            .any(|(index, row)| {
-                row[2] != index as u8 + 1 || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5 | 8))
-            })
         || !(4..=256).contains(&record.len())
         || usize::from(record[0]) + 1 != record.len()
     {
+        return Classification::unselected(Branch::Malformed);
+    }
+    let (rows, _) = program[2..ROWS_END].as_chunks::<4>();
+    if rows.iter().enumerate().any(|(index, row)| {
+        row[2] != index as u8 + 1 || row[3] != u8::from(matches!(index, 0 | 1 | 4 | 5 | 8))
+    }) {
         return Classification::unselected(Branch::Malformed);
     }
     // All writer flag bits are structural/private roles, not branch grammar.
@@ -83,10 +83,7 @@ pub fn classify(program: &[u8], record: &[u8]) -> Classification {
     if head.len() < HEAD_OPERAND_OFFSET || head[4] != TOKEN_DOT || head[5] > 1 {
         return Classification::unselected(Branch::Ordinary);
     }
-    let Some(row) = program[2..ROWS_END]
-        .chunks_exact(4)
-        .find(|row| row[..2] == head[6..8])
-    else {
+    let Some(row) = rows.iter().find(|row| row[..2] == head[6..8]) else {
         return Classification::unselected(Branch::Ordinary);
     };
     if head[8] != 0 || (head.len() > HEAD_OPERAND_OFFSET) != (row[3] != 0) {

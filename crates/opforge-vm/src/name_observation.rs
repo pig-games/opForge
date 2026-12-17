@@ -87,7 +87,7 @@ fn retained(tape: &[u8], source_bytes: usize, base: u16) -> Result<Vec<(u16, u16
     }
     let mut stack: Vec<Summary> = Vec::new();
     let mut names: Vec<(u16, u16)> = Vec::new();
-    for event in tape.chunks_exact(EVENT_BYTES) {
+    for event in tape.as_chunks::<EVENT_BYTES>().0 {
         let word = |offset| u16::from_be_bytes([event[offset], event[offset + 1]]);
         let kind = event[0];
         let detail = event[1];

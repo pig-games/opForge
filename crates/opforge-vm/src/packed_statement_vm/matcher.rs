@@ -38,7 +38,7 @@ pub fn prepare_tokens(tokens: &[Token]) -> (Vec<TokenView>, Vec<u8>) {
 }
 
 struct Policy<'a> {
-    rows: &'a [u8],
+    rows: &'a [[u8; statement_program::TYPE_ROW_BYTES]],
 }
 impl<'a> Policy<'a> {
     fn decode(program: &'a [u8], span: Span) -> Result<Self, ParseError> {
@@ -62,11 +62,8 @@ impl<'a> Policy<'a> {
         {
             return Err(invalid());
         }
-        let rows = &program[3..end];
-        for (index, row) in rows
-            .chunks_exact(statement_program::TYPE_ROW_BYTES)
-            .enumerate()
-        {
+        let (rows, _) = program[3..end].as_chunks::<{ statement_program::TYPE_ROW_BYTES }>();
+        for (index, row) in rows.iter().enumerate() {
             if row[0] != index as u8 + 1 || row[1] > 2 || row[20..] != [0; 4] {
                 return Err(invalid());
             }
@@ -74,11 +71,7 @@ impl<'a> Policy<'a> {
         Ok(Self { rows })
     }
     fn accepts(&self, ty: u8, token: &TokenView) -> bool {
-        let Some(row) = self
-            .rows
-            .chunks_exact(statement_program::TYPE_ROW_BYTES)
-            .find(|r| r[0] == ty)
-        else {
+        let Some(row) = self.rows.iter().find(|r| r[0] == ty) else {
             return false;
         };
         match token.kind {

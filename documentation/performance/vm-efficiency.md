@@ -978,3 +978,46 @@ Each revision's full FS-UAE self-build matched its Rust image. Cold runs
 rebuilt all 240 objects and took 228 → 222 seconds at 8 MiB and 194 → 191
 at 520 MiB. Warm runs reused all 240 in 11 and 8 seconds respectively on
 both revisions. These single pairs do not establish a self-build speedup.
+
+### Native statement validation and fixed-source self-builds
+
+Two changes reduce the cost of checking statement inputs. The
+[request validator](../../native/motorola68000/amigaos/vm/prvm/statement_request.asm)
+keeps writable ranges together. Reads check only those ranges, while
+writes still check every previous range. Empty ranges take no slots.
+The 12 bounds now occupy 96 bytes of stack instead of 144. The
+[text validator](../../native/motorola68000/amigaos/vm/prvm/statement_text.asm)
+charges the work budget directly in the loop, before reading each
+Unicode scalar. Exhaustion still takes priority over a malformed next byte.
+
+The [native harness](../../native/motorola68000/amigaos/tests/assembler/prvm_statement_harness.asm)
+exercises interleaved reads and writes, aliasing with the frame and budget,
+empty and adjacent spans, exact and short budgets, and invalid UTF-8.
+The two changes together reduced the measured assembler image by 28 bytes.
+
+The table reports clean ApolloInvaders and full self-build times in guest
+seconds. A6000 timings use the assembler's `Finished` line and exclude the
+separate game hash check. AmigaCtl build 8's `self-current` job uses the
+installed assembler with `--no-env --rebuild src` against a fixed copy of
+the 240-module source and package tree. The existing `self` job uses its
+bundled assembler. FS-UAE builds each revision's own compact export, with
+cold and warm times shown together.
+
+| Revision | A6000 Motorola | A6000 converted | A6000 self | FS-UAE self 8 MiB | FS-UAE self 520 MiB |
+|---|---:|---:|---:|---:|---:|
+| Baseline `e7c49980` | 78.66 | 53.94 | 289.68 | 229 / 16 | 194 / 7 |
+| Range checks `10218c48` | 78.58 | 53.78 | 284.78 | 223 / 11 | 192 / 8 |
+| Scalar loop `ff6bba51` | 78.44 | 51.40 | 286.54 | 223 / 11 | 193 / 8 |
+
+Each game output matched the same 147,704,096-byte Rust reference. Each
+cold self-build rebuilt all 240 objects and matched its Rust reference.
+Warm emulator runs reused all 240. The A6000 ran the Motorola game first,
+then converted, reversing that order for the middle revision.
+
+To check timing variation, run the earlier and later assemblers in order
+A, B, B, A inside one 520 MiB emulator boot, each with a fresh work area.
+Mean Motorola completion times were 36.15 → 36.07 seconds for the range
+change and 35.77 → 35.64 for the loop. The latter reduced emulator
+preparation from 19.80 to 19.68 seconds, while A6000 preparation stayed
+at 38.72 seconds. The hardware measurements are single samples. They do
+not establish a repeatable speedup for either change.

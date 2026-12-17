@@ -1282,3 +1282,72 @@ instructions with mutable operands would require proving the outcome
 of every rejected candidate again. Measuring which observations cause
 an additional sizing round is a better next step than retaining more
 encodings.
+
+## Sizing forward branches in a consistent layout, 17 December 2026
+
+A two-byte change to one branch cost ApolloInvaders an entire extra
+sweep. When earlier instructions changed size, the assembler subtracted
+the branch's new address from a forward label's old address. That made
+some short branches appear out of range until the next sweep.
+
+In `55e80fe1`, both editions retain the origin of each eligible automatic
+branch alongside its previous width. During sizing they can measure a
+forward label from the same layout as the label, then account for the
+candidate's own width. This is a hint for an unresolved layout, never
+a final displacement. Emission uses the live address. Both editions
+still require convergence. The retry bound and jump substitutions
+are unchanged.
+
+The gated AmigaOS counters show how the game converged. The pass that
+first discovers labels and the final emission pass are separate from
+the retries in the table.
+
+| Observation | Baseline `91d8f110` | `55e80fe1` |
+|---|---:|---:|
+| Checked branch bytes after discovery | 2,016 | 2,016 |
+| Checked branch bytes after each retry | 1,972 → 1,964 → 1,962 → 1,962 | 1,972 → 1,962 → 1,962 |
+| Scalar changes on each retry | 1,564 → 1,501 → 500 → 0 | 1,564 → 1,501 → 0 |
+| Game record visits including emission | 94,596 | 78,830 |
+
+Both memory profiles avoided one sweep of 15,766 records. At 520 MiB
+that saved 6,482 instruction encodings. At 8 MiB the optional width
+cache stayed off and the saving was 8,563. Retaining the origin costs
+four bytes per tracked branch. Peak tracked allocation for this game
+at 8 MiB stayed at 2,605,248 bytes with no live allocations at exit.
+The converted game used only discovery and emission.
+
+The new regressions in `native_mot_operands.rs` check eight successive
+branches and two crossing branches at the extended short limit. Both
+editions must emit `67 7f` for every branch in those examples.
+
+These are clean release measurements in seconds. Each game used 330
+assets and matched the full 147,704,096-byte Rust Hunk. AmigaCtl timed
+the A6000 against its fixed self-current bundle. FS-UAE used the sources
+of each revision and reports cold / warm guest seconds. Every cold run
+rebuilt 240 objects and matched its Rust executable. All warm runs
+reused 240 objects.
+
+| System | Revision | Motorola | Converted | Self-build |
+|---|---|---:|---:|---:|
+| A6000 | `91d8f110` | 78.56 | 55.06 | 293.62 |
+| FS-UAE 8 MiB | `91d8f110` | 35.00 | 16.06 | 222 / 11 |
+| FS-UAE 520 MiB | `91d8f110` | 33.86 | 14.98 | 195 / 8 |
+| A6000 | `55e80fe1` | 76.56 | 53.60 | 288.14 |
+| FS-UAE 8 MiB | `55e80fe1` | 32.94 | 15.58 | 220 / 11 |
+| FS-UAE 520 MiB | `55e80fe1` | 31.06 | 14.74 | 187 / 8 |
+
+Repeating just the Motorola game in reverse order gave 76.94 seconds
+for the candidate and 78.78 for the baseline. Across both orders the
+A6000 mean fell from 78.67 to 76.75 seconds, a 1.92-second gain (2.4%).
+The mean `Linked` interval, which includes sizing and output, fell from
+34.42 to 32.34 seconds. Preparation increased from 36.88 to 37.04
+seconds. Two pairs give limited precision. The converted source and
+the self-build are controls. Their single-run differences do not
+establish a gain from this change.
+
+The remaining retries still carry real dependencies. A separate probe
+kept the ordered rows aligned when two jump substitutions became
+eligible. Widths settled earlier, but the next sweep still changed
+1,501 scalar observations. Before attempting to remove another sweep,
+trace which consumers actually need those changed values. A stable
+branch width alone is insufficient to skip verification.

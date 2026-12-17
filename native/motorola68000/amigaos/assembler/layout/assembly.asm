@@ -120,7 +120,7 @@ LinkLibraries	.long ?  ; optional linklib.State, rebuilt each sweep
 UnitNames	.long ?  ; borrowed module-level declarations for standalone output
 OpeningHunk	.long ?  ; select opening code and concrete sections in declaration order
 Store	.long ?  ; optional final byte sink, including initialized zero-fill
-AssetRead	.long ?  ; read-only bounded transfer from this assembly's source spool
+AssetRead	.long ?  ; returns a read-only A1 span valid until the next read
 AssetContext	.long ?
 	.endstruct
 

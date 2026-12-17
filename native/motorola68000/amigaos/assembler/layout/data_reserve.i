@@ -43,8 +43,8 @@ done
 ASSET_CHUNK = 16384
 ASSET_BLOCK = memory.Block.Used+4
 ; A0=validated extent, D1=logical byte count, A2=Context. D0/CCR=status.
-; The sizing pass needs only geometry. Final output borrows one bounded
-; buffer, independent of the asset length and guest stack size.
+; The sizing pass needs only geometry. Consume the returned read-only A1
+; before the next request. Disk and split reads use the bounded scratch.
 emitExtent	.block
 	cmpi.w #1, pkg.Context.Pass(a2)
 	bne.w transfer

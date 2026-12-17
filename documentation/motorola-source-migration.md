@@ -1672,6 +1672,9 @@ length. Where Fast RAM permits, it keeps the bytes in 64 KiB blocks,
 leaving room for a similarly sized output and 8 MiB of headroom. If a
 block cannot be allocated, it moves the bytes already read to scratch
 and continues there. An 8 MiB machine uses disk from the start.
+During emission a read within one resident block can use the original
+bytes directly. Disk reads and reads spanning blocks use a 16 KiB
+scratch buffer.
 Initialized Hunk payloads larger than 1 MiB use paged storage, which
 can also fall back to disk. With 36 KiB of extra Fast RAM above the
 payload and reserve, the writer combines headers, payloads, padding

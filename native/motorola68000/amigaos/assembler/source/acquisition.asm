@@ -632,7 +632,8 @@ done
 	.bend  ; retireReaders
 
 ; A0=State, A1=buffer, D1=absolute offset, D2=positive byte count.
-; D0/CCR=status; preserve others. Valid after retireReaders until finish.
+; D0/CCR=status. A1 returns the requested read-only span for immediate
+; use. Preserve others. Valid after retireReaders until finish.
 readAsset	.block
 	move.l a0, -(sp)
 	lea State.Assets(a0), a0

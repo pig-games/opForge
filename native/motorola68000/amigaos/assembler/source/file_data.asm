@@ -48,7 +48,9 @@ CHUNK_BYTES = 65536
 .endif
 	.pub
 ; A0=Spool, A1=buffer, D1=absolute offset, D2=positive byte count.
-; D0/CCR=status, other registers preserved. Never expose a partial append.
+; D0/CCR=status. On success A1 is a read-only span of exactly D2 bytes
+; for immediate consumption. It may alias committed spool storage. Other
+; registers preserved. Never expose a partial append.
 read	.block
 	tst.l d1
 	bmi.w bad
@@ -289,9 +291,10 @@ done
 	rts
 	.bend  ; prepareRead
 
-; As read, after validating the complete range. A request may span blocks.
+; After range validation, borrow a contiguous slice until the next read.
+; Keep a split request as one emission by copying both pieces into scratch.
 readResident	.block
-	movem.l d1-d4/a0-a3/a6, -(sp)
+	movem.l d1-d4/a0/a2-a3/a6, -(sp)
 	movea.l Spool.Blocks+memory.Block.Pointer(a0), a2
 	movea.l a1, a3
 	move.l d1, d3
@@ -299,6 +302,15 @@ readResident	.block
 	mulu.w #BLOCK_BYTES, d1
 	adda.l d1, a2
 	andi.l #CHUNK_BYTES-1, d3
+	move.l #CHUNK_BYTES, d4
+	sub.l d3, d4
+	cmp.l d2, d4
+	blo.w split
+	movea.l memory.Block.Pointer(a2), a1
+	adda.l d3, a1
+	bra.w done
+split
+	move.l a1, -(sp)
 next
 	movea.l memory.Block.Pointer(a2), a0
 	adda.l d3, a0
@@ -316,7 +328,9 @@ copy
 	adda.l d4, a3
 	sub.l d4, d2
 	bne.w next
-	movem.l (sp)+, d1-d4/a0-a3/a6
+	movea.l (sp)+, a1
+done
+	movem.l (sp)+, d1-d4/a0/a2-a3/a6
 	moveq #0, d0
 	rts
 	.bend  ; readResident

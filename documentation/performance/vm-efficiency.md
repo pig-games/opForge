@@ -1137,3 +1137,74 @@ to 38.38 seconds. A register index required 512 bytes and took 79.06
 seconds for the Motorola game and 290.40 for the hardware self-build.
 Neither justified its extra work. Sizing still runs the complete
 convergence and validation passes.
+
+## Native name binding and sizing replay, 17 December 2026
+
+The AmigaOS assembler retains the owner prefix optimization. The hardware
+timings remain within the spread of previous runs. The candidate span
+experiment was withdrawn in `02c3eb39`.
+
+* `6dd2e997` remembers one owner ordinal, prefix length and interned path
+  per lexical session (eight bytes). Name retirement invalidates the slot.
+  Only unqualified, ordinary names under a non-root owner use it. The
+  length check, live suffix lookup and occurrence binding still run.
+* The trial `d724f85f` kept the start and size of the active candidate span (eight
+  bytes of encoder scratch). A width check searched the entire span,
+  including earlier rows, without moving the selection cursor. The range
+  index groups all matching mnemonics and qualifiers within an owner.
+  Unindexed packages supply the full table. Both paths check the full key,
+  owner, width rank and recipe.
+
+Guest seconds for clean release builds follow. Hardware used the same
+AmigaCtl project and self-build inputs for each installed assembler.
+FS-UAE rebuilt the corresponding revision with its own Rust oracle.
+The emulator self column gives cold and warm times. Cold runs rebuilt
+240 objects, warm runs reused 240, and the games matched the same
+147,704,096-byte Rust Hunk. Hardware times exclude post-build hashing.
+
+| System | Revision | Motorola | Converted | Self |
+|---|---|---:|---:|---:|
+| A6000 | Baseline `7c03a639` | 78.64 | 53.24 | 295.30 |
+| A6000 | Prefix | 78.02 | 53.22 | 291.76 |
+| A6000 | Prefix and span | 79.04 | 53.50 | 294.98 |
+| FS-UAE 8 MiB | Baseline | 36.62 | 16.30 | 232 / 11 |
+| FS-UAE 8 MiB | Prefix | 35.86 | 16.22 | 226 / 11 |
+| FS-UAE 8 MiB | Prefix and span | 35.52 | 16.04 | 223 / 11 |
+| FS-UAE 520 MiB | Baseline | 34.88 | 14.82 | 208 / 8 |
+| FS-UAE 520 MiB | Prefix | 33.88 | 14.94 | 193 / 8 |
+| FS-UAE 520 MiB | Prefix and span | 33.22 | 14.68 | 192 / 8 |
+
+In separate forward and reverse FS-UAE comparisons, the prefix change
+reduced Motorola preparation by 0.38 and 0.16 seconds. Separate gated
+counters measured four owner reads for 19,908 qualifying game lookups,
+and 11,950 for 183,667 in the cold prefix self-build. Limiting the 1,506
+self-build width checks to their candidate spans reduced row visits
+from 5,240,880 to 1,506. The game made just 12 such checks before the
+span change, across 51,378 encoder calls. Remembering the span added
+work on every instruction. The A6000 Motorola runs in order were
+78.02 (prefix), 79.04 and 79.36 (prefix and span), then 78.92 seconds
+(prefix). Linking alone varied from 33.58 to 34.88 seconds. These
+measurements do not establish a hardware gain for saving the span.
+A future width query could retrieve the range on demand.
+
+The original game traversed 15,766 records and encoded 8,563 instructions
+per pass. The initial sizing pass requested position checks at 3,062
+sites. Four sizing replays changed 1,564, 1,501, 500 and zero scalar
+observations respectively, followed by strict emission. Conditional
+branch and repetition activity reported no changes. The converted source
+needed two passes. Changing just one short branch to automatic width in
+a disposable copy added a complete third pass. Applying short-only policy
+at 963 sites also added one pass. Both outputs matched. Forcing all 963
+to automatic width failed at the PC-relative load on line 971, as in the
+previous experiment. That synthetic case contributes no timing.
+
+A future experiment could count projections that reject candidates solely
+from immutable operand shape. Any reuse must still account for package and
+state changes, mutable values, position proofs and final emission. Equal
+attempt counts alone cannot prove that the selected encodings are stable.
+
+The [separate scope exhaustion probe](../plans/native-performance-diagnosis.md)
+still returned 20 at both 8 and 520 MiB on the baseline and prefix builds.
+Its full 16-bit ID boundary remains unresolved. The canonical binding
+probe passed with repeated and switched owners, an exact 255-byte name
+and overlong qualifications.

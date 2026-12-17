@@ -1208,3 +1208,77 @@ still returned 20 at both 8 and 520 MiB on the baseline and prefix builds.
 Its full 16-bit ID boundary remains unresolved. The canonical binding
 probe passed with repeated and switched owners, an exact 255-byte name
 and overlong qualifications.
+
+## Native instruction widths across sizing passes, 17 December 2026
+
+ApolloInvaders in Motorola syntax required four additional sizing passes,
+each visiting 8,563 instructions. The converted source needed none.
+Two experiments tested whether repeating the entire instruction selection
+was necessary at every visit.
+
+* `3eb868b8` reused 1,059 widths out of 34,252 replay visits (3.1%).
+  It accepted only structural operands in fixed table and sequence rows.
+* `45ad98dd` also admitted a checked, single numeric leaf and ordinary
+  encoding programs restricted to their projected inputs. The same trace
+  recorded 2,289 stores and 6,243 hits (18.2% of replay visits, or 12.2%
+  of the 51,378 visits across all six passes). A store can replace a
+  previous slot. The count does not measure distinct source lines.
+
+The proof covers each attempted candidate, including failures. A symbol,
+state guard, contextual program, branch, fixup or unproved projection
+disqualifies the selection. Only a width can be reused. Normal section
+and PC checks still run, and final emission always encodes from scratch.
+The regression in `native_mot_operands.rs` repeats a single branch at two
+addresses where the displacements require different widths.
+
+Both prototypes used a 256 KiB direct-mapped table on the first replay
+of a frozen stream. The key compares the full offset and bounded operand
+length within that stream. The table cannot outlive a package switch,
+the last sizing pass or the session. Growing streams, acquisition and
+packages with instruction state actions are excluded. The optional Fast
+RAM allocator preserves its 8 MiB reserve. On the 8 MiB shell profile
+the broader diagnostic build had 5,025,136 bytes free at entry and
+2,605,248 bytes of peak tracked allocations, a difference of 2,419,888
+bytes before untracked costs. Both diagnostic builds recorded zero
+table queries, stores or hits at 8 MiB.
+
+Game times are assembler seconds excluding verification. Each clean run
+matched the 147,704,096-byte Rust Hunk. The A6000 used the fixed AmigaCtl
+self-current bundle. FS-UAE used each revision's own source and reports
+cold / warm guest seconds. All cold runs rebuilt 240 objects and matched
+their Rust image. All emulator warm runs reused 240.
+
+| System | Revision | Motorola | Converted | Self-build |
+|---|---|---:|---:|---:|
+| A6000 | Baseline `e194900c` | 78.42 | 54.10 | 290.88 |
+| FS-UAE 8 MiB | Baseline `e194900c` | 35.46 | 15.96 | 228 / 11 |
+| FS-UAE 520 MiB | Baseline `e194900c` | 34.66 | 15.08 | 196 / 8 |
+| A6000 | Structural | 78.24 | 54.18 | 293.04 |
+| FS-UAE 8 MiB | Structural | 34.28 | 15.68 | 219 / 11 |
+| FS-UAE 520 MiB | Structural | 32.72 | 14.32 | 190 / 7 |
+| A6000 | Numeric inputs | 77.74 | 53.96 | 291.48 |
+| FS-UAE 8 MiB | Numeric inputs | 34.52 | 15.48 | 219 / 11 |
+| FS-UAE 520 MiB | Numeric inputs | 31.80 | 13.98 | 190 / 8 |
+
+The driver's `Linked` interval includes assembly, sizing and output
+writing. The `Prepared` interval excludes sizing. In two further 520 MiB
+FS-UAE comparisons, the baseline and numeric-input builds finished in
+33.20 and 33.16 seconds, then 32.74 and 32.58 seconds with the order
+reversed. The corresponding `Linked` intervals fell by 0.14 and 0.28
+seconds. The larger differences in the table include variation in work
+outside the changed code. The converted source and 8 MiB builds never
+used the table.
+
+In the reverse hardware comparison the numeric-input build finished
+in 77.98 seconds and the original in 79.46 seconds. Together with the
+first pair, the A6000 means were 77.86 and 78.94 seconds respectively,
+a 1.08-second improvement (1.4%). The two baseline times themselves
+differed by 1.04 seconds. Both orders favored the broader proof, but
+two pairs cannot establish the exact size of the gain. The A6000
+self-build and converted game showed no clear improvement.
+
+The broader proof remains enabled when eligible. Extending it to
+instructions with mutable operands would require proving the outcome
+of every rejected candidate again. Measuring which observations cause
+an additional sizing round is a better next step than retaining more
+encodings.

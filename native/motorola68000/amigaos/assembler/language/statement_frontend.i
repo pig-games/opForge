@@ -128,7 +128,12 @@ invokeStatement	.block
 	adda.l #STATEMENT_STATE, a0
 	tst.w statement_session.State.Definitions+statements.State.Count(a0)
 	movea.l (sp)+, a0
+	beq.w ordinary
+	; Definition and body handling stays with statementLine. Without any
+	; writer tokens there is neither an invocation head nor a tail to check.
+	tst.l LINE_FRAME+writer.Frame.Count(a6)
 	bne.w request
+ordinary
 	moveq #statement_execution.ACTION_REGULAR, d1
 	moveq #0, d0
 	rts

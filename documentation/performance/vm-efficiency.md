@@ -1529,3 +1529,80 @@ bytes on both emulator profiles. Adjusted copy time was 193 ms with
 8 MiB and 192 ms with 520 MiB. Cumulative allocation requests were
 262,949,304 and 199,203,584 bytes respectively. These totals count
 repeated allocations over the build lifetime.
+
+## Prepared records, capture and instruction replay, 18 December 2026
+
+At `d4f17e57`, processing a captured line was substantially more expensive
+than copying its bytes. The clean A6000 gap between Motorola and converted
+ApolloInvaders was 22.66 seconds. The assembler reported 36.82 versus
+23.26 seconds for preparation and 32.96 versus 27.40 seconds for linking.
+Those phases do not cover the entire build.
+
+Clean guest seconds, one run per cell, excluding hardware result hashing
+and transfer, were as follows.
+
+| Host | Motorola | Converted | Cold self-build | Warm reuse |
+|---|---:|---:|---:|---:|
+| A6000 | 77.14 | 54.48 | 290.62 | — |
+| FS-UAE 8 MiB | 34.00 | 15.92 | 218 | 10 |
+| FS-UAE 520 MiB | 30.44 | 14.02 | 191 | 10 |
+
+A temporary diagnostic build used the bounded hotspot observer at every
+call. The table shows raw inclusive E-clock seconds on the A6000. Windows
+overlap. For example, replay includes restoring tokens and lowering the
+line. Name binding can occur inside packed writing. The observer adds
+work to parent intervals, so individual times cannot be added or treated
+as achievable savings.
+
+| Measured interval | Motorola | Converted | Self-build |
+|---|---:|---:|---:|
+| Empty control | 0.313 | 0.253 | 3.233 |
+| Prepared line and boundary copy | 0.310 | 0.251 | 3.192 |
+| Token and lexeme restoration | 0.291 | 0.287 | 3.494 |
+| All paged-store copies, including assets | 2.006 | 1.911 | 9.783 |
+| Initial line capture | 4.389 | 4.043 | 49.550 |
+| Captured line replay | 37.124 | 27.376 | 218.607 |
+| Record processing | 26.960 | 22.071 | 95.472 |
+| Writer name binding | 5.188 | 1.369 | 76.679 |
+| First instruction encoding | 1.315 | 1.185 | 16.750 |
+| Additional sizing encodes | 3.772 | 0 | 0 |
+| Final instruction encoding | 1.383 | 1.227 | 16.885 |
+| Diagnostic build elapsed | 92.22 | 66.38 | 428.82 |
+
+The Motorola publication loop copied 273,128 bytes in 18,344 calls,
+about 15 bytes per call. Every column came in slightly below its matched
+empty control. That is a measurement limit. The paged-store observer
+covered 150,922,089 bytes in the Motorola build and includes unrelated
+payloads. It cannot attribute that time to prepared records alone.
+
+The first and final passes each encoded 8,563 instructions for either
+game. The A6000 and 520 MiB Motorola runs had 25,689 additional sizing
+visits. The first retry encoded all 8,563 instructions and the next two
+encoded 6,482 each. The width table avoided 4,162 calls. The 8 MiB
+fallback made zero table queries and encoded all 25,689 visits. The
+converted game and full self-build had no sizing retries. These timings
+cover encoding and exclude the rest of traversal and convergence.
+
+A second, emulator-only trace split replay into individual calls.
+At 520 MiB, `statementInvoke` took 2.616 seconds for 15,322 calls in
+Motorola mode and 0.030 seconds for 15,316 converted calls. At 8 MiB
+the times were 2.601 and 0.033 seconds. The Motorola path also entered
+`expandRecord` 1,556 times. At 520 MiB its 4.882 inclusive seconds fell
+to 0.610 after excluding measured children. Optimizing the outer loop
+alone would miss most of that work.
+
+The next useful split is the writer's `bind` callback, which ran 455,794
+times in the hardware self-build. Measure template identity checks,
+package lookup and scoped resolution separately. For Motorola sources,
+separate ordinary statement misses from matching and expansion before
+moving any work ahead of `statementRequest`. The current early return
+only covers an empty definition set. Keep the module's validation and
+overload rules intact.
+
+All game builds matched the 147,704,096-byte Desktop reference with 330
+assets. Each cold self-build rebuilt 240 objects and matched Rust for
+its source bundle. Hardware used the fixed AmigaCtl job, while the
+emulator used the same compact source export across images and memory
+profiles. All four emulator warm checks reused 240 objects. Assembling
+the diagnostic sources with observation disabled reproduced the ordinary
+embedded executable byte for byte. No probe or production change shipped.

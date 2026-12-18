@@ -6,7 +6,6 @@
 	.use opforge.assembler.language.statement_facets as adapter
 	.use opforge.assembler.language.statement_heads as heads
 	.use opforge.vm.prvm.statement_abi as abi
-	.use opforge.vm.prvm.statement_facets as facets
 	.priv
 CaseHeader	.struct
 Fault	.long ?
@@ -334,7 +333,6 @@ checkBorrow	.block
 	lea Request, a0
 	move.l #SENTINEL, adapter.Frame.ViewCount(a0)
 	move.l #SENTINEL, adapter.Frame.ArenaUsed(a0)
-	move.l #SENTINEL, adapter.Frame.ValidationSteps(a0)
 	move.l CaseHeader.Budget(a4), Budget
 	lea Cache, a1
 	jsr adapter.borrowInvocation
@@ -348,26 +346,12 @@ checkBorrow	.block
 	bne.w fail
 	tst.l d6
 	beq.w accepted
-	cmpi.l #SENTINEL, adapter.Frame.ValidationSteps(a0)
-	bne.w fail
 	cmp.l adapter.Frame.Views(a0), d1
 	bne.w fail
 	cmp.l adapter.Frame.Arena(a0), d2
 	bne.w fail
 	bra.w valid
 accepted
-	; Repeat validation with exactly the published charge. Undercharging
-	; must exhaust the cell, overcharging must leave a nonzero remainder.
-	move.l adapter.Frame.ValidationSteps(a0), -(sp)
-	movea.l sp, a2
-	movea.l adapter.Frame.Arena(a0), a1
-	movea.l adapter.Frame.Views(a0), a0
-	move.l d3, d0
-	move.l d4, d1
-	jsr facets.validate
-	or.l (sp)+, d0
-	bne.w fail
-	lea Request, a0
 	movea.l adapter.Frame.Views(a0), a1
 	cmpa.l #Workspace, a1
 	bne.w fail

@@ -90,7 +90,6 @@ HeadViews	.long ?
 HeadCount	.long ?
 HeadArena	.long ?
 HeadArenaBytes	.long ?
-ValidationSteps	.long ?  ; from session.prepare for this immutable head snapshot
 StepBudget	.long ?
 Key	.long ?
 KeyCapacity	.long ?
@@ -193,8 +192,7 @@ prepare	.block
 	move.l State.RemainingBudget(a4), abi.InvocationInput.StepBudget(a0)
 	lea State.RemainingBudget(a4), a1
 	moveq #abi.INVOCATION_INPUT_BYTES, d0
-	move.l PrepareFrame.ValidationSteps(a5), d1
-	jsr route.extractPrepared
+	jsr route.extract
 	bne.w failed
 	tst.l d1
 	beq.w prepared

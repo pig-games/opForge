@@ -155,9 +155,6 @@ run	.block
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_FACETS
 	jsr session.prepare
 	bne.w failed
-	; Routing consumes this borrow before argumentCase or tail preparation
-	; can replace any view or spelling. Never reuse the charge for selection.
-	move.l d1, Local.Prepare+calls.PrepareFrame.ValidationSteps(a6)
 	; Retain head/key scratch across tail facet reuse in this existing arena.
 	move.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
 	addi.l #WORK_BYTES+templates.TEXT_LIMIT, d0

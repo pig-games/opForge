@@ -15,17 +15,8 @@
 ; A0/D0=InvocationInput/bytes,A1=shared budget. D0/status/CCR,D1=found,
 ; D2=label token,D3=head token,A2=policy; other registers preserved. No output is written.
 extract	.block
-	moveq #-1, d1
-	bra.w extractPrepared
-	.bend  ; extract
-
-; Same ABI plus D1=steps from facets.validate on the very same immutable
-; spans, or -1 to validate here. The request, policy and shared budget are
-; always checked. No validation result survives the invocation.
-extractPrepared	.block
 	.TELEMETRY_VM_ENTER runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
 	movem.l d4-d7/a0-a1/a3-a6, -(sp)
-	move.l d1, d7
 	movea.l a0, a5
 	movea.l a1, a4
 	jsr request.headBudget
@@ -38,21 +29,12 @@ extractPrepared	.block
 	jsr policy.match
 	bne.w failed
 	movea.l a1, a6
-	tst.l d7
-	bmi.w validate
-	movea.l a4, a0
-	move.l d7, d1
-	jsr inputs.charge
-	bne.w failed
-	bra.w checked
-validate
 	movea.l abi.InvocationInput.TokenPtr(a5), a0
 	move.l abi.InvocationInput.TokenCount(a5), d0
 	movea.l abi.InvocationInput.ArenaPtr(a5), a1
 	move.l abi.InvocationInput.ArenaBytes(a5), d1
 	jsr facets.validate
 	bne.w failed
-checked
 	move.l #abi.NONE, d2
 	moveq #0, d3
 	tst.l abi.InvocationInput.TokenCount(a5)
@@ -109,7 +91,7 @@ done
 	tst.l d0
 	movem.l (sp)+, d4-d7/a0-a1/a3-a6
 	rts
-	.bend  ; extractPrepared
+	.bend  ; extract
 ; A0/D0=validated head,A1/D1=one complete key,A2=validated policy,A3=budget.
 ; D0/status/CCR,D1=prefix match; others preserved. The budget must be disjoint
 ; from every readable span; reject aliasing before charging. Every key is validated,

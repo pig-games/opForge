@@ -830,7 +830,7 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
     repeated.expected = Some(bytes);
     list.push((repeated, PRESET));
 
-    // A forward branch starts width tracking before the first loop iteration.
+    // A forward branch forces another sizing pass over this loop.
     // Reusing an extent must never reuse the previous iteration's immediate.
     list.push((
         case(

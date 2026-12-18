@@ -1913,3 +1913,82 @@ a width, a conditional or section geometry on each retry. Retain the
 existing convergence checks until all dependencies are accounted for.
 The common output path has about one second outside DOS writes. Any
 larger gain there would need faster I/O or overlap with assembly.
+
+## Which value changes affect layout, 18 December 2026
+
+We measured the release at `bc501269` with clean inputs. Numbers are
+seconds inside opForge. The hardware ran the fixed AmigaCtl self-build
+sources, and FS-UAE built the current compact sources. Each cold build
+rebuilt all 240 objects and matched its Rust executable. Warm emulator
+builds reused all 240. Both game forms matched the same 147,704,096-byte
+Rust Hunk, by BLAKE2s on hardware and byte comparison in the emulator.
+
+| System | Motorola | Converted | Cold self | Warm self |
+|---|---:|---:|---:|---:|
+| A6000 | 75.34 | 53.86 | 278.68 | — |
+| FS-UAE 520 MiB | 30.76 | 14.16 | 194 | 8 |
+| FS-UAE 8 MiB | 33.54 | 16.12 | 223 | 11 |
+
+### Comparing decisions across passes
+
+A separate gated diagnostic compared instruction widths by ordered
+occurrence and prepared record offset, including hits in the width cache.
+Disabling it reproduced the release executable. The A6000 and both
+FS-UAE memory profiles agreed on the counts below for the Motorola game.
+Each pass visited 15,766 records including 8,563 instructions. The
+compatibility module ran separately. The table excludes data and
+padding bytes. Discovery has no previous observations to compare.
+
+| Pass | Changed instruction widths | Total instruction bytes | Changed scalar IDs |
+|---|---:|---:|---:|
+| 1. Discovery | — | 34,946 | — |
+| 2. First retry | 371 | 35,570 | 1,564 |
+| 3. Second retry | 18 | 35,578 | 1,501 |
+| 4. Verification | 0 | 35,578 | 0 |
+| 5. Strict emission | 0 | 35,578 | 0 |
+
+All 18 width changes on pass 3 involved forward reads of 16 distinct
+labels that had changed on pass 2. The detailed operand values came
+from an additional FS-UAE diagnostic at both memory sizes.
+
+- Nine branches referenced eight labels. Two grew from two to four
+  bytes and seven shrank from four to two. The comparison accounted
+  for the previous origin used by the forward-branch sizing rule.
+- Nine other instructions referenced eight labels. Each grew from four
+  to six bytes. The target values increased by 624 bytes while the
+  instruction addresses moved by zero to 16 bytes. All nine signed
+  PC-relative displacements crossed 32,767. For example, the first
+  grew from 32,596 to 33,220.
+
+These two effects moved the instruction total by just eight bytes.
+A total can hide offsetting changes. Checking only branch widths
+would also have missed half the changes.
+
+The 1,501 IDs that changed **at the end of pass 3** were consequences
+of the new layout. Of those, 1,313 had direct expression reads, 1,088
+before the corresponding declaration was refreshed. Ten of those early
+reads supplied fixed-width longwords. Their contents still needed the
+final addresses. Pass 4 read the updated values and found no further
+width changes, scalar changes or conditional and repeat changes.
+This says nothing about the safety of ignoring unobserved dependencies.
+
+The A6000 and 520 MiB runs reused 2,081 instruction widths on each of
+passes 3 and 4. The 8 MiB run used no width cache. All three reached
+the same decisions. The converted game and the full self-build had no
+extra sizing passes, so reducing retries cannot speed up those controls.
+
+### Why the verification pass remains
+
+The [overlapping forward spans regression](../../crates/opforge-asm/src/tests/native_mot_operands.rs)
+at `06b83c1d` needs a fourth sizing pass. Three branches shorten in
+reverse order as each brings its predecessor into range. Instruction
+bytes total 16, 14, 12, 10 and 10 before strict emission. Both emulator
+profiles reproduced that sequence and the hand-derived 518-byte output.
+
+The next experiment should count how many decisions can be rechecked
+cheaply at the end of sizing. Start with exact same-section references.
+Use the completed target and origin, the candidate's own width adjustment,
+range limits, reserved displacements and every higher-priority alternative.
+Keep these rules in the existing package and encoding machinery. Any
+unproven selection, control change, placement change or unsupported
+dependency still needs the full replay. Preserve strict final emission.

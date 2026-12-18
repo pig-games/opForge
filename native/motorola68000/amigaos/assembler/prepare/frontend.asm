@@ -1300,6 +1300,7 @@ bindCaptureWithSyntax	.block
 	bne.w bad
 	move.l CAPTURE_RECORD(a6), -(sp)
 	move.l a1, CAPTURE_RECORD(a6)
+	moveq #-1, d0
 	bsr.w configureOutputLexical
 	move.l (sp)+, CAPTURE_RECORD(a6)
 	tst.l d0
@@ -6123,12 +6124,17 @@ done
 ; Install the selected output/geometry borrow before configuration and scope
 ; dispatch. Typed numeric callers outside this frontend retain borrow zero. Captured
 ; bodies must regenerate their lexical view through the existing required recipe.
+; D0 is the role of this unchanged record in the current scope (zero is
+; ordinary), or -1 for a capture or line without a prior lookup.
 configureOutputLexical	.block
 	movem.l d1-d3/a0-a3, -(sp)
 	clr.l SCOPE_STATE+scopes.SECTION_STATE+sections.State.OutputLexical(a6)
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
+	tst.l d0
+	bpl.w classified
 	jsr scopes.statementRole
+classified
 	cmpi.l #scopes.KEY_MAPFILE, d0
 	beq.w metadataOutput
 	cmpi.l #scopes.KEY_EXPORT_SECTIONS, d0

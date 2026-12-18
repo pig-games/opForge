@@ -1,10 +1,12 @@
 ; Part of opforge.assembler.prepare.frontend.
 ; The sink consumes these copied spans after the lexical page is unpinned.
 	.priv
+; Return this record's scope role in D0, or -1 when no classification was requested.
 classifyOccurrence	.block
+	moveq #-1, d0
 	tst.w Frame.EnableOccurrences(a5)
 	beq.w done
-	movem.l d0/a0-a1, -(sp)
+	movem.l a0-a1, -(sp)
 	movea.l Frame.Output(a5), a0
 	lea SCOPE_STATE(a6), a1
 	jsr scopes.statementRole
@@ -24,7 +26,7 @@ classifyOccurrence	.block
 	bls.w restored
 	move.w #-1, Frame.OccurrenceNamedHead(a5)
 restored
-	movem.l (sp)+, d0/a0-a1
+	movem.l (sp)+, a0-a1
 done
 	rts
 	.bend  ; classifyOccurrence

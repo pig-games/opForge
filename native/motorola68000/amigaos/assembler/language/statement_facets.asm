@@ -38,8 +38,9 @@ WorkspaceBytes	.long ?
 Budget	.long ?  ; disjoint, aligned remaining-step cell; consumed on failure too
 ViewCount	.long ?  ; published only after the complete request succeeds
 ArenaUsed	.long ?
+ValidationSteps	.long ?  ; exact cost of checking the published views and literals
 	.endstruct
-FRAME_BYTES = Frame.ArenaUsed+4
+FRAME_BYTES = Frame.ValidationSteps+4
 	.priv
 Local	.struct
 RenderRows	.long ?
@@ -228,8 +229,11 @@ validated
 	movea.l Local.Arena(a6), a1
 	move.l Local.Used(a6), d1
 	movea.l Frame.Budget(a5), a2
+	move.l (a2), d7
 	jsr facets.validate
 	bne.w done
+	sub.l (a2), d7
+	move.l d7, Frame.ValidationSteps(a5)
 	; Both paths publish only after validating the complete staged result.
 	tst.l Local.Borrow(a6)
 	beq.w copyResult

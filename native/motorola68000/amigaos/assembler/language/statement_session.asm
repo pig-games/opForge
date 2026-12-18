@@ -105,9 +105,10 @@ endFile	.block
 ; A0=Frame,A1=Snapshot. Prepare canonical facets from the current owned TKVM
 ; line. The returned spans borrow this session's reusable buffer until its next
 ; line/prepare/finish; definitions retain their own offset-based copies.
-; D0/CCR=status; other registers preserved. Publish the snapshot only on success.
+; D0/CCR=status, D1=facet validation steps on success. Other registers
+; preserved. The cost applies only until these exact spans change.
 prepare	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	movem.l d2-d7/a0-a6, -(sp)
 	move.l a1, -(sp)
 	suba.w #LOCAL_BYTES, sp
 	movea.l a0, a5
@@ -125,10 +126,11 @@ prepare	.block
 	move.l Frame.Count(a5), Snapshot.Count(a0)
 	move.l Local.Facets+facets.Frame.Arena(a6), Snapshot.Arena(a0)
 	move.l Local.Facets+facets.Frame.ArenaUsed(a6), Snapshot.ArenaBytes(a0)
+	move.l Local.Facets+facets.Frame.ValidationSteps(a6), d1
 done
 	adda.w #LOCAL_BYTES+4, sp
 	tst.l d0
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d2-d7/a0-a6
 	rts
 	.bend  ; prepare
 ; A0=Frame containing an original owned lexical line plus its raw writer record.

@@ -1606,3 +1606,70 @@ emulator used the same compact source export across images and memory
 profiles. All four emulator warm checks reused 240 objects. Assembling
 the diagnostic sources with observation disabled reproduced the ordinary
 embedded executable byte for byte. No probe or production change shipped.
+
+## Native name binding and first sizing retry, 18 December 2026
+
+The A6000 rebuilt all 240 objects in 279.78 and 279.34 seconds with
+the binding change, down from 290.34 seconds in the same session.
+The two runs averaged 10.78 seconds less (3.7%). The effect was smaller
+on ApolloInvaders. Motorola preparation took 36.86 seconds before the
+change and 35.78 and 36.16 afterward. Linking took 32.96, 32.98 and
+33.10 seconds respectively.
+
+The native writer still binds the head and admits any stored provider.
+It skips template classification when admission discards the result.
+A dotted head matching a package entry still has to check whether a
+template shadows it. For ordinary values the binder has already found
+whether the source spelling is qualified. Only qualified values need
+the second scan for a captured prefix. This adds no cache or allocation.
+
+### Clean A6000 runs
+
+Times are guest seconds from the assembler's Finished records, excluding
+result hashing and transfer. The hardware ran the same AmigaCtl build 8
+game and self-current jobs throughout.
+
+| Trial in execution order | Motorola | Converted | Cold self-build |
+|---|---:|---:|---:|
+| Control, `f945dd54` | 77.14 | 54.66 | 290.34 |
+| Binding, `50146e22` | 76.16 | 54.30 | 279.78 |
+| Binding + validation reuse, `d4255413` | 76.36 | 54.56 | 283.32 |
+| Both + early width recording, `59af64aa` | 76.58 | 54.76 | 279.60 |
+| Binding + early width recording, `b33de7b0` | 76.26 | 54.38 | 279.56 |
+| Binding repeated, identical executable | 76.64 | 54.58 | 279.34 |
+
+The validation trial carried the cost of checking an immutable statement
+snapshot into routing to avoid traversing it twice. It added bookkeeping
+and showed no consistent gain. The width trial populated the existing
+optional table after discovery first requested a sizing retry. An
+instrumented 520 MiB FS-UAE run with both experiments recorded 6,242 hits
+in 25,689 Motorola sizing visits, versus 4,162 hits in the preceding
+profile. Discovery still had to encode every instruction and now also
+paid for storing eligible widths. Neither hardware comparison showed
+a net saving. Both experiments were removed. The extra regression
+in `native_mot_operands.rs` checks that the two immediate values in a
+loop survive sizing a forward branch.
+
+### FS-UAE checks
+
+Each row reports Motorola / converted / cold self-build / warm reuse
+in guest seconds. Use these runs for parity and low-memory evidence.
+The control timings varied substantially from the preceding profile
+of the same binary, especially at 8 MiB.
+
+| Same trial order | 520 MiB | 8 MiB |
+|---|---|---|
+| Control | 32.78 / 15.32 / 337 / 17 | 66.88 / 35.30 / 231 / 11 |
+| Binding | 30.84 / 14.54 / 180 / 8 | 32.18 / 15.42 / 213 / 11 |
+| Binding + validation reuse | 30.68 / 14.46 / 197 / 7 | 32.44 / 15.78 / 209 / 11 |
+| Both + early width recording | 29.92 / 14.38 / 178 / 8 | 32.12 / 15.78 / 207 / 11 |
+| Binding + early width recording | 30.16 / 14.40 / 183 / 8 | 32.32 / 15.30 / 211 / 11 |
+| Binding repeated | 30.36 / 14.38 / 183 / 7 | 32.52 / 15.60 / 211 / 10 |
+
+Both game sources matched the Desktop reference with all 330 assets
+and 147,704,096 output bytes. The counter build made zero width-table
+queries at 8 MiB. For each revision the emulator assembled that revision's
+compact source bundle at both memory sizes. Each cold run rebuilt all
+240 objects, each warm run reused all 240, and both outputs matched the
+corresponding Rust image. Hardware used a fixed source bundle and its
+own Rust reference, so only compare self-builds within a host.

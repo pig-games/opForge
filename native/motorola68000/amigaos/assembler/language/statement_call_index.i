@@ -36,6 +36,7 @@ hash
 	movea.l State.CallerScope(a4), a2
 	move.l State.RemainingBudget(a4), d6
 	.TELEMETRY_COMPACT runtime_profile.compactLookup, #1
+	move.l a3, d4
 	moveq #ROUTE_WAYS-1, d5
 probe
 	; Entries are never removed, so the first empty slot ends the search.
@@ -75,6 +76,9 @@ compare
 	bne.w compare
 	sub.l Slot.Cost(a3), d6
 	bcs.w scan
+	; Only a verified reuse earns a second chance. D5 counts ways backwards.
+	movea.l d4, a1
+	bset d5, SET_NEXT(a1)
 	move.l d6, State.RemainingBudget(a4)
 	move.l Slot.PrefixBytes(a3), State.Route+abi.Route.PrefixBytes(a4)
 	beq.w hit
@@ -92,12 +96,17 @@ more
 	adda.w #SLOT_BYTES, a3
 	dbra d5, probe
 	; All slots occupied. A3 points at this set's replacement counter.
+	; Skip each recently reused slot at most once, even when all are hot.
+victim
 	move.w (a3), d0
-	addq.w #1, (a3)
+	addq.b #1, 1(a3)
+	not.w d0
 	andi.w #ROUTE_WAYS-1, d0
+	bclr d0, (a3)
+	bne.w victim
+	addq.w #1, d0
 	mulu.w #SLOT_BYTES, d0
-	suba.w #SET_NEXT, a3
-	adda.w d0, a3
+	suba.w d0, a3
 learn
 	movem.l d6-d7/a2-a3, -(sp)
 	bsr.w scanDefinitions

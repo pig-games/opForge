@@ -75,7 +75,7 @@ OfferCount	.word ?  ; zero until the entire selection walk succeeded
 Offers	.res OFFER_LIMIT*OFFER_BYTES
 	.endstruct
 SLOT_BYTES = Slot.Offers+OFFER_LIMIT*OFFER_BYTES
-; Each set has one round-robin replacement counter after its slots.
+; Per set: one byte of second-chance bits, then the round-robin cursor.
 SET_NEXT = ROUTE_WAYS*SLOT_BYTES
 SET_BYTES = SET_NEXT+2
 	.pub

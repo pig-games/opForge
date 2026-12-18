@@ -1685,13 +1685,13 @@ During emission a read within one resident block can use the original
 bytes directly. Disk reads and reads spanning blocks use a 16 KiB
 scratch buffer.
 Initialized Hunk payloads larger than 1 MiB use paged storage, which
-can also fall back to disk. With 36 KiB of extra Fast RAM above the
-payload and reserve, the writer combines headers, payloads, padding
-and relocations into consecutive 32 KiB writes starting at file offset
-zero, followed by any remaining bytes. It generates directly into the
-output page where possible and uses 4 KiB of scratch space for short
-or odd-aligned ranges. This leaves the file contents unchanged.
-With less memory the writer tries one 32 KiB page,
+can also fall back to disk. The writer combines headers, payloads, padding
+and relocations into consecutive writes starting at file offset zero.
+With 132 KiB of extra Fast RAM above the payload and reserve it writes
+128 KiB at a time, followed by any remaining bytes. With 36 KiB extra
+it uses 32 KiB writes. Both sizes leave 4 KiB of scratch space for
+short or odd-aligned ranges. The underlying pages stay at 32 KiB.
+With less memory the writer tries one 32 KiB page without packing,
 then falls back to a 4 KiB buffer. Large outputs currently
 exclude listings, simultaneous flat output and archive linking.
 Prepared source records still have a 3 MiB limit.

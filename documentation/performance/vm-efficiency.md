@@ -1835,3 +1835,81 @@ Both results matched the corresponding Rust executable exactly. Tests
 in [native_statement_calls.rs](../../crates/opforge-asm/src/tests/native_statement_calls.rs)
 exercise collisions after all ways have been reused, labels after
 directives and a failing directive following a valid call.
+
+## ApolloInvaders Hunk output, 18 December 2026
+
+The A6000 reported 33.08 seconds for `Linked` on a clean Motorola game
+build at `b514a5ff`. The [driver](../../native/motorola68000/amigaos/assembler/driver.asm)
+starts this interval before assembly and ends it after artifact output.
+The game does not call the archive linker. The first detailed diagnostic
+increased this interval to 40.42 seconds. We repeated it with the
+inner-loop observers removed, retaining the existing gated E-clock
+observer around phase boundaries and DOS calls. With instrumentation
+disabled the diagnostic sources reproduced the baseline binary.
+
+### A6000 time breakdown
+
+Seconds from the lighter baseline diagnostic. The first three rows
+partition the measured interval, within rounding. The last three
+rows identify work inside assembly or before the interval.
+
+| Operation | Motorola | Converted |
+|---|---:|---:|
+| Assembly including sizing and emission | 9.951 | 4.497 |
+| DOS writes | 22.778 | 22.568 |
+| Remaining artifact output including generation and copying | 1.028 | 1.013 |
+| **Reported Linked** | **33.76** | **28.08** |
+| Within assembly, finishing layout | 4.945 | 0.012 |
+| Within assembly, final emission | 3.285 | 2.943 |
+| Earlier DOS reads of binary inputs | 12.710 | 12.667 |
+
+The remaining output row subtracts time in DOS writes from artifact
+output. An empty observer pair repeated once per write took 0.072 seconds.
+Nested assembly counters also include a small compatibility module in
+the Motorola case. The detailed diagnostic counted 4,508 writes of
+147,704,096 bytes in total, 0.004 seconds collecting relocations and
+0.001 seconds closing the output. The same probe measured just 0.070
+seconds for the 37 writes of the final A6000 self-build executable.
+
+### Larger writes with spare Fast RAM
+
+[The output owner](../../native/motorola68000/amigaos/assembler/output/artifact_backing.i)
+tries 128 KiB for consecutive output plus 4 KiB scratch after allowing
+for the payload and 8 MiB reserve. Only the write batch grows. The
+storage pages stay at 32 KiB. Smaller allocations and the 4 KiB disk
+path remain available. FS-UAE counters showed 4,508 to 1,127 DOS writes
+at 520 MiB and 36,322 both times at 8 MiB. The
+[boundary tests](../../crates/opforge-asm/src/tests/native_hunk_unit.rs)
+cover a full final batch and a final longword after nine batches.
+
+Clean release measurements in seconds, one sample per cell. The A6000
+time excludes subsequent hashing. The board used the same fixed 240-object
+self-build sources. FS-UAE assembled each revision's own source. Cold
+builds rebuilt all objects and emulator warm builds reused all 240.
+The games used 330 assets and matched Rust by BLAKE2s on hardware
+and direct comparison in FS-UAE. Self-builds matched their respective
+Rust executables byte for byte.
+
+| Machine | Build | Motorola | Converted | Cold self | Warm self |
+|---|---|---:|---:|---:|---:|
+| A6000 | Baseline | 75.84 | 54.66 | 278.08 | — |
+| A6000 | `a065422b` | 74.92 | 53.84 | 278.50 | — |
+| FS-UAE 520 MiB | Baseline | 30.96 | 14.44 | 191 | 8 |
+| FS-UAE 520 MiB | `a065422b` | 31.02 | 14.76 | 186 | 8 |
+| FS-UAE 8 MiB | Baseline | 33.60 | 16.14 | 206 | 11 |
+| FS-UAE 8 MiB | `a065422b` | 33.26 | 16.10 | 217 | 11 |
+
+On hardware `Linked` went from 33.08 to 32.36 seconds in Motorola
+mode and from 27.74 to 27.04 after conversion. The two samples agree
+on a modest saving. Self-build output is too small to expect the
+same benefit. Emulator timings depend on host load. In reverse
+order at 8 MiB the candidate took 217 seconds cold and the baseline
+216 seconds. Both warm builds took 11 seconds. The initial 11-second
+cold difference did not repeat.
+
+The largest remaining CPU difference is layout convergence. A useful
+next measurement would count which changed symbol values actually affect
+a width, a conditional or section geometry on each retry. Retain the
+existing convergence checks until all dependencies are accounted for.
+The common output path has about one second outside DOS writes. Any
+larger gain there would need faster I/O or overlap with assembly.

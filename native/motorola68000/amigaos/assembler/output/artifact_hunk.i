@@ -87,7 +87,13 @@ packedNext	.block
 	movea.l State.TextBuffer+memory.Block.Pointer(a6), a2
 	adda.l #STREAM_BYTES, a2
 	movea.l a2, a1
-	move.l #pages.PAGE_BYTES, d5
+	; D2 is the aligned batch size, D5 the space left in this batch.
+	move.l #pages.PAGE_BYTES, d2
+	cmpi.l #PACKED_BYTES+STREAM_BYTES, State.TextBuffer+memory.Block.Capacity(a6)
+	blo.w batch
+	move.l #PACKED_BYTES, d2
+batch
+	move.l d2, d5
 	move.l State.PendingBytes(a6), d1
 	beq.w next
 	movea.l State.PendingData(a6), a3
@@ -110,7 +116,7 @@ generate
 	cmpi.l #hunk_stream.END, d0
 	bne.w done
 	; The provider allows repeated END. Return the tail exactly once.
-	cmpi.l #pages.PAGE_BYTES, d5
+	cmp.l d2, d5
 	beq.w done
 	bra.w emit
 item
@@ -138,7 +144,7 @@ copy
 emit
 	move.l d1, State.PendingBytes(a6)
 	movea.l a2, a0
-	move.l #pages.PAGE_BYTES, d1
+	move.l d2, d1
 	sub.l d5, d1
 	moveq #hunk_stream.ITEM, d0
 done

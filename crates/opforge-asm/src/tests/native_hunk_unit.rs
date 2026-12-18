@@ -719,7 +719,7 @@ fn boundary_hunk(name: &str, bytes: usize) -> Case {
     case
 }
 
-fn disk_hunks() -> [Case; 4] {
+fn disk_hunks() -> [Case; 6] {
     // The small tail is emitted before gfx reopens. Its file offset is
     // above the entire 8 MiB guest memory budget, so pass two must seek back across resident-page eviction.
     let source = r#".syntax mot
@@ -774,6 +774,9 @@ payload: incbin "large.bin"
         split,
         boundary_hunk("whole-pages", 33 * 32768 - 36),
         boundary_hunk("final-long", 33 * 32768 - 35),
+        // The large Fast RAM buffer packs four storage pages per DOS write.
+        boundary_hunk("whole-batches", 9 * 131072 - 36),
+        boundary_hunk("batch-tail", 9 * 131072 - 35),
     ]
 }
 

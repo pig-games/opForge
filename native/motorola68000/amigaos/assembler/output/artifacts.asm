@@ -107,6 +107,7 @@ WriteBytes	.long ?
 	.endstruct
 STATE_BYTES = State.WriteBytes+4
 STREAM_BYTES = 4096
+PACKED_BYTES = 4*pages.PAGE_BYTES
 OK = 0
 INVALID = 1
 MISSING_RECORD_OUTPUT = 2

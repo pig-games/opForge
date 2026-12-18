@@ -814,6 +814,22 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
     crossing.expected = Some(bytes);
     list.push((crossing, PRESET));
 
+    // Shrinking the last branch brings the middle one into short range.
+    // Only then does the first span fit. A fixed limit of two retries
+    // would reach strict emission before the first width has settled.
+    let mut nested = case(
+        "overlapping-forward-spans",
+        "68080",
+        " .fill byte,256,0\n beq.auto left\n beq.auto middle\n .fill byte,252,0\nleft: beq.auto right\nmiddle: nop\nright: rts",
+        None,
+    );
+    let mut bytes = vec![0; 256];
+    bytes.extend([0x67, 0x7f, 0x67, 0x7f]);
+    bytes.resize(512, 0);
+    bytes.extend([0x67, 0x02, 0x4e, 0x71, 0x4e, 0x75]);
+    nested.expected = Some(bytes);
+    list.push((nested, PRESET));
+
     // The same prepared branch has different widths at its two PCs. The
     // register-only neighbor can reuse its size without freezing the branch.
     let mut repeated = case(

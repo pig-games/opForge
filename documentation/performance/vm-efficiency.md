@@ -1673,3 +1673,102 @@ compact source bundle at both memory sizes. Each cold run rebuilt all
 240 objects, each warm run reused all 240, and both outputs matched the
 corresponding Rust image. Hardware used a fixed source bundle and its
 own Rust reference, so only compare self-builds within a host.
+
+## Statement matching and expansion, 18 December 2026
+
+At `554eda9c`, most statement matching work in ApolloInvaders happened
+before overload selection. The converted game and both full self-build
+source bundles skipped full invocation preparation altogether.
+
+| Clean release, guest seconds | Motorola | Converted | Cold self-build | Warm reuse |
+|---|---:|---:|---:|---:|
+| A6000 | 76.54 | 54.60 | 279.24 | — |
+| FS-UAE 520 MiB | 32.00 | 14.70 | 192 | 8 |
+| FS-UAE 8 MiB | 34.36 | 16.30 | 218 | 11 |
+
+AmigaCtl build 8 ran the fixed self-current job on the A6000. FS-UAE
+used a compact export of the current revision. Each cold run rebuilt all
+240 objects, each warm check reused all 240, and each executable matched
+its own Rust reference. Both game sources matched the 147,704,096-byte
+reference with 330 assets. Clean times exclude verification and transfer.
+
+### Finding a statement
+
+A private build used the bounded hotspot observer at period one. These
+are inclusive E-clock windows on the A6000 for the Motorola game.
+Rows overlap and include timing overhead. With instrumentation the game
+took 93.40 seconds, the converted build 58.98 and self-build 344.70.
+Use the windows to locate work, not to predict seconds saved.
+
+| Operation | Calls | Seconds |
+|---|---:|---:|
+| Prepare token views | 17,607 | 2.568 |
+| Prepare and route calls | 17,607 | 7.729 |
+| Look up a possible head | 10,206 | 5.389 |
+| Scan definitions on an uncached route | 535 | 5.141 |
+| Enumerate visible names across routing and selection | 66,811 | 2.389 |
+| Select an overload | 1,904 | 0.864 |
+| Pack arguments | 1,556 | 0.349 |
+| Queue a statement body | 1,556 | 0.262 |
+
+All game call counts agreed across hardware and both emulator profiles.
+A second emulator pass counted outcomes at the same boundaries. Of
+17,607 preparations, 7,401 yielded no syntactically eligible head. The
+[route cache](../../native/motorola68000/amigaos/assembler/language/statement_call_index.i)
+served 9,671 of the remaining 10,206 lookups (94.8%), including 7,804
+negative hits. There were 478 insertions, 352 of them replacements, and
+57 uncached bypasses. Only 37 of the 535 scans led to overload selection
+(1,904 selections minus 1,867 positive hits). The other 498 found no
+visible prefix. A replacement alone does not prove a later miss.
+
+The [visibility iterator](../../native/motorola68000/amigaos/assembler/language/template_exposure.i)
+published 35,248 names and returned exhaustion 31,563 times. An exhaustion
+can also mean a definition has no visible spelling. It is unsafe to
+treat every such return as a redundant call.
+
+### Following generated instructions
+
+In the second pass at 520 MiB, processing the 4,366 generated records
+took 6.969 of the 8.605 seconds inside `expandRecord`. At 8 MiB the
+corresponding times were 6.773 of 8.382 seconds. These windows include
+ordinary templates as well as statement bodies. The 3,321 lexical
+reconstructions took 1.034 seconds at 520 MiB, including 0.363 in
+tokenization and 0.572 in writing the resulting record. Treat those
+as separate windows. Generated records can trigger further expansion.
+
+A third emulator pass separated the two entry paths into the shared
+record processor. At 520 MiB the Motorola source entered it 14,312 times
+directly and 4,366 times through expansion. The converted source entered
+it 15,316 times directly. Across both paths, instruction binding took
+2.949 seconds for Motorola and 1.841 for converted. Those times include
+scope processing at 1.984 and 0.923 seconds respectively. Operand binding
+alone differed little, at 0.489 and 0.475 seconds.
+
+On the A6000 the self-build checked 182,304 lines for statement
+definitions. The emulator checked 182,944 in the newer source bundle.
+Neither entered argument preparation or selection. The converted game
+also made zero full preparations. Optimizing selection alone therefore
+has little reach outside the Motorola game in this set of measurements.
+
+### Next experiments
+
+1. Check reuse of the directive role just classified by
+   [classifyOccurrence](../../native/motorola68000/amigaos/assembler/prepare/frontend_occurrences.i)
+   in [configureOutputLexical](../../native/motorola68000/amigaos/assembler/prepare/frontend.asm).
+   On the active binding path with occurrences enabled the two read
+   the same record and scope. Keep the existing lookup when no fresh
+   classification exists. Verify lexical blocks, inactive branches,
+   metadata authority, labels and output declarations. No cross-line
+   cache is necessary.
+2. Count repeat misses by visibility context before changing the route
+   table. Compare replacement policies at the same memory footprint.
+   Preserve full key comparisons, private ownership, aliases, label
+   handling and exact work-budget charges. Test collision chains and
+   declarations following a cached miss.
+3. For the 7,401 calls without a head, measure which cases the shared
+   grammar can reject before constructing all the argument views.
+   Keep invalid-token and work-budget errors observable. A package
+   mnemonic alone cannot rule out a user statement.
+
+No runtime changes or observers shipped in this investigation. The 8 MiB
+fallback and the compatibility definitions remained unchanged.

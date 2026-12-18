@@ -6861,7 +6861,10 @@ admitHead
 	jsr imports.admitWildcardHead
 	bne.w bad
 templateHead
+	; Admission may load a provider. Only a dot head that actually matched
+	; a package entry needs to ask whether a template shadows that entry.
 	movem.l d1-d2/a3, -(sp)
+	moveq #0, d0
 	bsr.w templateIdentity
 	movem.l (sp)+, d1-d2/a3
 headAdmitted
@@ -7082,6 +7085,7 @@ packageBound
 	beq.w fixedPackageName
 probeTemplateIdentity
 	movem.l d1-d2/a3, -(sp)
+	moveq #1, d0
 	bsr.w templateIdentity
 	tst.l d0
 	bne.w noTemplateIdentity
@@ -7172,6 +7176,10 @@ sourceBound
 	bne.w sourceDone
 	tst.l d5
 	bne.w sourceDone
+	; bind and bindOrigin already classified the original spelling. Only
+	; explicit qualification can give captureBinding a value prefix.
+	tst.l d2
+	beq.w sourceDone
 	tst.w layout.State.PreviewBinding(a1)
 	bne.w sourceDone
 	move.l d2, -(sp)
@@ -7216,10 +7224,11 @@ done
 	tst.l d0
 	rts
 	.bend  ; bindTextName
-; Probe only a declared template; a failed probe retains the package identity.
-; A2/D6=lexeme,A6=session scratch. D0=status,D1/D2=source ID/qualifier.
+; A2/D6=lexeme,A6=session scratch. D0=0 admits the head only (outputs
+; unused), D0=1 also probes shadowing and returns status and D1/D2=id/qualifier.
 templateIdentity	.block
 	movem.l d3-d7/a0-a6, -(sp)
+	move.l d0, d3
 	suba.w #12, sp
 	movea.l a2, a0
 	move.l d6, d0
@@ -7231,10 +7240,6 @@ templateIdentity	.block
 	move.l d7, layout.State.FirstBound(a1)
 	tst.l d0
 	bne.w bad
-	move.b #8, (sp)
-	move.b #1, 1(sp)
-	clr.w 2(sp)
-	move.b #7, 4(sp)
 	clr.b 5(sp)
 	move.w d1, 6(sp)
 	move.b d2, 8(sp)
@@ -7269,6 +7274,12 @@ resolve
 	tst.w SCOPE_STATE+layout.State.DependencyFailed(a6)
 	bne.w bad
 knownTemplateIdentity
+	tst.l d3
+	beq.w done
+	move.b #8, (sp)
+	move.b #1, 1(sp)
+	clr.w 2(sp)
+	move.b #7, 4(sp)
 	movea.l sp, a0
 	lea SCOPE_STATE(a6), a1
 	movea.l a6, a2

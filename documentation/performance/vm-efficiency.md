@@ -1750,25 +1750,88 @@ Neither entered argument preparation or selection. The converted game
 also made zero full preparations. Optimizing selection alone therefore
 has little reach outside the Motorola game in this set of measurements.
 
-### Next experiments
+### Directive and statement trials, 18 December 2026
 
-1. Check reuse of the directive role just classified by
-   [classifyOccurrence](../../native/motorola68000/amigaos/assembler/prepare/frontend_occurrences.i)
-   in [configureOutputLexical](../../native/motorola68000/amigaos/assembler/prepare/frontend.asm).
-   On the active binding path with occurrences enabled the two read
-   the same record and scope. Keep the existing lookup when no fresh
-   classification exists. Verify lexical blocks, inactive branches,
-   metadata authority, labels and output declarations. No cross-line
-   cache is necessary.
-2. Count repeat misses by visibility context before changing the route
-   table. Compare replacement policies at the same memory footprint.
-   Preserve full key comparisons, private ownership, aliases, label
-   handling and exact work-budget charges. Test collision chains and
-   declarations following a cached miss.
-3. For the 7,401 calls without a head, measure which cases the shared
-   grammar can reject before constructing all the argument views.
-   Keep invalid-token and work-budget errors observable. A package
-   mnemonic alone cannot rule out a user statement.
+Each row adds one change to the preceding build. Times are seconds.
+The A6000 columns use the assembler's own completion time, excluding
+verification and transfer. The self-build used AmigaCtl build 8's
+fixed source bundle and rebuilt 240 distinct objects each time.
 
-No runtime changes or observers shipped in this investigation. The 8 MiB
-fallback and the compatibility definitions remained unchanged.
+| Build | Motorola preparation | Motorola total | Converted total | A6000 self-build |
+|---|---:|---:|---:|---:|
+| Control `20ee642e` | 36.18 | 76.72 | 54.60 | 279.42 |
+| Reuse directive role `b3b55f84` | 35.88 | 76.44 | 54.64 | 279.04 |
+| Second-chance replacement `8556c3af` | 35.82 | 76.38 | 54.66 | 278.44 |
+| Skip routing after validation `9d7d6eb0` | 35.58 | 76.10 | 54.34 | 277.82 |
+| Skip empty requests `ae947bcf` | 35.40 | 75.92 | 54.42 | 278.18 |
+
+The Motorola game saved 0.80 seconds in this comparison. Preparation
+accounted for 0.78 seconds. Linking moved from 33.12 to 33.10 seconds.
+These are single runs in a fixed order. The converted game and self-build
+did not enter full statement matching in the preceding profile. Small
+changes in those timings cannot establish an effect from cache replacement
+or routing. The final self-build was 0.36 seconds slower than the previous
+row.
+
+#### What changed
+
+- [Occurrence handling](../../native/motorola68000/amigaos/assembler/prepare/frontend_occurrences.i)
+  returns the classified role to the
+  [frontend](../../native/motorola68000/amigaos/assembler/prepare/frontend.asm).
+  Output configuration can reuse it while the record and scope are unchanged.
+  Zero means ordinary. A missing classification still requires a lookup.
+  Placement preview already knows the role. Metadata authority and lexical
+  borrowing still run at the original boundary.
+- The [route table](../../native/motorola68000/amigaos/assembler/language/statement_call_index.i)
+  still has 32 sets of four entries. One byte of the existing counter word
+  holds use bits and the other advances the cursor. A complete key hit
+  with sufficient budget marks its way. Replacement clears and skips
+  each marked way once. An insertion alone earns no protection.
+- [Statement execution](../../native/motorola68000/amigaos/assembler/language/statement_execution.asm)
+  checks the complete prepared line before skipping routing when the first
+  token is neither a name nor a register. The validated package pays one
+  step per type row during routing. A token count plus the packed literal
+  byte count bounds the remaining validation cost. If the bound cannot
+  exclude exhaustion, execution takes the full path.
+- [Invocation setup](../../native/motorola68000/amigaos/assembler/language/statement_frontend.i)
+  returns immediately for a writer line with zero tokens. It leaves
+  definition and body capture to their existing handlers. Label rules
+  remain with the package policy.
+
+Separate FS-UAE counter runs at both memory sizes gave identical counts
+for the Motorola game. Second chances raised positive hits from 1,867
+to 1,871 and negative hits from 7,804 to 7,834. The full visibility key
+still includes the definition and import counts, module, owner, base,
+policy and exact head. Replacements dropped from 352 to 318, full scans
+from 535 to 501 and exposure calls from 66,811 to 62,478. The 57 bypasses
+remained. This is a work reduction at fixed capacity. The 0.06-second
+hardware difference alone is inconclusive.
+
+Of 7,401 calls without a usable head, 3,981 had no tokens and 2,203
+started with a non-name token. The remaining 1,217 involved labels.
+The final build prepared 13,626 lines and routed 11,423, down from
+17,607 each. All trials reached the same 10,206 head lookups and 1,904
+selections. The converted game made zero full preparations throughout.
+
+#### Emulator checks
+
+Each cell gives the Motorola game, converted game, cold self-build and
+warm self-build in seconds. Some runs overlapped host compilation.
+Use these results primarily to check correctness and memory limits.
+
+| Build | FS-UAE 520 MiB | FS-UAE 8 MiB |
+|---|---|---|
+| Control | 32.30 / 15.04 / 197 / 8 | 34.42 / 16.22 / 223 / 11 |
+| Reuse directive role | 30.34 / 14.64 / 185 / 8 | 32.48 / 15.84 / 215 / 11 |
+| Second-chance replacement | 30.10 / 14.50 / 184 / 8 | 32.56 / 15.70 / 216 / 11 |
+| Skip routing after validation | 30.36 / 14.32 / 183 / 7 | 31.88 / 15.58 / 215 / 11 |
+| Skip empty requests | 30.02 / 14.72 / 184 / 7 | 32.04 / 15.62 / 214 / 11 |
+
+All game builds used 330 assets and matched the 147,704,096-byte
+Desktop reference by BLAKE2s on hardware and byte comparison in FS-UAE.
+Each emulator revision assembled its own compact sources at both memory
+sizes. Cold runs rebuilt all 240 objects and warm runs reused all 240.
+Both results matched the corresponding Rust executable exactly. Tests
+in [native_statement_calls.rs](../../crates/opforge-asm/src/tests/native_statement_calls.rs)
+exercise collisions after all ways have been reused, labels after
+directives and a failing directive following a valid call.

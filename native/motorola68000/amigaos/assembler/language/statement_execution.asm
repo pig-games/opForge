@@ -155,6 +155,22 @@ run	.block
 	.ASSEMBLY_FAILURE_STAGE FailureStep, #STEP_FACETS
 	jsr session.prepare
 	bne.w failed
+	; Only names and registers can start a head or its optional label.
+	; The package is validated and prepare checked every facet, including
+	; the tail. For an absent head there is no later budget consumer.
+	move.l Local.Source+session.Snapshot.Count(a6), d0
+	beq.w ordinary
+	movea.l Local.Source+session.Snapshot.Views(a6), a0
+	cmpi.b #abi.K_REGISTER, (a0)  ; TokenView.Kind
+	bls.w routeRequest
+	; The route charges one tick per policy row, token and UTF-8 scalar.
+	; Packed literal bytes bound the scalar count. Keep the full request
+	; if this bound cannot rule out a budget failure.
+	add.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
+	bcs.w routeRequest
+	cmpi.l #STEP_BUDGET-abi.POLICY_TYPE_COUNT, d0
+	bls.w ordinary
+routeRequest
 	; Retain head/key scratch across tail facet reuse in this existing arena.
 	move.l Local.Source+session.Snapshot.ArenaBytes(a6), d0
 	addi.l #WORK_BYTES+templates.TEXT_LIMIT, d0

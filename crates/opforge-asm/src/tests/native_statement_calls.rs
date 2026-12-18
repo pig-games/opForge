@@ -16,6 +16,11 @@ const CASES: &[(&str, &str, &[u8])] = &[
     ("statement-numeric-suffix", ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD7\n", &[7]),
     ("statement-macro-coexist", ".statement LOAD byte:x\n.byte 1\n.endstatement\nLOAD .macro x\n.byte 2\n.endmacro\n LOAD 7\n.LOAD 8\n", &[1,2]),
     (
+        "statement-no-head-then-label",
+        ".statement CELL byte:x\n.byte .x\n.endstatement\n\n; comment\n CELL 1\n.byte 2,3\nhere:\n.if 0\n CELL 99\n.endif\nentry CELL 4\n.word here,entry\n",
+        &[1, 2, 3, 4, 0, 3, 0, 3],
+    ),
+    (
         "statement-repeat-label",
         ".statement LOAD byte:x\n.byte .x\n.endstatement\n LOAD 4\nentry LOAD 9\n.word entry\n",
         &[4, 9, 0, 1],
@@ -44,8 +49,8 @@ const CASES: &[(&str, &str, &[u8])] = &[
 .statement KEY18 byte:x\n.byte 1,.x\n.endstatement\n\
 .statement KEY28 byte:x\n.byte 2,.x\n.endstatement\n\
 .statement KEY38 byte:x\n.byte 3,.x\n.endstatement\n\
-.statement KEY48 byte:x\n.byte 4,.x\n.endstatement\n KEY08 5\n KEY18 6\n KEY28 7\n KEY08 \"text\"\n KEY38 9\n KEY48 10\n KEY08 11\n KEY18 12\n",
-        &[5, 1, 6, 2, 7, 8, 3, 9, 4, 10, 11, 1, 12],
+.statement KEY48 byte:x\n.byte 4,.x\n.endstatement\n KEY08 5\n KEY18 6\n KEY28 7\n KEY08 \"text\"\n KEY38 9\n KEY18 2\n KEY28 3\n KEY38 4\n KEY48 10\n KEY08 11\n KEY18 12\n",
+        &[5, 1, 6, 2, 7, 8, 3, 9, 1, 2, 2, 3, 3, 4, 4, 10, 11, 1, 12],
     ),
     (
         "statement-add-overload",
@@ -89,6 +94,11 @@ const EXPANDED_CASES: &[(&str, &str, &[u8])] = &[
 // Complete same-source graphs exercise source acquisition and .use processing,
 // beyond the direct statement exposure metadata controls. None means rejection.
 const GRAPH_CASES: &[(&str, &str, Option<&[u8]>)] = &[
+    (
+        "statement-bad-directive-after-call",
+        ".statement CELL byte:x\n.byte .x\n.endstatement\n CELL 1\n.byte 2,missing\n",
+        None,
+    ),
     (
         "statement-miss-invalid-operands",
         ".statement CELL byte:x\n.byte .x\n.endstatement\n MOVEQ #1,D0\n MOVEQ #2,D1\n MOVEQ #3,A0\n",

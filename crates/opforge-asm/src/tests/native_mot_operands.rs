@@ -830,6 +830,18 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
     repeated.expected = Some(bytes);
     list.push((repeated, PRESET));
 
+    // A forward branch starts width tracking before the first loop iteration.
+    // Reusing an extent must never reuse the previous iteration's immediate.
+    list.push((
+        case(
+            "discovery-mutable-immediate",
+            "68080",
+            " beq.auto done\n .for counter in {$1001,$1002}\n move.l #counter,d0\n .endfor\ndone: rts",
+            Some("67 0c 20 3c 00 00 10 01 20 3c 00 00 10 02 4e 75"),
+        ),
+        PRESET,
+    ));
+
     // Re-enter one prepared instruction with a different value in the same cell.
     list.push((
         case(

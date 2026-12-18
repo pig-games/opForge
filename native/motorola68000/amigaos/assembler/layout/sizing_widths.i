@@ -9,18 +9,22 @@ Width	.word ?  ; zero is empty
 WIDTH_SLOT_BYTES = WidthSlot.Width+2
 WIDTH_SLOTS = 32768
 
-; A5=frame, A6=context, after scalar restore. Keep all registers. Only
-; provision on the first replay. Allocation failure or a package switch
-; disables reuse for the remaining rounds.
+; Start when discovery requests a width retry, or at the first retry
+; for other causes. Never retain across a package change. Keep all registers,
+; including the current encoding result and payload borrows.
 beginSizingWidths	.block
-	cmpi.w #1, SizingRounds
+	tst.l SizingWidths+memory.Block.Pointer
 	bne.w done
+	cmpi.w #1, SizingRounds
+	bhi.w done
 	tst.w Session+session.State.Growing
 	bne.w done
-	tst.l Frame.Acquisition(a5)
-	bne.w done
 	movem.l d0-d1/a0, -(sp)
-	movea.l pkg.Context.Package(a6), a0
+	movea.l Session+session.State.Frame, a0
+	tst.l Frame.Acquisition(a0)
+	bne.w skip
+	movea.l Frame.Context(a0), a0
+	movea.l pkg.Context.Package(a0), a0
 	move.l pkg.Header.StatePlan(a0), d0
 	beq.w admit
 	tst.w state.Header.Actions(a0, d0.l)
@@ -48,7 +52,6 @@ releaseSizingWidths	.block
 ; As encoding.encode, but D0=-1 with D1=proven extent on a sizing hit.
 ; No borrowed result exists on a hit. Misses retain the normal return ABI.
 sizingInstruction	.block
-	.MEMORY_COUNTER_INC WidthQueries
 	movem.l d3-d5/a3, -(sp)
 	move.l a0, d3
 	sub.l Session+session.State.Base, d3
@@ -60,6 +63,10 @@ sizingInstruction	.block
 	mulu.w #WIDTH_SLOT_BYTES, d5
 	movea.l SizingWidths+memory.Block.Pointer, a3
 	adda.l d5, a3
+	; Discovery must still observe every invocation, even inside loops.
+	tst.w SizingReplay
+	beq.w miss
+	.MEMORY_COUNTER_INC WidthQueries
 	cmp.l WidthSlot.Offset(a3), d3
 	bne.w miss
 	; Prepared operand size is byte bounded. Compare the entire subview.

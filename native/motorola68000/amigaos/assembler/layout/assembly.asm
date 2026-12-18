@@ -2193,7 +2193,12 @@ instructionObserved
 	beq.w instructionRelocs
 	tst.w SizingReplay
 	bne.w instructionRelocs
+	tst.w BranchChanged
+	bne.w instructionRelocs
 	move.w #1, BranchChanged
+	; A width observation has committed us to a retry. Seed from the
+	; remaining frozen instructions without skipping discovery work.
+	bsr.w beginSizingWidths
 instructionRelocs
 	move.w encoding.Result.Unresolved(a0), d7
 	movea.l a1, a5

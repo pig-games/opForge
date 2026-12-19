@@ -157,7 +157,7 @@ Detailed documentation:
 - [Assembler VM Path Guide](documentation/opforge-assembler-vm-path-guide-v0_1.md): contributor-facing walkthrough of the assembler VM path from source file through tokenization, parsing, expression handling, encoding, and artifact emission
 - [`examples/`](examples): sample assembler programs and reference fixtures
 
-The current development version is `1.0.0-beta.1` for both Rust and Native.
+See the [v1.0.0-beta.1 release notes](RELEASE_NOTES_v1.0.0-beta.1.md) for changes in both editions.
 The published `libopforge` and `opforge-ffi` host APIs remain public previews
 during the beta.
 
@@ -176,8 +176,11 @@ cargo install --path crates/opforge-cli --bin opforge
 
 For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
 with LhA and double-click **Install-opForge** in the extracted drawer.
-Choose an install drawer for opForge and its CPU support files. The
-installer places the matching runtime library in `LIBS:`.
+Choose an install drawer for opForge, its CPU support files and
+`support/compat/mot.i`. The installer places the matching runtime library
+in `LIBS:`. Keep these files together when upgrading. The
+[installed Motorola example](documentation/motorola-source-migration.md#amigaos-follow-up)
+uses `-M` to select the installed module directory.
 Open `documentation/opForge.guide` in MultiView to browse the reference
 manual by directive, CLI option or CPU family.
 

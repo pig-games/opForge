@@ -20,14 +20,12 @@ It extracts the LHA into a fresh
 directory and compares every file with the staged drawer before writing
 `dist/opforge-local-amigaos-m68k.lha` and `dist/SHA256SUMS-amigaos-m68k.txt`.
 
-The target needs Rust, Cargo, Python 3, `bsdtar`, `diff` and either `jlha` or
-Java. On macOS, `brew install openjdk` supplies Java if needed. Without
-`jlha`, the first build uses `curl` to fetch two Ubuntu jLHA packages into
-`build/jlha/`. It verifies their pinned SHA-256 digests on every use and
-runs the JARs without installing them. On Ubuntu, install `jlha-utils` and
-`libarchive-tools` to use the same tools as release CI.
+The target needs Rust, Cargo, Python 3, `bsdtar`, `diff` and the pinned native
+LHa for UNIX writer. Follow the [native writer installation recipe](../documentation/native-lha-packaging.md)
+for local and hosted builds. Packaging verifies the writer version and fails
+if it is missing or unsupported; there is no Java fallback.
 
-To label the archive and drawer, use `make build-amigaos-package AMIGAOS_REF=test`.
+To label the archive, use `make build-amigaos-package AMIGAOS_REF=test`.
 Each build replaces the checksum file for the latest archive. On the Mac,
 verify it with `(cd dist && shasum -a 256 -c SHA256SUMS-amigaos-m68k.txt)`.
 
@@ -53,6 +51,8 @@ self-contained executable.
 
 Local builds and the GitHub Release Binaries workflow both produce
 `opforge-<ref>-amigaos-m68k.lha`.
+On filesystems limited to 30 characters, shorten the downloaded filename
+to `opforge.lha` after verification. The inner drawer already fits.
 Extract it with `LhA x opforge-<ref>-amigaos-m68k.lha` using the actual archive
 filename. Open the extracted drawer in Workbench and double-click
 **Install-opForge**. Choose a destination drawer for `opforge`, its

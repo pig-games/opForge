@@ -27,6 +27,13 @@ class AmigaPackageTests(unittest.TestCase):
         (self.native / "manifest.json").write_text(json.dumps(self.manifest))
         package.stage(self.native, self.drawer)
 
+    def test_classic_drawer_length(self):
+        for ref in ("local", "v1.0.0-beta.1", "x" * 50):
+            name = package.drawer_name(f"opforge-{ref}-amigaos-m68k")
+            self.assertLessEqual(len(name.encode()), 30)
+        self.assertEqual(package.drawer_name("opforge-v1.0.0-beta.1-amigaos-m68k"),
+                         "opforge-v1.0.0-beta.1")
+
     def test_drawer_contains_only_deployable_files(self):
         (self.native / "main.asm").write_text("source")
         (self.native / "cpu-support/a/obsolete.opn").write_bytes(b"old")
@@ -36,6 +43,7 @@ class AmigaPackageTests(unittest.TestCase):
             {
                 "opforge", "libs/opforge.library", "manifest.json", *self.target.values(),
                 "Install-opForge", "Install-opForge.info", "README.md", "LICENSE",
+                "RELEASE_NOTES_v1.0.0-beta.1.md", "documentation/native-lha-packaging.md",
                 "documentation/opForge-reference-manual.md",
                 "documentation/opForge-reference-manual.pdf",
                 "documentation/opForge.guide", "documentation/opForge.guide.info",
@@ -82,9 +90,14 @@ class AmigaPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid CPU support path"):
             self.stage()
 
-    def test_rejects_corrupt_cached_archiver(self):
-        with patch.object(Path, "is_file", return_value=True), patch.object(
-            Path, "read_bytes", return_value=b"corrupt"
+    def test_requires_native_writer_without_fallback(self):
+        with patch.object(package.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Native lha is required"):
+                package.archiver()
+
+    def test_rejects_wrong_writer(self):
+        with patch.object(package.shutil, "which", return_value="/bin/lha"), patch.object(
+            package.subprocess, "run", return_value=type("Result", (), {"stdout": "JLHA", "stderr": ""})()
         ):
-            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                package.verified_package("test.deb", "0" * 64)
+            with self.assertRaisesRegex(ValueError, "Unsupported lha writer"):
+                package.archiver()

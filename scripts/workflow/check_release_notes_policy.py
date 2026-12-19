@@ -10,7 +10,12 @@ import sys
 from pathlib import Path
 
 
-RELEASE_NOTES_RE = re.compile(r"^RELEASE_NOTES_v(?P<version>\d+\.\d+\.\d+)\.md$")
+RELEASE_NOTES_RE = re.compile(
+    r"^RELEASE_NOTES_v(?P<version>\d+\.\d+\.\d+"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\.md$"
+)
+
 
 def run_git(root: Path, args: list[str]) -> list[str]:
     result = subprocess.run(

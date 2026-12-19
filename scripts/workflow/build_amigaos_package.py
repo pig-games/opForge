@@ -16,6 +16,8 @@ DIST = Path("dist")
 MOTOROLA_MODULE = "support/compat/mot.i"
 DOCUMENTS = (
     "README.md",
+    "RELEASE_NOTES_v1.0.0-beta.1.md",
+    "documentation/native-lha-packaging.md",
     "LICENSE",
     "documentation/opForge-reference-manual.md",
     "documentation/opForge-reference-manual.pdf",
@@ -24,54 +26,17 @@ DOCUMENTS = (
     "documentation/opForge.guide.info",
 )
 
-# Use the same Java archiver as release CI without installing Debian packages.
-JLHA_PACKAGES = {
-    "j/jlha-utils/jlha-utils_0.1.6-5_all.deb":
-        "3bc357184c36a7f44de27b55f842c4b6bbbf2f1384ac238e58a9349bbe630f71",
-    "libj/libjlha-java/libjlha-java_0.0.20050504-10.1_all.deb":
-        "bdc906fba0f516b997f7de3e83ec99b6e6a6b0f4b28980db3ec07d0f6271821e",
-}
-
-
-def verified_package(package, digest):
-    path = Path("build/jlha") / Path(package).name
-    cached = path.is_file()
-    if cached:
-        data = path.read_bytes()
-    else:
-        print(f"Downloading {path.name}", flush=True)
-        url = f"https://archive.ubuntu.com/ubuntu/pool/universe/{package}"
-        data = subprocess.check_output(["curl", "-fsSL", url])
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"SHA-256 mismatch for {path}")
-    if not cached:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    return data
-
-
-def archiver(work):
-    if shutil.which("jlha"):
-        return ["jlha"]
-
-    java = shutil.which("java")
-    if sys.platform == "darwin" and java == "/usr/bin/java" and shutil.which("brew"):
-        # The macOS Java launcher may be a stub even with Homebrew OpenJDK.
-        prefix = subprocess.check_output(["brew", "--prefix"], text=True).strip()
-        openjdk = Path(prefix) / "opt/openjdk/bin/java"
-        if openjdk.is_file():
-            java = str(openjdk)
-    if not java or subprocess.run([java, "-version"], capture_output=True).returncode:
-        raise SystemExit("Install jlha or a Java runtime (brew install openjdk on macOS).")
-
-    for package, digest in JLHA_PACKAGES.items():
-        data = verified_package(package, digest)
-        payload = subprocess.check_output(["bsdtar", "-xOf", "-", "data.tar.*"], input=data)
-        subprocess.run(
-            ["bsdtar", "-xf", "-", "-C", work, "./usr/share/java"],
-            input=payload, check=True,
-        )
-    return [java, "-cp", str(work / "usr/share/java/*"), "org.jlhafrontend.JLHAFrontEnd"]
+# Both local packaging and CI require the pinned native writer; never Java fallback.
+def archiver():
+    writer = shutil.which("lha")
+    if not writer:
+        raise ValueError("Native lha is required; see documentation/native-lha-packaging.md")
+    version = subprocess.run([writer, "--version"], capture_output=True, text=True, check=True)
+    identity = version.stdout + version.stderr
+    if "LHa for UNIX version 1.14i-ac20211125" not in identity:
+        raise ValueError(f"Unsupported lha writer: {identity.strip()}")
+    print(f"Archive writer: {writer}: {identity.strip()}", flush=True)
+    return [writer]
 
 
 def stage(native, drawer):
@@ -101,6 +66,16 @@ def stage(native, drawer):
         destination.chmod(0o755 if name == "opforge" else 0o644)
 
 
+def drawer_name(name):
+    # Classic FFS supports 30-byte components. Keep the public archive name.
+    if len(name.encode()) <= 30:
+        return name
+    short = name.removesuffix("-amigaos-m68k")
+    if len(short.encode()) <= 30:
+        return short
+    return "opforge-" + hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
 def main():
     if not shutil.which("bsdtar"):
         raise SystemExit("bsdtar is required to verify the archive (libarchive-tools on Ubuntu).")
@@ -112,7 +87,7 @@ def main():
     # A new drawer and archive prevent obsolete files surviving an incremental build.
     with tempfile.TemporaryDirectory(dir=DIST.resolve()) as tmp:
         work = Path(tmp)
-        jlha = archiver(work)
+        writer = archiver()
         native = work / "native-build"
         subprocess.run(
             ["cargo", "run", "--release", "--locked", "-p", "asm",
@@ -120,9 +95,10 @@ def main():
             check=True,
         )
         staged = work / "staged"
-        stage(native, staged / name)
+        drawer = drawer_name(name)
+        stage(native, staged / drawer)
         archive = work / f"{name}.lha"
-        subprocess.run([*jlha, "ao51", archive, name], cwd=staged, check=True)
+        subprocess.run([*writer, "ao51", archive, drawer], cwd=staged, check=True)
         print(f"Verifying {archive.name} against the staged files", flush=True)
         extracted = work / "extracted"
         extracted.mkdir()

@@ -94,3 +94,14 @@ Useful public-facing checks usually include:
 - `crates/opforge-engine/src/processing.rs` for editor-routing boundaries
 
 The high-level host boundary is described in `documentation/libopforge-developer-guide.md`.
+
+## 7. Package authoring boundaries
+
+Keep shared instruction forms in family scope, CPU additions and overrides in
+CPU overlays, and spelling-only rewrites in the family-owned dialect namespace.
+A dialect rewrites into canonical forms; it does not encode instruction bytes.
+Explicit host dialect selection takes precedence over the CPU default and then
+the family canonical dialect; a selected dialect's CPU allow-list still applies.
+Use package fixtures and parity tests for changes that affect emitted bytes.
+For the protocol details, see the [VM boundary](vm-boundary-protocol-v1.md) and
+[Ultimate64 ABI contract](vm-ultimate64-abi-contract-v1.md).

@@ -9,7 +9,7 @@
 (copyfiles
   (source @execute-dir)
   (dest install-drawer)
-  (choices "opforge" "README.md" "LICENSE")
+  (choices "opforge" "README.md" "LICENSE" "RELEASE_NOTES_v1.0.0-beta.1.md")
 )
 
 (copyfiles

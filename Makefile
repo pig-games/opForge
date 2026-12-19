@@ -217,7 +217,7 @@ reference:
 
 manual-pdf:
 	mkdir -p documentation
-	pandoc $(MANUAL_MD) --from gfm --pdf-engine=xelatex -V geometry:margin=1in -V mainfont='Arial Unicode MS' -V sansfont='Arial' -V monofont='Menlo' -o $(MANUAL_PDF)
+	pandoc $(MANUAL_MD) --from gfm --lua-filter=documentation/reference-manual-links.lua --include-in-header=documentation/reference-manual-print.tex --pdf-engine=xelatex -V geometry:margin=0.65in -V fontsize=10pt -V mainfont='Arial Unicode MS' -V sansfont='Arial' -V monofont='Menlo' -o $(MANUAL_PDF)
 
 loc:
 	python3 scripts/count_asm_lines.py native

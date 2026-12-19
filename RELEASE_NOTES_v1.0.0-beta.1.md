@@ -1,8 +1,18 @@
-# opForge unreleased changes
+# opForge v1.0.0-beta.1
 
-## Version
+This beta is for testing and migration. The host APIs remain previews.
+See the [reference manual](documentation/opForge-reference-manual.md) for
+the CLI options by edition and the [migration guide](documentation/motorola-source-migration.md)
+for worked examples and limitations.
 
-- The Rust and Native executables report `1.0.0-beta.1` with `--version`.
+## Installation and compatibility
+
+- Use the AmigaOS executable, `libs/opforge.library` and the full
+  `cpu-support/` tree from the same build. The current native capsule is
+  BS54. Replace older packages and the library together.
+- The Desktop archive contains the assembler, language server, FFI library
+  and header. The VS Code client and Python migration tool are available
+  separately in the source tree.
 - GitHub release builds package the Native AmigaOS executable with its
   `cpu-support/` tree and matching `libs/opforge.library`. Verify-only
   builds provide downloadable Actions artifacts.
@@ -15,9 +25,30 @@
   The Workbench installer asks for a destination drawer and installs the
   matching runtime library in `LIBS:`. Run `make build-amigaos-package` to
   build and verify the same installer package locally in `dist/`.
+  See the [Java-free LHa build instructions](documentation/native-lha-packaging.md).
   The installer includes the matching Motorola compatibility module in
   `support/compat` and the migration guide in `documentation/`. Use the
   installed `support/compat` directory with `-M` for Motorola source.
+
+## Source compatibility
+
+- Both editions default to opForge notation. Select `--syntax mot` for a
+  68000-family project. A file's leading `.syntax` overrides the build
+  default for that file only. An unmarked include uses the build default.
+  `OPFORGE_SYNTAX` supplies a default below the CLI setting. Use `--no-env`
+  to ignore opForge configuration variables.
+- The optional `--syntax-optimizations vasm-speed` preset selects
+  size-changing translations explicitly. Check code layout before adopting
+  it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)
+  and Python conversion tool support incremental migration.
+- [Standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
+  are available on both editions. Desktop requires a filename after
+  `--hunk-object`. AmigaOS allows an optional filename for implicit CODE.
+  For up to 32 named sections on AmigaOS, use a single source
+  `.output` with `format=hunk-object` and `sections=` instead.
+- Native builds stream large assets and Hunk output, batch writes when
+  Fast RAM permits and retain the low-memory path. Recent fixes cover
+  alignment replay, forward references and 68080 instruction sizing.
 
 ## Assembly language
 
@@ -30,8 +61,7 @@
   `CNOP`. Upgrade the tools together because older Desktop builds could
   ignore the extra operands.
 
-- Desktop writes [standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
-  via `--hunk-object FILE` or `format=hunk-object`. Use `.export` for
+- Use `.export` for
   section-relative definitions and `.extern` for absolute 32-bit references
   and checked 68000 `jsr d16(a6)` library vectors.
 - AmigaOS accepts `--syntax mot|opforge` and file-local `.syntax` headers.
@@ -120,8 +150,6 @@
   Write `name=value` in any order after any positional arguments.
 - Compile-time strings support `.split`, `.len`, byte indexing, and exact
   equality. `.text` and `.null` accept computed strings.
-- Rebuild AmigaOS CPU support packages with the assembler. The BS54 capsule
-  adds the dictionary identity for `.warning`.
 - Borrowed AmigaOS DOS helpers accept named operands such as
   `.dos.write file=d4, buffer=a0, length=d6` using the base already in `A6`.
 
@@ -170,6 +198,13 @@
   Pass `--standalone` to build a single self-contained executable. For direct
   assembly of the CLI, select the runtime engine with
   `-D OPFORGE_LINK_OPFORGE_LIBRARY`.
+
+## Known limitation
+
+- On Desktop, a 68k `jsr` through an imported private `.linklib` binding
+  can assemble even though `.long` rejects the same reference as private.
+  Use public bindings for calls across modules. This discrepancy remains
+  under review.
 
 ## AmigaOS source modules
 

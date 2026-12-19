@@ -195,7 +195,9 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends jlha-utils libarchive-tools
+          sudo apt-get install -y --no-install-recommends autoconf automake build-essential libarchive-tools
+          sh scripts/workflow/install_native_lha.sh "$RUNNER_TEMP/native-lha"
+          export PATH="$RUNNER_TEMP/native-lha/bin:$PATH"
           make build-amigaos-package
 
       - name: Include desktop release documentation
@@ -209,8 +211,10 @@ jobs:
           SAFE_TAG_NAME="${TAG_NAME//\//-}"
           PKG_DIR="dist/opforge-${SAFE_TAG_NAME}-${ARTIFACT_ID}"
           mkdir "${PKG_DIR}/documentation"
-          cp README.md LICENSE "${PKG_DIR}/"
-          for manual in opForge-reference-manual.md opForge-reference-manual.pdf; do
+          cp README.md LICENSE RELEASE_NOTES_v1.0.0-beta.1.md "${PKG_DIR}/"
+          mkdir -p "${PKG_DIR}/support/compat"
+          cp support/compat/mot.i "${PKG_DIR}/support/compat/"
+          for manual in opForge-reference-manual.md opForge-reference-manual.pdf motorola-source-migration.md native-lha-packaging.md; do
             test -s "documentation/${manual}"
             cp "documentation/${manual}" "${PKG_DIR}/documentation/"
           done

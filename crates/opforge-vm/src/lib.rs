@@ -22,8 +22,8 @@ pub mod expr_vm_compat;
 pub(crate) mod exvm_runtime;
 pub mod fixup_vm;
 pub mod hierarchy;
-pub mod intel8080_vm;
 mod input_hunk;
+pub mod intel8080_vm;
 mod link_hunk;
 pub mod listing;
 #[cfg(test)]

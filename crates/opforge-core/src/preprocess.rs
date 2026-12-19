@@ -887,7 +887,10 @@ impl Preprocessor {
                 "ENDIF" | "ENDGUARD" => {
                     assembler_conditional = self.conditional_owners.pop() == Some(false);
                     if assembler_conditional
-                        && self.runtime_blocks.last().is_some_and(|end| end == runtime_token)
+                        && self
+                            .runtime_blocks
+                            .last()
+                            .is_some_and(|end| end == runtime_token)
                     {
                         self.runtime_blocks.pop();
                     }

@@ -2013,8 +2013,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
         if let Some((operand, index_class)) =
             crate::binary_source_package::absolute_value_source(source)
         {
-            let Some(Expr::Indirect(inner, _)) = input.expr(usize::from(operand))
-            else {
+            let Some(Expr::Indirect(inner, _)) = input.expr(usize::from(operand)) else {
                 return Ok(None);
             };
             if matches!(

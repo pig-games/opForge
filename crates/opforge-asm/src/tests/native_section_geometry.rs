@@ -578,7 +578,9 @@ fn high_slot_hunk() -> (String, Vec<u8>) {
     for slot in 0..16 {
         source.push_str(&format!(".section spare{slot},kind=code\n.endsection\n"));
     }
-    let sections = (0..16).map(|part| format!("part{part}")).collect::<Vec<_>>();
+    let sections = (0..16)
+        .map(|part| format!("part{part}"))
+        .collect::<Vec<_>>();
     for (slot, name) in sections.iter().enumerate() {
         let body = match slot {
             0 => ".long endpoint".into(),
@@ -655,7 +657,9 @@ fn native_section_geometry_exact_artifacts() {
                 &image,
                 &cases,
                 3,
-                &format!("Work:entry.asm --bin Work:out.bin -M Work:library -P Work:cpu-support{suffix}"),
+                &format!(
+                    "Work:entry.asm --bin Work:out.bin -M Work:library -P Work:cpu-support{suffix}"
+                ),
                 &package_files,
             );
         }))

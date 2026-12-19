@@ -274,7 +274,9 @@ pub fn decode_branch_program(
 
 /// Read the sizing policy from a branch program whose framing is validated.
 pub fn branch_projects_provisional_target(program: &[u8]) -> bool {
-    program.get(4).is_some_and(|flags| flags & PROJECT_PROVISIONAL_FLAG != 0)
+    program
+        .get(4)
+        .is_some_and(|flags| flags & PROJECT_PROVISIONAL_FLAG != 0)
 }
 
 pub fn validate_branch_program(version: u16, bytes: &[u8]) -> Result<(), OpcpuCodecError> {

@@ -3,8 +3,8 @@
 
 //! Motorola 6809 CPU handler implementation.
 
-use crate::m6800::module::index_register_code;
 use crate::families::m6800::{FamilyOperand, IndexedAutoMode, M6800FamilyHandler, Operand};
+use crate::m6800::module::index_register_code;
 use opcore::expression::expr_span;
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 

@@ -686,7 +686,9 @@ fn structural_diagnostic(
         .operand_plan
         .strip_prefix(package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX)?
         .split_once('@')?;
-    let mut sources = sources.split(',').map(package::structural_diagnostic_source);
+    let mut sources = sources
+        .split(',')
+        .map(package::structural_diagnostic_source);
     let Some(Arity { count, matches }) = sources.next().flatten() else {
         return None;
     };
@@ -1425,7 +1427,8 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         {
             return None;
         }
-        return parse_projection(source, names).map(|source| Projection::SignedScalar(Box::new(source)));
+        return parse_projection(source, names)
+            .map(|source| Projection::SignedScalar(Box::new(source)));
     }
     if value == package::MODE_SELECTOR_PLAN_DEFAULT_SCALAR_EXPR0 {
         return Some(Projection::DefaultScalarExpression);

@@ -1472,18 +1472,28 @@ fn generated_rv32im_package_encodes_every_field_layout() {
     let ctx = TestAssemblerContext::new();
     for (mnemonic, operands, expected) in [
         ("lui", vec![reg("fp"), number(-524288)], 0x8000_0437_u32),
-        ("addi", vec![reg("a0"), reg("a1"), number(-2048)], 0x8005_8513),
+        (
+            "addi",
+            vec![reg("a0"), reg("a1"), number(-2048)],
+            0x8005_8513,
+        ),
         ("srai", vec![reg("a0"), reg("a1"), number(31)], 0x41f5_d513),
         ("mul", vec![reg("a2"), reg("a0"), reg("a1")], 0x02b5_0633),
         ("lw", vec![reg("a0"), memory(-2048, "sp")], 0x8001_2503),
         ("sw", vec![reg("x31"), memory(2047, "sp")], 0x7ff1_2fa3),
-        ("beq", vec![reg("fp"), reg("s0"), number(-4096)], 0x8084_0063),
+        (
+            "beq",
+            vec![reg("fp"), reg("s0"), number(-4096)],
+            0x8084_0063,
+        ),
         ("jal", vec![reg("ra"), number(-1048576)], 0x8000_00ef),
         ("fence", vec![number(0), number(15)], 0x00f0_000f),
         ("ecall", vec![], 0x0000_0073),
     ] {
         let output = model
-            .encode_source_instruction_from_exprs_with_effects("rv32i", None, mnemonic, &operands, &ctx)
+            .encode_source_instruction_from_exprs_with_effects(
+                "rv32i", None, mnemonic, &operands, &ctx,
+            )
             .unwrap_or_else(|error| panic!("{mnemonic}: {error}"))
             .unwrap_or_else(|| panic!("package has no instruction for {mnemonic}"));
         assert_eq!(output.0, expected.to_le_bytes(), "{mnemonic}");
@@ -6795,21 +6805,34 @@ fn m65816_package_width_guards_select_scalar_width_and_diagnostic() {
     let registry = mos6502_family_registry();
     let model = HierarchyExecutionModel::from_registry(&registry).unwrap();
     let span = Span::default();
-    let operand = |value: &str| [Expr::Immediate(Box::new(Expr::Number(value.into(), span)), span)];
+    let operand = |value: &str| {
+        [Expr::Immediate(
+            Box::new(Expr::Number(value.into(), span)),
+            span,
+        )]
+    };
     let mut ctx = TestAssemblerContext::new();
     let encode = |mnemonic, value, ctx: &TestAssemblerContext| {
         model.encode_instruction_from_exprs("65816", None, mnemonic, &operand(value), ctx)
     };
     assert_eq!(encode("BIT", "18", &ctx).unwrap(), Some(vec![0x89, 18]));
-    assert!(encode("LDA", "4660", &ctx).unwrap_err().to_string()
+    assert!(encode("LDA", "4660", &ctx)
+        .unwrap_err()
+        .to_string()
         .contains("Accumulator immediate value 4660 out of range (0-255) in 8-bit mode"));
 
     use families::m65816::state::{ACCUMULATOR_8BIT_KEY, EMULATION_MODE_KEY, INDEX_8BIT_KEY};
     ctx.cpu_flags.insert(ACCUMULATOR_8BIT_KEY.into(), 0);
-    assert_eq!(encode("LDA", "4660", &ctx).unwrap(), Some(vec![0xa9, 0x34, 0x12]));
+    assert_eq!(
+        encode("LDA", "4660", &ctx).unwrap(),
+        Some(vec![0xa9, 0x34, 0x12])
+    );
     assert_eq!(encode("LDX", "18", &ctx).unwrap(), Some(vec![0xa2, 18]));
     ctx.cpu_flags.insert(INDEX_8BIT_KEY.into(), 0);
-    assert_eq!(encode("LDX", "4660", &ctx).unwrap(), Some(vec![0xa2, 0x34, 0x12]));
+    assert_eq!(
+        encode("LDX", "4660", &ctx).unwrap(),
+        Some(vec![0xa2, 0x34, 0x12])
+    );
     ctx.cpu_flags.insert(EMULATION_MODE_KEY.into(), 1);
     assert_eq!(encode("LDA", "18", &ctx).unwrap(), Some(vec![0xa9, 18]));
 }
@@ -10372,7 +10395,11 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         ("scalar.fold-state-bank", [0x123456, 0x12], Some(0x3456)),
         ("scalar.fold-state-bank", [0x133456, 0x12], None),
         ("scalar.fold-state-bank", [0x1000000, 0], None),
-        ("scalar.fold-position-bank", [0x123456, 0x12ffff], Some(0x3456)),
+        (
+            "scalar.fold-position-bank",
+            [0x123456, 0x12ffff],
+            Some(0x3456),
+        ),
         ("scalar.fold-position-bank", [0x130000, 0x12ffff], None),
         ("scalar.offset-direct-page", [0x20ff, 0x2000], Some(0xff)),
         ("scalar.offset-direct-page", [0x2100, 0x2000], None),
@@ -10381,7 +10408,9 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         ("scalar.provisional-address", [0x20ff, 1], Some(1)),
         ("scalar.provisional-address", [0x20ff, 2], None),
     ] {
-        let actual = model.execute_value_program(&banked_mos, program, &inputs).ok();
+        let actual = model
+            .execute_value_program(&banked_mos, program, &inputs)
+            .ok();
         assert_eq!(actual, expected, "{program} for inputs {inputs:x?}");
     }
 

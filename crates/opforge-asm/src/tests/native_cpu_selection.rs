@@ -2795,7 +2795,11 @@ fn native_z80_sub_immediate_catalog_fs_uae() {
         "",
         &[
             ("zilog-bare-immediate", "SUB 10h", Some(&[0xd6, 0x10])),
-            ("zilog-explicit-accumulator", "SUB A,10h", Some(&[0xd6, 0x10])),
+            (
+                "zilog-explicit-accumulator",
+                "SUB A,10h",
+                Some(&[0xd6, 0x10]),
+            ),
             ("zilog-immediate-truncation", "SUB A,$100", Some(&[0xd6, 0])),
             ("zilog-unresolved-immediate", "SUB missing", None),
             ("zilog-existing-add", "ADD A,B", Some(&[0x80])),
@@ -2959,17 +2963,23 @@ fn native_z80_indexed_memory_alu_catalog_fs_uae() {
             (
                 "simple-indexed-logic",
                 "AND A,(IX+3)\n OR A,(IY+1)\n XOR A,(IX+0)\n CP A,(IY-2)",
-                Some(&[0xdd, 0xa6, 3, 0xfd, 0xb6, 1, 0xdd, 0xae, 0, 0xfd, 0xbe, 0xfe]),
+                Some(&[
+                    0xdd, 0xa6, 3, 0xfd, 0xb6, 1, 0xdd, 0xae, 0, 0xfd, 0xbe, 0xfe,
+                ]),
             ),
             (
                 "allmodes-indexed-inc-dec",
                 "INC (IX+3)\n DEC (IX+3)\n INC (IY-1)\n DEC (IY-1)",
-                Some(&[0xdd, 0x34, 3, 0xdd, 0x35, 3, 0xfd, 0x34, 0xff, 0xfd, 0x35, 0xff]),
+                Some(&[
+                    0xdd, 0x34, 3, 0xdd, 0x35, 3, 0xfd, 0x34, 0xff, 0xfd, 0x35, 0xff,
+                ]),
             ),
             (
                 "allmodes-indexed-arithmetic",
                 "ADD A,(IX+2)\n ADC A,(IX+2)\n SUB (IX+2)\n SBC A,(IX+2)\n SUB A,(IY+4)",
-                Some(&[0xdd, 0x86, 2, 0xdd, 0x8e, 2, 0xdd, 0x96, 2, 0xdd, 0x9e, 2, 0xfd, 0x96, 4]),
+                Some(&[
+                    0xdd, 0x86, 2, 0xdd, 0x8e, 2, 0xdd, 0x96, 2, 0xdd, 0x9e, 2, 0xfd, 0x96, 4,
+                ]),
             ),
             (
                 "allmodes-bare-indexed-logic",
@@ -2979,7 +2989,10 @@ fn native_z80_indexed_memory_alu_catalog_fs_uae() {
             (
                 "bare-index-zero-and-signed-bounds",
                 "INC (IX)\n DEC (IY)\n ADD A,(IX+127)\n SUB (IY-128)\n CP A,(IX+-128)",
-                Some(&[0xdd, 0x34, 0, 0xfd, 0x35, 0, 0xdd, 0x86, 0x7f, 0xfd, 0x96, 0x80, 0xdd, 0xbe, 0x80]),
+                Some(&[
+                    0xdd, 0x34, 0, 0xfd, 0x35, 0, 0xdd, 0x86, 0x7f, 0xfd, 0x96, 0x80, 0xdd, 0xbe,
+                    0x80,
+                ]),
             ),
             (
                 "keep-unprefixed-neighbors",
@@ -3529,11 +3542,17 @@ fn native_m680x_auto_index_fs_uae() {
         ),
         ("no-displacement-before-update", "LDA 1,X+", None),
         ("no-expression-zero-before-update", "LDA 0+0,X+", None),
-        ("no-symbol-zero-before-update", "LDA zero,X+\nzero .const 0", None),
+        (
+            "no-symbol-zero-before-update",
+            "LDA zero,X+\nzero .const 0",
+            None,
+        ),
         (
             "spacing-around-updates",
             "LDA ,X +\n LDA ,X+ +\n LDA ,X ++\n LDA ,- X\n LDA ,-- X\n LDA ,- -S",
-            Some(&[0xa6, 0x80, 0xa6, 0x81, 0xa6, 0x81, 0xa6, 0x82, 0xa6, 0x83, 0xa6, 0xe3]),
+            Some(&[
+                0xa6, 0x80, 0xa6, 0x81, 0xa6, 0x81, 0xa6, 0x82, 0xa6, 0x83, 0xa6, 0xe3,
+            ]),
         ),
         (
             "literal-zero-spellings",

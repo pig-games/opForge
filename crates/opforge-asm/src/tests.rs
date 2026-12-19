@@ -5458,18 +5458,50 @@ fn m68080_prm_direct_fpu_forms_encode() {
         ("    FSQRT.L E7,FP2,FP3", &[0xFC, 0x0F, 0x03, 0x0D]),
         ("    FSQRT.S E8,FP2,FP3", &[0xFD, 0x00, 0x03, 0x2D]),
         ("    FSQRT.D E16,FP2,FP3", &[0xFD, 0x08, 0x03, 0x4D]),
-        ("    FADD.L 16(B2),E8,E9", &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10]),
+        (
+            "    FADD.L 16(B2),E8,E9",
+            &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10],
+        ),
         ("    FMUL.S (A4)+,FP3,FP2", &[0xFC, 0x1C, 0x32, 0x2B]),
         ("    FSUB.D -(B4),FP7,FP0", &[0xFD, 0x24, 0x70, 0x49]),
-        ("    FDIV.L 6(A3,D2.W),FP4,FP5", &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06]),
-        ("    FMUL.L -4(B4,A2.L),FP4,FP5", &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC]),
-        ("    FADD.S $1234.W,FP1,FP2", &[0xFC, 0x38, 0x12, 0x28, 0x12, 0x34]),
-        ("    FDIV.D $123456.L,FP6,FP7", &[0xFC, 0x39, 0x67, 0x4C, 0x00, 0x12, 0x34, 0x56]),
-        ("    FADD.L #-7,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x08, 0xFF, 0xFF, 0xFF, 0xF9]),
-        ("    FMUL.S #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x2B, 0x40, 0x00, 0x00, 0x00]),
-        ("    FDIV.D #2,FP1,FP2", &[0xFC, 0x3C, 0x12, 0x4C, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
-        ("    FADD.L pc_target(PC),FP1,FP2", &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x0A]),
-        ("    FADD.L pc_target(PC,D1.W),FP1,FP2", &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x04]),
+        (
+            "    FDIV.L 6(A3,D2.W),FP4,FP5",
+            &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06],
+        ),
+        (
+            "    FMUL.L -4(B4,A2.L),FP4,FP5",
+            &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC],
+        ),
+        (
+            "    FADD.S $1234.W,FP1,FP2",
+            &[0xFC, 0x38, 0x12, 0x28, 0x12, 0x34],
+        ),
+        (
+            "    FDIV.D $123456.L,FP6,FP7",
+            &[0xFC, 0x39, 0x67, 0x4C, 0x00, 0x12, 0x34, 0x56],
+        ),
+        (
+            "    FADD.L #-7,FP1,FP2",
+            &[0xFC, 0x3C, 0x12, 0x08, 0xFF, 0xFF, 0xFF, 0xF9],
+        ),
+        (
+            "    FMUL.S #2,FP1,FP2",
+            &[0xFC, 0x3C, 0x12, 0x2B, 0x40, 0x00, 0x00, 0x00],
+        ),
+        (
+            "    FDIV.D #2,FP1,FP2",
+            &[
+                0xFC, 0x3C, 0x12, 0x4C, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ],
+        ),
+        (
+            "    FADD.L pc_target(PC),FP1,FP2",
+            &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x0A],
+        ),
+        (
+            "    FADD.L pc_target(PC,D1.W),FP1,FP2",
+            &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x04],
+        ),
     ];
     let mut source = vec![".cpu 68080", ".org $1000"];
     source.extend(cases.iter().map(|(line, _)| *line));
@@ -5489,7 +5521,9 @@ fn m68080_prm_direct_fpu_forms_encode() {
     let (_, diagnostics) = assemble_source_entries_with_runtime_mode(&disabled, false)
         .expect("assembly should complete with an FPU diagnostic");
     assert!(
-        diagnostics.iter().any(|diag| diag.contains("active .fpu target")),
+        diagnostics
+            .iter()
+            .any(|diag| diag.contains("active .fpu target")),
         "{diagnostics:?}"
     );
 
@@ -8063,12 +8097,36 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    MOVIW.L #$0303,($00102200).L",
                     vec![0x33, 0xFD, 0x03, 0x03, 0x00, 0x10, 0x22, 0x00],
                 ),
-                (415, "    MOVE2.B (A1),.pair(D2,D3)", vec![0x0E, 0x11, 0x20, 0xD1]),
-                (416, "    MOVE2.W (A1),.pair(D2,D3)", vec![0x0E, 0x51, 0x20, 0xD1]),
-                (417, "    MOVE2.L (A1),.pair(D2,D3)", vec![0x0E, 0x91, 0x20, 0xD1]),
-                (418, "    MOVE2.B .pair(D2,D3),(A1)", vec![0x0E, 0x11, 0x28, 0xD1]),
-                (419, "    MOVE2.W .pair(D2,D3),(A1)", vec![0x0E, 0x51, 0x28, 0xD1]),
-                (420, "    MOVE2.L .pair(D2,D3),(A1)", vec![0x0E, 0x91, 0x28, 0xD1]),
+                (
+                    415,
+                    "    MOVE2.B (A1),.pair(D2,D3)",
+                    vec![0x0E, 0x11, 0x20, 0xD1],
+                ),
+                (
+                    416,
+                    "    MOVE2.W (A1),.pair(D2,D3)",
+                    vec![0x0E, 0x51, 0x20, 0xD1],
+                ),
+                (
+                    417,
+                    "    MOVE2.L (A1),.pair(D2,D3)",
+                    vec![0x0E, 0x91, 0x20, 0xD1],
+                ),
+                (
+                    418,
+                    "    MOVE2.B .pair(D2,D3),(A1)",
+                    vec![0x0E, 0x11, 0x28, 0xD1],
+                ),
+                (
+                    419,
+                    "    MOVE2.W .pair(D2,D3),(A1)",
+                    vec![0x0E, 0x51, 0x28, 0xD1],
+                ),
+                (
+                    420,
+                    "    MOVE2.L .pair(D2,D3),(A1)",
+                    vec![0x0E, 0x91, 0x28, 0xD1],
+                ),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
@@ -9555,7 +9613,11 @@ fn m45gs02_forward_branch_widths_recompute_target_addresses() {
     ]);
     let entries = assembler.image().entries().expect("image entries");
     assert_eq!(
-        entries.iter().take(13).map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        entries
+            .iter()
+            .take(13)
+            .map(|(_, byte)| *byte)
+            .collect::<Vec<_>>(),
         [0x10, 0, 0x30, 0, 0x80, 1, 0xea, 0x63, 0xf6, 0, 0xd3, 0xf3, 0]
     );
     assert_eq!(entries.last(), Some(&(0x2800, 0x60)));
@@ -14071,8 +14133,8 @@ fn tkpkg_mos6502_native_parity_package_bytes() -> Vec<u8> {
 }
 
 fn tkpkg_tokenizer_parity_package_bytes(registry: &ModuleRegistry) -> Vec<u8> {
-    let mut chunks =
-        build_hierarchy_chunks_from_registry(registry).expect("build tkpkg tokenizer parity chunks");
+    let mut chunks = build_hierarchy_chunks_from_registry(registry)
+        .expect("build tkpkg tokenizer parity chunks");
     chunks.registers.clear();
     chunks.register_encodings.clear();
     chunks.forms.clear();

@@ -194,7 +194,14 @@ pub fn execute_branch_program(
     request: PortableBranchRequest,
     context: PortableBranchContext,
 ) -> Result<PortableBranchResult, BranchVmError> {
-    execute_branch_program_for_layout(program, scalar_inputs, target_inputs, request, context, None)
+    execute_branch_program_for_layout(
+        program,
+        scalar_inputs,
+        target_inputs,
+        request,
+        context,
+        None,
+    )
 }
 
 pub(crate) fn execute_branch_program_for_layout(
@@ -287,8 +294,7 @@ pub(crate) fn execute_branch_program_for_layout(
             }
         }
         if selected.is_none() && (deferred || sizing_target.is_some()) {
-            let candidate = candidates
-                .find(|candidate| candidate.id == spec.unresolved_candidate);
+            let candidate = candidates.find(|candidate| candidate.id == spec.unresolved_candidate);
             if let Some(candidate) = candidate {
                 deferred = true;
                 selected = Some((candidate, i64::from(candidate.unresolved_placeholder)));

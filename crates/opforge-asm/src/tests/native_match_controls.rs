@@ -404,18 +404,22 @@ fn native_template_import_alias_declarations_fs_uae() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let image = fs::read(
-        std::env::var_os("OPFORGE_MATCH_IMAGE").expect("supply the compact CLI image"),
-    )
-    .unwrap();
-    let cases = ["6502", "68020"].into_iter().flat_map(|cpu| {
-        inputs.iter().map(move |&(name, body, provider, expected)| Case {
-            name: format!("template-declaration-{cpu}-{name}"),
-            cpu: cpu.into(),
-            files: vec![("entry.asm", format!("{}{provider}", source(cpu, body)))],
-            expected: expected.map(<[u8]>::to_vec),
+    let image =
+        fs::read(std::env::var_os("OPFORGE_MATCH_IMAGE").expect("supply the compact CLI image"))
+            .unwrap();
+    let cases = ["6502", "68020"]
+        .into_iter()
+        .flat_map(|cpu| {
+            inputs
+                .iter()
+                .map(move |&(name, body, provider, expected)| Case {
+                    name: format!("template-declaration-{cpu}-{name}"),
+                    cpu: cpu.into(),
+                    files: vec![("entry.asm", format!("{}{provider}", source(cpu, body)))],
+                    expected: expected.map(<[u8]>::to_vec),
+                })
         })
-    }).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     run_source_language_batch(&root, &image, &cases, 8);
 }
 

@@ -30,7 +30,8 @@ pub enum IndexedAutoMode {
 }
 
 impl IndexedAutoMode {
-    pub(crate) const ALL: [Self; 4] = [Self::PostInc1, Self::PostInc2, Self::PreDec1, Self::PreDec2];
+    pub(crate) const ALL: [Self; 4] =
+        [Self::PostInc1, Self::PostInc2, Self::PreDec1, Self::PreDec2];
 
     pub(crate) fn update_code(&self) -> u8 {
         match self {

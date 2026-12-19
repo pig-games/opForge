@@ -20,7 +20,6 @@ mod prepared_source_experiment_tests;
 mod tests;
 
 mod active_sources;
-mod output_prepare;
 pub mod engine;
 pub mod error;
 pub mod expression;
@@ -31,6 +30,7 @@ pub mod native_runtime_package;
 pub mod opasm;
 pub mod operand;
 pub mod output;
+mod output_prepare;
 pub mod phase_profile;
 mod prepared_line;
 pub mod prepared_source_experiment;

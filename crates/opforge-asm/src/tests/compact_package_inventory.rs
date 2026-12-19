@@ -221,7 +221,10 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         Ok(())
     };
     if diagnostic_pool != 0 {
-        if diagnostic_pool < HEADER || diagnostic_pool % 2 != 0 || diagnostic_pool + 2 > runtime_bytes {
+        if diagnostic_pool < HEADER
+            || diagnostic_pool % 2 != 0
+            || diagnostic_pool + 2 > runtime_bytes
+        {
             return Err("invalid diagnostic pool".into());
         }
         check_diagnostic(number(bytes, diagnostic_pool, 2)?)?;
@@ -477,7 +480,10 @@ fn inventory_accepts_current_target_policy_bits_and_rejects_unknown_bits() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let package = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let mut bytes = prepare_package(&core, &resolved).unwrap();
-    for flags in (0u16..=15).chain(0x20..=0x2f).chain([0x0110, 0x041f, 0x0130, 0x043f]) {
+    for flags in (0u16..=15)
+        .chain(0x20..=0x2f)
+        .chain([0x0110, 0x041f, 0x0130, 0x043f])
+    {
         bytes[114..116].copy_from_slice(&flags.to_be_bytes());
         assert!(inventory(&bytes, &package).is_ok(), "flags {flags}");
     }

@@ -7,8 +7,8 @@ pub mod mot;
 mod mot_helpers;
 mod mot_operands;
 mod mot_relax;
-mod mot_speed;
 mod mot_source;
+mod mot_speed;
 mod mot_structure;
 pub mod package_programs;
 

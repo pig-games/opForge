@@ -287,14 +287,24 @@ fn native_acquired_use_rust_oracles() {
 }
 
 fn acquired_replan_cases(cpu: &str) -> Vec<Case> {
-    let sibling = format!(
-        ".module sibling\n.cpu {cpu}\n.pub\nVALUE .const 7\n.byte 4\n.endmodule\n"
-    );
+    let sibling =
+        format!(".module sibling\n.cpu {cpu}\n.pub\nVALUE .const 7\n.byte 4\n.endmodule\n");
     let sibling_and_import = format!("{sibling}.use sibling (VALUE as imported)\n");
     let make = |name, body, child: (&'static str, String), provider, expected| {
-        let mut files = vec![("entry.asm", format!(".module app\n.cpu {cpu}\n{body}.endmodule\n")), child];
+        let mut files = vec![
+            (
+                "entry.asm",
+                format!(".module app\n.cpu {cpu}\n{body}.endmodule\n"),
+            ),
+            child,
+        ];
         files.extend(provider);
-        Case { name: format!("acquired-replan-{cpu}-{name}"), cpu: cpu.into(), files, expected }
+        Case {
+            name: format!("acquired-replan-{cpu}-{name}"),
+            cpu: cpu.into(),
+            files,
+            expected,
+        }
     };
     vec![
         make("provider-template", ".if 1\n.include \"change.inc\"\n.endif\n.imported 7\n",

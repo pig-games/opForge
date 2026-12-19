@@ -31,7 +31,8 @@ use package::{
 use types::hierarchy::ResolvedHierarchy;
 use vm::binary_source_package::{
     BinarySourcePackage, CandidateRecipe, ExpressionPathOperation, NumericCandidate,
-    NumericStatePlan, NumericStructuralDiagnostic, Projection, ScalarPlan, SemanticStage, ValueProgramContext,
+    NumericStatePlan, NumericStructuralDiagnostic, Projection, ScalarPlan, SemanticStage,
+    ValueProgramContext,
 };
 use vm::runtime_model_core::RuntimeModelCore;
 
@@ -180,7 +181,11 @@ impl<'a> Programs<'a> {
                     result.list_masks.entry(entries.clone()).or_insert(0);
                 }
                 Projection::AbsoluteValue { index_class, .. } => {
-                    if *index_class >= 255 || result.absolute_class.is_some_and(|class| class != *index_class) {
+                    if *index_class >= 255
+                        || result
+                            .absolute_class
+                            .is_some_and(|class| class != *index_class)
+                    {
                         return Err("inconsistent absolute operand evidence classes".into());
                     }
                     result.absolute_class = Some(*index_class);
@@ -877,13 +882,22 @@ fn prepare_numeric_package(
         &mut out,
         114,
         u16::from(retain_indirect)
-            | if let Some(class) = programs.absolute_class { ((class + 1) << 8) | 16 } else { 0 }
+            | if let Some(class) = programs.absolute_class {
+                ((class + 1) << 8) | 16
+            } else {
+                0
+            }
             | if programs.paths.is_empty() { 0 } else { 2 }
             | if programs.list_masks.is_empty() { 0 } else { 8 }
             | if programs.default_scalar { 32 } else { 0 }
-            | if programs.paths.keys().any(|path| path.iter().any(|step| {
-                matches!(step, ExpressionPathOperation::AdditiveChild { .. })
-            })) { 4 } else { 0 },
+            | if programs.paths.keys().any(|path| {
+                path.iter()
+                    .any(|step| matches!(step, ExpressionPathOperation::AdditiveChild { .. }))
+            }) {
+                4
+            } else {
+                0
+            },
     );
     let mut paths = programs.paths.values().collect::<Vec<_>>();
     paths.sort_by_key(|(offset, _)| *offset);
@@ -956,9 +970,9 @@ fn prepare_numeric_package(
         resolved.family_id,
     );
     if core.has_declared_diagnostic_code(&unknown_mnemonic_code)
-        || candidates.iter().any(|row| {
-            row.value_diagnostics.is_some() || row.structural_diagnostic.is_some()
-        })
+        || candidates
+            .iter()
+            .any(|row| row.value_diagnostics.is_some() || row.structural_diagnostic.is_some())
     {
         push_word(&mut out, 0); // optional unknown mnemonic template
     }
@@ -998,16 +1012,15 @@ fn prepare_numeric_package(
             )?
         } else {
             let rejection = candidate.structural_diagnostic.as_ref().unwrap();
-            let message = core.diag_message(
-                &rejection.code,
-                "",
-                &[("source_mnemonic", &mnemonic)],
-            );
+            let message = core.diag_message(&rejection.code, "", &[("source_mnemonic", &mnemonic)]);
             let (head, tail) = if rejection.syntax.is_some_and(|(_, capture)| capture) {
                 split_diagnostic(&message, "{register}", &rejection.code)?
             } else {
                 if !diagnostic_literal(&message) || message.is_empty() {
-                    return Err(format!("invalid native structural diagnostic '{}'", rejection.code));
+                    return Err(format!(
+                        "invalid native structural diagnostic '{}'",
+                        rejection.code
+                    ));
                 }
                 (message.as_str(), "")
             };
@@ -1350,7 +1363,9 @@ fn append_diagnostic(
 ) -> Result<u16, String> {
     let mut record = parts
         .iter()
-        .map(|part| u8::try_from(part.len()).map_err(|_| "native diagnostic part exceeds 255 bytes"))
+        .map(|part| {
+            u8::try_from(part.len()).map_err(|_| "native diagnostic part exceeds 255 bytes")
+        })
         .collect::<Result<Vec<_>, _>>()?;
     for part in parts {
         record.extend_from_slice(part.as_bytes());
@@ -1389,8 +1404,10 @@ fn write_structural_diagnostic(
     };
     let mut bytes = Vec::new();
     for projection in &rejection.projections {
-        if !matches!(projection, Projection::Register { .. } | Projection::IndirectRegister { .. })
-            || !write_projection(&mut bytes, projection, programs)?
+        if !matches!(
+            projection,
+            Projection::Register { .. } | Projection::IndirectRegister { .. }
+        ) || !write_projection(&mut bytes, projection, programs)?
         {
             return Err("structural diagnostic requires a register predicate".into());
         }
@@ -2338,10 +2355,15 @@ fn encode_path(
             ExpressionPathOperation::BinaryLeft => (8, 0, 0, false),
             ExpressionPathOperation::BinaryRight => (9, 0, 0, false),
             ExpressionPathOperation::NamedRegister(name) => (10, 0, *name, true),
-            ExpressionPathOperation::AdditiveChild { subtract, right } => {
-                (if *right { 12 } else { 11 }, if *subtract { 19 } else { 18 }, 0, false)
-            }
-            ExpressionPathOperation::SignedWord { negate, bits } if (1..=if *negate { 31 } else { 32 }).contains(bits) => {
+            ExpressionPathOperation::AdditiveChild { subtract, right } => (
+                if *right { 12 } else { 11 },
+                if *subtract { 19 } else { 18 },
+                0,
+                false,
+            ),
+            ExpressionPathOperation::SignedWord { negate, bits }
+                if (1..=if *negate { 31 } else { 32 }).contains(bits) =>
+            {
                 (13, u8::from(*negate), u16::from(*bits), true)
             }
             ExpressionPathOperation::TupleArity(arity) if (2..=3).contains(arity) => {
@@ -2534,9 +2556,10 @@ fn write_projection(
             }
             (25, *operand, 0, 0)
         }
-        Projection::AbsoluteValue { operand, index_class } => {
-            (20, *operand, 2, i32::from(*index_class))
-        }
+        Projection::AbsoluteValue {
+            operand,
+            index_class,
+        } => (20, *operand, 2, i32::from(*index_class)),
         Projection::IndirectValue { operand, bracketed } => {
             (20, *operand, u16::from(*bracketed), 0)
         }
@@ -2600,9 +2623,16 @@ fn write_projection(
             )
         }
         Projection::NamedRegister { operand, name } => (4, *operand, *name, 0),
-        Projection::BareRegisterUpdate { operand, name, mode } => {
-            (PROJECTION_BARE_REGISTER_UPDATE, *operand, *name, i32::from(*mode))
-        }
+        Projection::BareRegisterUpdate {
+            operand,
+            name,
+            mode,
+        } => (
+            PROJECTION_BARE_REGISTER_UPDATE,
+            *operand,
+            *name,
+            i32::from(*mode),
+        ),
         Projection::Constant(value) => {
             let Ok(value) = i32::try_from(*value) else {
                 return Ok(false);
@@ -2620,7 +2650,10 @@ fn write_projection(
         | Projection::CallArgumentRegister { .. }
         | Projection::CallArgumentIndirectRegister { .. } => unreachable!(),
     };
-    let limit = if matches!(projection, Projection::Register { .. } | Projection::AbsoluteValue { .. }) {
+    let limit = if matches!(
+        projection,
+        Projection::Register { .. } | Projection::AbsoluteValue { .. }
+    ) {
         package::SOURCE_OPERAND_LIMIT
     } else {
         3
@@ -2705,15 +2738,13 @@ fn bind_member(
         ),
         Projection::NamedRegister { name, .. }
         | Projection::TupleNamedRegister { name, .. }
-        | Projection::BareRegisterUpdate { name, .. } => {
-            bind(
-                dictionary,
-                self::name(names, *name)?.into(),
-                *name,
-                0,
-                DictionaryRoleFlags::REGISTER_OR_NAMED,
-            )
-        }
+        | Projection::BareRegisterUpdate { name, .. } => bind(
+            dictionary,
+            self::name(names, *name)?.into(),
+            *name,
+            0,
+            DictionaryRoleFlags::REGISTER_OR_NAMED,
+        ),
         Projection::Member { qualifier, .. }
         | Projection::MemberShape { qualifier, .. }
         | Projection::TargetMember { qualifier, .. }
@@ -3378,7 +3409,7 @@ mod sequence_wire_tests {
                 known_name_excluded: Vec::new(),
                 roles: Vec::new(),
                 value_diagnostics: None,
-            structural_diagnostic: None,
+                structural_diagnostic: None,
                 recipe: CandidateRecipe::SemanticInputs {
                     program: 7,
                     inputs: vec![Projection::Expression(0)],

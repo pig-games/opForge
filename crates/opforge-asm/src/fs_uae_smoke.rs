@@ -4329,9 +4329,6 @@ mod native_binding_plan_grow;
 #[path = "tests/native_candidate_ranges.rs"]
 mod native_candidate_ranges;
 #[cfg(test)]
-#[path = "tests/native_word_string_data.rs"]
-mod native_word_string_data;
-#[cfg(test)]
 #[path = "tests/native_compact_reservation.rs"]
 mod native_compact_reservation;
 #[cfg(test)]
@@ -4340,10 +4337,10 @@ mod native_composed_include_binding;
 #[cfg(test)]
 #[path = "tests/native_conditional_sections.rs"]
 mod native_conditional_sections;
-#[path = "tests/native_declaration_layout.rs"]
-mod native_declaration_layout;
 #[path = "tests/native_data_narrowing.rs"]
 mod native_data_narrowing;
+#[path = "tests/native_declaration_layout.rs"]
+mod native_declaration_layout;
 #[path = "tests/native_devpac.rs"]
 mod native_devpac;
 #[cfg(test)]
@@ -4368,7 +4365,16 @@ mod native_iterable_loops;
 #[cfg(test)]
 #[path = "tests/native_lexical_names.rs"]
 mod native_lexical_names;
+#[cfg(test)]
+#[path = "tests/native_word_string_data.rs"]
+mod native_word_string_data;
 
+#[path = "tests/native_caller_path.rs"]
+mod native_caller_path;
+#[path = "tests/native_data_lists.rs"]
+mod native_data_lists;
+#[path = "tests/native_invaders_project.rs"]
+mod native_invaders_project;
 #[path = "tests/native_macro_parity.rs"]
 mod native_macro_parity;
 #[path = "tests/native_macro_plan_clone.rs"]
@@ -4382,8 +4388,6 @@ mod native_match_controls;
 mod native_member_owner_controls;
 #[path = "tests/native_mot_conditions.rs"]
 mod native_mot_conditions;
-#[path = "tests/native_invaders_project.rs"]
-mod native_invaders_project;
 #[cfg(test)]
 #[path = "tests/native_mot_operands.rs"]
 mod native_mot_operands;
@@ -4412,6 +4416,8 @@ mod native_section_geometry;
 #[cfg(test)]
 #[path = "tests/native_source_cases.rs"]
 pub(crate) mod native_source_cases;
+#[path = "tests/native_source_profile.rs"]
+mod native_source_profile;
 #[path = "tests/native_static_include_graph.rs"]
 mod native_static_include_graph;
 #[path = "tests/native_struct_literal_values.rs"]
@@ -4423,20 +4429,14 @@ mod native_struct_name_edges;
 mod native_struct_parameters;
 #[path = "tests/native_struct_vm.rs"]
 mod native_struct_vm;
-#[path = "tests/native_caller_path.rs"]
-mod native_caller_path;
-#[path = "tests/native_data_lists.rs"]
-mod native_data_lists;
+#[path = "tests/native_structured_ui.rs"]
+mod native_structured_ui;
+#[path = "tests/native_syntax_cli.rs"]
+mod native_syntax_cli;
 #[path = "tests/native_template_dependencies.rs"]
 mod native_template_dependencies;
 #[path = "tests/native_template_fields.rs"]
 mod native_template_fields;
-#[path = "tests/native_source_profile.rs"]
-mod native_source_profile;
-#[path = "tests/native_syntax_cli.rs"]
-mod native_syntax_cli;
-#[path = "tests/native_structured_ui.rs"]
-mod native_structured_ui;
 #[cfg(test)]
 #[path = "tests/native_template_imports.rs"]
 mod native_template_imports;

@@ -1437,7 +1437,10 @@ pub enum StructuralDiagnosticOperand {
     Direct(u8),
     Indirect(u8),
     /// Item in a parenthesized two-item tuple.
-    TupleItem { operand: u8, item: u8 },
+    TupleItem {
+        operand: u8,
+        item: u8,
+    },
 }
 
 /// One predicate or capture in a diagnostic selector's semantic rejection plan.
@@ -1947,7 +1950,10 @@ pub fn packed_branch_program(heads: [u16; PACKED_BRANCH_HEAD_COUNT]) -> Vec<u8> 
     let mut program = vec![PACKED_BRANCH_OPCODE, PACKED_BRANCH_HEAD_COUNT as u8];
     for (index, head) in heads.into_iter().enumerate() {
         program.extend(head.to_be_bytes());
-        program.extend([index as u8 + 1, u8::from(matches!(index, 0 | 1 | 4 | 5 | 8))]);
+        program.extend([
+            index as u8 + 1,
+            u8::from(matches!(index, 0 | 1 | 4 | 5 | 8)),
+        ]);
     }
     program.extend([
         MacroDescriptorOpcode::Publish as u8,

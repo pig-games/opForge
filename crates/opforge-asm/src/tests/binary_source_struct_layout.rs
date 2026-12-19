@@ -72,7 +72,10 @@ AfterHeader .res byte, 1
 
 #[test]
 fn compact_struct_type_length_reservation_rust() {
-    assert_eq!(oracle(STRUCT_LENGTH_RESERVATION, "68020").unwrap(), [7, 7, 7]);
+    assert_eq!(
+        oracle(STRUCT_LENGTH_RESERVATION, "68020").unwrap(),
+        [7, 7, 7]
+    );
     let invalid = STRUCT_LENGTH_RESERVATION.replace(
         ".len(Header),.len(Alias),AfterHeader-CaseHeader",
         ".len(Header { Tag: 1, Payload: 2, Tail: 3 })",

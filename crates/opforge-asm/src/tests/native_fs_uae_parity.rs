@@ -1824,8 +1824,7 @@ fn native_reference_opcore_diagnostic_contract_uses_live_rust_and_checked_refere
         .map(|assignment| assignment.source_path)
         .collect::<HashSet<_>>();
     assert_eq!(
-        accounted,
-        diagnostic_assignments,
+        accounted, diagnostic_assignments,
         "all 18 assigned Item 9 roots must have checked diagnostic references"
     );
 }

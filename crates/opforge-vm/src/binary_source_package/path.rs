@@ -67,7 +67,10 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
     {
         ExpressionPathOperation::SignedWord {
             negate,
-            bits: width.parse().ok().filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))?,
+            bits: width
+                .parse()
+                .ok()
+                .filter(|bits| (1..=if negate { 31 } else { 32 }).contains(bits))?,
         }
     } else if let Some(arity) = terminal.strip_prefix('a') {
         ExpressionPathOperation::TupleArity(

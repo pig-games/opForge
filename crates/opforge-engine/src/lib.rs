@@ -48,6 +48,10 @@ use vm::builder::{
     build_hierarchy_chunks_from_registry, build_hierarchy_package_for_export, HierarchyBuildError,
 };
 use vm::output_components::{OutputView, BUILTIN_OUTPUTS};
+#[cfg(any(
+    not(feature = "vm-runtime-only"),
+    feature = "vm-runtime-opasm-artifact"
+))]
 use vm::runtime_bootstrap;
 use vm::vm_opasm::{
     build_bin_output_payload as build_bin_payload_with_vm,

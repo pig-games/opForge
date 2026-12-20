@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::line::CachedRuntimeParseResult;
-use opcore::parser::Expr;
-use registry::registry::FamilyOperandSet;
-use std::cell::{Ref, RefCell};
+use std::cell::RefCell;
+
+#[cfg(not(feature = "vm-runtime-only"))]
+use {opcore::parser::Expr, registry::registry::FamilyOperandSet, std::cell::Ref};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreparedLoopKind {
@@ -52,10 +53,12 @@ pub(crate) struct PreparedLine {
     line_num: u32,
     source_hash: u64,
     runtime_parse: RefCell<Option<CachedRuntimeParseResult>>,
+    #[cfg(not(feature = "vm-runtime-only"))]
     instruction_route: RefCell<Option<PreparedInstructionRoute>>,
     loop_matches: RefCell<PreparedLoopMatches>,
 }
 
+#[cfg(not(feature = "vm-runtime-only"))]
 pub(crate) struct PreparedInstructionRoute {
     pub cpu_id: String,
     pub mnemonic: String,
@@ -65,6 +68,7 @@ pub(crate) struct PreparedInstructionRoute {
     pub mapped_operands: Box<dyn FamilyOperandSet>,
 }
 
+#[cfg(not(feature = "vm-runtime-only"))]
 impl std::fmt::Debug for PreparedInstructionRoute {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedInstructionRoute")
@@ -87,6 +91,7 @@ impl PreparedLine {
             line_num,
             source_hash: source_hash(source),
             runtime_parse: RefCell::new(None),
+            #[cfg(not(feature = "vm-runtime-only"))]
             instruction_route: RefCell::new(None),
             loop_matches: RefCell::new(PreparedLoopMatches::default()),
         }
@@ -104,10 +109,12 @@ impl PreparedLine {
         *self.runtime_parse.borrow_mut() = Some(parsed.clone());
     }
 
+    #[cfg(not(feature = "vm-runtime-only"))]
     pub(crate) fn instruction_route(&self) -> Ref<'_, Option<PreparedInstructionRoute>> {
         self.instruction_route.borrow()
     }
 
+    #[cfg(not(feature = "vm-runtime-only"))]
     pub(crate) fn store_instruction_route(&self, route: PreparedInstructionRoute) {
         *self.instruction_route.borrow_mut() = Some(route);
     }

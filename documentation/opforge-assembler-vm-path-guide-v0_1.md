@@ -214,23 +214,24 @@ The host owns the loop. The VM helps decide what an individual line means and ho
 
 ### 4.7 The line hot path
 
-The main per-line handoff happens inside `AsmLine::process_with_runtime_tokenizer(...)`: [`crates/opforge-asm/src/line.rs#L1078-L1155`](../crates/opforge-asm/src/line.rs#L1078-L1155)
+In [line processing](../crates/opforge-asm/src/line.rs), `AsmLine::process`
+resets per-line state and calls `parse_runtime_line`. The cache key includes
+the source, line number, CPU, package, parser options, trace setting and route.
+A hit supplies the previous parse. On a miss the active execution model and
+router handle the line. When the engine installs
+[`EngineRuntimeLineRouter`](../crates/opforge-engine/src/lib.rs), it tokenizes
+with the VM model and routes the statement through the editor and processor.
 
-That function:
+[Repetition scans](../crates/opforge-asm/src/repetition.rs) reuse the regular
+route when available. A router without a cache key keeps the dedicated scan
+path even with caching disabled. A [prepared line](../crates/opforge-asm/src/prepared_line.rs)
+can also supply a parse directly through `process_cached_runtime_parse`.
+Only builds with the family instruction route reserve its operand cache.
 
-1. loads the active execution model,
-2. sends the line through the runtime router,
-3. stores line-end metadata,
-4. records processing traces and lockstep results,
-5. hands the resulting AST to `process_ast(...)`.
-
-If a custom router is installed, the engine uses `EngineRuntimeLineRouter::parse_line(...)`: [`crates/opforge-engine/src/lib.rs#L140-L187`](../crates/opforge-engine/src/lib.rs#L140-L187)
-
-That router:
-
-- tokenizes with the VM model,
-- routes the line through the editor/processor split,
-- returns an AST, spans, trace information, and optional lockstep results.
+All successful paths meet in `process_parsed_line`. It collects the trace
+and lockstep report, records the end span and token, then passes the AST to
+`process_ast_with_prepared`. A parser error records its own span and diagnostic
+before returning to the pass driver.
 
 ### 4.8 Tokenization
 

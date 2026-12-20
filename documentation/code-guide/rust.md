@@ -143,18 +143,28 @@ symbols/sections stabilize and can finish reachable-block relayout. The current
 `MAX_LAYOUT_STABILIZATION_PASSES` is eight. A forward reference, an instruction
 whose width changes, and a pruned block can therefore affect more than one scan.
 
-For one line, move to [line processing](../../crates/opforge-asm/src/line.rs):
-`AsmLine::process` reaches runtime parsing and `process_ast_with_prepared`.
-That method resolves shared constructs before instruction processing. Follow
+For one line, start with [`AsmLine::process`](../../crates/opforge-asm/src/line.rs).
+Both it and `process_cached_runtime_parse` call `begin_line` to reset diagnostics
+and output state. Fresh and cached results meet in `process_parsed_line`, which
+records traces and end tokens before `process_ast_with_prepared` resolves shared
+constructs. Follow
 [`process_directive_ast`](../../crates/opforge-asm/src/asmline_directives.rs) for
 a data directive and [`process_instruction_ast`](../../crates/opforge-asm/src/asmline_instruction.rs)
 for an instruction. When directive handling returns `NothingDone`, a name beginning
 with `.` becomes an unknown-directive error. It cannot fall through to encoding.
 
-This is the ownership boundary behind `.byte`, `.word` and `.org`: shared
-assembly processing owns directives. CPU packages own operand interpretation and
-instruction bytes. A generic directive must not become a CPU operand-parser
-case merely because both ultimately emit bytes.
+Shared assembly processing owns `.byte`, `.word` and `.org`. CPU packages own
+instruction operands and bytes. `emit_vm_instruction` records relocation evidence
+and checks VM fixups before appending bytes. The [Hunk target lookup](../../crates/opforge-asm/src/asmline_relocation.rs)
+walks expressions for both instruction and data fixups. A trailing `.W` or `.L`
+can select an instruction operand size. In data it remains part of the name.
+
+For symbol reads, follow `find_scoped` in the same line processor. It searches
+lexical scopes, the bare spelling and then imports. A dotted import owns its
+qualifier even when the member is absent. On pass one a block can defer an
+outer binding to allow a forward local definition. Compound values use their
+own lexical table. `lookup_scoped_entry` checks presence, while
+`resolve_scoped_entry` also enforces visibility before returning a borrowed entry.
 
 ## Separate core services from package execution
 
@@ -232,7 +242,7 @@ switches or family-specific operand cases.
 | `SourceMap`, `SourceOrigin` | [Source mapping](../../crates/opforge-types/src/source_map.rs): physical/generated origin and resource context for expanded lines |
 | Internal `Assembler` | Owns symbols, image, section/region maps, diagnostics, registry, replay observations and runtime caches |
 | `AsmLayoutState`, `AsmSymbolScopeState`, `AsmOutputState` | [Line state](../../crates/opforge-asm/src/state.rs): grouped execution responsibilities |
-| `ImageStore` | [Image backing](../../crates/opforge-types/src/image.rs): temporary-file-backed address/byte entries, not just a dense `Vec<u8>` |
+| `ImageStore` | [Image backing](../../crates/opforge-types/src/image.rs) stores five-byte address and value records in a temporary file |
 
 The borrowed public `Assembler<'a>` and `PreparedAssembly<'a>` keep configuration
 references valid for `'a`. Their referenced providers/options must outlive use.
@@ -255,6 +265,9 @@ combines that metadata with caller overrides. Its `emit_linker_outputs`,
 `emit_dependency_file` handle artifact orchestration through an `OutputSink`.
 [VM output bridge](../../crates/opforge-vm/src/vm_opasm.rs) exposes payload builders
 for binary, Intel HEX, S-record and linker outputs plus label/dependency rendering.
+In `ImageStore`, slice writes use bounded batches. Raw entries retain their write
+order. Binary output applies writes in sequence, while HEX and S-record output
+share `sorted_entries`. All three formats keep the last byte written at an address.
 Study one requested format through to the sink. Listing text and image payloads
 follow different paths. A successful parse alone does not prove output correctness.
 

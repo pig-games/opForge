@@ -1660,12 +1660,12 @@ impl<'a> AsmLine<'a> {
                     return false;
                 };
                 if matches!(
-                    self.layout.symbol_relocations.get(&resolved_name),
+                    self.layout.symbol_relocations.get(resolved_name),
                     Some(crate::state::SymbolRelocation::Unsupported)
                 ) {
                     return false;
                 }
-                match self.resolved_symbol_section_name(&resolved_name) {
+                match self.resolved_symbol_section_name(resolved_name) {
                     Some(section_name) => {
                         allow_current_section_symbols
                             && self.current_section_name().is_some_and(|current| {
@@ -1674,8 +1674,7 @@ impl<'a> AsmLine<'a> {
                             })
                     }
                     None => {
-                        self.symbols.entry(&resolved_name).is_some()
-                            || allow_current_section_symbols
+                        self.symbols.entry(resolved_name).is_some() || allow_current_section_symbols
                     }
                 }
             }
@@ -1689,15 +1688,15 @@ impl<'a> AsmLine<'a> {
         }
     }
 
-    fn resolve_symbol_name_for_relocation(&self, name: &str) -> Option<String> {
-        match self.resolve_scoped_name(name) {
-            Ok(Some(resolved)) => Some(resolved),
-            Ok(None) => self
-                .symbols
-                .entry(name)
-                .map(|entry| entry.name.clone())
-                .or_else(|| Some(name.to_string())),
-            Err(_) => self.symbols.entry(name).map(|entry| entry.name.clone()),
+    fn resolve_symbol_name_for_relocation<'s>(&'s self, name: &'s str) -> Option<&'s str> {
+        match self.resolve_scoped_entry(name) {
+            Ok(Some(entry)) => Some(&entry.name),
+            Ok(None) => Some(
+                self.symbols
+                    .entry(name)
+                    .map_or(name, |entry| entry.name.as_str()),
+            ),
+            Err(_) => self.symbols.entry(name).map(|entry| entry.name.as_str()),
         }
     }
 
@@ -1751,11 +1750,11 @@ impl<'a> AsmLine<'a> {
                 if self
                     .layout
                     .absolute_constant_symbols
-                    .contains(&resolved_name)
+                    .contains(resolved_name)
                 {
                     return None;
                 }
-                self.resolved_symbol_section_name(&resolved_name)
+                self.resolved_symbol_section_name(resolved_name)
             }
             Expr::Unary {
                 op: UnaryOp::Plus,
@@ -1843,11 +1842,11 @@ impl<'a> AsmLine<'a> {
                 if self
                     .layout
                     .absolute_constant_symbols
-                    .contains(&resolved_name)
+                    .contains(resolved_name)
                 {
                     return None;
                 }
-                self.resolved_symbol_section_name(&resolved_name)
+                self.resolved_symbol_section_name(resolved_name)
             }
             Expr::Unary {
                 op: UnaryOp::Plus,
@@ -2243,7 +2242,7 @@ impl<'a> AsmLine<'a> {
     fn lexical_name_candidates<'s>(&'s self, name: &'s str) -> impl Iterator<Item = String> + 's {
         (1..=self.symbol_scope.scope_stack.depth())
             .rev()
-            .map(move |depth| format!("{}.{}", self.symbol_scope.scope_stack.prefix(depth), name))
+            .map(move |depth| self.symbol_scope.scope_stack.qualify_at(depth, name))
             .chain(std::iter::once_with(move || name.to_string()))
     }
 
@@ -2449,7 +2448,7 @@ impl<'a> AsmLine<'a> {
         };
         let stack = &self.symbol_scope.scope_stack;
         for depth in (stop_depth + 1..=stack.depth()).rev() {
-            let candidate = format!("{}.{name}", stack.prefix(depth));
+            let candidate = stack.qualify_at(depth, name);
             if let Some(found) = lookup(&candidate) {
                 return Ok(Some(found));
             }
@@ -3464,15 +3463,14 @@ impl<'a> AsmLine<'a> {
         if self.lookup_loop_var(name).is_some() {
             return true;
         }
-        if let Some(resolved) = self.resolve_symbol_name_for_relocation(name) {
-            if let Some(provenance) = self.layout.symbol_relocations.get(&resolved) {
-                return *provenance == crate::state::SymbolRelocation::Absolute;
-            }
+        let resolved = self.resolve_symbol_name_for_relocation(name);
+        if let Some(provenance) = resolved.and_then(|key| self.layout.symbol_relocations.get(key)) {
+            return *provenance == crate::state::SymbolRelocation::Absolute;
         }
         // Dotted identifiers and member ASTs must resolve the same struct field.
         if let Some((owner, field)) = name.rsplit_once('.') {
-            if let Ok(Some(struct_name)) = self.resolve_scoped_name(owner) {
-                if let Some(def) = self.struct_table.get(&struct_name) {
+            if let Ok(Some(entry)) = self.resolve_scoped_entry(owner) {
+                if let Some(def) = self.struct_table.get(&entry.name) {
                     if let Some(member) = def
                         .fields
                         .iter()
@@ -3486,8 +3484,7 @@ impl<'a> AsmLine<'a> {
                 }
             }
         }
-        self.resolve_symbol_name_for_relocation(name)
-            .is_some_and(|resolved| self.layout.absolute_constant_symbols.contains(&resolved))
+        resolved.is_some_and(|key| self.layout.absolute_constant_symbols.contains(key))
     }
 
     fn expr_is_absolute_constant_symbol_expr(&self, expr: &Expr) -> bool {
@@ -3824,7 +3821,7 @@ impl<'a> AsmLine<'a> {
             }
             let resolved = self.resolve_symbol_name_for_relocation(name)?;
             let Some(crate::state::SymbolRelocation::Section(base)) =
-                self.layout.symbol_relocations.get(&resolved)
+                self.layout.symbol_relocations.get(resolved)
             else {
                 return None;
             };

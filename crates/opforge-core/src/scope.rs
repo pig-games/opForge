@@ -74,11 +74,20 @@ impl ScopeStack {
     }
 
     pub fn qualify(&self, name: &str) -> String {
-        if self.segments.is_empty() {
-            name.to_string()
-        } else {
-            format!("{}.{}", self.segments.join("."), name)
+        self.qualify_at(self.depth(), name)
+    }
+
+    /// Qualify at a segment boundary, including ancestors of a dotted scope.
+    pub fn qualify_at(&self, depth: usize, name: &str) -> String {
+        let segments = &self.segments[..depth];
+        let prefix_len = segments.iter().map(|part| part.len() + 1).sum::<usize>();
+        let mut qualified = String::with_capacity(prefix_len + name.len());
+        for segment in segments {
+            qualified.push_str(segment);
+            qualified.push('.');
         }
+        qualified.push_str(name);
+        qualified
     }
 
     pub fn push_named_with_kind(
@@ -164,5 +173,27 @@ impl ScopeStack {
 impl Default for ScopeStack {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qualify_at_uses_segment_depth_across_named_and_anonymous_frames() {
+        let mut stack = ScopeStack::new();
+        stack
+            .push_named_with_kind("Mixed.Ärea", ScopeKind::Namespace)
+            .unwrap();
+        stack.push_anonymous();
+        assert_eq!(stack.qualify_at(0, "x.y"), "x.y");
+        assert_eq!(stack.qualify_at(1, "x.y"), "Mixed.x.y");
+        assert_eq!(stack.qualify_at(2, "x.y"), "Mixed.Ärea.x.y");
+        assert_eq!(stack.qualify("x.y"), "Mixed.Ärea.__scope1.x.y");
+        stack.pop_expected(ScopeKind::Block).unwrap();
+        assert_eq!(stack.qualify("x.y"), "Mixed.Ärea.x.y");
+        stack.pop_expected(ScopeKind::Namespace).unwrap();
+        assert_eq!(stack.qualify("x.y"), "x.y");
     }
 }

@@ -509,22 +509,21 @@ impl<'a> AsmLine<'a> {
         name: &str,
         span: Span,
     ) -> Option<Result<i64, AstEvalError>> {
-        let parts: Vec<&str> = name.split('.').collect();
-        if parts.len() < 2 || parts.iter().any(|segment| segment.is_empty()) {
+        if !name.contains('.') || name.split('.').any(str::is_empty) {
             return None;
         }
 
-        for split_index in (1..parts.len()).rev() {
-            let base = parts[..split_index].join(".");
-            let fields = &parts[split_index..];
-            let base_value = match self.resolve_member_base_value(&base, span) {
+        // Try the longest possible owner first without rebuilding its name.
+        for (split, _) in name.rmatch_indices('.') {
+            let (base, fields) = name.split_at(split);
+            let base_value = match self.resolve_member_base_value(base, span) {
                 Ok(Some(value)) => value,
                 Ok(None) => continue,
                 Err(err) => return Some(Err(err)),
             };
 
             let mut current = base_value;
-            for field in fields {
+            for field in fields[1..].split('.') {
                 current = match current {
                     AsmValue::Struct(def) => {
                         if let Some(offset) = def
@@ -848,7 +847,7 @@ impl<'a> AssemblerContext for AsmLine<'a> {
         let Some(resolved) = self.resolve_symbol_name_for_relocation(name) else {
             return false;
         };
-        if let Some(provenance) = self.layout.symbol_relocations.get(&resolved) {
+        if let Some(provenance) = self.layout.symbol_relocations.get(resolved) {
             return !matches!(provenance, crate::state::SymbolRelocation::Absolute);
         }
         self.lookup_scoped_entry(name).is_some_and(|entry| {

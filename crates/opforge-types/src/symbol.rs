@@ -59,6 +59,17 @@ pub struct ImportItem {
     pub span: SourceSpan,
 }
 
+impl ImportItem {
+    /// An unaliased wildcard contributes names only when a public entry matches.
+    fn explicit_local_name(&self) -> Option<&str> {
+        match self.alias.as_deref() {
+            Some(alias) => Some(alias),
+            None if self.name == "*" => None,
+            None => Some(&self.name),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportParam {
     pub name: String,
@@ -106,6 +117,18 @@ pub struct ModuleInfo {
     pub logical_sections: Vec<LogicalSectionContract>,
     pub symbol_references: HashMap<String, HashSet<String>>,
     pub unowned_references: HashMap<String, HashSet<String>>,
+}
+
+impl ModuleInfo {
+    fn import_target(&self, qualifier: &str) -> Option<&str> {
+        self.imports.iter().find_map(|import| {
+            import
+                .qualifier
+                .as_deref()?
+                .eq_ignore_ascii_case(qualifier)
+                .then_some(import.module_id.as_str())
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,33 +342,25 @@ impl SymbolTable {
         }
         let info = self.module_info_mut(module).expect("module info");
 
-        if let Some(qualifier) = &import.qualifier {
-            if info
-                .imports
-                .iter()
-                .filter_map(|existing| existing.qualifier.as_ref())
-                .any(|existing| existing.eq_ignore_ascii_case(qualifier))
-            {
-                return ImportResult::AliasCollision;
-            }
+        if import
+            .qualifier
+            .as_deref()
+            .is_some_and(|alias| info.import_target(alias).is_some())
+        {
+            return ImportResult::AliasCollision;
         }
 
-        for item in &import.items {
-            if item.name == "*" && item.alias.is_none() {
-                continue;
-            }
-            let local = item.alias.as_deref().unwrap_or(&item.name);
+        for local in import
+            .items
+            .iter()
+            .filter_map(ImportItem::explicit_local_name)
+        {
             if info
                 .imports
                 .iter()
                 .flat_map(|existing| existing.items.iter())
-                .any(|existing| {
-                    if existing.name == "*" && existing.alias.is_none() {
-                        return false;
-                    }
-                    let existing_local = existing.alias.as_deref().unwrap_or(&existing.name);
-                    existing_local.eq_ignore_ascii_case(local)
-                })
+                .filter_map(ImportItem::explicit_local_name)
+                .any(|existing| existing.eq_ignore_ascii_case(local))
             {
                 return ImportResult::SelectiveCollision;
             }
@@ -630,17 +645,9 @@ impl SymbolTable {
     pub fn resolve_import_alias(&self, module: &str, alias: &str) -> Option<&str> {
         let profile_enabled = rust_symbol_profile_enabled();
         let started_at = profile_enabled.then(Instant::now);
-        let resolved = self.module_info(module).and_then(|info| {
-            info.imports.iter().find_map(|import| {
-                import.qualifier.as_ref().and_then(|candidate| {
-                    if candidate.eq_ignore_ascii_case(alias) {
-                        Some(import.module_id.as_str())
-                    } else {
-                        None
-                    }
-                })
-            })
-        });
+        let resolved = self
+            .module_info(module)
+            .and_then(|info| info.import_target(alias));
         if let Some(started_at) = started_at {
             self.rust_profile
                 .resolve_import_alias
@@ -655,24 +662,18 @@ impl SymbolTable {
         let started_at = profile_enabled.then(Instant::now);
         let resolved = self.module_info(module).and_then(|info| {
             info.imports.iter().find_map(|import| {
+                let target = import.module_id.as_str();
                 import.items.iter().find_map(|item| {
-                    if item.name == "*" && item.alias.is_none() {
-                        let full_name = format!("{}.{}", import.module_id, name);
-                        if let Some(entry) = self.entry(&full_name) {
-                            if entry.visibility == SymbolVisibility::Public {
-                                let target_name =
-                                    entry.name.rsplit('.').next().unwrap_or(&entry.name);
-                                return Some((import.module_id.as_str(), target_name));
-                            }
-                        }
+                    if let Some(local) = item.explicit_local_name() {
+                        return local
+                            .eq_ignore_ascii_case(name)
+                            .then_some((target, item.name.as_str()));
+                    }
+                    let entry = self.entry(&format!("{target}.{name}"))?;
+                    if entry.visibility != SymbolVisibility::Public {
                         return None;
                     }
-                    let local = item.alias.as_deref().unwrap_or(&item.name);
-                    if local.eq_ignore_ascii_case(name) {
-                        Some((import.module_id.as_str(), item.name.as_str()))
-                    } else {
-                        None
-                    }
+                    Some((target, entry.name.rsplit('.').next()?))
                 })
             })
         });
@@ -688,66 +689,20 @@ impl SymbolTable {
     pub fn resolve_imported_symbol(&self, module: &str, name: &str) -> ImportedSymbolResolution {
         let profile_enabled = rust_symbol_profile_enabled();
         let started_at = profile_enabled.then(Instant::now);
-        let resolved = {
-            let Some(info) = self.module_info(module) else {
-                if let Some(started_at) = started_at {
-                    self.rust_profile
-                        .resolve_imported_symbol
-                        .record(started_at.elapsed());
-                }
-                return ImportedSymbolResolution::Unresolved;
-            };
-
-            if !name.contains('.') {
-                if let Some((target_module, target_name)) =
-                    self.resolve_selective_import(module, name)
-                {
-                    self.resolved_import_name(target_module, target_name)
-                } else {
-                    ImportedSymbolResolution::Unresolved
-                }
-            } else if let Some((prefix, rest)) = name.split_once('.') {
-                if let Some(import) = info.imports.iter().find(|import| {
-                    import
-                        .qualifier
-                        .as_ref()
-                        .is_some_and(|qualifier| qualifier.eq_ignore_ascii_case(prefix))
-                }) {
-                    self.resolved_import_name(import.module_id.as_str(), rest)
-                } else {
-                    let mut matches = info.imports.iter().filter_map(|import| {
-                        let module_id = import.module_id.as_str();
-                        let separator_index = module_id.len();
-                        if name.len() <= separator_index || !name.is_char_boundary(separator_index)
-                        {
-                            return None;
-                        }
-                        let (candidate_module, rest_with_dot) = name.split_at(separator_index);
-                        if !candidate_module.eq_ignore_ascii_case(module_id)
-                            || !rest_with_dot.starts_with('.')
-                        {
-                            return None;
-                        }
-                        let target_name = &rest_with_dot[1..];
-                        if target_name.is_empty() {
-                            return None;
-                        }
-                        Some(self.resolved_import_name(module_id, target_name))
-                    });
-
-                    if let Some(first) = matches.next() {
-                        if matches.next().is_some() {
-                            ImportedSymbolResolution::Ambiguous
-                        } else {
-                            first
-                        }
+        let resolved = if let Some((qualifier, rest)) = name.split_once('.') {
+            self.module_info(module)
+                .map_or(ImportedSymbolResolution::Unresolved, |info| {
+                    if let Some(target) = info.import_target(qualifier) {
+                        self.resolved_import_name(target, rest)
                     } else {
-                        ImportedSymbolResolution::Unresolved
+                        self.resolve_full_import_path(info, name)
                     }
-                }
-            } else {
-                ImportedSymbolResolution::Unresolved
-            }
+                })
+        } else {
+            self.resolve_selective_import(module, name)
+                .map_or(ImportedSymbolResolution::Unresolved, |(target, item)| {
+                    self.resolved_import_name(target, item)
+                })
         };
         if let Some(started_at) = started_at {
             self.rust_profile
@@ -755,6 +710,24 @@ impl SymbolTable {
                 .record(started_at.elapsed());
         }
         resolved
+    }
+
+    fn resolve_full_import_path(&self, info: &ModuleInfo, name: &str) -> ImportedSymbolResolution {
+        // With no matching qualifier, two imported module prefixes are ambiguous
+        // even if just one of the resulting symbols is defined so far.
+        let mut matches = info.imports.iter().filter_map(|import| {
+            let module = import.module_id.as_str();
+            let (prefix, rest) = name.split_at_checked(module.len())?;
+            let item = rest.strip_prefix('.')?;
+            (prefix.eq_ignore_ascii_case(module) && !item.is_empty()).then_some((module, item))
+        });
+        let Some((module, item)) = matches.next() else {
+            return ImportedSymbolResolution::Unresolved;
+        };
+        if matches.next().is_some() {
+            return ImportedSymbolResolution::Ambiguous;
+        }
+        self.resolved_import_name(module, item)
     }
 
     fn resolved_import_name(&self, module_id: &str, symbol_name: &str) -> ImportedSymbolResolution {
@@ -827,7 +800,7 @@ impl SymbolTable {
                 }
                 let mut checked_import_items = HashSet::new();
                 for item in import.items.iter().chain(import.selected_roots.iter()) {
-                    if item.name == "*" && item.alias.is_none() {
+                    if item.explicit_local_name().is_none() {
                         continue;
                     }
                     if !checked_import_items
@@ -1527,6 +1500,15 @@ mod tests {
         );
 
         assert_eq!(
+            table.resolve_import_alias("ALPHA", "Engine"),
+            Some("opasm.amigaos.engine")
+        );
+        assert_eq!(table.resolve_import_alias("alpha", "M"), Some("math"));
+        assert_eq!(
+            table.resolve_selective_import("alpha", "ToTaL"),
+            Some(("math", "sum"))
+        );
+        assert_eq!(
             table.resolve_imported_symbol("alpha", "engine.sessionPass"),
             ImportedSymbolResolution::Resolved {
                 module_id: "opasm.amigaos.engine".to_string(),
@@ -1613,6 +1595,15 @@ mod tests {
         );
         assert_eq!(
             table.resolve_imported_symbol("alpha", "pkg.missing.entry"),
+            ImportedSymbolResolution::Unresolved
+        );
+        // The byte length of "pkg.core" falls inside the final character.
+        assert_eq!(
+            table.resolve_imported_symbol("alpha", "pkg.coré.entry"),
+            ImportedSymbolResolution::Unresolved
+        );
+        assert_eq!(
+            table.resolve_imported_symbol("alpha", "pkg.core."),
             ImportedSymbolResolution::Unresolved
         );
     }

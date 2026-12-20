@@ -33,6 +33,7 @@
 - [Operating contract](../AGENTS.md)
 - [Workflow](workflow/README.md)
 - [Shared workflow notebook](workflow/NOTES.md)
+- [v1.0.0-beta.1 release qualification checklist](workflow/beta1-qualification.md)
 - [Optional artifact skills](../skills/README.md)
 - [Native assembler completion plan](plans/native-runtime-reset.md)
 

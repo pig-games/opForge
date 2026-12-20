@@ -1,13 +1,161 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-//! Preserve assignment relocation meaning independently of the numeric value.
+//! Resolve Hunk targets and preserve the section identity of assignments.
 //! A snapshot freezes both its value and its section identity; looking up its
 //! initializer again at emission would observe later mutations instead.
 use super::*;
 use crate::state::SymbolRelocation;
 
 impl AsmLine<'_> {
+    pub(super) fn resolve_symbol_name_for_relocation<'s>(
+        &'s self,
+        name: &'s str,
+    ) -> Option<&'s str> {
+        match self.resolve_scoped_entry(name) {
+            Ok(Some(entry)) => Some(&entry.name),
+            Ok(None) => Some(
+                self.symbols
+                    .entry(name)
+                    .map_or(name, |entry| entry.name.as_str()),
+            ),
+            Err(_) => self.symbols.entry(name).map(|entry| entry.name.as_str()),
+        }
+    }
+
+    pub(super) fn resolved_symbol_section_name(&self, resolved_name: &str) -> Option<String> {
+        if let Some(provenance) = self.layout.symbol_relocations.get(resolved_name) {
+            return match provenance {
+                SymbolRelocation::Section(section) => Some(section.clone()),
+                _ => None,
+            };
+        }
+        if let Some(section_name) = self.layout.section_symbol_sections.get(resolved_name) {
+            return Some(section_name.clone());
+        }
+        let entry = self.symbols.entry(resolved_name)?;
+        for (section_name, section) in &self.layout.sections {
+            let Some(base_addr) = section.base_addr else {
+                continue;
+            };
+            let Some(end_addr) = base_addr.checked_add(section.max_pc) else {
+                continue;
+            };
+            if entry.val >= base_addr && entry.val < end_addr {
+                return Some(section_name.clone());
+            }
+        }
+        None
+    }
+
+    pub(super) fn is_absolute_size_suffix(field: &str) -> bool {
+        field.eq_ignore_ascii_case("W") || field.eq_ignore_ascii_case("L")
+    }
+
+    pub(super) fn absolute_size_base(name: &str) -> Option<&str> {
+        let (base, field) = name.rsplit_once('.')?;
+        Self::is_absolute_size_suffix(field).then_some(base)
+    }
+
+    pub(super) fn hunk_abs32_target_section_for_expr(&self, expr: &Expr) -> Option<String> {
+        self.hunk_abs32_target_section(expr, OutputFixupSource::Instruction)
+    }
+
+    pub(super) fn hunk_abs32_target_section_for_data_expr(&self, expr: &Expr) -> Option<String> {
+        self.hunk_abs32_target_section(expr, OutputFixupSource::Data)
+    }
+
+    fn hunk_abs32_target_section(&self, expr: &Expr, source: OutputFixupSource) -> Option<String> {
+        if let Some(provenance) = self.typed_expression_provenance(expr) {
+            return match provenance {
+                SymbolRelocation::Section(section) => Some(self.hunk_output_section(&section)),
+                _ => None,
+            };
+        }
+        let section = match expr {
+            Expr::Dollar(_) => self.layout.current_section.clone(),
+            Expr::Identifier(name, _) => {
+                // In data a trailing .W or .L is part of the identifier.
+                let symbol = match source {
+                    OutputFixupSource::Instruction => {
+                        Self::absolute_size_base(name).unwrap_or(name)
+                    }
+                    OutputFixupSource::Data => name.as_str(),
+                };
+                if self.lookup_loop_var(symbol).is_some() {
+                    return None;
+                }
+                let resolved = self.resolve_symbol_name_for_relocation(symbol)?;
+                if self.layout.absolute_constant_symbols.contains(resolved) {
+                    return None;
+                }
+                self.resolved_symbol_section_name(resolved)
+            }
+            Expr::Unary {
+                op: UnaryOp::Plus,
+                expr: inner,
+                ..
+            }
+            | Expr::Immediate(inner, _)
+            | Expr::Indirect(inner, _)
+            | Expr::IndirectLong(inner, _) => self.hunk_abs32_target_section(inner, source),
+            Expr::Member { base, field, .. }
+                if source == OutputFixupSource::Instruction
+                    && Self::is_absolute_size_suffix(field) =>
+            {
+                self.hunk_abs32_target_section(base, source)
+            }
+            // Named equates and struct fields can be absolute addends too.
+            Expr::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+                ..
+            } if self.expr_is_absolute_constant_symbol_expr(left) => {
+                self.hunk_abs32_target_section(right, source)
+            }
+            Expr::Binary {
+                op: BinaryOp::Add | BinaryOp::Subtract,
+                left,
+                right,
+                ..
+            } if self.expr_is_absolute_constant_symbol_expr(right) => {
+                self.hunk_abs32_target_section(left, source)
+            }
+            _ => None,
+        };
+        section.map(|name| self.hunk_output_section(&name))
+    }
+
+    #[cfg(not(feature = "vm-runtime-only"))]
+    pub(super) fn eval_hunk_abs32_relocation_value(
+        &self,
+        expr: &Expr,
+    ) -> Result<Option<(u32, String)>, AstEvalError> {
+        let Some(target_section) = self.hunk_abs32_target_section_for_expr(expr) else {
+            return Ok(None);
+        };
+        let value = self.eval_expr_for_relocatable_field(expr)? as u32;
+        let Some(base_addr) = self.hunk_relocation_base_address(&target_section) else {
+            return Ok(None);
+        };
+        let adjusted = value.checked_sub(base_addr).ok_or_else(|| {
+            AstEvalError::directive(
+                "section relocation value underflows the target section base",
+                expr_span(expr),
+            )
+        })?;
+        Ok(Some((adjusted, target_section)))
+    }
+
+    #[cfg(feature = "vm-runtime-only")]
+    pub(super) fn eval_hunk_abs32_relocation_value(
+        &self,
+        _expr: &Expr,
+    ) -> Result<Option<(u32, String)>, AstEvalError> {
+        Ok(None)
+    }
+
     pub(super) fn external_displacement_fixup(
         &self,
         mnemonic: &str,

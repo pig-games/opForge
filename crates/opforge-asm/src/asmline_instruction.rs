@@ -315,12 +315,7 @@ impl<'a> AsmLine<'a> {
             let Expr::Identifier(name, _) = operand else {
                 continue;
             };
-            let Some((symbol, suffix)) = name.rsplit_once('.') else {
-                continue;
-            };
-            if !symbol.is_empty()
-                && (suffix.eq_ignore_ascii_case("W") || suffix.eq_ignore_ascii_case("L"))
-            {
+            if let Some(symbol) = Self::absolute_size_base(name).filter(|base| !base.is_empty()) {
                 self.record_named_reference(symbol);
             }
         }

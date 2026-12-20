@@ -884,15 +884,11 @@ impl<'a> AssemblerContext for AsmLine<'a> {
             return Ok(None);
         };
         let value = match expr {
-            Expr::Member { base, field, .. }
-                if field.eq_ignore_ascii_case("W") || field.eq_ignore_ascii_case("L") =>
-            {
+            Expr::Member { base, field, .. } if Self::is_absolute_size_suffix(field) => {
                 self.eval_expr(base)?
             }
             Expr::Identifier(name, span) => {
-                if let Some((base, _)) = name.rsplit_once('.').filter(|(_, field)| {
-                    field.eq_ignore_ascii_case("W") || field.eq_ignore_ascii_case("L")
-                }) {
+                if let Some(base) = Self::absolute_size_base(name) {
                     self.eval_expr(&Expr::Identifier(base.to_string(), *span))?
                 } else {
                     self.eval_expr(expr)?

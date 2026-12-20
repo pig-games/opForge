@@ -235,8 +235,8 @@ fn compact_scope_wide_import_fs_uae() {
 }
 
 #[test]
-#[ignore = "known native readiness gap: multiple explicit modules with provider first"]
-fn compact_scope_provider_first_readiness_fs_uae() {
+#[ignore = "requires configured FS-UAE; multiple explicit modules with provider first"]
+fn compact_scope_provider_first_fs_uae() {
     let provider = ".module dep\n.cpu m68020\n.pub\nShape .struct\nfield .long ?\n.endstruct\npayload = Shape.field+7\nemit .macro x\n.word .x\n.endmacro\nroutine .block\n.word payload\n.bend\n.endmodule\n";
     let caller = ".module app\n.cpu m68020\n.use dep as lib\n.lib.emit lib.payload\n.long lib.routine\n.endmodule\n.end\n";
     native_import(vec![("main.asm", format!("{provider}{caller}"))]);

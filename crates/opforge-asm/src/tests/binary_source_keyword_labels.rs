@@ -126,14 +126,11 @@ fn compact_keyword_scoped_struct_fs_uae() {
     assert_binary_source(STRUCT_EXTENT_SOURCE.into(), "m68020".into());
 }
 
-// A measured convergence gap, not an unsupported source-language form.
-// Keep the positive Rust/native probe above when removing this readiness check.
 #[test]
-#[ignore = "requires configured FS-UAE; current block-local constant capture gap"]
-fn compact_keyword_scoped_struct_known_gap_fs_uae() {
-    assert_native_files_rejection(
-        &[("input.asm", STRUCT_EXTENT_SOURCE)],
-        "m68020",
-        Some("[file 00000001, line 00000008]"),
-    );
+#[ignore = "requires configured FS-UAE; undefined block-local struct extent"]
+fn compact_keyword_scoped_struct_undefined_extent_fs_uae() {
+    let source = STRUCT_EXTENT_SOURCE.replace("MAX_RECORDS=3", "OTHER_COUNT=3");
+    let files = [("input.asm", source.as_str())];
+    assert!(graph::oracle_with_roots(&files, &[]).is_err());
+    assert_native_files_rejection(&files, "m68020", Some("[file 00000001, line 00000008]"));
 }

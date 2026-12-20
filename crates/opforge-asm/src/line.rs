@@ -3637,27 +3637,6 @@ impl<'a> AsmLine<'a> {
         Err(AstEvalError::directive(message, span))
     }
 
-    fn validate_instruction_emit_span(
-        &self,
-        mnemonic: &str,
-        operands: &[Expr],
-        byte_count: usize,
-    ) -> Result<(), AstEvalError> {
-        let size_bytes = match u32::try_from(byte_count) {
-            Ok(size_bytes) => size_bytes,
-            Err(_) => {
-                return Err(ast_eval_error(
-                    AsmErrorKind::Instruction,
-                    "instruction size overflow exceeds supported range",
-                    operands.first().map(expr_span).unwrap_or_default(),
-                ));
-            }
-        };
-        let span = operands.first().map(expr_span).unwrap_or_default();
-        let label = format!("instruction {}", mnemonic.to_ascii_uppercase());
-        self.validate_program_span(size_bytes, &label, span)
-    }
-
     fn current_cpu_little_endian(&self) -> bool {
         self.cpu_mode.little_endian
     }

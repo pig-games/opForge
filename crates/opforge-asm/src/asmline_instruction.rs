@@ -358,73 +358,12 @@ impl<'a> AsmLine<'a> {
                         None,
                     ));
                 }
-                if let Err(err) =
+                if let Err(status) =
                     self.validate_instruction_emit_span(mnemonic, operands, bytes.len())
                 {
-                    return Some(self.failure_at_span(
-                        LineStatus::Error,
-                        AsmErrorKind::Instruction,
-                        err.error.message(),
-                        None,
-                        err.span,
-                    ));
+                    return Some(status);
                 }
-                let instruction_offset = match u32::try_from(self.bytes.len()) {
-                    Ok(offset) => offset,
-                    Err(_) => {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation base exceeds supported range",
-                            None,
-                        ))
-                    }
-                };
-                self.record_instruction_relocation_proof(
-                    mnemonic,
-                    operands,
-                    &effects,
-                    &bytes,
-                    instruction_offset,
-                );
-                for fixup in effects.output_fixups {
-                    if fixup.width != 4
-                        || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute
-                    {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "VM runtime emitted an unsupported output fixup",
-                            None,
-                        ));
-                    }
-                    let Some(offset) = instruction_offset.checked_add(fixup.offset) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation offset exceeds supported range",
-                            None,
-                        ));
-                    };
-                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
-                        offset,
-                        fixup.encoded_addend,
-                        fixup.target,
-                        fixup.endian,
-                        OutputFixupSource::Instruction,
-                    ) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation requires an active section",
-                            None,
-                        ));
-                    };
-                    self.mark_current_section_hunk_relocatable();
-                    self.pending_output_fixups.push(output_fixup);
-                }
-                self.bytes.extend_from_slice(&bytes);
-                Some(LineStatus::Ok)
+                Some(self.emit_vm_instruction(mnemonic, operands, &bytes, effects))
             }
             Ok(None) => None,
             Err(err) => Some(if let Some(operand) = operands.last() {
@@ -486,18 +425,12 @@ impl<'a> AsmLine<'a> {
                     "rust.encode",
                     rust_encode_elapsed,
                 );
-                if let Err(err) = self.validate_instruction_emit_span(
+                if let Err(status) = self.validate_instruction_emit_span(
                     mapped_mnemonic,
                     effective_operands,
                     bytes.len(),
                 ) {
-                    return self.failure_at_span(
-                        LineStatus::Error,
-                        AsmErrorKind::Instruction,
-                        err.error.message(),
-                        None,
-                        err.span,
-                    );
+                    return status;
                 }
                 if self.in_section()
                     && !self.family_operands_keep_current_section_relocation_free(
@@ -578,24 +511,28 @@ impl<'a> AsmLine<'a> {
             return status;
         }
 
-        match pipeline
+        // Family encoders use the effective operands for diagnostics. A CPU
+        // fallback reports the span in the original operand list.
+        let (encoded, span_operands) = match pipeline
             .family
             .encode_instruction(mapped_mnemonic, resolved_operands.as_ref(), self)
             .into_outcome()
         {
+            Ok(None) => (
+                pipeline
+                    .cpu
+                    .encode_instruction(mapped_mnemonic, resolved_operands.as_ref(), self)
+                    .into_outcome(),
+                operands,
+            ),
+            result => (result, effective_operands),
+        };
+        match encoded {
             Ok(Some(mut bytes)) => {
-                if let Err(err) = self.validate_instruction_emit_span(
-                    mapped_mnemonic,
-                    effective_operands,
-                    bytes.len(),
-                ) {
-                    return self.failure_at_span(
-                        LineStatus::Error,
-                        AsmErrorKind::Instruction,
-                        err.error.message(),
-                        None,
-                        err.span,
-                    );
+                if let Err(status) =
+                    self.validate_instruction_emit_span(mapped_mnemonic, span_operands, bytes.len())
+                {
+                    return status;
                 }
                 let supported_output_fixups = match self.queue_instruction_output_fixups(
                     pipeline.family_id,
@@ -640,73 +577,12 @@ impl<'a> AsmLine<'a> {
                     )
                 }
             }
-            Ok(None) => match pipeline
-                .cpu
-                .encode_instruction(mapped_mnemonic, resolved_operands.as_ref(), self)
-                .into_outcome()
-            {
-                Ok(Some(mut bytes)) => {
-                    if let Err(err) =
-                        self.validate_instruction_emit_span(mapped_mnemonic, operands, bytes.len())
-                    {
-                        return self.failure_at_span(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            err.error.message(),
-                            None,
-                            err.span,
-                        );
-                    }
-                    let supported_output_fixups = match self.queue_instruction_output_fixups(
-                        pipeline.family_id,
-                        resolved_operands.as_ref(),
-                        &mut bytes,
-                    ) {
-                        Ok(supported) => supported,
-                        Err(status) => return status,
-                    };
-                    if self.in_section()
-                        && !supported_output_fixups
-                        && !self.family_operands_keep_current_section_relocation_free(
-                            pipeline.family_id,
-                            mapped_operands,
-                        )
-                    {
-                        self.mark_current_section_not_relocation_free();
-                    }
-                    self.bytes.extend_from_slice(&bytes);
-                    self.apply_cpu_runtime_state_after_encode(
-                        pipeline.cpu.as_ref(),
-                        mapped_mnemonic,
-                        resolved_operands.as_ref(),
-                    );
-                    LineStatus::Ok
-                }
-                Err(err) => {
-                    if let Some(span) = err.span {
-                        self.failure_at_span(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            &err.message,
-                            None,
-                            span,
-                        )
-                    } else {
-                        self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            &err.message,
-                            None,
-                        )
-                    }
-                }
-                Ok(None) => self.failure_instruction_not_found(
-                    LineStatus::Error,
-                    pipeline,
-                    mnemonic,
-                    family_operands,
-                ),
-            },
+            Ok(None) => self.failure_instruction_not_found(
+                LineStatus::Error,
+                pipeline,
+                mnemonic,
+                family_operands,
+            ),
         }
     }
 
@@ -2159,73 +2035,12 @@ impl<'a> AsmLine<'a> {
                         None,
                     ));
                 }
-                if let Err(err) =
+                if let Err(status) =
                     self.validate_instruction_emit_span(mnemonic, operands, bytes.len())
                 {
-                    return Some(self.failure_at_span(
-                        LineStatus::Error,
-                        AsmErrorKind::Instruction,
-                        err.error.message(),
-                        None,
-                        err.span,
-                    ));
+                    return Some(status);
                 }
-                let instruction_offset = match u32::try_from(self.bytes.len()) {
-                    Ok(offset) => offset,
-                    Err(_) => {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation base exceeds supported range",
-                            None,
-                        ))
-                    }
-                };
-                self.record_instruction_relocation_proof(
-                    mnemonic,
-                    operands,
-                    &effects,
-                    &bytes,
-                    instruction_offset,
-                );
-                for fixup in effects.output_fixups {
-                    if fixup.width != 4
-                        || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute
-                    {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "VM runtime emitted an unsupported output fixup",
-                            None,
-                        ));
-                    }
-                    let Some(offset) = instruction_offset.checked_add(fixup.offset) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation offset exceeds supported range",
-                            None,
-                        ));
-                    };
-                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
-                        offset,
-                        fixup.encoded_addend,
-                        fixup.target,
-                        fixup.endian,
-                        OutputFixupSource::Instruction,
-                    ) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation requires an active section",
-                            None,
-                        ));
-                    };
-                    self.mark_current_section_hunk_relocatable();
-                    self.pending_output_fixups.push(output_fixup);
-                }
-                self.bytes.extend_from_slice(&bytes);
-                Some(LineStatus::Ok)
+                Some(self.emit_vm_instruction(mnemonic, operands, &bytes, effects))
             }
             Ok(None) => Some(self.failure(
                 LineStatus::Error,
@@ -2252,6 +2067,82 @@ impl<'a> AsmLine<'a> {
                 None,
             )),
         }
+    }
+
+    fn validate_instruction_emit_span(
+        &mut self,
+        mnemonic: &str,
+        operands: &[Expr],
+        byte_count: usize,
+    ) -> Result<(), LineStatus> {
+        let span = operands.first().map(expr_span).unwrap_or_default();
+        let result = match u32::try_from(byte_count) {
+            Ok(size) => {
+                let label = format!("instruction {}", mnemonic.to_ascii_uppercase());
+                self.validate_program_span(size, &label, span)
+            }
+            Err(_) => Err(ast_eval_error(
+                AsmErrorKind::Instruction,
+                "instruction size overflow exceeds supported range",
+                span,
+            )),
+        };
+        result.map_err(|err| {
+            self.failure_at_span(
+                LineStatus::Error,
+                AsmErrorKind::Instruction,
+                err.error.message(),
+                None,
+                err.span,
+            )
+        })
+    }
+
+    /// The caller validates the source span first. Relocation proof uses the
+    /// mnemonic and expressions that selected the bytes, which may differ.
+    fn emit_vm_instruction(
+        &mut self,
+        mnemonic: &str,
+        operands: &[Expr],
+        bytes: &[u8],
+        effects: vm::runtime_model_types::VmInstructionEffects,
+    ) -> LineStatus {
+        let Ok(instruction_offset) = u32::try_from(self.bytes.len()) else {
+            return self.instruction_error("instruction relocation base exceeds supported range");
+        };
+        self.record_instruction_relocation_proof(
+            mnemonic,
+            operands,
+            &effects,
+            bytes,
+            instruction_offset,
+        );
+        for fixup in effects.output_fixups {
+            if fixup.width != 4 || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute {
+                return self.instruction_error("VM runtime emitted an unsupported output fixup");
+            }
+            let Some(offset) = instruction_offset.checked_add(fixup.offset) else {
+                return self
+                    .instruction_error("instruction relocation offset exceeds supported range");
+            };
+            let Some(output_fixup) = self.hunk_abs32_output_fixup(
+                offset,
+                fixup.encoded_addend,
+                fixup.target,
+                fixup.endian,
+                OutputFixupSource::Instruction,
+            ) else {
+                return self.instruction_error("instruction relocation requires an active section");
+            };
+            self.mark_current_section_hunk_relocatable();
+            self.pending_output_fixups.push(output_fixup);
+        }
+        self.bytes.extend_from_slice(bytes);
+        LineStatus::Ok
+    }
+
+    fn instruction_error(&mut self, message: &str) -> LineStatus {
+        self.failure(LineStatus::Error, AsmErrorKind::Instruction, message, None)
     }
 
     fn record_instruction_relocation_proof(
@@ -2429,72 +2320,16 @@ impl<'a> AsmLine<'a> {
                     return None;
                 }
 
-                if let Err(err) =
+                if let Err(status) =
                     self.validate_instruction_emit_span(mapped_mnemonic, operands, bytes.len())
                 {
-                    return Some(self.failure_at_span(
-                        LineStatus::Error,
-                        AsmErrorKind::Instruction,
-                        err.error.message(),
-                        None,
-                        err.span,
-                    ));
+                    return Some(status);
                 }
-                let instruction_offset = match u32::try_from(self.bytes.len()) {
-                    Ok(offset) => offset,
-                    Err(_) => {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation base exceeds supported range",
-                            None,
-                        ))
-                    }
-                };
-                self.record_instruction_relocation_proof(
-                    mnemonic,
-                    runtime_expr_operands,
-                    &effects,
-                    &bytes,
-                    instruction_offset,
-                );
-                for fixup in effects.output_fixups {
-                    if fixup.width != 4
-                        || fixup.kind != vm::fixup_vm::PortableOutputFixupKind::Absolute
-                    {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "VM runtime emitted an unsupported output fixup",
-                            None,
-                        ));
-                    }
-                    let Some(offset) = instruction_offset.checked_add(fixup.offset) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation offset exceeds supported range",
-                            None,
-                        ));
-                    };
-                    let Some(output_fixup) = self.hunk_abs32_output_fixup(
-                        offset,
-                        fixup.encoded_addend,
-                        fixup.target,
-                        fixup.endian,
-                        OutputFixupSource::Instruction,
-                    ) else {
-                        return Some(self.failure(
-                            LineStatus::Error,
-                            AsmErrorKind::Instruction,
-                            "instruction relocation requires an active section",
-                            None,
-                        ));
-                    };
-                    self.mark_current_section_hunk_relocatable();
-                    self.pending_output_fixups.push(output_fixup);
+                let status =
+                    self.emit_vm_instruction(mnemonic, runtime_expr_operands, &bytes, effects);
+                if status != LineStatus::Ok {
+                    return Some(status);
                 }
-                self.bytes.extend_from_slice(&bytes);
                 if let Ok(resolved_operands) =
                     pipeline
                         .cpu
@@ -2635,16 +2470,10 @@ impl<'a> AsmLine<'a> {
         operands: &[Expr],
         bytes: &[u8],
     ) -> Option<LineStatus> {
-        if let Err(err) =
+        if let Err(status) =
             self.validate_instruction_emit_span(mapped_mnemonic, operands, bytes.len())
         {
-            return Some(self.failure_at_span(
-                LineStatus::Error,
-                AsmErrorKind::Instruction,
-                err.error.message(),
-                None,
-                err.span,
-            ));
+            return Some(status);
         }
         self.bytes.extend_from_slice(bytes);
         None
@@ -2889,6 +2718,45 @@ mod tests {
             line: 1,
             col_start: 1,
             col_end: 1,
+        }
+    }
+
+    #[test]
+    fn vm_fixup_errors_keep_the_instruction_bytes_unwritten() {
+        use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
+        use vm::runtime_model_types::VmInstructionEffects;
+
+        for (width, offset, message) in [
+            (2, 0, "VM runtime emitted an unsupported output fixup"),
+            (
+                4,
+                u32::MAX,
+                "instruction relocation offset exceeds supported range",
+            ),
+            (4, 0, "instruction relocation requires an active section"),
+        ] {
+            let mut symbols = SymbolTable::new();
+            let registry = ModuleRegistry::new();
+            let mut asm = AsmLine::new(&mut symbols, &registry);
+            asm.bytes.extend_from_slice(&[0x12, 0x34]);
+            let effects = VmInstructionEffects {
+                output_fixups: vec![PortableOutputFixup {
+                    offset,
+                    width,
+                    kind: PortableOutputFixupKind::Absolute,
+                    endian: EncodingEndian::Big,
+                    target: "data".into(),
+                    encoded_addend: 0,
+                }],
+                ..Default::default()
+            };
+            assert_eq!(
+                asm.emit_vm_instruction("op", &[], &[0; 4], effects),
+                LineStatus::Error
+            );
+            assert_eq!(asm.error().unwrap().message(), message);
+            assert_eq!(asm.bytes.as_slice(), &[0x12, 0x34]);
+            assert!(asm.pending_output_fixups.is_empty());
         }
     }
 

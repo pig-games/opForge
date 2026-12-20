@@ -53,3 +53,25 @@ Current native completion status, including full opcore and CPU-family gaps, is
 tracked in the [native assembler plan](native-runtime-reset.md). Fresh completed
 native proof must follow the
 [native parity contract](../../agents/rules/native-rust-parity-porting.md).
+
+## Engineering note — validating CPU family contributions
+
+The [package builder](../../crates/opforge-vm/src/builder.rs) already collects
+instruction programs and mode selectors through the
+[registry](../../crates/opforge-registry/src/registry.rs). Consider three
+checks on that path in a future review.
+
+1. **Check ownership before combining contributions.** While the builder still
+   knows which family supplied each descriptor, check that its declared owner
+   is that family or one of its CPUs or dialects. Test a valid CPU owner, an
+   unknown owner and a registered CPU belonging to another family.
+2. **Check selector targets after collecting programs.** For selectors that
+   require a statically identifiable program, apply the runtime lookup rules
+   to the complete package. Test both a missing target and a valid target
+   collected after its selector.
+   Preserve the [runtime diagnostic](../../crates/opforge-vm/src/runtime_tests.rs)
+   for programs that can only be resolved during execution.
+3. **Test registration order.** Register the same two families in opposite
+   orders in separate registries. With identical build settings, compare the
+   serialized package bytes. Building twice from one registry would miss a
+   dependency on insertion order.

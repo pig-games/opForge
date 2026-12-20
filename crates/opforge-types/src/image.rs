@@ -130,13 +130,17 @@ impl ImageStore {
     }
 
     fn read_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
+        if let Some(err) = &self.write_error {
+            return Err(io::Error::new(err.kind(), err.to_string()));
+        }
         let Some(backing_file) = self.backing_file.as_ref() else {
             return Err(io::Error::other(
                 "ImageStore unavailable: no readable temp file",
             ));
         };
+        backing_file.as_file().sync_all()?;
         let mut reader = BufReader::new(backing_file.reopen()?);
-        let mut entries = Vec::new();
+        let mut entries = Vec::with_capacity(self.entries);
         loop {
             let mut buf = [0u8; ENTRY_SIZE];
             match reader.read_exact(&mut buf) {
@@ -154,35 +158,25 @@ impl ImageStore {
         Ok(entries)
     }
 
-    fn ensure_ready(&self) -> io::Result<()> {
-        if let Some(err) = &self.write_error {
-            return Err(io::Error::new(err.kind(), err.to_string()));
-        }
-        if let Some(backing_file) = self.backing_file.as_ref() {
-            backing_file.as_file().sync_all()?;
-        }
-        Ok(())
+    fn sorted_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
+        let mut entries = self.read_entries()?;
+        // A stable sort keeps repeated writes in order. dedup_by passes the
+        // later record first and retains the earlier slot.
+        entries.sort_by_key(|entry| entry.addr);
+        entries.dedup_by(|later, earlier| {
+            if later.addr != earlier.addr {
+                return false;
+            }
+            earlier.value = later.value;
+            true
+        });
+        Ok(entries)
     }
 
     /// Write an Intel HEX file. Deduplicates by address (last write wins)
     /// and sorts records by address. Optional `go_addr` emits a start-address record.
     pub fn write_hex_file<W: Write>(&self, mut out: W, go_addr: Option<&str>) -> io::Result<()> {
-        self.ensure_ready()?;
-        let raw_entries = self.read_entries()?;
-
-        // Deduplicate entries by address (last-write-wins), then sort by address.
-        let entries = {
-            let mut seen = std::collections::HashMap::<u32, u8>::new();
-            for entry in &raw_entries {
-                seen.insert(entry.addr, entry.value);
-            }
-            let mut deduped: Vec<ImageStoreEntry> = seen
-                .into_iter()
-                .map(|(addr, value)| ImageStoreEntry { addr, value })
-                .collect();
-            deduped.sort_by_key(|e| e.addr);
-            deduped
-        };
+        let entries = self.sorted_entries()?;
 
         let mut current_ela: Option<u16> = None;
         let mut line_addr: u16 = 0;
@@ -277,34 +271,14 @@ impl ImageStore {
     /// wins) and sorts records by address. Optional `go_addr` selects the
     /// termination record start address; otherwise the termination address is 0.
     pub fn write_srec_file<W: Write>(&self, mut out: W, go_addr: Option<&str>) -> io::Result<()> {
-        self.ensure_ready()?;
-        let raw_entries = self.read_entries()?;
-
-        let entries = {
-            let mut seen = std::collections::HashMap::<u32, u8>::new();
-            for entry in &raw_entries {
-                seen.insert(entry.addr, entry.value);
-            }
-            let mut deduped: Vec<ImageStoreEntry> = seen
-                .into_iter()
-                .map(|(addr, value)| ImageStoreEntry { addr, value })
-                .collect();
-            deduped.sort_by_key(|e| e.addr);
-            deduped
-        };
-
+        let entries = self.sorted_entries()?;
         let start_addr = match go_addr {
             Some(go) => u32::from_str_radix(go, 16).map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidInput, "Invalid start address")
             })?,
             None => 0,
         };
-        let max_addr = entries
-            .iter()
-            .map(|entry| entry.addr)
-            .max()
-            .unwrap_or(0)
-            .max(start_addr);
+        let max_addr = entries.last().map_or(0, |entry| entry.addr).max(start_addr);
         let address_bytes = if max_addr <= 0xffff {
             2
         } else if max_addr <= 0x00ff_ffff {
@@ -359,7 +333,6 @@ impl ImageStore {
         end_addr: u32,
         fill: u8,
     ) -> io::Result<()> {
-        self.ensure_ready()?;
         let entries = self.read_entries()?;
 
         if end_addr < start_addr {
@@ -389,7 +362,6 @@ impl ImageStore {
 
     /// Return the (min, max) address range of emitted bytes, or `None` if empty.
     pub fn output_range(&self) -> io::Result<Option<(u32, u32)>> {
-        self.ensure_ready()?;
         let entries = self.read_entries()?;
         let mut iter = entries.iter();
         let Some(first) = iter.next() else {
@@ -406,7 +378,6 @@ impl ImageStore {
 
     /// Return all stored `(address, byte)` pairs.
     pub fn entries(&self) -> io::Result<Vec<(u32, u8)>> {
-        self.ensure_ready()?;
         let entries = self.read_entries()?;
         Ok(entries
             .into_iter()

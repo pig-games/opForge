@@ -209,10 +209,7 @@ fn source_hunk_preserves_long_relocations_and_rejects_narrow_addresses() {
         let dir = super::native_iterable_loops::scratch();
         let source = source_hunk(cpu);
         let image = super::native_while_layouts::hunk_oracle(&dir.0, &source);
-        let words = image
-            .chunks_exact(4)
-            .map(|w| u32::from_be_bytes(w.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = crate::tests::be_u32s(&image).collect::<Vec<_>>();
         assert!(words.windows(5).any(|w| w == [1004, 1, 1, 0, 0]));
         assert!(cli_hunk_oracle(&dir.0, &source.replace(".long target", ".byte target")).is_err());
     }

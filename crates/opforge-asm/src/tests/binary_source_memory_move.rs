@@ -31,7 +31,8 @@ fn compact_memory_move_package_rows() {
     let mut sequences = 0;
     let mut pc_sequences = 0;
     for row in wire[rows..rows + count * crate::native_runtime_package::ROW]
-        .chunks_exact(crate::native_runtime_package::ROW)
+        .as_chunks::<{ crate::native_runtime_package::ROW }>()
+        .0
     {
         if u16::from_be_bytes(row[..2].try_into().unwrap()) != move_id
             || row[2] != qualifier

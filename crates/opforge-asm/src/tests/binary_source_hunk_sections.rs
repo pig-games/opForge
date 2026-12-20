@@ -42,9 +42,7 @@ pub(super) fn rust_hunk_source_with_allocation(source: &str, expected_bss: u64) 
 }
 
 fn contains_hunk_reloc(oracle: &[u8], target: u32, offset: u32) -> bool {
-    oracle
-        .chunks_exact(4)
-        .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
+    be_u32s(oracle)
         .collect::<Vec<_>>()
         .windows(4)
         .any(|words| words == [0x3ec, 1, target, offset])

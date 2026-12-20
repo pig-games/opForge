@@ -78,9 +78,7 @@ fn compact_callback_private_imported_scope_rust_hunk_oracle() {
     let oracle = hunk_sections::rust_hunk_source(&callback_isolation_source());
     assert_callback_bytes(&oracle);
     assert!(
-        oracle
-            .chunks_exact(4)
-            .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
+        be_u32s(&oracle)
             .collect::<Vec<_>>()
             .windows(6)
             .any(|words| words == [0x3ec, 3, 0, 0, 16, 24]),

@@ -54,10 +54,7 @@ fn hunk_instruction_named_addends_retain_base_relocation() {
 
             let output = &assembler.root_metadata.linker_outputs[0];
             let hunk = build_linker_output_payload(output, assembler.sections()).unwrap();
-            let words = hunk
-                .chunks_exact(4)
-                .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-                .collect::<Vec<_>>();
+            let words = be_u32s(&hunk).collect::<Vec<_>>();
             assert!(
                 words.windows(5).any(|words| words == [1004, 1, 1, 2, 0]),
                 "CODE extension must relocate to BSS at offset 2: {instruction}"
@@ -193,10 +190,7 @@ target: .long 0
         .expect("assemble struct-derived stack displacement and address relocation");
 
     let hunk = fs::read(out.join("build/struct-constants.hunk")).expect("read Hunk output");
-    let words = hunk
-        .chunks_exact(4)
-        .map(|chunk| u32::from_be_bytes(chunk.try_into().expect("Hunk word")))
-        .collect::<Vec<_>>();
+    let words = be_u32s(&hunk).collect::<Vec<_>>();
     assert!(
         hunk.windows(4)
             .any(|bytes| bytes == [0x4f, 0xef, 0xff, 0xfa]),

@@ -522,10 +522,7 @@ fn native(source: &str, cpu: &str) {
     eprintln!("COMPACT_STRUCT_LAYOUT cpu={cpu} source_bytes={} output_bytes={} seconds={:?} image_bytes={} linked_reserved_bytes={}", source.len(), expected.len(), runs[0].start_to_done_host_seconds, image.len(), hunk::allocation(image).unwrap().total());
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
         let record = &runs[0].captured_artifacts[&PathBuf::from("Work/memory.bin")];
-        let words = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = be_u32s(record).collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "all owned storage must be released");
         assert_eq!(words[3], words[4], "allocation accounting must balance");

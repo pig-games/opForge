@@ -296,10 +296,8 @@ fn native_import_work(files: Vec<(&str, String)>, expected_queue_adds: Option<us
         }
     }
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
-        let words: Vec<_> = run.captured_artifacts[&PathBuf::from("Work/memory.bin")]
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect();
+        let words: Vec<_> =
+            be_u32s(&run.captured_artifacts[&PathBuf::from("Work/memory.bin")]).collect();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0);
         assert_eq!(words[3], words[4]);

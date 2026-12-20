@@ -10,10 +10,7 @@ pub(super) fn report(run: &crate::fs_uae_smoke::FsUaeSmokeRun) -> serde_json::Va
     }
     let record = &run.captured_artifacts[&PathBuf::from("Work/memory.bin")];
     assert_eq!(record.len(), 2280);
-    let words = record
-        .chunks_exact(4)
-        .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
-        .collect::<Vec<_>>();
+    let words = be_u32s(record).collect::<Vec<_>>();
     assert_eq!(words[0], 0x4d454d44);
     assert_eq!(words[1], 0, "all owned blocks released");
     assert_eq!(words[3], words[4], "allocation/free capacities balance");

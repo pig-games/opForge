@@ -165,7 +165,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         || declaration[..2] != [0x98, 3]
         || declaration[13..] != package::packed_declaration_program([0, 1, 2], 3)[13..]
         || number(declaration, 11, 2)? >= number(bytes, 62, 2)?
-        || declaration[2..11].chunks_exact(3).any(|row| {
+        || declaration[2..11].as_chunks::<3>().0.iter().any(|row| {
             !(1..=2).contains(&row[2])
                 || u16::from_be_bytes(row[..2].try_into().unwrap()) as usize
                     >= number(bytes, 62, 2).unwrap_or(0)
@@ -187,7 +187,9 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         return Err("invalid member-binding table region".into());
     }
     if bindings
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .any(|binding| binding[6..8] != [0, 0])
     {
         return Err("nonzero member-binding reserved field".into());
@@ -249,7 +251,10 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         number(bytes, 36, 4)?,
         crate::native_runtime_package::PROGRAM_BYTES,
     )?;
-    for program in programs.chunks_exact(crate::native_runtime_package::PROGRAM_BYTES) {
+    for program in programs
+        .as_chunks::<{ crate::native_runtime_package::PROGRAM_BYTES }>()
+        .0
+    {
         region(
             bytes,
             number(program, crate::native_runtime_package::PROGRAM_OFFSET, 4)?,
@@ -320,7 +325,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
                     .transpose()?, "plan": name(*plan as usize)?}));
         }
     }
-    for (index, row) in rows.chunks_exact(ROW).enumerate() {
+    for (index, row) in rows.as_chunks::<ROW>().0.iter().enumerate() {
         let diagnostic = number(row, ROW_DIAGNOSTIC, 2)?;
         check_diagnostic(diagnostic)?;
         if row[5] == 10 && (row[3] != 254 || diagnostic == 0) {
@@ -565,7 +570,9 @@ fn all_preparable_packages_have_ordered_candidate_lookup_keys() {
         let count = number(&bytes, 20, 4).unwrap();
         let rows = region(&bytes, number(&bytes, 16, 4).unwrap(), count, ROW).unwrap();
         let keys = rows
-            .chunks_exact(ROW)
+            .as_chunks::<ROW>()
+            .0
+            .iter()
             .map(|row| (row[4], u16::from_be_bytes([row[0], row[1]]), row[2]));
         assert!(keys.is_sorted(), "{label}: candidate rows are out of order");
         println!("{label}: {count} ordered rows");

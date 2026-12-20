@@ -232,9 +232,8 @@ fn prepare(dir: &Path, case: &GeometryCase) -> Fixture {
     let assembled = oracle(dir, &reference).expect("live placed geometry oracle");
     let table = &assembled[TABLE_BASE - CODE_BASE..];
     assert_eq!(table.len(), 12);
-    let ends = table
-        .chunks_exact(4)
-        .map(|word| u32::from_be_bytes(word.try_into().unwrap()) as usize)
+    let ends = crate::tests::be_u32s(table)
+        .map(|word| word as usize)
         .collect::<Vec<_>>();
     let code_bytes = ends[0] - CODE_BASE;
     let data_bytes = ends[1] - DATA_BASE;

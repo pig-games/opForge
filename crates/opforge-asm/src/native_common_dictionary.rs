@@ -240,8 +240,8 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
     let mut raw = compact[..start].to_vec();
     let mut common_cursor = 0;
     let mut local_cursor = 0;
-    for reference in refs.chunks_exact(2) {
-        let reference = u16::from_be_bytes(reference.try_into().unwrap());
+    for &reference in refs.as_chunks::<2>().0 {
+        let reference = u16::from_be_bytes(reference);
         let (cells, cursor) = if reference & COMMON_REF != 0 {
             (common, &mut common_cursor)
         } else {

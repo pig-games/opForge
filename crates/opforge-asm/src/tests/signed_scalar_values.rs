@@ -17,9 +17,10 @@ fn longs(cpu: &str, body: &str) -> Vec<i32> {
         .collect::<Vec<_>>();
     assert_eq!(bytes.len() % 4, 0);
     bytes
-        .chunks_exact(4)
-        .map(|word| {
-            let word = word.try_into().unwrap();
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&word| {
             if cpu == "m6502" {
                 i32::from_le_bytes(word)
             } else {

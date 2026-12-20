@@ -1485,9 +1485,7 @@ fn binary_graph_cost_fs_uae() {
             .captured_artifacts
             .get(&PathBuf::from("Work/memory.bin"))
             .map(|bytes| {
-                let words = bytes
-                    .chunks_exact(4)
-                    .map(|chunk| u32::from_be_bytes(chunk.try_into().unwrap()))
+                let words = be_u32s(bytes)
                     .collect::<Vec<_>>();
                 assert_eq!(words[0], 0x4d454d44);
                 assert_eq!(words[1], 0);

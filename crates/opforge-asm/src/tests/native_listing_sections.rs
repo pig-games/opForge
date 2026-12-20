@@ -56,10 +56,7 @@ fn native_listing_sections_hunk_lea_symbol_addend_discriminator() {
             .any(|bytes| bytes == expected_pointer_loop),
         "Hunk CODE must retain CMPA/TST pointer forms and the resolved private BSR.W: {hunk:02X?}"
     );
-    let words = hunk
-        .chunks_exact(4)
-        .map(|chunk| u32::from_be_bytes(chunk.try_into().expect("Hunk word")))
-        .collect::<Vec<_>>();
+    let words = be_u32s(&hunk).collect::<Vec<_>>();
     let expected_reloc32 = [0x0000_03ec, 2, 1, 2, 8, 0];
     assert!(
         words

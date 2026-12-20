@@ -722,10 +722,7 @@ fn export_bundle(failure_capture: bool) {
                 .captured_artifacts
                 .get(&PathBuf::from("Work/memory.bin"))
                 .expect("fresh instrumented self-host memory record");
-            let words = memory
-                .chunks_exact(4)
-                .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
-                .collect::<Vec<_>>();
+            let words = crate::tests::be_u32s(memory).collect::<Vec<_>>();
             assert_eq!(memory.len(), 2280, "current MEMD layout");
             assert_eq!(words[0], 0x4d454d44, "MEMD magic");
             assert_eq!(words[1], 0, "no live owned storage after cleanup");

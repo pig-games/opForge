@@ -888,7 +888,7 @@ fn syntax_text_ast(expr: &Expr) -> bool {
 }
 fn syntax_text_tape(bytes: &[u8]) -> bool {
     let mut stack = Vec::new();
-    for event in bytes.chunks_exact(12) {
+    for event in bytes.as_chunks::<12>().0 {
         let arity = u16::from_be_bytes([event[2], event[3]]) as usize;
         assert!(stack.len() >= arity);
         let children = stack.split_off(stack.len() - arity);
@@ -1233,8 +1233,8 @@ fn batch_differences(actual: &[u8], expected: &[u8], count: usize) -> String {
     fn record(bytes: &[u8], start: usize) -> Option<(&[u8], [u32; 4])> {
         let mut words = [0; 4];
         let header = bytes.get(start..start.checked_add(16)?)?;
-        for (word, bytes) in words.iter_mut().zip(header.chunks_exact(4)) {
-            *word = u32::from_be_bytes(bytes.try_into().ok()?);
+        for (word, value) in words.iter_mut().zip(be_u32s(header)) {
+            *word = value;
         }
         let end = start
             .checked_add(16)?

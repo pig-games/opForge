@@ -91,7 +91,7 @@ fn compact_nested_operand_bad_path_fs_uae() {
     let rows = u32::from_be_bytes(package[16..20].try_into().unwrap()) as usize;
     let paths = crate::native_runtime_package::HEADER.next_multiple_of(4);
     assert!(rows > paths && (rows - paths).is_multiple_of(4));
-    for step in package[paths..rows].chunks_exact_mut(4) {
+    for step in package[paths..rows].as_chunks_mut::<4>().0 {
         step[0] = 255;
     }
     let result = crate::fs_uae_smoke::run_compact_cli_from_env(

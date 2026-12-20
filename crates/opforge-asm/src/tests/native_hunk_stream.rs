@@ -272,10 +272,7 @@ fn native_hunk_stream_host_assembles_and_has_live_rust_oracle() {
     assert!(!image.is_empty());
     let segments = crate::fs_uae_smoke::hunk::segments(&oracle).unwrap();
     assert_eq!(oracle.len(), 612);
-    let header: Vec<_> = oracle[..32]
-        .chunks_exact(4)
-        .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-        .collect();
+    let header: Vec<_> = be_u32s(&oracle[..32]).collect();
     assert_eq!(header, [0x3f3, 0, 3, 0, 2, 65, 1, 5]);
     assert_eq!(segments.len(), 3);
     assert_eq!(segments[0].payload.len(), 260);

@@ -406,10 +406,7 @@ fn native_run(rejections: bool) {
             .get(&PathBuf::from("Work/metrics.bin"))
             .expect("fresh native compiler metrics");
         assert_eq!(metrics.len(), 28);
-        let words = metrics
-            .chunks_exact(4)
-            .map(|chunk| u32::from_be_bytes(chunk.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = crate::tests::be_u32s(metrics).collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d434d31);
         assert_eq!(words[1], 1, "one actual native compile");
         assert!(words[2] > 0, "owned semantic interface bytes");

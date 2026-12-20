@@ -2555,6 +2555,26 @@ fn create_temp_dir(label: &str) -> PathBuf {
     panic!("Create temp dir: timestamp collisions exhausted retries for {label}");
 }
 
+// Iterate complete words. Callers that require alignment check the record length.
+pub(crate) fn be_u32s(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_be_bytes)
+}
+
+#[test]
+fn be_u32s_decodes_only_complete_words() {
+    let bytes = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+    for tail in 0..4 {
+        assert!(be_u32s(&bytes[..tail]).next().is_none());
+        assert!(be_u32s(&bytes[..4 + tail]).eq([0x0123_4567]));
+    }
+    assert!(be_u32s(&bytes).eq([0x0123_4567, 0x89ab_cdef]));
+}
+
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -5013,7 +5033,9 @@ fn m68080_long_counter_uses_displacement_word_pc() {
         let bytes: Vec<_> = entries.iter().map(|(_, byte)| *byte).collect();
         let wanted: Vec<_> = expected
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect();
         assert_eq!(bytes, wanted, "{branch}");
@@ -11302,7 +11324,9 @@ fn render_prvm_native_report(input: PrvmNativeReportInput<'_>) -> Vec<String> {
     );
     for (index, record) in input
         .diagnostic_records
-        .chunks_exact(PRVM_NATIVE_DIAGNOSTIC_RECORD_SIZE)
+        .as_chunks::<PRVM_NATIVE_DIAGNOSTIC_RECORD_SIZE>()
+        .0
+        .iter()
         .enumerate()
     {
         let token_index = read_tokvm_native_u32(record, 16);
@@ -22743,11 +22767,7 @@ fn linker_output_hunk_encodes_section_memory_type_bits() {
     ]);
 
     let payload = build_linker_output_payload(&output, &sections).expect("hunk payload");
-    let header_words: Vec<u32> = payload
-        .chunks_exact(4)
-        .take(9)
-        .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect();
+    let header_words: Vec<u32> = be_u32s(&payload).take(9).collect();
 
     assert_eq!(header_words[5], 1);
     assert_eq!(header_words[6], 0x4000_0001);
@@ -24791,10 +24811,7 @@ fn linker_output_hunk_live_path_relocates_move_immediate_symbol_plus_equate() {
     assert_eq!(code.output_fixups[0].target_section_name(), Some("code"));
     let payload = build_linker_output_payload(output, assembler.sections())
         .expect("one address base plus an absolute equate has a relocation proof");
-    let words = payload
-        .chunks_exact(4)
-        .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-        .collect::<Vec<_>>();
+    let words = be_u32s(&payload).collect::<Vec<_>>();
     assert!(words.windows(5).any(|words| words == [1004, 1, 0, 2, 0]));
 }
 
@@ -25338,9 +25355,7 @@ fn linker_output_hunk_live_path_unplaced_segment_order_follows_sections_exactly(
         assembler.sections(),
     )
     .expect("unplaced Hunk payload should preserve declared section order");
-    let segment_kinds = payload
-        .chunks_exact(4)
-        .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+    let segment_kinds = be_u32s(&payload)
         .filter(|word| matches!(*word, HUNK_CODE | HUNK_DATA | HUNK_BSS))
         .collect::<Vec<_>>();
 

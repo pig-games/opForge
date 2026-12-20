@@ -180,7 +180,12 @@ fn batch() -> (Vec<u8>, Vec<u8>, usize) {
 fn macro_fragment_live_rust_oracle() {
     let (_, oracle, count) = batch();
     assert_eq!(oracle.len(), count * (16 + RESULT_BYTES));
-    for (index, record) in oracle.chunks_exact(16 + RESULT_BYTES).enumerate() {
+    for (index, record) in oracle
+        .as_chunks::<{ 16 + RESULT_BYTES }>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let status = u32::from_be_bytes(record[..4].try_into().unwrap());
         if status != 0 {
             assert!(

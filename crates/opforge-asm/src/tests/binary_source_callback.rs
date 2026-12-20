@@ -86,9 +86,7 @@ fn compact_callback_constants_rust_hunk_oracle() {
             12,
         ]));
     assert!(
-        !oracle
-            .chunks_exact(4)
-            .any(|bytes| bytes == 0x3ec_u32.to_be_bytes()),
+        !be_u32s(&oracle).any(|word| word == 0x3ec),
         "absolute constants and literals must not create Hunk relocations"
     );
 }
@@ -135,10 +133,7 @@ fn compact_callback_section_addresses_rust_hunk_oracle() {
             0x21, 0x7c, 0, 0, 0, 24, 0, 4, 0x21, 0x7c, 0, 0, 0, 0, 0, 8, 0x21, 0x7c, 0, 0, 0, 0, 0,
             12,
         ]));
-    let words: Vec<_> = oracle
-        .chunks_exact(4)
-        .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
-        .collect();
+    let words: Vec<_> = be_u32s(&oracle).collect();
     assert!(
         words
             .windows(12)

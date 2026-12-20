@@ -71,10 +71,7 @@ pub(crate) fn linked_static_bytes(image: &[u8]) -> u64 {
 
 pub(crate) fn memory(bytes: &[u8]) -> Value {
     assert_eq!(bytes.len(), 2280, "current MEMD record size");
-    let words: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-        .collect();
+    let words: Vec<_> = crate::tests::be_u32s(bytes).collect();
     assert_eq!(words[0], 0x4d454d44);
     assert_eq!(words[1], 0, "terminal live allocations");
     assert_eq!(words[11], 0, "terminal cleanup allocations");

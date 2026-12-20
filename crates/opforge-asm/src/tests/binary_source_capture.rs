@@ -115,10 +115,7 @@ fn native(text: &str) {
     );
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
         let memory = &run.captured_artifacts[&PathBuf::from("Work/memory.bin")];
-        let words = memory
-            .chunks_exact(4)
-            .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = be_u32s(memory).collect::<Vec<_>>();
         assert_eq!(words[1], 0, "no live owned storage after cleanup");
         assert_eq!(words[3], words[4], "all allocation capacities are freed");
         eprintln!("BINARY_SOURCE_INSTRUMENTED peak_owned_bytes={}", words[2]);

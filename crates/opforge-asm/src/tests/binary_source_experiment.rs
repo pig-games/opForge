@@ -554,7 +554,10 @@ fn binary_source_packages_prepare() {
                 assert!(exclusions + 2 + count * 4 <= runtime_bytes);
                 runtime_references.push((exclusions, 2 + count * 4));
                 let name_count = u16::from_be_bytes(bytes[62..64].try_into().unwrap());
-                for predicate in bytes[exclusions + 2..exclusions + 2 + count * 4].chunks_exact(4) {
+                for predicate in bytes[exclusions + 2..exclusions + 2 + count * 4]
+                    .as_chunks::<4>()
+                    .0
+                {
                     assert!(u16::from_be_bytes(predicate[..2].try_into().unwrap()) < 3);
                     assert!(u16::from_be_bytes(predicate[2..].try_into().unwrap()) < name_count);
                 }
@@ -705,10 +708,7 @@ fn compact_cli_fs_uae() {
             .get(&PathBuf::from("Work/memory.bin"))
             .expect("fresh compact CLI memory telemetry");
         assert_eq!(record.len(), 2280);
-        let words = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = be_u32s(record).collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "all tracked allocations released");
         assert_eq!(words[3], words[4], "allocation capacities balance");
@@ -920,10 +920,7 @@ fn compact_cli_self_host_entry_readiness_fs_uae() {
             .get(&PathBuf::from("Work/memory.bin"))
             .expect("fresh self-host readiness telemetry");
         assert_eq!(record.len(), 2280);
-        let words = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = be_u32s(record).collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "terminal path releases tracked memory");
         assert_eq!(words[3], words[4]);
@@ -2338,10 +2335,7 @@ fn assert_binary_files(files: &[(&str, &str)], cpu: &str, oracle: Vec<u8>) -> se
             .get(&PathBuf::from("Work/memory.bin"))
             .expect("fresh memory telemetry capture");
         assert_eq!(record.len(), 2280);
-        let words: Vec<u32> = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect();
+        let words: Vec<u32> = be_u32s(record).collect();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "all tracked allocations released");
         assert_eq!(words[3], words[4], "allocated and freed capacities balance");
@@ -2525,10 +2519,7 @@ fn assert_native_files_rejection(files: &[(&str, &str)], cpu: &str, diagnostic: 
             .get(&PathBuf::from("Work/memory.bin"))
             .expect("fresh negative-path memory telemetry");
         assert_eq!(record.len(), 2280);
-        let words: Vec<u32> = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect();
+        let words: Vec<u32> = be_u32s(record).collect();
         assert_eq!(words[0], 0x4d454d44);
         assert!(words[28] > 0, "E-clock initialized on rejection path");
         assert_eq!(words[29] & !16, 0, "only incomplete preparation is allowed");

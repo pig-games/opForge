@@ -152,7 +152,7 @@ pub(super) fn check(name: &str, binary: &[u8]) {
     }
     if name == "private-rigid-span-large-prunable-gap" {
         assert!(
-            !binary.windows(2).any(|bytes| bytes == [b'A', b'A']),
+            !binary.windows(2).any(|bytes| bytes == b"AA"),
             "the 33,000-byte binary gap is omitted"
         );
     }

@@ -327,7 +327,7 @@ fn native_layout_pack_execution_timing_rust_controls() {
     let dir = scratch();
     let _cleanup = EphemeralArtifactDir(dir.clone());
     let cases = pack_timing_cases();
-    for pair in cases.chunks_exact(2) {
+    for pair in cases.as_chunks::<2>().0 {
         let packed = oracle(&dir, &pair[0]);
         let placed = oracle(&dir, &pair[1]);
         assert_eq!(packed, placed, "{}", pair[0].name);
@@ -347,7 +347,7 @@ fn native_layout_pack_matches_ordered_place_rust_controls() {
     let dir = scratch();
     let _cleanup = EphemeralArtifactDir(dir.clone());
     let cases = pack_cases();
-    for pair in cases.chunks_exact(2) {
+    for pair in cases.as_chunks::<2>().0 {
         let packed = oracle(&dir, &pair[0]);
         let placed = oracle(&dir, &pair[1]);
         assert_eq!(packed, placed, "{}", pair[0].name);

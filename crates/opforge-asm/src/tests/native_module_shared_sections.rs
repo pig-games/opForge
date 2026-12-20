@@ -132,9 +132,8 @@ fn prepare(dir: &Path, body: &str) -> Fixture {
     let bytes = fs::read(raw).unwrap();
     let tail = &bytes[extents_base - FIRST_BASE..];
     assert_eq!(tail.len(), count * 4, "live end-label extent table");
-    let sizes = tail
-        .chunks_exact(4)
-        .map(|b| u32::from_be_bytes(b.try_into().unwrap()) as usize)
+    let sizes = crate::tests::be_u32s(tail)
+        .map(|word| word as usize)
         .collect::<Vec<_>>();
     for (i, size) in sizes.iter().enumerate() {
         assert!(
@@ -304,10 +303,7 @@ fn native_sources(sources: &[&str]) {
             .captured_artifacts
             .get(&PathBuf::from("Work/metrics.bin"))
             .expect("fresh component counters");
-        let words = metrics
-            .chunks_exact(4)
-            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = crate::tests::be_u32s(metrics).collect::<Vec<_>>();
         assert_eq!(words.len(), 5);
         assert_eq!(words[0], 0x4d534d31);
         assert_eq!(words[1], 1);

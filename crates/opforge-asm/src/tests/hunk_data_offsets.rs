@@ -70,11 +70,7 @@ fn hunk_data_offsets_same_section_are_absolute_with_optional_pointer_relocation(
                     if kind == "code" { 1001 } else { 1002 },
                     expected.len() as u32 / 4,
                 ]);
-                expected_words.extend(
-                    expected
-                        .chunks_exact(4)
-                        .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap())),
-                );
+                expected_words.extend(be_u32s(&expected));
                 if pointer {
                     expected_words.extend([1004, 1, 1, 12, 0]);
                 }

@@ -256,10 +256,7 @@ fn native(name: &str, cpu: &str, files: &[(&str, &[u8])], roots: &[&str], expect
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
         let record = &run.captured_artifacts[&PathBuf::from("Work/memory.bin")];
         assert_eq!(record.len(), 2280, "current MEMD extent");
-        let words: Vec<_> = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect();
+        let words: Vec<_> = be_u32s(record).collect();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "terminal live allocations");
         assert_eq!(words[11], 0, "terminal cleanup allocations");

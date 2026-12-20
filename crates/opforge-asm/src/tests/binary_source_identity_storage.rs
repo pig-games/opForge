@@ -69,10 +69,7 @@ fn native(imported: bool) {
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
         let record = &run.captured_artifacts[&PathBuf::from("Work/memory.bin")];
         assert_eq!(record.len(), 2280);
-        let words = record
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        let words = be_u32s(record).collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0, "all owned blocks released");
         assert_eq!(words[3], words[4], "allocation/free accounting balances");
@@ -136,9 +133,7 @@ fn compact_identity_storage_late_module_fs_uae() {
     assert!(runs[0].success && runs[0].protocol_completed);
     assert_eq!(runs[0].exit_code, Some(0));
     if std::env::var("OPFORGE_COMPARE_MEMORY").as_deref() == Ok("1") {
-        let words = runs[0].captured_artifacts[&PathBuf::from("Work/memory.bin")]
-            .chunks_exact(4)
-            .map(|word| u32::from_be_bytes(word.try_into().unwrap()))
+        let words = be_u32s(&runs[0].captured_artifacts[&PathBuf::from("Work/memory.bin")])
             .collect::<Vec<_>>();
         assert_eq!(words[0], 0x4d454d44);
         assert_eq!(words[1], 0);

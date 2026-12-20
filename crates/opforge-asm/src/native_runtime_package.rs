@@ -2951,20 +2951,18 @@ mod dictionary_role_contract_tests {
         assert_eq!(&prepared[..4], b"BS54");
         let rows = u32::from_be_bytes(prepared[16..20].try_into().unwrap()) as usize;
         let count = u32::from_be_bytes(prepared[20..24].try_into().unwrap()) as usize;
+        let records = prepared[rows..rows + count * ROW].as_chunks::<ROW>().0;
         assert!(
-            prepared[rows..rows + count * ROW]
-                .chunks_exact(ROW)
-                .any(|row| {
-                    u16::from_be_bytes(row[..2].try_into().unwrap()) == accumulator.mnemonic
-                        && row[3] == 9
-                        && u16::from_be_bytes(row[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap())
-                            == 1
-                }),
+            records.iter().any(|row| {
+                u16::from_be_bytes(row[..2].try_into().unwrap()) == accumulator.mnemonic
+                    && row[3] == 9
+                    && u16::from_be_bytes(row[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap()) == 1
+            }),
             "generated accumulator row retains independent role metadata"
         );
         let mut accumulator_offsets = BTreeSet::new();
         let mut accumulator_rows = 0;
-        for row in prepared[rows..rows + count * ROW].chunks_exact(ROW) {
+        for row in records {
             if u16::from_be_bytes(row[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap()) != 1 {
                 continue;
             }

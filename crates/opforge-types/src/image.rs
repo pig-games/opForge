@@ -79,51 +79,54 @@ impl ImageStore {
 
     /// Store a single byte at the given address.
     pub fn store(&mut self, addr: u32, val: u8) {
-        if self.write_error.is_some() {
-            return;
-        }
-        let Some(next_entries) = self.entries.checked_add(1) else {
-            self.write_error = Some(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Image entry count overflow",
-            ));
-            return;
-        };
-        let mut buf = [0u8; ENTRY_SIZE];
-        buf[..4].copy_from_slice(&addr.to_be_bytes());
-        buf[4] = val;
-        let Some(backing_file) = self.backing_file.as_mut() else {
-            self.write_error = Some(io::Error::other(
-                "ImageStore unavailable: no writable temp file",
-            ));
-            return;
-        };
-        if let Err(err) = backing_file.as_file_mut().write_all(&buf) {
-            self.write_error = Some(err);
-            return;
-        }
-        self.entries = next_entries;
+        self.store_slice(addr, &[val]);
     }
 
     /// Store a contiguous slice of bytes starting at `addr`.
     pub fn store_slice(&mut self, addr: u32, values: &[u8]) {
-        for (ix, val) in values.iter().enumerate() {
-            let Ok(offset) = u32::try_from(ix) else {
-                self.write_error = Some(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Address overflow while storing image slice",
-                ));
-                return;
-            };
-            let Some(next_addr) = addr.checked_add(offset) else {
-                self.write_error = Some(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Address overflow while storing image slice",
-                ));
-                return;
-            };
-            self.store(next_addr, *val);
+        let capacity = ((u32::MAX - addr) as usize).saturating_add(1);
+        let len = values.len().min(capacity);
+        if self.write_error.is_none() && len != 0 {
+            self.write_error = self.append(addr, &values[..len]).err();
         }
+        // As with individual stores, keep the prefix and report address overflow
+        // even if an earlier write already failed.
+        if len < values.len() {
+            self.write_error = Some(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Address overflow while storing image slice",
+            ));
+        }
+    }
+
+    fn append(&mut self, addr: u32, values: &[u8]) -> io::Result<()> {
+        let file = self
+            .backing_file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("ImageStore unavailable: no writable temp file"))?;
+        let len = values.len().min(usize::MAX - self.entries);
+        const BATCH: usize = 512;
+        let mut buf = [0; BATCH * ENTRY_SIZE];
+        let mut addresses = addr..=u32::MAX;
+        for chunk in values[..len].chunks(BATCH) {
+            let bytes = &mut buf[..chunk.len() * ENTRY_SIZE];
+            for ((record, &value), address) in bytes
+                .chunks_exact_mut(ENTRY_SIZE)
+                .zip(chunk)
+                .zip(&mut addresses)
+            {
+                record[..4].copy_from_slice(&address.to_be_bytes());
+                record[4] = value;
+            }
+            write_entries(file.as_file_mut(), bytes, &mut self.entries)?;
+        }
+        if len < values.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Image entry count overflow",
+            ));
+        }
+        Ok(())
     }
 
     fn read_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
@@ -416,6 +419,30 @@ impl Default for ImageStore {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// Like write_all, but num_entries must also count complete records preceding
+// a failed write, including a short write that ends in the middle of a record.
+fn write_entries(out: &mut impl Write, bytes: &[u8], entries: &mut usize) -> io::Result<()> {
+    let mut written = 0;
+    let result = loop {
+        match out.write(&bytes[written..]) {
+            Ok(0) => {
+                break Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ))
+            }
+            Ok(n) => written += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => break Err(err),
+        }
+        if written == bytes.len() {
+            break Ok(());
+        }
+    };
+    *entries += written / ENTRY_SIZE;
+    result
 }
 
 fn hex_digit(val: u8) -> char {
@@ -714,6 +741,17 @@ mod tests {
             );
             assert_eq!(image.num_entries(), 0);
         });
+    }
+
+    #[test]
+    fn short_image_write_counts_only_complete_records() {
+        let mut target = [0; 12];
+        let mut count = 7;
+        let err = super::write_entries(&mut target.as_mut_slice(), &[1; 15], &mut count)
+            .expect_err("the third five-byte record does not fit");
+        assert_eq!(err.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(count, 9);
+        assert_eq!(target, [1; 12]);
     }
 
     #[test]

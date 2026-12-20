@@ -9,9 +9,9 @@
 	.pub
 State	.struct
 Budget	.long ?
-Stage	.res 32
+Stage	.res abi.PRVM_RESULT_RECORD_SIZE
 	.endstruct
-STATE_BYTES = State.Stage+32
+STATE_BYTES = State.Stage+abi.PRVM_RESULT_RECORD_SIZE
 ROLE = State.Stage+abi.PRVM_DECLARATION_ROLE
 VALUE_OFFSET = State.Stage+abi.PRVM_DECLARATION_VALUE_OFFSET
 VALUE_BYTES = State.Stage+abi.PRVM_DECLARATION_VALUE_BYTES
@@ -160,63 +160,13 @@ operand
 	add.l d4, d2
 	move.l d6, d5
 	sub.l d2, d5
-	move.l #$83, d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	cmpi.l #32, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
-	blo.w overflow
-	move.l abi.PRVM_FRAME_RESULT_PTR(a4), d0
-	beq.w argumentFailure
-	btst #0, d0
-	bne.w argumentFailure
-	bsr.w tick
-	bne.w failure
-	clr.l d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	move.l #abi.OP_PUBLISH, d7
+	.include "packed_record_check.i"
 	move.w #abi.PRVM_RESULT_PACKED_DECLARATION, State.Stage(a3)
 	move.l d2, VALUE_OFFSET(a3)
 	move.l d5, VALUE_BYTES(a3)
-	lea State.Stage(a3), a0
-	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a1
-	moveq #7, d0
-publish
-	move.l (a0)+, (a1)+
-	dbra d0, publish
-	moveq #1, d1
-	moveq #32, d3
-	clr.l d2
-	moveq #0, d0
-	bra.w finish
-noMatch
-	clr.l d2
-	moveq #0, d0
-	bra.w failure
-argumentFailure
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-	bra.w failure
-tokenFailure
-	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
-	bra.w failure
-overflow
-	moveq #abi.PRVM_STATUS_OUTPUT_OVERFLOW, d0
-failure
-	clr.l d1
-	clr.l d3
-finish
-	adda.w #STATE_BYTES, sp
-	bra.w done
-invalidProgram
-	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
-	bra.w invalid
-invalidFrame
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-invalid
-	clr.l d1
-	clr.l d2
-	clr.l d3
-done
-	movem.l (sp)+, d4-d7/a3-a6
-	tst.l d0
-	rts
+	.include "packed_publish.i"
+	.include "packed_finish.i"
 	.bend  ; run
 ; A0=bounded numeric token bytes,D0=count,A1=validated current plan.
 ; D0/CCR=matched1/0,D1=action,D2=consumed width; other registers kept.
@@ -476,7 +426,7 @@ PolicyTail
 	.byte 9, 2, 32, 34, 0, 10, 2, 31, 34, 0, 11, 2, 24, 34, 0
 	.byte 12, 2, 25, 34, 0, 13, 1, 17, 0, 0, 13, 3, 7, 7, 34
 	.byte 14, 3, 39, 9, 34, 15, 3, 37, 9, 34, 16, 2, 7, 34, 0
-	.byte $83, 0
+	.byte abi.OP_PUBLISH, abi.OP_END
 	.align 2
 	.endsection
 	.endmodule

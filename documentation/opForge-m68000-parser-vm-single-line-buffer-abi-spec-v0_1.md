@@ -212,6 +212,12 @@ charge a step. Their [shared tick routine](../native/motorola68000/amigaos/vm/pr
 decrements a positive budget once. At zero it returns BUDGET_EXCEEDED (12)
 and preserves the service’s current error offset in D2.
 
+File, data, metadata and declaration each stage a single result. They
+[check the destination and final budget](../native/motorola68000/amigaos/vm/prvm/packed_record_check.i)
+before filling their own fields, then [publish the complete record](../native/motorola68000/amigaos/vm/prvm/packed_publish.i)
+in one step. Text sizes its header and operand records together and publishes
+them separately. All five use the same [status and register exits](../native/motorola68000/amigaos/vm/prvm/packed_finish.i).
+
 Entry 8 has an existing wire discrepancy. The native CLI writes the token
 stride as a single big-endian longword at offset 30, and the target-bootstrap
 service reads it the same way. It accepts `00 00 00 14` there. The documented

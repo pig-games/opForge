@@ -11,9 +11,9 @@ State	.struct
 Budget	.long ?
 Prefix	.long ?
 Action	.long ?
-Stage	.res 32
+Stage	.res abi.PRVM_RESULT_RECORD_SIZE
 	.endstruct
-STATE_BYTES = State.Stage+32
+STATE_BYTES = State.Stage+abi.PRVM_RESULT_RECORD_SIZE
 PATH_OFFSET = State.Stage+abi.PRVM_FILE_PATH_OFFSET
 PATH_BYTES = State.Stage+abi.PRVM_FILE_PATH_BYTES
 PREFIX_BYTES = State.Stage+abi.PRVM_FILE_PREFIX_BYTES
@@ -253,64 +253,14 @@ operand
 	bsr.w tick
 	bne.w failure
 	move.l #abi.FILE_OP_PUBLISH, d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	cmpi.l #32, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
-	blo.w overflow
-	move.l abi.PRVM_FRAME_RESULT_PTR(a4), d0
-	beq.w argumentFailure
-	btst #0, d0
-	bne.w argumentFailure
-	bsr.w tick
-	bne.w failure
-	clr.l d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	.include "packed_record_check.i"
 	move.w #abi.PRVM_RESULT_PACKED_FILE, State.Stage(a3)
 	move.l d2, PATH_OFFSET(a3)
 	move.l d5, PATH_BYTES(a3)
 	move.l State.Prefix(a3), PREFIX_BYTES(a3)
 	move.l State.Action(a3), State.Stage+abi.PRVM_FILE_ACTION(a3)
-	lea State.Stage(a3), a0
-	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a1
-	moveq #7, d0
-publish
-	move.l (a0)+, (a1)+
-	dbra d0, publish
-	moveq #1, d1
-	moveq #32, d3
-	clr.l d2
-	moveq #0, d0
-	bra.w finish
-noMatch
-	clr.l d2
-	moveq #0, d0
-	bra.w failure
-argumentFailure
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-	bra.w failure
-tokenFailure
-	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
-	bra.w failure
-overflow
-	moveq #abi.PRVM_STATUS_OUTPUT_OVERFLOW, d0
-failure
-	clr.l d1
-	clr.l d3
-finish
-	adda.w #STATE_BYTES, sp
-	bra.w done
-invalidProgram
-	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
-	bra.w invalid
-invalidFrame
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-invalid
-	clr.l d1
-	clr.l d2
-	clr.l d3
-done
-	movem.l (sp)+, d4-d7/a3-a6
-	tst.l d0
-	rts
+	.include "packed_publish.i"
+	.include "packed_finish.i"
 	.bend  ; run
 	.priv
 ; One budget unit per interpreted envelope/match/operand/publication/end opcode.

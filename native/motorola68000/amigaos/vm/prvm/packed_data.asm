@@ -13,9 +13,9 @@ Prefix	.long ?
 Unit	.long ?
 Comma	.long ?
 Depth	.long ?
-Stage	.res 32
+Stage	.res abi.PRVM_RESULT_RECORD_SIZE
 	.endstruct
-STATE_BYTES = State.Stage+32
+STATE_BYTES = State.Stage+abi.PRVM_RESULT_RECORD_SIZE
 UNIT_OFFSET = State.Stage+abi.PRVM_DATA_UNIT_OFFSET
 UNIT_BYTES = State.Stage+abi.PRVM_DATA_UNIT_BYTES
 VALUES_OFFSET = State.Stage+abi.PRVM_DATA_VALUES_OFFSET
@@ -53,7 +53,7 @@ run	.block
 	bne.w invalidProgram
 	cmpi.b #$95, 7(a5)
 	bne.w invalidProgram
-	cmpi.b #$83, 16(a5)
+	cmpi.b #abi.OP_PUBLISH, 16(a5)
 	bne.w invalidProgram
 	tst.b 17(a5)
 	bne.w invalidProgram
@@ -279,62 +279,12 @@ fixedWidth
 publishCheck
 	bsr.w tick
 	bne.w failure
-	move.l #$83, d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	cmpi.l #32, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
-	blo.w overflow
-	move.l abi.PRVM_FRAME_RESULT_PTR(a4), d0
-	beq.w argumentFailure
-	btst #0, d0
-	bne.w argumentFailure
-	bsr.w tick
-	bne.w failure
-	clr.l d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	move.l #abi.OP_PUBLISH, d7
+	.include "packed_record_check.i"
 	move.w #abi.PRVM_RESULT_PACKED_DATA, State.Stage(a3)
 	move.l State.Prefix(a3), PREFIX_BYTES(a3)
-	lea State.Stage(a3), a0
-	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a1
-	moveq #7, d0
-publish
-	move.l (a0)+, (a1)+
-	dbra d0, publish
-	moveq #1, d1
-	moveq #32, d3
-	clr.l d2
-	moveq #0, d0
-	bra.w finish
-noMatch
-	clr.l d2
-	moveq #0, d0
-	bra.w failure
-argumentFailure
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-	bra.w failure
-tokenFailure
-	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
-	bra.w failure
-overflow
-	moveq #abi.PRVM_STATUS_OUTPUT_OVERFLOW, d0
-failure
-	clr.l d1
-	clr.l d3
-finish
-	adda.w #STATE_BYTES, sp
-	bra.w done
-invalidProgram
-	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
-	bra.w invalid
-invalidFrame
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-invalid
-	clr.l d1
-	clr.l d2
-	clr.l d3
-done
-	movem.l (sp)+, d4-d7/a3-a6
-	tst.l d0
-	rts
+	.include "packed_publish.i"
+	.include "packed_finish.i"
 	.bend  ; run
 	.priv
 ; D5 program byte offset -> D1 decoded big-endian ID; D0 preserved.

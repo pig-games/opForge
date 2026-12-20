@@ -247,66 +247,16 @@ validated
 	bsr.w tick
 	bne.w failure
 	move.l #abi.OP_PUBLISH, d7
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
-	cmpi.l #abi.PRVM_RESULT_RECORD_SIZE, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
-	blo.w overflow
-	move.l abi.PRVM_FRAME_RESULT_PTR(a4), d0
-	beq.w argumentFailure
-	btst #0, d0
-	bne.w argumentFailure
-	bsr.w tick
-	bne.w failure
-	clr.l d7  ; abi.OP_END
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_PRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_PARSER
+	.include "packed_record_check.i"
 	move.w #abi.PRVM_RESULT_PACKED_METADATA, State.Stage(a3)
 	move.l d2, VALUE_OFFSET(a3)
 	move.l d5, VALUE_BYTES(a3)
-	lea State.Stage(a3), a0
-	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a1
-	moveq #abi.PRVM_RESULT_RECORD_SIZE/4-1, d0
-publish
-	move.l (a0)+, (a1)+
-	dbra d0, publish
-	moveq #1, d1
-	moveq #abi.PRVM_RESULT_RECORD_SIZE, d3
-	clr.l d2
-	moveq #0, d0
-	bra.w finish
-noMatch
-	clr.l d2
-	moveq #0, d0
-	bra.w failure
+	.include "packed_publish.i"
 rowFailure
 	clr.l d2
 	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
 	bra.w failure
-argumentFailure
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-	bra.w failure
-tokenFailure
-	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
-	bra.w failure
-overflow
-	moveq #abi.PRVM_STATUS_OUTPUT_OVERFLOW, d0
-failure
-	clr.l d1
-	clr.l d3
-finish
-	adda.w #STATE_BYTES, sp
-	bra.w done
-invalidProgram
-	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
-	bra.w invalid
-invalidFrame
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-invalid
-	clr.l d1
-	clr.l d2
-	clr.l d3
-done
-	movem.l (sp)+, d4-d7/a3-a6
-	tst.l d0
-	rts
+	.include "packed_finish.i"
 	.bend  ; run
 	.priv
 	.include "metadata_program.i"

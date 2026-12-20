@@ -382,7 +382,7 @@ clearOutput
 	move.w d5, abi.PRVM_TEXT_ACTION(a1)
 	move.l State.Prefix(a3), abi.PRVM_TEXT_PREFIX_BYTES(a1)
 	move.l d4, abi.PRVM_TEXT_OPERAND_COUNT(a1)
-	adda.w #32, a1
+	adda.w #abi.PRVM_RESULT_RECORD_SIZE, a1
 	lea State.Spans(a3), a2
 	clr.l d7
 publish
@@ -396,7 +396,7 @@ publish
 	move.l d0, abi.PRVM_TEXT_OPERAND_OFFSET(a1)
 	move.w Span.Bytes(a2), d0
 	move.l d0, abi.PRVM_TEXT_OPERAND_BYTES(a1)
-	adda.w #32, a1
+	adda.w #abi.PRVM_RESULT_RECORD_SIZE, a1
 	adda.w #SPAN_BYTES, a2
 	addq.l #1, d7
 	bra.w publish
@@ -410,33 +410,7 @@ noMatch
 	clr.l d2
 	moveq #0, d0
 	bra.w failure
-argumentFailure
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-	bra.w failure
-tokenFailure
-	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
-	bra.w failure
-overflow
-	moveq #abi.PRVM_STATUS_OUTPUT_OVERFLOW, d0
-failure
-	clr.l d1
-	clr.l d3
-finish
-	adda.w #STATE_BYTES, sp
-	bra.w done
-invalidProgram
-	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d0
-	bra.w invalid
-invalidFrame
-	moveq #abi.PRVM_STATUS_INVALID_ARGUMENT, d0
-invalid
-	clr.l d1
-	clr.l d2
-	clr.l d3
-done
-	movem.l (sp)+, d4-d7/a3-a6
-	tst.l d0
-	rts
+	.include "packed_finish.i"
 	.bend  ; run
 ; A0=compiled descriptor,D0=descriptor bytes,D1=numeric head.
 ; D0/CCR=status,D1=action (zero for an ordinary head); other registers kept.

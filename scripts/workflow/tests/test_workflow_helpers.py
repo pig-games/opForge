@@ -1,4 +1,4 @@
-"""Exercise link resolution and staged-change isolation in temporary repositories."""
+"""Exercise workflow links, staging and reference updates in temporary repositories."""
 import importlib.util
 import os
 from pathlib import Path
@@ -94,6 +94,62 @@ class WorkflowHelpersTests(unittest.TestCase):
 
     def git(self, root, *args):
         return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.STDOUT)
+
+    def test_reference_refresh_passes_generator_flags_and_preserves_existing_work(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            helper = self.make_repo(root).with_name("update_references.sh")
+            shutil.copyfile(ROOT / "scripts/workflow/update_references.sh", helper)
+            fixture = "examples/reference/sample file.hex"
+            (root / fixture).parent.mkdir(parents=True)
+            command = [
+                "bash", str(helper), fixture, "--", "python3", "-c",
+                'import json, os, pathlib, sys; '
+                'assert os.environ["opForge_UPDATE_REFERENCE"] == "1"; '
+                'assert os.environ["OPFORGE_UPDATE_REFERENCE"] == "1"; '
+                'assert json.loads(os.environ["OPFORGE_REFERENCE_PATHS"]) == [sys.argv[1]]; '
+                'pathlib.Path(sys.argv[1]).write_text("generated\\n")',
+                fixture,
+            ]
+            env = dict(os.environ, opForge_UPDATE_REFERENCE="0", OPFORGE_UPDATE_REFERENCE="0")
+            subprocess.run(command, cwd=root, env=env, check=True, capture_output=True)
+            self.assertEqual((root / fixture).read_text(), "generated\n")
+            (root / fixture).write_text("local edit")
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((root / fixture).read_text(), "local edit")
+
+    def test_reference_refresh_checks_scope_and_propagates_failures(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            helper = self.make_repo(root).with_name("update_references.sh")
+            shutil.copyfile(ROOT / "scripts/workflow/update_references.sh", helper)
+            fixture = "examples/reference/allowed.hex"
+            other = "examples/reference/other.hex"
+            (root / other).parent.mkdir(parents=True)
+            (root / other).touch()
+            self.git(root, "add", other)
+            self.git(root, "commit", "-qm", "reference")
+
+            def refresh(path, script):
+                return subprocess.run(["bash", str(helper), path, "--", "sh", "-ec", script],
+                                      cwd=root, capture_output=True, text=True)
+
+            self.assertNotEqual(refresh("examples/reference/../outside", "touch ran").returncode, 0)
+            if os.name == "posix":
+                link = root / "examples/reference/link"
+                link.symlink_to(root, target_is_directory=True)
+                escaped = refresh("examples/reference/link/test", "touch ran")
+                self.assertIn("not a governed reference/golden path", escaped.stderr)
+                link.unlink()
+            self.assertFalse((root / "ran").exists())
+            failed = refresh(fixture, "echo failure >&2; exit 17")
+            self.assertEqual(failed.returncode, 17)
+            self.assertIn("failure", failed.stderr)
+            wrong = refresh(fixture, f"touch examples/reference/new.hex; git rm -q {other}")
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn(other, wrong.stderr)
+            self.assertIn("new.hex", wrong.stderr)
 
     def test_unrelated_staged_work_is_preserved_and_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

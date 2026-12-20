@@ -279,7 +279,7 @@ fn constant_dependencies_forward_count_references() {
         .join("target")
         .join(format!("forward-count-references-{}", process::id()));
     fs::create_dir_all(&output).unwrap();
-    let update = std::env::var("opForge_UPDATE_REFERENCE").is_ok();
+    let refresh = ReferenceRefresh::from_env(&root);
     assemble_example_with_base(
         &root.join("examples/opcore/loop_forward_constant.asm"),
         &output,
@@ -291,9 +291,7 @@ fn constant_dependencies_forward_count_references() {
         let name = format!("loop_forward_constant.{extension}");
         let data = fs::read(output.join(&name)).unwrap();
         let path = reference.join(name);
-        if update {
-            fs::write(&path, &data).unwrap();
-        }
+        refresh.write(&path, &data);
         let expected = fs::read(&path).unwrap();
         if extension == "lst" {
             assert_eq!(
@@ -310,9 +308,7 @@ fn constant_dependencies_forward_count_references() {
         assemble_example_error(&root.join("examples/opcore/loop_pass_instability_error.asm"))
             .unwrap();
     let path = reference.join("loop_pass_instability_error.err");
-    if update {
-        fs::write(&path, format!("{error}\n")).unwrap();
-    }
+    refresh.write(&path, format!("{error}\n").as_bytes());
     assert_eq!(
         fs::read_to_string(path).unwrap().trim_end(),
         error.trim_end()

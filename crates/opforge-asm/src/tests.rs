@@ -2563,6 +2563,64 @@ fn workspace_root() -> PathBuf {
         .expect("workspace root")
 }
 
+// Direct update mode (make reference) covers the corpus. The workflow
+// helper passes explicit workspace-relative paths for a scoped refresh.
+enum ReferenceRefresh {
+    Disabled,
+    All,
+    Selected(Vec<PathBuf>),
+}
+
+impl ReferenceRefresh {
+    fn from_env(root: &Path) -> Self {
+        if std::env::var_os("opForge_UPDATE_REFERENCE").is_none() {
+            return Self::Disabled;
+        }
+        let Some(raw) = std::env::var_os("OPFORGE_REFERENCE_PATHS") else {
+            return Self::All;
+        };
+        let paths =
+            serde_json::from_str::<Vec<PathBuf>>(raw.to_str().expect("UTF-8 reference paths"))
+                .expect("OPFORGE_REFERENCE_PATHS must be a JSON array of paths");
+        Self::Selected(paths.into_iter().map(|path| root.join(path)).collect())
+    }
+
+    fn includes(&self, path: &Path) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::All => true,
+            Self::Selected(paths) => paths.iter().any(|allowed| allowed == path),
+        }
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> bool {
+        if !self.includes(path) {
+            return false;
+        }
+        fs::create_dir_all(path.parent().expect("reference directory"))
+            .expect("Create reference parent directory");
+        fs::write(path, bytes)
+            .unwrap_or_else(|err| panic!("Write reference {}: {err}", path.display()));
+        true
+    }
+}
+
+#[test]
+fn scoped_reference_refresh_only_writes_selected_files() {
+    let dir = create_temp_dir("reference-refresh");
+    let selected = dir.join("folder/example.hex");
+    let other = selected.with_extension("lst");
+    let refresh = ReferenceRefresh::Selected(vec![selected.clone()]);
+    assert!(!ReferenceRefresh::Disabled.write(&selected, b"disabled"));
+    assert!(!selected.exists());
+    assert!(refresh.write(&selected, b"payload"));
+    assert_eq!(fs::read(&selected).unwrap(), b"payload");
+    assert!(!refresh.write(&other, b"listing"));
+    assert!(!other.exists());
+    assert!(ReferenceRefresh::All.includes(&other));
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn verified_fs_uae_output(run: &crate::fs_uae_smoke::FsUaeSmokeRun) -> &[u8] {
     assert!(
         !run.artifact_dir.exists(),
@@ -3640,7 +3698,7 @@ fn cli_json_outputs_example_matches_reference() {
     let repo_root = workspace_root();
     let examples_dir = repo_root.join("examples").join("opcore");
     let reference_dir = repo_root.join("examples").join("reference").join("opcore");
-    let update_reference = std::env::var("opForge_UPDATE_REFERENCE").is_ok();
+    let refresh = ReferenceRefresh::from_env(&repo_root);
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3651,9 +3709,6 @@ fn cli_json_outputs_example_matches_reference() {
             .join("target")
             .join(format!("json-output-example-{}-{}", process::id(), nanos));
     fs::create_dir_all(&out_dir).expect("create json output test directory");
-    if update_reference {
-        fs::create_dir_all(&reference_dir).expect("create reference directory");
-    }
 
     let input = examples_dir.join("cli_json_outputs.asm");
     let list = out_dir.join("cli_json_outputs.lst");
@@ -3701,26 +3756,15 @@ fn cli_json_outputs_example_matches_reference() {
     let labels_ref_path = reference_dir.join("cli_json_outputs.labels.json");
     let deps_ref_path = reference_dir.join("cli_json_outputs.dependencies.json");
 
-    if update_reference {
-        let labels_text =
-            serde_json::to_string_pretty(&labels_value).expect("serialize labels reference") + "\n";
-        fs::write(&labels_ref_path, labels_text).unwrap_or_else(|err| {
-            panic!(
-                "Failed to write labels reference {}: {err}",
-                labels_ref_path.display()
-            )
-        });
-
-        let deps_text = serde_json::to_string_pretty(&normalized_deps)
-            .expect("serialize dependencies reference")
-            + "\n";
-        fs::write(&deps_ref_path, deps_text).unwrap_or_else(|err| {
-            panic!(
-                "Failed to write dependencies reference {}: {err}",
-                deps_ref_path.display()
-            )
-        });
-        return;
+    for (path, value) in [
+        (&labels_ref_path, &labels_value),
+        (&deps_ref_path, &normalized_deps),
+    ] {
+        if refresh.includes(path) {
+            let text =
+                serde_json::to_string_pretty(value).expect("serialize JSON reference") + "\n";
+            refresh.write(path, text.as_bytes());
+        }
     }
 
     let expected_labels: serde_json::Value =
@@ -15964,7 +16008,7 @@ fn examples_match_reference_outputs() {
     let repo_root = workspace_root();
     let examples_dir = repo_root.join("examples");
     let reference_dir = examples_dir.join("reference");
-    let update_reference = std::env::var("opForge_UPDATE_REFERENCE").is_ok();
+    let refresh = ReferenceRefresh::from_env(&repo_root);
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -15975,9 +16019,6 @@ fn examples_match_reference_outputs() {
             .join("target")
             .join(format!("example-outputs-{}-{}", process::id(), nanos));
     fs::create_dir_all(&out_dir).expect("Create example output directory");
-    if update_reference {
-        fs::create_dir_all(&reference_dir).expect("Create reference directory");
-    }
 
     let asm_files = collect_example_asm_files(&examples_dir);
     assert!(
@@ -16011,19 +16052,12 @@ fn examples_match_reference_outputs() {
                 "Error reference exists for non-explicit example name '{base}'. Rename the example to include an error marker (e.g. '*_error') or keep a matching .err reference."
             );
             if let Some(err) = assemble_example_error(&asm_path) {
-                if update_reference {
-                    fs::write(&ref_err_path, format!("{err}\n")).unwrap_or_else(|write_err| {
-                        panic!(
-                            "Failed to write reference error {}: {write_err}",
-                            ref_err_path.display()
-                        )
-                    });
-                } else {
+                if !refresh.write(&ref_err_path, format!("{err}\n").as_bytes()) {
                     assert_eq!(err, expected, "Unexpected error for {base}");
                 }
                 continue;
             }
-            if !update_reference {
+            if !refresh.includes(&ref_err_path) {
                 panic!("Expected {base} to fail but it succeeded");
             }
             if ref_err_path.exists() {
@@ -16036,145 +16070,7 @@ fn examples_match_reference_outputs() {
             }
         }
 
-        if allow_error_outputs {
-            let map_outputs = match assemble_example(&asm_path, &fixture_out_dir, true) {
-                Ok(outputs) => outputs,
-                Err(err) => panic!("Failed to assemble {base}: {err}"),
-            };
-
-            let ref_payload_path = reference_dir
-                .join(&relative_stem)
-                .with_extension(payload_extension);
-            let ref_lst_path = reference_dir.join(&relative_stem).with_extension("lst");
-            let out_payload_path =
-                example_output_payload_path(&fixture_out_dir, base, payload_extension);
-            let out_lst_path = fixture_out_dir.join(format!("{base}.lst"));
-            let out_payload = fs::read(&out_payload_path).ok();
-            let out_lst = fs::read(&out_lst_path).ok();
-
-            if out_payload.is_none() || out_lst.is_none() {
-                continue;
-            }
-
-            let out_payload = out_payload.expect("checked output payload presence");
-            let out_lst = out_lst.expect("checked output list presence");
-
-            if update_reference {
-                if let Some(parent) = ref_payload_path.parent() {
-                    fs::create_dir_all(parent).expect("Create reference output parent");
-                }
-                fs::write(&ref_payload_path, &out_payload).unwrap_or_else(|err| {
-                    panic!(
-                        "Failed to write reference payload {}: {err}",
-                        ref_payload_path.display()
-                    )
-                });
-                fs::write(&ref_lst_path, &out_lst).unwrap_or_else(|err| {
-                    panic!(
-                        "Failed to write reference list {}: {err}",
-                        ref_lst_path.display()
-                    )
-                });
-                for (map_name, out_map) in &map_outputs {
-                    let ref_map_path = reference_dir.join(&relative_dir).join(map_name);
-                    fs::write(&ref_map_path, out_map).unwrap_or_else(|err| {
-                        panic!(
-                            "Failed to write reference map {}: {err}",
-                            ref_map_path.display()
-                        )
-                    });
-                }
-            } else {
-                let ref_payload = fs::read(&ref_payload_path).unwrap_or_else(|err| {
-                    panic!(
-                        "Missing reference payload {}: {err}",
-                        ref_payload_path.display()
-                    )
-                });
-                assert_eq!(out_payload, ref_payload, "Payload mismatch for {base}");
-
-                let ref_lst = fs::read(&ref_lst_path).unwrap_or_else(|err| {
-                    panic!("Missing reference list {}: {err}", ref_lst_path.display())
-                });
-                let out_lst_text =
-                    normalize_listing_for_reference_compare(&String::from_utf8_lossy(&out_lst));
-                let ref_lst_text =
-                    normalize_listing_for_reference_compare(&String::from_utf8_lossy(&ref_lst));
-                if out_lst_text != ref_lst_text {
-                    let diff = diff_text(&ref_lst_text, &out_lst_text, 20);
-                    panic!("List mismatch for {base}\n{diff}");
-                }
-                for (map_name, out_map) in &map_outputs {
-                    let ref_map_path = reference_dir.join(&relative_dir).join(map_name);
-                    let ref_map = fs::read(&ref_map_path).unwrap_or_else(|err| {
-                        panic!("Missing reference map {}: {err}", ref_map_path.display())
-                    });
-                    let out_map_text = String::from_utf8_lossy(out_map);
-                    let ref_map_text = String::from_utf8_lossy(&ref_map);
-                    if out_map_text != ref_map_text {
-                        let diff = diff_text(&ref_map_text, &out_map_text, 20);
-                        panic!("Map mismatch for {base} ({map_name})\n{diff}");
-                    }
-                }
-            }
-
-            continue;
-        }
-
-        if update_reference {
-            let map_outputs = match assemble_example(&asm_path, &fixture_out_dir, false) {
-                Ok(outputs) => outputs,
-                Err(err) => panic!("Failed to assemble {base}: {err}"),
-            };
-
-            let out_payload = fs::read(example_output_payload_path(
-                &fixture_out_dir,
-                base,
-                payload_extension,
-            ))
-            .unwrap_or_else(|err| panic!("Missing output payload for {base}: {err}"));
-            let out_lst = fs::read(fixture_out_dir.join(format!("{base}.lst")))
-                .unwrap_or_else(|err| panic!("Missing output list for {base}: {err}"));
-            let ref_payload_path = reference_dir
-                .join(&relative_stem)
-                .with_extension(payload_extension);
-            let ref_lst_path = reference_dir.join(&relative_stem).with_extension("lst");
-            if let Some(parent) = ref_payload_path.parent() {
-                fs::create_dir_all(parent).expect("Create reference parent directory");
-            }
-            fs::write(&ref_payload_path, &out_payload).unwrap_or_else(|err| {
-                panic!(
-                    "Failed to write reference payload {}: {err}",
-                    ref_payload_path.display()
-                )
-            });
-            fs::write(&ref_lst_path, &out_lst).unwrap_or_else(|err| {
-                panic!(
-                    "Failed to write reference list {}: {err}",
-                    ref_lst_path.display()
-                )
-            });
-            for (map_name, out_map) in &map_outputs {
-                let ref_map_path = reference_dir.join(&relative_dir).join(map_name);
-                fs::write(&ref_map_path, out_map).unwrap_or_else(|err| {
-                    panic!(
-                        "Failed to write reference map {}: {err}",
-                        ref_map_path.display()
-                    )
-                });
-            }
-            if ref_err_path.exists() {
-                fs::remove_file(&ref_err_path).unwrap_or_else(|err| {
-                    panic!(
-                        "Failed to remove stale reference error {}: {err}",
-                        ref_err_path.display()
-                    )
-                });
-            }
-            continue;
-        }
-
-        let map_outputs = match assemble_example(&asm_path, &fixture_out_dir, false) {
+        let map_outputs = match assemble_example(&asm_path, &fixture_out_dir, allow_error_outputs) {
             Ok(outputs) => outputs,
             Err(err) => panic!("Failed to assemble {base}: {err}"),
         };
@@ -16183,35 +16079,45 @@ fn examples_match_reference_outputs() {
             &fixture_out_dir,
             base,
             payload_extension,
-        ))
-        .unwrap_or_else(|err| panic!("Missing output payload for {base}: {err}"));
-        let out_lst = fs::read(fixture_out_dir.join(format!("{base}.lst")))
-            .unwrap_or_else(|err| panic!("Missing output list for {base}: {err}"));
+        ));
+        let out_lst = fs::read(fixture_out_dir.join(format!("{base}.lst")));
+        if allow_error_outputs && (out_payload.is_err() || out_lst.is_err()) {
+            continue;
+        }
+        let out_payload =
+            out_payload.unwrap_or_else(|err| panic!("Missing output payload for {base}: {err}"));
+        let out_lst = out_lst.unwrap_or_else(|err| panic!("Missing output list for {base}: {err}"));
         let ref_payload_path = reference_dir
             .join(&relative_stem)
             .with_extension(payload_extension);
         let ref_lst_path = reference_dir.join(&relative_stem).with_extension("lst");
-        let ref_payload = fs::read(&ref_payload_path).unwrap_or_else(|err| {
-            panic!(
-                "Missing reference payload {}: {err}",
-                ref_payload_path.display()
-            )
-        });
-        assert_eq!(out_payload, ref_payload, "Payload mismatch for {base}");
-
-        let ref_lst = fs::read(&ref_lst_path).unwrap_or_else(|err| {
-            panic!("Missing reference list {}: {err}", ref_lst_path.display())
-        });
-        let out_lst_text =
-            normalize_listing_for_reference_compare(&String::from_utf8_lossy(&out_lst));
-        let ref_lst_text =
-            normalize_listing_for_reference_compare(&String::from_utf8_lossy(&ref_lst));
-        if out_lst_text != ref_lst_text {
-            let diff = diff_text(&ref_lst_text, &out_lst_text, 20);
-            panic!("List mismatch for {base}\n{diff}");
+        if !refresh.write(&ref_payload_path, &out_payload) {
+            let ref_payload = fs::read(&ref_payload_path).unwrap_or_else(|err| {
+                panic!(
+                    "Missing reference payload {}: {err}",
+                    ref_payload_path.display()
+                )
+            });
+            assert_eq!(out_payload, ref_payload, "Payload mismatch for {base}");
+        }
+        if !refresh.write(&ref_lst_path, &out_lst) {
+            let ref_lst = fs::read(&ref_lst_path).unwrap_or_else(|err| {
+                panic!("Missing reference list {}: {err}", ref_lst_path.display())
+            });
+            let out_lst_text =
+                normalize_listing_for_reference_compare(&String::from_utf8_lossy(&out_lst));
+            let ref_lst_text =
+                normalize_listing_for_reference_compare(&String::from_utf8_lossy(&ref_lst));
+            if out_lst_text != ref_lst_text {
+                let diff = diff_text(&ref_lst_text, &out_lst_text, 20);
+                panic!("List mismatch for {base}\n{diff}");
+            }
         }
         for (map_name, out_map) in &map_outputs {
             let ref_map_path = reference_dir.join(&relative_dir).join(map_name);
+            if refresh.write(&ref_map_path, out_map) {
+                continue;
+            }
             let ref_map = fs::read(&ref_map_path).unwrap_or_else(|err| {
                 panic!("Missing reference map {}: {err}", ref_map_path.display())
             });
@@ -16315,7 +16221,7 @@ fn project_root_example_matches_reference_outputs() {
         .join("project_root");
     let asm_path = example_dir.join("main.asm");
     let reference_dir = repo_root.join("examples").join("reference").join("opcore");
-    let update_reference = std::env::var("opForge_UPDATE_REFERENCE").is_ok();
+    let refresh = ReferenceRefresh::from_env(&repo_root);
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -16326,9 +16232,6 @@ fn project_root_example_matches_reference_outputs() {
             .join("target")
             .join(format!("example-outputs-{}-{}", process::id(), nanos));
     fs::create_dir_all(&out_dir).expect("Create example output directory");
-    if update_reference {
-        fs::create_dir_all(&reference_dir).expect("Create reference directory");
-    }
 
     let base = "project_root-main";
     let map_outputs = assemble_example_with_base(&asm_path, &out_dir, base, false)
@@ -16344,25 +16247,13 @@ fn project_root_example_matches_reference_outputs() {
         .unwrap_or_else(|err| panic!("Missing output list for {base}: {err}"));
     let ref_hex_path = reference_dir.join(format!("{base}.hex"));
     let ref_lst_path = reference_dir.join(format!("{base}.lst"));
-    if update_reference {
-        fs::write(&ref_hex_path, &out_hex).unwrap_or_else(|err| {
-            panic!(
-                "Failed to write reference hex {}: {err}",
-                ref_hex_path.display()
-            )
-        });
-        fs::write(&ref_lst_path, &out_lst).unwrap_or_else(|err| {
-            panic!(
-                "Failed to write reference list {}: {err}",
-                ref_lst_path.display()
-            )
-        });
-    } else {
+    if !refresh.write(&ref_hex_path, &out_hex) {
         let ref_hex = fs::read(&ref_hex_path).unwrap_or_else(|err| {
             panic!("Missing reference hex {}: {err}", ref_hex_path.display())
         });
         assert_eq!(out_hex, ref_hex, "Hex mismatch for {base}");
-
+    }
+    if !refresh.write(&ref_lst_path, &out_lst) {
         let ref_lst = fs::read(&ref_lst_path).unwrap_or_else(|err| {
             panic!("Missing reference list {}: {err}", ref_lst_path.display())
         });

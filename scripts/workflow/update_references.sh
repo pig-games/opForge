@@ -8,14 +8,15 @@ Usage:
 
 Behavior:
   - Requires one or more explicit reference/golden paths to allow.
-  - Runs the provided update command with `OPFORGE_UPDATE_REFERENCE=1`.
-  - Fails if the command changes any reference/golden file outside the allowlist.
+  - Sets opForge_UPDATE_REFERENCE=1 for the Rust tests and retains OPFORGE_UPDATE_REFERENCE=1.
+  - Restricts Rust example reference writes to the listed files.
+  - Checks the resulting Git changes against the allowlist. Does not undo writes.
 
 Example:
   scripts/workflow/update_references.sh \
-    examples/reference/motorola68000/amigaos/opforge/opforge_cli.hunk \
-    examples/reference/motorola68000/amigaos/opforge/opforge_cli.lst \
-    -- cargo test -p asm examples_match_reference_outputs -- --nocapture
+    examples/reference/riscv32/rv32i_integer.hex \
+    examples/reference/riscv32/rv32i_integer.lst \
+    -- cargo test --locked -p asm examples_match_reference_outputs -- --nocapture
 EOF
 }
 
@@ -47,61 +48,46 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
 
-normalize() {
-  python3 - "$1" <<'PY'
+check_paths() {
+  python3 - "$1" "${allowed_paths[@]}" <<'PY'
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
-print(Path(sys.argv[1]).as_posix())
+
+roots = ("examples/reference", "crates/opforge-asm/tests/goldens")
+allowed = set()
+for raw in sys.argv[2:]:
+    path = Path(raw)
+    if (".." in path.parts or not any(Path(root) in path.parents for root in roots)
+            or path.resolve() != Path.cwd() / path or path.is_dir()):
+        sys.exit(f"FAIL: allowlist path is not a governed reference/golden path: {raw}")
+    allowed.add(path.as_posix())
+
+# Use NUL-delimited paths. A rename must account for both the old and new names.
+status = subprocess.check_output([
+    "git", "status", "--porcelain=v1", "--no-renames", "-z", "-uall", "--", *roots
+])
+changed = {os.fsdecode(row[3:]) for row in status.split(b"\0") if row}
+if sys.argv[1] == "before":
+    if changed:
+        sys.exit("FAIL: preserve existing reference changes before refreshing: " + ", ".join(sorted(changed)))
+    print(json.dumps(sorted(allowed)))
+elif changed - allowed:
+    sys.exit("FAIL: update changed reference/golden outside allowlist: " + ", ".join(sorted(changed - allowed)))
+else:
+    print(f"PASS: reference update stayed within explicit allowlist ({len(changed)} file(s))")
 PY
 }
 
-allowed_norm=()
-for path in "${allowed_paths[@]}"; do
-  normalized="$(normalize "$path")"
-  case "$normalized" in
-    examples/reference/*|crates/opforge-asm/tests/goldens/*)
-      allowed_norm+=("$normalized")
-      ;;
-    *)
-      echo "FAIL: allowlist path is not a governed reference/golden path: $path" >&2
-      exit 1
-      ;;
-  esac
-done
-
-OPFORGE_UPDATE_REFERENCE=1 "${command[@]}" >/dev/null 2>&1 && command_status=0 || command_status=$?
-if [[ $command_status -ne 0 ]]; then
-  echo "FAIL: reference update command failed with status $command_status" >&2
+OPFORGE_REFERENCE_PATHS="$(check_paths before)"
+export OPFORGE_REFERENCE_PATHS
+command_status=0
+opForge_UPDATE_REFERENCE=1 OPFORGE_UPDATE_REFERENCE=1 "${command[@]}" || command_status=$?
+scope_status=0
+check_paths after || scope_status=$?
+if ((command_status != 0)); then
   exit "$command_status"
 fi
-
-changed_references=()
-while IFS= read -r path; do
-  [[ -n "$path" ]] || continue
-  changed_references+=("$path")
-done < <(
-  git diff --name-only --diff-filter=ACMR |
-    grep -E '^(examples/reference/|crates/opforge-asm/tests/goldens/)' || true
-)
-
-if [[ ${#changed_references[@]} -eq 0 ]]; then
-  echo "PASS: no governed reference/golden outputs changed"
-  exit 0
-fi
-
-for path in "${changed_references[@]}"; do
-  normalized="$(normalize "$path")"
-  is_allowed=0
-  for allowed in "${allowed_norm[@]}"; do
-    if [[ "$normalized" == "$allowed" ]]; then
-      is_allowed=1
-      break
-    fi
-  done
-  if [[ $is_allowed -ne 1 ]]; then
-    echo "FAIL: update changed reference/golden outside allowlist: $normalized" >&2
-    exit 1
-  fi
-done
-
-echo "PASS: reference update stayed within explicit allowlist (${#changed_references[@]} file(s))"
+exit "$scope_status"

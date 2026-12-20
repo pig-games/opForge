@@ -632,6 +632,91 @@ mod tests {
     }
 
     #[test]
+    fn image_preserves_write_order_but_emits_the_last_value_at_each_address() {
+        let mut image = ImageStore::new();
+        image.store(0x1002, 0x11);
+        image.store_slice(0x1000, &[0xaa, 0x22, 0xcc]);
+        image.store(0x1001, 0xbb);
+        assert_eq!(image.num_entries(), 5);
+        assert_eq!(
+            image.entries().unwrap(),
+            [
+                (0x1002, 0x11),
+                (0x1000, 0xaa),
+                (0x1001, 0x22),
+                (0x1002, 0xcc),
+                (0x1001, 0xbb),
+            ]
+        );
+        assert_eq!(image.output_range().unwrap(), Some((0x1000, 0x1002)));
+
+        let mut out = Vec::new();
+        image
+            .write_bin_file(&mut out, 0x0fff, 0x1002, 0xff)
+            .unwrap();
+        assert_eq!(out, [0xff, 0xaa, 0xbb, 0xcc]);
+        out.clear();
+        image.write_hex_file(&mut out, None).unwrap();
+        assert_eq!(out, b":03100000AABBCCBC\n:00000001FF\n");
+        out.clear();
+        image.write_srec_file(&mut out, None).unwrap();
+        assert_eq!(out, b"S1061000AABBCCB8\nS9030000FC\n");
+    }
+
+    #[test]
+    fn store_slice_keeps_all_complete_entries_through_the_last_address() {
+        let mut image = ImageStore::new();
+        let start = u32::MAX - 4096;
+        let values = (0..4098).map(|i| i as u8).collect::<Vec<_>>();
+        image.store_slice(start, &values);
+        image.store(0, 0xff);
+        assert_eq!(image.num_entries(), 4097);
+        let mut expected = Vec::new();
+        for (addr, value) in (start..=u32::MAX).zip(values) {
+            expected.extend(addr.to_be_bytes());
+            expected.push(value);
+        }
+        let path = image.backing_file.as_ref().unwrap().path();
+        assert_eq!(std::fs::read(path).unwrap(), expected);
+        let err = image.entries().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            err.to_string(),
+            "Address overflow while storing image slice"
+        );
+    }
+
+    #[test]
+    fn store_slice_preserves_error_precedence_and_stops_at_the_count_limit() {
+        let mut image = ImageStore::new();
+        image.entries = usize::MAX - 1;
+        image.store_slice(0x1234, &[0xaa, 0xbb]);
+        assert_eq!(image.num_entries(), usize::MAX);
+        let path = image.backing_file.as_ref().unwrap().path();
+        assert_eq!(std::fs::read(path).unwrap(), [0, 0, 0x12, 0x34, 0xaa]);
+        assert_eq!(
+            image.init_error().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        run_with_forced_open_failure_for_tests(|| {
+            let mut image = ImageStore::new();
+            image.store_slice(u32::MAX, &[]);
+            image.store_slice(u32::MAX, &[0xaa]);
+            assert_eq!(
+                image.init_error().unwrap().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            image.store_slice(u32::MAX, &[0xaa, 0xbb]);
+            assert_eq!(
+                image.init_error().unwrap().kind(),
+                io::ErrorKind::InvalidInput
+            );
+            assert_eq!(image.num_entries(), 0);
+        });
+    }
+
+    #[test]
     fn store_slice_reports_address_overflow() {
         let mut image = ImageStore::new();
         image.store_slice(u32::MAX, &[0xaa, 0xbb]);

@@ -195,3 +195,22 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   corresponding structured result. Work out the phase boundaries and how
   transforms preserve source locations, symbol scope and relocation
   information. This is follow-up design work.
+
+- **Enumeration literals and contextual shorthand.** A future feature iteration
+  should add enumerations with implicit or explicit literal values. When a
+  `.macro` or `.statement` parameter expects a particular enumeration, allow its
+  argument to omit the enumeration name and use the literal directly, for example
+  `.mymacrocall .value1` when the parameter expects `MyEnum` and `.value1` is one
+  of its literals.
+
+- **Procedure blocks and typed call signatures.** Explore a new `.proc` block
+  type for procedures and routines. It should allow declarations of call
+  signatures that include type information.
+
+- **Comment spacing.** The Desktop beta at `6fdb5953` accepted both `;comment`
+  and `; comment` in 12 cases covering 6502 and 68000 opForge syntax and
+  68000 Motorola syntax. Each case combined a full-line comment (indented or
+  in column one) with trailing comments. Both `.byte "a;b",$42` and its
+  `DC.B` equivalent emitted `61 3B 62 42`, preserving the quoted semicolon.
+  Erik's report that a space was required remains open. Check the original
+  source context and repeat the cases on AmigaOS.

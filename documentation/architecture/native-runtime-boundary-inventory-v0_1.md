@@ -1,8 +1,9 @@
 # Native runtime boundary inventory
 
-This is a reviewed static inventory of 43 selected native ownership boundaries,
-including their literal helper includes (110 unique source files). It is not an
-inventory of every native module or proof of runtime parity.
+The [inventory check](../../scripts/workflow/check_native_runtime_boundary_inventory.py)
+tracks selected native modules and follows their literal includes. Each entry
+lists the complete set of files reviewed for that module. Runtime parity
+requires separate execution tests.
 The complementary [import contract](native-runtime-boundary-contract-v0_1.md)
 documents the retained typed-value and package-validation dependencies beyond
 the selected VM surfaces here; those semantic edges are not wire-only imports.
@@ -64,6 +65,12 @@ source identity.
 Instruction-width selection observes declaration finalization through the value
 owner and reached ExprVM reads. The existing wider-row rule consumes that fact
 for raw, semantic and sequence candidates; no parallel evaluator is introduced.
+
+Source discovery and replay use the same
+[file-derived module name](../../native/motorola68000/amigaos/assembler/source/module_stem.i)
+rule. Both take the stem before the final extension and add an underscore
+if it begins with an ASCII digit. Discovery owns the stem buffer. Replay
+borrows its preview buffer until the next preview.
 
 Driver helpers remain private routines in their existing owner. Ordinary
 source scheduling always uses `source.program`; per-module incremental lookup
@@ -612,7 +619,7 @@ Source: `native/motorola68000/amigaos/assembler/source/replay.asm`
 
 Entry: `span`. Static routines: 63. Possible imports: 17. Section declarations: `front_code`, `code`.
 
-Literal include closure (5 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry_enabled.i`, `native/motorola68000/amigaos/assembler/source/replay_template_listing.i`, `native/motorola68000/amigaos/assembler/source/replay_structured.i`.
+Literal include closure (6 files): `native/motorola68000/amigaos/debug/memory_telemetry.i`, `native/motorola68000/amigaos/debug/memory_telemetry_noop.i`, `native/motorola68000/amigaos/debug/memory_telemetry_enabled.i`, `native/motorola68000/amigaos/assembler/source/replay_template_listing.i`, `native/motorola68000/amigaos/assembler/source/replay_structured.i`, `native/motorola68000/amigaos/assembler/source/module_stem.i`.
 
 Routines: `begin`, `finish`, `libraryPath`, `visitLibraryNamespace`, `emitLibraryMember`, `location`, `preparedLocation`, `previewPlacement`, `fileAction`, `position`, `peek`, `peekWithMode`, `peekTail`, `tailDirective`, `drain`, `slice`, `child`, `skipSibling`, `openChildListing`, `physical`, `span`, `authoredContext`, `appendCreditContext`, `priorContext`, `captureContext`, `appendListing`, `appendHiddenListing`, `countHiddenListing`, `listingRange`, `appendCapturedListing`, `captureSpelling`, `listingBeforeSpan`, `listingAfterSpan`, `appendSkippedContext`, `appendTrivia`, `appendPhysicalRange`, `appendFront`, `appendWarningAnchors`, `appendGeneratedListing`, `appendGeneratedAuthoredContext`, `locate`, `acquire`, `releaseView`, `stem`, `reserveRuntimeListing`, `visitRuntimeListing`, `appendSkippedGeneratedContext`, `visitSkippedGeneratedContext`, `captureBody`, `restoreGeneratedCapture`, `peekCapturedBody`, `copyBodyCapture`, `spliceBody`, `queryBody`, `nodeTextWhitespace`, `queryRecord`, `queryPreview`, `publishStructuredLocal`, `publishCaptureText`, `publishTextReads`, `spliceStructuredLocal`, `appendStructuredPresence`, `appendStructuredRecord`.
 
@@ -648,7 +655,7 @@ Source: `native/motorola68000/amigaos/assembler/source/program.asm`
 
 Entry: `run`. Static routines: 61. Possible imports: 19. Section declarations: `front_code`, `code`.
 
-Literal include closure (6 files): `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_telemetry_enabled.i`, `native/motorola68000/amigaos/debug/capture_lifetime.i`, `native/motorola68000/amigaos/assembler/source/program_acquired_uses.i`, `native/motorola68000/amigaos/assembler/source/program_schedule.i`.
+Literal include closure (7 files): `native/motorola68000/amigaos/debug/capture_telemetry.i`, `native/motorola68000/amigaos/debug/capture_telemetry_noop.i`, `native/motorola68000/amigaos/debug/capture_telemetry_enabled.i`, `native/motorola68000/amigaos/debug/capture_lifetime.i`, `native/motorola68000/amigaos/assembler/source/program_acquired_uses.i`, `native/motorola68000/amigaos/assembler/source/module_stem.i`, `native/motorola68000/amigaos/assembler/source/program_schedule.i`.
 
 Routines: `copy`, `clearBytes`, `configurationContext`, `adoptPaths`, `collect`, `candidates`, `sortPaths`, `sortRows`, `stem`, `addEntry`, `scanRoot`, `sealPaths`, `walk`, `walkDirectory`, `walkCopy`, `walkAppend`, `walkSuffix`, `foldAscii`, `begin`, `setupConfiguration`, `scanCandidates`, `pathForFile`, `setFileSpec`, `captureFailureLocation`, `captureOwner`, `bindingName`, `selectEntryBinding`, `equalEntryName`, `selectFile`, `openConfiguration`, `acquireConfiguration`, `configureBinding`, `releaseConfig`, `configurationFailureLocation`, `fillWork`, `failureView`, `plan`, `appendName`, `appendModule`, `seedRoot`, `publish`, `retire`, `run`, `materialize`, `finish`, `checkAcquiredUses`, `countAcquiredModules`, `observeUse`, `indexAcquiredModules`, `acquiredModulePath`, `configureAcquiredUses`, `sameOwner`, `sameBytes`, `packBlock`, `unpackBlock`, `recordSchedule`, `readSchedule`, `rejectSchedule`, `claimFile`, `planName`, `restoreRoot`.
 

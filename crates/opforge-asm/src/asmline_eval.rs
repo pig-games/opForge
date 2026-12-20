@@ -114,25 +114,11 @@ impl<'a> AsmLine<'a> {
         }
         match expr {
             Expr::Identifier(name, span) | Expr::Register(name, span) => {
-                if let Some(value) = AssemblerContext::value_symbol(self, name) {
+                if let Some(value) = self
+                    .resolve_symbol_value(name)
+                    .map_err(|err| ast_eval_from_asm_error(err, *span))?
+                {
                     return Ok(value);
-                }
-                if let Some(value) = self.lookup_loop_var(name) {
-                    return Ok(AsmValue::Scalar(value));
-                }
-                if let Some(full_name) = self.resolve_scoped_value_name(name) {
-                    if let Some(value) = self.lookup_value_symbol(&full_name) {
-                        return Ok(value.clone());
-                    }
-                }
-                match self.resolve_scoped_name(name) {
-                    Ok(Some(full_name)) => {
-                        if let Some(def) = self.struct_table.get(&full_name) {
-                            return Ok(AsmValue::Struct(def.clone()));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(err) => return Err(ast_eval_from_asm_error(err, *span)),
                 }
                 self.eval_expr_for_signed_scalar_context(expr)
                     .map(AsmValue::Scalar)
@@ -250,38 +236,23 @@ impl<'a> AsmLine<'a> {
                             *span,
                         ));
                     }
-                    if let Some(full_name) = self.resolve_scoped_value_name(name) {
-                        if let Some(value) = self.lookup_value_symbol(&full_name) {
-                            if let Some(field_value) = value.field_value(field) {
-                                return Ok(AsmValue::Scalar(field_value));
-                            }
-                            if let AsmValue::StructInstance(instance) = value {
-                                return Err(AstEvalError::expression(
-                                    format!(
-                                        "struct '{}' has no field '{}'",
-                                        instance.type_name, field
-                                    ),
-                                    *span,
-                                ));
-                            }
+                    if let Some(value) = self.resolve_scoped_value(name) {
+                        if let Some(field_value) = value.field_value(field) {
+                            return Ok(AsmValue::Scalar(field_value));
+                        }
+                        if let AsmValue::StructInstance(instance) = value {
+                            return Err(AstEvalError::expression(
+                                format!("struct '{}' has no field '{}'", instance.type_name, field),
+                                *span,
+                            ));
                         }
                     }
 
-                    let scoped_name = match self.resolve_scoped_name(name) {
-                        Ok(Some(full)) => full,
-                        Ok(None) => name.clone(),
-                        Err(err) => return Err(ast_eval_from_asm_error(err, *name_span)),
-                    };
-                    let struct_def = if let Some(def) = self.struct_table.get(&scoped_name) {
-                        Some(def.clone())
-                    } else if let Some(AsmValue::Struct(def)) =
-                        self.lookup_value_symbol(&scoped_name)
-                    {
-                        Some(def.clone())
-                    } else {
-                        None
-                    };
-                    if let Some(def) = struct_def {
+                    let entry = self
+                        .resolve_scoped_entry(name)
+                        .map_err(|err| ast_eval_from_asm_error(err, *name_span))?;
+                    let scoped_name = entry.map_or(name.as_str(), |entry| entry.name.as_str());
+                    if let Some(def) = self.lookup_struct_def(scoped_name) {
                         if let Some(offset) = def
                             .fields
                             .iter()
@@ -458,32 +429,59 @@ impl<'a> AsmLine<'a> {
         Ok(AsmValue::Values(values))
     }
 
+    fn lookup_struct_def(&self, name: &str) -> Option<&StructDef> {
+        self.struct_table
+            .get(name)
+            .or_else(|| match self.lookup_value_symbol(name) {
+                Some(AsmValue::Struct(def)) => Some(def),
+                _ => None,
+            })
+    }
+
     pub(super) fn resolve_struct_def_for_literal(
         &self,
         type_name: &str,
         span: Span,
     ) -> Result<StructDef, AstEvalError> {
-        if let Some(full_name) = self.resolve_scoped_value_name(type_name) {
-            if let Some(AsmValue::Struct(def)) = self.lookup_value_symbol(&full_name) {
-                return Ok(def.clone());
-            }
+        if let Some(AsmValue::Struct(def)) = self.resolve_scoped_value(type_name) {
+            return Ok(def.clone());
         }
+        let entry = self
+            .resolve_scoped_entry(type_name)
+            .map_err(|err| ast_eval_from_asm_error(err, span))?;
+        let scoped_name = entry.map_or(type_name, |entry| entry.name.as_str());
+        self.lookup_struct_def(scoped_name).cloned().ok_or_else(|| {
+            AstEvalError::expression(
+                format!("unknown struct type '{type_name}' for struct literal"),
+                span,
+            )
+        })
+    }
 
-        let scoped_name = match self.resolve_scoped_name(type_name) {
-            Ok(Some(full)) => full,
-            Ok(None) => type_name.to_string(),
-            Err(err) => return Err(ast_eval_from_asm_error(err, span)),
-        };
-        if let Some(def) = self.struct_table.get(&scoped_name) {
-            return Ok(def.clone());
+    fn resolve_symbol_value(&self, name: &str) -> Result<Option<AsmValue>, AsmError> {
+        if let Some(value) = self.lookup_loop_var(name) {
+            return Ok(Some(AsmValue::Scalar(value)));
         }
-        if let Some(AsmValue::Struct(def)) = self.lookup_value_symbol(&scoped_name) {
-            return Ok(def.clone());
+        if let Some(value) = self.resolve_scoped_value(name) {
+            return Ok(Some(value.clone()));
         }
-        Err(AstEvalError::expression(
-            format!("unknown struct type '{type_name}' for struct literal"),
-            span,
-        ))
+        let entry = self.resolve_scoped_entry(name)?;
+        let scoped_name = entry.map_or(name, |entry| entry.name.as_str());
+        if let Some(def) = self.lookup_struct_def(scoped_name) {
+            return Ok(Some(AsmValue::Struct(def.clone())));
+        }
+        // Actual bindings retain precedence, including address labels. Dotted
+        // struct fields are semantic scalar leaves even without a symbol entry.
+        if let Some(entry) = entry {
+            return Ok(Some(self.scalar_from_entry(entry)));
+        }
+        if let Some(value) = self.eval_record_member_name(name) {
+            return Ok(value.ok());
+        }
+        Ok(self
+            .eval_dotted_identifier_scalar(name, Span::default())
+            .and_then(Result::ok)
+            .map(AsmValue::Scalar))
     }
 
     fn resolve_member_base_value(
@@ -494,24 +492,16 @@ impl<'a> AsmLine<'a> {
         if let Some(value) = self.lookup_loop_var(name) {
             return Ok(Some(AsmValue::Scalar(value)));
         }
-        if let Some(full_name) = self.resolve_scoped_value_name(name) {
-            if let Some(value) = self.lookup_value_symbol(&full_name) {
-                return Ok(Some(value.clone()));
-            }
+        if let Some(value) = self.resolve_scoped_value(name) {
+            return Ok(Some(value.clone()));
         }
-
-        let scoped_name = match self.resolve_scoped_name(name) {
-            Ok(Some(full)) => full,
-            Ok(None) => return Ok(None),
-            Err(err) => return Err(ast_eval_from_asm_error(err, span)),
-        };
-        if let Some(def) = self.struct_table.get(&scoped_name) {
-            return Ok(Some(AsmValue::Struct(def.clone())));
-        }
-        if let Some(AsmValue::Struct(def)) = self.lookup_value_symbol(&scoped_name) {
-            return Ok(Some(AsmValue::Struct(def.clone())));
-        }
-        Ok(None)
+        let entry = self
+            .resolve_scoped_entry(name)
+            .map_err(|err| ast_eval_from_asm_error(err, span))?;
+        Ok(entry
+            .and_then(|entry| self.lookup_struct_def(&entry.name))
+            .cloned()
+            .map(AsmValue::Struct))
     }
 
     fn eval_dotted_identifier_scalar(
@@ -975,49 +965,13 @@ impl<'a> AssemblerContext for AsmLine<'a> {
     }
 
     fn scalar_value_symbol(&self, name: &str) -> Option<i64> {
-        let full_name = self.resolve_scoped_scalar_value_name(name)?;
-        self.scalar_value_symbols
-            .get(&Self::value_symbol_key(&full_name))
-            .copied()
+        // A forward local binding must not fall through to a parent scalar.
+        let entry = self.resolve_scoped_entry(name).ok()??;
+        self.lookup_scalar_value_symbol(&entry.name)
     }
 
     fn value_symbol(&self, name: &str) -> Option<AsmValue> {
-        if let Some(value) = self.lookup_loop_var(name) {
-            return Some(AsmValue::Scalar(value));
-        }
-
-        if let Some(full_name) = self.resolve_scoped_value_name(name) {
-            if let Some(value) = self.lookup_value_symbol(&full_name) {
-                return Some(value.clone());
-            }
-        }
-
-        let scoped_name = match self.resolve_scoped_name(name) {
-            Ok(Some(full)) => full,
-            Ok(None) => name.to_string(),
-            Err(_) => return None,
-        };
-        if let Some(def) = self.struct_table.get(&scoped_name) {
-            return Some(AsmValue::Struct(def.clone()));
-        }
-        if let Some(AsmValue::Struct(def)) = self.lookup_value_symbol(&scoped_name) {
-            return Some(AsmValue::Struct(def.clone()));
-        }
-
-        if let Some(value) = self.scalar_value_symbol(name) {
-            return Some(self.scalar_with_symbol_provenance(&scoped_name, value));
-        }
-        // Actual bindings retain precedence, including address labels. Dotted
-        // struct fields are semantic scalar leaves even without a symbol entry.
-        if let Some(entry) = self.lookup_scoped_entry(name) {
-            return Some(self.scalar_with_symbol_provenance(&entry.name, i64::from(entry.val)));
-        }
-        if let Some(value) = self.eval_record_member_name(name) {
-            return value.ok();
-        }
-        self.eval_dotted_identifier_scalar(name, Span::default())
-            .and_then(Result::ok)
-            .map(AsmValue::Scalar)
+        self.resolve_symbol_value(name).ok().flatten()
     }
 
     fn cpu_state_flag(&self, key: &str) -> Option<u32> {
@@ -1050,24 +1004,24 @@ impl<'a> AsmLine<'a> {
         if let Some(value) = self.lookup_loop_var(name) {
             return Ok(value);
         }
-        if let Some(value) = self.scalar_value_symbol(name) {
-            return Ok(value);
+        // Keep the lookup result, but defer a visibility error until after
+        // typed values and record members have had their usual precedence.
+        let binding = self.resolve_scoped_entry(name);
+        if let Ok(Some(entry)) = &binding {
+            if let Some(value) = self.lookup_scalar_value_symbol(&entry.name) {
+                return Ok(value);
+            }
         }
 
-        if let Some(full_name) = self.resolve_scoped_value_name(name) {
-            if let Some(value) = self.lookup_value_symbol(&full_name) {
-                if let Some(value) = value.as_scalar() {
-                    return Ok(value);
-                }
-                if let AsmValue::String(bytes) = value {
-                    return self.eval_string_leaf_for_vm_bridge(bytes, span);
-                }
+        if let Some(value) = self.resolve_scoped_value(name) {
+            if let Some(scalar) = value.as_scalar() {
+                return Ok(scalar);
             }
-            let message = match self.lookup_value_symbol(&full_name) {
-                Some(AsmValue::List(_)) => "List cannot be evaluated as scalar expression",
-                Some(AsmValue::Range { .. }) => "Range cannot be evaluated as scalar expression",
-                Some(AsmValue::Struct(_)) => "Struct cannot be evaluated as scalar expression",
-                Some(AsmValue::StructInstance(_)) => {
+            let message = match value {
+                AsmValue::String(bytes) => return self.eval_string_leaf_for_vm_bridge(bytes, span),
+                AsmValue::Range { .. } => "Range cannot be evaluated as scalar expression",
+                AsmValue::Struct(_) => "Struct cannot be evaluated as scalar expression",
+                AsmValue::StructInstance(_) => {
                     "Struct instance cannot be evaluated as scalar expression"
                 }
                 _ => "List cannot be evaluated as scalar expression",
@@ -1081,13 +1035,8 @@ impl<'a> AsmLine<'a> {
                 .as_scalar()
                 .ok_or_else(|| "record member is not scalar".into());
         }
-        match self.resolve_scoped_name(name) {
-            Ok(Some(full_name)) => {
-                let Some(entry) = self.symbols.entry(&full_name) else {
-                    return Ok(0);
-                };
-                Ok(i64::from(entry.val))
-            }
+        match binding {
+            Ok(Some(entry)) => Ok(i64::from(entry.val)),
             Ok(None) => {
                 if let Some(result) = self.eval_dotted_identifier_scalar(name, span) {
                     return result.map_err(|err| err.error.message().to_string());

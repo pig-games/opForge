@@ -552,7 +552,7 @@ impl AsmLine<'_> {
                     );
                     changed |= repaired[node];
                 }
-                if absolute[node] && self.has_scalar_value_symbol(&definition.name) {
+                if absolute[node] && self.lookup_scalar_value_symbol(&definition.name).is_some() {
                     self.immutable_scalar_constants
                         .insert(definition.name.clone());
                 }

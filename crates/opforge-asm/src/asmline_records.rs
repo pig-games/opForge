@@ -16,7 +16,11 @@ impl AsmLine<'_> {
         })
     }
 
-    pub(super) fn scalar_with_symbol_provenance(&self, name: &str, value: i64) -> AsmValue {
+    pub(super) fn scalar_from_entry(&self, entry: &SymbolTableEntry) -> AsmValue {
+        let name = entry.name.as_str();
+        let value = self
+            .lookup_scalar_value_symbol(name)
+            .unwrap_or(i64::from(entry.val));
         let provenance = self
             .layout
             .symbol_relocations
@@ -56,14 +60,7 @@ impl AsmLine<'_> {
             let value = self
                 .lookup_value_symbol(&entry.name)
                 .cloned()
-                .unwrap_or_else(|| {
-                    let scalar = self
-                        .scalar_value_symbols
-                        .get(&Self::value_symbol_key(&entry.name))
-                        .copied()
-                        .unwrap_or(i64::from(entry.val));
-                    self.scalar_with_symbol_provenance(&entry.name, scalar)
-                });
+                .unwrap_or_else(|| self.scalar_from_entry(entry));
             fields.push((field.to_string(), value));
         }
         // Nested named repetitions have compound bindings without scalar symbol

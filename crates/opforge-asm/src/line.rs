@@ -143,6 +143,11 @@ pub(crate) enum AsmProfilePhase {
     Pass2,
 }
 
+enum ScopedLookup {
+    Binding,
+    Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum RuntimeParseRouteKey {
     Direct,
@@ -1352,9 +1357,10 @@ impl<'a> AsmLine<'a> {
             .insert(Self::value_symbol_key(name), value);
     }
 
-    fn has_scalar_value_symbol(&self, name: &str) -> bool {
+    fn lookup_scalar_value_symbol(&self, name: &str) -> Option<i64> {
         self.scalar_value_symbols
-            .contains_key(&Self::value_symbol_key(name))
+            .get(&Self::value_symbol_key(name))
+            .copied()
     }
 
     fn scalar_shadow_for_value_symbol(&self, value: &AsmValue) -> u32 {
@@ -1404,41 +1410,20 @@ impl<'a> AsmLine<'a> {
     }
 
     fn resolve_scoped_value_name(&self, name: &str) -> Option<String> {
-        if name.contains('.') {
-            return self
-                .qualified_name_candidates(name)
-                .ok()?
-                .find(|candidate| self.lookup_value_symbol(candidate).is_some());
-        }
-
-        let mut depth = self.symbol_scope.scope_stack.depth();
-        while depth > 0 {
-            let prefix = self.symbol_scope.scope_stack.prefix(depth);
-            let candidate = format!("{prefix}.{name}");
-            if self.lookup_value_symbol(&candidate).is_some() {
-                return Some(candidate);
-            }
-            depth = depth.saturating_sub(1);
-        }
-
-        if self.lookup_value_symbol(name).is_some() {
-            return Some(name.to_string());
-        }
-
-        let imported = self.resolve_imported_name(name)?;
-        if self.lookup_value_symbol(&imported).is_some() {
-            Some(imported)
-        } else {
-            None
-        }
+        self.find_scoped(name, ScopedLookup::Value, |candidate| {
+            self.lookup_value_symbol(candidate)
+                .map(|_| candidate.to_owned())
+        })
+        .ok()
+        .flatten()
     }
 
-    fn resolve_scoped_scalar_value_name(&self, name: &str) -> Option<String> {
-        // Resolve the actual binding before consulting semantic values, so
-        // a forward local symbol cannot be bypassed for a parent scalar.
-        let candidate = self.resolve_scoped_name(name).ok()??;
-        self.has_scalar_value_symbol(&candidate)
-            .then_some(candidate)
+    fn resolve_scoped_value(&self, name: &str) -> Option<&AsmValue> {
+        self.find_scoped(name, ScopedLookup::Value, |candidate| {
+            self.lookup_value_symbol(candidate)
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn push_loop_var(&mut self, name: &str, value: i64) {
@@ -2240,15 +2225,7 @@ impl<'a> AsmLine<'a> {
         }
     }
 
-    fn resolve_imported_name(&self, name: &str) -> Option<String> {
-        let module_id = self.symbol_scope.module_active.as_deref()?;
-        match self.symbols.resolve_imported_symbol(module_id, name) {
-            ImportedSymbolResolution::Resolved { full_name, .. } => Some(full_name),
-            ImportedSymbolResolution::Unresolved | ImportedSymbolResolution::Ambiguous => None,
-        }
-    }
-
-    fn resolve_qualified_imported_name(&self, name: &str) -> Result<Option<String>, AsmError> {
+    fn resolve_imported_name(&self, name: &str) -> Result<Option<String>, AsmError> {
         let Some(module_id) = self.symbol_scope.module_active.as_deref() else {
             return Ok(None);
         };
@@ -2277,7 +2254,7 @@ impl<'a> AsmLine<'a> {
         // An imported qualifier remains authoritative even for a forward or
         // missing target. Otherwise a dotted path may be relative to any active
         // scope, including the implicit module created by source preprocessing.
-        let imported = self.resolve_qualified_imported_name(name)?;
+        let imported = self.resolve_imported_name(name)?;
         let lexical = imported
             .is_none()
             .then(|| self.lexical_name_candidates(name));
@@ -2444,91 +2421,74 @@ impl<'a> AsmLine<'a> {
                 .has_block_deeper_than(self.symbol_scope.module_scope_depth)
     }
 
-    fn resolve_scoped_name(&self, name: &str) -> Result<Option<String>, AsmError> {
-        let _symbol_lookup_scope = self.pass_symbol_lookup_scope();
-        if name.contains('.') {
-            for candidate in self.qualified_name_candidates(name)? {
-                if let Some(entry) = self.symbols.entry(&candidate) {
-                    if !self.entry_is_visible(entry) {
-                        return Err(self.visibility_error(name));
-                    }
-                    return Ok(Some(entry.name.clone()));
-                }
-            }
+    /// Dotted imports own their qualifier even when the target is missing.
+    /// For bare names the lexical scopes and global spelling precede imports.
+    fn find_scoped<T>(
+        &self,
+        name: &str,
+        kind: ScopedLookup,
+        lookup: impl Fn(&str) -> Option<T>,
+    ) -> Result<Option<T>, AsmError> {
+        if matches!(kind, ScopedLookup::Value) && self.value_symbols.is_empty() {
             return Ok(None);
         }
-        let block_local_only = self.defer_outer_lookup_for_active_block_pass1();
-        let stop_depth = if block_local_only {
+        if name.contains('.') {
+            return Ok(self
+                .qualified_name_candidates(name)?
+                .find_map(|candidate| lookup(&candidate)));
+        }
+
+        // A forward block declaration can still shadow a parent binding.
+        // Compound values have their own lexical table and no such deferral.
+        let local_only = matches!(kind, ScopedLookup::Binding)
+            && self.defer_outer_lookup_for_active_block_pass1();
+        let stop_depth = if local_only {
             self.symbol_scope.module_scope_depth
         } else {
             0
         };
-        let mut depth = self.symbol_scope.scope_stack.depth();
-        while depth > stop_depth {
-            let prefix = self.symbol_scope.scope_stack.prefix(depth);
-            let candidate = format!("{prefix}.{name}");
-            if let Some(entry) = self.symbols.entry(&candidate) {
-                if !self.entry_is_visible(entry) {
-                    return Err(self.visibility_error(name));
-                }
-                return Ok(Some(entry.name.clone()));
+        let stack = &self.symbol_scope.scope_stack;
+        for depth in (stop_depth + 1..=stack.depth()).rev() {
+            let candidate = format!("{}.{name}", stack.prefix(depth));
+            if let Some(found) = lookup(&candidate) {
+                return Ok(Some(found));
             }
-            depth = depth.saturating_sub(1);
         }
-        if block_local_only {
+        if local_only {
             return Ok(None);
         }
-        if let Some(entry) = self.symbols.entry(name) {
-            if !self.entry_is_visible(entry) {
-                return Err(self.visibility_error(name));
-            }
-            Ok(Some(entry.name.clone()))
-        } else if let Some(imported) = self.resolve_imported_name(name) {
-            if let Some(entry) = self.symbols.entry(&imported) {
-                if !self.entry_is_visible(entry) {
-                    return Err(self.visibility_error(name));
-                }
-                Ok(Some(entry.name.clone()))
-            } else {
-                Ok(None)
-            }
-        } else {
-            Ok(None)
-        }
+
+        // Only a qualified import reports ambiguity during lookup.
+        Ok(lookup(name).or_else(|| {
+            let imported = self.resolve_imported_name(name).ok()??;
+            lookup(&imported)
+        }))
     }
 
+    fn find_scoped_entry(&self, name: &str) -> Result<Option<&SymbolTableEntry>, AsmError> {
+        self.find_scoped(name, ScopedLookup::Binding, |candidate| {
+            self.symbols.entry(candidate)
+        })
+    }
+
+    // Presence and privacy checks need the binding even when a read would fail.
     fn lookup_scoped_entry(&self, name: &str) -> Option<&SymbolTableEntry> {
-        if name.contains('.') {
-            return self
-                .qualified_name_candidates(name)
-                .ok()?
-                .find_map(|candidate| self.symbols.entry(&candidate));
+        self.find_scoped_entry(name).ok().flatten()
+    }
+
+    fn resolve_scoped_entry(&self, name: &str) -> Result<Option<&SymbolTableEntry>, AsmError> {
+        let _symbol_lookup_scope = self.pass_symbol_lookup_scope();
+        let entry = self.find_scoped_entry(name)?;
+        if entry.is_some_and(|entry| !self.entry_is_visible(entry)) {
+            return Err(self.visibility_error(name));
         }
-        let block_local_only = self.defer_outer_lookup_for_active_block_pass1();
-        let stop_depth = if block_local_only {
-            self.symbol_scope.module_scope_depth
-        } else {
-            0
-        };
-        let mut depth = self.symbol_scope.scope_stack.depth();
-        while depth > stop_depth {
-            let prefix = self.symbol_scope.scope_stack.prefix(depth);
-            let candidate = format!("{prefix}.{name}");
-            if let Some(entry) = self.symbols.entry(&candidate) {
-                return Some(entry);
-            }
-            depth = depth.saturating_sub(1);
-        }
-        if block_local_only {
-            return None;
-        }
-        if let Some(entry) = self.symbols.entry(name) {
-            return Some(entry);
-        }
-        if let Some(imported) = self.resolve_imported_name(name) {
-            return self.symbols.entry(&imported);
-        }
-        None
+        Ok(entry)
+    }
+
+    fn resolve_scoped_name(&self, name: &str) -> Result<Option<String>, AsmError> {
+        Ok(self
+            .resolve_scoped_entry(name)?
+            .map(|entry| entry.name.clone()))
     }
 
     fn entry_is_visible(&self, entry: &SymbolTableEntry) -> bool {

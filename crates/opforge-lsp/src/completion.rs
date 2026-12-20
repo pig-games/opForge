@@ -273,12 +273,24 @@ mod tests {
     #[test]
     fn documented_directives_complete_with_exact_replacement_edits() {
         let manual = include_str!("../../../documentation/opForge-reference-manual.md");
-        let (_, appendix) = manual.split_once("### A.1 Directives\n").unwrap();
-        let (inventory, _) = appendix.split_once("### A.2 ").unwrap();
+        // Check every linked spelling in the public quick reference, including aliases.
+        // Section titles and numbering are editorial and can change independently.
+        const START: &str = "<!-- opforge:directives:start -->";
+        const END: &str = "<!-- opforge:directives:end -->";
+        let (_, rest) = manual
+            .split_once(START)
+            .expect("reference manual is missing the opforge:directives:start marker");
+        let (inventory, _) = rest
+            .split_once(END)
+            .expect("reference manual needs opforge:directives:end after the directive list");
         let directives = inventory
             .split("[`")
             .skip(1)
-            .map(|link| link.split_once("`](#").unwrap().0)
+            .map(|link| {
+                link.split_once("`](#")
+                    .expect("expected a local directive link in the manual's quick reference")
+                    .0
+            })
             .collect::<Vec<_>>();
         for required in [
             ".syntax",

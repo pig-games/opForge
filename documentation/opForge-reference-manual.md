@@ -3861,6 +3861,8 @@ Placement diagnostics include:
 
 ### A.1 Directives
 
+<!-- opforge:directives:start -->
+
 - **Scopes and targets:** [`.block`](#block-endblock-bend), [`.endblock`](#block-endblock-bend), [`.bend`](#block-endblock-bend), [`.namespace`](#namespace-endnamespace-endn),<br>
   [`.endnamespace`](#namespace-endnamespace-endn), [`.endn`](#namespace-endnamespace-endn), [`.cpu`](#cpu), [`.syntax`](#syntax-experimental), [`.end`](#end)
 - **Symbols and types:** [`.const`](#const-var-set), [`.var`](#const-var-set), [`.set`](#const-var-set), [`.struct`](#struct-endstruct), [`.endstruct`](#struct-endstruct)
@@ -3884,6 +3886,8 @@ Placement diagnostics include:
   [`.meta.output.list`](#list-metaoutputlist), [`.meta.output.hex`](#hex-metaoutputhex), [`.meta.output.bin`](#bin-metaoutputbin), [`.meta.output.fill`](#fill-metaoutputfill-metadata)
 - **CPU state:** [`.assume`](#assume), [`.al`](#al-as-xl-xs), [`.as`](#al-as-xl-xs), [`.xl`](#al-as-xl-xs), [`.xs`](#al-as-xl-xs), [`.databank`](#databank-dbank), [`.dbank`](#databank-dbank), [`.dpage`](#dpage),<br>
   [`.fpu`](#fpu), [`.apollo`](#apollo)
+
+<!-- opforge:directives:end -->
 
 The [alphabetical index](#alphabetical-index) also links to the directive
 headings. Aliases and closing forms share an entry with their directive family.

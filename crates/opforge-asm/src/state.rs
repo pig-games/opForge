@@ -33,14 +33,16 @@ pub struct AsmDiagnosticsState {
 impl AsmDiagnosticsState {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            line_warnings: Vec::new(),
-            last_error: None,
-            last_error_column: None,
-            last_error_help: None,
-            last_error_fixits: Vec::new(),
-            last_parser_error: None,
-        }
+        Self::default()
+    }
+
+    pub(crate) fn begin_line(&mut self) {
+        self.line_warnings.clear();
+        self.last_error = None;
+        self.last_error_column = None;
+        self.last_error_help = None;
+        self.last_error_fixits.clear();
+        self.last_parser_error = None;
     }
 }
 

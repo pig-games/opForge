@@ -2304,7 +2304,25 @@ impl<'a> AsmLine<'a> {
     fn visibility_error(&self, name: &str) -> AsmError {
         AsmError::new(AsmErrorKind::Symbol, "Symbol is private", Some(name))
     }
-    fn process_with_runtime_tokenizer(&mut self, line: &str, line_num: u32) -> LineStatus {
+
+    fn begin_line(&mut self, line: &str, line_num: u32, addr: u32, pass: u8) {
+        self.diagnostics.begin_line();
+        self.current_line_num = line_num;
+        self.current_source_line = Some(line.to_string());
+        self.line_end_span = None;
+        self.line_end_token = None;
+        self.start_addr = addr;
+        self.pass = pass;
+        self.bytes.clear();
+        self.pending_output_fixups.clear();
+        self.aux_value = 0;
+
+        self.label = None;
+        self.mnemonic = None;
+    }
+
+    pub fn process(&mut self, line: &str, line_num: u32, addr: u32, pass: u8) -> LineStatus {
+        self.begin_line(line, line_num, addr, pass);
         let _parse_scope = phase_profile::scope(self.parse_line_ast_bucket());
         let cache_key = self.runtime_regular_parse_cache_key(line, line_num);
         if let Some(cache_key) = cache_key.as_ref() {
@@ -2315,17 +2333,7 @@ impl<'a> AsmLine<'a> {
                     "vm.parse_cache_hit",
                     cache_started_at.elapsed(),
                 );
-                if self.collect_runtime_traces {
-                    if let Some(trace) = cached.processing_trace {
-                        self.runtime_processing_traces.push((line_num, trace));
-                    }
-                }
-                if let Some(report) = cached.lockstep_report {
-                    self.runtime_lockstep_report.extend(report);
-                }
-                self.line_end_span = Some(cached.end_span);
-                self.line_end_token = cached.end_token_text;
-                return self.process_ast(cached.ast);
+                return self.process_parsed_line(cached, None);
             }
         }
 
@@ -2344,40 +2352,7 @@ impl<'a> AsmLine<'a> {
             }
         };
 
-        if self.collect_runtime_traces {
-            if let Some(trace) = parsed_line.processing_trace {
-                self.runtime_processing_traces.push((line_num, trace));
-            }
-        }
-        if let Some(report) = parsed_line.lockstep_report {
-            self.runtime_lockstep_report.extend(report);
-        }
-        self.line_end_span = Some(parsed_line.end_span);
-        self.line_end_token = parsed_line.end_token_text;
-        self.process_ast(parsed_line.ast)
-    }
-
-    pub fn process(&mut self, line: &str, line_num: u32, addr: u32, pass: u8) -> LineStatus {
-        self.diagnostics.line_warnings.clear();
-        self.diagnostics.last_error = None;
-        self.diagnostics.last_error_column = None;
-        self.diagnostics.last_error_help = None;
-        self.diagnostics.last_error_fixits.clear();
-        self.diagnostics.last_parser_error = None;
-        self.current_line_num = line_num;
-        self.current_source_line = Some(line.to_string());
-        self.line_end_span = None;
-        self.line_end_token = None;
-        self.start_addr = addr;
-        self.pass = pass;
-        self.bytes.clear();
-        self.pending_output_fixups.clear();
-        self.aux_value = 0;
-
-        self.label = None;
-        self.mnemonic = None;
-
-        self.process_with_runtime_tokenizer(line, line_num)
+        self.process_parsed_line(parsed_line, None)
     }
 
     pub(crate) fn process_cached_runtime_parse(
@@ -2389,34 +2364,26 @@ impl<'a> AsmLine<'a> {
         parsed_line: CachedRuntimeParseResult,
         prepared_line: Option<&PreparedLine>,
     ) -> LineStatus {
-        self.diagnostics.line_warnings.clear();
-        self.diagnostics.last_error = None;
-        self.diagnostics.last_error_column = None;
-        self.diagnostics.last_error_help = None;
-        self.diagnostics.last_error_fixits.clear();
-        self.diagnostics.last_parser_error = None;
-        self.current_line_num = line_num;
-        self.current_source_line = Some(line.to_string());
-        self.line_end_span = Some(parsed_line.end_span);
-        self.line_end_token = parsed_line.end_token_text;
-        self.start_addr = addr;
-        self.pass = pass;
-        self.bytes.clear();
-        self.pending_output_fixups.clear();
-        self.aux_value = 0;
+        self.begin_line(line, line_num, addr, pass);
+        self.process_parsed_line(parsed_line, prepared_line)
+    }
 
-        self.label = None;
-        self.mnemonic = None;
-
+    fn process_parsed_line(
+        &mut self,
+        parsed_line: CachedRuntimeParseResult,
+        prepared_line: Option<&PreparedLine>,
+    ) -> LineStatus {
         if self.collect_runtime_traces {
             if let Some(trace) = parsed_line.processing_trace {
-                self.runtime_processing_traces.push((line_num, trace));
+                self.runtime_processing_traces
+                    .push((self.current_line_num, trace));
             }
         }
         if let Some(report) = parsed_line.lockstep_report {
             self.runtime_lockstep_report.extend(report);
         }
-
+        self.line_end_span = Some(parsed_line.end_span);
+        self.line_end_token = parsed_line.end_token_text;
         self.process_ast_with_prepared(parsed_line.ast, prepared_line)
     }
 
@@ -2443,10 +2410,6 @@ impl<'a> AsmLine<'a> {
             }),
             _ => false,
         }
-    }
-
-    fn process_ast(&mut self, ast: LineAst) -> LineStatus {
-        self.process_ast_with_prepared(ast, None)
     }
 
     fn process_ast_with_prepared(

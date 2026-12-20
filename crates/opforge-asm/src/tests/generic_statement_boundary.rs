@@ -2,6 +2,42 @@ use super::*;
 use types::target_callbacks::{self as audit, Mode};
 
 #[test]
+fn generic_directive_resets_line_state_on_fresh_cached_and_prepared_routes() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = AsmLine::with_cpu(&mut symbols, m6502_cpu_id, &registry);
+    asm.set_runtime_parse_cache(Some(Default::default()));
+    asm.set_collect_runtime_traces(true);
+    let source = ".byte $2a";
+
+    for (addr, prepared) in [(0x1000, false), (0x1001, false), (0x1002, true)] {
+        assert_eq!(
+            asm.process(".byte \"unterminated", 7, 0, 1),
+            LineStatus::Error
+        );
+        assert!(asm.parser_error_ref().is_some(), "{:?}", asm.error());
+        assert!(asm.bytes().is_empty());
+        let status = if prepared {
+            let parsed = crate::repetition::parse_line_for_repetition(&asm, source, 8).unwrap();
+            asm.process_cached_runtime_parse(source, 8, addr, 2, parsed, None)
+        } else {
+            asm.process(source, 8, addr, 2)
+        };
+        assert_eq!(status, LineStatus::Ok);
+        assert_eq!(asm.start_addr(), addr);
+        assert_eq!(asm.current_source_text(), Some(source));
+        assert_eq!(asm.bytes(), [0x2a]);
+        assert!(asm.error().is_none());
+        assert!(asm.error_column().is_none());
+        assert!(asm.parser_error_ref().is_none());
+        let traces = asm.take_runtime_processing_traces();
+        assert_eq!(traces.len(), 2);
+        assert_eq!((traces[0].0, traces[1].0), (7, 8));
+        assert_partitioned_line_trace(&traces[1].1);
+    }
+}
+
+#[test]
 fn unknown_dot_statements_never_fall_through_to_cpu_processing() {
     for cpu in [m6502_cpu_id, z80_cpu_id, m68000_cpu_id] {
         for source in [".not_a_directive (1+2)", ".lda 1", ".move (1+2)"] {

@@ -1,5 +1,60 @@
 //! Qualified paths work relative to scopes, including CLI-created modules.
 use super::*;
+use types::asm_value::AsmValue;
+
+#[test]
+fn qualified_scope_presence_does_not_grant_value_access() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    for line in [
+        ".module lib",
+        "Count .const -7",
+        ".endmodule",
+        ".module app",
+    ] {
+        assert_ne!(process_line(&mut asm, line, 0, 1), LineStatus::Error);
+    }
+
+    assert!(asm.has_symbol("LIB.count"));
+    assert_eq!(asm.scalar_value_symbol("LIB.count"), None);
+    assert_eq!(asm.value_symbol("LIB.count"), None);
+    assert_eq!(
+        process_line(&mut asm, ".word LIB.count", 0, 2),
+        LineStatus::Error
+    );
+    assert_eq!(
+        asm.error().unwrap().message(),
+        "Symbol is private: LIB.count"
+    );
+}
+
+#[test]
+fn qualified_scope_first_pass_defers_parent_scalars_but_keeps_typed_values() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    assert_eq!(
+        process_line(&mut asm, "Count .const -7", 0, 1),
+        LineStatus::DirEqu
+    );
+    asm.set_value_symbol("Items", AsmValue::List(vec![1, 2]));
+    assert_eq!(process_line(&mut asm, "inner .block", 0, 1), LineStatus::Ok);
+
+    assert!(!asm.has_symbol("count"));
+    assert_eq!(asm.scalar_value_symbol("count"), None);
+    assert_eq!(asm.value_symbol("count"), None);
+    assert_eq!(asm.value_symbol("items"), Some(AsmValue::List(vec![1, 2])));
+    assert_eq!(
+        process_line(&mut asm, "COUNT .const -3", 0, 1),
+        LineStatus::DirEqu
+    );
+    assert_eq!(asm.scalar_value_symbol("count"), Some(-3));
+    assert_eq!(asm.value_symbol("Inner.Count"), Some(AsmValue::Scalar(-3)));
+
+    assert_eq!(process_line(&mut asm, ".endblock", 0, 1), LineStatus::Ok);
+    assert_eq!(asm.value_symbol("count"), Some(AsmValue::Scalar(-7)));
+}
 
 fn image_bytes(assembler: &Assembler) -> Vec<u8> {
     assembler

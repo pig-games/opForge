@@ -24,6 +24,29 @@ fn payload(assembler: &Assembler) -> Result<Vec<u8>, AsmError> {
 }
 
 #[test]
+fn hunk_value_provenance_size_suffix_is_literal_in_data() {
+    let body = "\
+.section code,kind=code
+start: lea target.L,a1
+ rts
+.endsection
+.section data,kind=data
+head: .long start
+target: .long target.L,target.L+4
+target.L .const 8
+.endsection
+";
+    for placed in [false, true] {
+        let bytes = payload(&assemble(body, placed)).unwrap();
+        let segments = hunk::segments(&bytes).unwrap();
+        assert_eq!(segments[0].payload, [0x43, 0xf9, 0, 0, 0, 4, 0x4e, 0x75]);
+        assert_eq!(segments[0].relocations, [(2, 1)]);
+        assert_eq!(segments[1].payload, [0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 12]);
+        assert_eq!(segments[1].relocations, [(0, 0)]);
+    }
+}
+
+#[test]
 fn hunk_value_provenance_pc_and_frozen_address_snapshots() {
     for placed in [false, true] {
         let assembler = assemble("n .var 1\n.section data,kind=data\npayload .long 0\naddress .const payload+n\nn .set 9\nalias = address\n.endsection\n.section code,kind=code\n.long $,alias,alias-1\n.endsection\n", placed);

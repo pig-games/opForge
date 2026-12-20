@@ -149,14 +149,14 @@ enum ScopedLookup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum RuntimeParseRouteKey {
+enum RuntimeParseRouteKey {
     Direct,
     Router(String),
     RepetitionScan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct RuntimeParseCacheKey {
+struct RuntimeParseCacheKey {
     line_num: u32,
     source: String,
     cpu_id: String,
@@ -661,13 +661,16 @@ impl<'a> AsmLine<'a> {
         self.parse_line_ast_bucket()
     }
 
-    pub(crate) fn runtime_parse_cache_key(
+    fn runtime_parse_cache_key(
         &self,
         line: &str,
         line_num: u32,
         route: RuntimeParseRouteKey,
-    ) -> RuntimeParseCacheKey {
-        RuntimeParseCacheKey {
+    ) -> Option<RuntimeParseCacheKey> {
+        if !RuntimeParseCache::enabled() || self.runtime_parse_cache.is_none() {
+            return None;
+        }
+        Some(RuntimeParseCacheKey {
             line_num,
             source: line.to_string(),
             cpu_id: self.cpu.as_str().to_string(),
@@ -676,62 +679,54 @@ impl<'a> AsmLine<'a> {
             expr_parser_force_host_families: self.opthread_expr_parser_force_host_families.clone(),
             collect_runtime_trace: self.collect_runtime_traces,
             route,
-        }
+        })
     }
 
-    pub(crate) fn runtime_regular_parse_cache_key(
-        &self,
-        line: &str,
-        line_num: u32,
-    ) -> Option<RuntimeParseCacheKey> {
-        self.runtime_regular_parse_route_key()
-            .map(|route| self.runtime_parse_cache_key(line, line_num, route))
-    }
-
+    // A router without a key selects the separate repetition scan. That
+    // decision is independent of whether the parse cache is enabled.
     fn runtime_regular_parse_route_key(&self) -> Option<RuntimeParseRouteKey> {
-        self.runtime_line_router
-            .as_ref()
-            .and_then(|router| router.cache_key().map(RuntimeParseRouteKey::Router))
-            .or_else(|| {
-                if self.runtime_line_router.is_none() {
-                    Some(RuntimeParseRouteKey::Direct)
-                } else {
-                    None
-                }
-            })
+        match &self.runtime_line_router {
+            Some(router) => router.cache_key().map(RuntimeParseRouteKey::Router),
+            None => Some(RuntimeParseRouteKey::Direct),
+        }
     }
 
-    pub(crate) fn cached_runtime_parse(
+    fn cached_runtime_parse(
         &self,
-        key: &RuntimeParseCacheKey,
+        key: Option<&RuntimeParseCacheKey>,
     ) -> Option<CachedRuntimeParseResult> {
-        if !RuntimeParseCache::enabled() {
-            return None;
-        }
-        self.runtime_parse_cache
-            .as_ref()
-            .and_then(|cache| cache.borrow().get(key))
+        let key = key?;
+        let started = std::time::Instant::now();
+        let cached = self.runtime_parse_cache.as_ref()?.borrow().get(key)?;
+        phase_profile::record_execution_path(
+            Some(self.runtime_parse_bucket()),
+            "vm.parse_cache_hit",
+            started.elapsed(),
+        );
+        Some(cached)
     }
 
-    pub(crate) fn insert_cached_runtime_parse(
+    fn insert_cached_runtime_parse(
         &self,
-        key: RuntimeParseCacheKey,
-        value: CachedRuntimeParseResult,
+        key: Option<RuntimeParseCacheKey>,
+        result: &CachedRuntimeParseResult,
     ) {
-        if !RuntimeParseCache::enabled() {
-            return;
-        }
-        if let Some(cache) = &self.runtime_parse_cache {
-            cache.borrow_mut().insert(key, value);
+        if let (Some(key), Some(cache)) = (key, &self.runtime_parse_cache) {
+            cache.borrow_mut().insert(key, result.clone());
         }
     }
 
-    pub(crate) fn parse_runtime_line_for_cache(
+    fn parse_runtime_line(
         &self,
         line: &str,
         line_num: u32,
-        cache_key: Option<RuntimeParseCacheKey>,
+        route: Option<RuntimeParseRouteKey>,
     ) -> Result<CachedRuntimeParseResult, ParseError> {
+        let cache_key = route.and_then(|route| self.runtime_parse_cache_key(line, line_num, route));
+        if let Some(cached) = self.cached_runtime_parse(cache_key.as_ref()) {
+            return Ok(cached);
+        }
+
         let mut model = self.current_runtime_model();
         let mut initial_register_checker = None;
         if let Some(models) = self
@@ -831,9 +826,7 @@ impl<'a> AsmLine<'a> {
             processing_trace,
             lockstep_report,
         };
-        if let Some(cache_key) = cache_key {
-            self.insert_cached_runtime_parse(cache_key, result.clone());
-        }
+        self.insert_cached_runtime_parse(cache_key, &result);
         Ok(result)
     }
 
@@ -2324,20 +2317,8 @@ impl<'a> AsmLine<'a> {
     pub fn process(&mut self, line: &str, line_num: u32, addr: u32, pass: u8) -> LineStatus {
         self.begin_line(line, line_num, addr, pass);
         let _parse_scope = phase_profile::scope(self.parse_line_ast_bucket());
-        let cache_key = self.runtime_regular_parse_cache_key(line, line_num);
-        if let Some(cache_key) = cache_key.as_ref() {
-            let cache_started_at = std::time::Instant::now();
-            if let Some(cached) = self.cached_runtime_parse(cache_key) {
-                crate::phase_profile::record_execution_path(
-                    Some(self.runtime_parse_bucket()),
-                    "vm.parse_cache_hit",
-                    cache_started_at.elapsed(),
-                );
-                return self.process_parsed_line(cached, None);
-            }
-        }
-
-        let parsed_line = match self.parse_runtime_line_for_cache(line, line_num, cache_key) {
+        let route = self.runtime_regular_parse_route_key();
+        let parsed_line = match self.parse_runtime_line(line, line_num, route) {
             Ok(parsed) => parsed,
             Err(err) => {
                 self.line_end_span = Some(err.span);

@@ -31,28 +31,13 @@ pub(crate) fn parse_line_for_repetition(
     let _parse_scope = crate::phase_profile::scope(asm_line.runtime_parse_bucket());
 
     if let Some(model) = asm_line.current_runtime_model() {
-        if let Some(cache_key) = asm_line.runtime_regular_parse_cache_key(src, line_num) {
-            let cache_started_at = std::time::Instant::now();
-            if let Some(cached) = asm_line.cached_runtime_parse(&cache_key) {
-                crate::phase_profile::record_execution_path(
-                    Some(asm_line.runtime_parse_bucket()),
-                    "vm.parse_cache_hit",
-                    cache_started_at.elapsed(),
-                );
-                return Ok(cached);
-            }
-            return asm_line.parse_runtime_line_for_cache(src, line_num, Some(cache_key));
+        if let Some(route) = asm_line.runtime_regular_parse_route_key() {
+            return asm_line.parse_runtime_line(src, line_num, Some(route));
         }
 
         let cache_key =
             asm_line.runtime_parse_cache_key(src, line_num, RuntimeParseRouteKey::RepetitionScan);
-        let cache_started_at = std::time::Instant::now();
-        if let Some(cached) = asm_line.cached_runtime_parse(&cache_key) {
-            crate::phase_profile::record_execution_path(
-                Some(asm_line.runtime_parse_bucket()),
-                "vm.parse_cache_hit",
-                cache_started_at.elapsed(),
-            );
+        if let Some(cached) = asm_line.cached_runtime_parse(cache_key.as_ref()) {
             return Ok(cached);
         }
 
@@ -68,25 +53,16 @@ pub(crate) fn parse_line_for_repetition(
         let elapsed = started.elapsed();
         let bucket = asm_line.runtime_parse_bucket();
         crate::phase_profile::record_execution_path(Some(bucket), "vm.parse", elapsed);
-        if let Ok((ast, end_span, end_token_text)) = &res {
-            asm_line.insert_cached_runtime_parse(
-                cache_key,
-                CachedRuntimeParseResult {
-                    ast: ast.clone(),
-                    end_span: *end_span,
-                    end_token_text: end_token_text.clone(),
-                    processing_trace: None,
-                    lockstep_report: None,
-                },
-            );
-        }
-        return res.map(|(ast, end_span, end_token_text)| CachedRuntimeParseResult {
+        let (ast, end_span, end_token_text) = res?;
+        let parsed = CachedRuntimeParseResult {
             ast,
             end_span,
             end_token_text,
             processing_trace: None,
             lockstep_report: None,
-        });
+        };
+        asm_line.insert_cached_runtime_parse(cache_key, &parsed);
+        return Ok(parsed);
     }
 
     let started = std::time::Instant::now();

@@ -27,6 +27,49 @@ STATE_BYTES = State.Start+4
 OK = 0
 INVALID = 1
 NOT_FOUND = 2
+	.priv
+; Scan a directory in publication order. Keep the row layout at the caller.
+FIND_ROW	.macro count, rows, stride, entity
+	movem.l d2-d4, -(sp)
+	move.l State.Directory+.count(a0), d4
+	move.l State.Directory+.rows(a0), d2
+	moveq #.stride, d3
+next
+	tst.l d4
+	beq.w missing
+	bsr.w read
+	bne.w done
+	cmp.l .entity(a1), d1
+	beq.w done
+	add.l d3, d2
+	subq.l #1, d4
+	bra.w next
+missing
+	suba.l a1, a1
+	moveq #NOT_FOUND, d0
+done
+	movem.l (sp)+, d2-d4
+.endmacro
+
+; Bound a relative request within its own arena before translating to OFMA.
+READ_RELATIVE	.macro origin, size
+	movem.l d2/d4, -(sp)
+	move.l d2, d4
+	add.l d3, d4
+	bcs.w bad
+	cmp.l State.Directory+.size(a0), d4
+	bhi.w bad
+	add.l State.Directory+.origin(a0), d2
+	bcs.w bad
+	bsr.w read
+	bra.w done
+bad
+	suba.l a1, a1
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d2/d4
+.endmacro
+
 	.section code, kind=code
 	.pub
 ; A0=zero/live State,A1=Registry,D1=module. D0/CCR=status; others preserved.
@@ -35,16 +78,18 @@ NOT_FOUND = 2
 ; Re-selecting the same immutable registry object retains its cached page. The
 ; caller must release this reader before registry removal or object mutation.
 select	.block
+	tst.l State.Bytes(a0)
+	beq.w selecting
+	cmpa.l State.Registry(a0), a1
+	bne.w selecting
+	cmp.l State.Module(a0), d1
+	bne.w selecting
+	moveq #OK, d0
+	rts
+selecting
 	movem.l d1-d7/a0-a6, -(sp)
 	lea -image.HEADER_BYTES(sp), sp
 	movea.l a0, a6
-	tst.l State.Bytes(a6)
-	beq.w selecting
-	cmpa.l State.Registry(a6), a1
-	bne.w selecting
-	cmp.l State.Module(a6), d1
-	beq.w good
-selecting
 	clr.l State.Bytes(a6)
 	clr.l State.Block(a6)
 	clr.l State.Window+memory.Block.Used(a6)
@@ -96,7 +141,6 @@ selecting
 copyDirectory
 	move.l (a1)+, (a2)+
 	dbra d0, copyDirectory
-good
 	moveq #OK, d0
 	bra.w done
 bad
@@ -116,104 +160,45 @@ done
 ; may invalidate a lease; callers copy records before another reader operation.
 ; Disk-backed ranges read at most 64 KiB using a bounded window.
 read	.block
-	movem.l d1-d7/a0/a2-a6, -(sp)
-	movea.l a0, a6
-	tst.l State.Bytes(a6)
-	beq.w bad
 	tst.l d3
 	ble.w bad
 	cmpi.l #WINDOW_BYTES, d3
 	bhi.w bad
-	move.l d2, d4
-	add.l d3, d4
+	; A positive, nonwrapping end also excludes an unselected reader.
+	move.l d2, d0
+	add.l d3, d0
 	bcs.w bad
-	cmp.l State.Bytes(a6), d4
+	cmp.l State.Bytes(a0), d0
 	bhi.w bad
-	move.l State.Block(a6), d0
-	beq.w window
-	movea.l d0, a1
-	adda.l d2, a1
-	bra.w good
-window
-	cmp.l State.Start(a6), d2
-	blo.w fill
-	move.l State.Start(a6), d0
-	add.l State.Window+memory.Block.Used(a6), d0
-	cmp.l d0, d4
-	bls.w borrowed
+	movea.l State.Block(a0), a1
+	cmpa.w #0, a1
+	bne.w offset
+	movea.l State.Start(a0), a1
+	cmpa.l d2, a1
+	bhi.w fill
+	adda.l State.Window+memory.Block.Used(a0), a1
+	cmpa.l d0, a1
+	bhs.w window
 fill
-	move.l d2, d7
-	clr.l State.Window+memory.Block.Used(a6)
-	move.l d2, d5
-	andi.l #$ffff0000, d5
-	move.l d5, d0
-	addi.l #WINDOW_BYTES, d0
-	cmp.l d0, d4
-	bls.w pageReady
-	move.l d2, d5
-pageReady
-	move.l State.Bytes(a6), d6
-	sub.l d5, d6
-	cmpi.l #WINDOW_BYTES, d6
-	bls.w sized
-	move.l #WINDOW_BYTES, d6
-sized
-	lea State.Window(a6), a0
-	move.l #WINDOW_BYTES, d0
-	jsr memory.reserveExact
+	bsr.w fillWindow
 	bne.w bad
-	movea.l State.Registry(a6), a0
-	movea.l State.Window+memory.Block.Pointer(a6), a1
-	move.l State.Module(a6), d1
-	move.l d5, d2
-	add.l State.Offset(a6), d2
-	bcs.w bad
-	move.l d6, d3
-	jsr registry.readRange
-	bne.w bad
-	move.l d5, State.Start(a6)
-	move.l d6, State.Window+memory.Block.Used(a6)
-	move.l d7, d2
-borrowed
-	movea.l State.Window+memory.Block.Pointer(a6), a1
-	sub.l State.Start(a6), d2
+window
+	movea.l State.Window+memory.Block.Pointer(a0), a1
+	suba.l State.Start(a0), a1
+offset
 	adda.l d2, a1
-good
 	moveq #OK, d0
-	bra.w done
+	rts
 bad
 	suba.l a1, a1
 	moveq #INVALID, d0
-done
-	movem.l (sp)+, d1-d7/a0/a2-a6
-	tst.l d0
 	rts
 	.bend  ; read
 
 ; A0=State,D1=module-local entity ID. D0/CCR=status,A1=leased export row.
 ; Other registers preserved. Entity rows are scanned in bounded cached batches.
 valueRow	.block
-	movem.l d1-d7/a0/a2, -(sp)
-	movea.l a0, a2
-	move.l State.Directory+interface.Header.ExportCount(a2), d7
-	move.l State.Directory+interface.Header.Exports(a2), d2
-next
-	tst.l d7
-	beq.w missing
-	moveq #values.EXPORT_BYTES, d3
-	bsr.w read
-	bne.w done
-	cmp.l values.Export.Id(a1), d1
-	beq.w done
-	addi.l #values.EXPORT_BYTES, d2
-	subq.l #1, d7
-	bra.w next
-missing
-	suba.l a1, a1
-	moveq #NOT_FOUND, d0
-done
-	movem.l (sp)+, d1-d7/a0/a2
-	tst.l d0
+	.FIND_ROW interface.Header.ExportCount, interface.Header.Exports, values.EXPORT_BYTES, values.Export.Id
 	rts
 	.bend  ; valueRow
 
@@ -409,27 +394,7 @@ done
 ; A0=State,D1=module-local member ID. D0/CCR=status,A1=leased member row.
 ; Other registers preserved; shares the same bounded page cache as valueRow.
 memberRow	.block
-	movem.l d1-d7/a0/a2, -(sp)
-	movea.l a0, a2
-	move.l State.Directory+interface.Header.MemberCount(a2), d7
-	move.l State.Directory+interface.Header.Members(a2), d2
-next
-	tst.l d7
-	beq.w missing
-	moveq #values.MEMBER_BYTES, d3
-	bsr.w read
-	bne.w done
-	cmp.l values.Member.Id(a1), d1
-	beq.w done
-	addi.l #values.MEMBER_BYTES, d2
-	subq.l #1, d7
-	bra.w next
-missing
-	suba.l a1, a1
-	moveq #NOT_FOUND, d0
-done
-	movem.l (sp)+, d1-d7/a0/a2
-	tst.l d0
+	.FIND_ROW interface.Header.MemberCount, interface.Header.Members, values.MEMBER_BYTES, values.Member.Id
 	rts
 	.bend  ; memberRow
 
@@ -619,44 +584,14 @@ done
 ; A0=State,D2=data-relative offset,D3=capsule bytes<=WINDOW_BYTES.
 ; D0/CCR=status,A1=lease; others preserved. Closed-body validation belongs to templates.
 templateData	.block
-	movem.l d2/d4, -(sp)
-	move.l d2, d4
-	add.l d3, d4
-	bcs.w bad
-	cmp.l State.Directory+interface.Header.DataBytes(a0), d4
-	bhi.w bad
-	add.l State.Directory+interface.Header.Data(a0), d2
-	bcs.w bad
-	bsr.w read
-	bra.w done
-bad
-	suba.l a1, a1
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d2/d4
-	tst.l d0
+	.READ_RELATIVE interface.Header.Data, interface.Header.DataBytes
 	rts
 	.bend  ; templateData
 
 ; A0=State,D2=arena-relative offset,D3=record bytes<=WINDOW_BYTES.
 ; D0/CCR=status,A1=lease; others preserved. Record decoding belongs to values.
 valueRecord	.block
-	movem.l d2/d4, -(sp)
-	move.l d2, d4
-	add.l d3, d4
-	bcs.w bad
-	cmp.l State.Directory+interface.Header.ArenaBytes(a0), d4
-	bhi.w bad
-	add.l State.Directory+interface.Header.Arena(a0), d2
-	bcs.w bad
-	bsr.w read
-	bra.w done
-bad
-	suba.l a1, a1
-	moveq #INVALID, d0
-done
-	movem.l (sp)+, d2/d4
-	tst.l d0
+	.READ_RELATIVE interface.Header.Arena, interface.Header.ArenaBytes
 	rts
 	.bend  ; valueRecord
 
@@ -680,6 +615,50 @@ equal	.block
 	.include "../ascii_equal.i"
 	rts
 	.bend  ; equal
+
+; A0=reader,D2=offset,D0=checked end. D0/CCR=status, A1 clobbered.
+; Prefer an aligned page. A crossing request needs a window at its own
+; offset. Invalidate before reserving and publish only a complete read.
+fillWindow	.block
+	movem.l d1-d5/a0/a6, -(sp)
+	movea.l a0, a6
+	clr.l State.Window+memory.Block.Used(a6)
+	move.l d2, d4
+	andi.l #-WINDOW_BYTES, d4
+	sub.l d4, d0
+	cmpi.l #WINDOW_BYTES, d0
+	bls.w pageReady
+	move.l d2, d4
+pageReady
+	move.l State.Bytes(a6), d5
+	sub.l d4, d5
+	cmpi.l #WINDOW_BYTES, d5
+	bls.w sized
+	move.l #WINDOW_BYTES, d5
+sized
+	lea State.Window(a6), a0
+	move.l #WINDOW_BYTES, d0
+	jsr memory.reserveExact
+	bne.w bad
+	movea.l State.Registry(a6), a0
+	movea.l State.Window+memory.Block.Pointer(a6), a1
+	move.l State.Module(a6), d1
+	move.l d4, d2
+	add.l State.Offset(a6), d2
+	bcs.w bad
+	move.l d5, d3
+	jsr registry.readRange
+	bne.w bad
+	move.l d4, State.Start(a6)
+	move.l d5, State.Window+memory.Block.Used(a6)
+	moveq #OK, d0
+	bra.w done
+bad
+	moveq #INVALID, d0
+done
+	movem.l (sp)+, d1-d5/a0/a6
+	rts
+	.bend  ; fillWindow
 
 ; Registry-local immutable identities. Zero Consumer means an unused slot.
 ImportTarget	.struct

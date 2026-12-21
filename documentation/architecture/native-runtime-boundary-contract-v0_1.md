@@ -191,6 +191,15 @@ an explicit standalone Facets request copies that same complete tail before
 publishing either result. Stored consumers retain one directory and the bounded
 64 KiB reader window, with distinct value and template origins.
 
+The interface reader checks a positive length, a nonwrapping end and the
+selected extent before granting any lease. Retained blocks and cached ranges
+need no allocation or register spill. On a miss, the reader invalidates the
+window before reserving space. It publishes only a complete read. A request
+that straddles the aligned page starts its own window at the requested offset.
+Export and member searches share one ordered scan with their declared strides.
+Value and template reads check their own arena bounds before translation to
+the containing interface. Any reader operation can invalidate a prior lease.
+
 The driver's stored and resident root completion use identical shared frontend
 phases. At each object occurrence a private adapter supplies its section history
 through bounded synchronous requests to the existing layout-completion facet.

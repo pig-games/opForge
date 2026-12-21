@@ -290,8 +290,45 @@ nextCase
 	addq.l #4, a3
 	cmpa.l #LookupCasesEnd, a3
 	blo.w lookupCase
+	; Member rows have a different stride. Check the last row, then a miss.
+	moveq #23, d1
+	moveq #2, d2
+	moveq #2, d3
+	jsr storedInterface.memberRow
+	bne.w bad
+	cmpi.l #23, semantics.Member.Id(a1)
+	bne.w bad
+	cmpi.l #11, semantics.Member.NameBytes(a1)
+	bne.w bad
+	moveq #24, d1
+	jsr storedInterface.memberRow
+	cmpi.l #storedInterface.NOT_FOUND, d0
+	bne.w bad
+	move.l a1, d0
+	bne.w bad
+	; The two final template bytes are readable, but even a one-byte
+	; overlap into them from the value arena must fail.
+	jsr storedInterface.templateData
+	bne.w bad
+	cmpi.w #$7654, (a1)
+	bne.w bad
+	cmpi.l #2, d2
+	bne.w bad
+	cmpi.l #2, d3
+	bne.w bad
+	move.l #ValueData-ValueArena-1, d2
+	jsr storedInterface.valueRecord
+	cmpi.l #storedInterface.INVALID, d0
+	bne.w bad
+	move.l a1, d0
+	bne.w bad
+	moveq #-1, d2
+	jsr storedInterface.templateData
+	cmpi.l #storedInterface.INVALID, d0
+	bne.w bad
+	move.l a1, d0
+	bne.w bad
 	moveq #0, d1
-	lea ValueSnapshot, a2
 	; Entity zero is legal. Scalars and fragment addresses have no descriptor.
 	lea ValueSnapshot, a2
 	jsr storedInterface.acquireValue
@@ -464,11 +501,11 @@ ValueImage
 ValueInterface
 	.long interface.MAGIC, ValueImageEnd-ValueInterface
 	.long 0, interface.HEADER_BYTES, 0, interface.HEADER_BYTES
-	.long 19, ValueExports-ValueInterface, 0, ValueSymbols-ValueInterface
+	.long 19, ValueExports-ValueInterface, 2, ValueMembers-ValueInterface
 	.long 0, 0, ValueSymbols-ValueInterface, 0, ValueSymbols-ValueInterface
 	.long 2, ValueSymbols-ValueInterface
-	.long ValueNames-ValueInterface, ValueNamesEnd-ValueNames, ValueArena-ValueInterface, ValueImageEnd-ValueArena
-	.long ValueImageEnd-ValueInterface, 0
+	.long ValueNames-ValueInterface, ValueNamesEnd-ValueNames, ValueArena-ValueInterface, ValueData-ValueArena
+	.long ValueData-ValueInterface, ValueImageEnd-ValueData
 ValueExports
 	.long 0, 0, 0, values.SCALAR, $12345678, $9abcdef0, 0
 	.long 1, 0, 0, semantics.FRAGMENT_ADDRESS, 12, 3, 0
@@ -489,6 +526,9 @@ ValueExports
 	.long 16, FieldName-ValueInterface, 17, values.SCALAR, 1, 0, 0
 	.long 17, OuterName-ValueInterface, 17, values.SCALAR, 2, 0, 0
 	.long 18, InnerName-ValueInterface, 11, values.SCALAR, 3, 0, 0
+ValueMembers
+	.long 7, FieldName-ValueInterface, 17
+	.long 23, InnerName-ValueInterface, 11
 ValueSymbols
 	.long ValueNames-ValueInterface, 12, interface.SYMBOL_PRIVATE, 9, interface.SYMBOL_ABSOLUTE, $ffffffff, 0
 	.long ValueNames+12-ValueInterface, 11, interface.SYMBOL_PUBLIC, 9, interface.SYMBOL_ABSOLUTE, 7, 0
@@ -511,6 +551,7 @@ ValueLimit	.long values.LIST, 8191
 	.fill byte, storedInterface.WINDOW_BYTES-values.HEADER_BYTES, 0
 ValueOversize	.long values.LIST, 8192
 	.fill byte, storedInterface.WINDOW_BYTES, 0
+ValueData	.long $10327654
 ValueImageEnd
 ValueBefore	.long GUARD_VALUE
 ValueSnapshot	.fill byte, semantics.EXPORT_BYTES, 0

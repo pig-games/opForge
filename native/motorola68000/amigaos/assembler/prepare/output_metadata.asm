@@ -686,6 +686,8 @@ alias
 	bne.w bad
 	cmpi.w #tokens.KIND_IDENTIFIER, source.Token.Kind(a2)
 	bne.w bad
+	; wordEquals returns status in D0; reload the spelling length for "as".
+	move.l source.Token.Length(a2), d0
 	lea AsWord(pc), a1
 	bsr.w wordEquals
 	bne.w bad

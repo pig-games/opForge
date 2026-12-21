@@ -699,13 +699,6 @@ noCallText
 	lea 4(a5), a2
 	clr.w State.CallLabelPresent(a6)
 	clr.l State.CallNameBytes(a6)
-	; Preprocessor-hidden body rows cannot open or close template definitions.
-	; In particular, an operand named .macro/.segment is still hidden text.
-	tst.w State.Open(a6)
-	beq.w visibleBody
-	btst #CAPTURE_BIT, d7
-	beq.w consumed
-visibleBody
 	; Packed indentation excludes both name-first headers and entry labels.
 	btst #0, source.RecordHeader.Flags(a5)
 	bne.w directiveName

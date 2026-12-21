@@ -2087,7 +2087,9 @@ selected
 	lea HEAD_MAP(sp), a1
 	move.w 0(a1, d2.w), d2
 	bne.w publish
-	; A named declaration has an unambiguous directive after the name.
+	; Only scalar declarations can override an indented statement head.
+	; Name-first templates already use the VM's column-one label decision.
+	; A dotted parameter after an indented instruction is an operand.
 	cmpi.l #3, writer.Frame.Count(a4)
 	blo.w publish
 	movea.l writer.Frame.Tokens(a4), a1
@@ -2150,7 +2152,7 @@ advance
 	bra.w next
 done
 	rts
-Headers	.byte 5, "const", 3, "var", 3, "set", 5, "macro", 7, "segment", 0
+Headers	.byte 5, "const", 3, "var", 3, "set", 0
 	.align 2
 	.bend  ; namedDeclaration
 

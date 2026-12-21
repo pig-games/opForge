@@ -797,6 +797,13 @@ fn sequential_cpu_cases() -> Vec<super::native_source_cases::Case> {
         ("sequential-cpu-composed-head-current", "6502", ".cpu 6502\n.org 0\nemit .macro suffix\n n@1\n.endmacro\n.cpu 68020\n.emit op\n".into(), Some(vec![0x4e, 0x71])),
         ("sequential-cpu-macro-register-default", "6502", ".cpu 6502\n.org 0\nemit .macro reg=d0\n moveq #1,.reg\n.endmacro\n.cpu 68020\n.emit\n".into(), Some(vec![0x70, 0x01])),
         ("sequential-cpu-contextual-register-name", "6502", ".cpu 6502\n.org 0\nd0 .const $1234\n.cpu 68020\n.word d0\n.cpu 6502\n.word d0\n".into(), Some(vec![0x12,0x34,0x34,0x12])),
+        // The same spelling is a number, a CPU selector and an FPU state argument.
+        (
+            "sequential-cpu-state-and-package-name",
+            "68020",
+            ".cpu m68020\n.org 0\n.long 68080\n.cpu \"68080\"\n.fpu 68080\n fnop\n.apollo on\n mov3q #1,d0\n.cpu \"68020\"\n.long 68080\n.end\n".into(),
+            Some(vec![0, 1, 9, 0xf0, 0xf2, 0x80, 0, 0, 0xa2, 0x40, 0, 1, 9, 0xf0]),
+        ),
         ("sequential-cpu-zero-page-indirect-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $20\n lda (ptr)\n sta (ptr+1)\n".into(), Some(vec![0xb2,0x20,0x92,0x21])),
         ("sequential-cpu-indexed-indirect-jump-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $1234\n jmp (ptr,x)\n".into(), Some(vec![0x7c,0x34,0x12])),
         ("sequential-cpu-indirect-after-switch", "65c02", ".cpu 65c02\n.org 0\n.cpu 6502\n nop\n.cpu 65c02\n lda ($20)\n jmp ($1234,x)\n".into(), Some(vec![0xea,0xb2,0x20,0x7c,0x34,0x12])),
@@ -995,7 +1002,7 @@ fn qualify_sequential_cpu_oracles(cases: &mut [super::native_source_cases::Case]
 #[test]
 fn sequential_cpu_switch_rust_oracles() {
     let mut cases = sequential_cpu_cases();
-    assert_eq!(cases.len(), 48);
+    assert_eq!(cases.len(), 49);
     qualify_sequential_cpu_oracles(&mut cases);
     qualify_sequential_cpu_oracles(&mut [skipped_forward_cpu_case()]);
 }
@@ -1010,7 +1017,7 @@ fn sequential_cpu_switch_fs_uae() {
     )
     .unwrap();
     let mut cases = sequential_cpu_cases();
-    assert_eq!(cases.len(), 48);
+    assert_eq!(cases.len(), 49);
     qualify_sequential_cpu_oracles(&mut cases);
     let packages = test_family_packages(&["mos6502", "motorola68000"]);
     let files = guest_packages(&packages);

@@ -62,6 +62,21 @@ not establish them. Standalone reader probes also establish admission first;
 fixture edits end a borrow and require fresh admission before further reads.
 Malformed table/program geometry is tested at the admission boundary.
 
+## Package spelling lookup
+
+`assembler/prepare/frontend_dictionary.i` owns the frontend's private index.
+The package cursor supplies entries in dictionary order for both inline and
+shared spellings. Rebuilding the index on each package switch prepends them
+in reverse order, keeping the first applicable entry first. Entry offsets
+are relative to the capsule and chain links are relative to scratch.
+
+The read-only callbacks and the writer share bucket selection and exact-length,
+ASCII case-insensitive comparison. A spelling can have several roles. Each
+caller can reject a match and continue from its successor without restarting
+the search. CPU, state, operand and source-name selection stay with the
+respective callers. The index borrows the admitted package only during
+preparation and never enters a packed record.
+
 ## Tokenizer byte classification
 
 `vm.tkvm.char_predicates` owns the native single-line byte flags used by

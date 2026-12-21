@@ -239,9 +239,10 @@ PACKED_MAP = TOKENS+TOKEN_CAPACITY*20
 LEXEMES = (PACKED_MAP+(TOKEN_CAPACITY+1)*2+3)&$fffffffc
 ; Keep directly addressed regions below signed d16 displacement limits.
 GRAMMAR_NAME = LEXEMES+LEXEME_BYTES
+DICTIONARY_BUCKETS = 256
 PACKAGE_BUCKETS = GRAMMAR_NAME+4
 	.pub
-MACRO_REQUEST = PACKAGE_BUCKETS+256*4
+MACRO_REQUEST = PACKAGE_BUCKETS+DICTIONARY_BUCKETS*4
 ; Owned arenas following the packed request retain their long alignment.
 ; Template keys/exposure frames require four-byte-aligned owner addresses.
 MACRO_EVENTS = (MACRO_REQUEST+parser_abi.PRVM_MACRO_REQUEST_FRAME_SIZE+3)&$fffffffc
@@ -302,6 +303,7 @@ Node	.struct
 Entry	.long ?
 Next	.long ?
 	.endstruct
+NODE_BYTES = Node.Next+4
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -6359,6 +6361,8 @@ done
 	rts
 	.bend  ; checkLexicalSession
 
+	.include "frontend_dictionary.i"
+
 ; A4=validated capsule,A6=scratch. Rebuild the index and head cache in place.
 ; The caller proves the dictionary fits the reserved catalog capacity.
 configure	.block
@@ -6367,51 +6371,7 @@ configure	.block
 	adda.l #STATEMENT_HEAD_NAMES, a1
 	jsr statement_heads.configure
 	bne.w done
-	lea PACKAGE_BUCKETS(a6), a0
-	move.l #256-1, d0
-clearBuckets
-	clr.l (a0)+
-	dbra d0, clearBuckets
-	movea.l a4, a0
-	jsr names.begin
-	move.l a4, PACKAGE_BASE(a6)
-	move.l package.Header.DictionaryCount(a4), d6
-	move.l d6, DICTIONARY_COUNT(a6)
-	movea.l a6, a3
-	adda.l #SCRATCH_BYTES, a3
-dictLoop
-	tst.l d6
-	beq.w indexDictionary
-	jsr names.next
-	move.l a2, d2
-	sub.l a4, d2
-	move.l d2, Node.Entry(a3)
-	addq.l #8, a3
-	subq.l #1, d6
-	bra.w dictLoop
-; Insert backwards so duplicate folded spellings retain original first-match order.
-indexDictionary
-	move.l DICTIONARY_COUNT(a6), d6
-indexLoop
-	tst.l d6
-	beq.w activatePackage
-	subq.l #8, a3
-	movea.l a4, a2
-	adda.l Node.Entry(a3), a2
-	moveq #0, d0
-	move.w package.DictionaryEntry.Length(a2), d0
-	lea package.DICTIONARY_ENTRY_BYTES(a2), a0
-	bsr.w hash
-	lsl.l #2, d0
-	lea PACKAGE_BUCKETS(a6), a1
-	adda.l d0, a1
-	move.l (a1), Node.Next(a3)
-	move.l a3, d0
-	sub.l a6, d0
-	move.l d0, (a1)
-	subq.l #1, d6
-	bra.w indexLoop
-activatePackage
+	bsr.w buildDictionary
 	bsr.w activateGrammar
 done
 	tst.l d0
@@ -6759,73 +6719,6 @@ bindMember	.block
 	rts
 	.bend  ; bindMember
 
-; Read-only package dictionary lookup. A0/D0=bounded bytes,A1=scratch.
-; D0=0 found/1 absent,D1=name,D2=qualifier,D3=roles; CCR=D0.
-; Preserve D4-D7/A2-A6; no source symbols or scope state are touched.
-lookupPackage	.block
-	moveq #0, d3
-	bra.w lookupDictionary
-	.bend  ; lookupPackage
-
-; Same dictionary lookup for package-owned state argument spellings.
-; This callback preserves the original dictionary-owner borrow in A1.
-lookupStateArgument	.block
-	movem.l d2-d3/a1, -(sp)
-	moveq #-1, d3
-	bsr.w lookupDictionary
-	movem.l (sp)+, d2-d3/a1
-	tst.l d0
-	rts
-	.bend  ; lookupStateArgument
-
-lookupDictionary	.block
-	movem.l d4-d7/a2-a6, -(sp)
-	move.l d3, d5
-	movea.l a1, a6
-	movea.l a0, a2
-	move.l d0, d6
-	bsr.w hash
-	lsl.l #2, d0
-	lea PACKAGE_BUCKETS(a6), a1
-	move.l 0(a1, d0.l), d7
-next
-	tst.l d7
-	beq.w absent
-	movea.l a6, a4
-	adda.l d7, a4
-	movea.l PACKAGE_BASE(a6), a3
-	adda.l Node.Entry(a4), a3
-	cmp.w package.DictionaryEntry.Length(a3), d6
-	bne.w advance
-	movea.l a2, a0
-	lea package.DICTIONARY_ENTRY_BYTES(a3), a1
-	move.l d6, d0
-	bsr.w equal
-	bne.w advance
-	btst #package.DICTIONARY_STATE_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
-	sne d0
-	cmp.b d5, d0
-	bne.w advance
-	btst #package.DICTIONARY_CPU_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
-	bne.w advance
-	moveq #0, d1
-	move.w package.DictionaryEntry.Name(a3), d1
-	moveq #0, d2
-	move.b package.DictionaryEntry.Qualifier(a3), d2
-	moveq #0, d3
-	move.b package.DictionaryEntry.Roles(a3), d3
-	moveq #0, d0
-	bra.w done
-advance
-	move.l Node.Next(a4), d7
-	bra.w next
-absent
-	moveq #1, d0
-done
-	movem.l (sp)+, d4-d7/a2-a6
-	tst.l d0
-	rts
-	.bend  ; lookupDictionary
 ; Writer callback ABI: lexical bytes A0/D0, D2=leading-name role;
 ; outputs D1=id,D2=qualifier,D0/status.
 ; A1=Scratch context. Preserves D3-D7/A2-A6.
@@ -6944,30 +6837,15 @@ headAdmitted
 packageName
 	movea.l a2, a0
 	move.l d6, d0
-	bsr.w hash
-	move.l d0, d4
-	lsl.l #2, d0
-	lea PACKAGE_BUCKETS(a6), a1
-	move.l 0(a1, d0.l), d7
+	bsr.w dictionaryBucket
 findPackage
-	tst.l d7
-	beq.w findSymbol
-	movea.l a6, a4
-	adda.l d7, a4
-	movea.l PACKAGE_BASE(a6), a3
-	adda.l Node.Entry(a4), a3
-	cmp.w (a3), d6
-	bne.w advance
-	movea.l a2, a0
-	lea 6(a3), a1
-	move.l d6, d0
-	bsr.w equal
-	bne.w advance
+	bsr.w nextDictionaryMatch
+	bne.w findSymbol
 	btst #package.DICTIONARY_CPU_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
 	beq.w regularFacet
 	cmpi.l #writer.BIND_ROLE_PACKAGE_NAME, d5
 	beq.w entryFound
-	bra.w advance
+	bra.w findPackage
 regularFacet
 	cmpi.l #writer.BIND_ROLE_PACKAGE_NAME, d5
 	bne.w callFacet
@@ -6975,7 +6853,7 @@ regularFacet
 	movea.l PACKAGE_BASE(a6), a1
 	move.w package.Header.CpuName(a1), d0
 	cmp.w package.DictionaryEntry.Name(a3), d0
-	bne.w advance
+	bne.w findPackage
 	bra.w entryFound
 callFacet
 	; Explicit calls and package-generated call envelopes must agree on
@@ -6984,27 +6862,27 @@ callFacet
 	bne.w builtinCall
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
 	beq.w entryFound
-	bra.w advance
+	bra.w findPackage
 builtinCall
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
 	bne.w statePackageEntry
 	btst #package.DICTIONARY_BUILTIN_BIT, package.DictionaryEntry.Roles(a3)
-	beq.w advance
+	beq.w findPackage
 	bra.w entryFound
 statePackageEntry
 	cmpi.l #writer.BIND_ROLE_STATE_ARGUMENT, d5
 	bne.w ordinaryPackageEntry
 	btst #package.DICTIONARY_STATE_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
-	beq.w advance
+	beq.w findPackage
 	bra.w entryFound
 ordinaryPackageEntry
 	cmpi.b #package.DICTIONARY_BUILTIN, package.DictionaryEntry.Roles(a3)
-	beq.w advance
+	beq.w findPackage
 	btst #package.DICTIONARY_STATE_ARGUMENT_BIT, package.DictionaryEntry.Roles(a3)
-	bne.w advance
+	bne.w findPackage
 entryFound
 	moveq #0, d1
-	move.w 2(a3), d1
+	move.w package.DictionaryEntry.Name(a3), d1
 	btst #package.DICTIONARY_ASSIGNMENT_WORD_BIT, package.DictionaryEntry.Roles(a3)
 	bne.w assignmentWord
 ordinaryBoundName
@@ -7120,11 +6998,8 @@ noTemplateIdentity
 	movem.l (sp)+, d1-d2/a3
 fixedPackageName
 	moveq #0, d2
-	move.b 4(a3), d2
+	move.b package.DictionaryEntry.Qualifier(a3), d2
 	bra.w good
-advance
-	move.l Node.Next(a4), d7
-	bra.w findPackage
 textName
 	movea.l a2, a0
 	move.l d6, d0
@@ -7174,8 +7049,6 @@ ordinarySourceName
 	bra.w bindScopedName
 lexicalSourceName
 	tst.l d5
-	beq.w valueEnvironment
-	cmpi.l #writer.BIND_ROLE_MEMBER_NAME, d5
 	beq.w valueEnvironment
 	cmpi.l #writer.BIND_ROLE_CALL_NAME, d5
 	bne.w bindScopedName
@@ -7326,32 +7199,6 @@ done
 	rts
 	.bend  ; templateIdentity
 
-; Case-insensitive ASCII hash shared by dictionary construction and binding.
-; A0/D0=bytes/count; D0=8-bit bucket. Clobbers D1-D3/A0; other registers kept.
-hash	.block
-	moveq #0, d1
-	tst.l d0
-	beq.w done
-loop
-	moveq #0, d2
-	move.b (a0)+, d2
-	cmpi.b #'A', d2
-	blo.w ready
-	cmpi.b #'Z', d2
-	bhi.w ready
-	addi.b #32, d2
-ready
-	move.l d1, d3
-	lsl.l #5, d1
-	add.l d3, d1
-	add.l d2, d1
-	subq.l #1, d0
-	bne.w loop
-done
-	move.l d1, d0
-	andi.l #255, d0
-	rts
-	.bend  ; hash
 ; On success leafName compares the original spelling backwards from A0/A1.
 equal	.block
 	.include "../ascii_equal.i"

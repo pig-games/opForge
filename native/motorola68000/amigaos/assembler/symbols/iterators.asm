@@ -158,28 +158,17 @@ name
 	lea LexicalName, a1
 	move.l records.Entry.Name(a4), d0
 	moveq #0, d1
-	move.w records.Entry.Leaf(a4), d1
-	moveq #0, d1
 	move.w records.Entry.Length(a4), d1
 	jsr lexical.copyName
 	bne.w absent
-	lea LexicalName, a0
+	movea.l a1, a0
 	moveq #0, d1
 	move.w records.Entry.Leaf(a4), d1
 	adda.l d1, a0
 	movea.l a5, a1
-	move.l d6, d2
-compare
-	moveq #0, d0
-	move.b (a0)+, d0
-	bsr.w fold
-	move.l d0, d1
-	move.b (a1)+, d0
-	bsr.w fold
-	cmp.b d1, d0
+	move.l d6, d0
+	bsr.w equal
 	bne.w slot
-	subq.l #1, d2
-	bne.w compare
 	move.l d3, d1
 	moveq #0, d2
 	moveq #0, d0
@@ -192,16 +181,10 @@ done
 	rts
 	.bend  ; probe
 	.priv
-; D0=ASCII byte. Return its folded byte; other registers preserved.
-fold	.block
-	cmpi.b #'A', d0
-	blo.w done
-	cmpi.b #'Z', d0
-	bhi.w done
-	addi.b #'a'-'A', d0
-done
+equal	.block
+	.include "../ascii_equal.i"
 	rts
-	.bend  ; fold
+	.bend  ; equal
 	.pub
 ; A0=preparation iterator state. D0/CCR=zero only for innermost scoped repetition.
 ; Other registers preserved; declarations in ordinary loops remain forbidden.

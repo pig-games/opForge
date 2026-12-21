@@ -426,12 +426,18 @@ execution stream remains contiguous.
 
 ## ASCII spelling comparison
 
-The source frontend, output metadata, provider templates, stored interface
-reader and lexical path owner include `assembler/ascii_equal.i` inside private
-routines. It compares equal-length byte spans and folds only ASCII letters.
+The source frontend, output metadata, module readers and producer, lexical
+paths, iterator lookup, statement heads, section preparation and source entry
+selection use `assembler/ascii_equal.i` inside private routines. It compares
+equal-length byte spans and folds only ASCII letters.
 Both pointers advance through the last compared byte, so the frontend can
 check exact case backwards on a match. Callers own register preservation,
 length checks and visibility.
+
+Section preparation reads each spelling into its own buffer. A grammar word
+and a previously copied name use the same comparison against the next source
+spelling. Qualifiers are still checked before admitting grammar words. Literal
+section and region identities in layout keep their case-sensitive rules.
 
 The stored reader validates and reads the full name before comparing. A bare
 query can match a longer name only at a dot boundary. Since the query contains

@@ -1,10 +1,8 @@
 ; D1=retained module index+1 matching Attempt.DependencyName, no insertion.
 findGlobalModule	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	movem.l a0, -(sp)
-	movea.l Attempt.Session(a5), a0
-	movea.l Session.RootScope(a0), a6
-	movea.l (sp)+, a0
+	movem.l d2/d6-d7/a0-a1/a6, -(sp)
+	movea.l Attempt.Session(a5), a6
+	movea.l Session.RootScope(a6), a6
 	moveq #0, d7
 	move.w layout.State.Count(a6), d7
 	moveq #0, d6
@@ -31,18 +29,9 @@ next
 	jsr lexical.copyName
 	bne.w bad
 	lea Attempt.DependencyName(a5), a0
-	lea Attempt.CompareName(a5), a1
-	move.l Attempt.DependencyBytes(a5), d2
-compare
-	move.b (a0)+, d0
-	bsr.w fold
-	move.b d0, d3
-	move.b (a1)+, d0
-	bsr.w fold
-	cmp.b d3, d0
+	move.l d1, d0
+	bsr.w equal
 	bne.w advance
-	subq.l #1, d2
-	bne.w compare
 	move.l d6, d1
 	addq.l #1, d1
 	moveq #0, d0
@@ -53,16 +42,12 @@ advance
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d2-d7/a0-a6
+	movem.l (sp)+, d2/d6-d7/a0-a1/a6
 	tst.l d0
 	rts
 	.bend  ; findGlobalModule
-fold	.block
-	cmpi.b #'A', d0
-	blo.w done
-	cmpi.b #'Z', d0
-	bhi.w done
-	addi.b #32, d0
-done
+
+equal	.block
+	.include "../ascii_equal.i"
 	rts
-	.bend  ; fold
+	.bend  ; equal

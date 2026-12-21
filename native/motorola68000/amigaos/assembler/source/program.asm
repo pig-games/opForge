@@ -972,23 +972,9 @@ done
 ; A0/A1=equal-length nonempty spans,D0=length. D0/CCR=zero for equal;
 ; advances A0/A1, preserves other registers.
 equalEntryName	.block
-	movem.l d1-d2, -(sp)
-next
-	move.b (a0)+, d1
-	bsr.w foldAscii
-	move.b d1, d2
-	move.b (a1)+, d1
-	bsr.w foldAscii
-	cmp.b d1, d2
-	bne.w different
-	subq.l #1, d0
-	bne.w next
-	bra.w done
-different
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d2
-	tst.l d0
+	move.l d2, -(sp)
+	.include "../ascii_equal.i"
+	movem.l (sp)+, d2
 	rts
 	.bend  ; equalEntryName
 

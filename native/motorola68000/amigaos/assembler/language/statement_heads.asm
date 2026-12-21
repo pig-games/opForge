@@ -242,7 +242,7 @@ identity	.block
 	cmp.l Cache.EndMarkerBytes(a3), d3
 	bne.w absent
 spelling
-	movem.l d4-d7/a0-a2, -(sp)
+	movem.l d5-d7/a0-a2, -(sp)
 	movea.l Frame.Lexemes(a5), a2
 	adda.l d2, a2
 	movea.l a4, a0
@@ -256,20 +256,10 @@ candidate
 	movea.l a2, a0
 	movea.l a4, a1
 	adda.l Cache.Definition(a3), a1
-	move.l d3, d4
+	move.l d3, d0
 	beq.w skip
-compare
-	moveq #0, d0
-	move.b (a0)+, d0
-	bsr.w fold
-	move.b d0, d2
-	moveq #0, d0
-	move.b (a1)+, d0
-	bsr.w fold
-	cmp.b d0, d2
+	bsr.w equal
 	bne.w skip
-	subq.l #1, d4
-	bne.w compare
 	moveq #0, d1
 	move.w d6, d1
 	bra.w restore
@@ -278,7 +268,7 @@ skip
 	move.w d7, d6
 	dbra d5, candidate
 restore
-	movem.l (sp)+, d4-d7/a0-a2
+	movem.l (sp)+, d5-d7/a0-a2
 absent
 	moveq #abi.OK, d0
 	bra.w done
@@ -290,15 +280,9 @@ done
 	rts
 	.bend  ; identity
 
-; D0=one dictionary byte, return ASCII-folded byte. Clobbers D0; CCR unspecified.
-fold	.block
-	cmpi.b #'A', d0
-	blo.w done
-	cmpi.b #'Z', d0
-	bhi.w done
-	addi.b #'a'-'A', d0
-done
+equal	.block
+	.include "../ascii_equal.i"
 	rts
-	.bend  ; fold
+	.bend  ; equal
 	.endsection
 	.endmodule

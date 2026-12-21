@@ -1225,124 +1225,79 @@ done
 ; even when an explicit dotted occurrence shares an existing lexical identity.
 ; Compare its normalized literal spelling and preserve inputs except D0.
 matches	.block
-	movem.l d1-d4/a0-a3, -(sp)
 	tst.b source.NameToken.Qualifier-source.NAME_TOKEN_BYTES(a2)
 	bne.w no
-	move.l d0, d4
-	movea.l a0, a3
-	bsr.w spelling
-	bne.w no
-	cmp.l d4, d2
-	bne.w no
-character
-	moveq #0, d3
-	move.b (a1)+, d3
-	bsr.w fold
-	cmp.b (a3)+, d3
-	bne.w no
-	subq.l #1, d2
-	bne.w character
-	moveq #0, d0
-	bra.w matched
+	movem.l d1-d3/a0-a2, -(sp)
+	move.l d0, d3
+	movea.l a0, a2
+	bsr.w compareSpelling
+	movem.l (sp)+, d1-d3/a0-a2
+	rts
 no
 	moveq #1, d0
-matched
-	movem.l (sp)+, d1-d4/a0-a3
-	tst.l d0
 	rts
 	.bend  ; matches
 
 ; D0,D1=literal source IDs,A6=scope state. D0/CCR=zero for equal names.
 sameName	.block
-	movem.l d1-d5/a0-a3, -(sp)
-	move.l d1, d5
+	movem.l d1-d3/a0-a2, -(sp)
+	move.l d1, d3
 	move.l d0, d1
+	lea LexicalOtherName, a1
 	bsr.w spelling
-	bne.w different
-	lea LexicalOtherName, a3
-	move.l d2, d4
-	move.l d2, d3
-copyName
-	move.b (a1)+, (a3)+
-	subq.l #1, d3
-	bne.w copyName
-	lea LexicalOtherName, a3
-	move.l d5, d1
-	bsr.w spelling
-	bne.w different
-	cmp.l d4, d2
-	bne.w different
+	bne.w done
 	movea.l a1, a2
-compare
-	moveq #0, d3
-	move.b (a3)+, d3
-	bsr.w fold
-	move.l d3, d5
-	moveq #0, d3
-	move.b (a2)+, d3
-	bsr.w fold
-	cmp.b d5, d3
-	bne.w different
-	subq.l #1, d4
-	bne.w compare
-	moveq #0, d0
-	bra.w compared
-different
-	moveq #1, d0
-compared
-	movem.l (sp)+, d1-d5/a0-a3
-	tst.l d0
+	move.l d3, d1
+	move.l d2, d3
+	bsr.w compareSpelling
+done
+	movem.l (sp)+, d1-d3/a0-a2
 	rts
 	.bend  ; sameName
 
-; D1=source ID,A6=scope state. A1=complete spelling,D2=length,D0/CCR=status.
+; Compare the source spelling D1 with a grammar word or a second name
+; in A2/D3. A6=scope state. D0/CCR=zero for equal. D1-D2/A0-A1 scratch.
+compareSpelling	.block
+	lea LexicalName, a1
+	bsr.w spelling
+	bne.w no
+	cmp.l d3, d2
+	bne.w no
+	movea.l a2, a0
+	move.l d3, d0
+	.include "../ascii_equal.i"
+	rts
+no
+	moveq #1, d0
+	rts
+	.bend  ; compareSpelling
+
+; D1=source ID,A1=destination,A6=scope state. D2=length,D0/CCR=0 or 1.
+; A0/D1 scratch. Each caller supplies a distinct owned buffer for its name.
 spelling	.block
 	sub.w layout.State.Base(a6), d1
 	bcs.w bad
 	cmp.w layout.State.Count(a6), d1
 	bhs.w bad
-	move.l a0, -(sp)
 	move.l d1, d0
-	movem.l a0-a1, -(sp)
+	move.l a1, -(sp)
 	lea layout.LEXICAL_STATE(a6), a0
 	lea LexicalEntry, a1
 	jsr lexical.readEntry
-	movem.l (sp)+, a0-a1
-	lea LexicalEntry, a1
-	movea.l (sp)+, a0
+	movea.l (sp)+, a1
 	bne.w bad
 	moveq #0, d2
-	move.w names.Entry.Length(a1), d2
-	tst.l d2
+	move.w LexicalEntry+names.Entry.Length, d2
 	beq.w bad
-	moveq #0, d1
-	move.l names.Entry.Name(a1), d1
-	move.l a0, -(sp)
-	move.l d1, d0
-	moveq #0, d1
-	move.w names.Entry.Length(a1), d1
-	lea layout.LEXICAL_STATE(a6), a0
-	lea LexicalName, a1
+	move.l LexicalEntry+names.Entry.Name, d0
+	move.l d2, d1
 	jsr lexical.copyName
-	movea.l (sp)+, a0
 	bne.w bad
-	moveq #0, d0
 	rts
 bad
 	moveq #1, d0
 	rts
 	.bend  ; spelling
-
-; D3=ASCII byte. Fold A-Z; no other case mapping is part of source names.
-fold	.block
-	cmpi.b #'A', d3
-	blo.w done
-	cmpi.b #'Z', d3
-	bhi.w done
-	addi.b #32, d3
-done
-	rts
-	.bend  ; fold
 
 	.include "placement.i"
 

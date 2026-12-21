@@ -755,7 +755,7 @@ TARGETS = {
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
  'opforge.assembler.driver': ('918405a757bb29d9da9445b61fa2031c841b6dfe42f26a0af7ca670ac7e9706b', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
- 'opforge.assembler.prepare.frontend': ('45eaa9bf765dcb0d217b0577890f11e922a59232e3942353d3dcb88d170f36bc', 207, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
+ 'opforge.assembler.prepare.frontend': ('7cf1c5b27832bec7b75fec7cd81a4b7eb1d18aabfb9efc2f792c75f0cad6bfe1', 208, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
  'opforge.assembler.prepare.prepare': ('4a611f9e0d18dc670904fa73e88bc82ca7c3846e813911c90b706fbac8951962', 15, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('a238dab6f73ff681a008e36ef125035787658dfbcefc4aa95bfd9f506283f3ab', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('8bfb7c208cd697441d4cfd13a675ff3e13a8f3c70899ad7661a62b117359782e', 31, 14, ('front_code', 'code', 'bss'), 75),
@@ -806,7 +806,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.source.program': ('b32bbcac046db6ea28f6d67529632fbe5ea81671a8e6b0d532b1099ee96aa535', 61, 19, ('front_code', 'code'), 32),
  'opforge.assembler.modules.template_format': ('9b7341975c7ade5b6a9b166ab8b06605725044f7d9729aba3d6a94967536ef2a', 1, 5, ('code',), 1),
  'opforge.vm.exprvm.values_runtime': ('48f766823f302cc8b6c57ec9326c06149d13f314e6000d55a2c04c774009f08c', 32, 7, ('code', 'data'), 79),
- 'opforge.assembler.modules.configuration': ('66be84932f72592c3e2e35725bee12a3195ce33923e924492ea1513d4c3e35a5', 23, 14, ('code',), 17),
+ 'opforge.assembler.modules.configuration': ('23ab99e35dc6a6888014ee792c543601de4b4530107e814ae166df5be541a84e', 23, 14, ('code',), 17),
  'opforge.vm.prvm.operand_surface': ('a3db2cac9daf2e36df08c88a4545cd158921252ef3122c769952e5999adb5837', 4, 3, ('code',), 20),
  'opforge.assembler.prepare.operand_surface': ('a7a9ee050c1084fdd29ad47e12e8937b872e8dab40488b628c14fce8e5325cdf', 4, 6, ('front_code', 'code'), 2)}
 

@@ -40,7 +40,7 @@ LoopRole	.long ?  ; read-only package loop-head selection callback
 DeclarationRole	.long ?  ; read-only package declaration-head selection callback
 UpdateRole	.long ?  ; shared numeric compound-update selection callback
 StatementRole	.long ?  ; shared A8 role over an owned capture.Record
-Head	.long ?  ; shared PRVM physical head index over an owned capture.Record
+Head	.long ?  ; shared PRVM physical head index, D0.W=lexical template depth
 Output	.long ?  ; session's caller-owned writer output
 Capacity	.long ?  ; writer output capacity, including shared label normalization
 Cursor	.long ?  ; local capture offset, independent of the graph's logical offset
@@ -759,6 +759,7 @@ selectHead
 	beq.w invalidRole
 	movea.l Frame.Session(a6), a0
 	movea.l a4, a1
+	move.w Frame.TemplateDepth(a6), d0
 	jsr (a3)
 	tst.l d0
 	bne.w invalidRole

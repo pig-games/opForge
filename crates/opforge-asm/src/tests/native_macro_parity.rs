@@ -499,6 +499,18 @@ fn operand_head_controls(cpu: &str) -> Vec<(&'static str, String, Option<Vec<u8>
         }
         (name, source(cpu, &body), Some(expected))
     })
+    .chain(std::iter::once((
+        "indented-template-headers",
+        source(
+            cpu,
+            concat!(
+                "    FIRST .segment\n.byte 7\n    .endsegment\n",
+                "    SECOND .macro value\n.byte .value\n    .endmacro\n",
+                ".FIRST\n.SECOND 9\n",
+            ),
+        ),
+        Some(vec![7, 9]),
+    )))
     .collect()
 }
 

@@ -292,7 +292,8 @@ HEAD_EXPR = HEAD_RESUME+512
 HEAD_FRAME_BYTES = HEAD_EXPR+parser_abi.PRVM_EXPR_REQUEST_RECORD_SIZE
 HEAD_TOKENS = 0
 HEAD_MAP = HEAD_TOKENS+2*parser_abi.PRVM_TOKEN_RECORD_SIZE
-HEAD_WORK_BYTES = HEAD_MAP+8
+HEAD_TEMPLATE = HEAD_MAP+8
+HEAD_WORK_BYTES = HEAD_TEMPLATE+2
 CALL_TOKENS = 0
 CALL_MAP = CALL_TOKENS+TOKEN_CAPACITY*parser_abi.PRVM_TOKEN_RECORD_SIZE
 CALL_VIEW_BYTES = CALL_MAP+(TOKEN_CAPACITY+1)*2
@@ -334,8 +335,8 @@ captureStatementRole	.block
 	rts
 	.bend  ; captureStatementRole
 
-; A0=frontend Frame,A1=validated owned capture.Record. D0/CCR=status,
-; D1=physical statement-head index. Reuse the package head policy without
+; A0=frontend Frame,A1=validated capture.Record,D0.W=template depth.
+; D0/CCR=status,D1=physical head index. Reuse the package head policy without
 ; binding names or touching the session's active writer frame.
 captureHead	.block
 	movem.l d2/a0-a2/a5, -(sp)
@@ -1414,6 +1415,7 @@ captureSpelling	.block
 	move.l capture.Frame.Count(a4), d1
 	move.l capture.Frame.LexemeBytes(a4), d3
 	bsr.w configureWriter
+	moveq #0, d0  ; preserve the full spelling before a body role is known
 	bsr.w selectHeadPolicy
 	bne.w wholeCode
 	bsr.w captureHeadSpelling
@@ -1913,7 +1915,7 @@ done
 ; logical prefix and pass its physical head index to the generic writer.
 ; D0/CCR=status,D1=record bytes; preserves other registers.
 writeWithHeadPolicy	.block
-	bsr.w selectHeadPolicy
+	bsr.w selectLiveHead
 	bne.w done
 	bsr.w resolveAttachedHead
 	jsr writer.writeLine
@@ -2010,11 +2012,22 @@ done
 	rts
 	.bend  ; resolveAttachedHead
 
-; A0=writer Frame. Select its numeric head using the package PRVM policy;
+; A0=writer Frame,A5=session,A6=scratch. Replay owns the live template state.
+selectLiveHead	.block
+	move.l a0, -(sp)
+	movea.l a6, a0
+	adda.l #TEMPLATE_STATE, a0
+	jsr templates.hasOpen
+	movea.l (sp)+, a0
+	bra.w selectHeadPolicy
+	.bend  ; selectLiveHead
+
+; A0=writer Frame,D0.W=template depth. Select the head using the package PRVM policy;
 ; no writer or binder runs. D0/CCR=status; other registers except D1 preserved.
 selectHeadPolicy	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	suba.w #HEAD_WORK_BYTES, sp
+	move.w d0, HEAD_TEMPLATE(sp)
 	movea.l a0, a4
 	lea HEAD_TOKENS(sp), a1
 	lea HEAD_MAP(sp), a2
@@ -2087,14 +2100,14 @@ selected
 	lea HEAD_MAP(sp), a1
 	move.w 0(a1, d2.w), d2
 	bne.w publish
-	; Only scalar declarations can override an indented statement head.
-	; Name-first templates already use the VM's column-one label decision.
-	; A dotted parameter after an indented instruction is an operand.
+	; An indented name may declare a template outside a body. Inside one,
+	; .macro and .segment can instead be parameters of an instruction.
 	cmpi.l #3, writer.Frame.Count(a4)
 	blo.w publish
 	movea.l writer.Frame.Tokens(a4), a1
 	cmpi.w #tokens.KIND_DOT, writer.TOKEN_BYTES+writer.Token.Kind(a1)
 	bne.w publish
+	move.w HEAD_TEMPLATE(sp), d3
 	bsr.w namedDeclaration
 publish
 	move.w d2, writer.Frame.HeadToken(a4)
@@ -2110,7 +2123,7 @@ headDone
 	rts
 	.bend  ; selectHeadPolicy
 
-; A4=validated writer frame, A1=first of at least three tokens, D2=0.
+; A4=validated writer frame, A1=first of at least three tokens, D2=0, D3.W=template depth.
 ; Return D2=1 for a name-first declaration. D0-D1/A0-A2 and CCR scratch.
 namedDeclaration	.block
 	cmpi.w #tokens.KIND_REGISTER, writer.Token.Kind(a1)
@@ -2128,6 +2141,9 @@ namedDeclaration	.block
 	adda.l d0, a0
 	move.l writer.Token.Length(a1), d0
 	lea Headers(pc), a1
+	tst.w d3
+	beq.w next
+	lea Scalars(pc), a1
 next
 	moveq #0, d1
 	move.b (a1)+, d1
@@ -2152,7 +2168,8 @@ advance
 	bra.w next
 done
 	rts
-Headers	.byte 5, "const", 3, "var", 3, "set", 0
+Headers	.byte 5, "macro", 7, "segment"
+Scalars	.byte 5, "const", 3, "var", 3, "set", 0
 	.align 2
 	.bend  ; namedDeclaration
 
@@ -2397,7 +2414,7 @@ physical
 selected
 	move.l d7, d1
 	bsr.w configureWriter
-	bsr.w selectHeadPolicy
+	bsr.w selectLiveHead
 	bne.w bad
 	bsr.w resolveAttachedHead
 	moveq #0, d4

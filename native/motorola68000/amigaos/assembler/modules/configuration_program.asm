@@ -122,6 +122,8 @@ next
 	cmp.l d0, d4
 	bhi.w releaseBad
 	movea.l BuildFrame.Roles(a6), a0
+	; The compact program walks this span with its own lexical depth.
+	move.w d3, configuration.Frame.TemplateDepth(a0)
 	jsr configuration.captureRole
 	bne.w releaseBad
 	tst.l d1

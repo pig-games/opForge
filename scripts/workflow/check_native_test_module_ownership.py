@@ -91,9 +91,13 @@ def validate(root: Path = ROOT, ledger_path: Path | None = None) -> list[str]:
     if duplicates:
         errors.append(f"test functions must remain unique after the split: {', '.join(duplicates)}")
 
+    alias = root / "scripts/workflow/run_native_existing_parity_completion.sh"
+    forward = 'source "$(dirname "${BASH_SOURCE[0]}")/run_native_reference_parity_completion.sh"'
+    if not alias.is_file() or forward not in alias.read_text(encoding="utf-8").splitlines():
+        errors.append(f"{alias.name}: must delegate to the reference parity suite")
+
     for wrapper in (
         "scripts/workflow/run_native_macro_completion.sh",
-        "scripts/workflow/run_native_existing_parity_completion.sh",
         "scripts/workflow/run_native_reference_parity_completion.sh",
     ):
         wrapper_path = root / wrapper

@@ -35,11 +35,20 @@ class NativeTestModuleOwnershipTests(unittest.TestCase):
         )
         for wrapper in (
             "run_native_macro_completion.sh",
-            "run_native_existing_parity_completion.sh",
             "run_native_reference_parity_completion.sh",
         ):
             (workflow_dir / wrapper).write_text("tests=(\n)\n", encoding="utf-8")
+        (workflow_dir / "run_native_existing_parity_completion.sh").write_text(
+            'source "$(dirname "${BASH_SOURCE[0]}")/run_native_reference_parity_completion.sh"\n',
+            encoding="utf-8",
+        )
         return root
+
+    def test_existing_suite_must_delegate_to_reference(self):
+        root = self.make_root()
+        alias = root / "scripts/workflow/run_native_existing_parity_completion.sh"
+        alias.write_text("exit 0\n", encoding="utf-8")
+        self.assertIn("must delegate", "\n".join(validate(root)))
 
     def test_repository_split_matches_pre_move_ledger(self):
         self.assertEqual(validate(ROOT), [])

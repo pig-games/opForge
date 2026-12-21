@@ -2,10 +2,10 @@
 set -euo pipefail
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 Usage:
-  scripts/workflow/run_native_reference_parity_completion.sh --verify
-  scripts/workflow/run_native_reference_parity_completion.sh --check-config
+  scripts/workflow/${0##*/} --verify
+  scripts/workflow/${0##*/} --check-config
 
 Runs the mandatory fail-closed Level D completion suite for the active native
 reference scope, including the complete top-level Motorola 68000 corpus. Every
@@ -60,13 +60,16 @@ for test_name in "${tests[@]}"; do
   output_file="${output_dir}/${test_name}.log"
   printf '==> Active native reference Level D parity: %s\n' "${test_name}"
   cargo_status=0
-  "${cargo_bin}" test -p asm "${test_name}" -- --ignored --nocapture --test-threads=1 >"${output_file}" 2>&1 || cargo_status=$?
+  filter="tests::compact_mos_corpus::${test_name}"
+  "${cargo_bin}" test -p asm "${filter}" --lib -- --exact --ignored --nocapture --test-threads=1 >"${output_file}" 2>&1 || cargo_status=$?
   cat "${output_file}"
+  # With --nocapture, corpus progress can separate the test name from "ok".
+  # Require the exact test and its single successful libtest summary independently.
   if [[ ${cargo_status} -ne 0 ]] \
     || rg -q 'SKIP:' "${output_file}" \
-    || ! rg -q '^running 1 test$' "${output_file}" \
-    || ! rg -q "test .*${test_name} .*ok" "${output_file}" \
-    || ! rg -q '^test result: ok\. 1 passed; 0 failed;' "${output_file}"; then
+    || [[ $(rg -c '^running 1 test$' "${output_file}") != 1 ]] \
+    || [[ $(rg -c "^test ${filter} \\.\\.\\." "${output_file}") != 1 ]] \
+    || [[ $(rg -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "${output_file}") != 1 ]]; then
     failures+=("${test_name}")
     echo "error: required active Level D test did not run and pass exactly once: ${test_name}" >&2
   fi

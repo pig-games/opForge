@@ -62,6 +62,36 @@ fn cases() -> Vec<Case> {
             expected: if budget == 2 { 7 } else { 0 },
         });
     }
+    // A bad target distinguishes a taken class branch from a fall-through.
+    // Probe the shared single-line classes and unknown IDs without conflating
+    // the VM's class IDs with the scanner's permissive number body.
+    for (class, source, taken) in [
+        (0, "x", false),
+        (1, "\t", true),
+        (1, " ", true),
+        (2, ".", true),
+        (2, "_", true),
+        (2, "$", false),
+        (2, "@", false),
+        (3, "$", true),
+        (3, "@", true),
+        (3, "9", true),
+        (3, "'", false),
+        (4, "0", true),
+        (4, "9", true),
+        (4, ":", false),
+        (5, "\"", true),
+        (5, "'", true),
+        (10, "x", false),
+    ] {
+        cases.push(Case {
+            name: format!("class-{class}-{source:?}"),
+            source,
+            program: vec![1, 10, class, 255, 255, 255, 255, 2, 0],
+            budget: 16,
+            expected: if taken { 6 } else { 0 },
+        });
+    }
     cases
 }
 
@@ -123,7 +153,7 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
 fn tokenizer_branch_live_oracle_covers_boundaries() {
     let (input, oracle) = batch();
     assert!(input.len() < 8192);
-    assert_eq!(oracle.len(), 47 * 4);
+    assert_eq!(oracle.len(), 64 * 4);
 }
 
 #[test]
@@ -139,7 +169,7 @@ fn tokenizer_branch_fs_uae() {
         crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } => {
             assert_eq!(runs.len(), 1);
             assert!(runs[0].success, "{}\n{}", runs[0].stdout, runs[0].stderr);
-            println!("47 tokenizer branch cases matched the live generic Rust interpreter");
+            println!("64 tokenizer branch cases matched the live generic Rust interpreter");
         }
     }
 }

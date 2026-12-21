@@ -1,4 +1,5 @@
 ; Native tokenizer VM token staging and scanner helpers.
+; @opforge-owner: opforge.vm.tkvm.scanner
 
 	.module opforge.vm.tkvm.scanner
 	.cpu 68020
@@ -44,18 +45,11 @@ commitPendingToken	.block
 	add.l LOCAL_PENDING_LEX_LEN(a2), d0
 	cmp.l d6, d0
 	bhi pendingLexemeOverflow
-	move.l d1, d0  ; compute record_index * TOKEN_RECORD_SIZE without a MUL dependency
-	add.l d0, d0  ; *2
-	movea.l d0, a0
-	add.l d0, d0  ; *4
-	add.l d0, d0  ; *8
-	add.l d0, d0  ; *16
-	adda.l d0, a0  ; *18
-	move.l d1, d0
-	add.l d0, d0  ; +2 => *20 byte stride
-	adda.l d0, a0
-	movea.l a5, a1
-	adda.l a0, a1
+	move.l d1, d0  ; 20 bytes per token, 4*index + 16*index
+	lsl.l #2, d0
+	lea 0(a5, d0.l), a1
+	lsl.l #2, d0
+	adda.l d0, a1
 	move.w LOCAL_PENDING_KIND(a2), (a1)  ; field 0: token kind code
 	clr.w 2(a1)
 	move.l LOCAL_PENDING_START(a2), d0  ; field 4: 1-based start column
@@ -143,7 +137,7 @@ done
 ; tokenizer_runtime_utils.rs. Each helper advances D2 as the live source cursor,
 ; populates LOCAL_PENDING_* metadata, stages lexeme bytes into the scratch
 ; buffer, then commits a token record.
-; Expand each policy loop once: default lowercase retains its original hot loop.
+; A1 holds the class table for the entire scan.
 ; Policy dispatch happens once per identifier, never once per copied byte.
 SCAN_IDENTIFIER	.macro mode, finished, overflow
 loop
@@ -155,7 +149,8 @@ loop
 	moveq #0, d0
 	.TOKEN_WORK #3, #1
 	move.b 0(a4, d2.l), d0
-	jsr char_predicates.tkvmIsIdentifierContinue  ; mirrors vm_matches_identifier_continue_class()
+	move.b 0(a1, d0.l), d0
+	andi.b #char_predicates.MASK_CONTINUE, d0
 	beq .finished
 	move.l d3, d0
 	add.l LOCAL_PENDING_LEX_LEN(a2), d0
@@ -202,8 +197,9 @@ scanIdentifierToken	.block
 	; then emit one identifier record backed by scratch bytes.
 	move.l d2, LOCAL_PENDING_START(a2)
 	clr.l LOCAL_PENDING_LEX_LEN(a2)
-	movea.l a6, a0
-	adda.l d3, a0
+	lea 0(a6, d3.l), a0
+	move.l a1, -(sp)
+	lea char_predicates.ByteClasses, a1
 
 	cmpi.w #abi.CASE_PRESERVE, state.TkvmCaseRule
 	beq.w preserveCase
@@ -236,10 +232,11 @@ commit
 	; when commitPendingToken serializes them into the native record.
 	move.w #abi.KIND_IDENTIFIER, LOCAL_PENDING_KIND(a2)
 	move.l d2, LOCAL_PENDING_END(a2)
-	jsr commitPendingToken
-	rts
+	movea.l (sp)+, a1
+	bra.w commitPendingToken
 
 pendingLexemeOverflow
+	movea.l (sp)+, a1
 	move.l LOCAL_PENDING_START(a2), d2
 	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
@@ -258,8 +255,9 @@ scanNumberToken	.block
 	; leaving base interpretation to downstream token consumers/report logic.
 	move.l d2, LOCAL_PENDING_START(a2)
 	clr.l LOCAL_PENDING_LEX_LEN(a2)
-	movea.l a6, a0
-	adda.l d3, a0
+	lea 0(a6, d3.l), a0
+	move.l a1, -(sp)
+	lea char_predicates.ByteClasses, a1
 
 loop
 	; Number scanning intentionally keeps the raw source spelling, including
@@ -281,7 +279,8 @@ checkPrefix
 	beq acceptByte
 	bra done
 checkBody
-	jsr char_predicates.tkvmIsNumberBody
+	move.b 0(a1, d0.l), d0
+	andi.b #char_predicates.MASK_NUMBER, d0
 	beq done
 acceptByte
 	move.l d3, d0
@@ -297,10 +296,11 @@ acceptByte
 done
 	move.w #abi.KIND_NUMBER, LOCAL_PENDING_KIND(a2)
 	move.l d2, LOCAL_PENDING_END(a2)
-	jsr commitPendingToken
-	rts
+	movea.l (sp)+, a1
+	bra.w commitPendingToken
 
 pendingLexemeOverflow
+	movea.l (sp)+, a1
 	move.l LOCAL_PENDING_START(a2), d2
 	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts

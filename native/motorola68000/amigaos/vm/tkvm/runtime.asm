@@ -1,6 +1,7 @@
 ; Native tokenizer VM runtime used by tkpkg and test harnesses.
 ;
 ; Owns the runtime-model constants and interpreter loop.
+; @opforge-owner: opforge.vm.tkvm.runtime
 
 	.module opforge.vm.tkvm.runtime
 	.cpu 68020
@@ -51,6 +52,17 @@ SCRATCH_BUFFER_CAPACITY         = 1024
 	.include "local_frame.i"
 
 	.section code, kind=code
+
+; Check the whole operand before reading a predicate, even on fall-through.
+; Advance A0 to the next opcode so every taken branch has its target at -4.
+BRANCH_OPERANDS	.macro bytes, invalid
+	move.l a0, d0
+	sub.l a3, d0
+	addq.l #.bytes, d0
+	cmp.l d7, d0
+	bhi.w .invalid
+	addq.l #.bytes, a0
+.endmacro
 
 	.pub
 
@@ -215,10 +227,8 @@ dispatchOpcode
 	; opcode-to-handler mapping stays visible and future additions stay local.
 	cmpi.b #abi.OP_COMPOSE_NAMES, d0
 	bhi invalidProgramAtCursor
-	add.w d0, d0
-	add.w d0, d0
 	lea TkvmOpcodeDispatchTable(PC), a1
-	movea.l 0(a1, d0.W), a1
+	movea.l (a1, d0.l*4), a1
 	jmp (a1)
 
 TkvmOpcodeDispatchTable
@@ -375,134 +385,42 @@ opcodeEmitFailure
 	bra vmFailureAtCursor
 
 opcodeJump
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #4, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	move.l (a0), d0
-	ror.w #8, d0
-	swap d0
-	ror.w #8, d0
-	adda.l #4, a0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	lea 0(a3, d0.l), a0
-	bra programLoop
+	.BRANCH_OPERANDS 4, invalidProgramAtCursor
+	bra.w takeBranch
 
-; Validate operands eagerly; decode targets only on a taken branch. A0 always
-; advances past the complete operand, preserving VM steps and failure ordering.
 opcodeJumpIfEol
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #4, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	adda.l #4, a0
+	.BRANCH_OPERANDS 4, invalidProgramAtCursor
 	cmp.l d4, d2
 	bne programLoop
 	.TOKEN_WORK #4, #1
-	move.l -4(a0), d0
-	ror.w #8, d0
-	swap d0
-	ror.w #8, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	lea 0(a3, d0.l), a0
-	bra programLoop
+	bra.w takeBranch
 
 opcodeJumpIfByteEq
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #5, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	moveq #0, d0
-	move.b (a0)+, d0  ; operand 0 = byte literal to compare against LOCAL_CURRENT_BYTE
-	move.w d0, LOCAL_PENDING_KIND(a2)
-	adda.l #4, a0
-	move.l LOCAL_CURRENT_BYTE(a2), d0  ; no jump fires at EOF, matching Rust's Option<u8>-based predicate path
-	bmi programLoop
-	cmp.w LOCAL_PENDING_KIND(a2), d0
+	.BRANCH_OPERANDS 5, invalidProgramAtCursor
+	move.l LOCAL_CURRENT_BYTE(a2), d0
+	bmi programLoop  ; EOF cannot equal a byte, including $ff
+	cmp.b -5(a0), d0
 	bne programLoop
 	.TOKEN_WORK #5, #1
-	move.l -4(a0), d0
-	ror.w #8, d0
-	swap d0
-	ror.w #8, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	lea 0(a3, d0.l), a0
-	bra programLoop
+	bra.w takeBranch
 
 opcodeJumpIfClass
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #5, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
-	moveq #0, d0
-	move.b (a0)+, d0  ; operand 0 = compact character-class id from builder.rs default demo loop
-	move.w d0, LOCAL_PENDING_KIND(a2)
-	adda.l #4, a0
-	move.l LOCAL_CURRENT_BYTE(a2), d0  ; EOF never matches a class, same as vm_char_class_matches(None, ...)
+	.BRANCH_OPERANDS 5, invalidProgramAtCursor
+	move.l LOCAL_CURRENT_BYTE(a2), d0
 	bmi programLoop
-	moveq #0, d0
-	move.w LOCAL_PENDING_KIND(a2), d0
-	cmpi.b #abi.CLASS_WHITESPACE, d0
-	beq.w classWhitespace
-	cmpi.b #abi.CLASS_IDENTIFIER_START, d0
-	beq.w classIdentStart
-	cmpi.b #abi.CLASS_IDENTIFIER_CONTINUE, d0
-	beq.w classIdentContinue
-	cmpi.b #abi.CLASS_DIGIT, d0
-	beq.w classDigit
+	lea char_predicates.ByteClasses, a1
+	adda.l d0, a1
+	move.b -5(a0), d0
 	cmpi.b #abi.CLASS_QUOTE, d0
-	beq.w classQuote
-	bra programLoop
-
-classWhitespace
-	; Class 1 is intentionally tiny in this first slice: only inline space
-	; and tab are skipped by the demo loop because CR/LF are rejected up front.
-	move.l LOCAL_CURRENT_BYTE(a2), d0
-	jsr char_predicates.tkvmIsWhitespace
-	beq programLoop
-	bra applyClassJump
-
-classIdentStart
-	; Class 2 mirrors the Rust identifier-start mask used by the default
-	; tokenizer VM policy for ASCII letters, underscore, and dot.
-	move.l LOCAL_CURRENT_BYTE(a2), d0
-	jsr char_predicates.tkvmIsIdentifierStart
-	beq programLoop
-	bra applyClassJump
-
-classIdentContinue
-	; Class 3 is wider than the start class so identifiers can continue with
-	; digits and assembler-flavored suffix bytes such as '$' and '@'.
-	move.l LOCAL_CURRENT_BYTE(a2), d0
-	jsr char_predicates.tkvmIsIdentifierContinue
-	beq programLoop
-	bra applyClassJump
-
-classDigit
-	; Class 4 is kept inline because the Rust helper ultimately reduces to an
-	; ASCII digit check for the default family tokenizer program.
-	move.l LOCAL_CURRENT_BYTE(a2), d0
-	cmpi.b #'0', d0
-	blo programLoop
-	cmpi.b #'9', d0
 	bhi programLoop
-	bra applyClassJump
-
-classQuote
-	; Class 5 delegates to the same quote-set logic reused by string scanning.
-	move.l LOCAL_CURRENT_BYTE(a2), d0
-	jsr char_predicates.tkvmIsQuoteChar
+	move.b ClassMasks(pc, d0.l), d0
+	and.b (a1), d0
 	beq programLoop
-
-applyClassJump
 	.TOKEN_WORK #6, #1
+
+; Decode the little-endian target only when taken. A target exactly at the
+; program end is checked on the next step, after accounting for its budget.
+takeBranch
 	move.l -4(a0), d0
 	ror.w #8, d0
 	swap d0
@@ -511,6 +429,11 @@ applyClassJump
 	bhi invalidProgramAtCursor
 	lea 0(a3, d0.l), a0
 	bra programLoop
+
+; TKVM class IDs 1..5 in ABI order. ID zero and unsupported IDs never match.
+ClassMasks
+	.byte 0, char_predicates.MASK_SPACE, char_predicates.MASK_START
+	.byte char_predicates.MASK_CONTINUE, char_predicates.MASK_DIGIT, char_predicates.MASK_QUOTE
 
 ; The scan helpers below mirror vm_scan_identifier_token,
 ; vm_scan_number_token, vm_scan_string_token, and vm_scan_symbol_token in

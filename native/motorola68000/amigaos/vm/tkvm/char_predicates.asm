@@ -1,18 +1,59 @@
 ; Native tokenizer VM byte classification helpers.
+; @opforge-owner: opforge.vm.tkvm.char_predicates
 
 	.module opforge.vm.tkvm.char_predicates
 	.cpu 68020
 	.pub
 
-; ---------------------------------------------------------------------------
-; Character-class and byte-shape predicates.
-;
-; These intentionally parallel vm_char_class_matches, vm_matches_identifier_*,
-; and related helper logic in tokenizer_runtime_utils.rs. The native demo loop
-; calls them through JumpIfClass and the scan helpers reuse them while walking
-; identifiers, number bodies, strings, and prefixed constants.
-; ---------------------------------------------------------------------------
+; Private to classification, independent of the JumpIfClass operand values.
+MASK_SPACE = 1
+MASK_START = 2
+MASK_CONTINUE = 4
+MASK_DIGIT = 8
+MASK_QUOTE = 16
+MASK_NUMBER = 32
+
 	.section code, kind=code
+	.priv
+
+; Select flags by the low byte, even for callers with other bits set in D0.
+; Inputs: D0 = input byte.
+; Outputs: D0 = zero-extended mask.
+; Clobbers: CCR.
+; CCR: reflects D0.
+byteFlags	.block
+	andi.l #$ff, d0
+	move.b ByteClasses(pc, d0.l), d0
+	rts
+	.bend  ; byteFlags
+
+WORD_BYTE = MASK_START+MASK_CONTINUE+MASK_NUMBER
+	.pub
+
+; Indexed by unsigned byte. Only tab and space are inline whitespace. Number
+; scanning accepts letters and underscore before radix and suffix validation.
+; Dot can start a name. Dollar and at-sign can only continue one.
+ByteClasses
+	.fill byte, 9, 0
+	.byte MASK_SPACE  ; tab
+	.fill byte, ' '-10, 0
+	.byte MASK_SPACE, 0, MASK_QUOTE, 0, MASK_CONTINUE, 0, 0, MASK_QUOTE  ; space through apostrophe
+	.fill byte, '.'-'(', 0
+	.byte MASK_START+MASK_CONTINUE, 0  ; dot and slash
+	.for 10  ; 0..9
+	.byte MASK_DIGIT+MASK_CONTINUE+MASK_NUMBER
+	.endfor
+	.fill byte, '@'-':', 0
+	.byte MASK_CONTINUE  ; @
+	.for 26  ; A..Z
+	.byte WORD_BYTE
+	.endfor
+	.fill byte, '_'-'[', 0
+	.byte WORD_BYTE, 0  ; underscore and backtick
+	.for 26  ; a..z
+	.byte WORD_BYTE
+	.endfor
+	.fill byte, 255-'z', 0
 
 ; Report whether D0 is intra-line whitespace for the native tokenizer slice.
 ; Inputs: D0 = input byte.
@@ -20,11 +61,9 @@
 ; Clobbers: CCR.
 ; CCR: reflects D0 on return.
 tkvmIsWhitespace	.block
-	cmpi.b #' ', d0  ; this line-input slice only treats space and tab as intra-line whitespace
-	beq tkvmPredicateTrue
-	cmpi.b #9, d0
-	beq tkvmPredicateTrue
-	moveq #0, d0
+	bsr.w byteFlags
+	andi.b #MASK_SPACE, d0
+	bne.w tkvmPredicateTrue
 	rts
 	.bend  ; tkvmIsWhitespace
 
@@ -35,23 +74,9 @@ tkvmIsWhitespace	.block
 ; Clobbers: CCR.
 ; CCR: reflects D0 on return.
 tkvmIsIdentifierStart	.block
-	; These predicate chains intentionally avoid lookup tables so the native
-	; implementation stays easy to audit against the Rust helper masks.
-	cmpi.b #'A', d0
-	blo checkIdentStartLower
-	cmpi.b #'Z', d0
-	bls tkvmPredicateTrue
-checkIdentStartLower
-	cmpi.b #'a', d0
-	blo checkIdentStartPunct
-	cmpi.b #'z', d0
-	bls tkvmPredicateTrue
-checkIdentStartPunct
-	cmpi.b #'_', d0
-	beq tkvmPredicateTrue
-	cmpi.b #'.', d0  ; '.' remains identifier-start-capable because the runtime class mask includes it
-	beq tkvmPredicateTrue
-	moveq #0, d0
+	bsr.w byteFlags
+	andi.b #MASK_START, d0
+	bne.w tkvmPredicateTrue
 	rts
 	.bend  ; tkvmIsIdentifierStart
 
@@ -62,30 +87,9 @@ checkIdentStartPunct
 ; Clobbers: CCR.
 ; CCR: reflects D0 on return.
 tkvmIsIdentifierContinue	.block
-	cmpi.b #'A', d0
-	blo checkIdentContinueLower
-	cmpi.b #'Z', d0
-	bls tkvmPredicateTrue
-checkIdentContinueLower
-	cmpi.b #'a', d0
-	blo checkIdentContinueDigit
-	cmpi.b #'z', d0
-	bls tkvmPredicateTrue
-checkIdentContinueDigit
-	cmpi.b #'0', d0
-	blo checkIdentExtra
-	cmpi.b #'9', d0
-	bls tkvmPredicateTrue
-checkIdentExtra
-	cmpi.b #'_', d0
-	beq tkvmPredicateTrue
-	cmpi.b #'.', d0
-	beq tkvmPredicateTrue
-	cmpi.b #'$', d0  ; '$' and '@' stay valid continue bytes per tokenizer_runtime_utils.rs masks
-	beq tkvmPredicateTrue
-	cmpi.b #'@', d0
-	beq tkvmPredicateTrue
-	moveq #0, d0
+	bsr.w byteFlags
+	andi.b #MASK_CONTINUE, d0
+	bne.w tkvmPredicateTrue
 	rts
 	.bend  ; tkvmIsIdentifierContinue
 
@@ -95,11 +99,9 @@ checkIdentExtra
 ; Clobbers: CCR.
 ; CCR: reflects D0 on return.
 tkvmIsQuoteChar	.block
-	cmpi.b #'"', d0  ; demo program accepts both quote styles, matching the Rust helper's quote-char set
-	beq tkvmPredicateTrue
-	cmpi.b #39, d0
-	beq tkvmPredicateTrue
-	moveq #0, d0
+	bsr.w byteFlags
+	andi.b #MASK_QUOTE, d0
+	bne.w tkvmPredicateTrue
 	rts
 	.bend  ; tkvmIsQuoteChar
 
@@ -110,27 +112,9 @@ tkvmIsQuoteChar	.block
 ; Clobbers: CCR.
 ; CCR: reflects D0 on return.
 tkvmIsNumberBody	.block
-	; Number bodies are deliberately permissive at scan time. Validation of
-	; bases and suffix meaning is deferred to later consumers, matching the
-	; Rust tokenizer helper contract.
-	cmpi.b #'0', d0
-	blo tkvmCheckNumberLetters
-	cmpi.b #'9', d0
-	bls tkvmPredicateTrue
-tkvmCheckNumberLetters
-	cmpi.b #'A', d0
-	blo tkvmCheckNumberLower
-	cmpi.b #'Z', d0
-	bls tkvmPredicateTrue
-tkvmCheckNumberLower
-	cmpi.b #'a', d0
-	blo tkvmCheckNumberExtra
-	cmpi.b #'z', d0
-	bls tkvmPredicateTrue
-tkvmCheckNumberExtra
-	cmpi.b #'_', d0
-	beq tkvmPredicateTrue
-	moveq #0, d0
+	bsr.w byteFlags
+	andi.b #MASK_NUMBER, d0
+	bne.w tkvmPredicateTrue
 	rts
 	.bend  ; tkvmIsNumberBody
 

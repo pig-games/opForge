@@ -62,6 +62,19 @@ not establish them. Standalone reader probes also establish admission first;
 fixture edits end a borrow and require fresh admission before further reads.
 Malformed table/program geometry is tested at the admission boundary.
 
+## Tokenizer byte classification
+
+`vm.tkvm.char_predicates` owns the native single-line byte flags used by
+the predicate helpers, identifier and number scanners and `JumpIfClass`.
+The runtime maps only the five supported class operands to flags. EOF and
+unknown IDs never match. A number body can include letters and underscores
+before normalization. That flag is private to scanning. Case policy and
+handling of prefixes and a trailing prime remain in the scanner.
+
+Every jump checks for a complete operand before evaluating its predicate.
+Only a taken jump reads and validates the target. A target equal to the end
+of the program still reaches the next VM step and its budget check.
+
 ## Assembly execution controller
 
 `assembler.layout.assembly` remains the single, non-reentrant owner of a frozen

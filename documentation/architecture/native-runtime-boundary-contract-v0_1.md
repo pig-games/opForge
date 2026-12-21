@@ -360,6 +360,15 @@ assembler or target semantics. `platform.scratch_file` owns its DOS transport.
 Capture, prepared records, lexical names and lexical entries use independent
 states, budgets and lifetimes over that same implementation. Payload pointers
 remain within leases; directory rows may move on growth.
+
+Acquisition and release by offset share one lookup for the containing row.
+Acquisition also checks residency and limits the span to live bytes before
+the next retired interval or row end. A copied read keeps its pin from
+acquisition through the last byte. The copy loop makes no calls, so its
+directory row stays valid for release even when a short read is rejected.
+Leases returned to callers use numeric handles and are checked again on
+commit and release.
+
 Logical lookup absence returns through D0/CCR; storage and lease failures also
 record a reason. Consumers must check status, not infer success from a zero
 reason field. Record views own bounds/EOF policy and lexical storage owns its

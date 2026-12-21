@@ -321,6 +321,25 @@ length
 	moveq #-1, d1
 	bsr.w rejectCopy
 	bne.w bad
+	; A successful copy and a short read must leave a caller's pin intact.
+	moveq #1, d1
+	jsr store.acquire
+	bne.w bad
+	lea Source+1, a2
+	moveq #36, d0
+	bsr.w expectCopy
+	bne.w bad
+	moveq #40, d0
+	bsr.w rejectCopy
+	bne.w bad
+	move.l d3, d1
+	jsr store.releaseView
+	bne.w bad
+	moveq #1, d1
+	jsr store.releaseOffset
+	beq.w bad
+	cmpi.l #store.FAILURE_LEASE, store.State.Failure(a0)
+	bne.w bad
 	moveq #0, d1
 	moveq #40, d2
 	jsr store.retire

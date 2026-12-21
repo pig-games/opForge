@@ -346,34 +346,26 @@ done
 	.bend  ; append
 
 	.priv
-CopyLocal	.struct
-Count	.long ?
-Destination	.long ?
-	.endstruct
-COPY_LOCAL_BYTES = CopyLocal.Destination+4
-
-; A0=State,D1=global offset. D0/CCR=status,A1=Block,D1=local,
-; D2=remaining live bytes,D3=numeric lease. Failure clears A1/D1-D3.
-; Clobbers D4-D7/A2-A4, saved once by each public wrapper. A0 is preserved.
-; Cached row lookup, residency and pin publication share this engine.
-pin	.block
-	movea.l a0, a4
-	clr.l State.Failure(a4)
-	cmp.l State.LogicalUsed(a4), d1
+; A0=State,D1=global offset. D0/CCR=status,A2=row,D3=local offset,
+; D2=bytes to row end,D4=directory byte offset. Clobbers D5-D7/A1.
+; A release only needs the containing row. Pin checks liveness separately.
+locate	.block
+	cmp.l State.LogicalUsed(a0), d1
 	bhs.w bad
-	movea.l State.Directory+memory.Block.Pointer(a4), a3
-	move.l State.Cached(a4), d4
+	movea.l State.Directory+memory.Block.Pointer(a0), a1
+	move.l State.Cached(a0), d4
 	beq.w search
 	subq.l #1, d4
-	lea 0(a3, d4.l), a2
+	lea 0(a1, d4.l), a2
 	move.l d1, d3
 	sub.l Row.Base(a2), d3
 	bcs.w search
-	cmp.l Row.Storage+memory.Block.Used(a2), d3
-	blo.w found
+	move.l Row.Storage+memory.Block.Used(a2), d2
+	sub.l d3, d2
+	bhi.w found
 search
 	moveq #0, d5
-	move.l State.Directory+memory.Block.Used(a4), d6
+	move.l State.Directory+memory.Block.Used(a0), d6
 	lsr.l #ROW_SHIFT, d6
 searchLoop
 	cmp.l d6, d5
@@ -383,12 +375,13 @@ searchLoop
 	lsr.l #1, d4
 	move.l d4, d7
 	lsl.l #ROW_SHIFT, d4
-	lea 0(a3, d4.l), a2
+	lea 0(a1, d4.l), a2
 	move.l d1, d3
 	sub.l Row.Base(a2), d3
 	bcs.w lower
-	cmp.l Row.Storage+memory.Block.Used(a2), d3
-	blo.w found
+	move.l Row.Storage+memory.Block.Used(a2), d2
+	sub.l d3, d2
+	bhi.w found
 	move.l d7, d5
 	addq.l #1, d5
 	bra.w searchLoop
@@ -396,20 +389,29 @@ lower
 	move.l d7, d6
 	bra.w searchLoop
 found
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; locate
+
+; A0=State,D1=global offset. D0/CCR=status,A1=Block,A2=pinned row,
+; D1=local,D2=remaining live bytes,D3=numeric lease. Failure clears A1/D1-D3.
+; Clobbers D4-D7/A4. A0 and A3 preserved. A2 is valid until directory growth.
+pin	.block
+	movea.l a0, a4
+	clr.l State.Failure(a4)
+	bsr.w locate
+	bne.w bad
 	move.l Row.Live(a2), d0
 	beq.w bad
 	cmp.l Row.Storage+memory.Block.Used(a2), d0
-	bne.w sharedRow
-	; File/module boundaries seal writers, so most rows have one live owner.
-	; Only partially retired shared rows need the interval-directory lookup.
-	move.l d0, d2
-	sub.l d3, d2
-	bra.w liveReady
-sharedRow
+	beq.w liveReady
+	; Only partially retired rows need clipping at the next hole.
 	bsr.w liveSpan
 	bne.w bad
 liveReady
-	move.l d2, d7
 	tst.l Row.Storage+memory.Block.Pointer(a2)
 	bne.w residentReady
 	bsr.w resident
@@ -423,12 +425,6 @@ residentReady
 	move.l d0, State.Cached(a4)
 	lea Row.Storage(a2), a1
 	move.l d3, d1
-	move.l memory.Block.Used(a1), d2
-	sub.l d1, d2
-	cmp.l d7, d2
-	bls.w spanReady
-	move.l d7, d2
-spanReady
 	move.l d4, d3
 	lsr.l #ROW_SHIFT, d3
 	addq.l #1, d3
@@ -451,9 +447,9 @@ bad
 ; pressure may flush/close an unpinned writer as the last reusable buffer.
 ; Block descriptors expire on directory growth; pinned payload allocations stay.
 acquireBlock	.block
-	movem.l d4-d7/a2-a4, -(sp)
+	movem.l d4-d7/a2/a4, -(sp)
 	bsr.w pin
-	movem.l (sp)+, d4-d7/a2-a4
+	movem.l (sp)+, d4-d7/a2/a4
 	tst.l d0
 	rts
 	.bend  ; acquireBlock
@@ -461,13 +457,13 @@ acquireBlock	.block
 ; A0=State,D1=offset. D0/CCR=status,A1=bytes,D2=remaining,D3=lease.
 ; D1 and other registers preserved. Release the lease after any optional commit.
 acquire	.block
-	movem.l d1/d4-d7/a2-a4, -(sp)
+	movem.l d1/d4-d7/a2/a4, -(sp)
 	bsr.w pin
 	bne.w done
 	movea.l memory.Block.Pointer(a1), a1
 	adda.l d1, a1
 done
-	movem.l (sp)+, d1/d4-d7/a2-a4
+	movem.l (sp)+, d1/d4-d7/a2/a4
 	tst.l d0
 	rts
 	.bend  ; acquire
@@ -475,29 +471,26 @@ done
 ; A0=State,D1=logical offset,A1=disjoint caller-owned destination,D0=positive
 ; bytes. D0/CCR=status; all other registers preserved. Copy one contiguous live
 ; extent; zero/short requests fail before writing. Destination capacity is caller-owned.
-; One pin supplies existing residency/IO policy; every acquired lease is released.
-; Pin failures retain their reason; explicit range and cleanup failures are observable.
+; No calls or directory growth between pin and release. Balance the pin on
+; the row we hold. Numeric leases crossing the API still use releaseView.
 ; This 68020 module permits odd source/destination addresses for longword moves.
 copy	.block
 	movem.l d1-d7/a1-a4, -(sp)
-	suba.w #COPY_LOCAL_BYTES, sp
-	move.l d0, CopyLocal.Count(sp)
-	move.l a1, CopyLocal.Destination(sp)
-	tst.l d0
+	movea.l a1, a3
+	move.l d0, -(sp)
 	beq.w range
 	bsr.w pin
 	bne.w done
-	move.l CopyLocal.Count(sp), d4
+	move.l (sp), d4
 	cmp.l d2, d4
 	bhi.w short
-	movea.l memory.Block.Pointer(a1), a2
-	adda.l d1, a2
-	movea.l CopyLocal.Destination(sp), a3
+	movea.l memory.Block.Pointer(a1), a1
+	adda.l d1, a1
 groups
 	cmpi.l #32, d4
 	blo.w longs
 	.for 8
-	move.l (a2)+, (a3)+
+	move.l (a1)+, (a3)+
 	.endfor
 	subi.l #32, d4
 	bra.w groups
@@ -505,7 +498,7 @@ longs
 	cmpi.l #4, d4
 	blo.w tail
 longLoop
-	move.l (a2)+, (a3)+
+	move.l (a1)+, (a3)+
 	subq.l #4, d4
 	cmpi.l #4, d4
 	bhs.w longLoop
@@ -513,25 +506,19 @@ tail
 	tst.l d4
 	beq.w copied
 byteLoop
-	move.b (a2)+, (a3)+
+	move.b (a1)+, (a3)+
 	subq.l #1, d4
 	bne.w byteLoop
 copied
-	move.l d3, d1
-	bsr.w releaseView
-	bra.w done
+	subq.l #1, Row.Pins(a2)
+	bra.w done  ; D0 retains pin's success status
 short
-	move.l #FAILURE_RANGE, State.Failure(a0)
-	move.l d3, d1
-	bsr.w releaseView
-	; A failed release keeps its own reason; success retains FAILURE_RANGE.
-	moveq #1, d0
-	bra.w done
+	subq.l #1, Row.Pins(a2)
 range
 	move.l #FAILURE_RANGE, State.Failure(a0)
 	moveq #1, d0
 done
-	adda.w #COPY_LOCAL_BYTES, sp
+	addq.w #4, sp
 	movem.l (sp)+, d1-d7/a1-a4
 	tst.l d0
 	rts
@@ -568,44 +555,9 @@ done
 ; A0=State,D1=original logical offset. Drop a capture pin without IO.
 ; D0/CCR=status; other registers preserved.
 releaseOffset	.block
-	movem.l d1-d7/a1-a2, -(sp)
-	cmp.l State.LogicalUsed(a0), d1
-	bhs.w bad
-	movea.l State.Directory+memory.Block.Pointer(a0), a1
-	move.l State.Cached(a0), d4
-	beq.w search
-	subq.l #1, d4
-	lea 0(a1, d4.l), a2
-	move.l d1, d3
-	sub.l Row.Base(a2), d3
-	bcs.w search
-	cmp.l Row.Storage+memory.Block.Used(a2), d3
-	blo.w found
-search
-	moveq #0, d5
-	move.l State.Directory+memory.Block.Used(a0), d6
-	lsr.l #ROW_SHIFT, d6
-searchLoop
-	cmp.l d6, d5
-	bhs.w bad
-	move.l d5, d4
-	add.l d6, d4
-	lsr.l #1, d4
-	move.l d4, d7
-	lsl.l #ROW_SHIFT, d4
-	lea 0(a1, d4.l), a2
-	move.l d1, d3
-	sub.l Row.Base(a2), d3
-	bcs.w lower
-	cmp.l Row.Storage+memory.Block.Used(a2), d3
-	blo.w found
-	move.l d7, d5
-	addq.l #1, d5
-	bra.w searchLoop
-lower
-	move.l d7, d6
-	bra.w searchLoop
-found
+	movem.l d2-d7/a1-a2, -(sp)
+	bsr.w locate
+	bne.w bad
 	tst.l Row.Pins(a2)
 	beq.w bad
 	subq.l #1, Row.Pins(a2)
@@ -615,7 +567,7 @@ bad
 	move.l #FAILURE_LEASE, State.Failure(a0)
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d7/a1-a2
+	movem.l (sp)+, d2-d7/a1-a2
 	tst.l d0
 	rts
 	.bend  ; releaseOffset
@@ -857,14 +809,13 @@ overlap
 	rts
 	.bend  ; intersection
 
-; A4=State,D1=global offset. D0/CCR=status,D2=bytes until next retired
-; interval (or logical end). Clobbers D5-D7/A1. Binary search sorted extents.
+; A4=State,D1=global offset,D2=bytes to row end. D0/CCR=status.
+; Reject a retired offset or clip D2 at the next retired interval.
+; Clobbers D5-D7/A1. Binary search sorted extents.
 liveSpan	.block
 	moveq #0, d5
 	move.l State.Retired+memory.Block.Used(a4), d6
 	lsr.l #3, d6
-	move.l State.LogicalUsed(a4), d2
-	sub.l d1, d2
 	movea.l State.Retired+memory.Block.Pointer(a4), a1
 loop
 	cmp.l d6, d5
@@ -876,10 +827,13 @@ loop
 	lsl.l #3, d0
 	cmp.l Extent.End(a1, d0.l), d1
 	bhs.w higher
-	cmp.l Extent.Start(a1, d0.l), d1
-	bhs.w bad
-	move.l Extent.Start(a1, d0.l), d2
-	sub.l d1, d2
+	move.l Extent.Start(a1, d0.l), d0
+	sub.l d1, d0
+	bls.w bad
+	cmp.l d2, d0
+	bhs.w lower
+	move.l d0, d2
+lower
 	move.l d7, d6
 	bra.w loop
 higher

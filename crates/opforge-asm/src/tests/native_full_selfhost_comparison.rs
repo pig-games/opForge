@@ -314,6 +314,29 @@ fn incremental_phase_outputs_are_distinct_on_amiga_filesystems() {
     assert_eq!(outputs.len(), 24);
 }
 
+// The entry is assembled directly on every invocation. Only imported modules
+// contribute to private object counters, even when the entry Hunk changes.
+fn changed_cache_matches(path: &str, cold: u64, reused: u64, rebuilt: u64) -> bool {
+    reused.checked_add(rebuilt) == Some(cold)
+        && if path == "src/main.asm" {
+            rebuilt == 0
+        } else {
+            rebuilt > 0
+        }
+}
+
+#[test]
+fn direct_entry_and_private_edits_have_distinct_cache_proofs() {
+    let root = "src/main.asm";
+    let private = "src/cli/progress.asm";
+    assert!(changed_cache_matches(root, 3, 3, 0));
+    assert!(!changed_cache_matches(root, 3, 2, 1));
+    assert!(!changed_cache_matches(root, 3, 2, 0));
+    assert!(changed_cache_matches(private, 3, 1, 2));
+    assert!(!changed_cache_matches(private, 3, 3, 0));
+    assert!(!changed_cache_matches(private, 3, 1, 1));
+}
+
 #[test]
 fn changed_source_edit_requires_exact_unique_bytes() {
     let edit = json!({"before": "    rts", "after": "    nop\n    rts"});
@@ -815,11 +838,14 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
             && counts["cold_rebuilt"].as_u64().unwrap() > 0
             && counts["warm_reused"] == counts["cold_rebuilt"]
             && counts["warm_rebuilt"] == 0
-            && (mutation.is_none()
-                || (counts["changed_rebuilt"].as_u64().unwrap() > 0
-                    && counts["changed_reused"].as_u64().unwrap()
-                        + counts["changed_rebuilt"].as_u64().unwrap()
-                        == counts["cold_rebuilt"].as_u64().unwrap()))
+            && mutation.is_none_or(|edit| {
+                changed_cache_matches(
+                    edit["guest_path"].as_str().unwrap(),
+                    counts["cold_rebuilt"].as_u64().unwrap(),
+                    counts["changed_reused"].as_u64().unwrap(),
+                    counts["changed_rebuilt"].as_u64().unwrap(),
+                )
+            })
     });
     if incremental {
         assert_eq!(cold_exit_code, Some(0));

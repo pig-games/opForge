@@ -770,36 +770,18 @@ fn compact_cli_self_host_entry_readiness_fs_uae() {
         .unwrap_or_else(|| workspace_root().join("native/motorola68000/amigaos"));
     let root = fs::canonicalize(root).expect("canonical self-host source root");
     let entry = "main.asm";
-    let module_roots = [
-        "experimental",
-        "opforge-cli",
-        "tkpkg",
-        "tkvm",
-        "prvm",
-        "exprvm",
-        "opcore",
-        "opasm",
-    ];
+    // Both CLIs use the entry's directory for module and include discovery.
+    // Keep the relative dependency tree intact when staging it for the guest.
     let oracle_dir = create_temp_dir("compact-self-host-rust-oracle");
     let dependency_path = oracle_dir.join("dependencies.d");
-    let mut command = vec![
+    let command = [
         "opForge".to_string(),
-        root.join(entry).to_string_lossy().into_owned(),
+        root.to_string_lossy().into_owned(),
         "--cpu".to_string(),
         "68020".to_string(),
         "--dependencies".to_string(),
         dependency_path.to_string_lossy().into_owned(),
     ];
-    for directory in module_roots.into_iter().chain(["debug"]) {
-        command.extend([
-            "-M".to_string(),
-            root.join(directory).to_string_lossy().into_owned(),
-        ]);
-    }
-    command.extend([
-        "-I".to_string(),
-        root.join("debug").to_string_lossy().into_owned(),
-    ]);
     let cli = Cli::parse_from(command);
     let mut config = validate_cli(&cli).expect("validate Rust compact self-build");
     config.out_dir = Some(oracle_dir.clone());
@@ -830,17 +812,6 @@ fn compact_cli_self_host_entry_readiness_fs_uae() {
     sources.sort_by(|left, right| left.0.cmp(&right.0));
     let entry_index = sources.iter().position(|(path, _)| path == entry).unwrap();
     sources.swap(0, entry_index);
-    // The guest CLI validates each -M directory before reading the entry.
-    // A root with no Rust dependency has no staged directory to validate.
-    let native_roots = module_roots
-        .iter()
-        .copied()
-        .filter(|directory| {
-            sources
-                .iter()
-                .any(|(path, _)| path.starts_with(&format!("{directory}/")))
-        })
-        .collect::<Vec<_>>();
     fs::remove_dir_all(&oracle_dir).expect("remove Rust oracle scratch");
     let source_refs = sources
         .iter()
@@ -885,8 +856,8 @@ fn compact_cli_self_host_entry_readiness_fs_uae() {
         &native_root,
         &package,
         &source_refs,
-        &native_roots,
-        &["debug"],
+        &[],
+        &[],
         Some(hunk_oracle.as_slice()),
         false,
     )

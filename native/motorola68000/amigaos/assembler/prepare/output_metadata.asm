@@ -989,39 +989,9 @@ done
 	.bend  ; wordEquals
 
 equalFold	.block
-	movem.l d1-d3/a0-a1, -(sp)
-	move.l d0, d3
-next
-	tst.l d3
-	beq.w same
-	moveq #0, d1
-	move.b (a0)+, d1
-	moveq #0, d2
-	move.b (a1)+, d2
-	cmpi.b #'A', d1
-	blo.w firstFolded
-	cmpi.b #'Z', d1
-	bhi.w firstFolded
-	addi.b #32, d1
-firstFolded
-	cmpi.b #'A', d2
-	blo.w secondFolded
-	cmpi.b #'Z', d2
-	bhi.w secondFolded
-	addi.b #32, d2
-secondFolded
-	cmp.b d1, d2
-	bne.w different
-	subq.l #1, d3
-	bra.w next
-same
-	moveq #0, d0
-	bra.w done
-different
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d3/a0-a1
-	tst.l d0
+	movem.l d2/a0-a1, -(sp)
+	.include "../ascii_equal.i"
+	movem.l (sp)+, d2/a0-a1
 	rts
 	.bend  ; equalFold
 

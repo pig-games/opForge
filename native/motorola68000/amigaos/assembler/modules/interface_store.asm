@@ -452,16 +452,15 @@ lookupName	.block
 	bcs.w bad
 	clr.l (sp)
 	clr.l 4(sp)
-	moveq #0, d5
+	; A nonzero remainder means the query contains a dot.
 	movea.l a5, a2
-	move.l d6, d0
+	move.l d6, d5
 input
 	cmpi.b #'.', (a2)+
-	bne.w inputNext
-	moveq #1, d5
-inputNext
-	subq.l #1, d0
+	beq.w directory
+	subq.l #1, d5
 	bne.w input
+directory
 	move.l State.Directory+interface.Header.ExportCount(a6), d7
 	move.l State.Directory+interface.Header.Exports(a6), d4
 row
@@ -491,38 +490,23 @@ row
 	move.l values.Export.Name(a1), d2
 	bsr.w read
 	bne.w bad
-	movea.l a1, a2
-	tst.l d5
-	bne.w compare
-	; Select the final dot-delimited component for a bare query.
-	move.l d3, d0
-	movea.l a1, a3
-leaf
-	cmpi.b #'.', (a3)+
-	bne.w leafNext
-	movea.l a3, a2
-	move.l d0, d3
-	subq.l #1, d3
-leafNext
-	subq.l #1, d0
-	bne.w leaf
-compare
 	cmp.l d6, d3
+	blo.w next
+	beq.w compare
+	tst.l d5
 	bne.w next
-	movea.l a5, a3
-	move.l d6, d3
-character
-	moveq #0, d0
-	move.b (a2)+, d0
-	bsr.w folded
-	move.l d0, d2
-	moveq #0, d0
-	move.b (a3)+, d0
-	bsr.w folded
-	cmp.b d2, d0
+	; A bare query contains no dots. A matching suffix immediately after
+	; a dot is therefore the complete leaf. Keep the full row read above.
+	sub.l d6, d3
+	adda.l d3, a1
+	cmpi.b #'.', -1(a1)
 	bne.w next
-	subq.l #1, d3
-	bne.w character
+compare
+	movea.l a5, a0
+	move.l d6, d0
+	bsr.w equal
+	movea.l a6, a0
+	bne.w next
 	tst.l (sp)
 	beq.w found
 	cmp.l 4(sp), d1
@@ -550,14 +534,6 @@ done
 	addq.l #8, sp
 	movem.l (sp)+, d2-d7/a0-a6
 	tst.l d0
-	rts
-folded
-	cmpi.b #'A', d0
-	blo.w unchanged
-	cmpi.b #'Z', d0
-	bhi.w unchanged
-	addi.b #'a'-'A', d0
-unchanged
 	rts
 	.bend  ; lookupName
 
@@ -700,6 +676,11 @@ clear
 	rts
 	.bend  ; release
 	.priv
+equal	.block
+	.include "../ascii_equal.i"
+	rts
+	.bend  ; equal
+
 ; Registry-local immutable identities. Zero Consumer means an unused slot.
 ImportTarget	.struct
 Consumer	.long ?  ; module ordinal plus one

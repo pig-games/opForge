@@ -399,6 +399,18 @@ does not retire entries. `scope_layout.INDEX` is an independently owned numeric 
 index, not repurposed spelling storage. RAM-only compiler/library owners retain
 their existing route, and the final ordered execution stream remains contiguous.
 
+## ASCII spelling comparison
+
+The source frontend, output metadata, provider templates and stored interface
+reader include `assembler/ascii_equal.i` inside private routines. It compares
+equal-length byte spans and folds only ASCII letters. Both pointers advance
+through the last compared byte, so the frontend can check exact case backwards
+on a match. Callers own register preservation, length checks and visibility.
+The stored reader validates and reads the full name before comparing. A bare
+query can match a longer name only at a dot boundary. Since the query contains
+no dot, a matching suffix must be the final component. All rows still
+participate in ambiguity detection.
+
 ## Lexical session source organization
 
 `assembler/symbols/scopes.asm` owns one lexical session and its public ABI. Its

@@ -7352,34 +7352,9 @@ done
 	andi.l #255, d0
 	rts
 	.bend  ; hash
-; Compare D0 nonempty ASCII lexical bytes, A0/A1; D0=0 equal, 1 unequal.
-; Clobbers D1/D2/A0/A1; preserves remaining registers; CCR reflects D0.
+; On success leafName compares the original spelling backwards from A0/A1.
 equal	.block
-loop
-	moveq #0, d1
-	move.b (a0)+, d1
-	cmpi.b #'A', d1
-	blo.w leftReady
-	cmpi.b #'Z', d1
-	bhi.w leftReady
-	addi.b #32, d1
-leftReady
-	moveq #0, d2
-	move.b (a1)+, d2
-	cmpi.b #'A', d2
-	blo.w rightReady
-	cmpi.b #'Z', d2
-	bhi.w rightReady
-	addi.b #32, d2
-rightReady
-	cmp.b d1, d2
-	bne.w different
-	subq.l #1, d0
-	bne.w loop
-	moveq #0, d0
-	rts
-different
-	moveq #1, d0
+	.include "../ascii_equal.i"
 	rts
 	.bend  ; equal
 	.include "frontend_occurrences.i"

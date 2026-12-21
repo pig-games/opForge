@@ -755,7 +755,7 @@ TARGETS = {
 # Counts summarize static definitions; all gates are included, macros unexpanded.
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
  'opforge.assembler.driver': ('918405a757bb29d9da9445b61fa2031c841b6dfe42f26a0af7ca670ac7e9706b', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 230),
- 'opforge.assembler.prepare.frontend': ('7cf1c5b27832bec7b75fec7cd81a4b7eb1d18aabfb9efc2f792c75f0cad6bfe1', 208, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
+ 'opforge.assembler.prepare.frontend': ('c76750ee39c90ec1ba935c62e39a618f020dd49087f69eab7b9632f0b426f7ce', 208, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
  'opforge.assembler.prepare.prepare': ('4a611f9e0d18dc670904fa73e88bc82ca7c3846e813911c90b706fbac8951962', 15, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('a238dab6f73ff681a008e36ef125035787658dfbcefc4aa95bfd9f506283f3ab', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('8bfb7c208cd697441d4cfd13a675ff3e13a8f3c70899ad7661a62b117359782e', 31, 14, ('front_code', 'code', 'bss'), 75),
@@ -771,7 +771,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.layout.sections': ('05baaa06f92a0041b5a4d4493f9d4cd71d7cb633507559e3e997534c8d870a44', 18, 6, ('code',), 10),
  'opforge.assembler.source.control': ('210cd3560bc1e21ec9a26221347cb9bdddc768e1bd8b01ea3cb2d4c8cceb32a5', 27, 15, ('front_code', 'code'), 14),
  'opforge.assembler.language.statement_execution': ('2533b30ae41ab3b2322c9ebe29dd51b703bf5cc5987f965abb6605051fa6ce00', 11, 14, ('bss', 'front_code', 'code'), 19),
- 'opforge.assembler.modules.provider': ('3b596a6b4335c5c9cfded0cec7d8f93a3808915c60a6922b08f91c016ef519ee', 32, 18, ('code',), 23),
+ 'opforge.assembler.modules.provider': ('f02cf23edf9929ee7b3524adee41dcbce1a9200993bb50ac666c23f0fa6262c2', 31, 18, ('code',), 23),
  'opforge.assembler.output.plan': ('7a48c48825a75d694308d1886149b79387b472f1d2b08473dfe776b638e89a1a', 3, 5, ('code',), 5),
  'opforge.assembler.output.hunk_image': ('1256749b9f1246960896cbb85c9cc4825e3c8032bc80d338374a9f5b6de52d91', 6, 0, ('code', 'hunk_image_code', 'code'), 12),
  'opforge.packages.loader': ('324a923ac1366385af4626cde4ffa758668eea3848f4d3572babf1819daf2bbb', 10, 8, ('code', 'bss'), 27),

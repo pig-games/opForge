@@ -984,37 +984,11 @@ bad
 ; A0/A1=D0 bytes. ASCII folded exact comparison; all inputs preserved.
 ; D0/CCR=status, other registers preserved.
 equal	.block
-	movem.l d1-d3/a0-a1, -(sp)
-	move.l d0, d3
-next
-	moveq #0, d1
-	move.b (a0)+, d1
-	bsr.w fold
-	move.l d1, d2
-	move.b (a1)+, d1
-	bsr.w fold
-	cmp.b d1, d2
-	bne.w bad
-	subq.l #1, d3
-	bne.w next
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d3/a0-a1
-	tst.l d0
+	movem.l d2/a0-a1, -(sp)
+	.include "../ascii_equal.i"
+	movem.l (sp)+, d2/a0-a1
 	rts
 	.bend  ; equal
-fold	.block
-	cmpi.b #'A', d1
-	blo.w done
-	cmpi.b #'Z', d1
-	bhi.w done
-	addi.b #32, d1
-done
-	rts
-	.bend  ; fold
 	.include "provider_prefix.i"
 	.include "provider_tmpl.i"
 	.pub

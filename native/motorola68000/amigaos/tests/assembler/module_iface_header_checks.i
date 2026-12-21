@@ -273,6 +273,23 @@ symbolSpelling
 	jsr storedInterface.lookupName
 	cmpi.l #storedInterface.NOT_FOUND, d0
 	bne.w bad
+	; Only a bare query can select a leaf. Equal leaves on distinct
+	; entities are ambiguous, even when the case differs.
+	lea LookupCases, a3
+lookupCase
+	movea.l (a3)+, a1
+	move.l (a3)+, d1
+	jsr storedInterface.lookupName
+	cmp.l (a3)+, d0
+	bne.w bad
+	tst.l d0
+	bne.w nextCase
+	cmp.l (a3), d1
+	bne.w bad
+nextCase
+	addq.l #4, a3
+	cmpa.l #LookupCasesEnd, a3
+	blo.w lookupCase
 	moveq #0, d1
 	lea ValueSnapshot, a2
 	; Entity zero is legal. Scalars and fragment addresses have no descriptor.
@@ -425,6 +442,19 @@ done
 	.endsection
 	.section data, kind=data
 	.align 4
+LookupCases
+	; Query, length, expected status and successful entity ID.
+	.long BareName, 10, storedInterface.OK, 16
+	.long BareName+6, 4, storedInterface.NOT_FOUND, 0
+	.long FalseCase, 10, storedInterface.NOT_FOUND, 0
+	.long FullName, 17, storedInterface.OK, 17
+	.long FullName+6, 11, storedInterface.NOT_FOUND, 0
+	.long FullName+12, 5, storedInterface.INVALID, 0
+LookupCasesEnd
+BareName	.byte "local_nAME"
+FalseCase	.byte "Local", $7f, "Name"  ; '_' with bit 5 set is not a letter
+FullName	.byte "GROUP.outer.ALIAS"
+	.align 4
 ValueExpectedBytes	.long 16, 32, 24, 24, 16, 16, 24, storedInterface.WINDOW_BYTES
 ValueImage
 	.long image.MAGIC, ValueImageEnd-ValueImage, 0, image.HEADER_BYTES
@@ -434,7 +464,7 @@ ValueImage
 ValueInterface
 	.long interface.MAGIC, ValueImageEnd-ValueInterface
 	.long 0, interface.HEADER_BYTES, 0, interface.HEADER_BYTES
-	.long 16, ValueExports-ValueInterface, 0, ValueSymbols-ValueInterface
+	.long 19, ValueExports-ValueInterface, 0, ValueSymbols-ValueInterface
 	.long 0, 0, ValueSymbols-ValueInterface, 0, ValueSymbols-ValueInterface
 	.long 2, ValueSymbols-ValueInterface
 	.long ValueNames-ValueInterface, ValueNamesEnd-ValueNames, ValueArena-ValueInterface, ValueImageEnd-ValueArena
@@ -456,10 +486,16 @@ ValueExports
 	.long 13, 0, 0, semantics.FORWARDED_ENTITY, 0, 0, 0
 	.long 14, 0, 0, values.LIST, ValueOversize-ValueArena, 0, 0
 	.long 15, 0, 0, values.SCALAR, 0, 0, values.MAX_SECTION_ID+1
+	.long 16, FieldName-ValueInterface, 17, values.SCALAR, 1, 0, 0
+	.long 17, OuterName-ValueInterface, 17, values.SCALAR, 2, 0, 0
+	.long 18, InnerName-ValueInterface, 11, values.SCALAR, 3, 0, 0
 ValueSymbols
 	.long ValueNames-ValueInterface, 12, interface.SYMBOL_PRIVATE, 9, interface.SYMBOL_ABSOLUTE, $ffffffff, 0
 	.long ValueNames+12-ValueInterface, 11, interface.SYMBOL_PUBLIC, 9, interface.SYMBOL_ABSOLUTE, 7, 0
 ValueNames	.byte "main.privatemain.public"
+FieldName	.byte "Fields.Local_Name"
+OuterName	.byte "Group.Outer.Alias"
+InnerName	.byte "Inner.alias"
 ValueNamesEnd
 	.fill byte, (-(ValueNamesEnd-ValueInterface))&7, 0
 ValueArena

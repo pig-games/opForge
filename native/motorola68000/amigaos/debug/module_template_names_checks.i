@@ -21,6 +21,7 @@ templateNameChecks	.block
 	jsr scopes.bindOrigin
 	bne.w bad
 	move.l d1, d4
+	lea TemplateTargetScope, a1  ; bindOrigin may consume its scope argument
 	lea TemplateValueName, a0
 	moveq #TemplateValueNameEnd-TemplateValueName, d0
 	jsr scopes.bindOrigin

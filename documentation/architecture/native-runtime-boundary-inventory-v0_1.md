@@ -533,11 +533,11 @@ Imports: `opforge.platform.memory`, `opforge.platform.paged_store`, `opforge.ass
 
 Source: `native/motorola68000/amigaos/assembler/symbols/name_paths.asm`
 
-Entry: `resolveBelow`. Static routines: 22. Possible imports: 3. Section declarations: `front_code`, `code`.
+Entry: `resolveBelow`. Static routines: 23. Possible imports: 3. Section declarations: `front_code`, `code`.
 
-Literal include closure (0 files): (none).
+Literal include closure (1 files): `native/motorola68000/amigaos/assembler/ascii_equal.i`.
 
-Routines: `configure`, `resolveBelow`, `resolveRetained`, `find`, `firstComponent`, `lastComponent`, `parent`, `prefixAt`, `rebase`, `hasPrefix`, `reparentLeaf`, `remember`, `copy`, `release`, `parse`, `searchText`, `insertText`, `pair`, `nodeAt`, `head`, `addNode`, `growBuckets`.
+Routines: `configure`, `resolveBelow`, `resolveRetained`, `find`, `firstComponent`, `lastComponent`, `parent`, `prefixAt`, `rebase`, `hasPrefix`, `reparentLeaf`, `remember`, `copy`, `release`, `parse`, `searchText`, `equalComponent`, `insertText`, `pair`, `nodeAt`, `head`, `addNode`, `growBuckets`.
 
 Imports: `opforge.assembler.symbols.binding_records`, `opforge.platform.memory`, `opforge.platform.paged_store`.
 

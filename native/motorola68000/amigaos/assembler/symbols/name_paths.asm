@@ -23,26 +23,16 @@ Node	.struct
 Hash	.long ?  ; path hash keeps its byte length in the high byte
 Next	.long ?
 Key	.long ?  ; parent path ID, or tagged blob length
-Value	.long ?  ; component ID, or text offset with an optional folding bit
+Value	.long ?  ; component ID, or untagged text offset
 	.endstruct
 NODE_BYTES = Node.Value+4
 NODE_SHIFT = 4
 NODE_LIMIT = NODE_COUNT_LIMIT*NODE_BYTES
 TEXT_TAG = $80000000
 SPELLING_TAG = $c0000000
-UNFOLDED_BIT = 31
 BLOB_TAGS = $c0000000
 BUCKET_MIN = 64
 BUCKET_MAX = 16384
-ParseFrame	.struct
-Folded	.res records.NAME_BYTES
-Source	.long ?
-Part	.long ?
-Extent	.long ?  ; logical offset plus one when the raw source already has backing
-Length	.long ?
-Fold	.long ?
-	.endstruct
-PARSE_BYTES = ParseFrame.Fold+4
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -65,11 +55,11 @@ configure	.block
 ; A0=State,A1=name,D0=bytes,D3=owner path or zero. D1=path,D0/CCR=status.
 ; Add missing components and edges. Other registers kept.
 resolveBelow	.block
-	movem.l d2/d4, -(sp)
+	movem.l d2-d4, -(sp)
 	moveq #1, d2
 	moveq #0, d4
 	bsr.w parse
-	movem.l (sp)+, d2/d4
+	movem.l (sp)+, d2-d4
 	rts
 	.bend  ; resolveBelow
 
@@ -356,8 +346,8 @@ remember	.block
 	move.l d0, d7
 	movea.l a1, a2
 	moveq #0, d5
-hash
 	moveq #0, d1
+hash
 	move.b (a2)+, d1
 	move.l d5, d3
 	lsl.l #5, d5
@@ -371,9 +361,6 @@ hash
 	bne.w done
 	tst.l d1
 	beq.w append
-	move.l d1, d0
-	bsr.w nodeAt
-	bne.w done
 	move.l Node.Value(a2), d2
 	bra.w done
 append
@@ -383,7 +370,6 @@ append
 	jsr pager.append
 	bne.w done
 	move.l d1, d2
-	move.l d7, d0
 	bsr.w insertText
 done
 	movem.l (sp)+, d3-d7/a0-a2/a6
@@ -442,13 +428,13 @@ clear
 	.bend  ; release
 
 	.priv
-; A0=State,A1=name,D0=length,D2=allow insertion,D3=parent path. Fold each
-; component as its bytes are consumed, then advance exactly one path edge.
+; A0=State,A1=name,D0=length,D2=allow insertion,D3=parent path.
+; D4=retained offset plus one, only for a complete spelling at the root.
+; D0/CCR=status,D1=path or zero. D2-D4 scratch. Keep the original span
+; for collision checks. Only the hash needs a folded byte during scanning.
 parse	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	suba.w #PARSE_BYTES, sp
-	move.l a1, ParseFrame.Source(sp)
-	move.l d4, ParseFrame.Extent(sp)
+	movem.l d5-d7/a0-a6, -(sp)
+	movea.l d4, a3
 	movea.l a0, a6
 	movea.l a1, a4
 	movea.l a1, a5
@@ -475,14 +461,12 @@ parse	.block
 	cmpi.l #NAME_MAX, d0
 	bhi.w bad
 start
-	lea ParseFrame.Folded(sp), a2
-	move.l a4, ParseFrame.Part(sp)
-	clr.l ParseFrame.Fold(sp)
+	movea.l a4, a1
 	moveq #0, d5
+	moveq #0, d0
 scan
 	cmpa.l a5, a4
 	beq.w part
-	moveq #0, d0
 	move.b (a4), d0
 	cmpi.b #'.', d0
 	beq.w part
@@ -492,19 +476,16 @@ scan
 	cmpi.b #'Z', d0
 	bhi.w folded
 	addi.b #32, d0
-	move.l #1<<UNFOLDED_BIT, ParseFrame.Fold(sp)
 folded
-	move.b d0, (a2)+
 	move.l d5, d3
 	lsl.l #5, d5
 	add.l d3, d5
 	add.l d0, d5
 	bra.w scan
 part
-	move.l a2, d0
-	sub.l sp, d0
-	move.l d0, ParseFrame.Length(sp)
-	lea ParseFrame.Folded(sp), a1
+	move.l a4, d2
+	sub.l a1, d2
+	move.l d2, d0
 	move.l #TEXT_TAG, d3
 	bsr.w searchText
 	bne.w bad
@@ -512,33 +493,25 @@ part
 	bne.w edge
 	tst.l d7
 	beq.w good
-	tst.l ParseFrame.Length(sp)
-	beq.w empty
-	tst.l ParseFrame.Extent(sp)
+	tst.l d2
+	beq.w insert  ; empty component, D1 is already zero
+	move.l a3, d1
 	bne.w backed
 	; A speculative lookup retains just its new component. Full spellings
 	; are recorded when binding publishes an identity.
-	movea.l ParseFrame.Part(sp), a1
-	move.l ParseFrame.Length(sp), d0
 	movea.l a6, a0
+	move.l d2, d0
 	bsr.w remember
 	bne.w bad
 	move.l d2, d1
-	bra.w foldOffset
-backed
-	move.l ParseFrame.Extent(sp), d1
-	subq.l #1, d1
-	move.l ParseFrame.Part(sp), d0
-	sub.l ParseFrame.Source(sp), d0
-	add.l d0, d1
-foldOffset
-	or.l ParseFrame.Fold(sp), d1
 	bra.w insert
-empty
-	moveq #0, d1
+backed
+	; A retained spelling starts at the root, so D6 is its source address.
+	subq.l #1, d1
+	move.l a1, d0
+	sub.l d6, d0
+	add.l d0, d1
 insert
-	move.l ParseFrame.Length(sp), d0
-	move.l #TEXT_TAG, d3
 	bsr.w insertText
 	bne.w bad
 edge
@@ -561,22 +534,21 @@ good
 bad
 	moveq #1, d0
 done
-	adda.w #PARSE_BYTES, sp
-	movem.l (sp)+, d2-d7/a0-a6
-	tst.l d0
+	movem.l (sp)+, d5-d7/a0-a6
 	rts
 	.bend  ; parse
 
-; A6=State,A1=bytes,D0=length,D3=text tag,D5=byte hash. D0/CCR=status,
-; D1=interned ID or zero. Component queries are already folded.
+; A6=State,A1=bytes,D0=length,D3=text tag,D5=byte hash. D0/CCR=status.
+; A hit returns D1=ID and A2=its checked row. A miss returns D1=0 and
+; leaves the tagged length in D3 and mixed hash in D5 for insertText.
 searchText	.block
-	movem.l d2-d7/a0-a5, -(sp)
+	or.l d0, d3
+	eor.l d3, d5
+	eori.l #$9e3779b9, d5
+	movem.l d2-d4/d6/a0-a1/a3-a5, -(sp)
 	movea.l a1, a4
 	move.l d0, d6
 	move.l d3, d4
-	or.l d6, d4
-	eor.l d4, d5
-	eori.l #$9e3779b9, d5
 	bsr.w head
 chain
 	tst.l d1
@@ -592,55 +564,39 @@ chain
 	beq.w good
 	movea.l d1, a5
 	move.l Node.Value(a2), d1
-	move.l d1, d7
-	bclr #UNFOLDED_BIT, d1
 	movea.l a6, a0
 	jsr pager.acquire
 	bne.w bad
 	cmp.l d6, d2
-	blo.w short
+	bhs.w compare
+	moveq #-1, d2
+	bra.w releaseLease
+compare
 	movea.l a4, a0
 	move.l d6, d0
-	tst.l d7
-	bmi.w foldedByte
-compare
+	cmpi.l #SPELLING_TAG, d4
+	bhs.w exact
+	bsr.w equalComponent
+	bra.w compared
+exact
 	cmpm.b (a0)+, (a1)+
-	bne.w mismatch
+	bne.w compared
 	subq.l #1, d0
-	bne.w compare
-	bra.w matched
-foldedByte
-	move.b (a1)+, d2
-	cmp.b (a0)+, d2
-	beq.w nextByte
-	cmpi.b #'A', d2
-	blo.w mismatch
-	cmpi.b #'Z', d2
-	bhi.w mismatch
-	addi.b #32, d2
-	cmp.b -1(a0), d2
-	bne.w mismatch
-nextByte
-	subq.l #1, d0
-	bne.w foldedByte
-matched
+	bne.w exact
+compared
+	move.l d0, d2
+releaseLease
+	; D2 is negative for short storage, zero on a match, positive on a
+	; collision. Return the lease on every path before following the chain.
 	movea.l a6, a0
 	move.l d3, d1
 	jsr pager.releaseView
 	bne.w bad
+	tst.l d2
+	bmi.w bad
+	bne.w next
 	move.l a5, d1
 	bra.w good
-mismatch
-	movea.l a6, a0
-	move.l d3, d1
-	jsr pager.releaseView
-	bne.w bad
-	bra.w next
-short
-	movea.l a6, a0
-	move.l d3, d1
-	jsr pager.releaseView
-	bra.w bad
 next
 	move.l Node.Next(a2), d1
 	bra.w chain
@@ -650,29 +606,30 @@ good
 bad
 	moveq #1, d0
 done
-	movem.l (sp)+, d2-d7/a0-a5
-	tst.l d0
+	movem.l (sp)+, d2-d4/d6/a0-a1/a3-a5
 	rts
 	.bend  ; searchText
 
-; A6=State,D0=length,D1=text offset,D3=tag,D5=byte hash. D0/CCR=status,
-; D1=inserted ID. The backing bytes are already committed.
+equalComponent	.block
+	.include "../ascii_equal.i"
+	rts
+	.bend  ; equalComponent
+
+; A6=State,D1=committed text offset,D3/D5=key/hash from the miss.
+; D0/CCR=status,D1=inserted ID. addNode rechecks the bucket after growth.
 insertText	.block
-	movem.l d4-d6, -(sp)
+	movem.l d4/d6, -(sp)
 	move.l d3, d4
-	or.l d0, d4
-	eor.l d4, d5
-	eori.l #$9e3779b9, d5
 	move.l d1, d6
 	bsr.w addNode
-	movem.l (sp)+, d4-d6
+	movem.l (sp)+, d4/d6
 	rts
 	.bend  ; insertText
 
 ; A6=State,D0=parent,D1=component,D2=allow insertion,D3=prefix byte length.
 ; D0/CCR=status,D1=path or zero.
 pair	.block
-	movem.l d2-d7/a0-a3, -(sp)
+	movem.l d3-d6/a2-a3, -(sp)
 	move.l d0, d4
 	move.l d1, d6
 	move.l d4, d5
@@ -704,8 +661,7 @@ absent
 good
 	moveq #0, d0
 done
-	movem.l (sp)+, d2-d7/a0-a3
-	tst.l d0
+	movem.l (sp)+, d3-d6/a2-a3
 	rts
 	.bend  ; pair
 

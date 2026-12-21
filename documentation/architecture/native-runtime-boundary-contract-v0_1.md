@@ -396,29 +396,40 @@ record a reason. Consumers must check status, not infer success from a zero
 reason field. Record views own bounds/EOF policy and lexical storage owns its
 sticky semantic failure boundary.
 
-`symbols.lexical_store` owns copied lexical APIs, the canonical identity-to-offset
-bridge and sticky failure status. Each resident eight-byte bridge row holds a
-folded hash, bucket link and spelling offset; checked identity multiplication
-locates fixed-size semantic rows. Names have a 64 KiB disk-backed payload budget.
-Entries stay in the shared pager's RAM chunks until lexical release: 910 whole
-36-byte entries per 32 KiB chunk, at most 2,392,064 payload bytes at the 65,535-entry
-logical limit, plus directory metadata. This is a per-owner scaling bound, not a
-guarantee that simultaneous maximum scopes fit the process budget. Name retirement
-does not retire entries. `scope_layout.INDEX` is an independently owned numeric block
-index, not repurposed spelling storage. RAM-only compiler/library owners retain
-their existing route, and the final ordered execution stream remains contiguous.
+`symbols.lexical_store` owns copied lexical APIs, the canonical identity bridge
+and sticky failure status. Each resident eight-byte bridge row holds a path ID
+and a spelling ID. Checked identity multiplication locates fixed-size semantic
+rows. The bounded text budget is 64 KiB for ordinary scopes and 256 KiB for
+configuration. Adaptive retention can use up to 1 MiB of spare Fast RAM.
+Entries stay in the shared pager's RAM chunks until lexical release, even after
+name retirement. Each 32 KiB chunk holds 910 whole 36-byte entries. The logical
+limit of 65,535 entries permits up to 2,392,064 payload bytes per owner, plus
+directory metadata. Simultaneous scopes share the process budget.
+`scope_layout.INDEX` owns its numeric block index independently. RAM-only
+compiler and library owners retain their existing route, and the final ordered
+execution stream remains contiguous.
 
 ## ASCII spelling comparison
 
-The source frontend, output metadata, provider templates and stored interface
-reader include `assembler/ascii_equal.i` inside private routines. It compares
-equal-length byte spans and folds only ASCII letters. Both pointers advance
-through the last compared byte, so the frontend can check exact case backwards
-on a match. Callers own register preservation, length checks and visibility.
+The source frontend, output metadata, provider templates, stored interface
+reader and lexical path owner include `assembler/ascii_equal.i` inside private
+routines. It compares equal-length byte spans and folds only ASCII letters.
+Both pointers advance through the last compared byte, so the frontend can
+check exact case backwards on a match. Callers own register preservation,
+length checks and visibility.
+
 The stored reader validates and reads the full name before comparing. A bare
 query can match a longer name only at a dot boundary. Since the query contains
 no dot, a matching suffix must be the final component. All rows still
 participate in ambiguity detection.
+
+`symbols.name_paths` hashes each component as it scans the original span.
+On a potential match it compares that span with the leased text. Full source
+spellings use exact byte equality. The node key distinguishes these two
+operations and both use plain pager offsets. A miss supplies the key and hash
+for insertion. Insertion checks the current bucket after any growth. A short
+lease fails the request, and every acquired lease is released even on a
+collision or a short read.
 
 ## Lexical session source organization
 

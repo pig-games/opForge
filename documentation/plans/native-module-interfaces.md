@@ -175,12 +175,14 @@ ID refers to one contiguous copy of its original bytes. Identical source spellin
 share that span within a lexical session. Interned path nodes link a parent path
 with a case-insensitive component ID. A component can refer directly to bytes
 within a retained spelling. A speculative lookup retains only a missing
-component's bytes. Comparisons fold the representative when needed. Empty
-components preserve leading, repeated and trailing dots. The final path
-indexes one 16-bit lexical ordinal per namespace. An unqualified name starts from
-its owner's resolved path. Ancestor checks for ordinary leaf references reuse the
-component ID. The prepared records keep numeric binding IDs, and stored module
-imports keep dependency ordinals and provider-local entity IDs.
+component's bytes. The scanner folds ASCII letters for the hash and compares
+the original component spans directly on a potential match. Full source
+spellings remain byte-exact. Empty components preserve leading, repeated
+and trailing dots. The final path indexes one 16-bit lexical ordinal per
+namespace. An unqualified name starts from its owner's resolved path.
+Ancestor checks for ordinary leaf references reuse the component ID.
+The prepared records keep numeric binding IDs, and stored module imports
+keep dependency ordinals and provider-local entity IDs.
 
 Ordinary qualified import routing compares the first component with each alias
 leaf ID and checks registered module prefixes against ancestor path IDs. Route

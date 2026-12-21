@@ -170,6 +170,8 @@ append
 	lea Copy, a1
 	jsr store.copyName
 	beq.w finish
+	bsr.w componentChecks
+	bne.w finish
 	moveq #0, d7
 finish
 	lea State, a0
@@ -190,6 +192,73 @@ done
 	rts
 	.bend  ; run
 	.priv
+; Equal hashes still require a byte comparison. The raw names "aa" and
+; "b@" share a hash. "AA" has a distinct spelling but the first path.
+componentChecks	.block
+	lea Components, a0
+	lea Lower, a1
+	moveq #2, d0
+	jsr paths.remember
+	bne.w bad
+	move.l d1, d5
+	move.l d2, d4
+	moveq #2, d0
+	jsr paths.resolveRetained
+	bne.w bad
+	move.l d1, d6
+	beq.w bad
+	lea Collision, a1
+	moveq #2, d0
+	jsr paths.remember
+	bne.w bad
+	cmp.l d5, d1
+	beq.w bad
+	moveq #2, d0
+	jsr paths.resolveRetained
+	bne.w bad
+	cmp.l d6, d1
+	beq.w bad
+	lea Upper, a1
+	moveq #2, d0
+	jsr paths.remember
+	bne.w bad
+	cmp.l d5, d1
+	beq.w bad
+	moveq #2, d0
+	jsr paths.find
+	bne.w bad
+	cmp.l d6, d1
+	bne.w bad
+	; A short lease fails, but its pin must not prevent retirement of
+	; the first byte. Both spellings refer to the same component.
+	lea Components+paths.State.Text, a0
+	move.l d4, d1
+	addq.l #1, d1
+	move.l d1, d2
+	addq.l #1, d2
+	jsr pager.retire
+	bne.w bad
+	lea Components, a0
+	moveq #2, d0
+	jsr paths.find
+	beq.w bad
+	lea Components+paths.State.Text, a0
+	move.l d4, d1
+	move.l d1, d2
+	addq.l #1, d2
+	jsr pager.retire
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #PROBE_FAILED, d0
+done
+	lea Components, a0
+	jsr paths.release
+	tst.l d0
+	rts
+	.bend  ; componentChecks
+
 ; D6=next lexical index. D0/CCR=status; other registers kept.
 appendPattern	.block
 	movem.l d1-d3/a0-a1, -(sp)
@@ -274,8 +343,14 @@ done
 	rts
 	.bend  ; verify
 	.endsection
+	.section data, kind=data
+Lower	.byte "aa"
+Collision	.byte "b@"
+Upper	.byte "AA"
+	.endsection
 	.section bss, kind=bss
 	.align 4
+Components	.res byte, paths.STATE_BYTES
 State	.res byte, store.STATE_BYTES
 Entry	.res byte, records.ENTRY_BYTES
 Pattern	.res byte, records.NAME_BYTES

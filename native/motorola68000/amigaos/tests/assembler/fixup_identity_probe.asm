@@ -13,6 +13,8 @@
 	.use opforge.assembler.values.values as values
 	.use opforge.assembler.layout.hunk_references as references
 	.use opforge.assembler.prepare.operand_paths as paths
+	.use opforge.assembler.prepare.nested_operands as nested
+	.use opforge.assembler.prepare.products as products
 	.use opforge.assembler.modules.admission as admission
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.prepare.expression as expression
@@ -48,6 +50,9 @@ PATH_STRUCTURAL_STATUS = 32
 PATH_STRUCTURAL_OBSERVATION = 33
 PATH_VALUE = 34
 PATH_OWNER = 35
+PATH_STRUCTURAL_INPUT = 166
+PATH_STRUCTURAL_PROJECTION = 167
+PATH_STRUCTURAL_UNWRAP = 168
 FAIL_RELATIVE_FIELD = 44
 FAIL_RELATIVE_FIELD_STALE = 45
 IntervalCase	.struct
@@ -931,6 +936,11 @@ next
 	movea.l PathCase.Start(a3), a0
 	movea.l PathCase.End(a3), a1
 	movea.l PathCase.Projection(a3), a4
+	cmpa.l #PathUnwrapProjection, a4
+	bne.w evaluatePath
+	bsr.w structuralPathChecks
+	bne.w bad
+evaluatePath
 	jsr paths.evaluateGeometry
 	cmp.l PathCase.Status(a3), d0
 	beq.w statusReady
@@ -967,6 +977,50 @@ done
 	tst.l d0
 	rts
 	.bend  ; pathChecks
+
+; Separate fixture integrity and direct unwrap rejection from the path evaluator.
+; Run after the preceding scalar cases, while the same owner remains live.
+; A0/A1/A2/A3/A4 are the table's exact inputs; all are preserved. D0/CCR=status.
+structuralPathChecks	.block
+	movem.l d1/a0-a1, -(sp)
+	move.l ReturnCode, -(sp)
+	move.l #PATH_STRUCTURAL_INPUT, ReturnCode
+	cmpa.l #PathSectionProduct, a0
+	bne.w bad
+	cmpa.l #PathSectionProductEnd, a1
+	bne.w bad
+	cmpi.b #products.BINARY_TAG, (a0)
+	bne.w bad
+	move.l #PATH_STRUCTURAL_PROJECTION, ReturnCode
+	move.l #Package, d1
+	cmp.l package.Context.Package(a2), d1
+	bne.w bad
+	cmpi.b #package.PROJECTION_PATH, package.Projection.Kind(a4)
+	bne.w bad
+	cmpi.w #paths.STEP_BYTES*2, package.Projection.Class(a4)
+	bne.w bad
+	cmpi.l #PathUnwrapScale-Package, package.Projection.Literal(a4)
+	bne.w bad
+	cmpi.l #paths.UNWRAP_PAREN<<24, PathUnwrapScale
+	bne.w bad
+	cmpi.l #paths.SCALE_VALUE<<24, PathUnwrapScale+paths.STEP_BYTES
+	bne.w bad
+	move.l #PATH_STRUCTURAL_UNWRAP, ReturnCode
+	moveq #nested.RAW_PAREN_OPEN, d1
+	jsr nested.unwrap
+	cmpi.l #nested.STATUS_MALFORMED, d0
+	bne.w bad
+	move.l (sp)+, ReturnCode
+	moveq #0, d0
+	bra.w done
+bad
+	addq.l #4, sp
+	moveq #1, d0
+done
+	movem.l (sp)+, d1/a0-a1
+	tst.l d0
+	rts
+	.bend  ; structuralPathChecks
 
 ; Actual package path offsets and complete MOVE.W row execution are retained
 ; alongside the unchanged-source frontend and full-extension matrix checks.
@@ -1488,7 +1542,9 @@ ScalarOverWord	.byte 0,0,1,0
 
 DosName
 	.dos.libraryName
-OutputPath	.byte "Work:output.bin", 0
+; The parity runner uses CD Work:. Relative output also permits a caller-owned
+; working directory when this same probe executes on hardware.
+OutputPath	.byte "output.bin", 0
 	.endsection
 	.section bss, kind=bss
 	.priv

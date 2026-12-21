@@ -17,6 +17,7 @@
 	.use opforge.assembler.layout.state as pkgstate
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.symbols.scope_layout as layout
+	.use opforge.assembler.modules.bindings as modules
 	.use opforge.assembler.symbols.binding_records as records
 	.use opforge.assembler.language.template_index as index
 	.use opforge.assembler.language.named_arguments as named
@@ -698,6 +699,13 @@ noCallText
 	lea 4(a5), a2
 	clr.w State.CallLabelPresent(a6)
 	clr.l State.CallNameBytes(a6)
+	; Preprocessor-hidden body rows cannot open or close template definitions.
+	; In particular, an operand named .macro/.segment is still hidden text.
+	tst.w State.Open(a6)
+	beq.w visibleBody
+	btst #CAPTURE_BIT, d7
+	beq.w consumed
+visibleBody
 	; Packed indentation excludes both name-first headers and entry labels.
 	btst #0, source.RecordHeader.Flags(a5)
 	bne.w directiveName
@@ -774,7 +782,11 @@ qualifiedCall
 	beq.w ordinary
 	.MEMORY_TEMPLATE_WORK #4, #1
 	move.w 2(a2), d5
-	tst.w layout.State.TemplateOwner(a4)
+	; A foreign template may call a private helper in its defining module.
+	; Within this module the leaf alone cannot distinguish lexical shadows.
+	move.w layout.State.TemplateOwner(a4), d0
+	beq.w ordinaryLookup
+	cmp.w layout.MODULE_STATE+modules.State.Active(a4), d0
 	beq.w ordinaryLookup
 	tst.b 4(a2)
 	bne.w ordinaryLookup

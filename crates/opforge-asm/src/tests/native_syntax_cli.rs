@@ -292,6 +292,9 @@ fn syntax_cli_warm_fs_uae() {
         bytes,
     });
     let args = "Work:entry.asm --bin Work:out.bin --incremental-dir Work:cache --capture-dir Work:scratch --syntax";
+    // The four aliases omit the preset's literal optimization. Switching
+    // from the preset invalidates the object, repeating the aliases reuses it.
+    let aliases = "--syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L --syntax-alias WORD_FMUL=FMUL.S";
     let command = format!(
         r#"{args} mot >Work:cold.txt
 Echo $RC >Work:cold.rc
@@ -309,9 +312,13 @@ Work:build/opforge {args} mot --syntax-optimizations vasm-speed >Work:preset.txt
 Echo $RC >Work:preset.rc
 C:Copy Work:out.bin Work:preset.bin
 C:Delete Work:out.bin QUIET
-Work:build/opforge {args} mot --syntax-alias SHORT_BEQ=BEQ --syntax-alias SHORT_BCS=BCS --syntax-alias RESTORE_A=MOVEM.L --syntax-alias WORD_FMUL=FMUL.S >Work:equivalent.txt
-Echo $RC >Work:equivalent.rc
-C:Copy Work:out.bin Work:equivalent.bin
+Work:build/opforge {args} mot {aliases} >Work:aliases.txt
+Echo $RC >Work:aliases.rc
+C:Copy Work:out.bin Work:aliases.bin
+C:Delete Work:out.bin QUIET
+Work:build/opforge {args} mot {aliases} >Work:repeated.txt
+Echo $RC >Work:repeated.rc
+C:Copy Work:out.bin Work:repeated.bin
 C:Delete Work:out.bin QUIET
 Work:build/opforge {args} mot >Work:restored.txt
 Echo $RC >Work:restored.rc
@@ -342,8 +349,10 @@ C:Type Work:changed.txt"#
         ("Work/alias.bin", &bytes),
         ("Work/preset.rc", b"0\n"),
         ("Work/preset.bin", &bytes),
-        ("Work/equivalent.rc", b"0\n"),
-        ("Work/equivalent.bin", &bytes),
+        ("Work/aliases.rc", b"0\n"),
+        ("Work/aliases.bin", &bytes),
+        ("Work/repeated.rc", b"0\n"),
+        ("Work/repeated.bin", &bytes),
         ("Work/mix.rc", b"20\n"),
         ("Work/reverse.rc", b"20\n"),
         ("Work/duplicate.rc", b"20\n"),
@@ -385,7 +394,8 @@ C:Type Work:changed.txt"#
     assert_eq!(counters("Work/warm.txt"), (1, 0));
     assert_eq!(counters("Work/alias.txt"), (0, 1));
     assert_eq!(counters("Work/preset.txt"), (0, 1));
-    assert_eq!(counters("Work/equivalent.txt"), (1, 0));
+    assert_eq!(counters("Work/aliases.txt"), (0, 1));
+    assert_eq!(counters("Work/repeated.txt"), (1, 0));
     assert_eq!(counters("Work/restored.txt"), (0, 1));
     assert_eq!(counters("Work/changed.txt").0, 0);
     assert!(run.stdout.contains("row.asm"), "{}", run.stdout);

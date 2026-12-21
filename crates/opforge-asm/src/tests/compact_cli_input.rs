@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CLI-input checkpoint: live Rust file trees and fresh compact Shell proofs.
-//! Output qualification and source-selected initial CPUs are separate checkpoints.
+//! The CPU selection suite covers the broader preamble and package matrix.
 use super::*;
 use crate::native_package_build::{build_native_packages, EmbedSelection, NativePackageBuild};
 use clap::Parser;
@@ -145,6 +145,19 @@ const INPUT_CASES: &[InputCase] = &[
         include_roots: &[],
         module_roots: &[],
         command: "--cpu 68020 --bin Work:output.bin",
+        hunk: false,
+        binary_bytes: Some(&[0x45, 0x67]),
+        expected_path: "Work/output.bin",
+        omitted_filename: false,
+        output_name: None,
+    },
+    InputCase {
+        name: "omitted-input-source-target",
+        tree: CURRENT_TREE,
+        entry: ".",
+        include_roots: &[],
+        module_roots: &[],
+        command: "--bin Work:output.bin",
         hunk: false,
         binary_bytes: Some(&[0x45, 0x67]),
         expected_path: "Work/output.bin",
@@ -720,20 +733,19 @@ fn compact_cli_input_defaults_and_argument_integration() {
             20,
         );
     }
-    let current_files: Vec<_> = CURRENT_TREE
-        .iter()
-        .map(|(relative_path, bytes)| OpforgeNativeCliGuestFile {
-            relative_path,
-            bytes,
-        })
-        .collect();
+    // With no arguments a valid root .cpu selects the target. A bare .cpu
+    // must fail during preamble selection, before assembling the source.
+    let malformed = [OpforgeNativeCliGuestFile {
+        relative_path: "main.asm",
+        bytes: b".module main\n.cpu\n.endmodule\n",
+    }];
     run(
-        "missing-initial-target",
+        "malformed-initial-target",
         b"",
         "",
-        &current_files,
+        &malformed,
         OpforgeNativeCliProof::ExpectedFailureContaining(
-            "opforge: initial target requires --cpu or --runtime-package",
+            "opforge: cannot select initial target from root preamble",
         ),
         20,
     );

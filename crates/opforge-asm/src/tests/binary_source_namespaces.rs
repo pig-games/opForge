@@ -236,51 +236,69 @@ fn binary_namespaces_dotted_fs_uae() {
     }
 }
 
-// True marks valid Rust forms deliberately outside the native subset.
-const REJECTIONS: &[(&str, &str, bool)] = &[
-    ("separated_colon", " label : .byte 1", false),
-    ("indented_unknown", " label", false),
-    ("reserved_label", "nop\n.byte 1", true),
-    ("missing", ".namespace", false),
-    ("operand", ".namespace 4", false),
-    ("extra", ".namespace one,two", false),
-    ("block_close", ".namespace space\n.endblock", false),
-    ("namespace_close", "space .block\n.endn", false),
-    ("underflow", ".endnamespace", false),
-    ("unclosed", ".namespace space\n.byte 1", false),
+// An instruction spelling at column one can bind a value. The same
+// spelling in instruction position still emits the opcode.
+const MNEMONIC_LABELS: &[(&str, &[u8])] = &[
+    ("nop\n.byte 1", &[1]),
+    ("nop\n nop\n.word nop", &[0xea, 0x00, 0x10]),
+];
+
+#[test]
+fn binary_namespaces_mnemonic_labels_oracles() {
+    for &(body, expected) in MNEMONIC_LABELS {
+        assert_eq!(bytes(&namespace_source("m6502", body)), expected, "{body}");
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; bare and indented mnemonic positions"]
+fn binary_namespaces_mnemonic_labels_fs_uae() {
+    for &(body, _) in MNEMONIC_LABELS {
+        assert_binary_source(namespace_source("m6502", body), "m6502".into());
+    }
+}
+
+const REJECTIONS: &[(&str, &str)] = &[
+    ("separated_colon", " label : .byte 1"),
+    ("indented_unknown", " label"),
+    ("reserved_label", "nop\nnop\n.byte 1"),
+    ("missing", ".namespace"),
+    ("operand", ".namespace 4"),
+    ("extra", ".namespace one,two"),
+    ("block_close", ".namespace space\n.endblock"),
+    ("namespace_close", "space .block\n.endn"),
+    ("underflow", ".endnamespace"),
+    ("unclosed", ".namespace space\n.byte 1"),
     (
         "duplicate",
         ".namespace space\nvalue = 1\n.endn\n.namespace space\nvalue = 2\n.endn",
-        false,
     ),
     (
         "no_label",
         ".namespace space\n.byte 1\n.endn\n.word space",
-        false,
     ),
-    ("close_operands", ".namespace space\n.endn 1", false),
-    ("empty_component", ".namespace garden..plot\n.byte 1\n.endn", false),
-    ("trailing_dot", ".namespace garden.\n.byte 1\n.endn", false),
-    ("leading_dot", ".namespace .garden\n.byte 1\n.endn", false),
-    ("dotted_underflow", ".namespace garden.plot\n.endn\n.endn", false),
-    ("dotted_block_close", ".namespace garden.plot\n.bend", false),
-    ("dotted_unclosed", ".namespace garden.plot\n.byte 1", false),
-    ("dotted_no_label", ".namespace garden.plot\n.endn\n.word garden.plot", false),
+    ("close_operands", ".namespace space\n.endn 1"),
+    ("empty_component", ".namespace garden..plot\n.byte 1\n.endn"),
+    ("trailing_dot", ".namespace garden.\n.byte 1\n.endn"),
+    ("leading_dot", ".namespace .garden\n.byte 1\n.endn"),
+    ("dotted_underflow", ".namespace garden.plot\n.endn\n.endn"),
+    ("dotted_block_close", ".namespace garden.plot\n.bend"),
+    ("dotted_unclosed", ".namespace garden.plot\n.byte 1"),
+    ("dotted_no_label", ".namespace garden.plot\n.endn\n.word garden.plot"),
     (
         "dotted_duplicate",
         ".namespace garden.plot\nleaf = 7\n.endn\n.namespace garden\n.namespace plot\nleaf = 8\n.endn\n.endn",
-        false,
     ),
 ];
 
 #[test]
 fn binary_namespaces_rejection_oracles() {
-    for (name, body, expected) in REJECTIONS {
+    for (name, body) in REJECTIONS {
         let source = namespace_source("m6502", body);
         let result =
             assemble_source_entries_with_runtime_mode(&source.lines().collect::<Vec<_>>(), true);
         let accepted = matches!(result, Ok((_, ref diagnostics)) if diagnostics.is_empty());
-        assert_eq!(accepted, *expected, "{name}");
+        assert!(!accepted, "{name}");
     }
 }
 #[test]
@@ -302,6 +320,6 @@ fn binary_namespaces_mixed_fs_uae() {
 #[ignore = "requires OPFORGE_NAMESPACE_REJECTION and configured FS-UAE"]
 fn binary_namespaces_rejection_fs_uae() {
     let key = std::env::var("OPFORGE_NAMESPACE_REJECTION").unwrap();
-    let (_, body, _) = REJECTIONS.iter().find(|(name, _, _)| *name == key).unwrap();
+    let (_, body) = REJECTIONS.iter().find(|(name, _)| *name == key).unwrap();
     assert_native_rejection(&namespace_source("m6502", body), "m6502");
 }

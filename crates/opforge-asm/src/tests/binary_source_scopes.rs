@@ -86,6 +86,26 @@ fn binary_scopes_nested_fs_uae() {
     assert_binary_source(NESTED.into(), "m6502".into());
 }
 
+const ANONYMOUS: &[(&str, &[u8])] = &[
+    (".block\n.byte 1\n.endblock", &[1]),
+    (".block\nabc = 3\n.byte abc\n.endblock\n.byte 5", &[3, 5]),
+];
+
+#[test]
+fn binary_scopes_anonymous_oracles() {
+    for &(body, expected) in ANONYMOUS {
+        assert_eq!(bytes(&scope_source(body)), expected, "{body}");
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; anonymous block and local value"]
+fn binary_scopes_anonymous_fs_uae() {
+    for &(body, _) in ANONYMOUS {
+        assert_binary_source(scope_source(body), "m6502".into());
+    }
+}
+
 // True marks valid Rust constructs deliberately outside this native increment.
 const REJECTIONS: &[(&str, &str, bool)] = &[
     ("cross_cycle", "left .block\nvalue = right.value+1\n.endblock\nright .block\nvalue = left.value+1\n.endblock", false),
@@ -95,11 +115,11 @@ const REJECTIONS: &[(&str, &str, bool)] = &[
     ("sibling_leak", "left .block\nvalue = 1\n.endblock\nright .block\n.byte value\n.endblock", false),
     ("qualified_missing", "scope .block\nvalue = 1\n.endblock\n.byte absent.value", false),
     ("close_operands", "scope .block\n.endblock 1", false),
-    ("anonymous", ".block\n.byte 1\n.endblock", true),
+    ("anonymous", ".block\nabc = 3\n.byte abc\n.endblock\n.byte abc", false),
     ("dotted_block", "outer.inner .block\n.byte 1\n.endblock", true),
 ];
 
-fn rejection_source(body: &str) -> String {
+fn scope_source(body: &str) -> String {
     format!(".cpu m6502\n.org $1000\n{body}\n.end\n")
 }
 
@@ -108,7 +128,7 @@ fn binary_scopes_rejection_oracles() {
     let actual: Vec<_> = REJECTIONS
         .iter()
         .map(|(name, body, _)| {
-            let source = rejection_source(body);
+            let source = scope_source(body);
             let result = assemble_source_entries_with_runtime_mode(
                 &source.lines().collect::<Vec<_>>(),
                 true,
@@ -131,7 +151,7 @@ fn binary_scopes_rejection_oracles() {
 fn binary_scopes_rejection_fs_uae() {
     let key = std::env::var("OPFORGE_SCOPE_REJECTION").unwrap();
     let (_, body, _) = REJECTIONS.iter().find(|(name, _, _)| *name == key).unwrap();
-    assert_native_rejection(&rejection_source(body), "m6502");
+    assert_native_rejection(&scope_source(body), "m6502");
 }
 
 #[test]

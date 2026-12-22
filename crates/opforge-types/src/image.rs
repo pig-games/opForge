@@ -106,18 +106,15 @@ impl ImageStore {
             .ok_or_else(|| io::Error::other("ImageStore unavailable: no writable temp file"))?;
         let len = values.len().min(usize::MAX - self.entries);
         const BATCH: usize = 512;
-        let mut buf = [0; BATCH * ENTRY_SIZE];
+        let mut buf = [[0; ENTRY_SIZE]; BATCH];
         let mut addresses = addr..=u32::MAX;
         for chunk in values[..len].chunks(BATCH) {
-            let bytes = &mut buf[..chunk.len() * ENTRY_SIZE];
-            for ((record, &value), address) in bytes
-                .chunks_exact_mut(ENTRY_SIZE)
-                .zip(chunk)
-                .zip(&mut addresses)
-            {
+            let records = &mut buf[..chunk.len()];
+            for ((record, &value), address) in records.iter_mut().zip(chunk).zip(&mut addresses) {
                 record[..4].copy_from_slice(&address.to_be_bytes());
                 record[4] = value;
             }
+            let bytes = records.as_flattened();
             write_entries(file.as_file_mut(), bytes, &mut self.entries)?;
         }
         if len < values.len() {

@@ -297,90 +297,109 @@ fn compact_state_false_guard_policy_fs_uae() {
     );
 }
 
-fn actual_state_binding_source(root: &std::path::Path) -> String {
+fn actual_state_binding_source(root: &Path) -> String {
     let mut source = String::from(".module state_probe\n.cpu 68020\n.use opforge.assembler.layout.state as state\n.use opforge.packages.format as package\n.section code,kind=code\nentry .block\n");
-    for function in ["validate", "reset", "find", "apply", "check"] {
+    for function in [
+        "validate",
+        "reset",
+        "find",
+        "apply",
+        "check",
+        "read",
+        "mayChange",
+        "commitInstruction",
+    ] {
         source.push_str(&format!(" bsr.w state.{function}\n"));
     }
     for (record, fields) in [
         (
             "Header",
-            &[
-                "Keys",
-                "Directives",
-                "Guards",
-                "Reserved",
-                "Defaults",
-                "DirectiveRows",
-                "GuardRows",
-            ][..],
+            "Keys Directives Guards Actions Defaults DirectiveRows GuardRows ActionRows",
+        ),
+        ("Directive", "Head Shape Options Reserved Rows"),
+        (
+            "Option",
+            "Names Rules ScalarAtoms Reserved NameRows RuleRows",
         ),
         (
-            "Directive",
-            &["Head", "Key", "Arguments", "Reserved", "Rows"][..],
+            "Rule",
+            "Names Flags RequiredKey Writes Minimum Maximum RequiredValue Payload",
         ),
-        ("Argument", &["Kind", "Allowed", "Match", "Value"][..]),
-        ("Guard", &["Clauses", "Reserved", "Rows"][..]),
+        ("Write", "Key Source Value"),
+        ("Guard", "Clauses Reserved Rows"),
+        ("Clause", "Key Values Failure Reserved Rows"),
         (
-            "Clause",
-            &["Key", "Values", "Failure", "Reserved", "Rows"][..],
+            "Action",
+            "Head Opcode Length Offset Mask Key Value RequiredKey Reserved RequiredValue",
         ),
     ] {
-        for field in fields {
+        for field in fields.split_ascii_whitespace() {
             source.push_str(&format!(" move.w state.{record}.{field}(a0),d0\n"));
         }
     }
     source.push_str(" move.l #package.Header.StatePlan,d0\n move.l #package.Header.StatePlanBytes,d0\n rts\n.bend\n.endsection\n.output \"state-binding.hunk\",format=hunk,sections=code,bss\n.endmodule\n");
-    for name in ["packages/format.asm", "assembler/layout/state.asm"] {
-        source.push_str(
-            &std::fs::read_to_string(root.join("native/motorola68000/amigaos").join(name)).unwrap(),
-        );
+    // Resolve each module's includes in its own directory before copying the
+    // complete source to the Rust and AmigaOS single-file consumers.
+    let native = root.join("native/motorola68000/amigaos");
+    for name in [
+        "packages/format.asm",
+        "vm/prvm/abi.asm",
+        "assembler/layout/state.asm",
+    ] {
+        let lines =
+            expand_source_file(&native.join(name), &[], &[], 64).expect("expand state dependency");
+        source.push_str(&lines.join("\n"));
         source.push('\n');
     }
     source.push_str(".end\n");
     source
 }
 
+struct BindingDir(PathBuf);
+
+impl Drop for BindingDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn actual_state_binding_oracle(dir: &Path, source: &str) -> Vec<u8> {
+    let input = dir.join("entry.asm");
+    fs::write(&input, source).unwrap();
+    let cli = Cli::parse_from(["opForge", input.to_str().unwrap(), "--cpu", "68020"]);
+    let mut config = validate_cli(&cli).unwrap();
+    config.out_dir = Some(dir.to_path_buf());
+    run_with_validated_cli_with_context(&cli, &config)
+        .expect("fresh Rust oracle for actual state/package modules");
+    let oracle = fs::read(dir.join("state-binding.hunk")).unwrap();
+    let allocation = hunk::allocation(&oracle).expect("valid state/package Hunk");
+    assert_eq!(allocation.segments, 2);
+    assert!(allocation.code > 0 && allocation.bss > 0);
+    oracle
+}
+
+#[test]
+fn compact_actual_state_package_binding_rust_oracle() {
+    let dir = BindingDir(create_temp_dir("state-binding-oracle"));
+    actual_state_binding_oracle(&dir.0, &actual_state_binding_source(&workspace_root()));
+}
+
 #[test]
 #[ignore = "requires configured FS-UAE; actual BS54 state/package modules imported by a small Hunk consumer"]
 fn compact_actual_state_package_binding_probe_fs_uae() {
     use crate::fs_uae_smoke::{
-        run_prebuilt_compact_cli_case_from_env, OpforgeNativeCliGuestFile,
-        OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase, OpforgeNativeCliProof,
+        opforge_self_host_package_digest, run_prebuilt_compact_cli_case_from_env,
+        OpforgeNativeCliGuestFile, OpforgeNativeCliPackageMode, OpforgeNativeCliParityCase,
+        OpforgeNativeCliProof,
     };
-    use clap::Parser;
-    use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
     let root = workspace_root();
-    let dir = std::env::temp_dir().join(format!(
-        "opforge-state-binding-probe-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let _cleanup = Cleanup(dir.clone());
+    let dir = BindingDir(create_temp_dir("state-binding-probe"));
     let source = actual_state_binding_source(&root);
-    let input = dir.join("entry.asm");
-    std::fs::write(&input, &source).unwrap();
-    let cli = Cli::parse_from(["opForge", input.to_str().unwrap(), "--cpu", "68020"]);
-    let mut config = validate_cli(&cli).unwrap();
-    config.out_dir = Some(dir.clone());
-    run_with_validated_cli_with_context(&cli, &config)
-        .expect("fresh Rust oracle for actual state/package modules");
-    let oracle = std::fs::read(dir.join("state-binding.hunk")).unwrap();
-    assert!(!oracle.is_empty());
+    let oracle = actual_state_binding_oracle(&dir.0, &source);
     let registry = engine::build_default_asm_registry();
     let build = crate::native_package_build::build_native_packages(
         &registry,
-        &dir.join("native"),
+        &dir.0.join("native"),
         &root.join("native/motorola68000/amigaos/main.asm"),
         &crate::native_package_build::EmbedSelection::Targets(vec!["68020".into()]),
     )
@@ -391,7 +410,7 @@ fn compact_actual_state_package_binding_probe_fs_uae() {
         bytes: source.as_bytes(),
     }];
     let case = OpforgeNativeCliParityCase {
-        name: "actual-bs23-state-package-bindings",
+        name: "actual-state-package-bindings",
         cpu_override: "68020",
         extra_assembly_defines: &[],
         source_override: Some(source.as_bytes()),
@@ -413,9 +432,11 @@ fn compact_actual_state_package_binding_probe_fs_uae() {
     assert_eq!(runs[0].exit_code, Some(0));
     assert!(runs[0].success);
     eprintln!(
-        "ACTUAL_STATE_PACKAGE_BINDING_PROBE source_bytes={} oracle_bytes={} native_seconds={:?}",
+        "ACTUAL_STATE_PACKAGE_BINDING_PROBE source_bytes={} oracle_bytes={} native_seconds={:?} source_digest={} oracle_digest={}",
         source.len(),
         oracle.len(),
-        runs[0].start_to_done_host_seconds
+        runs[0].start_to_done_host_seconds,
+        opforge_self_host_package_digest(source.as_bytes()),
+        opforge_self_host_package_digest(&oracle)
     );
 }

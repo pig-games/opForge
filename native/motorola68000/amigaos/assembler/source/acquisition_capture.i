@@ -49,7 +49,7 @@ physical
 	movea.l a0, a1
 	lea State.Captures(a6), a0
 	jsr captures.tokenize
-	bne.w done
+	bne.w captureFailed
 	tst.l State.ExpandedLine(a6)
 	beq.w sourceFlags
 	bsr.w expandCapture
@@ -96,6 +96,11 @@ append
 	movea.l State.Current+Reader.Listing(a6), a0
 	move.l State.Current+Reader.ListingSlice(a6), d1
 	jsr listing.appendAcquired
+	bra.w done
+captureFailed
+	; The configuration frontend can retire before the root reports the error.
+	move.l frontend.Frame.LexerStatus(a1), State.Result+Result.LexerStatus(a6)
+	move.l frontend.Frame.LexerOffset(a1), State.Result+Result.LexerOffset(a6)
 	bra.w done
 invalidSelection
 	moveq #INVALID, d0

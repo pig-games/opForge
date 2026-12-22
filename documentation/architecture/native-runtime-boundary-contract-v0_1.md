@@ -278,7 +278,10 @@ its separate preserved `8611c5ab` reference; it does not claim complete parity.
   and path resolution. `readSelected` borrows an actual frontend; module selection
   lasts one logical read across static children. `CONFIGURE_RECORDS` indexes
   captures through the borrowed configuration frame; `BODY` captures for semantic
-  replay. Package FilePlan execution retains shared file-action validation.
+  replay. If physical tokenization fails, the acquisition result carries the
+  TKVM status and zero-based byte offset with the source location. The driver
+  can report the one-based column after the configuration frontend retires.
+  Package FilePlan execution retains shared file-action validation.
   Its immutable author-path buffer remains the input to relative path resolution;
   no acquisition observer packet is retained. After bounded origin-path
   publication, source notifications borrow the current reader's path; binary

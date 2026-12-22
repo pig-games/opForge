@@ -126,6 +126,8 @@ SCANNER_BYTES = Scanner.ListingIncludeSeen+2
 Result	.struct
 Status	.long ?
 SyntaxDiagnostic	.long ?  ; static header failure text, zero for other results
+LexerStatus	.long ?  ; physical TKVM failure, zero otherwise
+LexerOffset	.long ?  ; zero-based byte offset when LexerStatus is set
 Start	.long ?
 End	.long ?
 Owner	.long ?
@@ -283,6 +285,8 @@ readSelected	.block
 	movea.l a0, a6
 	movea.l a1, a4
 	movea.l a2, a5
+	clr.l State.Result+Result.LexerStatus(a6)
+	clr.l State.Result+Result.LexerOffset(a6)
 	tst.l State.Configured(a6)
 	beq.w invalidInput
 	tst.l State.Depth(a6)

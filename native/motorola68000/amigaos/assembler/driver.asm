@@ -1797,6 +1797,11 @@ orderFailureLocation	.block
 originReady
 	move.l d0, SourceOrdinal
 	move.l acquisition.Result.Line(a1), SourceLine
+	move.l acquisition.Result.LexerStatus(a1), d0
+	beq.w path
+	move.l d0, Front+frontend.Frame.LexerStatus
+	move.l acquisition.Result.LexerOffset(a1), Front+frontend.Frame.LexerOffset
+path
 	lea acquisition.Result.Path(a1), a0
 	lea SourcePath, a1
 	move.l #PATH_BYTES, d0

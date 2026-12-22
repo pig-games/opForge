@@ -482,6 +482,13 @@ name binder rather than implementing separate lookup rules. Independent module
 extraction would require an explicit state/ABI design; literal inclusion does
 not provide that isolation.
 
+A dotted namespace opener binds each component through `bindCanonicalOrigin`.
+The scope view holds a copy of the original spelling while the store grows.
+The first component uses `KIND_NAMESPACE`. The remaining components use
+`KIND_NAMESPACE_PART` so one `.endnamespace` restores the enclosing scope
+and its visibility. Both early and deferred lookup follow the same lexical
+parents as they would for nested declarations.
+
 Name composition distinguishes an oversized owner-qualified candidate from an
 invalid source spelling or storage failure. For source binding, the existing
 identity allocator can retain an unindexed bare occurrence with its original

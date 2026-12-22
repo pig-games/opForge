@@ -233,16 +233,19 @@ operand
 	bne.w bad
 	move.l a4, d0
 	sub.l a0, d0
-	cmpi.l #4, d0
+	cmpi.l #source.NAME_TOKEN_BYTES, d0
 	bne.w bad
-	cmpi.b #1, (a0)
+	cmpi.b #source.TOKEN_NAME_MAX, source.NameToken.Kind(a0)
 	bhi.w bad
-	tst.b 3(a0)
-	bne.w bad  ; dotted namespace declarations remain outside this increment
 	moveq #0, d3
-	move.w 1(a0), d3
+	move.w source.NameToken.Id(a0), d3
+	moveq #0, d1
+	move.b source.NameToken.Qualifier(a0), d1
+	cmpi.b #1, d1
+	bhi.w bad
 	bra.w label
 labelScope
+	move.w layout.State.FirstExplicit(a6), d1
 	tst.l d3
 	bpl.w label
 	cmpi.w #KIND_BLOCK, d2
@@ -262,31 +265,31 @@ labelScope
 	add.w layout.State.Base(a6), d3
 	bra.w enter
 label
+	; D1.W describes the scope spelling, independent of any address label.
 	tst.l d7
 	bmi.w noLabel
-	tst.w layout.State.FirstExplicit(a6)
-	bne.w bad
-	lea 4(a5), a0
-	cmpi.b #5, 4(a0)
+	lea source.RECORD_HEADER_BYTES(a5), a0
+	cmpi.b #source.TOKEN_LABEL_DECLARATION, source.NAME_TOKEN_BYTES(a0)
 	beq.w labelReady
+	move.l d1, -(sp)
 	bsr.w declare
+	movem.l (sp)+, d1
 	bne.w bad
 labelReady
 	move.b #8, (a5)
 	move.b #5, 8(a5)
-	bra.w enter
+	bra.w named
 noLabel
 	move.b #3, (a5)
+named
+	tst.w d1
+	beq.w enter
+	cmpi.w #KIND_NAMESPACE, d2
+	bne.w bad
+	bra.w openNamespacePath
 enter
-	move.l d3, d0
-	sub.w layout.State.Base(a6), d0
-	bcs.w bad
-	cmp.w layout.State.Count(a6), d0
-	bhs.w bad
-	move.l d0, d1
-	.VIEW_READ a6, d1, a3, ViewFrame.Entry3, a6, bad
-	bsr.w lookupOriginEntry
-	beq.w bad
+	bsr.w scopeEntry
+	bne.w bad
 	; Only opening a path owns its parent metadata. A later qualified value
 	; declaration must not change an existing namespace's lexical parent.
 	move.w layout.State.Current(a6), records.Entry.Owner(a3)
@@ -302,6 +305,7 @@ enter
 kindReady
 	move.w d1, records.Entry.ScopeKind(a3)
 	.VIEW_WRITE a6, a3, bad
+	move.l View.Index-View.Entry(a3), d0
 	addq.w #1, d0
 	move.w d0, layout.State.Current(a6)
 	moveq #0, d0
@@ -310,6 +314,67 @@ bad
 	moveq #1, d0
 	rts
 	.bend  ; openScope
+
+; D3=absolute scope ID, A6=state. D0/CCR=status, A3=checked entry.
+scopeEntry	.block
+	move.l d3, d0
+	sub.w layout.State.Base(a6), d0
+	bcs.w bad
+	cmp.w layout.State.Count(a6), d0
+	bhs.w bad
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	bsr.w lookupOriginEntry
+	beq.w bad
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; scopeEntry
+
+; D3=qualified source ID, A6=state. Same outputs as openScope.
+; Each component is relative to the preceding scope. Keep the original
+; spelling in this view while the ordinary binder grows the lexical store.
+openNamespacePath	.block
+	movem.l d2/d4/a1-a2/a4, -(sp)
+	bsr.w scopeEntry
+	bne.w bad
+	.VIEW_NAME a6, a3, a2, ViewFrame.Name1, a6, bad
+	movea.l a2, a4
+	adda.w records.Entry.Length(a3), a4
+	moveq #KIND_NAMESPACE, d4
+component
+	movea.l a2, a0
+scan
+	cmpa.l a4, a2
+	beq.w bindPart
+	cmpi.b #'.', (a2)
+	beq.w bindPart
+	addq.l #1, a2
+	bra.w scan
+bindPart
+	move.l a2, d0
+	sub.l a0, d0
+	beq.w bad
+	movea.l a6, a1
+	bsr.w bindCanonicalOrigin
+	bne.w bad
+	move.l d1, d3
+	move.l d4, d2
+	bsr.w openScope.enter
+	bne.w bad
+	cmpa.l a4, a2
+	beq.w done
+	moveq #KIND_NAMESPACE_PART, d4
+	addq.l #1, a2
+	bra.w component
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d2/d4/a1-a2/a4
+	tst.l d0
+	rts
+	.bend  ; openNamespacePath
 
 ; Same line/state inputs as openScope, D2=expected kind. D0/CCR=status;
 ; A0/A3 scratch. Kind lives in the otherwise unused entry word; no extra table.
@@ -321,13 +386,23 @@ closeScope	.block
 	bne.w bad
 	moveq #0, d0
 	move.w layout.State.Current(a6), d0
+checkKind
+	tst.w d0
 	beq.w bad
 	subq.w #1, d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
 	move.w records.Entry.ScopeKind(a3), d0
 	andi.w #records.SCOPE_KIND_MASK, d0
 	cmp.w d0, d2
+	beq.w close
+	; A dotted opener adds lexical parents, but only one visibility frame.
+	cmpi.w #KIND_NAMESPACE, d2
 	bne.w bad
+	cmpi.w #KIND_NAMESPACE_PART, d0
+	bne.w bad
+	move.w records.Entry.Owner(a3), d0
+	bra.w checkKind
+close
 	move.w records.Entry.ScopeKind(a3), d0
 	lsr.w #8, d0
 	move.l a0, -(sp)
@@ -347,8 +422,8 @@ bad
 ; D0/CCR=status. The final label-only record retains that role for layout.
 declareDeferredNamespaceLabel	.block
 	movem.l d2/a3, -(sp)
-	tst.b 3(a0)
-	bne.w bad
+	cmpi.b #1, source.NameToken.Qualifier(a0)
+	bhi.w bad
 	moveq #0, d2
 	move.w 1(a0), d2
 	sub.w layout.State.Base(a6), d2

@@ -60,6 +60,7 @@ KIND_BLOCK = 1
 KIND_NAMESPACE = 2
 KIND_TEMPLATE_ORIGIN = 4; unindexed spelling metadata, never an actual scope opener
 KIND_LOOKUP_ORIGIN = 5; bare occurrence whose owner-qualified spelling cannot fit
+KIND_NAMESPACE_PART = 6; shares its closing directive with the parent namespace
 LEXICAL_BLOCK_BIT = 7
 LEXICAL_BLOCK = 1<<LEXICAL_BLOCK_BIT; preparation-only: macro hygiene without a reachability unit
 INDENT_FLAG_BIT = source.FLAG_INDENT-1

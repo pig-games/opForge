@@ -405,7 +405,9 @@ LOCAL .const 3
 `.namespace` creates a named scope. Its name is specified as an operand or
 as a label. `.endnamespace` and its alias `.endn` close the scope.
 
-Examples:
+A dotted name opens a path relative to the enclosing scope. Each component
+participates in name lookup. One closing directive ends the whole path.
+For example, `.namespace outer.inner` reopens the two nested scopes below.
 
 ```
 ; Name as operand
@@ -414,6 +416,11 @@ Examples:
 VAL     .const 9
         .endn           ; or .endnamespace
         .endnamespace
+
+; Reopen the same path with a single directive
+        .namespace outer.inner
+        .byte VAL       ; emits 9
+        .endn
 
 ; Name via label
 utils   .namespace

@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 d8efefcf28b4c70618e553b07629975f1bded409e2c5edd31c5b76e1c1258a96
+@remark Markdown SHA-256 3def6ac6c8cd101ad04aa5fd6a7840e1ff416ef058268156b7b1578bb3ac766e
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -570,7 +570,9 @@ Examples:
 .namespace creates a named scope. Its name is specified as an operand or
 as a label. .endnamespace and its alias .endn close the scope.
 
-Examples:
+A dotted name opens a path relative to the enclosing scope. Each component
+participates in name lookup. One closing directive ends the whole path.
+For example, .namespace outer.inner reopens the two nested scopes below.
 
   ; Name as operand
           .namespace outer
@@ -578,6 +580,11 @@ Examples:
   VAL     .const 9
           .endn           ; or .endnamespace
           .endnamespace
+
+  ; Reopen the same path with a single directive
+          .namespace outer.inner
+          .byte VAL       ; emits 9
+          .endn
 
   ; Name via label
   utils   .namespace

@@ -3,6 +3,8 @@
 	.module opforge.tests.assembler.interfaces_probe
 	.cpu 68020
 	.use opforge.assembler.modules.interfaces as interfaces
+	.use opforge.assembler.prepare.frontend as frontend
+	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.modules.assembly_interface as interface
 	.use opforge.assembler.modules.image as image
 	.use opforge.assembler.modules.interface_store as reader
@@ -26,6 +28,29 @@ entry	.block
 	lea Attempt, a0
 	lea Session, a1
 	jsr interfaces.prepareAttempt
+	; Root handles index the consumer's lexical entries, starting at one.
+	lea Scratch+frontend.SCOPE_STATE, a0
+	moveq #1, d0
+	moveq #0, d1
+	jsr scopes.begin
+	bne.w bad
+	move.l #Scratch, Front+frontend.Frame.Scratch
+	lea Session, a0
+	lea Front, a1
+	lea Registry, a2
+	jsr interfaces.beginRoot
+	bne.w bad
+	lea Scratch+frontend.SCOPE_STATE, a0
+	lea ObjectName, a1
+	moveq #5, d0
+	jsr interfaces.declareModule
+	bne.w bad
+	lea ConsumerName, a1
+	moveq #8, d0
+	jsr interfaces.declareModule
+	bne.w bad
+	cmpi.l #2, d1
+	bne.w bad
 	; Root bindings retain exact local-to-stored identities. Repeating the same
 	; mapping is harmless; a conflicting stored identity must preserve it.
 	lea Session, a0
@@ -67,6 +92,8 @@ cleanup
 	jsr interfaces.releaseAttempt
 	lea Session, a0
 	jsr interfaces.releaseSession
+	lea Scratch+frontend.SCOPE_STATE, a0
+	jsr scopes.release
 	; Every Attempt pointer/length is cleared; no provider owns a reader twice.
 	lea Attempt, a0
 	moveq #interfaces.ATTEMPT_BYTES/4-1, d1
@@ -236,6 +263,8 @@ Result	.long $49465231, 0  ; IFR1 plus checked status
 	.align 4
 Attempt	.res byte, interfaces.ATTEMPT_BYTES
 Session	.res byte, interfaces.SESSION_BYTES
+Front	.res byte, frontend.FRAME_BYTES
+Scratch	.res byte, frontend.SCRATCH_BYTES
 DosBase	.res long, 1
 Build	.res byte, image.FRAME_BYTES
 InterfaceBuild	.res byte, interface.FRAME_BYTES

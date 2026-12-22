@@ -28,7 +28,8 @@ RECIPE_CAPTURE_BYTES = 268
 RECIPE_PAYLOAD_BYTES = 256
 PROBE_SCRATCH_CAPACITY = 14
 SCRATCH_CAPACITY = 1024
-SECOND_TOKEN_STATUS = runtime.TOKEN_RECORD_SIZE+2
+FIRST_TOKEN_STATUS = 2
+SECOND_TOKEN_STATUS = runtime.TOKEN_RECORD_SIZE+FIRST_TOKEN_STATUS
 INPUT_CAPACITY = 8192
 INPUT_BUFFER_BYTES = INPUT_CAPACITY + 1
 OUTPUT_CAPACITY = CASE_CAPACITY * 344
@@ -298,6 +299,10 @@ paddingReady
 	move.l #SCRATCH_CAPACITY, d2
 	btst #6, CaptureFlags
 	beq.w scratchReady
+	; Both statuses are captured even when the VM commits fewer than two
+	; records. Keep unused slots independent of the preceding sentinel checks.
+	clr.w FIRST_TOKEN_STATUS(a1)
+	clr.w SECOND_TOKEN_STATUS(a1)
 	moveq #PROBE_SCRATCH_CAPACITY, d2
 scratchReady
 	tst.l CaseStatus
@@ -378,7 +383,7 @@ captureStatus
 	cmpi.w #lexical.KIND_NUMBER, (a0)
 	bne.w captured
 	moveq #0, d0
-	move.w 2(a0), d0
+	move.w FIRST_TOKEN_STATUS(a0), d0
 	move.l d0, -12(a5)
 	cmpi.w #runtime.NUMBER_VALID, d0
 	bne.w captured
@@ -402,14 +407,14 @@ captured
 	move.l d3, (a5)+
 	lea Tokens, a0
 	moveq #0, d0
-	move.w 2(a0), d0
+	move.w FIRST_TOKEN_STATUS(a0), d0
 	move.l d0, (a5)+
 	moveq #0, d0
 	move.w SECOND_TOKEN_STATUS(a0), d0
 	move.l d0, (a5)+
 	clr.l (a5)+
 	clr.l (a5)+
-	cmpi.w #runtime.NUMBER_VALID, 2(a0)
+	cmpi.w #runtime.NUMBER_VALID, FIRST_TOKEN_STATUS(a0)
 	bne.w probeCaptured
 	move.l 12(a0), d0
 	add.l 16(a0), d0
@@ -433,7 +438,7 @@ clearRecipe
 	dbra d0, clearRecipe
 	lea Tokens, a0
 	moveq #0, d0
-	move.w 2(a0), d0
+	move.w FIRST_TOKEN_STATUS(a0), d0
 	move.l d0, (a1)
 	btst #15, d0
 	beq.w recipeCaptured

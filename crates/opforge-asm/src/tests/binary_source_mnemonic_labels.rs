@@ -146,12 +146,13 @@ fn compact_mnemonic_quoted_name_fs_uae() {
     assert_binary_source(QUOTED_CONTROL.into(), "m68020".into());
 }
 
+const WIRE_SOURCE: &str = ".cpu m68020\n rts\n.end\n";
+
 fn reject_wire(wire: &[u8]) {
-    let source = ".cpu m68020\n rts\n.end\n";
     let outcome = crate::fs_uae_smoke::run_binary_source_rejection_from_env(
         &workspace_root(),
         wire,
-        &[("input.asm", source.as_bytes())],
+        &[("input.asm", WIRE_SOURCE.as_bytes())],
         None,
     )
     .expect("fresh native rejection for invalid dictionary contract");
@@ -166,8 +167,26 @@ fn reject_wire(wire: &[u8]) {
 fn compact_mnemonic_unknown_dictionary_role_fs_uae() {
     let mut wire = wire();
     let reset = dictionary_offsets(&wire)["reset"];
-    // RESET never occurs in reject_wire's valid source; validate the whole dictionary.
-    for invalid_role in [0x40, 0x80] {
+    // RESET is unused. The package must validate its role even without a lookup.
+    // An operand callee may stand alone, but cannot share another role.
+    wire[reset + 5] = 0x80;
+    let expected = oracle(WIRE_SOURCE);
+    let outcome = crate::fs_uae_smoke::run_binary_source_harness_from_env(
+        &workspace_root(),
+        &wire,
+        &[("input.asm", WIRE_SOURCE.as_bytes())],
+        &expected,
+    )
+    .expect("exclusive operand callee role");
+    let FsUaeSmokeOutcome::Completed { runs } = outcome else {
+        panic!("real FS-UAE execution required");
+    };
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].success && runs[0].protocol_completed);
+    assert_eq!(runs[0].exit_code, Some(0));
+
+    // A named operand without its register bit is also invalid.
+    for invalid_role in [0x40, 0x81, 0x88, 0xc0] {
         wire[reset + 5] = invalid_role;
         reject_wire(&wire);
     }

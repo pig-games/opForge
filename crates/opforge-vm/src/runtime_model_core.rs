@@ -1726,27 +1726,36 @@ impl RuntimeModelCore {
         Ok(self.expr_parser_contract_for_resolved(&resolved).cloned())
     }
 
+    pub(crate) fn resolve_expr_settings(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+    ) -> Result<(u16, PortableExprBudgets), RuntimeBridgeError> {
+        let resolved = self.resolve_pipeline(cpu_id, dialect_override)?;
+        let Some(contract) = self.expr_contract_for_resolved(&resolved) else {
+            return Ok((EXPR_VM_OPCODE_VERSION_V1, PortableExprBudgets::default()));
+        };
+        let budgets = PortableExprBudgets {
+            max_program_bytes: contract.max_program_bytes as usize,
+            max_stack_depth: contract.max_stack_depth as usize,
+            max_symbol_refs: contract.max_symbol_refs as usize,
+            max_eval_steps: contract.max_eval_steps as usize,
+        };
+        Ok((contract.opcode_version, budgets))
+    }
+
     pub fn resolve_expr_budgets(
         &self,
         cpu_id: &str,
         dialect_override: Option<&str>,
     ) -> Result<PortableExprBudgets, RuntimeBridgeError> {
-        let resolved = self.resolve_pipeline(cpu_id, dialect_override)?;
-        let Some(contract) = self.expr_contract_for_resolved(&resolved) else {
-            return Ok(PortableExprBudgets::default());
-        };
-        if contract.opcode_version != EXPR_VM_OPCODE_VERSION_V1 {
+        let (version, budgets) = self.resolve_expr_settings(cpu_id, dialect_override)?;
+        if version != EXPR_VM_OPCODE_VERSION_V1 {
             return Err(RuntimeBridgeError::Resolve(format!(
-                "unsupported VM expression contract opcode version {}",
-                contract.opcode_version
+                "unsupported VM expression contract opcode version {version}"
             )));
         }
-        Ok(PortableExprBudgets {
-            max_program_bytes: contract.max_program_bytes as usize,
-            max_stack_depth: contract.max_stack_depth as usize,
-            max_symbol_refs: contract.max_symbol_refs as usize,
-            max_eval_steps: contract.max_eval_steps as usize,
-        })
+        Ok(budgets)
     }
 
     pub fn interned_id(&self, value_lower: &str) -> Option<u32> {

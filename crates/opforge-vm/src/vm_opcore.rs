@@ -937,26 +937,10 @@ pub fn evaluate_expression_for_assembler(
     expr: &Expr,
     ctx: &dyn AssemblerContext,
 ) -> Result<i64, String> {
-    let opcode_version = model
-        .resolve_expr_contract(cpu_id, dialect_override)
-        .map_err(|err| err.to_string())?
-        .as_ref()
-        .map(|entry| entry.opcode_version)
-        .unwrap_or(package::EXPR_VM_OPCODE_VERSION_V1);
-    if opcode_version != package::EXPR_VM_OPCODE_VERSION_V1 {
-        return Err(format!(
-            "unsupported EXPR opcode version {}",
-            opcode_version
-        ));
-    }
-    let program = compile_expression_program_for_direct_stage(expr, opcode_version)?;
+    let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
+    let program = compile_expression_program_for_direct_stage(expr, version)?;
     model
-        .evaluate_portable_expression_program_with_contract_for_assembler(
-            cpu_id,
-            dialect_override,
-            &program,
-            ctx,
-        )
+        .evaluate_portable_expression_program_for_assembler(&program, budgets, ctx)
         .map(|evaluation| evaluation.value)
         .map_err(|err| err.to_string())
 }
@@ -970,19 +954,13 @@ pub fn evaluate_expression_value_for_assembler(
     expr: &Expr,
     ctx: &dyn AssemblerContext,
 ) -> Result<AsmValue, String> {
-    let contract = model
-        .resolve_expr_contract(cpu_id, dialect_override)
+    let (version, budgets) = model
+        .resolve_expr_settings(cpu_id, dialect_override)
         .map_err(|err| err.to_string())?;
-    if contract
-        .as_ref()
-        .is_some_and(|entry| entry.opcode_version != package::EXPR_VM_OPCODE_VERSION_V1)
-    {
+    if version != package::EXPR_VM_OPCODE_VERSION_V1 {
         return Err("unsupported EXPR opcode version".into());
     }
     let program = compile_core_expr_to_portable_program_shape_preserving(expr)
-        .map_err(|err| err.to_string())?;
-    let budgets = model
-        .resolve_expr_budgets(cpu_id, dialect_override)
         .map_err(|err| err.to_string())?;
     // Pass-one compound declarations retain their shape while the assembler
     // supplies provisional forward-symbol values. Defined-symbol preparation
@@ -1109,26 +1087,10 @@ pub fn expression_has_unstable_symbols_for_assembler(
     expr: &Expr,
     ctx: &dyn AssemblerContext,
 ) -> Result<bool, String> {
-    let opcode_version = model
-        .resolve_expr_contract(cpu_id, dialect_override)
-        .map_err(|err| err.to_string())?
-        .as_ref()
-        .map(|entry| entry.opcode_version)
-        .unwrap_or(package::EXPR_VM_OPCODE_VERSION_V1);
-    if opcode_version != package::EXPR_VM_OPCODE_VERSION_V1 {
-        return Err(format!(
-            "unsupported EXPR opcode version {}",
-            opcode_version
-        ));
-    }
-    let program = compile_expression_program_for_direct_stage(expr, opcode_version)?;
+    let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
+    let program = compile_expression_program_for_direct_stage(expr, version)?;
     model
-        .portable_expression_has_unstable_symbols_with_contract_for_assembler(
-            cpu_id,
-            dialect_override,
-            &program,
-            ctx,
-        )
+        .portable_expression_has_unstable_symbols_for_assembler(&program, budgets, ctx)
         .map_err(|err| err.to_string())
 }
 
@@ -1550,29 +1512,32 @@ impl HierarchyExecutionModel {
         )
     }
 
+    fn scalar_expr_settings(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+    ) -> Result<(u16, PortableExprBudgets), String> {
+        let (version, budgets) = self
+            .resolve_expr_settings(cpu_id, dialect_override)
+            .map_err(|err| err.to_string())?;
+        if version != package::EXPR_VM_OPCODE_VERSION_V1 {
+            return Err(format!("unsupported EXPR opcode version {version}"));
+        }
+        Ok((version, budgets))
+    }
+
     fn resolve_expr_opcode_version_for_assembler(
         &self,
         cpu_id: &str,
         dialect_override: Option<&str>,
         end_span: Span,
     ) -> Result<u16, ParseError> {
-        let contract = self
-            .resolve_expr_contract(cpu_id, dialect_override)
-            .map_err(|err| ParseError {
-                message: err.to_string(),
+        self.scalar_expr_settings(cpu_id, dialect_override)
+            .map(|(version, _)| version)
+            .map_err(|message| ParseError {
+                message,
                 span: end_span,
-            })?;
-        let opcode_version = contract
-            .as_ref()
-            .map(|entry| entry.opcode_version)
-            .unwrap_or(package::EXPR_VM_OPCODE_VERSION_V1);
-        if opcode_version != package::EXPR_VM_OPCODE_VERSION_V1 {
-            return Err(ParseError {
-                message: format!("unsupported EXPR opcode version {}", opcode_version),
-                span: end_span,
-            });
-        }
-        Ok(opcode_version)
+            })
     }
 
     pub fn compile_expression_program_for_assembler(

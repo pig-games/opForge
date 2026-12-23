@@ -776,6 +776,14 @@ impl HierarchyExecutionModel {
             .resolve_expr_parser_contract(cpu_id, dialect_override)
     }
 
+    pub(crate) fn resolve_expr_settings(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+    ) -> Result<(u16, PortableExprBudgets), RuntimeBridgeError> {
+        self.core.resolve_expr_settings(cpu_id, dialect_override)
+    }
+
     pub fn resolve_expr_budgets(
         &self,
         cpu_id: &str,

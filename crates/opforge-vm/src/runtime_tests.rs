@@ -2294,6 +2294,43 @@ fn vm_opcore_expression_evaluation_stage_runs_with_contracts() {
 }
 
 #[test]
+fn assembler_expression_stages_observe_the_same_dialect_budget() {
+    let registry = mos6502_family_registry();
+    let mut chunks = build_hierarchy_chunks_from_registry(&registry).unwrap();
+    chunks.expr_contracts.clear();
+    let mut contract = expr_contract_for_test(ScopedOwner::Dialect("transparent".into()));
+    contract.max_program_bytes = 1;
+    let default_model = HierarchyExecutionModel::from_chunks(chunks.clone()).unwrap();
+    chunks.expr_contracts.push(contract);
+    let limited = HierarchyExecutionModel::from_chunks(chunks).unwrap();
+    let ctx = TestAssemblerContext::new();
+    let number = Expr::Number("42".into(), Span::default());
+    let dialect = Some("TRANSPARENT");
+
+    assert_eq!(
+        evaluate_expression_for_assembler(&default_model, "m6502", dialect, &number, &ctx),
+        Ok(42)
+    );
+    for error in [
+        evaluate_expression_for_assembler(&limited, "m6502", dialect, &number, &ctx).unwrap_err(),
+        crate::vm_opcore::evaluate_expression_value_for_assembler(
+            &limited, "m6502", dialect, &number, &ctx,
+        )
+        .unwrap_err(),
+        expression_has_unstable_symbols_for_assembler(
+            &limited,
+            "m6502",
+            dialect,
+            &Expr::Identifier("forward".into(), Span::default()),
+            &ctx,
+        )
+        .unwrap_err(),
+    ] {
+        assert!(error.contains("ope007"), "{error}");
+    }
+}
+
+#[test]
 fn vm_opcore_expression_unstable_scan_stage_runs_with_contracts() {
     let registry = mos6502_family_registry();
 

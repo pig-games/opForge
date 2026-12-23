@@ -431,6 +431,19 @@ selected .const "Toolbar"
         );
         assert_eq!(graph.lines.first().unwrap(), "; prefix");
         assert_eq!(graph.lines.last().unwrap(), ".end");
+        let origins = graph.source_map.origins();
+        assert_eq!(origins.len(), graph.lines.len());
+        for (text, line) in [
+            ("; prefix", 1),
+            (".module main", 2),
+            ("; between", 6),
+            (".end", 10),
+        ] {
+            let idx = graph.lines.iter().position(|row| row == text).unwrap();
+            assert_eq!(origins[idx].line, line);
+            assert_eq!(origins[idx].file.as_deref(), root.to_str());
+            assert!(!origins[idx].is_generated());
+        }
         let helper = graph
             .lines
             .iter()

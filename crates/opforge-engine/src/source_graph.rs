@@ -38,7 +38,7 @@ struct ModuleIndex {
     modules: HashMap<String, Vec<ModuleFileInfo>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct ModuleSource {
     module_id: String,
     path: PathBuf,
@@ -58,7 +58,7 @@ struct ModuleLoadContext<'a> {
     index: &'a ModuleIndex,
     loaded: &'a mut HashSet<String>,
     configurations: &'a mut HashMap<String, HashMap<String, AsmValue>>,
-    entry_modules: &'a HashMap<String, ModuleSource>,
+    entry_modules: HashMap<String, ModuleSource>,
     order: &'a mut Vec<(String, ModuleSource)>,
     stack: &'a mut Vec<String>,
     defines: &'a [String],
@@ -1119,8 +1119,10 @@ fn load_module_recursive(
     if ctx.loaded.contains(&canonical) {
         return Ok(());
     }
-    let source = if let Some(source) = ctx.entry_modules.get(&canonical) {
-        source.clone()
+    // A module is loaded once. Subsequent visits check the stack and configuration above.
+    let source = if let Some(mut source) = ctx.entry_modules.remove(&canonical) {
+        source.params.clone_from(&import.params);
+        source
     } else {
         let Some(infos) = ctx.index.modules.get(&canonical) else {
             let mut message = format!("unknown module: {module_id}");
@@ -1222,10 +1224,6 @@ fn load_module_recursive(
             first_line,
             params: import.params.clone(),
         }
-    };
-    let source = ModuleSource {
-        params: import.params.clone(),
-        ..source
     };
     ctx.stack.push(module_id.to_string());
     for dep in collect_configured_uses(&source)? {
@@ -1540,7 +1538,7 @@ pub(crate) fn load_module_graph_contextual(
         index: &index,
         loaded: &mut loaded,
         configurations: &mut configurations,
-        entry_modules: &entry_modules,
+        entry_modules,
         order: &mut order,
         stack: &mut stack,
         defines,
@@ -1557,7 +1555,8 @@ pub(crate) fn load_module_graph_contextual(
     // including branches whose conditions need configuration parameters. These
     // scheduling hints do not activate imports; configured evaluation still
     // selects dependencies and rejects only actual import cycles.
-    let entry_targets: HashSet<String> = entry_modules
+    let entry_targets: HashSet<String> = ctx
+        .entry_modules
         .values()
         .flat_map(|source| {
             scan_module_items(&source.lines, StaticConditionalEvalContext::default(), true)
@@ -1598,9 +1597,8 @@ pub(crate) fn load_module_graph_contextual(
 
     let mut module_exports: HashMap<String, AsmMacroExports> = HashMap::new();
     let mut module_template_seeds = HashMap::new();
-    let mut expanded_deps: Vec<(String, ModuleSource)> = Vec::new();
 
-    for (module_id, source) in &order {
+    for (module_id, source) in &mut order {
         let module_lines = &source.lines;
         let canonical = canonical_module_id(module_id);
         let mut use_directives: Vec<UseDirectiveSpec> =
@@ -1667,18 +1665,19 @@ pub(crate) fn load_module_graph_contextual(
         }
         exports.bind_private_templates(&canonical);
         module_exports.insert(canonical, exports);
-        expanded_deps.push((
-            module_id.clone(),
-            ModuleSource {
-                lines: expanded,
-                origins: expanded_origins,
-                ..source.clone()
-            },
-        ));
+        source.lines = expanded;
+        source.origins = expanded_origins;
     }
 
-    let mut combined = Vec::new();
-    let mut origins = Vec::new();
+    // An implicit module adds at most two generated rows around its source.
+    let capacity = prefix.len()
+        + suffix.len()
+        + order
+            .iter()
+            .map(|(_, source)| source.lines.len() + 2)
+            .sum::<usize>();
+    let mut combined = Vec::with_capacity(capacity);
+    let mut origins = Vec::with_capacity(capacity);
     for (idx, line) in prefix.into_iter().enumerate() {
         combined.push(line);
         origins.push(
@@ -1688,7 +1687,7 @@ pub(crate) fn load_module_graph_contextual(
                 .unwrap_or_else(|| fallback(idx)),
         );
     }
-    for (module_id, source) in expanded_deps {
+    for (module_id, source) in order {
         let file_name = stable_path_string(&source.path);
         // Give file-derived modules ordinary scope in the combined stream;
         // actual source lines keep their original physical origins.
@@ -1701,9 +1700,10 @@ pub(crate) fn load_module_graph_contextual(
             ));
         }
         let line_count = source.lines.len() as u32;
+        let mut source_origins = source.origins.into_iter();
         for (idx, line) in source.lines.into_iter().enumerate() {
             combined.push(line);
-            origins.push(source.origins.get(idx).cloned().unwrap_or_else(|| {
+            origins.push(source_origins.next().unwrap_or_else(|| {
                 SourceOrigin::new(Some(file_name.clone()), source.first_line + idx as u32)
             }));
         }

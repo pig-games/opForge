@@ -1992,3 +1992,74 @@ range limits, reserved displacements and every higher-priority alternative.
 Keep these rules in the existing package and encoding machinery. Any
 unproven selection, control change, placement change or unsupported
 dependency still needs the full replay. Preserve strict final emission.
+
+## Desktop Rust assembly on Apple silicon
+
+These 23 December 2026 measurements compare `bcd8318be4546fe4ab6bb5a0ba2b09cf78e62ac3`
+with `9bf4f2af289b25e4123310dab29c42d22680a49f` on an Apple M4 Max using
+Rust 1.100.1, the locked workspace release profile and fresh CLI processes.
+Both revisions ran with `--no-env`. Fixture creation, conversion, compilation
+and result checks were outside the timed interval. Assembly includes source
+loading, preprocessing and file output. Each workload had one
+excluded warmup per executable. Serial order rotated and reversed for
+8 measured rounds, with 5 for the self-build.
+
+Elapsed time is median ± median absolute deviation. The reduction is the
+median of the paired fractional reductions, with wins in parentheses.
+CPU is median child user plus system time. Memory is median peak process
+RSS in MiB on macOS. These figures describe this machine and input set.
+
+### Desktop with the bundled package
+
+| Input | Before ms | After ms | Paired reduction | Before CPU ms | After CPU ms | Before MiB | After MiB | vasm CPU ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| One NOP | 105.30 ± 0.74 | 69.04 ± 1.67 | +35.3% (8/8) | 93.30 | 54.07 | 41.09 | 36.11 | 1.74 |
+| 8,192 instructions | 297.88 ± 0.86 | 201.32 ± 0.80 | +32.6% (8/8) | 285.40 | 189.00 | 67.21 | 49.55 | 13.14 |
+| 65,536 lines | 1012.98 ± 4.44 | 668.88 ± 2.52 | +34.0% (8/8) | 998.92 | 655.61 | 333.20 | 151.18 | 40.38 |
+| Motorola | 1949.83 ± 8.93 | 1452.15 ± 1.61 | +25.4% (8/8) | 1938.98 | 1440.54 | 852.12 | 653.30 | 63.09 |
+| Converted | 582.69 ± 2.36 | 428.79 ± 0.68 | +26.5% (8/8) | 570.30 | 416.54 | 674.91 | 497.89 | 62.53 |
+| Self-build | 20956.45 ± 16.59 | 13702.12 ± 4.80 | +34.7% (5/5) | 20944.18 | 13690.91 | 804.38 | 544.12 | — |
+| 32 MiB raw binary | 517.79 ± 5.06 | 193.62 ± 5.16 | +63.2% (8/8) | 494.14 | 148.64 | 632.62 | 76.43 | 6.49 |
+| 64 MiB Hunk includes | 796.45 ± 1.26 | 269.70 ± 4.29 | +66.3% (8/8) | 775.70 | 203.73 | 1273.70 | 172.00 | — |
+
+Both game rows compare against vasm assembling the original Motorola input.
+The converted row excludes conversion. opForge produced the same
+147,704,096-byte file in both forms. The vasm comparison checks all 26
+loadable hunks and 1,732 relocations because the containers differ.
+The self-build assembles 421 native input files with the Rust assembler.
+It measures host assembly time only.
+
+### VM-only with the combined external package
+
+| Input | Before ms | After ms | Paired reduction | Before CPU ms | After CPU ms | Before MiB | After MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 8,192 instructions | 224.21 ± 1.11 | 160.40 ± 0.75 | +28.4% (8/8) | 212.52 | 147.96 | 60.45 | 37.60 |
+| 65,536 lines | 925.38 ± 2.00 | 617.67 ± 3.31 | +33.3% (8/8) | 911.87 | 603.88 | 317.27 | 140.62 |
+| Converted | 511.35 ± 0.84 | 385.92 ± 1.20 | +24.5% (8/8) | 499.84 | 370.98 | 667.48 | 493.13 |
+| Self-build | 20807.25 ± 83.84 | 13394.53 ± 12.38 | +35.7% (5/5) | 20795.44 | 13386.34 | 878.02 | 530.62 |
+| 32 MiB raw binary | 458.86 ± 12.92 | 152.44 ± 4.75 | +67.3% (8/8) | 430.91 | 111.65 | 614.88 | 60.52 |
+| 64 MiB Hunk includes | 728.89 ± 2.01 | 245.08 ± 7.32 | +66.8% (8/8) | 708.47 | 168.06 | 1256.08 | 156.81 |
+
+Both revisions consumed the same 533,724-byte package. This build already
+rejects the original Motorola game source at line 59 with `asm402`.
+The failure check compares the exit status and diagnostics separately.
+
+### What changed
+
+The [Desktop VM path guide](../opforge-assembler-vm-path-guide-v0_1.md)
+traces the relevant responsibilities. Package construction uses borrowed
+keys and one compact selector decoder. Expression settings are resolved
+once per operation. The relocation proof can avoid a whole-expression
+classification when no target is possible. Selector projections still
+evaluate operands in order, even when a later operand rejects a candidate.
+
+Immutable parse results, statement definitions and source locations can
+be shared. Line-local traces, loop values, address and pass state remain
+specific to the current execution. The flat image groups consecutive writes
+and scans records in blocks. Raw output applies them directly to its fill
+buffer. The Hunk emitter borrows initialized sections while the linker owns
+modified bytes. The public `HunkSegmentInput` and `HunkOutputInput` names
+are concrete aliases for the owned forms with the same fields.
+
+The package format, CPU rules, native 68020 sources and layout convergence
+checks are unchanged. These results make no performance claim for AmigaOS.

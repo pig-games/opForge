@@ -3,9 +3,10 @@
 # opForge Assembler VM Path Guide (v0.1 Draft)
 
 Status: first draft working guide  
-Last updated: 2026-09-12
+Last updated: 2026-12-24
 
 See also:
+- [Desktop measurements](performance/vm-efficiency.md#desktop-rust-assembly-on-apple-silicon)
 - [VM Boundary & Protocol Specification (v1)](vm-boundary-protocol-v1.md)
 - [libopforge Execution Modes and Lockstep Guide](libopforge-execution-modes-and-lockstep-guide.md)
 - [libopforge Developer Guide](libopforge-developer-guide.md)
@@ -76,41 +77,26 @@ comparisons for both byte orders. See the [boundary probe](performance/vm-effici
 
 ## 2. Short Version
 
-The current opForge assembler is not "a VM that does everything."
+The Rust host loads the sources, builds the module graph and expands
+macros. It owns layout passes, symbol state, diagnostics and output.
+The VM handles tokenization, parser programs, expression processing and
+package instruction selection and encoding for the active target.
 
-Instead, it is a Rust host that coordinates several narrower VM-backed stages:
-
-1. Rust loads and preprocesses source files.
-2. Rust builds the module graph and expands macros.
-3. Rust runs pass 1 and pass 2 over the expanded lines.
-4. For each line, the hot path goes through VM-backed tokenization, parser-envelope execution, VM-backed expression work, and VM-backed instruction selection/encoding when the active family requires it.
-5. Rust still owns the pass loop, symbol/image/listing state, and final artifact emission.
-
-That split is visible in the current implementation:
-
-- CLI entry builds the request in [`crates/opforge-cli-core/src/run.rs#L131-L191`](../crates/opforge-cli-core/src/run.rs#L131-L191).
-- Session preparation expands and loads sources in [`crates/opforge-engine/src/lib.rs#L1049-L1100`](../crates/opforge-engine/src/lib.rs#L1049-L1100).
-- Final execution runs pass 1, pass 2, and outputs in [`crates/opforge-engine/src/lib.rs#L1360-L1660`](../crates/opforge-engine/src/lib.rs#L1360-L1660).
-- The VM-backed line router lives in [`crates/opforge-engine/src/lib.rs#L140-L192`](../crates/opforge-engine/src/lib.rs#L140-L192).
+- [`run_one`](../crates/opforge-cli-core/src/run.rs) translates CLI options into an assembly request.
+- [`prepare_session`](../crates/opforge-engine/src/lib.rs) loads sources and prepares the session.
+- [`run_assembly_with_prepared`](../crates/opforge-engine/src/lib.rs) coordinates passes and outputs.
+- [`EngineRuntimeLineRouter`](../crates/opforge-engine/src/lib.rs) routes a line through the selected execution mode.
 
 ### 2.1 Current `opcore` VM coverage
-
-If you are specifically asking whether "`opcore` is VM-backed now," the most accurate answer is: partly, not fully.
 
 | Area | Current state | Notes |
 |---|---|---|
 | Expression requests | VM-backed path exists | Engine expression routing supports `ExecutionMode::Vm` and `Lockstep` for `opcore` expression requests: [`crates/opforge-engine/src/processing.rs#L62-L123`](../crates/opforge-engine/src/processing.rs#L62-L123) |
 | Expression parse/eval in assembler flow | VM-backed authoritative path exists | On the authoritative `EXVM v1` path, `.opcore` runtime helpers emit `PortableExprProgram` directly for covered forms and hand that tape to `EXPR v1`; the Rust `Expr` backend remains compatibility/debug output rather than the canonical seam. |
-| Module-item routing surface | VM-backed path exists | `route_module_item_line_with_model(...)` and `process_module_item_request_with_model(...)` can recognize module-item forms through the VM-backed line parser: [`crates/opforge-engine/src/processing.rs#L150-L174`](../crates/opforge-engine/src/processing.rs#L150-L174), [`crates/opforge-vm/src/vm_opcore.rs#L115-L152`](../crates/opforge-vm/src/vm_opcore.rs#L115-L152) |
-| Preprocessor | Not VM-backed | Still ordinary host preprocessing: [`crates/opforge-engine/src/lib.rs#L274-L318`](../crates/opforge-engine/src/lib.rs#L274-L318) |
-| Macro expansion | Not VM-backed | Still handled by `AsmMacroProcessor` during graph expansion: [`crates/opforge-engine/src/source_graph.rs#L577-L623`](../crates/opforge-engine/src/source_graph.rs#L577-L623) |
-| Module-graph bootstrap scan | Not VM-backed in current implementation | The source-graph scan still calls host `Parser::process_opcore_line_request(...)`: [`crates/opforge-engine/src/source_graph.rs#L246-L263`](../crates/opforge-engine/src/source_graph.rs#L246-L263) |
-
-So the current system should be read as:
-
-- not "all `opcore` is VM-backed,"
-- not "no `opcore` is VM-backed,"
-- but "selected `opcore` concerns already have VM-backed paths, while bootstrap and preprocessing concerns remain host-side."
+| Module-item routing surface | VM-backed path exists | `route_module_item_line_with_model(...)` and `process_module_item_request_with_model(...)` can recognize module-item forms through the VM-backed line parser: [`crates/opforge-engine/src/processing.rs#L150-L174`](../crates/opforge-engine/src/processing.rs#L150-L174), [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs) |
+| Preprocessor | Host | [`expand_source_file_with_context`](../crates/opforge-engine/src/lib.rs) expands the root and records dependencies. |
+| Macro expansion | Host and VM | [`AsmMacroProcessor`](../crates/opforge-asm/src/preprocess.rs) expands definitions. The [statement invocation VM](../crates/opforge-vm/src/statement_invocation_source.rs) handles package matching. |
+| Module discovery | Host | [`parse_graph_line`](../crates/opforge-engine/src/source_graph.rs) parses source during discovery. |
 
 ## 3. End-to-End Pipeline
 
@@ -142,91 +128,86 @@ flowchart TD
 
 ### 4.1 CLI or host request setup
 
-The common CLI path starts in `run_one`, which converts CLI configuration into an `Assembler::builder(...)` call and then invokes `assemble()`. See [`crates/opforge-cli-core/src/run.rs#L131-L191`](../crates/opforge-cli-core/src/run.rs#L131-L191).
+The common CLI path starts in `run_one`, which converts CLI configuration into an `Assembler::builder(...)` call and then invokes `assemble()`. See [`crates/opforge-cli-core/src/run.rs`](../crates/opforge-cli-core/src/run.rs).
 
 At this point the work is still purely host-side. No VM has run yet.
 
 ### 4.2 Source expansion and preprocessing
 
-The first real transformation is source expansion:
-
-- `expand_source_file_with_dependencies_with_provider(...)` builds a `Preprocessor`, installs include roots and defines, and expands the root file: [`crates/opforge-engine/src/lib.rs#L274-L318`](../crates/opforge-engine/src/lib.rs#L274-L318)
-- `prepare_assembly_session(...)` calls that expansion step before anything else: [`crates/opforge-engine/src/lib.rs#L1049-L1062`](../crates/opforge-engine/src/lib.rs#L1049-L1062)
-
-This stage is host-owned by design. The VM path does not currently replace the preprocessor.
+The [engine](../crates/opforge-engine/src/lib.rs) uses
+`expand_source_file_with_context` during session preparation. It applies the
+source profile, include roots and defines, and records the physical origins
+and dependencies of the expanded lines.
 
 ### 4.3 Module graph loading and module-item scanning
 
-After preprocessing the host resolves modules and `.use` dependencies with `load_module_graph_with_provider(...)`: [`crates/opforge-engine/src/source_graph.rs#L519-L667`](../crates/opforge-engine/src/source_graph.rs#L519-L667)
+The [graph loader](../crates/opforge-engine/src/source_graph.rs) starts
+from the prepared source. `load_module_graph_contextual` also handles
+dependencies discovered during assembly. A discovery pass can observe
+new imports from active macro invocations. Each retry starts with the
+original prepared source.
 
-The important split is:
+`scan_module_starts_from_processing` and `parse_graph_line` use the host
+parser during discovery. Potential imports affect scheduling. Only
+configured imports and active discoveries load dependencies.
+`visit_module_uses` tracks conditional activity and writes while scanning.
+The configured scan keeps the selected directives for macro visibility.
+`load_module_recursive` checks cycles and conflicting parameters even
+when a module was visited earlier. It orders each module once and keeps
+its physical source locations attached through expansion.
 
-- Rust owns graph traversal, recursion, ambiguity reporting, dependency tracking, and ordering.
-- The scan logic relies on parser-processed line ASTs to find `.module` and `.use` forms.
-- In the current implementation, that scan is still host-side `opcore` parsing via `Parser::process_opcore_line_request(...)`, not the pass-time VM hot path: [`crates/opforge-engine/src/source_graph.rs#L246-L263`](../crates/opforge-engine/src/source_graph.rs#L246-L263)
-
-Useful anchors:
-
-- active module-item scan: [`crates/opforge-engine/src/source_graph.rs#L246-L311`](../crates/opforge-engine/src/source_graph.rs#L246-L311)
-- recursive module load: [`crates/opforge-engine/src/source_graph.rs#L402-L485`](../crates/opforge-engine/src/source_graph.rs#L402-L485)
-- dependency expansion and macro injection: [`crates/opforge-engine/src/source_graph.rs#L574-L657`](../crates/opforge-engine/src/source_graph.rs#L574-L657)
-
-In other words, Rust decides which files belong in the build, but it uses parser-level understanding of lines to recognize module/import forms.
+Prepared and executing [source maps](../crates/opforge-types/src/source_map.rs)
+share the initial origin list. Appending lines during execution makes the
+list private to that execution and preserves earlier line numbers.
 
 ### 4.4 Macro expansion and combined source creation
 
-Still inside `load_module_graph_with_provider(...)`, Rust runs `AsmMacroProcessor` over dependency modules first and then the root module, injects visible exports, and produces one combined list of expanded lines plus a `SourceMap`: [`crates/opforge-engine/src/source_graph.rs#L577-L667`](../crates/opforge-engine/src/source_graph.rs#L577-L667)
+The [module loader](../crates/opforge-engine/src/source_graph.rs) expands
+modules in dependency order. The host tracks visibility, private bindings,
+source origins and expansion order. Some sources require expansion at the
+active invocation site.
 
-This is still host-owned work. The current VM path is not the macro engine.
+The [macro processor](../crates/opforge-core/src/macro_processor.rs) shares a
+completed statement definition across invocation and import views. The lookup
+name can be an alias or a qualified name. A change to the required syntax or
+private binding belongs to that copy. The [assembler hooks](../crates/opforge-asm/src/preprocess.rs)
+use the [statement VM](../crates/opforge-vm/src/statement_invocation_source.rs)
+to select an invocation before substitution.
 
 ### 4.5 Session preparation and runtime-model setup
 
-`prepare_assembly_session(...)` resolves the CPU/session config and returns prepared lines, source map, dependency files, and module macro metadata: [`crates/opforge-engine/src/lib.rs#L1049-L1100`](../crates/opforge-engine/src/lib.rs#L1049-L1100)
-
-When the actual assembly run begins, `run_assembly_with_prepared(...)`:
-
-- creates the assembler,
-- installs the runtime line router,
-- sets runtime package/model state,
-- runs pass 1,
-- plans outputs,
-- runs pass 2,
-- emits artifacts.
-
-See [`crates/opforge-engine/src/lib.rs#L1360-L1660`](../crates/opforge-engine/src/lib.rs#L1360-L1660).
+[`prepare_assembly_session`](../crates/opforge-engine/src/lib.rs) returns
+prepared lines, a source map, dependencies and module metadata.
+`run_assembly_with_prepared` creates the assembler and installs the runtime
+line router and package model. After layout it plans outputs, runs the
+second pass and emits the requested artifacts.
 
 ### 4.6 Pass 1 and pass 2 are host-owned
 
-The `asm::engine::Assembler` type owns pass orchestration:
-
-- pass 1: [`crates/opforge-asm/src/engine.rs#L164-L369`](../crates/opforge-asm/src/engine.rs#L164-L369)
-- pass 2: [`crates/opforge-asm/src/engine.rs#L371-L443`](../crates/opforge-asm/src/engine.rs#L371-L443)
-
-Those passes:
-
-- keep symbol and section state,
-- maintain image/layout state,
-- collect runtime processing traces,
-- aggregate lockstep/parity data,
-- detect structural errors like unterminated conditionals or modules.
-
-The host owns the loop. The VM helps decide what an individual line means and how a VM-authoritative instruction encodes, but the VM is not running the whole assembler session.
+The [assembler](../crates/opforge-asm/src/engine.rs) owns layout,
+stabilization and final emission. Each pass tracks symbol and section state,
+checks structural errors such as unclosed conditionals, and collects requested
+traces and lockstep reports. Reusing the syntax of a line still requires
+evaluating it in the current pass, scope and address context.
 
 ### 4.7 The line hot path
 
 In [line processing](../crates/opforge-asm/src/line.rs), `AsmLine::process`
-resets per-line state and calls `parse_runtime_line`. The cache key includes
-the source, line number, CPU, package, parser options, trace setting and route.
-A hit supplies the previous parse. On a miss the active execution model and
-router handle the line. When the engine installs
-[`EngineRuntimeLineRouter`](../crates/opforge-engine/src/lib.rs), it tokenizes
-with the VM model and routes the statement through the editor and processor.
+resets per-line state and calls `parse_runtime_line`. The runtime parse cache
+groups entries by CPU, package, parser options, trace setting and route.
+Within a group, both the line number and source text must match. A miss goes
+through the active execution model and router. With the
+[`EngineRuntimeLineRouter`](../crates/opforge-engine/src/lib.rs) installed,
+the VM model tokenizes the line and routes the statement through the editor
+and processor.
 
 [Repetition scans](../crates/opforge-asm/src/repetition.rs) reuse the regular
 route when available. A router without a cache key keeps the dedicated scan
 path even with caching disabled. A [prepared line](../crates/opforge-asm/src/prepared_line.rs)
-can also supply a parse directly through `process_cached_runtime_parse`.
-Only builds with the family instruction route reserve its operand cache.
+can supply the same immutable parse through `process_cached_runtime_parse`.
+Loop matches and family instruction routes allocate storage only when
+needed. Each execution
+retains its own diagnostic, processing trace and lockstep handling.
 
 All successful paths meet in `process_parsed_line`. It collects the trace
 and lockstep report, records the end span and token, then passes the AST to
@@ -235,38 +216,27 @@ before returning to the pass driver.
 
 ### 4.8 Tokenization
 
-The direct VM tokenization bridge is `tokenize_parser_tokens_with_model(...)`: [`crates/opforge-vm/src/vm_opasm_parse.rs#L68-L90`](../crates/opforge-vm/src/vm_opasm_parse.rs#L68-L90)
+[`tokenize_parser_tokens_with_model`](../crates/opforge-vm/src/vm_opasm_parse.rs)
+requests portable tokens, maps them back to core tokens and computes the
+end-of-line parser metadata.
 
-That function does three things:
+[`HierarchyExecutionModel::tokenize_portable_statement_for_assembler`](../crates/opforge-vm/src/execution_model/tokenizer_bridge.rs)
+connects the assembler to the tokenizer. Rust resolves the active hierarchy
+and token policy. [`RuntimeModelCore::tokenize_with_vm_core`](../crates/opforge-vm/src/runtime_model_core.rs)
+executes the tokenizer VM with budget checks.
 
-1. asks the execution model for portable tokens,
-2. maps portable tokens back into core token structures,
-3. computes end-of-line parser metadata.
+### 4.9 Statement parsing
 
-The actual runtime entrypoint is `HierarchyExecutionModel::tokenize_portable_statement_for_assembler(...)`: [`crates/opforge-vm/src/execution_model/tokenizer_bridge.rs#L45-L94`](../crates/opforge-vm/src/execution_model/tokenizer_bridge.rs#L45-L94)
+The [parser bridge](../crates/opforge-vm/src/vm_opasm_parse.rs) resolves
+the parser contract and program and checks the line budget.
+[`parse_line_with_parser_vm`](../crates/opforge-vm/src/execution_model/parser_vm.rs)
+checks the contract and program versions and dispatches to the
+[statement parser](../crates/opforge-vm/src/execution_model/statement_parser_vm.rs).
 
-The tokenizer VM executor itself lives in `RuntimeModelCore::tokenize_with_vm_core(...)`: [`crates/opforge-vm/src/runtime_model_core.rs#L593-L900`](../crates/opforge-vm/src/runtime_model_core.rs#L593-L900)
-
-What matters operationally:
-
-- Rust resolves the active hierarchy and token policy.
-- The tokenizer VM runs with strict budget checks.
-- An empty result for a non-empty line is treated as an error.
-
-### 4.9 Parser-envelope execution
-
-Once tokens exist, `parse_line_with_model_with_expr_handler(...)` validates the parser contract, resolves the parser VM program, enforces budget limits, and runs the parser VM: [`crates/opforge-vm/src/vm_opasm_parse.rs#L112-L169`](../crates/opforge-vm/src/vm_opasm_parse.rs#L112-L169)
-
-The parser VM executor is `parse_line_with_parser_vm(...)`: [`crates/opforge-vm/src/execution_model/parser_vm.rs#L17-L205`](../crates/opforge-vm/src/execution_model/parser_vm.rs#L17-L205)
-
-Its job is small but important:
-
-- it does not parse a whole grammar from scratch,
-- it executes a parser-envelope program,
-- each opcode tries one envelope shape such as dot-directive, star-org, assignment, or instruction,
-- the first successful envelope produces the line AST.
-
-The default family parser program is generated in [`crates/opforge-vm/src/builder.rs#L850-L868`](../crates/opforge-vm/src/builder.rs#L850-L868).
+The program can inspect tokens, branch, save and restore checkpoints,
+parse operand expressions and build the line AST. The interpreter checks
+its step budget as it runs. The [package builder](../crates/opforge-vm/src/builder.rs)
+supplies the default family parser program.
 
 ### 4.10 Expression parsing and evaluation
 
@@ -283,8 +253,8 @@ separate VM contracts:
 
 Key entrypoints:
 
-- parse an assembler expression token range into a portable program: [`crates/opforge-vm/src/vm_opcore.rs#L1478`](../crates/opforge-vm/src/vm_opcore.rs#L1478)
-- evaluate a portable expression program under the active family contract: [`crates/opforge-vm/src/vm_opcore.rs#L1595`](../crates/opforge-vm/src/vm_opcore.rs#L1595)
+- parse an assembler expression token range into a portable program: [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs)
+- evaluate a portable expression program under the active family contract: [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs)
 - compile scalar or shape-preserving `EXPR` programs: [`crates/opforge-core/src/expr_vm.rs#L493`](../crates/opforge-core/src/expr_vm.rs#L493), [`crates/opforge-core/src/expr_vm.rs#L511`](../crates/opforge-core/src/expr_vm.rs#L511)
 - evaluate scalar or shape-preserving `EXPR` programs: [`crates/opforge-core/src/expr_vm.rs#L529`](../crates/opforge-core/src/expr_vm.rs#L529), [`crates/opforge-core/src/expr_vm.rs#L541`](../crates/opforge-core/src/expr_vm.rs#L541)
 
@@ -375,36 +345,48 @@ semantics for scoped repetition values; those remain defined by shared
 
 ### 4.11 Instruction candidate selection and byte emission
 
-Instruction encoding splits into two parts:
+The [assembler](../crates/opforge-asm/src/asmline_instruction.rs) enters
+`process_instruction_ast` after shared directive handling. The package route
+can encode before family callbacks. The [encoding bridge](../crates/opforge-vm/src/execution_model/encoding_bridge.rs)
+supports both resolved operands and expressions.
 
-1. convert operands or expressions into one or more VM encode candidates,
-2. run the selected encode program to produce bytes.
+For package selection, the [selector bridge](../crates/opforge-vm/src/execution_model/selector_bridge.rs)
+uses the resolved owner order, mnemonic and shape. The [selector implementation](../crates/opforge-vm/src/execution_model/selector_encoding.rs)
+evaluates operand plans in order. A candidate can evaluate an expression or
+request layout stabilization before a later step rejects it. A match, a
+rejection and a malformed plan have distinct outcomes. Indirect register
+projections validate each source before testing the requested operand,
+tuple position, qualifier and register class.
 
-Key entrypoints:
+The [runtime model](../crates/opforge-vm/src/runtime_model_core.rs) looks up
+the selected program and `execute_encoding_program` runs its bytecode.
 
-- encode from resolved operands: [`crates/opforge-vm/src/execution_model/encoding_bridge.rs#L4-L34`](../crates/opforge-vm/src/execution_model/encoding_bridge.rs#L4-L34)
-- encode from expressions: [`crates/opforge-vm/src/execution_model/encoding_bridge.rs#L36-L68`](../crates/opforge-vm/src/execution_model/encoding_bridge.rs#L36-L68)
-- resolve scoped encode programs and execute them: [`crates/opforge-vm/src/runtime_model_core.rs#L509-L541`](../crates/opforge-vm/src/runtime_model_core.rs#L509-L541)
-
-On the assembler side, the place where this becomes visible is `process_instruction_ast(...)`: [`crates/opforge-asm/src/asmline_instruction.rs#L12-L250`](../crates/opforge-asm/src/asmline_instruction.rs#L12-L250)
-
-The VM-first runtime-expression path is here:
-
-- authoritative/strict VM encode decisions: [`crates/opforge-asm/src/asmline_instruction.rs#L314-L459`](../crates/opforge-asm/src/asmline_instruction.rs#L314-L459)
-- VM encode from resolved operands: [`crates/opforge-asm/src/asmline_instruction.rs#L462-L520`](../crates/opforge-asm/src/asmline_instruction.rs#L462-L520)
-
-For Intel 8080 and Z80-family shapes, candidate generation uses helpers in [`crates/opforge-vm/src/execution_model/selector_bridge.rs`](../crates/opforge-vm/src/execution_model/selector_bridge.rs). For example, the 8080/Z80 candidate mapping starts in [`crates/opforge-vm/src/execution_model/selector_bridge.rs#L25-L70`](../crates/opforge-vm/src/execution_model/selector_bridge.rs#L25-L70).
+For relocation decisions the assembler first looks for a potential target.
+When a target is possible, the absolute-value proof still considers the
+whole expression, including section differences and typed values.
 
 ### 4.12 Final output emission
 
-After pass 2, Rust remains fully in charge of artifact generation:
+The [host engine](../crates/opforge-engine/src/lib.rs) owns destination
+selection, file creation and error reporting. The [output components](../crates/opforge-vm/src/output_components.rs)
+plan and encode artifacts. A binary include can lend immutable bytes from
+the [resource cache](../crates/opforge-asm/src/binary_resources.rs) to
+the current line. File acquisition, span checks and dependencies still follow
+source activity.
 
-- listing footer and image extraction: [`crates/opforge-engine/src/lib.rs#L1439-L1473`](../crates/opforge-engine/src/lib.rs#L1439-L1473)
-- Intel HEX output: [`crates/opforge-engine/src/lib.rs#L1487-L1529`](../crates/opforge-engine/src/lib.rs#L1487-L1529)
-- raw binary output: [`crates/opforge-engine/src/lib.rs#L1531-L1593`](../crates/opforge-engine/src/lib.rs#L1531-L1593)
-- linker/map/label/dependency outputs: [`crates/opforge-engine/src/lib.rs#L1595-L1660`](../crates/opforge-engine/src/lib.rs#L1595-L1660)
-
-The VM path produces meaning and bytes for a line. Rust owns the surrounding build product.
+The [flat image](../crates/opforge-types/src/image.rs) preserves the order
+of address and byte records. During pass two a fixed buffer groups adjacent
+writes and flushes before gaps or overlaps. Range queries scan complete
+records in blocks. For raw output, `binary_payload` starts with the fill
+byte and applies records directly to the destination buffer in write order.
+Later writes replace earlier bytes at overlapping addresses.
+When a listing is requested, the footer receives the entries and any Hunk
+addend adjustments. With listings disabled, the engine still checks the
+backing file before reporting source and subsequent output errors.
+[Hunk encoding](../crates/opforge-vm/src/output_hunk.rs) uses section
+addends and relocation records independently of the placed flat bytes.
+The emitter borrows initialized bytes from each source section. The linker owns its patched bytes. The
+public Hunk input types continue to own their byte vectors.
 
 ## 5. How Rust Coordinates the Different VMs
 
@@ -416,7 +398,7 @@ Load paths:
 
 - load from registry: [`crates/opforge-vm/src/vm_core.rs#L27-L34`](../crates/opforge-vm/src/vm_core.rs#L27-L34)
 - load from package bytes: [`crates/opforge-vm/src/vm_core.rs#L36-L44`](../crates/opforge-vm/src/vm_core.rs#L36-L44)
-- build `RuntimeModelCore` from registry/package data: [`crates/opforge-vm/src/runtime_model_core.rs#L107-L339`](../crates/opforge-vm/src/runtime_model_core.rs#L107-L339)
+- build `RuntimeModelCore` from registry/package data: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
 
 This is where opForge turns registry/package data into runtime tables:
 
@@ -436,17 +418,20 @@ When Rust resolves runtime-owned data, it uses this lookup order:
 2. cpu
 3. family
 
-The implementation is explicit in `scoped_owner_lookup_order(...)` and `lookup_scoped(...)`: [`crates/opforge-vm/src/runtime_model_core.rs#L1274-L1299`](../crates/opforge-vm/src/runtime_model_core.rs#L1274-L1299)
-
-That precedence applies to token policies, tokenizer programs, parser contracts, parser programs, expression contracts, and encode programs.
+In the [runtime model](../crates/opforge-vm/src/runtime_model_core.rs),
+`scoped_owner_lookup_order` supplies precedence for token policies,
+tokenizer programs, parser contracts, parser programs, expression contracts
+and encode programs. Program names use ASCII lowercase keys. Lookup can
+borrow already normalized names. An entry with the wrong program kind must
+produce its own error before lookup can consider a lower-priority owner.
 
 ## 5.3 Contracts are enforced, not treated as hints
 
 Compatibility checks are hard checks, not soft preferences:
 
-- tokenizer VM compatibility: [`crates/opforge-vm/src/runtime_model_core.rs#L464-L507`](../crates/opforge-vm/src/runtime_model_core.rs#L464-L507)
-- parser contract compatibility: [`crates/opforge-vm/src/runtime_model_core.rs#L1062-L1161`](../crates/opforge-vm/src/runtime_model_core.rs#L1062-L1161)
-- expression parser contract compatibility: [`crates/opforge-vm/src/runtime_model_core.rs#L1163-L1202`](../crates/opforge-vm/src/runtime_model_core.rs#L1163-L1202)
+- tokenizer VM compatibility: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
+- parser contract compatibility: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
+- expression parser contract compatibility: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
 
 This is why the VM path feels coordinated rather than ad hoc: Rust is the traffic controller, but it refuses to drive with malformed runtime metadata.
 
@@ -457,7 +442,7 @@ This section is the compact reference for each VM or VM-like program format curr
 ### 6.1 Tokenizer VM (`TKVM`)
 
 Definition: [`crates/opforge-package/src/package.rs#L194-L245`](../crates/opforge-package/src/package.rs#L194-L245)  
-Executor: [`crates/opforge-vm/src/runtime_model_core.rs#L593-L900`](../crates/opforge-vm/src/runtime_model_core.rs#L593-L900)
+Executor: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
 
 | Opcode | Name | Meaning |
 |---|---|---|
@@ -525,7 +510,7 @@ The default parser VM program handles empty lines, assignments, `*=`/`.org`, dot
 ### 6.3 Expression Parser VM (`EXVM`)
 
 Definition: [`crates/opforge-package/src/package.rs#L297-L360`](../crates/opforge-package/src/package.rs#L297-L360)  
-Rollout and use in assembler path: [`crates/opforge-vm/src/vm_opcore.rs#L315-L525`](../crates/opforge-vm/src/vm_opcore.rs#L315-L525)
+Rollout and use in assembler path: [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs)
 
 | Opcode | Name | Meaning |
 |---|---|---|
@@ -620,9 +605,12 @@ placeholders. Scalar callers compile through the explicit `RequireScalar`
 boundary, while shape-preserving callers can evaluate directly to a structural
 result.
 
-The evaluator is budgeted by contract. The active family can cap program bytes,
-stack depth, symbol refs, and evaluation steps through
-`resolve_expr_budgets(...)`: [`crates/opforge-vm/src/runtime_model_core.rs#L1100`](../crates/opforge-vm/src/runtime_model_core.rs#L1100)
+The [runtime model](../crates/opforge-vm/src/runtime_model_core.rs)
+resolves the expression opcode version and budgets together in
+`resolve_expr_settings`. The [evaluator](../crates/opforge-vm/src/vm_opcore.rs)
+uses these settings for the current operation. Program bytes, stack depth,
+symbol references and evaluation steps remain bounded. The public
+`resolve_expr_budgets` method still checks the opcode version.
 
 For scoped repetitions, the assembler captures immutable typed iteration
 records and resolves qualified names at scope close. Shared `EXPR v1` evaluates
@@ -632,7 +620,7 @@ preserving section provenance.
 ### 6.5 Encode Bytecode VM
 
 Definition: [`crates/opforge-vm/src/bytecode.rs#L6-L56`](../crates/opforge-vm/src/bytecode.rs#L6-L56)  
-Used from candidate/program execution: [`crates/opforge-vm/src/runtime_model_core.rs#L509-L541`](../crates/opforge-vm/src/runtime_model_core.rs#L509-L541)
+Used from candidate/program execution: [`crates/opforge-vm/src/runtime_model_core.rs`](../crates/opforge-vm/src/runtime_model_core.rs)
 
 This is the simplest VM in the stack. It is not a parser or evaluator. It just assembles output bytes from an opcode template plus resolved operand byte slices.
 
@@ -644,7 +632,7 @@ This is the simplest VM in the stack. It is not a parser or evaluator. It just a
 
 This is the format used by helpers like:
 
-- generic compile helpers in [`crates/opforge-vm/src/builder.rs#L891-L912`](../crates/opforge-vm/src/builder.rs#L891-L912)
+- generic compile helpers in [`crates/opforge-vm/src/builder.rs`](../crates/opforge-vm/src/builder.rs)
 - Intel 8080/Z80 mode compilers in [`crates/opforge-vm/src/intel8080_vm.rs#L20-L64`](../crates/opforge-vm/src/intel8080_vm.rs#L20-L64)
 
 Conceptually, selector logic chooses a mode key, and this bytecode is the final "emit these opcode bytes and these operand bytes" template.
@@ -674,7 +662,7 @@ If you only remember one thing, remember this:
 That is why the codebase has both:
 
 - strong host orchestration files like `opforge-engine` and `opforge-asm`, and
-- narrow VM files for tokenization, parser envelopes, expression work, and encoding.
+- narrow VM files for tokenization, statement parsing, expression work, and encoding.
 
 The current design is a layered system:
 
@@ -684,17 +672,18 @@ The current design is a layered system:
 
 ## 8. Practical Reading Order
 
-If you want to continue tracing the implementation in source, this is a good order:
-
-1. [`crates/opforge-cli-core/src/run.rs#L131-L191`](../crates/opforge-cli-core/src/run.rs#L131-L191)
-2. [`crates/opforge-engine/src/lib.rs#L1049-L1100`](../crates/opforge-engine/src/lib.rs#L1049-L1100)
-3. [`crates/opforge-engine/src/source_graph.rs#L519-L667`](../crates/opforge-engine/src/source_graph.rs#L519-L667)
-4. [`crates/opforge-engine/src/lib.rs#L1360-L1451`](../crates/opforge-engine/src/lib.rs#L1360-L1451)
-5. [`crates/opforge-asm/src/line.rs#L1078-L1155`](../crates/opforge-asm/src/line.rs#L1078-L1155)
-6. [`crates/opforge-vm/src/vm_opasm_parse.rs#L112-L169`](../crates/opforge-vm/src/vm_opasm_parse.rs#L112-L169)
-7. [`crates/opforge-vm/src/execution_model/parser_vm.rs#L17-L205`](../crates/opforge-vm/src/execution_model/parser_vm.rs#L17-L205)
-8. [`crates/opforge-vm/src/vm_opcore.rs#L315-L569`](../crates/opforge-vm/src/vm_opcore.rs#L315-L569)
-9. [`crates/opforge-vm/src/execution_model/encoding_bridge.rs#L36-L68`](../crates/opforge-vm/src/execution_model/encoding_bridge.rs#L36-L68)
-10. [`crates/opforge-vm/src/runtime_model_core.rs#L509-L541`](../crates/opforge-vm/src/runtime_model_core.rs#L509-L541)
-
-That path follows the same order as a real assembly run.
+1. Submit an assembly request in [`run_one`](../crates/opforge-cli-core/src/run.rs).
+2. Prepare the session in [`prepare_session`](../crates/opforge-engine/src/lib.rs).
+3. Resolve dependencies in [`load_module_graph_contextual`](../crates/opforge-engine/src/source_graph.rs).
+4. Run the prepared session in [`run_assembly_with_prepared`](../crates/opforge-engine/src/lib.rs).
+5. Walk and stabilize layout in [`run_first_pass`](../crates/opforge-asm/src/engine.rs).
+6. Look up or parse a source line in [`parse_runtime_line`](../crates/opforge-asm/src/line.rs).
+7. Tokenize a statement in [`tokenize_parser_tokens_with_model`](../crates/opforge-vm/src/vm_opasm_parse.rs).
+8. Run the parser program in [`parse_line_with_parser_vm`](../crates/opforge-vm/src/execution_model/parser_vm.rs).
+9. Evaluate an expression in [`evaluate_expression_for_assembler`](../crates/opforge-vm/src/vm_opcore.rs).
+10. Route a source instruction in [`encode_source_instruction_from_exprs_with_effects`](../crates/opforge-vm/src/execution_model/encoding_bridge.rs).
+11. Find applicable package candidates in [`select_candidates_from_package_shape`](../crates/opforge-vm/src/execution_model/selector_bridge.rs).
+12. Evaluate a selector in [`selector_to_candidate`](../crates/opforge-vm/src/execution_model/selector_encoding.rs).
+13. Run the selected encoding program in [`execute_encoding_program`](../crates/opforge-vm/src/runtime_model_core.rs).
+14. Build a raw binary in [`binary_payload`](../crates/opforge-types/src/image.rs).
+15. Build a Hunk executable in [`build_hunk_payload`](../crates/opforge-vm/src/output_hunk.rs).

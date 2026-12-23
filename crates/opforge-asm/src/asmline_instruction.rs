@@ -2174,10 +2174,9 @@ impl<'a> AsmLine<'a> {
     }
 
     fn instruction_expr_references_target(&self, expr: &Expr) -> bool {
-        if self.expr_is_absolute_constant_symbol_expr(expr) {
-            return false;
-        }
-        match expr {
+        // Only a possible target needs the whole expression's provenance.
+        // Two addresses can still cancel in a same-section difference.
+        let has_target = match expr {
             Expr::Dollar(_) => self.in_section(),
             Expr::Identifier(name, _) | Expr::Register(name, _) => {
                 self.symbol_is_target_reference(name)
@@ -2208,7 +2207,8 @@ impl<'a> AsmLine<'a> {
                         .is_some_and(|step| self.instruction_expr_references_target(step))
             }
             _ => false,
-        }
+        };
+        has_target && !self.expr_is_absolute_constant_symbol_expr(expr)
     }
 
     #[cfg(not(feature = "vm-runtime-only"))]
@@ -2714,6 +2714,43 @@ mod tests {
             col_start: 1,
             col_end: 1,
         }
+    }
+
+    #[test]
+    fn instruction_targets_respect_scope_and_whole_expression_provenance() {
+        use crate::state::SymbolRelocation;
+        use types::symbol::{SymbolTableResult, SymbolVisibility};
+
+        let mut symbols = SymbolTable::new();
+        for name in ["first", "last", "other"] {
+            assert_eq!(
+                symbols.add(name, 0, false, SymbolVisibility::Public, None),
+                SymbolTableResult::Ok
+            );
+        }
+        let registry = ModuleRegistry::new();
+        let mut asm = AsmLine::new(&mut symbols, &registry);
+        asm.layout.current_section = Some("text".into());
+        for (name, section) in [("first", "text"), ("last", "text"), ("other", "data")] {
+            asm.layout
+                .symbol_relocations
+                .insert(name.into(), SymbolRelocation::Section(section.into()));
+        }
+
+        let first = Expr::Identifier("first".into(), span());
+        let delta = |name: &str| Expr::Binary {
+            op: BinaryOp::Subtract,
+            left: Box::new(Expr::Identifier(name.into(), span())),
+            right: Box::new(first.clone()),
+            span: span(),
+        };
+        assert!(asm.instruction_expr_references_target(&first));
+        assert!(!asm.instruction_expr_references_target(&delta("last")));
+        assert!(asm.instruction_expr_references_target(&delta("other")));
+        asm.push_loop_var("FIRST", 9);
+        assert!(!asm.instruction_expr_references_target(&first));
+        asm.pop_loop_var();
+        assert!(asm.instruction_expr_references_target(&first));
     }
 
     #[test]

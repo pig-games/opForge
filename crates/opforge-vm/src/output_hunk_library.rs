@@ -7,7 +7,7 @@ use crate::output_hunk::{
     append_relocation_groups, append_segment_body, group_relocations, hunk_kind_word,
     longword_count, padded_byte_len, push_be_u32, validate_translation_unit,
 };
-use crate::output_model::{HunkOutputInput, LinkerOutputFormat};
+use crate::output_model::{HunkOutputView, LinkerOutputFormat};
 
 fn invalid(message: &str) -> ArtifactBuildError {
     ArtifactBuildError::new(format!("format=hunklib {message}"), None::<String>)
@@ -48,7 +48,7 @@ fn intern(
 /// Indexed translation units. Definitions live only in HUNK_INDEX.
 /// RKRM DOS §11.7; the size word before index hunk type is also read by vlink.
 pub(crate) fn build_hunk_library_payload(
-    input: &HunkOutputInput,
+    input: &HunkOutputView<'_>,
     unit_name: &str,
     split: bool,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
@@ -174,15 +174,15 @@ pub(crate) fn build_hunk_library_payload(
 mod tests {
     use super::*;
     use crate::output_model::{
-        HunkMemoryType, HunkSegmentInput, LinkerOutputRelocationDisposition, SectionKind,
+        HunkMemoryType, HunkSegmentView, LinkerOutputRelocationDisposition, SectionKind,
     };
 
-    fn input() -> HunkOutputInput {
-        HunkOutputInput {
-            segments: vec![HunkSegmentInput {
+    fn input() -> HunkOutputView<'static> {
+        HunkOutputView {
+            segments: vec![HunkSegmentView {
                 name: "code".into(),
                 kind: SectionKind::Code,
-                initialized_bytes: vec![0x4e, 0x75],
+                initialized_bytes: vec![0x4e, 0x75].into(),
                 allocation_size_bytes: 2,
                 memory_type: HunkMemoryType::Chip,
                 fixups: vec![],

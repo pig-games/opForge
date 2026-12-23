@@ -3,12 +3,10 @@
 use super::{
     append_relocation_groups, append_segment_body, collect_hunk_output_input,
     group_section_relocations, longword_count, push_be_u32, validate_translation_unit,
-    ArtifactBuildError, HunkOutputInput, LinkerOutputDirective, LinkerOutputFormat, OutputView,
+    ArtifactBuildError, HunkOutputView, LinkerOutputDirective, LinkerOutputFormat, OutputView,
     HUNK_END, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
-use crate::output_model::{
-    HunkSegmentInput, OutputFixupKind, OutputFixupSource, OutputFixupTarget,
-};
+use crate::output_model::{HunkSegmentView, OutputFixupKind, OutputFixupSource, OutputFixupTarget};
 use package::EncodingEndian;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,7 +74,7 @@ struct References<'a> {
 /// Validate the entire field sequence together, including overlaps between
 /// different widths, external names and local section relocations.
 fn external_references<'a>(
-    segment: &'a HunkSegmentInput,
+    segment: &'a HunkSegmentView<'_>,
     definitions: &BTreeSet<&str>,
 ) -> Result<Vec<References<'a>>, ArtifactBuildError> {
     let mut fields: Vec<_> = segment.fixups.iter().collect();
@@ -150,12 +148,12 @@ fn external_references<'a>(
 }
 
 fn build_hunk_object_payload(
-    input: &HunkOutputInput,
+    input: &HunkOutputView<'_>,
     unit_name: &str,
     view: OutputView<'_>,
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     validate_translation_unit(input, unit_name, LinkerOutputFormat::HunkObject)?;
-    let absolute = |segment: &HunkSegmentInput| {
+    let absolute = |segment: &HunkSegmentView<'_>| {
         view.sections[&segment.name]
             .object_absolute_exports
             .as_deref()
@@ -259,6 +257,35 @@ mod tests {
                 libraries: &[],
             },
         )
+    }
+
+    #[test]
+    fn emitted_hunk_payload_is_independent_of_the_input_section() {
+        let output = LinkerOutputDirective {
+            path: "out.hunk".into(),
+            format_id: "hunk".into(),
+            options: Default::default(),
+            relocation_disposition: LinkerOutputRelocationDisposition::ProvenRelocationFree,
+        };
+        let code = SectionState {
+            bytes: vec![1, 2, 3, 4],
+            ..SectionState::default()
+        };
+        let name = IMPLICIT_HUNK_CODE_SECTION_NAME.to_owned();
+        let sections = HashMap::from([(name.clone(), code)]);
+        let input = collect_hunk_output_input(&output, &sections).unwrap();
+        assert!(std::ptr::eq(
+            input.segments[0].initialized_bytes.as_ref(),
+            sections[&name].bytes.as_slice(),
+        ));
+        let mut bytes = crate::output_hunk::build_hunk_payload(&input).unwrap();
+        assert_eq!(&bytes[32..36], &[1, 2, 3, 4]);
+        bytes[32] = 0xff;
+        assert_eq!(sections[&name].bytes, [1, 2, 3, 4]);
+        assert_eq!(
+            crate::output_hunk::build_hunk_payload(&input).unwrap()[32],
+            1
+        );
     }
 
     #[test]

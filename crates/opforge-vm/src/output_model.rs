@@ -510,22 +510,33 @@ impl OutputFixupRecord {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct HunkSegmentInput {
-    pub name: String,
-    pub kind: SectionKind,
-    pub initialized_bytes: Vec<u8>,
-    pub allocation_size_bytes: u32,
-    pub memory_type: HunkMemoryType,
-    pub fixups: Vec<OutputFixupRecord>,
-    pub source_lines: Option<HunkSourceLines>,
-    pub symbols: Option<BTreeMap<String, u32>>,
-}
+// Keep the concrete owned input types for callers. During emission the
+// assembler can lend its section bytes. Only linked segments need ownership.
+pub type HunkSegmentInput = hunk::HunkSegmentInput<Vec<u8>>;
+pub type HunkOutputInput = hunk::HunkOutputInput<Vec<u8>>;
+pub(crate) type HunkSegmentView<'a> = hunk::HunkSegmentInput<Cow<'a, [u8]>>;
+pub(crate) type HunkOutputView<'a> = hunk::HunkOutputInput<Cow<'a, [u8]>>;
 
-#[derive(Debug, Clone)]
-pub struct HunkOutputInput {
-    pub segments: Vec<HunkSegmentInput>,
-    pub relocation_disposition: LinkerOutputRelocationDisposition,
+mod hunk {
+    use super::*;
+
+    #[derive(Debug, Clone)]
+    pub struct HunkSegmentInput<Bytes> {
+        pub name: String,
+        pub kind: SectionKind,
+        pub initialized_bytes: Bytes,
+        pub allocation_size_bytes: u32,
+        pub memory_type: HunkMemoryType,
+        pub fixups: Vec<OutputFixupRecord>,
+        pub source_lines: Option<HunkSourceLines>,
+        pub symbols: Option<BTreeMap<String, u32>>,
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct HunkOutputInput<Bytes> {
+        pub segments: Vec<HunkSegmentInput<Bytes>>,
+        pub relocation_disposition: LinkerOutputRelocationDisposition,
+    }
 }
 
 pub const IMPLICIT_HUNK_CODE_SECTION_NAME: &str = "__opforge_implicit_code";
@@ -1043,5 +1054,36 @@ mod tests {
             .expect_err("bin path escape should be rejected");
 
         assert!(error.contains("escapes resolved output root"));
+    }
+}
+
+#[cfg(test)]
+mod hunk_input_tests {
+    use super::{HunkMemoryType, HunkOutputInput, HunkSegmentInput, SectionKind};
+
+    #[test]
+    fn owned_hunk_inputs_infer_empty_vectors_and_support_destructuring() {
+        let segment = HunkSegmentInput {
+            name: "test".into(),
+            kind: SectionKind::Code,
+            initialized_bytes: Vec::new(),
+            allocation_size_bytes: 0,
+            memory_type: HunkMemoryType::Any,
+            fixups: vec![],
+            source_lines: None,
+            symbols: None,
+        };
+        let mut output = HunkOutputInput {
+            segments: vec![],
+            relocation_disposition: Default::default(),
+        };
+        output.segments.push(segment);
+        let HunkOutputInput { mut segments, .. } = output;
+        let HunkSegmentInput {
+            mut initialized_bytes,
+            ..
+        } = segments.pop().unwrap();
+        initialized_bytes.push(7);
+        assert_eq!(initialized_bytes, [7]);
     }
 }

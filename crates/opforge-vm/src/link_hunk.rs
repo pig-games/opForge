@@ -8,7 +8,7 @@ use crate::input_hunk::{read_library, read_object, validate, HunkInputSection, H
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_hunk::build_hunk_payload;
 use crate::output_model::{
-    HunkOutputInput, HunkSegmentInput, LinkerOutputRelocationDisposition, OutputFixupRecord,
+    HunkOutputView, HunkSegmentView, LinkerOutputRelocationDisposition, OutputFixupRecord,
     OutputFixupSource, OutputFixupTarget,
 };
 
@@ -46,7 +46,7 @@ pub fn link_hunk_executable(
 }
 
 pub(crate) fn link_assembled_hunk(
-    input: &HunkOutputInput,
+    input: &HunkOutputView<'_>,
     libraries: &[(&str, &[u8])],
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     if input.relocation_disposition == LinkerOutputRelocationDisposition::Unknown {
@@ -232,10 +232,10 @@ impl<'a> HunkLink<'a> {
                     .into_iter()
                     .map(|(name, value)| (name.to_owned(), value))
                     .collect::<BTreeMap<_, _>>();
-                segments.push(HunkSegmentInput {
+                segments.push(HunkSegmentView {
                     name: id.clone(),
                     kind: section.kind,
-                    initialized_bytes: bytes,
+                    initialized_bytes: bytes.into(),
                     allocation_size_bytes: section.size,
                     memory_type: section.memory_type,
                     fixups,
@@ -244,7 +244,7 @@ impl<'a> HunkLink<'a> {
                 });
             }
         }
-        build_hunk_payload(&HunkOutputInput {
+        build_hunk_payload(&HunkOutputView {
             segments,
             relocation_disposition: LinkerOutputRelocationDisposition::RelocationRecordsPresent,
         })

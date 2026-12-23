@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::output_artifacts::ArtifactBuildError;
 use crate::output_components::OutputView;
 use crate::output_model::{
-    HunkDebugMode, HunkLibraryInput, HunkMemoryType, HunkOutputInput, HunkSegmentInput,
+    HunkDebugMode, HunkLibraryInput, HunkMemoryType, HunkOutputView, HunkSegmentView,
     HunkSourceLines, LinkerOutputDirective, LinkerOutputFormat, LinkerOutputRelocationDisposition,
     OutputFixupKind, OutputFixupRecord, SectionKind, SectionState, IMPLICIT_HUNK_CODE_SECTION_NAME,
 };
@@ -51,7 +51,7 @@ pub fn build_linked_hunk_output_payload(
 }
 
 fn link_hunk_output(
-    input: &HunkOutputInput,
+    input: &HunkOutputView<'_>,
     archives: &[HunkLibraryInput],
 ) -> Result<Vec<u8>, ArtifactBuildError> {
     let paths: Vec<_> = archives
@@ -160,10 +160,10 @@ pub(crate) fn validate_hunk_options(
     Ok(())
 }
 
-fn collect_hunk_output_input(
+fn collect_hunk_output_input<'a>(
     output: &LinkerOutputDirective,
-    sections: &HashMap<String, SectionState>,
-) -> Result<HunkOutputInput, ArtifactBuildError> {
+    sections: &'a HashMap<String, SectionState>,
+) -> Result<HunkOutputView<'a>, ArtifactBuildError> {
     let implicit_section_names;
     let section_names = if let Some(section_names) = output.option_text_list("sections") {
         section_names
@@ -211,10 +211,10 @@ fn collect_hunk_output_input(
             .hunk_debug
             .as_deref()
             .filter(|_| debug_mode.is_some());
-        segments.push(HunkSegmentInput {
+        segments.push(HunkSegmentView {
             name: section_name.clone(),
             kind: section.kind,
-            initialized_bytes: section.bytes.clone(),
+            initialized_bytes: std::borrow::Cow::Borrowed(&section.bytes),
             allocation_size_bytes,
             memory_type: section.hunk_memory_type,
             fixups: section.output_fixups.clone(),
@@ -231,7 +231,7 @@ fn collect_hunk_output_input(
         });
     }
 
-    Ok(HunkOutputInput {
+    Ok(HunkOutputView {
         segments,
         relocation_disposition: output.relocation_disposition,
     })
@@ -240,7 +240,7 @@ fn collect_hunk_output_input(
 /// Object files and indexed archives both carry relocatable units. Check
 /// their shared invariants before imposing any archive index limits.
 pub(crate) fn validate_translation_unit<'a>(
-    input: &'a HunkOutputInput,
+    input: &'a HunkOutputView<'_>,
     unit_name: &str,
     format: LinkerOutputFormat,
 ) -> Result<Option<&'a str>, ArtifactBuildError> {
@@ -295,7 +295,9 @@ pub(crate) fn validate_translation_unit<'a>(
     Ok(exports.first().copied())
 }
 
-pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, ArtifactBuildError> {
+pub(crate) fn build_hunk_payload(
+    input: &HunkOutputView<'_>,
+) -> Result<Vec<u8>, ArtifactBuildError> {
     match input.relocation_disposition {
         LinkerOutputRelocationDisposition::ProvenRelocationFree => {
             if input
@@ -382,7 +384,7 @@ pub(crate) fn build_hunk_payload(input: &HunkOutputInput) -> Result<Vec<u8>, Art
 
 pub(crate) fn append_segment_body(
     bytes: &mut Vec<u8>,
-    segment: &HunkSegmentInput,
+    segment: &HunkSegmentView<'_>,
     format: LinkerOutputFormat,
 ) -> Result<(), ArtifactBuildError> {
     push_be_u32(
@@ -476,16 +478,16 @@ fn append_padded_name(bytes: &mut Vec<u8>, name: &str, words: u32) {
 
 pub(crate) fn append_relocation_hunks(
     bytes: &mut Vec<u8>,
-    segment: &HunkSegmentInput,
-    all_segments: &[HunkSegmentInput],
+    segment: &HunkSegmentView<'_>,
+    all_segments: &[HunkSegmentView<'_>],
 ) -> Result<(), ArtifactBuildError> {
     let groups = group_relocations(segment, all_segments)?;
     append_relocation_groups(bytes, groups, &segment.name)
 }
 
 pub(crate) fn group_relocations(
-    segment: &HunkSegmentInput,
-    all_segments: &[HunkSegmentInput],
+    segment: &HunkSegmentView<'_>,
+    all_segments: &[HunkSegmentView<'_>],
 ) -> Result<BTreeMap<usize, Vec<u32>>, ArtifactBuildError> {
     group_section_relocations(segment, all_segments, &segment.fixups)
 }
@@ -493,8 +495,8 @@ pub(crate) fn group_relocations(
 /// Executables and archives must account for every fixup as a section
 /// relocation. A standalone unit can split external references into HUNK_EXT.
 fn group_section_relocations<'a>(
-    segment: &HunkSegmentInput,
-    all_segments: &[HunkSegmentInput],
+    segment: &HunkSegmentView<'_>,
+    all_segments: &[HunkSegmentView<'_>],
     fixups: impl IntoIterator<Item = &'a OutputFixupRecord>,
 ) -> Result<BTreeMap<usize, Vec<u32>>, ArtifactBuildError> {
     let mut groups = BTreeMap::<usize, Vec<u32>>::new();

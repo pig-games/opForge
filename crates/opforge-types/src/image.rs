@@ -4,7 +4,7 @@
 // Image store with hex/bin/S-record output helpers.
 
 use std::cell::Cell;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use tempfile::NamedTempFile;
 
 thread_local! {
@@ -126,7 +126,7 @@ impl ImageStore {
         Ok(())
     }
 
-    fn read_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
+    fn open_reader(&self) -> io::Result<std::fs::File> {
         if let Some(err) = &self.write_error {
             return Err(io::Error::new(err.kind(), err.to_string()));
         }
@@ -136,22 +136,13 @@ impl ImageStore {
             ));
         };
         backing_file.as_file().sync_all()?;
-        let mut reader = BufReader::new(backing_file.reopen()?);
+        backing_file.reopen()
+    }
+
+    fn read_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
+        let reader = self.open_reader()?;
         let mut entries = Vec::with_capacity(self.entries);
-        loop {
-            let mut buf = [0u8; ENTRY_SIZE];
-            match reader.read_exact(&mut buf) {
-                Ok(()) => {
-                    let addr = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
-                    entries.push(ImageStoreEntry {
-                        addr,
-                        value: buf[4],
-                    });
-                }
-                Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => break,
-                Err(err) => return Err(err),
-            }
-        }
+        visit_entries(reader, |entry| entries.push(entry))?;
         Ok(entries)
     }
 
@@ -359,18 +350,13 @@ impl ImageStore {
 
     /// Return the (min, max) address range of emitted bytes, or `None` if empty.
     pub fn output_range(&self) -> io::Result<Option<(u32, u32)>> {
-        let entries = self.read_entries()?;
-        let mut iter = entries.iter();
-        let Some(first) = iter.next() else {
-            return Ok(None);
-        };
-        let mut min = first.addr;
-        let mut max = first.addr;
-        for entry in iter {
+        let mut min = u32::MAX;
+        let mut max = 0;
+        visit_entries(self.open_reader()?, |entry| {
             min = min.min(entry.addr);
             max = max.max(entry.addr);
-        }
-        Ok(Some((min, max)))
+        })?;
+        Ok((min <= max).then_some((min, max)))
     }
 
     /// Return all stored `(address, byte)` pairs.
@@ -386,6 +372,31 @@ impl ImageStore {
 impl Default for ImageStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// A short read can split an entry. Carry the partial bytes into the next
+// read and keep only complete records at EOF, as with read_exact per entry.
+fn visit_entries(mut reader: impl Read, mut visit: impl FnMut(ImageStoreEntry)) -> io::Result<()> {
+    let mut buffer = [0; 2048 * ENTRY_SIZE];
+    let mut carried = 0;
+    loop {
+        let size = match reader.read(&mut buffer[carried..]) {
+            Ok(0) => return Ok(()),
+            Ok(n) => carried + n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let (records, tail) = buffer[..size].as_chunks::<ENTRY_SIZE>();
+        for &[a, b, c, d, value] in records {
+            visit(ImageStoreEntry {
+                addr: u32::from_be_bytes([a, b, c, d]),
+                value,
+            });
+        }
+        carried = tail.len();
+        buffer.copy_within(size - carried..size, 0);
     }
 }
 
@@ -619,6 +630,33 @@ mod tests {
     }
 
     #[test]
+    fn image_reads_keep_complete_records_across_blocks_and_ignore_a_partial_tail() {
+        use std::io::Write;
+        let mut image = ImageStore::new();
+        assert_eq!(image.output_range().unwrap(), None);
+        let values = (0..10003).map(|i| i as u8).collect::<Vec<_>>();
+        image.store_slice(50, &values);
+        image.store(0, 7);
+        image.store(50, 8);
+        image
+            .backing_file
+            .as_mut()
+            .unwrap()
+            .write_all(&[0xff; 4])
+            .unwrap();
+
+        let mut expected = (50..).zip(values).collect::<Vec<_>>();
+        expected.extend([(0, 7), (50, 8)]);
+        assert_eq!(image.entries().unwrap(), expected);
+        assert_eq!(image.output_range().unwrap(), Some((0, 10052)));
+        image.store_slice(u32::MAX, &[0, 0]);
+        assert_eq!(
+            image.output_range().unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
     fn output_range_supports_wide_addresses() {
         let mut image = ImageStore::new();
         image.store(0x010000, 0xaa);
@@ -709,6 +747,32 @@ mod tests {
             );
             assert_eq!(image.num_entries(), 0);
         });
+    }
+
+    #[test]
+    fn short_image_reads_preserve_split_entries_and_errors() {
+        struct ShortReads<'a>(&'a [u8], bool);
+        impl io::Read for ShortReads<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if self.0.is_empty() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                let len = buf.len().min(3);
+                self.0.read(&mut buf[..len])
+            }
+        }
+        let mut entries = Vec::new();
+        let data = [1, 2, 3, 4, 0xab, 0, 0, 0, 0, 0xcd, 8];
+        let error = super::visit_entries(ShortReads(&data, false), |entry| {
+            entries.push((entry.addr, entry.value));
+        })
+        .unwrap_err();
+        assert_eq!(entries, [(0x01020304, 0xab), (0, 0xcd)]);
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]

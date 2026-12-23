@@ -18,7 +18,7 @@ use crate::state::{PendingUnitReference, ReachableBlock, ReachableBlockRelayout}
 use asm::error::{AsmError, AsmErrorKind, Diagnostic, LineStatus, PassCounts, Severity};
 use asm::listing::{ListingLine, ListingWriter};
 use asm::output::{
-    HunkListingSections, LinkerOutputDirective, RegionState, RootMetadata, SectionKind,
+    HunkListingSections, LinkerOutputDirective, Pass2Image, RegionState, RootMetadata, SectionKind,
     SectionState,
 };
 use families::{
@@ -2936,7 +2936,7 @@ qualified_share={:.2}%",
             counts,
             diagnostics,
             listing,
-            image,
+            image: Pass2Image::new(image),
             pass1_loop_trace,
             pass2_loop_trace_cursor,
             module_timing_profile,
@@ -2966,7 +2966,7 @@ qualified_share={:.2}%",
         counts: &mut PassCounts,
         diagnostics: &mut Vec<Diagnostic>,
         listing: &mut ListingWriter<W>,
-        image: &mut ImageStore,
+        image: &mut Pass2Image<'_>,
         module_timing_profile: &mut ModuleTimingProfile,
         all_lines: &[String],
     ) -> std::io::Result<()> {
@@ -3198,7 +3198,7 @@ struct Pass2RepetitionTraversal<'a, W: Write> {
     counts: &'a mut PassCounts,
     diagnostics: &'a mut Vec<Diagnostic>,
     listing: &'a mut ListingWriter<W>,
-    image: &'a mut ImageStore,
+    image: Pass2Image<'a>,
     pass1_loop_trace: &'a [(u32, u32)],
     pass2_loop_trace_cursor: &'a mut usize,
     module_timing_profile: &'a mut ModuleTimingProfile,
@@ -3274,7 +3274,7 @@ impl<W: Write> RepetitionPass for Pass2RepetitionTraversal<'_, W> {
             self.counts,
             self.diagnostics,
             self.listing,
-            self.image,
+            &mut self.image,
             self.module_timing_profile,
             request.all_lines,
         )
@@ -3402,6 +3402,51 @@ mod tests {
                 cpu
             );
         }
+    }
+
+    #[test]
+    fn pass2_flat_image_preserves_gaps_repetitions_and_overlaps() {
+        let lines = [
+            ".org $100",
+            ".byte 1,2",
+            ".for 2",
+            ".byte 3",
+            ".endfor",
+            ".org $500",
+            ".byte 4",
+            ".org $101",
+            ".byte 5",
+            ".end",
+        ]
+        .map(String::from);
+        let mut assembler = Assembler::new();
+        assert_eq!(assembler.pass1(&lines).errors, 0);
+        let mut out = Vec::new();
+        let mut listing = ListingWriter::new(&mut out, true);
+        assert_eq!(assembler.pass2(&lines, &mut listing).unwrap().errors, 0);
+        assert_eq!(
+            assembler.image.entries().unwrap(),
+            [
+                (0x100, 1),
+                (0x101, 2),
+                (0x102, 3),
+                (0x103, 3),
+                (0x500, 4),
+                (0x101, 5)
+            ]
+        );
+    }
+
+    #[test]
+    fn pass2_flat_image_keeps_the_current_line_when_listing_fails() {
+        let lines = [".byte 1,2,3", ".byte 4"].map(String::from);
+        let mut assembler = Assembler::new();
+        assert_eq!(assembler.pass1(&lines).errors, 0);
+        let mut full: &mut [u8] = &mut [];
+        let mut listing = ListingWriter::new(&mut full, true);
+        let error = assembler.pass2(&lines, &mut listing).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+        assert_eq!(assembler.image.entries().unwrap(), [(0, 1), (1, 2), (2, 3)]);
     }
 
     #[test]

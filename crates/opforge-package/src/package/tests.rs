@@ -3803,6 +3803,42 @@ fn compact_form_chunk_is_versioned_lossless_size_triggered_and_fail_closed() {
 }
 
 #[test]
+fn compact_table_indices_preserve_wire_order_and_utf8_boundaries() {
+    let tables =
+        [("aê", "A", 9), ("aé", "a", 3), ("aê", "aé", 9)].map(|(mnemonic, mode_key, byte)| {
+            VmProgramDescriptor {
+                owner: ScopedOwner::Cpu("c".into()),
+                mnemonic: mnemonic.into(),
+                mode_key: mode_key.into(),
+                program: vec![byte],
+            }
+        });
+
+    // Strings are sorted by exact spelling. Only the leading ASCII 'a'
+    // is a complete shared prefix of the two multibyte names.
+    let mut expected = Vec::new();
+    write_u16(&mut expected, COMPACT_TABLE_CHUNK_VERSION_V1);
+    write_u16(&mut expected, 1);
+    encode_scoped_owner(&mut expected, "CTBL", &tables[0].owner).unwrap();
+    write_u16(&mut expected, 4);
+    for (prefix, suffix) in [(0, "A"), (0, "a"), (1, "é"), (1, "ê")] {
+        write_u16(&mut expected, prefix);
+        write_string(&mut expected, "CTBL", suffix).unwrap();
+    }
+    // Programs keep first-use order, including a non-adjacent repeat.
+    write_u16(&mut expected, 2);
+    for byte in [9, 3] {
+        write_u32(&mut expected, 1);
+        expected.push(byte);
+    }
+    write_u32(&mut expected, 3);
+    for field in [0, 3, 0, 0, 0, 2, 1, 1, 0, 3, 2, 0] {
+        write_u16(&mut expected, field);
+    }
+    assert_eq!(encode_compact_tabl_chunk(&tables).unwrap(), expected);
+}
+
+#[test]
 fn compact_table_chunk_is_versioned_lossless_size_triggered_and_fail_closed() {
     let tables = (0..2_500)
         .map(|index| VmProgramDescriptor {

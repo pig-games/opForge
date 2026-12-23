@@ -1258,20 +1258,59 @@ pub(super) fn decode_form_chunk(
     decode_scoped_schema_chunk(bytes)
 }
 
+fn compact_string_prefix(previous: &str, value: &str) -> usize {
+    let mut bytes = previous
+        .bytes()
+        .zip(value.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    while !value.is_char_boundary(bytes) || !previous.is_char_boundary(bytes) {
+        bytes -= 1;
+    }
+    bytes
+}
+
+// CFOR, CTBL and CMSE assign indices in lexical order regardless of
+// insertion order. Count limits are checked before writing owners so a
+// malformed input still reports the same error first.
+fn write_compact_strings<'a>(
+    out: &mut Vec<u8>,
+    chunk: &str,
+    strings: HashSet<&'a str>,
+    count: u16,
+) -> Result<HashMap<&'a str, u16>, OpcpuCodecError> {
+    debug_assert_eq!(strings.len(), usize::from(count));
+    let mut ordered: Vec<_> = strings.into_iter().collect();
+    ordered.sort_unstable();
+    let mut indices = HashMap::with_capacity(ordered.len());
+    write_u16(out, count);
+    let mut previous = "";
+    for (index, value) in (0..count).zip(ordered) {
+        let prefix = compact_string_prefix(previous, value);
+        write_u16(
+            out,
+            u16::try_from(prefix).map_err(|_| OpcpuCodecError::CountOutOfRange {
+                context: format!("{chunk} string prefix length exceeds u16"),
+            })?,
+        );
+        write_string(out, chunk, &value[prefix..])?;
+        indices.insert(value, index);
+        previous = value;
+    }
+    Ok(indices)
+}
+
 pub(super) fn encode_compact_form_chunk(
     forms: &[ScopedFormDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
     let mut owners = Vec::<ScopedOwner>::new();
-    let mut strings = Vec::<String>::new();
+    let mut strings = HashSet::new();
     for form in forms {
         if !owners.contains(&form.owner) {
             owners.push(form.owner.clone());
         }
-        if !strings.contains(&form.mnemonic) {
-            strings.push(form.mnemonic.clone());
-        }
+        strings.insert(form.mnemonic.as_str());
     }
-    strings.sort();
     let owner_count =
         u16::try_from(owners.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
             context: "CFOR owner count exceeds u16".to_string(),
@@ -1287,45 +1326,18 @@ pub(super) fn encode_compact_form_chunk(
     for owner in &owners {
         encode_scoped_owner(&mut out, "CFOR", owner)?;
     }
-    write_u16(&mut out, string_count);
-    let mut previous = "";
-    for value in &strings {
-        let mut prefix_len = previous
-            .as_bytes()
-            .iter()
-            .zip(value.as_bytes())
-            .take_while(|(left, right)| left == right)
-            .count();
-        while !value.is_char_boundary(prefix_len) || !previous.is_char_boundary(prefix_len) {
-            prefix_len -= 1;
-        }
-        write_u16(
-            &mut out,
-            u16::try_from(prefix_len).map_err(|_| OpcpuCodecError::CountOutOfRange {
-                context: "CFOR string prefix length exceeds u16".to_string(),
-            })?,
-        );
-        write_string(&mut out, "CFOR", &value[prefix_len..])?;
-        previous = value;
-    }
+    let strings = write_compact_strings(&mut out, "CFOR", strings, string_count)?;
     write_u32(&mut out, u32_count(forms.len(), "CFOR form count")?);
     for form in forms {
         let owner_index = owners
             .iter()
             .position(|owner| owner == &form.owner)
             .expect("CFOR owner table is built from forms");
-        let mnemonic_index = strings
-            .iter()
-            .position(|mnemonic| mnemonic == &form.mnemonic)
-            .expect("CFOR string table is built from forms");
         write_u16(
             &mut out,
             u16::try_from(owner_index).expect("CFOR owner index fits its u16 count"),
         );
-        write_u16(
-            &mut out,
-            u16::try_from(mnemonic_index).expect("CFOR string index fits its u16 count"),
-        );
+        write_u16(&mut out, strings[form.mnemonic.as_str()]);
     }
     Ok(out)
 }
@@ -1416,23 +1428,22 @@ pub(super) fn encode_compact_tabl_chunk(
     tables: &[VmProgramDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
     let mut owners = Vec::<ScopedOwner>::new();
-    let mut strings = Vec::<String>::new();
-    let mut programs = Vec::<Vec<u8>>::new();
+    let mut strings = HashSet::new();
+    let mut programs = Vec::new();
+    let mut program_indices = HashMap::new();
     for table in tables {
         if !owners.contains(&table.owner) {
             owners.push(table.owner.clone());
         }
-        if !strings.contains(&table.mnemonic) {
-            strings.push(table.mnemonic.clone());
-        }
-        if !strings.contains(&table.mode_key) {
-            strings.push(table.mode_key.clone());
-        }
-        if !programs.contains(&table.program) {
-            programs.push(table.program.clone());
-        }
+        strings.insert(table.mnemonic.as_str());
+        strings.insert(table.mode_key.as_str());
+        let program = table.program.as_slice();
+        program_indices.entry(program).or_insert_with(|| {
+            let index = programs.len();
+            programs.push(program);
+            index
+        });
     }
-    strings.sort();
     let owner_count =
         u16::try_from(owners.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
             context: "CTBL owner count exceeds u16".to_string(),
@@ -1452,27 +1463,7 @@ pub(super) fn encode_compact_tabl_chunk(
     for owner in &owners {
         encode_scoped_owner(&mut out, "CTBL", owner)?;
     }
-    write_u16(&mut out, string_count);
-    let mut previous = "";
-    for value in &strings {
-        let mut prefix_len = previous
-            .as_bytes()
-            .iter()
-            .zip(value.as_bytes())
-            .take_while(|(left, right)| left == right)
-            .count();
-        while !value.is_char_boundary(prefix_len) || !previous.is_char_boundary(prefix_len) {
-            prefix_len -= 1;
-        }
-        write_u16(
-            &mut out,
-            u16::try_from(prefix_len).map_err(|_| OpcpuCodecError::CountOutOfRange {
-                context: "CTBL string prefix length exceeds u16".to_string(),
-            })?,
-        );
-        write_string(&mut out, "CTBL", &value[prefix_len..])?;
-        previous = value;
-    }
+    let strings = write_compact_strings(&mut out, "CTBL", strings, string_count)?;
     write_u16(&mut out, program_count);
     for program in &programs {
         write_u32(
@@ -1487,24 +1478,17 @@ pub(super) fn encode_compact_tabl_chunk(
             .iter()
             .position(|owner| owner == &table.owner)
             .expect("CTBL owner table is built from table entries");
-        let mnemonic_index = strings
-            .iter()
-            .position(|value| value == &table.mnemonic)
-            .expect("CTBL string table includes every mnemonic");
-        let mode_key_index = strings
-            .iter()
-            .position(|value| value == &table.mode_key)
-            .expect("CTBL string table includes every mode key");
-        let program_index = programs
-            .iter()
-            .position(|program| program == &table.program)
-            .expect("CTBL program table includes every program");
-        for index in [owner_index, mnemonic_index, mode_key_index, program_index] {
-            write_u16(
-                &mut out,
-                u16::try_from(index).expect("CTBL index fits its u16 table count"),
-            );
-        }
+        let program_index = program_indices[table.program.as_slice()];
+        write_u16(
+            &mut out,
+            u16::try_from(owner_index).expect("CTBL owner index fits its u16 count"),
+        );
+        write_u16(&mut out, strings[table.mnemonic.as_str()]);
+        write_u16(&mut out, strings[table.mode_key.as_str()]);
+        write_u16(
+            &mut out,
+            u16::try_from(program_index).expect("CTBL program index fits its u16 count"),
+        );
     }
     Ok(out)
 }
@@ -2299,22 +2283,24 @@ fn compact_selector_plan(plan: &str) -> CompactSelectorPlan<'_> {
 fn compact_selector_input_strings<'a>(
     inputs: &'a str,
     split_inputs: bool,
-    strings: &mut Vec<&'a str>,
+    strings: &mut HashSet<&'a str>,
 ) {
     if split_inputs {
         strings.extend(inputs.split(','));
     } else {
-        strings.push(inputs);
+        strings.insert(inputs);
     }
 }
 
 fn compact_selector_plan_strings<'a>(
     plan: CompactSelectorPlan<'a>,
     split_inputs: bool,
-    strings: &mut Vec<&'a str>,
+    strings: &mut HashSet<&'a str>,
 ) {
     match plan {
-        CompactSelectorPlan::Raw(plan) => strings.push(plan),
+        CompactSelectorPlan::Raw(plan) => {
+            strings.insert(plan);
+        }
         CompactSelectorPlan::SemanticInputs {
             program,
             inputs,
@@ -2325,7 +2311,7 @@ fn compact_selector_plan_strings<'a>(
             inputs,
             diagnostic,
         } => {
-            strings.push(program);
+            strings.insert(program);
             compact_selector_input_strings(inputs, split_inputs, strings);
             strings.extend(diagnostic);
         }
@@ -2333,7 +2319,7 @@ fn compact_selector_plan_strings<'a>(
             program,
             diagnostic,
         } => {
-            strings.push(program);
+            strings.insert(program);
             strings.extend(diagnostic);
         }
         CompactSelectorPlan::SemanticSequence { steps, diagnostic } => {
@@ -2344,14 +2330,14 @@ fn compact_selector_plan_strings<'a>(
             strings.extend(diagnostic);
         }
         CompactSelectorPlan::SemanticReject { diagnostic, inputs } => {
-            strings.push(diagnostic);
+            strings.insert(diagnostic);
             compact_selector_input_strings(inputs, split_inputs, strings);
         }
         CompactSelectorPlan::StateRequired {
             requirement,
             nested,
         } => {
-            strings.push(requirement);
+            strings.insert(requirement);
             compact_selector_plan_strings(*nested, split_inputs, strings);
         }
     }
@@ -2474,7 +2460,7 @@ pub(super) fn encode_compact_msel_chunk(
             &|_| 0,
             COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7,
         )?;
-        let dictionary_bytes = 4 + plan.len() - selector_string_prefix(previous, plan);
+        let dictionary_bytes = 4 + plan.len() - compact_string_prefix(previous, plan);
         if encoded.len().saturating_sub(3) * count > dictionary_bytes {
             pooled.insert(plan);
         }
@@ -2494,18 +2480,6 @@ pub(super) fn encode_compact_msel_chunk(
         Ok(candidate) if candidate.len() < structured.len() => Ok(candidate),
         _ => Ok(structured),
     }
-}
-
-fn selector_string_prefix(previous: &str, value: &str) -> usize {
-    let mut bytes = previous
-        .bytes()
-        .zip(value.bytes())
-        .take_while(|(left, right)| left == right)
-        .count();
-    while !value.is_char_boundary(bytes) || !previous.is_char_boundary(bytes) {
-        bytes -= 1;
-    }
-    bytes
 }
 
 fn compact_msel_with_plan(
@@ -2529,10 +2503,7 @@ fn compact_msel_with_plan(
     };
     let split_inputs = compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7;
 
-    // The encoded dictionary is lexicographically ordered. Collect borrowed
-    // parts once and use that same order for lookup instead of scanning the
-    // entire dictionary for every selector field.
-    let mut strings = Vec::new();
+    let mut strings = HashSet::new();
     for selector in selectors {
         strings.extend([
             selector.mnemonic.as_str(),
@@ -2541,8 +2512,6 @@ fn compact_msel_with_plan(
         ]);
         compact_selector_plan_strings(plan(&selector.operand_plan), split_inputs, &mut strings);
     }
-    strings.sort_unstable();
-    strings.dedup();
     let string_count =
         u16::try_from(strings.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
             context: "CMSE string count exceeds u16".to_string(),
@@ -2554,19 +2523,7 @@ fn compact_msel_with_plan(
     for owner in &owners {
         encode_scoped_owner(&mut out, "CMSE", owner)?;
     }
-    write_u16(&mut out, string_count);
-    let mut previous = "";
-    for value in &strings {
-        let prefix_len = selector_string_prefix(previous, value);
-        write_u16(
-            &mut out,
-            u16::try_from(prefix_len).map_err(|_| OpcpuCodecError::CountOutOfRange {
-                context: "CMSE string prefix length exceeds u16".to_string(),
-            })?,
-        );
-        write_string(&mut out, "CMSE", &value[prefix_len..])?;
-        previous = value;
-    }
+    let strings = write_compact_strings(&mut out, "CMSE", strings, string_count)?;
     write_u32(&mut out, u32_count(selectors.len(), "CMSE selector count")?);
     for selector in selectors {
         let owner_index = owners
@@ -2581,12 +2538,7 @@ fn compact_msel_with_plan(
                 u16::try_from(owner_index).expect("CMSE owner index fits its u16 count"),
             );
         }
-        let string_index = |value: &str| -> u16 {
-            let index = strings
-                .binary_search(&value)
-                .expect("CMSE string table is built from selectors");
-            u16::try_from(index).expect("CMSE string index fits its u16 count")
-        };
+        let string_index = |value: &str| strings[value];
         for value in [&selector.mnemonic, &selector.shape_key] {
             write_u16(&mut out, string_index(value));
         }

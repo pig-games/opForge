@@ -71,6 +71,28 @@ fn binary_resource_preserves_filename_quote_spellings_and_bare_paths() {
     );
 }
 #[test]
+fn binary_resource_lines_keep_lengths_across_empty_and_repeated_includes() {
+    let source = r#"
+.org $fb
+.byte 7
+start .incbin "a.bin"
+.incbin "empty.bin"
+mid .byte mid-start
+.incbin "a.bin"
+last .byte last-mid-1, 9
+.end
+"#;
+    let payload: Vec<u8> = (0..=254).collect();
+    let result = run(source, &[("a.bin", &payload), ("empty.bin", &[])]).unwrap();
+    let mut expected = vec![7];
+    expected.extend_from_slice(&payload);
+    expected.push(255);
+    expected.extend_from_slice(&payload);
+    expected.extend_from_slice(&[255, 9]);
+    assert_eq!(result, expected);
+}
+
+#[test]
 fn binary_resource_missing_active_asset_reports_explicit_failure() {
     let error = run(".org 0\n.incbin \"missing.bin\"\n", &[]).unwrap_err();
     assert!(error.contains("INCBIN file not found"), "{error}");

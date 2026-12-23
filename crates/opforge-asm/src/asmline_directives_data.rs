@@ -136,7 +136,8 @@ impl<'a> AsmLine<'a> {
                 error.span,
             );
         }
-        self.bytes.extend_from_slice(&bytes);
+        debug_assert!(self.bytes.is_empty() && self.included_bytes.is_none());
+        self.included_bytes = Some(bytes);
         LineStatus::Ok
     }
 

@@ -297,6 +297,9 @@ pub struct AsmLine<'a> {
     line_end_span: Option<Span>,
     line_end_token: Option<String>,
     pub bytes: Vec<u8>,
+    // A successful resource directive occupies the entire line. Keep its
+    // immutable payload with the resource cache through layout and emission.
+    included_bytes: Option<std::sync::Arc<Vec<u8>>>,
     pending_output_fixups: Vec<OutputFixupRecord>,
     pub(crate) hunk_listing_sections: Option<HunkListingSections<'a>>,
     // Capture-time origins differ from final placement during stabilization.
@@ -531,6 +534,7 @@ impl<'a> AsmLine<'a> {
             line_end_span: None,
             line_end_token: None,
             bytes: Vec::with_capacity(256),
+            included_bytes: None,
             pending_output_fixups: Vec::new(),
             hunk_listing_sections: None,
             section_symbol_starts: HashMap::new(),
@@ -947,12 +951,12 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.included_bytes.as_deref().unwrap_or(&self.bytes)
     }
 
     pub(crate) fn listing_bytes(&self) -> Cow<'_, [u8]> {
         if self.pending_output_fixups.is_empty() {
-            return Cow::Borrowed(&self.bytes);
+            return Cow::Borrowed(self.bytes());
         }
         let hunk_source = self
             .hunk_listing_sections
@@ -964,11 +968,11 @@ impl<'a> AsmLine<'a> {
                 .as_ref()
                 .is_some_and(|(hunk, section)| hunk.keeps_addend(fixup, section))
         });
-        resolve_flat_bytes(&self.bytes, fixups, &self.layout.sections)
+        resolve_flat_bytes(self.bytes(), fixups, &self.layout.sections)
     }
 
     pub fn num_bytes(&self) -> usize {
-        self.bytes.len()
+        self.bytes().len()
     }
 
     pub fn start_addr(&self) -> u32 {
@@ -1758,7 +1762,8 @@ impl<'a> AsmLine<'a> {
     #[allow(clippy::result_unit_err)]
     pub fn update_addresses(&mut self, main_addr: &mut u32, status: LineStatus) -> Result<(), ()> {
         let _layout_scope = self.pass_layout_scope();
-        let num_bytes = match u32::try_from(self.num_bytes()) {
+        let bytes = self.included_bytes.as_deref().unwrap_or(&self.bytes);
+        let num_bytes = match u32::try_from(bytes.len()) {
             Ok(num_bytes) => num_bytes,
             Err(_) => {
                 let message = format!(
@@ -1793,7 +1798,7 @@ impl<'a> AsmLine<'a> {
                     {
                         let pad = self.start_addr - current_abs;
                         section.bytes.extend(std::iter::repeat_n(0, pad as usize));
-                    } else if !self.bytes.is_empty() && !section.is_bss() {
+                    } else if !bytes.is_empty() && !section.is_bss() {
                         let base_offset = u32::try_from(section.bytes.len()).map_err(|_| {
                             format!(
                                 "section {section_name} relocation base exceeds supported range"
@@ -1828,7 +1833,7 @@ impl<'a> AsmLine<'a> {
                                 }
                             }
                         }
-                        section.bytes.extend_from_slice(&self.bytes);
+                        section.bytes.extend_from_slice(bytes);
                     }
                 }
                 section.pc = if status == LineStatus::DirDs {
@@ -2319,6 +2324,7 @@ impl<'a> AsmLine<'a> {
         self.start_addr = addr;
         self.pass = pass;
         self.bytes.clear();
+        self.included_bytes = None;
         self.pending_output_fixups.clear();
         self.aux_value = 0;
 

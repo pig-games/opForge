@@ -359,6 +359,11 @@ impl ImageStore {
         Ok((min <= max).then_some((min, max)))
     }
 
+    /// Check the entire backing file without retaining its records.
+    pub fn check_readable(&self) -> io::Result<()> {
+        visit_entries(self.open_reader()?, |_| {})
+    }
+
     /// Return all stored `(address, byte)` pairs.
     pub fn entries(&self) -> io::Result<Vec<(u32, u8)>> {
         let entries = self.read_entries()?;
@@ -747,6 +752,19 @@ mod tests {
             );
             assert_eq!(image.num_entries(), 0);
         });
+    }
+
+    #[test]
+    fn checking_an_image_preserves_records_and_reports_sticky_errors() {
+        let mut image = ImageStore::new();
+        image.check_readable().unwrap();
+        image.store_slice(42, &[1, 2]);
+        image.check_readable().unwrap();
+        assert_eq!(image.entries().unwrap(), [(42, 1), (43, 2)]);
+        image.store_slice(u32::MAX, &[1, 2]);
+        let error = image.check_readable().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(error.to_string(), image.entries().unwrap_err().to_string());
     }
 
     #[test]

@@ -2183,7 +2183,6 @@ fn run_assembly_with_prepared(
     };
     let mut list_output = BufWriter::new(list_output);
     let pass2;
-    let generated_output;
     {
         let mut listing = if listing_requested {
             ListingWriter::new_with_options(
@@ -2234,9 +2233,11 @@ fn run_assembly_with_prepared(
         let entries = if listing_requested {
             assembler.listing_output_entries()
         } else {
-            assembler.image().entries()
+            // Keep image errors ahead of source and output errors. A disabled
+            // footer needs no address/byte pairs, even for placed sections.
+            assembler.image().check_readable().map(|()| Vec::new())
         };
-        generated_output = entries.map_err(|err| {
+        let generated_output = entries.map_err(|err| {
             let traces = assembler.runtime_processing_traces().to_vec();
             AsmRunError::new_with_traces(
                 AsmError::new(AsmErrorKind::Io, &err.to_string(), None),

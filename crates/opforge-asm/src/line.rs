@@ -156,15 +156,18 @@ enum RuntimeParseRouteKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct RuntimeParseCacheKey {
-    line_num: u32,
-    source: String,
+struct RuntimeParseContext {
     cpu_id: String,
     package_key: String,
     expr_parser_opt_in_families: Vec<String>,
     expr_parser_force_host_families: Vec<String>,
     collect_runtime_trace: bool,
     route: RuntimeParseRouteKey,
+}
+
+struct RuntimeParseCacheKey {
+    context: RuntimeParseContext,
+    line: (u32, String),
 }
 
 // Both the route cache and a prepared source can hold the same parse.
@@ -182,7 +185,9 @@ pub(crate) struct RuntimeParseResult {
 
 #[derive(Debug, Default)]
 pub(crate) struct RuntimeParseCache {
-    entries: HashMap<RuntimeParseCacheKey, CachedRuntimeParseResult>,
+    // Keep each distinct router, package and parser policy once. A source
+    // can still have multiple spellings at one line during lowering.
+    entries: HashMap<RuntimeParseContext, HashMap<(u32, String), CachedRuntimeParseResult>>,
 }
 
 impl RuntimeParseCache {
@@ -196,11 +201,14 @@ impl RuntimeParseCache {
     }
 
     fn get(&self, key: &RuntimeParseCacheKey) -> Option<CachedRuntimeParseResult> {
-        self.entries.get(key).cloned()
+        self.entries.get(&key.context)?.get(&key.line).cloned()
     }
 
     fn insert(&mut self, key: RuntimeParseCacheKey, value: CachedRuntimeParseResult) {
-        self.entries.insert(key, value);
+        self.entries
+            .entry(key.context)
+            .or_default()
+            .insert(key.line, value);
     }
 }
 
@@ -675,14 +683,17 @@ impl<'a> AsmLine<'a> {
             return None;
         }
         Some(RuntimeParseCacheKey {
-            line_num,
-            source: line.to_string(),
-            cpu_id: self.cpu.as_str().to_string(),
-            package_key: self.runtime_package_cache_key.clone(),
-            expr_parser_opt_in_families: self.opthread_expr_parser_opt_in_families.clone(),
-            expr_parser_force_host_families: self.opthread_expr_parser_force_host_families.clone(),
-            collect_runtime_trace: self.collect_runtime_traces,
-            route,
+            line: (line_num, line.to_owned()),
+            context: RuntimeParseContext {
+                cpu_id: self.cpu.as_str().to_string(),
+                package_key: self.runtime_package_cache_key.clone(),
+                expr_parser_opt_in_families: self.opthread_expr_parser_opt_in_families.clone(),
+                expr_parser_force_host_families: self
+                    .opthread_expr_parser_force_host_families
+                    .clone(),
+                collect_runtime_trace: self.collect_runtime_traces,
+                route,
+            },
         })
     }
 

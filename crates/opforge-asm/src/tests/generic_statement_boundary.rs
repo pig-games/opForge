@@ -38,6 +38,43 @@ fn generic_directive_resets_line_state_on_fresh_cached_and_prepared_routes() {
 }
 
 #[test]
+fn runtime_parse_reuse_separates_line_source_cpu_route_and_trace_policy() {
+    use crate::line::RuntimeParseCache;
+    use crate::repetition::parse_line_for_repetition as parse;
+    let cache = Rc::new(std::cell::RefCell::new(RuntimeParseCache::default()));
+    let registry = default_registry();
+    let mut symbols = SymbolTable::new();
+    let mut asm = AsmLine::with_cpu(&mut symbols, m6502_cpu_id, &registry);
+    asm.set_runtime_parse_cache(Some(cache.clone()));
+    asm.set_collect_runtime_traces(false);
+    let source = ".byte $33";
+    let first = parse(&asm, source, 8).unwrap();
+    let reused = |asm: &AsmLine<'_>| Rc::ptr_eq(&first, &parse(asm, source, 8).unwrap());
+    assert_eq!(reused(&asm), RuntimeParseCache::enabled());
+    assert!(!Rc::ptr_eq(&first, &parse(&asm, source, 9).unwrap()));
+    assert!(!Rc::ptr_eq(&first, &parse(&asm, ".byte $44", 8).unwrap()));
+
+    asm.set_collect_runtime_traces(true);
+    let traced = parse(&asm, source, 8).unwrap();
+    assert!(!Rc::ptr_eq(&first, &traced));
+    assert!(traced.processing_trace.is_some());
+    asm.set_collect_runtime_traces(false);
+    asm.set_runtime_line_router(Some(make_test_runtime_line_router(ExecutionMode::Vm)));
+    assert!(!reused(&asm));
+    asm.set_runtime_line_router(None);
+    assert_eq!(reused(&asm), RuntimeParseCache::enabled());
+
+    let mut other_symbols = SymbolTable::new();
+    let mut other = AsmLine::with_cpu(&mut other_symbols, z80_cpu_id, &registry);
+    other.set_runtime_parse_cache(Some(cache.clone()));
+    other.set_collect_runtime_traces(false);
+    assert!(!reused(&other));
+    assert_eq!(reused(&asm), RuntimeParseCache::enabled());
+    cache.borrow_mut().clear();
+    assert!(!reused(&asm));
+}
+
+#[test]
 fn prepared_statement_replays_with_current_address_and_loop_value() {
     let mut symbols = SymbolTable::new();
     let registry = default_registry();

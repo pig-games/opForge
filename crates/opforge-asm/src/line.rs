@@ -69,8 +69,8 @@ use types::asm_value::{AsmValue, StructField};
 use types::lockstep::{ExecutionMode, LockstepReport};
 use types::processing::{LineProcessingTrace, ProcessingRequestKind};
 use types::symbol::{
-    ImportResult, ImportedSymbolResolution, SymbolTable, SymbolTableEntry, SymbolTableResult,
-    SymbolVisibility,
+    lookup_symbol_key, ImportResult, ImportedSymbolResolution, SymbolTable, SymbolTableEntry,
+    SymbolTableResult, SymbolVisibility,
 };
 use types::text_encoding::TextEncodingRegistry;
 use vm::output_model::{
@@ -1251,10 +1251,9 @@ impl<'a> AsmLine<'a> {
             self.set_scalar_value_symbol(name, value);
             return;
         }
-        self.scalar_value_symbols
-            .remove(&Self::value_symbol_key(name));
-        self.value_symbols
-            .insert(Self::value_symbol_key(name), value);
+        let key = Self::value_symbol_key(name);
+        self.scalar_value_symbols.remove(&key);
+        self.value_symbols.insert(key, value);
     }
 
     pub fn set_module_parameters(&mut self, parameters: types::asm_value::ModuleParameters) {
@@ -1345,19 +1344,17 @@ impl<'a> AsmLine<'a> {
     }
 
     fn lookup_value_symbol(&self, name: &str) -> Option<&AsmValue> {
-        self.value_symbols.get(&Self::value_symbol_key(name))
+        lookup_symbol_key(&self.value_symbols, name)
     }
 
     fn set_scalar_value_symbol(&mut self, name: &str, value: i64) {
-        self.value_symbols.remove(&Self::value_symbol_key(name));
-        self.scalar_value_symbols
-            .insert(Self::value_symbol_key(name), value);
+        let key = Self::value_symbol_key(name);
+        self.value_symbols.remove(&key);
+        self.scalar_value_symbols.insert(key, value);
     }
 
     fn lookup_scalar_value_symbol(&self, name: &str) -> Option<i64> {
-        self.scalar_value_symbols
-            .get(&Self::value_symbol_key(name))
-            .copied()
+        lookup_symbol_key(&self.scalar_value_symbols, name).copied()
     }
 
     fn scalar_shadow_for_value_symbol(&self, value: &AsmValue) -> u32 {
@@ -3114,9 +3111,7 @@ impl<'a> AsmLine<'a> {
         };
         let new_val = match self.apply_scalar_assignment_op(
             op,
-            self.scalar_value_symbols
-                .get(&Self::value_symbol_key(&target))
-                .copied()
+            self.lookup_scalar_value_symbol(&target)
                 .unwrap_or(i64::from(left_val)),
             rhs,
             span,

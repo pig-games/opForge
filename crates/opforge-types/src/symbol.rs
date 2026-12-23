@@ -191,6 +191,22 @@ fn normalized_ascii_upper_lookup_key(name: &str) -> Cow<'_, str> {
     }
 }
 
+/// Read an index keyed by ASCII-uppercase symbol names without allocating
+/// a temporary string for short qualified names. Stored spelling is untouched.
+#[must_use]
+pub fn lookup_symbol_key<'a, T>(index: &'a HashMap<String, T>, name: &str) -> Option<&'a T> {
+    if index.is_empty() {
+        return None;
+    }
+    let mut buffer = [0; 64];
+    let Some(key) = buffer.get_mut(..name.len()) else {
+        return index.get(normalized_ascii_upper_lookup_key(name).as_ref());
+    };
+    key.copy_from_slice(name.as_bytes());
+    key.make_ascii_uppercase();
+    index.get(std::str::from_utf8(key).expect("ASCII case conversion preserves UTF-8"))
+}
+
 fn rust_symbol_profile_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("OPFORGE_PROFILE_RUST_SYMBOL_PATHS").is_some())
@@ -332,8 +348,7 @@ impl SymbolTable {
 
     #[must_use]
     pub fn has_module(&self, name: &str) -> bool {
-        let key = normalized_ascii_upper_lookup_key(name);
-        self.module_index.contains_key(key.as_ref())
+        self.module_info(name).is_some()
     }
 
     pub fn add_import(&mut self, module: &str, import: ModuleImport) -> ImportResult {
@@ -627,18 +642,13 @@ impl SymbolTable {
     }
 
     fn module_info(&self, name: &str) -> Option<&ModuleInfo> {
-        let key = normalized_ascii_upper_lookup_key(name);
-        self.module_index
-            .get(key.as_ref())
-            .map(|&idx| &self.module_info[idx])
+        let idx = *lookup_symbol_key(&self.module_index, name)?;
+        Some(&self.module_info[idx])
     }
 
     fn module_info_mut(&mut self, name: &str) -> Option<&mut ModuleInfo> {
-        let key = normalized_ascii_upper_lookup_key(name);
-        self.module_index
-            .get(key.as_ref())
-            .copied()
-            .map(|idx| &mut self.module_info[idx])
+        let idx = *lookup_symbol_key(&self.module_index, name)?;
+        Some(&mut self.module_info[idx])
     }
 
     #[must_use]
@@ -979,16 +989,13 @@ impl SymbolTable {
 
     #[must_use]
     pub fn entry(&self, name: &str) -> Option<&SymbolTableEntry> {
-        let key = normalized_ascii_upper_lookup_key(name);
-        self.index.get(key.as_ref()).map(|&idx| &self.entries[idx])
+        let idx = *lookup_symbol_key(&self.index, name)?;
+        Some(&self.entries[idx])
     }
 
     pub fn entry_mut(&mut self, name: &str) -> Option<&mut SymbolTableEntry> {
-        let key = normalized_ascii_upper_lookup_key(name);
-        self.index
-            .get(key.as_ref())
-            .copied()
-            .map(|idx| &mut self.entries[idx])
+        let idx = *lookup_symbol_key(&self.index, name)?;
+        Some(&mut self.entries[idx])
     }
 
     #[must_use]
@@ -1051,6 +1058,27 @@ mod tests {
         ImportItem, ImportResult, ImportedSymbolResolution, ModuleImport, SourceSpan, SymbolTable,
         SymbolTableResult, SymbolVisibility,
     };
+
+    #[test]
+    fn symbol_and_module_queries_fold_only_ascii_and_keep_the_original_spelling() {
+        let mut table = SymbolTable::new();
+        for len in [0, 1, 59, 60, 61, 127, 512] {
+            let name = format!("é.{}a", "x".repeat(len));
+            let query = name.to_ascii_uppercase();
+            assert_eq!(table.register_module(&name), SymbolTableResult::Ok);
+            assert_eq!(table.module(&query).unwrap().name, name);
+            assert!(table.module(&name.to_uppercase()).is_none());
+            assert_eq!(
+                table.add(&name, 7, true, SymbolVisibility::Private, Some(&name)),
+                SymbolTableResult::Ok
+            );
+            let entry = table.entry_mut(&query).unwrap();
+            assert_eq!(entry.name, name);
+            entry.val = 8;
+            assert_eq!(table.lookup(&name), Some(8));
+            assert_eq!(table.lookup(&name.to_uppercase()), None);
+        }
+    }
 
     #[test]
     fn add_and_lookup_are_case_insensitive() {

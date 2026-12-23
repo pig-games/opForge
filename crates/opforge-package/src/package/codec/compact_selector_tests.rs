@@ -59,6 +59,34 @@ fn repeated_plans_preserve_per_row_metadata_and_chunk_local_indexes() {
 }
 
 #[test]
+fn diagnostic_index_errors_distinguish_direct_and_nested_plans() {
+    for (prefix, expected) in [
+        ("", "diagnostic string index 1234 is out of range"),
+        ("state.require.v1:k=1;", "string index 1234 is out of range"),
+    ] {
+        let row = ModeSelectorDescriptor {
+            owner: ScopedOwner::Cpu("test".into()),
+            mnemonic: "one".into(),
+            shape_key: "direct".into(),
+            mode_key: "semantic".into(),
+            operand_plan: format!("{prefix}semv.scalar.v1:op"),
+            priority: 1,
+            unstable_widen: false,
+            width_rank: 0,
+        };
+        let mut bytes = encode_compact_msel_chunk(std::slice::from_ref(&row)).unwrap();
+        assert_eq!(decode_compact_msel_chunk(&bytes).unwrap(), [row]);
+        // The optional diagnostic precedes priority, flags and width rank.
+        let index = bytes.len() - 5;
+        assert_eq!(&bytes[index..], &[255, 255, 1, 0, 0]);
+        bytes[index..index + 2].copy_from_slice(&1234u16.to_le_bytes());
+        assert!(matches!(decode_compact_msel_chunk(&bytes),
+            Err(OpcpuCodecError::InvalidChunkFormat { chunk, detail })
+            if chunk == "CMSE" && detail == expected));
+    }
+}
+
+#[test]
 fn uniqueness_is_exact_and_independent_of_wire_order() {
     for version in 1..=7 {
         for strings in [vec!["z", "a", "A", "é", "É", ""], vec!["", "a", "z"]] {

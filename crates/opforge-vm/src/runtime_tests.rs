@@ -8482,6 +8482,45 @@ fn execution_model_rejects_invalid_package_bytes() {
 }
 
 #[test]
+fn selector_index_preserves_alternatives_duplicates_and_stable_order() {
+    use crate::runtime_model_core::RuntimeModelCore;
+    let mut chunks = build_hierarchy_chunks_from_registry(&mos6502_family_registry()).unwrap();
+    let owner = ScopedOwner::Cpu("M6502".into());
+    let row = |shape: &str, priority, width_rank, mode: &str, plan: &str| {
+        package::ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: "Probe".into(),
+            shape_key: shape.into(),
+            mode_key: mode.into(),
+            operand_plan: plan.into(),
+            priority,
+            width_rank,
+            unstable_widen: false,
+        }
+    };
+    chunks.selectors = vec![
+        row(" a || B | A ", 1, 1, "z", "first"),
+        row("b", 1, 1, "z", "tie"),
+        row("a|b", 1, 1, "Z", "case"),
+        row("b", 1, 0, "z", "narrow"),
+        row("a | b |", 0, 2, "z", "priority"),
+        row(" | ", 0, 0, "z", "empty"),
+    ];
+    let model = RuntimeModelCore::from_chunks(chunks).unwrap();
+    let id = |name: &str| model.interned_ids[name];
+    let plans = |shape: &str| {
+        let key = (owner.owner_tag(), id("m6502"), id("probe"), id(shape));
+        model.mode_selectors[&key]
+            .iter()
+            .map(|row| row.operand_plan.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(model.mode_selectors.len(), 2);
+    assert_eq!(plans("a"), ["priority", "case", "first", "first"]);
+    assert_eq!(plans("b"), ["priority", "narrow", "case", "first", "tie"]);
+}
+
+#[test]
 fn scoped_program_lookup_preserves_owner_precedence_and_errors() {
     let registry = mos6502_family_registry();
     let mut chunks = build_hierarchy_chunks_from_registry(&registry).unwrap();

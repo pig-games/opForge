@@ -290,8 +290,7 @@ impl RuntimeModelCore {
         let mut interner = LowercaseIdInterner::default();
         let mut scoped_register_encodings = HashMap::new();
         for entry in register_encodings {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let register_id = interner.intern(entry.id.as_str());
             scoped_register_encodings.insert(
                 (owner_tag, owner_id, register_id),
@@ -303,16 +302,14 @@ impl RuntimeModelCore {
         }
         let mut vm_programs = HashMap::new();
         for entry in tables {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let mnemonic_id = interner.intern(entry.mnemonic.as_str());
             let mode_id = interner.intern(entry.mode_key.as_str());
             vm_programs.insert((owner_tag, owner_id, mnemonic_id, mode_id), entry.program);
         }
         let mut scoped_semantic_programs = HashMap::new();
         for entry in semantic_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let program_id = interner.intern(entry.id.as_str());
             scoped_semantic_programs.insert(
                 (owner_tag, owner_id, program_id),
@@ -321,8 +318,7 @@ impl RuntimeModelCore {
         }
         let mut scoped_value_programs = HashMap::new();
         for entry in value_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let program_id = interner.intern(entry.id.as_str());
             scoped_value_programs.insert(
                 (owner_tag, owner_id, program_id),
@@ -331,8 +327,7 @@ impl RuntimeModelCore {
         }
         let mut scoped_operand_record_programs = HashMap::new();
         for entry in operand_record_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let program_id = interner.intern(entry.id.as_str());
             scoped_operand_record_programs.insert(
                 (owner_tag, owner_id, program_id),
@@ -344,8 +339,7 @@ impl RuntimeModelCore {
             Vec<SelectorProgramDescriptor>,
         > = HashMap::new();
         for entry in selector_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_selector_programs
                 .entry((owner_tag, owner_id))
                 .or_default()
@@ -360,8 +354,7 @@ impl RuntimeModelCore {
         }
         let mut scoped_state_programs = HashMap::new();
         for entry in state_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let program_id = interner.intern(entry.id.as_str());
             scoped_state_programs.insert(
                 (owner_tag, owner_id, program_id),
@@ -373,35 +366,43 @@ impl RuntimeModelCore {
         let mut selector_gate_only_expr_runtime_cpus: HashSet<String> = HashSet::new();
         for entry in selectors {
             if matches!(entry.owner, ScopedOwner::Cpu(_)) && entry.shape_key.contains("force_") {
-                let (_, owner_id) = owner_key_parts(&entry.owner);
-                selector_gate_only_expr_runtime_cpus.insert(owner_id.to_ascii_lowercase());
+                selector_gate_only_expr_runtime_cpus
+                    .insert(entry.owner.owner_id().to_ascii_lowercase());
             }
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             let mnemonic_id = interner.intern(entry.mnemonic.as_str());
-            let shape_keys = entry
+            let mut shapes = entry
                 .shape_key
                 .split(package::MODE_SELECTOR_SHAPE_ALTERNATIVE_SEPARATOR)
                 .map(str::trim)
                 .filter(|shape| !shape.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            for shape_key in shape_keys {
-                let shape_id = interner.intern(shape_key.as_str());
-                mode_selectors
+                .peekable();
+            while let Some(shape) = shapes.next() {
+                let shape_id = interner.intern(shape);
+                let rows = mode_selectors
                     .entry((owner_tag, owner_id, mnemonic_id, shape_id))
-                    .or_default()
-                    .push(entry.clone());
+                    .or_default();
+                // Only additional shape alternatives need their own copy.
+                if shapes.peek().is_none() {
+                    rows.push(entry);
+                    break;
+                }
+                rows.push(entry.clone());
             }
         }
         for entries in mode_selectors.values_mut() {
-            entries.sort_by_key(|entry| (entry.priority, entry.width_rank, entry.mode_key.clone()));
+            entries.sort_by(|left, right| {
+                (left.priority, left.width_rank, &left.mode_key).cmp(&(
+                    right.priority,
+                    right.width_rank,
+                    &right.mode_key,
+                ))
+            });
         }
 
         let mut scoped_token_policies = HashMap::new();
         for entry in token_policies {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_token_policies.insert(
                 (owner_tag, owner_id),
                 RuntimeTokenPolicy {
@@ -425,8 +426,7 @@ impl RuntimeModelCore {
 
         let mut scoped_tokenizer_vm_programs = HashMap::new();
         for entry in tokenizer_vm_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_tokenizer_vm_programs.insert(
                 (owner_tag, owner_id),
                 RuntimeTokenizerVmProgram {
@@ -443,8 +443,7 @@ impl RuntimeModelCore {
 
         let mut scoped_parser_contracts = HashMap::new();
         for entry in parser_contracts {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_parser_contracts.insert(
                 (owner_tag, owner_id),
                 RuntimeParserContract {
@@ -464,8 +463,7 @@ impl RuntimeModelCore {
 
         let mut scoped_parser_vm_programs = HashMap::new();
         for entry in parser_vm_programs {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_parser_vm_programs.insert(
                 (owner_tag, owner_id),
                 RuntimeParserVmProgram {
@@ -477,8 +475,7 @@ impl RuntimeModelCore {
 
         let mut scoped_expr_contracts = HashMap::new();
         for entry in expr_contracts {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_expr_contracts.insert(
                 (owner_tag, owner_id),
                 RuntimeExprContract {
@@ -503,8 +500,7 @@ impl RuntimeModelCore {
 
         let mut scoped_expr_parser_contracts = HashMap::new();
         for entry in expr_parser_contracts {
-            let (owner_tag, owner_id) = owner_key_parts(&entry.owner);
-            let owner_id = interner.intern(owner_id.as_str());
+            let (owner_tag, owner_id) = interner.intern_owner(&entry.owner);
             scoped_expr_parser_contracts.insert(
                 (owner_tag, owner_id),
                 RuntimeExprParserContract {
@@ -2359,6 +2355,10 @@ struct LowercaseIdInterner {
 }
 
 impl LowercaseIdInterner {
+    fn intern_owner(&mut self, owner: &ScopedOwner) -> (u8, u32) {
+        (owner.owner_tag(), self.intern(owner.owner_id()))
+    }
+
     fn intern(&mut self, value: &str) -> u32 {
         let key = lowercase_key(value);
         if let Some(id) = self.ids.get(key.as_ref()) {
@@ -2375,10 +2375,6 @@ impl LowercaseIdInterner {
     fn into_ids(self) -> HashMap<String, u32> {
         self.ids
     }
-}
-
-fn owner_key_parts(owner: &ScopedOwner) -> (u8, String) {
-    owner.key_parts_lowercase()
 }
 
 fn contains_form(map: &HashMap<String, HashSet<String>>, owner_id: &str, mnemonic: &str) -> bool {

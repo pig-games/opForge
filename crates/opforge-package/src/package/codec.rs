@@ -2588,154 +2588,138 @@ fn compact_msel_with_plan(
     Ok(out)
 }
 
-fn read_compact_msel_string(
+fn read_compact_msel_string<'a>(
     cur: &mut Decoder<'_>,
-    strings: &[String],
-) -> Result<String, OpcpuCodecError> {
+    strings: &'a [String],
+) -> Result<&'a str, OpcpuCodecError> {
     let index = cur.read_u16()? as usize;
     strings
         .get(index)
-        .cloned()
+        .map(String::as_str)
         .ok_or_else(|| OpcpuCodecError::InvalidChunkFormat {
             chunk: "CMSE".to_string(),
             detail: format!("string index {index} is out of range"),
         })
 }
 
-fn read_optional_compact_msel_string<'a>(
-    cur: &mut Decoder<'_>,
-    strings: &'a [String],
-) -> Result<Option<&'a str>, OpcpuCodecError> {
-    let index = cur.read_u16()?;
-    if index == u16::MAX {
-        return Ok(None);
-    }
-    strings
-        .get(index as usize)
-        .map(|value| Some(value.as_str()))
-        .ok_or_else(|| OpcpuCodecError::InvalidChunkFormat {
-            chunk: "CMSE".to_string(),
-            detail: format!("string index {index} is out of range"),
-        })
-}
-
-fn read_compact_selector_inputs(
+fn append_compact_selector_inputs(
     cur: &mut Decoder<'_>,
     strings: &[String],
     version: u16,
-) -> Result<String, OpcpuCodecError> {
-    if version < COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 {
-        return read_compact_msel_string(cur, strings);
-    }
-    let input_count = cur.read_u8()? as usize;
-    if input_count == 0 {
+    plan: &mut String,
+) -> Result<(), OpcpuCodecError> {
+    plan.push(MODE_SELECTOR_PLAN_INPUT_SEPARATOR);
+    let count = if version < COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 {
+        1
+    } else {
+        cur.read_u8()?
+    };
+    if count == 0 {
         return Err(OpcpuCodecError::InvalidChunkFormat {
             chunk: "CMSE".to_string(),
             detail: "semantic input list must not be empty".to_string(),
         });
     }
-    let mut inputs = Vec::with_capacity(input_count);
-    for _ in 0..input_count {
-        inputs.push(read_compact_msel_string(cur, strings)?);
+    for i in 0..count {
+        if i != 0 {
+            plan.push(',');
+        }
+        plan.push_str(read_compact_msel_string(cur, strings)?);
     }
-    Ok(inputs.join(","))
+    Ok(())
 }
 
 fn decode_compact_selector_plan(
     cur: &mut Decoder<'_>,
     strings: &[String],
     version: u16,
-) -> Result<String, OpcpuCodecError> {
-    let plan_kind = cur.read_u8()?;
-    match plan_kind {
-        0 => read_compact_msel_string(cur, strings),
+    plan: &mut String,
+) -> Result<(), OpcpuCodecError> {
+    plan.clear();
+    let mut tag = cur.read_u8()?;
+    // State requirements wrap one plan. Read the prefixes in wire order and
+    // use the same decoder for the final plan at any nesting depth.
+    let nested = tag == 5;
+    while tag == 5 && version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V3 {
+        plan.push_str(MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX);
+        plan.push_str(read_compact_msel_string(cur, strings)?);
+        plan.push(';');
+        tag = cur.read_u8()?;
+    }
+    match tag {
+        0 => {
+            plan.push_str(read_compact_msel_string(cur, strings)?);
+            return Ok(());
+        }
         1 => {
-            let program = read_compact_msel_string(cur, strings)?;
-            let inputs = read_compact_selector_inputs(cur, strings, version)?;
-            let diagnostic = read_optional_compact_msel_string(cur, strings)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}{}",
-                diagnostic.map_or_else(String::new, |code| {
-                    format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                })
-            ))
+            plan.push_str(MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX);
+            plan.push_str(read_compact_msel_string(cur, strings)?);
+            append_compact_selector_inputs(cur, strings, version, plan)?;
         }
         2 => {
-            let program = read_compact_msel_string(cur, strings)?;
-            let diagnostic = read_optional_compact_msel_string(cur, strings)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX}{program}{}",
-                diagnostic.map_or_else(String::new, |code| {
-                    format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                })
-            ))
+            plan.push_str(MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX);
+            plan.push_str(read_compact_msel_string(cur, strings)?);
         }
         3 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V2 => {
-            let program = read_compact_msel_string(cur, strings)?;
-            let inputs = read_compact_selector_inputs(cur, strings, version)?;
-            let diagnostic = read_optional_compact_msel_string(cur, strings)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}{}",
-                diagnostic.map_or_else(String::new, |code| {
-                    format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                })
-            ))
+            plan.push_str(MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX);
+            plan.push_str(read_compact_msel_string(cur, strings)?);
+            append_compact_selector_inputs(cur, strings, version, plan)?;
         }
         4 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V2 => {
-            let step_count = cur.read_u8()? as usize;
-            if step_count < 2 {
+            let count = cur.read_u8()?;
+            if count < 2 {
                 return Err(OpcpuCodecError::InvalidChunkFormat {
                     chunk: "CMSE".to_string(),
                     detail: "semantic sequence requires at least two steps".to_string(),
                 });
             }
-            let mut steps = Vec::with_capacity(step_count);
-            for _ in 0..step_count {
-                let kind = match cur.read_u8()? {
-                    0 => "match",
-                    1 => "encode",
-                    2 => "fixup",
-                    tag => {
+            plan.push_str(MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX);
+            for i in 0..count {
+                if i != 0 {
+                    plan.push(';');
+                }
+                plan.push_str(match cur.read_u8()? {
+                    0 => "match:",
+                    1 => "encode:",
+                    2 => "fixup:",
+                    kind => {
                         return Err(OpcpuCodecError::InvalidChunkFormat {
                             chunk: "CMSE".to_string(),
-                            detail: format!("unsupported semantic sequence kind {tag}"),
+                            detail: format!("unsupported semantic sequence kind {kind}"),
                         })
                     }
-                };
-                let program = read_compact_msel_string(cur, strings)?;
-                let inputs = read_compact_selector_inputs(cur, strings, version)?;
-                steps.push(format!(
-                    "{kind}:{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"
-                ));
+                });
+                plan.push_str(read_compact_msel_string(cur, strings)?);
+                append_compact_selector_inputs(cur, strings, version, plan)?;
             }
-            let diagnostic = read_optional_compact_msel_string(cur, strings)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}{}{}",
-                steps.join(";"),
-                diagnostic.map_or_else(String::new, |code| {
-                    format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                })
-            ))
-        }
-        5 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V3 => {
-            let requirement = read_compact_msel_string(cur, strings)?;
-            let nested = decode_compact_selector_plan(cur, strings, version)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{requirement};{nested}"
-            ))
         }
         6 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 => {
-            let diagnostic = read_compact_msel_string(cur, strings)?;
-            let inputs = read_compact_selector_inputs(cur, strings, version)?;
-            Ok(format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"
-            ))
+            plan.push_str(MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX);
+            plan.push_str(read_compact_msel_string(cur, strings)?);
+            append_compact_selector_inputs(cur, strings, version, plan)?;
+            return Ok(());
         }
-        _ => Err(OpcpuCodecError::InvalidChunkFormat {
-            chunk: "CMSE".to_string(),
-            detail: format!("unsupported compact operand-plan kind {plan_kind}"),
-        }),
+        _ => {
+            return Err(OpcpuCodecError::InvalidChunkFormat {
+                chunk: "CMSE".to_string(),
+                detail: format!("unsupported compact operand-plan kind {tag}"),
+            })
+        }
     }
+    let index = cur.read_u16()?;
+    if index != u16::MAX {
+        let diagnostic = strings.get(index as usize).ok_or_else(|| {
+            // Nested plans have always used the general string-index diagnostic.
+            let prefix = if nested { "" } else { "diagnostic " };
+            OpcpuCodecError::InvalidChunkFormat {
+                chunk: "CMSE".to_string(),
+                detail: format!("{prefix}string index {index} is out of range"),
+            }
+        })?;
+        plan.push(MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR);
+        plan.push_str(diagnostic);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2809,6 +2793,8 @@ pub(super) fn decode_compact_msel_chunk(
         });
     }
     let mut selectors = Vec::with_capacity(selector_count);
+    // Reuse construction space across rows. Each result owns its exact text.
+    let mut plan = String::new();
     for _ in 0..selector_count {
         let owner_index = if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V4 {
             cur.read_u8()? as usize
@@ -2821,12 +2807,12 @@ pub(super) fn decode_compact_msel_chunk(
                 detail: format!("owner index {owner_index} is out of range"),
             }
         })?;
-        let mnemonic = read_compact_msel_string(&mut cur, &strings)?;
-        let shape_key = read_compact_msel_string(&mut cur, &strings)?;
+        let mnemonic = read_compact_msel_string(&mut cur, &strings)?.to_owned();
+        let shape_key = read_compact_msel_string(&mut cur, &strings)?.to_owned();
         let mode_key = if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V6 {
             match cur.read_u8()? {
                 0 => "semantic".to_string(),
-                1 => read_compact_msel_string(&mut cur, &strings)?,
+                1 => read_compact_msel_string(&mut cur, &strings)?.to_owned(),
                 tag => {
                     return Err(OpcpuCodecError::InvalidChunkFormat {
                         chunk: "CMSE".to_string(),
@@ -2835,146 +2821,9 @@ pub(super) fn decode_compact_msel_chunk(
                 }
             }
         } else {
-            read_compact_msel_string(&mut cur, &strings)?
+            read_compact_msel_string(&mut cur, &strings)?.to_owned()
         };
-        let plan_kind = cur.read_u8()?;
-        let operand_plan = match plan_kind {
-            0 => read_compact_msel_string(&mut cur, &strings)?,
-            1 => {
-                let program = read_compact_msel_string(&mut cur, &strings)?;
-                let inputs = read_compact_selector_inputs(&mut cur, &strings, version)?;
-                let diagnostic_index = cur.read_u16()?;
-                let diagnostic = if diagnostic_index == u16::MAX {
-                    None
-                } else {
-                    Some(strings.get(diagnostic_index as usize).ok_or_else(|| {
-                        OpcpuCodecError::InvalidChunkFormat {
-                            chunk: "CMSE".to_string(),
-                            detail: format!(
-                                "diagnostic string index {diagnostic_index} is out of range"
-                            ),
-                        }
-                    })?)
-                };
-                format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}{}",
-                    diagnostic.map_or_else(String::new, |code| {
-                        format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                    })
-                )
-            }
-            2 => {
-                let program = read_compact_msel_string(&mut cur, &strings)?;
-                let diagnostic_index = cur.read_u16()?;
-                let diagnostic = if diagnostic_index == u16::MAX {
-                    None
-                } else {
-                    Some(strings.get(diagnostic_index as usize).ok_or_else(|| {
-                        OpcpuCodecError::InvalidChunkFormat {
-                            chunk: "CMSE".to_string(),
-                            detail: format!(
-                                "diagnostic string index {diagnostic_index} is out of range"
-                            ),
-                        }
-                    })?)
-                };
-                format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SCALAR_PREFIX}{program}{}",
-                    diagnostic.map_or_else(String::new, |code| {
-                        format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                    })
-                )
-            }
-            3 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V2 => {
-                let program = read_compact_msel_string(&mut cur, &strings)?;
-                let inputs = read_compact_selector_inputs(&mut cur, &strings, version)?;
-                let diagnostic_index = cur.read_u16()?;
-                let diagnostic = if diagnostic_index == u16::MAX {
-                    None
-                } else {
-                    Some(strings.get(diagnostic_index as usize).ok_or_else(|| {
-                        OpcpuCodecError::InvalidChunkFormat {
-                            chunk: "CMSE".to_string(),
-                            detail: format!(
-                                "diagnostic string index {diagnostic_index} is out of range"
-                            ),
-                        }
-                    })?)
-                };
-                format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX}{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}{}",
-                    diagnostic.map_or_else(String::new, |code| {
-                        format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                    })
-                )
-            }
-            4 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V2 => {
-                let step_count = cur.read_u8()? as usize;
-                if step_count < 2 {
-                    return Err(OpcpuCodecError::InvalidChunkFormat {
-                        chunk: "CMSE".to_string(),
-                        detail: "semantic sequence requires at least two steps".to_string(),
-                    });
-                }
-                let mut steps = Vec::with_capacity(step_count);
-                for _ in 0..step_count {
-                    let kind = match cur.read_u8()? {
-                        0 => "match",
-                        1 => "encode",
-                        2 => "fixup",
-                        tag => {
-                            return Err(OpcpuCodecError::InvalidChunkFormat {
-                                chunk: "CMSE".to_string(),
-                                detail: format!("unsupported semantic sequence kind {tag}"),
-                            })
-                        }
-                    };
-                    let program = read_compact_msel_string(&mut cur, &strings)?;
-                    let inputs = read_compact_selector_inputs(&mut cur, &strings, version)?;
-                    steps.push(format!(
-                        "{kind}:{program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"
-                    ));
-                }
-                let diagnostic_index = cur.read_u16()?;
-                let diagnostic = if diagnostic_index == u16::MAX {
-                    None
-                } else {
-                    Some(strings.get(diagnostic_index as usize).ok_or_else(|| {
-                        OpcpuCodecError::InvalidChunkFormat {
-                            chunk: "CMSE".to_string(),
-                            detail: format!(
-                                "diagnostic string index {diagnostic_index} is out of range"
-                            ),
-                        }
-                    })?)
-                };
-                format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}{}{}",
-                    steps.join(";"),
-                    diagnostic.map_or_else(String::new, |code| {
-                        format!("{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{code}")
-                    })
-                )
-            }
-            5 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V3 => {
-                let requirement = read_compact_msel_string(&mut cur, &strings)?;
-                let nested = decode_compact_selector_plan(&mut cur, &strings, version)?;
-                format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{requirement};{nested}")
-            }
-            6 if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 => {
-                let diagnostic = read_compact_msel_string(&mut cur, &strings)?;
-                let inputs = read_compact_selector_inputs(&mut cur, &strings, version)?;
-                format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"
-                )
-            }
-            _ => {
-                return Err(OpcpuCodecError::InvalidChunkFormat {
-                    chunk: "CMSE".to_string(),
-                    detail: format!("unsupported compact operand-plan kind {plan_kind}"),
-                })
-            }
-        };
+        decode_compact_selector_plan(&mut cur, &strings, version, &mut plan)?;
         let (priority, unstable_widen, width_rank) =
             if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V5 {
                 let compact_priority = cur.read_u8()?;
@@ -3012,7 +2861,7 @@ pub(super) fn decode_compact_msel_chunk(
             mnemonic,
             shape_key,
             mode_key,
-            operand_plan,
+            operand_plan: plan.clone(),
             priority,
             unstable_widen,
             width_rank,

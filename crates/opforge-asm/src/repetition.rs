@@ -20,7 +20,7 @@ pub fn parse_line_ast_for_repetition(
     src: &str,
     line_num: u32,
 ) -> Result<LineAst, ParseError> {
-    parse_line_for_repetition(asm_line, src, line_num).map(|parsed| parsed.ast)
+    parse_line_for_repetition(asm_line, src, line_num).map(|parsed| Rc::unwrap_or_clone(parsed).ast)
 }
 
 pub(crate) fn parse_line_for_repetition(
@@ -54,13 +54,13 @@ pub(crate) fn parse_line_for_repetition(
         let bucket = asm_line.runtime_parse_bucket();
         crate::phase_profile::record_execution_path(Some(bucket), "vm.parse", elapsed);
         let (ast, end_span, end_token_text) = res?;
-        let parsed = CachedRuntimeParseResult {
+        let parsed = Rc::new(RuntimeParseResult {
             ast,
             end_span,
             end_token_text,
             processing_trace: None,
             lockstep_report: None,
-        };
+        });
         asm_line.insert_cached_runtime_parse(cache_key, &parsed);
         return Ok(parsed);
     }
@@ -81,13 +81,13 @@ pub(crate) fn parse_line_for_repetition(
         let bucket = asm_line.runtime_parse_bucket();
         crate::phase_profile::record_execution_path(Some(bucket), "rust.parse", elapsed);
     })?;
-    Ok(CachedRuntimeParseResult {
+    Ok(Rc::new(RuntimeParseResult {
         ast,
         end_span: parser.end_span(),
         end_token_text: parser.end_token_text().map(str::to_string),
         processing_trace: None,
         lockstep_report: None,
-    })
+    }))
 }
 
 pub fn statement_parts(ast: &LineAst) -> Option<(Option<Label>, String, Vec<Expr>)> {
@@ -152,10 +152,10 @@ pub fn find_matching_endfor(
         .skip(start_idx)
     {
         let line_num = (idx as u32).saturating_add(1);
-        let Ok(ast) = parse_line_ast_for_repetition(asm_line, line, line_num) else {
+        let Ok(parsed) = parse_line_for_repetition(asm_line, line, line_num) else {
             continue;
         };
-        let Some((_, mnemonic, _)) = statement_parts_ref(&ast) else {
+        let Some((_, mnemonic, _)) = statement_parts_ref(&parsed.ast) else {
             continue;
         };
         if is_for_like_directive_name(mnemonic) {
@@ -186,10 +186,10 @@ pub fn find_matching_endwhile(
         .skip(start_idx)
     {
         let line_num = (idx as u32).saturating_add(1);
-        let Ok(ast) = parse_line_ast_for_repetition(asm_line, line, line_num) else {
+        let Ok(parsed) = parse_line_for_repetition(asm_line, line, line_num) else {
             continue;
         };
-        let Some((_, mnemonic, _)) = statement_parts_ref(&ast) else {
+        let Some((_, mnemonic, _)) = statement_parts_ref(&parsed.ast) else {
             continue;
         };
         if is_while_like_directive_name(mnemonic) {

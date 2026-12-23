@@ -167,8 +167,12 @@ struct RuntimeParseCacheKey {
     route: RuntimeParseRouteKey,
 }
 
+// Both the route cache and a prepared source can hold the same parse.
+// Line-local execution state stays with AsmLine on every visit.
+pub(crate) type CachedRuntimeParseResult = Rc<RuntimeParseResult>;
+
 #[derive(Debug, Clone)]
-pub(crate) struct CachedRuntimeParseResult {
+pub(crate) struct RuntimeParseResult {
     pub ast: LineAst,
     pub end_span: Span,
     pub end_token_text: Option<String>,
@@ -738,13 +742,13 @@ impl<'a> AsmLine<'a> {
             // implicit default CPU. A target-dependent statement uses its model.
             if let Ok(parsed) = opasm::parse_statement(StatementRequest::new(line, line_num)) {
                 if self.cpu_neutral_preamble(&parsed.ast) {
-                    return Ok(CachedRuntimeParseResult {
+                    return Ok(Rc::new(RuntimeParseResult {
                         ast: parsed.ast,
                         end_span: parsed.end_span,
                         end_token_text: parsed.end_token_text,
                         processing_trace: None,
                         lockstep_report: None,
-                    });
+                    }));
                 }
             }
             let selected = models.model(self.cpu).map_err(|message| ParseError {
@@ -819,13 +823,13 @@ impl<'a> AsmLine<'a> {
         );
 
         let (ast, end_span, end_token_text, processing_trace, lockstep_report) = parsed_line?;
-        let result = CachedRuntimeParseResult {
+        let result = Rc::new(RuntimeParseResult {
             ast,
             end_span,
             end_token_text,
             processing_trace,
             lockstep_report,
-        };
+        });
         self.insert_cached_runtime_parse(cache_key, &result);
         Ok(result)
     }
@@ -2355,17 +2359,17 @@ impl<'a> AsmLine<'a> {
         prepared_line: Option<&PreparedLine>,
     ) -> LineStatus {
         if self.collect_runtime_traces {
-            if let Some(trace) = parsed_line.processing_trace {
+            if let Some(trace) = &parsed_line.processing_trace {
                 self.runtime_processing_traces
-                    .push((self.current_line_num, trace));
+                    .push((self.current_line_num, trace.clone()));
             }
         }
-        if let Some(report) = parsed_line.lockstep_report {
-            self.runtime_lockstep_report.extend(report);
+        if let Some(report) = &parsed_line.lockstep_report {
+            self.runtime_lockstep_report.extend(report.clone());
         }
         self.line_end_span = Some(parsed_line.end_span);
-        self.line_end_token = parsed_line.end_token_text;
-        self.process_ast_with_prepared(parsed_line.ast, prepared_line)
+        self.line_end_token.clone_from(&parsed_line.end_token_text);
+        self.process_ast_with_prepared(&parsed_line.ast, prepared_line)
     }
 
     pub(crate) fn can_process_cached_runtime_parse(
@@ -2395,7 +2399,7 @@ impl<'a> AsmLine<'a> {
 
     fn process_ast_with_prepared(
         &mut self,
-        ast: LineAst,
+        ast: &LineAst,
         prepared_line: Option<&PreparedLine>,
     ) -> LineStatus {
         if self
@@ -2433,7 +2437,7 @@ impl<'a> AsmLine<'a> {
 
         if !self.in_module() {
             if self.symbol_scope.saw_explicit_module {
-                if !matches!(ast, LineAst::Empty) && !Self::ast_is_toplevel_directive(&ast) {
+                if !matches!(ast, LineAst::Empty) && !Self::ast_is_toplevel_directive(ast) {
                     return self.failure(
                         LineStatus::Error,
                         AsmErrorKind::Directive,
@@ -2441,13 +2445,13 @@ impl<'a> AsmLine<'a> {
                         None,
                     );
                 }
-            } else if !matches!(ast, LineAst::Empty) && !Self::ast_is_toplevel_directive(&ast) {
+            } else if !matches!(ast, LineAst::Empty) && !Self::ast_is_toplevel_directive(ast) {
                 self.symbol_scope.top_level_content_seen = true;
             }
         }
 
         if self.output_state.in_meta_block && !self.cond_stack.skipping() {
-            match &ast {
+            match ast {
                 LineAst::Empty | LineAst::Conditional(..) => {}
                 LineAst::Statement(statement) => {
                     let label = &statement.label;
@@ -2486,15 +2490,12 @@ impl<'a> AsmLine<'a> {
             return match ast {
                 LineAst::Empty => LineStatus::NothingDone,
                 LineAst::Statement(statement) => {
-                    let label = statement.label;
-                    let mnemonic = statement.mnemonic;
-                    let operands = statement.operands;
-                    self.label = label.as_ref().map(|l| l.name.clone());
-                    self.mnemonic = mnemonic.clone();
+                    self.label = statement.label.as_ref().map(|l| l.name.clone());
+                    self.mnemonic = statement.mnemonic.clone();
                     self.process_struct_mode_statement_ast(
-                        label.as_ref(),
-                        mnemonic.as_deref(),
-                        &operands,
+                        statement.label.as_ref(),
+                        statement.mnemonic.as_deref(),
+                        &statement.operands,
                     )
                 }
                 _ => self.failure(
@@ -2582,7 +2583,7 @@ impl<'a> AsmLine<'a> {
                     );
                 }
                 if acquired {
-                    if let Err(message) = self.validate_acquired_use(&use_ast) {
+                    if let Err(message) = self.validate_acquired_use(use_ast) {
                         return self.failure_at_span(
                             LineStatus::Error,
                             AsmErrorKind::Directive,
@@ -2593,6 +2594,7 @@ impl<'a> AsmLine<'a> {
                     }
                 }
                 if self.pass == 1 {
+                    let use_ast = use_ast.clone();
                     let import = module_import_from_parser(
                         use_ast.module_id,
                         use_ast.alias,
@@ -2675,33 +2677,31 @@ impl<'a> AsmLine<'a> {
                 )
             }
             LineAst::Statement(statement) => {
-                let label = statement.label;
-                let mnemonic = statement.mnemonic;
-                let operands = statement.operands;
-                self.label = label.as_ref().map(|l| l.name.clone());
-                self.mnemonic = mnemonic.clone();
+                let label = statement.label.as_ref();
+                let mnemonic = statement.mnemonic.as_deref();
+                let operands = statement.operands.as_slice();
+                self.label = label.map(|l| l.name.clone());
+                self.mnemonic = statement.mnemonic.clone();
 
                 if self.cond_stack.skipping() {
                     // Only immutable .const statements participate here. This
                     // is a possible future binding under an unresolved guard,
                     // never a declaration, visibility grant or executed owner.
-                    if mnemonic
-                        .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(".const"))
+                    if mnemonic.is_some_and(|name| name.eq_ignore_ascii_case(".const"))
                         && self
                             .guard_stack
                             .iter()
                             .flatten()
                             .any(|index| self.guard_observations[*index].unresolved_at_observation)
                     {
-                        if let Some(label) = &label {
+                        if let Some(label) = label {
                             self.deferred_declaration_names
                                 .insert(self.scoped_define_name(&label.name).to_ascii_uppercase());
                         }
                     }
-                    if let Some(name) = mnemonic.as_deref() {
+                    if let Some(name) = mnemonic {
                         if runs_in_inactive_branch(name) {
-                            return self.process_directive_ast(name, &operands);
+                            return self.process_directive_ast(name, operands);
                         }
                     }
                     return LineStatus::Skip;
@@ -2710,7 +2710,7 @@ impl<'a> AsmLine<'a> {
                 let mnemonic = match mnemonic {
                     Some(m) => m,
                     None => {
-                        if let Some(label) = &label {
+                        if let Some(label) = label {
                             if let Some(status) = self.define_statement_label(label) {
                                 return status;
                             }
@@ -2719,9 +2719,9 @@ impl<'a> AsmLine<'a> {
                     }
                 };
 
-                if let Some(label) = &label {
-                    if !is_symbol_assignment_directive(&mnemonic)
-                        && !directive_handles_label_lifecycle(&mnemonic)
+                if let Some(label) = label {
+                    if !is_symbol_assignment_directive(mnemonic)
+                        && !directive_handles_label_lifecycle(mnemonic)
                     {
                         if let Some(status) = self.define_statement_label(label) {
                             return status;
@@ -2729,16 +2729,16 @@ impl<'a> AsmLine<'a> {
                     }
                 }
 
-                if let Err((_, error)) = self.resolve_pending_typed_operands(&operands) {
+                if let Err((_, error)) = self.resolve_pending_typed_operands(operands) {
                     return self.failure(LineStatus::Error, error.kind(), error.message(), None);
                 }
-                self.record_operand_references(&operands);
-                let mut status = self.process_directive_ast(&mnemonic, &operands);
+                self.record_operand_references(operands);
+                let mut status = self.process_directive_ast(mnemonic, operands);
                 if status == LineStatus::NothingDone {
                     if mnemonic.starts_with('.') {
-                        return self.failure_for_unknown_directive(&mnemonic);
+                        return self.failure_for_unknown_directive(mnemonic);
                     }
-                    status = self.process_instruction_ast(&mnemonic, &operands, prepared_line);
+                    status = self.process_instruction_ast(mnemonic, operands, prepared_line);
                 }
                 status
             }

@@ -38,6 +38,29 @@ fn generic_directive_resets_line_state_on_fresh_cached_and_prepared_routes() {
 }
 
 #[test]
+fn prepared_statement_replays_with_current_address_and_loop_value() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = AsmLine::with_cpu(&mut symbols, m6502_cpu_id, &registry);
+    asm.set_runtime_parse_cache(Some(Default::default()));
+    asm.set_collect_runtime_traces(true);
+    let source = ".word $ + iteration";
+    let parsed = crate::repetition::parse_line_for_repetition(&asm, source, 8).unwrap();
+
+    for (addr, value, expected) in [(0x1200, 3, [3, 0x12]), (0x1600, 5, [5, 0x16])] {
+        asm.push_loop_var("iteration", value);
+        let status = asm.process_cached_runtime_parse(source, 8, addr, 2, parsed.clone(), None);
+        asm.pop_loop_var();
+        assert_eq!(status, LineStatus::Ok, "{:?}", asm.error());
+        assert_eq!(asm.bytes(), expected);
+        let traces = asm.take_runtime_processing_traces();
+        assert_eq!(traces.len(), 1);
+        assert_eq!(traces[0].0, 8);
+        assert_partitioned_line_trace(&traces[0].1);
+    }
+}
+
+#[test]
 fn unknown_dot_statements_never_fall_through_to_cpu_processing() {
     for cpu in [m6502_cpu_id, z80_cpu_id, m68000_cpu_id] {
         for source in [".not_a_directive (1+2)", ".lda 1", ".move (1+2)"] {

@@ -788,6 +788,20 @@ selected .const "Toolbar"
         assert_eq!(evaluator.pass_number(), 1);
     }
     #[test]
+    fn configured_imports_preserve_aliases_and_values_at_the_use_site() {
+        let graph = compound_graph(concat!(
+            ".module main\nflag .var 1\n.if flag\n",
+            ".use dep (emit as show) with (arg=flag)\n.else\n.use missing\n.endif\n",
+            "flag .set 0\n.show\n.endmodule\n",
+            ".module dep\n.pub\nemit .macro\n.byte 23\n.endmacro\n.endmodule\n"
+        ))
+        .unwrap();
+        assert_eq!(graph.module_parameters["dep"]["ARG"], AsmValue::Scalar(1));
+        assert!(graph.lines.iter().any(|line| line.trim() == ".byte 23"));
+        assert!(!graph.lines.iter().any(|line| line.trim() == ".show"));
+    }
+
+    #[test]
     fn configured_compound_conditionals_keep_dependency_macro_imports() {
         let graph = compound_graph(concat!(
             ".module main\n.use middle with (ITEMS={2,4})\n.endmodule\n",

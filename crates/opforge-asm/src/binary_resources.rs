@@ -84,16 +84,22 @@ impl BinaryResources {
             return None;
         }
         let mut map = self.source_map.clone();
-        let files = Arc::make_mut(&mut map.source_files);
         for origin in self.source_map.origins() {
-            if let Some(file) = &origin.file {
-                if let Some(bytes) = self.cache.get(Path::new(file)) {
-                    if let Ok(text) = std::str::from_utf8(bytes) {
-                        files
-                            .entry(file.clone())
-                            .or_insert_with(|| text.lines().map(str::to_owned).collect());
-                    }
-                }
+            let Some(file) = &origin.file else {
+                continue;
+            };
+            // Many lines can refer to the same include. Decode it once and
+            // keep any physical snapshot already supplied by preparation.
+            if map.source_files.contains_key(file) {
+                continue;
+            }
+            if let Some(text) = self
+                .cache
+                .get(Path::new(file))
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            {
+                Arc::make_mut(&mut map.source_files)
+                    .insert(file.clone(), text.lines().map(str::to_owned).collect());
             }
         }
         Some(map)
@@ -350,6 +356,38 @@ mod tests {
         binary_resource::{BinaryResourceContext, BinaryResourceReader},
         source_map::SourceOrigin,
     };
+    #[test]
+    fn acquired_source_snapshots_keep_prepared_text_and_append_only_utf8_files() {
+        let root = SourceOrigin::new(Some("main.asm".into()), 1);
+        let mut map = SourceMap::new(vec![root.clone()]);
+        Arc::make_mut(&mut map.source_files).insert("main.asm".into(), vec!["original".into()]);
+        let mut resources = BinaryResources::new(map);
+        assert!(resources.acquired_source_map().is_none());
+        for (path, bytes) in [
+            ("main.asm", b"changed".as_slice()),
+            ("leaf.inc", b"one\r\ntwo\n"),
+            ("raw.bin", &[0xff]),
+        ] {
+            resources
+                .cache
+                .insert(path.into(), Arc::new(bytes.to_vec()));
+        }
+        let extra = [
+            root,
+            SourceOrigin::new(Some("leaf.inc".into()), 1),
+            SourceOrigin::new(Some("leaf.inc".into()), 2),
+            SourceOrigin::new(Some("raw.bin".into()), 1),
+            SourceOrigin::generated(None, 1),
+        ];
+        resources.source_map.append_origins(&extra);
+        let snapshot = resources.acquired_source_map().unwrap();
+        assert_eq!(snapshot.source_files["main.asm"], ["original"]);
+        assert_eq!(snapshot.source_files["leaf.inc"], ["one", "two"]);
+        assert_eq!(snapshot.source_files.len(), 2);
+        assert_eq!(&snapshot.origins()[1..], extra);
+        assert_eq!(resources.source_map.source_files.len(), 1);
+    }
+
     #[test]
     fn acquired_source_identity_retains_definition_origins() {
         let mut resources = BinaryResources::new(SourceMap::default());

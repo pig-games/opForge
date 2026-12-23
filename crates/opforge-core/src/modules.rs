@@ -2,7 +2,9 @@
 
 //! Parser-backed helpers for module and `.use` syntax.
 
-use crate::parser::{Expr, LineAst, Parser};
+use crate::parser::{Expr, LineAst, Parser, UseItem, UseParam};
+use crate::tokenizer::Span;
+use types::line_ast::UseAst;
 use types::processing::{ProcessingOutcome, ProcessingReturn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +14,28 @@ pub struct UseDirectiveSpec {
     pub items: Vec<String>,
     pub item_aliases: Vec<Option<String>>,
     pub section_maps: Vec<(String, String)>,
+}
+
+impl UseDirectiveSpec {
+    /// Preserve names, aliases and section mappings. Parameters are evaluated at the use site.
+    pub fn from_ast(import: &UseAst<UseItem, UseParam, Span>) -> Self {
+        let (items, item_aliases) = import
+            .items
+            .iter()
+            .map(|item| (item.name.clone(), item.alias.clone()))
+            .unzip();
+        Self {
+            module_id: import.module_id.clone(),
+            alias: import.alias.clone(),
+            items,
+            item_aliases,
+            section_maps: import
+                .section_maps
+                .iter()
+                .map(|map| (map.logical.clone(), map.concrete.clone()))
+                .collect(),
+        }
+    }
 }
 
 fn parse_line_ast(line: &str, line_num: u32) -> Option<LineAst> {
@@ -98,25 +122,7 @@ pub fn collect_use_directives_with_items(lines: &[String]) -> Vec<UseDirectiveSp
             continue;
         };
         if let LineAst::Use(use_ast) = ast {
-            let item_names: Vec<String> =
-                use_ast.items.iter().map(|item| item.name.clone()).collect();
-            let item_aliases: Vec<Option<String>> = use_ast
-                .items
-                .iter()
-                .map(|item| item.alias.clone())
-                .collect();
-            let section_maps: Vec<(String, String)> = use_ast
-                .section_maps
-                .iter()
-                .map(|section_map| (section_map.logical.clone(), section_map.concrete.clone()))
-                .collect();
-            uses.push(UseDirectiveSpec {
-                module_id: use_ast.module_id,
-                alias: use_ast.alias,
-                items: item_names,
-                item_aliases,
-                section_maps,
-            });
+            uses.push(UseDirectiveSpec::from_ast(&use_ast));
         }
     }
     uses

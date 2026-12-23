@@ -158,7 +158,7 @@ pub struct AcquiredGraphSite {
 
 #[derive(Debug, Clone)]
 pub struct SourceMap {
-    origins: Vec<SourceOrigin>,
+    origins: std::sync::Arc<Vec<SourceOrigin>>,
     /// Physical source snapshots used by reports and diagnostic context.
     pub source_files: std::sync::Arc<std::collections::HashMap<String, Vec<String>>>,
     pub root_file: Option<String>,
@@ -186,7 +186,7 @@ impl Default for SourceMap {
 impl SourceMap {
     pub fn new(origins: Vec<SourceOrigin>) -> Self {
         Self {
-            origins,
+            origins: origins.into(),
             source_files: Default::default(),
             root_file: None,
             binary_reader: None,
@@ -204,7 +204,9 @@ impl SourceMap {
     /// Allocate stable statement identities for sources acquired during execution.
     pub fn append_origins(&mut self, origins: &[SourceOrigin]) -> u32 {
         let first = self.origins.len() as u32 + 1;
-        self.origins.extend_from_slice(origins);
+        if !origins.is_empty() {
+            std::sync::Arc::make_mut(&mut self.origins).extend_from_slice(origins);
+        }
         first
     }
 
@@ -219,6 +221,24 @@ impl SourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_map_clones_append_independent_origins() {
+        let root = SourceOrigin::new(Some("main.asm".into()), 10);
+        let mut map = SourceMap::new(vec![root.clone()]);
+        let mut execution = map.clone();
+        let generated = SourceOrigin::generated(None, 3).with_macro_scope();
+        let included = SourceOrigin::new(Some("include.asm".into()), 8);
+        assert_eq!(execution.append_origins(&[]), 2);
+        assert_eq!(
+            execution.append_origins(std::slice::from_ref(&generated)),
+            2
+        );
+        assert!(map.origin_for_line(2).is_none());
+        assert_eq!(map.append_origins(std::slice::from_ref(&included)), 2);
+        assert_eq!(map.origins(), [root.clone(), included]);
+        assert_eq!(execution.origins(), [root, generated]);
+    }
 
     #[test]
     fn source_map_resolves_one_based_lines() {

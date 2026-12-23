@@ -1322,17 +1322,7 @@ impl<'a> AsmLine<'a> {
                     .module_active
                     .clone()
                     .expect("module active"),
-                spec: opcore::modules::UseDirectiveSpec {
-                    module_id: import.module_id.clone(),
-                    alias: import.alias.clone(),
-                    items: import.items.iter().map(|item| item.name.clone()).collect(),
-                    item_aliases: import.items.iter().map(|item| item.alias.clone()).collect(),
-                    section_maps: import
-                        .section_maps
-                        .iter()
-                        .map(|map| (map.logical.clone(), map.concrete.clone()))
-                        .collect(),
-                },
+                spec: opcore::modules::UseDirectiveSpec::from_ast(import),
                 params: parameters,
                 span: Span {
                     line: origin.line,

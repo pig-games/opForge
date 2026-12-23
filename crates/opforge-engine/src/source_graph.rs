@@ -14,10 +14,11 @@ use opcore::expr::{eval_expr as eval_core_expr, EvalContext};
 use opcore::expression::expression_contains;
 use opcore::macro_processor::CompileTimeVisibility;
 use opcore::modules::{expr_to_ident, extract_module_block, UseDirectiveSpec};
-use opcore::parser::{Expr, LineAst, Parser};
+use opcore::parser::{Expr, LineAst, Parser, UseItem, UseParam};
 use opcore::tokenizer::{ConditionalKind, Span};
 use registry::ModuleRegistry;
 use types::asm_value::AsmValue;
+use types::line_ast::UseAst;
 use types::path_display::stable_path_string;
 use types::processing::ProcessingOutcome;
 use types::source_map::{SourceMap, SourceOrigin};
@@ -45,7 +46,7 @@ struct ModuleSource {
     lines: Vec<String>,
     first_line: u32,
     origins: Vec<SourceOrigin>,
-    params: HashMap<String, AsmValue>,
+    use_directives: Vec<UseDirectiveSpec>,
 }
 
 #[derive(Clone)]
@@ -755,20 +756,15 @@ impl UncertainWrites {
     }
 }
 
-fn scan_active_module_items_with_values(
-    lines: &[String],
-    values: StaticConditionalEvalContext,
-) -> Vec<LineAst> {
-    scan_module_items(lines, values, false)
-}
+type ParsedUse = UseAst<UseItem, UseParam, Span>;
 
-fn scan_module_items(
+fn visit_module_uses(
     lines: &[String],
     mut values: StaticConditionalEvalContext,
     potential: bool,
-) -> Vec<LineAst> {
+    visit: &mut dyn FnMut(ParsedUse, &StaticConditionalEvalContext) -> Result<(), AsmRunError>,
+) -> Result<(), AsmRunError> {
     let _parse_scope = phase_profile::scope(PhaseBucket::PrepareParseLineAst);
-    let mut out = Vec::new();
     let mut stack = Vec::new();
     let mut scope_depth = 0;
     let mut uncertain_writes = UncertainWrites::default();
@@ -787,29 +783,27 @@ fn scan_module_items(
             }
             continue;
         }
-        if current_branch_is_active(&stack) {
-            if !uncertain_writes.in_runtime_repetition()
-                && !stack
-                    .iter()
-                    .any(|frame| frame.uncertain || frame.unresolved)
-            {
-                values.record_struct(&ast, scope_depth);
-            }
-            update_nested_scope_depth(&ast, &mut scope_depth);
-            if scope_depth == 0
-                && !uncertain_writes.in_runtime_repetition()
-                && !stack
-                    .iter()
-                    .any(|frame| frame.uncertain || frame.unresolved)
-            {
-                record_compile_time_value(&ast, &mut values);
-            }
+        if !current_branch_is_active(&stack) {
+            continue;
+        }
+        let certain = !uncertain_writes.in_runtime_repetition()
+            && !stack
+                .iter()
+                .any(|frame| frame.uncertain || frame.unresolved);
+        if certain {
+            values.record_struct(&ast, scope_depth);
+        }
+        update_nested_scope_depth(&ast, &mut scope_depth);
+        if certain && scope_depth == 0 {
+            record_compile_time_value(&ast, &mut values);
+        }
+        if let LineAst::Use(import) = ast {
             if !potential || scope_depth == 0 {
-                out.push(ast);
+                visit(import, &values)?;
             }
         }
     }
-    out
+    Ok(())
 }
 
 pub(crate) fn scan_module_ids_from_processing(lines: &[String]) -> Vec<String> {
@@ -856,133 +850,67 @@ fn scan_module_starts_from_processing(lines: &[String]) -> Vec<(String, usize)> 
 
 // Module configuration is needed before the dependency is assembled. Evaluate
 // imports in source order using only values already defined by the caller.
-fn collect_configured_uses(source: &ModuleSource) -> Result<Vec<ModuleUseRef>, AsmRunError> {
-    let mut values = StaticConditionalEvalContext {
-        values: source.params.clone(),
-        mutable: HashSet::new(),
-        module_id: Some(source.module_id.clone()),
-        ..StaticConditionalEvalContext::default()
-    };
-    let mut stack = Vec::new();
-    let mut scope_depth = 0;
-    let mut uncertain_writes = UncertainWrites::default();
-    let mut uses = Vec::new();
-    for (idx, line) in source.lines.iter().enumerate() {
-        let Some(ast) = parse_graph_line(line, idx as u32 + 1) else {
-            if !values.struct_body.is_empty() {
-                values.invalid_struct = true;
-            }
-            continue;
-        };
-        uncertain_writes.observe(&ast, &mut values);
-        if let LineAst::Conditional(cond) = &ast {
-            apply_conditional_ast(&mut stack, cond.kind, &cond.exprs, &values, false);
-            if !values.struct_body.is_empty() && stack.iter().any(|frame| frame.unresolved) {
-                values.invalid_struct = true;
-            }
-            continue;
-        }
-        if !current_branch_is_active(&stack) {
-            continue;
-        }
-        if !uncertain_writes.in_runtime_repetition()
-            && !stack
-                .iter()
-                .any(|frame| frame.uncertain || frame.unresolved)
-        {
-            values.record_struct(&ast, scope_depth);
-        }
-        update_nested_scope_depth(&ast, &mut scope_depth);
-        if scope_depth == 0
-            && !uncertain_writes.in_runtime_repetition()
-            && !stack
-                .iter()
-                .any(|frame| frame.uncertain || frame.unresolved)
-        {
-            record_compile_time_value(&ast, &mut values);
-        }
-        if let LineAst::Use(use_ast) = ast {
-            let mut import = ModuleUseRef {
-                module_id: use_ast.module_id,
-                span: Span {
-                    line: use_ast.span.line + source.first_line - 1,
-                    ..use_ast.span
-                },
-                params: HashMap::new(),
-            };
-            for param in use_ast.params {
-                let key = param.name.to_ascii_uppercase();
-                if import.params.contains_key(&key) {
-                    return Err(module_import_error(
-                        &format!("duplicate .use parameter: {}", param.name),
-                        Some(&param.name),
-                        &import,
-                        &source.path,
-                        &source.lines,
-                    ));
-                }
-                if contains_string_literal(&param.value) {
-                    return Err(module_import_error(
-                        &format!(
-                            ".use parameter {}: string values are not supported",
-                            param.name
-                        ),
-                        Some(&param.name),
-                        &import,
-                        &source.path,
-                        &source.lines,
-                    ));
-                }
-                let value = values.evaluate(&param.value).map_err(|err| {
-                    module_import_error(
-                        &format!(".use parameter {}: {}", param.name, err),
-                        Some(&param.name),
-                        &import,
-                        &source.path,
-                        &source.lines,
-                    )
-                })?;
-                import.params.insert(key, value);
-            }
-            uses.push(import);
-        }
-    }
-    Ok(uses)
-}
-
-fn collect_use_directives_with_items_from_processing(
-    source: &ModuleSource,
-) -> Vec<UseDirectiveSpec> {
-    let mut uses = Vec::new();
+// Keep each active directive for macro visibility. Replaying the same configuration
+// scan after dependency loading would parse the entire source a second time.
+fn collect_configured_uses(
+    source: &mut ModuleSource,
+    params: &HashMap<String, AsmValue>,
+) -> Result<Vec<ModuleUseRef>, AsmRunError> {
     let values = StaticConditionalEvalContext {
-        values: source.params.clone(),
-        mutable: HashSet::new(),
+        values: params.clone(),
         module_id: Some(source.module_id.clone()),
         ..StaticConditionalEvalContext::default()
     };
-    for ast in scan_active_module_items_with_values(&source.lines, values) {
-        let LineAst::Use(use_ast) = ast else {
-            continue;
-        };
-        let item_aliases = use_ast
-            .items
-            .iter()
-            .map(|item| item.alias.clone())
-            .collect();
-        let section_maps = use_ast
-            .section_maps
-            .iter()
-            .map(|section_map| (section_map.logical.clone(), section_map.concrete.clone()))
-            .collect();
-        uses.push(UseDirectiveSpec {
+    let mut uses = Vec::new();
+    visit_module_uses(&source.lines, values, false, &mut |use_ast, values| {
+        let directive = UseDirectiveSpec::from_ast(&use_ast);
+        let mut import = ModuleUseRef {
             module_id: use_ast.module_id,
-            alias: use_ast.alias,
-            items: use_ast.items.into_iter().map(|item| item.name).collect(),
-            item_aliases,
-            section_maps,
-        });
-    }
-    uses
+            span: Span {
+                line: use_ast.span.line + source.first_line - 1,
+                ..use_ast.span
+            },
+            params: HashMap::new(),
+        };
+        for param in use_ast.params {
+            let key = param.name.to_ascii_uppercase();
+            if import.params.contains_key(&key) {
+                return Err(module_import_error(
+                    &format!("duplicate .use parameter: {}", param.name),
+                    Some(&param.name),
+                    &import,
+                    &source.path,
+                    &source.lines,
+                ));
+            }
+            if contains_string_literal(&param.value) {
+                return Err(module_import_error(
+                    &format!(
+                        ".use parameter {}: string values are not supported",
+                        param.name
+                    ),
+                    Some(&param.name),
+                    &import,
+                    &source.path,
+                    &source.lines,
+                ));
+            }
+            let value = values.evaluate(&param.value).map_err(|err| {
+                module_import_error(
+                    &format!(".use parameter {}: {}", param.name, err),
+                    Some(&param.name),
+                    &import,
+                    &source.path,
+                    &source.lines,
+                )
+            })?;
+            import.params.insert(key, value);
+        }
+        source.use_directives.push(directive);
+        uses.push(import);
+        Ok(())
+    })?;
+    Ok(uses)
 }
 
 fn collect_source_files(
@@ -1120,8 +1048,7 @@ fn load_module_recursive(
         return Ok(());
     }
     // A module is loaded once. Subsequent visits check the stack and configuration above.
-    let source = if let Some(mut source) = ctx.entry_modules.remove(&canonical) {
-        source.params.clone_from(&import.params);
+    let mut source = if let Some(source) = ctx.entry_modules.remove(&canonical) {
         source
     } else {
         let Some(infos) = ctx.index.modules.get(&canonical) else {
@@ -1222,11 +1149,11 @@ fn load_module_recursive(
                 .to_vec(),
             lines: module_lines,
             first_line,
-            params: import.params.clone(),
+            use_directives: Vec::new(),
         }
     };
     ctx.stack.push(module_id.to_string());
-    for dep in collect_configured_uses(&source)? {
+    for dep in collect_configured_uses(&mut source, &import.params)? {
         load_module_recursive(&dep, ctx, &source.path, &source.lines)?;
     }
     for dep in ctx
@@ -1418,7 +1345,7 @@ pub(crate) fn load_module_graph_contextual(
                 lines: root_lines.clone(),
                 origins: root_origins.clone(),
                 first_line: 1,
-                params: HashMap::new(),
+                use_directives: Vec::new(),
             },
         );
     } else {
@@ -1453,7 +1380,7 @@ pub(crate) fn load_module_graph_contextual(
                     origins: root_origins[block_start..end].to_vec(),
                     lines: root_lines[block_start..end].to_vec(),
                     first_line: block_start as u32 + 1,
-                    params: HashMap::new(),
+                    use_directives: Vec::new(),
                 },
             );
             cursor = end;
@@ -1517,7 +1444,7 @@ pub(crate) fn load_module_graph_contextual(
                 lines: declaration.lines.clone(),
                 origins: declaration.origins.clone(),
                 first_line: origin.line,
-                params: HashMap::new(),
+                use_directives: Vec::new(),
             },
         );
         if let Some(owner) = declaration.owner.as_deref() {
@@ -1551,34 +1478,33 @@ pub(crate) fn load_module_graph_contextual(
         siblings: &siblings,
         deferred_missing: defer_missing.then_some(&mut deferred_missing),
     };
-    // Prioritize source roots before potential module-scope import targets,
-    // including branches whose conditions need configuration parameters. These
-    // scheduling hints do not activate imports; configured evaluation still
-    // selects dependencies and rejects only actual import cycles.
-    let entry_targets: HashSet<String> = ctx
-        .entry_modules
-        .values()
-        .flat_map(|source| {
-            scan_module_items(&source.lines, StaticConditionalEvalContext::default(), true)
-        })
-        .filter_map(|ast| match ast {
-            LineAst::Use(use_ast) => Some(canonical_module_id(&use_ast.module_id)),
-            _ => None,
-        })
-        .chain(
-            acquired
-                .uses
-                .iter()
-                .map(|dep| canonical_module_id(&dep.spec.module_id)),
-        )
-        .chain(
-            siblings
-                .values()
-                .flatten()
-                .map(|dep| canonical_module_id(&dep.module_id)),
-        )
-        .collect();
-    entry_order.sort_by_key(|id| entry_targets.contains(&canonical_module_id(id)));
+    // Potential imports only affect the relative order of entry modules.
+    // A single entry still resolves its actual dependencies during loading.
+    if entry_order.len() > 1 {
+        let mut entry_targets: HashSet<String> = acquired
+            .uses
+            .iter()
+            .map(|dep| canonical_module_id(&dep.spec.module_id))
+            .chain(
+                siblings
+                    .values()
+                    .flatten()
+                    .map(|dep| canonical_module_id(&dep.module_id)),
+            )
+            .collect();
+        for source in ctx.entry_modules.values() {
+            visit_module_uses(
+                &source.lines,
+                StaticConditionalEvalContext::default(),
+                true,
+                &mut |import, _| {
+                    entry_targets.insert(canonical_module_id(&import.module_id));
+                    Ok(())
+                },
+            )?;
+        }
+        entry_order.sort_by_key(|id| entry_targets.contains(&canonical_module_id(id)));
+    }
     for id in entry_order {
         if ctx.loaded.contains(&canonical_module_id(&id)) {
             continue;
@@ -1601,18 +1527,14 @@ pub(crate) fn load_module_graph_contextual(
     for (module_id, source) in &mut order {
         let module_lines = &source.lines;
         let canonical = canonical_module_id(module_id);
-        let mut use_directives: Vec<UseDirectiveSpec> =
-            collect_use_directives_with_items_from_processing(source);
-        use_directives.extend(
-            acquired
-                .uses
-                .iter()
-                .filter(|import| import.owner.eq_ignore_ascii_case(module_id))
-                .map(|import| import.spec.clone()),
-        );
+        let acquired_uses = acquired
+            .uses
+            .iter()
+            .filter(|import| import.owner.eq_ignore_ascii_case(module_id))
+            .map(|import| &import.spec);
 
         let mut mp = AsmMacroProcessor::new(pp_macro_depth);
-        for import in &use_directives {
+        for import in source.use_directives.iter().chain(acquired_uses) {
             let dep_canonical = canonical_module_id(&import.module_id);
             if let Some(dep_exports) = module_exports.get(&dep_canonical) {
                 if is_wildcard_selective(&import.items) {

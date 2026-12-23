@@ -2031,6 +2031,9 @@ fn run_assembly_with_prepared(
         .set_implicit_hunk_output_requested(request.hunk_name_override.is_some() || cli_object);
     let remap_diags = |assembler: &mut Assembler| {
         let mut diagnostics = assembler.take_diagnostics();
+        if diagnostics.is_empty() {
+            return diagnostics;
+        }
         if let Some(map) = assembler.acquired_source_map() {
             remap_diagnostics_with_source_map(&mut diagnostics, &map);
         } else {

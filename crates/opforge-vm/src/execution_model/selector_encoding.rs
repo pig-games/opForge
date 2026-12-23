@@ -1299,6 +1299,43 @@ fn semantic_plan_inputs_with_value_diagnostic(
         {
             return Err("signed scalar projection requires a supported scalar source".into());
         }
+        let tuple = source
+            .strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX)
+            .map(|spec| (spec, true))
+            .or_else(|| {
+                source
+                    .strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX)
+                    .map(|spec| (spec, false))
+            });
+        if let Some((spec, qualified)) = tuple {
+            let Some(value) = project_tuple_register(source, spec, qualified, input, expr_ctx)?
+            else {
+                return Ok(None);
+            };
+            values.push(value);
+            continue;
+        }
+        let indirect = source
+            .strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX)
+            .map(|spec| (spec, None))
+            .or_else(|| {
+                source
+                    .strip_prefix(MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX)
+                    .map(|spec| (spec, Some(UnaryOp::Plus)))
+            })
+            .or_else(|| {
+                source
+                    .strip_prefix(MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX)
+                    .map(|spec| (spec, Some(UnaryOp::Minus)))
+            });
+        if let Some((spec, unary)) = indirect {
+            let Some(value) = project_indirect_register(source, spec, unary, input, expr_ctx)?
+            else {
+                return Ok(None);
+            };
+            values.push(value);
+            continue;
+        }
         if let Some(spec) = source.strip_prefix("target:call_arg_value") {
             let Some((index, arg)) = spec.split_once(".arg") else {
                 return Err(format!(
@@ -2536,266 +2573,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
             values.push(expr_ctx.eval_expr(item)?);
             continue;
         }
-        if let Some(tuple_spec) =
-            source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX)
-        {
-            let Some((index, item_qualifier_class)) =
-                tuple_spec.split_once(MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR)
-            else {
-                return Err(format!(
-                    "semantic indirect tuple qualified-register source '{source}' requires an item index"
-                ));
-            };
-            let Some((item, qualifier_class)) =
-                item_qualifier_class.split_once(MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR)
-            else {
-                return Err(format!(
-                    "semantic indirect tuple qualified-register source '{source}' requires a qualifier"
-                ));
-            };
-            let Some((expected_qualifier, class)) = qualifier_class.split_once(".class") else {
-                return Err(format!(
-                    "semantic indirect tuple qualified-register source '{source}' requires an expected class"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple source '{source}'")
-            })?;
-            let item = item.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple item '{source}'")
-            })?;
-            let class = class.parse::<u16>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid register class '{source}'")
-            })?;
-            if expected_qualifier.is_empty() {
-                return Err(format!(
-                    "semantic indirect tuple qualified-register source '{source}' has an empty qualifier"
-                ));
-            }
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Expr::Indirect(inner, _) = expr else {
-                return Ok(None);
-            };
-            let Expr::Tuple(items, _) = inner.as_ref() else {
-                return Ok(None);
-            };
-            let Some(item) = items.get(item) else {
-                return Ok(None);
-            };
-            let item = match item {
-                Expr::Binary {
-                    op: BinaryOp::Multiply,
-                    left,
-                    right,
-                    ..
-                } if expr_ctx.eval_expr(right).ok() == Some(1) => left.as_ref(),
-                Expr::Binary {
-                    op: BinaryOp::Multiply,
-                    left,
-                    right,
-                    ..
-                } if expr_ctx.eval_expr(left).ok() == Some(1) => right.as_ref(),
-                item => item,
-            };
-            let register_id = match item {
-                Expr::Member { base, field, .. } => {
-                    if !field.eq_ignore_ascii_case(expected_qualifier) {
-                        return Ok(None);
-                    }
-                    match base.as_ref() {
-                        Expr::Register(id, _) | Expr::Identifier(id, _) => id.as_str(),
-                        _ => return Ok(None),
-                    }
-                }
-                Expr::Register(id, _) | Expr::Identifier(id, _) => {
-                    let Some((base, qualifier)) = id.rsplit_once('.') else {
-                        return Ok(None);
-                    };
-                    if !qualifier.eq_ignore_ascii_case(expected_qualifier) {
-                        return Ok(None);
-                    }
-                    base
-                }
-                _ => return Ok(None),
-            };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
-                return Ok(None);
-            };
-            if register.class != class {
-                return Ok(None);
-            }
-            values.push(i64::from(register.index));
-            continue;
-        }
-        if let Some(tuple_spec) =
-            source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX)
-        {
-            let Some((index, item_and_class)) =
-                tuple_spec.split_once(MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR)
-            else {
-                return Err(format!(
-                    "semantic indirect tuple register source '{source}' requires an item index"
-                ));
-            };
-            let Some((item, class)) = item_and_class.split_once(".class") else {
-                return Err(format!(
-                    "semantic indirect tuple register source '{source}' requires an expected class"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple source '{source}'")
-            })?;
-            let item = item.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple item '{source}'")
-            })?;
-            let class = class.parse::<u16>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid register class '{source}'")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Expr::Indirect(inner, _) = expr else {
-                return Ok(None);
-            };
-            let Expr::Tuple(items, _) = inner.as_ref() else {
-                return Ok(None);
-            };
-            let Some(item) = items.get(item) else {
-                return Ok(None);
-            };
-            let item = match item {
-                Expr::Binary {
-                    op: BinaryOp::Multiply,
-                    left,
-                    right,
-                    ..
-                } if expr_ctx.eval_expr(right).ok() == Some(1) => left.as_ref(),
-                Expr::Binary {
-                    op: BinaryOp::Multiply,
-                    left,
-                    right,
-                    ..
-                } if expr_ctx.eval_expr(left).ok() == Some(1) => right.as_ref(),
-                item => item,
-            };
-            let register_id = match item {
-                Expr::Register(id, _) | Expr::Identifier(id, _) => id,
-                _ => return Ok(None),
-            };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
-                return Ok(None);
-            };
-            if register.class != class {
-                return Ok(None);
-            }
-            values.push(i64::from(register.index));
-            continue;
-        }
-        if let Some(register_spec) =
-            source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX)
-        {
-            let Some((index, class)) = register_spec.split_once(".class") else {
-                return Err(format!(
-                    "semantic indirect register source '{source}' requires an expected class"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid indirect source '{source}'")
-            })?;
-            let class = class.parse::<u16>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid register class '{source}'")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Expr::Indirect(inner, _) = expr else {
-                return Ok(None);
-            };
-            let register_id = match inner.as_ref() {
-                Expr::Register(id, _) | Expr::Identifier(id, _) => id,
-                _ => return Ok(None),
-            };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
-                return Ok(None);
-            };
-            if register.class != class {
-                return Ok(None);
-            }
-            values.push(i64::from(register.index));
-            continue;
-        }
-        let unary_indirect = [
-            (
-                MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
-                UnaryOp::Plus,
-            ),
-            (
-                MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-                UnaryOp::Minus,
-            ),
-        ]
-        .into_iter()
-        .find_map(|(prefix, expected_op)| {
-            source
-                .strip_prefix(prefix)
-                .map(|register_spec| (register_spec, expected_op))
-        });
-        if let Some((register_spec, expected_op)) = unary_indirect {
-            let Some((index, class)) = register_spec.split_once(".class") else {
-                return Err(format!(
-                    "semantic unary indirect register source '{source}' requires an expected class"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid unary indirect source '{source}'")
-            })?;
-            let class = class.parse::<u16>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid register class '{source}'")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Expr::Unary {
-                op,
-                expr: unary_inner,
-                ..
-            } = expr
-            else {
-                return Ok(None);
-            };
-            if *op != expected_op {
-                return Ok(None);
-            }
-            let Expr::Indirect(indirect_inner, _) = unary_inner.as_ref() else {
-                return Ok(None);
-            };
-            let register_id = match indirect_inner.as_ref() {
-                Expr::Register(id, _) | Expr::Identifier(id, _) => id,
-                _ => return Ok(None),
-            };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
-                return Ok(None);
-            };
-            if register.class != class {
-                return Ok(None);
-            }
-            values.push(i64::from(register.index));
-            continue;
-        }
         if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX) {
             let Some((index, expected_field)) =
                 member_spec.split_once(MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR)
@@ -2963,6 +2740,145 @@ fn semantic_plan_inputs_with_value_diagnostic(
         )));
     }
     Ok(Some(values))
+}
+
+fn project_indirect_register(
+    source: &str,
+    spec: &str,
+    unary: Option<UnaryOp>,
+    input: &SelectorInput<'_>,
+    expr_ctx: &SelectorExprContext<'_>,
+) -> Result<Option<i64>, String> {
+    let kind = if unary.is_some() {
+        "unary indirect"
+    } else {
+        "indirect"
+    };
+    let Some((index, class)) = spec.split_once(".class") else {
+        return Err(format!(
+            "semantic {kind} register source '{source}' requires an expected class"
+        ));
+    };
+    let index = index.parse::<usize>().map_err(|_| {
+        format!("semantic inputs operand plan has invalid {kind} source '{source}'")
+    })?;
+    let class = class.parse::<u16>().map_err(|_| {
+        format!("semantic inputs operand plan has invalid register class '{source}'")
+    })?;
+    let expr = match (input.expr(index), unary) {
+        (Some(Expr::Unary { op, expr, .. }), Some(expected)) if *op == expected => expr.as_ref(),
+        (Some(expr), None) => expr,
+        _ => return Ok(None),
+    };
+    let Expr::Indirect(inner, _) = expr else {
+        return Ok(None);
+    };
+    Ok(semantic_resolved_register(inner, expr_ctx)
+        .filter(|register| register.class == class)
+        .map(|register| i64::from(register.index)))
+}
+
+fn project_tuple_register(
+    source: &str,
+    spec: &str,
+    qualified: bool,
+    input: &SelectorInput<'_>,
+    expr_ctx: &SelectorExprContext<'_>,
+) -> Result<Option<i64>, String> {
+    // Syntax errors are reported even when the operand or tuple item is absent.
+    let kind = if qualified {
+        "qualified-register"
+    } else {
+        "register"
+    };
+    let Some((index, rest)) = spec.split_once(MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR) else {
+        return Err(format!(
+            "semantic indirect tuple {kind} source '{source}' requires an item index"
+        ));
+    };
+    let (item, qualifier, class) = if qualified {
+        let Some((item, rest)) = rest.split_once(MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR)
+        else {
+            return Err(format!(
+                "semantic indirect tuple qualified-register source '{source}' requires a qualifier"
+            ));
+        };
+        let Some((qualifier, class)) = rest.split_once(".class") else {
+            return Err(format!("semantic indirect tuple qualified-register source '{source}' requires an expected class"));
+        };
+        (item, Some(qualifier), class)
+    } else {
+        let Some((item, class)) = rest.split_once(".class") else {
+            return Err(format!(
+                "semantic indirect tuple register source '{source}' requires an expected class"
+            ));
+        };
+        (item, None, class)
+    };
+    let index = index
+        .parse::<usize>()
+        .map_err(|_| format!("semantic inputs operand plan has invalid tuple source '{source}'"))?;
+    let item = item
+        .parse::<usize>()
+        .map_err(|_| format!("semantic inputs operand plan has invalid tuple item '{source}'"))?;
+    let class = class.parse::<u16>().map_err(|_| {
+        format!("semantic inputs operand plan has invalid register class '{source}'")
+    })?;
+    if qualifier == Some("") {
+        return Err(format!(
+            "semantic indirect tuple qualified-register source '{source}' has an empty qualifier"
+        ));
+    }
+    let Some(Expr::Indirect(inner, _)) = input.expr(index) else {
+        return Ok(None);
+    };
+    let Expr::Tuple(items, _) = inner.as_ref() else {
+        return Ok(None);
+    };
+    let Some(item) = items.get(item) else {
+        return Ok(None);
+    };
+    let item = match item {
+        Expr::Binary {
+            op: BinaryOp::Multiply,
+            left,
+            right,
+            ..
+        } if expr_ctx.eval_expr(right).ok() == Some(1) => left.as_ref(),
+        Expr::Binary {
+            op: BinaryOp::Multiply,
+            left,
+            right,
+            ..
+        } if expr_ctx.eval_expr(left).ok() == Some(1) => right.as_ref(),
+        item => item,
+    };
+    let register_id = match (item, qualifier) {
+        (Expr::Register(id, _) | Expr::Identifier(id, _), None) => id.as_str(),
+        (Expr::Member { base, field, .. }, Some(expected))
+            if field.eq_ignore_ascii_case(expected) =>
+        {
+            match base.as_ref() {
+                Expr::Register(id, _) | Expr::Identifier(id, _) => id.as_str(),
+                _ => return Ok(None),
+            }
+        }
+        (Expr::Register(id, _) | Expr::Identifier(id, _), Some(expected)) => {
+            let Some((base, suffix)) = id.rsplit_once('.') else {
+                return Ok(None);
+            };
+            if !suffix.eq_ignore_ascii_case(expected) {
+                return Ok(None);
+            }
+            base
+        }
+        _ => return Ok(None),
+    };
+    Ok(expr_ctx
+        .model
+        .register_encoding_for_resolved(expr_ctx.resolved, register_id)
+        .filter(|register| register.class == class)
+        .map(|register| i64::from(register.index)))
 }
 
 fn semantic_resolved_register(
@@ -3311,32 +3227,113 @@ mod member_target_tests {
     use super::*;
     use opcore::tokenizer::Span;
 
+    use registry::family::AssemblerContext;
+    use types::symbol::SymbolTable;
+
+    struct Context(SymbolTable);
+    impl AssemblerContext for Context {
+        fn eval_expr(&self, _: &Expr) -> Result<i64, String> {
+            Err("not a scalar operand".into())
+        }
+        fn symbols(&self) -> &SymbolTable {
+            &self.0
+        }
+        fn has_symbol(&self, _: &str) -> bool {
+            false
+        }
+        fn symbol_is_finalized(&self, _: &str) -> Option<bool> {
+            None
+        }
+        fn current_address(&self) -> u32 {
+            0
+        }
+        fn pass(&self) -> u8 {
+            1
+        }
+    }
+
+    #[test]
+    fn indirect_register_plans_check_structure_class_and_malformed_sources_in_order() {
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let mut chunks = crate::builder::build_hierarchy_chunks_from_registry(&registry).unwrap();
+        chunks
+            .register_encodings
+            .push(package::RegisterEncodingDescriptor {
+                owner: crate::hierarchy::ScopedOwner::Cpu("m6502".into()),
+                id: "G0".into(),
+                class: 17,
+                index: 3,
+            });
+        let model = super::super::HierarchyExecutionModel::from_chunks(chunks).unwrap();
+        let resolved = model.resolve_pipeline("m6502", None).unwrap();
+        let context = Context(SymbolTable::new());
+        let expr_ctx = SelectorExprContext {
+            model: &model,
+            resolved: &resolved,
+            assembler_ctx: &context,
+            use_portable_eval: false,
+        };
+        let span = Span::default();
+        let reg = || Expr::Identifier("g0".into(), span);
+        let indirect = |expr| Expr::Indirect(Box::new(expr), span);
+        let tuple = indirect(Expr::Tuple(
+            vec![
+                reg(),
+                Expr::Member {
+                    base: Box::new(reg()),
+                    field: "wide".into(),
+                    span,
+                },
+                Expr::Register("G0.Wide".into(), span),
+            ],
+            span,
+        ));
+        let operands = [Expr::Unary {
+            op: UnaryOp::Minus,
+            expr: Box::new(indirect(reg())),
+            span,
+        }];
+        let direct = indirect(reg());
+        let input = SelectorInput {
+            shape_key: String::new(),
+            expr0: Some(&tuple),
+            expr1: Some(&direct),
+            extra_exprs: &operands,
+            force: None,
+        };
+        let project = |plan| semantic_plan_inputs(plan, &input, &expr_ctx);
+        for plan in [
+            "indirect_tuple_reg0.item0.class17",
+            "indirect_tuple_qualified_reg0.item1.qualifierWIDE.class17",
+            "indirect_tuple_qualified_reg0.item2.qualifierwide.class17",
+            "indirect_reg1.class17",
+            "unary_minus_indirect_reg2.class17",
+        ] {
+            assert_eq!(project(plan), Ok(Some(vec![3])), "{plan}");
+        }
+        for plan in [
+            "indirect_tuple_reg0.item1.class17",
+            "indirect_tuple_qualified_reg0.item3.qualifierwide.class17",
+            "indirect_tuple_qualified_reg0.item2.qualifiershort.class17",
+            "indirect_reg1.class18",
+            "unary_plus_indirect_reg2.class17",
+            "indirect_reg0.class17,indirect_reg99",
+        ] {
+            assert_eq!(project(plan), Ok(None), "{plan}");
+        }
+        for (plan, expected) in [
+            ("indirect_reg99", "semantic indirect register source 'indirect_reg99' requires an expected class"),
+            ("unary_plus_indirect_regX.class3", "semantic inputs operand plan has invalid unary indirect source 'unary_plus_indirect_regX.class3'"),
+            ("indirect_tuple_reg99.itemX.class3", "semantic inputs operand plan has invalid tuple item 'indirect_tuple_reg99.itemX.class3'"),
+            ("indirect_tuple_qualified_reg99.item0.qualifier.class3", "semantic indirect tuple qualified-register source 'indirect_tuple_qualified_reg99.item0.qualifier.class3' has an empty qualifier"),
+        ] {
+            assert_eq!(project(plan).unwrap_err(), expected);
+        }
+    }
+
     #[test]
     fn scalar_deferral_keeps_structured_operands_on_normal_validation_path() {
-        use registry::family::AssemblerContext;
-        use types::symbol::SymbolTable;
-
-        struct Context(SymbolTable);
-        impl AssemblerContext for Context {
-            fn eval_expr(&self, _: &Expr) -> Result<i64, String> {
-                Err("not a scalar operand".into())
-            }
-            fn symbols(&self) -> &SymbolTable {
-                &self.0
-            }
-            fn has_symbol(&self, _: &str) -> bool {
-                false
-            }
-            fn symbol_is_finalized(&self, _: &str) -> Option<bool> {
-                None
-            }
-            fn current_address(&self) -> u32 {
-                0
-            }
-            fn pass(&self) -> u8 {
-                1
-            }
-        }
         let mut registry = registry::registry::ModuleRegistry::new();
         families::register_mos6502_family_stack(&mut registry);
         let model = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();

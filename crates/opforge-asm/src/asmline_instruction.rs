@@ -125,8 +125,7 @@ impl<'a> AsmLine<'a> {
 
             if RuntimeParseCache::enabled() {
                 if let Some(prepared_line) = prepared_line {
-                    let route_ref = prepared_line.instruction_route();
-                    if let Some(route) = route_ref.as_ref() {
+                    if let Some(route) = prepared_line.instruction_route() {
                         if route.cpu_id == self.cpu.as_str()
                             && route.mnemonic.eq_ignore_ascii_case(mnemonic)
                         {
@@ -276,9 +275,8 @@ impl<'a> AsmLine<'a> {
                         mapped_mnemonic,
                         mapped_operands,
                     });
-                    let route_ref = prepared_line.instruction_route();
-                    let route = route_ref
-                        .as_ref()
+                    let route = prepared_line
+                        .instruction_route()
                         .expect("prepared instruction route was just stored");
                     let effective_operands =
                         route.rewritten_operands.as_deref().unwrap_or(operands);

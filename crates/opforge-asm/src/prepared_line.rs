@@ -48,14 +48,16 @@ impl PreparedSource {
     }
 }
 
+// Most lines only need their parse. Allocate the larger route and loop
+// records when a family fallback or a loop opener actually needs one.
 #[derive(Debug)]
 pub(crate) struct PreparedLine {
     line_num: u32,
     source_hash: u64,
     runtime_parse: RefCell<Option<CachedRuntimeParseResult>>,
     #[cfg(not(feature = "vm-runtime-only"))]
-    instruction_route: RefCell<Option<PreparedInstructionRoute>>,
-    loop_matches: RefCell<PreparedLoopMatches>,
+    instruction_route: RefCell<Option<Box<PreparedInstructionRoute>>>,
+    loop_matches: RefCell<Option<Box<PreparedLoopMatches>>>,
 }
 
 #[cfg(not(feature = "vm-runtime-only"))]
@@ -93,7 +95,7 @@ impl PreparedLine {
             runtime_parse: RefCell::new(None),
             #[cfg(not(feature = "vm-runtime-only"))]
             instruction_route: RefCell::new(None),
-            loop_matches: RefCell::new(PreparedLoopMatches::default()),
+            loop_matches: RefCell::new(None),
         }
     }
 
@@ -110,17 +112,18 @@ impl PreparedLine {
     }
 
     #[cfg(not(feature = "vm-runtime-only"))]
-    pub(crate) fn instruction_route(&self) -> Ref<'_, Option<PreparedInstructionRoute>> {
-        self.instruction_route.borrow()
+    pub(crate) fn instruction_route(&self) -> Option<Ref<'_, PreparedInstructionRoute>> {
+        Ref::filter_map(self.instruction_route.borrow(), |route| route.as_deref()).ok()
     }
 
     #[cfg(not(feature = "vm-runtime-only"))]
     pub(crate) fn store_instruction_route(&self, route: PreparedInstructionRoute) {
-        *self.instruction_route.borrow_mut() = Some(route);
+        *self.instruction_route.borrow_mut() = Some(Box::new(route));
     }
 
     pub(crate) fn cached_loop_end(&self, kind: PreparedLoopKind) -> Option<Option<usize>> {
-        let matches = self.loop_matches.borrow();
+        let cached = self.loop_matches.borrow();
+        let matches = cached.as_deref()?;
         match kind {
             PreparedLoopKind::For => matches.for_end,
             PreparedLoopKind::While => matches.while_end,
@@ -128,7 +131,8 @@ impl PreparedLine {
     }
 
     pub(crate) fn store_loop_end(&self, kind: PreparedLoopKind, end_idx: Option<usize>) {
-        let mut matches = self.loop_matches.borrow_mut();
+        let mut cached = self.loop_matches.borrow_mut();
+        let matches = cached.get_or_insert_default();
         match kind {
             PreparedLoopKind::For => matches.for_end = Some(end_idx),
             PreparedLoopKind::While => matches.while_end = Some(end_idx),

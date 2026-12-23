@@ -105,10 +105,18 @@ impl ImageStore {
             .as_mut()
             .ok_or_else(|| io::Error::other("ImageStore unavailable: no writable temp file"))?;
         let len = values.len().min(usize::MAX - self.entries);
-        const BATCH: usize = 512;
-        let mut buf = [[0; ENTRY_SIZE]; BATCH];
+        // Keep short writes on the stack. For bulk data, pack up to 40 KiB
+        // at a time and release the scratch space before the next slice.
+        let mut small = [[0; ENTRY_SIZE]; 512];
+        let mut large;
+        let buf: &mut [_] = if len <= small.len() {
+            &mut small
+        } else {
+            large = vec![[0; ENTRY_SIZE]; len.min(8192)];
+            &mut large
+        };
         let mut addresses = addr..=u32::MAX;
-        for chunk in values[..len].chunks(BATCH) {
+        for chunk in values[..len].chunks(buf.len()) {
             let records = &mut buf[..chunk.len()];
             for ((record, &value), address) in records.iter_mut().zip(chunk).zip(&mut addresses) {
                 record[..4].copy_from_slice(&address.to_be_bytes());
@@ -321,31 +329,35 @@ impl ImageStore {
         end_addr: u32,
         fill: u8,
     ) -> io::Result<()> {
-        let entries = self.read_entries()?;
+        out.write_all(&self.binary_payload(start_addr, end_addr, fill)?)
+    }
 
-        if end_addr < start_addr {
+    /// Build a binary range in write order. The last write to an address wins.
+    pub fn binary_payload(&self, start_addr: u32, end_addr: u32, fill: u8) -> io::Result<Vec<u8>> {
+        // Image errors take precedence over range errors, even for empty output.
+        let Some(span) = end_addr.checked_sub(start_addr) else {
+            self.check_readable()?;
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Invalid binary range: end address is less than start address",
             ));
-        }
-        let size_u64 = end_addr as u64 - start_addr as u64 + 1;
-        let alloc_size = usize::try_from(size_u64).map_err(|_| {
-            io::Error::new(
+        };
+        let Ok(size) = usize::try_from(u64::from(span) + 1) else {
+            self.check_readable()?;
+            return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Binary range is too large for this host",
-            )
-        })?;
-        let mut mem = vec![fill; alloc_size];
-        for entry in &entries {
-            if entry.addr >= start_addr && entry.addr <= end_addr {
-                let offset = (entry.addr - start_addr) as usize;
-                mem[offset] = entry.value;
-            }
-        }
+            ));
+        };
 
-        out.write_all(&mem)?;
-        Ok(())
+        let reader = self.open_reader()?;
+        let mut bytes = vec![fill; size];
+        visit_entries(reader, |entry| {
+            if (start_addr..=end_addr).contains(&entry.addr) {
+                bytes[(entry.addr - start_addr) as usize] = entry.value;
+            }
+        })?;
+        Ok(bytes)
     }
 
     /// Return the (min, max) address range of emitted bytes, or `None` if empty.
@@ -569,6 +581,33 @@ mod tests {
     }
 
     #[test]
+    fn write_bin_preserves_error_order_and_overlaps_across_blocks() {
+        let mut out = vec![0x11];
+        run_with_forced_open_failure_for_tests(|| {
+            let image = ImageStore::new();
+            for end in [0, 3] {
+                let err = image.write_bin_file(&mut out, 1, end, 0).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            }
+        });
+        let mut image = ImageStore::new();
+        image.store_slice(u32::MAX - 4096, &[1; 4097]);
+        image.store_slice(u32::MAX - 2, &[2, 3]);
+        image.store(u32::MAX - 1, 4);
+        image
+            .write_bin_file(&mut out, u32::MAX - 3, u32::MAX, 0)
+            .unwrap();
+        assert_eq!(out, [0x11, 1, 2, 4, 1]);
+        image.store_slice(u32::MAX, &[0, 1]);
+        let err = image.write_bin_file(&mut out, 9, 8, 0).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Address overflow while storing image slice"
+        );
+        assert_eq!(out, [0x11, 1, 2, 4, 1]);
+    }
+
+    #[test]
     fn write_bin_respects_range_and_fill() {
         let mut image = ImageStore::new();
         image.store(0x0010, 0xaa);
@@ -752,6 +791,20 @@ mod tests {
             );
             assert_eq!(image.num_entries(), 0);
         });
+    }
+
+    #[test]
+    fn short_and_large_slices_preserve_the_same_record_order() {
+        let mut image = ImageStore::new();
+        let mut expected = Vec::new();
+        for len in [0u32, 1, 511, 512, 513, 8191, 8192, 8193, 16387] {
+            let bytes: Vec<_> = (0..len).map(|i| (i * 3) as u8).collect();
+            let start = u32::MAX.saturating_sub(len.saturating_sub(1));
+            image.store_slice(start, &bytes);
+            expected.extend((start..=u32::MAX).zip(bytes));
+        }
+        assert_eq!(image.num_entries(), expected.len());
+        assert_eq!(image.entries().unwrap(), expected);
     }
 
     #[test]

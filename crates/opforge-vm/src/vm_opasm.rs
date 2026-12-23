@@ -321,9 +321,7 @@ pub fn build_bin_output_payload(
     end: u32,
     fill_byte: u8,
 ) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    image.write_bin_file(&mut out, start, end, fill_byte)?;
-    Ok(out)
+    image.binary_payload(start, end, fill_byte)
 }
 
 /// Runnable `.opasm` VM stage: render label output text or JSON from the

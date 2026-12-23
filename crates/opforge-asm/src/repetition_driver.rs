@@ -479,9 +479,9 @@ fn execute_lines_with_base<C: RepetitionPass>(
         };
         let parsed_line = parse_or_prepare_line(asm_line, src, line_num, prepared_line);
         if let Some(parsed) = parsed_line.as_ref() {
-            let statement_parts = repetition::statement_parts(&parsed.ast);
+            let statement_parts = repetition::statement_parts_ref(&parsed.ast);
 
-            if let Some((_, mnemonic, _)) = statement_parts.as_ref() {
+            if let Some((_, mnemonic, _)) = statement_parts {
                 if asm_line.cond_stack.skipping() {
                     if repetition::is_for_like_directive_name(mnemonic) {
                         let Some(end_idx) = find_matching_prepared_loop(
@@ -572,8 +572,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
             }
 
             if let Some((label, mnemonic, operands)) = statement_parts {
-                if repetition::is_endfor_directive_name(&mnemonic)
-                    || repetition::is_endwhile_directive_name(&mnemonic)
+                if repetition::is_endfor_directive_name(mnemonic)
+                    || repetition::is_endwhile_directive_name(mnemonic)
                 {
                     ctx.before_unmatched_end_error(asm_line, line_num);
                     let (message, column) = if let Some(label) = label {
@@ -581,7 +581,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                             "label not allowed on .endfor / .endwhile".to_string(),
                             Some(label.span.col_start),
                         )
-                    } else if repetition::is_endwhile_directive_name(&mnemonic) {
+                    } else if repetition::is_endwhile_directive_name(mnemonic) {
                         (".endwhile without matching .while".to_string(), None)
                     } else {
                         (".endfor without matching .for".to_string(), None)
@@ -599,8 +599,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     continue;
                 }
 
-                if repetition::is_for_like_directive_name(&mnemonic) {
-                    let scoped_repeat = repetition::is_scoped_for_directive_name(&mnemonic);
+                if repetition::is_for_like_directive_name(mnemonic) {
+                    let scoped_repeat = repetition::is_scoped_for_directive_name(mnemonic);
                     let Some(end_idx) = find_matching_prepared_loop(
                         lines,
                         asm_line,
@@ -626,7 +626,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     let activity_operands = if operands.len() == 2 {
                         &operands[1..]
                     } else {
-                        &operands[..]
+                        operands
                     };
                     if asm_line.active_sources.enabled()
                         && activity_operands.iter().any(|expr| {
@@ -641,7 +641,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     }
                     let plan = match repetition::evaluate_for_plan(
                         asm_line,
-                        &operands,
+                        operands,
                         max_loop_iterations,
                     ) {
                         Ok(plan) => plan,
@@ -667,7 +667,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     asm_line.observe_repetition(
                         line_num,
                         plan.values.len() as u32,
-                        &operands,
+                        operands,
                         true,
                         plan.provisional_count,
                     );
@@ -737,7 +737,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     }
 
                     if scoped_repeat {
-                        if let Some(loop_label) = label.as_ref() {
+                        if let Some(loop_label) = label {
                             let full_name = asm_line.scoped_define_name(&loop_label.name);
                             asm_line
                                 .set_value_symbol(&full_name, AsmValue::Values(iteration_records));
@@ -748,8 +748,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
                     continue;
                 }
 
-                if repetition::is_while_like_directive_name(&mnemonic) {
-                    let scoped_repeat = repetition::is_scoped_while_directive_name(&mnemonic);
+                if repetition::is_while_like_directive_name(mnemonic) {
+                    let scoped_repeat = repetition::is_scoped_while_directive_name(mnemonic);
                     let Some(end_idx) = find_matching_prepared_loop(
                         lines,
                         asm_line,
@@ -789,7 +789,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
 
                     loop {
                         let should_continue =
-                            match repetition::evaluate_while_condition(asm_line, &operands) {
+                            match repetition::evaluate_while_condition(asm_line, operands) {
                                 Ok(value) => value,
                                 Err(err) => {
                                     while_error = Some(err);
@@ -883,11 +883,11 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         continue;
                     }
 
-                    asm_line.observe_repetition(line_num, loop_count, &operands, false, false);
+                    asm_line.observe_repetition(line_num, loop_count, operands, false, false);
                     ctx.observe_loop_iterations(line_num, loop_count, lines)?;
 
                     if scoped_repeat {
-                        if let Some(loop_label) = label.as_ref() {
+                        if let Some(loop_label) = label {
                             let full_name = asm_line.scoped_define_name(&loop_label.name);
                             asm_line
                                 .set_value_symbol(&full_name, AsmValue::Values(iteration_records));
@@ -1036,17 +1036,17 @@ fn find_matching_prepared_loop(
         let Some(parsed) = parse_or_prepare_line(asm_line, src, line_num, prepared_line) else {
             continue;
         };
-        let Some((_, mnemonic, _)) = repetition::statement_parts(&parsed.ast) else {
+        let Some((_, mnemonic, _)) = repetition::statement_parts_ref(&parsed.ast) else {
             continue;
         };
 
         match kind {
             PreparedLoopKind::For => {
-                if repetition::is_for_like_directive_name(&mnemonic) {
+                if repetition::is_for_like_directive_name(mnemonic) {
                     depth = depth.saturating_add(1);
                     continue;
                 }
-                if repetition::is_endfor_directive_name(&mnemonic) {
+                if repetition::is_endfor_directive_name(mnemonic) {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
                         found = Some(idx);
@@ -1055,11 +1055,11 @@ fn find_matching_prepared_loop(
                 }
             }
             PreparedLoopKind::While => {
-                if repetition::is_while_like_directive_name(&mnemonic) {
+                if repetition::is_while_like_directive_name(mnemonic) {
                     depth = depth.saturating_add(1);
                     continue;
                 }
-                if repetition::is_endwhile_directive_name(&mnemonic) {
+                if repetition::is_endwhile_directive_name(mnemonic) {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
                         found = Some(idx);

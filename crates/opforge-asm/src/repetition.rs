@@ -91,14 +91,19 @@ pub(crate) fn parse_line_for_repetition(
 }
 
 pub fn statement_parts(ast: &LineAst) -> Option<(Option<Label>, String, Vec<Expr>)> {
+    let (label, mnemonic, operands) = statement_parts_ref(ast)?;
+    Some((label.cloned(), mnemonic.to_owned(), operands.to_vec()))
+}
+
+pub(crate) fn statement_parts_ref(ast: &LineAst) -> Option<(Option<&Label>, &str, &[Expr])> {
     let LineAst::Statement(statement) = ast else {
         return None;
     };
-    let label = statement.label.clone();
-    let mnemonic = statement.mnemonic.clone();
-    let operands = statement.operands.clone();
-    let mnemonic = mnemonic?;
-    Some((label, mnemonic, operands))
+    Some((
+        statement.label.as_ref(),
+        statement.mnemonic.as_deref()?,
+        &statement.operands,
+    ))
 }
 
 pub fn is_for_directive_name(name: &str) -> bool {
@@ -150,14 +155,14 @@ pub fn find_matching_endfor(
         let Ok(ast) = parse_line_ast_for_repetition(asm_line, line, line_num) else {
             continue;
         };
-        let Some((_, mnemonic, _)) = statement_parts(&ast) else {
+        let Some((_, mnemonic, _)) = statement_parts_ref(&ast) else {
             continue;
         };
-        if is_for_like_directive_name(&mnemonic) {
+        if is_for_like_directive_name(mnemonic) {
             depth = depth.saturating_add(1);
             continue;
         }
-        if is_endfor_directive_name(&mnemonic) {
+        if is_endfor_directive_name(mnemonic) {
             depth = depth.saturating_sub(1);
             if depth == 0 {
                 return Some(idx);
@@ -184,14 +189,14 @@ pub fn find_matching_endwhile(
         let Ok(ast) = parse_line_ast_for_repetition(asm_line, line, line_num) else {
             continue;
         };
-        let Some((_, mnemonic, _)) = statement_parts(&ast) else {
+        let Some((_, mnemonic, _)) = statement_parts_ref(&ast) else {
             continue;
         };
-        if is_while_like_directive_name(&mnemonic) {
+        if is_while_like_directive_name(mnemonic) {
             depth = depth.saturating_add(1);
             continue;
         }
-        if is_endwhile_directive_name(&mnemonic) {
+        if is_endwhile_directive_name(mnemonic) {
             depth = depth.saturating_sub(1);
             if depth == 0 {
                 return Some(idx);

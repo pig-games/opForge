@@ -71,7 +71,7 @@ impl MacroExports {
             bind(&def.body, &mut def.origins);
         }
         for item in &mut *statements {
-            let def = &mut item.definition;
+            let def = Arc::make_mut(&mut item.definition);
             bind(&def.body, &mut def.origins);
         }
         if used {

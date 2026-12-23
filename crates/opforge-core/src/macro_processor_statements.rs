@@ -9,7 +9,7 @@ use crate::tokenizer::{NumberLiteral, Span, Token, TokenKind, Tokenizer};
 use std::collections::HashMap;
 
 use super::macro_processor_args_subst::{substitute_line, token_text_for_substitution};
-use super::{MacroArgs, MacroError, MacroProcessor, StatementDef};
+use super::{MacroArgs, MacroError, MacroProcessor};
 
 pub(super) fn parse_statement_def_line(
     code: &str,
@@ -55,22 +55,12 @@ pub(super) fn expand_statement_invocation(
 
     let mnemonic_upper = mnemonic_text.to_ascii_uppercase();
 
-    let mut best_match: Option<(&String, &Vec<StatementDef>)> = None;
-    for (keyword_upper, defs) in &statement_support.defs {
-        if !mnemonic_upper.starts_with(keyword_upper) {
-            continue;
-        }
-        match best_match {
-            None => best_match = Some((keyword_upper, defs)),
-            Some((best_keyword, _)) => {
-                if keyword_upper.len() > best_keyword.len() {
-                    best_match = Some((keyword_upper, defs));
-                }
-            }
-        }
-    }
-
-    let Some((keyword_upper, defs)) = best_match else {
+    let Some((keyword_upper, defs)) = statement_support
+        .defs
+        .iter()
+        .filter(|(keyword, _)| mnemonic_upper.starts_with(keyword.as_str()))
+        .max_by_key(|(keyword, _)| keyword.len())
+    else {
         return Ok(None);
     };
 
@@ -99,16 +89,16 @@ pub(super) fn expand_statement_invocation(
         return Ok(None);
     };
 
-    let signature = &defs[idx].signature;
-    let statement_match =
-        match_statement_signature(signature, &tokens_for_match).ok_or_else(|| {
+    let definition = defs[idx].clone();
+    let statement_match = match_statement_signature(&definition.signature, &tokens_for_match)
+        .ok_or_else(|| {
             MacroError::new("Statement signature match failed", Some(line_num), Some(1))
         })?;
 
     let args = build_statement_args(&statement_match);
     let mut expanded = Vec::new();
     let id = processor.invocations.next();
-    for line in &defs[idx].body {
+    for line in &definition.body {
         expanded.push(substitute_line(line, &args, Some(id)));
     }
 
@@ -116,9 +106,11 @@ pub(super) fn expand_statement_invocation(
         attach_label_to_expansion(label, &mut expanded);
     }
 
-    let origins = defs[idx].origins.clone();
-    let nested =
-        processor.expand_nested_statement_lines_with_origins(&expanded, &origins, depth + 1)?;
+    let nested = processor.expand_nested_statement_lines_with_origins(
+        &expanded,
+        &definition.origins,
+        depth + 1,
+    )?;
     Ok(Some(nested))
 }
 

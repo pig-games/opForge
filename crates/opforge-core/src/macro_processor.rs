@@ -100,9 +100,13 @@ struct StatementDef {
     visibility: CompileTimeVisibility,
 }
 
+// Definitions are complete at .endstatement. Invocation and import views
+// can share them, while syntax and private binding changes stay local.
+type StatementDefs = HashMap<String, Vec<Arc<StatementDef>>>;
+
 #[derive(Debug, Clone)]
 struct StatementSupport {
-    defs: HashMap<String, Vec<StatementDef>>,
+    defs: StatementDefs,
     hooks: StatementSupportHooks,
 }
 
@@ -327,7 +331,7 @@ impl MacroExports {
 #[derive(Debug, Clone)]
 pub struct NativeStatementExport {
     keyword: String,
-    definition: StatementDef,
+    definition: Arc<StatementDef>,
 }
 
 impl NativeStatementExport {
@@ -341,8 +345,9 @@ impl NativeStatementExport {
     }
 
     pub fn require_syntax(&mut self, syntax: types::source_map::SourceSyntax, reviewed: bool) {
-        self.definition.reviewed_library = reviewed;
-        self.definition.required_syntax = Some(syntax);
+        let definition = Arc::make_mut(&mut self.definition);
+        definition.reviewed_library = reviewed;
+        definition.required_syntax = Some(syntax);
     }
 
     pub fn required_syntax(&self) -> Option<types::source_map::SourceSyntax> {
@@ -631,7 +636,7 @@ impl MacroProcessor {
         for (name, imported_name) in names.iter().zip(imported_names) {
             let upper = name.to_ascii_uppercase();
             let imported = imported_name.to_ascii_uppercase();
-            let public_defs: Vec<StatementDef> = exports
+            let public_defs: Vec<_> = exports
                 .iter()
                 .filter(|def| def.keyword == upper && def.visibility().is_public())
                 .map(|def| def.definition.clone())
@@ -648,7 +653,7 @@ impl MacroProcessor {
     }
 
     pub fn inject_all_statement_defs(&mut self, exports: &[NativeStatementExport]) {
-        let mut defs_by_name: HashMap<String, Vec<StatementDef>> = HashMap::new();
+        let mut defs_by_name = StatementDefs::new();
         for def in exports {
             if !def.visibility().is_public() {
                 continue;
@@ -673,7 +678,7 @@ impl MacroProcessor {
         exports: &[NativeStatementExport],
         qualifier: &str,
     ) {
-        let mut defs_by_name: HashMap<String, Vec<StatementDef>> = HashMap::new();
+        let mut defs_by_name = StatementDefs::new();
         for def in exports {
             if !def.visibility().is_public() {
                 continue;
@@ -1164,7 +1169,7 @@ impl MacroProcessor {
                                     .defs
                                     .entry(key)
                                     .or_default()
-                                    .push(def);
+                                    .push(Arc::new(def));
                                 continue;
                             }
                             out.push(line.clone());
@@ -1656,6 +1661,45 @@ mod tests {
             .iter()
             .any(|line| line.trim() == ".statement LOAD byte:val"));
         assert!(out.iter().any(|line| line.trim() == "LOAD 7"));
+    }
+
+    #[test]
+    fn statement_exports_keep_syntax_and_private_bindings_local_to_the_copy() {
+        use types::source_map::{SourceOrigin, SourceSyntax};
+        let mut processor = MacroProcessor::new().with_statement_support();
+        let lines = [
+            ".statement HELPER byte:val",
+            "    .byte .val",
+            ".endstatement",
+            ".pub",
+            ".statement EMIT byte:val",
+            "    HELPER .val",
+            ".endstatement",
+        ]
+        .map(String::from);
+        let origins: Vec<_> = (1..=7).map(|line| SourceOrigin::new(None, line)).collect();
+        processor.expand_with_origins(&lines, &origins).unwrap();
+        let mut statements = processor.take_native_statement_defs();
+        let index = statements
+            .iter()
+            .position(|s| s.keyword() == "EMIT")
+            .unwrap();
+        let original = statements[index].clone();
+        let mut exports = processor.take_native_exports();
+        exports.bind_private_templates("example", &mut statements);
+        let bound = statements[index].clone();
+        statements[index].require_syntax(SourceSyntax::Mot, true);
+
+        assert_eq!(original.body_origins(), &origins[5..6]);
+        assert_eq!(
+            bound.body_origins()[0].template_owner.as_deref(),
+            Some("example")
+        );
+        assert_eq!(bound.required_syntax(), None);
+        assert!(!bound.reviewed_library());
+        assert_eq!(statements[index].required_syntax(), Some(SourceSyntax::Mot));
+        assert!(statements[index].reviewed_library());
+        assert_eq!(statements[index].body_origins(), bound.body_origins());
     }
 
     #[test]

@@ -2351,12 +2351,12 @@ fn encode_compact_selector_plan(
 ) -> Result<(), OpcpuCodecError> {
     let encode_inputs = |out: &mut Vec<u8>, inputs: &str| -> Result<(), OpcpuCodecError> {
         if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 {
-            let inputs = inputs.split(',').collect::<Vec<_>>();
-            out.push(
-                u8::try_from(inputs.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
+            let inputs = inputs.split(',');
+            out.push(u8::try_from(inputs.clone().count()).map_err(|_| {
+                OpcpuCodecError::CountOutOfRange {
                     context: "CMSE semantic input count exceeds u8".to_string(),
-                })?,
-            );
+                }
+            })?);
             for input in inputs {
                 write_u16(out, string_index(input));
             }
@@ -2440,19 +2440,34 @@ fn encode_compact_selector_plan(
 pub(super) fn encode_compact_msel_chunk(
     selectors: &[ModeSelectorDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
-    use std::collections::{BTreeMap, BTreeSet};
-    let structured = compact_msel_with_plan(selectors, compact_selector_plan)?;
-    let mut uses = BTreeMap::<&str, usize>::new();
-    for selector in selectors {
-        *uses.entry(&selector.operand_plan).or_default() += 1;
+    let mut pooled = vec![false; selectors.len()];
+    let structured = compact_msel_with_plan(selectors, &pooled)?;
+    mark_pooled_plans(selectors, &mut pooled)?;
+    if !pooled.contains(&true) {
+        return Ok(structured);
     }
+    match compact_msel_with_plan(selectors, &pooled) {
+        Ok(candidate) if candidate.len() < structured.len() => Ok(candidate),
+        _ => Ok(structured),
+    }
+}
+
+fn mark_pooled_plans(
+    selectors: &[ModeSelectorDescriptor],
+    pooled: &mut [bool],
+) -> Result<(), OpcpuCodecError> {
+    // Only the dictionary estimate needs lexical order. Group equal plans
+    // by their original row so both encodings still visit rows in order.
+    let mut rows: Vec<_> = (0..selectors.len()).collect();
+    let spelling = |&row: &usize| selectors[row].operand_plan.as_str();
+    rows.sort_unstable_by_key(spelling);
 
     // A whole-plan reference takes three bytes per row. Estimate its dictionary
     // cost with the adjacent plan's UTF-8 prefix, then check the actual size.
-    let mut pooled = BTreeSet::new();
     let mut previous = "";
     let mut encoded = Vec::new();
-    for (plan, count) in uses {
+    for group in rows.chunk_by(|a, b| spelling(a) == spelling(b)) {
+        let plan = spelling(&group[0]);
         encoded.clear();
         encode_compact_selector_plan(
             &mut encoded,
@@ -2461,31 +2476,29 @@ pub(super) fn encode_compact_msel_chunk(
             COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7,
         )?;
         let dictionary_bytes = 4 + plan.len() - compact_string_prefix(previous, plan);
-        if encoded.len().saturating_sub(3) * count > dictionary_bytes {
-            pooled.insert(plan);
+        if encoded.len().saturating_sub(3) * group.len() > dictionary_bytes {
+            for &row in group {
+                pooled[row] = true;
+            }
         }
         previous = plan;
     }
 
-    if pooled.is_empty() {
-        return Ok(structured);
-    }
-    match compact_msel_with_plan(selectors, |plan| {
-        if pooled.contains(plan) {
-            CompactSelectorPlan::Raw(plan)
-        } else {
-            compact_selector_plan(plan)
-        }
-    }) {
-        Ok(candidate) if candidate.len() < structured.len() => Ok(candidate),
-        _ => Ok(structured),
-    }
+    Ok(())
 }
 
 fn compact_msel_with_plan(
     selectors: &[ModeSelectorDescriptor],
-    plan: impl for<'a> Fn(&'a str) -> CompactSelectorPlan<'a>,
+    pooled: &[bool],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
+    let plan = |row: usize| {
+        let text = selectors[row].operand_plan.as_str();
+        if pooled[row] {
+            CompactSelectorPlan::Raw(text)
+        } else {
+            compact_selector_plan(text)
+        }
+    };
     let mut owners = Vec::<ScopedOwner>::new();
     for selector in selectors {
         if !owners.contains(&selector.owner) {
@@ -2504,13 +2517,13 @@ fn compact_msel_with_plan(
     let split_inputs = compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7;
 
     let mut strings = HashSet::new();
-    for selector in selectors {
+    for (row, selector) in selectors.iter().enumerate() {
         strings.extend([
             selector.mnemonic.as_str(),
             selector.shape_key.as_str(),
             selector.mode_key.as_str(),
         ]);
-        compact_selector_plan_strings(plan(&selector.operand_plan), split_inputs, &mut strings);
+        compact_selector_plan_strings(plan(row), split_inputs, &mut strings);
     }
     let string_count =
         u16::try_from(strings.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
@@ -2525,7 +2538,7 @@ fn compact_msel_with_plan(
     }
     let strings = write_compact_strings(&mut out, "CMSE", strings, string_count)?;
     write_u32(&mut out, u32_count(selectors.len(), "CMSE selector count")?);
-    for selector in selectors {
+    for (row, selector) in selectors.iter().enumerate() {
         let owner_index = owners
             .iter()
             .position(|owner| owner == &selector.owner)
@@ -2552,12 +2565,7 @@ fn compact_msel_with_plan(
         } else {
             write_u16(&mut out, string_index(&selector.mode_key));
         }
-        encode_compact_selector_plan(
-            &mut out,
-            plan(&selector.operand_plan),
-            &string_index,
-            compact_version,
-        )?;
+        encode_compact_selector_plan(&mut out, plan(row), &string_index, compact_version)?;
         if compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V5 {
             if selector.priority < u16::from(u8::MAX) {
                 out.push(selector.priority as u8);

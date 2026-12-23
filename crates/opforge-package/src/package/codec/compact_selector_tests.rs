@@ -27,6 +27,38 @@ fn is_duplicate(result: Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError>) ->
 }
 
 #[test]
+fn repeated_plans_preserve_per_row_metadata_and_chunk_local_indexes() {
+    let plans = [
+        "state.require.v1:wide=1;semv.inputs.v1:move@expr0,reg1.class3",
+        "semv.sequence.v1:match:test@expr0;encode:run@expr0",
+        "raw.É",
+        "raw.é",
+    ];
+    let mut rows: Vec<_> = (0..64)
+        .map(|i| ModeSelectorDescriptor {
+            owner: ScopedOwner::Cpu(format!("cpu{}", i % 3)),
+            mnemonic: format!("mnemonic{i}"),
+            shape_key: format!("shape{}", i % 5),
+            mode_key: if i % 3 == 0 {
+                "semantic".into()
+            } else {
+                format!("mode{i}")
+            },
+            operand_plan: plans[i % plans.len()].into(),
+            priority: (250 + i) as u16,
+            unstable_widen: i % 3 == 0,
+            width_rank: i as u8,
+        })
+        .collect();
+    for _ in 0..2 {
+        let bytes = encode_compact_msel_chunk(&rows).unwrap();
+        assert_eq!(decode_compact_msel_chunk(&bytes).unwrap(), rows);
+        rows.reverse();
+        rows[0].mnemonic = "A".into();
+    }
+}
+
+#[test]
 fn uniqueness_is_exact_and_independent_of_wire_order() {
     for version in 1..=7 {
         for strings in [vec!["z", "a", "A", "é", "É", ""], vec!["", "a", "z"]] {

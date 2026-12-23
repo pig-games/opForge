@@ -3,6 +3,7 @@
 
 //! Shared runtime model state and package/chunk loading.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -648,15 +649,9 @@ impl RuntimeModelCore {
         resolved: &ResolvedHierarchy,
         register_id: &str,
     ) -> Option<PortableRegisterRef> {
-        let register_id = self.interned_id(register_id.to_ascii_lowercase().as_str())?;
-        self.scoped_owner_lookup_order(resolved)
-            .into_iter()
-            .filter_map(|(owner_tag, owner_id)| owner_id.map(|id| (owner_tag, id)))
-            .find_map(|(owner_tag, owner_id)| {
-                self.register_encodings
-                    .get(&(owner_tag, owner_id, register_id))
-                    .copied()
-            })
+        let register_id = self.interned_id(&lowercase_key(register_id))?;
+        self.find_scoped_id(&self.register_encodings, resolved, register_id)
+            .copied()
     }
 
     pub fn supported_family_ids(&self) -> Vec<String> {
@@ -866,15 +861,13 @@ impl RuntimeModelCore {
         Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
         RuntimeBridgeError,
     > {
-        let normalized_mnemonic = mnemonic.to_ascii_lowercase();
-        let Some(mnemonic_id) = self.interned_id(&normalized_mnemonic) else {
+        let Some(mnemonic_id) = self.interned_id(&lowercase_key(mnemonic)) else {
             return Ok(None);
         };
         let owner_order = self.scoped_owner_lookup_order(resolved);
 
         for candidate in candidates {
-            let mode_key = candidate.mode_key.to_ascii_lowercase();
-            let Some(mode_id) = self.interned_id(&mode_key) else {
+            let Some(mode_id) = self.interned_id(&lowercase_key(&candidate.mode_key)) else {
                 continue;
             };
             let relocation_free = candidate
@@ -2009,14 +2002,46 @@ impl RuntimeModelCore {
         &self,
         resolved: &ResolvedHierarchy,
     ) -> [(u8, Option<u32>); 3] {
-        let dialect_id = resolved.dialect_id.to_ascii_lowercase();
-        let cpu_id = resolved.cpu_id.to_ascii_lowercase();
-        let family_id = resolved.family_id.to_ascii_lowercase();
+        Self::scoped_owner_ids(resolved, |name| self.interned_id(name))
+    }
+
+    pub(crate) fn scoped_owner_ids(
+        resolved: &ResolvedHierarchy,
+        intern: impl Fn(&str) -> Option<u32>,
+    ) -> [(u8, Option<u32>); 3] {
         [
-            (2u8, self.interned_id(&dialect_id)),
-            (1u8, self.interned_id(&cpu_id)),
-            (0u8, self.interned_id(&family_id)),
+            (2, intern(&lowercase_key(&resolved.dialect_id))),
+            (1, intern(&lowercase_key(&resolved.cpu_id))),
+            (0, intern(&lowercase_key(&resolved.family_id))),
         ]
+    }
+
+    fn find_scoped_id<'a, T>(
+        &self,
+        entries: &'a HashMap<(u8, u32, u32), T>,
+        resolved: &ResolvedHierarchy,
+        id: u32,
+    ) -> Option<&'a T> {
+        self.scoped_owner_lookup_order(resolved)
+            .into_iter()
+            .find_map(|(tag, owner)| entries.get(&(tag, owner?, id)))
+    }
+
+    fn lookup_program<'a, T>(
+        &self,
+        programs: &'a HashMap<(u8, u32, u32), T>,
+        resolved: &ResolvedHierarchy,
+        normalized_id: &str,
+        kind: &str,
+    ) -> Result<&'a T, RuntimeBridgeError> {
+        let id = self.interned_id(normalized_id).ok_or_else(|| {
+            RuntimeBridgeError::Resolve(format!("unknown {kind} program '{normalized_id}'"))
+        })?;
+        self.find_scoped_id(programs, resolved, id).ok_or_else(|| {
+            RuntimeBridgeError::Resolve(format!(
+                "{kind} program '{normalized_id}' is not defined for the resolved hierarchy"
+            ))
+        })
     }
 
     fn state_program_for_resolved(
@@ -2024,19 +2049,10 @@ impl RuntimeModelCore {
         resolved: &ResolvedHierarchy,
         program_id: &str,
     ) -> Result<&DecodedStateProgram, StateVmError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let Some(program_id) = self.interned_id(&normalized_id) else {
-            return Err(StateVmError::UnknownProgram(normalized_id));
-        };
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            if let Some(program) = self.state_programs.get(&(owner_tag, owner_id, program_id)) {
-                return Ok(program);
-            }
-        }
-        Err(StateVmError::UnknownProgram(normalized_id))
+        let name = lowercase_key(program_id);
+        self.interned_id(&name)
+            .and_then(|id| self.find_scoped_id(&self.state_programs, resolved, id))
+            .ok_or_else(|| StateVmError::UnknownProgram(name.into_owned()))
     }
 
     pub fn initial_package_state(
@@ -2051,11 +2067,7 @@ impl RuntimeModelCore {
         )
     }
 
-    pub fn initial_unique_package_state(
-        &self,
-        resolved: &ResolvedHierarchy,
-        profile: &str,
-    ) -> Result<Option<HashMap<String, u32>>, StateVmError> {
+    fn unique_state_program(&self, resolved: &ResolvedHierarchy) -> Option<&DecodedStateProgram> {
         for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
             let Some(owner_id) = owner_id else {
                 continue;
@@ -2069,11 +2081,21 @@ impl RuntimeModelCore {
                 continue;
             };
             if programs.next().is_some() {
-                return Ok(None);
+                return None;
             }
-            return state_vm::initial_state(program, profile).map(Some);
+            return Some(program);
         }
-        Ok(None)
+        None
+    }
+
+    pub fn initial_unique_package_state(
+        &self,
+        resolved: &ResolvedHierarchy,
+        profile: &str,
+    ) -> Result<Option<HashMap<String, u32>>, StateVmError> {
+        self.unique_state_program(resolved)
+            .map(|program| state_vm::initial_state(program, profile))
+            .transpose()
     }
 
     pub fn apply_unique_package_state_directive(
@@ -2084,25 +2106,9 @@ impl RuntimeModelCore {
         arguments: &[String],
         state: &mut HashMap<String, u32>,
     ) -> Result<Option<PortableStateDirectiveOutcome>, StateVmError> {
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let mut programs = self.state_programs.iter().filter_map(
-                |((candidate_tag, candidate_owner, _), program)| {
-                    (*candidate_tag == owner_tag && *candidate_owner == owner_id).then_some(program)
-                },
-            );
-            let Some(program) = programs.next() else {
-                continue;
-            };
-            if programs.next().is_some() {
-                return Ok(None);
-            }
-            return state_vm::apply_directive(program, profile, directive, arguments, state)
-                .map(Some);
-        }
-        Ok(None)
+        self.unique_state_program(resolved)
+            .map(|program| state_vm::apply_directive(program, profile, directive, arguments, state))
+            .transpose()
     }
 
     pub fn apply_package_state_directive(
@@ -2145,30 +2151,19 @@ impl RuntimeModelCore {
         program_id: &str,
         operands: &[&[u8]],
     ) -> Result<Vec<u8>, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown semantic program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((kind, program)) = self
-                .semantic_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *kind != SemanticProgramKind::Fixed {
-                return Err(RuntimeBridgeError::Resolve(
-                    "semantic program is not a fixed semantic VM program".into(),
-                ));
-            }
-            return Ok(execute_program(program, operands)?);
+        let normalized_id = lowercase_key(program_id);
+        let (kind, program) = self.lookup_program(
+            &self.semantic_programs,
+            resolved,
+            &normalized_id,
+            "semantic",
+        )?;
+        if *kind != SemanticProgramKind::Fixed {
+            return Err(RuntimeBridgeError::Resolve(
+                "semantic program is not a fixed semantic VM program".into(),
+            ));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "semantic program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(execute_program(program, operands)?)
     }
 
     pub fn execute_encoding_program(
@@ -2177,34 +2172,23 @@ impl RuntimeModelCore {
         program_id: &str,
         inputs: &[i64],
     ) -> Result<Vec<u8>, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown encoding program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((kind, program)) = self
-                .semantic_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *kind != SemanticProgramKind::Encoding {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not an encoding VM program"
-                )));
-            }
-            return Ok(execute_encoding_program(
-                ENCODING_VM_OPCODE_VERSION_V1,
-                program,
-                inputs,
-            )?);
+        let normalized_id = lowercase_key(program_id);
+        let (kind, program) = self.lookup_program(
+            &self.semantic_programs,
+            resolved,
+            &normalized_id,
+            "encoding",
+        )?;
+        if *kind != SemanticProgramKind::Encoding {
+            return Err(RuntimeBridgeError::Resolve(format!(
+                "semantic program '{normalized_id}' is not an encoding VM program"
+            )));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "encoding program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(execute_encoding_program(
+            ENCODING_VM_OPCODE_VERSION_V1,
+            program,
+            inputs,
+        )?)
     }
 
     pub fn execute_structured_encoding_program(
@@ -2213,32 +2197,19 @@ impl RuntimeModelCore {
         program_id: &str,
         records: &[PortableOperandRecord],
     ) -> Result<Vec<u8>, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!(
-                "unknown structured encoding program '{normalized_id}'"
-            ))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((kind, program)) = self
-                .semantic_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *kind != SemanticProgramKind::StructuredEncoding {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not a structured encoding VM program"
-                )));
-            }
-            return Ok(execute_structured_encoding_program(program, records)?);
+        let normalized_id = lowercase_key(program_id);
+        let (kind, program) = self.lookup_program(
+            &self.semantic_programs,
+            resolved,
+            &normalized_id,
+            "structured encoding",
+        )?;
+        if *kind != SemanticProgramKind::StructuredEncoding {
+            return Err(RuntimeBridgeError::Resolve(format!(
+                "semantic program '{normalized_id}' is not a structured encoding VM program"
+            )));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "structured encoding program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(execute_structured_encoding_program(program, records)?)
     }
 
     pub fn execute_fixup_program(
@@ -2248,30 +2219,15 @@ impl RuntimeModelCore {
         inputs: &[PortableFixupInput],
         context: PortableFixupContext,
     ) -> Result<PortableFixupResult, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown fixup program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((kind, program)) = self
-                .semantic_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *kind != SemanticProgramKind::Fixup {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not a supported fixup VM program"
-                )));
-            }
-            return Ok(execute_fixup_program(program, inputs, context)?);
+        let normalized_id = lowercase_key(program_id);
+        let (kind, program) =
+            self.lookup_program(&self.semantic_programs, resolved, &normalized_id, "fixup")?;
+        if *kind != SemanticProgramKind::Fixup {
+            return Err(RuntimeBridgeError::Resolve(format!(
+                "semantic program '{normalized_id}' is not a supported fixup VM program"
+            )));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "fixup program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(execute_fixup_program(program, inputs, context)?)
     }
 
     pub fn execute_branch_program(
@@ -2298,30 +2254,15 @@ impl RuntimeModelCore {
         resolved: &ResolvedHierarchy,
         program_id: &str,
     ) -> Result<&[u8], RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown branch program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((kind, program)) = self
-                .semantic_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *kind != SemanticProgramKind::Branch {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "semantic program '{normalized_id}' is not a branch VM program"
-                )));
-            }
-            return Ok(program);
+        let normalized_id = lowercase_key(program_id);
+        let (kind, program) =
+            self.lookup_program(&self.semantic_programs, resolved, &normalized_id, "branch")?;
+        if *kind != SemanticProgramKind::Branch {
+            return Err(RuntimeBridgeError::Resolve(format!(
+                "semantic program '{normalized_id}' is not a branch VM program"
+            )));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "branch program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(program)
     }
 
     pub fn execute_value_program(
@@ -2330,33 +2271,22 @@ impl RuntimeModelCore {
         program_id: &str,
         inputs: &[i64],
     ) -> Result<i64, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown value program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else {
-                continue;
-            };
-            let Some((opcode_version, program)) =
-                self.value_programs.get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            if *opcode_version != VALUE_VM_OPCODE_VERSION_V1 {
-                return Err(RuntimeBridgeError::Resolve(format!(
-                    "unsupported value VM opcode version {opcode_version}"
-                )));
-            }
-            return Ok(execute_value_program_bytes(
-                *opcode_version,
-                program,
-                inputs,
-            )?);
+        let (opcode_version, program) = self.lookup_program(
+            &self.value_programs,
+            resolved,
+            &lowercase_key(program_id),
+            "value",
+        )?;
+        if *opcode_version != VALUE_VM_OPCODE_VERSION_V1 {
+            return Err(RuntimeBridgeError::Resolve(format!(
+                "unsupported value VM opcode version {opcode_version}"
+            )));
         }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "value program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        Ok(execute_value_program_bytes(
+            *opcode_version,
+            program,
+            inputs,
+        )?)
     }
 
     pub fn execute_operand_record_program(
@@ -2383,29 +2313,19 @@ impl RuntimeModelCore {
         values: &[i64],
         records: &[PortableOperandRecord],
     ) -> Result<PortableOperandRecord, RuntimeBridgeError> {
-        let normalized_id = program_id.to_ascii_lowercase();
-        let program_id = self.interned_id(&normalized_id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!("unknown operand-record program '{normalized_id}'"))
-        })?;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
-            let Some(owner_id) = owner_id else { continue };
-            let Some((schema_version, program)) = self
-                .operand_record_programs
-                .get(&(owner_tag, owner_id, program_id))
-            else {
-                continue;
-            };
-            return Ok(execute_operand_record_program_bytes(
-                *schema_version,
-                program,
-                registers,
-                values,
-                records,
-            )?);
-        }
-        Err(RuntimeBridgeError::Resolve(format!(
-            "operand-record program '{normalized_id}' is not defined for the resolved hierarchy"
-        )))
+        let (schema_version, program) = self.lookup_program(
+            &self.operand_record_programs,
+            resolved,
+            &lowercase_key(program_id),
+            "operand-record",
+        )?;
+        Ok(execute_operand_record_program_bytes(
+            *schema_version,
+            program,
+            registers,
+            values,
+            records,
+        )?)
     }
 
     fn lookup_scoped<'a, T>(
@@ -2425,6 +2345,14 @@ impl RuntimeModelCore {
     }
 }
 
+fn lowercase_key(value: &str) -> Cow<'_, str> {
+    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 #[derive(Debug, Default)]
 struct LowercaseIdInterner {
     ids: HashMap<String, u32>,
@@ -2432,15 +2360,15 @@ struct LowercaseIdInterner {
 
 impl LowercaseIdInterner {
     fn intern(&mut self, value: &str) -> u32 {
-        let key = value.to_ascii_lowercase();
-        if let Some(id) = self.ids.get(&key) {
+        let key = lowercase_key(value);
+        if let Some(id) = self.ids.get(key.as_ref()) {
             return *id;
         }
         let next = self.ids.len();
         let Ok(id) = u32::try_from(next) else {
             return u32::MAX;
         };
-        self.ids.insert(key, id);
+        self.ids.insert(key.into_owned(), id);
         id
     }
 

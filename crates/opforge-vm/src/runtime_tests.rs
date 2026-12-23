@@ -8482,6 +8482,49 @@ fn execution_model_rejects_invalid_package_bytes() {
 }
 
 #[test]
+fn scoped_program_lookup_preserves_owner_precedence_and_errors() {
+    let registry = mos6502_family_registry();
+    let mut chunks = build_hierarchy_chunks_from_registry(&registry).unwrap();
+    for (owner, byte) in [
+        (ScopedOwner::Family("mos6502".into()), 1),
+        (ScopedOwner::Cpu("m6502".into()), 2),
+        (ScopedOwner::Dialect("transparent".into()), 3),
+    ] {
+        chunks.semantic_programs.push(SemanticProgramDescriptor {
+            owner,
+            id: "Pick.One".into(),
+            kind: SemanticProgramKind::Fixed,
+            program: compile_fixed_semantic_program(&[byte]),
+        });
+    }
+    let model = HierarchyExecutionModel::from_chunks(chunks).unwrap();
+    let mut resolved = ResolvedHierarchy {
+        family_id: "MOS6502".into(),
+        cpu_id: "M6502".into(),
+        dialect_id: "TRANSPARENT".into(),
+    };
+    let pick = |owner: &ResolvedHierarchy| model.execute_semantic_program(owner, "PICK.one", &[]);
+    assert_eq!(pick(&resolved).unwrap(), [3]);
+    assert!(
+        matches!(model.execute_encoding_program(&resolved, "PICK.ONE", &[]),
+        Err(RuntimeBridgeError::Resolve(message)) if message == "semantic program 'pick.one' is not an encoding VM program")
+    );
+    resolved.dialect_id.clear();
+    assert_eq!(pick(&resolved).unwrap(), [2]);
+    resolved.cpu_id.clear();
+    assert_eq!(pick(&resolved).unwrap(), [1]);
+    resolved.family_id.clear();
+    assert!(
+        matches!(pick(&resolved), Err(RuntimeBridgeError::Resolve(message))
+        if message == "semantic program 'pick.one' is not defined for the resolved hierarchy")
+    );
+    assert!(
+        matches!(model.execute_semantic_program(&resolved, "Missing.É", &[]),
+        Err(RuntimeBridgeError::Resolve(message)) if message == "unknown semantic program 'missing.É'")
+    );
+}
+
+#[test]
 fn execution_model_runs_fixed_semantics_from_serialized_package_across_families() {
     let mut registry = ModuleRegistry::new();
     register_mos6502_family_stack(&mut registry);

@@ -9,14 +9,7 @@ impl HierarchyExecutionModel {
         &self,
         resolved: &ResolvedHierarchy,
     ) -> [(u8, Option<u32>); 3] {
-        let dialect_id = resolved.dialect_id.to_ascii_lowercase();
-        let cpu_id = resolved.cpu_id.to_ascii_lowercase();
-        let family_id = resolved.family_id.to_ascii_lowercase();
-        [
-            (2u8, self.interned_id(&dialect_id)),
-            (1u8, self.interned_id(&cpu_id)),
-            (0u8, self.interned_id(&family_id)),
-        ]
+        RuntimeModelCore::scoped_owner_ids(resolved, |name| self.interned_id(name))
     }
 
     pub(super) fn encode_candidates(

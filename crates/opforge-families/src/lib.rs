@@ -44,6 +44,14 @@ pub const BUILTIN_FAMILY_STACKS: [BuiltinFamilyStack; 5] = [
     (riscv32::module::FAMILY_ID, register_riscv32_family_stack),
 ];
 
+/// The same registrations supply both the build-time package and runtime handlers.
+pub static BUILTIN_REGISTRY: registry::registry::RegistryDefinition =
+    registry::registry::RegistryDefinition(|registry| {
+        for (_, register_stack) in BUILTIN_FAMILY_STACKS {
+            register_stack(registry);
+        }
+    });
+
 // Transitional compatibility namespace so moved implementations can keep the
 // existing crate::families::... paths while extraction is in progress.
 pub mod families {

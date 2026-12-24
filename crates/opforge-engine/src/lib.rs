@@ -431,11 +431,7 @@ pub(crate) fn expand_source_file_with_context(
 }
 
 pub fn build_default_asm_registry() -> AsmRegistry {
-    let mut registry = AsmRegistry::new();
-    for (_, register_stack) in BUILTIN_FAMILY_STACKS {
-        register_stack(&mut registry);
-    }
-    registry
+    families::BUILTIN_REGISTRY.instantiate()
 }
 
 #[doc(hidden)]

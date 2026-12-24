@@ -203,6 +203,20 @@ fn installed_family_directory() -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(feature = "vm-runtime-opasm-unbundled"))]
+fn bundled_package(registry: &ModuleRegistry) -> Option<Cow<'static, [u8]>> {
+    if families::BUILTIN_REGISTRY.matches(registry) {
+        Some(Cow::Borrowed(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/builtin.opasm"
+        ))))
+    } else {
+        build_hierarchy_package_from_registry(registry)
+            .ok()
+            .map(Cow::Owned)
+    }
+}
+
 pub fn build_execution_model(
     registry: &ModuleRegistry,
     cpu: CpuType,
@@ -267,7 +281,7 @@ pub(crate) fn build_execution_model_for_request_with_artifact_path(
         not(feature = "vm-runtime-only")
     ))]
     let fallback_package_bytes = if registry.resolve_pipeline(cpu, None).is_ok() {
-        build_hierarchy_package_from_registry(registry).ok()
+        bundled_package(registry)
     } else {
         None
     };
@@ -276,7 +290,7 @@ pub(crate) fn build_execution_model_for_request_with_artifact_path(
         not(feature = "vm-runtime-opasm-unbundled"),
         feature = "vm-runtime-only"
     ))]
-    let fallback_package_bytes = build_hierarchy_package_from_registry(registry).ok();
+    let fallback_package_bytes = bundled_package(registry);
 
     #[cfg(feature = "vm-runtime-opasm-unbundled")]
     let fallback_package_bytes: Option<Vec<u8>> = None;
@@ -301,4 +315,39 @@ fn runtime_package_artifact_path() -> Option<PathBuf> {
 
 pub fn load_execution_model_from_path(path: &Path) -> Option<HierarchyExecutionModel> {
     runtime_bootstrap::load_execution_model_from_path(path)
+}
+
+#[cfg(all(test, not(feature = "vm-runtime-opasm-unbundled")))]
+mod tests {
+    use super::*;
+    use families::BUILTIN_REGISTRY;
+
+    #[test]
+    fn bundled_package_matches_the_authoritative_producer() {
+        let mut registry = BUILTIN_REGISTRY.instantiate();
+        let package = bundled_package(&registry).unwrap();
+        assert!(matches!(package, Cow::Borrowed(_)));
+        assert_eq!(
+            package.as_ref(),
+            build_hierarchy_package_from_registry(&registry).unwrap()
+        );
+        registry.set_syntax_aliases(&[]).unwrap();
+        assert!(BUILTIN_REGISTRY.matches(&registry));
+        assert_eq!(
+            package.as_ref(),
+            build_hierarchy_package_from_registry(&registry).unwrap()
+        );
+    }
+
+    #[test]
+    fn bundled_package_is_invalidated_by_either_kind_of_registration() {
+        let mut registry = BUILTIN_REGISTRY.instantiate();
+        registry.register_family(Box::new(families::mos6502::module::MOS6502FamilyModule));
+        assert!(!BUILTIN_REGISTRY.matches(&registry));
+        assert!(matches!(bundled_package(&registry), Some(Cow::Owned(_))));
+        let mut registry = BUILTIN_REGISTRY.instantiate();
+        registry.register_cpu(Box::new(families::mos6502::module::M6502CpuModule));
+        assert!(!BUILTIN_REGISTRY.matches(&registry));
+        assert!(matches!(bundled_package(&registry), Some(Cow::Owned(_))));
+    }
 }

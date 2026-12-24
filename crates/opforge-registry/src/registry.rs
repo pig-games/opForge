@@ -485,7 +485,27 @@ pub struct ResolvedPipeline<'a> {
     pub validator: Option<Box<dyn CpuValidator>>,
 }
 
+/// Identity of a fixed module set. A registry built from this definition can
+/// use its precomputed package until a module is registered or replaced.
+pub struct RegistryDefinition(pub fn(&mut AsmRegistry));
+
+impl RegistryDefinition {
+    pub fn instantiate(&'static self) -> AsmRegistry {
+        let mut registry = AsmRegistry::new();
+        (self.0)(&mut registry);
+        registry.definition = Some(self);
+        registry
+    }
+
+    pub fn matches(&'static self, registry: &AsmRegistry) -> bool {
+        registry
+            .definition
+            .is_some_and(|source| std::ptr::eq(source, self))
+    }
+}
+
 pub struct AsmRegistry {
+    definition: Option<&'static RegistryDefinition>,
     families: HashMap<CpuFamily, Box<dyn FamilyModule>>,
     cpus: HashMap<CpuType, Box<dyn CpuModule>>,
     dialects: HashMap<(CpuFamily, String), Box<dyn DialectModule>>,
@@ -503,6 +523,7 @@ impl Default for AsmRegistry {
 impl AsmRegistry {
     pub fn new() -> Self {
         Self {
+            definition: None,
             families: HashMap::new(),
             cpus: HashMap::new(),
             dialects: HashMap::new(),
@@ -513,6 +534,7 @@ impl AsmRegistry {
     }
 
     pub fn register_family(&mut self, module: Box<dyn FamilyModule>) {
+        self.definition = None;
         let family_id = module.family_id();
         for dialect in module.dialects() {
             let key = (family_id, normalize_dialect(dialect.dialect_id()));
@@ -525,6 +547,7 @@ impl AsmRegistry {
     }
 
     pub fn register_cpu(&mut self, module: Box<dyn CpuModule>) {
+        self.definition = None;
         let cpu_id = module.cpu_id();
         self.cpu_names
             .insert(normalize_cpu_name(module.cpu_name()), cpu_id);

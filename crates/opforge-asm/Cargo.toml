@@ -20,6 +20,10 @@ types = { path = "../opforge-types" }
 vm = { path = "../opforge-vm" }
 serde_json = "1"
 
+[build-dependencies]
+families = { path = "../opforge-families" }
+vm = { path = "../opforge-vm" }
+
 [dev-dependencies]
 clap = { version = "4", features = ["derive"] }
 cli-core = { path = "../opforge-cli-core" }

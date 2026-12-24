@@ -71,7 +71,9 @@ pub struct SourceOrigin {
     /// A statically authored helper call travels with its defining module.
     pub template_owner: Option<std::sync::Arc<str>>,
     continuation: bool,
-    structured_scope: Option<StructuredScopeAction>,
+    // Only generated macro operations carry an action. Source map clones
+    // can share it because replacing an action consumes the origin.
+    structured_scope: Option<std::sync::Arc<StructuredScopeAction>>,
     /// Definition-site authority retained through include/macro expansion.
     pub binary_context: Option<crate::binary_resource::BinaryResourceContext>,
 }
@@ -139,12 +141,12 @@ impl SourceOrigin {
 
     pub fn with_structured_scope(mut self, action: StructuredScopeAction) -> Self {
         self.generated = true;
-        self.structured_scope = Some(action);
+        self.structured_scope = Some(std::sync::Arc::new(action));
         self
     }
 
     pub fn structured_scope(&self) -> Option<&StructuredScopeAction> {
-        self.structured_scope.as_ref()
+        self.structured_scope.as_deref()
     }
 }
 
@@ -221,6 +223,38 @@ impl SourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structured_actions_follow_their_generated_origin() {
+        let root = SourceOrigin::new(Some("template.asm".into()), 17);
+        let action = StructuredScopeAction::BindLocal {
+            slot: 2,
+            value: StructuredValueRef::Capture("body".into()),
+            when_present: true,
+        };
+        let bound = root.clone().with_structured_scope(action.clone());
+        let next = bound
+            .clone()
+            .with_structured_scope(StructuredScopeAction::Leave);
+        let mut map = SourceMap::new(vec![root.clone(), bound.clone()]);
+        let original = map.clone();
+        assert_eq!(map.append_origins(&[bound.clone(), next.clone()]), 3);
+        assert!(!root.is_generated());
+        assert_eq!(root.structured_scope(), None);
+        assert!(bound.is_generated());
+        assert_eq!(
+            original.origin_for_line(2).unwrap().structured_scope(),
+            Some(&action)
+        );
+        assert_eq!(map.origin_for_line(3), Some(&bound));
+        assert_eq!(
+            map.origin_for_line(4).unwrap().structured_scope(),
+            Some(&StructuredScopeAction::Leave)
+        );
+        assert_eq!(next.file, root.file);
+        assert_eq!(next.line, root.line);
+        assert!(original.origin_for_line(3).is_none());
+    }
 
     #[test]
     fn source_map_clones_append_independent_origins() {

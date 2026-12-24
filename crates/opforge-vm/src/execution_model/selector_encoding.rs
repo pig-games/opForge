@@ -1318,6 +1318,93 @@ fn semantic_plan_inputs_with_value_diagnostic(
             values.push(value);
             continue;
         }
+        if let Some(value) = source.strip_prefix(MODE_SELECTOR_PLAN_LITERAL_PREFIX) {
+            let value = value.parse::<i64>().map_err(|_| {
+                format!("semantic inputs operand plan has invalid literal source '{source}'")
+            })?;
+            values.push(value);
+            continue;
+        }
+        if let Some(register_spec) = source.strip_prefix("reg") {
+            let Some(value) = project_register_input(source, register_spec, input, expr_ctx)?
+            else {
+                return Ok(None);
+            };
+            values.push(value);
+            continue;
+        }
+        if let Some(index) = source.strip_prefix("expr") {
+            let index = index.parse::<usize>().map_err(|_| {
+                format!("semantic inputs operand plan has invalid expression source '{source}'")
+            })?;
+            let Some(expr) = input.expr(index) else {
+                return Ok(None);
+            };
+            if matches!(expr, Expr::Member { .. } | Expr::Placeholder(_)) {
+                return Ok(None);
+            }
+            if expression_is_target_reference(expr, expr_ctx.assembler_ctx) {
+                return Ok(None);
+            }
+            values.push(scalar_encoding_input(expr, expr_ctx)?);
+            continue;
+        }
+        if let Some(tuple_spec) =
+            source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX)
+        {
+            let Some((index, expected)) = tuple_spec.split_once(".value") else {
+                return Err(format!(
+                    "semantic indirect tuple arity source '{source}' requires an expected value"
+                ));
+            };
+            let index = index.parse::<usize>().map_err(|_| {
+                format!("semantic inputs operand plan has invalid tuple source '{source}'")
+            })?;
+            let expected = expected.parse::<usize>().map_err(|_| {
+                format!("semantic inputs operand plan has invalid tuple arity '{source}'")
+            })?;
+            let Some(expr) = input.expr(index) else {
+                return Ok(None);
+            };
+            let Expr::Indirect(inner, _) = expr else {
+                return Ok(None);
+            };
+            let Expr::Tuple(items, _) = inner.as_ref() else {
+                return Ok(None);
+            };
+            if items.len() != expected {
+                return Ok(None);
+            }
+            values.push(items.len() as i64);
+            continue;
+        }
+        if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX) {
+            let Some((index, expected_field)) =
+                member_spec.split_once(MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR)
+            else {
+                return Err(format!(
+                    "semantic member-shape source '{source}' requires an expected field"
+                ));
+            };
+            let index = index.parse::<usize>().map_err(|_| {
+                format!("semantic member-shape source '{source}' has an invalid expression")
+            })?;
+            let Some(expr) = input.expr(index) else {
+                return Ok(None);
+            };
+            let matches = match expr {
+                Expr::Member { field, .. } => field.eq_ignore_ascii_case(expected_field),
+                Expr::Identifier(qualified, _) => qualified
+                    .rsplit_once('.')
+                    .is_some_and(|(_, field)| field.eq_ignore_ascii_case(expected_field)),
+                _ => false,
+            };
+            if !matches {
+                return Ok(None);
+            }
+            values.push(0);
+            continue;
+        }
         if let Some(spec) = source.strip_prefix("target:call_arg_value") {
             let Some((index, arg)) = spec.split_once(".arg") else {
                 return Err(format!(
@@ -1445,97 +1532,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 return Ok(None);
             }
             values.push(0);
-            continue;
-        }
-        if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_SEQUENCE_PREFIX) {
-            let Some((index, rest)) = spec.split_once(".class") else {
-                return Err(format!(
-                    "semantic register-sequence source '{source}' requires a register class"
-                ));
-            };
-            let Some((class_spec, rest)) = rest.split_once(".count") else {
-                return Err(format!(
-                    "semantic register-sequence source '{source}' requires a count"
-                ));
-            };
-            let Some((count, alignment)) = rest.split_once(".align") else {
-                return Err(format!(
-                    "semantic register-sequence source '{source}' requires an alignment"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic register-sequence source '{source}' has an invalid expression")
-            })?;
-            let (class, projection) = parse_register_index_projection(class_spec, source)?;
-            let count = count.parse::<u16>().map_err(|_| {
-                format!("semantic register-sequence source '{source}' has an invalid count")
-            })?;
-            let (alignment, expected_violation) = alignment
-                .split_once(".violation-")
-                .map_or((alignment, None), |(alignment, violation)| {
-                    (alignment, Some(violation))
-                });
-            let alignment = alignment.parse::<u16>().map_err(|_| {
-                format!("semantic register-sequence source '{source}' has an invalid alignment")
-            })?;
-            if count == 0 || alignment == 0 {
-                return Err(format!(
-                    "semantic register-sequence source '{source}' requires nonzero count and alignment"
-                ));
-            }
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let endpoints = match expr {
-                Expr::Binary {
-                    op: BinaryOp::Subtract,
-                    left,
-                    right,
-                    ..
-                } => Some((left.as_ref(), right.as_ref())),
-                Expr::Range {
-                    start,
-                    end,
-                    step: None,
-                    ..
-                } => Some((start.as_ref(), end.as_ref())),
-                _ => None,
-            };
-            let Some((start_expr, end_expr)) = endpoints else {
-                return Ok(None);
-            };
-            let resolve_register = |expr: &Expr| {
-                let register_id = match expr {
-                    Expr::Register(id, _) | Expr::Identifier(id, _) => id,
-                    _ => return None,
-                };
-                expr_ctx.register(register_id)
-            };
-            let Some(start) = resolve_register(start_expr) else {
-                return Ok(None);
-            };
-            let Some(end) = resolve_register(end_expr) else {
-                return Ok(None);
-            };
-            if start.class != class || end.class != class {
-                return Ok(None);
-            }
-            let aligned = start.index % alignment == 0;
-            let consecutive = end.index == start.index.saturating_add(count - 1);
-            let matches_relation = match expected_violation {
-                None => aligned && consecutive,
-                Some("alignment") => !aligned && consecutive,
-                Some("sequence") => aligned && !consecutive,
-                Some(violation) => {
-                    return Err(format!(
-                        "semantic register-sequence source '{source}' has unsupported violation '{violation}'"
-                    ));
-                }
-            };
-            if !matches_relation {
-                return Ok(None);
-            }
-            values.push(i64::from(project_register_index(start.index, projection)));
             continue;
         }
         if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_BOUNDED_REGISTER_PREFIX) {
@@ -1894,47 +1890,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
             values.push(count as i64);
             continue;
         }
-        if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_OR_NAMED_RANGE_PREFIX) {
-            let Some((index_and_classes, pattern)) = spec.split_once(".prefix") else {
-                return Err(format!(
-                    "semantic register-or-named-range source '{source}' requires a prefix"
-                ));
-            };
-            let Some((index, classes)) = index_and_classes.split_once(".classes") else {
-                return Err(format!(
-                    "semantic register-or-named-range source '{source}' requires classes"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!(
-                    "semantic register-or-named-range source '{source}' has an invalid expression"
-                )
-            })?;
-            let classes = classes
-                .split('+')
-                .map(|class| class.parse::<u16>())
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| {
-                    format!(
-                        "semantic register-or-named-range source '{source}' has an invalid class"
-                    )
-                })?;
-            let (prefix, minimum, maximum) = parse_named_register_range(pattern, source)?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            if let Some(register) = semantic_resolved_register(expr, expr_ctx) {
-                if classes.contains(&register.class) {
-                    values.push(i64::from(register.index));
-                    continue;
-                }
-            }
-            let Some(value) = named_register_range_value(expr, prefix, minimum, maximum) else {
-                return Ok(None);
-            };
-            values.push(i64::from(value));
-            continue;
-        }
         if let Some(named_spec) =
             source.strip_prefix(MODE_SELECTOR_PLAN_NAMED_REGISTER_RANGE_PREFIX)
         {
@@ -2091,73 +2046,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 return Ok(None);
             };
             values.push(scalar_encoding_input(inner, expr_ctx)?);
-            continue;
-        }
-        if source.starts_with("register_list_mask.") {
-            let mappings = crate::binary_source_package::parse_register_list_mask(source)
-                .ok_or("invalid register-list mask mapping")?;
-            if input.expr_count() == 0 {
-                return Ok(None);
-            }
-            let mut result = 0;
-            for expr in (0..input.expr_count()).map(|i| input.expr(i)) {
-                let Some(Expr::Register(name, _) | Expr::Identifier(name, _)) = expr else {
-                    return Ok(None);
-                };
-                let Some((_, mask)) = mappings
-                    .iter()
-                    .find(|(spelling, _)| spelling.eq_ignore_ascii_case(name))
-                else {
-                    return Ok(None);
-                };
-                result |= mask;
-            }
-            values.push(i64::from(result));
-            continue;
-        }
-        if let Some(mask_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX) {
-            let Some((index, mapping_spec)) = mask_spec.split_once(".map") else {
-                return Err(format!(
-                    "semantic register-mask source '{source}' requires a class mapping"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic register-mask source '{source}' has an invalid expression")
-            })?;
-            let (mapping_spec, reverse_bits) = mapping_spec
-                .strip_suffix(".reverse16")
-                .map_or((mapping_spec, false), |mapping| (mapping, true));
-            let mappings = mapping_spec
-                .split('+')
-                .map(|mapping| {
-                    let Some((class, offset)) = mapping.split_once('=') else {
-                        return Err(format!(
-                            "semantic register-mask source '{source}' has an invalid class mapping"
-                        ));
-                    };
-                    Ok((
-                        class.parse::<u16>().map_err(|_| {
-                            format!("semantic register-mask source '{source}' has an invalid class")
-                        })?,
-                        offset.parse::<u16>().map_err(|_| {
-                            format!(
-                                "semantic register-mask source '{source}' has an invalid offset"
-                            )
-                        })?,
-                    ))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Some(mut mask) = semantic_register_mask(expr, mappings.as_slice(), expr_ctx)?
-            else {
-                return Ok(None);
-            };
-            if reverse_bits {
-                mask = mask.reverse_bits();
-            }
-            values.push(i64::from(mask));
             continue;
         }
         let value_program = value_projection_source(source)
@@ -2364,42 +2252,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
             }
             continue;
         }
-        if let Some(value) = source.strip_prefix(MODE_SELECTOR_PLAN_LITERAL_PREFIX) {
-            let value = value.parse::<i64>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid literal source '{source}'")
-            })?;
-            values.push(value);
-            continue;
-        }
-        if let Some(tuple_spec) =
-            source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX)
-        {
-            let Some((index, expected)) = tuple_spec.split_once(".value") else {
-                return Err(format!(
-                    "semantic indirect tuple arity source '{source}' requires an expected value"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple source '{source}'")
-            })?;
-            let expected = expected.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid tuple arity '{source}'")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let Expr::Indirect(inner, _) = expr else {
-                return Ok(None);
-            };
-            let Expr::Tuple(items, _) = inner.as_ref() else {
-                return Ok(None);
-            };
-            if items.len() != expected {
-                return Ok(None);
-            }
-            values.push(items.len() as i64);
-            continue;
-        }
         if let Some(tuple_spec) =
             source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_IDENTITY_SCALE_PREFIX)
         {
@@ -2541,33 +2393,6 @@ fn semantic_plan_inputs_with_value_diagnostic(
             values.push(expr_ctx.eval_expr(item)?);
             continue;
         }
-        if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX) {
-            let Some((index, expected_field)) =
-                member_spec.split_once(MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR)
-            else {
-                return Err(format!(
-                    "semantic member-shape source '{source}' requires an expected field"
-                ));
-            };
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic member-shape source '{source}' has an invalid expression")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            let matches = match expr {
-                Expr::Member { field, .. } => field.eq_ignore_ascii_case(expected_field),
-                Expr::Identifier(qualified, _) => qualified
-                    .rsplit_once('.')
-                    .is_some_and(|(_, field)| field.eq_ignore_ascii_case(expected_field)),
-                _ => false,
-            };
-            if !matches {
-                return Ok(None);
-            }
-            values.push(0);
-            continue;
-        }
         if let Some(member_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_MEMBER_INDIRECT_PREFIX) {
             let Some((index, expected_field)) =
                 member_spec.split_once(MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR)
@@ -2638,73 +2463,241 @@ fn semantic_plan_inputs_with_value_diagnostic(
             }
             continue;
         }
-        if let Some(index) = source.strip_prefix("expr") {
-            let index = index.parse::<usize>().map_err(|_| {
-                format!("semantic inputs operand plan has invalid expression source '{source}'")
-            })?;
-            let Some(expr) = input.expr(index) else {
-                return Ok(None);
-            };
-            if matches!(expr, Expr::Member { .. } | Expr::Placeholder(_)) {
-                return Ok(None);
-            }
-            if expression_is_target_reference(expr, expr_ctx.assembler_ctx) {
-                return Ok(None);
-            }
-            values.push(scalar_encoding_input(expr, expr_ctx)?);
-            continue;
-        }
+        return Err(format!(
+            "semantic inputs operand plan has unknown source '{source}'"
+        ));
+    }
+    Ok(Some(values))
+}
 
-        if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX) {
-            let ((left_index, left_class), (right_index, right_class), projection) =
-                parse_register_index_xor(spec, source)?;
-            let Some(left_expr) = input.expr(left_index) else {
-                return Ok(None);
-            };
-            let Some(right_expr) = input.expr(right_index) else {
-                return Ok(None);
-            };
-            let Some(left_register) = semantic_resolved_register(left_expr, expr_ctx) else {
-                return Ok(None);
-            };
-            let Some(right_register) = semantic_resolved_register(right_expr, expr_ctx) else {
-                return Ok(None);
-            };
-            if left_register.class != left_class || right_register.class != right_class {
-                return Ok(None);
-            }
-            values.push(i64::from(project_register_index(
-                left_register.index ^ right_register.index,
-                projection,
-            )));
-            continue;
-        }
-
-        let Some(register_spec) = source.strip_prefix("reg") else {
+// More specific register names take precedence over the general regN form.
+// A malformed descriptor is diagnosed only when this input is reached.
+fn project_register_input(
+    source: &str,
+    register_spec: &str,
+    input: &SelectorInput<'_>,
+    expr_ctx: &SelectorExprContext<'_>,
+) -> Result<Option<i64>, String> {
+    if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_SEQUENCE_PREFIX) {
+        let Some((index, rest)) = spec.split_once(".class") else {
             return Err(format!(
-                "semantic inputs operand plan has unknown source '{source}'"
+                "semantic register-sequence source '{source}' requires a register class"
             ));
         };
-        let ((index, class), projection) = parse_register_index(register_spec, source)?;
+        let Some((class_spec, rest)) = rest.split_once(".count") else {
+            return Err(format!(
+                "semantic register-sequence source '{source}' requires a count"
+            ));
+        };
+        let Some((count, alignment)) = rest.split_once(".align") else {
+            return Err(format!(
+                "semantic register-sequence source '{source}' requires an alignment"
+            ));
+        };
+        let index = index.parse::<usize>().map_err(|_| {
+            format!("semantic register-sequence source '{source}' has an invalid expression")
+        })?;
+        let (class, projection) = parse_register_index_projection(class_spec, source)?;
+        let count = count.parse::<u16>().map_err(|_| {
+            format!("semantic register-sequence source '{source}' has an invalid count")
+        })?;
+        let (alignment, expected_violation) = alignment
+            .split_once(".violation-")
+            .map_or((alignment, None), |(alignment, violation)| {
+                (alignment, Some(violation))
+            });
+        let alignment = alignment.parse::<u16>().map_err(|_| {
+            format!("semantic register-sequence source '{source}' has an invalid alignment")
+        })?;
+        if count == 0 || alignment == 0 {
+            return Err(format!(
+                "semantic register-sequence source '{source}' requires nonzero count and alignment"
+            ));
+        }
         let Some(expr) = input.expr(index) else {
             return Ok(None);
         };
-        let register_id = match expr {
-            Expr::Register(id, _) | Expr::Identifier(id, _) => id,
-            _ => return Ok(None),
+        let endpoints = match expr {
+            Expr::Binary {
+                op: BinaryOp::Subtract,
+                left,
+                right,
+                ..
+            } => Some((left.as_ref(), right.as_ref())),
+            Expr::Range {
+                start,
+                end,
+                step: None,
+                ..
+            } => Some((start.as_ref(), end.as_ref())),
+            _ => None,
         };
-        let Some(register) = expr_ctx.register(register_id) else {
+        let Some((start_expr, end_expr)) = endpoints else {
             return Ok(None);
         };
-        if register.class != class {
+        let Some(start) = semantic_resolved_register(start_expr, expr_ctx) else {
+            return Ok(None);
+        };
+        let Some(end) = semantic_resolved_register(end_expr, expr_ctx) else {
+            return Ok(None);
+        };
+        if start.class != class || end.class != class {
             return Ok(None);
         }
-        values.push(i64::from(project_register_index(
-            register.index,
+        let aligned = start.index % alignment == 0;
+        let consecutive = end.index == start.index.saturating_add(count - 1);
+        let matches_relation = match expected_violation {
+            None => aligned && consecutive,
+            Some("alignment") => !aligned && consecutive,
+            Some("sequence") => aligned && !consecutive,
+            Some(violation) => {
+                return Err(format!(
+                    "semantic register-sequence source '{source}' has unsupported violation '{violation}'"
+                ));
+            }
+        };
+        if !matches_relation {
+            return Ok(None);
+        }
+        return Ok(Some(i64::from(project_register_index(
+            start.index,
             projection,
-        )));
+        ))));
     }
-    Ok(Some(values))
+    if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_OR_NAMED_RANGE_PREFIX) {
+        let Some((index_and_classes, pattern)) = spec.split_once(".prefix") else {
+            return Err(format!(
+                "semantic register-or-named-range source '{source}' requires a prefix"
+            ));
+        };
+        let Some((index, classes)) = index_and_classes.split_once(".classes") else {
+            return Err(format!(
+                "semantic register-or-named-range source '{source}' requires classes"
+            ));
+        };
+        let index = index.parse::<usize>().map_err(|_| {
+            format!("semantic register-or-named-range source '{source}' has an invalid expression")
+        })?;
+        let classes = classes
+            .split('+')
+            .map(|class| class.parse::<u16>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| {
+                format!("semantic register-or-named-range source '{source}' has an invalid class")
+            })?;
+        let (prefix, minimum, maximum) = parse_named_register_range(pattern, source)?;
+        let Some(expr) = input.expr(index) else {
+            return Ok(None);
+        };
+        if let Some(register) = semantic_resolved_register(expr, expr_ctx) {
+            if classes.contains(&register.class) {
+                return Ok(Some(i64::from(register.index)));
+            }
+        }
+        let Some(value) = named_register_range_value(expr, prefix, minimum, maximum) else {
+            return Ok(None);
+        };
+        return Ok(Some(i64::from(value)));
+    }
+    if source.starts_with("register_list_mask.") {
+        let mappings = crate::binary_source_package::parse_register_list_mask(source)
+            .ok_or("invalid register-list mask mapping")?;
+        if input.expr_count() == 0 {
+            return Ok(None);
+        }
+        let mut result = 0;
+        for expr in (0..input.expr_count()).map(|i| input.expr(i)) {
+            let Some(Expr::Register(name, _) | Expr::Identifier(name, _)) = expr else {
+                return Ok(None);
+            };
+            let Some((_, mask)) = mappings
+                .iter()
+                .find(|(spelling, _)| spelling.eq_ignore_ascii_case(name))
+            else {
+                return Ok(None);
+            };
+            result |= mask;
+        }
+        return Ok(Some(i64::from(result)));
+    }
+    if let Some(mask_spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX) {
+        let Some((index, mapping_spec)) = mask_spec.split_once(".map") else {
+            return Err(format!(
+                "semantic register-mask source '{source}' requires a class mapping"
+            ));
+        };
+        let index = index.parse::<usize>().map_err(|_| {
+            format!("semantic register-mask source '{source}' has an invalid expression")
+        })?;
+        let (mapping_spec, reverse_bits) = mapping_spec
+            .strip_suffix(".reverse16")
+            .map_or((mapping_spec, false), |mapping| (mapping, true));
+        let mappings = mapping_spec
+            .split('+')
+            .map(|mapping| {
+                let Some((class, offset)) = mapping.split_once('=') else {
+                    return Err(format!(
+                        "semantic register-mask source '{source}' has an invalid class mapping"
+                    ));
+                };
+                Ok((
+                    class.parse::<u16>().map_err(|_| {
+                        format!("semantic register-mask source '{source}' has an invalid class")
+                    })?,
+                    offset.parse::<u16>().map_err(|_| {
+                        format!("semantic register-mask source '{source}' has an invalid offset")
+                    })?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let Some(expr) = input.expr(index) else {
+            return Ok(None);
+        };
+        let Some(mut mask) = semantic_register_mask(expr, mappings.as_slice(), expr_ctx)? else {
+            return Ok(None);
+        };
+        if reverse_bits {
+            mask = mask.reverse_bits();
+        }
+        return Ok(Some(i64::from(mask)));
+    }
+    if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX) {
+        let ((left_index, left_class), (right_index, right_class), projection) =
+            parse_register_index_xor(spec, source)?;
+        let Some(left_expr) = input.expr(left_index) else {
+            return Ok(None);
+        };
+        let Some(right_expr) = input.expr(right_index) else {
+            return Ok(None);
+        };
+        let Some(left_register) = semantic_resolved_register(left_expr, expr_ctx) else {
+            return Ok(None);
+        };
+        let Some(right_register) = semantic_resolved_register(right_expr, expr_ctx) else {
+            return Ok(None);
+        };
+        if left_register.class != left_class || right_register.class != right_class {
+            return Ok(None);
+        }
+        return Ok(Some(i64::from(project_register_index(
+            left_register.index ^ right_register.index,
+            projection,
+        ))));
+    }
+    let ((index, class), projection) = parse_register_index(register_spec, source)?;
+    let Some(expr) = input.expr(index) else {
+        return Ok(None);
+    };
+    let Some(register) = semantic_resolved_register(expr, expr_ctx) else {
+        return Ok(None);
+    };
+    if register.class != class {
+        return Ok(None);
+    }
+    Ok(Some(i64::from(project_register_index(
+        register.index,
+        projection,
+    ))))
 }
 
 fn project_indirect_register(
@@ -3308,6 +3301,23 @@ mod member_target_tests {
             force: None,
         };
         let project = |plan| semantic_plan_inputs(plan, &input, &expr_ctx);
+        // A failed field stops evaluation. In particular a malformed register
+        // source only diagnoses when earlier projections matched.
+        assert_eq!(
+            project("literal:-4,indirect_tuple_arity0.value3,indirect_reg1.class17"),
+            Ok(Some(vec![-4, 3, 3]))
+        );
+        assert_eq!(project("reg0.class17,literal:invalid"), Ok(None));
+        assert_eq!(project("member_shape0.fieldl,regX"), Ok(None));
+        for (plan, expected) in [
+            ("literal:invalid,reg0.class17", "semantic inputs operand plan has invalid literal source 'literal:invalid'"),
+            ("literal:0,regX", "semantic register source 'regX' requires an expected class"),
+            ("register_mask0", "semantic register-mask source 'register_mask0' requires a class mapping"),
+            ("register_sequence0", "semantic register-sequence source 'register_sequence0' requires a register class"),
+            ("register_or_named_range0", "semantic register-or-named-range source 'register_or_named_range0' requires a prefix"),
+        ] {
+            assert_eq!(project(plan).unwrap_err(), expected);
+        }
         for plan in [
             "indirect_tuple_reg0.item0.class17",
             "indirect_tuple_qualified_reg0.item1.qualifierWIDE.class17",

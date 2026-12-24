@@ -22,8 +22,17 @@ pub fn run_with_forced_open_failure_for_tests<T>(f: impl FnOnce() -> T) -> T {
     }
 }
 
-/// On-disk entry size: 4 bytes big-endian address + 1 byte value.
+// Short writes use a four-byte address followed by the value. At a full
+// bulk block store just the values, with one location for the entire run.
 const ENTRY_SIZE: usize = 5;
+const BULK_BYTES: usize = 8192;
+
+struct ImageRun {
+    // Logical entry number, including all earlier short and bulk writes.
+    first: usize,
+    addr: u32,
+    len: usize,
+}
 
 #[derive(Clone, Copy)]
 struct ImageStoreEntry {
@@ -38,6 +47,7 @@ struct ImageStoreEntry {
 pub struct ImageStore {
     backing_file: Option<NamedTempFile>,
     entries: usize,
+    runs: Vec<ImageRun>,
     write_error: Option<io::Error>,
 }
 
@@ -48,6 +58,7 @@ impl ImageStore {
             return Self {
                 backing_file: None,
                 entries: 0,
+                runs: Vec::new(),
                 write_error: Some(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "ImageStore temp-file open forced to fail for tests",
@@ -58,11 +69,13 @@ impl ImageStore {
             Ok(backing_file) => Self {
                 backing_file: Some(backing_file),
                 entries: 0,
+                runs: Vec::new(),
                 write_error: None,
             },
             Err(err) => Self {
                 backing_file: None,
                 entries: 0,
+                runs: Vec::new(),
                 write_error: Some(err),
             },
         }
@@ -105,25 +118,26 @@ impl ImageStore {
             .as_mut()
             .ok_or_else(|| io::Error::other("ImageStore unavailable: no writable temp file"))?;
         let len = values.len().min(usize::MAX - self.entries);
-        // Keep short writes on the stack. For bulk data, pack up to 40 KiB
-        // at a time and release the scratch space before the next slice.
-        let mut small = [[0; ENTRY_SIZE]; 512];
-        let mut large;
-        let buf: &mut [_] = if len <= small.len() {
-            &mut small
+        if len >= BULK_BYTES {
+            let first = self.entries;
+            write_counted(file.as_file_mut(), &values[..len], 1, &mut self.entries)?;
+            self.runs.push(ImageRun { first, addr, len });
         } else {
-            large = vec![[0; ENTRY_SIZE]; len.min(8192)];
-            &mut large
-        };
-        let mut addresses = addr..=u32::MAX;
-        for chunk in values[..len].chunks(buf.len()) {
-            let records = &mut buf[..chunk.len()];
-            for ((record, &value), address) in records.iter_mut().zip(chunk).zip(&mut addresses) {
-                record[..4].copy_from_slice(&address.to_be_bytes());
-                record[4] = value;
+            let mut buf = [[0; ENTRY_SIZE]; 512];
+            let mut addresses = addr..=u32::MAX;
+            for chunk in values[..len].chunks(buf.len()) {
+                let records = &mut buf[..chunk.len()];
+                for ((record, &value), address) in records.iter_mut().zip(chunk).zip(&mut addresses)
+                {
+                    record[..4].copy_from_slice(&address.to_be_bytes());
+                    record[4] = value;
+                }
+                write_entries(
+                    file.as_file_mut(),
+                    records.as_flattened(),
+                    &mut self.entries,
+                )?;
             }
-            let bytes = records.as_flattened();
-            write_entries(file.as_file_mut(), bytes, &mut self.entries)?;
         }
         if len < values.len() {
             return Err(io::Error::new(
@@ -150,7 +164,13 @@ impl ImageStore {
     fn read_entries(&self) -> io::Result<Vec<ImageStoreEntry>> {
         let reader = self.open_reader()?;
         let mut entries = Vec::with_capacity(self.entries);
-        visit_entries(reader, |entry| entries.push(entry))?;
+        visit_image(reader, &self.runs, |addr, bytes| {
+            entries.extend(
+                (addr..=u32::MAX)
+                    .zip(bytes)
+                    .map(|(addr, &value)| ImageStoreEntry { addr, value }),
+            );
+        })?;
         Ok(entries)
     }
 
@@ -352,9 +372,15 @@ impl ImageStore {
 
         let reader = self.open_reader()?;
         let mut bytes = vec![fill; size];
-        visit_entries(reader, |entry| {
-            if (start_addr..=end_addr).contains(&entry.addr) {
-                bytes[(entry.addr - start_addr) as usize] = entry.value;
+        visit_image(reader, &self.runs, |addr, data| {
+            if addr > end_addr {
+                return;
+            }
+            let skip = start_addr.saturating_sub(addr) as usize;
+            if let Some(data) = data.get(skip..) {
+                let offset = addr.saturating_sub(start_addr) as usize;
+                let len = data.len().min(bytes.len() - offset);
+                bytes[offset..offset + len].copy_from_slice(&data[..len]);
             }
         })?;
         Ok(bytes)
@@ -364,16 +390,16 @@ impl ImageStore {
     pub fn output_range(&self) -> io::Result<Option<(u32, u32)>> {
         let mut min = u32::MAX;
         let mut max = 0;
-        visit_entries(self.open_reader()?, |entry| {
-            min = min.min(entry.addr);
-            max = max.max(entry.addr);
+        visit_image(self.open_reader()?, &self.runs, |addr, bytes| {
+            min = min.min(addr);
+            max = max.max(addr + (bytes.len() - 1) as u32);
         })?;
         Ok((min <= max).then_some((min, max)))
     }
 
     /// Check the entire backing file without retaining its records.
     pub fn check_readable(&self) -> io::Result<()> {
-        visit_entries(self.open_reader()?, |_| {})
+        visit_image(self.open_reader()?, &self.runs, |_, _| {})
     }
 
     /// Return all stored `(address, byte)` pairs.
@@ -392,19 +418,63 @@ impl Default for ImageStore {
     }
 }
 
+// Runs stay in append order, including overlapping or backwards writes.
+// The gaps between runs contain ordinary addressed records.
+fn visit_image(
+    mut reader: impl Read,
+    runs: &[ImageRun],
+    mut visit: impl FnMut(u32, &[u8]),
+) -> io::Result<()> {
+    let mut next = 0;
+    for run in runs {
+        if run.first > next {
+            let count = run.first - next;
+            let mut records = reader
+                .by_ref()
+                .take((count as u64).saturating_mul(ENTRY_SIZE as u64));
+            visit_entries(&mut records, |entry| visit(entry.addr, &[entry.value]))?;
+            if records.limit() != 0 {
+                return Ok(());
+            }
+        }
+        let mut buffer = [0; 2 * BULK_BYTES];
+        let mut offset = 0;
+        while offset < run.len {
+            let size = buffer.len().min(run.len - offset);
+            let n = read_block(&mut reader, &mut buffer[..size])?;
+            if n == 0 {
+                return Ok(());
+            }
+            // store_slice checks the entire address range before appending.
+            visit(run.addr + offset as u32, &buffer[..n]);
+            offset += n;
+        }
+        next = run.first + run.len;
+    }
+    visit_entries(reader, |entry| visit(entry.addr, &[entry.value]))
+}
+
+fn read_block(reader: &mut impl Read, data: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match reader.read(data) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(0),
+            result => return result,
+        }
+    }
+}
+
 // A short read can split an entry. Carry the partial bytes into the next
 // read and keep only complete records at EOF, as with read_exact per entry.
 fn visit_entries(mut reader: impl Read, mut visit: impl FnMut(ImageStoreEntry)) -> io::Result<()> {
     let mut buffer = [0; 2048 * ENTRY_SIZE];
     let mut carried = 0;
     loop {
-        let size = match reader.read(&mut buffer[carried..]) {
-            Ok(0) => return Ok(()),
-            Ok(n) => carried + n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
-            Err(error) => return Err(error),
-        };
+        let n = read_block(&mut reader, &mut buffer[carried..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        let size = carried + n;
         let (records, tail) = buffer[..size].as_chunks::<ENTRY_SIZE>();
         for &[a, b, c, d, value] in records {
             visit(ImageStoreEntry {
@@ -420,6 +490,15 @@ fn visit_entries(mut reader: impl Read, mut visit: impl FnMut(ImageStoreEntry)) 
 // Like write_all, but num_entries must also count complete records preceding
 // a failed write, including a short write that ends in the middle of a record.
 fn write_entries(out: &mut impl Write, bytes: &[u8], entries: &mut usize) -> io::Result<()> {
+    write_counted(out, bytes, ENTRY_SIZE, entries)
+}
+
+fn write_counted(
+    out: &mut impl Write,
+    bytes: &[u8],
+    width: usize,
+    entries: &mut usize,
+) -> io::Result<()> {
     let mut written = 0;
     let result = loop {
         match out.write(&bytes[written..]) {
@@ -437,7 +516,7 @@ fn write_entries(out: &mut impl Write, bytes: &[u8], entries: &mut usize) -> io:
             break Ok(());
         }
     };
-    *entries += written / ENTRY_SIZE;
+    *entries += written / width;
     result
 }
 
@@ -794,6 +873,65 @@ mod tests {
     }
 
     #[test]
+    fn mixed_image_writes_preserve_overlaps_and_clipping_through_the_last_address() {
+        let mut image = ImageStore::new();
+        let mut reference = Vec::new();
+        let mut push = |start, len, seed: u8| {
+            let bytes = (0..len)
+                .map(|i| seed.wrapping_add(i as u8))
+                .collect::<Vec<_>>();
+            image.store_slice(start, &bytes);
+            reference.extend((start..=u32::MAX).zip(bytes));
+        };
+        push(7, 6, 12);
+        push(100, 8_192, 13);
+        push(90, 8_193, 14);
+        push(5, 1, 15);
+        push(101, 8_191, 16);
+        push(u32::MAX - 32_768, 32_769, 19);
+        push(121, 21_387, 20);
+        push(u32::MAX, 1, 22);
+        assert_eq!(image.entries().unwrap(), reference);
+        assert_eq!(image.num_entries(), reference.len());
+        assert_eq!(image.output_range().unwrap(), Some((5, u32::MAX)));
+        for (start, end) in [
+            (0, 0),
+            (6, 104),
+            (100, 9050),
+            (8_290, 29_000),
+            (u32::MAX - 5, u32::MAX),
+        ] {
+            let mut expected = vec![44; (end - start + 1) as usize];
+            for &(addr, value) in &reference {
+                if (start..=end).contains(&addr) {
+                    expected[(addr - start) as usize] = value;
+                }
+            }
+            assert_eq!(image.binary_payload(start, end, 44).unwrap(), expected);
+        }
+        image.check_readable().unwrap();
+    }
+
+    #[test]
+    fn small_image_records_survive_multiple_blocks_and_a_partial_tail() {
+        use std::io::Write;
+        let mut image = ImageStore::new();
+        let mut reference = Vec::new();
+        for n in 0..31 {
+            let values = vec![n as u8; 417];
+            image.store_slice(n * 5, &values);
+            reference.extend((n * 5..).zip(values));
+        }
+        image
+            .backing_file
+            .as_mut()
+            .unwrap()
+            .write_all(&[0x01, 0x02, 0x03])
+            .unwrap();
+        assert_eq!(image.entries().unwrap(), reference);
+    }
+
+    #[test]
     fn short_and_large_slices_preserve_the_same_record_order() {
         let mut image = ImageStore::new();
         let mut expected = Vec::new();
@@ -844,6 +982,81 @@ mod tests {
         .unwrap_err();
         assert_eq!(entries, [(0x01020304, 0xab), (0, 0xcd)]);
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn large_appends_store_one_location_and_preserve_every_short_transfer() {
+        use std::io::{self, Read};
+        let mut image = ImageStore::new();
+        let data = (0..super::BULK_BYTES * 3 + 17)
+            .map(|i| i as u8)
+            .collect::<Vec<_>>();
+        image.store_slice(17, &[8, 7]);
+        image.store_slice(9, &data);
+        image.store(0, 5);
+        let packed = std::fs::read(image.backing_file.as_ref().unwrap().path()).unwrap();
+        assert_eq!(packed.len(), data.len() + 3 * super::ENTRY_SIZE);
+        assert_eq!(image.runs.len(), 1);
+        assert_eq!(image.runs[0].first, 2);
+        let mut reference = vec![(17, 8), (18, 7)];
+        reference.extend((9..).zip(data.iter().copied()));
+        reference.push((0, 5));
+        struct ShortReads<'a> {
+            bytes: &'a [u8],
+            odd: bool,
+            error: Option<io::ErrorKind>,
+        }
+        impl Read for ShortReads<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.odd = !self.odd;
+                if self.odd {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if self.bytes.is_empty() {
+                    if let Some(err) = self.error {
+                        return Err(err.into());
+                    }
+                }
+                let n = buf.len().min(7);
+                self.bytes.read(&mut buf[..n])
+            }
+        }
+        for (size, entries) in [
+            (7, 1),
+            (10, 2),
+            (27, 19),
+            (packed.len() - 1, reference.len() - 1),
+            (packed.len(), reference.len()),
+        ] {
+            for error in [
+                None,
+                Some(io::ErrorKind::UnexpectedEof),
+                Some(io::ErrorKind::PermissionDenied),
+            ] {
+                let reader = ShortReads {
+                    bytes: &packed[..size],
+                    odd: false,
+                    error,
+                };
+                let mut actual = Vec::new();
+                let result = super::visit_image(reader, &image.runs, |addr, bytes| {
+                    actual.extend((addr..).zip(bytes.iter().copied()))
+                });
+                if error == Some(io::ErrorKind::PermissionDenied) {
+                    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+                } else {
+                    result.unwrap();
+                }
+                assert_eq!(actual, reference[..entries]);
+            }
+        }
+        let mut target = [0; 35];
+        let mut entries = 4;
+        let error =
+            super::write_counted(&mut target.as_mut_slice(), &data, 1, &mut entries).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(target, data[..35]);
+        assert_eq!(entries, 39);
     }
 
     #[test]

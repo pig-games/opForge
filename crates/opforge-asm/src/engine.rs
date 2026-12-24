@@ -14,7 +14,7 @@ use crate::repetition_driver::{
     execute_lines as execute_repetition_lines, RegularLineExecution, RepetitionPass,
     UnscopedRepeatKind,
 };
-use crate::state::{PendingUnitReference, ReachableBlock, ReachableBlockRelayout};
+use crate::state::{ReachableBlock, ReachableBlockRelayout};
 use asm::error::{AsmError, AsmErrorKind, Diagnostic, LineStatus, PassCounts, Severity};
 use asm::listing::{ListingLine, ListingWriter};
 use asm::output::{
@@ -38,8 +38,8 @@ use types::image::ImageStore;
 use types::lockstep::LockstepReport;
 use types::processing::LineProcessingTrace;
 use types::symbol::{
-    ImportedSymbolResolution, LogicalSectionContract, LogicalSectionKind, ModuleImport,
-    ReachableUnit, SymbolProfileStatSnapshot, SymbolTable, SymbolVisibility,
+    LogicalSectionContract, LogicalSectionKind, ModuleImport, ReachableUnit,
+    SymbolProfileStatSnapshot, SymbolTable, SymbolVisibility,
 };
 use vm::output_components::BUILTIN_OUTPUTS;
 use vm::output_model::{LinkerOutputFormat, IMPLICIT_HUNK_CODE_SECTION_NAME};
@@ -1019,40 +1019,8 @@ qualified_share={:.2}%",
             self.symbol_relocations
                 .retain(|name, _| !inactive.contains(&name.to_ascii_uppercase()));
         }
-        for PendingUnitReference {
-            source,
-            name,
-            candidates,
-            module,
-            section,
-        } in pending_unit_references
-        {
-            let target = candidates
-                .iter()
-                .find_map(|candidate| {
-                    self.symbols
-                        .entry(candidate)
-                        .map(|entry| entry.name.clone())
-                })
-                .or_else(|| {
-                    let module = module.as_deref()?;
-                    match self.symbols.resolve_imported_symbol(module, &name) {
-                        ImportedSymbolResolution::Resolved { full_name, .. } => Some(full_name),
-                        ImportedSymbolResolution::Unresolved
-                        | ImportedSymbolResolution::Ambiguous => None,
-                    }
-                });
-            if let Some(target) = target {
-                if let Some(source) = source {
-                    self.symbols.record_symbol_reference(&source, &target);
-                } else if let Some(module) = module {
-                    self.symbols.record_unowned_reference(
-                        &module,
-                        section.as_deref().unwrap_or(""),
-                        &target,
-                    );
-                }
-            }
+        for group in pending_unit_references {
+            group.resolve(&mut self.symbols);
         }
         let imported_modules = self.imported_module_keys();
         self.record_reachability_edges(&imported_modules);

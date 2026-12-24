@@ -191,20 +191,61 @@ fn normalized_ascii_upper_lookup_key(name: &str) -> Cow<'_, str> {
     }
 }
 
-/// Read an index keyed by ASCII-uppercase symbol names without allocating
-/// a temporary string for short qualified names. Stored spelling is untouched.
+/// A lookup may already have the full spelling or be trying a lexical
+/// prefix. Keep the two parts separate until a caller needs an owned name.
+#[derive(Clone, Copy, Debug)]
+pub enum SymbolKey<'a> {
+    Full(&'a str),
+    Scoped(&'a str, &'a str),
+}
+
+impl SymbolKey<'_> {
+    pub fn spelling(self) -> String {
+        match self {
+            Self::Full(name) => name.to_owned(),
+            Self::Scoped(scope, name) => {
+                let mut full = String::with_capacity(scope.len() + 1 + name.len());
+                full.push_str(scope);
+                full.push('.');
+                full.push_str(name);
+                full
+            }
+        }
+    }
+
+    /// Probe an ASCII-uppercase index without changing the original spelling.
+    #[must_use]
+    pub fn lookup<T>(self, index: &HashMap<String, T>) -> Option<&T> {
+        if index.is_empty() {
+            return None;
+        }
+        let (prefix, name) = match self {
+            Self::Full(name) => (None, name),
+            Self::Scoped(scope, name) => (Some(scope), name),
+        };
+        let prefix_len = prefix.map_or(0, |scope| scope.len() + 1);
+        let mut buffer = [0; 64];
+        let Some(key) = buffer.get_mut(..prefix_len + name.len()) else {
+            if prefix.is_none() {
+                return index.get(normalized_ascii_upper_lookup_key(name).as_ref());
+            }
+            let mut key = self.spelling();
+            key.make_ascii_uppercase();
+            return index.get(&key);
+        };
+        if let Some(scope) = prefix {
+            key[..scope.len()].copy_from_slice(scope.as_bytes());
+            key[scope.len()] = b'.';
+        }
+        key[prefix_len..].copy_from_slice(name.as_bytes());
+        key.make_ascii_uppercase();
+        index.get(std::str::from_utf8(key).expect("ASCII case conversion preserves UTF-8"))
+    }
+}
+
 #[must_use]
 pub fn lookup_symbol_key<'a, T>(index: &'a HashMap<String, T>, name: &str) -> Option<&'a T> {
-    if index.is_empty() {
-        return None;
-    }
-    let mut buffer = [0; 64];
-    let Some(key) = buffer.get_mut(..name.len()) else {
-        return index.get(normalized_ascii_upper_lookup_key(name).as_ref());
-    };
-    key.copy_from_slice(name.as_bytes());
-    key.make_ascii_uppercase();
-    index.get(std::str::from_utf8(key).expect("ASCII case conversion preserves UTF-8"))
+    SymbolKey::Full(name).lookup(index)
 }
 
 fn rust_symbol_profile_enabled() -> bool {
@@ -989,7 +1030,12 @@ impl SymbolTable {
 
     #[must_use]
     pub fn entry(&self, name: &str) -> Option<&SymbolTableEntry> {
-        let idx = *lookup_symbol_key(&self.index, name)?;
+        self.entry_for_key(SymbolKey::Full(name))
+    }
+
+    #[must_use]
+    pub fn entry_for_key(&self, key: SymbolKey<'_>) -> Option<&SymbolTableEntry> {
+        let idx = *key.lookup(&self.index)?;
         Some(&self.entries[idx])
     }
 
@@ -1076,6 +1122,13 @@ mod tests {
             assert_eq!(entry.name, name);
             entry.val = 8;
             assert_eq!(table.lookup(&name), Some(8));
+            let (scope, leaf) = query.split_once('.').unwrap();
+            let key = super::SymbolKey::Scoped(scope, leaf);
+            assert_eq!(key.spelling(), query);
+            assert_eq!(table.entry_for_key(key).unwrap().name, name);
+            assert!(table
+                .entry_for_key(super::SymbolKey::Scoped("É", leaf))
+                .is_none());
             assert_eq!(table.lookup(&name.to_uppercase()), None);
         }
     }

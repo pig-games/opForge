@@ -229,45 +229,4 @@ impl AsmLine<'_> {
             _ => {}
         }
     }
-
-    /// Defer owner selection until all executed declarations are available.
-    /// A later longer declaration must supersede an earlier shorter base.
-    pub(super) fn record_member_path_reference(&mut self, name: &str) {
-        let root = name.split('.').next().unwrap_or(name);
-        if self.lookup_loop_var(root).is_some() {
-            return;
-        }
-        let source = self
-            .block_unit_stack
-            .iter()
-            .any(|(index, _)| index.is_some())
-            .then(|| self.current_unit_symbol.clone())
-            .flatten();
-        let module = self.symbol_scope.module_active.clone();
-        if source.is_none() && module.is_none() {
-            return;
-        }
-        let mut candidates = Vec::new();
-        let mut prefix = name;
-        loop {
-            if prefix.contains('.') {
-                if let Ok(names) = self.qualified_name_candidates(prefix) {
-                    candidates.extend(names);
-                }
-            } else {
-                candidates.extend(self.lexical_name_candidates(prefix));
-            }
-            let Some((parent, _)) = prefix.rsplit_once('.') else {
-                break;
-            };
-            prefix = parent;
-        }
-        self.pending_unit_references.push(PendingUnitReference {
-            source,
-            name: name.into(),
-            candidates,
-            module,
-            section: self.layout.current_section.clone(),
-        });
-    }
 }

@@ -139,15 +139,6 @@ impl ReachableBlockRelayout {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct PendingUnitReference {
-    pub source: Option<String>,
-    pub name: String,
-    pub candidates: Vec<String>,
-    pub module: Option<String>,
-    pub section: Option<String>,
-}
-
 impl AsmLayoutState {
     #[must_use]
     pub fn new() -> Self {

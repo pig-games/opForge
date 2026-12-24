@@ -24,7 +24,7 @@ use crate::runtime_model::{
 use crate::state::{
     build_package_register_checker, build_register_checker, ActiveStructDefinition,
     AsmCpuModeState, AsmDiagnosticsState, AsmLayoutState, AsmOutputState, AsmSymbolScopeState,
-    EncodingScopeState, PendingUnitReference, ReachableBlock, ReachableBlockRelayout,
+    EncodingScopeState, ReachableBlock, ReachableBlockRelayout,
 };
 #[cfg(not(feature = "vm-runtime-only"))]
 use families::intel8080::module::Intel8080FamilyOperands;
@@ -69,8 +69,8 @@ use types::asm_value::{AsmValue, StructField};
 use types::lockstep::{ExecutionMode, LockstepReport};
 use types::processing::{LineProcessingTrace, ProcessingRequestKind};
 use types::symbol::{
-    lookup_symbol_key, ImportResult, ImportedSymbolResolution, SymbolTable, SymbolTableEntry,
-    SymbolTableResult, SymbolVisibility,
+    lookup_symbol_key, ImportResult, ImportedSymbolResolution, SymbolKey, SymbolTable,
+    SymbolTableEntry, SymbolTableResult, SymbolVisibility,
 };
 use types::text_encoding::TextEncodingRegistry;
 use vm::output_model::{
@@ -221,6 +221,9 @@ pub fn set_host_expr_eval_failpoint_for_tests(enabled: bool) {
 #[path = "asmline_schema_replay.rs"]
 mod asmline_schema_replay;
 pub(crate) use asmline_schema_replay::{SchemaReplaySnapshot, SchemaReplayUse};
+#[path = "asmline_references.rs"]
+mod asmline_references;
+use asmline_references::PendingReferences;
 #[path = "asmline_member_bindings.rs"]
 mod asmline_member_bindings;
 #[path = "asmline_records.rs"]
@@ -327,7 +330,7 @@ pub struct AsmLine<'a> {
     pub(crate) deferred_declaration_names: HashSet<String>,
     pub(crate) declaration_block_owners: HashMap<String, Option<String>>,
     pub(crate) reachable_blocks: Vec<ReachableBlock>,
-    pub(crate) pending_unit_references: Vec<PendingUnitReference>,
+    pub(crate) pending_unit_references: Vec<PendingReferences>,
     block_unit_stack: Vec<(Option<usize>, Option<String>)>,
     relayout: Option<Rc<ReachableBlockRelayout>>,
     pub cpu: CpuType,
@@ -1418,8 +1421,9 @@ impl<'a> AsmLine<'a> {
 
     fn resolve_scoped_value_name(&self, name: &str) -> Option<String> {
         self.find_scoped(name, ScopedLookup::Value, |candidate| {
-            self.lookup_value_symbol(candidate)
-                .map(|_| candidate.to_owned())
+            candidate
+                .lookup(&self.value_symbols)
+                .map(|_| candidate.spelling())
         })
         .ok()
         .flatten()
@@ -1427,7 +1431,7 @@ impl<'a> AsmLine<'a> {
 
     fn resolve_scoped_value(&self, name: &str) -> Option<&AsmValue> {
         self.find_scoped(name, ScopedLookup::Value, |candidate| {
-            self.lookup_value_symbol(candidate)
+            candidate.lookup(&self.value_symbols)
         })
         .ok()
         .flatten()
@@ -2077,141 +2081,6 @@ impl<'a> AsmLine<'a> {
         Ok(imported.into_iter().chain(lexical.into_iter().flatten()))
     }
 
-    fn record_operand_references(&mut self, operands: &[Expr]) {
-        if matches!(self.profile_phase, AsmProfilePhase::Pass2) {
-            return;
-        }
-        for operand in operands {
-            self.record_expr_references(operand);
-        }
-    }
-
-    fn record_expr_references(&mut self, expr: &Expr) {
-        if let Some(path) = Self::member_path(expr) {
-            if path.contains('.') {
-                self.record_member_path_reference(&path);
-                return;
-            }
-        }
-        match expr {
-            Expr::List(items, _) | Expr::Tuple(items, _) => {
-                for item in items {
-                    self.record_expr_references(item);
-                }
-            }
-            Expr::Index { base, index, .. } => {
-                self.record_expr_references(base);
-                self.record_expr_references(index);
-            }
-            Expr::Member { base, field, .. } => {
-                if let Some(base_name) = opcore::expression::expr_text(base) {
-                    self.record_named_reference(&format!("{base_name}.{field}"));
-                }
-                self.record_expr_references(base);
-            }
-            Expr::StructLiteral {
-                type_name,
-                fields,
-                span,
-            } => {
-                self.record_schema_replay_use(type_name, *span);
-                for (_, value) in fields {
-                    self.record_expr_references(value);
-                }
-            }
-            Expr::Call { args, .. } => {
-                for arg in args {
-                    self.record_expr_references(arg);
-                }
-            }
-            Expr::Indirect(inner, _)
-            | Expr::Immediate(inner, _)
-            | Expr::IndirectLong(inner, _)
-            | Expr::Unary { expr: inner, .. } => self.record_expr_references(inner),
-            Expr::Binary { left, right, .. } => {
-                self.record_expr_references(left);
-                self.record_expr_references(right);
-            }
-            Expr::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-                ..
-            } => {
-                self.record_expr_references(cond);
-                self.record_expr_references(then_expr);
-                self.record_expr_references(else_expr);
-            }
-            Expr::Range {
-                start, end, step, ..
-            } => {
-                self.record_expr_references(start);
-                self.record_expr_references(end);
-                if let Some(step) = step {
-                    self.record_expr_references(step);
-                }
-            }
-            Expr::Identifier(name, _) => self.record_named_reference(name),
-            Expr::Number(_, _)
-            | Expr::Register(_, _)
-            | Expr::Placeholder(_)
-            | Expr::Dollar(_)
-            | Expr::String(_, _)
-            | Expr::Error(_, _) => {}
-        }
-    }
-
-    pub(crate) fn record_named_reference(&mut self, name: &str) {
-        // An active iterator is a lexical value, not a reference to the
-        // declaration it shadows. Qualified names still resolve normally.
-        if self.lookup_loop_var(name).is_some() {
-            return;
-        }
-        let inside_owned_block = self
-            .block_unit_stack
-            .iter()
-            .any(|(index, _)| index.is_some());
-        // Ordinary code outside a named block survives block pruning. Its
-        // references must survive too, even after an ordinary label changes
-        // current_unit_symbol.
-        let source = if !inside_owned_block {
-            None
-        } else {
-            self.current_unit_symbol.clone()
-        };
-        let module = self.symbol_scope.module_active.clone();
-        let section = self.layout.current_section.clone();
-        if source.is_none() && module.is_none() {
-            return;
-        }
-        if let Ok(Some(target)) = self.resolve_scoped_name(name) {
-            if let Some(source) = source {
-                self.symbols.record_symbol_reference(&source, &target);
-            } else if let Some(module) = module {
-                self.symbols.record_unowned_reference(
-                    &module,
-                    section.as_deref().unwrap_or(""),
-                    &target,
-                );
-            }
-            return;
-        }
-        let candidates = if name.contains('.') {
-            self.qualified_name_candidates(name)
-                .map(Iterator::collect)
-                .unwrap_or_default()
-        } else {
-            self.lexical_name_candidates(name).collect()
-        };
-        self.pending_unit_references.push(PendingUnitReference {
-            source,
-            name: name.to_string(),
-            candidates,
-            module,
-            section,
-        });
-    }
-
     fn selective_import_conflict(&self, name: &str) -> bool {
         if name.contains('.') {
             return false;
@@ -2243,20 +2112,22 @@ impl<'a> AsmLine<'a> {
         &self,
         name: &str,
         kind: ScopedLookup,
-        lookup: impl Fn(&str) -> Option<T>,
+        lookup: impl Fn(SymbolKey<'_>) -> Option<T>,
     ) -> Result<Option<T>, AsmError> {
         if matches!(kind, ScopedLookup::Value) && self.value_symbols.is_empty() {
             return Ok(None);
         }
-        if name.contains('.') {
-            return Ok(self
-                .qualified_name_candidates(name)?
-                .find_map(|candidate| lookup(&candidate)));
+        let dotted = name.contains('.');
+        if dotted {
+            if let Some(imported) = self.resolve_imported_name(name)? {
+                return Ok(lookup(SymbolKey::Full(&imported)));
+            }
         }
 
         // A forward block declaration can still shadow a parent binding.
         // Compound values have their own lexical table and no such deferral.
-        let local_only = matches!(kind, ScopedLookup::Binding)
+        let local_only = !dotted
+            && matches!(kind, ScopedLookup::Binding)
             && self.defer_outer_lookup_for_active_block_pass1();
         let stop_depth = if local_only {
             self.symbol_scope.module_scope_depth
@@ -2265,8 +2136,7 @@ impl<'a> AsmLine<'a> {
         };
         let stack = &self.symbol_scope.scope_stack;
         for depth in (stop_depth + 1..=stack.depth()).rev() {
-            let candidate = stack.qualify_at(depth, name);
-            if let Some(found) = lookup(&candidate) {
+            if let Some(found) = lookup(stack.key_at(depth, name)) {
                 return Ok(Some(found));
             }
         }
@@ -2274,16 +2144,18 @@ impl<'a> AsmLine<'a> {
             return Ok(None);
         }
 
-        // Only a qualified import reports ambiguity during lookup.
-        Ok(lookup(name).or_else(|| {
-            let imported = self.resolve_imported_name(name).ok()??;
-            lookup(&imported)
-        }))
+        let global = lookup(SymbolKey::Full(name));
+        if dotted || global.is_some() {
+            return Ok(global);
+        }
+        Ok(self
+            .resolve_imported_name(name)?
+            .and_then(|imported| lookup(SymbolKey::Full(&imported))))
     }
 
     fn find_scoped_entry(&self, name: &str) -> Result<Option<&SymbolTableEntry>, AsmError> {
         self.find_scoped(name, ScopedLookup::Binding, |candidate| {
-            self.symbols.entry(candidate)
+            self.symbols.entry_for_key(candidate)
         })
     }
 

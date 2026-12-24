@@ -237,6 +237,75 @@ fn section_placement_hints_follow_shrinking_completed_extents() {
 }
 
 #[test]
+fn section_sizing_keeps_offsets_after_reopening_and_padding() {
+    let source = [
+        ".cpu 68020",
+        ".section code,kind=code",
+        "entry_label: rts",
+        ".endsection",
+        ".section data,kind=data",
+        "data_label: .long entry_label",
+        ".endsection",
+        ".section code,kind=code",
+        ".fill byte,COUNT,$aa",
+        ".align 4",
+        ".long data_label",
+        ".endsection",
+        "COUNT .const 3",
+        ".output \"build/retry.hunk\",format=hunk,sections=code,data",
+    ]
+    .map(String::from);
+    let emit = |measure| {
+        let mut assembler = Assembler::new();
+        let layout = if measure {
+            assembler.layout_for_emission(&source, false).unwrap()
+        } else {
+            assembler.pass1(&source)
+        };
+        assert_eq!(layout.errors, 0, "{:?}", assembler.diagnostics);
+        let code = &assembler.sections()["code"];
+        assert_eq!(code.size_bytes(), 12);
+        assert_eq!(code.bytes.len(), if measure { 0 } else { 12 });
+        let mut out = Vec::new();
+        let mut listing = ListingWriter::new(&mut out, true);
+        let pass2 = assembler.pass2(&source, &mut listing).unwrap();
+        assert_eq!(pass2.errors, 0, "{:?}", assembler.diagnostics);
+        let sections = assembler.sections();
+        let code = &sections["code"];
+        assert_eq!(code.output_fixups.len(), 1);
+        assert_eq!(code.output_fixups[0].offset, 8);
+        assert_eq!(&code.bytes[2..8], [0xaa, 0xaa, 0xaa, 0, 0, 0]);
+        assert_eq!(sections["data"].output_fixups.len(), 1);
+        let payload =
+            build_linker_output_payload(&assembler.root_metadata.linker_outputs[0], sections)
+                .unwrap();
+        assert!(!out.is_empty());
+        (payload, out)
+    };
+    assert_eq!(emit(false), emit(true));
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn section_sizing_reports_relocation_base_overflow_without_allocating_the_payload() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    assert_eq!(
+        process_line(&mut asm, ".section code,kind=code", 0, 2),
+        LineStatus::Ok
+    );
+    assert_eq!(process_line(&mut asm, "    .byte 1", 0, 2), LineStatus::Ok);
+    asm.section_lengths = Some(vec![u32::MAX as usize + 1]);
+    let mut addr = 0;
+    assert!(asm.update_addresses(&mut addr, LineStatus::Ok).is_err());
+    assert_eq!(
+        asm.error().unwrap().message(),
+        "section code relocation base exceeds supported range"
+    );
+}
+
+#[test]
 fn section_placement_retries_late_data_contributions_without_cpu_relaxation() {
     let assembler = run_passes(&[
         ".cpu 6502",

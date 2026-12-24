@@ -301,6 +301,9 @@ pub struct AsmLine<'a> {
     // immutable payload with the resource cache through layout and emission.
     included_bytes: Option<std::sync::Arc<Vec<u8>>>,
     pending_output_fixups: Vec<OutputFixupRecord>,
+    // Engine sizing uses the append position, which can differ from the PC
+    // after an origin change. Index by first declaration, including reopens.
+    pub(crate) section_lengths: Option<Vec<usize>>,
     pub(crate) hunk_listing_sections: Option<HunkListingSections<'a>>,
     // Capture-time origins differ from final placement during stabilization.
     section_symbol_starts: HashMap<String, u32>,
@@ -536,6 +539,7 @@ impl<'a> AsmLine<'a> {
             bytes: Vec::with_capacity(256),
             included_bytes: None,
             pending_output_fixups: Vec::new(),
+            section_lengths: None,
             hunk_listing_sections: None,
             section_symbol_starts: HashMap::new(),
             start_addr: 0,
@@ -1777,19 +1781,22 @@ impl<'a> AsmLine<'a> {
                     cpu_name.as_str(),
                     &format!("section {section_name} absolute address"),
                 )?;
-                if self.pass == 2 {
-                    if status == LineStatus::DirDs && self.aux_value > 0 && !section.is_bss() {
-                        section
-                            .bytes
-                            .extend(std::iter::repeat_n(0, self.aux_value as usize));
-                    } else if status == LineStatus::DirEqu
-                        && self.start_addr > current_abs
-                        && !section.is_bss()
-                    {
-                        let pad = self.start_addr - current_abs;
-                        section.bytes.extend(std::iter::repeat_n(0, pad as usize));
-                    } else if !bytes.is_empty() && !section.is_bss() {
-                        let base_offset = u32::try_from(section.bytes.len()).map_err(|_| {
+                if self.pass == 2 && !section.is_bss() {
+                    let padding = match status {
+                        LineStatus::DirDs => self.aux_value as usize,
+                        LineStatus::DirEqu => self.start_addr.saturating_sub(current_abs) as usize,
+                        _ => 0,
+                    };
+                    let measured = self.section_lengths.as_mut().map(|lengths| {
+                        let index = section.declaration_order;
+                        if index >= lengths.len() {
+                            lengths.resize(index + 1, 0);
+                        }
+                        &mut lengths[index]
+                    });
+                    if padding == 0 && !bytes.is_empty() {
+                        let position = measured.as_deref().copied().unwrap_or(section.bytes.len());
+                        let base_offset = u32::try_from(position).map_err(|_| {
                             format!(
                                 "section {section_name} relocation base exceeds supported range"
                             )
@@ -1800,9 +1807,11 @@ impl<'a> AsmLine<'a> {
                                     "section {section_name} relocation offset exceeds supported range"
                                 ));
                             };
-                            let mut fixup = fixup.clone();
-                            fixup.offset = offset;
-                            section.output_fixups.push(fixup);
+                            if measured.is_none() {
+                                let mut fixup = fixup.clone();
+                                fixup.offset = offset;
+                                section.output_fixups.push(fixup);
+                            }
                         }
                         if let Some(debug) = section
                             .hunk_debug
@@ -1823,6 +1832,13 @@ impl<'a> AsmLine<'a> {
                                 }
                             }
                         }
+                    }
+                    if let Some(length) = measured {
+                        *length =
+                            length.saturating_add(if padding > 0 { padding } else { bytes.len() });
+                    } else if padding > 0 {
+                        section.bytes.extend(std::iter::repeat_n(0, padding));
+                    } else {
                         section.bytes.extend_from_slice(bytes);
                     }
                 }

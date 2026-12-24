@@ -81,6 +81,8 @@ pub struct Assembler {
     pub symbols: SymbolTable,
     pub image: ImageStore,
     pub sections: HashMap<String, SectionState>,
+    // Append lengths from the latest engine retry, indexed by declaration.
+    measured_section_lengths: Vec<usize>,
     pub regions: HashMap<String, RegionState>,
     pub section_symbol_sections: HashMap<String, String>,
     pub concrete_section_declarations: HashSet<String>,
@@ -126,6 +128,19 @@ pub struct Assembler {
 }
 
 const MAX_LAYOUT_STABILIZATION_PASSES: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SectionPayload {
+    Keep,
+    Measure,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayoutPass {
+    Probe,
+    Initial,
+    Retry(SectionPayload),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::type_complexity)]
@@ -538,11 +553,13 @@ qualified_share={:.2}%",
     fn run_layout_pass(
         &mut self,
         lines: &[String],
-        pass_num: u8,
-        capture_runtime_trace: bool,
-        finalize_section_symbols: bool,
+        pass: LayoutPass,
         loop_trace: &mut Vec<(u32, u32)>,
     ) -> PassCounts {
+        let pass_num = match pass {
+            LayoutPass::Probe | LayoutPass::Initial => 1,
+            LayoutPass::Retry(_) => 2,
+        };
         let previous_source_symbols = if pass_num > 1 {
             self.prepare_stabilization_symbols()
         } else {
@@ -571,6 +588,7 @@ qualified_share={:.2}%",
         // Reachability describes this executed layout, including forward guards.
         self.symbols.clear_reachability_references();
         self.sections.clear();
+        self.measured_section_lengths.clear();
         self.regions.clear();
         self.concrete_section_declarations.clear();
         self.diagnostics.clear();
@@ -648,6 +666,11 @@ qualified_share={:.2}%",
                     .iter()
                     .map(|(name, section)| (name.clone(), section.size_bytes()))
                     .collect();
+                if pass == LayoutPass::Retry(SectionPayload::Measure) {
+                    self.measured_section_lengths.resize(sections.len(), 0);
+                    asm_line.section_lengths =
+                        Some(std::mem::take(&mut self.measured_section_lengths));
+                }
                 asm_line.layout.sections = sections;
                 asm_line.layout.regions = regions;
                 // Prior bases seed forward references during this sizing pass,
@@ -744,7 +767,7 @@ qualified_share={:.2}%",
                     asm_line.immutable_scalar_constants.clone();
             }
 
-            if capture_runtime_trace {
+            if pass == LayoutPass::Initial {
                 if self.collect_runtime_traces {
                     self.runtime_processing_traces.extend(
                         asm_line
@@ -884,7 +907,7 @@ qualified_share={:.2}%",
                 }
             }
 
-            if finalize_section_symbols {
+            if pass != LayoutPass::Probe {
                 for err in asm_line.finalize_section_symbol_addresses() {
                     diagnostics.push(Diagnostic::new(line_num, Severity::Error, err));
                     counts.errors += 1;
@@ -958,6 +981,7 @@ qualified_share={:.2}%",
                 counts.errors += 1;
             }
             self.root_metadata = asm_line.take_root_metadata();
+            self.measured_section_lengths = asm_line.section_lengths.take().unwrap_or_default();
             self.sections = asm_line.take_sections();
             self.regions = asm_line.take_regions();
             if let Some(plan) = &mut self.block_relayout {
@@ -1186,6 +1210,7 @@ qualified_share={:.2}%",
             symbols: SymbolTable::new(),
             image: ImageStore::new(),
             sections: HashMap::new(),
+            measured_section_lengths: Vec::new(),
             regions: HashMap::new(),
             section_symbol_sections: HashMap::new(),
             concrete_section_declarations: HashSet::new(),
@@ -1422,12 +1447,12 @@ qualified_share={:.2}%",
     pub fn probe_acquired_module_graph(&mut self, lines: &[String]) -> AcquiredModuleGraph {
         self.initial_cpu = self.cpu;
         self.acquired_graph_probe = Some(AcquiredModuleGraph::default());
-        self.run_layout_pass(lines, 1, false, false, &mut Vec::new());
+        self.run_layout_pass(lines, LayoutPass::Probe, &mut Vec::new());
         self.acquired_graph_probe.take().unwrap_or_default()
     }
 
     pub fn pass1(&mut self, lines: &[String]) -> PassCounts {
-        self.run_first_pass(lines, false)
+        self.run_first_pass(lines, false, SectionPayload::Keep)
             .expect("pre-discovered layout cannot request discovery")
     }
 
@@ -1435,10 +1460,22 @@ qualified_share={:.2}%",
     /// import or module requires a fresh assembler and full graph discovery.
     /// Later sizing passes must still agree with the empty plan.
     pub fn pass1_if_graph_closed(&mut self, lines: &[String]) -> Option<PassCounts> {
-        self.run_first_pass(lines, true)
+        self.run_first_pass(lines, true, SectionPayload::Keep)
     }
 
-    fn run_first_pass(&mut self, lines: &[String], discover: bool) -> Option<PassCounts> {
+    /// Engine preparation always runs pass2 before using section contents.
+    /// Public pass1 callers can inspect bytes immediately after layout.
+    #[doc(hidden)]
+    pub fn layout_for_emission(&mut self, lines: &[String], discover: bool) -> Option<PassCounts> {
+        self.run_first_pass(lines, discover, SectionPayload::Measure)
+    }
+
+    fn run_first_pass(
+        &mut self,
+        lines: &[String],
+        discover: bool,
+        payload: SectionPayload,
+    ) -> Option<PassCounts> {
         self.initial_cpu = self.cpu;
         let pass1_started_at = Instant::now();
         self.qualified_reachability_profile = QualifiedReachabilityProfile::default();
@@ -1471,7 +1508,7 @@ qualified_share={:.2}%",
         if discover {
             self.acquired_graph_probe = Some(AcquiredModuleGraph::default());
         }
-        let mut counts = self.run_layout_pass(lines, 1, true, true, &mut pass1_loop_trace);
+        let mut counts = self.run_layout_pass(lines, LayoutPass::Initial, &mut pass1_loop_trace);
         if discover
             && self
                 .acquired_graph_probe
@@ -1499,7 +1536,7 @@ qualified_share={:.2}%",
             );
             self.emit_qualified_reachability_profile();
             self.emit_rust_symbol_profile();
-            return Some(self.finish_reachable_block_layout(lines, counts));
+            return Some(self.finish_reachable_block_layout(lines, counts, payload));
         }
         if !self.cpu_requires_layout_stabilization() && !self.constant_layout_changed {
             self.qualified_reachability_profile.pass1_total_time = pass1_started_at.elapsed();
@@ -1513,7 +1550,7 @@ qualified_share={:.2}%",
                 PhaseBucket::Pass1DiagnosticsDedup,
                 dedup_started_at.elapsed(),
             );
-            return Some(self.finish_reachable_block_layout(lines, counts));
+            return Some(self.finish_reachable_block_layout(lines, counts, payload));
         }
 
         self.finalize_stabilization_symbols();
@@ -1522,7 +1559,7 @@ qualified_share={:.2}%",
         for i in 0..MAX_LAYOUT_STABILIZATION_PASSES {
             let mut loop_trace = Vec::new();
             let retry_started_at = Instant::now();
-            counts = self.run_layout_pass(lines, 2, false, true, &mut loop_trace);
+            counts = self.run_layout_pass(lines, LayoutPass::Retry(payload), &mut loop_trace);
             let retry_elapsed = retry_started_at.elapsed();
             phase_profile::record_direct(
                 PhaseBucket::Pass1LayoutStabilizationRetries,
@@ -1596,7 +1633,7 @@ qualified_share={:.2}%",
             self.emit_rust_symbol_profile();
             self.emit_module_timing_profile();
         }
-        Some(self.finish_reachable_block_layout(lines, counts))
+        Some(self.finish_reachable_block_layout(lines, counts, payload))
     }
 
     fn record_hunk_entry_references(&mut self) {
@@ -1811,6 +1848,7 @@ qualified_share={:.2}%",
         &mut self,
         lines: &[String],
         mut counts: PassCounts,
+        payload: SectionPayload,
     ) -> PassCounts {
         if counts.errors != 0 {
             return counts;
@@ -1994,7 +2032,9 @@ qualified_share={:.2}%",
             }
         }
         replay.block_relayout = Some(Rc::new(plan));
-        let result = replay.pass1(lines);
+        let result = replay
+            .run_first_pass(lines, false, payload)
+            .expect("pre-discovered layout cannot request discovery");
         *self = replay;
         result
     }
@@ -2081,6 +2121,11 @@ qualified_share={:.2}%",
         for section in asm_line.layout.sections.values_mut() {
             section.pc = 0;
             section.bytes.clear();
+            if let Some(&size) = self.measured_section_lengths.get(section.declaration_order) {
+                // Capacity is only a hint. Keep ordinary incremental growth on
+                // reservation failure and if the emitted bytes differ in size.
+                let _ = section.bytes.try_reserve_exact(size);
+            }
             section.relocation_free_certified = true;
             section.hunk_relocation_compatible = true;
             section.hunk_fixup_error = None;

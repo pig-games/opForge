@@ -2040,11 +2040,7 @@ fn run_assembly_with_prepared(
 
     assembler.clear_diagnostics();
     assembler.set_source_resources(source_map.clone());
-    let pass1 = if discover_during_layout {
-        assembler.pass1_if_graph_closed(&expanded_lines)
-    } else {
-        Some(assembler.pass1(&expanded_lines))
-    };
+    let pass1 = assembler.layout_for_emission(&expanded_lines, discover_during_layout);
     // Refusals remain fatal even if candidate selection or parser recovery consumed
     // the immediate error. Check before opening any output files.
     types::target_callbacks::check().map_err(|message| {

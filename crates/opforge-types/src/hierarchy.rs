@@ -588,6 +588,11 @@ impl HierarchyPackage {
         ids
     }
 
+    /// Iterate over the registered CPU and alias spellings in unspecified order.
+    pub fn cpu_ids(&self) -> impl Iterator<Item = &str> {
+        self.cpus.values().map(|cpu| cpu.id.as_str())
+    }
+
     pub fn cpu_descriptors(&self) -> Vec<CpuDescriptor> {
         let mut cpus: Vec<_> = self.cpus.values().cloned().collect();
         cpus.sort_by(|a, b| a.id.cmp(&b.id));

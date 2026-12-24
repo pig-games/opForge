@@ -167,9 +167,7 @@ impl HierarchyExecutionModel {
         &self,
         request: &dyn PortableInstructionAdapter,
     ) -> Result<Option<Vec<u8>>, RuntimeBridgeError> {
-        let resolved = self
-            .core
-            .resolve_pipeline(request.cpu_id(), request.dialect_override())?;
+        let resolved = self.pipeline_for_request(request.cpu_id(), request.dialect_override())?;
         let candidates = request.vm_encode_candidates();
         if candidates.is_empty() {
             return Ok(None);
@@ -241,7 +239,7 @@ impl HierarchyExecutionModel {
             return Ok(result);
         }
 
-        let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        let resolved = self.pipeline_for_request(cpu_id, dialect_override)?;
         if let Some(input) = package_shape_input(self, &resolved, operands) {
             if let Some(diagnostic) =
                 self.package_structural_rejection(&resolved, mnemonic, &input, ctx)?
@@ -283,7 +281,7 @@ impl HierarchyExecutionModel {
         Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
         RuntimeBridgeError,
     > {
-        let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        let resolved = self.pipeline_for_request(cpu_id, dialect_override)?;
         let mut table_mnemonic = None;
         let (candidates, require_program) =
             match self.expr_resolver_entry(resolved.family_id.as_str()) {

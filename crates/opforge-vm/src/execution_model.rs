@@ -11,9 +11,10 @@
 //! - those mixed seams remain inside `vm` and are tracked in the implementation
 //!   plan inventory rather than being pushed out to non-VM crates
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use opcore::expr_vm::PortableExprBudgets;
 use opcore::parser::{Expr, ParseError};
@@ -34,7 +35,7 @@ use crate::runtime_contract_types::{
 };
 use crate::runtime_diagnostics::RuntimeBridgeDiagnostic;
 use crate::runtime_error::RuntimeBridgeError;
-use crate::runtime_model_core::RuntimeModelCore;
+use crate::runtime_model_core::{lowercase_key, RuntimeModelCore};
 use crate::runtime_model_types::{
     RuntimeBudgetLimits, RuntimeBudgetProfile, RuntimeParserContract, RuntimeParserVmProgram,
     RuntimeTokenPolicy, RuntimeTokenizerMode, RuntimeTokenizerVmProgram,
@@ -386,10 +387,19 @@ impl PortableInstructionAdapter for OperandSetInstructionAdapter<'_> {
     }
 }
 
+/// One immutable default per requested CPU. An alias can have different
+/// dialect permissions than the CPU it resolves to.
+#[derive(Debug)]
+struct DefaultPipeline {
+    resolved: ResolvedHierarchy,
+    expr_settings: (u16, PortableExprBudgets),
+}
+
 /// Runtime view with resolved hierarchy bridge and scoped FORM ownership sets.
 #[derive(Debug)]
 pub struct HierarchyExecutionModel {
     core: RuntimeModelCore,
+    default_pipelines: HashMap<String, OnceLock<Option<DefaultPipeline>>>,
     selector_widths:
         HashMap<crate::runtime_model_core::ModeSelectorKey, selector_bridge::SelectorWidths>,
     expr_resolvers: HashMap<String, ExprResolverEntry>,
@@ -401,7 +411,13 @@ pub struct HierarchyExecutionModel {
 
 impl HierarchyExecutionModel {
     pub(crate) fn from_runtime_model_core(core: RuntimeModelCore) -> Self {
+        let default_pipelines = core
+            .package()
+            .cpu_ids()
+            .map(|id| (id.to_ascii_lowercase(), OnceLock::new()))
+            .collect();
         Self {
+            default_pipelines,
             selector_widths: selector_bridge::selector_widths(&core),
             core,
             expr_resolvers: default_expr_resolvers(),
@@ -459,12 +475,45 @@ impl HierarchyExecutionModel {
         Ok(self.core.set_active_cpu(cpu_id)?)
     }
 
+    fn default_pipeline(&self, cpu_id: &str, dialect: Option<&str>) -> Option<&DefaultPipeline> {
+        let slot = self.default_pipelines.get(lowercase_key(cpu_id).as_ref())?;
+        // Only bind CPUs used by the session. A blocked default can still
+        // have a valid explicit dialect, so defer errors to full resolution.
+        let pipeline = slot
+            .get_or_init(|| {
+                let resolved = self.core.resolve_pipeline(cpu_id, None).ok()?;
+                let expr_settings = self.core.expr_settings_for_resolved(&resolved);
+                Some(DefaultPipeline {
+                    resolved,
+                    expr_settings,
+                })
+            })
+            .as_ref()?;
+        dialect
+            .is_none_or(|id| id.eq_ignore_ascii_case(&pipeline.resolved.dialect_id))
+            .then_some(pipeline)
+    }
+
+    fn pipeline_for_request(
+        &self,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+    ) -> Result<Cow<'_, ResolvedHierarchy>, RuntimeBridgeError> {
+        if let Some(pipeline) = self.default_pipeline(cpu_id, dialect_override) {
+            return Ok(Cow::Borrowed(&pipeline.resolved));
+        }
+        Ok(Cow::Owned(
+            self.core.resolve_pipeline(cpu_id, dialect_override)?,
+        ))
+    }
+
     pub fn resolve_pipeline(
         &self,
         cpu_id: &str,
         dialect_override: Option<&str>,
     ) -> Result<ResolvedHierarchy, RuntimeBridgeError> {
-        Ok(self.core.resolve_pipeline(cpu_id, dialect_override)?)
+        self.pipeline_for_request(cpu_id, dialect_override)
+            .map(Cow::into_owned)
     }
 
     /// Return package-owned execution properties for a CPU or alias.
@@ -781,6 +830,9 @@ impl HierarchyExecutionModel {
         cpu_id: &str,
         dialect_override: Option<&str>,
     ) -> Result<(u16, PortableExprBudgets), RuntimeBridgeError> {
+        if let Some(pipeline) = self.default_pipeline(cpu_id, dialect_override) {
+            return Ok(pipeline.expr_settings);
+        }
         self.core.resolve_expr_settings(cpu_id, dialect_override)
     }
 

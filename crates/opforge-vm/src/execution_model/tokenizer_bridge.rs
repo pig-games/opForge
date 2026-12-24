@@ -11,7 +11,7 @@ impl HierarchyExecutionModel {
         source_line: &str,
         line_num: u32,
     ) -> Result<Vec<PortableToken>, RuntimeBridgeError> {
-        let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        let resolved = self.pipeline_for_request(cpu_id, dialect_override)?;
         let request = PortableTokenizeRequest {
             family_id: resolved.family_id.as_str(),
             cpu_id: resolved.cpu_id.as_str(),
@@ -117,7 +117,7 @@ impl HierarchyExecutionModel {
             return Ok(std::sync::Arc::clone(route));
         }
 
-        let resolved = self.core.resolve_pipeline(cpu_id, dialect_override)?;
+        let resolved = self.pipeline_for_request(cpu_id, dialect_override)?;
         let token_policy = self.token_policy_for_resolved(&resolved);
         let tokenizer_vm_program = self
             .tokenizer_vm_program_for_resolved(&resolved)

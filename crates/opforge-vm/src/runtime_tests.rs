@@ -1096,6 +1096,59 @@ fn intel_only_chunks() -> HierarchyChunks {
 }
 
 #[test]
+fn pipeline_settings_follow_requested_cpu_and_dialect_even_for_aliases() {
+    let mut chunks = intel_only_chunks();
+    chunks.cpus.push(CpuDescriptor {
+        id: "Alternate".into(),
+        family_id: "intel8080".into(),
+        default_dialect: None,
+        canonical_cpu_id: Some("8085".into()),
+    });
+    chunks.dialects[0].cpu_allow_list = Some(vec!["alternate".into()]);
+    chunks.dialects.push(DialectDescriptor {
+        id: "other".into(),
+        family_id: "intel8080".into(),
+        cpu_allow_list: None,
+    });
+    let mut base = expr_contract_for_test(ScopedOwner::Family("intel8080".into()));
+    base.max_stack_depth = 31;
+    let mut selected = expr_contract_for_test(ScopedOwner::Dialect("intel".into()));
+    selected.max_stack_depth = 17;
+    chunks.expr_contracts = vec![base, selected];
+    let model = HierarchyExecutionModel::from_chunks(chunks).unwrap();
+    // The allow-list names the alias, even though its resolved CPU is canonical.
+    for (cpu, dialect, depth) in [
+        ("Alternate", None, 17),
+        ("alternate", Some("INTEL"), 17),
+        ("ALTERNATE", Some("Other"), 31),
+        ("8085", Some("other"), 31),
+    ] {
+        let pipeline = model.resolve_pipeline(cpu, dialect).unwrap();
+        assert_eq!(pipeline.cpu_id, "8085");
+        assert_eq!(
+            pipeline.dialect_id,
+            dialect.unwrap_or("intel").to_ascii_lowercase()
+        );
+        let (_, settings) = model.resolve_expr_settings(cpu, dialect).unwrap();
+        assert_eq!(settings.max_stack_depth, depth);
+        assert_eq!(settings, model.resolve_expr_budgets(cpu, dialect).unwrap());
+    }
+    for (cpu, dialect) in [
+        ("8085", None),
+        ("8085", Some("INTEL")),
+        ("Alternate", Some("missing")),
+        ("missing", None),
+    ] {
+        let error = model.resolve_pipeline(cpu, dialect).unwrap_err();
+        assert_eq!(
+            model.resolve_expr_settings(cpu, dialect).unwrap_err(),
+            error
+        );
+        assert_eq!(model.resolve_expr_budgets(cpu, dialect).unwrap_err(), error);
+    }
+}
+
+#[test]
 fn package_cpu_execution_properties_resolve_alias_without_legacy_fallback() {
     let legacy =
         HierarchyExecutionModel::from_chunks(intel_only_chunks()).expect("load legacy chunks");

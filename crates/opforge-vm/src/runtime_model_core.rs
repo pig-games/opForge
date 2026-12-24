@@ -1721,8 +1721,15 @@ impl RuntimeModelCore {
         dialect_override: Option<&str>,
     ) -> Result<(u16, PortableExprBudgets), RuntimeBridgeError> {
         let resolved = self.resolve_pipeline(cpu_id, dialect_override)?;
-        let Some(contract) = self.expr_contract_for_resolved(&resolved) else {
-            return Ok((EXPR_VM_OPCODE_VERSION_V1, PortableExprBudgets::default()));
+        Ok(self.expr_settings_for_resolved(&resolved))
+    }
+
+    pub(crate) fn expr_settings_for_resolved(
+        &self,
+        resolved: &ResolvedHierarchy,
+    ) -> (u16, PortableExprBudgets) {
+        let Some(contract) = self.expr_contract_for_resolved(resolved) else {
+            return (EXPR_VM_OPCODE_VERSION_V1, PortableExprBudgets::default());
         };
         let budgets = PortableExprBudgets {
             max_program_bytes: contract.max_program_bytes as usize,
@@ -1730,7 +1737,7 @@ impl RuntimeModelCore {
             max_symbol_refs: contract.max_symbol_refs as usize,
             max_eval_steps: contract.max_eval_steps as usize,
         };
-        Ok((contract.opcode_version, budgets))
+        (contract.opcode_version, budgets)
     }
 
     pub fn resolve_expr_budgets(
@@ -2341,7 +2348,7 @@ impl RuntimeModelCore {
     }
 }
 
-fn lowercase_key(value: &str) -> Cow<'_, str> {
+pub(crate) fn lowercase_key(value: &str) -> Cow<'_, str> {
     if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
         Cow::Owned(value.to_ascii_lowercase())
     } else {

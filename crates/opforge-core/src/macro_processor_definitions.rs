@@ -1,41 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Erik van der Tier
 
-use crate::text_utils::{is_ident_start, is_space, to_upper, Cursor};
+use crate::text_utils::to_upper;
 use std::collections::HashMap;
 
-use super::{MacroArgs, MacroDef, MacroError, MacroInvocation, MacroKind};
+use super::{MacroArgs, MacroDef, MacroError, MacroHead, MacroInvocation};
 
-use super::macro_processor_args_subst::{
-    extract_paren_list, is_valid_ident, parse_label, parse_macro_args,
-};
+use super::macro_processor_args_subst::{extract_paren_list, is_valid_ident, parse_macro_args};
 
-pub(super) fn parse_macro_def_line(
-    code: &str,
+pub(super) fn parse_macro_definition(
+    head: &MacroHead<'_>,
     line_num: u32,
-) -> Result<Option<(String, String, MacroKind)>, MacroError> {
-    let (label, idx, _) = parse_label(code);
-    let mut cursor = Cursor::with_pos(code, idx);
-    cursor.skip_ws();
-    if cursor.peek() != Some(b'.') {
-        return Ok(None);
-    }
-    cursor.next();
-    cursor.skip_ws();
-    let directive = match cursor.take_ident() {
-        Some(name) => name.to_ascii_uppercase(),
-        None => return Ok(None),
-    };
-    let kind = match directive.as_str() {
-        "MACRO" => MacroKind::Macro,
-        "SEGMENT" => MacroKind::Segment,
-        _ => return Ok(None),
-    };
-    cursor.skip_ws();
-
-    if let Some(name) = label {
+) -> Result<(String, String), MacroError> {
+    let code = head.code;
+    let mut cursor = head.tail();
+    if let Some(name) = head.label {
         let params = code[cursor.pos()..].trim().to_string();
-        return Ok(Some((name, params, kind)));
+        return Ok((name.to_owned(), params));
     }
 
     let name = cursor.take_ident().ok_or_else(|| {
@@ -62,63 +43,26 @@ pub(super) fn parse_macro_def_line(
         code[cursor.pos()..].trim().to_string()
     };
 
-    Ok(Some((name, params, kind)))
-}
-
-pub(super) fn parse_macro_end_line(code: &str) -> Option<MacroKind> {
-    let (_, idx, _) = parse_label(code);
-    let mut cursor = Cursor::with_pos(code, idx);
-    cursor.skip_ws();
-    if cursor.peek() != Some(b'.') {
-        return None;
-    }
-    cursor.next();
-    cursor.skip_ws();
-    let directive = cursor.take_ident().unwrap_or_default().to_ascii_uppercase();
-    match directive.as_str() {
-        "ENDMACRO" | "ENDM" => Some(MacroKind::Macro),
-        "ENDSEGMENT" | "ENDS" => Some(MacroKind::Segment),
-        _ => None,
-    }
+    Ok((name, params))
 }
 
 pub(super) fn parse_macro_invocation(
-    code: &str,
+    head: &MacroHead<'_>,
     macros: &HashMap<String, MacroDef>,
     namespace_stack: &[Option<String>],
     line_num: u32,
 ) -> Result<Option<MacroInvocation>, MacroError> {
-    let (label, idx, indent) = parse_label(code);
-    let mut cursor = Cursor::with_pos(code, idx);
-    cursor.skip_ws();
-    if cursor.peek().is_none() {
+    if !head.adjacent || head.name.is_empty() {
         return Ok(None);
     }
-    match cursor.peek() {
-        Some(b'.') => {
-            cursor.next();
-        }
-        _ => return Ok(None),
-    }
-    let Some(next) = cursor.peek() else {
-        return Ok(None);
-    };
-    if !is_ident_start(next) {
-        return Ok(None);
-    }
-    let Some(name) = cursor.take_ident() else {
-        return Ok(None);
-    };
-    let Some(resolved_key) = resolve_macro_lookup_key(&name, namespace_stack, macros) else {
+    let Some(resolved_key) = resolve_macro_lookup_key(head.name, namespace_stack, macros) else {
         return Ok(None);
     };
 
-    let mut pos = cursor.pos();
-    while code.as_bytes().get(pos).is_some_and(|c| is_space(*c)) {
-        pos += 1;
-    }
-
-    let (full_list, end_pos) = if code.as_bytes().get(pos) == Some(&b'(') {
+    let code = head.code;
+    let cursor = head.tail();
+    let pos = cursor.pos();
+    let (full_list, end_pos) = if cursor.peek() == Some(b'(') {
         let (inside, end_pos) = extract_paren_list(code, pos, line_num)?;
         (inside, end_pos)
     } else {
@@ -165,11 +109,11 @@ pub(super) fn parse_macro_invocation(
         full_list
     };
     Ok(Some(MacroInvocation {
-        label,
+        label: head.label.map(str::to_owned),
         resolved_key,
         args,
         full_list,
-        indent,
+        indent: head.indent.to_owned(),
     }))
 }
 

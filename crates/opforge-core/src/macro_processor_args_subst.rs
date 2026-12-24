@@ -340,28 +340,15 @@ fn has_named(args: &MacroArgs, name: &str) -> bool {
     args.named.contains_key(&key)
 }
 
-pub(super) fn parse_label(line: &str) -> (Option<String>, usize, String) {
+pub(super) fn parse_label(line: &str) -> (Option<&str>, usize, &str) {
     let mut cursor = Cursor::new(line);
     cursor.skip_ws();
-    let indent = line[..cursor.pos()].to_string();
-    if cursor.peek().is_none() {
-        return (None, cursor.pos(), indent);
-    }
-    let Some(first) = cursor.peek() else {
-        return (None, cursor.pos(), indent);
-    };
-    match first {
-        b'.' | b'*' | b';' | b'#' => return (None, cursor.pos(), indent),
-        _ => {}
-    }
-    if !is_ident_start(first) {
-        return (None, cursor.pos(), indent);
-    }
-    let name = cursor.take_ident().unwrap_or_default();
-    if cursor.peek() == Some(b':') {
+    let indent = &line[..cursor.pos()];
+    let name = cursor.take_ident_ref();
+    if name.is_some() && cursor.peek() == Some(b':') {
         cursor.next();
     }
-    (Some(name), cursor.pos(), indent)
+    (name, cursor.pos(), indent)
 }
 
 pub(super) fn is_valid_ident(text: &str) -> bool {

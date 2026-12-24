@@ -30,15 +30,12 @@ mod macro_processor_statements;
 pub use macro_processor_args_subst::split_macro_arguments;
 use macro_processor_args_subst::{parse_macro_params, substitute_line};
 use macro_processor_definitions::{
-    build_macro_args, format_macro_block_start, instruction_list_param, parse_macro_def_line,
-    parse_macro_end_line, parse_macro_invocation, resolve_macro_lookup_key,
+    build_macro_args, format_macro_block_start, instruction_list_param, parse_macro_definition,
+    parse_macro_invocation, resolve_macro_lookup_key,
 };
 #[cfg(test)]
 use macro_processor_directives::parse_statement_directive;
-use macro_processor_directives::{
-    parse_namespace_directive, parse_scope_directive, parse_visibility_directive,
-    NamespaceDirective, ScopeDirective, VisibilityDirective,
-};
+use macro_processor_directives::{Boundary, MacroHead};
 #[cfg(test)]
 use macro_processor_statements::{expand_statement_invocation, parse_statement_def_line};
 
@@ -816,15 +813,6 @@ impl MacroProcessor {
         }
     }
 
-    fn push_namespace_scope(&mut self, name: Option<String>) {
-        self.namespace_stack
-            .push(name.map(|part| part.to_ascii_uppercase()));
-    }
-
-    fn pop_namespace_scope(&mut self) {
-        self.namespace_stack.pop();
-    }
-
     fn current_namespace_parts(&self) -> Vec<&str> {
         self.namespace_stack
             .iter()
@@ -840,13 +828,6 @@ impl MacroProcessor {
         } else {
             parts.push(macro_name.as_str());
             parts.join(".")
-        }
-    }
-
-    fn apply_visibility_directive(&mut self, directive: VisibilityDirective) {
-        match directive {
-            VisibilityDirective::SetPublic => self.set_visibility(CompileTimeVisibility::Public),
-            VisibilityDirective::SetPrivate => self.set_visibility(CompileTimeVisibility::Private),
         }
     }
 
@@ -870,9 +851,9 @@ impl MacroProcessor {
         }
     }
 
-    fn push_namespace(&mut self, name: Option<String>) {
+    fn push_namespace(&mut self, name: Option<&str>) {
         self.push_visibility();
-        self.push_namespace_scope(name);
+        self.namespace_stack.push(name.map(str::to_ascii_uppercase));
         self.structure_stack.push(StructuralScopeKind::Namespace);
     }
 
@@ -880,7 +861,7 @@ impl MacroProcessor {
         match self.structure_stack.last().copied() {
             Some(StructuralScopeKind::Namespace) => {
                 self.structure_stack.pop();
-                self.pop_namespace_scope();
+                self.namespace_stack.pop();
                 self.pop_visibility();
                 Ok(())
             }
@@ -966,7 +947,8 @@ impl MacroProcessor {
             owner()
         };
         let (macros, namespaces) = self.macro_scope_for(owner.as_deref(), 1)?;
-        let Some(inv) = parse_macro_invocation(code, macros, namespaces, 1)? else {
+        let Some(inv) = parse_macro_invocation(&MacroHead::read(code), macros, namespaces, 1)?
+        else {
             return Ok(1);
         };
         let def = &macros[&inv.resolved_key];
@@ -1025,25 +1007,12 @@ impl MacroProcessor {
                 continue;
             }
 
-            if current.is_none() && current_statement.is_none() && !skip_statement_body {
-                if let Some(directive) = parse_visibility_directive(code) {
-                    self.apply_visibility_directive(directive);
-                }
-                if let Some(scope_directive) = parse_scope_directive(code) {
-                    match scope_directive {
-                        ScopeDirective::Push => self.push_scope(),
-                        ScopeDirective::Pop => self.pop_scope(line_num)?,
-                    }
-                }
-                if let Some(namespace_directive) = parse_namespace_directive(code) {
-                    match namespace_directive {
-                        NamespaceDirective::Push(name) => self.push_namespace(name),
-                        NamespaceDirective::Pop => self.pop_namespace(line_num)?,
-                    }
-                }
-            }
-
-            if let Some((name, params, kind)) = parse_macro_def_line(code, line_num)? {
+            let head = MacroHead::read(code);
+            let outside_definition =
+                current.is_none() && current_statement.is_none() && !skip_statement_body;
+            let boundary = self.process_macro_directive(&head, line_num, outside_definition)?;
+            if let Some(Boundary::Define(kind)) = boundary {
+                let (name, params) = parse_macro_definition(&head, line_num)?;
                 if current.is_some() {
                     return Err(MacroError::new(
                         "Nested .macro/.segment definitions are not supported",
@@ -1089,7 +1058,7 @@ impl MacroProcessor {
                 continue;
             }
 
-            if let Some(kind) = parse_macro_end_line(code) {
+            if let Some(Boundary::End(kind)) = boundary {
                 let Some((name, def, active_kind)) = current.take() else {
                     let message = match kind {
                         MacroKind::Macro => ".endmacro found without matching .macro",
@@ -1218,7 +1187,7 @@ impl MacroProcessor {
 
             let (macros, namespaces) =
                 self.macro_scope_for(origin.template_owner.as_deref(), line_num)?;
-            if let Some(mut inv) = parse_macro_invocation(code, macros, namespaces, line_num)? {
+            if let Some(mut inv) = parse_macro_invocation(&head, macros, namespaces, line_num)? {
                 let def = macros
                     .get(&inv.resolved_key)
                     .cloned()
@@ -1393,9 +1362,12 @@ impl MacroProcessor {
         if statement.eq_ignore_ascii_case(".bend") || statement.eq_ignore_ascii_case(".endblock") {
             return Ok(-1);
         }
-        if let Some(inv) =
-            parse_macro_invocation(code, &self.macros, &self.namespace_stack, line_num)?
-        {
+        if let Some(inv) = parse_macro_invocation(
+            &MacroHead::read(code),
+            &self.macros,
+            &self.namespace_stack,
+            line_num,
+        )? {
             if instruction_list_param(&self.macros[&inv.resolved_key])
                 .and_then(|slot| inv.args.get(slot))
                 .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
@@ -1583,6 +1555,31 @@ mod tests {
         let out = mp.expand(&lines).expect("expand");
         assert!(out.contains(&"    .byte .len({1,2,3}), .len(0..=6:2)".to_string()));
         assert!(out.contains(&"    .byte .len({4,5}), .len(1..=3)".to_string()));
+    }
+
+    #[test]
+    fn directives_allow_a_spaced_dot_but_invocations_require_an_adjacent_name() {
+        let mut processor = MacroProcessor::new().with_statement_support();
+        let lines = [
+            ".  MoDuLE main",
+            "outer: .\tNaMeSpAcE",
+            ". pUb",
+            "put: . SeGmEnT val",
+            "    .byte .val",
+            ". eNdS",
+            "    .put 17",
+            "    . put 18",
+            ".\tEnDn",
+            ". EndModule",
+        ]
+        .map(str::to_owned);
+        let expanded = processor.expand(&lines).unwrap();
+        assert!(
+            expanded.iter().any(|line| line.trim() == ".byte 17"),
+            "{expanded:?}"
+        );
+        assert!(expanded.iter().any(|line| line == "    . put 18"));
+        assert!(!expanded.iter().any(|line| line.contains(".byte 18")));
     }
 
     #[test]

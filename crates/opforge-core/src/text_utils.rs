@@ -61,25 +61,19 @@ pub fn split_comment(line: &str) -> (&str, &str) {
 
 /// A simple cursor for scanning text byte-by-byte.
 pub struct Cursor<'a> {
-    bytes: &'a [u8],
+    input: &'a str,
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
     /// Create a new cursor at the start of the input.
     pub fn new(input: &'a str) -> Self {
-        Self {
-            bytes: input.as_bytes(),
-            pos: 0,
-        }
+        Self { input, pos: 0 }
     }
 
     /// Create a new cursor starting at a specific position.
     pub fn with_pos(input: &'a str, pos: usize) -> Self {
-        Self {
-            bytes: input.as_bytes(),
-            pos,
-        }
+        Self { input, pos }
     }
 
     /// Get the current position.
@@ -96,7 +90,7 @@ impl<'a> Cursor<'a> {
 
     /// Peek at the current byte without advancing.
     pub fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
+        self.input.as_bytes().get(self.pos).copied()
     }
 
     /// Consume and return the current byte.
@@ -109,6 +103,10 @@ impl<'a> Cursor<'a> {
 
     /// Try to consume an identifier, returning it if found.
     pub fn take_ident(&mut self) -> Option<String> {
+        self.take_ident_ref().map(str::to_owned)
+    }
+
+    pub(crate) fn take_ident_ref(&mut self) -> Option<&'a str> {
         let start = self.pos;
         let first = self.peek()?;
         if !is_ident_start(first) {
@@ -118,7 +116,7 @@ impl<'a> Cursor<'a> {
         while self.peek().is_some_and(is_ident_char) {
             self.pos += 1;
         }
-        Some(String::from_utf8_lossy(&self.bytes[start..self.pos]).to_string())
+        Some(&self.input[start..self.pos])
     }
 }
 
@@ -157,6 +155,18 @@ mod tests {
             split_comment("'c;har' ; comment"),
             ("'c;har' ", "; comment")
         );
+    }
+
+    #[test]
+    fn identifiers_stop_at_utf8_boundaries_and_accept_dotted_suffixes() {
+        let input = "éA.b$3λ";
+        let mut middle = Cursor::with_pos(input, 1);
+        assert_eq!(middle.take_ident(), None);
+        assert_eq!(middle.pos(), 1);
+        let mut name = Cursor::with_pos(input, "é".len());
+        assert_eq!(name.take_ident().as_deref(), Some("A.b$3"));
+        assert_eq!(&input[name.pos()..], "λ");
+        assert_eq!(Cursor::with_pos(input, usize::MAX).take_ident(), None);
     }
 
     #[test]

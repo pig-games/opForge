@@ -141,7 +141,18 @@ impl<'a> SelectorInput<'a> {
     }
 }
 
+// A candidate often asks for the same two registers in several forms.
+// Cache only the immutable model result, including a miss, for this lookup.
+// Keep the length distinct so embedded zero bytes cannot alias a shorter ID.
+#[derive(Clone, Copy)]
+struct RegisterLookup {
+    id: [u8; 8],
+    len: u8,
+    value: Option<crate::operand_record_vm::PortableRegisterRef>,
+}
+
 pub(super) struct SelectorExprContext<'a> {
+    registers: std::cell::Cell<[Option<RegisterLookup>; 2]>,
     pub(super) model: &'a HierarchyExecutionModel,
     pub(super) resolved: &'a ResolvedHierarchy,
     pub(super) assembler_ctx: &'a dyn AssemblerContext,
@@ -151,6 +162,32 @@ pub(super) struct SelectorExprContext<'a> {
 }
 
 impl<'a> SelectorExprContext<'a> {
+    pub(super) fn register(
+        &self,
+        id: &str,
+    ) -> Option<crate::operand_record_vm::PortableRegisterRef> {
+        let lookup = || self.model.register_encoding_for_resolved(self.resolved, id);
+        let mut bytes = [0; 8];
+        if id.len() > bytes.len() {
+            return lookup();
+        }
+        let recent = self.registers.get();
+        for entry in recent.into_iter().flatten() {
+            if &entry.id[..usize::from(entry.len)] == id.as_bytes() {
+                return entry.value;
+            }
+        }
+        let value = lookup();
+        bytes[..id.len()].copy_from_slice(id.as_bytes());
+        let entry = RegisterLookup {
+            id: bytes,
+            len: id.len() as u8,
+            value,
+        };
+        self.registers.set([Some(entry), recent[0]]);
+        value
+    }
+
     fn is_unknown_symbol_error(message: &str) -> bool {
         let trimmed = message.trim_start();
         trimmed == "ope004" || trimmed.starts_with("ope004:")
@@ -174,6 +211,7 @@ impl<'a> SelectorExprContext<'a> {
             resolved,
             assembler_ctx,
             use_portable_eval,
+            registers: std::cell::Cell::default(),
             primary,
             compiled: std::cell::OnceCell::new(),
         }

@@ -576,9 +576,7 @@ fn semantic_register_position(
         Expr::Register(id, _) | Expr::Identifier(id, _) => id,
         _ => return None,
     };
-    let register = expr_ctx
-        .model
-        .register_encoding_for_resolved(expr_ctx.resolved, register_id)?;
+    let register = expr_ctx.register(register_id)?;
     let offset = mappings
         .iter()
         .find_map(|(class, offset)| (*class == register.class).then_some(*offset))?;
@@ -738,11 +736,7 @@ pub(super) fn structural_rejection(
                 else {
                     return Ok(None);
                 };
-                if expr_ctx
-                    .model
-                    .register_encoding_for_resolved(expr_ctx.resolved, name)
-                    .is_some()
-                {
+                if expr_ctx.register(name).is_some() {
                     return Ok(None);
                 }
                 captures.push(("register", name));
@@ -1020,10 +1014,7 @@ fn project_expr_path(
             Expr::Register(id, _) | Expr::Identifier(id, _) => id.as_str(),
             _ => return Ok(None),
         };
-        let Some(register) = expr_ctx
-            .model
-            .register_encoding_for_resolved(expr_ctx.resolved, id)
-        else {
+        let Some(register) = expr_ctx.register(id) else {
             return Ok(None);
         };
         return Ok((register.class == class).then_some(i64::from(register.index)));
@@ -1036,10 +1027,7 @@ fn project_expr_path(
         if !id.eq_ignore_ascii_case(expected) {
             return Ok(None);
         }
-        let Some(register) = expr_ctx
-            .model
-            .register_encoding_for_resolved(expr_ctx.resolved, id)
-        else {
+        let Some(register) = expr_ctx.register(id) else {
             return Ok(None);
         };
         return Ok(Some(i64::from(register.index)));
@@ -1086,10 +1074,7 @@ fn project_expr_path(
             }
             _ => return Ok(None),
         };
-        let Some(register) = expr_ctx
-            .model
-            .register_encoding_for_resolved(expr_ctx.resolved, id)
-        else {
+        let Some(register) = expr_ctx.register(id) else {
             return Ok(None);
         };
         return Ok((register.class == class).then_some(i64::from(register.index)));
@@ -1221,10 +1206,7 @@ fn named_register_range_value(
 fn numeric_scalar_syntax(expr: &Expr, expr_ctx: &SelectorExprContext<'_>) -> bool {
     match expr {
         Expr::Number(..) | Expr::Dollar(..) => true,
-        Expr::Identifier(name, _) => expr_ctx
-            .model
-            .register_encoding_for_resolved(expr_ctx.resolved, name)
-            .is_none(),
+        Expr::Identifier(name, _) => expr_ctx.register(name).is_none(),
         Expr::Unary { expr, .. } => numeric_scalar_syntax(expr, expr_ctx),
         Expr::Binary { left, right, .. } => {
             numeric_scalar_syntax(left, expr_ctx) && numeric_scalar_syntax(right, expr_ctx)
@@ -1527,9 +1509,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     Expr::Register(id, _) | Expr::Identifier(id, _) => id,
                     _ => return None,
                 };
-                expr_ctx
-                    .model
-                    .register_encoding_for_resolved(expr_ctx.resolved, register_id)
+                expr_ctx.register(register_id)
             };
             let Some(start) = resolve_register(start_expr) else {
                 return Ok(None);
@@ -1601,10 +1581,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 Expr::Register(id, _) | Expr::Identifier(id, _) => id,
                 _ => return Ok(None),
             };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
+            let Some(register) = expr_ctx.register(register_id) else {
                 return Ok(None);
             };
             let in_range = (min..=max).contains(&register.index);
@@ -1689,9 +1666,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                     Expr::Register(id, _) | Expr::Identifier(id, _) => id,
                     _ => return None,
                 };
-                expr_ctx
-                    .model
-                    .register_encoding_for_resolved(expr_ctx.resolved, register_id)
+                expr_ctx.register(register_id)
             };
             let Some(first) = resolve_arg(first_arg) else {
                 return Ok(None);
@@ -1764,10 +1739,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 Expr::Register(id, _) | Expr::Identifier(id, _) => id,
                 _ => return Ok(None),
             };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
+            let Some(register) = expr_ctx.register(register_id) else {
                 return Ok(None);
             };
             if register.class != class {
@@ -1825,10 +1797,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
                 Expr::Register(id, _) | Expr::Identifier(id, _) => id,
                 _ => return Ok(None),
             };
-            let Some(register) = expr_ctx
-                .model
-                .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-            else {
+            let Some(register) = expr_ctx.register(register_id) else {
                 return Ok(None);
             };
             if register.class != class {
@@ -2068,8 +2037,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             {
                 if let Expr::Identifier(id, _) | Expr::Register(id, _) = &**left {
                     if expr_ctx
-                        .model
-                        .register_encoding_for_resolved(expr_ctx.resolved, id)
+                        .register(id)
                         .is_some_and(|reg| reg.class == index_class)
                     {
                         return Ok(None);
@@ -2725,10 +2693,7 @@ fn semantic_plan_inputs_with_value_diagnostic(
             Expr::Register(id, _) | Expr::Identifier(id, _) => id,
             _ => return Ok(None),
         };
-        let Some(register) = expr_ctx
-            .model
-            .register_encoding_for_resolved(expr_ctx.resolved, register_id)
-        else {
+        let Some(register) = expr_ctx.register(register_id) else {
             return Ok(None);
         };
         if register.class != class {
@@ -2875,8 +2840,7 @@ fn project_tuple_register(
         _ => return Ok(None),
     };
     Ok(expr_ctx
-        .model
-        .register_encoding_for_resolved(expr_ctx.resolved, register_id)
+        .register(register_id)
         .filter(|register| register.class == class)
         .map(|register| i64::from(register.index)))
 }
@@ -2889,9 +2853,7 @@ fn semantic_resolved_register(
         Expr::Register(id, _) | Expr::Identifier(id, _) => id,
         _ => return None,
     };
-    expr_ctx
-        .model
-        .register_encoding_for_resolved(expr_ctx.resolved, register_id)
+    expr_ctx.register(register_id)
 }
 
 fn expression_can_be_relocation_target(expr: &Expr) -> bool {
@@ -3260,6 +3222,42 @@ mod member_target_tests {
         }
         fn pass(&self) -> u8 {
             1
+        }
+    }
+
+    #[test]
+    fn register_projections_keep_names_and_misses_local_to_one_selection() {
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        for class in [13, 17] {
+            let mut chunks =
+                crate::builder::build_hierarchy_chunks_from_registry(&registry).unwrap();
+            let names = ["R", "r\0", "éReg", "12345678", "123456789", "12345678z"];
+            for (index, id) in names.iter().enumerate() {
+                chunks
+                    .register_encodings
+                    .push(package::RegisterEncodingDescriptor {
+                        owner: crate::hierarchy::ScopedOwner::Cpu("m6502".into()),
+                        id: (*id).into(),
+                        class,
+                        index: index as u16,
+                    });
+            }
+            let model = super::super::HierarchyExecutionModel::from_chunks(chunks).unwrap();
+            let resolved = model.resolve_pipeline("m6502", None).unwrap();
+            let context = Context::default();
+            let selector = SelectorExprContext::new(&model, &resolved, &context, None);
+            let lookup = |id: &str| selector.register(id);
+            for _ in 0..3 {
+                for (i, id) in names.iter().enumerate() {
+                    let observed = lookup(id).unwrap();
+                    assert_eq!((observed.class, observed.index), (class, i as u16));
+                    assert_eq!(lookup(&id.to_ascii_lowercase()), Some(observed));
+                    assert_eq!(lookup("missing"), None);
+                    assert_eq!(lookup(id), Some(observed));
+                    assert_eq!(lookup("ÉReg"), None);
+                }
+            }
         }
     }
 

@@ -178,7 +178,6 @@ pub(crate) type CachedRuntimeParseResult = Rc<RuntimeParseResult>;
 pub(crate) struct RuntimeParseResult {
     pub ast: LineAst,
     pub end_span: Span,
-    pub end_token_text: Option<String>,
     // Ordinary VM execution has neither a trace nor lockstep events.
     // Keep an explicitly requested empty trace distinct from no trace.
     pub processing_trace: Option<Box<LineProcessingTrace>>,
@@ -300,7 +299,6 @@ pub struct AsmLine<'a> {
     pub(crate) active_sources: crate::active_sources::ActiveSources,
     current_source_line: Option<String>,
     line_end_span: Option<Span>,
-    line_end_token: Option<String>,
     pub bytes: Vec<u8>,
     // A successful resource directive occupies the entire line. Keep its
     // immutable payload with the resource cache through layout and emission.
@@ -540,7 +538,6 @@ impl<'a> AsmLine<'a> {
             active_sources: crate::active_sources::ActiveSources::default(),
             current_source_line: None,
             line_end_span: None,
-            line_end_token: None,
             bytes: Vec::with_capacity(256),
             included_bytes: None,
             pending_output_fixups: Vec::new(),
@@ -769,7 +766,6 @@ impl<'a> AsmLine<'a> {
                     return Ok(Rc::new(RuntimeParseResult {
                         ast: parsed.ast,
                         end_span: parsed.end_span,
-                        end_token_text: parsed.end_token_text,
                         processing_trace: None,
                         lockstep_report: None,
                     }));
@@ -846,11 +842,10 @@ impl<'a> AsmLine<'a> {
             parse_started_at.elapsed(),
         );
 
-        let (ast, end_span, end_token_text, processing_trace, lockstep_report) = parsed_line?;
+        let (ast, end_span, _, processing_trace, lockstep_report) = parsed_line?;
         let result = Rc::new(RuntimeParseResult {
             ast,
             end_span,
-            end_token_text,
             processing_trace: processing_trace.map(Box::new),
             lockstep_report: lockstep_report
                 .filter(|report| !report.matches().is_empty() || report.has_divergences())
@@ -2202,7 +2197,6 @@ impl<'a> AsmLine<'a> {
         self.current_line_num = line_num;
         self.current_source_line = Some(line.to_string());
         self.line_end_span = None;
-        self.line_end_token = None;
         self.start_addr = addr;
         self.pass = pass;
         self.bytes.clear();
@@ -2264,7 +2258,6 @@ impl<'a> AsmLine<'a> {
             self.runtime_lockstep_report.extend(report.clone());
         }
         self.line_end_span = Some(parsed_line.end_span);
-        self.line_end_token.clone_from(&parsed_line.end_token_text);
         self.process_ast_with_prepared(&parsed_line.ast, prepared_line)
     }
 

@@ -53,11 +53,10 @@ pub(crate) fn parse_line_for_repetition(
         let elapsed = started.elapsed();
         let bucket = asm_line.runtime_parse_bucket();
         crate::phase_profile::record_execution_path(Some(bucket), "vm.parse", elapsed);
-        let (ast, end_span, end_token_text) = res?;
+        let (ast, end_span, _) = res?;
         let parsed = Rc::new(RuntimeParseResult {
             ast,
             end_span,
-            end_token_text,
             processing_trace: None,
             lockstep_report: None,
         });
@@ -84,7 +83,6 @@ pub(crate) fn parse_line_for_repetition(
     Ok(Rc::new(RuntimeParseResult {
         ast,
         end_span: parser.end_span(),
-        end_token_text: parser.end_token_text().map(str::to_string),
         processing_trace: None,
         lockstep_report: None,
     }))

@@ -775,6 +775,21 @@ impl UncertainWrites {
     }
 }
 
+// Both discovery scans need every row preceding a possible directive, but
+// nothing after the last one can change the answers already collected.
+// The parser requires a dot and a single identifier token. Accept prefixes,
+// comments and strings here and let the parser decide what they mean.
+fn through_last_directive<'a>(lines: &'a [String], name: &str) -> &'a [String] {
+    let last = lines.iter().rposition(|line| {
+        line.split('.').skip(1).any(|tail| {
+            tail.trim_ascii_start()
+                .get(..name.len())
+                .is_some_and(|word| word.eq_ignore_ascii_case(name))
+        })
+    });
+    last.map_or(&[], |index| &lines[..=index])
+}
+
 type ParsedUse = UseAst<UseItem, UseParam, Span>;
 
 fn visit_module_uses(
@@ -787,7 +802,7 @@ fn visit_module_uses(
     let mut stack = Vec::new();
     let mut scope_depth = 0;
     let mut uncertain_writes = UncertainWrites::default();
-    for (idx, line) in lines.iter().enumerate() {
+    for (idx, line) in through_last_directive(lines, "use").iter().enumerate() {
         let Some(ast) = parse_graph_line(line, idx as u32 + 1) else {
             if !values.struct_body.is_empty() {
                 values.invalid_struct = true;
@@ -829,7 +844,7 @@ fn scan_module_starts_from_processing(lines: &[String]) -> Vec<(String, usize)> 
     let mut modules = Vec::new();
     let mut stack = Vec::new();
     let values = StaticConditionalEvalContext::default();
-    for (index, line) in lines.iter().enumerate() {
+    for (index, line) in through_last_directive(lines, "module").iter().enumerate() {
         let ProcessingOutcome::Done(ast) =
             Parser::process_opcore_line_request(line, index as u32 + 1)
         else {

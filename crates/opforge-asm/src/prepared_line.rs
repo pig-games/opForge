@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::line::CachedRuntimeParseResult;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 #[cfg(not(feature = "vm-runtime-only"))]
 use {opcore::parser::Expr, registry::registry::FamilyOperandSet, std::cell::Ref};
@@ -54,7 +54,7 @@ impl PreparedSource {
 pub(crate) struct PreparedLine {
     line_num: u32,
     source_hash: u64,
-    runtime_parse: RefCell<Option<CachedRuntimeParseResult>>,
+    runtime_parse: OnceCell<CachedRuntimeParseResult>,
     #[cfg(not(feature = "vm-runtime-only"))]
     instruction_route: RefCell<Option<Box<PreparedInstructionRoute>>>,
     loop_matches: RefCell<Option<Box<PreparedLoopMatches>>>,
@@ -92,7 +92,7 @@ impl PreparedLine {
         Self {
             line_num,
             source_hash: source_hash(source),
-            runtime_parse: RefCell::new(None),
+            runtime_parse: OnceCell::new(),
             #[cfg(not(feature = "vm-runtime-only"))]
             instruction_route: RefCell::new(None),
             loop_matches: RefCell::new(None),
@@ -104,11 +104,11 @@ impl PreparedLine {
     }
 
     pub(crate) fn cached_runtime_parse(&self) -> Option<CachedRuntimeParseResult> {
-        self.runtime_parse.borrow().clone()
+        self.runtime_parse.get().cloned()
     }
 
     pub(crate) fn store_runtime_parse(&self, parsed: &CachedRuntimeParseResult) {
-        *self.runtime_parse.borrow_mut() = Some(parsed.clone());
+        self.runtime_parse.get_or_init(|| parsed.clone());
     }
 
     #[cfg(not(feature = "vm-runtime-only"))]

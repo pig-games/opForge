@@ -285,6 +285,38 @@ selected .const "Toolbar"
     }
 
     #[test]
+    fn load_module_graph_follows_spaced_mixed_case_directives_in_source_order() {
+        let project = temp_dir();
+        let root = project.join("main.asm");
+        let text = concat!(
+            "; .module decoy\n.if 0\n.module hidden\n.endif\n",
+            ".  MoDuLE task\nflag .var 1\n.if flag == 0\n.use missing\n.else\n.\tUsE leaf\n.endif\n",
+            ".byte 42\n.endmodule\n; tail with café and dots .é\n",
+        );
+        fs::write(&root, text).unwrap();
+        fs::write(project.join("leaf.asm"), ".byte 23\n").unwrap();
+        let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+        assert_eq!(
+            crate::root_module_id_from_lines(&root, &lines).unwrap(),
+            "task"
+        );
+        let graph = load_module_graph(&root, lines, &[], &[], &[], 64).unwrap();
+        assert!(graph.lines.iter().any(|line| line == ".byte 23"));
+        assert!(!graph.lines.iter().any(|line| line == ".module main"));
+        let row = graph
+            .lines
+            .iter()
+            .position(|line| line == ".byte 42")
+            .unwrap();
+        assert_eq!(graph.source_map.origins()[row].line, 12);
+        assert!(graph
+            .dependency_files
+            .iter()
+            .any(|path| path.ends_with("leaf.asm")));
+        fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
     fn load_module_graph_scans_imports_from_every_entry_module() {
         let project = temp_dir();
         let src = project.join("src");

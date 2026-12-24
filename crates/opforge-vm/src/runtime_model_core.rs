@@ -3,9 +3,9 @@
 
 //! Shared runtime model state and package/chunk loading.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+pub(crate) use types::hierarchy::lowercase_key;
 
 use opcore::expr_vm::PortableExprBudgets;
 use opcore::tokenizer::{RegisterChecker, Tokenizer};
@@ -2345,14 +2345,6 @@ impl RuntimeModelCore {
             }
         }
         None
-    }
-}
-
-pub(crate) fn lowercase_key(value: &str) -> Cow<'_, str> {
-    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        Cow::Owned(value.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(value)
     }
 }
 

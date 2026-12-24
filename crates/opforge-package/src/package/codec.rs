@@ -130,15 +130,15 @@ pub(super) fn encode_hierarchy_chunks_from_chunks(
     canonicalize_register_encodings(&mut register_encodings);
     validate_register_encoding_set(&register_encodings, &regs)?;
     canonicalize_semantic_programs(&mut semantic_programs);
-    validate_semantic_program_set(&semantic_programs)?;
+    validate_program_set(&semantic_programs, ProgramSource::Unchecked)?;
     canonicalize_value_programs(&mut value_programs);
-    validate_value_program_set(&value_programs)?;
+    validate_program_set(&value_programs, ProgramSource::Unchecked)?;
     canonicalize_operand_record_programs(&mut operand_record_programs);
-    validate_operand_record_program_set(&operand_record_programs)?;
+    validate_program_set(&operand_record_programs, ProgramSource::Unchecked)?;
     canonicalize_selector_programs(&mut selector_programs);
-    validate_selector_program_set(&selector_programs)?;
+    validate_program_set(&selector_programs, ProgramSource::Unchecked)?;
     canonicalize_state_programs(&mut state_programs);
-    validate_state_program_set(&state_programs)?;
+    validate_program_set(&state_programs, ProgramSource::Unchecked)?;
     validate_mode_selector_set(&selectors)?;
     canonicalize_token_policies(&mut token_policies);
     canonicalize_tokenizer_vm_programs(&mut tokenizer_vm_programs);
@@ -436,19 +436,20 @@ pub(super) fn decode_hierarchy_chunks(bytes: &[u8]) -> Result<HierarchyChunks, O
             detail: "package contains both SEMV and CSEM".to_string(),
         });
     }
-    if cprd_bytes.is_some() {
-        let semantic_programs = match (semv_bytes, csem_bytes) {
-            (Some(payload), None) => decode_semv_chunk(payload)?,
-            (None, Some(payload)) => decode_compact_semv_chunk(payload)?,
-            (None, None) => {
-                return Err(OpcpuCodecError::InvalidChunkFormat {
-                    chunk: "CPRD".to_string(),
-                    detail: "compact operand records require structured semantic programs"
-                        .to_string(),
-                })
-            }
-            (Some(_), Some(_)) => unreachable!("duplicate semantic chunks rejected above"),
-        };
+    let read_semantics = || match (semv_bytes, csem_bytes) {
+        (Some(payload), None) => decode_semv_chunk(payload),
+        (None, Some(payload)) => decode_compact_semv_chunk(payload),
+        (None, None) if cprd_bytes.is_some() => Err(OpcpuCodecError::InvalidChunkFormat {
+            chunk: "CPRD".to_string(),
+            detail: "compact operand records require structured semantic programs".to_string(),
+        }),
+        (None, None) => Ok(Vec::new()),
+        (Some(_), Some(_)) => unreachable!("duplicate semantic chunks rejected above"),
+    };
+    // Compact operand records require this check before the required chunks.
+    // Other packages must keep their usual error order.
+    let checked_semantics = if cprd_bytes.is_some() {
+        let semantic_programs = read_semantics()?;
         if !semantic_programs
             .iter()
             .any(|program| program.kind == SemanticProgramKind::StructuredEncoding)
@@ -458,7 +459,10 @@ pub(super) fn decode_hierarchy_chunks(bytes: &[u8]) -> Result<HierarchyChunks, O
                 detail: "compact operand records require a structured encoding program".to_string(),
             });
         }
-    }
+        Some(semantic_programs)
+    } else {
+        None
+    };
     let fams_bytes = slice_for_chunk(bytes, &toc, CHUNK_FAMS)?;
     let cpus_bytes = slice_for_chunk(bytes, &toc, CHUNK_CPUS)?;
     let cpex_bytes = slice_for_chunk_optional(bytes, &toc, CHUNK_CPEX)?;
@@ -568,11 +572,9 @@ pub(super) fn decode_hierarchy_chunks(bytes: &[u8]) -> Result<HierarchyChunks, O
             }
             (Some(_), Some(_)) => unreachable!("duplicate table chunks rejected above"),
         },
-        semantic_programs: match (semv_bytes, csem_bytes) {
-            (Some(payload), None) => decode_semv_chunk(payload)?,
-            (None, Some(payload)) => decode_compact_semv_chunk(payload)?,
-            (None, None) => Vec::new(),
-            (Some(_), Some(_)) => unreachable!("duplicate semantic chunks rejected above"),
+        semantic_programs: match checked_semantics {
+            Some(programs) => programs,
+            None => read_semantics()?,
         },
         value_programs: match valp_bytes {
             Some(payload) => decode_valp_chunk(payload)?,
@@ -1219,8 +1221,8 @@ fn validate_register_encoding_set(
 ) -> Result<(), OpcpuCodecError> {
     for (index, entry) in entries.iter().enumerate() {
         if entries[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
+            prior.id.eq_ignore_ascii_case(&entry.id)
+                && prior.owner.eq_ignore_ascii_case(&entry.owner)
         }) {
             return Err(OpcpuCodecError::InvalidChunkFormat {
                 chunk: "RENC".to_string(),
@@ -1231,8 +1233,8 @@ fn validate_register_encoding_set(
             });
         }
         if !registers.iter().any(|register| {
-            register.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && register.id.eq_ignore_ascii_case(&entry.id)
+            register.id.eq_ignore_ascii_case(&entry.id)
+                && register.owner.eq_ignore_ascii_case(&entry.owner)
         }) {
             return Err(OpcpuCodecError::InvalidChunkFormat {
                 chunk: "RENC".to_string(),
@@ -1606,9 +1608,7 @@ pub(super) fn encode_semv_chunk(
 pub(super) fn decode_semv_chunk(
     bytes: &[u8],
 ) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
-    let programs = decode_scoped_schema_chunk(bytes)?;
-    validate_semantic_program_set(&programs)?;
-    Ok(programs)
+    decode_program_set(bytes)
 }
 
 pub(super) fn encode_compact_semv_chunk(
@@ -1704,35 +1704,68 @@ pub(super) fn decode_compact_semv_chunk(
         });
     }
     cur.finish()?;
-    validate_semantic_program_set(&programs)?;
+    validate_program_set(&programs, ProgramSource::Unchecked)?;
     Ok(programs)
 }
 
-fn validate_semantic_program_set(
-    programs: &[SemanticProgramDescriptor],
+trait NamedProgram: ScopedSchemaEntry {
+    const DESCRIPTION: &'static str;
+    fn id(&self) -> &str;
+}
+
+enum ProgramSource {
+    // The scoped schema has already checked each record, before checking
+    // for trailing bytes. Preserve that diagnostic order.
+    DecodedSchema,
+    // Both the producer and compact decoders validate in record order.
+    Unchecked,
+}
+
+fn decode_program_set<T: NamedProgram>(bytes: &[u8]) -> Result<Vec<T>, OpcpuCodecError> {
+    let programs = decode_scoped_schema_chunk(bytes)?;
+    validate_program_set(&programs, ProgramSource::DecodedSchema)?;
+    Ok(programs)
+}
+
+fn validate_program_set<T: NamedProgram>(
+    programs: &[T],
+    source: ProgramSource,
 ) -> Result<(), OpcpuCodecError> {
-    for (index, entry) in programs.iter().enumerate() {
-        if entry.id.is_empty() {
+    use types::hierarchy::lowercase_key;
+
+    let description = T::DESCRIPTION;
+    let mut seen = HashSet::with_capacity(programs.len());
+    for program in programs {
+        let name = program.id();
+        if name.is_empty() {
             return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "SEMV".to_string(),
-                detail: "semantic VM program id must not be empty".to_string(),
+                chunk: T::CHUNK.into(),
+                detail: format!("{description} program id must not be empty"),
             });
         }
-        validate_semantic_program(entry.kind, &entry.program)?;
-        if programs[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
-        }) {
+        if matches!(source, ProgramSource::Unchecked) {
+            T::validate_decoded(program)?;
+        }
+        let owner = program.owner();
+        if !seen.insert((
+            owner.owner_tag(),
+            lowercase_key(owner.owner_id()),
+            lowercase_key(name),
+        )) {
             return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "SEMV".to_string(),
-                detail: format!(
-                    "duplicate semantic VM program id '{}' in one owner scope",
-                    entry.id
-                ),
+                chunk: T::CHUNK.into(),
+                detail: format!("duplicate {description} program id '{name}' in one owner scope"),
             });
         }
     }
     Ok(())
+}
+
+impl NamedProgram for SemanticProgramDescriptor {
+    const DESCRIPTION: &'static str = "semantic VM";
+    fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 pub(super) fn encode_valp_chunk(
@@ -1744,34 +1777,14 @@ pub(super) fn encode_valp_chunk(
 pub(super) fn decode_valp_chunk(
     bytes: &[u8],
 ) -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
-    let programs = decode_scoped_schema_chunk(bytes)?;
-    validate_value_program_set(&programs)?;
-    Ok(programs)
+    decode_program_set(bytes)
 }
 
-fn validate_value_program_set(programs: &[ValueProgramDescriptor]) -> Result<(), OpcpuCodecError> {
-    for (index, entry) in programs.iter().enumerate() {
-        if entry.id.is_empty() {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "VALP".to_string(),
-                detail: "value VM program id must not be empty".to_string(),
-            });
-        }
-        validate_value_program(entry.opcode_version, &entry.program)?;
-        if programs[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
-        }) {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "VALP".to_string(),
-                detail: format!(
-                    "duplicate value VM program id '{}' in one owner scope",
-                    entry.id
-                ),
-            });
-        }
+impl NamedProgram for ValueProgramDescriptor {
+    const DESCRIPTION: &'static str = "value VM";
+    fn id(&self) -> &str {
+        &self.id
     }
-    Ok(())
 }
 
 pub(super) fn encode_oprd_chunk(
@@ -1783,9 +1796,7 @@ pub(super) fn encode_oprd_chunk(
 pub(super) fn decode_oprd_chunk(
     bytes: &[u8],
 ) -> Result<Vec<OperandRecordProgramDescriptor>, OpcpuCodecError> {
-    let programs = decode_scoped_schema_chunk(bytes)?;
-    validate_operand_record_program_set(&programs)?;
-    Ok(programs)
+    decode_program_set(bytes)
 }
 
 pub(super) fn encode_compact_oprd_chunk(
@@ -1795,7 +1806,7 @@ pub(super) fn encode_compact_oprd_chunk(
     for program in programs {
         if !owners
             .iter()
-            .any(|owner| owner.key_parts_lowercase() == program.owner.key_parts_lowercase())
+            .any(|owner| owner.eq_ignore_ascii_case(&program.owner))
         {
             owners.push(program.owner.clone());
         }
@@ -1814,7 +1825,7 @@ pub(super) fn encode_compact_oprd_chunk(
     for program in programs {
         let owner_index = owners
             .iter()
-            .position(|owner| owner.key_parts_lowercase() == program.owner.key_parts_lowercase())
+            .position(|owner| owner.eq_ignore_ascii_case(&program.owner))
             .expect("owner table was built from every program");
         write_u16(
             &mut out,
@@ -1854,7 +1865,7 @@ pub(super) fn decode_compact_oprd_chunk(
         let owner = decode_scoped_owner(&mut cur, "CPRD")?;
         if owners
             .iter()
-            .any(|prior: &ScopedOwner| prior.key_parts_lowercase() == owner.key_parts_lowercase())
+            .any(|prior: &ScopedOwner| prior.eq_ignore_ascii_case(&owner))
         {
             return Err(OpcpuCodecError::InvalidChunkFormat {
                 chunk: "CPRD".to_string(),
@@ -1892,35 +1903,15 @@ pub(super) fn decode_compact_oprd_chunk(
         });
     }
     cur.finish()?;
-    validate_operand_record_program_set(&programs)?;
+    validate_program_set(&programs, ProgramSource::Unchecked)?;
     Ok(programs)
 }
 
-fn validate_operand_record_program_set(
-    programs: &[OperandRecordProgramDescriptor],
-) -> Result<(), OpcpuCodecError> {
-    for (index, entry) in programs.iter().enumerate() {
-        if entry.id.is_empty() {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "OPRD".to_string(),
-                detail: "operand-record program id must not be empty".to_string(),
-            });
-        }
-        validate_operand_record_program(entry.schema_version, &entry.program)?;
-        if programs[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
-        }) {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "OPRD".to_string(),
-                detail: format!(
-                    "duplicate operand-record program id '{}' in one owner scope",
-                    entry.id
-                ),
-            });
-        }
+impl NamedProgram for OperandRecordProgramDescriptor {
+    const DESCRIPTION: &'static str = "operand-record";
+    fn id(&self) -> &str {
+        &self.id
     }
-    Ok(())
 }
 
 pub(super) fn encode_slct_chunk(
@@ -1932,36 +1923,14 @@ pub(super) fn encode_slct_chunk(
 pub(super) fn decode_slct_chunk(
     bytes: &[u8],
 ) -> Result<Vec<SelectorProgramDescriptor>, OpcpuCodecError> {
-    let programs = decode_scoped_schema_chunk(bytes)?;
-    validate_selector_program_set(&programs)?;
-    Ok(programs)
+    decode_program_set(bytes)
 }
 
-fn validate_selector_program_set(
-    programs: &[SelectorProgramDescriptor],
-) -> Result<(), OpcpuCodecError> {
-    for (index, entry) in programs.iter().enumerate() {
-        if entry.id.is_empty() {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "SLCT".to_string(),
-                detail: "selector VM program id must not be empty".to_string(),
-            });
-        }
-        validate_selector_program(entry.opcode_version, &entry.program)?;
-        if programs[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
-        }) {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "SLCT".to_string(),
-                detail: format!(
-                    "duplicate selector VM program id '{}' in one owner scope",
-                    entry.id
-                ),
-            });
-        }
+impl NamedProgram for SelectorProgramDescriptor {
+    const DESCRIPTION: &'static str = "selector VM";
+    fn id(&self) -> &str {
+        &self.id
     }
-    Ok(())
 }
 
 pub(super) fn validate_mode_selector_set(
@@ -2138,34 +2107,14 @@ pub(super) fn encode_stvm_chunk(
 pub(super) fn decode_stvm_chunk(
     bytes: &[u8],
 ) -> Result<Vec<StateProgramDescriptor>, OpcpuCodecError> {
-    let programs = decode_scoped_schema_chunk(bytes)?;
-    validate_state_program_set(&programs)?;
-    Ok(programs)
+    decode_program_set(bytes)
 }
 
-fn validate_state_program_set(programs: &[StateProgramDescriptor]) -> Result<(), OpcpuCodecError> {
-    for (index, entry) in programs.iter().enumerate() {
-        if entry.id.is_empty() {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "STVM".to_string(),
-                detail: "state VM program id must not be empty".to_string(),
-            });
-        }
-        validate_state_program(entry.opcode_version, &entry.program)?;
-        if programs[..index].iter().any(|prior| {
-            prior.owner.key_parts_lowercase() == entry.owner.key_parts_lowercase()
-                && prior.id.eq_ignore_ascii_case(&entry.id)
-        }) {
-            return Err(OpcpuCodecError::InvalidChunkFormat {
-                chunk: "STVM".to_string(),
-                detail: format!(
-                    "duplicate state VM program id '{}' in one owner scope",
-                    entry.id
-                ),
-            });
-        }
+impl NamedProgram for StateProgramDescriptor {
+    const DESCRIPTION: &'static str = "state VM";
+    fn id(&self) -> &str {
+        &self.id
     }
-    Ok(())
 }
 
 pub(super) fn encode_msel_chunk(

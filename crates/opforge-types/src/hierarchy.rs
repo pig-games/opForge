@@ -6,7 +6,18 @@
 //! This mirrors opForge registry semantics for pipeline selection:
 //! explicit dialect override, then CPU default dialect, then family canonical.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+
+/// Package validation and lookup both fold only ASCII. Already normalized
+/// names can use the bytes of their stored key directly.
+pub fn lowercase_key(value: &str) -> Cow<'_, str> {
+    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(value.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(value)
+    }
+}
 
 /// Normalized, case-insensitive identifier key used for package lookups.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +124,11 @@ impl ScopedOwner {
 
     pub fn same_scope(&self, other: &Self) -> bool {
         self.same_variant(other) && self.owner_id() == other.owner_id()
+    }
+
+    /// Compare package owner keys without allocating their lowercase forms.
+    pub fn eq_ignore_ascii_case(&self, other: &Self) -> bool {
+        self.same_variant(other) && self.owner_id().eq_ignore_ascii_case(other.owner_id())
     }
 }
 

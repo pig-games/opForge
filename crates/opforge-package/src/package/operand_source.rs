@@ -53,7 +53,7 @@ pub fn validate_operand_source_forms(
             return Err(invalid("invalid operand source form"));
         }
         if rows[..i].iter().any(|p| {
-            p.owner.key_parts_lowercase() == row.owner.key_parts_lowercase()
+            p.owner.eq_ignore_ascii_case(&row.owner)
                 && p.mnemonic.eq_ignore_ascii_case(&row.mnemonic)
                 && p.operand == row.operand
                 && match (&p.qualifier, &row.qualifier) {

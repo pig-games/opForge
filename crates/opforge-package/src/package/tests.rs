@@ -897,6 +897,41 @@ fn register_encoding_chunk_v1_round_trips_and_rejects_unknown_versions() {
 }
 
 #[test]
+fn package_scope_comparison_preserves_kind_and_folds_only_ascii() {
+    let mut chunks = legacy_sample_chunks();
+    let cpu = ScopedOwner::Cpu("Mód".into());
+    let dialect = ScopedOwner::Dialect("mód".into());
+    for owner in [cpu.clone(), dialect] {
+        chunks.registers.push(ScopedRegisterDescriptor {
+            owner: owner.clone(),
+            id: "Key".into(),
+        });
+        chunks.register_encodings.push(RegisterEncodingDescriptor {
+            owner,
+            id: "KEY".into(),
+            class: 1,
+            index: 0,
+        });
+    }
+    chunks.register_encodings[0].owner = ScopedOwner::Cpu("móD".into());
+    let encoded = encode_hierarchy_chunks_from_chunks(&chunks).unwrap();
+    let decoded = decode_hierarchy_chunks(&encoded).unwrap();
+    assert_eq!(decoded.register_encodings.len(), 2);
+
+    let invalid = |chunks: &HierarchyChunks| match encode_hierarchy_chunks_from_chunks(chunks)
+        .and_then(|bytes| decode_hierarchy_chunks(&bytes))
+    {
+        Err(OpcpuCodecError::InvalidChunkFormat { chunk, detail }) if chunk == "RENC" => detail,
+        _ => panic!("expected RENC validation error"),
+    };
+    chunks.register_encodings[1].owner = cpu;
+    chunks.register_encodings[1].index = 1;
+    assert!(invalid(&chunks).starts_with("duplicate register encoding"));
+    chunks.register_encodings[1].owner = ScopedOwner::Dialect("MÓd".into());
+    assert!(invalid(&chunks).contains("no matching REGS descriptor"));
+}
+
+#[test]
 fn register_encoding_container_is_optional_and_rejects_broken_register_references() {
     let registers = sample_registers();
     let valid = vec![RegisterEncodingDescriptor {
@@ -2517,6 +2552,97 @@ fn semantic_program_round_trip_is_canonical_and_optional() {
         encode_hierarchy_chunks_from_chunks(&decoded).expect("canonical SEMV re-encode"),
         encoded
     );
+}
+
+#[test]
+fn validate_programs_in_input_order_before_reporting_a_duplicate() {
+    fn check(
+        rows: &[SemanticProgramDescriptor],
+    ) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
+        let compact = super::codec::encode_compact_semv_chunk(rows).unwrap();
+        super::codec::decode_compact_semv_chunk(&compact)
+    }
+    let entry = |owner, id: &str| SemanticProgramDescriptor {
+        owner,
+        id: id.into(),
+        kind: SemanticProgramKind::Fixed,
+        program: compile_fixed_semantic_program(&[0x01]),
+    };
+    let mut rows = vec![
+        entry(ScopedOwner::Family("Alias".into()), "MÓDE"),
+        entry(ScopedOwner::Cpu("Alias".into()), "MÓDE"),
+        entry(ScopedOwner::Family("alias".into()), "móde"),
+    ];
+    assert_eq!(check(&rows).unwrap(), rows);
+
+    rows.push(entry(ScopedOwner::Family("ALIAS".into()), "mÓde"));
+    assert!(
+        matches!(check(&rows), Err(OpcpuCodecError::InvalidChunkFormat {
+        chunk, detail
+    }) if chunk == "SEMV" && detail == "duplicate semantic VM program id 'mÓde' in one owner scope")
+    );
+    rows[3].program = vec![0x7e, SEMANTIC_VM_OP_END];
+    assert_eq!(
+        check(&rows).unwrap_err().to_string(),
+        check(&rows[3..]).unwrap_err().to_string()
+    );
+    // The full schema validates each record while reading. The compact
+    // schema reads the table before validating in ID and program order.
+    let mut bad = rows.clone();
+    bad[0].id.clear();
+    let raw = encode_semv_chunk(&bad).unwrap();
+    let malformed = encode_semv_chunk(&bad[3..]).unwrap();
+    assert_eq!(
+        decode_semv_chunk(&raw).unwrap_err().to_string(),
+        decode_semv_chunk(&malformed).unwrap_err().to_string()
+    );
+    assert!(
+        matches!(check(&bad), Err(OpcpuCodecError::InvalidChunkFormat {
+        chunk, detail
+    }) if chunk == "SEMV" && detail == "semantic VM program id must not be empty")
+    );
+    rows[3].id.clear();
+    assert!(
+        matches!(check(&rows), Err(OpcpuCodecError::InvalidChunkFormat {
+        chunk, detail
+    }) if chunk == "SEMV" && detail == "semantic VM program id must not be empty")
+    );
+}
+
+#[test]
+fn compact_operands_check_semantic_programs_before_required_chunks() {
+    fn error(rows: &[([u8; 4], Vec<u8>)]) -> OpcpuCodecError {
+        let bytes = super::codec::encode_container(rows).unwrap();
+        decode_hierarchy_chunks(&bytes).unwrap_err()
+    }
+    let missing = error(&[(CHUNK_CPRD, vec![])]);
+    assert!(
+        matches!(missing, OpcpuCodecError::InvalidChunkFormat { chunk, detail }
+        if chunk == "CPRD" && detail == "compact operand records require structured semantic programs")
+    );
+
+    for (tag, data) in [
+        (CHUNK_CSEM, encode_compact_semv_chunk(&[]).unwrap()),
+        (CHUNK_SEMV, encode_semv_chunk(&[]).unwrap()),
+    ] {
+        assert!(matches!(
+            error(&[(CHUNK_CPRD, vec![]), (tag, data)]),
+            OpcpuCodecError::InvalidChunkFormat {chunk, detail}
+                if chunk == "CPRD" && detail == "compact operand records require a structured encoding program"
+        ));
+        assert!(matches!(
+            error(&[(tag, vec![])]),
+            OpcpuCodecError::MissingRequiredChunk {chunk} if chunk == "FAMS"
+        ));
+        assert!(matches!(
+            error(&[(tag, vec![]), (CHUNK_CPRD, vec![])]),
+            OpcpuCodecError::UnexpectedEof { .. }
+        ));
+    }
+    assert!(matches!(
+        error(&[(CHUNK_CPRD, vec![]),(CHUNK_SEMV, vec![]),(CHUNK_CSEM, vec![])]),
+        OpcpuCodecError::InvalidChunkFormat {chunk, detail} if chunk == "CSEM" && detail == "package contains both SEMV and CSEM"
+    ));
 }
 
 #[test]

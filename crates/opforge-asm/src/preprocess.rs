@@ -59,12 +59,44 @@ impl AsmMacroExports {
 #[derive(Debug, Clone)]
 pub struct AsmMacroProcessor {
     inner: MacroProcessor,
-    runtime_processing_traces: Vec<(u8, u32, LineProcessingTrace)>,
+    runtime_processing_traces: Vec<StatementEvent>,
+}
+
+// Capture the site even when expansion fails. Only a caller requesting
+// the traces needs owned strings and a request list for every line.
+#[derive(Clone, Copy)]
+enum StatementEvent {
+    Definition(u32),
+    Invocation(u32),
 }
 
 thread_local! {
-    static PREPROCESS_RUNTIME_PROCESSING_TRACES: RefCell<Vec<(u8, u32, LineProcessingTrace)>> =
-        const { RefCell::new(Vec::new()) };
+    static STATEMENT_EVENTS: RefCell<Vec<StatementEvent>> = const { RefCell::new(Vec::new()) };
+}
+
+impl StatementEvent {
+    fn record(self) {
+        STATEMENT_EVENTS.with_borrow_mut(|events| events.push(self));
+    }
+
+    fn into_trace(self) -> (u8, u32, LineProcessingTrace) {
+        let (line, kind) = match self {
+            Self::Definition(line) => (line, "preprocess.statement_definition"),
+            Self::Invocation(line) => (line, "preprocess.statement_invocation"),
+        };
+        let mut trace = LineProcessingTrace::default();
+        trace.push(ProcessingRequestKind::Processor {
+            processor: "asm".to_owned(),
+            kind: kind.to_owned(),
+        });
+        (0, line, trace)
+    }
+}
+
+impl std::fmt::Debug for StatementEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.into_trace().fmt(f)
+    }
 }
 
 impl AsmMacroProcessor {
@@ -172,11 +204,7 @@ impl AsmMacroProcessor {
     }
 
     pub fn expand(&mut self, lines: &[String]) -> Result<Vec<String>, AsmMacroError> {
-        clear_preprocess_runtime_processing_traces();
-        let result = self.inner.expand(lines);
-        self.runtime_processing_traces
-            .extend(take_preprocess_runtime_processing_traces());
-        result
+        self.trace_expansion(|inner| inner.expand(lines))
     }
 
     pub fn expand_with_origins(
@@ -184,11 +212,7 @@ impl AsmMacroProcessor {
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), AsmMacroError> {
-        clear_preprocess_runtime_processing_traces();
-        let result = self.inner.expand_with_origins(lines, origins);
-        self.runtime_processing_traces
-            .extend(take_preprocess_runtime_processing_traces());
-        result
+        self.trace_expansion(|inner| inner.expand_with_origins(lines, origins))
     }
 
     pub(crate) fn observe_bundled_from(&mut self, caller: &Self, source: &'static str) {
@@ -202,16 +226,14 @@ impl AsmMacroProcessor {
         validator: Option<opcore::macro_processor::StatementValidator>,
         caller: Option<&mut Self>,
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), AsmMacroError> {
-        clear_preprocess_runtime_processing_traces();
-        let result = self.inner.expand_active_lines(
-            lines,
-            origins,
-            validator,
-            caller.map(|owner| &mut owner.inner),
-        );
-        self.runtime_processing_traces
-            .extend(take_preprocess_runtime_processing_traces());
-        result
+        self.trace_expansion(|inner| {
+            inner.expand_active_lines(
+                lines,
+                origins,
+                validator,
+                caller.map(|owner| &mut owner.inner),
+            )
+        })
     }
 
     pub fn inject_from(
@@ -243,34 +265,27 @@ impl AsmMacroProcessor {
         }
     }
 
+    fn trace_expansion<T>(&mut self, expand: impl FnOnce(&mut MacroProcessor) -> T) -> T {
+        STATEMENT_EVENTS.with_borrow_mut(Vec::clear);
+        let result = expand(&mut self.inner);
+        self.runtime_processing_traces
+            .extend(STATEMENT_EVENTS.take());
+        result
+    }
+
     pub fn take_runtime_processing_traces(&mut self) -> Vec<(u8, u32, LineProcessingTrace)> {
         std::mem::take(&mut self.runtime_processing_traces)
+            .into_iter()
+            .map(StatementEvent::into_trace)
+            .collect()
     }
-}
-
-fn clear_preprocess_runtime_processing_traces() {
-    PREPROCESS_RUNTIME_PROCESSING_TRACES.with(|traces| traces.borrow_mut().clear());
-}
-
-fn take_preprocess_runtime_processing_traces() -> Vec<(u8, u32, LineProcessingTrace)> {
-    PREPROCESS_RUNTIME_PROCESSING_TRACES.with(|traces| std::mem::take(&mut *traces.borrow_mut()))
-}
-
-fn record_preprocess_runtime_trace(line_num: u32, kind: &str) {
-    let mut trace = LineProcessingTrace::default();
-    trace.push(ProcessingRequestKind::Processor {
-        processor: "asm".to_string(),
-        kind: kind.to_string(),
-    });
-    PREPROCESS_RUNTIME_PROCESSING_TRACES
-        .with(|traces| traces.borrow_mut().push((0, line_num, trace)));
 }
 
 fn asm_parse_statement_definition(
     code: &str,
     line_num: u32,
 ) -> Result<(String, StatementSignature), MacroError> {
-    record_preprocess_runtime_trace(line_num, "preprocess.statement_definition");
+    StatementEvent::Definition(line_num).record();
     let def = parse_statement_definition_from_line(code, line_num)
         .map_err(|err| MacroError::new(err.message, Some(line_num), Some(err.span.col_start)))?;
     Ok((def.keyword, def.signature))
@@ -286,7 +301,7 @@ fn asm_expand_statement_invocation(
     processor: &mut MacroProcessor,
     origin: &types::source_map::SourceOrigin,
 ) -> Result<Option<Vec<String>>, AsmMacroError> {
-    record_preprocess_runtime_trace(line_num, "preprocess.statement_invocation");
+    StatementEvent::Invocation(line_num).record();
     let defs = processor.statement_defs_for(origin);
     let validator = processor.statement_validator();
     let Some(invocation) = select_statement(code, line_num, &defs)? else {
@@ -524,6 +539,41 @@ mod tests {
             .unwrap();
         assert_eq!(out, vec!["here .byte $ff"]);
         assert_eq!(out_origins, vec![origins[2].clone()]);
+    }
+
+    #[test]
+    fn statement_trace_keeps_each_expansion_including_failures_until_taken() {
+        use types::processing::{LineProcessingTrace, ProcessingRequestKind};
+        let event = |line, kind: &str| {
+            let mut trace = LineProcessingTrace::default();
+            trace.push(ProcessingRequestKind::Processor {
+                processor: "asm".into(),
+                kind: kind.into(),
+            });
+            (0, line, trace)
+        };
+        let mut processor = AsmMacroProcessor::new(64);
+        processor
+            .expand(&[
+                ".statement PUT byte:x".into(),
+                ".byte .x".into(),
+                ".endstatement".into(),
+                "    NOP".into(),
+            ])
+            .unwrap();
+        let mut snapshot = processor.clone();
+        let mut expected = vec![
+            event(1, "preprocess.statement_definition"),
+            event(4, "preprocess.statement_invocation"),
+        ];
+        assert_eq!(snapshot.take_runtime_processing_traces(), expected);
+        assert!(processor
+            .expand(&["    RTS".into(), ".endmacro".into()])
+            .is_err());
+        expected.push(event(1, "preprocess.statement_invocation"));
+        assert_eq!(processor.take_runtime_processing_traces(), expected);
+        assert!(processor.take_runtime_processing_traces().is_empty());
+        assert!(snapshot.take_runtime_processing_traces().is_empty());
     }
 
     #[test]

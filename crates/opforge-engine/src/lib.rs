@@ -692,6 +692,28 @@ fn ensure_parent_dir(sink: &dyn OutputSink, path: &Path) -> Result<(), AsmError>
     Ok(())
 }
 
+fn output_io_error(err: std::io::Error) -> AsmError {
+    AsmError::new(AsmErrorKind::Io, &err.to_string(), None)
+}
+
+// Preserve file creation before VM rendering, including empty binary ranges.
+fn emit_image_output(
+    sink: &dyn OutputSink,
+    path: &str,
+    build: impl FnOnce() -> std::io::Result<Option<Vec<u8>>>,
+) -> Result<(), AsmError> {
+    let started_at = Instant::now();
+    ensure_parent_dir(sink, Path::new(path))?;
+    let mut file = sink
+        .create_file(Path::new(path))
+        .map_err(|_| AsmError::new(AsmErrorKind::Io, "Error opening file for write", Some(path)))?;
+    if let Some(payload) = build().map_err(output_io_error)? {
+        file.write_all(&payload).map_err(output_io_error)?;
+    }
+    phase_profile::record_direct(PhaseBucket::PostOutputEmission, started_at.elapsed());
+    Ok(())
+}
+
 pub fn emit_linker_outputs(
     outputs: &[asm::output::LinkerOutputDirective],
     sections: &HashMap<String, SectionState>,
@@ -2286,190 +2308,69 @@ fn run_assembly_with_prepared(
         })?;
     }
 
-    if let Some(hex_path) = output_plan.hex_path() {
-        let output_started_at = Instant::now();
-        ensure_parent_dir(output_sink, Path::new(hex_path)).map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?;
-        let mut hex_file = output_sink.create_file(Path::new(hex_path)).map_err(|_| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                AsmError::new(
-                    AsmErrorKind::Io,
-                    "Error opening file for write",
-                    Some(hex_path),
-                ),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?;
-        let payload =
-            build_hex_payload_with_vm(assembler.image(), request.go_addr).map_err(|err| {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                AsmRunError::new_with_traces(
-                    AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                )
-            })?;
-        if let Err(err) = hex_file.write_all(&payload) {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            return Err(AsmRunError::new_with_traces(
-                AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            ));
-        }
-        phase_profile::record_direct(PhaseBucket::PostOutputEmission, output_started_at.elapsed());
+    // Capture everything that still depends on acquired sources before
+    // allocating output payloads alongside the assembled image or sections.
+    let mut diagnostics = remap_diags(&mut assembler);
+    let mut dependency_files = dependency_files;
+    if !request.suppress_outputs && request.dependency_output.is_some() {
+        dependency_files.extend(assembler.binary_resource_dependencies());
     }
+    assembler.release_source_resources();
+    drop((expanded_lines, source_map));
 
-    if let Some(srec_path) = output_plan.srec_path() {
-        let output_started_at = Instant::now();
-        ensure_parent_dir(output_sink, Path::new(srec_path)).map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?;
-        let mut srec_file = output_sink.create_file(Path::new(srec_path)).map_err(|_| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                AsmError::new(
-                    AsmErrorKind::Io,
-                    "Error opening file for write",
-                    Some(srec_path),
-                ),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?;
-        let payload =
-            build_srec_payload_with_vm(assembler.image(), request.go_addr).map_err(|err| {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                AsmRunError::new_with_traces(
-                    AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                )
-            })?;
-        if let Err(err) = srec_file.write_all(&payload) {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            return Err(AsmRunError::new_with_traces(
-                AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            ));
-        }
-        phase_profile::record_direct(PhaseBucket::PostOutputEmission, output_started_at.elapsed());
-    }
-
-    let auto_output_range = assembler.image().output_range().map_err(|err| {
-        let traces = assembler.runtime_processing_traces().to_vec();
+    let mut output_error = |err| {
         AsmRunError::new_with_traces(
-            AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-            remap_diags(&mut assembler),
+            err,
+            std::mem::take(&mut diagnostics),
             report_lines.clone(),
-            traces,
+            assembler.runtime_processing_traces().to_vec(),
         )
-    })?;
-    for bin_output in output_plan
+    };
+    if let Some(path) = output_plan.hex_path() {
+        emit_image_output(output_sink, path, || {
+            build_hex_payload_with_vm(assembler.image(), request.go_addr).map(Some)
+        })
+        .map_err(&mut output_error)?;
+    }
+
+    if let Some(path) = output_plan.srec_path() {
+        emit_image_output(output_sink, path, || {
+            build_srec_payload_with_vm(assembler.image(), request.go_addr).map(Some)
+        })
+        .map_err(&mut output_error)?;
+    }
+
+    let auto_output_range = assembler
+        .image()
+        .output_range()
+        .map_err(output_io_error)
+        .map_err(&mut output_error)?;
+    let bins = output_plan
         .resolve_bin_outputs(auto_output_range)
-        .map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                AsmError::new(AsmErrorKind::Cli, &err, None),
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?
-    {
-        let output_started_at = Instant::now();
+        .map_err(|err| output_error(AsmError::new(AsmErrorKind::Cli, &err, None)))?;
+    for bin_output in bins {
         dependency_targets.push(bin_output.path.clone());
-        ensure_parent_dir(output_sink, Path::new(&bin_output.path)).map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?;
-        let mut bin_file = match output_sink.create_file(Path::new(&bin_output.path)) {
-            Ok(file) => file,
-            Err(_) => {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                return Err(AsmRunError::new_with_traces(
-                    AsmError::new(
-                        AsmErrorKind::Io,
-                        "Error opening file for write",
-                        Some(&bin_output.path),
-                    ),
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                ));
-            }
-        };
-        if let Some(range) = bin_output.range {
-            let payload = build_bin_payload_with_vm(
+        emit_image_output(output_sink, &bin_output.path, || {
+            let Some(range) = bin_output.range else {
+                return Ok(None);
+            };
+            build_bin_payload_with_vm(
                 assembler.image(),
                 range.start,
                 range.end,
                 output_plan.effective_fill_byte(),
             )
-            .map_err(|err| {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                AsmRunError::new_with_traces(
-                    AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                )
-            })?;
-            if let Err(err) = bin_file.write_all(&payload) {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                return Err(AsmRunError::new_with_traces(
-                    AsmError::new(AsmErrorKind::Io, &err.to_string(), None),
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                ));
-            }
-        }
-        phase_profile::record_direct(PhaseBucket::PostOutputEmission, output_started_at.elapsed());
+            .map(Some)
+        })
+        .map_err(&mut output_error)?;
     }
 
     if let Some(path) = request.labels_file {
         dependency_targets.push(path.to_string_lossy().to_string());
     }
     dependency_targets.extend(
-        linker_output_targets(&assembler.root_metadata.linker_outputs, request.out_dir).map_err(
-            |err| {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                AsmRunError::new_with_traces(
-                    err,
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                )
-            },
-        )?,
+        linker_output_targets(&assembler.root_metadata.linker_outputs, request.out_dir)
+            .map_err(&mut output_error)?,
     );
     dependency_targets.extend(
         export_sections_targets(
@@ -2477,26 +2378,11 @@ fn run_assembly_with_prepared(
             assembler.sections(),
             request.out_dir,
         )
-        .map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?,
+        .map_err(&mut output_error)?,
     );
     dependency_targets.extend(
-        mapfile_targets(&assembler.root_metadata.mapfiles, request.out_dir).map_err(|err| {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            )
-        })?,
+        mapfile_targets(&assembler.root_metadata.mapfiles, request.out_dir)
+            .map_err(&mut output_error)?,
     );
 
     if request.suppress_outputs && !building_archive {
@@ -2521,87 +2407,58 @@ fn run_assembly_with_prepared(
                         AsmError::new(AsmErrorKind::Directive, err.message(), err.subject())
                     })
             });
-        validation.map_err(|err| {
-            let mut diagnostics = remap_diags(&mut assembler);
+        if let Err(err) = validation {
             let line = report_lines.len().saturating_add(1) as u32;
             diagnostics.push(
                 Diagnostic::new(line, Severity::Error, err.clone())
                     .with_file(Some(request.root_path.to_string_lossy().into_owned())),
             );
-            AsmRunError::new_with_traces(
+            return Err(AsmRunError::new_with_traces(
                 err,
                 diagnostics,
                 report_lines.clone(),
                 assembler.runtime_processing_traces().to_vec(),
-            )
-        })?;
+            ));
+        }
     }
 
     if !request.suppress_outputs {
         let output_started_at = Instant::now();
-        if let Err(err) = emit_linked_outputs(
+        emit_linked_outputs(
             &assembler.root_metadata.linker_outputs,
             assembler.sections(),
             request.out_dir,
             output_sink,
             &assembler.root_metadata.hunk_libraries,
-        ) {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            return Err(AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            ));
-        }
+        )
+        .map_err(&mut output_error)?;
         if let Some((path, format)) = &output_plan.hunk_path {
             let output = synthetic_hunk_output(path, *format, &assembler);
-            if let Err(err) = emit_linked_outputs(
+            emit_linked_outputs(
                 std::slice::from_ref(&output),
                 assembler.sections(),
                 None,
                 output_sink,
                 &assembler.root_metadata.hunk_libraries,
-            ) {
-                let traces = assembler.runtime_processing_traces().to_vec();
-                return Err(AsmRunError::new_with_traces(
-                    err,
-                    remap_diags(&mut assembler),
-                    report_lines.clone(),
-                    traces,
-                ));
-            }
+            )
+            .map_err(&mut output_error)?;
         }
-        if let Err(err) = emit_export_sections(
+        emit_export_sections(
             &assembler.root_metadata.export_sections,
             assembler.sections(),
             request.out_dir,
             output_sink,
-        ) {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            return Err(AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            ));
-        }
-        if let Err(err) = emit_mapfiles(
+        )
+        .map_err(&mut output_error)?;
+        emit_mapfiles(
             &assembler.root_metadata.mapfiles,
             assembler.regions(),
             assembler.sections(),
             assembler.symbols(),
             request.out_dir,
             output_sink,
-        ) {
-            let traces = assembler.runtime_processing_traces().to_vec();
-            return Err(AsmRunError::new_with_traces(
-                err,
-                remap_diags(&mut assembler),
-                report_lines.clone(),
-                traces,
-            ));
-        }
+        )
+        .map_err(output_error)?;
 
         if let Some(path) = request.labels_file {
             emit_labels_file(
@@ -2615,8 +2472,6 @@ fn run_assembly_with_prepared(
         }
 
         if let Some(policy) = request.dependency_output {
-            let mut dependency_files = dependency_files;
-            dependency_files.extend(assembler.binary_resource_dependencies());
             dependency_files.sort();
             dependency_files.dedup();
             emit_dependency_file(
@@ -2632,7 +2487,7 @@ fn run_assembly_with_prepared(
     }
 
     Ok(AsmRunReport::new(
-        remap_diags(&mut assembler),
+        diagnostics,
         report_lines,
         assembler.runtime_processing_traces().to_vec(),
     )
@@ -4322,52 +4177,132 @@ mod tests {
         );
     }
 
+    fn memory_request<'a>(
+        provider: &'a MemorySourceProvider,
+        sink: &'a dyn super::OutputSink,
+    ) -> AssemblyExecutionRequest<'a> {
+        AssemblyExecutionRequest {
+            root_path: Path::new("/virtual/main.asm"),
+            execution_mode: ExecutionMode::Vm,
+            input_base: "/virtual/main",
+            defines: &[],
+            include_paths: &[],
+            module_paths: &[],
+            syntax: Default::default(),
+            syntax_aliases: &[],
+            pp_macro_depth: 32,
+            cpu_override: None,
+            default_cpu: CpuType::new("8085"),
+            max_loop_iterations: 1000,
+            opasm_package_path: None,
+            out_dir: None,
+            debug_conditionals: false,
+            tab_size: None,
+            output_format: OutputFormat::Text,
+            go_addr: None,
+            bin_specs: &[],
+            fill_byte: 0,
+            fill_byte_set: false,
+            default_outputs: true,
+            labels_file: None,
+            label_output_format: LabelOutputFormat::Vice,
+            dependency_output: None,
+            outfile_override: None,
+            list_name_override: None,
+            hex_name_override: None,
+            srec_name_override: Some(""),
+            hunk_name_override: None,
+            hunk_object_name_override: None,
+            header_title: "test",
+            output_sink: Some(sink),
+            source_provider: Some(provider),
+            collect_runtime_traces: true,
+            suppress_outputs: false,
+        }
+    }
+
+    #[test]
+    fn output_keeps_acquired_warnings_traces_and_binary_dependencies() {
+        let provider = MemorySourceProvider::default()
+            .with_file(
+                "/virtual/main.asm",
+                ".module main\n.if 1\n.include \"leaf.inc\"\n.endif\n.endmodule\n",
+            )
+            .with_file(
+                "/virtual/leaf.inc",
+                "; from include\n.warning \"leaf warning\"\n.incbin \"payload.dat\"\n",
+            )
+            .with_file("/virtual/payload.dat", "abc");
+        let policy = super::DependencyOutputPolicy {
+            path: "/virtual/main.d".into(),
+            append: false,
+            make_phony: false,
+        };
+        let assemble = |sink: &dyn super::OutputSink| {
+            let mut request = memory_request(&provider, sink);
+            request.dependency_output = Some(&policy);
+            run_assembly(request)
+        };
+        let sink = MemoryOutputSink::default();
+        let report = assemble(&sink).unwrap();
+        let dependencies = sink.text("/virtual/main.d").unwrap().unwrap();
+        for path in ["/virtual/leaf.inc", "/virtual/payload.dat"] {
+            assert_eq!(dependencies.matches(path).count(), 1, "{dependencies}");
+        }
+        let warning = report
+            .diagnostics()
+            .iter()
+            .find(|diag| diag.file.as_deref() == Some("/virtual/leaf.inc"))
+            .expect("include warning");
+        assert_eq!(warning.line, 2);
+        assert_eq!(warning.source.as_deref(), Some(".warning \"leaf warning\""));
+        assert!(!report.runtime_processing_traces().is_empty());
+
+        struct FailHex;
+        impl super::OutputSink for FailHex {
+            fn create_dir_all(&self, _: &Path) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn create_file(&self, path: &Path) -> std::io::Result<Box<dyn std::io::Write>> {
+                if path == Path::new("/virtual/main.hex") {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                Ok(Box::new(std::io::sink()))
+            }
+            fn write_text(&self, _: &Path, _: &str) -> std::io::Result<()> {
+                panic!("unexpected text write")
+            }
+            fn write_bytes(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+                panic!("unexpected binary write")
+            }
+        }
+        let error = assemble(&FailHex).err().expect("hex open failure");
+        assert_eq!(error.error().kind(), AsmErrorKind::Io);
+        assert!(error
+            .error()
+            .message()
+            .contains("Error opening file for write"));
+        assert!(error.error().message().contains("/virtual/main.hex"));
+        assert_eq!(
+            error.runtime_processing_traces().len(),
+            report.runtime_processing_traces().len()
+        );
+        assert_eq!(error.diagnostics().len(), report.diagnostics().len());
+        let failed = &error.diagnostics()[0];
+        assert_eq!(failed.file, warning.file);
+        assert_eq!(failed.line, warning.line);
+        assert_eq!(failed.source, warning.source);
+        assert_eq!(failed.error.message(), warning.error.message());
+    }
+
     #[test]
     fn run_assembly_supports_in_memory_io_boundaries() {
         let source_provider = MemorySourceProvider::default()
             .with_file("/virtual/main.asm", ".module main\n nop\n.endmodule\n");
         let output_sink = MemoryOutputSink::default();
 
-        let assemble = |sink: &MemoryOutputSink| {
-            run_assembly(AssemblyExecutionRequest {
-                root_path: Path::new("/virtual/main.asm"),
-                execution_mode: ExecutionMode::Vm,
-                input_base: "/virtual/main",
-                defines: &[],
-                include_paths: &[],
-                module_paths: &[],
-                syntax: Default::default(),
-                syntax_aliases: &[],
-                pp_macro_depth: 32,
-                cpu_override: None,
-                default_cpu: CpuType::new("8085"),
-                max_loop_iterations: 1000,
-                opasm_package_path: None,
-                out_dir: None,
-                debug_conditionals: false,
-                tab_size: None,
-                output_format: OutputFormat::Text,
-                go_addr: None,
-                bin_specs: &[],
-                fill_byte: 0,
-                fill_byte_set: false,
-                default_outputs: true,
-                labels_file: None,
-                label_output_format: LabelOutputFormat::Vice,
-                dependency_output: None,
-                outfile_override: None,
-                list_name_override: None,
-                hex_name_override: None,
-                srec_name_override: Some(""),
-                hunk_name_override: None,
-                hunk_object_name_override: None,
-                header_title: "test",
-                output_sink: Some(sink),
-                source_provider: Some(&source_provider),
-                collect_runtime_traces: true,
-                suppress_outputs: false,
-            })
-        };
+        let assemble =
+            |sink: &MemoryOutputSink| run_assembly(memory_request(&source_provider, sink));
         let report = assemble(&output_sink).expect("assembly should run from memory");
         {
             let refused_sink = MemoryOutputSink::default();

@@ -1241,6 +1241,15 @@ qualified_share={:.2}%",
             .and_then(|resources| resources.borrow().acquired_source_map())
     }
 
+    /// End the engine's source session once all passes and diagnostic
+    /// remapping are complete. No output writer needs the cached inputs.
+    #[doc(hidden)]
+    pub fn release_source_resources(&mut self) {
+        self.prepared_source = None;
+        self.runtime_parse_cache.borrow_mut().clear();
+        self.binary_resources = None;
+    }
+
     pub fn set_source_resources(&mut self, source_map: types::source_map::SourceMap) {
         // Prepared lines otherwise compare source text alone. A new profile can
         // change acquisition even when every physical line remains identical.

@@ -179,8 +179,10 @@ pub(crate) struct RuntimeParseResult {
     pub ast: LineAst,
     pub end_span: Span,
     pub end_token_text: Option<String>,
-    pub processing_trace: Option<LineProcessingTrace>,
-    pub lockstep_report: Option<LockstepReport>,
+    // Ordinary VM execution has neither a trace nor lockstep events.
+    // Keep an explicitly requested empty trace distinct from no trace.
+    pub processing_trace: Option<Box<LineProcessingTrace>>,
+    pub lockstep_report: Option<Box<LockstepReport>>,
 }
 
 #[derive(Debug, Default)]
@@ -846,8 +848,10 @@ impl<'a> AsmLine<'a> {
             ast,
             end_span,
             end_token_text,
-            processing_trace,
-            lockstep_report,
+            processing_trace: processing_trace.map(Box::new),
+            lockstep_report: lockstep_report
+                .filter(|report| !report.matches().is_empty() || report.has_divergences())
+                .map(Box::new),
         });
         self.insert_cached_runtime_parse(cache_key, &result);
         Ok(result)
@@ -2379,12 +2383,12 @@ impl<'a> AsmLine<'a> {
         prepared_line: Option<&PreparedLine>,
     ) -> LineStatus {
         if self.collect_runtime_traces {
-            if let Some(trace) = &parsed_line.processing_trace {
+            if let Some(trace) = parsed_line.processing_trace.as_deref() {
                 self.runtime_processing_traces
                     .push((self.current_line_num, trace.clone()));
             }
         }
-        if let Some(report) = &parsed_line.lockstep_report {
+        if let Some(report) = parsed_line.lockstep_report.as_deref() {
             self.runtime_lockstep_report.extend(report.clone());
         }
         self.line_end_span = Some(parsed_line.end_span);

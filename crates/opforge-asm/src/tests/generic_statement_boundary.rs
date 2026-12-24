@@ -75,6 +75,88 @@ fn runtime_parse_reuse_separates_line_source_cpu_route_and_trace_policy() {
 }
 
 #[test]
+fn runtime_parse_reuse_keeps_lockstep_reports_independent_of_trace_collection() {
+    use crate::line::{RuntimeLineParseResult, RuntimeLineRouter};
+    use types::lockstep::{
+        LockstepCheckpoint, LockstepComparisonCategory, LockstepDivergence, LockstepMatch,
+        LockstepStage,
+    };
+    struct Router;
+    impl RuntimeLineRouter for Router {
+        fn cache_key(&self) -> Option<String> {
+            Some("parse-with-observations".into())
+        }
+
+        fn parse_line(
+            &self,
+            _: &vm::vm_opasm::HierarchyExecutionModel,
+            _: &str,
+            _: &str,
+            line_num: u32,
+            _: &RegisterChecker,
+            collect: bool,
+        ) -> Result<RuntimeLineParseResult, opcore::parser::ParseError> {
+            let mut report = LockstepReport::default();
+            let request =
+                ProcessingRequestKind::Opcore(types::processing::OpcoreRequestKind::Statement);
+            let stage = LockstepStage::OpasmStatementParse;
+            let category = LockstepComparisonCategory::Ast;
+            report.push_match(LockstepMatch {
+                stage,
+                request: request.clone(),
+                category,
+            });
+            report.push_divergence(LockstepDivergence {
+                stage,
+                processor_domain: "asm".into(),
+                request,
+                continuation_head: ContinuationHead::Vm,
+                source_line: Some(line_num),
+                active_cpu: None,
+                active_dialect: None,
+                left: LockstepCheckpoint::PortableLineAst {
+                    normalized: "left".into(),
+                },
+                right: LockstepCheckpoint::PortableLineAst {
+                    normalized: "right".into(),
+                },
+                category,
+                reason_code: "test".into(),
+            });
+            Ok((
+                opcore::parser::LineAst::Empty,
+                opcore::tokenizer::Span::default(),
+                None,
+                collect.then(LineProcessingTrace::default),
+                Some(report),
+            ))
+        }
+    }
+
+    let registry = default_registry();
+    let mut symbols = SymbolTable::new();
+    let mut asm = AsmLine::with_cpu(&mut symbols, m6502_cpu_id, &registry);
+    asm.set_runtime_parse_cache(Some(Default::default()));
+    asm.set_runtime_line_router(Some(Rc::new(Router)));
+    for collect in [false, true] {
+        asm.set_collect_runtime_traces(collect);
+        let parsed = crate::repetition::parse_line_for_repetition(&asm, "", 8).unwrap();
+        assert!(asm.can_process_cached_runtime_parse(&parsed));
+        for pass in [1, 2] {
+            asm.process_cached_runtime_parse("", 8, 0, pass, parsed.clone(), None);
+            let report = asm.take_runtime_lockstep_report();
+            assert_eq!(report.matches().len(), 1);
+            assert_eq!(report.divergences().len(), 1);
+            assert_eq!(report.divergences()[0].source_line, Some(8));
+            assert_eq!(
+                asm.take_runtime_processing_traces().len(),
+                usize::from(collect)
+            );
+        }
+    }
+}
+
+#[test]
 fn prepared_statement_replays_with_current_address_and_loop_value() {
     let mut symbols = SymbolTable::new();
     let registry = default_registry();

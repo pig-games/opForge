@@ -69,8 +69,8 @@ use types::asm_value::{AsmValue, StructField};
 use types::lockstep::{ExecutionMode, LockstepReport};
 use types::processing::{LineProcessingTrace, ProcessingRequestKind};
 use types::symbol::{
-    lookup_symbol_key, ImportResult, ImportedSymbolResolution, SymbolKey, SymbolTable,
-    SymbolTableEntry, SymbolTableResult, SymbolVisibility,
+    lookup_symbol_key, ImportResult, SymbolKey, SymbolTable, SymbolTableEntry, SymbolTableResult,
+    SymbolVisibility,
 };
 use types::text_encoding::TextEncodingRegistry;
 use vm::output_model::{
@@ -2040,19 +2040,20 @@ impl<'a> AsmLine<'a> {
         }
     }
 
-    fn resolve_imported_name(&self, name: &str) -> Result<Option<String>, AsmError> {
+    fn resolve_imported_name<'s>(
+        &'s self,
+        name: &'s str,
+    ) -> Result<Option<Cow<'s, str>>, AsmError> {
         let Some(module_id) = self.symbol_scope.module_active.as_deref() else {
             return Ok(None);
         };
-        match self.symbols.resolve_imported_symbol(module_id, name) {
-            ImportedSymbolResolution::Resolved { full_name, .. } => Ok(Some(full_name)),
-            ImportedSymbolResolution::Unresolved => Ok(None),
-            ImportedSymbolResolution::Ambiguous => Err(AsmError::new(
+        self.symbols.imported_name(module_id, name).map_err(|_| {
+            AsmError::new(
                 AsmErrorKind::Symbol,
                 "Ambiguous imported module path",
                 Some(name),
-            )),
-        }
+            )
+        })
     }
 
     fn lexical_name_candidates<'s>(&'s self, name: &'s str) -> impl Iterator<Item = String> + 's {
@@ -2069,7 +2070,7 @@ impl<'a> AsmLine<'a> {
         // An imported qualifier remains authoritative even for a forward or
         // missing target. Otherwise a dotted path may be relative to any active
         // scope, including the implicit module created by source preprocessing.
-        let imported = self.resolve_imported_name(name)?;
+        let imported = self.resolve_imported_name(name)?.map(Cow::into_owned);
         let lexical = imported
             .is_none()
             .then(|| self.lexical_name_candidates(name));

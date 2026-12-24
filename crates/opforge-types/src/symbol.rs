@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{btree_map::Entry, BTreeMap, HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -159,6 +159,16 @@ pub enum ImportResult {
     Ok,
     AliasCollision,
     SelectiveCollision,
+}
+
+/// Two imported module paths match the same qualified name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AmbiguousImportPath;
+
+struct ImportedPath<'a> {
+    module_id: &'a str,
+    symbol_name: &'a str,
+    full_name: Cow<'a, str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,7 +482,7 @@ impl SymbolTable {
             .and_then(|entry| entry.module_id.clone())
             .or_else(|| {
                 self.module_symbol_for_full_name(source_full_name)
-                    .map(|(module, _)| module)
+                    .map(|(module, _)| module.to_owned())
             });
         let Some(module_name) = module_name else {
             if let Some(started_at) = started_at {
@@ -530,108 +540,100 @@ impl SymbolTable {
     }
 
     #[must_use]
-    pub fn reachable_units_from_root_references(&self) -> Vec<ReachableUnit> {
+    pub fn reachable_units_from_root_references<'a>(&'a self) -> Vec<ReachableUnit> {
         let reachability_started_at = Instant::now();
         self.reachable_units_compute_count
             .set(self.reachable_units_compute_count.get().saturating_add(1));
         let profile_enabled = rust_symbol_profile_enabled();
         let profiled_started_at = profile_enabled.then(Instant::now);
-        let mut reachable = HashMap::new();
-        let mut seen = HashSet::new();
+        struct Pending<'a> {
+            importing_module: &'a str,
+            module_id: &'a str,
+            symbol_name: &'a str,
+            full_name: &'a str,
+            key: Cow<'a, str>,
+        }
+        let pending = |importing_module: &'a str, full_name: &'a str| {
+            let (module_id, symbol_name) = self.module_symbol_for_full_name(full_name)?;
+            Some(Pending {
+                importing_module,
+                module_id,
+                symbol_name,
+                full_name,
+                key: normalized_ascii_upper_lookup_key(full_name),
+            })
+        };
         let mut queue = Vec::new();
+        let mut add_root = |importing_module, reference| {
+            queue.extend(pending(importing_module, reference));
+        };
         let imported_modules: HashSet<_> = self
             .module_info
             .iter()
-            .flat_map(|module| module.imports.iter())
-            .map(|import| normalized_ascii_upper_lookup_key(&import.module_id).into_owned())
+            .flat_map(|module| &module.imports)
+            .map(|import| normalized_ascii_upper_lookup_key(&import.module_id))
             .collect();
         for (importing_module, reference) in &self.output_root_references {
-            if let Some((module_id, symbol_name)) = self.module_symbol_for_full_name(reference) {
-                queue.push(ReachableUnit {
-                    importing_module: importing_module.clone(),
-                    module_id,
-                    symbol_name,
-                    full_name: reference.clone(),
-                });
-            }
+            add_root(importing_module, reference);
         }
         for module in &self.module_info {
             let imported =
                 imported_modules.contains(normalized_ascii_upper_lookup_key(&module.name).as_ref());
-            // Imported logical sections need an actual reached unit before their
-            // unowned content contributes edges. Nonlogical content is emitted
-            // directly, so its references are roots even in an imported module.
-            let root_references = module
-                .symbol_references
-                .values()
-                .flat_map(|references| references.iter())
-                .filter(|_| !imported)
-                .chain(
-                    module
-                        .unowned_references
+            if !imported {
+                for reference in module.symbol_references.values().flatten() {
+                    add_root(&module.name, reference);
+                }
+            }
+            // Nonlogical sections contribute roots even in an imported module.
+            // Logical sections need an actual reached unit first.
+            for (section, references) in &module.unowned_references {
+                if imported
+                    && module
+                        .logical_sections
                         .iter()
-                        .filter(|(section, _)| {
-                            !imported
-                                || !module
-                                    .logical_sections
-                                    .iter()
-                                    .any(|logical| logical.name.eq_ignore_ascii_case(section))
-                        })
-                        .flat_map(|(_, references)| references.iter()),
-                );
-            for reference in root_references {
-                if let Some((module_id, symbol_name)) = self.module_symbol_for_full_name(reference)
+                        .any(|logical| logical.name.eq_ignore_ascii_case(section))
                 {
-                    queue.push(ReachableUnit {
-                        importing_module: module.name.clone(),
-                        module_id,
-                        symbol_name,
-                        full_name: reference.clone(),
-                    });
+                    continue;
+                }
+                for reference in references {
+                    add_root(&module.name, reference);
                 }
             }
         }
-        queue.sort_by(|left, right| {
-            normalized_ascii_upper_lookup_key(&left.full_name)
-                .cmp(&normalized_ascii_upper_lookup_key(&right.full_name))
-        });
+
+        // Stable ordering decides which importer first reaches an equal key.
+        // The same folded key tracks visits and orders the final result.
+        queue.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut reachable = BTreeMap::new();
         while let Some(unit) = queue.pop() {
-            let key = normalized_ascii_upper_lookup_key(&unit.full_name).into_owned();
-            if !seen.insert(key.clone()) {
+            let Entry::Vacant(slot) = reachable.entry(unit.key) else {
                 continue;
-            }
-            if let Some(info) = self.module_info(&unit.module_id) {
-                if let Some(references) = info.symbol_references.get(&unit.full_name) {
-                    let mut references: Vec<_> = references.iter().cloned().collect();
-                    references
-                        .sort_by_key(|name| normalized_ascii_upper_lookup_key(name).into_owned());
-                    for reference in references.into_iter().rev() {
-                        if let Some((module_id, symbol_name)) =
-                            self.module_symbol_for_full_name(&reference)
-                        {
-                            let importing_module =
-                                if module_id.eq_ignore_ascii_case(&unit.module_id) {
-                                    unit.importing_module.clone()
-                                } else {
-                                    unit.module_id.clone()
-                                };
-                            queue.push(ReachableUnit {
-                                importing_module,
-                                module_id,
-                                symbol_name,
-                                full_name: reference,
-                            });
+            };
+            let references = self
+                .module_info(unit.module_id)
+                .and_then(|info| info.symbol_references.get(unit.full_name));
+            if let Some(references) = references {
+                let start = queue.len();
+                for reference in references {
+                    if let Some(mut next) = pending(unit.importing_module, reference) {
+                        if !next.module_id.eq_ignore_ascii_case(unit.module_id) {
+                            next.importing_module = unit.module_id;
                         }
+                        queue.push(next);
                     }
                 }
+                // Pop the smallest reference first, including the first of equal keys.
+                queue[start..].sort_by(|a, b| a.key.cmp(&b.key));
+                queue[start..].reverse();
             }
-            reachable.insert(key, unit);
+            slot.insert(ReachableUnit {
+                importing_module: unit.importing_module.to_owned(),
+                module_id: unit.module_id.to_owned(),
+                symbol_name: unit.symbol_name.to_owned(),
+                full_name: unit.full_name.to_owned(),
+            });
         }
-        let mut reachable: Vec<_> = reachable.into_values().collect();
-        reachable.sort_by(|left, right| {
-            normalized_ascii_upper_lookup_key(&left.full_name)
-                .cmp(&normalized_ascii_upper_lookup_key(&right.full_name))
-        });
+        let reachable = reachable.into_values().collect();
         self.reachable_units_compute_time
             .set(self.reachable_units_compute_time.get() + reachability_started_at.elapsed());
         if let Some(profiled_started_at) = profiled_started_at {
@@ -642,7 +644,7 @@ impl SymbolTable {
         reachable
     }
 
-    fn module_symbol_for_full_name(&self, full_name: &str) -> Option<(String, String)> {
+    fn module_symbol_for_full_name<'a>(&'a self, full_name: &'a str) -> Option<(&'a str, &'a str)> {
         let profile_enabled = rust_symbol_profile_enabled();
         let started_at = profile_enabled.then(Instant::now);
         let resolved = if let Some(entry) = self.entry(full_name) {
@@ -651,10 +653,7 @@ impl SymbolTable {
                     && entry.name.as_bytes().get(module_id.len()) == Some(&b'.')
                     && entry.name[..module_id.len()].eq_ignore_ascii_case(module_id)
                 {
-                    Some((
-                        module_id.clone(),
-                        entry.name[module_id.len() + 1..].to_string(),
-                    ))
+                    Some((module_id.as_str(), &entry.name[module_id.len() + 1..]))
                 } else {
                     None
                 }
@@ -669,8 +668,9 @@ impl SymbolTable {
                 .iter()
                 .filter_map(|module| {
                     full_name
-                        .strip_prefix(&format!("{}.", module.name))
-                        .map(|symbol| (module.name.clone(), symbol.to_string()))
+                        .strip_prefix(&module.name)
+                        .and_then(|rest| rest.strip_prefix('.'))
+                        .map(|symbol| (module.name.as_str(), symbol))
                 })
                 .max_by_key(|(module, _)| module.len())
         });
@@ -720,7 +720,7 @@ impl SymbolTable {
                             .eq_ignore_ascii_case(name)
                             .then_some((target, item.name.as_str()));
                     }
-                    let entry = self.entry(&format!("{target}.{name}"))?;
+                    let entry = self.entry_for_key(SymbolKey::Scoped(target, name))?;
                     if entry.visibility != SymbolVisibility::Public {
                         return None;
                     }
@@ -738,23 +738,59 @@ impl SymbolTable {
 
     #[must_use]
     pub fn resolve_imported_symbol(&self, module: &str, name: &str) -> ImportedSymbolResolution {
+        match self.imported_path(module, name) {
+            Ok(Some(path)) => ImportedSymbolResolution::Resolved {
+                module_id: path.module_id.to_owned(),
+                symbol_name: path.symbol_name.to_owned(),
+                full_name: path.full_name.into_owned(),
+            },
+            Ok(None) => ImportedSymbolResolution::Unresolved,
+            Err(AmbiguousImportPath) => ImportedSymbolResolution::Ambiguous,
+        }
+    }
+
+    /// Borrow the declaration's spelling where possible. Forward references
+    /// retain the imported qualifier even before the target has a symbol.
+    pub fn imported_name<'a>(
+        &'a self,
+        module: &str,
+        name: &'a str,
+    ) -> Result<Option<Cow<'a, str>>, AmbiguousImportPath> {
+        Ok(self.imported_path(module, name)?.map(|path| path.full_name))
+    }
+
+    fn imported_path<'a>(
+        &'a self,
+        module: &str,
+        name: &'a str,
+    ) -> Result<Option<ImportedPath<'a>>, AmbiguousImportPath> {
         let profile_enabled = rust_symbol_profile_enabled();
         let started_at = profile_enabled.then(Instant::now);
-        let resolved = if let Some((qualifier, rest)) = name.split_once('.') {
-            self.module_info(module)
-                .map_or(ImportedSymbolResolution::Unresolved, |info| {
-                    if let Some(target) = info.import_target(qualifier) {
-                        self.resolved_import_name(target, rest)
-                    } else {
-                        self.resolve_full_import_path(info, name)
-                    }
-                })
+        let target = if let Some((qualifier, rest)) = name.split_once('.') {
+            self.module_info(module).map_or(Ok(None), |info| {
+                if let Some(target) = info.import_target(qualifier) {
+                    Ok(Some((target, rest)))
+                } else {
+                    Self::resolve_full_import_path(info, name)
+                }
+            })
         } else {
-            self.resolve_selective_import(module, name)
-                .map_or(ImportedSymbolResolution::Unresolved, |(target, item)| {
-                    self.resolved_import_name(target, item)
-                })
+            Ok(self.resolve_selective_import(module, name))
         };
+        let resolved = target.map(|target| {
+            target.map(|(module_id, symbol_name)| {
+                let key = SymbolKey::Scoped(module_id, symbol_name);
+                let full_name = match self.entry_for_key(key) {
+                    Some(entry) => Cow::Borrowed(entry.name.as_str()),
+                    None => Cow::Owned(key.spelling()),
+                };
+                ImportedPath {
+                    module_id,
+                    symbol_name,
+                    full_name,
+                }
+            })
+        });
         if let Some(started_at) = started_at {
             self.rust_profile
                 .resolve_imported_symbol
@@ -763,7 +799,10 @@ impl SymbolTable {
         resolved
     }
 
-    fn resolve_full_import_path(&self, info: &ModuleInfo, name: &str) -> ImportedSymbolResolution {
+    fn resolve_full_import_path<'a>(
+        info: &'a ModuleInfo,
+        name: &'a str,
+    ) -> Result<Option<(&'a str, &'a str)>, AmbiguousImportPath> {
         // With no matching qualifier, two imported module prefixes are ambiguous
         // even if just one of the resulting symbols is defined so far.
         let mut matches = info.imports.iter().filter_map(|import| {
@@ -772,26 +811,11 @@ impl SymbolTable {
             let item = rest.strip_prefix('.')?;
             (prefix.eq_ignore_ascii_case(module) && !item.is_empty()).then_some((module, item))
         });
-        let Some((module, item)) = matches.next() else {
-            return ImportedSymbolResolution::Unresolved;
-        };
+        let first = matches.next();
         if matches.next().is_some() {
-            return ImportedSymbolResolution::Ambiguous;
+            return Err(AmbiguousImportPath);
         }
-        self.resolved_import_name(module, item)
-    }
-
-    fn resolved_import_name(&self, module_id: &str, symbol_name: &str) -> ImportedSymbolResolution {
-        let full_name = format!("{module_id}.{symbol_name}");
-        let full_name = self
-            .entry(&full_name)
-            .map(|entry| entry.name.clone())
-            .unwrap_or(full_name);
-        ImportedSymbolResolution::Resolved {
-            module_id: module_id.to_string(),
-            symbol_name: symbol_name.to_string(),
-            full_name,
-        }
+        Ok(first)
     }
 
     #[must_use]
@@ -1472,6 +1496,66 @@ mod tests {
     }
 
     #[test]
+    fn reachable_units_preserve_root_order_casing_and_longest_module_prefix() {
+        let mut table = SymbolTable::new();
+        for module in ["one", "two", "lib", "lib.part", "other"] {
+            assert_eq!(table.register_module(module), SymbolTableResult::Ok);
+        }
+        let span = SourceSpan {
+            line: 1,
+            col_start: 1,
+            col_end: 1,
+        };
+        for module in ["lib.part", "other"] {
+            assert_eq!(
+                table.add_import(
+                    "two",
+                    ModuleImport {
+                        module_id: module.to_owned(),
+                        alias: None,
+                        qualifier: None,
+                        items: Vec::new(),
+                        selected_roots: Vec::new(),
+                        params: Vec::new(),
+                        section_maps: Vec::new(),
+                        span,
+                    }
+                ),
+                ImportResult::Ok
+            );
+        }
+        // Root ordering is stable and the last of two equal keys is popped first.
+        table.record_unowned_reference("one", "text", "lib.part.Start");
+        table.record_unowned_reference("two", "text", "lib.part.sTART");
+        table.record_symbol_reference("lib.part.sTART", "lib.part.child");
+        table.record_symbol_reference("lib.part.child", "lib.part.sTART");
+        table.record_symbol_reference("lib.part.child", "other.é");
+        table.record_symbol_reference("lib.part.child", "other.É");
+        table.record_output_root_reference("one", "library.unknown");
+        let units = table.reachable_units_from_root_references();
+        let names = units
+            .iter()
+            .map(|u| {
+                (
+                    u.importing_module.as_str(),
+                    u.module_id.as_str(),
+                    u.symbol_name.as_str(),
+                    u.full_name.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                ("two", "lib.part", "child", "lib.part.child"),
+                ("two", "lib.part", "sTART", "lib.part.sTART"),
+                ("lib.part", "other", "É", "other.É"),
+                ("lib.part", "other", "é", "other.é"),
+            ]
+        );
+    }
+
+    #[test]
     fn reachable_units_exclude_unreferenced_public_exports() {
         let mut table = SymbolTable::new();
         assert_eq!(table.register_module("main"), SymbolTableResult::Ok);
@@ -1605,6 +1689,29 @@ mod tests {
                 full_name: "opasm.amigaos.engine.sessionPass".to_string(),
             }
         );
+        assert!(matches!(
+            table.imported_name("alpha", "M.SUM"),
+            Ok(Some(std::borrow::Cow::Borrowed("math.sum")))
+        ));
+        assert_eq!(table.imported_name("alpha", "unknown"), Ok(None));
+        for (reference, spelling, qualified) in [
+            ("M.SuM", "SuM", "math.sum"),
+            ("M.Missing", "Missing", "math.Missing"),
+            ("total", "sum", "math.sum"),
+        ] {
+            assert_eq!(
+                table.imported_name("alpha", reference).unwrap().as_deref(),
+                Some(qualified)
+            );
+            assert_eq!(
+                table.resolve_imported_symbol("ALPHA", reference),
+                ImportedSymbolResolution::Resolved {
+                    module_id: "math".into(),
+                    symbol_name: spelling.into(),
+                    full_name: qualified.into(),
+                }
+            );
+        }
         assert_eq!(
             table.resolve_imported_symbol("alpha", "m.sum"),
             ImportedSymbolResolution::Resolved {
@@ -1670,6 +1777,10 @@ mod tests {
             ImportResult::Ok
         );
 
+        assert_eq!(
+            table.imported_name("alpha", "pkg.core.util.entry"),
+            Err(super::AmbiguousImportPath)
+        );
         assert_eq!(
             table.resolve_imported_symbol("alpha", "pkg.core.util.entry"),
             ImportedSymbolResolution::Ambiguous

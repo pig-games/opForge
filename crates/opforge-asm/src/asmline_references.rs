@@ -51,11 +51,11 @@ impl PendingReferences {
                 .find_map(|key| symbols.entry_for_key(key).map(|entry| entry.name.clone()))
                 .or_else(|| {
                     let module = self.module.as_deref()?;
-                    match symbols.resolve_imported_symbol(module, &reference.name) {
-                        ImportedSymbolResolution::Resolved { full_name, .. } => Some(full_name),
-                        ImportedSymbolResolution::Unresolved
-                        | ImportedSymbolResolution::Ambiguous => None,
-                    }
+                    symbols
+                        .imported_name(module, &reference.name)
+                        .ok()
+                        .flatten()
+                        .map(Cow::into_owned)
                 });
             if let Some(target) = target {
                 record_target(
@@ -218,7 +218,7 @@ impl AsmLine<'_> {
         loop {
             if prefix.contains('.') {
                 match self.resolve_imported_name(prefix) {
-                    Ok(Some(target)) => searches.push(OwnerSearch::Imported(target)),
+                    Ok(Some(target)) => searches.push(OwnerSearch::Imported(target.into_owned())),
                     Ok(None) => searches.push(OwnerSearch::Lexical(prefix.len())),
                     Err(_) => {} // An ambiguous prefix offered no candidates.
                 }

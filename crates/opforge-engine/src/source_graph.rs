@@ -25,7 +25,7 @@ use types::source_map::{SourceMap, SourceOrigin};
 use types::symbol::SymbolTable;
 use types::symbol::SymbolVisibility;
 
-use crate::{FsSourceProvider, SourceProvider};
+use crate::{module_id_from_path, FsSourceProvider, SourceProvider};
 
 #[derive(Debug, Clone)]
 struct ModuleFileInfo {
@@ -49,10 +49,33 @@ struct ModuleSource {
     use_directives: Vec<UseDirectiveSpec>,
 }
 
-#[derive(Clone)]
-pub(crate) struct PreparedRootSource {
-    pub(crate) lines: Vec<String>,
-    pub(crate) origins: Vec<SourceOrigin>,
+// These declarations belong to the prepared text. Root selection, indexing
+// and each discovery attempt must see the same conditional module boundaries.
+pub(crate) struct PreparedRootSource<'a> {
+    lines: &'a [String],
+    origins: &'a [SourceOrigin],
+    modules: Vec<(String, usize)>,
+}
+
+impl<'a> PreparedRootSource<'a> {
+    pub(crate) fn new(lines: &'a [String], origins: &'a [SourceOrigin]) -> Self {
+        Self {
+            lines,
+            origins,
+            modules: scan_module_starts_from_processing(lines),
+        }
+    }
+
+    pub(crate) fn module_id(&self, path: &Path) -> Result<String, AsmRunError> {
+        let implicit = module_id_from_path(path)?;
+        Ok(self
+            .modules
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&implicit))
+            .or_else(|| self.modules.first())
+            .map(|(name, _)| name.clone())
+            .unwrap_or(implicit))
+    }
 }
 
 struct ModuleLoadContext<'a> {
@@ -89,10 +112,6 @@ fn module_search_root(root_path: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     }
-}
-
-fn module_id_from_path(path: &Path) -> Result<String, AsmRunError> {
-    crate::root_module_id_from_lines(path, &[])
 }
 
 fn expand_with_processor(
@@ -806,13 +825,6 @@ fn visit_module_uses(
     Ok(())
 }
 
-pub(crate) fn scan_module_ids_from_processing(lines: &[String]) -> Vec<String> {
-    scan_module_starts_from_processing(lines)
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect()
-}
-
 fn scan_module_starts_from_processing(lines: &[String]) -> Vec<(String, usize)> {
     let mut modules = Vec::new();
     let mut stack = Vec::new();
@@ -941,7 +953,7 @@ fn collect_source_files(
 fn build_module_index(
     roots: &[PathBuf],
     entry_path: &Path,
-    entry_lines: &[String],
+    entry_modules: &[(String, usize)],
     source_provider: &dyn SourceProvider,
 ) -> Result<ModuleIndex, AsmRunError> {
     let mut index = ModuleIndex::default();
@@ -955,8 +967,9 @@ fn build_module_index(
         })?;
 
         for path in files {
-            let lines = if path == entry_path {
-                entry_lines.to_vec()
+            let discovered;
+            let explicit_modules = if path == entry_path {
+                entry_modules
             } else {
                 let contents = source_provider.read_string(&path).map_err(|err| {
                     AsmRunError::new(
@@ -965,9 +978,10 @@ fn build_module_index(
                         vec![err.to_string()],
                     )
                 })?;
-                contents.lines().map(str::to_owned).collect()
+                let lines: Vec<_> = contents.lines().map(str::to_owned).collect();
+                discovered = scan_module_starts_from_processing(&lines);
+                &discovered
             };
-            let explicit_modules = scan_module_ids_from_processing(&lines);
             if explicit_modules.is_empty() {
                 let implicit_id = module_id_from_path(&path)?;
                 let canonical = canonical_module_id(&implicit_id);
@@ -982,8 +996,8 @@ fn build_module_index(
                     });
                 continue;
             }
-            for module_id in explicit_modules {
-                let canonical = canonical_module_id(&module_id);
+            for (module_id, _) in explicit_modules {
+                let canonical = canonical_module_id(module_id);
                 index
                     .modules
                     .entry(canonical)
@@ -1109,9 +1123,9 @@ fn load_module_recursive(
             ctx.dependency_files.insert(path);
         }
         let module_lines = if info.has_explicit_modules {
-            let matching_declarations = scan_module_ids_from_processing(&source_lines)
+            let matching_declarations = scan_module_starts_from_processing(&source_lines)
                 .into_iter()
-                .filter(|name| name.eq_ignore_ascii_case(module_id))
+                .filter(|(name, _)| name.eq_ignore_ascii_case(module_id))
                 .count();
             if matching_declarations > 1 {
                 return Err(module_import_error(
@@ -1253,10 +1267,7 @@ pub fn load_module_graph_with_provider(
 ) -> Result<ModuleGraphResult, AsmRunError> {
     load_module_graph_contextual(
         root_path,
-        PreparedRootSource {
-            lines: root_lines,
-            origins: Vec::new(),
-        },
+        &PreparedRootSource::new(&root_lines, &[]),
         ModuleSourceOptions {
             defines,
             include_roots,
@@ -1281,7 +1292,7 @@ pub(crate) struct ModuleSourceOptions<'a> {
 
 pub(crate) fn load_module_graph_contextual(
     root_path: &Path,
-    root_source: PreparedRootSource,
+    root_source: &PreparedRootSource<'_>,
     options: ModuleSourceOptions<'_>,
     acquired: &asm::engine::AcquiredModuleGraph,
     defer_missing: bool,
@@ -1294,11 +1305,11 @@ pub(crate) fn load_module_graph_contextual(
         syntax,
         source_provider,
     } = options;
-    let PreparedRootSource {
-        lines: root_lines,
-        origins: root_origins,
-    } = root_source;
-    let fallback = |index: usize| {
+    let root_lines = root_source.lines;
+    let origin_at = |index: usize| {
+        if let Some(origin) = root_source.origins.get(index) {
+            return origin.clone();
+        }
         let mut origin = SourceOrigin::new(Some(stable_path_string(root_path)), index as u32 + 1);
         origin.binary_context = Some(types::binary_resource::BinaryResourceContext {
             base_dir: module_search_root(root_path),
@@ -1308,14 +1319,6 @@ pub(crate) fn load_module_graph_contextual(
         });
         origin
     };
-    let root_origins: Vec<_> = (0..root_lines.len())
-        .map(|index| {
-            root_origins
-                .get(index)
-                .cloned()
-                .unwrap_or_else(|| fallback(index))
-        })
-        .collect();
     let root_dir = module_search_root(root_path);
     let mut search_roots = Vec::with_capacity(module_roots.len() + 1);
     search_roots.push(root_dir);
@@ -1324,17 +1327,20 @@ pub(crate) fn load_module_graph_contextual(
             search_roots.push(root.clone());
         }
     }
-    let index = build_module_index(&search_roots, root_path, &root_lines, source_provider)?;
+    let index = build_module_index(
+        &search_roots,
+        root_path,
+        &root_source.modules,
+        source_provider,
+    )?;
 
     // Entry modules are graph nodes, not already-loaded dependencies. Keep the
     // caller's prepared lines: rereading the file loses preprocessing results.
-    let explicit_modules = scan_module_starts_from_processing(&root_lines);
     let mut entry_modules = HashMap::new();
     let mut entry_order = Vec::new();
-    let mut prefix = Vec::new();
-    let mut suffix = Vec::new();
-    let mut suffix_line = 1;
-    if explicit_modules.is_empty() {
+    let mut prefix = 0..0;
+    let mut suffix = 0..0;
+    if root_source.modules.is_empty() {
         let id = module_id_from_path(root_path)?;
         entry_order.push(id.clone());
         entry_modules.insert(
@@ -1342,42 +1348,43 @@ pub(crate) fn load_module_graph_contextual(
             ModuleSource {
                 module_id: id.clone(),
                 path: root_path.to_path_buf(),
-                lines: root_lines.clone(),
-                origins: root_origins.clone(),
+                lines: root_lines.to_vec(),
+                origins: (0..root_lines.len()).map(origin_at).collect(),
                 first_line: 1,
                 use_directives: Vec::new(),
             },
         );
     } else {
         let mut cursor = 0;
-        for (id, start) in explicit_modules {
-            let lines = extract_module_block(&root_lines[start..], &id).ok_or_else(|| {
+        for (id, start) in &root_source.modules {
+            let start = *start;
+            let lines = extract_module_block(&root_lines[start..], id).ok_or_else(|| {
                 AsmRunError::new(
-                    AsmError::new(AsmErrorKind::Directive, "Entry module not found", Some(&id)),
+                    AsmError::new(AsmErrorKind::Directive, "Entry module not found", Some(id)),
                     vec![],
-                    root_lines.clone(),
+                    root_lines.to_vec(),
                 )
             })?;
             let end = start + lines.len();
             if cursor == 0 {
-                prefix.extend_from_slice(&root_lines[..start]);
+                prefix = 0..start;
             }
             let block_start = if cursor == 0 { start } else { cursor };
-            let canonical = canonical_module_id(&id);
+            let canonical = canonical_module_id(id);
             if entry_modules.contains_key(&canonical) {
                 return Err(AsmRunError::new(
-                    AsmError::new(AsmErrorKind::Directive, "Duplicate entry module", Some(&id)),
+                    AsmError::new(AsmErrorKind::Directive, "Duplicate entry module", Some(id)),
                     vec![],
-                    root_lines,
+                    root_lines.to_vec(),
                 ));
             }
             entry_order.push(id.clone());
             entry_modules.insert(
                 canonical,
                 ModuleSource {
-                    module_id: id,
+                    module_id: id.clone(),
                     path: root_path.to_path_buf(),
-                    origins: root_origins[block_start..end].to_vec(),
+                    origins: (block_start..end).map(origin_at).collect(),
                     lines: root_lines[block_start..end].to_vec(),
                     first_line: block_start as u32 + 1,
                     use_directives: Vec::new(),
@@ -1385,8 +1392,7 @@ pub(crate) fn load_module_graph_contextual(
             );
             cursor = end;
         }
-        suffix.extend_from_slice(&root_lines[cursor..]);
-        suffix_line = cursor as u32 + 1;
+        suffix = cursor..root_lines.len();
     }
 
     let mut siblings: HashMap<String, Vec<ModuleUseRef>> = HashMap::new();
@@ -1518,7 +1524,7 @@ pub(crate) fn load_module_graph_contextual(
             },
             params: HashMap::new(),
         };
-        load_module_recursive(&import, &mut ctx, root_path, &root_lines)?;
+        load_module_recursive(&import, &mut ctx, root_path, root_lines)?;
     }
 
     let mut module_exports: HashMap<String, AsmMacroExports> = HashMap::new();
@@ -1600,20 +1606,15 @@ pub(crate) fn load_module_graph_contextual(
             .sum::<usize>();
     let mut combined = Vec::with_capacity(capacity);
     let mut origins = Vec::with_capacity(capacity);
-    for (idx, line) in prefix.into_iter().enumerate() {
-        combined.push(line);
-        origins.push(
-            root_origins
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| fallback(idx)),
-        );
+    for idx in prefix {
+        combined.push(root_lines[idx].clone());
+        origins.push(origin_at(idx));
     }
     for (module_id, source) in order {
         let file_name = stable_path_string(&source.path);
         // Give file-derived modules ordinary scope in the combined stream;
         // actual source lines keep their original physical origins.
-        let implicit = scan_module_ids_from_processing(&source.lines).is_empty();
+        let implicit = scan_module_starts_from_processing(&source.lines).is_empty();
         if implicit {
             combined.push(format!(".module {module_id}"));
             origins.push(SourceOrigin::generated(
@@ -1637,14 +1638,9 @@ pub(crate) fn load_module_graph_contextual(
             ));
         }
     }
-    for (idx, line) in suffix.into_iter().enumerate() {
-        combined.push(line);
-        origins.push(
-            root_origins
-                .get(suffix_line as usize - 1 + idx)
-                .cloned()
-                .unwrap_or_else(|| fallback(suffix_line as usize - 1 + idx)),
-        );
+    for idx in suffix {
+        combined.push(root_lines[idx].clone());
+        origins.push(origin_at(idx));
     }
 
     let module_macro_names: HashMap<String, HashMap<String, SymbolVisibility>> = module_exports

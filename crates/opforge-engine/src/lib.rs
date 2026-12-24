@@ -305,18 +305,7 @@ pub fn root_module_id_from_lines(
     root_path: &Path,
     root_lines: &[String],
 ) -> Result<String, AsmRunError> {
-    let explicit = source_graph::scan_module_ids_from_processing(root_lines);
-    if explicit.is_empty() {
-        return module_id_from_path(root_path);
-    }
-    let implicit = module_id_from_path(root_path)?;
-    if let Some(matched) = explicit
-        .iter()
-        .find(|module_id| module_id.eq_ignore_ascii_case(&implicit))
-    {
-        return Ok(matched.clone());
-    }
-    Ok(explicit[0].clone())
+    source_graph::PreparedRootSource::new(root_lines, &[]).module_id(root_path)
 }
 
 /// Expand textual includes and preprocessing directives.
@@ -1425,12 +1414,9 @@ fn prepare_session(
         PhaseBucket::PrepareSourceModuleLoading,
         source_load_started_at.elapsed(),
     );
-    let root_module_id = root_module_id_from_lines(request.root_path, &root_lines)?;
+    let root_source = source_graph::PreparedRootSource::new(&root_lines, &root_origins);
+    let root_module_id = root_source.module_id(request.root_path)?;
     let module_graph_started_at = Instant::now();
-    let root_source = source_graph::PreparedRootSource {
-        lines: root_lines,
-        origins: root_origins,
-    };
     let mut session = AssemblerSessionConfig::resolve(
         request.registry,
         request.cpu_override,
@@ -1441,13 +1427,13 @@ fn prepare_session(
         AsmRunError::new(
             AsmError::new(AsmErrorKind::Cli, &err.to_string(), None),
             Vec::new(),
-            root_source.lines.clone(),
+            root_lines.clone(),
         )
     })?;
     let load_graph = |acquired: &asm::engine::AcquiredModuleGraph| {
         source_graph::load_module_graph_contextual(
             request.root_path,
-            root_source.clone(),
+            &root_source,
             source_graph::ModuleSourceOptions {
                 defines: request.defines,
                 include_roots: request.include_roots,

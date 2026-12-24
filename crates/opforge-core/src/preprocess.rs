@@ -741,6 +741,17 @@ impl Preprocessor {
         &self.lines
     }
 
+    /// Hand off the expanded lines together with their physical origins.
+    /// The consumer can retain these vectors through multiple layout passes.
+    #[must_use]
+    pub fn into_lines_with_origins(
+        mut self,
+    ) -> (Vec<String>, Vec<types::source_map::SourceOrigin>) {
+        self.lines.shrink_to_fit();
+        self.origins.shrink_to_fit();
+        (self.lines, self.origins)
+    }
+
     pub fn seen_files(&self) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = self.seen_files.iter().cloned().collect();
         files.sort();
@@ -1431,6 +1442,8 @@ mod tests {
             pp.origins()[0].binary_context.as_ref().unwrap().base_dir,
             dir
         );
+        let expected = (pp.lines().to_vec(), pp.origins().to_vec());
+        assert_eq!(pp.into_lines_with_origins(), expected);
     }
 
     #[test]

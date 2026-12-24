@@ -416,7 +416,9 @@ pub(crate) fn expand_source_file_with_context(
         }
         return Err(AsmRunError::new(err_msg, diagnostics, source_lines));
     }
-    Ok((pp.lines().to_vec(), pp.seen_files(), pp.origins().to_vec()))
+    let files = pp.seen_files();
+    let (lines, origins) = pp.into_lines_with_origins();
+    Ok((lines, files, origins))
 }
 
 pub fn build_default_asm_registry() -> AsmRegistry {

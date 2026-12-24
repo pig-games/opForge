@@ -580,8 +580,7 @@ impl AsmLine<'_> {
                 SourceAcquisitionError::Diagnostic(Box::new(diagnostic))
             })?;
         self.begin_source_execution();
-        let lines = pp.lines().to_vec();
-        let origins = pp.origins().to_vec();
+        let (lines, origins) = pp.into_lines_with_origins();
         let key = (
             line,
             format!("include:{}\n{}", path.display(), lines.join("\n")),

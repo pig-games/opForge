@@ -18,6 +18,7 @@ use super::{
     FamilyExprResolver, HierarchyExecutionModel, ResolvedHierarchy, RuntimeBridgeError,
     SelectorOperandForce, SourceInstructionCandidates,
 };
+use crate::vm_opcore::AssemblerScalar;
 
 #[derive(Debug)]
 pub(super) struct Intel8080ExprResolver;
@@ -145,6 +146,8 @@ pub(super) struct SelectorExprContext<'a> {
     pub(super) resolved: &'a ResolvedHierarchy,
     pub(super) assembler_ctx: &'a dyn AssemblerContext,
     pub(super) use_portable_eval: bool,
+    primary: Option<&'a Expr>,
+    compiled: std::cell::OnceCell<Result<AssemblerScalar<'a>, String>>,
 }
 
 impl<'a> SelectorExprContext<'a> {
@@ -161,6 +164,7 @@ impl<'a> SelectorExprContext<'a> {
         model: &'a HierarchyExecutionModel,
         resolved: &'a ResolvedHierarchy,
         assembler_ctx: &'a dyn AssemblerContext,
+        primary: Option<&'a Expr>,
     ) -> Self {
         let use_portable_eval =
             crate::rollout::package_runtime_default_enabled_for_family(resolved.family_id.as_str())
@@ -170,32 +174,53 @@ impl<'a> SelectorExprContext<'a> {
             resolved,
             assembler_ctx,
             use_portable_eval,
+            primary,
+            compiled: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn run_scalar<T>(
+        &self,
+        expr: &Expr,
+        run: impl FnOnce(&AssemblerScalar<'a>, &dyn AssemblerContext) -> Result<T, String>,
+        fallback: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let compile = || {
+            AssemblerScalar::compile(
+                self.model,
+                &self.resolved.cpu_id,
+                Some(&self.resolved.dialect_id),
+                expr,
+            )
+        };
+        // Only the exact immutable first operand is shared across candidates.
+        // Subexpressions and temporary projections keep their own programs.
+        let result = if self.primary.is_some_and(|root| std::ptr::eq(root, expr)) {
+            self.compiled
+                .get_or_init(compile)
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|program| run(program, self.assembler_ctx))
+        } else {
+            compile().and_then(|program| run(&program, self.assembler_ctx))
+        };
+        match result {
+            Err(message)
+                if expr_uses_current_address(expr)
+                    || Self::allows_host_eval_compat_fallback(&message) =>
+            {
+                fallback()
+            }
+            other => other,
         }
     }
 
     pub(super) fn eval_expr(&self, expr: &Expr) -> Result<i64, String> {
+        let host_eval = || self.assembler_ctx.eval_expr(expr);
         if !self.use_portable_eval {
-            return self.assembler_ctx.eval_expr(expr);
+            return host_eval();
         }
-        match crate::vm_opcore::evaluate_expression_for_assembler(
-            self.model,
-            self.resolved.cpu_id.as_str(),
-            Some(self.resolved.dialect_id.as_str()),
-            expr,
-            self.assembler_ctx,
-        ) {
-            Ok(value) => Ok(value),
-            Err(err) => {
-                let message = err.to_string();
-                if expr_uses_current_address(expr) {
-                    return self.assembler_ctx.eval_expr(expr);
-                }
-                if Self::allows_host_eval_compat_fallback(message.as_str()) {
-                    return self.assembler_ctx.eval_expr(expr);
-                }
-                Err(message)
-            }
-        }
+        self.run_scalar(expr, AssemblerScalar::evaluate, host_eval)
     }
 
     pub(super) fn has_unstable_symbols(&self, expr: &Expr) -> Result<bool, String> {
@@ -274,25 +299,9 @@ impl<'a> SelectorExprContext<'a> {
     }
 
     fn portable_scalar_expr_has_unstable_symbols(&self, expr: &Expr) -> Result<bool, String> {
-        match crate::vm_opcore::expression_has_unstable_symbols_for_assembler(
-            self.model,
-            self.resolved.cpu_id.as_str(),
-            Some(self.resolved.dialect_id.as_str()),
-            expr,
-            self.assembler_ctx,
-        ) {
-            Ok(value) => Ok(value),
-            Err(err) => {
-                let message = err.to_string();
-                if expr_uses_current_address(expr) {
-                    return Ok(expr_has_unstable_symbols(expr, self.assembler_ctx));
-                }
-                if Self::allows_host_eval_compat_fallback(message.as_str()) {
-                    return Ok(expr_has_unstable_symbols(expr, self.assembler_ctx));
-                }
-                Err(message)
-            }
-        }
+        self.run_scalar(expr, AssemblerScalar::has_unstable_symbols, || {
+            Ok(expr_has_unstable_symbols(expr, self.assembler_ctx))
+        })
     }
 }
 
@@ -428,7 +437,7 @@ impl HierarchyExecutionModel {
         input: SelectorInput<'_>,
         ctx: &dyn AssemblerContext,
     ) -> Result<Option<Vec<VmEncodeCandidate>>, RuntimeBridgeError> {
-        let expr_ctx = SelectorExprContext::new(self, resolved, ctx);
+        let expr_ctx = SelectorExprContext::new(self, resolved, ctx, input.expr0);
         if input.shape_key.is_empty() {
             return Ok(None);
         }
@@ -618,7 +627,7 @@ impl HierarchyExecutionModel {
         ) else {
             return Ok(None);
         };
-        let expr_ctx = SelectorExprContext::new(self, resolved, ctx);
+        let expr_ctx = SelectorExprContext::new(self, resolved, ctx, input.expr0);
         let canonical_mnemonic = mnemonic.to_ascii_lowercase();
         let mut selectors_scanned = 0;
         for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {

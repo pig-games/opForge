@@ -928,6 +928,48 @@ fn compile_expression_program_for_direct_stage(
         .map_err(|err| err.to_string())
 }
 
+/// Immutable bytecode and limits. Evaluation and stability still consult
+/// the live assembler context each time the program runs.
+pub(crate) struct AssemblerScalar<'a> {
+    model: &'a HierarchyExecutionModel,
+    program: PortableExprProgram,
+    budgets: PortableExprBudgets,
+}
+
+impl<'a> AssemblerScalar<'a> {
+    pub(crate) fn compile(
+        model: &'a HierarchyExecutionModel,
+        cpu_id: &str,
+        dialect_override: Option<&str>,
+        expr: &Expr,
+    ) -> Result<Self, String> {
+        let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
+        let program = compile_expression_program_for_direct_stage(expr, version)?;
+        Ok(Self {
+            model,
+            program,
+            budgets,
+        })
+    }
+
+    pub(crate) fn evaluate(&self, ctx: &dyn AssemblerContext) -> Result<i64, String> {
+        self.model
+            .evaluate_portable_expression_program_for_assembler(&self.program, self.budgets, ctx)
+            .map(|evaluation| evaluation.value)
+            .map_err(|err| err.to_string())
+    }
+
+    pub(crate) fn has_unstable_symbols(&self, ctx: &dyn AssemblerContext) -> Result<bool, String> {
+        self.model
+            .portable_expression_has_unstable_symbols_for_assembler(
+                &self.program,
+                self.budgets,
+                ctx,
+            )
+            .map_err(|err| err.to_string())
+    }
+}
+
 /// Runnable `.opcore` VM stage: evaluate an expression for assembler use
 /// through the VM-backed portable expression runtime and resolved budgets.
 pub fn evaluate_expression_for_assembler(
@@ -937,12 +979,7 @@ pub fn evaluate_expression_for_assembler(
     expr: &Expr,
     ctx: &dyn AssemblerContext,
 ) -> Result<i64, String> {
-    let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
-    let program = compile_expression_program_for_direct_stage(expr, version)?;
-    model
-        .evaluate_portable_expression_program_for_assembler(&program, budgets, ctx)
-        .map(|evaluation| evaluation.value)
-        .map_err(|err| err.to_string())
+    AssemblerScalar::compile(model, cpu_id, dialect_override, expr)?.evaluate(ctx)
 }
 
 /// Evaluate an assembler value without discarding members or address provenance.
@@ -1087,11 +1124,7 @@ pub fn expression_has_unstable_symbols_for_assembler(
     expr: &Expr,
     ctx: &dyn AssemblerContext,
 ) -> Result<bool, String> {
-    let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
-    let program = compile_expression_program_for_direct_stage(expr, version)?;
-    model
-        .portable_expression_has_unstable_symbols_for_assembler(&program, budgets, ctx)
-        .map_err(|err| err.to_string())
+    AssemblerScalar::compile(model, cpu_id, dialect_override, expr)?.has_unstable_symbols(ctx)
 }
 
 /// Runnable `.opcore` VM stage: parse a core-language module/import line

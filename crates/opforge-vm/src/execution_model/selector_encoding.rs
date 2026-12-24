@@ -3230,16 +3230,27 @@ mod member_target_tests {
     use registry::family::AssemblerContext;
     use types::symbol::SymbolTable;
 
-    struct Context(SymbolTable);
+    #[derive(Default)]
+    struct Context {
+        symbols: SymbolTable,
+        value: std::cell::Cell<Option<i64>>,
+    }
     impl AssemblerContext for Context {
         fn eval_expr(&self, _: &Expr) -> Result<i64, String> {
             Err("not a scalar operand".into())
         }
         fn symbols(&self) -> &SymbolTable {
-            &self.0
+            &self.symbols
         }
-        fn has_symbol(&self, _: &str) -> bool {
-            false
+        fn has_symbol(&self, name: &str) -> bool {
+            self.scalar_value_symbol(name).is_some()
+        }
+        fn scalar_value_symbol(&self, name: &str) -> Option<i64> {
+            if name == "live" {
+                self.value.get()
+            } else {
+                None
+            }
         }
         fn symbol_is_finalized(&self, _: &str) -> Option<bool> {
             None
@@ -3267,13 +3278,9 @@ mod member_target_tests {
             });
         let model = super::super::HierarchyExecutionModel::from_chunks(chunks).unwrap();
         let resolved = model.resolve_pipeline("m6502", None).unwrap();
-        let context = Context(SymbolTable::new());
-        let expr_ctx = SelectorExprContext {
-            model: &model,
-            resolved: &resolved,
-            assembler_ctx: &context,
-            use_portable_eval: false,
-        };
+        let context = Context::default();
+        let mut expr_ctx = SelectorExprContext::new(&model, &resolved, &context, None);
+        expr_ctx.use_portable_eval = false;
         let span = Span::default();
         let reg = || Expr::Identifier("g0".into(), span);
         let indirect = |expr| Expr::Indirect(Box::new(expr), span);
@@ -3333,18 +3340,40 @@ mod member_target_tests {
     }
 
     #[test]
+    fn selector_scalar_reads_live_values_and_stability_on_every_request() {
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let model = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let resolved = model.resolve_pipeline("m6502", None).unwrap();
+        let context = Context::default();
+        let primary = Expr::Identifier("live".into(), Span::default());
+        let other = Expr::Number("42".into(), Span::default());
+        let mut selector = SelectorExprContext::new(&model, &resolved, &context, Some(&primary));
+        selector.use_portable_eval = true;
+        assert!(selector.has_unstable_symbols(&primary).unwrap());
+        for value in [7, 11] {
+            context.value.set(Some(value));
+            assert_eq!(selector.eval_expr(&other), Ok(42));
+            assert_eq!(selector.eval_expr(&primary), Ok(value));
+            assert!(!selector.has_unstable_symbols(&primary).unwrap());
+        }
+        context.value.set(None);
+        assert!(selector.has_unstable_symbols(&primary).unwrap());
+        assert_eq!(
+            selector.eval_expr(&primary).unwrap_err(),
+            "not a scalar operand"
+        );
+    }
+
+    #[test]
     fn scalar_deferral_keeps_structured_operands_on_normal_validation_path() {
         let mut registry = registry::registry::ModuleRegistry::new();
         families::register_mos6502_family_stack(&mut registry);
         let model = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
         let resolved = model.resolve_pipeline("m6502", None).unwrap();
-        let context = Context(SymbolTable::new());
-        let expr_ctx = SelectorExprContext {
-            model: &model,
-            resolved: &resolved,
-            assembler_ctx: &context,
-            use_portable_eval: false,
-        };
+        let context = Context::default();
+        let mut expr_ctx = SelectorExprContext::new(&model, &resolved, &context, None);
+        expr_ctx.use_portable_eval = false;
         let span = Span::default();
         let unknown = Expr::Identifier("missing".into(), span);
         assert_eq!(scalar_encoding_input(&unknown, &expr_ctx).unwrap(), 0);

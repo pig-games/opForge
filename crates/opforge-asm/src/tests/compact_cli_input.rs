@@ -291,6 +291,7 @@ fn rust_oracle(base: &Path, case: &InputCase) -> Vec<u8> {
     });
     let mut argv = vec![
         "opForge".to_string(),
+        "--no-env".into(),
         dir.join(case.entry).to_string_lossy().into_owned(),
         "--cpu".into(),
         "68020".into(),
@@ -394,6 +395,7 @@ fn compact_cli_defines() {
             let rust_oracle = |defines: &[&str]| {
                 let mut argv = vec![
                     "opforge",
+                    "--no-env",
                     input.to_str().unwrap(),
                     "--cpu",
                     cpu,
@@ -410,7 +412,7 @@ fn compact_cli_defines() {
             };
             let oracle = rust_oracle(defs);
             assert_eq!(oracle, expected, "{name}");
-            let prefix = format!("--cpu {cpu} Work:entry.asm -P Work:cpu-support");
+            let prefix = format!("--no-env --cpu {cpu} Work:entry.asm -P Work:cpu-support");
             let mut command = format!("{prefix} --bin Work:output.bin {flags}");
             let mut artifacts = vec![OpforgeNativeCliExpectedArtifact {
                 relative_path: "Work/output.bin",
@@ -518,6 +520,7 @@ pub(crate) fn assemble_cli_with_defines(
 ) -> Vec<u8> {
     let mut argv = vec![
         "opForge".to_string(),
+        "--no-env".into(),
         build.cli_source_path.to_string_lossy().into_owned(),
     ];
     argv.extend([
@@ -661,7 +664,7 @@ fn compact_cli_input_defaults_and_argument_integration() {
         run(
             case.name,
             case.tree[0].1,
-            case.command,
+            &format!("--no-env {}", case.command),
             &files,
             OpforgeNativeCliProof::ExactArtifact {
                 relative_path: case.expected_path,

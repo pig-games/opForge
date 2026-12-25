@@ -147,7 +147,7 @@ fn native_value_v1_packed_count_boundaries() {
                 extra_assembly_defines: &[],
                 source_override: Some(&package),
                 command_template: Some(
-                    "--runtime-package Work:input.bin -i Work:source.asm --bin Work:output.bin",
+                    "--no-env --runtime-package Work:input.bin -i Work:source.asm --bin Work:output.bin",
                 ),
                 package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
                 extra_guest_files: files,

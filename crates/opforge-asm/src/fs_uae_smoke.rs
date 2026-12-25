@@ -584,7 +584,7 @@ pub(crate) fn run_compact_cli_files_from_env(
     });
     let quote = |value: &str| format!("\"{}\"", value.replace('*', "**"));
     let mut command = format!(
-        "--runtime-package Work:input.bin -i {} {} Work:output.bin",
+        "--no-env --runtime-package Work:input.bin -i {} {} Work:output.bin",
         quote(&entry_path),
         if hunk_output { "--hunk" } else { "--bin" }
     );
@@ -4360,6 +4360,9 @@ mod native_hunk_unit;
 #[cfg(test)]
 #[path = "tests/native_cli_parity.rs"]
 mod native_cli_parity;
+#[cfg(test)]
+#[path = "tests/native_environment_cli.rs"]
+mod native_environment_cli;
 #[cfg(test)]
 #[path = "tests/native_include_collections.rs"]
 mod native_include_collections;

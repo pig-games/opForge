@@ -153,7 +153,11 @@ fn assembly_config(
     defines: &[String],
     destination: &Path,
 ) -> Result<(Cli, CliConfig), String> {
-    let mut args = vec!["opForge".to_string(), source.to_string_lossy().into_owned()];
+    let mut args = vec![
+        "opForge".to_string(),
+        "--no-env".to_string(),
+        source.to_string_lossy().into_owned(),
+    ];
     for root in roots {
         let path = root.to_string_lossy().into_owned();
         args.extend([

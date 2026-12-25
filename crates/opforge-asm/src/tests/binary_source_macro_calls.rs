@@ -292,7 +292,7 @@ fn native_source_for_cpu(source: String, cpu: &str) {
             extra_assembly_defines: &[],
             source_override: Some(source.as_bytes()),
             command_template: Some(
-                "Work:entry.asm --runtime-package Work:p.bin --bin Work:output.bin",
+                "Work:entry.asm --no-env --runtime-package Work:p.bin --bin Work:output.bin",
             ),
             package_mode: crate::fs_uae_smoke::OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: &files,

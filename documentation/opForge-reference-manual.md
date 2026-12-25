@@ -3610,10 +3610,9 @@ Inputs:
 - `-I, --include-path <DIR>`: adds an include search root (repeatable).
   See [textual includes](#71-textual-includes) for filename lookup.
 - `-M, --module-path <DIR>`: adds a module search root (repeatable).
-  The entry file’s directory comes first; additional roots follow in
-  the order specified. On the **PC edition**, directories from
-  `OPFORGE_MODULE_PATHS` precede the command-line roots. On **AmigaOS**,
-  supply additional module roots with `-M`.
+  The entry file’s directory comes first. On both editions, directories
+  from `OPFORGE_MODULE_PATHS` precede the command-line roots. Multiple
+  matching module definitions still cause an ambiguity error.
   See [module search and dependency order](#module-search-and-dependency-order).
 
 Outputs:
@@ -3676,10 +3675,16 @@ Other options:
   for operand limits. The option never enables the profile by itself.
 - `--no-env` skips opForge configuration variables and their validation.
   It leaves explicit options, source directives and the operating system
-  environment intact. **AmigaOS** reads only `OPFORGE_SYNTAX`; supply the CPU,
-  definitions and other options explicitly. On the **PC edition**, `--cpu`
-  overrides `OPFORGE_CPU`, and `-D` overrides matching names in comma-separated
-  `OPFORGE_DEFINES`.
+  environment intact. On both editions `--cpu` overrides `OPFORGE_CPU`.
+  Supply comma-separated definitions in `OPFORGE_DEFINES`. The last
+  definition wins, with explicit `-D` options taking precedence regardless
+  of name case.
+  `OPFORGE_INCLUDE_PATHS` and `OPFORGE_MODULE_PATHS` add search roots
+  after local lookup and before `-I` and `-M`, respectively. Separate roots
+  with `:` on macOS and Linux, or `;` on Windows and **AmigaOS**.
+  For example, `Set OPFORGE_INCLUDE_PATHS "Work:headers;SDK:Include"`
+  sets a default for the current Amiga Shell. Device and assign names
+  retain their colons.
 - `--cpu <ID>`: select the initial CPU before source parsing (`.cpu` in source
   can still override later). It uses the same case-insensitive canonical names
   and registered aliases as `.cpu`; for example, `6502` resolves to `m6502`.
@@ -3728,7 +3733,11 @@ The following rules are the ones most likely to affect day-to-day invocation:
 
 The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS54 input and
 `-d/--dialect NAME` to select a package dialect. `--reference-modules`
-preserves the shared preparation path. The incremental and scratch options
+preserves the shared preparation path. An explicit runtime package bypasses
+`OPFORGE_CPU`. Other defaults still apply unless you specify `--no-env`.
+Environment and command-line options share the limits of 8 extra module
+roots, 15 extra include roots and 4096 bytes of definitions (including
+one terminator per definition). The incremental and scratch options
 below are specific to **AmigaOS**. Use the **AmigaOS** executable’s `--help` for supported
 input, output, and diagnostic flags.
 

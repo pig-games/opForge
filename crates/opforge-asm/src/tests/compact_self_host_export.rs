@@ -205,6 +205,7 @@ fn export_bundle(failure_capture: bool) {
     let mut args = vec![
         "opForge".to_string(),
         source_root.to_string_lossy().into_owned(),
+        "--no-env".into(),
         "--dependencies".to_string(),
         dependencies.to_string_lossy().into_owned(),
     ];
@@ -611,6 +612,7 @@ fn export_bundle(failure_capture: bool) {
     let relocated_args = vec![
         "opForge".to_string(),
         output.join("src").to_string_lossy().into_owned(),
+        "--no-env".into(),
     ];
     let relocated_cli = Cli::parse_from(relocated_args);
     let mut relocated_config = validate_cli(&relocated_cli).unwrap();

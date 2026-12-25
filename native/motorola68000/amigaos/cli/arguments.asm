@@ -46,7 +46,7 @@ Input	.res PATH_BYTES
 Output	.res PATH_BYTES
 OutputBase	.res PATH_BYTES  ; Rust-compatible basename of original input
 Cpu	.res PATH_BYTES
-RuntimePackage	.res PATH_BYTES  ; BS32, never a Rust .opasm package
+RuntimePackage	.res PATH_BYTES  ; BS54, never a Rust .opasm package
 Dialect	.res PATH_BYTES
 PackageRoot	.res PATH_BYTES
 CaptureDirectory	.res PATH_BYTES
@@ -495,54 +495,7 @@ done
 	rts
 	.bend  ; parse
 
-; A1=parsed State. D0=raw environment bytes in State.Token (possibly
-; truncated at the last byte reserved for NUL). D0/CCR=OK or MALFORMED.
-; Trim ASCII whitespace only. A blank value leaves the default unchanged.
-; The caller skips the OS lookup for explicit syntax and --no-env.
-environmentSyntax	.block
-	movem.l d1-d2/a0-a1, -(sp)
-	cmpi.l #TOKEN_BYTES-1, d0
-	bhs.w invalid
-	lea State.Token(a1), a0
-leading
-	tst.l d0
-	beq.w good
-	move.b (a0), d2
-	bsr.w whitespace
-	bhi.w trailing
-	addq.l #1, a0
-	subq.l #1, d0
-	bra.w leading
-trailing
-	move.b -1(a0, d0.l), d2
-	bsr.w whitespace
-	bhi.w lookup
-	subq.l #1, d0
-	bra.w trailing
-lookup
-	jsr profiles.lookup
-	bne.w invalid
-	move.w d1, State.Syntax(a1)
-good
-	moveq #OK, d0
-	bra.w done
-invalid
-	moveq #MALFORMED, d0
-done
-	movem.l (sp)+, d1-d2/a0-a1
-	rts
-	.bend  ; environmentSyntax
 	.priv
-; D2.b=byte. Return LS for space or TAB..CR, HI otherwise.
-whitespace	.block
-	cmpi.b #' ', d2
-	beq.w done
-	subi.b #9, d2
-	cmpi.b #4, d2
-done
-	rts
-	.bend  ; whitespace
-
 ; A2=attached value or null, A3=tail, A6=path destination, A4=state.
 ; D0/CCR=status. Advances A2/A3/A6; clobbers D1/D3/D4/A1.
 required	.block

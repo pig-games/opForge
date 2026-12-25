@@ -8,6 +8,7 @@
 	.use opforge.cli.progress as progress
 	.use opforge.cli.arguments as args
 	.use opforge.cli.input as input
+	.use opforge.cli.environment as environment
 	.use opforge.cli.target as target
 .ifdef OPFORGE_LINK_OPFORGE_LIBRARY
 	.use opforge.library.interface as library
@@ -54,7 +55,7 @@ tail
 	beq.w version
 	tst.l d0
 	bne.w badArguments
-	bsr.w syntaxDefault
+	jsr environment.apply
 	bne.w badEnvironment
 	; Preserve whether the CLI requested a derived output name before the
 	; resolver fills State.Output from the input basename.
@@ -180,7 +181,11 @@ badArguments
 	move.l #ArgumentError, d1
 	bra.w error
 badEnvironment
-	move.l #EnvironmentError, d1
+	move.l d0, -(sp)
+	.dos.putStr str=#EnvironmentError
+	move.l (sp)+, d1
+	.dos.putStr
+	move.l #NewLine, d1
 	bra.w error
 badInput
 	move.l #InputError, d1
@@ -203,47 +208,6 @@ done
 	rts
 	.bend  ; start
 	.priv
-; A1=parsed args.State, A6=DOS. Apply the default before preamble selection,
-; so the same effective syntax also reaches the engine and its cache keys.
-; D0/CCR=0 success, other registers preserved. Reuses the parsed token area.
-syntaxDefault	.block
-	movem.l d1-d4/a0-a3/a6, -(sp)
-	tst.w args.State.NoEnv(a1)
-	bne.w absent
-	tst.w args.State.SyntaxSet(a1)
-	bne.w absent
-	movea.l a1, a2
-	; A Shell may have local variables without any ENV: assignment.
-	; Suppress volume requests only for this lookup, then restore the process.
-	.exec.findTask name=#0
-	movea.l d0, a3
-	movea.l DosBase, a6
-	move.l dos.PROCESS_WINDOW_PTR(a3), -(sp)
-	move.l #-1, dos.PROCESS_WINDOW_PTR(a3)
-	lea args.State.Token(a2), a0
-	.dos.getVar name=#SyntaxVariable, buffer=a0, length=#args.TOKEN_BYTES, flags=#dos.GVF_BINARY_VAR
-	move.l (sp)+, dos.PROCESS_WINDOW_PTR(a3)
-	tst.l d0
-	bmi.w missing
-	movea.l a2, a1
-	jsr args.environmentSyntax
-	bra.w done
-missing
-	.dos.ioErr
-	cmpi.l #dos.OBJECT_NOT_FOUND, d0
-	beq.w absent
-	cmpi.l #dos.DEVICE_NOT_MOUNTED, d0
-	beq.w absent
-	moveq #1, d0
-	bra.w done
-absent
-	moveq #0, d0
-done
-	movem.l (sp)+, d1-d4/a0-a3/a6
-	tst.l d0
-	rts
-	.bend  ; syntaxDefault
-
 closeDos	.block
 	.exec.closeLibrary library=DosBase
 	rts
@@ -257,10 +221,10 @@ DosName
 	.dos.libraryName
 EmptyArgs	.byte 0
 DefaultRoot	.byte "PROGDIR:cpu-support", 0
-SyntaxVariable	.byte "OPFORGE_SYNTAX", 0
+NewLine	.byte 10, 0
 UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -i, --infile FILE     Input (directory selects main.s or main.asm)", 10
-	.byte "      --cpu CPU         Optional initial target; otherwise root .cpu or default", 10
+	.byte "      --cpu CPU         Initial target, overrides OPFORGE_CPU", 10
 	.byte "      --runtime-package FILE  Explicit BS54 runtime package", 10
 	.byte "      --incremental-dir DIR  Module cache directory (default build/ofm)", 10
 	.byte "      --rebuild         Rebuild cached modules", 10
@@ -287,11 +251,13 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "  -h, --help           This help", 10
 	.byte "  -l, --list [file]    Write a source listing", 10
 	.byte "  -V, --version        Build identity", 10
+	.byte "OPFORGE_DEFINES uses commas. -D wins. OPFORGE_MODULE_PATHS and", 10
+	.byte "OPFORGE_INCLUDE_PATHS use semicolons and precede -M and -I.", 10
 	.byte "Root-file directory is the default module/include search root.", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
 VersionText	.byte "opForge native 1.0.0-beta.1 | BS54", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
-EnvironmentError	.byte "opforge: invalid or unreadable OPFORGE_SYNTAX value", 10, 0
+EnvironmentError	.byte "opforge: invalid or unreadable default for ", 0
 InputError	.byte "opforge: invalid input; expected .s or .asm file or directory with exactly one main.s or main.asm (bounded paths)", 10, 0
 TargetError	.byte "opforge: cannot select initial target from root preamble", 10, 0
 .ifdef OPFORGE_LINK_OPFORGE_LIBRARY

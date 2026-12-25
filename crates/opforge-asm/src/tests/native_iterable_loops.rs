@@ -258,6 +258,9 @@ pub(super) fn artifact_oracle(
     let output = dir.join("out.bin");
     fs::write(&input, source).unwrap();
     let mut args = vec!["opForge".to_owned(), input.to_string_lossy().into_owned()];
+    if !extra.contains(&"--no-env") {
+        args.push("--no-env".to_owned());
+    }
     if let Some(flag) = flag {
         args.push(flag.to_owned());
         args.push(if flag == "--hunk-object" {

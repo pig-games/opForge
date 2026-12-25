@@ -37,6 +37,11 @@ for worked examples and limitations.
   default for that file only. An unmarked include uses the build default.
   `OPFORGE_SYNTAX` supplies a default below the CLI setting. Use `--no-env`
   to ignore opForge configuration variables.
+- AmigaOS also reads `OPFORGE_CPU`, comma-separated `OPFORGE_DEFINES`,
+  and semicolon-separated `OPFORGE_MODULE_PATHS` and `OPFORGE_INCLUDE_PATHS`.
+  Explicit CPU and definition settings win. Environment roots follow local
+  lookup and precede `-M` and `-I`. An explicit runtime package supplies
+  its own CPU.
 - The optional `--syntax-optimizations vasm-speed` preset selects
   size-changing translations explicitly. Check code layout before adopting
   it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)

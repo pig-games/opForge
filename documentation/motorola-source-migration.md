@@ -287,7 +287,7 @@ The CLI validates the build default before loading files. A blank environment
 value counts as absent. An explicit option supersedes even an invalid syntax variable.
 Use `--no-env` to skip reading and validating all CLI configuration variables.
 It leaves the OS environment, including PATH and developer instrumentation, alone.
-On Desktop, `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
+On both editions, `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
 `-D NAME=value` overrides that name in comma-separated `OPFORGE_DEFINES`, ignoring case.
 
 Allow blank lines and semicolon comments before the single optional header.
@@ -1673,8 +1673,10 @@ both use the complete include graph. The linked program is not executed.
 
 ### Native asset and instruction checks
 
-AmigaOS reads `OPFORGE_SYNTAX` through AmigaDOS. Pass `--no-env` to skip
-the lookup. Supply CPU and definitions explicitly on AmigaOS. The same
+AmigaOS reads `OPFORGE_SYNTAX`, `OPFORGE_CPU`, `OPFORGE_DEFINES`,
+`OPFORGE_MODULE_PATHS` and `OPFORGE_INCLUDE_PATHS` through AmigaDOS.
+Separate search roots with a semicolon, as in `Work:modules;SDK:modules`.
+Use `--no-env` to skip all five lookups. The same
 `mot.i` serves both editions. Keep it beside the root source or use `-M`.
 
 For a large Hunk executable, give `--capture-dir` an existing writable

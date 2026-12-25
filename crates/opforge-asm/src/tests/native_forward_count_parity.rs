@@ -217,7 +217,7 @@ fn native_forward_count_fs_uae() {
                 relative_path: "runtime.bin",
                 bytes: &mos,
             });
-            "Work:entry.asm --runtime-package Work:runtime.bin --bin Work:image.bin".into()
+            "Work:entry.asm --no-env --runtime-package Work:runtime.bin --bin Work:image.bin".into()
         } else {
             format!("--cpu {} Work:entry.asm --bin Work:image.bin", case.cpu)
         };

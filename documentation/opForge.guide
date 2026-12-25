@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 5f131a034e93bdbf1fa4ac3553c295de29c2b6b4e5668ed167480554bbac72e7
+@remark Markdown SHA-256 1d6520638fd06e860a1546ac5efc461de2b464fc490b7d20263506338b292c2d
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4801,10 +4801,10 @@ Inputs:
 - -I, --include-path <DIR>: adds an include search root (repeatable). See
   @{"textual includes" link 71-textual-includes} for filename lookup.
 - -M, --module-path <DIR>: adds a module search root (repeatable). The
-  entry file's directory comes first; additional roots follow in the order
-  specified. On the @{b}PC edition@{ub}, directories from OPFORGE_MODULE_PATHS
-  precede the command-line roots. On @{b}AmigaOS@{ub}, supply additional module
-  roots with -M. See @{"module search and dependency order" link module-search-and-dependency-o}.
+  entry file's directory comes first. On both editions, directories from
+  OPFORGE_MODULE_PATHS precede the command-line roots. Multiple matching
+  module definitions still cause an ambiguity error. See
+  @{"module search and dependency order" link module-search-and-dependency-o}.
 
 Outputs:
 
@@ -4875,10 +4875,14 @@ Other options:
   limits. The option never enables the profile by itself.
 - --no-env skips opForge configuration variables and their validation. It
   leaves explicit options, source directives and the operating system
-  environment intact. @{b}AmigaOS@{ub} reads only OPFORGE_SYNTAX; supply the CPU,
-  definitions and other options explicitly. On the @{b}PC edition@{ub}, --cpu
-  overrides OPFORGE_CPU, and -D overrides matching names in
-  comma-separated OPFORGE_DEFINES.
+  environment intact. On both editions --cpu overrides OPFORGE_CPU. Supply
+  comma-separated definitions in OPFORGE_DEFINES. The last definition
+  wins, with explicit -D options taking precedence regardless of name
+  case. OPFORGE_INCLUDE_PATHS and OPFORGE_MODULE_PATHS add search roots
+  after local lookup and before -I and -M, respectively. Separate roots
+  with : on macOS and Linux, or ; on Windows and @{b}AmigaOS@{ub}. For example, Set
+  OPFORGE_INCLUDE_PATHS "Work:headers;SDK:Include" sets a default for the
+  current Amiga Shell. Device and assign names retain their colons.
 - --cpu <ID>: select the initial CPU before source parsing (.cpu in source
   can still override later). It uses the same case-insensitive canonical
   names and registered aliases as .cpu; for example, 6502 resolves to
@@ -4939,8 +4943,12 @@ invocation:
 
 The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS54
 input and -d/--dialect NAME to select a package dialect.
---reference-modules preserves the shared preparation path. The incremental
-and scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
+--reference-modules preserves the shared preparation path. An explicit
+runtime package bypasses OPFORGE_CPU. Other defaults still apply unless
+you specify --no-env. Environment and command-line options share the
+limits of 8 extra module roots, 15 extra include roots and 4096 bytes of
+definitions (including one terminator per definition). The incremental and
+scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
 executable's --help for supported input, output, and diagnostic flags.
 
 The default @{b}AmigaOS@{ub} package includes the opforge executable, its

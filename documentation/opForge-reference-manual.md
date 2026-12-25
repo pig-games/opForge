@@ -3638,7 +3638,8 @@ Outputs:
   name is kept exactly. Use a source output declaration to select dotted
   sections.
 - `-b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]`: binary image with optional range(s),
-  repeatable (`ssss`/`eeee` are 4-8 hex digits).
+  repeatable (`ssss`/`eeee` are 4-8 hex digits). On Windows a full drive
+  path such as `C:\work\hello.bin` works with or without a range suffix.
 - `--dependencies <FILE>`: write Makefile-compatible dependency rules.
 - `--dependencies-append`: append dependency rules to an existing dependency file.
 - `--make-phony`: emit phony targets for dependency paths.

@@ -690,7 +690,7 @@ pub fn parse_bin_output_arg(arg: &str) -> Result<BinOutputSpec, &'static str> {
         });
     }
 
-    if !arg.contains(':') {
+    if !arg.contains(':') || is_absolute_drive_name(arg) {
         return Ok(BinOutputSpec {
             name: Some(arg.to_string()),
             range: None,
@@ -702,6 +702,19 @@ pub fn parse_bin_output_arg(arg: &str) -> Result<BinOutputSpec, &'static str> {
     }
 
     Err("Invalid -b/--bin argument; use ssss:eeee, name:ssss:eeee, or name only (4-8 hex digits)")
+}
+
+// A host drive prefix can own one colon. Any additional colon must already
+// have been consumed as part of a complete range suffix above.
+fn is_absolute_drive_name(arg: &str) -> bool {
+    use std::path::Prefix;
+    let path = Path::new(arg);
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        && path.has_root()
+        && arg.matches(':').count() == 1
 }
 
 pub fn parse_bin_range_str(s: &str) -> Option<BinRange> {
@@ -931,6 +944,34 @@ pub fn resolve_output_base(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bin_filename_accepts_only_host_drive_prefixes_outside_ranges() {
+        for name in [
+            r"C:\work\demo.bin",
+            "D:/work/demo.bin",
+            r"\\?\C:\work\demo.bin",
+        ] {
+            let result = parse_bin_output_arg(name);
+            if cfg!(windows) {
+                let spec = result.expect("absolute drive-qualified binary name");
+                assert_eq!(spec.name.as_deref(), Some(name));
+                assert!(spec.range.is_none());
+            } else {
+                assert!(result.is_err(), "{name}");
+            }
+            let ranged = parse_bin_output_arg(&format!("{name}:1000:1002")).unwrap();
+            assert_eq!(ranged.name.as_deref(), Some(name));
+            let range = ranged.range.unwrap();
+            assert_eq!((range.start, range.end), (0x1000, 0x1002));
+            for suffix in [":", ":oops", ":1000", ":1002:1000"] {
+                assert!(parse_bin_output_arg(&format!("{name}{suffix}")).is_err());
+            }
+        }
+        for invalid in ["C:demo.bin", "other:demo.bin", "1000:0001"] {
+            assert!(parse_bin_output_arg(invalid).is_err(), "{invalid}");
+        }
+    }
 
     fn empty_metadata() -> RootMetadata {
         RootMetadata::default()

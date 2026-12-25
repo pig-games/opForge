@@ -208,9 +208,9 @@ struct RegisterLookup {
 }
 
 pub(super) struct SelectorExprContext<'a> {
-    // Every selector and register on this operand list uses the same
+    // Selectors, registers and programs on this operand list share one
     // package hierarchy, including misses at any of the three levels.
-    owners: ScopedOwnerOrder,
+    pub(super) owners: ScopedOwnerOrder,
     registers: std::cell::Cell<[Option<RegisterLookup>; 2]>,
     pub(super) model: &'a HierarchyExecutionModel,
     pub(super) resolved: &'a ResolvedHierarchy,

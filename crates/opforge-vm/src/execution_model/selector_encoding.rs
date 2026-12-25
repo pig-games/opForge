@@ -178,7 +178,7 @@ pub(super) fn selector_to_candidate(
         let program = expr_ctx
             .model
             .core
-            .branch_program(expr_ctx.resolved, &branch.program)
+            .branch_program(expr_ctx.owners, &branch.program)
             .map_err(&branch_error)?;
         let provisional = requested_candidate.is_none()
             && expr_ctx.assembler_ctx.pass() == 1
@@ -188,7 +188,8 @@ pub(super) fn selector_to_candidate(
             if let Some(program_id) = &branch.target {
                 expr_ctx
                     .model
-                    .execute_value_program(expr_ctx.resolved, program_id, &[value])
+                    .core
+                    .execute_value_with_owners(expr_ctx.owners, program_id, &[value])
                     .map_err(|error| error.to_string())?
             } else {
                 value
@@ -239,7 +240,8 @@ pub(super) fn selector_to_candidate(
                     };
                     expr_ctx
                         .model
-                        .execute_encoding_program(expr_ctx.resolved, program_id, &values)
+                        .core
+                        .execute_encoding_with_owners(expr_ctx.owners, program_id, &values)
                         .map_err(|err| err.to_string())?
                 }
                 Step::Fixup(program_id, input_plan) => {
@@ -253,8 +255,9 @@ pub(super) fn selector_to_candidate(
                     };
                     let result = expr_ctx
                         .model
-                        .execute_fixup_program(
-                            expr_ctx.resolved,
+                        .core
+                        .execute_fixup_with_owners(
+                            expr_ctx.owners,
                             program_id,
                             values.as_slice(),
                             crate::fixup_vm::PortableFixupContext {
@@ -324,7 +327,8 @@ pub(super) fn selector_to_candidate(
         }
         let encoded = expr_ctx
             .model
-            .execute_encoding_program(expr_ctx.resolved, program_id, values.as_slice())
+            .core
+            .execute_encoding_with_owners(expr_ctx.owners, program_id, values.as_slice())
             .map_err(|err| {
                 diagnostic_code.map_or_else(
                     || err.to_string(),
@@ -353,7 +357,8 @@ pub(super) fn selector_to_candidate(
         let value = expr_ctx.eval_expr(expr)?;
         let encoded = expr_ctx
             .model
-            .execute_encoding_program(expr_ctx.resolved, program_id, &[value])
+            .core
+            .execute_encoding_with_owners(expr_ctx.owners, program_id, &[value])
             .map_err(|err| {
                 diagnostic_code.map_or_else(
                     || err.to_string(),
@@ -2065,7 +2070,8 @@ fn project_runtime_input(
         let inputs = &inputs[..1 + usize::from(context.is_some())];
         match expr_ctx
             .model
-            .execute_value_program(expr_ctx.resolved, program_id, inputs)
+            .core
+            .execute_value_with_owners(expr_ctx.owners, program_id, inputs)
         {
             Ok(_) if !projected_in_range => return Ok(None),
             Ok(value) => return Ok(Some(value)),
@@ -2876,6 +2882,64 @@ mod member_target_tests {
         }
         fn pass(&self) -> u8 {
             1
+        }
+    }
+
+    #[test]
+    fn selector_programs_follow_the_same_owner_order_as_direct_execution() {
+        use crate::hierarchy::ScopedOwner;
+        use package::{
+            compile_encoding_program, EncodingEndian, EncodingStep, SemanticProgramDescriptor,
+            SemanticProgramKind,
+        };
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let mut chunks = crate::builder::build_hierarchy_chunks_from_registry(&registry).unwrap();
+        let base = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let mut resolved = base.resolve_pipeline("m6502", None).unwrap();
+        for (owner, value) in [
+            (ScopedOwner::Dialect(resolved.dialect_id.clone()), 3),
+            (ScopedOwner::Cpu(resolved.cpu_id.clone()), 2),
+            (ScopedOwner::Family(resolved.family_id.clone()), 1),
+        ] {
+            chunks.semantic_programs.push(SemanticProgramDescriptor {
+                owner,
+                id: "Pick.One".into(),
+                kind: SemanticProgramKind::Encoding,
+                program: compile_encoding_program(&[EncodingStep::Literal {
+                    value,
+                    width: 1,
+                    endian: EncodingEndian::Big,
+                }])
+                .unwrap(),
+            });
+        }
+        let model = super::super::HierarchyExecutionModel::from_chunks(chunks).unwrap();
+        let ctx = Context::default();
+        for expected in [Some(3), Some(2), Some(1), None] {
+            let selector = SelectorExprContext::new(&model, &resolved, &ctx, None);
+            for name in ["PICK.one", "missing.É"] {
+                let current =
+                    selector
+                        .model
+                        .core
+                        .execute_encoding_with_owners(selector.owners, name, &[]);
+                let direct = model.execute_encoding_program(&resolved, name, &[]);
+                assert_eq!(
+                    current.as_ref().map_err(ToString::to_string),
+                    direct.as_ref().map_err(ToString::to_string)
+                );
+                if name == "PICK.one" {
+                    assert_eq!(current.ok(), expected.map(|byte| vec![byte]));
+                } else {
+                    assert!(current.is_err());
+                }
+            }
+            match expected {
+                Some(3) => resolved.dialect_id.clear(),
+                Some(2) => resolved.cpu_id.clear(),
+                _ => resolved.family_id.clear(),
+            }
         }
     }
 

@@ -2040,20 +2040,18 @@ impl RuntimeModelCore {
     fn lookup_program<'a, T>(
         &self,
         programs: &'a HashMap<(u8, u32, u32), T>,
-        resolved: &ResolvedHierarchy,
+        owners: ScopedOwnerOrder,
         normalized_id: &str,
         kind: &str,
     ) -> Result<&'a T, RuntimeBridgeError> {
         let id = self.interned_id(normalized_id).ok_or_else(|| {
             RuntimeBridgeError::Resolve(format!("unknown {kind} program '{normalized_id}'"))
         })?;
-        Self::find_scoped_id(programs, self.scoped_owner_lookup_order(resolved), id).ok_or_else(
-            || {
-                RuntimeBridgeError::Resolve(format!(
-                    "{kind} program '{normalized_id}' is not defined for the resolved hierarchy"
-                ))
-            },
-        )
+        Self::find_scoped_id(programs, owners, id).ok_or_else(|| {
+            RuntimeBridgeError::Resolve(format!(
+                "{kind} program '{normalized_id}' is not defined for the resolved hierarchy"
+            ))
+        })
     }
 
     fn state_program_for_resolved(
@@ -2172,7 +2170,7 @@ impl RuntimeModelCore {
         let normalized_id = lowercase_key(program_id);
         let (kind, program) = self.lookup_program(
             &self.semantic_programs,
-            resolved,
+            self.scoped_owner_lookup_order(resolved),
             &normalized_id,
             "semantic",
         )?;
@@ -2190,13 +2188,22 @@ impl RuntimeModelCore {
         program_id: &str,
         inputs: &[i64],
     ) -> Result<Vec<u8>, RuntimeBridgeError> {
+        self.execute_encoding_with_owners(
+            self.scoped_owner_lookup_order(resolved),
+            program_id,
+            inputs,
+        )
+    }
+
+    pub(crate) fn execute_encoding_with_owners(
+        &self,
+        owners: ScopedOwnerOrder,
+        program_id: &str,
+        inputs: &[i64],
+    ) -> Result<Vec<u8>, RuntimeBridgeError> {
         let normalized_id = lowercase_key(program_id);
-        let (kind, program) = self.lookup_program(
-            &self.semantic_programs,
-            resolved,
-            &normalized_id,
-            "encoding",
-        )?;
+        let (kind, program) =
+            self.lookup_program(&self.semantic_programs, owners, &normalized_id, "encoding")?;
         if *kind != SemanticProgramKind::Encoding {
             return Err(RuntimeBridgeError::Resolve(format!(
                 "semantic program '{normalized_id}' is not an encoding VM program"
@@ -2218,7 +2225,7 @@ impl RuntimeModelCore {
         let normalized_id = lowercase_key(program_id);
         let (kind, program) = self.lookup_program(
             &self.semantic_programs,
-            resolved,
+            self.scoped_owner_lookup_order(resolved),
             &normalized_id,
             "structured encoding",
         )?;
@@ -2237,9 +2244,24 @@ impl RuntimeModelCore {
         inputs: &[PortableFixupInput],
         context: PortableFixupContext,
     ) -> Result<PortableFixupResult, RuntimeBridgeError> {
+        self.execute_fixup_with_owners(
+            self.scoped_owner_lookup_order(resolved),
+            program_id,
+            inputs,
+            context,
+        )
+    }
+
+    pub(crate) fn execute_fixup_with_owners(
+        &self,
+        owners: ScopedOwnerOrder,
+        program_id: &str,
+        inputs: &[PortableFixupInput],
+        context: PortableFixupContext,
+    ) -> Result<PortableFixupResult, RuntimeBridgeError> {
         let normalized_id = lowercase_key(program_id);
         let (kind, program) =
-            self.lookup_program(&self.semantic_programs, resolved, &normalized_id, "fixup")?;
+            self.lookup_program(&self.semantic_programs, owners, &normalized_id, "fixup")?;
         if *kind != SemanticProgramKind::Fixup {
             return Err(RuntimeBridgeError::Resolve(format!(
                 "semantic program '{normalized_id}' is not a supported fixup VM program"
@@ -2257,7 +2279,7 @@ impl RuntimeModelCore {
         request: PortableBranchRequest,
         context: PortableBranchContext,
     ) -> Result<PortableBranchResult, RuntimeBridgeError> {
-        let program = self.branch_program(resolved, program_id)?;
+        let program = self.branch_program(self.scoped_owner_lookup_order(resolved), program_id)?;
         Ok(execute_branch_program(
             program,
             scalar_inputs,
@@ -2269,12 +2291,12 @@ impl RuntimeModelCore {
 
     pub(crate) fn branch_program(
         &self,
-        resolved: &ResolvedHierarchy,
+        owners: ScopedOwnerOrder,
         program_id: &str,
     ) -> Result<&[u8], RuntimeBridgeError> {
         let normalized_id = lowercase_key(program_id);
         let (kind, program) =
-            self.lookup_program(&self.semantic_programs, resolved, &normalized_id, "branch")?;
+            self.lookup_program(&self.semantic_programs, owners, &normalized_id, "branch")?;
         if *kind != SemanticProgramKind::Branch {
             return Err(RuntimeBridgeError::Resolve(format!(
                 "semantic program '{normalized_id}' is not a branch VM program"
@@ -2289,9 +2311,18 @@ impl RuntimeModelCore {
         program_id: &str,
         inputs: &[i64],
     ) -> Result<i64, RuntimeBridgeError> {
+        self.execute_value_with_owners(self.scoped_owner_lookup_order(resolved), program_id, inputs)
+    }
+
+    pub(crate) fn execute_value_with_owners(
+        &self,
+        owners: ScopedOwnerOrder,
+        program_id: &str,
+        inputs: &[i64],
+    ) -> Result<i64, RuntimeBridgeError> {
         let (opcode_version, program) = self.lookup_program(
             &self.value_programs,
-            resolved,
+            owners,
             &lowercase_key(program_id),
             "value",
         )?;
@@ -2333,7 +2364,7 @@ impl RuntimeModelCore {
     ) -> Result<PortableOperandRecord, RuntimeBridgeError> {
         let (schema_version, program) = self.lookup_program(
             &self.operand_record_programs,
-            resolved,
+            self.scoped_owner_lookup_order(resolved),
             &lowercase_key(program_id),
             "operand-record",
         )?;

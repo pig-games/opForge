@@ -161,7 +161,7 @@ pub(super) fn take_selector_groups(
 }
 
 pub(super) struct SelectorInput<'a> {
-    pub(super) shape_key: String,
+    pub(super) shape_key: std::borrow::Cow<'a, str>,
     pub(super) expr0: Option<&'a Expr>,
     pub(super) expr1: Option<&'a Expr>,
     pub(super) extra_exprs: &'a [Expr],
@@ -523,7 +523,7 @@ impl HierarchyExecutionModel {
                 Ok(None) | Err(_) => return Ok(None),
             };
         let input = SelectorInput {
-            shape_key: family_input.shape_key,
+            shape_key: family_input.shape_key.into(),
             expr0: family_input.expr0.as_ref(),
             expr1: family_input.expr1.as_ref(),
             extra_exprs: &[],

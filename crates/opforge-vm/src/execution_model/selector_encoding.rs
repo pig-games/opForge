@@ -3060,7 +3060,7 @@ mod member_target_tests {
         }];
         let direct = indirect(reg());
         let input = SelectorInput {
-            shape_key: String::new(),
+            shape_key: "".into(),
             expr0: Some(&tuple),
             expr1: Some(&direct),
             extra_exprs: &operands,

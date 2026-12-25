@@ -26,122 +26,53 @@ fn package_shape_input<'a>(
     model: &HierarchyExecutionModel,
     resolved: &ResolvedHierarchy,
     operands: &'a [Expr],
-) -> Option<SelectorInput<'a>> {
-    match operands {
-        [] => Some(SelectorInput {
-            shape_key: "implied".to_string(),
-            expr0: None,
-            expr1: None,
-            extra_exprs: &[],
-            force: None,
-        }),
-        [Expr::Immediate(expr, _)] => Some(SelectorInput {
-            shape_key: "immediate".to_string(),
-            expr0: Some(expr.as_ref()),
-            expr1: None,
-            extra_exprs: &[],
-            force: None,
-        }),
-        [expr] if package_expr_is_register(model, resolved, expr) => Some(SelectorInput {
-            shape_key: "register".to_string(),
-            expr0: Some(expr),
-            expr1: None,
-            extra_exprs: &[],
-            force: None,
-        }),
-        [Expr::Immediate(expr, _), register]
-            if package_expr_is_register(model, resolved, register) =>
-        {
-            Some(SelectorInput {
-                shape_key: "immediate_register".to_string(),
-                expr0: Some(expr.as_ref()),
-                expr1: Some(register),
-                extra_exprs: &[],
-                force: None,
-            })
+) -> SelectorInput<'a> {
+    fn value(expr: &Expr) -> &Expr {
+        match expr {
+            Expr::Immediate(inner, _) => inner,
+            _ => expr,
         }
-        [Expr::Immediate(expr, _), destination] => Some(SelectorInput {
-            shape_key: "immediate_direct".to_string(),
-            expr0: Some(expr.as_ref()),
-            expr1: Some(destination),
-            extra_exprs: &[],
-            force: None,
-        }),
-        [left, right]
-            if package_expr_is_register(model, resolved, left)
-                && package_expr_is_register(model, resolved, right) =>
-        {
-            Some(SelectorInput {
-                shape_key: "register_register".to_string(),
-                expr0: Some(left),
-                expr1: Some(right),
-                extra_exprs: &[],
-                force: None,
-            })
-        }
-        [register, Expr::Immediate(expr, _)]
-            if package_expr_is_register(model, resolved, register) =>
-        {
-            Some(SelectorInput {
-                shape_key: "register_immediate".to_string(),
-                expr0: Some(register),
-                expr1: Some(expr.as_ref()),
-                extra_exprs: &[],
-                force: None,
-            })
-        }
-        [expr, register] if package_expr_is_register(model, resolved, register) => {
-            Some(SelectorInput {
-                shape_key: "direct_register".to_string(),
-                expr0: Some(expr),
-                expr1: Some(register),
-                extra_exprs: &[],
-                force: None,
-            })
-        }
-        [register, expr] if package_expr_is_register(model, resolved, register) => {
-            Some(SelectorInput {
-                shape_key: "register_direct".to_string(),
-                expr0: Some(register),
-                expr1: Some(expr),
-                extra_exprs: &[],
-                force: None,
-            })
-        }
-        [left, right] => Some(SelectorInput {
-            shape_key: "direct_direct".to_string(),
-            expr0: Some(left),
-            expr1: Some(right),
-            extra_exprs: &[],
-            force: None,
-        }),
-        [expr] => Some(SelectorInput {
-            shape_key: "direct".to_string(),
-            expr0: Some(expr),
-            expr1: None,
-            extra_exprs: &[],
-            force: None,
-        }),
-        _ => {
-            let component = |expr: &Expr| match expr {
-                Expr::Immediate(_, _) => "immediate",
-                expr if package_expr_is_register(model, resolved, expr) => "register",
-                _ => "direct",
+    }
+
+    let register = |expr: &Expr| package_expr_is_register(model, resolved, expr);
+    let component = |expr: &Expr| match expr {
+        Expr::Immediate(_, _) => "immediate",
+        expr if register(expr) => "register",
+        _ => "direct",
+    };
+    let (shape_key, expr0, expr1) = match operands {
+        [] => ("implied".into(), None, None),
+        [expr] => (component(expr).into(), Some(value(expr)), None),
+        // In a pair the destination is unwrapped only for register_immediate.
+        [Expr::Immediate(inner, _), dest] => {
+            let key = if register(dest) {
+                "immediate_register"
+            } else {
+                "immediate_direct"
             };
-            Some(SelectorInput {
-                shape_key: operands.iter().map(component).collect::<Vec<_>>().join("_"),
-                expr0: operands.first().map(|expr| match expr {
-                    Expr::Immediate(inner, _) => inner.as_ref(),
-                    expr => expr,
-                }),
-                expr1: operands.get(1).map(|expr| match expr {
-                    Expr::Immediate(inner, _) => inner.as_ref(),
-                    expr => expr,
-                }),
-                extra_exprs: &operands[2..],
-                force: None,
-            })
+            (key.into(), Some(inner.as_ref()), Some(dest))
         }
+        [left, right] => {
+            let (key, dest) = match (register(left), register(right), right) {
+                (true, true, _) => ("register_register", right),
+                (true, false, Expr::Immediate(inner, _)) => ("register_immediate", inner.as_ref()),
+                (true, false, _) => ("register_direct", right),
+                (false, true, _) => ("direct_register", right),
+                (false, false, _) => ("direct_direct", right),
+            };
+            (key.into(), Some(left), Some(dest))
+        }
+        [first, second, ..] => {
+            let key = operands.iter().map(component).collect::<Vec<_>>().join("_");
+            (key.into(), Some(value(first)), Some(value(second)))
+        }
+    };
+    SelectorInput {
+        shape_key,
+        expr0,
+        expr1,
+        extra_exprs: operands.get(2..).unwrap_or_default(),
+        force: None,
     }
 }
 
@@ -240,12 +171,11 @@ impl HierarchyExecutionModel {
         }
 
         let resolved = self.pipeline_for_request(cpu_id, dialect_override)?;
-        if let Some(input) = package_shape_input(self, &resolved, operands) {
-            if let Some(diagnostic) =
-                self.package_structural_rejection(&resolved, mnemonic, &input, ctx)?
-            {
-                return Err(RuntimeBridgeError::InstructionDiagnostic(diagnostic));
-            }
+        let input = package_shape_input(self, &resolved, operands);
+        if let Some(diagnostic) =
+            self.package_structural_rejection(&resolved, mnemonic, &input, ctx)?
+        {
+            return Err(RuntimeBridgeError::InstructionDiagnostic(diagnostic));
         }
         let code = format!(
             "{}{}",
@@ -308,9 +238,7 @@ impl HierarchyExecutionModel {
                     match candidates {
                         Some(candidates) => (candidates, true),
                         None => {
-                            let Some(input) = package_shape_input(self, &resolved, operands) else {
-                                return Ok(None);
-                            };
+                            let input = package_shape_input(self, &resolved, operands);
                             let Some(candidates) = self.select_candidates_from_package_shape(
                                 &resolved, mnemonic, input, ctx,
                             )?
@@ -322,9 +250,7 @@ impl HierarchyExecutionModel {
                     }
                 }
                 None => {
-                    let Some(input) = package_shape_input(self, &resolved, operands) else {
-                        return Ok(None);
-                    };
+                    let input = package_shape_input(self, &resolved, operands);
                     let Some(candidates) =
                         self.select_candidates_from_package_shape(&resolved, mnemonic, input, ctx)?
                     else {
@@ -444,5 +370,49 @@ impl HierarchyExecutionModel {
         }
         self.expr_resolvers
             .get(family_id.to_ascii_lowercase().as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_shapes_preserve_immediate_destinations_for_direct_pairs() {
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let model = HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let resolved = model.resolve_pipeline("m6502", None).unwrap();
+        let span = Span::default();
+        let direct = Expr::Number("7".into(), span);
+        let immediate = Expr::Immediate(Box::new(direct.clone()), span);
+        let reg = Expr::Register("X".into(), span);
+        for (operands, key, wrapped) in [
+            (
+                vec![direct.clone(), immediate.clone()],
+                "direct_direct",
+                true,
+            ),
+            (
+                vec![immediate.clone(), immediate.clone()],
+                "immediate_direct",
+                true,
+            ),
+            (vec![reg, immediate.clone()], "register_immediate", false),
+            (
+                vec![direct, immediate.clone(), immediate],
+                "direct_immediate_immediate",
+                false,
+            ),
+        ] {
+            let input = package_shape_input(&model, &resolved, &operands);
+            assert_eq!(input.shape_key, key);
+            assert!(!matches!(input.expr0, Some(Expr::Immediate(..))));
+            assert_eq!(matches!(input.expr1, Some(Expr::Immediate(..))), wrapped);
+            if let Some(third) = operands.get(2) {
+                assert!(std::ptr::eq(&input.extra_exprs[0], third));
+                assert!(matches!(input.expr(2), Some(Expr::Number(..))));
+            }
+        }
     }
 }

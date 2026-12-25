@@ -7,6 +7,7 @@ use cli_core::Cli;
 
 struct Case {
     name: &'static str,
+    input: &'static str,
     source: &'static str,
     env: Vec<(&'static str, &'static str)>,
     args: Vec<&'static str>,
@@ -22,6 +23,7 @@ fn cases() -> Vec<Case> {
         |name, source, env: Vec<_>, args: Vec<_>, explicit: Vec<_>, expected, diagnostic| {
             cases.push(Case {
                 name,
+                input: "Work:src/entry.asm",
                 source,
                 env,
                 args,
@@ -171,6 +173,7 @@ fn cases() -> Vec<Case> {
     ] {
         cases.push(Case {
             name,
+            input: "Work:src/entry.asm",
             source,
             env: vec![("OPFORGE_INCLUDE_PATHS", " ; Work:env-inc ; ; Work:empty ; ")],
             args: vec!["-I", "Work:cli-inc"],
@@ -190,6 +193,35 @@ fn cases() -> Vec<Case> {
                 ("empty/.keep", ""),
             ],
             expected,
+            diagnostic: None,
+        });
+    }
+    for (name, env, args) in [
+        (
+            "bare-environment",
+            vec![("OPFORGE_INCLUDE_PATHS", "inc")],
+            vec!["-I", "later"],
+        ),
+        (
+            "bare-explicit",
+            vec![],
+            vec!["--no-env", "-I", "inc", "-I", "later"],
+        ),
+    ] {
+        cases.push(Case {
+            name,
+            input: "entry.asm",
+            source: ".cpu 68020\n.include \"chosen.i\"\n.include \"local.i\"\n",
+            env,
+            args,
+            explicit: vec!["-I", "Work:inc", "-I", "Work:later"],
+            files: vec![
+                ("local.i", ".byte 33\n"),
+                ("inc/local.i", ".byte 99\n"),
+                ("inc/chosen.i", ".byte 17\n"),
+                ("later/chosen.i", ".byte 44\n"),
+            ],
+            expected: Some(vec![17, 33]),
             diagnostic: None,
         });
     }
@@ -213,6 +245,7 @@ fn cases() -> Vec<Case> {
             ));
         }
         cases.push(Case {
+            input: "Work:src/entry.asm",
             name: if duplicate {
                 "module-duplicate-ambiguous"
             } else {
@@ -238,7 +271,23 @@ fn cases() -> Vec<Case> {
             },
         });
     }
+    for case in &mut cases {
+        if case
+            .explicit
+            .windows(2)
+            .any(|pair| pair == ["--syntax", "mot"])
+        {
+            case.files.push((
+                "src/mot.i",
+                include_str!("../../../../support/compat/mot.i"),
+            ));
+        }
+    }
     cases
+}
+
+fn relative_input(case: &Case) -> &'static str {
+    case.input.strip_prefix("Work:").unwrap_or(case.input)
 }
 
 fn oracle(case: &Case) -> Option<Vec<u8>> {
@@ -254,8 +303,13 @@ fn oracle(case: &Case) -> Option<Vec<u8>> {
         return None;
     }
     let dir = scratch();
-    let source_dir = dir.0.join("src");
-    fs::create_dir(&source_dir).unwrap();
+    let source_dir = dir
+        .0
+        .join(relative_input(case))
+        .parent()
+        .unwrap()
+        .to_owned();
+    fs::create_dir_all(&source_dir).unwrap();
     for (relative, source) in &case.files {
         let path = dir.0.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -307,7 +361,7 @@ fn environment_cli_fs_uae() {
             .iter()
             .map(|case| {
                 std::iter::once(OpforgeNativeCliGuestFile {
-                    relative_path: "src/entry.asm",
+                    relative_path: relative_input(case),
                     bytes: case.source.as_bytes(),
                 })
                 .chain(
@@ -345,7 +399,8 @@ fn environment_cli_fs_uae() {
                 command.push_str(&format!("Set {name} \"{value}\"\n"));
             }
             command.push_str(&format!(
-                "OPForgeBatch:build/opforge Work:src/entry.asm --bin Work:out.bin {}",
+                "OPForgeBatch:build/opforge {} --bin Work:out.bin {}",
+                case.input,
                 case.args.join(" ")
             ));
             command

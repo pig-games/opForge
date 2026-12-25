@@ -14,6 +14,7 @@ fn build_probe(root: &Path, dir: &Path) -> Vec<u8> {
     let native = root.join("native/motorola68000/amigaos");
     let cli = Cli::parse_from([
         "opforge".to_owned(),
+        "--no-env".to_owned(),
         input.to_string_lossy().into_owned(),
         "-M".to_owned(),
         native.to_string_lossy().into_owned(),
@@ -41,7 +42,7 @@ fn native_paths_fs_uae() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = scratch();
     let image = build_probe(&root, &dir.0);
-    let expected = [b'P', b'T', b'H', b'1', 0, 0, 0, 23];
+    let expected = [b'P', b'T', b'H', b'1', 0, 0, 0, 30];
     let source =
         fs::read(root.join("native/motorola68000/amigaos/tests/assembler/paths_probe.asm"))
             .unwrap();

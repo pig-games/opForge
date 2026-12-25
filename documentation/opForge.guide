@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 1d6520638fd06e860a1546ac5efc461de2b464fc490b7d20263506338b292c2d
+@remark Markdown SHA-256 801b0e9b47f1b5c0a16359fa1af8e2fc786f6ee6cb3e39801bbcb7c23cdae7f0
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -3133,7 +3133,9 @@ Notes:
   full: an active missing include in a sibling module is an error, but an
   unselected module file is not opened for its includes.
 - Includes search the including file's directory first, then the entry
-  file's directory, then explicit -I/--include-path roots.
+  file's directory, then OPFORGE_INCLUDE_PATHS and explicit
+  -I/--include-path roots. A bare source filename uses the current
+  directory.
 - Absolute include paths and parent-relative traversals are accepted only
   when they resolve inside those allowed roots.
 

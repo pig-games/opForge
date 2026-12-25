@@ -43,7 +43,7 @@ absent
 	; The author directory alone does not grant fallback access.
 	movea.l a4, a0
 	lea State.Author(a6), a1
-	jsr paths.parent
+	jsr paths.directory
 	bne.w denied
 	movea.l a1, a0
 	jsr paths.normalize
@@ -101,7 +101,7 @@ find	.block
 	bne.w invalidInput
 	lea State.Author(a6), a0
 	lea State.Selected(a6), a1
-	jsr paths.parent
+	jsr paths.directory
 	bne.w invalidInput
 	clr.l State.Lookup+Lookup.Fallback(a6)
 	moveq #0, d4  ; first retained handle, only for unique searches

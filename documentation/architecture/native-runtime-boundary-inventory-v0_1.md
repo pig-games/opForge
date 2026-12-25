@@ -581,11 +581,11 @@ Imports: `amigaos.dos.interface`, `opforge.assembler.modules.configuration_progr
 
 Source: `native/motorola68000/amigaos/assembler/source/paths.asm`
 
-Entry: `resolve`. Static routines: 9. Possible imports: 0. Section declarations: `front_code`, `code`.
+Entry: `resolve`. Static routines: 10. Possible imports: 0. Section declarations: `front_code`, `code`.
 
 Literal include closure (0 files): (none).
 
-Routines: `parent`, `base`, `resolve`, `normalize`, `sameNormalized`, `same`, `authorize`, `allowed`, `fold`.
+Routines: `parent`, `directory`, `base`, `resolve`, `normalize`, `sameNormalized`, `same`, `authorize`, `allowed`, `fold`.
 
 Imports: (none).
 

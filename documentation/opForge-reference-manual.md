@@ -2295,7 +2295,8 @@ Notes:
   an active missing include in a sibling module is an error, but an unselected
   module file is not opened for its includes.
 - Includes search the including file’s directory first, then the entry file’s
-  directory, then explicit `-I/--include-path` roots.
+  directory, then `OPFORGE_INCLUDE_PATHS` and explicit `-I/--include-path`
+  roots. A bare source filename uses the current directory.
 - Absolute include paths and parent-relative traversals are accepted only when they
   resolve inside those allowed roots.
 

@@ -41,7 +41,8 @@ for worked examples and limitations.
   and semicolon-separated `OPFORGE_MODULE_PATHS` and `OPFORGE_INCLUDE_PATHS`.
   Explicit CPU and definition settings win. Environment roots follow local
   lookup and precede `-M` and `-I`. An explicit runtime package supplies
-  its own CPU.
+  its own CPU. A bare source filename such as `main.s` now searches the
+  current AmigaOS drawer for includes before trying configured roots.
 - The optional `--syntax-optimizations vasm-speed` preset selects
   size-changing translations explicitly. Check code layout before adopting
   it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)

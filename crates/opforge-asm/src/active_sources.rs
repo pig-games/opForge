@@ -2,6 +2,7 @@
 //! Text acquisition reached exclusively from active statement traversal.
 use crate::error::{AsmError, AsmErrorKind, Diagnostic, Severity};
 use crate::{line::AsmLine, preprocess::AsmMacroProcessor};
+use opcore::macro_processor::ExpandedSource;
 use opcore::preprocess::{PreprocessFileLoader, Preprocessor};
 use std::{
     collections::HashMap,
@@ -601,7 +602,7 @@ impl AsmLine<'_> {
         lines: &[String],
         origins: &[SourceOrigin],
         adapter: Option<registry::registry::SourceAdapter>,
-    ) -> Result<(Vec<String>, Vec<SourceOrigin>), String> {
+    ) -> Result<Option<ExpandedSource>, String> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
             .source_resources()
@@ -649,9 +650,12 @@ impl AsmLine<'_> {
             None => (processor, None),
         };
         let implicit = caller.is_some();
-        let (expanded, mut sites) = processor
-            .expand_active_lines(lines, origins, adapter.map(|a| a.validator), caller)
-            .map_err(|err| err.message().to_string())?;
+        let Some((expanded, mut sites)) = processor
+            .expand_active_changes(lines, origins, adapter.map(|a| a.validator), caller)
+            .map_err(|err| err.message().to_string())?
+        else {
+            return Ok(None);
+        };
         if implicit || origins[0].reviewed_statement.is_some() {
             // A private dependency of a bundled statement can expand in a
             // later pass through the caller's processor. Its fileless rows
@@ -676,7 +680,7 @@ impl AsmLine<'_> {
                 }
             }
         }
-        Ok((expanded, sites))
+        Ok(Some((expanded, sites)))
     }
 
     pub(crate) fn begin_source_execution(&mut self) {
@@ -809,7 +813,10 @@ impl AsmLine<'_> {
                 .expand_output_prepare(source, line, origin.clone())
                 .map_err(|err| err.message().to_string())?
         } else {
-            self.expand_acquired_lines(call, &sites[..call.len()], adapter)?
+            match self.expand_acquired_lines(call, &sites[..call.len()], adapter)? {
+                Some(expansion) => expansion,
+                None => return Ok(None),
+            }
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);

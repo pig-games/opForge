@@ -39,6 +39,9 @@ use macro_processor_directives::{Boundary, MacroHead};
 #[cfg(test)]
 use macro_processor_statements::{expand_statement_invocation, parse_statement_def_line};
 
+/// Produced rows and their corresponding source sites.
+pub type ExpandedSource = (Vec<String>, Vec<types::source_map::SourceOrigin>);
+
 #[derive(Debug, Clone)]
 pub struct MacroError {
     message: String,
@@ -877,7 +880,7 @@ impl MacroProcessor {
         &mut self,
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
-    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
         self.expand_contextual(lines, origins, 0)
     }
     /// The caller resolves the CPU and syntax for this active invocation.
@@ -888,7 +891,20 @@ impl MacroProcessor {
         origins: &[types::source_map::SourceOrigin],
         validator: Option<StatementValidator>,
         caller: Option<&mut Self>,
-    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
+        self.expand_active_changes(lines, origins, validator, caller)
+            .map(|result| result.unwrap_or_else(|| (lines.to_vec(), origins.to_vec())))
+    }
+
+    /// Run all active hooks and state changes, but let the caller reuse a
+    /// single untouched input row. An empty expansion is still Some.
+    pub fn expand_active_changes(
+        &mut self,
+        lines: &[String],
+        origins: &[types::source_map::SourceOrigin],
+        validator: Option<StatementValidator>,
+        caller: Option<&mut Self>,
+    ) -> Result<Option<ExpandedSource>, MacroError> {
         debug_assert!(self.runtime_streaming);
         // A bundled definition uses a separate processor for isolation, but
         // generated names are still bound in the calling module's scope.
@@ -896,7 +912,7 @@ impl MacroProcessor {
             self.invocations.clone_from(&owner.invocations);
         }
         self.statement_validator = validator;
-        let result = self.expand_with_origins(lines, origins);
+        let result = self.expand_changes(lines, origins, 0);
         self.statement_validator = None;
         if let Some(owner) = caller {
             owner.invocations.clone_from(&self.invocations);
@@ -974,7 +990,17 @@ impl MacroProcessor {
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
         depth: usize,
-    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
+    ) -> Result<ExpandedSource, MacroError> {
+        self.expand_changes(lines, origins, depth)
+            .map(|result| result.unwrap_or_else(|| (lines.to_vec(), origins.to_vec())))
+    }
+
+    fn expand_changes(
+        &mut self,
+        lines: &[String],
+        origins: &[types::source_map::SourceOrigin],
+        depth: usize,
+    ) -> Result<Option<ExpandedSource>, MacroError> {
         if depth > self.max_depth {
             return Err(MacroError::new(
                 format!(
@@ -1327,7 +1353,15 @@ impl MacroProcessor {
                 }
             }
 
-            out.push(head.normalized_incbin().unwrap_or_else(|| line.clone()));
+            let normalized = head.normalized_incbin();
+            if self.runtime_streaming
+                && lines.len() == 1
+                && origins.len() == 1
+                && normalized.is_none()
+            {
+                return Ok(None);
+            }
+            out.push(normalized.unwrap_or_else(|| line.clone()));
             out_origins.push(origin.clone());
             if !self.runtime_streaming
                 && crate::preprocess::parse_include_target_from_source_line(line).is_some()
@@ -1352,7 +1386,7 @@ impl MacroProcessor {
             ));
         }
 
-        Ok((out, out_origins))
+        Ok(Some((out, out_origins)))
     }
 }
 
@@ -1403,6 +1437,40 @@ impl MacroProcessor {
 #[cfg(test)]
 mod tests {
     use super::{CompileTimeVisibility, MacroProcessor};
+
+    #[test]
+    fn unchanged_active_input_is_distinct_from_an_empty_expansion() {
+        let mut processor = MacroProcessor::new()
+            .with_statement_support()
+            .with_runtime_streaming();
+        let sites = [types::source_map::SourceOrigin::new(
+            Some("app.asm".into()),
+            17,
+        )];
+        let mut changes = |line: &str| {
+            processor
+                .expand_active_changes(&[line.to_owned()], &sites, None, None)
+                .unwrap()
+        };
+        assert_eq!(changes("  nop"), None);
+        assert_eq!(
+            changes(" .incbin 'f'"),
+            Some((vec![" .incbin \"f\"".into()], sites.to_vec()))
+        );
+        let empty = processor
+            .expand_active_changes(
+                &[".statement Empty".into(), ".endstatement".into()],
+                &[],
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(empty, Some((vec![], vec![])));
+        let called = processor
+            .expand_active_changes(&[" Empty".into()], &sites, None, None)
+            .unwrap();
+        assert_eq!(called, Some((vec![], vec![])));
+    }
 
     #[test]
     fn active_expansion_preserves_sites_and_incbin_names() {

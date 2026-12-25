@@ -2,11 +2,9 @@
 // Copyright (C) 2026 Erik van der Tier
 
 use super::macro_processor_args_subst::{is_valid_ident, parse_label};
-use super::{MacroError, MacroProcessor};
+use super::{ExpandedSource, MacroError, MacroProcessor};
 use std::collections::HashMap;
 use types::source_map::{SourceOrigin, StructuredScopeAction, StructuredValueRef};
-
-type ExpandedSource = (Vec<String>, Vec<SourceOrigin>);
 
 #[derive(Debug, Clone)]
 pub(super) struct CapturedInstructions {

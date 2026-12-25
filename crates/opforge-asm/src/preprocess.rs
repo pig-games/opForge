@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use opcore::macro_processor::{
-    CompileTimeVisibility, MacroError, MacroExports, MacroProcessor, NativeStatementExport,
-    StatementSupportHooks, TemplateInvocation,
+    CompileTimeVisibility, ExpandedSource, MacroError, MacroExports, MacroProcessor,
+    NativeStatementExport, StatementSupportHooks, TemplateInvocation,
 };
 use opcore::parser::{StatementCaptureText, StatementSignature};
 use opcore::text_utils::to_upper;
@@ -219,15 +219,15 @@ impl AsmMacroProcessor {
         self.inner.observe_bundled_from(&caller.inner, source);
     }
 
-    pub(crate) fn expand_active_lines(
+    pub(crate) fn expand_active_changes(
         &mut self,
         lines: &[String],
         origins: &[types::source_map::SourceOrigin],
         validator: Option<opcore::macro_processor::StatementValidator>,
         caller: Option<&mut Self>,
-    ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), AsmMacroError> {
+    ) -> Result<Option<ExpandedSource>, AsmMacroError> {
         self.trace_expansion(|inner| {
-            inner.expand_active_lines(
+            inner.expand_active_changes(
                 lines,
                 origins,
                 validator,

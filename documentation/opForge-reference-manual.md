@@ -3234,14 +3234,18 @@ Both editions can generate a relocatable Amiga `HUNK_UNIT` from a flat source
 with one implicit CODE section. For example:
 
 ```sh
-opforge --cpu 68020 answer.s --hunk-object answer.o
+opforge --cpu 68020 answer.s --hunk-object
+opforge --cpu 68020 -i answer.s --hunk-object
+opforge --cpu 68020 answer.s --hunk-object custom.obj
 ```
 
-Omit the `.output` line from the source example below when using the CLI flag.
-The **PC edition** requires the output filename. On **AmigaOS**, the filename
-may be omitted (`opforge --cpu 68020 answer.s --hunk-object`), in which case
-the output uses the derived basename and `.o` extension. Place the input
-before the flag when omitting the filename.
+Omit the `.output` line from the source example below for these commands.
+The first two forms both write `answer.o`. Put the input first when omitting
+the filename. A following value is an output name, so a lone source name
+after `--hunk-object` is ambiguous and rejected. An explicit name is used
+as given, even without an extension. An empty string is invalid.
+On the **PC edition**, `-o build/answer` puts the derived `answer.o` or
+an explicit relative name such as `custom.obj` under `build/`.
 
 The object writer supports module-level `.export` of address labels, local 32-bit
 relocations and resolved same-section branches. Use `.extern` for absolute
@@ -3252,18 +3256,23 @@ Unresolved externals cannot choose a conditional branch. Compact guards
 can still inspect the local address for alignment. See the
 [native object limits and example](motorola-source-migration.md#standalone-code-objects-on-amigaos).
 
-For explicit sections on AmigaOS, omit `--hunk-object` and use one
-`.output "unit.o", format=hunk-object, sections=code,data,bss` with up to
-32 concrete sections in output order. Only `format` and `sections` are
-supported on this declaration. Close each dotted `.section` with `.endsection`.
+For explicit dotted sections on either edition, omit `--hunk-object` and use
+`.output "unit.o", format=hunk-object, sections=code,data,bss`.
+On AmigaOS select up to 32 concrete sections in output order. Only `format`
+and `sections` are supported on this declaration. Close each dotted
+`.section` with `.endsection`.
 Specify `memory=any`, `memory=chip` or `memory=fast` at most once per
 `.section`. Use `.res byte,n` for BSS. See the [three-section example](motorola-source-migration.md#named-sections-on-amigaos).
-Logical mappings and additional output declarations are unsupported on
-this native object path.
+Logical mappings are unsupported on this native object path.
 
-On the **PC edition**, the explicit CLI output filename retains its extension.
-Use only one of `--hunk` and `--hunk-object` on the command line. On the
-**PC edition**, a separate source output can coexist at a different path.
+Use only one of `--hunk` and `--hunk-object` on the command line. A
+source-declared Hunk executable or object can share the implicit CODE
+selection at a different destination. On AmigaOS the two outputs must use
+that same selection. Executables require resolved imports.
+Give every output, including the listing, its own path separate from inputs.
+Motorola `SECTION` switches retain the implicit opening CODE hunk and can
+add named hunks to the CLI object. The output basename is the `HUNK_UNIT`
+name, so use matching basenames for byte comparisons.
 
 ```asm
 .cpu 68000
@@ -3612,11 +3621,11 @@ Outputs:
 - `-x, --hex [FILE]`: Intel HEX output (optional filename).
 - `-s, --srec [FILE]`: Motorola S-record output (optional filename).
 - `--hunk [FILE]`: **AmigaOS** Hunk executable output (optional filename).
-- `--hunk-object FILE`: writes a [standalone Hunk object](#standalone-hunk-objects)
-  with an implicit CODE section in both editions. On **AmigaOS**, the filename
-  is optional and defaults to the derived basename with `.o`; put the input
-  before the flag when omitting it. Use a source output declaration for an
-  object with named sections.
+- `--hunk-object [FILE]`: writes a [standalone Hunk object](#standalone-hunk-objects)
+  with an implicit CODE section on both editions. Put the input first,
+  as in `opforge main.s --hunk-object`, to derive `main.o`. An explicit
+  name is kept exactly. Use a source output declaration to select dotted
+  sections.
 - `-b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]`: binary image with optional range(s),
   repeatable (`ssss`/`eeee` are 4-8 hex digits).
 - `--dependencies <FILE>`: write Makefile-compatible dependency rules.

@@ -1,43 +1,9 @@
 ; @opforge-owner: opforge.assembler.output.artifacts
+	.include "artifact_destinations.i"
+
 ; A standalone unit has no executable load table. Finish every section's
 ; metadata and validate its borrowed spans before opening the destination.
 writeObject	.block
-	tst.w State.MetadataOutput+metadata_output.Frame.HexSet(a6)
-	bne.w bad
-	lea State.MetadataOutput(a6), a0
-	jsr metadata_output.resolveBin
-	cmpi.l #metadata_output.BIN_END, d0
-	bne.w bad
-	cmpi.w #api.OUTPUT_SOURCE, State.Options+Request.Kind(a6)
-	beq.w declared
-	tst.l State.ResolvedOutputs+memory.Block.Used(a6)
-	bne.w bad
-	move.l State.Options+Request.Path(a6), State.SelectedOutputPath(a6)
-	bra.w selected
-declared
-	bsr.w beginOutputs
-	lea State.OutputCursor(a6), a0
-	jsr output_plan.next
-	bne.w bad
-	cmpi.w #output_plan.HUNK, d1
-	bne.w bad
-	move.l output_plan.Cursor.Options(a0), d0
-	beq.w bad
-	movea.l d0, a1
-	cmpi.b #source.HUNK_OBJECT_FORMAT, (a1)
-	bne.w bad
-	bsr.w copyOutputPath
-	lea State.OutputCursor(a6), a0
-	jsr output_plan.next
-	cmpi.l #output_plan.END, d0
-	bne.w bad
-selected
-	movea.l State.Options+Request.Libraries(a6), a0
-	cmpa.w #0, a0
-	beq.w plan
-	tst.l linklib.State.Records+memory.Block.Used(a0)
-	bne.w bad
-plan
 	move.w #source.HUNK_OBJECT_FORMAT, State.SelectedHunkMode(a6)
 	bsr.w planHunkParts
 	bne.w bad

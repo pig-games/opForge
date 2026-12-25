@@ -14,6 +14,7 @@
 	.use opforge.assembler.output.hunk_link_session as linkSession
 	.use opforge.assembler.layout.linklib as linklib
 	.use opforge.assembler.source.archive_build as archiveBuild
+	.use opforge.assembler.output.destinations as destinations
 	.use opforge.assembler.output.map_geometry as mapGeometry
 	.use opforge.assembler.output.map_text as mapText
 	.use opforge.assembler.output.listing_text as listingText
@@ -56,8 +57,9 @@ SymbolRows	.long ?  ; optional published occurrence view
 ListPath	.long ?  ; optional CLI name including explicit empty for the default
 Libraries	.long ?  ; optional final active linklib.State
 ArchiveBuild	.long ?  ; optional missing archive path set
+Origins	.long ?  ; borrowed block of physical source paths, row zero reserved
 	.endstruct
-REQUEST_BYTES = Request.ArchiveBuild+4
+REQUEST_BYTES = Request.Origins+4
 ; Output-owned cursors, selections, temporary allocations and optional payload store.
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct
@@ -239,14 +241,17 @@ writeAll	.block
 sourceMode
 	tst.l State.Options+Request.ArchiveBuild(a6)
 	bne.w writeLibraryOutput
+	movea.l State.Options+Request.Assembly(a6), a0
+	cmpi.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
+	blo.w listing
+	bsr.w checkUnitOutputs
+	bne.w bad
+listing
 	tst.b State.MetadataOutput+metadata_output.Frame.ResolvedList(a6)
 	beq.w ordinary
 	bsr.w writeListing
 	bne.w bad
 ordinary
-	movea.l State.Options+Request.Assembly(a6), a0
-	cmpi.w #assembly.UNIT_CODE, assembly.Frame.ObjectSections(a0)
-	bhs.w writeObject
 	tst.w State.Options+Request.Kind(a6)
 	beq.w explicit
 	cmpi.w #3, State.Options+Request.Kind(a6)
@@ -260,6 +265,12 @@ explicit
 	move.l State.Options+Request.Path(a6), State.SelectedOutputPath(a6)
 	clr.l State.OutputCursor+output_plan.Cursor.Options(a6)
 	clr.l State.PrefixBytes(a6)
+	cmpi.w #api.OUTPUT_OBJECT, d1
+	bne.w provider
+	bsr.w writeObject
+	bne.w bad
+	bra.w sources
+provider
 	tst.w d1
 	beq.w autoArtifact
 	bsr.w writeProvider
@@ -309,6 +320,11 @@ next
 	beq.w mapArtifact
 	cmpi.w #output_plan.EXPORT_SECTIONS, d1
 	beq.w exportArtifact
+	bsr.w isUnit
+	bne.w sourceProvider
+	bsr.w writeObject
+	bra.w written
+sourceProvider
 	bsr.w writeProvider
 	bra.w written
 

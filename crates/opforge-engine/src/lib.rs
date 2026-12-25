@@ -7,6 +7,7 @@ mod active_include_tests;
 mod archive_build;
 mod io;
 mod object_outputs;
+pub use object_outputs::same_destination;
 mod processing;
 mod source_graph;
 #[cfg(test)]
@@ -1695,10 +1696,12 @@ pub fn resolve_output_plan(
             resolve_output_path_checked(&out_base, Some(name.to_string()), "hunk")
                 .map(|path| path.map(|path| (path, LinkerOutputFormat::Hunk)))
         }
+        (None, Some("")) => resolve_output_path_checked(&out_base, Some(String::new()), "o")
+            .map(|path| path.map(|path| (path, LinkerOutputFormat::HunkObject))),
         (None, Some(name)) => {
             let path = Path::new(name);
             if name.trim().is_empty() || path.file_name().is_none() {
-                Err("--hunk-object requires an explicit filename".to_string())
+                Err("--hunk-object requires a nonempty filename".to_string())
             } else if request.out_dir.is_some() && path.is_absolute() {
                 Err("Output path escapes resolved output root".to_string())
             } else {
@@ -2138,7 +2141,7 @@ fn run_assembly_with_prepared(
         return Err(AsmRunError::new(
             AsmError::new(
                 AsmErrorKind::Directive,
-                ".export requires Hunk object output (--hunk-object FILE or format=hunk-object)",
+                ".export requires Hunk object output (--hunk-object [FILE] or format=hunk-object)",
                 None,
             ),
             remap_diags(&mut assembler),
@@ -2158,6 +2161,23 @@ fn run_assembly_with_prepared(
             AsmError::new(
                 AsmErrorKind::Directive,
                 ".linklib requires Hunk executable output",
+                None,
+            ),
+            remap_diags(&mut assembler),
+            report_lines.clone(),
+        ));
+    }
+
+    if cli_object
+        && pass1.errors == 0
+        && !assembler
+            .sections()
+            .contains_key(vm::output_model::IMPLICIT_HUNK_CODE_SECTION_NAME)
+    {
+        return Err(AsmRunError::new(
+            AsmError::new(
+                AsmErrorKind::Cli,
+                "--hunk-object requires implicit CODE; for explicit .section declarations use .output \"file.o\",format=hunk-object,sections=NAME",
                 None,
             ),
             remap_diags(&mut assembler),

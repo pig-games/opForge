@@ -42,8 +42,10 @@ for worked examples and limitations.
   it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)
   and Python conversion tool support incremental migration.
 - [Standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
-  are available on both editions. Desktop requires a filename after
-  `--hunk-object`. AmigaOS allows an optional filename for implicit CODE.
+  are available on both editions. `opforge main.s --hunk-object` writes
+  `main.o`. An explicit name keeps its exact extension, including no extension.
+  Distinct Hunk outputs can share the same implicit CODE selection. Input
+  and output path collisions are rejected before writing the object or listing.
   For up to 32 named sections on AmigaOS, use a single source
   `.output` with `format=hunk-object` and `sections=` instead.
 - Native builds stream large assets and Hunk output, batch writes when

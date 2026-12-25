@@ -53,7 +53,8 @@ def render_html(source, ref):
     # table layout that would make the other tables unnecessarily narrow.
     pattern = (
         r'(<h3 id="a3-scope-behavior-at-a-glance">.*?</h3>\s*<p>.*?</p>\s*)'
-        r'<table>(?=\s*<thead>\s*<tr class="header">\s*<th>Construct</th>'
+        # Pandoc emits either a bare header row or one with class="header".
+        r'<table>(?=\s*<thead>\s*<tr(?: class="header")?>\s*<th>Construct</th>'
         r'\s*<th>Definition lookup</th>)'
     )
     columns = "".join(f'<col style="width:{width}%">' for width in (15, 24, 21, 19, 21))

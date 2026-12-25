@@ -536,6 +536,7 @@ artifactsReady
 	move.l #EmissionSpans, artifacts.Request.Spans(a1)
 	move.l #RelocBlock, artifacts.Request.Relocs(a1)
 	move.l #LinkLibraries, artifacts.Request.Libraries(a1)
+	move.l #SourceAcquisition+acquisition.State.Origins, artifacts.Request.Origins(a1)
 	move.l RunArchive, artifacts.Request.ArchiveBuild(a1)
 	move.l #Records, artifacts.Request.Records(a1)
 	move.l #MetadataConfig, artifacts.Request.Config(a1)
@@ -1103,14 +1104,19 @@ outputPolicy
 	btst #sectionPrepare.OBJECT_BIT, d0
 	beq.w noObjectDeclaration
 	move.w #assembly.UNIT_SECTIONS, Work+assembly.Frame.ObjectSections
-	cmpi.w #api.OUTPUT_SOURCE, CliOutputKind
-	bne.w completionBad
 	tst.l sectionPrepare.State.LogicalDeclared(a0)
 	bne.w completionBad
-	bra.w unit
+	cmpi.w #api.OUTPUT_SOURCE, CliOutputKind
+	beq.w unit
+	cmpi.w #api.OUTPUT_HUNK, CliOutputKind
+	beq.w requireOpening
+	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
+	bne.w completionBad
+	bra.w requireOpening
 noObjectDeclaration
 	cmpi.w #api.OUTPUT_OBJECT, CliOutputKind
 	bne.w ordinaryOutput
+requireOpening
 	tst.l Work+assembly.Frame.OpeningHunk
 	beq.w completionBad
 	move.w #assembly.UNIT_CODE, Work+assembly.Frame.ObjectSections

@@ -109,6 +109,18 @@ lock	.segment name=d1, accessMode=d2
 	jsr amigaos.dos.interface.LOCK(a6)
 	.endsegment
 
+; D0=LOCK_SAME for two locks on the same object (V36+).
+; Inputs: D1=first shared lock, D2=second shared lock.
+sameLock	.segment first=d1, second=d2
+	.if ".{first}" != "d1"
+	move.l .first, d1
+	.endif
+	.if ".{second}" != "d2"
+	move.l .second, d2
+	.endif
+	jsr amigaos.dos.interface.SAME_LOCK(a6)
+	.endsegment
+
 ; No result; releases the lock BPTR (zero is harmless).
 ; Inputs: D1=lock.
 unLock	.segment lock=d1

@@ -1462,7 +1462,8 @@ directly without enabling a compatibility profile.
 
 The [object writer](../native/motorola68000/amigaos/assembler/output/artifact_object.i)
 uses the output basename as the `HUNK_UNIT` name. With `--hunk-object` it
-emits a single named `CODE` hunk. Local 32-bit addresses use `HUNK_RELOC32`
+emits an implicit `CODE` hunk. Motorola `SECTION` switches can add named
+hunks after it. Local 32-bit addresses use `HUNK_RELOC32`
 with section-relative addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
 holds sorted `EXT_DEF` records with exact label spelling and byte offsets.
 A trailing half-longword gets `4e 71` padding. Odd byte lengths use zeros.
@@ -1488,8 +1489,11 @@ In `ApolloTakeOver.o`, the absolute definition is `_LVOCloseWorkBench`
 `$10`, `_LVOFindTask` at `$20` and `_LVOSetTaskPri` at `$28`. Use the
 external Apollo linker to resolve the three calls.
 
-Use the CLI option for a flat source without other output declarations.
-Omitting the path after `--hunk-object` on AmigaOS selects the `.o` suffix.
+On either edition use `opforge routine.s --hunk-object` for `routine.o` or
+`opforge -i routine.s --hunk-object custom` for an extensionless `custom`.
+Keep the input first when omitting the path. A separate Hunk output in
+the source can share the implicit selection at a distinct path. AmigaOS
+requires that shared selection when combining these outputs.
 
 ### Named sections on AmigaOS
 

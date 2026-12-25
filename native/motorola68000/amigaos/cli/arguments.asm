@@ -23,7 +23,7 @@ MALFORMED = 10
 CAPACITY = 11
 CONFLICT = 12
 State	.struct
-InputStyle	.word ?  ; 1 positional, 2 explicit -i/--infile
+InputStyle	.word ?  ; 0 current drawer, 1 positional, 2 explicit -i/--infile
 BinRequested	.word ?
 OutputKind	.word ?  ; 0 none, 1 binary, 2 Hunk, 4 Hex, 5 S-record, 6 Hunk unit
 OutputDefault	.word ?  ; CLI requested output with no explicit filename
@@ -390,6 +390,17 @@ optionalPath
 	bne.w done
 	lea State.Token(a4), a2
 copyOutput
+	cmpi.w #K_OBJECT, d2
+	bne.w checkRange
+	; A decoded value (including --hunk-object=) is never an omission.
+	movea.l a2, a0
+nonblank
+	move.b (a0)+, d0
+	beq.w rejectMissing
+	cmpi.b #' ', d0
+	bls.w nonblank
+	bra.w copyPath
+checkRange
 	cmpi.w #K_BIN, d2
 	bne.w copyPath
 	bsr.w range
@@ -426,7 +437,6 @@ showVersion
 complete
 	tst.w State.InputStyle(a4)
 	bne.w inputReady
-	move.w #1, State.InputStyle(a4)
 	move.b #'.', State.Input(a4)
 inputReady
 	tst.b State.RuntimePackage(a4)

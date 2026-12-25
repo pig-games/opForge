@@ -314,16 +314,17 @@ pub struct Cli {
     #[arg(
         long = "hunk-object",
         value_name = "FILE",
+        num_args = 0..=1,
         value_parser = clap::builder::NonEmptyStringValueParser::new(),
         conflicts_with = "hunk_name",
-        help = "Emit a linkable AmigaOS Hunk object to FILE"
+        long_help = "Emit a linkable AmigaOS Hunk object. FILE is optional; when omitted, the output base is used with a .o extension. Put the input first: opforge main.s --hunk-object. Explicit filenames keep their extension."
     )]
-    pub hunk_object_name: Option<String>,
+    pub hunk_object_name: Option<Option<String>>,
     #[arg(
         short = 'o',
         long = "outfile",
         value_name = "BASE",
-        long_help = "Output filename base when -l/-x/-s/--hunk omit filenames, and for -b when a filename is omitted. Defaults to the input base. With multiple inputs, BASE must be a directory."
+        long_help = "Output filename base when -l/-x/-s/--hunk/--hunk-object omit filenames, and for -b when a filename is omitted. Defaults to the input base. With multiple inputs, BASE must be a directory."
     )]
     pub outfile: Option<String>,
     #[arg(
@@ -1215,6 +1216,24 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
         )?,
     };
 
+    if cli.infiles.is_empty() && cli.positional_inputs.is_empty() {
+        if let Some(Some(name)) = &cli.hunk_object_name {
+            let ext = Path::new(name).extension().and_then(|ext| ext.to_str());
+            if Path::new(name).is_dir()
+                || ext.is_some_and(|ext| {
+                    input_extensions
+                        .asm_exts
+                        .iter()
+                        .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+                })
+            {
+                return Err(cli_error(
+                    "Ambiguous --hunk-object filename; put the input first: opforge main.s --hunk-object, or use -i/--infile",
+                ));
+            }
+        }
+    }
+
     let input_paths = if !cli.infiles.is_empty() {
         if !cli.positional_inputs.is_empty() {
             return Err(AsmRunError::new(
@@ -1544,6 +1563,27 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
         return Err(cli_error("--apply-fixits conflicts with --fixits-dry-run"));
     }
 
+    // These CLI writers operate outside the engine's output plan. In particular
+    // opening the diagnostics stream may truncate the source before pass one.
+    for path in effective_error_file
+        .iter()
+        .filter(|_| !effective_no_error)
+        .chain(cli.fixits_output.iter())
+    {
+        for input in &input_paths {
+            let root = if input.is_dir() {
+                input_base_from_path(input, &input_extensions)
+                    .ok()
+                    .map(|(root, _)| PathBuf::from(root))
+            } else {
+                None
+            };
+            if engine::same_destination(path, root.as_deref().unwrap_or(input)) {
+                return Err(cli_error("CLI destination conflicts with an input file"));
+            }
+        }
+    }
+
     Ok(CliConfig {
         input_paths,
         input_extensions,
@@ -1553,7 +1593,7 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
         bin_specs,
         srec_name: cli.srec_name.clone(),
         hunk_name: cli.hunk_name.clone(),
-        hunk_object_name: cli.hunk_object_name.clone(),
+        hunk_object_name: cli.hunk_object_name.clone().map(Option::unwrap_or_default),
         fill_byte,
         fill_byte_set,
         out_dir,

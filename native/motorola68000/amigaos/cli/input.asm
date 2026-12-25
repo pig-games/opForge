@@ -23,6 +23,24 @@ resolve	.block
 	movea.l d0, a3  ; aligned FIB for either incoming stack residue
 	movea.l a0, a4
 	movea.l a1, a5
+	; Do not consume a lone source as FILE and assemble the current drawer.
+	tst.w args.State.InputStyle(a4)
+	bne.w input
+	cmpi.w #6, args.State.OutputKind(a4)
+	bne.w input
+	lea args.State.Output(a4), a0
+	tst.b (a0)
+	beq.w input
+	bsr.w sourceName
+	beq.w failMissing
+	lea args.State.Output(a4), a0
+	cmpi.w #$2e00, (a0)
+	beq.w failMissing
+	bsr.w inspect
+	bne.w input
+	tst.l dos.Fib.EntryType(a3)
+	bgt.w failMissing
+input
 	lea args.State.Input(a4), a0
 	cmpi.w #$2e00, (a0)  ; Shell '.' maps to the AmigaDOS empty current-dir path
 	bne.w named
@@ -182,7 +200,7 @@ bad
 	rts
 	.bend  ; sourceName
 ; Fill an omitted explicit output name from the original input basename.
-; D5=entry type, A4=args.State. Explicit names gain an extension if absent.
+; D5=entry type, A4=args.State. Only omitted object names gain a suffix.
 ; D0/CCR=status, clobbers D1-D4/A0-A2. All copies stay within PATH_BYTES.
 outputName	.block
 	bsr.w outputBase
@@ -205,6 +223,8 @@ defaultCopied
 	subq.l #1, a1  ; overwrite the copied terminator with the suffix
 	bra.w extension
 explicit
+	cmpi.w #6, args.State.OutputKind(a4)
+	beq.w ready
 	moveq #0, d3
 	moveq #0, d4
 	movea.l a1, a2

@@ -7,9 +7,15 @@ use std::{
 };
 
 fn run(root: &Path, args: &[&str]) -> Output {
+    let mut inputs = vec!["-i", "main.s"];
+    inputs.extend_from_slice(args);
+    invoke(root, &inputs)
+}
+
+fn invoke(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_opforge"))
         .current_dir(root)
-        .args(["--no-env", "-i", "main.s"])
+        .arg("--no-env")
         .args(args)
         .output()
         .unwrap()
@@ -46,29 +52,38 @@ fn cli_object_and_source_executable_can_coexist_as_dependency_targets() {
         format!("{ROUTINE}.output \"app.hunk\",format=hunk\n"),
     )
     .unwrap();
-    let output = run(
-        root,
-        &["--hunk-object", "out.o", "--dependencies", "main.d"],
-    );
-    assert!(output.status.success(), "{output:?}");
-    assert!(root.join("app.hunk").is_file());
-    assert!(root.join("out.o").is_file());
-    let deps = fs::read_to_string(root.join("main.d")).unwrap();
-    assert!(
-        deps.contains("out.o") && deps.contains("app.hunk"),
-        "{deps}"
-    );
+    for (args, name) in [
+        (
+            &["--hunk-object", "out.o", "--dependencies", "main.d"][..],
+            "out.o",
+        ),
+        (&["--dependencies", "main.d", "--hunk-object"][..], "main.o"),
+    ] {
+        let output = run(root, args);
+        assert!(output.status.success(), "{output:?}");
+        assert!(fs::read(root.join("app.hunk"))
+            .unwrap()
+            .starts_with(&1011u32.to_be_bytes()));
+        assert!(fs::read(root.join(name))
+            .unwrap()
+            .starts_with(&999u32.to_be_bytes()));
+        let deps = fs::read_to_string(root.join("main.d")).unwrap();
+        assert!(deps.contains(name) && deps.contains("app.hunk"), "{deps}");
+        for generated in [name, "app.hunk", "main.d"] {
+            fs::remove_file(root.join(generated)).unwrap();
+        }
+    }
 }
 
 #[test]
-fn object_requires_an_explicit_unambiguous_destination() {
+fn object_rejects_empty_conflicting_and_multiple_input_requests() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("main.s"), ROUTINE).unwrap();
     fs::write(root.join("other.s"), ROUTINE).unwrap();
     for args in [
-        &["--hunk-object"][..],
-        &["--hunk-object", ""],
+        &["--hunk-object", ""][..],
+        &["--hunk-object="],
         &["--hunk-object", "out.o", "--hunk"],
         &["--hunk-object", "out.o", "-i", "other.s"],
     ] {
@@ -83,6 +98,169 @@ fn object_requires_an_explicit_unambiguous_destination() {
 }
 
 #[test]
+fn omitted_object_name_matches_explicit_bytes_and_respects_output_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.s"), ROUTINE).unwrap();
+    let output = run(root, &["--hunk-object", "main.o"]);
+    assert!(output.status.success(), "{output:?}");
+    let expected = fs::read(root.join("main.o")).unwrap();
+    for args in [
+        &["main.s", "--hunk-object"][..],
+        &["-i", "main.s", "--hunk-object"],
+        &["-i", "main.s", "-o", "build/main", "--hunk-object"],
+    ] {
+        fs::remove_file(root.join("main.o")).unwrap();
+        let output = invoke(root, args);
+        assert!(output.status.success(), "{args:?} {output:?}");
+        let path = if args.contains(&"build/main") {
+            "build/main.o"
+        } else {
+            "main.o"
+        };
+        assert_eq!(fs::read(root.join(path)).unwrap(), expected);
+    }
+    assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), ROUTINE);
+}
+
+#[test]
+fn current_folder_default_remains_available_but_source_value_is_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.s"), ROUTINE).unwrap();
+    for args in [
+        &["--hunk-object", "main.s"][..],
+        &["--hunk-object=main.s"],
+        &["--hunk-object", "."],
+    ] {
+        let output = invoke(root, args);
+        assert!(!output.status.success(), "{args:?} {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Ambiguous --hunk-object"));
+        assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), ROUTINE);
+    }
+    for args in [
+        &["--hunk-object", "legacy.obj"][..],
+        &["--hunk-object", "legacy"],
+        &["--hunk-object"],
+    ] {
+        let output = invoke(root, args);
+        assert!(output.status.success(), "{args:?} {output:?}");
+        let derived = format!("{}.o", root.file_name().unwrap().to_str().unwrap());
+        let name = args.get(1).copied().unwrap_or(&derived);
+        let unit = fs::read(root.join(name)).unwrap();
+        assert!(unit.starts_with(&999u32.to_be_bytes()));
+        assert!(unit.windows(4).any(|s| s == [0x70, 42, 0x4e, 0x75]));
+    }
+}
+
+#[test]
+fn omitted_destination_conflict_preserves_all_existing_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = format!("{ROUTINE}.output \"main.o\",format=hunk-object\n");
+    fs::write(root.join("main.s"), &source).unwrap();
+    fs::write(root.join("main.o"), b"object sentinel").unwrap();
+    let output = run(root, &["--hunk-object"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("destination conflicts"));
+    assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), source);
+    assert_eq!(fs::read(root.join("main.o")).unwrap(), b"object sentinel");
+}
+
+#[test]
+fn explicit_sections_require_source_selection_before_any_output_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = concat!(
+        ".cpu 68020\n.section text,kind=code\n rts\n.endsection\n",
+        ".section gfx,kind=data\n.long $12345678\n.endsection\n",
+        ".section work,kind=bss\n.res byte,8\n.endsection\n",
+        ".output \"selected.o\",format=hunk-object,sections=text,gfx,work\n"
+    );
+    fs::write(root.join("main.s"), source).unwrap();
+    for path in ["selected.o", "main.o", "main.lst"] {
+        fs::write(root.join(path), b"keep").unwrap();
+    }
+    let output = run(root, &["-l", "--hunk-object"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("use .output"),
+        "{output:?}"
+    );
+    for path in ["selected.o", "main.o", "main.lst"] {
+        assert_eq!(fs::read(root.join(path)).unwrap(), b"keep");
+    }
+    let output = run(root, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let unit = fs::read(root.join("selected.o")).unwrap();
+    for records in [
+        &[1001u32, 1, 0x4e75_4e71, 1010][..],
+        &[1002, 1, 0x1234_5678, 1010],
+        &[1003, 2, 1010],
+    ] {
+        let bytes: Vec<_> = records.iter().flat_map(|word| word.to_be_bytes()).collect();
+        assert!(
+            unit.windows(bytes.len()).any(|part| part == bytes),
+            "{unit:02x?}"
+        );
+    }
+}
+
+#[test]
+fn motorola_section_switches_keep_code_data_bss_exports_and_relocations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.s"),
+        concat!(
+            ".cpu 68020\n SECTION text,CODE\n XDEF _Fetch\n_Fetch:\n",
+            " move.l #bytes_here,d0\n rts\n SECTION gfx,DATA\n",
+            "bytes_here:\n dc.l $12345678\n SECTION work,BSS\n ds.b 8\n"
+        ),
+    )
+    .unwrap();
+    let output = run(root, &["--syntax", "mot", "--hunk-object", "main.o"]);
+    assert!(output.status.success(), "{output:?}");
+    let expected = fs::read(root.join("main.o")).unwrap();
+    for records in [
+        // The implicit empty CODE hunk precedes text; gfx is hunk 2.
+        &[1001u32, 2, 0x203c_0000, 0x0000_4e75, 1004, 1, 2, 2, 0][..],
+        &[1002, 1, 0x1234_5678, 1010],
+        &[1003, 2, 1010],
+    ] {
+        let bytes: Vec<_> = records.iter().flat_map(|word| word.to_be_bytes()).collect();
+        assert!(
+            expected.windows(bytes.len()).any(|part| part == bytes),
+            "{expected:02x?}"
+        );
+    }
+    assert!(expected.windows(6).any(|part| part == b"_Fetch"));
+    fs::remove_file(root.join("main.o")).unwrap();
+    let output = run(root, &["--syntax", "mot", "--hunk-object"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(root.join("main.o")).unwrap(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn source_alias_destinations_are_rejected_without_changing_source_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.s"), ROUTINE).unwrap();
+    std::os::unix::fs::symlink("main.s", root.join("symbolic.o")).unwrap();
+    fs::hard_link(root.join("main.s"), root.join("hard.o")).unwrap();
+    for name in ["symbolic.o", "hard.o", "./main.s"] {
+        for args in [&["--hunk-object", name][..], &["--hunk-object", "-E", name]] {
+            let output = run(root, args);
+            assert!(!output.status.success(), "{name} {output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("destination conflicts"));
+            assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), ROUTINE);
+            assert_eq!(fs::read_to_string(root.join(name)).unwrap(), ROUTINE);
+        }
+    }
+}
+
+#[test]
 fn object_conflicts_are_rejected_before_writing() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -92,6 +270,10 @@ fn object_conflicts_are_rejected_before_writing() {
     for args in [
         &["--hunk-object", "main.s"][..],
         &["--hunk-object", "./other.o"],
+        &["--hunk-object", "existing.o", "-l", "main.s"],
+        &["--hunk-object", "existing.o", "--dependencies", "main.s"],
+        &["--hunk-object", "existing.o", "-E", "main.s"],
+        &["--hunk-object", "existing.o", "--fixits-output", "main.s"],
         &["--hunk-object", "existing.o", "-l", "existing.o"],
         &["--hunk-object", "existing.o", "-b", "existing.o"],
         &[

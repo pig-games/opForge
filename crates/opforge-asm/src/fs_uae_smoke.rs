@@ -4356,6 +4356,10 @@ mod native_guarded_iterables;
 #[cfg(test)]
 #[path = "tests/native_hunk_unit.rs"]
 mod native_hunk_unit;
+
+#[cfg(test)]
+#[path = "tests/native_cli_parity.rs"]
+mod native_cli_parity;
 #[cfg(test)]
 #[path = "tests/native_include_collections.rs"]
 mod native_include_collections;

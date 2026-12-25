@@ -22,7 +22,7 @@ pub(super) fn translate(op: &str, args: &str) -> Option<String> {
 }
 
 pub(super) fn pc_source(op: &str, args: &str) -> Option<String> {
-    let key = op.to_ascii_lowercase();
+    let key = types::hierarchy::lowercase_key(op);
     let (base, width) = key.split_once('.')?;
     if !matches!(width, "b" | "w" | "l")
         || !matches!(
@@ -32,10 +32,10 @@ pub(super) fn pc_source(op: &str, args: &str) -> Option<String> {
     {
         return None;
     }
-    pc_operand(&format!("{base}.autopc{width}"), args)
+    pc_operand(format_args!("{base}.autopc{width}"), args)
 }
 
-fn pc_operand(op: &str, args: &str) -> Option<String> {
+fn pc_operand(op: impl std::fmt::Display, args: &str) -> Option<String> {
     let (source, tail) = args.split_at(args.find(',').unwrap_or(args.len()));
     let (base, offset) = source
         .trim()

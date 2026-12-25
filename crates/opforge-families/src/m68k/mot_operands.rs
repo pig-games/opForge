@@ -416,18 +416,20 @@ fn classic(
 fn index_operand(operand: &str) -> Option<String> {
     let (displacement, tuple) = operand.split_once('(')?;
     let tuple = tuple.strip_suffix(')')?;
-    let items: Vec<_> = tuple.split(',').map(str::trim).collect();
-    let (disp, base, index) = match items.as_slice() {
-        [base, index] if register(base, b'a') || base.eq_ignore_ascii_case("pc") => (
+    let mut items = tuple.split(',').map(str::trim);
+    let first = items.next()?;
+    let second = items.next()?;
+    let (disp, base, index) = match items.next() {
+        None => (
             if displacement.is_empty() {
                 "0"
             } else {
                 displacement
             },
-            *base,
-            *index,
+            first,
+            second,
         ),
-        [disp, base, index] if displacement.is_empty() => (*disp, *base, *index),
+        Some(third) if displacement.is_empty() && items.next().is_none() => (first, second, third),
         _ => return None,
     };
     if !register(base, b'a') && !base.eq_ignore_ascii_case("pc") {
@@ -439,7 +441,7 @@ fn index_operand(operand: &str) -> Option<String> {
     }
     let (reg, width) = reg.split_once('.').unwrap_or((reg, "w"));
     if (!register(reg, b'd') && !register(reg, b'a'))
-        || !matches!(width.to_ascii_lowercase().as_str(), "w" | "l")
+        || !matches!(lowercase_key(width).as_ref(), "w" | "l")
     {
         return None;
     }
@@ -504,6 +506,13 @@ pub(super) fn constant_expression(text: &str) -> Option<i64> {
             _ => None,
         }
     }
+    // A numeric expression needs a decimal or hex literal after any
+    // opening parentheses and unary signs. Registers, symbols and immediate
+    // markers cannot produce a value here. Parse every candidate as usual.
+    let first = text.trim_start_matches([' ', '\t', '(', '+', '-']);
+    if !matches!(first.as_bytes().first(), Some(b'0'..=b'9' | b'$')) {
+        return None;
+    }
     let tokens = opcore::services::tokenize_line(text, 1).ok()?;
     value(&opcore::services::parse_expression(tokens).ok()?)
 }
@@ -511,16 +520,13 @@ pub(super) fn constant_expression(text: &str) -> Option<i64> {
 // Motorola uses parentheses for both arithmetic grouping and effective
 // addresses. Fold only wholly numeric groups before the EA parser sees them.
 fn numeric_groups(text: &str) -> Option<String> {
-    if text.contains(['\'', '"']) {
+    if !text.contains('(') || text.contains(['\'', '"']) {
         return None;
     }
-    if !text.contains('(') {
-        return None;
-    }
-    let mut result = text.to_owned();
-    let mut changed = false;
+    let mut result = Cow::Borrowed(text);
+    let mut openings = Vec::new();
     loop {
-        let mut openings = Vec::new();
+        openings.clear();
         let mut replacement = None;
         for (i, byte) in result.bytes().enumerate() {
             if byte == b'(' {
@@ -545,8 +551,32 @@ fn numeric_groups(text: &str) -> Option<String> {
         let Some((range, value)) = replacement else {
             break;
         };
-        result.replace_range(range, &value);
-        changed = true;
+        result.to_mut().replace_range(range, &value);
     }
-    changed.then_some(result)
+    match result {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(text) => Some(text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{constant_expression, index_operand, numeric_groups};
+
+    #[test]
+    fn numeric_candidates_retain_checked_arithmetic_and_address_boundaries() {
+        assert_eq!(constant_expression("\t- (+$1f * (7-2))"), Some(-155));
+        assert_eq!(constant_expression(" + 3 ; A0"), Some(3));
+        assert_eq!(constant_expression("($ffffffff * $ffffffff)"), None);
+        for term in ["#1", "(a0)", "-(sp)", "4(a0)", "foo + 1", "%101", "1/0"] {
+            assert_eq!(constant_expression(term), None, "{term}");
+        }
+        assert_eq!(numeric_groups("#((2+3)*4)").as_deref(), Some("#20"));
+        assert_eq!(numeric_groups("4(a0,d0.w)"), None);
+        assert_eq!(numeric_groups("1(2+3)"), None);
+        assert_eq!(index_operand("4(a0,d0)").as_deref(), Some("(4,a0,d0.w)"));
+        assert_eq!(index_operand("(4,a0,d0)").as_deref(), Some("(4,a0,d0.w)"));
+        assert_eq!(index_operand("4(4,a0,d0)"), None);
+        assert_eq!(index_operand("(4,a0,d0,)"), None);
+    }
 }

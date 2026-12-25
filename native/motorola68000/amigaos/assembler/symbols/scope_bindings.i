@@ -184,7 +184,7 @@ prefixes
 	move.l d4, d5
 component
 	subq.l #1, d5
-	beq.w good
+	beq.w exhausted
 	cmpi.b #'.', 0(a4, d5.l)
 	bne.w component
 	movea.l a4, a0
@@ -206,6 +206,40 @@ component
 	move.l d1, d0
 	sub.w layout.State.Base(a6), d0
 	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	bra.w prefixFound
+exhausted
+	; A missing export can still be a field of a bare lexical value. Only
+	; inspect that base after the canonical name and its prefixes have
+	; supplied no plan. Never rebind the dotted alias as a local name.
+	tst.l d6
+	bne.w good
+	tst.w CaptureBindingLocal.Imported(sp)
+	beq.w good
+	move.l CaptureBindingLocal.Origin(sp), d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	.VIEW_NAME a6, a3, a4, ViewFrame.Name1, a6, bad
+	moveq #0, d4
+	move.w records.Entry.Length(a3), d4
+head
+	cmp.l d4, d5
+	bhs.w good
+	cmpi.b #'.', 0(a4, d5.l)
+	beq.w lexicalBase
+	addq.l #1, d5
+	bra.w head
+lexicalBase
+	tst.l d5
+	beq.w good
+	move.w CaptureBindingLocal.Scope(sp), layout.State.Current(a6)
+	movea.l a4, a0
+	move.l d5, d0
+	bsr.w declaredName
+	clr.w layout.State.Current(a6)
+	tst.l d0
+	bne.w good
+	tst.w records.Entry.ScopeKind(a3)
+	bne.w good
 prefixFound
 	tst.w records.Entry.ScopeKind(a3)
 	bne.w component

@@ -69,6 +69,9 @@ for worked examples and limitations.
   or a typed alias. Both editions accept 68k displacements such as
   `lea -.len(Frame)(sp),sp`. Field offsets remain absolute when added to
   a relocatable address.
+- AmigaOS now reads a local record field when the record shares an import
+  alias and the module has no matching export. A matching export takes
+  precedence, and a private one still fails.
 - Desktop and AmigaOS accept `.align boundary, fill[, offset]` to emit
   padding bytes up to a chosen address remainder. One-operand `.align`
   keeps its gap behaviour. AmigaOS recalculates padding when cached modules

@@ -505,8 +505,14 @@ full imported path, including an undeclared complete member spelling. Scope
 occurrence capture uses that identity before checking local declarations. Its
 imported plans retain the canonical spelling and a global lexical origin, so
 ordinary prefix lookup and later whole-name finalization cannot recapture an
-alias-local declaration. Without a member plan, the original source ID still
-passes through ordinary import resolution and visibility diagnostics. Failed
+alias-local declaration. If the complete imported target is absent and no
+canonical prefix supplies a plan, capture can project fields from a bare
+lexical value whose name matches the first component. Only that base uses
+the original lexical scope. The proxy retains the canonical whole name,
+including for forward completion and visibility checks. A local dotted
+declaration cannot replace a missing export. Without a member plan, the
+original source ID still passes through ordinary import resolution and
+visibility diagnostics. Failed
 routing leaves the original reference deferred without selecting a local fallback;
 inactive occurrences are not rejected prematurely. Sticky provider failures remain
 fatal. Forward completion delegates to this same capture path rather than

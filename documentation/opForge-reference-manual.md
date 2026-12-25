@@ -488,10 +488,11 @@ Inner scope symbols shadow outer symbols with the same name.
 Forward scalar references obey this rule too: a local definition later in the
 block takes precedence over an already-defined outer symbol. Dotted paths also
 search relative to the current and parent scopes before the global spelling.
-Imported aliases and full imported module paths select the imported binding first, even
-if a local scope has the same name. Missing, private or ambiguous imported targets
-do not fall back to a local binding. Blocks and namespaces must be closed before
-`.end` or the end of the source; an unfinished scope is an error.
+An import alias or full module path takes precedence over a local dotted
+declaration. Private and ambiguous imports remain errors. If the imported
+module has no `size`, `args.size` can still read a field of a local record
+named `args`. A local declaration named `args.size` cannot supply a missing
+export. Close blocks and namespaces before `.end` or the end of the source.
 
 The **AmigaOS** assembler limits qualified declaration names to 255 bytes. A
 longer speculative lookup candidate does not prevent a reference from finding a

@@ -2435,6 +2435,11 @@ impl ExprCompiler {
     }
 
     fn intern_symbol(&mut self, name: &str) -> Result<u16, PortableExprError> {
+        // The program already owns its first spelling. Most expressions need
+        // no other names, so index only the remaining symbols.
+        if self.symbols.first().is_some_and(|first| first == name) {
+            return Ok(0);
+        }
         if let Some(index) = self.symbol_index.get(name) {
             return Ok(*index);
         }
@@ -2445,7 +2450,9 @@ impl ExprCompiler {
             )
         })?;
         self.symbols.push(name.to_string());
-        self.symbol_index.insert(name.to_string(), next);
+        if next != 0 {
+            self.symbol_index.insert(name.to_string(), next);
+        }
         Ok(next)
     }
 
@@ -2715,6 +2722,23 @@ mod tests {
             !expr_program_has_unstable_symbols(&program, &pass2_finalized, Default::default())
                 .expect("scan should work")
         );
+    }
+
+    #[test]
+    fn expression_symbols_keep_exact_first_use_indices_even_at_capacity() {
+        let mut compiler = ExprCompiler::default();
+        for (name, index) in [("A", 0), ("A", 0), ("a", 1), ("A", 0), ("é", 2), ("a", 1)] {
+            assert_eq!(compiler.intern_symbol(name).unwrap(), index);
+        }
+        assert_eq!(compiler.symbols, ["A", "a", "é"]);
+        for next in 3..=u16::MAX {
+            assert_eq!(compiler.intern_symbol(&next.to_string()).unwrap(), next);
+        }
+        let error = compiler.intern_symbol("overflow").unwrap_err();
+        assert_eq!(error.code, DIAG_EXPR_BUDGET_EXCEEDED);
+        assert_eq!(compiler.intern_symbol("A").unwrap(), 0);
+        assert_eq!(compiler.intern_symbol("65535").unwrap(), u16::MAX);
+        assert_eq!(compiler.symbols.len(), usize::from(u16::MAX) + 1);
     }
 
     #[test]

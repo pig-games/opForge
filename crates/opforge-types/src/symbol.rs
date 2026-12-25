@@ -507,48 +507,32 @@ impl SymbolTable {
     }
 
     pub fn record_symbol_reference(&mut self, source_full_name: &str, target_full_name: &str) {
-        let profile_enabled = rust_symbol_profile_enabled();
-        let started_at = profile_enabled.then(Instant::now);
-        if source_full_name.eq_ignore_ascii_case(target_full_name) {
-            if let Some(started_at) = started_at {
-                self.rust_profile
-                    .record_symbol_reference
-                    .record(started_at.elapsed());
+        let started_at = rust_symbol_profile_enabled().then(Instant::now);
+        if !source_full_name.eq_ignore_ascii_case(target_full_name) {
+            if let Some(idx) = self.reference_module_position(source_full_name) {
+                self.module_info[idx]
+                    .symbol_references
+                    .entry(source_full_name.to_owned())
+                    .or_default()
+                    .insert(target_full_name.to_owned());
             }
-            return;
         }
-        let module_name = self
-            .entry(source_full_name)
-            .and_then(|entry| entry.module_id.clone())
-            .or_else(|| {
-                self.module_symbol_for_full_name(source_full_name)
-                    .map(|(module, _)| module.to_owned())
-            });
-        let Some(module_name) = module_name else {
-            if let Some(started_at) = started_at {
-                self.rust_profile
-                    .record_symbol_reference
-                    .record(started_at.elapsed());
-            }
-            return;
-        };
-        let Some(info) = self.module_info_mut(&module_name) else {
-            if let Some(started_at) = started_at {
-                self.rust_profile
-                    .record_symbol_reference
-                    .record(started_at.elapsed());
-            }
-            return;
-        };
-        info.symbol_references
-            .entry(source_full_name.to_string())
-            .or_default()
-            .insert(target_full_name.to_string());
         if let Some(started_at) = started_at {
             self.rust_profile
                 .record_symbol_reference
                 .record(started_at.elapsed());
         }
+    }
+
+    fn reference_module_position(&self, source: &str) -> Option<usize> {
+        let module = self
+            .entry(source)
+            .and_then(|entry| entry.module_id.as_deref())
+            .or_else(|| {
+                self.module_symbol_for_full_name(source)
+                    .map(|(module, _)| module)
+            })?;
+        self.module_position(module)
     }
 
     /// Replace executed reference provenance at the start of a layout pass.
@@ -1762,6 +1746,39 @@ mod tests {
                 ("lib.part", "other", "é", "other.é"),
             ]
         );
+    }
+
+    #[test]
+    fn reference_edges_keep_source_case_and_prefer_declared_ownership() {
+        use std::collections::HashSet;
+        let mut table = SymbolTable::new();
+        for module in ["lib", "lib.child"] {
+            assert_eq!(table.register_module(module), SymbolTableResult::Ok);
+        }
+        assert_eq!(
+            table.add(
+                "lib.child.start",
+                1,
+                false,
+                SymbolVisibility::Public,
+                Some("lib")
+            ),
+            SymbolTableResult::Ok
+        );
+        table.record_symbol_reference("lib.child.start", "first");
+        table.record_symbol_reference("lib.child.start", "second");
+        table.record_symbol_reference("LIB.child.start", "third");
+        table.record_symbol_reference("lib.child.start", "LIB.CHILD.START");
+        table.record_symbol_reference("lib.child.future", "last");
+        let parent = &table.module("lib").unwrap().symbol_references;
+        assert_eq!(
+            parent["lib.child.start"],
+            HashSet::from(["first".into(), "second".into()])
+        );
+        assert_eq!(parent["LIB.child.start"], HashSet::from(["third".into()]));
+        let nested = &table.module("lib.child").unwrap().symbol_references;
+        assert_eq!(nested.len(), 1);
+        assert!(nested["lib.child.future"].contains("last"));
     }
 
     #[test]

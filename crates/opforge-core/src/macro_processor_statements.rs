@@ -34,12 +34,13 @@ pub(super) fn expand_statement_invocation(
     depth: usize,
     processor: &mut MacroProcessor,
 ) -> Result<Option<Vec<String>>, MacroError> {
-    let Some(statement_support) = processor.statement_support.as_ref() else {
+    let Some(definitions) = processor
+        .statement_support
+        .as_ref()
+        .and_then(|s| s.definitions())
+    else {
         return Ok(None);
     };
-    if statement_support.defs.is_empty() {
-        return Ok(None);
-    }
 
     let mut cursor = Cursor::new(code);
     cursor.skip_ws();
@@ -55,8 +56,7 @@ pub(super) fn expand_statement_invocation(
 
     let mnemonic_upper = mnemonic_text.to_ascii_uppercase();
 
-    let Some((keyword_upper, defs)) = statement_support
-        .defs
+    let Some((keyword_upper, defs)) = definitions
         .iter()
         .filter(|(keyword, _)| mnemonic_upper.starts_with(keyword.as_str()))
         .max_by_key(|(keyword, _)| keyword.len())

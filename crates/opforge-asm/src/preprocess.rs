@@ -302,9 +302,9 @@ fn asm_expand_statement_invocation(
     origin: &types::source_map::SourceOrigin,
 ) -> Result<Option<Vec<String>>, AsmMacroError> {
     StatementEvent::Invocation(line_num).record();
-    let defs = processor.statement_defs_for(origin);
+    let defs = processor.visible_statements_for(origin);
     let validator = processor.statement_validator();
-    let Some(invocation) = select_statement(code, line_num, &defs)? else {
+    let Some(invocation) = select_statement(code, line_num, defs)? else {
         return Ok(None);
     };
     let definition = &defs[invocation.definition];
@@ -327,8 +327,10 @@ fn asm_expand_statement_invocation(
         })
         .map_err(error)?;
     }
+    // Only the chosen definition must survive the next mutable operation.
+    let definition = definition.clone();
     let (expanded, mut origins) =
-        substitute_statement(definition, invocation, processor.next_invocation())?;
+        substitute_statement(&definition, invocation, processor.next_invocation())?;
     if definition.reviewed_library() && definition.required_syntax().is_some() {
         for origin in origins.to_mut() {
             origin.reviewed_statement = definition.required_syntax();
@@ -347,13 +349,10 @@ fn select_statement(
     if defs.is_empty() {
         return Ok(None);
     }
-    vm::statement_invocation_source::select_source(
-        &package::statement_program::match_program(),
-        code,
-        line_num,
-        defs,
-    )
-    .map_err(|err| MacroError::new(err.message, Some(line_num), Some(err.span.col_start)))
+    static PROGRAM: std::sync::LazyLock<Vec<u8>> =
+        std::sync::LazyLock::new(package::statement_program::match_program);
+    vm::statement_invocation_source::select_source(&PROGRAM, code, line_num, defs)
+        .map_err(|err| MacroError::new(err.message, Some(line_num), Some(err.span.col_start)))
 }
 
 fn substitute_statement(

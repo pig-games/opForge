@@ -168,3 +168,49 @@ fn prvm_statement_imports_preserve_caller_visible_keywords() {
         assert!(consumer.take_native_exports().statements.is_empty());
     }
 }
+
+#[test]
+fn prvm_statement_invocations_follow_replacement_and_export() {
+    fn define(processor: &mut AsmMacroProcessor, name: &str, marker: u8) {
+        processor
+            .expand(&[
+                ".pub".into(),
+                format!(".statement {name} byte:v"),
+                format!(".byte {marker},.v"),
+                ".endstatement".into(),
+            ])
+            .unwrap();
+    }
+    let mut consumer = AsmMacroProcessor::new(64);
+    define(&mut consumer, "FIRST", 1);
+    let invoke =
+        |p: &mut AsmMacroProcessor, name: &str| p.expand(&[format!("    {name} 7")]).unwrap();
+    assert_eq!(invoke(&mut consumer, "FIRST"), [".byte 1,7"]);
+    define(&mut consumer, "LOCAL", 2);
+    assert_eq!(invoke(&mut consumer, "LOCAL"), [".byte 2,7"]);
+
+    for value in [3, 4] {
+        let mut provider = AsmMacroProcessor::new(64);
+        define(&mut provider, "PUBLIC", value);
+        let exports = provider.take_native_exports();
+        consumer.inject_from(&exports, &["PUBLIC".into()], &["ALIAS".into()]);
+        assert_eq!(invoke(&mut consumer, "ALIAS"), [format!(".byte {value},7")]);
+        consumer.inject_qualified(&exports, "dep");
+        assert_eq!(
+            invoke(&mut consumer, "dep.PUBLIC"),
+            [format!(".byte {value},7")]
+        );
+        consumer.inject_all(&exports);
+        assert_eq!(
+            invoke(&mut consumer, "PUBLIC"),
+            [format!(".byte {value},7")]
+        );
+    }
+
+    let mut seed = AsmMacroProcessor::new(64);
+    define(&mut seed, "SEEDED", 5);
+    consumer.inner.seed_templates_from(&seed.inner);
+    assert_eq!(invoke(&mut consumer, "SEEDED"), [".byte 5,7"]);
+    assert_eq!(consumer.take_native_exports().statements.len(), 3);
+    assert_eq!(invoke(&mut consumer, "FIRST"), ["    FIRST 7"]);
+}

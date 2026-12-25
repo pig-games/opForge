@@ -115,13 +115,19 @@ impl MacroProcessor {
     }
 
     pub fn statement_defs_for(&self, site: &SourceOrigin) -> Vec<NativeStatementExport> {
-        let Some(private) = site
+        self.visible_statements_for(site).to_vec()
+    }
+
+    /// Private helper calls use only the table of their defining module.
+    pub fn visible_statements_for(&self, site: &SourceOrigin) -> &[NativeStatementExport] {
+        if let Some(private) = site
             .template_owner
             .as_ref()
             .and_then(|id| self.private.get(id))
-        else {
-            return self.statement_defs();
-        };
-        private.statements.clone()
+        {
+            &private.statements
+        } else {
+            self.visible_statements()
+        }
     }
 }

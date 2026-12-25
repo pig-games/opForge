@@ -8,6 +8,8 @@ use crate::text_utils::to_upper;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod statement_scope;
+use statement_scope::StatementSupport;
 mod dependencies;
 use dependencies::PrivateTemplates;
 mod lists;
@@ -98,16 +100,6 @@ struct StatementDef {
     body: Vec<String>,
     origins: Vec<types::source_map::SourceOrigin>,
     visibility: CompileTimeVisibility,
-}
-
-// Definitions are complete at .endstatement. Invocation and import views
-// can share them, while syntax and private binding changes stay local.
-type StatementDefs = HashMap<String, Vec<Arc<StatementDef>>>;
-
-#[derive(Debug, Clone)]
-struct StatementSupport {
-    defs: StatementDefs,
-    hooks: StatementSupportHooks,
 }
 
 #[derive(Debug, Clone)]
@@ -490,20 +482,7 @@ impl MacroProcessor {
         }
         if let (Some(target), Some(source)) = (&mut self.statement_support, &seed.statement_support)
         {
-            for (name, defs) in &source.defs {
-                for def in defs {
-                    let current = target.defs.entry(name.clone()).or_default();
-                    if !current.iter().any(|existing| {
-                        existing.signature == def.signature
-                            && existing.keyword == def.keyword
-                            && existing.required_syntax == def.required_syntax
-                            && existing.body == def.body
-                            && existing.origins == def.origins
-                    }) {
-                        current.push(def.clone());
-                    }
-                }
-            }
+            target.seed_from(source);
         }
     }
     pub fn next_invocation(&mut self) -> TemplateInvocation {
@@ -549,23 +528,16 @@ impl MacroProcessor {
     }
 
     #[cfg(test)]
-    pub fn with_statement_support(mut self) -> Self {
-        self.statement_support = Some(StatementSupport {
-            defs: HashMap::new(),
-            hooks: StatementSupportHooks {
-                classify_directive: classify_default_statement_directive,
-                parse_definition: parse_statement_def_line,
-                expand_invocation: expand_statement_support_invocation,
-            },
-        });
-        self
+    pub fn with_statement_support(self) -> Self {
+        self.with_statement_support_hooks(StatementSupportHooks {
+            classify_directive: classify_default_statement_directive,
+            parse_definition: parse_statement_def_line,
+            expand_invocation: expand_statement_support_invocation,
+        })
     }
 
     pub fn with_statement_support_hooks(mut self, hooks: StatementSupportHooks) -> Self {
-        self.statement_support = Some(StatementSupport {
-            defs: HashMap::new(),
-            hooks,
-        });
+        self.statement_support = Some(StatementSupport::new(hooks));
         self
     }
 
@@ -627,132 +599,12 @@ impl MacroProcessor {
         }
     }
 
-    pub fn inject_statement_defs_from(
-        &mut self,
-        exports: &[NativeStatementExport],
-        names: &[String],
-        imported_names: &[String],
-    ) {
-        for (name, imported_name) in names.iter().zip(imported_names) {
-            let upper = name.to_ascii_uppercase();
-            let imported = imported_name.to_ascii_uppercase();
-            let public_defs: Vec<_> = exports
-                .iter()
-                .filter(|def| def.keyword == upper && def.visibility().is_public())
-                .map(|def| def.definition.clone())
-                .collect();
-            if !public_defs.is_empty() {
-                self.injected_names.insert(imported.clone());
-                self.statement_support
-                    .as_mut()
-                    .expect("statement support enabled")
-                    .defs
-                    .insert(imported, public_defs);
-            }
-        }
-    }
-
-    pub fn inject_all_statement_defs(&mut self, exports: &[NativeStatementExport]) {
-        let mut defs_by_name = StatementDefs::new();
-        for def in exports {
-            if !def.visibility().is_public() {
-                continue;
-            }
-            defs_by_name
-                .entry(def.keyword.clone())
-                .or_default()
-                .push(def.definition.clone());
-        }
-        for (name, defs) in defs_by_name {
-            self.injected_names.insert(name.clone());
-            self.statement_support
-                .as_mut()
-                .expect("statement support enabled")
-                .defs
-                .insert(name, defs);
-        }
-    }
-
-    pub fn inject_qualified_statement_defs(
-        &mut self,
-        exports: &[NativeStatementExport],
-        qualifier: &str,
-    ) {
-        let mut defs_by_name = StatementDefs::new();
-        for def in exports {
-            if !def.visibility().is_public() {
-                continue;
-            }
-            let qualified = to_upper(&format!("{qualifier}.{}", def.keyword));
-            defs_by_name
-                .entry(qualified)
-                .or_default()
-                .push(def.definition.clone());
-        }
-        for (name, defs) in defs_by_name {
-            self.injected_names.insert(name.clone());
-            self.statement_support
-                .as_mut()
-                .expect("statement support enabled")
-                .defs
-                .insert(name, defs);
-        }
-    }
-
-    pub fn take_native_statement_defs(&mut self) -> Vec<NativeStatementExport> {
-        let all_statements = self
-            .statement_support
-            .as_mut()
-            .map(|support| std::mem::take(&mut support.defs))
-            .unwrap_or_default();
-        let injected = &self.injected_names;
-        let mut exports = Vec::new();
-        for (name, defs) in all_statements {
-            if injected.contains(&name) {
-                continue;
-            }
-            for def in defs {
-                exports.push(NativeStatementExport {
-                    keyword: def.keyword.clone(),
-                    definition: def,
-                });
-            }
-        }
-        exports
-    }
-
     pub fn has_template(&self, name: &str) -> bool {
         self.has_statement(name)
-            || self
-                .macros
-                .contains_key(&to_upper(name.trim_start_matches('.')))
-    }
-
-    pub fn has_statement(&self, name: &str) -> bool {
-        self.statement_support
-            .as_ref()
-            .is_some_and(|support| support.defs.contains_key(&to_upper(name)))
-    }
-
-    pub fn statement_defs(&self) -> Vec<NativeStatementExport> {
-        self.statement_support
-            .as_ref()
-            .map(|support| {
-                support
-                    .defs
-                    .iter()
-                    .flat_map(|(keyword, defs)| {
-                        defs.iter().map(move |def| NativeStatementExport {
-                            // Invocation consumes the scope key, which can be a
-                            // qualified name or an import alias. Declaration export
-                            // retains its original identity in take_native_statement_defs.
-                            keyword: keyword.clone(),
-                            definition: def.clone(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+            || !self.macros.is_empty()
+                && self
+                    .macros
+                    .contains_key(&to_upper(name.trim_start_matches('.')))
     }
 
     pub fn expand_nested_statement_lines_with_origins(
@@ -1164,14 +1016,10 @@ impl MacroProcessor {
                         }
                         StatementDirectiveKind::End => {
                             if let Some(def) = current_statement.take() {
-                                let key = to_upper(&def.keyword);
                                 self.statement_support
                                     .as_mut()
                                     .expect("statement support enabled")
-                                    .defs
-                                    .entry(key)
-                                    .or_default()
-                                    .push(Arc::new(def));
+                                    .define(def);
                                 continue;
                             }
                             out.push(line.clone());
@@ -1503,6 +1351,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(sites, [site, SourceOrigin::new(None, 2)]);
+    }
+
+    #[test]
+    fn cloned_statement_scopes_invalidate_only_their_own_views() {
+        let mut original = MacroProcessor::new().with_statement_support();
+        original
+            .expand(&[".statement first".into(), ".endstatement".into()])
+            .unwrap();
+        assert!(original.has_statement("first"));
+        let site = types::source_map::SourceOrigin::new(None, 1);
+        let declarations = original.statement_defs_for(&site);
+        let mut clone = original.clone();
+        clone
+            .expand(&[".statement second".into(), ".endstatement".into()])
+            .unwrap();
+        assert_eq!(declarations.len(), 1);
+        assert_eq!(original.statement_defs_for(&site).len(), 1);
+        assert_eq!(clone.statement_defs_for(&site).len(), 2);
+        assert_eq!(clone.take_native_statement_defs().len(), 2);
+        assert!(clone.statement_defs_for(&site).is_empty());
+        assert_eq!(original.statement_defs_for(&site).len(), 1);
     }
 
     #[test]

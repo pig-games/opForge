@@ -21,9 +21,11 @@ for worked examples and limitations.
 - The Desktop archive contains the assembler, language server, FFI library
   and header. The VS Code client and Python migration tool are available
   separately in the source tree.
-- GitHub release builds package the Native AmigaOS executable with its
-  `cpu-support/` tree and matching `libs/opforge.library`. Verify-only
-  builds provide downloadable Actions artifacts.
+- [Release Binaries](.github/workflows/release-binaries.yml) stages four
+  archive/checksum pairs under their final versioned names. Publication
+  uses the [qualified files](documentation/workflow/beta1-qualification.md#promote-the-qualified-files)
+  without rebuilding. Links in the packaged Markdown open shipped files
+  locally and point to the matching source commit for checkout-only material.
 - Desktop and Native release archives include the reference manual in
   PDF and Markdown under `documentation/`.
 - The AmigaOS installer also includes `documentation/opForge.guide`.

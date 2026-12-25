@@ -10,21 +10,12 @@ import subprocess
 import sys
 import tempfile
 
+from release_artifacts import AMIGA, checksum_line, pair, save_pair
+from release_docs import release_tag, source_revision, stage_documents
+
 INSTALLER = Path("native/motorola68000/amigaos/install")
 LIBRARY = "libs/opforge.library"
-DIST = Path("dist")
-MOTOROLA_MODULE = "support/compat/mot.i"
-DOCUMENTS = (
-    "README.md",
-    "RELEASE_NOTES_v1.0.0-beta.1.md",
-    "documentation/native-lha-packaging.md",
-    "LICENSE",
-    "documentation/opForge-reference-manual.md",
-    "documentation/opForge-reference-manual.pdf",
-    "documentation/motorola-source-migration.md",
-    "documentation/opForge.guide",
-    "documentation/opForge.guide.info",
-)
+DIST = Path(os.environ.get("AMIGAOS_DIST", "dist"))
 
 # Both local packaging and CI require the pinned native writer; never Java fallback.
 def archiver():
@@ -39,10 +30,13 @@ def archiver():
     return [writer]
 
 
-def stage(native, drawer):
+def stage(native, drawer, revision):
     manifest = json.loads((native / "manifest.json").read_text())
     if manifest.get("runtime_library") != LIBRARY or not manifest.get("targets"):
         raise ValueError("Expected the runtime library and CPU targets in manifest.json")
+    banner = f"opForge native {release_tag()[1:]} | ".encode("ascii")
+    if banner not in (native / "opforge").read_bytes():
+        raise ValueError("Native CLI version does not match the workspace")
 
     files = {name: native / name for name in ("opforge", LIBRARY, "manifest.json")}
     for target in manifest["targets"]:
@@ -53,9 +47,6 @@ def stage(native, drawer):
             files[str(name)] = native / name
     for name in ("Install-opForge", "Install-opForge.info"):
         files[name] = INSTALLER / name
-    files[MOTOROLA_MODULE] = Path(MOTOROLA_MODULE)
-    for name in DOCUMENTS:
-        files[name] = Path(name)
 
     for name, source in files.items():
         if not source.is_file() or not source.stat().st_size:
@@ -64,6 +55,7 @@ def stage(native, drawer):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
         destination.chmod(0o755 if name == "opforge" else 0o644)
+    stage_documents(drawer, revision, amiga=True)
 
 
 def drawer_name(name):
@@ -82,8 +74,8 @@ def main():
     ref = os.environ.get("AMIGAOS_REF", "local").replace("/", "-")
     if not ref or any(c in ref for c in "\r\n\\:"):
         raise SystemExit("Invalid AMIGAOS_REF")
-    name = f"opforge-{ref}-amigaos-m68k"
-    DIST.mkdir(exist_ok=True)
+    archive_path, checksum_path = pair(DIST, ref, AMIGA)
+    DIST.mkdir(parents=True, exist_ok=True)
     # A new drawer and archive prevent obsolete files surviving an incremental build.
     with tempfile.TemporaryDirectory(dir=DIST.resolve()) as tmp:
         work = Path(tmp)
@@ -95,9 +87,9 @@ def main():
             check=True,
         )
         staged = work / "staged"
-        drawer = drawer_name(name)
-        stage(native, staged / drawer)
-        archive = work / f"{name}.lha"
+        drawer = drawer_name(archive_path.stem)
+        stage(native, staged / drawer, source_revision())
+        archive = work / archive_path.name
         subprocess.run([*writer, "ao51", archive, drawer], cwd=staged, check=True)
         print(f"Verifying {archive.name} against the staged files", flush=True)
         extracted = work / "extracted"
@@ -105,13 +97,17 @@ def main():
         subprocess.run(["bsdtar", "-xf", archive, "-C", extracted], check=True)
         subprocess.run(["diff", "-qr", staged, extracted], check=True)
 
-        checksum = work / "SHA256SUMS-amigaos-m68k.txt"
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        checksum.write_text(f"{digest}  {archive.name}\n")
-        for output in (archive, checksum):
-            destination = DIST / output.name
-            output.replace(destination)
-            print(destination)
+        checksum = work / checksum_path.name
+        # A local rebuild may refresh only the previous local pair.
+        if (ref == "local" and checksum_path.is_file() and archive_path.is_file()
+                and not checksum_path.is_symlink() and not archive_path.is_symlink()
+                and checksum_path.read_bytes() == checksum_line(archive_path)):
+            checksum.write_bytes(checksum_line(archive))
+            archive.replace(archive_path)
+            checksum.replace(checksum_path)
+        else:
+            save_pair(archive, checksum, DIST)
+        print(archive_path, checksum_path, sep="\n")
 
 
 if __name__ == "__main__":

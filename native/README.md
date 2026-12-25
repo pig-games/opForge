@@ -20,14 +20,15 @@ It extracts the LHA into a fresh
 directory and compares every file with the staged drawer before writing
 `dist/opforge-local-amigaos-m68k.lha` and `dist/SHA256SUMS-amigaos-m68k.txt`.
 
-The target needs Rust, Cargo, Python 3, `bsdtar`, `diff` and the pinned native
+The target needs Rust, Cargo, Python 3.11 or newer, `bsdtar`, `diff` and the pinned native
 LHa for UNIX writer. Follow the [native writer installation recipe](../documentation/native-lha-packaging.md)
 for local and hosted builds. Packaging verifies the writer version and fails
 if it is missing or unsupported; there is no Java fallback.
 
-To label the archive, use `make build-amigaos-package AMIGAOS_REF=test`.
-Each build replaces the checksum file for the latest archive. On the Mac,
-verify it with `(cd dist && shasum -a 256 -c SHA256SUMS-amigaos-m68k.txt)`.
+To label a test archive, use
+`make build-amigaos-package AMIGAOS_REF=test AMIGAOS_DIST=dist/test`.
+Use an empty directory for each named build. On the Mac, verify the pair
+with `(cd dist/test && shasum -a 256 -c SHA256SUMS-amigaos-m68k.txt)`.
 
 ## Build the native files directly
 
@@ -66,8 +67,8 @@ SYS:System/Installer Install-opForge APPNAME opForge MINUSER AVERAGE
 
 If your Installer is stored elsewhere, use its path from the Shell or set
 the icon's Default Tool to that path.
-A manual verify-only workflow run makes the archive and its SHA-256 checksum available
-under the run's Actions artifacts.
+The [verification workflow](../.github/workflows/release-binaries.yml) stores
+the archive and its SHA-256 checksum together under the run's Actions artifacts.
 
 ## Read the reference manual
 

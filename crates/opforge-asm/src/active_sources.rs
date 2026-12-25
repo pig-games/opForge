@@ -734,11 +734,6 @@ impl AsmLine<'_> {
         let Some(resources) = self.source_resources() else {
             return Ok(None);
         };
-        let origin = resources
-            .borrow()
-            .origin(line)
-            .cloned()
-            .unwrap_or_else(|| SourceOrigin::new(None, line));
         let (code, _) = opcore::text_utils::split_comment(source);
         let mut words = code.split_whitespace();
         if words
@@ -753,6 +748,9 @@ impl AsmLine<'_> {
         {
             return Ok(None);
         }
+        let physical = resources.borrow();
+        let sites = physical.origins(line, call.len());
+        let origin = &sites[0];
         let iteration = match origin.structured_scope() {
             Some(StructuredScopeAction::IterateLocal { slot, body }) => Some((*slot, *body)),
             _ => None,
@@ -808,26 +806,16 @@ impl AsmLine<'_> {
                 .processors
                 .get_mut(&self.active_sources.current_module)
                 .unwrap()
-                .expand_output_prepare(source, line, origin)
+                .expand_output_prepare(source, line, origin.clone())
                 .map_err(|err| err.message().to_string())?
         } else {
-            let mut origins = vec![origin];
-            let resources = resources.borrow();
-            for offset in 1..call.len() as u32 {
-                origins.push(
-                    resources
-                        .origin(line + offset)
-                        .cloned()
-                        .unwrap_or_else(|| SourceOrigin::new(None, line + offset)),
-                );
-            }
-            drop(resources);
-            self.expand_acquired_lines(call, &origins, adapter)?
+            self.expand_acquired_lines(call, &sites[..call.len()], adapter)?
         };
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
         }
-        let max_depth = resources.borrow().source_max_depth();
+        let max_depth = physical.source_max_depth();
+        drop(physical);
         if self.active_sources.expansion_depth >= max_depth {
             return Err(format!(
                 "Source expansion exceeded maximum depth ({max_depth})"
@@ -846,15 +834,8 @@ impl AsmLine<'_> {
         let resources = self
             .source_resources()
             .ok_or("Source resource context unavailable")?;
-        let origins: Vec<_> = (0..lines.len())
-            .map(|index| {
-                resources
-                    .borrow()
-                    .origin(first_line + index as u32)
-                    .cloned()
-                    .unwrap_or_else(|| SourceOrigin::new(None, first_line + index as u32))
-            })
-            .collect();
+        let physical = resources.borrow();
+        let origins = physical.origins(first_line, lines.len());
         self.expand_acquired_lines(lines, &origins, None)?;
         Ok(())
     }

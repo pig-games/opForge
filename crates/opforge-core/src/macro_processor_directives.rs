@@ -49,6 +49,13 @@ impl<'a> MacroHead<'a> {
         }
     }
 
+    pub(super) fn normalized_incbin(&self) -> Option<String> {
+        if !self.name.eq_ignore_ascii_case("incbin") {
+            return None;
+        }
+        crate::preprocess::normalize_incbin_filename(self.code, self.end)
+    }
+
     pub(super) fn tail(&self) -> Cursor<'a> {
         let mut cursor = Cursor::with_pos(self.code, self.end);
         cursor.skip_ws();

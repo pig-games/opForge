@@ -920,7 +920,10 @@ impl MacroProcessor {
     }
 
     pub fn is_structured_splice(source: &str) -> bool {
-        let (code, _) = crate::text_utils::split_comment(source);
+        Self::is_splice_code(crate::text_utils::split_comment(source).0)
+    }
+
+    fn is_splice_code(code: &str) -> bool {
         code.split_whitespace()
             .next()
             .is_some_and(|head| head.eq_ignore_ascii_case(".splice"))
@@ -996,14 +999,18 @@ impl MacroProcessor {
                 continue;
             }
             let line_num = idx as u32 + 1;
-            let origin = origins
-                .get(idx)
-                .cloned()
-                .unwrap_or_else(|| types::source_map::SourceOrigin::new(None, line_num));
+            let fallback;
+            let origin = match origins.get(idx) {
+                Some(site) => site,
+                None => {
+                    fallback = types::source_map::SourceOrigin::new(None, line_num);
+                    &fallback
+                }
+            };
             let (code, _) = crate::text_utils::split_comment(line);
             if self.runtime_tail && !self.runtime_streaming {
                 out.push(line.clone());
-                out_origins.push(origin);
+                out_origins.push(origin.clone());
                 continue;
             }
 
@@ -1165,17 +1172,17 @@ impl MacroProcessor {
             if Self::is_structured_condition(code) && origin.structured_scope().is_some() {
                 self.runtime_tail |= !self.runtime_streaming;
                 out.push(line.clone());
-                out_origins.push(origin);
+                out_origins.push(origin.clone());
                 continue;
             }
 
-            if Self::is_structured_splice(code) {
+            if Self::is_splice_code(code) {
                 // Only active traversal knows whether an enclosing conditional
                 // selects this splice. Keep subsequent source in lexical order.
                 if !self.runtime_streaming {
                     self.runtime_tail = true;
                     out.push(line.clone());
-                    out_origins.push(origin);
+                    out_origins.push(origin.clone());
                     continue;
                 }
                 if let Some((spliced, spliced_origins)) = self.splice_instruction_list(code)? {
@@ -1250,7 +1257,7 @@ impl MacroProcessor {
                             site.reviewed_statement = origin.reviewed_statement;
                         }
                         if crate::preprocess::bind_caller_path(&mut body) {
-                            site.use_caller_path(&origin);
+                            site.use_caller_path(origin);
                         }
                         expanded.push(body);
                         expanded_origins.push(site);
@@ -1293,7 +1300,7 @@ impl MacroProcessor {
                 .filter(|_| self.runtime_streaming || origin.syntax == Default::default())
             {
                 if let Some(mut expanded) =
-                    (statement_hooks.expand_invocation)(code, line_num, depth, self, &origin)?
+                    (statement_hooks.expand_invocation)(code, line_num, depth, self, origin)?
                 {
                     let mut sites = std::mem::take(&mut self.statement_output_origins);
                     // The preview verifies the definition, even when acquisition
@@ -1304,14 +1311,14 @@ impl MacroProcessor {
                     }
                     for (body, site) in expanded.iter_mut().zip(&mut sites) {
                         if crate::preprocess::bind_caller_path(body) {
-                            site.use_caller_path(&origin);
+                            site.use_caller_path(origin);
                         }
                     }
                     if let (Some(preview), Some(definitions)) =
                         (&self.statement_preview, definitions)
                     {
                         if let Some(request) = preview.requests.get(&origin.line) {
-                            request.observe(self, &origin, line, &definitions, &expanded);
+                            request.observe(self, origin, line, &definitions, &expanded);
                         }
                     }
                     out_origins.extend(sites);
@@ -1320,9 +1327,7 @@ impl MacroProcessor {
                 }
             }
 
-            out.push(
-                crate::preprocess::normalize_incbin_filename(line).unwrap_or_else(|| line.clone()),
-            );
+            out.push(head.normalized_incbin().unwrap_or_else(|| line.clone()));
             out_origins.push(origin.clone());
             if !self.runtime_streaming
                 && crate::preprocess::parse_include_target_from_source_line(line).is_some()
@@ -1398,6 +1403,39 @@ impl MacroProcessor {
 #[cfg(test)]
 mod tests {
     use super::{CompileTimeVisibility, MacroProcessor};
+
+    #[test]
+    fn active_expansion_preserves_sites_and_incbin_names() {
+        use types::source_map::SourceOrigin;
+        let mut processor = MacroProcessor::new()
+            .with_statement_support()
+            .with_runtime_streaming();
+        let site = SourceOrigin::new(Some("src/template.asm".into()), 17);
+        for (line, expected) in [
+            (" lda #1 ; keep", " lda #1 ; keep"),
+            ("x.y: . IncBin 'a;b' ; drop", "x.y: . IncBin \"a;b\""),
+            ("x .inCBin a.bin", "x .inCBin \"a.bin\""),
+            (" .incbin .callerpath('x')", " .incbin .callerpath('x')"),
+            ("x : .incbin a.bin", "x : .incbin a.bin"),
+            (" .incbin", " .incbin"),
+            ("x.incbin a.bin", "x.incbin a.bin"),
+        ] {
+            let (lines, sites) = processor
+                .expand_active_lines(&[line.to_owned()], std::slice::from_ref(&site), None, None)
+                .unwrap();
+            assert_eq!(lines, [expected]);
+            assert_eq!(sites, std::slice::from_ref(&site));
+        }
+        let (_, sites) = processor
+            .expand_active_lines(
+                &[" nop".into(), " rts".into()],
+                std::slice::from_ref(&site),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(sites, [site, SourceOrigin::new(None, 2)]);
+    }
 
     #[test]
     fn captured_block_symbols_do_not_open_nested_blocks() {

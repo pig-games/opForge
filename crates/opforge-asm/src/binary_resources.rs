@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Session-owned immutable asset cache, reached only from active shared directives.
 use std::{
+    borrow::Cow,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
-use types::source_map::SourceMap;
+use types::source_map::{SourceMap, SourceOrigin};
 
 #[derive(Debug, Clone)]
 pub struct ArchiveBuildRequest {
@@ -31,6 +32,14 @@ impl AssetError {
     }
 }
 
+// Equal text can belong to different template overloads or search roots.
+#[derive(PartialEq, Eq, Hash)]
+struct RuntimeSourceKey {
+    line: u32,
+    text: String,
+    origins: Box<[SourceOrigin]>,
+}
+
 pub(crate) struct BinaryResources {
     source_map: SourceMap,
     // Source adapters can request declaration order during sizing. Only
@@ -41,10 +50,7 @@ pub(crate) struct BinaryResources {
     hunk_exports: HashMap<PathBuf, Arc<Vec<String>>>,
     resolved: HashMap<(u32, String), PathBuf>,
     pub(crate) pending_archive: Option<ArchiveBuildRequest>,
-    sources: HashMap<
-        (u32, String, Vec<types::source_map::SourceOrigin>),
-        Arc<crate::active_sources::RuntimeSource>,
-    >,
+    sources: HashMap<RuntimeSourceKey, Arc<crate::active_sources::RuntimeSource>>,
 }
 impl BinaryResources {
     pub(crate) fn new(source_map: SourceMap) -> Self {
@@ -119,23 +125,47 @@ impl BinaryResources {
         self.origin(line)?.template_owner.clone()
     }
 
-    pub(crate) fn origin(&self, line: u32) -> Option<&types::source_map::SourceOrigin> {
+    pub(crate) fn origin(&self, line: u32) -> Option<&SourceOrigin> {
         self.source_map.origin_for_line(line)
+    }
+
+    /// Keep the one-based logical line number when a caller has supplied
+    /// only part of a source map. Complete ranges borrow the original sites.
+    pub(crate) fn origins(&self, first: u32, count: usize) -> Cow<'_, [SourceOrigin]> {
+        if let Some(sites) = first
+            .checked_sub(1)
+            .and_then(|i| self.source_map.origins().get(i as usize..))
+            .and_then(|tail| tail.get(..count))
+        {
+            return Cow::Borrowed(sites);
+        }
+        Cow::Owned(
+            (0..count)
+                .map(|offset| {
+                    let line = first + offset as u32;
+                    self.origin(line)
+                        .cloned()
+                        .unwrap_or_else(|| SourceOrigin::new(None, line))
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn intern_source(
         &mut self,
         key: (u32, String),
         lines: Vec<String>,
-        origins: Vec<types::source_map::SourceOrigin>,
+        origins: Vec<SourceOrigin>,
     ) -> Arc<crate::active_sources::RuntimeSource> {
-        // Equal emitted text can originate in different template overloads.
-        // Keep definition-site authority and diagnostics in the cache identity.
-        let key = (key.0, key.1, origins.clone());
+        let key = RuntimeSourceKey {
+            line: key.0,
+            text: key.1,
+            origins: origins.into_boxed_slice(),
+        };
         if let Some(source) = self.sources.get(&key) {
             return source.clone();
         }
-        let first_line = self.source_map.append_origins(&origins);
+        let first_line = self.source_map.append_origins(&key.origins);
         let source = Arc::new(crate::active_sources::RuntimeSource { lines, first_line });
         self.sources.insert(key, source.clone());
         source
@@ -351,10 +381,7 @@ impl BinaryResources {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use types::{
-        binary_resource::{BinaryResourceContext, BinaryResourceReader},
-        source_map::SourceOrigin,
-    };
+    use types::binary_resource::{BinaryResourceContext, BinaryResourceReader};
     #[test]
     fn acquired_source_snapshots_keep_prepared_text_and_append_only_utf8_files() {
         let root = SourceOrigin::new(Some("main.asm".into()), 1);
@@ -385,6 +412,18 @@ mod tests {
         assert_eq!(snapshot.source_files.len(), 2);
         assert_eq!(&snapshot.origins()[1..], extra);
         assert_eq!(resources.source_map.source_files.len(), 1);
+    }
+
+    #[test]
+    fn expansion_borrows_complete_ranges_and_fills_missing_sites() {
+        let a = SourceOrigin::new(Some("definitions.inc".into()), 92);
+        let b = SourceOrigin::generated(Some("module.asm".into()), 11);
+        let resources = BinaryResources::new(SourceMap::new(vec![a.clone(), b.clone()]));
+        let sites = resources.origins(2, 1);
+        assert!(matches!(sites, Cow::Borrowed(_)));
+        assert_eq!(&*sites, std::slice::from_ref(&b));
+        assert_eq!(&*resources.origins(2, 2), &[b, SourceOrigin::new(None, 3)]);
+        assert_eq!(&*resources.origins(0, 2), &[SourceOrigin::new(None, 0), a]);
     }
 
     #[test]

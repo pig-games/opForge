@@ -1254,26 +1254,7 @@ pub fn parse_asm_directive_name(trimmed: &str) -> Option<String> {
 
 // Syntax-only transport of established filename spellings to the shared parser.
 // No filesystem lookup occurs until the assembler executes an active statement.
-pub(crate) fn normalize_incbin_filename(line: &str) -> Option<String> {
-    let (code, _) = split_comment(line);
-    let mut cursor = Cursor::new(code);
-    cursor.skip_ws();
-    if cursor.peek() != Some(b'.') {
-        cursor.take_ident()?;
-        if cursor.peek() == Some(b':') {
-            cursor.next();
-        }
-        cursor.skip_ws();
-    }
-    if cursor.peek() != Some(b'.') {
-        return None;
-    }
-    cursor.next();
-    cursor.skip_ws();
-    if !cursor.take_ident()?.eq_ignore_ascii_case("incbin") {
-        return None;
-    }
-    let start = cursor.pos();
+pub(crate) fn normalize_incbin_filename(code: &str, start: usize) -> Option<String> {
     if is_caller_path(code[start..].trim_start()) {
         return None;
     }

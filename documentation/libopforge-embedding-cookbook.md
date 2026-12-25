@@ -2,8 +2,8 @@
 
 This cookbook collects short `libopforge` embedding recipes for common host shapes.
 
-These recipes target the current published pre-1.0 `libopforge` surface in
-`v0.9.7`, not a finalized stable API.
+These recipes use the Rust and C [preview interfaces](libopforge-developer-guide.md#compatibility).
+Use the examples from the same revision as your library.
 
 ## 1. Quick chooser
 

@@ -144,8 +144,8 @@ options. For a particular term or directive, try the [index](#alphabetical-index
 
 ### Install the **PC edition**
 
-Extract the archive for your platform from [GitHub Releases](https://github.com/pig-games/opForge/releases).
-Keep the extracted directory together. The standard PC archive contains:
+Extract your platform's archive from [GitHub Releases](https://github.com/pig-games/opForge/releases).
+Keep this directory together.
 
 ```text
 opforge-<version>-<platform>/
@@ -153,33 +153,32 @@ opforge-<version>-<platform>/
     opforge-lsp              # opforge-lsp.exe on Windows
     libopforge.so            # shared library; name varies by platform
     opforge.h
+    support/compat/mot.i
+    documentation/           # reference manual and migration guide
     README.md
+    RELEASE_NOTES_<version>.md
     LICENSE
 ```
 
-The shared library is `libopforge.so` on Linux, `libopforge.dylib` on macOS,
-and `opforge.dll` on Windows. The Windows archive also contains an import library (`opforge.dll.lib` or
-`opforge.lib`). The shared library, header, and import library are for
-embedding. The standard binaries do not require a separate CPU support
-folder. Add the extracted directory to PATH or invoke the executable by its
-full path. To build from a source checkout, follow the [build instructions](../README.md).
+Add the directory to PATH or invoke the executable by its full path. The PC
+binaries include CPU support. Keep `mot.i` for the
+[Motorola example](motorola-source-migration.md#amigaos-follow-up).
+See the [checkout instructions](../README.md#build-and-examples-from-a-source-checkout) to build from source.
+
+For the preview C ABI, use the matching header and library. Linux uses
+`libopforge.so`, macOS uses `libopforge.dylib` and Windows uses `opforge.dll`
+with `opforge.dll.lib` or `opforge.lib`. Rebuild integrations on upgrade.
 
 ### Install on **AmigaOS**
 
-Extract the `opforge-<ref>-amigaos-m68k.lha` release archive with LhA and
-double-click **Install-opForge** in the extracted drawer. Choose an install
-drawer for the assembler and its CPU support files. The installer copies
-the matching runtime library to `LIBS:`. Open `documentation/opForge.guide`
-in MultiView to browse the manual and its alphabetical index.
+Extract `opforge-<ref>-amigaos-m68k.lha` with LhA. Double-click
+**Install-opForge** and choose a drawer. The installer puts the matching
+runtime in `LIBS:`. Open `documentation/opForge.guide` in MultiView for the
+manual and index. Use `-M` with the installed `support/compat` drawer for
+[Motorola source](motorola-source-migration.md#amigaos-follow-up).
 
-The installer also keeps `support/compat/mot.i` and the
-[Motorola migration guide](motorola-source-migration.md) in the chosen
-drawer. For a Motorola source project outside that drawer, add the
-installed compatibility directory with `-M`. See [`.syntax`](#syntax-experimental).
-
-For a manual installation, transfer the matching executable, runtime library, and **whole**
-`cpu-support/` tree together. The deployable part of the default
-[**AmigaOS** build](../native/README.md) has this shape:
+For a manual installation, transfer the executable, library and **whole**
+`cpu-support/` tree from one [**AmigaOS** build](../native/README.md).
 
 ```text
 opforge-amigaos/
@@ -208,7 +207,8 @@ instructions if you choose that profile.
 
 ### Assemble and inspect one file
 
-Save this as `hello.asm` in your working directory:
+Save this as `hello.asm` in an empty working directory. The commands below
+skip environment defaults.
 
 ```asm
     .cpu 6502
@@ -220,16 +220,16 @@ Save this as `hello.asm` in your working directory:
 **PC edition**:
 
 ```sh
-opforge --bin hello.bin hello.asm
+opforge --no-env --bin hello.bin hello.asm
 ```
 
 On Windows use `opforge.exe` (or `.\opforge.exe` in PowerShell when it is
 in the current directory and not on PATH).
 
-**AmigaOS**:
+**AmigaOS** with the default installation drawer
 
 ```text
-opforge -i hello.asm --bin hello.bin
+SYS:opForge/opforge --no-env -i hello.asm --bin hello.bin
 ```
 
 The raw binary contains the three bytes `A9 2A 60`. It has no load-address

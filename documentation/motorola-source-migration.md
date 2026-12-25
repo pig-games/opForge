@@ -1295,12 +1295,17 @@ The AmigaOS installer includes [`mot.i`](../support/compat/mot.i) under
 checkout, or when keeping the module beside a project's entry file, use
 the unchanged file from the same revision as the executable. Select a
 68000-family CPU and either pass `--syntax mot` or start the file with
-`.syntax mot`. No `.use` or Python step is needed. The executable checks
-the module contents.
+`.syntax mot`. The executable checks the module contents.
+
+The following installation check imports the statements explicitly so
+both editions must find the installed file. Without `.use`, Desktop can
+satisfy these calls from its bundled definitions even when the file is
+missing. No Python step is needed.
 
 ```asm
 .syntax mot
 .cpu 68020
+    .use compat.mot (DC.B, EVEN, DC.W, DC.L)
     DC.B "ab",$a0
     EVEN
     DC.W -1,2
@@ -1310,15 +1315,22 @@ the module contents.
 Both editions emit `61 62 a0 00 ff ff 00 02 89 ab cd ef`. The four data
 and alignment lines also matched Willem’s patched vasm 2.0g with
 `-Fbin -m68020 -devpac`. Save the example as `entry.asm` in a fresh
-project drawer and run this from that drawer with the default installation:
+project drawer. With the default AmigaOS installation, run this command
+from the project drawer.
 
 ```text
-SYS:opForge/opforge entry.asm --no-env --bin out.bin -M "SYS:opForge/support/compat"
+SYS:opForge/opforge --no-env entry.asm --bin out.bin -M "SYS:opForge/support/compat"
+```
+
+On Desktop, replace `tools` with the extracted directory beside the project.
+For Windows PowerShell, see the [quick start](../README.md#quick-start).
+
+```sh
+../tools/opforge --no-env entry.asm --bin out.bin -M ../tools/support/compat
 ```
 
 If you installed elsewhere, change both paths to match the chosen drawer.
-For this check, do not put another copy of `mot.i` beside `entry.asm`: the
-example should use only the installed module. If the build specifies
+Keep `mot.i` only in the installation for this check. If the build specifies
 `--syntax mot`, start each converted file with `.syntax opforge`. An unmarked
 include takes the build default. The caller resumes its own syntax on return.
 A macro uses the syntax of its definition. A second, invalid or late header

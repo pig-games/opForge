@@ -2,13 +2,15 @@
 
 This guide is for developers who want to embed opForge as a library, build new tools on top of it, or integrate it into an existing build/editor/runtime environment.
 
-It documents the current published `libopforge` host surface in this
-branch/worktree as of `v0.9.7`.
+## Compatibility
 
-> Status note: `libopforge` `v0.9.7` is a published pre-1.0 preview API. It is
-> the recommended current integration path, but names, signatures, module
-> boundaries, defaults, and behavior may still change across future `0.x`
-> releases.
+The Rust `libopforge` API and the C ABI in [opforge.h](../crates/opforge-ffi/opforge.h)
+remain public previews independently of the assembler version. Names,
+signatures, layouts, defaults and behavior can change between releases.
+There is no cross-release source or binary compatibility guarantee.
+Pin Rust integrations to a tested revision. Use the C header, shared
+library and any import library from the same package. Rebuild and test
+your integration when upgrading.
 
 ## 1. Integration map
 

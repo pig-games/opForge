@@ -2,6 +2,9 @@
 
 //! C and C++ FFI layer for libopforge.
 //!
+//! This public preview makes no source or ABI compatibility guarantee across
+//! releases. Use a matching header and library and rebuild on upgrade.
+//!
 //! This crate is intentionally thin: it maps a small C ABI onto the same
 //! `libopforge`/`api` boundary used by Rust hosts.
 
@@ -21,7 +24,7 @@ use ::api::{
     lockstep::ExecutionMode,
 };
 
-/// Use the stable Rust facade default execution mode.
+/// Use the Rust facade default execution mode.
 pub const OPFORGE_EXECUTION_MODE_DEFAULT: u32 = 0;
 /// Assemble via the direct Rust continuation head.
 pub const OPFORGE_EXECUTION_MODE_RUST: u32 = 1;
@@ -35,13 +38,13 @@ pub const OPFORGE_EXECUTION_MODE_LOCKSTEP_VM: u32 = 4;
 pub const OPFORGE_OUTPUT_FORMAT_TEXT: u32 = 0;
 /// Render supported outputs in JSON mode where available.
 pub const OPFORGE_OUTPUT_FORMAT_JSON: u32 = 1;
-/// Use the stable Rust facade default output-emission behavior.
+/// Use the Rust facade default output-emission behavior.
 pub const OPFORGE_DEFAULT_OUTPUTS_DEFAULT: u8 = 0;
 /// Suppress default outputs such as listing and hex files.
 pub const OPFORGE_DEFAULT_OUTPUTS_DISABLE: u8 = 1;
 /// Force default outputs such as listing and hex files on.
 pub const OPFORGE_DEFAULT_OUTPUTS_ENABLE: u8 = 2;
-/// Use the stable Rust facade default label rendering.
+/// Use the Rust facade default label rendering.
 pub const OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT: u32 = 0;
 /// Emit VICE-compatible labels.
 pub const OPFORGE_LABEL_OUTPUT_FORMAT_VICE: u32 = 1;
@@ -97,7 +100,7 @@ pub struct OpforgeAsmSourceOptions {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct OpforgeAsmExecutionOptions {
-    /// One of the `OPFORGE_EXECUTION_MODE_*` constants. Zero keeps the stable Rust facade default.
+    /// One of the `OPFORGE_EXECUTION_MODE_*` constants. Zero keeps the Rust facade default.
     pub execution_mode: u32,
     /// Optional CPU override for the request.
     pub cpu_override: *const c_char,
@@ -112,7 +115,7 @@ pub struct OpforgeAsmExecutionOptions {
 pub struct OpforgeAsmOutputOptions {
     /// Optional output directory. Null or empty keeps the library default.
     pub out_dir: *const c_char,
-    /// One of the `OPFORGE_DEFAULT_OUTPUTS_*` constants. Zero keeps the stable Rust facade default.
+    /// One of the `OPFORGE_DEFAULT_OUTPUTS_*` constants. Zero keeps the Rust facade default.
     pub emit_outputs: u8,
     /// One of the `OPFORGE_OUTPUT_FORMAT_*` constants. Zero keeps the default.
     pub output_format: u32,
@@ -126,7 +129,7 @@ pub struct OpforgeAsmOutputOptions {
     pub fill_byte_set: u8,
     /// Optional labels-file path.
     pub labels_file: *const c_char,
-    /// One of the `OPFORGE_LABEL_OUTPUT_FORMAT_*` constants. Zero keeps the stable Rust facade default.
+    /// One of the `OPFORGE_LABEL_OUTPUT_FORMAT_*` constants. Zero keeps the Rust facade default.
     pub label_output_format: u32,
     /// Optional dependency-output path.
     pub dependency_output_path: *const c_char,
@@ -2005,7 +2008,7 @@ fn with_prepared_session_report_boundary(
 }
 
 #[no_mangle]
-/// Initialize a grouped high-level assembler request with stable Rust facade defaults.
+/// Initialize a grouped high-level assembler request with Rust facade defaults.
 ///
 /// # Safety
 ///
@@ -2360,7 +2363,7 @@ fn registry_cpu_view_ref(
 }
 
 #[no_mangle]
-/// Create the default assembler registry handle over the stable Rust registry API.
+/// Create the default assembler registry handle over the Rust registry API.
 pub extern "C" fn opforge_registry_default() -> *mut OpforgeRegistry {
     Box::into_raw(Box::new(OpforgeRegistry::default_registry()))
 }
@@ -2681,7 +2684,7 @@ pub unsafe extern "C" fn opforge_registry_cpu_view_free(view: *mut OpforgeRegist
 }
 
 #[no_mangle]
-/// Tokenize one line through the stable lower-level `opforge_opcore_*` surface.
+/// Tokenize one line through the lower-level `opforge_opcore_*` surface.
 ///
 /// # Safety
 ///
@@ -2936,7 +2939,7 @@ define_tokenize_report_accessors!(
 );
 
 #[no_mangle]
-/// Tokenize one assembler statement line through the stable lower-level `opforge_opasm_*` surface.
+/// Tokenize one assembler statement line through the lower-level `opforge_opasm_*` surface.
 ///
 /// # Safety
 ///
@@ -3002,7 +3005,7 @@ define_tokenize_report_accessors!(
 );
 
 #[no_mangle]
-/// Parse one assembler-oriented statement/directive through the stable lower-level
+/// Parse one assembler-oriented statement/directive through the lower-level
 /// `opforge_opasm_*` surface.
 ///
 /// # Safety
@@ -3266,7 +3269,7 @@ define_module_item_report_accessors!(
 );
 
 #[no_mangle]
-/// Process one assembler-oriented line/directive through the stable lower-level
+/// Process one assembler-oriented line/directive through the lower-level
 /// `opforge_opasm_*` surface.
 ///
 /// # Safety
@@ -3809,7 +3812,7 @@ pub unsafe extern "C" fn opforge_lockstep_report_free(report: *mut OpforgeLockst
 }
 
 #[no_mangle]
-/// Parse one expression line through the stable lower-level `opforge_opcore_*` surface.
+/// Parse one expression line through the lower-level `opforge_opcore_*` surface.
 ///
 /// # Safety
 ///
@@ -4110,7 +4113,7 @@ pub unsafe extern "C" fn opforge_opcore_expr_report_free(report: *mut OpforgeOpc
 }
 
 #[no_mangle]
-/// Process one module-item line through the stable lower-level `opforge_opcore_*` surface.
+/// Process one module-item line through the lower-level `opforge_opcore_*` surface.
 ///
 /// # Safety
 ///

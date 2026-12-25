@@ -11,6 +11,10 @@ extern "C" {
 #endif
 
 /*
+ * Public preview. The assembler version does not guarantee source or binary
+ * compatibility across releases. Use this header with the library from the
+ * same package and rebuild and test your integration on upgrade.
+ *
  * This header is maintained manually alongside crates/opforge-ffi/src/lib.rs.
  * Update it in the same change as any ABI adjustment and keep
  * crates/opforge-ffi/tests/abi_contract.rs green to catch contract drift.
@@ -27,7 +31,7 @@ enum {
     OPFORGE_DEFAULT_OUTPUTS_DEFAULT = 0,
     OPFORGE_DEFAULT_OUTPUTS_DISABLE = 1,
     OPFORGE_DEFAULT_OUTPUTS_ENABLE = 2,
-    /* Use the stable Rust facade default label rendering. */
+    /* Use the Rust facade default label rendering. */
     OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT = 0,
     OPFORGE_LABEL_OUTPUT_FORMAT_VICE = 1,
     OPFORGE_LABEL_OUTPUT_FORMAT_CTAGS = 2,
@@ -138,7 +142,7 @@ typedef struct opforge_asm_execution_options {
 
 typedef struct opforge_asm_output_options {
     const char *out_dir;
-    /* One of OPFORGE_DEFAULT_OUTPUTS_*; zero keeps the stable Rust facade default. */
+    /* One of OPFORGE_DEFAULT_OUTPUTS_*; zero keeps the Rust facade default. */
     uint8_t emit_outputs;
     uint32_t output_format;
     const char *go_addr;
@@ -169,7 +173,7 @@ typedef struct opforge_asm_request {
     opforge_asm_diagnostics_options diagnostics;
 } opforge_asm_request;
 
-/* Initialize a request with stable Rust facade defaults before overriding fields. */
+/* Initialize a request with Rust facade defaults before overriding fields. */
 void opforge_asm_request_init(opforge_asm_request *request);
 
 typedef struct opforge_asm_report opforge_asm_report;
@@ -209,7 +213,7 @@ typedef struct opforge_opasm_process_config {
 } opforge_opasm_process_config;
 
 /*
- * High-level assembler FFI surface over the stable Rust API.
+ * High-level assembler FFI surface over the Rust preview API.
  * `request` must be non-null. Returned report handles remain owned by the
  * library and must be released with opforge_asm_report_free.
  */
@@ -282,7 +286,7 @@ const char *opforge_asm_report_message(const opforge_asm_report *report);
 void opforge_asm_report_free(opforge_asm_report *report);
 
 /*
- * Stable registry query surface over the hardened Rust API.
+ * Registry queries over the Rust preview API.
  * Returned strings are borrowed from opforge_registry or
  * opforge_registry_cpu_view and remain valid until that owner is freed.
  */

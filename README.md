@@ -2,6 +2,10 @@
 
 opForge is a multi-target assembler with expressions, directives, macros, and true modules with visibility control alongside textual includes (`.include`).
 
+[Install the binaries](#installation) and [assemble your first program](#quick-start)
+on Desktop or AmigaOS. The [reference manual](documentation/opForge-reference-manual.md)
+and [PDF](documentation/opForge-reference-manual.pdf) are in both packages.
+
 It currently ships builtin support for:
 - Intel 8080 family processors: 8080 alias, 8085, and Z80
 - MOS 6502 family processors: 6502, 65C02, 65816, and 45GS02
@@ -161,21 +165,13 @@ Detailed documentation:
 - [`examples/`](examples): sample assembler programs and reference fixtures
 
 See the [v1.0.0-beta.1 release notes](RELEASE_NOTES_v1.0.0-beta.1.md) for changes in both editions.
-The published `libopforge` and `opforge-ffi` host APIs remain public previews
-during the beta.
+The [host APIs](#embedding) remain public previews during the beta.
 
 ## Installation
 
-Prerequisites:
-- Rust toolchain (`cargo`, `rustc`)
-- `cargo-audit` for security checks when running the audit lane (`cargo install cargo-audit`)
-
-Build and install locally:
-
-```sh
-make build
-cargo install --path crates/opforge-cli --bin opforge
-```
+For Desktop, extract the archive for your platform. Keep the executable
+and `support/compat/mot.i` in the same directory layout. On Windows the
+assembler is `opforge.exe`. No compiler is needed to run it.
 
 For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
 with LhA and double-click **Install-opForge** in the extracted drawer.
@@ -188,6 +184,71 @@ Open `documentation/opForge.guide` in MultiView to browse the reference
 manual by directive, CLI option or CPU family.
 
 ## Quick Start
+
+Start in an empty project directory. Save the following four lines as
+`hello.asm` in plain text.
+
+```asm
+    .cpu 6502
+    .org $1000
+    lda #$2a
+    rts
+```
+
+For a second example, save this as `entry.asm` in the same directory.
+The `.use` line explicitly imports four statements from the installed
+`mot.i`. The `-M` option points to its directory. Leave `mot.i` in the package.
+
+```asm
+.syntax mot
+.cpu 68020
+    .use compat.mot (DC.B, EVEN, DC.W, DC.L)
+    DC.B "ab",$a0
+    EVEN
+    DC.W -1,2
+    DC.L $89abcdef
+```
+
+Run the pair for your system. These commands skip environment defaults.
+On Desktop, replace `tools` with the name of the extracted directory beside
+your project. On AmigaOS, substitute your installation drawer if needed.
+
+**macOS and Linux**
+
+```sh
+../tools/opforge --no-env --bin hello.bin hello.asm
+../tools/opforge --no-env entry.asm --bin out.bin -M ../tools/support/compat
+```
+
+**Windows PowerShell**
+
+```powershell
+..\tools\opforge.exe --no-env --bin hello.bin hello.asm
+..\tools\opforge.exe --no-env entry.asm --bin out.bin -M ..\tools\support\compat
+```
+
+**AmigaOS Shell**
+
+```text
+SYS:opForge/opforge --no-env -i hello.asm --bin hello.bin
+SYS:opForge/opforge --no-env entry.asm --bin out.bin -M "SYS:opForge/support/compat"
+```
+
+`hello.bin` contains `A9 2A 60`. The Motorola example writes
+`61 62 A0 00 FF FF 00 02 89 AB CD EF` to `out.bin`. The fourth byte pads
+the data to an even address. See the [migration guide](documentation/motorola-source-migration.md#amigaos-follow-up)
+for details.
+
+### Build and examples from a source checkout
+
+The following commands require the source tree. Run them at its root.
+Use Rust and Cargo to build locally. The audit check also needs
+`cargo-audit` (`cargo install cargo-audit`).
+
+```sh
+make build
+cargo install --path crates/opforge-cli --bin opforge
+```
 
 Assemble a single source file to listing + hex output:
 
@@ -226,6 +287,12 @@ To inspect the currently registered CPU and capability surface directly, use
 
 ## Embedding
 
+The Rust `libopforge` API and the C ABI in `opforge.h` are public previews.
+The assembler version does not promise source or binary compatibility for
+these interfaces. Pin the Rust dependency to the revision you tested, or
+build against the header and library from one package. Rebuild and test
+your integration when upgrading.
+
 Embedding documentation:
 
 - [libopforge Developer Guide](documentation/libopforge-developer-guide.md): current Rust embedding surface, workspace layering, and preview API boundaries
@@ -235,6 +302,8 @@ Embedding documentation:
 - [`crates/opforge-ffi/opforge.h`](crates/opforge-ffi/opforge.h): C-facing ABI contract
 
 ## Repository Map
+
+The following paths describe a source checkout.
 
 - [`crates/opforge-lib`](crates/opforge-lib): published `libopforge` facade crate
 - [`crates/opforge-core`](crates/opforge-core): generic language semantics (`opcore`)
@@ -262,7 +331,7 @@ Embedding documentation:
 
 ## Development Shortcuts
 
-Common local commands:
+Run these commands from a source checkout.
 
 ```sh
 make build

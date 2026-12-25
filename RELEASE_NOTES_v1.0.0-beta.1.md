@@ -7,6 +7,14 @@ for worked examples and limitations.
 
 ## Installation and compatibility
 
+- Start with the [two installed examples](README.md#quick-start) in an empty
+  project directory. Both packages include `support/compat/mot.i`.
+- The [Rust API and C ABI](documentation/libopforge-developer-guide.md#compatibility)
+  remain public previews independently of the assembler version. Source
+  and binary compatibility can change. Pin Rust to a tested revision,
+  use the header and library from one build, and re-test on upgrade.
+  [Source paths](documentation/libopforge-diagnostics-and-fixits-guide.md#7-preprocessed-source-navigation)
+  can contain host-specific separators.
 - Use the AmigaOS executable, `libs/opforge.library` and the full
   `cpu-support/` tree from the same build. The current native capsule is
   BS54. Replace older packages and the library together.

@@ -30,8 +30,13 @@ impl AsmLine<'_> {
                 _ => None,
             };
         }
+        self.inferred_symbol_section(resolved_name)
+            .map(str::to_owned)
+    }
+
+    pub(super) fn inferred_symbol_section(&self, resolved_name: &str) -> Option<&str> {
         if let Some(section_name) = self.layout.section_symbol_sections.get(resolved_name) {
-            return Some(section_name.clone());
+            return Some(section_name);
         }
         let entry = self.symbols.entry(resolved_name)?;
         for (section_name, section) in &self.layout.sections {
@@ -42,7 +47,7 @@ impl AsmLine<'_> {
                 continue;
             };
             if entry.val >= base_addr && entry.val < end_addr {
-                return Some(section_name.clone());
+                return Some(section_name);
             }
         }
         None

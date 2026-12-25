@@ -16,28 +16,36 @@ impl AsmLine<'_> {
         })
     }
 
+    // A recorded relocation wins over an absolute declaration. Only
+    // unclassified entries need to infer a section from the current layout.
+    fn declared_provenance(&self, name: &str) -> Option<&ScalarProvenance> {
+        self.layout.symbol_relocations.get(name).or_else(|| {
+            self.layout
+                .absolute_constant_symbols
+                .contains(name)
+                .then_some(&ScalarProvenance::Absolute)
+        })
+    }
+
+    pub(super) fn entry_uses_typed_value(&self, name: &str) -> bool {
+        match self.declared_provenance(name) {
+            Some(provenance) => *provenance != ScalarProvenance::Absolute,
+            None => self.inferred_symbol_section(name).is_some(),
+        }
+    }
+
     pub(super) fn scalar_from_entry(&self, entry: &SymbolTableEntry) -> AsmValue {
         let name = entry.name.as_str();
         let value = self
             .lookup_scalar_value_symbol(name)
             .unwrap_or(i64::from(entry.val));
-        let provenance = self
-            .layout
-            .symbol_relocations
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| {
-                if self.layout.absolute_constant_symbols.contains(name) {
-                    ScalarProvenance::Absolute
-                } else {
-                    self.resolved_symbol_section_name(name)
-                        .map_or(ScalarProvenance::Absolute, ScalarProvenance::Section)
-                }
-            });
-        if provenance == ScalarProvenance::Absolute {
-            AsmValue::Scalar(value)
-        } else {
-            AsmValue::RelocatableScalar { value, provenance }
+        match self.declared_provenance(name) {
+            Some(ScalarProvenance::Absolute) => AsmValue::Scalar(value),
+            Some(provenance) => AsmValue::RelocatableScalar {
+                value,
+                provenance: provenance.clone(),
+            },
+            None => self.scalar_with_section(value, self.inferred_symbol_section(name)),
         }
     }
 
@@ -114,16 +122,7 @@ impl AsmLine<'_> {
                 .iter()
                 .any(|expr| self.expression_uses_typed_value(expr)),
             Expr::Identifier(name, _) | Expr::Register(name, _) => {
-                self.record_member_expression(name).is_some()
-                    || matches!(
-                        AssemblerContext::value_symbol(self, name),
-                        Some(
-                            AsmValue::Record { .. }
-                                | AsmValue::Values(_)
-                                | AsmValue::String(_)
-                                | AsmValue::RelocatableScalar { .. }
-                        )
-                    )
+                self.symbol_uses_typed_value(name)
             }
             _ => false,
         }
@@ -186,5 +185,53 @@ impl AsmLine<'_> {
             _ => self.eval_shared_value(expr)?,
         };
         value.ok()?.scalar_provenance()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use types::symbol::{SymbolTableResult, SymbolVisibility};
+
+    #[test]
+    fn typed_value_classification_follows_live_bindings_and_entry_provenance() {
+        let mut symbols = SymbolTable::new();
+        assert_eq!(
+            symbols.add("item", 7, false, SymbolVisibility::Public, None),
+            SymbolTableResult::Ok
+        );
+        let registry = ModuleRegistry::new();
+        let mut asm = AsmLine::new(&mut symbols, &registry);
+        let item = Expr::Identifier("item".into(), Span::default());
+        let check = |asm: &AsmLine<'_>, expected, value| {
+            assert_eq!(asm.expression_uses_typed_value(&item), expected);
+            assert_eq!(AssemblerContext::value_symbol(asm, "item"), Some(value));
+        };
+        let address = |provenance| AsmValue::RelocatableScalar {
+            value: 7,
+            provenance,
+        };
+        check(&asm, false, AsmValue::Scalar(7));
+        asm.layout
+            .section_symbol_sections
+            .insert("item".into(), "data".into());
+        check(
+            &asm,
+            true,
+            address(ScalarProvenance::Section("data".into())),
+        );
+        asm.layout.absolute_constant_symbols.insert("item".into());
+        check(&asm, false, AsmValue::Scalar(7));
+        asm.layout
+            .symbol_relocations
+            .insert("item".into(), ScalarProvenance::Unsupported);
+        check(&asm, true, address(ScalarProvenance::Unsupported));
+        let text = AsmValue::String(vec![1, 2]);
+        asm.set_value_symbol("item", text.clone());
+        check(&asm, true, text.clone());
+        asm.push_loop_var("ITEM", 5);
+        check(&asm, false, AsmValue::Scalar(5));
+        asm.pop_loop_var();
+        check(&asm, true, text);
     }
 }

@@ -10,6 +10,26 @@ use super::*;
 use std::collections::HashMap;
 use types::asm_value::{AsmValue, AsmValueError, StructDef, StructInstance};
 
+// Resolve precedence and visibility once, without copying a value just
+// to decide whether evaluation needs the typed expression VM.
+enum ValueBinding<'a> {
+    Loop(i64),
+    Value(&'a AsmValue),
+    Struct(&'a StructDef),
+    Entry(&'a SymbolTableEntry),
+}
+
+impl ValueBinding<'_> {
+    fn into_value(self, line: &AsmLine<'_>) -> AsmValue {
+        match self {
+            Self::Loop(value) => AsmValue::Scalar(value),
+            Self::Value(value) => value.clone(),
+            Self::Struct(def) => AsmValue::Struct(def.clone()),
+            Self::Entry(entry) => line.scalar_from_entry(entry),
+        }
+    }
+}
+
 impl<'a> AsmLine<'a> {
     fn apply_signed_binary_op(
         &self,
@@ -458,22 +478,47 @@ impl<'a> AsmLine<'a> {
         })
     }
 
-    fn resolve_symbol_value(&self, name: &str) -> Result<Option<AsmValue>, AsmError> {
+    fn resolve_value_binding(&self, name: &str) -> Result<Option<ValueBinding<'_>>, AsmError> {
         if let Some(value) = self.lookup_loop_var(name) {
-            return Ok(Some(AsmValue::Scalar(value)));
+            return Ok(Some(ValueBinding::Loop(value)));
         }
         if let Some(value) = self.resolve_scoped_value(name) {
-            return Ok(Some(value.clone()));
+            return Ok(Some(ValueBinding::Value(value)));
         }
-        let entry = self.resolve_scoped_entry(name)?;
-        let scoped_name = entry.map_or(name, |entry| entry.name.as_str());
-        if let Some(def) = self.lookup_struct_def(scoped_name) {
+        let Some(entry) = self.resolve_scoped_entry(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(match self.lookup_struct_def(&entry.name) {
+            Some(def) => ValueBinding::Struct(def),
+            None => ValueBinding::Entry(entry),
+        }))
+    }
+
+    pub(super) fn symbol_uses_typed_value(&self, name: &str) -> bool {
+        if self.record_member_expression(name).is_some() {
+            return true;
+        }
+        // Unbound struct definitions and dotted scalar offsets cannot
+        // supply a typed value. Evaluation still diagnoses invalid reads.
+        match self.resolve_value_binding(name) {
+            Ok(Some(ValueBinding::Value(value))) => matches!(
+                value,
+                AsmValue::Record { .. }
+                    | AsmValue::Values(_)
+                    | AsmValue::String(_)
+                    | AsmValue::RelocatableScalar { .. }
+            ),
+            Ok(Some(ValueBinding::Entry(entry))) => self.entry_uses_typed_value(&entry.name),
+            _ => false,
+        }
+    }
+
+    fn resolve_symbol_value(&self, name: &str) -> Result<Option<AsmValue>, AsmError> {
+        if let Some(binding) = self.resolve_value_binding(name)? {
+            return Ok(Some(binding.into_value(self)));
+        }
+        if let Some(def) = self.lookup_struct_def(name) {
             return Ok(Some(AsmValue::Struct(def.clone())));
-        }
-        // Actual bindings retain precedence, including address labels. Dotted
-        // struct fields are semantic scalar leaves even without a symbol entry.
-        if let Some(entry) = entry {
-            return Ok(Some(self.scalar_from_entry(entry)));
         }
         if let Some(value) = self.eval_record_member_name(name) {
             return Ok(value.ok());
@@ -489,19 +534,13 @@ impl<'a> AsmLine<'a> {
         name: &str,
         span: Span,
     ) -> Result<Option<AsmValue>, AstEvalError> {
-        if let Some(value) = self.lookup_loop_var(name) {
-            return Ok(Some(AsmValue::Scalar(value)));
-        }
-        if let Some(value) = self.resolve_scoped_value(name) {
-            return Ok(Some(value.clone()));
-        }
-        let entry = self
-            .resolve_scoped_entry(name)
+        let binding = self
+            .resolve_value_binding(name)
             .map_err(|err| ast_eval_from_asm_error(err, span))?;
-        Ok(entry
-            .and_then(|entry| self.lookup_struct_def(&entry.name))
-            .cloned()
-            .map(AsmValue::Struct))
+        Ok(match binding {
+            Some(ValueBinding::Entry(_)) | None => None,
+            Some(binding) => Some(binding.into_value(self)),
+        })
     }
 
     fn eval_dotted_identifier_scalar(

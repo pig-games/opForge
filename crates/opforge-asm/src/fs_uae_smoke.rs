@@ -4438,6 +4438,9 @@ mod native_struct_literal_values;
 #[cfg(test)]
 #[path = "tests/native_struct_name_edges.rs"]
 mod native_struct_name_edges;
+#[cfg(test)]
+#[path = "tests/native_struct_operands.rs"]
+mod native_struct_operands;
 #[path = "tests/native_struct_parameters.rs"]
 mod native_struct_parameters;
 #[path = "tests/native_struct_vm.rs"]

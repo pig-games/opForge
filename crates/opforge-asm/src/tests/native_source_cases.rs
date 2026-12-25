@@ -280,7 +280,7 @@ pub(super) fn run_declared(root: &Path, image: &[u8], cases: &[Case]) {
         image,
         cases,
         SourceInputs {
-            command: "Work:entry.asm",
+            command: "--no-env Work:entry.asm",
             object: Some(declared_oracle),
             source_rejections: true,
             ..SourceInputs::plain(32)

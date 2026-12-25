@@ -518,6 +518,7 @@ impl ExvmExecutionBudgets {
 struct RuntimePortableExprEvalContext<'a> {
     assembler_ctx: &'a dyn AssemblerContext,
     defer_unknown_values: bool,
+    standalone_symbol: bool,
 }
 
 fn asm_value_to_portable_expr_value(value: AsmValue) -> PortableExprValue {
@@ -601,6 +602,13 @@ impl PortableExprEvalContext for RuntimePortableExprEvalContext<'_> {
 
     fn lookup_symbol_value(&self, name: &str) -> Option<PortableExprValue> {
         if let Some(value) = self.assembler_ctx.value_symbol(name) {
+            // A declaration can expose both a schema and its byte count.
+            // Keep the schema inside calls, member accesses and arithmetic.
+            if self.standalone_symbol && matches!(value, AsmValue::Struct(_)) {
+                if let Some(size) = self.assembler_ctx.scalar_value_symbol(name) {
+                    return Some(PortableExprValue::Int(size));
+                }
+            }
             return Some(asm_value_to_portable_expr_value(value));
         }
         let can_defer = self.defer_unknown_values && self.assembler_ctx.pass() <= 1;
@@ -934,6 +942,7 @@ pub(crate) struct AssemblerScalar<'a> {
     model: &'a HierarchyExecutionModel,
     program: PortableExprProgram,
     budgets: PortableExprBudgets,
+    standalone_symbol: bool,
 }
 
 impl<'a> AssemblerScalar<'a> {
@@ -945,16 +954,25 @@ impl<'a> AssemblerScalar<'a> {
     ) -> Result<Self, String> {
         let (version, budgets) = model.scalar_expr_settings(cpu_id, dialect_override)?;
         let program = compile_expression_program_for_direct_stage(expr, version)?;
+        let operand = match expr {
+            Expr::Immediate(value, _) => value.as_ref(),
+            value => value,
+        };
         Ok(Self {
             model,
             program,
             budgets,
+            standalone_symbol: matches!(operand, Expr::Identifier(..) | Expr::Register(..)),
         })
     }
 
     pub(crate) fn evaluate(&self, ctx: &dyn AssemblerContext) -> Result<i64, String> {
-        self.model
-            .evaluate_portable_expression_program_for_assembler(&self.program, self.budgets, ctx)
+        let adapter = RuntimePortableExprEvalContext {
+            assembler_ctx: ctx,
+            defer_unknown_values: false,
+            standalone_symbol: self.standalone_symbol,
+        };
+        eval_portable_expr_program(&self.program, &adapter, self.budgets)
             .map(|evaluation| evaluation.value)
             .map_err(|err| err.to_string())
     }
@@ -1005,6 +1023,7 @@ pub fn evaluate_expression_value_for_assembler(
     let adapter = RuntimePortableExprEvalContext {
         assembler_ctx: ctx,
         defer_unknown_values: true,
+        standalone_symbol: false,
     };
     let evaluation = eval_portable_expr_typed_program(
         &program,
@@ -1820,6 +1839,7 @@ impl HierarchyExecutionModel {
         let adapter = RuntimePortableExprEvalContext {
             assembler_ctx: ctx,
             defer_unknown_values: false,
+            standalone_symbol: false,
         };
         eval_portable_expr_program(program, &adapter, budgets)
             .map_err(|err| RuntimeBridgeError::Resolve(err.to_string()))
@@ -1845,6 +1865,7 @@ impl HierarchyExecutionModel {
         let adapter = RuntimePortableExprEvalContext {
             assembler_ctx: ctx,
             defer_unknown_values: false,
+            standalone_symbol: false,
         };
         expr_program_has_unstable_symbols(program, &adapter, budgets)
             .map_err(|err| RuntimeBridgeError::Resolve(err.to_string()))

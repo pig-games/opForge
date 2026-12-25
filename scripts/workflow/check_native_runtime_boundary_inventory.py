@@ -758,7 +758,7 @@ TARGETS = {
 SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a939ca5497083e1d2ae4e86d24263d5110e283f6e908fc2f', 18, 6, ('front_code', 'code'), 15),
  'opforge.assembler.driver': ('8869e915ecd065884790e968774bcf8c531956bfcfb63626c57c161273f72975', 109, 83, ('code', 'data', 'bss', 'bss', 'data', 'code'), 232),
  'opforge.assembler.prepare.frontend': ('95b3560e8243532ab7d2db62d6b48d7749fb3561f1165753ed08b1ef6945033b', 210, 62, ('bss', 'front_code', 'code', 'data', 'bss', 'data'), 235),
- 'opforge.assembler.prepare.prepare': ('4a611f9e0d18dc670904fa73e88bc82ca7c3846e813911c90b706fbac8951962', 15, 12, ('front_code', 'code', 'bss'), 7),
+ 'opforge.assembler.prepare.prepare': ('56dc23ed515216b139d5775cf41aaaf5779a3922a3771c3e2ce550395a9e0250', 15, 12, ('front_code', 'code', 'bss'), 7),
  'opforge.assembler.prepare.operand_binding': ('a238dab6f73ff681a008e36ef125035787658dfbcefc4aa95bfd9f506283f3ab', 31, 10, ('code',), 78),
  'opforge.assembler.prepare.expression': ('8bfb7c208cd697441d4cfd13a675ff3e13a8f3c70899ad7661a62b117359782e', 31, 14, ('front_code', 'code', 'bss'), 75),
  'opforge.assembler.symbols.imports': ('6daeb0ab6faacdac3b27e2d6cdc1896f0e4f4655aba2c0de5e9bda630a51f722', 89, 17, ('front_code', 'code', 'data'), 91),

@@ -308,6 +308,33 @@ rawTokenBytes	.block
 	rts
 	.bend  ; rawTokenBytes
 
+; A0/A1=bounded raw tokens. D0/CCR=0 for a configured dotted builtin
+; followed by an opening group, 1 otherwise. Preserve other registers.
+; The expression compiler remains responsible for the call and its arguments.
+builtinHead	.block
+	move.l a1, d0
+	sub.l a0, d0
+	bcs.w no
+	cmpi.l #1+source.NAME_TOKEN_BYTES+1, d0
+	blo.w no
+	cmpi.b #RAW_MEMBER, (a0)
+	bne.w no
+	cmpi.b #RAW_NAME_MAX, 1(a0)
+	bhi.w no
+	cmpi.b #RAW_PAREN_OPEN, 1+source.NAME_TOKEN_BYTES(a0)
+	bne.w no
+	move.l d1, -(sp)
+	moveq #0, d1
+	move.w 1+source.NameToken.Id(a0), d1
+	jsr expression.isBuiltin
+	move.l (sp)+, d1
+	tst.l d0
+	rts
+no
+	moveq #1, d0
+	rts
+	.bend  ; builtinHead
+
 ; A0/A1=exact raw tuple,D0=expected arity (0,2,3),D1=child ordinal.
 ; D0/CCR=status,A0/A1=selected child,D3=arity. Other registers preserved.
 ; A scalar prefix before '(' is child zero, as in prepared tuple transport.
@@ -346,13 +373,25 @@ tupleHead
 	bhs.w bad
 	cmpi.b #RAW_PAREN_OPEN, (a0)
 	beq.w opening
-	; Locate the prefix's first outer opening without parsing its expression.
+	; A prefix can contain calls. Only the terminal group supplies tuple
+	; children. Skip earlier balanced groups without evaluating their leaves.
 	movea.l a0, a2
 prefix
 	cmpa.l a1, a2
 	bhs.w bad
 	cmpi.b #RAW_PAREN_OPEN, (a2)
+	bne.w prefixToken
+	move.l a0, -(sp)
+	movea.l a2, a0
+	bsr.w rawGroupBytes
+	movea.l (sp)+, a0
+	bne.w bad
+	lea 0(a2, d1.l), a6
+	cmpa.l a1, a6
 	beq.w prefixReady
+	movea.l a6, a2
+	bra.w prefix
+prefixToken
 	bsr.w tokenBytes
 	bne.w bad
 	adda.l d1, a2
@@ -504,6 +543,7 @@ suffixes
 	movea.l a0, a2
 	suba.l a5, a5
 	moveq #0, d4
+	moveq #0, d6  ; contains a scalar call
 scan
 	cmpa.l a1, a2
 	bhs.w scanned
@@ -549,9 +589,30 @@ scanned
 	beq.w wrapper
 	cmpi.b #RAW_BRACKET_OPEN, d2
 	beq.w wrapper
+	tst.l d6
+	bne.w scalarCall
 	jsr products.prepare
 	bra.w done
+scalarCall
+	jsr products.scalar
+	bra.w done
 member
+	; A call inside a tuple child is one expression. Its parentheses
+	; must not become a second displacement/register pair.
+	move.l a0, -(sp)
+	movea.l a2, a0
+	bsr.w builtinHead
+	movea.l (sp)+, a0
+	bne.w field
+	move.l a0, -(sp)
+	lea 1+source.NAME_TOKEN_BYTES(a2), a0
+	bsr.w rawGroupBytes
+	movea.l (sp)+, a0
+	bne.w bad
+	lea 1+source.NAME_TOKEN_BYTES(a2, d1.l), a2
+	moveq #1, d6
+	bra.w scan
+field
 	; The final field is a four-byte unqualified numeric name.
 	move.l a1, d0
 	sub.l a2, d0

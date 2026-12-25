@@ -953,12 +953,16 @@ Struct literal validation rules:
 
 Field names are case-insensitive; their order in a literal is unrestricted.
 Instances retain their values when copied to another symbol. Instances are not
-implicit numbers and do not support `.len`. A scalar directive can
-interpret the original struct name as the type's byte size. Assignments
-preserve the type; typed aliases and compound expressions do not convert it
-implicitly. `.len` explicitly returns the byte size of the type or its alias.
+implicit numbers and do not support `.len`. A scalar directive or instruction
+can use the original struct name alone as its byte size. For the two-byte
+`Point` above, `.byte Point` emits `02` and `move.l #Point,d0` loads 2 on
+68000-family targets. Assignments preserve the type. Use `.len(Point)`
+for arithmetic, as in `lea -.len(Point)(sp),sp`, and `.len(Alias)` for a
+typed alias.
 
-For example, `.byte Point` uses the original type's size as the value to emit.
+In a Hunk, field offsets and sizes are absolute. For example, in
+`move.l buffer+imported.Frame.tail,d3` the linker relocates the address of
+`buffer` with the field offset added. The field itself needs no relocation.
 
 Member resolution keeps a unified namespace:
 - exact dotted symbols are resolved first;

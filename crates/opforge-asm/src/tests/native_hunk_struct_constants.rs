@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Erik van der Tier
 
 use super::*;
+use crate::fs_uae_smoke::hunk;
 
 fn hunk_field_instruction(instruction: &str, cpu: &str, placed: bool) -> Assembler {
     let instruction = format!("    {instruction}");
@@ -60,6 +61,89 @@ fn hunk_instruction_named_addends_retain_base_relocation() {
                 "CODE extension must relocate to BSS at offset 2: {instruction}"
             );
         }
+    }
+}
+
+#[test]
+fn struct_size_operands_preserve_typed_aliases_on_host_and_vm() {
+    for force_host in [false, true] {
+        let mut symbols = SymbolTable::new();
+        let registry = default_registry();
+        let mut asm = AsmLine::with_cpu(&mut symbols, m68000_cpu_id, &registry);
+        if force_host {
+            asm.opthread_expr_eval_force_host_families
+                .push("motorola68000".into());
+        }
+        for (index, line) in [
+            "Frame .struct",
+            "field .long ?",
+            ".endstruct",
+            "Alias = Frame",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let status = asm.process(line, index as u32 + 1, 0, 1);
+            assert!(status < LineStatus::Error, "{line}: {:?}", asm.error());
+        }
+        for operand in ["Frame", ".len(Frame)", ".len(Alias)"] {
+            let line = format!(" move.l #{operand},d0");
+            assert_eq!(
+                asm.process(&line, 5, 0, 2),
+                LineStatus::Ok,
+                "{line}: {:?}",
+                asm.error()
+            );
+            assert_eq!(
+                asm.bytes(),
+                [0x20, 0x3c, 0, 0, 0, 4],
+                "{line}, forced host={force_host}"
+            );
+        }
+        for operand in ["Alias", "Frame+1", "Frame{field:1}"] {
+            let line = format!(" move.l #{operand},d0");
+            assert_eq!(
+                asm.process(&line, 6, 0, 2),
+                LineStatus::Error,
+                "{line}, forced host={force_host}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hunk_bare_struct_immediate_uses_only_the_declared_type_size() {
+    let assembler = hunk_field_instruction("move.l #Frame,d3", ".cpu 68020", false);
+    let bytes = build_linker_output_payload(
+        &assembler.root_metadata.linker_outputs[0],
+        assembler.sections(),
+    )
+    .unwrap();
+    let hunks = hunk::segments(&bytes).unwrap();
+    assert_eq!(hunks[0].payload, [0x26, 0x3c, 0, 0, 0, 8, 0x4e, 0x75]);
+    assert!(hunks[0].relocations.is_empty());
+}
+
+#[test]
+fn hunk_struct_length_in_displacements_keeps_the_call_and_the_register_group() {
+    for (instruction, encoded) in [
+        ("lea -8(sp),sp", [0x4f, 0xef, 0xff, 0xf8]),
+        ("lea (-.len(Frame))(sp),sp", [0x4f, 0xef, 0xff, 0xf8]),
+        ("lea -.len(Frame)(sp),sp", [0x4f, 0xef, 0xff, 0xf8]),
+        ("lea .len(Frame)(sp),sp", [0x4f, 0xef, 0, 8]),
+        ("lea .len(Frame)+2(sp),sp", [0x4f, 0xef, 0, 10]),
+        ("lea Frame.tail(a0),a1", [0x43, 0xe8, 0, 4]),
+    ] {
+        let assembler = hunk_field_instruction(instruction, ".cpu 68020", false);
+        let bytes = build_linker_output_payload(
+            &assembler.root_metadata.linker_outputs[0],
+            assembler.sections(),
+        )
+        .unwrap();
+        let hunks = hunk::segments(&bytes).unwrap();
+        assert_eq!(&hunks[0].payload[..4], &encoded, "{instruction}");
+        assert_eq!(&hunks[0].payload[4..], &[0x4e, 0x75, 0, 0]);
+        assert!(hunks[0].relocations.is_empty(), "{instruction}");
     }
 }
 

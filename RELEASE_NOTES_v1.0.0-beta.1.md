@@ -64,6 +64,11 @@ for worked examples and limitations.
 
 ## Assembly language
 
+- A struct declaration's name can supply its size directly in a numeric
+  operand, for example `move.l #Frame,d3`. Use `.len(Frame)` for arithmetic
+  or a typed alias. Both editions accept 68k displacements such as
+  `lea -.len(Frame)(sp),sp`. Field offsets remain absolute when added to
+  a relocatable address.
 - Desktop and AmigaOS accept `.align boundary, fill[, offset]` to emit
   padding bytes up to a chosen address remainder. One-operand `.align`
   keeps its gap behaviour. AmigaOS recalculates padding when cached modules

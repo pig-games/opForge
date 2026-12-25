@@ -2048,10 +2048,14 @@ mod tests {
 
     #[test]
     fn validate_cli_applies_env_defaults_when_cli_not_set() {
+        let include_paths = env::join_paths(["inc", "shared"]).expect("join test include paths");
         with_env_vars(
             &[
                 ("OPFORGE_CPU", Some("m65816")),
-                ("OPFORGE_INCLUDE_PATHS", Some("inc:shared")),
+                (
+                    "OPFORGE_INCLUDE_PATHS",
+                    Some(include_paths.to_str().unwrap()),
+                ),
                 ("OPFORGE_MODULE_PATHS", Some("mods")),
                 ("OPFORGE_DEFINES", Some("BUILD=1,MODE=test")),
                 ("OPFORGE_TAB_SIZE", Some("8")),

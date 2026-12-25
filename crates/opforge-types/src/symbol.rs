@@ -3,7 +3,7 @@
 //! Symbol model and symbol-table types shared across libopforge crates.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{btree_map::Entry, BTreeMap, HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -223,31 +223,59 @@ impl SymbolKey<'_> {
         }
     }
 
+    fn byte_len(self) -> usize {
+        match self {
+            Self::Full(name) => name.len(),
+            Self::Scoped(scope, name) => scope.len() + 1 + name.len(),
+        }
+    }
+
+    fn copy_to(self, bytes: &mut [u8]) {
+        match self {
+            Self::Full(name) => bytes.copy_from_slice(name.as_bytes()),
+            Self::Scoped(scope, name) => {
+                bytes[..scope.len()].copy_from_slice(scope.as_bytes());
+                bytes[scope.len()] = b'.';
+                bytes[scope.len() + 1..].copy_from_slice(name.as_bytes());
+            }
+        }
+    }
+
+    fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Full(name) => bytes == name.as_bytes(),
+            Self::Scoped(scope, name) => {
+                bytes
+                    .strip_prefix(scope.as_bytes())
+                    .and_then(|tail| tail.strip_prefix(b"."))
+                    == Some(name.as_bytes())
+            }
+        }
+    }
+
+    // Only the slot depends on this shortcut. A hit checks all the bytes.
+    fn recent_slot(self, length: usize) -> usize {
+        let (Self::Full(name) | Self::Scoped(_, name)) = self;
+        let tail = name.as_bytes().last().copied().unwrap_or(b'.');
+        (length ^ usize::from(tail)) % RECENT_SYMBOLS
+    }
+
     /// Probe an ASCII-uppercase index without changing the original spelling.
     #[must_use]
     pub fn lookup<T>(self, index: &HashMap<String, T>) -> Option<&T> {
         if index.is_empty() {
             return None;
         }
-        let (prefix, name) = match self {
-            Self::Full(name) => (None, name),
-            Self::Scoped(scope, name) => (Some(scope), name),
-        };
-        let prefix_len = prefix.map_or(0, |scope| scope.len() + 1);
         let mut buffer = [0; 64];
-        let Some(key) = buffer.get_mut(..prefix_len + name.len()) else {
-            if prefix.is_none() {
+        let Some(key) = buffer.get_mut(..self.byte_len()) else {
+            if let Self::Full(name) = self {
                 return index.get(normalized_ascii_upper_lookup_key(name).as_ref());
             }
             let mut key = self.spelling();
             key.make_ascii_uppercase();
             return index.get(&key);
         };
-        if let Some(scope) = prefix {
-            key[..scope.len()].copy_from_slice(scope.as_bytes());
-            key[scope.len()] = b'.';
-        }
-        key[prefix_len..].copy_from_slice(name.as_bytes());
+        self.copy_to(key);
         key.make_ascii_uppercase();
         index.get(std::str::from_utf8(key).expect("ASCII case conversion preserves UTF-8"))
     }
@@ -312,10 +340,31 @@ pub struct SymbolTableRustProfileSnapshot {
     pub validate_imports: SymbolProfileStatSnapshot,
 }
 
+const RECENT_SYMBOLS: usize = 32;
+const MAX_RECENT_BYTES: usize = 128;
+
+#[derive(Debug, Clone, Copy)]
+struct RecentSymbol {
+    spelling: [u8; MAX_RECENT_BYTES],
+    length: usize,
+    entry_count: usize,
+    position: Option<usize>,
+}
+
+impl RecentSymbol {
+    const EMPTY: Self = Self {
+        spelling: [0; MAX_RECENT_BYTES],
+        length: 0,
+        entry_count: 0,
+        position: None,
+    };
+}
+
 #[derive(Debug, Default)]
 pub struct SymbolTable {
     entries: Vec<SymbolTableEntry>,
     index: HashMap<String, usize>,
+    recent: OnceCell<RefCell<Box<[RecentSymbol; RECENT_SYMBOLS]>>>,
     module_info: Vec<ModuleInfo>,
     module_index: HashMap<String, usize>,
     last_module: Cell<usize>,
@@ -1064,14 +1113,43 @@ impl SymbolTable {
         self.entry_for_key(SymbolKey::Full(name))
     }
 
+    // Cache only an exact spelling's position or absence. An insertion can
+    // resolve a miss. Removal discards every position before indices are reused.
+    // Always read the value, visibility and defining module from the live entry.
+    fn symbol_position(&self, key: SymbolKey<'_>) -> Option<usize> {
+        if self.index.is_empty() {
+            return None;
+        }
+        let length = key.byte_len();
+        if length > MAX_RECENT_BYTES {
+            return key.lookup(&self.index).copied();
+        }
+        let mut recent = self
+            .recent
+            .get_or_init(|| RefCell::new(Box::new([RecentSymbol::EMPTY; RECENT_SYMBOLS])))
+            .borrow_mut();
+        let cached = &mut recent[key.recent_slot(length)];
+        let bytes = &mut cached.spelling[..length];
+        if cached.entry_count != self.entries.len()
+            || cached.length != length
+            || !key.matches(bytes)
+        {
+            key.copy_to(bytes);
+            cached.position = key.lookup(&self.index).copied();
+            cached.entry_count = self.entries.len();
+            cached.length = length;
+        }
+        cached.position
+    }
+
     #[must_use]
     pub fn entry_for_key(&self, key: SymbolKey<'_>) -> Option<&SymbolTableEntry> {
-        let idx = *key.lookup(&self.index)?;
+        let idx = self.symbol_position(key)?;
         Some(&self.entries[idx])
     }
 
     pub fn entry_mut(&mut self, name: &str) -> Option<&mut SymbolTableEntry> {
-        let idx = *lookup_symbol_key(&self.index, name)?;
+        let idx = self.symbol_position(SymbolKey::Full(name))?;
         Some(&mut self.entries[idx])
     }
 
@@ -1086,6 +1164,7 @@ impl SymbolTable {
         let previous_len = self.entries.len();
         self.entries.retain(retain);
         if self.entries.len() != previous_len {
+            self.recent.take();
             self.index.clear();
             for (index, entry) in self.entries.iter().enumerate() {
                 self.index.insert(entry.name.to_ascii_uppercase(), index);
@@ -1184,6 +1263,107 @@ mod tests {
         assert_eq!(table.register_module("É.io"), SymbolTableResult::Ok);
         assert_eq!(table.module("É.IO").unwrap().name, "É.io");
         assert_eq!(table.module("é.IO").unwrap().name, "é.IO");
+    }
+
+    #[test]
+    fn repeated_symbol_queries_follow_insertions_updates_and_reindexing() {
+        use super::SymbolKey::{Full, Scoped};
+        let mut table = SymbolTable::new();
+        let public = SymbolVisibility::Public;
+        let key = Scoped("scope", "x");
+        assert_eq!(
+            table.add("first", 1, false, public, None),
+            SymbolTableResult::Ok
+        );
+        for _ in 0..2 {
+            assert!(table.entry_for_key(key).is_none());
+        }
+        assert_eq!(
+            table.add("Scope.X", 2, true, public, None),
+            SymbolTableResult::Ok
+        );
+        for query in [key, Full("scope.x"), Scoped("SCOPE", "X")] {
+            assert_eq!(table.entry_for_key(query).unwrap().val, 2);
+        }
+        assert_eq!(table.update("Scope.X", 3), SymbolTableResult::Ok);
+        table.entry_mut("scope.x").unwrap().visibility = SymbolVisibility::Private;
+        let current = table.entry_for_key(key).unwrap();
+        assert_eq!(current.val, 3);
+        assert_eq!(current.visibility, SymbolVisibility::Private);
+
+        // Restore the old length after moving the symbol into the first slot.
+        table.retain_entries(|entry| entry.name != "first");
+        assert_eq!(
+            table.add("other.x", 4, false, public, None),
+            SymbolTableResult::Ok
+        );
+        assert_eq!(table.entry_for_key(key).unwrap().val, 3);
+        assert_eq!(table.entry_for_key(Scoped("other", "x")).unwrap().val, 4);
+        assert_eq!(table.entry_for_key(key).unwrap().val, 3);
+        table.retain_entries(|entry| entry.name != "Scope.X");
+        assert_eq!(
+            table.add("third.x", 5, false, public, None),
+            SymbolTableResult::Ok
+        );
+        assert!(table.entry_for_key(key).is_none());
+    }
+
+    #[test]
+    fn symbol_probe_preserves_dots_empty_parts_and_non_ascii_bytes() {
+        use super::SymbolKey::{Full, Scoped};
+        let mut table = SymbolTable::new();
+        for name in ["", ".", ".foo", "a.", "a.b.c", "λ.μ", "a..b"] {
+            let value = table.entries().len() as u32;
+            assert_eq!(
+                table.add(name, value, false, SymbolVisibility::Public, None),
+                SymbolTableResult::Ok
+            );
+        }
+        for _ in 0..2 {
+            for (query, expected) in [
+                (Full(""), ""),
+                (Scoped("", ""), "."),
+                (Scoped("", "foo"), ".foo"),
+                (Scoped("a", ""), "a."),
+                (Scoped("a", "b.c"), "a.b.c"),
+                (Scoped("a.b", "c"), "a.b.c"),
+                (Scoped("λ", "μ"), "λ.μ"),
+                (Scoped("a.", "b"), "a..b"),
+            ] {
+                assert_eq!(table.entry_for_key(query).unwrap().name, expected);
+            }
+            assert!(table.entry_for_key(Scoped("Λ", "μ")).is_none());
+        }
+    }
+
+    #[test]
+    fn scoped_lookup_preserves_utf8_at_the_spelling_limit() {
+        use super::SymbolKey;
+        let mut table = SymbolTable::new();
+        // Both keys end in the same byte and collide when their lengths agree.
+        for len in [127, 128, 129] {
+            let scope = "a".repeat(len - ".λ".len());
+            let other = "b".repeat(scope.len());
+            let name = format!("{scope}.λ");
+            assert_eq!(name.len(), len);
+            assert_eq!(
+                table.add(&name, len as u32, false, SymbolVisibility::Public, None),
+                SymbolTableResult::Ok
+            );
+            for _ in 0..2 {
+                assert_eq!(table.lookup(&name), Some(len as u32));
+                assert!(table
+                    .entry_for_key(SymbolKey::Scoped(&other, "λ"))
+                    .is_none());
+                assert_eq!(
+                    table
+                        .entry_for_key(SymbolKey::Scoped(&scope, "λ"))
+                        .unwrap()
+                        .val,
+                    len as u32
+                );
+            }
+        }
     }
 
     #[test]

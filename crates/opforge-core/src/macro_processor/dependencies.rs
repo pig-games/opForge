@@ -4,11 +4,11 @@
 use super::*;
 use types::source_map::SourceOrigin;
 
-type MacroScope<'a> = (&'a HashMap<String, MacroDef>, &'a [Option<String>]);
+type MacroScope<'a> = (&'a MacroTable, &'a [Option<String>]);
 
 #[derive(Debug, Default)]
 pub(super) struct PrivateTemplates {
-    pub(super) macros: HashMap<String, MacroDef>,
+    pub(super) macros: MacroTable,
     statements: Vec<NativeStatementExport>,
 }
 
@@ -91,27 +91,28 @@ impl MacroExports {
     }
 }
 
+pub(super) fn macro_scope_for<'a>(
+    private: &'a HashMap<Arc<str>, Arc<PrivateTemplates>>,
+    local: MacroScope<'a>,
+    owner: Option<&str>,
+    line: u32,
+) -> Result<MacroScope<'a>, MacroError> {
+    let Some(owner) = owner else {
+        return Ok(local);
+    };
+    // A bound call must never fall back to caller lookup, even if a
+    // processor was seeded without the corresponding module.
+    let defs = private.get(owner).ok_or_else(|| {
+        MacroError::new("Missing private template dependency", Some(line), Some(1))
+    })?;
+    Ok((&defs.macros, &[]))
+}
+
 impl MacroProcessor {
     pub(super) fn import_dependencies(&mut self, exports: &MacroExports) {
         if let Some((id, helpers)) = &exports.private {
             self.private.insert(id.clone(), helpers.clone());
         }
-    }
-
-    pub(super) fn macro_scope_for(
-        &self,
-        owner: Option<&str>,
-        line: u32,
-    ) -> Result<MacroScope<'_>, MacroError> {
-        let Some(owner) = owner else {
-            return Ok((&self.macros, &self.namespace_stack));
-        };
-        // A bound call must never fall back to caller lookup, even if a
-        // processor was seeded without the corresponding module.
-        let defs = self.private.get(owner).ok_or_else(|| {
-            MacroError::new("Missing private template dependency", Some(line), Some(1))
-        })?;
-        Ok((&defs.macros, &[]))
     }
 
     pub fn statement_defs_for(&self, site: &SourceOrigin) -> Vec<NativeStatementExport> {

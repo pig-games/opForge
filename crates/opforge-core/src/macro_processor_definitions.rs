@@ -4,7 +4,7 @@
 use crate::text_utils::to_upper;
 use std::collections::HashMap;
 
-use super::{MacroArgs, MacroDef, MacroError, MacroHead, MacroInvocation};
+use super::{MacroArgs, MacroDef, MacroError, MacroHead, MacroInvocation, MacroTable};
 
 use super::macro_processor_args_subst::{extract_paren_list, is_valid_ident, parse_macro_args};
 
@@ -46,16 +46,16 @@ pub(super) fn parse_macro_definition(
     Ok((name, params))
 }
 
-pub(super) fn parse_macro_invocation(
+pub(super) fn parse_macro_invocation<'a>(
     head: &MacroHead<'_>,
-    macros: &HashMap<String, MacroDef>,
+    macros: &'a MacroTable,
     namespace_stack: &[Option<String>],
     line_num: u32,
-) -> Result<Option<MacroInvocation>, MacroError> {
+) -> Result<Option<(&'a MacroDef, MacroInvocation)>, MacroError> {
     if !head.adjacent || head.name.is_empty() {
         return Ok(None);
     }
-    let Some(resolved_key) = resolve_macro_lookup_key(head.name, namespace_stack, macros) else {
+    let Some(def) = resolve_macro_definition(head.name, namespace_stack, macros) else {
         return Ok(None);
     };
 
@@ -88,7 +88,6 @@ pub(super) fn parse_macro_invocation(
         ));
     }
 
-    let def = &macros[&resolved_key];
     let mut args = parse_invocation_args(def, &full_list, line_num)?;
     let named = args.iter().any(|arg| named_argument(arg).is_some());
     if named {
@@ -108,13 +107,15 @@ pub(super) fn parse_macro_invocation(
     } else {
         full_list
     };
-    Ok(Some(MacroInvocation {
-        label: head.label.map(str::to_owned),
-        resolved_key,
-        args,
-        full_list,
-        indent: head.indent.to_owned(),
-    }))
+    Ok(Some((
+        def,
+        MacroInvocation {
+            label: head.label.map(str::to_owned),
+            args,
+            full_list,
+            indent: head.indent.to_owned(),
+        },
+    )))
 }
 
 /// A captured source list is deliberately the final formal: its inline source
@@ -225,14 +226,14 @@ fn bind_named_invocation(
         .collect()
 }
 
-pub(super) fn resolve_macro_lookup_key(
+pub(super) fn resolve_macro_definition<'a>(
     name: &str,
     namespace_stack: &[Option<String>],
-    macros: &HashMap<String, MacroDef>,
-) -> Option<String> {
+    macros: &'a MacroTable,
+) -> Option<&'a MacroDef> {
     let exact = to_upper(name);
     if name.contains('.') {
-        return macros.contains_key(&exact).then_some(exact);
+        return macros.get(&exact);
     }
     let namespace_parts: Vec<&str> = namespace_stack
         .iter()
@@ -242,11 +243,19 @@ pub(super) fn resolve_macro_lookup_key(
         let mut qualified = namespace_parts[..depth].join(".");
         qualified.push('.');
         qualified.push_str(&exact);
-        if macros.contains_key(&qualified) {
-            return Some(qualified);
+        if let Some(def) = macros.get(&qualified) {
+            return Some(def);
         }
     }
-    macros.contains_key(&exact).then_some(exact)
+    macros.get(&exact)
+}
+
+impl MacroInvocation {
+    pub(super) fn captures_block(&self, def: &MacroDef) -> bool {
+        instruction_list_param(def)
+            .and_then(|slot| self.args.get(slot))
+            .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
+    }
 }
 
 pub(super) fn build_macro_args(def: &MacroDef, inv: &MacroInvocation) -> MacroArgs {

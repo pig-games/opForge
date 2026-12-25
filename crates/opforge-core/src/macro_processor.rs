@@ -33,7 +33,7 @@ pub use macro_processor_args_subst::{macro_arguments, split_macro_arguments};
 use macro_processor_args_subst::{parse_macro_params, substitute_line};
 use macro_processor_definitions::{
     build_macro_args, format_macro_block_start, instruction_list_param, parse_macro_definition,
-    parse_macro_invocation, resolve_macro_lookup_key,
+    parse_macro_invocation, resolve_macro_definition,
 };
 #[cfg(test)]
 use macro_processor_directives::parse_statement_directive;
@@ -89,6 +89,8 @@ struct MacroDef {
     visibility: CompileTimeVisibility,
 }
 
+type MacroTable = HashMap<String, MacroDef>;
+
 #[derive(Debug, Clone)]
 struct StatementDef {
     keyword: String,
@@ -105,7 +107,6 @@ struct StatementDef {
 #[derive(Debug, Clone)]
 struct MacroInvocation {
     label: Option<String>,
-    resolved_key: String,
     args: Vec<String>,
     full_list: String,
     indent: String,
@@ -301,7 +302,7 @@ pub type TemplateBody<'a> = (
 #[derive(Debug, Clone, Default)]
 pub struct MacroExports {
     private: Option<(Arc<str>, Arc<PrivateTemplates>)>,
-    macros: HashMap<String, MacroDef>,
+    macros: MacroTable,
 }
 
 impl MacroExports {
@@ -386,7 +387,7 @@ pub struct MacroProcessor {
     statement_preview: Option<preview::Observer>,
     private: HashMap<Arc<str>, Arc<PrivateTemplates>>,
     runtime_tail: bool,
-    macros: HashMap<String, MacroDef>,
+    macros: MacroTable,
     statement_support: Option<StatementSupport>,
     injected_names: HashSet<String>,
     visibility_stack: Vec<CompileTimeVisibility>,
@@ -413,9 +414,8 @@ impl MacroProcessor {
         line: u32,
     ) -> Result<(Vec<String>, Vec<types::source_map::SourceOrigin>), MacroError> {
         let error = |message: String| MacroError::new(message, Some(line), Some(1));
-        let key = resolve_macro_lookup_key(name, &self.namespace_stack, &self.macros)
+        let def = resolve_macro_definition(name, &self.namespace_stack, &self.macros)
             .ok_or_else(|| error(format!("Unknown prepare segment '{name}'")))?;
-        let def = &self.macros[&key];
         if def.wrap_scope {
             return Err(error(format!("Prepare hook '{name}' must be a .segment")));
         }
@@ -443,7 +443,6 @@ impl MacroProcessor {
         }
         let invocation = MacroInvocation {
             label: None,
-            resolved_key: key,
             full_list: args.join(", "),
             args,
             indent: String::new(),
@@ -817,16 +816,18 @@ impl MacroProcessor {
         } else {
             owner()
         };
-        let (macros, namespaces) = self.macro_scope_for(owner.as_deref(), 1)?;
-        let Some(inv) = parse_macro_invocation(&MacroHead::read(code), macros, namespaces, 1)?
+        let (macros, namespaces) = dependencies::macro_scope_for(
+            &self.private,
+            (&self.macros, &self.namespace_stack),
+            owner.as_deref(),
+            1,
+        )?;
+        let Some((def, inv)) =
+            parse_macro_invocation(&MacroHead::read(code), macros, namespaces, 1)?
         else {
             return Ok(1);
         };
-        let def = &macros[&inv.resolved_key];
-        if instruction_list_param(def)
-            .and_then(|slot| inv.args.get(slot))
-            .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
-        {
+        if inv.captures_block(def) {
             self.instruction_block_len(lines, 1)
         } else {
             Ok(1)
@@ -1066,15 +1067,19 @@ impl MacroProcessor {
                 }
             }
 
-            let (macros, namespaces) =
-                self.macro_scope_for(origin.template_owner.as_deref(), line_num)?;
-            if let Some(mut inv) = parse_macro_invocation(&head, macros, namespaces, line_num)? {
-                let def = macros
-                    .get(&inv.resolved_key)
-                    .cloned()
-                    .ok_or_else(|| MacroError::new("Unknown macro", Some(line_num), Some(1)))?;
+            let (macros, namespaces) = dependencies::macro_scope_for(
+                &self.private,
+                (&self.macros, &self.namespace_stack),
+                origin.template_owner.as_deref(),
+                line_num,
+            )?;
+            if let Some((def, mut inv)) =
+                parse_macro_invocation(&head, macros, namespaces, line_num)?
+            {
+                let list_slot = instruction_list_param(def);
                 let mut structured_capture = None;
-                if let Some(slot) = instruction_list_param(&def) {
+                let captured_def;
+                let def = if let Some(slot) = list_slot {
                     let source = inv.args.get(slot).cloned().unwrap_or_default();
                     let (captured, captured_origins) =
                         if source.trim().eq_ignore_ascii_case(".block") {
@@ -1094,6 +1099,9 @@ impl MacroProcessor {
                         } else {
                             (vec![format!("    {source}")], vec![origin.clone()])
                         };
+                    // List capture needs the mutable processor. Ordinary calls
+                    // can keep borrowing the definition throughout expansion.
+                    captured_def = def.clone();
                     let previous_list_count = self.structured_lists.len();
                     let handle = self.capture_instruction_list(captured, captured_origins)?;
                     inv.args.resize(slot + 1, String::new());
@@ -1101,8 +1109,11 @@ impl MacroProcessor {
                         structured_capture = Some(handle.clone());
                     }
                     inv.args[slot] = handle;
-                }
-                let mut args = build_macro_args(&def, &inv);
+                    &captured_def
+                } else {
+                    def
+                };
+                let mut args = build_macro_args(def, &inv);
                 let id = self.invocations.next();
                 let mut expanded = Vec::new();
                 let mut expanded_origins = Vec::new();
@@ -1153,7 +1164,7 @@ impl MacroProcessor {
                         expanded_origins.push(origin.clone());
                     }
                 }
-                let (expanded, expanded_origins) = if instruction_list_param(&def).is_some() {
+                let (expanded, expanded_origins) = if list_slot.is_some() {
                     self.expand_structured_body(&expanded, &expanded_origins, &args.named)?
                 } else {
                     (expanded, expanded_origins)
@@ -1249,16 +1260,13 @@ impl MacroProcessor {
         if statement.eq_ignore_ascii_case(".bend") || statement.eq_ignore_ascii_case(".endblock") {
             return Ok(-1);
         }
-        if let Some(inv) = parse_macro_invocation(
+        if let Some((def, inv)) = parse_macro_invocation(
             &MacroHead::read(code),
             &self.macros,
             &self.namespace_stack,
             line_num,
         )? {
-            if instruction_list_param(&self.macros[&inv.resolved_key])
-                .and_then(|slot| inv.args.get(slot))
-                .is_some_and(|source| source.trim().eq_ignore_ascii_case(".block"))
-            {
+            if inv.captures_block(def) {
                 return Ok(1);
             }
         }
@@ -1633,6 +1641,40 @@ mod tests {
             .iter()
             .any(|line| line.trim() == ".statement LOAD byte:val"));
         assert!(out.iter().any(|line| line.trim() == "LOAD 7"));
+    }
+
+    #[test]
+    fn macro_exports_bind_private_calls_only_in_the_imported_copy() {
+        let mut producer = MacroProcessor::new().with_statement_support();
+        let lines = [
+            ".priv",
+            "HELPER .macro arg",
+            "    .byte .arg",
+            ".endmacro",
+            ".pub",
+            "EMIT .macro arg",
+            "    .HELPER .arg",
+            ".endmacro",
+        ]
+        .map(String::from);
+        producer.expand(&lines).unwrap();
+        let original = producer.take_native_exports();
+        let mut bound = original.clone();
+        bound.bind_private_templates("example", &mut []);
+        assert!(original.macros["EMIT"].origins[0].template_owner.is_none());
+        assert_eq!(
+            bound.macros["EMIT"].origins[0].template_owner.as_deref(),
+            Some("example")
+        );
+
+        let mut caller = MacroProcessor::new().with_statement_support();
+        caller.inject_qualified(&bound, "lib");
+        let body = caller
+            .expand(&["    .lib.emit 3".into(), "    .lib.emit 7".into()])
+            .unwrap();
+        assert!(!caller.has_template("HELPER"));
+        assert!(body.iter().any(|line| line.trim() == ".byte 3"));
+        assert!(body.iter().any(|line| line.trim() == ".byte 7"));
     }
 
     #[test]

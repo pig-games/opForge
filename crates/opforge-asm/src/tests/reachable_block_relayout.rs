@@ -485,6 +485,16 @@ fn unowned_reference_in_imported_section_retains_its_target_block() {
         assembler.sections()["app_code"].bytes,
         [0x00, 0x03, 0x11, 0x22]
     );
+    let edges = &assembler.symbols.module("dep").unwrap().symbol_references;
+    assert!(
+        edges
+            .get("dep.entry")
+            .is_some_and(|targets| targets.contains("dep.helper")),
+        "{edges:?}"
+    );
+    assert!(!edges
+        .get("dep.helper")
+        .is_some_and(|targets| targets.contains("dep.helper")));
 }
 
 #[test]

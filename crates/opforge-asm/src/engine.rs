@@ -1724,7 +1724,7 @@ qualified_share={:.2}%",
         if imported_modules.is_empty() {
             return;
         }
-        let mut symbols_by_module_section: HashMap<(String, String), Vec<String>> = HashMap::new();
+        let mut symbols_by_module_section: HashMap<_, Vec<_>> = HashMap::new();
         for (symbol, section) in &self.section_symbol_sections {
             if let Some(module) = self
                 .symbols
@@ -1738,9 +1738,11 @@ qualified_share={:.2}%",
                 symbols_by_module_section
                     .entry((module, section.to_ascii_uppercase()))
                     .or_default()
-                    .push(symbol.clone());
+                    .push(symbol.as_str());
             }
         }
+        // Release the borrow of the symbol table before recording edges.
+        // Copy each section's targets once, even when it has many symbols.
         let mut section_references = Vec::new();
         for module in self.symbols.modules() {
             for (section, references) in &module.unowned_references {
@@ -1749,18 +1751,17 @@ qualified_share={:.2}%",
                     section.to_ascii_uppercase(),
                 );
                 if let Some(symbols) = symbols_by_module_section.get(&key) {
-                    for symbol in symbols {
-                        section_references.extend(
-                            references
-                                .iter()
-                                .map(|target| (symbol.clone(), target.clone())),
-                        );
-                    }
+                    section_references
+                        .push((symbols, references.iter().cloned().collect::<Vec<_>>()));
                 }
             }
         }
-        for (source, target) in section_references {
-            self.symbols.record_symbol_reference(&source, &target);
+        for (sources, targets) in section_references {
+            for source in sources {
+                for target in &targets {
+                    self.symbols.record_symbol_reference(source, target);
+                }
+            }
         }
     }
 

@@ -74,11 +74,15 @@ pub(super) fn validate(
                     && matches!(unsigned(offset), Some(0..=32767))
                     && super::mot_operands::register(base, b'a')
             }
-            _ => super::mot_operands::speed(op, &format!("#{args}")).is_some_and(|body| {
-                body.split_whitespace()
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(declared))
-            }),
+            _ => {
+                let input = format!("#{args}");
+                let operands = super::mot_operands::Operands::new(&input);
+                super::mot_operands::speed(op, &operands).is_some_and(|body| {
+                    body.split_whitespace()
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(declared))
+                })
+            }
         };
         return Some(
             (visible == declared && call.reviewed_library && call.keyword.start != 0 && valid)

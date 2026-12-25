@@ -4,19 +4,19 @@ use super::mot_operands::register;
 use opcore::{expression::expr_span, parser::Expr};
 use registry::family::{expr_has_unstable_symbols, AssemblerContext};
 
-pub(super) fn translate(op: &str, args: &str) -> Option<String> {
-    let op = op.to_ascii_lowercase();
-    if matches!(op.as_str(), "jsr" | "jmp") && super::mot_structure::ident(args.trim()) {
+pub(super) fn translate(op: &str, operands: &super::mot_operands::Operands<'_>) -> Option<String> {
+    let args = operands.text;
+    let op = types::hierarchy::lowercase_key(op);
+    if matches!(op.as_ref(), "jsr" | "jmp") && super::mot_structure::ident(args.trim()) {
         return Some(format!("{op}.MOTSPEED {args}"));
     }
-    let fields = opcore::macro_processor::split_macro_arguments(args);
-    let [source, dest] = fields.as_slice() else {
+    let [source, dest] = operands.fields.as_slice() else {
         return None;
     };
     if !source.starts_with('#') || source.contains(['\'', '"']) {
         return None;
     }
-    let root = match op.as_str() {
+    let root = match op.as_ref() {
         "move.l" if register(dest, b'd') => "MOVE",
         "add.l" | "adda.l" | "add.w" | "adda.w" if address_register(dest) => "ADDA",
         "sub.l" | "suba.l" | "sub.w" | "suba.w" if address_register(dest) => "SUBA",

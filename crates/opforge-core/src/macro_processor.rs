@@ -27,7 +27,7 @@ mod macro_processor_directives;
 #[cfg(test)]
 #[path = "macro_processor_statements.rs"]
 mod macro_processor_statements;
-pub use macro_processor_args_subst::split_macro_arguments;
+pub use macro_processor_args_subst::{macro_arguments, split_macro_arguments};
 use macro_processor_args_subst::{parse_macro_params, substitute_line};
 use macro_processor_definitions::{
     build_macro_args, format_macro_block_start, instruction_list_param, parse_macro_definition,

@@ -14,9 +14,8 @@ pub(super) fn parse_macro_params(text: &str, line_num: u32) -> Result<Vec<MacroP
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parts = split_macro_arguments(text);
     let mut params = Vec::new();
-    for part in parts {
+    for part in macro_arguments(text) {
         let spec = part.trim();
         if spec.is_empty() {
             return Err(MacroError::new(
@@ -88,9 +87,8 @@ pub(super) fn parse_macro_args(text: &str, line_num: u32) -> Result<Vec<String>,
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parts = split_macro_arguments(text);
     let mut out = Vec::new();
-    for part in parts {
+    for part in macro_arguments(text) {
         let trimmed = part.trim();
         if trimmed.is_empty() {
             return Err(MacroError::new(
@@ -104,61 +102,42 @@ pub(super) fn parse_macro_args(text: &str, line_num: u32) -> Result<Vec<String>,
     Ok(out)
 }
 
-pub fn split_macro_arguments(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut brace_depth = 0usize;
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if in_single || in_double => {
-                current.push(c);
-                current.extend(chars.next());
-                continue;
+/// Split at top-level commas while preserving every other character, including
+/// whitespace and escapes. Quoting and grouping are local to this argument list.
+pub fn macro_arguments(text: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut braces = 0usize;
+    text.split(move |c| {
+        if let Some(end) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == end {
+                quote = None;
             }
-            '\'' if !in_double => {
-                in_single = !in_single;
+        } else {
+            match c {
+                '\'' | '"' => quote = Some(c),
+                '(' => parens += 1,
+                ')' => parens = parens.saturating_sub(1),
+                '[' => brackets += 1,
+                ']' => brackets = brackets.saturating_sub(1),
+                '{' => braces += 1,
+                '}' => braces = braces.saturating_sub(1),
+                ',' => return parens == 0 && brackets == 0 && braces == 0,
+                _ => {}
             }
-            '"' if !in_single => {
-                in_double = !in_double;
-            }
-            '(' if !in_single && !in_double => {
-                paren_depth += 1;
-            }
-            ')' if !in_single && !in_double => {
-                paren_depth = paren_depth.saturating_sub(1);
-            }
-            '[' if !in_single && !in_double => {
-                bracket_depth += 1;
-            }
-            ']' if !in_single && !in_double => {
-                bracket_depth = bracket_depth.saturating_sub(1);
-            }
-            '{' if !in_single && !in_double => {
-                brace_depth += 1;
-            }
-            '}' if !in_single && !in_double => {
-                brace_depth = brace_depth.saturating_sub(1);
-            }
-            ',' if !in_single
-                && !in_double
-                && paren_depth == 0
-                && bracket_depth == 0
-                && brace_depth == 0 =>
-            {
-                out.push(std::mem::take(&mut current));
-                continue;
-            }
-            _ => {}
         }
-        current.push(c);
-    }
-    out.push(current);
-    out
+        false
+    })
+}
+
+pub fn split_macro_arguments(text: &str) -> Vec<String> {
+    macro_arguments(text).map(str::to_owned).collect()
 }
 
 pub(super) fn extract_paren_list(
@@ -363,6 +342,24 @@ pub(super) fn is_valid_ident(text: &str) -> bool {
 #[cfg(test)]
 mod invocation_tests {
     use super::super::MacroProcessor;
+
+    #[test]
+    fn arguments_preserve_empty_fields_escapes_and_independent_group_depths() {
+        for (text, expected) in [
+            ("", vec![""]),
+            (" ,a,, b ,", vec![" ", "a", "", " b ", ""]),
+            ("a,(b,c),[d,e],{f,g}", vec!["a", "(b,c)", "[d,e]", "{f,g}"]),
+            (
+                r#"'é,\',',"x,\"y",z"#,
+                vec![r#"'é,\','"#, r#""x,\"y""#, "z"],
+            ),
+            ("a,),([x),y],z", vec!["a", ")", "([x),y]", "z"]),
+            ("',unclosed,\\", vec!["',unclosed,\\"]),
+            (r"\,λ", vec![r"\", "λ"]),
+        ] {
+            assert_eq!(super::split_macro_arguments(text), expected, "{text}");
+        }
+    }
 
     #[test]
     fn only_template_code_is_interpolated() {

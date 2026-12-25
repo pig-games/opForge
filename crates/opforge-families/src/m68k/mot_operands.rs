@@ -2,6 +2,25 @@
 //! Normalize complete Motorola operands. Instruction availability, register
 //! classes, addressing limits and encoding stay with the active CPU package.
 
+use std::borrow::Cow;
+use types::hierarchy::lowercase_key;
+
+// Speed choices and normalization inspect the same fields. Only a rewritten
+// operand needs independent storage.
+pub(super) struct Operands<'a> {
+    pub(super) text: &'a str,
+    pub(super) fields: Vec<Cow<'a, str>>,
+}
+
+impl<'a> Operands<'a> {
+    pub(super) fn new(text: &'a str) -> Self {
+        let fields = opcore::macro_processor::macro_arguments(text)
+            .map(Cow::Borrowed)
+            .collect();
+        Self { text, fields }
+    }
+}
+
 // Only the noncanonical register spelling needs the compatibility helper.
 // Leave all other operands on the CPU path, including invalid immediates.
 pub(super) fn raw_mask(args: &str) -> bool {
@@ -89,13 +108,14 @@ fn decimal_single(text: &str) -> Option<u32> {
     Some(sign | ((exponent << 23) + bits))
 }
 
-pub(super) fn translate(op: &str, args: &str) -> Result<Option<String>, &'static str> {
+pub(super) fn translate(op: &str, operands: Operands<'_>) -> Result<Option<String>, &'static str> {
+    let args = operands.text;
     if op.eq_ignore_ascii_case("move.l") || op.eq_ignore_ascii_case("movea.l") {
         if let Some(indexed) = scaled_move(args) {
             return Ok(Some(format!("{op} {indexed}")));
         }
     }
-    if let Some(row) = classic(op, args)? {
+    if let Some(row) = classic(op, args, operands.fields)? {
         return Ok(Some(row));
     }
     if op.eq_ignore_ascii_case("storem3") && raw_mask(args) {
@@ -183,15 +203,15 @@ fn signed_literal(text: &str) -> Option<i64> {
 /// The preset chooses a checked library statement; the ordinary encoder still
 /// validates the generated instruction. Numeric choices use only source-local
 /// constant expressions.
-pub(super) fn speed(op: &str, args: &str) -> Option<String> {
+pub(super) fn speed(op: &str, operands: &Operands<'_>) -> Option<String> {
+    let args = operands.text;
     if op.eq_ignore_ascii_case("clr.l") && register(args, b'd') {
         return Some(format!("SPEED_MOVEQ 0,{args}"));
     }
-    let operands = opcore::macro_processor::split_macro_arguments(args);
-    let [source, dest] = operands.as_slice() else {
+    let [source, dest] = operands.fields.as_slice() else {
         return None;
     };
-    let op = op.to_ascii_lowercase();
+    let op = lowercase_key(op);
     if op == "lea" && register(dest, b'a') {
         let (offset, base) = source.split_once('(')?;
         if base.strip_suffix(')')?.eq_ignore_ascii_case(dest) {
@@ -264,8 +284,12 @@ pub(super) fn speed(op: &str, args: &str) -> Option<String> {
     None
 }
 
-fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
-    let key = op.to_ascii_lowercase();
+fn classic(
+    op: &str,
+    args: &str,
+    mut operands: Vec<Cow<'_, str>>,
+) -> Result<Option<String>, &'static str> {
+    let key = lowercase_key(op);
     let (base, suffix) = key.split_once('.').unwrap_or((&key, ""));
     if !matches!(
         base,
@@ -304,19 +328,18 @@ fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
     ) {
         return Ok(None);
     }
-    let mut mnemonic = key.clone();
+    let mut mnemonic = Cow::Borrowed(key.as_ref());
     if suffix.is_empty()
         && !matches!(
             base,
             "moveq" | "btst" | "bset" | "bclr" | "lea" | "jsr" | "jmp"
         )
     {
-        mnemonic.push_str(".w");
+        mnemonic.to_mut().push_str(".w");
     }
     if base == "moveq" && suffix == "l" {
-        mnemonic = "moveq".to_owned();
+        mnemonic = Cow::Borrowed("moveq");
     }
-    let mut operands = opcore::macro_processor::split_macro_arguments(args);
     // Preserve the established diagnostic for whitespace in literal absolute
     // immediate forms rather than changing a previously rejected signature.
     if args.starts_with('#') && args.contains(", $") {
@@ -326,12 +349,12 @@ fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
         let dest = operands[1].trim();
         let size = mnemonic.rsplit_once('.').map(|(_, s)| s).unwrap_or("w");
         if matches!(base, "add" | "sub" | "cmp" | "move") && register(dest, b'a') {
-            mnemonic = format!("{base}a.{size}");
+            mnemonic = format!("{base}a.{size}").into();
         } else if operands[0].starts_with('#')
             && (base == "eor"
                 || !register(dest, b'd') && matches!(base, "add" | "sub" | "cmp" | "and" | "or"))
         {
-            mnemonic = format!("{base}i.{size}");
+            mnemonic = format!("{base}i.{size}").into();
         }
         let character = operands[0].strip_prefix('#').and_then(|text| {
             let quote = text.chars().next()?;
@@ -344,24 +367,24 @@ fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
                 let value = text
                     .bytes()
                     .fold(0u32, |value, byte| value * 256 + u32::from(byte));
-                operands[0] = format!("#${value:x}");
+                operands[0] = format!("#${value:x}").into();
             }
         }
     }
     for operand in &mut operands {
         if let Some(folded) = numeric_groups(operand) {
-            *operand = folded;
+            *operand = folded.into();
         }
         if let Some(bits) = operand.strip_prefix("#%") {
             if !bits.is_empty()
                 && bits.len() <= 32
                 && bits.bytes().all(|bit| matches!(bit, b'0' | b'1'))
             {
-                *operand = format!("#${:x}", u32::from_str_radix(bits, 2).unwrap());
+                *operand = format!("#${:x}", u32::from_str_radix(bits, 2).unwrap()).into();
             }
         }
         if let Some(normalized) = index_operand(operand) {
-            *operand = normalized;
+            *operand = normalized.into();
         } else if let Some(value) = constant_expression(operand) {
             if !(-2147483648..=4294967295).contains(&value) {
                 return Err("Absolute address exceeds 32 bits");
@@ -372,8 +395,15 @@ fn classic(op: &str, args: &str) -> Result<Option<String>, &'static str> {
             } else {
                 'l'
             };
-            *operand = format!("${address:x}.{width}");
+            *operand = format!("${address:x}.{width}").into();
         }
+    }
+    if mnemonic == key
+        && operands
+            .iter()
+            .all(|operand| matches!(operand, Cow::Borrowed(_)))
+    {
+        return Ok(None);
     }
     let normalized = operands.join(",");
     if mnemonic != key || normalized != args {

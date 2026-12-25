@@ -373,15 +373,16 @@ impl File {
         if super::mot::address_move(op, args).is_some() || visible(op) {
             return Ok(replacement);
         }
+        let operands = super::mot_operands::Operands::new(args);
         if speed {
-            if let Some(body) = super::mot_operands::speed(op, args)
-                .or_else(|| super::mot_speed::translate(op, args))
+            if let Some(body) = super::mot_operands::speed(op, &operands)
+                .or_else(|| super::mot_speed::translate(op, &operands))
                 .or_else(|| super::mot_relax::translate(op, args))
             {
                 return Ok(Some(with_label(body)?));
             }
         }
-        let normalized = super::mot_operands::translate(op, args)?;
+        let normalized = super::mot_operands::translate(op, operands)?;
         if speed {
             let (op, args) = normalized.as_deref().map(fields).unwrap_or((op, args));
             if let Some(body) = super::mot_relax::pc_source(op, args) {

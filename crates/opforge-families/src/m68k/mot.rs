@@ -2,7 +2,7 @@
 //! Opt-in Motorola source notation. Original instruction and DC encoding stays
 //! with the package. Explicit alignment lowers to a shared directive.
 use super::mot_structure::ident as plain_label;
-use opcore::macro_processor::{split_macro_arguments, SourceStatement};
+use opcore::macro_processor::{macro_arguments, SourceStatement};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::services::{parse_expression, tokenize_line};
 use opcore::text_utils::split_comment;
@@ -274,7 +274,7 @@ fn checked_data(key: &str, operand: &str) -> bool {
         _ => return false,
     };
     if key.starts_with("dc.") {
-        return split_macro_arguments(operand).iter().all(|item| {
+        return macro_arguments(operand).all(|item| {
             // Preserve the established conservative comma spacing policy.
             item.trim_end() == item && data_item(item.trim_start(), width)
         }) && !operand.is_empty();

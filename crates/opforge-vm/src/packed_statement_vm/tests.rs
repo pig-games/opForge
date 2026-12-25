@@ -315,6 +315,25 @@ fn prvm_statement_numeric_compiler_facets_match_core_token_adapter() {
 }
 
 #[test]
+fn statement_hook_recognizes_dotted_labels_and_ignores_invalid_tails() {
+    use opcore::macro_processor::StatementDirectiveKind::{Def, End};
+    for (line, expected) in [
+        (" .StAtEmEnT 'unterminated", Some(Def)),
+        ("a.b: .\tEnDsTaTeMeNt \\", Some(End)),
+        ("name : . statement ?", Some(Def)),
+        ("label' .endstatement", Some(End)),
+        ("label.statement X", None),
+        (".statement.extra", None),
+        (".endstatement$more", None),
+        ("; .statement", None),
+        ("..statement", None),
+        ("label .endstatementX", None),
+    ] {
+        assert_eq!(classify_directive(line), expected, "{line}");
+    }
+}
+
+#[test]
 fn prvm_statement_head_selection_is_numeric_and_keeps_signature_unvalidated() {
     let program = statement_program::head_program([41, 42]);
     for (source, ids, action, keyword, signature) in [

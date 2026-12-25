@@ -80,6 +80,20 @@ pub fn select_head(
 /// Hook classification only needs the source head; it must not reject arbitrary
 /// ignored definition-body text by tokenizing the complete tail.
 pub fn classify_directive(code: &str) -> Option<opcore::macro_processor::StatementDirectiveKind> {
+    // A hook must have a literal dot followed by one of the packaged
+    // names. A label may itself contain dots, so consider every position.
+    // Leave token boundaries, labels and the action to the VM below.
+    let possible = code.match_indices('.').any(|(index, _)| {
+        let suffix = code[index + 1..].trim_start();
+        statement_program::HEAD_SPELLINGS.iter().any(|name| {
+            suffix
+                .get(..name.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+        })
+    });
+    if !possible {
+        return None;
+    }
     let mut tokenizer = Tokenizer::new(code, 0);
     let mut tokens = Vec::new();
     for _ in 0..4 {

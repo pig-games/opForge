@@ -537,6 +537,7 @@ artifactsReady
 	move.l #RelocBlock, artifacts.Request.Relocs(a1)
 	move.l #LinkLibraries, artifacts.Request.Libraries(a1)
 	move.l #SourceAcquisition+acquisition.State.Origins, artifacts.Request.Origins(a1)
+	move.l #SourceAcquisition+acquisition.State.AssetPaths, artifacts.Request.AssetPaths(a1)
 	move.l RunArchive, artifacts.Request.ArchiveBuild(a1)
 	move.l #Records, artifacts.Request.Records(a1)
 	move.l #MetadataConfig, artifacts.Request.Config(a1)
@@ -563,6 +564,15 @@ artifactsReady
 	.MEMORY_PHASE #2
 	.CAPTURE_LIFE_PHASE #capture_life.OUTPUT
 	.MEMORY_PROGRESS_RECORDS DosBase, #PROGRESS_OUTPUT, #0, #0, Records, memory.Block.Used
+	cmpi.w #assembly.UNIT_CODE, Work+assembly.Frame.ObjectSections
+	blo.w writeArtifacts
+	tst.l CacheSession+moduleIncremental.Session.Hits
+	beq.w writeArtifacts
+	lea SourceAcquisition, a0
+	lea CacheSession+moduleIncremental.Session.Sources, a1
+	jsr acquisition.keepJournalInputs
+	bne.w outputFailed
+writeArtifacts
 	lea ArtifactState, a0
 	jsr artifacts.write
 	bne.w outputFailed

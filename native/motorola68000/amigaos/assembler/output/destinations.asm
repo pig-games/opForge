@@ -13,13 +13,15 @@ Tail	.res paths.CAPACITY
 CLAIM_BYTES = Claim.Tail+paths.CAPACITY
 	.section code, kind=code
 	.pub
-; A0=NUL output path, A1=scratch Block, A2=physical origins Block, A6=DOS.
+; A0=NUL output path, A1=scratch Block, A2=physical origins Block,
+; A3=packed asset paths Block, A6=DOS.
 ; D0/CCR=0 on success, 1 on conflict or error. Other registers preserved.
 ; The scratch block owns one shared lock per success until release.
 claimPath	.block
 	movem.l d1-d7/a0-a5, -(sp)
 	movea.l a1, a5
 	movea.l a2, a4
+	move.l a3, d3
 	move.l memory.Block.Used(a5), d7
 	move.l d7, d0
 	addi.l #CLAIM_BYTES, d0
@@ -61,19 +63,31 @@ inputs
 	movea.l memory.Block.Pointer(a4), a3
 next
 	subi.l #paths.CAPACITY, d7  ; skip reserved origin zero
-	beq.w good
+	beq.w assets
 	bcs.w bad
 	adda.w #paths.CAPACITY, a3
 	tst.b (a3)
 	beq.w next
-	.dos.lock name=a3, accessMode=#dos.READ_LOCK
-	move.l d0, d5
-	beq.w bad
-	.dos.sameLock first=d6, second=d5
-	move.l d0, d4
-	.dos.unLock lock=d5
-	cmpi.l #dos.LOCK_SAME, d4
+	bsr.w distinct
 	bne.w next
+	bra.w bad
+assets
+	movea.l d3, a4
+	cmpa.w #0, a4
+	beq.w bad
+	move.l memory.Block.Used(a4), d7
+	movea.l memory.Block.Pointer(a4), a4
+asset
+	tst.l d7
+	beq.w good
+	movea.l a4, a3
+terminator
+	subq.l #1, d7
+	bcs.w bad
+	tst.b (a4)+
+	bne.w terminator
+	bsr.w distinct
+	bne.w asset
 bad
 	moveq #1, d0
 	bra.w done
@@ -104,6 +118,20 @@ done
 	.bend  ; release
 
 	.priv
+; A3=input, D6=destination lock, A6=DOS. NE only for a proven distinct
+; input. Clobbers D0-D2/D4-D5/A0-A1.
+distinct	.block
+	.dos.lock name=a3, accessMode=#dos.READ_LOCK
+	move.l d0, d5
+	beq.w done
+	.dos.sameLock first=d6, second=d5
+	move.l d0, d4
+	.dos.unLock lock=d5
+	cmpi.l #dos.LOCK_SAME, d4
+done
+	rts
+	.bend  ; distinct
+
 ; A0=name, A2=claim, A6=DOS. Lock the deepest existing prefix so assigns,
 ; relative names and complete paths agree even for outputs yet to be created.
 ; D0/CCR=lock or zero. The remaining name is copied into the claim.

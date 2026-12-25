@@ -3271,7 +3271,8 @@ Use only one of `--hunk` and `--hunk-object` on the command line. A
 source-declared Hunk executable or object can share the implicit CODE
 selection at a different destination. On AmigaOS the two outputs must use
 that same selection. Executables require resolved imports.
-Give every output, including the listing, its own path separate from inputs.
+Give each output and listing its own path, separate from inputs including
+`.incbin` files.
 On the **PC edition** this also applies to `-E` and `--fixits-output`.
 When a report conflicts with an input or object, the CLI leaves the files
 alone and reports the conflict on standard error.

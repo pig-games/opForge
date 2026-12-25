@@ -74,10 +74,11 @@ finish
 claimPath	.block
 	lea State.TextBuffer(a6), a1
 	movea.l State.Options+Request.Origins(a6), a2
-	move.l a6, -(sp)
+	movem.l a3/a6, -(sp)
+	movea.l State.Options+Request.AssetPaths(a6), a3
 	movea.l State.Options+Request.DosBase(a6), a6
 	jsr destinations.claimPath
-	movea.l (sp)+, a6
+	movem.l (sp)+, a3/a6
 	rts
 	.bend  ; claimPath
 

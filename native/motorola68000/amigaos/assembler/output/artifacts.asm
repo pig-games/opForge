@@ -58,8 +58,9 @@ ListPath	.long ?  ; optional CLI name including explicit empty for the default
 Libraries	.long ?  ; optional final active linklib.State
 ArchiveBuild	.long ?  ; optional missing archive path set
 Origins	.long ?  ; borrowed block of physical source paths, row zero reserved
+AssetPaths	.long ?  ; borrowed block of packed NUL input paths
 	.endstruct
-REQUEST_BYTES = Request.Origins+4
+REQUEST_BYTES = Request.AssetPaths+4
 ; Output-owned cursors, selections, temporary allocations and optional payload store.
 ; Options snapshots Request without allocating or retaining a whole driver context.
 State	.struct

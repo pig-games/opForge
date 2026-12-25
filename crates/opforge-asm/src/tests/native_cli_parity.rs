@@ -288,6 +288,56 @@ fn hunk_object_cases() -> Vec<Case> {
     ]);
     include.rejection = Some(conflict);
     cases.push(include);
+    cases.extend(binary_input_cases());
+    cases
+}
+
+fn binary_input_cases() -> Vec<Case> {
+    // A selected binary input does not have a source-line origin. Exercise it
+    // without a listing so listing support cannot mask a destination conflict.
+    let payload = b" nop\n\n";
+    let input = |path| format!(".cpu 68020\n nop\n .incbin \"{path}\"\n");
+    let bytes = [
+        999u32, 2, 0x6d61696e, 0x2e6f0000, 1000, 1, 0x434f4445, 1001, 2, 0x4e71206e, 0x6f700a0a,
+        1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    let mut positive = Case::new(
+        "binary-input-distinct",
+        &["Work:main.s", "--hunk-object"],
+        &input("piece.s"),
+        vec![("main.o", bytes)],
+    );
+    positive.files.push(("piece.s", payload.to_vec()));
+    let mut cases = vec![positive];
+    for (name, args, asset, declaration) in [
+        (
+            "binary-input-explicit",
+            &["Work:main.s", "--hunk-object", "piece.s"][..],
+            "piece.s",
+            "",
+        ),
+        (
+            "binary-input-derived",
+            &["Work:main.s", "--hunk-object"],
+            "main.o",
+            "",
+        ),
+        (
+            "binary-input-declared",
+            &["Work:main.s"],
+            "piece.s",
+            ".output \"piece.s\",format=hunk-object\n",
+        ),
+    ] {
+        let mut case = Case::new(name, args, &(input(asset) + declaration), vec![]);
+        case.files.push((asset, payload.to_vec()));
+        case.absent.retain(|path| *path != asset);
+        case.rejection = Some(("destination conflicts", "output failed"));
+        cases.push(case);
+    }
     cases
 }
 

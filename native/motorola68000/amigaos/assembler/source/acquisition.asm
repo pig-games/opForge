@@ -174,6 +174,7 @@ Result	.res RESULT_BYTES
 AutoImported	.long ?  ; selection mask shared by the module and its static includes
 ProfileWork	.res memory.Block.Used+4
 Assets	.res filedata.SPOOL_BYTES  ; owned through final output, beyond reader retirement
+AssetPaths	.res memory.Block.Used+4  ; packed input names without source-line origins
 Configured	.long ?
 	.endstruct
 STATE_BYTES = State.Configured+4
@@ -665,6 +666,8 @@ finish	.block
 	lea State.Roots(a6), a0
 	jsr memory.release
 	lea State.Origins(a6), a0
+	jsr memory.release
+	lea State.AssetPaths(a6), a0
 	jsr memory.release
 	movea.l a6, a0
 	move.l #STATE_BYTES, d0

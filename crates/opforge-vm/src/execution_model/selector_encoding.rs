@@ -2880,6 +2880,47 @@ mod member_target_tests {
     }
 
     #[test]
+    fn register_projection_follows_the_current_dialect_cpu_and_family() {
+        use crate::hierarchy::ScopedOwner;
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let mut chunks = crate::builder::build_hierarchy_chunks_from_registry(&registry).unwrap();
+        let base = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let mut resolved = base.resolve_pipeline("m6502", None).unwrap();
+        for (index, owner) in [
+            ScopedOwner::Family(resolved.family_id.clone()),
+            ScopedOwner::Cpu(resolved.cpu_id.clone()),
+            ScopedOwner::Dialect(resolved.dialect_id.clone()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            chunks
+                .register_encodings
+                .push(package::RegisterEncodingDescriptor {
+                    owner,
+                    id: "shared_reg".into(),
+                    class: 13,
+                    index: index as u16,
+                });
+        }
+        let model = super::super::HierarchyExecutionModel::from_chunks(chunks).unwrap();
+        let ctx = Context::default();
+        for expected in [Some(2), Some(1), Some(0), None] {
+            let selector = SelectorExprContext::new(&model, &resolved, &ctx, None);
+            let reg = selector.register("SHARED_REG");
+            assert_eq!(reg.map(|v| v.index), expected);
+            assert_eq!(selector.register("shared_reg"), reg);
+            assert_eq!(selector.register("unknown"), None);
+            match expected {
+                Some(2) => resolved.dialect_id.clear(),
+                Some(1) => resolved.cpu_id.clear(),
+                _ => resolved.family_id.clear(),
+            }
+        }
+    }
+
+    #[test]
     fn register_projections_keep_names_and_misses_local_to_one_selection() {
         let mut registry = registry::registry::ModuleRegistry::new();
         families::register_mos6502_family_stack(&mut registry);

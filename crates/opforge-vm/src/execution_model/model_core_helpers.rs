@@ -8,7 +8,7 @@ impl HierarchyExecutionModel {
     pub(super) fn scoped_owner_lookup_order(
         &self,
         resolved: &ResolvedHierarchy,
-    ) -> [(u8, Option<u32>); 3] {
+    ) -> crate::runtime_model_core::ScopedOwnerOrder {
         RuntimeModelCore::scoped_owner_ids(resolved, |name| self.interned_id(name))
     }
 

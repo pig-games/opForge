@@ -28,7 +28,7 @@ use registry::registry::{ModuleRegistry, OperandSet, VmEncodeCandidate};
 use registry::syntax::RegisterChecker;
 use types::hierarchy::{CpuExecutionProperties, ResolvedHierarchy};
 
-use crate::operand_record_vm::{PortableOperandRecord, PortableRegisterRef};
+use crate::operand_record_vm::PortableOperandRecord;
 use crate::portable_contract::{PortableLineAst, PortableToken};
 use crate::runtime_contract_types::{
     RuntimeExprContract, RuntimeExprParserContract, RuntimeParserCertificationChecklists,
@@ -737,15 +737,6 @@ impl HierarchyExecutionModel {
 
     pub fn register_checker_for_resolved(&self, resolved: &ResolvedHierarchy) -> RegisterChecker {
         self.core.register_checker_for_resolved(resolved)
-    }
-
-    pub(super) fn register_encoding_for_resolved(
-        &self,
-        resolved: &ResolvedHierarchy,
-        register_id: &str,
-    ) -> Option<PortableRegisterRef> {
-        self.core
-            .register_encoding_for_resolved(resolved, register_id)
     }
 
     pub fn supports_mnemonic(

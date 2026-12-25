@@ -159,6 +159,7 @@ pub type SelectorProgramKey = (u8, u32);
 pub type StateProgramKey = (u8, u32, u32);
 pub type ModeSelectorKey = (u8, u32, u32, u32);
 pub type RegisterEncodingKey = (u8, u32, u32);
+pub(crate) type ScopedOwnerOrder = [(u8, Option<u32>); 3];
 pub type TokenPolicyKey = (u8, u32);
 pub type ParserContractKey = (u8, u32);
 pub type ParserVmProgramKey = (u8, u32);
@@ -645,9 +646,16 @@ impl RuntimeModelCore {
         resolved: &ResolvedHierarchy,
         register_id: &str,
     ) -> Option<PortableRegisterRef> {
-        let register_id = self.interned_id(&lowercase_key(register_id))?;
-        self.find_scoped_id(&self.register_encodings, resolved, register_id)
-            .copied()
+        self.register_encoding_with_owners(register_id, || self.scoped_owner_lookup_order(resolved))
+    }
+
+    pub(crate) fn register_encoding_with_owners(
+        &self,
+        register_id: &str,
+        owners: impl FnOnce() -> ScopedOwnerOrder,
+    ) -> Option<PortableRegisterRef> {
+        let id = self.interned_id(&lowercase_key(register_id))?;
+        Self::find_scoped_id(&self.register_encodings, owners(), id).copied()
     }
 
     pub fn supported_family_ids(&self) -> Vec<String> {
@@ -2004,14 +2012,14 @@ impl RuntimeModelCore {
     pub(crate) fn scoped_owner_lookup_order(
         &self,
         resolved: &ResolvedHierarchy,
-    ) -> [(u8, Option<u32>); 3] {
+    ) -> ScopedOwnerOrder {
         Self::scoped_owner_ids(resolved, |name| self.interned_id(name))
     }
 
     pub(crate) fn scoped_owner_ids(
         resolved: &ResolvedHierarchy,
         intern: impl Fn(&str) -> Option<u32>,
-    ) -> [(u8, Option<u32>); 3] {
+    ) -> ScopedOwnerOrder {
         [
             (2, intern(&lowercase_key(&resolved.dialect_id))),
             (1, intern(&lowercase_key(&resolved.cpu_id))),
@@ -2019,13 +2027,12 @@ impl RuntimeModelCore {
         ]
     }
 
-    fn find_scoped_id<'a, T>(
-        &self,
-        entries: &'a HashMap<(u8, u32, u32), T>,
-        resolved: &ResolvedHierarchy,
+    fn find_scoped_id<T>(
+        entries: &HashMap<(u8, u32, u32), T>,
+        owners: ScopedOwnerOrder,
         id: u32,
-    ) -> Option<&'a T> {
-        self.scoped_owner_lookup_order(resolved)
+    ) -> Option<&T> {
+        owners
             .into_iter()
             .find_map(|(tag, owner)| entries.get(&(tag, owner?, id)))
     }
@@ -2040,11 +2047,13 @@ impl RuntimeModelCore {
         let id = self.interned_id(normalized_id).ok_or_else(|| {
             RuntimeBridgeError::Resolve(format!("unknown {kind} program '{normalized_id}'"))
         })?;
-        self.find_scoped_id(programs, resolved, id).ok_or_else(|| {
-            RuntimeBridgeError::Resolve(format!(
-                "{kind} program '{normalized_id}' is not defined for the resolved hierarchy"
-            ))
-        })
+        Self::find_scoped_id(programs, self.scoped_owner_lookup_order(resolved), id).ok_or_else(
+            || {
+                RuntimeBridgeError::Resolve(format!(
+                    "{kind} program '{normalized_id}' is not defined for the resolved hierarchy"
+                ))
+            },
+        )
     }
 
     fn state_program_for_resolved(
@@ -2054,7 +2063,13 @@ impl RuntimeModelCore {
     ) -> Result<&DecodedStateProgram, StateVmError> {
         let name = lowercase_key(program_id);
         self.interned_id(&name)
-            .and_then(|id| self.find_scoped_id(&self.state_programs, resolved, id))
+            .and_then(|id| {
+                Self::find_scoped_id(
+                    &self.state_programs,
+                    self.scoped_owner_lookup_order(resolved),
+                    id,
+                )
+            })
             .ok_or_else(|| StateVmError::UnknownProgram(name.into_owned()))
     }
 

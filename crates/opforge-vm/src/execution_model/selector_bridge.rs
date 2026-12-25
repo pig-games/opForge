@@ -1,5 +1,7 @@
 use super::selector_plan::Plan;
-use crate::runtime_model_core::{ModeSelectorKey, RuntimeModelCore};
+use crate::runtime_model_core::{
+    lowercase_key, ModeSelectorKey, RuntimeModelCore, ScopedOwnerOrder,
+};
 use families::hd6309::HD6309CpuHandler;
 use families::intel8080::selector::zilog_candidate_from_source;
 use families::intel8080::vm_encode_candidates_from_exprs as intel8080_vm_encode_candidates_from_exprs;
@@ -206,6 +208,9 @@ struct RegisterLookup {
 }
 
 pub(super) struct SelectorExprContext<'a> {
+    // Every selector and register on this operand list uses the same
+    // package hierarchy, including misses at any of the three levels.
+    owners: ScopedOwnerOrder,
     registers: std::cell::Cell<[Option<RegisterLookup>; 2]>,
     pub(super) model: &'a HierarchyExecutionModel,
     pub(super) resolved: &'a ResolvedHierarchy,
@@ -220,7 +225,11 @@ impl<'a> SelectorExprContext<'a> {
         &self,
         id: &str,
     ) -> Option<crate::operand_record_vm::PortableRegisterRef> {
-        let lookup = || self.model.register_encoding_for_resolved(self.resolved, id);
+        let lookup = || {
+            self.model
+                .core
+                .register_encoding_with_owners(id, || self.owners)
+        };
         let mut bytes = [0; 8];
         if id.len() > bytes.len() {
             return lookup();
@@ -265,6 +274,7 @@ impl<'a> SelectorExprContext<'a> {
             resolved,
             assembler_ctx,
             use_portable_eval,
+            owners: model.scoped_owner_lookup_order(resolved),
             registers: std::cell::Cell::default(),
             primary,
             compiled: std::cell::OnceCell::new(),
@@ -535,11 +545,11 @@ impl HierarchyExecutionModel {
         }
 
         let upper_mnemonic = mnemonic.to_ascii_uppercase();
-        let lower_mnemonic = mnemonic.to_ascii_lowercase();
+        let lower_mnemonic = lowercase_key(mnemonic);
         let Some(mnemonic_id) = self.interned_id(&lower_mnemonic) else {
             return Ok(None);
         };
-        let shape_key = input.shape_key.to_ascii_lowercase();
+        let shape_key = lowercase_key(&input.shape_key);
         let Some(shape_id) = self.interned_id(&shape_key) else {
             return Ok(None);
         };
@@ -550,7 +560,6 @@ impl HierarchyExecutionModel {
                 self.non_m65816_force_error(&resolved.cpu_id),
             ));
         }
-        let owner_order = self.scoped_owner_lookup_order(resolved);
 
         let unstable_expr = match input.expr0 {
             Some(expr) => expr_ctx
@@ -563,7 +572,7 @@ impl HierarchyExecutionModel {
         let mut saw_selector = false;
         let mut selectors_scanned = 0usize;
 
-        for (owner_tag, owner_id) in owner_order {
+        for (owner_tag, owner_id) in expr_ctx.owners {
             let Some(owner_id) = owner_id else {
                 continue;
             };
@@ -687,8 +696,8 @@ impl HierarchyExecutionModel {
         if input.shape_key.eq_ignore_ascii_case("implied") {
             let implied_mode = "implied";
             if let Some(mode_id) = self.interned_id(implied_mode) {
-                let has_program = self
-                    .scoped_owner_lookup_order(resolved)
+                let has_program = expr_ctx
+                    .owners
                     .into_iter()
                     .filter_map(|(owner_tag, owner_id)| owner_id.map(|id| (owner_tag, id)))
                     .any(|(owner_tag, owner_id)| {
@@ -719,16 +728,16 @@ impl HierarchyExecutionModel {
         ctx: &dyn AssemblerContext,
     ) -> Result<Option<crate::runtime_diagnostics::RuntimeBridgeDiagnostic>, RuntimeBridgeError>
     {
+        let canonical_mnemonic = lowercase_key(mnemonic);
         let (Some(mnemonic_id), Some(shape_id)) = (
-            self.interned_id(&mnemonic.to_ascii_lowercase()),
+            self.interned_id(&canonical_mnemonic),
             self.interned_id(package::MODE_SELECTOR_DIAGNOSTIC_SHAPE),
         ) else {
             return Ok(None);
         };
         let expr_ctx = SelectorExprContext::new(self, resolved, ctx, input.expr0);
-        let canonical_mnemonic = mnemonic.to_ascii_lowercase();
         let mut selectors_scanned = 0;
-        for (owner_tag, owner_id) in self.scoped_owner_lookup_order(resolved) {
+        for (owner_tag, owner_id) in expr_ctx.owners {
             let Some(owner_id) = owner_id else {
                 continue;
             };

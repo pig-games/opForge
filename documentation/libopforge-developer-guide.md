@@ -243,6 +243,12 @@ The `portable` submodule mirrors the pattern from `opcore`, exposing portable to
 
 ## 7. Diagnostics and metadata
 
+If a host writes its own report files, implement `OutputSink::reserved_paths`
+to include their paths in destination checks. The default is an empty
+slice. Treat `AsmErrorKind::OutputConflict` as a reason to leave those files
+untouched. In particular, wait to truncate a report until source loading
+and output planning have checked its path.
+
 High-level assembly returns `AsmRunReport` on success and `AssemblerWorkflowError` on failure.
 When assembly itself fails after request validation, the `AssemblerWorkflowError::Assemble` variant carries the underlying `AsmRunError` payload.
 

@@ -168,6 +168,137 @@ fn omitted_destination_conflict_preserves_all_existing_bytes() {
 }
 
 #[test]
+fn cli_reports_cannot_truncate_dependencies_or_share_object_destinations() {
+    let source = ".cpu 68020\n.include \"value.i\"\n rts\n";
+    for (report, target) in [
+        ("-E", "value.i"),
+        ("--fixits-output", "value.i"),
+        ("-E", "main.o"),
+        ("--fixits-output", "main.o"),
+        ("-E", "out.lst"),
+        ("--fixits-output", "out.lst"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let files = [
+            ("main.s", source),
+            ("value.i", " .byte 42,0\n"),
+            ("out.lst", "listing sentinel"),
+            ("main.o", "object sentinel"),
+        ];
+        for (name, bytes) in files {
+            fs::write(root.join(name), bytes).unwrap();
+        }
+        let output = run(root, &[report, target, "-l", "out.lst", "--hunk-object"]);
+        assert!(!output.status.success(), "{report} {target}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("destination conflicts"));
+        for (name, bytes) in files {
+            assert_eq!(
+                fs::read_to_string(root.join(name)).unwrap(),
+                bytes,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn failed_preprocessing_cannot_redirect_diagnostics_into_the_bad_include() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let included = ".include \"does-not-exist.i\"\n";
+    fs::write(
+        root.join("main.s"),
+        ".cpu 68020\n.include \"value.i\"\n rts\n",
+    )
+    .unwrap();
+    fs::write(root.join("value.i"), included).unwrap();
+    let output = run(root, &["-E", "value.i", "--hunk-object"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(root.join("value.i")).unwrap(), included);
+    assert!(!root.join("main.o").exists());
+}
+
+#[test]
+fn rejected_or_unavailable_report_paths_leave_the_object_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (source, args) in [
+        (ROUTINE, &["-E", "missing/log.txt", "--hunk-object"][..]),
+        (
+            ROUTINE,
+            &["-E", "main.o", "--fixits-output", "main.o", "--hunk-object"],
+        ),
+        (
+            ".include \"missing.i\"\n",
+            &["-E", "main.o", "--hunk-object"],
+        ),
+        (
+            ".include \"missing.i\"\n",
+            &["--fixits-output", "main.o", "--hunk-object", "main.o"],
+        ),
+        (
+            ".include \"missing.i\"\n",
+            &["-E", "main.o", "-o", "main", "--hunk-object"],
+        ),
+    ] {
+        fs::write(root.join("main.s"), source).unwrap();
+        fs::write(root.join("main.o"), b"keep").unwrap();
+        let output = run(root, args);
+        assert!(!output.status.success(), "{args:?} {output:?}");
+        assert_eq!(fs::read(root.join("main.o")).unwrap(), b"keep", "{args:?}");
+        assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), source);
+    }
+}
+
+#[test]
+fn case_aliases_of_new_output_paths_follow_the_destination_filesystem() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.s"), ROUTINE).unwrap();
+    let aliases = root.join("MAIN.S").exists();
+    let output = run(root, &["-l", "OUT.O", "--hunk-object", "out.o"]);
+    if aliases {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(!root.join("out.o").exists());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("destination conflicts"));
+    } else {
+        assert!(output.status.success(), "{output:?}");
+        assert!(fs::read(root.join("out.o"))
+            .unwrap()
+            .starts_with(&999u32.to_be_bytes()));
+        assert_ne!(
+            fs::read(root.join("OUT.O")).unwrap(),
+            fs::read(root.join("out.o")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn distinct_reports_and_object_keep_their_own_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.s"), ROUTINE).unwrap();
+    fs::write(root.join("errors.txt"), b"replace me").unwrap();
+    let output = run(
+        root,
+        &[
+            "-E",
+            "errors.txt",
+            "--fixits-output",
+            "fix.json",
+            "--hunk-object",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(root.join("errors.txt")).unwrap(), b"");
+    serde_json::from_slice::<serde_json::Value>(&fs::read(root.join("fix.json")).unwrap()).unwrap();
+    assert!(fs::read(root.join("main.o"))
+        .unwrap()
+        .starts_with(&999u32.to_be_bytes()));
+}
+
+#[test]
 fn explicit_sections_require_source_selection_before_any_output_is_opened() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -241,15 +372,21 @@ fn motorola_section_switches_keep_code_data_bss_exports_and_relocations() {
     assert_eq!(fs::read(root.join("main.o")).unwrap(), expected);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn source_alias_destinations_are_rejected_without_changing_source_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("main.s"), ROUTINE).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("main.s", root.join("symbolic.o")).unwrap();
     fs::hard_link(root.join("main.s"), root.join("hard.o")).unwrap();
-    for name in ["symbolic.o", "hard.o", "./main.s"] {
+    for name in [
+        #[cfg(unix)]
+        "symbolic.o",
+        "hard.o",
+        "./main.s",
+    ] {
         for args in [&["--hunk-object", name][..], &["--hunk-object", "-E", name]] {
             let output = run(root, args);
             assert!(!output.status.success(), "{name} {output:?}");

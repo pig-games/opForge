@@ -1563,8 +1563,15 @@ fn validate_cli_inner(cli: &Cli) -> Result<CliConfig, AsmRunError> {
         return Err(cli_error("--apply-fixits conflicts with --fixits-dry-run"));
     }
 
-    // These CLI writers operate outside the engine's output plan. In particular
-    // opening the diagnostics stream may truncate the source before pass one.
+    // Protect every root up front, even if an earlier input fails. The engine
+    // checks includes and resolved output paths once it discovers them.
+    if !effective_no_error {
+        if let (Some(error), Some(report)) = (&effective_error_file, &cli.fixits_output) {
+            if engine::same_destination(error, report) {
+                return Err(cli_error("CLI destination conflicts with another report"));
+            }
+        }
+    }
     for path in effective_error_file
         .iter()
         .filter(|_| !effective_no_error)

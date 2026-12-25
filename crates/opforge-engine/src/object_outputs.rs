@@ -1,30 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::destination::destination_identity;
 
-#[derive(PartialEq, Eq, Hash)]
-enum DestinationIdentity {
-    Path(PathBuf),
-    #[cfg(unix)]
-    File(u64, u64),
-}
-
-fn destination_identity(path: &Path) -> DestinationIdentity {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(metadata) = std::fs::metadata(path) {
-            return DestinationIdentity::File(metadata.dev(), metadata.ino());
-        }
+pub(super) fn cli_path(base: &str, name: &str, out_dir: Option<&Path>) -> Result<PathBuf, String> {
+    if name.is_empty() {
+        return Ok(PathBuf::from(format!("{base}.o")));
     }
-    DestinationIdentity::Path(
-        archive_build::canonical_destination(path).unwrap_or_else(|_| path.to_path_buf()),
-    )
-}
-
-/// Compare early CLI writers with source files before the assembly session starts.
-pub fn same_destination(left: &Path, right: &Path) -> bool {
-    destination_identity(left) == destination_identity(right)
+    let path = Path::new(name);
+    if name.trim().is_empty() || path.file_name().is_none() {
+        return Err("--hunk-object requires a nonempty filename".to_string());
+    }
+    if out_dir.is_some() && path.is_absolute() {
+        return Err("Output path escapes resolved output root".to_string());
+    }
+    // Keep an explicit filename verbatim, including an absent extension.
+    let root = Path::new(base).parent().unwrap_or(Path::new("."));
+    anchor_relative_output_path(root, path)
 }
 
 // Check before even a listing file is opened. A source .output and a CLI
@@ -45,14 +37,24 @@ pub(super) fn check_destinations(
     }
     let mut claim = |path: &Path| {
         if !reserved.insert(destination_identity(path)) {
+            let message = if request.hunk_object_name_override.is_none() {
+                "Output destination conflicts with an input or another output"
+            } else {
+                "Hunk object destination conflicts with an input or another output"
+            };
             return Err(AsmError::new(
-                AsmErrorKind::Directive,
-                "Hunk object destination conflicts with an input or another output",
+                AsmErrorKind::OutputConflict,
+                message,
                 path.to_str(),
             ));
         }
         Ok(())
     };
+    if let Some(sink) = request.output_sink {
+        for path in sink.reserved_paths() {
+            claim(path)?;
+        }
+    }
     if let Some(labels) = request.labels_file {
         claim(labels)?;
     }

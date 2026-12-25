@@ -29,6 +29,12 @@ pub trait SourceProvider: Send + Sync {
 }
 
 pub trait OutputSink: Send + Sync {
+    /// Destinations owned by the host, such as a separate diagnostics file.
+    /// Reserve these in the same preflight as assembly outputs.
+    fn reserved_paths(&self) -> &[PathBuf] {
+        &[]
+    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
     fn create_file(&self, path: &Path) -> io::Result<Box<dyn Write>>;
     fn write_text(&self, path: &Path, content: &str) -> io::Result<()>;
@@ -40,16 +46,18 @@ pub trait OutputSink: Send + Sync {
 pub(crate) struct ProfileSource<'a> {
     pub provider: &'a dyn SourceProvider,
     pub syntax: types::source_map::SourceSyntax,
-    pub decode: registry::registry::SourceDecoder,
+    pub decode: Option<registry::registry::SourceDecoder>,
+    pub reservations: &'a crate::destination::HostDestinations<'a>,
 }
 
 impl SourceProvider for ProfileSource<'_> {
     fn read_string(&self, path: &Path) -> io::Result<String> {
-        match self.provider.read_string(path) {
-            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-                (self.decode)(self.syntax, &self.provider.read_bytes(path)?).ok_or(err)
+        self.reservations.check(path)?;
+        match (self.provider.read_string(path), self.decode) {
+            (Err(err), Some(decode)) if err.kind() == io::ErrorKind::InvalidData => {
+                decode(self.syntax, &self.provider.read_bytes(path)?).ok_or(err)
             }
-            result => result,
+            (result, _) => result,
         }
     }
 
@@ -57,6 +65,7 @@ impl SourceProvider for ProfileSource<'_> {
         self.provider.owned_binary_reader()
     }
     fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.reservations.check(path)?;
         self.provider.read_bytes(path)
     }
     fn read_dir(&self, path: &Path) -> io::Result<Vec<PathBuf>> {

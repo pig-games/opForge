@@ -5,9 +5,10 @@
 #[cfg(test)]
 mod active_include_tests;
 mod archive_build;
+mod destination;
 mod io;
 mod object_outputs;
-pub use object_outputs::same_destination;
+pub use destination::same_destination;
 mod processing;
 mod source_graph;
 #[cfg(test)]
@@ -1393,12 +1394,14 @@ fn mapfile_targets(
 pub fn prepare_assembly_session(
     request: AssemblyPreparationRequest<'_>,
 ) -> Result<PreparedAssemblySession, AsmRunError> {
-    prepare_session(request, false).map(|(prepared, _)| prepared)
+    prepare_session(request, false, &destination::HostDestinations::default())
+        .map(|(prepared, _)| prepared)
 }
 
 fn prepare_session(
     mut request: AssemblyPreparationRequest<'_>,
     allow_deferred_discovery: bool,
+    reservations: &destination::HostDestinations<'_>,
 ) -> Result<(PreparedAssemblySession, bool), AsmRunError> {
     if !request.syntax_aliases.is_empty() {
         request
@@ -1415,17 +1418,21 @@ fn prepare_session(
     let fs_source_provider = FsSourceProvider;
     let source_provider: &dyn SourceProvider =
         request.source_provider.unwrap_or(&fs_source_provider);
-    let profile = resolve_target_cpu(&request.registry, request.cpu_override, request.default_cpu)
+    let decode = resolve_target_cpu(&request.registry, request.cpu_override, request.default_cpu)
         .ok()
-        .and_then(|cpu| request.registry.source_decoder(cpu))
-        .map(|decode| crate::io::ProfileSource {
-            provider: source_provider,
-            syntax: request.syntax,
-            decode,
-        });
-    let source_provider = profile
-        .as_ref()
-        .map_or(source_provider, |source| source as &dyn SourceProvider);
+        .and_then(|cpu| request.registry.source_decoder(cpu));
+    let profile = crate::io::ProfileSource {
+        provider: source_provider,
+        syntax: request.syntax,
+        decode,
+        reservations,
+    };
+    let source_provider: &dyn SourceProvider = if decode.is_some() || !reservations.paths.is_empty()
+    {
+        &profile
+    } else {
+        source_provider
+    };
     let source_load_started_at = Instant::now();
     let (root_lines, root_dependency_files, root_origins) = expand_source_file_with_context(
         request.root_path,
@@ -1696,24 +1703,13 @@ pub fn resolve_output_plan(
             resolve_output_path_checked(&out_base, Some(name.to_string()), "hunk")
                 .map(|path| path.map(|path| (path, LinkerOutputFormat::Hunk)))
         }
-        (None, Some("")) => resolve_output_path_checked(&out_base, Some(String::new()), "o")
-            .map(|path| path.map(|path| (path, LinkerOutputFormat::HunkObject))),
         (None, Some(name)) => {
-            let path = Path::new(name);
-            if name.trim().is_empty() || path.file_name().is_none() {
-                Err("--hunk-object requires a nonempty filename".to_string())
-            } else if request.out_dir.is_some() && path.is_absolute() {
-                Err("Output path escapes resolved output root".to_string())
-            } else {
-                // Keep the requested filename verbatim, including an absent extension.
-                let root = Path::new(&out_base).parent().unwrap_or(Path::new("."));
-                anchor_relative_output_path(root, path).map(|path| {
-                    Some((
-                        path.to_string_lossy().into_owned(),
-                        LinkerOutputFormat::HunkObject,
-                    ))
-                })
-            }
+            object_outputs::cli_path(&out_base, name, request.out_dir).map(|path| {
+                Some((
+                    path.to_string_lossy().into_owned(),
+                    LinkerOutputFormat::HunkObject,
+                ))
+            })
         }
         (None, None) => Ok(None),
     }
@@ -1827,7 +1823,11 @@ fn run_assembly_attempt(
     let output_sink: &dyn OutputSink = request.output_sink.unwrap_or(&fs_output_sink);
     let effective_include_paths =
         effective_include_paths_for_root(request.root_path, request.include_paths);
-    let (prepared, discover_during_layout) = prepare_session(
+    let reservations = destination::HostDestinations {
+        paths: output_sink.reserved_paths(),
+        ..Default::default()
+    };
+    let preparation = prepare_session(
         AssemblyPreparationRequest {
             root_path: request.root_path,
             defines: request.defines,
@@ -1843,7 +1843,31 @@ fn run_assembly_attempt(
             source_provider: request.source_provider,
         },
         allow_deferred_discovery,
-    )?;
+        &reservations,
+    );
+    // Failed preprocessing has no output plan. Protect the CLI name that can
+    // already be derived without source metadata from being used as a report.
+    if preparation.is_err() && !reservations.paths.is_empty() {
+        let base = request.outfile_override.unwrap_or(request.input_base);
+        if let Some(path) = request
+            .hunk_object_name_override
+            .and_then(|name| object_outputs::cli_path(base, name, request.out_dir).ok())
+        {
+            let _ = reservations.check(&path);
+        }
+    }
+    if let Some(path) = reservations.conflict.get() {
+        return Err(AsmRunError::new(
+            AsmError::new(
+                AsmErrorKind::OutputConflict,
+                "CLI destination conflicts with an input or another output",
+                path.to_str(),
+            ),
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
+    let (prepared, discover_during_layout) = preparation?;
     let (
         session,
         root_module_id,
@@ -2115,6 +2139,20 @@ fn run_assembly_with_prepared(
         || requested_outputs
             .iter()
             .any(|output| output.format() == Some(LinkerOutputFormat::HunkObject));
+    if (has_object || !output_sink.reserved_paths().is_empty()) && !request.suppress_outputs {
+        if let Err(error) = object_outputs::check_destinations(
+            &request,
+            &output_plan,
+            &assembler,
+            &dependency_files,
+        ) {
+            return Err(AsmRunError::new(
+                error,
+                remap_diags(&mut assembler),
+                report_lines.clone(),
+            ));
+        }
+    }
     if !assembler.root_metadata.object_imports.is_empty()
         && (!has_object
             || has_flat_output
@@ -2183,13 +2221,6 @@ fn run_assembly_with_prepared(
             remap_diags(&mut assembler),
             report_lines.clone(),
         ));
-    }
-
-    if has_object && !request.suppress_outputs {
-        object_outputs::check_destinations(&request, &output_plan, &assembler, &dependency_files)
-            .map_err(|err| {
-                AsmRunError::new(err, remap_diags(&mut assembler), report_lines.clone())
-            })?;
     }
 
     let listing_requested = output_plan.list_path().is_some();

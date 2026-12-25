@@ -3276,6 +3276,9 @@ source-declared Hunk executable or object can share the implicit CODE
 selection at a different destination. On AmigaOS the two outputs must use
 that same selection. Executables require resolved imports.
 Give every output, including the listing, its own path separate from inputs.
+On the **PC edition** this also applies to `-E` and `--fixits-output`.
+When a report conflicts with an input or object, the CLI leaves the files
+alone and reports the conflict on standard error.
 Motorola `SECTION` switches retain the implicit opening CODE hunk and can
 add named hunks to the CLI object. The output basename is the `HUNK_UNIT`
 name, so use matching basenames for byte comparisons.

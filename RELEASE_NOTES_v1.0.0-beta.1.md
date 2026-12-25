@@ -66,6 +66,9 @@ for worked examples and limitations.
   `main.o`. An explicit name keeps its exact extension, including no extension.
   Distinct Hunk outputs can share the same implicit CODE selection. Input
   and output path collisions are rejected before writing the object or listing.
+  Desktop includes diagnostics and fixit reports in the check and protects
+  included sources even when preprocessing fails. Hosts matching the
+  preview Rust error enum should handle `AsmErrorKind::OutputConflict`.
   For up to 32 named sections on AmigaOS, use a single source
   `.output` with `format=hunk-object` and `sections=` instead.
 - Native builds stream large assets and Hunk output, batch writes when

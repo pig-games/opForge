@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 895836520f3b94655106c90dcd2aa60e6dd677d5971f75d461045b0239791c09
+@remark Markdown SHA-256 f8d2e435b57aa1ded844da0b3aa93b8e719a2616e5fc01f99fc9840e70c455a7
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4427,10 +4427,13 @@ Use only one of --hunk and --hunk-object on the command line. A
 source-declared Hunk executable or object can share the implicit CODE
 selection at a different destination. On AmigaOS the two outputs must use
 that same selection. Executables require resolved imports. Give every
-output, including the listing, its own path separate from inputs. Motorola
-SECTION switches retain the implicit opening CODE hunk and can add named
-hunks to the CLI object. The output basename is the HUNK_UNIT name, so use
-matching basenames for byte comparisons.
+output, including the listing, its own path separate from inputs. On the
+@{b}PC edition@{ub} this also applies to -E and --fixits-output. When a report
+conflicts with an input or object, the CLI leaves the files alone and
+reports the conflict on standard error. Motorola SECTION switches retain
+the implicit opening CODE hunk and can add named hunks to the CLI object.
+The output basename is the HUNK_UNIT name, so use matching basenames for
+byte comparisons.
 
   .cpu 68000
   .export _Answer

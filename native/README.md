@@ -142,6 +142,13 @@ explicit `-M`/`-I` paths add search locations. Product debug includes are relati
 to their containing files, so no separate `-I src/debug` is required. Ordinary
 CLI builds use the bounded module pipeline and reuse `build/ofm` automatically.
 
+The Shell accepts one input. A direct file defaults to `.asm` or `.s`.
+A drawer needs exactly one top-level `main.*` with an assembly or include
+suffix (also `.inc` or `.i`). Repeat `--input-asm-ext` or `--input-inc-ext`
+to replace the corresponding list. Each 512-byte list holds unique,
+case-insensitive extensions as NUL-terminated strings with one trailing
+NUL. These options leave module discovery and textual includes unchanged.
+
 The product covers a substantial shared assembler and package-backed runtime
 surface. Earlier focused Rust parity and full-source self-host evidence are
 recorded in the linked plans for their identified source snapshots. Promotion

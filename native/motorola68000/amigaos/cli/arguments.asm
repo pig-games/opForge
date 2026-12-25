@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.cli.arguments
 	.module opforge.cli.arguments
 	.cpu 68020
+	.use opforge.cli.extensions as suffixes
 	.use opforge.packages.source_profiles as profiles
 	.pub
 PATH_BYTES = 256
@@ -59,6 +60,7 @@ ListSet	.word ?
 ListPath	.res PATH_BYTES
 DefineBytes	.long ?
 Defines	.res DEFINE_CAPACITY
+Extensions	.res suffixes.POLICY_BYTES
 Token	.res TOKEN_BYTES
 	.endstruct
 STATE_BYTES = State.Token+TOKEN_BYTES
@@ -82,6 +84,7 @@ K_SYNTAX = 16
 K_ALIAS = 17
 K_OBJECT = 18
 K_OPTIMIZATIONS = 19
+K_EXTENSION = 20
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -211,12 +214,23 @@ selected
 	beq.w syntaxValue
 	movea.l a4, a6
 	adda.w Record.Dest(a5), a6
+	cmpi.w #K_EXTENSION, d2
+	beq.w extension
 	cmpi.w #K_FLAG, d2
 	beq.w flag
 	tst.b (a6)
 	bne.w rejectDuplicate
 	bsr.w required
 	bne.w done
+	bra.w next
+extension
+	bsr.w requiredValue
+	bne.w done
+	movea.l a2, a0
+	movea.l a6, a1
+	jsr suffixes.addSuffix
+	bmi.w rejectCapacity
+	bne.w rejectMalformed
 	bra.w next
 syntax
 	tst.w State.SyntaxSet(a4)
@@ -814,9 +828,9 @@ Options
 	.long Name48
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name49
-	.word 0, K_UNSUPPORTED, 0, 0
+	.word 0, K_EXTENSION, State.Extensions+suffixes.Policy.Assembly, 0
 	.long Name50
-	.word 0, K_UNSUPPORTED, 0, 0
+	.word 0, K_EXTENSION, State.Extensions+suffixes.Policy.Include, 0
 	.long Name51
 	.word 0, K_VALUE, State.CaptureDirectory, 0
 	.long Name52

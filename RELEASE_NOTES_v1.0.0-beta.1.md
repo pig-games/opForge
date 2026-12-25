@@ -43,6 +43,10 @@ for worked examples and limitations.
   lookup and precede `-M` and `-I`. An explicit runtime package supplies
   its own CPU. A bare source filename such as `main.s` now searches the
   current AmigaOS drawer for includes before trying configured roots.
+- Both editions accept repeatable `--input-asm-ext` and `--input-inc-ext`
+  for entry selection. AmigaOS drawers now count `main.i` and `main.inc`
+  alongside `main.s` and `main.asm` by default. Keep exactly one match.
+  Direct files use the assembly list. Module discovery is unchanged.
 - The optional `--syntax-optimizations vasm-speed` preset selects
   size-changing translations explicitly. Check code layout before adopting
   it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)

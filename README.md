@@ -19,8 +19,9 @@ and `.inc` files work alongside them. Extension matching is case-insensitive
 and does not select a CPU or source syntax.
 
 - Pass a `.s` or `.asm` file directly, for example `opforge main.s`.
-- For a directory, keep exactly one `main.s` or `main.asm`. On PC, `main.i`
-  and `main.inc` also count as possible roots.
+- For a directory, keep exactly one of `main.s`, `main.asm`, `main.i` or
+  `main.inc` at the top level. On both editions, `--input-asm-ext` and
+  `--input-inc-ext` replace the respective input lists.
 - Both editions discover modules with all four extensions. Avoid giving two
   files the same module name, even if they have different extensions.
 

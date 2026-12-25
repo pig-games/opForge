@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use amigaos.dos.interface as dos
 	.use opforge.cli.arguments as args
+	.use opforge.cli.extensions as suffixes
 	.pub
 OK = 0
 MISSING = 1
@@ -12,7 +13,7 @@ CAPACITY = 2
 	.pub
 ; Resolve State.Input in place. A0=args.State, A6=dos.library.
 ; A1=256-byte root directory buffer, also inserted before explicit include roots.
-; Directory input requires one main.s or main.asm. D0/CCR=status; other registers preserved.
+; Directory input requires one accepted main.*. D0/CCR=status; other registers preserved.
 ; Owns one temporary lock and FIB; all return paths release them.
 resolve	.block
 	movem.l d1-d7/a0-a5, -(sp)
@@ -23,6 +24,7 @@ resolve	.block
 	movea.l d0, a3  ; aligned FIB for either incoming stack residue
 	movea.l a0, a4
 	movea.l a1, a5
+	moveq #0, d7  ; live AmigaDOS lock, if any
 	; Do not consume a lone source as FILE and assemble the current drawer.
 	tst.w args.State.InputStyle(a4)
 	bne.w input
@@ -31,15 +33,19 @@ resolve	.block
 	lea args.State.Output(a4), a0
 	tst.b (a0)
 	beq.w input
-	bsr.w sourceName
+	lea args.State.Extensions(a4), a1
+	moveq #suffixes.FILE_INPUT, d1
+	jsr suffixes.accept
 	beq.w failMissing
 	lea args.State.Output(a4), a0
 	cmpi.w #$2e00, (a0)
 	beq.w failMissing
 	bsr.w inspect
-	bne.w input
+	bne.w doneInspect
 	tst.l dos.Fib.EntryType(a3)
 	bgt.w failMissing
+doneInspect
+	bsr.w release
 input
 	lea args.State.Input(a4), a0
 	cmpi.w #$2e00, (a0)  ; Shell '.' maps to the AmigaDOS empty current-dir path
@@ -49,65 +55,75 @@ named
 	bsr.w inspect
 	bne.w done
 	move.l dos.Fib.EntryType(a3), d5
-	bgt.w inputDirectory
-	lea args.State.Input(a4), a0
-	bsr.w sourceName
+	lea dos.Fib.Name(a3), a0
+	lea args.State.Extensions(a4), a1
+	moveq #suffixes.FILE_INPUT, d1
+	jsr suffixes.accept
+	tst.l d5
+	bgt.w directory
+	tst.l d0
 	bne.w failMissing
-inputDirectory
 	bsr.w outputName
 	bne.w done
-	tst.l dos.Fib.EntryType(a3)
-	ble.w file
-	lea args.State.Input(a4), a0
-	movea.l a0, a1
+	bra.w file
+directory
+	; An accepted file suffix cannot name a folder input.
+	tst.l d0
+	beq.w failMissing
+	bsr.w outputName
+	bne.w done
+	lea args.State.Input(a4), a2
 	moveq #0, d3
 length
-	tst.b (a1)+
+	tst.b (a2)+
 	beq.w append
 	addq.w #1, d3
 	bra.w length
 append
-	subq.l #1, a1
-	cmpi.w #args.PATH_BYTES-10, d3
-	bhi.w failCapacity
+	subq.l #1, a2
 	tst.w d3
-	beq.w suffix
-	cmpi.b #':', -1(a1)
-	beq.w suffix
-	cmpi.b #'/', -1(a1)
-	beq.w suffix
-	move.b #'/', (a1)+
-suffix
-	; Probe both names, refusing to choose between two source files.
-	move.l a1, d3
+	beq.w entries
+	cmpi.b #':', -1(a2)
+	beq.w entries
+	cmpi.b #'/', -1(a2)
+	beq.w entries
+	cmpi.w #args.PATH_BYTES-1, d3
+	bhs.w failCapacity
+	move.b #'/', (a2)+
+	addq.w #1, d3
+entries
+	; Enumerate physical files once. A suffix accepted by both lists
+	; counts once, and a second matching file is always ambiguous.
 	moveq #0, d4
-	lea MainNames, a2
-candidate
-	move.l a2, d5
-	movea.l d3, a1
-copyMain
-	move.b (a2)+, (a1)+
-	bne.w copyMain
-	move.l a2, -(sp)
-	lea args.State.Input(a4), a0
-	bsr.w inspect
-	movea.l (sp)+, a2
-	bne.w next
+next
+	.dos.exNext lock=d7, infoBlock=a3
+	tst.l d0
+	beq.w exhausted
 	tst.l dos.Fib.EntryType(a3)
 	bgt.w next
+	lea dos.Fib.Name(a3), a0
+	lea args.State.Extensions(a4), a1
+	moveq #suffixes.DRAWER_ENTRY, d1
+	jsr suffixes.accept
+	bne.w next
 	tst.l d4
 	bne.w failMissing
-	move.l d5, d4
-next
-	tst.b (a2)
-	bne.w candidate
+	moveq #1, d4
+	movea.l a2, a1
+	move.w d3, d2
+copyMain
+	cmpi.w #args.PATH_BYTES, d2
+	bhs.w failCapacity
+	addq.w #1, d2
+	move.b (a0)+, (a1)+
+	bne.w copyMain
+	bra.w next
+exhausted
+	.dos.ioErr
+	cmpi.l #dos.NO_MORE_ENTRIES, d0
+	bne.w failMissing
 	tst.l d4
 	beq.w failMissing
-	movea.l d4, a2
-	movea.l d3, a1
-selected
-	move.b (a2)+, (a1)+
-	bne.w selected
 file
 	lea args.State.Input(a4), a0
 	movea.l a0, a1
@@ -158,47 +174,13 @@ failMissing
 failCapacity
 	moveq #CAPACITY, d0
 done
+	bsr.w release
 	adda.w #dos.FIB_BYTES+dos.FIB_ALIGNMENT, sp
 	tst.l d0
 	movem.l (sp)+, d1-d7/a0-a5
 	rts
 	.bend  ; resolve
 	.priv
-; A0=NUL path. D0/CCR=OK iff the final component has a stem and .s or .asm extension.
-; Case-insensitive, clobbers D1/A0. Folder classification happens before this.
-sourceName	.block
-	moveq #0, d1
-scan
-	tst.b (a0)+
-	beq.w extension
-	addq.w #1, d1
-	bra.w scan
-extension
-	subq.l #1, a0
-	cmpi.w #2, d1
-	bls.w bad
-	move.w -2(a0), d0
-	ori.w #$0020, d0
-	cmpi.w #$2e73, d0  ; .s
-	beq.w shortName
-	cmpi.w #4, d1
-	bls.w bad
-	move.l -4(a0), d0
-	ori.l #$00202020, d0
-	cmpi.l #$2e61736d, d0  ; .asm
-	bne.w bad
-	subq.l #2, a0
-shortName
-	cmpi.b #'/', -3(a0)
-	beq.w bad
-	cmpi.b #':', -3(a0)
-	beq.w bad
-	moveq #OK, d0
-	rts
-bad
-	moveq #MISSING, d0
-	rts
-	.bend  ; sourceName
 ; Fill an omitted explicit output name from the original input basename.
 ; D5=entry type, A4=args.State. Only omitted object names gain a suffix.
 ; D0/CCR=status, clobbers D1-D4/A0-A2. All copies stay within PATH_BYTES.
@@ -347,19 +329,16 @@ outputBaseBad
 	rts
 	.bend  ; outputBase
 ; A0=path, A3=aligned caller-owned FIB.
-; D0/CCR=status, clobbers D1/D2/A2; OS calls may destroy scratch registers.
+; D7=owned lock (or zero), D0/CCR=status. Call release even on failure.
 inspect	.block
 	move.l a0, d1
 	moveq #dos.READ_LOCK, d2
 	.dos.lock
-	tst.l d0
-	beq.w fail
 	move.l d0, d7
+	beq.w fail
 	move.l d0, d1
 	.dos.examine infoBlock=a3
-	move.l d0, d6
-	.dos.unLock lock=d7
-	tst.l d6
+	tst.l d0
 	beq.w fail
 	moveq #OK, d0
 	rts
@@ -367,9 +346,20 @@ fail
 	moveq #MISSING, d0
 	rts
 	.bend  ; inspect
+
+; Release the D7 lock if acquired, preserving D0 status and clearing D7.
+release	.block
+	tst.l d7
+	beq.w done
+	move.l d0, -(sp)
+	.dos.unLock lock=d7
+	move.l (sp)+, d0
+	moveq #0, d7
+done
+	rts
+	.bend  ; release
 	.endsection
 	.section data, kind=data
-MainNames	.byte "main.s", 0, "main.asm", 0, 0
 BinExtension	.byte ".bin", 0
 ObjectExtension	.byte ".o", 0
 HunkExtension	.byte ".hunk", 0

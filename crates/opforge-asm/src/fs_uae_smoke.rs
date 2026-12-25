@@ -4367,6 +4367,9 @@ mod native_environment_cli;
 #[path = "tests/native_include_collections.rs"]
 mod native_include_collections;
 #[cfg(test)]
+#[path = "tests/native_input_extensions.rs"]
+mod native_input_extensions;
+#[cfg(test)]
 #[path = "tests/native_iterable_loops.rs"]
 mod native_iterable_loops;
 #[cfg(test)]

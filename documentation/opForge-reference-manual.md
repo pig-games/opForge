@@ -3601,19 +3601,19 @@ Inputs:
   Do not mix the two forms. Omitted input or `.` selects the current
   folder. A file input uses its stem as the default output base; a folder
   input uses the folder name.
-    - Both editions accept `.s` and `.asm` and select a single `main.s` or
-      `main.asm` in a folder. Matching is case-insensitive. Try `.s` and
+    - Both editions accept `.s` and `.asm` files directly. A folder needs
+      exactly one of `main.s`, `main.asm`, `main.i` or `main.inc` at the
+      top level. Matching is case-insensitive. Try `.s` and
       `.i` for new projects on systems with short filenames.
-    - On PC, `-i` is repeatable. A folder also accepts `main.i` and
-      `main.inc`. Keep exactly one eligible entry at the top level.
-    - AmigaOS accepts one input.
-- `--input-asm-ext <EXT>`, `--input-inc-ext <EXT>` (**PC edition**):
-  set the accepted assembly and include extension lists, respectively.
-  The options are repeatable. Defaults are `s, asm` and `i, inc` when the
-  respective list is not set. A direct file uses the assembly list;
-  folder entry selection accepts either list. These options do not
-  change which extensions are scanned for modules. **AmigaOS** uses its
-  built-in extension rules and does not accept these options.
+    - On PC, `-i` is repeatable. AmigaOS accepts one input.
+- `--input-asm-ext <EXT>`, `--input-inc-ext <EXT>`: replace the assembly
+  and include lists independently. Repeat a flag to allow more extensions,
+  for example `--input-asm-ext s --input-asm-ext src`.
+  Leading dots are optional. Empty extensions are rejected. A direct file
+  uses the assembly list. A folder accepts a single `main.*` matching
+  either list. Repeating an extension does not duplicate a match.
+  Module discovery keeps its own rules. AmigaOS allows 512 bytes per
+  list, including one terminator per extension and a final terminator.
 - `-I, --include-path <DIR>`: adds an include search root (repeatable).
   See [textual includes](#71-textual-includes) for filename lookup.
 - `-M, --module-path <DIR>`: adds a module search root (repeatable).

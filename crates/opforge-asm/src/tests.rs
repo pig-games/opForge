@@ -17475,6 +17475,42 @@ fn emit_supports_span_on_65816() {
 }
 
 #[test]
+fn fill_repeats_encoded_units_including_odd_lengths_and_zero_counts() {
+    let registry = default_registry();
+    for (cpu, unit) in [
+        ("6502", [0x34, 0x12, 0, 0, 0]),
+        ("68020", [0, 0, 0, 0x12, 0x34]),
+    ] {
+        let mut symbols = SymbolTable::new();
+        let mut asm = make_asm_line(&mut symbols, &registry);
+        assert_eq!(
+            process_line(&mut asm, &format!("    .cpu {cpu}"), 0, 2),
+            LineStatus::Ok
+        );
+        for count in [0, 1, 2, 3, 5, 33] {
+            let line = format!("    .fill 5, {count}, $1234");
+            assert_eq!(process_line(&mut asm, &line, 0, 2), LineStatus::Ok);
+            assert_eq!(asm.bytes(), unit.repeat(count));
+        }
+        // The fit check applies only if the directive actually writes a unit.
+        assert_eq!(
+            process_line(&mut asm, "    .fill byte, 0, $100", 0, 2),
+            LineStatus::Ok
+        );
+        assert!(asm.bytes().is_empty());
+        assert_eq!(
+            process_line(&mut asm, "    .fill byte, 1, $100", 0, 2),
+            LineStatus::Error
+        );
+        assert!(asm
+            .error()
+            .unwrap()
+            .message()
+            .contains("does not fit in 1-byte unit"));
+    }
+}
+
+#[test]
 fn fill_rejects_span_beyond_legacy_max() {
     let mut symbols = SymbolTable::new();
     let registry = default_registry();
@@ -17614,6 +17650,52 @@ fn update_addresses_reports_section_address_arithmetic_overflow() {
         "unexpected message: {}",
         asm.error().unwrap().message()
     );
+}
+
+#[test]
+fn update_addresses_preserves_section_diagnostic_context() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    let cpu = asm.cpu.as_str().to_owned();
+    asm.layout.current_section = Some("MixedCase".into());
+    asm.bytes = vec![0xea];
+    let mut addr = 42;
+    for (start_pc, pc, status, message) in [
+        (
+            1,
+            0,
+            LineStatus::DirEqu,
+            "program counter underflows address arithmetic",
+        ),
+        (
+            0,
+            0xffff,
+            LineStatus::Ok,
+            "program counter $010000 exceeds max $FFFF",
+        ),
+        (
+            1,
+            0xfffe,
+            LineStatus::Ok,
+            "absolute address $010000 exceeds max $FFFF",
+        ),
+    ] {
+        asm.layout.sections.insert(
+            "MixedCase".into(),
+            SectionState {
+                start_pc,
+                pc,
+                ..SectionState::default()
+            },
+        );
+        assert!(asm.update_addresses(&mut addr, status).is_err());
+        assert_eq!(
+            asm.error().unwrap().message(),
+            format!("section MixedCase {message} for CPU {cpu}")
+        );
+        assert_eq!(addr, 42);
+    }
 }
 
 #[test]

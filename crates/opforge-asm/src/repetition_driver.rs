@@ -473,7 +473,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
         // A prepared parse describes the physical spelling, never a lowered line.
         let src = rewritten.unwrap_or(source);
         let prepared_line = if rewritten.is_none() {
-            prepared_source.and_then(|source| source.get(idx))
+            prepared_source.and_then(|source| source.for_line(idx, line_num))
         } else {
             None
         };
@@ -969,7 +969,6 @@ fn parse_or_prepare_line(
         .flatten();
 
     if let Some(prepared_line) = prepared_line {
-        debug_assert_eq!(prepared_line.line_num(), line_num);
         if let Some(parsed) = prepared_line.cached_runtime_parse() {
             return Some(parsed);
         }
@@ -1032,7 +1031,7 @@ fn find_matching_prepared_loop(
         let line_num = u32::try_from(idx)
             .unwrap_or(u32::MAX.saturating_sub(1))
             .saturating_add(1);
-        let prepared_line = prepared_source.and_then(|source| source.get(idx));
+        let prepared_line = prepared_source.and_then(|source| source.for_line(idx, line_num));
         let Some(parsed) = parse_or_prepare_line(asm_line, src, line_num, prepared_line) else {
             continue;
         };

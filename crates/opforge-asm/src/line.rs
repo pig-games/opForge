@@ -167,7 +167,7 @@ struct RuntimeParseContext {
 
 struct RuntimeParseCacheKey {
     context: RuntimeParseContext,
-    line: (u32, String),
+    line: (u32, Box<str>),
 }
 
 // Both the route cache and a prepared source can hold the same parse.
@@ -188,7 +188,7 @@ pub(crate) struct RuntimeParseResult {
 pub(crate) struct RuntimeParseCache {
     // Keep each distinct router, package and parser policy once. A source
     // can still have multiple spellings at one line during lowering.
-    entries: HashMap<RuntimeParseContext, HashMap<(u32, String), CachedRuntimeParseResult>>,
+    entries: HashMap<RuntimeParseContext, HashMap<(u32, Box<str>), CachedRuntimeParseResult>>,
 }
 
 impl RuntimeParseCache {
@@ -693,7 +693,7 @@ impl<'a> AsmLine<'a> {
             return None;
         }
         Some(RuntimeParseCacheKey {
-            line: (line_num, line.to_owned()),
+            line: (line_num, line.into()),
             context: RuntimeParseContext {
                 cpu_id: self.cpu.as_str().to_string(),
                 package_key: self.runtime_package_cache_key.clone(),
@@ -1702,14 +1702,12 @@ impl<'a> AsmLine<'a> {
                     return Ok(main_addr);
                 };
                 let max = self.max_program_address();
-                let cpu_name = self.cpu.as_str().to_string();
-                let label = format!("section {name} absolute address");
                 match Self::checked_add_address(
                     section.start_pc,
                     section.pc,
                     max,
-                    cpu_name.as_str(),
-                    label.as_str(),
+                    self.cpu.as_str(),
+                    format_args!("section {name} absolute address"),
                 ) {
                     Ok(addr) => Ok(addr),
                     Err(message) => {
@@ -1771,18 +1769,23 @@ impl<'a> AsmLine<'a> {
             }
         };
         let max = self.max_program_address();
-        let cpu_name = self.cpu.as_str().to_string();
-        if let Some(section_name) = self.layout.current_section.clone() {
+        let cpu_name = self.cpu.as_str();
+        let advance = if status == LineStatus::DirDs {
+            self.aux_value
+        } else {
+            num_bytes
+        };
+        if let Some(section_name) = self.layout.current_section.as_deref() {
             let update_result: Result<(), String> = (|| {
-                let Some(section) = self.layout.sections.get_mut(&section_name) else {
+                let Some(section) = self.layout.sections.get_mut(section_name) else {
                     return Ok(());
                 };
                 let current_abs = Self::checked_add_address(
                     section.start_pc,
                     section.pc,
                     max,
-                    cpu_name.as_str(),
-                    &format!("section {section_name} absolute address"),
+                    cpu_name,
+                    format_args!("section {section_name} absolute address"),
                 )?;
                 if self.pass == 2 && !section.is_bss() {
                     let padding = match status {
@@ -1845,55 +1848,35 @@ impl<'a> AsmLine<'a> {
                         section.bytes.extend_from_slice(bytes);
                     }
                 }
-                section.pc = if status == LineStatus::DirDs {
-                    let current_abs = Self::checked_add_address(
-                        section.pc,
-                        self.aux_value,
-                        max,
-                        cpu_name.as_str(),
-                        &format!("section {section_name} program counter"),
-                    )?;
-                    current_abs
-                } else if status == LineStatus::DirEqu {
+                section.pc = if status == LineStatus::DirEqu {
                     Self::checked_sub_address(
                         self.start_addr,
                         section.start_pc,
                         max,
-                        cpu_name.as_str(),
-                        &format!("section {section_name} program counter"),
+                        cpu_name,
+                        format_args!("section {section_name} program counter"),
                     )?
                 } else {
                     Self::checked_add_address(
                         section.pc,
-                        num_bytes,
+                        advance,
                         max,
-                        cpu_name.as_str(),
-                        &format!("section {section_name} program counter"),
+                        cpu_name,
+                        format_args!("section {section_name} program counter"),
                     )?
                 };
                 let _ = Self::checked_add_address(
                     section.start_pc,
                     section.pc,
                     max,
-                    cpu_name.as_str(),
-                    &format!("section {section_name} absolute address"),
+                    cpu_name,
+                    format_args!("section {section_name} absolute address"),
                 )?;
                 section.max_pc = section.max_pc.max(section.pc);
                 Ok(())
             })();
             if let Err(message) = update_result {
                 return self.fail_address_update(message);
-            }
-        } else if status == LineStatus::DirDs {
-            match Self::checked_add_address(
-                *main_addr,
-                self.aux_value,
-                max,
-                cpu_name.as_str(),
-                "program counter",
-            ) {
-                Ok(addr) => *main_addr = addr,
-                Err(message) => return self.fail_address_update(message),
             }
         } else if status == LineStatus::DirEqu {
             if self.start_addr > max {
@@ -1907,13 +1890,7 @@ impl<'a> AsmLine<'a> {
             }
             *main_addr = self.start_addr;
         } else {
-            match Self::checked_add_address(
-                *main_addr,
-                num_bytes,
-                max,
-                cpu_name.as_str(),
-                "program counter",
-            ) {
+            match Self::checked_add_address(*main_addr, advance, max, cpu_name, "program counter") {
                 Ok(addr) => *main_addr = addr,
                 Err(message) => return self.fail_address_update(message),
             }
@@ -1926,7 +1903,7 @@ impl<'a> AsmLine<'a> {
         delta: u32,
         max: u32,
         cpu_name: &str,
-        label: &str,
+        label: impl std::fmt::Display,
     ) -> Result<u32, String> {
         let value = start
             .checked_add(delta)
@@ -1947,7 +1924,7 @@ impl<'a> AsmLine<'a> {
         subtrahend: u32,
         max: u32,
         cpu_name: &str,
-        label: &str,
+        label: impl std::fmt::Display,
     ) -> Result<u32, String> {
         let result = value
             .checked_sub(subtrahend)
@@ -3236,6 +3213,15 @@ impl<'a> AsmLine<'a> {
         directive_name: &str,
         span: Span,
     ) -> Result<(), AstEvalError> {
+        self.validate_span(size_bytes, || directive_name, span)
+    }
+
+    fn validate_span<L: std::fmt::Display>(
+        &self,
+        size_bytes: u32,
+        label: impl FnOnce() -> L,
+        span: Span,
+    ) -> Result<(), AstEvalError> {
         if size_bytes == 0 {
             return Ok(());
         }
@@ -3245,7 +3231,8 @@ impl<'a> AsmLine<'a> {
             Some(end) => end,
             None => {
                 let message = format!(
-                    "{directive_name} size overflows address arithmetic for CPU {}",
+                    "{} size overflows address arithmetic for CPU {}",
+                    label(),
                     self.cpu.as_str()
                 );
                 return Err(AstEvalError::directive(message, span));
@@ -3255,7 +3242,8 @@ impl<'a> AsmLine<'a> {
             return Ok(());
         }
         let message = format!(
-            "{directive_name} span ${}..${} exceeds max ${} for CPU {}",
+            "{} span ${}..${} exceeds max ${} for CPU {}",
+            label(),
             format_addr(start),
             format_addr(end),
             format_addr(max),
@@ -3879,18 +3867,28 @@ impl<'a> AsmLine<'a> {
             );
         }
 
-        for _ in 0..count {
-            if let Err(err) =
-                self.write_unit_value(unit_bytes as usize, value, expr_span(&operands[2]))
-            {
-                return self.failure_at_span(
-                    LineStatus::Error,
-                    ast_eval_error_kind_to_asm(err.error.kind()),
-                    err.error.message(),
-                    None,
-                    err.span,
-                );
-            }
+        if count == 0 {
+            return LineStatus::Ok;
+        }
+        // Validate and encode a single unit before reserving the rest. Each
+        // copy doubles the complete units available, up to the final tail.
+        let start = self.bytes.len();
+        if let Err(err) = self.write_unit_value(unit_bytes as usize, value, expr_span(&operands[2]))
+        {
+            return self.failure_at_span(
+                LineStatus::Error,
+                ast_eval_error_kind_to_asm(err.error.kind()),
+                err.error.message(),
+                None,
+                err.span,
+            );
+        }
+        let mut remaining = (total - unit_bytes) as usize;
+        self.bytes.reserve_exact(remaining);
+        while remaining != 0 {
+            let size = remaining.min(self.bytes.len() - start);
+            self.bytes.extend_from_within(start..start + size);
+            remaining -= size;
         }
         LineStatus::Ok
     }

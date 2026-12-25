@@ -2070,10 +2070,11 @@ impl<'a> AsmLine<'a> {
     ) -> Result<(), LineStatus> {
         let span = operands.first().map(expr_span).unwrap_or_default();
         let result = match u32::try_from(byte_count) {
-            Ok(size) => {
-                let label = format!("instruction {}", mnemonic.to_ascii_uppercase());
-                self.validate_program_span(size, &label, span)
-            }
+            Ok(size) => self.validate_span(
+                size,
+                || format!("instruction {}", mnemonic.to_ascii_uppercase()),
+                span,
+            ),
             Err(_) => Err(ast_eval_error(
                 AsmErrorKind::Instruction,
                 "instruction size overflow exceeds supported range",

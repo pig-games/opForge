@@ -27,17 +27,35 @@ impl AsmLine<'_> {
 
     /// Only identifier/member chains are names. Indexes, calls and literals must
     /// retain their expression semantics rather than become textual symbols.
-    pub(super) fn member_path(expr: &Expr) -> Option<String> {
+    pub(super) fn member_path(expr: &Expr) -> Option<Cow<'_, str>> {
         match expr {
-            Expr::Identifier(name, _) | Expr::Register(name, _) => Some(name.clone()),
+            Expr::Identifier(name, _) | Expr::Register(name, _) => Some(Cow::Borrowed(name)),
             Expr::Member { base, field, .. } => {
-                Some(format!("{}.{field}", Self::member_path(base)?))
+                let mut path = Self::member_path(base)?.into_owned();
+                path.push('.');
+                path.push_str(field);
+                Some(Cow::Owned(path))
             }
             _ => None,
         }
     }
 
     pub(super) fn member_owner_expression(&self, name: &str, span: Span) -> Option<Expr> {
+        let (owner, tail) = self.member_owner(name)?;
+        let mut expr = Expr::Identifier(owner, span);
+        for field in tail.split('.').filter(|part| !part.is_empty()) {
+            expr = Expr::Member {
+                base: Box::new(expr),
+                field: field.into(),
+                span,
+            };
+        }
+        Some(expr)
+    }
+
+    // Only evaluation needs a member expression. Deferral checks can use the
+    // resolved owner directly, without building and then unwrapping the chain.
+    fn member_owner<'n>(&self, name: &'n str) -> Option<(String, &'n str)> {
         if self.lookup_loop_var(name.split('.').next()?).is_some() {
             return None;
         }
@@ -52,18 +70,7 @@ impl AsmLine<'_> {
                 Err(_) => return None,
             };
             if let Some(owner) = owner {
-                let mut expr = Expr::Identifier(owner, span);
-                for field in name[prefix.len()..]
-                    .split('.')
-                    .filter(|part| !part.is_empty())
-                {
-                    expr = Expr::Member {
-                        base: Box::new(expr),
-                        field: field.into(),
-                        span,
-                    };
-                }
-                return Some(expr);
+                return Some((owner, &name[prefix.len()..]));
             }
             prefix = prefix.rsplit_once('.')?.0;
         }
@@ -72,28 +79,6 @@ impl AsmLine<'_> {
     /// Unresolved guards and forward module qualifiers can postpone owner
     /// selection during collection without providing a symbol or typed value.
     pub(super) fn member_binding_is_deferred(&self, expr: &Expr) -> bool {
-        // A forward import qualifier may later replace a scalar lexical prefix.
-        // Defer this incomplete path during collection; finalized evaluation
-        // must resolve the actual qualified owner or reject scalar members.
-        if self.pass == 1 && self.symbol_scope.module_active.is_some() {
-            if let Some(path) = Self::member_path(expr) {
-                if path.contains('.') && self.resolve_scoped_name(&path).ok().flatten().is_none() {
-                    if let Some(owner_expr) = self.member_owner_expression(&path, expr_span(expr)) {
-                        let mut base = &owner_expr;
-                        while let Expr::Member { base: inner, .. } = base {
-                            base = inner;
-                        }
-                        if let Expr::Identifier(owner, _) = base {
-                            if self.symbols.entry(owner).is_some()
-                                && self.lookup_value_symbol(owner).is_none()
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
         let Some(path) = Self::member_path(expr) else {
             return match expr {
                 Expr::Member { base, .. } => {
@@ -126,23 +111,29 @@ impl AsmLine<'_> {
                 _ => false,
             };
         };
+        // A forward import qualifier may later replace a scalar lexical prefix.
+        // Defer this incomplete path during collection; finalized evaluation
+        // must resolve the actual qualified owner or reject scalar members.
+        if self.pass == 1
+            && self.symbol_scope.module_active.is_some()
+            && path.contains('.')
+            && self.resolve_scoped_name(&path).ok().flatten().is_none()
+            && self.member_owner(&path).is_some_and(|(owner, _)| {
+                self.symbols.entry(&owner).is_some() && self.lookup_value_symbol(&owner).is_none()
+            })
+        {
+            return true;
+        }
         let path = path.to_ascii_uppercase();
-        let owner_expr = self.member_owner_expression(&path, expr_span(expr));
-        if owner_expr.is_none() {
+        let owner = self.member_owner(&path).map(|(owner, _)| owner);
+        if owner.is_none() {
             if let Expr::Member { base, .. } = expr {
                 if self.member_base_has_undefined_dependencies(base) {
                     return true;
                 }
             }
         }
-        let mut base = owner_expr.as_ref();
-        while let Some(Expr::Member { base: inner, .. }) = base {
-            base = Some(inner);
-        }
-        let owner = match base {
-            Some(Expr::Identifier(owner, _)) => owner.as_str(),
-            _ => "",
-        };
+        let owner = owner.unwrap_or_default();
         if self
             .deferred_value_names
             .contains(&owner.to_ascii_uppercase())
@@ -173,7 +164,22 @@ impl AsmLine<'_> {
             })
     }
 
-    pub(super) fn normalize_member_bindings(&self, expr: &mut Expr) {
+    /// Only a dotted name or an expression containing one can require a
+    /// different binding. Keep common leaves in the original syntax tree.
+    pub(super) fn normalized_members<'e>(&self, expr: &'e Expr) -> Cow<'e, Expr> {
+        match expr {
+            Expr::Identifier(name, _) | Expr::Register(name, _) if !name.contains('.') => {
+                return Cow::Borrowed(expr);
+            }
+            Expr::Number(..) | Expr::String(..) | Expr::Dollar(_) => return Cow::Borrowed(expr),
+            _ => {}
+        }
+        let mut normalized = expr.clone();
+        self.normalize_member_bindings(&mut normalized);
+        Cow::Owned(normalized)
+    }
+
+    fn normalize_member_bindings(&self, expr: &mut Expr) {
         if let Some(path) = Self::member_path(expr) {
             if path.contains('.') {
                 if let Some(normalized) = self.member_owner_expression(&path, expr_span(expr)) {

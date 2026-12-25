@@ -155,8 +155,7 @@ impl AsmLine<'_> {
 
     pub(super) fn eval_shared_value(&self, expr: &Expr) -> Option<Result<AsmValue, AstEvalError>> {
         let model = self.current_runtime_model()?;
-        let mut normalized = expr.clone();
-        self.normalize_member_bindings(&mut normalized);
+        let normalized = self.normalized_members(expr);
         // Typed record operations have one shared semantic implementation, even
         // when the scalar/operand comparison route is explicitly host-forced.
         Some(

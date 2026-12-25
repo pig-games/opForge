@@ -54,10 +54,10 @@ impl AsmLine<'_> {
         let mut roots = HashSet::new();
         for expr in operands {
             let mut names = Vec::new();
-            let mut normalized = expr.clone();
-            self.normalize_member_bindings(&mut normalized);
-            immutable_dependencies(&normalized, &mut names);
-            let structured = !scalar_dependencies(&normalized, &mut Vec::new());
+            let normalized = self.normalized_members(expr);
+            // The dependency walk always visits every name, even when a
+            // structured operand cannot certify a scalar loop count.
+            let structured = !scalar_dependencies(&normalized, &mut names);
             for name in names {
                 let mut base = name;
                 loop {
@@ -106,8 +106,7 @@ impl AsmLine<'_> {
             self.symbol_scope = definition.scope.clone();
             self.cpu = definition.cpu;
             let mut names = Vec::new();
-            let mut dependency_expr = definition.expr.clone();
-            self.normalize_member_bindings(&mut dependency_expr);
+            let dependency_expr = self.normalized_members(&definition.expr);
             immutable_dependencies(&dependency_expr, &mut names);
             for name in names {
                 if let Ok(Some(resolved)) = self.resolve_scoped_name(name) {
@@ -431,8 +430,7 @@ impl AsmLine<'_> {
             self.symbol_scope = definition.scope.clone();
             self.cpu = definition.cpu;
             let mut names = Vec::new();
-            let mut dependency_expr = definition.expr.clone();
-            self.normalize_member_bindings(&mut dependency_expr);
+            let dependency_expr = self.normalized_members(&definition.expr);
             absolute[index] = immutable_dependencies(&dependency_expr, &mut names)
                 && !self
                     .deferred_value_names
@@ -667,4 +665,38 @@ fn expression_dependencies<'a>(
         }
         _ => false,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn structured_dependencies_keep_all_names_after_a_non_scalar_child() {
+    let span = Span::default();
+    let name = |s: &str| Expr::Identifier(s.to_owned(), span);
+    let expr = Expr::Tuple(
+        vec![
+            Expr::String(b"start".to_vec(), span),
+            Expr::Index {
+                base: Box::new(name("table")),
+                index: Box::new(name("index")),
+                span,
+            },
+            Expr::Member {
+                base: Box::new(name("record")),
+                field: "field".into(),
+                span,
+            },
+            Expr::Call {
+                name: ".split".into(),
+                args: vec![name("text"), name("separator")],
+                span,
+            },
+        ],
+        span,
+    );
+    let mut names = Vec::new();
+    assert!(!scalar_dependencies(&expr, &mut names));
+    assert_eq!(names, ["table", "index", "record", "text", "separator"]);
+    let mut immutable = Vec::new();
+    assert!(immutable_dependencies(&expr, &mut immutable));
+    assert_eq!(names, immutable);
 }

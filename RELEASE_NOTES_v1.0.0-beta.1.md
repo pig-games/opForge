@@ -33,7 +33,9 @@ for worked examples and limitations.
   in MultiView.
 - Native AmigaOS builds ship as an `.lha` archive with a SHA-256 checksum.
   The Workbench installer asks for a destination drawer and installs the
-  matching runtime library in `LIBS:`. Run `make build-amigaos-package` to
+  matching runtime library in `LIBS:`. If only `SYS:` is selected, use
+  **Make New Drawer...** to create `SYS:opForge` before proceeding.
+  Run `make build-amigaos-package` to
   build and verify the same installer package locally in `dist/`.
   See the [Java-free LHa build instructions](documentation/native-lha-packaging.md).
   The installer includes the matching Motorola compatibility module in

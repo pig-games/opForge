@@ -56,10 +56,13 @@ On filesystems limited to 30 characters, shorten the downloaded filename
 to `opforge.lha` after verification. The inner drawer already fits.
 Extract it with `LhA x opforge-<ref>-amigaos-m68k.lha` using the actual archive
 filename. Open the extracted drawer in Workbench and double-click
-**Install-opForge**. Choose a destination drawer for `opforge`, its
-`cpu-support/` tree and the reference guides. The installer copies the
-matching `opforge.library` into `LIBS:`. To start from the Amiga Shell,
-change to the extracted drawer and run:
+**Install-opForge**. Choose a dedicated destination for `opforge`, its
+`cpu-support/` tree, `support/compat/mot.i` and the reference guides.
+Installer 47.19 can show `SYS:` when `SYS:opForge` does not yet exist.
+Use **Make New Drawer...** to create `SYS:opForge` and check **Selected
+Drawer** before choosing **Proceed**. The installer copies the matching
+`opforge.library` into `LIBS:`. To start from the Amiga Shell, change to
+the extracted drawer and run:
 
 ```text
 SYS:System/Installer Install-opForge APPNAME opForge MINUSER AVERAGE

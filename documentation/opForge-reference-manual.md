@@ -172,38 +172,34 @@ with `opforge.dll.lib` or `opforge.lib`. Rebuild integrations on upgrade.
 ### Install on **AmigaOS**
 
 Extract `opforge-<ref>-amigaos-m68k.lha` with LhA. Double-click
-**Install-opForge** and choose a drawer. The installer puts the matching
+**Install-opForge** and choose a dedicated drawer. If the selection shows
+only `SYS:`, use **Make New Drawer...** to create `SYS:opForge`. Check
+the destination before choosing **Proceed**. The installer puts the matching
 runtime in `LIBS:`. Open `documentation/opForge.guide` in MultiView for the
 manual and index. Use `-M` with the installed `support/compat` drawer for
 [Motorola source](motorola-source-migration.md#amigaos-follow-up).
 
-For a manual installation, transfer the executable, library and **whole**
-`cpu-support/` tree from one [**AmigaOS** build](../native/README.md).
+For a manual install, copy these files from the same extracted archive.
 
 ```text
 opforge-amigaos/
     opforge
-    libs/
-        opforge.library
-    cpu-support/
-        <family>/
-            common.opn
-            <cpu>.opn        # one per canonical CPU in that family
-        ...
+    libs/opforge.library
+    cpu-support/             # keep the whole tree beside opforge
+    support/compat/mot.i
 ```
 
-Keep `cpu-support/` next to `opforge`. From the transferred directory, install
-the library:
+From that drawer, install the matching runtime library.
 
 ```text
 Copy libs/opforge.library LIBS:
 ```
 
-Then run the assembler from that directory, qualify its path, or add that
-directory to your AmigaDOS command path. Keep each release’s library and
-CPU support files with the executable it was built for. The standalone
-builder option changes the library deployment; see the linked **AmigaOS** build
-instructions if you choose that profile.
+Run `opforge` from that drawer, give its full path or add the drawer to
+your AmigaDOS command path. Each family under `cpu-support/` has a
+`common.opn` and one `<cpu>.opn` per canonical CPU. The standalone build
+embeds the runtime. See the [build instructions](../native/README.md)
+for that profile.
 
 ### Assemble and inspect one file
 
@@ -226,7 +222,7 @@ opforge --no-env --bin hello.bin hello.asm
 On Windows use `opforge.exe` (or `.\opforge.exe` in PowerShell when it is
 in the current directory and not on PATH).
 
-**AmigaOS** with the default installation drawer
+**AmigaOS** with opForge installed in `SYS:opForge`
 
 ```text
 SYS:opForge/opforge --no-env -i hello.asm --bin hello.bin

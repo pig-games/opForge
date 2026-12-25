@@ -1315,8 +1315,8 @@ missing. No Python step is needed.
 Both editions emit `61 62 a0 00 ff ff 00 02 89 ab cd ef`. The four data
 and alignment lines also matched Willem’s patched vasm 2.0g with
 `-Fbin -m68020 -devpac`. Save the example as `entry.asm` in a fresh
-project drawer. With the default AmigaOS installation, run this command
-from the project drawer.
+project drawer. If you installed opForge in `SYS:opForge` on AmigaOS,
+run this command from the project drawer.
 
 ```text
 SYS:opForge/opforge --no-env entry.asm --bin out.bin -M "SYS:opForge/support/compat"

@@ -175,9 +175,11 @@ assembler is `opforge.exe`. No compiler is needed to run it.
 
 For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
 with LhA and double-click **Install-opForge** in the extracted drawer.
-Choose an install drawer for opForge, its CPU support files and
-`support/compat/mot.i`. The installer places the matching runtime library
-in `LIBS:`. Keep these files together when upgrading. The
+Choose a dedicated drawer for opForge, its CPU support files and
+`support/compat/mot.i`. If **Selected Drawer** shows only `SYS:`, use
+**Make New Drawer...** to create `SYS:opForge`. Check the full destination
+before choosing **Proceed**. The installer places the matching runtime
+library in `LIBS:`. Keep these files together when upgrading. The
 [installed Motorola example](documentation/motorola-source-migration.md#amigaos-follow-up)
 uses `-M` to select the installed module directory.
 Open `documentation/opForge.guide` in MultiView to browse the reference

@@ -51,6 +51,7 @@ mod model_core_helpers;
 pub(crate) mod parser_vm;
 mod selector_bridge;
 mod selector_encoding;
+mod selector_plan;
 pub(crate) mod statement_parser_vm;
 pub(crate) use statement_parser_vm::MAX_STEPS_PER_LINE;
 #[cfg(test)]
@@ -400,8 +401,8 @@ struct DefaultPipeline {
 pub struct HierarchyExecutionModel {
     core: RuntimeModelCore,
     default_pipelines: HashMap<String, OnceLock<Option<DefaultPipeline>>>,
-    selector_widths:
-        HashMap<crate::runtime_model_core::ModeSelectorKey, selector_bridge::SelectorWidths>,
+    selector_groups:
+        HashMap<crate::runtime_model_core::ModeSelectorKey, selector_bridge::SelectorGroup>,
     expr_resolvers: HashMap<String, ExprResolverEntry>,
     operand_surface_parsers: HashMap<String, OperandSurfaceExprParserFn>,
     parser_vm_route_cache: Mutex<HashMap<ParserVmRouteCacheKey, Arc<ResolvedParserVmRoute>>>,
@@ -410,7 +411,7 @@ pub struct HierarchyExecutionModel {
 }
 
 impl HierarchyExecutionModel {
-    pub(crate) fn from_runtime_model_core(core: RuntimeModelCore) -> Self {
+    pub(crate) fn from_runtime_model_core(mut core: RuntimeModelCore) -> Self {
         let default_pipelines = core
             .package()
             .cpu_ids()
@@ -418,7 +419,7 @@ impl HierarchyExecutionModel {
             .collect();
         Self {
             default_pipelines,
-            selector_widths: selector_bridge::selector_widths(&core),
+            selector_groups: selector_bridge::take_selector_groups(&mut core),
             core,
             expr_resolvers: default_expr_resolvers(),
             operand_surface_parsers: default_operand_surface_parsers(),

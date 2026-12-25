@@ -42,6 +42,8 @@ for worked examples and limitations.
 
 - Windows accepts an absolute drive path for `--bin` with or without an
   address range, including `C:\work\hello.bin` and `C:/work/hello.bin`.
+- Windows diagnostics retain surrounding lines for root source paths
+  written with backslashes. The displayed filename keeps its original spelling.
 - Both editions default to opForge notation. Select `--syntax mot` for a
   68000-family project. A file's leading `.syntax` overrides the build
   default for that file only. An unmarked include uses the build default.

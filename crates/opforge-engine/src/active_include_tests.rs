@@ -425,6 +425,41 @@ fn listing_retains_explicit_scope_and_include_and_macro_physical_origins() {
 }
 
 #[test]
+fn root_diagnostic_uses_full_context_without_changing_the_origin_spelling() {
+    let physical = r"C:\src\main.s";
+    let mut map = SourceMap::new(vec![types::source_map::SourceOrigin::new(
+        Some(physical.into()),
+        3,
+    )]);
+    map.root_file = Some("C:/src/main.s".into());
+    map.source_files = Arc::new(HashMap::from([(
+        physical.into(),
+        vec![
+            "; one".into(),
+            "; two".into(),
+            ".bogus".into(),
+            "; four".into(),
+        ],
+    )]));
+    let mut diagnostics = [Diagnostic::new(
+        1,
+        Severity::Error,
+        AsmError::new(AsmErrorKind::Directive, "unknown directive", None),
+    )];
+    remap_diagnostics_with_source_map(&mut diagnostics, &map);
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic.file(), Some(physical));
+    assert_eq!(diagnostic.line, 3);
+    assert!(
+        diagnostic.source.is_none(),
+        "must not override root context"
+    );
+    let lines = &map.source_files[physical];
+    let rendered = diagnostic.format_with_context(Some(lines), false);
+    assert!(rendered.contains("    4 | ; four"), "{rendered}");
+}
+
+#[test]
 fn active_include_diagnostics_retain_physical_context_from_owned_source() {
     let provider = MemorySourceProvider::default()
         .with_file(

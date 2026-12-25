@@ -577,9 +577,21 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
     let labels_text = fs::read_to_string(&labels_path).expect("read labels");
     assert!(labels_text.contains("main.start"), "labels:\n{labels_text}");
     let deps_text = fs::read_to_string(&deps_path).expect("read deps");
-    assert!(deps_text.contains(source_path.to_string_lossy().as_ref()));
-    assert!(deps_text.contains(include_dir.join("inc.asm").to_string_lossy().as_ref()));
-    assert!(deps_text.contains(module_dir.join("dep.asm").to_string_lossy().as_ref()));
+    // Make dependencies use forward slashes and escaped spaces on every host.
+    for path in [
+        source_path,
+        include_dir.join("inc.asm"),
+        module_dir.join("dep.asm"),
+    ] {
+        let expected = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(' ', "\\ ");
+        assert!(
+            deps_text.contains(&expected),
+            "missing {expected} in {deps_text}"
+        );
+    }
 
     unsafe { opforge_asm_report_free(report) };
     unsafe { opforge_asm_session_free(session) };

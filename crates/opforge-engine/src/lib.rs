@@ -2553,7 +2553,13 @@ pub fn remap_diagnostics_with_source_map(diagnostics: &mut [Diagnostic], source_
         if let Some(source) = diagnostic
             .file
             .as_ref()
-            .filter(|file| Some(*file) != source_map.root_file.as_ref())
+            // Root context comes from the report. The graph stores its key
+            // with stable separators, but origins keep the provider spelling.
+            .filter(|file| {
+                source_map.root_file.as_ref().is_none_or(|root| {
+                    root != *file && *root != types::path_display::stable_path_text(file)
+                })
+            })
             .and_then(|file| source_map.source_files.get(file))
             .and_then(|lines| {
                 diagnostic
